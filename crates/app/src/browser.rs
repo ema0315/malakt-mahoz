@@ -33,6 +33,8 @@ use crate::render::{app_icon, col, row};
 use crate::shadow::{Elevate, Elevation};
 use crate::term::{self, Terms};
 
+pub(crate) mod remote;
+
 /// ホイールで押したリンクを小さなウィンドウで開いたあと、同じリンクの「新しいタブで開く」を捨てる時間。
 /// ホイールでの押下を止められない部品では、両方が届く。
 const POPUP_ECHO: Duration = Duration::from_secs(1);
@@ -87,7 +89,7 @@ pub const ZOOM_SHOWN: Duration = Duration::from_millis(1500);
 const ZOOM_FADE: Duration = Duration::from_millis(200);
 
 /// 拡大率の変え方。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Zoom {
     In,
     Out,
@@ -189,7 +191,7 @@ pub enum Event {
 }
 
 /// ページの中の、リンクを新しいウィンドウで開く操作。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WindowHint {
     /// リンクを Shift+クリック（ブラウザの「新しいウィンドウで開く」）で押した。すぐあとに部品から届く頼みを、
     /// 小さなウィンドウで開く。
@@ -453,6 +455,19 @@ pub struct Page {
     /// 描いている間は、ページを隠して画像を出す。描かなくなったら（閉じた、ダイアログの部品ごと
     /// なくなった）、次に描くときにはもう隠さない。
     pub(crate) covered: Option<(WindowId, u64)>,
+    /// 部品を置いている子のプロセス（親）。部品は [`remote::RemoteEngine`]。
+    pub(crate) host: Option<u64>,
+    /// 子のプロセスが見ているページの場所と、戻れるか・進めるか（親）。
+    pub(crate) seen: Option<Rc<RefCell<remote::Seen>>>,
+    /// 部品を作るたびに増やす回（子）。持ち主が捨ててと頼んだ部品が、今の部品かを見分ける。
+    pub(crate) host_gen: u64,
+    /// 部品を置いている子のウィンドウが、このページを描いている（親）。
+    pub(crate) host_shown: bool,
+    /// 部品を置いているプロセスと、そのウィンドウがこのページを描いているか（写し。持ち主から届く）。
+    /// 親は 0。
+    pub(crate) held: Option<(u64, bool)>,
+    /// 部品を置いたウィンドウが、最後に描いた回にこのページを描いた。
+    pub(crate) wanted: bool,
 }
 
 /// ページの、別のプロセスの写しが読む項目（[`crate::term::mirror`]）。
@@ -470,6 +485,7 @@ pub struct PageShown {
     zoom: f64,
     zoom_recent: bool,
     find_missing: bool,
+    held: Option<(u64, bool)>,
 }
 
 impl Page {
@@ -488,7 +504,29 @@ impl Page {
             zoom: self.zoom,
             zoom_recent: self.zoom_recent,
             find_missing: self.find_missing,
+            held: match self.host {
+                Some(child) => Some((child, self.host_shown)),
+                // 作っている途中も、描くために作っている
+                None => self
+                    .window
+                    .map(|_| (0, self.wanted || self.engine.is_none())),
+            },
         })
+    }
+
+    /// ほかのウィンドウ（このプロセスのほか、別のプロセスのものも）がこのページを見せていて、
+    /// ウィンドウ `here` には置かない。`me` はこのプロセスの番号（[`crate::ipc::here`]）。
+    pub(crate) fn elsewhere(&self, here: WindowId, me: u64) -> bool {
+        if self.window == Some(here) {
+            return false;
+        }
+        if self.window.is_some() && self.shown {
+            return true;
+        }
+        if self.host.is_some() {
+            return self.host_shown;
+        }
+        self.engine.is_none() && self.held.is_some_and(|(at, shown)| at != me && shown)
     }
 
     fn take(&mut self, shown: PageShown) {
@@ -503,6 +541,7 @@ impl Page {
         self.zoom = shown.zoom;
         self.zoom_recent = shown.zoom_recent;
         self.find_missing = shown.find_missing;
+        self.held = shown.held;
     }
 
     fn new(id: u64, url: String) -> Self {
@@ -540,6 +579,12 @@ impl Page {
             find_turn: 0,
             find_missing: false,
             covered: None,
+            host: None,
+            seen: None,
+            host_gen: 0,
+            host_shown: false,
+            held: None,
+            wanted: false,
         }
     }
 
@@ -812,6 +857,12 @@ impl Terms {
         task: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
+        if self.ask_owner(cx, || term::mirror::Cmd::OpenPage {
+            url: url.to_owned(),
+            task: task.map(str::to_owned),
+        }) {
+            return None;
+        }
         self.error = None;
         if !self.db.read(cx).unlocked {
             return None;
@@ -845,6 +896,9 @@ impl Terms {
 
     /// ページの右に、そのページを開いたタスクの詳細を並べる・並べるのをやめる。
     pub fn set_task_side(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || term::mirror::Cmd::SetTaskSide { on }) {
+            return;
+        }
         if self.task_side == on {
             return;
         }
@@ -861,6 +915,9 @@ impl Terms {
     /// ページの右に並べたタスクの詳細の幅を変える。ドラッグの途中は `save` なしで呼び、
     /// 放したときに保存する。
     pub fn set_task_side_width(&mut self, width: f32, save: bool, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || term::mirror::Cmd::SetTaskSideWidth { width, save }) {
+            return;
+        }
         let width = width.max(TASK_SIDE_MIN).round();
         if width != self.task_side_width {
             self.task_side_width = width;
@@ -902,6 +959,11 @@ impl Terms {
     /// ページを小さなウィンドウ用に作る。タブの並びには出さず、場所も残さない。
     /// ウィンドウは [`crate::browser_popup::open`] が開く。
     pub(crate) fn open_popup_page(&mut self, url: &str, cx: &mut Context<Self>) -> Option<u64> {
+        if self.ask_owner(cx, || term::mirror::Cmd::OpenPopupPage {
+            url: url.to_owned(),
+        }) {
+            return None;
+        }
         self.error = None;
         if !self.db.read(cx).unlocked {
             return None;
@@ -940,10 +1002,20 @@ impl Terms {
 
     /// ウィンドウを閉じる前に、そこに置いたページの部品を捨てる。
     /// タブのページは、ほかのウィンドウで見せるときに作り直す。
-    pub(crate) fn drop_engines_in(&mut self, window: WindowId) {
+    pub(crate) fn drop_engines_in(&mut self, window: WindowId, cx: &mut Context<Self>) {
+        let remote = self.remote;
         for page in &mut self.pages {
             if page.window != Some(window) {
                 continue;
+            }
+            if remote && page.engine.is_some() {
+                // 持ち主に、このページを動かす口を捨ててもらう
+                let cmd = term::mirror::Cmd::Released { page: page.id };
+                if !crate::ipc::call(term::mirror::KEY, &cmd, cx) {
+                    eprintln!(
+                        "ページを閉じたことを、シェルを動かしているウィンドウに送れませんでした"
+                    );
+                }
             }
             page.engine = None;
             page.window = None;
@@ -993,6 +1065,12 @@ impl Terms {
 
     /// 場所を開く。URL らしくなければ検索する。
     pub fn navigate(&mut self, id: u64, input: &str, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || term::mirror::Cmd::Navigate {
+            id,
+            input: input.to_owned(),
+        }) {
+            return;
+        }
         let url = normalize(input);
         let Some(page) = self.page_mut(id) else {
             return;
@@ -1021,6 +1099,9 @@ impl Terms {
 
     /// 戻る・進む・読み込み直す・止める。
     pub fn page_step(&mut self, id: u64, step: Step, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || term::mirror::Cmd::PageStep { id, step }) {
+            return;
+        }
         let Some(page) = self.page_mut(id) else {
             return;
         };
@@ -1052,6 +1133,9 @@ impl Terms {
 
     /// ページの拡大率を 1 段変える・100% に戻す。変えたら、拡大率を少しのあいだ目立たせて出す。
     pub fn zoom_page(&mut self, id: u64, step: Zoom, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || term::mirror::Cmd::ZoomPage { id, step }) {
+            return;
+        }
         let Some(page) = self.page_mut(id) else {
             return;
         };
@@ -1199,6 +1283,9 @@ impl Terms {
 
     /// 最後に閉じたブラウザのタブを開き直す。
     pub fn reopen_page(&mut self, cx: &mut Context<Self>) -> Option<u64> {
+        if self.ask_owner(cx, || term::mirror::Cmd::ReopenPage) {
+            return None;
+        }
         let (url, task) = self.closed_pages.pop()?;
         // 開いたタスクも戻す（右に並べる詳細も、閉じる前と同じ）
         let opened = self.open_page_for(&url, task.as_deref(), cx);
@@ -1220,6 +1307,14 @@ impl Terms {
         again: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.ask_owner(cx, || term::mirror::Cmd::FindInPage {
+            id,
+            query: query.to_owned(),
+            backwards,
+            again,
+        }) {
+            return;
+        }
         let events = self.page_events.clone();
         let Some(page) = self.page_mut(id) else {
             return;
@@ -1589,6 +1684,10 @@ impl Terms {
 
     /// 開いているページの場所を残す。
     fn save_pages(&mut self, cx: &mut Context<Self>) {
+        // 保存するのは持ち主
+        if self.remote {
+            return;
+        }
         let urls: Vec<&str> = self
             .pages
             .iter()
@@ -1631,6 +1730,10 @@ impl Terms {
 
     /// 開いているアーティファクトのページを、中身が変わっていたら読み直す。データが変わるたびに呼ぶ。
     pub(crate) fn refresh_artifacts(&mut self, cx: &mut Context<Self>) {
+        // 読み直すのは持ち主（写しの部品には、持ち主から頼みが届く）
+        if self.remote {
+            return;
+        }
         if !self.pages.iter().any(|p| crate::artifact::is_page(&p.url)) {
             return;
         }
@@ -1731,6 +1834,31 @@ impl Terms {
 
     /// OS の部品からの知らせ。
     pub(crate) fn on_page_event(&mut self, id: u64, event: Event, cx: &mut Context<Self>) {
+        if self.remote {
+            // ページの様子とタブの操作は持ち主へ回す。キー・拡大・マウス・画像は、このウィンドウで扱う
+            if let Some(note) = remote::Note::of(&event) {
+                let engine = self.page(id).and_then(|p| p.engine.clone());
+                let url = engine.as_ref().and_then(|e| e.url());
+                let history = engine.map_or((false, false), |e| e.history());
+                self.ask_owner(cx, || term::mirror::Cmd::PageNote {
+                    page: id,
+                    note,
+                    url,
+                    history,
+                });
+            }
+            if !matches!(
+                event,
+                Event::Focused
+                    | Event::Pointer(_)
+                    | Event::Snapshot { .. }
+                    | Event::Zoom(_)
+                    | Event::Lock
+                    | Event::Key(_)
+            ) {
+                return;
+            }
+        }
         // 見せずに読むページは、タブや外のアプリを開かない（Slack のページは Slack のアプリを開こうとする）。
         // 受けるのは、読み込みの知らせとダウンロードだけ
         if self.page(id).is_some_and(|p| p.reader.is_some())
@@ -1932,6 +2060,9 @@ impl Terms {
 
     /// 開いたアーティファクトの今の版を覚える。
     fn stamp_artifact(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.remote {
+            return;
+        }
         let Some(shown) = self
             .page_mut(id)
             .and_then(|page| crate::artifact::id_in(&page.url))
@@ -2017,10 +2148,6 @@ impl Terms {
     /// 回して待ち、その間にタイマーや裏の仕事の続きが走る。ここ（`update` の中）で作ると、それらが
     /// アプリの状態を二重に借りて、アプリが落ちる。
     fn create_engine(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        // 写しのウィンドウには、まだページの部品を置かない（ページは持ち主のプロセスで動く）
-        if self.remote {
-            return;
-        }
         let events = self.page_events.clone();
         let building = self.building;
         let Some(page) = self.page_mut(id) else {
@@ -2107,12 +2234,22 @@ impl Terms {
                     engine.load(&url).err().map(|e| (url, e))
                 });
                 page.engine = Some(engine);
+                // 描いたから作った
+                page.wanted = true;
+                page.host_gen += 1;
+                let gen = page.host_gen;
                 self.pump(cx);
+                // 写しのウィンドウに置いたら、持ち主はこの部品を動かすようになる
+                self.ask_owner(cx, || term::mirror::Cmd::Hosted { page: id, gen });
                 if let Some((url, error)) = failed {
                     self.fail(format!("{url} を開けませんでした: {error}"), cx);
                 }
             }
-            Some(Err(e)) => page.error = Some(e.into()),
+            Some(Err(e)) => {
+                page.error = Some(e.clone().into());
+                // 持ち主の一覧にも出す（写しは届いた一覧で書き換わるので、作り直し続けない）
+                self.ask_owner(cx, || term::mirror::Cmd::PageError { page: id, error: e });
+            }
         }
     }
 
@@ -2163,6 +2300,7 @@ impl Terms {
         let mut failed: Vec<String> = Vec::new();
         let focus_page = self.focus_page;
         let mut focused_page = false;
+        let mut turned: Vec<(u64, bool)> = Vec::new();
         for page in &mut self.pages {
             if page.window != Some(here) {
                 continue;
@@ -2171,6 +2309,10 @@ impl Terms {
                 continue;
             };
             let wanted = drawn(page.painted);
+            if page.wanted != wanted {
+                page.wanted = wanted;
+                turned.push((page.id, wanted));
+            }
             // 印刷のダイアログは、そのページの上にだけ出る。この回に描いたものだけで隠す
             let covered = covered || drawn(page.covered);
             let mut visible = wanted && !covered;
@@ -2231,6 +2373,22 @@ impl Terms {
         if focused_page {
             self.focus_page = None;
         }
+        if !turned.is_empty() {
+            // ほかのウィンドウ（別のプロセスのものも）が、見せるのをやめたページを引き取れるようにする
+            if self.remote {
+                for (page, shown) in turned {
+                    let cmd = term::mirror::Cmd::HostShown { page, shown };
+                    if !crate::ipc::call(term::mirror::KEY, &cmd, cx) {
+                        failed.push(
+                            "ページを見せているかを、シェルを動かしているウィンドウに送れませんでした"
+                                .to_owned(),
+                        );
+                    }
+                }
+            }
+            let terms = term::shared(cx);
+            cx.defer(move |cx| terms.update(cx, |_, cx| cx.notify()));
+        }
         if let Some(error) = failed.into_iter().next() {
             self.error = Some(error.into());
         }
@@ -2269,6 +2427,9 @@ impl Terms {
     /// ログインの情報とキャッシュを消す。開いているページがあれば OS の部品に頼み、
     /// なければ置き場所ごと消す。
     pub fn clear_browser_data(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        if self.ask_owner(cx, || term::mirror::Cmd::ClearBrowserData) {
+            return Ok(());
+        }
         let engine = self.pages.iter().find_map(|p| p.engine.clone());
         let result = match engine {
             Some(engine) => engine.clear_data(),
@@ -2281,7 +2442,7 @@ impl Terms {
 }
 
 /// 戻る・進む・読み込み直す・止める。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Step {
     Back,
     Forward,
@@ -4214,7 +4375,7 @@ pub fn window_closing(window: &Window, cx: &mut App) {
         return;
     }
     let here = window.window_handle().window_id();
-    term::shared(cx).update(cx, |terms, _| terms.drop_engines_in(here));
+    term::shared(cx).update(cx, |terms, cx| terms.drop_engines_in(here, cx));
     crate::webview::settle();
 }
 
@@ -4247,11 +4408,12 @@ impl Render for BrowserPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let here = window.window_handle().window_id();
+        let me = crate::ipc::here(cx);
         let (page, focus_bar) = {
             let terms = self.terms.read(cx);
             let page = terms.active_page().map(|p| {
                 // ほかのウィンドウで見せているページは、ここには置かない
-                let elsewhere = p.window.is_some_and(|w| w != here) && p.shown;
+                let elsewhere = p.elsewhere(here, me);
                 (
                     p.id,
                     p.url.clone(),
@@ -4468,7 +4630,11 @@ impl Render for BrowserPane {
                             let here = window.window_handle().window_id();
                             this.terms.update(cx, |terms, cx| {
                                 if let Some(page) = terms.page_mut(id) {
-                                    // 前のウィンドウのページを捨てて、ここで作り直す
+                                    // 前のウィンドウのページを捨てて、ここで作り直す。
+                                    // 子のプロセスのウィンドウに置いた部品は、捨ててもらう
+                                    page.host = None;
+                                    page.host_shown = false;
+                                    page.seen = None;
                                     page.engine = None;
                                     page.shown = false;
                                     page.window = Some(here);

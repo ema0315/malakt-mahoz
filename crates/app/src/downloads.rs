@@ -117,7 +117,7 @@ impl Item {
 }
 
 /// ページから届いた、ダウンロードの知らせ。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Note {
     /// 始まった。`path` に保存する。`ask` なら、保存先を聞いて、終わったらそこへ移す。
     Started {
