@@ -122,6 +122,10 @@ impl World {
     }
 }
 
+/// Slack CLI がリンク 1 つを読むのを待つ長さ。シェルの起動が遅い CI の Windows でも、読めるものは待つ
+/// （PowerShell の起動だけで 1 秒を超えることがある）。
+const SLACK_WAIT: Duration = Duration::from_secs(5);
+
 fn start(cx: &mut TestAppContext) -> World {
     start_with(cx, Store::open_in_memory().unwrap())
 }
@@ -325,7 +329,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 _ => vec![Spec::shell("exit 1")],
             }
         }),
-        slack_wait: Duration::from_secs(1),
+        slack_wait: SLACK_WAIT,
         slack: Arc::new(move |link| {
             let state = slack.lock().unwrap().clone();
             // PowerShell も sh も、一重引用符の中をそのまま出す
@@ -3572,13 +3576,17 @@ fn a_slack_cli_that_does_not_finish_is_stopped(cx: &mut TestAppContext) {
     let started = std::time::Instant::now();
     say(cx, window, &pane, &format!("{URL} の厳粛な"));
     wait(cx, "の協和によ", |s| !s.busy);
-    assert!(started.elapsed() < Duration::from_secs(10));
+    // 終わらない Slack CLI（30 秒待つ）を、待つ長さで止めた
+    assert!(started.elapsed() < Duration::from_secs(20));
     let sent = world.sent();
     let message = sent[0].2["messages"][0]["content"][0]["text"]
         .as_str()
         .unwrap();
     assert!(
-        message.contains("Slack CLI が 1 秒たっても終わらなかったので止めました"),
+        message.contains(&format!(
+            "Slack CLI が {} 秒たっても終わらなかったので止めました",
+            SLACK_WAIT.as_secs()
+        )),
         "{message}"
     );
     assert!(read(cx, |s| !s.command_running()));
