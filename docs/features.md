@@ -195,6 +195,7 @@
 | 別のプロセスのウィンドウのロック（どのウィンドウでロック・解除しても全部が同じになる。自動のロックはどのウィンドウの操作からも数え直し、親が決める） | — | 窓、別 | `lock_is_the_same_in_another_process_window` |
 | 別のプロセスのウィンドウとデータベースの変更（書き換えたプロセスがすぐ知らせ、ほかのプロセスが読み直す。タイマーとポモドーロもどのウィンドウでも同じ） | — | 窓、別 | `a_change_in_another_process_window_shows_at_once` |
 | 別のプロセスのウィンドウのダウンロード（一覧は親が持ち、どのウィンドウのツールバーにも同じ一覧が出る。見た・消した・PDF に保存したものも同じ一覧に入る） | — | 窓、別 | `downloads_in_another_process_window_join_the_same_list` |
+| シェルだけのウィンドウを別のプロセスで開く（シェルの場所はそのウィンドウを指し、ターミナルとブラウザのタブはそのプロセスで描く） | — | 窓、別 | `a_shell_window_opens_in_another_process`、`every_window_survives_the_command_line` |
 | ホイールクリックの自動スクロール（クリック・Esc・ホイールで終わる、押したままは離すと終わる、リンクやタブのホイールクリックとは分ける） | #389 | どこでも | `a_wheel_click_scrolls_toward_the_mouse`、`escape_ends_the_scroll`、`holding_the_wheel_scrolls_until_release`、`a_wheel_click_on_a_tab_closes_it_without_scrolling`、`a_wheel_click_on_a_zoom_surface_does_not_start`、`the_wheel_ends_the_scroll`、`every_window_has_the_layer` |
 | 押せないまま残ったウィンドウを戻す | #262 | どこでも | `blocked_window_is_enabled_again_after_the_wait` |
 | ウィンドウを動かしている間は保存しない | #264 #285 | どこでも | `moves_are_held_while_dragging_and_told_once_at_the_end` |

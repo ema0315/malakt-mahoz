@@ -1457,6 +1457,36 @@ fn wait_two(
     );
 }
 
+/// シェルだけのウィンドウを、別のプロセスで開ける。持ち主のシェルの場所はそのウィンドウを指し、
+/// そのウィンドウでタブを開いて使える。
+#[gpui_kit::test]
+fn a_shell_window_opens_in_another_process(a: &mut TestAppContext, b: &mut TestAppContext) {
+    let _main = start(a);
+    let _child_main = start_child(a, b);
+    let before = b.update(|cx| cx.windows().len());
+    b.update(|cx| malakt_mahoz::child::open_here(&malakt_mahoz::child::Open::Shell, cx))
+        .unwrap();
+    pump(a, b);
+    let windows = b.update(|cx| cx.windows());
+    assert_eq!(windows.len(), before + 1, "シェルのウィンドウが開かない");
+    let window = *windows.last().unwrap();
+    let child = b.update(|cx| malakt_mahoz::ipc::here(cx));
+    for cx in [&mut *a, &mut *b] {
+        let place = cx.update(|cx| ai::shared(cx).read(cx).shell_place);
+        assert!(
+            matches!(place, ShellPlace::Window(w) if w.proc == child),
+            "シェルの場所が子のウィンドウを指さない: {place:?}"
+        );
+    }
+    ui_in(a, b, window, |window, cx| window.click("term-new", cx));
+    wait_two(
+        a,
+        b,
+        "子のシェルのウィンドウにプロンプトが出る",
+        |owner, mirror| owner.tabs.len() == 1 && active_text(mirror).contains('$'),
+    );
+}
+
 fn active_text(t: &Terms) -> String {
     t.active_tab()
         .map(|tab| tab.terminal.snapshot().text())
