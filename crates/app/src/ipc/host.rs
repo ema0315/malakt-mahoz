@@ -13,8 +13,7 @@ use super::wire::{self, Msg};
 
 /// 子のプロセスに、つなぐ先を渡す環境変数。中身は `ポート:合言葉:番号`。
 pub const ENV: &str = "MALAKT_IPC";
-/// ウィンドウを別のプロセスで開く。`1` で使う。ターミナル・ブラウザのページ・ペインの別ウィンドウを
-/// 別のプロセスに出せるようになるまでは、標準では 1 つのプロセスで開く。
+/// ウィンドウを別のプロセスで開くか。標準では別のプロセスで開き、`0` のときだけ 1 つのプロセスで開く。
 pub const ENV_SPLIT: &str = "MALAKT_SPLIT_WINDOWS";
 /// 子のプロセスを起動する引数。続けて、何を開くかを渡す。
 pub const ARG: &str = "--window";
@@ -83,9 +82,14 @@ pub fn start(cx: &mut App) -> std::io::Result<()> {
     Ok(())
 }
 
-/// ウィンドウを別のプロセスで開くか。親が待ち始めていて、別のプロセスで開く設定のとき。
+/// ウィンドウを別のプロセスで開くか。親が待ち始めていて、1 つのプロセスで開く設定でないとき。
 pub fn enabled(cx: &App) -> bool {
-    cx.has_global::<Host>() && std::env::var(ENV_SPLIT).as_deref() == Ok("1")
+    cx.has_global::<Host>() && split_wanted(std::env::var(ENV_SPLIT).ok().as_deref())
+}
+
+/// [`ENV_SPLIT`] の値から、ウィンドウを別のプロセスで開くかを決める。`0` のときだけ開かない。
+pub fn split_wanted(value: Option<&str>) -> bool {
+    value != Some("0")
 }
 
 /// `what` を開く子のプロセスを起動する。番号を返す。開いたウィンドウは、子が自分で知らせる。
@@ -127,4 +131,18 @@ pub fn connect() -> Option<std::io::Result<(u64, wire::Peer, wire::Inbox)>> {
         let (peer, inbox) = wire::attach(stream, "parent")?;
         Ok((id, peer, inbox))
     })())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_wanted;
+
+    /// 標準では別のプロセスで開き、`0` のときだけ 1 つのプロセスで開く。
+    #[test]
+    fn windows_open_in_their_own_process_unless_turned_off() {
+        assert!(split_wanted(None));
+        assert!(split_wanted(Some("1")));
+        assert!(split_wanted(Some("")));
+        assert!(!split_wanted(Some("0")));
+    }
 }
