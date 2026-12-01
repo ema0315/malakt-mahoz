@@ -4,7 +4,7 @@
 
 - 「テスト」の欄のテストは、どれもリポジトリにあります（`crates/app/tests/places.rs` の `every_feature_in_the_ledger_has_its_tests` が確かめる）。テストのない機能は書けません
 - 機能を足す PR では、テストと一緒にこの台帳に行を足します。テストの名前を変えたら、ここも変えます
-- `every_place_…` のテストは、右・窓・窓のペイン・ペインの 4 か所で同じ操作を確かめます（`crates/app/tests/bot_state.rs` の `every_place!`）
+- `every_place_…` のテストは、右・窓・窓のペイン・ペイン・別のプロセスの窓の 5 か所で同じ操作を確かめます（`crates/app/tests/bot_state.rs` の `every_place!`）
 - `every_task_place_…` はタスクの画面をメイン・ペイン・別の 3 か所に（`crates/app/tests/ui.rs`）、`every_shell_place_…` はターミナルとブラウザを横・ペイン・別の 3 か所に置いて確かめます（`crates/app/tests/term.rs`、`browser.rs`）
 
 置き場所の書き方:
