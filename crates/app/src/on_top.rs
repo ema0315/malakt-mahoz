@@ -155,6 +155,8 @@ fn fail(window: &mut Window, error: String, cx: &mut App) {
 /// ウィンドウを開いたときに呼ぶ。種類を覚え、前に最前面に出していたなら、また出す。
 /// タスクのウィンドウは `on` に保存してあった値を渡す。ほかの種類は保存した値を読む。
 pub fn opened(handle: AnyWindowHandle, kind: Kind, on: Option<bool>, cx: &mut App) {
+    // ほかのプロセスのウィンドウと重なったときの順を決めるため、手前に出した時刻を覚えていく
+    crate::far_drag::opened(handle, cx);
     cx.default_global::<Pinned>()
         .kinds
         .insert(handle.window_id(), kind);
