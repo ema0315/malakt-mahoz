@@ -86,6 +86,7 @@
 | AI の変更をツール 1 回ずつ元に戻す | #50 #111 | どこでも | `ai_changes_are_undone_one_call_at_a_time`、`edits_made_during_an_update_are_not_undone` |
 | ルール（全体・ワークスペース） | #33 #35 #130 | 設定 | `rules_written_in_settings_reach_the_ai`、`workspace_rules_reach_the_ai_in_that_workspace`、`the_workspace_menu_opens_its_rules`、`the_ai_writes_its_own_rules` |
 | シェルのコマンドは確認のあとで動く、Ctrl+C で止める | #3 #112 | どこでも | `shell_commands_run_after_confirmation`、`ctrl_c_kills_the_running_command`、`commands_run_in_the_shell_of_the_open_tab`、`the_shell_of_the_ai_tab_can_be_chosen` |
+| 止まらない出力のコマンドでも固まらない（出力はまとめて 1 コマに 1 回届き、増えた行だけ折り返す。残す行と持つ出力に上限。上へスクロールして読んでいる行は動かない） | — | どこでも | `endless_output_stays_bounded_and_can_be_stopped`、`reading_above_stays_put_while_old_lines_go`、`paced_output_waits_for_the_receiver`、`rows_wrap_only_what_was_added`、`endless_output_keeps_only_the_tail` |
 | オート実行 | #3 | 設定 | `auto_run_skips_the_confirmations`、`auto_run_does_not_reach_the_periodic_check` |
 | GitHub・Slack・ほかの Git のリンクを読んで渡す | #31 #101 #344 | どこでも | `github_links_are_fetched_before_sending`、`slack_links_are_fetched_before_sending`、`other_git_host_links_are_fetched_with_their_own_login`、`a_slack_cli_that_does_not_finish_is_stopped` |
 | 読めないリンクをアプリ内ブラウザで読む | #283 | どこでも | `a_github_link_gh_cannot_read_is_read_in_the_browser`、`the_browser_is_not_used_for_links_unless_turned_on`、`a_link_neither_can_read_reports_both_reasons` |

@@ -679,6 +679,50 @@ pub fn spawn(
     Ok(handle)
 }
 
+/// [`spawn_paced`] が 1 回に渡す、出力の行の数の上限。
+pub const PACED_MAX: usize = 2048;
+/// [`spawn_paced`] が出力を渡す間。受け取る画面は、この間に描ける。
+pub const PACED_EVERY: std::time::Duration = std::time::Duration::from_millis(16);
+
+/// [`spawn`] と同じ。ただし出力は、まとめて `on_batch` に渡す。渡すのは [`PACED_EVERY`] に
+/// 1 回まで、1 回に [`PACED_MAX`] 行まで。`on_batch` が返るまでは次の出力を読まないので、
+/// 受け取る側が追いつかない間は、コマンドが書くのを待つ。止まらない出力でも、読んだ出力が
+/// たまり続けてメモリが増えることはない。`on_batch` が `false` を返したら（受け取る側がもうない）、
+/// そのあとの出力は読んで捨てる。終了（[`Event::Exit`]）は、最後のまとまりに入る。
+pub fn spawn_paced(
+    spec: &Spec,
+    mut on_batch: impl FnMut(Vec<Event>) -> bool + Send + 'static,
+) -> std::io::Result<Handle> {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Event>(PACED_MAX);
+    let handle = spawn(spec, move |event| {
+        // まとめる側が止まっていれば（受け取る側がもうない）、読んだ出力は捨てる
+        let _ = tx.send(event);
+    })?;
+    std::thread::spawn(move || {
+        let mut last: Option<std::time::Instant> = None;
+        while let Ok(first) = rx.recv() {
+            // 前に渡してから間がなければ、間があくまで待つ。待つ間に届いた出力も一緒に渡す
+            if let Some(wait) = last.and_then(|at| PACED_EVERY.checked_sub(at.elapsed())) {
+                std::thread::sleep(wait);
+            }
+            let mut batch = vec![first];
+            while batch.len() < PACED_MAX {
+                match rx.try_recv() {
+                    Ok(event) => batch.push(event),
+                    Err(_) => break,
+                }
+            }
+            let exited = batch.iter().any(|event| matches!(event, Event::Exit(_)));
+            if !on_batch(batch) || exited {
+                return;
+            }
+            // 受け取る側が受け取り終わってから数える
+            last = Some(std::time::Instant::now());
+        }
+    });
+    Ok(handle)
+}
+
 /// コマンドを起こして、終わるまで待つ。終了コード、標準出力、標準出力と標準エラーを合わせたもの。
 /// 待つので、画面のスレッドでは呼ばない。
 pub fn run(spec: &Spec) -> std::io::Result<(Option<i32>, String, String)> {
@@ -728,6 +772,48 @@ mod tests {
             program: program.into(),
             args: Vec::new(),
         }
+    }
+
+    /// 止まらない出力でも、まとめて間をあけて渡し、受け取る側が受け取るまで次を読まない。
+    /// 止めると、残りの出力と終了が届く。
+    #[cfg(unix)]
+    #[test]
+    fn paced_output_waits_for_the_receiver() {
+        use std::time::{Duration, Instant};
+        let (tx, rx) = std::sync::mpsc::sync_channel::<(Instant, Vec<Event>)>(0);
+        let handle = spawn_paced(&Spec::shell("yes q7xk2mvp"), move |batch| {
+            tx.send((Instant::now(), batch)).is_ok()
+        })
+        .unwrap();
+        let mut got = Vec::new();
+        for _ in 0..8 {
+            got.push(rx.recv_timeout(Duration::from_secs(10)).unwrap());
+            // 受け取る側が遅い
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        assert!(!handle.is_done());
+        for (_, batch) in &got {
+            assert!(
+                !batch.is_empty() && batch.len() <= PACED_MAX,
+                "{}",
+                batch.len()
+            );
+            assert!(batch.iter().all(|e| *e == Event::Stdout("q7xk2mvp".into())));
+        }
+        // 受け取ったあと、次を渡すまで間をあける（受け取る側が遅い分は、さらに待つ）
+        for pair in got.windows(2) {
+            assert!(
+                pair[1].0 - pair[0].0 >= PACED_EVERY,
+                "{:?}",
+                pair[1].0 - pair[0].0
+            );
+        }
+        handle.kill().unwrap();
+        let exited = std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(10)).ok())
+            .take(1000)
+            .any(|(_, batch)| batch.iter().any(|e| matches!(e, Event::Exit(_))));
+        assert!(exited);
+        assert!(handle.is_done());
     }
 
     /// 裏で動かすコマンドは、CPU（nice 10）とディスク（best-effort のいちばん下）の優先度を

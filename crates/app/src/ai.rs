@@ -29,7 +29,7 @@ use crate::db::{self, Db};
 pub mod mirror;
 pub use mirror::Cmd;
 
-/// シェルの表示に残す行数。
+/// シェルの表示に残す行数。超えたら、少したまってからまとめて前を捨てる（[`Session::push_shell`]）。
 const MAX_SHELL_LINES: usize = 4000;
 /// 自分で入力したコマンドの履歴の数。
 const MAX_HISTORY: usize = 200;
@@ -1876,11 +1876,52 @@ pub enum ShellPlace {
     Pane(crate::ipc::ViewRef),
 }
 
+#[derive(Default)]
 struct Output {
     stdout: String,
     /// 標準出力と標準エラーを、出た順に
     all: String,
     code: Option<i32>,
+    /// 長くなりすぎて捨てた、先頭の文字の数（`stdout` と `all`）。
+    cut: (usize, usize),
+}
+
+/// コマンドの出力（[`Output`] の `stdout` と `all`）を持っておく長さ（バイト）。止まらない出力でも、
+/// これを超えたら前を捨てる。AI に渡す結果は、どれも後ろの一部（[`clip_tail`]）だけ。
+const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+
+impl Output {
+    /// 出力の 1 行を足す。標準出力なら `stdout` にも足す。
+    fn push(&mut self, line: &str, stdout: bool) {
+        if stdout {
+            push_capped(&mut self.stdout, &mut self.cut.0, line);
+        }
+        push_capped(&mut self.all, &mut self.cut.1, line);
+    }
+
+    /// 捨てた先頭があれば、どれだけ捨てたかを先頭に書く。
+    fn finish(mut self) -> Self {
+        for (text, cut) in [(&mut self.stdout, self.cut.0), (&mut self.all, self.cut.1)] {
+            if cut > 0 {
+                text.insert_str(0, &format!("（長いので先頭の {cut} 文字を省略）\n"));
+            }
+        }
+        self
+    }
+}
+
+/// `text` に 1 行足す。[`MAX_OUTPUT_BYTES`] を超えたら、前の半分を捨て、捨てた文字の数を `cut` に足す。
+fn push_capped(text: &mut String, cut: &mut usize, line: &str) {
+    text.push_str(line);
+    text.push('\n');
+    if text.len() > MAX_OUTPUT_BYTES {
+        let mut at = text.len() - MAX_OUTPUT_BYTES / 2;
+        while !text.is_char_boundary(at) {
+            at += 1;
+        }
+        *cut += text[..at].chars().count();
+        text.drain(..at);
+    }
 }
 
 /// 会話に出している文だけが変わった（書きかけの返事、コマンドの出力）。会話を出している画面
@@ -9832,7 +9873,9 @@ impl Session {
             text: text.into(),
             spans,
         });
-        if self.shell.len() > MAX_SHELL_LINES {
+        // 1 行ごとに前を詰めると、行が足されるたびに残りの行を全部動かすことになる。
+        // 上限を少し超えるまで待ち、まとめて捨てる
+        if self.shell.len() > MAX_SHELL_LINES + MAX_SHELL_LINES / 4 {
             let extra = self.shell.len() - MAX_SHELL_LINES;
             self.shell.drain(..extra);
             self.shell_dropped += extra;
@@ -9919,9 +9962,8 @@ impl Session {
             let next = resolve_dir(&cwd, target);
             let moved = next.as_ref().is_ok_and(|dir| dir.is_dir());
             let mut output = Output {
-                stdout: String::new(),
-                all: String::new(),
                 code: Some(if moved { 0 } else { 1 }),
+                ..Output::default()
             };
             this.update(cx, |s, cx| {
                 s.push_shell(LineKind::Command, &format!("{} {command}", shell.mark()));
@@ -10396,25 +10438,17 @@ impl Session {
         })?;
         this.update(cx, |s, _| s.agent_handles.push(handle))
             .map_err(|_| dropped())?;
-        let mut output = Output {
-            stdout: String::new(),
-            all: String::new(),
-            code: None,
-        };
+        let mut output = Output::default();
         let mut lines: Vec<(LineKind, String)> = Vec::new();
         let mut watching = true;
         while let Ok(event) = rx.recv().await {
             match event {
                 shell::Event::Stdout(line) => {
-                    output.stdout.push_str(&line);
-                    output.stdout.push('\n');
-                    output.all.push_str(&line);
-                    output.all.push('\n');
+                    output.push(&line, true);
                     lines.push((LineKind::Out, line));
                 }
                 shell::Event::Stderr(line) => {
-                    output.all.push_str(&line);
-                    output.all.push('\n');
+                    output.push(&line, false);
                     lines.push((LineKind::Err, line));
                 }
                 shell::Event::Exit(code) => {
@@ -10448,7 +10482,7 @@ impl Session {
             cx.notify();
         })
         .map_err(|_| dropped())?;
-        Ok(output)
+        Ok(output.finish())
     }
 
     /// 並列の作業を 1 つ動かし、結果をタスクのコメントに書く。
@@ -12278,7 +12312,8 @@ impl Session {
         cx: &mut AsyncApp,
     ) -> std::io::Result<Output> {
         let dropped = || std::io::Error::other("チャットが閉じられました");
-        let (tx, rx) = async_channel::unbounded();
+        // 1 つだけ持てる。画面が受け取るまで、次の出力は読まない（止まらない出力でもたまらない）
+        let (tx, rx) = async_channel::bounded::<Vec<shell::Event>>(1);
         this.update(cx, |s, cx| {
             let mark = if spec.mark.is_empty() {
                 "$"
@@ -12289,9 +12324,10 @@ impl Session {
             cx.notify();
         })
         .map_err(|_| dropped())?;
-        let handle = match shell::spawn(&spec, move |event| {
+        // 出力はまとめて間をあけて届く。画面はその間に描ける
+        let handle = match shell::spawn_paced(&spec, move |batch| {
             // 受け取る側が中止で止まっていれば、送れなくてよい
-            let _ = tx.send_blocking(event);
+            tx.send_blocking(batch).is_ok()
         }) {
             Ok(handle) => handle,
             Err(e) => {
@@ -12329,36 +12365,21 @@ impl Session {
         })
         .map_err(|_| dropped())?;
 
-        let mut output = Output {
-            stdout: String::new(),
-            all: String::new(),
-            code: None,
-        };
+        let mut output = Output::default();
         let mut finished = false;
         while !finished {
-            let Ok(first) = rx.recv().await else { break };
-            // たまっている分は、まとめて 1 回で画面に出す
-            let mut events = vec![first];
-            while events.len() < 500 {
-                match rx.try_recv() {
-                    Ok(event) => events.push(event),
-                    Err(_) => break,
-                }
-            }
+            // 届いたまとまりを、1 回で画面に出す
+            let Ok(events) = rx.recv().await else { break };
             this.update(cx, |s, cx| {
                 for event in events {
                     match event {
                         shell::Event::Stdout(line) => {
                             s.push_shell(LineKind::Out, &line);
-                            output.stdout.push_str(&line);
-                            output.stdout.push('\n');
-                            output.all.push_str(&line);
-                            output.all.push('\n');
+                            output.push(&line, true);
                         }
                         shell::Event::Stderr(line) => {
                             s.push_shell(LineKind::Err, &line);
-                            output.all.push_str(&line);
-                            output.all.push('\n');
+                            output.push(&line, false);
                         }
                         shell::Event::Exit(code) => {
                             output.code = code;
@@ -12390,7 +12411,7 @@ impl Session {
                 "時間内に終わりませんでした",
             ));
         }
-        Ok(output)
+        Ok(output.finish())
     }
 }
 
@@ -12599,7 +12620,45 @@ fn cursor_spec(model: &str, key: &str, prompt: String) -> Result<Spec, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{choices_follow_reply, cursor_spec, is_stop, reroute, Item, Moved, ToolState};
+    use super::{
+        choices_follow_reply, cursor_spec, is_stop, reroute, Item, Moved, Output, ToolState,
+        MAX_OUTPUT_BYTES,
+    };
+
+    /// 止まらない出力でも、持っておく出力は上限の長さまで。前を捨てたら、捨てた文字の数を書く。
+    #[test]
+    fn endless_output_keeps_only_the_tail() {
+        let mut output = Output::default();
+        let line = "q7xk2mvp本国民".repeat(64);
+        let lines = MAX_OUTPUT_BYTES / line.len() * 3;
+        for n in 0..lines {
+            output.push(&line, n % 2 == 0);
+            assert!(output.all.len() <= MAX_OUTPUT_BYTES);
+            assert!(output.stdout.len() <= MAX_OUTPUT_BYTES);
+        }
+        output.push("y9fz3wqd", true);
+        let (cut_out, cut_all) = output.cut;
+        assert!(cut_out > 0 && cut_all > 0);
+        // 捨てたのは前だけ。残りと捨てた分で、足した文字の数になる
+        let all_chars = (line.chars().count() + 1) * lines + "y9fz3wqd\n".chars().count();
+        assert_eq!(cut_all + output.all.chars().count(), all_chars);
+        let output = output.finish();
+        assert!(output
+            .all
+            .starts_with(&format!("（長いので先頭の {cut_all} 文字を省略）\n")));
+        assert!(output
+            .stdout
+            .starts_with(&format!("（長いので先頭の {cut_out} 文字を省略）\n")));
+        assert!(output.all.ends_with("y9fz3wqd\n"));
+
+        // 短い出力は、そのまま
+        let mut short = Output::default();
+        short.push("q7xk2mvp", true);
+        short.push("y9fz3wqd", false);
+        let short = short.finish();
+        assert_eq!(short.stdout, "q7xk2mvp\n");
+        assert_eq!(short.all, "q7xk2mvp\ny9fz3wqd\n");
+    }
 
     /// 選択肢は、本文のある bot の返事のすぐ後ろにだけ出せる。ツールの行、発言、知らせ、
     /// 本文のない返事、ほかの選択肢のすぐ後ろには出せない。
