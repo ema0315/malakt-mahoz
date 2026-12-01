@@ -345,6 +345,22 @@ struct ConvShown {
     tracking: Vec<String>,
 }
 
+/// シェルの行の全部と、それより前に消した行の数。
+#[derive(Deserialize)]
+struct ShellShown {
+    dropped: usize,
+    lines: Vec<ShellLine>,
+}
+
+/// シェルに足した行（知らせで送る）。`from` は最初の行の番号、`dropped` は持ち主が消した行の数
+/// （どちらも [`Session::shell_dropped`] と同じ数え方）。
+#[derive(Serialize, Deserialize)]
+struct ShellAdded {
+    dropped: usize,
+    from: usize,
+    lines: Vec<Value>,
+}
+
 /// 確認の、写しに送る形。答えは持ち主に送る（[`Cmd::Answer`]）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct PendingShown {
@@ -365,7 +381,11 @@ enum ChatGptShown {
 
 /// 書きかけの返事とシェルの出力。これだけが変わったときは、会話を出している画面だけが描き直す
 /// （[`TextChanged`]）。
-const TEXT_FIELDS: [&str; 4] = ["streaming", "shell", "shell_rev", "shell_dropped"];
+const TEXT_FIELDS: [&str; 2] = ["streaming", "shell"];
+
+/// シェルの出力が伸びたときに送り直す項目。シェルの行は、足した行だけを知らせで送る
+/// （[`send_new_shell`]）。行が多いと、送るたびに全部の行を比べて送り直す重さで画面のスレッドが止まる。
+const GROWING_FIELDS: [&str; 1] = ["streaming"];
 
 /// 項目をそのまま写すもの。
 macro_rules! plain_fields {
@@ -391,8 +411,6 @@ macro_rules! plain_fields {
             local_lacks,
             lack_noticed,
             busy,
-            shell_rev,
-            shell_dropped,
             cwd,
             history,
             own_command,
@@ -468,7 +486,7 @@ macro_rules! plain_fields {
 /// 後ろに足していく一覧。変わったところから後ろだけを送る。
 macro_rules! list_fields {
     ($m:ident) => {
-        $m!(items, shell, chats, runs)
+        $m!(items, chats, runs)
     };
 }
 
@@ -516,6 +534,69 @@ impl Session {
             .or(self.share_keys.first().map(String::as_str))
     }
 
+    /// シェルの行を JSON にしたもの。前に JSON にした行はそのまま使い、足した行だけを JSON にする
+    /// （出力が続く間、送るたびに全部の行を作り直すと、画面のスレッドが止まる）。できなければ知らせて
+    /// `None`（写しはシェルだけ古いまま）。
+    fn shell_values(&self) -> Option<Value> {
+        let mut cache = self.shell_json.borrow_mut();
+        let (start, lines) = &mut *cache;
+        // 前に JSON にした行のうち、もう消した先頭の行を捨てる
+        match self.shell_dropped.checked_sub(*start) {
+            Some(gone) if gone <= lines.len() => {
+                lines.drain(..gone);
+            }
+            _ => lines.clear(),
+        }
+        *start = self.shell_dropped;
+        if lines.len() > self.shell.len() {
+            lines.clear();
+        }
+        for line in &self.shell[lines.len()..] {
+            match serde_json::to_value(line) {
+                Ok(value) => lines.push(value),
+                Err(error) => {
+                    eprintln!("シェルの行を別のウィンドウに送れる形にできませんでした: {error}");
+                    lines.clear();
+                    return None;
+                }
+            }
+        }
+        Some(Value::Array(lines.clone()))
+    }
+
+    /// 持ち主から届いた、シェルに足した行を入れる（写し）。持ち主が消した行は消し、もうある行は
+    /// 入れない。変われば `true`。
+    fn add_shell(&mut self, added: ShellAdded) -> bool {
+        let end = self.shell_dropped + self.shell.len();
+        if added.from > end {
+            eprintln!(
+                "別のウィンドウのシェルの出力が、途中から届きました（{} 行目から。こちらは {end} 行目まで）",
+                added.from
+            );
+            return false;
+        }
+        let mut lines = Vec::with_capacity(added.lines.len());
+        for line in added.lines.into_iter().skip(end - added.from) {
+            match serde_json::from_value::<ShellLine>(line) {
+                Ok(line) => lines.push(line),
+                Err(error) => {
+                    eprintln!("別のウィンドウのシェルの出力を読めませんでした: {error}");
+                    return false;
+                }
+            }
+        }
+        let gone = added.dropped.saturating_sub(self.shell_dropped);
+        if lines.is_empty() && gone == 0 {
+            return false;
+        }
+        self.shell.extend(lines);
+        let gone = gone.min(self.shell.len());
+        self.shell.drain(..gone);
+        self.shell_dropped += gone;
+        self.shell_rev += 1;
+        true
+    }
+
     fn copied_now(&self) -> Copied {
         Copied {
             command_running: self.command_running(),
@@ -558,6 +639,16 @@ impl ipc::Shared for Session {
         }
         plain_fields!(put_all);
         list_fields!(put_all);
+        // シェルの行は、消した行の数と一緒に全部を送る（写しは入れ替える）。伸びていく間は、足した行
+        // だけを知らせで送る
+        if wanted("shell") {
+            if let Some(lines) = self.shell_values() {
+                map.insert(
+                    "shell".to_owned(),
+                    serde_json::json!({ "dropped": self.shell_dropped, "lines": lines }),
+                );
+            }
+        }
         if only.is_some() {
             return map;
         }
@@ -677,6 +768,11 @@ impl ipc::Shared for Session {
             };
         }
         list_fields!(take_lists);
+        if let Some(shell) = ipc::field::<ShellShown>(&fields, "shell") {
+            self.shell = shell.lines;
+            self.shell_dropped = shell.dropped;
+            self.shell_rev += 1;
+        }
         if let Some(models) = ipc::field::<Vec<(Provider, String)>>(&fields, "models") {
             self.models = models.into_iter().collect();
         }
@@ -783,6 +879,20 @@ impl ipc::Shared for Session {
 
     fn lists() -> &'static [&'static str] {
         LISTS
+    }
+
+    fn take_event(&mut self, event: Value, cx: &mut Context<Self>) {
+        let Some(added) = event.get("shell") else {
+            return;
+        };
+        match serde_json::from_value::<ShellAdded>(added.clone()) {
+            Ok(added) => {
+                if self.add_shell(added) {
+                    cx.emit(TextChanged);
+                }
+            }
+            Err(error) => eprintln!("別のウィンドウのシェルの出力を読めませんでした: {error}"),
+        }
     }
 
     fn run(&mut self, cmd: Cmd, cx: &mut Context<Self>) {
@@ -936,10 +1046,45 @@ pub(crate) fn share(session: &Entity<Session>, key: String, cx: &mut App) {
         }
     });
     ipc::share(key.clone(), session, cx);
-    cx.subscribe(session, move |_, _: &TextChanged, cx| {
-        ipc::mark_fields(&key, &TEXT_FIELDS, cx)
+    cx.subscribe(session, move |session, _: &TextChanged, cx| {
+        ipc::mark_fields(&key, &GROWING_FIELDS, cx);
+        send_new_shell(&key, &session, cx);
     })
     .detach();
+}
+
+/// 前に送ったあとでシェルに足した行を、写しに知らせで送る（持ち主）。JSON にするのも、足した行だけ。
+fn send_new_shell(key: &str, session: &Entity<Session>, cx: &mut App) {
+    let s = session.read(cx);
+    let end = s.shell_dropped + s.shell.len();
+    let from = s.shell_sent.get().clamp(s.shell_dropped, end);
+    // 子がいなければ送らない。あとでつながった子には、全部の行が届く
+    if from == end || ipc::child_count(cx) == 0 {
+        s.shell_sent.set(end);
+        return;
+    }
+    let mut lines = Vec::with_capacity(end - from);
+    for line in &s.shell[from - s.shell_dropped..] {
+        match serde_json::to_value(line) {
+            Ok(value) => lines.push(value),
+            Err(error) => {
+                eprintln!("シェルの行を別のウィンドウに送れる形にできませんでした: {error}");
+                return;
+            }
+        }
+    }
+    let added = ShellAdded {
+        dropped: s.shell_dropped,
+        from,
+        lines,
+    };
+    s.shell_sent.set(end);
+    match serde_json::to_value(added) {
+        Ok(event) => ipc::send_event(key, serde_json::json!({ "shell": event }), cx),
+        Err(error) => {
+            eprintln!("シェルの出力を別のウィンドウに送れる形にできませんでした: {error}")
+        }
+    }
 }
 
 /// 子のプロセスが終わったら、そのプロセスのウィンドウとペインを指していたものを外す（持ち主）。

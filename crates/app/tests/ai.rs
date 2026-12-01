@@ -12963,6 +12963,37 @@ fn wait_both(
     pump(a, b);
 }
 
+/// シェルの出力が、古い行を消すほど続いても、写しのシェルは持ち主と同じ行になる。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_mirror_shell_keeps_up_with_long_output(a: &mut TestAppContext, b: &mut TestAppContext) {
+    let _world = start(a);
+    let _child = start_child(a, b);
+    let owner = session(a);
+    a.update(|cx| owner.update(cx, |s, cx| s.set_shell_place(ShellPlace::Docked, cx)));
+    pump(a, b);
+    let shown = |cx: &mut TestAppContext| {
+        read(cx, |s| {
+            let texts: Vec<String> = s.shell.iter().map(|l| l.text.to_string()).collect();
+            (s.shell_dropped, texts)
+        })
+    };
+    // シェルに残す行の数（4000）を超える出力。出している間（終わる前）も、写しに届く
+    let ran =
+        a.update(|cx| owner.update(cx, |s, cx| s.run_user_command("seq 1 9000; sleep 2", cx)));
+    assert!(ran);
+    wait_both(a, b, "の協和による成果と", |s| {
+        s.command_running() && s.shell.iter().any(|l| l.text == "9000")
+    });
+    let (dropped, texts) = shown(a);
+    assert!(dropped > 0, "わが国全土にわたつて");
+    assert_eq!(shown(b), (dropped, texts), "自由のもたらす恵沢を確保し");
+    wait_both(a, b, "政府の行為によつて", |s| {
+        !s.command_running()
+    });
+    assert_eq!(shown(b), shown(a), "恒久の平和を念願し");
+}
+
 /// 写しの会話は、持ち主の会話と同じ中身を出し、写しから送った発言は持ち主の bot が答える。
 #[gpui_kit::test]
 fn a_mirror_chat_shows_the_owner_chat_and_sends_through_it(
