@@ -1882,13 +1882,25 @@ struct Output {
     /// 標準出力と標準エラーを、出た順に
     all: String,
     code: Option<i32>,
-    /// 長くなりすぎて捨てた、先頭の文字の数（`stdout` と `all`）。
-    cut: (usize, usize),
+    /// 長くなりすぎて捨てた途中の部分（`stdout` と `all`）。
+    cut: (Cut, Cut),
+}
+
+/// 長くなりすぎた出力から捨てた、途中の部分。
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+struct Cut {
+    /// 残した先頭の終わり（バイト）。ここから後ろを捨てていく。まだ捨てていなければ `None`。
+    at: Option<usize>,
+    /// 捨てた文字の数。
+    chars: usize,
 }
 
 /// コマンドの出力（[`Output`] の `stdout` と `all`）を持っておく長さ（バイト）。止まらない出力でも、
-/// これを超えたら前を捨てる。AI に渡す結果は、どれも後ろの一部（[`clip_tail`]）だけ。
+/// これを超えたら、先頭（[`OUTPUT_HEAD_BYTES`]）を残して途中を捨てる。AI に渡す結果は、どれも
+/// 後ろの一部（[`clip_tail`]）だけ。
 const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+/// 長い出力でも残す先頭の長さ（バイト）。エージェントの CLI は、会話の ID を最初の行に出す。
+const OUTPUT_HEAD_BYTES: usize = 64 * 1024;
 
 impl Output {
     /// 出力の 1 行を足す。標準出力なら `stdout` にも足す。
@@ -1899,29 +1911,38 @@ impl Output {
         push_capped(&mut self.all, &mut self.cut.1, line);
     }
 
-    /// 捨てた先頭があれば、どれだけ捨てたかを先頭に書く。
+    /// 途中を捨てていれば、捨てた所に、どれだけ捨てたかを書く。
     fn finish(mut self) -> Self {
         for (text, cut) in [(&mut self.stdout, self.cut.0), (&mut self.all, self.cut.1)] {
-            if cut > 0 {
-                text.insert_str(0, &format!("（長いので先頭の {cut} 文字を省略）\n"));
+            if let (Some(at), true) = (cut.at, cut.chars > 0) {
+                text.insert_str(
+                    at,
+                    &format!("（長いので途中の {} 文字を省略）\n", cut.chars),
+                );
             }
         }
         self
     }
 }
 
-/// `text` に 1 行足す。[`MAX_OUTPUT_BYTES`] を超えたら、前の半分を捨て、捨てた文字の数を `cut` に足す。
-fn push_capped(text: &mut String, cut: &mut usize, line: &str) {
+/// `text` に 1 行足す。[`MAX_OUTPUT_BYTES`] を超えたら、先頭の行（[`OUTPUT_HEAD_BYTES`] まで）を残して、
+/// 全体が半分になるまで途中を捨て、捨てた文字の数を `cut` に足す。
+fn push_capped(text: &mut String, cut: &mut Cut, line: &str) {
     text.push_str(line);
     text.push('\n');
-    if text.len() > MAX_OUTPUT_BYTES {
-        let mut at = text.len() - MAX_OUTPUT_BYTES / 2;
-        while !text.is_char_boundary(at) {
-            at += 1;
-        }
-        *cut += text[..at].chars().count();
-        text.drain(..at);
+    if text.len() <= MAX_OUTPUT_BYTES {
+        return;
     }
+    let at = *cut.at.get_or_insert_with(|| {
+        let head = &text[..text.floor_char_boundary(OUTPUT_HEAD_BYTES)];
+        head.rfind('\n').map_or(head.len(), |end| end + 1)
+    });
+    let mut to = (text.len() - MAX_OUTPUT_BYTES / 2).max(at);
+    while !text.is_char_boundary(to) {
+        to += 1;
+    }
+    cut.chars += text[at..to].chars().count();
+    text.drain(at..to);
 }
 
 /// 会話に出している文だけが変わった（書きかけの返事、コマンドの出力）。会話を出している画面
@@ -12622,34 +12643,39 @@ fn cursor_spec(model: &str, key: &str, prompt: String) -> Result<Spec, String> {
 mod tests {
     use super::{
         choices_follow_reply, cursor_spec, is_stop, reroute, Item, Moved, Output, ToolState,
-        MAX_OUTPUT_BYTES,
+        MAX_OUTPUT_BYTES, OUTPUT_HEAD_BYTES,
     };
 
-    /// 止まらない出力でも、持っておく出力は上限の長さまで。前を捨てたら、捨てた文字の数を書く。
+    /// 止まらない出力でも、持っておく出力は上限の長さまで。先頭の行と後ろを残し、途中を捨てたら、
+    /// 捨てた所に捨てた文字の数を書く。
     #[test]
-    fn endless_output_keeps_only_the_tail() {
+    fn endless_output_keeps_the_head_and_the_tail() {
         let mut output = Output::default();
-        let line = "q7xk2mvp本国民".repeat(64);
+        output.push("session id: q7xk2mvp", true);
+        let line = "y9fz3wqd本国民".repeat(64);
         let lines = MAX_OUTPUT_BYTES / line.len() * 3;
         for n in 0..lines {
             output.push(&line, n % 2 == 0);
             assert!(output.all.len() <= MAX_OUTPUT_BYTES);
             assert!(output.stdout.len() <= MAX_OUTPUT_BYTES);
         }
-        output.push("y9fz3wqd", true);
-        let (cut_out, cut_all) = output.cut;
+        output.push("k3vn8rtc", true);
+        let (cut_out, cut_all) = (output.cut.0.chars, output.cut.1.chars);
         assert!(cut_out > 0 && cut_all > 0);
-        // 捨てたのは前だけ。残りと捨てた分で、足した文字の数になる
-        let all_chars = (line.chars().count() + 1) * lines + "y9fz3wqd\n".chars().count();
+        // 捨てたのは途中だけ。残りと捨てた分で、足した文字の数になる
+        let all_chars = "session id: q7xk2mvp\n".chars().count()
+            + (line.chars().count() + 1) * lines
+            + "k3vn8rtc\n".chars().count();
         assert_eq!(cut_all + output.all.chars().count(), all_chars);
         let output = output.finish();
-        assert!(output
-            .all
-            .starts_with(&format!("（長いので先頭の {cut_all} 文字を省略）\n")));
-        assert!(output
-            .stdout
-            .starts_with(&format!("（長いので先頭の {cut_out} 文字を省略）\n")));
-        assert!(output.all.ends_with("y9fz3wqd\n"));
+        for (text, cut) in [(&output.all, cut_all), (&output.stdout, cut_out)] {
+            // 先頭の行から、残した先頭の長さまでの行は残り、その後ろに捨てた文字の数を書く
+            assert!(text.starts_with("session id: q7xk2mvp\n"));
+            let note = format!("\n（長いので途中の {cut} 文字を省略）\n");
+            let at = text.find(&note).expect("捨てた所に書く");
+            assert!(at < OUTPUT_HEAD_BYTES && at > OUTPUT_HEAD_BYTES / 2, "{at}");
+            assert!(text.ends_with("k3vn8rtc\n"));
+        }
 
         // 短い出力は、そのまま
         let mut short = Output::default();
