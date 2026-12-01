@@ -1297,21 +1297,35 @@ fn a_closed_tab_is_not_started_again(cx: &mut TestAppContext) {
 
 // ---- どこに置いたターミナルでも、同じ操作ができる ----
 
-/// ターミナルを置く場所。チャットの横、別のウィンドウ、タスクの画面のペイン。
+/// ターミナルを置く場所。チャットの横、別のウィンドウ、タスクの画面のペイン、別のプロセスのウィンドウ。
 #[derive(Clone, Copy, Debug)]
 enum ShellSpot {
     Docked,
     Window,
     Pane,
+    /// 別のプロセスのシェルだけのウィンドウ。シェルは親のプロセスで動き、ウィンドウは写し。
+    Child,
 }
 
-/// `spot` にシェルの場所を置いて、そのウィンドウを返す。
-fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> AnyWindowHandle {
+/// `spot` にシェルの場所を置いて、そのウィンドウと、ウィンドウがあるアプリを返す。
+fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> (AnyWindowHandle, TestAppContext) {
     let (window, view) = start(cx);
-    match spot {
+    let window = match spot {
         ShellSpot::Docked => {
             open_shell(cx, window);
             window
+        }
+        ShellSpot::Child => {
+            let mut child = cx.new_app();
+            // 本物の子のプロセスは親より先に終わらない。テストが終わるまで、この代わりのアプリも残す
+            std::mem::forget(child.clone());
+            start_child(cx, &mut child);
+            child
+                .update(|cx| malakt_mahoz::child::open_here(&malakt_mahoz::child::Open::Shell, cx))
+                .unwrap();
+            pump(cx, &mut child);
+            let window = *child.update(|cx| cx.windows()).last().unwrap();
+            return (window, child);
         }
         ShellSpot::Window => {
             open_shell(cx, window);
@@ -1339,7 +1353,8 @@ fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> AnyWindowHandle {
             ));
             window
         }
-    }
+    };
+    (window, cx.clone())
 }
 
 macro_rules! every_shell_place {
@@ -1358,6 +1373,10 @@ macro_rules! every_shell_place {
             fn pane(cx: &mut TestAppContext) {
                 $body(cx, ShellSpot::Pane);
             }
+            #[gpui_kit::test]
+            fn another_process_window(cx: &mut TestAppContext) {
+                $body(cx, ShellSpot::Child);
+            }
         }
     };
 }
@@ -1365,7 +1384,8 @@ macro_rules! every_shell_place {
 /// どこに置いたターミナルでも、「＋」でタブを開いて打て、終わったシェルは「再起動」で
 /// 同じタブに起こし直し、× でタブを閉じられる。
 fn a_shell_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
-    let window = shell_place(cx, spot);
+    let (window, mut on) = shell_place(cx, spot);
+    let cx = &mut on;
     ui(cx, window, |window, cx| window.click("term-new", cx));
     assert_eq!(terms(cx, |t| t.tabs.len()), 1);
     wait_text(cx, "$");

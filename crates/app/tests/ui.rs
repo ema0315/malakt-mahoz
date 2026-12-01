@@ -12462,12 +12462,14 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
 
 // ---- どこに置いたタスクの画面でも、同じ操作ができる ----
 
-/// タスクの画面を置く場所。ウィンドウのメインの画面、そのウィンドウのペイン、2 枚目のウィンドウ。
+/// タスクの画面を置く場所。ウィンドウのメインの画面、そのウィンドウのペイン、2 枚目のウィンドウ、
+/// 別のプロセスのウィンドウ。
 #[derive(Clone, Copy, Debug)]
 enum TaskSpot {
     Main,
     Pane,
     Window,
+    Child,
 }
 
 /// 置いたタスクの画面。`root` はそのウィンドウのメインのビュー、`view` は画面そのもの。
@@ -12476,6 +12478,50 @@ struct TaskHere {
     root: Entity<MainView>,
     view: Entity<MainView>,
     pane: Option<u32>,
+    /// 別のプロセスのウィンドウなら、そのプロセスの代わりのアプリ。
+    app: Option<TestAppContext>,
+}
+
+impl TaskHere {
+    /// 置いた画面があるアプリ。画面とそのプロセスのデータベースは、これで触る。
+    fn cx(&self, cx: &TestAppContext) -> TestAppContext {
+        self.app.clone().unwrap_or_else(|| cx.clone())
+    }
+}
+
+thread_local! {
+    /// 別のプロセスのウィンドウのテストで開いた、データベースのファイル。
+    static TASK_DB: std::cell::RefCell<Option<(tempfile::TempDir, std::path::PathBuf)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// `start` を、別のプロセスの代わりのアプリからも開けるファイルのデータベースでする。
+fn start_file(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let mut store = Store::open(&path).unwrap();
+    store.set_due_alert_hour(0).unwrap();
+    cx.update(|cx| malakt_mahoz::init(store, cx));
+    TASK_DB.with(|db| *db.borrow_mut() = Some((dir, path)));
+}
+
+/// 子のプロセスの代わりのアプリを作り、親につないで同じデータベースのファイルを開く。
+fn start_task_child(cx: &mut TestAppContext) -> TestAppContext {
+    let path = TASK_DB.with(|db| {
+        db.borrow()
+            .as_ref()
+            .map(|(_, path)| path.clone())
+            .expect("start_file で始める")
+    });
+    let child = cx.new_app();
+    // 本物の子のプロセスは親より先に終わらない。テストが終わるまで、この代わりのアプリも残す
+    std::mem::forget(child.clone());
+    let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
+    let me = cx.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
+    child.update(|cx| malakt_mahoz::ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
+    child.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
+    cx.run_until_parked();
+    child
 }
 
 /// `spot` に「すべてのタスク」の画面を置く。
@@ -12492,6 +12538,7 @@ fn task_place_sized(cx: &mut TestAppContext, spot: TaskSpot, size: Size<Pixels>)
             root: root.clone(),
             view: root,
             pane: None,
+            app: None,
         },
         TaskSpot::Pane => {
             let id = cx
@@ -12509,6 +12556,7 @@ fn task_place_sized(cx: &mut TestAppContext, spot: TaskSpot, size: Size<Pixels>)
                 root,
                 view,
                 pane: Some(id),
+                app: None,
             }
         }
         TaskSpot::Window => {
@@ -12518,10 +12566,25 @@ fn task_place_sized(cx: &mut TestAppContext, spot: TaskSpot, size: Size<Pixels>)
                 root: view.clone(),
                 view,
                 pane: None,
+                app: None,
+            }
+        }
+        TaskSpot::Child => {
+            let mut child = start_task_child(cx);
+            assert!(child.update(|cx| malakt_mahoz::ipc::is_child(cx)));
+            let (window, view) = open(&mut child, size);
+            TaskHere {
+                window,
+                root: view.clone(),
+                view,
+                pane: None,
+                app: Some(child),
             }
         }
     };
     // 左のメニューは、今のペインの場所を変える
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     ui(cx, here.window, |window, cx| window.click("nav-all", cx));
     cx.update(|cx| assert_eq!(here.view.read(cx).nav, Nav::All));
     here
@@ -12570,13 +12633,21 @@ macro_rules! every_task_place {
                 start(cx);
                 $body(cx, TaskSpot::Window);
             }
+            #[gpui_kit::test]
+            fn another_process_window(cx: &mut TestAppContext) {
+                start_file(cx);
+                $body(cx, TaskSpot::Child);
+            }
         }
     };
 }
 
 /// どこに置いたタスクの画面でも、下の入力欄でタスクを追加でき、題を押すとその画面で詳細が開く。
 fn adds_and_opens_a_task_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut parent = cx.clone();
     let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     click_task_here(cx, &here, "quick-add");
     ui(cx, here.window, |window, cx| {
         window.input("久の平和を", cx);
@@ -12593,6 +12664,8 @@ fn adds_and_opens_a_task_here(cx: &mut TestAppContext, spot: TaskSpot) {
             assert!(here.root.read(cx).panel.is_none());
         }
     });
+    // 別のプロセスのウィンドウで足したタスクも、親のプロセスに出る
+    assert_eq!(all_tasks(&mut parent).len(), 1);
 }
 every_task_place!(
     every_task_place_adds_and_opens_a_task_here,
@@ -12602,6 +12675,8 @@ every_task_place!(
 /// どこに置いたタスクの画面でも、↓ と Enter でタスクを選んで開ける。
 fn keys_pick_and_open_a_task_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     click_task_here(cx, &here, "quick-add");
     for title in ["正当に", "正と信"] {
         ui(cx, here.window, |window, cx| {
@@ -12633,6 +12708,8 @@ every_task_place!(
 /// どこに置いたタスクの画面でも、開いたダイアログは Esc で閉じ、開いている間は一覧がキーを受けない。
 fn a_dialog_here_holds_the_keys(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     click_task_here(cx, &here, "quick-add");
     for title in ["正当に", "正と信"] {
         ui(cx, here.window, |window, cx| {
@@ -12666,6 +12743,8 @@ every_task_place!(
 /// どこに置いたタスクの画面でも、詳細の「…」から詳細を右のペインに出せる。
 fn the_detail_menu_works_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     click_task_here(cx, &here, "quick-add");
     ui(cx, here.window, |window, cx| {
         window.input("久の平和を", cx);
@@ -12701,6 +12780,8 @@ fn a_workspace_works_here(cx: &mut TestAppContext, spot: TaskSpot) {
         })
     });
     let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     let view = here.view.clone();
     let to = ws.clone();
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(to), cx)));
@@ -12744,6 +12825,8 @@ every_task_place!(
 /// 「編集」で本文をその場で書き直せる。
 fn copies_and_edits_a_comment_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     let comment = cx.update(|cx| {
         here.view.update(cx, |v, cx| {
             v.write(cx, |s| {
@@ -12865,6 +12948,8 @@ fn opens_the_newest_comment_from_the_table_here(cx: &mut TestAppContext, spot: T
     use malakt_mahoz::theme::{self, Layout};
     // 表は一覧が広いときだけ出るので、ペインで詳細を横に開いても表が出る広さにする
     let here = task_place_sized(cx, spot, win(3200., 900.));
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     // 重ねる詳細は表の右の列を覆うので、ほかのタスクを開いたまま押せる「一覧と詳細」にする
     cx.update(|cx| theme::apply_layout(&Layout::PATTERNS[1], cx).unwrap());
     // 入らない右の列は出ないので、詳細の横のペインの一覧にもコメント数が入るように担当者を隠す
@@ -13039,6 +13124,8 @@ fn notice_here(cx: &mut TestAppContext, here: &TaskHere) -> Option<String> {
 /// 完了で添えたコメントは、自分の分だけのときも完了報告。
 fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     let (task, me, phj6yuzl) = cx.update(|cx| {
         here.view.update(cx, |v, cx| {
             v.write(cx, |s| {
@@ -13194,6 +13281,8 @@ every_task_place!(
 /// 「コメントして完了」はタスク全体を完了にする。
 fn writes_a_report_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     let task = cx.update(|cx| {
         here.view.update(cx, |v, cx| {
             v.write(cx, |s| {
@@ -13371,6 +13460,8 @@ fn key(others: &'static str, mac: &'static str) -> &'static str {
 /// 書き直し中のコメントにも同じように入る。
 fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     let task = cx.update(|cx| {
         here.view.update(cx, |v, cx| {
             v.write(cx, |s| {
@@ -13504,6 +13595,8 @@ every_task_place!(
 /// どこに置いたタスクの画面でも、`@` の候補は ↑↓ で選び、Enter・Tab で入れ、Esc で閉じる。
 fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     let task = cx.update(|cx| {
         here.view.update(cx, |v, cx| {
             v.write(cx, |s| {
@@ -13620,6 +13713,8 @@ fn drag_select(
 /// コピーすると、見た目の文字ではなく、元の書き方（`**太字**`、改行、`- 箇条書き`、URL）が入る。
 fn markdown_is_copied_as_written_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     let id = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let draft = malakt_core::TaskDraft {
@@ -13716,6 +13811,8 @@ every_task_place!(
 /// 残っていても、そのタスクは担当外のタブに移る。取り消すと未完了のタブに戻る。
 fn finishing_my_share_moves_to_others_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     let (task, me, phj6yuzl) = cx.update(|cx| {
         here.view.update(cx, |v, cx| {
             v.write(cx, |s| {
