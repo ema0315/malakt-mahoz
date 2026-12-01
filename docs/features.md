@@ -4,8 +4,8 @@
 
 - 「テスト」の欄のテストは、どれもリポジトリにあります（`crates/app/tests/places.rs` の `every_feature_in_the_ledger_has_its_tests` が確かめる）。テストのない機能は書けません
 - 機能を足す PR では、テストと一緒にこの台帳に行を足します。テストの名前を変えたら、ここも変えます
-- `every_place_…` のテストは、右・窓・窓のペイン・ペインの 4 か所で同じ操作を確かめます（`crates/app/tests/bot_state.rs` の `every_place!`）
-- `every_task_place_…` はタスクの画面をメイン・ペイン・別の 3 か所に（`crates/app/tests/ui.rs`）、`every_shell_place_…` はターミナルとブラウザを横・ペイン・別の 3 か所に置いて確かめます（`crates/app/tests/term.rs`、`browser.rs`）
+- `every_place_…` のテストは、右・窓・窓のペイン・ペイン・別のプロセスの窓の 5 か所で同じ操作を確かめます（`crates/app/tests/bot_state.rs` の `every_place!`）
+- `every_task_place_…` はタスクの画面をメイン・ペイン・別・別のプロセスの窓の 4 か所に（`crates/app/tests/ui.rs`）、`every_shell_place_…` はターミナルとブラウザを横・ペイン・別・別のプロセスの窓の 4 か所に置いて確かめます（`crates/app/tests/term.rs`、`browser.rs`）
 
 置き場所の書き方:
 
@@ -157,7 +157,7 @@
 | OS のリマインダー連携 | #30 | 設定 | `reminders_follow_tasks_once_chosen`、`reminders_refused_by_the_os_turn_back_off`、`tasks_become_reminders_in_a_list_per_workspace` |
 | ワークスペースの既定値 | #2 | ワークスペースの設定 | `workspace_defaults_fill_new_tasks`、`defaults_fill_a_new_task` |
 | 設定のタスク・ワークスペースのページ | #376 | 設定 | `task_and_workspace_pages_set_the_defaults`、`standard_is_the_old_behavior_and_stores_nothing` |
-| どこに置いたタスクの画面でも同じ操作（追加・開く・キーで選ぶ・ダイアログの下でキーを止める・詳細の「…」） | — | メイン、ペイン、別 | `every_task_place_adds_and_opens_a_task_here`、`every_task_place_picks_and_opens_a_task_with_keys`、`every_task_place_holds_the_keys_under_a_dialog`、`every_task_place_moves_the_detail_from_its_menu` |
+| どこに置いたタスクの画面でも同じ操作（追加・開く・キーで選ぶ・ダイアログの下でキーを止める・詳細の「…」） | — | メイン、ペイン、別、別のプロセス | `every_task_place_adds_and_opens_a_task_here`、`every_task_place_picks_and_opens_a_task_with_keys`、`every_task_place_holds_the_keys_under_a_dialog`、`every_task_place_moves_the_detail_from_its_menu` |
 
 ## ワークスペース
 
@@ -169,7 +169,7 @@
 | アイコン（検索・カテゴリ・自分の画像） | #8 #43 #58 | 左のメニュー | `workspace_icon_is_found_by_search`、`an_image_becomes_a_workspace_icon`、`categories_narrow_the_list` |
 | Ctrl+C でワークスペースのリンクをコピー | #379 | 左のメニュー | `ctrl_c_after_clicking_a_workspace_copies_it` |
 | 左のメニューの畳み・幅・「…」 | #11 #109 #289 | 左のメニュー | `sidebar_toggles_and_keeps_its_width`、`row_more_sits_inside_the_row`、`tree_caret_has_room_to_press` |
-| どこに置いた画面でもワークスペースの既定値・削除の確認・そこへの追加 | — | メイン、ペイン、別 | `every_task_place_handles_its_workspace` |
+| どこに置いた画面でもワークスペースの既定値・削除の確認・そこへの追加 | — | メイン、ペイン、別、別のプロセス | `every_task_place_handles_its_workspace` |
 
 ## ペインとウィンドウ
 
@@ -190,8 +190,9 @@
 | 上のバーの右クリックのメニュー・ロック・最前面 | #144 #200 | どこでも | `header_menu_locks_the_app`、`header_menu_keeps_the_window_on_top`、`the_ai_keeps_windows_on_top` |
 | キー操作の一覧（Ctrl+?） | #213 | どこでも | `keys_help_opens_with_ctrl_question`、`keys_help_opens_in_the_timer_window`、`settings_search_has_every_key` |
 | 動いた所だけ描き直す | #371 | どこでも | `hovering_redraws_only_that_part`、`a_moving_part_draws_only_itself` |
-| bots・並列の会話のウィンドウを別のプロセスで開く（`MALAKT_SPLIT_WINDOWS=1` のとき。会話は親の写しで、操作は親で動く） | — | 窓、別 | `a_mirror_chat_shows_the_owner_chat_and_sends_through_it`、`a_mirror_gets_the_reply_while_it_is_written`、`a_mirror_pane_chat_is_made_by_the_owner`、`a_chat_in_another_process_window_works_like_the_main_one`、`a_list_sends_only_what_changed_from_its_head`、`marked_fields_are_sent_without_the_rest` |
-| 別のプロセスのウィンドウのターミナル（シェルは親で動き、子は親の中身から始めた端末の写しに出力を受け取る。打ったもの・大きさは親へ。ずれたら比べて送り直す） | — | 窓、別 | `a_shell_in_another_process_window_works_like_the_main_one`、`a_replica_started_from_a_dump_shows_the_same_screen`、`a_replica_of_a_full_screen_program_shows_the_same_screen`、`a_replica_sends_what_is_typed_and_its_size_to_the_owner`、`a_replica_that_drifted_is_found_and_restarted`、`a_replica_follows_a_real_shell_and_types_into_it` |
+| ウィンドウを別のプロセスで開く（標準。`MALAKT_SPLIT_WINDOWS=0` のときだけ 1 つのプロセスで開く） | — | 窓、別 | `windows_open_in_their_own_process_unless_turned_off` |
+| bots・並列の会話のウィンドウを別のプロセスで開く（会話は親の写しで、操作は親で動く） | — | 窓、別 | `a_mirror_chat_shows_the_owner_chat_and_sends_through_it`、`a_mirror_gets_the_reply_while_it_is_written`、`a_mirror_pane_chat_is_made_by_the_owner`、`a_chat_in_another_process_window_works_like_the_main_one`、`a_list_sends_only_what_changed_from_its_head`、`marked_fields_are_sent_without_the_rest` |
+| 別のプロセスのウィンドウのターミナル（シェルは親で動き、子は親の中身から始めた端末の写しに出力を受け取る。打ったもの・大きさは親へ。ずれたら比べて送り直す） | — | 窓、別 | `a_shell_in_another_process_window_works_like_the_main_one`、`a_replica_started_from_a_dump_shows_the_same_screen`、`a_replica_of_a_full_screen_program_shows_the_same_screen`、`a_replica_sends_what_is_typed_and_its_size_to_the_owner`、`a_replica_that_drifted_is_found_and_restarted`、`a_mirror_that_missed_output_catches_up_after_it_settles`、`a_replica_follows_a_real_shell_and_types_into_it` |
 | 別のプロセスのウィンドウのブラウザのページ（ページの部品は見せているウィンドウのプロセスに置き、親の AI や操作は子の部品を動かす。ほかのウィンドウが見せている間は「このウィンドウに表示」を出し、取り合わない） | — | 窓、別 | `a_page_in_another_process_window_works_like_the_main_one` |
 | 別のプロセスのウィンドウのロック（どのウィンドウでロック・解除しても全部が同じになる。自動のロックはどのウィンドウの操作からも数え直し、親が決める） | — | 窓、別 | `lock_is_the_same_in_another_process_window` |
 | 別のプロセスのウィンドウとデータベースの変更（書き換えたプロセスがすぐ知らせ、ほかのプロセスが読み直す。タイマーとポモドーロもどのウィンドウでも同じ） | — | 窓、別 | `a_change_in_another_process_window_shows_at_once` |
@@ -231,9 +232,9 @@
 | ダウンロード・PDF・印刷 | #180 #199 #207 #210 #219 | どこでも | `downloads_show_in_the_header_with_a_count`、`ctrl_p_saves_the_page_as_a_pdf`、`print_settings_reach_the_pdf_and_are_remembered`、`the_print_dialog_previews_the_pages`、`pdfs_follow_the_download_rules` |
 | 手元のファイルを開く | #252 | どこでも | `a_local_file_becomes_a_file_url` |
 | アーティファクト | #336 #353 #355 | どこでも | `an_artifact_opens_from_its_task_and_follows_changes`、`an_artifact_opens_from_the_reply_and_the_description`、`artifacts_are_listed_made_edited_and_deleted_by_hand`、`the_artifact_editor_keeps_changes_made_elsewhere`、`an_artifact_page_reads_task_data` |
-| どこに置いたターミナルでも開く・打つ・再起動・閉じる | #388 | 横、ペイン、別 | `every_shell_place_opens_runs_restarts_and_closes` |
-| どこに置いたブラウザでも開く・戻る・読み込み直す・タブを足す | — | 横、ペイン、別 | `every_shell_place_browses` |
-| タスクから開いたページの右にタスクの詳細を並べる（幅・タブごとのタスク・開き直しで戻る・別のウィンドウに出す） | — | 横、ペイン、別 | `every_shell_place_shows_the_task_beside_the_page`、`a_page_remembers_the_task_it_was_opened_from`、`the_task_beside_the_page_comes_back_after_a_restart`、`the_task_beside_the_page_moves_to_its_own_window`、`every_shell_place_takes_esc_in_the_task_beside_the_page`、`every_shell_place_takes_task_keys_in_the_task_beside_the_page`、`the_task_stays_with_its_own_tab_after_a_restart` |
+| どこに置いたターミナルでも開く・打つ・再起動・閉じる | #388 | 横、ペイン、別、別のプロセス | `every_shell_place_opens_runs_restarts_and_closes` |
+| どこに置いたブラウザでも開く・戻る・読み込み直す・タブを足す | — | 横、ペイン、別、別のプロセス | `every_shell_place_browses` |
+| タスクから開いたページの右にタスクの詳細を並べる（幅・タブごとのタスク・開き直しで戻る・別のウィンドウに出す） | — | 横、ペイン、別、別のプロセス | `every_shell_place_shows_the_task_beside_the_page`、`a_page_remembers_the_task_it_was_opened_from`、`the_task_beside_the_page_comes_back_after_a_restart`、`the_task_beside_the_page_moves_to_its_own_window`、`every_shell_place_takes_esc_in_the_task_beside_the_page`、`every_shell_place_takes_task_keys_in_the_task_beside_the_page`、`the_task_stays_with_its_own_tab_after_a_restart` |
 
 ## 見た目と設定
 

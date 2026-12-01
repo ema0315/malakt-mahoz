@@ -329,6 +329,8 @@ struct ParallelShown {
     routine: Option<(String, String, Option<String>)>,
     check_in: Option<String>,
     asked_by: Option<String>,
+    /// 並列の会話に回した、送信待ちだった発言（会話のどの行に出したか。写しの「並列:」の印に使う）。
+    queued: Option<Queued>,
 }
 
 /// 裏で動いている会話の、写しに送る形（写しの画面が読むところだけ）。
@@ -724,6 +726,7 @@ impl ipc::Shared for Session {
                     _ => None,
                 },
                 asked_by: p.asked_by.clone(),
+                queued: p.queued.clone(),
             })
             .collect();
         put(&mut map, "parallel", &parallel);
@@ -844,7 +847,7 @@ impl ipc::Shared for Session {
                         started: p.started,
                         ended: p.ended,
                         after,
-                        queued: None,
+                        queued: p.queued,
                         asking: Vec::new(),
                         asking_watch: Vec::new(),
                         asked_by: p.asked_by,

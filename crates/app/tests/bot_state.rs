@@ -39,6 +39,8 @@ struct World {
     first: AiBot,
     a: AiBot,
     b: AiBot,
+    /// データベースのファイル。別のプロセスの代わりのアプリも、同じファイルを開く（[`Spot::Child`]）。
+    db: Option<(tempfile::TempDir, std::path::PathBuf)>,
 }
 
 impl World {
@@ -87,9 +89,19 @@ fn three_bots(store: &mut Store) -> (AiBot, AiBot, AiBot) {
 }
 
 fn start(cx: &mut TestAppContext) -> World {
-    let mut store = Store::open_in_memory().unwrap();
+    let (dir, path, mut store) = file_store();
     let bots = three_bots(&mut store);
-    start_with(cx, store, bots)
+    let mut world = start_with(cx, store, bots);
+    world.db = Some((dir, path));
+    world
+}
+
+/// ファイルのデータベース。別のプロセスの代わりのアプリからも開ける。
+fn file_store() -> (tempfile::TempDir, std::path::PathBuf, Store) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let store = Store::open(&path).unwrap();
+    (dir, path, store)
 }
 
 fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)) -> World {
@@ -146,6 +158,7 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
         first: bots.0,
         a: bots.1,
         b: bots.2,
+        db: None,
     }
 }
 
@@ -1968,13 +1981,24 @@ enum Spot {
     WindowPane,
     /// タスクの画面を分けたペイン
     MainPane,
+    /// 別のプロセスの bots のウィンドウ（会話は親の写し）
+    Child,
 }
 
-/// 置いた bot の画面。`pane` は、分けたペインに置いたときのペインの番号。
+/// 置いた bot の画面。`pane` は、分けたペインに置いたときのペインの番号。`app` は、別のプロセスに
+/// 置いたときの、そのプロセスの代わりのアプリ。
 struct Here {
     window: AnyWindowHandle,
     pane: Option<u32>,
     chat: Entity<AiPane>,
+    app: Option<TestAppContext>,
+}
+
+impl Here {
+    /// 置いた画面があるアプリ。画面（`window`・`chat`）は、これで触る。
+    fn cx(&self, cx: &TestAppContext) -> TestAppContext {
+        self.app.clone().unwrap_or_else(|| cx.clone())
+    }
 }
 
 /// テストを置き場所ごとに作る。どの置き場所も、新しいアプリから始める。
@@ -1997,6 +2021,10 @@ macro_rules! every_place {
             #[gpui_kit::test]
             fn task_screen_pane(cx: &mut TestAppContext) {
                 $body(cx, Spot::MainPane)
+            }
+            #[gpui_kit::test]
+            fn another_process_window(cx: &mut TestAppContext) {
+                $body(cx, Spot::Child)
             }
         }
     };
@@ -2045,11 +2073,12 @@ fn bot_in_new_pane(
         window,
         pane: Some(id),
         chat,
+        app: None,
     }
 }
 
 /// `spot` に bot `bot` の画面を置く。
-fn place(cx: &mut TestAppContext, spot: Spot, bot: &str) -> Here {
+fn place(cx: &mut TestAppContext, world: &World, spot: Spot, bot: &str) -> Here {
     match spot {
         Spot::Right => {
             let (window, view) = open(cx);
@@ -2059,6 +2088,7 @@ fn place(cx: &mut TestAppContext, spot: Spot, bot: &str) -> Here {
                 window,
                 pane: None,
                 chat,
+                app: None,
             }
         }
         Spot::Window => {
@@ -2069,6 +2099,7 @@ fn place(cx: &mut TestAppContext, spot: Spot, bot: &str) -> Here {
                 window,
                 pane: None,
                 chat,
+                app: None,
             }
         }
         Spot::WindowPane => {
@@ -2084,11 +2115,44 @@ fn place(cx: &mut TestAppContext, spot: Spot, bot: &str) -> Here {
             let (window, view) = open(cx);
             bot_in_new_pane(cx, window, &view, bot)
         }
+        Spot::Child => {
+            set_bot(cx, bot);
+            let mut child = start_child(cx, world);
+            let window = child.update(|cx| {
+                malakt_mahoz::child::open_here(&malakt_mahoz::child::Open::Bots, cx).unwrap();
+                cx.windows()[0]
+            });
+            cx.run_until_parked();
+            let (chat, _) = bots_window_panes(&mut child, window);
+            Here {
+                window,
+                pane: None,
+                chat,
+                app: Some(child),
+            }
+        }
     }
+}
+
+/// 別のプロセスの代わりのアプリを作り、親（`cx`）の子としてつなぐ。データベースは同じファイルを開く。
+fn start_child(cx: &mut TestAppContext, world: &World) -> TestAppContext {
+    let (_, path) = world.db.as_ref().expect("ファイルのデータベースで始める");
+    let child = cx.new_app();
+    // 本物の子のプロセスは親より先に終わらない。テストが終わるまで、この代わりのアプリも残す
+    std::mem::forget(child.clone());
+    let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
+    let me = cx.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
+    child.update(|cx| malakt_mahoz::ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
+    child
+        .update(|cx| malakt_mahoz::init_with(Store::open(path).unwrap(), world.config.clone(), cx));
+    cx.run_until_parked();
+    child
 }
 
 /// 置いた画面の中に `id` の部品があるか。
 fn found_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::ElementId>) -> bool {
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     let id = id.into();
     let mut found = false;
     ui(cx, here.window, |window, _| {
@@ -2105,6 +2169,8 @@ fn found_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::Elem
 
 /// 置いた画面の中の `id` の部品を押す。
 fn click_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::ElementId>) {
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     let id = id.into();
     ui(cx, here.window, |window, cx| match here.pane {
         Some(pane) => window.within(("pane", pane as usize)).click(id.clone(), cx),
@@ -2114,6 +2180,8 @@ fn click_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::Elem
 
 /// 置いた画面の会話の一覧を出す（広い画面では、はじめから左に並んでいる）。
 fn show_chats_here(cx: &mut TestAppContext, here: &Here) {
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     if !found_here(cx, here, "ai-chats-search") {
         click_here(cx, here, "ai-chats");
         // 狭い画面では、一覧は横から出てくる。出きってから押す
@@ -2126,6 +2194,8 @@ fn show_chats_here(cx: &mut TestAppContext, here: &Here) {
 
 /// 置いた画面の入力欄に書いて送る。
 fn say_here(cx: &mut TestAppContext, here: &Here, text: &str) {
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     let chat = here.chat.clone();
     ui(cx, here.window, |window, cx| {
         chat.update(cx, |pane, cx| pane.focus_input(window, cx));
@@ -2136,6 +2206,8 @@ fn say_here(cx: &mut TestAppContext, here: &Here, text: &str) {
 
 /// 置いた画面が出している会話と bot。
 fn shown_here(cx: &mut TestAppContext, here: &Here) -> (String, Option<String>) {
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     cx.update(|cx| {
         let chat = here.chat.read(cx);
         (chat.pane_chat(cx), chat.pane_bot(cx))
@@ -2144,6 +2216,8 @@ fn shown_here(cx: &mut TestAppContext, here: &Here) -> (String, Option<String>) 
 
 /// 置いた画面の会話が答え終わるまで待つ。
 fn wait_here(cx: &mut TestAppContext, here: &Here, what: &str) {
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     let talk = cx.update(|cx| here.chat.read(cx).session().clone());
     for _ in 0..1500 {
         cx.run_until_parked();
@@ -2181,7 +2255,7 @@ fn two_saved_chats(cx: &mut TestAppContext, world: &World) -> (String, String) {
 fn lists_every_chat_and_opens_it_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let (a_chat, b_chat) = two_saved_chats(cx, &world);
-    let here = place(cx, spot, &world.first.id.clone());
+    let here = place(cx, &world, spot, &world.first.id.clone());
     show_chats_here(cx, &here);
     assert!(found_here(cx, &here, ("ai-chat-row", 0usize)), "{spot:?}");
     assert!(found_here(cx, &here, ("ai-chat-row", 1usize)), "{spot:?}");
@@ -2209,7 +2283,7 @@ every_place!(
 /// どこに置いた bot の画面でも、会話の一覧の上の bot を押すと、その場所の bot が替わる。
 fn switches_its_bot_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
-    let here = place(cx, spot, &world.first.id.clone());
+    let here = place(cx, &world, spot, &world.first.id.clone());
     let order: Vec<String> = bots(cx).into_iter().map(|b| b.id).collect();
     for bot in [&world.a.id, &world.b.id, &world.first.id] {
         show_chats_here(cx, &here);
@@ -2223,7 +2297,7 @@ every_place!(every_place_switches_its_bot_here, switches_its_bot_here);
 /// どこに置いた bot の画面でも、「新しいチャット」でその bot の空の会話になり、前の会話は一覧に残る。
 fn starts_a_new_chat_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
-    let here = place(cx, spot, &world.a.id.clone());
+    let here = place(cx, &world, spot, &world.a.id.clone());
     world.say_back("はい");
     say_here(cx, &here, "その権威は");
     wait_here(cx, &here, "憲法を確定");
@@ -2234,7 +2308,8 @@ fn starts_a_new_chat_here(cx: &mut TestAppContext, spot: Spot) {
     assert_ne!(now, old, "{spot:?}: らす恵沢を確保し");
     assert_eq!(bot.as_ref(), Some(&world.a.id), "{spot:?}: 同じ bot 愛する");
     assert!(
-        cx.update(|cx| here.chat.read(cx).session().read(cx).items.is_empty()),
+        here.cx(cx)
+            .update(|cx| here.chat.read(cx).session().read(cx).items.is_empty()),
         "{spot:?}: する諸国"
     );
     assert!(
@@ -2248,7 +2323,7 @@ every_place!(every_place_starts_a_new_chat_here, starts_a_new_chat_here);
 fn deletes_a_chat_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let (a_chat, b_chat) = two_saved_chats(cx, &world);
-    let here = place(cx, spot, &world.first.id.clone());
+    let here = place(cx, &world, spot, &world.first.id.clone());
     show_chats_here(cx, &here);
     // 新しい順なので、秘書の会話は 2 つ目
     click_here(cx, &here, ("ai-chat-delete", 1usize));
@@ -2302,7 +2377,10 @@ fn faded(before: &[Painted], now: &[Painted], skip: Bounds<gpui_kit::Pixels>) ->
 /// 毎コマの絵（面の場所と色）を比べ、ポインターの近く以外の面が変わらないことを確かめる。
 fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
-    let here = place(cx, spot, &world.first.id.clone());
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    // ここからは、置いた画面があるアプリで操作する
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     for text in ["はい", "を保持しよう", "と偏狭を地"] {
         world.say_back(text);
         say_here(cx, &here, text);
@@ -2451,7 +2529,10 @@ every_place!(
 /// 置いた場所の画面全体を作り直していて、bot が動く間、どのウィンドウもかくかくした。
 fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
-    let here = place(cx, spot, &world.first.id.clone());
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    // ここからは、置いた画面があるアプリで操作する
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     for text in ["はい", "を保持しよう", "と偏狭を地"] {
         world.say_back(text);
         say_here(cx, &here, text);
@@ -2840,7 +2921,7 @@ fn a_pane_bot_takes_its_parallel_chat_back_as_a_follow_up(cx: &mut TestAppContex
 /// 止めずに並列の会話として始まる。発言には並列の会話へのリンクが付き、結果はその場所の会話に届く。
 /// 動いている並列の会話は、発言の「続きにする」でその場所の会話の続きに戻せる。
 fn sends_a_waiting_follow_up_to_parallel_here(cx: &mut TestAppContext, spot: Spot) {
-    let mut store = Store::open_in_memory().unwrap();
+    let (dir, path, mut store) = file_store();
     let bots = three_bots(&mut store);
     let one = store
         .create_task(
@@ -2852,13 +2933,15 @@ fn sends_a_waiting_follow_up_to_parallel_here(cx: &mut TestAppContext, spot: Spo
         )
         .unwrap()
         .id;
-    let world = start_with(cx, store, bots);
-    let here = place(cx, spot, &world.a.id.clone());
-    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    let mut world = start_with(cx, store, bots);
+    world.db = Some((dir, path));
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
     let talking = |cx: &mut TestAppContext, f: &dyn Fn(&Session) -> bool| {
         for _ in 0..1500 {
             cx.run_until_parked();
-            if cx.update(|cx| f(talk.read(cx))) {
+            if on.update(|cx| f(talk.read(cx))) {
                 return true;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -2872,8 +2955,8 @@ fn sends_a_waiting_follow_up_to_parallel_here(cx: &mut TestAppContext, spot: Spo
         "{spot:?}: が国民に存"
     );
 
-    let shown = |cx: &mut TestAppContext, text: &str| {
-        cx.update(|cx| {
+    let shown = |_: &mut TestAppContext, text: &str| {
+        on.update(|cx| {
             talk.read(cx)
                 .items
                 .iter()
@@ -2963,12 +3046,14 @@ fn attaches_a_pasted_comment_link_here(cx: &mut TestAppContext, spot: Spot) {
                 .unwrap()
         })
     });
-    let here = place(cx, spot, &world.a.id.clone());
+    let here = place(cx, &world, spot, &world.a.id.clone());
     world.say_back("関係を支配");
     let link = malakt_core::commentlink::url(&comment.id);
     say_here(cx, &here, &format!("{link} これで進めて"));
     wait_here(cx, &here, "憲法を確定");
-    let items = cx.update(|cx| here.chat.read(cx).session().read(cx).items.clone());
+    let items = here
+        .cx(cx)
+        .update(|cx| here.chat.read(cx).session().read(cx).items.clone());
     match &items[0] {
         Item::Refs(refs) => {
             assert_eq!(refs.len(), 1, "{spot:?}");
@@ -3021,7 +3106,10 @@ fn copies_markdown_as_written_here(cx: &mut TestAppContext, spot: Spot) {
     use gpui_kit::test::{TestEventExt, TestQueryExt};
     use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
     let world = start(cx);
-    let here = place(cx, spot, &world.first.id.clone());
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    // ここからは、置いた画面があるアプリで操作する
+    let mut on = here.cx(cx);
+    let cx = &mut on;
     world.say_back(MARKDOWN_REPLY);
     say_here(cx, &here, "うにす");
     wait_here(cx, &here, "憲法を確定");

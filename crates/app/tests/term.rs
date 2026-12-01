@@ -113,12 +113,16 @@ fn screen(cx: &mut TestAppContext) -> Snapshot {
 
 /// シェルは別のプロセスなので、条件がそろうまで待つ。
 fn wait(cx: &mut TestAppContext, what: &str, f: impl Fn(&Terms) -> bool) {
+    let mirror = terms(cx, |t| t.is_mirror());
     for _ in 0..1500 {
         cx.run_until_parked();
         if terms(cx, &f) {
             return;
         }
         std::thread::sleep(Duration::from_millis(10));
+        if mirror {
+            pass_time(cx);
+        }
     }
     let shown = terms(cx, |t| {
         t.active_tab().map(|tab| tab.terminal.snapshot().text())
@@ -1297,21 +1301,35 @@ fn a_closed_tab_is_not_started_again(cx: &mut TestAppContext) {
 
 // ---- どこに置いたターミナルでも、同じ操作ができる ----
 
-/// ターミナルを置く場所。チャットの横、別のウィンドウ、タスクの画面のペイン。
+/// ターミナルを置く場所。チャットの横、別のウィンドウ、タスクの画面のペイン、別のプロセスのウィンドウ。
 #[derive(Clone, Copy, Debug)]
 enum ShellSpot {
     Docked,
     Window,
     Pane,
+    /// 別のプロセスのシェルだけのウィンドウ。シェルは親のプロセスで動き、ウィンドウは写し。
+    Child,
 }
 
-/// `spot` にシェルの場所を置いて、そのウィンドウを返す。
-fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> AnyWindowHandle {
+/// `spot` にシェルの場所を置いて、そのウィンドウと、ウィンドウがあるアプリを返す。
+fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> (AnyWindowHandle, TestAppContext) {
     let (window, view) = start(cx);
-    match spot {
+    let window = match spot {
         ShellSpot::Docked => {
             open_shell(cx, window);
             window
+        }
+        ShellSpot::Child => {
+            let mut child = cx.new_app();
+            // 本物の子のプロセスは親より先に終わらない。テストが終わるまで、この代わりのアプリも残す
+            std::mem::forget(child.clone());
+            start_child(cx, &mut child);
+            child
+                .update(|cx| malakt_mahoz::child::open_here(&malakt_mahoz::child::Open::Shell, cx))
+                .unwrap();
+            pump(cx, &mut child);
+            let window = *child.update(|cx| cx.windows()).last().unwrap();
+            return (window, child);
         }
         ShellSpot::Window => {
             open_shell(cx, window);
@@ -1339,7 +1357,8 @@ fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> AnyWindowHandle {
             ));
             window
         }
-    }
+    };
+    (window, cx.clone())
 }
 
 macro_rules! every_shell_place {
@@ -1358,6 +1377,10 @@ macro_rules! every_shell_place {
             fn pane(cx: &mut TestAppContext) {
                 $body(cx, ShellSpot::Pane);
             }
+            #[gpui_kit::test]
+            fn another_process_window(cx: &mut TestAppContext) {
+                $body(cx, ShellSpot::Child);
+            }
         }
     };
 }
@@ -1365,7 +1388,8 @@ macro_rules! every_shell_place {
 /// どこに置いたターミナルでも、「＋」でタブを開いて打て、終わったシェルは「再起動」で
 /// 同じタブに起こし直し、× でタブを閉じられる。
 fn a_shell_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
-    let window = shell_place(cx, spot);
+    let (window, mut on) = shell_place(cx, spot);
+    let cx = &mut on;
     ui(cx, window, |window, cx| window.click("term-new", cx));
     assert_eq!(terms(cx, |t| t.tabs.len()), 1);
     wait_text(cx, "$");
@@ -1428,6 +1452,12 @@ fn ui_in(
     ui(b, window, |_, _| {});
 }
 
+/// 待っている間に、テストの時計も本当の時間と同じだけ進める。写しが持ち主と中身を比べるのは、
+/// 出力が落ち着いてからの時計の待ち（出力を受け取り始めた切れ目のずれは、これで直す）。
+fn pass_time(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(Duration::from_millis(10));
+}
+
 /// 親（`a`）と子（`b`）のターミナルの一覧が `f` を満たすまで待つ。シェルは別のプロセス。
 fn wait_two(
     a: &mut TestAppContext,
@@ -1444,6 +1474,7 @@ fn wait_two(
             return;
         }
         std::thread::sleep(Duration::from_millis(10));
+        pass_time(a);
     }
     let shown = |cx: &mut TestAppContext| {
         terms(cx, |t| {
@@ -1488,6 +1519,52 @@ fn active_text(t: &Terms) -> String {
     t.active_tab()
         .map(|tab| tab.terminal.snapshot().text())
         .unwrap_or_default()
+}
+
+/// 写しが持ち主の出力を受け取りそこねても（受け取り始めた切れ目で、持ち主が読んだまま
+/// 解釈を待っていた分など）、出力が落ち着いたあとで中身を比べて送り直してもらい、同じ画面になる。
+#[gpui_kit::test]
+fn a_mirror_that_missed_output_catches_up_after_it_settles(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let _main = start(a);
+    let window = start_child(a, b);
+    ui_in(a, b, window, |window, cx| window.click("ai-toggle", cx));
+    ui_in(a, b, window, |window, cx| window.click("ai-menu", cx));
+    ui_in(a, b, window, |window, cx| {
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    });
+    ui_in(a, b, window, |window, cx| window.click("term-new", cx));
+    wait_two(a, b, "国民に由来し", |owner, mirror| {
+        active_text(owner).contains('$') && active_text(mirror) == active_text(owner)
+    });
+    // 写しだけ画面を消す。持ち主の画面にはプロンプトが残る（受け取りそこねたのと同じ）
+    b.update(|cx| {
+        let terms = term::shared(cx);
+        let tab = terms.read(cx).active_tab().unwrap().terminal.clone();
+        tab.feed(malakt_term::Feed::Bytes(b"\x1b[2J\x1b[H"));
+    });
+    assert_ne!(
+        terms(b, active_text),
+        terms(a, active_text),
+        "写しの画面が消えていない"
+    );
+    // 次の出力のあと、落ち着いてから比べ、ずれた写しに中身を送り直す
+    ui_in(a, b, window, |window, cx| {
+        window.click_with_modifiers("term-screen", Modifiers::shift(), cx);
+    });
+    run(b, window, "echo q7xk2mvp");
+    wait_two(
+        a,
+        b,
+        "その福利は国民がこれを享受する",
+        |owner, mirror| {
+            active_text(owner).contains("q7xk2mvp") && active_text(mirror) == active_text(owner)
+        },
+    );
 }
 
 /// 別のプロセスのウィンドウのターミナルも、メインと同じように使える。シェルは持ち主の
