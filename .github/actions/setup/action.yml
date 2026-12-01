@@ -1,0 +1,33 @@
+name: setup
+description: ビルドに必要な OS のライブラリと、mise で管理しているツールを入れる
+inputs:
+  cache-prefix:
+    description: Rust のキャッシュのキーの頭。変えると、そのジョブは前のキャッシュを使わずにビルドし直す
+    default: v0-rust
+runs:
+  using: composite
+  steps:
+    - name: Linux のライブラリを入れる
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          clang pkg-config libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+          libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev \
+          libssl-dev libasound2-dev libzstd-dev libwebkit2gtk-4.1-dev libgtk-3-dev
+    - uses: jdx/mise-action@v2
+    - name: rustfmt と clippy を入れる
+      shell: bash
+      run: mise exec -- rustup component add rustfmt clippy
+    # テストが落ちたときもビルドしたものを残す。残さないと、次も依存クレートを全部ビルドし直す
+    - uses: Swatinem/rust-cache@v2
+      with:
+        prefix-key: ${{ inputs.cache-prefix }}
+        cache-on-failure: true
+    # ただし取り消された実行（新しい push・タイムアウト）では残さない。ビルドの途中で止まった
+    # キャッシュが先に保存されると、同じキーは上書きされないので、そのあとの実行がずっと
+    # 依存クレートをビルドし直す。落ちたときだけ、ジョブの最後の手順で true に戻す
+    - name: 取り消されたときはキャッシュを残さない
+      shell: bash
+      run: echo "CACHE_ON_FAILURE=false" >> "$GITHUB_ENV"
