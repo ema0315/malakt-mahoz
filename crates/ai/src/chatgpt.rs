@@ -599,7 +599,15 @@ impl SignIn {
         stream.set_nonblocking(false).ok()?;
         stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
         let mut line = String::new();
-        BufReader::new(&stream).read_line(&mut line).ok()?;
+        let mut reader = BufReader::new(&stream);
+        reader.read_line(&mut line).ok()?;
+        // ヘッダーを空行まで読んでから答える。読み残したまま閉じると、送っている途中の
+        // ブラウザにはつなぎが切られた（RST）ように見え、返した文が届かない
+        let mut header = String::new();
+        while reader.read_line(&mut header).ok()? > 0 && !header.trim().is_empty() {
+            header.clear();
+        }
+        drop(reader);
         let target = line.split_whitespace().nth(1).unwrap_or_default();
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         if path != CALLBACK_PATH {
@@ -1042,6 +1050,38 @@ mod tests {
             .wait(&AtomicBool::new(true), Duration::from_secs(10))
             .unwrap_err()
             .contains("キャンセル"));
+    }
+
+    #[test]
+    fn a_request_sent_in_pieces_gets_its_whole_answer() {
+        let keys = MemoryKeys::default();
+        let sign_in = SignIn::begin(&keys).unwrap();
+        let redirect = redirect_of(&sign_in);
+        let browser = std::thread::spawn(move || {
+            // ヘッダーが遅れて届いても、戻り先は読み終えてから答える
+            let rest = redirect.strip_prefix("http://").unwrap();
+            let (host, _) = rest.split_once('/').unwrap();
+            let mut stream = TcpStream::connect(host).unwrap();
+            stream.write_all(b"GET /favicon.ico HTTP/1.1\r\n").unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            stream
+                .write_all(format!("host: {host}\r\n").as_bytes())
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            stream.write_all(b"accept: */*\r\n\r\n").unwrap();
+            let mut page = String::new();
+            stream.read_to_string(&mut page).unwrap();
+            assert!(page.contains("404"), "{page}");
+            browse(&format!("{redirect}?code=c&state=other"))
+        });
+        let error = sign_in
+            .wait(&AtomicBool::new(false), Duration::from_secs(10))
+            .unwrap_err();
+        assert!(error.contains("このサインインのものではありません"));
+        assert!(browser
+            .join()
+            .unwrap()
+            .contains("このサインインのものではありません"));
     }
 
     fn signed_in(keys: &MemoryKeys, client: &str) {
