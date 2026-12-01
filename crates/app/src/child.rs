@@ -21,6 +21,8 @@ pub enum Open {
     Bots,
     /// 並列の会話のウィンドウ。開く会話
     Threads(String),
+    /// シェルの場所（ターミナルとブラウザのタブ）だけのウィンドウ
+    Shell,
 }
 
 impl Open {
@@ -28,12 +30,14 @@ impl Open {
         match self {
             Open::Bots => "bots".to_owned(),
             Open::Threads(chat) => format!("threads:{chat}"),
+            Open::Shell => "shell".to_owned(),
         }
     }
 
     pub fn parse(arg: &str) -> Option<Self> {
         match arg {
             "bots" => Some(Open::Bots),
+            "shell" => Some(Open::Shell),
             _ => arg
                 .strip_prefix("threads:")
                 .map(|chat| Open::Threads(chat.to_owned())),
@@ -124,7 +128,7 @@ pub fn run(what: &str, store: malakt_core::Store) -> Result<()> {
 }
 
 /// このプロセスで開く。開いたウィンドウは、bot の会話に知らせる（親がそこを指せるように）。
-fn open_here(open: &Open, cx: &mut App) -> Result<()> {
+pub fn open_here(open: &Open, cx: &mut App) -> Result<()> {
     match open {
         Open::Bots => {
             let handle = crate::open_ai_window(PaneMode::ChatWindow, cx)?;
@@ -133,6 +137,27 @@ fn open_here(open: &Open, cx: &mut App) -> Result<()> {
             handle.update(cx, |_, window, _| window.activate_window())?;
         }
         Open::Threads(chat) => crate::open_threads_in(chat, false, cx)?,
+        Open::Shell => {
+            let handle = crate::open_ai_window(PaneMode::ShellWindow, cx)?;
+            let at = ipc::win_ref(handle, cx);
+            crate::ai::shared(cx).update(cx, |s, cx| {
+                s.set_shell_place(crate::ai::ShellPlace::Window(at), cx)
+            });
+            handle.update(cx, |_, window, _| window.activate_window())?;
+        }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Open;
+
+    #[test]
+    fn every_window_survives_the_command_line() {
+        for open in [Open::Bots, Open::Threads("q7zt3wkp".into()), Open::Shell] {
+            assert_eq!(Open::parse(&open.arg()), Some(open));
+        }
+        assert_eq!(Open::parse("m2vx8rjd"), None);
+    }
 }
