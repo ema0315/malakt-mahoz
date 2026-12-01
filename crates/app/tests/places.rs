@@ -87,13 +87,13 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
         "lib.rs",
         "open_ai_window_anywhere",
         2,
-        "別ウィンドウを開く",
+        "人間相互の関係を支配する",
     ),
     (
         "child.rs",
         "open_here",
         2,
-        "別ウィンドウを開く",
+        "平和を愛する諸国民",
     ),
     (
         "lib.rs",

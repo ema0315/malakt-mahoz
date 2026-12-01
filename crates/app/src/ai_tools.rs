@@ -11,6 +11,7 @@ use malakt_ai::wire::ToolDef;
 use malakt_core::view::{self, AssigneeFilter, DueFormat, Priority, Sort, Tab};
 use malakt_core::{archive, Status};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 use crate::ai::{Session, Watch, WATCH_MINUTES};
 use crate::state::{Column, MainView, Modal, Nav};
@@ -296,17 +297,137 @@ fn required<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
 #[derive(Default)]
 struct Views {
     list: Vec<(AnyWindowHandle, WeakEntity<MainView>)>,
+    /// このプロセスのタスクの画面のウィンドウを、最後に使った回（[`Views::tick`] の値）。
+    local_at: u64,
+    /// 別のプロセスのタスクの画面のウィンドウを最後に使ったときの、そのプロセスと回（親）。
+    remote: Option<(u64, u64)>,
+    /// 使った順を比べるための数。
+    tick: u64,
+    /// 別のプロセスに頼んで、答えを待っている画面のツール（親）。番号ごとの、頼んだプロセスと答えの送り先。
+    pending: HashMap<u64, (u64, ViewAnswer)>,
+    next: u64,
 }
+
+type ViewAnswer = async_channel::Sender<Result<String, String>>;
 
 impl Global for Views {}
 
 /// メインのウィンドウを登録する。手前に出たときにも呼び、いちばん後ろを最近のものにする。
+/// 別のプロセスのウィンドウなら、親にも知らせる（AI の画面の操作が、そのウィンドウに届くように）。
 pub fn register(window: AnyWindowHandle, view: WeakEntity<MainView>, cx: &mut App) {
     let views = cx.default_global::<Views>();
     views
         .list
         .retain(|(_, v)| v.entity_id() != view.entity_id() && v.upgrade().is_some());
     views.list.push((window, view));
+    views.tick += 1;
+    views.local_at = views.tick;
+    if crate::ipc::is_child(cx) {
+        crate::ipc::send_note(Some(0), "ai.view_used", json!({}), cx);
+    }
+}
+
+/// 別のプロセスのウィンドウで、AI の画面のツールを動かせるようにする。アプリを起動したときに呼ぶ。
+pub fn init(cx: &mut App) {
+    crate::ipc::on_note(
+        "ai.view_used",
+        |_, from, cx| {
+            let views = cx.default_global::<Views>();
+            views.tick += 1;
+            views.remote = Some((from, views.tick));
+        },
+        cx,
+    );
+    // 親から頼まれた画面のツールを、このプロセスのウィンドウで動かして答える（子）
+    crate::ipc::on_note(
+        "ai.view_tool",
+        |body, from, cx| {
+            let id = body.get("id").and_then(Value::as_u64).unwrap_or(0);
+            let name = body.get("name").and_then(Value::as_str).unwrap_or_default();
+            let args = body.get("args").cloned().unwrap_or(Value::Null);
+            let result = run_view_tool(name, &args, cx);
+            let answer = match result {
+                Ok(text) => json!({ "id": id, "ok": text }),
+                Err(error) => json!({ "id": id, "error": error }),
+            };
+            if !crate::ipc::send_note(Some(from), "ai.view_done", answer, cx) {
+                eprintln!("画面のツールの結果を、アプリに返せませんでした");
+            }
+        },
+        cx,
+    );
+    crate::ipc::on_note(
+        "ai.view_done",
+        |body, from, cx| {
+            let id = body.get("id").and_then(Value::as_u64).unwrap_or(0);
+            let views = cx.default_global::<Views>();
+            let Some((proc, answer)) = views.pending.remove(&id) else {
+                return;
+            };
+            if proc != from {
+                return;
+            }
+            let result = match (body.get("ok"), body.get("error")) {
+                (Some(Value::String(text)), _) => Ok(text.clone()),
+                (_, Some(Value::String(error))) => Err(error.clone()),
+                _ => Err("別のウィンドウから、画面のツールの結果を読めませんでした".to_owned()),
+            };
+            // 待っていた側がもう終わっていれば、渡す先がない
+            let _ = answer.try_send(result);
+        },
+        cx,
+    );
+    crate::ipc::on_child_gone(
+        |proc, cx| {
+            let views = cx.default_global::<Views>();
+            if views.remote.is_some_and(|(p, _)| p == proc) {
+                views.remote = None;
+            }
+            let gone: Vec<u64> = views
+                .pending
+                .iter()
+                .filter(|(_, (p, _))| *p == proc)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in gone {
+                if let Some((_, answer)) = views.pending.remove(&id) {
+                    // 待っていた側がもう終わっていれば、渡す先がない
+                    let _ = answer.try_send(Err(
+                        "画面のツールを動かしていたウィンドウが閉じられました".to_owned(),
+                    ));
+                }
+            }
+        },
+        cx,
+    );
+}
+
+/// AI の画面のツールを、別のプロセスのウィンドウで動かすなら、そのプロセスに頼んで答えの受け口を返す（親）。
+/// いちばん最近使ったタスクの画面のウィンドウが、別のプロセスにあるとき。このプロセスで動かすなら `None`。
+pub fn run_view_tool_elsewhere(
+    name: &str,
+    args: &Value,
+    cx: &mut App,
+) -> Option<async_channel::Receiver<Result<String, String>>> {
+    if crate::ipc::is_child(cx) {
+        return None;
+    }
+    // このプロセスのタスクの画面を、あとから使っていれば、そこで動かす
+    let views = cx.default_global::<Views>();
+    let (proc, at) = views.remote?;
+    if at < views.local_at {
+        return None;
+    }
+    views.next += 1;
+    let id = views.next;
+    let (tx, rx) = async_channel::bounded(1);
+    views.pending.insert(id, (proc, tx));
+    let asked = json!({ "id": id, "name": name, "args": args });
+    if !crate::ipc::send_note(Some(proc), "ai.view_tool", asked, cx) {
+        cx.default_global::<Views>().pending.remove(&id);
+        return None;
+    }
+    Some(rx)
 }
 
 /// 操作を届けるウィンドウ。手前にあるメインのウィンドウか、いちばん最近使ったもの。

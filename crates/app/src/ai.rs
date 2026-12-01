@@ -11657,6 +11657,15 @@ impl Session {
             };
         }
         if crate::ai_tools::is_view_tool(name) {
+            // いちばん最近使ったタスクの画面が別のプロセスのウィンドウなら、そのプロセスで動かす
+            let elsewhere =
+                cx.update(|cx| crate::ai_tools::run_view_tool_elsewhere(name, &call.args, cx));
+            if let Some(answer) = elsewhere {
+                return match answer.recv().await {
+                    Ok(result) => Ok(result.map_err(ToolError::Failed)),
+                    Err(_) => failed("画面のツールが終わる前に、ウィンドウが閉じられました".into()),
+                };
+            }
             let result = cx.update(|cx| crate::ai_tools::run_view_tool(name, &call.args, cx));
             return Ok(result.map_err(ToolError::Failed));
         }

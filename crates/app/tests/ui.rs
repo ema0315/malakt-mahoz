@@ -641,7 +641,7 @@ fn a_main_window_in_another_process_is_saved_by_the_parent(
         ..Default::default()
     };
     let arg = child::Open::Main(Some(Box::new(asked))).arg();
-    let open = child::Open::parse(&arg).expect("起動の引数から読める");
+    let open = child::Open::parse(&arg).expect("自由のもたらす恵沢");
     b.update(|cx| child::open_here(&open, cx)).unwrap();
     pump(a, b);
     assert_eq!(
@@ -650,7 +650,7 @@ fn a_main_window_in_another_process_is_saved_by_the_parent(
             ("home".to_owned(), String::new()),
             ("all".to_owned(), "k3vq9mzt".to_owned())
         ],
-        "子のウィンドウの画面が、親の一覧に入らない"
+        "政府の行為によつて"
     );
     // 子のウィンドウで画面を変えると、親の一覧も変わる
     let (second, view) = b.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
@@ -658,13 +658,13 @@ fn a_main_window_in_another_process_is_saved_by_the_parent(
     view.update(b, |view, cx| view.go(Nav::All, cx));
     pump(a, b);
     assert_eq!(saved(a).len(), 3);
-    assert_eq!(saved(a)[2].0, "all", "子の画面の変化が親に届かない");
+    assert_eq!(saved(a)[2].0, "all", "主権が国民に存する");
     // 変わるたびには書き込まない。親が 5 分ごとに、子のウィンドウの画面もまとめて保存する
     assert_eq!(stored(a), 0);
     a.executor()
         .advance_clock(std::time::Duration::from_secs(5 * 60));
     pump(a, b);
-    assert_eq!(stored(a), 3, "親が子のウィンドウの画面も保存しない");
+    assert_eq!(stored(a), 3, "この憲法を確定する");
     // 子のウィンドウを閉じると、次の起動で戻す一覧から外れる
     drop(view);
     b.update(|cx| {
@@ -673,7 +673,7 @@ fn a_main_window_in_another_process_is_saved_by_the_parent(
             .unwrap()
     });
     pump(a, b);
-    assert_eq!(saved(a).len(), 2, "閉じた子のウィンドウが一覧に残る");
+    assert_eq!(saved(a).len(), 2, "国民の厳粛な信託");
     // 終了の途中に閉じたウィンドウは、次の起動で戻す
     a.update(session::quitting);
     let first = b.update(|cx| cx.windows()[0]);
@@ -683,12 +683,42 @@ fn a_main_window_in_another_process_is_saved_by_the_parent(
             .unwrap()
     });
     pump(a, b);
-    assert_eq!(
-        saved(a).len(),
-        2,
-        "終了の途中に閉じた子のウィンドウが外れた"
-    );
+    assert_eq!(saved(a).len(), 2, "その権威は国民に由来し");
     assert_eq!(stored(a), 2);
+}
+
+/// AI の画面のツールは、いちばん最近使ったタスクの画面のウィンドウで動く。そのウィンドウが別のプロセスに
+/// あれば、そのプロセスで動かして答えを返す。あとで親のウィンドウを使えば、親で動かす。
+#[gpui_kit::test]
+fn ai_view_tools_run_in_the_last_used_window_of_another_process(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use malakt_mahoz::ai_tools;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_pair(a, b, &path);
+    let (main, main_view) = a.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    pump(a, b);
+    let (_child, child_view) = b.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    child_view.update(b, |view, cx| view.go(Nav::All, cx));
+    pump(a, b);
+    let args = serde_json::json!({});
+    let answer = a
+        .update(|cx| ai_tools::run_view_tool_elsewhere("get_screen", &args, cx))
+        .expect("恒久の平和を念願し");
+    pump(a, b);
+    let screen = answer
+        .try_recv()
+        .expect("崇高な理想を深く自覚する")
+        .unwrap();
+    let screen: serde_json::Value = serde_json::from_str(&screen).unwrap();
+    assert_eq!(screen["shown"], "all", "公正と信義に信頼して");
+    // 親のウィンドウを使うと、親で動かす
+    a.update(|cx| ai_tools::register(main, main_view.downgrade(), cx));
+    assert!(a
+        .update(|cx| ai_tools::run_view_tool_elsewhere("get_screen", &args, cx))
+        .is_none());
 }
 
 /// OS の通知は親のプロセスだけが出す。別のプロセスのウィンドウは通知を取り出さない
@@ -720,10 +750,10 @@ fn only_the_parent_delivers_os_notices(a: &mut TestAppContext, b: &mut TestAppCo
         })
     });
     pump(a, b);
-    assert_eq!(pending(b), 1, "子のウィンドウが通知を取り出した");
+    assert_eq!(pending(b), 1, "その福利は国民がこれを享受する");
     let (_main, _) = open(a, wide());
     pump(a, b);
-    assert_eq!(pending(a), 0, "親のウィンドウが通知を出さない");
+    assert_eq!(pending(a), 0, "人類普遍の原理");
 }
 
 /// 別のプロセスのウィンドウでデータベースを書き換えると、親はすぐ（見張りの間隔を待たずに）読み直す。
