@@ -24,7 +24,7 @@
 bot・タスク・ワークスペース・会話の一覧・ターミナルは、どこに置いても（タスクの画面の右、ペイン、bots のウィンドウ、そのペイン、別ウィンドウ）同じ部品・同じ関数で同じことができる。「メインのチャット」「右のチャットだけの機能」は作らない（[docs/subjects.md](docs/subjects.md)）。
 
 - 置き場所（`PaneMode`）を機能の分岐に使わない。使ってよい関数は `crates/app/tests/places.rs` の `ALLOWED` だけで、増やすとそのテストで止まる。
-- bot の会話の操作は `AiPane` の「置き場所によらない bot の会話の操作」に書き、`crates/app/tests/bot_state.rs` の `every_place!` で、別のプロセスのウィンドウを含む 5 か所を確かめる。タスク・ワークスペースは `every_task_place!`（`tests/ui.rs`）、ターミナル・ブラウザは `every_shell_place!`（`tests/term.rs`・`tests/browser.rs`）で 3 か所を確かめる。
+- bot の会話の操作は `AiPane` の「置き場所によらない bot の会話の操作」に書き、`crates/app/tests/bot_state.rs` の `every_place!` で、別のプロセスのウィンドウを含む 5 か所を確かめる。タスク・ワークスペースは `every_task_place!`（`tests/ui.rs`）、ターミナル・ブラウザは `every_shell_place!`（`tests/term.rs`・`tests/browser.rs`）で、別のプロセスのウィンドウを含む 4 か所を確かめる。
 - 機能を足す・作り直す PR では、[機能台帳](docs/features.md) にテストと一緒に書く。機能のコードを変えてテストも台帳も変えないブランチは、push の前に止まる（`.githooks/features`。機能が変わらない変更だけ `MALAKT_FEATURES=ok`）。
 
 ## 保存するものを足す・変えるとき

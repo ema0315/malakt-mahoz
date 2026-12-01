@@ -3591,21 +3591,79 @@ fn an_artifact_page_reads_task_data(cx: &mut TestAppContext) {
 
 // ---- どこに置いたブラウザでも、同じ操作ができる ----
 
-/// シェルの場所（ブラウザのタブ）を置く場所。チャットの横、別のウィンドウ、タスクの画面のペイン。
+/// シェルの場所（ブラウザのタブ）を置く場所。チャットの横、別のウィンドウ、タスクの画面のペイン、
+/// 別のプロセスのウィンドウ。
 #[derive(Clone, Copy, Debug)]
 enum ShellSpot {
     Docked,
     Window,
     Pane,
+    /// 別のプロセスのシェルだけのウィンドウ。タブの一覧は親の写しで、ページの部品はそのプロセスに置く。
+    Child,
+}
+
+thread_local! {
+    /// 別のプロセスのウィンドウのテストで開いた、データベースのファイル。
+    static SHELL_DB: std::cell::RefCell<Option<(tempfile::TempDir, std::path::PathBuf)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// `spot` のテストを始める。別のプロセスのウィンドウなら、子からも開けるファイルのデータベースにする。
+fn start_for(cx: &mut TestAppContext, spot: ShellSpot) -> World {
+    match spot {
+        ShellSpot::Child => {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("data.sqlite3");
+            let store = Store::open(&path).unwrap();
+            SHELL_DB.with(|db| *db.borrow_mut() = Some((dir, path)));
+            start(cx, store)
+        }
+        _ => start(cx, Store::open_in_memory().unwrap()),
+    }
+}
+
+/// 置いたシェルの場所。`app` はウィンドウがあるアプリ、`world` は別のプロセスなら、そのプロセスの
+/// ページの部品の記録。
+struct ShellHere {
+    window: AnyWindowHandle,
+    app: TestAppContext,
+    world: Option<World>,
 }
 
 /// `spot` にシェルの場所を置いて、そのウィンドウを返す。
-fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> AnyWindowHandle {
+fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> ShellHere {
     let (window, view) = open(cx);
-    match spot {
+    let window = match spot {
         ShellSpot::Docked => {
             open_shell(cx, window);
             window
+        }
+        ShellSpot::Child => {
+            let path = SHELL_DB.with(|db| {
+                db.borrow()
+                    .as_ref()
+                    .map(|(_, path)| path.clone())
+                    .expect("start_for で始める")
+            });
+            let mut child = cx.new_app();
+            // 本物の子のプロセスは親より先に終わらない。テストが終わるまで、この代わりのアプリも残す
+            std::mem::forget(child.clone());
+            let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
+            let me = cx.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
+            child
+                .update(|cx| malakt_mahoz::ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
+            let world = start(&mut child, Store::open(&path).unwrap());
+            child
+                .update(|cx| malakt_mahoz::child::open_here(&malakt_mahoz::child::Open::Shell, cx))
+                .unwrap();
+            pump(cx, &mut child);
+            let window = *child.update(|cx| cx.windows()).last().unwrap();
+            assert!(terms(&mut child, |t| t.is_mirror()));
+            return ShellHere {
+                window,
+                app: child,
+                world: Some(world),
+            };
         }
         ShellSpot::Window => {
             open_shell(cx, window);
@@ -3633,6 +3691,11 @@ fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> AnyWindowHandle {
             ));
             window
         }
+    };
+    ShellHere {
+        window,
+        app: cx.clone(),
+        world: None,
     }
 }
 
@@ -3652,6 +3715,10 @@ macro_rules! every_shell_place {
             fn pane(cx: &mut TestAppContext) {
                 $body(cx, ShellSpot::Pane);
             }
+            #[gpui_kit::test]
+            fn another_process_window(cx: &mut TestAppContext) {
+                $body(cx, ShellSpot::Child);
+            }
         }
     };
 }
@@ -3659,8 +3726,11 @@ macro_rules! every_shell_place {
 /// どこに置いたブラウザでも、「＋」でタブを開いて URL を打つと開き、戻る・読み込み直す・
 /// タブを閉じるができる。
 fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let window = shell_place(cx, spot);
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
     ui(cx, window, |window, cx| window.click("browser-new", cx));
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     ui(cx, window, |window, cx| {
@@ -3741,8 +3811,11 @@ fn shown(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -> 
 /// どこに置いたブラウザでも、タスクから開いたページの右にそのタスクの詳細を並べられる。
 /// 詳細は詳細だけのペインと同じ部品で、コメントを書け、× で並べるのをやめてもページは残る。
 fn the_task_shows_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let window = shell_place(cx, spot);
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
     let id = task_with_url(cx, "レビュー", "https://ij8nrifm.example/pull/1");
     cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, _| {
@@ -4114,8 +4187,10 @@ fn a_deleted_task_beside_the_page_says_so(cx: &mut TestAppContext) {
 /// ページの右の詳細で書き直している題名は、Esc で取り消す。ウィンドウの画面の詳細は閉じない。
 /// もう一度 Esc を押しても、右の詳細は並んだまま。
 fn esc_stays_in_the_task_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
-    let _world = start(cx, Store::open_in_memory().unwrap());
-    let window = shell_place(cx, spot);
+    let _world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
     let id = task_with_url(cx, "レビュー", "https://ij8nrifm.example/pull/1");
     open_page_for(cx, window, "https://ij8nrifm.example/pull/1", &id);
     ui(cx, window, |window, cx| window.click("browser-task", cx));
@@ -4216,8 +4291,10 @@ fn the_task_beside_the_page_opens_its_parent(cx: &mut TestAppContext) {
 /// ページの右の詳細で押したタスクのキーは、その詳細のタスクに効く。F2 で題名を書き直し、
 /// Ctrl+C でそのタスクのリンクをコピーする。ウィンドウの画面で開いている別のタスクには効かない。
 fn task_keys_work_in_the_task_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
-    let _world = start(cx, Store::open_in_memory().unwrap());
-    let window = shell_place(cx, spot);
+    let _world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
     let id = task_with_url(cx, "レビュー", "https://ij8nrifm.example/pull/1");
     open_page_for(cx, window, "https://ij8nrifm.example/pull/1", &id);
     ui(cx, window, |window, cx| window.click("browser-task", cx));
