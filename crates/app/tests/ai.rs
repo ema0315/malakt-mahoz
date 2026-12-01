@@ -6615,6 +6615,86 @@ fn the_shell_of_the_ai_tab_can_be_chosen(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| term::ai_shell(cx)), standard);
 }
 
+/// 止まらない出力のコマンドを動かしても、出力は画面に届き続け、シェルに残る行は上限までで、
+/// 強制終了で止まる。いちばん下の行が描ける。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn endless_output_stays_bounded_and_can_be_stopped(cx: &mut TestAppContext) {
+    let _world = start(cx);
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    open_shell(cx, window);
+    ui(cx, window, |window, cx| {
+        window.click("ai-shell-input", cx);
+        window.input("yes q7xk2mvp", cx);
+        window.press("enter", cx);
+    });
+    // 古い行が消えていくほど、出力が届き続ける
+    wait(cx, "のために", |s| s.shell_dropped > 20_000);
+    let (lines, last) = read(cx, |s| {
+        (s.shell.len(), s.shell.last().map(|l| l.text.to_string()))
+    });
+    assert!(lines <= 5000, "{lines}");
+    assert_eq!(last.as_deref(), Some("q7xk2mvp"));
+    ui(cx, window, |window, cx| window.click("ai-shell-kill", cx));
+    wait(cx, "われらとわれら", |s| !s.busy);
+    let lines = read(cx, |s| s.shell.len());
+    assert!(lines <= 5000, "{lines}");
+    // 行はどれも 1 行に収まる。残っている最後の行まで折り返してあり、いちばん下が見えている
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-shell-line", lines - 1)).visible());
+        assert!(window.try_find(("ai-shell-line", lines)).is_none());
+    });
+}
+
+/// 上へスクロールして読んでいる間に古い行が消えても、読んでいる行は動かない。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn reading_above_stays_put_while_old_lines_go(cx: &mut TestAppContext) {
+    let _world = start(cx);
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    open_shell(cx, window);
+    ui(cx, window, |window, cx| {
+        window.click("ai-shell-input", cx);
+        window.input("seq 1 3000; sleep 2; seq 3001 7000", cx);
+        window.press("enter", cx);
+    });
+    wait(cx, "ことを確認", |s| s.shell.len() > 3000);
+    // いちばん上に見えている行の番号（行はどれも 1 行に収まるので、番号は消した行の数 + 位置）
+    let top = |cx: &mut TestAppContext| {
+        let rows = read(cx, |s| s.shell.len());
+        let dropped = read(cx, |s| s.shell_dropped);
+        let mut first = None;
+        ui(cx, window, |window, _| {
+            first = (0..rows).find(|ix| {
+                window
+                    .try_find(("ai-shell-line", *ix))
+                    .is_some_and(|row| row.visible())
+            });
+        });
+        dropped + first.expect("見えている行がある")
+    };
+    ui(cx, window, |_, _| {});
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    let bar = visual
+        .debug_bounds("scrollbar-ai-shell")
+        .expect("シェルのスクロールバーがある");
+    // ホイールで上へ
+    visual.simulate_event(gpui_kit::ScrollEvent {
+        position: bar.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(2000.))),
+        ..Default::default()
+    });
+    let before = top(cx);
+    assert!(before > 1, "{before}");
+    wait(cx, "ことを確認", |s| !s.busy);
+    // 読んでいた行より前の行が消えた
+    let dropped = read(cx, |s| s.shell_dropped);
+    assert!(dropped > 0 && dropped < before, "{dropped} {before}");
+    assert_eq!(top(cx), before);
+}
+
 /// シェルの出力をドラッグで選んで、Ctrl+C でコピーできる。選んでいなければ、Ctrl+C はコピーしない。
 #[gpui_kit::test]
 fn shell_output_can_be_selected_and_copied(cx: &mut TestAppContext) {
