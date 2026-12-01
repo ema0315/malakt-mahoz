@@ -12,10 +12,11 @@ fn fail(why: String) -> std::io::Error {
 }
 
 use crate::ipc::{self, host};
+use crate::session::WindowState;
 use crate::PaneMode;
 
 /// 子のプロセスで開くもの。起動の引数（`--window` の次）にする。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Open {
     /// bots のウィンドウ
     Bots,
@@ -23,6 +24,8 @@ pub enum Open {
     Threads(String),
     /// シェルの場所（ターミナルとブラウザのタブ）だけのウィンドウ
     Shell,
+    /// タスクの画面のウィンドウ（メインのウィンドウのほかに開くもの）。開く画面と、ペインの配置
+    Main(Option<Box<WindowState>>),
 }
 
 impl Open {
@@ -31,6 +34,14 @@ impl Open {
             Open::Bots => "bots".to_owned(),
             Open::Threads(chat) => format!("threads:{chat}"),
             Open::Shell => "shell".to_owned(),
+            Open::Main(None) => "main".to_owned(),
+            Open::Main(Some(state)) => match serde_json::to_string(state) {
+                Ok(json) => format!("main:{json}"),
+                Err(error) => {
+                    eprintln!("開く画面を起動の引数にできませんでした: {error}");
+                    "main".to_owned()
+                }
+            },
         }
     }
 
@@ -38,9 +49,20 @@ impl Open {
         match arg {
             "bots" => Some(Open::Bots),
             "shell" => Some(Open::Shell),
-            _ => arg
-                .strip_prefix("threads:")
-                .map(|chat| Open::Threads(chat.to_owned())),
+            "main" => Some(Open::Main(None)),
+            _ => {
+                if let Some(json) = arg.strip_prefix("main:") {
+                    return match serde_json::from_str::<WindowState>(json) {
+                        Ok(state) => Some(Open::Main(Some(Box::new(state)))),
+                        Err(error) => {
+                            eprintln!("開く画面を読めませんでした: {error}");
+                            None
+                        }
+                    };
+                }
+                arg.strip_prefix("threads:")
+                    .map(|chat| Open::Threads(chat.to_owned()))
+            }
         }
     }
 }
@@ -64,8 +86,19 @@ pub fn open_elsewhere(what: &Open, cx: &mut App) -> Result<bool> {
 
 /// 子から頼まれたウィンドウを、子のプロセスで開く（親）。
 pub fn serve(cx: &mut App) {
+    crate::session::serve_children(cx);
     ipc::on_window(
-        |note, _, cx| {
+        |note, from, cx| {
+            if let Some(from) = from {
+                if crate::session::take_from_child(&note, from, cx) {
+                    return;
+                }
+            }
+            // 子のウィンドウで「終了」した。アプリ全体を終わらせる
+            if note.get("quit").is_some() {
+                crate::quit_app(cx);
+                return;
+            }
             let Some(what) = note.get("spawn").and_then(|v| v.as_str()) else {
                 return;
             };
@@ -145,6 +178,10 @@ pub fn open_here(open: &Open, cx: &mut App) -> Result<()> {
             });
             handle.update(cx, |_, window, _| window.activate_window())?;
         }
+        Open::Main(state) => {
+            let (handle, _) = crate::open_window_with(state.as_deref().cloned(), cx)?;
+            handle.update(cx, |_, window, _| window.activate_window())?;
+        }
     }
     Ok(())
 }
@@ -155,9 +192,23 @@ mod tests {
 
     #[test]
     fn every_window_survives_the_command_line() {
-        for open in [Open::Bots, Open::Threads("q7zt3wkp".into()), Open::Shell] {
+        let state = crate::session::WindowState {
+            nav: "ws:k3vq9mzt".into(),
+            panel: Some("x8rd2wnf".into()),
+            task: true,
+            bounds: Some([12., 34., 560., 780.]),
+            ..Default::default()
+        };
+        for open in [
+            Open::Bots,
+            Open::Threads("q7zt3wkp".into()),
+            Open::Shell,
+            Open::Main(None),
+            Open::Main(Some(Box::new(state))),
+        ] {
             assert_eq!(Open::parse(&open.arg()), Some(open));
         }
+        assert_eq!(Open::parse("main:{"), None);
         assert_eq!(Open::parse("m2vx8rjd"), None);
     }
 }

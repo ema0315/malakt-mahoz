@@ -612,6 +612,120 @@ fn lock_is_the_same_in_another_process_window(a: &mut TestAppContext, b: &mut Te
     );
 }
 
+/// 追加のタスクの画面のウィンドウを、別のプロセスで開ける。画面の状態は親が受け取って保存し
+/// （子はデータベースに書かない）、次の起動で戻す。子のウィンドウを閉じると一覧から外れ、
+/// 終了の途中に閉じたものは次の起動で戻すので残す。
+#[gpui_kit::test]
+fn a_main_window_in_another_process_is_saved_by_the_parent(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use malakt_mahoz::{child, session};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_pair(a, b, &path);
+    a.update(child::serve);
+    let (_main, _) = a.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    pump(a, b);
+    let saved = |cx: &mut TestAppContext| -> Vec<(String, String)> {
+        cx.update(|cx| session::saved(cx))
+            .into_iter()
+            .map(|s| (s.nav, s.q))
+            .collect()
+    };
+    let stored = |cx: &mut TestAppContext| cx.update(|cx| session::stored(cx)).len();
+    // 親から頼まれた画面で、子のプロセスに開く
+    let asked = session::WindowState {
+        nav: "all".into(),
+        q: "k3vq9mzt".into(),
+        ..Default::default()
+    };
+    let arg = child::Open::Main(Some(Box::new(asked))).arg();
+    let open = child::Open::parse(&arg).expect("起動の引数から読める");
+    b.update(|cx| child::open_here(&open, cx)).unwrap();
+    pump(a, b);
+    assert_eq!(
+        saved(a),
+        [
+            ("home".to_owned(), String::new()),
+            ("all".to_owned(), "k3vq9mzt".to_owned())
+        ],
+        "子のウィンドウの画面が、親の一覧に入らない"
+    );
+    // 子のウィンドウで画面を変えると、親の一覧も変わる
+    let (second, view) = b.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    pump(a, b);
+    view.update(b, |view, cx| view.go(Nav::All, cx));
+    pump(a, b);
+    assert_eq!(saved(a).len(), 3);
+    assert_eq!(saved(a)[2].0, "all", "子の画面の変化が親に届かない");
+    // 変わるたびには書き込まない。親が 5 分ごとに、子のウィンドウの画面もまとめて保存する
+    assert_eq!(stored(a), 0);
+    a.executor()
+        .advance_clock(std::time::Duration::from_secs(5 * 60));
+    pump(a, b);
+    assert_eq!(stored(a), 3, "親が子のウィンドウの画面も保存しない");
+    // 子のウィンドウを閉じると、次の起動で戻す一覧から外れる
+    drop(view);
+    b.update(|cx| {
+        second
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap()
+    });
+    pump(a, b);
+    assert_eq!(saved(a).len(), 2, "閉じた子のウィンドウが一覧に残る");
+    // 終了の途中に閉じたウィンドウは、次の起動で戻す
+    a.update(session::quitting);
+    let first = b.update(|cx| cx.windows()[0]);
+    b.update(|cx| {
+        first
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap()
+    });
+    pump(a, b);
+    assert_eq!(
+        saved(a).len(),
+        2,
+        "終了の途中に閉じた子のウィンドウが外れた"
+    );
+    assert_eq!(stored(a), 2);
+}
+
+/// OS の通知は親のプロセスだけが出す。別のプロセスのウィンドウは通知を取り出さない
+/// （どちらも取り出すと、同じ通知が 2 回出ることがある）。
+#[gpui_kit::test]
+fn only_the_parent_delivers_os_notices(a: &mut TestAppContext, b: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_pair(a, b, &path);
+    let pending = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .undelivered_notices()
+                .unwrap()
+                .len()
+        })
+    };
+    // 親のウィンドウを開く前に、子のウィンドウで通知を作る
+    let (_child, _) = open(b, wide());
+    pump(a, b);
+    b.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .add_bot_check_in_notice("q7xk2mvp", "m2vx8rjd", "w9tz4bnc", "h5pk7qse")
+                .unwrap();
+            cx.notify();
+        })
+    });
+    pump(a, b);
+    assert_eq!(pending(b), 1, "子のウィンドウが通知を取り出した");
+    let (_main, _) = open(a, wide());
+    pump(a, b);
+    assert_eq!(pending(a), 0, "親のウィンドウが通知を出さない");
+}
+
 /// 別のプロセスのウィンドウでデータベースを書き換えると、親はすぐ（見張りの間隔を待たずに）読み直す。
 /// 親が書き換えると、子もすぐ読み直す。タイマーとポモドーロも、どのウィンドウで動かしても同じ。
 #[gpui_kit::test]

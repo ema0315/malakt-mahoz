@@ -65,6 +65,10 @@ pub enum WinOp {
     Activate,
     /// 閉じる
     Close,
+    /// メインのウィンドウと一緒に最小化する。自分で最小化してあるウィンドウは、そのまま
+    Tuck,
+    /// [`WinOp::Tuck`] で最小化したウィンドウを戻す
+    Untuck,
 }
 
 /// ウィンドウを手前に出す・閉じる。このプロセスのウィンドウならすぐ動かし、ほかのプロセスの
@@ -74,12 +78,37 @@ pub fn window_op(r: WinRef, op: WinOp, cx: &mut App) -> bool {
         let Some(handle) = local_window(r, cx) else {
             return false;
         };
-        return handle
-            .update(cx, |_, window, _| match op {
-                WinOp::Activate => window.activate_window(),
-                WinOp::Close => window.remove_window(),
-            })
-            .is_ok();
+        let untuck = op == WinOp::Untuck && ipc(cx).tucked.remove(&r);
+        let tucked = handle.update(cx, |_, window, _| match op {
+            WinOp::Activate => {
+                window.activate_window();
+                false
+            }
+            WinOp::Close => {
+                window.remove_window();
+                false
+            }
+            WinOp::Tuck => {
+                let open = !crate::is_minimized(window);
+                if open {
+                    window.minimize_window();
+                }
+                open
+            }
+            WinOp::Untuck => {
+                if untuck {
+                    window.activate_window();
+                }
+                false
+            }
+        });
+        let Ok(tucked) = tucked else {
+            return false;
+        };
+        if tucked {
+            ipc(cx).tucked.insert(r);
+        }
+        return true;
     }
     let ask = serde_json::json!({ "window": r, "op": op });
     let state = ipc(cx);
@@ -164,6 +193,7 @@ type Maker = Rc<dyn Fn(&str, &mut App) -> bool>;
 type Handler = Rc<dyn Fn(Value, Option<u64>, &mut App)>;
 type OnReady = Box<dyn FnOnce(&mut App)>;
 type OnChildGone = Rc<dyn Fn(u64, &mut App)>;
+type NoteHandler = Rc<dyn Fn(Value, u64, &mut App)>;
 
 /// 持ち主として共有しているもの。
 struct Owned {
@@ -219,11 +249,15 @@ struct Ipc {
     ready: bool,
     /// ほかのプロセスで開いているウィンドウ。親は子から知らせを受けて持ち、子には親が配る。
     remote_windows: HashSet<WinRef>,
+    /// メインのウィンドウと一緒に最小化した、このプロセスのウィンドウ（[`WinOp::Tuck`]）。
+    tucked: HashSet<WinRef>,
     on_ready: Vec<OnReady>,
     /// 子が終わったときに呼ぶもの（親）。
     on_child_gone: Vec<OnChildGone>,
     /// 今動かしている操作を送ってきた子（親）。
     calling: Option<u64>,
+    /// プロセスの間の知らせ（[`send_note`]）を、名前ごとに受け取るもの。
+    notes: HashMap<String, NoteHandler>,
 }
 
 impl Global for Ipc {}
@@ -600,6 +634,10 @@ fn from_child(id: u64, msg: Msg, cx: &mut App) {
             }
         }
         Msg::Window(note) => {
+            if note.get("note").is_some() {
+                route_note(note, cx);
+                return;
+            }
             if note.get("op").is_some() {
                 // 子からのウィンドウへの頼み。親のウィンドウなら動かし、ほかの子のものなら回す
                 run_window_op(&note, cx);
@@ -676,6 +714,58 @@ pub fn on_ask(handler: impl Fn(Value, Option<u64>, &mut App) + 'static, cx: &mut
     ipc(cx).on_ask = Some(Rc::new(handler));
 }
 
+/// ほかのプロセスに、名前 `topic` の知らせを送る。`to` はプロセスの番号（親は 0）で、`None` なら
+/// 自分のほかの全部のプロセス。子から子へは親が回す。受け取る側は [`on_note`] で受ける。
+/// どこにも送れなければ `false`。
+pub fn send_note(to: Option<u64>, topic: &str, body: Value, cx: &mut App) -> bool {
+    let from = here(cx);
+    if to == Some(from) {
+        return false;
+    }
+    route_note(
+        serde_json::json!({ "note": topic, "to": to, "from": from, "body": body }),
+        cx,
+    )
+}
+
+/// ほかのプロセスからの、名前 `topic` の知らせを受け取る。`handler` には中身と、送ったプロセスの番号が届く。
+pub fn on_note(topic: &str, handler: impl Fn(Value, u64, &mut App) + 'static, cx: &mut App) {
+    ipc(cx).notes.insert(topic.to_owned(), Rc::new(handler));
+}
+
+/// 知らせを宛先へ回す。子は自分の出したものを親へ送る。親は宛先の子へ回し、自分宛てなら受け取る。
+fn route_note(note: Value, cx: &mut App) -> bool {
+    let me = here(cx);
+    let from = note.get("from").and_then(Value::as_u64).unwrap_or(0);
+    let to = note.get("to").and_then(Value::as_u64);
+    if let Some(parent) = ipc(cx).parent.clone() {
+        return from == me && parent.send(Msg::Window(note));
+    }
+    let mut sent = false;
+    for child in &ipc(cx).children {
+        if child.id != from && to.is_none_or(|to| to == child.id) {
+            sent |= child.peer.send(Msg::Ask(note.clone()));
+        }
+    }
+    if from != me && to.is_none_or(|to| to == me) {
+        dispatch_note(note, cx);
+        sent = true;
+    }
+    sent
+}
+
+/// 届いた知らせを、その名前の受け取り手に渡す。
+fn dispatch_note(note: Value, cx: &mut App) {
+    let topic = note.get("note").and_then(Value::as_str).unwrap_or_default();
+    let from = note.get("from").and_then(Value::as_u64).unwrap_or(0);
+    let Some(handler) = ipc(cx).notes.get(topic).cloned() else {
+        eprintln!("ほかのウィンドウから、受け取り手のない知らせが届きました: {topic}");
+        return;
+    };
+    let body = note.get("body").cloned().unwrap_or(Value::Null);
+    handler(body, from, cx);
+}
+
 /// 親に、子のウィンドウの様子を知らせる（子）。
 pub fn tell_parent(note: Value, cx: &mut App) -> bool {
     ipc(cx)
@@ -717,6 +807,10 @@ fn from_parent(msg: Msg, cx: &mut App) {
             }
         }
         Msg::Ask(ask) => {
+            if ask.get("note").is_some() {
+                dispatch_note(ask, cx);
+                return;
+            }
             if ask.get("op").is_some() {
                 run_window_op(&ask, cx);
                 return;

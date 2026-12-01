@@ -253,6 +253,11 @@ impl Db {
         (pending, made > 0)
     }
 
+    /// 別のプロセスのウィンドウの写しか（ロックと通知は親のプロセスが持つ）。
+    pub fn is_remote(&self) -> bool {
+        self.remote
+    }
+
     /// ほかのプロセス（完了チケットのコマンドなど）がデータベースを書き換えたか。
     pub fn changed_outside(&mut self) -> bool {
         let version = self.store.data_version().unwrap_or(self.data_version);

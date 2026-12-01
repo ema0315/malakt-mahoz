@@ -732,3 +732,187 @@ fn pane_tabs_are_dropped_on_another_window(cx: &mut TestAppContext) {
         assert_eq!(v.children[&id].read(cx).nav, Nav::All);
     });
 }
+
+// ---- 別のプロセスのウィンドウ ----
+
+/// 親（`a`）と子（`b`）のプロセスを、同じデータベースでつなぐ。
+fn start_pair(a: &mut TestAppContext, b: &mut TestAppContext) -> (Seed, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let seed = {
+        let mut s = Store::open(&path).unwrap();
+        let festival = s.create_workspace(None, "民は恒").unwrap().id;
+        let sports = s.create_workspace(None, "するこ").unwrap().id;
+        for title in ["することを決", "の協和による"] {
+            s.add_task_in(Some(&festival), title).unwrap();
+        }
+        s.add_task_in(Some(&sports), "言しこの憲法").unwrap();
+        Seed { festival, sports }
+    };
+    let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
+    a.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
+    let me = a.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
+    b.update(|cx| malakt_mahoz::ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
+    b.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
+    pump(a, b);
+    (seed, dir)
+}
+
+fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
+    for _ in 0..4 {
+        a.run_until_parked();
+        b.run_until_parked();
+    }
+}
+
+/// 押し始めたウィンドウ（`a` の `window`）から、`to`（そのウィンドウから見た位置）までマウスを動かす。
+/// 動かし始めたところで、ほかのプロセスとのやりとりを落ち着かせる（ウィンドウの位置を聞く）。
+fn drag_across(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+    window: AnyWindowHandle,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+) {
+    {
+        let mut v = VisualTestContext::from_window(window, a);
+        v.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        v.update(|window, cx| window.render_frame(cx));
+        v.simulate_mouse_move(
+            from + point(px(20.), px(0.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        v.update(|window, cx| window.render_frame(cx));
+    }
+    pump(a, b);
+    {
+        let mut v = VisualTestContext::from_window(window, a);
+        v.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        v.update(|window, cx| window.render_frame(cx));
+    }
+    pump(a, b);
+}
+
+fn release(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+    window: AnyWindowHandle,
+    at: Point<Pixels>,
+) {
+    {
+        let mut v = VisualTestContext::from_window(window, a);
+        v.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        v.run_until_parked();
+    }
+    pump(a, b);
+}
+
+/// ほかのプロセスのウィンドウへも、タスクをドラッグして落とせる。動かしている間はそのウィンドウに
+/// 落とし先とタイトルが出て、離すとその行のワークスペースへ移る。元のウィンドウへ戻ると、見せるのをやめる。
+#[gpui_kit::test]
+fn tasks_are_dragged_to_a_window_of_another_process(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let (seed, _dir) = start_pair(a, b);
+    let size = win(1200., 800.);
+    let (left, from_view) = open(a, Point::default(), size, Nav::Workspace(seed.festival));
+    let origin = point(size.width + px(40.), px(60.));
+    let (right, to_view) = open(b, origin, size, Nav::Workspace(seed.sports.clone()));
+    pump(a, b);
+    let from = center(a, left, ("title", 0usize));
+    let row = center(b, right, ("title", 0usize));
+    drag_across(a, b, left, from, row + origin);
+    b.update(|cx| {
+        let d = to_view
+            .read(cx)
+            .task_drop
+            .clone()
+            .expect("子のウィンドウに落とし先が出ない");
+        assert_eq!(d.title.as_ref(), "することを決");
+        assert_eq!(d.over, Some(DropTarget::Row(0)));
+    });
+    // 元のウィンドウへ戻ると、子のウィンドウは見せるのをやめる
+    {
+        let mut v = VisualTestContext::from_window(left, a);
+        v.simulate_mouse_move(from, MouseButton::Left, Modifiers::default());
+        v.update(|window, cx| window.render_frame(cx));
+    }
+    pump(a, b);
+    assert!(b.update(|cx| to_view.read(cx).task_drop.is_none()));
+    {
+        let mut v = VisualTestContext::from_window(left, a);
+        v.simulate_mouse_move(row + origin, MouseButton::Left, Modifiers::default());
+        v.update(|window, cx| window.render_frame(cx));
+    }
+    pump(a, b);
+    release(a, b, left, row + origin);
+    ui(b, right, |_, _| {});
+    ui(a, left, |_, _| {});
+    assert_eq!(
+        task(a, "することを決").workspace_id.as_deref(),
+        Some(seed.sports.as_str())
+    );
+    assert_eq!(titles(b, &to_view), ["することを決", "言しこの憲法"]);
+    assert_eq!(titles(a, &from_view), ["の協和による"]);
+    b.update(|cx| assert!(to_view.read(cx).task_drop.is_none()));
+    a.update(|cx| assert!(from_view.read(cx).task_drag.is_none()));
+}
+
+/// タブを、ほかのプロセスのウィンドウのペインの上で放すと、そのペインのタブになる。
+#[gpui_kit::test]
+fn pane_tabs_are_dropped_on_a_window_of_another_process(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use malakt_core::panes::Action;
+    start_pair(a, b);
+    let (left, from_view) = open(a, Point::default(), win(1200., 900.), Nav::Home);
+    let far = point(px(2600.), px(40.));
+    let (right, to_view) = open(b, far, win(1200., 900.), Nav::Home);
+    let act =
+        |cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>, action| {
+            cx.update(|cx| {
+                window
+                    .update(cx, |_, window, cx| {
+                        view.update(cx, |v, cx| {
+                            v.pane_action(action, window, cx);
+                            v.pane_pick = None;
+                        })
+                    })
+                    .unwrap()
+            });
+            ui(cx, window, |_, _| {});
+        };
+    act(a, left, &from_view, Action::Split(Dir::Right));
+    act(a, left, &from_view, Action::Tab);
+    a.update(|cx| from_view.update(cx, |v, cx| v.go(Nav::All, cx)));
+    ui(a, left, |_, _| {});
+    act(b, right, &to_view, Action::Split(Dir::Right));
+    pump(a, b);
+    let from = center(a, left, ("pane-tab", 2usize));
+    let over = center(b, right, ("pane", 1usize));
+    drag_across(a, b, left, from, over + far);
+    b.update(|cx| {
+        let (name, at, pane) = to_view
+            .read(cx)
+            .tab_guest
+            .clone()
+            .expect("子のウィンドウにタブが出ない");
+        assert_eq!(name.as_ref(), "すべてのタスク");
+        assert_eq!((at, pane), (over, Some(1)));
+    });
+    release(a, b, left, over + far);
+    a.run_until_parked();
+    pump(a, b);
+    ui(a, left, |_, _| {});
+    ui(b, right, |_, _| {});
+    assert!(b.update(|cx| to_view.read(cx).tab_guest.is_none()));
+    assert_eq!(a.update(|cx| from_view.read(cx).layout.panes()), [0, 1]);
+    b.update(|cx| {
+        let v = to_view.read(cx);
+        assert_eq!(v.layout.tabs(1), [1, 2]);
+        assert_eq!(v.children[&2].read(cx).nav, Nav::All);
+    });
+}

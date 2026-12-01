@@ -200,7 +200,39 @@ pub fn hit(
         windows.sort_by_key(|(w, _)| place(w));
     }
     let (under, bounds) = windows.into_iter().find(|(_, b)| b.contains(&screen))?;
-    let at = screen - bounds.origin;
+    let mut hit = hit_in(Some(from), under, screen - bounds.origin, entries);
+    if let Some(hit) = hit.as_mut() {
+        hit.other_window = under != own;
+    }
+    hit
+}
+
+/// ウィンドウ `under` の中の位置 `at` にある、落とせる場所。ほかのプロセスのウィンドウから
+/// ドラッグされてきたものは、`from` を `None` にして探す（どの場所もほかの画面からの場所になる）。
+pub fn hit_window(
+    from: Option<&WeakEntity<MainView>>,
+    under: AnyWindowHandle,
+    at: Point<Pixels>,
+    cx: &mut App,
+) -> Option<Hit> {
+    let entries: Vec<Entry> = cx
+        .try_global::<Registry>()?
+        .0
+        .iter()
+        .filter(|e| e.surface.strong_count() > 0)
+        .cloned()
+        .collect();
+    let mut hit = hit_in(from, under, at, entries)?;
+    hit.other_window = true;
+    Some(hit)
+}
+
+fn hit_in(
+    from: Option<&WeakEntity<MainView>>,
+    under: AnyWindowHandle,
+    at: Point<Pixels>,
+    entries: Vec<Entry>,
+) -> Option<Hit> {
     let mut surfaces: Vec<(Rc<Surface>, Option<WeakEntity<MainView>>)> = entries
         .into_iter()
         .filter(|e| e.window == under)
@@ -214,10 +246,10 @@ pub fn hit(
     let zone = surfaces
         .iter()
         .find_map(|(s, _)| s.at(at))
-        .filter(|found| !(found.others_only && found.owner == *from))
+        .filter(|found| !(found.others_only && Some(&found.owner) == from))
         .and_then(|found| Some((found.owner, found.target?)));
     Some(Hit {
-        other_window: under != own,
+        other_window: false,
         root,
         at,
         zone,

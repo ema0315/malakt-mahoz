@@ -12,6 +12,7 @@ use malakt_core::{Role, Status};
 use serde::{Deserialize, Serialize};
 
 use crate::db;
+use crate::ipc::{self, ViewRef};
 use crate::state::{MainView, Nav};
 
 pub(crate) const SETTING: &str = "session.windows";
@@ -88,10 +89,11 @@ impl WindowState {
     }
 }
 
-/// 開いているメインのウィンドウの状態。開いた順に並ぶ。
+/// 開いているメインのウィンドウの状態。開いた順に並ぶ。親は、別のプロセスで開いたウィンドウの
+/// 状態も子から受け取って持つ（保存するのは親だけ）。
 #[derive(Default)]
 struct Sessions {
-    windows: Vec<(EntityId, WindowState)>,
+    windows: Vec<(ViewRef, WindowState)>,
     /// 終了の途中。閉じていくウィンドウを一覧から外さない。
     quitting: bool,
     /// メインのウィンドウ（最初に開いた 1 枚）。閉じるとアプリが終了する。
@@ -150,6 +152,10 @@ pub fn quitting(cx: &mut App) {
 
 /// 最初に開いたウィンドウをメインにする。もう決まっていれば変えずに `false` を返す。
 pub(crate) fn set_main(view: EntityId, window: AnyWindowHandle, cx: &mut App) -> bool {
+    // メインのウィンドウは親のプロセスにある。別のプロセスのウィンドウはメインにならない
+    if ipc::is_child(cx) {
+        return false;
+    }
     let sessions = cx.default_global::<Sessions>();
     if sessions.main.is_some() {
         return false;
@@ -196,6 +202,10 @@ pub fn is_quitting(cx: &mut App) -> bool {
 /// 画面の状態が変わった。ここでは覚えるだけにして、[`SAVE_EVERY`] ごとにまとめて 1 度保存する。
 /// 終了を始めるときと、ウィンドウを閉じるときは、待たずに保存する。
 pub(crate) fn save_soon(cx: &mut App) {
+    // 別のプロセスのウィンドウは、状態を親に送り、親が保存する
+    if ipc::is_child(cx) {
+        return;
+    }
     let sessions = cx.default_global::<Sessions>();
     sessions.unsaved = true;
     if std::mem::replace(&mut sessions.waiting, true) {
@@ -217,6 +227,9 @@ pub(crate) fn save_soon(cx: &mut App) {
 }
 
 fn save(cx: &mut App) {
+    if ipc::is_child(cx) {
+        return;
+    }
     cx.default_global::<Sessions>().unsaved = false;
     let states: Vec<&WindowState> = cx
         .default_global::<Sessions>()
@@ -229,6 +242,70 @@ fn save(cx: &mut App) {
     if let Err(error) = result {
         eprintln!("画面の状態を保存できませんでした: {error}");
     }
+}
+
+/// 別のプロセスのウィンドウから届いた画面の状態を受け取る（親）。受け取ったら `true`。
+/// `{"session": {"view", "state"}}` は今の状態、`{"session_closed": view}` はウィンドウを閉じた。
+pub(crate) fn take_from_child(note: &serde_json::Value, from: u64, cx: &mut App) -> bool {
+    if let Some(sent) = note.get("session") {
+        let view = sent
+            .get("view")
+            .and_then(|v| serde_json::from_value::<ViewRef>(v.clone()).ok());
+        let state = sent
+            .get("state")
+            .and_then(|v| serde_json::from_value::<WindowState>(v.clone()).ok());
+        match (view, state) {
+            // 別の子の番号を名乗るものは受け取らない
+            (Some(view), Some(state)) if view.proc == from => remember(view, state, cx),
+            _ => eprintln!("別のウィンドウの画面の状態を読めませんでした"),
+        }
+        return true;
+    }
+    if let Some(view) = note.get("session_closed") {
+        match serde_json::from_value::<ViewRef>(view.clone()) {
+            Ok(view) if view.proc == from => forget(|v| *v == view, cx),
+            _ => eprintln!("閉じた別のウィンドウを読めませんでした"),
+        }
+        return true;
+    }
+    false
+}
+
+/// 子のプロセスが終わったら、そのプロセスのウィンドウを次の起動で戻す一覧から外す（親）。
+/// アプリを閉じている途中なら、外さずに次の起動で戻す。
+pub(crate) fn serve_children(cx: &mut App) {
+    ipc::on_child_gone(|proc, cx| forget(|v| v.proc == proc, cx), cx);
+}
+
+/// ウィンドウ `view` の今の状態を覚える。変わっていれば、少しあとで保存する。
+fn remember(view: ViewRef, state: WindowState, cx: &mut App) {
+    let sessions = cx.default_global::<Sessions>();
+    match sessions.windows.iter_mut().find(|(v, _)| *v == view) {
+        Some((_, saved)) if *saved == state => return,
+        Some((_, saved)) => *saved = state,
+        None => sessions.windows.push((view, state)),
+    }
+    save_soon(cx);
+}
+
+/// 閉じたウィンドウを、次の起動で戻す一覧から外す。メインのウィンドウ（閉じるとアプリが終わる）、
+/// 最後の 1 枚、終了で閉じるウィンドウは、次の起動で戻すので残す。
+fn forget(closed: impl Fn(&ViewRef) -> bool, cx: &mut App) {
+    let main = cx
+        .default_global::<Sessions>()
+        .main
+        .map(|(view, _)| ipc::view_ref(view, cx));
+    let sessions = cx.default_global::<Sessions>();
+    if sessions.quitting {
+        return;
+    }
+    let gone = |v: &ViewRef| closed(v) && main != Some(*v);
+    let left = sessions.windows.iter().filter(|(v, _)| !gone(v)).count();
+    if left == 0 || left == sessions.windows.len() {
+        return;
+    }
+    sessions.windows.retain(|(v, _)| !gone(v));
+    save(cx);
 }
 
 fn name<T: std::fmt::Debug>(value: T) -> String {
@@ -495,17 +572,14 @@ impl MainView {
             }
         })
         .detach();
-        let id = cx.entity_id();
+        let me = ipc::view_ref(cx.entity_id(), cx);
         cx.on_release(move |_, cx| {
-            let sessions = cx.default_global::<Sessions>();
-            // 最後の 1 枚と、終了で閉じるウィンドウは、次の起動で戻すので残す。
-            // メインを閉じるとアプリが終了するので、メインも残す
-            let main = sessions.main.is_some_and(|(view, _)| view == id);
-            if sessions.quitting || main || sessions.windows.len() <= 1 {
+            // 別のプロセスのウィンドウは、親に一覧から外してもらう。親が終わっていれば送れなくてよい
+            if ipc::is_child(cx) {
+                ipc::tell_parent(serde_json::json!({ "session_closed": me }), cx);
                 return;
             }
-            sessions.windows.retain(|(window, _)| *window != id);
-            save(cx);
+            forget(|view| *view == me, cx);
         })
         .detach();
         self.remember_session(cx);
@@ -515,33 +589,41 @@ impl MainView {
     /// 画面の状態を作り直さず、位置と大きさだけを書き換える。
     fn place_moved(&mut self, cx: &mut Context<Self>) {
         let place = self.window_place;
-        let id = cx.entity_id();
+        let me = ipc::view_ref(cx.entity_id(), cx);
         let sessions = cx.default_global::<Sessions>();
-        let Some((_, saved)) = sessions
-            .windows
-            .iter_mut()
-            .find(|(window, _)| *window == id)
-        else {
+        let Some((_, saved)) = sessions.windows.iter_mut().find(|(view, _)| *view == me) else {
             return;
         };
         saved.bounds = place.map(|(bounds, _)| bounds);
         saved.maximized = place.is_some_and(|(_, maximized)| maximized);
-        save_soon(cx);
+        let state = saved.clone();
+        self.tell_session(me, state, cx);
     }
 
     fn remember_session(&mut self, cx: &mut Context<Self>) {
         let state = self.session_state(cx);
-        let id = cx.entity_id();
+        let me = ipc::view_ref(cx.entity_id(), cx);
         let sessions = cx.default_global::<Sessions>();
-        match sessions
-            .windows
-            .iter_mut()
-            .find(|(window, _)| *window == id)
-        {
+        match sessions.windows.iter_mut().find(|(view, _)| *view == me) {
             Some((_, saved)) if *saved == state => return,
-            Some((_, saved)) => *saved = state,
-            None => sessions.windows.push((id, state)),
+            Some((_, saved)) => *saved = state.clone(),
+            None => sessions.windows.push((me, state.clone())),
         }
-        save_soon(cx);
+        self.tell_session(me, state, cx);
+    }
+
+    /// 変わった画面の状態を保存に回す。別のプロセスのウィンドウなら、親に送って親が保存する。
+    fn tell_session(&self, me: ViewRef, state: WindowState, cx: &mut App) {
+        if !ipc::is_child(cx) {
+            save_soon(cx);
+            return;
+        }
+        let sent = ipc::tell_parent(
+            serde_json::json!({ "session": { "view": me, "state": state } }),
+            cx,
+        );
+        if !sent {
+            eprintln!("画面の状態をアプリに送れませんでした");
+        }
     }
 }

@@ -590,8 +590,8 @@ impl MainView {
                 task: true,
                 ..WindowState::default()
             };
-            match crate::open_window_with(Some(state), cx) {
-                Ok(_) => {
+            match crate::open_main_window_anywhere(Some(state), cx) {
+                Ok(()) => {
                     crate::term::shared(cx).update(cx, |terms, cx| terms.set_task_side(false, cx))
                 }
                 Err(error) => {
@@ -635,7 +635,7 @@ impl MainView {
             task: true,
             ..WindowState::default()
         };
-        if let Err(error) = crate::open_window_with(Some(state), cx) {
+        if let Err(error) = crate::open_main_window_anywhere(Some(state), cx) {
             self.error =
                 Some(format!("タスクの詳細のウィンドウを開けませんでした: {error}").into());
             cx.notify();
@@ -1156,7 +1156,7 @@ impl MainView {
         let id = self.layout.focus();
         if let Some(detached) = self.detach_pane(id, window, cx) {
             detached.deliver(cx, |state, cx| {
-                if let Err(error) = crate::open_window_with(Some(state), cx) {
+                if let Err(error) = crate::open_main_window_anywhere(Some(state), cx) {
                     crate::ai::shared(cx).update(cx, |s, cx| {
                         s.set_error(
                             Some(format!("ウィンドウを開けませんでした: {error}").into()),
@@ -1178,8 +1178,36 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         if self.layout.panes().len() <= 1 {
+            crate::far_drag::end(cx);
             return;
         }
+        // ほかのプロセスのウィンドウの上なら、外したペインをそのプロセスに渡す
+        if let Some(far) = crate::far_drag::remote_at(screen, window.window_handle(), cx) {
+            let carried = crate::far_drag::Carried::Tab {
+                name: self.pane_title(pane, cx).to_string(),
+            };
+            self.focus_pane(pane, cx);
+            let Some(detached) = self.detach_pane(pane, window, cx) else {
+                crate::far_drag::end(cx);
+                return;
+            };
+            crate::session::save_soon(cx);
+            detached.deliver(cx, move |state, cx| {
+                if !crate::far_drag::drop(far, screen, &carried, Some(state.clone()), cx) {
+                    // 渡せなければ、新しいウィンドウに出す
+                    if let Err(error) = crate::open_main_window_anywhere(Some(state), cx) {
+                        crate::ai::shared(cx).update(cx, |s, cx| {
+                            s.set_error(
+                                Some(format!("ウィンドウを開けませんでした: {error}").into()),
+                                cx,
+                            );
+                        });
+                    }
+                }
+            });
+            return;
+        }
+        crate::far_drag::end(cx);
         let target = crate::pane_host_at(screen, window.window_handle(), cx);
         self.focus_pane(pane, cx);
         let Some((handle, host, at)) = target else {
@@ -1197,7 +1225,7 @@ impl MainView {
             });
             // 落とした先のウィンドウが閉じていたら、新しいウィンドウに出す
             if moved.is_err() {
-                if let Err(error) = crate::open_window_with(Some(state), cx) {
+                if let Err(error) = crate::open_main_window_anywhere(Some(state), cx) {
                     crate::ai::shared(cx).update(cx, |s, cx| {
                         s.set_error(
                             Some(format!("ウィンドウを開けませんでした: {error}").into()),
@@ -1207,6 +1235,24 @@ impl MainView {
                 }
             }
         });
+    }
+
+    /// ほかのウィンドウからドラッグされて来ているタブを、この画面の位置 `at` に見せる。
+    pub(crate) fn show_tab_guest(
+        &mut self,
+        name: SharedString,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.tab_guest = Some((name, at, self.pane_at(at)));
+        cx.notify();
+    }
+
+    /// ほかのウィンドウからドラッグされて来ていたタブを、見せるのをやめる。
+    pub(crate) fn clear_tab_guest(&mut self, cx: &mut Context<Self>) {
+        if self.tab_guest.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// ドラッグ中のタブを、マウスの下のほかのウィンドウに見せる。`to` が `None` なら、見せるのをやめる。
@@ -1219,16 +1265,10 @@ impl MainView {
         let old = std::mem::replace(&mut self.tab_shown, next.clone());
         if let Some(old) = old.filter(|old| Some(old) != next.as_ref()) {
             // 閉じたウィンドウには、消すものがない
-            let _ = old.update(cx, |host, cx| {
-                host.tab_guest = None;
-                cx.notify();
-            });
+            let _ = old.update(cx, |host, cx| host.clear_tab_guest(cx));
         }
         if let Some((host, name, at)) = to {
-            host.update(cx, |host, cx| {
-                host.tab_guest = Some((name, at, host.pane_at(at)));
-                cx.notify();
-            });
+            host.update(cx, |host, cx| host.show_tab_guest(name, at, cx));
         }
     }
 
@@ -1250,11 +1290,17 @@ impl MainView {
                         };
                         let inside = Bounds::new(Point::default(), window.viewport_size())
                             .contains(&event.position);
-                        let to = (!inside)
-                            .then(|| {
-                                let screen = window.bounds().origin + event.position;
-                                crate::pane_host_at(screen, window.window_handle(), cx)
-                            })
+                        let screen = window.bounds().origin + event.position;
+                        // ほかのプロセスのウィンドウの上なら、そのプロセスに見せてもらう
+                        let far = (!inside)
+                            .then(|| crate::far_drag::remote_at(screen, window.window_handle(), cx))
+                            .flatten();
+                        let carried = crate::far_drag::Carried::Tab {
+                            name: this.pane_title(pane, cx).to_string(),
+                        };
+                        crate::far_drag::over(far, screen, &carried, cx);
+                        let to = (!inside && far.is_none())
+                            .then(|| crate::pane_host_at(screen, window.window_handle(), cx))
                             .flatten()
                             .map(|(_, host, at)| (host, this.pane_title(pane, cx), at));
                         this.show_tab_drag(to, cx);
@@ -1692,6 +1738,9 @@ impl MainView {
                     this.show_tab_drag(None, cx);
                     let inside = Bounds::new(Point::default(), window.viewport_size())
                         .contains(&event.position);
+                    if inside {
+                        crate::far_drag::end(cx);
+                    }
                     if !inside {
                         let screen = window.bounds().origin + event.position;
                         this.drop_tab_outside(pane, screen, window, cx);
@@ -1704,6 +1753,7 @@ impl MainView {
                 cx.listener(|this, _, _, cx| {
                     if this.tab_drag.take().is_some() {
                         this.show_tab_drag(None, cx);
+                        crate::far_drag::end(cx);
                         cx.notify();
                     }
                 }),
@@ -2034,6 +2084,8 @@ impl MainView {
                                                 this.tab_drag = Some(drag.pane);
                                                 cx.notify();
                                             });
+                                            // ほかのプロセスのウィンドウにも落とせるよう、位置を聞いておく
+                                            crate::far_drag::begin(cx);
                                             let name = drag.name.clone();
                                             cx.new(|_| TabChip(name))
                                         }
