@@ -5047,12 +5047,8 @@ impl MainView {
         if self.unlocked(cx) {
             return;
         }
-        self.with_passkey("ロックを解除", window, cx, |this, cx| {
-            this.db.update(cx, |db, cx| {
-                db.unlocked = true;
-                cx.notify();
-            });
-            crate::db::sync_open_mark(cx);
+        self.with_passkey("ロックを解除", window, cx, |_, cx| {
+            crate::db::unlock(cx)
         });
     }
 

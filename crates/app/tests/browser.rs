@@ -4340,6 +4340,30 @@ fn say_two(
     ui(a, window, |_, _| {});
 }
 
+/// 子のウィンドウで、チャットのメニューからシェルの場所を開き、新しいタブの場所の欄に `url` を入れて開く。
+fn page_in_child(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+    window: AnyWindowHandle,
+    url: &str,
+) -> u64 {
+    ui_in(a, b, window, |window, cx| window.click("ai-toggle", cx));
+    ui_in(a, b, window, |window, cx| window.click("ai-menu", cx));
+    ui_in(a, b, window, |window, cx| {
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    });
+    ui_in(a, b, window, |window, cx| window.click("browser-new", cx));
+    let tab = terms(a, |t| t.active_page().map(|p| p.id)).expect("持ち主にタブが開く");
+    assert_eq!(terms(b, |t| t.active_page().map(|p| p.id)), Some(tab));
+    ui_in(a, b, window, |window, cx| {
+        window.input(url, cx);
+        window.press("enter", cx);
+    });
+    tab
+}
+
 /// 別のプロセスのウィンドウでも、ページをメインと同じように使える。ページの部品は
 /// 見せているウィンドウのプロセスに置き、タブの一覧・場所・題名はどのプロセスでも同じになる。
 /// 親の AI はそのページを読め、親のウィンドウが見せると、部品は親に移る。
@@ -4353,20 +4377,7 @@ fn a_page_in_another_process_window_works_like_the_main_one(
     let (child, window, _view) = start_child(a, b);
     assert!(terms(b, |t| t.is_mirror()));
     // 子のウィンドウの場所の欄で開く
-    ui_in(a, b, window, |window, cx| window.click("ai-toggle", cx));
-    ui_in(a, b, window, |window, cx| window.click("ai-menu", cx));
-    ui_in(a, b, window, |window, cx| {
-        window.press("down", cx);
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
-    ui_in(a, b, window, |window, cx| window.click("browser-new", cx));
-    let tab = terms(a, |t| t.active_page().map(|p| p.id)).expect("持ち主にタブが開く");
-    assert_eq!(terms(b, |t| t.active_page().map(|p| p.id)), Some(tab));
-    ui_in(a, b, window, |window, cx| {
-        window.input("q7zt3wkp.example/a", cx);
-        window.press("enter", cx);
-    });
+    let tab = page_in_child(a, b, window, "q7zt3wkp.example/a");
     // 部品は子が作り、持ち主は作らない
     assert!(main.made.borrow().is_empty(), "持ち主が部品を作った");
     let fake = child.fake(tab);
@@ -4472,4 +4483,104 @@ fn a_page_in_another_process_window_works_like_the_main_one(
         "子のウィンドウを閉じたあと、持ち主のウィンドウにページが出ない"
     );
     assert_eq!(*mine.url.borrow(), "https://q7zt3wkp.example/a");
+}
+
+/// 別のプロセスのウィンドウのページのダウンロードも、メインと同じ一覧に入り、どのウィンドウの
+/// ツールバーにも同じ一覧が出る。写しのウィンドウで見た・消した・PDF に保存したものも、同じ一覧に入る。
+#[gpui_kit::test]
+fn downloads_in_another_process_window_join_the_same_list(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let _main = start(a, Store::open_in_memory().unwrap());
+    let (_main_window, _) = open(a);
+    let (child, window, _view) = start_child(a, b);
+    let tab = page_in_child(a, b, window, "q7zt3wkp.example/f");
+    assert!(child.fake(tab).visible.get());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("m2vx8rjd.zip");
+    let url = "https://q7zt3wkp.example/m2vx8rjd.zip".to_owned();
+    child.send(
+        tab,
+        Event::Download(Note::Started {
+            url: url.clone(),
+            path: path.clone(),
+            ask: false,
+        }),
+    );
+    child.send(
+        tab,
+        Event::Download(Note::Progress {
+            url: url.clone(),
+            received: 512,
+            total: Some(2048),
+        }),
+    );
+    ui_in(a, b, window, |_, _| {});
+    let items =
+        |cx: &mut TestAppContext| cx.update(|cx| downloads::shared(cx).read(cx).items.clone());
+    assert_eq!(items(a).len(), 1, "持ち主の一覧に入らない");
+    assert_eq!(items(b), items(a), "写しの一覧が持ち主と違う");
+    assert_eq!(items(b)[0].ratio(), Some(0.25));
+    ui_in(a, b, window, |window, _| {
+        assert!(window.find("open-downloads").visible());
+        assert!(window.find("open-downloads-count").visible());
+    });
+    // 写しのウィンドウで一覧を開くと、持ち主でも見たことになる
+    ui_in(a, b, window, |window, cx| {
+        window.click("open-downloads", cx)
+    });
+    ui_in(a, b, window, |window, _| {
+        assert!(window.find(("download", 0usize)).visible());
+        assert!(window.try_find("open-downloads-count").is_none());
+    });
+    assert_eq!(a.update(|cx| downloads::shared(cx).read(cx).unseen()), 0);
+    ui_in(a, b, window, |window, cx| window.press("escape", cx));
+    // 終わったら、どちらでも終わったことになる
+    std::fs::write(&path, vec![0u8; 2048]).unwrap();
+    child.send(
+        tab,
+        Event::Download(Note::Finished {
+            url: url.clone(),
+            path: Some(path.clone()),
+            ok: true,
+        }),
+    );
+    ui_in(a, b, window, |_, _| {});
+    assert_eq!(items(a)[0].state, downloads::State::Done);
+    assert_eq!(items(b), items(a));
+    // 写しで消すと、持ち主の一覧からも消える
+    let id = items(b)[0].id;
+    b.update(|cx| downloads::shared(cx).update(cx, |d, cx| d.remove(id, cx)));
+    pump(a, b);
+    assert!(items(a).is_empty() && items(b).is_empty());
+    // 写しのウィンドウで PDF に保存したものも、持ち主の一覧に入る。番号は持ち主の番号と重ならない
+    let pdf = dir.path().join("x4kq9tzn.pdf");
+    let id = b.update(|cx| {
+        downloads::shared(cx).update(cx, |d, cx| {
+            d.pdf_started("https://q7zt3wkp.example/f".into(), pdf.clone(), cx)
+        })
+    });
+    pump(a, b);
+    let owner_next = a.update(|cx| {
+        downloads::shared(cx).update(cx, |d, cx| {
+            d.pdf_started(
+                "https://q7zt3wkp.example/g".into(),
+                dir.path().join("p.pdf"),
+                cx,
+            )
+        })
+    });
+    assert_ne!(id, owner_next);
+    pump(a, b);
+    assert!(items(a).iter().any(|i| i.id == id && i.running()));
+    std::fs::write(&pdf, b"%PDF").unwrap();
+    b.update(|cx| downloads::shared(cx).update(cx, |d, cx| d.pdf_done(id, Ok(()), cx)));
+    pump(a, b);
+    let done = items(a)
+        .into_iter()
+        .find(|i| i.id == id)
+        .expect("PDF が一覧に残る");
+    assert_eq!(done.state, downloads::State::Done);
+    assert_eq!(items(b), items(a));
 }

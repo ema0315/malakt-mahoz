@@ -192,6 +192,9 @@
 | bots・並列の会話のウィンドウを別のプロセスで開く（`MALAKT_SPLIT_WINDOWS=1` のとき。会話は親の写しで、操作は親で動く） | — | 窓、別 | `a_mirror_chat_shows_the_owner_chat_and_sends_through_it`、`a_mirror_gets_the_reply_while_it_is_written`、`a_mirror_pane_chat_is_made_by_the_owner`、`a_chat_in_another_process_window_works_like_the_main_one`、`a_list_sends_only_what_changed_from_its_head`、`marked_fields_are_sent_without_the_rest` |
 | 別のプロセスのウィンドウのターミナル（シェルは親で動き、子は親の中身から始めた端末の写しに出力を受け取る。打ったもの・大きさは親へ。ずれたら比べて送り直す） | — | 窓、別 | `a_shell_in_another_process_window_works_like_the_main_one`、`a_replica_started_from_a_dump_shows_the_same_screen`、`a_replica_of_a_full_screen_program_shows_the_same_screen`、`a_replica_sends_what_is_typed_and_its_size_to_the_owner`、`a_replica_that_drifted_is_found_and_restarted`、`a_replica_follows_a_real_shell_and_types_into_it` |
 | 別のプロセスのウィンドウのブラウザのページ（ページの部品は見せているウィンドウのプロセスに置き、親の AI や操作は子の部品を動かす。ほかのウィンドウが見せている間は「このウィンドウに表示」を出し、取り合わない） | — | 窓、別 | `a_page_in_another_process_window_works_like_the_main_one` |
+| 別のプロセスのウィンドウのロック（どのウィンドウでロック・解除しても全部が同じになる。自動のロックはどのウィンドウの操作からも数え直し、親が決める） | — | 窓、別 | `lock_is_the_same_in_another_process_window` |
+| 別のプロセスのウィンドウとデータベースの変更（書き換えたプロセスがすぐ知らせ、ほかのプロセスが読み直す。タイマーとポモドーロもどのウィンドウでも同じ） | — | 窓、別 | `a_change_in_another_process_window_shows_at_once` |
+| 別のプロセスのウィンドウのダウンロード（一覧は親が持ち、どのウィンドウのツールバーにも同じ一覧が出る。見た・消した・PDF に保存したものも同じ一覧に入る） | — | 窓、別 | `downloads_in_another_process_window_join_the_same_list` |
 | ホイールクリックの自動スクロール（クリック・Esc・ホイールで終わる、押したままは離すと終わる、リンクやタブのホイールクリックとは分ける） | #389 | どこでも | `a_wheel_click_scrolls_toward_the_mouse`、`escape_ends_the_scroll`、`holding_the_wheel_scrolls_until_release`、`a_wheel_click_on_a_tab_closes_it_without_scrolling`、`a_wheel_click_on_a_zoom_surface_does_not_start`、`the_wheel_ends_the_scroll`、`every_window_has_the_layer` |
 | 押せないまま残ったウィンドウを戻す | #262 | どこでも | `blocked_window_is_enabled_again_after_the_wait` |
 | ウィンドウを動かしている間は保存しない | #264 #285 | どこでも | `moves_are_held_while_dragging_and_told_once_at_the_end` |

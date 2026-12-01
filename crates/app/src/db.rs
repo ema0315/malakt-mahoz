@@ -28,6 +28,92 @@ pub struct Db {
     /// 消したアーティファクトのページの保存先を消せなかった理由と、その番号（出すたびに増える）。
     /// 画面がエラーとして出す。
     pub artifact_error: Option<(u64, String)>,
+    /// 別のプロセスのウィンドウの写し。ロックの状態は親から届き、解除の印・自動のロック・
+    /// 繰り返しの次の回は親に任せる。
+    remote: bool,
+    /// 親に最後に知らせた、キーやマウスを使った時刻（写し）。
+    input_sent: i64,
+}
+
+/// 別のプロセスと分け合うときの名前（[`crate::ipc`]）。
+pub const KEY: &str = "db";
+
+/// 親に操作を知らせる間隔（秒、写し）。自動でロックするまでの時間（分単位）より十分短くする。
+const INPUT_EVERY: i64 = 15;
+
+/// 写しから持ち主へ送る、ロックとデータベースの操作。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Cmd {
+    /// 写しのウィンドウでロックした。
+    Lock,
+    /// 写しのウィンドウで、パスキーで確認してロックを解除した。
+    Unlock,
+    /// 写しのウィンドウで、時刻 `at`（UNIX 秒）にキーやマウスを使った。
+    Input { at: i64 },
+    /// 写しがデータベースを書き換えた。持ち主とほかの写しが読み直す。
+    Changed,
+}
+
+impl crate::ipc::Shared for Db {
+    type Cmd = Cmd;
+
+    fn shown(
+        &self,
+        _only: Option<&std::collections::HashSet<String>>,
+        _cx: &App,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        let mut fields = serde_json::Map::new();
+        fields.insert("unlocked".into(), self.unlocked.into());
+        fields
+    }
+
+    fn take(&mut self, fields: serde_json::Map<String, serde_json::Value>, cx: &mut Context<Self>) {
+        if let Some(unlocked) = crate::ipc::field::<bool>(&fields, "unlocked") {
+            if self.unlocked != unlocked {
+                self.unlocked = unlocked;
+                if !unlocked {
+                    self.clear_opened();
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    fn run(&mut self, cmd: Cmd, cx: &mut Context<Self>) {
+        let now = unix_now();
+        match cmd {
+            Cmd::Lock => {
+                if self.unlocked && lock::is_enabled(&self.store).unwrap_or(false) {
+                    self.unlocked = false;
+                    self.sync_open_mark(now);
+                    self.clear_opened();
+                    cx.notify();
+                }
+            }
+            Cmd::Unlock => {
+                self.last_input = now;
+                if !self.unlocked {
+                    self.unlocked = true;
+                    self.sync_open_mark(now);
+                    cx.notify();
+                }
+            }
+            Cmd::Input { at } => self.last_input = self.last_input.max(at),
+            Cmd::Changed => {
+                if self.changed_outside() {
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn take_event(&mut self, event: serde_json::Value, cx: &mut Context<Self>) {
+        // 持ち主かほかの写しがデータベースを書き換えた
+        if event.get("changed").is_some() && self.changed_outside() {
+            cx.notify();
+        }
+    }
 }
 
 /// 解除の印を書き直す間隔（秒）。[`lock::OPEN_FOR`] より十分短くする。
@@ -78,6 +164,8 @@ impl Db {
             repeat_error: None,
             pr_error: None,
             artifact_error: None,
+            remote: false,
+            input_sent: 0,
         }
     }
 
@@ -103,7 +191,9 @@ impl Db {
     /// 操作がないまま、自動でロックする時間が過ぎたか。ロックが無効なときと、
     /// もうロックしているときは `false`。
     pub fn idle_lock_due(&self, now: i64) -> bool {
-        self.unlocked
+        // 写しは、ほかのウィンドウの操作を知らない。持ち主が、全部のウィンドウの操作から決める
+        !self.remote
+            && self.unlocked
             && lock::is_enabled(&self.store).unwrap_or(false)
             && lock::auto_after(&self.store)
                 .ok()
@@ -115,6 +205,10 @@ impl Db {
     /// ロックが有効で解除している間は印を書き直し、ロックしている間は印を消す。
     /// 起動時、解除・ロックのあと、それと定期的に呼ぶ。
     pub fn sync_open_mark(&mut self, now: i64) {
+        if self.remote {
+            // 印は持ち主（親）が書く。写しが消すと、解除している間も外のコマンドが読めなくなる
+            return;
+        }
         let open = self.unlocked && lock::is_enabled(&self.store).unwrap_or(false);
         if !open {
             // ロックが無効なら印は要らない。前に書いた印や、落ちた実行が残した印も消す。
@@ -135,6 +229,9 @@ impl Db {
 
     /// 解除の印を消す。アプリを閉じるときに呼ぶ。
     pub fn close_open_mark(&mut self) {
+        if self.remote {
+            return;
+        }
         if lock::mark_closed(&mut self.store).is_ok() {
             self.open_mark = None;
             self.mark_cleared = true;
@@ -178,12 +275,48 @@ pub fn init(mut store: Store, cx: &mut App) {
     // 自分はいつでも担当に選べるようにしておく
     let _ = store.ensure_self();
     let unlocked = !lock::is_enabled(&store).unwrap_or(false);
+    let remote = crate::ipc::is_child(cx);
     let db = cx.new(|_| {
         let mut db = Db::new(store, unlocked);
+        db.remote = remote;
         db.sync_open_mark(unix_now());
         db
     });
-    cx.set_global(Shared(db));
+    cx.set_global(Shared(db.clone()));
+    // ロックの状態とデータベースの変更を、別のプロセスのウィンドウと分け合う
+    if remote {
+        crate::ipc::hold(KEY, &db, cx);
+        cx.observe(&db, |_, cx| {
+            // 書き換えたことを持ち主に知らせる。読み直すだけの写しでは、持ち主は何も変わらない
+            crate::ipc::call(KEY, &Cmd::Changed, cx);
+        })
+        .detach();
+    } else {
+        crate::ipc::share(KEY, &db, cx);
+        cx.observe(&db, |_, cx| {
+            if crate::ipc::child_count(cx) > 0 {
+                crate::ipc::send_event(KEY, serde_json::json!({ "changed": true }), cx);
+            }
+        })
+        .detach();
+    }
+}
+
+/// ロックを解除した（パスキーで確認できた）。全部のウィンドウで解除する。
+pub fn unlock(cx: &mut App) {
+    let db = shared(cx);
+    let remote = db.read(cx).remote;
+    db.update(cx, |db, cx| {
+        db.unlocked = true;
+        cx.notify();
+    });
+    if remote {
+        if !crate::ipc::call(KEY, &Cmd::Unlock, cx) {
+            eprintln!("ロックを解除したことを、ほかのウィンドウに送れませんでした");
+        }
+    } else {
+        sync_open_mark(cx);
+    }
 }
 
 pub fn shared(cx: &App) -> Entity<Db> {
@@ -197,6 +330,15 @@ pub fn note_input(cx: &mut App) {
     // 同じ秒のうちは書き直さない（マウスを動かしている間は何度も呼ばれる）
     if db.read(cx).last_input != now {
         db.update(cx, |db, _| db.last_input = now);
+    }
+    let (remote, sent) = {
+        let db = db.read(cx);
+        (db.remote, db.input_sent)
+    };
+    if remote && now - sent >= INPUT_EVERY {
+        db.update(cx, |db, _| db.input_sent = now);
+        // 親が終わっていれば、このウィンドウもすぐ閉じる
+        crate::ipc::call(KEY, &Cmd::Input { at: now }, cx);
     }
 }
 
@@ -248,14 +390,19 @@ pub fn lock_enabled(cx: &App) -> bool {
 
 /// すべてのウィンドウをロックする。ロックが無効なら何もしない。
 pub fn lock_now(cx: &mut App) {
-    shared(cx).update(cx, |db, cx| {
+    let remote = shared(cx).update(cx, |db, cx| {
         if lock::is_enabled(&db.store).unwrap_or(false) {
             db.unlocked = false;
             db.sync_open_mark(unix_now());
             db.clear_opened();
             cx.notify();
         }
+        db.remote
     });
+    // ほかのプロセスのウィンドウもロックする（このウィンドウは先にロックしておく）
+    if remote && !crate::ipc::call(KEY, &Cmd::Lock, cx) {
+        eprintln!("ロックしたことを、ほかのウィンドウに送れませんでした");
+    }
 }
 
 /// ロックの解除・有効化のあとに呼ぶ。外のコマンドに向けた印を、今の状態に合わせる。
@@ -294,7 +441,8 @@ pub fn watch(cx: &mut App) {
                 let outside = shared(cx).update(cx, |db, cx| {
                     db.sync_open_mark(unix_now());
                     let alert_due = db.next_alert.is_some_and(|at| unix_now() >= at);
-                    let repeated = db.sweep_repeats(&malakt_core::view::now());
+                    // 繰り返しの次の回は持ち主（親）が作る。2 つのプロセスで作ると重なる
+                    let repeated = !db.remote && db.sweep_repeats(&malakt_core::view::now());
                     let outside = db.changed_outside();
                     if outside || new_day || alert_due || repeated {
                         cx.notify();
