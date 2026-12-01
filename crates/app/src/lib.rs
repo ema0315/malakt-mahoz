@@ -668,12 +668,19 @@ pub fn window_title(name: &str) -> String {
     format!("{name} - {APP_NAME}")
 }
 
-/// AI bot（bots のウィンドウ）か、シェルだけのウィンドウを開く。bots のウィンドウは、開けるなら
-/// 別のプロセスで開き、`None` を返す（開いたウィンドウが、自分で bot の会話に知らせる）。
+/// AI bot（bots のウィンドウ）か、シェルだけのウィンドウを開く。開けるなら別のプロセスで開き、
+/// `None` を返す（開いたウィンドウが、自分で bot の会話に知らせる）。
 /// このプロセスで開いたら、そのウィンドウを返す。
 pub fn open_ai_window_anywhere(mode: PaneMode, cx: &mut App) -> Result<Option<ipc::WinRef>> {
-    if mode == PaneMode::ChatWindow && child::open_elsewhere(&child::Open::Bots, cx)? {
-        return Ok(None);
+    let elsewhere = match mode {
+        PaneMode::ChatWindow => Some(child::Open::Bots),
+        PaneMode::ShellWindow => Some(child::Open::Shell),
+        _ => None,
+    };
+    if let Some(what) = elsewhere {
+        if child::open_elsewhere(&what, cx)? {
+            return Ok(None);
+        }
     }
     let handle = open_ai_window(mode, cx)?;
     Ok(Some(ipc::win_ref(handle, cx)))
