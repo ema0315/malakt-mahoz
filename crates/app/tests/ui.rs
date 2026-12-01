@@ -721,6 +721,125 @@ fn ai_view_tools_run_in_the_last_used_window_of_another_process(
         .is_none());
 }
 
+/// 親と子の間を、止めたり流したりできるつなぎ。`open` が false の間は、どちらへも届かない
+/// （相手のプロセスが重い仕事で止まっていて、受け取りも返事もしないのと同じ）。
+struct Gate {
+    open: bool,
+    from_parent: malakt_mahoz::ipc::wire::Inbox,
+    to_parent: malakt_mahoz::ipc::wire::Peer,
+    from_child: malakt_mahoz::ipc::wire::Inbox,
+    to_child: malakt_mahoz::ipc::wire::Peer,
+}
+
+impl Gate {
+    fn relay(&self) {
+        if !self.open {
+            return;
+        }
+        while let Ok(msg) = self.from_parent.0.try_recv() {
+            assert!(self.to_child.send(msg));
+        }
+        while let Ok(msg) = self.from_child.0.try_recv() {
+            assert!(self.to_parent.send(msg));
+        }
+    }
+}
+
+/// [`start_pair`] と同じだが、親と子の間に [`Gate`] を挟む。
+fn start_gated_pair(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+    path: &std::path::Path,
+) -> Gate {
+    use malakt_mahoz::ipc::wire::pair;
+    let ((parent_out, parent_in), (to_parent, from_parent)) = pair();
+    let ((to_child, from_child), (child_out, child_in)) = pair();
+    let gate = Gate {
+        open: true,
+        from_parent,
+        to_parent,
+        from_child,
+        to_child,
+    };
+    a.update(|cx| malakt_mahoz::init(Store::open(path).unwrap(), cx));
+    let me = a.update(|cx| malakt_mahoz::ipc::add_child(parent_out, parent_in, cx));
+    b.update(|cx| malakt_mahoz::ipc::attach_parent(child_out, child_in, me, |_| {}, cx));
+    b.update(|cx| malakt_mahoz::init(Store::open(path).unwrap(), cx));
+    pump_gated(a, b, &gate);
+    gate
+}
+
+fn pump_gated(a: &mut TestAppContext, b: &mut TestAppContext, gate: &Gate) {
+    for _ in 0..6 {
+        a.run_until_parked();
+        gate.relay();
+        b.run_until_parked();
+        gate.relay();
+    }
+}
+
+/// 片方のプロセスが重い仕事で止まっている間も、もう片方のプロセスのウィンドウは返事を待たずに
+/// 操作でき、描き続ける。止まっていた側が動き出すと、その間の変化が届く。
+#[gpui_kit::test]
+fn a_window_does_not_wait_for_a_stuck_process(a: &mut TestAppContext, b: &mut TestAppContext) {
+    use malakt_mahoz::session;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let mut gate = start_gated_pair(a, b, &path);
+    a.update(malakt_mahoz::child::serve);
+    let (main, main_view) = a.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (second, view) = b.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    pump_gated(a, b, &gate);
+    let titles = |cx: &mut TestAppContext, view: &Entity<MainView>| -> Vec<String> {
+        cx.update(|cx| {
+            let v = view.read(cx);
+            v.visible
+                .iter()
+                .map(|&i| v.tasks[i].title.clone())
+                .collect()
+        })
+    };
+    let add = |cx: &mut TestAppContext, title: &str| {
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                db.store.add_task_in(None, title).unwrap();
+                cx.notify();
+            })
+        })
+    };
+    // 親が止まっている間に、子のウィンドウで画面を変え、タスクを足して描く
+    gate.open = false;
+    view.update(b, |view, cx| view.go(Nav::All, cx));
+    add(b, "q7xk2mvp");
+    ui(b, second, |_, _| {});
+    ui(b, second, |_, _| {});
+    assert_eq!(
+        b.update(|cx| view.read(cx).nav.clone()),
+        Nav::All,
+        "正当に選挙された国会"
+    );
+    assert_eq!(titles(b, &view), ["q7xk2mvp"], "代表者を通じて行動し");
+    // 子が止まっている間も、親のウィンドウは同じように動く
+    main_view.update(a, |view, cx| view.go(Nav::All, cx));
+    add(a, "z4nw8rtc");
+    ui(a, main, |_, _| {});
+    assert_eq!(titles(a, &main_view).len(), 2, "われらとわれらの子孫");
+    // 止まっている間の子の画面の変化は、親にまだ届いていない（親が知っているのは、開いたときの画面）
+    let saved = |cx: &mut TestAppContext| -> Vec<String> {
+        cx.update(|cx| session::saved(cx))
+            .into_iter()
+            .map(|s| s.nav)
+            .collect()
+    };
+    assert_eq!(saved(a), ["all", "home"]);
+    // 動き出すと、その間の変化が両方に届く
+    gate.open = true;
+    pump_gated(a, b, &gate);
+    ui(b, second, |_, _| {});
+    assert_eq!(saved(a), ["all", "all"], "諸国民との協和");
+    assert_eq!(titles(b, &view).len(), 2, "自由のもたらす恵沢");
+}
+
 /// OS の通知は親のプロセスだけが出す。別のプロセスのウィンドウは通知を取り出さない
 /// （どちらも取り出すと、同じ通知が 2 回出ることがある）。
 #[gpui_kit::test]

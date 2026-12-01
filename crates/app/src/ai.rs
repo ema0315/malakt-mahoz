@@ -1943,6 +1943,11 @@ pub struct Session {
     pub shell_rev: u64,
     /// 古くなって消したシェルの行の数。行を `shell_dropped + 番号` で数えると、消しても変わらない。
     pub shell_dropped: usize,
+    /// 別のプロセスのウィンドウに送るために JSON にしたシェルの行（持ち主）。`.0` は最初の行の番号
+    /// （[`Session::shell_dropped`] と同じ数え方）。送るたびに全部の行を JSON にし直さない。
+    pub(crate) shell_json: std::cell::RefCell<(usize, Vec<Value>)>,
+    /// 別のプロセスのウィンドウに、足した行として送ったシェルの行の終わりの番号（持ち主）。
+    pub(crate) shell_sent: std::cell::Cell<usize>,
     ansi: ansi::State,
     /// シェルの今の場所。`cd` で変わる。
     pub cwd: std::path::PathBuf,
@@ -2712,6 +2717,8 @@ impl Session {
             shell: Vec::new(),
             shell_rev: 0,
             shell_dropped: 0,
+            shell_json: Default::default(),
+            shell_sent: Default::default(),
             ansi: ansi::State::default(),
             cwd: dirs::home_dir()
                 .or_else(|| std::env::current_dir().ok())

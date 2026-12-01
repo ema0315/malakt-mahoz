@@ -130,6 +130,8 @@ pub fn run(what: &str, store: malakt_core::Store) -> Result<()> {
     gpui_kit::application()
         .with_assets(crate::Assets)
         .run(move |cx| {
+            #[cfg(feature = "hangs")]
+            crate::hangs::start(cx);
             // 親がいなくなったら、このウィンドウも閉じる
             ipc::attach_parent(peer, inbox, id, |cx| cx.quit(), cx);
             crate::init(store, cx);
