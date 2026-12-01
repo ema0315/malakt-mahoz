@@ -765,10 +765,11 @@ pub struct AiPane {
     /// ↑↓ で見ている履歴の位置。`None` は入力中の行。
     history_at: Option<usize>,
     history_draft: String,
-    /// 幅で折り返した行（シェルの行の番号と、その中の範囲）。
-    shell_rows: Vec<(usize, Range<usize>)>,
-    /// `shell_rows` を作ったときの、シェルの版と桁数。
-    rows_key: (u64, usize),
+    /// 幅で折り返した行（消した行も数えたシェルの行の番号と、その中の範囲）。
+    /// 出力が増えたら、増えた分だけを折り返す。
+    shell_rows: ansi::Rows,
+    /// `shell_rows` を合わせたときの、会話とシェルの版。
+    rows_key: (EntityId, u64),
     shell_cols: usize,
     /// シェルの 1 桁の幅と、シェルの画面の左の端。マウスの位置から文字を決める。
     shell_cell: Pixels,
@@ -1184,6 +1185,7 @@ impl AiPane {
         // スクロールバーは出る・消える動きのたびに描き直しを頼むので、自分の view にする
         // （チャットの行まで作り直さない）
         let chat_bar = crate::scroll::Bar::new("ai-messages", &chat_scroll, cx);
+        let shown_session = session.entity_id();
         Self {
             session,
             db,
@@ -1246,8 +1248,8 @@ impl AiPane {
             chats_search,
             history_at: None,
             history_draft: String::new(),
-            shell_rows: Vec::new(),
-            rows_key: (u64::MAX, 0),
+            shell_rows: ansi::Rows::default(),
+            rows_key: (shown_session, u64::MAX),
             shell_cols: 80,
             shell_cell: px(8.),
             shell_left: px(0.),
@@ -1615,7 +1617,12 @@ impl AiPane {
             self.naming = false;
         }
         self.seen = items;
-        // さかのぼって読んでいる間は、新しい出力が来ても動かさない
+        self.follow_shell(cx);
+    }
+
+    /// シェルの行を折り返し、いちばん下を見ていれば、新しい行が見えるように下へ送る。
+    /// さかのぼって読んでいる間は、新しい出力が来ても動かさない。
+    fn follow_shell(&mut self, cx: &App) {
         let follow = self.shell_at_bottom();
         if self.refresh_rows(cx) && follow {
             self.shell_to_bottom();
@@ -1623,45 +1630,65 @@ impl AiPane {
     }
 
     fn shell_at_bottom(&self) -> bool {
-        let handle = self.shell_scroll.0.borrow().base_handle.clone();
+        let state = self.shell_scroll.0.borrow();
+        // いちばん下へ送るのを頼んで、まだ描いていない
+        if state.deferred_scroll_to_item.is_some() {
+            return true;
+        }
+        let handle = &state.base_handle;
         handle.offset().y + handle.max_offset().y <= px(4.)
     }
 
+    /// いちばん下へ送る。描くときの最後の行まで送る（描くまでに出力が伸びても、下に残らない）。
     fn shell_to_bottom(&self) {
-        if let Some(last) = self.shell_rows.len().checked_sub(1) {
-            self.shell_scroll
-                .scroll_to_item(last, ScrollStrategy::Bottom);
+        if !self.shell_rows.is_empty() {
+            self.shell_scroll.scroll_to_bottom();
         }
     }
 
-    /// シェルの行を今の幅で折り返す。作り直したら `true`。
+    /// シェルの行を今の幅で折り返す。増えた行だけを折り返し、前から消えた行は外す。
+    /// 変わったら `true`。
     fn refresh_rows(&mut self, cx: &App) -> bool {
         let session = self.session.read(cx);
-        let key = (session.shell_rev, self.shell_cols);
-        if key == self.rows_key {
-            return false;
+        let key = (self.session.entity_id(), session.shell_rev);
+        if key.0 != self.rows_key.0 {
+            // 別の会話の出力。行の番号が合わないので、全部を折り返す
+            self.shell_rows.reset();
         }
+        let synced = self.shell_rows.sync(
+            session.shell_dropped,
+            &session.shell,
+            |line| line.text.as_ref(),
+            self.shell_cols,
+        );
         self.rows_key = key;
-        self.shell_rows.clear();
-        for (ix, line) in session.shell.iter().enumerate() {
-            self.shell_rows.extend(
-                ansi::wrap(&line.text, self.shell_cols)
-                    .into_iter()
-                    .map(|range| (ix, range)),
-            );
+        // 上へスクロールして読んでいる間は、前の行が消えても、読んでいる行が動かないようにする。
+        // 読んでいた行まで消えたときは、そのままの位置にする（いちばん上に引き戻し続けると、
+        // 出力が続く間、下へスクロールしても戻れない）
+        if synced.dropped > 0 && !self.shell_at_bottom() {
+            let handle = self.shell_scroll.0.borrow().base_handle.clone();
+            let mut offset = handle.offset();
+            let kept = offset.y + SHELL_ROW * synced.dropped as f32;
+            if kept <= px(0.) {
+                offset.y = kept;
+                handle.set_offset(offset);
+            }
         }
-        true
+        synced.changed
     }
 
     /// 折り返した行 `row` の、左の端から `x` の所。
     fn shell_pos(&self, row: usize, x: Pixels, cx: &App) -> Option<ShellPos> {
         let session = self.session.read(cx);
         let (line, range) = self.shell_rows.get(row)?;
-        let text = &session.shell.get(*line)?.text;
+        let text = &session
+            .shell
+            .get(line.checked_sub(session.shell_dropped)?)?
+            .text;
         let x = x - self.shell_left - TERM_PAD;
         Some(ShellPos {
-            line: session.shell_dropped + line,
-            byte: byte_at(text, range.clone(), x, self.shell_cell),
+            line,
+            byte: byte_at(text, range, x, self.shell_cell),
         })
     }
 
@@ -6264,11 +6291,13 @@ impl AiPane {
                 let session = this.session.read(cx);
                 range
                     .filter_map(|ix| {
-                        let (line_ix, range) = this.shell_rows.get(ix)?;
-                        let line = session.shell.get(*line_ix)?;
-                        Some((ix, *line_ix, line, range.clone()))
+                        let (number, range) = this.shell_rows.get(ix)?;
+                        let line = session
+                            .shell
+                            .get(number.checked_sub(session.shell_dropped)?)?;
+                        Some((ix, number, line, range))
                     })
-                    .map(|(ix, line_ix, line, range)| {
+                    .map(|(ix, number, line, range)| {
                         let base = match line.kind {
                             LineKind::Command => rgb(0xffffff),
                             LineKind::Out => rgb(TERM_FG),
@@ -6295,7 +6324,6 @@ impl AiPane {
                             }
                         }
                         // 選んでいる所の背景
-                        let number = session.shell_dropped + line_ix;
                         let picked = this.shell_sel.filter(|(a, b)| a != b).and_then(|sel| {
                             let (from, to) = ordered(sel);
                             if number < from.line || number > to.line {
@@ -7053,7 +7081,7 @@ impl AiPane {
             || self.session.read(cx).shell_place == ShellPlace::Docked;
         // 出していないシェルの行は折り返さない。出したときに、たまった分をまとめて折り返す
         if shell_shown {
-            self.refresh_rows(cx);
+            self.follow_shell(cx);
         }
         if shell_shown && term::shared(cx).read(cx).focus_ai {
             term::shared(cx).update(cx, |terms, cx| {
