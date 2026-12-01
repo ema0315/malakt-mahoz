@@ -4278,3 +4278,198 @@ every_shell_place!(
     every_shell_place_takes_task_keys_in_the_task_beside_the_page,
     task_keys_work_in_the_task_beside_the_page
 );
+
+// ---- 別のプロセスのウィンドウ ----
+
+/// `b` を、`a` の子のプロセスの代わりにつなぐ。`b` のページの一覧は `a` の一覧の写しになり、
+/// `b` のウィンドウで見せるページの部品は `b` が作る。
+fn start_child(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) -> (World, AnyWindowHandle, Entity<MainView>) {
+    let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
+    let me = a.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
+    b.update(|cx| malakt_mahoz::ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
+    let world = start(b, Store::open_in_memory().unwrap());
+    let (window, view) = open(b);
+    pump(a, b);
+    (world, window, view)
+}
+
+/// 親と子の間のやりとりが落ち着くまで回す。
+fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
+    for _ in 0..4 {
+        a.run_until_parked();
+        b.run_until_parked();
+    }
+}
+
+/// 子のウィンドウで操作する。操作のあと、親とのやりとりを落ち着かせて描き直す。
+fn ui_in(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+    window: AnyWindowHandle,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+) {
+    ui(b, window, f);
+    pump(a, b);
+    ui(b, window, |_, _| {});
+    pump(a, b);
+}
+
+/// 親のチャットで送り、AI が答え終わるまで、子とのやりとりも回しながら待つ。
+fn say_two(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+    window: AnyWindowHandle,
+    pane: &Entity<AiPane>,
+    text: &str,
+) {
+    ui(a, window, |window, cx| {
+        pane.update(cx, |pane, cx| pane.focus_input(window, cx));
+        window.input(text, cx);
+        window.click("ai-send", cx);
+    });
+    for _ in 0..400 {
+        pump(a, b);
+        if !a.update(|cx| ai::shared(cx).read(cx).busy) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    ui(a, window, |_, _| {});
+}
+
+/// 別のプロセスのウィンドウでも、ページをメインと同じように使える。ページの部品は
+/// 見せているウィンドウのプロセスに置き、タブの一覧・場所・題名はどのプロセスでも同じになる。
+/// 親の AI はそのページを読め、親のウィンドウが見せると、部品は親に移る。
+#[gpui_kit::test]
+fn a_page_in_another_process_window_works_like_the_main_one(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let main = start(a, Store::open_in_memory().unwrap());
+    let (main_window, main_view) = open(a);
+    let (child, window, _view) = start_child(a, b);
+    assert!(terms(b, |t| t.is_mirror()));
+    // 子のウィンドウの場所の欄で開く
+    ui_in(a, b, window, |window, cx| window.click("ai-toggle", cx));
+    ui_in(a, b, window, |window, cx| window.click("ai-menu", cx));
+    ui_in(a, b, window, |window, cx| {
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    });
+    ui_in(a, b, window, |window, cx| window.click("browser-new", cx));
+    let tab = terms(a, |t| t.active_page().map(|p| p.id)).expect("持ち主にタブが開く");
+    assert_eq!(terms(b, |t| t.active_page().map(|p| p.id)), Some(tab));
+    ui_in(a, b, window, |window, cx| {
+        window.input("q7zt3wkp.example/a", cx);
+        window.press("enter", cx);
+    });
+    // 部品は子が作り、持ち主は作らない
+    assert!(main.made.borrow().is_empty(), "持ち主が部品を作った");
+    let fake = child.fake(tab);
+    assert!(fake.visible.get(), "子のウィンドウにページが出ない");
+    assert!(
+        fake.calls
+            .borrow()
+            .contains(&"load https://q7zt3wkp.example/a".to_owned()),
+        "{:?}",
+        fake.calls.borrow()
+    );
+    // ページの知らせは、持ち主にも写しにも届く
+    fake.history.set((true, false));
+    child.send(
+        tab,
+        Event::Load {
+            done: true,
+            url: "https://q7zt3wkp.example/a".into(),
+        },
+    );
+    child.send(tab, Event::Title("日本国民は".into()));
+    ui_in(a, b, window, |_, _| {});
+    for cx in [&mut *a, &mut *b] {
+        assert_eq!(
+            terms(cx, |t| t.page(tab).unwrap().label().to_string()),
+            "日本国民は"
+        );
+        assert_eq!(
+            terms(cx, |t| t.page(tab).unwrap().url.clone()),
+            "https://q7zt3wkp.example/a"
+        );
+    }
+    // 子のボタンは、持ち主を通って子の部品を動かす
+    ui_in(a, b, window, |window, cx| window.click("browser-back", cx));
+    ui_in(a, b, window, |window, cx| {
+        window.click("browser-reload", cx)
+    });
+    let calls = fake.calls.borrow().clone();
+    assert!(
+        calls.ends_with(&["back".to_owned(), "reload".to_owned()]),
+        "{calls:?}"
+    );
+    // 持ち主の AI は、子のウィンドウのページを読める
+    let pane = open_chat(a, main_window, &main_view);
+    main.call("read_browser", json!({}), "読みました");
+    say_two(a, b, main_window, &pane, "正当に選挙された");
+    let (result, failed) = main.last_result();
+    assert!(!failed, "{result}");
+    let page: Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(page["text"], "ページの本文です");
+    assert!(
+        main.made.borrow().is_empty(),
+        "読むだけで持ち主が部品を作った"
+    );
+    // 子のウィンドウが見せている間、持ち主のウィンドウはページを取らず、「このウィンドウに表示」を出す
+    ui(a, main_window, |window, _| {
+        assert!(window.find("browser-here").visible());
+        assert!(window.try_find("browser-page").is_none());
+    });
+    // 押すと持ち主のウィンドウに移り、子の部品は捨てる。子のウィンドウは取り返さない
+    ui(a, main_window, |window, cx| {
+        window.click("browser-here", cx)
+    });
+    pump(a, b);
+    ui(a, main_window, |_, _| {});
+    ui_in(a, b, window, |_, _| {});
+    assert!(fake.dropped.get(), "子の部品が残った");
+    let mine = main.fake(tab);
+    assert!(mine.visible.get(), "持ち主のウィンドウにページが出ない");
+    assert_eq!(*mine.url.borrow(), "https://q7zt3wkp.example/a");
+    ui_in(a, b, window, |window, _| {
+        assert!(window.find("browser-here").visible());
+    });
+    for _ in 0..5 {
+        pump(a, b);
+        ui(a, main_window, |_, _| {});
+        ui_in(a, b, window, |_, _| {});
+    }
+    assert_eq!(main.made.borrow().len(), 1, "持ち主が作り直し続けた");
+    assert_eq!(child.made.borrow().len(), 1, "子が作り直し続けた");
+    // 子のウィンドウで押すと、子に戻る
+    ui_in(a, b, window, |window, cx| window.click("browser-here", cx));
+    ui(a, main_window, |_, _| {});
+    ui_in(a, b, window, |_, _| {});
+    assert!(mine.dropped.get(), "持ち主の部品が残った");
+    let back = child.fake(tab);
+    assert!(back.visible.get(), "子のウィンドウにページが戻らない");
+    ui(a, main_window, |window, _| {
+        assert!(window.find("browser-here").visible());
+    });
+    // 子のウィンドウを閉じると、持ち主のウィンドウが作り直して見せる
+    b.update_window(window, |_, window, cx| {
+        browser::window_closing(window, cx);
+        window.remove_window();
+    })
+    .unwrap();
+    pump(a, b);
+    ui(a, main_window, |_, _| {});
+    assert!(back.dropped.get(), "閉じたウィンドウの部品が残った");
+    let mine = main.fake(tab);
+    assert!(
+        mine.visible.get(),
+        "子のウィンドウを閉じたあと、持ち主のウィンドウにページが出ない"
+    );
+    assert_eq!(*mine.url.borrow(), "https://q7zt3wkp.example/a");
+}
