@@ -86,14 +86,14 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     (
         "lib.rs",
         "open_ai_window_anywhere",
-        1,
-        "bots 選挙された国会における代表者を通",
+        2,
+        "別ウィンドウを開く",
     ),
     (
         "child.rs",
         "open_here",
-        1,
-        "における代表者 bots のウィンドウを開く",
+        2,
+        "別ウィンドウを開く",
     ),
     (
         "lib.rs",
