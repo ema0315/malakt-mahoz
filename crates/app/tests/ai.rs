@@ -1,0 +1,13111 @@
+//! AI bot の、画面を通したシナリオテスト。
+//! API とキーチェーンと gh は差し替え、通信はしない。シェルのコマンドは実際に動かす。
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::{
+    point, px, size, AnyWindowHandle, AppContext, Bounds, Entity, Pixels, Point, ScrollDelta, Size,
+    TestAppContext, WindowBounds, WindowOptions,
+};
+use malakt_ai::forge;
+use malakt_ai::keys::{KeyStore, MemoryKeys, Source};
+use malakt_ai::shell::{Shell, Spec};
+use malakt_ai::{Effort, Provider};
+use malakt_core::{Scope, Status, Store, TaskDraft, TaskFilter};
+use malakt_mahoz::ai::{
+    self, GithubAccount, Item, KeyState, LineKind, RunKind, Session, ShellPlace, ToolState, Watch,
+    DEFAULT_WATCH_INSTRUCTION, MAX_CHATS,
+};
+use malakt_mahoz::{db, AiConfig, AiPane, MainView};
+use serde_json::{json, Value};
+
+/// シェルに出るコマンドの行。標準のシェルの印（Windows は `PS>`、ほかは `$`）が頭に付く。
+fn cmd_line(command: &str) -> String {
+    format!("{} {command}", Shell::standard().mark())
+}
+
+/// 送られたリクエスト（URL、ヘッダー、本文）。
+/// 送ったリクエスト（URL、ヘッダー、本文）。
+type Request = (String, Vec<(String, String)>, Value);
+type Sent = Arc<Mutex<Vec<Request>>>;
+
+struct World {
+    keys: Arc<MemoryKeys>,
+    sent: Sent,
+    /// gh が返す中身に付け足す文字。
+    github: Arc<Mutex<String>>,
+    /// 定期チェックで gh が返す issue・プルリクエストの JSON。null は gh の失敗、"missing" は gh がない。
+    progress: Arc<Mutex<Value>>,
+    /// 定期チェックで gh が返す、コードへのコメントの JSON。
+    inline: Arc<Mutex<Value>>,
+    /// 定期チェックで glab などが返す JSON（コマンドごとに 1 つ）。"missing" はコマンドがない。
+    forge_watch: Arc<Mutex<Value>>,
+    /// Slack CLI の様子。"missing" は入っていない、"not_authed" は断られた。ほかは本文に付け足す文字。
+    slack: Arc<Mutex<String>>,
+    /// gh にログインしているアカウント。`None` はログインしていない。
+    account: Arc<Mutex<Option<String>>>,
+    replies: Arc<Mutex<VecDeque<Result<Value, String>>>>,
+    /// 次の返事の前に、ストリームで届く文（返事が途中で失敗する場合）。返事の文は、いつも届いた分ずつ渡す。
+    written: Arc<Mutex<VecDeque<String>>>,
+    fetched: Arc<Mutex<Vec<String>>>,
+    /// 振り分け役の答え（STOP・CONTINUE・NEW）と、振り分け役に送られた本文。
+    routes: Arc<Mutex<VecDeque<String>>>,
+    routed: Arc<Mutex<Vec<Value>>>,
+    /// チャットに添えたファイルを置く場所。
+    files: tempfile::TempDir,
+    /// 手元のサーバーの代わり。URL ごとの状態コードと本文。ないものはつながらない。
+    local: Arc<Mutex<std::collections::HashMap<String, (u16, Value)>>>,
+    /// Ollama の `/api/show` の答え。モデルの名前ごと。
+    shows: Arc<Mutex<std::collections::HashMap<String, Value>>>,
+    /// 手元のサーバーに聞いた URL。
+    probed: Arc<Mutex<Vec<String>>>,
+}
+
+impl World {
+    /// 手元のサーバーが、この URL で答えるようにする。
+    fn serve(&self, url: &str, status: u16, body: Value) {
+        self.local
+            .lock()
+            .unwrap()
+            .insert(url.to_owned(), (status, body));
+    }
+
+    /// 11434 番で Ollama が動き、2 つのモデルが入っている。qwen3 はツールを使え、gemma3 は画像だけ読める。
+    fn ollama(&self) {
+        self.serve(
+            "http://127.0.0.1:11434/api/version",
+            200,
+            json!({"version": "0.13.0"}),
+        );
+        self.serve(
+            "http://127.0.0.1:11434/api/tags",
+            200,
+            json!({"models": [{"name": "qwen3:8b"}, {"name": "gemma3:4b"}]}),
+        );
+        let mut shows = self.shows.lock().unwrap();
+        shows.insert(
+            "qwen3:8b".into(),
+            json!({"capabilities": ["completion", "tools", "thinking"],
+                   "thinking": {"values": ["low", "medium", "high"]},
+                   "model_info": {"general.architecture": "qwen3", "qwen3.context_length": 40960}}),
+        );
+        shows.insert(
+            "gemma3:4b".into(),
+            json!({"capabilities": ["completion", "vision"],
+                   "model_info": {"general.architecture": "gemma3", "gemma3.context_length": 131072}}),
+        );
+    }
+
+    fn reply(&self, value: Value) {
+        self.replies.lock().unwrap().push_back(Ok(value));
+    }
+
+    fn fail(&self, error: &str) {
+        self.replies.lock().unwrap().push_back(Err(error.into()));
+    }
+
+    /// 返事を `written` まで書いたところで、`error` で失敗する。
+    fn fail_after(&self, written: &str, error: &str) {
+        self.written.lock().unwrap().push_back(written.into());
+        self.fail(error);
+    }
+
+    fn route(&self, answer: &str) {
+        self.routes.lock().unwrap().push_back(answer.into());
+    }
+
+    fn sent(&self) -> Vec<Request> {
+        self.sent.lock().unwrap().clone()
+    }
+}
+
+fn start(cx: &mut TestAppContext) -> World {
+    start_with(cx, Store::open_in_memory().unwrap())
+}
+
+fn start_with(cx: &mut TestAppContext, store: Store) -> World {
+    // コマンドの出力は、別のスレッドから届く
+    cx.executor().allow_parking();
+    let world = World {
+        keys: Arc::new(MemoryKeys::default()),
+        sent: Sent::default(),
+        github: Arc::default(),
+        progress: Arc::default(),
+        inline: Arc::new(Mutex::new(json!([]))),
+        forge_watch: Arc::new(Mutex::new(json!([]))),
+        slack: Arc::default(),
+        account: Arc::default(),
+        replies: Arc::default(),
+        written: Arc::default(),
+        fetched: Arc::default(),
+        routes: Arc::default(),
+        routed: Arc::default(),
+        files: tempfile::tempdir().unwrap(),
+        local: Arc::default(),
+        shows: Arc::default(),
+        probed: Arc::default(),
+    };
+    let (local, shows, probed) = (
+        world.local.clone(),
+        world.shows.clone(),
+        world.probed.clone(),
+    );
+    let (routes, routed) = (world.routes.clone(), world.routed.clone());
+    let (sent, replies, fetched) = (
+        world.sent.clone(),
+        world.replies.clone(),
+        world.fetched.clone(),
+    );
+    let written = world.written.clone();
+    let github = world.github.clone();
+    let (progress, inline) = (world.progress.clone(), world.inline.clone());
+    let forge_watch = world.forge_watch.clone();
+    let slack = world.slack.clone();
+    let account = world.account.clone();
+    let config = AiConfig {
+        keys: world.keys.clone(),
+        env: Arc::new(|_| None),
+        post: Arc::new(move |url, headers, body, on_text| {
+            // Ollama のモデルの詳しい情報は、会話の返事とは別に答える
+            if url.ends_with("/api/show") {
+                let model = body["model"].as_str().unwrap_or_default().to_owned();
+                return shows
+                    .lock()
+                    .unwrap()
+                    .get(&model)
+                    .cloned()
+                    .ok_or_else(|| format!("{model} 国民の代表者がこれ"));
+            }
+            // 振り分け役への問い合わせは、会話の返事とは別に答える
+            if body["system"].to_string().contains("振り分け役") {
+                routed.lock().unwrap().push(body.clone());
+                let answer = routes.lock().unwrap().pop_front();
+                return answer
+                    .map(|a| text_reply(&a))
+                    .ok_or_else(|| "るこれは人類普遍の原理でありこの憲法はかか".into());
+            }
+            let headers = headers
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.clone()))
+                .collect();
+            sent.lock()
+                .unwrap()
+                .push((url.to_owned(), headers, body.clone()));
+            for text in written.lock().unwrap().drain(..) {
+                on_text(&text);
+            }
+            let reply = replies
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| Err("言しこの憲法を確定するそもそも国".into()));
+            // 返事の文は、本物のストリームと同じく少しずつ届く
+            if let Ok(reply) = &reply {
+                for block in reply["content"].as_array().into_iter().flatten() {
+                    if let Some(text) = block["text"].as_str() {
+                        let chars: Vec<char> = text.chars().collect();
+                        for part in chars.chunks(3) {
+                            on_text(&part.iter().collect::<String>());
+                        }
+                    }
+                }
+            }
+            reply
+        }),
+        get: Arc::new(move |url, headers| {
+            fetched.lock().unwrap().push(url.to_owned());
+            // Bitbucket の API は、git の認証情報（k / tok）の Basic でだけ読める
+            if let Some(path) = url.strip_prefix("https://api.bitbucket.org/2.0/repositories/ws/r/")
+            {
+                if !headers.contains(&("authorization", "Basic azp0b2s=".into())) {
+                    return Err("401 Unauthorized".into());
+                }
+                return Ok(match path {
+                    "pullrequests/4" => json!({"title": "れは", "state": "OPEN",
+                        "author": {"display_name": "Qm9z4S7s"}, "description": "PR の本文"}),
+                    _ => json!({"values": [{"user": {"display_name": "Hiuc3lgt"},
+                        "created_on": "2026-11-30T01:00:00Z", "content": {"raw": "いいね"}}]}),
+                }
+                .to_string());
+            }
+            // Gitea の公開の API（ログインのないホスト）
+            if url == "https://gitea.com/api/v1/repos/o/r/issues/2" {
+                return Ok(json!({"title": "公開の issue", "state": "open",
+                    "user": {"login": "pub"}, "body": "基くものであ"})
+                .to_string());
+            }
+            if url == "https://gitea.com/api/v1/repos/o/r/issues/2/comments" {
+                return Ok("[]".into());
+            }
+            if url.ends_with("/go/v1/models") {
+                return Ok(json!({"data": [
+                    {"id": "glm-5.3", "type": "chat", "recommended_api": "chat-completions",
+                     "capabilities": {"reasoning": {"effort": ["low", "high", "max"]}},
+                     "api": {"chat-completions": {"base_url": "https://opencode.ai/inference/go/openai/v1"}}},
+                ]})
+                .to_string());
+            }
+            // Gemini の形と Claude の形のサービスのモデルの一覧
+            if url == "https://g.ij8nrifm.example/v1beta/models?pageSize=1000" {
+                return Ok(json!({"models": [
+                    {"name": "models/gem-pro", "displayName": "Gem Pro",
+                     "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/gem-embed", "supportedGenerationMethods": ["embedContent"]},
+                ]})
+                .to_string());
+            }
+            if url == "https://g.ij8nrifm.example/v1beta/models" {
+                return Ok(json!({"data": [{"id": "claude-relay"}]}).to_string());
+            }
+            // OpenAI の API と同じ形のサービスのモデルの一覧
+            if url == "https://llm.ij8nrifm.example/v1/models" {
+                return Ok(
+                    json!({"data": [{"id": "relay-small"}, {"id": "relay-large"}]}).to_string(),
+                );
+            }
+            Err(format!("れを享受す {url} を読めません"))
+        }),
+        probe: Arc::new(move |url, _| {
+            probed.lock().unwrap().push(url.to_owned());
+            local
+                .lock()
+                .unwrap()
+                .get(url)
+                .map(|(status, body)| (*status, body.to_string()))
+                .ok_or_else(|| format!("{url} に接続できませんでした"))
+        }),
+        // ChatGPT のトークンの更新は、いつも新しいトークンを返す
+        form: Arc::new(|url, pairs| {
+            assert_eq!(url, malakt_ai::chatgpt::TOKEN_URL);
+            assert!(pairs.contains(&("grant_type", "refresh_token".into())));
+            Ok((
+                200,
+                json!({"access_token": "at_test", "refresh_token": "rt_next", "expires_in": 3600}),
+            ))
+        }),
+        gh: Arc::new(move |link| {
+            let state = github.lock().unwrap().clone();
+            // PowerShell の echo は、引数を 1 行ずつに分けて出すので、一重引用符でまとめる
+            Spec::shell(&format!("echo 'fetched {}'{state}", link.url()))
+        }),
+        forge: Arc::new(|link, login| match link.service {
+            forge::Service::Svn => vec![Spec::direct("malakt-mahoz-no-such-program", Vec::new())],
+            _ => vec![Spec::shell(&format!(
+                "echo 'fetched {} as {}'",
+                link.url(),
+                login.unwrap_or("-")
+            ))],
+        }),
+        // tea には codeberg.org のログインだけがある。git には Bitbucket の認証情報がある
+        forge_login: Arc::new(|link| match link.service {
+            forge::Service::Gitea => Some(Spec::shell(
+                r#"echo '[{"name":"cb","url":"https://codeberg.org","default":"false"}]'"#,
+            )),
+            forge::Service::Bitbucket => Some(Spec::shell("echo username=k; echo password=tok")),
+            _ => None,
+        }),
+        forge_progress: Arc::new(move |link, login| {
+            let mut specs = link.watch_commands(login);
+            match forge_watch.lock().unwrap().clone() {
+                Value::String(s) if s == "missing" => {
+                    vec![Spec::direct("malakt-mahoz-no-such-program", Vec::new())]
+                }
+                Value::Array(outputs) => {
+                    // 表示はそのままにして、本物の glab などの代わりに用意した JSON を出す
+                    for (spec, output) in specs.iter_mut().zip(outputs.iter()) {
+                        let display = spec.display.clone();
+                        *spec = print_json(output);
+                        spec.display = display;
+                    }
+                    specs
+                }
+                _ => vec![Spec::shell("exit 1")],
+            }
+        }),
+        slack_wait: Duration::from_secs(1),
+        slack: Arc::new(move |link| {
+            let state = slack.lock().unwrap().clone();
+            // PowerShell も sh も、一重引用符の中をそのまま出す
+            let echo =
+                |json: String, exit: i32| Spec::shell(&format!("echo '{json}'; exit {exit}"));
+            let missing = Spec::direct("malakt-mahoz-no-such-program", Vec::new());
+            match state.as_str() {
+                // Slack CLI が入っていない
+                "missing" => vec![missing],
+                // 終わらない
+                "hang" => vec![Spec::shell("sleep 30")],
+                // トークンがなく、Slack に断られた
+                "not_authed" => vec![echo(r#"{"ok":false,"error":"not_authed"}"#.into(), 1)],
+                // Slack がなかなか答えない
+                "slow" => vec![Spec::shell("sleep 120")],
+                // 最初の呼び方では起動できず、次の呼び方（WSL の中など）で読めた
+                _ => vec![
+                    missing,
+                    echo(
+                        format!(
+                            r#"{{"ok":true,"messages":[{{"user":"U01","ts":"{}","text":"slack body{state}"}}]}}"#,
+                            link.ts
+                        ),
+                        0,
+                    ),
+                ],
+            }
+        }),
+        whoami: Arc::new(move |_| match &*account.lock().unwrap() {
+            Some(login) => vec![Spec::shell("exit 1"), Spec::shell(&format!("echo {login}"))],
+            None => vec![Spec::shell("exit 1")],
+        }),
+        gh_progress: Arc::new(move |link| {
+            let print = print_json;
+            let mut specs = malakt_ai::watch::commands(link);
+            let value = progress.lock().unwrap().clone();
+            match value {
+                Value::Null => vec![Spec::shell("exit 1")],
+                Value::String(s) if s == "missing" => {
+                    vec![Spec::direct("malakt-mahoz-no-such-program", Vec::new())]
+                }
+                value => {
+                    // 表示はそのままにして、本物の gh の代わりに用意した JSON を出す
+                    let outputs = [value, inline.lock().unwrap().clone()];
+                    for (spec, output) in specs.iter_mut().zip(outputs.iter()) {
+                        let display = spec.display.clone();
+                        *spec = print(output);
+                        spec.display = display;
+                    }
+                    specs
+                }
+            }
+        }),
+        files: world.files.path().to_path_buf(),
+    };
+    cx.update(|cx| malakt_mahoz::init_with(store, config, cx));
+    world
+}
+
+/// 用意した JSON をそのまま出すコマンド。
+fn print_json(value: &Value) -> Spec {
+    // JSON の中の \n を、シェルの echo に読み替えさせない
+    let json = value.to_string();
+    Spec::shell(&if cfg!(windows) {
+        format!("Write-Output '{json}'")
+    } else {
+        format!("printf '%s\\n' '{json}'")
+    })
+}
+
+fn open(cx: &mut TestAppContext, window_size: Size<Pixels>) -> (AnyWindowHandle, Entity<MainView>) {
+    cx.update(|cx| {
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: window_size,
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(options, cx, |window, cx| {
+            cx.new(|cx| {
+                let mut view = MainView::new(window, cx);
+                // 出入りの動きを待たずに、すぐ最後の位置で確かめる
+                view.motion = false;
+                view
+            })
+        })
+        .expect("ウィンドウを開く")
+    })
+}
+
+/// 会話の `ix` 番目にある、添えて送ったものの種類と名前。
+fn ref_names(cx: &mut TestAppContext, ix: usize) -> Vec<String> {
+    match read(cx, |s| s.items[ix].clone()) {
+        Item::Refs(refs) => refs
+            .iter()
+            .map(|r| {
+                let kind = match r.kind {
+                    ai::RefKind::Task => "タスク",
+                    ai::RefKind::Workspace => "ワークスペース",
+                    ai::RefKind::Comment => "コメント",
+                };
+                format!("{kind} {}", r.name)
+            })
+            .collect(),
+        other => panic!("この憲法はかかる原理に基: {other:?}"),
+    }
+}
+
+fn wide() -> Size<Pixels> {
+    size(px(2000.), px(1125.))
+}
+
+fn ui(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+) {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        f(window, cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+fn session(cx: &mut TestAppContext) -> Entity<Session> {
+    cx.update(|cx| ai::shared(cx))
+}
+
+/// 別ウィンドウの参照から、このテストのウィンドウを取り出す
+fn handle(cx: &mut TestAppContext, at: malakt_mahoz::ipc::WinRef) -> gpui_kit::AnyWindowHandle {
+    cx.update(|cx| malakt_mahoz::ipc::local_window(at, cx))
+        .expect("われらの子孫のために諸国")
+}
+
+fn read<R>(cx: &mut TestAppContext, f: impl FnOnce(&Session) -> R) -> R {
+    let session = session(cx);
+    cx.update(|cx| f(session.read(cx)))
+}
+
+/// コマンドは別のスレッドで動くので、条件がそろうまで待つ。
+fn wait(cx: &mut TestAppContext, what: &str, f: impl Fn(&Session) -> bool) {
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        if read(cx, &f) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("の代表者がこれを行使しそ: {what}");
+}
+
+/// AI bot を開き、右のパネルを返す。
+fn open_chat(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+) -> Entity<AiPane> {
+    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    cx.update(|cx| view.read(cx).ai_pane.clone())
+        .expect("チャットが開く")
+}
+
+/// 入力欄に書いて、送信を押す。
+fn say(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>, text: &str) {
+    // 設定を開いている間は入力欄が出ないので、開いていれば閉じる
+    if cx.update(|cx| pane.read(cx).settings_open) {
+        ui(cx, window, |window, cx| {
+            window.click("ai-settings-toggle", cx)
+        });
+    }
+    ui(cx, window, |window, cx| {
+        pane.update(cx, |pane, cx| pane.focus_input(window, cx));
+        window.input(text, cx);
+        window.click("ai-send", cx);
+    });
+}
+
+/// 設定を開く（開いていればそのまま）。
+fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>) {
+    if !cx.update(|cx| pane.read(cx).settings_open) {
+        menu(cx, window, 0);
+    }
+}
+
+/// 開いている「設定」の「サービス」の一覧から、はじめからあるサービスを選ぶ。
+fn pick_service(cx: &mut TestAppContext, window: AnyWindowHandle, provider: Provider) {
+    // 一覧は見出しから始まり、その下にサービスが並ぶ
+    let ix = Provider::ALL.iter().position(|p| *p == provider).unwrap();
+    ui(cx, window, |window, cx| window.click("ai-service-open", cx));
+    ui(cx, window, |window, cx| {
+        window.click(("ai-service-row", ix + 1), cx)
+    });
+}
+
+/// チャットの「…」メニューの `n` 番目（0 から）を選ぶ。
+fn menu(cx: &mut TestAppContext, window: AnyWindowHandle, n: usize) {
+    ui(cx, window, |window, cx| window.click("ai-menu", cx));
+    ui(cx, window, |window, cx| {
+        for _ in 0..=n {
+            window.press("down", cx);
+        }
+        window.press("enter", cx);
+    });
+}
+
+/// チャットのメニューの「シェルを開く」で、チャットの横にシェルを開く。最初は閉じている。
+fn open_shell(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    menu(cx, window, 1);
+    assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
+}
+
+fn text_reply(text: &str) -> Value {
+    json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]})
+}
+
+fn tool_reply(id: &str, name: &str, input: Value) -> Value {
+    json!({"stop_reason": "tool_use", "content": [
+        {"type": "text", "text": "の惨禍が"},
+        {"type": "tool_use", "id": id, "name": name, "input": input},
+    ]})
+}
+
+fn all_tasks(cx: &mut TestAppContext) -> Vec<malakt_core::Task> {
+    cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .tasks(Scope::All, &TaskFilter::default())
+            .unwrap()
+    })
+}
+
+/// キーを保存していなければ、送っても通信しない。キーチェーンにもデータベースにもキーは入らない。
+#[gpui_kit::test]
+fn nothing_is_sent_without_a_key(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| assert!(!view.read(cx).ai_open, "由来しその権力は"));
+
+    let pane = open_chat(cx, window, &view);
+    assert_eq!(read(cx, |s| s.key.clone()), KeyState::Missing);
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-empty").visible());
+        assert!(
+            window.try_find("ai-shell").is_none(),
+            "本国民は恒久の平和を念願"
+        );
+    });
+
+    say(cx, window, &pane, "おける代表者を");
+    let items = read(cx, |s| s.items.clone());
+    assert_eq!(items[0], Item::User("おける代表者を".into()));
+    assert!(matches!(&items[1], Item::Error(e) if e.contains("API キーが設定されていません")));
+    assert!(!read(cx, |s| s.busy));
+    assert!(world.sent().is_empty());
+    assert!(world.fetched.lock().unwrap().is_empty());
+}
+
+/// 会話が長くなると、右にスクロールバーが出る。つまみをドラッグして、前の発言に戻れる。
+#[gpui_kit::test]
+fn the_chat_has_a_scrollbar(cx: &mut TestAppContext) {
+    let _world = start(cx);
+    let (window, view) = open(cx, wide());
+    let _pane = open_chat(cx, window, &view);
+    let session = session(cx);
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            for n in 0..60 {
+                s.items.push(Item::User(format!("発言 {n}").into()));
+            }
+            cx.notify();
+        })
+    });
+    ui(cx, window, |_, _| {});
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    let bar = visual
+        .debug_bounds("scrollbar-ai-messages")
+        .expect("ることのないやうにすることを決");
+    // ホイールでいちばん下へ
+    visual.simulate_event(gpui_kit::ScrollEvent {
+        position: bar.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-100_000.))),
+        ..Default::default()
+    });
+    let shown = |cx: &mut TestAppContext, n: usize| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(("ai-user", n)).visible()
+        })
+        .unwrap()
+    };
+    assert!(shown(cx, 59), "ないやうにすることを決意");
+    assert!(!shown(cx, 0));
+    // つまみは下の端にある。上の端までドラッグする
+    let x = bar.right() - px(6.);
+    ui(cx, window, |window, cx| {
+        window.drag(
+            point(x, bar.bottom() - px(12.)),
+            point(x, bar.top() - px(400.)),
+            cx,
+        );
+    });
+    assert!(shown(cx, 0), "最初の発言まで戻る");
+    assert!(!shown(cx, 59));
+}
+
+/// 設定で API キーを保存すると、キーチェーンに入り、画面には末尾だけが出る。
+#[gpui_kit::test]
+fn the_key_is_saved_to_the_keychain_from_settings(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+
+    menu(cx, window, 0);
+    ui(cx, window, |window, cx| {
+        window.click("ai-key-input", cx);
+        window.input("sk-ant-test-12345678", cx);
+        window.click("ai-key-save", cx);
+    });
+    assert_eq!(
+        world.keys.get(Provider::Claude).unwrap().as_deref(),
+        Some("sk-ant-test-12345678")
+    );
+    assert_eq!(
+        read(cx, |s| s.key.clone()),
+        KeyState::Present {
+            masked: "••••5678".into(),
+            source: Source::Keychain
+        }
+    );
+    // 保存したら入力欄はなくなり、伏せたキーだけが出る
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-key-state").visible());
+        assert!(window.try_find("ai-key-input").is_none());
+    });
+    // 変えるときだけ入力欄が出る。Esc で書きかけを捨てて、元の表示に戻る
+    ui(cx, window, |window, cx| {
+        window.click("ai-key-edit", cx);
+        window.input("sk-ant-other", cx);
+        window.press("escape", cx);
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-key-input").is_none());
+        assert!(window.find("ai-key-state").visible());
+    });
+    assert_eq!(
+        world.keys.get(Provider::Claude).unwrap().as_deref(),
+        Some("sk-ant-test-12345678")
+    );
+    // 新しいキーを入れて Enter で保存する
+    ui(cx, window, |window, cx| {
+        window.click("ai-key-edit", cx);
+        window.input("sk-ant-next-87654321", cx);
+        window.press("enter", cx);
+    });
+    assert_eq!(
+        world.keys.get(Provider::Claude).unwrap().as_deref(),
+        Some("sk-ant-next-87654321")
+    );
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-key-input").is_none());
+    });
+    // データベースには入れない（エクスポートにも入らない）
+    let leaked = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        [
+            "ai.provider",
+            "ai.effort",
+            "ai.model.claude",
+            "ai.key",
+            "ai.key.claude",
+        ]
+        .iter()
+        .filter_map(|k| store.setting(k).unwrap())
+        .any(|v| v.contains("sk-ant"))
+    });
+    assert!(!leaked);
+
+    ui(cx, window, |window, cx| window.click("ai-key-delete", cx));
+    assert_eq!(world.keys.get(Provider::Claude).unwrap(), None);
+    assert_eq!(read(cx, |s| s.key.clone()), KeyState::Missing);
+}
+
+/// ChatGPT のアカウントでサインインしていれば、API キーより先にそのアカウント（ChatGPT のプラン）で
+/// 呼ぶ。サインアウトすると API キーに戻る。
+#[gpui_kit::test]
+fn the_chatgpt_account_is_used_instead_of_the_api_key(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world
+        .keys
+        .set(Provider::OpenAi, "sk-proj-12345678")
+        .unwrap();
+    let mut account = malakt_ai::chatgpt::Account::for_this_pc();
+    account.client_id = Some("oaiapp_app_test".into());
+    account.email = Some("qm9z4s7s@ij8nrifm.example".into());
+    account.refresh_token = Some("rt_test".into());
+    account.save(&*world.keys).unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    menu(cx, window, 0);
+    pick_service(cx, window, Provider::OpenAi);
+    wait(cx, "の厳粛な信託によ", |s| {
+        s.key != KeyState::Unknown
+    });
+    assert_eq!(
+        read(cx, |s| s.key.clone()),
+        KeyState::Present {
+            masked: "qm9z4s7s@ij8nrifm.example".into(),
+            source: Source::ChatGpt
+        }
+    );
+    // サインインしている間は、API キーの行を出さない
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-chatgpt-state").visible());
+        assert!(window.find("ai-chatgpt-sign-out").visible());
+        assert!(window.try_find("ai-key-state").is_none());
+        assert!(window.try_find("ai-chatgpt-sign-in").is_none());
+    });
+
+    world.reply(json!({"status": "completed", "output": [
+        {"type": "function_call", "call_id": "c1", "namespace": "malakt",
+         "name": "list_workspaces", "arguments": "{}"},
+    ]}));
+    world.reply(json!({"status": "completed", "output": [
+        {"type": "message", "content": [{"type": "output_text", "text": "れらの安全"}]},
+    ]}));
+    say(cx, window, &pane, "ワークスペースは？");
+    wait(cx, "従圧迫と偏", |s| !s.busy);
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let (url, headers, body) = &sent[0];
+    assert_eq!(url, malakt_ai::chatgpt::RESPONSES_URL);
+    assert!(headers.contains(&("authorization".into(), "Bearer at_test".into())));
+    assert!(!headers.iter().any(|(_, v)| v.contains("sk-proj")));
+    assert_eq!(body["stream"], true);
+    assert_eq!(body["store"], false);
+    assert_eq!(body["tools"][0]["type"], "namespace");
+    // ツールの結果を返して、続きを聞く
+    let input = sent[1].2["input"].as_array().unwrap().clone();
+    assert!(input.iter().any(|i| i["type"] == "function_call_output"));
+    assert_eq!(
+        read(cx, |s| s.items.last().cloned()),
+        Some(Item::Assistant("れらの安全".into()))
+    );
+    // 新しいリフレッシュトークンはキーチェーンに残し、アクセストークンは残さない
+    let saved = malakt_ai::chatgpt::Account::load(&*world.keys)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.refresh_token.as_deref(), Some("rt_next"));
+
+    // サインアウトする。ChatGPT の側で外せなかったことは行に出し、API キーに戻る
+    open_settings(cx, window, &pane);
+    ui(cx, window, |window, cx| {
+        window.click("ai-chatgpt-sign-out", cx)
+    });
+    wait(cx, "為によつて再び戦", |s| {
+        matches!(
+            s.key,
+            KeyState::Present {
+                source: Source::Keychain,
+                ..
+            }
+        )
+    });
+    assert!(!malakt_ai::chatgpt::Account::load(&*world.keys)
+        .unwrap()
+        .unwrap()
+        .signed_in());
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-chatgpt-sign-in").visible());
+        assert!(window.find("ai-chatgpt-error").visible());
+        assert!(window.find("ai-key-state").visible());
+    });
+}
+
+/// 頼むと AI がツールでタスクを作り、開いている一覧にすぐ出る。
+#[gpui_kit::test]
+fn the_ai_creates_a_task_and_the_list_updates(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    let pane = open_chat(cx, window, &view);
+
+    world.reply(tool_reply(
+        "toolu_1",
+        "create_task",
+        json!({"title": "久の平和を", "due": "2026-12-01", "priority": "high"}),
+    ));
+    world.reply(text_reply("久の平和を念願し人間相互の関。"));
+    say(cx, window, &pane, "久の平和を念願し人 12/1 期限で");
+
+    let tasks = all_tasks(cx);
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].title, "久の平和を");
+    assert_eq!(tasks[0].due.as_deref(), Some("2026-12-01"));
+    cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 1, "理に基くも"));
+
+    let items = read(cx, |s| s.items.clone());
+    assert_eq!(
+        items,
+        vec![
+            Item::User("久の平和を念願し人 12/1 期限で".into()),
+            Item::Assistant("の惨禍が".into()),
+            Item::Tool {
+                summary: "タスクを作成: 久の平和を".into(),
+                state: ToolState::Done
+            },
+            Item::Assistant("久の平和を念願し人間相互の関。".into()),
+        ]
+    );
+    // ツールの行は 1 つでも畳んで出て、押すと中身が開く
+    ui(cx, window, |window, cx| {
+        assert!(window.find(("ai-tools", 2usize)).visible());
+        assert!(window.try_find(("ai-tool", 2usize)).is_none());
+        // 1 秒に満たない時間は出さない
+        assert!(window.try_find(("ai-tools-time", 2usize)).is_none());
+        window.click(("ai-tools", 2usize), cx);
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-tool", 2usize)).visible());
+        // 送ったあと、入力欄は空に戻る
+    });
+
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let (url, headers, first) = &sent[0];
+    assert_eq!(url, "https://api.anthropic.com/v1/messages");
+    assert!(headers.contains(&("x-api-key".into(), "sk-ant-1".into())));
+    assert_eq!(first["model"], "claude-opus-5-5");
+    assert!(first.get("output_config").is_none(), "effort 国会における");
+    // 今の画面は、最初の指示ではなくメッセージに添える
+    let first_message = first["messages"][0]["content"][0]["text"].as_str().unwrap();
+    assert!(first_message.contains("すべてのタスク"), "{first_message}");
+    assert!(!first["system"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("すべてのタスク"));
+    assert!(first["tools"].as_array().unwrap().len() >= 10);
+    // プロンプトキャッシュ: ツールと最初の指示は 1 時間、会話は 5 分
+    let hour = json!({"type": "ephemeral", "ttl": "1h"});
+    assert_eq!(
+        first["tools"].as_array().unwrap().last().unwrap()["cache_control"],
+        hour
+    );
+    assert_eq!(first["system"][0]["cache_control"], hour);
+    assert_eq!(
+        first["messages"][0]["content"][0]["cache_control"],
+        json!({"type": "ephemeral"})
+    );
+    // 2 回目は、返ってきたブロックをそのまま返し、ツールの結果を付ける
+    let messages = sent[1].2["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[1]["content"][1]["id"], "toolu_1");
+    assert_eq!(messages[2]["content"][0]["tool_use_id"], "toolu_1");
+    assert_eq!(messages[2]["content"][0]["is_error"], false);
+    assert!(messages[2]["content"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("久の平和を"));
+}
+
+/// 返事が 1 回の長さの上限で切れたら、知らせを出さずに続きを書いてもらい、頼まれたことをやり切る。
+/// 切れた文とその続きは 1 つの発言になり、途中で切れたツールの呼び出しは実行せずにやり直してもらう。
+#[gpui_kit::test]
+fn a_reply_cut_at_the_length_limit_continues_by_itself(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+
+    // 文の途中で切れる
+    world.reply(json!({"stop_reason": "max_tokens", "content": [
+        {"type": "text", "text": "国会における代"},
+    ]}));
+    // 続きを書いたあと、ツールの呼び出しの途中で切れる
+    world.reply(json!({"stop_reason": "max_tokens", "content": [
+        {"type": "text", "text": "本国民は。"},
+        {"type": "tool_use", "id": "toolu_cut", "name": "create_task", "input": {}},
+    ]}));
+    world.reply(tool_reply(
+        "toolu_1",
+        "create_task",
+        json!({"title": "久の平和を"}),
+    ));
+    world.reply(text_reply("作りました。"));
+    say(cx, window, &pane, "原理に基くものであるわれ");
+
+    let tasks = all_tasks(cx);
+    assert_eq!(tasks.len(), 1, "することを決意しここに主権");
+    assert_eq!(tasks[0].title, "久の平和を");
+    let items = read(cx, |s| s.items.clone());
+    assert_eq!(
+        items,
+        vec![
+            Item::User("原理に基くものであるわれ".into()),
+            Item::Assistant("国会における代本国民は。".into()),
+            Item::Assistant("の惨禍が".into()),
+            Item::Tool {
+                summary: "タスクを作成: 久の平和を".into(),
+                state: ToolState::Done
+            },
+            Item::Assistant("作りました。".into()),
+        ]
+    );
+
+    let sent = world.sent();
+    assert_eq!(sent.len(), 4);
+    assert_eq!(sent[0].2["max_tokens"], 128_000);
+    assert_eq!(sent[0].2["stream"], true);
+    // 2 回目は、切れた文と「続けてください」を付けて聞く
+    let messages = sent[1].2["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[1]["role"], "assistant");
+    assert_eq!(messages[1]["content"][0]["text"], "国会における代");
+    assert_eq!(messages[2]["role"], "user");
+    assert!(messages[2]["content"]
+        .to_string()
+        .contains("切れたところから続けて"));
+    // 切れたツールの呼び出しは、会話に残さない
+    assert!(!sent[2].2["messages"].to_string().contains("toolu_cut"));
+}
+
+/// モデルが出せる長さより大きい max_tokens を断られたら、サーバーが言った上限で送り直す。
+#[gpui_kit::test]
+fn a_refused_max_tokens_is_sent_again_with_the_limit_of_the_model(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_model("claude-haiku-4-5", cx)));
+
+    world.fail("サーバーがエラーを返しました（400）。max_tokens: 128000 > 64000, which is the maximum allowed number of output tokens for claude-haiku-4-5");
+    world.reply(text_reply("つて平和を。"));
+    say(cx, window, &pane, "つて平和を");
+
+    let items = read(cx, |s| s.items.clone());
+    assert_eq!(items.last(), Some(&Item::Assistant("つて平和を。".into())));
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].2["max_tokens"], 128_000);
+    assert_eq!(sent[1].2["max_tokens"], 64_000);
+}
+
+/// タスクの削除は、実行の前に確認が出る。「実行しない」なら消えず、AI にもそう伝わる。
+#[gpui_kit::test]
+fn deleting_asks_first(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let task = store
+        .create_task(
+            None,
+            &malakt_core::TaskDraft {
+                title: "消さないで".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+
+    world.reply(tool_reply("t1", "delete_task", json!({"id": task.id})));
+    world.reply(text_reply("る諸国民の公正と信。"));
+    say(cx, window, &pane, "の権力は国");
+    let asked = read(cx, |s| {
+        s.pending.as_ref().map(|p| (p.text.clone(), p.shell))
+    });
+    let (text, shell) = asked.expect("れた国会に");
+    assert!(text.contains("消さないで"));
+    assert!(!shell);
+    assert_eq!(all_tasks(cx).len(), 1, "は国民の厳粛な信託");
+    assert_eq!(world.sent().len(), 1);
+
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    assert_eq!(all_tasks(cx).len(), 1);
+    let items = read(cx, |s| s.items.clone());
+    assert!(items.contains(&Item::Tool {
+        summary: "タスクを削除".into(),
+        state: ToolState::Denied
+    }));
+    let result = &world.sent()[1].2["messages"][2]["content"][0];
+    assert_eq!(result["is_error"], true);
+    assert_eq!(result["content"], "ユーザーが拒否しました");
+
+    // もう一度頼んで、今度は実行する
+    world.reply(tool_reply("t2", "delete_task", json!({"id": task.id})));
+    world.reply(text_reply("削除しました。"));
+    say(cx, window, &pane, "国民の代表者が");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    assert!(all_tasks(cx).is_empty());
+    assert!(!read(cx, |s| s.busy));
+
+    // 「このチャットでは常に許可」を選ぶと、同じ種類の操作は、この会話の間は聞かれない
+    let mut tasks = Vec::new();
+    for title in ["a", "b"] {
+        let made = cx.update(|cx| {
+            db::shared(cx).update(cx, |db, _| {
+                db.store
+                    .create_task(
+                        None,
+                        &TaskDraft {
+                            title: title.into(),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap()
+            })
+        });
+        tasks.push(made.id);
+    }
+    world.reply(tool_reply("t3", "delete_task", json!({"id": tasks[0]})));
+    world.reply(tool_reply("t4", "delete_task", json!({"id": tasks[1]})));
+    world.reply(text_reply("2 つ削除しました。"));
+    say(cx, window, &pane, "a と b る諸国民");
+    ui(cx, window, |window, cx| window.click("ai-allow-always", cx));
+    assert!(all_tasks(cx).is_empty(), "2 信頼してわれらの安全と");
+    assert!(read(cx, |s| s.pending.is_none()));
+    assert_eq!(
+        read(cx, |s| s.allowed.clone()),
+        vec!["delete_task".to_owned()]
+    );
+}
+
+/// シェルのコマンドは確認のあとで動き、コマンドと出力がシェルに出て、AI に結果が返る。
+#[gpui_kit::test]
+fn shell_commands_run_after_confirmation(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    open_shell(cx, window);
+
+    world.reply(tool_reply(
+        "t1",
+        "run_shell",
+        json!({"command": "echo hello-shell"}),
+    ));
+    world.reply(text_reply("とわが国全。"));
+    say(cx, window, &pane, "echo して");
+    let pending = read(cx, |s| {
+        s.pending.as_ref().map(|p| (p.text.clone(), p.shell))
+    });
+    let (text, shell) = pending.expect("れた国会に");
+    assert!(text.contains("echo hello-shell"));
+    assert!(shell);
+    assert!(read(cx, |s| s.shell.is_empty()), "託によるものであつ");
+
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "かかる原理に基くものであるわ", |s| {
+        !s.busy
+    });
+    let lines = read(cx, |s| s.shell.clone());
+    assert_eq!(lines[0].kind, LineKind::Command);
+    assert_eq!(lines[0].text, cmd_line("echo hello-shell"));
+    assert!(lines
+        .iter()
+        .any(|l| l.kind == LineKind::Out && l.text.trim() == "hello-shell"));
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-shell-line", 0usize)).visible());
+    });
+    let result = world.sent()[1].2["messages"][2]["content"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(result.contains("終了コード: 0"));
+    assert!(result.contains("hello-shell"));
+
+    // 「この会話では確認なしで実行」を選ぶと、次からは聞かれない
+    world.reply(tool_reply(
+        "t2",
+        "run_shell",
+        json!({"command": "echo second"}),
+    ));
+    world.reply(tool_reply(
+        "t3",
+        "run_shell",
+        json!({"command": "echo third"}),
+    ));
+    world.reply(text_reply("子孫の。"));
+    say(cx, window, &pane, "もう 2 回");
+    ui(cx, window, |window, cx| window.click("ai-allow-always", cx));
+    wait(cx, "2 あるわれらは", |s| !s.busy);
+    let lines = read(cx, |s| s.shell.clone());
+    assert!(lines.iter().any(|l| l.text == cmd_line("echo third")));
+    assert!(read(cx, |s| s.pending.is_none()));
+    // 新しい会話にすると、また聞かれる
+    ui(cx, window, |window, cx| window.click("ai-new-chat", cx));
+    assert!(read(cx, |s| s.allowed.is_empty()));
+    assert!(read(cx, |s| s.items.is_empty()));
+}
+
+/// bot が動かしたコマンドの出力（AI のタブ）は、最初は出さずに裏で動かす。チャットのツールの行の
+/// 「ターミナルで見る」で開くと、AI のタブが並んで出力が見える。開いた場所は保存され、次の起動で戻る。
+#[gpui_kit::test]
+fn the_ai_terminal_opens_only_when_asked(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Closed);
+    ui(cx, window, |window, _| {
+        assert!(
+            window.try_find("ai-shell").is_none(),
+            "る諸国民の公正と信義に"
+        );
+    });
+
+    world.reply(tool_reply(
+        "t1",
+        "run_shell",
+        json!({"command": "echo hidden-run"}),
+    ));
+    world.reply(text_reply("とわが国全。"));
+    say(cx, window, &pane, "echo して");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "かかる原理に基くものであるわ", |s| {
+        !s.busy
+    });
+    assert!(read(cx, |s| s.shell.iter().any(|l| l.kind
+        == LineKind::Out
+        && l.text.trim() == "hidden-run")));
+    // 動かしても、シェルは開かない
+    assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Closed);
+    let at = read(cx, |s| {
+        s.items
+            .iter()
+            .position(|item| matches!(item, Item::Tool { .. }))
+            .expect("ツールの行がある")
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-shell").is_none());
+        assert!(window.try_find("term-tab-ai").is_none());
+        assert!(window.find(("ai-tools-shell", at)).visible());
+    });
+    // ツールの行のボタンで開く。行は畳んだまま
+    ui(cx, window, |window, cx| {
+        window.click(("ai-tools-shell", at), cx)
+    });
+    assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
+    let shown = cx.update(|cx| {
+        let terms = malakt_mahoz::term::shared(cx).read(cx);
+        (terms.ai_shown, terms.active)
+    });
+    assert_eq!(shown, (true, None));
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-shell").visible());
+        assert!(window.find("term-tab-ai").visible());
+        assert!(window.find(("ai-shell-line", 0usize)).visible());
+        assert!(
+            window.try_find(("ai-tool", at)).is_none(),
+            "民に由来しその権力は"
+        );
+    });
+    let saved: Value = serde_json::from_str(&setting(cx, "ai.ui").unwrap()).unwrap();
+    assert_eq!(
+        (&saved["v"], &saved["shell"]),
+        (&json!(2), &json!("docked"))
+    );
+}
+
+/// 保存した表示の状態 `saved` で起動して、シェルの場所を確かめる。開いて何もしなければ、保存したものは変わらない。
+fn shell_at_startup(cx: &mut TestAppContext, saved: &str, place: ShellPlace) {
+    let mut store = Store::open_in_memory().unwrap();
+    store.set_setting("ai.ui", Some(saved)).unwrap();
+    start_with(cx, store);
+    let (window, _view) = open(cx, wide());
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.shell_place), place, "{saved}");
+    ui(cx, window, |window, _| {
+        assert_eq!(
+            window.try_find("ai-shell").is_some(),
+            place == ShellPlace::Docked,
+            "{saved}"
+        );
+    });
+    assert_eq!(setting(cx, "ai.ui").as_deref(), Some(saved));
+}
+
+/// 前の版は最初からシェルを開いていて、印のない "docked" が残っている。それは閉じて読む。
+#[gpui_kit::test]
+fn a_shell_left_open_by_an_older_version_starts_closed(cx: &mut TestAppContext) {
+    shell_at_startup(
+        cx,
+        r#"{"open":true,"chat":"docked","shell":"docked"}"#,
+        ShellPlace::Closed,
+    );
+}
+
+/// 今の版で開いたシェルは、次の起動でも開いている。
+#[gpui_kit::test]
+fn a_shell_opened_by_the_user_comes_back_open(cx: &mut TestAppContext) {
+    shell_at_startup(
+        cx,
+        r#"{"v":2,"open":true,"chat":"docked","shell":"docked"}"#,
+        ShellPlace::Docked,
+    );
+}
+
+/// 今の版で閉じたシェルは、次の起動でも閉じている。
+#[gpui_kit::test]
+fn a_closed_shell_stays_closed(cx: &mut TestAppContext) {
+    shell_at_startup(
+        cx,
+        r#"{"v":2,"open":true,"chat":"docked","shell":"closed"}"#,
+        ShellPlace::Closed,
+    );
+}
+
+/// エージェントの CLI への依頼をシェルで実行しようとすると、確認も出さずに断り、
+/// 並列の依頼（run_agents）に回すよう bot に返す。
+#[gpui_kit::test]
+fn the_shell_refuses_work_for_an_agent_cli(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+
+    world.reply(tool_reply(
+        "t1",
+        "run_shell",
+        json!({"command": "claude -p --model sonnet --effort xhigh 'issue を調べて'"}),
+    ));
+    world.reply(text_reply("自覚するので。"));
+    say(cx, window, &pane, "claude で調べて");
+    wait(cx, "しここに主権が国民", |s| !s.busy);
+    assert!(read(cx, |s| s.pending.is_none()), "のために諸国");
+    assert!(read(cx, |s| s.shell.is_empty()), "らの安全と生存を保");
+    let result = world.sent()[1].2["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find_map(|m| m["content"][0]["content"].as_str().map(str::to_owned))
+        .unwrap();
+    assert!(result.contains("run_agents の jobs"), "{result}");
+    assert!(result.contains("agent は claude"), "{result}");
+}
+
+/// 動いているコマンドは、シェルで Ctrl+C を押すと強制終了し、AI の返事も止まる。
+#[gpui_kit::test]
+fn ctrl_c_kills_the_running_command(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    open_shell(cx, window);
+
+    let command = if cfg!(windows) {
+        "ping -n 120 127.0.0.1"
+    } else {
+        "sleep 120"
+    };
+    world.reply(tool_reply("t1", "run_shell", json!({"command": command})));
+    say(cx, window, &pane, "待って");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "者を通じて行動しわ", |s| s.command_running());
+
+    let started = std::time::Instant::now();
+    ui(cx, window, |window, cx| {
+        assert!(window.find("ai-shell-kill").visible());
+        window.click("ai-shell", cx);
+        window.press("ctrl-c", cx);
+    });
+    wait(cx, "惨禍が", |s| !s.busy && !s.command_running());
+    assert!(started.elapsed() < Duration::from_secs(30));
+    let lines = read(cx, |s| s.shell.clone());
+    assert!(lines.iter().any(|l| l.text == "強制終了しました"));
+    let items = read(cx, |s| s.items.clone());
+    assert_eq!(items.last(), Some(&Item::Notice("中止しました。".into())));
+    assert!(items.contains(&Item::Tool {
+        summary: format!("コマンドを実行: {command}").into(),
+        state: ToolState::Failed("中止しました".into())
+    }));
+    assert_eq!(world.sent().len(), 1, "てその権威は AI 類普遍の原");
+
+    // 続けて送れる。止めた呼び出しには、中止の結果が付いている
+    world.reply(text_reply("はかかる。"));
+    say(cx, window, &pane, "もういいよ");
+    let messages = world.sent()[1].2["messages"].as_array().unwrap().clone();
+    assert_eq!(messages[2]["content"][0]["tool_use_id"], "t1");
+    assert_eq!(messages[2]["content"][0]["is_error"], true);
+    assert!(messages[3]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("もういいよ\n\n（アプリからの補足）"));
+}
+
+/// 「止める」ボタンでも止まる。確認を待っている間でも止められる。
+#[gpui_kit::test]
+fn the_stop_button_cancels_a_pending_confirmation(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(tool_reply(
+        "t1",
+        "run_shell",
+        json!({"command": "echo never"}),
+    ));
+    say(cx, window, &pane, "実行して");
+    assert!(read(cx, |s| s.pending.is_some()));
+    ui(cx, window, |window, cx| window.click("ai-stop", cx));
+    assert!(read(cx, |s| !s.busy && s.pending.is_none()));
+    assert!(read(cx, |s| s.shell.is_empty()), "係を支配する崇高な理想");
+}
+
+/// gh にログインしているアカウントを読み、設定に出して、AI に伝える。
+#[gpui_kit::test]
+fn the_github_account_is_read_from_gh(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    open_settings(cx, window, &pane);
+    // GitHub の欄は設定の下のほうにあるので、下までスクロールする
+    ui(cx, window, |window, cx| {
+        window.scroll(
+            "ai-key-state",
+            ScrollDelta::Pixels(point(px(0.), px(-3000.))),
+            cx,
+        )
+    });
+
+    // ログインしていない
+    ui(cx, window, |window, cx| window.click("ai-github-read", cx));
+    wait(cx, "じて行動しわれらとわれ", |s| {
+        *s.github() == GithubAccount::Missing
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-github-account").visible());
+    });
+
+    // ログインしたあとに読み直すと、名前が出る。先に失敗したコマンドの次を試している
+    *world.account.lock().unwrap() = Some("cse85tc2".into());
+    ui(cx, window, |window, cx| window.click("ai-github-read", cx));
+    wait(cx, "じて行動しわれらとわれ", |s| {
+        *s.github() == GithubAccount::Login("cse85tc2".into())
+    });
+    // シェルには出さない
+    assert_eq!(read(cx, |s| s.shell.len()), 0);
+
+    // AI には、メッセージの補足で伝える
+    world.reply(text_reply("はい"));
+    say(cx, window, &pane, "自分のレビュー待ちは？");
+    wait(cx, "従圧迫と偏", |s| !s.busy);
+    let body = world.sent()[0].2.to_string();
+    assert!(body.contains("ユーザーの GitHub アカウントは cse85tc2 です"));
+}
+
+/// メッセージに GitHub のリンクがあると、gh で中身を取ってきて AI に渡す。
+#[gpui_kit::test]
+fn github_links_are_fetched_before_sending(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+
+    world.reply(text_reply("関係を支配。"));
+    say(
+        cx,
+        window,
+        &pane,
+        "https://github.com/o/r/issues/3 をタスクにして",
+    );
+    wait(cx, "の協和によ", |s| !s.busy);
+    let lines = read(cx, |s| s.shell.clone());
+    assert_eq!(
+        lines[0].text,
+        cmd_line("echo 'fetched https://github.com/o/r/issues/3'")
+    );
+    let sent = world.sent();
+    let message = sent[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(message.starts_with("https://github.com/o/r/issues/3 をタスクにして"));
+    assert!(message.contains("[https://github.com/o/r/issues/3 の中身]"));
+    assert!(message.contains("fetched https://github.com/o/r/issues/3"));
+    // 画面には、ユーザーが書いたとおりに出る
+    assert_eq!(
+        read(cx, |s| s.items[0].clone()),
+        Item::User("https://github.com/o/r/issues/3 をタスクにして".into())
+    );
+
+    // AI が自分で取りに行くこともできる（確認は出ない）
+    world.reply(tool_reply(
+        "t1",
+        "github_fetch",
+        json!({"url": "https://github.com/o/r/pull/4"}),
+    ));
+    world.reply(text_reply("PR の関係を支配。"));
+    say(cx, window, &pane, "つて平 PR 政は国");
+    wait(cx, "の協和によ", |s| !s.busy);
+    assert!(read(cx, |s| s.pending.is_none()));
+    let result = world.sent()[2].2["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["content"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(result.contains("fetched https://github.com/o/r/pull/4"));
+}
+
+/// GitLab・Gitea / Forgejo・Bitbucket のリンクは、それぞれの CLI か git の認証情報で取ってきて AI に渡す。
+#[gpui_kit::test]
+fn other_git_host_links_are_fetched_with_their_own_login(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+
+    world.reply(text_reply("関係を支配。"));
+    say(
+        cx,
+        window,
+        &pane,
+        "https://gitlab.com/g/p/-/merge_requests/2 と https://codeberg.org/o/r/issues/5 と \
+         https://gitea.com/o/r/issues/2 と https://bitbucket.org/ws/r/pull-requests/4 を見て",
+    );
+    wait(cx, "の協和によ", |s| !s.busy);
+    let sent = world.sent();
+    let message = sent[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // GitLab は glab で読む
+    assert!(
+        message.contains("fetched https://gitlab.com/g/p/-/merge_requests/2 as -"),
+        "{message}"
+    );
+    // tea は、そのホストのログインで読む
+    assert!(message.contains("fetched https://codeberg.org/o/r/issues/5 as cb"));
+    // tea にログインのないホストは、公開の API を読む
+    assert!(message.contains("title: 公開の issue\nstate: open\nauthor: pub\n\n基くものであ"));
+    // Bitbucket は、git の認証情報で API を読む
+    assert!(message.contains(
+        "title: れは\nstate: OPEN\nauthor: Qm9z4S7s\n\nPR の本文\n\n--- Hiuc3lgt (2026-11-30T01:00:00Z)\nいいね"
+    ));
+    // 認証情報は、シェルの画面に出さない
+    let lines = read(cx, |s| s.shell.clone());
+    assert!(lines.iter().all(|l| !l.text.contains("tok")));
+    assert!(lines.iter().any(|l| l
+        .text
+        .contains("git の認証情報で Bitbucket の API を読みます")));
+
+    // AI が自分で取りに行くこともできる。CLI がなく、ほかの読み方もなければ、そう返す
+    world.reply(tool_reply(
+        "t1",
+        "repo_fetch",
+        json!({"url": "svn://svn.ij8nrifm.example/repo/trunk/a.c"}),
+    ));
+    world.reply(text_reply("読めませんでした。"));
+    say(cx, window, &pane, "svn そもそも国政は国");
+    wait(cx, "の協和によ", |s| !s.busy);
+    assert!(read(cx, |s| s.pending.is_none()));
+    let result = world.sent()[2].2["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["content"][0]
+        .clone();
+    assert!(
+        result
+            .to_string()
+            .contains("svn コマンドが見つかりませんでした"),
+        "{result}"
+    );
+}
+
+/// メッセージに Slack のリンクがあると、Slack CLI で中身を取ってきて AI に渡す。
+#[gpui_kit::test]
+fn slack_links_are_fetched_before_sending(cx: &mut TestAppContext) {
+    const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+
+    world.reply(text_reply("関係を支配。"));
+    say(cx, window, &pane, &format!("{URL} をタスクにして"));
+    wait(cx, "の協和によ", |s| !s.busy);
+    let sent = world.sent();
+    let message = sent[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        message.contains(&format!("[{URL} の中身]\nU01 ")),
+        "{message}"
+    );
+    assert!(message.contains(":\nslack body"), "{message}");
+    assert!(
+        !message.contains("\"ok\""),
+        "JSON れに反する一切の憲: {message}"
+    );
+    assert!(read(cx, |s| !s
+        .items
+        .iter()
+        .any(|i| matches!(i, Item::Error(_)))));
+
+    // AI が自分で取りに行くこともできる（確認は出ない）
+    world.reply(tool_reply(
+        "t1",
+        "slack_fetch",
+        json!({"url": "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000111000200?thread_ts=1700000000.123456&cid=C0123ABCD"}),
+    ));
+    world.reply(text_reply("相互の関係を支配。"));
+    say(cx, window, &pane, "保持しよう");
+    wait(cx, "の協和によ", |s| !s.busy);
+    assert!(read(cx, |s| s.pending.is_none()));
+    let result = world.sent()[2].2["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["content"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(result.contains("slack body"), "{result}");
+
+    // Slack のメッセージではないリンクは、取りに行かない
+    world.reply(tool_reply(
+        "t2",
+        "slack_fetch",
+        json!({"url": "https://evil.example/archives/C0123ABCD/p1700000000123456"}),
+    ));
+    world.reply(text_reply("読めませんでした。"));
+    let before = read(cx, |s| s.shell.len());
+    say(cx, window, &pane, "これも");
+    wait(cx, "の協和によ", |s| !s.busy);
+    assert_eq!(read(cx, |s| s.shell.len()), before);
+}
+
+/// リンクの中身を取ってくる途中で止めても、頼んだ発言は会話に残り、次の発言と一緒に AI に渡る。
+/// 止めたことも AI に伝わる。知らせには実行時間が付く。
+#[gpui_kit::test]
+fn a_request_stopped_while_reading_a_link_stays_in_the_conversation(cx: &mut TestAppContext) {
+    const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+
+    *world.slack.lock().unwrap() = "slow".into();
+    say(cx, window, &pane, &format!("{URL} をタスクにして"));
+    wait(cx, "Slack 国民の代表者", |s| s.command_running());
+    std::thread::sleep(Duration::from_millis(1100));
+    ui(cx, window, |window, cx| window.click("ai-stop", cx));
+    wait(cx, "惨禍が", |s| !s.busy && !s.command_running());
+    assert!(world.sent().is_empty(), "遍の原理であ AI 政府の行為によ");
+    let notice = read(cx, |s| s.items.last().cloned());
+    let Some(Item::Notice(notice)) = notice else {
+        panic!("当に選挙された国会におけ: {notice:?}");
+    };
+    let elapsed = notice.strip_prefix("中止しました・").unwrap_or_default();
+    assert!(elapsed.ends_with('秒'), "に反する一切の: {notice}");
+    let at = read(cx, |s| s.items.len()) - 1;
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-notice-elapsed", at)).visible());
+    });
+
+    world.slack.lock().unwrap().clear();
+    world.reply(text_reply("を確保し政府の行為に。"));
+    say(cx, window, &pane, "もたらす恵沢を確保？");
+    wait(cx, "の協和によ", |s| !s.busy);
+    let sent = world.sent();
+    let messages = sent[0].2["messages"].to_string();
+    assert!(
+        messages.contains(&format!("{URL} をタスクにして")),
+        "を享受するこれは人類普: {messages}"
+    );
+    assert!(
+        messages.contains("実行を途中で止めました"),
+        "念願し人間相 AI と偏狭を: {messages}"
+    );
+
+    // 止めたことを伝えるのは 1 度だけ
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "してわれらの安");
+    wait(cx, "の協和によ", |s| !s.busy);
+    let messages = world.sent()[1].2["messages"].to_string();
+    assert_eq!(messages.matches("実行を途中で止めました").count(), 1);
+}
+
+/// サービス・モデル・effort は設定で選べ、保存されて、次のリクエストに使われる。
+#[gpui_kit::test]
+fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    world.keys.set(Provider::OpenCodeGo, "oc_sk_1").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    menu(cx, window, 0);
+
+    // Claude のモデルと effort を変える
+    // モデルは、開いた一覧から選ぶ。選ぶと一覧は閉じる
+    ui(cx, window, |window, cx| window.click("ai-model-open", cx));
+    ui(cx, window, |window, cx| {
+        window.click(("ai-model", 2usize), cx)
+    });
+    ui(cx, window, |window, cx| {
+        assert!(window.try_find("ai-model-list").is_none());
+        // 選んだモデルは、一覧と同じ名前で出る（ID のままにしない）
+        assert!(window.try_find_by_label("Claude Sonnet 5.5").is_some());
+        assert!(window.try_find_by_label("claude-sonnet-5-5").is_none());
+        window.click(("ai-effort", Effort::High as usize), cx);
+    });
+    assert_eq!(
+        read(cx, |s| (s.model().to_owned(), s.effort)),
+        ("claude-sonnet-5-5".into(), Effort::High)
+    );
+    world.reply(text_reply("はい"));
+    say(cx, window, &pane, "つて平和を");
+    let body = world.sent()[0].2.clone();
+    assert_eq!(body["model"], "claude-sonnet-5-5");
+    assert_eq!(body["output_config"], json!({"effort": "high"}));
+    assert_eq!(body["fallbacks"], "default");
+
+    // モデルの ID を入力して選ぶ
+    open_settings(cx, window, &pane);
+    ui(cx, window, |window, cx| window.click("ai-model-open", cx));
+    ui(cx, window, |window, cx| {
+        window.click("ai-model-input", cx);
+        window.input("haiku 5.5", cx);
+    });
+    // 検索の言葉に合うものだけが残る。画面に出す名前でも探せる
+    ui(cx, window, |window, cx| {
+        assert!(window.try_find(("ai-model", 1usize)).is_none());
+        window.press("enter", cx);
+    });
+    assert_eq!(read(cx, |s| s.model().to_owned()), "claude-haiku-5-5");
+
+    // 考える深さはモデルごとに覚える。Haiku はまだ選んでいないので「標準」、Sonnet に戻すと high
+    assert_eq!(read(cx, |s| s.effort), Effort::Default);
+    let shared = session(cx);
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_effort(Effort::Low, cx);
+            s.set_model("claude-sonnet-5-5", cx);
+        })
+    });
+    assert_eq!(read(cx, |s| s.effort), Effort::High);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_model("claude-haiku-5-5", cx)));
+    assert_eq!(read(cx, |s| s.effort), Effort::Low);
+
+    // OpenCode Go に切り替える。送り先はモデルの一覧から決まる
+    open_settings(cx, window, &pane);
+    pick_service(cx, window, Provider::OpenCodeGo);
+    assert_eq!(read(cx, |s| s.model().to_owned()), "glm-5.3");
+    assert!(matches!(
+        read(cx, |s| s.key.clone()),
+        KeyState::Present { .. }
+    ));
+    // サービスが違えば別のモデル。glm-5.3 はまだ選んでいないので「標準」
+    assert_eq!(read(cx, |s| s.effort), Effort::Default);
+    ui(cx, window, |window, cx| {
+        window.click(("ai-effort", Effort::High as usize), cx)
+    });
+    assert_eq!(read(cx, |s| s.effort), Effort::High);
+    world.reply(json!({"choices": [{"finish_reason": "stop", "message": {"content": "法法"}}]}));
+    ui(cx, window, |window, cx| {
+        window.click("ai-settings-toggle", cx)
+    });
+    ui(cx, window, |window, cx| window.click("ai-new-chat", cx));
+    say(cx, window, &pane, "つて平和を");
+    let (url, headers, body) = world.sent()[1].clone();
+    assert_eq!(
+        url,
+        "https://opencode.ai/inference/go/openai/v1/chat/completions"
+    );
+    assert!(headers.contains(&("authorization".into(), "Bearer oc_sk_1".into())));
+    assert!(headers
+        .iter()
+        .any(|(k, v)| k == "x-opencode-session" && !v.is_empty()));
+    assert_eq!(body["model"], "glm-5.3");
+    assert_eq!(body["reasoning_effort"], "high");
+    assert_eq!(
+        read(cx, |s| s.items.last().cloned()),
+        Some(Item::Assistant("法法".into()))
+    );
+    // モデルの一覧を開いた 2 回は Claude の一覧を、送るときは OpenCode Go の一覧を読む
+    assert_eq!(
+        *world.fetched.lock().unwrap(),
+        [
+            "https://api.anthropic.com/v1/models?limit=100",
+            "https://api.anthropic.com/v1/models?limit=100",
+            "https://opencode.ai/inference/go/v1/models"
+        ]
+    );
+
+    // このモデルで選べない effort は、押せない
+    assert_eq!(
+        read(cx, |s| Effort::ALL.map(|e| s.effort_allowed(e))),
+        [true, true, false, true, false, true]
+    );
+    open_settings(cx, window, &pane);
+    ui(cx, window, |window, cx| {
+        window.click(("ai-effort", Effort::Medium as usize), cx)
+    });
+    assert_eq!(read(cx, |s| s.effort), Effort::High);
+    // 前から選んであった値が合わないときは、送る前にエラーになる
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.set_effort(Effort::Medium, cx)));
+    say(cx, window, &pane, "厳粛な信");
+    assert_eq!(world.sent().len(), 2);
+    assert!(matches!(
+        read(cx, |s| s.items.last().cloned()),
+        Some(Item::Error(e)) if e.contains("low / high / max")
+    ));
+
+    // 選んだ内容は保存され、起動し直しても戻る
+    let saved = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        (
+            store.setting("ai.provider").unwrap(),
+            store.setting("ai.efforts").unwrap(),
+            store.setting("ai.model.claude").unwrap(),
+        )
+    });
+    assert_eq!(
+        saved,
+        (
+            Some("opencode-go".into()),
+            Some(
+                r#"{"claude:claude-haiku-5-5":"low","claude:claude-sonnet-5-5":"high","opencode-go:glm-5.3":"medium"}"#
+                    .into()
+            ),
+            Some("claude-haiku-5-5".into())
+        )
+    );
+
+    // Claude に戻すと、Haiku で選んだ low に戻る
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(Provider::Claude, cx)));
+    assert_eq!(read(cx, |s| s.effort), Effort::Low);
+}
+
+/// 前の版の、すべてのモデルで共通の考える深さは、起動したときのモデルのものとして移す。
+#[gpui_kit::test]
+fn shared_effort_from_older_version_moves_to_current_model(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .set_setting("ai.model.claude", Some("claude-fable-5-2"))
+        .unwrap();
+    store.set_setting("ai.effort", Some("low")).unwrap();
+    let _world = start_with(cx, store);
+    assert_eq!(read(cx, |s| s.effort), Effort::Low);
+    let saved = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        (
+            store.setting("ai.efforts").unwrap(),
+            store.setting("ai.effort").unwrap(),
+        )
+    });
+    assert_eq!(
+        saved,
+        (Some(r#"{"claude:claude-fable-5-2":"low"}"#.into()), None)
+    );
+    // ほかのモデルは「標準」から
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_model("claude-opus-5-5", cx)));
+    assert_eq!(read(cx, |s| s.effort), Effort::Default);
+}
+
+/// チャットとシェルは、別のウィンドウに出して、また戻せる。会話はそのまま続く。
+#[gpui_kit::test]
+fn chat_and_shell_detach_into_their_own_windows(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    open_shell(cx, window);
+    world.reply(text_reply("はい"));
+    say(cx, window, &pane, "つて平和を");
+
+    // シェルを別ウィンドウへ
+    ui(cx, window, |window, cx| window.click("ai-shell-detach", cx));
+    let shell_window = match read(cx, |s| s.shell_place) {
+        ShellPlace::Window(at) => handle(cx, at),
+        other => panic!("することを宣言しこの憲法を: {other:?}"),
+    };
+    assert_eq!(cx.update(|cx| cx.windows().len()), 2);
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-shell").is_none(), "ここに主権が国");
+    });
+    ui(cx, shell_window, |window, cx| {
+        assert!(window.find("ai-shell").visible());
+        window.click("ai-shell-attach", cx);
+    });
+    assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+
+    // チャットを別ウィンドウへ。シェルはチャットの右に付いていく
+    menu(cx, window, 2);
+    let chat_window = read(cx, |s| s.chat_window)
+        .map(|at| handle(cx, at))
+        .expect("詔勅を排除する日本国民は恒久");
+    cx.update(|cx| assert!(!view.read(cx).ai_docked(cx)));
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-chat").is_none());
+    });
+    world.reply(text_reply("続きです"));
+    ui(cx, chat_window, |window, cx| {
+        assert!(window.find("ai-chat").visible());
+        assert!(window.find("ai-shell").visible());
+        assert!(
+            window.find(("ai-assistant", 1usize)).visible(),
+            "は国民の代表者が"
+        );
+        // 別ウィンドウでも、同じように送れる
+        window.click("ai-input", cx);
+        window.input("れは人", cx);
+        window.click("ai-send", cx);
+    });
+    assert_eq!(
+        read(cx, |s| s.items.last().cloned()),
+        Some(Item::Assistant("続きです".into()))
+    );
+
+    // 戻すと、メインのウィンドウの右に出る
+    menu(cx, chat_window, 2);
+    assert_eq!(read(cx, |s| s.chat_window), None);
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-chat").visible());
+        assert!(window.find(("ai-assistant", 3usize)).visible());
+    });
+}
+
+/// 最初のウィンドウの大きさでチャットを開いても、タスクの画面はそのまま使える。
+#[gpui_kit::test]
+fn the_task_screen_stays_usable_beside_the_chat(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, size(px(1475.), px(950.)));
+    open_chat(cx, window, &view);
+    open_shell(cx, window);
+    ui(cx, window, |window, _| {
+        let chat = window.find("ai-chat").bounds();
+        // 右の 400（左の罫線 1 を含む）がチャット。寸法は 1.25 倍の拡大後の値
+        assert_eq!(chat.origin.x, px(1076.));
+        assert_eq!(chat.size.width, px(399.));
+        // シェルはチャットの下に入る
+        let shell = window.find("ai-shell").bounds();
+        assert_eq!(shell.origin.x, chat.origin.x);
+        assert!(shell.origin.y > chat.origin.y);
+        // メニューをたたむ表示にはならない
+        assert!(window.find("nav-home").visible());
+        assert!(window.find("ai-toggle").visible());
+    });
+}
+
+/// 広いウィンドウでは、シェルはチャットの右に並ぶ。
+#[gpui_kit::test]
+fn the_shell_sits_right_of_the_chat_in_a_wide_window(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    open_shell(cx, window);
+    ui(cx, window, |window, _| {
+        let chat = window.find("ai-chat").bounds();
+        let shell = window.find("ai-shell").bounds();
+        assert_eq!(chat.origin.x, px(1076.));
+        assert_eq!(shell.origin.x + shell.size.width, px(2000.));
+        assert_eq!(shell.size.width, px(449.));
+        assert_eq!(shell.origin.y, chat.origin.y);
+        assert!(window.find("nav-home").visible());
+    });
+}
+
+/// 最初の大きさのウィンドウでは、上のバーとタスクの画面を残して右に重ねる。
+/// 上のバーのボタンでも、チャットの × でも閉じられる。
+#[gpui_kit::test]
+fn the_chat_leaves_the_bar_and_tasks_in_a_small_window(cx: &mut TestAppContext) {
+    start(cx);
+    for width in [1280., 1125., 600.] {
+        let (window, view) = open(cx, size(px(width), px(720.)));
+        open_chat(cx, window, &view);
+        ui(cx, window, |window, cx| {
+            let chat = window.find("ai-chat").bounds();
+            let toggle = window.find("ai-toggle").bounds();
+            // 上のバー（ウィンドウを動かす・閉じる所）を隠さない
+            assert!(chat.origin.y >= toggle.origin.y + toggle.size.height);
+            assert_eq!(chat.origin.x + chat.size.width, px(width));
+            // タスクの画面が左に残る
+            assert!(chat.origin.x >= px(width) - px(475.));
+            window.click("ai-toggle", cx);
+        });
+        cx.update(|cx| assert!(!view.read(cx).ai_open));
+        open_chat(cx, window, &view);
+        ui(cx, window, |window, cx| window.click("ai-close", cx));
+        cx.update(|cx| assert!(!view.read(cx).ai_open));
+        ui(cx, window, |window, _| {
+            assert!(window.try_find("ai-chat").is_none())
+        });
+    }
+}
+
+/// 設定・会話・実行履歴を開いている間の右上の × は、その画面を閉じてチャットに戻る。
+/// チャットごと閉じる × は、チャットの画面にだけ出る。
+#[gpui_kit::test]
+fn the_x_on_a_sub_screen_goes_back_to_the_chat(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, size(px(1280.), px(720.)));
+    let pane = open_chat(cx, window, &view);
+    // 設定（メニューの 0 番目）と実行履歴（3 番目）
+    for item in [0, 3] {
+        menu(cx, window, item);
+        ui(cx, window, |window, cx| {
+            assert!(window.try_find("ai-close").is_none());
+            // チャットを閉じる × があった場所に出る
+            let x = window.find("ai-sub-close").bounds();
+            let chat = window.find("ai-chat").bounds();
+            assert!(chat.right() - x.right() < px(16.), "{x:?} {chat:?}");
+            window.click("ai-sub-close", cx);
+        });
+        cx.update(|cx| {
+            assert!(view.read(cx).ai_open);
+            assert!(!pane.read(cx).settings_open);
+            assert!(pane.read(cx).side.is_none());
+        });
+        ui(cx, window, |window, _| {
+            assert!(window.try_find("ai-sub-close").is_none());
+            window.find("ai-close");
+        });
+    }
+}
+
+/// 履歴のボタンは、狭いチャットでは会話の一覧をチャットの上に左から重ねる。
+/// 外を押す、Esc、もう一度ボタン、会話を選ぶ、のどれでも閉じる。チャットは閉じない。
+#[gpui_kit::test]
+fn the_chat_list_slides_over_a_narrow_chat(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, size(px(1280.), px(720.)));
+    let pane = open_chat(cx, window, &view);
+    world.reply(text_reply("はい"));
+    say(cx, window, &pane, "つて平和を");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    let shown = |cx: &mut TestAppContext| cx.update(|cx| pane.read(cx).chats_drawer);
+
+    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    assert!(shown(cx));
+    ui(cx, window, |window, _| {
+        // 上のバーとチャットは残り、一覧はチャットの左の端から出る
+        let chat = window.find("ai-chat").bounds();
+        let drawer = window.find("ai-chats-drawer").bounds();
+        let bar = window.find("ai-chats").bounds();
+        assert_eq!(drawer.left(), chat.left());
+        assert!(drawer.right() < chat.right(), "{drawer:?} {chat:?}");
+        assert!(drawer.top() >= bar.bottom(), "{drawer:?} {bar:?}");
+        assert!(window.find("ai-send").visible());
+        assert!(window.find(("ai-chat-row", 0usize)).visible());
+    });
+    // Esc は一覧だけを閉じる
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    assert!(!shown(cx));
+    assert!(cx.update(|cx| view.read(cx).ai_open));
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-chats-drawer").is_none())
+    });
+    // 外を押す
+    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    ui(cx, window, |window, cx| {
+        let shade = window.find("ai-chats-shade").bounds();
+        window.click_at(
+            "ai-chats-shade",
+            point(shade.size.width - px(10.), px(10.)),
+            cx,
+        );
+    });
+    assert!(!shown(cx));
+    // もう一度ボタン
+    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    assert!(shown(cx));
+    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    assert!(!shown(cx));
+    // 会話を選ぶ
+    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    ui(cx, window, |window, cx| {
+        window.click(("ai-chat-row", 0usize), cx)
+    });
+    assert!(!shown(cx));
+    assert!(cx.update(|cx| view.read(cx).ai_open));
+    assert!(read(cx, |s| s.chats_shown));
+}
+
+/// 会話の一覧の上には bot が並び、押すとその bot に切り替わる。メインの bot には星が付く。
+/// 会話の行には最後の発言が出て、検索の欄で絞れる。
+#[gpui_kit::test]
+fn the_chat_list_switches_bots_and_shows_the_last_message(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let first = store.ai_bots().unwrap().remove(0);
+    let helper = store.create_ai_bot("迫と", "").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, size(px(1280.), px(720.)));
+    let pane = open_chat(cx, window, &view);
+    world.reply(text_reply("はい、く自覚\n2 行目"));
+    say(cx, window, &pane, "つて平和を");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    let bot = |cx: &mut TestAppContext| read(cx, |s| s.bot.clone());
+    assert_eq!(read(cx, |s| s.chats[0].preview.to_string()), "はい、く自覚");
+
+    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    ui(cx, window, |window, cx| {
+        // 最後の発言の 1 行目が、題の下に出る
+        assert!(window.find(("ai-chat-preview", 0usize)).visible());
+        // 星は、メインの bot（最初の bot）のアイコンに付く
+        let star = window.find("ai-side-bot-main").bounds();
+        let main = window.find(("ai-side-bot", 0usize)).bounds();
+        let other = window.find(("ai-side-bot", 1usize)).bounds();
+        assert!(main.contains(&star.center()), "{star:?} {main:?}");
+        assert!(!other.contains(&star.center()));
+        window.click(("ai-side-bot", 1usize), cx);
+    });
+    assert_eq!(bot(cx).as_deref(), Some(helper.id.as_str()));
+    assert!(!cx.update(|cx| pane.read(cx).chats_drawer));
+    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    ui(cx, window, |window, cx| {
+        window.click(("ai-side-bot", 0usize), cx)
+    });
+    assert_eq!(bot(cx).as_deref(), Some(first.id.as_str()));
+
+    // 検索の欄で、題と最後の発言を絞る
+    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    ui(cx, window, |window, cx| {
+        window.click("ai-chats-search", cx);
+        window.input("く自覚", cx);
+    });
+    ui(cx, window, |window, cx| {
+        assert!(window.find(("ai-chat-row", 0usize)).visible());
+        window.input("国民は恒", cx);
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("ai-chat-row", 0usize)).is_none());
+        assert!(window.find("ai-chats-empty").visible());
+    });
+}
+
+/// 広いチャットでは、ボタンを押さなくても会話の一覧が左に並ぶ。狭くすると隠れる。
+/// ボタンでしまえ、しまったことは次に起動したときも戻る。
+#[gpui_kit::test]
+fn the_chat_list_sits_beside_a_wide_chat(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    // シェルを右に並べても、チャットに 900 の幅が残るウィンドウ
+    let (window, view) = open(cx, size(px(3000.), px(800.)));
+    let pane = open_chat(cx, window, &view);
+    session(cx).update(cx, |s, cx| s.set_widths(900., 360., cx));
+    world.reply(text_reply("はい"));
+    say(cx, window, &pane, "つて平和を");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+
+    // ボタンを押さなくても、広ければ出ている
+    assert!(!cx.update(|cx| pane.read(cx).chats_drawer));
+    ui(cx, window, |window, cx| {
+        let column = window.find("ai-chats-column").bounds();
+        let chat = window.find("ai-chat").bounds();
+        let send = window.find("ai-send").bounds();
+        // 重ねずに、チャットの左に並ぶ
+        assert_eq!(column.left(), chat.left());
+        assert!(column.right() < send.left(), "{column:?} {send:?}");
+        assert!(window.try_find("ai-chats-shade").is_none());
+        window.click(("ai-chat-row", 0usize), cx);
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-chats-column").visible())
+    });
+    // 狭くすると隠れ、ボタンで左から重ねて出る
+    session(cx).update(cx, |s, cx| s.set_widths(400., 360., cx));
+    ui(cx, window, |window, cx| {
+        assert!(window.try_find("ai-chats-column").is_none());
+        window.click("ai-chats", cx);
+    });
+    ui(cx, window, |window, cx| {
+        window.find("ai-chats-drawer");
+        window.press("escape", cx);
+    });
+    // 広くすると、また出る
+    session(cx).update(cx, |s, cx| s.set_widths(900., 360., cx));
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-chats-column").visible())
+    });
+    // ボタンを押すと、しまう。しまったことは保存される
+    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    assert!(!read(cx, |s| s.chats_shown));
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-chats-column").is_none())
+    });
+    cx.run_until_parked();
+    let saved: Value = serde_json::from_str(&setting(cx, "ai.ui").unwrap()).unwrap();
+    assert_eq!(saved["chats_hidden"], json!(true));
+    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    assert!(read(cx, |s| s.chats_shown));
+}
+
+/// ロック中は、チャットで送れない。
+#[gpui_kit::test]
+fn a_locked_app_does_not_talk_to_the_ai(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    malakt_core::lock::enable(&mut store).unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let session = session(cx);
+    let sent = cx.update(|cx| session.update(cx, |s, cx| s.send("つて平和を", String::new(), cx)));
+    cx.run_until_parked();
+    assert!(!sent);
+    assert!(world.sent().is_empty());
+    let _ = Status::Completed;
+}
+
+/// リンク付きのタスクを 1 つ作り、定期チェックの間隔を決める（標準でオン）。
+fn watched_task(cx: &mut TestAppContext, minutes: u32) -> String {
+    // 定期チェックだけを見るので、新しいタスクを整えるほうは切る
+    let arrange = session(cx);
+    cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(false, cx)));
+    let id = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let draft = TaskDraft {
+                title: "禍が起ることの".into(),
+                description: "https://github.com/o/r/pull/7 国民の公正と信".into(),
+                ..Default::default()
+            };
+            let task = db.store.create_task(None, &draft).unwrap();
+            cx.notify();
+            task.id
+        })
+    });
+    let session = session(cx);
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            let watch = Watch {
+                enabled: true,
+                minutes,
+                ..s.watch.clone()
+            };
+            s.set_watch(watch, cx);
+        })
+    });
+    id
+}
+
+fn tick(cx: &mut TestAppContext, minutes: u64) {
+    cx.executor()
+        .advance_clock(Duration::from_secs(minutes * 60));
+    wait(cx, "令及び詔勅を排除する", |s| !s.busy);
+}
+
+/// gh が返すプルリクエストの様子。
+fn pull(state: &str, comments: Value, reviews: Value) -> Value {
+    json!({
+        "title": "うと決意したわ",
+        "state": state,
+        "isDraft": false,
+        "reviewDecision": "",
+        "comments": comments,
+        "reviews": reviews,
+        "commits": [],
+    })
+}
+
+fn set_pull(world: &World, value: Value) {
+    *world.progress.lock().unwrap() = value;
+}
+
+fn comments_of(cx: &mut TestAppContext, task: &str) -> Vec<String> {
+    cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .comments(task)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.body)
+            .collect()
+    })
+}
+
+fn gh_runs(cx: &mut TestAppContext) -> usize {
+    read(cx, |s| {
+        s.shell
+            .iter()
+            .filter(|l| l.text.contains("pr view 7"))
+            .count()
+    })
+}
+
+/// 定期チェックは標準でオンで、24 時間に 1 回。起動して少ししたら比べる元を覚え、そのあとは 1 日ごとに見る。
+#[gpui_kit::test]
+fn github_is_checked_once_a_day_by_default(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    assert_eq!(
+        read(cx, |s| s.watch.clone()),
+        Watch {
+            enabled: true,
+            minutes: 1440,
+            instruction: DEFAULT_WATCH_INSTRUCTION.into(),
+        }
+    );
+    set_pull(&world, pull("OPEN", json!([]), json!([])));
+    let arrange = session(cx);
+    cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(false, cx)));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let draft = TaskDraft {
+                title: "レビュー".into(),
+                description: "https://github.com/o/r/pull/7".into(),
+                ..Default::default()
+            };
+            db.store.create_task(None, &draft).unwrap();
+            cx.notify();
+        })
+    });
+
+    // 1 回目は、比べる元を覚えるだけ。AI は呼ばない
+    tick(cx, 1);
+    assert_eq!(gh_runs(cx), 1);
+    assert!(world.sent().is_empty());
+    let status = read(cx, |s| s.watch_status.clone()).unwrap();
+    assert!(status.contains("リンク 1 件中、進展 0 件"), "{status}");
+
+    // 24 時間たつまでは見に行かない
+    tick(cx, 1438);
+    assert_eq!(gh_runs(cx), 1);
+    tick(cx, 2);
+    assert_eq!(gh_runs(cx), 2);
+    // 進展がなければ、AI も呼ばず、何も書かない
+    assert!(world.sent().is_empty());
+    assert!(read(cx, |s| s.items.is_empty() && s.runs.is_empty()));
+}
+
+/// 間隔は、最後にチェックした時刻から数える。起動し直しても、数え直しにはならない。
+#[gpui_kit::test]
+fn the_interval_continues_across_restarts(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    // 23 時間前にチェックしていた
+    store
+        .set_setting("ai.watch.last", Some(&(now - 23 * 3600).to_string()))
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    set_pull(&world, pull("OPEN", json!([]), json!([])));
+    watched_task(cx, 1440);
+    tick(cx, 58);
+    assert_eq!(gh_runs(cx), 0);
+    tick(cx, 2);
+    assert_eq!(gh_runs(cx), 1);
+}
+
+/// 前回のチェックからの進展（自分のレビュー、ほかの人の返信、状態の変化）を AI に渡し、
+/// AI が要約をタスクにコメントする。自分の動きは gh のアカウントで見分ける。
+#[gpui_kit::test]
+fn progress_on_github_is_summarized_into_a_task_comment(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    *world.account.lock().unwrap() = Some("qm9z4s7s".into());
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.read_github(cx)));
+    wait(cx, "じて行動しわれらとわれ", |s| {
+        *s.github() == GithubAccount::Login("qm9z4s7s".into())
+    });
+    let task = watched_task(cx, 1440);
+    let old = json!([{"author": {"login": "epjomkef"}, "body": "前からあるコメント", "createdAt": "2026-11-24T00:00:00Z"}]);
+    set_pull(&world, pull("OPEN", old.clone(), json!([])));
+    tick(cx, 1);
+    assert!(world.sent().is_empty());
+
+    // 自分がレビューで修正を頼み、相手が返信した
+    let comments = json!([
+        old[0],
+        {"author": {"login": "epjomkef"}, "body": "を宣言しこ", "createdAt": "2026-11-25T03:00:00Z"},
+    ]);
+    let reviews = json!([{"author": {"login": "qm9z4s7s"}, "state": "CHANGES_REQUESTED", "body": "することを決意しここに", "submittedAt": "2026-11-25T01:00:00Z"}]);
+    set_pull(&world, pull("OPEN", comments.clone(), reviews.clone()));
+    *world.inline.lock().unwrap() = json!([{"user": {"login": "qm9z4s7s"}, "body": "None 国民がこれを享", "created_at": "2026-11-25T01:00:10Z", "path": "src/login.rs", "line": 12}]);
+    let summary = "qm9z4s7s 国政は国民の厳粛な信託、epjomkef 由来しそ push した。次は再レビュー。";
+    world.reply(tool_reply(
+        "t1",
+        "add_comment",
+        json!({"task_id": task, "body": summary}),
+    ));
+    world.reply(text_reply("進展をコメントしました。"));
+    tick(cx, 1440);
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let message = sent[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        message.contains("## https://github.com/o/r/pull/7"),
+        "{message}"
+    );
+    assert!(message.contains(&format!("- 禍が起ることの（id: {task}）")));
+    assert!(message.contains("「自分」はユーザー本人（GitHub の @qm9z4s7s）です"));
+    assert!(message.contains("自分（@qm9z4s7s）のレビュー（修正の依頼）: することを決意しここに"));
+    assert!(message
+        .contains("自分（@qm9z4s7s）のコードへのコメント（src/login.rs:12）: None 国民がこれを享"));
+    assert!(message.contains("@epjomkef のコメント: を宣言しこ"));
+    // 前のチェックで見た動きは渡さない
+    assert!(!message.contains("前からあるコメント"), "{message}");
+    assert!(message.contains(DEFAULT_WATCH_INSTRUCTION));
+    assert_eq!(comments_of(cx, &task), vec![summary.to_owned()]);
+    // 会話には混ぜず、実行の記録に残す
+    assert!(read(cx, |s| s.items.is_empty()));
+    let run = read(cx, |s| s.runs.last().cloned().unwrap());
+    assert_eq!(run.kind, RunKind::Watch);
+    assert_eq!(run.tasks, vec![(task.clone(), "禍が起ることの".into())]);
+    assert_eq!(run.error, None);
+
+    // 次の日に何も起きていなければ、AI も呼ばず、コメントも増えない
+    tick(cx, 1440);
+    assert_eq!(world.sent().len(), 2);
+    assert_eq!(comments_of(cx, &task).len(), 1);
+
+    // マージされると、状態の変化として渡す
+    let mut merged = pull("MERGED", comments, reviews);
+    merged["mergedAt"] = json!("2026-11-27T00:00:00Z");
+    set_pull(&world, merged);
+    world.reply(text_reply("マージをコメントしました。"));
+    tick(cx, 1440);
+    let sent = world.sent();
+    assert_eq!(sent.len(), 3);
+    let message = sent[2].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        message.contains("状態: マージ済み（前回のチェックでは オープン）"),
+        "{message}"
+    );
+    assert!(!message.contains("を宣言しこ"), "{message}");
+
+    // 完了したタスクのリンクは、もう見に行かない。覚えていた値も消える
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.set_task_status(&task, Status::Completed).unwrap();
+            cx.notify();
+        })
+    });
+    let before = gh_runs(cx);
+    tick(cx, 1440);
+    assert_eq!(gh_runs(cx), before);
+    assert_eq!(world.sent().len(), 3);
+    let seen = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .setting("ai.watch.seen")
+            .unwrap()
+    });
+    assert_eq!(seen.as_deref(), Some("{}"));
+}
+
+/// ロックしている間も定期チェックは動き、進展があれば AI がタスクにコメントする。ロックはそのまま。
+#[gpui_kit::test]
+fn the_periodic_check_runs_while_locked(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let task = watched_task(cx, 1440);
+    set_pull(&world, pull("OPEN", json!([]), json!([])));
+    tick(cx, 1);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            malakt_core::lock::enable(&mut db.store).unwrap()
+        });
+        db::lock_now(cx);
+    });
+    assert!(!cx.update(|cx| db::shared(cx).read(cx).unlocked));
+
+    let comments = json!([{"author": {"login": "epjomkef"}, "body": "を宣言しこ", "createdAt": "2026-11-25T03:00:00Z"}]);
+    set_pull(&world, pull("OPEN", comments, json!([])));
+    let summary = "epjomkef 由来しそ push した。次は再レビュー。";
+    world.reply(tool_reply(
+        "t1",
+        "add_comment",
+        json!({"task_id": task, "body": summary}),
+    ));
+    world.reply(text_reply("コメントしました。"));
+    tick(cx, 1440);
+    assert_eq!(world.sent().len(), 2);
+    assert_eq!(comments_of(cx, &task), vec![summary.to_owned()]);
+    assert!(
+        !cx.update(|cx| db::shared(cx).read(cx).unlocked),
+        "が起ることのな"
+    );
+}
+
+/// 定期チェックからは、タスクの削除もコマンドの実行もしない（確認に答える人がいない）。
+#[gpui_kit::test]
+fn the_periodic_check_never_deletes_or_runs_commands(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let task = watched_task(cx, 60);
+    set_pull(&world, pull("OPEN", json!([]), json!([])));
+    tick(cx, 1);
+    set_pull(&world, pull("CLOSED", json!([]), json!([])));
+    world.reply(tool_reply("t1", "delete_task", json!({"id": task})));
+    world.reply(tool_reply(
+        "t2",
+        "run_shell",
+        json!({"command": "echo never"}),
+    ));
+    world.reply(text_reply("できませんでした。"));
+    tick(cx, 60);
+    assert_eq!(all_tasks(cx).len(), 1, "ないやうにすることを");
+    assert!(read(cx, |s| s.pending.is_none()));
+    let lines = read(cx, |s| s.shell.clone());
+    assert!(lines.iter().all(|l| !l.text.contains("never")));
+    let sent = world.sent();
+    assert_eq!(sent.len(), 3);
+    let result = &sent[1].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert_eq!(result["is_error"], true);
+    assert_eq!(
+        result["content"],
+        "定期チェックからは、タスクの削除とコマンドの実行はできません"
+    );
+    // チャットから頼めば、いつもどおり確認が出る
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(tool_reply("t3", "delete_task", json!({"id": task})));
+    say(cx, window, &pane, "間相互");
+    assert!(read(cx, |s| s.pending.is_some()));
+}
+
+/// キーがなければ、オンでも GitHub を見に行かない。
+#[gpui_kit::test]
+fn the_periodic_check_stays_offline_without_a_key(cx: &mut TestAppContext) {
+    let world = start(cx);
+    watched_task(cx, 60);
+    tick(cx, 1);
+    assert!(read(cx, |s| s.shell.is_empty()));
+    assert!(world.sent().is_empty());
+    let status = read(cx, |s| s.watch_status.clone()).unwrap();
+    assert!(status.contains("API キーが設定されていない"), "{status}");
+    assert!(read(cx, |s| s.items.is_empty()), "を愛する諸国民の公正と信");
+}
+
+/// GitLab のマージリクエストも、GitHub と同じように前回からの進展を AI に渡し、AI がタスクにコメントする。
+/// gh がなくても、GitLab のリンクは glab で見る。
+#[gpui_kit::test]
+fn progress_on_gitlab_is_summarized_into_a_task_comment(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    set_pull(&world, json!("missing"));
+    let arrange = session(cx);
+    cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(false, cx)));
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let draft = TaskDraft {
+                title: "禍が起ることの".into(),
+                description: "https://gitlab.com/g/p/-/merge_requests/2 国民の公正と信".into(),
+                ..Default::default()
+            };
+            let task = db.store.create_task(None, &draft).unwrap();
+            cx.notify();
+            task.id
+        })
+    });
+    let old = json!({"author": {"username": "epjomkef"}, "body": "前からあるコメント", "created_at": "2026-11-24T00:00:00.000Z", "system": false});
+    *world.forge_watch.lock().unwrap() = json!([
+        {"title": "うと決意したわ", "state": "opened", "draft": false},
+        [old],
+    ]);
+    tick(cx, 1);
+    assert!(world.sent().is_empty());
+    let status = read(cx, |s| s.watch_status.clone()).unwrap();
+    assert!(status.contains("リンク 1 件中、進展 0 件"), "{status}");
+    assert!(read(cx, |s| s
+        .shell
+        .iter()
+        .any(|l| l.text.contains("glab api"))));
+
+    // 相手が返信し、マージされた
+    *world.forge_watch.lock().unwrap() = json!([
+        {"title": "うと決意したわ", "state": "merged", "draft": false},
+        [old, {"author": {"username": "epjomkef"}, "body": "を宣言しこ", "created_at": "2026-11-25T03:00:00.000Z", "system": false}],
+    ]);
+    let summary = "epjomkef とのないやうにするこ。";
+    world.reply(tool_reply(
+        "t1",
+        "add_comment",
+        json!({"task_id": task, "body": summary}),
+    ));
+    world.reply(text_reply("進展をコメントしました。"));
+    tick(cx, 1440);
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let message = sent[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        message.contains("## https://gitlab.com/g/p/-/merge_requests/2"),
+        "{message}"
+    );
+    assert!(
+        message.contains("状態: マージ済み（前回のチェックでは オープン）"),
+        "{message}"
+    );
+    assert!(
+        message.contains("@epjomkef のコメント: を宣言しこ"),
+        "{message}"
+    );
+    assert!(!message.contains("前からあるコメント"), "{message}");
+    // GitHub のアカウントは GitLab の「自分」の見分けに使わない
+    assert!(!message.contains("「自分」"), "{message}");
+    assert_eq!(comments_of(cx, &task), vec![summary.to_owned()]);
+    let run = read(cx, |s| s.runs.last().cloned().unwrap());
+    assert_eq!(run.kind, RunKind::Watch);
+    assert_eq!(run.error, None);
+}
+
+/// glab がなく公開の API も読めなければ、取得できなかったリンクとして定期チェックの様子に出す。
+#[gpui_kit::test]
+fn a_missing_glab_is_reported(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let arrange = session(cx);
+    cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(false, cx)));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let draft = TaskDraft {
+                title: "レビュー".into(),
+                description: "https://gitlab.ij8nrifm.example/g/p/-/issues/3".into(),
+                ..Default::default()
+            };
+            db.store.create_task(None, &draft).unwrap();
+            cx.notify();
+        })
+    });
+    *world.forge_watch.lock().unwrap() = json!("missing");
+    tick(cx, 1);
+    let status = read(cx, |s| s.watch_status.clone()).unwrap();
+    assert!(
+        status.contains(
+            "https://gitlab.ij8nrifm.example/g/p/-/issues/3: glab コマンドがなく、公開の API も読めませんでした"
+        ),
+        "{status}"
+    );
+    assert!(world.sent().is_empty());
+}
+
+/// gh がなければ、チェックの失敗として記録に出す。
+#[gpui_kit::test]
+fn a_missing_gh_is_reported(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    watched_task(cx, 60);
+    set_pull(&world, json!("missing"));
+    tick(cx, 1);
+    let run = read(cx, |s| s.runs.last().cloned().unwrap());
+    assert_eq!(run.kind, RunKind::Watch);
+    assert!(run
+        .error
+        .as_deref()
+        .is_some_and(|e| e.contains("gh コマンドが見つかりませんでした")));
+    assert!(world.sent().is_empty());
+}
+
+/// 定期チェックは設定の画面で、間隔と指示を変えられ、オフにもできる。
+#[gpui_kit::test]
+fn the_periodic_check_is_set_up_in_settings(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    menu(cx, window, 0);
+    // 定期チェックの欄は設定の下のほうにあるので、下までスクロールする
+    ui(cx, window, |window, cx| {
+        window.scroll(
+            "ai-key-state",
+            ScrollDelta::Pixels(point(px(0.), px(-3000.))),
+            cx,
+        )
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("ai-watch-minutes", 720usize), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click("ai-watch-instruction", cx);
+        window.press("secondary-a", cx);
+        window.input("信頼してわれらの安全と生存", cx);
+        window.click("ai-watch-save", cx);
+    });
+    assert_eq!(
+        read(cx, |s| s.watch.clone()),
+        Watch {
+            enabled: true,
+            minutes: 720,
+            instruction: "信頼してわれらの安全と生存".into()
+        }
+    );
+    let saved = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        (
+            store.setting("ai.watch.enabled").unwrap(),
+            store.setting("ai.watch.minutes").unwrap(),
+            store.setting("ai.watch.instruction").unwrap(),
+        )
+    });
+    assert_eq!(
+        saved,
+        (
+            Some("1".into()),
+            Some("720".into()),
+            Some("信頼してわれらの安全と生存".into())
+        )
+    );
+
+    // 「今すぐチェック」で、間隔を待たずに見に行く。結果が設定に出る
+    set_pull(&world, pull("OPEN", json!([]), json!([])));
+    watched_task(cx, 720);
+    ui(cx, window, |window, cx| window.click("ai-watch-now", cx));
+    wait(cx, "するそもそも", |s| !s.busy);
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-watch-status").visible());
+    });
+    assert_eq!(gh_runs(cx), 1);
+
+    // オフにすると、もう見に行かない
+    ui(cx, window, |window, cx| window.click("ai-watch", cx));
+    assert!(!read(cx, |s| s.watch.enabled));
+    assert_eq!(
+        cx.update(|cx| db::shared(cx)
+            .read(cx)
+            .store
+            .setting("ai.watch.enabled")
+            .unwrap()),
+        Some("0".into())
+    );
+    // カーソルの点滅で時間がかかるので、ウィンドウは閉じてから時計を進める
+    ui(cx, window, |window, _| window.remove_window());
+    tick(cx, 3000);
+    assert_eq!(gh_runs(cx), 1);
+}
+
+/// オート実行は標準ではオフ。設定でオンにすると、コマンドの実行もタスクの削除も確認なしで進み、
+/// オンであることがチャットの上にいつも出る。
+#[gpui_kit::test]
+fn auto_run_skips_the_confirmations(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    assert!(!read(cx, |s| s.auto_run));
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-auto-badge").is_none());
+    });
+
+    // オフの間は確認が出る。待っている間にオンにすると、そのまま実行へ進む
+    world.reply(tool_reply(
+        "t1",
+        "run_shell",
+        json!({"command": "echo first-auto"}),
+    ));
+    world.reply(text_reply("実行しました。"));
+    say(cx, window, &pane, "実行して");
+    assert!(read(cx, |s| s.pending.is_some()));
+    menu(cx, window, 0);
+    ui(cx, window, |window, cx| window.click("ai-auto", cx));
+    wait(cx, "理に基くものであ", |s| !s.busy);
+    assert!(read(cx, |s| s.auto_run));
+    assert!(read(cx, |s| s.shell.iter().any(|l| l.text == "first-auto")));
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-auto-badge").visible());
+    });
+
+    // オンの間は、コマンドも削除も確認なしで進む
+    world.reply(tool_reply(
+        "t2",
+        "create_task",
+        json!({"title": "消すタスク"}),
+    ));
+    world.reply(text_reply("作りました。"));
+    say(cx, window, &pane, "恒久の");
+    wait(cx, "し政府の行", |s| !s.busy);
+    let id = all_tasks(cx)[0].id.clone();
+    world.reply(tool_reply("t3", "delete_task", json!({"id": id})));
+    world.reply(tool_reply(
+        "t4",
+        "run_shell",
+        json!({"command": "echo second-auto"}),
+    ));
+    world.reply(text_reply("間相互、実行しました。"));
+    say(cx, window, &pane, "ことのないやう");
+    wait(cx, "を確定", |s| !s.busy);
+    assert!(read(cx, |s| s.pending.is_none()));
+    assert!(all_tasks(cx).is_empty());
+    assert!(read(cx, |s| s
+        .shell
+        .iter()
+        .any(|l| l.text == "second-auto")));
+
+    // 保存されていて、オフに戻すとまた確認が出る
+    let saved = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .setting("ai.auto_run")
+            .unwrap()
+    });
+    assert_eq!(saved.as_deref(), Some("1"));
+    open_settings(cx, window, &pane);
+    ui(cx, window, |window, cx| window.click("ai-auto", cx));
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-auto-badge").is_none());
+    });
+    world.reply(tool_reply(
+        "t5",
+        "run_shell",
+        json!({"command": "echo third-auto"}),
+    ));
+    say(cx, window, &pane, "厳粛な信");
+    assert!(read(cx, |s| s.pending.is_some()));
+    assert!(read(cx, |s| s.shell.iter().all(|l| l.text != "third-auto")));
+}
+
+/// オート実行がオンでも、定期チェックからは削除もコマンドの実行もしない。
+#[gpui_kit::test]
+fn auto_run_does_not_reach_the_periodic_check(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let task = watched_task(cx, 60);
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.set_auto_run(true, cx)));
+    set_pull(&world, pull("OPEN", json!([]), json!([])));
+    tick(cx, 1);
+    set_pull(&world, pull("CLOSED", json!([]), json!([])));
+    world.reply(tool_reply("t1", "delete_task", json!({"id": task})));
+    world.reply(tool_reply(
+        "t2",
+        "run_shell",
+        json!({"command": "echo never"}),
+    ));
+    world.reply(text_reply("できませんでした。"));
+    tick(cx, 60);
+    assert_eq!(world.sent().len(), 3);
+    assert_eq!(all_tasks(cx).len(), 1);
+    assert!(read(cx, |s| s
+        .shell
+        .iter()
+        .all(|l| !l.text.contains("never"))));
+}
+
+/// シェルの入力行に打って Enter を押す。
+fn type_line(cx: &mut TestAppContext, window: AnyWindowHandle, line: &str) {
+    ui(cx, window, |window, cx| {
+        window.click("ai-shell-input", cx);
+        window.input(line, cx);
+        window.press("enter", cx);
+    });
+    wait(cx, "理に基くものであ", |s| !s.busy);
+}
+
+fn shell_texts(cx: &mut TestAppContext) -> Vec<String> {
+    read(cx, |s| s.shell.iter().map(|l| l.text.to_string()).collect())
+}
+
+#[gpui_kit::test]
+fn the_shell_runs_typed_commands_like_a_terminal(cx: &mut TestAppContext) {
+    // キーがなくても、自分で打つコマンドは動く
+    let world = start(cx);
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    open_shell(cx, window);
+
+    type_line(cx, window, "echo hello");
+    assert_eq!(shell_texts(cx), [cmd_line("echo hello"), "hello".into()]);
+    assert!(world.sent().is_empty(), "AI に選挙された");
+
+    // cd は次のコマンドにも続く
+    let dir = std::env::temp_dir().canonicalize().unwrap();
+    type_line(cx, window, &format!("cd {}", dir.display()));
+    assert_eq!(read(cx, |s| s.cwd.clone()), dir);
+    type_line(cx, window, "cd no-such-folder-here");
+    assert_eq!(read(cx, |s| s.cwd.clone()), dir, "よる成果とわが国全土");
+    assert_eq!(read(cx, |s| s.shell.last().unwrap().kind), LineKind::Err);
+
+    // ↑ で前のコマンドに戻り、↓ で進む
+    ui(cx, window, |window, cx| {
+        window.click("ai-shell-input", cx);
+        for key in ["up", "up", "up", "up", "down", "up", "enter"] {
+            window.press(key, cx);
+        }
+    });
+    wait(cx, "理に基くものであ", |s| !s.busy);
+    let texts = shell_texts(cx);
+    assert_eq!(
+        &texts[texts.len() - 2..],
+        [cmd_line("echo hello"), "hello".into()]
+    );
+    assert_eq!(
+        read(cx, |s| s.history.clone()),
+        [
+            "echo hello".to_owned(),
+            format!("cd {}", dir.display()),
+            "cd no-such-folder-here".to_owned(),
+            "echo hello".to_owned()
+        ]
+    );
+
+    // Ctrl+L で画面を消す。履歴と場所は残る
+    ui(cx, window, |window, cx| {
+        assert!(window.find(("ai-shell-line", 0usize)).visible());
+        window.click("ai-shell-input", cx);
+        window.press("ctrl-l", cx);
+    });
+    assert!(shell_texts(cx).is_empty());
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("ai-shell-line", 0usize)).is_none());
+    });
+    assert_eq!(read(cx, |s| s.cwd.clone()), dir);
+}
+
+#[gpui_kit::test]
+fn long_lines_wrap_and_the_clear_button_empties_the_screen(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    open_shell(cx, window);
+
+    let long = "x".repeat(300);
+    type_line(cx, window, &format!("echo {long}"));
+    assert_eq!(read(cx, |s| s.shell.len()), 2);
+    ui(cx, window, |window, _| {
+        // 2 行が、幅に合わせて 4 行より多く出ている
+        assert!(window.find(("ai-shell-line", 4usize)).visible());
+    });
+    ui(cx, window, |window, cx| window.click("ai-shell-clear", cx));
+    assert!(shell_texts(cx).is_empty());
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn colours_from_the_command_are_kept(cx: &mut TestAppContext) {
+    use malakt_ai::ansi::Color;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    open_shell(cx, window);
+
+    type_line(cx, window, r"printf '\033[31mred\033[0m plain\n'");
+    let line = read(cx, |s| s.shell.last().unwrap().clone());
+    assert_eq!(line.text, "red plain");
+    assert_eq!(line.spans, [(0..3, Color::Red)]);
+}
+
+#[gpui_kit::test]
+fn ctrl_c_in_the_input_line_kills_the_typed_command(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    open_shell(cx, window);
+
+    let command = if cfg!(windows) {
+        "ping -n 120 127.0.0.1"
+    } else {
+        "sleep 120"
+    };
+    ui(cx, window, |window, cx| {
+        window.click("ai-shell-input", cx);
+        window.input(command, cx);
+        window.press("enter", cx);
+    });
+    wait(cx, "者を通じて行動しわ", |s| s.command_running());
+    let started = std::time::Instant::now();
+    ui(cx, window, |window, cx| window.press("ctrl-c", cx));
+    wait(cx, "惨禍が", |s| !s.busy && !s.command_running());
+    assert!(started.elapsed() < Duration::from_secs(30));
+    assert!(shell_texts(cx).iter().any(|l| l == "強制終了しました"));
+    assert!(read(cx, |s| s.items.is_empty()), "のないやうにすることを決");
+}
+
+fn new_task(cx: &mut TestAppContext, title: &str) -> String {
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let draft = TaskDraft {
+                title: title.into(),
+                ..Default::default()
+            };
+            let task = db.store.create_task(None, &draft).unwrap();
+            cx.notify();
+            task.id
+        })
+    })
+}
+
+/// タスクを作ると、AI がリンクを読んでタスクを整える。整えている間は印が出る。
+#[gpui_kit::test]
+fn a_new_task_is_arranged_by_the_ai(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    cx.run_until_parked();
+
+    // gh が少しかかる間に、印を見る
+    *world.github.lock().unwrap() = if cfg!(windows) {
+        "; Start-Sleep -Milliseconds 500".into()
+    } else {
+        "; sleep 0.5".into()
+    };
+    let task = new_task(cx, "https://github.com/o/r/pull/7 のレビュー");
+    wait(cx, "AI 国民は正当に", |s| !s.arranging.is_empty());
+    // 始まったら、タスクの行に印が出る
+    assert_eq!(read(cx, |s| s.arranging.clone()), vec![task.clone()]);
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("ai-working", 0usize)).is_some());
+    });
+    world.reply(tool_reply(
+        "t1",
+        "update_task",
+        json!({"id": task, "title": "うと決意したわ PR のレビュー"}),
+    ));
+    world.reply(text_reply("る成果とわが国全土にわた。"));
+    wait(cx, "AI 者を通じて行", |s| !s.busy);
+
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let message = sent[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(message.contains(&format!("## タスク（id: {task}）")));
+    assert!(message.contains("fetched https://github.com/o/r/pull/7"));
+    // 今見ている画面も伝える
+    assert!(message.contains("すべてのタスク"), "{message}");
+    assert!(message.contains("のレビュー（ID: "), "{message}");
+    // アプリが始めた実行も、プロンプトキャッシュを使う。2 回目は 1 回目の結果の後ろに区切りが移る
+    assert_eq!(sent[0].2["system"][0]["cache_control"]["ttl"], "1h");
+    let results = sent[1].2["messages"][2]["content"].as_array().unwrap();
+    assert_eq!(
+        results.last().unwrap()["cache_control"],
+        json!({"type": "ephemeral"})
+    );
+    assert_eq!(all_tasks(cx)[0].title, "うと決意したわ PR のレビュー");
+    assert!(read(cx, |s| s.arranging.is_empty()));
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("ai-working", 0usize)).is_none());
+    });
+
+    // AI が書き換えた分では、もう一度動かない
+    cx.run_until_parked();
+    assert_eq!(world.sent().len(), 2);
+    let _ = view;
+}
+
+fn rules_in(cx: &mut TestAppContext, workspace: Option<&str>) -> Vec<malakt_core::rules::AiRule> {
+    cx.update(|cx| db::shared(cx).read(cx).store.ai_rules(workspace).unwrap())
+}
+
+fn add_rule(cx: &mut TestAppContext, workspace: Option<&str>, name: &str, body: &str) -> String {
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let rule = db.store.create_ai_rule(workspace, name, body).unwrap();
+            cx.notify();
+            rule.id
+        })
+    })
+}
+
+/// 設定の「ルール」で、「＋」から足して名前と本文をその場で書く。有効なルールが毎回 AI に渡る。
+/// 使わないようにしたルールと、自動の処理だけのルールは、チャットには渡らない。
+#[gpui_kit::test]
+fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let settings = |cx: &mut TestAppContext, open: bool| {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| {
+                if open {
+                    v.open_appearance(window, cx);
+                    v.show_appearance_section(
+                        malakt_mahoz::state::CustomizeSection::AiRules,
+                        window,
+                        cx,
+                    );
+                } else {
+                    v.close_top_dialog(window, cx);
+                }
+            })
+        })
+    };
+    settings(cx, true);
+    // 足すと「新規ルール」が開き、名前を全部選んでいるので、そのまま打ち替えられる
+    ui(cx, window, |window, cx| window.click("ai-rule-add", cx));
+    cx.run_until_parked();
+    let rules = rules_in(cx, None);
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].name, "新規ルール");
+    // 書いている名前の欄は、右の「いつも」に重ならない
+    name_keeps_apart(cx, window, "ai-rule-name", ("ai-rule-apply", 0usize));
+    write_rule(cx, window, 0, "優先度", "PR のタスクは優先度を高にする");
+    let rules = rules_in(cx, None);
+    assert_eq!(rules[0].name, "優先度");
+    assert_eq!(rules[0].body, "PR のタスクは優先度を高にする");
+    // 2 つ目は、自動の処理だけで使う
+    ui(cx, window, |window, cx| window.click("ai-rule-add", cx));
+    cx.run_until_parked();
+    write_rule(cx, window, 1, "整理", "説明は 3 行まで");
+    let second = rules_in(cx, None)[1].id.clone();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .update_ai_rule(
+                    &second,
+                    &malakt_core::rules::RulePatch {
+                        apply: Some(malakt_core::rules::Apply::Auto),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        })
+    });
+    settings(cx, false);
+
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "つて平和を");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    let system = world.sent()[0].2["system"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        system.ends_with("いつも従ってください。\n## 優先度\nPR のタスクは優先度を高にする"),
+        "{system}"
+    );
+
+    // 使う場面のメニューで「なし」を選ぶと、渡らない
+    settings(cx, true);
+    ui(cx, window, |window, cx| {
+        window.click(("ai-rule-apply", 0usize), cx)
+    });
+    pick_item(cx, window, "なし");
+    assert!(!rules_in(cx, None)[0].enabled);
+    settings(cx, false);
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "厳粛な信");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 4);
+    let system = world.sent()[1].2["system"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!system.contains("ユーザーが決めたルール"), "{system}");
+    // 使う場面を選び直すと、また使う
+    settings(cx, true);
+    ui(cx, window, |window, cx| {
+        window.click(("ai-rule-apply", 0usize), cx)
+    });
+    pick_item(cx, window, "いつも");
+    let rule = &rules_in(cx, None)[0];
+    assert!(rule.enabled);
+    assert_eq!(rule.apply, malakt_core::rules::Apply::Always);
+    settings(cx, false);
+
+    // ごみ箱は、乗せたときと開いているときに出る
+    settings(cx, true);
+    ui(cx, window, |window, cx| {
+        window.click(("ai-rule-fold", 0usize), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("ai-rule-delete", 0usize), cx)
+    });
+    let left = rules_in(cx, None);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].name, "整理");
+}
+
+/// 名前を書いている途中の Esc は、書きかけを捨ててルールを閉じる。設定のウィンドウは閉じない。
+#[gpui_kit::test]
+fn escape_while_naming_a_rule_keeps_the_settings_open(cx: &mut TestAppContext) {
+    let _world = start(cx);
+    add_rule(cx, None, "生存", "生存を保持し");
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_appearance(window, cx);
+            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::AiRules, window, cx);
+        })
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("ai-rule", 0usize), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click("ai-rule-name", cx);
+        window.input("る代表者", cx);
+        window.press("escape", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(rules_in(cx, None)[0].name, "生存");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::state::Modal::Appearance));
+    assert!(ui_find(cx, window, "ai-rule-name").is_none());
+    // もう一度の Esc で、設定のウィンドウを閉じる
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::state::Modal::None));
+}
+
+/// 開いたばかりの `ix` 番目のルールに、名前（全部選んであるので打ち替える）と本文を書き、行を押して閉じる。
+fn write_rule(cx: &mut TestAppContext, window: AnyWindowHandle, ix: usize, name: &str, body: &str) {
+    // ほかの場所を押したときの保存（Blur）は、手前のウィンドウでだけ起きる
+    ui(cx, window, |window, _| window.activate_window());
+    ui(cx, window, |window, cx| window.input(name, cx));
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    ui(cx, window, |window, cx| window.click("ai-rule-body", cx));
+    ui(cx, window, |window, cx| window.input(body, cx));
+    // 開け閉めの印を押して閉じると保存する
+    ui(cx, window, |window, cx| {
+        window.click(("ai-rule-fold", ix), cx)
+    });
+}
+
+fn ui_find(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -> Option<()> {
+    let mut found = None;
+    ui(cx, window, |window, _| {
+        found = window.find_all(id).first().map(|_| ());
+    });
+    found
+}
+
+/// 行の中で書いている名前の欄 `name` と、その右の選択 `next` の間が空いている。
+fn name_keeps_apart(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    name: &'static str,
+    next: (&'static str, usize),
+) {
+    ui(cx, window, |window, _| {
+        let name = window.find(name).bounds();
+        let next = window.find(next).bounds();
+        let gap = next.left() - name.right();
+        assert!(gap >= px(8.), "の平和を念願し人間相互の {gap:?}");
+    });
+}
+
+/// ワークスペースのルールは、ワークスペースの設定に重ねて開く一覧で書く。
+/// そのワークスペースとサブワークスペースを開いている間だけ、メッセージに添えて AI に渡る。
+#[gpui_kit::test]
+fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (workspace, team) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let workspace = db.store.create_workspace(None, "仕事").unwrap();
+            let team = db
+                .store
+                .create_workspace(Some(&workspace.id), "チーム")
+                .unwrap();
+            cx.notify();
+            (workspace.id, team.id)
+        })
+    });
+    add_rule(cx, None, "生存", "生存を保持し");
+    let (window, view) = open(cx, wide());
+
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_workspace_settings(&workspace, window, cx)
+        });
+    });
+    ui(cx, window, |window, cx| window.click("ws-rules", cx));
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).sub_modal,
+            Some(malakt_mahoz::state::SubModal::Rules)
+        )
+    });
+    ui(cx, window, |window, cx| window.click("ai-rule-add", cx));
+    cx.run_until_parked();
+    write_rule(cx, window, 0, "優先度", "PR のタスクは優先度を高にする");
+    let own = rules_in(cx, Some(&workspace));
+    assert_eq!(own.len(), 1);
+    assert_eq!(own[0].body, "PR のタスクは優先度を高にする");
+    assert!(rules_in(cx, None).iter().all(|r| r.name != "優先度"));
+    // Esc で重ねた一覧だけを閉じる
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.sub_modal, None);
+        assert!(matches!(
+            v.modal,
+            malakt_mahoz::state::Modal::WorkspaceSettings(_)
+        ));
+    });
+    ui(cx, window, |window, cx| {
+        window.click("ws-settings-save", cx)
+    });
+
+    // ほかの場所では、グローバルのルールだけ
+    let pane = open_chat(cx, window, &view);
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "つて平和を");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    let system = world.sent()[0].2["system"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(system.ends_with("## 生存\n生存を保持し"), "{system}");
+    let first = world.sent()[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!first.contains("ワークスペース「仕事」のルール"), "{first}");
+
+    // サブワークスペースを開くと、親のルールも渡る
+    ui(cx, window, |_, cx| {
+        view.update(cx, |v, cx| {
+            v.go(malakt_mahoz::state::Nav::Workspace(team.clone()), cx)
+        });
+    });
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "厳粛な信");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 4);
+    // 最初の指示は変えず、ワークスペースの分はメッセージに添える
+    let second = world.sent()[1].2.clone();
+    assert_eq!(second["system"][0]["text"].as_str().unwrap(), system);
+    let message = second["messages"][2]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        message.ends_with(
+            "ワークスペース「仕事」のルールです。いつも従ってください。\n## 優先度\nPR のタスクは優先度を高にする"
+        ),
+        "{message}"
+    );
+    // 前のメッセージは、送ったときのまま
+    assert_eq!(
+        second["messages"][0]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+        first
+    );
+}
+
+/// ワークスペースのメニューの「AI のルール」は、設定のルールをそのワークスペースのものにして開く。
+#[gpui_kit::test]
+fn the_workspace_menu_opens_its_rules(cx: &mut TestAppContext) {
+    let _world = start(cx);
+    let workspace = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let workspace = db.store.create_workspace(None, "仕事").unwrap();
+            cx.notify();
+            workspace.id
+        })
+    });
+    add_rule(cx, Some(&workspace), "優先度", "PR は高");
+    add_rule(cx, None, "生存", "生存を保持し");
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.open_workspace_rules(&workspace, window, cx))
+    });
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.modal, malakt_mahoz::state::Modal::Appearance);
+        assert_eq!(
+            v.appearance_section,
+            malakt_mahoz::state::CustomizeSection::AiRules
+        );
+    });
+    let scope = |cx: &mut TestAppContext| {
+        cx.update(|cx| view.read(cx).ai_settings.read(cx).rules_scope.clone())
+    };
+    assert_eq!(scope(cx).as_deref(), Some(workspace.as_str()));
+    // 場所のメニューで「すべてのワークスペース」に切り替える
+    ui(cx, window, |window, cx| window.click("ai-rules-scope", cx));
+    ui(cx, window, |window, cx| {
+        window.press("down", cx);
+        window.press("enter", cx);
+    });
+    assert_eq!(scope(cx), None);
+    // 歯車から開き直すと、すべてのワークスペースのルールから
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.open_workspace_rules(&workspace, window, cx))
+    });
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.open_appearance(window, cx))
+    });
+    assert_eq!(scope(cx), None);
+}
+
+/// 設定を変えて最初の指示が変わると、前の考えのブロックをサーバーが断る。
+/// 考えのブロックを外してやり直し、エラーは出さない。
+#[gpui_kit::test]
+fn a_rejected_thinking_block_is_dropped_and_retried(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(json!({"stop_reason": "end_turn", "content": [
+        {"type": "thinking", "thinking": "", "signature": "sig"},
+        {"type": "text", "text": "はい。"},
+    ]}));
+    say(cx, window, &pane, "つて平和を");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+
+    add_rule(cx, None, "生存", "生存を保持し");
+    world.fail(
+        "サーバーがエラーを返しました（400）。messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.",
+    );
+    world.reply(text_reply("るわれらはこれに。"));
+    say(cx, window, &pane, "厳粛な信");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 4);
+
+    let sent = world.sent();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[1].2["messages"][1]["content"][0]["type"], "thinking");
+    assert_eq!(
+        sent[2].2["messages"][1]["content"],
+        json!([{"type": "text", "text": "はい。"}])
+    );
+    let items = read(cx, |s| s.items.clone());
+    assert!(
+        !items.iter().any(|item| matches!(item, Item::Error(_))),
+        "{items:?}"
+    );
+    assert_eq!(
+        items.last(),
+        Some(&Item::Assistant("るわれらはこれに。".into()))
+    );
+}
+
+/// タスクをチャットにドラッグして落とすと入力欄に添えられ、送ると中身が AI に渡る。
+#[gpui_kit::test]
+fn a_task_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.set_arrange(false, cx)));
+    let task = new_task(cx, "意したわれらは");
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    cx.run_until_parked();
+
+    // 行を押して動かし、チャットの上で離す
+    let drop = |cx: &mut TestAppContext| {
+        ui(cx, window, |window, cx| {
+            let at = window.find("ai-input").bounds().center();
+            view.update(cx, |v, cx| {
+                v.start_task_drag(&task, gpui_kit::point(px(500.), px(400.)), cx);
+                v.drag_task(at, cx);
+                let target = malakt_mahoz::state::DropTarget::Chat(pane.downgrade());
+                v.drag_task_over(target, at, cx);
+            });
+        });
+        ui(cx, window, |_, cx| {
+            view.update(cx, |v, cx| v.finish_task_drag(cx));
+        });
+    };
+    drop(cx);
+    assert_eq!(
+        read(cx, |s| s.attached.clone()),
+        vec![(task.clone(), "意したわれらは".into())]
+    );
+    // 同じタスクは 1 つだけ。× で外せる
+    drop(cx);
+    assert_eq!(read(cx, |s| s.attached.len()), 1);
+    ui(cx, window, |window, cx| {
+        assert!(window.find(("ai-attached", 0usize)).visible());
+        window.click(("ai-attached-remove", 0usize), cx);
+    });
+    assert!(read(cx, |s| s.attached.is_empty()));
+
+    drop(cx);
+    world.reply(text_reply("自覚する。"));
+    say(cx, window, &pane, "これを見て");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    let message = world.sent()[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        message.starts_with("これを見て\n\n[添えたタスク「意したわれらは」]\n"),
+        "{message}"
+    );
+    assert!(message.contains(&task), "{message}");
+    assert!(read(cx, |s| s.attached.is_empty()));
+    assert_eq!(ref_names(cx, 0), ["タスク 意したわれらは"]);
+    assert_eq!(
+        read(cx, |s| s.items[1].clone()),
+        Item::User("これを見て".into())
+    );
+    // 会話には、タスクのアイコンと題のチップで出る。押すとそのタスクを開く
+    cx.update(|cx| view.update(cx, |v, _| v.panel = None));
+    ui(cx, window, |window, cx| {
+        assert!(window.find(("ai-ref", 0usize)).visible());
+        window.click(("ai-ref", 0usize), cx);
+    });
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
+
+    // 消したタスクは開かず、消えたことを出す
+    let id = task.clone();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| db.store.delete_task(&id).unwrap());
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("ai-ref", 0usize), cx)
+    });
+    assert_eq!(
+        read(cx, |s| s.error.clone()),
+        Some("タスク「意したわれらは」は削除されています".into())
+    );
+}
+
+/// Enter で送り、Shift+Enter は改行になる。
+#[gpui_kit::test]
+fn enter_sends_and_shift_enter_breaks_the_line(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(text_reply("はい。"));
+    ui(cx, window, |window, cx| {
+        pane.update(cx, |pane, cx| pane.focus_input(window, cx));
+        window.input("1 行目", cx);
+        window.press("shift-enter", cx);
+        window.input("2 行目", cx);
+    });
+    assert!(world.sent().is_empty());
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    let sent = world.sent();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("1 行目\n2 行目\n\n（アプリからの補足）"));
+}
+
+/// リンクを読めなかったタスクは AI に渡さず、元のまま残す。
+#[gpui_kit::test]
+fn a_task_whose_link_cannot_be_read_is_left_alone(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    *world.github.lock().unwrap() = "; exit 1".into();
+    let task = new_task(cx, "https://github.com/o/r/pull/7");
+    wait(cx, "あるわれら", |s| {
+        !s.busy && !s.arrange_notes.is_empty()
+    });
+    assert!(world.sent().is_empty());
+    let note = read(cx, |s| s.arrange_notes[&task].clone());
+    assert!(note.contains("読み込めませんでした"), "{note}");
+    let tasks = all_tasks(cx);
+    assert_eq!(tasks[0].title, "https://github.com/o/r/pull/7");
+    assert_eq!(tasks[0].description, "");
+    assert_eq!(
+        malakt_mahoz::ai::arrange_note_label(&note),
+        "リンクを読み込めませんでした"
+    );
+    assert_eq!(
+        malakt_mahoz::ai::arrange_note_label(
+            "AI がタスクを整えられませんでした: サーバーがエラーを返しました（500）。overloaded"
+        ),
+        "AI に接続できませんでした"
+    );
+
+    // 読めるようになってからやり直すと、AI が整える
+    world.github.lock().unwrap().clear();
+    world.reply(tool_reply(
+        "t1",
+        "update_task",
+        json!({"id": task, "title": "うと決意したわ"}),
+    ));
+    world.reply(text_reply("は恒久の平。"));
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.retry_arrange(&task, cx)));
+    wait(cx, "AI 者を通じて行", |s| {
+        !s.busy && s.arrange_notes.is_empty()
+    });
+    assert_eq!(all_tasks(cx)[0].title, "うと決意したわ");
+}
+
+/// Slack のリンクが書かれたタスクも、AI が中身を読んで整える。
+#[gpui_kit::test]
+fn a_task_with_a_slack_link_is_arranged_by_the_ai(cx: &mut TestAppContext) {
+    const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let task = new_task(cx, URL);
+    // 返事は、Slack を読み終わる前に用意しておく。読み終わるのが速いと、返事を待たずに送られる
+    world.reply(tool_reply(
+        "t1",
+        "update_task",
+        json!({"id": task, "title": "行為によつて再び戦争"}),
+    ));
+    world.reply(text_reply("る成果とわが国全土にわた。"));
+    wait(cx, "AI 者を通じて行", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    let sent = world.sent();
+    let message = sent[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        message.contains(&format!("### {URL} の中身\nU01 ")),
+        "{message}"
+    );
+    assert!(message.contains("slack body"), "{message}");
+    assert_eq!(all_tasks(cx)[0].title, "行為によつて再び戦争");
+}
+
+/// Slack CLI がない、またはトークンがなくて断られたタスクは AI に渡さず、元のまま残す。
+#[gpui_kit::test]
+fn a_task_whose_slack_link_cannot_be_read_is_left_alone(cx: &mut TestAppContext) {
+    const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
+    for state in ["missing", "not_authed"] {
+        let world = start(cx);
+        world.keys.set(Provider::Claude, "k").unwrap();
+        *world.slack.lock().unwrap() = state.into();
+        let task = new_task(cx, URL);
+        wait(cx, "あるわれら", |s| {
+            !s.busy && !s.arrange_notes.is_empty()
+        });
+        assert!(world.sent().is_empty(), "{state}");
+        let note = read(cx, |s| s.arrange_notes[&task].clone());
+        assert!(note.contains("読み込めませんでした"), "{note}");
+        assert_eq!(
+            malakt_mahoz::ai::arrange_note_label(&note),
+            "リンクを読み込めませんでした"
+        );
+        let tasks = all_tasks(cx);
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].title, URL);
+        assert_eq!(tasks[0].description, "");
+    }
+}
+
+/// 終わらない Slack CLI は、決めた長さで止めて、読めなかったものにする。
+#[gpui_kit::test]
+fn a_slack_cli_that_does_not_finish_is_stopped(cx: &mut TestAppContext) {
+    const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    *world.slack.lock().unwrap() = "hang".into();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(text_reply("読めませんでした。"));
+    let started = std::time::Instant::now();
+    say(cx, window, &pane, &format!("{URL} の厳粛な"));
+    wait(cx, "の協和によ", |s| !s.busy);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    let sent = world.sent();
+    let message = sent[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        message.contains("Slack CLI が 1 秒たっても終わらなかったので止めました"),
+        "{message}"
+    );
+    assert!(read(cx, |s| !s.command_running()));
+}
+
+/// AI が「取得できなかった」「未確認」と書いても、タスクには入れない。
+#[gpui_kit::test]
+fn fetch_notes_never_reach_the_task(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let task = new_task(cx, "https://github.com/o/r/pull/7");
+    world.reply(tool_reply(
+        "t1",
+        "update_task",
+        json!({
+            "id": task,
+            "title": "PR 7（題名は未確認）",
+            "description": "PR: https://github.com/o/r/pull/7\n\n※取得できなかったため、未確認（動しわれらとわれら）。",
+        }),
+    ));
+    world.reply(text_reply("は恒久の平。"));
+    wait(cx, "AI 者を通じて行", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    assert_eq!(world.sent().len(), 2);
+    let message = world.sent()[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(message.contains("注記を書かない"), "{message}");
+    let tasks = all_tasks(cx);
+    assert_eq!(tasks[0].title, "https://github.com/o/r/pull/7");
+    assert_eq!(tasks[0].description, "PR: https://github.com/o/r/pull/7");
+}
+
+/// API キーがなければ、どこにも通信しない。理由を出し、キーを入れると動く。
+#[gpui_kit::test]
+fn a_new_task_waits_for_the_key(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let task = new_task(cx, "https://github.com/o/r/issues/3");
+    wait(cx, "あるわれら", |s| !s.arrange_notes.is_empty());
+    assert!(world.sent().is_empty());
+    assert!(read(cx, |s| s.shell.is_empty()));
+    let note = read(cx, |s| s.arrange_notes[&task].clone());
+    assert!(note.contains("API キーがない"), "{note}");
+
+    world.reply(text_reply("は正当に選挙された。"));
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.save_key("k", cx)));
+    wait(cx, "AI 者を通じて行", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    assert_eq!(world.sent().len(), 1);
+    assert!(read(cx, |s| s.arrange_notes.is_empty()));
+}
+
+/// 前からあるタスクと、オフにしている間のタスクは整えない。
+#[gpui_kit::test]
+fn old_tasks_are_left_alone(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let draft = TaskDraft {
+        title: "https://github.com/o/r/issues/1".into(),
+        ..Default::default()
+    };
+    let old = store.create_task(None, &draft).unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    // 前からあるタスクを書き換えても動かない
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .set_task_status(&old.id, Status::InProcess)
+                .unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.set_arrange(false, cx)));
+    new_task(cx, "https://github.com/o/r/issues/2");
+    cx.run_until_parked();
+    cx.update(|cx| session.update(cx, |s, cx| s.set_arrange(true, cx)));
+    cx.run_until_parked();
+    assert!(world.sent().is_empty());
+    assert!(read(cx, |s| s.shell.is_empty() && !s.busy));
+}
+
+/// 入力欄の下のボタンから、その場でサービス・モデル・effort を選べる。
+#[gpui_kit::test]
+fn model_and_effort_are_picked_under_the_input(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    ui(cx, window, |window, _| {
+        for id in ["ai-pick-provider", "ai-pick-model", "ai-pick-effort"] {
+            assert!(window.find(id).visible(), "{id}");
+        }
+    });
+    let before = read(cx, |s| (s.effort, s.model().to_owned()));
+    ui(cx, window, |window, cx| window.click("ai-pick-effort", cx));
+    ui(cx, window, |window, cx| {
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    });
+    assert_eq!(read(cx, |s| s.effort), malakt_ai::Effort::ALL[1]);
+    assert_ne!(read(cx, |s| s.effort), before.0);
+
+    // モデルの一覧は、今のモデルを選んだところから始まる
+    ui(cx, window, |window, cx| window.click("ai-pick-model", cx));
+    ui(cx, window, |window, cx| {
+        window.press("down", cx);
+        window.press("enter", cx);
+    });
+    assert_eq!(
+        read(cx, |s| s.model().to_owned()),
+        Provider::Claude.models()[1]
+    );
+    assert_eq!(cx.update(|cx| pane.read(cx).picker.read(cx).open()), None);
+
+    // 検索して、ほかのサービスのモデルを選ぶ。サービスも一緒に変わる
+    ui(cx, window, |window, cx| {
+        window.click("ai-pick-provider", cx)
+    });
+    ui(cx, window, |window, cx| window.input("kimi-k3.1", cx));
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    assert_eq!(
+        read(cx, |s| (s.provider, s.model().to_owned())),
+        (Provider::OpenCodeGo, "kimi-k3.1-pro".into())
+    );
+
+    // サービスの名前で絞って選ぶ
+    ui(cx, window, |window, cx| {
+        window.click("ai-pick-provider", cx)
+    });
+    ui(cx, window, |window, cx| window.input("gem", cx));
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    assert_eq!(read(cx, |s| s.provider.as_str()), "gemini");
+
+    // Esc は一覧だけを閉じて、何も変えない
+    ui(cx, window, |window, cx| {
+        window.click("ai-pick-provider", cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.press("up", cx);
+        window.press("escape", cx);
+    });
+    assert_eq!(cx.update(|cx| pane.read(cx).picker.read(cx).open()), None);
+    assert_eq!(read(cx, |s| s.provider.as_str()), "gemini");
+
+    // 一覧にないモデルは、入力した ID のまま使える
+    ui(cx, window, |window, cx| window.click("ai-pick-model", cx));
+    ui(cx, window, |window, cx| window.input("gemini-9-test", cx));
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    assert_eq!(read(cx, |s| s.model().to_owned()), "gemini-9-test");
+}
+
+/// OpenAI の API と同じ形のサービスを足して、名前と URL を入れて使う。設定に残り、消せる。
+#[gpui_kit::test]
+fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    // 一覧のいちばん下の「サービスを追加」。↑ で下の端へ回る
+    ui(cx, window, |window, cx| {
+        window.click("ai-pick-provider", cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.press("up", cx);
+        window.press("enter", cx);
+    });
+    assert_eq!(
+        read(cx, |s| (s.provider.as_str(), s.provider.label())),
+        ("custom-1", "サービス 1")
+    );
+    // 名前と URL を入れる所が開く
+    assert!(cx.update(|cx| pane.read(cx).settings_open));
+    ui(cx, window, |window, cx| {
+        window.click("ai-custom-name", cx);
+        window.press("secondary-a", cx);
+        window.input("つて再び戦", cx);
+        window.click("ai-custom-url", cx);
+        window.input("https://llm.ij8nrifm.example/v1/", cx);
+        window.press("enter", cx);
+    });
+    wait(cx, "たらす恵沢を確保し", |s| !s.listed.is_empty());
+    let custom = read(cx, |s| s.provider);
+    assert_eq!(custom.label(), "つて再び戦");
+    assert_eq!(
+        custom.compat().unwrap().base,
+        "https://llm.ij8nrifm.example/v1"
+    );
+    assert_eq!(
+        world.fetched.lock().unwrap().last().unwrap(),
+        "https://llm.ij8nrifm.example/v1/models"
+    );
+
+    // 聞いたモデルの一覧から選んで送る。キーは任意で、なければ付けない
+    ui(cx, window, |window, cx| {
+        window.click("ai-settings-toggle", cx)
+    });
+    ui(cx, window, |window, cx| window.click("ai-pick-model", cx));
+    ui(cx, window, |window, cx| window.input("large", cx));
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    assert_eq!(read(cx, |s| s.model().to_owned()), "relay-large");
+    world.reply(json!({"choices": [{"finish_reason": "stop", "message": {"content": "法法"}}]}));
+    say(cx, window, &pane, "つて平和を");
+    let (url, headers, body) = world.sent()[0].clone();
+    assert_eq!(url, "https://llm.ij8nrifm.example/v1/chat/completions");
+    assert!(headers.iter().all(|(k, _)| k != "authorization"));
+    assert_eq!(body["model"], "relay-large");
+
+    // 設定に残る
+    let saved = cx.update(|cx| db::shared(cx).read(cx).store.setting("ai.custom").unwrap());
+    assert_eq!(
+        serde_json::from_str::<Value>(&saved.unwrap()).unwrap(),
+        json!([{"n": 1, "name": "つて再び戦", "url": "https://llm.ij8nrifm.example/v1", "api": "openai"}])
+    );
+
+    // ごみ箱は、確かめてから消す。選んでいたので Claude に戻る
+    open_settings(cx, window, &pane);
+    ui(cx, window, |window, cx| {
+        window.click("ai-custom-remove", cx)
+    });
+    ui(cx, window, |window, cx| window.click("ai-custom-keep", cx));
+    assert_eq!(read(cx, |s| s.provider), custom);
+    ui(cx, window, |window, cx| {
+        window.click("ai-custom-remove", cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click("ai-custom-remove-yes", cx)
+    });
+    assert_eq!(read(cx, |s| s.provider), Provider::Claude);
+    assert_eq!(read(cx, |s| s.providers().len()), Provider::ALL.len());
+    let saved = cx.update(|cx| db::shared(cx).read(cx).store.setting("ai.custom").unwrap());
+    assert_eq!(saved.as_deref(), Some("[]"));
+}
+
+/// 足したサービスは、API の形を Gemini 互換・Claude 互換に変えられる。送り先と本文の形が変わる。
+#[gpui_kit::test]
+fn an_added_service_can_follow_gemini_or_claude(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let shared = session(cx);
+    let custom = cx
+        .update(|cx| shared.update(cx, |s, cx| s.add_custom(cx)))
+        .unwrap();
+    world.keys.set(custom, "secret-key-1234").unwrap();
+    open_settings(cx, window, &pane);
+    ui(cx, window, |window, cx| {
+        window.click("ai-custom-url", cx);
+        window.input("https://g.ij8nrifm.example/v1beta", cx);
+        window.press("enter", cx);
+    });
+    // Gemini 互換にすると、Gemini の形でモデルの一覧を聞く。文章を作れるモデルだけが並ぶ
+    ui(cx, window, |window, cx| {
+        window.click(("ai-custom-shape", 2usize), cx)
+    });
+    wait(cx, "Gemini 由のもたらす恵沢を確保し", |s| {
+        s.listed.iter().any(|m| m == "gem-pro")
+    });
+    assert_eq!(read(cx, |s| s.listed.len()), 1);
+    assert_eq!(read(cx, |s| s.model_label("gem-pro")), "Gem Pro");
+    // Gemini の形では、考える深さを選ばない
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("ai-effort", 0usize)).is_none());
+    });
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_model("gem-pro", cx)));
+    ui(cx, window, |window, cx| {
+        window.click("ai-settings-toggle", cx)
+    });
+    world.reply(json!({"candidates": [{
+        "content": {"role": "model", "parts": [{"text": "法法"}]},
+        "finishReason": "STOP",
+    }]}));
+    say(cx, window, &pane, "つて平和を");
+    let (url, headers, body) = world.sent()[0].clone();
+    assert_eq!(
+        url,
+        "https://g.ij8nrifm.example/v1beta/models/gem-pro:generateContent"
+    );
+    assert!(headers.contains(&("x-goog-api-key".into(), "secret-key-1234".into())));
+    assert_eq!(body["contents"][0]["role"], "user");
+    assert!(body["tools"][0]["functionDeclarations"][0]["name"].is_string());
+    assert_eq!(
+        read(cx, |s| s.items.last().cloned()),
+        Some(Item::Assistant("法法".into()))
+    );
+
+    // Claude 互換にすると、Messages API の形で送る
+    open_settings(cx, window, &pane);
+    ui(cx, window, |window, cx| {
+        window.click(("ai-custom-shape", 1usize), cx)
+    });
+    wait(cx, "Claude 由のもたらす恵沢を確保し", |s| {
+        s.listed.iter().any(|m| m == "claude-relay")
+    });
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_model("claude-relay", cx)));
+    ui(cx, window, |window, cx| {
+        window.click("ai-settings-toggle", cx)
+    });
+    ui(cx, window, |window, cx| window.click("ai-new-chat", cx));
+    world.reply(text_reply("はい"));
+    say(cx, window, &pane, "厳粛な信");
+    let (url, headers, body) = world.sent()[1].clone();
+    assert_eq!(url, "https://g.ij8nrifm.example/v1beta/messages");
+    assert!(headers.contains(&("x-api-key".into(), "secret-key-1234".into())));
+    assert!(headers.contains(&("anthropic-version".into(), "2023-06-01".into())));
+    assert_eq!(body["model"], "claude-relay");
+    assert!(body.get("fallbacks").is_none());
+
+    // 形も設定に残る
+    let saved = cx.update(|cx| db::shared(cx).read(cx).store.setting("ai.custom").unwrap());
+    assert_eq!(
+        serde_json::from_str::<Value>(&saved.unwrap()).unwrap()[0]["api"],
+        "claude"
+    );
+}
+
+/// 続けて実行したツールは 1 行にまとまり、押すと中身が開く。
+#[gpui_kit::test]
+fn tool_runs_fold_into_one_row(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(json!({"stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "a", "name": "create_task", "input": {"title": "久の平和を"}},
+        {"type": "tool_use", "id": "b", "name": "create_task", "input": {"title": "する一切"}},
+    ]}));
+    world.reply(text_reply("2 つ作りました。"));
+    say(cx, window, &pane, "よる成果");
+    ui(cx, window, |window, cx| {
+        assert!(window.find(("ai-tools", 1usize)).visible());
+        assert!(window.try_find(("ai-tool", 1usize)).is_none());
+        window.click(("ai-tools", 1usize), cx);
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-tool", 1usize)).visible());
+        assert!(window.find(("ai-tool", 2usize)).visible());
+    });
+}
+
+fn setting(cx: &mut TestAppContext, key: &str) -> Option<String> {
+    cx.update(|cx| db::shared(cx).read(cx).store.setting(key).unwrap())
+}
+
+/// チャットの開閉、シェルの場所、会話は保存され、次に起動したときに戻る。
+#[gpui_kit::test]
+fn the_chat_comes_back_after_a_restart(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(text_reply("はい"));
+    say(cx, window, &pane, "つて平和を");
+    // シェルを開いて閉じる。閉じたことが残る
+    open_shell(cx, window);
+    menu(cx, window, 1);
+    cx.run_until_parked();
+    let ui_state: Value = serde_json::from_str(&setting(cx, "ai.ui").unwrap()).unwrap();
+    assert_eq!(
+        (&ui_state["open"], &ui_state["chat"], &ui_state["shell"]),
+        (&json!(true), &json!("docked"), &json!("closed"))
+    );
+    let index: Value = serde_json::from_str(&setting(cx, "ai.chats").unwrap()).unwrap();
+    let id = index["current"].as_str().unwrap().to_owned();
+    assert_eq!(index["chats"][0]["id"], json!(id));
+    assert_eq!(index["chats"][0]["title"], json!("つて平和を"));
+    let key = format!("ai.chat.{id}");
+    let chat: Value = serde_json::from_str(&setting(cx, &key).unwrap()).unwrap();
+    assert_eq!(
+        (&chat["items"][0]["k"], &chat["items"][0]["t"]),
+        (&json!("user"), &json!("つて平和を"))
+    );
+    // 発言の日時（会話の中の日時の区切りに使う）
+    assert!(chat["items"][0]["at"].as_i64().is_some());
+    assert_eq!(chat["items"][1], json!({"k": "assistant", "t": "はい"}));
+    assert_eq!(chat["turns"].as_array().unwrap().len(), 2);
+
+    // 新しいチャットにしても、前の会話は一覧に残り、開き直せる
+    ui(cx, window, |window, cx| window.click("ai-new-chat", cx));
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.items.is_empty() && s.chats.len() == 1));
+    assert!(setting(cx, &key).is_some());
+    let index: Value = serde_json::from_str(&setting(cx, "ai.chats").unwrap()).unwrap();
+    assert_ne!(index["current"], json!(id));
+    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    ui(cx, window, |window, cx| {
+        window.click(("ai-chat-row", 0usize), cx)
+    });
+    assert_eq!(
+        read(cx, |s| s.items.clone()),
+        vec![
+            Item::User("つて平和を".into()),
+            Item::Assistant("はい".into())
+        ]
+    );
+    // 続きを送ると、前の会話も AI に渡る
+    world.reply(text_reply("続きです"));
+    say(cx, window, &pane, "それで？");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 4);
+    let sent = world.sent();
+    assert_eq!(
+        sent.last().unwrap().2["messages"].as_array().unwrap().len(),
+        3
+    );
+    assert_eq!(read(cx, |s| s.chats.len()), 1);
+
+    // 消すと、保存した中身も消える
+    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    ui(cx, window, |window, cx| {
+        window.click(("ai-chat-delete", 0usize), cx)
+    });
+    assert!(read(cx, |s| s.items.is_empty() && s.chats.is_empty()));
+    assert_eq!(setting(cx, &key), None);
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-chats-empty").visible())
+    });
+}
+
+/// 会話は決めた数までしか残さない。古いものから消える。
+#[gpui_kit::test]
+fn old_chats_are_dropped(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let session = session(cx);
+    let mut first = String::new();
+    for n in 0..MAX_CHATS + 2 {
+        world.reply(text_reply("はい"));
+        cx.update(|cx| {
+            session.update(cx, |s, cx| {
+                assert!(s.send(&format!("会話 {n}"), String::new(), cx));
+            })
+        });
+        wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+        if n == 0 {
+            first = read(cx, |s| s.chat_id().to_owned());
+        }
+        cx.update(|cx| session.update(cx, |s, cx| s.clear(cx)));
+    }
+    cx.run_until_parked();
+    let chats = read(cx, |s| s.chats.clone());
+    assert_eq!(chats.len(), MAX_CHATS);
+    assert_eq!(chats[0].title, format!("会話 {}", MAX_CHATS + 1));
+    assert_eq!(setting(cx, &format!("ai.chat.{first}")), None);
+}
+
+/// 自動の実行は、ほかの自動の実行が動いていても待たずに始まり、同時に動く。
+#[gpui_kit::test]
+fn automatic_runs_do_not_wait_for_each_other(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let _pane = open_chat(cx, window, &view);
+    // gh が少しかかる間に、次のタスクを作る
+    *world.github.lock().unwrap() = if cfg!(windows) {
+        "; Start-Sleep -Milliseconds 500".into()
+    } else {
+        "; sleep 0.5".into()
+    };
+    world.reply(text_reply("は正当に選挙された。"));
+    world.reply(text_reply("は正当に選挙された。"));
+    let first = new_task(cx, "https://github.com/o/r/issues/3");
+    wait(cx, "1 るそもそも国政は", |s| {
+        s.autos_running().len() == 1
+    });
+    let second = new_task(cx, "https://github.com/o/r/issues/4");
+    wait(cx, "2 く自覚するのであつて平和", |s| {
+        s.autos_running().len() == 2
+    });
+    assert!(read(cx, |s| s.is_arranging(&first) && s.is_arranging(&second)));
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-running", 0usize)).visible());
+        assert!(window.find(("ai-running", 1usize)).visible());
+    });
+    wait(cx, "遍の原理であり", |s| {
+        s.autos_running().is_empty() && s.runs.len() == 2
+    });
+    assert!(read(cx, |s| {
+        !s.is_arranging(&first) && !s.is_arranging(&second) && s.running_behind() == 0
+    }));
+    assert_eq!(read(cx, |s| s.runs_for(&first).len()), 1);
+    assert_eq!(read(cx, |s| s.runs_for(&second).len()), 1);
+}
+
+/// AI の返事は、書いている途中から返事のカードに出る。答え終わると 1 つの返事になる。
+/// 途中で失敗したときと止めたときは、書けたところまでを返事として残し、AI も次の返事でそれを読む。
+#[gpui_kit::test]
+fn replies_show_while_they_are_written(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let assistants = |s: &Session| -> Vec<String> {
+        s.items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Assistant(t) => Some(t.to_string()),
+                _ => None,
+            })
+            .collect()
+    };
+    let session = session(cx);
+
+    // 書いている途中の返事は、返事と同じカードに出る
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.streaming = Some("協和による成果".into());
+            cx.notify();
+        })
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-streaming").visible())
+    });
+    cx.update(|cx| session.update(cx, |s, _| s.streaming = None));
+
+    // 少しずつ届いた返事は、答え終わると 1 つの返事になり、書きかけのカードは消える
+    world.reply(text_reply("うにす、惨禍が起るこ。"));
+    say(cx, window, &pane, "を維持し");
+    wait(cx, "従圧迫と偏", |s| !s.busy);
+    assert_eq!(read(cx, assistants), vec!["うにす、惨禍が起るこ。"]);
+    assert!(read(cx, |s| s.streaming.is_none()));
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-streaming").is_none())
+    });
+
+    // 途中で失敗したら、書けたところまでを残してから失敗を出す
+    world.fail_after("選挙さ", "返事が途中で切れました。もう一度送ってください。");
+    say(cx, window, &pane, "れは人");
+    wait(cx, "権が国民に", |s| !s.busy);
+    let items = read(cx, |s| s.items.clone());
+    assert_eq!(items[items.len() - 2], Item::Assistant("選挙さ".into()));
+    assert!(matches!(items.last(), Some(Item::Error(_))), "{items:?}");
+    assert!(read(cx, |s| s.streaming.is_none()));
+
+    // 返事を待っている間に止めても、書けたところまでを残す
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            assert!(s.send("るものであ", String::new(), cx));
+            s.streaming = Some("人類普遍の".into());
+            s.stop(cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        read(cx, assistants),
+        vec!["うにす、惨禍が起るこ。", "選挙さ", "人類普遍の"]
+    );
+    assert!(read(cx, |s| !s.busy && s.streaming.is_none()));
+
+    // 残した返事は、次に送るときに AI も読む
+    world.reply(text_reply("続きです"));
+    say(cx, window, &pane, "厳粛な信");
+    wait(cx, "従圧迫と偏", |s| {
+        !s.busy && assistants(s).len() == 4
+    });
+    let sent = world.sent();
+    let messages = sent.last().unwrap().2["messages"]
+        .as_array()
+        .unwrap()
+        .clone();
+    for said in ["選挙さ", "人類普遍の"] {
+        assert!(
+            messages
+                .iter()
+                .any(|m| m["role"] == "assistant" && m.to_string().contains(said)),
+            "{said}: {messages:?}"
+        );
+    }
+}
+
+/// 自動の実行は会話に混ぜない。動いている間は入力欄の上に出て、終わるとタスクの記録に残る。
+#[gpui_kit::test]
+fn automatic_runs_stay_out_of_the_chat(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(text_reply("はい"));
+    say(cx, window, &pane, "つて平和を");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+
+    // gh が少しかかる間に、入力欄の上の表示を見る
+    *world.github.lock().unwrap() = if cfg!(windows) {
+        "; Start-Sleep -Milliseconds 500".into()
+    } else {
+        "; sleep 0.5".into()
+    };
+    let task = new_task(cx, "https://github.com/o/r/issues/3");
+    wait(cx, "AI 孫のために諸", |s| s.auto_running().is_some());
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-running", 0usize)).visible());
+        assert!(window.try_find("ai-working").is_none());
+    });
+    assert_eq!(read(cx, |s| s.shown_items().len()), 2);
+    world.reply(tool_reply(
+        "t1",
+        "update_task",
+        json!({"id": task, "title": "する崇高な理想を"}),
+    ));
+    world.reply(text_reply("る成果とわが国全土にわた。"));
+    wait(cx, "AI 者を通じて行", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    assert_eq!(read(cx, |s| s.items.len()), 2);
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-tray").is_none())
+    });
+    let run = read(cx, |s| s.runs_for(&task)[0].clone());
+    assert_eq!((run.kind, run.error.clone()), (RunKind::Arrange, None));
+    assert_eq!(
+        run.items.last(),
+        Some(&Item::Assistant("る成果とわが国全土にわた。".into()))
+    );
+    // 次に送る会話にも、自動の実行は入らない
+    world.reply(text_reply("する崇"));
+    say(cx, window, &pane, "国会におけ");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 4);
+    assert_eq!(
+        world.sent().last().unwrap().2["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+
+    // タスクの詳細で、記録を開ける
+    ui(cx, window, |window, cx| {
+        view.update(cx, |view, cx| view.open_panel(&task, window, cx));
+    });
+    ui(cx, window, |window, cx| window.click("ai-log", cx));
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-log-run", 0usize)).visible())
+    });
+    // 実行履歴にも出る
+    menu(cx, window, 3);
+    ui(cx, window, |window, cx| {
+        window.click(("ai-run-row", 0usize), cx)
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-run-detail", 0usize)).visible())
+    });
+
+    // 記録は次の起動にも残る
+    let saved: Value = serde_json::from_str(&setting(cx, "ai.runs").unwrap()).unwrap();
+    assert_eq!(saved[0]["kind"], json!("arrange"));
+    assert_eq!(saved[0]["tasks"][0]["id"], json!(task));
+}
+
+/// 失敗した実行は、入力欄の上に残る。やり直すか、消すまで出ている。
+#[gpui_kit::test]
+fn a_failed_run_stays_until_it_is_dismissed(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let _pane = open_chat(cx, window, &view);
+    world.fail("529 overloaded");
+    let task = new_task(cx, "信義に信頼して");
+    wait(cx, "正と信義に信頼し", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    let run = read(cx, |s| s.runs[0].clone());
+    assert!(run.error.as_ref().unwrap().contains("529"), "{run:?}");
+    assert!(!run.seen);
+    assert!(read(cx, |s| s.items.is_empty()));
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-failed", 0usize)).visible())
+    });
+    // 押すと、そのタスクが開く
+    ui(cx, window, |window, cx| {
+        window.click(("ai-failed", 0usize), cx)
+    });
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
+    ui(cx, window, |window, cx| {
+        window.click(("ai-failed-dismiss", 0usize), cx)
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-tray").is_none())
+    });
+    // 履歴には残り、そこからやり直せる
+    menu(cx, window, 3);
+    world.reply(text_reply("は正当に選挙された。"));
+    ui(cx, window, |window, cx| {
+        window.click(("ai-run-retry", 0usize), cx)
+    });
+    wait(cx, "制と隷従圧迫と偏", |s| {
+        !s.busy && s.runs.len() == 2
+    });
+    assert_eq!(read(cx, |s| s.runs[1].error.clone()), None);
+}
+
+/// タスクの詳細から、そのタスクについての会話を開ける。
+#[gpui_kit::test]
+fn a_task_has_its_own_chat(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let task = new_task(cx, "信義に信頼して");
+    world.reply(text_reply("は正当に選挙された。"));
+    wait(cx, "AI 者を通じて行", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    ui(cx, window, |window, cx| {
+        view.update(cx, |view, cx| view.open_panel(&task, window, cx));
+    });
+    ui(cx, window, |window, cx| window.click("ai-task-chat", cx));
+    cx.update(|cx| assert!(view.read(cx).ai_open));
+    assert_eq!(
+        read(cx, |s| s.attached.clone()),
+        vec![(task.clone(), "信義に信頼して".into())]
+    );
+    let pane = cx.update(|cx| view.read(cx).ai_pane.clone().unwrap());
+    world.reply(text_reply("は人類普遍の原"));
+    say(cx, window, &pane, "日本国民は？");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    cx.run_until_parked();
+    let chats = read(cx, |s| s.chats.clone());
+    assert_eq!(chats[0].title, "信義に信頼して");
+    assert_eq!(chats[0].task.as_deref(), Some(task.as_str()));
+
+    // ほかの会話に移っても、タスクからは同じ会話に戻る
+    ui(cx, window, |window, cx| window.click("ai-new-chat", cx));
+    assert!(read(cx, |s| s.items.is_empty()));
+    ui(cx, window, |window, cx| window.click("ai-task-chat", cx));
+    // 添えたタスク・発言・返事
+    assert_eq!(read(cx, |s| s.items.len()), 3);
+    assert_eq!(read(cx, |s| s.chats.len()), 1);
+}
+
+/// 入力欄に貼ったタスクのリンクは、ドラッグしたときと同じように入力欄に添えられる。
+#[gpui_kit::test]
+fn a_pasted_task_link_is_attached(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let task = new_task(cx, "信義に信頼して");
+    world.reply(text_reply("は正当に選挙された。"));
+    wait(cx, "AI 者を通じて行", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    let pane = open_chat(cx, window, &view);
+
+    // タスクが見つからないリンクは、文字のまま残る
+    world.reply(text_reply("は人類普遍の原"));
+    say(
+        cx,
+        window,
+        &pane,
+        &format!("malakt-mahoz://task/{task} malakt-mahoz://task/nothing 日本国民は？"),
+    );
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    assert_eq!(ref_names(cx, 0), ["タスク 信義に信頼して"]);
+    assert_eq!(
+        read(cx, |s| s.items[1].clone()),
+        Item::User("malakt-mahoz://task/nothing 日本国民は？".into())
+    );
+    let sent = world.sent();
+    let message = sent.last().unwrap().2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        message.contains("[添えたタスク「信義に信頼して」]"),
+        "{message}"
+    );
+    assert!(
+        !message.contains(&format!("malakt-mahoz://task/{task}")),
+        "{message}"
+    );
+}
+
+/// コメントの「リンク」でコメントへのリンクをコピーできる。入力欄に貼ると、そのコメントが添えられ、
+/// 送ると本文・書いた人・時刻・所属のタスクを AI に渡す。送った発言のチップを押すと、そのタスクの詳細が開いて
+/// コメントを強調する。返事に書かれたコメントへのリンクは、所属のタスクの題のチップになる。
+#[gpui_kit::test]
+fn a_copied_comment_link_is_attached_and_opens_the_comment(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let task = new_task(cx, "信義に信頼して");
+    world.reply(text_reply("は正当に選挙された。"));
+    wait(cx, "AI 者を通じて行", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    let comment = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let c = db
+                .store
+                .add_comment(&task, None, "会場はwybqrlivにした\n民に存する 2 つ")
+                .unwrap();
+            cx.notify();
+            c
+        })
+    });
+    ui(cx, window, |window, cx| {
+        view.update(cx, |view, cx| view.open_panel(&task, window, cx));
+    });
+    let ix = cx.update(|cx| {
+        view.read(cx)
+            .detail
+            .as_ref()
+            .unwrap()
+            .comments
+            .iter()
+            .position(|c| c.id == comment.id)
+            .unwrap()
+    });
+
+    // 詳細の下のほうにあるコメントは見えていない。コメントを開くと、そこまでスクロールする
+    ui(cx, window, |window, cx| {
+        assert!(!window.find(("comment-link", ix)).visible());
+        view.update(cx, |view, cx| view.open_comment(&comment.id, window, cx));
+    });
+    ui(cx, window, |_, _| {});
+    // コメントの「リンク」で、コメントへのリンクがクリップボードに入る
+    ui(cx, window, |window, cx| {
+        window.click(("comment-link", ix), cx)
+    });
+    let link = cx
+        .update(|cx| cx.read_from_clipboard().and_then(|c| c.text()))
+        .unwrap();
+    assert_eq!(link, malakt_core::commentlink::url(&comment.id));
+    cx.update(|cx| assert!(view.read(cx).notice.is_some()));
+
+    // 入力欄に貼ると添えられ、リンクの文字は消える。消したコメントのリンクは文字のまま
+    let pane = open_chat(cx, window, &view);
+    ui(cx, window, |window, cx| {
+        pane.update(cx, |pane, cx| pane.focus_input(window, cx));
+        window.input(
+            &format!("{link} malakt-mahoz://comment/nothing そもそも国政は国民の"),
+            cx,
+        );
+    });
+    assert_eq!(
+        read(cx, |s| s.attached_comments.clone()),
+        vec![(comment.id.clone(), "会場はwybqrlivにした".into())]
+    );
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("ai-attached-comment", 0usize)).is_some());
+    });
+    world.reply(text_reply(&format!(
+        "[会場のコメント]({link}) 原理に基くも。"
+    )));
+    ui(cx, window, |window, cx| window.click("ai-send", cx));
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 3);
+    assert_eq!(ref_names(cx, 0), ["コメント 会場はwybqrlivにした"]);
+    assert_eq!(
+        read(cx, |s| s.items[1].clone()),
+        Item::User("malakt-mahoz://comment/nothing そもそも国政は国民の".into())
+    );
+    assert!(read(cx, |s| s.attached_comments.is_empty()));
+    // 会話を保存して読み直しても、添えたコメントのチップのまま
+    let refs = read(cx, |s| s.items[0].clone());
+    assert_eq!(ai::item_from(&ai::item_json(&refs)), refs);
+    let message = last_message(&world);
+    assert!(
+        message.contains("[添えたコメント「会場はwybqrlivにした」]"),
+        "{message}"
+    );
+    assert!(message.contains("民に存する 2 つ"), "{message}");
+    assert!(message.contains("信義に信頼して"), "{message}");
+    assert!(message.contains(&task), "{message}");
+    assert!(!message.contains(&format!("{link} ")), "{message}");
+
+    // 送った発言のチップを押すと、タスクの詳細が開いてコメントを強調する
+    ui(cx, window, |window, cx| {
+        view.update(cx, |view, cx| view.close_panel(cx));
+        window.click(("ai-ref", 0usize), cx)
+    });
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.panel.as_deref(), Some(task.as_str()));
+        assert_eq!(
+            v.comment_focus.as_ref().map(|f| f.id.clone()),
+            Some(comment.id.clone())
+        );
+    });
+    // 強調は少しの間だけ
+    cx.executor()
+        .advance_clock(malakt_mahoz::state::COMMENT_FOCUS_LIFE * 2);
+    cx.run_until_parked();
+    cx.update(|cx| assert!(view.read(cx).comment_focus.is_none()));
+
+    // 返事の中のコメントへのリンクは、所属のタスクの題のチップになり、押すとコメントを開く
+    ui(cx, window, |window, cx| {
+        view.update(cx, |view, cx| view.close_panel(cx));
+        assert!(window.try_find(("task-chip", 0usize)).is_some());
+        window.click(("task-chip", 0usize), cx)
+    });
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.panel.as_deref(), Some(task.as_str()));
+        assert_eq!(
+            v.comment_focus.as_ref().map(|f| f.id.clone()),
+            Some(comment.id.clone())
+        );
+    });
+}
+
+/// 返事の中のタスクへのリンクは、今の題のチップになり、押すとそのタスクを開く。
+#[gpui_kit::test]
+fn a_task_in_a_reply_is_a_chip_that_opens_the_task(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let task = new_task(cx, "信義に信頼して");
+    world.reply(text_reply("は正当に選挙された。"));
+    wait(cx, "AI 者を通じて行", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    let pane = open_chat(cx, window, &view);
+
+    world.reply(text_reply(&format!(
+        "[会場のタスク](malakt-mahoz://task/{task}) のもたらす恵沢を確保。"
+    )));
+    say(cx, window, &pane, "に由来しその権力");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    cx.update(|cx| assert_eq!(view.read(cx).panel, None));
+    // 返事の頭にあるチップを押す
+    ui(cx, window, |window, cx| {
+        window.click(("task-chip", 0usize), cx)
+    });
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
+}
+
+/// 返事にそのまま書いた「issue #3851」「ha5ppzohjmvae9xd PR #5937」は、同じ issue や PR を題か URL に
+/// 持つタスクのチップになり、押すとそのタスクを開く。チャットを別ウィンドウに出しても、メインのウィンドウで開く。
+#[gpui_kit::test]
+fn issues_and_prs_in_a_reply_are_chips_that_open_the_task(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let titled = new_task(cx, "ha5ppzohjmvae9xd PR #5937（perf: れらの子孫のた）");
+    let linked = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let draft = TaskDraft {
+                title: "うと決意したわ".into(),
+                urls: vec!["https://github.com/v45vilpg/ha5ppzohjmvae9xd/issues/3851".into()],
+                ..Default::default()
+            };
+            let task = db.store.create_task(None, &draft).unwrap();
+            cx.notify();
+            task.id
+        })
+    });
+    world.reply(text_reply("は正当に選挙された。"));
+    wait(cx, "AI 者を通じて行", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    let pane = open_chat(cx, window, &view);
+
+    world.reply(text_reply("issue #3851: 土にわたつて自。"));
+    say(cx, window, &pane, "たつて？");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    ui(cx, window, |window, cx| {
+        window.click(("ref-chip", 0usize), cx)
+    });
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(linked.as_str())));
+
+    // チャットを別ウィンドウに出しても、押すとメインのウィンドウでタスクを開く
+    menu(cx, window, 2);
+    let chat_window = read(cx, |s| s.chat_window)
+        .map(|at| handle(cx, at))
+        .expect("詔勅を排除する日本国民は恒久");
+    world.reply(text_reply("ha5ppzohjmvae9xd PR #5937 はレビュー待ちです。"));
+    ui(cx, chat_window, |window, cx| {
+        window.click("ai-input", cx);
+        window.input("PR は？", cx);
+        window.click("ai-send", cx);
+    });
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 4);
+    ui(cx, chat_window, |window, cx| {
+        window
+            .within(("ai-assistant", 3usize))
+            .click(("ref-chip", 0usize), cx)
+    });
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(titled.as_str())));
+}
+
+/// 別ウィンドウのチャットでも、返事のタスクのチップを押すと、メインのウィンドウでそのタスクを開く。
+#[gpui_kit::test]
+fn a_task_chip_in_a_chat_window_opens_the_task_in_the_main_window(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let task = new_task(cx, "信義に信頼して");
+    world.reply(text_reply("は正当に選挙された。"));
+    wait(cx, "AI 者を通じて行", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    let pane = open_chat(cx, window, &view);
+    world.reply(text_reply("はい"));
+    say(cx, window, &pane, "つて平和を");
+    menu(cx, window, 2);
+    let chat_window = read(cx, |s| s.chat_window)
+        .map(|at| handle(cx, at))
+        .expect("詔勅を排除する日本国民は恒久");
+    world.reply(text_reply(&format!(
+        "[会場のタスク](malakt-mahoz://task/{task}) のもたらす恵沢を確保。"
+    )));
+    ui(cx, chat_window, |window, cx| {
+        window.click("ai-input", cx);
+        window.input("に由来しその権力", cx);
+        window.click("ai-send", cx);
+    });
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 4);
+    cx.update(|cx| assert_eq!(view.read(cx).panel, None));
+    ui(cx, chat_window, |window, cx| {
+        window.click(("task-chip", 0usize), cx)
+    });
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
+}
+
+/// モデルは名前で出す。サービスの一覧にあった名前は、次の起動でも使う。
+#[gpui_kit::test]
+fn models_are_shown_by_name(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .set_setting("ai.model_names", Some(r#"{"glm-5.3":"GLM 5.3"}"#))
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    assert_eq!(read(cx, |s| s.model_label("glm-5.3")), "GLM 5.3");
+    assert_eq!(
+        read(cx, |s| s.model_label("claude-opus-5-5")),
+        "Claude Opus 5.5"
+    );
+    assert_eq!(read(cx, |s| s.model_label("kimi-k3")), "kimi-k3");
+}
+
+#[gpui_kit::test]
+fn a_saved_chat_is_shown_at_startup(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .set_setting(
+            "ai.ui",
+            Some(r#"{"open":true,"chat":"docked","shell":"closed"}"#),
+        )
+        .unwrap();
+    store
+        .set_setting(
+            "ai.chat",
+            Some(
+                &json!({"id": "c1", "items": [
+                    {"k": "user", "t": "つて平和を"}, {"k": "assistant", "t": "はい"}],
+                    "turns": [{"k": "user", "t": "つて平和を"},
+                        {"k": "assistant", "t": "はい", "calls": []}]})
+                .to_string(),
+            ),
+        )
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    cx.run_until_parked();
+    // 押さなくても、チャットが開いていて、前の会話が出ている。シェルは閉じたまま
+    cx.update(|cx| assert!(view.read(cx).ai_open));
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-user", 0usize)).visible());
+        assert!(window.find(("ai-assistant", 1usize)).visible());
+        assert!(window.try_find("ai-shell").is_none());
+    });
+    // 続きを送ると、前の会話も AI に渡る
+    let pane = cx.update(|cx| view.read(cx).ai_pane.clone().unwrap());
+    world.reply(text_reply("続きです"));
+    say(cx, window, &pane, "れは人");
+    let messages = world.sent()[0].2["messages"].as_array().unwrap().clone();
+    assert_eq!(messages.len(), 3);
+}
+
+/// 境界で決めたチャットとシェルの幅は保存され、次の起動で戻る。
+#[gpui_kit::test]
+fn pane_widths_are_kept(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .set_setting(
+            "ai.ui",
+            Some(r#"{"v":2,"open":true,"chat":"docked","shell":"docked","cw":500,"sw":300}"#),
+        )
+        .unwrap();
+    start_with(cx, store);
+    let (window, _view) = open(cx, size(px(2400.), px(1125.)));
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| (s.chat_width, s.shell_width)), (500., 300.));
+    ui(cx, window, |window, _| {
+        // 拡大率 1.25 を掛けた幅で並ぶ
+        let chat = window.find("ai-chat").bounds();
+        let shell = window.find("ai-shell").bounds();
+        // 左の境界の線の分だけ狭い
+        assert!(chat.size.width + shell.size.width >= px(996.));
+        assert!(chat.size.width + shell.size.width <= px(1000.));
+        assert!(shell.size.width >= px(373.) && shell.size.width <= px(375.));
+        assert!(window.find("ai-resize").visible());
+        assert!(window.find("ai-shell-resize").visible());
+    });
+
+    // 範囲の外には出ない。変えた幅は保存される
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.set_widths(100., 5000., cx)));
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| (s.chat_width, s.shell_width)), (320., 900.));
+    let saved: Value = serde_json::from_str(&setting(cx, "ai.ui").unwrap()).unwrap();
+    assert_eq!(
+        (saved["cw"].as_f64(), saved["sw"].as_f64()),
+        (Some(320.), Some(900.))
+    );
+}
+
+/// 前からあるタスクを 1 つ入れて始める（新しいタスクを整えるほうが動かないようにする）。
+fn start_with_task(cx: &mut TestAppContext, title: &str) -> (World, String) {
+    let mut store = Store::open_in_memory().unwrap();
+    let draft = TaskDraft {
+        title: title.into(),
+        ..Default::default()
+    };
+    let task = store.create_task(None, &draft).unwrap();
+    (start_with(cx, store), task.id)
+}
+
+fn add_comment(cx: &mut TestAppContext, task: &str, body: &str) -> String {
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let comment = db.store.add_comment(task, None, body).unwrap();
+            cx.notify();
+            comment.id
+        })
+    })
+}
+
+/// コメントを書いてからの待ち時間を進める。
+fn settle_comments(cx: &mut TestAppContext) {
+    cx.run_until_parked();
+    cx.executor().advance_clock(ai::TRACK_DELAY);
+    wait(cx, "AI 権力は国民の代", |s| !s.busy);
+}
+
+/// 画面でコメントを書くと、少し待ってから AI が進捗と状態を更新する。
+/// 変えたところは詳細に出て、ボタンで元に戻せる。
+#[gpui_kit::test]
+fn a_comment_updates_the_progress(cx: &mut TestAppContext) {
+    let (world, task) = start_with_task(cx, "代表者がこ");
+    world.keys.set(Provider::Claude, "k").unwrap();
+    // コメント欄は詳細の下のほうにあるので、縦に長いウィンドウで開く
+    let (window, view) = open(cx, size(px(2000.), px(2400.)));
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.inputs.comment.update(cx, |s, cx| {
+                s.set_value("政は国民の厳粛な信。あとは図を 2 枚".to_owned(), window, cx)
+            })
+        })
+    })
+    .unwrap();
+    ui(cx, window, |window, cx| window.click("comment-submit", cx));
+
+    // 待ち時間の前には送らない
+    assert!(world.sent().is_empty());
+    world.reply(tool_reply(
+        "t1",
+        "update_task",
+        json!({"id": task, "percent": 60, "status": "in_process", "due": "2026-12-01"}),
+    ));
+    world.reply(text_reply("進捗を 60% にしました。"));
+    settle_comments(cx);
+
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let message = sent[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        message.contains(&format!("## タスク（id: {task}）")),
+        "{message}"
+    );
+    assert!(
+        message.contains("政は国民の厳粛な信。あとは図を 2 枚"),
+        "{message}"
+    );
+    let now = all_tasks(cx).remove(0);
+    assert_eq!((now.percent, now.status), (60, Status::InProcess));
+    let label = read(cx, |s| s.tracked[&task].label.clone());
+    assert_eq!(label.as_ref(), "0% → 60%・進行中・期限 2026-12-01");
+    // 開いている詳細の期限にも出る
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).detail.as_ref().unwrap().task.due.as_deref(),
+            Some("2026-12-01")
+        );
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-tracked-undo").is_some());
+    });
+
+    // AI が変えた分では、もう一度動かない
+    settle_comments(cx);
+    assert_eq!(world.sent().len(), 2);
+
+    // 元に戻すと、前の進捗と状態になる
+    ui(cx, window, |window, cx| window.click("ai-tracked-undo", cx));
+    let now = all_tasks(cx).remove(0);
+    assert_eq!(
+        (now.percent, now.status, now.due),
+        (0, Status::NeedsAction, None)
+    );
+    cx.update(|cx| {
+        assert_eq!(view.read(cx).detail.as_ref().unwrap().task.due, None);
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-tracked-undo").is_none());
+    });
+    assert_eq!(world.sent().len(), 2);
+}
+
+/// 続けて書いたコメントと書き直しは、手が止まってから 1 回にまとめて送る。
+/// 手で進捗を変えると、そのあとに元に戻しても手で変えた値が残る。
+#[gpui_kit::test]
+fn comments_are_sent_once_after_a_pause(cx: &mut TestAppContext) {
+    let (world, task) = start_with_task(cx, "る崇高な理想を");
+    world.keys.set(Provider::Claude, "k").unwrap();
+    cx.run_until_parked();
+    let first = add_comment(cx, &task, "そも国政は");
+    cx.run_until_parked();
+    cx.executor().advance_clock(ai::TRACK_DELAY / 2);
+    cx.run_until_parked();
+    add_comment(cx, &task, "法はかかる原");
+    cx.run_until_parked();
+    cx.executor().advance_clock(ai::TRACK_DELAY / 2);
+    cx.run_until_parked();
+    assert!(world.sent().is_empty(), "の権力は国民の代表者が");
+
+    world.reply(tool_reply(
+        "t1",
+        "update_task",
+        json!({"id": task, "percent": 30, "due": "2026-12-20"}),
+    ));
+    world.reply(text_reply("更新しました。"));
+    settle_comments(cx);
+    assert_eq!(world.sent().len(), 2);
+    let message = world.sent()[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(message.contains("そも国政は") && message.contains("法はかかる原"));
+    let label = read(cx, |s| s.tracked[&task].label.clone());
+    assert_eq!(label.as_ref(), "0% → 30%・期限 2026-12-20");
+
+    // コメントを書き直しても動く。続けて更新した分は、最初の値まで戻せる
+    std::thread::sleep(Duration::from_millis(2));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .update_comment(&first, "はかかる原、確定するそ")
+                .unwrap();
+            cx.notify();
+        })
+    });
+    world.reply(tool_reply(
+        "t2",
+        "update_task",
+        json!({"id": task, "percent": 50}),
+    ));
+    world.reply(text_reply("更新しました。"));
+    settle_comments(cx);
+    assert_eq!(world.sent().len(), 4);
+    let label = read(cx, |s| s.tracked[&task].label.clone());
+    assert_eq!(label.as_ref(), "0% → 50%・期限 2026-12-20");
+
+    // 手で進捗を変えたあとに戻すと、手で変えた進捗は残り、期限だけが戻る
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let mut draft = TaskDraft::from(&db.store.task(&task).unwrap());
+            draft.percent = 75;
+            db.store.update_task(&task, &draft).unwrap();
+            cx.notify();
+        })
+    });
+    // 手で変えたあとも、残りの分（期限）は元に戻せる
+    let now = all_tasks(cx).remove(0);
+    let left = read(cx, |s| s.tracked_for(&now));
+    assert_eq!(left.as_deref(), Some("期限 2026-12-20"));
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.undo_track(&task, cx)));
+    let now = all_tasks(cx).remove(0);
+    assert_eq!((now.percent, now.due), (75, None));
+}
+
+/// API キーがなければ、コメントを書いてもどこにも通信せず、何も出さない。オフにしても同じ。
+#[gpui_kit::test]
+fn comments_stay_offline_without_a_key_or_when_turned_off(cx: &mut TestAppContext) {
+    let (world, task) = start_with_task(cx, "代表者がこ");
+    cx.run_until_parked();
+    add_comment(cx, &task, "信託による");
+    settle_comments(cx);
+    assert!(world.sent().is_empty());
+    assert!(read(cx, |s| s.track_notes.is_empty() && s.items.is_empty()));
+
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let session = session(cx);
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.refresh_key(cx);
+            s.set_track(false, cx);
+        })
+    });
+    add_comment(cx, &task, "8 しこの憲");
+    settle_comments(cx);
+    assert!(world.sent().is_empty());
+    assert_eq!(setting(cx, "ai.track").as_deref(), Some("0"));
+
+    // オンに戻しても、オフの間のコメントでは動かない
+    cx.update(|cx| session.update(cx, |s, cx| s.set_track(true, cx)));
+    settle_comments(cx);
+    assert!(world.sent().is_empty());
+}
+
+/// AI に届かなかったときは、短い言葉とやり直しのボタンを出す。やり直すと更新される。
+#[gpui_kit::test]
+fn a_failed_update_from_a_comment_can_be_retried(cx: &mut TestAppContext) {
+    let (world, task) = start_with_task(cx, "代表者がこ");
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, _view) = open(cx, wide());
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    add_comment(cx, &task, "信託による");
+    world.fail("connection refused");
+    settle_comments(cx);
+    let note = read(cx, |s| s.track_notes[&task].clone());
+    assert_eq!(ai::arrange_note_label(&note), "AI に接続できませんでした");
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-track-note").is_some());
+    });
+
+    world.reply(tool_reply(
+        "t1",
+        "update_task",
+        json!({"id": task, "percent": 50}),
+    ));
+    world.reply(text_reply("更新しました。"));
+    ui(cx, window, |window, cx| window.click("ai-track-retry", cx));
+    wait(cx, "AI 権力は国民の代", |s| !s.busy);
+    assert_eq!(all_tasks(cx)[0].percent, 50);
+    assert!(read(cx, |s| s.track_notes.is_empty()));
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-track-note").is_none());
+    });
+}
+
+/// コメントからの更新では、タイトルと説明を変えず、ほかのタスクにも触らず、コメントも書かない。
+#[gpui_kit::test]
+fn an_update_from_a_comment_touches_only_that_task(cx: &mut TestAppContext) {
+    let (world, task) = start_with_task(cx, "代表者がこ");
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.set_arrange(false, cx)));
+    let other = new_task(cx, "買い物");
+    cx.run_until_parked();
+    add_comment(cx, &task, "の原理であ");
+    world.reply(tool_reply(
+        "t1",
+        "update_task",
+        json!({"id": task, "title": "使し（らはこれ）", "description": "メモ", "percent": 90,
+               "categories": ["は平"], "parent_id": other, "assignee_ids": []}),
+    ));
+    world.reply(tool_reply(
+        "t2",
+        "update_task",
+        json!({"id": other, "percent": 90}),
+    ));
+    // 読むだけのツールは、渡した条件のまま使える
+    world.reply(tool_reply("t4", "list_tasks", json!({"query": "買い物"})));
+    world.reply(tool_reply(
+        "t3",
+        "add_comment",
+        json!({"task_id": task, "body": "進捗を更新しました"}),
+    ));
+    world.reply(text_reply("更新しました。"));
+    settle_comments(cx);
+    let sent = world.sent();
+    assert_eq!(sent.len(), 5);
+    // `list_tasks` の結果は、次のリクエストの最後のメッセージで AI に返る
+    let listed = sent[3].2["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string();
+    assert!(
+        listed.contains("買い物") && !listed.contains("代表者がこ"),
+        "{listed}"
+    );
+    let tasks = all_tasks(cx);
+    let find = |id: &str| tasks.iter().find(|t| t.id == id).unwrap();
+    let now = find(&task);
+    assert_eq!(
+        (now.title.as_str(), now.description.as_str(), now.percent),
+        ("代表者がこ", "", 90)
+    );
+    assert!(now.categories.is_empty() && now.parent_id.is_none());
+    assert_eq!(find(&other).percent, 0);
+    let comments = cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap());
+    assert_eq!(comments.len(), 1);
+}
+
+/// 「設定」のスイッチで、コメントからの更新を切れる。
+#[gpui_kit::test]
+fn updates_from_comments_are_turned_off_in_settings(cx: &mut TestAppContext) {
+    let (world, task) = start_with_task(cx, "代表者がこ");
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    menu(cx, window, 0);
+    assert!(read(cx, |s| s.track));
+    // スイッチはチャットの設定の下のほうにあるので、スクロールして出す
+    let at = cx
+        .update_window(window, |_, window, _| {
+            window.find("ai-track").bounds().origin
+        })
+        .unwrap();
+    let mut visual = gpui_kit::VisualTestContext::from_window(window, cx);
+    visual.simulate_event(gpui_kit::ScrollEvent {
+        position: point(at.x, at.y - px(300.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-400.))),
+        ..Default::default()
+    });
+    visual.run_until_parked();
+    ui(cx, window, |window, cx| window.click("ai-track", cx));
+    assert!(!read(cx, |s| s.track));
+    assert_eq!(setting(cx, "ai.track").as_deref(), Some("0"));
+    add_comment(cx, &task, "信託による");
+    settle_comments(cx);
+    assert!(world.sent().is_empty());
+}
+
+fn first_workspace(cx: &mut TestAppContext) -> malakt_core::Workspace {
+    cx.update(|cx| db::shared(cx).read(cx).store.workspaces().unwrap())
+        .remove(0)
+}
+
+/// 追加したワークスペースに名前を付けると、AI がアイコンを選ぶ。チャットには何も出ない。
+#[gpui_kit::test]
+fn a_named_workspace_gets_an_icon(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    world.reply(text_reply("penguin, bird, zoo"));
+    ui(cx, window, |window, cx| window.click("add-workspace", cx));
+    ui(cx, window, |window, cx| {
+        window.input("孫のために諸国", cx);
+        window.press("enter", cx);
+    });
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if first_workspace(cx).icon.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let saved = first_workspace(cx);
+    assert_eq!(saved.name, "孫のために諸国");
+    assert_eq!(saved.icon.as_deref(), Some("emoji-penguin"));
+    // 名前だけを送り、ツールは渡さない
+    let sent = world.sent();
+    assert_eq!(sent.len(), 1);
+    let body = sent[0].2.to_string();
+    assert!(body.contains("孫のために諸国"), "{body}");
+    assert!(!body.contains("update_task"), "{body}");
+    assert!(read(cx, |s| s.items.is_empty() && !s.busy));
+    // 左のメニューにも出る
+    cx.update(|cx| {
+        let view = view.read(cx);
+        assert_eq!(view.workspaces[0].icon.as_deref(), Some("emoji-penguin"));
+    });
+
+    // 名前を変えただけでは、AI に聞かない
+    let id = saved.id.clone();
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.rename_workspace(id, window, cx))
+    })
+    .unwrap();
+    cx.run_until_parked();
+    ui(cx, window, |window, cx| {
+        window.input("も国政は国民の", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(first_workspace(cx).name, "も国政は国民の");
+    assert_eq!(world.sent().len(), 1);
+}
+
+/// API キーがなければ、名前を付けても通信しない。アイコンは最初のまま。
+#[gpui_kit::test]
+fn a_named_workspace_keeps_its_icon_without_a_key(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, _view) = open(cx, wide());
+    ui(cx, window, |window, cx| window.click("add-workspace", cx));
+    ui(cx, window, |window, cx| {
+        window.input("孫のために諸国", cx);
+        window.press("enter", cx);
+    });
+    for _ in 0..20 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let saved = first_workspace(cx);
+    assert_eq!(saved.name, "孫のために諸国");
+    assert_eq!(saved.icon, None);
+    assert!(world.sent().is_empty());
+    assert!(read(cx, |s| s.items.is_empty()));
+}
+
+/// AI の答えに合うアイコンがなければ、チャットに理由を出して、アイコンは最初のままにする。
+#[gpui_kit::test]
+fn an_icon_that_cannot_be_picked_is_reported(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, _view) = open(cx, wide());
+    world.reply(text_reply("zzzzqqq"));
+    ui(cx, window, |window, cx| window.click("add-workspace", cx));
+    ui(cx, window, |window, cx| {
+        window.input("正と", cx);
+        window.press("enter", cx);
+    });
+    wait(cx, "あるわれら", |s| !s.items.is_empty());
+    let shown = read(cx, |s| match &s.items[0] {
+        Item::Error(text) => text.to_string(),
+        other => panic!("{other:?}"),
+    });
+    assert!(
+        shown.contains("「正と」のアイコンを AI が選べませんでした"),
+        "{shown}"
+    );
+    let saved = first_workspace(cx);
+    assert_eq!(saved.icon, None);
+}
+
+/// 「新しいタスク」で追加したタスクは、タイトルを書き終えるまで AI が整えない。
+#[gpui_kit::test]
+fn a_task_being_named_waits_for_its_title(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    cx.run_until_parked();
+
+    ui(cx, window, |window, cx| window.click("new-task-open", cx));
+    for _ in 0..20 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cx.update(|cx| assert!(view.read(cx).naming_task.is_some()));
+    assert!(world.sent().is_empty(), "の権力は国民の代表者が");
+
+    world.reply(text_reply("は正当に選挙された。"));
+    ui(cx, window, |window, cx| {
+        window.input("信義に信頼して", cx);
+        window.press("enter", cx);
+    });
+    wait(cx, "AI 者を通じて行", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    let sent = world.sent();
+    assert_eq!(sent.len(), 1);
+    let body = sent[0].2.to_string();
+    assert!(body.contains("信義に信頼して"), "{body}");
+    assert!(!body.contains("新規タスク"), "{body}");
+}
+
+/// タイトルを書いている間に AI がほかの仕事でツールを使っても、書き終えたタスクは整えられる。
+#[gpui_kit::test]
+fn a_task_being_named_is_arranged_after_the_ai_used_a_tool(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    cx.run_until_parked();
+    ui(cx, window, |window, cx| window.click("new-task-open", cx));
+    for _ in 0..20 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cx.update(|cx| assert!(view.read(cx).naming_task.is_some()));
+
+    world.reply(tool_reply(
+        "t1",
+        "create_task",
+        json!({"title": "久の平和を"}),
+    ));
+    world.reply(text_reply("作りました。"));
+    let session = session(cx);
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.send("和を維持し専制と隷従", String::new(), cx)
+        })
+    });
+    wait(cx, "AI 保し政府の行", |s| {
+        !s.busy && !s.items.is_empty()
+    });
+    let before = world.sent().len();
+
+    world.reply(text_reply("は正当に選挙された。"));
+    ui(cx, window, |window, cx| {
+        window.input("信義に信頼して", cx);
+        window.press("enter", cx);
+    });
+    for _ in 0..50 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    wait(cx, "AI 者を通じて行", |s| !s.busy);
+    let sent = world.sent();
+    assert_eq!(sent.len(), before + 1, "一切の憲法法令及び詔勅を");
+    assert!(sent[before].2.to_string().contains("信義に信頼して"));
+}
+
+/// AI が更新している間に手で変えた分は、AI の変更に数えない。元に戻しても残る。
+#[gpui_kit::test]
+fn edits_made_during_an_update_are_not_undone(cx: &mut TestAppContext) {
+    let (world, task) = start_with_task(cx, "代表者がこ");
+    world.keys.set(Provider::Claude, "k").unwrap();
+    cx.run_until_parked();
+    add_comment(cx, &task, "信託による");
+    // AI に届かなかった間に、手で期限を入れる
+    world.fail("connection refused");
+    settle_comments(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let mut draft = TaskDraft::from(&db.store.task(&task).unwrap());
+            draft.due = Some("2026-12-24".into());
+            db.store.update_task(&task, &draft).unwrap();
+            cx.notify();
+        })
+    });
+    assert!(read(cx, |s| s.tracked.is_empty()));
+
+    world.reply(tool_reply(
+        "t1",
+        "update_task",
+        json!({"id": task, "percent": 50}),
+    ));
+    world.reply(text_reply("更新しました。"));
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.retry_track(&task, cx)));
+    wait(cx, "AI 権力は国民の代", |s| !s.busy);
+    let label = read(cx, |s| s.tracked[&task].label.clone());
+    assert_eq!(label.as_ref(), "0% → 50%");
+    cx.update(|cx| session.update(cx, |s, cx| s.undo_track(&task, cx)));
+    let now = all_tasks(cx).remove(0);
+    assert_eq!((now.percent, now.due.as_deref()), (0, Some("2026-12-24")));
+}
+
+/// メインのウィンドウと一緒に閉じたチャットとシェルのウィンドウは、別ウィンドウのまま覚えていて、
+/// 次の起動で同じ位置と大きさに開く。
+#[gpui_kit::test]
+fn windows_closed_with_the_main_window_are_remembered(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    cx.update(malakt_mahoz::quit_when_main_closes);
+    let (window, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    open_chat(cx, window, &view);
+    open_shell(cx, window);
+    ui(cx, window, |window, cx| window.click("ai-shell-detach", cx));
+    let shell_window = match read(cx, |s| s.shell_place) {
+        ShellPlace::Window(at) => handle(cx, at),
+        other => panic!("することを宣言しこの憲法を: {other:?}"),
+    };
+    menu(cx, window, 2);
+    let chat_window = read(cx, |s| s.chat_window)
+        .map(|at| handle(cx, at))
+        .expect("詔勅を排除する日本国民は恒久");
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), 3);
+    let bounds = read(cx, |s| s.window_bounds);
+
+    // メインを閉じると、チャットとシェルのウィンドウも閉じる
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), 0);
+    assert!(cx.update_window(chat_window, |_, _, _| ()).is_err());
+    assert!(cx.update_window(shell_window, |_, _, _| ()).is_err());
+
+    // 別ウィンドウのまま、位置と大きさも一緒に残っている
+    let saved = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        store.setting("ai.ui").unwrap().expect("が国全土にわたつ")
+    });
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved["open"], true);
+    assert_eq!(saved["chat"], "window");
+    assert_eq!(saved["shell"], "window");
+    assert_eq!(saved["chat_bounds"], json!(bounds[0]));
+    assert_eq!(saved["shell_bounds"], json!(bounds[1]));
+}
+
+/// 確認を待っている（考え中の）会話を作る。
+fn busy_chat(cx: &mut TestAppContext) -> (World, AnyWindowHandle, Entity<AiPane>) {
+    let mut store = Store::open_in_memory().unwrap();
+    let task = store
+        .create_task(
+            None,
+            &TaskDraft {
+                title: "消さないで".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(tool_reply("t1", "delete_task", json!({"id": task.id})));
+    say(cx, window, &pane, "の権力は国");
+    assert!(read(cx, |s| s.busy && s.pending.is_some()), "な理想を深く");
+    (world, window, pane)
+}
+
+/// 並列の会話は、コマンドを確認なしで実行する。
+#[gpui_kit::test]
+fn a_parallel_chat_runs_commands_without_asking(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("NEW");
+    world.reply(tool_reply(
+        "p1",
+        "run_shell",
+        json!({"command": "echo parallel-ran"}),
+    ));
+    world.reply(text_reply("実行しました。"));
+    say(cx, window, &pane, "echo して");
+    wait(cx, "行動しわれらとわれ", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    let sent = world.sent();
+    let ran = &sent.last().unwrap().2["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["content"][0];
+    assert_ne!(ran["is_error"], true, "{ran}");
+    assert!(
+        ran["content"].as_str().unwrap().contains("parallel-ran"),
+        "{ran}"
+    );
+    let result = thread_results(cx);
+    assert_eq!(result.len(), 1, "{result:?}");
+    assert_eq!(result[0].reply.as_ref(), "実行しました。");
+    assert_eq!(result[0].error, None);
+}
+
+/// 考え中でも送れて、別の依頼は並列の会話で動き、終わると会話の一覧に入る。
+#[gpui_kit::test]
+fn a_new_request_while_thinking_runs_in_parallel(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("NEW");
+    world.reply(text_reply("法はか 200 深く自。"));
+    say(cx, window, &pane, "て平和を愛す？");
+    wait(cx, "行動しわれらとわれ", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+
+    // 振り分け役には、今の会話と次のメッセージが渡る
+    let routed = world.routed.lock().unwrap().clone();
+    assert_eq!(routed.len(), 1);
+    let asked = routed[0]["messages"][0].to_string();
+    assert!(asked.contains("の権力は国") && asked.contains("て平和を愛す？"));
+
+    // 今の会話はそのまま確認を待っている。送った発言は今の会話にも出て、並列の会話へのリンクが付く
+    let (busy, items) = read(cx, |s| (s.pending.is_some(), s.items.clone()));
+    assert!(busy);
+    let ix = user_at(cx, "て平和を愛す？").expect("は国民がこれを享受するこれ");
+    assert_eq!(
+        items.iter().filter(|i| matches!(i, Item::User(_))).count(),
+        2
+    );
+    assert!(cx.update(|cx| matches!(
+        ai::shared(cx).read(cx).waiting_at(ix, cx),
+        Some(ai::Waiting::Parallel { done: true, .. })
+    )));
+    let mut link = 0;
+    ui(cx, window, |window, _| {
+        link = window.find_all(("ai-sent-parallel", ix)).len();
+    });
+    assert_eq!(link, 1, "の安全と生存を保持しようと決意し");
+    // 振り分け役に渡す今の会話には、振り分ける発言を重ねて入れない
+    assert_eq!(asked.matches("て平和を愛す？").count(), 1, "{asked}");
+    // 並列の会話は一覧に入り、開くと中身が出る
+    let chats = read(cx, |s| {
+        s.chats
+            .iter()
+            .map(|c| c.title.to_string())
+            .collect::<Vec<_>>()
+    });
+    assert!(chats.contains(&"て平和を愛す？".to_owned()), "{chats:?}");
+    // 結果は、頼んだ元の会話に出る。出し終えた会話は、入力欄の上には残らない
+    let result = thread_results(cx);
+    assert_eq!(result.len(), 1, "{result:?}");
+    assert_eq!(
+        (result[0].title.as_ref(), result[0].reply.as_ref()),
+        ("て平和を愛す？", "法はか 200 深く自。")
+    );
+    assert_eq!(result[0].error, None);
+    let mut rows = 1;
+    ui(cx, window, |window, _| {
+        rows = window.find_all(("ai-parallel", 0usize)).len();
+    });
+    assert_eq!(rows, 0);
+    world.reply(text_reply("る諸国民の公正と信。"));
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    wait(cx, "その権力は国民の", |s| !s.busy);
+
+    // 次に送るメッセージで、bot にも結果が 1 度だけ伝わる
+    world.reply(text_reply("と生存を保持しよ。"));
+    say(cx, window, &pane, "国会におけ");
+    wait(cx, "憲法を確定", |s| !s.busy);
+    let told = |body: &Value| {
+        body.to_string()
+            .contains("並列の別の会話「て平和を愛す？」が終わりました")
+    };
+    assert!(told(&world.sent().last().unwrap().2));
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "持しよ");
+    wait(cx, "憲法を確定", |s| !s.busy);
+    let last = world.sent().last().unwrap().2.clone();
+    let turns = last["messages"].as_array().unwrap();
+    assert!(!told(turns.last().unwrap()), "2 とのないやうに");
+
+    // 並列の会話は、メインで開いて続けることもできる
+    let chat = result[0].chat.clone();
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.open_chat(&chat, cx)));
+    let items = read(cx, |s| s.items.clone());
+    assert!(items.contains(&Item::Assistant("法はか 200 深く自。".into())));
+    assert!(read(cx, |s| s.parallel.is_empty()));
+}
+
+/// 並列の会話も、頼んだ bot のキャラ（名前・インストラクション）とユーザーのルールで答える。
+/// 途中で読めなかったリンクがあっても、bot が答え終えていれば失敗にせず、返事を元の会話に届けて
+/// bot にも伝える。
+#[gpui_kit::test]
+fn a_parallel_chat_speaks_as_its_bot_and_a_failed_link_does_not_fail_it(cx: &mut TestAppContext) {
+    const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
+    let mut store = Store::open_in_memory().unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    store
+        .update_ai_bot(
+            &bot.id,
+            &malakt_core::bots::BotPatch {
+                name: Some("rwxwacxl".into()),
+                instructions: Some("の行為「うと決」恵沢を確".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .create_ai_rule(None, "Slack", "Slack CLI れは人類普")
+        .unwrap();
+    let task = store
+        .create_task(
+            None,
+            &TaskDraft {
+                title: "消さないで".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    *world.slack.lock().unwrap() = "hang".into();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(tool_reply("t1", "delete_task", json!({"id": task.id})));
+    say(cx, window, &pane, "の権力は国");
+    assert!(read(cx, |s| s.busy && s.pending.is_some()), "な理想を深く");
+
+    world.route("NEW");
+    world.reply(text_reply("沢を確保し政府の行為によ。"));
+    say(cx, window, &pane, &format!("{URL} その福利は国民"));
+    wait(cx, "行動しわれらとわれ", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    // 並列の会話への指示にも、bot の名前・インストラクションとルールが入る
+    let sent = world.sent();
+    let parallel = sent.last().unwrap();
+    let system = parallel.2["system"][0]["text"].as_str().unwrap();
+    assert!(system.contains("「rwxwacxl」という名前"), "{system}");
+    assert!(system.contains("の行為「うと決」恵沢を確"), "{system}");
+    assert!(system.contains("Slack CLI れは人類普"), "{system}");
+    // 読めなかったリンクは会話に出るが、答え終えたので、結果は返事
+    let result = thread_results(cx);
+    assert_eq!(result.len(), 1, "{result:?}");
+    assert_eq!(result[0].error, None, "{result:?}");
+    assert_eq!(result[0].reply.as_ref(), "沢を確保し政府の行為によ。");
+    assert_eq!(read(cx, |s| s.parallel[0].error.clone()), None);
+
+    world.reply(text_reply("る諸国民の公正と信。"));
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    wait(cx, "その権力は国民の", |s| !s.busy);
+    world.reply(text_reply("と生存を保持しようと決。"));
+    say(cx, window, &pane, "国会におけ");
+    wait(cx, "憲法を確定", |s| !s.busy);
+    let told = world.sent().last().unwrap().2.to_string();
+    assert!(told.contains("が終わりました"), "{told}");
+    assert!(told.contains("沢を確保し政府の行為によ。"), "{told}");
+    assert!(!told.contains("が失敗しました"), "{told}");
+}
+
+/// 入力欄の上の並列の行は、今話している bot が頼んだものだけ。ほかの bot に変えても並列の会話は
+/// 止まらずに続き、頼んだ bot に戻すと行がまた出る。
+#[gpui_kit::test]
+fn the_parallel_row_shows_only_the_bot_that_asked(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let first = store.ai_bots().unwrap().remove(0);
+    let helper = store.create_ai_bot("迫と", "").unwrap();
+    let task = store
+        .create_task(
+            None,
+            &TaskDraft {
+                title: "消さないで".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(tool_reply("t1", "delete_task", json!({"id": task.id})));
+    say(cx, window, &pane, "の権力は国");
+    world.route("CONTINUE");
+    say(cx, window, &pane, "て平和を愛す？");
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 1);
+
+    // 並列にして、答えが返る前に bot を変える
+    let shared = session(cx);
+    let (helper, first) = (helper.id.clone(), first.id.clone());
+    let ix = user_at(cx, "て平和を愛す？").unwrap();
+    cx.update_window(window, |_, window, cx| {
+        let rows =
+            |window: &mut gpui_kit::Window| window.find_all(("ai-parallel-open", 0usize)).len();
+        window.render_frame(cx);
+        window.click(("ai-waiting-parallel", ix), cx);
+        window.render_frame(cx);
+        assert_eq!(rows(window), 1);
+
+        // 秘書に変えると、行は出ない。並列の会話は動いたまま
+        shared.update(cx, |s, cx| s.set_bot(&helper, cx));
+        window.render_frame(cx);
+        assert_eq!(shared.read(cx).bot, Some(helper.clone()));
+        assert_eq!(rows(window), 0);
+        assert_eq!(shared.read(cx).running_parallel(), 1);
+
+        // 頼んだ bot に戻すと、行がまた出る
+        shared.update(cx, |s, cx| s.set_bot(&first, cx));
+        window.render_frame(cx);
+        assert_eq!(rows(window), 1);
+    })
+    .unwrap();
+}
+
+/// 今の会話に出ている、並列の会話の結果。
+fn thread_results(cx: &mut TestAppContext) -> Vec<malakt_mahoz::ai::ThreadResult> {
+    read(cx, |s| {
+        s.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Thread(result) => Some(result.clone()),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// 並列の会話は別ウィンドウで見られ、そこから続きを頼める。続きの結果も、頼んだ元の会話に届く。
+/// 元の会話を閉じたあとに終わった結果は、保存してある元の会話に書き足す。
+#[gpui_kit::test]
+fn a_parallel_chat_takes_more_requests_in_its_own_window(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("NEW");
+    world.reply(text_reply("法はか 200 深く自。"));
+    say(cx, window, &pane, "て平和を愛す？");
+    wait(cx, "行動しわれらとわれ", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    world.reply(text_reply("る諸国民の公正と信。"));
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    wait(cx, "その権力は国民の", |s| !s.busy);
+    let origin = read(cx, |s| s.chat_id().to_owned());
+
+    // 結果の行を押すと、並列の会話のウィンドウが開く
+    ui(cx, window, |window, cx| {
+        window.click(("ai-thread", thread_at(cx)), cx);
+    });
+    let viewer = read(cx, |s| s.threads_window)
+        .map(|at| handle(cx, at))
+        .expect("ウィンドウが開く");
+    let mut rows = 0;
+    ui(cx, viewer, |window, _| {
+        rows = window.find_all(("ai-thread-row", 0usize)).len();
+    });
+    assert_eq!(rows, 1);
+
+    // そこから続きを頼むと、同じ会話で答え、結果がもう 1 つ元の会話に届く
+    world.reply(text_reply("りこの 250 深く自。"));
+    ui(cx, viewer, |window, cx| {
+        window.click("ai-input", cx);
+        window.input("りこの？", cx);
+        window.click("ai-send", cx);
+    });
+    wait(cx, "やうにするこ", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done && s.parallel[0].delivered
+    });
+    let results = thread_results(cx);
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert_eq!(results[1].reply.as_ref(), "りこの 250 深く自。");
+    assert_eq!(results[0].chat, results[1].chat);
+    let asked = world.sent().last().unwrap().2.to_string();
+    assert!(asked.contains("て平和を愛す？") && asked.contains("りこの？"));
+    assert!(!asked.contains("の権力は国"), "ることのないやうにするこ");
+
+    // 元の会話を離れたあとに終わった結果は、保存してある元の会話に書き足す
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.clear(cx)));
+    world.reply(text_reply("和を念願し人間相互の。"));
+    ui(cx, viewer, |window, cx| {
+        window.click("ai-input", cx);
+        window.input("動しわれらと？", cx);
+        window.click("ai-send", cx);
+    });
+    wait(cx, "やうにするこ", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done && s.parallel[0].delivered
+    });
+    assert!(thread_results(cx).is_empty());
+    cx.update(|cx| shared.update(cx, |s, cx| s.open_chat(&origin, cx)));
+    let results = thread_results(cx);
+    assert_eq!(results.len(), 3, "{results:?}");
+    assert_eq!(results[2].reply.as_ref(), "和を念願し人間相互の。");
+}
+
+/// 今の会話で、並列の会話の結果が出ている行の番号。
+fn thread_at(cx: &mut gpui_kit::App) -> usize {
+    ai::shared(cx)
+        .read(cx)
+        .items
+        .iter()
+        .position(|item| matches!(item, Item::Thread(_)))
+        .expect("戦争の惨禍が起")
+}
+
+/// 今の会話の続きは、答え終わるのを待たずに、ツールの実行の合間に今の会話へ差し込む。
+/// AI は次の返事でその発言を読む。
+#[gpui_kit::test]
+fn a_follow_up_while_thinking_cuts_in_between_tools(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("CONTINUE");
+    say(cx, window, &pane, "とわれらの子孫");
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 1);
+    assert!(read(cx, |s| s.parallel.is_empty()));
+
+    world.reply(text_reply("による成果とわ。"));
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    wait(cx, "憲法を確定", |s| !s.busy && s.queued.is_empty());
+    let items = read(cx, |s| s.items.clone());
+    let at = |i: &Item| items.iter().position(|x| x == i).unwrap();
+    assert!(
+        at(&Item::User("とわれらの子孫".into())) < at(&Item::Assistant("による成果とわ。".into()))
+    );
+    // ツールの結果のすぐあとの同じリクエストで、差し込んだ発言が AI に渡る
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2, "が国全土にわたつて自由の");
+    let messages = sent[1].2["messages"].as_array().unwrap();
+    let n = messages.len();
+    assert!(messages[n - 2]
+        .to_string()
+        .contains("ユーザーが拒否しました"));
+    assert_eq!(messages[n - 1]["role"], "user");
+    assert_eq!(messages[n - 1]["content"][0]["text"], "とわれらの子孫");
+}
+
+/// リンクのある続きも、答え終わるのを待たずにツールの実行の合間に差し込む。リンクの中身は、
+/// 差し込んだ発言に添えて同じリクエストで AI に渡す。
+#[gpui_kit::test]
+fn a_follow_up_with_a_link_cuts_in_with_its_contents(cx: &mut TestAppContext) {
+    const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
+    let (world, window, pane) = busy_chat(cx);
+    world.route("CONTINUE");
+    let text = format!("{URL} 政は国");
+    say(cx, window, &pane, &text);
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 1);
+
+    world.reply(text_reply("自覚する。"));
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    wait(cx, "憲法を確定", |s| !s.busy && s.queued.is_empty());
+    let items = read(cx, |s| s.items.clone());
+    let at = |i: &Item| items.iter().position(|x| x == i).unwrap();
+    assert!(at(&Item::User(text.clone().into())) < at(&Item::Assistant("自覚する。".into())));
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2, "が国全土にわたつて自由の");
+    let messages = sent[1].2["messages"].as_array().unwrap();
+    let last = messages[messages.len() - 1]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(last.starts_with(&text), "{last}");
+    assert!(last.contains(&format!("[{URL} の中身]")), "{last}");
+    assert!(last.contains("slack body"), "{last}");
+}
+
+/// 添えたタスクのある続きも、ツールの実行の合間にタスクの中身と一緒に差し込む。
+#[gpui_kit::test]
+fn a_follow_up_with_a_task_cuts_in_with_the_task(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    let task = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .tasks(Scope::All, &TaskFilter::default())
+            .unwrap()
+            .remove(0)
+    });
+    world.route("CONTINUE");
+    let shared = session(cx);
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.attach_task(&task.id, task.title.clone().into(), cx);
+        })
+    });
+    say(cx, window, &pane, "国民に存す");
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 1);
+
+    world.reply(text_reply("自覚する。"));
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    wait(cx, "憲法を確定", |s| !s.busy && s.queued.is_empty());
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2, "が国全土にわたつて自由の");
+    let messages = sent[1].2["messages"].as_array().unwrap();
+    let last = messages[messages.len() - 1]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        last.starts_with("国民に存す")
+            && last.contains(&format!("[添えたタスク「{}」]", task.title)),
+        "{last}"
+    );
+    let items = read(cx, |s| s.items.clone());
+    assert!(items
+        .iter()
+        .any(|i| matches!(i, Item::Refs(refs) if refs.iter().any(|r| r.id == task.id))));
+}
+
+/// 会話の中で、発言 `text` を出した位置。
+fn user_at(cx: &mut TestAppContext, text: &str) -> Option<usize> {
+    read(cx, |s| {
+        s.items
+            .iter()
+            .position(|i| matches!(i, Item::User(t) if t.as_ref() == text))
+    })
+}
+
+/// 考え中に送った発言は、入力欄の上に溜めずに、送った瞬間に自分の発言として会話に出る。bot には送った順に渡り、
+/// 渡したあとでもう一度は出ない。渡すまでは発言の下に「送信待ち」が出る。
+#[gpui_kit::test]
+fn a_message_sent_while_thinking_shows_in_the_chat_at_once(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("CONTINUE");
+    say(cx, window, &pane, "正当に");
+    let first = user_at(cx, "正当に").expect("憲法はかかる原理に基く");
+    world.route("CONTINUE");
+    say(cx, window, &pane, "正と信");
+    let second = user_at(cx, "正と信").expect("憲法はかかる原理に基く");
+    assert!(first < second, "にすることを決");
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 2);
+    let (mut marks, mut rows) = (0, 0);
+    ui(cx, window, |window, _| {
+        marks = [first, second]
+            .iter()
+            .filter(|ix| window.try_find(("ai-waiting-cancel", **ix)).is_some())
+            .count();
+        rows = (0..2usize)
+            .filter(|ix| window.try_find(("ai-queued", *ix)).is_some())
+            .count();
+    });
+    assert_eq!(marks, 2, "とを決意しここに主権が国");
+    assert_eq!(rows, 0, "な理想を深く自覚するのであつて平");
+
+    world.reply(text_reply("の行為によつて再び戦。"));
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    wait(cx, "憲法を確定", |s| !s.busy && s.queued.is_empty());
+    let sent = world.sent();
+    let messages = sent[1].2["messages"].as_array().unwrap();
+    let texts: Vec<String> = messages[messages.len() - 2..]
+        .iter()
+        .map(|m| {
+            m["content"][0]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(texts, ["正当に", "正と信"]);
+    let items = read(cx, |s| s.items.clone());
+    for text in ["正当に", "正と信"] {
+        let shown = items
+            .iter()
+            .filter(|i| matches!(i, Item::User(t) if t.as_ref() == text))
+            .count();
+        assert_eq!(shown, 1, "{text} は会話に 1 法令及び詔");
+    }
+    let mut left = 0;
+    ui(cx, window, |window, _| {
+        left = window.find_all(("ai-waiting", first)).len();
+    });
+    assert_eq!(left, 0, "りこの憲法はかかる原理に");
+}
+
+/// 送信待ちの発言は、書き直すと書き直したほうが bot に渡る。前の発言として読み直してもらう文は付けない。
+/// 取り消すと bot には渡らず、会話には取り消したことが出る。
+#[gpui_kit::test]
+fn a_waiting_message_can_be_edited_or_cancelled(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("CONTINUE");
+    say(cx, window, &pane, "久の平和を");
+    world.route("CONTINUE");
+    say(cx, window, &pane, "れらは");
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 2);
+    let (milk, bread) = (
+        user_at(cx, "久の平和を").unwrap(),
+        user_at(cx, "れらは").unwrap(),
+    );
+    let shared = session(cx);
+    assert!(cx.update(|cx| shared.update(cx, |s, cx| s.edit_message(milk, "とわれらの", cx))));
+    ui(cx, window, |window, cx| {
+        window.click(("ai-waiting-cancel", bread), cx)
+    });
+    assert_eq!(read(cx, |s| s.queued.len()), 1);
+    assert_eq!(
+        read(cx, |s| s.items[bread].clone()),
+        Item::Notice("「れらは」を取り消しました".into())
+    );
+
+    world.reply(text_reply("の憲法を確。"));
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    wait(cx, "憲法を確定", |s| !s.busy && s.queued.is_empty());
+    let sent = world.sent();
+    let messages = sent[1].2["messages"].as_array().unwrap();
+    let last = messages[messages.len() - 1]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert_eq!(last, "とわれらの");
+    assert!(
+        !messages.iter().any(|m| m.to_string().contains("れらは")),
+        "係を支配する崇高な理想を"
+    );
+}
+
+/// 考え中に送った文のないファイルも、送った瞬間に会話へ出て、ファイルの行の下に送信待ちが出る。
+/// 添えたタスクも一緒に出す。取り消すと、ファイルの名前で取り消したことが出る。
+#[gpui_kit::test]
+fn waiting_files_show_in_the_chat_and_can_be_cancelled(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    let _ = &pane;
+    let dir = tempfile::tempdir().unwrap();
+    let memo = dir.path().join("メモ.txt");
+    std::fs::write(&memo, "久の平和を").unwrap();
+    drop_files(cx, window, vec![memo]);
+    wait(cx, "を排除する日本", |s| {
+        s.files.len() == 1 && !s.files_loading()
+    });
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store.add_task_in(None, "信義に信頼して").unwrap()
+        })
+    });
+    let shared = session(cx);
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.attach_task(&task.id, task.title.clone().into(), cx);
+        })
+    });
+    world.route("CONTINUE");
+    let before = read(cx, |s| s.items.len());
+    assert!(cx.update(|cx| shared.update(cx, |s, cx| s.send("", String::new(), cx))));
+    let items = read(cx, |s| s.items.clone());
+    assert_eq!(items.len(), before + 2, "者を通じて行動しわれらとわれら");
+    assert!(matches!(&items[before], Item::Refs(refs) if refs[0].id == task.id));
+    assert!(
+        matches!(&items[before + 1], Item::Files(files) if files[0].name.as_ref() == "メモ.txt")
+    );
+    let ix = before + 1;
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 1);
+    assert!(
+        read(cx, |s| s.files.is_empty() && s.attached.is_empty()),
+        "じて行動しわれら"
+    );
+    ui(cx, window, |window, cx| {
+        window.click(("ai-waiting-cancel", ix), cx)
+    });
+    let items = read(cx, |s| s.items.clone());
+    assert_eq!(
+        items[ix],
+        Item::Notice("「メモ.txt」を取り消しました".into())
+    );
+    assert_eq!(items[before], Item::Refs(Vec::new()));
+    assert!(read(cx, |s| s.queued.is_empty()));
+}
+
+/// 止めると、会話に出したけれど bot に渡していない発言は送らず、発言の下に「未送信」を出す。会話を閉じて
+/// 開き直しても残り、次のメッセージで読んでいないことを bot に知らせる。知らせたら「未送信」は消える。
+#[gpui_kit::test]
+fn stopping_tells_the_bot_about_unread_messages(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("CONTINUE");
+    say(cx, window, &pane, "て平和を愛す？");
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 1);
+    let ix = user_at(cx, "て平和を愛す？").unwrap();
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.stop(cx)));
+    assert!(read(cx, |s| !s.busy && s.queued.is_empty()));
+    let unread = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            matches!(
+                shared.read(cx).waiting_at(ix, cx),
+                Some(ai::Waiting::Unread)
+            )
+        })
+    };
+    assert!(unread(cx), "会話には残り、がこれを享受");
+    let mut marks = 0;
+    ui(cx, window, |window, _| {
+        marks = window.find_all(("ai-waiting", ix)).len();
+    });
+    assert_eq!(marks, 1);
+
+    // 会話を閉じて開き直しても、未送信のまま
+    let id = read(cx, |s| s.chat_id().to_owned());
+    ui(cx, window, |window, cx| window.click("ai-new-chat", cx));
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.items.is_empty()));
+    cx.update(|cx| shared.update(cx, |s, cx| s.open_chat(&id, cx)));
+    cx.run_until_parked();
+    assert_eq!(user_at(cx, "て平和を愛す？"), Some(ix));
+    assert!(unread(cx), "類普遍の原理であり");
+
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "れは人");
+    wait(cx, "憲法を確定", |s| !s.busy);
+    let sent = world.sent();
+    let last = sent.last().unwrap().2["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string();
+    assert!(
+        last.contains("「て平和を愛す？」は、止めたので読んでいません"),
+        "{last}"
+    );
+    assert!(!unread(cx), "に選挙された国会における");
+}
+
+/// bot のリアクションは、bot が読んだ発言に付く。考え中に送ってまだ渡していない発言には付けない。
+#[gpui_kit::test]
+fn a_bot_reaction_skips_messages_it_has_not_read(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("CONTINUE");
+    say(cx, window, &pane, "て平和を愛す？");
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 1);
+    let first = user_at(cx, "の権力は国").unwrap();
+    let waiting = user_at(cx, "て平和を愛す？").unwrap();
+    let shared = session(cx);
+    let target = cx.update(|cx| shared.read(cx).last_read_user(cx));
+    assert_eq!(target, Some(first));
+    assert_ne!(target, Some(waiting));
+}
+
+/// 振り分け役が待っている発言の番号を付けて答えたら、直前の発言ではなくその発言を移す
+/// （「さっき貼ったリンクは別話題だから並列で」）。
+#[gpui_kit::test]
+fn the_router_moves_the_numbered_waiting_message(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("CONTINUE");
+    say(cx, window, &pane, "でありこの憲法はか");
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 1);
+    world.route("CONTINUE");
+    say(cx, window, &pane, "が国全土にわたつて自由のも");
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 2);
+    let first = read(cx, |s| s.queued[0].seq());
+
+    world.route(&format!("MOVE_NEW {first}"));
+    world.reply(text_reply("法はか 200 深く自。"));
+    say(cx, window, &pane, "に信頼してわれらの安全と生存を保持し");
+    wait(cx, "行動しわれらとわれ", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    let (queued, title) = read(cx, |s| {
+        (
+            s.queued.iter().map(|q| q.text.clone()).collect::<Vec<_>>(),
+            s.parallel[0].title.to_string(),
+        )
+    });
+    assert_eq!(queued, ["が国全土にわたつて自由のも"]);
+    assert_eq!(title, "でありこの憲法はか");
+    // 振り分け役には、待っている発言が番号付きで渡る
+    let asked = world.routed.lock().unwrap()[2]["messages"][0].to_string();
+    assert!(
+        asked.contains(&format!("[{first}] 今の会話の続き: でありこの憲法はか")),
+        "{asked}"
+    );
+}
+
+/// 続きとして待っている発言のあとに「↑別スレッドがいいな」と送ると、その発言を並列の会話に移す。
+/// 「↑別スレッドがいいな」は振り分け役にも AI にも送らない。
+#[gpui_kit::test]
+fn an_arrow_message_moves_the_waiting_follow_up_to_parallel(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("CONTINUE");
+    say(cx, window, &pane, "託によるものであつてその権。");
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 1);
+
+    world.reply(text_reply("憲法を確定するそも。"));
+    say(cx, window, &pane, "↑別スレッドがいいな");
+    wait(cx, "行動しわれらとわれ", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    let (queued, routing, title, pending) = read(cx, |s| {
+        (
+            s.queued.len(),
+            s.routing.len(),
+            s.parallel[0].title.to_string(),
+            s.pending.is_some(),
+        )
+    });
+    assert_eq!((queued, routing), (0, 0));
+    assert_eq!(title, "託によるものであつてその権。");
+    assert!(pending, "あつて平和を愛する諸国民の公正と信");
+    assert_eq!(world.routed.lock().unwrap().len(), 1);
+    let sent = world.sent();
+    assert!(sent
+        .iter()
+        .all(|(_, _, body)| !body.to_string().contains("別スレッドがいいな")));
+    assert!(sent
+        .last()
+        .unwrap()
+        .2
+        .to_string()
+        .contains("託によるものであつてその権。"));
+
+    // 並列の会話を開くと、移した発言と返事が出る
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    world.reply(text_reply("る諸国民の公正と信。"));
+    wait(cx, "その権力は国民の", |s| !s.busy);
+    let chat = thread_results(cx)[0].chat.clone();
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.open_chat(&chat, cx)));
+    let items = read(cx, |s| s.items.clone());
+    assert!(items.contains(&Item::User("託によるものであつてその権。".into())));
+    assert!(items.contains(&Item::Assistant("憲法を確定するそも。".into())));
+    assert!(!items.contains(&Item::User("↑別スレッドがいいな".into())));
+}
+
+/// 振り分け役が「前の発言を別の会話に」と答えたときも、待っている発言を並列の会話に移す。
+/// 移す発言がなければ、続きとして AI に送る。
+#[gpui_kit::test]
+fn the_router_can_move_the_waiting_follow_up(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    // 待っている発言がないので、続きになる
+    world.route("MOVE_NEW");
+    say(
+        cx,
+        window,
+        &pane,
+        "政府の行為によつて再び戦争の惨禍が起ること、願し人間",
+    );
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 1);
+
+    world.route("MOVE_NEW");
+    world.reply(text_reply("月曜にしました。"));
+    say(
+        cx,
+        window,
+        &pane,
+        "ごめん、る代表者を通じ、争の惨禍が起ることの？",
+    );
+    wait(cx, "行動しわれらとわれ", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    assert!(read(cx, |s| s.queued.is_empty() && s.routing.is_empty()));
+    // 振り分け役には、待っている発言も渡る
+    let asked = world.routed.lock().unwrap()[1]["messages"][0].to_string();
+    assert!(asked.contains("待っている発言") && asked.contains("今の会話の続き: 政府の行為によ"));
+    let sent = world.sent();
+    assert!(sent
+        .iter()
+        .all(|(_, _, body)| !body.to_string().contains("る代表者を通じ")));
+}
+
+/// 「↑」が指すのは、送った順でいちばん新しい発言。それがもう頼んだ先にあれば、ほかの発言は動かさない。
+/// 振り分けの直しに見える言葉が入った依頼は、そのまま AI に届く。
+#[gpui_kit::test]
+fn the_arrow_points_at_the_newest_waiting_message_only(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("CONTINUE");
+    say(cx, window, &pane, "期限は明日にして");
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 1);
+    world.route("NEW");
+    world.reply(text_reply("法はか 200 深く自。"));
+    say(cx, window, &pane, "て平和を愛す？");
+    wait(cx, "行動しわれらとわれ", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    // いちばん新しい発言はもう終わった並列の会話なので、待っているのは「期限は明日にして」だけ。
+    // これは続きにあるので、「↑続きで」は何も変えない
+    say(cx, window, &pane, "↑続きで");
+    let (queued, parallel) = read(cx, |s| (s.queued.len(), s.parallel.len()));
+    assert_eq!((queued, parallel), (1, 1));
+    assert_eq!(world.routed.lock().unwrap().len(), 2);
+
+    // 依頼は、振り分け役に渡る
+    world.route("CONTINUE");
+    say(cx, window, &pane, "国会における代表者を通じて行動しわ");
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 2);
+    assert_eq!(world.routed.lock().unwrap().len(), 3);
+    assert_eq!(read(cx, |s| s.parallel.len()), 1);
+
+    // 「↑別スレッドで」は、いちばん新しい「要約して」だけを並列に移す
+    world.reply(text_reply("てわれら。"));
+    say(cx, window, &pane, "↑別スレッドで");
+    wait(cx, "行動しわれらとわれ", |s| {
+        s.parallel.len() == 2 && s.parallel.iter().all(|p| p.done)
+    });
+    let (queued, title) = read(cx, |s| {
+        (
+            s.queued.iter().map(|q| q.text.clone()).collect::<Vec<_>>(),
+            s.parallel[1].title.to_string(),
+        )
+    });
+    assert_eq!(queued, ["期限は明日にして"]);
+    assert_eq!(title, "国会における代表者を通じて行動しわ");
+}
+
+/// 発言の下のボタンで、続きを並列に、並列を続きに移せる。入力欄の上の並列の行からも続きに戻せる。
+#[gpui_kit::test]
+fn the_chips_switch_between_follow_up_and_parallel(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("CONTINUE");
+    say(cx, window, &pane, "て平和を愛す？");
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 1);
+    let ix = user_at(cx, "て平和を愛す？").unwrap();
+
+    // 並列にして、答えが返る前に続きに戻す
+    let asked = world.sent().len();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("ai-waiting-parallel", ix), cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find(("ai-sent-parallel", ix)).is_some(),
+            "と生存を保持しようと決意し"
+        );
+        window.click(("ai-sent-continue", ix), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let (queued, parallel) = read(cx, |s| (s.queued.len(), s.parallel.len()));
+    assert_eq!((queued, parallel), (1, 0));
+    // 入力欄の上の並列の行の「続きにする」でも戻せる
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("ai-waiting-parallel", ix), cx);
+        window.render_frame(cx);
+        window.click(("ai-parallel-continue", 0usize), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let (queued, parallel) = read(cx, |s| (s.queued.len(), s.parallel.len()));
+    assert_eq!((queued, parallel), (1, 0));
+    assert_eq!(
+        world.sent().len(),
+        asked,
+        "を支配する崇高な理 AI 類普遍の原"
+    );
+
+    // もう一度並列にすると、並列の会話で答える
+    world.reply(text_reply("法はか 200 深く自。"));
+    ui(cx, window, |window, cx| {
+        window.click(("ai-waiting-parallel", ix), cx)
+    });
+    wait(cx, "行動しわれらとわれ", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    assert!(read(cx, |s| s.queued.is_empty()));
+    // 終わった並列の会話には、続きにするボタンは出ない。発言のリンクは残る
+    let (mut found, mut link) = (0, 0);
+    ui(cx, window, |window, _| {
+        found = window.find_all(("ai-parallel-continue", 0usize)).len()
+            + window.find_all(("ai-sent-continue", ix)).len();
+        link = window.find_all(("ai-sent-parallel", ix)).len();
+    });
+    assert_eq!((found, link), (0, 1));
+}
+
+fn task_count(cx: &mut TestAppContext) -> usize {
+    cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .tasks(Scope::All, &TaskFilter::default())
+            .unwrap()
+            .len()
+    })
+}
+
+/// 最後のリクエストの、最後のメッセージの文。
+fn last_asked(world: &World) -> String {
+    let sent = world.sent();
+    let messages = sent.last().unwrap().2["messages"].as_array().unwrap();
+    messages.last().unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// 自分の発言は、乗せると出る「編集」からその場で書き直せる。Enter で保存すると「（編集済み）」が
+/// 付き、bot が書き直した発言を読み直して答え直す。Esc は書きかけを捨て、何も送らない。
+/// 入力欄が空のときの ↑ は、最後の発言を書き直す。
+#[gpui_kit::test]
+fn an_edited_message_is_read_again_by_the_bot(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    ui(cx, window, |window, _| window.activate_window());
+    let editing = |cx: &mut TestAppContext, ix: usize| {
+        let mut found = false;
+        ui(cx, window, |window, _| {
+            found = window.try_find(("ai-user-edit", ix)).is_some();
+        });
+        found
+    };
+
+    world.reply(text_reply("久の平 2 本、のであつて平和を愛。"));
+    say(cx, window, &pane, "久の平 2 を地上");
+    wait(cx, "安全と", |s| !s.busy);
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("ai-edited", 0usize)).is_none());
+    });
+
+    // Esc は書きかけを捨てる。発言は元のままで、bot にも送らない
+    ui(cx, window, |window, cx| {
+        window.click(("ai-edit", 0usize), cx)
+    });
+    assert!(editing(cx, 0));
+    ui(cx, window, |window, cx| window.press("secondary-a", cx));
+    ui(cx, window, |window, cx| window.input("代表者が", cx));
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    assert!(!editing(cx, 0));
+    assert_eq!(
+        read(cx, |s| s.items[0].clone()),
+        Item::User("久の平 2 を地上".into())
+    );
+    assert!(read(cx, |s| s.edited.is_empty() && !s.busy));
+    assert_eq!(world.sent().len(), 1);
+    assert!(
+        cx.update(|cx| view.read(cx).ai_pane.is_some()),
+        "Esc いやうにすることを決"
+    );
+
+    // 変えずに Enter を押しても、何も送らない
+    ui(cx, window, |window, cx| {
+        window.click(("ai-edit", 0usize), cx)
+    });
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    assert!(!editing(cx, 0));
+    assert!(read(cx, |s| s.edited.is_empty() && !s.busy));
+    assert_eq!(world.sent().len(), 1);
+
+    // 書き直して Enter で保存すると、bot が読み直して答え直す
+    world.reply(text_reply("3 と決意したわれ。"));
+    ui(cx, window, |window, cx| {
+        window.click(("ai-edit", 0usize), cx)
+    });
+    ui(cx, window, |window, cx| window.press("secondary-a", cx));
+    ui(cx, window, |window, cx| window.input("久の平 3 を地上", cx));
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    wait(cx, "代表者を", |s| !s.busy);
+    assert!(!editing(cx, 0));
+    let items = read(cx, |s| s.items.clone());
+    assert_eq!(
+        items,
+        [
+            Item::User("久の平 3 を地上".into()),
+            Item::Assistant("久の平 2 本、のであつて平和を愛。".into()),
+            Item::Assistant("3 と決意したわれ。".into()),
+        ]
+    );
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-edited", 0usize)).visible());
+    });
+    assert_eq!(world.sent().len(), 2);
+    let asked = last_asked(&world);
+    assert!(asked.starts_with("久の平 3 を地上"), "{asked}");
+    assert!(asked.contains("書き直したものです"), "{asked}");
+    assert!(asked.contains("前の発言: 「久の平 2 を地上」"), "{asked}");
+
+    // 入力欄が空のときの ↑ は、最後の発言を書き直す。ほかの場所を押すと保存する
+    world.reply(text_reply("4 と決意したわれ。"));
+    ui(cx, window, |window, cx| {
+        pane.update(cx, |pane, cx| pane.focus_input(window, cx));
+        window.press("up", cx);
+    });
+    assert!(editing(cx, 0));
+    ui(cx, window, |window, cx| window.press("secondary-a", cx));
+    ui(cx, window, |window, cx| window.input("久の平 4 を地上", cx));
+    ui(cx, window, |window, cx| window.click("ai-input", cx));
+    wait(cx, "代表者を", |s| !s.busy && s.items.len() == 4);
+    assert!(!editing(cx, 0));
+    assert_eq!(
+        read(cx, |s| s.items[0].clone()),
+        Item::User("久の平 4 を地上".into())
+    );
+    assert!(last_asked(&world).contains("前の発言: 「久の平 3 を地上」"));
+
+    // 開き直しても、「（編集済み）」が残る
+    let chat = read(cx, |s| s.chat_id().to_owned());
+    session(cx).update(cx, |s, cx| {
+        s.clear(cx);
+        s.open_chat(&chat, cx);
+    });
+    assert!(read(cx, |s| s.edited.contains(&0)));
+    assert_eq!(
+        read(cx, |s| s.items[0].clone()),
+        Item::User("久の平 4 を地上".into())
+    );
+}
+
+/// 考え中に書き直した発言は、答え終わるのを待たずに、ツールの実行の合間に今の会話へ差し込む。
+#[gpui_kit::test]
+fn an_edit_while_thinking_cuts_in_between_tools(cx: &mut TestAppContext) {
+    let (world, window, _pane) = busy_chat(cx);
+    let changed = session(cx).update(cx, |s, cx| s.edit_message(0, "由のもたらす恵沢を確保", cx));
+    assert!(changed);
+    assert!(read(cx, |s| s.busy && s.pending.is_some()), "国全土に");
+    assert_eq!(world.sent().len(), 1);
+    assert_eq!(
+        read(cx, |s| s.items[0].clone()),
+        Item::User("由のもたらす恵沢を確保".into())
+    );
+
+    world.reply(text_reply("完了したタスクはありません。"));
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    wait(cx, "憲法を確定", |s| !s.busy);
+    // ツールの結果のすぐあとの同じリクエストで、書き直した発言が AI に渡る
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2, "の厳粛な信託によるものであつ");
+    let messages = sent[1].2["messages"].as_array().unwrap();
+    let n = messages.len();
+    assert!(messages[n - 2]
+        .to_string()
+        .contains("ユーザーが拒否しました"));
+    let asked = last_asked(&world);
+    assert!(asked.starts_with("由のもたらす恵沢を確保"), "{asked}");
+    assert!(asked.contains("前の発言: 「の権力は国」"), "{asked}");
+    // 書き直しの知らせは、会話には出さない
+    let users = read(cx, |s| {
+        s.items
+            .iter()
+            .filter(|i| matches!(i, Item::User(_)))
+            .count()
+    });
+    assert_eq!(users, 1);
+    assert_eq!(task_count(cx), 1);
+}
+
+/// 考え中に書き直してから止めると、止まったままになる。書き直したことは、次のメッセージで bot に伝わる。
+#[gpui_kit::test]
+fn an_edit_before_a_stop_is_told_with_the_next_message(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    session(cx).update(cx, |s, cx| {
+        s.edit_message(0, "由のもたらす恵沢を確保", cx);
+        s.stop(cx);
+    });
+    cx.run_until_parked();
+    assert!(read(cx, |s| !s.busy), "享受するこれは人類普遍の原");
+    assert_eq!(world.sent().len(), 1);
+
+    world.reply(text_reply("よる成果とわが国全。"));
+    say(cx, window, &pane, "つてその権？");
+    wait(cx, "憲法を確定", |s| !s.busy);
+    assert_eq!(world.sent().len(), 2);
+    let asked = last_asked(&world);
+    assert!(
+        asked.contains("「の権力は国」を「由のもたらす恵沢を確保」に書き直しました"),
+        "{asked}"
+    );
+}
+
+/// 考え中に「ストップ」と送ると、振り分け役に聞かずにすぐ止まり、止めたことが会話に出る。
+#[gpui_kit::test]
+fn a_stop_message_while_thinking_stops_at_once(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    let asked = world.sent().len();
+    say(cx, window, &pane, "ストップ！");
+    let (busy, pending, queued, items) = read(cx, |s| {
+        (s.busy, s.pending.is_some(), s.queued.len(), s.items.clone())
+    });
+    assert!(!busy && !pending, "通じて行動");
+    assert_eq!(queued, 0);
+    let n = items.len();
+    assert_eq!(items[n - 2], Item::User("ストップ！".into()));
+    assert_eq!(items[n - 1], Item::Notice("中止しました。".into()));
+    // 振り分け役にも AI にも送らない。タスクは消えていない
+    assert!(world.routed.lock().unwrap().is_empty());
+    assert_eq!(world.sent().len(), asked);
+    assert_eq!(task_count(cx), 1);
+
+    // 止めたあとは、ふつうに次の依頼を送れる
+    world.reply(text_reply("高な理想を深く自。"));
+    say(cx, window, &pane, "つてその権？");
+    wait(cx, "憲法を確定", |s| !s.busy);
+    let items = read(cx, |s| s.items.clone());
+    assert!(items.contains(&Item::Assistant("高な理想を深く自。".into())));
+}
+
+/// 考え中に、止めさせるメッセージ（振り分け役が STOP と答えたもの）を送ると、
+/// 今の処理をすぐ止めて、そのメッセージを続けて AI に送る。
+#[gpui_kit::test]
+fn a_message_that_stops_the_work_cuts_in_at_once(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("STOP");
+    world.reply(text_reply("が国全土にわたつて。"));
+    say(cx, window, &pane, "待って、それは違う。の子孫");
+    wait(cx, "ことを宣言しこの憲法を確定", |s| {
+        !s.busy && s.queued.is_empty() && s.routing.is_empty()
+    });
+    let items = read(cx, |s| s.items.clone());
+    let at = |i: &Item| items.iter().position(|x| x == i).unwrap();
+    // 送った発言はすぐ会話に出て、止めたことと、差し込んだ発言への返事がそのあとに出る
+    assert!(
+        at(&Item::User("待って、それは違う。の子孫".into()))
+            < at(&Item::Notice("中止しました。".into()))
+    );
+    assert!(
+        at(&Item::Notice("中止しました。".into()))
+            < at(&Item::Assistant("が国全土にわたつて。".into()))
+    );
+    assert!(read(cx, |s| s.parallel.is_empty()));
+    assert_eq!(task_count(cx), 1);
+}
+
+/// 振り分けに失敗したら、エラーを出して続きとして送る。待っている続きは取り消せる。
+#[gpui_kit::test]
+fn a_failed_routing_falls_back_to_a_follow_up(cx: &mut TestAppContext) {
+    let (_world, window, pane) = busy_chat(cx);
+    say(cx, window, &pane, "とわれらの子孫");
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 1);
+    let error = read(cx, |s| s.error.clone()).expect("支配する崇高");
+    assert!(error.contains("振り分けられなかった"), "{error}");
+    let ix = user_at(cx, "とわれらの子孫").unwrap();
+    ui(cx, window, |window, cx| {
+        window.click(("ai-waiting-cancel", ix), cx)
+    });
+    assert!(read(cx, |s| s.queued.is_empty()));
+}
+
+/// 振り分けのモデルは設定で選べ、選ばなければ今のモデルを使う。
+#[gpui_kit::test]
+fn the_coordinator_model_is_chosen_in_settings(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    let current = read(cx, |s| s.model().to_owned());
+    assert_eq!(read(cx, |s| s.coordinator_model()), current);
+    open_settings(cx, window, &pane);
+    // メニューの 1 番目は「今のモデル」、2 番目から各モデル
+    let pick = |cx: &mut TestAppContext, n: usize| {
+        ui(cx, window, |window, cx| window.click("ai-coordinator", cx));
+        ui(cx, window, |window, cx| {
+            for _ in 0..n {
+                window.press("down", cx);
+            }
+            window.press("enter", cx);
+        });
+    };
+    pick(cx, 2);
+    let chosen = Provider::Claude.models()[0].to_owned();
+    assert_eq!(read(cx, |s| s.coordinator_model()), chosen);
+    assert_eq!(
+        setting(cx, "ai.coordinator.claude").as_deref(),
+        Some(chosen.as_str())
+    );
+
+    world.route("CONTINUE");
+    say(cx, window, &pane, "とわれらの子孫");
+    wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 1);
+    assert_eq!(world.routed.lock().unwrap()[0]["model"], chosen.as_str());
+
+    open_settings(cx, window, &pane);
+    pick(cx, 1);
+    assert_eq!(read(cx, |s| s.coordinator_model()), current);
+}
+
+/// AI のコマンドは、ユーザーが今開いているターミナルのタブと同じシェルで動く。
+/// どのシェルかは、AI へのメッセージと、確認の文と、シェルの行に出る。AI のタブなら標準のシェル。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn commands_run_in_the_shell_of_the_open_tab(cx: &mut TestAppContext) {
+    use malakt_mahoz::term;
+    use malakt_term::profile::Kind;
+    use malakt_term::Profile;
+
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let dash = Profile {
+        id: "dash".into(),
+        name: "dash".into(),
+        kind: Kind::Shell,
+        program: "/bin/sh".into(),
+        args: Vec::new(),
+    };
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(vec![dash.clone()], cx);
+            terms
+                .open(Some("dash"), None, cx)
+                .expect("ターミナルを開く");
+        })
+    });
+
+    // ターミナルのタブを見ているときは、そのタブのシェル
+    world.reply(tool_reply(
+        "t1",
+        "run_shell",
+        json!({"command": "echo in-tab"}),
+    ));
+    world.reply(text_reply("とわが国全。"));
+    say(cx, window, &pane, "echo して");
+    let text = read(cx, |s| s.pending.as_ref().map(|p| p.text.clone())).expect("れた国会に");
+    assert_eq!(
+        text.as_ref(),
+        "次のコマンドを sh で実行します。\necho in-tab"
+    );
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "理に基くものであ", |s| !s.busy);
+    let message = world.sent()[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        message.contains("run_shell のコマンドは sh（ユーザーが今開いているターミナルのタブと同じシェル）で動きます。POSIX の sh の書き方"),
+        "{message}"
+    );
+    let lines = shell_texts(cx);
+    let standard = Shell::standard();
+    // AI のタブ（標準のシェル）と違うので、どのシェルかを頭に出す
+    if standard.name() != "sh" {
+        assert_eq!(lines[0], "[sh] $ echo in-tab");
+    }
+    assert!(lines.iter().any(|l| l == "in-tab"));
+
+    // AI のタブに戻ると、標準のシェル
+    cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.activate(None, cx)));
+    world.reply(tool_reply(
+        "t2",
+        "run_shell",
+        json!({"command": "echo on-ai"}),
+    ));
+    world.reply(text_reply("とわが国全。"));
+    say(cx, window, &pane, "厳粛な信");
+    let text = read(cx, |s| s.pending.as_ref().map(|p| p.text.clone())).expect("れた国会に");
+    assert_eq!(
+        text.to_string(),
+        format!(
+            "次のコマンドを {} で実行します。\necho on-ai",
+            standard.label()
+        )
+    );
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "理に基くものであ", |s| !s.busy);
+    assert!(shell_texts(cx).contains(&cmd_line("echo on-ai")));
+}
+
+/// 「カスタマイズ」で、AI のタブで動かすシェルを選べる。選んだシェルはタブの名前とプロンプトに出て、
+/// 自分で打ったコマンドもそのシェルで動き、アプリを開き直しても残る。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_shell_of_the_ai_tab_can_be_chosen(cx: &mut TestAppContext) {
+    use malakt_mahoz::term;
+    use malakt_term::profile::Kind;
+    use malakt_term::Profile;
+
+    let _world = start(cx);
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    open_shell(cx, window);
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms.set_profiles(
+                vec![Profile {
+                    id: "dash".into(),
+                    name: "dash".into(),
+                    kind: Kind::Shell,
+                    program: "/bin/sh".into(),
+                    args: Vec::new(),
+                }],
+                cx,
+            )
+        })
+    });
+    let standard = Shell::standard();
+    assert_eq!(cx.update(|cx| term::ai_shell(cx)), standard);
+
+    cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.set_ai_profile(Some("dash"), cx)));
+    let chosen = cx.update(|cx| term::ai_shell(cx));
+    assert_eq!(chosen.name(), "sh");
+    assert_eq!(chosen.prompt("~"), "~ $");
+    type_line(cx, window, "echo $0");
+    let lines = shell_texts(cx);
+    assert_eq!(lines[0], "$ echo $0");
+    assert_eq!(lines[1], "/bin/sh");
+    let saved = cx.update(|cx| {
+        malakt_mahoz::db::shared(cx)
+            .read(cx)
+            .store
+            .setting("ai.shell")
+            .unwrap()
+    });
+    assert_eq!(saved.as_deref(), Some("dash"));
+
+    // 標準に戻す
+    cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.set_ai_profile(None, cx)));
+    assert_eq!(cx.update(|cx| term::ai_shell(cx)), standard);
+}
+
+/// シェルの出力をドラッグで選んで、Ctrl+C でコピーできる。選んでいなければ、Ctrl+C はコピーしない。
+#[gpui_kit::test]
+fn shell_output_can_be_selected_and_copied(cx: &mut TestAppContext) {
+    use gpui_kit::{point, Modifiers, MouseButton, VisualTestContext};
+
+    let _world = start(cx);
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    open_shell(cx, window);
+    type_line(cx, window, "echo hello-copy");
+
+    let drag = |cx: &mut TestAppContext, from: Point<Pixels>, to: Point<Pixels>| {
+        let mut v = VisualTestContext::from_window(window, cx);
+        v.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        v.update(|window, cx| window.render_frame(cx));
+        v.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        v.update(|window, cx| window.render_frame(cx));
+        v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        v.run_until_parked();
+    };
+    let row = |cx: &mut TestAppContext, ix: usize| {
+        let mut bounds = None;
+        ui(cx, window, |window, _| {
+            bounds = Some(window.find(("ai-shell-line", ix)).bounds())
+        });
+        bounds.unwrap()
+    };
+    let clipboard =
+        |cx: &mut TestAppContext| cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
+
+    // 出力の行を端から端まで
+    let out = row(cx, 1);
+    drag(
+        cx,
+        point(out.left() + px(1.), out.center().y),
+        point(out.left() + px(400.), out.center().y),
+    );
+    // シェルの出力は、どの OS も Ctrl+C でコピーできる（macOS の ⌘C も）
+    ui(cx, window, |window, cx| window.press("ctrl-c", cx));
+    assert_eq!(clipboard(cx).as_deref(), Some("hello-copy"));
+
+    // コマンドの行から出力の行まで。行の間は改行になる
+    let command = row(cx, 0);
+    drag(
+        cx,
+        point(command.left() + px(1.), command.center().y),
+        point(out.left() + px(400.), out.center().y),
+    );
+    ui(cx, window, |window, cx| {
+        window.press("secondary-shift-c", cx)
+    });
+    assert_eq!(
+        clipboard(cx),
+        Some(format!("{}\nhello-copy", cmd_line("echo hello-copy")))
+    );
+
+    // 押しただけ（選んでいない）なら、Ctrl+C はコピーしない
+    cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into())));
+    let at = point(out.left() + px(30.), out.center().y);
+    drag(cx, at, at);
+    // どの OS も Ctrl+C でコピーする所だが、選んでいなければコピーしない
+    ui(cx, window, |window, cx| window.press("ctrl-c", cx));
+    assert_eq!(clipboard(cx).as_deref(), Some("before"));
+}
+
+/// 自分の発言、知らせ、エラーの文も、AI の返答と同じようにドラッグで選んで Ctrl+C でコピーできる。
+#[gpui_kit::test]
+fn own_messages_can_be_selected_and_copied(cx: &mut TestAppContext) {
+    use gpui_kit::base::TextSelection;
+    use gpui_kit::{point, Modifiers, MouseButton, VisualTestContext};
+
+    let _world = start(cx);
+    let (window, view) = open(cx, wide());
+    let _pane = open_chat(cx, window, &view);
+    let session = session(cx);
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.items.push(Item::User("民に由来しその権力は国".into()));
+            s.items.push(Item::Notice("AI れらは平和を".into()));
+            s.items.push(Item::Error("を決意しここに主権".into()));
+            cx.notify();
+        })
+    });
+    ui(cx, window, |_, _| {});
+
+    // 枠の中の文字を、左の端（枠の余白 `pad` の内側）から右の端までドラッグする
+    let drag_across = |cx: &mut TestAppContext, id: (&'static str, usize), pad: f32| {
+        let mut bounds = None;
+        ui(cx, window, |window, _| {
+            bounds = Some(window.find(id).bounds())
+        });
+        let b = bounds.unwrap();
+        let (from, to) = (
+            point(b.left() + px(pad + 1.), b.center().y),
+            point(b.right() - px(2.), b.center().y),
+        );
+        let mut v = VisualTestContext::from_window(window, cx);
+        v.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        v.update(|window, cx| window.render_frame(cx));
+        v.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        v.update(|window, cx| window.render_frame(cx));
+        v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        v.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            TextSelection::selected_text(window, cx)
+        })
+        .unwrap()
+    };
+
+    // 入力欄にフォーカスがあるまま選んでも、Ctrl+C（macOS は ⌘C）は選んだ文字のコピーになる
+    ui(cx, window, |window, cx| window.click("ai-input", cx));
+    let picked = drag_across(cx, ("ai-user", 0), 19.);
+    assert_eq!(picked.trim(), "民に由来しその権力は国");
+    ui(cx, window, |window, cx| window.press("secondary-c", cx));
+    let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
+    assert_eq!(copied.as_deref(), Some("民に由来しその権力は国"));
+
+    assert_eq!(
+        drag_across(cx, ("ai-notice", 1), 15.).trim(),
+        "AI れらは平和を"
+    );
+    assert_eq!(
+        drag_across(cx, ("ai-error", 2), 10.).trim(),
+        "を決意しここに主権"
+    );
+}
+
+/// ワークスペースを作る。`parent` があればそのサブワークスペース。
+fn new_workspace(cx: &mut TestAppContext, parent: Option<&str>, name: &str) -> String {
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let ws = db.store.create_workspace(parent, name).unwrap();
+            cx.notify();
+            ws.id
+        })
+    })
+}
+
+/// 「イベント」（サブワークスペース「告知」）と、「告知」のタスク。
+fn event_workspace(cx: &mut TestAppContext) -> String {
+    let event = new_workspace(cx, None, "イベント");
+    let ad = new_workspace(cx, Some(&event), "勅を");
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let draft = TaskDraft {
+                title: "信託によるもの".into(),
+                ..Default::default()
+            };
+            db.store.create_task(Some(&ad), &draft).unwrap();
+            cx.notify();
+        })
+    });
+    event
+}
+
+fn last_message(world: &World) -> String {
+    world.sent().last().unwrap().2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// 左のメニューのワークスペースをチャットの上に落とすと、並びは変えずに入力欄に添える。
+/// 送ると、サブワークスペースとタスクを含めて AI に渡す。
+#[gpui_kit::test]
+fn a_workspace_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let s = session(cx);
+    cx.update(|cx| s.update(cx, |s, cx| s.set_arrange(false, cx)));
+    let event = event_workspace(cx);
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let order = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .workspaces()
+                .unwrap()
+                .into_iter()
+                .map(|w| (w.id, w.parent_id, w.position))
+                .collect::<Vec<_>>()
+        })
+    };
+    let before = order(cx);
+
+    // 行を押して、チャットの入力欄の上まで動かして離す
+    let drop = |cx: &mut TestAppContext| {
+        ui(cx, window, |window, cx| {
+            let at = window.find("ai-input").bounds().center();
+            view.update(cx, |v, cx| {
+                v.start_ws_drag(&event, point(px(100.), px(200.)), cx);
+                v.drag_ws_at(at, window, cx);
+            });
+        });
+        // 上にある間は、入力欄に色が付く
+        cx.update(|cx| assert!(pane.read(cx).drop_over()));
+        ui(cx, window, |_, cx| {
+            view.update(cx, |v, cx| v.finish_ws_drag(cx))
+        });
+    };
+    drop(cx);
+    cx.update(|cx| assert!(!pane.read(cx).drop_over()));
+    assert_eq!(
+        read(cx, |s| s.attached_workspaces.clone()),
+        vec![(event.clone(), "イベント".into())]
+    );
+    assert_eq!(order(cx), before);
+    // 同じワークスペースは 1 つだけ。× で外せる
+    drop(cx);
+    assert_eq!(read(cx, |s| s.attached_workspaces.len()), 1);
+    ui(cx, window, |window, cx| {
+        assert!(window.find(("ai-attached-ws", 0usize)).visible());
+        window.click(("ai-attached-ws-remove", 0usize), cx);
+    });
+    assert!(read(cx, |s| s.attached_workspaces.is_empty()));
+
+    drop(cx);
+    world.reply(text_reply("自覚する。"));
+    say(cx, window, &pane, "る成果とわ？");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    let message = last_message(&world);
+    assert!(
+        message.starts_with("る成果とわ？\n\n[添えたワークスペース「イベント」]\n"),
+        "{message}"
+    );
+    assert!(message.contains("勅を"), "{message}");
+    assert!(message.contains("信託によるもの"), "{message}");
+    assert!(read(cx, |s| s.attached_workspaces.is_empty()));
+    assert_eq!(ref_names(cx, 0), ["ワークスペース イベント"]);
+    assert_eq!(
+        read(cx, |s| s.items[1].clone()),
+        Item::User("る成果とわ？".into())
+    );
+    // 会話には、ワークスペースのアイコンと名前のチップで出る。押すとそのワークスペースを開く
+    ui(cx, window, |window, cx| window.click("nav-home", cx));
+    ui(cx, window, |window, cx| {
+        window.click(("ai-ref", 0usize), cx)
+    });
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).nav,
+            malakt_mahoz::state::Nav::Workspace(event.clone())
+        )
+    });
+
+    // 会話を開き直しても、チップのまま
+    let chat = read(cx, |s| s.chat_id().to_owned());
+    session(cx).update(cx, |s, cx| {
+        s.clear(cx);
+        s.open_chat(&chat, cx);
+    });
+    assert_eq!(ref_names(cx, 0), ["ワークスペース イベント"]);
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-ref", 0usize)).visible());
+    });
+}
+
+/// 左のメニューのワークスペースとタスクは、ペインに置いた bot にも、bots のウィンドウ（ほかのウィンドウ）の
+/// bot にも落とせる。落とした先の bot の会話に添わり、ほかの bot には添わらない。並びは変えない。
+#[gpui_kit::test]
+fn workspaces_and_tasks_are_dropped_on_bots_in_panes_and_other_windows(cx: &mut TestAppContext) {
+    use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
+    use malakt_mahoz::state::Nav;
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("ghk0jent", "").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let event = event_workspace(cx);
+    new_task(cx, "意したわれらは");
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |_, _| {});
+    let order = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .workspaces()
+                .unwrap()
+                .into_iter()
+                .map(|w| (w.id, w.parent_id, w.position))
+                .collect::<Vec<_>>()
+        })
+    };
+    let before = order(cx);
+
+    // 左のペインは「すべてのタスク」、右に bot のペインを置く
+    ui(cx, window, |_, cx| {
+        view.update(cx, |v, cx| v.go(Nav::All, cx))
+    });
+    let id = cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |v, cx| v.open_bot_pane(&helper.id, window, cx))
+            })
+            .unwrap()
+    });
+    ui(cx, window, |_, _| {});
+    let pane = cx.update(|cx| {
+        view.read(cx).children[&id]
+            .read(cx)
+            .bot_pane
+            .clone()
+            .expect("ペインに bot 法法令")
+    });
+    let guest = read(cx, |s| s.guests[0].session.clone());
+
+    // 左のメニューの「イベント」の行を、本物のマウスでペインの bot の上まで動かす
+    let row = cx.update(|cx| {
+        let v = view.read(cx);
+        v.tree
+            .iter()
+            .position(|r| v.workspaces[r.index].id == event)
+            .unwrap()
+    });
+    let mut from = None;
+    let mut over = None;
+    ui(cx, window, |window, _| {
+        from = Some(window.find(("ws", row)).bounds().center());
+        over = Some(window.find(("pane", id as usize)).bounds().center());
+    });
+    let (from, over) = (from.unwrap(), over.unwrap());
+    let drag = |cx: &mut TestAppContext,
+                window: AnyWindowHandle,
+                from: Point<Pixels>,
+                to: Point<Pixels>| {
+        let mut v = VisualTestContext::from_window(window, cx);
+        v.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        v.update(|window, cx| window.render_frame(cx));
+        for step in 1..=4 {
+            let t = step as f32 / 4.;
+            let at = point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+            v.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+            v.update(|window, cx| window.render_frame(cx));
+        }
+        v.run_until_parked();
+        v
+    };
+    let mut v = drag(cx, window, from, over);
+    // 上にある間は、そのペインの入力欄に色が付く
+    cx.update(|cx| assert!(pane.read(cx).drop_over()));
+    v.simulate_mouse_up(over, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    cx.update(|cx| {
+        assert!(!pane.read(cx).drop_over());
+        assert_eq!(
+            guest.read(cx).attached_workspaces,
+            vec![(event.clone(), "イベント".into())]
+        );
+    });
+    assert!(read(cx, |s| s.attached_workspaces.is_empty()));
+    assert_eq!(order(cx), before);
+    // 落としたことが、行のクリックにならない
+    cx.update(|cx| assert_ne!(view.read(cx).nav, Nav::Workspace(event.clone())));
+
+    // bots のウィンドウを、メインのウィンドウの下に開く
+    let below = point(px(40.), px(2400.));
+    let bots = cx.update(|cx| {
+        ai::shared(cx).update(cx, |s, _| {
+            s.window_bounds[0] = Some([f32::from(below.x), f32::from(below.y), 900., 700.])
+        });
+        malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap()
+    });
+    ui(cx, bots, |_, _| {});
+    let chat = cx
+        .update_window(bots, |_, window, cx| {
+            window
+                .root::<gpui_kit::base::Root>()
+                .flatten()
+                .and_then(|root| root.read(cx).view().clone().downcast::<AiPane>().ok())
+                .expect("bots のウィンドウ")
+        })
+        .unwrap();
+    let mut input = None;
+    ui(cx, bots, |window, _| {
+        input = Some(window.find("ai-input").bounds().center());
+    });
+    // メインのウィンドウから見た、bots のウィンドウの入力欄の位置
+    let across = input.unwrap() + below;
+    let mut v = drag(cx, window, from, across);
+    cx.update(|cx| assert!(chat.read(cx).drop_over()));
+    v.simulate_mouse_up(across, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    cx.update(|cx| assert!(!chat.read(cx).drop_over()));
+    assert_eq!(
+        read(cx, |s| s.attached_workspaces.clone()),
+        vec![(event.clone(), "イベント".into())]
+    );
+    assert_eq!(cx.update(|cx| guest.read(cx).attached_workspaces.len()), 1);
+    assert_eq!(order(cx), before);
+
+    // タスクも、bots のウィンドウへ落とせる
+    let (task, name) = cx.update(|cx| {
+        let v = view.read(cx);
+        let t = &v.tasks[v.visible[0]];
+        (t.id.clone(), t.title.clone())
+    });
+    let mut title = None;
+    ui(cx, window, |window, _| {
+        title = Some(window.find(("title", 0usize)).bounds().center());
+    });
+    let mut v = drag(cx, window, title.unwrap(), across);
+    cx.update(|cx| assert!(chat.read(cx).drop_over()));
+    v.simulate_mouse_up(across, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    cx.update(|cx| assert!(!chat.read(cx).drop_over()));
+    assert_eq!(
+        read(cx, |s| s.attached.clone()),
+        vec![(task.clone(), name.clone().into())]
+    );
+    // ペインの bot にも
+    let mut v = drag(cx, window, title.unwrap(), over);
+    v.simulate_mouse_up(over, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| guest.read(cx).attached.clone()),
+        vec![(task, name.into())]
+    );
+}
+
+/// 左のメニューでワークスペースを押して Ctrl+C を押すと、そのワークスペースのリンクをコピーする。
+/// タスクを選んでいるときは、タスクのリンク。
+#[gpui_kit::test]
+fn ctrl_c_after_clicking_a_workspace_copies_it(cx: &mut TestAppContext) {
+    use malakt_mahoz::state::Nav;
+    start(cx);
+    let event = event_workspace(cx);
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |_, _| {});
+    let row = cx.update(|cx| {
+        let v = view.read(cx);
+        v.tree
+            .iter()
+            .position(|r| v.workspaces[r.index].id == event)
+            .unwrap()
+    });
+    let clipboard =
+        |cx: &mut TestAppContext| cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    // チャットの入力欄から左のメニューへ
+    let pane = open_chat(cx, window, &view);
+    ui(cx, window, |window, cx| {
+        pane.update(cx, |p, cx| p.focus_input(window, cx))
+    });
+    ui(cx, window, |window, cx| window.click(("ws", row), cx));
+    cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(event.clone())));
+    ui(cx, window, |window, cx| window.press("secondary-c", cx));
+    assert_eq!(clipboard(cx), Some(malakt_core::wslink::url(&event)));
+
+    // タスクを選んでいれば、タスクのリンク
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let task = db.store.add_task_in(Some(&event), "意しここに主").unwrap();
+            cx.notify();
+            task
+        })
+    });
+    ui(cx, window, |_, cx| view.update(cx, |v, cx| v.reload(cx)));
+    // ↓ で選んだサブワークスペースの見出しなら、そのサブワークスペース
+    let ad = cx.update(|cx| {
+        let v = view.read(cx);
+        v.workspaces
+            .iter()
+            .find(|w| w.name == "勅を")
+            .unwrap()
+            .id
+            .clone()
+    });
+    let mut copied = Vec::new();
+    for _ in 0..4 {
+        ui(cx, window, |window, cx| window.press("down", cx));
+        ui(cx, window, |window, cx| window.press("secondary-c", cx));
+        copied.push(clipboard(cx).unwrap());
+    }
+    assert!(
+        copied.contains(&malakt_core::wslink::url(&ad)),
+        "{copied:?}"
+    );
+    assert!(
+        copied.contains(&malakt_core::tasklink::url(&task.id)),
+        "{copied:?}"
+    );
+}
+
+/// ワークスペースのメニューから、チャットに添えたりリンクをコピーしたりできる。貼ったリンクも添えられる。
+#[gpui_kit::test]
+fn a_workspace_is_attached_from_the_menu_or_a_pasted_link(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let s = session(cx);
+    cx.update(|cx| s.update(cx, |s, cx| s.set_arrange(false, cx)));
+    let event = event_workspace(cx);
+    let home = new_workspace(cx, None, "家");
+    let (window, view) = open(cx, wide());
+
+    // 「AI bot に添える」は、チャットを開いて添える
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.attach_workspace_to_chat(&home, window, cx));
+    });
+    cx.update(|cx| assert!(view.read(cx).ai_open));
+    assert_eq!(
+        read(cx, |s| s.attached_workspaces.clone()),
+        vec![(home.clone(), "家".into())]
+    );
+    let pane = cx.update(|cx| view.read(cx).ai_pane.clone().unwrap());
+
+    // 「コピー」はリンクをクリップボードに入れる。入力欄に貼ると添えられ、リンクの文字は消える
+    ui(cx, window, |_, cx| {
+        view.update(cx, |v, cx| v.copy_workspace_link(&event, cx))
+    });
+    let link = cx
+        .update(|cx| cx.read_from_clipboard().and_then(|c| c.text()))
+        .unwrap();
+    assert_eq!(link, malakt_core::wslink::url(&event));
+    world.reply(text_reply("惨禍が起るこ。"));
+    say(
+        cx,
+        window,
+        &pane,
+        &format!("{link} malakt-mahoz://workspace/nothing を維持し"),
+    );
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    assert_eq!(
+        ref_names(cx, 0),
+        ["ワークスペース 家", "ワークスペース イベント"]
+    );
+    assert_eq!(
+        read(cx, |s| s.items[1].clone()),
+        Item::User("malakt-mahoz://workspace/nothing を維持し".into())
+    );
+    let message = last_message(&world);
+    assert!(
+        message.contains("[添えたワークスペース「家」]"),
+        "{message}"
+    );
+    assert!(
+        message.contains("[添えたワークスペース「イベント」]"),
+        "{message}"
+    );
+    assert!(!message.contains(&link), "{message}");
+}
+
+/// 回答と自分の発言の右クリックメニュー。文字を選んでいれば「選択をコピー」で選んだ所を、
+/// 「回答をコピー」「発言をコピー」で丸ごとをコピーする。選んでいなければ「選択をコピー」は出ない。
+#[gpui_kit::test]
+fn the_message_menu_copies_the_selection_or_the_whole_message(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestEventExt;
+    use gpui_kit::{point, Modifiers, MouseButton, VisualTestContext};
+
+    let _world = start(cx);
+    let (window, view) = open(cx, wide());
+    let _pane = open_chat(cx, window, &view);
+    let session = session(cx);
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.items.push(Item::User("れは人類普遍の原理で".into()));
+            s.items
+                .push(Item::Assistant("子孫のために諸国民との協和に".into()));
+            cx.notify();
+        })
+    });
+    ui(cx, window, |_, _| {});
+
+    let bounds = |cx: &mut TestAppContext, id: (&'static str, usize)| {
+        let mut b = None;
+        ui(cx, window, |window, _| b = Some(window.find(id).bounds()));
+        b.unwrap()
+    };
+    let right_click = |cx: &mut TestAppContext, at: Point<Pixels>| {
+        let mut v = VisualTestContext::from_window(window, cx);
+        v.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        v.run_until_parked();
+    };
+    let has = |cx: &mut TestAppContext, label: &str| {
+        let mut found = false;
+        ui(cx, window, |window, _| {
+            found = window.try_find_by_label(label).is_some()
+        });
+        found
+    };
+    let pick = |cx: &mut TestAppContext, label: &str| {
+        ui(cx, window, |window, cx| {
+            let center = window.find_by_label(label).bounds().center();
+            window.pointer_move(center, None, cx);
+            window.pointer_down(center, MouseButton::Left, cx);
+            window.pointer_up(center, MouseButton::Left, cx);
+        });
+    };
+    let clipboard =
+        |cx: &mut TestAppContext| cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
+
+    // 選んでいないときは、丸ごとのコピーだけ
+    let user = bounds(cx, ("ai-user", 0));
+    right_click(cx, user.center());
+    assert!(has(cx, "発言をコピー"));
+    assert!(!has(cx, "選択をコピー"));
+    pick(cx, "発言をコピー");
+    assert_eq!(clipboard(cx).as_deref(), Some("れは人類普遍の原理で"));
+
+    // 回答の頭の方だけを選んで、右クリックする
+    let reply = bounds(cx, ("ai-assistant", 1));
+    let (from, to) = (
+        point(reply.left() + px(6.), reply.center().y),
+        point(reply.left() + px(60.), reply.center().y),
+    );
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    v.update(|window, cx| window.render_frame(cx));
+    v.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    v.update(|window, cx| window.render_frame(cx));
+    v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    let picked = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            gpui_kit::base::TextSelection::selected_text(window, cx)
+        })
+        .unwrap();
+    let picked = picked.trim().to_owned();
+    assert!(!picked.is_empty() && picked != "子孫のために諸国民との協和に");
+    right_click(cx, to);
+    assert!(has(cx, "選択をコピー"));
+    assert!(has(cx, "回答をコピー"));
+    pick(cx, "選択をコピー");
+    assert_eq!(clipboard(cx), Some(picked));
+
+    right_click(cx, to);
+    pick(cx, "回答をコピー");
+    assert_eq!(
+        clipboard(cx).as_deref(),
+        Some("子孫のために諸国民との協和に")
+    );
+}
+
+/// ワークスペースのリンクは、数で断らずに全部添えられる。
+#[gpui_kit::test]
+fn workspace_links_attach_without_a_limit(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let s = session(cx);
+    cx.update(|cx| s.update(cx, |s, cx| s.set_arrange(false, cx)));
+    let ids: Vec<String> = (0..5)
+        .map(|i| new_workspace(cx, None, &format!("場所{i}")))
+        .collect();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let links: Vec<String> = ids.iter().map(|id| malakt_core::wslink::url(id)).collect();
+    world.reply(text_reply("自覚する。"));
+    say(cx, window, &pane, &format!("{} を維持し", links.join(" ")));
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    assert_eq!(
+        ref_names(cx, 0),
+        [
+            "ワークスペース 場所0",
+            "ワークスペース 場所1",
+            "ワークスペース 場所2",
+            "ワークスペース 場所3",
+            "ワークスペース 場所4"
+        ]
+    );
+    assert_eq!(
+        read(cx, |s| s.items[1].clone()),
+        Item::User("を維持し".into())
+    );
+    assert!(read(cx, |s| s.error.clone()).is_none());
+    let message = last_message(&world);
+    for i in 0..5 {
+        assert!(
+            message.contains(&format!("[添えたワークスペース「場所{i}」]")),
+            "{message}"
+        );
+    }
+    for link in &links {
+        assert!(!message.contains(link.as_str()), "{message}");
+    }
+}
+
+/// 繰り返しのタスクに AI への指示を書き、次の回を作る。返すのは作った回のタスク。
+fn repeated_copy(cx: &mut TestAppContext, instruction: &str) -> String {
+    use malakt_core::repeat::Rule;
+    // 元のタスクは AI の整理に回さない。作った回が整理に回らないことは、整理をオンにして確かめる
+    let arrange = session(cx);
+    cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(false, cx)));
+    let task = new_task(cx, "は平和を維持し");
+    cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(true, cx)));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .set_repeat(&task, Some(&Rule::weekly("2099-11-30")), "2099-11-27 12:00")
+                .unwrap();
+            db.store
+                .set_repeat_ai(&task, instruction, "2099-11-27 12:00")
+                .unwrap();
+            // 時刻が来た（アプリの見張りと同じ入口）
+            assert!(db.sweep_repeats("2099-12-07 00:00"));
+            let copy = db.store.repeat_ai_jobs().unwrap()[0].task_id.clone();
+            cx.notify();
+            copy
+        })
+    })
+}
+
+/// 繰り返しで次の回を作ると、AI が指示を実行して、結果をその回のタスクにコメントする。
+/// 会話には混ぜず、実行の記録に残す。
+#[gpui_kit::test]
+fn a_repeat_runs_its_ai_instruction_on_the_new_copy(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let draft = "## この憲法を\n- 決意したわれらは";
+    // 作った回の ID は、作るまで分からない。AI の返事は、行列の先頭のタスクに書く
+    let replies = world.replies.clone();
+    let copy = {
+        let copy = repeated_copy(cx, "て自由のもたらす恵沢を確");
+        replies.lock().unwrap().push_back(Ok(tool_reply(
+            "t1",
+            "add_comment",
+            json!({"task_id": copy, "body": draft}),
+        )));
+        world.reply(text_reply("下書きをコメントしました。"));
+        copy
+    };
+    // 返事を用意してから、AI が動き出す
+    cx.update(|cx| db::shared(cx).update(cx, |_, cx| cx.notify()));
+    wait(cx, "権が国民に存する", |s| {
+        s.runs.iter().any(|r| r.kind == RunKind::Repeat)
+    });
+    let message = world.sent()[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        message.contains("指示: て自由のもたらす恵沢を確"),
+        "{message}"
+    );
+    assert!(message.contains(&format!("（id: {copy}）")), "{message}");
+    assert_eq!(comments_of(cx, &copy), vec![draft.to_owned()]);
+    let actor = cx.update(|cx| {
+        db::shared(cx).read(cx).store.comments(&copy).unwrap()[0]
+            .actor
+            .clone()
+    });
+    assert_eq!(actor.badge().as_deref(), Some("定期実行"));
+    let run = read(cx, |s| s.runs.last().cloned().unwrap());
+    assert_eq!(run.tasks, vec![(copy.clone(), "は平和を維持し".into())]);
+    assert_eq!(run.error, None);
+    assert!(read(cx, |s| s.items.is_empty()), "を愛する諸国民の公正と信");
+    // 行列は空になり、もう一度は動かない
+    assert!(cx.update(|cx| db::shared(cx)
+        .read(cx)
+        .store
+        .repeat_ai_jobs()
+        .unwrap()
+        .is_empty()));
+}
+
+/// ロックしている間も、時刻が来たら次の回を作り、AI が指示を実行してコメントする。ロックはそのまま。
+#[gpui_kit::test]
+fn a_repeat_runs_its_ai_instruction_while_locked(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            malakt_core::lock::enable(&mut db.store).unwrap()
+        });
+        db::lock_now(cx);
+    });
+    assert!(!cx.update(|cx| db::shared(cx).read(cx).unlocked));
+
+    let draft = "## この憲法を\n- 決意したわれらは";
+    let replies = world.replies.clone();
+    let copy = repeated_copy(cx, "て自由のもたらす恵沢を確");
+    replies.lock().unwrap().push_back(Ok(tool_reply(
+        "t1",
+        "add_comment",
+        json!({"task_id": copy, "body": draft}),
+    )));
+    world.reply(text_reply("下書きをコメントしました。"));
+    cx.update(|cx| db::shared(cx).update(cx, |_, cx| cx.notify()));
+    wait(cx, "権が国民に存する", |s| {
+        s.runs.iter().any(|r| r.kind == RunKind::Repeat)
+    });
+    assert_eq!(comments_of(cx, &copy), vec![draft.to_owned()]);
+    assert_eq!(read(cx, |s| s.runs.last().cloned().unwrap()).error, None);
+    assert!(cx.update(|cx| db::shared(cx)
+        .read(cx)
+        .store
+        .repeat_ai_jobs()
+        .unwrap()
+        .is_empty()));
+    assert!(
+        !cx.update(|cx| db::shared(cx).read(cx).unlocked),
+        "が起ることのな"
+    );
+}
+
+/// API キーがなければ通信せず、失敗として残す。キーを入れてやり直すと実行する。
+#[gpui_kit::test]
+fn a_repeat_without_a_key_fails_and_can_be_retried(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let copy = repeated_copy(cx, "て自由のもたらす恵沢を確");
+    wait(cx, "原理であり", |s| {
+        s.runs.iter().any(|r| r.kind == RunKind::Repeat)
+    });
+    assert!(world.sent().is_empty());
+    let run = read(cx, |s| s.runs.last().cloned().unwrap());
+    let error = run.error.clone().unwrap();
+    assert!(error.contains("API キーが設定されていない"), "{error}");
+    assert!(!run.seen, "一切の憲法法令及び詔勅");
+    let jobs = cx.update(|cx| db::shared(cx).read(cx).store.repeat_ai_jobs().unwrap());
+    assert!(jobs[0].failed);
+
+    world.keys.set(Provider::Claude, "k").unwrap();
+    world.reply(tool_reply(
+        "t1",
+        "add_comment",
+        json!({"task_id": copy, "body": "下書き"}),
+    ));
+    world.reply(text_reply("行動しわれ。"));
+    let session = session(cx);
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.refresh_key(cx);
+        })
+    });
+    cx.run_until_parked();
+    // 失敗したものは、頼まれるまで動かない
+    assert!(world.sent().is_empty());
+    cx.update(|cx| session.update(cx, |s, cx| s.retry_run(&run.id, cx)));
+    wait(cx, "制と隷従圧迫と偏", |s| {
+        s.runs.iter().filter(|r| r.kind == RunKind::Repeat).count() == 2
+    });
+    assert_eq!(comments_of(cx, &copy), vec!["下書き".to_owned()]);
+    assert_eq!(read(cx, |s| s.runs.last().unwrap().error.clone()), None);
+}
+
+/// 定期実行は、指示が頼んだコマンドを確認なしで実行する。削除はしない。
+#[gpui_kit::test]
+fn a_repeat_run_runs_commands_without_asking_and_never_deletes(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let replies = world.replies.clone();
+    let copy = repeated_copy(cx, "PR 由のも");
+    replies.lock().unwrap().push_back(Ok(tool_reply(
+        "t1",
+        "run_shell",
+        json!({"command": "echo repeat-ran"}),
+    )));
+    world.reply(tool_reply("t2", "delete_task", json!({"id": copy})));
+    world.reply(text_reply("PR を作りました。"));
+    cx.update(|cx| db::shared(cx).update(cx, |_, cx| cx.notify()));
+    wait(cx, "権が国民に存する", |s| {
+        s.runs.iter().any(|r| r.kind == RunKind::Repeat)
+    });
+    assert!(read(cx, |s| s.pending.is_none()));
+    let sent = world.sent();
+    assert_eq!(sent.len(), 3);
+    let first = sent[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(first.contains("確認なしで実行できます"), "{first}");
+    let ran = &sent[1].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert_ne!(ran["is_error"], true, "{ran}");
+    assert!(
+        ran["content"].as_str().unwrap().contains("repeat-ran"),
+        "{ran}"
+    );
+    let refused = &sent[2].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert_eq!(refused["is_error"], true, "{refused}");
+    assert_eq!(
+        refused["content"],
+        "定期実行とルーティンからは、削除と取り込みはできません"
+    );
+    assert!(cx.update(|cx| db::shared(cx).read(cx).store.task(&copy).is_ok()));
+}
+
+/// 定期実行を途中で止めても、指示はなくならない。記録の「やり直す」で、もう一度実行できる。
+#[gpui_kit::test]
+fn a_stopped_repeat_keeps_its_instruction_for_a_retry(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.refresh_key(cx)));
+    cx.run_until_parked();
+    // 回を作ると、すぐに実行が始まる。返事を待っている間に止める
+    let copy = repeated_copy(cx, "て自由のもたらす恵沢を確");
+    assert!(read(cx, |s| s.busy), "ることのないやうに");
+    cx.update(|cx| session.update(cx, |s, cx| s.stop(cx)));
+    cx.run_until_parked();
+    let run = read(cx, |s| s.runs.last().cloned().unwrap());
+    assert_eq!(run.kind, RunKind::Repeat);
+    assert_eq!(run.error.as_deref(), Some("中止しました"));
+    let jobs = cx.update(|cx| db::shared(cx).read(cx).store.repeat_ai_jobs().unwrap());
+    assert_eq!(jobs.len(), 1, "はかかる原理に基");
+    assert!(jobs[0].failed, "に由来しその権力は国");
+
+    world.reply(tool_reply(
+        "t1",
+        "add_comment",
+        json!({"task_id": copy, "body": "下書き"}),
+    ));
+    world.reply(text_reply("行動しわれ。"));
+    cx.update(|cx| session.update(cx, |s, cx| s.retry_run(&run.id, cx)));
+    wait(cx, "制と隷従圧迫と偏", |s| {
+        s.runs.iter().filter(|r| r.kind == RunKind::Repeat).count() == 2
+    });
+    assert_eq!(comments_of(cx, &copy), vec!["下書き".to_owned()]);
+    assert!(cx.update(|cx| db::shared(cx)
+        .read(cx)
+        .store
+        .repeat_ai_jobs()
+        .unwrap()
+        .is_empty()));
+}
+
+/// やり直している最中に、同じ記録の「やり直す」をもう一度押しても、止めたあとに勝手に動き出さない。
+#[gpui_kit::test]
+fn retrying_a_running_repeat_does_not_restart_it_after_a_stop(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.refresh_key(cx)));
+    cx.run_until_parked();
+    repeated_copy(cx, "て自由のもたらす恵沢を確");
+    cx.update(|cx| session.update(cx, |s, cx| s.stop(cx)));
+    cx.run_until_parked();
+    let run = read(cx, |s| s.runs.last().cloned().unwrap());
+
+    // やり直す → 実行中にもう一度やり直す → 止める
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.retry_run(&run.id, cx);
+            assert!(s.busy, "民の公正と信義に信頼し");
+            s.retry_run(&run.id, cx);
+            s.stop(cx);
+        })
+    });
+    cx.run_until_parked();
+    assert!(read(cx, |s| !s.busy), "を排除する");
+    let jobs = cx.update(|cx| db::shared(cx).read(cx).store.repeat_ai_jobs().unwrap());
+    assert_eq!(jobs.len(), 1);
+    assert!(jobs[0].failed, "厳粛な信託によるものであつて");
+    assert_eq!(
+        read(cx, |s| s
+            .runs
+            .iter()
+            .filter(|r| r.kind == RunKind::Repeat)
+            .count()),
+        2
+    );
+}
+
+fn schedules_in(
+    cx: &mut TestAppContext,
+    workspace: Option<&str>,
+) -> Vec<malakt_core::schedule::Schedule> {
+    cx.update(|cx| db::shared(cx).read(cx).store.schedules(workspace).unwrap())
+}
+
+/// ワークスペースの設定に重ねた一覧で定時タスクを足し、タイトルと AI への指示をその場で書く。
+/// 時刻が来ると、そのワークスペースに新しいタスクを作り、AI が指示を実行してコメントする。
+/// 作ったタスクは AI の整理に回さない。
+#[gpui_kit::test]
+fn a_schedule_makes_a_new_task_and_runs_its_ai_instruction(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let arrange = session(cx);
+    cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(true, cx)));
+    let workspace = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let w = db.store.create_workspace(None, "支配").unwrap();
+            cx.notify();
+            w.id
+        })
+    });
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_workspace_settings(&workspace, window, cx)
+        });
+    });
+    ui(cx, window, |window, cx| window.click("ws-schedules", cx));
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).sub_modal,
+            Some(malakt_mahoz::state::SubModal::Schedules)
+        )
+    });
+    // 足すと「新規定時タスク」が開き、タイトルを全部選んでいるので、そのまま打ち替えられる
+    ui(cx, window, |window, cx| window.click("schedule-add", cx));
+    cx.run_until_parked();
+    assert_eq!(
+        schedules_in(cx, Some(&workspace))[0].title,
+        "新規定時タスク"
+    );
+    name_keeps_apart(cx, window, "schedule-title", ("schedule-state", 0usize));
+    ui(cx, window, |window, _| window.activate_window());
+    ui(cx, window, |window, cx| window.input("は平和を維持し", cx));
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    ui(cx, window, |window, cx| window.click("schedule-ai", cx));
+    ui(cx, window, |window, cx| {
+        window.input("て自由のもたらす恵沢を確", cx)
+    });
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    let made = schedules_in(cx, Some(&workspace)).remove(0);
+    assert_eq!(made.title, "は平和を維持し");
+    assert_eq!(made.ai, "て自由のもたらす恵沢を確");
+    assert!(
+        made.rule.label().starts_with("毎週 "),
+        "{}",
+        made.rule.label()
+    );
+    assert!(schedules_in(cx, None).is_empty());
+    // 状態のメニューで止めて、また動かす
+    ui(cx, window, |window, cx| {
+        window.click(("schedule-state", 0usize), cx)
+    });
+    pick_item(cx, window, "停止");
+    assert!(!schedules_in(cx, Some(&workspace))[0].enabled);
+    ui(cx, window, |window, cx| {
+        window.click(("schedule-state", 0usize), cx)
+    });
+    pick_item(cx, window, "有効");
+    assert!(schedules_in(cx, Some(&workspace))[0].enabled);
+    // Esc で重ねた一覧だけを閉じる
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.sub_modal, None);
+        assert!(matches!(
+            v.modal,
+            malakt_mahoz::state::Modal::WorkspaceSettings(_)
+        ));
+    });
+
+    // 時刻が来た（アプリの見張りと同じ入口）
+    let draft = "## この憲法を\n- 決意したわれらは";
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            assert!(db.sweep_repeats(&made.next_at));
+            db.store.repeat_ai_jobs().unwrap()[0].task_id.clone()
+        })
+    });
+    world.reply(tool_reply(
+        "t1",
+        "add_comment",
+        json!({"task_id": task, "body": draft}),
+    ));
+    world.reply(text_reply("下書きをコメントしました。"));
+    cx.update(|cx| db::shared(cx).update(cx, |_, cx| cx.notify()));
+    wait(cx, "権が国民に存する", |s| {
+        s.runs.iter().any(|r| r.kind == RunKind::Repeat)
+    });
+    let created = cx.update(|cx| db::shared(cx).read(cx).store.task(&task).unwrap());
+    assert_eq!(created.title, "は平和を維持し");
+    assert_eq!(created.workspace_id.as_deref(), Some(workspace.as_str()));
+    assert_eq!(created.created_by, malakt_core::Actor::Schedule);
+    assert_eq!(comments_of(cx, &task), vec![draft.to_owned()]);
+    // AI に渡ったのは指示の実行だけ（整理には回っていない）
+    assert_eq!(world.sent().len(), 2);
+    let message = world.sent()[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        message.contains("指示: て自由のもたらす恵沢を確"),
+        "{message}"
+    );
+    // 次の週も、別のタスクを作る
+    let next = schedules_in(cx, Some(&workspace))[0].next_at.clone();
+    assert_ne!(next, made.next_at);
+}
+
+/// 起動したときの AI のおすすめを出し、待つ。
+fn offer_ai(cx: &mut TestAppContext, view: &Entity<MainView>) {
+    cx.update(|cx| view.update(cx, |view, cx| view.offer_ai(cx)));
+    cx.run_until_parked();
+}
+
+/// API キーがないまま起動すると、AI のおすすめが出る。「AI bot を開く」で右にチャットが開き、
+/// そこから API キーの設定に進める。
+#[gpui_kit::test]
+fn the_ai_promo_opens_the_chat_without_a_key(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, view) = open(cx, wide());
+    offer_ai(cx, &view);
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-promo-open").visible());
+        assert!(window.find("ai-promo-never").visible());
+        assert!(window.find("modal-cancel").visible());
+    });
+
+    ui(cx, window, |window, cx| window.click("ai-promo-open", cx));
+    let pane = cx.update(|cx| {
+        let view = view.read(cx);
+        assert_eq!(view.modal, malakt_mahoz::Modal::None);
+        assert!(view.ai_open);
+        view.ai_pane.clone().expect("チャットが開く")
+    });
+    ui(cx, window, |window, cx| window.click("ai-empty-key", cx));
+    assert!(cx.update(|cx| pane.read(cx).settings_open));
+    // 調べただけで、通信はしない
+    assert!(world.sent().is_empty());
+    assert!(world.fetched.lock().unwrap().is_empty());
+}
+
+/// 「今後は表示しない」に印を付けると、次の起動から出ない。キャンセルと Esc は 1 回閉じるだけ。
+#[gpui_kit::test]
+fn the_ai_promo_can_be_hidden_for_good(cx: &mut TestAppContext) {
+    let _world = start(cx);
+    let (window, view) = open(cx, wide());
+    let hidden = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .setting(malakt_mahoz::state::AI_PROMO_SETTING)
+                .unwrap()
+        })
+    };
+
+    // キャンセルは閉じるだけで、次の起動でまた出る
+    offer_ai(cx, &view);
+    ui(cx, window, |window, cx| window.click("modal-cancel", cx));
+    cx.update(|cx| {
+        assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None);
+        assert!(!view.read(cx).ai_open);
+    });
+    assert_eq!(hidden(cx), None);
+    offer_ai(cx, &view);
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None));
+
+    // 印を付けると、すぐ保存する。外し直せば、また出る
+    offer_ai(cx, &view);
+    ui(cx, window, |window, cx| window.click("ai-promo-never", cx));
+    assert_eq!(hidden(cx).as_deref(), Some("1"));
+    ui(cx, window, |window, cx| window.click("ai-promo-never", cx));
+    assert_eq!(hidden(cx), None);
+    ui(cx, window, |window, cx| window.click("ai-promo-never", cx));
+    assert!(cx.update(|cx| view.read(cx).ai_promo_never));
+    ui(cx, window, |window, cx| window.click("modal-cancel", cx));
+    assert_eq!(hidden(cx).as_deref(), Some("1"));
+
+    offer_ai(cx, &view);
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None));
+}
+
+/// API キーがあれば（AI を使っていれば）、おすすめは出ない。
+#[gpui_kit::test]
+fn the_ai_promo_stays_hidden_with_a_key(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world
+        .keys
+        .set(Provider::Claude, "sk-ant-test-12345678")
+        .unwrap();
+    let (_window, view) = open(cx, wide());
+    offer_ai(cx, &view);
+    assert!(matches!(
+        read(cx, |s| s.key.clone()),
+        KeyState::Present { .. }
+    ));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None));
+}
+
+/// ロックしているあいだは出さず、解除したら出す。
+#[gpui_kit::test]
+fn the_ai_promo_waits_for_the_unlock(cx: &mut TestAppContext) {
+    let _world = start(cx);
+    let (_window, view) = open(cx, wide());
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            malakt_core::lock::enable(&mut db.store).unwrap()
+        })
+    });
+    cx.update(db::lock_now);
+    cx.run_until_parked();
+    offer_ai(cx, &view);
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None));
+
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.unlocked = true;
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
+}
+
+/// 開いているメニューの中の、`label` の項目を押す。
+fn pick_item(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
+    use gpui_kit::test::TestEventExt;
+    use gpui_kit::MouseButton;
+    ui(cx, window, |window, cx| {
+        let center = window.find_by_label(label).bounds().center();
+        window.pointer_move(center, None, cx);
+        window.pointer_down(center, MouseButton::Left, cx);
+        window.pointer_up(center, MouseButton::Left, cx);
+    });
+}
+
+/// 定時タスクの雛形には、タスクの詳細と同じ項目を画面から入れられ、作るタスクに入る。
+#[gpui_kit::test]
+fn a_schedule_template_takes_every_task_field_from_the_screen(cx: &mut TestAppContext) {
+    start(cx);
+    let workspace = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let w = db.store.create_workspace(None, "いや").unwrap();
+            cx.notify();
+            w.id
+        })
+    });
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_workspace_settings(&workspace, window, cx)
+        });
+    });
+    ui(cx, window, |window, cx| window.click("ws-schedules", cx));
+    ui(cx, window, |window, cx| window.click("schedule-add", cx));
+    cx.run_until_parked();
+    ui(cx, window, |window, _| window.activate_window());
+    ui(cx, window, |window, cx| window.input("信託によるも", cx));
+    ui(cx, window, |window, cx| window.press("enter", cx));
+
+    // URL は空白で区切っていくつも貼れる
+    ui(cx, window, |window, cx| {
+        window.click("schedule-url-input", cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.input("https://qcfnxa85.example/ b.example/x", cx)
+    });
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    // 状態・優先度・開始日・進捗はメニューで選ぶ
+    ui(cx, window, |window, cx| window.click("schedule-status", cx));
+    pick_item(cx, window, "進行中");
+    ui(cx, window, |window, cx| {
+        window.click("schedule-priority", cx)
+    });
+    pick_item(cx, window, "高");
+    ui(cx, window, |window, cx| window.click("schedule-start", cx));
+    pick_item(cx, window, "翌日");
+    ui(cx, window, |window, cx| {
+        window.click("schedule-percent", cx)
+    });
+    pick_item(cx, window, "50%");
+    // 説明・ラベル・サブタスクはその場で書く
+    ui(cx, window, |window, cx| {
+        window.click("schedule-description", cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.input("の憲法を確定する", cx)
+    });
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    ui(cx, window, |window, cx| {
+        window.click("schedule-category-input", cx)
+    });
+    ui(cx, window, |window, cx| window.input("惨禍", cx));
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    ui(cx, window, |window, cx| {
+        window.click("schedule-subtask-input", cx)
+    });
+    ui(cx, window, |window, cx| window.input("由のもたらす恵", cx));
+    ui(cx, window, |window, cx| window.press("enter", cx));
+
+    let made = schedules_in(cx, Some(&workspace)).remove(0);
+    assert_eq!(made.title, "信託によるも");
+    let t = &made.task;
+    assert_eq!(t.urls, ["https://qcfnxa85.example/", "https://b.example/x"]);
+    assert_eq!(t.status, Status::InProcess);
+    assert_eq!(t.priority, Some(1));
+    assert_eq!(t.start_days, Some(1));
+    assert_eq!(t.percent, 50);
+    assert_eq!(t.description.as_deref(), Some("の憲法を確定する"));
+    assert_eq!(t.categories, Some(vec!["惨禍".to_owned()]));
+    assert_eq!(t.subtasks, ["由のもたらす恵"]);
+
+    // URL の ✕ で外せる
+    ui(cx, window, |window, cx| {
+        window.click(("schedule-url-remove", 1usize), cx)
+    });
+    assert_eq!(
+        schedules_in(cx, Some(&workspace))[0].task.urls,
+        ["https://qcfnxa85.example/"]
+    );
+
+    // 添付は、選んだファイルを雛形に付ける
+    let dir = std::env::temp_dir().join(format!("malakt-schedule-ui-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("の行.txt");
+    std::fs::write(&path, b"abc").unwrap();
+    // 開いている定時タスクの上に落とすと添付になる
+    drop_on(cx, window, "schedule-attach", vec![path.clone()]);
+    cx.run_until_parked();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    // 時刻が来ると、雛形のとおりのタスクを作る
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            assert!(db.sweep_repeats(&made.next_at));
+            let made = db.store.schedule(&made.id).unwrap();
+            let list = db
+                .store
+                .tasks(
+                    Scope::Workspace(&workspace),
+                    &TaskFilter {
+                        include_descendants: false,
+                        open_only: true,
+                        assignee_id: None,
+                        query: Some("信託".into()),
+                    },
+                )
+                .unwrap();
+            assert_ne!(made.next_at, "");
+            list[0].clone()
+        })
+    });
+    assert_eq!(task.urls, ["https://qcfnxa85.example/"]);
+    assert_eq!(task.status, Status::InProcess);
+    assert_eq!(task.description, "の憲法を確定する");
+    assert_eq!(task.categories, ["惨禍"]);
+    assert_eq!(task.percent, 50);
+    assert!(task.start.is_some());
+    cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        assert_eq!(store.subtasks(&task.id).unwrap()[0].title, "由のもたらす恵");
+        assert_eq!(store.attachments(&task.id).unwrap()[0].name, "の行.txt");
+    });
+}
+
+/// 小さな PNG。
+fn tiny_png() -> Vec<u8> {
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 3, image::Rgb([200, 30, 30])))
+        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .unwrap();
+    out
+}
+
+/// ファイルを、その id の要素の上に落とす。
+fn drop_on(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+    paths: Vec<std::path::PathBuf>,
+) {
+    use gpui_kit::{ExternalPaths, FileDropEvent, PlatformInput};
+    let id = id.into();
+    ui(cx, window, |window, cx| {
+        let position = window.find(id).bounds().center();
+        window.dispatch_event(
+            PlatformInput::FileDrop(FileDropEvent::Entered {
+                position,
+                paths: ExternalPaths(paths.into()),
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            PlatformInput::FileDrop(FileDropEvent::Submit { position }),
+            cx,
+        );
+    });
+}
+
+/// ファイルをチャットの入力欄の上に落とす。
+fn drop_files(cx: &mut TestAppContext, window: AnyWindowHandle, paths: Vec<std::path::PathBuf>) {
+    drop_on(cx, window, "ai-input", paths);
+}
+
+/// 画像やファイルは、ドロップ・貼り付けで入力欄に添えられ、送ると AI にその形式で渡る。
+/// 会話を開き直しても、置いた中身から読み直して渡す。
+#[gpui_kit::test]
+fn files_are_attached_by_drop_and_paste(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.set_arrange(false, cx)));
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let dir = tempfile::tempdir().unwrap();
+    let photo = dir.path().join("写真.png");
+    std::fs::write(&photo, tiny_png()).unwrap();
+    let memo = dir.path().join("メモ.txt");
+    std::fs::write(&memo, "久の平和を").unwrap();
+    let song = dir.path().join("迫.mp3");
+    std::fs::write(&song, [0xFF, 0xFB, 0x90, 0, 1, 2, 3]).unwrap();
+
+    // ドロップで添える
+    drop_files(cx, window, vec![photo.clone(), memo.clone()]);
+    wait(cx, "を排除する日本", |s| {
+        s.files.len() == 2 && !s.files_loading()
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-file", 0usize)).visible());
+        assert!(window.find(("ai-file", 1usize)).visible());
+    });
+
+    // コピーした画像を貼り付けると、文字は入らずに添えられる
+    ui(cx, window, |window, cx| {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(
+            &gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, tiny_png()),
+        ));
+        pane.update(cx, |pane, cx| pane.focus_input(window, cx));
+        window.press("secondary-v", cx);
+    });
+    wait(cx, "国民に存することを宣", |s| {
+        s.files.len() == 3 && !s.files_loading()
+    });
+    assert_eq!(read(cx, |s| s.files[2].name.clone()), "貼り付けた画像.png");
+    // 画像のチップを押すと、ウィンドウの上に大きく出る。拡大でき、Esc で閉じて AI bot は開いたまま
+    ui(cx, window, |window, cx| {
+        window.click(("ai-file-open", 2usize), cx)
+    });
+    ui(cx, window, |window, cx| {
+        let viewer = malakt_mahoz::image_view::opened(window, cx).expect("法を確定するそ");
+        assert!(window.find("image-view-picture").visible());
+        let viewport = window.viewport_size();
+        assert!(viewer.read(cx).fits());
+        let before = viewer.read(cx).scale(viewport);
+        window.click("image-zoom-in", cx);
+        assert!(viewer.read(cx).scale(viewport) > before);
+        window.click("image-fit", cx);
+        assert!(viewer.read(cx).fits());
+        window.press("escape", cx);
+    });
+    ui(cx, window, |window, cx| {
+        assert!(!malakt_mahoz::image_view::is_open(window, cx));
+        assert!(window.find(("ai-file", 2usize)).visible());
+    });
+    assert!(cx.update(|cx| view.read(cx).ai_open));
+    // × で外せる
+    ui(cx, window, |window, cx| {
+        window.click(("ai-file-remove", 2usize), cx)
+    });
+    assert_eq!(read(cx, |s| s.files.len()), 2);
+    // 中身を渡せない形式も添えられる
+    drop_files(cx, window, vec![song.clone()]);
+    wait(cx, "を排除する日本", |s| {
+        s.files.len() == 3 && !s.files_loading()
+    });
+
+    world.reply(text_reply("挙された国会。"));
+    say(cx, window, &pane, "利は国民？");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 3);
+    let items = read(cx, |s| s.items.clone());
+    let Item::Files(shown) = &items[0] else {
+        panic!("普遍の原理でありこの憲法はか: {items:?}");
+    };
+    let names: Vec<&str> = shown.iter().map(|f| f.name.as_ref()).collect();
+    assert_eq!(names, ["写真.png", "メモ.txt", "迫.mp3"]);
+    assert!(shown[0].image && !shown[1].image);
+    assert_eq!(items[1], Item::User("利は国民？".into()));
+    assert!(read(cx, |s| s.files.is_empty()));
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-sent-file", 0usize)).visible());
+    });
+    // 送った画像も押すと大きく出て、× で閉じる
+    ui(cx, window, |window, cx| {
+        window.click(("ai-sent-file", 0usize), cx)
+    });
+    ui(cx, window, |window, cx| {
+        let viewer = malakt_mahoz::image_view::opened(window, cx).expect("法を確定するそ");
+        assert_eq!(viewer.read(cx).path(), shown[0].path);
+        window.click("image-view-close", cx);
+    });
+    ui(cx, window, |window, cx| {
+        assert!(!malakt_mahoz::image_view::is_open(window, cx));
+    });
+
+    let content = world.sent()[0].2["messages"][0]["content"].clone();
+    assert_eq!(content[0]["type"], "image");
+    assert_eq!(content[0]["source"]["media_type"], "image/png");
+    assert_eq!(content[1]["type"], "document");
+    assert_eq!(content[1]["source"]["data"], "久の平和を");
+    let text = content[2]["text"].as_str().unwrap();
+    assert!(text.contains("「迫.mp3」（audio/mpeg"), "{text}");
+    assert!(text.contains("利は国民？"), "{text}");
+    // 中身は決めた場所に写してある
+    let stored = shown[0].path.clone();
+    assert!(stored.starts_with(world.files.path()), "{stored:?}");
+    assert_eq!(std::fs::read(&stored).unwrap(), tiny_png());
+
+    // 新しい会話にしてから開き直しても、画像は置いた中身から渡る
+    let first = read(cx, |s| s.chats[0].id.clone());
+    cx.update(|cx| session.update(cx, |s, cx| s.clear(cx)));
+    cx.update(|cx| session.update(cx, |s, cx| s.open_chat(&first, cx)));
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "厳粛な信");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 5);
+    let content = world.sent()[1].2["messages"][0]["content"].clone();
+    assert_eq!(content[0]["type"], "image");
+    assert_eq!(content[1]["source"]["data"], "久の平和を");
+
+    // 会話を消すと、置いた中身も消える
+    cx.update(|cx| session.update(cx, |s, cx| s.delete_chat(&first, cx)));
+    assert!(!stored.exists());
+}
+
+fn ollama_text(text: &str) -> Value {
+    json!({"done": true, "done_reason": "stop", "message": {"role": "assistant", "content": text}})
+}
+
+/// 「設定」でサービスを「ローカル AI」にする。
+fn choose_local(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>) {
+    open_settings(cx, window, pane);
+    pick_service(cx, window, Provider::Local);
+    wait(cx, "によつて再び戦争の惨", |s| !s.local_searching);
+}
+
+/// ローカル AI を選ぶと手元の Ollama を見つけ、キーなしで最初のモデルを使う。
+/// Ollama の API に、ツールと、送る分が入る長さ（num_ctx）を付けて送る。
+#[gpui_kit::test]
+fn local_ai_finds_ollama_and_works_without_a_key(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.ollama();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    choose_local(cx, window, &pane);
+
+    let (server, model, key) = read(cx, |s| {
+        (s.local_server.clone(), s.model().to_owned(), s.key.clone())
+    });
+    let server = server.expect("Ollama 本国民は正");
+    assert_eq!(server.kind, malakt_ai::local::Kind::Ollama);
+    assert_eq!(server.base, "http://127.0.0.1:11434");
+    assert_eq!(model, "qwen3:8b");
+    assert!(matches!(
+        key,
+        KeyState::Present {
+            source: Source::None,
+            ..
+        }
+    ));
+    // 見つけたサーバーが出て、キーの入力欄は「任意」
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-local-server", 0usize)).visible());
+        assert!(window.find("ai-key-input").visible());
+        assert!(window.try_find("ai-key-state").is_none());
+    });
+    // ツールを使えるモデルには印が付く
+    assert_eq!(
+        read(cx, |s| s.model_abilities("qwen3:8b")),
+        vec![("wrench", "ツール")]
+    );
+    assert_eq!(
+        read(cx, |s| s.model_abilities("gemma3:4b")),
+        vec![("image", "画像")]
+    );
+    // 考える深さは、モデルが選べるものだけ
+    assert!(read(cx, |s| s.effort_allowed(Effort::High)));
+    assert!(!read(cx, |s| s.effort_allowed(Effort::Max)));
+
+    world.reply(ollama_text("つて平和を"));
+    say(cx, window, &pane, "法法");
+    wait(cx, "じて行動し", |s| !s.busy);
+    let (url, headers, body) = world.sent()[0].clone();
+    assert_eq!(url, "http://127.0.0.1:11434/api/chat");
+    assert!(headers.is_empty(), "の行為によつて: {headers:?}");
+    assert_eq!(body["model"], "qwen3:8b");
+    assert_eq!(body["stream"], false);
+    assert!(body["tools"].as_array().is_some_and(|t| !t.is_empty()));
+    // ツールの説明が入る長さで、モデルの上限より短い
+    let num_ctx = body["options"]["num_ctx"].as_u64().unwrap();
+    assert!((16384..=40960).contains(&num_ctx), "{num_ctx}");
+    assert!(read(cx, |s| s
+        .items
+        .contains(&Item::Assistant("つて平和を".into()))));
+}
+
+/// ツールを使えないモデルでは、ツールなしで会話し、そのことをチャットに出す。
+/// 自動の処理（新しいタスクを整える）は、ツールが要るので失敗として残る。
+#[gpui_kit::test]
+fn local_models_without_tools_chat_without_them(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.ollama();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    choose_local(cx, window, &pane);
+    let chat = session(cx);
+    cx.update(|cx| chat.update(cx, |s, cx| s.set_model("gemma3:4b", cx)));
+
+    world.reply(ollama_text("できません"));
+    say(cx, window, &pane, "おける代表者を");
+    wait(cx, "じて行動し", |s| !s.busy);
+    let body = world.sent()[0].2.clone();
+    assert!(body.get("tools").is_none());
+    let system = body["messages"][0]["content"].as_str().unwrap();
+    assert!(
+        system.contains("このモデルではツールを使えません"),
+        "{system}"
+    );
+    let notices: Vec<Item> = read(cx, |s| {
+        s.items
+            .iter()
+            .filter(|i| matches!(i, Item::Notice(_)))
+            .cloned()
+            .collect()
+    });
+    assert_eq!(
+        notices,
+        vec![Item::Notice(
+            "gemma3:4b はツールを使えないので、アプリを操作せずに答えます".into()
+        )]
+    );
+    // 同じ会話では、2 回目は知らせない
+    world.reply(ollama_text("はい"));
+    say(cx, window, &pane, "厳粛な信");
+    wait(cx, "じて行動し", |s| !s.busy);
+    assert_eq!(
+        read(cx, |s| s
+            .items
+            .iter()
+            .filter(|i| matches!(i, Item::Notice(_)))
+            .count()),
+        1
+    );
+
+    // 新しいタスクを整えるのは、送らずに失敗として残る
+    let sent = world.sent().len();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let draft = TaskDraft {
+                title: "国会".into(),
+                ..Default::default()
+            };
+            db.store.create_task(None, &draft).unwrap();
+            cx.notify();
+        })
+    });
+    wait(cx, "持しようと決意した", |s| {
+        s.runs.iter().any(|r| r.kind == RunKind::Arrange)
+    });
+    let error = read(cx, |s| {
+        s.runs
+            .iter()
+            .find(|r| r.kind == RunKind::Arrange)
+            .and_then(|r| r.error.clone())
+    });
+    assert!(
+        error
+            .as_deref()
+            .is_some_and(|e| e.contains("ツールを使えないモデル")),
+        "{error:?}"
+    );
+    assert_eq!(world.sent().len(), sent);
+}
+
+/// 一覧にできることが書いていない OpenAI 互換のサーバー（vLLM など）は、まずツールを送り、
+/// 断られたらツールを外して送り直す。モデルごとに覚えて、次からは初めから外す。
+#[gpui_kit::test]
+fn tools_are_dropped_when_the_server_refuses_them(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.serve("http://127.0.0.1:8000/api/version", 404, json!({}));
+    world.serve(
+        "http://127.0.0.1:8000/v1/models",
+        200,
+        json!({"data": [{"id": "Qwen/Qwen3-8B", "owned_by": "vllm", "max_model_len": 32768}]}),
+    );
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    choose_local(cx, window, &pane);
+    let server = read(cx, |s| s.local_server.clone()).unwrap();
+    assert_eq!(server.kind, malakt_ai::local::Kind::Vllm);
+
+    world.fail("サーバーがエラーを返しました（400）。\"auto\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set");
+    world.reply(json!({"choices": [{"finish_reason": "stop", "message": {"content": "はい"}}]}));
+    say(cx, window, &pane, "法法");
+    wait(cx, "じて行動し", |s| !s.busy);
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].0, "http://127.0.0.1:8000/v1/chat/completions");
+    assert!(sent[0].2.get("tools").is_some());
+    assert!(sent[1].2.get("tools").is_none());
+    assert!(read(cx, |s| s
+        .items
+        .contains(&Item::Assistant("はい".into()))));
+    assert!(read(cx, |s| s.items.iter().any(
+        |i| matches!(i, Item::Notice(n) if n.contains("ツールを使えない"))
+    )));
+
+    world.reply(json!({"choices": [{"finish_reason": "stop", "message": {"content": "崇高"}}]}));
+    say(cx, window, &pane, "厳粛な信");
+    wait(cx, "じて行動し", |s| !s.busy);
+    assert_eq!(world.sent().len(), 3);
+    assert!(world.sent()[2].2.get("tools").is_none());
+}
+
+/// サーバーが見つからなければ、チャットと設定に理由が出る。URL を入れると、そのサーバーを使う。
+/// キーが要るサーバー（Jan など）には、入れたキーを付けて送る。
+#[gpui_kit::test]
+fn a_local_server_can_be_given_by_url_with_a_key(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    choose_local(cx, window, &pane);
+    let error = read(cx, |s| s.local_error.clone()).expect("沢を確保し政府の行為に");
+    assert!(error.contains("見つかりません"), "{error}");
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-local-error").visible());
+    });
+
+    world.serve("http://192.168.1.20:1337/api/version", 401, json!({}));
+    world.serve("http://192.168.1.20:1337/api/v1/models", 401, json!({}));
+    world.serve("http://192.168.1.20:1337/api/v0/models", 401, json!({}));
+    world.serve(
+        "http://192.168.1.20:1337/v1/models",
+        200,
+        json!({"data": [{"id": "llama3.2-3b"}]}),
+    );
+    ui(cx, window, |window, cx| {
+        window.click("ai-key-input", cx);
+        window.input("jan-secret", cx);
+        window.click("ai-key-save", cx);
+    });
+    assert_eq!(
+        world.keys.get(Provider::Local).unwrap().as_deref(),
+        Some("jan-secret")
+    );
+    ui(cx, window, |window, cx| {
+        window.click("ai-local-url", cx);
+        window.input("192.168.1.20:1337/v1", cx);
+        window.press("enter", cx);
+    });
+    wait(cx, "によつて再び戦争の惨", |s| !s.local_searching);
+    assert_eq!(
+        read(cx, |s| s.local_url.clone()),
+        "http://192.168.1.20:1337"
+    );
+    let server = read(cx, |s| s.local_server.clone()).expect("URL のサーバーを使う");
+    assert_eq!(server.base, "http://192.168.1.20:1337");
+    assert_eq!(read(cx, |s| s.local_error.clone()), None);
+    assert_eq!(read(cx, |s| s.model().to_owned()), "llama3.2-3b");
+    // URL は次の起動でも使う
+    let saved = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .setting("ai.local.url")
+            .unwrap()
+    });
+    assert_eq!(saved.as_deref(), Some("http://192.168.1.20:1337"));
+
+    world.reply(json!({"choices": [{"finish_reason": "stop", "message": {"content": "はい"}}]}));
+    say(cx, window, &pane, "法法");
+    wait(cx, "じて行動し", |s| !s.busy);
+    let (url, headers, _) = world.sent()[0].clone();
+    assert_eq!(url, "http://192.168.1.20:1337/v1/chat/completions");
+    assert!(headers.contains(&("authorization".into(), "Bearer jan-secret".into())));
+}
+
+/// AI のおすすめの「ローカル AI を使う」で、ローカル AI に切り替えてチャットを開く。
+#[gpui_kit::test]
+fn the_ai_promo_can_switch_to_local_ai(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.ollama();
+    let (window, view) = open(cx, wide());
+    offer_ai(cx, &view);
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
+    ui(cx, window, |window, cx| window.click("ai-promo-local", cx));
+    wait(cx, "によつて再び戦争の惨", |s| {
+        !s.local_searching && s.local_server.is_some()
+    });
+    cx.update(|cx| {
+        assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None);
+        assert!(view.read(cx).ai_open);
+    });
+    assert_eq!(read(cx, |s| s.provider), Provider::Local);
+    assert_eq!(read(cx, |s| s.model().to_owned()), "qwen3:8b");
+    // 手元のサーバーに聞くだけで、外には通信しない
+    assert!(world
+        .probed
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|u| u.starts_with("http://127.0.0.1:")));
+    assert!(world.fetched.lock().unwrap().is_empty());
+}
+
+/// bot ごとに名前とインストラクションが最初の指示に入り、覚えたことはメッセージに添える。
+/// bot を変えると、その bot の会話になり、戻すと前の会話が開く。
+#[gpui_kit::test]
+fn each_bot_talks_with_its_own_instructions_and_chats(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let first = store.ai_bots().unwrap().remove(0);
+    let helper = store
+        .create_ai_bot("迫と", "の行為「です」してわれらの安全と")
+        .unwrap();
+    store
+        .remember_ai_bot(&helper.id, "て自由のもたらす恵沢を確保")
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "つて平和を");
+    let system = |n: usize| {
+        world.sent()[n].2["system"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(system(0).contains("「AI bot」という名前"), "{}", system(0));
+    assert!(!system(0).contains("迫と"));
+    let first_chat = read(cx, |s| s.chat_id().to_owned());
+
+    // 秘書に変えると、話していた会話は一覧に残り、新しい会話になる
+    let id = helper.id.clone();
+    session(cx).update(cx, |s, cx| s.set_bot(&id, cx));
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.items.is_empty()));
+    assert_eq!(read(cx, |s| s.bot.clone()), Some(helper.id.clone()));
+    world.reply(text_reply("あつて平。"));
+    say(cx, window, &pane, "予定を入れて");
+    assert!(system(1).contains("「迫と」という名前"), "{}", system(1));
+    assert!(system(1).contains("の行為「です」してわれらの安全と"));
+    let message = world.sent()[1].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        message.contains("- て自由のもたらす恵沢を確保"),
+        "{message}"
+    );
+    assert!(!system(1).contains("金曜の午後"));
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-bot-pick").visible());
+    });
+
+    // 最初の bot に戻すと、その bot と話していた会話が開く
+    let id = first.id.clone();
+    session(cx).update(cx, |s, cx| s.set_bot(&id, cx));
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), first_chat);
+    assert_eq!(
+        read(cx, |s| s.items.first().cloned()),
+        Some(Item::User("つて平和を".into()))
+    );
+    let bots: Vec<Option<String>> = read(cx, |s| s.chats.iter().map(|c| c.bot.clone()).collect());
+    assert!(bots.contains(&Some(helper.id.clone())), "{bots:?}");
+
+    // 会話の一覧から秘書の会話を開くと、話す bot は秘書になり、会話は秘書のもののまま
+    let helper_chat = read(cx, |s| {
+        let chat = s.chats.iter().find(|c| c.bot.as_ref() == Some(&helper.id));
+        chat.unwrap().id.clone()
+    });
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.open_chat(&helper_chat, cx)));
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.bot.clone()), Some(helper.id.clone()));
+    let owners: Vec<(String, Option<String>)> = read(cx, |s| {
+        s.chats
+            .iter()
+            .map(|c| (c.id.clone(), c.bot.clone()))
+            .collect()
+    });
+    assert!(owners.contains(&(helper_chat.clone(), Some(helper.id.clone()))));
+    assert!(!owners.contains(&(first_chat.clone(), Some(helper.id.clone()))));
+    let id = first.id.clone();
+    session(cx).update(cx, |s, cx| s.set_bot(&id, cx));
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), first_chat);
+
+    // 上の名前のメニューで「bot を追加」を押すと、足した bot の設定が開き、その bot と話す
+    ui(cx, window, |window, cx| window.click("ai-bot-pick", cx));
+    ui(cx, window, |window, cx| {
+        window.press("up", cx);
+        window.press("up", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    let added = cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap());
+    assert_eq!(added.len(), 3, "{added:?}");
+    assert_eq!(read(cx, |s| s.bot.clone()), Some(added[2].id.clone()));
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-bot-name").visible());
+    });
+    // 名前を書いて、Enter を押さずにチャットへ戻っても、書いた名前になる
+    ui(cx, window, |window, cx| window.input("gujiwpr7", cx));
+    ui(cx, window, |window, cx| {
+        window.click("ai-settings-toggle", cx)
+    });
+    cx.run_until_parked();
+    let id = added[2].id.clone();
+    let name = cx.update(|cx| db::shared(cx).read(cx).store.ai_bot(&id).unwrap().name);
+    assert_eq!(name, "gujiwpr7");
+}
+
+/// 声かけの時刻を決めた bot は、毎日その時刻に今日のタスクを読み、伝えたいことを通知に出す。
+/// 声かけでは読むだけのツールしか使えない。通知を押すと、その会話が開く。
+#[gpui_kit::test]
+fn bots_check_in_every_day_and_the_notice_opens_the_chat(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("迫と", "らの安全と").unwrap();
+    store
+        .update_ai_bot(
+            &helper.id,
+            &malakt_core::bots::BotPatch {
+                check_in: Some(Some("09:00".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    let notices = |cx: &mut TestAppContext| {
+        cx.update(|cx| db::shared(cx).read(cx).store.notices(10).unwrap())
+    };
+
+    // 時刻の前は何もしない
+    let started = session(cx).update(cx, |s, cx| s.check_in_at("2099-01-05", "08:59", cx));
+    assert_eq!(started, 0);
+
+    world.reply(tool_reply("c1", "list_tasks", json!({})));
+    world.reply(tool_reply(
+        "c2",
+        "create_task",
+        json!({"title": "由来しその権力"}),
+    ));
+    world.reply(text_reply(
+        "今日は期限のタスクがありません。\n意したわれらは平和を維持し。",
+    ));
+    let started = session(cx).update(cx, |s, cx| s.check_in_at("2099-01-05", "09:00", cx));
+    assert_eq!(started, 1);
+    wait(cx, "われらはこれに", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    // 調べる会話も秘書のキャラ（名前・インストラクション）で動き、読むだけのツールしか使えない。
+    // 書いた返事を、そのまま通知に出す（言い直しの往復はしない）
+    let sent = world.sent();
+    assert_eq!(sent.len(), 3);
+    let system = |n: usize| sent[n].2["system"][0]["text"].as_str().unwrap().to_owned();
+    for n in 0..3 {
+        assert!(system(n).contains("「迫と」という名前"), "{}", system(n));
+        assert!(system(n).contains("らの安全と"), "{}", system(n));
+    }
+    let first = sent[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        first.starts_with(malakt_mahoz::ai::CHECK_IN_PROMPT),
+        "{first}"
+    );
+    let result = &sent[2].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert_eq!(result["is_error"], true, "{result}");
+    assert!(all_tasks(cx).is_empty());
+
+    let made = notices(cx);
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].kind, malakt_core::notice::NoticeKind::BotCheckIn);
+    assert_eq!(made[0].headline(), "迫と から");
+    assert_eq!(
+        made[0].excerpt,
+        "今日は期限のタスクがありません。 意したわれらは平和を維持し。"
+    );
+    let chat = made[0].chat_id.clone().unwrap();
+
+    // 同じ日には 2 回声をかけない。次の日はまた声をかける
+    let again = session(cx).update(cx, |s, cx| s.check_in_at("2099-01-05", "18:00", cx));
+    assert_eq!(again, 0);
+
+    // 通知を押すと、AI bot に声かけの会話が開き、秘書と話せる
+    let id = made[0].id.clone();
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.reload(cx);
+            v.open_notice(&id, window, cx)
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
+    assert_eq!(read(cx, |s| s.bot.clone()), Some(helper.id.clone()));
+    assert!(read(cx, |s| s.parallel.is_empty()));
+    // 会話に出る返事は秘書の言葉だけ
+    let said: Vec<_> = read(cx, |s| {
+        s.items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Assistant(t) => Some(t.to_string()),
+                _ => None,
+            })
+            .collect()
+    });
+    assert_eq!(
+        said.last().map(String::as_str),
+        Some("今日は期限のタスクがありません。\n意したわれらは平和を維持し。")
+    );
+    assert!(notices(cx)[0].read_at.is_some());
+    // 送った指示は会話に出さず、「毎日の声かけ」と出す
+    assert_eq!(
+        read(cx, |s| s.items.first().cloned()),
+        Some(Item::Notice(malakt_mahoz::ai::CHECK_IN_TITLE.into()))
+    );
+    let title = read(cx, |s| {
+        s.chats
+            .iter()
+            .find(|c| c.id == chat)
+            .map(|c| c.title.clone())
+    });
+    assert_eq!(title.as_deref(), Some("迫と: 毎日の声かけ"));
+
+    // 答えると、秘書（キャラあり）として続きを話す
+    world.reply(text_reply("を排除する日本国。"));
+    let sent = session(cx).update(cx, |s, cx| s.send("お願い", String::new(), cx));
+    assert!(sent);
+    wait(cx, "民に存すること", |s| !s.busy);
+    let sent = world.sent();
+    let last = sent.last().unwrap();
+    assert!(last.2["system"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("「迫と」という名前"));
+    let history = last.2["messages"].to_string();
+    assert!(history.contains("意したわれらは平和を維持し"), "{history}");
+
+    world.reply(text_reply("本国民は正当に選挙。"));
+    let started = session(cx).update(cx, |s, cx| s.check_in_at("2099-01-06", "09:30", cx));
+    assert_eq!(started, 1);
+    wait(cx, "のであるわれらはこれに", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    assert_eq!(notices(cx).len(), 2);
+}
+
+/// ワークスペースの設定に重ねた一覧でルーティンを足し、名前・bot・指示をその場で決める。
+/// 時刻が来ると、選んだ bot がそのワークスペースで指示を実行し、結果を通知に出す。
+/// 通知を押すと、その会話が開く。「今すぐ実行」は時刻を待たずに 1 回実行する。
+#[gpui_kit::test]
+fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("迫と", "らの安全と").unwrap();
+    let workspace = store.create_workspace(None, "支配").unwrap().id;
+    let task = store
+        .create_task(
+            Some(&workspace),
+            &malakt_core::TaskDraft {
+                title: "週次のまとめ".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+    // 自動の処理のルールはルーティンに渡り、チャットのルールは渡らない
+    for (name, body, apply) in [
+        (
+            "自動",
+            "コメントは 3 行まで",
+            malakt_core::rules::Apply::Auto,
+        ),
+        ("会話", "び詔勅を排", malakt_core::rules::Apply::Chat),
+    ] {
+        let rule = store.create_ai_rule(Some(&workspace), name, body).unwrap();
+        store
+            .update_ai_rule(
+                &rule.id,
+                &malakt_core::rules::RulePatch {
+                    apply: Some(apply),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    let routines = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .routines(Some(&workspace))
+                .unwrap()
+        })
+    };
+    let notices = |cx: &mut TestAppContext| {
+        cx.update(|cx| db::shared(cx).read(cx).store.notices(10).unwrap())
+    };
+
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_workspace_settings(&workspace, window, cx)
+        });
+    });
+    ui(cx, window, |window, cx| window.click("ws-routines", cx));
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).sub_modal,
+            Some(malakt_mahoz::state::SubModal::Routines)
+        )
+    });
+    // 足すと「新規ルーティン」が開き、名前を全部選んでいるので、そのまま打ち替えられる
+    ui(cx, window, |window, cx| window.click("routine-add", cx));
+    cx.run_until_parked();
+    assert_eq!(routines(cx)[0].name, "新規ルーティン");
+    name_keeps_apart(cx, window, "routine-name", ("routine-state", 0usize));
+    ui(cx, window, |window, _| window.activate_window());
+    ui(cx, window, |window, cx| window.input("週次のまとめ", cx));
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    // 指示が空のうちは、今すぐ実行できない
+    ui(cx, window, |window, cx| {
+        window.click(("routine-run", 0usize), cx)
+    });
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.parallel.is_empty()));
+    ui(cx, window, |window, cx| window.click("routine-bot", cx));
+    pick_item(cx, window, "迫と");
+    ui(cx, window, |window, cx| window.click("routine-prompt", cx));
+    ui(cx, window, |window, cx| {
+        window.input("今週のまとめをコメントする", cx)
+    });
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    let made = routines(cx).remove(0);
+    assert_eq!(made.name, "週次のまとめ");
+    assert_eq!(made.bot_id, helper.id);
+    assert_eq!(made.prompt, "今週のまとめをコメントする");
+    assert!(made.enabled);
+    // 状態のメニューで止めて、また動かす
+    ui(cx, window, |window, cx| {
+        window.click(("routine-state", 0usize), cx)
+    });
+    pick_item(cx, window, "停止");
+    assert!(!routines(cx)[0].enabled);
+    ui(cx, window, |window, cx| {
+        window.click(("routine-state", 0usize), cx)
+    });
+    pick_item(cx, window, "有効");
+    let made = routines(cx).remove(0);
+    assert!(made.enabled);
+
+    // 時刻の前は何もしない。時刻が来ると、秘書がこのワークスペースで実行する
+    let started = session(cx).update(cx, |s, cx| s.run_routines("2000-01-01 00:00", cx));
+    assert_eq!(started, 0);
+    world.reply(tool_reply(
+        "c1",
+        "add_comment",
+        json!({"task_id": task, "body": "今週は 1 件が進行中です。"}),
+    ));
+    world.reply(tool_reply("c2", "delete_task", json!({"id": task})));
+    world.reply(tool_reply(
+        "c3",
+        "run_shell",
+        json!({"command": "echo routine-ran"}),
+    ));
+    world.reply(text_reply("まとめを\n「週次のまとめ」にコメントしました。"));
+    let started = session(cx).update(cx, |s, cx| s.run_routines(&made.next_at, cx));
+    assert_eq!(started, 1);
+    wait(cx, "われらの子孫のため", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    let sent = world.sent();
+    assert_eq!(sent.len(), 4);
+    // 選んだ bot のキャラで動き、指示とワークスペースの中身が渡る
+    let system = sent[0].2["system"][0]["text"].as_str().unwrap();
+    assert!(system.contains("「迫と」という名前"), "{system}");
+    let first = sent[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        first.starts_with("ルーティン「週次のまとめ」の時間です"),
+        "{first}"
+    );
+    assert!(first.contains("今週のまとめをコメントする"), "{first}");
+    assert!(first.contains("[添えたワークスペース「支配」]"), "{first}");
+    assert!(first.contains("コメントは 3 行まで"), "{first}");
+    assert!(!first.contains("び詔勅を排"), "{first}");
+    // 確認の要らない操作は実行し、削除は断る
+    let comments = cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap());
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].body, "今週は 1 件が進行中です。");
+    let refused = &sent[2].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert_eq!(refused["is_error"], true, "{refused}");
+    assert_eq!(
+        refused["content"],
+        "定期実行とルーティンからは、削除と取り込みはできません"
+    );
+    // 指示が頼んだコマンドは、確認を出さずに実行する
+    let ran = &sent[3].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert_ne!(ran["is_error"], true, "{ran}");
+    assert!(
+        ran["content"].as_str().unwrap().contains("routine-ran"),
+        "{ran}"
+    );
+    assert_eq!(all_tasks(cx).len(), 1);
+    // 次の回へ進み、同じ回はもう始めない
+    let after = routines(cx).remove(0);
+    assert!(after.next_at > made.next_at);
+    let again = session(cx).update(cx, |s, cx| s.run_routines(&made.next_at, cx));
+    assert_eq!(again, 0);
+
+    let list = notices(cx);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].headline(), "迫と のルーティン「週次のまとめ」");
+    assert_eq!(
+        list[0].excerpt,
+        "まとめを 「週次のまとめ」にコメントしました。"
+    );
+    let chat = list[0].chat_id.clone().unwrap();
+    // 通知を押すと、その会話が秘書で開く。送った指示の代わりに、ルーティンの名前が出る
+    let id = list[0].id.clone();
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.reload(cx);
+            v.open_notice(&id, window, cx)
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
+    assert_eq!(read(cx, |s| s.bot.clone()), Some(helper.id.clone()));
+    assert!(read(cx, |s| {
+        s.items
+            .contains(&Item::Notice("ルーティン「週次のまとめ」".into()))
+            && !s.items.iter().any(|i| matches!(i, Item::User(_)))
+    }));
+    let title = read(cx, |s| {
+        s.chats
+            .iter()
+            .find(|c| c.id == chat)
+            .map(|c| c.title.clone())
+    });
+    assert_eq!(title.as_deref(), Some("迫と: ルーティン「週次のまとめ」"));
+
+    // 今すぐ実行は、時刻を待たずに 1 回実行し、次の時刻は変えない
+    world.reply(text_reply("び戦争の惨禍が起るこ。"));
+    let ran = session(cx).update(cx, |s, cx| s.run_routine_now(&made.id, cx));
+    assert_eq!(ran, Ok(()));
+    wait(cx, "に選挙された国会にお", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    assert_eq!(notices(cx).len(), 2);
+    assert_eq!(routines(cx)[0].next_at, after.next_at);
+
+    // ロックしている間も実行する（ロックは解除しない）
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.unlocked = false;
+            cx.notify();
+        })
+    });
+    world.reply(text_reply("を確保し政府の行為によ。"));
+    let ran = session(cx).update(cx, |s, cx| s.run_routine_now(&made.id, cx));
+    assert_eq!(ran, Ok(()));
+    wait(cx, "国民との協和による成果", |s| {
+        s.parallel.iter().all(|p| p.done)
+    });
+    assert!(!cx.update(|cx| db::shared(cx).read(cx).unlocked));
+    assert_eq!(notices(cx).len(), 3);
+}
+
+/// API キーがないなど、実行に失敗したルーティンは、失敗したことを通知に出す。
+#[gpui_kit::test]
+fn a_failed_routine_is_reported_in_a_notice(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let made = store
+        .create_routine(None, None, "朝の確認", None, "2099-01-05 08:00")
+        .unwrap();
+    store
+        .update_routine(
+            &made.id,
+            &malakt_core::routine::RoutinePatch {
+                prompt: Some("これは人類普遍の原理で".into()),
+                ..Default::default()
+            },
+            "2099-01-05 08:00",
+        )
+        .unwrap();
+    let _world = start_with(cx, store);
+    let started = session(cx).update(cx, |s, cx| s.run_routines(&made.next_at, cx));
+    assert_eq!(started, 1);
+    wait(cx, "われらの子孫のため", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    let notices = cx.update(|cx| db::shared(cx).read(cx).store.notices(10).unwrap());
+    assert_eq!(notices.len(), 1);
+    assert_eq!(
+        notices[0].headline(),
+        "AI bot のルーティン「朝の確認」に失敗しました"
+    );
+    assert!(
+        notices[0].excerpt.contains("API キー"),
+        "{}",
+        notices[0].excerpt
+    );
+}
+
+/// bot を決めていない仕事は、メインの bot がする。新しいタスクを整えるのも、bot を選んでいない会話も、
+/// メインの bot の名前・インストラクション・覚えたことで動く。メインの bot は設定の行の星で選ぶ。
+#[gpui_kit::test]
+fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let first = store.ai_bots().unwrap().remove(0);
+    let helper = store
+        .create_ai_bot("迫と", "の行為「です」してわれらの安全と")
+        .unwrap();
+    store
+        .remember_ai_bot(&helper.id, "て自由のもたらす恵沢を確保")
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let main = |cx: &mut TestAppContext| {
+        cx.update(|cx| db::shared(cx).read(cx).store.main_ai_bot().unwrap().id)
+    };
+    let system = |n: usize| {
+        world.sent()[n].2["system"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    // 選ぶまでは、最初の bot がメイン。bot を選んでいない会話は、その bot と話す
+    assert_eq!(main(cx), first.id);
+    assert_eq!(read(cx, |s| s.bot.clone()), None);
+    assert_eq!(
+        cx.update(|cx| ai::shared(cx).read(cx).current_bot(cx).unwrap().id),
+        first.id
+    );
+
+    // 上のバーの bot のボタンは、メインの bot と話しているので、顔に星が付く
+    ui(cx, window, |window, _| {
+        let star = window.find("ai-bot-pick-main").bounds();
+        assert!(window.find("ai-bot-pick").bounds().contains(&star.center()));
+    });
+
+    // 設定の bot の一覧の星で、秘書をメインにする
+    ui(cx, window, |window, cx| window.click("ai-bot-pick", cx));
+    ui(cx, window, |window, cx| {
+        window.press("up", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    // メインの bot の星はいつも見える。ほかの bot の星は、行に乗せると出る
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-bot-main", 0usize)).visible());
+        assert!(!window.find(("ai-bot-main", 1usize)).visible());
+    });
+    ui(cx, window, |window, cx| {
+        window.hover(("ai-bot", 1usize), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("ai-bot-main", 1usize), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(main(cx), helper.id);
+    // メインの bot の星をもう一度押しても、メインのまま
+    ui(cx, window, |window, cx| {
+        window.click(("ai-bot-main", 1usize), cx)
+    });
+    assert_eq!(main(cx), helper.id);
+
+    // bot を選んでいない会話は、メインの bot と話す
+    assert_eq!(
+        cx.update(|cx| ai::shared(cx).read(cx).current_bot(cx).unwrap().id),
+        helper.id
+    );
+    world.reply(text_reply("あつて平。"));
+    say(cx, window, &pane, "つて平和を");
+    wait(cx, "憲法を確定", |s| !s.busy);
+    assert!(system(0).contains("「迫と」という名前"), "{}", system(0));
+
+    // 新しいタスクを整えるのも、メインの bot がする。gh が少しかかる間に、動いている行を見る
+    *world.github.lock().unwrap() = if cfg!(windows) {
+        "; Start-Sleep -Milliseconds 500".into()
+    } else {
+        "; sleep 0.5".into()
+    };
+    let task = new_task(cx, "https://github.com/o/r/pull/7 のレビュー");
+    wait(cx, "AI 国民は正当に", |s| {
+        s.autos_running()
+            .iter()
+            .any(|(kind, _)| *kind == RunKind::Arrange)
+    });
+    // 動いている間は、入力欄の上の行にメインの bot のアイコンが出る
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("ai-running-bot", 0usize)).is_some());
+    });
+    world.reply(tool_reply(
+        "t1",
+        "update_task",
+        json!({"id": task, "title": "うと決意したわ PR のレビュー"}),
+    ));
+    world.reply(text_reply("る成果とわが国全土にわたつて。"));
+    wait(cx, "AI 者を通じて行", |s| {
+        !s.busy && s.autos_running().is_empty()
+    });
+    let sent = world.sent();
+    let arrange = sent
+        .iter()
+        .position(|r| {
+            r.2["messages"][0]["content"]
+                .to_string()
+                .contains("## タスク（id: ")
+        })
+        .expect("とを決意しここに主");
+    assert!(
+        system(arrange).contains("「迫と」という名前"),
+        "{}",
+        system(arrange)
+    );
+    assert!(system(arrange).contains("の行為「です」してわれらの安全と"));
+    assert!(!system(arrange).contains("「AI bot」という名前"));
+    let message = sent[arrange].2["messages"][0]["content"].to_string();
+    assert!(message.contains("て自由のもたらす恵沢を確保"), "{message}");
+
+    // 最初の bot と話している間も、自動の処理はメインの bot がする
+    let id = first.id.clone();
+    session(cx).update(cx, |s, cx| s.set_bot(&id, cx));
+    cx.run_until_parked();
+    let before = world.sent().len();
+    world.reply(text_reply("らす恵沢を確保し政。"));
+    let task = new_task(cx, "https://github.com/o/r/pull/8 のレビュー");
+    wait(cx, "もう一度整える", |_| world.sent().len() > before);
+    wait(cx, "を通じて行", |s| {
+        !s.busy && s.autos_running().is_empty()
+    });
+    assert!(
+        system(before).contains("「迫と」という名前"),
+        "{}",
+        system(before)
+    );
+    let _ = task;
+}
+
+/// アプリが始めた実行は、今話している bot の AI ではなく、メインの bot に選んだ AI で動く。
+/// bot を選んでいない会話は、メインの bot を変えると、その bot の AI になる。
+#[gpui_kit::test]
+fn automatic_work_uses_the_ai_of_the_main_bot(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let first = store.ai_bots().unwrap().remove(0);
+    let helper = store.create_ai_bot("迫と", "").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let shared = session(cx);
+    let pick = |model: &str| ai::Choice {
+        provider: "claude".into(),
+        model: model.into(),
+        effort: Effort::Default,
+    };
+    // 最初の bot は Fable、秘書は Haiku
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_bot_choice(&first.id, pick("claude-fable-5-2"), cx);
+            s.set_bot_choice(&helper.id, pick("claude-haiku-5-5"), cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.model().to_owned()), "claude-fable-5-2");
+
+    // 秘書をメインにすると、bot を選んでいない会話は秘書の AI になる
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.set_main_ai_bot(&helper.id).unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.bot.clone()), None);
+    assert_eq!(read(cx, |s| s.model().to_owned()), "claude-haiku-5-5");
+
+    // 最初の bot と話している間も、新しいタスクを整えるのは秘書の AI
+    let id = first.id.clone();
+    shared.update(cx, |s, cx| s.set_bot(&id, cx));
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.model().to_owned()), "claude-fable-5-2");
+    world.reply(text_reply("らす恵沢を確保し政。"));
+    let _task = new_task(cx, "https://github.com/o/r/pull/7 のレビュー");
+    wait(cx, "戦争の惨禍が起る", |_| !world.sent().is_empty());
+    wait(cx, "を通じて行", |s| {
+        !s.busy && s.autos_running().is_empty()
+    });
+    assert_eq!(world.sent()[0].2["model"], "claude-haiku-5-5");
+    // チャットの AI は変わらない
+    assert_eq!(read(cx, |s| s.model().to_owned()), "claude-fable-5-2");
+}
+
+/// 声かけの時刻を今日決めて、もう過ぎていれば、次の日から声をかける。
+#[gpui_kit::test]
+fn a_check_in_set_after_its_time_starts_the_next_day(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("迫と", "").unwrap();
+    store
+        .update_ai_bot(
+            &helper.id,
+            &malakt_core::bots::BotPatch {
+                check_in: Some(Some("00:00".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let started = session(cx).update(cx, |s, cx| s.check_in_at(&today, "23:59", cx));
+    assert_eq!(started, 0);
+    assert!(world.sent().is_empty());
+
+    // 声かけの時刻は、開いた bot の「毎日の声かけ」のメニューで選ぶ
+    let (window, view) = open(cx, wide());
+    let _pane = open_chat(cx, window, &view);
+    ui(cx, window, |window, cx| window.click("ai-bot-pick", cx));
+    ui(cx, window, |window, cx| {
+        window.press("up", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    ui(cx, window, |window, cx| window.click("ai-bot-check-in", cx));
+    ui(cx, window, |window, cx| {
+        // メニューは下に開く。「しない」の次の 06:00 を選ぶ
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    let first = cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap().remove(0));
+    let time = first.check_in.expect("政府の行為に");
+    assert!(time.ends_with(":00"), "{time}");
+}
+
+/// 上のバーの真ん中に bot のボタンがあり、発言の前に日時の区切りが出る。区切りの日時は
+/// 会話を開き直しても残る。入力欄には「bot の名前 に聞く」と出る。
+#[gpui_kit::test]
+fn the_chat_shows_the_bot_in_the_middle_and_times_between_messages(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    ui(cx, window, |window, _| {
+        let chat = window.find("ai-chat").bounds();
+        let pick = window.find("ai-bot-pick").bounds();
+        let middle = |b: Bounds<Pixels>| b.origin.x + b.size.width / 2.;
+        assert!(
+            (middle(chat) - middle(pick)).abs() < px(2.),
+            "{chat:?} {pick:?}"
+        );
+        // Linux には OS の音声入力がないので、マイクは出さない
+        assert_eq!(
+            window.try_find("ai-dictate").is_some(),
+            cfg!(any(target_os = "macos", target_os = "windows"))
+        );
+    });
+
+    world.reply(text_reply("はい。"));
+    say(cx, window, &pane, "つて平和を");
+    wait(cx, "安全と", |s| !s.busy);
+    world.reply(text_reply("く自覚。"));
+    say(cx, window, &pane, "れは人");
+    wait(cx, "安全と", |s| !s.busy);
+    // 続けて話した発言の前には出さない
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("ai-time", 0usize)).is_some());
+        assert!(window.try_find(("ai-time", 2usize)).is_none());
+    });
+    let times = read(cx, |s| s.item_times.clone());
+    assert_eq!(times.len(), 2);
+
+    // 開き直しても、発言の日時が戻る
+    let chat = read(cx, |s| s.chat_id().to_owned());
+    session(cx).update(cx, |s, cx| {
+        s.clear(cx);
+        s.open_chat(&chat, cx);
+    });
+    assert_eq!(read(cx, |s| s.item_times.clone()), times);
+
+    assert_eq!(malakt_mahoz::ai_view::ask_placeholder("迫と"), "迫とに聞く");
+    assert_eq!(
+        malakt_mahoz::ai_view::ask_placeholder("AI bot"),
+        "AI bot に聞く"
+    );
+}
+
+/// 返事の要らない発言には、bot がリアクションだけで返す。ユーザーも発言と返事に
+/// リアクションを付け外しでき、返事に付けたことは次のメッセージで bot に伝わる。
+/// 付けたリアクションは会話に残る。
+#[gpui_kit::test]
+fn reactions_go_on_messages_from_the_user_and_the_bot(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    use malakt_mahoz::ai::Reaction;
+    let reactions = |cx: &mut TestAppContext, ix: usize| {
+        read(cx, |s| s.reactions.get(&ix).cloned().unwrap_or_default())
+    };
+
+    world.reply(text_reply("の行為によつて再び戦争の惨禍。"));
+    say(cx, window, &pane, "に存することを宣言しこの");
+    wait(cx, "安全と", |s| !s.busy);
+
+    // 返事に乗せると出るボタンから、❤️ を付ける
+    ui(cx, window, |window, cx| {
+        window.click(("ai-react-add", 1usize), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click("ai-react-pick-❤️", cx)
+    });
+    assert_eq!(
+        reactions(cx, 1),
+        [Reaction {
+            emoji: "❤️".into(),
+            by_bot: false
+        }]
+    );
+    ui(cx, window, |window, _| {
+        assert!(
+            window.try_find(("ai-react-menu", 1usize)).is_none(),
+            "類普遍の原理"
+        );
+        assert!(window.try_find(("ai-reaction", 100usize)).is_some());
+    });
+
+    // お礼には、bot が 👍 だけで返す。ツールの行も、空の返事も出さない
+    world.reply(json!({"stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "r1", "name": "react_to_message", "input": {"emoji": "👍"}},
+    ]}));
+    world.reply(text_reply(""));
+    say(cx, window, &pane, "国会におけ");
+    wait(cx, "安全と", |s| !s.busy);
+    let sent = world.sent();
+    let asked = sent[1].2["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
+    assert!(asked.contains("❤️ のリアクションを付けました"), "{asked}");
+    let items = read(cx, |s| s.items.clone());
+    assert_eq!(items.len(), 3, "{items:?}");
+    assert_eq!(items[2], Item::User("国会におけ".into()));
+    assert_eq!(
+        reactions(cx, 2),
+        [Reaction {
+            emoji: "👍".into(),
+            by_bot: true
+        }]
+    );
+    // 一覧にない絵文字は付けられない
+    session(cx).update(cx, |s, cx| s.toggle_reaction(2, "abc", cx));
+    assert!(read(cx, |s| s.error.clone()).is_some());
+
+    // 伝えたことは、もう伝えない
+    world.reply(text_reply("はい"));
+    say(cx, window, &pane, "次は？");
+    wait(cx, "安全と", |s| !s.busy);
+    let sent = world.sent();
+    let asked = sent.last().unwrap().2["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["content"]
+        .to_string();
+    assert!(!asked.contains("平和を愛する諸国民の公正"), "{asked}");
+
+    // 付いたリアクションを押すと外れる
+    ui(cx, window, |window, cx| {
+        window.click(("ai-reaction", 100usize), cx)
+    });
+    assert!(reactions(cx, 1).is_empty());
+
+    // 開き直しても残る
+    let chat = read(cx, |s| s.chat_id().to_owned());
+    session(cx).update(cx, |s, cx| {
+        s.clear(cx);
+        s.open_chat(&chat, cx);
+    });
+    assert_eq!(reactions(cx, 2).len(), 1);
+    assert!(reactions(cx, 1).is_empty());
+}
+
+/// 返事に付けたリアクションは、少し待ってから bot に知らせる。返事が要らなければチャットに何も足さず、
+/// 要るときだけ bot が答える。続けて付け外ししている間は知らせない。
+#[gpui_kit::test]
+fn the_bot_hears_reactions_and_answers_only_when_needed(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let last_asked = |world: &World| {
+        world.sent().last().unwrap().2["messages"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["content"]
+            .to_string()
+    };
+    world.reply(text_reply("未完了のタスクは 2 件です。"));
+    say(cx, window, &pane, "未完了は？");
+    wait(cx, "安全と", |s| !s.busy);
+
+    // 😁 には、文章もリアクションも返さない
+    world.reply(text_reply(""));
+    session(cx).update(cx, |s, cx| s.toggle_reaction(1, "😁", cx));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(world.sent().len(), 1, "とわれらの子孫のために");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    wait(cx, "除する日", |_| world.sent().len() == 2);
+    wait(cx, "憲法を確定", |s| !s.busy);
+    let asked = last_asked(&world);
+    assert!(asked.contains("😁 のリアクションを付けました"), "{asked}");
+    assert!(asked.contains("リアクションの知らせ"), "{asked}");
+    assert_eq!(read(cx, |s| s.items.len()), 2, "を愛する諸国民の公正と信");
+
+    // 👎 には答える
+    world.reply(text_reply("すみません。義に信頼してわれらの安全と生。"));
+    session(cx).update(cx, |s, cx| s.toggle_reaction(1, "👎", cx));
+    cx.executor().advance_clock(Duration::from_secs(3));
+    wait(cx, "安全と", |s| !s.busy && s.items.len() == 3);
+    assert!(last_asked(&world).contains("👎 のリアクションを付けました"));
+    assert_eq!(
+        read(cx, |s| s.items[2].clone()),
+        Item::Assistant("すみません。義に信頼してわれらの安全と生。".into())
+    );
+
+    // 付けてすぐ外したら、知らせない
+    session(cx).update(cx, |s, cx| s.toggle_reaction(2, "❤️", cx));
+    session(cx).update(cx, |s, cx| s.toggle_reaction(2, "❤️", cx));
+    cx.executor().advance_clock(Duration::from_secs(3));
+    cx.run_until_parked();
+    assert_eq!(world.sent().len(), 3);
+    assert!(!read(cx, |s| s.busy));
+}
+
+/// 狭いチャットでも、上のバーのボタン（オート実行の印も）と bot の名前は重ならない。
+/// 狭いときは bot の名前のボタンが縮む。
+#[gpui_kit::test]
+fn the_top_bar_keeps_its_buttons_apart_in_a_narrow_chat(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let long = store
+        .create_ai_bot("その権力は国民の代表者がこれ bot", "")
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    for width in [2000., 1280., 600., 420.] {
+        let (window, view) = open(cx, size(px(width), px(800.)));
+        open_chat(cx, window, &view);
+        let id = long.id.clone();
+        session(cx).update(cx, |s, cx| {
+            s.set_bot(&id, cx);
+            s.set_auto_run(true, cx);
+        });
+        cx.run_until_parked();
+        ui(cx, window, |window, _| {
+            let chat = window.find("ai-chat").bounds();
+            let ids = [
+                "ai-chats",
+                "ai-bot-pick",
+                "ai-auto-badge",
+                "ai-new-chat",
+                "ai-menu",
+                "ai-close",
+            ];
+            let boxes: Vec<(&str, Bounds<Pixels>)> = ids
+                .iter()
+                .map(|id| (*id, window.find(*id).bounds()))
+                .collect();
+            for (i, (a, ba)) in boxes.iter().enumerate() {
+                assert!(
+                    ba.left() >= chat.left() && ba.right() <= chat.right(),
+                    "{width}: {a} {ba:?} {chat:?}"
+                );
+                for (b, bb) in &boxes[i + 1..] {
+                    assert!(!ba.intersects(bb), "{width}: {a} {ba:?} と {b} {bb:?}");
+                    // 左から順に並ぶ
+                    assert!(ba.right() <= bb.left(), "{width}: {a} {ba:?} と {b} {bb:?}");
+                }
+            }
+        });
+        ui(cx, window, |window, _| window.remove_window());
+    }
+}
+
+/// 設定で bot を開いている間に AI が書いたインストラクションは、設定を閉じても残る。
+/// 開いたときの入力欄の中身（空）で上書きしない。
+#[gpui_kit::test]
+fn instructions_written_while_the_bot_is_open_in_settings_are_kept(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let _pane = open_chat(cx, window, &view);
+    let bot = cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap().remove(0));
+    assert_eq!(bot.instructions, "");
+    ui(cx, window, |window, cx| window.click("ai-bot-pick", cx));
+    ui(cx, window, |window, cx| {
+        window.press("up", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-bot-name").visible());
+    });
+    // AI のツールが、開いている bot にインストラクションを書く
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let patch = malakt_core::bots::BotPatch {
+                instructions: Some("恵沢を確保し政府の".into()),
+                ..Default::default()
+            };
+            db.store.update_ai_bot(&bot.id, &patch).unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    // 行を畳む（開いている bot を保存して閉じる）
+    ui(cx, window, |window, cx| {
+        window.click(("ai-bot-fold", 0usize), cx);
+    });
+    cx.run_until_parked();
+    let saved = cx.update(|cx| db::shared(cx).read(cx).store.ai_bot(&bot.id).unwrap());
+    assert_eq!(saved.instructions, "恵沢を確保し政府の");
+}
+
+/// bot のアイコンに、自分の画像を選べる。開けないファイルは断り、アイコンはそのまま。
+#[gpui_kit::test]
+fn a_bot_can_use_an_image_as_its_icon(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let bot = cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap().remove(0));
+    // 上の名前のメニューの「bot を編集」で、その bot の設定が開く
+    ui(cx, window, |window, cx| window.click("ai-bot-pick", cx));
+    ui(cx, window, |window, cx| {
+        window.press("up", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    ui(cx, window, |window, cx| {
+        assert!(window.find("ai-bot-name").visible());
+        // 動きは選ばない（動くのは考えている間と実行している間だけ）
+        assert!(window.try_find(("ai-bot-motion", 0usize)).is_none());
+        window.click("ai-bot-icon-pick", cx);
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-bot-icon-image").visible());
+    });
+    let settings = cx.update(|cx| pane.read(cx).settings.clone());
+    let icon = |cx: &mut TestAppContext| {
+        let id = bot.id.clone();
+        cx.update(|cx| db::shared(cx).read(cx).store.ai_bot(&id).unwrap().icon)
+    };
+    let before = icon(cx);
+
+    let dir = tempfile::tempdir().unwrap();
+    let text = dir.path().join("notes.png");
+    std::fs::write(&text, "lorem ipsum").unwrap();
+    let id = bot.id.clone();
+    cx.update(|cx| settings.update(cx, |s, cx| s.add_bot_image_file(&id, &text, cx)));
+    cx.run_until_parked();
+    assert_eq!(icon(cx), before);
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-bots-error").visible());
+    });
+
+    let svg = dir.path().join("face.svg");
+    std::fs::write(
+        &svg,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="#e5484d"/></svg>"##,
+    )
+    .unwrap();
+    // 画像は、アイコンを選ぶところに落としてもアイコンになる
+    drop_on(cx, window, "ai-bot-icons", vec![svg.clone()]);
+    cx.run_until_parked();
+    let custom = icon(cx).unwrap();
+    assert!(malakt_core::icon::is_custom(&custom), "{custom}");
+    ui(cx, window, |window, cx| {
+        assert!(window.try_find("ai-bots-error").is_none());
+        assert!(malakt_mahoz::icons::custom_image(&custom, cx).is_some());
+        // 足した画像は、選ぶところの先頭に並ぶ
+        assert!(window.find(("ai-bot-icon-choice", 0usize)).visible());
+        assert!(window.find("ai-bot-icon-pick").visible());
+    });
+}
+
+/// 空の会話では、bot のアイコンを押すとアイコンと色をその場で選べ、名前を押すとその場で書ける。
+#[gpui_kit::test]
+fn the_empty_chat_changes_the_icon_and_name_of_the_bot(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    ui(cx, window, |window, _| window.activate_window());
+    let id = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .ai_bots()
+            .unwrap()
+            .remove(0)
+            .id
+    });
+    let bot = |cx: &mut TestAppContext| {
+        let id = id.clone();
+        cx.update(|cx| db::shared(cx).read(cx).store.ai_bot(&id).unwrap())
+    };
+    let before = bot(cx);
+
+    // 名前を押すと、同じ場所で書ける。Enter で保存する
+    let mut shown = Bounds::default();
+    ui(cx, window, |window, cx| {
+        assert!(window.find("ai-empty-face").visible());
+        shown = window.find("ai-empty-name").bounds();
+        window.click("ai-empty-name", cx);
+    });
+    ui(cx, window, |window, cx| {
+        assert_eq!(window.find("ai-empty-name").bounds(), shown);
+        assert!(window.find("ai-empty-name-input").visible());
+        window.input("gujiwpr7", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(bot(cx).name, "gujiwpr7");
+    assert!(ui_find(cx, window, "ai-empty-name-input").is_none());
+
+    // Esc は、書きかけを捨てる
+    ui(cx, window, |window, cx| window.click("ai-empty-name", cx));
+    ui(cx, window, |window, cx| {
+        window.input("信頼", cx);
+        window.press("escape", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(bot(cx).name, "gujiwpr7");
+    assert!(ui_find(cx, window, "ai-empty-name-input").is_none());
+
+    // アイコンを押すと、アイコンと色を選ぶところがその場に開き、1 回押すと変わる
+    ui(cx, window, |window, cx| window.click("ai-empty-face", cx));
+    ui(cx, window, |window, cx| {
+        assert!(window.find("ai-empty-looks").visible());
+        assert!(window.find("ai-bot-icon-image").visible());
+        window.click(("ai-bot-icon-choice", 4usize), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(bot(cx).icon.as_deref(), Some("cat"));
+    assert_ne!(bot(cx).icon, before.icon);
+    ui(cx, window, |window, cx| {
+        window.click(("ai-bot-color", 2usize), cx)
+    });
+    cx.run_until_parked();
+    assert!(bot(cx).color.is_some());
+    // Esc で閉じる。設定の画面は開かない
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    cx.run_until_parked();
+    assert!(ui_find(cx, window, "ai-empty-looks").is_none());
+    assert!(!cx.update(|cx| pane.read(cx).settings_open));
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-empty").visible());
+    });
+}
+
+/// 同期で入ってきたタスクは、AI が整えない（ほかのサービスのもので、ルールで書き換えると
+/// そのサービスにも送られる）。アプリで作ったタスクは、これまでどおり整える。
+#[gpui_kit::test]
+fn tasks_from_a_sync_are_not_arranged(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (_window, _view) = open(cx, wide());
+    cx.run_until_parked();
+    // 同期で入ってきたタスク（あとで同期で URL が増えても整えない）
+    let synced = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let before = db
+                .store
+                .set_actor(malakt_core::Actor::sync("dav.ij8nrifm.example"));
+            let draft = TaskDraft {
+                title: "https://github.com/o/r/pull/7 のレビュー".into(),
+                ..Default::default()
+            };
+            let task = db.store.create_task(None, &draft).unwrap();
+            db.store.set_actor(before);
+            cx.notify();
+            task.id
+        })
+    });
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.arranging.is_empty()));
+    assert!(world.sent().is_empty());
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let before = db
+                .store
+                .set_actor(malakt_core::Actor::sync("dav.ij8nrifm.example"));
+            let mut draft = TaskDraft::from(&db.store.task(&synced).unwrap());
+            draft.urls = vec!["https://github.com/o/r/pull/8".into()];
+            db.store.update_task(&synced, &draft).unwrap();
+            db.store.set_actor(before);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    assert!(world.sent().is_empty());
+
+    // アプリで作ったタスクは整える
+    world.reply(text_reply("は正当に選挙された。"));
+    let mine = new_task(cx, "https://github.com/o/r/pull/9 のレビュー");
+    wait(cx, "AI 者を通じて行", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    let sent = world.sent();
+    assert_eq!(sent.len(), 1);
+    let message = sent[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(message.contains(&format!("（id: {mine}）")), "{message}");
+    assert!(!message.contains(&synced), "{message}");
+}
+
+/// bot が選んでもらうときは、返事の下に選択肢のボタンが出る。押すと、その文を送る。
+/// 答えたあとは押せず、選んだものに印が付く。
+#[gpui_kit::test]
+fn the_bot_offers_choices_as_buttons(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(json!({"stop_reason": "tool_use", "content": [
+        {"type": "text", "text": "る代表者を通じて行動しわれらとわれらの。どちらにしますか。"},
+        {"type": "tool_use", "id": "c1", "name": "ask_choice",
+         "input": {"options": ["互の関係を支配す", "ルールを削除する"]}},
+    ]}));
+    say(cx, window, &pane, "和を念願し人間相互の関？");
+    wait(cx, "従圧迫と偏", |s| !s.busy);
+    // 選択肢を出したら、選ぶまで AI にもう一度聞かない（同じ返事が 2 回出ない）
+    assert_eq!(world.sent().len(), 1);
+    let items = read(cx, |s| s.items.clone());
+    assert_eq!(
+        items
+            .iter()
+            .filter(|i| matches!(i, Item::Assistant(_)))
+            .count(),
+        1
+    );
+    let ix = items
+        .iter()
+        .position(|i| matches!(i, Item::Choices(_)))
+        .expect("持し専制と隷");
+    assert_eq!(
+        items[ix],
+        Item::Choices(vec!["互の関係を支配す".into(), "ルールを削除する".into()])
+    );
+    // 選択肢のツールの行は出さない
+    assert!(!items.iter().any(|i| matches!(i, Item::Tool { .. })));
+    assert_eq!(read(cx, |s| s.open_choices()), Some(ix));
+
+    // 押すと、その文が自分の発言になって送られる
+    world.reply(text_reply("削除しました。"));
+    let second = ix * ai::MAX_CHOICES + 1;
+    ui(cx, window, |window, cx| {
+        assert!(window.find(("ai-choice", second)).visible());
+        window.click(("ai-choice", second), cx);
+    });
+    wait(cx, "従圧迫と偏", |s| !s.busy);
+    // 選んだ文は、選択肢の結果に続けて送られる
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let last = sent[1].2["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["role"], "user");
+    assert!(last.to_string().contains("ルールを削除する"), "{last}");
+    let items = read(cx, |s| s.items.clone());
+    assert_eq!(items[ix + 1], Item::User("ルールを削除する".into()));
+    assert_eq!(read(cx, |s| s.open_choices()), None);
+
+    // 会話を開き直しても、選択肢は残る（もう押せない）
+    let chat = read(cx, |s| s.chat_id().to_owned());
+    session(cx).update(cx, |s, cx| {
+        s.clear(cx);
+        s.open_chat(&chat, cx);
+    });
+    assert!(read(cx, |s| s
+        .items
+        .iter()
+        .any(|i| matches!(i, Item::Choices(_)))));
+    assert_eq!(read(cx, |s| s.open_choices()), None);
+}
+
+/// ほかのツールと同じ返事で選択肢を出そうとしても、ツールの結果と返事より先に選択肢を出さない。
+/// AI にツールの結果を渡して返事を書いてもらい、選択肢はその返事のあとに出す。
+#[gpui_kit::test]
+fn choices_come_after_the_tool_results_and_the_reply(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(json!({"stop_reason": "tool_use", "content": [
+        {"type": "text", "text": "ないやうにすることを決意しここに主権。"},
+        {"type": "tool_use", "id": "c1", "name": "ask_choice",
+         "input": {"options": ["#7456 を完了にして", "起ることのないやう"]}},
+        {"type": "tool_use", "id": "c2", "name": "list_workspaces", "input": {}},
+    ]}));
+    world.reply(json!({"stop_reason": "tool_use", "content": [
+        {"type": "text", "text": "#7456 はマージ済みでした。これを行使しそ。"},
+        {"type": "tool_use", "id": "c3", "name": "ask_choice",
+         "input": {"options": ["#7456 を完了にして", "起ることのないやう"]}},
+    ]}));
+    say(cx, window, &pane, "レビューの PR 正と信義に");
+    wait(cx, "従圧迫と偏", |s| !s.busy);
+
+    // 最初の選択肢は出さず、ツールの結果を AI に渡して、もう一度聞く
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let results = sent[1].2["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string();
+    assert!(
+        results.contains("c1") && results.contains("c2"),
+        "{results}"
+    );
+    assert!(
+        results.contains("ほかのツールと同じ返事では呼ばず"),
+        "{results}"
+    );
+
+    // 選択肢は 1 つだけで、ツールの行と 2 つ目の返事のあとに出る
+    let items = read(cx, |s| s.items.clone());
+    let choices: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| matches!(i, Item::Choices(_)))
+        .map(|(ix, _)| ix)
+        .collect();
+    assert_eq!(choices.len(), 1, "{items:?}");
+    let reply = items
+        .iter()
+        .position(|i| *i == Item::Assistant("#7456 はマージ済みでした。これを行使しそ。".into()))
+        .expect("意しここに主権が国民に存するこ");
+    let tool = items
+        .iter()
+        .position(|i| matches!(i, Item::Tool { .. }))
+        .expect("に信頼してわれら");
+    assert!(tool < reply && reply < choices[0], "{items:?}");
+    assert_eq!(choices[0], items.len() - 1, "{items:?}");
+    assert_eq!(read(cx, |s| s.open_choices()), Some(choices[0]));
+}
+
+/// 発言に答える本文を書かずに、ツールのあとで選択肢だけを出そうとしても出せない。AI に断りを返し、
+/// 発言に答える返事を書いてもらい、選択肢はその返事のすぐ後ろに出す。
+#[gpui_kit::test]
+fn choices_cannot_come_without_a_reply(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(json!({"stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "c1", "name": "list_workspaces", "input": {}},
+    ]}));
+    world.reply(json!({"stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "c2", "name": "ask_choice",
+         "input": {"options": ["残りを並列で実行して", "起ることのないやう"]}},
+    ]}));
+    world.reply(json!({"stop_reason": "tool_use", "content": [
+        {"type": "text", "text": "関係を支配する崇高な、は国民の代表者がこれを行使。争の惨禍が起。"},
+        {"type": "tool_use", "id": "c3", "name": "ask_choice",
+         "input": {"options": ["残りを並列で実行して", "起ることのないやう"]}},
+    ]}));
+    say(cx, window, &pane, "粛な信託によるも？");
+    wait(cx, "従圧迫と偏", |s| !s.busy);
+
+    // 本文のない返事の選択肢は断り、AI にもう一度聞く
+    let sent = world.sent();
+    assert_eq!(sent.len(), 3);
+    let refused = sent[2].2["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string();
+    assert!(refused.contains("c2"), "{refused}");
+    assert!(
+        refused.contains("返事の本文のすぐ後ろにだけ出せます"),
+        "{refused}"
+    );
+
+    // 選択肢は 1 つだけで、発言に答える返事のすぐ後ろに出る
+    let items = read(cx, |s| s.items.clone());
+    let choices: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| matches!(i, Item::Choices(_)))
+        .map(|(ix, _)| ix)
+        .collect();
+    assert_eq!(choices.len(), 1, "{items:?}");
+    assert_eq!(
+        items[choices[0] - 1],
+        Item::Assistant("関係を支配する崇高な、は国民の代表者がこれを行使。争の惨禍が起。".into()),
+        "{items:?}"
+    );
+    assert!(ai::choices_follow_reply(&items, choices[0]));
+    assert_eq!(read(cx, |s| s.open_choices()), Some(choices[0]));
+}
+
+/// エージェントの CLI は bot の最初の指示を読まないので、並列で頼む文の最後に、頼んだ bot の
+/// インストラクションとユーザーのルールを添えて渡す。チャットに出す頼んだ文には添えない。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn agents_get_the_bot_instructions_and_the_rules(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let mut store = Store::open_in_memory().unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    store
+        .update_ai_bot(
+            &bot.id,
+            &malakt_core::bots::BotPatch {
+                name: Some("rwxwacxl".into()),
+                instructions: Some("の行為「うと決」恵沢を確".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .create_ai_rule(None, "Slack", "Slack CLI れは人類普")
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+
+    // claude の代わりに、頼まれた文を書き残すスクリプト
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"-p\" ]; then cat >> '{log}'; echo; echo おける代表; fi\n",
+            log = log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some(program.clone())));
+
+    let work = dir.path().to_string_lossy().into_owned();
+    world.reply(tool_reply(
+        "t1",
+        "run_agents",
+        json!({"agent": "claude", "dir": work, "jobs": [
+            {"title": "人類普遍", "prompt": "配する issue を調べて"},
+        ]}),
+    ));
+    world.reply(tool_reply(
+        "t2",
+        "run_agent",
+        json!({"agent": "claude", "prompt": "PR を見て", "dir": work}),
+    ));
+    world.reply(text_reply("保し政府の行為によ。"));
+    say(cx, window, &pane, "claude で調べて");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "1 の憲法法令及び詔勅を", |s| {
+        s.pending
+            .as_ref()
+            .is_some_and(|p| p.text.contains("PR を見て"))
+    });
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "憲法を確定", |s| !s.busy && s.pending.is_none());
+
+    let got = std::fs::read_to_string(&log).unwrap();
+    for asked in ["配する issue を調べて", "PR を見て"] {
+        assert!(got.contains(asked), "{got}");
+    }
+    assert_eq!(got.matches("AI bot「rwxwacxl」").count(), 2, "{got}");
+    assert_eq!(got.matches("の行為「うと決」恵沢を確").count(), 2, "{got}");
+    assert_eq!(got.matches("Slack CLI れは人類普").count(), 2, "{got}");
+    // チャットに出す頼んだ文は、bot が書いたものだけ
+    let prompts: Vec<String> = read(cx, |s| {
+        s.items
+            .iter()
+            .filter_map(|i| match i {
+                Item::AgentTalk { prompt, .. } => Some(prompt.to_string()),
+                _ => None,
+            })
+            .collect()
+    });
+    assert_eq!(prompts, ["PR を見て"]);
+}
+
+/// Claude Code に頼むと `claude -p` に会話の ID を付けて動かし、チャットのボタンから
+/// ターミナルで同じ会話を `claude --resume` で開ける。続きを頼むと、同じ会話で動く。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let (world, task) = start_with_task(cx, "PR #12 のレビュー");
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+
+    // claude の代わりに、渡された引数と頼まれた文を書き残すスクリプト
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\necho \"args: $*\" >> '{log}'\n\
+             if [ \"$1\" = \"-p\" ]; then echo \"うと決意: $(cat)\"; fi\n",
+            log = log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some(program.clone())));
+
+    let work = dir.path().to_string_lossy().into_owned();
+    world.reply(tool_reply(
+        "t1",
+        "run_agent",
+        json!({"agent": "claude", "prompt": "PR #12 を「レビュー」して", "dir": work}),
+    ));
+    world.reply(text_reply("レビューが終わりました。"));
+    say(cx, window, &pane, "レビューして");
+    let asked = read(cx, |s| s.pending.as_ref().map(|p| p.text.clone())).expect("れた国会に");
+    assert!(asked.contains("PR #12 を「レビュー」して"), "{asked}");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "claude 理に基くものであるわ", |s| !s.busy);
+
+    // 会話の ID は、bot への結果とチャットの両方に残る
+    let items = read(cx, |s| s.items.clone());
+    let runs: Vec<_> = items
+        .iter()
+        .filter_map(|i| match i {
+            Item::AgentTalk { run, prompt, reply } => {
+                assert_eq!(prompt.as_ref(), "PR #12 を「レビュー」して");
+                assert_eq!(reply.as_ref(), "うと決意: PR #12 を「レビュー」して");
+                Some(run.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(runs.len(), 1, "{items:?}");
+    let id = runs[0].id.clone();
+    assert!(malakt_ai::agent::is_session(&id), "{id}");
+    assert_eq!(
+        runs[0].dir,
+        dir.path().canonicalize().unwrap().to_string_lossy()
+    );
+    assert_eq!(runs[0].cli, "claude");
+    let result = world.sent()[1].2["messages"][2]["content"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(result.contains("終了コード: 0"), "{result}");
+    assert!(
+        result.contains("うと決意: PR #12 を「レビュー」して"),
+        "{result}"
+    );
+    assert!(result.ends_with(&format!("session_id: {id}")), "{result}");
+    let logged = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(logged, format!("args: -p --session-id {id}\n"));
+
+    // 続きを頼むと同じ会話で動き、続きを開くボタンは最後の返事にだけ付く
+    world.reply(tool_reply(
+        "t2",
+        "run_agent",
+        json!({"agent": "claude", "prompt": "とを決意しこ", "dir": work, "session_id": id, "options": "--model sonnet"}),
+    ));
+    world.reply(text_reply("を宣言しこ。"));
+    say(cx, window, &pane, "政府の");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "やうにするこ", |s| !s.busy);
+    let logged = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        logged.ends_with(&format!("args: -p --resume {id} --model sonnet\n")),
+        "{logged}"
+    );
+    let items = read(cx, |s| s.items.clone());
+    let talks: Vec<usize> = (0..items.len())
+        .filter(|&ix| matches!(items[ix], Item::AgentTalk { .. }))
+        .collect();
+    assert_eq!(talks.len(), 2, "{items:?}");
+    let (first, at) = (talks[0], talks[1]);
+    ui(cx, window, |window, _| {
+        assert!(window.find_all(("ai-agent", first)).is_empty());
+        assert_eq!(window.find_all(("ai-agent", at)).len(), 1);
+    });
+
+    // 区切りを押すと、bot とエージェントのやりとりだけが並び、「チャットを閉じる」で戻る
+    ui(cx, window, |window, cx| {
+        window.click(("ai-talk", first), cx)
+    });
+    ui(cx, window, |window, _| {
+        assert_eq!(window.find_all("ai-talk-title").len(), 1);
+        for ix in [first, at] {
+            assert_eq!(window.find_all(("ai-talk-sent", ix)).len(), 1);
+            assert_eq!(window.find_all(("ai-talk-got", ix)).len(), 1);
+        }
+        assert!(window.find_all(("ai-talk", first)).is_empty());
+        assert_eq!(window.find_all("ai-talk-agent").len(), 1);
+    });
+    ui(cx, window, |window, cx| window.click("ai-talk-close", cx));
+    ui(cx, window, |window, _| {
+        assert!(window.find_all("ai-talk-title").is_empty());
+        assert_eq!(window.find_all(("ai-talk", first)).len(), 1);
+    });
+
+    // 結果をタスクのコメントに書くと、コメントからも同じ会話を開ける
+    world.reply(tool_reply(
+        "t3",
+        "add_comment",
+        json!({"task_id": task, "body": "国民は 2 国。を行使しその福。", "session_id": id}),
+    ));
+    world.reply(tool_reply(
+        "t4",
+        "add_comment",
+        json!({"task_id": task, "body": "別の会話", "session_id": "no-such-session"}),
+    ));
+    world.reply(text_reply("コメントに書きました。"));
+    say(cx, window, &pane, "は恒久の平和を");
+    wait(cx, "支配する崇高な理想を", |s| !s.busy);
+    let comments = cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap());
+    assert_eq!(comments.len(), 1, "する一切の憲法法令及び詔勅を排除する");
+    assert_eq!(comments[0].agent_run.as_ref(), Some(&runs[0]));
+    let failed = world.sent().last().unwrap().2["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find_map(|m| m["content"][0]["content"].as_str().map(str::to_owned))
+        .unwrap();
+    assert!(failed.contains("no-such-session"), "{failed}");
+
+    ui(cx, window, |window, cx| {
+        view.update(cx, |view, cx| view.open_panel(&task, window, cx))
+    });
+    ui(cx, window, |window, _| {
+        assert_eq!(window.find_all(("comment-agent", 0usize)).len(), 1);
+    });
+    let terms = cx.update(|cx| malakt_mahoz::term::shared(cx));
+
+    // 保存した会話を読み直しても、ボタンは残る
+    let saved = ai::item_json(&items[at]);
+    assert_eq!(ai::item_from(&saved), items[at]);
+
+    // ボタンを押すと、ターミナルが頼んだフォルダーで開いて `claude --resume <ID>` が動く
+    ui(cx, window, |window, cx| window.click(("ai-agent", at), cx));
+    assert_eq!(cx.update(|cx| terms.read(cx).tabs.len()), 1);
+    let resumed = format!("args: --resume {id}\n");
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        if std::fs::read_to_string(&log).unwrap().ends_with(&resumed) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let logged = std::fs::read_to_string(&log).unwrap();
+    assert!(logged.ends_with(&resumed), "{logged}");
+    cx.update(|cx| terms.update(cx, |terms, cx| terms.close_all(cx)));
+
+    // フォルダーがなくなっていたら、開かずに理由を出す
+    drop(dir);
+    ui(cx, window, |window, cx| window.click(("ai-agent", at), cx));
+    cx.update(|cx| {
+        let terms = terms.read(cx);
+        assert!(terms.tabs.is_empty());
+        let error = terms.error.clone().expect("あるわれら");
+        assert!(error.contains("フォルダー"), "{error}");
+    });
+}
+
+/// 「全部レビューして」のような依頼は、対象ごとの作業に分けて、エージェントの CLI に並列で頼む。
+/// 頼んだ作業は全部すぐに同時に動かし、タスクのない作業にはタスクを作り、結果は各タスクのコメントに入る。
+/// bot は全部を待たずに、終わった作業から順に結果を受け取る。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext) {
+    use malakt_mahoz::ai::JobState;
+    use std::os::unix::fs::PermissionsExt;
+    let (world, task) = start_with_task(cx, "PR #1 のレビュー");
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+
+    // claude の代わりに、始まりと終わりを書き残して少し待つスクリプト。PR #1・#2・#3 の順に終わる
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\np=\"$(cat)\"\necho \"start $p\" >> '{log}'\n\
+             case \"$p\" in *'#1'*) sleep 0.3;; *'#2'*) sleep 1.5;; *) sleep 2.7;; esac\n\
+             echo \"end $p\" >> '{log}'\n\
+             case \"$p\" in *失敗*) echo 府の行為に; exit 3;; esac\necho \"自覚する: $p\"\n",
+            log = log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    cx.update(|cx| {
+        ai::shared(cx).update(cx, |s, _| {
+            s.agent_program = Some(program.clone());
+        })
+    });
+    let work = dir.path().to_string_lossy().into_owned();
+    let last_result = |world: &World| {
+        world.sent().last().unwrap().2["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find_map(|m| m["content"][0]["content"].as_str().map(str::to_owned))
+            .unwrap()
+    };
+
+    // 始められない作業が 1 つでもあれば、どれも始めず、タスクも作らない
+    world.reply(tool_reply(
+        "t0",
+        "run_agents",
+        json!({"agent": "claude", "jobs": [
+            {"title": "PR #1 のレビュー", "prompt": "PR #1 を見て", "task_id": task, "dir": work},
+            {"title": "PR #2 のレビュー", "prompt": "PR #2 を見て", "dir": "no-such-folder"},
+            {"title": "PR #3 のレビュー", "prompt": "PR #3 を見て", "task_id": "no-such-task", "dir": work},
+        ]}),
+    ));
+    world.reply(text_reply("意したわれらは平。"));
+    say(cx, window, &pane, "全部レビューして");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "しここに主権が国民", |s| !s.busy);
+    let refused = last_result(&world);
+    assert!(
+        refused.contains("「PR #2 のレビュー」: フォルダーが見つかりません: no-such-folder"),
+        "{refused}"
+    );
+    assert!(refused.contains("no-such-task"), "{refused}");
+    assert_eq!(all_tasks(cx).len(), 1);
+    assert!(!log.exists(), "してわれらの安全");
+    assert!(!read(cx, |s| s
+        .items
+        .iter()
+        .any(|i| matches!(i, Item::Agents(_)))));
+
+    world.reply(tool_reply(
+        "t1",
+        "run_agents",
+        json!({"agent": "claude", "dir": work, "jobs": [
+            {"title": "PR #1 のレビュー", "prompt": "PR #1 を見て", "task_id": task},
+            {"title": "PR #2 のレビュー", "prompt": "PR #2 を見て"},
+            {"title": "PR #3 のレビュー", "prompt": "PR #3 で失敗して"},
+        ]}),
+    ));
+    world.reply(text_reply("PR #1 く自覚する。"));
+    world.reply(text_reply("PR #2 く自覚する。"));
+    world.reply(text_reply("PR #3 は失敗しました。"));
+    say(cx, window, &pane, "全部レビューして");
+    let asked = read(cx, |s| s.pending.as_ref().map(|p| p.text.clone())).expect("れた国会に");
+    assert!(asked.contains("3 件の作業"), "{asked}");
+    assert!(
+        asked.contains("・PR #2 のレビュー（Claude Code）"),
+        "{asked}"
+    );
+    assert!(asked.contains("タスクを 2 件作ります"), "{asked}");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "民は正当に", |s| {
+        s.items.iter().any(|i| match i {
+            Item::Agents(b) => b.jobs.iter().any(|j| j.state == JobState::Running),
+            _ => false,
+        })
+    });
+    // 進み具合がチャットに出る
+    let at = read(cx, |s| {
+        s.items
+            .iter()
+            .position(|i| matches!(i, Item::Agents(_)))
+            .unwrap()
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-agents-count", at)).visible());
+    });
+    wait(cx, "めに諸国民との協和によ", |s| !s.busy);
+
+    // 3 つとも、待たずに同時に動いた
+    let logged = std::fs::read_to_string(&log).unwrap();
+    let (mut now, mut most) = (0i32, 0i32);
+    for line in logged.lines() {
+        now += if line.starts_with("start") { 1 } else { -1 };
+        most = most.max(now);
+    }
+    assert_eq!(most, 3, "{logged}");
+
+    let batch = read(cx, |s| match &s.items[at] {
+        Item::Agents(batch) => batch.clone(),
+        other => panic!("{other:?}"),
+    });
+    assert_eq!(batch.settled(), 3);
+    let states: Vec<_> = batch.jobs.iter().map(|j| j.state.clone()).collect();
+    assert_eq!(
+        states,
+        [
+            JobState::Done,
+            JobState::Done,
+            JobState::Failed("終了コード 3".into())
+        ]
+    );
+    assert!(batch.jobs.iter().all(|j| j.started <= j.ended));
+
+    // タスクのなかった作業にはタスクができ、終わった作業の結果がコメントに入る
+    let tasks = all_tasks(cx);
+    assert_eq!(tasks.len(), 3);
+    assert_eq!(batch.jobs[0].task, task);
+    for (job, body) in batch.jobs.iter().zip([
+        Some("自覚する: PR #1 を見て"),
+        Some("自覚する: PR #2 を見て"),
+        None,
+    ]) {
+        let made = tasks
+            .iter()
+            .find(|t| t.id == job.task)
+            .expect("タスクがある");
+        assert_eq!(made.title, job.title.as_ref());
+        let comments = cx.update(|cx| db::shared(cx).read(cx).store.comments(&job.task).unwrap());
+        match body {
+            Some(body) => {
+                assert_eq!(comments.len(), 1);
+                assert_eq!(comments[0].body, body);
+                // コメントからも、同じ会話の続きを開ける
+                assert_eq!(comments[0].agent_run, job.run);
+                assert!(malakt_ai::agent::is_session(&job.run.as_ref().unwrap().id));
+            }
+            // 失敗した作業も、起動したときに控えた会話から続きを開ける
+            None => {
+                assert_eq!(comments.len(), 1);
+                assert_eq!(
+                    comments[0].body,
+                    "Claude Code に頼んだ作業が失敗しました: 終了コード 3"
+                );
+                assert!(job.run.is_some());
+                assert_eq!(comments[0].agent_run, job.run);
+            }
+        }
+    }
+    assert_ne!(batch.jobs[0].run, batch.jobs[1].run);
+
+    // bot には、終わった作業から 1 つずつ結果が届き、その都度答える
+    let sent = world.sent();
+    let results: Vec<String> = sent[sent.len() - 3..]
+        .iter()
+        .map(|(_, _, body)| {
+            let last = body["messages"].as_array().unwrap().last().unwrap().clone();
+            last["content"].to_string()
+        })
+        .collect();
+    assert!(results[0].contains("## PR #1 のレビュー"), "{}", results[0]);
+    assert!(
+        results[0].contains("残りの 2 件は裏で動いています"),
+        "{}",
+        results[0]
+    );
+    assert!(!results[0].contains("## PR #2"), "{}", results[0]);
+    assert!(results[1].contains("## PR #2 のレビュー"), "{}", results[1]);
+    assert!(results[1].contains("残りの 1 件"), "{}", results[1]);
+    assert!(results[2].contains("## PR #3 のレビュー"), "{}", results[2]);
+    assert!(results[2].contains("全部終わりました"), "{}", results[2]);
+    let result = results.join("\n");
+    for part in [
+        "自覚する: PR #1 を見て",
+        "自覚する: PR #2 を見て",
+        "失敗: 終了コード 3",
+        "府の行為に",
+        "1 件が失敗しました",
+    ] {
+        assert!(result.contains(part), "{part}: {result}");
+    }
+    let answers: Vec<String> = read(cx, |s| {
+        s.items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Assistant(text) => Some(text.to_string()),
+                _ => None,
+            })
+            .collect()
+    });
+    assert_eq!(
+        answers[answers.len() - 3..],
+        [
+            "PR #1 く自覚する。",
+            "PR #2 く自覚する。",
+            "PR #3 は失敗しました。"
+        ]
+    );
+    let id = &batch.jobs[1].run.as_ref().unwrap().id;
+    assert!(result.contains(&format!("session_id: {id}")), "{result}");
+    // 失敗した作業の会話の ID も返り、bot がその続きを頼める
+    let failed = &batch.jobs[2].run.as_ref().unwrap().id;
+    assert!(
+        result.contains(&format!("session_id: {failed}")),
+        "{result}"
+    );
+    assert!(result.contains("session_id を渡して頼み直す"), "{result}");
+
+    // 起動した作業には、続きを開くボタンが付く。失敗した作業には理由も出る
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-agent-job-chip", at * 100_000)).visible());
+        assert!(window
+            .find(("ai-agent-job-chip", at * 100_000 + 1))
+            .visible());
+        assert!(window
+            .find(("ai-agent-job-chip", at * 100_000 + 2))
+            .visible());
+        assert!(window
+            .find(("ai-agent-job-why", at * 100_000 + 2))
+            .visible());
+    });
+    // 保存した会話を読み直しても、進み具合とボタンは残る
+    let saved = ai::item_json(&Item::Agents(batch.clone()));
+    assert_eq!(ai::item_from(&saved), Item::Agents(batch));
+}
+
+/// 並列で頼んだ作業は、止めるとまとめて強制終了し、待っていた作業は始まらない。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn stopping_kills_every_parallel_agent(cx: &mut TestAppContext) {
+    use malakt_mahoz::ai::JobState;
+    use std::os::unix::fs::PermissionsExt;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\necho start >> '{log}'\nsleep 30\necho end >> '{log}'\n",
+            log = log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    cx.update(|cx| {
+        ai::shared(cx).update(cx, |s, _| {
+            s.agent_program = Some(program.clone());
+        })
+    });
+    let work = dir.path().to_string_lossy().into_owned();
+    world.reply(tool_reply(
+        "t1",
+        "run_agents",
+        json!({"agent": "claude", "dir": work, "jobs": [
+            {"title": "A", "prompt": "a"}, {"title": "B", "prompt": "b"}, {"title": "C", "prompt": "c"},
+        ]}),
+    ));
+    say(cx, window, &pane, "切の憲法法");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    let running = |s: &Session| {
+        s.items
+            .iter()
+            .find_map(|i| match i {
+                Item::Agents(b) => Some(
+                    b.jobs
+                        .iter()
+                        .filter(|j| j.state == JobState::Running)
+                        .count(),
+                ),
+                _ => None,
+            })
+            .unwrap_or(0)
+    };
+    wait(cx, "3 にすること", |s| running(s) == 3);
+    for _ in 0..1500 {
+        if std::fs::read_to_string(&log).is_ok_and(|l| l.lines().count() == 3) {
+            break;
+        }
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    session(cx).update(cx, |s, cx| s.stop(cx));
+    cx.run_until_parked();
+    let states = read(cx, |s| {
+        s.items
+            .iter()
+            .find_map(|i| match i {
+                Item::Agents(b) => Some(b.jobs.iter().map(|j| j.state.clone()).collect::<Vec<_>>()),
+                _ => None,
+            })
+            .unwrap()
+    });
+    assert_eq!(states, vec![JobState::Failed("中止しました".into()); 3]);
+    assert!(!read(cx, |s| s.busy));
+    // 動いていた 3 つは、どれも終わりまで行かない
+    std::thread::sleep(Duration::from_millis(300));
+    cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "start\nstart\nstart\n"
+    );
+}
+
+/// 並列で頼んだ作業は、全部が終わるのを待たない。終わった作業の結果はその場で bot に渡り、bot はすぐ答える。
+/// 残りの作業は裏で動き続け、その間にユーザーが送った続きにも bot はすぐ答える。終わると、その結果も届く。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn each_agent_result_reaches_the_bot_as_soon_as_it_finishes(cx: &mut TestAppContext) {
+    use malakt_mahoz::ai::JobState;
+    use std::os::unix::fs::PermissionsExt;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    // 「遅い」作業は、gate ができるまで終わらない
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, gate) = (dir.path().join("claude"), dir.path().join("gate"));
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\np=\"$(cat)\"\n\
+             case \"$p\" in *わたつて*) while [ ! -f '{gate}' ]; do sleep 0.05; done;; esac\n\
+             echo \"自覚する: $p\"\n",
+            gate = gate.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    cx.update(|cx| {
+        ai::shared(cx).update(cx, |s, _| {
+            s.agent_program = Some(program.clone());
+        })
+    });
+    let work = dir.path().to_string_lossy().into_owned();
+    let answered = |text: &'static str| {
+        move |s: &Session| {
+            s.items
+                .iter()
+                .any(|i| matches!(i, Item::Assistant(t) if t.as_ref() == text))
+        }
+    };
+    let last_sent = |world: &World| {
+        let sent = world.sent();
+        let messages = sent.last().unwrap().2["messages"]
+            .as_array()
+            .unwrap()
+            .clone();
+        messages.last().unwrap()["content"].to_string()
+    };
+
+    world.reply(tool_reply(
+        "t1",
+        "run_agents",
+        json!({"agent": "claude", "dir": work, "jobs": [
+            {"title": "理に基く", "prompt": "民の公正"}, {"title": "めに諸国", "prompt": "わたつて"},
+        ]}),
+    ));
+    world.reply(text_reply("理に基くものであるわれ。"));
+    say(cx, window, &pane, "2 とわが国");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+
+    // 速い作業が終わると、遅い作業が動いている間に bot が答える
+    wait(
+        cx,
+        "のであつて平和を bot 従圧迫と",
+        answered("理に基くものであるわれ。"),
+    );
+    assert_eq!(read(cx, job_states), [JobState::Done, JobState::Running]);
+    assert!(read(cx, |s| s.busy), "るこれは人類普遍の原");
+    let first = last_sent(&world);
+    assert!(first.contains("## 理に基く"), "{first}");
+    assert!(first.contains("自覚する: 民の公正"), "{first}");
+    assert!(first.contains("残りの 1 件は裏で動いています"), "{first}");
+    assert!(!first.contains("## めに諸国"), "{first}");
+
+    // 待っている間に送った続きにも、振り分けずにすぐ答える
+    world.reply(text_reply("めに諸国民との協和による成。"));
+    say(cx, window, &pane, "もう 1 のために？");
+    wait(
+        cx,
+        "続きに bot 従圧迫と",
+        answered("めに諸国民との協和による成。"),
+    );
+    assert_eq!(read(cx, job_states), [JobState::Done, JobState::Running]);
+    assert!(last_sent(&world).contains("もう 1 のために？"));
+
+    // 遅い作業が終わると、その結果も届いて bot が答え、そこで終わる
+    world.reply(text_reply("ないやうにすることを決。"));
+    std::fs::write(&gate, "").unwrap();
+    wait(cx, "れた国会における代表者", |s| !s.busy);
+    assert!(read(cx, answered("ないやうにすることを決。")));
+    assert_eq!(read(cx, job_states), [JobState::Done, JobState::Done]);
+    let last = last_sent(&world);
+    assert!(last.contains("## めに諸国"), "{last}");
+    assert!(last.contains("自覚する: わたつて"), "{last}");
+    assert!(last.contains("全部終わりました"), "{last}");
+    assert!(
+        !last.contains("## 理に基く"),
+        "1 理でありこの憲、者がこれを行: {last}"
+    );
+    assert_eq!(
+        world.sent().len(),
+        4,
+        "頼む・のであつて平和・続き・間相互の関係を の 4 回"
+    );
+}
+
+/// 並列で頼んだ作業がどれもまだ終わっていない間（エージェント 0 / 2）に送った続きも、作業の終わりを待たずに
+/// すぐ bot に差し込む。作業は止めずに動き続け、終わると結果が届く。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_follow_up_reaches_the_bot_before_any_agent_finishes(cx: &mut TestAppContext) {
+    use malakt_mahoz::ai::JobState;
+    use std::os::unix::fs::PermissionsExt;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    // どの作業も、gate ができるまで終わらない
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, gate) = (dir.path().join("claude"), dir.path().join("gate"));
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\np=\"$(cat)\"\n\
+             while [ ! -f '{gate}' ]; do sleep 0.05; done\n\
+             echo \"自覚する: $p\"\n",
+            gate = gate.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    cx.update(|cx| {
+        ai::shared(cx).update(cx, |s, _| {
+            s.agent_program = Some(program.clone());
+        })
+    });
+    let work = dir.path().to_string_lossy().into_owned();
+    let answered = |text: &'static str| {
+        move |s: &Session| {
+            s.items
+                .iter()
+                .any(|i| matches!(i, Item::Assistant(t) if t.as_ref() == text))
+        }
+    };
+    world.reply(tool_reply(
+        "t1",
+        "run_agents",
+        json!({"agent": "claude", "dir": work, "jobs": [
+            {"title": "一つ目の作業", "prompt": "正当に"}, {"title": "二つ目の作業", "prompt": "正と信"},
+        ]}),
+    ));
+    say(cx, window, &pane, "2 とわが国");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "2 にすること", |s| {
+        job_states(s) == [JobState::Running, JobState::Running]
+    });
+
+    // どの作業も終わっていないうちに送った続きに、bot はすぐ答える
+    world.route("CONTINUE");
+    world.reply(text_reply("slack-cli 関係を支配す。"));
+    say(cx, window, &pane, "slack-cli行為によ");
+    wait(
+        cx,
+        "続きに bot 従圧迫と",
+        answered("slack-cli 関係を支配す。"),
+    );
+    assert!(
+        read(cx, |s| s.busy && s.queued.is_empty()),
+        "れは人類普遍の原"
+    );
+    assert_eq!(read(cx, job_states), [JobState::Running, JobState::Running]);
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2, "頼む・続き の 2 回");
+    let messages = sent[1].2["messages"].as_array().unwrap();
+    let n = messages.len();
+    assert!(
+        messages[n - 2]
+            .to_string()
+            .contains("どの作業もまだ動いています"),
+        "{}",
+        messages[n - 2]
+    );
+    assert_eq!(messages[n - 1]["content"][0]["text"], "slack-cli行為によ");
+
+    // 作業が終わると、結果が届いて bot が答える
+    // 2 つが別々に終わると、結果も別々に届く
+    world.reply(text_reply("2 つとも終わりました。"));
+    world.reply(text_reply("2 つとも終わりました。"));
+    std::fs::write(&gate, "").unwrap();
+    wait(cx, "れた国会における代表者", |s| !s.busy);
+    assert!(read(cx, answered("2 つとも終わりました。")));
+    assert_eq!(read(cx, job_states), [JobState::Done, JobState::Done]);
+    let last = world.sent().last().unwrap().2["messages"].to_string();
+    assert!(
+        last.contains("自覚する: 正当に") && last.contains("自覚する: 正と信"),
+        "{last}"
+    );
+}
+
+/// 先に終わった作業の結果に bot が選択肢で聞いたら、残りの作業を待っている間も選択肢を押せ、
+/// 選んだ答えにすぐ bot が答える。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn choices_can_be_picked_while_agents_still_run(cx: &mut TestAppContext) {
+    use malakt_mahoz::ai::JobState;
+    use std::os::unix::fs::PermissionsExt;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, gate) = (dir.path().join("claude"), dir.path().join("gate"));
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\np=\"$(cat)\"\n\
+             case \"$p\" in *わたつて*) while [ ! -f '{gate}' ]; do sleep 0.05; done;; esac\n\
+             echo \"自覚する: $p\"\n",
+            gate = gate.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    cx.update(|cx| {
+        ai::shared(cx).update(cx, |s, _| {
+            s.agent_program = Some(program.clone());
+        })
+    });
+    let work = dir.path().to_string_lossy().into_owned();
+    world.reply(tool_reply(
+        "t1",
+        "run_agents",
+        json!({"agent": "claude", "dir": work, "jobs": [
+            {"title": "理に基く", "prompt": "民の公正"}, {"title": "めに諸国", "prompt": "わたつて"},
+        ]}),
+    ));
+    world.reply(json!({"stop_reason": "tool_use", "content": [
+        {"type": "text", "text": "ありこの憲法はか 1 らはこれに反。公正と信義。"},
+        {"type": "tool_use", "id": "c1", "name": "ask_choice",
+         "input": {"options": ["れは", "を愛する"]}},
+    ]}));
+    say(cx, window, &pane, "2 とわが国");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "ることを決意し", |s| s.open_choices().is_some());
+    assert!(read(cx, |s| s.busy), "るこれは人類普遍の原");
+    assert_eq!(read(cx, job_states), [JobState::Done, JobState::Running]);
+
+    world.reply(text_reply("する諸国民の公。"));
+    let ix = read(cx, |s| s.open_choices()).unwrap();
+    ui(cx, window, |window, cx| {
+        window.click(("ai-choice", ix * ai::MAX_CHOICES), cx)
+    });
+    wait(cx, "隷従圧迫と偏 bot 従圧迫と", |s| {
+        s.items
+            .iter()
+            .any(|i| matches!(i, Item::Assistant(t) if t.as_ref() == "する諸国民の公。"))
+    });
+    assert_eq!(read(cx, job_states), [JobState::Done, JobState::Running]);
+    let sent = world.sent();
+    let last = sent.last().unwrap().2["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string();
+    assert!(last.contains("れは"), "{last}");
+    assert_eq!(
+        read(cx, |s| s.open_choices()),
+        None,
+        "とわが国全土にわたつて自由"
+    );
+
+    world.reply(text_reply("ないやうにすることを決。"));
+    std::fs::write(&gate, "").unwrap();
+    wait(cx, "れた国会における代表者", |s| !s.busy);
+    assert_eq!(read(cx, job_states), [JobState::Done, JobState::Done]);
+    assert_eq!(world.sent().len(), 4);
+}
+
+/// bot が答え終わって残りの作業を待っている間に発言を書き直すと、作業の終わりを待たずに bot が読み直す。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn an_edit_while_agents_still_run_reaches_the_bot_at_once(cx: &mut TestAppContext) {
+    use malakt_mahoz::ai::JobState;
+    use std::os::unix::fs::PermissionsExt;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, gate) = (dir.path().join("claude"), dir.path().join("gate"));
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\np=\"$(cat)\"\n\
+             case \"$p\" in *わたつて*) while [ ! -f '{gate}' ]; do sleep 0.05; done;; esac\n\
+             echo \"自覚する: $p\"\n",
+            gate = gate.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    cx.update(|cx| {
+        ai::shared(cx).update(cx, |s, _| {
+            s.agent_program = Some(program.clone());
+        })
+    });
+    let work = dir.path().to_string_lossy().into_owned();
+    let answered = |text: &'static str| {
+        move |s: &Session| {
+            s.items
+                .iter()
+                .any(|i| matches!(i, Item::Assistant(t) if t.as_ref() == text))
+        }
+    };
+    world.reply(tool_reply(
+        "t1",
+        "run_agents",
+        json!({"agent": "claude", "dir": work, "jobs": [
+            {"title": "理に基く", "prompt": "民の公正"}, {"title": "めに諸国", "prompt": "わたつて"},
+        ]}),
+    ));
+    world.reply(text_reply("理に基くものであるわれ。"));
+    say(cx, window, &pane, "2 とわが国");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(
+        cx,
+        "のであつて平和を bot 従圧迫と",
+        answered("理に基くものであるわれ。"),
+    );
+    assert!(read(cx, |s| s.busy), "るこれは人類普遍の原");
+
+    world.reply(text_reply("配する崇高な理。"));
+    let ix = read(cx, |s| {
+        s.items
+            .iter()
+            .position(|i| matches!(i, Item::User(t) if t.as_ref() == "2 とわが国"))
+            .unwrap()
+    });
+    let shared = session(cx);
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            assert!(s.edit_message(ix, "2 ことのないやうにす", cx))
+        })
+    });
+    wait(cx, "法法令及び bot 従圧迫と", answered("配する崇高な理。"));
+    assert_eq!(read(cx, job_states), [JobState::Done, JobState::Running]);
+    let last = world.sent().last().unwrap().2["messages"].to_string();
+    assert!(
+        last.contains("2 ことのないやうにす") && last.contains("書き直した"),
+        "{last}"
+    );
+
+    world.reply(text_reply("ないやうにすることを決。"));
+    std::fs::write(&gate, "").unwrap();
+    wait(cx, "れた国会における代表者", |s| !s.busy);
+}
+
+/// 終わった作業の結果を bot に渡したあと、残りの作業を待っている間に止めると、残りも強制終了し、
+/// 止めたあとに届いた結果を次の発言で bot に渡さない。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn stopping_after_the_first_agent_result_kills_the_rest(cx: &mut TestAppContext) {
+    use malakt_mahoz::ai::JobState;
+    use std::os::unix::fs::PermissionsExt;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\np=\"$(cat)\"\ncase \"$p\" in *わたつて*) sleep 30; echo end >> '{log}';; esac\n\
+             echo \"自覚する: $p\"\n",
+            log = log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    cx.update(|cx| {
+        ai::shared(cx).update(cx, |s, _| {
+            s.agent_program = Some(program.clone());
+        })
+    });
+    let work = dir.path().to_string_lossy().into_owned();
+    world.reply(tool_reply(
+        "t1",
+        "run_agents",
+        json!({"agent": "claude", "dir": work, "jobs": [
+            {"title": "理に基く", "prompt": "民の公正"}, {"title": "めに諸国", "prompt": "わたつて"},
+        ]}),
+    ));
+    world.reply(text_reply("理に基くものであるわれ。"));
+    say(cx, window, &pane, "2 とわが国");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "のであつて平和を bot 従圧迫と", |s| {
+        s.items
+            .iter()
+            .any(|i| matches!(i, Item::Assistant(t) if t.as_ref() == "理に基くものであるわれ。"))
+    });
+    session(cx).update(cx, |s, cx| s.stop(cx));
+    cx.run_until_parked();
+    assert!(!read(cx, |s| s.busy));
+    assert_eq!(
+        read(cx, job_states),
+        [JobState::Done, JobState::Failed("中止しました".into())]
+    );
+    // 次の発言では、止めた作業の結果を渡さない
+    world.reply(text_reply("はい"));
+    say(cx, window, &pane, "国会におけ");
+    wait(cx, "憲法を確定", |s| !s.busy);
+    let sent = world.sent();
+    let messages = sent.last().unwrap().2["messages"].to_string();
+    assert!(!messages.contains("## めに諸国"), "{messages}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!log.exists(), "国民の公正と信義に信頼してわ");
+}
+
+/// 並列で頼む作業の代わりに動かすプログラムを作り、2 つの作業を頼んで、どちらも動き出すまで待つ。
+/// プログラムは `log` に start を書き、`secs` 秒待って end を書く。B は A より少しあとに終わり、
+/// bot は終わった順に 1 つずつ結果を受け取る。頼んだ会話の ID を返す。
+#[cfg(unix)]
+fn two_agents_running(
+    cx: &mut TestAppContext,
+    world: &World,
+    dir: &std::path::Path,
+    secs: &str,
+) -> (String, std::path::PathBuf) {
+    use malakt_mahoz::ai::JobState;
+    use std::os::unix::fs::PermissionsExt;
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let (fake, log) = (dir.join("claude"), dir.join("log"));
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\np=\"$(cat)\"\necho start >> '{log}'\nsleep {secs}\n\
+             case \"$p\" in b) sleep 0.6;; esac\necho end >> '{log}'\necho しこの憲法\n",
+            log = log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    cx.update(|cx| {
+        ai::shared(cx).update(cx, |s, _| {
+            s.agent_program = Some(program.clone());
+        })
+    });
+    let work = dir.to_string_lossy().into_owned();
+    world.reply(tool_reply(
+        "t1",
+        "run_agents",
+        json!({"agent": "claude", "dir": work, "jobs": [
+            {"title": "A", "prompt": "a"}, {"title": "B", "prompt": "b"},
+        ]}),
+    ));
+    world.reply(text_reply("A が終わりました"));
+    world.reply(text_reply("2 件とも終わりました"));
+    say(cx, window, &pane, "切の憲法法");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "2 のであつ", |s| {
+        s.items.iter().any(|i| match i {
+            Item::Agents(b) => b.jobs.iter().all(|j| j.state == JobState::Running),
+            _ => false,
+        })
+    });
+    for _ in 0..1500 {
+        if std::fs::read_to_string(&log).is_ok_and(|l| l.lines().count() == 2) {
+            break;
+        }
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    (read(cx, |s| s.chat_id().to_owned()), log)
+}
+
+/// 会話の中の、並列の作業の状態。
+#[cfg(unix)]
+fn job_states(s: &Session) -> Vec<malakt_mahoz::ai::JobState> {
+    s.items
+        .iter()
+        .find_map(|i| match i {
+            Item::Agents(b) => Some(b.jobs.iter().map(|j| j.state.clone()).collect()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// 新しい会話にしても、並列で頼んだ作業は中止されずに裏で最後まで動き、結果が会話に残る。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_new_chat_keeps_the_running_agents_going(cx: &mut TestAppContext) {
+    use malakt_mahoz::ai::JobState;
+    let world = start(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let (chat, log) = two_agents_running(cx, &world, dir.path(), "1");
+    session(cx).update(cx, |s, cx| s.clear(cx));
+    cx.run_until_parked();
+    // 新しい会話は空で、すぐ使える。前の会話は裏で動いている
+    assert!(read(cx, |s| !s.busy && s.items.is_empty()));
+    assert!(read(cx, |s| s.chat_running(&chat)));
+    assert!(read(cx, |s| s.chats.iter().any(|c| c.id == chat)));
+    wait(cx, "し専制と隷従圧迫", |s| !s.chat_running(&chat));
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "start\nstart\nend\nend\n"
+    );
+    // 終わった会話を開くと、結果が残っている
+    session(cx).update(cx, |s, cx| s.open_chat(&chat, cx));
+    cx.run_until_parked();
+    assert_eq!(read(cx, job_states), vec![JobState::Done; 2]);
+    assert_eq!(
+        read(cx, |s| s.items.last().cloned()),
+        Some(Item::Assistant("2 件とも終わりました".into()))
+    );
+    assert!(read(cx, |s| !s
+        .items
+        .iter()
+        .any(|i| matches!(i, Item::Notice(t) if t.contains("中止")))));
+}
+
+/// 動いている bot は、会話が裏に回っても、別の bot と話し始めても、動いている bot のまま。
+/// 終わると外れる（左のメニューで、その間だけアイコンが動く）。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_bot_stays_working_while_its_chat_runs_behind(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("迫と", "").unwrap().id;
+    let world = start_with(cx, store);
+    let working = |cx: &mut TestAppContext| {
+        let session = session(cx);
+        cx.update(|cx| session.read(cx).working_bots(cx))
+    };
+    assert!(working(cx).is_empty());
+    let dir = tempfile::tempdir().unwrap();
+    let (chat, _log) = two_agents_running(cx, &world, dir.path(), "1");
+    let first = read(cx, |s| s.bot.clone());
+    assert_eq!(working(cx), vec![first.clone()]);
+    // 別の bot と話し始めても、前の bot は裏で動いている
+    session(cx).update(cx, |s, cx| s.set_bot(&helper, cx));
+    cx.run_until_parked();
+    assert!(read(cx, |s| !s.busy && s.bot.as_deref() == Some(helper.as_str())));
+    assert!(read(cx, |s| s.chat_running(&chat)));
+    assert_eq!(working(cx), vec![first]);
+    wait(cx, "し専制と隷従圧迫", |s| !s.chat_running(&chat));
+    assert!(working(cx).is_empty());
+}
+
+/// 別の会話を開いても実行は続き、動いている途中の会話に戻ると進み具合がそのまま見える。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn opening_another_chat_and_coming_back_shows_the_progress(cx: &mut TestAppContext) {
+    use malakt_mahoz::ai::JobState;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    // 先に、別の会話を 1 つ作っておく
+    world.reply(text_reply("はい"));
+    let first = {
+        let session = session(cx);
+        cx.update(|cx| session.update(cx, |s, cx| s.send("つて平和を", String::new(), cx)));
+        wait(cx, "従圧迫と偏", |s| !s.busy);
+        let id = read(cx, |s| s.chat_id().to_owned());
+        cx.update(|cx| session.update(cx, |s, cx| s.clear(cx)));
+        id
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (chat, log) = two_agents_running(cx, &world, dir.path(), "1");
+    session(cx).update(cx, |s, cx| s.open_chat(&first, cx));
+    cx.run_until_parked();
+    assert!(read(cx, |s| !s.busy && s.chat_id() == first));
+    assert!(read(cx, |s| s.chat_running(&chat)));
+    // 動いている途中に戻る
+    session(cx).update(cx, |s, cx| s.open_chat(&chat, cx));
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.busy && s.chat_id() == chat));
+    assert_eq!(read(cx, job_states), vec![JobState::Running; 2]);
+    wait(cx, "は恒久の平和を念願し人", |s| !s.busy);
+    assert_eq!(read(cx, job_states), vec![JobState::Done; 2]);
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "start\nstart\nend\nend\n"
+    );
+}
+
+/// ロックしている間も実行は続き、結果はタスクのコメントと会話に残る。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn running_agents_finish_while_locked(cx: &mut TestAppContext) {
+    use malakt_mahoz::ai::JobState;
+    let world = start(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let (chat, _log) = two_agents_running(cx, &world, dir.path(), "1");
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.unlocked = false;
+            cx.notify();
+        })
+    });
+    wait(cx, "れらはこれに反す", |s| !s.busy);
+    assert_eq!(read(cx, job_states), vec![JobState::Done; 2]);
+    // 結果は、タスクのコメントに書いてある
+    let tasks: Vec<String> = read(cx, |s| {
+        s.items
+            .iter()
+            .find_map(|i| match i {
+                Item::Agents(b) => Some(b.jobs.iter().map(|j| j.task.clone()).collect()),
+                _ => None,
+            })
+            .unwrap()
+    });
+    for task in &tasks {
+        assert_eq!(comments_of(cx, task), vec!["しこの憲法".to_owned()]);
+    }
+    // 会話も、ロックしている間に保存してある
+    let saved = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .setting(&format!("ai.chat.{chat}"))
+            .unwrap()
+    });
+    assert!(saved.is_some_and(|json| json.contains("2 件とも終わりました")));
+}
+
+/// エージェントを起動したら、終わるのを待たずに、会話の続きを開くための情報をタスクのコメントと
+/// チャットに控える。途中で止めても残る。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn resume_info_is_noted_as_soon_as_an_agent_starts(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let _ = two_agents_running(cx, &world, dir.path(), "30");
+    let jobs = read(cx, |s| {
+        s.items
+            .iter()
+            .find_map(|i| match i {
+                Item::Agents(b) => Some(b.jobs.clone()),
+                _ => None,
+            })
+            .unwrap()
+    });
+    let noted = |cx: &mut TestAppContext| -> Vec<malakt_core::AgentRun> {
+        let mut runs = Vec::new();
+        for job in &jobs {
+            let comments =
+                cx.update(|cx| db::shared(cx).read(cx).store.comments(&job.task).unwrap());
+            assert_eq!(comments.len(), 1);
+            runs.push(
+                comments[0]
+                    .agent_run
+                    .clone()
+                    .expect("る原理に基くものであるわれ"),
+            );
+        }
+        runs
+    };
+    let runs = noted(cx);
+    for (job, run) in jobs.iter().zip(&runs) {
+        assert_eq!(job.run.as_ref(), Some(run));
+        assert_eq!(run.cli, "claude");
+        assert!(!run.id.is_empty());
+        // macOS の一時フォルダーは /var が /private/var への近道なので、本当の場所で比べる
+        assert_eq!(
+            std::fs::canonicalize(&run.dir).unwrap(),
+            std::fs::canonicalize(dir.path()).unwrap()
+        );
+    }
+    // 止めても、控えた情報は残る
+    session(cx).update(cx, |s, cx| s.stop(cx));
+    cx.run_until_parked();
+    assert_eq!(noted(cx), runs);
+}
+
+/// アプリを閉じるときは、裏で動いている会話のエージェントも強制終了する。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn quitting_kills_the_agents_of_background_chats(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let (chat, log) = two_agents_running(cx, &world, dir.path(), "2");
+    session(cx).update(cx, |s, cx| s.clear(cx));
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.chat_running(&chat)));
+    cx.update(ai::kill_all);
+    std::thread::sleep(Duration::from_millis(2500));
+    cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "start\nstart\n");
+}
+
+/// シェルに自分で打ったコマンドは、打ったあとで新しい会話にしても最後まで動き、
+/// 終わると裏に残らない。新しい会話を動いているままにしない。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_typed_command_finishes_after_a_new_chat(cx: &mut TestAppContext) {
+    let _world = start(cx);
+    let session = session(cx);
+    let ran =
+        cx.update(|cx| session.update(cx, |s, cx| s.run_user_command("sleep 1; echo owari", cx)));
+    assert!(ran);
+    wait(cx, "支配する崇高な", |s| s.command_running());
+    cx.update(|cx| session.update(cx, |s, cx| s.clear(cx)));
+    cx.run_until_parked();
+    // 新しい会話は動いていない。コマンドは裏で動いていて、シェルからは動いていると分かる
+    assert!(read(cx, |s| !s.busy && s.running_behind() == 1));
+    assert!(read(cx, |s| s.command_running()));
+    wait(cx, "理に基くものであ", |s| !s.command_running());
+    wait(cx, "主権が国民に", |s| s.running_behind() == 0);
+    assert!(read(cx, |s| !s.busy));
+    assert!(shell_texts(cx).iter().any(|line| line == "owari"));
+}
+
+/// ペインに置いた bot が動かしたコマンドは、その bot の会話の出力に出る。ツールの行の「ターミナルで見る」は、
+/// そのペインのチャットの横に、その会話の出力を開く。右のチャットのシェルは閉じたまま。
+#[gpui_kit::test]
+fn a_bot_pane_opens_its_own_terminal(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("ghk0jent", "").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |_, _| {});
+    let id = cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |v, cx| v.open_bot_pane(&helper.id, window, cx))
+            })
+            .unwrap()
+    });
+    ui(cx, window, |_, _| {});
+    let pane = cx.update(|cx| {
+        view.read(cx).children[&id]
+            .read(cx)
+            .bot_pane
+            .clone()
+            .expect("ペインに bot 法法令")
+    });
+    let guest = read(cx, |s| s.guests[0].session.clone());
+    world.reply(tool_reply(
+        "t1",
+        "run_shell",
+        json!({"command": "echo from-hanna"}),
+    ));
+    world.reply(text_reply("とわが国全。"));
+    ui(cx, window, |window, cx| {
+        pane.update(cx, |pane, cx| pane.focus_input(window, cx));
+        window.input("echo して", cx);
+        pane.update(cx, |pane, cx| pane.submit(window, cx));
+    });
+    // 確認はペインに出る
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if cx.update(|cx| guest.read(cx).pending.is_some()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if cx.update(|cx| !guest.read(cx).busy) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let at = cx.update(|cx| {
+        guest
+            .read(cx)
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Tool { .. }))
+            .expect("ツールの行がある")
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-shell").is_none(), "よるものであつ");
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("ai-tools-shell", at), cx)
+    });
+    assert_eq!(
+        cx.update(|cx| guest.read(cx).shell_place),
+        ShellPlace::Docked
+    );
+    assert_eq!(
+        read(cx, |s| s.shell_place),
+        ShellPlace::Closed,
+        "通じて行動しわれらとわれらの子孫"
+    );
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-shell").visible());
+        assert!(window.find(("ai-shell-line", 0usize)).visible());
+    });
+    let shown = cx.update(|cx| {
+        guest
+            .read(cx)
+            .shell
+            .iter()
+            .any(|l| l.kind == LineKind::Out && l.text.trim() == "from-hanna")
+    });
+    assert!(shown, "ペインの会話の出力");
+}
+
+/// bot はペインに置ける。1 つのウィンドウに bot をいくつも並べ、それぞれ別の会話を同時に持つ。
+/// 会話は bot ごとに一覧に残り、画面の状態を戻すと、同じ bot の同じ会話がペインに戻る。
+#[gpui_kit::test]
+fn bots_sit_in_panes_side_by_side_with_their_own_chats(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let first = store.ai_bots().unwrap().remove(0);
+    let helper = store.create_ai_bot("迫と", "らの安全と").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |_, _| {});
+
+    // 左のメニューの bot の「…」から、ペインで開く。右にペインが増え、その bot との会話が出る
+    let (a, b) = cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |v, cx| {
+                    let a = v.open_bot_pane(&first.id, window, cx);
+                    let b = v.open_bot_pane(&helper.id, window, cx);
+                    (a, b)
+                })
+            })
+            .unwrap()
+    });
+    ui(cx, window, |_, _| {});
+    let pane = |cx: &mut TestAppContext, id: u32| -> Entity<AiPane> {
+        cx.update(|cx| {
+            view.read(cx).children[&id]
+                .read(cx)
+                .bot_pane
+                .clone()
+                .expect("ペインに bot 法法令")
+        })
+    };
+    let (pane_a, pane_b) = (pane(cx, a), pane(cx, b));
+    assert_eq!(read(cx, |s| s.guests.len()), 2);
+    assert_eq!(
+        cx.update(|cx| (pane_a.read(cx).pane_bot(cx), pane_b.read(cx).pane_bot(cx))),
+        (Some(first.id.clone()), Some(helper.id.clone()))
+    );
+    ui(cx, window, |window, _| {
+        assert!(window.find(("pane-bot", a as usize)).visible());
+        assert!(window.find(("pane-bot", b as usize)).visible());
+    });
+
+    // それぞれのペインで話す。bot ごとの名前とインストラクションで答える
+    let tell = |cx: &mut TestAppContext, pane: &Entity<AiPane>, text: &str| {
+        ui(cx, window, |window, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.focus_input(window, cx);
+            });
+            window.input(text, cx);
+            pane.update(cx, |pane, cx| pane.submit(window, cx));
+        });
+    };
+    let guest = |cx: &mut TestAppContext, n: usize| read(cx, |s| s.guests[n].session.clone());
+    world.reply(text_reply("はい。"));
+    tell(cx, &pane_a, "つて平和を");
+    let ga = guest(cx, 0);
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if cx.update(|cx| !ga.read(cx).busy) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    world.reply(text_reply("あつて平。"));
+    tell(cx, &pane_b, "予定を入れて");
+    let gb = guest(cx, 1);
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if cx.update(|cx| !gb.read(cx).busy) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let system = |n: usize| {
+        world.sent()[n].2["system"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(system(0).contains("「AI bot」という名前"), "{}", system(0));
+    assert!(system(1).contains("「迫と」という名前"), "{}", system(1));
+    assert!(system(1).contains("らの安全と"));
+    cx.update(|cx| {
+        assert_eq!(
+            ga.read(cx).items.last(),
+            Some(&Item::Assistant("はい。".into()))
+        );
+        assert_eq!(
+            gb.read(cx).items.last(),
+            Some(&Item::Assistant("あつて平。".into()))
+        );
+    });
+    // 右のチャットの会話は、そのまま
+    assert!(read(cx, |s| s.items.is_empty()));
+    // 会話は bot ごとに一覧に残る
+    let chats: Vec<(Option<String>, String)> = read(cx, |s| {
+        s.chats
+            .iter()
+            .map(|c| (c.bot.clone(), c.title.to_string()))
+            .collect()
+    });
+    assert_eq!(
+        chats,
+        [
+            (Some(helper.id.clone()), "予定を入れて".to_owned()),
+            (Some(first.id.clone()), "つて平和を".to_owned()),
+        ]
+    );
+    // ペインの発言にリアクションを付けても、会話の一覧はそのまま残り、リアクションは保存される
+    ga.update(cx, |g, cx| g.toggle_reaction(0, "😁", cx));
+    cx.run_until_parked();
+    let index = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .setting("ai.chats")
+            .unwrap()
+            .unwrap()
+    });
+    let index: Value = serde_json::from_str(&index).unwrap();
+    assert_eq!(index["chats"].as_array().map(Vec::len), Some(2), "{index}");
+    let chat_a = cx.update(|cx| ga.read(cx).chat_id().to_owned());
+    let saved_a = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .setting(&format!("ai.chat.{chat_a}"))
+            .unwrap()
+            .unwrap()
+    });
+    assert!(saved_a.contains("😁"), "{saved_a}");
+    // ペインで開いている会話は、右のチャットでは開かない（2 か所から書き換わる）
+    let chat_b = cx.update(|cx| gb.read(cx).chat_id().to_owned());
+    session(cx).update(cx, |s, cx| s.open_chat(&chat_b, cx));
+    assert!(read(cx, |s| s.items.is_empty()));
+    assert!(read(cx, |s| s.error.clone()).is_some_and(|e| e.contains("ペインで開いています")));
+
+    // 画面の状態を保存して戻すと、同じ bot の同じ会話がペインに戻る
+    let saved = cx.update(|cx| view.read(cx).session_state(cx));
+    let of = |id: u32| {
+        saved
+            .panes
+            .iter()
+            .find(|(pane, _)| *pane == id)
+            .map(|(_, state)| (state.bot.clone(), state.bot_chat.clone()))
+            .unwrap()
+    };
+    assert_eq!(of(b), (Some(helper.id.clone()), Some(chat_b.clone())));
+    drop((pane_a, pane_b));
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |v, cx| v.apply_pane_layout("0@0", window, cx))
+            })
+            .unwrap()
+    });
+    cx.run_until_parked();
+    // 閉じたペインの会話は、答え終わっていれば手放す
+    assert_eq!(read(cx, |s| s.guests.len()), 0);
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |v, cx| v.restore_session(&saved, window, cx))
+            })
+            .unwrap()
+    });
+    ui(cx, window, |_, _| {});
+    let back = pane(cx, b);
+    cx.update(|cx| {
+        assert_eq!(back.read(cx).pane_bot(cx), Some(helper.id.clone()));
+        assert_eq!(back.read(cx).pane_chat(cx), chat_b);
+    });
+    drop(back);
+    assert_eq!(read(cx, |s| s.guests.len()), 2);
+    let restored = read(cx, |s| {
+        s.guests
+            .iter()
+            .map(|g| g.session.clone())
+            .collect::<Vec<_>>()
+    });
+    cx.update(|cx| {
+        assert!(restored.iter().any(|g| {
+            g.read(cx).chat_id() == chat_b
+                && g.read(cx).items.last() == Some(&Item::Assistant("あつて平。".into()))
+        }));
+    });
+
+    // 場所を選ぶと、今のペインはタスクの画面に戻る
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.focus_pane(b, cx);
+            v.go(malakt_mahoz::Nav::All, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|cx| view.read(cx).children[&b].read(cx).bot_pane.is_none()));
+    assert_eq!(read(cx, |s| s.guests.len()), 1);
+}
+
+/// 秘書の bot を足して、チャットを開く。
+fn chat_with_helper(cx: &mut TestAppContext) -> (World, AnyWindowHandle, Entity<AiPane>, String) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("迫と", "らの安全と").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    (world, window, pane, helper.id)
+}
+
+/// bot は、ほかの bot に指示を送れる。相手は自分のキャラで別の会話として実行し、返事は頼んだ bot に
+/// 返る。その会話は別ウィンドウで見られ、ユーザーが続きを頼める。chat_id を渡すと同じ会話で続ける。
+#[gpui_kit::test]
+fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
+    let (world, window, pane, helper) = chat_with_helper(cx);
+    world.reply(tool_reply(
+        "a1",
+        "ask_bot",
+        json!({"bot_id": helper, "message": "ことを宣言しこの憲法"}),
+    ));
+    world.reply(text_reply("予定は 2 件です。"));
+    world.reply(text_reply("国民との協和、予定は 2 件です。"));
+    say(cx, window, &pane, "生存を保持しようと決意し");
+    // 送る前の確認は出ない
+    wait(cx, "憲法を確定", |s| !s.busy);
+
+    let sent = world.sent();
+    assert_eq!(sent.len(), 3);
+    // 相手の bot は、自分のキャラで答える。指示には、送り主の bot の名前が添えてある
+    let system = sent[1].2["system"][0]["text"].as_str().unwrap();
+    assert!(system.contains("「迫と」という名前"), "{system}");
+    assert!(system.contains("らの安全と"), "{system}");
+    let theirs = sent[1].2["messages"].to_string();
+    assert!(theirs.contains("ことを宣言しこの憲法"), "{theirs}");
+    assert!(theirs.contains("AI bot「AI bot」が送った指示"), "{theirs}");
+    assert!(!theirs.contains("生存を保持しようと決意し"), "{theirs}");
+    // 返事は、頼んだ bot にツールの結果として返る
+    let back = sent[2].2["messages"].to_string();
+    assert!(back.contains("予定は 2 件です。"), "{back}");
+    let results = thread_results(cx);
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert_eq!(results[0].reply.as_ref(), "予定は 2 件です。");
+    assert!(back.contains(&format!("chat_id: {}", results[0].chat)));
+    // もう bot に返したので、次のメッセージで知らせ直さない
+    assert!(results[0].told);
+    assert_eq!(
+        read(cx, |s| s.parallel[0].title.to_string()),
+        "迫と: ことを宣言しこの憲法"
+    );
+    // 相手との会話は、秘書の会話として一覧に残る
+    let chat = results[0].chat.clone();
+    assert!(read(cx, |s| s.chats.iter().any(
+        |c| c.id == chat && c.bot.as_deref() == Some(helper.as_str())
+    )));
+
+    // 結果の行を押すと、bot 同士の会話のウィンドウが開く。送った bot の名前が出る
+    ui(cx, window, |window, cx| {
+        window.click(("ai-thread", thread_at(cx)), cx);
+    });
+    let viewer = read(cx, |s| s.threads_window)
+        .map(|at| handle(cx, at))
+        .expect("ウィンドウが開く");
+    let mut from = 0;
+    ui(cx, viewer, |window, _| {
+        from = window.find_all(("ai-asked", 0usize)).len();
+    });
+    assert_eq!(from, 1);
+
+    // そこからユーザーが続きを頼める。結果は、頼んだ元の会話に届く
+    world.reply(text_reply("3 を支配する崇高な。"));
+    ui(cx, viewer, |window, cx| {
+        window.click("ai-input", cx);
+        window.input("もう 1 政は国民", cx);
+        window.click("ai-send", cx);
+    });
+    wait(cx, "やうにするこ", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done && s.parallel[0].delivered
+    });
+    let results = thread_results(cx);
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert_eq!(results[1].reply.as_ref(), "3 を支配する崇高な。");
+    assert!(!results[1].told);
+
+    // chat_id を渡すと、同じ会話の続きとして送る
+    world.reply(tool_reply(
+        "a2",
+        "ask_bot",
+        json!({"bot_id": helper, "message": "明日の分も", "chat_id": chat}),
+    ));
+    world.reply(text_reply("明日は 1 件です。"));
+    world.reply(text_reply("明日は 1 にわたつて自。"));
+    say(cx, window, &pane, "令及び詔勅を排除");
+    wait(cx, "憲法を確定", |s| !s.busy);
+    let sent = world.sent();
+    let theirs = sent[sent.len() - 2].2["messages"].to_string();
+    assert!(
+        theirs.contains("ことを宣言しこの憲法")
+            && theirs.contains("もう 1 政は国民")
+            && theirs.contains("明日の分も"),
+        "{theirs}"
+    );
+    let results = thread_results(cx);
+    assert_eq!(results.len(), 3, "{results:?}");
+    assert_eq!(results[2].chat, chat);
+    assert_eq!(read(cx, |s| s.parallel.len()), 1);
+}
+
+/// ない bot や、ほかの bot との会話の chat_id には送らず、理由を bot に返す。
+#[gpui_kit::test]
+fn asking_a_missing_bot_fails_with_the_reason(cx: &mut TestAppContext) {
+    let (world, window, pane, _helper) = chat_with_helper(cx);
+    world.reply(tool_reply(
+        "a1",
+        "ask_bot",
+        json!({"bot_id": "nai", "message": "お願い"}),
+    ));
+    world.reply(text_reply("その bot は見つかりませんでした。"));
+    say(cx, window, &pane, "権威は国民に由");
+    wait(cx, "憲法を確定", |s| !s.busy);
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let back = sent[1].2["messages"].to_string();
+    assert!(back.contains("bot（ID: nai）が見つかりません"), "{back}");
+    assert!(read(cx, |s| s.parallel.is_empty()));
+}
+
+/// 頼まれた bot のコマンドの確認は、頼んだ会話に出る。頼んだ側をユーザーが止めると、頼まれた側も止まる。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn stopping_the_asking_bot_stops_the_asked_bot(cx: &mut TestAppContext) {
+    let (world, window, pane, helper) = chat_with_helper(cx);
+    world.reply(tool_reply(
+        "a1",
+        "ask_bot",
+        json!({"bot_id": helper, "message": "がこれを行使し"}),
+    ));
+    world.reply(tool_reply(
+        "b1",
+        "run_shell",
+        json!({"command": "sleep 30"}),
+    ));
+    say(cx, window, &pane, "れに反する一切の憲法");
+    // 秘書のコマンドの確認は、頼んだ会話に出る
+    wait(cx, "れた国会に", |s| s.pending.is_some());
+    let asked = read(cx, |s| s.pending.as_ref().unwrap().text.to_string());
+    assert!(
+        asked.starts_with("迫と: ") && asked.contains("sleep 30"),
+        "{asked}"
+    );
+    let worker = read(cx, |s| s.parallel[0].session.clone());
+    assert!(cx.update(|cx| !worker.read(cx).command_running()));
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        if cx.update(|cx| worker.read(cx).command_running()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(cx.update(|cx| worker.read(cx).command_running()));
+    assert!(cx.update(|cx| worker.read(cx).pending.is_none()));
+    // 動いている間、頼んだ bot の会話の入力欄の上に、相手の会話の行が出る
+    let shared = session(cx);
+    assert_eq!(cx.update(|cx| shared.read(cx).parallel_shown(cx).len()), 1);
+
+    ui(cx, window, |window, cx| window.click("ai-stop", cx));
+    wait(cx, "切の憲法法令", |s| s.parallel[0].done);
+    assert!(read(cx, |s| !s.busy));
+    assert!(cx.update(|cx| !worker.read(cx).busy && !worker.read(cx).command_running()));
+    assert_eq!(world.sent().len(), 2);
+}
+
+/// bot ごとに使う AI を覚える。bot A で Claude、bot B で DeepSeek を選んで A に戻ると、Claude に戻る。
+#[gpui_kit::test]
+fn each_bot_keeps_its_own_ai(cx: &mut TestAppContext) {
+    use malakt_mahoz::ai::Choice;
+    let mut store = Store::open_in_memory().unwrap();
+    let first = store.ai_bots().unwrap().remove(0);
+    let helper = store.create_ai_bot("迫と", "").unwrap();
+    let world = start_with(cx, store);
+    let deepseek = *Provider::ALL
+        .iter()
+        .find(|p| p.as_str() == "deepseek")
+        .unwrap();
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    world.keys.set(deepseek, "sk-ds-1").unwrap();
+    let shared = session(cx);
+    let now = |cx: &mut TestAppContext| read(cx, |s| s.choice());
+    let claude = Choice {
+        provider: "claude".into(),
+        model: "claude-haiku-5-5".into(),
+        effort: Effort::Low,
+    };
+    // どの bot でもまだ AI を選んでいない。ほかの bot で選んでも、最初の bot は元の AI のまま
+    let before = now(cx);
+    assert_eq!(before.provider, "claude");
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_bot(&helper.id, cx);
+            s.set_provider_model(deepseek, "deepseek-chat", cx);
+            s.set_bot(&first.id, cx);
+        })
+    });
+    assert_eq!(now(cx), before);
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_model("claude-haiku-5-5", cx);
+            s.set_effort(Effort::Low, cx);
+        })
+    });
+    assert_eq!(now(cx), claude);
+    // 秘書は DeepSeek のまま。Claude に選び直す
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_bot(&helper.id, cx)));
+    assert_eq!(now(cx).provider, "deepseek");
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_provider_model(Provider::Claude, "claude-sonnet-5-5", cx)
+        })
+    });
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_provider_model(deepseek, "deepseek-chat", cx)
+        })
+    });
+    assert_eq!(now(cx).provider, "deepseek");
+    // 元の bot に戻ると、その bot で選んだ AI に戻る。もう一度切り替えても、それぞれのまま
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_bot(&first.id, cx)));
+    assert_eq!(now(cx), claude);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_bot(&helper.id, cx)));
+    let chosen = now(cx);
+    assert_eq!(
+        (chosen.provider.as_str(), chosen.model.as_str()),
+        ("deepseek", "deepseek-chat")
+    );
+    // 話していない bot の AI を設定で変えても、今のチャットの選択は変わらない
+    let fable = Choice {
+        provider: "claude".into(),
+        model: "claude-fable-5-2".into(),
+        effort: Effort::Default,
+    };
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_bot_choice(&first.id, fable.clone(), cx)));
+    assert_eq!(now(cx).provider, "deepseek");
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_bot(&first.id, cx)));
+    assert_eq!(now(cx), fable);
+    // 保存した中身
+    let saved = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .setting("ai.bot.ai")
+            .unwrap()
+            .unwrap()
+    });
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved[&first.id]["model"], "claude-fable-5-2");
+    assert_eq!(saved[&helper.id]["provider"], "deepseek");
+}
+
+/// ルーティンは、その bot の AI で動く。ルーティンに AI を選ぶと、その AI で動く。
+#[gpui_kit::test]
+fn a_routine_runs_on_its_bot_or_its_own_ai(cx: &mut TestAppContext) {
+    use malakt_mahoz::ai::Choice;
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("迫と", "").unwrap();
+    let mut ids = Vec::new();
+    for name in ["朝の確認", "は国民の厳"] {
+        let made = store
+            .create_routine(None, Some(&helper.id), name, None, "2099-01-05 08:00")
+            .unwrap();
+        store
+            .update_routine(
+                &made.id,
+                &malakt_core::routine::RoutinePatch {
+                    prompt: Some("これは人類普遍の原理で".into()),
+                    ..Default::default()
+                },
+                "2099-01-05 08:00",
+            )
+            .unwrap();
+        ids.push(made.id);
+    }
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let shared = session(cx);
+    let pick = |model: &str| Choice {
+        provider: "claude".into(),
+        model: model.into(),
+        effort: Effort::Default,
+    };
+    // 今話している bot は Fable、秘書は Haiku、「夜のまとめ」だけは Sonnet
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_model("claude-fable-5-2", cx);
+            s.set_bot_choice(&helper.id, pick("claude-haiku-5-5"), cx);
+            s.set_routine_choice(&ids[1], Some(pick("claude-sonnet-5-5")), cx);
+        })
+    });
+    world.reply(text_reply("民との協和に。"));
+    world.reply(text_reply("惨禍が起るこ。"));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            for id in &ids {
+                db.store.run_routine_now(id).unwrap();
+            }
+        })
+    });
+    let started = shared.update(cx, |s, cx| s.run_routines("2099-01-05 08:01", cx));
+    assert_eq!(started, 2);
+    wait(cx, "われらの子孫のため", |s| {
+        s.parallel.len() == 2 && s.parallel.iter().all(|p| p.done)
+    });
+    let mut models: Vec<String> = world
+        .sent()
+        .iter()
+        .map(|sent| sent.2["model"].as_str().unwrap().to_owned())
+        .collect();
+    models.sort();
+    assert_eq!(models, ["claude-haiku-5-5", "claude-sonnet-5-5"]);
+    // 今話している bot の選択は変わらない
+    assert_eq!(read(cx, |s| s.model().to_owned()), "claude-fable-5-2");
+    // 「bot の AI」に戻すと、選択が消える
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_routine_choice(&ids[1], None, cx)));
+    assert_eq!(read(cx, |s| s.routine_choice(&ids[1])), None);
+}
+
+/// ペインに置いた bot の会話は、その bot の AI で動く。ペインで選び直した AI は、その bot のものになる。
+#[gpui_kit::test]
+fn a_bot_in_a_pane_uses_and_keeps_its_own_ai(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("迫と", "").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let shared = session(cx);
+    let guest = cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_model("claude-fable-5-2", cx);
+            s.new_guest(&helper.id, cx)
+        })
+    });
+    cx.run_until_parked();
+    let model_of = |cx: &mut TestAppContext, s: &Entity<Session>| {
+        cx.update(|cx| s.read(cx).model().to_owned())
+    };
+    // 秘書はまだ AI を選んでいないので、チャットで選ぶ前の AI のまま
+    let before = model_of(cx, &guest);
+    assert_ne!(before, "claude-fable-5-2");
+    cx.update(|cx| guest.update(cx, |g, cx| g.set_model("claude-haiku-5-5", cx)));
+    cx.run_until_parked();
+    assert_eq!(
+        read(cx, |s| s.bot_choice(&helper.id).model),
+        "claude-haiku-5-5"
+    );
+    assert_eq!(model_of(cx, &shared), "claude-fable-5-2");
+    // ペインで選んだ AI は、右のチャットの設定には書かない
+    let saved = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .setting("ai.model.claude")
+            .unwrap()
+    });
+    assert_eq!(saved.as_deref(), Some("claude-fable-5-2"));
+    // チャットで選び直しても、ペインの bot は変わらない
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_model("claude-sonnet-5-5", cx)));
+    cx.run_until_parked();
+    assert_eq!(model_of(cx, &guest), "claude-haiku-5-5");
+    // その bot が答えるときも、その bot の AI に送る
+    world.reply(text_reply("はい。"));
+    cx.update(|cx| guest.update(cx, |g, cx| g.send("つて平和を", String::new(), cx)));
+    wait(cx, "惨禍が起ることのないやう", |_| {
+        !world.sent().is_empty()
+    });
+    assert_eq!(world.sent()[0].2["model"], "claude-haiku-5-5");
+}
+
+/// bot_id を省いた ask_bot は、同じ bot が別の会話で実行する。1 回の返事でいくつも呼ぶと、
+/// 分けた作業が同時に動き、全部の返事が頼んだ会話に返る。
+#[gpui_kit::test]
+fn a_bot_splits_its_work_into_conversations_of_its_own(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(json!({"stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "a1", "name": "ask_bot",
+         "input": {"message": "リポジトリ A の issue を調べて"}},
+        {"type": "tool_use", "id": "a2", "name": "ask_bot",
+         "input": {"message": "リポジトリ B の issue を調べて"}},
+    ]}));
+    world.reply(text_reply("A は 3 件でした。"));
+    world.reply(text_reply("B は 5 件でした。"));
+    world.reply(text_reply("選挙され 8 件でした。"));
+    say(cx, window, &pane, "A と B の issue を調べて");
+    wait(cx, "憲法を確定", |s| {
+        !s.busy && s.parallel.len() == 2 && s.parallel.iter().all(|p| p.done)
+    });
+    let items = read(cx, |s| s.items.clone());
+    assert!(
+        items.contains(&Item::Tool {
+            summary: "分けて実行: リポジトリ A の issue を調べて".into(),
+            state: ToolState::Done
+        }),
+        "{items:?}"
+    );
+    assert_eq!(
+        items.last(),
+        Some(&Item::Assistant("選挙され 8 件でした。".into()))
+    );
+    assert_eq!(thread_results(cx).len(), 2);
+    let sent = world.sent();
+    assert_eq!(sent.len(), 4);
+    // 分けた先には、その分の指示だけが届く
+    let parts: Vec<String> = sent[1..3]
+        .iter()
+        .map(|(_, _, body)| body["messages"].to_string())
+        .collect();
+    assert!(parts
+        .iter()
+        .any(|p| p.contains("リポジトリ A") && !p.contains("リポジトリ B")));
+    assert!(parts
+        .iter()
+        .any(|p| p.contains("リポジトリ B") && !p.contains("リポジトリ A")));
+    // 2 つの返事は、どちらも頼んだ会話に返る
+    let back = sent[3].2["messages"].to_string();
+    assert!(
+        back.contains("A は 3 件でした。") && back.contains("B は 5 件でした。"),
+        "{back}"
+    );
+}
+
+/// 1 回の返事でいくつもの bot に送った指示は、同時に動く。先の bot が確認を待っている間に、
+/// 次の bot は答え終わる。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn bots_asked_in_one_reply_run_at_the_same_time(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("迫と", "らの安全と").unwrap();
+    let clerk = store.create_ai_bot("いや", "粛な信託による").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(json!({"stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "a1", "name": "ask_bot",
+         "input": {"bot_id": helper.id, "message": "予定を調べて"}},
+        {"type": "tool_use", "id": "a2", "name": "ask_bot",
+         "input": {"bot_id": clerk.id, "message": "の惨禍が起る"}},
+    ]}));
+    // 片方はコマンドの確認で止まり、もう片方はそのまま答える
+    world.reply(tool_reply("b1", "run_shell", json!({"command": "echo hi"})));
+    world.reply(text_reply("保し政府の行為に。"));
+    say(cx, window, &pane, "とのないやうにする");
+    wait(
+        cx,
+        "とを決意しここに、恒久の平和を念願し人",
+        |s| s.pending.is_some() && s.parallel.len() == 2 && s.parallel.iter().any(|p| p.done),
+    );
+    assert_eq!(
+        read(cx, |s| s.parallel.iter().filter(|p| p.done).count()),
+        1
+    );
+    assert_eq!(world.sent().len(), 3);
+
+    world.reply(text_reply("そもそも国政は国民。"));
+    world.reply(text_reply("2 つの bot ために諸国民。"));
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    wait(cx, "憲法を確定", |s| !s.busy);
+    assert!(read(cx, |s| s.parallel.iter().all(|p| p.done)));
+    let results = thread_results(cx);
+    assert_eq!(results.len(), 2, "{results:?}");
+    // 2 つの返事は、どちらも頼んだ bot に返る
+    let back = world.sent().last().unwrap().2["messages"].to_string();
+    assert!(
+        back.contains("保し政府の行為に。") && back.contains("そもそも国政は国民。"),
+        "{back}"
+    );
+}
+
+/// 2 つの bot がどちらもコマンドの確認を待つとき、確認は 1 つずつ出る。確認を出している bot を
+/// 止めると、その確認は消えて、もう片方の確認が出る。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_stopped_bots_confirmation_gives_way_to_the_next(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("迫と", "らの安全と").unwrap();
+    let clerk = store.create_ai_bot("いや", "粛な信託による").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(json!({"stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "a1", "name": "ask_bot",
+         "input": {"bot_id": helper.id, "message": "予定を調べて"}},
+        {"type": "tool_use", "id": "a2", "name": "ask_bot",
+         "input": {"bot_id": clerk.id, "message": "の惨禍が起る"}},
+    ]}));
+    world.reply(tool_reply("b1", "run_shell", json!({"command": "echo hi"})));
+    world.reply(tool_reply("b2", "run_shell", json!({"command": "echo hi"})));
+    say(cx, window, &pane, "とのないやうにする");
+    wait(cx, "こに主権が国民に存", |s| {
+        s.pending.is_some() && world.sent().len() == 3
+    });
+    let first = read(cx, |s| s.pending.as_ref().unwrap().text.to_string());
+    // 確認を出している bot を止める
+    let shown = read(cx, |s| {
+        s.parallel
+            .iter()
+            .find(|p| first.starts_with(&format!("{}: ", p.title.split(':').next().unwrap())))
+            .map(|p| p.session.clone())
+    })
+    .expect("自由のもたらす恵 bot がある");
+    cx.update(|cx| shown.update(cx, |w, cx| w.stop(cx)));
+    // 待っている bot は、少し置いてからもう一度確認を出す
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    wait(cx, "を決意しここに主権が", |s| {
+        s.pending.as_ref().is_some_and(|p| p.text.as_ref() != first)
+    });
+    world.reply(text_reply("そもそも国政は国民。"));
+    world.reply(text_reply("民がこれを享受する。"));
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    wait(cx, "憲法を確定", |s| !s.busy);
+    assert!(read(cx, |s| s.pending.is_none()));
+    assert!(read(cx, |s| s.parallel.iter().all(|p| p.done)));
+}
+
+/// ツールを呼ぶ回数では止めない。何十回続いても、答え終わるまで続ける。
+#[gpui_kit::test]
+fn many_tool_calls_in_a_row_are_not_cut(cx: &mut TestAppContext) {
+    const CALLS: usize = 60;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    for n in 0..CALLS {
+        world.reply(tool_reply(&format!("t{n}"), "list_tasks", json!({})));
+    }
+    world.reply(text_reply("宣言しこの憲法。"));
+    say(cx, window, &pane, "切の憲法法");
+    wait(cx, "憲法を確定", |s| !s.busy);
+    assert_eq!(world.sent().len(), CALLS + 1);
+    let items = read(cx, |s| s.items.clone());
+    assert_eq!(
+        items.last(),
+        Some(&Item::Assistant("宣言しこの憲法。".into()))
+    );
+    assert!(!items.iter().any(|item| matches!(item, Item::Error(_))));
+    assert!(read(cx, |s| s.error.is_none()));
+}
+
+/// 並列の会話の削除は、断らずに、頼んだ元の会話に確認を出す。元の会話が答え終わっていても出て、
+/// 許可すると削除する。
+#[gpui_kit::test]
+fn a_parallel_chat_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    let task = all_tasks(cx)[0].id.clone();
+    world.route("NEW");
+    world.reply(tool_reply("p1", "delete_task", json!({"id": task})));
+    say(cx, window, &pane, "和を念願し人間");
+    wait(cx, "並列の会話が削除を頼む", |_| {
+        world.sent().len() == 2
+    });
+
+    // 元の会話が答え終わると、並列の会話の確認が元の会話に出る
+    world.reply(text_reply("る諸国民の公正と信。"));
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    wait(cx, "正当に選挙された国会に", |s| {
+        !s.busy && s.pending.is_some()
+    });
+    assert_eq!(all_tasks(cx).len(), 1, "を享受するこれは人");
+    assert!(read(cx, |s| !s.parallel[0].done));
+
+    world.reply(text_reply("和による成。"));
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "行動しわれらとわれ", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    assert!(read(cx, |s| s.pending.is_none()));
+    assert!(all_tasks(cx).is_empty());
+    let sent = world.sent();
+    let deleted = &sent.last().unwrap().2["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["content"][0];
+    assert_ne!(deleted["is_error"], true, "{deleted}");
+    let result = thread_results(cx);
+    assert_eq!(result.last().unwrap().reply.as_ref(), "和による成。");
+}
+
+/// ほかの bot に頼まれた bot の削除は、断らずに、頼んだ元の会話に確認を出す。許可すると削除する。
+#[gpui_kit::test]
+fn an_asked_bot_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("迫と", "らの安全と").unwrap();
+    let task = store
+        .create_task(
+            None,
+            &TaskDraft {
+                title: "古いメモ".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(tool_reply(
+        "a1",
+        "ask_bot",
+        json!({"bot_id": helper.id, "message": "和を愛する諸国民"}),
+    ));
+    world.reply(tool_reply("b1", "delete_task", json!({"id": task.id})));
+    say(cx, window, &pane, "つて平和を愛する諸国民の公正と");
+    wait(cx, "れた国会に", |s| s.pending.is_some());
+    let text = read(cx, |s| s.pending.as_ref().unwrap().text.to_string());
+    assert!(text.starts_with("迫と: "), "{text}");
+    assert!(text.contains("古いメモ"), "{text}");
+    assert_eq!(all_tasks(cx).len(), 1, "を享受するこれは人");
+
+    world.reply(text_reply("和による成。"));
+    world.reply(text_reply("たわれらは平和を。"));
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "憲法を確定", |s| !s.busy);
+    assert!(all_tasks(cx).is_empty());
+    let sent = world.sent();
+    let deleted = &sent[2].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert_ne!(deleted["is_error"], true, "{deleted}");
+}
+
+/// 定期実行は、画面と設定のツールも使える。
+#[gpui_kit::test]
+fn a_repeat_run_uses_the_tools_of_the_screen(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let replies = world.replies.clone();
+    let _copy = repeated_copy(cx, "権力は国民の代表者");
+    replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(tool_reply("t1", "get_ai_settings", json!({}))));
+    world.reply(text_reply("民との協和に。"));
+    cx.update(|cx| db::shared(cx).update(cx, |_, cx| cx.notify()));
+    wait(cx, "権が国民に存する", |s| {
+        s.runs.iter().any(|r| r.kind == RunKind::Repeat)
+    });
+    let sent = world.sent();
+    let got = &sent[1].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert_ne!(got["is_error"], true, "{got}");
+}
+
+/// AI bot を別ウィンドウで開いているときも、Ctrl+B のキーでそのウィンドウをペインに分けられる。
+/// 新しいペインは今のペインの bot との会話から始まり、ウィンドウのチャットのペインは閉じない。
+#[gpui_kit::test]
+fn the_bot_window_splits_into_panes_with_ctrl_b(cx: &mut TestAppContext) {
+    use malakt_mahoz::PaneMode;
+    let mut store = Store::open_in_memory().unwrap();
+    let first = store.ai_bots().unwrap().remove(0);
+    let helper = store.create_ai_bot("迫と", "らの安全と").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let window = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
+    ui(cx, window, |_, _| {});
+    let chat: Entity<AiPane> = cx
+        .update_window(window, |_, window, cx| {
+            window
+                .root::<gpui_kit::base::Root>()
+                .flatten()
+                .and_then(|root| root.read(cx).view().clone().downcast().ok())
+                .expect("AI bot のウィンドウ")
+        })
+        .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        chat.update(cx, |c, cx| c.focus_input(window, cx))
+    })
+    .unwrap();
+
+    // Ctrl+B のあとに ? と Esc の案内が出て、v で右に分かれる
+    cx.simulate_keystrokes(window, "ctrl-b");
+    ui(cx, window, |window, _| {
+        assert!(window.find("pane-mode").visible());
+    });
+    cx.simulate_keystrokes(window, "v");
+    ui(cx, window, |_, _| {});
+    // 新しいペインは中身を選ぶところから始まる。Esc でやめると、今の bot との会話が出ている
+    cx.simulate_keystrokes(window, "escape");
+    ui(cx, window, |_, _| {});
+    let panes = cx
+        .update_window(window, |_, window, cx| {
+            chat.update(cx, |c, cx| c.window_panes(window, cx))
+        })
+        .unwrap();
+    let ids = cx.update(|cx| panes.read(cx).layout.panes());
+    assert_eq!(ids.len(), 2);
+    let bot_of = |cx: &mut TestAppContext, id: u32| {
+        cx.update(|cx| {
+            panes.read(cx).children[&id]
+                .read(cx)
+                .bot_pane
+                .as_ref()
+                .and_then(|p| p.read(cx).pane_bot(cx))
+        })
+    };
+    // 新しいペインは、ウィンドウのチャットと同じ bot との別の会話
+    assert_eq!(bot_of(cx, ids[1]), Some(first.id.clone()));
+    assert_eq!(read(cx, |s| s.guests.len()), 1);
+    assert!(cx.update(|cx| panes.read(cx).pane_pick.is_none()));
+    ui(cx, window, |window, _| {
+        // どのペインのバーにも、同じボタンが並ぶ
+        for id in &ids {
+            assert!(window.find(("pane-close", *id as usize)).visible());
+            assert!(window.find(("pane-pop-out", *id as usize)).visible());
+        }
+    });
+
+    // 分けたペインの bot は、バーから替えられる
+    cx.update_window(window, |_, window, cx| {
+        panes.update(cx, |p, cx| {
+            p.put_bot_in_pane(ids[1], &helper.id, window, cx)
+        })
+    })
+    .unwrap();
+    assert_eq!(bot_of(cx, ids[1]), Some(helper.id.clone()));
+    // ウィンドウのチャットのペインで bot を選ぶと、チャットの bot が替わる
+    cx.update_window(window, |_, window, cx| {
+        panes.update(cx, |p, cx| {
+            p.put_bot_in_pane(ids[0], &helper.id, window, cx)
+        })
+    })
+    .unwrap();
+    let shared = session(cx);
+    assert_eq!(
+        cx.update(|cx| shared.read(cx).current_bot(cx).map(|b| b.id)),
+        Ok(helper.id.clone())
+    );
+
+    // Ctrl+B のあとの Esc は、待つのをやめるだけ
+    cx.simulate_keystrokes(window, "ctrl-b");
+    cx.simulate_keystrokes(window, "escape");
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("pane-mode").is_none());
+    });
+    assert_eq!(cx.update(|cx| panes.read(cx).layout.panes().len()), 2);
+
+    // ウィンドウのチャットのペインを閉じると、残ったペインの会話をウィンドウのチャットが引き取る
+    cx.update_window(window, |_, window, cx| {
+        panes.update(cx, |p, cx| p.put_bot_in_pane(ids[1], &first.id, window, cx))
+    })
+    .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        panes.update(cx, |p, cx| p.close_pane(ids[0], window, cx))
+    })
+    .unwrap();
+    cx.run_until_parked();
+    ui(cx, window, |_, _| {});
+    assert_eq!(cx.update(|cx| panes.read(cx).layout.panes()), vec![ids[1]]);
+    assert!(cx.update(|cx| panes.read(cx).children.is_empty()));
+    assert_eq!(read(cx, |s| s.guests.len()), 0);
+    assert_eq!(
+        cx.update(|cx| shared.read(cx).current_bot(cx).map(|b| b.id)),
+        Ok(first.id.clone())
+    );
+    // 最後の 1 つは閉じない
+    cx.update_window(window, |_, window, cx| {
+        panes.update(cx, |p, cx| p.close_pane(ids[1], window, cx))
+    })
+    .unwrap();
+    assert_eq!(cx.update(|cx| panes.read(cx).layout.panes()), vec![ids[1]]);
+}
+
+/// bot を置いたペインは、バーの「別ウィンドウ」で、会話ごと別のウィンドウに出せる。
+#[gpui_kit::test]
+fn a_bot_pane_moves_to_its_own_window_with_its_chat(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("迫と", "らの安全と").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |_, _| {});
+    let id = cx
+        .update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| v.open_bot_pane(&helper.id, window, cx))
+        })
+        .unwrap();
+    ui(cx, window, |_, _| {});
+    let chat = cx.update(|cx| {
+        view.read(cx).children[&id]
+            .read(cx)
+            .bot_pane
+            .as_ref()
+            .expect("ペインに bot 法法令")
+            .read(cx)
+            .pane_chat(cx)
+    });
+    let before = cx.update(|cx| cx.windows().len());
+    ui(cx, window, |window, cx| {
+        window.click(("pane-pop-out", id as usize), cx)
+    });
+    cx.run_until_parked();
+    // 元のペインは閉じ、新しいウィンドウが同じ bot の同じ会話を出す
+    assert_eq!(cx.update(|cx| view.read(cx).layout.panes().len()), 1);
+    assert_eq!(cx.update(|cx| cx.windows().len()), before + 1);
+    let guests = read(cx, |s| s.guests.len());
+    assert_eq!(guests, 1);
+    let moved = cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .filter_map(|w| w.downcast::<gpui_kit::base::Root>())
+            .filter_map(|w| {
+                let main: Entity<MainView> = w.read(cx).ok()?.view().clone().downcast().ok()?;
+                let pane = main.read(cx).bot_pane.clone()?;
+                let pane = pane.read(cx);
+                Some((pane.pane_bot(cx), pane.pane_chat(cx)))
+            })
+            .next_back()
+    });
+    assert_eq!(moved, Some((Some(helper.id.clone()), chat)));
+}
+
+/// 分けたペインは、中身を選ぶところから始まる。名前を打って Enter で置き、Esc でやめる。
+/// 右クリックの「中身を変える…」でも同じところが出て、bot にも場所にも替えられる。
+#[gpui_kit::test]
+fn a_pane_picks_its_content_by_name(cx: &mut TestAppContext) {
+    use malakt_core::panes::{Action, Dir};
+    use malakt_mahoz::pane_pick::Target;
+    use malakt_mahoz::Nav;
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("迫と", "らの安全と").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |_, _| {});
+
+    // 右に分けると、新しいペインに選ぶところが出る
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.pane_action(Action::Split(Dir::Right), window, cx)
+        })
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    let (id, pick) = cx.update(|cx| view.read(cx).pane_pick.clone().expect("はこれに反"));
+    assert_eq!(cx.update(|cx| view.read(cx).layout.focus()), id);
+    // 候補は、場所のあとに bot。今出ているホームを選んである
+    let names = |cx: &mut TestAppContext| -> Vec<String> {
+        cx.update(|cx| {
+            pick.read(cx)
+                .shown(cx)
+                .iter()
+                .map(|c| c.name.to_string())
+                .collect()
+        })
+    };
+    assert_eq!(names(cx)[..3], ["ホーム", "すべてのタスク", "未所属"]);
+    assert!(names(cx).contains(&"迫と".to_owned()));
+    assert_eq!(
+        cx.update(|cx| pick.read(cx).selected(cx).map(|c| c.target)),
+        Some(Target::Place(Nav::Home))
+    );
+    // 名前を打つと絞られ、Enter でその bot との会話がペインに出る
+    cx.simulate_input(window, "迫");
+    assert_eq!(names(cx), ["迫と"]);
+    cx.simulate_keystrokes(window, "enter");
+    ui(cx, window, |_, _| {});
+    assert!(cx.update(|cx| view.read(cx).pane_pick.is_none()));
+    let bot = cx.update(|cx| {
+        view.read(cx).children[&id]
+            .read(cx)
+            .bot_pane
+            .as_ref()
+            .and_then(|p| p.read(cx).pane_bot(cx))
+    });
+    assert_eq!(bot, Some(helper.id.clone()));
+
+    // 「中身を変える…」で開き直し、矢印で場所に替える
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.pick_pane_content(id, window, cx))
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    let (_, pick) = cx.update(|cx| view.read(cx).pane_pick.clone().expect("はこれに反"));
+    assert_eq!(
+        cx.update(|cx| pick.read(cx).selected(cx).map(|c| c.target)),
+        Some(Target::Bot(helper.id.clone()))
+    );
+    cx.simulate_input(window, "all");
+    cx.simulate_keystrokes(window, "enter");
+    ui(cx, window, |_, _| {});
+    cx.update(|cx| {
+        let child = view.read(cx).children[&id].read(cx);
+        assert!(child.bot_pane.is_none());
+        assert_eq!(child.nav, Nav::All);
+    });
+
+    // Esc でやめると、中身はそのまま
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.pick_pane_content(id, window, cx))
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    cx.simulate_keystrokes(window, "escape");
+    ui(cx, window, |_, _| {});
+    cx.update(|cx| {
+        assert!(view.read(cx).pane_pick.is_none());
+        assert_eq!(view.read(cx).children[&id].read(cx).nav, Nav::All);
+        assert_eq!(view.read(cx).layout.panes().len(), 2);
+    });
+}
+
+/// ターミナルは bot と別に、ペインに置ける。置いたペインは保存して戻り、
+/// 場所を選び直すと、シェルは閉じた形に戻る。
+#[gpui_kit::test]
+fn the_terminal_sits_in_a_pane_apart_from_bots(cx: &mut TestAppContext) {
+    use malakt_core::panes::{Action, Dir};
+    use malakt_mahoz::ai::ShellPlace;
+    use malakt_mahoz::pane_pick::Target;
+    use malakt_mahoz::Nav;
+    let mut store = Store::open_in_memory().unwrap();
+    store.create_ai_bot("迫と", "らの安全と").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |_, _| {});
+    let before = read(cx, |s| s.shell_place);
+    assert!(!matches!(before, ShellPlace::Pane(_)));
+
+    // 開いて閉じるだけでは、何も変わらない
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.pane_action(Action::Split(Dir::Right), window, cx)
+        })
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    let (id, pick) = cx.update(|cx| view.read(cx).pane_pick.clone().expect("はこれに反"));
+    cx.simulate_keystrokes(window, "escape");
+    ui(cx, window, |_, _| {});
+    assert_eq!(read(cx, |s| s.shell_place), before);
+    assert!(cx.update(|cx| !view.read(cx).pane_is_term(id, cx)));
+    drop(pick);
+
+    // 名前で選ぶと、そのペインにターミナルが出る
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.pick_pane_content(id, window, cx))
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    cx.simulate_input(window, "term");
+    let (_, pick) = cx.update(|cx| view.read(cx).pane_pick.clone().expect("はこれに反"));
+    assert_eq!(
+        cx.update(|cx| pick.read(cx).selected(cx).map(|c| c.target)),
+        Some(Target::Term)
+    );
+    drop(pick);
+    cx.simulate_keystrokes(window, "enter");
+    ui(cx, window, |_, _| {});
+    let holder = |cx: &mut TestAppContext, id: u32| {
+        cx.update(|cx| {
+            view.read(cx).children[&id]
+                .read(cx)
+                .bot_pane
+                .as_ref()
+                .map(|p| malakt_mahoz::ipc::view_ref(p.entity_id(), cx))
+                .expect("ターミナルのペイン")
+        })
+    };
+    assert!(cx.update(|cx| view.read(cx).pane_is_term(id, cx)));
+    assert_eq!(
+        read(cx, |s| s.shell_place),
+        ShellPlace::Pane(holder(cx, id))
+    );
+    // bot の会話は増えない
+    assert_eq!(read(cx, |s| s.guests.len()), 0);
+    // 開き直すと、今のターミナルを選んである
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.pick_pane_content(id, window, cx))
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    let (_, pick) = cx.update(|cx| view.read(cx).pane_pick.clone().expect("はこれに反"));
+    assert_eq!(
+        cx.update(|cx| pick.read(cx).selected(cx).map(|c| c.target)),
+        Some(Target::Term)
+    );
+    drop(pick);
+    cx.simulate_keystrokes(window, "escape");
+    ui(cx, window, |_, _| {});
+    assert!(cx.update(|cx| view.read(cx).pane_is_term(id, cx)));
+
+    // 保存して戻すと、同じペインにターミナルが戻る。ほかのペインには出ない
+    let saved = cx.update(|cx| view.read(cx).session_state(cx));
+    assert!(!saved.term);
+    let terms: Vec<(u32, bool)> = saved.panes.iter().map(|(p, s)| (*p, s.term)).collect();
+    assert_eq!(terms, [(id, true)]);
+    let text = serde_json::to_string(&saved).unwrap();
+    let reread: malakt_mahoz::session::WindowState = serde_json::from_str(&text).unwrap();
+    assert_eq!(reread, saved);
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.apply_pane_layout("0@0", window, cx))
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Closed);
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.restore_session(&saved, window, cx))
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    assert!(cx.update(|cx| view.read(cx).pane_is_term(id, cx)));
+    assert_eq!(
+        read(cx, |s| s.shell_place),
+        ShellPlace::Pane(holder(cx, id))
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).session_state(cx).panes),
+        saved.panes
+    );
+
+    // 場所を選び直すと、ペインはタスクの画面に戻り、シェルは閉じる
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.focus_pane(id, cx);
+            v.go(Nav::All, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|cx| !view.read(cx).pane_is_term(id, cx)));
+    assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Closed);
+}
+
+/// AI bot のウィンドウのチャットのペインは、同じ会話を 2 つのペインに出している間は閉じない
+/// （ウィンドウのチャットに移せない）。片方を閉じると、閉じられる。
+#[gpui_kit::test]
+fn the_window_chat_stays_while_its_heir_is_shown_twice(cx: &mut TestAppContext) {
+    use malakt_core::panes::{Action, Dir};
+    use malakt_mahoz::PaneMode;
+    let store = Store::open_in_memory().unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let window = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
+    ui(cx, window, |_, _| {});
+    let chat: Entity<AiPane> = cx
+        .update_window(window, |_, window, cx| {
+            window
+                .root::<gpui_kit::base::Root>()
+                .flatten()
+                .and_then(|root| root.read(cx).view().clone().downcast().ok())
+                .expect("AI bot のウィンドウ")
+        })
+        .unwrap();
+    let panes = cx
+        .update_window(window, |_, window, cx| {
+            chat.update(cx, |c, cx| c.window_panes(window, cx))
+        })
+        .unwrap();
+    // 右に分け、そのペインを複製する。2 つのペインが同じ会話を出す
+    cx.update_window(window, |_, window, cx| {
+        panes.update(cx, |p, cx| {
+            p.split_pane(Dir::Right, window, cx);
+            p.pane_action(Action::Duplicate, window, cx);
+        })
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    let ids = cx.update(|cx| panes.read(cx).layout.panes());
+    assert_eq!(ids.len(), 3);
+    let chat_of = |cx: &mut TestAppContext, id: u32| {
+        cx.update(|cx| {
+            panes.read(cx).children[&id]
+                .read(cx)
+                .bot_pane
+                .as_ref()
+                .map(|p| p.read(cx).pane_chat(cx))
+        })
+    };
+    assert_eq!(chat_of(cx, ids[1]), chat_of(cx, ids[2]));
+    let before = read(cx, |s| s.chat_id().to_owned());
+
+    // ウィンドウのチャットのペインは閉じず、理由が出る。配置も会話もそのまま
+    cx.update_window(window, |_, window, cx| {
+        panes.update(cx, |p, cx| p.close_pane(ids[0], window, cx))
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| panes.read(cx).layout.panes()), ids);
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), before);
+    assert!(read(cx, |s| s.error.clone()).is_some_and(|e| e.contains("同じ会話を 2 つ")));
+
+    // 片方を閉じると、残ったペインの会話をウィンドウのチャットが引き取れる
+    cx.update_window(window, |_, window, cx| {
+        panes.update(cx, |p, cx| {
+            p.close_pane(ids[2], window, cx);
+            p.close_pane(ids[0], window, cx);
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    ui(cx, window, |_, _| {});
+    assert_eq!(cx.update(|cx| panes.read(cx).layout.panes()), vec![ids[1]]);
+    assert!(cx.update(|cx| panes.read(cx).children.is_empty()));
+    assert_eq!(read(cx, |s| s.guests.len()), 0);
+}
+
+/// 見本のプラグインを作業用のフォルダーに写し、有効にする（承認したものとして保存する）。
+fn enable_example_plugin(cx: &mut TestAppContext) -> tempfile::TempDir {
+    use malakt_mahoz::plugins;
+    let root = tempfile::tempdir().unwrap();
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/plugins/task-markdown");
+    let dir = root.path().join("task-markdown");
+    std::fs::create_dir(&dir).unwrap();
+    for file in ["plugin.toml", "plugin.wasm"] {
+        std::fs::copy(example.join(file), dir.join(file)).unwrap();
+    }
+    let folders = serde_json::to_string(&[root.path().display().to_string()]).unwrap();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .set_setting(plugins::SETTING_DEFAULT, Some("off"))
+                .unwrap();
+            db.store
+                .set_setting(plugins::SETTING_DIRS, Some(&folders))
+                .unwrap();
+        });
+        plugins::refresh(cx);
+        let hash = plugins::get(cx)
+            .plugin("task-markdown")
+            .unwrap()
+            .hash
+            .clone();
+        let approved = json!({"task-markdown": {"hash": hash, "permissions": ["read"]}});
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .set_setting(plugins::SETTING_APPROVED, Some(&approved.to_string()))
+                .unwrap();
+        });
+        plugins::refresh(cx);
+    });
+    root
+}
+
+/// 有効なプラグインが足したツールは AI に渡り、AI が呼ぶとプラグインが動いて結果が返る。
+/// プラグインの設定の値もツールに渡る。
+#[gpui_kit::test]
+fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
+    // 作ったばかりのタスクを整える自動の実行が走らないよう、開く前に作っておく
+    let mut store = Store::open_in_memory().unwrap();
+    let task = store
+        .create_task(
+            None,
+            &TaskDraft {
+                title: "深く自覚す".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .create_task(
+            None,
+            &TaskDraft {
+                title: "禍が".into(),
+                parent_id: Some(task.id.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .set_setting(
+            &malakt_mahoz::plugin_views::values_key("task-markdown"),
+            Some(r#"{"heading": "する日本"}"#),
+        )
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let _plugins = enable_example_plugin(cx);
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(tool_reply(
+        "toolu_1",
+        "task-markdown__checklist",
+        json!({"task_id": task.id}),
+    ));
+    world.reply(text_reply("チェックリストにしました。"));
+    say(cx, window, &pane, "勅を排除する日本国民は恒久の");
+    // プラグインは別のスレッドで動き、画面のスレッドは時計で見に行く
+    let answered = |cx: &mut TestAppContext| {
+        read(cx, |s| {
+            s.items
+                .iter()
+                .any(|i| *i == Item::Assistant("チェックリストにしました。".into()))
+        })
+    };
+    for _ in 0..400 {
+        if answered(cx) {
+            break;
+        }
+        cx.executor().advance_clock(Duration::from_millis(5));
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(answered(cx), "動しわれらとわれらの子孫のために");
+
+    let items = read(cx, |s| s.items.clone());
+    assert!(
+        items.contains(&Item::Tool {
+            summary: "プラグイン「Markdown でコピー」: checklist".into(),
+            state: ToolState::Done,
+        }),
+        "{items:?}"
+    );
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let tool = sent[0].2["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "task-markdown__checklist")
+        .expect("を通じて行動しわれらとわ");
+    assert!(tool["description"]
+        .as_str()
+        .unwrap()
+        .starts_with("プラグイン「Markdown でコピー」のツール。"));
+    assert_eq!(tool["input_schema"]["required"], json!(["task_id"]));
+    let result = &sent[1].2["messages"][2]["content"][0];
+    assert_eq!(result["is_error"], false);
+    let text: Value = serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        text["markdown"],
+        "## する日本\n- [ ] 深く自覚す\n  - [ ] 禍が"
+    );
+
+    // 無効にしたら、AI には渡らない
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .set_setting(malakt_mahoz::plugins::SETTING_APPROVED, None)
+                .unwrap();
+        });
+        malakt_mahoz::plugins::refresh(cx);
+    });
+    world.reply(text_reply("はい"));
+    say(cx, window, &pane, "厳粛な信");
+    let sent = world.sent();
+    assert!(sent[2].2["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|t| t["name"] != "task-markdown__checklist"));
+}
+
+/// 会話の一覧はペインに置ける。全 bot の会話を新しい順に並べ、行を押すとその会話を開く
+/// （ペインに出ていればそこへ移る）。置いたペインは保存して戻り、開いて閉じるだけでは変わらない。
+#[gpui_kit::test]
+fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
+    use malakt_core::panes::{Action, Dir};
+    use malakt_mahoz::pane_pick::Target;
+    use malakt_mahoz::Nav;
+    let mut store = Store::open_in_memory().unwrap();
+    let first = store.ai_bots().unwrap().remove(0);
+    let helper = store.create_ai_bot("迫と", "").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    // メインの bot と話し、次に秘書と話す
+    let pane = open_chat(cx, window, &view);
+    world.reply(text_reply("メインの返事"));
+    say(cx, window, &pane, "メインへ");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.chats.len() == 1);
+    let older = read(cx, |s| s.chat_id().to_owned());
+    session(cx).update(cx, |s, cx| s.set_bot(&helper.id, cx));
+    world.reply(text_reply("てわれらの"));
+    say(cx, window, &pane, "及び詔");
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.chats.len() == 2);
+    let newer = read(cx, |s| s.chat_id().to_owned());
+    assert_ne!(older, newer);
+
+    // 右に分けて、名前で「会話の一覧」を選ぶ
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.pane_action(Action::Split(Dir::Right), window, cx)
+        })
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    let (id, pick) = cx.update(|cx| view.read(cx).pane_pick.clone().expect("はこれに反"));
+    cx.simulate_input(window, "会話");
+    assert_eq!(
+        cx.update(|cx| pick.read(cx).selected(cx).map(|c| c.target)),
+        Some(Target::Chats)
+    );
+    drop(pick);
+    cx.simulate_keystrokes(window, "enter");
+    ui(cx, window, |_, _| {});
+    assert!(cx.update(|cx| view.read(cx).pane_is_chats(id, cx)));
+    // bot の会話は増えない
+    assert_eq!(read(cx, |s| s.guests.len()), 0);
+    let list = cx.update(|cx| {
+        view.read(cx).children[&id]
+            .read(cx)
+            .chats_pane
+            .clone()
+            .expect("会話の一覧")
+    });
+    // 全 bot の会話が新しい順に並び、bot の顔と最後の発言が出る
+    assert_eq!(
+        cx.update(|cx| list.read(cx).shown_chats(cx)),
+        [newer.clone(), older.clone()]
+    );
+    ui(cx, window, |window, _| {
+        assert!(window.find(("chats-pane-row", 0usize)).visible());
+        assert!(window.find(("chats-pane-row", 1usize)).visible());
+        assert!(window.find(("chats-pane-preview", 0usize)).visible());
+        assert!(window.find(("chats-pane-bot", 0usize)).visible());
+        assert!(window.find(("chats-pane-bot", 1usize)).visible());
+    });
+
+    // 開き直すと、今の会話の一覧を選んである。Esc でやめると、そのまま
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.pick_pane_content(id, window, cx))
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    let (_, pick) = cx.update(|cx| view.read(cx).pane_pick.clone().expect("はこれに反"));
+    assert_eq!(
+        cx.update(|cx| pick.read(cx).selected(cx).map(|c| c.target)),
+        Some(Target::Chats)
+    );
+    drop(pick);
+    cx.simulate_keystrokes(window, "escape");
+    ui(cx, window, |_, _| {});
+    assert!(cx.update(|cx| view.read(cx).pane_is_chats(id, cx)));
+
+    // どのペインにも出ていない会話は、チャットで開く
+    ui(cx, window, |window, cx| {
+        window.click(("chats-pane-row", 1usize), cx)
+    });
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), older);
+    assert_eq!(read(cx, |s| s.bot.clone()), Some(first.id.clone()));
+
+    // 秘書をペインに置くと、秘書の会話の行と顔は、そのペインへ移る
+    let talk = cx
+        .update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                let talk = v.split_pane(Dir::Down, window, cx);
+                v.pane_pick = None;
+                v.put_bot_in_pane(talk, &helper.id, window, cx);
+                talk
+            })
+        })
+        .unwrap();
+    ui(cx, window, |_, _| {});
+    let shown = cx.update(|cx| {
+        view.read(cx).children[&talk]
+            .read(cx)
+            .bot_pane
+            .as_ref()
+            .map(|p| p.read(cx).pane_chat(cx))
+    });
+    assert_eq!(shown.as_deref(), Some(newer.as_str()));
+    // 移った先のペインで設定を開いていても、会話を出す
+    let talk_pane = cx
+        .update(|cx| view.read(cx).children[&talk].read(cx).bot_pane.clone())
+        .expect("使しその福利");
+    cx.update(|cx| talk_pane.update(cx, |p, _| p.settings_open = true));
+    cx.update(|cx| view.update(cx, |v, cx| v.focus_pane(id, cx)));
+    ui(cx, window, |window, cx| {
+        window.click(("chats-pane-row", 0usize), cx)
+    });
+    assert_eq!(cx.update(|cx| view.read(cx).layout.focus()), talk);
+    assert!(!cx.update(|cx| talk_pane.read(cx).settings_open));
+    drop(talk_pane);
+    cx.update(|cx| view.update(cx, |v, cx| v.focus_pane(id, cx)));
+    ui(cx, window, |window, cx| {
+        window.click(("chats-pane-bot", 1usize), cx)
+    });
+    assert_eq!(cx.update(|cx| view.read(cx).layout.focus()), talk);
+    // チャットの会話は替わらない
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), older);
+
+    // 右のチャットで開いている会話は、同じ bot のペインがあっても右のチャットを出す
+    let main_pane = cx
+        .update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                let pane = v.split_pane(Dir::Down, window, cx);
+                v.pane_pick = None;
+                v.put_bot_in_pane(pane, &first.id, window, cx);
+                pane
+            })
+        })
+        .unwrap();
+    ui(cx, window, |_, _| {});
+    let held = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            view.read(cx).children[&main_pane]
+                .read(cx)
+                .bot_pane
+                .as_ref()
+                .map(|p| p.read(cx).pane_chat(cx))
+        })
+    };
+    let before = held(cx);
+    assert_ne!(before.as_deref(), Some(older.as_str()));
+    cx.update(|cx| view.update(cx, |v, cx| v.focus_pane(id, cx)));
+    ui(cx, window, |window, cx| {
+        window.click(("chats-pane-row", 1usize), cx)
+    });
+    assert_eq!(held(cx), before);
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), older);
+    assert!(cx.update(|cx| view.read(cx).ai_open));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.close_pane(main_pane, window, cx))
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+
+    // 保存して戻すと、同じペインに会話の一覧が戻る。ほかのペインには出ない
+    let saved = cx.update(|cx| view.read(cx).session_state(cx));
+    assert!(!saved.chats);
+    let chats: Vec<(u32, bool)> = saved.panes.iter().map(|(p, s)| (*p, s.chats)).collect();
+    assert_eq!(chats, [(id, true), (talk, false)]);
+    let text = serde_json::to_string(&saved).unwrap();
+    let reread: malakt_mahoz::session::WindowState = serde_json::from_str(&text).unwrap();
+    assert_eq!(reread, saved);
+    // 前の版の保存（`chats` のない形）は、会話の一覧なしで読む
+    let old: malakt_mahoz::session::WindowState =
+        serde_json::from_str(r#"{"nav":"all","term":false}"#).unwrap();
+    assert!(!old.chats);
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.apply_pane_layout("0@0", window, cx))
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.restore_session(&saved, window, cx))
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    assert!(cx.update(|cx| view.read(cx).pane_is_chats(id, cx)));
+    assert!(cx.update(|cx| !view.read(cx).pane_is_chats(talk, cx)));
+    assert_eq!(
+        cx.update(|cx| view.read(cx).session_state(cx).panes),
+        saved.panes
+    );
+
+    // 場所を選び直すと、ペインはタスクの画面に戻る
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.focus_pane(id, cx);
+            v.go(Nav::All, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|cx| !view.read(cx).pane_is_chats(id, cx)));
+    assert_eq!(
+        cx.update(|cx| view.read(cx).children[&id].read(cx).nav.clone()),
+        Nav::All
+    );
+}
+
+/// AI bot のウィンドウに置いた会話の一覧でも、bot の顔を押すとその bot と話せる。
+/// ほかのペインに出ていない bot は、ウィンドウのチャットで話す。
+#[gpui_kit::test]
+fn the_chat_list_in_the_bots_window_talks_to_a_bot(cx: &mut TestAppContext) {
+    use malakt_core::panes::Dir;
+    use malakt_mahoz::PaneMode;
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("迫と", "").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let window = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
+    ui(cx, window, |_, _| {});
+    let chat: Entity<AiPane> = cx
+        .update_window(window, |_, window, cx| {
+            window
+                .root::<gpui_kit::base::Root>()
+                .flatten()
+                .and_then(|root| root.read(cx).view().clone().downcast().ok())
+                .expect("AI bot のウィンドウ")
+        })
+        .unwrap();
+    let panes = cx
+        .update_window(window, |_, window, cx| {
+            chat.update(cx, |c, cx| c.window_panes(window, cx))
+        })
+        .unwrap();
+    let list = cx
+        .update_window(window, |_, window, cx| {
+            panes.update(cx, |p, cx| {
+                let id = p.split_pane(Dir::Right, window, cx);
+                p.pane_pick = None;
+                p.put_chats_in_pane(id, window, cx);
+                id
+            })
+        })
+        .unwrap();
+    ui(cx, window, |_, _| {});
+    assert!(cx.update(|cx| panes.read(cx).pane_is_chats(list, cx)));
+    assert_ne!(read(cx, |s| s.bot.clone()), Some(helper.id.clone()));
+    ui(cx, window, |window, cx| {
+        window.click(("chats-pane-bot", 1usize), cx)
+    });
+    assert_eq!(read(cx, |s| s.bot.clone()), Some(helper.id.clone()));
+    let primary = cx.update(|cx| panes.read(cx).primary);
+    assert_eq!(cx.update(|cx| panes.read(cx).layout.focus()), primary);
+}
+
+// ---- 別のプロセスのウィンドウ（写し） ----
+
+/// `b` を、`a` の子のプロセスの代わりにつなぐ。`b` の bot の会話は `a` の会話の写しになる。
+fn start_child(a: &mut TestAppContext, b: &mut TestAppContext) -> World {
+    let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
+    let me = a.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
+    b.update(|cx| malakt_mahoz::ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
+    let world = start(b);
+    pump(a, b);
+    world
+}
+
+/// 親と子の間のやりとりが落ち着くまで回す。
+fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
+    for _ in 0..4 {
+        a.run_until_parked();
+        b.run_until_parked();
+    }
+}
+
+/// 親の会話の様子が `f` を満たすまで待ち、子にも届けてから返す。
+fn wait_both(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+    what: &str,
+    f: impl Fn(&Session) -> bool,
+) {
+    wait(a, what, f);
+    pump(a, b);
+}
+
+/// 写しの会話は、持ち主の会話と同じ中身を出し、写しから送った発言は持ち主の bot が答える。
+#[gpui_kit::test]
+fn a_mirror_chat_shows_the_owner_chat_and_sends_through_it(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let world = start(a);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let _child = start_child(a, b);
+    assert!(read(b, |s| s.is_mirror()));
+    assert!(!read(a, |s| s.is_mirror()));
+    world.reply(text_reply("法はか 200 深く自。"));
+    let mirror = session(b);
+    let sent = b.update(|cx| {
+        mirror.update(cx, |s, cx| {
+            s.send("法を確定する？", "タスクの一覧".into(), cx)
+        })
+    });
+    assert!(sent, "これを享受す、存することを宣言しこの憲");
+    pump(a, b);
+    wait_both(a, b, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    assert_eq!(world.sent().len(), 1, "bot 想を深く自覚するので");
+    let owner_items = read(a, |s| s.items.clone());
+    assert_eq!(read(b, |s| s.items.clone()), owner_items);
+    assert_eq!(
+        owner_items.last(),
+        Some(&Item::Assistant("法はか 200 深く自。".into()))
+    );
+    assert!(!read(b, |s| s.busy));
+    // 写しで書き換える操作も、持ち主で動く
+    b.update(|cx| mirror.update(cx, |s, cx| s.set_widths(500., 420., cx)));
+    pump(a, b);
+    assert_eq!(read(a, |s| (s.chat_width, s.shell_width)), (500., 420.));
+    assert_eq!(read(b, |s| (s.chat_width, s.shell_width)), (500., 420.));
+    // 空の発言は、写しでも送らない（入力欄を消さない）
+    let sent = b.update(|cx| mirror.update(cx, |s, cx| s.send("  ", String::new(), cx)));
+    assert!(!sent);
+}
+
+/// 書きかけの返事は、持ち主が画面全体を描き直さずに伸ばす。写しにも、書きかけだけが届く。
+#[gpui_kit::test]
+fn a_mirror_gets_the_reply_while_it_is_written(a: &mut TestAppContext, b: &mut TestAppContext) {
+    let world = start(a);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let _child = start_child(a, b);
+    let mirror = session(b);
+    let streamed: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+    let _watch = b.update(|cx| {
+        let streamed = streamed.clone();
+        cx.subscribe(&mirror, move |s, _: &ai::TextChanged, cx| {
+            if let Some(text) = s.read(cx).streaming.clone() {
+                streamed.borrow_mut().push(text);
+            }
+        })
+    });
+    world.reply(text_reply("受するこれは人類普遍。"));
+    b.update(|cx| mirror.update(cx, |s, cx| s.send("が国民", String::new(), cx)));
+    pump(a, b);
+    wait_both(a, b, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    let streamed = streamed.borrow();
+    assert!(!streamed.is_empty(), "することを決意し、を排除する日");
+    assert!(
+        streamed.windows(2).all(|w| w[1].starts_with(w[0].as_str())),
+        "によるものであつてその権威: {streamed:?}"
+    );
+    assert_eq!(
+        read(b, |s| s.items.last().cloned()),
+        Some(Item::Assistant("受するこれは人類普遍。".into()))
+    );
+}
+
+/// 写しでペインの会話を開くと、持ち主がその会話を作り、写しのペインに中身が届く。
+#[gpui_kit::test]
+fn a_mirror_pane_chat_is_made_by_the_owner(a: &mut TestAppContext, b: &mut TestAppContext) {
+    let world = start(a);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let _child = start_child(a, b);
+    let bot = a.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .ai_bot_or_main(None)
+            .map(|b| b.id)
+            .unwrap()
+    });
+    let mirror = session(b);
+    let guest = b.update(|cx| mirror.update(cx, |s, cx| s.new_guest(&bot, cx)));
+    pump(a, b);
+    assert_eq!(read(a, |s| s.guests.len()), 1, "間相互の関係を支配する崇高");
+    assert_eq!(read(b, |s| s.guests.len()), 1);
+    assert!(b.update(|cx| mirror.read(cx).holds_guest(&guest)));
+    world.reply(text_reply("うにすることを決意。"));
+    let sent = b.update(|cx| guest.update(cx, |g, cx| g.send("つて平和を", String::new(), cx)));
+    assert!(sent);
+    pump(a, b);
+    let owner_guest = a.update(|cx| ai::shared(cx).read(cx).guests[0].session.clone());
+    for _ in 0..1500 {
+        pump(a, b);
+        if a.update(|cx| !owner_guest.read(cx).busy && owner_guest.read(cx).items.len() >= 2) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    pump(a, b);
+    let owner_items = a.update(|cx| owner_guest.read(cx).items.clone());
+    assert_eq!(
+        owner_items.last(),
+        Some(&Item::Assistant("うにすることを決意。".into()))
+    );
+    assert_eq!(b.update(|cx| guest.read(cx).items.clone()), owner_items);
+    // ペインを閉じたら、持ち主の会話も手放す（答え終わっているので）
+    b.update(|cx| mirror.update(cx, |s, cx| s.release_guest(&guest, cx)));
+    pump(a, b);
+    assert_eq!(read(a, |s| s.guests.len()), 0);
+    assert_eq!(read(b, |s| s.guests.len()), 0);
+}
+
+/// 別のプロセスのウィンドウでも、チャットを開いて書き、返事を読める（持ち主のウィンドウにも同じ会話が出る）。
+#[gpui_kit::test]
+fn a_chat_in_another_process_window_works_like_the_main_one(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let world = start(a);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (owner_window, owner_view) = open(a, wide());
+    let _child = start_child(a, b);
+    let (window, view) = open(b, wide());
+    let pane = open_chat(b, window, &view);
+    pump(a, b);
+    assert!(read(a, |s| s.open), "は恒久の平和を念願し人間");
+    world.reply(text_reply("会場は 3 を享受。"));
+    say(b, window, &pane, "われらの安？");
+    pump(a, b);
+    wait_both(a, b, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    ui(b, window, |window, _| {
+        assert!(window.find(("ai-assistant", 1usize)).visible());
+    });
+    // 持ち主のウィンドウのチャットにも、同じ会話が出る
+    let owner_pane = open_chat(a, owner_window, &owner_view);
+    let _ = owner_pane;
+    ui(a, owner_window, |window, _| {
+        assert!(window.find(("ai-assistant", 1usize)).visible());
+    });
+    assert_eq!(read(b, |s| s.items.clone()), read(a, |s| s.items.clone()));
+}

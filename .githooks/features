@@ -1,0 +1,33 @@
+#!/bin/sh
+# 機能のコードを変えたのにテストも機能台帳も変えていないブランチを止める。pre-push が呼ぶ。
+#
+# 機能を作り直したときに、古い形の機能が別の置き場所（ペイン・bots のウィンドウ・別ウィンドウ）で
+# 効かなくなっても、テストがなければ誰も気づかない（docs/subjects.md、docs/features.md）。
+#
+# main から分かれたあとで crates/*/src の Rust を変えたのに、テスト（crates/*/tests、src の #[test]）
+# も docs/features.md も変えていなければ止める。名前の付け直しのように機能が変わらない変更や、
+# 台帳のテストで確かめられているときは、台帳の行を確かめてから MALAKT_FEATURES=ok を付けて push する。
+#
+# 比べる main は MALAKT_MAIN（標準は origin/main）。手元に無いときは何もしない。
+set -e
+cd "$(git rev-parse --show-toplevel)"
+[ "$MALAKT_FEATURES" = ok ] && exit 0
+main=${MALAKT_MAIN:-origin/main}
+git rev-parse --verify -q "$main^{commit}" >/dev/null || exit 0
+base=$(git merge-base "$main" HEAD) || exit 0
+changed=$(git -c core.quotePath=false diff --name-only "$base" HEAD)
+src=$(printf '%s\n' "$changed" | grep -E '^crates/[^/]+/src/.*\.rs$' || true)
+[ -n "$src" ] || exit 0
+# テストのファイルか台帳を変えていれば通す
+if printf '%s\n' "$changed" | grep -qE '^crates/[^/]+/tests/|^docs/features\.md$'; then
+  exit 0
+fi
+# src の中のテスト（#[test] / #[gpui_kit::test]）を足した・変えたなら通す
+if git diff -U0 "$base" HEAD -- $src | grep -qE '^\+.*#\[(gpui_kit::)?test'; then
+  exit 0
+fi
+echo "pre-push: 機能のコードを変えましたが、テストも機能台帳（docs/features.md）も変えていません。" >&2
+printf '%s\n' "$src" | sed 's/^/  /' >&2
+echo "変えた機能を台帳で探し、どの置き場所でも効くことを確かめるテストを足してください（docs/subjects.md）。" >&2
+echo "機能が変わらない変更で、台帳のテストが確かめているときは、MALAKT_FEATURES=ok を付けて push してください。" >&2
+exit 1

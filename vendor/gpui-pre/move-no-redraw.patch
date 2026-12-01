@@ -1,0 +1,77 @@
+diff --git a/src/app/test_context.rs b/src/app/test_context.rs
+index df3cce6..ca5fcdb 100644
+--- a/src/app/test_context.rs
++++ b/src/app/test_context.rs
+@@ -481,6 +481,18 @@ impl TestAppContext {
+         self.test_window(window_handle).simulate_resize(size);
+     }
+ 
++    /// Simulates the user moving the window to `origin` on the screen, keeping its size.
++    pub fn simulate_window_move(&self, window_handle: AnyWindowHandle, origin: Point<Pixels>) {
++        self.test_window(window_handle).simulate_move(origin);
++    }
++
++    /// Delivers a frame request to the window, as the display's frame source would. The
++    /// window draws only what changed since the last frame.
++    pub fn simulate_window_frame(&self, window_handle: AnyWindowHandle) {
++        self.test_window(window_handle)
++            .simulate_frame_request(crate::RequestFrameOptions::default());
++    }
++
+     /// Simulates a change in whether the platform is presenting the window.
+     pub fn simulate_window_visibility_change(
+         &self,
+diff --git a/src/platform/test/window.rs b/src/platform/test/window.rs
+index 32b2304..f84f1b4 100644
+--- a/src/platform/test/window.rs
++++ b/src/platform/test/window.rs
+@@ -245,6 +245,19 @@ impl TestWindow {
+         self.0.lock().text_input_state_changes.clone()
+     }
+ 
++    /// Moves the window to `origin` on the screen, keeping its size.
++    pub fn simulate_move(&self, origin: Point<Pixels>) {
++        let callback = {
++            let mut state = self.0.lock();
++            state.bounds.origin = origin;
++            state.moved_callback.take()
++        };
++        if let Some(mut callback) = callback {
++            callback();
++            self.0.lock().moved_callback = Some(callback);
++        }
++    }
++
+     pub fn simulate_resize(&mut self, size: Size<Pixels>) {
+         let scale_factor = self.scale_factor();
+         let mut lock = self.0.lock();
+diff --git a/src/window.rs b/src/window.rs
+index 775021f..e23003d 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3160,13 +3160,22 @@ impl Window {
+     /// the platform window, then notifies observers. Normally called automatically
+     /// by the platform's resize callback, but exposed publicly for test infrastructure.
+     pub fn bounds_changed(&mut self, cx: &mut App) {
+-        self.scale_factor = self.platform_window.scale_factor();
+-        self.viewport_size = self.platform_window.content_size();
++        let scale_factor = self.platform_window.scale_factor();
++        let viewport_size = self.platform_window.content_size();
++        // Moving the window only changes where it is on the screen. Everything inside is
++        // laid out relative to the window, so the last frame is still right and nothing
++        // needs to be drawn again. Redrawing everything on each move event made dragging a
++        // window as heavy as redrawing the whole window at the display's frame rate.
++        let resized = scale_factor != self.scale_factor || viewport_size != self.viewport_size;
++        self.scale_factor = scale_factor;
++        self.viewport_size = viewport_size;
+         self.last_window_bounds = self.platform_window.window_bounds();
+         cx.sync_window_update_entry(self);
+         self.mouse_position = self.platform_window.mouse_position();
+ 
+-        self.refresh();
++        if resized {
++            self.refresh();
++        }
+ 
+         self.bounds_observers
+             .clone()

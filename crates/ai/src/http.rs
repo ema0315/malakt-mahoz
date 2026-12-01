@@ -1,0 +1,697 @@
+//! HTTPS の呼び出し。呼んだスレッドを止めるので、画面のスレッドからは呼ばない。
+
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use crate::wire::error_message;
+
+/// 深く考えるモデルは、返事までに何分もかかることがある。
+const TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// ストリームで受け取る返事を待つ長さ。長い返事は、書き終わるまでに何十分もかかることがある。
+const STREAM_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+
+/// 手元のサーバーを探すときに待つ長さ。動いていないポートは、すぐに断られる。
+const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+
+fn agent() -> ureq::Agent {
+    agent_with(TIMEOUT)
+}
+
+fn agent_with(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        // エラーの本文を読んで、理由を画面に出す
+        .http_status_as_error(false)
+        .timeout_global(Some(timeout))
+        // OpenCode は、クライアントが自分の名前を名乗ることを求めている
+        .user_agent(concat!("malakt-mahoz/", env!("CARGO_PKG_VERSION")))
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                // 会社のプロキシなどの証明書も通るように、OS の証明書を使う
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .build()
+        .into()
+}
+
+fn describe(status: u16, body: &str) -> String {
+    let value = serde_json::from_str::<Value>(body).ok();
+    // ChatGPT のプランの呼び出しのエラー（`error.code`）は、それに合った文にする
+    if let Some(text) = value.as_ref().and_then(plan_error) {
+        return text;
+    }
+    let detail = value
+        .as_ref()
+        .and_then(|v| {
+            error_message(v).or_else(|| v.get("detail").and_then(Value::as_str).map(str::to_owned))
+        })
+        .unwrap_or_else(|| body.chars().take(300).collect());
+    let hint = match status {
+        401 | 403 => "API キーを確認してください。",
+        404 => "モデルの名前を確認してください。",
+        429 => "利用の上限に達しています。少し待ってから送り直してください。",
+        _ => "",
+    };
+    format!("サーバーがエラーを返しました（{status}）。{hint}{detail}")
+}
+
+/// `{"error": {"code": …, "param": …}}` が ChatGPT のプランのエラーなら、その文。
+fn plan_error(value: &Value) -> Option<String> {
+    let error = value.get("error")?;
+    crate::chatgpt::error_text(
+        error.get("code").and_then(Value::as_str)?,
+        error.get("param").and_then(Value::as_str),
+    )
+}
+
+/// JSON を POST して、JSON の返事を受け取る。
+///
+/// 返事がストリーム（`text/event-stream`。Responses API の `stream: true`）なら、
+/// 終わりのイベント（`response.completed`）まで読み、その `response` を返す。Messages API の
+/// ストリームは、ストリームでない返事と同じ形の 1 つのメッセージにまとめて返す。
+pub fn post_json(url: &str, headers: &[(&str, String)], body: &Value) -> Result<Value, String> {
+    post_json_with(url, headers, body, &|_| {})
+}
+
+/// [`post_json`] と同じ。返事がストリームなら、届いた返事の文を届いた分ずつ `on_text` に渡す
+/// （書きながら画面に出すため）。考えた内容とツールの引数は渡さない。
+pub fn post_json_with(
+    url: &str,
+    headers: &[(&str, String)],
+    body: &Value,
+    on_text: &dyn Fn(&str),
+) -> Result<Value, String> {
+    let streamed = body.get("stream").and_then(Value::as_bool) == Some(true);
+    let timeout = if streamed { STREAM_TIMEOUT } else { TIMEOUT };
+    let mut request = agent_with(timeout).post(url);
+    for (name, value) in headers {
+        request = request.header(*name, value);
+    }
+    let mut response = request
+        .send_json(body)
+        .map_err(|e| format!("{url} に接続できませんでした: {e}"))?;
+    let status = response.status().as_u16();
+    let stream = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/event-stream"));
+    if stream && (200..300).contains(&status) {
+        let reader = std::io::BufReader::new(response.body_mut().as_reader());
+        return read_events(reader, on_text);
+    }
+    let text = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("返事を読めませんでした: {e}"))?;
+    if !(200..300).contains(&status) {
+        return Err(describe(status, &text));
+    }
+    read_reply(&text)
+}
+
+/// 返事の本文を読む。JSON でなければ、ストリームの形（`event:` や `data:` の行）かどうかを見る。
+/// ストリームなのに `content-type` がそう名乗っていない返事がある。
+fn read_reply(text: &str) -> Result<Value, String> {
+    if let Ok(value) = serde_json::from_str(text) {
+        return Ok(value);
+    }
+    let events = text.lines().any(|line| line.starts_with("data:"));
+    if events {
+        return read_events(text.as_bytes(), &|_| {});
+    }
+    if text.trim().is_empty() {
+        return Err("サーバーの返事が空でした。もう一度送ってください。".into());
+    }
+    Err("サーバーの返事を読めませんでした。もう一度送ってください。".into())
+}
+
+/// Messages API のストリームを、1 つのメッセージに組み立てる。
+#[derive(Default)]
+struct Assembled {
+    message: Value,
+    /// ツールの引数の JSON。ブロックの番号ごとに、届いた分をつなぐ
+    inputs: std::collections::HashMap<u64, String>,
+}
+
+impl Assembled {
+    fn block(&mut self, event: &Value) -> Option<(u64, &mut Value)> {
+        let index = event.get("index")?.as_u64()?;
+        let block = self
+            .message
+            .get_mut("content")?
+            .get_mut(usize::try_from(index).ok()?)?;
+        Some((index, block))
+    }
+
+    fn append(block: &mut Value, key: &str, more: Option<&Value>) {
+        let Some(more) = more.and_then(Value::as_str) else {
+            return;
+        };
+        let mut text = block
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        text.push_str(more);
+        block[key] = text.into();
+    }
+
+    /// イベントを 1 つ読む。メッセージが終わったら、組み立てたものを返す。
+    fn handle(
+        &mut self,
+        kind: &str,
+        event: &Value,
+        on_text: &dyn Fn(&str),
+    ) -> Option<Result<Value, String>> {
+        match kind {
+            "message_start" => {
+                self.message = event.get("message").cloned().unwrap_or_else(|| json!({}));
+                if !self.message["content"].is_array() {
+                    self.message["content"] = json!([]);
+                }
+            }
+            "content_block_start" => {
+                let block = event.get("content_block").cloned().unwrap_or(Value::Null);
+                if let Some(content) = self.message["content"].as_array_mut() {
+                    content.push(block);
+                }
+            }
+            "content_block_delta" => {
+                let delta = event.get("delta").cloned().unwrap_or(Value::Null);
+                let (index, block) = self.block(event)?;
+                match delta.get("type").and_then(Value::as_str) {
+                    Some("text_delta") => {
+                        if let Some(text) = delta.get("text").and_then(Value::as_str) {
+                            on_text(text);
+                        }
+                        Self::append(block, "text", delta.get("text"))
+                    }
+                    Some("thinking_delta") => {
+                        Self::append(block, "thinking", delta.get("thinking"))
+                    }
+                    Some("signature_delta") => {
+                        Self::append(block, "signature", delta.get("signature"))
+                    }
+                    Some("citations_delta") => {
+                        if let Some(citation) = delta.get("citation") {
+                            match block.get_mut("citations").and_then(Value::as_array_mut) {
+                                Some(list) => list.push(citation.clone()),
+                                None => block["citations"] = json!([citation]),
+                            }
+                        }
+                    }
+                    Some("input_json_delta") => {
+                        if let Some(part) = delta.get("partial_json").and_then(Value::as_str) {
+                            self.inputs.entry(index).or_default().push_str(part);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "message_delta" => {
+                if let Some(delta) = event.get("delta").and_then(Value::as_object) {
+                    for (key, value) in delta {
+                        self.message[key.as_str()] = value.clone();
+                    }
+                }
+                if let Some(usage) = event.get("usage").and_then(Value::as_object) {
+                    for (key, value) in usage {
+                        self.message["usage"][key.as_str()] = value.clone();
+                    }
+                }
+            }
+            "message_stop" => return Some(self.finish()),
+            _ => {}
+        }
+        None
+    }
+
+    /// ツールの引数を JSON にして、メッセージを返す。長さの上限で切れた呼び出しの引数は
+    /// 途中までしかないので、空にする（切れた返事の呼び出しは、読む側が実行しない）。
+    fn finish(&mut self) -> Result<Value, String> {
+        let cut = self.message["stop_reason"] == "max_tokens";
+        for (index, text) in std::mem::take(&mut self.inputs) {
+            let block = usize::try_from(index)
+                .ok()
+                .and_then(|i| self.message["content"].get_mut(i));
+            let Some(block) = block else { continue };
+            let name = block["name"].as_str().unwrap_or_default().to_owned();
+            block["input"] = match serde_json::from_str(&text) {
+                Ok(input) => input,
+                Err(_) if cut || text.trim().is_empty() => json!({}),
+                Err(e) => return Err(format!("ツール {name} の引数が JSON として読めません: {e}")),
+            };
+        }
+        Ok(std::mem::take(&mut self.message))
+    }
+}
+
+/// Responses API と Messages API のストリームを、終わりのイベントまで読む。
+/// 返事の文は、届いた分ずつ `on_text` に渡す。
+fn read_events(reader: impl std::io::BufRead, on_text: &dyn Fn(&str)) -> Result<Value, String> {
+    let mut data = String::new();
+    let mut assembled = Assembled::default();
+    // 終わりのイベントに output が入っていなかったときのために、出てきた項目を残す
+    let mut items: Vec<Value> = Vec::new();
+    let mut handle = |data: &str| -> Option<Result<Value, String>> {
+        let event: Value = match serde_json::from_str(data) {
+            Ok(event) => event,
+            Err(_) => {
+                return Some(Err(
+                    "サーバーの返事を読めませんでした。もう一度送ってください。".into(),
+                ))
+            }
+        };
+        let kind = event.get("type").and_then(Value::as_str);
+        if let Some(kind) =
+            kind.filter(|k| k.starts_with("message_") || k.starts_with("content_block_"))
+        {
+            return assembled.handle(kind, &event, on_text);
+        }
+        match kind {
+            Some("response.output_text.delta") => {
+                if let Some(text) = event.get("delta").and_then(Value::as_str) {
+                    on_text(text);
+                }
+                None
+            }
+            Some("response.output_item.done") => {
+                if let Some(item) = event.get("item") {
+                    items.push(item.clone());
+                }
+                None
+            }
+            Some("response.completed") | Some("response.incomplete") => {
+                let mut response = event.get("response").cloned().unwrap_or(Value::Null);
+                let empty = response
+                    .get("output")
+                    .and_then(Value::as_array)
+                    .is_none_or(|o| o.is_empty());
+                if empty && !items.is_empty() {
+                    response["output"] = Value::Array(std::mem::take(&mut items));
+                }
+                Some(Ok(response))
+            }
+            Some("response.failed") => {
+                let response = event.get("response").cloned().unwrap_or(Value::Null);
+                Some(Err(plan_error(&response).unwrap_or_else(|| {
+                    format!(
+                        "サーバーが返事の途中でエラーを返しました。{}",
+                        error_message(&response).unwrap_or_default()
+                    )
+                    .trim_end()
+                    .to_owned()
+                })))
+            }
+            Some("error") => Some(Err(plan_error(&json!({"error": event.clone()}))
+                .or_else(|| plan_error(&event))
+                .unwrap_or_else(|| {
+                    format!(
+                        "サーバーが返事の途中でエラーを返しました。{}",
+                        event
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                            .or_else(|| error_message(&event))
+                            .unwrap_or_default()
+                    )
+                    .trim_end()
+                    .to_owned()
+                }))),
+            _ => None,
+        }
+    };
+    for line in reader.lines() {
+        let line = line.map_err(|e| format!("返事を読めませんでした: {e}"))?;
+        if line.is_empty() {
+            if !data.is_empty() && data != "[DONE]" {
+                if let Some(done) = handle(&data) {
+                    return done;
+                }
+            }
+            data.clear();
+        } else if let Some(rest) = line.strip_prefix("data:") {
+            if !data.is_empty() {
+                data.push('\n');
+            }
+            data.push_str(rest.strip_prefix(' ').unwrap_or(rest));
+        }
+    }
+    if !data.is_empty() && data != "[DONE]" {
+        if let Some(done) = handle(&data) {
+            return done;
+        }
+    }
+    Err("返事が途中で切れました。もう一度送ってください。".into())
+}
+
+/// フォームを POST して、HTTP の状態と JSON の本文（空なら `Null`）を返す（[`crate::chatgpt::FormFn`]）。
+/// `Err` は、つながらなかったときと、本文が読めなかったとき。
+pub fn post_form(url: &str, pairs: &[(&str, String)]) -> Result<(u16, Value), String> {
+    let mut response = agent()
+        .post(url)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .send(crate::chatgpt::form_encode(pairs))
+        .map_err(|e| format!("{url} に接続できませんでした: {e}"))?;
+    let status = response.status().as_u16();
+    let text = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("返事を読めませんでした: {e}"))?;
+    if text.trim().is_empty() {
+        return Ok((status, Value::Null));
+    }
+    match serde_json::from_str(&text) {
+        Ok(value) => Ok((status, value)),
+        // エラーの本文が JSON でなければ、そのまま文として渡す
+        Err(_) if !(200..300).contains(&status) => Ok((
+            status,
+            json!({"detail": text.chars().take(300).collect::<String>()}),
+        )),
+        Err(_) => Err("サーバーの返事を読めませんでした。もう一度試してください。".into()),
+    }
+}
+
+/// 文字列を GET する。
+pub fn get_text(url: &str, headers: &[(&str, String)]) -> Result<String, String> {
+    let mut request = agent().get(url);
+    for (name, value) in headers {
+        request = request.header(*name, value);
+    }
+    let mut response = request
+        .call()
+        .map_err(|e| format!("{url} に接続できませんでした: {e}"))?;
+    let status = response.status().as_u16();
+    let text = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("返事を読めませんでした: {e}"))?;
+    if !(200..300).contains(&status) {
+        return Err(describe(status, &text));
+    }
+    Ok(text)
+}
+
+/// 手元のサーバーが答えるかを、短く待って確かめる。答えたら状態コードと本文を返す
+/// （エラーの状態コードでも `Ok`）。`Err` は、つながらなかったとき。
+pub fn probe(url: &str, headers: &[(&str, String)]) -> Result<(u16, String), String> {
+    let mut request = agent_with(PROBE_TIMEOUT).get(url);
+    for (name, value) in headers {
+        request = request.header(*name, value);
+    }
+    let mut response = request
+        .call()
+        .map_err(|e| format!("{url} に接続できませんでした: {e}"))?;
+    let status = response.status().as_u16();
+    let text = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("返事を読めませんでした: {e}"))?;
+    Ok((status, text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    /// 1 回だけ返事をする、手元の HTTP サーバー。受け取ったリクエストを返す。
+    fn serve(status: &str, body: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/test", listener.local_addr().unwrap());
+        let status = status.to_owned();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut buffer).unwrap();
+                request.extend_from_slice(&buffer[..n]);
+                let text = String::from_utf8_lossy(&request);
+                let Some(head_end) = text.find("\r\n\r\n") else {
+                    continue;
+                };
+                let length = text
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                if request.len() >= head_end + 4 + length {
+                    break;
+                }
+            }
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            String::from_utf8(request).unwrap()
+        });
+        (url, handle)
+    }
+
+    fn events(list: &[Value]) -> String {
+        list.iter()
+            .map(|e| format!("event: {}\ndata: {e}\n\n", e["type"].as_str().unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn message_streams_are_put_together_as_one_message() {
+        let stream = events(&[
+            json!({"type": "message_start", "message": {"id": "m", "role": "assistant", "content": [], "stop_reason": null, "usage": {"input_tokens": 3}}}),
+            json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "深く"}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}}),
+            json!({"type": "content_block_stop", "index": 0}),
+            json!({"type": "ping"}),
+            json!({"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}}),
+            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "うに"}}),
+            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "を行"}}),
+            json!({"type": "content_block_stop", "index": 1}),
+            json!({"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "t", "name": "list_tasks", "input": {}}}),
+            json!({"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "{\"query\": "}}),
+            json!({"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "\"国会\"}"}}),
+            json!({"type": "content_block_stop", "index": 2}),
+            json!({"type": "content_block_start", "index": 3, "content_block": {"type": "tool_use", "id": "u", "name": "now", "input": {}}}),
+            json!({"type": "content_block_stop", "index": 3}),
+            json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 9}}),
+            json!({"type": "message_stop"}),
+        ]);
+        // 返事の文だけが、届いた分ずつ渡る（考えた内容とツールの引数は渡らない）
+        let parts = std::sync::Mutex::new(Vec::new());
+        let message = read_events(stream.as_bytes(), &|text| {
+            parts.lock().unwrap().push(text.to_owned())
+        })
+        .unwrap();
+        assert_eq!(*parts.lock().unwrap(), ["うに", "を行"]);
+        assert_eq!(
+            message["content"],
+            json!([
+                {"type": "thinking", "thinking": "深く", "signature": "sig"},
+                {"type": "text", "text": "うにを行"},
+                {"type": "tool_use", "id": "t", "name": "list_tasks", "input": {"query": "国会"}},
+                {"type": "tool_use", "id": "u", "name": "now", "input": {}},
+            ])
+        );
+        assert_eq!(message["stop_reason"], "tool_use");
+        assert_eq!(
+            message["usage"],
+            json!({"input_tokens": 3, "output_tokens": 9})
+        );
+        let reply = crate::wire::parse(crate::wire::Wire::Messages, &message).unwrap();
+        assert_eq!(reply.calls.len(), 2);
+        assert!(!reply.cut);
+    }
+
+    #[test]
+    fn message_streams_cut_at_the_limit_keep_the_text_and_drop_the_half_call() {
+        let stream = events(&[
+            json!({"type": "message_start", "message": {"content": []}}),
+            json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "支配する"}}),
+            json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "t", "name": "add_task", "input": {}}}),
+            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"title\": \"そも"}}),
+            json!({"type": "message_delta", "delta": {"stop_reason": "max_tokens"}}),
+            json!({"type": "message_stop"}),
+        ]);
+        let message = read_events(stream.as_bytes(), &|_| {}).unwrap();
+        let reply = crate::wire::parse(crate::wire::Wire::Messages, &message).unwrap();
+        assert!(reply.cut);
+        assert_eq!(reply.text, "支配する");
+        assert!(reply.calls.is_empty());
+    }
+
+    #[test]
+    fn message_streams_report_errors_broken_arguments_and_early_ends() {
+        let failed = events(&[
+            json!({"type": "message_start", "message": {"content": []}}),
+            json!({"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}),
+        ]);
+        assert!(read_events(failed.as_bytes(), &|_| {})
+            .unwrap_err()
+            .contains("Overloaded"));
+        let broken = events(&[
+            json!({"type": "message_start", "message": {"content": []}}),
+            json!({"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "t", "name": "add_task", "input": {}}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": "{\"title\""}}),
+            json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}}),
+            json!({"type": "message_stop"}),
+        ]);
+        assert!(read_events(broken.as_bytes(), &|_| {})
+            .unwrap_err()
+            .contains("add_task"));
+        let early = events(&[json!({"type": "message_start", "message": {"content": []}})]);
+        assert!(read_events(early.as_bytes(), &|_| {})
+            .unwrap_err()
+            .contains("途中で切れました"));
+    }
+
+    #[test]
+    fn json_is_posted_with_headers_and_the_reply_is_parsed() {
+        let (url, server) = serve("200 OK", r#"{"ok":true}"#);
+        let reply = post_json(
+            &url,
+            &[("x-api-key", "secret".into())],
+            &serde_json::json!({"model": "m", "text": "つて平和を"}),
+        )
+        .unwrap();
+        assert_eq!(reply["ok"], true);
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /v1/test HTTP/1.1"));
+        assert!(request.to_ascii_lowercase().contains("x-api-key: secret"));
+        assert!(request.contains("つて平和を"));
+        assert!(request
+            .to_ascii_lowercase()
+            .contains("user-agent: malakt-mahoz/"));
+    }
+
+    #[test]
+    fn error_statuses_carry_the_reason_and_a_hint() {
+        let (url, server) = serve(
+            "401 Unauthorized",
+            r#"{"type":"error","error":{"message":"invalid x-api-key"}}"#,
+        );
+        let error = post_json(&url, &[], &serde_json::json!({})).unwrap_err();
+        server.join().unwrap();
+        assert!(error.contains("401"));
+        assert!(error.contains("API キーを確認してください"));
+        assert!(error.contains("invalid x-api-key"));
+
+        let (url, server) = serve("404 Not Found", "nothing here");
+        let error = get_text(&url, &[]).unwrap_err();
+        server.join().unwrap();
+        assert!(error.contains("404") && error.contains("nothing here"));
+    }
+
+    #[test]
+    fn text_is_fetched_and_broken_json_is_reported() {
+        let (url, server) = serve("200 OK", "plain");
+        assert_eq!(
+            get_text(&url, &[("accept", "text/plain".into())]).unwrap(),
+            "plain"
+        );
+        assert!(server.join().unwrap().starts_with("GET "));
+        let (url, server) = serve("200 OK", "plain");
+        let error = post_json(&url, &[], &serde_json::json!({})).unwrap_err();
+        server.join().unwrap();
+        assert!(error.contains("返事を読めませんでした"));
+        // 英語の解析エラーは画面に出さない
+        assert!(!error.contains("expected"));
+        let (url, server) = serve("200 OK", "");
+        let error = post_json(&url, &[], &serde_json::json!({})).unwrap_err();
+        server.join().unwrap();
+        assert!(error.contains("空でした"));
+    }
+
+    #[test]
+    fn streams_without_the_stream_content_type_are_still_read() {
+        // content-type は application/json のまま、本文はストリーム
+        let (url, server) = serve(
+            "200 OK",
+            "event: response.created\ndata: {\"type\":\"response.created\"}\n\n\
+             event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\"}]}}\n\n",
+        );
+        let reply = post_json(&url, &[], &serde_json::json!({"stream": true})).unwrap();
+        server.join().unwrap();
+        assert_eq!(reply["output"][0]["type"], "message");
+    }
+
+    #[test]
+    fn streams_are_read_to_the_completed_response() {
+        let stream = "event: response.created\ndata: {\"type\":\"response.created\"}\n\n\
+            data: {\"type\":\"response.output_text.delta\",\"delta\":\"は\"}\n\n\
+            data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\"}]}}\n\n";
+        let parts = std::sync::Mutex::new(Vec::new());
+        let response = read_events(stream.as_bytes(), &|text| {
+            parts.lock().unwrap().push(text.to_owned())
+        })
+        .unwrap();
+        assert_eq!(response["output"][0]["type"], "message");
+        assert_eq!(*parts.lock().unwrap(), ["は"]);
+
+        // 終わりのイベントに output がなければ、途中の項目を使う
+        let stream = "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\"}}\n\n\
+            data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n";
+        let response = read_events(stream.as_bytes(), &|_| {}).unwrap();
+        assert_eq!(response["output"][0]["type"], "function_call");
+
+        let failed = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\",\"message\":\"limit\"}}}\n\n";
+        assert!(read_events(failed.as_bytes(), &|_| {})
+            .unwrap_err()
+            .contains("利用上限"));
+        assert!(read_events(
+            "data: {\"type\":\"response.created\"}\n\n".as_bytes(),
+            &|_| {}
+        )
+        .unwrap_err()
+        .contains("途中で切れました"));
+    }
+
+    #[test]
+    fn plan_errors_before_the_stream_are_readable() {
+        let error = describe(
+            403,
+            r#"{"error":{"code":"subscription_sharing_user_not_eligible","message":"no"}}"#,
+        );
+        assert!(error.contains("ChatGPT アカウントのプラン"));
+        assert!(describe(503, r#"{"detail":"unavailable"}"#).contains("unavailable"));
+    }
+
+    #[test]
+    fn forms_are_posted_and_empty_replies_read_as_null() {
+        let (url, server) = serve("200 OK", "");
+        let (status, body) = post_form(&url, &[("token", "a b".into())]).unwrap();
+        assert_eq!((status, body), (200, Value::Null));
+        let request = server.join().unwrap();
+        assert!(request.ends_with("token=a%20b"));
+        assert!(request
+            .to_ascii_lowercase()
+            .contains("content-type: application/x-www-form-urlencoded"));
+        let (url, server) = serve("400 Bad Request", r#"{"error":"invalid_grant"}"#);
+        let (status, body) = post_form(&url, &[]).unwrap();
+        server.join().unwrap();
+        assert_eq!(status, 400);
+        assert_eq!(body["error"], "invalid_grant");
+    }
+
+    #[test]
+    fn connection_failures_name_the_url() {
+        // すぐ閉じたポートには、だれも待っていない
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = format!("http://127.0.0.1:{port}/");
+        assert!(get_text(&url, &[]).unwrap_err().contains(&url));
+    }
+}

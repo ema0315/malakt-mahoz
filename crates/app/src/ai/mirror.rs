@@ -1,0 +1,1226 @@
+//! bot の会話（[`Session`]）を、別のプロセスのウィンドウに写す。
+//!
+//! 親のプロセスの会話が持ち主で、bot を動かし、シェルのコマンドを走らせる。子のプロセスの会話は
+//! 写しで、届いた項目を画面に出すだけ。写しで呼んだ操作（送る、止める、設定を変える）は、
+//! [`Cmd`] にして持ち主に送り、持ち主の会話で動かす。写しは自分では何も変えない（持ち主から
+//! 届いた中身だけを出す）。
+//!
+//! 会話は名前で指す。いつも開いている会話は [`ROOT`]、ペイン・並列の会話は `ai:<番号>`。
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Map;
+
+use super::*;
+use crate::ipc;
+
+/// いつも開いている会話（[`super::shared`]）の名前。
+pub const ROOT: &str = "ai";
+/// ペインや並列の会話の名前の頭。
+const SUB: &str = "ai:";
+
+/// 写しで、持ち主の実行中のものから決まる値。写しは実行を持たないので、持ち主が数えて送る。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Copied {
+    /// シェルでコマンドが動いている（[`Session::command_running`]）。
+    pub command_running: bool,
+    /// bot は答え終わり、残りの並列の作業だけを待っている。
+    pub agent_waiting: bool,
+}
+
+/// 写しから持ち主に送る操作。名前と引数は [`Session`] の同じ名前の関数のもの。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Cmd {
+    AddCustom,
+    Answer {
+        decision: Decision,
+    },
+    AttachBytes {
+        name: String,
+        bytes: Vec<u8>,
+    },
+    AttachComment {
+        id: String,
+        name: SharedString,
+    },
+    AttachPaths {
+        paths: Vec<PathBuf>,
+    },
+    AttachTask {
+        id: String,
+        title: SharedString,
+    },
+    AttachWorkspace {
+        id: String,
+        name: SharedString,
+    },
+    CancelChatgpt,
+    CancelWaiting {
+        ix: usize,
+    },
+    ChatAboutTask {
+        id: String,
+        title: SharedString,
+    },
+    CheckGithub,
+    Clear,
+    ClearShell,
+    DeleteChat {
+        id: String,
+    },
+    DeleteKey,
+    DetachComment {
+        id: String,
+    },
+    DetachFile {
+        id: u64,
+    },
+    DetachTask {
+        id: String,
+    },
+    DetachWorkspace {
+        id: String,
+    },
+    DismissParallel {
+        ix: usize,
+    },
+    DismissRun {
+        id: String,
+    },
+    EditCustom {
+        provider: Provider,
+        name: String,
+        url: String,
+        shape: Shape,
+    },
+    EditMessage {
+        ix: usize,
+        text: String,
+    },
+    FetchModels,
+    FileGone {
+        name: String,
+    },
+    Hold {
+        id: String,
+    },
+    OpenChat {
+        id: String,
+    },
+    OpenCheckIn {
+        chat: String,
+    },
+    OpenParallel {
+        ix: usize,
+    },
+    ParallelToQueued {
+        ix: usize,
+    },
+    QueuedToParallel {
+        ix: usize,
+    },
+    ReadGithub,
+    RefGone {
+        kind: RefKind,
+        name: String,
+    },
+    RefreshKey,
+    Release {
+        id: String,
+    },
+    RemoveCustom {
+        provider: Provider,
+    },
+    RetryArrange {
+        id: String,
+    },
+    RetryRun {
+        id: String,
+    },
+    RetryTrack {
+        id: String,
+    },
+    RunRoutineNow {
+        id: String,
+    },
+    RunUserCommand {
+        command: String,
+    },
+    SaveKey {
+        key: String,
+    },
+    SearchLocal,
+    Send {
+        text: String,
+        place: String,
+    },
+    SetArrange {
+        on: bool,
+    },
+    SetAutoRun {
+        on: bool,
+    },
+    SetBot {
+        id: String,
+    },
+    SetBotChoice {
+        id: String,
+        choice: Choice,
+    },
+    SetBrowserLinks {
+        on: bool,
+    },
+    SetChatsShown {
+        shown: bool,
+    },
+    SetCoordinator {
+        model: Option<String>,
+    },
+    SetEffort {
+        effort: Effort,
+    },
+    SetLocalUrl {
+        url: String,
+    },
+    SetModel {
+        model: String,
+    },
+    SetOpen {
+        open: bool,
+    },
+    SetProvider {
+        provider: Provider,
+    },
+    SetProviderModel {
+        provider: Provider,
+        model: String,
+    },
+    SetRoutineChoice {
+        id: String,
+        choice: Option<Choice>,
+    },
+    SetSlackBrowser {
+        on: bool,
+    },
+    SetTrack {
+        on: bool,
+    },
+    SetWatch {
+        watch: Watch,
+    },
+    SetWidths {
+        chat: f32,
+        shell: f32,
+    },
+    SignInChatgpt,
+    SignOutChatgpt,
+    Stop,
+    SuggestIcon {
+        workspace: String,
+        name: String,
+    },
+    ToggleReaction {
+        ix: usize,
+        emoji: String,
+    },
+    UndoTrack {
+        id: String,
+    },
+    Unqueue {
+        ix: usize,
+    },
+    WaitingBack {
+        ix: usize,
+    },
+    WaitingToParallel {
+        ix: usize,
+    },
+    // ---- 画面が書き換える項目 ----
+    SetError {
+        error: Option<SharedString>,
+    },
+    SetShellPlace {
+        place: ShellPlace,
+    },
+    SetChatWindow {
+        window: Option<ipc::WinRef>,
+    },
+    SetThreads {
+        window: Option<ipc::WinRef>,
+        show: Option<String>,
+        open: Option<String>,
+    },
+    SetThreadsWindow {
+        window: Option<ipc::WinRef>,
+    },
+    SetThreadsShow {
+        show: Option<String>,
+    },
+    SetThreadsOpen {
+        open: Option<String>,
+    },
+    SetWindowBounds {
+        slot: usize,
+        bounds: Option<[f32; 4]>,
+    },
+    SetWindowPanes {
+        panes: Option<String>,
+    },
+    SetResizing {
+        on: bool,
+    },
+    SetPlace {
+        place: String,
+        workspace: Option<String>,
+    },
+    // ---- ペインと並列の会話 ----
+    /// `bot` のペインを開く。結果の会話を `key` の名前でも共有する。
+    BotGuest {
+        bot: String,
+        key: String,
+    },
+    /// `bot` と話す新しいペインの会話を、`key` の名前で作る。
+    NewGuest {
+        bot: String,
+        key: String,
+    },
+    /// 保存してある会話 `chat` をペインで開き、`key` の名前でも共有する。
+    GuestChat {
+        chat: String,
+        key: String,
+    },
+    /// 並列の会話 `chat` を別ウィンドウで見られるようにし、`key` の名前でも共有する。
+    ThreadSession {
+        chat: String,
+        key: String,
+    },
+    ReleaseGuest {
+        key: String,
+    },
+    RefreshGuest {
+        key: String,
+    },
+}
+
+/// ペインの会話の、写しに送る形。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct GuestShown {
+    /// 会話を共有している名前。最初のものが写しの会話を指す。
+    keys: Vec<String>,
+    views: usize,
+}
+
+/// 並列の会話の、写しに送る形。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct ParallelShown {
+    keys: Vec<String>,
+    title: SharedString,
+    done: bool,
+    error: Option<SharedString>,
+    origin: String,
+    delivered: bool,
+    started: i64,
+    ended: Option<i64>,
+    /// ルーティンの名前（[`Session::running_routines`]）。
+    routine: Option<(String, String, Option<String>)>,
+    check_in: Option<String>,
+    asked_by: Option<String>,
+}
+
+/// 裏で動いている会話の、写しに送る形（写しの画面が読むところだけ）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct ConvShown {
+    conversation: String,
+    bot: Option<String>,
+    own_command: bool,
+    busy: bool,
+    auto_mark: Option<usize>,
+    auto_kind: RunKind,
+    auto_tasks: Vec<(String, SharedString)>,
+    arranging: Vec<String>,
+    tracking: Vec<String>,
+}
+
+/// 確認の、写しに送る形。答えは持ち主に送る（[`Cmd::Answer`]）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct PendingShown {
+    text: SharedString,
+    shell: bool,
+    tool: String,
+    from_parallel: bool,
+    waited: bool,
+}
+
+/// ChatGPT のサインインの、写しに送る形。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum ChatGptShown {
+    Idle,
+    Waiting,
+    SigningOut,
+}
+
+/// 書きかけの返事とシェルの出力。これだけが変わったときは、会話を出している画面だけが描き直す
+/// （[`TextChanged`]）。
+const TEXT_FIELDS: [&str; 4] = ["streaming", "shell", "shell_rev", "shell_dropped"];
+
+/// 項目をそのまま写すもの。
+macro_rules! plain_fields {
+    ($m:ident) => {
+        $m!(
+            provider,
+            effort,
+            efforts,
+            bot_ai,
+            routine_ai,
+            last,
+            key,
+            chatgpt_error,
+            github,
+            github_read,
+            listed,
+            model_names,
+            local_url,
+            local_found,
+            local_server,
+            local_searching,
+            local_error,
+            local_lacks,
+            lack_noticed,
+            busy,
+            shell_rev,
+            shell_dropped,
+            cwd,
+            history,
+            own_command,
+            allowed,
+            turn_shell,
+            agent_program,
+            auto_run,
+            chat_window,
+            shell_place,
+            conversation,
+            error,
+            watch,
+            watch_status,
+            auto,
+            arrange,
+            arranging,
+            arrange_notes,
+            track,
+            browser_links,
+            slack_browser,
+            tracking,
+            track_notes,
+            tracked,
+            open,
+            restore,
+            chat_width,
+            shell_width,
+            chats_shown,
+            resizing,
+            window_bounds,
+            window_panes,
+            place,
+            attached,
+            attached_workspaces,
+            attached_comments,
+            files,
+            sending_files,
+            workspace,
+            bot,
+            worker,
+            guest,
+            unsaved,
+            picked,
+            read_only,
+            routine,
+            asked,
+            item_times,
+            tool_spans,
+            busy_since,
+            streaming,
+            reactions,
+            edited,
+            unread,
+            customs,
+            routing,
+            rerouted,
+            results,
+            front,
+            threads_window,
+            threads_show,
+            threads_open,
+            chat_task,
+            auto_mark,
+            auto_kind,
+            auto_tasks,
+            auto_error,
+            queued,
+            copied
+        )
+    };
+}
+
+/// 後ろに足していく一覧。変わったところから後ろだけを送る。
+macro_rules! list_fields {
+    ($m:ident) => {
+        $m!(items, shell, chats, runs)
+    };
+}
+
+macro_rules! names {
+    ($($f:ident),*) => {
+        &[$(stringify!($f)),*]
+    };
+}
+
+const LISTS: &[&str] = list_fields!(names);
+
+/// 項目を JSON にする。できなければ知らせて飛ばす（写しはその項目だけ古いまま）。
+fn put<V: Serialize>(map: &mut Map<String, Value>, name: &str, value: &V) {
+    match serde_json::to_value(value) {
+        Ok(v) => {
+            map.insert(name.to_owned(), v);
+        }
+        Err(error) => {
+            eprintln!("会話の項目「{name}」を別のウィンドウに送れる形にできませんでした: {error}")
+        }
+    }
+}
+
+impl Session {
+    /// 写しなら、`cmd` を持ち主に送って `true`。持ち主なら `false`（そのまま自分で動かす）。
+    pub(crate) fn ask_owner(&self, cx: &mut App, cmd: impl FnOnce() -> Cmd) -> bool {
+        let Some(key) = &self.remote else {
+            return false;
+        };
+        if !ipc::call(key, &cmd(), cx) {
+            eprintln!("会話の操作を、bot を動かしているウィンドウに送れませんでした");
+        }
+        true
+    }
+
+    /// 別のプロセスのウィンドウに出している写しか。
+    pub fn is_mirror(&self) -> bool {
+        self.remote.is_some()
+    }
+
+    /// この会話を共有している名前（持ち主）か、写している名前（写し）。
+    pub(crate) fn mirror_key(&self) -> Option<&str> {
+        self.remote
+            .as_deref()
+            .or(self.share_keys.first().map(String::as_str))
+    }
+
+    fn copied_now(&self) -> Copied {
+        Copied {
+            command_running: self.command_running(),
+            agent_waiting: self.agent_wait.waiting,
+        }
+    }
+
+    /// ペインの会話・並列の会話を、写しで持つ会話にする。なければ作る。
+    fn resolve(keys: &[String], cx: &mut App) -> Option<(Entity<Session>, Vec<EntityId>)> {
+        let first = keys.first()?;
+        let session = ipc::held::<Session>(first, cx)?;
+        // ほかの名前（写しが頼んだときに付けた名前）で持っている写しも、同じ会話を指す
+        let aliases = keys[1..]
+            .iter()
+            .filter_map(|k| ipc::held::<Session>(k, cx))
+            .map(|e| e.entity_id())
+            .collect();
+        Some((session, aliases))
+    }
+}
+
+impl ipc::Shared for Session {
+    type Cmd = Cmd;
+
+    fn shown(&self, only: Option<&HashSet<String>>, cx: &App) -> Map<String, Value> {
+        let mut map = Map::new();
+        let wanted = |name: &str| only.is_none_or(|only| only.contains(name));
+        macro_rules! put_all {
+            ($($f:ident),*) => {
+                $(
+                    if wanted(stringify!($f)) {
+                        if stringify!($f) == "copied" {
+                            put(&mut map, "copied", &self.copied_now());
+                        } else {
+                            put(&mut map, stringify!($f), &self.$f);
+                        }
+                    }
+                )*
+            };
+        }
+        plain_fields!(put_all);
+        list_fields!(put_all);
+        if only.is_some() {
+            return map;
+        }
+        // HashMap<Provider, _> は JSON の名前にできないので、組の一覧にする
+        let mut models: Vec<(Provider, String)> =
+            self.models.iter().map(|(p, m)| (*p, m.clone())).collect();
+        models.sort_by_key(|(p, _)| p.as_str().to_owned());
+        put(&mut map, "models", &models);
+        let mut coordinators: Vec<(Provider, String)> = self
+            .coordinators
+            .iter()
+            .map(|(p, m)| (*p, m.clone()))
+            .collect();
+        coordinators.sort_by_key(|(p, _)| p.as_str().to_owned());
+        put(&mut map, "coordinators", &coordinators);
+        put(
+            &mut map,
+            "catalog",
+            &self.catalog.as_ref().map(|(p, list)| (*p, list.as_slice())),
+        );
+        put(
+            &mut map,
+            "chatgpt",
+            &match self.chatgpt {
+                ChatGptSignIn::Idle => ChatGptShown::Idle,
+                ChatGptSignIn::Waiting(_) => ChatGptShown::Waiting,
+                ChatGptSignIn::SigningOut => ChatGptShown::SigningOut,
+            },
+        );
+        put(
+            &mut map,
+            "pending",
+            &self.pending.as_ref().map(|p| PendingShown {
+                text: p.text.clone(),
+                shell: p.shell,
+                tool: p.tool.clone(),
+                from_parallel: p.from_parallel,
+                waited: p.waited(),
+            }),
+        );
+        let keys_of = |s: &Entity<Session>| s.read(cx).share_keys.clone();
+        let guests: Vec<GuestShown> = self
+            .guests
+            .iter()
+            .map(|g| GuestShown {
+                keys: keys_of(&g.session),
+                views: g.views,
+            })
+            .collect();
+        put(&mut map, "guests", &guests);
+        let parallel: Vec<ParallelShown> = self
+            .parallel
+            .iter()
+            .map(|p| ParallelShown {
+                keys: keys_of(&p.session),
+                title: p.title.clone(),
+                done: p.done,
+                error: p.error.clone(),
+                origin: p.origin.clone(),
+                delivered: p.delivered,
+                started: p.started,
+                ended: p.ended,
+                routine: match &p.after {
+                    Some(After::Routine {
+                        bot,
+                        name,
+                        workspace,
+                    }) => Some((bot.clone(), name.clone(), workspace.clone())),
+                    _ => None,
+                },
+                check_in: match &p.after {
+                    Some(After::CheckIn(bot)) => Some(bot.clone()),
+                    _ => None,
+                },
+                asked_by: p.asked_by.clone(),
+            })
+            .collect();
+        put(&mut map, "parallel", &parallel);
+        let background: Vec<ConvShown> = self
+            .background
+            .iter()
+            .map(|c| ConvShown {
+                conversation: c.conversation.clone(),
+                bot: c.bot.clone(),
+                own_command: c.own_command,
+                busy: c.busy,
+                auto_mark: c.auto_mark,
+                auto_kind: c.auto_kind,
+                auto_tasks: c.auto_tasks.clone(),
+                arranging: c.arranging.clone(),
+                tracking: c.tracking.clone(),
+            })
+            .collect();
+        put(&mut map, "background", &background);
+        map
+    }
+
+    fn take(&mut self, mut fields: Map<String, Value>, cx: &mut Context<Self>) {
+        let text_only = fields.keys().all(|k| TEXT_FIELDS.contains(&k.as_str()));
+        macro_rules! take_plain {
+            ($($f:ident),*) => {
+                $(
+                    if let Some(v) = ipc::field(&fields, stringify!($f)) {
+                        self.$f = v;
+                    }
+                )*
+            };
+        }
+        plain_fields!(take_plain);
+        macro_rules! take_lists {
+            ($($f:ident),*) => {
+                $(
+                    if let Some(v) = fields.remove(stringify!($f)) {
+                        ipc::take_list(&mut self.$f, v);
+                    }
+                )*
+            };
+        }
+        list_fields!(take_lists);
+        if let Some(models) = ipc::field::<Vec<(Provider, String)>>(&fields, "models") {
+            self.models = models.into_iter().collect();
+        }
+        if let Some(list) = ipc::field::<Vec<(Provider, String)>>(&fields, "coordinators") {
+            self.coordinators = list.into_iter().collect();
+        }
+        if let Some(catalog) =
+            ipc::field::<Option<(Provider, Vec<CatalogModel>)>>(&fields, "catalog")
+        {
+            self.catalog = catalog.map(|(p, list)| (p, Arc::new(list)));
+        }
+        if let Some(chatgpt) = ipc::field::<ChatGptShown>(&fields, "chatgpt") {
+            self.chatgpt = match chatgpt {
+                ChatGptShown::Idle => ChatGptSignIn::Idle,
+                ChatGptShown::Waiting => ChatGptSignIn::Waiting(Default::default()),
+                ChatGptShown::SigningOut => ChatGptSignIn::SigningOut,
+            };
+        }
+        if let Some(pending) = ipc::field::<Option<PendingShown>>(&fields, "pending") {
+            self.pending = pending.map(|p| {
+                let (answer, keep) = async_channel::bounded(1);
+                Pending {
+                    text: p.text,
+                    shell: p.shell,
+                    tool: p.tool,
+                    answer,
+                    from_parallel: p.from_parallel,
+                    // 持ち主が答えを待っている間は、待っている印（受け口）を残す
+                    _keep: p.waited.then_some(keep),
+                }
+            });
+        }
+        if let Some(guests) = ipc::field::<Vec<GuestShown>>(&fields, "guests") {
+            self.guests = guests
+                .into_iter()
+                .filter_map(|g| {
+                    let (session, aliases) = Self::resolve(&g.keys, cx)?;
+                    Some(Guest {
+                        session,
+                        views: g.views,
+                        saved: (0, 0, String::new()),
+                        aliases,
+                        _watch: Subscription::new(|| {}),
+                    })
+                })
+                .collect();
+        }
+        if let Some(parallel) = ipc::field::<Vec<ParallelShown>>(&fields, "parallel") {
+            self.parallel = parallel
+                .into_iter()
+                .filter_map(|p| {
+                    let (session, _) = Self::resolve(&p.keys, cx)?;
+                    let after = match (p.routine, p.check_in) {
+                        (Some((bot, name, workspace)), _) => Some(After::Routine {
+                            bot,
+                            name,
+                            workspace,
+                        }),
+                        (None, Some(bot)) => Some(After::CheckIn(bot)),
+                        (None, None) => None,
+                    };
+                    Some(Parallel {
+                        session,
+                        title: p.title,
+                        done: p.done,
+                        error: p.error,
+                        origin: p.origin,
+                        delivered: p.delivered,
+                        started: p.started,
+                        ended: p.ended,
+                        after,
+                        queued: None,
+                        asking: Vec::new(),
+                        asking_watch: Vec::new(),
+                        asked_by: p.asked_by,
+                        _watch: Subscription::new(|| {}),
+                    })
+                })
+                .collect();
+        }
+        if let Some(background) = ipc::field::<Vec<ConvShown>>(&fields, "background") {
+            self.background = background
+                .into_iter()
+                .map(|c| {
+                    let mut conv = Conv::new(c.bot, self.turn_shell.clone());
+                    conv.conversation = c.conversation;
+                    conv.own_command = c.own_command;
+                    conv.busy = c.busy;
+                    conv.auto_mark = c.auto_mark;
+                    conv.auto_kind = c.auto_kind;
+                    conv.auto_tasks = c.auto_tasks;
+                    conv.arranging = c.arranging;
+                    conv.tracking = c.tracking;
+                    conv
+                })
+                .collect();
+        }
+        if text_only {
+            cx.emit(TextChanged);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn lists() -> &'static [&'static str] {
+        LISTS
+    }
+
+    fn run(&mut self, cmd: Cmd, cx: &mut Context<Self>) {
+        match cmd {
+            Cmd::AddCustom => {
+                self.add_custom(cx);
+            }
+            Cmd::Answer { decision } => self.answer(decision, cx),
+            Cmd::AttachBytes { name, bytes } => self.attach_bytes(&name, bytes, cx),
+            Cmd::AttachComment { id, name } => self.attach_comment(&id, name, cx),
+            Cmd::AttachPaths { paths } => self.attach_paths(paths, cx),
+            Cmd::AttachTask { id, title } => self.attach_task(&id, title, cx),
+            Cmd::AttachWorkspace { id, name } => self.attach_workspace(&id, name, cx),
+            Cmd::CancelChatgpt => self.cancel_chatgpt(cx),
+            Cmd::CancelWaiting { ix } => self.cancel_waiting(ix, cx),
+            Cmd::ChatAboutTask { id, title } => self.chat_about_task(&id, title, cx),
+            Cmd::CheckGithub => {
+                self.check_github(cx);
+            }
+            Cmd::Clear => self.clear(cx),
+            Cmd::ClearShell => self.clear_shell(cx),
+            Cmd::DeleteChat { id } => self.delete_chat(&id, cx),
+            Cmd::DeleteKey => self.delete_key(cx),
+            Cmd::DetachComment { id } => self.detach_comment(&id, cx),
+            Cmd::DetachFile { id } => self.detach_file(id, cx),
+            Cmd::DetachTask { id } => self.detach_task(&id, cx),
+            Cmd::DetachWorkspace { id } => self.detach_workspace(&id, cx),
+            Cmd::DismissParallel { ix } => self.dismiss_parallel(ix, cx),
+            Cmd::DismissRun { id } => self.dismiss_run(&id, cx),
+            Cmd::EditCustom {
+                provider,
+                name,
+                url,
+                shape,
+            } => self.edit_custom(provider, &name, &url, shape, cx),
+            Cmd::EditMessage { ix, text } => {
+                self.edit_message(ix, &text, cx);
+            }
+            Cmd::FetchModels => self.fetch_models(cx),
+            Cmd::FileGone { name } => self.file_gone(&name, cx),
+            Cmd::Hold { id } => self.hold(id, cx),
+            Cmd::OpenChat { id } => self.open_chat(&id, cx),
+            Cmd::OpenCheckIn { chat } => self.open_check_in(&chat, cx),
+            Cmd::OpenParallel { ix } => self.open_parallel(ix, cx),
+            Cmd::ParallelToQueued { ix } => self.parallel_to_queued(ix, cx),
+            Cmd::QueuedToParallel { ix } => self.queued_to_parallel(ix, cx),
+            Cmd::ReadGithub => self.read_github(cx),
+            Cmd::RefGone { kind, name } => self.ref_gone(kind, &name, cx),
+            Cmd::RefreshKey => self.refresh_key(cx),
+            Cmd::Release { id } => self.release(&id, cx),
+            Cmd::RemoveCustom { provider } => self.remove_custom(provider, cx),
+            Cmd::RetryArrange { id } => self.retry_arrange(&id, cx),
+            Cmd::RetryRun { id } => self.retry_run(&id, cx),
+            Cmd::RetryTrack { id } => self.retry_track(&id, cx),
+            Cmd::RunRoutineNow { id } => {
+                if let Err(error) = self.run_routine_now(&id, cx) {
+                    self.error = Some(format!("ルーティンを実行できませんでした: {error}").into());
+                    cx.notify();
+                }
+            }
+            Cmd::RunUserCommand { command } => {
+                self.run_user_command(&command, cx);
+            }
+            Cmd::SaveKey { key } => self.save_key(&key, cx),
+            Cmd::SearchLocal => self.search_local(cx),
+            Cmd::Send { text, place } => {
+                self.send(&text, place, cx);
+            }
+            Cmd::SetArrange { on } => self.set_arrange(on, cx),
+            Cmd::SetAutoRun { on } => self.set_auto_run(on, cx),
+            Cmd::SetBot { id } => self.set_bot(&id, cx),
+            Cmd::SetBotChoice { id, choice } => self.set_bot_choice(&id, choice, cx),
+            Cmd::SetBrowserLinks { on } => self.set_browser_links(on, cx),
+            Cmd::SetChatsShown { shown } => self.set_chats_shown(shown, cx),
+            Cmd::SetCoordinator { model } => self.set_coordinator(model.as_deref(), cx),
+            Cmd::SetEffort { effort } => self.set_effort(effort, cx),
+            Cmd::SetLocalUrl { url } => self.set_local_url(&url, cx),
+            Cmd::SetModel { model } => self.set_model(&model, cx),
+            Cmd::SetOpen { open } => self.set_open(open, cx),
+            Cmd::SetProvider { provider } => self.set_provider(provider, cx),
+            Cmd::SetProviderModel { provider, model } => {
+                self.set_provider_model(provider, &model, cx)
+            }
+            Cmd::SetRoutineChoice { id, choice } => self.set_routine_choice(&id, choice, cx),
+            Cmd::SetSlackBrowser { on } => self.set_slack_browser(on, cx),
+            Cmd::SetTrack { on } => self.set_track(on, cx),
+            Cmd::SetWatch { watch } => self.set_watch(watch, cx),
+            Cmd::SetWidths { chat, shell } => self.set_widths(chat, shell, cx),
+            Cmd::SignInChatgpt => self.sign_in_chatgpt(cx),
+            Cmd::SignOutChatgpt => self.sign_out_chatgpt(cx),
+            Cmd::Stop => self.stop(cx),
+            Cmd::SuggestIcon { workspace, name } => self.suggest_icon(workspace, name, cx),
+            Cmd::ToggleReaction { ix, emoji } => self.toggle_reaction(ix, &emoji, cx),
+            Cmd::UndoTrack { id } => self.undo_track(&id, cx),
+            Cmd::Unqueue { ix } => self.unqueue(ix, cx),
+            Cmd::WaitingBack { ix } => self.waiting_back(ix, cx),
+            Cmd::WaitingToParallel { ix } => self.waiting_to_parallel(ix, cx),
+            Cmd::SetError { error } => self.set_error(error, cx),
+            Cmd::SetShellPlace { place } => self.set_shell_place(place, cx),
+            Cmd::SetChatWindow { window } => self.set_chat_window(window, cx),
+            Cmd::SetThreads { window, show, open } => self.set_threads(window, show, open, cx),
+            Cmd::SetThreadsWindow { window } => self.set_threads_window(window, cx),
+            Cmd::SetThreadsShow { show } => self.set_threads_show(show, cx),
+            Cmd::SetThreadsOpen { open } => self.set_threads_open(open, cx),
+            Cmd::SetWindowBounds { slot, bounds } => {
+                self.set_window_bounds(slot, bounds, cx);
+            }
+            Cmd::SetWindowPanes { panes } => self.set_window_panes(panes, cx),
+            Cmd::SetResizing { on } => self.set_resizing(on, cx),
+            Cmd::SetPlace { place, workspace } => self.set_place(place, workspace, cx),
+            Cmd::BotGuest { bot, key } => {
+                let session = self.bot_guest(&bot, cx);
+                share_as(&session, key, cx);
+            }
+            Cmd::NewGuest { bot, key } => {
+                let session = self.new_guest(&bot, cx);
+                share_as(&session, key, cx);
+            }
+            Cmd::GuestChat { chat, key } => match self.guest_chat(&chat, cx) {
+                Ok(session) => share_as(&session, key, cx),
+                Err(error) => {
+                    self.error = Some(error.into());
+                    cx.notify();
+                }
+            },
+            Cmd::ThreadSession { chat, key } => {
+                if let Some(session) = self.thread_session(&chat, cx) {
+                    share_as(&session, key, cx);
+                }
+            }
+            Cmd::ReleaseGuest { key } => {
+                if let Some(session) = ipc::owned::<Session>(&key, cx) {
+                    self.release_guest(&session, cx);
+                }
+            }
+            Cmd::RefreshGuest { key } => {
+                if let Some(session) = ipc::owned::<Session>(&key, cx) {
+                    self.refresh_guest(&session, cx);
+                }
+            }
+        }
+    }
+}
+
+/// 会話を `key` の名前で共有する（持ち主）。書きかけの返事とシェルの出力は notify せずに
+/// 変わるので、その知らせ（[`TextChanged`]）でも送る。
+pub(crate) fn share(session: &Entity<Session>, key: String, cx: &mut App) {
+    session.update(cx, |s, _| {
+        if !s.share_keys.contains(&key) {
+            s.share_keys.push(key.clone());
+        }
+    });
+    ipc::share(key.clone(), session, cx);
+    cx.subscribe(session, move |_, _: &TextChanged, cx| {
+        ipc::mark_fields(&key, &TEXT_FIELDS, cx)
+    })
+    .detach();
+}
+
+/// 子のプロセスが終わったら、そのプロセスのウィンドウとペインを指していたものを外す（持ち主）。
+pub(crate) fn forget_child_windows(session: &Entity<Session>, cx: &mut App) {
+    let session = session.downgrade();
+    ipc::on_child_gone(
+        move |proc, cx| {
+            // アプリを閉じている途中なら、会話はもうない
+            let _ = session.update(cx, |s, cx| {
+                if s.chat_window.is_some_and(|w| w.proc == proc) {
+                    s.set_chat_window(None, cx);
+                }
+                if s.threads_window.is_some_and(|w| w.proc == proc) {
+                    s.set_threads(None, None, None, cx);
+                }
+                match s.shell_place {
+                    ShellPlace::Window(w) if w.proc == proc => {
+                        s.set_shell_place(ShellPlace::Docked, cx)
+                    }
+                    ShellPlace::Pane(v) if v.proc == proc => {
+                        s.set_shell_place(ShellPlace::Closed, cx)
+                    }
+                    _ => {}
+                }
+            });
+        },
+        cx,
+    );
+}
+
+/// 写しが付けた名前 `key` でも共有する。もうその名前で共有していれば何もしない。
+fn share_as(session: &Entity<Session>, key: String, cx: &mut App) {
+    if !session.read(cx).share_keys.contains(&key) {
+        share(session, key, cx);
+    }
+}
+
+/// ペインや並列の会話を、作ったときに共有する（持ち主）。
+pub(crate) fn share_sub(session: &Entity<Session>, cx: &mut App) {
+    let key = format!("{SUB}{}", session.entity_id().as_u64());
+    share(session, key, cx);
+}
+
+/// 子のプロセスで、会話を写しにする。いつも開いている会話は [`ROOT`] の写しになり、ペインや並列の
+/// 会話は届いたときに写しを作る。
+pub fn init_mirror(config: AiConfig, cx: &mut App) {
+    let db = crate::db::shared(cx);
+    let session = cx.new(|cx| mirror_session(db.clone(), config.clone(), ROOT, cx));
+    ipc::mirror(ROOT, &session, cx);
+    cx.set_global(SharedSession(session));
+    ipc::make_mirrors(
+        SUB,
+        move |key, cx| {
+            let session = cx.new(|cx| mirror_session(db.clone(), config.clone(), key, cx));
+            ipc::hold(key, &session, cx);
+            true
+        },
+        cx,
+    );
+}
+
+fn mirror_session(
+    db: Entity<Db>,
+    config: AiConfig,
+    key: &str,
+    cx: &mut Context<Session>,
+) -> Session {
+    let mut s = Session::create(db, config, true, cx);
+    s.remote = Some(key.to_owned());
+    s
+}
+
+/// 写しで、新しい名前の会話を作る（持ち主に作ってもらう前に、画面に出す）。
+fn new_mirror(cx: &mut App) -> (String, Entity<Session>) {
+    let me = ipc::here(cx);
+    let n = cx.default_global::<NextMirror>();
+    n.0 += 1;
+    let key = format!("{SUB}p{me}-{}", n.0);
+    let made = ipc::held::<Session>(&key, cx).expect("写しの作り方は登録してある");
+    (key, made)
+}
+
+#[derive(Default)]
+struct NextMirror(u64);
+
+impl Global for NextMirror {}
+
+impl Session {
+    /// 写しで、ペインの会話を開く。持ち主と同じ決め方で、今あるペインの会話か、新しく作る会話の
+    /// 写しを返し、持ち主に同じことを頼む。
+    pub(crate) fn mirror_guest(
+        &mut self,
+        existing: Option<Entity<Session>>,
+        cmd: impl FnOnce(String) -> Cmd,
+        cx: &mut Context<Self>,
+    ) -> Entity<Session> {
+        let (key, session) = match existing {
+            Some(session) => {
+                let key = session
+                    .read(cx)
+                    .mirror_key()
+                    .map(str::to_owned)
+                    .unwrap_or_default();
+                (key, session)
+            }
+            None => new_mirror(cx),
+        };
+        let cmd = cmd(key);
+        self.ask_owner(cx, || cmd);
+        session
+    }
+}
+
+/// 画面が書き換える項目。写しなら持ち主に送る。同じ値なら何もしない（描くたびに呼ばれても、
+/// 描き直しを繰り返さない）。
+impl Session {
+    pub fn set_error(&mut self, error: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.error == error {
+            return;
+        }
+        if self.ask_owner(cx, || Cmd::SetError {
+            error: error.clone(),
+        }) {
+            return;
+        }
+        self.error = error;
+        cx.notify();
+    }
+
+    pub fn set_shell_place(&mut self, place: ShellPlace, cx: &mut Context<Self>) {
+        if self.shell_place == place {
+            return;
+        }
+        if self.ask_owner(cx, || Cmd::SetShellPlace { place }) {
+            return;
+        }
+        if self.shell_place != place {
+            self.shell_place = place;
+            cx.notify();
+        }
+    }
+
+    pub fn set_chat_window(&mut self, window: Option<ipc::WinRef>, cx: &mut Context<Self>) {
+        if self.chat_window == window {
+            return;
+        }
+        if self.ask_owner(cx, || Cmd::SetChatWindow { window }) {
+            return;
+        }
+        if self.chat_window != window {
+            self.chat_window = window;
+            cx.notify();
+        }
+    }
+
+    /// 並列の会話のウィンドウと、そこで出している会話・開いている会話。
+    pub fn set_threads(
+        &mut self,
+        window: Option<ipc::WinRef>,
+        show: Option<String>,
+        open: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.threads_window == window && self.threads_show == show && self.threads_open == open {
+            return;
+        }
+        if self.ask_owner(cx, || Cmd::SetThreads {
+            window,
+            show: show.clone(),
+            open: open.clone(),
+        }) {
+            return;
+        }
+        self.threads_window = window;
+        self.threads_show = show;
+        self.threads_open = open;
+        cx.notify();
+    }
+
+    pub fn set_threads_window(&mut self, window: Option<ipc::WinRef>, cx: &mut Context<Self>) {
+        if self.threads_window == window {
+            return;
+        }
+        if self.ask_owner(cx, || Cmd::SetThreadsWindow { window }) {
+            return;
+        }
+        self.threads_window = window;
+        cx.notify();
+    }
+
+    /// 並列の会話のウィンドウに出す会話。
+    pub fn set_threads_show(&mut self, show: Option<String>, cx: &mut Context<Self>) {
+        if self.threads_show == show {
+            return;
+        }
+        if self.ask_owner(cx, || Cmd::SetThreadsShow { show: show.clone() }) {
+            return;
+        }
+        self.threads_show = show;
+        cx.notify();
+    }
+
+    /// 並列の会話のウィンドウで見ている会話。結果を出し終えても手放さない。
+    pub fn set_threads_open(&mut self, open: Option<String>, cx: &mut Context<Self>) {
+        if self.threads_open == open {
+            return;
+        }
+        if self.ask_owner(cx, || Cmd::SetThreadsOpen { open: open.clone() }) {
+            return;
+        }
+        self.threads_open = open;
+        cx.notify();
+    }
+
+    /// 別ウィンドウ（`slot`: 0 はチャット、1 はシェル）の位置と大きさ。変わったら `true`。
+    pub fn set_window_bounds(
+        &mut self,
+        slot: usize,
+        bounds: Option<[f32; 4]>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.window_bounds.get(slot).is_none_or(|b| *b == bounds) {
+            return false;
+        }
+        if self.ask_owner(cx, || Cmd::SetWindowBounds { slot, bounds }) {
+            return true;
+        }
+        self.window_bounds[slot] = bounds;
+        cx.notify();
+        true
+    }
+
+    pub fn set_window_panes(&mut self, panes: Option<String>, cx: &mut Context<Self>) {
+        if self.window_panes == panes {
+            return;
+        }
+        if self.ask_owner(cx, || Cmd::SetWindowPanes {
+            panes: panes.clone(),
+        }) {
+            return;
+        }
+        if self.window_panes != panes {
+            self.window_panes = panes;
+            cx.notify();
+        }
+    }
+
+    pub fn set_resizing(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.resizing == on {
+            return;
+        }
+        if self.ask_owner(cx, || Cmd::SetResizing { on }) {
+            return;
+        }
+        if self.resizing != on {
+            self.resizing = on;
+            cx.notify();
+        }
+    }
+
+    /// 前に閉じたときに別ウィンドウだったもの（チャット、シェル）。最初のウィンドウで 1 回だけ戻す。
+    /// 戻すのは bot を動かしているプロセスのウィンドウだけ。
+    pub fn take_restore(&mut self, _cx: &mut Context<Self>) -> Option<(bool, bool)> {
+        if self.is_mirror() {
+            return None;
+        }
+        self.restore.take()
+    }
+
+    /// 今いる画面と、そのワークスペース。bot に渡す。
+    pub fn set_place(&mut self, place: String, workspace: Option<String>, cx: &mut Context<Self>) {
+        if self.place == place && self.workspace == workspace {
+            return;
+        }
+        if self.ask_owner(cx, || Cmd::SetPlace {
+            place: place.clone(),
+            workspace: workspace.clone(),
+        }) {
+            return;
+        }
+        self.place = place;
+        self.workspace = workspace;
+    }
+}

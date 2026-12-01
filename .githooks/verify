@@ -1,0 +1,14 @@
+#!/bin/sh
+# 書式・clippy・API の定義・全部のテストを確かめる。pre-commit と pre-push が呼ぶ。
+set -e
+cd "$(git rev-parse --show-toplevel)"
+if command -v mise >/dev/null 2>&1; then
+  mise run verify
+  exit 0
+fi
+if [ -d api/node_modules ] && command -v node >/dev/null 2>&1; then
+  (cd api && node build.mjs --check)
+fi
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked

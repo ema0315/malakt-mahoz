@@ -1,0 +1,38 @@
+# gpui-pre（直したもの）
+
+crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 4 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+
+## 直したこと
+
+ウィンドウを動かしただけでは、画面を描き直しません（`move-no-redraw.patch`）。
+
+- 元の `Window::bounds_changed` は、大きさが変わったときにも位置が変わったときにも `refresh()` を呼んでいました。`refresh()` は次のコマで部分の絵（`AnyView::cached`）を全部捨てるので、ウィンドウを動かしている間じゅう、動くたびに画面全体を作り直していました（AI bot が動いているときにウィンドウを動かすと、とても重かった）。
+- 大きさか拡大率が変わったときだけ `refresh()` を呼びます。位置は覚え直し、`observe_window_bounds` の知らせも今までどおり出します。
+- 位置だけ変わったときも、描き直しが要るものがあれば次のコマで描きます。Windows は動かしている間もタイマーでコマを頼みますが、描き直しが要らなければ描きません。
+- テスト用に、ウィンドウを動かす `TestWindow::simulate_move` と `TestAppContext::simulate_window_move`、描き直しが要るときだけ描くコマを送る `TestAppContext::simulate_window_frame` を足しました（`crates/app/tests/ui.rs` の `moving_the_window_does_not_redraw_it` が使う）。
+
+チャットの発言のような、高さのそろわない行を、前の絵を使って置けるようにしました（`fit-rows.patch`）。
+
+- 元の `cached` の view は、決まった大きさでしか置けず（中身から高さを測らない）、外側の `cached` の view を作り直すと、中の `cached` の view も全部作り直していました。チャットの経過時間が 1 秒ごとに進むたびに、長い会話の発言を全部作り直していました。
+- `ViewElement::fit(epoch)` を足しました。描くときは中身から高さを測り、前の絵を使うときは前の高さのまま置きます。外側の view を作り直しても、描き直しを頼まれていなければ前の絵を使います。`epoch` が変わったときと `Window::refresh` のときは描き直します。幅が変わったら描き直し、次のコマで高さを測り直します。
+- アプリの `crates/app/src/part.rs` の `Rows` が使います。
+
+`fit` の行が、前の絵を使う回にも、描いたときの状態を引き継ぐようにしました（`fit-keep-states.patch`）。
+
+- `fit` の行は、描くときに中身を並べる段（layout）で描きます。そこで読んだ要素の状態（現れる動き、ホバーの色の移り変わり、スクロールの位置）と文字の形は、前の絵を使う回に引き継ぐ範囲（`prepaint_range`）の外にあり、前の絵を使った回のあとで捨てられていました。次に行を描き直すと、状態が最初からになり、チャットの発言の「現れる動き」がもう一度流れて、ポインターを載せるたびに bot の画面がちらついていました。
+- 並べる段で読んだ状態と文字の形を `FitKept` に覚え、前の絵を使う回にも引き継ぎます。
+- `crates/app/tests/bot_state.rs` の `every_place_keeps_still_under_the_pointer` が、前のコマに描いた面（`Window::painted_quads`）をコマごとに比べて、ちらつきを見つけます。
+
+`cached` の view が描くときに読んだデータ（view ではない entity）が変わったら、その view を描き直すようにしました（`redraw-reads.patch`）。
+
+- 元の gpui は、描くときに読んだデータが変わると、ウィンドウを描き直すだけで、どの `cached` の view が読んだかを見ていませんでした。アプリの `crates/app/src/part.rs` は、読んだデータの変化を取りこぼさないよう、部分の動きのたびに 0.5 秒後に画面全体を作り直していて、bot が動いている間、すべてのウィンドウがかくかくしていました。
+- `Frame::view_accesses` に、データごとに、それを読んだ `cached` の view を覚えます。データが変わったら、その view（と外側）を描き直します。`fit` の行は持ち主が `epoch` と描き直しの頼みで決めるので、ここには入れません。
+- `Window::redrawn_for_descendant` で、view が自分では描き直しを頼まれず、中の view の描き直しのためだけに描き直すのかを見られます。`part.rs` の `Parts::begin` が、そのときはほかの部分の前の絵を使います。
+- `crates/app/src/part.rs` の `a_changed_model_redraws_the_parts_that_read_it` が確かめます。
+
+## 版を上げるとき
+
+1. 新しい版の `gpui-pre` をこのフォルダーに写し直す（`examples`、`tests`、`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。`resources` は必ず入れる（Windows のビルドが `resources/windows/gpui.rc` を読む。`crates/app/tests/vendor.rs` が確かめる）。`Cargo.toml` の `[[example]]` と `[[test]]` の表は消す。
+2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+3. 直した差分で、4 つの `.patch` を作り直す。
+4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。

@@ -1,0 +1,32 @@
+# テストとリリース
+
+## テスト
+
+```sh
+mise run test       # ユニットテストとシナリオテスト
+mise run test-buttons  # 画面のボタンを全部押すテスト（重いので手で回す）
+mise run lint       # 書式と clippy
+mise run verify     # 書式、clippy、テストをまとめて（コミットの前の確認）
+mise run hooks      # コミットの前に verify を走らせるフックを入れる
+mise run mutants    # ミューテーションテスト（cargo-mutants が必要）
+mise run perf       # 1 万件のタスクで、画面の操作の時間を測る
+```
+
+- **ユニットテスト**: 各モジュールの中にあります
+- **シナリオテスト**: `crates/core/tests/scenario.rs` は、作成からエクスポート・インポートまでの流れを通します。`crates/app/tests/ui.rs` は、ヘッドレスのウィンドウを実際に開き、クリックと入力で操作して確かめます。`crates/app/tests/ai.rs` は、AI の返事だけを差し替えて、チャット・確認・シェル・別ウィンドウを同じように操作して確かめます。`crates/app/tests/term.rs` と `crates/term/tests/terminal.rs` は、本物のシェルを起こして、ターミナルをキーとマウスで操作して確かめます
+- **押しても何も起きないボタン**: ボタンは `crate::press::button` で作ります。押したときの処理（`on_click` か `pop_menu`）を付けるまで画面に置けない型なので、処理のないボタンはビルドが通りません。`Button::new` を直接呼ぶと clippy が止めます（`clippy.toml`）。画面のボタンを実際に全部押す `crates/app/tests/buttons.rs` は重いので、`mise run test` と CI からは外していて、`mise run test-buttons` で手で回します
+- **画面の速さ**: `crates/app/tests/perf.rs` は、1 万件のタスクを入れたヘッドレスのウィンドウで、一覧を開く・状態を変える・検索する・詳細を開くなどの時間を出します。重いので `mise run test` と CI からは外していて、`mise run perf` で手で回します。`MALAKT_PERF_TASKS` でタスクの数を、`MALAKT_PERF_ONLY` で測る項目を変えられます
+- **かくかく（描き直しの広がり）**: `crates/app/tests/bot_state.rs` の `every_place_streams_without_redrawing_the_rest` は、bot の画面を置ける 4 か所で、書きかけの返事が伸びる間に前の発言の行と画面全体を作り直さないこと、返事が終わったら増えた行だけを描くことを、描いた回数（`part::redraw_counts`）で確かめます。`every_place_keeps_still_under_the_pointer` は、毎コマの絵を比べてちらつきを見つけます
+- **メインスレッドの詰まりを測る**: `cargo build --release -p malakt-mahoz --features hangs` で作ったアプリを `MALAKT_HANGS=<ファイル>` を付けて起動すると、メインスレッドの仕事（タスク・入力・ウィンドウの描画）の時間を 1 秒ごとにまとめ、4ms 以上かかった仕事を 1 行ずつ JSON で書き出します（`crates/app/src/hangs.rs`）。かくかくの原因を、推測ではなく時間で探すときに使います
+- **コミットと push の前の確認**: コミットのたびに書式・clippy・全部のテスト（`mise run verify`）が走り、通らなければコミットされません。push の前にも走るので、最新の main に載せ直したあとの形も確かめられます（コミットのときに確かめた中身と同じなら、確かめ直しません）。フックは、アプリを 1 回ビルドすると入ります（`mise run hooks` でも入ります）
+- **CI**: main に入ったものを、Linux・macOS・Windows で全部のテストにかけます。プルリクエストでは動きません。新しい push が来ても走っている実行は取り消さないので、マージが続いても最後まで走ります。ジョブには、ふだんかかる時間の 1.5〜2 倍のタイムアウトがあります
+- **保存と読み直し**: `crates/core/tests/bots.rs` は、bot の項目を 1 つずつ書き換えて、その bot のその項目だけが変わることと、データベースを開き直しても戻ることを確かめます。`crates/app/tests/bot_state.rs` は、bot の設定の画面を実際に操作して、書いたものが保存されること、開いて閉じるだけでは何も変わらないこと、AI や別の画面が書き換えた bot を古い中身で上書きしないこと、会話と並列の会話が話した bot にだけ出ることを確かめます
+- **ミューテーションテスト**: 週 1 回、cargo-mutants を実行し、生き残ったミュータントを分析してテストを足すプルリクエストを作ります（GitHub Actions の外で、定期実行のタスクとして動かしています）
+- **AI シナリオテスト**: 週 1 回、まだ確かめられていない使い方を AI が探し、シナリオテストを足します。不具合を見つけたら issue にします（同じく定期実行のタスクです）
+
+## リリース
+
+1. `Cargo.toml` の `[workspace.package]` の `version` を上げ（`Cargo.lock` も更新）、そのプルリクエストを作ります
+2. コミットの前の確認（`mise run verify`）が通っていれば、そのままマージします
+3. main に入ると「リリース」が動き、3 つの OS でビルドして GitHub Releases に公開します。同じバージョンのリリースがすでにあれば何もしません
+4. 公開されると、入れてあるアプリが自動で新しい版になります。自動アップデートは、リリースのファイルの名前（`malakt-mahoz-v<版>-<OS>.tar.gz` / `.zip`）と `SHA256SUMS` を頼りにしているので、`scripts/package.sh` とリリースのワークフローで名前を変えるときは `crates/update` も合わせます

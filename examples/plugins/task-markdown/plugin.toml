@@ -1,0 +1,53 @@
+id = "task-markdown"
+name = "Markdown でコピー"
+version = "1.0.0"
+api = 1
+description = "タスクとサブタスクを Markdown のチェックリストにしてコピーする"
+permissions = ["read"]
+
+[[commands]]
+id = "copy"
+title = "Markdown でコピー"
+on = "task"
+
+[[commands]]
+id = "copy-workspace"
+title = "未完了のタスクを Markdown でコピー"
+on = "workspace"
+
+[[settings]]
+id = "due"
+title = "期限を付ける"
+type = "toggle"
+default = true
+
+[[settings]]
+id = "heading"
+title = "見出し"
+type = "text"
+default = ""
+
+[[settings]]
+id = "bar"
+title = "進み具合の印"
+type = "select"
+options = ["■□", "●○"]
+default = "■□"
+
+[[fields]]
+id = "progress"
+title = "サブタスクの進み具合"
+
+[[columns]]
+id = "subtasks"
+title = "サブタスク"
+
+[[tools]]
+name = "checklist"
+description = "タスクとサブタスクを Markdown のチェックリストにする。結果の markdown がチェックリスト"
+[tools.input]
+type = "object"
+required = ["task_id"]
+[tools.input.properties.task_id]
+type = "string"
+description = "タスクの ID"
