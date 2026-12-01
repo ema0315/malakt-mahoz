@@ -428,7 +428,7 @@ impl MainView {
             | "set_plugin_default_folder" => self.ai_plugin_tool(name, args, window, cx)?,
             "open_window" => match str_arg(args, "kind").unwrap_or("main") {
                 "main" => {
-                    crate::open_main_window(cx)
+                    crate::open_main_window_anywhere(None, cx)
                         .map_err(|e| format!("ウィンドウを開けませんでした: {e}"))?;
                     json!({"opened": true})
                 }

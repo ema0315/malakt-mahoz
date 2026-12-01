@@ -35,6 +35,7 @@ pub mod downloads_ui;
 pub mod drops;
 pub mod estimate_pick;
 pub mod faces;
+pub mod far_drag;
 mod feel;
 pub mod fonts;
 #[cfg(feature = "hangs")]
@@ -249,6 +250,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     }
     term::init(cx);
     downloads::init(cx);
+    far_drag::init(cx);
     reminders::init(cx);
     caldav::init(cx);
     update::init(cx);
@@ -311,12 +313,24 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     shell_keys::bind(cx);
     caret::init(cx);
     cx.on_action(|_: &NewWindow, cx| {
-        let _ = open_main_window(cx);
+        if let Err(error) = open_main_window_anywhere(None, cx) {
+            ai::shared(cx).update(cx, |s, cx| {
+                s.set_error(
+                    Some(format!("ウィンドウを開けませんでした: {error}").into()),
+                    cx,
+                )
+            });
+        }
     });
     cx.on_action(|_: &Quit, cx| {
-        session::quitting(cx);
-        update::install_on_quit(cx);
-        cx.quit()
+        // 別のプロセスのウィンドウからは、親にアプリ全体を終わらせてもらう
+        if ipc::is_child(cx) {
+            if !ipc::tell_parent(serde_json::json!({ "quit": true }), cx) {
+                cx.quit();
+            }
+            return;
+        }
+        quit_app(cx)
     });
     cx.on_action(|_: &LockNow, cx| lock_now_or_settings(cx));
     // ブラウザの画面の外（リンクから開いた小さなウィンドウ）では、ブラウザの画面に出す
@@ -343,21 +357,38 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
 }
 
 /// 前に閉じたときのウィンドウを、見ていた画面ごと開き直す。なければ 1 枚だけ開く。
+/// 最初の 1 枚（メインのウィンドウ）はこのプロセスで、ほかは開けるなら別のプロセスで開く。
 pub fn open_saved_windows(cx: &mut App) -> Result<(AnyWindowHandle, Entity<MainView>)> {
-    let mut first = None;
-    for state in session::saved(cx) {
-        let opened = open_window_with(Some(state), cx)?;
-        first.get_or_insert(opened);
+    let mut saved = session::saved(cx).into_iter();
+    let first = match saved.next() {
+        Some(state) => open_window_with(Some(state), cx)?,
+        None => return open_main_window(cx),
+    };
+    for state in saved {
+        open_main_window_anywhere(Some(state), cx)?;
     }
-    match first {
-        Some(first) => Ok(first),
-        None => open_main_window(cx),
-    }
+    Ok(first)
 }
 
 /// メインのウィンドウを 1 枚開く。何枚でも開ける。
 pub fn open_main_window(cx: &mut App) -> Result<(AnyWindowHandle, Entity<MainView>)> {
     open_window_with(None, cx)
+}
+
+/// タスクの画面のウィンドウを、もう 1 枚開く。`state` があれば、その画面とペインの配置で開く。
+/// 開けるなら別のプロセスで開く（重いウィンドウがほかのウィンドウを待たせない）。
+pub fn open_main_window_anywhere(state: Option<session::WindowState>, cx: &mut App) -> Result<()> {
+    if child::open_elsewhere(&child::Open::Main(state.clone().map(Box::new)), cx)? {
+        return Ok(());
+    }
+    open_window_with(state, cx).map(|_| ())
+}
+
+/// アプリを終わらせる（親）。シェルと bot が動かしているものを止め、画面の状態を保存してから閉じる。
+pub fn quit_app(cx: &mut App) {
+    session::quitting(cx);
+    update::install_on_quit(cx);
+    cx.quit()
 }
 
 pub(crate) fn open_window_with(
@@ -414,7 +445,7 @@ pub(crate) fn open_window_with(
 }
 
 /// ウィンドウを最小化しているか。
-fn is_minimized(window: &Window) -> bool {
+pub(crate) fn is_minimized(window: &Window) -> bool {
     // macOS では、ほかのウィンドウに隠れたときも「見えていない」になるので、ウィンドウに直接聞く
     #[cfg(target_os = "macos")]
     {
@@ -454,7 +485,15 @@ fn follow_main(main: &mut Window, cx: &mut App) {
             // 調べたあとに閉じたウィンドウは、そのままでよい
             let _ = window.update(cx, |_, window, _| window.minimize_window());
         }
+        // 別のプロセスのウィンドウも、一緒に最小化する
+        for window in ipc::remote_windows(cx) {
+            ipc::window_op(window, ipc::WinOp::Tuck, cx);
+        }
     } else {
+        // 一緒に最小化した別のプロセスのウィンドウを戻す（一緒に最小化していないものは、そのまま）
+        for window in ipc::remote_windows(cx) {
+            ipc::window_op(window, ipc::WinOp::Untuck, cx);
+        }
         let tucked = session::untuck(cx);
         if tucked.is_empty() {
             return;
@@ -539,7 +578,7 @@ pub(crate) fn in_main(
 }
 
 /// ウィンドウのペインを持つ画面。タスクの画面のウィンドウと bots のウィンドウにある。
-fn pane_host_in(handle: AnyWindowHandle, cx: &mut App) -> Option<Entity<MainView>> {
+pub(crate) fn pane_host_in(handle: AnyWindowHandle, cx: &mut App) -> Option<Entity<MainView>> {
     handle
         .update(cx, |root, window, cx| {
             let root = root.downcast::<gpui_kit::base::Root>().ok()?;

@@ -3259,6 +3259,7 @@ impl MainView {
             over_view: None,
             shown: Vec::new(),
             chat: None,
+            far: None,
         });
         cx.notify();
     }
@@ -3293,11 +3294,26 @@ impl MainView {
             return;
         }
         let me = cx.entity().downgrade();
-        let hit = crate::drops::hit(&me, at, window, cx);
+        // ほかのプロセスのウィンドウの上なら、そのプロセスに見せてもらう
+        let screen = window.bounds().origin + at;
+        let far = crate::far_drag::remote_at(screen, window.window_handle(), cx);
+        let hit = match far {
+            Some(_) => None,
+            None => crate::drops::hit(&me, at, window, cx),
+        };
         let Some(drag) = self.task_drag.as_mut() else {
             return;
         };
+        drag.far = far.map(|far| (far, screen));
         let (id, title) = (drag.id.clone(), drag.title.clone());
+        let carried = crate::far_drag::Carried::Task {
+            id: id.to_string(),
+            title: title.to_string(),
+        };
+        crate::far_drag::over(far, screen, &carried, cx);
+        let Some(drag) = self.task_drag.as_mut() else {
+            return;
+        };
         let show = |at, over| TaskDrop {
             id: id.clone(),
             title: title.clone(),
@@ -3369,6 +3385,10 @@ impl MainView {
         if !drag.moved && dx.abs().max(dy.abs()) <= 6. {
             return;
         }
+        if !drag.moved {
+            // ほかのプロセスのウィンドウにも落とせるよう、位置を聞いておく
+            crate::far_drag::begin(cx);
+        }
         drag.moved = true;
         // 落とせる場所から出たら、落とし先を消す
         if drag.over.as_ref().is_some_and(|(_, seen)| *seen != at) {
@@ -3406,6 +3426,26 @@ impl MainView {
         if !drag.moved {
             return;
         }
+        // ほかのプロセスのウィンドウの上で離したら、そのプロセスが受け取る
+        if let Some((far, screen)) = drag.far {
+            let carried = crate::far_drag::Carried::Task {
+                id: drag.id.to_string(),
+                title: drag.title.to_string(),
+            };
+            if !crate::far_drag::drop(far, screen, &carried, None, cx) {
+                self.error = Some(
+                    format!("「{}」をほかのウィンドウに移せませんでした。", drag.title).into(),
+                );
+            }
+            self.dropped = true;
+            let me = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                // 閉じた画面なら、戻す先がない
+                let _ = me.update(cx, |this, _| this.dropped = false);
+            });
+            return;
+        }
+        crate::far_drag::end(cx);
         // マウスを離したことが、下にある行やボタンのクリックにならないようにする
         self.dropped = true;
         let me = cx.entity().downgrade();
@@ -5472,6 +5512,10 @@ impl MainView {
                 self.open_notice(&id, window, cx);
             }
         }
+        // OS の通知は親のプロセスが出す。どのプロセスからも取り出すと、同じ通知が 2 回出ることがある
+        if self.db.read(cx).is_remote() {
+            return;
+        }
         let shown = if unlocked {
             None
         } else {
@@ -6889,6 +6933,8 @@ pub struct TaskDrag {
     pub shown: Vec<WeakEntity<MainView>>,
     /// 上にある AI bot の画面。落とすと、その入力欄に添える。
     pub chat: Option<WeakEntity<AiPane>>,
+    /// 上にある、ほかのプロセスのウィンドウと、画面の上のマウスの位置。落とすと、そのプロセスが受け取る。
+    pub far: Option<(crate::ipc::WinRef, Point<Pixels>)>,
 }
 
 /// ほかのペインやウィンドウからドラッグされてきているタスク。
