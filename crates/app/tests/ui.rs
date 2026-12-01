@@ -537,6 +537,149 @@ fn lock_now_while_disabled_does_nothing(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(view.read(cx).unlocked(cx)));
 }
 
+/// 同じデータベースのファイルを開いて、`a` を親、`b` を子のプロセスの代わりにつなぐ。
+fn start_pair(a: &mut TestAppContext, b: &mut TestAppContext, path: &std::path::Path) {
+    let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
+    a.update(|cx| malakt_mahoz::init(Store::open(path).unwrap(), cx));
+    let me = a.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
+    b.update(|cx| malakt_mahoz::ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
+    b.update(|cx| malakt_mahoz::init(Store::open(path).unwrap(), cx));
+    pump(a, b);
+}
+
+/// 親と子の間のやりとりが落ち着くまで回す。
+fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
+    for _ in 0..4 {
+        a.run_until_parked();
+        b.run_until_parked();
+    }
+}
+
+fn unlocked(cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| db::shared(cx).read(cx).unlocked)
+}
+
+/// ロックは別のプロセスのウィンドウとも同じ。どのウィンドウでロックしても全部がロックし、
+/// どのウィンドウで解除しても全部が開く。自動のロックは、どのウィンドウの操作からも数え直す。
+#[gpui_kit::test]
+fn lock_is_the_same_in_another_process_window(a: &mut TestAppContext, b: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    lock::enable(&mut Store::open(&path).unwrap()).unwrap();
+    start_pair(a, b, &path);
+    let (_main, _) = open(a, wide());
+    let (window, view) = open(b, wide());
+    pump(a, b);
+    assert!(
+        !unlocked(a) && !unlocked(b),
+        "ロックを有効にしてあれば、ロックして始まる"
+    );
+    // 親で解除すると、子も開く
+    a.update(db::unlock);
+    pump(a, b);
+    assert!(unlocked(b), "親で解除しても、子が開かない");
+    // 子でロックすると、親もロックする
+    b.update(db::lock_now);
+    pump(a, b);
+    assert!(
+        !unlocked(a) && !unlocked(b),
+        "子でロックしても、親がロックしない"
+    );
+    // 子のロックの画面でパスキーで確認すると、親も開く
+    passkey(b, Ok(()));
+    ui(b, window, |window, cx| window.click("unlock", cx));
+    pump(a, b);
+    b.update(|cx| assert!(view.read(cx).unlocked(cx)));
+    assert!(unlocked(a), "子で解除しても、親が開かない");
+    // 子のウィンドウの操作で、親の自動のロックまでの時間を数え直す
+    a.update(|cx| db::shared(cx).update(cx, |db, _| db.last_input = 0));
+    b.update(db::note_input);
+    pump(a, b);
+    let seen = a.update(|cx| db::shared(cx).read(cx).last_input);
+    assert!(seen > 0, "子の操作が親に届かない");
+    // 子は自分だけでは自動でロックしない（ほかのウィンドウの操作を知らない）
+    b.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            lock::set_auto_after(&mut db.store, Some(1)).unwrap();
+            db.last_input = 0;
+        });
+        db::lock_if_idle(db::unix_now(), cx);
+    });
+    pump(a, b);
+    assert!(
+        unlocked(a) && unlocked(b),
+        "子が自分の操作だけを見てロックした"
+    );
+}
+
+/// 別のプロセスのウィンドウでデータベースを書き換えると、親はすぐ（見張りの間隔を待たずに）読み直す。
+/// 親が書き換えると、子もすぐ読み直す。タイマーとポモドーロも、どのウィンドウで動かしても同じ。
+#[gpui_kit::test]
+fn a_change_in_another_process_window_shows_at_once(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_pair(a, b, &path);
+    let (_main, _) = open(a, wide());
+    let (_child, _) = open(b, wide());
+    pump(a, b);
+    let read = |cx: &mut TestAppContext| {
+        let count = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = count.clone();
+        cx.update(|cx| {
+            cx.observe(&db::shared(cx), move |_, _| seen.set(seen.get() + 1))
+                .detach()
+        });
+        count
+    };
+    let (in_a, in_b) = (read(a), read(b));
+    // 子が書き換えると、親が読み直す
+    b.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.add_task_in(None, "q7zt3wkp").unwrap();
+            cx.notify();
+        })
+    });
+    pump(a, b);
+    assert!(in_a.get() > 0, "子の変更で、親が読み直さない");
+    // 親が書き換えると、子が読み直す
+    let before = in_b.get();
+    a.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.add_task_in(None, "m2vx8rjd").unwrap();
+            cx.notify();
+        })
+    });
+    pump(a, b);
+    assert!(in_b.get() > before, "親の変更で、子が読み直さない");
+    // 子のウィンドウで動かしたタイマーとポモドーロは、親でもすぐ動いている
+    b.update(|cx| {
+        malakt_mahoz::timer::shared(cx)
+            .update(cx, |t, cx| t.act(malakt_core::timer::Op::Start, cx));
+        malakt_mahoz::pomodoro::shared(cx).update(cx, |p, cx| {
+            p.act(malakt_core::pomodoro::Op::Start { task: None }, cx)
+        });
+    });
+    pump(a, b);
+    a.update(|cx| {
+        assert!(malakt_mahoz::timer::shared(cx).read(cx).timer.running());
+        assert!(malakt_mahoz::pomodoro::shared(cx).read(cx).timer.running());
+    });
+    // 親で止めると、子でも止まる
+    a.update(|cx| {
+        malakt_mahoz::timer::shared(cx)
+            .update(cx, |t, cx| t.act(malakt_core::timer::Op::Pause, cx));
+    });
+    pump(a, b);
+    b.update(|cx| assert!(!malakt_mahoz::timer::shared(cx).read(cx).timer.running()));
+    // 書き換えていないのに、読み直し合い続けない
+    let (a_now, b_now) = (in_a.get(), in_b.get());
+    pump(a, b);
+    assert_eq!((in_a.get(), in_b.get()), (a_now, b_now));
+}
+
 /// 上のバーを右クリックすると、ウィンドウのメニューが出る。「ロックする」は、ロックが無効なら
 /// ロックの設定を開き、有効ならロックする。ロック中は「ロックする」を押せない。
 #[gpui_kit::test]

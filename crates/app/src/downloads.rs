@@ -152,6 +152,130 @@ pub struct Downloads {
     pub rules: Rules,
     /// 保存先を聞いているダウンロード。一覧の番号ごと。
     asking: HashMap<u64, Ask>,
+    /// 別のプロセスのウィンドウの写し。一覧は親から届き、操作は親に送る。
+    remote: bool,
+}
+
+/// 別のプロセスと分け合うときの名前（[`crate::ipc`]）。
+pub const KEY: &str = "downloads";
+
+/// 写しが付ける番号の始まり。子のプロセスの番号をこれに掛けて、親の番号と重ならないようにする。
+const CHILD_IDS: u64 = 1 << 48;
+
+/// 写しに送る、一覧の 1 行。保存しない項目（見つからない、保存先の確認待ち）も送る。
+#[derive(Serialize, Deserialize)]
+struct ItemShown {
+    #[serde(flatten)]
+    item: Item,
+    missing: bool,
+    waiting: bool,
+}
+
+/// 写しから持ち主へ送る操作。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Cmd {
+    Opened,
+    Remove {
+        id: u64,
+    },
+    Clear,
+    Reveal {
+        id: u64,
+    },
+    OpenFile {
+        id: u64,
+    },
+    SetRules {
+        rules: Rules,
+    },
+    /// 写しのウィンドウのページを PDF にし始めた。番号は写しが付ける。
+    PdfStarted {
+        id: u64,
+        url: String,
+        path: PathBuf,
+    },
+    PdfDone {
+        id: u64,
+        result: Result<(), String>,
+    },
+}
+
+impl crate::ipc::Shared for Downloads {
+    type Cmd = Cmd;
+
+    fn shown(
+        &self,
+        _only: Option<&std::collections::HashSet<String>>,
+        _cx: &App,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        let items: Vec<ItemShown> = self
+            .items
+            .iter()
+            .map(|item| ItemShown {
+                item: item.clone(),
+                missing: item.missing,
+                waiting: item.waiting,
+            })
+            .collect();
+        let mut fields = serde_json::Map::new();
+        let mut put = |name: &str, value: Result<serde_json::Value, serde_json::Error>| match value
+        {
+            Ok(value) => {
+                fields.insert(name.into(), value);
+            }
+            Err(e) => eprintln!("ダウンロードの {name} を送れる形にできませんでした: {e}"),
+        };
+        put("items", serde_json::to_value(items));
+        put(
+            "error",
+            serde_json::to_value(self.error.as_ref().map(|e| e.to_string())),
+        );
+        put("rules", serde_json::to_value(&self.rules));
+        fields
+    }
+
+    fn take(&mut self, fields: serde_json::Map<String, serde_json::Value>, cx: &mut Context<Self>) {
+        if let Some(items) = crate::ipc::field::<Vec<ItemShown>>(&fields, "items") {
+            self.items = items
+                .into_iter()
+                .map(|shown| Item {
+                    missing: shown.missing,
+                    waiting: shown.waiting,
+                    ..shown.item
+                })
+                .collect();
+        }
+        if let Some(error) = crate::ipc::field::<Option<String>>(&fields, "error") {
+            self.error = error.map(Into::into);
+        }
+        if let Some(rules) = crate::ipc::field::<Rules>(&fields, "rules") {
+            // このプロセスに置いたページのダウンロードも、同じ決まりの場所に置く
+            download_rules::set_current(&rules);
+            self.rules = rules;
+        }
+        cx.notify();
+    }
+
+    fn run(&mut self, cmd: Cmd, cx: &mut Context<Self>) {
+        match cmd {
+            Cmd::Opened => self.opened(cx),
+            Cmd::Remove { id } => self.remove(id, cx),
+            Cmd::Clear => self.clear(cx),
+            Cmd::Reveal { id } => self.reveal(id, cx),
+            Cmd::OpenFile { id } => self.open_file(id, cx),
+            Cmd::SetRules { rules } => {
+                if let Err(e) = self.set_rules(rules, cx) {
+                    self.error = Some(e.into());
+                    cx.notify();
+                }
+            }
+            Cmd::PdfStarted { id, url, path } => {
+                self.add_as(id, url, path, Kind::Pdf, cx);
+            }
+            Cmd::PdfDone { id, result } => self.pdf_done(id, result, cx),
+        }
+    }
 }
 
 /// 保存先を聞いているダウンロードの様子。選ばれて、ダウンロードも終わったら、選ばれた場所へ移す。
@@ -170,7 +294,13 @@ impl Global for SharedDownloads {}
 pub fn init(cx: &mut App) {
     let db = db::shared(cx);
     let downloads = cx.new(|cx| Downloads::new(db, cx));
-    cx.set_global(SharedDownloads(downloads));
+    cx.set_global(SharedDownloads(downloads.clone()));
+    // 一覧は親のプロセスが持つ。別のプロセスのウィンドウのツールバーにも同じ一覧を出す
+    if crate::ipc::is_child(cx) {
+        crate::ipc::hold(KEY, &downloads, cx);
+    } else {
+        crate::ipc::share(KEY, &downloads, cx);
+    }
 }
 
 pub fn shared(cx: &App) -> Entity<Downloads> {
@@ -187,6 +317,7 @@ impl Downloads {
             polling: None,
             rules: Rules::default(),
             asking: HashMap::new(),
+            remote: crate::ipc::is_child(cx),
         };
         this.restore(cx);
         this.restore_rules(cx);
@@ -221,6 +352,9 @@ impl Downloads {
             return Ok(());
         }
         rules.check()?;
+        if self.remote {
+            return self.send(Cmd::SetRules { rules }, cx);
+        }
         let value = serde_json::to_string(&rules)
             .map_err(|e| format!("ダウンロードの設定を保存できませんでした: {e}"))?;
         self.db
@@ -249,12 +383,41 @@ impl Downloads {
         match serde_json::from_str::<Vec<Item>>(&saved) {
             Ok(items) => {
                 self.items = restored(items);
-                self.next = self.items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
+                // 写しが付けた番号（[`CHILD_IDS`] から上）は数えない
+                self.next = self
+                    .items
+                    .iter()
+                    .map(|i| i.id)
+                    .filter(|id| *id < CHILD_IDS)
+                    .max()
+                    .unwrap_or(0)
+                    + 1;
             }
             Err(e) => {
                 self.error = Some(format!("ダウンロードの一覧を読めませんでした: {e}").into())
             }
         }
+    }
+
+    /// 写しなら、操作を持ち主に送る。送れなければ、何が送れなかったかを返す。
+    fn send(&self, cmd: Cmd, cx: &mut App) -> Result<(), String> {
+        if crate::ipc::call(KEY, &cmd, cx) {
+            Ok(())
+        } else {
+            Err("ダウンロードの操作を、メインのウィンドウに送れませんでした".to_owned())
+        }
+    }
+
+    /// 写しなら、操作を持ち主に送って `true` を返す。送れなければ、画面に出す。
+    fn ask_owner(&mut self, cmd: Cmd, cx: &mut Context<Self>) -> bool {
+        if !self.remote {
+            return false;
+        }
+        if let Err(e) = self.send(cmd, cx) {
+            self.error = Some(e.into());
+            cx.notify();
+        }
+        true
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -303,6 +466,11 @@ impl Downloads {
     fn add(&mut self, url: String, path: PathBuf, kind: Kind, cx: &mut Context<Self>) -> u64 {
         let id = self.next;
         self.next += 1;
+        self.add_as(id, url, path, kind, cx);
+        id
+    }
+
+    fn add_as(&mut self, id: u64, url: String, path: PathBuf, kind: Kind, cx: &mut Context<Self>) {
         self.items.insert(
             0,
             Item {
@@ -323,7 +491,6 @@ impl Downloads {
         self.save(cx);
         self.poll(cx);
         cx.notify();
-        id
     }
 
     /// ページからの知らせ。
@@ -507,10 +674,26 @@ impl Downloads {
 
     /// PDF に保存し始めた。保存し終わったら [`Downloads::pdf_done`] を呼ぶ。
     pub fn pdf_started(&mut self, url: String, path: PathBuf, cx: &mut Context<Self>) -> u64 {
+        if self.remote {
+            // 番号は写しが付ける。子のプロセスごとに別の範囲にして、親の番号と重ねない
+            let id = crate::ipc::here(cx) * CHILD_IDS + self.next;
+            self.next += 1;
+            self.ask_owner(Cmd::PdfStarted { id, url, path }, cx);
+            return id;
+        }
         self.add(url, path, Kind::Pdf, cx)
     }
 
     pub fn pdf_done(&mut self, id: u64, result: Result<(), String>, cx: &mut Context<Self>) {
+        if self.ask_owner(
+            Cmd::PdfDone {
+                id,
+                result: result.clone(),
+            },
+            cx,
+        ) {
+            return;
+        }
         let Some(item) = self.items.iter_mut().find(|i| i.id == id && i.running()) else {
             return;
         };
@@ -535,6 +718,9 @@ impl Downloads {
 
     /// 一覧を開いた。今あるものを見たことにし、消えたファイルを調べる。
     pub fn opened(&mut self, cx: &mut Context<Self>) {
+        if self.ask_owner(Cmd::Opened, cx) {
+            return;
+        }
         for item in &mut self.items {
             item.missing = item.state == State::Done && !item.path.exists();
         }
@@ -549,6 +735,9 @@ impl Downloads {
 
     /// 一覧から消す。ファイルは消さない。
     pub fn remove(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.ask_owner(Cmd::Remove { id }, cx) {
+            return;
+        }
         let before = self.items.len();
         self.items.retain(|i| i.id != id || i.running());
         if self.items.len() != before {
@@ -559,6 +748,9 @@ impl Downloads {
 
     /// 終わったものを一覧からすべて消す。ダウンロード中のものは残す。
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        if self.ask_owner(Cmd::Clear, cx) {
+            return;
+        }
         let before = self.items.len();
         self.items.retain(|i| i.running());
         if self.items.len() != before {
@@ -573,6 +765,9 @@ impl Downloads {
 
     /// OS のファイルマネージャーで、ファイルを選んだ状態で開く。
     pub fn reveal(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.ask_owner(Cmd::Reveal { id }, cx) {
+            return;
+        }
         let Some(item) = self.item(id) else {
             return;
         };
@@ -601,6 +796,9 @@ impl Downloads {
 
     /// ファイルを OS の標準のアプリで開く。
     pub fn open_file(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.ask_owner(Cmd::OpenFile { id }, cx) {
+            return;
+        }
         let Some(item) = self.item(id) else {
             return;
         };
