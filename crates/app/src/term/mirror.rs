@@ -93,6 +93,72 @@ pub enum Cmd {
         run: u64,
         out: OutShown,
     },
+    OpenPage {
+        url: String,
+        task: Option<String>,
+    },
+    Navigate {
+        id: u64,
+        input: String,
+    },
+    PageStep {
+        id: u64,
+        step: crate::browser::Step,
+    },
+    ZoomPage {
+        id: u64,
+        step: crate::browser::Zoom,
+    },
+    ReopenPage,
+    FindInPage {
+        id: u64,
+        query: String,
+        backwards: bool,
+        again: bool,
+    },
+    SetTaskSide {
+        on: bool,
+    },
+    SetTaskSideWidth {
+        width: f32,
+        save: bool,
+    },
+    ClearBrowserData,
+    OpenPopupPage {
+        url: String,
+    },
+    /// 写しのウィンドウが、ページ `page` の部品を作って見せている。
+    Hosted {
+        page: u64,
+        gen: u64,
+    },
+    /// 写しのウィンドウが、部品を置いたページ `page` を描いている（`shown`）か、描かなくなった。
+    HostShown {
+        page: u64,
+        shown: bool,
+    },
+    /// 写しのウィンドウが、ページ `page` の部品を捨てた。
+    Released {
+        page: u64,
+    },
+    /// 写しのウィンドウで、ページ `page` の部品を作れなかった。
+    PageError {
+        page: u64,
+        error: String,
+    },
+    /// 写しのウィンドウのページからの知らせ。`url` と `history` は、そのときの部品の場所と、
+    /// 戻れるか・進めるか。
+    PageNote {
+        page: u64,
+        note: crate::browser::remote::Note,
+        url: Option<String>,
+        history: (bool, bool),
+    },
+    /// 持ち主が頼んだページの操作（[`crate::browser::remote::Op`]）の答え。
+    EngineDone {
+        req: u64,
+        value: Value,
+    },
 }
 
 /// [`Out`] の、送れる形。
@@ -302,6 +368,84 @@ impl ipc::Shared for Terms {
                     self.watch_for(child, tab, run, cx);
                 }
             }
+            Cmd::OpenPage { url, task } => {
+                self.open_page_for(&url, task.as_deref(), cx);
+            }
+            Cmd::Navigate { id, input } => self.navigate(id, &input, cx),
+            Cmd::PageStep { id, step } => self.page_step(id, step, cx),
+            Cmd::ZoomPage { id, step } => self.zoom_page(id, step, cx),
+            Cmd::ReopenPage => {
+                self.reopen_page(cx);
+            }
+            Cmd::FindInPage {
+                id,
+                query,
+                backwards,
+                again,
+            } => self.find_in_page(id, &query, backwards, again, cx),
+            Cmd::SetTaskSide { on } => self.set_task_side(on, cx),
+            Cmd::SetTaskSideWidth { width, save } => self.set_task_side_width(width, save, cx),
+            Cmd::ClearBrowserData => {
+                if let Err(error) = self.clear_browser_data(cx) {
+                    self.fail(error, cx);
+                }
+            }
+            Cmd::OpenPopupPage { url } => {
+                self.open_popup_page(&url, cx);
+            }
+            Cmd::Hosted { page, gen } => {
+                if let Some(child) = ipc::caller(cx) {
+                    self.hosted(child, page, gen, cx);
+                }
+            }
+            Cmd::HostShown { page, shown } => {
+                let child = ipc::caller(cx);
+                if let Some(p) = self
+                    .page_mut(page)
+                    .filter(|p| p.host.is_some() && p.host == child)
+                {
+                    p.host_shown = shown;
+                }
+            }
+            Cmd::Released { page } => {
+                let child = ipc::caller(cx);
+                if let Some(p) = self
+                    .page_mut(page)
+                    .filter(|p| p.host.is_some() && p.host == child)
+                {
+                    p.engine = None;
+                    p.host = None;
+                    p.seen = None;
+                }
+            }
+            Cmd::PageError { page, error } => {
+                if let Some(p) = self.page_mut(page) {
+                    p.error = Some(error.into());
+                    p.creating = false;
+                }
+                cx.notify();
+            }
+            Cmd::PageNote {
+                page,
+                note,
+                url,
+                history,
+            } => {
+                let child = ipc::caller(cx);
+                let Some(p) = self
+                    .page(page)
+                    .filter(|p| p.host.is_some() && p.host == child)
+                else {
+                    return;
+                };
+                if let Some(seen) = &p.seen {
+                    let mut seen = seen.borrow_mut();
+                    seen.url = url;
+                    seen.history = history;
+                }
+                self.on_page_event(page, note.event(), cx);
+            }
+            Cmd::EngineDone { req, value } => self.calls.answer(req, value),
             Cmd::Input { tab, run, out } => {
                 let Some(out) = out.out() else {
                     return;
@@ -314,6 +458,10 @@ impl ipc::Shared for Terms {
     }
 
     fn take_event(&mut self, event: Value, cx: &mut Context<Self>) {
+        if let Some(page) = event.get("page").and_then(Value::as_u64) {
+            self.take_page_event(page, &event, cx);
+            return;
+        }
         let tab = event.get("tab").and_then(Value::as_u64);
         let run = event.get("run").and_then(Value::as_u64);
         let (Some(id), Some(run)) = (tab, run) else {
@@ -520,8 +668,81 @@ impl Terms {
         }
     }
 
+    /// 写しで、持ち主から届いたページ `page` への頼み。
+    fn take_page_event(&mut self, page: u64, event: &Value, cx: &mut Context<Self>) {
+        if let Some(gen) = event.get("release").and_then(Value::as_u64) {
+            // 持ち主のウィンドウがこのページを見せる。こちらの部品は捨てる（そのあとに作り直したものは残す）
+            if let Some(p) = self.page_mut(page).filter(|p| p.host_gen == gen) {
+                // ほかのウィンドウが見せるために取った。一覧が届くまで、取り返さない
+                p.held = Some((0, true));
+                p.engine = None;
+                p.window = None;
+                p.shown = false;
+                p.focused = false;
+                p.bounds = None;
+            }
+            cx.notify();
+            return;
+        }
+        let Some(op) = event.get("engine") else {
+            return;
+        };
+        let op = match serde_json::from_value::<crate::browser::remote::Op>(op.clone()) {
+            Ok(op) => op,
+            Err(error) => {
+                eprintln!("ページへの頼みを読めませんでした: {error}");
+                return;
+            }
+        };
+        let Some(engine) = self.page(page).and_then(|p| p.engine.clone()) else {
+            // もう捨てた部品への頼み。持ち主は次に見せるときに作り直す
+            return;
+        };
+        if let Err(error) = crate::browser::remote::run(&engine, op, ipc::parent_peer(cx)) {
+            self.fail(format!("ページを動かせませんでした: {error}"), cx);
+        }
+    }
+
+    /// 持ち主で、子 `child` のウィンドウがページ `page` の部品を作って見せている。
+    /// このページの部品は、子の部品を動かす口にする。
+    fn hosted(&mut self, child: u64, page: u64, gen: u64, cx: &mut Context<Self>) {
+        let Some(peer) = ipc::child_peer(child, cx) else {
+            return;
+        };
+        let calls = self.calls.clone();
+        let Some(p) = self.page_mut(page) else {
+            return;
+        };
+        if let Some(engine) = p.engine.take() {
+            if p.shown {
+                // 隠せなくても、捨てれば消える
+                let _ = engine.show(false);
+            }
+        }
+        let engine = crate::browser::remote::RemoteEngine::new(child, page, gen, peer, calls);
+        p.seen = Some(engine.seen.clone());
+        p.engine = Some(std::rc::Rc::new(engine));
+        p.host = Some(child);
+        // 描いたから作った
+        p.host_shown = true;
+        p.window = None;
+        p.shown = false;
+        p.creating = false;
+        p.bounds = None;
+        p.error = None;
+        cx.notify();
+    }
+
     /// 持ち主で、終わった子の写しに出力を送るのをやめる。
     fn forget_child(&mut self, child: u64) {
+        self.calls.forget_child(child);
+        for page in &mut self.pages {
+            if page.host == Some(child) {
+                page.engine = None;
+                page.host = None;
+                page.seen = None;
+            }
+        }
         for tab in &mut self.tabs {
             if let Some(at) = tab.watchers.iter().position(|w| *w == child) {
                 tab.watchers.remove(at);

@@ -257,6 +257,8 @@ pub struct Terms {
     pub print_pdf: bool,
     /// 別のプロセスのウィンドウに出している写し（[`mirror`]）。操作は持ち主に頼む。
     pub(crate) remote: bool,
+    /// 別のプロセスのウィンドウに置いたページに頼んで、答えを待っている操作（持ち主）。
+    pub(crate) calls: Arc<crate::browser::remote::Calls>,
     /// 前に PDF に保存したときの印刷の設定（`browser.print`）。次に開いたときに使う。
     pub print_setup: crate::print_setup::PrintSetup,
     /// 順番を待っている PDF の作成。1 つのページでは 1 度に 1 つずつ作る。
@@ -374,6 +376,7 @@ impl Terms {
             focus_ai: false,
             print_pdf: true,
             remote,
+            calls: Default::default(),
             print_setup: Default::default(),
             pdf_jobs: Default::default(),
             pdf_running: Default::default(),
