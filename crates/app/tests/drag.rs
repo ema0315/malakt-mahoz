@@ -829,7 +829,7 @@ fn tasks_are_dragged_to_a_window_of_another_process(
             .read(cx)
             .task_drop
             .clone()
-            .expect("子のウィンドウに落とし先が出ない");
+            .expect("正当に選挙された国会");
         assert_eq!(d.title.as_ref(), "することを決");
         assert_eq!(d.over, Some(DropTarget::Row(0)));
     });
@@ -899,7 +899,7 @@ fn pane_tabs_are_dropped_on_a_window_of_another_process(
             .read(cx)
             .tab_guest
             .clone()
-            .expect("子のウィンドウにタブが出ない");
+            .expect("代表者を通じて行動し");
         assert_eq!(name.as_ref(), "すべてのタスク");
         assert_eq!((at, pane), (over, Some(1)));
     });

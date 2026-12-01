@@ -198,6 +198,7 @@
 | シェルだけのウィンドウを別のプロセスで開く（シェルの場所はそのウィンドウを指し、ターミナルとブラウザのタブはそのプロセスで描く） | — | 窓、別 | `a_shell_window_opens_in_another_process`、`every_window_survives_the_command_line` |
 | 追加のタスクの画面のウィンドウ・別ウィンドウに出したペインを別のプロセスで開く（画面の状態は親が受け取って保存し、次の起動で戻す。子のウィンドウの「終了」はアプリ全体を終わらせ、メインと一緒に最小化する。OS の通知は親だけが出す） | — | 窓、別 | `a_main_window_in_another_process_is_saved_by_the_parent`、`only_the_parent_delivers_os_notices`、`every_window_survives_the_command_line` |
 | 別のプロセスのウィンドウへのドラッグ（タスクとペインのタブを、ほかのプロセスのウィンドウへ落とせる。動かしている間はそのウィンドウに落とし先を出し、重なっていれば最後に手前に出したウィンドウを選ぶ） | — | 窓、別 | `tasks_are_dragged_to_a_window_of_another_process`、`pane_tabs_are_dropped_on_a_window_of_another_process` |
+| 別のプロセスのウィンドウへの AI の画面の操作（いちばん最近使ったタスクの画面のウィンドウが別のプロセスにあれば、そのプロセスで画面のツールを動かして答える） | — | 窓、別 | `ai_view_tools_run_in_the_last_used_window_of_another_process` |
 | ホイールクリックの自動スクロール（クリック・Esc・ホイールで終わる、押したままは離すと終わる、リンクやタブのホイールクリックとは分ける） | #389 | どこでも | `a_wheel_click_scrolls_toward_the_mouse`、`escape_ends_the_scroll`、`holding_the_wheel_scrolls_until_release`、`a_wheel_click_on_a_tab_closes_it_without_scrolling`、`a_wheel_click_on_a_zoom_surface_does_not_start`、`the_wheel_ends_the_scroll`、`every_window_has_the_layer` |
 | 押せないまま残ったウィンドウを戻す | #262 | どこでも | `blocked_window_is_enabled_again_after_the_wait` |
 | ウィンドウを動かしている間は保存しない | #264 #285 | どこでも | `moves_are_held_while_dragging_and_told_once_at_the_end` |
