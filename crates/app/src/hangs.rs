@@ -2,7 +2,8 @@
 //!
 //! `MALAKT_HANGS=<ファイル>` を付けて起動すると、gpui が記録するメインスレッドの仕事
 //! （タスクの 1 回の実行・入力・ウィンドウの描画・画面への送り出し）を別のスレッドで読み、
-//! 1 秒ごとのまとめと、長くかかった仕事を 1 行ずつ JSON でファイルに書く。
+//! 1 秒ごとのまとめと、長くかかった仕事を 1 行ずつ JSON でファイルに書く。別のプロセスのウィンドウは、
+//! ファイルの名前のうしろに `.<プロセスの番号>` を付けたファイルに書く。
 //! かくかくの原因を、推測ではなく実際の時間で探すために使う。
 
 use gpui_kit::profiler::journal::{ForegroundEvent, ForegroundJournalEntry};
@@ -15,9 +16,13 @@ use std::time::{Duration, Instant};
 const LONG: Duration = Duration::from_millis(4);
 
 pub fn start(cx: &mut App) {
-    let Some(path) = std::env::var_os("MALAKT_HANGS") else {
+    let Some(mut path) = std::env::var_os("MALAKT_HANGS") else {
         return;
     };
+    // 別のプロセスのウィンドウは、プロセスごとのファイルに書く（親と同じファイルを取り合わない）
+    if std::env::var_os(crate::ipc::host::ENV).is_some() {
+        path.push(format!(".{}", std::process::id()));
+    }
     let mut file = match std::fs::File::create(&path) {
         Ok(file) => std::io::BufWriter::new(file),
         Err(e) => {
