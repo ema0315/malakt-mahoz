@@ -1,0 +1,87 @@
+name: CI
+
+# プルリクエストでは動かさない。コミットの前の確認は pre-commit フック（mise run hooks）で行い、
+# ここでは main に入ったものを 3 つの OS で確かめる。
+on:
+  push:
+    branches: [main]
+
+# 新しい push が来ても、走っている実行は取り消さない。取り消すと、マージが続く間は 1 回も最後まで
+# 走らず、macOS と Windows だけで落ちるものが見つからない。走っている実行は最後まで走り、
+# 待っている実行だけがいちばん新しいものに替わる
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # タイムアウトは、ふだんかかる時間（キャッシュが冷えたときを含む）の 1.5〜2 倍にしている。
+  # 止まったテストで何十分も回り続けないようにする
+  lint:
+    name: 書式と clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: mise run lint
+      - run: mise run api-check
+      - name: 落ちたときもキャッシュを残す
+        if: failure()
+        shell: bash
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+
+  test:
+    name: テスト（${{ matrix.os }}）
+    runs-on: ${{ matrix.os }}
+    # ふだんは 7〜8 分。キャッシュがないと macOS は依存クレートのビルドだけで 15 分を超える
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux-x86_64 }
+          # v0 の macOS のキャッシュは、取り消された実行がビルドの途中で保存したもの（2026-11-30）
+          - { os: macos-latest, name: macos-aarch64, cache: v1-rust }
+          - { os: windows-latest, name: windows-x86_64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache-prefix: ${{ matrix.cache || 'v0-rust' }}
+      # ユニットテストと、core・画面のシナリオテストをまとめて実行する。
+      # 全ボタンを押すテストは重いので外している（mise run test-buttons）
+      - run: mise run test
+      # 配布用のアーカイブを組み立てられることを確かめる。中身は、テストのときにできたデバッグビルド。
+      # cargo build し直すと、テスト用の機能を外した gpui を全部ビルドし直すことになる
+      - name: 配布物を組み立てる
+        shell: bash
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          bin=target/debug/malakt-mahoz
+          if [ "$RUNNER_OS" = "Windows" ]; then bin="$bin.exe"; fi
+          scripts/package.sh 0.0.0 "$NAME" "$bin"
+      - name: 落ちたときもキャッシュを残す
+        if: failure()
+        shell: bash
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+
+  bench:
+    name: ベンチマーク
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: cargo bench -p malakt-core --locked -- --warm-up-time 1 --measurement-time 2 | tee bench.txt
+      - name: 落ちたときもキャッシュを残す
+        if: failure()
+        shell: bash
+        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench
+          path: bench.txt
