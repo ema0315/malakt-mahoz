@@ -1,0 +1,255 @@
+diff --git a/src/app.rs b/src/app.rs
+index 9e64eae..95ac96b 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -2391,6 +2391,7 @@ impl App {
+         for window in self.windows.values_mut() {
+             if let Some(window) = window.as_deref_mut() {
+                 window.refreshing = true;
++                window.refreshed = true;
+                 window.invalidator.set_dirty(true);
+             }
+         }
+diff --git a/src/view.rs b/src/view.rs
+index 733373a..9b8ac3e 100644
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -267,6 +267,8 @@ pub struct ViewElement<V: View> {
+     view: Option<V>,
+     entity_id: Option<EntityId>,
+     cached_style: Option<StyleRefinement>,
++    /// Set by [`ViewElement::fit`]: the epoch the cached frame must match.
++    fit: Option<u64>,
+     #[cfg(feature = "profiler")]
+     view_type_name: &'static str,
+     #[cfg(debug_assertions)]
+@@ -289,6 +291,7 @@ impl<V: View> ViewElement<V> {
+         ViewElement {
+             entity_id,
+             cached_style: None,
++            fit: None,
+             #[cfg(feature = "profiler")]
+             view_type_name,
+             view: Some(view),
+@@ -310,6 +313,18 @@ impl<V: View> ViewElement<V> {
+         self.cached_style = Some(style);
+         self
+     }
++
++    /// Size a cached view from its contents, so it can sit in a list of rows of different
++    /// heights. When the view renders, it is measured like an uncached view; when it keeps
++    /// its last frame, it keeps the size it had. It keeps its last frame even when a cached
++    /// view around it renders again (a plain cached view inside a view that renders again
++    /// renders too), so everything it shows must notify the view when it changes. Passing a
++    /// different `epoch` renders it again, for changes that do not notify it.
++    /// [`Window::refresh`] still renders it again.
++    pub fn fit(mut self, epoch: u64) -> Self {
++        self.fit = Some(epoch);
++        self
++    }
+ }
+ 
+ struct ViewElementState {
+@@ -377,6 +392,7 @@ impl<V: View> Element for ViewElement<V> {
+             let layout = request_layout_view(
+                 entity_id,
+                 self.cached_style.as_ref(),
++                self.fit,
+                 window,
+                 cx,
+                 &mut |window, cx| render_view(view.take().unwrap(), window, cx),
+@@ -411,6 +427,7 @@ impl<V: View> Element for ViewElement<V> {
+             let start = window.window_profiler.begin_view();
+             let prepainted = prepaint_view(
+                 entity_id,
++                self.cached_style.is_some().then_some(self.fit).flatten(),
+                 global_id,
+                 bounds,
+                 element,
+@@ -479,6 +496,7 @@ impl Render for EmptyView {
+ fn request_layout_view(
+     entity_id: EntityId,
+     cached_style: Option<&StyleRefinement>,
++    fit: Option<u64>,
+     window: &mut Window,
+     cx: &mut App,
+     render: &mut dyn FnMut(&mut Window, &mut App) -> AnyElement,
+@@ -486,6 +504,33 @@ fn request_layout_view(
+     window.with_rendered_view(entity_id, |window| {
+         let caching_disabled = window.is_inspector_picking(cx);
+         match cached_style {
++            Some(style) if !caching_disabled && fit.is_some() => {
++                let kept = window
++                    .fit_sizes
++                    .get(&entity_id)
++                    .filter(|(_, epoch)| Some(*epoch) == fit)
++                    .map(|(size, _)| *size)
++                    .filter(|_| fit_keeps(entity_id, window));
++                if let Some(size) = kept {
++                    // Keep the last frame at the height it had. The width still comes from
++                    // `style`: if it changes, prepaint renders the view again (see there)
++                    let mut root_style = Style::default();
++                    root_style.refine(style);
++                    root_style.size.height = size.height.into();
++                    let layout_id = window.request_layout(root_style, None, cx);
++                    return (layout_id, None);
++                }
++                // Render now, measured from the contents
++                let refreshing = mem::replace(&mut window.refreshing, true);
++                let ((element, layout_id), accessed) = cx.detect_accessed_entities(|cx| {
++                    let mut element = render(window, cx);
++                    let layout_id = element.request_layout(window, cx);
++                    (element, layout_id)
++                });
++                window.refreshing = refreshing;
++                window.fit_accessed.insert(entity_id, accessed);
++                (layout_id, Some(element))
++            }
+             Some(style) if !caching_disabled => {
+                 let mut root_style = Style::default();
+                 root_style.refine(style);
+@@ -516,8 +561,14 @@ fn request_layout_component(
+ }
+ 
+ #[inline(never)]
++/// Whether a view cached with [`ViewElement::fit`] may keep its last frame.
++fn fit_keeps(entity_id: EntityId, window: &Window) -> bool {
++    !window.dirty_views.contains(&entity_id) && !window.refreshed
++}
++
+ fn prepaint_view(
+     entity_id: EntityId,
++    fit: Option<u64>,
+     global_id: Option<&GlobalElementId>,
+     bounds: Bounds<Pixels>,
+     element: &mut Option<AnyElement>,
+@@ -527,6 +578,43 @@ fn prepaint_view(
+ ) -> Option<AnyElement> {
+     window.set_view_id(entity_id);
+     window.with_rendered_view(entity_id, |window| {
++        if let Some(epoch) = fit {
++            window.next_fit_sizes.insert(entity_id, (bounds.size, epoch));
++        }
++        if let (Some(mut element), Some(_)) = (element.take_if(|_| fit.is_some()), fit) {
++            // Rendered during layout: keep the frame for the next ones
++            return window.with_element_state::<ViewElementState, _>(
++                global_id.unwrap(),
++                |_, window| {
++                    let content_mask = window.content_mask();
++                    let text_style = window.text_style();
++                    let opacity = window.element_opacity();
++                    let refreshing = mem::replace(&mut window.refreshing, true);
++                    let prepaint_start = window.prepaint_index();
++                    let (_, mut accessed_entities) =
++                        cx.detect_accessed_entities(|cx| element.prepaint(window, cx));
++                    let prepaint_end = window.prepaint_index();
++                    window.refreshing = refreshing;
++                    if let Some(rendered) = window.fit_accessed.remove(&entity_id) {
++                        accessed_entities.extend(rendered);
++                    }
++                    (
++                        Some(element),
++                        ViewElementState {
++                            accessed_entities,
++                            prepaint_range: prepaint_start..prepaint_end,
++                            paint_range: PaintIndex::default()..PaintIndex::default(),
++                            cache_key: ViewElementCacheKey {
++                                bounds,
++                                content_mask,
++                                text_style,
++                                opacity,
++                            },
++                        },
++                    )
++                },
++            );
++        }
+         if let Some(mut element) = element.take() {
+             element.prepaint(window, cx);
+             return Some(element);
+@@ -538,6 +626,9 @@ fn prepaint_view(
+                 let content_mask = window.content_mask();
+                 let text_style = window.text_style();
+                 let opacity = window.element_opacity();
++                let last_size = element_state
++                    .as_ref()
++                    .map(|state: &ViewElementState| state.cache_key.bounds.size);
+ 
+                 // Opacity is compared by bits so that a NaN opacity still matches itself
+                 // and the view keeps using its cache.
+@@ -547,7 +638,7 @@ fn prepaint_view(
+                     && element_state.cache_key.text_style == text_style
+                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
+                     && !window.dirty_views.contains(&entity_id)
+-                    && !window.refreshing
++                    && (!window.refreshing || (fit.is_some() && fit_keeps(entity_id, window)))
+                 {
+                     let prepaint_start = window.prepaint_index();
+                     window.reuse_prepaint(element_state.prepaint_range.clone());
+@@ -559,6 +650,17 @@ fn prepaint_view(
+                     return (None, element_state);
+                 }
+ 
++                if let Some(epoch) = fit
++                    && last_size.is_some_and(|size| size != bounds.size)
++                {
++                    // A fitted view kept its last height, but its width changed: its contents
++                    // may need another height. Measure it again in the next frame
++                    window
++                        .next_fit_sizes
++                        .insert(entity_id, (bounds.size, epoch.wrapping_add(1)));
++                    window.request_animation_frame();
++                }
++
+                 let refreshing = mem::replace(&mut window.refreshing, true);
+                 let prepaint_start = window.prepaint_index();
+                 let (element, accessed_entities) = cx.detect_accessed_entities(|cx| {
+diff --git a/src/window.rs b/src/window.rs
+index e23003d..cb82ac2 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1306,6 +1306,15 @@ pub struct Window {
+     long_press_timer: Option<Task<()>>,
+     long_press_capture: Option<EntityId>,
+     pub(crate) refreshing: bool,
++    /// The whole window is drawn again, ignoring every cached view ([`Window::refresh`]).
++    /// `refreshing` alone is also set while a cached view renders again, for the views inside it.
++    pub(crate) refreshed: bool,
++    /// The size and epoch each view cached with [`ViewElement::fit`] had in the last frame.
++    pub(crate) fit_sizes: FxHashMap<EntityId, (Size<Pixels>, u64)>,
++    /// The same, for the frame being drawn.
++    pub(crate) next_fit_sizes: FxHashMap<EntityId, (Size<Pixels>, u64)>,
++    /// Entities a fitted view accessed while it rendered during layout, for its prepaint.
++    pub(crate) fit_accessed: FxHashMap<EntityId, FxHashSet<EntityId>>,
+     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
+     pub(crate) focus: Option<FocusId>,
+     focus_enabled: bool,
+@@ -2496,6 +2505,10 @@ impl Window {
+             long_press_timer: None,
+             long_press_capture: None,
+             refreshing: false,
++            refreshed: false,
++            fit_sizes: FxHashMap::default(),
++            next_fit_sizes: FxHashMap::default(),
++            fit_accessed: FxHashMap::default(),
+             activation_observers: SingleSubscriberSet::new(),
+             focus: None,
+             focus_enabled: true,
+@@ -2734,6 +2747,7 @@ impl Window {
+     pub fn refresh(&mut self) {
+         if self.invalidator.not_drawing() {
+             self.refreshing = true;
++            self.refreshed = true;
+             self.invalidator.set_dirty(true);
+         }
+     }
+@@ -3978,6 +3992,9 @@ impl Window {
+         self.record_entities_accessed(cx);
+         self.reset_cursor_style(cx);
+         self.refreshing = false;
++        self.refreshed = false;
++        self.fit_sizes = mem::take(&mut self.next_fit_sizes);
++        self.fit_accessed.clear();
+         self.invalidator.set_phase(DrawPhase::None);
+         // Focus listeners may move focus (e.g. a dock forwarding focus to its active
+         // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so

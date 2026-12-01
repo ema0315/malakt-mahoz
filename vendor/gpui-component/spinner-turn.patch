@@ -1,0 +1,136 @@
+diff --git a/src/icon.rs b/src/icon.rs
+index aaf60d5..c9b8c49 100644
+--- a/src/icon.rs
++++ b/src/icon.rs
+@@ -3,7 +3,8 @@ use std::{rc::Rc, sync::Arc};
+ use crate::{ActiveTheme, Sizable, Size};
+ use gpui::{
+     AnyElement, App, AppContext, Context, Entity, Global, Hsla, IntoElement, Pixels, Radians,
+-    Render, RenderOnce, SharedString, StyleRefinement, Styled, Svg, Transformation, Window,
++    Render, RenderOnce, SharedString, StyleRefinement, Styled, Svg, TimedTransformation,
++    Transformation, Window,
+     prelude::FluentBuilder as _, svg,
+ };
+ pub use gpui_kit_assets::IconNamed;
+@@ -145,6 +146,7 @@ pub struct Icon {
+     text_color: Option<Hsla>,
+     size: Option<Size>,
+     transformation: Option<Transformation>,
++    timed: Option<TimedTransformation>,
+ }
+ 
+ impl Default for Icon {
+@@ -155,6 +157,7 @@ impl Default for Icon {
+             text_color: None,
+             size: None,
+             transformation: None,
++            timed: None,
+         }
+     }
+ }
+@@ -215,6 +218,17 @@ impl Icon {
+     /// Set the SVG transformation, replacing any previous transformation or rotation.
+     pub fn transform(mut self, transformation: gpui::Transformation) -> Self {
+         self.transformation = Some(transformation);
++        self.timed = None;
++        self
++    }
++
++    /// Move the icon over time with a [`TimedTransformation`]. The window
++    /// moves the painted icon on every frame without drawing the view again,
++    /// so a spinning icon costs no redraw. Replaces any previous
++    /// transformation or rotation.
++    pub fn timed_transform(mut self, transformation: TimedTransformation) -> Self {
++        self.transformation = None;
++        self.timed = Some(transformation);
+         self
+     }
+ 
+@@ -227,6 +241,7 @@ impl Icon {
+     /// Replaces any previous transformation or rotation.
+     pub fn rotate(mut self, radians: impl Into<Radians>) -> Self {
+         self.transformation = Some(Transformation::rotate(radians));
++        self.timed = None;
+         self
+     }
+ 
+@@ -266,6 +281,9 @@ impl Icon {
+             .when_some(self.transformation, |this, transformation| {
+                 this.with_transformation(transformation)
+             })
++            .when_some(self.timed, |this, transformation| {
++                this.with_timed_transformation(transformation)
++            })
+     }
+ }
+ 
+diff --git a/src/spinner.rs b/src/spinner.rs
+index 29664d5..53cdacf 100644
+--- a/src/spinner.rs
++++ b/src/spinner.rs
+@@ -1,17 +1,20 @@
+ use crate::{Icon, IconName, Sizable, Size};
+ use gpui::{
+-    Animation, AnimationExt as _, App, Hsla, IntoElement, ParentElement, RenderOnce, Styled as _,
+-    Transformation, Window, div, ease_in_out, percentage, prelude::FluentBuilder as _,
++    App, Easing, Hsla, IntoElement, ParentElement, RenderOnce, Styled, TimedTransformation,
++    Transformation, Window, div, prelude::FluentBuilder as _,
+ };
+ use instant::Duration;
+ 
+ /// A cycling loading spinner.
++///
++/// The window turns the painted icon on every frame (a timed transformation),
++/// so a spinner does not draw its view again while it turns.
+ #[derive(IntoElement)]
+ pub struct Spinner {
+     size: Size,
+     icon: Icon,
+     speed: Duration,
+-    easing: Box<dyn Fn(f32) -> f32>,
++    easing: Easing,
+     color: Option<Hsla>,
+ }
+ 
+@@ -21,7 +24,7 @@ impl Spinner {
+         Self {
+             size: Size::Medium,
+             speed: Duration::from_secs_f64(0.8),
+-            easing: Box::new(ease_in_out),
++            easing: Easing::EaseInOut,
+             icon: Icon::new(IconName::Loader),
+             color: None,
+         }
+@@ -43,9 +46,9 @@ impl Spinner {
+         self
+     }
+ 
+-    /// Set the easing function.
+-    pub fn ease(mut self, easing: impl Fn(f32) -> f32 + 'static) -> Self {
+-        self.easing = Box::new(easing);
++    /// Set the easing of each turn.
++    pub fn ease(mut self, easing: Easing) -> Self {
++        self.easing = easing;
+         self
+     }
+ }
+@@ -59,16 +62,14 @@ impl Sizable for Spinner {
+ 
+ impl RenderOnce for Spinner {
+     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
++        let turn = TimedTransformation::rotation(self.speed, Transformation::default())
++            .with_easing(self.easing);
+         div()
+             .child(
+                 self.icon
+                     .with_size(self.size)
+                     .when_some(self.color, |this, color| this.text_color(color))
+-                    .with_animation(
+-                        "circle",
+-                        Animation::new(self.speed).repeat().with_easing(self.easing),
+-                        |this, delta| this.transform(Transformation::rotate(percentage(delta))),
+-                    ),
++                    .timed_transform(turn),
+             )
+             .into_element()
+     }

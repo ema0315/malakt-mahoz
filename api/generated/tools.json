@@ -1,0 +1,4429 @@
+{
+  "tools": [
+    {
+      "name": "list_workspaces",
+      "group": "data",
+      "description": "ワークスペース（タスクをまとめる単位。入れ子にできる）の一覧を返す。recent_tasks は、そのワークスペースに最近作ったタスクの名前（新しい順に 8 件まで）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_people",
+      "group": "data",
+      "description": "担当者の一覧を返す。workspace_ids が空の人はすべてのワークスペースで、そうでない人はそのワークスペース（とサブワークスペース）で選べる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_tasks",
+      "group": "data",
+      "description": "タスクの一覧を返す。workspace_id を省くと全部、\"unfiled\" でどのワークスペースにも入っていないもの。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string",
+            "description": "検索の言葉。タイトル・説明・ラベル・担当者・URL・コメント・添付のファイル名・アーティファクトの題の部分一致。空白で区切ると、全部の語を含むものだけ"
+          },
+          "include_done": {
+            "type": "boolean",
+            "description": "完了・中止も含める（標準は含めない）"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_task",
+      "group": "data",
+      "description": "タスク 1 件の内容と、コメント、サブタスク、添付、変更履歴を返す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_workspace",
+      "group": "data",
+      "description": "ワークスペース 1 つの中身を返す。上からの道筋、サブワークスペース（入れ子の全部）とそれぞれのタスクの数、サブワークスペースも含めたタスクの一覧。多いときはタスクの一部だけを返す（tasks_total と tasks_shown を見る）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "include_done": {
+            "type": "boolean",
+            "description": "完了・中止のタスクも一覧に含める（標準は含めない）"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_task",
+      "group": "data",
+      "description": "タスクを作る。workspace_id を省くと、どのワークスペースにも入れない（入れ先の決め方は最初の指示を見る）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_action",
+              "in_process",
+              "completed",
+              "cancelled"
+            ],
+            "description": "未着手 / 進行中 / 完了 / 中止"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "none",
+              "high",
+              "mid",
+              "low"
+            ]
+          },
+          "start": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "開始日 YYYY-MM-DD。時刻つきなら YYYY-MM-DD HH:MM。null でなくす"
+          },
+          "due": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "期限 YYYY-MM-DD。時刻つきなら YYYY-MM-DD HH:MM。null でなくす"
+          },
+          "percent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "進捗"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "親のタスクの ID（サブタスクにする）"
+          },
+          "assignee_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "担当者の ID。追加した人の役は R。役も決めるときは assignees を使う"
+          },
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "person": {
+                  "type": "string",
+                  "description": "担当者の ID か名前（敬称は付けない）"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "R",
+                      "A",
+                      "C",
+                      "I"
+                    ]
+                  },
+                  "description": "役。R=実行責任者、A=説明責任者（1 つのタスクに 1 人まで）、C=相談先、I=報告先。省くと、もう担当の人は今の役のまま、新しい人は R"
+                }
+              },
+              "required": [
+                "person"
+              ],
+              "additionalProperties": false
+            },
+            "description": "担当者と役（RACI）。渡すと担当者がこの並びになる（assignee_ids と一緒には渡さない）。person は担当者の ID か名前。登録されていない名前は、その場で担当者に登録する。ほかのサービスと同期しているタスクでは、役は変えずに担当だけを決める"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ラベルの名前"
+          },
+          "urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "タスクに付ける URL。渡すと URL がこの並びになる（追加だけなら add_urls）"
+          },
+          "add_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "今の URL の後ろに追加する URL。同じものは追加しない"
+          },
+          "remove_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "外す URL"
+          },
+          "estimate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "予想工数。月・日・時間・分を組み合わせて書く（「1日3時間」「90分」「1.5h」「2週間」「1か月」「P1DT3H」）。単位のない数は時間。null か空でなくす"
+          },
+          "time_basis": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "start": {
+                "type": "string",
+                "enum": [
+                  "created",
+                  "assigned",
+                  "in_process",
+                  "start_date",
+                  "pr_opened"
+                ],
+                "description": "作った時 / 担当が付いた時 / 進行中にした時 / 開始日 / タスクに付けた GitHub の PR を作った時"
+              },
+              "end": {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "self_done",
+                  "pr_reviewed",
+                  "pr_merged"
+                ],
+                "description": "完了にした時 / 自分の分を完了にした時 / PR に作った人以外が初めてレビューした時 / PR をマージした時。PR の時刻はアプリが gh で読む。PR の時刻がないまま完了にしたタスクは完了にした時まで"
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "additionalProperties": false,
+            "description": "このタスクの所要時間の基準。null でワークスペースか全体の標準に合わせる"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "update_task",
+      "group": "data",
+      "description": "タスクを書き換える。渡した項目だけが変わる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_action",
+              "in_process",
+              "completed",
+              "cancelled"
+            ],
+            "description": "未着手 / 進行中 / 完了 / 中止"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "none",
+              "high",
+              "mid",
+              "low"
+            ]
+          },
+          "start": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "開始日 YYYY-MM-DD。時刻つきなら YYYY-MM-DD HH:MM。null でなくす"
+          },
+          "due": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "期限 YYYY-MM-DD。時刻つきなら YYYY-MM-DD HH:MM。null でなくす"
+          },
+          "percent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "進捗"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "親のタスクの ID（サブタスクにする）"
+          },
+          "assignee_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "担当者の ID。追加した人の役は R。役も決めるときは assignees を使う"
+          },
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "person": {
+                  "type": "string",
+                  "description": "担当者の ID か名前（敬称は付けない）"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "R",
+                      "A",
+                      "C",
+                      "I"
+                    ]
+                  },
+                  "description": "役。R=実行責任者、A=説明責任者（1 つのタスクに 1 人まで）、C=相談先、I=報告先。省くと、もう担当の人は今の役のまま、新しい人は R"
+                }
+              },
+              "required": [
+                "person"
+              ],
+              "additionalProperties": false
+            },
+            "description": "担当者と役（RACI）。渡すと担当者がこの並びになる（assignee_ids と一緒には渡さない）。person は担当者の ID か名前。登録されていない名前は、その場で担当者に登録する。ほかのサービスと同期しているタスクでは、役は変えずに担当だけを決める"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ラベルの名前"
+          },
+          "urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "タスクに付ける URL。渡すと URL がこの並びになる（追加だけなら add_urls）"
+          },
+          "add_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "今の URL の後ろに追加する URL。同じものは追加しない"
+          },
+          "remove_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "外す URL"
+          },
+          "estimate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "予想工数。月・日・時間・分を組み合わせて書く（「1日3時間」「90分」「1.5h」「2週間」「1か月」「P1DT3H」）。単位のない数は時間。null か空でなくす"
+          },
+          "time_basis": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "start": {
+                "type": "string",
+                "enum": [
+                  "created",
+                  "assigned",
+                  "in_process",
+                  "start_date",
+                  "pr_opened"
+                ],
+                "description": "作った時 / 担当が付いた時 / 進行中にした時 / 開始日 / タスクに付けた GitHub の PR を作った時"
+              },
+              "end": {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "self_done",
+                  "pr_reviewed",
+                  "pr_merged"
+                ],
+                "description": "完了にした時 / 自分の分を完了にした時 / PR に作った人以外が初めてレビューした時 / PR をマージした時。PR の時刻はアプリが gh で読む。PR の時刻がないまま完了にしたタスクは完了にした時まで"
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "additionalProperties": false,
+            "description": "このタスクの所要時間の基準。null でワークスペースか全体の標準に合わせる"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "set_assignee",
+      "group": "data",
+      "description": "タスクの担当者 1 人の役（RACI）を決める。担当でない人は担当に加える。person は担当者の ID か名前。登録されていない名前は、タスクのワークスペースの担当者としてその場で登録する。ほかのサービスと同期しているタスク（synced_with のあるタスクやワークスペース）では、役は変えずに担当だけを加える。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "person": {
+            "type": "string",
+            "description": "担当者の ID か名前（敬称は付けない）"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "R",
+                "A",
+                "C",
+                "I"
+              ]
+            },
+            "description": "役。R=実行責任者、A=説明責任者（1 つのタスクに 1 人まで）、C=相談先、I=報告先。A を付けると、ほかの人の A は外れる。空にすると担当から外す"
+          }
+        },
+        "required": [
+          "task_id",
+          "person",
+          "roles"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "set_assignee_done",
+      "group": "data",
+      "description": "担当者 1 人の「自分の分」の完了を付ける・外す。自分の分もほかの人の分も変えられる。全員の分がそろうとタスクが完了になる。完了したタスクで誰かの分を外すと、タスクは進行中に戻る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "person": {
+            "type": "string",
+            "description": "タスクの担当者の ID か名前（敬称は付けない）"
+          },
+          "done": {
+            "type": "boolean",
+            "description": "true で完了にする、false で完了を外す"
+          }
+        },
+        "required": [
+          "task_id",
+          "person",
+          "done"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "move_task",
+      "group": "data",
+      "description": "タスクを別のワークスペースへ移す。workspace_id が null なら、どこにも入れない。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "workspace_id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "delete_task",
+      "group": "data",
+      "description": "タスクを削除する。元に戻せないので、実行の前にユーザーに確認が出る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true,
+      "confirm": true
+    },
+    {
+      "name": "add_comment",
+      "group": "data",
+      "description": "タスクにコメントを書く。書くのは、あとでタスクを読む人に要る事実だけ（決まったこと、分かったこと、変わった状態、次にすること）。「確認しました」「レビューしました」のように作業をしたことだけを伝える文と、「まだ〜していません」のようにしていないことは書かない。書く事実がなければ呼ばない。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "reply_to": {
+            "type": "string",
+            "description": "返信するレビューのスレッドのルートのコメントの ID"
+          },
+          "review": {
+            "type": "boolean",
+            "description": "レビューコメント（返信と解決ができるスレッド）にする"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "run_agent の結果を書くコメントなら、その結果の session_id。コメントに、その会話の続きを開くボタンが付く"
+          }
+        },
+        "required": [
+          "task_id",
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "import_tasks",
+      "group": "data",
+      "description": "ほかのツールのタスクを取り込む。source が file なら、path のファイル（Notion の「Markdown & CSV」の zip か CSV、Redmine・Backlog・ClickUp の CSV。形式は中身で見分ける）を読む。path は絶対パス（先頭の ~ はホーム）。base_url は Redmine・Backlog のサーバーの URL（あれば、チケットの URL をタスクの URL 欄に入れる）。source が slack_reminders なら Slack のリマインダー、slack_list なら list（Slack リストの URL か ID）の項目を、ユーザーの Slack CLI（slack-cli）で読む。workspace_id を省くと、取り込み元の名前で新しいワークスペースを作って入れる。前に取り込んだもの（同じ元の ID）は新しく作らない。読めない行が 1 つでもあれば、何も取り込まない。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "file",
+              "slack_reminders",
+              "slack_list"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "list": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true,
+      "local_files": true
+    },
+    {
+      "name": "create_workspace",
+      "group": "data",
+      "description": "ワークスペースを作る。parent_id を渡すと、その中に作る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "create_person",
+      "group": "data",
+      "description": "担当者を登録する。workspace_id を渡すと、そのワークスペース（のいちばん上の親とサブワークスペース）で選べる担当者になり、省くとすべてのワークスペースで選べる担当者になる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "update_workspace",
+      "group": "data",
+      "description": "ワークスペースの名前を変える、別のワークスペースの中へ移す、並び順を変える。parent_id が null なら、いちばん上に出す。index は、同じ親の中で何番目に置くか（0 が先頭。自分を除いて数え、多すぎると末尾）。渡した項目だけが変わる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "delete_workspace",
+      "group": "data",
+      "description": "ワークスペースを、サブワークスペースとタスクごと削除する。元に戻せないので、実行の前にユーザーに確認が出る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true,
+      "confirm": true
+    },
+    {
+      "name": "update_person",
+      "group": "data",
+      "description": "担当者の名前とメモを変える。workspace_ids で使うワークスペースを決める（空の配列で、すべてのワークスペースで使う）。渡した項目だけが変わる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "workspace_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "delete_person",
+      "group": "data",
+      "description": "担当者を削除する（担当から外れるだけで、タスクは残る）。元に戻せないので、実行の前にユーザーに確認が出る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true,
+      "confirm": true
+    },
+    {
+      "name": "update_comment",
+      "group": "data",
+      "description": "コメントを書き直す、ピン留めする・外す、レビューのスレッドを解決済みにする・戻す。渡した項目だけが変わる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "resolved": {
+            "type": "boolean",
+            "description": "レビューのスレッドのルートのコメントだけ"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "delete_comment",
+      "group": "data",
+      "description": "コメントを削除する。元に戻せないので、実行の前にユーザーに確認が出る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true,
+      "confirm": true
+    },
+    {
+      "name": "link_task",
+      "group": "data",
+      "description": "タスクを、入っているワークスペースのほかのワークスペースにも出す（同期する）。linked が false なら、そのワークスペースから外す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "linked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "workspace_id",
+          "linked"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "reorder_tasks",
+      "group": "data",
+      "description": "タスクを手動の順（並び順「手動の順」）で、渡した ID の順に並べる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "add_attachment",
+      "group": "data",
+      "description": "ユーザーの PC のファイルをタスクに添付する。path はファイルの絶対パス（先頭の ~ はホーム）。1 ファイル 10 MiB まで。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true,
+      "local_files": true
+    },
+    {
+      "name": "delete_attachment",
+      "group": "data",
+      "description": "添付を削除する。元に戻せないので、実行の前にユーザーに確認が出る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true,
+      "confirm": true
+    },
+    {
+      "name": "issue_ticket",
+      "group": "data",
+      "description": "タスクの完了チケット（ほかの人が malakt-mahoz redeem で完了を報告するための文字列）を発行して返す。person_id はだれの分として報告するか（省くと自分）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "revoke_tickets",
+      "group": "data",
+      "description": "タスクの、まだ使われていない完了チケットをすべて取り消す。元に戻せないので、実行の前にユーザーに確認が出る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true,
+      "confirm": true
+    },
+    {
+      "name": "list_categories",
+      "group": "data",
+      "description": "タスクに使われているラベルの一覧を返す。ラベルはワークスペースごと（いちばん上の親ワークスペースと、その中のサブワークスペースで共有）。workspace_id を渡すとそのワークスペースのラベルの配列、\"unfiled\" でどのワークスペースにも入っていないタスクのラベル。省くと、いちばん上のワークスペースごとに { workspace_id, workspace, categories } を並べて返す。タスクにラベルを付けるときは、そのタスクのワークスペースのラベルから選ぶ。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_notices",
+      "group": "data",
+      "description": "通知（ベルの一覧）を新しい順に返す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "mark_notices_read",
+      "group": "data",
+      "description": "通知を既読にする。ids を省くと、すべて既読にする。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "get_workspace_settings",
+      "group": "data",
+      "description": "ワークスペースの基準日と、タスクを追加したときに入る値（既定値）を返す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "update_workspace_settings",
+      "group": "data",
+      "description": "ワークスペースの基準日と、タスクを追加したときに入る値を変える。渡した項目だけが変わる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "基準日（開催日など）YYYY-MM-DD。null でなくす"
+          },
+          "assignee_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "due": {
+            "type": "string",
+            "enum": [
+              "none",
+              "relative",
+              "fixed"
+            ],
+            "description": "期限の決め方。なし / 基準日からの日数 / 決まった日"
+          },
+          "due_days": {
+            "type": "integer",
+            "description": "due が relative のとき、基準日からの日数（負は前）"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "due が fixed のときの日付 YYYY-MM-DD"
+          },
+          "due_time": {
+            "type": "string",
+            "description": "期限の時刻 HH:MM。空で日付だけ"
+          },
+          "priority": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "none",
+              "high",
+              "mid",
+              "low",
+              null
+            ],
+            "description": "null で指定なし"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ラベルの名前"
+          },
+          "description": {
+            "type": "string",
+            "description": "説明の雛形"
+          },
+          "link_workspace_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "追加したタスクを一緒に表示するワークスペース"
+          },
+          "terminal_dir": {
+            "type": "string",
+            "description": "このワークスペースのタスクでターミナルを開くフォルダー。空で消す"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "list_ai_rules",
+      "group": "data",
+      "description": "AI のルール（ユーザーが決めた、AI がいつも従う指示）の一覧を返す。workspace_id を省くと、すべてのワークスペースで使うグローバルのルールと、ワークスペースごとのルールをすべて返す。ワークスペースのルールは、そのワークスペースとサブワークスペースで使う。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_ai_rule",
+      "group": "data",
+      "description": "AI のルールを追加する。workspace_id を省くとグローバル（すべてのワークスペース）、渡すとそのワークスペースとサブワークスペースで使う。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "名前（100 文字まで）"
+          },
+          "body": {
+            "type": "string",
+            "description": "AI への指示（4000 文字まで）"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "false で使わない"
+          },
+          "apply": {
+            "type": "string",
+            "enum": [
+              "always",
+              "chat",
+              "auto"
+            ],
+            "description": "使う場面。いつも / ユーザーとのチャットだけ / 自動の処理（新しいタスクを整える、コメントから更新、定期チェック）だけ"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "update_ai_rule",
+      "group": "data",
+      "description": "AI のルールを変える。渡した項目だけが変わる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "名前（100 文字まで）"
+          },
+          "body": {
+            "type": "string",
+            "description": "AI への指示（4000 文字まで）"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "false で使わない"
+          },
+          "apply": {
+            "type": "string",
+            "enum": [
+              "always",
+              "chat",
+              "auto"
+            ],
+            "description": "使う場面。いつも / ユーザーとのチャットだけ / 自動の処理（新しいタスクを整える、コメントから更新、定期チェック）だけ"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "delete_ai_rule",
+      "group": "data",
+      "description": "AI のルールを削除する。使わないだけなら update_ai_rule で enabled を false にする。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "list_artifacts",
+      "group": "data",
+      "description": "アーティファクト（アプリ内ブラウザで開く 1 枚のページ）の一覧を返す。中身は get_artifact で読む。task_id を渡すと、そのタスクに付けたものだけを返す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_artifact",
+      "group": "data",
+      "description": "アーティファクトの中身（content）を返す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_artifact",
+      "group": "data",
+      "description": "アーティファクトを作る。表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものに使う。kind が html なら、content は 1 つで完結した HTML（CSS と JavaScript はページの中に書く）。JavaScript と localStorage が使える（localStorage はアーティファクトごとに分かれている）。外へは、cdnjs.cloudflare.com・cdn.jsdelivr.net・unpkg.com からスクリプト・スタイル・フォントを読むことだけができる（fetch などの通信、外の画像、手元のファイルの読み込みはできない。画像は SVG か data: の URL でページの中に書く）。オフラインでも見えるように、ライブラリがなくても中身が読める形にする。ページの JavaScript から、アプリのタスクのデータを読める（読むだけ）。await window.malakt.call(\"list_tasks\", {workspace_id: \"…\"}) のように、list_ と get_ で始まるツールの名前と引数を渡すと、ツールの結果（JSON）が返る。開くたびに今のデータを読むので、数を書き写さずにこれで出すと、いつも今の数になる。kind が markdown なら、content は Markdown（表・チェックリストなどの GFM）。アプリがページにして見せる。結果の link を返事やコメント、タスクの説明に書くと、押すとページを開くチップになる。task_id を渡すと、そのタスクに付き、タスクの詳細にチップが出る（タスクを消すと一緒に消える）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "題名。タブとチップに出る"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "html",
+              "markdown"
+            ],
+            "description": "中身の書き方（標準は html）"
+          },
+          "content": {
+            "type": "string",
+            "description": "中身（4 MB まで）"
+          },
+          "task_id": {
+            "type": "string",
+            "description": "付けるタスク"
+          }
+        },
+        "required": [
+          "title",
+          "content"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "update_artifact",
+      "group": "data",
+      "description": "アーティファクトを変える。渡した項目だけが変わる。開いているページは、新しい中身で読み直される。一部だけを直すときは、content で全体を書き直さずに edits を使う。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "題名"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "html",
+              "markdown"
+            ],
+            "description": "中身の書き方"
+          },
+          "content": {
+            "type": "string",
+            "description": "中身の全体（4 MB まで）。edits と一緒には渡せない"
+          },
+          "edits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "old": {
+                  "type": "string",
+                  "description": "今の中身にある文字列。ちょうど 1 か所にあること"
+                },
+                "new": {
+                  "type": "string",
+                  "description": "置き換える文字列。空で消す"
+                }
+              },
+              "required": [
+                "old",
+                "new"
+              ],
+              "additionalProperties": false
+            },
+            "description": "中身の書き換え。上から順に行う。1 つでも当てはまらなければ、何も変えない"
+          },
+          "task_id": {
+            "type": "string",
+            "description": "付けるタスク。空でタスクから外す"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "delete_artifact",
+      "group": "data",
+      "description": "アーティファクトを削除する。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "list_ai_bots",
+      "group": "data",
+      "description": "AI bot の一覧を返す。bot ごとに名前・インストラクション・アイコン・色・覚えたこと（memories）がある。ユーザーは bot を選んで話し、選んだ bot のインストラクションに従って答える。main が true の bot がメインの bot。bot を決めていない仕事（タスクの整理、コメントからの更新、定期チェック、繰り返しと定時タスクの AI への指示、bot を選んでいない会話）は、メインの bot がする。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_ai_bot",
+      "group": "data",
+      "description": "AI bot を追加する。アイコンは set_bot_icon で変える。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "名前（40 文字まで）"
+          },
+          "instructions": {
+            "type": "string",
+            "description": "この bot への指示。口調・役割・得意なことなど（8000 文字まで）"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "update_ai_bot",
+      "group": "data",
+      "description": "AI bot を変える。渡した項目だけが変わる。アイコンと色は set_bot_icon で変える。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "名前（40 文字まで）"
+          },
+          "instructions": {
+            "type": "string",
+            "description": "この bot への指示（8000 文字まで）"
+          },
+          "check_in": {
+            "type": "string",
+            "description": "毎日この時刻（HH:MM、例: 09:00）に、bot から声をかける（今日のタスクを見て、通知で知らせる）。空文字でやめる"
+          },
+          "main": {
+            "type": "boolean",
+            "description": "true でこの bot をメインの bot にする（それまでのメインの bot と入れ替わる）"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "delete_ai_bot",
+      "group": "data",
+      "description": "AI bot を削除する。最後の 1 つは消せない。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "remember_for_bot",
+      "group": "data",
+      "description": "bot に覚えさせる。ユーザーの好み、直されたこと、これから先も覚えておいてほしいことを 1 文で書く。覚えたことは、その bot と話すたびにメッセージに添えられる。同じものは 1 つだけ残る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "bot_id": {
+            "type": "string"
+          },
+          "fact": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bot_id",
+          "fact"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "forget_for_bot",
+      "group": "data",
+      "description": "bot が覚えたことを 1 つ消す。fact は list_ai_bots の memories にある文そのまま。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "bot_id": {
+            "type": "string"
+          },
+          "fact": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bot_id",
+          "fact"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "get_pomodoro",
+      "group": "data",
+      "description": "ポモドーロタイマーの今の状態（段 phase: work / short_break / long_break、run: ready / running / paused、残り秒、作業しているタスク、済んだ作業の数）、設定（表示テーマ face を含む）、今日の作業の合計を返す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pomodoro",
+      "group": "data",
+      "description": "ポモドーロタイマーを操作する。start（始める。一時停止していれば続きから。task_id を渡すと、そのタスクで測る）、pause（一時停止）、stop（止めて最初の作業に戻す）、skip（今の段を飛ばして次へ）、set_task（作業するタスクを変える。task_id を null か省くとタスクなし）、set_settings（渡した項目だけ変える）。作業の段が終わると、測った時間がタスクの作業の記録に残る。work_media / break_media は、作業 / 休憩を始めたときに OS で再生中の音楽をどうするか（none / play / pause）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "start",
+              "pause",
+              "stop",
+              "skip",
+              "set_task",
+              "set_settings"
+            ]
+          },
+          "task_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "work_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 180
+          },
+          "short_break_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 180
+          },
+          "long_break_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 180
+          },
+          "rounds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12,
+            "description": "長い休憩までの作業の回数"
+          },
+          "auto_break": {
+            "type": "boolean",
+            "description": "作業が終わったら休憩をそのまま始める"
+          },
+          "work_media": {
+            "type": "string",
+            "enum": [
+              "none",
+              "play",
+              "pause"
+            ]
+          },
+          "break_media": {
+            "type": "string",
+            "enum": [
+              "none",
+              "play",
+              "pause"
+            ]
+          },
+          "face": {
+            "type": "string",
+            "enum": [
+              "ring",
+              "jacket",
+              "analog",
+              "dots",
+              "segments",
+              "flip",
+              "roman",
+              "kanji",
+              "minimal",
+              "tomato"
+            ],
+            "description": "表示テーマ（輪・ジャケット・アナログ時計・ドット・セグメント・フリップ・ローマ数字・漢数字・ミニマル・トマト）。set_settings で渡す"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_timer",
+      "group": "data",
+      "description": "タイマーの今の状態を返す。mode（countdown: 決めた時間から 0 まで / stopwatch: 0 から数える）、run（ready / running / paused / done。done はカウントダウンが 0 になって止まった）、カウントダウンの長さ length_seconds、画面に出している時間 shown_seconds（カウントダウンは残り、ストップウォッチは進んだ時間）と、その文字 shown_text、表示テーマ face。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "timer",
+      "group": "data",
+      "description": "タイマーを操作する。start（始める。一時停止していれば続きから、終わっていれば最初から）、pause（一時停止）、reset（止めて最初に戻す）、set（seconds か text でカウントダウンの長さを決めて最初に戻す。mode も渡せる）、add（カウントダウンに seconds 秒追加する。動いていればそのまま続く）。mode だけを渡して set にすると、カウントダウンとストップウォッチを切り替える（最初に戻る）。start や set に seconds や text を渡すと、mode を渡さなければカウントダウンになる（ストップウォッチのときも）。カウントダウンが 0 になると、通知（アプリの通知と OS の通知）が出る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "start",
+              "pause",
+              "reset",
+              "set",
+              "add"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "countdown",
+              "stopwatch"
+            ]
+          },
+          "seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 359999,
+            "description": "秒。1〜359999（99 時間 59 分 59 秒）"
+          },
+          "text": {
+            "type": "string",
+            "description": "長さを文字で（「5」は 5 分、「1:30」「1:00:00」「1時間30分」「90秒」）"
+          },
+          "face": {
+            "type": "string",
+            "enum": [
+              "ring",
+              "jacket",
+              "analog",
+              "dots",
+              "segments",
+              "flip",
+              "roman",
+              "kanji",
+              "minimal",
+              "hourglass"
+            ],
+            "description": "表示テーマ（輪・ジャケット・アナログ時計・ドット・セグメント・フリップ・ローマ数字・漢数字・ミニマル・砂時計）。face だけを渡して set にすると、時間はそのまま"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_work_logs",
+      "group": "data",
+      "description": "ポモドーロで測った作業の記録を新しい順に返す。task_id でそのタスクだけ、since（YYYY-MM-DD）でその日以降だけ。合計の秒数も返す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_due_alerts",
+      "group": "data",
+      "description": "期限をいつ知らせるか（OS の通知とリマインダー）を返す。task_id を渡すと、そのタスクで使うもの（own が null なら全体の標準のまま）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "set_due_alerts",
+      "group": "data",
+      "description": "期限をいつ知らせるかを変える。渡した項目だけが変わる。task_id を省くと全体の標準、渡すとそのタスクだけの上書き。timed_minutes は時刻つきの期限の何分前か（0 で期限ちょうど、例 [0, 5, 60, 1440]、[] で知らせない）。date_days は日付だけの期限の何日前か（0 で当日、1 で前日、[] で知らせない）。タスクで null を渡すと、その側は標準に合わせる。hour は日付だけの期限を知らせる時刻（0〜23 時、全体だけ）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "timed_minutes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 40320
+            }
+          },
+          "date_days": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 28
+            }
+          },
+          "hour": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "get_task_preferences",
+      "group": "data",
+      "description": "設定の「タスク」「ワークスペース」のページの全体の標準を返す。new_task は画面でタスクを追加したときの最初の値（ワークスペースの既定値があればそちらが先）、all_done_completes は担当者全員が自分の分を完了にしたらタスクも完了にするか、stats は統計の標準の期間と週の区切り、new_workspace は新しいワークスペースの追加位置と AI のアイコンの自動選択。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "set_task_preferences",
+      "group": "data",
+      "description": "設定の「タスク」「ワークスペース」のページの全体の標準を変える。渡した項目だけが変わる。先に全部の値を確かめ、1 つでも正しくなければ何も変えない。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_action",
+              "in_process"
+            ],
+            "description": "新しいタスクの状態"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "none",
+              "high",
+              "mid",
+              "low"
+            ],
+            "description": "新しいタスクの優先度"
+          },
+          "assignee": {
+            "type": "string",
+            "enum": [
+              "me",
+              "none"
+            ],
+            "description": "新しいタスクの担当（me で自分、none で担当なし）"
+          },
+          "due": {
+            "type": "string",
+            "enum": [
+              "none",
+              "today",
+              "tomorrow",
+              "week"
+            ],
+            "description": "新しいタスクの期限（追加した日から数える）"
+          },
+          "workspace_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ホーム・すべてのタスクで追加したタスクを入れるワークスペースの ID。null か空で未所属"
+          },
+          "remember_quick": {
+            "type": "boolean",
+            "description": "一覧の追加行で選んだ状態・優先度・担当を覚えるか"
+          },
+          "all_done_completes": {
+            "type": "boolean",
+            "description": "担当者全員が自分の分を完了にしたら、タスクも完了にするか"
+          },
+          "stats_period": {
+            "type": "string",
+            "enum": [
+              "week",
+              "month",
+              "quarter",
+              "year",
+              "all"
+            ],
+            "description": "統計を開いたときの期間"
+          },
+          "stats_week": {
+            "type": "string",
+            "enum": [
+              "rolling",
+              "monday",
+              "sunday"
+            ],
+            "description": "90 日の統計の週の区切り（rolling は今日から 7 日ずつ）"
+          },
+          "workspace_first": {
+            "type": "boolean",
+            "description": "新しいワークスペースを先頭に追加するか（false で末尾）"
+          },
+          "workspace_ai_icon": {
+            "type": "boolean",
+            "description": "新しいワークスペースに名前を付けたら AI がアイコンを選ぶか"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "get_time_stats",
+      "group": "data",
+      "description": "予想工数と所要時間の統計を返す。workspace_id を渡すとそのワークスペース（サブワークスペースを含む）、省くと全体。period で、その期間に終わったタスクだけを数える。完了数・所要時間の合計／平均／中央値・予想工数に収まった割合・予想工数に対する所要時間の割合・未完了の予想工数の合計を、全体と担当者ごとに返す。所要時間は、タスクごとの基準（タスク → ワークスペース → 全体の標準）で数えた時計の経過（ポモドーロの作業時間とは別）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "week",
+              "month",
+              "quarter",
+              "year",
+              "all"
+            ],
+            "description": "7 日 / 30 日 / 90 日 / 1 年 / すべて（省くと設定の「統計」の期間。最初は month）"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "set_time_basis",
+      "group": "data",
+      "description": "所要時間の基準（どこから数え、どこまで数えるか）を変える。workspace_id を省くと全体の標準、渡すとそのワークスペース（サブワークスペースも従う）。ワークスペースで basis に null を渡すと、親のワークスペースか全体の標準に合わせる。タスクごとの基準は update_task の time_basis で変える。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          },
+          "basis": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "start": {
+                "type": "string",
+                "enum": [
+                  "created",
+                  "assigned",
+                  "in_process",
+                  "start_date",
+                  "pr_opened"
+                ],
+                "description": "作った時 / 担当が付いた時 / 進行中にした時 / 開始日 / タスクに付けた GitHub の PR を作った時"
+              },
+              "end": {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "self_done",
+                  "pr_reviewed",
+                  "pr_merged"
+                ],
+                "description": "完了にした時 / 自分の分を完了にした時 / PR に作った人以外が初めてレビューした時 / PR をマージした時。PR の時刻はアプリが gh で読む。PR の時刻がないまま完了にしたタスクは完了にした時まで"
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "additionalProperties": false,
+            "description": "基準。null はワークスペースだけ"
+          }
+        },
+        "required": [
+          "basis"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "set_repeat",
+      "group": "data",
+      "description": "タスクに繰り返しを付ける・変える・外す。繰り返しのあるタスクは、次の回の時刻になるとアプリがタスクを写して次の回を作り、繰り返しは新しい回へ移る（開始日と期限は回の日に合わせてずれる）。ai_instruction を付けると、回を作ったときにアプリの AI がその指示を実行して、結果をその回のタスクにコメントする（例: 週次の報告の下書き）。アプリが動いている間だけ動く。渡した項目だけが変わる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "repeat": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "week",
+                  "month",
+                  "year"
+                ]
+              },
+              "every": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 99,
+                "description": "何日・何週間・何か月・何年ごとか（標準は 1）"
+              },
+              "weekdays": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "description": "unit が week のときの曜日。0 = 月 … 6 = 日。省くと起点の曜日"
+              },
+              "from": {
+                "type": "string",
+                "description": "数え始めの日 YYYY-MM-DD。毎月・毎年の日付になる。省くとタスクの開始日か期限（なければ今日）"
+              },
+              "time": {
+                "type": "string",
+                "description": "次の回を作る時刻 HH:MM。空で 0:00"
+              }
+            },
+            "required": [
+              "unit"
+            ],
+            "description": "null で繰り返しを外す"
+          },
+          "ai_instruction": {
+            "type": "string",
+            "description": "回を作ったときに AI に頼むこと。空で頼まない"
+          }
+        },
+        "required": [
+          "task_id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "list_schedules",
+      "group": "data",
+      "description": "定時タスク（決まった時刻が来るたびに、雛形から新しいタスクを 1 件作る設定）の一覧を返す。workspace_id を省くと、ワークスペースの外に作るものと、ワークスペースごとのものをすべて返す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_schedule",
+      "group": "data",
+      "description": "定時タスクを追加する。時刻が来るたびに、そのワークスペース（workspace_id を省くとワークスペースの外）に新しいタスクを 1 件作る。雛形にはタスクと同じ項目（説明・状態・優先度・担当と役・開始日・期限・通知・進捗・ラベル・URL・親タスク・ほかのワークスペース・サブタスク）を決められ、決めていない項目にはワークスペースの既定値が入る。開始日と期限は作った日の何日後か（start_days・due_days）で決める。添付は add_schedule_attachment。ai_instruction を付けると、作ったタスクでアプリの AI がその指示を実行して、結果をそのタスクにコメントする（例: 週次定例の報告の下書き）。前のタスクは書き換えない。1 つのタスクを毎回写すなら set_repeat。アプリが動いている間だけ動く。schedule を省くと今日の曜日の毎週 9:00。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "作るタスクのタイトル（200 文字まで）"
+          },
+          "schedule": {
+            "type": "object",
+            "properties": {
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "week",
+                  "month",
+                  "year"
+                ]
+              },
+              "every": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 99,
+                "description": "何日・何週間・何か月・何年ごとか（標準は 1）"
+              },
+              "weekdays": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "description": "unit が week のときの曜日。0 = 月 … 6 = 日。省くと起点の曜日"
+              },
+              "from": {
+                "type": "string",
+                "description": "数え始めの日 YYYY-MM-DD。毎月・毎年の日付になる。省くと今日（変えるときは今の起点）"
+              },
+              "time": {
+                "type": "string",
+                "description": "タスクを作る時刻 HH:MM。空で 0:00"
+              }
+            },
+            "required": [
+              "unit"
+            ],
+            "description": "いつタスクを作るか"
+          },
+          "ai_instruction": {
+            "type": "string",
+            "description": "作ったタスクで AI に頼むこと。空で頼まない"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "false で止める"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "作るタスクの説明。null でワークスペースの既定値"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_action",
+              "in_process",
+              "completed",
+              "cancelled"
+            ],
+            "description": "作るタスクの状態。未着手 / 進行中 / 完了 / 中止"
+          },
+          "priority": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "none",
+              "high",
+              "mid",
+              "low",
+              null
+            ],
+            "description": "作るタスクの優先度。null でワークスペースの既定値"
+          },
+          "start_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 36500,
+            "description": "開始日を作った日の何日後にするか（0 で当日）。null で開始日なし"
+          },
+          "start_time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "開始日の時刻 HH:MM。null か空で日付だけ"
+          },
+          "due_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 36500,
+            "description": "期限を作った日の何日後にするか（0 で当日）。null でワークスペースの既定値"
+          },
+          "due_time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "期限の時刻 HH:MM。null か空で日付だけ"
+          },
+          "due_alerts": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "timed_minutes": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40320
+                },
+                "description": "時刻つきの期限の何分前か。[] で知らせない、null で標準"
+              },
+              "date_days": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28
+                },
+                "description": "日付だけの期限の何日前か。[] で知らせない、null で標準"
+              }
+            },
+            "description": "作るタスクの、期限をいつ知らせるか（set_due_alerts と同じ）。null で全体の標準"
+          },
+          "percent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "作るタスクの進捗"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "親のタスクの ID（作るタスクをそのサブタスクにする）。null で親なし"
+          },
+          "assignee_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "作るタスクの担当者の ID。[] でワークスペースの既定値。追加した人の役は R。役も決めるときは assignees を使う"
+          },
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "person": {
+                  "type": "string",
+                  "description": "担当者の ID か名前（敬称は付けない）"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "R",
+                      "A",
+                      "C",
+                      "I"
+                    ]
+                  },
+                  "description": "役。R=実行責任者、A=説明責任者（1 つのタスクに 1 人まで）、C=相談先、I=報告先。省くと、もう担当の人は今の役のまま、新しい人は R"
+                }
+              },
+              "required": [
+                "person"
+              ],
+              "additionalProperties": false
+            },
+            "description": "作るタスクの担当者と役（RACI）。渡すと担当者がこの並びになる（assignee_ids と一緒には渡さない）。person は担当者の ID か名前。登録されていない名前は、その場で担当者に登録する。ほかのサービスと同期しているタスクでは、役は変えずに担当だけを決める"
+          },
+          "categories": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "作るタスクのラベル。null でワークスペースの既定値"
+          },
+          "urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "作るタスクに付ける URL。渡すと URL がこの並びになる（追加だけなら add_urls）"
+          },
+          "add_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "今の URL の後ろに追加する URL。同じものは追加しない"
+          },
+          "remove_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "外す URL"
+          },
+          "linked_workspace_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "作るタスクを、入れるワークスペースのほかにも出すワークスペース（link_task と同じ）。null でワークスペースの既定値"
+          },
+          "subtasks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "作るタスクのサブタスクのタイトル（10000 件まで）。渡すとこの並びになる"
+          },
+          "estimate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "作るタスクの予想工数。月・日・時間・分を組み合わせて書く（「1日3時間」「90分」「1.5h」「2週間」「1か月」「P1DT3H」）。単位のない数は時間。null か空でなくす"
+          },
+          "time_basis": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "start": {
+                "type": "string",
+                "enum": [
+                  "created",
+                  "assigned",
+                  "in_process",
+                  "start_date",
+                  "pr_opened"
+                ],
+                "description": "作った時 / 担当が付いた時 / 進行中にした時 / 開始日 / タスクに付けた GitHub の PR を作った時"
+              },
+              "end": {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "self_done",
+                  "pr_reviewed",
+                  "pr_merged"
+                ],
+                "description": "完了にした時 / 自分の分を完了にした時 / PR に作った人以外が初めてレビューした時 / PR をマージした時。PR の時刻はアプリが gh で読む。PR の時刻がないまま完了にしたタスクは完了にした時まで"
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "additionalProperties": false,
+            "description": "作るタスクの所要時間の基準。null でワークスペースか全体の標準に合わせる"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "update_schedule",
+      "group": "data",
+      "description": "定時タスクを変える。渡した項目だけが変わる（作るタスクの項目も同じ）。schedule を変えたときと、enabled を true にしたときは、次の時刻を今から決め直す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "作るタスクのタイトル（200 文字まで）"
+          },
+          "schedule": {
+            "type": "object",
+            "properties": {
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "week",
+                  "month",
+                  "year"
+                ]
+              },
+              "every": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 99,
+                "description": "何日・何週間・何か月・何年ごとか（標準は 1）"
+              },
+              "weekdays": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "description": "unit が week のときの曜日。0 = 月 … 6 = 日。省くと起点の曜日"
+              },
+              "from": {
+                "type": "string",
+                "description": "数え始めの日 YYYY-MM-DD。毎月・毎年の日付になる。省くと今日（変えるときは今の起点）"
+              },
+              "time": {
+                "type": "string",
+                "description": "タスクを作る時刻 HH:MM。空で 0:00"
+              }
+            },
+            "required": [
+              "unit"
+            ],
+            "description": "いつタスクを作るか"
+          },
+          "ai_instruction": {
+            "type": "string",
+            "description": "作ったタスクで AI に頼むこと。空で頼まない"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "false で止める"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "作るタスクの説明。null でワークスペースの既定値"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "needs_action",
+              "in_process",
+              "completed",
+              "cancelled"
+            ],
+            "description": "作るタスクの状態。未着手 / 進行中 / 完了 / 中止"
+          },
+          "priority": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "none",
+              "high",
+              "mid",
+              "low",
+              null
+            ],
+            "description": "作るタスクの優先度。null でワークスペースの既定値"
+          },
+          "start_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 36500,
+            "description": "開始日を作った日の何日後にするか（0 で当日）。null で開始日なし"
+          },
+          "start_time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "開始日の時刻 HH:MM。null か空で日付だけ"
+          },
+          "due_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 36500,
+            "description": "期限を作った日の何日後にするか（0 で当日）。null でワークスペースの既定値"
+          },
+          "due_time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "期限の時刻 HH:MM。null か空で日付だけ"
+          },
+          "due_alerts": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "timed_minutes": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 40320
+                },
+                "description": "時刻つきの期限の何分前か。[] で知らせない、null で標準"
+              },
+              "date_days": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 28
+                },
+                "description": "日付だけの期限の何日前か。[] で知らせない、null で標準"
+              }
+            },
+            "description": "作るタスクの、期限をいつ知らせるか（set_due_alerts と同じ）。null で全体の標準"
+          },
+          "percent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "作るタスクの進捗"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "親のタスクの ID（作るタスクをそのサブタスクにする）。null で親なし"
+          },
+          "assignee_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "作るタスクの担当者の ID。[] でワークスペースの既定値。追加した人の役は R。役も決めるときは assignees を使う"
+          },
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "person": {
+                  "type": "string",
+                  "description": "担当者の ID か名前（敬称は付けない）"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "R",
+                      "A",
+                      "C",
+                      "I"
+                    ]
+                  },
+                  "description": "役。R=実行責任者、A=説明責任者（1 つのタスクに 1 人まで）、C=相談先、I=報告先。省くと、もう担当の人は今の役のまま、新しい人は R"
+                }
+              },
+              "required": [
+                "person"
+              ],
+              "additionalProperties": false
+            },
+            "description": "作るタスクの担当者と役（RACI）。渡すと担当者がこの並びになる（assignee_ids と一緒には渡さない）。person は担当者の ID か名前。登録されていない名前は、その場で担当者に登録する。ほかのサービスと同期しているタスクでは、役は変えずに担当だけを決める"
+          },
+          "categories": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "作るタスクのラベル。null でワークスペースの既定値"
+          },
+          "urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "作るタスクに付ける URL。渡すと URL がこの並びになる（追加だけなら add_urls）"
+          },
+          "add_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "今の URL の後ろに追加する URL。同じものは追加しない"
+          },
+          "remove_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "外す URL"
+          },
+          "linked_workspace_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "作るタスクを、入れるワークスペースのほかにも出すワークスペース（link_task と同じ）。null でワークスペースの既定値"
+          },
+          "subtasks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "作るタスクのサブタスクのタイトル（10000 件まで）。渡すとこの並びになる"
+          },
+          "estimate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "作るタスクの予想工数。月・日・時間・分を組み合わせて書く（「1日3時間」「90分」「1.5h」「2週間」「1か月」「P1DT3H」）。単位のない数は時間。null か空でなくす"
+          },
+          "time_basis": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "start": {
+                "type": "string",
+                "enum": [
+                  "created",
+                  "assigned",
+                  "in_process",
+                  "start_date",
+                  "pr_opened"
+                ],
+                "description": "作った時 / 担当が付いた時 / 進行中にした時 / 開始日 / タスクに付けた GitHub の PR を作った時"
+              },
+              "end": {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "self_done",
+                  "pr_reviewed",
+                  "pr_merged"
+                ],
+                "description": "完了にした時 / 自分の分を完了にした時 / PR に作った人以外が初めてレビューした時 / PR をマージした時。PR の時刻はアプリが gh で読む。PR の時刻がないまま完了にしたタスクは完了にした時まで"
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "additionalProperties": false,
+            "description": "作るタスクの所要時間の基準。null でワークスペースか全体の標準に合わせる"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "add_schedule_attachment",
+      "group": "data",
+      "description": "ユーザーの PC のファイルを定時タスクの雛形に添付する。作るタスクには毎回この添付が付く。path はファイルの絶対パス（先頭の ~ はホーム）。1 ファイル 10 MiB まで。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "schedule_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "schedule_id",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true,
+      "local_files": true
+    },
+    {
+      "name": "delete_schedule_attachment",
+      "group": "data",
+      "description": "定時タスクの雛形から添付を外す。作ったタスクの添付は残る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "delete_schedule",
+      "group": "data",
+      "description": "定時タスクを削除する。作ったタスクは残る。止めるだけなら update_schedule で enabled を false にする。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "list_routines",
+      "group": "data",
+      "description": "bot のルーティン（決まった時刻が来るたびに、bot がワークスペースで指示を実行する設定）の一覧を返す。workspace_id を省くと、ワークスペースの外のものと、ワークスペースごとのものをすべて返す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_routine",
+      "group": "data",
+      "description": "bot のルーティンを追加する。時刻が来るたびに、bot がそのワークスペース（workspace_id を省くとワークスペースの外）のタスクを読んで instruction を実行し、結果を通知に出す（例: 毎週月曜 15:00 に今週のタスクのまとめを書く）。タスクは作らない。時刻ごとに新しいタスクを作るなら create_schedule、1 つのタスクを毎回写すなら set_repeat。今日の回の時刻がまだなら、最初の回は今日。コマンドの実行とエージェントへの依頼は、確認なしで行う。削除と取り込みは、ルーティンからはできない。アプリが動いている間だけ動く。schedule を省くと今日の曜日の毎週 9:00、bot_id を省くとメインの bot。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "名前（100 文字まで）"
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "bot_id": {
+            "type": "string",
+            "description": "実行する bot（list_ai_bots の id）"
+          },
+          "schedule": {
+            "type": "object",
+            "properties": {
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "week",
+                  "month",
+                  "year"
+                ]
+              },
+              "every": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 99,
+                "description": "何日・何週間・何か月・何年ごとか（標準は 1）"
+              },
+              "weekdays": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "description": "unit が week のときの曜日。0 = 月 … 6 = 日。省くと起点の曜日"
+              },
+              "from": {
+                "type": "string",
+                "description": "数え始めの日 YYYY-MM-DD。毎月・毎年の日付になる。省くと今日（変えるときは今の起点）"
+              },
+              "time": {
+                "type": "string",
+                "description": "タスクを作る時刻 HH:MM。空で 0:00"
+              }
+            },
+            "required": [
+              "unit"
+            ]
+          },
+          "instruction": {
+            "type": "string",
+            "description": "bot に頼むこと（4000 文字まで）。空の間は実行しない"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "false で止めておく（標準は true）"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "update_routine",
+      "group": "data",
+      "description": "bot のルーティンを変える。渡した項目だけが変わる。schedule を変えたときと、enabled を true にしたときは、次の時刻を今から決め直す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "bot_id": {
+            "type": "string"
+          },
+          "schedule": {
+            "type": "object",
+            "properties": {
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "week",
+                  "month",
+                  "year"
+                ]
+              },
+              "every": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 99,
+                "description": "何日・何週間・何か月・何年ごとか（標準は 1）"
+              },
+              "weekdays": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "description": "unit が week のときの曜日。0 = 月 … 6 = 日。省くと起点の曜日"
+              },
+              "from": {
+                "type": "string",
+                "description": "数え始めの日 YYYY-MM-DD。毎月・毎年の日付になる。省くと今日（変えるときは今の起点）"
+              },
+              "time": {
+                "type": "string",
+                "description": "タスクを作る時刻 HH:MM。空で 0:00"
+              }
+            },
+            "required": [
+              "unit"
+            ]
+          },
+          "instruction": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "run_routine",
+      "group": "data",
+      "description": "bot のルーティンを、時刻を待たずに 1 回実行する。アプリが 1 分以内に始め、結果を通知に出す。次の時刻は変わらない。止めているルーティンでも実行する。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "delete_routine",
+      "group": "data",
+      "description": "bot のルーティンを削除する。止めるだけなら update_routine で enabled を false にする。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "get_done_notices",
+      "group": "data",
+      "description": "ほかの人が完了チケットで完了を報告したときに、通知を作るかの設定を返す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "set_done_notices",
+      "group": "data",
+      "description": "ほかの人が完了を報告したときに、通知を作るかを変える。渡した項目だけが変わる。enabled は全体のオン・オフ。when は each（1 人が自分の分を完了にするたび）か finished（タスクが完了したときだけ）。roles は、完了にした人がこのどれかの役なら知らせる（R・A・C・I、1 つ以上）。muted_people は知らせない担当者（ID か名前）、muted_workspaces は知らせないワークスペースの ID（サブワークスペースも知らせない）。どちらも渡すとその並びになり、[] で全員・全部を知らせる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "when": {
+            "type": "string",
+            "enum": [
+              "each",
+              "finished"
+            ]
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "R",
+                "A",
+                "C",
+                "I"
+              ]
+            }
+          },
+          "muted_people": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "muted_workspaces": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "github_fetch",
+      "group": "data",
+      "description": "GitHub のリンク（issue、プルリクエスト、リポジトリ、ファイル、コミット）の中身を gh コマンドで取ってくる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "in_app_only": true
+    },
+    {
+      "name": "repo_fetch",
+      "group": "data",
+      "description": "GitHub 以外の Git ホスティングのリンク（GitLab・Bitbucket・Gitea / Forgejo（Codeberg など）・Azure DevOps のissue、マージリクエスト・プルリクエスト、作業項目、リポジトリ、ファイル、コミット）と、Subversion の URL の中身を取ってくる。ユーザーがログイン済みの CLI（glab、tea、az、svn）か、git の認証情報（Bitbucket）で読む。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "in_app_only": true
+    },
+    {
+      "name": "slack_fetch",
+      "group": "data",
+      "description": "Slack のメッセージへのリンク（https://〜.slack.com/archives/…）のメッセージと、そのスレッドの返信を Slack CLI で取ってくる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "in_app_only": true
+    },
+    {
+      "name": "run_shell",
+      "group": "data",
+      "description": "ユーザーの PC でコマンドを 1 つ実行し、終了コードと出力を返す。動くシェル（PowerShell、bash、WSL など）は、ユーザーのメッセージの最後にアプリが書く。そのシェルの書き方で書く。コーディングエージェントの CLI（claude -p、codex exec など）への依頼には使えない。run_agents か run_agent で頼む。実行の前にユーザーに確認が出る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "additionalProperties": false
+      },
+      "confirm": true,
+      "in_app_only": true
+    },
+    {
+      "name": "run_agent",
+      "group": "data",
+      "description": "ユーザーの PC のコーディングエージェントの CLI に作業を頼み、終わったら結果を返す。分けられない 1 つの作業と、前の会話の続きに使う。対象や観点ごとに分けられる依頼は run_agents で並列に頼む。コードを読む・直す、プルリクエストのレビューのように、リポジトリの中での作業に使う。agent は頼む CLI。claude（Claude Code）、agy（Antigravity）、pi、codex、cursor（Cursor の agent コマンド）、opencode。prompt は頼む内容。dir は作業するフォルダー（リポジトリの場所）。渡さなければ、シェルの今の場所。結果には会話の ID（session_id）が付く。同じ会話の続きを頼むときは、同じ agent とその session_id を渡す。options は CLI に渡すほかのオプション。ユーザーが言ったモデルと effort はここに書く（claude は --model sonnet --effort xhigh、codex は -m モデル -c model_reasoning_effort=high）。ユーザーは、チャットに出るボタンから、この会話を対話モードで続けられる。実行の前にユーザーに確認が出る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "agy",
+              "pi",
+              "codex",
+              "cursor",
+              "opencode"
+            ]
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "dir": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "options": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "prompt"
+        ],
+        "additionalProperties": false
+      },
+      "confirm": true,
+      "in_app_only": true
+    },
+    {
+      "name": "run_agents",
+      "group": "data",
+      "description": "いくつもの作業を、ユーザーの PC のコーディングエージェントの CLI に並列で頼む。全部が終わるのは待たず、最初に終わった作業の結果を返す。残りの作業は裏で動き続け、終わったものから順に、その結果がこの会話に届く。届いたらその都度処理して、ユーザーに短く伝える。結果を待つためのツールは呼ばない。ユーザーが CLI の名前（「claude で」「codex で」）、そのモデル、effort を挙げて頼んだ作業と、「全部レビューして」のように対象がいくつもある依頼に、最初から使う。対象 1 つ（対象が 1 つなら観点 1 つ）を 1 つの作業にして、1 回の呼び出しに全部入れる。画面には、作業 1 つが 1 行で、経過時間と、会話の続きをターミナルで開くボタンと一緒に出る。title は「再レビュー: backends PR #7022」のように、作業の種類と対象が分かる名前にする。作業ごとにタスクが 1 つ要る。もうあるタスクは task_id で渡し、ないものはアプリが title で作る（parent_id を渡すとそのサブタスク、workspace_id を渡すとそのワークスペースに作る）。頼んだ作業は、件数にかかわらず全部すぐに同時に始まる。同時に動かす数にも、1 回に頼める件数にも上限はない。終わった作業の結果は、アプリがそのタスクのコメントに書き、会話の続きを開くボタンを付ける。add_comment で同じ結果を書かない。作業が動く時間に上限はない。途中で終わった作業の結果にも session_id が付き、その作業に session_id を渡して頼み直すと続きから始まる。agent・dir・options は全部の作業に使う値。作業ごとに変えるときは、その作業に書く。dir を分けなければ、全部の作業が同じフォルダーで動く。同じビルド、テスト、依存のインストール（cargo build、npm install など）を作業ごとに走らせると、同じフォルダーで同時に走って重くなるか、待たされる。どの作業で走らせるかを決めて、その作業の prompt にだけ書く。ユーザーが言ったモデルと effort は options に書く（claude は --model sonnet --effort xhigh、codex は -m モデル -c model_reasoning_effort=high）。実行の前に、ユーザーに確認が 1 回出る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "description": "作業の名前。task_id を省いたときは、この名前でタスクを作る"
+                },
+                "prompt": {
+                  "type": "string",
+                  "description": "頼む内容。ほかの作業の文は見えないので、対象と、してほしいことを全部書く"
+                },
+                "task_id": {
+                  "type": "string",
+                  "description": "結果をコメントに書くタスクの ID。省くと、title で新しいタスクを作る"
+                },
+                "agent": {
+                  "type": "string",
+                  "enum": [
+                    "claude",
+                    "agy",
+                    "pi",
+                    "codex",
+                    "cursor",
+                    "opencode"
+                  ],
+                  "description": "この作業だけ別の CLI に頼むとき"
+                },
+                "dir": {
+                  "type": "string",
+                  "description": "この作業だけ別のフォルダーで動かすとき"
+                },
+                "options": {
+                  "type": "string",
+                  "description": "この作業だけ別のオプションを渡すとき"
+                },
+                "session_id": {
+                  "type": "string",
+                  "description": "前の会話の続きを頼むとき、その結果の session_id。失敗した作業の続きにも使える"
+                }
+              },
+              "required": [
+                "title",
+                "prompt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "agent": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "agy",
+              "pi",
+              "codex",
+              "cursor",
+              "opencode"
+            ]
+          },
+          "dir": {
+            "type": "string"
+          },
+          "options": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "新しく作るタスクの親タスク"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "新しく作るタスクを入れるワークスペース"
+          }
+        },
+        "required": [
+          "jobs"
+        ],
+        "additionalProperties": false
+      },
+      "confirm": true,
+      "in_app_only": true
+    },
+    {
+      "name": "ask_bot",
+      "group": "data",
+      "description": "ほかの AI bot に、指示や質問を送る。相手の bot は、自分のインストラクションと覚えたことに従って別の会話で実行し、終わったら返事を返す。bot_id は相手の bot（list_ai_bots の id）。message は相手に送る文。相手にはこの会話が見えないので、対象と、してほしいことを全部書く。結果には、相手の返事と、その会話の ID（chat_id）が付く。同じ会話の続きを送るときは、同じ bot_id とその chat_id を渡す。ユーザーは、その会話を別ウィンドウで見て、相手の bot に追加で指示できる。送る前の確認は出ない。1 回の返事でいくつもの bot に送ると、全部が同時に動く。bot_id を省くと、自分と同じ bot が別の会話で実行する。対象がいくつもある大きな作業を、対象ごと（リポジトリごと、検索の対象ごとなど）に分けて同時に進めるときに使う。相手の bot がコマンドの実行・エージェントへの依頼・削除・取り込みをするときは、ユーザーに確認が出る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "bot_id": {
+            "type": "string"
+          },
+          "chat_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "in_app_only": true
+    },
+    {
+      "name": "get_screen",
+      "group": "app",
+      "description": "今の画面の状態を返す。開いている場所、開いているタスク、一覧の絞り込みと並び順、表の列、左のメニューと詳細の幅、AI bot とシェル、ペイン、ロック・リマインダー・自動アップデートの設定、開けるシェル、最前面に表示しているウィンドウ（on_top）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "navigate",
+      "group": "app",
+      "description": "画面を開く。to は home（ホーム）、all（すべてのタスク）、unfiled（未所属のタスク）、またはワークスペースの ID。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "open_task",
+      "group": "app",
+      "description": "タスクの詳細を開く。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "close_task",
+      "group": "app",
+      "description": "開いているタスクの詳細を閉じる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "set_list_view",
+      "group": "app",
+      "description": "タスクの一覧の絞り込みと並び順を変える。渡した項目だけが変わる。clear_filters で絞り込みを外す（タブと並び順は残る）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "tab": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed",
+              "others"
+            ],
+            "description": "未完了 / 完了 / 担当外（ほかの人だけが担当しているか、自分の分は完了にした未完了のタスク）"
+          },
+          "query": {
+            "type": "string",
+            "description": "検索の言葉。タイトル・説明・ラベル・担当者・URL・コメント・添付のファイル名・アーティファクトの題の部分一致で、空白で区切ると全部の語を含むものだけ。空で外す"
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "needs_action",
+              "in_process",
+              "completed",
+              "cancelled",
+              null
+            ]
+          },
+          "assignee": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "me（自分）、unassigned（未割り当て）、担当者の ID。null ですべて"
+          },
+          "priority": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "none",
+              "high",
+              "mid",
+              "low",
+              null
+            ]
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ラベルの名前（開いている画面のワークスペースのラベル）。null で外す"
+          },
+          "time": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "estimated",
+              "not_estimated",
+              "over",
+              null
+            ],
+            "description": "予想工数あり / 予想工数なし / 所要時間が予想工数を超えた。null で外す"
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "due",
+              "priority",
+              "updated",
+              "created",
+              "title",
+              "status",
+              "assignee",
+              "estimate",
+              "elapsed",
+              "last_comment",
+              "comments",
+              "manual"
+            ],
+            "description": "期限が近い順 / 優先度が高い順 / 更新が新しい順 / 作成が新しい順 / タイトル順 / 状態順 / 担当順 / 予想工数が短い順 / 所要時間が短い順 / コメントが新しい順 / コメントが多い順 / 手動の順"
+          },
+          "descending": {
+            "type": "boolean",
+            "description": "並び順を逆にする"
+          },
+          "clear_filters": {
+            "type": "boolean"
+          },
+          "home_mine_only": {
+            "type": "boolean",
+            "description": "ホームの「期限が近いタスク」を自分の担当だけにする"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "set_columns",
+      "group": "app",
+      "description": "タスクの表の列を出す・隠す、幅を変える、並べ替える。order は列の並び（全部の列でなくてよい。書いた列がその順で先頭に来る）。width は 56〜480、null で最初の幅。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "column": {
+                  "type": "string",
+                  "enum": [
+                    "status",
+                    "priority",
+                    "assignee",
+                    "due",
+                    "updated",
+                    "last_comment",
+                    "comments",
+                    "estimate",
+                    "elapsed"
+                  ]
+                },
+                "shown": {
+                  "type": "boolean"
+                },
+                "width": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "column"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "order": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "status",
+                "priority",
+                "assignee",
+                "due",
+                "updated",
+                "last_comment",
+                "comments",
+                "estimate",
+                "elapsed"
+              ]
+            }
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "set_panels",
+      "group": "app",
+      "description": "画面の部分を出す・隠す、幅を変える。sidebar は左のメニュー、chat は AI bot、shell はシェルの場所（AI のタブ、ターミナル、ブラウザのタブ）。幅は null で最初の幅。expanded は左のメニューのワークスペースを開く・閉じる（ID と true / false）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "sidebar": {
+            "type": "boolean"
+          },
+          "sidebar_width": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "200〜480"
+          },
+          "detail_width": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "タスクの詳細の幅 400〜1600"
+          },
+          "chat": {
+            "type": "boolean"
+          },
+          "shell": {
+            "type": "boolean"
+          },
+          "expanded": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "pane",
+      "group": "app",
+      "description": "画面を分けたペインを操作する。split_right / split_down（分ける）、close（今のペインを閉じる）、zoom（今のペインだけを大きく出す・戻す）、focus_next / focus_prev、focus_left / focus_right / focus_up / focus_down、swap_left / swap_right / swap_up / swap_down、duplicate（複製）、pop_out（別ウィンドウに出す）、even（同じ向きに並ぶペインの幅・高さを均等にする）、save_layout（今の配置を保存。name があればその名前、なければ「配置 N」）、load_layout（name の配置にする。最初からある配置か、保存した配置）、rename_layout（保存した配置 name の名前を new_name にする）、delete_layout（保存した配置 name を削除）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "split_right",
+              "split_down",
+              "close",
+              "zoom",
+              "focus_next",
+              "focus_prev",
+              "focus_left",
+              "focus_right",
+              "focus_up",
+              "focus_down",
+              "swap_left",
+              "swap_right",
+              "swap_up",
+              "swap_down",
+              "duplicate",
+              "pop_out",
+              "even",
+              "save_layout",
+              "load_layout",
+              "rename_layout",
+              "delete_layout"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "save_layout の名前、load_layout・rename_layout・delete_layout の配置の名前（get_screen の pane_layouts）"
+          },
+          "new_name": {
+            "type": "string",
+            "description": "rename_layout の新しい名前"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "open_dialog",
+      "group": "app",
+      "description": "ダイアログを開く。people（担当者）、customize（カスタマイズ）、lock（ロックの設定）、notices（通知）、keys（キー操作の一覧）、artifacts（アーティファクトの一覧）、workspace_settings（ワークスペースの設定。workspace_id が要る）、workspace_icon（ワークスペースのアイコン。workspace_id が要る）、history（開いているタスクの変更履歴）、ticket（完了チケット。task_id が要る）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": [
+              "people",
+              "customize",
+              "notices",
+              "keys",
+              "artifacts",
+              "workspace_settings",
+              "workspace_icon",
+              "history",
+              "ticket"
+            ]
+          },
+          "workspace_id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "open_window",
+      "group": "app",
+      "description": "新しいウィンドウを開く。kind は main（タスクの画面をもう 1 枚。標準）、pomodoro（ポモドーロタイマー。開いていれば手前に出す。タイマーの操作は pomodoro ツール）、timer（カウントダウンとストップウォッチのタイマー。開いていれば手前に出す。タイマーの操作は timer ツール）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "main",
+              "pomodoro",
+              "timer"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "set_on_top",
+      "group": "app",
+      "description": "ウィンドウを常に最前面に表示する（on が true）、または元に戻す（false）。window は task（操作しているタスクのウィンドウ。標準）、pomodoro（ポモドーロ）、timer（タイマー）、chat（AI bot だけのウィンドウ）、shell（シェルだけのウィンドウ）。開いていないウィンドウは、次に開いたときに最前面に出す。今の状態は get_screen の on_top にある。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "window": {
+            "type": "string",
+            "enum": [
+              "task",
+              "pomodoro",
+              "timer",
+              "chat",
+              "shell"
+            ]
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "open_terminal",
+      "group": "app",
+      "description": "ターミナルを開く。task_id を渡すと、そのタスクのワークスペースのフォルダーで開く。shell は get_screen の terminal_shells の id（選んだシェルは次からも使う）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "shell": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "browser",
+      "group": "app",
+      "description": "アプリ内ブラウザ（シェルの場所のタブ）を操作する。open（url を新しいタブで開いて見せる。同じ場所のタブがあればそれを見せる）、list（開いているタブの一覧）、show（tab を見せる）、navigate（tab で url を開く）、back、forward、reload、close（tab を閉じる）、open_external（url か tab のページを OS のブラウザで開く）、zoom_in / zoom_out（ページの拡大率を 1 段変える）、zoom_reset（100% に戻す）。tab を省くと、見ているタブ。url にアーティファクトのリンク（malakt-mahoz://artifact/ID）を渡すと、そのアーティファクトのページを開く。ページの文字は read_browser で読む。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "open",
+              "list",
+              "show",
+              "navigate",
+              "back",
+              "forward",
+              "reload",
+              "close",
+              "open_external",
+              "zoom_in",
+              "zoom_out",
+              "zoom_reset"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "tab": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "read_browser",
+      "group": "app",
+      "description": "アプリ内ブラウザのページの文字（url、title、ユーザーが選んでいる文字 selection、本文 text）を読む。tab を省くと、ユーザーが見ているタブ。ログインが要るページも、ユーザーのログインのまま読める。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "tab": {
+            "type": "integer"
+          },
+          "max_chars": {
+            "type": "integer",
+            "description": "本文の最大の文字数（500〜20000、標準 20000）"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "lock",
+      "group": "app",
+      "description": "ロック。lock_now（今すぐロック）、enable（ロックを有効にする）、disable（ロックを無効にする）、set_options（ロックの設定を変える。渡した項目だけが変わる）。有効と無効は、OS の認証（パスキー）が出て、ユーザーが通したときだけ変わる。auto_lock_minutes は、操作がないまま自動でロックするまでの分数（0 で自動でロックしない）。locked_notices は、ロック中の OS の通知に出すもの（title: 通知の 1 行を出す、hidden: 「新しい通知があります」だけ）。今の値は get_screen の lock にある。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "lock_now",
+              "enable",
+              "disable",
+              "set_options"
+            ]
+          },
+          "auto_lock_minutes": {
+            "type": "integer",
+            "enum": [
+              0,
+              1,
+              5,
+              10,
+              15,
+              30,
+              60,
+              120
+            ]
+          },
+          "locked_notices": {
+            "type": "string",
+            "enum": [
+              "title",
+              "hidden"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "set_app_options",
+      "group": "app",
+      "description": "アプリの設定を変える。渡した項目だけが変わる。reminders は OS のリマインダーとの連携、autostart は OS にログインしたときにアプリを起動するか（スタートアップ）、auto_update は自動アップデート、pane_keys はペインのキー操作（herdr / tmux）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "reminders": {
+            "type": "boolean"
+          },
+          "autostart": {
+            "type": "boolean"
+          },
+          "auto_update": {
+            "type": "boolean"
+          },
+          "pane_keys": {
+            "type": "string",
+            "enum": [
+              "herdr",
+              "tmux"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "update_now",
+      "group": "app",
+      "description": "取ってきてある新しい版に入れ替えて、アプリを起動し直す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "export_data",
+      "group": "app",
+      "description": "全部のデータ（タスク、ワークスペース、担当者、コメント、添付）を zip に書き出す。path は書き出すファイルの場所（先頭の ~ はホーム）。省くと書類のフォルダー。同じ名前のファイルがあると、上書きの前にユーザーに確認が出る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "import_data",
+      "group": "app",
+      "description": "エクスポートした zip を取り込む。ID が同じものは上書きするので、実行の前にユーザーに確認が出る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "confirm": true,
+      "view": true
+    },
+    {
+      "name": "undo",
+      "group": "app",
+      "description": "直前の変更を 1 つ元に戻す（Ctrl+Z と同じ）。AI の変更も、ツールの呼び出し 1 回が 1 つの段になる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "redo",
+      "group": "app",
+      "description": "元に戻した変更をやり直す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "find_icons",
+      "group": "app",
+      "description": "ワークスペースと AI bot に付けられるアイコンを探す。query は英語か日本語の言葉。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "set_workspace_icon",
+      "group": "app",
+      "description": "ワークスペースのアイコンと色を変える。icon は find_icons で見つけた名前（null で最初のアイコン）、image_path は icon の代わりに使う画像ファイル（PNG・JPEG・SVG）の絶対パス（先頭の ~ はホーム）、color は red / orange / yellow / green / teal / blue / purple / pink（null で文字と同じ色）。渡した項目だけが変わる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "image_path": {
+            "type": "string"
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "set_bot_icon",
+      "group": "app",
+      "description": "AI bot のアイコンと色を変える。icon・image_path・color の書き方は set_workspace_icon と同じ。渡した項目だけが変わる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "image_path": {
+            "type": "string"
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "get_customization",
+      "group": "app",
+      "description": "カスタマイズ（見た目）の今の値と、選べるテーマ・レイアウト・値を返す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "list_fonts",
+      "group": "app",
+      "description": "この PC で使える書体の名前を返す。query で絞り込む。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "apply_theme",
+      "group": "app",
+      "description": "テーマ（おすすめのテーマか、自分で保存したテーマ）を名前で選んで使う。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "save_theme",
+      "group": "app",
+      "description": "今の見た目を、自分のテーマとして名前を付けて保存する。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "rename_theme",
+      "group": "app",
+      "description": "自分で保存したテーマの名前を変える。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "new_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "new_name"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "delete_theme",
+      "group": "app",
+      "description": "自分で保存したテーマを削除する（今の見た目は変わらない）。元に戻せないので、実行の前にユーザーに確認が出る。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "confirm": true,
+      "view": true
+    },
+    {
+      "name": "apply_layout",
+      "group": "app",
+      "description": "レイアウト（重ねる詳細 / 一覧と詳細 / 3 カラム / カード / 浮いたパネル）を名前で選んで使う。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "set_appearance",
+      "group": "app",
+      "description": "見た目を 1 つずつ変える。渡した項目だけが変わる。mode はライト・ダーク、scene は背景の画像（none / sky / forest / dusk か、画像ファイルの絶対パス）、clear は面の透明度 0〜70、blur は背景のぼかし 0〜100、cards は一覧をカードで出す、floating はパネルを浮かせる、overlay は詳細を一覧の上に重ねる、density は行の詰め方、feel はホバーと押したときの描き方、due_format は一覧の期限の出し方（date は「11/24～11/27」、relative は「明日」「あと 3 日」「2 日前」）、fonts は画面の書体の優先順（名前の配列。文字ごとに上から順に、その文字を持つ書体で描く。null で標準の LINE Seed JP）、mono_fonts はターミナルとコードの等幅の書体の優先順（null で標準）、font は書体を 1 つだけにする、accent / light_background / dark_background は #rrggbb の色（null で標準の色）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "system",
+              "light",
+              "dark"
+            ]
+          },
+          "scene": {
+            "type": "string"
+          },
+          "clear": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 70
+          },
+          "blur": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "cards": {
+            "type": "boolean"
+          },
+          "floating": {
+            "type": "boolean"
+          },
+          "overlay": {
+            "type": "boolean"
+          },
+          "density": {
+            "type": "string",
+            "enum": [
+              "roomy",
+              "standard",
+              "compact"
+            ],
+            "description": "ゆったり / 標準 / 詰める"
+          },
+          "feel": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "glass",
+              "crisp",
+              "tint"
+            ],
+            "description": "標準 / ガラス / くっきり / 色づく"
+          },
+          "due_format": {
+            "type": "string",
+            "enum": [
+              "date",
+              "relative"
+            ],
+            "description": "日付 / 相対"
+          },
+          "font": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fonts": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "mono_fonts": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "accent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "light_background": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dark_background": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "get_ai_settings",
+      "group": "app",
+      "description": "AI bot の設定（サービス、モデル、effort、振り分けのモデル、新しいタスクを整える、コメントから進捗を更新する、定期チェック、オート実行）を返す。AI のルールは list_ai_rules で読む。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "session": true
+    },
+    {
+      "name": "set_ai_settings",
+      "group": "app",
+      "description": "AI bot の設定を変える。渡した項目だけが変わり、次のメッセージから使う。provider は claude / chatgpt / opencode / opencode_go / cursor。effort はモデルごとに覚え、model を変えるとそのモデルで前に選んだ effort に戻る（model と effort を一緒に渡すと、新しいモデルの effort になる）。routing_model は空で今のモデルを使う。watch_minutes は 60 / 180 / 360 / 720 / 1440（分）。auto_run をオンにするときは、実行の前にユーザーに確認が出る。API キーはここでは変えられない（チャットの「設定」で入れる）。AI のルールは create_ai_rule / update_ai_rule で変える。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "routing_model": {
+            "type": "string"
+          },
+          "arrange": {
+            "type": "boolean",
+            "description": "新しいタスクを AI が整える"
+          },
+          "track": {
+            "type": "boolean",
+            "description": "コメントから AI が進捗などを更新する"
+          },
+          "browser_links": {
+            "type": "boolean",
+            "description": "gh や Slack CLI で読めなかったリンクを、アプリ内ブラウザのログインで読む"
+          },
+          "slack_browser": {
+            "type": "boolean",
+            "description": "Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインだけで読む（「Slack CLI は使わない」と言われたらオンにする）"
+          },
+          "watch_enabled": {
+            "type": "boolean",
+            "description": "定期チェック"
+          },
+          "watch_minutes": {
+            "type": "integer"
+          },
+          "watch_instruction": {
+            "type": "string"
+          },
+          "auto_run": {
+            "type": "boolean",
+            "description": "コマンドの実行と削除を確認なしで行う"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "session": true
+    },
+    {
+      "name": "react_to_message",
+      "group": "app",
+      "description": "ユーザーの最後の発言に、絵文字のリアクションを付ける。お礼・あいさつ・了解のように、文で答えなくてよい発言には、これだけを付けて文章は書かない。文で答えるときに添えてもよい。emoji は 1 つの絵文字（例: 👍 ❤️ 😂 🎉 🙏 👀 ✅ 😊）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "emoji": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "emoji"
+        ],
+        "additionalProperties": false
+      },
+      "session": true
+    },
+    {
+      "name": "ask_choice",
+      "group": "app",
+      "description": "ユーザーに選んでもらう選択肢を、返事の下にボタンで出す（2〜4 個、1 つ 40 文字まで）。ユーザーが押した選択肢の文が、そのままユーザーの次の発言になる。「どちらにしますか」のように選んでもらうときは、文で聞くだけで終えず、必ずこれも呼ぶ。ほかのツールと同じ返事と、本文のない返事では呼ばない（アプリが断る）。ほかのツールの結果を読んで、ユーザーの最後の発言に答える返事の本文を書き、その返事の最後にこれだけを呼ぶ。呼んだあとは、選択肢を文で並べ直さずに返事を終える。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "options"
+        ],
+        "additionalProperties": false
+      },
+      "session": true
+    },
+    {
+      "name": "check_github",
+      "group": "app",
+      "description": "定期チェックを今すぐ 1 回行う。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "session": true
+    },
+    {
+      "name": "list_plugins",
+      "group": "app",
+      "description": "プラグインの一覧を返す（フォルダーを読み直す）。state は on（有効）、off（無効）、changed（有効にしたあとでファイルが変わった。もう一度有効にするまで動かない）。folders は読むフォルダー（from は default・setting・env。前にあるものほど優先する）、problems は読めなかったプラグインとフォルダー。settings は設定の項目と今の値（set_plugin_setting で変える）、fields はタスクの詳細に出す欄、columns は一覧の列、tools はプラグインが追加したツールの名前（有効なら呼べる）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "run_plugin_command",
+      "group": "app",
+      "description": "有効なプラグインのコマンドを実行する。on が task のコマンドには task_id、workspace のコマンドには workspace_id を渡す。返すのはプラグインの結果（notice と、クリップボードに入れた文字 copied）。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "plugin_id": {
+            "type": "string"
+          },
+          "command_id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "command_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "set_plugin_enabled",
+      "group": "app",
+      "description": "プラグインを有効・無効にする。有効にするときは、設定の「プラグイン」に承認の画面を出す。ユーザーが「有効にする」を押すと有効になる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "plugin_id": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "plugin_folder",
+      "group": "app",
+      "description": "プラグインを読むフォルダーを追加（add）・外す（remove）。path はフォルダーの絶対パス（先頭の ~ はホーム）。外せるのは追加したフォルダーだけ。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "add",
+              "remove"
+            ]
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "set_plugin_default_folder",
+      "group": "app",
+      "description": "標準のフォルダー（~/.malakt-mahoz/plugins）を読むかどうかを決める。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "set_plugin_setting",
+      "group": "app",
+      "description": "プラグインの設定の項目（list_plugins の settings）を 1 つ変える。value は、type が text なら文字、toggle なら \"true\" か \"false\"、select なら options のどれか。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "plugin_id": {
+            "type": "string"
+          },
+          "setting_id": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin_id",
+          "setting_id",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "view": true
+    },
+    {
+      "name": "get_autostart",
+      "group": "mcp",
+      "description": "OS にログインしたときに malakt-mahoz のアプリを起動するか（スタートアップ）を読む。available が false なら、この OS では登録できない。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "set_autostart",
+      "group": "mcp",
+      "description": "OS にログインしたときに malakt-mahoz のアプリを起動するか（スタートアップ）を変える。enabled が true で登録、false で外す。undo では戻らないので、戻すときはもう一度呼ぶ。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_on_top",
+      "group": "mcp",
+      "description": "アプリのウィンドウを常に最前面に表示しているかを読む。task はメインのウィンドウ（最初に開いた 1 枚）、pomodoro はポモドーロ、timer はタイマー、chat は AI bot だけのウィンドウ、shell はシェルだけのウィンドウ。開いていないウィンドウは、次に開いたときの状態。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "set_on_top",
+      "group": "mcp",
+      "description": "アプリのウィンドウを常に最前面に表示する（on が true）、または元に戻す（false）。window は get_on_top と同じ（標準は task）。アプリが 2 秒以内に切り替える。開いていないウィンドウは、次に開いたときに最前面に出す。undo では戻らないので、戻すときはもう一度呼ぶ。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "window": {
+            "type": "string",
+            "enum": [
+              "task",
+              "pomodoro",
+              "timer",
+              "chat",
+              "shell"
+            ]
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "undo",
+      "group": "mcp",
+      "description": "このサーバーからの直前の変更を 1 つ元に戻す。続けて呼ぶと、さらに前の変更を戻す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "redo",
+      "group": "mcp",
+      "description": "undo で戻した変更をやり直す。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+# gpui-component（直したもの）
+
+crates.io の `gpui-component` 0.11.0 をそのまま写し、次の 2 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+
+## 直したこと
+
+ボタン（`Button`）のホバーと押している間の背景を、すぐに切り替えず 180ms でふわっと移します。
+
+- GPUI の `hover` / `active` の指定は 1 コマで切り替わるので、背景の色はそこから外し、ボタンの背景と中身の間に敷く 1 枚の絵（`src/button/fade.rs` の `layer`）で描きます。文字と枠の色は今までどおり `hover` / `active` で切り替えます。
+- 動いている間だけ次のコマを頼むので、止まっている画面は描き直しません。動きを減らす設定（`reduce_motion`）のときは、すぐに切り替えます。
+- 選んでいる・押せない・読み込み中のボタンには敷きません。
+- 濃さの動き（`Fade`、`FADE`）は公開していて、アプリの `crates/app/src/feel.rs` も同じものを使います。
+
+回る印（`Spinner`）は、画面を作り直さずに、描いた絵だけを回します（`spinner-turn.patch`）。
+
+- 元は `with_animation` の繰り返しで回していて、回っている間じゅう、毎コマ画面全体を作り直していました（AI が考えている間、アプリの画面が 1 秒に 60 回作り直されていた）。
+- アイコン（`Icon`）に `timed_transform` を足し、GPUI の `TimedTransformation` で回します。ウィンドウが毎コマ、描いた絵の向きだけを変えます。
+- 回り方の指定（`ease`）は、関数ではなく `Easing` を受け取ります。
+
+## 版を上げるとき
+
+1. 新しい版の `gpui-component` をこのフォルダーに写し直す（`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。
+2. `hover-fade.patch` と `spinner-turn.patch` を当てる（`patch -p1 -d vendor/gpui-component < vendor/gpui-component/hover-fade.patch`、`spinner-turn.patch` も同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+3. 直した差分で、2 つの `.patch` を作り直す。
+4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` を消す。

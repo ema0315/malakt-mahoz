@@ -1,0 +1,64 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/plugins", "crates/ai", "crates/app", "crates/passkey", "crates/reminders", "crates/update", "crates/term", "crates/autostart", "crates/caldav", "crates/media", "crates/guard"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/ema0315/malakt-mahoz"
+
+[workspace.dependencies]
+malakt-core = { path = "crates/core" }
+malakt-plugins = { path = "crates/plugins" }
+malakt-ai = { path = "crates/ai" }
+malakt-passkey = { path = "crates/passkey" }
+malakt-reminders = { path = "crates/reminders" }
+malakt-update = { path = "crates/update" }
+malakt-term = { path = "crates/term" }
+malakt-autostart = { path = "crates/autostart" }
+malakt-caldav = { path = "crates/caldav" }
+malakt-media = { path = "crates/media" }
+malakt-guard = { path = "crates/guard" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+# 手元のリリースビルド（mise run start / build）。1 行変えたあとの作り直しを短くするため、
+# このリポジトリのクレートは 16 個に分けて並列に最適化し、依存クレートをまたぐ LTO はかけない。
+# 依存クレートは 1 回しかビルドしないので、codegen-units = 1 のまま。
+# incremental で、変えた所だけを最適化し直す（target/release/incremental に 2GB ほど使う）
+[profile.release]
+opt-level = 3
+lto = false
+codegen-units = 16
+incremental = true
+strip = true
+panic = "abort"
+
+[profile.release.package."*"]
+codegen-units = 1
+
+# 配布するビルド（mise run dist、リリースの CI）。全体に LTO をかけ、codegen-units = 1 で最適化する
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+incremental = false
+
+# 開発用のビルドがディスクを食わないよう、デバッグ情報は行番号だけにし、
+# 依存クレートの分は付けない（バックトレースの行番号は出る）
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# UI 部品（gpui-component）は、ボタンのホバーと押している間の色をふわっと移し、回る印を画面を作り直さずに回すように直したものを使う。
+# 直したところと、版を上げるときの手順は vendor/gpui-component/PATCHES.md にある
+# GPUI（gpui-pre）は、ウィンドウを動かしただけでは画面を描き直さず、チャットの発言を行ごとに描き直せるように直したものを使う。
+# 直したところは vendor/gpui-pre/PATCHES.md にある
+[patch.crates-io]
+gpui-component = { path = "vendor/gpui-component" }
+gpui-pre = { path = "vendor/gpui-pre" }

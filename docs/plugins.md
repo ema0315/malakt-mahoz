@@ -1,0 +1,147 @@
+# プラグイン
+
+プラグインで、タスクやワークスペースの右クリックのメニューのコマンド、プラグインの設定、タスクの詳細の欄、タスクの一覧の列、アプリの中の AI と MCP のツールを足せます。プラグインは [WebAssembly](https://webassembly.org/)（WASM）で、[Extism](https://extism.org/) の上で動きます。アプリの操作には、MCP やアプリの中の AI と同じツール（[docs/api.md](api.md)）を使います。
+
+![タスクの右クリックのメニューに出た「Markdown でコピー」](images/plugins-task-menu.webp)
+
+## 置く場所
+
+フォルダーの直下に、プラグインごとのフォルダー（`plugin.toml` と WASM のファイル）を置きます。
+
+| フォルダー | 変え方 |
+| --- | --- |
+| `~/.malakt-mahoz/plugins`（標準） | 設定の「プラグイン」でオフにできる。データベースのフォルダーとは別 |
+| 設定で足したフォルダー | 設定の「プラグイン」の「フォルダーを追加」。いくつでも足せる |
+| 環境変数 `MALAKT_MAHOZ_PLUGINS` のフォルダー | OS のパスの区切り（macOS・Linux は `:`、Windows は `;`）で複数 |
+
+上の表の順に読み、同じ ID のプラグインがあれば先に見つけたものを使います。
+
+```
+~/.malakt-mahoz/plugins/
+  task-markdown/
+    plugin.toml
+    plugin.wasm
+```
+
+![設定の「プラグイン」の一覧とフォルダー](images/plugins-settings.webp)
+
+## 有効にする
+
+見つけたプラグインは、最初は無効です。設定の「プラグイン」でスイッチを押すと、プラグインに許すこと（権限）、コマンドの場所、詳細の欄、一覧の列、AI と MCP のツールが出ます。「有効にする」を押すと有効になります。ロックが有効なら、パスキーでも確かめます。
+
+![有効にするときの確認（権限とコマンドの場所）](images/plugins-approve.webp)
+
+有効にしたときの `plugin.toml` と WASM の中身（ハッシュ）を覚えます。そのあとでファイルが変わったら「変更あり」になり、もう一度有効にするまで動きません。
+
+## plugin.toml
+
+```toml
+id = "task-markdown"          # 英小文字・数字・-（64 文字まで）。承認はこの ID で覚える
+name = "Markdown でコピー"     # 1〜60 文字
+version = "1.0.0"
+api = 1                       # 使う API の版。今は 1
+description = "タスクとサブタスクを Markdown のチェックリストにしてコピーする"
+permissions = ["read"]        # read・write
+wasm = "plugin.wasm"          # 省くと plugin.wasm。plugin.toml のフォルダーの中のファイル
+
+[[commands]]
+id = "copy"                   # 英小文字・数字・-
+title = "Markdown でコピー"    # メニューに出す名前
+on = "task"                   # task（タスクの右クリック）・workspace（ワークスペースの右クリック）
+
+[[settings]]                  # 設定の「プラグイン」のつまみのボタンで変える項目
+id = "due"                    # 英小文字・数字・-
+title = "期限を付ける"
+type = "toggle"               # toggle（オンとオフ）・text（文字、1000 文字まで）・select（options から選ぶ）
+default = true                # 省くと toggle はオフ、text は空、select は options の最初
+
+[[settings]]
+id = "bar"
+title = "進み具合の印"
+type = "select"
+options = ["■□", "●○"]
+
+[[fields]]                    # タスクの詳細の「説明」の下に出す欄
+id = "progress"
+title = "サブタスクの進み具合"
+
+[[columns]]                   # タスクの一覧（表）の右に足す列
+id = "subtasks"
+title = "サブタスク"
+
+[[tools]]                     # アプリの中の AI と MCP に出すツール
+name = "checklist"            # 英小文字・数字・_。AI と MCP には「<プラグインの id>__<name>」で出る
+description = "タスクとサブタスクを Markdown のチェックリストにする"
+[tools.input]                 # 引数の JSON Schema（type = "object"）。省くと引数なし
+type = "object"
+required = ["task_id"]
+[tools.input.properties.task_id]
+type = "string"
+```
+
+書いていない項目があると読み込みません。設定の「プラグイン」に、どのファイルの何が正しくないかが出ます。
+
+| 権限 | 呼べるツール |
+| --- | --- |
+| `read` | `list_` と `get_` で始まるもの |
+| `write` | それ以外（作る・書き換える・削除する） |
+
+PC のファイルを読むツール（`add_attachment`、`add_schedule_attachment`）と、アプリの中の AI だけのツール（シェル、GitHub、Slack）は呼べません。プラグインは、ファイルとネットワークにも触れられません。WASI は付けますが、フォルダーを渡さず、ネットワークも許しません（使えるのは時計と乱数など）。HTTP の関数は付けません。
+
+## 設定
+
+`[[settings]]` があるプラグインは、設定の「プラグイン」の行につまみのボタンが出ます。押すと設定の画面が開き、オンとオフはスイッチ、文字は入力欄（Enter か、ほかを押したときに保存）、選ぶものはメニューで変えます。値は変えた項目だけを保存するので、画面を開いている間に AI がほかの項目を変えても、古い値に戻しません。保存先はプラグインごとの設定 `plugins.values.<id>` です。
+
+設定の値は、どの関数の入力にも `settings`（項目の id → 値。保存していない項目は `default`）で渡ります。
+
+## 中身（ABI）
+
+WASM は、使うものの関数を出します。入力と出力は JSON です。出力にほかの項目があると失敗にします。
+
+| 関数 | いつ呼ぶか | 入力 | 出力 |
+| --- | --- | --- | --- |
+| `command` | 右クリックのコマンドを押したとき | `{"command": "<コマンドの id>", "task_id": "…", "settings": {…}}`（`on = "task"`）か `{"command": "…", "workspace_id": "…", "settings": {…}}`（`on = "workspace"`） | `{"notice": "画面に出す知らせ", "copy": "クリップボードに入れる文字"}`。どちらも省けます。空の出力でもかまいません |
+| `field` | 詳細を開いたとき、データが変わったとき | `{"field": "<欄の id>", "task_id": "…", "settings": {…}}` | `{"markdown": "欄に出す Markdown"}`。`null` か空なら欄を出しません |
+| `column` | 一覧を出したとき、一覧かデータが変わったとき | `{"column": "<列の id>", "task_ids": ["…"], "settings": {…}}`（今出ているタスク） | `{"values": {"<タスクの id>": "セルの文字（200 文字まで）"}}`。ないタスクのセルは空 |
+| `tool` | AI か MCP がツールを呼んだとき | `{"tool": "<ツールの name>", "args": {…}, "settings": {…}}` | ツールの結果として返す文字（ふつうは JSON）。空なら `{}` |
+
+詳細の欄と一覧の列は描くたびに作り直すので、`write` の権限があっても読むツールだけを呼べます。一覧の列は、表の幅に入る分だけ出し、入らない列は出しません。見出しにホバーすると、プラグインの名前が出ます。列を作れなかったときは、見出しが赤くなり、画面のエラーに理由が出ます。
+
+アプリの操作は、ホストの関数 `call_tool`（名前空間 `extism:host/user`）で行います。
+
+- 入力: `{"name": "get_task", "args": {"id": "…"}}`
+- 返事: `{"ok": <ツールの結果>}` か `{"error": "<文>"}`
+
+ツールの名前と引数は `malakt-mahoz api` で出せます。書き込みは、ツールの呼び出し 1 回ずつ元に戻す段になり（`Ctrl/⌘ + Z`）、変更履歴にはプラグインの名前が残ります。
+
+1 回の呼び出しは 5 秒（`call_tool` でアプリの返事を待つ間は数えません）、メモリ 64 MiB までで、超えたら止めます。コマンドが失敗したら、画面にプラグインの名前とコマンドと理由が出ます。欄が失敗したら、欄に理由が出ます。
+
+## 作り方
+
+Extism の PDK がある言語で作れます。見本は Rust です（[examples/plugins/task-markdown](../examples/plugins/task-markdown)）。
+
+```sh
+mise run plugin-example     # 見本をビルドして plugin.wasm を作り直す
+```
+
+| 言語 | PDK | WASM にするもの |
+| --- | --- | --- |
+| Rust | [extism-pdk](https://github.com/extism/rust-pdk) | `cargo build --target wasm32-unknown-unknown` |
+| Go | [go-pdk](https://github.com/extism/go-pdk) | [TinyGo](https://tinygo.org/)（`tinygo build -target wasip1 -buildmode=c-shared`）。ふつうの Go（1.24 以降、`GOOS=wasip1 go build -buildmode=c-shared`）でも作れるが、ファイルが大きくなる |
+| JavaScript | [js-pdk](https://github.com/extism/js-pdk) | `extism-js` |
+| ほか | Zig、C、AssemblyScript、.NET、Haskell | 各 PDK の手順 |
+
+## アプリの大きさ
+
+Extism（Wasmtime）を入れたことで、アプリの実行ファイルは約 15 MB 大きくなりました。コンパイルしたプラグインのキャッシュはディスクに置きません。
+
+## AI から
+
+アプリの中の AI は `list_plugins`、`run_plugin_command`、`set_plugin_enabled`、`plugin_folder`、`set_plugin_default_folder`、`set_plugin_setting` を使えます。有効にするときは承認の画面を出し、ユーザーが「有効にする」を押したときだけ有効になります。
+
+## プラグインのツール
+
+有効なプラグインの `[[tools]]` は、アプリの中の AI と MCP（`tools/list`）に `<プラグインの id>__<name>` の名前で出ます。説明の頭には「プラグイン「<name>」のツール。」が付きます。呼ばれると関数 `tool` が動き、その出力が AI と MCP への結果になります。プラグインが呼ぶツールは、ほかの関数と同じく権限の分だけです。
+
+- 毎日の声かけのような読むだけの実行と、MCP の読み取りのみの接続では、`write` の権限がないプラグインのツールだけを使えます
+- 無効にしたプラグインと、有効にしたあとでファイルが変わったプラグインのツールは出ません。呼ばれたら、そう返します

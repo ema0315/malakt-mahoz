@@ -1,0 +1,144 @@
+diff --git a/src/key_dispatch.rs b/src/key_dispatch.rs
+index c273f16..883c872 100644
+--- a/src/key_dispatch.rs
++++ b/src/key_dispatch.rs
+@@ -585,6 +585,11 @@ impl DispatchTree {
+         focus_path
+     }
+ 
++    /// Whether `entity` is a view drawn in this frame.
++    pub fn is_view(&self, entity: EntityId) -> bool {
++        self.view_node_ids.contains_key(&entity)
++    }
++
+     pub fn view_path_reversed(&self, view_id: EntityId) -> impl Iterator<Item = EntityId> {
+         let current_node_id = self.view_node_ids.get(&view_id).copied();
+ 
+diff --git a/src/view.rs b/src/view.rs
+index 9376a3e..afaf345 100644
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -493,6 +493,7 @@ impl<V: View> Element for ViewElement<V> {
+             paint_view(
+                 entity_id,
+                 self.cached_style.is_some(),
++                self.fit.is_none(),
+                 global_id,
+                 element,
+                 window,
+@@ -749,6 +750,9 @@ fn prepaint_component(
+ fn paint_view(
+     entity_id: EntityId,
+     cached: bool,
++    // Redraw the cached view when an entity it read changes. A fitted view is redrawn when
++    // its owner changes the epoch, or when it is notified.
++    redraw_on_reads: bool,
+     global_id: Option<&GlobalElementId>,
+     element: &mut Option<AnyElement>,
+     window: &mut Window,
+@@ -786,6 +790,16 @@ fn paint_view(
+ 
+                     let paint_end = window.paint_index();
+                     element_state.paint_range = paint_start..paint_end;
++                    if redraw_on_reads {
++                        for entity in &element_state.accessed_entities {
++                            window
++                                .next_frame
++                                .view_accesses
++                                .entry(*entity)
++                                .or_default()
++                                .push(entity_id);
++                        }
++                    }
+ 
+                     ((), element_state)
+                 },
+diff --git a/src/window.rs b/src/window.rs
+index 2662471..679dd65 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1064,6 +1064,9 @@ pub(crate) struct Frame {
+     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
+     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
+     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
++    /// For each entity, the cached views that read it while they were drawn (patched in:
++    /// a cached view is redrawn when an entity it read changes, see `invalidate_entities`).
++    pub(crate) view_accesses: FxHashMap<EntityId, SmallVec<[EntityId; 2]>>,
+     #[cfg(any(test, feature = "test-support"))]
+     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
+     #[cfg(any(test, feature = "test-support"))]
+@@ -1120,6 +1123,7 @@ impl Frame {
+             input_handlers: Vec::new(),
+             tooltip_requests: Vec::new(),
+             cursor_styles: Vec::new(),
++            view_accesses: FxHashMap::default(),
+ 
+             #[cfg(any(test, feature = "test-support"))]
+             debug_bounds: FxHashMap::default(),
+@@ -1144,6 +1148,7 @@ impl Frame {
+         self.input_handlers.clear();
+         self.tooltip_requests.clear();
+         self.cursor_styles.clear();
++        self.view_accesses.clear();
+         self.hitboxes.clear();
+         self.window_control_hitboxes.clear();
+         self.deferred_draws.clear();
+@@ -1273,6 +1278,9 @@ pub struct Window {
+     pub(crate) tooltip_bounds: Option<TooltipBounds>,
+     pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
+     pub(crate) dirty_views: FxHashSet<EntityId>,
++    /// Views that were themselves notified for this frame (not only marked dirty because a
++    /// descendant view was notified).
++    notified_views: FxHashSet<EntityId>,
+     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
+     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
+     focus_lost_path: SmallVec<[FocusId; 8]>,
+@@ -2475,6 +2483,7 @@ impl Window {
+             next_tooltip_id: TooltipId::default(),
+             tooltip_bounds: None,
+             dirty_views: FxHashSet::default(),
++            notified_views: FxHashSet::default(),
+             focus_listeners: SingleSubscriberSet::new(),
+             focus_lost_listeners: SingleSubscriberSet::new(),
+             focus_lost_path: SmallVec::new(),
+@@ -2576,6 +2585,13 @@ impl ContentMask<Pixels> {
+ }
+ 
+ impl Window {
++    /// Whether the view `view_id` is drawn again in this frame because a view inside it was
++    /// notified, and not because it was notified itself. Such a view may keep the last frame
++    /// of everything inside it that wasn't notified.
++    pub fn redrawn_for_descendant(&self, view_id: EntityId) -> bool {
++        self.dirty_views.contains(&view_id) && !self.notified_views.contains(&view_id)
++    }
++
+     fn mark_view_dirty(&mut self, view_id: EntityId) {
+         // Mark ancestor views as dirty. If already in the `dirty_views` set, then all its ancestors
+         // should already be dirty.
+@@ -3912,6 +3928,7 @@ impl Window {
+             }
+         }
+         self.dirty_views.clear();
++        self.notified_views.clear();
+         self.next_frame.window_active = self.active.get();
+ 
+         // Register requested input handler with the platform window.
+@@ -4039,7 +4056,18 @@ impl Window {
+     fn invalidate_entities(&mut self) {
+         let mut views = self.invalidator.take_views();
+         for entity in views.drain() {
++            self.notified_views.insert(entity);
+             self.mark_view_dirty(entity);
++            // An entity that isn't a view (a model, a keyed state) has no place in the
++            // dispatch tree: redraw the cached views that read it, so that they don't keep a
++            // frame drawn from its old contents. A view decides itself whom it notifies.
++            if !self.rendered_frame.dispatch_tree.is_view(entity)
++                && let Some(readers) = self.rendered_frame.view_accesses.get(&entity)
++            {
++                for reader in readers.clone() {
++                    self.mark_view_dirty(reader);
++                }
++            }
+         }
+         self.invalidator.replace_views(views);
+     }

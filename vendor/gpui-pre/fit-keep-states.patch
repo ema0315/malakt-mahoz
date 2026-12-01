@@ -1,0 +1,140 @@
+diff --git a/src/view.rs b/src/view.rs
+index 9b8ac3e..9376a3e 100644
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -1,7 +1,7 @@
+ use crate::{
+     AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, ContentMask, Context,
+     Element, ElementId, Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement,
+-    LayoutId, PaintIndex, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Style,
++    LayoutId, LineLayoutIndex, PaintIndex, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Style,
+     StyleRefinement, TextStyle, WeakEntity,
+ };
+ use crate::{Empty, Window};
+@@ -334,6 +334,34 @@ struct ViewElementState {
+     /// The entities the view accessed while it was last drawn, in any phase,
+     /// restored when its prepaint is reused so the window stays subscribed.
+     accessed_entities: FxHashSet<EntityId>,
++    /// What a view cached with [`ViewElement::fit`] kept while it rendered during layout:
++    /// the element states it read (animations, hover fades, scroll offsets) and its shaped
++    /// lines. Layout comes before `prepaint_range`, so reusing the prepaint alone would drop
++    /// them, and the view would start over (an animation playing again) when it renders next.
++    layout_kept: FitKept,
++}
++
++/// See [`ViewElementState::layout_kept`].
++#[derive(Default)]
++pub(crate) struct FitKept {
++    pub(crate) element_states: Vec<(GlobalElementId, TypeId)>,
++    pub(crate) line_layouts: Range<LineLayoutIndex>,
++}
++
++impl FitKept {
++    /// Carry what was kept into the frame being drawn, and point at where it is now.
++    fn reuse(&mut self, window: &mut Window) {
++        window
++            .next_frame
++            .accessed_element_states
++            .extend(self.element_states.iter().cloned());
++        let start = window.text_system().layout_index();
++        window
++            .text_system()
++            .reuse_layouts(self.line_layouts.clone());
++        let end = window.text_system().layout_index();
++        self.line_layouts = start..end;
++    }
+ }
+ 
+ struct ViewElementCacheKey {
+@@ -522,6 +550,8 @@ fn request_layout_view(
+                 }
+                 // Render now, measured from the contents
+                 let refreshing = mem::replace(&mut window.refreshing, true);
++                let states_start = window.next_frame.accessed_element_states.len();
++                let lines_start = window.text_system().layout_index();
+                 let ((element, layout_id), accessed) = cx.detect_accessed_entities(|cx| {
+                     let mut element = render(window, cx);
+                     let layout_id = element.request_layout(window, cx);
+@@ -529,6 +559,12 @@ fn request_layout_view(
+                 });
+                 window.refreshing = refreshing;
+                 window.fit_accessed.insert(entity_id, accessed);
++                let kept = FitKept {
++                    element_states: window.next_frame.accessed_element_states[states_start..]
++                        .to_vec(),
++                    line_layouts: lines_start..window.text_system().layout_index(),
++                };
++                window.fit_kept.insert(entity_id, kept);
+                 (layout_id, Some(element))
+             }
+             Some(style) if !caching_disabled => {
+@@ -598,6 +634,7 @@ fn prepaint_view(
+                     if let Some(rendered) = window.fit_accessed.remove(&entity_id) {
+                         accessed_entities.extend(rendered);
+                     }
++                    let layout_kept = window.fit_kept.remove(&entity_id).unwrap_or_default();
+                     (
+                         Some(element),
+                         ViewElementState {
+@@ -610,6 +647,7 @@ fn prepaint_view(
+                                 text_style,
+                                 opacity,
+                             },
++                            layout_kept,
+                         },
+                     )
+                 },
+@@ -640,6 +678,7 @@ fn prepaint_view(
+                     && !window.dirty_views.contains(&entity_id)
+                     && (!window.refreshing || (fit.is_some() && fit_keeps(entity_id, window)))
+                 {
++                    element_state.layout_kept.reuse(window);
+                     let prepaint_start = window.prepaint_index();
+                     window.reuse_prepaint(element_state.prepaint_range.clone());
+                     cx.entities
+@@ -685,6 +724,7 @@ fn prepaint_view(
+                             text_style,
+                             opacity,
+                         },
++                        layout_kept: FitKept::default(),
+                     },
+                 )
+             },
+diff --git a/src/window.rs b/src/window.rs
+index cb82ac2..2662471 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1054,7 +1054,7 @@ pub(crate) struct Frame {
+     pub(crate) focus: Option<FocusId>,
+     pub(crate) window_active: bool,
+     pub(crate) element_states: FxHashMap<(GlobalElementId, TypeId), ElementStateBox>,
+-    accessed_element_states: Vec<(GlobalElementId, TypeId)>,
++    pub(crate) accessed_element_states: Vec<(GlobalElementId, TypeId)>,
+     pub(crate) mouse_listeners: Vec<Option<AnyMouseListener>>,
+     pub(crate) dispatch_tree: DispatchTree,
+     pub(crate) scene: Scene,
+@@ -1315,6 +1315,8 @@ pub struct Window {
+     pub(crate) next_fit_sizes: FxHashMap<EntityId, (Size<Pixels>, u64)>,
+     /// Entities a fitted view accessed while it rendered during layout, for its prepaint.
+     pub(crate) fit_accessed: FxHashMap<EntityId, FxHashSet<EntityId>>,
++    /// What a fitted view kept while it rendered during layout, for its prepaint.
++    pub(crate) fit_kept: FxHashMap<EntityId, crate::view::FitKept>,
+     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
+     pub(crate) focus: Option<FocusId>,
+     focus_enabled: bool,
+@@ -2509,6 +2511,7 @@ impl Window {
+             fit_sizes: FxHashMap::default(),
+             next_fit_sizes: FxHashMap::default(),
+             fit_accessed: FxHashMap::default(),
++            fit_kept: FxHashMap::default(),
+             activation_observers: SingleSubscriberSet::new(),
+             focus: None,
+             focus_enabled: true,
+@@ -3995,6 +3998,7 @@ impl Window {
+         self.refreshed = false;
+         self.fit_sizes = mem::take(&mut self.next_fit_sizes);
+         self.fit_accessed.clear();
++        self.fit_kept.clear();
+         self.invalidator.set_phase(DrawPhase::None);
+         // Focus listeners may move focus (e.g. a dock forwarding focus to its active
+         // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so

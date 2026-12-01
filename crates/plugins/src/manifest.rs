@@ -1,0 +1,643 @@
+//! プラグインのマニフェスト（`plugin.toml`）。
+//!
+//! ```toml
+//! id = "task-markdown"
+//! name = "Markdown でコピー"
+//! version = "1.0.0"
+//! api = 1
+//! permissions = ["read"]
+//!
+//! [[commands]]
+//! id = "copy"
+//! title = "Markdown でコピー"
+//! on = "task"
+//!
+//! [[settings]]
+//! id = "due"
+//! title = "期限を付ける"
+//! type = "toggle"
+//! default = true
+//!
+//! [[fields]]
+//! id = "progress"
+//! title = "サブタスクの進み具合"
+//!
+//! [[columns]]
+//! id = "subtasks"
+//! title = "サブタスク"
+//!
+//! [[tools]]
+//! name = "checklist"
+//! description = "タスクを Markdown のチェックリストにする"
+//! [tools.input]
+//! type = "object"
+//! required = ["task_id"]
+//! [tools.input.properties.task_id]
+//! type = "string"
+//! ```
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+/// このアプリが読める API の版。マニフェストの `api` がこれと同じものだけを読む。
+pub const API_VERSION: u32 = 1;
+
+/// マニフェストのファイル名。
+pub const FILE: &str = "plugin.toml";
+
+/// `wasm` を省いたときのファイル名。
+pub const DEFAULT_WASM: &str = "plugin.wasm";
+
+/// プラグインに許すこと。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Permission {
+    /// `list_` / `get_` で始まるツール（読むだけ）
+    Read,
+    /// データベースを書き換えるツール
+    Write,
+}
+
+impl Permission {
+    pub fn code(self) -> &'static str {
+        match self {
+            Permission::Read => "read",
+            Permission::Write => "write",
+        }
+    }
+
+    pub fn parse(code: &str) -> Option<Self> {
+        match code {
+            "read" => Some(Permission::Read),
+            "write" => Some(Permission::Write),
+            _ => None,
+        }
+    }
+
+    /// 承認のモーダルに出す文。
+    pub fn label(self) -> &'static str {
+        match self {
+            Permission::Read => "タスク・ワークスペース・担当者・コメントを読む",
+            Permission::Write => {
+                "タスク・ワークスペース・担当者・コメントを作る・書き換える・削除する"
+            }
+        }
+    }
+}
+
+/// コマンドを出す場所。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    /// タスクの右クリックのメニュー。呼ぶときに `task_id` を渡す
+    Task,
+    /// ワークスペースの右クリックのメニュー。呼ぶときに `workspace_id` を渡す
+    Workspace,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Command {
+    pub id: String,
+    /// メニューに出す名前
+    pub title: String,
+    pub on: Place,
+}
+
+/// 設定の項目の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingKind {
+    /// 1 行の文字
+    Text,
+    /// オンとオフ
+    Toggle,
+    /// `options` から 1 つ選ぶ
+    Select,
+}
+
+/// 設定の「プラグイン」に出す項目。値はコマンド・欄・列・ツールを呼ぶたびに `settings` で渡す。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Setting {
+    pub id: String,
+    pub title: String,
+    #[serde(rename = "type")]
+    pub kind: SettingKind,
+    /// 最初の値。text は文字、toggle は true / false、select は `options` のどれか。
+    /// 省くと、空の文字・false・`options` の最初
+    #[serde(default)]
+    pub default: Option<Value>,
+    /// select の選択肢
+    #[serde(default)]
+    pub options: Vec<String>,
+}
+
+impl Setting {
+    /// 最初の値。
+    pub fn initial(&self) -> Value {
+        match (&self.default, self.kind) {
+            (Some(value), _) => value.clone(),
+            (None, SettingKind::Text) => json!(""),
+            (None, SettingKind::Toggle) => json!(false),
+            (None, SettingKind::Select) => json!(self.options.first().cloned().unwrap_or_default()),
+        }
+    }
+
+    /// 値がこの項目に入れられるものか。入れられないなら理由。
+    pub fn check(&self, value: &Value) -> Result<(), String> {
+        match (self.kind, value) {
+            (SettingKind::Text, Value::String(text)) if text.chars().count() <= MAX_TEXT_CHARS => {
+                Ok(())
+            }
+            (SettingKind::Text, Value::String(_)) => Err(format!(
+                "設定「{}」は {MAX_TEXT_CHARS} 文字までにしてください",
+                self.title
+            )),
+            (SettingKind::Text, _) => Err(format!("設定「{}」は文字にしてください", self.title)),
+            (SettingKind::Toggle, Value::Bool(_)) => Ok(()),
+            (SettingKind::Toggle, _) => Err(format!(
+                "設定「{}」は true か false にしてください",
+                self.title
+            )),
+            (SettingKind::Select, Value::String(text)) if self.options.contains(text) => Ok(()),
+            (SettingKind::Select, _) => Err(format!(
+                "設定「{}」は {} のどれかにしてください",
+                self.title,
+                self.options.join("・")
+            )),
+        }
+    }
+}
+
+/// タスクの詳細に出す、読むだけの欄。WASM の `field` が Markdown を返す。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Field {
+    pub id: String,
+    /// 欄の見出し
+    pub title: String,
+}
+
+/// 一覧（表）に足す列。WASM の `column` が、タスクごとの文字を返す。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Column {
+    pub id: String,
+    /// 列の見出し
+    pub title: String,
+}
+
+/// アプリの中の AI と MCP に出すツール。WASM の `tool` が結果を返す。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tool {
+    /// 英小文字・数字・`_`。AI と MCP には [`tool_name`] の名前で出す
+    pub name: String,
+    pub description: String,
+    /// 引数の JSON Schema（`type = "object"`）。省くと引数なし
+    #[serde(default = "empty_input")]
+    pub input: Value,
+}
+
+fn empty_input() -> Value {
+    json!({"type": "object", "properties": {}})
+}
+
+/// プラグインのツールを AI と MCP に出すときの名前。アプリのツールの名前には `__` がないので重ならない。
+pub fn tool_name(plugin: &str, tool: &str) -> String {
+    format!("{plugin}__{tool}")
+}
+
+/// [`tool_name`] の名前を、プラグインの ID とツールの名前に分ける。
+pub fn split_tool_name(name: &str) -> Option<(&str, &str)> {
+    name.split_once("__")
+        .filter(|(plugin, tool)| is_id(plugin) && is_tool(tool))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    /// プラグインの ID。英小文字・数字・`-`。承認はこの ID で覚える
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    /// 使う API の版
+    pub api: u32,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub permissions: Vec<Permission>,
+    /// WASM のファイル（マニフェストのフォルダーからの相対）
+    #[serde(default = "default_wasm")]
+    pub wasm: String,
+    #[serde(default)]
+    pub commands: Vec<Command>,
+    #[serde(default)]
+    pub settings: Vec<Setting>,
+    #[serde(default)]
+    pub fields: Vec<Field>,
+    #[serde(default)]
+    pub columns: Vec<Column>,
+    #[serde(default)]
+    pub tools: Vec<Tool>,
+}
+
+fn default_wasm() -> String {
+    DEFAULT_WASM.into()
+}
+
+const MAX_ID_CHARS: usize = 64;
+const MAX_NAME_CHARS: usize = 60;
+/// 文字の設定の値の長さ。
+pub const MAX_TEXT_CHARS: usize = 1000;
+/// AI のサービスが受け付けるツールの名前の長さ。
+pub const MAX_TOOL_NAME: usize = 64;
+const MAX_DESCRIPTION_CHARS: usize = 1000;
+
+fn is_tool(text: &str) -> bool {
+    text.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        && !text.ends_with('_')
+        && !text.contains("__")
+}
+
+/// 見出しや名前が 1〜60 文字か。
+fn titled(text: &str) -> bool {
+    let text = text.trim();
+    !text.is_empty() && text.chars().count() <= MAX_NAME_CHARS
+}
+
+fn is_id(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= MAX_ID_CHARS
+        && text
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !text.starts_with('-')
+}
+
+impl Manifest {
+    /// `plugin.toml` の中身を読む。正しくないところは、全部を並べて返す。
+    pub fn parse(text: &str) -> Result<Manifest, String> {
+        let mut manifest: Manifest = toml::from_str(text).map_err(|e| e.message().to_owned())?;
+        manifest.permissions.sort_unstable();
+        manifest.permissions.dedup();
+        let mut problems = Vec::new();
+        if !is_id(&manifest.id) {
+            problems.push(format!(
+                "id「{}」は英小文字・数字・- の {MAX_ID_CHARS} 文字までにしてください",
+                manifest.id
+            ));
+        }
+        let name = manifest.name.trim();
+        if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
+            problems.push(format!("name は 1〜{MAX_NAME_CHARS} 文字にしてください"));
+        }
+        if manifest.api != API_VERSION {
+            problems.push(format!(
+                "api {} には対応していません（このアプリは {API_VERSION}）",
+                manifest.api
+            ));
+        }
+        let wasm = std::path::Path::new(&manifest.wasm);
+        if wasm.is_absolute()
+            || wasm
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            problems.push(format!(
+                "wasm「{}」は、plugin.toml のフォルダーの中のファイルにしてください",
+                manifest.wasm
+            ));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for command in &manifest.commands {
+            if !is_id(&command.id) {
+                problems.push(format!(
+                    "コマンドの id「{}」は英小文字・数字・- にしてください",
+                    command.id
+                ));
+            } else if !seen.insert(command.id.as_str()) {
+                problems.push(format!("コマンドの id「{}」が 2 つあります", command.id));
+            }
+            let title = command.title.trim();
+            if title.is_empty() || title.chars().count() > MAX_NAME_CHARS {
+                problems.push(format!(
+                    "コマンド「{}」の title は 1〜{MAX_NAME_CHARS} 文字にしてください",
+                    command.id
+                ));
+            }
+        }
+        manifest.check_parts(&mut problems);
+        if problems.is_empty() {
+            Ok(manifest)
+        } else {
+            Err(problems.join("。"))
+        }
+    }
+
+    /// 設定の項目・欄・列・ツールを確かめる。
+    fn check_parts(&self, problems: &mut Vec<String>) {
+        let ids = |what: &str, list: Vec<(&str, &str)>, problems: &mut Vec<String>| {
+            let mut seen = std::collections::HashSet::new();
+            for (id, title) in list {
+                if !is_id(id) {
+                    problems.push(format!(
+                        "{what}の id「{id}」は英小文字・数字・- にしてください"
+                    ));
+                } else if !seen.insert(id) {
+                    problems.push(format!("{what}の id「{id}」が 2 つあります"));
+                }
+                if !titled(title) {
+                    problems.push(format!(
+                        "{what}「{id}」の title は 1〜{MAX_NAME_CHARS} 文字にしてください"
+                    ));
+                }
+            }
+        };
+        ids(
+            "設定",
+            self.settings
+                .iter()
+                .map(|s| (s.id.as_str(), s.title.as_str()))
+                .collect(),
+            problems,
+        );
+        ids(
+            "欄",
+            self.fields
+                .iter()
+                .map(|f| (f.id.as_str(), f.title.as_str()))
+                .collect(),
+            problems,
+        );
+        ids(
+            "列",
+            self.columns
+                .iter()
+                .map(|c| (c.id.as_str(), c.title.as_str()))
+                .collect(),
+            problems,
+        );
+        for setting in &self.settings {
+            match setting.kind {
+                SettingKind::Select => {
+                    let mut seen = std::collections::HashSet::new();
+                    if setting.options.is_empty() {
+                        problems.push(format!("設定「{}」の options がありません", setting.id));
+                    }
+                    for option in &setting.options {
+                        if option.trim().is_empty() || option.chars().count() > MAX_NAME_CHARS {
+                            problems.push(format!(
+                                "設定「{}」の options は 1〜{MAX_NAME_CHARS} 文字にしてください",
+                                setting.id
+                            ));
+                        } else if !seen.insert(option) {
+                            problems.push(format!(
+                                "設定「{}」の options に「{option}」が 2 つあります",
+                                setting.id
+                            ));
+                        }
+                    }
+                }
+                _ if !setting.options.is_empty() => problems.push(format!(
+                    "設定「{}」の options は type = \"select\" のときだけ書けます",
+                    setting.id
+                )),
+                _ => {}
+            }
+            if setting.default.is_some() {
+                if let Err(error) = setting.check(&setting.initial()) {
+                    problems.push(format!("default: {error}"));
+                }
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for tool in &self.tools {
+            if !is_tool(&tool.name) {
+                problems.push(format!(
+                    "ツールの name「{}」は英小文字で始め、英小文字・数字・_ にしてください（__ と、最後の _ は使えません）",
+                    tool.name
+                ));
+            } else if !seen.insert(tool.name.as_str()) {
+                problems.push(format!("ツールの name「{}」が 2 つあります", tool.name));
+            } else if tool_name(&self.id, &tool.name).len() > MAX_TOOL_NAME {
+                problems.push(format!(
+                    "ツール「{}」は、プラグインの id と合わせて {} 文字までにしてください（{}）",
+                    tool.name,
+                    MAX_TOOL_NAME - 2,
+                    tool_name(&self.id, &tool.name)
+                ));
+            }
+            let description = tool.description.trim();
+            if description.is_empty() || description.chars().count() > MAX_DESCRIPTION_CHARS {
+                problems.push(format!(
+                    "ツール「{}」の description は 1〜{MAX_DESCRIPTION_CHARS} 文字にしてください",
+                    tool.name
+                ));
+            }
+            if tool.input.get("type").and_then(Value::as_str) != Some("object") {
+                problems.push(format!(
+                    "ツール「{}」の input は type = \"object\" の JSON Schema にしてください",
+                    tool.name
+                ));
+            }
+        }
+    }
+
+    /// 設定の今の値。保存した値のうち、項目にあって入れられるものを使い、ほかは最初の値にする。
+    pub fn values(&self, saved: &Value) -> Value {
+        let mut out = serde_json::Map::new();
+        for setting in &self.settings {
+            let value = saved
+                .get(&setting.id)
+                .filter(|v| setting.check(v).is_ok())
+                .cloned()
+                .unwrap_or_else(|| setting.initial());
+            out.insert(setting.id.clone(), value);
+        }
+        Value::Object(out)
+    }
+
+    pub fn allows(&self, permission: Permission) -> bool {
+        self.permissions.contains(&permission)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GOOD: &str = r#"
+id = "task-markdown"
+name = "Markdown でコピー"
+version = "1.0.0"
+api = 1
+permissions = ["read", "read"]
+
+[[commands]]
+id = "copy"
+title = "Markdown でコピー"
+on = "task"
+"#;
+
+    #[test]
+    fn a_manifest_reads() {
+        let m = Manifest::parse(GOOD).unwrap();
+        assert_eq!(m.id, "task-markdown");
+        assert_eq!(m.permissions, [Permission::Read]);
+        assert_eq!(m.wasm, DEFAULT_WASM);
+        assert_eq!(m.commands[0].on, Place::Task);
+        assert!(m.allows(Permission::Read));
+        assert!(!m.allows(Permission::Write));
+    }
+
+    #[test]
+    fn every_problem_is_listed() {
+        let bad = r#"
+id = "Task Markdown"
+name = "x"
+version = "1"
+api = 2
+wasm = "../x.wasm"
+
+[[commands]]
+id = ""
+title = "x"
+on = "task"
+"#;
+        let error = Manifest::parse(bad).unwrap_err();
+        for part in ["Task Markdown", "api 2", "../x.wasm", "コマンドの id「」"] {
+            assert!(error.contains(part), "{part}: {error}");
+        }
+    }
+
+    const PARTS: &str = r#"
+[[settings]]
+id = "due"
+title = "らす恵沢を確"
+type = "toggle"
+default = true
+
+[[settings]]
+id = "mark"
+title = "排"
+type = "select"
+options = ["[x]", "✓"]
+
+[[settings]]
+id = "head"
+title = "使しそ"
+type = "text"
+
+[[fields]]
+id = "progress"
+title = "国民との"
+
+[[columns]]
+id = "subtasks"
+title = "サブタスク"
+
+[[tools]]
+name = "checklist"
+description = "チェックリストにする"
+[tools.input]
+type = "object"
+required = ["task_id"]
+[tools.input.properties.task_id]
+type = "string"
+"#;
+
+    #[test]
+    fn settings_fields_columns_and_tools_read() {
+        let m = Manifest::parse(&format!("{GOOD}{PARTS}")).unwrap();
+        assert_eq!(m.settings.len(), 3);
+        assert_eq!(m.settings[0].initial(), json!(true));
+        assert_eq!(m.settings[1].initial(), json!("[x]"));
+        assert_eq!(m.settings[2].initial(), json!(""));
+        assert_eq!(m.fields[0].title, "国民との");
+        assert_eq!(m.columns[0].id, "subtasks");
+        assert_eq!(
+            m.tools[0].input,
+            json!({"type": "object", "required": ["task_id"], "properties": {"task_id": {"type": "string"}}})
+        );
+        // 保存した値のうち、入れられないものは最初の値にする
+        assert_eq!(
+            m.values(&json!({"due": false, "mark": "?", "head": "## 今日", "gone": 1})),
+            json!({"due": false, "mark": "[x]", "head": "## 今日"})
+        );
+        assert_eq!(tool_name(&m.id, "checklist"), "task-markdown__checklist");
+        assert_eq!(
+            split_tool_name("task-markdown__checklist"),
+            Some(("task-markdown", "checklist"))
+        );
+        assert_eq!(split_tool_name("list_tasks"), None);
+        assert_eq!(split_tool_name("plugin_folder"), None);
+    }
+
+    #[test]
+    fn wrong_parts_are_listed() {
+        let bad = r#"
+[[settings]]
+id = "x"
+title = "x"
+type = "select"
+
+[[settings]]
+id = "y"
+title = "y"
+type = "toggle"
+default = "はい"
+options = ["a"]
+
+[[fields]]
+id = "f"
+title = ""
+
+[[columns]]
+id = "c"
+title = "c"
+
+[[columns]]
+id = "c"
+title = "c"
+
+[[tools]]
+name = "Bad__name"
+description = ""
+
+[[tools]]
+name = "ok"
+description = "d"
+input = { type = "string" }
+"#;
+        let error = Manifest::parse(&format!("{GOOD}{bad}")).unwrap_err();
+        for part in [
+            "設定「x」の options がありません",
+            "設定「y」の options は",
+            "true か false",
+            "欄「f」の title",
+            "列の id「c」が 2 つ",
+            "ツールの name「Bad__name」",
+            "description",
+            "ツール「ok」の input",
+        ] {
+            assert!(error.contains(part), "{part}: {error}");
+        }
+        let long = format!(
+            "{GOOD}\n[[tools]]\nname = \"{}\"\ndescription = \"d\"\n",
+            "a".repeat(60)
+        );
+        assert!(Manifest::parse(&long).unwrap_err().contains("文字までに"));
+    }
+
+    #[test]
+    fn unknown_fields_and_places_are_errors() {
+        assert!(Manifest::parse(&format!("{GOOD}\n[extra]\nx = 1\n")).is_err());
+        assert!(Manifest::parse(&GOOD.replace("on = \"task\"", "on = \"menu\"")).is_err());
+        assert!(Manifest::parse(&GOOD.replace("\"read\", \"read\"", "\"net\"")).is_err());
+    }
+}
