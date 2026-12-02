@@ -774,6 +774,12 @@ impl ipc::Shared for Session {
                     })
                 })
                 .collect();
+            let answered: Vec<EntityId> = self
+                .guests
+                .iter()
+                .flat_map(|g| std::iter::once(g.session.entity_id()).chain(g.aliases.clone()))
+                .collect();
+            self.asked_guests.retain(|id| !answered.contains(id));
         }
         if let Some(parallel) = ipc::field::<Vec<ParallelShown>>(&fields, "parallel") {
             self.parallel = parallel
@@ -1121,6 +1127,7 @@ impl Session {
     pub(crate) fn mirror_guest(
         &mut self,
         existing: Option<Entity<Session>>,
+        bot: Option<String>,
         cmd: impl FnOnce(String) -> Cmd,
         cx: &mut Context<Self>,
     ) -> Entity<Session> {
@@ -1133,8 +1140,15 @@ impl Session {
                     .unwrap_or_default();
                 (key, session)
             }
-            None => new_mirror(cx),
+            None => {
+                let (key, session) = new_mirror(cx);
+                session.update(cx, |m, _| m.bot = bot);
+                (key, session)
+            }
         };
+        if !self.holds_guest(&session) {
+            self.asked_guests.push(session.entity_id());
+        }
         let cmd = cmd(key);
         self.ask_owner(cx, || cmd);
         session
