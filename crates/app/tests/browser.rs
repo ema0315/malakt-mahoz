@@ -4199,7 +4199,7 @@ fn a_link_opens_in_the_shell_window_already_open_in_another_process(
 }
 
 #[gpui_kit::test]
-fn a_link_in_a_bots_window_of_another_process_opens_in_the_main_window(
+fn a_link_in_a_bots_window_of_another_process_opens_in_the_shell_of_a_task_window(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
 ) {

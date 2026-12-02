@@ -74,6 +74,9 @@ pub fn serve(cx: &mut App) {
     crate::session::serve_children(cx);
     ipc::on_window(
         |note, from, cx| {
+            if note.get("closed_window").is_some() || note.get("closed").is_some() {
+                crate::quit_if_no_windows(cx);
+            }
             if let Some(from) = from {
                 if crate::session::take_from_child(&note, from, cx) {
                     return;

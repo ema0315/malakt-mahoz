@@ -335,7 +335,7 @@ impl Downloads {
         if crate::ipc::call(KEY, &cmd, cx) {
             Ok(())
         } else {
-            Err("ダウンロードの操作を、メインのウィンドウに送れませんでした".to_owned())
+            Err("ダウンロードの操作を、最初に起動したプロセスに送れませんでした".to_owned())
         }
     }
 

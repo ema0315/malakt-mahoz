@@ -4232,11 +4232,26 @@ fn issues_and_prs_in_a_reply_are_chips_that_open_the_task(cx: &mut TestAppContex
             .within(("ai-assistant", 3usize))
             .click(("ref-chip", 0usize), cx)
     });
-    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(titled.as_str())));
+    let here = frame_of(cx, chat_window);
+    cx.update(|cx| assert_eq!(here.read(cx).panel.as_deref(), Some(titled.as_str())));
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(linked.as_str())));
+    ui(cx, chat_window, |window, _| {
+        assert!(window.find("detail-menu").visible());
+    });
+}
+
+fn frame_of(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Entity<MainView> {
+    cx.update(|cx| {
+        handle
+            .downcast::<gpui_kit::base::Root>()
+            .and_then(|root| root.read(cx).ok())
+            .and_then(|root| root.view().clone().downcast::<MainView>().ok())
+            .expect("ウィンドウの根")
+    })
 }
 
 #[gpui_kit::test]
-fn a_task_chip_in_a_chat_window_opens_the_task_in_the_main_window(cx: &mut TestAppContext) {
+fn a_task_chip_in_a_chat_window_opens_the_task_in_that_window(cx: &mut TestAppContext) {
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();
     let (window, view) = open(cx, wide());
@@ -4265,7 +4280,9 @@ fn a_task_chip_in_a_chat_window_opens_the_task_in_the_main_window(cx: &mut TestA
     ui(cx, chat_window, |window, cx| {
         window.click(("task-chip", 0usize), cx)
     });
-    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
+    let here = frame_of(cx, chat_window);
+    cx.update(|cx| assert_eq!(here.read(cx).panel.as_deref(), Some(task.as_str())));
+    cx.update(|cx| assert_eq!(view.read(cx).panel, None));
 }
 
 #[gpui_kit::test]
@@ -4868,10 +4885,10 @@ fn edits_made_during_an_update_are_not_undone(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn windows_closed_with_the_main_window_are_remembered(cx: &mut TestAppContext) {
+fn windows_open_at_quit_are_remembered(cx: &mut TestAppContext) {
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();
-    cx.update(malakt_mahoz::quit_when_main_closes);
+    cx.update(malakt_mahoz::quit_when_last_window_closes);
     let (window, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     open_chat(cx, window, &view);
     open_shell(cx, window);
@@ -4891,9 +4908,11 @@ fn windows_closed_with_the_main_window_are_remembered(cx: &mut TestAppContext) {
     cx.update_window(window, |_, window, _| window.remove_window())
         .unwrap();
     cx.run_until_parked();
-    assert_eq!(cx.update(|cx| cx.windows().len()), 0);
-    assert!(cx.update_window(chat_window, |_, _, _| ()).is_err());
-    assert!(cx.update_window(shell_window, |_, _, _| ()).is_err());
+    assert_eq!(cx.update(|cx| cx.windows().len()), 2);
+    assert!(cx.update_window(chat_window, |_, _, _| ()).is_ok());
+    assert!(cx.update_window(shell_window, |_, _, _| ()).is_ok());
+    cx.update(malakt_mahoz::quit_app);
+    cx.run_until_parked();
 
     let saved = cx.update(|cx| {
         let store = &db::shared(cx).read(cx).store;
@@ -6569,11 +6588,7 @@ fn workspaces_and_tasks_are_dropped_on_bots_in_panes_and_other_windows(cx: &mut 
     ui(cx, bots, |_, _| {});
     let chat = cx
         .update_window(bots, |_, window, cx| {
-            window
-                .root::<gpui_kit::base::Root>()
-                .flatten()
-                .and_then(|root| root.read(cx).view().clone().downcast::<AiPane>().ok())
-                .expect("bots のウィンドウ")
+            malakt_mahoz::window_pane(window, cx).expect("bots のウィンドウ")
         })
         .unwrap();
     let mut input = None;
@@ -11436,11 +11451,7 @@ fn the_bot_window_splits_into_panes_with_ctrl_b(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     let chat: Entity<AiPane> = cx
         .update_window(window, |_, window, cx| {
-            window
-                .root::<gpui_kit::base::Root>()
-                .flatten()
-                .and_then(|root| root.read(cx).view().clone().downcast().ok())
-                .expect("AI bot のウィンドウ")
+            malakt_mahoz::window_pane(window, cx).expect("AI bot のウィンドウ")
         })
         .unwrap();
     cx.update_window(window, |_, window, cx| {
@@ -11786,11 +11797,7 @@ fn the_window_chat_stays_while_its_heir_is_shown_twice(cx: &mut TestAppContext) 
     ui(cx, window, |_, _| {});
     let chat: Entity<AiPane> = cx
         .update_window(window, |_, window, cx| {
-            window
-                .root::<gpui_kit::base::Root>()
-                .flatten()
-                .and_then(|root| root.read(cx).view().clone().downcast().ok())
-                .expect("AI bot のウィンドウ")
+            malakt_mahoz::window_pane(window, cx).expect("AI bot のウィンドウ")
         })
         .unwrap();
     let panes = cx
@@ -12190,11 +12197,7 @@ fn the_chat_list_in_the_bots_window_talks_to_a_bot(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     let chat: Entity<AiPane> = cx
         .update_window(window, |_, window, cx| {
-            window
-                .root::<gpui_kit::base::Root>()
-                .flatten()
-                .and_then(|root| root.read(cx).view().clone().downcast().ok())
-                .expect("AI bot のウィンドウ")
+            malakt_mahoz::window_pane(window, cx).expect("AI bot のウィンドウ")
         })
         .unwrap();
     let panes = cx
@@ -12418,7 +12421,7 @@ fn a_chat_in_another_process_window_works_like_the_main_one(
 }
 
 #[gpui_kit::test]
-fn a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_the_main_window(
+fn a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_that_window(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
 ) {
@@ -12426,7 +12429,7 @@ fn a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_the_main_wi
     let path = dir.path().join("data.sqlite3");
     let world = start_with(a, Store::open(&path).unwrap());
     world.keys.set(Provider::Claude, "k").unwrap();
-    let (main_window, view) = open(a, wide());
+    let (_main_window, view) = open(a, wide());
     let task = new_task(a, "信義に信頼して");
     world.reply(text_reply("は正当に選挙された。"));
     wait(a, "AI 者を通じて行", |s| {
@@ -12458,8 +12461,10 @@ fn a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_the_main_wi
         window.click(("task-chip", 0usize), cx)
     });
     pump(a, b);
-    a.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
-    assert_eq!(a.update(|cx| cx.active_window()), Some(main_window));
+    ui(b, bots, |_, _| {});
+    let frame = frame_of(b, bots);
+    b.update(|cx| assert_eq!(frame.read(cx).panel.as_deref(), Some(task.as_str())));
+    a.update(|cx| assert_eq!(view.read(cx).panel, None));
 }
 
 fn comment_on_detail(
