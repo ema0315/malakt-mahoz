@@ -149,6 +149,13 @@ pub fn untuck(cx: &mut App) -> Vec<AnyWindowHandle> {
     tucked.into_iter().filter(|w| open.contains(w)).collect()
 }
 
+pub fn keeps_sidebar(window: AnyWindowHandle, cx: &App) -> bool {
+    match main_window(cx) {
+        Some(main) => main == window,
+        None => !ipc::is_child(cx),
+    }
+}
+
 pub fn main_closed(cx: &mut App) -> bool {
     let main = cx.default_global::<Sessions>().main;
     main.is_some_and(|(_, window)| !cx.windows().contains(&window))
