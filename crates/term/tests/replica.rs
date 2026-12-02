@@ -26,7 +26,7 @@ fn same(b: &malakt_term::Snapshot, a: &malakt_term::Snapshot) {
         (0..a.cells.len().max(b.cells.len())).find(|&ix| a.cells.get(ix) != b.cells.get(ix))
     {
         panic!(
-            "{at} 念願（{} 行 {} 桁）決意しここに: {:?} と {:?}\n{}",
+            "{at} もの（{} 行 {} 桁）たから別段恐: {:?} と {:?}\n{}",
             at / a.cols,
             at % a.cols,
             b.cells.get(at),
@@ -62,21 +62,21 @@ fn a_replica_started_from_a_dump_shows_the_same_screen() {
     for n in 0..30 {
         out.push_str(&format!("行 {n}\r\n"));
     }
-    out.push_str("\x1b[1;31mりこの憲\x1b[0m \x1b[2;3;4mび詔勅を排除する\x1b[0m\r\n");
-    out.push_str("\x1b[38;5;208m256色\x1b[48;2;10;20;30m RGB の背景 \x1b[0m\x1b[7m本国\x1b[0m\r\n");
+    out.push_str("\x1b[1;31m段恐ろし\x1b[0m \x1b[2;3;4mニャー泣いていた\x1b[0m\r\n");
+    out.push_str("\x1b[38;5;208m256色\x1b[48;2;10;20;30m RGB の背景 \x1b[0m\x1b[7mそれ\x1b[0m\r\n");
     out.push_str(
-        "\x1b[4:3;58;2;255;0;0m全と\x1b[0m \x1b[21mれを\x1b[0m \x1b[9m取り消し\x1b[0m\r\n",
+        "\x1b[4:3;58;2;255;0;0mした\x1b[0m \x1b[21mめて\x1b[0m \x1b[9m取り消し\x1b[0m\r\n",
     );
-    out.push_str("0123456789012345678本国民は恒久の平和を念願し人間\r\n");
+    out.push_str("0123456789012345678それは書生という人間中で一番獰\r\n");
     out.push_str(
-        "か\u{3099}れ\u{3099} \x1b]8;;https://ij8nrifm.example/\x1b\\リンク\x1b]8;;\x1b\\ がこ\r\n",
+        "か\u{3099}れ\u{3099} \x1b]8;;https://ij8nrifm.example/\x1b\\リンク\x1b]8;;\x1b\\ るし\r\n",
     );
     out.push_str("\x1b[44m\x1b[K\x1b[0m\r\n");
     out.push_str("\x1b[3;5H\x1b[32m\x1b[?2004h\x1b[?1h\x1b[?1002h\x1b[?1006h\x1b[5 q");
     let (a, _) = replica_of(20, 8, out.as_bytes());
     let b = same_after_dump(&a);
     for t in [&a, &b] {
-        t.feed(Feed::Bytes("福利は".as_bytes()));
+        t.feed(Feed::Bytes("いとも".as_bytes()));
     }
     assert_eq!(b.snapshot(), a.snapshot());
     assert_eq!(b.check(), a.check());
@@ -172,8 +172,8 @@ fn a_replica_follows_a_real_shell_and_types_into_it() {
         program: "/bin/sh".into(),
         args: vec![
             "-c".into(),
-            "printf '\\033[1;32m沢を\\033[0m\\n'; for n in 1 2 3 4 5 6 7 8 9 10 11 12; do echo \"行 $n\"; done; \
-             read line; echo \"つて自:$line\"; read wait; stty size; read end"
+            "printf '\\033[1;32m憶し\\033[0m\\n'; for n in 1 2 3 4 5 6 7 8 9 10 11 12; do echo \"行 $n\"; done; \
+             read line; echo \"たかと:$line\"; read wait; stty size; read end"
                 .into(),
         ],
         cols: 40,
@@ -218,23 +218,23 @@ fn a_replica_follows_a_real_shell_and_types_into_it() {
             }
             assert!(
                 started.elapsed() < Duration::from_secs(20),
-                "{what} も国政は国。係を支:\n{}\nの公:\n{}",
+                "{what} 捕えて煮て。した感:\n{}\nと浮:\n{}",
                 owner.snapshot().text(),
                 replica.snapshot().text()
             );
             std::thread::sleep(Duration::from_millis(20));
         }
     };
-    settle("を念願し人間相互の", &|t| {
+    settle("所でニャーニャー泣", &|t| {
         t.snapshot().text().contains("行 12")
     });
-    replica.input("法法\r");
-    settle("理想を深く自覚す", &|t| {
-        t.snapshot().text().contains("つて自:法法")
+    replica.input("恐ろ\r");
+    settle("いとも思わなかっ", &|t| {
+        t.snapshot().text().contains("たかと:恐ろ")
     });
     replica.resize(50, 8, (8, 16));
     replica.input("\r");
-    settle("の安全と生存を", &|t| {
+    settle("とそれは書生と", &|t| {
         t.snapshot().text().contains("8 50")
     });
     assert_eq!(replica.snapshot(), owner.snapshot());
@@ -244,16 +244,16 @@ fn a_replica_follows_a_real_shell_and_types_into_it() {
 #[test]
 fn a_replica_keeps_underline_kinds_bright_colors_and_keypad_mode() {
     let mut out = String::new();
-    out.push_str("\x1b[4:2m日本\x1b[0m \x1b[4:4m国民\x1b[0m \x1b[4:5m正当\x1b[0m\r\n");
-    out.push_str("\x1b[91;102m選挙\x1b[0m \x1b[38;5;99;48;5;17m国会\x1b[0m\r\n");
-    out.push_str("\x1b]8;id=q7;https://q7xk2mvp.example/\x1b\\代表者\r\n子孫\x1b]8;;\x1b\\\r\n");
+    out.push_str("\x1b[4:2mうの\x1b[0m \x1b[4:4mてい\x1b[0m \x1b[4:5m感じ\x1b[0m\r\n");
+    out.push_str("\x1b[91;102m彼の\x1b[0m \x1b[38;5;99;48;5;17mだ彼\x1b[0m\r\n");
+    out.push_str("\x1b]8;id=q7;https://q7xk2mvp.example/\x1b\\から別\r\nえて\x1b]8;;\x1b\\\r\n");
     out.push_str("\x1b]8;;https://q7xk2mvp.example/a\x1b\\");
     out.push_str("\x1b=\x1b[3 q");
     let (a, _) = replica_of(24, 6, out.as_bytes());
     let b = same_after_dump(&a);
     assert_eq!(b.dump(), a.dump());
     for t in [&a, &b] {
-        t.feed(Feed::Bytes("福利".as_bytes()));
+        t.feed(Feed::Bytes("人間".as_bytes()));
     }
     assert_eq!(b.snapshot(), a.snapshot());
     assert_eq!(b.check(), a.check());
@@ -377,7 +377,7 @@ fn two_replicas_of_one_terminal_scroll_and_select_on_their_own() {
     for n in 0..20 {
         text.push_str(&format!("{n}\r\n"));
     }
-    text.push_str("国民の厳粛な信託");
+    text.push_str("猫である名前はま");
     let (owner, _) = replica_of(20, 5, text.as_bytes());
     let dump = owner.dump();
     let (left, _) = replica_of(dump.cols, dump.rows, &dump.bytes);
@@ -392,9 +392,9 @@ fn two_replicas_of_one_terminal_scroll_and_select_on_their_own() {
     right.clear_selection();
     assert!(left.selected_text().is_some());
     for t in [&left, &right] {
-        t.feed(Feed::Bytes("\r\nによる".as_bytes()));
+        t.feed(Feed::Bytes("\r\nでも薄".as_bytes()));
     }
-    assert!(right.snapshot().text().ends_with("による"));
+    assert!(right.snapshot().text().ends_with("でも薄"));
     left.to_bottom();
     assert_eq!(left.snapshot().text(), right.snapshot().text());
     assert_eq!(left.check(), right.check());

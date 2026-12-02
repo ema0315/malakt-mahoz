@@ -568,23 +568,23 @@ mod tests {
         let s = snapshot(
             "https://gitlab.com/g/p/-/merge_requests/2",
             &[
-                json!({"title": "うと決意したわ", "state": "opened", "draft": true}),
+                json!({"title": "当時は何という", "state": "opened", "draft": true}),
                 json!([
-                    {"author": {"username": "epjomkef"}, "created_at": "2026-11-25T10:00:00.000Z", "body": "自覚する", "system": false},
+                    {"author": {"username": "epjomkef"}, "created_at": "2026-11-25T10:00:00.000Z", "body": "ーニャー", "system": false},
                     {"author": {"username": "hiuc3lgt"}, "created_at": "2026-11-25T09:00:00.000+09:00", "body": "added 1 commit", "system": true},
-                    {"author": {"username": "epjomkef"}, "created_at": "2026-11-25T11:00:00Z", "body": "None を支配する", "system": false,
+                    {"author": {"username": "epjomkef"}, "created_at": "2026-11-25T11:00:00Z", "body": "None は記憶して", "system": false,
                      "type": "DiffNote", "position": {"new_path": "src/a.rs", "new_line": 12}},
                 ]),
             ],
         );
-        assert_eq!(s.title, "うと決意したわ");
+        assert_eq!(s.title, "当時は何という");
         assert_eq!(s.state, "オープン・下書き");
         assert_eq!(
             whats(&s),
             vec![
                 "2026-11-25T00:00:00Z hiuc3lgt 記録: added 1 commit",
-                "2026-11-25T10:00:00Z epjomkef コメント: 自覚する",
-                "2026-11-25T11:00:00Z epjomkef コードへのコメント（src/a.rs:12）: None を支配する",
+                "2026-11-25T10:00:00Z epjomkef コメント: ーニャー",
+                "2026-11-25T11:00:00Z epjomkef コードへのコメント（src/a.rs:12）: None は記憶して",
             ]
         );
         let merged = snapshot(
@@ -606,14 +606,14 @@ mod tests {
             &[
                 json!({"title": "t", "state": "opened"}),
                 json!([
-                    {"author": {"username": "b6tyq0ze"}, "created_at": "2026-11-25T11:00:00Z", "body": "恒久の平和", "system": false,
+                    {"author": {"username": "b6tyq0ze"}, "created_at": "2026-11-25T11:00:00Z", "body": "かしその当", "system": false,
                      "type": "DiffNote", "position": {"new_path": "src/r2vh.rs", "new_line": null, "old_line": 41}},
                 ]),
             ],
         );
         assert_eq!(
             whats(&s),
-            vec!["2026-11-25T11:00:00Z b6tyq0ze コードへのコメント（src/r2vh.rs:41）: 恒久の平和"]
+            vec!["2026-11-25T11:00:00Z b6tyq0ze コードへのコメント（src/r2vh.rs:41）: かしその当"]
         );
     }
 
@@ -638,7 +638,7 @@ mod tests {
         let issue = snapshot(
             "https://codeberg.org/o/r/issues/5",
             &[
-                json!({"title": "よつて", "state": "closed", "closed_at": "2026-11-26T00:00:00Z"}),
+                json!({"title": "ある吾", "state": "closed", "closed_at": "2026-11-26T00:00:00Z"}),
                 json!([]),
             ],
         );
@@ -654,7 +654,7 @@ mod tests {
                 json!({"title": "れは", "state": "DECLINED"}),
                 json!({"values": [
                     {"user": {"display_name": "Hiuc3lgt"}, "created_on": "2026-11-30T01:00:00.123456+00:00", "content": {"raw": "いいね"}},
-                    {"user": {"display_name": "Hiuc3lgt"}, "created_on": "2026-11-30T02:00:00+00:00", "content": {"raw": "国全土"}, "deleted": true},
+                    {"user": {"display_name": "Hiuc3lgt"}, "created_on": "2026-11-30T02:00:00+00:00", "content": {"raw": "ニャー"}, "deleted": true},
                     {"user": {"display_name": "Y882874c"}, "created_on": "2026-11-30T03:00:00+00:00", "content": {"raw": "ここ"},
                      "inline": {"path": "a.py", "to": null, "from": 4}},
                 ]}),
@@ -687,7 +687,7 @@ mod tests {
                 json!({"values": [
                     {"action": "APPROVED", "createdDate": 1_764_464_400_000_i64, "user": {"displayName": "Quiwsfox"}},
                     {"action": "COMMENTED", "createdDate": 1_764_460_800_000_i64, "user": {"displayName": "Quiwsfox"},
-                     "comment": {"text": "恵沢を確保し"}, "commentAnchor": {"path": "b.rs", "line": 3}},
+                     "comment": {"text": "という話であ"}, "commentAnchor": {"path": "b.rs", "line": 3}},
                     {"action": "UPDATED", "createdDate": 1_764_457_200_000_i64, "user": {"displayName": "Quiwsfox"}},
                 ]}),
             ],
@@ -696,7 +696,7 @@ mod tests {
         assert_eq!(
             whats(&s),
             vec![
-                "2025-11-30T00:00:00Z Quiwsfox コードへのコメント（b.rs:3）: 恵沢を確保し",
+                "2025-11-30T00:00:00Z Quiwsfox コードへのコメント（b.rs:3）: という話であ",
                 "2025-11-30T01:00:00Z Quiwsfox レビュー（承認）: ",
             ]
         );
@@ -711,13 +711,13 @@ mod tests {
                 json!({"value": [
                     {"threadContext": {"filePath": "/src/m5je.rs", "rightFileStart": null, "leftFileStart": {"line": 19}},
                      "comments": [{"author": {"displayName": "Jx7cv2nd"}, "publishedDate": "2026-11-25T00:00:00Z",
-                                   "content": "崇高な理想", "commentType": "text"}]},
+                                   "content": "かもあとで", "commentType": "text"}]},
                 ]}),
             ],
         );
         assert_eq!(
             whats(&s),
-            vec!["2026-11-25T00:00:00Z Jx7cv2nd コードへのコメント（src/m5je.rs:19）: 崇高な理想"]
+            vec!["2026-11-25T00:00:00Z Jx7cv2nd コードへのコメント（src/m5je.rs:19）: かもあとで"]
         );
     }
 
@@ -732,9 +732,9 @@ mod tests {
                                    "content": "Nm1ppzxp voted 10", "commentType": "system"}]},
                     {"threadContext": {"filePath": "/src/c.rs", "rightFileStart": {"line": 7}},
                      "comments": [{"author": {"displayName": "Nm1ppzxp"}, "publishedDate": "2026-11-25T00:00:00Z",
-                                   "content": "て自由のもた", "commentType": "text"}]},
+                                   "content": "ある名前はま", "commentType": "text"}]},
                     {"isDeleted": true, "comments": [{"author": {"displayName": "Nm1ppzxp"},
-                     "publishedDate": "2026-11-25T01:00:00Z", "content": "国全土", "commentType": "text"}]},
+                     "publishedDate": "2026-11-25T01:00:00Z", "content": "ニャー", "commentType": "text"}]},
                 ]}),
             ],
         );
@@ -742,7 +742,7 @@ mod tests {
         assert_eq!(
             whats(&s),
             vec![
-                "2026-11-25T00:00:00Z Nm1ppzxp コードへのコメント（src/c.rs:7）: て自由のもた",
+                "2026-11-25T00:00:00Z Nm1ppzxp コードへのコメント（src/c.rs:7）: ある名前はま",
                 "2026-11-26T00:00:00Z Nm1ppzxp 記録: Nm1ppzxp voted 10",
                 "2026-11-27T00:00:00Z  マージ: ",
             ]
@@ -750,17 +750,17 @@ mod tests {
         let item = snapshot(
             "https://dev.azure.com/org/proj/_workitems/edit/7",
             &[json!({"fields": {
-                "System.Title": "沢を確保し", "System.State": "Resolved",
+                "System.Title": "というもの", "System.State": "Resolved",
                 "System.ChangedDate": "2026-11-28T09:30:00.5Z",
                 "System.ChangedBy": {"displayName": "Nm1ppzxp G2pqglnh"},
-                "System.History": "<div>を宣言しこ&nbsp;確認してください</div>",
+                "System.History": "<div>も思わなか&nbsp;確認してください</div>",
             }})],
         );
-        assert_eq!(item.title, "沢を確保し");
+        assert_eq!(item.title, "というもの");
         assert_eq!(item.state, "Resolved");
         assert_eq!(
             whats(&item),
-            vec!["2026-11-28T09:30:00Z Nm1ppzxp G2pqglnh 更新: を宣言しこ 確認してください"]
+            vec!["2026-11-28T09:30:00Z Nm1ppzxp G2pqglnh 更新: も思わなか 確認してください"]
         );
     }
 
@@ -789,14 +789,14 @@ mod tests {
                 json!({"title": "t", "state": "closed"}),
                 json!([
                     {"author": {"username": "a"}, "created_at": "2026-11-25T10:00:00Z", "body": "前から"},
-                    {"author": {"username": "b"}, "created_at": "2026-11-26T10:00:00.000Z", "body": "相互の関"},
+                    {"author": {"username": "b"}, "created_at": "2026-11-26T10:00:00.000Z", "body": "ーニャー"},
                 ]),
             ],
         );
         let progress = next.since(&mark).unwrap();
         assert_eq!(progress.was.as_deref(), Some("オープン"));
         assert_eq!(progress.events.len(), 1);
-        assert_eq!(progress.events[0].body, "相互の関");
+        assert_eq!(progress.events[0].body, "ーニャー");
     }
 
     #[test]

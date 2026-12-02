@@ -638,7 +638,7 @@ mod tests {
                 "me" => "かなで".into(),
                 "p1" => "zcqb7stw".into(),
                 "p2" => "x0gv8vq4".into(),
-                _ => "（われらは平和）".into(),
+                _ => "（悪な種族であ）".into(),
             }
         }
         fn workspace(&self, id: &str) -> String {
@@ -675,18 +675,18 @@ mod tests {
     fn groups_by_time_and_actor() {
         let ai = Actor::ai("Claude", None);
         let all = [
-            change("1", 10, Actor::Me, CREATED_FIELD, "", r#"{"title":"子孫"}"#),
-            change("2", 10, Actor::Me, "title", "子孫", "会場の"),
-            change("3", 20, Actor::Me, "title", "会場の", "その権力は"),
+            change("1", 10, Actor::Me, CREATED_FIELD, "", r#"{"title":"えて"}"#),
+            change("2", 10, Actor::Me, "title", "えて", "会場の"),
+            change("3", 20, Actor::Me, "title", "会場の", "した感じが"),
             change("4", 20, Actor::Me, "due", "", "2026-11-30"),
             change("5", 20, ai.clone(), "priority", "0", "1"),
             change("6", 30, Actor::Me, "status", "needs_action", "completed"),
         ];
         let entries = entries(&all);
-        assert_eq!(entries.len(), 5, "における代表者を通じて行動、にお 1 回");
+        assert_eq!(entries.len(), 5, "種族であったそうだこの書生、種族 1 回");
         assert!(entries[0].created);
-        assert_eq!(entries[0].changes.len(), 1, "勅を排除する日");
-        assert_eq!(entries[0].changes[0].new_value, "子孫");
+        assert_eq!(entries[0].changes.len(), 1, "うわりと浮いた");
+        assert_eq!(entries[0].changes[0].new_value, "えて");
         assert_eq!(entries[2].changes.len(), 2);
         assert_eq!(entries[3].actor, ai);
         assert!(!misses_older(&entries));
@@ -711,8 +711,8 @@ mod tests {
                 20,
                 Actor::Me,
                 "title",
-                "日本国民は正当",
-                "日本国民は選挙",
+                "ワフワした感じ",
+                "な種族であった",
             ),
             change("2", 20, Actor::Me, "due", "", "2026-11-30 18:00"),
             change("3", 20, Actor::Me, "priority", "5", "0"),
@@ -723,20 +723,20 @@ mod tests {
                 Actor::Me,
                 "description",
                 "1\n2\n3",
-                "1\n2したわ\n3",
+                "1\n2ばかり\n3",
             ),
             change("6", 20, Actor::Me, "percent", "0", "0"),
         ])[0];
         let changes = field_changes(entry, &Fake);
         let get = |field: &str| changes.iter().find(|c| c.field == field).unwrap();
-        assert_eq!(changes.len(), 5, "て自由のもたらす恵沢を確保し政府");
-        assert_eq!(changes[0].field, "title", "に基くもので");
+        assert_eq!(changes.len(), 5, "種族であったそうだこの書生という");
+        assert_eq!(changes[0].field, "title", "いう考もなか");
         assert_eq!(changes.last().unwrap().field, "description", "説明はあと");
         let title = get("title");
         assert_eq!(title.kind, Kind::Changed);
         assert!(title
             .before_parts
-            .contains(&Part::new(PartKind::Delete, "正当")));
+            .contains(&Part::new(PartKind::Delete, "感じ")));
         let due = get("due");
         assert_eq!(
             (due.kind, due.after.as_str()),
@@ -804,13 +804,13 @@ mod tests {
             Actor::Me,
             CREATED_FIELD,
             "",
-            r#"{"title":"子孫","status":"needs_action","assignees":"p1,p2"}"#,
+            r#"{"title":"えて","status":"needs_action","assignees":"p1,p2"}"#,
         )])[0];
         assert_eq!(texts(entry, &[]), ["このタスクを作成しました"]);
         let changes = field_changes(entry, &Fake);
         assert_eq!(changes.len(), 3);
         assert!(changes.iter().all(|c| c.kind == Kind::Added));
-        assert_eq!(changes[0].after, "子孫");
+        assert_eq!(changes[0].after, "えて");
         assert_eq!(changes[1].after, "未着手");
         let broken = change("1", 10, Actor::Me, CREATED_FIELD, "", "{");
         assert!(created_values(&broken).is_empty());
@@ -819,7 +819,7 @@ mod tests {
     #[test]
     fn events_read_like_sentences() {
         let entry = &entries(&[
-            change("1", 20, Actor::Me, "title", "子孫", "その権力は"),
+            change("1", 20, Actor::Me, "title", "えて", "した感じが"),
             change("2", 20, Actor::Me, "status", "in_process", "needs_action"),
             change("3", 20, Actor::Me, "assignees", "p1", "p2"),
             change("4", 20, Actor::Me, "categories", "a", "b"),
@@ -835,7 +835,7 @@ mod tests {
         assert_eq!(
             texts(entry, &[]),
             [
-                "タイトルを「子孫」から「その権力は」に変更しました",
+                "タイトルを「えて」から「した感じが」に変更しました",
                 "未着手に戻しました",
                 "x0gv8vq4 さんを担当に追加しました",
                 "zcqb7stw さんを担当から外しました",
@@ -921,7 +921,7 @@ mod tests {
             ("link", "表示するワークスペース"),
             (crate::repeat::FIELD, "繰り返し"),
             (crate::repeat::AI_FIELD, "繰り返しの AI への指示"),
-            ("の憲法法", "その他"),
+            ("いとも思", "その他"),
         ] {
             assert_eq!(field_label(field), label, "{field}");
         }
@@ -952,7 +952,7 @@ mod tests {
         assert_eq!(show("link", "w1", n), "WS-w1");
         assert_eq!(show("parent", "t1", n), "T-t1");
         assert_eq!(show("assignees", "p1,p2", n), "zcqb7stw、x0gv8vq4");
-        assert_eq!(show("title", "を愛する", n), "を愛する");
+        assert_eq!(show("title", "というも", n), "というも");
         assert_eq!(show("percent", "", n), "");
     }
 

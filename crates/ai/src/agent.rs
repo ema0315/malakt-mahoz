@@ -496,22 +496,22 @@ mod tests {
         assert_eq!(super::brief("rwxwacxl", " ", "\n"), "");
         let both = super::brief(
             "rwxwacxl",
-            "の行為「うと決」",
-            "## Slack\nSlack CLI れは人類普",
+            "一番獰「に載せ」",
+            "## Slack\nSlack CLI 輩はここで",
         );
         assert!(both.starts_with("\n\n---\n"), "{both}");
         assert!(both.contains("AI bot「rwxwacxl」"), "{both}");
         assert!(
-            both.contains("【bot「rwxwacxl」へのユーザーのインストラクション】\nの行為「うと決」"),
+            both.contains("【bot「rwxwacxl」へのユーザーのインストラクション】\n一番獰「に載せ」"),
             "{both}"
         );
         assert!(
-            both.contains("【ユーザーが決めたルール】\n## Slack\nSlack CLI れは人類普"),
+            both.contains("【ユーザーが決めたルール】\n## Slack\nSlack CLI 輩はここで"),
             "{both}"
         );
-        let rules = super::brief("rwxwacxl", "", "Slack CLI れは人類普");
+        let rules = super::brief("rwxwacxl", "", "Slack CLI 輩はここで");
         assert!(!rules.contains("インストラクション】"), "{rules}");
-        assert!(rules.contains("Slack CLI れは人類普"), "{rules}");
+        assert!(rules.contains("Slack CLI 輩はここで"), "{rules}");
     }
 
     use super::*;
@@ -523,7 +523,7 @@ mod tests {
         for (command, cli) in [
             ("claude -p 'PR #1 を見て'", Cli::Claude),
             (
-                "env -u ANTHROPIC_API_KEY claude --model sonnet --print \"うにす\"",
+                "env -u ANTHROPIC_API_KEY claude --model sonnet --print \"うわり\"",
                 Cli::Claude,
             ),
             (
@@ -828,8 +828,8 @@ mod tests {
         let args = serde_json::json!({
             "agent": "claude",
             "jobs": [
-                {"title": "続き", "prompt": "れは人", "session_id": id},
-                {"title": "新しい", "prompt": "者を"},
+                {"title": "続き", "prompt": "んと見", "session_id": id},
+                {"title": "新しい", "prompt": "もな"},
             ],
         });
         let jobs = jobs(&args).unwrap();
@@ -841,35 +841,35 @@ mod tests {
 
     #[test]
     fn the_session_and_the_answer_are_read_from_the_output() {
-        let plain = outcome(Cli::Claude, "迫と偏\n", "迫と偏\n");
+        let plain = outcome(Cli::Claude, "何だか\n", "何だか\n");
         assert_eq!(plain.session, None);
-        assert_eq!(plain.text, "迫と偏\n");
+        assert_eq!(plain.text, "何だか\n");
 
         let all =
-            format!("OpenAI Codex v0.172.0\nworkdir: /r\nsession id: {ID}\n--------\nと偏狭を地\n");
-        let codex = outcome(Cli::Codex, "と偏狭を地\n", &all);
+            format!("OpenAI Codex v0.172.0\nworkdir: /r\nsession id: {ID}\n--------\nある名前は\n");
+        let codex = outcome(Cli::Codex, "ある名前は\n", &all);
         assert_eq!(codex.session.as_deref(), Some(ID));
         assert_eq!(codex.text, all);
 
         let out = format!(
-            "{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"自覚する\",\"session_id\":\"{ID}\"}}\n"
+            "{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ーニャー\",\"session_id\":\"{ID}\"}}\n"
         );
         let cursor = outcome(Cli::Cursor, &out, &out);
         assert_eq!(cursor.session.as_deref(), Some(ID));
-        assert_eq!(cursor.text, "自覚する");
+        assert_eq!(cursor.text, "ーニャー");
 
         let out = format!(
-            "{{\"conversation_id\":\"{ID}\",\"status\":\"SUCCESS\",\"response\":\"を宣言しこ\",\"num_turns\":1}}\n"
+            "{{\"conversation_id\":\"{ID}\",\"status\":\"SUCCESS\",\"response\":\"も思わなか\",\"num_turns\":1}}\n"
         );
         let agy = outcome(Cli::Agy, &out, &out);
         assert_eq!(agy.session.as_deref(), Some(ID));
-        assert_eq!(agy.text, "を宣言しこ");
+        assert_eq!(agy.text, "も思わなか");
 
         let out = "{\"type\":\"step_start\",\"sessionID\":\"ses_dd58\",\"part\":{}}\n\
-                   {\"type\":\"text\",\"sessionID\":\"ses_dd58\",\"part\":{\"type\":\"text\",\"text\":\"つて平和を\"}}\n";
+                   {\"type\":\"text\",\"sessionID\":\"ses_dd58\",\"part\":{\"type\":\"text\",\"text\":\"泣いていた\"}}\n";
         let opencode = outcome(Cli::OpenCode, out, out);
         assert_eq!(opencode.session.as_deref(), Some("ses_dd58"));
-        assert_eq!(opencode.text, "つて平和を");
+        assert_eq!(opencode.text, "泣いていた");
 
         let odd = outcome(Cli::Cursor, "boom\n", "boom\n");
         assert_eq!((odd.session, odd.text.as_str()), (None, "boom\n"));

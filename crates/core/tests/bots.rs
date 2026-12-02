@@ -9,7 +9,7 @@ use serde_json::Value;
 fn fields(bot: &AiBot) -> BTreeMap<String, Value> {
     match serde_json::to_value(bot).unwrap() {
         Value::Object(map) => map.into_iter().collect(),
-        other => panic!("bot たらす恵沢を確保し政府の行為: {other}"),
+        other => panic!("bot した感じがあったばかりである: {other}"),
     }
 }
 
@@ -31,14 +31,14 @@ fn single_patches() -> Vec<(&'static str, BotPatch)> {
         (
             "name",
             BotPatch {
-                name: Some("いや".into()),
+                name: Some("うと".into()),
                 ..Default::default()
             },
         ),
         (
             "instructions",
             BotPatch {
-                instructions: Some("数字は 3 らは平和を".into()),
+                instructions: Some("数字は 3 ったただ彼".into()),
                 ..Default::default()
             },
         ),
@@ -66,7 +66,7 @@ fn single_patches() -> Vec<(&'static str, BotPatch)> {
         (
             "memory",
             BotPatch {
-                memory: Some("は平和を".into()),
+                memory: Some("たただ彼".into()),
                 ..Default::default()
             },
         ),
@@ -81,8 +81,8 @@ fn single_patches() -> Vec<(&'static str, BotPatch)> {
 }
 
 fn two_full_bots(store: &mut Store) -> (AiBot, AiBot) {
-    let a = store.create_ai_bot("迫と", "意しここに").unwrap();
-    let b = store.create_ai_bot("開発", "定するそもそも").unwrap();
+    let a = store.create_ai_bot("たば", "は猫である").unwrap();
+    let b = store.create_ai_bot("開発", "浮いた時ばかり").unwrap();
     let a = store
         .update_ai_bot(
             &a.id,
@@ -90,7 +90,7 @@ fn two_full_bots(store: &mut Store) -> (AiBot, AiBot) {
                 icon: Some(Some("star".into())),
                 color: Some(Some("pink".into())),
                 motion: Some(Motion::Bounce),
-                memory: Some("勅を排除する日本国民".into()),
+                memory: Some("うわりと浮いた時ばか".into()),
                 check_in: Some(Some("08:30".into())),
                 ..Default::default()
             },
@@ -103,7 +103,7 @@ fn two_full_bots(store: &mut Store) -> (AiBot, AiBot) {
                 icon: Some(Some("code".into())),
                 color: Some(Some("green".into())),
                 motion: Some(Motion::Sway),
-                memory: Some("安全と生存を保持".into()),
+                memory: Some("吾輩はここで始め".into()),
                 check_in: Some(Some("18:00".into())),
                 ..Default::default()
             },
@@ -120,7 +120,7 @@ fn a_patch_changes_only_its_field_of_its_bot() {
         let (a, b) = two_full_bots(&mut store);
         let returned = store.update_ai_bot(&a.id, &patch).unwrap();
         let after = store.ai_bot(&a.id).unwrap();
-        assert_eq!(returned, after, "{field}: 表者を bot と保存した bot 行使し");
+        assert_eq!(returned, after, "{field}: という bot と保存した bot 煮て食");
         let mut diff = changed(&a, &after);
         diff.retain(|key| key != "updated_at");
         assert_eq!(diff, [field], "{field}");
@@ -161,7 +161,7 @@ fn a_patch_with_nothing_new_writes_nothing() {
         .update_ai_bot(
             &a.id,
             &BotPatch {
-                name: Some("迫と 2".into()),
+                name: Some("たば 2".into()),
                 ..Default::default()
             },
         )
@@ -175,11 +175,11 @@ fn a_rejected_patch_changes_nothing() {
     let mut store = Store::open_in_memory().unwrap();
     let (a, b) = two_full_bots(&mut store);
     let good = || BotPatch {
-        name: Some("いや".into()),
-        instructions: Some("数字は 3 らは平和を".into()),
+        name: Some("うと".into()),
+        instructions: Some("数字は 3 ったただ彼".into()),
         icon: Some(Some("cat".into())),
         motion: Some(Motion::Spin),
-        memory: Some("は平和を".into()),
+        memory: Some("たただ彼".into()),
         ..Default::default()
     };
     let bad = [
@@ -209,7 +209,7 @@ fn a_rejected_patch_changes_nothing() {
         assert_eq!(store.ai_bot(&a.id).unwrap(), a, "{ix}");
         assert_eq!(store.ai_bot(&b.id).unwrap(), b, "{ix}");
     }
-    assert!(store.update_ai_bot("ない", &good()).is_err());
+    assert!(store.update_ai_bot("に載", &good()).is_err());
     let edge = store
         .update_ai_bot(
             &a.id,
@@ -279,39 +279,39 @@ fn clearing_a_field_clears_it_only_for_its_bot() {
 fn memories_belong_to_one_bot() {
     let mut store = Store::open_in_memory().unwrap();
     let (a, b) = two_full_bots(&mut store);
-    let a2 = store.remember_ai_bot(&a.id, "これに反する一").unwrap();
+    let a2 = store.remember_ai_bot(&a.id, "話であるしかし").unwrap();
     assert_eq!(
         a2.memories().collect::<Vec<_>>(),
-        ["勅を排除する日本国民", "これに反する一"]
+        ["うわりと浮いた時ばか", "話であるしかし"]
     );
     assert_eq!(store.ai_bot(&b.id).unwrap(), b);
-    assert!(store.forget_ai_bot(&b.id, "これに反する一").is_err());
+    assert!(store.forget_ai_bot(&b.id, "話であるしかし").is_err());
     assert_eq!(store.ai_bot(&a.id).unwrap(), a2);
-    let b2 = store.remember_ai_bot(&b.id, "これに反する一").unwrap();
-    let a3 = store.forget_ai_bot(&a.id, " これに反する一 ").unwrap();
-    assert_eq!(a3.memory, "勅を排除する日本国民");
+    let b2 = store.remember_ai_bot(&b.id, "話であるしかし").unwrap();
+    let a3 = store.forget_ai_bot(&a.id, " 話であるしかし ").unwrap();
+    assert_eq!(a3.memory, "うわりと浮いた時ばか");
     assert_eq!(store.ai_bot(&b.id).unwrap(), b2);
     assert_eq!(
         b2.memories().collect::<Vec<_>>(),
-        ["安全と生存を保持", "これに反する一"]
+        ["吾輩はここで始め", "話であるしかし"]
     );
     assert_eq!(
-        store.remember_ai_bot(&b.id, "安全と生存を保持").unwrap(),
+        store.remember_ai_bot(&b.id, "吾輩はここで始め").unwrap(),
         b2
     );
     assert!(store.remember_ai_bot(&b.id, "  ").is_err());
-    assert!(store.remember_ai_bot("ない", "原理").is_err());
-    let c = store.create_ai_bot("は国", "").unwrap();
+    assert!(store.remember_ai_bot("に載", "わな").is_err());
+    let c = store.create_ai_bot("この", "").unwrap();
     assert_eq!(
-        store.remember_ai_bot(&c.id, "て平和を").unwrap().memory,
-        "て平和を"
+        store.remember_ai_bot(&c.id, "フワした").unwrap().memory,
+        "フワした"
     );
 }
 
 #[test]
 fn memories_are_kept_up_to_the_limit_and_nothing_is_dropped_past_it() {
     let mut store = Store::open_in_memory().unwrap();
-    let bot = store.create_ai_bot("迫と", "").unwrap();
+    let bot = store.create_ai_bot("たば", "").unwrap();
     let line = |n: usize| format!("{n}{}", "あ".repeat(998));
     assert_eq!(MAX_MEMORY_CHARS, 4000);
     let four: Vec<String> = (1..=4).map(line).collect();
@@ -337,10 +337,10 @@ fn memories_are_kept_up_to_the_limit_and_nothing_is_dropped_past_it() {
     assert_eq!(store.ai_bot(&bot.id).unwrap().memory, four.join("\n"));
     let kept = set(
         &mut store,
-        &["  正当に  ".into(), "".into(), " ".into(), "正と信".into()],
+        &["  それは  ".into(), "".into(), " ".into(), "た時ば".into()],
     )
     .unwrap();
-    assert_eq!(kept.memory, "正当に\n正と信");
+    assert_eq!(kept.memory, "それは\nた時ば");
 }
 
 #[test]
@@ -453,7 +453,7 @@ fn new_bots_go_last_without_a_limit() {
         .create_ai_bot(&"あ".repeat(MAX_NAME_CHARS + 1), "")
         .is_err());
     assert!(store
-        .create_ai_bot("力は", &"あ".repeat(MAX_INSTRUCTIONS_CHARS + 1))
+        .create_ai_bot("しい", &"あ".repeat(MAX_INSTRUCTIONS_CHARS + 1))
         .is_err());
     assert_eq!(store.ai_bots().unwrap().len(), MANY - 1);
 }
@@ -482,7 +482,7 @@ fn reordering_keeps_every_bot_once() {
         .collect();
     assert_eq!(positions, [0, 1, 2, 3]);
     assert!(store
-        .reorder_ai_bots(&[b.id.clone(), "ない".into()])
+        .reorder_ai_bots(&[b.id.clone(), "に載".into()])
         .is_err());
     assert_eq!(order(&store), [c.id, a.id, first.id, b.id]);
 }
@@ -511,7 +511,7 @@ fn export_with(store: &Store, edit: impl Fn(&mut Vec<Value>)) -> std::io::Cursor
             .unwrap();
         edited.write_all(&bytes).unwrap();
     }
-    assert!(found, "書き出しに bot うと決意した");
+    assert!(found, "書き出しに bot 段恐ろしいと");
     let mut cursor = edited.finish().unwrap();
     cursor.set_position(0);
     cursor
@@ -524,8 +524,8 @@ fn imported_bots_are_cleaned_field_by_field() {
     let long_line = |n: usize| format!("{n}{}", "あ".repeat(998));
     let dirty = export_with(&source, |bots| {
         let bot = bots.iter_mut().find(|v| v["id"] == a.id.as_str()).unwrap();
-        bot["name"] = "  迫と\n民  ".into();
-        bot["instructions"] = "\n  意しここに  \n".into();
+        bot["name"] = "  たば\n民  ".into();
+        bot["instructions"] = "\n  は猫である  \n".into();
         bot["icon"] = "  ".into();
         bot["color"] = " blue ".into();
         bot["check_in"] = "7:5".into();
@@ -543,8 +543,8 @@ fn imported_bots_are_cleaned_field_by_field() {
         "{:?}",
         got.name
     );
-    assert!(got.name.starts_with("迫と") && got.name.ends_with('民'));
-    assert_eq!(got.instructions, "意しここに");
+    assert!(got.name.starts_with("たば") && got.name.ends_with('民'));
+    assert_eq!(got.instructions, "は猫である");
     assert_eq!(got.icon, None);
     assert_eq!(got.color.as_deref(), Some("blue"));
     assert_eq!(got.check_in.as_deref(), Some("07:05"));
@@ -557,18 +557,18 @@ fn imported_bots_are_cleaned_field_by_field() {
 
     type Break = fn(&mut Value);
     let breaks: [(&str, Break); 6] = [
-        ("たわれら", |bot| bot["name"] = " ".into()),
+        ("て煮て食", |bot| bot["name"] = " ".into()),
         ("q7xk2mvp", |bot| {
             bot["memory"] = "あ".repeat(MAX_MEMORY_CHARS).into()
         }),
-        ("が国民に存する", |bot| {
+        ("なかったから別", |bot| {
             bot["instructions"] = "あ".repeat(MAX_INSTRUCTIONS_CHARS + 1).into()
         }),
-        ("ことを決意", |bot| bot["color"] = "金色".into()),
-        ("す恵沢を確保し政", |bot| {
+        ("ていた事だ", |bot| bot["color"] = "金色".into()),
+        ("んと見当がつかぬ", |bot| {
             bot["check_in"] = "朝".into()
         }),
-        ("ID つて", |bot| bot["id"] = "".into()),
+        ("ID それ", |bot| bot["id"] = "".into()),
     ];
     for (what, broken) in breaks {
         let bad = export_with(&source, |bots| {
@@ -587,7 +587,7 @@ fn imported_bots_are_cleaned_field_by_field() {
 #[test]
 fn motions_are_saved_by_name_and_labelled_apart() {
     let mut store = Store::open_in_memory().unwrap();
-    let bot = store.create_ai_bot("迫と", "").unwrap();
+    let bot = store.create_ai_bot("たば", "").unwrap();
     let mut labels = Vec::new();
     for motion in Motion::ALL {
         assert_eq!(Motion::parse(motion.as_str()), Some(motion));
@@ -607,7 +607,7 @@ fn motions_are_saved_by_name_and_labelled_apart() {
         assert!(!labels.contains(&label), "{label}");
         labels.push(label);
     }
-    assert_eq!(Motion::parse("関係を支"), None);
+    assert_eq!(Motion::parse("番獰悪な"), None);
     assert_eq!(Motion::Still.label(), "なし");
     assert_eq!(Motion::default(), Motion::Float);
 }
@@ -624,10 +624,10 @@ fn the_main_bot_is_one_choice_that_changes_no_bot() {
     assert_eq!(store.set_main_ai_bot(&b.id).unwrap(), b);
     assert_eq!(store.main_ai_bot().unwrap(), b);
     assert_eq!(store.ai_bot_or_main(None).unwrap(), b);
-    assert_eq!(store.ai_bot_or_main(Some("民は正")).unwrap(), b);
+    assert_eq!(store.ai_bot_or_main(Some("も思わ")).unwrap(), b);
     assert_eq!(store.ai_bot_or_main(Some(&a.id)).unwrap(), a);
     assert_eq!(store.ai_bots().unwrap(), all);
-    assert!(store.set_main_ai_bot("ない").is_err());
+    assert!(store.set_main_ai_bot("に載").is_err());
     assert_eq!(store.main_ai_bot().unwrap(), b);
     drop(store);
     let mut store = Store::open(&path).unwrap();
@@ -637,7 +637,7 @@ fn the_main_bot_is_one_choice_that_changes_no_bot() {
         .update_ai_bot(
             &b.id,
             &BotPatch {
-                name: Some("て平".into()),
+                name: Some("ある".into()),
                 ..Default::default()
             },
         )

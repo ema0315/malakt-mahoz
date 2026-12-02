@@ -403,7 +403,7 @@ mod tests {
     }
 
     fn no_post(_: &str, _: &[(&str, String)], _: &Value) -> Result<Value, String> {
-        Err("であるわれ".into())
+        Err("中で一番獰".into())
     }
 
     #[test]
@@ -501,7 +501,7 @@ mod tests {
                 "gemma3:4b" => json!({"capabilities": ["completion", "vision"],
                     "model_info": {"general.architecture": "gemma3", "gemma3.context_length": 131072}}),
                 "nomic-embed-text" => json!({"capabilities": ["embedding"]}),
-                _ => return Err("法を確".into()),
+                _ => return Err("書生と".into()),
             })
         };
         let server = Server {
@@ -653,7 +653,7 @@ mod tests {
 
     #[test]
     fn ollama_gets_a_context_that_fits() {
-        let mut small = json!({"messages": [{"role": "user", "content": "つて平和を"}]});
+        let mut small = json!({"messages": [{"role": "user", "content": "泣いていた"}]});
         fit_context(&mut small, Some(131072));
         assert_eq!(small["options"]["num_ctx"], 8192);
         let long = "あ".repeat(40_000);

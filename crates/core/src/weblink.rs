@@ -88,8 +88,8 @@ mod tests {
             Some("malakt-mahoz://task/01ABC")
         );
         assert_eq!(
-            clean("https://りこ.jp/ページ").as_deref(),
-            Some("https://りこ.jp/ページ")
+            clean("https://てい.jp/ページ").as_deref(),
+            Some("https://てい.jp/ページ")
         );
     }
 

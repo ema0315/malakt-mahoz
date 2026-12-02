@@ -83,7 +83,7 @@ mod tests {
         assert_eq!(escape("a[1](x)*.txt"), r"a\[1\]\(x\)\*.txt");
         assert_eq!(escape("my_file_name.txt"), "my_file_name.txt");
         assert_eq!(escape("_draft_.txt"), r"\_draft\_.txt");
-        assert_eq!(escape("の行_.pdf"), r"の行\_.pdf");
+        assert_eq!(escape("いう_.pdf"), r"いう\_.pdf");
     }
 
     #[test]

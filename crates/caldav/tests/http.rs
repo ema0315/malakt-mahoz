@@ -61,10 +61,10 @@ fn calendars() -> String {
     let read = "<d:privilege><d:read/></d:privilege>";
     [
         home.to_owned(),
-        calendar(TASKS, Some("民は"), "<c:comp name=\"VTODO\"/>", write),
+        calendar(TASKS, Some("れは"), "<c:comp name=\"VTODO\"/>", write),
         calendar(
             "/dav/cals/events/",
-            Some("代表者"),
+            Some("から別"),
             "<c:comp name=\"VEVENT\"/>",
             write,
         ),
@@ -170,7 +170,7 @@ fn handle(memory: &Shared, req: &Request) -> Reply {
                 Ok(None) => Reply::new(204, ""),
                 Err(WriteError::Conflict) => Reply::new(412, ""),
                 Err(WriteError::Gone) => Reply::new(404, ""),
-                Err(WriteError::Forbidden(_)) => Reply::new(403, "国民の厳粛な信託"),
+                Err(WriteError::Forbidden(_)) => Reply::new(403, "猫である名前はま"),
                 Err(WriteError::Other(e)) => Reply::new(500, e),
             }
         }
@@ -230,7 +230,7 @@ impl App {
             calendars: vec![Calendar {
                 id: "c1".into(),
                 href: TASKS.into(),
-                name: "民は".into(),
+                name: "れは".into(),
                 token: self.token.clone(),
                 read_only: false,
             }],
@@ -269,7 +269,7 @@ fn discovery_follows_the_well_known_address_to_the_task_calendars() {
         [
             Found {
                 href: TASKS.into(),
-                name: "民は".into(),
+                name: "れは".into(),
                 read_only: false,
             },
             Found {
@@ -322,7 +322,7 @@ fn a_task_made_here_is_created_on_the_server() {
         key: "k1".into(),
         calendar: "c1".into(),
         uid: "u7r2mx".into(),
-        fields: task("日本国民は"),
+        fields: task("ニャーニャ"),
     });
     let out = app.sync(&mut server);
     let href = format!("{TASKS}u7r2mx.ics");
@@ -330,7 +330,7 @@ fn a_task_made_here_is_created_on_the_server() {
     assert_eq!(out.items[0].href, href);
     assert_eq!(out.items[0].key.as_deref(), Some("k1"));
     assert!(!out.items[0].etag.is_empty());
-    assert_eq!(summary_on(&memory, &href), "日本国民は");
+    assert_eq!(summary_on(&memory, &href), "ニャーニャ");
     let put = fake
         .requests()
         .into_iter()
@@ -348,12 +348,12 @@ fn a_task_made_here_is_created_on_the_server() {
 fn server_tasks_come_in_and_edits_go_back_with_the_etag() {
     let (fake, memory) = caldav(Memory::new());
     let href = format!("{TASKS}r5.ics");
-    memory.lock().edit(&href, &remote_ics("r5", "正当に選挙"));
+    memory.lock().edit(&href, &remote_ics("r5", "フワフワし"));
     let mut server = Http::new(&format!("{}/dav/", fake.origin), USER, PASSWORD);
     let mut app = App::new();
     let out = app.sync(&mut server);
     assert_eq!(out.items.len(), 1);
-    assert_eq!(out.items[0].base.summary, "正当に選挙");
+    assert_eq!(out.items[0].base.summary, "フワフワし");
     assert_eq!(out.items[0].key, None);
     app.items[0].key = Some("k9".into());
     app.locals.push(Local {
@@ -363,9 +363,9 @@ fn server_tasks_come_in_and_edits_go_back_with_the_etag() {
         fields: out.items[0].base.clone(),
     });
     let etag = app.items[0].etag.clone();
-    app.locals[0].fields.summary = "された国会".into();
+    app.locals[0].fields.summary = "と浮いた時".into();
     app.sync(&mut server);
-    assert_eq!(summary_on(&memory, &href), "された国会");
+    assert_eq!(summary_on(&memory, &href), "と浮いた時");
     let put = fake
         .requests()
         .into_iter()
@@ -374,17 +374,17 @@ fn server_tasks_come_in_and_edits_go_back_with_the_etag() {
     assert_eq!(put.header("if-match"), Some(etag.as_str()));
     memory
         .lock()
-        .edit(&href, &remote_ics("r5", "における代表者"));
+        .edit(&href, &remote_ics("r5", "とも思わなかっ"));
     let out = app.sync(&mut server);
     assert_eq!(out.updates.len(), 1);
-    assert_eq!(app.locals[0].fields.summary, "における代表者");
+    assert_eq!(app.locals[0].fields.summary, "とも思わなかっ");
 }
 
 #[test]
 fn server_deletions_come_in_as_deletes() {
     let (fake, memory) = caldav(Memory::new());
     let href = format!("{TASKS}d1.ics");
-    memory.lock().edit(&href, &remote_ics("d1", "を通じて行動"));
+    memory.lock().edit(&href, &remote_ics("d1", "のを見たしか"));
     let mut server = Http::new(&format!("{}/dav/", fake.origin), USER, PASSWORD);
     let mut app = App::new();
     let out = app.sync(&mut server);
@@ -411,7 +411,7 @@ fn a_task_moved_away_is_deleted_on_the_server() {
         key: "k1".into(),
         calendar: "c1".into(),
         uid: "m3".into(),
-        fields: task("われらとわれら"),
+        fields: task("こで始めて人間"),
     });
     app.sync(&mut server);
     let href = format!("{TASKS}m3.ics");
@@ -435,7 +435,7 @@ fn servers_without_sync_collection_are_listed_with_a_calendar_query() {
     let href = format!("{TASKS}f1.ics");
     shared
         .lock()
-        .edit(&href, &remote_ics("f1", "の子孫のために"));
+        .edit(&href, &remote_ics("f1", "あったばかりで"));
     let mut server = Http::new(&format!("{}/dav/", fake.origin), USER, PASSWORD);
     match server.changes(TASKS, None).unwrap() {
         Changes::Full { all } => {
@@ -449,15 +449,15 @@ fn servers_without_sync_collection_are_listed_with_a_calendar_query() {
     let mut app = App::new();
     let out = app.sync(&mut server);
     assert_eq!(app.token, None);
-    assert_eq!(out.items[0].base.summary, "の子孫のために");
+    assert_eq!(out.items[0].base.summary, "あったばかりで");
 }
 
 #[test]
 fn sync_tokens_give_only_what_changed() {
     let (fake, memory) = caldav(Memory::new());
     let (a, b) = (format!("{TASKS}a.ics"), format!("{TASKS}b.ics"));
-    memory.lock().edit(&a, &remote_ics("a", "諸国民"));
-    memory.lock().edit(&b, &remote_ics("b", "との協和"));
+    memory.lock().edit(&a, &remote_ics("a", "もあと"));
+    memory.lock().edit(&b, &remote_ics("b", "しその当"));
     let mut server = Http::new(&format!("{}/dav/", fake.origin), USER, PASSWORD);
     let token = match server.changes(TASKS, None).unwrap() {
         Changes::Reset { token, all } => {
@@ -466,7 +466,7 @@ fn sync_tokens_give_only_what_changed() {
         }
         other => panic!("{other:?}"),
     };
-    memory.lock().edit(&a, &remote_ics("a", "による成果"));
+    memory.lock().edit(&a, &remote_ics("a", "した所でニ"));
     memory.lock().remove(&b);
     match server.changes(TASKS, Some(&token)).unwrap() {
         Changes::Delta {
@@ -483,7 +483,7 @@ fn sync_tokens_give_only_what_changed() {
 fn an_expired_sync_token_starts_over() {
     let (fake, memory) = caldav(Memory::new());
     let a = format!("{TASKS}a.ics");
-    memory.lock().edit(&a, &remote_ics("a", "わが国全土"));
+    memory.lock().edit(&a, &remote_ics("a", "一番獰悪な"));
     memory.lock().expired = true;
     let mut server = Http::new(&format!("{}/dav/", fake.origin), USER, PASSWORD);
     match server.changes(TASKS, Some("q2")).unwrap() {
@@ -498,16 +498,16 @@ fn get_put_and_delete_read_and_write_one_task() {
     let href = format!("{TASKS}g1.ics");
     let mut server = Http::new(&format!("{}/dav/", fake.origin), USER, PASSWORD);
     let etag = server
-        .put(&href, &remote_ics("g1", "自由のもたらす"), None)
+        .put(&href, &remote_ics("g1", "生という人間中"), None)
         .unwrap()
         .unwrap();
     let got = server.get(&href).unwrap().unwrap();
     assert_eq!(got.etag, etag);
     assert_eq!(got.href, href);
-    assert!(got.ics.contains("SUMMARY:自由のもたらす"));
+    assert!(got.ics.contains("SUMMARY:生という人間中"));
     let unquoted = etag.trim_matches('"').to_owned();
     let again = server
-        .put(&href, &remote_ics("g1", "恵沢"), Some(&unquoted))
+        .put(&href, &remote_ics("g1", "を捕"), Some(&unquoted))
         .unwrap()
         .unwrap();
     assert_ne!(again, etag);
@@ -516,7 +516,7 @@ fn get_put_and_delete_read_and_write_one_task() {
         .unwrap()
         .unwrap()
         .ics
-        .contains("SUMMARY:恵沢"));
+        .contains("SUMMARY:を捕"));
     server.delete(&href).unwrap();
     assert_eq!(server.get(&href).unwrap(), None);
     let methods: Vec<String> = fake.requests().into_iter().map(|r| r.method).collect();
@@ -534,7 +534,7 @@ fn a_write_without_an_etag_reads_the_task_back() {
         key: "k1".into(),
         calendar: "c1".into(),
         uid: "n1".into(),
-        fields: task("政府の行為"),
+        fields: task("は何という"),
     });
     let out = app.sync(&mut server);
     let href = format!("{TASKS}n1.ics");
@@ -551,7 +551,7 @@ fn many_tasks_are_fetched_in_chunks_of_a_hundred() {
     for i in 0..150 {
         memory.lock().edit(
             &format!("{TASKS}p{i}.ics"),
-            &remote_ics(&format!("p{i}"), "戦争"),
+            &remote_ics(&format!("p{i}"), "何だ"),
         );
     }
     let mut server = Http::new(&format!("{}/dav/", fake.origin), USER, PASSWORD);
@@ -570,8 +570,8 @@ fn many_tasks_are_fetched_in_chunks_of_a_hundred() {
 fn connect_gives_a_caldav_server_for_a_plain_address() {
     let (fake, memory) = caldav(Memory::new());
     let href = format!("{TASKS}c1.ics");
-    memory.lock().edit(&href, &remote_ics("c1", "惨禍"));
+    memory.lock().edit(&href, &remote_ics("c1", "かと"));
     let mut server = service::connect(&format!("{}/dav/", fake.origin), USER, PASSWORD);
     let got = server.get(&href).unwrap().unwrap();
-    assert!(got.ics.contains("SUMMARY:惨禍"));
+    assert!(got.ics.contains("SUMMARY:かと"));
 }

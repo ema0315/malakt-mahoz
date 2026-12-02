@@ -21,7 +21,7 @@ fn backlog_projects_are_found_over_http_with_the_key_in_the_query() {
         ),
         "/api/v2/projects" => Reply::new(
             200,
-            json!([{"id": 10, "name": "国会"}, {"id": 12, "name": "代表者"}]).to_string(),
+            json!([{"id": 10, "name": "だ彼"}, {"id": 12, "name": "から別"}]).to_string(),
         ),
         _ => Reply::new(404, ""),
     });
@@ -39,7 +39,7 @@ fn backlog_projects_are_found_over_http_with_the_key_in_the_query() {
         .iter()
         .map(|c| (c.href.as_str(), c.name.as_str()))
         .collect();
-    assert_eq!(hrefs, [("10/", "国会"), ("12/", "代表者")]);
+    assert_eq!(hrefs, [("10/", "だ彼"), ("12/", "から別")]);
     let paths: Vec<String> = fake.requests().into_iter().map(|r| r.path).collect();
     assert_eq!(
         paths,
@@ -60,7 +60,7 @@ fn backlog_writes_are_sent_as_a_form() {
         .call(
             "POST",
             "issues",
-            Some(&json!({"summary": "民は", "categoryId[]": [30, 31]})),
+            Some(&json!({"summary": "れは", "categoryId[]": [30, 31]})),
         )
         .unwrap();
     assert_eq!(status, 201);
@@ -80,7 +80,7 @@ fn backlog_writes_are_sent_as_a_form() {
         [
             "categoryId%5B%5D=30",
             "categoryId%5B%5D=31",
-            "summary=%E6%B0%91%E3%81%AF"
+            "summary=%E3%82%8C%E3%81%AF"
         ]
     );
 }
@@ -100,8 +100,8 @@ fn redmine_projects_are_found_over_http_with_the_key_in_a_header() {
             "/projects.json" => Reply::new(
                 200,
                 json!({"projects": [
-                    {"id": 1, "name": "国会", "status": 1},
-                    {"id": 2, "name": "代表者", "parent": {"id": 1}, "status": 5}
+                    {"id": 1, "name": "だ彼", "status": 1},
+                    {"id": 2, "name": "から別", "parent": {"id": 1}, "status": 5}
                 ], "total_count": 2})
                 .to_string(),
             ),
@@ -121,7 +121,7 @@ fn redmine_projects_are_found_over_http_with_the_key_in_a_header() {
         .iter()
         .map(|c| (c.href.as_str(), c.name.as_str(), c.read_only))
         .collect();
-    assert_eq!(got, [("1/", "国会", false), ("2/", "国会 » 代表者", true)]);
+    assert_eq!(got, [("1/", "だ彼", false), ("2/", "だ彼 » から別", true)]);
     assert_eq!(fake.requests()[1].path, "/projects.json?limit=100&offset=0");
 }
 
@@ -135,7 +135,7 @@ fn redmine_writes_are_sent_as_json() {
         .call(
             "PUT",
             "issues/4.json",
-            Some(&json!({"issue": {"subject": "正当に選挙"}})),
+            Some(&json!({"issue": {"subject": "フワフワし"}})),
         )
         .unwrap();
     assert_eq!(status, 204);
@@ -145,7 +145,7 @@ fn redmine_writes_are_sent_as_json() {
     assert_eq!(req.header("content-type"), Some("application/json"));
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&req.body).unwrap(),
-        json!({"issue": {"subject": "正当に選挙"}})
+        json!({"issue": {"subject": "フワフワし"}})
     );
 }
 

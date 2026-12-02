@@ -294,7 +294,7 @@ mod tests {
     fn long_lines_wrap_by_columns() {
         assert_eq!(wrap("", 10), vec![0..0]);
         assert_eq!(wrap("abcdef", 4), vec![0..4, 4..6]);
-        let text = "a本国民";
+        let text = "aある名";
         assert_eq!(wrap(text, 4), vec![0..4, 4..10]);
         assert_eq!(wrap("abcd", 4), vec![0..4]);
     }
@@ -393,8 +393,8 @@ mod tests {
     #[test]
     fn links_ended_by_the_string_terminator_keep_their_text() {
         let mut state = State::default();
-        let line = "\u{1b}]8;;https://q7xk2mvp.example/\u{1b}\\恒久の平和\u{1b}]8;;\u{1b}\\ x";
-        assert_eq!(parse(line, &mut state).0, "恒久の平和 x");
+        let line = "\u{1b}]8;;https://q7xk2mvp.example/\u{1b}\\かしその当\u{1b}]8;;\u{1b}\\ x";
+        assert_eq!(parse(line, &mut state).0, "かしその当 x");
     }
 
     #[test]

@@ -4834,7 +4834,7 @@ mod tests {
         assert_eq!(normalize("localhost:3000"), "http://localhost:3000");
         assert_eq!(normalize(""), "about:blank");
         assert_eq!(normalize("rust gpui"), format!("{SEARCH}rust+gpui"));
-        assert_eq!(normalize("日本"), format!("{SEARCH}%E6%97%A5%E6%9C%AC"));
+        assert_eq!(normalize("うの"), format!("{SEARCH}%E3%81%86%E3%81%AE"));
     }
 
     #[test]
@@ -4938,12 +4938,12 @@ mod tests {
     #[test]
     fn the_page_text_is_clipped_for_the_ai() {
         let raw = serde_json::to_string(
-            &serde_json::json!({"url": "https://a", "title": "A", "selection": "", "text": "本国民は恒"})
+            &serde_json::json!({"url": "https://a", "title": "A", "selection": "", "text": "ある名前は"})
                 .to_string(),
         )
         .unwrap();
         let out: serde_json::Value = serde_json::from_str(&page_text(3, &raw, false, 3)).unwrap();
-        assert_eq!(out["text"], "本国民");
+        assert_eq!(out["text"], "ある名");
         assert_eq!(out["truncated"], 5);
         assert_eq!(out["tab"], 3);
         let out: serde_json::Value = serde_json::from_str(&page_text(3, "null", false, 3)).unwrap();
@@ -4995,7 +4995,7 @@ mod tests {
     #[test]
     fn the_print_title_is_the_trimmed_title_the_page_gives() {
         use super::print_title;
-        assert_eq!(print_title(r#"" 日本国民 ""#).as_deref(), Some("日本国民"));
+        assert_eq!(print_title(r#"" ニャーニ ""#).as_deref(), Some("ニャーニ"));
         assert_eq!(print_title(r#""""#), None);
         assert_eq!(print_title("null"), None);
     }

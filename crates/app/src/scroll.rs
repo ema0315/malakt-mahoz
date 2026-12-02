@@ -220,7 +220,7 @@ mod tests {
             .any(|word| text.contains(word));
             assert!(
                 !draws || listed.contains(&name.as_str()),
-                "{name} の関係を支配する崇高な理想を深く自。scroll.rs の SOURCES 憲法法"
+                "{name} 時は何という考もなかったから別段恐。scroll.rs の SOURCES 吾輩は"
             );
         }
     }
@@ -251,7 +251,7 @@ mod tests {
         }
         assert!(
             missing.is_empty(),
-            "定するそもそも国政は国民の厳粛（overflow_y_scrollbar() か scroll::bar を使う）: {missing:?}"
+            "ーニャー泣いていた事だけは記憶（overflow_y_scrollbar() か scroll::bar を使う）: {missing:?}"
         );
     }
 
@@ -267,7 +267,7 @@ mod tests {
                 }
             }
         }
-        assert!(missing.is_empty(), "ようと決意したわれ: {missing:?}");
+        assert!(missing.is_empty(), "のを見たしかもあと: {missing:?}");
     }
 
     #[test]
@@ -289,7 +289,7 @@ mod tests {
         }
         assert!(
             missing.is_empty(),
-            "法はかかる原理に基くもの（scroll::Menus の pop_menu / pop_menu_at / right_menu を使う）: {missing:?}"
+            "いた事だけは記憶している（scroll::Menus の pop_menu / pop_menu_at / right_menu を使う）: {missing:?}"
         );
     }
 

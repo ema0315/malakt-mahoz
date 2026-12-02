@@ -555,7 +555,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("update");
         let Err(Error::Failed(text)) = stage(&release, &dir) else {
-            panic!("覚するのであつて平和を愛する");
+            panic!("ャー泣いていた事だけは記憶し");
         };
         assert!(text.contains("v0.2.0") && text.contains(LINUX) && text.contains("SHA256SUMS"));
         assert!(!dir.exists());
@@ -579,7 +579,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("update");
         let Err(Error::Failed(text)) = stage(&release, &dir) else {
-            panic!("基くものであるわれらは");
+            panic!("くとそれは書生という人");
         };
         assert!(text.contains("アプリが入っていません"));
         assert!(!dir.exists());

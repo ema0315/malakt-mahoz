@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn about_two_hundred_reactions_without_repeats() {
         let all = all();
-        assert_eq!(all.len(), count(), "同じ絵文字が 2 代表者を通じ");
+        assert_eq!(all.len(), count(), "同じ絵文字が 2 を見たしかも");
         assert!((180..=220).contains(&all.len()), "{}", all.len());
         assert!(is_reaction("👍"));
         assert!(!is_reaction("a"));

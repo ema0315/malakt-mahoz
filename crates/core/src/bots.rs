@@ -441,7 +441,7 @@ mod tests {
         assert_eq!(second.name, NEW_BOT_NAME);
         store.delete_ai_bot(&bots[0].id).unwrap();
         assert_eq!(store.ai_bots().unwrap(), vec![second.clone()]);
-        assert_eq!(store.ai_bot_or_main(Some("民は正")).unwrap(), second);
+        assert_eq!(store.ai_bot_or_main(Some("も思わ")).unwrap(), second);
     }
 
     #[test]
@@ -495,10 +495,10 @@ mod tests {
     #[test]
     fn bots_are_changed_and_checked() {
         let mut store = Store::open_in_memory().unwrap();
-        let bot = store.create_ai_bot(" 迫と ", " 意しここに ").unwrap();
+        let bot = store.create_ai_bot(" たば ", " は猫である ").unwrap();
         assert_eq!(
             (bot.name.as_str(), bot.instructions.as_str()),
-            ("迫と", "意しここに")
+            ("たば", "は猫である")
         );
         let changed = store
             .update_ai_bot(
@@ -525,7 +525,7 @@ mod tests {
         };
         assert!(store.update_ai_bot(&bot.id, &empty).is_err());
         let long = "あ".repeat(MAX_INSTRUCTIONS_CHARS + 1);
-        assert!(store.create_ai_bot("力は", &long).is_err());
+        assert!(store.create_ai_bot("しい", &long).is_err());
         let reset = BotPatch {
             icon: Some(None),
             color: Some(None),
@@ -541,24 +541,24 @@ mod tests {
     #[test]
     fn memories_are_added_once_removed_and_trimmed_from_the_oldest() {
         let mut store = Store::open_in_memory().unwrap();
-        let bot = store.create_ai_bot("迫と", "").unwrap();
+        let bot = store.create_ai_bot("たば", "").unwrap();
         store
-            .remember_ai_bot(&bot.id, "たつて自由のもたらす恵沢")
+            .remember_ai_bot(&bot.id, "かぬ何でも薄暗いじめじめ")
             .unwrap();
         store
-            .remember_ai_bot(&bot.id, " たつて自由のもたらす恵沢 ")
+            .remember_ai_bot(&bot.id, " かぬ何でも薄暗いじめじめ ")
             .unwrap();
-        let bot = store.remember_ai_bot(&bot.id, "これに反する一").unwrap();
+        let bot = store.remember_ai_bot(&bot.id, "話であるしかし").unwrap();
         assert_eq!(
             bot.memories().collect::<Vec<_>>(),
-            ["たつて自由のもたらす恵沢", "これに反する一"]
+            ["かぬ何でも薄暗いじめじめ", "話であるしかし"]
         );
         let bot = store
-            .forget_ai_bot(&bot.id, "たつて自由のもたらす恵沢")
+            .forget_ai_bot(&bot.id, "かぬ何でも薄暗いじめじめ")
             .unwrap();
-        assert_eq!(bot.memory, "これに反する一");
-        assert!(store.forget_ai_bot(&bot.id, "ない").is_err());
-        let line = "日本国民は".repeat(250);
+        assert_eq!(bot.memory, "話であるしかし");
+        assert!(store.forget_ai_bot(&bot.id, "に載").is_err());
+        let line = "ニャーニャ".repeat(250);
         for n in 1..=3 {
             store
                 .remember_ai_bot(&bot.id, &format!("{line}{n}"))
@@ -574,13 +574,13 @@ mod tests {
             "{error}"
         );
         assert_eq!(store.ai_bot(&bot.id).unwrap().memory, before.memory);
-        assert!(before.memory.starts_with("これに反する一"));
+        assert!(before.memory.starts_with("話であるしかし"));
     }
 
     #[test]
     fn bots_go_out_and_come_back_with_an_export_and_undo() {
         let mut store = Store::open_in_memory().unwrap();
-        let bot = store.create_ai_bot("迫と", "生存を").unwrap();
+        let bot = store.create_ai_bot("たば", "いうも").unwrap();
         let bot = store
             .update_ai_bot(
                 &bot.id,
@@ -588,7 +588,7 @@ mod tests {
                     icon: Some(Some("cat".into())),
                     color: Some(Some("pink".into())),
                     motion: Some(Motion::Spin),
-                    memory: Some("は平和を".into()),
+                    memory: Some("たただ彼".into()),
                     ..Default::default()
                 },
             )
@@ -600,14 +600,14 @@ mod tests {
             .update_ai_bot(
                 &bot.id,
                 &BotPatch {
-                    instructions: Some("利は国民がこれ".into()),
+                    instructions: Some("ていた事だけは".into()),
                     ..Default::default()
                 },
             )
             .unwrap();
         store.undo_mark().unwrap();
         assert!(store.undo().unwrap());
-        assert_eq!(store.ai_bot(&bot.id).unwrap().instructions, "生存を");
+        assert_eq!(store.ai_bot(&bot.id).unwrap().instructions, "いうも");
 
         let mut other = Store::open_in_memory().unwrap();
         zip.set_position(0);
@@ -653,6 +653,6 @@ mod tests {
             .map(|b| b.name)
             .collect();
         assert_eq!(names, ["B", "AI bot", "A"]);
-        assert!(store.reorder_ai_bots(&["ない".into()]).is_err());
+        assert!(store.reorder_ai_bots(&["に載".into()]).is_err());
     }
 }

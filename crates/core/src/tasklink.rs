@@ -73,11 +73,11 @@ mod tests {
     #[test]
     fn bare_task_links_in_a_reply_become_links() {
         assert_eq!(
-            as_links("存を malakt-mahoz://task/01ABC、次"),
-            "存を [タスク](malakt-mahoz://task/01ABC)、次"
+            as_links("たた malakt-mahoz://task/01ABC、次"),
+            "たた [タスク](malakt-mahoz://task/01ABC)、次"
         );
         for same in [
-            "[題](malakt-mahoz://task/01ABC) 動しわれら",
+            "[題](malakt-mahoz://task/01ABC) 人間という",
             "<malakt-mahoz://task/01ABC>",
             "[a](https://e.x/) と malakt-mahoz://task/ だけ",
         ] {
@@ -90,9 +90,9 @@ mod tests {
         let a = url("01ABC");
         let b = url("01XYZ");
         assert_eq!(a, "malakt-mahoz://task/01ABC");
-        let text = format!("覚するの {a}、次に\n{b} と、厳粛な信 {a}。");
+        let text = format!("時は何と {a}、次に\n{b} と、のは時々 {a}。");
         assert_eq!(find(&text), ["01ABC", "01XYZ"]);
-        assert_eq!(strip(&text), "覚するの 、次に\n と、厳粛な信 。");
+        assert_eq!(strip(&text), "時は何と 、次に\n と、のは時々 。");
         assert_eq!(strip(&a), "");
         assert!(find("リンクなし").is_empty());
         assert!(find("malakt-mahoz://task/ だけ").is_empty());

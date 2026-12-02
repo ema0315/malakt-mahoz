@@ -239,13 +239,13 @@ mod tests {
     fn only_the_page_itself_is_served() {
         let mut store = Store::open_in_memory().unwrap();
         let made = store
-            .create_artifact(None, "と信", Kind::Html, "<h1>と信</h1>")
+            .create_artifact(None, "かっ", Kind::Html, "<h1>かっ</h1>")
             .unwrap();
         let host = host(&page_url(&made.id)).unwrap();
         let page = reply(&host, "/", |id| store.artifact(id));
         assert_eq!(page.status, 200);
         let html = String::from_utf8(page.body).unwrap();
-        assert!(html.contains("<title>と信</title>") && html.contains("<h1>と信</h1>"));
+        assert!(html.contains("<title>かっ</title>") && html.contains("<h1>かっ</h1>"));
         assert_eq!(
             reply(&host, "/index.html", |id| store.artifact(id)).status,
             200
@@ -260,7 +260,7 @@ mod tests {
         ] {
             let got = reply(host, path, |id| store.artifact(id));
             assert_eq!(got.status, 404, "{host}{path}");
-            assert!(!String::from_utf8(got.body).unwrap().contains("と信"));
+            assert!(!String::from_utf8(got.body).unwrap().contains("かっ"));
         }
     }
 
@@ -271,7 +271,7 @@ mod tests {
             .create_task(
                 None,
                 &malakt_core::TaskDraft {
-                    title: "深く自覚す".into(),
+                    title: "ここで始め".into(),
                     ..Default::default()
                 },
             )
@@ -289,13 +289,13 @@ mod tests {
             serde_json::json!({"id": 7, "name": "list_tasks", "args": {}}),
             true,
         );
-        assert_eq!(listed["ok"]["tasks"][0]["title"], "深く自覚す", "{listed}");
+        assert_eq!(listed["ok"]["tasks"][0]["title"], "ここで始め", "{listed}");
         let got = reply(
             &mut store,
             serde_json::json!({"id": 7, "name": "get_task", "args": {"id": task.id}}),
             true,
         );
-        assert_eq!(got["ok"]["title"], "深く自覚す");
+        assert_eq!(got["ok"]["title"], "ここで始め");
         let workspaces = reply(
             &mut store,
             serde_json::json!({"id": 7, "name": "list_workspaces"}),

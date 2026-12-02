@@ -38,9 +38,9 @@ mod tests {
 
     #[test]
     fn clip_keeps_the_tail_on_char_boundaries() {
-        assert_eq!(clip_tail("本国民", 3), "本国民");
-        let clipped = clip_tail("本国民は恒", 2);
-        assert!(clipped.ends_with("は恒"));
+        assert_eq!(clip_tail("ある名", 3), "ある名");
+        let clipped = clip_tail("ある名前は", 2);
+        assert!(clipped.ends_with("前は"));
         assert!(clipped.contains("3 文字を省略"));
     }
 }

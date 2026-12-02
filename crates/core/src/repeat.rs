@@ -893,19 +893,19 @@ mod tests {
 
     fn store_with(draft: TaskDraft) -> (Store, Task) {
         let mut store = Store::open_in_memory().unwrap();
-        let w = store.create_workspace(None, "支配").unwrap();
+        let w = store.create_workspace(None, "に載").unwrap();
         let task = store.create_task(Some(&w.id), &draft).unwrap();
         (store, task)
     }
 
     fn weekly_report() -> (Store, Task) {
         store_with(TaskDraft {
-            title: "は平和を維持し".into(),
-            description: "この憲法を".into(),
+            title: "いた事だけは記".into(),
+            description: "たばかりで".into(),
             start: Some("2026-11-30 09:00".into()),
             due: Some("2026-11-30 10:00".into()),
             priority: 1,
-            categories: vec!["支配".into()],
+            categories: vec!["に載".into()],
             urls: vec!["https://ij8nrifm.example/notes".into()],
             ..Default::default()
         })
@@ -997,7 +997,7 @@ mod tests {
         d.assignee_ids = vec![me.clone()];
         d.status = Status::Completed;
         store.update_task(&task.id, &d).unwrap();
-        store.add_subtask_for_test(&task, "令及び詔勅を");
+        store.add_subtask_for_test(&task, "だ無いどこで");
         let rule = Rule {
             time: Some("08:00".into()),
             ..Rule::weekly("2026-11-30")
@@ -1008,7 +1008,7 @@ mod tests {
         store
             .set_repeat_ai(
                 &task.id,
-                "安全と生存を保持しようと決意したわれ",
+                "ある吾輩は猫である名前はまだ無いどこ",
                 "2026-11-27 12:00",
             )
             .unwrap();
@@ -1016,14 +1016,14 @@ mod tests {
         let made = store.sweep_repeats("2026-12-07 08:00").unwrap();
         assert_eq!(made.len(), 1);
         let copy = store.task(&made[0]).unwrap();
-        assert_eq!(copy.title, "は平和を維持し");
-        assert_eq!(copy.description, "この憲法を");
+        assert_eq!(copy.title, "いた事だけは記");
+        assert_eq!(copy.description, "たばかりで");
         assert_eq!(copy.status, Status::NeedsAction);
         assert_eq!(copy.percent, 0);
         assert_eq!(copy.start.as_deref(), Some("2026-12-07 09:00"));
         assert_eq!(copy.due.as_deref(), Some("2026-12-07 10:00"));
         assert_eq!(copy.priority, 1);
-        assert_eq!(copy.categories, ["支配"]);
+        assert_eq!(copy.categories, ["に載"]);
         assert_eq!(copy.urls, ["https://ij8nrifm.example/notes"]);
         assert_eq!(copy.workspace_id, task.workspace_id);
         assert_eq!(copy.assignee_ids, [me.clone()]);
@@ -1031,14 +1031,14 @@ mod tests {
         assert_eq!(copy.created_by, Actor::Repeat);
         let subs = store.subtasks(&copy.id).unwrap();
         assert_eq!(subs.len(), 1);
-        assert_eq!(subs[0].title, "令及び詔勅を");
+        assert_eq!(subs[0].title, "だ無いどこで");
         assert!(store.repeat(&task.id).unwrap().is_none());
         let r = store.repeat(&copy.id).unwrap().unwrap();
         assert_eq!(
             (r.at.as_str(), r.next_at.as_str()),
             ("2026-12-07", "2026-12-14 08:00")
         );
-        assert_eq!(r.ai, "安全と生存を保持しようと決意したわれ");
+        assert_eq!(r.ai, "ある吾輩は猫である名前はまだ無いどこ");
         let jobs = store.repeat_ai_jobs().unwrap();
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].task_id, copy.id);
@@ -1206,7 +1206,7 @@ mod tests {
         for unit in Unit::ALL {
             assert_eq!(Unit::parse(unit.as_str()), Some(unit));
         }
-        assert_eq!(Unit::parse("ない"), None);
+        assert_eq!(Unit::parse("に載"), None);
         assert_eq!(Unit::parse(""), None);
         let names: Vec<(&str, &str)> = Unit::ALL.iter().map(|u| (u.as_str(), u.label())).collect();
         assert_eq!(
@@ -1346,7 +1346,7 @@ mod tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "国民の公".into(),
+                    title: "かもあと".into(),
                     ..Default::default()
                 },
             )
@@ -1374,10 +1374,10 @@ mod tests {
                     },
                 )
                 .unwrap();
-            store.fail_repeat_ai(&t.id, "日本国民は").unwrap();
+            store.fail_repeat_ai(&t.id, "ニャーニャ").unwrap();
             ids.push(t.id);
             let jobs = store.repeat_ai_jobs().unwrap();
-            assert!(jobs.iter().all(|j| j.failed && j.prompt == "日本国民は"));
+            assert!(jobs.iter().all(|j| j.failed && j.prompt == "ニャーニャ"));
             assert_eq!(jobs.len(), n + 1);
         }
         let left: Vec<String> = store

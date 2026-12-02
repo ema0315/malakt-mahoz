@@ -897,7 +897,7 @@ mod tests {
         loop {
             match rx
                 .recv_timeout(Duration::from_secs(20))
-                .expect("ることを宣")
+                .expect("ったばかり")
             {
                 Event::Exit(code) => return (events, code),
                 other => events.push(other),
@@ -948,9 +948,9 @@ mod tests {
 
     #[test]
     fn output_in_the_windows_code_page_is_readable() {
-        assert_eq!(decode("つて平和を".as_bytes(), 932), "つて平和を");
-        let sjis = [0x82, 0xc2, 0x82, 0xc4, 0x95, 0xbd, 0x98, 0x61, 0x82, 0xf0];
-        assert_eq!(decode(&sjis, 932), "つて平和を");
+        assert_eq!(decode("泣いていた".as_bytes(), 932), "泣いていた");
+        let sjis = [0x8b, 0x83, 0x82, 0xa2, 0x82, 0xc4, 0x82, 0xa2, 0x82, 0xbd];
+        assert_eq!(decode(&sjis, 932), "泣いていた");
         assert_eq!(decode(&[b'c', b'a', b'f', 0xe9], 1252), "café");
         assert_eq!(decode(&[b'o', b'k', 0xff], 437), "ok\u{fffd}");
         assert_eq!(decode(&[b'o', b'k', 0xff], 65001), "ok\u{fffd}");
@@ -984,7 +984,7 @@ mod tests {
         } else {
             "echo $MALAKT_TEST; pwd"
         });
-        let value = "つて平和を";
+        let value = "泣いていた";
         spec.env.push(("MALAKT_TEST".into(), value.into()));
         spec.cwd = Some(dir.path().to_owned());
         let (_, rx) = collect(&spec);
@@ -1136,7 +1136,7 @@ mod tests {
 
     #[test]
     fn chinese_and_korean_code_pages_are_read() {
-        assert_eq!(decode(&[0xb9, 0xfa, 0xc3, 0xf1], 936), "国民");
+        assert_eq!(decode(&[0xc8, 0xcb, 0xe9, 0x67], 936), "人間");
         assert_eq!(decode(b"ok", 949), "ok");
         assert_eq!(decode(b"ok", 950), "ok");
         assert_eq!(decode(&[b'o', b'k', 0x80], 866), "okА");

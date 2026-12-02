@@ -1641,12 +1641,12 @@ mod tests {
         );
         assert_eq!(fonts_text(&list(&["LINE Seed JP"])), None);
         assert_eq!(fonts_text(&[]), None);
-        let saved = fonts_text(&list(&["言しこの憲法を", "LINE Seed JP"])).unwrap();
+        let saved = fonts_text(&list(&["て煮て食うとい", "LINE Seed JP"])).unwrap();
         assert_eq!(
             parse_fonts(&saved),
-            list(&["言しこの憲法を", "LINE Seed JP"])
+            list(&["て煮て食うとい", "LINE Seed JP"])
         );
-        assert!(parse_fonts("し人間").is_empty());
+        assert!(parse_fonts("とんと").is_empty());
         let mut old = Preset::recommended().remove(0).to_json();
         old.as_object_mut().unwrap().remove("fonts");
         old["font"] = "Noto Serif".into();
@@ -1659,6 +1659,6 @@ mod tests {
         assert_eq!(Color::parse("#86600F").unwrap().hex(), "#86600f");
         assert_eq!(Color::parse("86600f"), None);
         assert_eq!(Color::parse("#86"), None);
-        assert_eq!(Color::parse("#本国民は恒久"), None);
+        assert_eq!(Color::parse("#何でも薄暗い"), None);
     }
 }
