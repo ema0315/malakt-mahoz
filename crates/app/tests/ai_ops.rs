@@ -1401,3 +1401,243 @@ fn the_ai_chooses_the_provider_model_and_effort(cx: &mut TestAppContext) {
     assert_eq!(changed["effort"], "low");
     assert!(changed["listed_models"].is_array());
 }
+
+fn plugin_copy(root: &std::path::Path) {
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/plugins/task-markdown");
+    let dir = root.join("task-markdown");
+    std::fs::create_dir(&dir).unwrap();
+    for file in ["plugin.toml", "plugin.wasm"] {
+        std::fs::copy(example.join(file), dir.join(file)).unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn the_ai_adds_a_plugin_folder_runs_its_command_and_removes_the_folder(cx: &mut TestAppContext) {
+    use malakt_mahoz::plugins;
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .set_setting(plugins::SETTING_DEFAULT, Some("off"))
+        .unwrap();
+    let ws = store.create_workspace(None, "z6tq3mvb").unwrap();
+    let task = store
+        .create_task(
+            Some(&ws.id),
+            &TaskDraft {
+                title: "h4pk8wrc".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .create_task(
+            Some(&ws.id),
+            &TaskDraft {
+                title: "c9vn2xja".into(),
+                parent_id: Some(task.id.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let world = start(cx, store);
+    let (window, view) = open(cx);
+    let root = tempfile::tempdir().unwrap();
+    plugin_copy(root.path());
+    let path = root.path().display().to_string();
+    let state = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let p = plugins::get(cx);
+            p.plugin("task-markdown").map(|found| p.state(found))
+        })
+    };
+
+    let listed = tool(
+        cx,
+        window,
+        &view,
+        "plugin_folder",
+        json!({"action": "add", "path": path}),
+    )
+    .unwrap();
+    assert!(listed.to_string().contains("task-markdown"), "{listed}");
+    assert_eq!(state(cx), Some(plugins::State::Off));
+
+    let asked = tool(
+        cx,
+        window,
+        &view,
+        "set_plugin_enabled",
+        json!({"plugin_id": "task-markdown", "enabled": true}),
+    )
+    .unwrap();
+    assert_eq!(asked, json!({"approval_shown": true}));
+    ui(cx, window, |window, cx| window.click("plugin-approve", cx));
+    assert_eq!(state(cx), Some(plugins::State::On));
+    ui(cx, window, |window, cx| window.press("escape", cx));
+
+    let pane = open_chat(cx, window, &view);
+    world.call(
+        "run_plugin_command",
+        json!({"plugin_id": "task-markdown", "command_id": "copy", "task_id": task.id}),
+        "コピーしました。",
+    );
+    say(cx, window, &pane, "h4pk8wrc をコピーして");
+    let session = session(cx);
+    for _ in 0..400 {
+        cx.run_until_parked();
+        if cx.update(|cx| !session.read(cx).busy) {
+            break;
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let (result, error) = world.last_result();
+    assert!(!error, "{result}");
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .unwrap_or_default();
+    assert!(copied.contains("h4pk8wrc"), "{copied}");
+    assert!(copied.contains("c9vn2xja"), "{copied}");
+    let outcome: Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(outcome["copied"].as_str(), Some(copied.as_str()));
+
+    tool(
+        cx,
+        window,
+        &view,
+        "plugin_folder",
+        json!({"action": "remove", "path": path}),
+    )
+    .unwrap();
+    assert_eq!(state(cx), None);
+}
+
+#[gpui_kit::test]
+fn the_ai_exports_into_a_folder_under_the_dated_name(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .create_task(
+            None,
+            &TaskDraft {
+                title: "q7xk2mvp".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    start(cx, store);
+    let (window, view) = open(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let out = tool(
+        cx,
+        window,
+        &view,
+        "export_data",
+        json!({"path": dir.path().display().to_string()}),
+    )
+    .unwrap();
+    let file = dir
+        .path()
+        .join(format!("malakt-mahoz-{}.zip", malakt_core::view::today()));
+    assert_eq!(
+        out["path"].as_str(),
+        Some(file.display().to_string().as_str())
+    );
+    assert_eq!(out["tasks"], 1);
+    assert!(file.is_file());
+}
+
+#[gpui_kit::test]
+fn the_ai_narrows_the_list_by_status(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let shown = tool(
+        cx,
+        window,
+        &view,
+        "set_list_view",
+        json!({"status": "in_process"}),
+    )
+    .unwrap();
+    assert_eq!(shown["status"], "in_process");
+    let cleared = tool(cx, window, &view, "set_list_view", json!({"status": null})).unwrap();
+    assert_eq!(cleared["status"], Value::Null);
+}
+
+#[gpui_kit::test]
+fn a_bot_with_its_own_picture_is_shown_while_it_works(cx: &mut TestAppContext) {
+    let store = Store::open_in_memory().unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let world = start(cx, store);
+    let (window, view) = open(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("m2xv7qcd.svg");
+    std::fs::write(
+        &path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#3366ff"/></svg>"##,
+    )
+    .unwrap();
+    tool(
+        cx,
+        window,
+        &view,
+        "set_bot_icon",
+        json!({"id": bot.id, "image_path": path.display().to_string()}),
+    )
+    .unwrap();
+    let pane = open_chat(cx, window, &view);
+    world.call(
+        "import_data",
+        json!({"path": dir.path().join("q7xk2mvp.zip").display().to_string()}),
+        "取り込みました。",
+    );
+    say(cx, window, &pane, "吾輩は猫である");
+    let session = session(cx);
+    assert!(cx.update(|cx| session.read(cx).busy && session.read(cx).pending.is_some()));
+    for _ in 0..3 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(350));
+        ui(cx, window, |window, _| {
+            assert!(window.find("ai-bot-pick").visible());
+        });
+    }
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    assert!(cx.update(|cx| session.read(cx).pending.is_none()));
+}
+
+#[gpui_kit::test]
+fn the_ai_opens_a_task_in_the_focused_pane_only(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let task = store
+        .create_task(
+            None,
+            &TaskDraft {
+                title: "吾輩は猫である".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    start(cx, store);
+    let (window, view) = open(cx);
+    let id = cx
+        .update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                v.split_pane(malakt_core::panes::Dir::Right, window, cx)
+            })
+        })
+        .unwrap();
+    ui(cx, window, |_, _| {});
+    let child = cx.update(|cx| view.read(cx).children[&id].clone());
+
+    let opened = tool(cx, window, &view, "open_task", json!({"id": task.id})).unwrap();
+    assert_eq!(opened["opened"], "吾輩は猫である");
+    assert_eq!(
+        cx.update(|cx| child.read(cx).panel.clone()),
+        Some(task.id.clone())
+    );
+    assert_eq!(cx.update(|cx| view.read(cx).panel.clone()), None);
+
+    tool(cx, window, &view, "close_task", json!({})).unwrap();
+    assert_eq!(cx.update(|cx| child.read(cx).panel.clone()), None);
+}
