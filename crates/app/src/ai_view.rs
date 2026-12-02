@@ -1179,6 +1179,13 @@ impl AiPane {
         self.session.read(cx).chat_id().to_owned()
     }
 
+    pub(crate) fn hand_over_guest(&mut self, cx: &mut Context<Self>) -> Option<Entity<Session>> {
+        if !self.holds_own_chat(cx) {
+            return None;
+        }
+        Some(std::mem::replace(&mut self.session, ai::shared(cx)))
+    }
+
     fn holds_own_chat(&self, cx: &App) -> bool {
         self.session.read(cx).guest
     }

@@ -914,11 +914,18 @@ impl MainView {
         {
             self.pane_pick = None;
         }
+        let guest = self
+            .children
+            .remove(&heir)
+            .and_then(|child| child.read(cx).bot_pane.clone())
+            .and_then(|pane| pane.update(cx, |p, cx| p.hand_over_guest(cx)));
         self.layout.close(own);
-        self.children.remove(&heir);
         self.primary = heir;
         cx.defer(move |cx| {
             shared.update(cx, |s, cx| {
+                if let Some(guest) = &guest {
+                    s.release_guest(guest, cx);
+                }
                 if s.chats.iter().any(|c| c.id == chat) {
                     s.open_chat(&chat, cx);
                 } else {
