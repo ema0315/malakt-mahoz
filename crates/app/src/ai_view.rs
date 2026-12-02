@@ -622,6 +622,11 @@ pub struct AiPane {
     pub side: Option<Side>,
     pub chats_drawer: bool,
     chats_closing: bool,
+    branch: Option<Entity<AiPane>>,
+    branch_open: bool,
+    branch_turns: usize,
+    branch_host: Option<WeakEntity<AiPane>>,
+    branch_marks: Vec<(usize, ai::ThreadMark)>,
     drop_over: bool,
     chats_turns: usize,
     column_turns: usize,
@@ -986,6 +991,7 @@ impl AiPane {
         if mode == PaneMode::Threads {
             subscriptions.push(cx.observe(&shared, |_, _, cx| cx.notify()));
         }
+        subscriptions.push(cx.observe(&shared, |this, _, cx| this.sync_branch_marks(cx)));
         if mode == PaneMode::Pane {
             subscriptions.push(cx.observe(&shared, |this, shared, cx| {
                 let mark = shared.read(cx).tray_mark(cx);
@@ -1053,6 +1059,11 @@ impl AiPane {
             side: None,
             chats_drawer: false,
             chats_closing: false,
+            branch: None,
+            branch_open: false,
+            branch_turns: 0,
+            branch_host: None,
+            branch_marks: Vec::new(),
             drop_over: false,
             chats_turns: 0,
             column_turns: 0,
@@ -1133,6 +1144,117 @@ impl AiPane {
         self.seen = 0;
         self.rows.borrow_mut().redraw_every_row();
         self.sync(cx);
+    }
+
+    pub fn branch(&self) -> Option<Entity<AiPane>> {
+        self.branch.clone().filter(|_| self.branch_open)
+    }
+
+    pub fn open_branch(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let (of, bot, note) = {
+            let s = self.session.read(cx);
+            (
+                ai::ThreadOf {
+                    chat: s.chat_id().to_owned(),
+                    at,
+                },
+                s.current_bot(cx).ok().map(|b| b.id),
+                ai::thread_note(&s.items, at),
+            )
+        };
+        let shown = self
+            .branch()
+            .is_some_and(|b| b.read(cx).session.read(cx).thread.as_ref() == Some(&of));
+        if shown {
+            return;
+        }
+        let guest = ai::shared(cx).update(cx, |s, cx| s.thread_guest(of, bot, note, cx));
+        let guest = match guest {
+            Ok(guest) => guest,
+            Err(error) => {
+                self.session
+                    .update(cx, |s, cx| s.set_error(Some(error.into()), cx));
+                return;
+            }
+        };
+        let (main, host) = (self.main.clone(), cx.weak_entity());
+        let panel = cx.new(|cx| {
+            let mut panel = AiPane::new(PaneMode::Pane, main, window, cx);
+            panel.hosted = true;
+            panel.branch_host = Some(host);
+            panel.set_guest(guest, cx);
+            panel
+        });
+        panel.update(cx, |panel, cx| panel.focus_input(window, cx));
+        self.branch = Some(panel);
+        self.branch_open = true;
+        self.branch_turns += 1;
+        cx.notify();
+    }
+
+    pub fn close_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.branch_open {
+            return false;
+        }
+        self.branch_open = false;
+        self.branch_turns += 1;
+        let turn = self.branch_turns;
+        self.focus_input(window, cx);
+        cx.notify();
+        if !self.motion(cx) {
+            self.branch = None;
+            return true;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(CHATS_MOTION_MS))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.branch_turns == turn {
+                    this.branch = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        true
+    }
+
+    fn sync_branch_marks(&mut self, cx: &mut Context<Self>) {
+        let mut marks: Vec<(usize, ai::ThreadMark)> = ai::shared(cx)
+            .read(cx)
+            .thread_marks(self.session.read(cx).chat_id(), cx)
+            .into_iter()
+            .collect();
+        marks.sort_by_key(|(at, _)| *at);
+        if marks == self.branch_marks {
+            return;
+        }
+        let from = marks
+            .iter()
+            .chain(&self.branch_marks)
+            .map(|(at, _)| *at)
+            .min()
+            .unwrap_or(0);
+        self.branch_marks = marks;
+        self.rows.borrow_mut().redraw_from(from, cx);
+    }
+
+    fn drop_stale_branch(&mut self, cx: &mut Context<Self>) {
+        let chat = self.session.read(cx).chat_id().to_owned();
+        let stale = self.branch.as_ref().is_some_and(|b| {
+            b.read(cx)
+                .session
+                .read(cx)
+                .thread
+                .as_ref()
+                .is_none_or(|of| of.chat != chat)
+        });
+        if stale {
+            self.branch = None;
+            self.branch_open = false;
+            cx.notify();
+        }
     }
 
     fn set_guest(&mut self, next: Entity<Session>, cx: &mut Context<Self>) {
@@ -1356,6 +1478,8 @@ impl AiPane {
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.drop_stale_branch(cx);
+        self.sync_branch_marks(cx);
         self.stream_seen = self.feed_stream(cx);
         self.catch_up(cx);
         let now = ChatSeen::of(self.session.read(cx), cx);
@@ -2092,6 +2216,9 @@ impl AiPane {
             }
             self.close_settings(cx);
         } else if self.side.take().is_none() {
+            if self.close_branch(window, cx) {
+                return true;
+            }
             if !self.chats_drawer {
                 return false;
             }
@@ -3272,6 +3399,83 @@ impl AiPane {
                     }
                 })
         });
+        let branches = session.thread.is_none()
+            && matches!(
+                session.items.get(ix),
+                Some(Item::User(_) | Item::Assistant(_))
+            );
+        let branch = branches.then(|| {
+            button(("ai-thread-open", ix))
+                .icon(app_icon("messages-square"))
+                .ghost()
+                .xsmall()
+                .rounded_full()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.background)
+                .tooltip("スレッド")
+                .on_click({
+                    let pane = pane.clone();
+                    move |_, window, cx| {
+                        let _ = pane.update(cx, |this, cx| this.open_branch(ix, window, cx));
+                    }
+                })
+        });
+        let mark = branches
+            .then(|| {
+                self.branch_marks
+                    .iter()
+                    .find(|(at, _)| *at == ix)
+                    .map(|(_, mark)| *mark)
+            })
+            .flatten();
+        let waiting_line = matches!(
+            session.waiting_at(ix, cx),
+            Some(ai::Waiting::Parallel { .. })
+        );
+        let branch_chip = mark.filter(|_| !waiting_line).map(|mark| {
+            let face = session
+                .current_bot(cx)
+                .ok()
+                .map(|bot| crate::bot_look::face(("ai-thread-face", ix), &bot, px(18.), false, cx));
+            let pane = pane.clone();
+            row().when(mine, |r| r.justify_end()).pt_1().child(
+                row()
+                    .id(("ai-thread-chip", ix))
+                    .h(px(26.))
+                    .pl_1()
+                    .pr_2()
+                    .gap_1p5()
+                    .items_center()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.background)
+                    .hover(|s| s.bg(cx.theme().secondary_hover))
+                    .cursor_pointer()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .children(face)
+                    .child(mark.replies.to_string())
+                    .child(
+                        div()
+                            .text_xs()
+                            .mono_font(cx)
+                            .child(malakt_core::view::format_chat_time(mark.updated, now_ms())),
+                    )
+                    .when(mark.busy, |r| r.child(Spinner::new().xsmall()))
+                    .when(mark.failed, |r| {
+                        r.child(app_icon("circle-alert").size_3p5().text_color(theme.danger))
+                    })
+                    .tooltip(|window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new("スレッド").build(window, cx)
+                    })
+                    .on_click(move |_, window, cx| {
+                        let _ = pane.update(cx, |this, cx| this.open_branch(ix, window, cx));
+                    })
+                    .test_support(),
+            )
+        });
         let open = self.reacting == Some(ix);
         let session = self.session.downgrade();
         let picker = gpui_kit::component::popover::Popover::new(("ai-react-picker", ix))
@@ -3359,6 +3563,7 @@ impl AiPane {
             .child(element)
             .children(edited)
             .children(row_of_chips)
+            .children(branch_chip)
             .when(!editing, |d| {
                 d.child(
                     row()
@@ -3370,6 +3575,7 @@ impl AiPane {
                             d.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
                         })
                         .children(edit)
+                        .children(branch)
                         .child(picker),
                 )
             })
@@ -3906,13 +4112,19 @@ impl AiPane {
                         .hover(|s| s.bg(theme.secondary))
                         .child(thread_state(done, failed, theme))
                         .child(div().min_w_0().truncate().child(format!("並列: {title}")))
-                        .child(app_icon("picture-in-picture-2").size_3p5().flex_none())
+                        .child(app_icon("messages-square").size_3p5().flex_none())
                         .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("別ウィンドウで開く")
-                                .build(window, cx)
+                            gpui_kit::component::tooltip::Tooltip::new("スレッド").build(window, cx)
                         })
-                        .on_click(move |_, _, cx| {
-                            let _ = pane.update(cx, |this, cx| this.open_thread(&chat, cx));
+                        .on_click(move |_, window, cx| {
+                            let _ = pane.update(cx, |this, cx| {
+                                let threaded = this.branch_marks.iter().any(|(at, _)| *at == ix);
+                                if threaded {
+                                    this.open_branch(ix, window, cx);
+                                } else {
+                                    this.open_thread(&chat, cx);
+                                }
+                            });
                         })
                         .test_support()
                 };
@@ -5071,6 +5283,23 @@ impl AiPane {
                             .child(elapsed),
                     )
                 })
+        } else if session.thread.is_some() {
+            let host = self.branch_host.clone();
+            bar()
+                .gap_2()
+                .child(app_icon("messages-square").size_4())
+                .child(div().flex_1().min_w_0().text_sm().child("スレッド"))
+                .child(feel::gloss(
+                    round_button("ai-thread-close", "x", "閉じる", cx).on_click(
+                        move |_, window, cx| {
+                            if let Some(host) = &host {
+                                let _ = host.update(cx, |host, cx| {
+                                    host.close_branch(window, cx);
+                                });
+                            }
+                        },
+                    ),
+                ))
         } else if self.settings_open {
             bar()
                 .pl_2()
@@ -5183,7 +5412,7 @@ impl AiPane {
         };
 
         let mut list = col().gap_2().p_3();
-        if session.shown_items().is_empty() {
+        if session.shown_items().is_empty() && session.thread.is_none() {
             let has_key = matches!(session.key, KeyState::Present { .. });
             let mut start = col().id("ai-empty").items_center().gap_2().pt_10().child(
                 div()
@@ -5721,7 +5950,95 @@ impl AiPane {
                     )
                     .child(row().pt_2p5().gap_1().min_w_0().children(pills)),
             );
-        let plain = !self.settings_open && self.side.is_none() && mode != PaneMode::Threads;
+        let threaded = self.session.read(cx).thread.clone();
+        let root = threaded.as_ref().and_then(|of| {
+            let host = self.branch_host.as_ref()?.upgrade()?;
+            let text = match host.read(cx).session.read(cx).items.get(of.at)? {
+                Item::User(text) | Item::Assistant(text) => text.clone(),
+                _ => return None,
+            };
+            let repeated = self
+                .session
+                .read(cx)
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::User(first) => Some(*first == text),
+                    _ => None,
+                })
+                .unwrap_or(false);
+            if repeated {
+                return None;
+            }
+            Some(
+                div()
+                    .flex_none()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .id("ai-thread-root")
+                            .px_3()
+                            .py_2()
+                            .rounded(feel::lg())
+                            .border_1()
+                            .border_color(theme.border)
+                            .text_sm()
+                            .line_clamp(4)
+                            .child(text)
+                            .test_support(),
+                    ),
+            )
+        });
+        let branch_layer = self.branch.clone().map(|panel| {
+            let open = self.branch_open;
+            let at = move |t: f32| if open { t } else { 1. - t };
+            let key = self.branch_turns;
+            let shade = div()
+                .id("ai-thread-shade")
+                .absolute()
+                .inset_0()
+                .bg(gpui_kit::black().opacity(0.3))
+                .occlude()
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.close_branch(window, cx);
+                }))
+                .test_support();
+            let sheet = div()
+                .id("ai-thread-panel")
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .w(relative(0.86))
+                .bg(theme.background)
+                .border_l_1()
+                .border_color(theme.border)
+                .elevate(Elevation::High, cx)
+                .occlude()
+                .child(panel)
+                .test_support();
+            let over = div().absolute().inset_0().overflow_hidden();
+            if !self.motion(cx) {
+                return over.child(shade).child(sheet);
+            }
+            over.child(shade.with_animation(
+                ("ai-thread-shade", key),
+                chats_motion(),
+                move |d, t| d.opacity(at(t)),
+            ))
+            .child(sheet.with_animation(
+                ("ai-thread-slide", key),
+                chats_motion(),
+                move |d, t| d.right(relative(-0.86 * (1. - at(t)))),
+            ))
+        });
+        let plain = !self.settings_open
+            && self.side.is_none()
+            && mode != PaneMode::Threads
+            && threaded.is_none();
         let column_on = plain && self.chats_column(cx);
         let motion = self.motion(cx);
         let column = (plain && self.chats_fit && (column_on || (motion && self.column_turns > 0)))
@@ -5835,6 +6152,7 @@ impl AiPane {
             .min_w_0()
             .min_h_0()
             .child(header)
+            .children(root)
             .child(
                 row()
                     .relative()
@@ -5843,7 +6161,8 @@ impl AiPane {
                     .items_stretch()
                     .children(column)
                     .child(body)
-                    .children(drawer),
+                    .children(drawer)
+                    .children(branch_layer),
             )
             .test_support()
             .track_focus(&self.focus)
@@ -6957,7 +7276,10 @@ impl AiPane {
             }
         }
         if let Ok(bot) = self.session.read(cx).current_bot(cx) {
-            let asking = ask_placeholder(&bot.name);
+            let asking = match self.session.read(cx).thread {
+                Some(_) => SharedString::from("スレッドで聞く"),
+                None => ask_placeholder(&bot.name),
+            };
             if asking != self.asking {
                 self.input
                     .update(cx, |s, cx| s.set_placeholder(asking.clone(), window, cx));

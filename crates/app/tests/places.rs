@@ -95,6 +95,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
         1,
         "を捕えて煮て食うという話である",
     ),
+    ("ai_view.rs", "open_branch", 1, "スレッドのパネルを作る"),
     ("panes.rs", "set_bot_pane", 1, "bot 前はまだ無いど"),
     ("panes.rs", "set_term_pane", 1, "る名前はまだ無いどこで生"),
     ("state.rs", "bare", 4, "だ無いどこで生れたかとんと見当が"),
