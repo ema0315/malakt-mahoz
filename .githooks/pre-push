@@ -8,6 +8,7 @@ verified=$(cat "$mark" 2>/dev/null || true)
 head=$(git rev-parse 'HEAD^{tree}')
 while read -r _ sha _ _; do
   case "$sha" in *[!0]*) ;; *) continue ;; esac
+  .githooks/one-line-commits "$sha" </dev/null
   tree=$(git rev-parse "$sha^{tree}")
   [ "$tree" = "$verified" ] && continue
   if [ "$tree" != "$head" ]; then
