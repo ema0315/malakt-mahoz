@@ -130,6 +130,7 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
         forge_progress: Arc::new(|_, _| Vec::new()),
         slack_wait: Duration::from_secs(20),
         files: std::env::temp_dir().join(format!("malakt-bot-state-{}", std::process::id())),
+        warming: Default::default(),
     };
     cx.update(|cx| malakt_mahoz::init_with(store, config.clone(), cx));
     World {

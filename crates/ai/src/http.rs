@@ -146,6 +146,7 @@ impl Assembled {
     ) -> Option<Result<Value, String>> {
         match kind {
             "message_start" => {
+                on_text("");
                 self.message = event.get("message").cloned().unwrap_or_else(|| json!({}));
                 if !self.message["content"].is_array() {
                     self.message["content"] = json!([]);
@@ -465,7 +466,7 @@ mod tests {
             parts.lock().unwrap().push(text.to_owned())
         })
         .unwrap();
-        assert_eq!(*parts.lock().unwrap(), ["うに", "を行"]);
+        assert_eq!(*parts.lock().unwrap(), ["", "うに", "を行"]);
         assert_eq!(
             message["content"],
             json!([
