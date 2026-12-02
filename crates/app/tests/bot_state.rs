@@ -2413,6 +2413,75 @@ fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) 
         "{spot:?}: ぬ何でも薄暗いじめじめした所でニ"
     );
 }
+fn a_streamed_chunk_draws_once_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    world.say_back("はい");
+    say_here(cx, &here, "はい");
+    wait_here(cx, &here, "生れたかと");
+    let window = here.window;
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    let frame = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(33));
+        cx.run_until_parked();
+        cx.simulate_window_frame(window);
+    };
+    for _ in 0..30 {
+        frame(cx);
+    }
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    let mut text = String::new();
+    let mut stream = |cx: &mut TestAppContext, more: &str| {
+        text.push_str(more);
+        let now = text.clone();
+        cx.update(|cx| {
+            talk.update(cx, |s, cx| {
+                s.streaming = Some(now);
+                cx.emit(ai::TextChanged);
+            })
+        });
+        cx.simulate_window_frame(window);
+        frame(cx);
+    };
+    for i in 0..6 {
+        stream(cx, &format!("猫であ{i}話であ。\n\n"));
+    }
+    frame(cx);
+    let card = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, _| {
+            window
+                .try_find("ai-streaming")
+                .map(|card| card.bounds().size.height)
+        })
+        .unwrap()
+    };
+    let first = card(cx).expect("フワした感じがあった");
+    let before = malakt_mahoz::ai_view::stream_draws();
+    for i in 0..30 {
+        stream(cx, &format!("猫であ{i}た事。"));
+    }
+    let drawn = malakt_mahoz::ai_view::stream_draws() - before;
+    assert!(
+        (30..45).contains(&drawn),
+        "{spot:?}: 名前はまだ無い ({drawn})"
+    );
+    let last = card(cx).expect("フワした感じがあった");
+    assert!(
+        last > first,
+        "{spot:?}: 吾輩は猫である ({first:?} → {last:?})"
+    );
+}
+
+every_place!(
+    every_place_a_streamed_chunk_draws_once,
+    a_streamed_chunk_draws_once_here
+);
+
 every_place!(
     every_place_streams_without_redrawing_the_rest,
     streams_without_redrawing_the_rest_here
