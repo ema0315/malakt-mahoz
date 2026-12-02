@@ -1889,9 +1889,18 @@ fn ctrl_p_saves_the_page_as_a_pdf(cx: &mut TestAppContext) {
         window.input("ける代", cx);
         window.press("enter", cx);
     });
-    let call = last_pdf(&fake);
-    assert!(call.ends_with("ける代 (1).pdf"), "{call}");
-    write_pdf(&dir.path().join("ける代 (1).pdf"), 1, true);
+    assert!(cx.did_prompt_for_new_path());
+    let asked_in = Rc::new(RefCell::new(std::path::PathBuf::new()));
+    let seen = asked_in.clone();
+    let chosen = saved.clone();
+    cx.simulate_new_path_selection(move |start| {
+        *seen.borrow_mut() = start.to_path_buf();
+        Some(chosen)
+    });
+    cx.run_until_parked();
+    assert_eq!(*asked_in.borrow(), dir.path());
+    assert_eq!(last_pdf(&fake), format!("pdf {}", saved.display()));
+    write_pdf(&saved, 1, true);
     fake.pdf.borrow_mut().take().unwrap()(Ok(()));
     cx.run_until_parked();
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
@@ -2349,9 +2358,84 @@ fn downloads_move_to_the_chosen_place(cx: &mut TestAppContext) {
         }),
     );
     cx.run_until_parked();
-    assert!(!other.exists());
+    assert_eq!(std::fs::read(&other).unwrap(), b"b");
     let items = cx.update(|cx| downloads::shared(cx).read(cx).items.clone());
-    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert_eq!(items[0].path, other);
+    assert_eq!(items[0].state, downloads::State::Done);
+    assert!(!items[0].waiting);
+}
+
+#[gpui_kit::test]
+fn a_download_with_a_taken_name_asks_where_instead_of_numbering(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, _view) = open(cx);
+    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let tab = open_page(cx, window, "https://ij8nrifm.example/files");
+    let dir = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_global(downloads::DownloadDir(dir.path().to_owned())));
+    let kept = dir.path().join("q7xk2mvp.md");
+    std::fs::write(&kept, b"old").unwrap();
+    let url = "https://ij8nrifm.example/q7xk2mvp.md".to_owned();
+    let target = downloads::target_in(dir.path(), &url, &dir.path().join("q7xk2mvp (1).md"));
+    assert!(target.taken);
+    let download = |world: &World, cx: &mut TestAppContext| {
+        let target = downloads::target_in(dir.path(), &url, &kept);
+        std::fs::create_dir_all(target.path.parent().unwrap()).unwrap();
+        world.send(
+            tab,
+            Event::Download(Note::Started {
+                url: url.clone(),
+                path: target.path.clone(),
+                ask: target.taken,
+            }),
+        );
+        cx.run_until_parked();
+        std::fs::write(&target.path, b"new").unwrap();
+        world.send(
+            tab,
+            Event::Download(Note::Finished {
+                url: url.clone(),
+                path: Some(target.path.clone()),
+                ok: true,
+            }),
+        );
+        cx.run_until_parked();
+        target.path
+    };
+    let held = download(&world, cx);
+    let item =
+        |cx: &mut TestAppContext| cx.update(|cx| downloads::shared(cx).read(cx).items[0].clone());
+    assert!(item(cx).waiting);
+    assert_eq!(item(cx).name(), "q7xk2mvp.md");
+    let asked_in = Rc::new(RefCell::new(std::path::PathBuf::new()));
+    let seen = asked_in.clone();
+    cx.simulate_new_path_selection(move |start| {
+        *seen.borrow_mut() = start.to_path_buf();
+        None
+    });
+    cx.run_until_parked();
+    assert_eq!(*asked_in.borrow(), dir.path());
+    let kept_aside = item(cx);
+    assert_eq!(kept_aside.state, downloads::State::Done);
+    assert!(!kept_aside.waiting);
+    assert_eq!(kept_aside.path, held);
+    assert_eq!(std::fs::read(&held).unwrap(), b"new");
+    assert_eq!(std::fs::read(&kept).unwrap(), b"old");
+    let held = download(&world, cx);
+    let chosen = kept.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    cx.run_until_parked();
+    let done = item(cx);
+    assert_eq!(done.state, downloads::State::Done);
+    assert_eq!(done.path, kept);
+    assert_eq!(std::fs::read(&kept).unwrap(), b"new");
+    assert!(!held.parent().unwrap().exists());
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["q7xk2mvp.md"]);
 }
 
 fn right_click_header(cx: &mut TestAppContext, window: AnyWindowHandle) {
