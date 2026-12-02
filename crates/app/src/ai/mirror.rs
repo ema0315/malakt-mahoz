@@ -281,6 +281,12 @@ pub enum Cmd {
         chat: String,
         key: String,
     },
+    ThreadGuest {
+        of: ThreadOf,
+        bot: Option<String>,
+        note: String,
+        key: String,
+    },
     ReleaseGuest {
         key: String,
     },
@@ -424,6 +430,7 @@ macro_rules! plain_fields {
             bot,
             worker,
             guest,
+            thread,
             unsaved,
             picked,
             read_only,
@@ -444,6 +451,7 @@ macro_rules! plain_fields {
             threads_window,
             threads_show,
             threads_open,
+            threads,
             chat_task,
             auto_mark,
             auto_kind,
@@ -980,6 +988,13 @@ impl ipc::Shared for Session {
                 share_as(&session, key, cx);
             }
             Cmd::GuestChat { chat, key } => match self.guest_chat(&chat, cx) {
+                Ok(session) => share_as(&session, key, cx),
+                Err(error) => {
+                    self.error = Some(error.into());
+                    cx.notify();
+                }
+            },
+            Cmd::ThreadGuest { of, bot, note, key } => match self.thread_guest(of, bot, note, cx) {
                 Ok(session) => share_as(&session, key, cx),
                 Err(error) => {
                     self.error = Some(error.into());

@@ -762,6 +762,65 @@ pub struct ChatInfo {
     pub preview: SharedString,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadOf {
+    pub chat: String,
+    pub at: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadInfo {
+    pub id: String,
+    pub of: ThreadOf,
+    pub bot: Option<String>,
+    pub replies: usize,
+    pub updated: i64,
+    #[serde(default)]
+    pub failed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThreadMark {
+    pub replies: usize,
+    pub updated: i64,
+    pub busy: bool,
+    pub failed: bool,
+}
+
+fn thread_failed(items: &[Item]) -> bool {
+    items
+        .iter()
+        .rev()
+        .find(|item| matches!(item, Item::Error(_) | Item::Assistant(_)))
+        .is_some_and(|item| matches!(item, Item::Error(_)))
+}
+
+fn thread_replies(items: &[Item]) -> usize {
+    items
+        .iter()
+        .filter(|item| matches!(item, Item::User(_) | Item::Assistant(_)))
+        .count()
+}
+
+const THREADS_SETTING: &str = "ai.threads";
+const MAX_THREAD_NOTE_CHARS: usize = 6000;
+
+pub fn thread_note(items: &[Item], at: usize) -> String {
+    let said = |item: &Item| match item {
+        Item::User(text) => Some(format!("ユーザー: {text}")),
+        Item::Assistant(text) => Some(format!("あなた: {text}")),
+        _ => None,
+    };
+    let before: Vec<String> = items.iter().take(at).filter_map(said).collect();
+    let root = items.get(at).and_then(said).unwrap_or_default();
+    let before = before.join("\n");
+    let skip = before.chars().count().saturating_sub(MAX_THREAD_NOTE_CHARS);
+    let before: String = before.chars().skip(skip).collect();
+    format!(
+        "この会話は、元の会話の発言から分かれたスレッドです。ユーザーはスレッドの元の発言について話します。スレッドのやりとりは元の会話には入りません。\n元の会話のここまでの流れ:\n{before}\nスレッドの元の発言:\n{root}"
+    )
+}
+
 const MAX_PREVIEW_CHARS: usize = 80;
 fn chat_preview(items: &[Item]) -> SharedString {
     items
@@ -1776,6 +1835,9 @@ pub struct Session {
     routine: bool,
     pub asked: HashMap<usize, SharedString>,
     ask_note: Option<String>,
+    pub thread: Option<ThreadOf>,
+    thread_note: Option<String>,
+    pub threads: Vec<ThreadInfo>,
     ask_unattended: bool,
     pub item_times: HashMap<usize, i64>,
     pub tool_spans: HashMap<usize, (i64, Option<i64>)>,
@@ -2093,6 +2155,7 @@ impl Session {
         let ui: SavedUi;
         let chat: Option<Value>;
         let mut chats = Vec::new();
+        let mut threads: Vec<ThreadInfo> = Vec::new();
         let mut model_names = HashMap::new();
         let mut current = None;
         let bot;
@@ -2105,6 +2168,7 @@ impl Session {
         let mut migrate_effort = false;
         let mut efforts_error = None;
         let mut cursor_params: HashMap<String, String> = HashMap::new();
+        let mut threads_error: Option<SharedString> = None;
         let mut customs: Vec<Provider> = Vec::new();
         let mut customs_error: Option<SharedString> = None;
         let mut bot_ai = HashMap::new();
@@ -2228,6 +2292,15 @@ impl Session {
             {
                 model_names = names;
             }
+            if let Some(saved) = read(THREADS_SETTING) {
+                match serde_json::from_str(&saved) {
+                    Ok(list) => threads = list,
+                    Err(e) => {
+                        threads_error =
+                            Some(format!("スレッドの一覧を読めませんでした: {e}").into())
+                    }
+                }
+            }
             if let Some(index) =
                 read(CHATS_SETTING).and_then(|v| serde_json::from_str::<Value>(&v).ok())
             {
@@ -2309,6 +2382,9 @@ impl Session {
             };
             (provider, effort, efforts, models, coordinators)
         };
+        if threads_error.is_some() {
+            error = threads_error;
+        }
         if efforts_error.is_some() {
             error = efforts_error;
         }
@@ -2455,6 +2531,9 @@ impl Session {
             routine: false,
             asked: HashMap::new(),
             ask_note: None,
+            thread: None,
+            thread_note: None,
+            threads,
             ask_unattended: false,
             item_times: HashMap::new(),
             tool_spans: HashMap::new(),
@@ -2989,10 +3068,27 @@ impl Session {
 
     fn start_parallel(&mut self, queued: Queued, cx: &mut Context<Self>) -> bool {
         let bot = self.bot.clone();
-        if !self.guest {
-            return self.start_parallel_as(queued, bot, None, None, None, cx);
-        }
         let origin = self.conversation.clone();
+        let branch = (self.thread.is_none())
+            .then_some(queued.shown)
+            .flatten()
+            .map(|(_, at)| ThreadOf {
+                chat: origin.clone(),
+                at,
+            });
+        let mark = |root: &mut Self, cx: &mut Context<Self>| {
+            let (Some(of), Some(p)) = (branch, root.parallel.last()) else {
+                return;
+            };
+            p.session.update(cx, |w, _| w.thread = Some(of));
+        };
+        if !self.guest {
+            let started = self.start_parallel_as(queued, bot, None, None, None, cx);
+            if started {
+                mark(self, cx);
+            }
+            return started;
+        }
         let (started, why) = shared(cx).update(cx, |root, cx| {
             let before = root.error.take();
             let started = root.start_parallel_as(queued, bot, None, None, None, cx);
@@ -3000,6 +3096,7 @@ impl Session {
                 if let Some(p) = root.parallel.last_mut() {
                     p.origin = origin;
                 }
+                mark(root, cx);
             }
             (started, std::mem::replace(&mut root.error, before))
         });
@@ -3394,6 +3491,140 @@ impl Session {
         Ok(self.add_guest(guest, cx))
     }
 
+    fn save_threads(&mut self, threads: Vec<ThreadInfo>, cx: &mut Context<Self>) -> bool {
+        let json = match serde_json::to_string(&threads) {
+            Ok(json) => json,
+            Err(e) => {
+                self.error = Some(format!("スレッドの一覧を保存できませんでした: {e}").into());
+                cx.notify();
+                return false;
+            }
+        };
+        if !self.save_setting(THREADS_SETTING, &json, cx) {
+            return false;
+        }
+        self.threads = threads;
+        true
+    }
+
+    fn save_thread(&mut self, info: ThreadInfo, json: &str, cx: &mut Context<Self>) -> bool {
+        if !self.save_setting(&chat_key(&info.id), json, cx) {
+            return false;
+        }
+        let mut threads = self.threads.clone();
+        threads.retain(|t| t.id != info.id);
+        threads.push(info);
+        self.save_threads(threads, cx)
+    }
+
+    fn thread_guest_at(&self, of: &ThreadOf, cx: &App) -> Option<usize> {
+        self.guests
+            .iter()
+            .position(|g| g.session.read(cx).thread.as_ref() == Some(of))
+    }
+
+    pub fn thread_marks(&self, chat: &str, cx: &App) -> HashMap<usize, ThreadMark> {
+        let mut marks = HashMap::new();
+        for t in self.threads.iter().filter(|t| t.of.chat == chat) {
+            marks.insert(
+                t.of.at,
+                ThreadMark {
+                    replies: t.replies,
+                    updated: t.updated,
+                    busy: false,
+                    failed: t.failed,
+                },
+            );
+        }
+        let live = self
+            .guests
+            .iter()
+            .map(|g| &g.session)
+            .chain(self.parallel.iter().map(|p| &p.session));
+        for g in live {
+            let g = g.read(cx);
+            let Some(of) = g.thread.as_ref().filter(|of| of.chat == chat) else {
+                continue;
+            };
+            let replies = thread_replies(&g.items);
+            if replies == 0 {
+                continue;
+            }
+            let updated = g
+                .item_times
+                .values()
+                .copied()
+                .max()
+                .or(marks.get(&of.at).map(|m| m.updated))
+                .unwrap_or(0);
+            marks.insert(
+                of.at,
+                ThreadMark {
+                    replies,
+                    updated,
+                    busy: g.busy,
+                    failed: !g.busy && thread_failed(&g.items),
+                },
+            );
+        }
+        marks
+    }
+
+    pub fn thread_guest(
+        &mut self,
+        of: ThreadOf,
+        bot: Option<String>,
+        note: String,
+        cx: &mut Context<Self>,
+    ) -> Result<Entity<Session>, String> {
+        if self.is_mirror() {
+            let existing = self
+                .thread_guest_at(&of, cx)
+                .map(|at| self.guests[at].session.clone());
+            let bot_for = bot.clone();
+            return Ok(self.mirror_guest(
+                existing,
+                bot_for,
+                |key| Cmd::ThreadGuest { of, bot, note, key },
+                cx,
+            ));
+        }
+        if let Some(at) = self.thread_guest_at(&of, cx) {
+            self.guests[at].views += 1;
+            return Ok(self.guests[at].session.clone());
+        }
+        let running = self
+            .parallel
+            .iter()
+            .position(|p| p.session.read(cx).thread.as_ref() == Some(&of));
+        if let Some(ix) = running {
+            let p = self.parallel.remove(ix);
+            return Ok(self.add_guest(p.session, cx));
+        }
+        let Some(info) = self.threads.iter().find(|t| t.of == of).cloned() else {
+            let guest = self.new_worker(bot, cx);
+            guest.update(cx, |g, _| {
+                g.thread = Some(of);
+                g.thread_note = Some(note);
+            });
+            return Ok(self.add_guest(guest, cx));
+        };
+        let saved = match self.db.read(cx).store.setting(&chat_key(&info.id)) {
+            Ok(Some(text)) => serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()),
+            Ok(None) => Err("保存した中身がありません".to_owned()),
+            Err(e) => Err(e.to_string()),
+        }
+        .map_err(|why| format!("スレッドを開けませんでした: {why}"))?;
+        let guest = self.new_worker(info.bot.clone(), cx);
+        guest.update(cx, |g, _| {
+            g.load_chat(&saved);
+            g.settle();
+            g.conversation = info.id.clone();
+            g.thread = Some(info.of.clone());
+        });
+        Ok(self.add_guest(guest, cx))
+    }
+
     pub fn bot_guest(&mut self, bot: &str, cx: &mut Context<Self>) -> Entity<Session> {
         if self.is_mirror() {
             let bot = bot.to_owned();
@@ -3575,7 +3806,22 @@ impl Session {
                 g.chat_task.as_ref().map(|(id, _)| id.clone()),
             );
             let preview = chat_preview(&g.items);
-            if self.save_setting(&chat_key(&id), &json, cx) {
+            let (of, replies) = (g.thread.clone(), thread_replies(&g.items));
+            let failed = thread_failed(&g.items);
+            if let Some(of) = of {
+                saved = self.save_thread(
+                    ThreadInfo {
+                        id,
+                        of,
+                        bot,
+                        replies,
+                        updated: malakt_core::now_ms(),
+                        failed,
+                    },
+                    &json,
+                    cx,
+                );
+            } else if self.save_setting(&chat_key(&id), &json, cx) {
                 self.chats.retain(|c| c.id != id);
                 self.chats.insert(
                     0,
@@ -3756,6 +4002,34 @@ impl Session {
             return;
         }
         let title = self.parallel[ix].title.clone();
+        let branch = w
+            .thread
+            .clone()
+            .filter(|_| self.parallel[ix].after.is_none() && self.parallel[ix].asking.is_empty());
+        if let Some(of) = branch {
+            let info = ThreadInfo {
+                id,
+                of,
+                bot,
+                replies: thread_replies(&w.items),
+                updated: malakt_core::now_ms(),
+                failed: thread_failed(&w.items),
+            };
+            if !self.save_thread(info, &json, cx) {
+                return;
+            }
+            let now = malakt_core::now_ms();
+            let p = &mut self.parallel[ix];
+            p.done = true;
+            p.ended = Some(now);
+            p.error = error;
+            p.delivered = true;
+            let origin = p.origin.clone();
+            self.clear_relayed(&origin, cx);
+            self.trim_parallel(cx);
+            cx.notify();
+            return;
+        }
         if self.save_setting(&chat_key(&id), &json, cx) {
             self.chats.retain(|c| c.id != id);
             self.chats.insert(
@@ -3820,25 +4094,29 @@ impl Session {
             }
         }
         if let Some(origin) = asked_from {
-            let clear = |s: &mut Self, cx: &mut Context<Self>| {
-                if s.pending.as_ref().is_some_and(|p| !p.waited()) {
-                    s.pending = None;
-                    cx.notify();
-                }
-            };
-            match self.guest_at(&origin, cx) {
-                Some(at) => self.guests[at].session.clone().update(cx, clear),
-                None => {
-                    if self.in_conv(&origin, false, cx, clear).is_none() {
-                        clear(self, cx);
-                    }
-                }
-            }
+            self.clear_relayed(&origin, cx);
         }
         if answered {
             self.trim_parallel(cx);
         }
         cx.notify();
+    }
+
+    fn clear_relayed(&mut self, origin: &str, cx: &mut Context<Self>) {
+        let clear = |s: &mut Self, cx: &mut Context<Self>| {
+            if s.pending.as_ref().is_some_and(|p| !p.waited()) {
+                s.pending = None;
+                cx.notify();
+            }
+        };
+        match self.guest_at(origin, cx) {
+            Some(at) => self.guests[at].session.clone().update(cx, clear),
+            None => {
+                if self.in_conv(origin, false, cx, clear).is_none() {
+                    clear(self, cx);
+                }
+            }
+        }
     }
 
     fn bot_talk(&self) -> bool {
@@ -4498,6 +4776,7 @@ impl Session {
             .enumerate()
             .find(|(_, p)| {
                 p.origin == self.conversation
+                    && !(p.done && p.session.read(cx).thread.is_some())
                     && p.queued
                         .as_ref()
                         .and_then(|q| q.shown)
@@ -8443,6 +8722,31 @@ impl Session {
             let guest = self.guests.remove(at);
             guest.session.update(cx, |g, cx| g.stop(cx));
         }
+        while let Some(at) = self.guests.iter().position(|g| {
+            g.session
+                .read(cx)
+                .thread
+                .as_ref()
+                .is_some_and(|of| of.chat == id)
+        }) {
+            let guest = self.guests.remove(at);
+            guest.session.update(cx, |g, cx| g.stop(cx));
+        }
+        for p in &self.parallel {
+            p.session.update(cx, |w, _| {
+                if w.thread.as_ref().is_some_and(|of| of.chat == id) {
+                    w.thread = None;
+                }
+            });
+        }
+        let (gone, kept): (Vec<ThreadInfo>, Vec<ThreadInfo>) =
+            self.threads.iter().cloned().partition(|t| t.of.chat == id);
+        if !gone.is_empty() {
+            for thread in &gone {
+                self.remove_setting(&chat_key(&thread.id), cx);
+            }
+            self.save_threads(kept, cx);
+        }
         self.chats.retain(|c| c.id != id);
         if id == self.conversation {
             self.stop(cx);
@@ -10128,6 +10432,9 @@ impl Session {
                     }
                 }
                 if let Some(note) = s.ask_note.take() {
+                    extra = format!("{note}\n{extra}");
+                }
+                if let Some(note) = s.thread_note.take() {
                     extra = format!("{note}\n{extra}");
                 }
                 let (shell, in_tab) = crate::term::command_shell(cx);

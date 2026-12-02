@@ -3052,11 +3052,20 @@ fn a_pane_bot_sends_a_waiting_follow_up_to_parallel(cx: &mut TestAppContext) {
         let g = guest.read(cx);
         g.queued.is_empty() && g.busy && g.pending.is_some()
     }));
-    wait_guest(cx, &guest, "れたかとん", |s| {
-        s.items
-            .iter()
-            .any(|i| matches!(i, Item::Thread(r) if r.reply.as_ref() == "ぷうわ 200 した所。"))
-    });
+    let threads = read(cx, |s| s.threads.clone());
+    assert_eq!(threads.len(), 1);
+    assert_eq!(
+        threads[0].of,
+        ai::ThreadOf {
+            chat: conv.clone(),
+            at: ix
+        }
+    );
+    assert!(cx.update(|cx| guest
+        .read(cx)
+        .items
+        .iter()
+        .all(|i| !matches!(i, Item::Thread(_)))));
 
     world.routes.lock().unwrap().push_back("CONTINUE".into());
     say_in(cx, window, right, &pane, "期限は明日にして");
@@ -3093,11 +3102,10 @@ fn a_pane_bot_sends_a_waiting_follow_up_to_parallel(cx: &mut TestAppContext) {
     });
     let last = world.sent.lock().unwrap().last().unwrap().to_string();
     assert!(
-        last.contains("並列の別の会話「吾輩は猫であ？」が終わりました")
-            && last.contains("ぷうわ 200 した所。")
-            && last.contains("明日にしました。"),
+        !last.contains("ぷうわ 200 した所。") && !last.contains("明日にしました。"),
         "{last}"
     );
+    assert_eq!(read(cx, |s| s.threads.len()), 2);
     cx.update(ai::kill_all);
     cx.run_until_parked();
 }
@@ -3235,16 +3243,18 @@ fn sends_a_waiting_follow_up_to_parallel_here(cx: &mut TestAppContext, spot: Spo
         s.parallel.len() == 1 && s.parallel[0].done
     });
     assert!(
-        found_here(cx, &here, ("ai-sent-parallel", ix)),
+        found_here(cx, &here, ("ai-thread-chip", ix)),
+        "{spot:?}: 種族であったそうだこの書生という"
+    );
+    assert!(
+        !found_here(cx, &here, ("ai-sent-parallel", ix)),
         "{spot:?}: 種族であったそうだこの書生という"
     );
     assert!(
         talking(cx, &|s| s.busy
             && s.pending.is_some()
             && s.queued.is_empty()
-            && s.items.iter().any(
-                |i| matches!(i, Item::Thread(r) if r.reply.as_ref() == "ぷうわ 200 した所。")
-            )),
+            && s.items.iter().all(|i| !matches!(i, Item::Thread(_)))),
         "{spot:?}: もなかったから別段、は何だかフワフワした感じが"
     );
 
@@ -4907,3 +4917,140 @@ every_place!(
     every_place_closes_one_thing_at_a_time_by_escape,
     escape_closes_one_thing_at_a_time_here
 );
+
+fn reply_row_here(cx: &mut TestAppContext, here: &Here) -> usize {
+    let on = here.cx(cx);
+    on.update(|cx| {
+        here.chat
+            .read(cx)
+            .session()
+            .read(cx)
+            .items
+            .iter()
+            .position(|item| matches!(item, ai::Item::Assistant(_)))
+            .unwrap()
+    })
+}
+
+fn open_thread_here(cx: &mut TestAppContext, here: &Here, id: (&'static str, usize)) -> Here {
+    click_here(cx, here, id);
+    let mut on = here.cx(cx);
+    on.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    on.run_until_parked();
+    ui(&mut on, here.window, |_, _| {});
+    thread_here(cx, here).unwrap()
+}
+
+fn thread_here(cx: &mut TestAppContext, here: &Here) -> Option<Here> {
+    let on = here.cx(cx);
+    let branch = on.update(|cx| here.chat.read(cx).branch())?;
+    Some(Here {
+        window: here.window,
+        pane: here.pane,
+        chat: branch,
+        app: here.app.clone(),
+    })
+}
+
+fn splits_a_thread_from_a_message_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.say_back("名前はまだ無い");
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "名前はまだ無い");
+    let (chat, _) = shown_here(cx, &here);
+    let before = items_here(cx, &here);
+    let row = reply_row_here(cx, &here);
+    assert!(
+        !found_here(cx, &here, ("ai-thread-chip", row)),
+        "{spot:?}: どこで生れたか"
+    );
+
+    let thread = open_thread_here(cx, &here, ("ai-thread-open", row));
+    assert!(found_here(cx, &here, "ai-thread-root"), "{spot:?}");
+    let asked = world.sent_count();
+    world.say_back("とんと見当がつかぬ");
+    say_here(cx, &thread, "何でも薄暗い");
+    wait_here(cx, &thread, "じめじめした所で");
+    assert_eq!(items_here(cx, &here), before, "{spot:?}: 元の会話");
+    assert_eq!(items_here(cx, &thread), 2, "{spot:?}");
+    let sent = world.sent.lock().unwrap()[asked].to_string();
+    assert!(sent.contains("スレッドの元の発言"), "{spot:?}");
+    assert!(sent.contains("名前はまだ無い"), "{spot:?}");
+    let (thread_chat, bot) = shown_here(cx, &thread);
+    assert_eq!(bot.as_ref(), Some(&world.a.id), "{spot:?}");
+    let saved = read(cx, |s| s.threads.clone());
+    assert_eq!(saved.len(), 1, "{spot:?}");
+    assert_eq!(saved[0].id, thread_chat, "{spot:?}");
+    assert_eq!(
+        saved[0].of,
+        ai::ThreadOf {
+            chat: chat.clone(),
+            at: row
+        },
+        "{spot:?}"
+    );
+    assert_eq!(saved[0].replies, 2, "{spot:?}");
+    assert!(
+        read(cx, |s| s.chats.iter().all(|c| c.id != thread_chat)),
+        "{spot:?}: 会話の一覧"
+    );
+
+    click_here(cx, &here, "ai-thread-close");
+    assert!(thread_here(cx, &here).is_none(), "{spot:?}");
+    let on = here.cx(cx);
+    on.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    on.run_until_parked();
+    assert!(found_here(cx, &here, ("ai-thread-chip", row)), "{spot:?}");
+    let again = open_thread_here(cx, &here, ("ai-thread-chip", row));
+    assert_eq!(shown_here(cx, &again).0, thread_chat, "{spot:?}");
+    assert_eq!(items_here(cx, &again), 2, "{spot:?}");
+
+    press_here(cx, &again, "escape");
+    assert!(thread_here(cx, &here).is_none(), "{spot:?}: Esc");
+    assert_eq!(shown_here(cx, &here).0, chat, "{spot:?}");
+}
+every_place!(
+    every_place_splits_a_thread_from_a_message,
+    splits_a_thread_from_a_message_here
+);
+
+#[gpui_kit::test]
+fn a_thread_comes_back_after_a_restart_and_goes_with_its_chat(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let here = place(cx, &world, Spot::Right, &world.a.id.clone());
+    world.say_back("名前はまだ無い");
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "名前はまだ無い");
+    let (chat, _) = shown_here(cx, &here);
+    let row = reply_row_here(cx, &here);
+    let thread = open_thread_here(cx, &here, ("ai-thread-open", row));
+    world.say_back("とんと見当がつかぬ");
+    say_here(cx, &thread, "何でも薄暗い");
+    wait_here(cx, &thread, "じめじめした所で");
+    let saved = read(cx, |s| s.threads.clone());
+    click_here(cx, &here, "ai-thread-close");
+
+    let config = world.config.clone();
+    cx.update(|cx| ai::init(config, cx));
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.threads.clone()), saved);
+    let marks = cx.update(|cx| ai::shared(cx).read(cx).thread_marks(&chat, cx));
+    assert_eq!(marks[&row].replies, 2);
+    assert!(!marks[&row].busy);
+
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.delete_chat(&chat, cx)));
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.threads.is_empty()));
+    let left = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .setting(&format!("ai.chat.{}", saved[0].id))
+            .unwrap()
+    });
+    assert_eq!(left, None);
+}

@@ -5192,10 +5192,10 @@ fn a_parallel_chat_runs_commands_without_asking(cx: &mut TestAppContext) {
         ran["content"].as_str().unwrap().contains("parallel-ran"),
         "{ran}"
     );
-    let result = thread_results(cx);
-    assert_eq!(result.len(), 1, "{result:?}");
-    assert_eq!(result[0].reply.as_ref(), "実行しました。");
-    assert_eq!(result[0].error, None);
+    assert_eq!(
+        branch_results(cx),
+        vec![("実行しました。".to_owned(), None)]
+    );
 }
 
 #[gpui_kit::test]
@@ -5220,30 +5220,31 @@ fn a_new_request_while_thinking_runs_in_parallel(cx: &mut TestAppContext) {
         items.iter().filter(|i| matches!(i, Item::User(_))).count(),
         2
     );
-    assert!(cx.update(|cx| matches!(
-        ai::shared(cx).read(cx).waiting_at(ix, cx),
-        Some(ai::Waiting::Parallel { done: true, .. })
-    )));
-    let mut link = 0;
+    assert!(cx.update(|cx| ai::shared(cx).read(cx).waiting_at(ix, cx).is_none()));
+    let (mut link, mut chip) = (0, 0);
     ui(cx, window, |window, _| {
         link = window.find_all(("ai-sent-parallel", ix)).len();
+        chip = window.find_all(("ai-thread-chip", ix)).len();
     });
-    assert_eq!(link, 1, "種族であったそうだこの書生という");
+    assert_eq!((link, chip), (0, 1), "種族であったそうだこの書生という");
     assert_eq!(asked.matches("吾輩は猫であ？").count(), 1, "{asked}");
-    let chats = read(cx, |s| {
-        s.chats
-            .iter()
-            .map(|c| c.title.to_string())
-            .collect::<Vec<_>>()
-    });
-    assert!(chats.contains(&"吾輩は猫であ？".to_owned()), "{chats:?}");
-    let result = thread_results(cx);
-    assert_eq!(result.len(), 1, "{result:?}");
+    assert!(read(cx, |s| s
+        .chats
+        .iter()
+        .all(|c| c.title != "吾輩は猫であ？")));
+    assert!(thread_results(cx).is_empty());
     assert_eq!(
-        (result[0].title.as_ref(), result[0].reply.as_ref()),
-        ("吾輩は猫であ？", "ぷうわ 200 した所。")
+        branch_results(cx),
+        vec![("ぷうわ 200 した所。".to_owned(), None)]
     );
-    assert_eq!(result[0].error, None);
+    let origin = read(cx, |s| s.chat_id().to_owned());
+    let of = ai::ThreadOf {
+        chat: origin,
+        at: ix,
+    };
+    let threads = read(cx, |s| s.threads.clone());
+    assert_eq!(threads.len(), 1);
+    assert_eq!((&threads[0].of, threads[0].replies), (&of, 2));
     let mut rows = 1;
     ui(cx, window, |window, _| {
         rows = window.find_all(("ai-parallel", 0usize)).len();
@@ -5256,22 +5257,17 @@ fn a_new_request_while_thinking_runs_in_parallel(cx: &mut TestAppContext) {
     world.reply(text_reply("あったそうだこの。"));
     say(cx, window, &pane, "で聞くとそ");
     wait(cx, "生れたかと", |s| !s.busy);
-    let told = |body: &Value| {
-        body.to_string()
-            .contains("並列の別の会話「吾輩は猫であ？」が終わりました")
-    };
-    assert!(told(&world.sent().last().unwrap().2));
-    world.reply(text_reply("はい。"));
-    say(cx, window, &pane, "だこの");
-    wait(cx, "生れたかと", |s| !s.busy);
-    let last = world.sent().last().unwrap().2.clone();
-    let turns = last["messages"].as_array().unwrap();
-    assert!(!told(turns.last().unwrap()), "2 だかフワフワし");
+    let told = world.sent().last().unwrap().2.to_string();
+    assert!(
+        !told.contains("ぷうわ 200 した所。"),
+        "元の会話に混ざらない"
+    );
 
-    let chat = result[0].chat.clone();
     let shared = session(cx);
-    cx.update(|cx| shared.update(cx, |s, cx| s.open_chat(&chat, cx)));
-    let items = read(cx, |s| s.items.clone());
+    let thread = cx
+        .update(|cx| shared.update(cx, |s, cx| s.thread_guest(of, None, String::new(), cx)))
+        .unwrap();
+    let items = cx.update(|cx| thread.read(cx).items.clone());
     assert!(items.contains(&Item::Assistant("ぷうわ 200 した所。".into())));
     assert!(read(cx, |s| s.parallel.is_empty()));
 }
@@ -5324,22 +5320,12 @@ fn a_parallel_chat_speaks_as_its_bot_and_a_failed_link_does_not_fail_it(cx: &mut
     assert!(system.contains("「rwxwacxl」という名前"), "{system}");
     assert!(system.contains("一番獰「に載せ」捕えて煮"), "{system}");
     assert!(system.contains("Slack CLI 輩はここで"), "{system}");
-    let result = thread_results(cx);
-    assert_eq!(result.len(), 1, "{result:?}");
-    assert_eq!(result[0].error, None, "{result:?}");
-    assert_eq!(result[0].reply.as_ref(), "も思わなかったただ彼の掌。");
+    assert_eq!(
+        branch_results(cx),
+        vec![("も思わなかったただ彼の掌。".to_owned(), None)]
+    );
     assert_eq!(read(cx, |s| s.parallel[0].error.clone()), None);
-
-    world.reply(text_reply("は時々我々を捕えて。"));
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
-    wait(cx, "ニャーニャー泣い", |s| !s.busy);
-    world.reply(text_reply("かったただ彼の掌に載せ。"));
-    say(cx, window, &pane, "で聞くとそ");
-    wait(cx, "生れたかと", |s| !s.busy);
-    let told = world.sent().last().unwrap().2.to_string();
-    assert!(told.contains("が終わりました"), "{told}");
-    assert!(told.contains("も思わなかったただ彼の掌。"), "{told}");
-    assert!(!told.contains("が失敗しました"), "{told}");
+    assert!(read(cx, |s| !s.threads[0].failed));
 }
 
 #[gpui_kit::test]
@@ -5390,6 +5376,31 @@ fn the_parallel_row_shows_only_the_bot_that_asked(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+fn branch_results(cx: &mut TestAppContext) -> Vec<(String, Option<String>)> {
+    let shared = session(cx);
+    cx.update(|cx| {
+        let s = shared.read(cx);
+        s.parallel
+            .iter()
+            .filter(|p| p.done && p.session.read(cx).thread.is_some())
+            .map(|p| {
+                let reply = p
+                    .session
+                    .read(cx)
+                    .items
+                    .iter()
+                    .rev()
+                    .find_map(|item| match item {
+                        Item::Assistant(text) => Some(text.to_string()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                (reply, p.error.as_ref().map(ToString::to_string))
+            })
+            .collect()
+    })
+}
+
 fn thread_results(cx: &mut TestAppContext) -> Vec<malakt_mahoz::ai::ThreadResult> {
     read(cx, |s| {
         s.items
@@ -5403,7 +5414,7 @@ fn thread_results(cx: &mut TestAppContext) -> Vec<malakt_mahoz::ai::ThreadResult
 }
 
 #[gpui_kit::test]
-fn a_parallel_chat_takes_more_requests_in_its_own_window(cx: &mut TestAppContext) {
+fn a_finished_parallel_chat_takes_more_requests_in_its_thread(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
     world.route("NEW");
     world.reply(text_reply("ぷうわ 200 した所。"));
@@ -5414,53 +5425,38 @@ fn a_parallel_chat_takes_more_requests_in_its_own_window(cx: &mut TestAppContext
     world.reply(text_reply("は時々我々を捕えて。"));
     ui(cx, window, |window, cx| window.click("ai-deny", cx));
     wait(cx, "ニャーニャー泣い", |s| !s.busy);
-    let origin = read(cx, |s| s.chat_id().to_owned());
+    let ix = user_at(cx, "吾輩は猫であ？").unwrap();
+    let before = read(cx, |s| s.items.len());
 
     ui(cx, window, |window, cx| {
-        window.click(("ai-thread", thread_at(cx)), cx);
+        window.click(("ai-thread-chip", ix), cx)
     });
-    let viewer = read(cx, |s| s.threads_window)
-        .map(|at| handle(cx, at))
-        .expect("ウィンドウが開く");
-    let mut rows = 0;
-    ui(cx, viewer, |window, _| {
-        rows = window.find_all(("ai-thread-row", 0usize)).len();
-    });
-    assert_eq!(rows, 1);
-
+    let thread = cx
+        .update(|cx| pane.read(cx).branch())
+        .expect("スレッドが開く");
+    assert!(read(cx, |s| s.parallel.is_empty()));
     world.reply(text_reply("思わな 250 した所。"));
-    ui(cx, viewer, |window, cx| {
-        window.click("ai-input", cx);
+    ui(cx, window, |window, cx| {
+        thread.update(cx, |t, cx| t.focus_input(window, cx));
         window.input("思わな？", cx);
-        window.click("ai-send", cx);
+        thread.update(cx, |t, cx| t.submit(window, cx));
     });
-    wait(cx, "うものを見た", |s| {
-        s.parallel.len() == 1 && s.parallel[0].done && s.parallel[0].delivered
-    });
-    let results = thread_results(cx);
-    assert_eq!(results.len(), 2, "{results:?}");
-    assert_eq!(results[1].reply.as_ref(), "思わな 250 した所。");
-    assert_eq!(results[0].chat, results[1].chat);
+    let talk = cx.update(|cx| thread.read(cx).session().clone());
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        if cx.update(|cx| !talk.read(cx).busy && talk.read(cx).items.len() == 4) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(cx.update(|cx| talk.read(cx).items.len()), 4, "うものを見た");
     let asked = world.sent().last().unwrap().2.to_string();
     assert!(asked.contains("吾輩は猫であ？") && asked.contains("思わな？"));
     assert!(!asked.contains("ャーニャー"), "めて人間というものを見た");
-
-    let shared = session(cx);
-    cx.update(|cx| shared.update(cx, |s, cx| s.clear(cx)));
-    world.reply(text_reply("な種族であったそうだ。"));
-    ui(cx, viewer, |window, cx| {
-        window.click("ai-input", cx);
-        window.input("した感じがあ？", cx);
-        window.click("ai-send", cx);
-    });
-    wait(cx, "うものを見た", |s| {
-        s.parallel.len() == 1 && s.parallel[0].done && s.parallel[0].delivered
-    });
-    assert!(thread_results(cx).is_empty());
-    cx.update(|cx| shared.update(cx, |s, cx| s.open_chat(&origin, cx)));
-    let results = thread_results(cx);
-    assert_eq!(results.len(), 3, "{results:?}");
-    assert_eq!(results[2].reply.as_ref(), "な種族であったそうだ。");
+    assert_eq!(read(cx, |s| s.items.len()), before);
+    let threads = read(cx, |s| s.threads.clone());
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].replies, 4);
 }
 
 fn thread_at(cx: &mut gpui_kit::App) -> usize {
@@ -5850,10 +5846,8 @@ fn an_arrow_message_moves_the_waiting_follow_up_to_parallel(cx: &mut TestAppCont
     ui(cx, window, |window, cx| window.click("ai-deny", cx));
     world.reply(text_reply("は時々我々を捕えて。"));
     wait(cx, "ニャーニャー泣い", |s| !s.busy);
-    let chat = thread_results(cx)[0].chat.clone();
-    let shared = session(cx);
-    cx.update(|cx| shared.update(cx, |s, cx| s.open_chat(&chat, cx)));
-    let items = read(cx, |s| s.items.clone());
+    let worker = read(cx, |s| s.parallel[0].session.clone());
+    let items = cx.update(|cx| worker.read(cx).items.clone());
     assert!(items.contains(&Item::User("りである吾輩は猫である名前。".into())));
     assert!(items.contains(&Item::Assistant("で生れたかとんと見。".into())));
     assert!(!items.contains(&Item::User("↑別スレッドがいいな".into())));
@@ -5982,7 +5976,7 @@ fn the_chips_switch_between_follow_up_and_parallel(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         found = window.find_all(("ai-parallel-continue", 0usize)).len()
             + window.find_all(("ai-sent-continue", ix)).len();
-        link = window.find_all(("ai-sent-parallel", ix)).len();
+        link = window.find_all(("ai-thread-chip", ix)).len();
     });
     assert_eq!((found, link), (0, 1));
 }
@@ -11736,8 +11730,8 @@ fn a_parallel_chat_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext
         .last()
         .unwrap()["content"][0];
     assert_ne!(deleted["is_error"], true, "{deleted}");
-    let result = thread_results(cx);
-    assert_eq!(result.last().unwrap().reply.as_ref(), "ある名前は。");
+    let result = branch_results(cx);
+    assert_eq!(result.last().unwrap().0, "ある名前は。");
 }
 
 #[gpui_kit::test]
