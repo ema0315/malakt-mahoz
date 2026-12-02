@@ -269,6 +269,9 @@ impl Store {
             )?
             .query_map(rusqlite::params![before, self.who], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
+        if self.log_head()? != head {
+            return Ok(Touched::All);
+        }
         Ok(Touched::Tasks(ids))
     }
 
