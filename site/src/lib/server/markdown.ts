@@ -178,6 +178,10 @@ function rehypeSite(opts: { from: string; table: LinkTable; errors: string[]; ou
 				parent.children[index] = replacement as ElementContent;
 				return SKIP;
 			}
+		});
+
+		// 表を横に送れる枠で囲む。リンクを書き換えたあとに別に回す（囲んだ所で中を飛ばすと、表の中のリンクを書き換えられない）
+		visit(tree, 'element', (node: Element, index, parent) => {
 			if (node.tagName === 'table' && parent && index !== undefined) {
 				parent.children[index] = {
 					type: 'element',
