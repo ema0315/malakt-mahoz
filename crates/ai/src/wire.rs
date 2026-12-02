@@ -1826,4 +1826,122 @@ mod tests {
         req.tools = &[];
         assert!(body(Wire::Chat, &req).get("tools").is_none());
     }
+
+    #[test]
+    fn files_sent_without_text_become_their_own_user_message() {
+        let mut turns = attached();
+        let files = turns.remove(0);
+        let turns = vec![
+            files.clone(),
+            files.clone(),
+            Turn::Assistant {
+                text: "われらは".into(),
+                calls: vec![],
+                raw: None,
+            },
+            files,
+        ];
+        let tools = tools();
+        let body = body(Wire::Messages, &request(&turns, &tools, Effort::Default));
+        let roles: Vec<&str> = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["role"].as_str().unwrap())
+            .collect();
+        assert_eq!(roles, ["user", "user", "assistant", "user"]);
+        for ix in [0, 1, 3] {
+            let blocks = body["messages"][ix]["content"].as_array().unwrap();
+            let text = blocks.last().unwrap()["text"].as_str().unwrap();
+            assert!(text.starts_with("[添えたファイル]"), "{text}");
+            assert!(text.ends_with('\n'), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_user_message_after_tool_results_follows_them() {
+        let mut turns = conversation(None);
+        turns.truncate(4);
+        turns.push(Turn::User("平和を".into()));
+        let tools = tools();
+        let body = body(Wire::Messages, &request(&turns, &tools, Effort::Default));
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 4);
+        assert_eq!(messages[2]["content"][0]["type"], "tool_result");
+        assert_eq!(messages[2]["content"].as_array().unwrap().len(), 2);
+        assert_eq!(messages[3]["content"][0]["text"], "平和を");
+    }
+
+    #[test]
+    fn a_refusal_in_the_responses_reply_is_a_notice() {
+        let reply = parse(
+            Wire::Responses,
+            &json!({"status": "completed", "output": [
+                {"type": "message", "content": [{"type": "refusal", "refusal": "z5"}]},
+            ]}),
+        )
+        .unwrap();
+        assert_eq!(
+            reply.notice.as_deref(),
+            Some("モデルがこの依頼への回答を断りました。z5")
+        );
+        assert_eq!(reply.text, "");
+    }
+
+    #[test]
+    fn a_gemini_reply_stopped_for_safety_is_a_refusal_with_its_text() {
+        let reply = parse(
+            Wire::Gemini,
+            &json!({"candidates": [{
+                "content": {"role": "model", "parts": [{"text": "恒久の"}, {"functionCall": {"name": "x", "args": {}}}]},
+                "finishReason": "SAFETY",
+            }]}),
+        )
+        .unwrap();
+        assert_eq!(reply.text, "恒久の");
+        assert_eq!(
+            reply.notice.as_deref(),
+            Some("モデルがこの依頼への回答を断りました。")
+        );
+        assert!(reply.calls.is_empty());
+        assert_eq!(reply.raw, None);
+    }
+
+    #[test]
+    fn a_turn_left_with_only_thinking_drops_its_raw_blocks() {
+        let raw = json!([{"type": "thinking", "thinking": "", "signature": "sig"}]);
+        let mut turns = vec![Turn::Assistant {
+            text: "念願し".into(),
+            calls: vec![],
+            raw: Some((Wire::Messages, raw)),
+        }];
+        assert!(strip_thinking(&mut turns));
+        assert_eq!(
+            turns[0],
+            Turn::Assistant {
+                text: "念願し".into(),
+                calls: vec![],
+                raw: None,
+            }
+        );
+    }
+
+    #[test]
+    fn gemini_gets_inline_images_and_pdfs_with_the_file_note() {
+        let (turns, tools) = (attached(), tools());
+        let body = body(Wire::Gemini, &request(&turns, &tools, Effort::Default));
+        let parts = body["contents"][0]["parts"].as_array().unwrap();
+        assert_eq!(parts.len(), 3);
+        let text = parts[0]["text"].as_str().unwrap();
+        assert!(text.starts_with("[添えたファイル]"), "{text}");
+        assert!(text.ends_with("これを見て"), "{text}");
+        assert_eq!(
+            parts[1],
+            json!({"inlineData": {"mimeType": "image/png", "data": "cG5n"}})
+        );
+        assert_eq!(
+            parts[2],
+            json!({"inlineData": {"mimeType": "application/pdf", "data": "cGRm"}})
+        );
+    }
 }
