@@ -13729,7 +13729,7 @@ fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
                 .read(cx)
                 .mention_candidates(cx)
                 .into_iter()
-                .map(|p| p.name)
+                .map(|p| p.name().to_owned())
                 .collect()
         })
     };
@@ -13740,11 +13740,16 @@ fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
     ui(cx, here.window, |window, cx| {
         window.press(key("ctrl-end", "cmd-down"), cx)
     });
-    assert_eq!(names(cx), ["Epjomkef", "Hiuc3lgt", "自分"], "{spot:?}");
+    // 人のあとに AI bot
+    assert_eq!(
+        names(cx),
+        ["Epjomkef", "Hiuc3lgt", "自分", "AI bot"],
+        "{spot:?}"
+    );
     assert_eq!(active(cx), 0, "{spot:?}");
     // 最初の前は最後、最後の次は最初
     ui(cx, here.window, |window, cx| window.press("up", cx));
-    assert_eq!(active(cx), 2, "{spot:?}");
+    assert_eq!(active(cx), 3, "{spot:?}");
     ui(cx, here.window, |window, cx| window.press("down", cx));
     assert_eq!(active(cx), 0, "{spot:?}");
     ui(cx, here.window, |window, cx| window.press("down", cx));
@@ -13770,7 +13775,7 @@ fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
 
     // Esc で閉じる。打ち足すとまた出る
     ui(cx, here.window, |window, cx| window.input("@", cx));
-    assert_eq!(names(cx).len(), 3, "{spot:?}");
+    assert_eq!(names(cx).len(), 4, "{spot:?}");
     ui(cx, here.window, |window, cx| window.press("escape", cx));
     assert!(names(cx).is_empty(), "{spot:?}");
     assert!(
@@ -14010,4 +14015,60 @@ fn finishing_my_share_moves_to_others_here(cx: &mut TestAppContext, spot: TaskSp
 every_task_place!(
     every_task_place_moves_my_finished_share_to_others,
     finishing_my_share_moves_to_others_here
+);
+
+/// どこに置いたタスクの画面でも、bot に向けて書いたコメント（`@名前`）は、bot を動かしているウィンドウで
+/// その bot への指示になる。ふつうのコメントは渡さない。
+fn hands_a_bot_comment_to_the_bot_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut parent = cx.clone();
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "信義に信頼して".into(),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+        })
+    });
+    open_detail_here(cx, &here, &task.id);
+    let calls = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            malakt_mahoz::ai::shared(cx)
+                .read(cx)
+                .parallel
+                .iter()
+                .map(|p| p.title.to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    write_comment_here(cx, &here, "諸国民との協和");
+    reveal_composer_here(cx, &here);
+    click_task_here(cx, &here, "comment-submit");
+    parent.run_until_parked();
+    assert!(calls(&mut parent).is_empty(), "{spot:?}");
+    write_comment_here(cx, &here, "@AIbot 諸国民との協和");
+    reveal_composer_here(cx, &here);
+    click_task_here(cx, &here, "comment-submit");
+    parent.run_until_parked();
+    assert_eq!(task_and_comments(cx, &task.id).1.len(), 2, "{spot:?}");
+    assert_eq!(
+        calls(&mut parent),
+        ["AI bot: 「信義に信頼して」のコメント"],
+        "{spot:?}"
+    );
+    // 別のプロセスのウィンドウの写しにも届く（答えている間の印は、写しの並列の会話から出す）
+    cx.run_until_parked();
+    assert_eq!(calls(cx), calls(&mut parent), "{spot:?}");
+}
+every_task_place!(
+    every_task_place_hands_a_bot_comment_to_the_bot_here,
+    hands_a_bot_comment_to_the_bot_here
 );

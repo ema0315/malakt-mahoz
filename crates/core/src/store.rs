@@ -60,6 +60,8 @@ const LAST_COMMENT_COLUMNS: &str = "count, author_id, actor, body, created_at, i
 
 /// 自動で作る「自分」の名前。あとから変えられる。
 const SELF_NAME: &str = "自分";
+/// 最後の取り込みの印と、そのときのコメントの最後の行番号を置く設定。
+const COMMENTS_IMPORTED: &str = "comments.imported";
 
 impl Store {
     /// ファイルを開く。なければ作る。
@@ -1566,6 +1568,47 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// `since` かそれより後に書かれたコメント（書き直しは含まない）。古い順。
+    pub fn comments_written_since(&self, since: i64) -> Result<Vec<Comment>> {
+        let sql = format!(
+            "SELECT {COMMENT_COLUMNS} FROM comments WHERE created_at >= ?1 ORDER BY created_at, id"
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(params![since], comment_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// 最後の取り込み（[`crate::archive::import`]）の印と、そのときに入ったコメント。
+    /// `ids` のうち、その取り込みまでにあったものを返す。取り込んだことがなければ `None`。
+    /// 印は取り込むたびに変わるので、同じ取り込みを 2 回数えないのに使う。
+    pub fn comments_imported(&self, ids: &[Id]) -> Result<Option<(String, Vec<Id>)>> {
+        let Some(mark) = self.setting(COMMENTS_IMPORTED)? else {
+            return Ok(None);
+        };
+        let (token, upto) = mark.split_once(' ').unwrap_or((&mark, "0"));
+        let upto: i64 = upto.parse().unwrap_or(0);
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT rowid FROM comments WHERE id = ?1")?;
+        let mut imported = Vec::new();
+        for id in ids {
+            let row: Option<i64> = stmt.query_row(params![id], |r| r.get(0)).optional()?;
+            if row.is_some_and(|row| row <= upto) {
+                imported.push(id.clone());
+            }
+        }
+        Ok(Some((token.to_owned(), imported)))
+    }
+
+    /// いちばん新しく書かれたコメントの時刻（書き直しは数えない）。コメントがなければ 0。
+    pub fn latest_comment_written(&self) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(MAX(created_at), 0) FROM comments",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
     /// いちばん新しいコメントの時刻。コメントがなければ 0。
     pub fn latest_comment_time(&self) -> Result<i64> {
         Ok(self.conn.query_row(
@@ -1904,6 +1947,19 @@ impl Store {
         if reachable != total {
             return Err(Error::Cycle);
         }
+        // 取り込んだコメントは、画面で書いたものではない。どこまでが取り込んだ分かを、
+        // コメントと一緒に残す（bot に向けたコメントを探すときに、別のプロセスからも読める）
+        let upto: i64 = tx.query_row("SELECT COALESCE(MAX(rowid), 0) FROM comments", [], |r| {
+            r.get(0)
+        })?;
+        tx.execute(
+            "INSERT INTO settings(key, value) VALUES (?1, ?2) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![
+                COMMENTS_IMPORTED,
+                format!("{} {upto}", crate::model::new_id())
+            ],
+        )?;
         tx.commit().map_err(|e| match e {
             rusqlite::Error::SqliteFailure(f, _)
                 if f.code == rusqlite::ErrorCode::ConstraintViolation =>

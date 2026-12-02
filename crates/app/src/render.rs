@@ -7116,6 +7116,25 @@ impl MainView {
         for (n, event) in events {
             comments = comments.child(self.render_event(n, event, now, cx));
         }
+        // bot に向けて書いたコメントに、bot が答えている間の印
+        for (i, bot) in self
+            .ai_session
+            .read(cx)
+            .answering(&task.id)
+            .into_iter()
+            .enumerate()
+        {
+            comments = comments.child(
+                row()
+                    .id(("bot-answering", i))
+                    .gap_2()
+                    .items_center()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(Spinner::new().small())
+                    .child(format!("{bot} が答えを書いています")),
+            );
+        }
         let report_items: Vec<AnyElement> = detail
             .comments
             .iter()
@@ -7150,16 +7169,16 @@ impl MainView {
         let mut mention_row = row().gap_1().flex_wrap();
         let mentions = self.mention_candidates(cx);
         let mention_active = self.mention_active.min(mentions.len().saturating_sub(1));
-        for (i, person) in mentions.into_iter().enumerate() {
+        for (i, pick) in mentions.into_iter().enumerate() {
             mention_row = mention_row.child(
                 chip(
                     ("mention", i),
-                    format!("@{}", person.name),
+                    format!("@{}", pick.name()),
                     i == mention_active,
                     cx,
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.complete_mention(&person, window, cx)
+                    this.complete_mention(&pick, window, cx)
                 }))
                 .test_support(),
             );

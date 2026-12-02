@@ -328,6 +328,9 @@ struct ParallelShown {
     /// ルーティンの名前（[`Session::running_routines`]）。
     routine: Option<(String, String, Option<String>)>,
     check_in: Option<String>,
+    /// bot に渡したタスクのコメント（タスクの詳細の「答えています」の印に使う）。
+    #[serde(default)]
+    comment: Option<CommentCall>,
     asked_by: Option<String>,
     /// 並列の会話に回した、送信待ちだった発言（会話のどの行に出したか。写しの「並列:」の印に使う）。
     queued: Option<Queued>,
@@ -725,6 +728,10 @@ impl ipc::Shared for Session {
                     Some(After::CheckIn(bot)) => Some(bot.clone()),
                     _ => None,
                 },
+                comment: match &p.after {
+                    Some(After::Comment(call)) => Some(call.clone()),
+                    _ => None,
+                },
                 asked_by: p.asked_by.clone(),
                 queued: p.queued.clone(),
             })
@@ -828,14 +835,15 @@ impl ipc::Shared for Session {
                 .into_iter()
                 .filter_map(|p| {
                     let (session, _) = Self::resolve(&p.keys, cx)?;
-                    let after = match (p.routine, p.check_in) {
-                        (Some((bot, name, workspace)), _) => Some(After::Routine {
+                    let after = match (p.routine, p.check_in, p.comment) {
+                        (Some((bot, name, workspace)), _, _) => Some(After::Routine {
                             bot,
                             name,
                             workspace,
                         }),
-                        (None, Some(bot)) => Some(After::CheckIn(bot)),
-                        (None, None) => None,
+                        (None, Some(bot), _) => Some(After::CheckIn(bot)),
+                        (None, None, Some(call)) => Some(After::Comment(call)),
+                        (None, None, None) => None,
                     };
                     Some(Parallel {
                         session,
