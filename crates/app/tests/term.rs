@@ -1527,3 +1527,46 @@ fn a_shell_in_another_process_window_works_like_the_main_one(
         owner.tabs.len() == 1 && mirror.tabs.len() == 1
     });
 }
+
+fn term_pane_ref(
+    cx: &mut TestAppContext,
+    view: &Entity<MainView>,
+    id: malakt_core::panes::PaneId,
+) -> ShellPlace {
+    cx.update(|cx| {
+        let pane = view.read(cx).children[&id]
+            .read(cx)
+            .bot_pane
+            .clone()
+            .expect("ターミナルのペイン");
+        ShellPlace::Pane(malakt_mahoz::ipc::view_ref(pane.entity_id(), cx))
+    })
+}
+
+#[gpui_kit::test]
+fn the_shell_shows_in_the_terminal_pane_opened_last(cx: &mut TestAppContext) {
+    let (window, view) = start(cx);
+    let (left, right) = cx
+        .update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                let left = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+                v.put_term_in_pane(left, window, cx);
+                let right = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+                v.put_term_in_pane(right, window, cx);
+                v.pane_pick = None;
+                (left, right)
+            })
+        })
+        .unwrap();
+    ui(cx, window, |_, _| {});
+    let place = |cx: &mut TestAppContext| cx.update(|cx| ai::shared(cx).read(cx).shell_place);
+    assert_eq!(place(cx), term_pane_ref(cx, &view, right));
+    assert_ne!(place(cx), term_pane_ref(cx, &view, left));
+
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.put_term_in_pane(left, window, cx))
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    assert_eq!(place(cx), term_pane_ref(cx, &view, left));
+}

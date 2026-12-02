@@ -12728,3 +12728,64 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
     assert_eq!(list[4].reply_to.as_deref(), Some(root.id.as_str()));
     assert_eq!(notices(cx), 2);
 }
+
+#[gpui_kit::test]
+fn searching_in_one_chats_pane_leaves_the_other_pane(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("q7xk2mvp", "").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(text_reply("その権威は"));
+    say(cx, window, &pane, "国民に由来し");
+    wait(cx, "国民に由来し", |s| !s.busy && s.chats.len() == 1);
+    let older = read(cx, |s| s.chat_id().to_owned());
+    session(cx).update(cx, |s, cx| s.set_bot(&helper.id, cx));
+    world.reply(text_reply("その福利は"));
+    say(cx, window, &pane, "w3n8c5rd");
+    wait(cx, "w3n8c5rd", |s| !s.busy && s.chats.len() == 2);
+    let newer = read(cx, |s| s.chat_id().to_owned());
+
+    let (left, right) = cx
+        .update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                let left = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+                v.put_chats_in_pane(left, window, cx);
+                let right = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+                v.put_chats_in_pane(right, window, cx);
+                v.pane_pick = None;
+                (left, right)
+            })
+        })
+        .unwrap();
+    ui(cx, window, |_, _| {});
+    let list = |cx: &mut TestAppContext, id| {
+        cx.update(|cx| {
+            view.read(cx).children[&id]
+                .read(cx)
+                .chats_pane
+                .clone()
+                .expect("会話の一覧")
+        })
+    };
+    let (left_list, right_list) = (list(cx, left), list(cx, right));
+    assert_ne!(left_list, right_list);
+
+    ui(cx, window, |window, cx| {
+        window
+            .within(("pane", right as usize))
+            .click("chats-pane-search", cx);
+        window.input("w3n8c5rd", cx);
+    });
+    assert_eq!(cx.update(|cx| right_list.read(cx).query(cx)), "w3n8c5rd");
+    assert_eq!(cx.update(|cx| left_list.read(cx).query(cx)), "");
+    assert_eq!(
+        cx.update(|cx| right_list.read(cx).shown_chats(cx)),
+        std::slice::from_ref(&newer)
+    );
+    assert_eq!(
+        cx.update(|cx| left_list.read(cx).shown_chats(cx)),
+        [newer, older]
+    );
+}
