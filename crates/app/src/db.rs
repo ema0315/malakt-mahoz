@@ -11,6 +11,7 @@ pub struct Db {
     mark_cleared: bool,
     pub last_input: i64,
     pub next_alert: Option<i64>,
+    alerts_swept: Option<(u64, malakt_core::notice::AlertBasis, String)>,
     pub repeat_error: Option<String>,
     pub pr_error: Option<(u64, String)>,
     remote: bool,
@@ -149,6 +150,7 @@ impl Db {
             mark_cleared: false,
             last_input: unix_now(),
             next_alert: None,
+            alerts_swept: None,
             repeat_error: None,
             pr_error: None,
             remote: false,
@@ -232,8 +234,37 @@ impl Db {
         }
     }
 
+    fn sweep_due_alerts(&mut self, now: i64) -> malakt_core::Result<malakt_core::notice::Sweep> {
+        let basis = self.store.due_alert_basis()?;
+        let day = malakt_core::view::today();
+        let since = self.alerts_swept.as_ref().map_or(0, |swept| swept.0);
+        let (version, changes) = self.store.task_changes(since)?;
+        let same = self
+            .alerts_swept
+            .as_ref()
+            .is_some_and(|swept| swept.1 == basis && swept.2 == day);
+        let due = self.next_alert.is_some_and(|at| now >= at);
+        let sweep = match changes {
+            malakt_core::Changes::Tasks(tasks) if same && !due => {
+                let mut sweep = if tasks.is_empty() {
+                    malakt_core::notice::Sweep::default()
+                } else {
+                    self.store.sweep_due_alerts_of(now, &tasks)?
+                };
+                sweep.next = match (sweep.next, self.next_alert) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+                sweep
+            }
+            _ => self.store.sweep_due_alerts(now)?,
+        };
+        self.alerts_swept = Some((version, basis, day));
+        Ok(sweep)
+    }
+
     pub fn take_notices(&mut self, now: i64) -> (Vec<malakt_core::notice::Notice>, bool) {
-        let sweep = self.store.sweep_due_alerts(now).unwrap_or_default();
+        let sweep = self.sweep_due_alerts(now).unwrap_or_default();
         self.next_alert = sweep.next;
         let made = sweep.made;
         let pending = self.store.undelivered_notices().unwrap_or_default();
@@ -519,6 +550,55 @@ mod tests {
         cx.executor().advance_clock(super::WATCH_EVERY);
         cx.run_until_parked();
         assert!(notified.get() > 0);
+    }
+
+    fn at(text: &str) -> i64 {
+        use chrono::TimeZone;
+        let t = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap();
+        chrono::Local
+            .from_local_datetime(&t)
+            .earliest()
+            .unwrap()
+            .timestamp()
+    }
+
+    #[test]
+    fn due_alerts_follow_the_tasks_changed_after_the_first_sweep() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let mut store = Store::open(&path).unwrap();
+        store.set_due_alert_timed(&[0, 1440]).unwrap();
+        let mut db = Db::new(store, true);
+        let due = |store: &mut Store, due: &str| {
+            let draft = malakt_core::TaskDraft {
+                title: "吾輩は猫である".into(),
+                due: Some(due.into()),
+                ..Default::default()
+            };
+            store.create_task(None, &draft).unwrap().id
+        };
+        let noon = at("2026-12-24 12:00");
+        let told = |db: &mut Db, now: i64| -> Vec<String> {
+            db.take_notices(now)
+                .0
+                .into_iter()
+                .filter_map(|notice| notice.task_id)
+                .collect()
+        };
+        assert!(told(&mut db, noon).is_empty());
+        assert_eq!(db.next_alert, None);
+        let evening = due(&mut db.store, "2026-12-24 18:00");
+        assert_eq!(told(&mut db, noon), std::slice::from_ref(&evening));
+        assert_eq!(db.next_alert, Some(at("2026-12-24 18:00")));
+        let mut outside = Store::open(&path).unwrap();
+        let afternoon = due(&mut outside, "2026-12-24 15:00");
+        assert_eq!(told(&mut db, noon), std::slice::from_ref(&afternoon));
+        assert_eq!(db.next_alert, Some(at("2026-12-24 15:00")));
+        assert!(told(&mut db, noon).is_empty());
+        assert_eq!(told(&mut db, at("2026-12-24 15:00")), [afternoon]);
+        assert_eq!(db.next_alert, Some(at("2026-12-24 18:00")));
+        db.store.set_due_alert_timed(&[0, 360, 1440]).unwrap();
+        assert_eq!(told(&mut db, at("2026-12-24 15:00")), [evening]);
     }
 
     #[test]

@@ -1300,6 +1300,87 @@ every_shell_place!(
     a_shell_works_here
 );
 
+fn the_tab_strip_grips_only_a_shell_window(cx: &mut TestAppContext, spot: ShellSpot) {
+    let (window, mut on) = shell_place(cx, spot);
+    let cx = &mut on;
+    ui(cx, window, |window, cx| window.click("term-new", cx));
+    let own_window = matches!(spot, ShellSpot::Window | ShellSpot::Child);
+    let mut empty = None;
+    ui(cx, window, |window, _| {
+        let area = window.find("term-tab-area").bounds();
+        let tabs = window.find("term-tabs").bounds();
+        let tab = window.find(("term-tab", 1usize)).bounds();
+        assert!(tab.right() <= tabs.right());
+        empty = Some(point(area.right() - px(8.), area.center().y));
+        let Some(grip) = window.try_find("term-strip-grip") else {
+            assert!(!own_window);
+            return;
+        };
+        assert!(own_window);
+        let grip = grip.bounds();
+        assert!(grip.left() >= tabs.right());
+        assert_eq!(grip.right(), area.right());
+        assert_eq!(grip.size.height, area.size.height);
+        assert!(grip.size.width > area.size.width / 2.);
+        assert!(grip.size.height > tab.size.height);
+    });
+    let at = empty.unwrap();
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_move(at, None, Modifiers::default());
+    v.update(|window, cx| window.render_frame(cx));
+    v.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    v.simulate_mouse_move(
+        at - point(px(6.), px(3.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    v.simulate_mouse_up(
+        at - point(px(6.), px(3.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    v.run_until_parked();
+    assert_eq!(cx.window_moves_started(window), usize::from(own_window));
+
+    let maximized = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, _| window.is_maximized())
+            .unwrap()
+    };
+    let mut shown = vec![maximized(cx)];
+    for _ in 0..2 {
+        let mut v = VisualTestContext::from_window(window, cx);
+        for click_count in [1, 2] {
+            v.simulate_event(gpui_kit::MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count,
+                first_mouse: false,
+            });
+            v.simulate_event(gpui_kit::MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count,
+            });
+        }
+        v.run_until_parked();
+        shown.push(maximized(cx));
+    }
+    let expected = if own_window {
+        [false, true, false]
+    } else {
+        [false, false, false]
+    };
+    assert_eq!(shown, expected);
+    assert_eq!(cx.window_moves_started(window), usize::from(own_window));
+    assert_eq!(terms(cx, |t| t.tabs.len()), 1);
+}
+every_shell_place!(
+    every_shell_place_grips_the_tab_strip_only_in_its_own_window,
+    the_tab_strip_grips_only_a_shell_window
+);
+
 fn start_child(a: &mut TestAppContext, b: &mut TestAppContext) -> AnyWindowHandle {
     let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
     let me = a.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
