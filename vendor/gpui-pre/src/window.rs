@@ -5502,10 +5502,24 @@ impl Window {
                 };
                 match shimmer {
                     Some(shimmer) => {
-                        let at = Pixels(bounds.center().x.0 / scale_factor);
-                        self.next_frame
-                            .scene
-                            .insert_shimmering_sprite(sprite, shimmer, at)
+                        // The glyph is painted as strips, each lit on its own,
+                        // so the band also passes smoothly inside a glyph.
+                        const STRIP: i32 = 2;
+                        let width = tile.bounds.size.width.0;
+                        let mut left = 0;
+                        while left < width {
+                            let wide = STRIP.min(width - left);
+                            let mut strip = sprite;
+                            strip.bounds.origin.x = bounds.origin.x + ScaledPixels(left as f32);
+                            strip.bounds.size.width = ScaledPixels(wide as f32);
+                            strip.tile.bounds.origin.x = tile.bounds.origin.x + DevicePixels(left);
+                            strip.tile.bounds.size.width = DevicePixels(wide);
+                            let at = Pixels(strip.bounds.center().x.0 / scale_factor);
+                            self.next_frame
+                                .scene
+                                .insert_shimmering_sprite(strip, shimmer, at);
+                            left += wide;
+                        }
                     }
                     None => self.next_frame.scene.insert_primitive(sprite),
                 }
