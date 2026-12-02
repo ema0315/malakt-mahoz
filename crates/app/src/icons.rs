@@ -140,7 +140,7 @@ impl Entry {
     }
 }
 
-fn katakana(text: &str) -> String {
+pub(crate) fn katakana(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             'ぁ'..='ゖ' => char::from_u32(c as u32 + 0x60).unwrap_or(c),
