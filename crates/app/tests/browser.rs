@@ -2375,11 +2375,11 @@ fn a_download_with_a_taken_name_asks_where_instead_of_numbering(cx: &mut TestApp
     cx.update(|cx| cx.set_global(downloads::DownloadDir(dir.path().to_owned())));
     let kept = dir.path().join("q7xk2mvp.md");
     std::fs::write(&kept, b"old").unwrap();
-    let target = downloads::target_in(dir.path(), &dir.path().join("q7xk2mvp (1).md"));
-    assert!(target.taken);
     let url = "https://ij8nrifm.example/q7xk2mvp.md".to_owned();
+    let target = downloads::target_in(dir.path(), &url, &dir.path().join("q7xk2mvp (1).md"));
+    assert!(target.taken);
     let download = |world: &World, cx: &mut TestAppContext| {
-        let target = downloads::target_in(dir.path(), &kept);
+        let target = downloads::target_in(dir.path(), &url, &kept);
         std::fs::create_dir_all(target.path.parent().unwrap()).unwrap();
         world.send(
             tab,

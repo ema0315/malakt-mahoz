@@ -841,15 +841,15 @@ pub struct Target {
     pub taken: bool,
 }
 
-pub fn download_target(suggested: &Path) -> Target {
+pub fn download_target(url: &str, suggested: &Path) -> Target {
     let base = default_download_dir();
     let dir = download_rules::current()
         .dir(&base, download_rules::today())
         .unwrap_or(base);
-    target_in(&dir, suggested)
+    target_in(&dir, url, suggested)
 }
 
-pub fn target_in(dir: &Path, suggested: &Path) -> Target {
+pub fn target_in(dir: &Path, url: &str, suggested: &Path) -> Target {
     let Some(name) = suggested.file_name() else {
         return Target {
             path: suggested.to_path_buf(),
@@ -858,8 +858,8 @@ pub fn target_in(dir: &Path, suggested: &Path) -> Target {
     };
     let name = name.to_string_lossy();
     let name = match suggested.parent() {
-        Some(from) => unnumbered(from, &name),
-        None => name.into_owned(),
+        Some(from) if url_name(url) != name => unnumbered(from, &name),
+        _ => name.into_owned(),
     };
     let path = dir.join(&name);
     if !path.exists() {
@@ -883,6 +883,31 @@ fn next_hold() -> String {
         malakt_core::now_ms(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     )
+}
+
+fn url_name(url: &str) -> String {
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    let last = path.rsplit('/').next().unwrap_or_default().as_bytes();
+    let mut bytes = Vec::with_capacity(last.len());
+    let mut at = 0;
+    while at < last.len() {
+        let hex = last
+            .get(at + 1..at + 3)
+            .filter(|_| last[at] == b'%')
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match hex {
+            Some(byte) => {
+                bytes.push(byte);
+                at += 3;
+            }
+            None => {
+                bytes.push(last[at]);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn unnumbered(dir: &Path, name: &str) -> String {
@@ -1068,7 +1093,7 @@ mod tests {
         let to = tempfile::tempdir().unwrap();
         std::fs::write(from.path().join("q7xk2mvp.md"), b"x").unwrap();
         assert_eq!(
-            target_in(to.path(), &from.path().join("q7xk2mvp (1).md")),
+            target_in(to.path(), URL, &from.path().join("q7xk2mvp (1).md")),
             Target {
                 path: to.path().join("q7xk2mvp.md"),
                 taken: false,
@@ -1076,21 +1101,23 @@ mod tests {
         );
         std::fs::write(from.path().join("q7xk2mvp (1).md"), b"x").unwrap();
         assert_eq!(
-            target_in(to.path(), &from.path().join("q7xk2mvp (2).md")).path,
+            target_in(to.path(), URL, &from.path().join("q7xk2mvp (2).md")).path,
             to.path().join("q7xk2mvp.md")
         );
         std::fs::write(from.path().join("q7xk2mvp.tar.gz"), b"x").unwrap();
         assert_eq!(
-            target_in(to.path(), &from.path().join("q7xk2mvp (1).tar.gz")).path,
+            target_in(to.path(), URL, &from.path().join("q7xk2mvp (1).tar.gz")).path,
             to.path().join("q7xk2mvp.tar.gz")
         );
     }
+
+    const URL: &str = "https://ij8nrifm.example/q7xk2mvp?n=3";
 
     #[::core::prelude::v1::test]
     fn a_name_that_came_with_a_number_keeps_it() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
-            target_in(dir.path(), &dir.path().join("q7xk2mvp (1).md")),
+            target_in(dir.path(), URL, &dir.path().join("q7xk2mvp (1).md")),
             Target {
                 path: dir.path().join("q7xk2mvp (1).md"),
                 taken: false,
@@ -1098,8 +1125,19 @@ mod tests {
         );
         std::fs::write(dir.path().join("q7xk2mvp.md"), b"x").unwrap();
         assert_eq!(
-            target_in(dir.path(), &dir.path().join("q7xk2mvp (2).md")).path,
+            target_in(dir.path(), URL, &dir.path().join("q7xk2mvp (2).md")).path,
             dir.path().join("q7xk2mvp (2).md")
+        );
+        assert_eq!(
+            target_in(
+                dir.path(),
+                "https://ij8nrifm.example/f/q7xk2mvp%20(1).md#top",
+                &dir.path().join("q7xk2mvp (1).md")
+            ),
+            Target {
+                path: dir.path().join("q7xk2mvp (1).md"),
+                taken: false,
+            }
         );
     }
 
@@ -1107,8 +1145,8 @@ mod tests {
     fn a_taken_name_waits_outside_the_folder_with_the_same_name() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("q7xk2mvp.md"), b"x").unwrap();
-        let first = target_in(dir.path(), &dir.path().join("q7xk2mvp (1).md"));
-        let second = target_in(dir.path(), &dir.path().join("q7xk2mvp.md"));
+        let first = target_in(dir.path(), URL, &dir.path().join("q7xk2mvp (1).md"));
+        let second = target_in(dir.path(), URL, &dir.path().join("q7xk2mvp.md"));
         for target in [&first, &second] {
             assert!(target.taken);
             assert!(target.path.starts_with(holding_dir()));

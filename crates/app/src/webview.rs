@@ -1282,7 +1282,7 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
             .with_download_started_handler({
                 let send = send.clone();
                 move |url, path| {
-                    let target = crate::downloads::download_target(path);
+                    let target = crate::downloads::download_target(&url, path);
                     *path = target.path;
                     if let Some(dir) = path.parent() {
                         let _ = std::fs::create_dir_all(dir);
