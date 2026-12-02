@@ -14,6 +14,7 @@ pub struct Store {
     pub(crate) actor: Actor,
     pub(crate) cache: crate::cache::Shared,
     pub(crate) who: i64,
+    pub(crate) path: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -47,7 +48,7 @@ const COMMENTS_IMPORTED: &str = "comments.imported";
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let conn = Connection::open(path)?;
+        let conn = Connection::open(&path)?;
         let auto_vacuum: i64 = conn.query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
         if auto_vacuum != AUTO_VACUUM_INCREMENTAL {
             conn.pragma_update(None, "auto_vacuum", AUTO_VACUUM_INCREMENTAL)?;
@@ -57,7 +58,13 @@ impl Store {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "journal_size_limit", WAL_SIZE_LIMIT)?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
-        Self::init(conn)
+        let mut store = Self::init(conn)?;
+        store.path = Some(path.as_ref().to_owned());
+        Ok(store)
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
     }
 
     pub fn data_version(&self) -> Result<i64> {
@@ -112,6 +119,7 @@ impl Store {
             actor: Actor::Me,
             cache: Default::default(),
             who,
+            path: None,
         };
         store.fix_caldav_names(true)?;
         Ok(store)
