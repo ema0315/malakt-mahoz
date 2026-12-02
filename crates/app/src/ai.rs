@@ -5822,6 +5822,22 @@ impl Session {
         }
     }
 
+    /// この会話で `via`（AI など）がしたことを、この会話の bot のものにする。bot を読めなければ
+    /// `via` のまま（bot の名前を付けられないだけで、変更そのものは止めない）。
+    fn bot_actor(&self, via: malakt_core::Actor, cx: &App) -> malakt_core::Actor {
+        match self.speaking_bot(cx) {
+            Ok(bot) => via.by_bot(&bot.id, &bot.name),
+            Err(_) => via,
+        }
+    }
+
+    /// この会話から起こすコマンドやエージェントの CLI に渡す、この会話の bot の環境変数。
+    /// そこから MCP やコマンドでこのアプリを変えたことが、この bot のものになる。
+    fn bot_env(&self, cx: &App) -> Option<(String, String)> {
+        let bot = self.speaking_bot(cx).ok()?;
+        Some((crate::mcp::ENV_BOT.to_owned(), bot.id))
+    }
+
     /// エージェントの CLI に頼む文の最後に添える、この会話の bot のインストラクションと、
     /// この会話で使うルール（[`malakt_ai::agent::brief`]）。
     fn agent_brief(&self, cx: &App) -> Result<String, String> {
@@ -9956,7 +9972,8 @@ impl Session {
         self.task = Some(cx.spawn(async move |this, cx| {
             let this = Live::at(this, conv);
             // 起動できなかったことは、シェルに出ている
-            let _ = Self::shell_line(&this, &command, &shell, cx).await;
+            // ユーザーが打ったコマンドなので、bot のものにはしない
+            let _ = Self::shell_line(&this, &command, &shell, false, cx).await;
             // チャットがなくなっていれば、知らせる先もない
             let _ = this.update(cx, |this, cx| {
                 this.finish();
@@ -9968,15 +9985,21 @@ impl Session {
     }
 
     /// シェルの 1 行を、`shell` で今の場所で実行する。`cd` はシェルの場所を変える。
+    /// `by_bot` のとき（AI が動かすコマンド）は、そこからこのアプリを変えたことを、この会話の bot の
+    /// ものにする（[`crate::mcp::ENV_BOT`]）。
     async fn shell_line(
         this: &Live,
         command: &str,
         shell: &Shell,
+        by_bot: bool,
         cx: &mut AsyncApp,
     ) -> std::io::Result<Output> {
         let dropped = || std::io::Error::other("チャットが閉じられました");
-        let (cwd, ai_shell) = this
-            .read_with(cx, |s, cx| (s.cwd.clone(), crate::term::ai_shell(cx)))
+        let (cwd, ai_shell, bot) = this
+            .read_with(cx, |s, cx| {
+                let bot = by_bot.then(|| s.bot_env(cx)).flatten();
+                (s.cwd.clone(), crate::term::ai_shell(cx), bot)
+            })
             .map_err(|_| dropped())?;
         // WSL の中の場所は、アプリからは移れない。`cd` もシェルに任せる
         if let Some(target) = cd_target(command).filter(|_| !shell.is_wsl()) {
@@ -10011,6 +10034,7 @@ impl Session {
         }
         // シェルから起動した Claude Code などが、このアプリのコマンドとデータを見つけられるようにする
         spec.env.extend(crate::mcp::shell_env());
+        spec.env.extend(bot);
         Self::run_command(this, spec, cx).await
     }
 
@@ -10099,8 +10123,10 @@ impl Session {
         if shell != crate::term::ai_shell(cx) {
             spec.mark = format!("[{}] {}", shell.label(), shell.mark());
         }
-        // エージェントが、このアプリのコマンドとデータを見つけられるようにする
+        // エージェントが、このアプリのコマンドとデータを見つけられるようにする。エージェントが MCP や
+        // コマンドでこのアプリを変えたら、頼んだ bot のものにする
         spec.env.extend(crate::mcp::shell_env());
+        spec.env.extend(self.bot_env(cx));
         Ok(AgentPlan {
             asked: prompt.to_owned(),
             cli,
@@ -10235,7 +10261,9 @@ impl Session {
                     .collect()
             })
             .unwrap_or_default();
-        let label = self.provider.label();
+        // 並列の作業の結果も、この会話の bot が書いたものにする
+        let base = malakt_core::Actor::ai(self.provider.label(), None);
+        let actor = self.bot_actor(base, cx);
         let result = self.db.update(cx, |db, cx| {
             let store = &mut db.store;
             // 自分が登録されていれば、コメントの書き手にする
@@ -10249,8 +10277,7 @@ impl Session {
                 let mut done = Vec::new();
                 let mut failed = None;
                 for (name, args) in calls {
-                    let actor = malakt_core::Actor::ai(label, None);
-                    let made = store.acting(actor, |store| {
+                    let made = store.acting(actor.clone(), |store| {
                         tools::execute(store, author.as_deref(), name, args)
                     });
                     match made {
@@ -11745,7 +11772,7 @@ impl Session {
                 let shell = this
                     .read_with(cx, |s, _| s.turn_shell.clone())
                     .map_err(gone)?;
-                match Self::shell_line(this, command, &shell, cx).await {
+                match Self::shell_line(this, command, &shell, true, cx).await {
                     Ok(output) => Ok(Ok(format!(
                         "終了コード: {}\n{}",
                         output
@@ -11864,9 +11891,13 @@ impl Session {
                         } else {
                             s.provider
                         };
-                        let actor = malakt_core::Actor::ai(
-                            provider.label(),
-                            s.auto.then(|| s.auto_kind.label()),
+                        // 書いたのは、この会話の bot（アプリが始めた実行ならメインの bot）
+                        let actor = s.bot_actor(
+                            malakt_core::Actor::ai(
+                                provider.label(),
+                                s.auto.then(|| s.auto_kind.label()),
+                            ),
+                            cx,
                         );
                         let result = s.db.update(cx, |db, cx| {
                             let changes = db.store.total_changes();

@@ -9,6 +9,7 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use malakt_core::bots::AiBot;
 use malakt_core::diff::{Hunk, Part, PartKind};
 use malakt_core::history::{self, Entry, Event, FieldChange, Kind, Names};
 use malakt_core::{view, Actor, Status};
@@ -86,8 +87,84 @@ impl MainView {
         titles
     }
 
-    /// 変えた人の名前。人なら担当者の名前、AI などならその名前。分からなければ `None`。
+    /// AI bot がしたことなら、その bot（今の名前・アイコン）。消した bot なら `None`。
+    pub(crate) fn actor_bot(&self, actor: &Actor) -> Option<&AiBot> {
+        let id = actor.bot_id()?;
+        self.bots.iter().find(|b| b.id == id)
+    }
+
+    /// AI bot がしたことで、その bot がメインの bot か。
+    fn by_main_bot(&self, actor: &Actor) -> bool {
+        actor.bot_id().is_some() && actor.bot_id() == self.main_bot.as_deref()
+    }
+
+    /// AI bot がしたことなら、bot の顔と名前、メインの bot なら星（`{place}-main`）。顔は `size` の大きさ。
+    /// 消した bot は、bot のアイコンと、したときの名前で出す。bot でなければ `None`。
+    pub(crate) fn bot_byline(
+        &self,
+        (place, ix): (&'static str, usize),
+        actor: &Actor,
+        size: Pixels,
+        cx: &App,
+    ) -> Option<Div> {
+        actor.bot_id()?;
+        let theme = cx.theme();
+        let (face, name) = match self.actor_bot(actor) {
+            Some(bot) => (
+                crate::bot_look::face(
+                    ElementId::named_usize(format!("{place}-face"), ix),
+                    bot,
+                    size,
+                    false,
+                    cx,
+                ),
+                bot.name.clone(),
+            ),
+            None => (
+                div()
+                    .size(size)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(theme.muted)
+                    .text_color(theme.muted_foreground)
+                    .child(app_icon(actor.machine_icon()).size(size * 0.6))
+                    .into_any_element(),
+                actor.machine_name().unwrap_or_default(),
+            ),
+        };
+        // 名前は縮めずに出す。とても長い名前だけ、入らない分を「…」にする
+        Some(
+            row()
+                .gap_1()
+                .flex_none()
+                .child(face)
+                .child(div().max_w(rems(14.)).truncate().child(name))
+                // メインの bot には星を付ける。乗せると「メイン」と出る
+                .when(self.by_main_bot(actor), |d| {
+                    d.child(
+                        div()
+                            .id(ElementId::named_usize(format!("{place}-main"), ix))
+                            .flex_none()
+                            .child(crate::bot_look::main_star())
+                            .tooltip(|window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new("メイン")
+                                    .build(window, cx)
+                            })
+                            .test_support(),
+                    )
+                }),
+        )
+    }
+
+    /// 変えた人の名前。人なら担当者の名前、AI などならその名前（AI bot なら今の名前）。
+    /// 分からなければ `None`。
     pub fn actor_name(&self, actor: &Actor) -> Option<String> {
+        if let Some(bot) = self.actor_bot(actor) {
+            return Some(bot.name.clone());
+        }
         if let Some(name) = actor.machine_name() {
             return Some(name);
         }
@@ -109,8 +186,26 @@ impl MainView {
     }
 
     /// 変えた人の表示。アイコンと名前、どこから変えたかの印。分からなければ `None`。
-    pub(crate) fn actor_label(&self, actor: &Actor, cx: &App) -> Option<Div> {
+    pub(crate) fn actor_label(
+        &self,
+        id: (&'static str, usize),
+        actor: &Actor,
+        cx: &App,
+    ) -> Option<Div> {
         let theme = cx.theme().clone();
+        if let Some(byline) = self.bot_byline(id, actor, px(24.), cx) {
+            return Some(
+                row()
+                    .gap_1p5()
+                    .min_w_0()
+                    .child(
+                        byline
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.foreground),
+                    )
+                    .children(actor.badge().map(|b| badge(b, cx))),
+            );
+        }
         let name = self.actor_name(actor)?;
         let icon = if actor.machine_name().is_some() {
             div()
@@ -145,8 +240,8 @@ impl MainView {
 
     /// 詳細の上の「〇〇 が作成 日時」「〇〇 が更新 3 分前」。
     pub(crate) fn render_authorship(&self, task: &malakt_core::Task, now: i64, cx: &App) -> Div {
-        let part = |actor: &Actor, verb: &'static str, when: String| {
-            let label = self.actor_label(actor, cx);
+        let part = |id: &'static str, actor: &Actor, verb: &'static str, when: String| {
+            let label = self.actor_label((id, 0), actor, cx);
             let known = label.is_some();
             row()
                 .gap_1p5()
@@ -161,11 +256,13 @@ impl MainView {
             .flex_wrap()
             .min_w_0()
             .child(part(
+                "created-by-bot",
                 &task.created_by,
                 "作成",
                 view::format_datetime(task.created_at),
             ))
             .child(part(
+                "updated-by-bot",
                 &task.updated_by,
                 "更新",
                 view::format_relative(task.updated_at, now),
@@ -226,20 +323,36 @@ impl MainView {
                     .gap_x_2()
                     .gap_y_0p5()
                     .flex_wrap()
-                    .child(div().min_w_0().child(
-                        StyledText::new(format!("{lead}{}", event.text)).with_highlights(
-                            (!lead.is_empty()).then(|| {
-                                (
-                                    0..lead.len(),
-                                    HighlightStyle {
-                                        font_weight: Some(FontWeight::BOLD),
-                                        color: Some(theme.foreground),
-                                        ..Default::default()
-                                    },
-                                )
-                            }),
-                        ),
-                    ))
+                    .child(if self.by_main_bot(&event.actor) {
+                        // メインの bot がしたことは、名前の右に星を付ける
+                        row()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(theme.foreground)
+                                    .child(self.actor_name(&event.actor).unwrap_or_default()),
+                            )
+                            .child(crate::bot_look::main_star().flex_none())
+                            .child(div().min_w_0().child(format!("が{}", event.text)))
+                    } else {
+                        div().min_w_0().child(
+                            StyledText::new(format!("{lead}{}", event.text)).with_highlights(
+                                (!lead.is_empty()).then(|| {
+                                    (
+                                        0..lead.len(),
+                                        HighlightStyle {
+                                            font_weight: Some(FontWeight::BOLD),
+                                            color: Some(theme.foreground),
+                                            ..Default::default()
+                                        },
+                                    )
+                                }),
+                            ),
+                        )
+                    })
                     .children(event.actor.badge().map(|b| badge(b, cx)))
                     .child(
                         div()
@@ -341,7 +454,7 @@ impl MainView {
                     ),
             )
             .children(
-                self.actor_label(&entry.actor, cx)
+                self.actor_label(("history-bot", n), &entry.actor, cx)
                     .map(|label| label.text_xs().text_color(theme.muted_foreground)),
             )
             .child(if changes.is_empty() {

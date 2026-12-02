@@ -27,6 +27,9 @@ pub const ENV_BIN: &str = "MALAKT_MAHOZ_BIN";
 pub const ENV_DB: &str = "MALAKT_MAHOZ_DB";
 /// アクセスキー。MCP サーバーとコマンドは、ここに入っているキーでつなぐ。
 pub const ENV_KEY: &str = "MALAKT_MAHOZ_KEY";
+/// AI bot の ID。アプリの bot が起こしたコマンドやエージェントの CLI に渡す。そこから MCP サーバーや
+/// コマンドでしたことを、その bot のもの（[`malakt_core::Actor::Bot`]）にする。
+pub const ENV_BOT: &str = "MALAKT_MAHOZ_BOT";
 /// [`config_json`] の中身を書いたファイルの場所。`claude --mcp-config "$MALAKT_MAHOZ_MCP_CONFIG"` で使う。
 pub const ENV_CONFIG: &str = "MALAKT_MAHOZ_MCP_CONFIG";
 
@@ -489,6 +492,18 @@ pub fn resume() -> std::io::Result<()> {
     }
 }
 
+/// `actor` がしたことを、[`ENV_BOT`] で渡された bot のものにする。その bot がもうなければ、
+/// `actor` のまま（消した bot の名前は分からない）。
+pub fn by_bot(store: &Store, actor: malakt_core::Actor, bot: Option<&str>) -> malakt_core::Actor {
+    let Some(id) = bot.map(str::trim).filter(|id| !id.is_empty()) else {
+        return actor;
+    };
+    match store.ai_bot(id) {
+        Ok(bot) => actor.by_bot(&bot.id, &bot.name),
+        Err(_) => actor,
+    }
+}
+
 pub struct Server<F> {
     open: Option<F>,
     store: Option<Store>,
@@ -497,6 +512,8 @@ pub struct Server<F> {
     now: fn() -> i64,
     /// つないできた相手。`initialize` で名乗った名前で、変更履歴に残す。
     actor: malakt_core::Actor,
+    /// 起動したときに渡された bot の ID（[`ENV_BOT`]）。
+    bot: Option<String>,
 }
 
 impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
@@ -508,7 +525,14 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
             key: None,
             now: unix_now,
             actor: malakt_core::Actor::agent(""),
+            bot: None,
         }
+    }
+
+    /// したことを、この bot のものにする（[`ENV_BOT`]）。
+    pub fn with_bot(mut self, bot: Option<String>) -> Self {
+        self.bot = bot;
+        self
     }
 
     /// つなぐのに使うアクセスキー。
@@ -550,8 +574,9 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
         };
         let now = (self.now)();
         let actor = self.actor.clone();
-        let key = self.key.clone();
+        let (key, bot) = (self.key.clone(), self.bot.clone());
         let store = self.store()?;
+        let actor = by_bot(store, actor, bot.as_deref());
         store.set_actor(actor);
         call_tool(store, now, key.as_deref(), name, args)
     }
@@ -768,6 +793,60 @@ mod tests {
         assert_eq!(reply["error"]["code"], -32601);
         let broken: Value = serde_json::from_str(&s.handle("{oops").unwrap()).unwrap();
         assert_eq!(broken["error"]["code"], -32700);
+    }
+
+    /// AI bot が起こしたエージェントの CLI から（[`ENV_BOT`]）つないでしたことは、その bot のものになる。
+    /// どのエージェントがしたかも残る。その bot がもうなければ、エージェントのものにする。
+    #[test]
+    fn changes_from_a_bot_agent_are_by_the_bot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let (bot, task) = {
+            let mut store = Store::open(&path).unwrap();
+            let bot = store.create_ai_bot("w4ksd8qe", "").unwrap();
+            let draft = TaskDraft {
+                title: "x2mnc7bt".into(),
+                ..Default::default()
+            };
+            (bot, store.create_task(None, &draft).unwrap().id)
+        };
+        let connect = |bot: Option<&str>| {
+            let mut s = server(&path).with_bot(bot.map(str::to_owned));
+            ask(
+                &mut s,
+                "initialize",
+                json!({"protocolVersion": "2025-06-18", "capabilities": {},
+                       "clientInfo": {"name": "h7rq2ytp", "version": "1"}}),
+            );
+            s
+        };
+        let agent = malakt_core::Actor::agent("h7rq2ytp");
+        let mut s = connect(Some(&bot.id));
+        tool(
+            &mut s,
+            "add_comment",
+            json!({"task_id": task, "body": "p9vz3lua"}),
+        );
+        drop(s);
+        let store = Store::open(&path).unwrap();
+        let comment = store.comments(&task).unwrap().remove(0);
+        assert_eq!(comment.actor, agent.clone().by_bot(&bot.id, "w4ksd8qe"));
+        assert_eq!(comment.actor.badge().as_deref(), Some("h7rq2ytp"));
+        drop(store);
+
+        // 空の ID と、消した bot の ID は、エージェントのものにする
+        for id in ["", "zz0bq1ny"] {
+            let mut s = connect(Some(id));
+            tool(
+                &mut s,
+                "add_comment",
+                json!({"task_id": task, "body": "d4ow8jxk"}),
+            );
+            drop(s);
+            let store = Store::open(&path).unwrap();
+            let last = store.comments(&task).unwrap().pop().unwrap();
+            assert_eq!(last.actor, agent, "{id}");
+        }
     }
 
     /// つないできた相手の名前が、作った人・変えた人として残る。名乗らなければ「外部エージェント」。
