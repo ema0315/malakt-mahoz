@@ -13883,11 +13883,17 @@ fn history_names_the_parent_and_splits_long_descriptions(cx: &mut TestAppContext
         assert!(texts.contains(&named), "{texts:?}");
     });
 
+    let same_moment = cx.update(|cx| {
+        let detail = view.read(cx).detail.as_ref().unwrap();
+        let entries = malakt_core::history::entries(&detail.changes);
+        entries.last().unwrap().changes.len() > 1
+    });
+    let field = if same_moment { 2 } else { 0 };
     ui(cx, window, |window, cx| window.click("history", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::History));
     ui(cx, window, |window, _| {
-        assert!(window.find("history-0-2-0-before").visible());
-        assert!(window.find("history-0-2-0-after").visible());
+        assert!(window.find(format!("history-0-{field}-0-before")).visible());
+        assert!(window.find(format!("history-0-{field}-0-after")).visible());
     });
 }
 
