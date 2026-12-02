@@ -273,6 +273,7 @@ pub struct AiSettings {
     key_editing: bool,
     model_input: Entity<InputState>,
     watch_input: Entity<TextareaState>,
+    focus: FocusHandle,
     pub bot_open: Option<String>,
     bot_loaded: (String, String),
     rule_loaded: (String, String),
@@ -525,6 +526,7 @@ impl AiSettings {
             ),
         ]);
         let mut this = Self {
+            focus: cx.focus_handle(),
             session,
             key_input,
             local_input,
@@ -596,6 +598,16 @@ impl AiSettings {
         cx.notify();
     }
 
+    pub fn keep_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if window
+            .focused(cx)
+            .is_none_or(|f| !self.focus.contains(&f, window))
+        {
+            return;
+        }
+        self.focus.focus(window, cx);
+    }
+
     pub fn focus_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_custom(window, cx);
         self.custom_name.update(cx, |s, cx| s.focus(window, cx));
@@ -618,6 +630,35 @@ impl AiSettings {
         };
         self.session
             .update(cx, |s, cx| s.edit_custom(provider, &name, &url, shape, cx));
+    }
+
+    pub fn close_open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.model_open {
+            self.close_models(window, cx);
+        } else if self.bot_icons_open || self.bot_open.is_some() {
+            self.cancel_bot(window, cx);
+        } else if self.rule_open.is_some() {
+            self.cancel_rule(window, cx);
+        } else if self.routine_open.is_some() {
+            self.cancel_routine(window, cx);
+        } else if self.schedule_open.is_some() {
+            self.cancel_schedule(window, cx);
+        } else if self.key_editing {
+            self.cancel_key(window, cx);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn close_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.model_open {
+            cx.propagate();
+            return;
+        }
+        self.keep_keys(window, cx);
+        self.model_open = false;
+        cx.notify();
     }
 
     pub fn toggle_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -761,6 +802,7 @@ impl AiSettings {
     }
 
     fn cancel_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_keys(window, cx);
         self.key_editing = false;
         self.key_input
             .update(cx, |s, cx| s.set_value("", window, cx));
@@ -995,6 +1037,14 @@ impl AiSettings {
                     .gap_2()
                     .child(button)
                     .when(model_open, |d| d.child(self.model_list(cx)))
+                    .on_action(cx.listener(|this, _: &crate::Dismiss, window, cx| {
+                        this.close_models(window, cx)
+                    }))
+                    .on_action(cx.listener(
+                        |this, _: &gpui_kit::base::actions::Cancel, window, cx| {
+                            this.close_models(window, cx)
+                        },
+                    ))
                     .into_any_element()
             }
             AiRow::Effort => {
@@ -1588,5 +1638,7 @@ impl AiSettings {
 impl Render for AiSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.render_all(cx)
+            .id("ai-settings-body")
+            .track_focus(&self.focus)
     }
 }
