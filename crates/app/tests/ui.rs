@@ -14462,7 +14462,10 @@ fn the_workspace_menu_runs_each_item(cx: &mut TestAppContext) {
 
     menu(cx, "設定");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::WorkspaceSettings(ws.id.clone())));
-    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.dismiss(window, cx))
+    })
+    .unwrap();
 
     for (label, section) in [
         ("AI のルール", CustomizeSection::AiRules),
@@ -14475,7 +14478,10 @@ fn the_workspace_menu_runs_each_item(cx: &mut TestAppContext) {
             assert_eq!(v.modal, Modal::Appearance, "{label}");
             assert_eq!(v.appearance_section, section, "{label}");
         });
-        cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| v.dismiss(window, cx))
+        })
+        .unwrap();
     }
 
     menu(cx, "コピー");
@@ -14603,7 +14609,10 @@ fn the_bulk_bar_changes_moves_deletes_and_clears_the_selection(cx: &mut TestAppC
     cx.update(|cx| {
         assert!(matches!(&view.read(cx).modal, Modal::MoveTasks(ids) if ids.len() == 2))
     });
-    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.dismiss(window, cx))
+    })
+    .unwrap();
     ui(cx, window, |window, cx| window.click("bulk-delete", cx));
     cx.update(|cx| {
         assert!(matches!(&view.read(cx).modal, Modal::DeleteTasks(ids) if ids.len() == 2))
@@ -14670,7 +14679,10 @@ fn task_and_folder_rows_have_their_own_menus(cx: &mut TestAppContext) {
             Modal::DeleteTasks(vec![task.id.clone()])
         )
     });
-    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.dismiss(window, cx))
+    })
+    .unwrap();
 
     let at = folder(cx);
     right_click_on(cx, window, ("folder", at));
