@@ -78,11 +78,11 @@ model ColumnSetting {
   width?: float64 | null;
 }
 
-@doc("今の画面の状態を返す。開いている場所、開いているタスク、一覧の絞り込みと並び順、表の列、左のメニューと詳細の幅、AI bot とシェル、ペイン、ロック・リマインダー・自動アップデートの設定、開けるシェル、最前面に表示しているウィンドウ（on_top）。")
+@doc("今の画面の状態を返す。開いている場所、開いているタスク、一覧の絞り込みと並び順、表の列、左のメニューと詳細の幅、AI bot とシェル、ペイン、ロック・リマインダー・自動アップデートの設定、開けるシェル、最前面に表示しているウィンドウの on_top。")
 @view
 op get_screen(): void;
 
-@doc("画面を開く。to は home（ホーム）、all（すべてのタスク）、unfiled（未所属のタスク）、またはワークスペースの ID。")
+@doc("画面を開く。to は、ホームの home、すべてのタスクの all、未所属のタスクの unfiled、またはワークスペースの ID。")
 @view
 op navigate(to: string): void;
 
@@ -94,10 +94,10 @@ op open_task(id: string): void;
 @view
 op close_task(): void;
 
-@doc("タスクの一覧の絞り込みと並び順を変える。渡した項目だけが変わる。clear_filters で絞り込みを外す（タブと並び順は残る）。")
+@doc("タスクの一覧の絞り込みと並び順を変える。渡した項目だけが変わる。clear_filters で絞り込みを外し、タブと並び順は残る。")
 @view
 op set_list_view(
-  @doc("未完了 / 完了 / 担当外（ほかの人だけが担当しているか、自分の分は完了にした未完了のタスク）")
+  @doc("未完了 / 完了 / 担当外。担当外は、ほかの人だけが担当している未完了のタスクと、自分の分は完了にした未完了のタスク")
   tab?: "open" | "closed" | "others",
 
   @doc("検索の言葉。タイトル・説明・ラベル・担当者・URL・コメント・添付のファイル名・アーティファクトの題の部分一致で、空白で区切ると全部の語を含むものだけ。空で外す")
@@ -105,12 +105,12 @@ op set_list_view(
 
   status?: "needs_action" | "in_process" | "completed" | "cancelled" | null,
 
-  @doc("me（自分）、unassigned（未割り当て）、担当者の ID。null ですべて")
+  @doc("自分の me、未割り当ての unassigned、担当者の ID。null ですべて")
   assignee?: string | null,
 
   priority?: "none" | "high" | "mid" | "low" | null,
 
-  @doc("ラベルの名前（開いている画面のワークスペースのラベル）。null で外す")
+  @doc("開いている画面のワークスペースのラベルの名前。null で外す")
   category?: string | null,
 
   @doc("予想工数あり / 予想工数なし / 所要時間が予想工数を超えた。null で外す")
@@ -128,11 +128,11 @@ op set_list_view(
   home_mine_only?: boolean,
 ): void;
 
-@doc("タスクの表の列を出す・隠す、幅を変える、並べ替える。order は列の並び（全部の列でなくてよい。書いた列がその順で先頭に来る）。width は 56〜480、null で最初の幅。")
+@doc("タスクの表の列を出す・隠す、幅を変える、並べ替える。order は列の並びで、全部の列でなくてよく、書いた列がその順で先頭に来る。width は 56〜480、null で最初の幅。")
 @view
 op set_columns(columns?: ColumnSetting[], order?: Column[]): void;
 
-@doc("画面の部分を出す・隠す、幅を変える。sidebar は左のメニュー、chat は AI bot、shell はシェルの場所（AI のタブ、ターミナル、ブラウザのタブ）。幅は null で最初の幅。expanded は左のメニューのワークスペースを開く・閉じる（ID と true / false）。")
+@doc("画面の部分を出す・隠す、幅を変える。sidebar は左のメニュー、chat は AI bot、shell は AI のタブ・ターミナル・ブラウザのタブを出すシェルの場所。幅は null で最初の幅。expanded は左のメニューのワークスペースを開く・閉じる。ID と true / false を渡す。")
 @view
 op set_panels(
   sidebar?: boolean,
@@ -148,7 +148,7 @@ op set_panels(
   expanded?: Record<boolean>,
 ): void;
 
-@doc("画面を分けたペインを操作する。split_right / split_down（分ける）、close（今のペインを閉じる）、zoom（今のペインだけを大きく出す・戻す）、focus_next / focus_prev、focus_left / focus_right / focus_up / focus_down、swap_left / swap_right / swap_up / swap_down、duplicate（複製）、pop_out（別ウィンドウに出す）、even（同じ向きに並ぶペインの幅・高さを均等にする）、save_layout（今の配置を保存。name があればその名前、なければ「配置 N」）、load_layout（name の配置にする。最初からある配置か、保存した配置）、rename_layout（保存した配置 name の名前を new_name にする）、delete_layout（保存した配置 name を削除）。")
+@doc("画面を分けたペインを操作する。split_right / split_down は分ける。close は今のペインを閉じる。zoom は今のペインだけを大きく出す・戻す。focus_next / focus_prev、focus_left / focus_right / focus_up / focus_down、swap_left / swap_right / swap_up / swap_down。duplicate は複製。pop_out は別ウィンドウに出す。even は同じ向きに並ぶペインの幅・高さを均等にする。save_layout は今の配置を保存し、name があればその名前、なければ「配置 N」にする。load_layout は name の配置にし、最初からある配置か保存した配置を選べる。rename_layout は保存した配置 name の名前を new_name にする。delete_layout は保存した配置 name を削除する。")
 @view
 op pane(
   action:
@@ -174,14 +174,14 @@ op pane(
     | "rename_layout"
     | "delete_layout",
 
-  @doc("save_layout の名前、load_layout・rename_layout・delete_layout の配置の名前（get_screen の pane_layouts）")
+  @doc("save_layout の名前、load_layout・rename_layout・delete_layout の配置の名前。配置の名前は get_screen の pane_layouts にある")
   name?: string,
 
   @doc("rename_layout の新しい名前")
   new_name?: string,
 ): void;
 
-@doc("ダイアログを開く。people（担当者）、customize（カスタマイズ）、lock（ロックの設定）、notices（通知）、keys（キー操作の一覧）、artifacts（アーティファクトの一覧）、workspace_settings（ワークスペースの設定。workspace_id が要る）、workspace_icon（ワークスペースのアイコン。workspace_id が要る）、history（開いているタスクの変更履歴）、ticket（完了チケット。task_id が要る）。")
+@doc("ダイアログを開く。people は担当者、customize はカスタマイズ、lock はロックの設定、notices は通知、keys はキー操作の一覧、artifacts はアーティファクトの一覧、workspace_settings はワークスペースの設定、workspace_icon はワークスペースのアイコン、history は開いているタスクの変更履歴、ticket は完了チケット。workspace_settings と workspace_icon には workspace_id、ticket には task_id が要る。")
 @view
 op open_dialog(
   name:
@@ -198,19 +198,19 @@ op open_dialog(
   task_id?: string,
 ): void;
 
-@doc("新しいウィンドウを開く。kind は main（タスクの画面をもう 1 枚。標準）、pomodoro（ポモドーロタイマー。開いていれば手前に出す。タイマーの操作は pomodoro ツール）、timer（カウントダウンとストップウォッチのタイマー。開いていれば手前に出す。タイマーの操作は timer ツール）。")
+@doc("新しいウィンドウを開く。kind は、タスクの画面をもう 1 枚開く main が標準。pomodoro はポモドーロタイマー、timer はカウントダウンとストップウォッチのタイマーで、どちらも開いていれば手前に出す。タイマーの操作は pomodoro ツールと timer ツールでする。")
 @view
 op open_window(kind?: "main" | "pomodoro" | "timer"): void;
 
-@doc("ウィンドウを常に最前面に表示する（on が true）、または元に戻す（false）。window は task（操作しているタスクのウィンドウ。標準）、pomodoro（ポモドーロ）、timer（タイマー）、chat（AI bot だけのウィンドウ）、shell（シェルだけのウィンドウ）。開いていないウィンドウは、次に開いたときに最前面に出す。今の状態は get_screen の on_top にある。")
+@doc("ウィンドウを常に最前面に表示するか、元に戻す。on が true で最前面、false で元に戻す。window は、操作しているタスクのウィンドウの task が標準。ほかに、ポモドーロの pomodoro、タイマーの timer、AI bot だけのウィンドウの chat、シェルだけのウィンドウの shell。開いていないウィンドウは、次に開いたときに最前面に出す。今の状態は get_screen の on_top にある。")
 @view
 op set_on_top(on: boolean, window?: OnTopWindow): void;
 
-@doc("ターミナルを開く。task_id を渡すと、そのタスクのワークスペースのフォルダーで開く。shell は get_screen の terminal_shells の id（選んだシェルは次からも使う）。")
+@doc("ターミナルを開く。task_id を渡すと、そのタスクのワークスペースのフォルダーで開く。shell は get_screen の terminal_shells の id で、選んだシェルは次からも使う。")
 @view
 op open_terminal(task_id?: string, shell?: string): void;
 
-@doc("アプリ内ブラウザ（シェルの場所のタブ）を操作する。open（url を新しいタブで開いて見せる。同じ場所のタブがあればそれを見せる）、list（開いているタブの一覧）、show（tab を見せる）、navigate（tab で url を開く）、back、forward、reload、close（tab を閉じる）、open_external（url か tab のページを OS のブラウザで開く）、zoom_in / zoom_out（ページの拡大率を 1 段変える）、zoom_reset（100% に戻す）。tab を省くと、見ているタブ。url にアーティファクトのリンク（malakt-mahoz://artifact/ID）を渡すと、そのアーティファクトのページを開く。ページの文字は read_browser で読む。")
+@doc("シェルの場所のタブに開くアプリ内ブラウザを操作する。open は url を新しいタブで開いて見せ、同じ場所のタブがあればそれを見せる。list は開いているタブの一覧。show は tab を見せる。navigate は tab で url を開く。back、forward、reload。close は tab を閉じる。open_external は url か tab のページを OS のブラウザで開く。zoom_in / zoom_out はページの拡大率を 1 段変える。zoom_reset は 100% に戻す。tab を省くと、見ているタブ。url に malakt-mahoz://artifact/ID のアーティファクトのリンクを渡すと、そのアーティファクトのページを開く。ページの文字は read_browser で読む。")
 @view
 op browser(
   action:
@@ -230,15 +230,15 @@ op browser(
   tab?: int32,
 ): void;
 
-@doc("アプリ内ブラウザのページの文字（url、title、ユーザーが選んでいる文字 selection、本文 text）を読む。tab を省くと、ユーザーが見ているタブ。ログインが要るページも、ユーザーのログインのまま読める。")
+@doc("アプリ内ブラウザのページの url、title、ユーザーが選んでいる文字の selection、本文の text を読む。tab を省くと、ユーザーが見ているタブ。ログインが要るページも、ユーザーのログインのまま読める。")
 op read_browser(
   tab?: int32,
 
-  @doc("本文の最大の文字数（500〜20000、標準 20000）")
+  @doc("本文の最大の文字数。500〜20000、標準 20000")
   max_chars?: int32,
 ): void;
 
-@doc("ロック。lock_now（今すぐロック）、enable（ロックを有効にする）、disable（ロックを無効にする）、set_options（ロックの設定を変える。渡した項目だけが変わる）。有効と無効は、OS の認証（パスキー）が出て、ユーザーが通したときだけ変わる。auto_lock_minutes は、操作がないまま自動でロックするまでの分数（0 で自動でロックしない）。locked_notices は、ロック中の OS の通知に出すもの（title: 通知の 1 行を出す、hidden: 「新しい通知があります」だけ）。今の値は get_screen の lock にある。")
+@doc("ロック。lock_now は今すぐロック、enable はロックを有効にする、disable はロックを無効にする、set_options はロックの設定を変え、渡した項目だけが変わる。有効と無効は、OS の認証のパスキーが出て、ユーザーが通したときだけ変わる。auto_lock_minutes は、操作がないまま自動でロックするまでの分数で、0 で自動でロックしない。locked_notices は、ロック中の OS の通知に出すもの。title は通知の 1 行を出し、hidden は「新しい通知があります」だけを出す。今の値は get_screen の lock にある。")
 @view
 op lock(
   action: "lock_now" | "enable" | "disable" | "set_options",
@@ -246,7 +246,7 @@ op lock(
   locked_notices?: "title" | "hidden",
 ): void;
 
-@doc("アプリの設定を変える。渡した項目だけが変わる。reminders は OS のリマインダーとの連携、autostart は OS にログインしたときにアプリを起動するか（スタートアップ）、auto_update は自動アップデート、pane_keys はペインのキー操作（herdr / tmux）。")
+@doc("アプリの設定を変える。渡した項目だけが変わる。reminders は OS のリマインダーとの連携、autostart は OS にログインしたときにアプリを起動するスタートアップ、auto_update は自動アップデート、pane_keys は herdr か tmux のペインのキー操作。")
 @view
 op set_app_options(
   reminders?: boolean,
@@ -259,7 +259,7 @@ op set_app_options(
 @view
 op update_now(): void;
 
-@doc("全部のデータ（タスク、ワークスペース、担当者、コメント、添付）を zip に書き出す。path は書き出すファイルの場所（先頭の ~ はホーム）。省くと書類のフォルダー。同じ名前のファイルがあると、上書きの前にユーザーに確認が出る。")
+@doc("タスク、ワークスペース、担当者、コメント、添付の全部のデータを zip に書き出す。path は書き出すファイルの場所で、先頭の ~ はホーム。省くと書類のフォルダー。同じ名前のファイルがあると、上書きの前にユーザーに確認が出る。")
 @view
 op export_data(path?: string): void;
 
@@ -268,7 +268,7 @@ op export_data(path?: string): void;
 @view
 op import_data(path: string): void;
 
-@doc("直前の変更を 1 つ元に戻す（Ctrl+Z と同じ）。AI の変更も、ツールの呼び出し 1 回が 1 つの段になる。")
+@doc("直前の変更を 1 つ元に戻す。Ctrl+Z と同じ。AI の変更も、ツールの呼び出し 1 回が 1 つの段になる。")
 @view
 op undo(): void;
 
@@ -280,7 +280,7 @@ op redo(): void;
 @view
 op find_icons(query: string, @minValue(1) @maxValue(100) limit?: int32): void;
 
-@doc("ワークスペースのアイコンと色を変える。icon は find_icons で見つけた名前（null で最初のアイコン）、image_path は icon の代わりに使う画像ファイル（PNG・JPEG・SVG）の絶対パス（先頭の ~ はホーム）、color は red / orange / yellow / green / teal / blue / purple / pink（null で文字と同じ色）。渡した項目だけが変わる。")
+@doc("ワークスペースのアイコンと色を変える。icon は find_icons で見つけた名前で、null で最初のアイコン。image_path は icon の代わりに使う PNG・JPEG・SVG の画像ファイルの絶対パスで、先頭の ~ はホーム。color は red / orange / yellow / green / teal / blue / purple / pink で、null で文字と同じ色。渡した項目だけが変わる。")
 @view
 op set_workspace_icon(
   id: string,
@@ -298,7 +298,7 @@ op set_bot_icon(
   color?: string | null,
 ): void;
 
-@doc("カスタマイズ（見た目）の今の値と、選べるテーマ・レイアウト・値を返す。")
+@doc("見た目のカスタマイズの今の値と、選べるテーマ・レイアウト・値を返す。")
 @view
 op get_customization(): void;
 
@@ -306,7 +306,7 @@ op get_customization(): void;
 @view
 op list_fonts(query?: string): void;
 
-@doc("テーマ（おすすめのテーマか、自分で保存したテーマ）を名前で選んで使う。")
+@doc("おすすめのテーマか、自分で保存したテーマを名前で選んで使う。")
 @view
 op apply_theme(name: string): void;
 
@@ -318,16 +318,16 @@ op save_theme(name: string): void;
 @view
 op rename_theme(name: string, new_name: string): void;
 
-@doc("自分で保存したテーマを削除する（今の見た目は変わらない）。元に戻せないので、実行の前にユーザーに確認が出る。")
+@doc("自分で保存したテーマを削除する。今の見た目は変わらない。元に戻せないので、実行の前にユーザーに確認が出る。")
 @confirm
 @view
 op delete_theme(name: string): void;
 
-@doc("レイアウト（重ねる詳細 / 一覧と詳細 / 3 カラム / カード / 浮いたパネル）を名前で選んで使う。")
+@doc("重ねる詳細 / 一覧と詳細 / 3 カラム / カード / 浮いたパネルのレイアウトを名前で選んで使う。")
 @view
 op apply_layout(name: string): void;
 
-@doc("見た目を 1 つずつ変える。渡した項目だけが変わる。mode はライト・ダーク、scene は背景の画像（none / sky / forest / dusk か、画像ファイルの絶対パス）、clear は面の透明度 0〜70、blur は背景のぼかし 0〜100、cards は一覧をカードで出す、floating はパネルを浮かせる、overlay は詳細を一覧の上に重ねる、density は行の詰め方、feel はホバーと押したときの描き方、due_format は一覧の期限の出し方（date は「11/24～11/27」、relative は「明日」「あと 3 日」「2 日前」）、fonts は画面の書体の優先順（名前の配列。文字ごとに上から順に、その文字を持つ書体で描く。null で標準の LINE Seed JP）、mono_fonts はターミナルとコードの等幅の書体の優先順（null で標準）、font は書体を 1 つだけにする、accent / light_background / dark_background は #rrggbb の色（null で標準の色）。")
+@doc("見た目を 1 つずつ変える。渡した項目だけが変わる。mode はライト・ダーク。scene は背景の画像で、none / sky / forest / dusk か、画像ファイルの絶対パス。clear は面の透明度 0〜70。blur は背景のぼかし 0〜100。cards は一覧をカードで出す。floating はパネルを浮かせる。overlay は詳細を一覧の上に重ねる。density は行の詰め方。feel はホバーと押したときの描き方。due_format は一覧の期限の出し方で、date は「11/24～11/27」、relative は「明日」「あと 3 日」「2 日前」。fonts は画面の書体の優先順で、名前の配列。文字ごとに上から順に、その文字を持つ書体で描く。null で標準の LINE Seed JP。mono_fonts はターミナルとコードの等幅の書体の優先順で、null で標準。font は書体を 1 つだけにする。accent / light_background / dark_background は #rrggbb の色で、null で標準の色。")
 @view
 op set_appearance(
   mode?: Mode,
@@ -355,11 +355,11 @@ op set_appearance(
   dark_background?: string | null,
 ): void;
 
-@doc("AI bot の設定（サービス、モデル、effort、振り分けのモデル、新しいタスクを整える、コメントから進捗を更新する、定期チェック、オート実行）を返す。AI のルールは list_ai_rules で読む。")
+@doc("AI bot の設定を返す。サービス、モデル、effort、振り分けのモデル、新しいタスクを整える設定、コメントから進捗を更新する設定、定期チェック、オート実行。AI のルールは list_ai_rules で読む。")
 @session
 op get_ai_settings(): void;
 
-@doc("AI bot の設定を変える。渡した項目だけが変わり、次のメッセージから使う。provider は claude / chatgpt / opencode / opencode_go / cursor。effort はモデルごとに覚え、model を変えるとそのモデルで前に選んだ effort に戻る（model と effort を一緒に渡すと、新しいモデルの effort になる）。routing_model は空で今のモデルを使う。watch_minutes は 60 / 180 / 360 / 720 / 1440（分）。auto_run をオンにするときは、実行の前にユーザーに確認が出る。API キーはここでは変えられない（チャットの「設定」で入れる）。AI のルールは create_ai_rule / update_ai_rule で変える。")
+@doc("AI bot の設定を変える。渡した項目だけが変わり、次のメッセージから使う。provider は claude / chatgpt / opencode / opencode_go / cursor。effort はモデルごとに覚え、model を変えるとそのモデルで前に選んだ effort に戻る。model と effort を一緒に渡すと、新しいモデルの effort になる。routing_model は空で今のモデルを使う。watch_minutes は分で、60 / 180 / 360 / 720 / 1440。auto_run をオンにするときは、実行の前にユーザーに確認が出る。API キーはここでは変えられず、チャットの「設定」で入れる。AI のルールは create_ai_rule / update_ai_rule で変える。")
 @session
 op set_ai_settings(
   provider?: string,
@@ -370,13 +370,13 @@ op set_ai_settings(
   @doc("新しいタスクを AI が整える")
   arrange?: boolean,
 
-  @doc("コメントから AI が進捗などを更新する")
+  @doc("コメントから AI が進捗・状態・期限を更新する")
   track?: boolean,
 
   @doc("gh や Slack CLI で読めなかったリンクを、アプリ内ブラウザのログインで読む")
   browser_links?: boolean,
 
-  @doc("Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインだけで読む（「Slack CLI は使わない」と言われたらオンにする）")
+  @doc("Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインだけで読む。「Slack CLI は使わない」と言われたらオンにする")
   slack_browser?: boolean,
 
   @doc("定期チェック")
@@ -389,11 +389,11 @@ op set_ai_settings(
   auto_run?: boolean,
 ): void;
 
-@doc("ユーザーの最後の発言に、絵文字のリアクションを付ける。お礼・あいさつ・了解のように、文で答えなくてよい発言には、これだけを付けて文章は書かない。文で答えるときに添えてもよい。emoji は 1 つの絵文字（例: 👍 ❤️ 😂 🎉 🙏 👀 ✅ 😊）。")
+@doc("ユーザーの最後の発言に、絵文字のリアクションを付ける。お礼・あいさつ・了解のように、文で答えなくてよい発言には、これだけを付けて文章は書かない。文で答えるときに添えてもよい。emoji は 👍 ❤️ 😂 🎉 🙏 👀 ✅ 😊 のような 1 つの絵文字。")
 @session
 op react_to_message(emoji: string): void;
 
-@doc("ユーザーに選んでもらう選択肢を、返事の下にボタンで出す（2〜4 個、1 つ 40 文字まで）。ユーザーが押した選択肢の文が、そのままユーザーの次の発言になる。「どちらにしますか」のように選んでもらうときは、文で聞くだけで終えず、必ずこれも呼ぶ。ほかのツールと同じ返事と、本文のない返事では呼ばない（アプリが断る）。ほかのツールの結果を読んで、ユーザーの最後の発言に答える返事の本文を書き、その返事の最後にこれだけを呼ぶ。呼んだあとは、選択肢を文で並べ直さずに返事を終える。")
+@doc("ユーザーに選んでもらう選択肢を、返事の下にボタンで出す。選択肢は 2〜4 個、1 つ 40 文字まで。ユーザーが押した選択肢の文が、そのままユーザーの次の発言になる。「どちらにしますか」のように選んでもらうときは、文で聞くだけで終えず、必ずこれも呼ぶ。ほかのツールと同じ返事と、本文のない返事では呼ばず、呼ぶとアプリが断る。ほかのツールの結果を読んで、ユーザーの最後の発言に答える返事の本文を書き、その返事の最後にこれだけを呼ぶ。呼んだあとは、選択肢を文で並べ直さずに返事を終える。")
 @session
 op ask_choice(options: string[]): void;
 
@@ -401,25 +401,25 @@ op ask_choice(options: string[]): void;
 @session
 op check_github(): void;
 
-@doc("プラグインの一覧を返す（フォルダーを読み直す）。state は on（有効）、off（無効）、changed（有効にしたあとでファイルが変わった。もう一度有効にするまで動かない）。folders は読むフォルダー（from は default・setting・env。前にあるものほど優先する）、problems は読めなかったプラグインとフォルダー。settings は設定の項目と今の値（set_plugin_setting で変える）、fields はタスクの詳細に出す欄、columns は一覧の列、tools はプラグインが追加したツールの名前（有効なら呼べる）。")
+@doc("フォルダーを読み直し、プラグインの一覧を返す。state は、有効の on、無効の off、有効にしたあとでファイルが変わった changed。changed のプラグインは、もう一度有効にするまで動かない。folders は読むフォルダーで、from は default・setting・env。前にあるものほど優先する。problems は読めなかったプラグインとフォルダー。settings は設定の項目と今の値で、set_plugin_setting で変える。fields はタスクの詳細に出す欄、columns は一覧の列、tools はプラグインが追加したツールの名前で、有効なら呼べる。")
 @view
 op list_plugins(): void;
 
-@doc("有効なプラグインのコマンドを実行する。on が task のコマンドには task_id、workspace のコマンドには workspace_id を渡す。返すのはプラグインの結果（notice と、クリップボードに入れた文字 copied）。")
+@doc("有効なプラグインのコマンドを実行する。on が task のコマンドには task_id、workspace のコマンドには workspace_id を渡す。返すのはプラグインの結果の notice と、クリップボードに入れた文字の copied。")
 op run_plugin_command(plugin_id: string, command_id: string, task_id?: string, workspace_id?: string): void;
 
 @doc("プラグインを有効・無効にする。有効にするときは、設定の「プラグイン」に承認の画面を出す。ユーザーが「有効にする」を押すと有効になる。")
 @view
 op set_plugin_enabled(plugin_id: string, enabled: boolean): void;
 
-@doc("プラグインを読むフォルダーを追加（add）・外す（remove）。path はフォルダーの絶対パス（先頭の ~ はホーム）。外せるのは追加したフォルダーだけ。")
+@doc("プラグインを読むフォルダーを add で追加し、remove で外す。path はフォルダーの絶対パスで、先頭の ~ はホーム。外せるのは追加したフォルダーだけ。")
 @view
 op plugin_folder(action: "add" | "remove", path: string): void;
 
-@doc("標準のフォルダー（~/.malakt-mahoz/plugins）を読むかどうかを決める。")
+@doc("標準のフォルダー ~/.malakt-mahoz/plugins を読むかどうかを決める。")
 @view
 op set_plugin_default_folder(enabled: boolean): void;
 
-@doc("プラグインの設定の項目（list_plugins の settings）を 1 つ変える。value は、type が text なら文字、toggle なら \"true\" か \"false\"、select なら options のどれか。")
+@doc("list_plugins の settings にあるプラグインの設定の項目を 1 つ変える。value は、type が text なら文字、toggle なら \"true\" か \"false\"、select なら options のどれか。")
 @view
 op set_plugin_setting(plugin_id: string, setting_id: string, value: string): void;
