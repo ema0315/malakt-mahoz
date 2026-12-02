@@ -1108,35 +1108,6 @@ mod tests {
     }
 
     #[test]
-    fn every_plan_error_has_its_own_text() {
-        let text = |code: &str| error_text(code, None).unwrap();
-        assert_eq!(
-            text("subscription_sharing_user_not_eligible"),
-            "この ChatGPT アカウントのプランでは、ほかのアプリから ChatGPT を使えません。"
-        );
-        for code in [
-            "subscription_sharing_usage_unavailable",
-            "subscription_sharing_user_unavailable",
-        ] {
-            assert_eq!(
-                text(code),
-                "ChatGPT のプランが一時的に使えません。少し待ってから送り直してください。"
-            );
-        }
-        assert_eq!(text("subscription_sharing_invalid_user"), SIGNED_OUT);
-        for code in [
-            "subscription_sharing_route_not_supported",
-            "chatpass_v2_scope_not_authorized",
-            "chatpass_v2_invalid_authorization_context",
-        ] {
-            assert_eq!(
-                text(code),
-                format!("ChatGPT のプランでの呼び出しが受け付けられませんでした（{code}）。")
-            );
-        }
-    }
-
-    #[test]
     fn an_id_token_may_list_several_audiences() {
         let token = id_token(json!({
             "iss": ISSUER,

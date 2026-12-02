@@ -1382,7 +1382,7 @@ mod tests {
             part("a.png", Kind::Image, None, None),
             part("b.pdf", Kind::Pdf, None, None),
             part("c.txt", Kind::Text, Some("政府の行為"), None),
-            part("d.bin", Kind::Other, None, Some("補足の文")),
+            part("d.bin", Kind::Other, None, Some("人類普遍の原理")),
         ];
         let below = describe(&parts, &[true, true, false, false], true);
         assert_eq!(
@@ -1392,7 +1392,7 @@ mod tests {
                  - 「a.png」（m/t、10 B）: 画像として添付しています。パス: {}\n\
                  - 「b.pdf」（m/t、10 B）: PDF として添付しています。パス: {}\n\
                  - 「c.txt」（m/t、10 B）: 文字にした中身を下に続けています。パス: {}\n\
-                 - 「d.bin」（m/t、10 B）: この形式は直接は渡せません。中身が要るときは、シェルのコマンド（変換や文字起こしの道具など）でパスのファイルを読んでください。パス: {}\n  補足: 補足の文\n\
+                 - 「d.bin」（m/t、10 B）: この形式は直接は渡せません。中身が要るときは、シェルのコマンド（変換や文字起こしの道具など）でパスのファイルを読んでください。パス: {}\n  補足: 人類普遍の原理\n\
                  \n[「c.txt」の中身]\n政府の行為\n",
                 PathBuf::from("a.png").display(),
                 PathBuf::from("b.pdf").display(),

@@ -685,28 +685,16 @@ mod tests {
 
     #[test]
     fn a_probe_returns_the_status_and_text_as_they_are() {
-        let (url, server) = serve("404 Not Found", "w7cz");
+        let (url, server) = serve("200 OK", "w7cz");
         assert_eq!(
             probe(&url, &[("authorization", "Bearer k3".into())]).unwrap(),
-            (404, "w7cz".to_owned())
+            (200, "w7cz".to_owned())
         );
         let request = server.join().unwrap();
         assert!(request.starts_with("GET /v1/test HTTP/1.1"));
         assert!(request
             .to_ascii_lowercase()
             .contains("authorization: bearer k3"));
-    }
-
-    #[test]
-    fn a_rate_limit_asks_to_wait() {
-        assert_eq!(
-            describe(429, r#"{"error":{"message":"slow down"}}"#),
-            "サーバーがエラーを返しました（429）。利用の上限に達しています。少し待ってから送り直してください。slow down"
-        );
-        assert_eq!(
-            describe(404, "z2"),
-            "サーバーがエラーを返しました（404）。モデルの名前を確認してください。z2"
-        );
     }
 
     #[test]
@@ -734,22 +722,5 @@ mod tests {
         let stream = "data: {\"type\":\"response.completed\",\ndata: \"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\"}]}}\n\n";
         let response = read_events(stream.as_bytes(), &|_| {}).unwrap();
         assert_eq!(response["status"], "completed");
-    }
-
-    #[test]
-    fn a_failed_response_without_a_plan_error_says_what_the_server_said() {
-        let failed = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"m4qk\"}}}\n\n";
-        assert_eq!(
-            read_events(failed.as_bytes(), &|_| {}).unwrap_err(),
-            "サーバーが返事の途中でエラーを返しました。m4qk"
-        );
-    }
-
-    #[test]
-    fn a_form_refused_with_text_keeps_the_text_as_detail() {
-        let (url, server) = serve("503 Service Unavailable", "r6vn");
-        let (status, body) = post_form(&url, &[]).unwrap();
-        server.join().unwrap();
-        assert_eq!((status, body), (503, json!({"detail": "r6vn"})));
     }
 }

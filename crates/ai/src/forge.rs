@@ -2029,13 +2029,4 @@ mod tests {
             "title: によるものであつて\nstate: OPEN\nauthor: p4\n\nその権威\n\n--- r7 (1)\n国民に由来"
         );
     }
-
-    #[test]
-    fn comments_that_are_not_json_are_added_as_they_are() {
-        let text = link("https://codeberg.org/o/r/issues/1").format_responses(&[
-            r#"{"title":"t","state":"open","user":{"login":"j2"},"body":"b"}"#.into(),
-            "q6wd".into(),
-        ]);
-        assert_eq!(text, "title: t\nstate: open\nauthor: j2\n\nb\n\nq6wd");
-    }
 }

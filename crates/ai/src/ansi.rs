@@ -393,8 +393,8 @@ mod tests {
     #[test]
     fn links_ended_by_the_string_terminator_keep_their_text() {
         let mut state = State::default();
-        let line = "\u{1b}]8;;https://q7xk2mvp.example/\u{1b}\\文字\u{1b}]8;;\u{1b}\\ x";
-        assert_eq!(parse(line, &mut state).0, "文字 x");
+        let line = "\u{1b}]8;;https://q7xk2mvp.example/\u{1b}\\恒久の平和\u{1b}]8;;\u{1b}\\ x";
+        assert_eq!(parse(line, &mut state).0, "恒久の平和 x");
     }
 
     #[test]
