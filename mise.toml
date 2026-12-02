@@ -1,6 +1,6 @@
 [tools]
 rust = { version = "1.100.0", components = "rustfmt,clippy" }
-# API の定義（api/*.tsp）からツールの一覧を作るときだけ使う。アプリのビルドには要らない
+# API の定義（api/*.tsp）からツールの一覧を作るときと、ドキュメントサイト（site/）だけで使う。アプリのビルドには要らない
 node = "26.13.1"
 
 [tasks.dev]
@@ -62,6 +62,16 @@ run = [
 description = "コミットの前の確認（書式、clippy、API の定義、テスト）。pre-commit フックが実行する"
 depends = ["lint", "api-check"]
 run = "cargo test --workspace --locked"
+
+[tasks.site]
+description = "ドキュメントサイト（site/）を開発用に起動する。docs/ を書き換えると、開いているページに出る"
+dir = "site"
+run = ["npm install --prefer-offline --no-audit --no-fund --silent", "npm run dev"]
+
+[tasks.site-build]
+description = "ドキュメントサイトを site/build に書き出す。更新履歴のために GitHub Releases を読む"
+dir = "site"
+run = ["npm ci --no-audit --no-fund", "npm run check", "npm run build"]
 
 [tasks.hooks]
 description = "コミットの前に verify を実行するフックを、このリポジトリに入れる"

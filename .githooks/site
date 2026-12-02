@@ -1,0 +1,22 @@
+#!/bin/sh
+# docs/・README.md・api/generated/・site/ を変えたときに、ドキュメントサイト（site/）を書き出せるかを
+# 確かめる。行き先のないリンク、ない画像、サイトの並び（site/src/lib/nav.ts）にない文書があると止まる。
+# verify が呼ぶ。
+#
+# 比べる main は MALAKT_MAIN（標準は origin/main）。手元に無いときは、いつも確かめる。
+set -e
+cd "$(git rev-parse --show-toplevel)"
+main=${MALAKT_MAIN:-origin/main}
+if git rev-parse --verify -q "$main^{commit}" >/dev/null && base=$(git merge-base "$main" HEAD); then
+  changed=$({ git -c core.quotePath=false diff --name-only "$base"; git ls-files --others --exclude-standard; })
+  printf '%s\n' "$changed" | grep -qE '^(docs/|site/|README\.md$|api/generated/)' || exit 0
+fi
+if ! command -v npm >/dev/null 2>&1; then
+  echo "verify: docs/ か site/ を変えたので、ドキュメントサイトを確かめます。Node が要ります（mise install）" >&2
+  exit 1
+fi
+cd site
+npm install --prefer-offline --no-audit --no-fund --silent
+npm run check
+# 更新履歴（GitHub Releases）は読まずに書き出す。公開するビルド（.github/workflows/site.yml）は必ず読む
+MALAKT_SITE_RELEASES=skip npm run build
