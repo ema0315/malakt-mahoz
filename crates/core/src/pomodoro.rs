@@ -11,7 +11,6 @@ pub const MAX_MINUTES: u32 = 180;
 pub const MIN_ROUNDS: u32 = 1;
 pub const MAX_ROUNDS: u32 = 12;
 pub const MIN_LOG_SECS: i64 = 60;
-pub const MAX_LOGS: i64 = 50_000;
 const MAX_STEPS: usize = 3;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -544,11 +543,6 @@ impl Store {
                 },
             )?;
         }
-        tx.execute(
-            "DELETE FROM work_logs WHERE id IN (SELECT id FROM work_logs \
-             ORDER BY ended_at DESC, id DESC LIMIT -1 OFFSET ?1)",
-            params![MAX_LOGS],
-        )?;
         if timer.ended > before.ended {
             let at = timer.ended_at.unwrap_or(now);
             let ended = timer.last_ended.unwrap_or(Phase::Work);

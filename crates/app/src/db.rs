@@ -13,7 +13,6 @@ pub struct Db {
     pub next_alert: Option<i64>,
     pub repeat_error: Option<String>,
     pub pr_error: Option<(u64, String)>,
-    pub artifact_error: Option<(u64, String)>,
     remote: bool,
     input_sent: i64,
 }
@@ -133,7 +132,6 @@ impl Db {
             next_alert: None,
             repeat_error: None,
             pr_error: None,
-            artifact_error: None,
             remote: false,
             input_sent: 0,
         }

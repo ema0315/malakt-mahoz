@@ -14,7 +14,7 @@ use malakt_ai::{Effort, Provider};
 use malakt_core::{Scope, Status, Store, TaskDraft, TaskFilter};
 use malakt_mahoz::ai::{
     self, GithubAccount, Item, KeyState, LineKind, RunKind, Session, ShellPlace, ToolState, Watch,
-    DEFAULT_WATCH_INSTRUCTION, MAX_CHATS,
+    DEFAULT_WATCH_INSTRUCTION,
 };
 use malakt_mahoz::{db, AiConfig, AiPane, MainView};
 use serde_json::{json, Value};
@@ -3715,16 +3715,16 @@ fn the_chat_comes_back_after_a_restart(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn old_chats_are_dropped(cx: &mut TestAppContext) {
+fn every_chat_is_kept(cx: &mut TestAppContext) {
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();
     let session = session(cx);
     let mut first = String::new();
-    for n in 0..MAX_CHATS + 2 {
+    for n in 0..32 {
         world.reply(text_reply("はい"));
         cx.update(|cx| {
             session.update(cx, |s, cx| {
-                assert!(s.send(&format!("会話 {n}"), String::new(), cx));
+                assert!(s.send(&format!("q7xk2mvp {n}"), String::new(), cx));
             })
         });
         wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
@@ -3735,9 +3735,10 @@ fn old_chats_are_dropped(cx: &mut TestAppContext) {
     }
     cx.run_until_parked();
     let chats = read(cx, |s| s.chats.clone());
-    assert_eq!(chats.len(), MAX_CHATS);
-    assert_eq!(chats[0].title, format!("会話 {}", MAX_CHATS + 1));
-    assert_eq!(setting(cx, &format!("ai.chat.{first}")), None);
+    assert_eq!(chats.len(), 32);
+    assert_eq!(chats[0].title, "q7xk2mvp 31");
+    assert_eq!(chats[31].title, "q7xk2mvp 0");
+    assert!(setting(cx, &format!("ai.chat.{first}")).is_some());
 }
 
 #[gpui_kit::test]
@@ -7631,7 +7632,8 @@ fn files_are_attached_by_drop_and_paste(cx: &mut TestAppContext) {
     assert_eq!(content[1]["source"]["data"], "久の平和を");
 
     cx.update(|cx| session.update(cx, |s, cx| s.delete_chat(&first, cx)));
-    assert!(!stored.exists());
+    cx.run_until_parked();
+    assert_eq!(std::fs::read(&stored).unwrap(), tiny_png());
 }
 
 fn ollama_text(text: &str) -> Value {

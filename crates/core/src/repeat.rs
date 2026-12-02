@@ -12,7 +12,6 @@ use crate::{Error, Result, Store};
 pub const MAX_EVERY: u32 = 99;
 pub const MAX_AI_CHARS: usize = 4000;
 pub const MAX_COPIED_SUBTASKS: usize = 10_000;
-pub const MAX_AI_QUEUE: usize = 50;
 const SEARCH_DAYS: i64 = 366 * 100;
 
 pub const FIELD: &str = "repeat";
@@ -507,7 +506,6 @@ impl Store {
             &actor,
         )?;
         touch(&tx, task_id, now_ms, &actor)?;
-        crate::store::trim_changes(&tx, task_id)?;
         tx.commit()?;
         Ok(saved)
     }
@@ -535,7 +533,6 @@ impl Store {
         save(&tx, &repeat)?;
         insert_change(&tx, task_id, AI_FIELD, &old, &repeat.ai, now, &actor)?;
         touch(&tx, task_id, now, &actor)?;
-        crate::store::trim_changes(&tx, task_id)?;
         tx.commit()?;
         Ok(repeat)
     }
@@ -613,7 +610,6 @@ impl Store {
                      VALUES (?1, ?2, 0, ?3)",
                     params![holder.id, repeat.ai, now_ms],
                 )?;
-                trim_ai_queue(&tx)?;
                 Some(holder.id.clone())
             }
         } else {
@@ -632,7 +628,6 @@ impl Store {
                      VALUES (?1, ?2, 0, ?3)",
                     params![copy, repeat.ai, now_ms],
                 )?;
-                trim_ai_queue(&tx)?;
             }
             repeat.task_id = copy.clone();
             repeat.at = ymd(day);
@@ -697,7 +692,6 @@ impl Store {
                  VALUES (?1, ?2, 1, ?3)",
                 params![task_id, prompt, now_ms()],
             )?;
-            trim_ai_queue(&self.conn)?;
         }
         Ok(())
     }
@@ -708,15 +702,6 @@ impl Store {
             params![task_id],
         )? > 0)
     }
-}
-
-pub(crate) fn trim_ai_queue(conn: &Connection) -> rusqlite::Result<()> {
-    conn.prepare_cached(
-        "DELETE FROM repeat_ai WHERE task_id NOT IN \
-         (SELECT task_id FROM repeat_ai ORDER BY created_at DESC, task_id DESC LIMIT ?1)",
-    )?
-    .execute(params![MAX_AI_QUEUE as i64])?;
-    Ok(())
 }
 
 fn copy_task(
@@ -1376,10 +1361,10 @@ mod tests {
     }
 
     #[test]
-    fn 失敗した指示は待ち行列に残り上限を超えたら古いものから消える() {
+    fn 失敗した指示は何件でも待ち行列に残る() {
         let mut store = Store::open_in_memory().unwrap();
         let mut ids = Vec::new();
-        for n in 0..MAX_AI_QUEUE + 2 {
+        for n in 0..60 {
             let t = store
                 .create_task(
                     None,
@@ -1389,11 +1374,11 @@ mod tests {
                     },
                 )
                 .unwrap();
-            store.fail_repeat_ai(&t.id, "指示").unwrap();
+            store.fail_repeat_ai(&t.id, "日本国民は").unwrap();
             ids.push(t.id);
             let jobs = store.repeat_ai_jobs().unwrap();
-            assert!(jobs.iter().all(|j| j.failed && j.prompt == "指示"));
-            assert_eq!(jobs.len(), (n + 1).min(MAX_AI_QUEUE));
+            assert!(jobs.iter().all(|j| j.failed && j.prompt == "日本国民は"));
+            assert_eq!(jobs.len(), n + 1);
         }
         let left: Vec<String> = store
             .repeat_ai_jobs()
@@ -1401,10 +1386,7 @@ mod tests {
             .into_iter()
             .map(|j| j.task_id)
             .collect();
-        assert!(!left.contains(&ids[0]));
-        assert!(!left.contains(&ids[1]));
-        assert!(left.contains(&ids[2]));
-        assert!(left.contains(ids.last().unwrap()));
+        assert!(ids.iter().all(|id| left.contains(id)));
     }
 
     #[test]

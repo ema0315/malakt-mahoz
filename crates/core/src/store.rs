@@ -1049,7 +1049,6 @@ impl Store {
             tx.execute("DELETE FROM task_urls WHERE task_id = ?1", params![id])?;
             insert_urls(&tx, id, &draft.urls)?;
         }
-        trim_changes(&tx, id)?;
         tx.commit()?;
         self.task(id)
     }
@@ -1129,7 +1128,6 @@ impl Store {
         }
         write(person_id, current, roles)?;
         touch(&tx, id, now, &actor)?;
-        trim_changes(&tx, id)?;
         tx.commit()?;
         self.task(id)
     }
@@ -1190,7 +1188,6 @@ impl Store {
         };
         insert_change(&tx, id, "assignee_done", before, after, now, &self.actor)?;
         touch(&tx, id, now, &self.actor)?;
-        trim_changes(&tx, id)?;
         tx.commit()?;
         self.task(id)
     }
@@ -1240,7 +1237,6 @@ impl Store {
             now,
             &self.actor,
         )?;
-        trim_changes(&tx, id)?;
         tx.commit()?;
         Ok(())
     }
@@ -2186,40 +2182,6 @@ pub(crate) fn record_created(conn: &Connection, t: &Task, actor: &Actor) -> rusq
     Ok(())
 }
 
-pub(crate) fn trim_changes(conn: &Connection, task_id: &str) -> rusqlite::Result<()> {
-    let (count, bytes): (i64, i64) = conn
-        .prepare_cached(
-            "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(old_value AS BLOB)) \
-             + LENGTH(CAST(new_value AS BLOB))), 0) FROM changes WHERE task_id = ?1",
-        )?
-        .query_row(params![task_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    if count as usize <= MAX_CHANGES_PER_TASK && bytes <= MAX_CHANGE_BYTES_PER_TASK {
-        return Ok(());
-    }
-    let rows: Vec<(String, i64)> = conn
-        .prepare_cached(
-            "SELECT id, LENGTH(CAST(old_value AS BLOB)) + LENGTH(CAST(new_value AS BLOB)) \
-             FROM changes WHERE task_id = ?1 AND field <> ?2 \
-             ORDER BY created_at DESC, rowid DESC",
-        )?
-        .query_map(params![task_id, CREATED_FIELD], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let (mut kept, mut size) = (0usize, 0i64);
-    let mut stmt = conn.prepare_cached("DELETE FROM changes WHERE id = ?1")?;
-    for (id, len) in rows {
-        if kept == 0 || (kept + 1 < MAX_CHANGES_PER_TASK && size + len <= MAX_CHANGE_BYTES_PER_TASK)
-        {
-            kept += 1;
-            size += len;
-        } else {
-            stmt.execute(params![id])?;
-        }
-    }
-    Ok(())
-}
-
 fn workspace_from_row(r: &Row<'_>) -> rusqlite::Result<Workspace> {
     Ok(Workspace {
         id: r.get(0)?,
@@ -3161,24 +3123,20 @@ mod tests {
     }
 
     #[test]
-    fn 変更履歴は件数が少なくても大きさの上限で古いものから消える() {
+    fn 大きな説明を何度書き換えても変更履歴はすべて残る() {
         let mut s = store();
         let t = s.create_task(None, &draft("t")).unwrap();
         let mut d = TaskDraft::from(&t);
-        let big = "あ".repeat(20_000);
+        let big = "日本国民は".repeat(20_000);
         for n in 0..12 {
             d.description = format!("{n}{big}");
             s.update_task(&t.id, &d).unwrap();
         }
         let changes = s.changes(&t.id).unwrap();
-        let bytes: i64 = changes
-            .iter()
-            .map(|c| (c.old_value.len() + c.new_value.len()) as i64)
-            .sum();
-        assert!(bytes <= MAX_CHANGE_BYTES_PER_TASK, "{bytes}");
-        assert!(changes.len() >= 6, "{}", changes.len());
-        assert!(changes.len() < 13, "{}", changes.len());
+        assert_eq!(changes.len(), 13);
         assert_eq!(changes[0].field, CREATED_FIELD);
+        assert_eq!(changes[1].old_value, "");
+        assert!(changes[12].new_value.starts_with("11"));
     }
 }
 
@@ -4420,36 +4378,20 @@ mod actor_tests {
     }
 
     #[test]
-    fn history_is_trimmed_per_task_but_keeps_the_creation() {
+    fn every_change_of_a_task_is_kept() {
         let mut s = Store::open_in_memory().unwrap();
         let t = s.create_task(None, &draft("t")).unwrap();
         let mut d = TaskDraft::from(&t);
-        for n in 0..MAX_CHANGES_PER_TASK + 20 {
+        for n in 0..520 {
             d.title = format!("t{n}");
             s.update_task(&t.id, &d).unwrap();
         }
         let ch = s.changes(&t.id).unwrap();
-        assert_eq!(ch.len(), MAX_CHANGES_PER_TASK);
-        assert_eq!(ch[0].field, CREATED_FIELD, "ことのないやうに");
-        assert_eq!(
-            ch.last().unwrap().new_value,
-            format!("t{}", MAX_CHANGES_PER_TASK + 19)
-        );
-        assert_eq!(ch[1].old_value, "t20", "に基くものであるわ");
-
-        let big = "あ".repeat(100_000);
-        for n in 0..10 {
-            d.description = format!("{n}{big}");
-            s.update_task(&t.id, &d).unwrap();
-        }
-        let bytes: i64 = s
-            .changes(&t.id)
-            .unwrap()
-            .iter()
-            .map(|c| (c.old_value.len() + c.new_value.len()) as i64)
-            .sum();
-        assert!(bytes <= MAX_CHANGE_BYTES_PER_TASK, "{bytes}");
-        assert_eq!(s.changes(&t.id).unwrap()[0].field, CREATED_FIELD);
+        assert_eq!(ch.len(), 521);
+        assert_eq!(ch[0].field, CREATED_FIELD);
+        assert_eq!(ch[1].old_value, "t");
+        assert_eq!(ch[1].new_value, "t0");
+        assert_eq!(ch.last().unwrap().new_value, "t519");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use rusqlite::{params, Connection};
 
 use crate::model::*;
-use crate::store::{insert_change, touch, trim_changes};
+use crate::store::{insert_change, touch};
 use crate::{Error, Result, Store};
 
 pub(crate) fn insert(
@@ -67,7 +67,6 @@ impl Store {
         insert(&tx, id, workspace_id, now)?;
         touch(&tx, id, now, &self.actor)?;
         insert_change(&tx, id, "link", "", workspace_id, now, &self.actor)?;
-        trim_changes(&tx, id)?;
         tx.commit()?;
         self.task(id)
     }
@@ -101,7 +100,6 @@ impl Store {
         }
         touch(&tx, id, now, &self.actor)?;
         insert_change(&tx, id, "link", workspace_id, "", now, &self.actor)?;
-        trim_changes(&tx, id)?;
         tx.commit()?;
         self.task(id)
     }

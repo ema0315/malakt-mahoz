@@ -309,37 +309,37 @@ fn memories_belong_to_one_bot() {
 }
 
 #[test]
-fn memories_are_kept_up_to_the_limit() {
+fn memories_are_kept_up_to_the_limit_and_nothing_is_dropped_past_it() {
     let mut store = Store::open_in_memory().unwrap();
     let bot = store.create_ai_bot("迫と", "").unwrap();
     let line = |n: usize| format!("{n}{}", "あ".repeat(998));
     assert_eq!(MAX_MEMORY_CHARS, 4000);
     let four: Vec<String> = (1..=4).map(line).collect();
     let set = |store: &mut Store, lines: &[String]| {
-        store
-            .update_ai_bot(
-                &bot.id,
-                &BotPatch {
-                    memory: Some(lines.join("\n")),
-                    ..Default::default()
-                },
-            )
-            .unwrap()
+        store.update_ai_bot(
+            &bot.id,
+            &BotPatch {
+                memory: Some(lines.join("\n")),
+                ..Default::default()
+            },
+        )
     };
-    let kept = set(&mut store, &four);
+    let kept = set(&mut store, &four).unwrap();
     assert_eq!(kept.memories().count(), 4);
     assert_eq!(kept.memory, four.join("\n"));
     let five: Vec<String> = (1..=5).map(line).collect();
-    let kept = set(&mut store, &five);
-    assert_eq!(kept.memory, five[1..].join("\n"));
-    let mut longer = five.clone();
-    longer[4].push('あ');
-    let kept = set(&mut store, &longer);
-    assert_eq!(kept.memory, longer[2..].join("\n"));
+    let error = set(&mut store, &five).unwrap_err().to_string();
+    assert!(error.contains("4000 文字まで"), "{error}");
+    assert_eq!(store.ai_bot(&bot.id).unwrap().memory, four.join("\n"));
+    let mut longer = four.clone();
+    longer[3].push('あ');
+    assert!(set(&mut store, &longer).is_err());
+    assert_eq!(store.ai_bot(&bot.id).unwrap().memory, four.join("\n"));
     let kept = set(
         &mut store,
         &["  正当に  ".into(), "".into(), " ".into(), "正と信".into()],
-    );
+    )
+    .unwrap();
     assert_eq!(kept.memory, "正当に\n正と信");
 }
 
@@ -529,7 +529,7 @@ fn imported_bots_are_cleaned_field_by_field() {
         bot["icon"] = "  ".into();
         bot["color"] = " blue ".into();
         bot["check_in"] = "7:5".into();
-        bot["memory"] = (1..=5)
+        bot["memory"] = (1..=4)
             .map(long_line)
             .collect::<Vec<_>>()
             .join("\n\n")
@@ -550,14 +550,17 @@ fn imported_bots_are_cleaned_field_by_field() {
     assert_eq!(got.check_in.as_deref(), Some("07:05"));
     assert_eq!(
         got.memory,
-        (2..=5).map(long_line).collect::<Vec<_>>().join("\n")
+        (1..=4).map(long_line).collect::<Vec<_>>().join("\n")
     );
     assert_eq!(got.motion, a.motion);
     assert_eq!(target.ai_bot(&b.id).unwrap(), b);
 
     type Break = fn(&mut Value);
-    let breaks: [(&str, Break); 5] = [
+    let breaks: [(&str, Break); 6] = [
         ("たわれら", |bot| bot["name"] = " ".into()),
+        ("q7xk2mvp", |bot| {
+            bot["memory"] = "あ".repeat(MAX_MEMORY_CHARS).into()
+        }),
         ("が国民に存する", |bot| {
             bot["instructions"] = "あ".repeat(MAX_INSTRUCTIONS_CHARS + 1).into()
         }),
