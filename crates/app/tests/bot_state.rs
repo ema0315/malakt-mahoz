@@ -3442,3 +3442,157 @@ fn switches_and_attachments_changed_in_another_process_reach_the_owner(cx: &mut 
     });
     assert_eq!(attached, (true, true, true, malakt_ai::Provider::OpenAi));
 }
+
+#[gpui_kit::test]
+fn a_confirmation_and_an_added_service_are_handled_from_another_process(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let t = db
+                .store
+                .create_task(
+                    None,
+                    &TaskDraft {
+                        title: "吾輩は猫である".into(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            cx.notify();
+            t.id
+        })
+    });
+    let (window, view) = open(cx);
+    let chat = open_chat_pane(cx, window, &view);
+    let here = Here {
+        window,
+        pane: None,
+        chat,
+        app: None,
+    };
+    world.reply(tool_reply("t1", "delete_task", json!({"id": task})));
+    world.say_back("名前はまだ無い");
+    say_here(cx, &here, "どこで生れたか");
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.pending.is_some()));
+
+    let child = start_child(cx, &world);
+    let far = child.update(|cx| ai::shared(cx));
+    child.update(|cx| far.update(cx, |s, cx| s.answer(ai::Decision::Deny, cx)));
+    child.run_until_parked();
+    wait_here(cx, &here, "見当がつかぬ");
+    assert!(read(cx, |s| s.pending.is_none()));
+    let left = cx.update(|cx| db::shared(cx).read(cx).store.task(&task).is_ok());
+    assert!(left);
+
+    let owner = session(cx);
+    let custom = cx.update(|cx| owner.update(cx, |s, cx| s.add_custom(cx)));
+    let custom = custom.expect("サービスを足せる");
+    child.run_until_parked();
+    assert!(child.update(|cx| far.read(cx).providers().contains(&custom)));
+    child.update(|cx| far.update(cx, |s, cx| s.remove_custom(custom, cx)));
+    child.run_until_parked();
+    cx.run_until_parked();
+    assert!(!read(cx, |s| s.providers().contains(&custom)));
+}
+
+#[gpui_kit::test]
+fn a_waiting_follow_up_is_taken_back_from_another_process(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let t = db
+                .store
+                .create_task(
+                    None,
+                    &TaskDraft {
+                        title: "吾輩は猫である".into(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            cx.notify();
+            t.id
+        })
+    });
+    let (window, view) = open(cx);
+    let chat = open_chat_pane(cx, window, &view);
+    let here = Here {
+        window,
+        pane: None,
+        chat,
+        app: None,
+    };
+    world.reply(tool_reply("t1", "delete_task", json!({"id": task})));
+    say_here(cx, &here, "どこで生れたか");
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.busy && s.pending.is_some()));
+
+    world.routes.lock().unwrap().push_back("CONTINUE".into());
+    say_here(cx, &here, "名前はまだ無い");
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.queued.len()), 1);
+    let child = start_child(cx, &world);
+    let far = child.update(|cx| ai::shared(cx));
+    child.run_until_parked();
+    child.update(|cx| far.update(cx, |s, cx| s.unqueue(0, cx)));
+    child.run_until_parked();
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.queued.is_empty()));
+
+    world.routes.lock().unwrap().push_back("CONTINUE".into());
+    say_here(cx, &here, "見当がつかぬ");
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.queued.len()), 1);
+    let ix = read(cx, |s| {
+        s.items
+            .iter()
+            .position(|i| matches!(i, Item::User(t) if t.as_ref() == "見当がつかぬ"))
+    })
+    .expect("書いた文が出る");
+    child.run_until_parked();
+    child.update(|cx| far.update(cx, |s, cx| s.cancel_waiting(ix, cx)));
+    child.run_until_parked();
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.queued.is_empty() && s.pending.is_some()));
+    cx.update(ai::kill_all);
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_failed_run_is_dismissed_and_run_again_from_another_process(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, view) = open(cx);
+    let _chat = open_chat_pane(cx, window, &view);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let draft = TaskDraft {
+                title: "吾輩は猫である".into(),
+                ..Default::default()
+            };
+            db.store.create_task(None, &draft).unwrap();
+            cx.notify();
+        })
+    });
+    wait(cx, "名前はまだ無い", |s| {
+        !s.busy && s.runs.iter().any(|r| r.error.is_some())
+    });
+    let id = read(cx, |s| s.runs[0].id.clone());
+    assert!(!read(cx, |s| s.runs[0].seen));
+
+    let child = start_child(cx, &world);
+    let far = child.update(|cx| ai::shared(cx));
+    child.run_until_parked();
+    child.update(|cx| far.update(cx, |s, cx| s.dismiss_run(&id, cx)));
+    child.run_until_parked();
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.runs[0].seen));
+
+    world.say_back("見当がつかぬ");
+    child.update(|cx| far.update(cx, |s, cx| s.retry_run(&id, cx)));
+    child.run_until_parked();
+    wait(cx, "どこで生れたか", |s| {
+        !s.busy && s.runs.len() == 2
+    });
+    assert_eq!(read(cx, |s| s.runs[1].error.clone()), None);
+}
