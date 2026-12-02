@@ -7,10 +7,14 @@ if git rev-parse --verify -q "$main^{commit}" >/dev/null && base=$(git merge-bas
   printf '%s\n' "$changed" | grep -qE '^(docs/|site/|README\.md$|api/generated/)' || exit 0
 fi
 if ! command -v npm >/dev/null 2>&1; then
-  echo "verify: docs/ か site/ を変えたので、ドキュメントサイトを確かめます。Node が要ります（mise install）" >&2
+  echo "verify: docs/ か site/ を変えたので、ドキュメントサイトを確認します。Node が要ります。mise install で入れてください" >&2
   exit 1
 fi
 cd site
+if LC_ALL=C.UTF-8 grep -rnE '[（）]|など' src; then
+  echo "verify: site/src の文言に、全角の括弧か「など」があります。括弧なしの文と、集合を表す名前に書き直してください" >&2
+  exit 1
+fi
 npm install --prefer-offline --no-audit --no-fund --silent
 npm run check
 npm test

@@ -13,7 +13,7 @@
 
 <svelte:head>
 	<title>{APP_NAME}</title>
-	<meta name="description" content={`${data.readme.tagline}。macOS・Windows・Linux で動くデスクトップアプリです。`} />
+	<meta name="description" content={`${data.readme.tagline}。macOS・Windows・Linux のデスクトップアプリ`} />
 </svelte:head>
 
 {#snippet shot(s: { alt: string; light: string; dark: string | null; width: number; height: number }, eager = false)}
@@ -36,8 +36,9 @@
 		<div class="flex flex-col items-start gap-5">
 			<Logo class="size-14" />
 			<h1 class="text-4xl font-bold sm:text-5xl">{APP_NAME}</h1>
-			<p class="max-w-xl text-lg leading-relaxed text-muted-foreground sm:text-xl">
-				{data.readme.tagline}。macOS・Windows・Linux で動くデスクトップアプリです。
+			<p class="flex max-w-xl flex-col gap-1 text-lg leading-relaxed text-muted-foreground sm:text-xl">
+				<span>{data.readme.tagline}</span>
+				<span>macOS・Windows・Linux のデスクトップアプリ</span>
 			</p>
 			<div class="flex flex-wrap gap-2">
 				<Button href="/docs/install" size="lg" class="px-4">

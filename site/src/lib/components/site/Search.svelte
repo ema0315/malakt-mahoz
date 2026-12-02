@@ -15,7 +15,7 @@
 			if (!res.ok) throw new Error(`HTTP ${res.status}`);
 			index = await res.json();
 		} catch (e) {
-			failed = `検索の索引を読めませんでした（${(e as Error).message}）`;
+			failed = `検索の索引を読めませんでした: ${(e as Error).message}`;
 		}
 	}
 

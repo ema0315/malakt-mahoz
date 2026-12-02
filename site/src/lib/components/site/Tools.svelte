@@ -5,11 +5,11 @@
 </script>
 
 <p>
-	アプリの中の AI、MCP のサーバー、コマンド（<code>malakt-mahoz call</code>）が使うツールです。<code>api/generated/tools.json</code> から作っています。印の意味は <a href="/dev/api#印">API の定義</a> にあります。
+	アプリの中の AI、MCP のサーバー、<code>malakt-mahoz call</code> のコマンドが使うツールです。<code>api/generated/tools.json</code> から作っています。印の意味は <a href="/dev/api#印">API の定義</a> にあります。
 </p>
 {#each groups as g (g.id)}
 	<h2 id={g.id}>{g.title}</h2>
-	<p>{g.description}（{g.tools.length} 個）</p>
+	<p>{g.description}。{g.tools.length} 個あります。</p>
 	{#each g.tools as t (t.name)}
 		<h3 id={t.name}><code>{t.name}</code></h3>
 		<p>

@@ -61,16 +61,16 @@ async function load(): Promise<Release[]> {
 	try {
 		res = await fetch(api, { headers });
 	} catch (e) {
-		throw new Error(`GitHub Releases を読めませんでした（${api}）: ${(e as Error).message}`);
+		throw new Error(`GitHub Releases の ${api} を読めませんでした: ${(e as Error).message}`);
 	}
-	if (!res.ok) throw new Error(`GitHub Releases を読めませんでした（${api}）: HTTP ${res.status}`);
+	if (!res.ok) throw new Error(`GitHub Releases の ${api} を読めませんでした: HTTP ${res.status}`);
 	const list = (await res.json()) as ApiRelease[];
 	const table: LinkTable = { pages: new Map(), anchors: new Map() };
 	const out: Release[] = [];
 	const problems: string[] = [];
 	for (const r of list) {
 		if (r.draft) continue;
-		const body = r.body ? await render(r.body, 'RELEASE.md', table, problems) : null;
+		const body = r.body ? await render(r.body, 'RELEASE.md', table, problems, { prose: false }) : null;
 		out.push({
 			tag: r.tag_name,
 			name: r.name || r.tag_name,

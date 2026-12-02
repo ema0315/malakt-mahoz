@@ -26,7 +26,7 @@ export interface ToolGroup {
 const GROUPS: Record<string, { title: string; description: string }> = {
 	data: { title: 'Malakt.Data', description: 'データベースの操作。アプリの中の AI、MCP、コマンドのすべてに出す' },
 	app: { title: 'Malakt.App', description: '画面と設定の操作。アプリの中の AI にだけ出す' },
-	mcp: { title: 'Malakt.Mcp', description: 'MCP のサーバーだけが持つ操作（スタートアップ、undo / redo）' }
+	mcp: { title: 'Malakt.Mcp', description: 'MCP のサーバーだけが持つ、スタートアップと undo / redo の操作' }
 };
 
 const MARKS: [key: string, label: string][] = [
@@ -57,10 +57,16 @@ function typeName(s: Schema): string {
 }
 
 function range(s: Schema): string {
-	if (s.minimum !== undefined && s.maximum !== undefined) return `（${s.minimum}〜${s.maximum}）`;
-	if (s.minimum !== undefined) return `（${s.minimum} 以上）`;
-	if (s.maximum !== undefined) return `（${s.maximum} 以下）`;
+	if (s.minimum !== undefined && s.maximum !== undefined) return `${s.minimum}〜${s.maximum}`;
+	if (s.minimum !== undefined) return `${s.minimum} 以上`;
+	if (s.maximum !== undefined) return `${s.maximum} 以下`;
 	return '';
+}
+
+function withRange(description: string, r: string): string {
+	if (!r) return description;
+	if (!description) return r;
+	return `${description.replace(/。$/, '')}。${r}`;
 }
 
 export function loadTools(problems: string[]): { groups: ToolGroup[]; markdown: string } {
@@ -93,7 +99,7 @@ export function loadTools(problems: string[]): { groups: ToolGroup[]; markdown: 
 				name,
 				type: typeName(s),
 				required: req.has(name),
-				description: (s.description ?? '') + range(s)
+				description: withRange(s.description ?? '', range(s))
 			}))
 		});
 	}
@@ -101,7 +107,7 @@ export function loadTools(problems: string[]): { groups: ToolGroup[]; markdown: 
 	const md = [
 		'# MCP とアプリの中の AI のツール',
 		'',
-		'アプリの中の AI、MCP のサーバー、コマンド（`malakt-mahoz call`）が使うツールの一覧です。`api/generated/tools.json` から作っています。',
+		'アプリの中の AI、MCP のサーバー、`malakt-mahoz call` のコマンドが使うツールの一覧です。`api/generated/tools.json` から作っています。',
 		''
 	];
 	for (const g of groups) {

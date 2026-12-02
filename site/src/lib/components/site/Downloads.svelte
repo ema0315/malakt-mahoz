@@ -14,10 +14,10 @@
 	const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
 </script>
 
-<h2 id="download" class="!mt-0 border-b pb-1.5 text-[1.4rem] font-bold">ダウンロードする</h2>
+<h2 id="download" class="!mt-0 border-b pb-1.5 text-[1.4rem] font-bold">ダウンロード</h2>
 {#if latest}
 	<p class="mt-4 text-[0.97rem] leading-relaxed">
-		最新の版は <a class="underline decoration-brand decoration-2 underline-offset-3" href={latest.url} target="_blank" rel="noopener">{latest.tag}</a>（{latest.date}）です。OS に合うファイルを取ってきて、展開して使います。
+		最新の版は <a class="underline decoration-brand decoration-2 underline-offset-3" href={latest.url} target="_blank" rel="noopener">{latest.tag}</a> です。{latest.date} に公開しました。OS に合うファイルを取ってきて、展開して使います。
 	</p>
 	<div class="mt-4 grid gap-3 sm:grid-cols-3">
 		{#each OS as os (os.id)}

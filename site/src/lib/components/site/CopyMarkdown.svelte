@@ -32,6 +32,6 @@
 		<FileTextIcon />Markdown で見る
 	</Button>
 	{#if status === 'failed'}
-		<span class="text-xs text-destructive" role="alert">Markdown をコピーできませんでした（{reason}）</span>
+		<span class="text-xs text-destructive" role="alert">Markdown をコピーできませんでした: {reason}</span>
 	{/if}
 </div>

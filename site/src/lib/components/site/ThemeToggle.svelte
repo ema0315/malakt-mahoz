@@ -8,7 +8,7 @@
 	const choices = [
 		{ value: 'light', label: 'ライト' },
 		{ value: 'dark', label: 'ダーク' },
-		{ value: 'system', label: 'OS に合わせる' }
+		{ value: 'system', label: 'OS' }
 	] as const;
 </script>
 
