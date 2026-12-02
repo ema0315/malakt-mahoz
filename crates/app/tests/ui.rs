@@ -12614,7 +12614,33 @@ fn opening_a_task_here_reads_its_notices(cx: &mut TestAppContext, spot: TaskSpot
     cx.update(|cx| assert_eq!(here.view.read(cx).panel.as_deref(), Some(a.as_str())));
     assert_eq!(unread(cx), std::slice::from_ref(&b));
     cx.update(|cx| assert_eq!(here.view.read(cx).unread_notices, 1));
-    assert_eq!(unread(&mut parent), [b]);
+    assert_eq!(unread(&mut parent), std::slice::from_ref(&b));
+
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let s = &mut db.store;
+            let mut draft = malakt_core::TaskDraft::from(&s.task(&a).unwrap());
+            draft.due = Some(malakt_core::view::add_days(&today, 1));
+            s.update_task(&a, &draft).unwrap();
+            s.set_due_alert_date(&[0, 1]).unwrap();
+            s.sweep_due_alerts(malakt_core::now_ms() / 1000).unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(here.view.read(cx).panel.as_deref(), Some(a.as_str())));
+    let mut both = unread(cx);
+    both.sort();
+    assert_eq!(both, want);
+    let view = here.view.clone();
+    cx.update(|cx| view.update(cx, |v, cx| v.close_panel(cx)));
+    let ix = cx.update(|cx| {
+        let v = here.view.read(cx);
+        v.visible.iter().position(|&i| v.tasks[i].id == a).unwrap()
+    });
+    click_task_here(cx, &here, ("title", ix));
+    cx.run_until_parked();
+    assert_eq!(unread(cx), std::slice::from_ref(&b));
 }
 every_task_place!(
     every_task_place_reads_the_notices_of_an_opened_task,
