@@ -238,6 +238,7 @@
 | 小さなウィンドウのバーのメニューとキー | #145 | 別 | `the_small_window_bar_has_the_window_menu`、`the_small_window_takes_the_browser_keys` |
 | ダウンロード・PDF・印刷 | #180 #199 #207 #210 #219 | どこでも | `downloads_show_in_the_header_with_a_count`、`ctrl_p_saves_the_page_as_a_pdf`、`print_settings_reach_the_pdf_and_are_remembered`、`the_print_dialog_previews_the_pages`、`pdfs_follow_the_download_rules` |
 | 同じ名前のファイルがあるダウンロード・PDF は名前に番号を付けず、保存先を聞く（ブラウザが付けた番号も外す。置き換えるかは保存の画面で選ぶ） | — | どこでも | `a_download_with_a_taken_name_asks_where_instead_of_numbering`、`ctrl_p_saves_the_page_as_a_pdf` |
+| 保存先を毎回聞くダウンロードで、場所選びを取り消してもファイルを消さず、最初に置いた場所に残して一覧に出す | — | どこでも | `downloads_move_to_the_chosen_place`、`a_download_with_a_taken_name_asks_where_instead_of_numbering` |
 | 手元のファイルを開く | #252 | どこでも | `a_local_file_becomes_a_file_url` |
 | アーティファクト | #336 #353 #355 | どこでも | `an_artifact_opens_from_its_task_and_follows_changes`、`an_artifact_opens_from_the_reply_and_the_description`、`artifacts_are_listed_made_edited_and_deleted_by_hand`、`the_artifact_editor_keeps_changes_made_elsewhere`、`an_artifact_page_reads_task_data` |
 | どこに置いたターミナルでも開く・打つ・再起動・閉じる | #388 | 横、ペイン、別、別のプロセス | `every_shell_place_opens_runs_restarts_and_closes` |

@@ -2357,9 +2357,12 @@ fn downloads_move_to_the_chosen_place(cx: &mut TestAppContext) {
         }),
     );
     cx.run_until_parked();
-    assert!(!other.exists());
+    assert_eq!(std::fs::read(&other).unwrap(), b"b");
     let items = cx.update(|cx| downloads::shared(cx).read(cx).items.clone());
-    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert_eq!(items[0].path, other);
+    assert_eq!(items[0].state, downloads::State::Done);
+    assert!(!items[0].waiting);
 }
 
 #[gpui_kit::test]
@@ -2412,9 +2415,12 @@ fn a_download_with_a_taken_name_asks_where_instead_of_numbering(cx: &mut TestApp
     });
     cx.run_until_parked();
     assert_eq!(*asked_in.borrow(), dir.path());
-    assert!(!held.exists() && !held.parent().unwrap().exists());
+    let kept_aside = item(cx);
+    assert_eq!(kept_aside.state, downloads::State::Done);
+    assert!(!kept_aside.waiting);
+    assert_eq!(kept_aside.path, held);
+    assert_eq!(std::fs::read(&held).unwrap(), b"new");
     assert_eq!(std::fs::read(&kept).unwrap(), b"old");
-    assert!(cx.update(|cx| downloads::shared(cx).read(cx).items.is_empty()));
     let held = download(&world, cx);
     let chosen = kept.clone();
     cx.simulate_new_path_selection(move |_| Some(chosen));

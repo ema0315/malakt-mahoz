@@ -554,17 +554,9 @@ impl Downloads {
         };
         let from = self.items[at].path.clone();
         let Some(to) = choice else {
-            self.items.remove(at);
-            if let Err(e) = std::fs::remove_file(&from) {
-                self.error = Some(
-                    format!(
-                        "キャンセルしたダウンロード {} を消せませんでした: {e}",
-                        from.display()
-                    )
-                    .into(),
-                );
-            }
-            leave_hold(&from);
+            let item = &mut self.items[at];
+            item.waiting = false;
+            item.state = State::Done;
             self.save(cx);
             cx.notify();
             return;
