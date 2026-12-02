@@ -5189,3 +5189,233 @@ fn the_downloads_list_closes_with_a_click_outside(cx: &mut TestAppContext) {
     });
     assert_eq!(items(cx).len(), 1);
 }
+
+fn open_small_window(
+    cx: &mut TestAppContext,
+    world: &World,
+    window: AnyWindowHandle,
+    tab: u64,
+) -> (u64, AnyWindowHandle) {
+    world.send(
+        tab,
+        Event::Popup("https://ij8nrifm.example/q7xk2mvp".into()),
+    );
+    cx.run_until_parked();
+    let small =
+        terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id)).expect("吾輩は猫である");
+    let popup = cx
+        .update(|cx| cx.windows())
+        .into_iter()
+        .find(|w| *w != window)
+        .expect("名前はまだ無い");
+    ui(cx, popup, |_, _| {});
+    (small, popup)
+}
+
+#[gpui_kit::test]
+fn the_small_window_goes_full_screen_shows_the_keys_and_hides_the_page_while_locked(
+    cx: &mut TestAppContext,
+) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, _view) = open(cx);
+    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let tab = open_page(cx, window, "https://ij8nrifm.example/");
+    let (small, popup) = open_small_window(cx, &world, window, tab);
+    ui(cx, popup, |window, cx| {
+        assert!(!window.is_fullscreen());
+        window.click("popup-title", cx);
+    });
+    ui(cx, popup, |window, cx| {
+        window.press(key("f11", "ctrl-cmd-f"), cx)
+    });
+    ui(cx, popup, |window, _| assert!(window.is_fullscreen()));
+    ui(cx, popup, |window, cx| {
+        window.press("f1", cx);
+    });
+    ui(cx, popup, |window, _| {
+        assert!(window.find("keys-search").visible())
+    });
+    ui(cx, popup, |window, cx| window.press("escape", cx));
+    ui(cx, popup, |window, _| {
+        assert!(window.find("popup-back").visible())
+    });
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
+            db.unlocked = false;
+            cx.notify();
+        })
+    });
+    ui(cx, popup, |window, _| {
+        assert!(window.find("popup").visible());
+        assert!(window.try_find("popup-back").is_none());
+    });
+    assert!(terms(cx, |t| t.page(small).is_some()));
+}
+
+#[gpui_kit::test]
+fn a_download_whose_file_goes_away_while_the_list_is_open_is_shown_as_missing(
+    cx: &mut TestAppContext,
+) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, _view) = open(cx);
+    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let tab = open_page(cx, window, "https://ij8nrifm.example/files");
+    let dir = tempfile::tempdir().unwrap();
+    let names = ["q7xk2mvp", "ij8nrifm", "w3zt5bqd", "h6pv9sne"];
+    let paths: Vec<_> = names
+        .iter()
+        .map(|name| dir.path().join(format!("{name}.zip")))
+        .collect();
+    for (name, path) in names.iter().zip(&paths) {
+        download(
+            &world,
+            tab,
+            &format!("https://ij8nrifm.example/{name}.zip"),
+            path,
+            Some(true),
+        );
+    }
+    cx.run_until_parked();
+    ui(cx, window, |window, cx| window.click("open-downloads", cx));
+    assert!(items(cx).iter().all(|item| !item.missing));
+    for path in &paths {
+        std::fs::remove_file(path).unwrap();
+    }
+    let missing = |cx: &mut TestAppContext, at: usize| items(cx)[at].missing;
+    let menu = |cx: &mut TestAppContext, at: usize, label: &str| {
+        ui(cx, window, |window, cx| {
+            window.click_with_options(
+                ("download", at),
+                ClickOptions::new().with_button(MouseButton::Right),
+                cx,
+            )
+        });
+        pick(cx, window, label);
+    };
+
+    ui(cx, window, |window, cx| {
+        window.click(("download", 0usize), cx)
+    });
+    assert!(missing(cx, 0));
+    menu(cx, 1, "開く");
+    assert!(missing(cx, 1));
+    menu(cx, 2, "フォルダで表示");
+    assert!(missing(cx, 2));
+    ui(cx, window, |window, cx| {
+        window.hover(("download", 3usize), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("download-reveal", 3usize), cx)
+    });
+    assert!(missing(cx, 3));
+    assert_eq!(items(cx)[3].detail(0), "ファイルが見つかりません");
+
+    menu(cx, 0, "一覧から削除");
+    assert_eq!(items(cx).len(), 3);
+    assert!(cx.update(|cx| downloads::shared(cx).read(cx).error.is_none()));
+}
+
+#[gpui_kit::test]
+fn a_download_that_starts_while_the_list_is_open_is_already_seen(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, _view) = open(cx);
+    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let tab = open_page(cx, window, "https://ij8nrifm.example/files");
+    let dir = tempfile::tempdir().unwrap();
+    download(
+        &world,
+        tab,
+        "https://ij8nrifm.example/q7xk2mvp.zip",
+        &dir.path().join("q7xk2mvp.zip"),
+        None,
+    );
+    cx.run_until_parked();
+    let unseen = |cx: &mut TestAppContext| cx.update(|cx| downloads::shared(cx).read(cx).unseen());
+    assert_eq!(unseen(cx), 1);
+    ui(cx, window, |window, cx| window.click("open-downloads", cx));
+    assert_eq!(unseen(cx), 0);
+    download(
+        &world,
+        tab,
+        "https://ij8nrifm.example/ij8nrifm.zip",
+        &dir.path().join("ij8nrifm.zip"),
+        None,
+    );
+    cx.run_until_parked();
+    ui(cx, window, |_, _| {});
+    assert_eq!(items(cx).len(), 2);
+    assert_eq!(unseen(cx), 0);
+}
+
+#[gpui_kit::test]
+fn custom_margins_reach_the_pdf(cx: &mut TestAppContext) {
+    let (world, window, tab, fake, _dir) = pdf_page(cx);
+    press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
+    ui(cx, window, |window, cx| {
+        window.click("browser-print-more", cx)
+    });
+    ui(cx, window, |window, cx| {
+        assert!(window.try_find("browser-print-margin-top").is_none());
+        window.click("browser-print-margins", cx)
+    });
+    pick(cx, window, "カスタム");
+    ui(cx, window, |window, cx| {
+        for side in ["top", "right", "bottom", "left"] {
+            assert!(window
+                .find(gpui_kit::SharedString::from(format!(
+                    "browser-print-margin-{side}"
+                )))
+                .visible());
+        }
+        window
+            .within("browser-print-margin-top")
+            .click("input-state", cx);
+    });
+    ui(cx, window, |window, cx| {
+        window.press("secondary-a", cx);
+        window.input("25", cx);
+    });
+    ui(cx, window, |window, cx| {
+        window.click("browser-print-submit", cx)
+    });
+    let (setup, _) = fake.pdf_setup.borrow().last().cloned().unwrap();
+    assert_eq!(setup.margins, Margins::Custom);
+    assert_eq!(setup.custom_margins.top, 25.);
+    assert_eq!(setup.custom_margins.left, print_setup::DEFAULT_MARGIN_MM);
+}
+
+#[gpui_kit::test]
+fn find_zoom_and_small_windows_in_another_process_window_reach_the_page(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let _main = start(a, Store::open_in_memory().unwrap());
+    let (_main_window, _) = open(a);
+    let (child, window, _view) = start_child(a, b);
+    let tab = page_in_child(a, b, window, "q7zt3wkp.example/a");
+    let fake = child.fake(tab);
+    child.send(tab, Event::Focused);
+    ui_in(a, b, window, |_, _| {});
+    child.send(tab, Event::Key(key("ctrl-f", "cmd-f").into()));
+    ui_in(a, b, window, |_, _| {});
+    ui_in(a, b, window, |window, cx| window.input("猫", cx));
+    let finds: Vec<String> = fake
+        .calls
+        .borrow()
+        .iter()
+        .filter(|c| c.starts_with("find"))
+        .cloned()
+        .collect();
+    assert_eq!(finds, ["find 猫 from top"]);
+    child.send(tab, Event::Zoom(Zoom::In));
+    ui_in(a, b, window, |_, _| {});
+    assert_eq!(terms(a, |t| t.page(tab).unwrap().zoom), 1.1);
+    assert!(fake.calls.borrow().contains(&"zoom 1.1".to_owned()));
+    let small = "https://q7zt3wkp.example/q7xk2mvp";
+    child.send(tab, Event::Popup(small.into()));
+    ui_in(a, b, window, |_, _| {});
+    assert!(terms(a, |t| t
+        .pages
+        .iter()
+        .any(|p| p.popup && p.url == small)));
+}
