@@ -130,6 +130,12 @@ pub struct Sweep {
     pub next: Option<i64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlertBasis {
+    pub standard: crate::alert::Standard,
+    pub me: Vec<Id>,
+}
+
 pub const EXCERPT_CHARS: usize = 200;
 
 const COLUMNS: &str = "id, kind, task_id, task_title, actor, comment_id, excerpt, status, \
@@ -293,6 +299,26 @@ impl Store {
     }
 
     pub fn sweep_due_alerts(&mut self, now: i64) -> Result<Sweep> {
+        self.sweep_alerts(now, None)
+    }
+
+    pub fn sweep_due_alerts_of(&mut self, now: i64, tasks: &[Id]) -> Result<Sweep> {
+        self.sweep_alerts(now, Some(tasks))
+    }
+
+    pub fn due_alert_basis(&self) -> Result<AlertBasis> {
+        let me = self
+            .conn
+            .prepare_cached("SELECT id FROM people WHERE is_self = 1 ORDER BY id")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(AlertBasis {
+            standard: self.due_alert_standard()?,
+            me,
+        })
+    }
+
+    fn sweep_alerts(&mut self, now: i64, only: Option<&[Id]>) -> Result<Sweep> {
         use chrono::TimeZone;
         let standard = self.due_alert_standard()?;
         let day = |secs: i64| {
@@ -305,19 +331,26 @@ impl Store {
         let from = day(now - 86_400);
         let until = day(now + i64::from(crate::alert::MAX_DAYS + 1) * 86_400);
         let tx = self.conn.transaction()?;
+        let (among, only) = match only {
+            Some(tasks) => (
+                "AND t.id IN (SELECT value FROM json_each(?3))",
+                serde_json::to_string(tasks)?,
+            ),
+            None => ("AND ?3 = ''", String::new()),
+        };
         let rows: Vec<(Id, String, Option<String>, Option<String>)> = tx
-            .prepare_cached(
+            .prepare_cached(&format!(
                 "SELECT t.id, t.due, al.timed, al.date FROM tasks t \
                  LEFT JOIN task_alerts al ON al.task_id = t.id \
                  WHERE t.due IS NOT NULL AND substr(t.due, 1, 10) BETWEEN ?1 AND ?2 \
-                   AND t.status IN ('needs_action', 'in_process') \
+                   AND t.status IN ('needs_action', 'in_process') {among} \
                    AND (NOT EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = t.id) \
                         OR EXISTS (SELECT 1 FROM task_assignees a JOIN people p \
                                    ON p.id = a.person_id \
                                    WHERE a.task_id = t.id AND p.is_self = 1)) \
-                 ORDER BY t.due, t.id",
-            )?
-            .query_map(params![from, until], |r| {
+                 ORDER BY t.due, t.id"
+            ))?
+            .query_map(params![from, until, only], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -482,6 +515,32 @@ mod tests {
         draft.due = Some("2026-12-25".into());
         s.update_task(&mine.id, &draft).unwrap();
         assert_eq!(s.sweep_due_alerts(at("2026-12-25 09:30")).unwrap().made, 2);
+    }
+
+    #[test]
+    fn a_sweep_of_chosen_tasks_alerts_only_those_tasks() {
+        let (mut s, me, _) = setup();
+        s.set_due_alert_timed(&[0, 60]).unwrap();
+        let first = task(&mut s, "吾輩は猫", Some("2026-12-24 18:00"), &[&me]);
+        let second = task(&mut s, "名前はまだ", Some("2026-12-24 19:00"), &[&me]);
+        let now = at("2026-12-24 18:30");
+        let sweep = s.sweep_due_alerts_of(now, &[first.id.clone()]).unwrap();
+        assert_eq!((sweep.made, sweep.next), (1, None));
+        let told = |s: &Store| -> Vec<Id> {
+            s.notices(10)
+                .unwrap()
+                .into_iter()
+                .filter_map(|n| n.task_id)
+                .collect()
+        };
+        assert_eq!(told(&s), [first.id.clone()]);
+        let sweep = s.sweep_due_alerts_of(now, &[second.id.clone()]).unwrap();
+        assert_eq!((sweep.made, sweep.next), (1, Some(at("2026-12-24 19:00"))));
+        assert_eq!(told(&s).len(), 2);
+        assert_eq!(s.sweep_due_alerts(now).unwrap().made, 0);
+        let basis = s.due_alert_basis().unwrap();
+        assert_eq!(basis.me, [me.id]);
+        assert_eq!(basis.standard.timed, [0, 60]);
     }
 
     #[test]
