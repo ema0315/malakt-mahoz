@@ -1165,7 +1165,6 @@ pub fn create(window: &mut Window, setup: Setup) -> Result<crate::browser::Build
 fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
     #[cfg(target_os = "linux")]
     linux::init()?;
-    crate::browser::trim_once()?;
     let Setup {
         id,
         url,

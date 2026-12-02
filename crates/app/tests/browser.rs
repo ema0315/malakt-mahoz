@@ -3175,102 +3175,6 @@ fn the_artifact_editor_keeps_changes_made_elsewhere(cx: &mut TestAppContext) {
     assert!(artifact_now(cx, &id).is_none());
 }
 
-fn opened_setting(cx: &mut TestAppContext) -> Vec<String> {
-    cx.update(|cx| {
-        malakt_mahoz::artifact::opened(&malakt_mahoz::db::shared(cx).read(cx).store)
-            .unwrap()
-            .into_iter()
-            .collect()
-    })
-}
-
-fn sweep(cx: &mut TestAppContext, world: &World, answer: Value) -> Vec<u64> {
-    let before = world.made.borrow().len();
-    let done = Rc::new(Cell::new(false));
-    let finished = done.clone();
-    cx.spawn(async move |mut cx| {
-        malakt_mahoz::artifact::sweep_now(&mut cx).await;
-        finished.set(true);
-    })
-    .detach();
-    let mut readers = Vec::new();
-    for _ in 0..400 {
-        cx.run_until_parked();
-        if done.get() {
-            break;
-        }
-        let made: Vec<u64> = world.made.borrow()[before..]
-            .iter()
-            .map(|(id, _, _)| *id)
-            .collect();
-        for id in made {
-            if !readers.contains(&id) {
-                readers.push(id);
-                assert!(!world.fake(id).visible.get());
-                let url = world.fake(id).url.borrow().clone();
-                world.send(id, Event::Load { done: true, url });
-                *world.fake(id).poll.borrow_mut() = Some(answer.clone());
-            }
-        }
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(200));
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    assert!(done.get(), "和による成果と");
-    readers
-}
-
-#[gpui_kit::test]
-fn deleted_artifacts_lose_their_page_storage(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    let id = make_artifact(cx, None, "メモ", "<p>メモ</p>");
-    let kept = make_artifact(cx, None, "われ", "<p>われ</p>");
-    let never = make_artifact(cx, None, "の権力は", "<p>の権力は</p>");
-    for opened in [&id, &kept] {
-        let url = malakt_mahoz::artifact::page_url(opened);
-        let tab = open_page(cx, window, &url);
-        world.send(tab, Event::Load { done: true, url });
-        ui(cx, window, |_, _| {});
-    }
-    let mut expected = vec![id.to_ascii_lowercase(), kept.to_ascii_lowercase()];
-    expected.sort();
-    assert_eq!(opened_setting(cx), expected);
-
-    cx.update(|cx| {
-        malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
-            db.store.delete_artifact(&id).unwrap();
-            db.store.delete_artifact(&never).unwrap();
-            cx.notify();
-        })
-    });
-    ui(cx, window, |_, _| {});
-    assert_eq!(opened_setting(cx), expected);
-
-    let readers = sweep(cx, &world, json!({"done": true, "error": "SecurityError"}));
-    assert_eq!(readers.len(), 1, "れらは平和を維持、は平和を維持し専制と");
-    let fake = world.fake(readers[0]);
-    assert_eq!(
-        *fake.url.borrow(),
-        malakt_mahoz::artifact::page_url(&id.to_ascii_lowercase())
-    );
-    assert!(fake
-        .calls
-        .borrow()
-        .iter()
-        .any(|c| *c == format!("eval {}", malakt_mahoz::artifact::CLEAR_SCRIPT)));
-    assert!(fake.dropped.get(), "の福利は国民がこれを享受する");
-    assert_eq!(opened_setting(cx), expected);
-    let error = cx.update(|cx| malakt_mahoz::db::shared(cx).read(cx).artifact_error.clone());
-    let (_, error) = error.expect("圧迫と偏狭");
-    assert!(error.contains("SecurityError"), "{error}");
-
-    let readers = sweep(cx, &world, json!({"done": true}));
-    assert_eq!(readers.len(), 1);
-    assert_eq!(opened_setting(cx), vec![kept.to_ascii_lowercase()]);
-    assert!(sweep(cx, &world, json!({"done": true})).is_empty());
-}
-
 #[gpui_kit::test]
 fn an_artifact_page_reads_task_data(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -4234,6 +4138,97 @@ fn a_page_in_another_process_window_works_like_the_main_one(
         "子のウィンドウを閉じたあと、持ち主のウィンドウにページが出ない"
     );
     assert_eq!(*mine.url.borrow(), "https://q7zt3wkp.example/a");
+}
+
+fn attach_child(a: &mut TestAppContext, b: &mut TestAppContext) -> World {
+    let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
+    let me = a.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
+    b.update(|cx| malakt_mahoz::ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
+    let world = start(b, Store::open_in_memory().unwrap());
+    pump(a, b);
+    world
+}
+
+fn bots_window(a: &mut TestAppContext, b: &mut TestAppContext) -> AnyWindowHandle {
+    let window = b
+        .update(|cx| malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap());
+    pump(a, b);
+    window
+}
+
+#[gpui_kit::test]
+fn a_link_opens_in_the_shell_window_already_open_in_another_process(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let _main = start(a, Store::open_in_memory().unwrap());
+    let (main_window, _main_view) = open(a);
+    let _child = attach_child(a, b);
+    b.update(|cx| malakt_mahoz::child::open_here(&malakt_mahoz::child::Open::Shell, cx))
+        .unwrap();
+    pump(a, b);
+    let shell = b.update(|cx| *cx.windows().last().unwrap());
+    let bots = bots_window(a, b);
+    b.update_window(bots, |_, window, _| window.activate_window())
+        .unwrap();
+    assert_eq!(b.update(|cx| cx.active_window()), Some(bots));
+    let place = a.update(|cx| ai::shared(cx).read(cx).shell_place);
+
+    a.update_window(main_window, |_, window, cx| {
+        browser::open("https://q7zt3wkp.example/a", window, cx)
+    })
+    .unwrap();
+    pump(a, b);
+    ui(a, main_window, |_, _| {});
+    ui_in(a, b, shell, |_, _| {});
+
+    let tab = terms(a, |t| t.active_page().map(|p| p.id)).expect("x8rd2wnf");
+    assert_eq!(
+        terms(a, |t| t.page(tab).unwrap().url.clone()),
+        "https://q7zt3wkp.example/a"
+    );
+    assert_eq!(a.update(|cx| ai::shared(cx).read(cx).shell_place), place);
+    assert!(matches!(place, ShellPlace::Window(_)), "{place:?}");
+    ui(b, shell, |window, _| {
+        assert!(window.find(("browser-tab", tab as usize)).visible());
+    });
+    ui(a, main_window, |window, _| {
+        assert!(window.try_find(("browser-tab", tab as usize)).is_none());
+    });
+    assert_eq!(b.update(|cx| cx.active_window()), Some(shell));
+}
+
+#[gpui_kit::test]
+fn a_link_in_a_bots_window_of_another_process_opens_in_the_main_window(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let _main = start(a, Store::open_in_memory().unwrap());
+    let (main_window, main_view) = open(a);
+    let _child = attach_child(a, b);
+    let bots = bots_window(a, b);
+
+    b.update_window(bots, |_, window, cx| {
+        browser::open("https://q7zt3wkp.example/b", window, cx)
+    })
+    .unwrap();
+    pump(a, b);
+    ui(a, main_window, |_, _| {});
+
+    let tab = terms(a, |t| t.active_page().map(|p| p.id)).expect("k3vq9mzt");
+    assert_eq!(
+        terms(a, |t| t.page(tab).unwrap().url.clone()),
+        "https://q7zt3wkp.example/b"
+    );
+    assert_eq!(
+        a.update(|cx| ai::shared(cx).read(cx).shell_place),
+        ShellPlace::Docked
+    );
+    assert!(a.update(|cx| main_view.read(cx).ai_open));
+    ui(a, main_window, |window, _| {
+        assert!(window.find(("browser-tab", tab as usize)).visible());
+    });
+    assert_eq!(a.update(|cx| cx.active_window()), Some(main_window));
 }
 
 #[gpui_kit::test]

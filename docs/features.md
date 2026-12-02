@@ -60,7 +60,7 @@
 | bot ごとのインストラクション・覚えたこと・会話 | #212 #229 | どこでも | `each_bot_talks_with_its_own_instructions_and_chats`、`each_chat_stays_with_the_bot_it_was_held_with` |
 | bot の設定を保存して読み直す・開いて閉じても変えない・外の書き換えを上書きしない | #316 #320 #335 | 右、カスタマイズ | `opening_and_closing_settings_changes_no_bot`、`what_is_written_in_settings_is_saved_to_that_bot_and_read_back`、`what_is_written_is_saved_when_the_settings_close`、`open_settings_do_not_overwrite_a_bot_changed_elsewhere`、`two_open_settings_do_not_overwrite_each_other`、`a_bot_changed_by_the_ai_survives_open_settings`、`what_is_being_typed_survives_a_change_elsewhere` |
 | bot を消す・覚えたことを消す | #212 | カスタマイズ | `deleting_a_bot_removes_only_that_bot`、`forgetting_removes_one_memory_of_that_bot` |
-| bot の画像のアイコン | #212 | カスタマイズ | `a_bot_can_use_an_image_as_its_icon` |
+| bot の画像のアイコン | #212 | カスタマイズ | `a_bot_can_use_an_image_as_its_icon`、`a_bot_image_stays_after_a_day_and_after_reopening`、`images_are_not_removed_even_when_nothing_uses_them`、`export_and_import_carry_bot_images` |
 | bot と会話をアプリの開き直しで戻す | #18 #320 | 右、窓 | `the_bot_and_its_chat_come_back_after_a_restart`、`the_chat_comes_back_after_a_restart`、`a_saved_chat_is_shown_at_startup` |
 | メインの bot（bot を決めていない仕事をする） | #306 #359 #360 | どこでも | `work_without_a_bot_goes_to_the_main_bot`、`automatic_work_uses_the_ai_of_the_main_bot`、`the_main_bot_is_the_chosen_one_or_the_first` |
 | bot がほかの bot に指示を送る・作業を分ける | #315 #317 #323 | どこでも | `a_bot_sends_an_instruction_to_another_bot`、`asking_a_missing_bot_fails_with_the_reason`、`stopping_the_asking_bot_stops_the_asked_bot`、`a_bot_splits_its_work_into_conversations_of_its_own`、`bots_asked_in_one_reply_run_at_the_same_time`、`an_asked_bot_deletes_after_asking_in_the_main_chat` |
@@ -93,7 +93,7 @@
 | 自分の GitHub アカウントを伝える | #96 | 設定 | `the_github_account_is_read_from_gh` |
 | 新しいタスクを AI が整える | #15 #54 | タスク | `a_new_task_is_arranged_by_the_ai`、`a_task_being_named_waits_for_its_title`、`a_task_being_named_is_arranged_after_the_ai_used_a_tool`、`fetch_notes_never_reach_the_task`、`tasks_from_a_sync_are_not_arranged` |
 | コメントから進捗・状態・期限を更新 | #47 #50 #53 | タスク | `a_comment_updates_the_progress`、`comments_are_sent_once_after_a_pause`、`an_update_from_a_comment_touches_only_that_task`、`updates_from_comments_are_turned_off_in_settings`、`a_failed_update_from_a_comment_can_be_retried` |
-| bot に向けたコメント（`@名前`・最初の呼びかけ・bot のスレッドへの返信・bot のコメントのすぐあと）を bot への指示にし、bot がコメントで答える（すぐあとのコメントは bot が自分あてかを決める。`@` の候補に bot も出る。取り込んだコメントは渡さない） | — | どこでも | `every_task_place_hands_a_bot_comment_to_the_bot_here`、`a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment`、`a_reply_after_a_bot_comment_goes_to_that_bot`、`an_imported_comment_to_a_bot_is_not_its_instruction`、`names_by_mention_and_call`、`calls_at_the_start`、`calls_the_bot_it_answers`、`a_reply_in_a_bot_thread_calls_that_bot`、`every_task_place_picks_mentions_by_keys_here` |
+| bot に向けたコメント（`@名前`・最初の呼びかけ・bot のスレッドへの返信・bot のコメントのすぐあと）を bot への指示にし、bot がコメントで答える（すぐあとのコメントは bot が自分あてかを決める。`@` の候補に bot も出る。取り込んだコメントは、エクスポートからもほかのツールからも渡さない） | — | どこでも | `every_task_place_hands_a_bot_comment_to_the_bot_here`、`a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment`、`a_reply_after_a_bot_comment_goes_to_that_bot`、`imported_comments_are_left_out_but_comments_written_around_an_import_go_to_the_bot`、`names_by_mention_and_call`、`calls_at_the_start`、`calls_the_bot_it_answers`、`a_reply_in_a_bot_thread_calls_that_bot`、`every_task_place_picks_mentions_by_keys_here` |
 | GitHub・GitLab の定期チェック | #118 #129 #131 #347 | 裏 | `github_is_checked_once_a_day_by_default`、`progress_on_github_is_summarized_into_a_task_comment`、`the_periodic_check_runs_while_locked`、`progress_on_gitlab_is_summarized_into_a_task_comment`、`the_periodic_check_never_deletes_or_runs_commands` |
 | ワークスペースに名前を付けると AI がアイコンを選ぶ | #45 | 左のメニュー | `a_named_workspace_gets_an_icon`、`an_icon_that_cannot_be_picked_is_reported` |
 | サービス・モデル・考える深さを設定で選ぶ、表示名 | #17 #84 #134 | 設定 | `provider_model_and_effort_are_chosen_in_settings`、`models_are_shown_by_name`、`shared_effort_from_older_version_moves_to_current_model` |
@@ -203,6 +203,7 @@
 | シェルだけのウィンドウを別のプロセスで開く（シェルの場所はそのウィンドウを指し、ターミナルとブラウザのタブはそのプロセスで描く） | — | 窓、別 | `a_shell_window_opens_in_another_process`、`every_window_survives_the_command_line` |
 | 追加のタスクの画面のウィンドウ・別ウィンドウに出したペインを別のプロセスで開く（画面の状態は親が受け取って保存し、次の起動で戻す。子のウィンドウの「終了」はアプリ全体を終わらせ、メインと一緒に最小化する。OS の通知は親だけが出す） | — | 窓、別 | `a_main_window_in_another_process_is_saved_by_the_parent`、`only_the_parent_delivers_os_notices`、`every_window_survives_the_command_line` |
 | 別のプロセスのウィンドウへのドラッグ（タスクとペインのタブを、ほかのプロセスのウィンドウへ落とせる。動かしている間はそのウィンドウに落とし先を出し、重なっていれば最後に手前に出したウィンドウを選ぶ） | — | 窓、別 | `tasks_are_dragged_to_a_window_of_another_process`、`pane_tabs_are_dropped_on_a_window_of_another_process` |
+| 別のプロセスのウィンドウからリンクを開く（ページはすでに開いているシェルだけのウィンドウに出してそのウィンドウを手前に出し、なければメインのウィンドウのシェルの場所に出す。タスク・コメント・添付・ワークスペースのリンクはメインのウィンドウで開いて手前に出す） | — | 窓、別 | `a_link_opens_in_the_shell_window_already_open_in_another_process`、`a_link_in_a_bots_window_of_another_process_opens_in_the_main_window`、`a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_the_main_window` |
 | 別のプロセスのウィンドウへの AI の画面の操作（いちばん最近使ったタスクの画面のウィンドウが別のプロセスにあれば、そのプロセスで画面のツールを動かして答える） | — | 窓、別 | `ai_view_tools_run_in_the_last_used_window_of_another_process` |
 | ほかのプロセスが止まっても待たない（片方のプロセスが重い仕事で止まっている間も、もう片方のウィンドウは操作でき、描き続ける。動き出すと、その間の変化が届く） | — | 窓、別 | `a_window_does_not_wait_for_a_stuck_process` |
 | 別のプロセスのウィンドウの bot のターミナル（出力が続く間は足した行だけを送り、古い行を消しても持ち主と同じ行になる） | — | 窓、別 | `a_mirror_shell_keeps_up_with_long_output` |
@@ -272,6 +273,7 @@
 | プロファイル | #341 | どこでも | `a_new_profile_asks_for_a_name_and_opens_apart`、`renaming_and_icons_keep_changes_from_other_windows`、`removing_asks_first_and_keeps_other_profiles` |
 | プラグイン | #194 #354 | 設定、一覧、詳細 | `plugins_are_approved_then_run_from_the_right_click_menu`、`plugin_settings_fields_and_columns` |
 | コマンド（CLI） | #2 | 外 | `read_and_write_tasks_through_the_command`、`the_command_serves_mcp_and_prints_its_config` |
+| アプリはデータを自動で消さない（通知・完了チケット・変更履歴・AI の待ち行列・会話・添えたファイル・bot の覚えたこと） | — | 裏 | `the_sweep_keeps_every_notice_old_or_read`、`expired_tickets_stay_and_do_not_count_toward_the_limit`、`every_change_of_a_task_is_kept`、`失敗した指示は何件でも待ち行列に残る`、`every_chat_is_kept`、`the_shelf_keeps_one_copy_of_each_file`、`memories_are_kept_up_to_the_limit_and_nothing_is_dropped_past_it` |
 
 ## タイマー
 

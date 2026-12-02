@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use jiff::tz::TimeZone;
 
@@ -15,6 +15,7 @@ pub struct App {
     pub href: String,
     pub tasks: BTreeMap<String, Fields>,
     pub items: Vec<Item>,
+    pub moved: HashSet<String>,
     next: u32,
     pub errors: Vec<String>,
 }
@@ -51,7 +52,7 @@ impl App {
                     fields: f.clone(),
                 })
                 .collect(),
-            moved: Default::default(),
+            moved: self.moved.clone(),
             zone: zone(),
             now: "2026-11-28T04:00:00Z".parse().unwrap(),
             normalize: no_normalize,

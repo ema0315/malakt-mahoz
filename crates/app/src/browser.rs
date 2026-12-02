@@ -28,7 +28,6 @@ pub(crate) mod remote;
 const POPUP_ECHO: Duration = Duration::from_secs(1);
 const PRESS_WINDOW: Duration = Duration::from_secs(1);
 const MENU_WINDOW: Duration = Duration::from_secs(120);
-const MAX_CLOSED: usize = 20;
 pub const BLANK: &str = "about:blank";
 const TABS_SETTING: &str = "browser.tabs";
 const TAB_TASKS_SETTING: &str = "browser.tab_tasks";
@@ -37,7 +36,6 @@ const TASK_SIDE_WIDTH_SETTING: &str = "browser.task_side.width";
 pub const TASK_SIDE_WIDTH: f32 = 420.;
 pub const TASK_SIDE_MIN: f32 = 300.;
 pub const TASK_SIDE_PAGE_MIN: f32 = 320.;
-pub const CACHE_LIMIT: u64 = 128 * 1024 * 1024;
 pub const READ_TOOL: &str = "read_browser";
 const MAX_READ_CHARS: usize = 20_000;
 const SEARCH: &str = "https://www.google.com/search?q=";
@@ -1428,8 +1426,6 @@ impl Terms {
         }
         if opens_inside(&page.url) {
             self.closed_pages.push((page.url, page.task));
-            let over = self.closed_pages.len().saturating_sub(MAX_CLOSED);
-            self.closed_pages.drain(..over);
         }
         self.save_pages(cx);
         true
@@ -1797,18 +1793,6 @@ impl Terms {
         };
         match self.db.read(cx).store.artifact_stamp(&shown) {
             Ok(stamp) => {
-                let reader = self.page(id).is_some_and(|p| p.reader.is_some());
-                if stamp.is_some() && !reader {
-                    let remembered = self.db.update(cx, |db, _| {
-                        crate::artifact::remember_opened(&mut db.store, &shown)
-                    });
-                    if let Err(e) = remembered {
-                        self.fail(
-                            format!("開いたアーティファクトを保存できませんでした: {e}"),
-                            cx,
-                        );
-                    }
-                }
                 if let Some(page) = self.page_mut(id) {
                     page.artifact_at = Some((shown, stamp));
                 }
@@ -2271,19 +2255,15 @@ fn link_pressed(
     }
     if let Some(id) = malakt_core::attachmentlink::id_of(url) {
         if matches!(button, MouseButton::Left | MouseButton::Middle) {
-            let id = id.to_owned();
-            crate::in_main(None, window, cx, |main, window, cx| {
-                main.view_attachment(&id, window, cx)
-            });
+            let op = crate::MainOp::ViewAttachment(id.to_owned());
+            crate::in_main(None, op, window, cx);
         }
         return;
     }
     if let Some(id) = malakt_core::commentlink::id_of(url) {
         if matches!(button, MouseButton::Left | MouseButton::Middle) {
-            let id = id.to_owned();
-            crate::in_main(None, window, cx, |main, window, cx| {
-                main.open_comment(&id, window, cx)
-            });
+            let op = crate::MainOp::OpenComment(id.to_owned());
+            crate::in_main(None, op, window, cx);
         }
         return;
     }
@@ -2355,8 +2335,10 @@ pub fn open(url: &str, window: &mut Window, cx: &mut App) {
 }
 
 pub fn open_for(url: &str, task: Option<&str>, window: &mut Window, cx: &mut App) {
-    let opened = term::shared(cx).update(cx, |terms, cx| terms.open_page_for(url, task, cx));
-    if opened.is_some() {
+    let terms = term::shared(cx);
+    let sent = terms.read(cx).is_mirror() && crate::db::shared(cx).read(cx).unlocked;
+    let opened = terms.update(cx, |terms, cx| terms.open_page_for(url, task, cx));
+    if opened.is_some() || sent {
         crate::ai_tools::reveal_shell(window, cx);
     }
 }
@@ -4650,39 +4632,6 @@ fn uuid_text(bytes: [u8; 16]) -> String {
     )
 }
 
-fn cache_dirs() -> Vec<PathBuf> {
-    #[cfg(target_os = "macos")]
-    {
-        mac_dirs()
-            .into_iter()
-            .filter(|dir| {
-                dir.ends_with("WebKit")
-                    && dir
-                        .parent()
-                        .is_some_and(|p| p.parent().is_some_and(|p| p.ends_with("Caches")))
-            })
-            .collect()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let profile = profile_dir();
-        let chromium = profile.join("EBWebView");
-        let default = chromium.join("Default");
-        vec![
-            default.join("Cache"),
-            default.join("Code Cache"),
-            default.join("GPUCache"),
-            default.join("Service Worker").join("CacheStorage"),
-            default.join("Service Worker").join("ScriptCache"),
-            chromium.join("GrShaderCache"),
-            chromium.join("ShaderCache"),
-            chromium.join("GraphiteDawnCache"),
-            profile.join("WebKitCache"),
-            profile.join("CacheStorage"),
-        ]
-    }
-}
-
 pub fn dir_size(dir: &std::path::Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
@@ -4705,28 +4654,6 @@ pub fn usage() -> u64 {
     #[cfg(not(target_os = "macos"))]
     {
         dir_size(&profile_dir())
-    }
-}
-
-pub fn trim_caches(limit: u64) -> Result<(), String> {
-    let dirs = cache_dirs();
-    let total: u64 = dirs.iter().map(|d| dir_size(d)).sum();
-    if total <= limit {
-        return Ok(());
-    }
-    let mut failed = Vec::new();
-    for dir in dirs.iter().filter(|d| d.exists()) {
-        if let Err(e) = std::fs::remove_dir_all(dir) {
-            failed.push(format!("{}: {e}", dir.display()));
-        }
-    }
-    if failed.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "ブラウザのキャッシュを消せませんでした: {}",
-            failed.join("、")
-        ))
     }
 }
 
@@ -4768,17 +4695,6 @@ fn remove_own(dir: &std::path::Path) -> std::io::Result<()> {
         }
     }
     Ok(())
-}
-
-thread_local! {
-    static TRIMMED: RefCell<bool> = const { RefCell::new(false) };
-}
-
-pub(crate) fn trim_once() -> Result<(), String> {
-    if TRIMMED.with(|t| std::mem::replace(&mut *t.borrow_mut(), true)) {
-        return Ok(());
-    }
-    trim_caches(CACHE_LIMIT)
 }
 
 pub fn count_usage(cx: &mut App) {

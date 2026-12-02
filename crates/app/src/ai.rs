@@ -26,7 +26,6 @@ pub mod mirror;
 pub use mirror::Cmd;
 
 const MAX_SHELL_LINES: usize = 4000;
-const MAX_HISTORY: usize = 200;
 const MAX_WATCH_LINKS: usize = 50;
 const MAX_WATCH_CHARS: usize = 4000;
 pub const WATCH_MINUTES: [u32; 5] = [60, 180, 360, 720, 1440];
@@ -114,8 +113,6 @@ fn watch_targets(store: &malakt_core::Store) -> Result<Vec<WatchTarget>, String>
 const UI_SETTING: &str = "ai.ui";
 const UI_VERSION: u64 = 2;
 const CHAT_SETTING: &str = "ai.chat";
-const MAX_SAVED_CHAT_BYTES: usize = 200_000;
-const MAX_SAVED_ITEMS: usize = 200;
 
 #[derive(Default)]
 struct SavedUi {
@@ -138,10 +135,6 @@ const BOT_SETTING: &str = "ai.bot";
 const BOT_AI_SETTING: &str = "ai.bot.ai";
 const ROUTINE_AI_SETTING: &str = "ai.routine.ai";
 const RUNS_SETTING: &str = "ai.runs";
-pub const MAX_CHATS: usize = 30;
-pub const MAX_RUNS: usize = 50;
-const MAX_RUN_ITEMS: usize = 30;
-const MAX_RUN_CHARS: usize = 2000;
 const MAX_TITLE_CHARS: usize = 40;
 
 pub const CHECK_IN_PROMPT: &str = "毎日の声かけの時間です。今日と明日が期限のタスク、期限を過ぎたタスク、\
@@ -973,18 +966,6 @@ pub fn item_from(v: &Value) -> Item {
     }
 }
 
-fn hashes_in(text: &str) -> Vec<String> {
-    const MARK: &str = "\"hash\":\"";
-    text.match_indices(MARK)
-        .filter_map(|(at, _)| {
-            let rest = &text[at + MARK.len()..];
-            let end = rest.find('"')?;
-            let hash = &rest[..end];
-            (!hash.is_empty()).then(|| hash.to_owned())
-        })
-        .collect()
-}
-
 fn clip_chars(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         text.to_owned()
@@ -1755,7 +1736,7 @@ pub struct Session {
     track_waiting: Vec<String>,
     comment_mark: Option<(i64, Vec<String>)>,
     call_mark: Option<(i64, Vec<String>)>,
-    import_seen: Option<String>,
+    import_seen: Vec<String>,
     track_timer: Option<Task<()>>,
     track_retry: bool,
     auto_key: Option<(Provider, KeyState)>,
@@ -2413,7 +2394,7 @@ impl Session {
             track_waiting: Vec::new(),
             comment_mark: None,
             call_mark: None,
-            import_seen: None,
+            import_seen: Vec::new(),
             track_timer: None,
             track_retry: false,
             auto_key: None,
@@ -2552,7 +2533,6 @@ impl Session {
         this.tasks_changed(cx);
         this.comments_changed(cx);
         this.comment_calls(cx);
-        this.sweep_files(cx);
         this
     }
 
@@ -2743,29 +2723,10 @@ impl Session {
                 preview: chat_preview(&self.items),
             },
         );
-        if !self.trim_chats(cx) {
-            return false;
-        }
         if self.legacy_chat && self.remove_setting(CHAT_SETTING, cx) {
             self.legacy_chat = false;
         }
         self.save_index(cx)
-    }
-
-    fn trim_chats(&mut self, cx: &mut Context<Self>) -> bool {
-        let mut trimmed = false;
-        while self.chats.len() > MAX_CHATS {
-            let last = self.chats[self.chats.len() - 1].id.clone();
-            if !self.remove_setting(&chat_key(&last), cx) {
-                return false;
-            }
-            self.chats.pop();
-            trimmed = true;
-        }
-        if trimmed {
-            self.sweep_files(cx);
-        }
-        true
     }
 
     pub fn coordinator_set(&self) -> bool {
@@ -3603,7 +3564,7 @@ impl Session {
                         preview,
                     },
                 );
-                saved = self.trim_chats(cx) && self.save_index(cx);
+                saved = self.save_index(cx);
             }
             if saved {
                 self.guests[at].saved = mark;
@@ -3784,9 +3745,7 @@ impl Session {
                     preview,
                 },
             );
-            if self.trim_chats(cx) {
-                self.save_index(cx);
-            }
+            self.save_index(cx);
         }
         let now = malakt_core::now_ms();
         let after = self.parallel[ix].after.clone();
@@ -4768,8 +4727,6 @@ impl Session {
             .into_iter()
             .filter(|item| !matches!(item, Item::Notice(_)))
             .map(|item| match item {
-                Item::Assistant(t) => Item::Assistant(clip_chars(&t, MAX_RUN_CHARS).into()),
-                Item::Error(t) => Item::Error(clip_chars(&t, MAX_RUN_CHARS).into()),
                 Item::Tool {
                     summary,
                     state: ToolState::Running,
@@ -4783,7 +4740,6 @@ impl Session {
         if items.is_empty() && error.is_none() && tasks.is_empty() {
             return;
         }
-        let skip = items.len().saturating_sub(MAX_RUN_ITEMS);
         self.runs.push(Run {
             id: malakt_core::new_id(),
             kind: self.auto_kind,
@@ -4791,16 +4747,13 @@ impl Session {
             at: malakt_core::now_ms(),
             seen: error.is_none(),
             error,
-            items: items[skip..].to_vec(),
+            items,
         });
-        let over = self.runs.len().saturating_sub(MAX_RUNS);
-        self.runs.drain(..over);
         self.runs_dirty = true;
     }
 
     fn chat_json(&self) -> String {
         let mut turns: Vec<Value> = Vec::new();
-        let mut size = 0;
         let mut start = self.turns.len();
         for (ix, turn) in self.turns.iter().enumerate().rev() {
             let value = match turn {
@@ -4825,10 +4778,6 @@ impl Session {
                     "k": "tool", "id": id, "name": name, "t": output, "e": is_error,
                 }),
             };
-            size += value.to_string().len();
-            if size > MAX_SAVED_CHAT_BYTES {
-                break;
-            }
             turns.push(value);
             if matches!(turn, Turn::User(_) | Turn::Files(_)) {
                 start = ix;
@@ -4836,29 +4785,29 @@ impl Session {
         }
         turns.reverse();
         let turns = turns.split_off(turns.len() - (self.turns.len() - start));
-        let skip = self.items.len().saturating_sub(MAX_SAVED_ITEMS);
         let waiting = self.waiting_lasts();
-        let items: Vec<Value> = self.items[skip..]
+        let items: Vec<Value> = self
+            .items
             .iter()
             .enumerate()
             .map(|(ix, item)| {
                 let mut value = item_json(item);
-                if let Some(at) = self.item_times.get(&(skip + ix)) {
+                if let Some(at) = self.item_times.get(&ix) {
                     value["at"] = (*at).into();
                 }
-                if let Some((start, Some(end))) = self.tool_spans.get(&(skip + ix)) {
+                if let Some((start, Some(end))) = self.tool_spans.get(&ix) {
                     value["span"] = serde_json::json!([start, end]);
                 }
-                if self.edited.contains(&(skip + ix)) {
+                if self.edited.contains(&ix) {
                     value["ed"] = true.into();
                 }
-                if self.unread.contains(&(skip + ix)) || waiting.contains(&(skip + ix)) {
+                if self.unread.contains(&ix) || waiting.contains(&ix) {
                     value["un"] = true.into();
                 }
-                if let Some(from) = self.asked.get(&(skip + ix)) {
+                if let Some(from) = self.asked.get(&ix) {
                     value["from"] = from.as_ref().into();
                 }
-                if let Some(list) = self.reactions.get(&(skip + ix)).filter(|l| !l.is_empty()) {
+                if let Some(list) = self.reactions.get(&ix).filter(|l| !l.is_empty()) {
                     value["r"] = list
                         .iter()
                         .map(|r| serde_json::json!({"e": r.emoji.as_ref(), "bot": r.by_bot}))
@@ -6037,15 +5986,16 @@ impl Session {
         if !db.unlocked {
             return;
         }
+        let now = malakt_core::now_ms();
         let Some((mark, seen)) = &self.call_mark else {
-            match db.store.latest_comment_written().and_then(|latest| {
+            match db.store.latest_comment_written(now).and_then(|latest| {
                 let seen = db.store.comments_written_since(latest)?;
-                let import = db.store.comments_imported(&[])?;
+                let import = db.store.comments_imported(&[], &[])?;
                 Ok(((latest, seen.into_iter().map(|c| c.id).collect()), import))
             }) {
                 Ok((mark, import)) => {
                     self.call_mark = Some(mark);
-                    self.import_seen = import.map(|(token, _)| token);
+                    self.import_seen = import.0;
                 }
                 Err(e) => {
                     self.error =
@@ -6062,19 +6012,23 @@ impl Session {
                 return;
             }
         };
-        let new: Vec<malakt_core::Comment> = written
-            .into_iter()
-            .filter(|c| c.created_at > mark || !seen.contains(&c.id))
-            .collect();
-        let Some(latest) = new.iter().map(|c| c.created_at).max() else {
+        if written.iter().all(|c| seen.contains(&c.id)) {
             return;
-        };
-        let mut seen = if latest == mark { seen } else { Vec::new() };
-        seen.extend(
-            new.iter()
-                .filter(|c| c.created_at == latest)
-                .map(|c| c.id.clone()),
-        );
+        }
+        let latest = written
+            .iter()
+            .map(|c| c.created_at)
+            .filter(|&at| at <= now)
+            .max()
+            .unwrap_or(mark)
+            .max(mark);
+        let (new, old): (Vec<_>, Vec<_>) = written.into_iter().partition(|c| !seen.contains(&c.id));
+        let seen = old
+            .iter()
+            .chain(&new)
+            .filter(|c| c.created_at >= latest)
+            .map(|c| c.id.clone())
+            .collect();
         self.call_mark = Some((latest, seen));
         let mine: Vec<&malakt_core::Comment> = new
             .iter()
@@ -6084,12 +6038,11 @@ impl Session {
             return;
         }
         let ids: Vec<String> = mine.iter().map(|c| c.id.clone()).collect();
-        let imported = match db.store.comments_imported(&ids) {
-            Ok(Some((token, imported))) if self.import_seen.as_ref() != Some(&token) => {
-                self.import_seen = Some(token);
+        let imported = match db.store.comments_imported(&ids, &self.import_seen) {
+            Ok((tokens, imported)) => {
+                self.import_seen = tokens;
                 imported
             }
-            Ok(_) => Vec::new(),
             Err(e) => {
                 self.error = Some(format!("bot に向けたコメントを探せませんでした: {e}").into());
                 return;
@@ -8357,7 +8310,6 @@ impl Session {
             self.saved_chat = self.chat_mark();
         }
         self.save_index(cx);
-        self.sweep_files(cx);
         cx.notify();
     }
 
@@ -8478,7 +8430,6 @@ impl Session {
                     file.name = part.name.clone().into();
                     file.part = Some(part);
                 }
-                self.sweep_files(cx);
             }
             Err(error) => {
                 self.files.retain(|f| f.id != id);
@@ -8576,76 +8527,6 @@ impl Session {
         }
         self.files.retain(|f| f.id != id);
         cx.notify();
-    }
-
-    pub fn sweep_files(&mut self, cx: &mut Context<Self>) {
-        if self.worker || self.files_loading() {
-            return;
-        }
-        let mut keep: HashSet<String> = HashSet::new();
-        let mut pinned: HashSet<String> = HashSet::new();
-        let mut errors = Vec::new();
-        {
-            let store = &self.db.read(cx).store;
-            for chat in &self.chats {
-                match store.setting(&chat_key(&chat.id)) {
-                    Ok(Some(text)) => keep.extend(hashes_in(&text)),
-                    Ok(None) => {}
-                    Err(e) => errors.push(format!("会話「{}」: {e}", chat.title)),
-                }
-            }
-        }
-        let mut pin = |turns: &[Turn], files: &[AttachedFile]| {
-            for turn in turns {
-                if let Turn::Files(parts) = turn {
-                    pinned.extend(parts.iter().map(|p| p.hash.clone()));
-                }
-            }
-            pinned.extend(
-                files
-                    .iter()
-                    .filter_map(|f| Some(f.part.as_ref()?.hash.clone())),
-            );
-        };
-        pin(&self.turns, &self.files);
-        pin(&self.held_turns, &[]);
-        for queued in &self.queued {
-            pin(&[], &queued.files);
-        }
-        for parallel in &self.parallel {
-            let worker = parallel.session.read(cx);
-            pin(&worker.turns, &worker.files);
-        }
-        for guest in &self.guests {
-            let guest = guest.session.read(cx);
-            pin(&guest.turns, &guest.files);
-            for queued in &guest.queued {
-                pin(&[], &queued.files);
-            }
-        }
-        for conv in &self.background {
-            pin(&conv.turns, &[]);
-            pin(&conv.held_turns, &[]);
-            for queued in &conv.queued {
-                pin(&[], &queued.files);
-            }
-        }
-        pinned.extend(self.sending_files.iter().cloned());
-        for conv in &self.background {
-            pinned.extend(conv.sending_files.iter().cloned());
-        }
-        pinned.remove("");
-        if !errors.is_empty() {
-            self.add_error(format!(
-                "添えたファイルを整理できませんでした（会話を読めません）: {}",
-                errors.join(" / ")
-            ));
-            return;
-        }
-        let shelf = self.shelf();
-        if let Err(error) = shelf.sweep(&keep, &pinned) {
-            self.add_error(error);
-        }
     }
 
     fn read_attached(
@@ -9212,9 +9093,6 @@ impl Session {
         }
         if self.history.last().map(|h| h.as_ref()) != Some(command.as_str()) {
             self.history.push(command.clone().into());
-            if self.history.len() > MAX_HISTORY {
-                self.history.remove(0);
-            }
         }
         self.busy = true;
         self.busy_since = Some(malakt_core::now_ms());

@@ -96,10 +96,10 @@ impl Store {
         };
         let now = now_ms();
         let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM tickets WHERE expires_at <= ?1", params![now])?;
         let active: usize = tx.query_row(
-            "SELECT COUNT(*) FROM tickets WHERE task_id = ?1 AND redeemed_at IS NULL",
-            params![task_id],
+            "SELECT COUNT(*) FROM tickets WHERE task_id = ?1 AND redeemed_at IS NULL \
+             AND expires_at > ?2",
+            params![task_id, now],
             |r| r.get(0),
         )?;
         if active >= MAX_ACTIVE_TICKETS_PER_TASK {
@@ -480,9 +480,29 @@ mod tests {
             .conn
             .query_row("SELECT COUNT(*) FROM tickets", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 1);
+        assert_eq!(rows, 2);
+        assert!(is_missing(s.redeem_ticket(&ticket.secret, "x")));
+        assert_eq!(s.active_ticket_count(&task.id).unwrap(), 1);
         s.delete_task(&task.id).unwrap();
         assert!(is_missing(s.redeem_ticket(&fresh.secret, "x")));
+    }
+
+    #[test]
+    fn expired_tickets_stay_and_do_not_count_toward_the_limit() {
+        let (mut s, me, _, task) = setup();
+        for _ in 0..MAX_ACTIVE_TICKETS_PER_TASK {
+            s.issue_ticket(&task.id, Some(&me.id)).unwrap();
+        }
+        s.conn
+            .execute("UPDATE tickets SET expires_at = ?1", params![now_ms() - 1])
+            .unwrap();
+        s.issue_ticket(&task.id, Some(&me.id)).unwrap();
+        let rows: usize = s
+            .conn
+            .query_row("SELECT COUNT(*) FROM tickets", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, MAX_ACTIVE_TICKETS_PER_TASK + 1);
+        assert_eq!(s.active_ticket_count(&task.id).unwrap(), 1);
     }
 
     #[test]

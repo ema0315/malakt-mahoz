@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -8,7 +7,6 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 
 pub const MAX_COPY_BYTES: u64 = 20 * 1024 * 1024;
-pub const MAX_SHELF_BYTES: u64 = 200 * 1024 * 1024;
 pub const MAX_INLINE_BYTES: usize = 20 * 1024 * 1024;
 pub const MAX_INLINE_PARTS: usize = 50;
 pub const MAX_TEXT_CHARS: usize = 100_000;
@@ -637,7 +635,6 @@ impl Shelf {
                 .and_then(|()| std::fs::write(&path, &prepared.bytes))
                 .map_err(|e| format!("{} に保存できませんでした: {e}", path.display()))?;
         }
-        touch(&folder);
         Ok(part_of(name, size, hash, path, prepared))
     }
 
@@ -707,15 +704,12 @@ impl Shelf {
         }
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,
-            Err(_) => {
+            Err(e) => {
                 part.kind = Kind::Other;
-                part.note = Some(
-                    "保存の上限を超えたので、中身は整理で消えました。名前だけが残っています".into(),
-                );
+                part.note = Some(format!("{} を読めませんでした: {e}", path.display()));
                 return part;
             }
         };
-        touch(&self.folder(&hash));
         match prepare(&name, bytes) {
             Ok(prepared) => {
                 let size = part.size;
@@ -726,57 +720,6 @@ impl Shelf {
                 part.note = Some(error);
                 part
             }
-        }
-    }
-
-    pub fn sweep(&self, keep: &HashSet<String>, pinned: &HashSet<String>) -> Result<(), String> {
-        let entries = match std::fs::read_dir(&self.dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(format!("{} を読めませんでした: {e}", self.dir.display())),
-        };
-        let wanted = |set: &HashSet<String>, folder: &str| {
-            set.iter().any(|h| h.len() >= 16 && h.starts_with(folder))
-        };
-        let mut errors = Vec::new();
-        let mut alive: Vec<(std::time::SystemTime, u64, PathBuf, bool)> = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let folder = entry.file_name().to_string_lossy().into_owned();
-            let pin = wanted(pinned, &folder);
-            if !pin && !wanted(keep, &folder) {
-                if let Err(e) = remove(&path) {
-                    errors.push(format!("{}: {e}", path.display()));
-                }
-                continue;
-            }
-            let used = entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .unwrap_or(std::time::UNIX_EPOCH);
-            alive.push((used, dir_size(&path), path, pin));
-        }
-        let mut total: u64 = alive.iter().map(|a| a.1).sum();
-        alive.sort_by_key(|a| a.0);
-        for (_, size, path, pin) in alive {
-            if total <= MAX_SHELF_BYTES {
-                break;
-            }
-            if pin {
-                continue;
-            }
-            match remove(&path) {
-                Ok(()) => total -= size,
-                Err(e) => errors.push(format!("{}: {e}", path.display())),
-            }
-        }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(format!(
-                "添えたファイルの古いものを消せませんでした: {}",
-                errors.join(" / ")
-            ))
         }
     }
 }
@@ -797,31 +740,6 @@ fn part_of(name: String, size: u64, hash: String, path: PathBuf, prepared: Prepa
         data,
         text: prepared.text.map(Arc::from),
         note: prepared.note,
-    }
-}
-
-fn remove(path: &Path) -> std::io::Result<()> {
-    if path.is_dir() {
-        std::fs::remove_dir_all(path)
-    } else {
-        std::fs::remove_file(path)
-    }
-}
-
-fn dir_size(path: &Path) -> u64 {
-    match std::fs::read_dir(path) {
-        Ok(entries) => entries
-            .flatten()
-            .filter_map(|e| e.metadata().ok())
-            .map(|m| m.len())
-            .sum(),
-        Err(_) => std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
-    }
-}
-
-fn touch(folder: &Path) {
-    if let Ok(dir) = std::fs::File::open(folder) {
-        let _ = dir.set_modified(std::time::SystemTime::now());
     }
 }
 
@@ -1120,7 +1038,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shelf_keeps_one_copy_and_sweeps_unused_files() {
+    fn the_shelf_keeps_one_copy_of_each_file() {
         let dir = tempfile::tempdir().unwrap();
         let shelf = Shelf::new(dir.path());
         let a = shelf.put("a.txt", b"one".to_vec()).unwrap();
@@ -1128,16 +1046,10 @@ mod tests {
         assert_eq!(a.path, again.path);
         assert_eq!(std::fs::read(&a.path).unwrap(), b"one");
         let b = shelf.put("b.txt", b"two".to_vec()).unwrap();
-        let loaded = shelf.load(&a.to_json());
-        assert_eq!(loaded.text.as_deref(), Some("one"));
-        shelf
-            .sweep(&HashSet::from([a.hash.clone()]), &HashSet::new())
-            .unwrap();
+        assert_eq!(shelf.load(&a.to_json()).text.as_deref(), Some("one"));
+        assert_eq!(shelf.load(&b.to_json()).text.as_deref(), Some("two"));
         assert!(a.path.exists());
-        assert!(!b.path.exists());
-        let gone = shelf.load(&b.to_json());
-        assert_eq!(gone.kind, Kind::Other);
-        assert!(gone.note.unwrap().contains("整理で消えました"));
+        assert!(b.path.exists());
     }
 
     #[test]
