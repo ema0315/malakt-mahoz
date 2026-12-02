@@ -11916,6 +11916,62 @@ every_task_place!(
     a_dialog_here_holds_the_keys
 );
 
+fn escape_closes_the_detail_pickers_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    click_task_here(cx, &here, "quick-add");
+    ui(cx, here.window, |window, cx| {
+        window.input("久の平和を", cx);
+        window.press("enter", cx);
+    });
+    click_task_here(cx, &here, ("title", 0usize));
+    let id = all_tasks(cx)[0].id.clone();
+    let state = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let v = here.view.read(cx);
+            (
+                v.date_pick.is_some(),
+                v.estimate_pick.is_some(),
+                v.panel.clone(),
+            )
+        })
+    };
+
+    let root_modal = |cx: &mut TestAppContext| cx.update(|cx| here.root.read(cx).modal.clone());
+
+    click_task_here(cx, &here, "due-value");
+    assert_eq!(state(cx), (true, false, Some(id.clone())));
+    ui(cx, here.window, |window, cx| window.press("escape", cx));
+    assert_eq!(state(cx), (false, false, Some(id.clone())));
+
+    click_task_here(cx, &here, "due-value");
+    ui(cx, here.window, |window, cx| {
+        window.press("secondary-,", cx)
+    });
+    assert_eq!(root_modal(cx), Modal::Appearance);
+    assert_eq!(state(cx), (true, false, Some(id.clone())));
+    ui(cx, here.window, |window, cx| window.press("escape", cx));
+    assert_eq!(root_modal(cx), Modal::None);
+    assert_eq!(state(cx), (true, false, Some(id.clone())));
+    ui(cx, here.window, |window, cx| window.press("escape", cx));
+    assert_eq!(state(cx), (false, false, Some(id.clone())));
+
+    click_task_here(cx, &here, "estimate-value");
+    assert_eq!(state(cx), (false, true, Some(id.clone())));
+    ui(cx, here.window, |window, cx| window.press("escape", cx));
+    assert_eq!(state(cx), (false, false, Some(id.clone())));
+
+    ui(cx, here.window, |window, cx| window.press("escape", cx));
+    assert_eq!(state(cx), (false, false, None));
+    assert_eq!(all_tasks(cx)[0].due, None);
+    assert_eq!(all_tasks(cx)[0].estimate, None);
+}
+every_task_place!(
+    every_task_place_closes_the_detail_pickers_with_escape,
+    escape_closes_the_detail_pickers_here
+);
+
 fn the_detail_menu_works_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);

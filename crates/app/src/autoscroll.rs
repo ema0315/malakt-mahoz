@@ -600,6 +600,47 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn another_button_before_the_wheel_is_released_starts_no_scroll(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx);
+        down(cx, LIST, MouseButton::Middle);
+        down(cx, LIST, MouseButton::Left);
+        up(cx, LIST, MouseButton::Left);
+        up(cx, LIST, MouseButton::Middle);
+        move_to(cx, LIST + point(px(0.), px(80.)), None);
+        frames(cx, 5);
+        assert!(!active(cx));
+        assert_eq!(offset(&view, cx), px(0.));
+    }
+
+    #[gpui_kit::test]
+    fn leaving_the_window_ends_the_scroll(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx);
+        down(cx, LIST, MouseButton::Middle);
+        up(cx, LIST, MouseButton::Middle);
+        move_to(cx, LIST + point(px(0.), px(80.)), None);
+        frames(cx, 3);
+        assert!(active(cx));
+        cx.deactivate_window();
+        frames(cx, 2);
+        assert!(!active(cx));
+        let stopped = offset(&view, cx);
+        frames(cx, 5);
+        assert_eq!(offset(&view, cx), stopped);
+    }
+
+    #[gpui_kit::test]
+    fn the_wheel_over_a_zoom_surface_reaches_it(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx);
+        cx.simulate_event(ScrollEvent {
+            position: PICTURE,
+            delta: ScrollDelta::Lines(point(0., 1.)),
+            ..Default::default()
+        });
+        assert_eq!(view.read_with(cx, |s, _| s.zoomed.get()), 1);
+        assert!(!active(cx));
+    }
+
+    #[gpui_kit::test]
     fn escape_ends_the_scroll(cx: &mut TestAppContext) {
         let (view, cx) = open(cx);
         down(cx, LIST, MouseButton::Middle);
