@@ -587,4 +587,14 @@ mod tests {
             .windows(2)
             .all(|w| w[0].total_minutes() < w[1].total_minutes()));
     }
+
+    #[test]
+    fn units_have_keys_and_an_estimate_prints_its_label() {
+        assert_eq!(
+            Unit::ALL.map(Unit::key),
+            ["months", "days", "hours", "minutes"]
+        );
+        let estimate = parse("2h30m").unwrap();
+        assert_eq!(estimate.to_string(), estimate.label());
+    }
 }

@@ -2004,4 +2004,17 @@ mod tests {
             Span::Hours("09:00")
         ));
     }
+
+    #[test]
+    fn counts_give_the_number_of_each_tab() {
+        let counts = Counts {
+            open: 3,
+            closed: 2,
+            others: 1,
+        };
+        assert_eq!(
+            [Tab::Open, Tab::Closed, Tab::Others].map(|t| counts.of(t)),
+            [3, 2, 1]
+        );
+    }
 }

@@ -87,6 +87,11 @@ run = "cargo bench -p malakt-core"
 description = "1 万件のタスクを入れた画面で、操作の時間を測る（配布するビルドと同じ設定）"
 run = "cargo test --profile dist --locked -p malakt-mahoz --test perf -- --ignored --nocapture"
 
+[tasks.coverage]
+description = "テストで通っていない行をクレート・ファイルごとに出す（cargo install cargo-llvm-cov --locked と rustup component add llvm-tools-preview が要る）。mise run coverage -p <クレート> で絞る"
+env = { CARGO_TARGET_DIR = "target/cov" }
+run = "cargo llvm-cov --locked --no-fail-fast --summary-only --show-missing-lines"
+
 [tasks.mutants]
 description = "core のミューテーションテストを実行する（cargo-mutants が必要）"
 run = "cargo mutants -p malakt-core --no-shuffle"

@@ -953,4 +953,72 @@ mod tests {
         assert_eq!(other.work_logs(None, None, 10).unwrap(), before);
         assert_eq!(other.work_total(&task.id).unwrap(), (1, 10 * 60));
     }
+
+    #[test]
+    fn 段と音楽と状態は保存の名前で書き_読み直せる() {
+        for phase in Phase::ALL {
+            assert_eq!(Phase::parse(phase.as_str()), Some(phase));
+        }
+        for media in Media::ALL {
+            assert_eq!(Media::parse(media.as_str()), Some(media));
+        }
+        assert_eq!(Phase::ALL.map(Phase::label), ["作業", "休憩", "長い休憩"]);
+        assert_eq!(Media::ALL.map(Media::label), ["なし", "再生", "一時停止"]);
+        assert_eq!(
+            [Run::Ready, Run::Running, Run::Paused].map(Run::as_str),
+            ["ready", "running", "paused"]
+        );
+    }
+
+    #[test]
+    fn 段ごとの分数を変えると秒もその分になる() {
+        let mut s = Settings::default();
+        s.set_minutes(Phase::Work, 50);
+        s.set_minutes(Phase::ShortBreak, 10);
+        s.set_minutes(Phase::LongBreak, 30);
+        assert_eq!(Phase::ALL.map(|p| s.minutes(p)), [50, 10, 30]);
+        assert_eq!(Phase::ALL.map(|p| s.seconds(p)), [3000, 600, 1800]);
+    }
+
+    #[test]
+    fn 動いている間の進み具合は経った時間の割合() {
+        let s = short();
+        let mut t = Timer::new(&s);
+        assert!(!t.running());
+        assert_eq!(t.progress(0), 0.);
+        t.start(0);
+        assert!(t.running());
+        assert_eq!(t.progress(5 * MIN), 0.2);
+        t.pause(10 * MIN);
+        assert!(!t.running());
+        assert_eq!(t.progress(20 * MIN), 0.4);
+    }
+
+    #[test]
+    fn 日付の始まりはその日の0時() {
+        use chrono::{Local, TimeZone};
+        let want = Local
+            .with_ymd_and_hms(2026, 12, 2, 0, 0, 0)
+            .earliest()
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(day_start("2026-12-02"), Some(want));
+    }
+
+    #[test]
+    fn 作業の記録は_id_で読める() {
+        let mut store = Store::open_in_memory().unwrap();
+        let task = store.create_task(None, &draft("たわれらは")).unwrap();
+        store
+            .pomodoro(
+                Op::Start {
+                    task: Some(Some(task.id.clone())),
+                },
+                0,
+            )
+            .unwrap();
+        store.pomodoro_now(26 * MIN).unwrap();
+        let logs = store.work_logs(Some(&task.id), None, 10).unwrap();
+        assert_eq!(store.work_log(&logs[0].id).unwrap(), Some(logs[0].clone()));
+    }
 }

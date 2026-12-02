@@ -599,4 +599,19 @@ mod tests {
             Some("2027-01-04")
         );
     }
+
+    #[test]
+    fn new_task_choices_read_back_by_key_and_have_labels() {
+        for v in NewAssignee::ALL {
+            assert_eq!(NewAssignee::parse(v.key()), Some(v));
+        }
+        for v in NewDue::ALL {
+            assert_eq!(NewDue::parse(v.key()), Some(v));
+        }
+        assert_eq!(NewAssignee::ALL.map(NewAssignee::label), ["自分", "なし"]);
+        assert_eq!(
+            NewDue::ALL.map(NewDue::label),
+            ["なし", "今日", "明日", "1 週間後"]
+        );
+    }
 }
