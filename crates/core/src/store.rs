@@ -43,7 +43,6 @@ const LAST_COMMENT_COLUMNS: &str = "count, author_id, actor, body, created_at, i
 
 const SELF_NAME: &str = "自分";
 const COMMENTS_IMPORTED: &str = "comments.imported";
-const MAX_IMPORTED_RANGES: usize = 32;
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -1839,8 +1838,7 @@ pub(crate) fn mark_imported_comments(conn: &Connection, after: i64) -> rusqlite:
         .optional()?;
     let mut ranges = imported_ranges(kept.as_deref());
     ranges.push((crate::model::new_id(), after, upto));
-    let skip = ranges.len().saturating_sub(MAX_IMPORTED_RANGES);
-    let value = ranges[skip..]
+    let value = ranges
         .iter()
         .map(|(token, after, upto)| format!("{token} {after} {upto}"))
         .collect::<Vec<_>>()
@@ -4736,6 +4734,47 @@ mod actor_tests {
             .unwrap();
         assert_eq!(tokens.len(), 1);
         assert_eq!(imported, [comment.id]);
+    }
+
+    #[test]
+    fn import_ranges_come_back_after_reopening_and_opening_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q7xk2mvp.sqlite3");
+        let batch = |key: &str| crate::intake::Batch {
+            source: crate::intake::Source::Notion,
+            host: None,
+            items: vec![crate::intake::Item {
+                key: key.into(),
+                title: "その福利は".into(),
+                comments: vec![crate::intake::ItemComment {
+                    author: String::new(),
+                    body: "国民がこれを享受する".into(),
+                    at: None,
+                }],
+                ..Default::default()
+            }],
+        };
+        let mut ids = Vec::new();
+        for key in ["q7xk2mvp", "w8n3vyq2", "z4c9tbj6"] {
+            let mut s = Store::open(&path).unwrap();
+            let report = s.import_batch(None, &batch(key)).unwrap();
+            ids.push(s.comments(&report.task_ids[0]).unwrap()[0].id.clone());
+        }
+        let before = Store::open(&path)
+            .unwrap()
+            .comments_imported(&ids, &[])
+            .unwrap();
+        assert_eq!(before.0.len(), 3);
+        assert_eq!(before.1, ids);
+        let setting = Store::open(&path)
+            .unwrap()
+            .setting(COMMENTS_IMPORTED)
+            .unwrap();
+        let s = Store::open(&path).unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.setting(COMMENTS_IMPORTED).unwrap(), setting);
+        assert_eq!(s.comments_imported(&ids, &[]).unwrap(), before);
     }
 
     #[test]
