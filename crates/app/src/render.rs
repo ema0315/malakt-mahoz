@@ -175,6 +175,14 @@ impl Framed for Button {
     }
 }
 
+fn status_look<B: Framed + ButtonVariants>(button: B, status: Status, cx: &App) -> B {
+    if status == Status::Completed {
+        button.success()
+    } else {
+        button.framed(cx)
+    }
+}
+
 pub(crate) fn window_controls(
     height: Pixels,
     floating: bool,
@@ -6322,78 +6330,69 @@ impl MainView {
             log
         };
 
-        let status_actions = {
-            let id = task.id.clone();
-            let mut actions = row().gap_2().flex_wrap();
-            let set =
-                |label: &'static str, key: &'static str, status: Status, primary: bool| {
+        let status_actions =
+            {
+                let id = task.id.clone();
+                let mut actions = row().gap_2().flex_wrap();
+                let set = |label: &'static str, key: &'static str, status: Status| {
                     let id = id.clone();
-                    let button = button(key).icon(app_icon(status_icon(status))).label(label);
-                    let button = if primary {
-                        button.primary()
-                    } else {
-                        button.framed(cx)
-                    };
+                    let button = status_look(
+                        button(key).icon(app_icon(status_icon(status))).label(label),
+                        status,
+                        cx,
+                    );
                     feel::gloss(button.on_click(
                         cx.listener(move |this, _, _, cx| this.set_status(&id, status, cx)),
                     ))
                 };
-            let note = task.complete_note(self.self_id.as_deref());
-            if open {
-                match note {
-                    Some(malakt_core::CompleteNote::MineDone(_)) => {}
-                    Some(malakt_core::CompleteNote::Mine(_)) => {
-                        actions = actions.child(set(
-                            "自分の分を完了にする",
-                            "to-completed",
-                            Status::Completed,
-                            true,
-                        ))
+                let note = task.complete_note(self.self_id.as_deref());
+                if open {
+                    match note {
+                        Some(malakt_core::CompleteNote::MineDone(_)) => {}
+                        Some(malakt_core::CompleteNote::Mine(_)) => {
+                            actions = actions.child(set(
+                                "自分の分を完了にする",
+                                "to-completed",
+                                Status::Completed,
+                            ))
+                        }
+                        _ => {
+                            actions =
+                                actions.child(set("完了にする", "to-completed", Status::Completed))
+                        }
                     }
-                    _ => {
-                        actions = actions.child(set(
-                            "完了にする",
-                            "to-completed",
-                            Status::Completed,
-                            true,
-                        ))
-                    }
+                    actions = actions.child(set("中止にする", "to-cancelled", Status::Cancelled));
+                } else {
+                    actions = actions.child(set("再開する", "to-reopen", Status::NeedsAction));
                 }
-                actions =
-                    actions.child(set("中止にする", "to-cancelled", Status::Cancelled, false));
-            } else {
-                actions = actions.child(set("再開する", "to-reopen", Status::NeedsAction, true));
-            }
-            let id = task.id.clone();
-            let hint = if open {
-                self.complete_note_text()
-            } else {
-                self.reopen_note_text().map(str::to_owned)
-            };
-            actions
-                .child(feel::gloss(
-                    button("status-with-comment")
-                        .icon(app_icon("message-square-plus"))
-                        .framed(cx)
-                        .tooltip("コメントを付けて状態を変更")
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| {
+                let id = task.id.clone();
+                let hint = if open {
+                    self.complete_note_text()
+                } else {
+                    self.reopen_note_text().map(str::to_owned)
+                };
+                actions
+                    .child(feel::gloss(
+                        button("status-with-comment")
+                            .icon(app_icon("message-square-plus"))
+                            .framed(cx)
+                            .tooltip("コメントを付けて状態を変更")
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 this.ask_status(&id, window, cx)
-                            }),
-                        ),
-                ))
-                .when_some(hint, |d, hint| {
-                    d.child(
-                        div()
-                            .id("status-note")
-                            .w_full()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(hint)
-                            .test_support(),
-                    )
-                })
-        };
+                            })),
+                    ))
+                    .when_some(hint, |d, hint| {
+                        d.child(
+                            div()
+                                .id("status-note")
+                                .w_full()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(hint)
+                                .test_support(),
+                        )
+                    })
+            };
 
         let pinned: Vec<_> = detail.comments.iter().filter(|c| c.pinned).collect();
         let description = if self.editing == Some(Editing::Description) {
@@ -7292,16 +7291,15 @@ impl MainView {
                                         (Status::Cancelled, _) => "comment-cancelled",
                                         _ => "comment-reopen",
                                     };
-                                    let button = button(key)
-                                        .icon(app_icon(status_icon(status)))
-                                        .label(label)
-                                        .small()
-                                        .disabled(reporting && comment_empty);
-                                    let button = if status == Status::Completed {
-                                        button.success()
-                                    } else {
-                                        button.framed(cx)
-                                    };
+                                    let button = status_look(
+                                        button(key)
+                                            .icon(app_icon(status_icon(status)))
+                                            .label(label)
+                                            .small()
+                                            .disabled(reporting && comment_empty),
+                                        status,
+                                        cx,
+                                    );
                                     feel::gloss(button.on_click(cx.listener(
                                         move |this, _, window, cx| {
                                             this.submit_comment_status(status, window, cx)

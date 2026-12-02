@@ -13107,6 +13107,9 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
         })
     });
     open_detail_here(cx, &here, &task.id);
+    let success = cx.update(|cx| gpui_kit::component::ActiveTheme::theme(cx).success);
+    let fill = fill_here(cx, &here, "to-completed");
+    assert!(filled_with(&fill, success), "{spot:?} {fill:?}");
     let actions = |cx: &mut TestAppContext| cx.update(|cx| here.view.read(cx).comment_actions(cx));
     let notes = |cx: &mut TestAppContext| {
         cx.update(|cx| {
@@ -13141,7 +13144,6 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
         "{spot:?}"
     );
     reveal_composer_here(cx, &here);
-    let success = cx.update(|cx| gpui_kit::component::ActiveTheme::theme(cx).success);
     let fill = fill_here(cx, &here, "comment-complete");
     assert!(filled_with(&fill, success), "{spot:?} {fill:?}");
     click_task_here(cx, &here, "comment-complete");
