@@ -11,7 +11,6 @@ pub const MAX_NAME_CHARS: usize = 100;
 pub const MAX_PROMPT_CHARS: usize = 4000;
 pub const NEW_NAME: &str = "新規ルーティン";
 pub const NEW_TIME: &str = "09:00";
-const MAX_LAST_ROWS: i64 = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Routine {
@@ -347,12 +346,6 @@ impl Store {
                 "INSERT INTO routine_last(routine_id, at) VALUES (?1, ?2) \
                  ON CONFLICT(routine_id) DO UPDATE SET at = excluded.at",
                 params![r.id, at],
-            )?;
-            tx.execute(
-                "DELETE FROM routine_last WHERE routine_id NOT IN \
-                 (SELECT id FROM bot_routines) AND rowid NOT IN \
-                 (SELECT rowid FROM routine_last ORDER BY at DESC LIMIT ?1)",
-                params![MAX_LAST_ROWS],
             )?;
             skipped.retain(|at| last.as_deref().is_none_or(|last| last < at.as_str()));
             crate::missed::note(

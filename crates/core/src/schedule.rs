@@ -17,7 +17,6 @@ pub const MAX_SUBTASKS: usize = 10_000;
 pub const MAX_FILES: usize = 50;
 pub const NEW_TITLE: &str = "新規定時タスク";
 pub const NEW_TIME: &str = "09:00";
-const MAX_LAST_ROWS: i64 = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Schedule {
@@ -666,19 +665,12 @@ impl Store {
                  ON CONFLICT(schedule_id) DO UPDATE SET at = excluded.at",
                 params![s.id, at],
             )?;
-            tx.execute(
-                "DELETE FROM schedule_last WHERE schedule_id NOT IN \
-                 (SELECT id FROM schedules) AND rowid NOT IN \
-                 (SELECT rowid FROM schedule_last ORDER BY at DESC LIMIT ?1)",
-                params![MAX_LAST_ROWS],
-            )?;
             if !s.ai.is_empty() {
                 tx.execute(
                     "INSERT OR REPLACE INTO repeat_ai(task_id, prompt, failed, created_at) \
                      VALUES (?1, ?2, 0, ?3)",
                     params![task.id, s.ai, now_ms],
                 )?;
-                crate::repeat::trim_ai_queue(&tx)?;
             }
             crate::missed::note(
                 &tx,
