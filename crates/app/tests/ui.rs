@@ -7940,6 +7940,19 @@ fn breadcrumbs_lead_to_upper_workspaces(cx: &mut TestAppContext) {
         assert!(!has_id(cx, window, at), "{id}");
     }
     assert!(has(cx, window, "crumb-more"));
+
+    let name = cx.update(|cx| {
+        let v = view.read(cx);
+        v.workspaces
+            .iter()
+            .find(|w| w.id == hall)
+            .unwrap()
+            .name
+            .clone()
+    });
+    ui(cx, window, |window, cx| window.click("crumb-more", cx));
+    pick(cx, window, &name);
+    cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(hall.clone())));
 }
 
 fn has_id(
@@ -13834,7 +13847,7 @@ fn the_calendar_moves_by_keys_months_and_today(cx: &mut TestAppContext) {
         (2027, 3),
     );
     let shown_at = choices.iter().position(|m| *m == (2027, 3)).unwrap();
-    let ix = shown_at - 4;
+    let ix = shown_at.saturating_sub(4);
     let chosen = choices[ix];
     click(cx, ("date-month-item", ix).into());
     assert_eq!(pick(cx).unwrap().0, chosen);
@@ -13919,7 +13932,7 @@ fn an_attached_image_opens_zooms_pans_and_closes(cx: &mut TestAppContext) {
             malakt_mahoz::image_view::opened(window, cx)
         })
         .unwrap()
-        .expect("画像が開く");
+        .unwrap();
     let state = |cx: &mut TestAppContext| {
         let viewer = viewer.clone();
         cx.update_window(window, move |_, window, cx| {
@@ -14115,7 +14128,7 @@ fn the_keys_open_and_close_in_a_window_without_tasks(cx: &mut TestAppContext) {
         keys_help::open_from_menu(window, cx)
     });
     cx.run_until_parked();
-    let help = shown(cx).expect("キー操作が開く");
+    let help = shown(cx).unwrap();
     assert_eq!(cx.update(|cx| help.read(cx).place()), Place::Pomodoro);
     ui(cx, window, |window, cx| window.click("dialog-close", cx));
     assert!(shown(cx).is_none());
@@ -16132,4 +16145,170 @@ fn dragging_the_pane_border_resizes_the_panes(cx: &mut TestAppContext) {
     let after = width(cx);
     assert!(after > before + px(150.), "{before:?} → {after:?}");
     cx.update(|cx| assert!(view.read(cx).border_drag.is_none()));
+}
+
+#[gpui_kit::test]
+fn table_cells_change_priority_and_assignees_and_rows_are_selected(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, win(1600., 800.));
+    let (id, person) = cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let person = s.create_person("zcqb7stw", false)?.id;
+                let id = s.add_task_in(None, "吾輩は猫である")?.id;
+                s.add_task_in(None, "名前はまだ無い")?;
+                Ok((id, person))
+            })
+            .unwrap()
+        })
+    });
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    let row = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let v = view.read(cx);
+            v.visible.iter().position(|&i| v.tasks[i].id == id).unwrap()
+        })
+    };
+    let task = |cx: &mut TestAppContext| store(cx, |s| s.task(&id).unwrap());
+    let before = task(cx).priority;
+
+    let r = row(cx);
+    ui(cx, window, |window, cx| window.click(("prio", r), cx));
+    for key in ["down", "enter"] {
+        ui(cx, window, |window, cx| window.press(key, cx));
+    }
+    assert_ne!(task(cx).priority, before);
+
+    let r = row(cx);
+    ui(cx, window, |window, cx| window.click(("assignee", r), cx));
+    pick(cx, window, "zcqb7stw");
+    assert_eq!(task(cx).assignee_ids, [person]);
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.counts.others, 1);
+        assert!(v.visible.iter().all(|&i| v.tasks[i].id != id));
+    });
+    ui(cx, window, |window, cx| window.click("tab-others", cx));
+    let r = row(cx);
+    ui(cx, window, |window, cx| window.click(("assignee", r), cx));
+    pick(cx, window, "zcqb7stw");
+    assert!(task(cx).assignee_ids.is_empty());
+    ui(cx, window, |window, cx| window.click("tab-open", cx));
+
+    let r = row(cx);
+    ui(cx, window, |window, cx| window.click(("select", r), cx));
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.selected.len(), 1);
+        assert!(v.selected.contains(&id));
+    });
+    let r = row(cx);
+    ui(cx, window, |window, cx| window.click(("select", r), cx));
+    cx.update(|cx| assert!(view.read(cx).selected.is_empty()));
+}
+
+#[gpui_kit::test]
+fn columns_the_panel_and_the_sidebar_are_resized_by_dragging(cx: &mut TestAppContext) {
+    use malakt_mahoz::state::Column;
+    start(cx);
+    let (window, view) = open(cx, win(1600., 800.));
+    let id = cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| Ok(s.add_task_in(None, "どこで生れたか")?.id))
+                .unwrap()
+        })
+    });
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    let drag = |cx: &mut TestAppContext, id: gpui_kit::ElementId, dx: f32| {
+        ui(cx, window, |window, cx| {
+            let at = window.find(id).bounds().center();
+            let to = at + gpui_kit::point(px(dx), px(0.));
+            window.pointer_down(at, MouseButton::Left, cx);
+            window.pointer_move(to, Some(MouseButton::Left), cx);
+            window.pointer_up(to, MouseButton::Left, cx);
+        });
+    };
+
+    let due = cx.update(|cx| view.read(cx).column_width(Column::Due));
+    drag(cx, ("col-resize", Column::Due as usize).into(), -40.);
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_ne!(v.column_width(Column::Due), due);
+        assert!(v.column_resize.is_none());
+    });
+
+    let sidebar = cx.update(|cx| view.read(cx).sidebar_width);
+    drag(cx, "sidebar-resize".into(), 60.);
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert!(v.sidebar_width > sidebar, "{sidebar} → {}", v.sidebar_width);
+        assert!(!v.sidebar_resizing);
+    });
+
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.open_panel(&id, window, cx))
+    });
+    let panel = cx.update(|cx| view.read(cx).panel_width);
+    drag(cx, "panel-resize".into(), -80.);
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert!(v.panel_width > panel, "{panel} → {}", v.panel_width);
+        assert!(v.panel_resize.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn a_person_is_deleted_from_the_people_list(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| s.create_person("zcqb7stw", false)).unwrap()
+        })
+    });
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.open_people(window, cx))
+    });
+    let row = cx.update(|cx| {
+        view.read(cx)
+            .people
+            .iter()
+            .position(|p| p.name == "zcqb7stw")
+            .unwrap()
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("del-person", row), cx)
+    });
+    let left: Vec<String> = store(cx, |s| s.people().unwrap())
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert!(!left.contains(&"zcqb7stw".to_owned()), "{left:?}");
+}
+
+#[gpui_kit::test]
+fn clearing_browser_data_can_be_cancelled(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| window.click("open-settings", cx));
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Browser, window, cx)
+        })
+    });
+    ui(cx, window, |window, cx| window.click("browser-clear", cx));
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).sub_modal,
+            Some(malakt_mahoz::state::SubModal::ClearBrowser)
+        )
+    });
+    ui(cx, window, |window, cx| {
+        window.click("browser-clear-cancel", cx)
+    });
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.sub_modal, None);
+        assert_eq!(v.modal, Modal::Appearance);
+    });
 }
