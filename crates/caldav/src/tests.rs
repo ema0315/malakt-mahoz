@@ -448,3 +448,20 @@ fn assignees_merge_one_person_at_a_time_and_keep_this_app() {
         ]
     );
 }
+
+#[test]
+fn a_task_already_on_the_server_under_its_uid_is_matched_instead_of_sent_again() {
+    let mut server = Memory::new();
+    let mut app = App::default();
+    let key = app.add("日本国民は");
+    let href = format!("{CAL}uid-{key}.ics");
+    server.edit(&href, &remote_ics(&format!("uid-{key}"), "日本国民は"));
+    let out = app.sync(&mut server);
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(app.tasks.len(), 1);
+    assert_eq!(server.objects.len(), 1);
+    assert_eq!(app.items.len(), 1);
+    assert_eq!(app.items[0].key.as_deref(), Some(key.as_str()));
+    assert_eq!(app.items[0].href, href);
+    assert_eq!(puts(&server), 0);
+}

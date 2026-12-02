@@ -1736,7 +1736,7 @@ pub struct Session {
     track_waiting: Vec<String>,
     comment_mark: Option<(i64, Vec<String>)>,
     call_mark: Option<(i64, Vec<String>)>,
-    import_seen: Option<String>,
+    import_seen: Vec<String>,
     track_timer: Option<Task<()>>,
     track_retry: bool,
     auto_key: Option<(Provider, KeyState)>,
@@ -2393,7 +2393,7 @@ impl Session {
             track_waiting: Vec::new(),
             comment_mark: None,
             call_mark: None,
-            import_seen: None,
+            import_seen: Vec::new(),
             track_timer: None,
             track_retry: false,
             auto_key: None,
@@ -5961,15 +5961,16 @@ impl Session {
         if !db.unlocked {
             return;
         }
+        let now = malakt_core::now_ms();
         let Some((mark, seen)) = &self.call_mark else {
-            match db.store.latest_comment_written().and_then(|latest| {
+            match db.store.latest_comment_written(now).and_then(|latest| {
                 let seen = db.store.comments_written_since(latest)?;
-                let import = db.store.comments_imported(&[])?;
+                let import = db.store.comments_imported(&[], &[])?;
                 Ok(((latest, seen.into_iter().map(|c| c.id).collect()), import))
             }) {
                 Ok((mark, import)) => {
                     self.call_mark = Some(mark);
-                    self.import_seen = import.map(|(token, _)| token);
+                    self.import_seen = import.0;
                 }
                 Err(e) => {
                     self.error =
@@ -5986,19 +5987,23 @@ impl Session {
                 return;
             }
         };
-        let new: Vec<malakt_core::Comment> = written
-            .into_iter()
-            .filter(|c| c.created_at > mark || !seen.contains(&c.id))
-            .collect();
-        let Some(latest) = new.iter().map(|c| c.created_at).max() else {
+        if written.iter().all(|c| seen.contains(&c.id)) {
             return;
-        };
-        let mut seen = if latest == mark { seen } else { Vec::new() };
-        seen.extend(
-            new.iter()
-                .filter(|c| c.created_at == latest)
-                .map(|c| c.id.clone()),
-        );
+        }
+        let latest = written
+            .iter()
+            .map(|c| c.created_at)
+            .filter(|&at| at <= now)
+            .max()
+            .unwrap_or(mark)
+            .max(mark);
+        let (new, old): (Vec<_>, Vec<_>) = written.into_iter().partition(|c| !seen.contains(&c.id));
+        let seen = old
+            .iter()
+            .chain(&new)
+            .filter(|c| c.created_at >= latest)
+            .map(|c| c.id.clone())
+            .collect();
         self.call_mark = Some((latest, seen));
         let mine: Vec<&malakt_core::Comment> = new
             .iter()
@@ -6008,12 +6013,11 @@ impl Session {
             return;
         }
         let ids: Vec<String> = mine.iter().map(|c| c.id.clone()).collect();
-        let imported = match db.store.comments_imported(&ids) {
-            Ok(Some((token, imported))) if self.import_seen.as_ref() != Some(&token) => {
-                self.import_seen = Some(token);
+        let imported = match db.store.comments_imported(&ids, &self.import_seen) {
+            Ok((tokens, imported)) => {
+                self.import_seen = tokens;
                 imported
             }
-            Ok(_) => Vec::new(),
             Err(e) => {
                 self.error = Some(format!("bot に向けたコメントを探せませんでした: {e}").into());
                 return;

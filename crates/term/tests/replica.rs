@@ -240,3 +240,162 @@ fn a_replica_follows_a_real_shell_and_types_into_it() {
     assert_eq!(replica.snapshot(), owner.snapshot());
     assert!(owner.typed());
 }
+
+#[test]
+fn a_replica_keeps_underline_kinds_bright_colors_and_keypad_mode() {
+    let mut out = String::new();
+    out.push_str("\x1b[4:2m日本\x1b[0m \x1b[4:4m国民\x1b[0m \x1b[4:5m正当\x1b[0m\r\n");
+    out.push_str("\x1b[91;102m選挙\x1b[0m \x1b[38;5;99;48;5;17m国会\x1b[0m\r\n");
+    out.push_str("\x1b]8;id=q7;https://q7xk2mvp.example/\x1b\\代表者\r\n子孫\x1b]8;;\x1b\\\r\n");
+    out.push_str("\x1b]8;;https://q7xk2mvp.example/a\x1b\\");
+    out.push_str("\x1b=\x1b[3 q");
+    let (a, _) = replica_of(24, 6, out.as_bytes());
+    let b = same_after_dump(&a);
+    assert_eq!(b.dump(), a.dump());
+    for t in [&a, &b] {
+        t.feed(Feed::Bytes("福利".as_bytes()));
+    }
+    assert_eq!(b.snapshot(), a.snapshot());
+    assert_eq!(b.check(), a.check());
+    assert_eq!(
+        a.snapshot().cursor.map(|(_, _, caret)| caret),
+        Some(malakt_term::Caret::Underline)
+    );
+}
+
+#[test]
+fn dim_and_hidden_text_are_drawn_with_their_colors() {
+    let (t, _) = replica_of(10, 2, b"\x1b[2mD\x1b[0m\x1b[8mH\x1b[0m\x1b[41;8mR\x1b[0m");
+    let s = t.snapshot();
+    assert_eq!(s.cells[0].c, 'D');
+    assert_eq!(s.cells[0].fg, 0x8d8f93);
+    assert_eq!(s.cells[1].fg, s.cells[1].bg);
+    assert_eq!(s.cells[2].fg, 0xff7b72);
+    assert_eq!(s.cells[2].bg, 0xff7b72);
+}
+
+#[test]
+fn a_replica_is_known_and_can_be_marked_as_ended() {
+    let (t, _) = replica_of(10, 2, b"");
+    assert!(t.is_replica());
+    assert!(!t.exited());
+    t.set_exited();
+    assert!(t.exited());
+}
+
+#[test]
+fn the_wheel_is_sent_as_mouse_reports_to_a_program_that_asks() {
+    let (t, out) = replica_of(20, 5, b"\x1b[?1000h\x1b[?1006h");
+    assert!(t.mouse_mode());
+    t.wheel(2, (3, 1), &Key::default());
+    t.wheel(-1, (0, 0), &Key::default());
+    let sent: Vec<Out> = out.try_iter().collect();
+    assert_eq!(
+        sent,
+        [
+            Out::Write {
+                bytes: b"\x1b[<64;4;2M\x1b[<64;4;2M".to_vec(),
+                typed: false
+            },
+            Out::Write {
+                bytes: b"\x1b[<65;1;1M".to_vec(),
+                typed: false
+            },
+        ]
+    );
+}
+
+#[test]
+fn the_wheel_moves_the_cursor_keys_in_a_full_screen_program() {
+    let (t, out) = replica_of(20, 5, b"\x1b[?1049h\x1b[?1h");
+    t.wheel(-2, (0, 0), &Key::default());
+    let sent: Vec<Out> = out.try_iter().collect();
+    assert_eq!(
+        sent,
+        [Out::Write {
+            bytes: b"\x1bOB\x1bOB".to_vec(),
+            typed: false
+        }]
+    );
+}
+
+#[test]
+fn drags_are_reported_only_to_a_program_that_asks_for_them() {
+    let (t, out) = replica_of(20, 5, b"\x1b[?1000h\x1b[?1006h");
+    let none = Key::default();
+    assert!(t.mouse(
+        malakt_term::Button::Left,
+        malakt_term::Action::Move,
+        (1, 1),
+        &none
+    ));
+    assert!(out.try_iter().next().is_none());
+    t.feed(Feed::Bytes(b"\x1b[?1002h"));
+    assert!(t.mouse(
+        malakt_term::Button::Left,
+        malakt_term::Action::Move,
+        (1, 1),
+        &none
+    ));
+    assert!(t.mouse(
+        malakt_term::Button::Left,
+        malakt_term::Action::Release,
+        (1, 1),
+        &none
+    ));
+    let sent: Vec<Out> = out.try_iter().collect();
+    assert_eq!(
+        sent,
+        [
+            Out::Write {
+                bytes: b"\x1b[<32;2;2M".to_vec(),
+                typed: false
+            },
+            Out::Write {
+                bytes: b"\x1b[<0;2;2m".to_vec(),
+                typed: false
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_plain_letter_is_left_to_text_input_and_the_same_size_is_not_sent_again() {
+    let (t, out) = replica_of(20, 5, b"");
+    assert!(!t.key(&Key {
+        name: "a",
+        ..Default::default()
+    }));
+    t.resize(20, 5, (9, 18));
+    assert!(out.try_iter().next().is_none());
+    assert_eq!(t.size(), (20, 5));
+}
+
+#[test]
+fn two_replicas_of_one_terminal_scroll_and_select_on_their_own() {
+    let mut text = String::new();
+    for n in 0..20 {
+        text.push_str(&format!("{n}\r\n"));
+    }
+    text.push_str("国民の厳粛な信託");
+    let (owner, _) = replica_of(20, 5, text.as_bytes());
+    let dump = owner.dump();
+    let (left, _) = replica_of(dump.cols, dump.rows, &dump.bytes);
+    let (right, _) = replica_of(dump.cols, dump.rows, &dump.bytes);
+    left.scroll_to(3);
+    left.select(malakt_term::Select::Lines, (0, 0), false);
+    assert_eq!(left.scroll_lines().0, 3);
+    assert_eq!(right.scroll_lines().0, 0);
+    assert!(left.selected_text().is_some());
+    assert_eq!(right.selected_text(), None);
+    right.select_all();
+    right.clear_selection();
+    assert!(left.selected_text().is_some());
+    for t in [&left, &right] {
+        t.feed(Feed::Bytes("\r\nによる".as_bytes()));
+    }
+    assert!(right.snapshot().text().ends_with("による"));
+    left.to_bottom();
+    assert_eq!(left.snapshot().text(), right.snapshot().text());
+    assert_eq!(left.check(), right.check());
+}

@@ -66,3 +66,12 @@ mod imp {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[cfg(not(windows))]
+    #[test]
+    fn attaching_outside_windows_leaves_the_output_as_it_is() {
+        super::attach();
+    }
+}
