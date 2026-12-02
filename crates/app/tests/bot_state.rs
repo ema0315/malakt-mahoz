@@ -3760,3 +3760,85 @@ fn the_main_chat_pane_of_the_bots_window_is_closed_and_popped_out(cx: &mut TestA
     assert_eq!(current_bot(cx), b);
     assert_ne!(read(cx, |s| s.chat_id().to_owned()), kept);
 }
+
+fn a_long_chat_draws_only_the_rows_near_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let window = here.window;
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    let turns = 80;
+    cx.update(|cx| {
+        talk.update(cx, |s, cx| {
+            for i in 0..turns {
+                s.items
+                    .push(Item::User(format!("q7xk{i} 吾輩は猫である").into()));
+                s.items.push(Item::Assistant(
+                    format!("## m2v{i}\n\n名前はまだ無い。 `z9r{i}`\n\n- a1b{i}\n- c2d{i}\n- e3f{i}\n\n```\nk4p{i}\nw3n{i}\n```\n").into(),
+                ));
+            }
+            cx.notify();
+        })
+    });
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    let frame = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(33));
+        cx.run_until_parked();
+        cx.simulate_window_frame(window);
+    };
+    for _ in 0..30 {
+        frame(cx);
+    }
+    let mut chat = None;
+    ui(cx, window, |window, _| {
+        chat = Some(match here.pane {
+            Some(pane) => window
+                .within(("pane", pane as usize))
+                .find("ai-messages")
+                .bounds(),
+            None => window.find("ai-messages").bounds(),
+        })
+    });
+    let chat = chat.unwrap();
+    let rows = |cx: &mut TestAppContext, step: &mut dyn FnMut(&mut TestAppContext)| {
+        let before = malakt_mahoz::part::redraw_counts().0;
+        for _ in 0..10 {
+            step(cx);
+            frame(cx);
+        }
+        malakt_mahoz::part::redraw_counts().0 - before
+    };
+    let pane = here.chat.clone();
+    cx.update_window(window, |_, window, cx| {
+        pane.update(cx, |pane, cx| pane.focus_input(window, cx))
+    })
+    .unwrap();
+    frame(cx);
+    let typed = rows(cx, &mut |cx| {
+        cx.update_window(window, |_, window, cx| window.input("q", cx))
+            .unwrap();
+    });
+    let scrolled = rows(cx, &mut |cx| {
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_event(
+                gpui_kit::PlatformInput::Scroll(gpui_kit::ScrollEvent {
+                    position: chat.center(),
+                    delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(60.))),
+                    ..Default::default()
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+    });
+    let whole = 10 * 2 * turns as u64;
+    assert!(typed * 4 < whole, "{spot:?}: {typed}");
+    assert!(scrolled * 4 < whole, "{spot:?}: {scrolled}");
+}
+every_place!(
+    every_place_a_long_chat_draws_only_the_rows_near,
+    a_long_chat_draws_only_the_rows_near_here
+);

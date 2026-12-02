@@ -222,6 +222,7 @@ pub struct Rows<V: 'static> {
     rows: Vec<Entity<Row<V>>>,
     epoch: u64,
     all: bool,
+    fresh: bool,
     seen_full: u64,
     shown: usize,
     measured: Rc<std::cell::RefCell<Measured>>,
@@ -230,6 +231,8 @@ pub struct Rows<V: 'static> {
     offset: Pixels,
     last_viewport: Option<Bounds<Pixels>>,
     force: std::collections::HashSet<usize>,
+    spaced: Vec<usize>,
+    owner: Option<EntityId>,
 }
 
 impl<V: 'static> Default for Rows<V> {
@@ -238,6 +241,7 @@ impl<V: 'static> Default for Rows<V> {
             rows: Vec::new(),
             epoch: 0,
             all: true,
+            fresh: true,
             seen_full: FULL.with(Cell::get),
             shown: 0,
             measured: Default::default(),
@@ -246,6 +250,8 @@ impl<V: 'static> Default for Rows<V> {
             offset: px(0.),
             last_viewport: None,
             force: Default::default(),
+            spaced: Vec::new(),
+            owner: None,
         }
     }
 }
@@ -267,17 +273,23 @@ impl<V: 'static> Rows<V> {
             self.epoch += 1;
         }
         self.shown = 0;
+        self.spaced.clear();
         let viewport = viewport.filter(|v| v.size.width > px(0.) && v.size.height > px(0.));
         let last = std::mem::replace(&mut self.last_viewport, viewport);
         let same_width = last
             .zip(viewport)
             .is_some_and(|(a, b)| a.size.width == b.size.width);
-        let fresh = self.measured.borrow().0 == self.epoch;
-        self.near = viewport.filter(|_| same_width && fresh);
+        let fresh = std::mem::take(&mut self.fresh);
+        self.near = viewport.filter(|_| same_width && !fresh);
     }
 
     pub fn redraw(&mut self) {
         self.all = true;
+    }
+
+    pub fn redraw_every_row(&mut self) {
+        self.all = true;
+        self.fresh = true;
     }
 
     pub fn redraw_from(&mut self, item: usize, cx: &mut App) {
@@ -300,8 +312,10 @@ impl<V: 'static> Rows<V> {
         draw: RowDraw<V>,
         cx: &mut Context<V>,
     ) -> AnyElement {
+        self.owner = Some(cx.entity_id());
         if let Some(space) = self.far(ix, key, cx) {
             self.shown = self.shown.max(ix + 1);
+            self.spaced.push(ix);
             return space;
         }
         self.force.remove(&ix);
@@ -348,13 +362,26 @@ impl<V: 'static> Rows<V> {
     pub fn list(&self, rows: Vec<AnyElement>) -> Div {
         let measured = self.measured.clone();
         let (epoch, scroll, offset) = (self.epoch, self.scroll.clone(), self.offset);
+        let (spaced, owner) = (self.spaced.clone(), self.owner);
         div()
             .flex()
             .flex_col()
             .w_full()
             .children(rows)
-            .on_children_prepainted(move |bounds, _, _| {
+            .on_children_prepainted(move |bounds, _, cx| {
                 let at = scroll.as_ref().map_or(offset, |s| s.offset().y);
+                let seen = scroll
+                    .as_ref()
+                    .map(ScrollHandle::bounds)
+                    .is_some_and(|seen| {
+                        spaced
+                            .iter()
+                            .filter_map(|ix| bounds.get(*ix))
+                            .any(|space| space.bottom() > seen.top() && space.top() < seen.bottom())
+                    });
+                if let Some(owner) = owner.filter(|_| seen) {
+                    cx.defer(move |cx| cx.notify(owner));
+                }
                 *measured.borrow_mut() = (epoch, at, bounds)
             })
     }
@@ -787,5 +814,53 @@ mod tests {
             .unwrap();
         next_list_frame(cx, window);
         assert_eq!(*drawn.borrow(), vec![0, 1, 2]);
+    }
+
+    #[gpui_kit::test]
+    fn an_owner_change_draws_only_the_rows_near_the_viewport(cx: &mut TestAppContext) {
+        let (window, drawn, _) = open_list(cx);
+        let viewport = Some(gpui_kit::Bounds::new(
+            gpui_kit::point(px(0.), px(0.)),
+            gpui_kit::size(px(100.), px(10.)),
+        ));
+        drawn.borrow_mut().clear();
+        window
+            .update(cx, |l, _, cx| {
+                l.heights = vec![10.; 12];
+                l.viewport = viewport;
+                cx.notify();
+            })
+            .unwrap();
+        next_list_frame(cx, window);
+        assert_eq!(drawn.borrow().len(), 12);
+
+        drawn.borrow_mut().clear();
+        window.update(cx, |_, _, cx| cx.notify()).unwrap();
+        next_list_frame(cx, window);
+        assert_eq!(*drawn.borrow(), vec![0, 1, 2]);
+        let bottom = window
+            .update(cx, |l, _, _| *l.rows.measured.borrow().2.last().unwrap())
+            .unwrap();
+        assert_eq!(f32::from(bottom.top()), 110.);
+
+        drawn.borrow_mut().clear();
+        window
+            .update(cx, |l, _, cx| {
+                l.viewport = viewport.map(|v| v + gpui_kit::point(px(0.), px(100.)));
+                cx.notify();
+            })
+            .unwrap();
+        next_list_frame(cx, window);
+        assert_eq!(*drawn.borrow(), vec![8, 9, 10, 11]);
+
+        drawn.borrow_mut().clear();
+        window
+            .update(cx, |l, _, cx| {
+                l.rows.redraw_every_row();
+                cx.notify();
+            })
+            .unwrap();
+        next_list_frame(cx, window);
+        assert_eq!(drawn.borrow().len(), 12);
     }
 }

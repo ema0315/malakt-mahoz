@@ -566,7 +566,9 @@ fn the_chat_has_a_scrollbar(cx: &mut TestAppContext) {
     let shown = |cx: &mut TestAppContext, n: usize| {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            window.find(("ai-user", n)).visible()
+            window
+                .try_find(("ai-user", n))
+                .is_some_and(|row| row.visible())
         })
         .unwrap()
     };
