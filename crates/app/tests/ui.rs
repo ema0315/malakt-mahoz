@@ -13885,9 +13885,23 @@ fn history_names_the_parent_and_splits_long_descriptions(cx: &mut TestAppContext
 
     ui(cx, window, |window, cx| window.click("history", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::History));
+    let last_field = cx.update(|cx| {
+        let entries =
+            malakt_core::history::entries(&view.read(cx).detail.as_ref().unwrap().changes);
+        let newest = entries.last().unwrap();
+        assert_eq!(
+            newest.changes.last().unwrap().new_value,
+            "によるもので\nその権威は"
+        );
+        newest.changes.len() - 1
+    });
     ui(cx, window, |window, _| {
-        assert!(window.find("history-0-2-0-before").visible());
-        assert!(window.find("history-0-2-0-after").visible());
+        assert!(window
+            .find(format!("history-0-{last_field}-0-before"))
+            .visible());
+        assert!(window
+            .find(format!("history-0-{last_field}-0-after"))
+            .visible());
     });
 }
 
