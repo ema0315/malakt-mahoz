@@ -76,6 +76,7 @@ struct Sessions {
     windows: Vec<(ViewRef, WindowState)>,
     quitting: bool,
     main: Option<(EntityId, AnyWindowHandle)>,
+    tucked: Vec<AnyWindowHandle>,
     unsaved: bool,
     waiting: bool,
 }
@@ -115,20 +116,37 @@ pub fn quitting(cx: &mut App) {
     crate::ai::flush(cx);
 }
 
-pub(crate) fn set_main(view: EntityId, window: AnyWindowHandle, cx: &mut App) {
+pub(crate) fn set_main(view: EntityId, window: AnyWindowHandle, cx: &mut App) -> bool {
     if ipc::is_child(cx) {
-        return;
+        return false;
     }
     let sessions = cx.default_global::<Sessions>();
-    if sessions.main.is_none() {
-        sessions.main = Some((view, window));
+    if sessions.main.is_some() {
+        return false;
     }
+    sessions.main = Some((view, window));
+    true
 }
 
 pub fn main_window(cx: &App) -> Option<AnyWindowHandle> {
     cx.try_global::<Sessions>()
         .and_then(|sessions| sessions.main)
         .map(|(_, window)| window)
+}
+
+pub fn tuck(windows: Vec<AnyWindowHandle>, cx: &mut App) -> Vec<AnyWindowHandle> {
+    let sessions = cx.default_global::<Sessions>();
+    if !sessions.tucked.is_empty() {
+        return Vec::new();
+    }
+    sessions.tucked = windows;
+    sessions.tucked.clone()
+}
+
+pub fn untuck(cx: &mut App) -> Vec<AnyWindowHandle> {
+    let open = cx.windows();
+    let tucked = std::mem::take(&mut cx.default_global::<Sessions>().tucked);
+    tucked.into_iter().filter(|w| open.contains(w)).collect()
 }
 
 pub fn main_closed(cx: &mut App) -> bool {
