@@ -593,3 +593,28 @@ fn an_error_closes_with_its_button(cx: &mut TestAppContext) {
     });
     cx.update(|cx| assert!(timer::shared(cx).read(cx).error.is_none()));
 }
+
+#[gpui_kit::test]
+fn the_jacket_face_reads_what_is_playing(cx: &mut TestAppContext) {
+    use malakt_core::face::Face;
+    use malakt_mahoz::now_playing::NowPlayingReader;
+    start(cx);
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    cx.update(|cx| {
+        cx.set_global(NowPlayingReader(std::sync::Arc::new(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(None)
+        })));
+        timer::shared(cx).update(cx, |s, cx| s.set_face(Face::Jacket, cx));
+    });
+    open(cx);
+    cx.update(|cx| timer::open(cx).unwrap());
+    cx.run_until_parked();
+    let first = asked.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(first > 0);
+    cx.executor()
+        .advance_clock(malakt_mahoz::now_playing::EVERY);
+    cx.run_until_parked();
+    assert!(asked.load(std::sync::atomic::Ordering::SeqCst) > first);
+}

@@ -1919,6 +1919,40 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn cancel_on_the_calendar_list_adds_nothing(cx: &mut TestAppContext) {
+        let asked = start(cx);
+        asked.fetch_add(1, Ordering::SeqCst);
+        let (window, view) = open(cx);
+        add_other(cx, window, &view);
+        let settings = settings(cx, &view);
+        cx.update(|cx| {
+            let pending = settings.read(cx).pending.as_ref().unwrap();
+            let found: Vec<_> = pending
+                .found
+                .calendars
+                .iter()
+                .map(|c| (c.name.clone(), c.read_only))
+                .collect();
+            assert_eq!(
+                found,
+                [
+                    ("h4xq7mzd".to_owned(), false),
+                    ("t9wk2ncs".to_owned(), true)
+                ]
+            );
+        });
+        ui(cx, window, |window, _| {
+            assert!(window.find(("caldav-new-on", 1usize)).visible())
+        });
+        ui(cx, window, |window, cx| window.click("caldav-cancel", cx));
+        cx.update(|cx| {
+            assert!(settings.read(cx).pending.is_none());
+            let store = &crate::db::shared(cx).read(cx).store;
+            assert!(store.caldav_accounts().unwrap().is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
     fn the_same_account_is_not_added_twice(cx: &mut TestAppContext) {
         start(cx);
         let (window, view) = open(cx);

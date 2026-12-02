@@ -4491,27 +4491,19 @@ impl MainView {
         cx: &mut Context<Self>,
         done: fn(&mut Self, &mut Context<Self>),
     ) {
-        if self.verifying(cx) {
-            return;
-        }
         let verify = cx.global::<Passkey>().0.clone();
         let request = passkey::Request {
             app: crate::APP_NAME.into(),
             action: action.into(),
             window: passkey::native_window(window),
         };
+        if !crate::db::begin_verifying(cx) {
+            return;
+        }
         self.error = None;
-        let db = self.db.clone();
-        db.update(cx, |db, cx| {
-            db.verifying = true;
-            cx.notify();
-        });
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move { verify(request) }).await;
-            db.update(cx, |db, cx| {
-                db.verifying = false;
-                cx.notify();
-            });
+            cx.update(crate::db::end_verifying);
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => done(this, cx),

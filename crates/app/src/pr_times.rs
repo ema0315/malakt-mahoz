@@ -242,3 +242,33 @@ fn read_with_gh(url: &str) -> Result<github::PrTimes, ReadError> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+    use malakt_core::Store;
+
+    use super::PrSync;
+
+    #[gpui_kit::test]
+    fn the_tick_waits_for_the_refresh_time_and_a_settled_change(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::init(Store::open_in_memory().unwrap(), cx));
+        cx.update(|cx| super::read_now(None, cx));
+        cx.run_until_parked();
+        let last = cx.update(|cx| {
+            let sync = cx.global::<PrSync>();
+            assert!(!sync.running);
+            sync.last.unwrap()
+        });
+        cx.update(super::tick);
+        cx.update(|cx| assert_eq!(cx.global::<PrSync>().last, Some(last)));
+        cx.update(super::nudge);
+        cx.update(super::tick);
+        cx.update(|cx| {
+            let sync = cx.global::<PrSync>();
+            assert_eq!(sync.last, Some(last));
+            assert!(sync.dirty.is_some());
+            assert!(!sync.running);
+        });
+    }
+}

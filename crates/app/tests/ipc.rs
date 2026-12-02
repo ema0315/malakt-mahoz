@@ -486,3 +486,65 @@ fn the_mcp_server_writes_its_process_number_and_clears_it() {
     mcp::forget_pid();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
 }
+
+#[gpui_kit::test]
+fn fields_marked_twice_are_sent_together(a: &mut TestAppContext, b: &mut TestAppContext) {
+    let (owner, copy) = connect(a, b);
+    a.update(|cx| {
+        owner.update(cx, |c, _| {
+            c.name = "k2wd7qhs".into();
+            c.count = 5;
+            c.items = vec!["m4zr8ytc".into()];
+        });
+        ipc::mark_fields("counter", &["name"], cx);
+        ipc::mark_fields("counter", &["count"], cx);
+    });
+    a.run_until_parked();
+    b.run_until_parked();
+    b.read(|cx| {
+        let copy = copy.read(cx);
+        assert_eq!(copy.name, "k2wd7qhs");
+        assert_eq!(copy.count, 5);
+        assert!(copy.items.is_empty());
+    });
+}
+
+#[gpui_kit::test]
+fn a_mirror_made_after_events_gets_them_after_the_state(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let owner = a.update(|cx| {
+        let owner = cx.new(|_| Counter {
+            count: 3,
+            ..Default::default()
+        });
+        ipc::share("counter", &owner, cx);
+        owner
+    });
+    let ((to_child, parent_in), (to_parent, child_in)) = ipc::wire::pair();
+    let me = a.update(|cx| ipc::add_child(to_child, parent_in, cx));
+    b.update(|cx| ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
+    a.run_until_parked();
+    b.run_until_parked();
+    a.update(|cx| {
+        owner.update(cx, |c, cx| {
+            c.count = 4;
+            cx.notify();
+        });
+        ipc::send_event("counter", "p6jn3bxw".into(), cx);
+    });
+    a.run_until_parked();
+    b.run_until_parked();
+    let copy = b.update(|cx| {
+        let copy = cx.new(|_| Counter::default());
+        ipc::mirror("counter", &copy, cx);
+        copy
+    });
+    b.run_until_parked();
+    b.read(|cx| {
+        let copy = copy.read(cx);
+        assert_eq!(copy.count, 4);
+        assert_eq!(copy.tail, "p6jn3bxw");
+    });
+}
