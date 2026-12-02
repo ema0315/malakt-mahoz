@@ -610,6 +610,7 @@ pub struct AiPane {
     browser: Entity<crate::browser::BrowserPane>,
     pub shell_wide: bool,
     bar_pressed: bool,
+    strip_pressed: bool,
     window_title: SharedString,
     asking: SharedString,
     reacting: Option<usize>,
@@ -1082,6 +1083,7 @@ impl AiPane {
             run_open: None,
             resize: None,
             bar_pressed: false,
+            strip_pressed: false,
             hosted: false,
             window_title: SharedString::default(),
             asking: SharedString::default(),
@@ -6575,7 +6577,7 @@ impl AiPane {
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.background)
-            .child(self.render_term_tabs(cx))
+            .child(self.render_term_tabs(detached, cx))
             .when(running && on_ai, |d| {
                 d.child(feel::gloss(
                     icon_button("ai-shell-kill", "square", "強制終了（Ctrl+C）")
@@ -6947,7 +6949,7 @@ impl AiPane {
             .into_any_element()
     }
 
-    fn render_term_tabs(&self, cx: &mut Context<Self>) -> Div {
+    fn render_term_tabs(&self, grip: bool, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let shared = term::shared(cx);
         let terms = shared.read(cx);
@@ -7051,7 +7053,7 @@ impl AiPane {
         });
         let mut tabs = row()
             .id("term-tabs")
-            .flex_auto()
+            .flex_initial()
             .min_w_0()
             .gap_1()
             .overflow_x_scroll()
@@ -7160,12 +7162,14 @@ impl AiPane {
         row()
             .flex_1()
             .min_w_0()
+            .h_full()
             .gap_0p5()
             .child(
                 row()
                     .id("term-tab-area")
                     .flex_1()
                     .min_w_0()
+                    .h_full()
                     .gap_1p5()
                     .relative()
                     .child({
@@ -7179,7 +7183,9 @@ impl AiPane {
                     })
                     .children(ai_tab)
                     .child(tabs)
-                    .child(crate::scroll::bar_x("term-tabs", &self.tab_scroll)),
+                    .when(grip, |d| d.child(self.render_strip_grip(cx)))
+                    .child(crate::scroll::bar_x("term-tabs", &self.tab_scroll))
+                    .test_support(),
             )
             .child(feel::gloss(
                 button("term-new")
@@ -7293,6 +7299,53 @@ impl AiPane {
                     },
                 ))
             })
+    }
+}
+
+impl AiPane {
+    fn render_strip_grip(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("term-strip-grip")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .when(cfg!(target_os = "windows"), |d| {
+                d.window_control_area(WindowControlArea::Drag)
+            })
+            .when(!cfg!(target_os = "windows"), |d| {
+                d.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                        if event.click_count == 2 {
+                            if cfg!(target_os = "macos") {
+                                window.titlebar_double_click();
+                            } else {
+                                window.zoom_window();
+                            }
+                            return;
+                        }
+                        this.strip_pressed = true;
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.strip_pressed = false),
+                )
+                .on_mouse_move(cx.listener(
+                    |this, event: &MouseMoveEvent, window, _| {
+                        if !this.strip_pressed {
+                            return;
+                        }
+                        this.strip_pressed = false;
+                        if event.pressed_button == Some(MouseButton::Left) {
+                            window.start_window_move();
+                        }
+                    },
+                ))
+            })
+            .test_support()
+            .into_any_element()
     }
 }
 

@@ -1300,6 +1300,34 @@ every_shell_place!(
     a_shell_works_here
 );
 
+fn the_tab_strip_grips_only_a_shell_window(cx: &mut TestAppContext, spot: ShellSpot) {
+    let (window, mut on) = shell_place(cx, spot);
+    let cx = &mut on;
+    ui(cx, window, |window, cx| window.click("term-new", cx));
+    let own_window = matches!(spot, ShellSpot::Window | ShellSpot::Child);
+    ui(cx, window, |window, _| {
+        let Some(grip) = window.try_find("term-strip-grip") else {
+            assert!(!own_window);
+            return;
+        };
+        assert!(own_window);
+        let grip = grip.bounds();
+        let area = window.find("term-tab-area").bounds();
+        let tabs = window.find("term-tabs").bounds();
+        let tab = window.find(("term-tab", 1usize)).bounds();
+        assert!(tab.right() <= tabs.right());
+        assert!(grip.left() >= tabs.right());
+        assert_eq!(grip.right(), area.right());
+        assert_eq!(grip.size.height, area.size.height);
+        assert!(grip.size.width > area.size.width / 2.);
+        assert!(grip.size.height > tab.size.height);
+    });
+}
+every_shell_place!(
+    every_shell_place_grips_the_tab_strip_only_in_its_own_window,
+    the_tab_strip_grips_only_a_shell_window
+);
+
 fn start_child(a: &mut TestAppContext, b: &mut TestAppContext) -> AnyWindowHandle {
     let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
     let me = a.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
