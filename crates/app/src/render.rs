@@ -11795,7 +11795,7 @@ impl MainView {
                     .child(content)
                     .children(panel),
             )
-            .children(self.render_modal(cx))
+            .children(unlocked.then(|| self.render_modal(cx)).flatten())
             .children(self.render_closing_dialog(cx))
             .when_some(
                 self.error

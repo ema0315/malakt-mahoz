@@ -4283,6 +4283,63 @@ fn a_task_chip_in_a_chat_window_opens_the_task_in_that_window(cx: &mut TestAppCo
     let here = frame_of(cx, chat_window);
     cx.update(|cx| assert_eq!(here.read(cx).panel.as_deref(), Some(task.as_str())));
     cx.update(|cx| assert_eq!(view.read(cx).panel, None));
+
+    ui(cx, chat_window, |window, cx| {
+        window.click("detail-menu", cx)
+    });
+    pick_item(cx, chat_window, "右に分割して出す");
+    cx.run_until_parked();
+    ui(cx, chat_window, |_, _| {});
+    cx.update(|cx| assert_eq!(here.read(cx).panel, None));
+    let panes = cx
+        .update_window(chat_window, |_, window, cx| {
+            malakt_mahoz::window_pane(window, cx).and_then(|pane| pane.read(cx).panes())
+        })
+        .unwrap()
+        .expect("横に並べたペイン");
+    let shown: Vec<Option<String>> = cx.update(|cx| {
+        panes
+            .read(cx)
+            .children
+            .values()
+            .filter(|child| child.read(cx).task_pane)
+            .map(|child| child.read(cx).panel.clone())
+            .collect()
+    });
+    assert_eq!(shown, vec![Some(task.clone())]);
+    ui(cx, chat_window, |window, _| {
+        assert!(window.within("panes").find("close-panel").visible());
+    });
+}
+
+#[gpui_kit::test]
+fn a_workspace_chip_in_a_chat_window_opens_the_workspace_in_a_task_window(cx: &mut TestAppContext) {
+    use malakt_mahoz::state::Nav;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let event = event_workspace(cx);
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(text_reply("はい"));
+    say(
+        cx,
+        window,
+        &pane,
+        &format!("{} を維持し", malakt_core::wslink::url(&event)),
+    );
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    menu(cx, window, 2);
+    let chat_window = read(cx, |s| s.chat_window)
+        .map(|at| handle(cx, at))
+        .expect("詔勅を排除する日本国民は恒久");
+    ui(cx, chat_window, |_, _| {});
+    cx.update(|cx| assert_ne!(view.read(cx).nav, Nav::Workspace(event.clone())));
+    ui(cx, chat_window, |window, cx| {
+        window.click(("ai-ref", 0usize), cx)
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(event.clone())));
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(window));
 }
 
 #[gpui_kit::test]

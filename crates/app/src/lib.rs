@@ -459,11 +459,17 @@ pub(crate) fn in_main(
         .root::<gpui_kit::base::Root>()
         .flatten()
         .and_then(|root| root.read(cx).view().clone().downcast::<MainView>().ok());
-    if let Some(main) = here {
+    if let Some(main) = here.filter(|main| op.shows_in(main.read(cx))) {
         main.update(cx, |main, cx| op.run(main, window, cx));
         return;
     }
     in_recent_task_window(&op, cx);
+}
+
+impl MainOp {
+    fn shows_in(&self, main: &MainView) -> bool {
+        main.hosted.is_none() || !matches!(self, MainOp::OpenWorkspace(_))
+    }
 }
 
 fn in_recent_task_window(op: &MainOp, cx: &mut App) {
@@ -471,7 +477,7 @@ fn in_recent_task_window(op: &MainOp, cx: &mut App) {
         let Some(main) = main_view_in(handle, cx) else {
             continue;
         };
-        if main.read(cx).bots_window {
+        if main.read(cx).bots_window || main.read(cx).hosted.is_some() {
             continue;
         }
         let _ = handle.update(cx, |_, window, cx| {
@@ -479,6 +485,25 @@ fn in_recent_task_window(op: &MainOp, cx: &mut App) {
             window.activate_window();
         });
         return;
+    }
+    let state = match op {
+        MainOp::OpenWorkspace(id) => session::WindowState {
+            nav: format!("ws:{id}"),
+            ..session::WindowState::default()
+        },
+        MainOp::OpenTask(id) => session::WindowState {
+            panel: Some(id.clone()),
+            ..session::WindowState::default()
+        },
+        MainOp::OpenComment(_) | MainOp::ViewAttachment(_) => return,
+    };
+    if let Err(err) = open_main_window_anywhere(Some(state), cx) {
+        ai::shared(cx).update(cx, |s, cx| {
+            s.set_error(
+                Some(format!("タスクの画面のウィンドウを開けませんでした: {err}").into()),
+                cx,
+            )
+        });
     }
 }
 

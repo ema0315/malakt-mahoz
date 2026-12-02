@@ -8422,12 +8422,17 @@ fn a_locked_bots_window_unlocks_by_itself(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let view = frame_of(cx, bots);
     enable_lock(cx);
+    ui(cx, bots, |window, cx| window.click("open-notices", cx));
+    ui(cx, bots, |window, _| {
+        assert!(window.find("dialog-close").visible());
+    });
     cx.update(db::lock_now);
     cx.run_until_parked();
     ui(cx, bots, |window, _| {
         assert!(window.find("unlock").visible());
         assert!(window.try_find("ai-input").is_none());
         assert!(window.try_find("open-settings").is_none());
+        assert!(window.try_find("dialog").is_none());
     });
     passkey(cx, Ok(()));
     ui(cx, bots, |window, cx| window.click("unlock", cx));
