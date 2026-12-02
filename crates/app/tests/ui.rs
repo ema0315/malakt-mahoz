@@ -16906,6 +16906,7 @@ fn settings_pages_list_their_sections_and_ai_sections_name_their_group() {
     assert_eq!(CustomizeSection::AiBots.ai_group(), Some(AiGroup::Bots));
     assert_eq!(CustomizeSection::AiGithub.ai_group(), Some(AiGroup::Github));
     assert_eq!(CustomizeSection::Theme.ai_group(), None);
+}
 
 fn quads_over_the_last_card_corner(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<f32> {
     cx.update_window(window, |_, window, _| {
