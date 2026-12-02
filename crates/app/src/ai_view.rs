@@ -22,6 +22,7 @@ use crate::ai::{
     Session, ShellPlace, ShownFile, ShownRef, ToolState,
 };
 use crate::ai_pick::{AiPicker, Kind, PickerEvent};
+use crate::chat_spot::Spot;
 use crate::db::{self, Db};
 use crate::feel::{self, Grip, Lit};
 use crate::render::{app_icon, file_icon, remove_x, workspace_icon};
@@ -665,6 +666,7 @@ pub struct AiPane {
     seen_tail: (usize, bool),
     seen_streamed: usize,
     stream_follow: Option<Pixels>,
+    spot: crate::chat_spot::Held,
     md_cache:
         std::cell::RefCell<std::collections::HashMap<usize, (SharedString, SharedString, bool)>>,
     tray_mark: u64,
@@ -937,6 +939,11 @@ impl AiPane {
                     }
                 },
             ),
+            cx.on_release(|this, cx| this.keep_spot(cx)),
+            cx.on_app_quit(|this, cx| {
+                this.keep_spot(cx);
+                async {}
+            }),
             cx.on_release({
                 let me = cx.entity_id();
                 move |this, cx| {
@@ -1099,6 +1106,7 @@ impl AiPane {
             seen_tail: (0, false),
             seen_streamed: 0,
             stream_follow: None,
+            spot: Default::default(),
             md_cache: Default::default(),
             tray_mark: 0,
             _subscriptions: subscriptions,
@@ -1413,6 +1421,8 @@ impl AiPane {
         let grew = tail.0 > self.seen_tail.0 || (tail.1 && !self.seen_tail.1);
         self.seen_tail = tail;
         let streamed = session.streaming.as_ref().map_or(0, String::len);
+        self.follow_chat(cx);
+        let restoring = self.spot.restoring.is_some();
         let offset = self.chat_scroll.offset().y;
         let follow = match self.stream_follow {
             Some(before) => offset <= before + px(4.),
@@ -1421,12 +1431,12 @@ impl AiPane {
         let writing = streamed > self.seen_streamed && follow;
         self.seen_streamed = streamed;
         self.stream_follow = (streamed > 0 && follow).then_some(offset);
-        if items != self.seen || grew || writing {
+        if (items != self.seen && !restoring) || grew || writing {
             self.chat_scroll.scroll_to_bottom();
         }
         if streamed > 0 {
             self.rows.borrow().let_the_end_go();
-        } else if items != self.seen || grew {
+        } else if (items != self.seen && !restoring) || grew {
             self.rows.borrow().keep_the_end_in_view();
         }
         if items < self.seen {
@@ -1441,6 +1451,170 @@ impl AiPane {
         }
         self.seen = items;
         self.follow_shell(cx);
+    }
+
+    fn follow_chat(&mut self, cx: &mut Context<Self>) -> bool {
+        let chat = self.session.read(cx).chat_id().to_owned();
+        if chat == self.spot.chat {
+            return false;
+        }
+        self.keep_spot(cx);
+        let read = self
+            .db
+            .read(cx)
+            .store
+            .setting(&crate::chat_spot::key(&chat));
+        let saved = match read {
+            Ok(text) => text.map(|t| Spot::read(Some(&t))),
+            Err(e) => {
+                self.spot_error(
+                    format!("チャットのスクロール位置を読めませんでした: {e}"),
+                    cx,
+                );
+                None
+            }
+        };
+        self.spot = crate::chat_spot::Held {
+            chat,
+            saved,
+            ..Default::default()
+        };
+        match saved.unwrap_or(Spot::Bottom) {
+            Spot::Bottom => {
+                self.chat_scroll.scroll_to_bottom();
+                self.rows.borrow().keep_the_end_in_view();
+            }
+            Spot::Row { row, below, top } => {
+                self.rows.borrow().let_the_end_go();
+                self.chat_scroll
+                    .set_offset(point(px(0.), gpui_kit::px(-top)));
+                self.spot.restoring = Some(crate::chat_spot::Restore::new(row, below));
+            }
+        }
+        true
+    }
+
+    fn spot_error(&self, error: String, cx: &mut App) {
+        self.session
+            .update(cx, |s, cx| s.set_error(Some(error.into()), cx));
+    }
+
+    pub fn chat_spot(&self, cx: &App) -> Option<Spot> {
+        let size = self.chat_scroll.bounds().size;
+        if size.width <= px(0.) || size.height <= px(0.) {
+            return None;
+        }
+        let offset = self.chat_scroll.offset().y;
+        if crate::chat_spot::at_bottom(offset, self.chat_scroll.max_offset().y) {
+            return Some(Spot::Bottom);
+        }
+        let (row, below) = self.rows.borrow().anchor(offset, cx)?;
+        Some(Spot::Row {
+            row,
+            below: below.into(),
+            top: (-offset).into(),
+        })
+    }
+
+    fn keep_spot(&mut self, cx: &mut App) {
+        if self.spot.chat.is_empty() || self.spot.restoring.is_some() {
+            return;
+        }
+        let Some(now) = self.chat_spot(cx) else {
+            return;
+        };
+        if !self.spot.changed(now) {
+            return;
+        }
+        let key = crate::chat_spot::key(&self.spot.chat);
+        let result = self
+            .db
+            .update(cx, |db, _| db.store.set_setting(&key, Some(&now.json())));
+        match result {
+            Ok(()) => self.spot.saved = Some(now),
+            Err(e) => self.spot_error(
+                format!("チャットのスクロール位置を保存できませんでした: {e}"),
+                cx,
+            ),
+        }
+    }
+
+    fn place_spot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_chat(cx);
+        let shown = !self.session.read(cx).shown_items().is_empty();
+        if let Some(mut restore) = self.spot.restoring.filter(|_| shown) {
+            let now = self.chat_scroll.offset().y;
+            let found = self
+                .rows
+                .borrow()
+                .offset_of(restore.row, gpui_kit::px(restore.below), cx);
+            let (target, going) = restore.step(now.into(), found.map(f32::from));
+            if let Some(y) = target {
+                self.chat_scroll.set_offset(point(px(0.), gpui_kit::px(y)));
+            }
+            self.spot.restoring = going.then_some(restore);
+            if going {
+                window.request_animation_frame();
+            }
+        }
+        let y = self.chat_scroll.offset().y;
+        if self.spot.seen.replace(y).is_some_and(|seen| seen != y) {
+            self.spot.moves += 1;
+            self.wait_spot(cx);
+        }
+    }
+
+    fn to_bottom_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let offset = self.chat_scroll.offset().y;
+        if crate::chat_spot::at_bottom(offset, self.chat_scroll.max_offset().y) {
+            return None;
+        }
+        let button = round_button("ai-to-bottom", "arrow-down", "一番下へ", cx)
+            .elevate(Elevation::Mid, cx)
+            .on_click(cx.listener(|this, _, _, cx| this.chat_to_bottom(cx)));
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_3()
+                .flex()
+                .justify_center()
+                .child(feel::gloss_round(button))
+                .with_animation("ai-to-bottom-in", appear(), |el, delta| {
+                    el.opacity(delta).mb(px(8. * (1. - delta)))
+                })
+                .into_any_element(),
+        )
+    }
+
+    pub fn chat_to_bottom(&mut self, cx: &mut Context<Self>) {
+        self.chat_scroll.scroll_to_bottom();
+        self.rows.borrow().keep_the_end_in_view();
+        cx.notify();
+    }
+
+    fn wait_spot(&mut self, cx: &mut Context<Self>) {
+        if self.spot.waiting.is_some() {
+            return;
+        }
+        self.spot.waiting = Some(cx.spawn(async move |this, cx| loop {
+            let Ok(before) = this.read_with(cx, |this, _| this.spot.moves) else {
+                return;
+            };
+            cx.background_executor().timer(crate::chat_spot::REST).await;
+            let rested = this.update(cx, |this, cx| {
+                let rested = this.spot.moves == before;
+                if rested {
+                    this.spot.waiting = None;
+                    this.keep_spot(cx);
+                }
+                rested
+            });
+            if rested.unwrap_or(true) {
+                return;
+            }
+        }));
     }
 
     fn follow_shell(&mut self, cx: &App) {
@@ -5149,7 +5323,8 @@ impl AiPane {
                             .child(list)
                             .test_support(),
                     )
-                    .child(self.chat_bar.clone()),
+                    .child(self.chat_bar.clone())
+                    .children(self.to_bottom_button(cx)),
             )
             .children(pending)
             .child(
@@ -6634,6 +6809,7 @@ impl AiPane {
                     .update(cx, |s, cx| s.set_error(Some(error.into()), cx)),
             }
         }
+        self.place_spot(window, cx);
         if self.mode == PaneMode::ChatWindow {
             let (bot, pane) = crate::bot_focus::of_chat_window(self, cx);
             crate::bot_focus::report(bot, pane, window, cx);

@@ -449,6 +449,41 @@ impl<V: 'static> Rows<V> {
             })
     }
 
+    fn content_tops(&self, cx: &App) -> Option<Vec<(usize, Pixels, Pixels)>> {
+        let viewport = self.last_viewport?;
+        let measured = self.measured.borrow();
+        let origin = viewport.top() + measured.1;
+        Some(
+            measured
+                .2
+                .iter()
+                .zip(&self.rows)
+                .map(|(bounds, row)| {
+                    (
+                        row.read(cx).key,
+                        bounds.top() - origin,
+                        bounds.bottom() - origin,
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    pub fn anchor(&self, offset: Pixels, cx: &App) -> Option<(usize, Pixels)> {
+        let seen = -offset;
+        self.content_tops(cx)?
+            .into_iter()
+            .find(|(_, _, bottom)| *bottom > seen)
+            .map(|(key, top, _)| (key, seen - top))
+    }
+
+    pub fn offset_of(&self, key: usize, below: Pixels, cx: &App) -> Option<Pixels> {
+        self.content_tops(cx)?
+            .into_iter()
+            .find(|(k, _, _)| *k == key)
+            .map(|(_, top, _)| -(top + below))
+    }
+
     pub fn live(&self, cx: &App) -> Vec<Entity<Row<V>>> {
         self.rows[..self.shown.min(self.rows.len())]
             .iter()
@@ -779,6 +814,37 @@ mod tests {
         next_list_frame(cx, window);
         assert_eq!(*drawn.borrow(), vec![0, 1, 2]);
         assert_eq!(tops(&placed), vec![(0., 25.), (25., 30.), (55., 20.)]);
+    }
+
+    #[gpui_kit::test]
+    fn a_scroll_offset_turns_into_a_row_and_back(cx: &mut TestAppContext) {
+        let (window, _, _) = open_list(cx);
+        let anchor = window
+            .update(cx, |l, _, cx| l.rows.anchor(px(-15.), cx))
+            .unwrap();
+        assert_eq!(anchor, None);
+        window
+            .update(cx, |l, _, cx| {
+                l.viewport = Some(gpui_kit::Bounds::new(
+                    gpui_kit::point(px(0.), px(0.)),
+                    gpui_kit::size(px(100.), px(10.)),
+                ));
+                cx.notify();
+            })
+            .unwrap();
+        next_list_frame(cx, window);
+        let (anchor, back, gone) = window
+            .update(cx, |l, _, cx| {
+                (
+                    l.rows.anchor(px(-15.), cx),
+                    l.rows.offset_of(1, px(5.), cx),
+                    l.rows.offset_of(7, px(5.), cx),
+                )
+            })
+            .unwrap();
+        assert_eq!(anchor, Some((1, px(5.))));
+        assert_eq!(back, Some(px(-15.)));
+        assert_eq!(gone, None);
     }
 
     #[gpui_kit::test]
