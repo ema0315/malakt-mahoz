@@ -468,6 +468,8 @@ pub struct CatalogModel {
     pub tools: Option<bool>,
     pub vision: Option<bool>,
     pub context: Option<u32>,
+    #[serde(default)]
+    pub cursor: Option<crate::cursor::Entry>,
 }
 
 pub fn parse_catalog(response: &serde_json::Value) -> Result<Vec<CatalogModel>, String> {
@@ -519,6 +521,7 @@ pub fn parse_catalog(response: &serde_json::Value) -> Result<Vec<CatalogModel>, 
             tools: None,
             vision: None,
             context: None,
+            cursor: None,
         });
     }
     Ok(models)

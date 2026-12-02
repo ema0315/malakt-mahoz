@@ -115,7 +115,18 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
                     .ok_or_else(|| "感じがあったばかりである吾輩は猫".into())
             }
         }),
-        get: Arc::new(|url, _| Err(format!("かもあとで {url} を読めません"))),
+        get: Arc::new(|url, _| {
+            if url == "https://api.cursor.com/v1/models" {
+                return Ok(json!({"items": [
+                    {"id": "q7xk2mvp", "displayName": "Q7xk 2mvp",
+                     "parameters": [
+                        {"id": "effort", "values": [{"value": "low"}, {"value": "xhigh"}]},
+                        {"id": "fast", "values": [{"value": "true"}, {"value": "false"}]}]},
+                ]})
+                .to_string());
+            }
+            Err(format!("かもあとで {url} を読めません"))
+        }),
         probe: Arc::new(|url, _| Err(format!("かもあとで {url} あったそうだこ"))),
         form: Arc::new(|url, _| Err(format!("かもあとで {url} 輩はここで始"))),
         gh: Arc::new({
@@ -2224,6 +2235,80 @@ fn deletes_a_chat_here(cx: &mut TestAppContext, spot: Spot) {
     assert!(left.contains(&b_chat), "{spot:?}: しその当時は何と");
 }
 every_place!(every_place_deletes_a_chat_here, deletes_a_chat_here);
+
+fn picks_cursor_effort_and_fast_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    world.config.keys.set(Provider::Cursor, "cur-1").unwrap();
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let mut on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.set_provider(Provider::Cursor, cx);
+            s.set_model("q7xk2mvp", cx);
+        })
+    });
+    let here_model = |on: &mut TestAppContext| {
+        on.update(|cx| {
+            let s = talk.read(cx);
+            (s.cursor_controls().len(), s.cursor_cli_model("q7xk2mvp"))
+        })
+    };
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        on.run_until_parked();
+        if here_model(&mut on).0 == 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        here_model(&mut on),
+        (2, "q7xk2mvp-xhigh".into()),
+        "{spot:?}"
+    );
+    click_here(cx, &here, ("ai-pick-cursor-param", 1usize));
+    ui(&mut on, here.window, |window, cx| {
+        window.press("down", cx);
+        window.press("enter", cx);
+    });
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        on.run_until_parked();
+        if read(cx, |s| s.cursor_values("q7xk2mvp")).len() == 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        read(cx, |s| malakt_ai::cursor::preset_key(
+            &s.cursor_values("q7xk2mvp")
+        )),
+        "effort=xhigh,fast=true",
+        "{spot:?}"
+    );
+    let saved = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .setting("ai.cursor_params")
+            .unwrap()
+    });
+    assert_eq!(
+        saved,
+        Some(r#"{"q7xk2mvp":"effort=xhigh,fast=true"}"#.into()),
+        "{spot:?}"
+    );
+    assert_eq!(
+        here_model(&mut on),
+        (2, "q7xk2mvp-xhigh-fast".into()),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_picks_cursor_effort_and_fast_here,
+    picks_cursor_effort_and_fast_here
+);
 
 fn opens_a_task_chip_in_the_main_window(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
