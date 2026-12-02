@@ -110,7 +110,6 @@ impl Store {
             actor: Actor::Me,
             cache: Default::default(),
         };
-        store.purge_custom_icons()?;
         store.fix_caldav_names(true)?;
         Ok(store)
     }
@@ -1607,11 +1606,13 @@ impl Store {
             )?
             .query_map([], change_from_row)?
             .collect::<rusqlite::Result<_>>()?;
+        let ai_bots = self.ai_bots()?;
         let mut icons = Vec::new();
-        for w in &workspaces {
-            let Some(icon) = w.icon.as_deref().filter(|i| crate::icon::is_custom(i)) else {
-                continue;
-            };
+        let used = workspaces
+            .iter()
+            .map(|w| w.icon.as_deref())
+            .chain(ai_bots.iter().map(|b| b.icon.as_deref()));
+        for icon in used.flatten().filter(|i| crate::icon::is_custom(i)) {
             if icons.iter().any(|(name, _)| name == icon) {
                 continue;
             }
@@ -1630,7 +1631,7 @@ impl Store {
             task_defaults: self.all_task_defaults()?,
             task_alerts: self.all_task_alerts()?,
             ai_rules: self.all_ai_rules()?,
-            ai_bots: self.ai_bots()?,
+            ai_bots,
             repeats: self.all_repeats()?,
             schedules: self.all_schedules()?,
             schedule_files: self.all_schedule_files()?,
