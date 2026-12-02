@@ -2819,7 +2819,10 @@ impl MainView {
                 .gap_2()
                 .pl_2()
                 .when(cfg!(target_os = "macos"), |d| d.pl(px(84.)))
-                .child(div().occlude().child(self.sidebar_button(wide, cx)))
+                .child(div().occlude().child(self.sidebar_button(
+                    wide && crate::session::keeps_sidebar(window.window_handle(), cx),
+                    cx,
+                )))
                 .when(wide, |d| {
                     d.child(
                         div()
@@ -12083,7 +12086,8 @@ impl Render for MainView {
         let width = window_width - ai_width.unwrap_or(px(0.));
         let unlocked = self.unlocked(cx);
         let wide = width >= TASKS_MIN;
-        let sidebar = if wide {
+        let side = wide && crate::session::keeps_sidebar(window.window_handle(), cx);
+        let sidebar = if side {
             !self.sidebar_hidden
         } else {
             self.sidebar_open && self.panel.is_none()
@@ -12100,9 +12104,9 @@ impl Render for MainView {
                 .child(crate::browser::frame_end(true, window, cx))
                 .into_any_element();
         }
-        let main_width = if wide && sidebar {
+        let main_width = if side && sidebar {
             width - px(self.sidebar_width)
-        } else if wide {
+        } else if side {
             width - px(RAIL_WIDTH)
         } else {
             width
@@ -12133,7 +12137,7 @@ impl Render for MainView {
         self.frame = crate::state::PartFrame {
             wide,
             table,
-            menu_only: !wide && sidebar,
+            menu_only: !side && sidebar,
             panel_width,
         };
         let main = self
@@ -12233,7 +12237,7 @@ impl Render for MainView {
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    .when(wide, |d| d.child(self.render_side(cx)))
+                    .when(side, |d| d.child(self.render_side(cx)))
                     .child(
                         row()
                             .flex_1()

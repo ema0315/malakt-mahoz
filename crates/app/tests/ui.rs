@@ -747,6 +747,10 @@ fn closing_the_main_window_ends_the_app_with_windows_in_another_process(
     assert_eq!(a.update(|cx| session::main_window(cx)), Some(first));
     assert_eq!(b.update(|cx| session::main_window(cx)), None);
     assert_eq!(a.update(|cx| ipc::remote_windows(cx).len()), 1);
+    ui(b, other, |window, _| {
+        assert!(window.try_find("nav-home").is_none());
+        assert!(window.find("toggle-sidebar").visible());
+    });
 
     a.update(|cx| second.update(cx, |_, window, _| window.remove_window()))
         .unwrap();
@@ -8751,6 +8755,42 @@ fn minimizing_the_main_window_minimizes_the_others_and_brings_them_back(cx: &mut
 }
 
 #[gpui_kit::test]
+fn only_the_main_window_keeps_the_sidebar_open(cx: &mut TestAppContext) {
+    start(cx);
+    let (main, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (second, second_view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    cx.run_until_parked();
+    ui(cx, main, |window, _| {
+        assert!(window.find("nav-home").visible());
+        assert!(window.find("toggle-sidebar").visible());
+    });
+    ui(cx, second, |window, _| {
+        assert!(window.try_find("nav-home").is_none());
+        assert!(window.try_find("rail-home").is_none());
+        assert!(window.find("toggle-sidebar").visible());
+    });
+
+    ui(cx, second, |window, cx| window.click("toggle-sidebar", cx));
+    ui(cx, second, |window, cx| window.click("nav-all", cx));
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(second_view.read(cx).nav, Nav::All));
+    ui(cx, second, |window, _| {
+        assert!(window.try_find("nav-home").is_none());
+        assert!(window.try_find("rail-home").is_none());
+    });
+
+    ui(cx, main, |window, cx| window.click("toggle-sidebar", cx));
+    cx.run_until_parked();
+    ui(cx, main, |window, _| {
+        assert!(window.find("rail-home").visible());
+    });
+    ui(cx, second, |window, _| {
+        assert!(window.try_find("rail-home").is_none());
+        assert!(window.try_find("nav-home").is_none());
+    });
+}
+
+#[gpui_kit::test]
 fn only_the_main_window_shows_the_star(cx: &mut TestAppContext) {
     start(cx);
     let (main, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
@@ -12242,7 +12282,7 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
     assert_eq!(moved, Some((true, Some(id.clone()), Nav::All)));
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum TaskSpot {
     Main,
     Pane,
@@ -12353,6 +12393,12 @@ fn task_place_sized(cx: &mut TestAppContext, spot: TaskSpot, size: Size<Pixels>)
     };
     let mut on = here.cx(cx);
     let cx = &mut on;
+    if spot == TaskSpot::Child {
+        ui(cx, here.window, |window, cx| {
+            assert!(window.try_find("nav-all").is_none());
+            window.click("toggle-sidebar", cx);
+        });
+    }
     ui(cx, here.window, |window, cx| window.click("nav-all", cx));
     cx.update(|cx| assert_eq!(here.view.read(cx).nav, Nav::All));
     here
