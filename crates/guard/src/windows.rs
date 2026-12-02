@@ -11,10 +11,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetAncestor, GetCursorPos, GetSystemMetrics, GetWindow, GetWindowThreadProcessId,
-    IsIconic, IsWindow, IsWindowVisible, PostMessageW, SendMessageTimeoutW, WindowFromPoint,
-    GA_ROOT, GW_HWNDNEXT, GW_OWNER, SMTO_ABORTIFHUNG, SM_SWAPBUTTON, WM_CLOSE, WM_ENTERSIZEMOVE,
-    WM_EXITSIZEMOVE, WM_MOVE, WM_NCDESTROY, WM_NULL,
+    EnumWindows, GetAncestor, GetCursorPos, GetSystemMetrics, GetWindow, GetWindowLongPtrW,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
+    SendMessageTimeoutW, SetWindowLongPtrW, SetWindowPos, WindowFromPoint, GA_ROOT, GWL_STYLE,
+    GW_HWNDNEXT, GW_OWNER, SMTO_ABORTIFHUNG, SM_SWAPBUTTON, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_CLOSE, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOVE,
+    WM_NCDESTROY, WM_NULL,
 };
 
 use crate::{Clicks, Hwnd, Moving, Rect, Step, Stuck};
@@ -245,8 +247,27 @@ pub fn smooth_move(hwnd: Hwnd) {
         }
         hooked.insert(hwnd, Moving::default());
     }
+    caption(handle(hwnd));
     if !unsafe { SetWindowSubclass(handle(hwnd), Some(hold_moves), MOVE_HOOK, 0) }.as_bool() {
         forget_moving(handle(hwnd));
+    }
+}
+
+fn caption(hwnd: HWND) {
+    let Some(style) = crate::captioned(unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) }) else {
+        return;
+    };
+    unsafe {
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
     }
 }
 
@@ -293,4 +314,38 @@ unsafe extern "system" fn hold_moves(
         _ => {}
     }
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::core::w;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GetWindowLongPtrW, GWL_STYLE, WINDOW_EX_STYLE,
+        WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+    };
+
+    #[test]
+    fn borderless_window_gets_a_caption_for_the_system_to_move_it_while_it_hangs() {
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!(""),
+                WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX,
+                0,
+                0,
+                320,
+                240,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        super::smooth_move(super::number(hwnd));
+        let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
+        assert_eq!(style & crate::CAPTION, crate::CAPTION);
+        unsafe { DestroyWindow(hwnd) }.unwrap();
+    }
 }

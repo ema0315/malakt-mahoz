@@ -1,6 +1,6 @@
 [package]
 name = "malakt-guard"
-description = "ウィンドウが押せないまま残ったら戻し、× を押したら必ず閉じ、動かしている間は描き直さない（Windows）"
+description = "ウィンドウが押せないまま残ったら戻し、× を押したら必ず閉じ、動かしている間は描き直さず、固まっていても OS が動かせるようにする（Windows）"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
