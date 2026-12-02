@@ -13,4 +13,5 @@ fi
 cd site
 npm install --prefer-offline --no-audit --no-fund --silent
 npm run check
+npm test
 MALAKT_SITE_RELEASES=skip npm run build

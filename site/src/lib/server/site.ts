@@ -62,7 +62,7 @@ export function readmeSection(md: string, name: string): string | null {
 	return lines.slice(start + 1, end).join('\n').trim();
 }
 
-function rewriteMarkdown(md: string, from: string, table: LinkTable, siteUrl: string): string {
+export function rewriteMarkdown(md: string, from: string, table: LinkTable, siteUrl: string): string {
 	return md.replace(/(!?)\[([^\]]*)\]\(([^)\s]+)(\s+"[^"]*")?\)/g, (all, bang: string, text: string, href: string, title = '') => {
 		const r = resolveHref(href, from, table, 'markdown');
 		if ('error' in r) return all;
@@ -71,7 +71,7 @@ function rewriteMarkdown(md: string, from: string, table: LinkTable, siteUrl: st
 	});
 }
 
-function parseReadme(md: string, table: LinkTable, problems: string[]): Readme {
+export function parseReadme(md: string, table: LinkTable, problems: string[]): Readme {
 	const lines = md.split('\n');
 	const h1 = lines.findIndex((l) => l.startsWith('# '));
 	const tagline = lines.slice(h1 + 1).find((l) => l.trim() && !l.startsWith('[![') && !l.startsWith('!['))?.trim() ?? '';
