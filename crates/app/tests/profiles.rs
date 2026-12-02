@@ -300,3 +300,44 @@ fn clicking_outside_the_menu_closes_it_and_keeps_a_typed_name(cx: &mut TestAppCo
     assert_eq!(list[1].label(), "k5rd8vmz");
     assert_eq!(*opened.lock().unwrap(), [list[1].id.clone()]);
 }
+
+#[gpui_kit::test]
+fn moving_the_focus_off_the_name_saves_it(cx: &mut TestAppContext) {
+    let (_dir, base) = tmp();
+    let first = profiles::add(&base, "b6tq2wnx").unwrap();
+    profiles::add(&base, "j9fz4ckr").unwrap();
+    start(cx, &base, &first.id);
+    let (window, _) = open(cx);
+
+    ui(cx, window, |window, cx| window.click("profile-menu", cx));
+    ui(cx, window, |window, cx| {
+        window.hover(("profile-row", 1usize), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("profile-rename", 1usize), cx)
+    });
+    ui(cx, window, |window, cx| window.input("x3hm7pvd", cx));
+    ui(cx, window, |window, _| window.activate_window());
+    ui(cx, window, |window, cx| window.blur(cx));
+    assert_eq!(names(&base), ["デフォルト", "x3hm7pvd", "j9fz4ckr"]);
+}
+
+#[gpui_kit::test]
+fn the_default_profile_opens_its_icon_page_with_the_standard_icon(cx: &mut TestAppContext) {
+    let (_dir, base) = tmp();
+    start(cx, &base, "");
+    let (window, view) = open(cx);
+    ui(cx, window, |window, cx| window.click("profile-menu", cx));
+    ui(cx, window, |window, cx| {
+        window.hover(("profile-row", 0usize), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("profile-look", 0usize), cx)
+    });
+    let shown = cx.update(|cx| view.read(cx).modal.clone());
+    assert!(matches!(shown, Modal::ProfileIcon(_)), "{shown:?}");
+    assert_eq!(profiles::read(&base).unwrap()[0].icon, None);
+    ui(cx, window, |window, _| {
+        assert!(window.find(("profile-icon", 0usize)).visible())
+    });
+}

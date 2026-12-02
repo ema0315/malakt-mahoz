@@ -402,6 +402,27 @@ mod tests {
     }
 
     #[test]
+    fn the_ticket_can_come_from_the_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let secret = {
+            let mut s = Store::open(&path).unwrap();
+            let draft = TaskDraft {
+                title: "吾輩は猫である".into(),
+                ..Default::default()
+            };
+            let task = s.create_task(None, &draft).unwrap();
+            s.issue_ticket(&task.id, None).unwrap().secret
+        };
+        std::env::set_var("MALAKT_MAHOZ_TICKET", &secret);
+        let (code, out, _) = call(&path, &["ticket"]);
+        std::env::remove_var("MALAKT_MAHOZ_TICKET");
+        assert_eq!(code, 0);
+        let read: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(read["title"], "吾輩は猫である");
+    }
+
+    #[test]
     fn redeem_and_read_through_the_command() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("data.sqlite3");

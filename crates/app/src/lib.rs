@@ -886,6 +886,15 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_task_window_is_the_open_window_without_a_hosted_chat(cx: &mut TestAppContext) {
+        let (window, view) = start(cx);
+        cx.update(|cx| {
+            assert!(view.read(cx).hosted.is_none());
+            assert_eq!(crate::recent_task_window(cx), Some(window));
+        });
+    }
+
+    #[gpui_kit::test]
     fn quit_from_the_menu_marks_the_app_as_quitting(cx: &mut TestAppContext) {
         let (window, _) = start(cx);
         cx.update(|cx| assert!(!crate::session::is_quitting(cx)));
