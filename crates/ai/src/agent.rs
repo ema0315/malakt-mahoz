@@ -73,9 +73,15 @@ impl Cli {
     pub fn names_session(self) -> bool {
         matches!(self, Cli::Claude | Cli::Pi)
     }
+}
 
-    fn reads_stdin(self) -> bool {
-        matches!(self, Cli::Claude | Cli::Pi | Cli::Codex)
+fn stdin_text(run: &Run) -> String {
+    match run.cli {
+        Cli::Agy => format!(
+            "{}\n",
+            serde_json::json!({"event": "user", "message": {"content": run.prompt}})
+        ),
+        _ => run.prompt.clone(),
     }
 }
 
@@ -263,7 +269,7 @@ fn pi_file(shell: &Shell, session: &str) -> String {
     }
 }
 
-fn line(shell: &Shell, run: &Run, prompt: Option<&str>) -> String {
+fn line(shell: &Shell, run: &Run) -> String {
     let p = &run.program;
     let session = run.session.as_deref().unwrap_or_default();
     let mut words: Vec<String> = vec![p.clone()];
@@ -272,7 +278,6 @@ fn line(shell: &Shell, run: &Run, prompt: Option<&str>) -> String {
             words.push(text.trim().to_owned());
         }
     };
-    let prompt = prompt.unwrap_or_default();
     match run.cli {
         Cli::Claude => {
             push(if run.resume {
@@ -303,7 +308,6 @@ fn line(shell: &Shell, run: &Run, prompt: Option<&str>) -> String {
                 push(session);
             }
             push(&run.options);
-            push(prompt);
         }
         Cli::OpenCode => {
             push("run --format json");
@@ -312,12 +316,9 @@ fn line(shell: &Shell, run: &Run, prompt: Option<&str>) -> String {
                 push(session);
             }
             push(&run.options);
-            push(prompt);
         }
         Cli::Agy => {
-            push("-p");
-            push(prompt);
-            push("--output-format json");
+            push("--input-format stream-json --output-format stream-json");
             if run.resume {
                 push("--conversation");
                 push(session);
@@ -334,29 +335,24 @@ pub const CLAUDE_QUIET: [(&str, &str); 2] = [
 ];
 
 pub fn display(shell: &Shell, run: &Run) -> String {
-    line(shell, run, None)
+    line(shell, run)
 }
 
 pub fn spec(shell: &Shell, run: &Run) -> Spec {
-    let stdin = run.cli.reads_stdin();
-    let mut env = vec![(ENV_PROMPT.to_owned(), run.prompt.clone())];
+    let text = stdin_text(run);
+    let command = line(shell, run);
+    let mut env = Vec::new();
     let mut spec = match shell {
         Shell::PowerShell { .. } => {
-            let var = format!("$env:{ENV_PROMPT}");
-            let command = if stdin {
-                format!("{var} | {}", line(shell, run, None))
-            } else {
-                line(shell, run, Some(&var))
+            let var = match run.cli {
+                Cli::Agy => format!("$env:{ENV_PROMPT}.TrimEnd()"),
+                _ => format!("$env:{ENV_PROMPT}"),
             };
-            shell.background_spec(&command)
+            env.push((ENV_PROMPT.to_owned(), text));
+            shell.background_spec(&format!("{var} | {command}"))
         }
         Shell::Wsl { .. } => {
-            let var = format!("\"${ENV_PROMPT}\"");
-            let command = if stdin {
-                format!("printf '%s' {var} | {}", line(shell, run, None))
-            } else {
-                line(shell, run, Some(&var))
-            };
+            env.push((ENV_PROMPT.to_owned(), text));
             let cd = match &run.inner_dir {
                 Some(dir) => {
                     env.push((ENV_DIR.to_owned(), dir.clone()));
@@ -364,19 +360,12 @@ pub fn spec(shell: &Shell, run: &Run) -> Spec {
                 }
                 None => String::new(),
             };
-            shell.background_spec(&format!("{cd}{command}"))
+            shell.background_spec(&format!("{cd}printf '%s' \"${ENV_PROMPT}\" | {command}"))
         }
-        Shell::Cmd | Shell::Unix { .. } if stdin => {
-            env.clear();
-            let mut spec = shell.background_spec(&line(shell, run, None));
-            spec.stdin = Some(run.prompt.clone());
+        Shell::Cmd | Shell::Unix { .. } => {
+            let mut spec = shell.background_spec(&command);
+            spec.stdin = Some(text);
             spec
-        }
-        Shell::Cmd => {
-            shell.background_spec(&line(shell, run, Some(&format!("\"%{ENV_PROMPT}%\""))))
-        }
-        Shell::Unix { .. } => {
-            shell.background_spec(&line(shell, run, Some(&format!("\"${ENV_PROMPT}\""))))
         }
     };
     spec.env.extend(env);
@@ -456,6 +445,10 @@ pub fn outcome(cli: Cli, stdout: &str, all: &str) -> Outcome {
             None => (None, None),
         },
         Cli::Agy => match json_lines(stdout)
+            .map(|v| match v.get("result") {
+                Some(result) if result.is_object() => result.clone(),
+                _ => v,
+            })
             .filter(|v| v.get("conversation_id").is_some())
             .last()
         {
@@ -650,7 +643,8 @@ mod tests {
             new,
             [
                 format!("claude -p --session-id {ID} --model sonnet"),
-                "agy -p --output-format json --model sonnet".to_owned(),
+                "agy --input-format stream-json --output-format stream-json --model sonnet"
+                    .to_owned(),
                 format!("pi -p --session \"$HOME/.malakt-mahoz/pi/{ID}.jsonl\" --model sonnet"),
                 "codex exec --model sonnet -".to_owned(),
                 "agent -p --output-format json --model sonnet".to_owned(),
@@ -665,7 +659,7 @@ mod tests {
             again,
             [
                 format!("claude -p --resume {ID} --model sonnet"),
-                format!("agy -p --output-format json --conversation {ID} --model sonnet"),
+                format!("agy --input-format stream-json --output-format stream-json --conversation {ID} --model sonnet"),
                 format!("pi -p --session \"$HOME/.malakt-mahoz/pi/{ID}.jsonl\" --model sonnet"),
                 format!("codex exec resume --model sonnet {ID} -"),
                 format!("agent -p --output-format json --resume {ID} --model sonnet"),
@@ -731,21 +725,103 @@ mod tests {
         let agy = spec(&bash(), &run(Cli::Agy, false));
         assert_eq!(
             agy.args.last().map(String::as_str),
-            Some("agy -p \"$MALAKT_MAHOZ_PROMPT\" --output-format json --model sonnet")
+            Some("agy --input-format stream-json --output-format stream-json --model sonnet")
         );
-        assert_eq!(agy.stdin, None);
+        let line: Value = serde_json::from_str(agy.stdin.as_deref().unwrap()).unwrap();
         assert_eq!(
-            agy.env,
-            [(
-                ENV_PROMPT.to_owned(),
-                "PR #12 を「レビュー」して".to_owned()
-            )]
+            line,
+            serde_json::json!({"event": "user", "message": {"content": "PR #12 を「レビュー」して"}})
         );
-        let cmd = spec(&Shell::Cmd, &run(Cli::OpenCode, false));
-        assert_eq!(
-            cmd.args.last().map(String::as_str),
-            Some("opencode run --format json --model sonnet \"%MALAKT_MAHOZ_PROMPT%\"")
+        assert!(agy.stdin.unwrap().ends_with("}\n"));
+        assert_eq!(agy.env, Vec::new());
+        for cli in [Cli::Cursor, Cli::OpenCode] {
+            let cmd = spec(&Shell::Cmd, &run(cli, false));
+            assert_eq!(cmd.stdin.as_deref(), Some("PR #12 を「レビュー」して"));
+            assert!(!cmd.args.last().unwrap().contains("PROMPT"), "{cmd:?}");
+        }
+    }
+
+    #[test]
+    fn a_long_prompt_stays_off_the_command_line() {
+        let prompt = "q7xk2mvp吾輩は猫である。".repeat(20_000);
+        let shells = [
+            bash(),
+            Shell::Cmd,
+            Shell::PowerShell {
+                program: "pwsh.exe".into(),
+                legacy: false,
+            },
+            Shell::Wsl {
+                distro: "y9fz3wqd".into(),
+            },
+        ];
+        for shell in &shells {
+            for cli in Cli::ALL {
+                let mut long = run(cli, true);
+                long.prompt = prompt.clone();
+                let spec = spec(shell, &long);
+                let args: usize = spec.args.iter().map(String::len).sum();
+                assert!(args < 2_000, "{cli:?} {shell:?} {args}");
+                let carried = spec
+                    .stdin
+                    .iter()
+                    .chain(spec.env.iter().map(|(_, v)| v))
+                    .any(|text| text.contains(&prompt));
+                assert!(carried, "{cli:?} {shell:?}");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_long_prompt_reaches_every_cli_through_stdin() {
+        let prompt = "k3vn8rtc吾輩は猫である。".repeat(20_000);
+        for cli in Cli::ALL {
+            let dir = tempfile::tempdir().unwrap();
+            let program = dir.path().join(cli.program());
+            std::fs::write(&program, "#!/bin/sh\nwc -c\n").unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let mut long = run(cli, true);
+            long.program = program.display().to_string();
+            long.prompt = prompt.clone();
+            let spec = spec(&bash(), &long);
+            let expected = spec.stdin.as_ref().unwrap().len();
+            assert!(expected >= prompt.len());
+            let (tx, rx) = std::sync::mpsc::channel();
+            crate::shell::spawn(&spec, move |event| {
+                let _ = tx.send(event);
+            })
+            .unwrap();
+            let mut out = Vec::new();
+            loop {
+                match rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap() {
+                    crate::shell::Event::Exit(code) => {
+                        assert_eq!(code, Some(0), "{cli:?} {out:?}");
+                        break;
+                    }
+                    crate::shell::Event::Stdout(line) => out.push(line),
+                    crate::shell::Event::Stderr(_) => {}
+                }
+            }
+            assert_eq!(
+                out.last().map(|l| l.trim()),
+                Some(expected.to_string().as_str()),
+                "{cli:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn agy_reads_the_answer_from_the_result_event() {
+        let out = format!(
+            "{{\"event\":\"init\",\"conversation_id\":\"{ID}\",\"init\":{{}}}}\n\
+             {{\"event\":\"step_update\",\"step_update\":{{\"conversation_id\":\"{ID}\",\"text_delta\":\"名前は\"}}}}\n\
+             {{\"event\":\"result\",\"result\":{{\"conversation_id\":\"{ID}\",\"status\":\"SUCCESS\",\"response\":\"まだ無い\"}}}}\n"
         );
+        let agy = outcome(Cli::Agy, &out, &out);
+        assert_eq!(agy.session.as_deref(), Some(ID));
+        assert_eq!(agy.text, "まだ無い");
     }
 
     #[test]
