@@ -247,7 +247,7 @@ mod tests {
         let mut os = Memory::default();
         let a = store.create_workspace(None, "仕事").unwrap();
         let task = store
-            .create_task(None, &draft("たわれらは", Some("2026-12-01")))
+            .create_task(None, &draft("われらは", Some("2026-12-01")))
             .unwrap();
         run(&mut store, &mut os);
 

@@ -811,7 +811,7 @@ mod tests {
     #[test]
     fn 保存したタイマーは時刻が来ると記録を残して進む() {
         let mut store = Store::open_in_memory().unwrap();
-        let task = store.create_task(None, &draft("たわれらは")).unwrap();
+        let task = store.create_task(None, &draft("われらは")).unwrap();
         let t = store
             .pomodoro(
                 Op::Start {
@@ -869,7 +869,7 @@ mod tests {
     #[test]
     fn タスクを消して元に戻すと記録も戻る() {
         let mut store = Store::open_in_memory().unwrap();
-        let task = store.create_task(None, &draft("たわれらは")).unwrap();
+        let task = store.create_task(None, &draft("われらは")).unwrap();
         store
             .pomodoro(
                 Op::Start {
@@ -890,7 +890,7 @@ mod tests {
     #[test]
     fn 測っている間に消したタスクの分はタスクなしで残る() {
         let mut store = Store::open_in_memory().unwrap();
-        let task = store.create_task(None, &draft("たわれらは")).unwrap();
+        let task = store.create_task(None, &draft("われらは")).unwrap();
         store
             .pomodoro(
                 Op::Start {
@@ -926,7 +926,7 @@ mod tests {
     #[test]
     fn 作業の記録はエクスポートして読み込むと戻る() {
         let mut store = Store::open_in_memory().unwrap();
-        let task = store.create_task(None, &draft("たわれらは")).unwrap();
+        let task = store.create_task(None, &draft("われらは")).unwrap();
         store
             .pomodoro(
                 Op::Start {
@@ -1002,7 +1002,7 @@ mod tests {
     #[test]
     fn 作業の記録は_id_で読める() {
         let mut store = Store::open_in_memory().unwrap();
-        let task = store.create_task(None, &draft("たわれらは")).unwrap();
+        let task = store.create_task(None, &draft("われらは")).unwrap();
         store
             .pomodoro(
                 Op::Start {

@@ -118,6 +118,8 @@ pub fn run(what: &str, store: malakt_core::Store) -> Result<()> {
             crate::init(store, cx);
             crate::browser::use_system_browser(cx);
             crate::caldav::connect_system(cx);
+            crate::autostart::use_system_here(cx);
+            malakt_guard::start();
             crate::db::watch(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {

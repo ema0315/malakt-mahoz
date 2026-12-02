@@ -638,7 +638,7 @@ mod tests {
                 "me" => "かなで".into(),
                 "p1" => "zcqb7stw".into(),
                 "p2" => "x0gv8vq4".into(),
-                _ => "（意したわれらは平和）".into(),
+                _ => "（われらは平和）".into(),
             }
         }
         fn workspace(&self, id: &str) -> String {
