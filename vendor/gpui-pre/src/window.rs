@@ -1262,6 +1262,7 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+    rounded_clip_stack: Vec<(Bounds<Pixels>, Corners<Pixels>)>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
@@ -2470,6 +2471,7 @@ impl Window {
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
+            rounded_clip_stack: Vec::new(),
             element_opacity: 1.0,
             requested_autoscroll: None,
             last_text_input_configuration: None,
@@ -4663,6 +4665,33 @@ impl Window {
         }
     }
 
+    /// Invoke the given function with the content mask, and with the rounded area that clips the
+    /// quads painted inside it: a quad that fills a rounded corner of the area is painted with that
+    /// corner rounded, so a child's background does not cover the corner of a rounded parent.
+    pub fn with_clip<R>(
+        &mut self,
+        mask: Option<ContentMask<Pixels>>,
+        rounded: Option<(Bounds<Pixels>, Corners<Pixels>)>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.with_content_mask(mask, |window| match rounded {
+            Some(clip) => {
+                window.rounded_clip_stack.push(clip);
+                let result = f(window);
+                window.rounded_clip_stack.pop();
+                result
+            }
+            None => f(window),
+        })
+    }
+
+    fn round_into_clips(&self, mut quad: PaintQuad) -> PaintQuad {
+        for (clip, radii) in &self.rounded_clip_stack {
+            quad = round_into_clip(quad, *clip, *radii);
+        }
+        quad
+    }
+
     /// Updates the global element offset relative to the current offset. This is used to implement
     /// scrolling. This method should only be called during the prepaint phase of element drawing.
     pub fn with_element_offset<R>(
@@ -5170,6 +5199,7 @@ impl Window {
     pub fn paint_quad(&mut self, quad: PaintQuad) {
         self.invalidator.debug_assert_paint();
 
+        let quad = self.round_into_clips(quad);
         let opacity = self.element_opacity();
         let snapped_bounds = self.snap_bounds(quad.bounds);
         let snapped_border_widths = self.snap_border_widths(quad.border_widths);
@@ -11224,4 +11254,89 @@ mod inspector_tests {
         })
         .expect("closed inspector has no bookkeeping and no style overrides");
     }
+}
+
+fn round_into_clip(mut quad: PaintQuad, clip: Bounds<Pixels>, radii: Corners<Pixels>) -> PaintQuad {
+    let near = px(0.5);
+    let b = quad.bounds;
+    let reaches = Edges {
+        top: b.top() <= clip.top() + near,
+        right: b.right() >= clip.right() - near,
+        bottom: b.bottom() >= clip.bottom() - near,
+        left: b.left() <= clip.left() + near,
+    };
+    let past = Edges {
+        top: b.top() < clip.top() - near,
+        right: b.right() > clip.right() + near,
+        bottom: b.bottom() > clip.bottom() + near,
+        left: b.left() < clip.left() - near,
+    };
+    let bordered = Edges {
+        top: quad.border_widths.top > Pixels::ZERO,
+        right: quad.border_widths.right > Pixels::ZERO,
+        bottom: quad.border_widths.bottom > Pixels::ZERO,
+        left: quad.border_widths.left > Pixels::ZERO,
+    };
+    let mut cut = Edges::<bool>::default();
+    let corners = [
+        (
+            radii.top_left,
+            reaches.top && reaches.left,
+            b.right() >= clip.left() + radii.top_left && b.bottom() >= clip.top() + radii.top_left,
+            (past.top && bordered.top) || (past.left && bordered.left),
+        ),
+        (
+            radii.top_right,
+            reaches.top && reaches.right,
+            b.left() <= clip.right() - radii.top_right
+                && b.bottom() >= clip.top() + radii.top_right,
+            (past.top && bordered.top) || (past.right && bordered.right),
+        ),
+        (
+            radii.bottom_right,
+            reaches.bottom && reaches.right,
+            b.left() <= clip.right() - radii.bottom_right
+                && b.top() <= clip.bottom() - radii.bottom_right,
+            (past.bottom && bordered.bottom) || (past.right && bordered.right),
+        ),
+        (
+            radii.bottom_left,
+            reaches.bottom && reaches.left,
+            b.right() >= clip.left() + radii.bottom_left
+                && b.top() <= clip.bottom() - radii.bottom_left,
+            (past.bottom && bordered.bottom) || (past.left && bordered.left),
+        ),
+    ];
+    let mut rounded = [false; 4];
+    for (ix, (radius, at_corner, covers, hidden_border)) in corners.into_iter().enumerate() {
+        if radius > Pixels::ZERO && at_corner && covers && !hidden_border {
+            rounded[ix] = true;
+        }
+    }
+    if rounded[0] {
+        cut.top = true;
+        cut.left = true;
+        quad.corner_radii.top_left = quad.corner_radii.top_left.max(radii.top_left);
+    }
+    if rounded[1] {
+        cut.top = true;
+        cut.right = true;
+        quad.corner_radii.top_right = quad.corner_radii.top_right.max(radii.top_right);
+    }
+    if rounded[2] {
+        cut.bottom = true;
+        cut.right = true;
+        quad.corner_radii.bottom_right = quad.corner_radii.bottom_right.max(radii.bottom_right);
+    }
+    if rounded[3] {
+        cut.bottom = true;
+        cut.left = true;
+        quad.corner_radii.bottom_left = quad.corner_radii.bottom_left.max(radii.bottom_left);
+    }
+    let top = if cut.top { b.top().max(clip.top()) } else { b.top() };
+    let right = if cut.right { b.right().min(clip.right()) } else { b.right() };
+    let bottom = if cut.bottom { b.bottom().min(clip.bottom()) } else { b.bottom() };
+    let left = if cut.left { b.left().max(clip.left()) } else { b.left() };
+    quad.bounds = Bounds::from_corners(point(left, top), point(right, bottom));
+    quad
 }

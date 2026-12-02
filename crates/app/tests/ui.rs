@@ -16906,4 +16906,63 @@ fn settings_pages_list_their_sections_and_ai_sections_name_their_group() {
     assert_eq!(CustomizeSection::AiBots.ai_group(), Some(AiGroup::Bots));
     assert_eq!(CustomizeSection::AiGithub.ai_group(), Some(AiGroup::Github));
     assert_eq!(CustomizeSection::Theme.ai_group(), None);
+
+fn quads_over_the_last_card_corner(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<f32> {
+    cx.update_window(window, |_, window, _| {
+        let scale = window.scale_factor();
+        let view = window.viewport_size();
+        let gap = 8. * malakt_mahoz::UI_SCALE;
+        let spot = (
+            (f32::from(view.width) - gap - 2.) * scale,
+            (f32::from(view.height) - gap - 2.) * scale,
+        );
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| !quad.background.is_transparent())
+            .filter(|quad| quad.bounds.size.width.0 < f32::from(view.width) * scale * 0.9)
+            .filter(|quad| {
+                [quad.bounds, quad.content_mask.bounds].iter().all(|b| {
+                    b.origin.x.0 <= spot.0
+                        && b.origin.y.0 <= spot.1
+                        && b.origin.x.0 + b.size.width.0 >= spot.0
+                        && b.origin.y.0 + b.size.height.0 >= spot.1
+                })
+            })
+            .map(|quad| quad.corner_radii.bottom_right.0 / scale)
+            .collect()
+    })
+    .unwrap()
+}
+
+#[gpui_kit::test]
+fn floating_panes_cut_their_content_to_the_round_card_corner(cx: &mut TestAppContext) {
+    use malakt_core::panes::{Action, Dir};
+    start(cx);
+    cx.update(|cx| malakt_mahoz::theme::set_floating(true, cx).unwrap());
+    let (window, view) = open(cx, win(1600., 1000.));
+    cx.update(|cx| view.update(cx, |v, cx| v.reload(cx)));
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.pick_pane_content(0, window, cx))
+    });
+    ui(cx, window, |_, _| {});
+    let alone = quads_over_the_last_card_corner(cx, window);
+    assert!(alone.len() >= 2, "{alone:?}");
+    assert!(alone.iter().all(|radius| *radius >= 10.), "{alone:?}");
+
+    ui(cx, window, |_, cx| {
+        view.update(cx, |v, cx| {
+            v.pane_pick = None;
+            cx.notify()
+        })
+    });
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.pane_action(Action::Split(Dir::Right), window, cx)
+        })
+    });
+    ui(cx, window, |_, _| {});
+    let split = quads_over_the_last_card_corner(cx, window);
+    assert!(split.len() >= 2, "{split:?}");
+    assert!(split.iter().all(|radius| *radius >= 10.), "{split:?}");
 }
