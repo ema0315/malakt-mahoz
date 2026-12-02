@@ -1,13 +1,3 @@
-//! Notion のデータベースとの同期（[`Service`]）。
-//!
-//! データベース 1 つを、ワークスペース 1 つにつなぐ。データベースの 1 行（ページ）が 1 つのタスク。
-//! プロパティは、種類と名前で見分ける（タイトル、ステータス、日付、ユーザー、優先度のセレクト、
-//! タグのマルチセレクト、説明のテキスト、進捗の数値、親のリレーション）。データベースにないものは
-//! 送らず、アプリだけの値として残す。ページの本文は同期しない。
-//!
-//! トークンは Notion のインテグレーション（内部インテグレーションのシークレット）。
-//! インテグレーションにつないだ（共有した）データベースだけが見える。
-
 use std::collections::HashMap;
 
 use jiff::civil::DateTime;
@@ -19,20 +9,16 @@ use crate::bridge::{digest, Held, Remote, Service};
 use crate::http::{Discovery, Found};
 use crate::{Attendee, Fields, WriteError};
 
-/// Notion の API。アカウントの URL にもする。
 pub const BASE: &str = "https://api.notion.com/v1/";
 const VERSION: &str = "2022-06-28";
-/// 1 つのテキストに入れられる長さ。
 const TEXT_CHUNK: usize = 2000;
 
-/// アカウントの URL が Notion か。
 pub fn is_notion(url: &str) -> bool {
     url.trim_end_matches('/') == BASE.trim_end_matches('/')
 }
 
 pub use crate::rest::{Api, Transport};
 
-/// トークンで Notion の API を呼ぶ入口。
 pub fn api(token: &str) -> Api {
     Api::new(
         "Notion",
@@ -44,7 +30,6 @@ pub fn api(token: &str) -> Api {
     )
 }
 
-/// 失敗の返事の文。
 fn message(status: u16, body: &Value) -> String {
     let text = body.get("message").and_then(Value::as_str).unwrap_or("");
     match status {
@@ -84,7 +69,6 @@ fn write_error(status: u16, body: &Value) -> WriteError {
     }
 }
 
-/// 一覧を、`next_cursor` をたどって全部読む。
 fn paged<T: Transport>(
     t: &mut T,
     method: &str,
@@ -121,7 +105,6 @@ fn paged<T: Transport>(
     }
 }
 
-/// リッチテキストの文字。
 fn plain(rich: &Value) -> String {
     rich.as_array()
         .map(|parts| {
@@ -133,7 +116,6 @@ fn plain(rich: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// 文字をリッチテキストにする（1 つの長さに上限があるので分ける）。
 fn rich(text: &str) -> Value {
     let chars: Vec<char> = text.chars().collect();
     let parts: Vec<Value> = chars
@@ -143,7 +125,6 @@ fn rich(text: &str) -> Value {
     Value::Array(parts)
 }
 
-/// 名前が、どれかの言葉と同じか（大文字小文字と空白を無視）。
 fn named(name: &str, words: &[&str]) -> bool {
     let n: String = name
         .chars()
@@ -219,7 +200,6 @@ pub(crate) fn has_word(name: &str, words: &[&str]) -> bool {
     words.iter().any(|w| n.contains(w))
 }
 
-/// ステータスの選択肢の名前が「中止」か。
 pub(crate) fn cancelled(name: &str) -> bool {
     has_word(
         name,
@@ -235,7 +215,6 @@ pub(crate) fn cancelled(name: &str) -> bool {
     )
 }
 
-/// セレクトの選択肢の名前から状態を読む（ステータスの種類でないとき）。
 pub(crate) fn status_of_name(name: &str) -> &'static str {
     if cancelled(name) {
         "CANCELLED"
@@ -265,7 +244,6 @@ pub(crate) fn status_of_name(name: &str) -> &'static str {
     }
 }
 
-/// 優先度の選択肢の名前から、1（高）・5（中）・9（低）。分からなければ 0。
 pub(crate) fn priority_of_name(name: &str) -> u8 {
     if has_word(
         name,
@@ -283,8 +261,6 @@ pub(crate) fn priority_of_name(name: &str) -> u8 {
     }
 }
 
-/// 優先度の数（0〜9）を、選択肢の近いものの印にする。
-/// アプリの優先度は高・中・低・なしの 4 つ（高は 1〜4）なので、最高（緊急）と高は同じに数える。
 pub(crate) fn priority_band(p: u8) -> u8 {
     match p {
         0 => 0,
@@ -296,7 +272,6 @@ pub(crate) fn priority_band(p: u8) -> u8 {
 
 #[derive(Debug, Clone)]
 enum StatusProp {
-    /// ステータス。グループ（未着手・進行中・完了）ごとの選択肢の名前。
     Status {
         name: String,
         groups: [Vec<String>; 3],
@@ -308,7 +283,6 @@ enum StatusProp {
     Checkbox(String),
 }
 
-/// データベースのプロパティのうち、同期に使うもの。
 #[derive(Debug, Clone, Default)]
 struct Schema {
     title: String,
@@ -319,7 +293,6 @@ struct Schema {
     priority: Option<(String, Vec<String>)>,
     tags: Option<String>,
     body: Option<String>,
-    /// 名前と、パーセントの形（0〜1）か。
     percent: Option<(String, bool)>,
     parent: Option<String>,
 }
@@ -331,7 +304,6 @@ impl Schema {
             .get("properties")
             .and_then(Value::as_object)
             .ok_or("Notion のデータベースのプロパティを読めませんでした")?;
-        // 名前の順にして、どの PC でも同じものを選ぶ
         let mut list: Vec<(&String, &Value)> = props.iter().collect();
         list.sort_by(|a, b| a.0.cmp(b.0));
         let of = |kind: &str| -> Vec<(&String, &Value)> {
@@ -464,14 +436,11 @@ fn options_of(prop: &Value, kind: &str) -> Vec<String> {
         .collect()
 }
 
-/// ハイフンのあるなしを無視して、同じ ID か。
 fn same_id(a: &str, b: &str) -> bool {
     let clean = |s: &str| s.replace('-', "").to_ascii_lowercase();
     clean(a) == clean(b)
 }
 
-/// Notion の日付（`2024-05-01` か `2024-05-01T10:00:00.000+09:00`）を、
-/// `YYYY-MM-DD` か `YYYY-MM-DD HH:MM`（`zone` の時刻）にする。
 fn read_date(v: &str, zone: &TimeZone) -> Option<String> {
     let v = v.trim();
     if v.len() == 10 {
@@ -484,12 +453,10 @@ fn read_date(v: &str, zone: &TimeZone) -> Option<String> {
                 .to_string(),
         );
     }
-    // 時刻帯のない時刻
     let dt = DateTime::strptime("%Y-%m-%dT%H:%M", v.get(..16)?).ok()?;
     Some(dt.strftime("%Y-%m-%d %H:%M").to_string())
 }
 
-/// `YYYY-MM-DD` か `YYYY-MM-DD HH:MM` を、Notion の日付にする。
 fn write_date(v: &str, zone: &TimeZone) -> Option<String> {
     match v.split_once(' ') {
         None => Some(v.to_owned()),
@@ -501,7 +468,6 @@ fn write_date(v: &str, zone: &TimeZone) -> Option<String> {
     }
 }
 
-/// 担当者の URI。メールアドレスが分かれば `mailto:`、分からなければ Notion のユーザーの ID。
 fn user_uri(user: &Value) -> Option<(String, String)> {
     let id = user.get("id").and_then(Value::as_str)?;
     let name = user
@@ -516,12 +482,10 @@ fn user_uri(user: &Value) -> Option<(String, String)> {
     Some((uri, name))
 }
 
-/// Notion のデータベースとの同期。
 pub struct Notion<T> {
     t: T,
     zone: TimeZone,
     schemas: HashMap<String, Schema>,
-    /// メールアドレスから、Notion のユーザーの ID。担当者を送るときに初めて読む。
     users: Option<HashMap<String, String>>,
 }
 
@@ -549,7 +513,6 @@ impl<T: Transport> Notion<T> {
         Ok(schema)
     }
 
-    /// ページを、タスクにする。
     fn remote(&self, schema: &Schema, page: &Value) -> Option<Remote> {
         let id = page.get("id").and_then(Value::as_str)?.to_owned();
         let props = page.get("properties").cloned().unwrap_or(Value::Null);
@@ -649,7 +612,6 @@ impl<T: Transport> Notion<T> {
         })
     }
 
-    /// Notion のユーザーを読む（メールアドレスから ID）。読んだら、この同期の間は読み直さない。
     fn load_users(&mut self) -> Result<(), String> {
         if self.users.is_none() {
             let all = paged(&mut self.t, "GET", "users", Value::Null)?;
@@ -665,7 +627,6 @@ impl<T: Transport> Notion<T> {
         Ok(())
     }
 
-    /// 担当者の URI を、Notion のユーザーの ID にする。Notion にいない人は送らない。
     fn user_ids(&mut self, attendees: &[Attendee]) -> Result<Vec<String>, String> {
         self.load_users()?;
         Ok(attendees.iter().filter_map(|a| self.user_id(a)).collect())
@@ -679,7 +640,6 @@ impl<T: Transport> Notion<T> {
         self.users.as_ref()?.get(&email).cloned()
     }
 
-    /// `old` から `new` で変わった項目のプロパティ。`old` が `None` なら、値のあるもの全部。
     fn properties(
         &mut self,
         schema: &Schema,
@@ -744,7 +704,6 @@ impl<T: Transport> Notion<T> {
                     out.insert(name.clone(), json!({"select": null}));
                 } else {
                     let band = priority_band(new.priority);
-                    // 高は「高」「High」を先に選び、なければ「緊急」など
                     let option = options
                         .iter()
                         .find(|o| priority_of_name(o) == band)
@@ -807,7 +766,6 @@ impl<T: Transport> Notion<T> {
         }
         if let Some(name) = &schema.parent {
             if changed(|f| f.parent.clone().unwrap_or_default()) {
-                // まだ Notion にない親（このアプリで作ったばかり）は、次の同期でつなぐ
                 let rel: Vec<Value> = new
                     .parent
                     .iter()
@@ -866,10 +824,8 @@ pub(crate) fn status_label(status: &str) -> &'static str {
 
 impl<T: Transport> Service for Notion<T> {
     fn list(&mut self, collection: &str) -> Result<Vec<Remote>, String> {
-        // データベースの形は、同期のたびに読み直す（プロパティを足したときなど）
         self.schemas.remove(collection);
         let schema = self.schema(collection)?;
-        // Notion にいない担当者を見分けるのに使う
         if schema.people.is_some() {
             self.users = None;
             self.load_users()?;
@@ -968,13 +924,11 @@ impl<T: Transport> Service for Notion<T> {
     }
 }
 
-/// トークンで Notion につなぐ。時刻はこの PC の時刻帯で読み書きする。
 pub fn connect(token: &str) -> crate::bridge::Bridge<Notion<Api>> {
     let zone = TimeZone::system();
     crate::bridge::Bridge::new(Notion::new(api(token), zone.clone()), zone)
 }
 
-/// トークンで Notion を調べ、インテグレーションにつないだデータベースを並べる。
 pub fn discover<T: Transport>(t: &mut T) -> Result<Discovery, String> {
     let me = ok(t, "GET", "users/me", None)?;
     let workspace = me["bot"]["workspace_name"]

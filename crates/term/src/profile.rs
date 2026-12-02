@@ -1,23 +1,14 @@
-//! 開けるシェルの一覧。Windows は WSL のディストリビューション・PowerShell・コマンドプロンプト、
-//! macOS と Linux はログインシェルと `/etc/shells` にあるシェル。
-
 use std::path::{Path, PathBuf};
 
-/// シェルの種類。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
-    /// ふつうのシェル。
     Shell,
-    /// WSL のディストリビューション。
     Wsl,
 }
 
-/// 開けるシェル。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Profile {
-    /// 設定に保存する名前。
     pub id: String,
-    /// 画面に出す名前。
     pub name: String,
     pub kind: Kind,
     pub program: String,
@@ -45,7 +36,6 @@ impl Profile {
         }
     }
 
-    /// 起こすときの引数。WSL は、フォルダーの指定がなければ Linux のホームで始める。
     pub fn command_args(&self, has_cwd: bool) -> Vec<String> {
         let mut args = self.args.clone();
         if self.kind == Kind::Wsl && !has_cwd {
@@ -55,8 +45,6 @@ impl Profile {
     }
 }
 
-/// `wsl.exe -l -q` の出力から、ディストリビューションの名前を取り出す。最初のものが標準。
-/// 出力は UTF-16LE（`WSL_UTF8=1` なら UTF-8）。Docker Desktop の内部用は除く。
 pub fn parse_wsl_list(bytes: &[u8]) -> Vec<String> {
     let text = if bytes.contains(&0) {
         let units: Vec<u16> = bytes
@@ -71,14 +59,12 @@ pub fn parse_wsl_list(bytes: &[u8]) -> Vec<String> {
     };
     text.lines()
         .map(|line| line.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}'))
-        // 名前に空白は入らない。空白のある行は、WSL が入っていないときの案内
         .filter(|line| !line.is_empty() && !line.contains(char::is_whitespace))
         .filter(|line| !line.starts_with("docker-desktop"))
         .map(str::to_owned)
         .collect()
 }
 
-/// Windows のシェルの一覧。`has` は、そのプログラムが PATH にあるか。
 pub fn windows_profiles(distros: &[String], has: impl Fn(&str) -> bool) -> Vec<Profile> {
     let mut out: Vec<Profile> = distros.iter().map(|d| Profile::wsl(d)).collect();
     if has("pwsh.exe") {
@@ -101,8 +87,6 @@ pub fn windows_profiles(distros: &[String], has: impl Fn(&str) -> bool) -> Vec<P
     out
 }
 
-/// macOS と Linux のシェルの一覧。`login` はログインシェル（`$SHELL`）、`etc_shells` は
-/// `/etc/shells` の中身。macOS ではログインシェルとして起こす。
 pub fn unix_profiles(
     login: &str,
     etc_shells: &str,
@@ -128,7 +112,6 @@ pub fn unix_profiles(
             continue;
         }
         let name = name_of(path);
-        // 機能を絞ったシェル（rbash）は並べない
         if name == "rbash" || out.iter().any(|p| p.id == name) {
             continue;
         }
@@ -137,7 +120,6 @@ pub fn unix_profiles(
     out
 }
 
-/// PATH から実行ファイルを探す。アプリを起動したあとに入れたものも見つける。
 #[cfg(windows)]
 fn on_path(name: &str) -> bool {
     crate::env_path::has(name)
@@ -159,13 +141,10 @@ fn wsl_distros() -> Vec<String> {
         .output();
     match output {
         Ok(output) if output.status.success() => parse_wsl_list(&output.stdout),
-        // WSL が入っていない、ディストリビューションがない
         _ => Vec::new(),
     }
 }
 
-/// この PC で開けるシェル。最初のものが標準（Windows は WSL があれば WSL、macOS と Linux は
-/// ログインシェル）。Windows では `wsl.exe` を呼ぶので、画面のスレッドでは呼ばない。
 pub fn detect() -> Vec<Profile> {
     #[cfg(windows)]
     {
@@ -184,13 +163,11 @@ pub fn detect() -> Vec<Profile> {
     }
 }
 
-/// 設定に保存した名前のシェル。なくなっていれば標準（最初）のもの。
 pub fn pick<'a>(profiles: &'a [Profile], id: Option<&str>) -> Option<&'a Profile> {
     id.and_then(|id| profiles.iter().find(|p| p.id == id))
         .or_else(|| profiles.first())
 }
 
-/// シェルを始めるフォルダー。なくなっていれば、ホームから始める。
 pub fn start_dir(wanted: Option<&Path>) -> Option<PathBuf> {
     wanted.filter(|dir| dir.is_dir()).map(Path::to_owned)
 }
@@ -208,7 +185,6 @@ mod tests {
                 .collect();
         assert_eq!(parse_wsl_list(&utf16), ["Ubuntu", "Debian"]);
         assert_eq!(parse_wsl_list(b"Ubuntu-24.04\n\n"), ["Ubuntu-24.04"]);
-        // WSL にディストリビューションがないときの案内は、名前として読まない
         let help: Vec<u8> = "Windows Subsystem for Linux has no installed distributions.\r\n"
             .encode_utf16()
             .flat_map(u16::to_le_bytes)

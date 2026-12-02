@@ -1,38 +1,24 @@
-//! タスクの変更履歴を、画面に出す形にする。
-//!
-//! 変更履歴の行は項目ごとに 1 行ある。同じ時刻に同じ人が変えた行を 1 回の変更（[`Entry`]）にまとめ、
-//! 項目ごとの差分（[`FieldChange`]）と、コメント欄に挟む出来事の文（[`Event`]）を作る。
-
 use crate::actor::Actor;
 use crate::diff::{self, Hunk, Part, PartKind};
 use crate::model::{Change, Roles, Status, CREATED_FIELD};
 use crate::view::Priority;
 
-/// 名前を引くための、画面側の知識。
 pub trait Names {
-    /// 担当者の名前。いなくなった人は、そうと分かる文言。
     fn person(&self, id: &str) -> String;
-    /// ワークスペースの名前。
     fn workspace(&self, id: &str) -> String;
-    /// タスクの題。消したタスクは、そうと分かる文言。
     fn task(&self, id: &str) -> String;
-    /// 自分の担当者の ID。
     fn self_id(&self) -> Option<&str>;
 }
 
-/// 1 回の変更。同じ時刻に同じ人が変えた項目のまとまり。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
-    /// 画面の中で、この変更を指す名前（最初の行の ID）。
     pub id: String,
     pub at: i64,
     pub actor: Actor,
-    /// タスクを作ったときの記録か。項目は作ったときの値。
     pub created: bool,
     pub changes: Vec<Change>,
 }
 
-/// 作成の記録の行に入っている、作ったときの値。空からの変更の形にする。
 pub fn created_values(c: &Change) -> Vec<Change> {
     let Ok(serde_json::Value::Object(values)) = serde_json::from_str(&c.new_value) else {
         return Vec::new();
@@ -53,7 +39,6 @@ pub fn created_values(c: &Change) -> Vec<Change> {
         .collect()
 }
 
-/// 古い順の変更履歴を、1 回の変更ごとにまとめる。古い順のまま返す。
 pub fn entries(changes: &[Change]) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::new();
     for c in changes {
@@ -83,7 +68,6 @@ pub fn entries(changes: &[Change]) -> Vec<Entry> {
     out
 }
 
-/// いちばん古い記録が作成でなければ、それより前の変更は分からない。
 pub fn misses_older(entries: &[Entry]) -> bool {
     entries.first().is_some_and(|e| !e.created)
 }
@@ -105,23 +89,18 @@ impl Kind {
     }
 }
 
-/// 1 つの項目の差分。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldChange {
     pub field: String,
     pub label: &'static str,
     pub kind: Kind,
-    /// 変更前と変更後の値。ないときは空。
     pub before: String,
     pub after: String,
-    /// 変わったところの強調。`kind` が変更のときだけ入る。
     pub before_parts: Vec<Part>,
     pub after_parts: Vec<Part>,
-    /// 長い文（説明）の、行ごとの差分。入っていれば `before_parts` などの代わりに使う。
     pub hunks: Vec<Hunk>,
 }
 
-/// 項目の名前。
 pub fn field_label(field: &str) -> &'static str {
     match field {
         "title" => "タイトル",
@@ -147,7 +126,6 @@ pub fn field_label(field: &str) -> &'static str {
     }
 }
 
-/// 項目の並び順（タイトルが先、説明はあと）。
 fn field_order(field: &str) -> usize {
     const ORDER: [&str; 19] = [
         "title",
@@ -180,17 +158,14 @@ fn list(value: &str) -> Vec<&str> {
     value.split(',').filter(|v| !v.is_empty()).collect()
 }
 
-/// URL の並び。URL には「,」が入るので、改行で区切ってある。
 fn url_list(value: &str) -> Vec<&str> {
     value.split('\n').filter(|v| !v.is_empty()).collect()
 }
 
-/// 期限・開始の値（`YYYY-MM-DD` と、時刻つきなら ` HH:MM`）を、年つきの日付にする。
 pub fn date_text(value: &str) -> String {
     value.replace('-', "/")
 }
 
-/// 期限・開始を、出来事の文に入れる形にする。その年のものは年を省く。
 fn short_date(value: &str, at: i64) -> String {
     let year = crate::view::format_datetime(at)
         .get(..4)
@@ -217,7 +192,6 @@ fn short_date(value: &str, at: i64) -> String {
     }
 }
 
-/// 1 つの値を、項目に合わせて表示の文字にする。値がなければ空。
 fn show(field: &str, value: &str, names: &dyn Names) -> String {
     if value.is_empty() {
         return String::new();
@@ -251,7 +225,6 @@ fn show(field: &str, value: &str, names: &dyn Names) -> String {
     }
 }
 
-/// 並びの値で、相手側にないものだけを強調する。
 fn list_parts(items: &[String], other: &[String], highlight: PartKind, sep: &str) -> Vec<Part> {
     let mut parts = Vec::new();
     for (i, item) in items.iter().enumerate() {
@@ -268,12 +241,10 @@ fn list_parts(items: &[String], other: &[String], highlight: PartKind, sep: &str
     parts
 }
 
-/// 1 行の変更履歴の差分。見た目が変わらないものは `None`。
 pub fn field_change(c: &Change, names: &dyn Names) -> Option<FieldChange> {
     let field = c.field.as_str();
     let label = field_label(field);
     let (before, after) = match field {
-        // 「人=R,A」の形
         "assignee_roles" => {
             let side = |value: &str| match value.split_once('=') {
                 Some((person, roles)) => format!(
@@ -285,7 +256,6 @@ pub fn field_change(c: &Change, names: &dyn Names) -> Option<FieldChange> {
             };
             (side(&c.old_value), side(&c.new_value))
         }
-        // 完了にした人の ID が新しい側、戻した人の ID が古い側に入る
         "assignee_done" => {
             let person = if c.old_value.is_empty() {
                 &c.new_value
@@ -363,7 +333,6 @@ pub fn field_change(c: &Change, names: &dyn Names) -> Option<FieldChange> {
     Some(change)
 }
 
-/// 1 回の変更の、項目ごとの差分。作ったときの記録は、値が入っている項目を「追加」として返す。
 pub fn field_changes(entry: &Entry, names: &dyn Names) -> Vec<FieldChange> {
     let mut changes: Vec<FieldChange> = entry
         .changes
@@ -374,17 +343,13 @@ pub fn field_changes(entry: &Entry, names: &dyn Names) -> Vec<FieldChange> {
     changes
 }
 
-/// コメント欄に挟む、変更の出来事 1 つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Event {
-    /// 画面の中で、この出来事を指す名前。
     pub key: String,
     pub at: i64,
     pub actor: Actor,
     pub icon: &'static str,
-    /// 主語のあとに続く文（「タイトルを「旧」から「新」に変更しました」）。
     pub text: String,
-    /// 説明の変更。差分は変更履歴で見る。
     pub opens_history: bool,
 }
 
@@ -396,7 +361,6 @@ fn person_ref(name: &str) -> String {
     format!("{name} さん")
 }
 
-/// 状態を変えた出来事の動詞。
 pub fn status_verb(before: Option<Status>, after: Status) -> &'static str {
     match (before, after) {
         (_, Status::Completed) => "完了にしました",
@@ -407,13 +371,10 @@ pub fn status_verb(before: Option<Status>, after: Status) -> &'static str {
     }
 }
 
-/// 状態を変えたコメント（時刻と、変えた状態）。同じ出来事をコメントの側でも出すので、変更の側では出さない。
 pub type StatusComment = (i64, Status);
 
-/// コメントと同時の状態の変更とみなす時間の幅（ミリ秒）。状態を変えてから、コメントを書く。
 const WITH_COMMENT_MS: i64 = 2_000;
 
-/// 1 回の変更から、出来事を作る。作ったときの記録は「作成しました」だけにする。
 pub fn events(entry: &Entry, names: &dyn Names, status_comments: &[StatusComment]) -> Vec<Event> {
     let mut out = Vec::new();
     let mut add = |field: &str, icon: &'static str, text: String, opens_history: bool| {
@@ -624,7 +585,6 @@ pub fn events(entry: &Entry, names: &dyn Names, status_comments: &[StatusComment
                 };
                 add("parent", "corner-down-right", text, false);
             }
-            // 完了にする・完了から戻すときの進捗は、状態の変更に伴うものなので出さない
             "percent" if !involves_completed => {
                 let n = new.parse::<u8>().unwrap_or(0);
                 add(
@@ -832,7 +792,6 @@ mod tests {
         let changes = field_changes(entry, &Fake);
         assert_eq!(changes[0].label, "URL");
         assert_eq!(changes[0].before, format!("{a}\n{b}"));
-        // 「,」の入った URL も 1 つのまま
         assert_eq!(changes[0].after_parts[0], Part::new(PartKind::Equal, a));
         assert_eq!(changes[0].after_parts[2], Part::new(PartKind::Insert, c));
     }
@@ -848,13 +807,11 @@ mod tests {
             r#"{"title":"子孫","status":"needs_action","assignees":"p1,p2"}"#,
         )])[0];
         assert_eq!(texts(entry, &[]), ["このタスクを作成しました"]);
-        // 履歴には、作ったときの値が追加として出る
         let changes = field_changes(entry, &Fake);
         assert_eq!(changes.len(), 3);
         assert!(changes.iter().all(|c| c.kind == Kind::Added));
         assert_eq!(changes[0].after, "子孫");
         assert_eq!(changes[1].after, "未着手");
-        // 壊れた JSON でも止まらない
         let broken = change("1", 10, Actor::Me, CREATED_FIELD, "", "{");
         assert!(created_values(&broken).is_empty());
     }
@@ -904,9 +861,7 @@ mod tests {
             change("2", 1000, Actor::Me, "percent", "0", "100"),
         ])[0];
         assert_eq!(texts(entry, &[]), ["完了にしました"]);
-        // 完了報告のコメントがあれば、コメントの側で出す
         assert!(texts(entry, &[(1005, Status::Completed)]).is_empty());
-        // 別の状態のコメントや、離れた時刻のコメントは関係ない
         assert_eq!(texts(entry, &[(1005, Status::Cancelled)]).len(), 1);
         assert_eq!(texts(entry, &[(9000, Status::Completed)]).len(), 1);
     }

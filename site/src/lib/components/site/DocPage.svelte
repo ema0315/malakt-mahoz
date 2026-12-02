@@ -7,7 +7,6 @@
 	import Downloads from './Downloads.svelte';
 	import Tools from './Tools.svelte';
 
-	// docs/[slug] と dev/[slug] の load（src/lib/server/routes.ts の docPage）が返す形
 	let { data }: { data: any } = $props();
 	const page = $derived(data.page);
 	const generated = $derived(page.source.startsWith('api/generated/'));

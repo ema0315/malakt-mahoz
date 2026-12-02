@@ -1,6 +1,3 @@
-//! OS で再生中の曲（曲名・アーティスト・アルバム・ジャケット）。ポモドーロのウィンドウが開いている間だけ、
-//! 2 秒ごとに [`malakt_media::now_playing`] で読む。読むのは裏のスレッドで、画面は止めない。
-
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -9,16 +6,13 @@ use std::time::Duration;
 use gpui_kit::{App, AppContext, Context, Entity, Global, Image, ImageFormat, SharedString};
 use malakt_media::{Failure, NowPlaying};
 
-/// 読み直す間隔。
 pub const EVERY: Duration = Duration::from_secs(2);
 
-/// 再生中の曲の読み方。テストでは差し替える。
 #[derive(Clone)]
 pub struct NowPlayingReader(pub Arc<dyn Fn() -> Result<Option<NowPlaying>, Failure> + Send + Sync>);
 
 impl Global for NowPlayingReader {}
 
-/// 画面に出す曲。
 #[derive(Clone, PartialEq)]
 pub struct Track {
     pub title: SharedString,
@@ -28,15 +22,11 @@ pub struct Track {
     pub artwork: Option<Arc<Image>>,
 }
 
-/// 最後に読んだ再生中の曲。
 #[derive(Default)]
 pub struct Music {
     pub track: Option<Track>,
-    /// 読めなかったときの文。次に読めたら消える。
     pub error: Option<SharedString>,
-    /// 前のジャケット。中身が同じなら、同じ画像を使い続ける（描き直しで読み込み直さない）。
     artwork: Option<(u64, Arc<Image>)>,
-    /// 頼んだ回と、画面に出した回。遅れて届いた古い答えは捨てる。
     asked: u64,
     shown: u64,
 }
@@ -57,7 +47,6 @@ pub fn shared(cx: &App) -> Entity<Music> {
     cx.global::<Shared>().0.clone()
 }
 
-/// ジャケットの中身を、画面に出せる画像にする。読めない形式は出さない。
 fn image(bytes: Vec<u8>) -> Option<Image> {
     let format = match malakt_media::artwork_format(&bytes)? {
         "png" => ImageFormat::Png,
@@ -71,7 +60,6 @@ fn image(bytes: Vec<u8>) -> Option<Image> {
 }
 
 impl Music {
-    /// 裏で読み直す。
     pub fn read(&mut self, cx: &mut Context<Self>) {
         self.asked += 1;
         let ticket = self.asked;
@@ -79,19 +67,16 @@ impl Music {
         let task = cx.background_executor().spawn(async move { (reader.0)() });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            // 曲の状態はアプリが終わるまで生きている。終わりかけで消えていれば、出す先もない
             let _ = this.update(cx, |this, cx| this.apply(ticket, result, cx));
         })
         .detach();
     }
 
-    /// 少し待ってから読み直す。操作を送った直後は、OS の答えがまだ前の曲のことがある。
     pub fn read_soon(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(400))
                 .await;
-            // 上と同じく、消えていれば出す先もない
             let _ = this.update(cx, |this, cx| this.read(cx));
         })
         .detach();
@@ -109,7 +94,6 @@ impl Music {
         self.shown = ticket;
         let (track, error) = match result {
             Ok(Some(playing)) => (Some(self.track(playing)), None),
-            // 何も開いていない、この OS では読めない: 曲を出さない
             Ok(None) | Err(Failure::NoPlayer | Failure::Unsupported) => (None, None),
             Err(e) => (
                 None,

@@ -1,26 +1,13 @@
-//! 所要時間（開始の基準から完了の基準までの経過）と、その統計。
-//!
-//! どこからどこまでを数えるかは仕事によって違う（作った時から数えたい、進行中にした時から数えたい、など）ので、
-//! 基準（[`Basis`]）を選べる。基準は全体の標準・ワークスペース・タスクの順に上書きする（[`resolve`]）。
-//!
-//! 所要時間は時計の経過で、夜や休みの日も入る。ポモドーロで記録する「作業時間」（手を動かした時間の合計）とは別のもの。
-
 use std::collections::HashMap;
 
 use crate::model::{Id, Status, Task};
 
-/// どこから数えるか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StartBasis {
-    /// タスクを作った時
     Created,
-    /// 担当が付いた時
     Assigned,
-    /// 進行中にした時
     InProcess,
-    /// 開始日（時刻がなければその日の 0:00）
     StartDate,
-    /// タスクに付けた GitHub の PR を作った時
     PrOpened,
 }
 
@@ -58,16 +45,11 @@ impl StartBasis {
     }
 }
 
-/// どこまで数えるか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EndBasis {
-    /// タスクを完了にした時
     Completed,
-    /// 自分の分を完了にした時（自分が担当でなければ、タスクを完了にした時）
     SelfDone,
-    /// タスクに付けた GitHub の PR に、作った人以外が初めてレビューした時
     PrReviewed,
-    /// タスクに付けた GitHub の PR をマージした時
     PrMerged,
 }
 
@@ -102,16 +84,12 @@ impl EndBasis {
     }
 }
 
-/// 所要時間の基準。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Basis {
     pub start: StartBasis,
     pub end: EndBasis,
 }
 
-/// 標準の基準は「作った時 → 自分の分を完了にした時」。
-///
-/// 全体の標準を選んでいない（設定がない）ときもこれになる。
 impl Default for Basis {
     fn default() -> Self {
         Basis::STANDARD
@@ -119,19 +97,16 @@ impl Default for Basis {
 }
 
 impl Basis {
-    /// 標準の基準（作った時 → 自分の分を完了にした時）。
     pub const STANDARD: Basis = Basis::new(StartBasis::Created, EndBasis::SelfDone);
 
     pub const fn new(start: StartBasis, end: EndBasis) -> Self {
         Basis { start, end }
     }
 
-    /// 保存する形（`created>self_done`）。
     pub fn code(&self) -> String {
         format!("{}>{}", self.start.code(), self.end.code())
     }
 
-    /// 保存した形を読む。読めなければ `None`。
     pub fn parse(s: &str) -> Option<Self> {
         let (start, end) = s.trim().split_once('>')?;
         Some(Basis {
@@ -140,39 +115,28 @@ impl Basis {
         })
     }
 
-    /// 「作った時 → 自分の分を完了にした時」。
     pub fn label(&self) -> String {
         format!("{} → {}", self.start.label(), self.end.label())
     }
 
-    /// GitHub の PR の時刻を使うか。使うなら、タスクに付けた PR の時刻を読みに行く。
     pub fn uses_pr(&self) -> bool {
         self.start == StartBasis::PrOpened
             || matches!(self.end, EndBasis::PrReviewed | EndBasis::PrMerged)
     }
 }
 
-/// タスクに付けた GitHub の PR の時刻（GitHub から読んだもの。UNIX 時刻、ミリ秒）。
-///
-/// 所要時間の基準に PR の時刻を選んだタスクだけ、アプリが `gh` で読んで残す。
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct PrTimes {
-    /// 読んだ PR（`https://github.com/owner/repo/pull/12`）
     pub url: String,
-    /// PR を作った時
     pub opened: i64,
-    /// 作った人以外が初めてレビューした時
     #[serde(default)]
     pub reviewed: Option<i64>,
-    /// マージした時
     #[serde(default)]
     pub merged: Option<i64>,
-    /// GitHub から読んだ時
     pub checked: i64,
 }
 
 impl PrTimes {
-    /// まだ変わりうるか（マージしていなければ、レビューやマージがこれから付く）。
     pub fn settled(&self) -> bool {
         self.merged.is_some()
     }
@@ -192,15 +156,12 @@ impl<'de> serde::Deserialize<'de> for Basis {
     }
 }
 
-/// 全体の標準を保存する設定の名前。
 pub const BASIS_SETTING: &str = "timing.basis";
 
-/// タスク・ワークスペース・全体の順に、最初に決まっている基準。
 pub fn resolve(task: Option<Basis>, workspace: Option<Basis>, standard: Basis) -> Basis {
     task.or(workspace).unwrap_or(standard)
 }
 
-/// タスクに使う基準。タスク → 入っているワークスペース（決まっていなければ親へたどる）→ 全体の標準 の順。
 pub fn basis_of(task: &Task, workspaces: &[crate::model::Workspace], standard: Basis) -> Basis {
     let workspace = task
         .workspace_id
@@ -209,7 +170,6 @@ pub fn basis_of(task: &Task, workspaces: &[crate::model::Workspace], standard: B
     resolve(task.time_basis, workspace, standard)
 }
 
-/// ワークスペースに決めた基準（決まっていなければ親へたどる）。どこにもなければ `None`。
 pub fn workspace_basis(workspaces: &[crate::model::Workspace], id: &str) -> Option<Basis> {
     let mut at = Some(id);
     for _ in 0..=workspaces.len() {
@@ -222,24 +182,16 @@ pub fn workspace_basis(workspaces: &[crate::model::Workspace], id: &str) -> Opti
     None
 }
 
-/// PR の時刻を読み直す間隔（ミリ秒）。マージするまでは、この間隔で読み直す。
 pub const PR_REFRESH_MS: i64 = 60 * 60 * 1000;
-/// 完了にしたあとも PR の時刻を読み直す長さ（ミリ秒）。タスクを先に完了にして、あとでマージすることがある。
 pub const PR_AFTER_DONE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
-/// 1 回に読む PR の数の上限。残りは次の回に読む。
 pub const PR_MAX_READS: usize = 30;
 
-/// PR の時刻についてすること。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrJob {
-    /// GitHub から読む
     Read { id: Id, url: String },
-    /// PR のリンクを外したので、残した時刻を消す
     Clear { id: Id },
 }
 
-/// タスクに付けた GitHub の PR のリンク（`https://github.com/owner/repo/pull/12` の形）。
-/// URL 欄 → タイトル → 説明の順に探し、最初に見つかったもの。
 pub fn pr_url(task: &Task) -> Option<String> {
     task.urls
         .iter()
@@ -253,7 +205,6 @@ fn find_pr(text: &str) -> Option<String> {
     let mut rest = text;
     while let Some(at) = rest.find(HOST) {
         let candidate = &rest[at..];
-        // リンクは ASCII だけ。日本語の文に続けて書かれていても、そこで切る
         let end = candidate
             .find(|c: char| !c.is_ascii_graphic() || "<>\"'()[]{}`".contains(c))
             .unwrap_or(candidate.len());
@@ -277,11 +228,6 @@ fn find_pr(text: &str) -> Option<String> {
     None
 }
 
-/// PR の時刻を読む・消すタスク。所要時間の基準に PR の時刻を使うタスクだけを見る。
-///
-/// 読むのは、まだ読んでいない・リンクが変わった・`force` で頼まれたものと、マージしていない PR を
-/// [`PR_REFRESH_MS`] より前に読んだもの（完了にしたタスクは、完了から [`PR_AFTER_DONE_MS`] の間だけ）。
-/// 頼まれたもの → まだ読んでいないもの → 古く読んだものの順に、[`PR_MAX_READS`] 件まで。
 pub fn pr_jobs<T: std::borrow::Borrow<Task>>(
     tasks: &[T],
     workspaces: &[crate::model::Workspace],
@@ -290,7 +236,6 @@ pub fn pr_jobs<T: std::borrow::Borrow<Task>>(
     force: Option<&str>,
 ) -> Vec<PrJob> {
     let mut clears = Vec::new();
-    // (順番, 読んだ時刻, id, URL)
     let mut reads: Vec<(u8, i64, Id, String)> = Vec::new();
     for task in tasks.iter().map(std::borrow::Borrow::borrow) {
         if task.status == Status::Cancelled || !basis_of(task, workspaces, standard).uses_pr() {
@@ -334,18 +279,12 @@ pub fn pr_jobs<T: std::borrow::Borrow<Task>>(
         .collect()
 }
 
-/// 数えた区間。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
-    /// 始まり（UNIX 時刻、ミリ秒）
     pub start: i64,
-    /// 終わり。数えている途中なら今の時刻
     pub end: i64,
-    /// まだ終わっていない（今も数えている）
     pub running: bool,
-    /// 始まりに実際に使った基準。選んだ基準の時刻がないときは、ほかの時刻から数える
     pub from: StartBasis,
-    /// 終わりに実際に使った基準。PR の時刻がないまま完了にしたタスクは、完了にした時まで数える
     pub to: EndBasis,
 }
 
@@ -355,7 +294,6 @@ impl Span {
     }
 }
 
-/// 開始日（`YYYY-MM-DD` か `YYYY-MM-DD HH:MM`、端末の時刻帯）の時刻。
 fn start_date_ms(when: &str) -> Option<i64> {
     use chrono::TimeZone;
     let date = chrono::NaiveDate::parse_from_str(crate::date_of(when), "%Y-%m-%d").ok()?;
@@ -369,13 +307,11 @@ fn start_date_ms(when: &str) -> Option<i64> {
         .map(|t| t.timestamp_millis())
 }
 
-/// 残した PR の時刻。今付いている PR のものだけ（リンクを付け替えたら、読み直すまで使わない）。
 pub fn pr_of(task: &Task) -> Option<&PrTimes> {
     let pr = task.pr.as_ref()?;
     (pr_url(task).as_deref() == Some(pr.url.as_str())).then_some(pr)
 }
 
-/// その基準の始まりの時刻。なければ `None`。
 fn start_of(task: &Task, basis: StartBasis) -> Option<i64> {
     match basis {
         StartBasis::Created => Some(task.created_at),
@@ -386,10 +322,6 @@ fn start_of(task: &Task, basis: StartBasis) -> Option<i64> {
     }
 }
 
-/// その基準の終わりの時刻と、実際に使った基準。まだなら `None`。
-///
-/// PR の基準で、PR の時刻がまだない（PR がない、まだレビューやマージがない）まま完了にしたタスクは、
-/// 完了にした時を使う。
 fn end_of(task: &Task, basis: EndBasis, self_id: Option<&str>) -> Option<(i64, EndBasis)> {
     let pr = match basis {
         EndBasis::PrReviewed => pr_of(task).and_then(|pr| pr.reviewed),
@@ -404,7 +336,6 @@ fn end_of(task: &Task, basis: EndBasis, self_id: Option<&str>) -> Option<(i64, E
     }
 }
 
-/// タスクの中で決まる終わりの時刻（完了にした時・自分の分を完了にした時）。
 fn own_end_of(task: &Task, basis: EndBasis, self_id: Option<&str>) -> Option<i64> {
     let completed = (task.status == Status::Completed)
         .then_some(task.completed_at)
@@ -422,12 +353,6 @@ fn own_end_of(task: &Task, basis: EndBasis, self_id: Option<&str>) -> Option<i64
     }
 }
 
-/// 所要時間の区間。
-///
-/// 終わったタスクで、選んだ始まりの時刻がないとき（進行中にしないで完了にした、など）は、
-/// 進行中にした時 → 担当が付いた時 → 作った時 の順に、あるものから数える。
-/// 終わっていないタスクは、選んだ始まりの時刻があるときだけ、今までの経過を返す。
-/// 中止したタスク、始まりが終わりより後のものは `None`。
 pub fn span(task: &Task, basis: Basis, self_id: Option<&str>, now: i64) -> Option<Span> {
     if task.status == Status::Cancelled {
         return None;
@@ -466,7 +391,6 @@ pub fn span(task: &Task, basis: Basis, self_id: Option<&str>, now: i64) -> Optio
     }
 }
 
-/// 所要時間が予想工数を超えたか。どちらかがなければ `false`。
 pub fn over_estimate(task: &Task, span: Option<Span>) -> bool {
     match (task.estimate, span) {
         (Some(est), Some(span)) => span.ms() > est.total_ms(),
@@ -474,53 +398,40 @@ pub fn over_estimate(task: &Task, span: Option<Span>) -> bool {
     }
 }
 
-/// 統計の数字。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Stats {
-    /// 終わったタスクの数（期間の中で終わったもの）
     pub done: usize,
-    /// 所要時間の合計・平均・中央値・最長（ミリ秒）。終わったタスクがなければ平均以下は `None`
     pub total_ms: i64,
     pub mean_ms: Option<i64>,
     pub median_ms: Option<i64>,
     pub longest_ms: Option<i64>,
-    /// 終わったタスクのうち、予想工数があるものの数
     pub estimated: usize,
-    /// そのうち、所要時間が予想工数に収まったもの
     pub within: usize,
-    /// 予想工数があるもので、予想工数の合計と所要時間の合計
     pub estimated_ms: i64,
     pub estimated_actual_ms: i64,
-    /// 終わっていないタスクの数と、そのうち予想工数があるものの数・予想工数の合計（残り）
     pub open: usize,
     pub open_estimated: usize,
     pub open_estimate_ms: i64,
-    /// 今も数えているタスクのうち、予想工数を超えているもの
     pub open_over: usize,
 }
 
 impl Stats {
-    /// 予想工数に収まった割合（0〜100）。予想工数のあるタスクがなければ `None`。
     pub fn within_percent(&self) -> Option<u32> {
         (self.estimated > 0).then(|| (self.within * 100 / self.estimated) as u32)
     }
 
-    /// 所要時間の合計が予想工数の合計の何 % か。予想工数のあるタスクがなければ `None`。
     pub fn actual_percent(&self) -> Option<u32> {
         (self.estimated_ms > 0)
             .then(|| (self.estimated_actual_ms as i128 * 100 / self.estimated_ms as i128) as u32)
     }
 }
 
-/// 統計に入れるタスク 1 つ。
 #[derive(Debug, Clone, Copy)]
 pub struct Item<'a> {
     pub task: &'a Task,
     pub basis: Basis,
 }
 
-/// 統計を出す。`since` があれば、その時刻より後に終わったタスクだけを「終わった」に数える。
-/// 中止したタスクは数えない。
 pub fn stats(items: &[Item<'_>], self_id: Option<&str>, now: i64, since: Option<i64>) -> Stats {
     let mut out = Stats::default();
     let mut spans: Vec<i64> = Vec::new();
@@ -557,7 +468,6 @@ pub fn stats(items: &[Item<'_>], self_id: Option<&str>, now: i64, since: Option<
                     out.open_over += 1;
                 }
             }
-            // 完了にしたが時刻が分からない（読み込んだ古いデータなど）
             None => {}
         }
     }
@@ -576,7 +486,6 @@ pub fn stats(items: &[Item<'_>], self_id: Option<&str>, now: i64, since: Option<
     out
 }
 
-/// 担当者ごとの統計。担当者のいないタスクは `None` の行に入る。並びは担当者の id 順、`None` は最後。
 pub fn stats_by_person(
     items: &[Item<'_>],
     self_id: Option<&str>,
@@ -606,7 +515,6 @@ pub fn stats_by_person(
     out
 }
 
-/// グラフの 1 本。終わったタスクの数を、予想工数に収まったもの・超えたもの・予想工数のないものに分ける。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Bar {
     pub label: String,
@@ -621,19 +529,13 @@ impl Bar {
     }
 }
 
-/// 統計のグラフ。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Charts {
-    /// 完了数の推移（古い順）。期間が 7 日・30 日なら日ごと、90 日なら週ごと、1 年なら月ごと、
-    /// すべてなら月ごと（2 年を超えたら年ごと）
     pub trend: Vec<Bar>,
-    /// 所要時間の分布（短い順）
     pub spread: Vec<Bar>,
-    /// 所要時間が予想工数の何 % だったかの分布（予想工数のあるものだけ。小さい順）
     pub ratio: Vec<Bar>,
 }
 
-/// 所要時間の分布の区切り（この長さ未満）と名前。最後は上限なし。
 const SPREAD: [(i64, &str); 7] = [
     (HOUR, "〜1時間"),
     (4 * HOUR, "〜4時間"),
@@ -644,7 +546,6 @@ const SPREAD: [(i64, &str); 7] = [
     (i64::MAX, "1か月〜"),
 ];
 
-/// 予想工数との比の区切り（この % 以下）と名前。100 % までが収まったもの。
 const RATIO: [(i64, &str); 7] = [
     (50, "〜50%"),
     (80, "〜80%"),
@@ -658,7 +559,6 @@ const RATIO: [(i64, &str); 7] = [
 const HOUR: i64 = 60 * 60 * 1000;
 const DAY: i64 = 24 * HOUR;
 
-/// 推移の区切り方。
 enum Step {
     Day(usize),
     Week(usize),
@@ -679,15 +579,11 @@ fn months_between(a: chrono::NaiveDate, b: chrono::NaiveDate) -> i64 {
     (b.year() as i64 - a.year() as i64) * 12 + b.month() as i64 - a.month() as i64
 }
 
-/// 週ごとのグラフの区切り方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WeekStart {
-    /// 今日から 7 日ずつさかのぼる
     #[default]
     Rolling,
-    /// 月曜から日曜まで
     Monday,
-    /// 日曜から土曜まで
     Sunday,
 }
 
@@ -714,7 +610,6 @@ impl WeekStart {
         }
     }
 
-    /// `date` を含む週の始まりの日。直近 7 日なら `today` から 7 日ずつ区切る。
     fn start_of(self, date: chrono::NaiveDate, today: chrono::NaiveDate) -> chrono::NaiveDate {
         use chrono::Datelike;
         match self {
@@ -732,12 +627,10 @@ impl WeekStart {
     }
 }
 
-/// グラフを出す。数えるタスクは [`stats`] と同じ（`period` の期間に終わったもの）。週は直近 7 日ずつ。
 pub fn charts(items: &[Item<'_>], self_id: Option<&str>, now: i64, period: Period) -> Charts {
     charts_with(items, self_id, now, period, WeekStart::Rolling)
 }
 
-/// [`charts`] の週の区切りを選べるもの。
 pub fn charts_with(
     items: &[Item<'_>],
     self_id: Option<&str>,
@@ -761,7 +654,6 @@ pub fn charts_with(
     let Some(today) = local_date(now) else {
         return Charts::default();
     };
-    // 予想工数に収まったか（予想工数がなければ None）
     let fits = |task: &Task, s: &Span| task.estimate.map(|e| s.ms() <= e.total_ms());
     let add = |bar: &mut Bar, fit: Option<bool>| match fit {
         Some(true) => bar.within += 1,
@@ -832,7 +724,6 @@ pub fn charts_with(
         let Some(date) = local_date(s.end) else {
             continue;
         };
-        // 今から数えて何個前の区切りか
         let back = match step {
             Step::Day(_) => (today - date).num_days(),
             Step::Week(_) => {
@@ -883,7 +774,6 @@ pub fn charts_with(
     }
 }
 
-/// 統計の期間。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Period {
     Week,
@@ -927,7 +817,6 @@ impl Period {
         Self::ALL.into_iter().find(|p| p.key() == s)
     }
 
-    /// この期間の始まり（`now` から数える）。すべてなら `None`。
     pub fn since(self, now: i64) -> Option<i64> {
         const DAY: i64 = 24 * 60 * 60 * 1000;
         let days = match self {
@@ -949,7 +838,6 @@ mod tests {
 
     const H: i64 = 60 * 60 * 1000;
 
-    /// 進行中にした時 → 完了にした時（前の標準）。
     const IN_PROCESS: Basis = Basis::new(StartBasis::InProcess, EndBasis::Completed);
 
     fn task(status: Status) -> Task {
@@ -1004,7 +892,6 @@ mod tests {
         assert_eq!(Basis::parse("x>completed"), None);
         assert_eq!(Basis::parse("created"), None);
         assert_eq!(IN_PROCESS.label(), "進行中にした時 → 完了にした時");
-        // 標準は 作った時 → 自分の分を完了にした時
         assert_eq!(Basis::default(), Basis::STANDARD);
         assert_eq!(Basis::default().code(), "created>self_done");
         assert_eq!(
@@ -1075,12 +962,10 @@ mod tests {
         t.completed_at = Some(start + 3 * H);
         let b = Basis::new(StartBasis::StartDate, EndBasis::Completed);
         assert_eq!(span(&t, b, None, 0).unwrap().ms(), 3 * H);
-        // 時刻がなければその日の 0:00
         assert_eq!(
             start_date_ms("2026-11-01").unwrap() + 9 * H,
             start_date_ms("2026-11-01 09:00").unwrap()
         );
-        // 開始日が完了より後なら出さない
         t.start = Some("2026-12-01".into());
         assert_eq!(span(&t, b, None, 0), None);
     }
@@ -1096,7 +981,6 @@ mod tests {
         assert_eq!(span(&t, IN_PROCESS, None, 4 * H), None);
         let created = Basis::new(StartBasis::Created, EndBasis::Completed);
         assert_eq!(span(&t, created, None, 4 * H).unwrap().ms(), 3 * H);
-        // 中止は数えない
         let mut t = done(Some(H), 2 * H);
         t.status = Status::Cancelled;
         assert_eq!(span(&t, IN_PROCESS, None, 4 * H), None);
@@ -1110,7 +994,6 @@ mod tests {
             pr_url(&t).as_deref(),
             Some("https://github.com/o/r.js/pull/12")
         );
-        // URL 欄が先。issue は PR ではない
         t.urls = vec![
             "https://github.com/o/r/issues/3".into(),
             "https://github.com/a/b/pull/7".into(),
@@ -1144,7 +1027,6 @@ mod tests {
         let mut gone = with("gone", pr_basis, Some(times(now, None)));
         gone.urls.clear();
         let tasks = vec![
-            // 基準が PR でなければ見ない
             with("plain", None, None),
             with("fresh", pr_basis, Some(times(now - 1, None))),
             with("stale", pr_basis, Some(times(now - PR_REFRESH_MS, None))),
@@ -1164,12 +1046,10 @@ mod tests {
                 read("stale")
             ]
         );
-        // 頼まれたものは、読んだばかりでも、マージしていても読む
         assert_eq!(
             pr_jobs(&tasks, &[], IN_PROCESS, now, Some("merged"))[1],
             read("merged")
         );
-        // 全体の標準が PR なら、タスクに基準がなくても読む
         let all = pr_jobs(
             &tasks,
             &[],
@@ -1178,7 +1058,6 @@ mod tests {
             None,
         );
         assert!(all.contains(&read("plain")));
-        // 完了にしてから長くたったものは読み直さない
         let mut done = with("done", pr_basis, Some(times(now - PR_REFRESH_MS, None)));
         done.status = Status::Completed;
         done.completed_at = Some(now - PR_REFRESH_MS - PR_AFTER_DONE_MS - 1);
@@ -1198,7 +1077,6 @@ mod tests {
         let b = Basis::new(StartBasis::PrOpened, EndBasis::PrMerged);
         assert!(b.uses_pr());
         assert!(!IN_PROCESS.uses_pr());
-        // PR をまだ読んでいなければ、終わっていないタスクは数えない
         assert_eq!(span(&t, b, None, 10 * H), None);
         t.urls = vec!["https://github.com/o/r/pull/1".into()];
         t.pr = Some(PrTimes {
@@ -1213,18 +1091,15 @@ mod tests {
             (s.start, s.running, s.from, s.to),
             (2 * H, true, StartBasis::PrOpened, EndBasis::PrMerged)
         );
-        // レビューとマージが付くと、そこまで（タスクが終わっていなくても終わり）
         t.pr.as_mut().unwrap().reviewed = Some(4 * H);
         t.pr.as_mut().unwrap().merged = Some(6 * H);
         let s = span(&t, b, None, 10 * H).unwrap();
         assert_eq!((s.ms(), s.running), (4 * H, false));
         let r = Basis::new(StartBasis::PrOpened, EndBasis::PrReviewed);
         assert_eq!(span(&t, r, None, 10 * H).unwrap().ms(), 2 * H);
-        // リンクを別の PR に付け替えたら、読み直すまで前の PR の時刻は使わない
         t.urls = vec!["https://github.com/o/r/pull/2".into()];
         assert_eq!(span(&t, b, None, 10 * H), None);
         t.urls = vec!["https://github.com/o/r/pull/1".into()];
-        // PR がないまま完了にしたタスクは、進行中にした時 → 完了にした時
         t.pr = None;
         t.status = Status::Completed;
         t.completed_at = Some(5 * H);
@@ -1233,7 +1108,6 @@ mod tests {
             (s.ms(), s.from, s.to),
             (4 * H, StartBasis::InProcess, EndBasis::Completed)
         );
-        // 保存する形
         assert_eq!(b.code(), "pr_opened>pr_merged");
         assert_eq!(
             Basis::parse("created>pr_reviewed"),
@@ -1251,7 +1125,6 @@ mod tests {
         let b = Basis::new(StartBasis::InProcess, EndBasis::SelfDone);
         let s = span(&t, b, Some("me"), 10 * H).unwrap();
         assert_eq!((s.ms(), s.running), (2 * H, false));
-        // 自分が担当でなければ、タスクを完了にした時
         let s = span(&t, b, Some("other"), 10 * H).unwrap();
         assert!(s.running);
         t.status = Status::Completed;
@@ -1305,7 +1178,6 @@ mod tests {
         assert_eq!((s.open, s.open_estimated), (2, 2));
         assert_eq!(s.open_estimate_ms, 25 * H);
         assert_eq!(s.open_over, 1);
-        // 期間の外で終わったものは数えない
         let s = stats(&items, None, 10 * H, Some(3 * H));
         assert_eq!(s.done, 2);
         assert_eq!(s.median_ms, Some(5 * H));
@@ -1349,7 +1221,6 @@ mod tests {
     #[test]
     fn グラフ() {
         const D: i64 = 24 * H;
-        // 今日の正午を今にして、日付の変わり目にかからないようにする
         let now = {
             use chrono::TimeZone;
             let noon = chrono::Local::now()
@@ -1362,7 +1233,6 @@ mod tests {
                 .unwrap()
                 .timestamp_millis()
         };
-        // 今日 2 件（30 分で予想 1 時間、5 時間で予想 2 時間）、2 日前に 1 件（2 日、予想なし）、40 日前に 1 件
         let mut a = done(Some(now - H), now - H / 2);
         a.estimate = Some(Estimate::new(0, 0, 1, 0));
         let mut b = done(Some(now - 5 * H), now);
@@ -1383,16 +1253,13 @@ mod tests {
         assert_eq!((last.within, last.over, last.unestimated), (1, 1, 0));
         assert_eq!(g.trend[4].unestimated, 1);
         assert_eq!(g.trend.iter().map(Bar::total).sum::<usize>(), 3);
-        // 分布: 30 分 → 〜1時間、5 時間 → 〜1日、2 日 → 〜3日
         let spread: Vec<usize> = g.spread.iter().map(Bar::total).collect();
         assert_eq!(spread, [1, 0, 1, 1, 0, 0, 0]);
-        // 予想工数との比: 50 % → 〜50%、250 % → 200%〜
         let ratio: Vec<(usize, usize)> = g.ratio.iter().map(|b| (b.within, b.over)).collect();
         assert_eq!(
             ratio,
             [(1, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 1)]
         );
-        // 90 日は週ごと、1 年は月ごと。すべては一番古いものからの月ごと
         let q = charts(&items, None, now, Period::Quarter);
         assert_eq!(q.trend.len(), 13);
         assert_eq!(q.trend.iter().map(Bar::total).sum::<usize>(), 4);
@@ -1406,7 +1273,6 @@ mod tests {
     #[test]
     fn 週の区切り() {
         let d = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
-        // 2026-12-02 は水曜
         let today = d("2026-12-02");
         assert_eq!(WeekStart::Rolling.start_of(today, today), d("2026-11-26"));
         assert_eq!(
@@ -1431,7 +1297,6 @@ mod tests {
             assert_eq!(WeekStart::parse(w.key()), Some(w));
         }
 
-        // 月曜始まりのグラフは、今週の月曜からの区切りで数え、見出しも月曜の日付
         let now = {
             use chrono::TimeZone;
             let noon = chrono::Local::now()
@@ -1447,7 +1312,6 @@ mod tests {
         let today = local_date(now).unwrap();
         let monday = WeekStart::Monday.start_of(today, today);
         const D: i64 = 24 * H;
-        // 今週の月曜の前日（日曜）に終わったもの: 月曜始まりなら先週、直近 7 日ならその日しだい
         let back = (today - monday).num_days() + 1;
         let t = done(Some(now - back * D - H), now - back * D);
         let tasks = [t];
@@ -1467,7 +1331,6 @@ mod tests {
             q.trend[12].label,
             format!("{}/{}〜", monday.month(), monday.day())
         );
-        // 標準（直近 7 日）は前と同じ見出し
         let r = charts(&items, None, now, Period::Quarter);
         let start = today - chrono::Days::new(6);
         assert_eq!(

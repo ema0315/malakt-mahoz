@@ -1,8 +1,3 @@
-//! AI のルールの一覧。グローバル（すべてのワークスペース）と、ワークスペースごと。
-//!
-//! 「＋」で「新規ルール」を足し、その場で名前を書く。行を押すと開き、名前と本文をその場で書ける。
-//! 名前は Enter かほかの場所を押すと、本文はほかの場所を押すと保存し、Esc で書きかけを捨てて閉じる。
-
 use crate::press::button;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
@@ -18,7 +13,6 @@ use super::{col, px, row, AiSettings, CONTROL_WIDTH};
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
 
-/// ワークスペースを、左のメニューと同じ親子の順に並べる。深さも返す。
 pub(super) fn workspace_tree(all: &[Workspace]) -> Vec<(Workspace, usize)> {
     fn walk(
         all: &[Workspace],
@@ -42,7 +36,6 @@ pub(super) fn workspace_tree(all: &[Workspace]) -> Vec<(Workspace, usize)> {
 }
 
 impl AiSettings {
-    /// ルールの一覧で見る場所を変える。`None` はグローバル。
     pub fn show_rules(&mut self, scope: Option<String>, cx: &mut Context<Self>) {
         if self.rules_scope != scope {
             self.rules_scope = scope;
@@ -52,7 +45,6 @@ impl AiSettings {
         cx.notify();
     }
 
-    /// データベースを変える。1 回の操作を、元に戻す 1 つの段にする。
     fn write_rules<R>(
         &mut self,
         cx: &mut Context<Self>,
@@ -82,7 +74,6 @@ impl AiSettings {
         crate::db::shared(cx).read(cx).store.ai_rule(id).ok()
     }
 
-    /// 「新規ルール」を足して開き、名前を全部選んで書けるようにする。
     pub fn add_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_open_rule(cx);
         let scope = self.rules_scope.clone();
@@ -92,7 +83,6 @@ impl AiSettings {
         };
         self.open_rule_now(&rule, window, cx);
         let input = self.rule_name.clone();
-        // メニューやボタンからフォーカスが戻ったあとに移す
         cx.defer_in(window, move |this, window, cx| {
             if this.rule_open.is_none() {
                 return;
@@ -115,7 +105,6 @@ impl AiSettings {
         cx.notify();
     }
 
-    /// 行を押した。閉じているなら開き、開いているなら保存して閉じる。
     pub fn toggle_rule(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let same = self.rule_open.as_deref() == Some(id);
         self.save_open_rule(cx);
@@ -129,13 +118,11 @@ impl AiSettings {
         }
     }
 
-    /// 開いているルールの、書いた名前と本文を保存する。
     pub(super) fn save_open_rule(&mut self, cx: &mut Context<Self>) {
         self.save_rule_name(cx);
         self.save_rule_body(cx);
     }
 
-    /// 書いた名前を保存する。空にしたときと変えていないときは、今の名前のまま。
     pub(super) fn save_rule_name(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.rule_open.clone() else {
             return;
@@ -144,7 +131,6 @@ impl AiSettings {
             return;
         };
         let name = self.rule_name.read(cx).value().trim().to_owned();
-        // 入力欄が読み込んだときのままなら、AI がその間に変えた名前を上書きしない
         if name.is_empty() || name == rule.name || name == self.rule_loaded.0.trim() {
             return;
         }
@@ -168,7 +154,6 @@ impl AiSettings {
             return;
         };
         let body = self.rule_body.read(cx).value().to_string();
-        // 入力欄が読み込んだときのままなら、AI がその間に書いた本文を上書きしない
         if body.trim() == rule.body || body.trim() == self.rule_loaded.1.trim() {
             return;
         }
@@ -184,8 +169,6 @@ impl AiSettings {
         });
     }
 
-    /// 開いているルールがほかの場所（AI のツールなど）で書き換えられたら、ユーザーが書きかけて
-    /// いない入力欄を、保存されている中身に読み直す。書きかけの入力欄はそのまま残す。
     pub(super) fn reload_open_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(rule) = self.rule_open.clone().and_then(|id| self.rule(&id, cx)) else {
             return;
@@ -206,7 +189,6 @@ impl AiSettings {
         }
     }
 
-    /// Esc。書きかけの名前と本文を捨てて、ルールを閉じる。
     pub fn cancel_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.rule_open.take() else {
             return;
@@ -234,7 +216,6 @@ impl AiSettings {
         self.write_rules(cx, |s| s.delete_ai_rule(&id));
     }
 
-    /// ルールの一覧。`picker` のときは、上に場所（グローバルかワークスペース）を選ぶボタンを出す。
     pub fn rules_editor(&self, picker: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let store = &crate::db::shared(cx).read(cx).store;
@@ -252,7 +233,6 @@ impl AiSettings {
                     .into_any_element();
             }
         };
-        // 消えたワークスペースを見ていたら、グローバルに戻して出す
         let scope = scope.filter(|id| workspaces.iter().any(|w| &w.id == id));
         let tree = workspace_tree(&workspaces);
         let shown: SharedString = match &scope {
@@ -291,11 +271,9 @@ impl AiSettings {
                     for (id, name, depth) in choices {
                         let settings = settings.clone();
                         let checked = id == scope;
-                        // サブワークスペースは、深さの分だけ下げて出す
                         let label = format!("{}{name}", "　".repeat(depth));
                         menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                             move |_, _, cx| {
-                                // 設定を閉じたあとなら、反映する先がない
                                 let _ = settings.update(cx, |this, cx| {
                                     this.save_open_rule(cx);
                                     this.show_rules(id.clone(), cx)
@@ -352,13 +330,11 @@ impl AiSettings {
         let open = self.rule_open.as_deref() == Some(rule.id.as_str());
         let id = rule.id.clone();
         let group = SharedString::from(format!("ai-rule-{ix}"));
-        // 名前のところ。開いているときは、同じ大きさ・位置のまま入力欄になる
         let name = if open {
             div()
                 .flex_1()
                 .min_w_0()
                 .ml(px(-8.))
-                // 右は、隣の選択やボタンとの間を空ける
                 .mr_1()
                 .child(
                     Input::new(&self.rule_name)
@@ -406,7 +382,6 @@ impl AiSettings {
             .on_click(cx.listener({
                 let id = id.clone();
                 move |this, _: &ClickEvent, window, cx| {
-                    // 開いている間に名前の欄を押したときは、書き続ける
                     if this.rule_open.as_deref() == Some(id.as_str())
                         && this.rule_name.read(cx).focus_handle(cx).is_focused(window)
                     {
@@ -416,7 +391,6 @@ impl AiSettings {
                 }
             }))
             .test_support();
-        // 使う場面のメニューに「なし」も並べる。スイッチだけでは、使っているかどうかが色でしか分からない
         let settings = cx.entity().downgrade();
         let current = rule.apply;
         let enabled = rule.enabled;
@@ -446,7 +420,6 @@ impl AiSettings {
                         };
                         menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                             move |_, _, cx| {
-                                // 設定を閉じたあとなら、反映する先がない
                                 let _ = settings.update(cx, |this, cx| {
                                     this.set_rule(
                                         &id,
@@ -469,7 +442,6 @@ impl AiSettings {
             .tooltip("削除")
             .ghost()
             .xsmall()
-            // 乗せたときと、開いているときだけ見せる
             .when(!open, |b| {
                 b.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
             })
@@ -504,7 +476,6 @@ impl AiSettings {
                         .test_support(),
                 )
             })
-            // Esc は、書きかけを捨ててルールを閉じる。設定のウィンドウは閉じない
             .on_action(
                 cx.listener(|this, _: &crate::Dismiss, window, cx| this.cancel_rule(window, cx)),
             )

@@ -1,18 +1,6 @@
-//! 置き場所で機能を分けないための検査（docs/subjects.md）と、機能台帳（docs/features.md）の検査。
-//!
-//! どちらもソースを読むだけで、アプリは動かさない。
-//!
-//! - bot の会話の画面（`AiPane`）は、右のチャット・bots のウィンドウ・そのペイン・タスクの画面のペインの
-//!   どこに置いても、同じ操作を同じ関数でする。置き場所（`PaneMode`）を見てよいのは、下の `ALLOWED` に
-//!   書いた関数だけ（ウィンドウの枠、閉じるボタン、別ウィンドウ、作るときと閉じるときの後片付け）。
-//!   機能の中で置き場所を見る分岐を足すと、ここで止まる。
-//! - 機能台帳の「テスト」の欄に書いたテストは、どれもリポジトリにある。テストのない機能は台帳に書けない。
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// 置き場所を見てよい関数と、その中で見てよい行の数。理由も書く。
-/// 数は上限。分岐を外したら、数を減らしてよい（減らさなくても落ちない）。
 const ALLOWED: &[(&str, &str, usize, &str)] = &[
     (
         "ai_view.rs",
@@ -115,7 +103,6 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// 行が置き場所を見ているか。`PaneMode::…` か、`self.mode` / `this.mode` か、`mode ==` / `mode !=`。
 fn looks_at_place(line: &str) -> bool {
     let code = line.split("//").next().unwrap_or_default();
     if code.contains("PaneMode::") {
@@ -137,12 +124,10 @@ fn looks_at_place(line: &str) -> bool {
         .any(|w| (w[0] == "mode" || w[0].ends_with("(mode")) && (w[1] == "==" || w[1] == "!="))
 }
 
-/// 関数の名前。`fn name(` / `fn name<` の行。
 fn fn_name(line: &str) -> Option<&str> {
     let code = line.trim_start();
     let at = code.find("fn ")?;
     let head = &code[..at];
-    // `fn` の前に書けるのは `pub`・`pub(crate)`・`async`・`const`・`unsafe` だけ
     if !head.split_whitespace().all(|w| {
         matches!(
             w,
@@ -156,7 +141,6 @@ fn fn_name(line: &str) -> Option<&str> {
     (end > 0).then(|| &name[..end])
 }
 
-/// ファイルごと・関数ごとの、置き場所を見ている行の数。
 fn place_checks() -> BTreeMap<(String, String), Vec<usize>> {
     let mut found: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
     let mut files: Vec<PathBuf> = std::fs::read_dir(src())
@@ -168,7 +152,6 @@ fn place_checks() -> BTreeMap<(String, String), Vec<usize>> {
     for path in files {
         let file = path.file_name().unwrap().to_string_lossy().into_owned();
         let text = std::fs::read_to_string(&path).unwrap();
-        // `PaneMode` を使わないファイルの `mode` は、置き場所ではない（テーマや時計のモード）
         if !text.contains("PaneMode") {
             continue;
         }
@@ -177,7 +160,6 @@ fn place_checks() -> BTreeMap<(String, String), Vec<usize>> {
             if let Some(name) = fn_name(line) {
                 current = name.to_owned();
             }
-            // 型の定義と use の行は数えない
             let trimmed = line.trim_start();
             if trimmed.starts_with("use ")
                 || trimmed.starts_with("pub use ")
@@ -196,7 +178,6 @@ fn place_checks() -> BTreeMap<(String, String), Vec<usize>> {
     found
 }
 
-/// 機能の中で置き場所を見ていない。見てよいのは `ALLOWED` の関数だけで、行の数も増やさない。
 #[test]
 fn features_do_not_depend_on_where_they_are_placed() {
     let mut wrong = Vec::new();
@@ -224,7 +205,6 @@ fn features_do_not_depend_on_where_they_are_placed() {
     );
 }
 
-/// 検査そのものが、置き場所の分岐を見つけられること。
 #[test]
 fn the_place_check_finds_branches() {
     assert!(looks_at_place("        if self.mode == PaneMode::Pane {"));
@@ -248,7 +228,6 @@ fn the_place_check_finds_branches() {
     assert_eq!(fn_name("        let f = |x| x; // fn nope("), None);
 }
 
-/// 台帳（docs/features.md）の表の行。
 struct Row {
     line: usize,
     feature: String,
@@ -291,7 +270,6 @@ fn ledger() -> Vec<Row> {
     rows
 }
 
-/// リポジトリのテストの名前（`#[test]` / `#[gpui_kit::test]` の付いた関数と、テストを作るマクロ）。
 fn test_names() -> Vec<String> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap() {
@@ -315,7 +293,6 @@ fn test_names() -> Vec<String> {
         let mut in_macro = false;
         for line in text.lines() {
             let trimmed = line.trim();
-            // 名前が次の行に折り返したマクロ
             if in_macro {
                 in_macro = false;
                 if let Some(name) = trimmed.split(',').next().filter(|n| !n.is_empty()) {
@@ -336,7 +313,6 @@ fn test_names() -> Vec<String> {
                     marked = false;
                 }
             }
-            // 置き場所ごとにテストを作るマクロ（`every_place!(名前, …)`、`every_task_place!` など）
             let in_macro_call = trimmed
                 .strip_prefix("every_")
                 .and_then(|rest| rest.split_once("place!("))
@@ -353,7 +329,6 @@ fn test_names() -> Vec<String> {
     names
 }
 
-/// 台帳のどの機能にもテストがあり、書いたテストはどれもリポジトリにある。
 #[test]
 fn every_feature_in_the_ledger_has_its_tests() {
     let rows = ledger();

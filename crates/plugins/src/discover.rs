@@ -1,21 +1,15 @@
-//! プラグインを探す。標準のフォルダー、設定で足したフォルダー、環境変数のフォルダーを合わせて 1 つの一覧にする。
-
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
 use crate::manifest::{self, Manifest};
 
-/// フォルダーを足す環境変数。OS のパスの区切り（`:` / `;`）で複数。
 pub const ENV_DIRS: &str = "MALAKT_MAHOZ_PLUGINS";
 
-/// 標準のフォルダー。どの OS でもホームの下の `.malakt-mahoz/plugins`（データベースの場所とは分ける）。
 pub fn default_dir() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".malakt-mahoz").join("plugins"))
 }
 
-/// 読むフォルダーの並び。前にあるものほど優先する（同じ ID なら前のものを使う）。
-/// 並びは、標準（`use_default` のとき）、設定で足したもの、環境変数のもの。同じフォルダーは 1 回だけ。
 pub fn folders(use_default: bool, extra: &[PathBuf], env: Option<&std::ffi::OsStr>) -> Vec<Folder> {
     let mut list: Vec<Folder> = Vec::new();
     let mut push = |path: PathBuf, from: Source| {
@@ -52,15 +46,11 @@ pub struct Folder {
     pub from: Source,
 }
 
-/// 見つけたプラグイン 1 つ。
 #[derive(Debug, Clone)]
 pub struct Found {
     pub manifest: Manifest,
-    /// `plugin.toml` のあるフォルダー
     pub dir: PathBuf,
-    /// `plugin.toml` と WASM の中身のハッシュ。承認したときのものと違えば、もう一度承認を求める
     pub hash: String,
-    /// 同じ ID で、優先度が低いために使わないもののフォルダー
     pub shadowed: Vec<PathBuf>,
 }
 
@@ -70,7 +60,6 @@ impl Found {
     }
 }
 
-/// 読めなかったもの。どのフォルダーの何かを書く。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
     pub path: PathBuf,
@@ -83,8 +72,6 @@ pub struct Discovery {
     pub problems: Vec<Problem>,
 }
 
-/// フォルダーを読む。フォルダーの直下の各フォルダーが、プラグイン 1 つ（`plugin.toml` があるもの）。
-/// 標準のフォルダーがまだないのは問題にしない。ほかのフォルダーがないときは問題に挙げる。
 pub fn discover(folders: &[Folder]) -> Discovery {
     let mut found = Discovery::default();
     for folder in folders {
@@ -116,7 +103,6 @@ pub fn discover(folders: &[Folder]) -> Discovery {
                 }),
             }
         }
-        // 読む順を OS によらずそろえる
         dirs.sort();
         for dir in dirs {
             match read_one(&dir) {
@@ -156,7 +142,6 @@ fn read_one(dir: &Path) -> Result<(Manifest, String), String> {
     Ok((manifest, hash(&text, &wasm)))
 }
 
-/// マニフェストと WASM のハッシュ（SHA-256 の 16 進）。
 pub fn hash(manifest: &[u8], wasm: &[u8]) -> String {
     let mut h = Sha256::new();
     for part in [manifest, wasm] {
@@ -223,7 +208,6 @@ mod tests {
         assert!(found.plugins.is_empty());
         let paths: Vec<_> = found.problems.iter().map(|p| p.path.clone()).collect();
         assert_eq!(paths, [bad, no_wasm, missing.clone()]);
-        // 標準のフォルダーがまだないのは問題にしない
         let quiet = discover(&[Folder {
             path: missing,
             from: Source::Default,

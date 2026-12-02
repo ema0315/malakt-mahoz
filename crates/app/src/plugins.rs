@@ -1,13 +1,3 @@
-//! プラグイン（`crates/plugins`）をアプリにつなぐ。
-//!
-//! - 読むフォルダー: 標準（`~/.malakt-mahoz/plugins`、設定でオフにできる）、設定で足したもの、
-//!   環境変数 `MALAKT_MAHOZ_PLUGINS` のもの。前にあるものほど優先する
-//! - 有効にするのは設定の「プラグイン」で、許すこと（権限）を並べた画面で承認したときだけ。
-//!   ロックが有効なら、パスキーでも確かめる。承認は `plugin.toml` と WASM のハッシュで覚え、
-//!   ファイルが変わったら、もう一度承認するまで動かさない
-//! - コマンドは別のスレッドで動かし、プラグインが呼ぶツールは画面のスレッドでデータベースに実行する。
-//!   書き込みは、ツールの呼び出し 1 回ずつ元に戻す段になり、変更履歴にはプラグインの名前が残る
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -35,29 +25,22 @@ use crate::press::button;
 use crate::render::{app_icon, col, px, remove_x, row, Framed};
 use crate::state::{MainView, SubModal};
 
-/// 承認したプラグイン（ID → ハッシュと権限）を覚える設定。JSON。
 pub const SETTING_APPROVED: &str = "plugins.approved";
-/// 設定で足したフォルダー。JSON の文字列の配列。
 pub const SETTING_DIRS: &str = "plugins.dirs";
-/// 標準のフォルダーを読むか。`off` で読まない。
 pub const SETTING_DEFAULT: &str = "plugins.default";
 
-/// AI からプラグインのコマンドを実行するツール。結果はコマンドが終わってから届く。
 pub const RUN_TOOL: &str = "run_plugin_command";
 
-/// 承認したときの、プラグインのファイルのハッシュと権限。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Approval {
     pub hash: String,
     pub permissions: Vec<String>,
 }
 
-/// プラグインの今の状態。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     Off,
     On,
-    /// 有効にしたあとで、ファイルが変わった。もう一度承認するまで動かさない
     Changed,
 }
 
@@ -71,13 +54,11 @@ impl State {
     }
 }
 
-/// 読んだプラグインの一覧。すべてのウィンドウで共有する。
 #[derive(Default)]
 pub struct Plugins {
     pub folders: Vec<Folder>,
     pub found: Discovery,
     pub approved: BTreeMap<String, Approval>,
-    /// 設定を読めなかったときの理由
     pub error: Option<String>,
 }
 
@@ -96,7 +77,6 @@ impl Plugins {
         self.found.plugins.iter().find(|p| p.manifest.id == id)
     }
 
-    /// 有効なプラグインの、その場所に出すコマンド（プラグインの ID、コマンドの ID、名前）。
     pub fn commands(&self, place: Place) -> Vec<(String, String, String)> {
         self.found
             .plugins
@@ -113,7 +93,6 @@ impl Plugins {
     }
 }
 
-/// 起動したときに 1 回読む。
 pub fn init(cx: &mut App) {
     refresh(cx);
 }
@@ -123,17 +102,13 @@ pub fn get(cx: &App) -> &Plugins {
     cx.try_global::<Plugins>().unwrap_or(&EMPTY)
 }
 
-/// プラグインの設定。
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Settings {
-    /// 標準のフォルダーを読む
     use_default: bool,
-    /// 設定で足したフォルダー
     dirs: Vec<PathBuf>,
     approved: BTreeMap<String, Approval>,
 }
 
-/// 設定から、読むフォルダーと承認を読む。
 fn read_settings(store: &Store) -> Result<Settings, String> {
     let use_default = store
         .setting(SETTING_DEFAULT)
@@ -160,7 +135,6 @@ fn read_settings(store: &Store) -> Result<Settings, String> {
     })
 }
 
-/// フォルダーを読み直す。設定を変えたとき、設定を開いたとき、読み直しのボタンで呼ぶ。
 pub fn refresh(cx: &mut App) {
     let Some(shared) = cx.try_global::<Shared>() else {
         return;
@@ -169,7 +143,6 @@ pub fn refresh(cx: &mut App) {
     cx.set_global(plugins);
 }
 
-/// 設定のフォルダーからプラグインを読む。MCP のサーバーとコマンドは、画面なしでこれを読む。
 pub fn load(store: &Store) -> Plugins {
     let env = std::env::var_os(ENV_DIRS);
     match read_settings(store) {
@@ -189,7 +162,6 @@ pub fn load(store: &Store) -> Plugins {
     }
 }
 
-/// MCP とコマンド（`malakt-mahoz call`）に出す、有効なプラグインのツール（`tools/list` の形）。
 pub fn mcp_tools(store: &Store) -> Vec<Value> {
     let plugins = load(store);
     plugins
@@ -209,16 +181,11 @@ pub fn mcp_tools(store: &Store) -> Vec<Value> {
         .collect()
 }
 
-/// MCP とコマンドから、プラグインのツールを呼んだときの断り。
 pub enum McpRefused {
-    /// 読み取りのみの接続から、書き込みの権限があるプラグインのツールを呼んだ
     ReadOnly,
     Failed(String),
 }
 
-/// MCP とコマンドから、プラグインのツールを呼ぶ。名前がプラグインのツールの形でなければ `None`。
-/// プラグインはこのスレッドの外で動き、プラグインが呼ぶツールはこのスレッドで `store` に実行する。
-/// `read_only` なら、書き込みの権限がないプラグインのツールだけを、読むだけのデータベースで動かす。
 pub fn mcp_call(
     store: &mut Store,
     name: &str,
@@ -268,7 +235,6 @@ pub fn mcp_call(
             &input,
             |tool, args| {
                 allowed(tool, &permissions)?;
-                // 変更は、ツールの呼び出し 1 回を元に戻す 1 つの段にする（undo で戻せる）
                 let write = tools::writes(tool);
                 if write {
                     store.undo_mark().map_err(|e| e.to_string())?;
@@ -314,7 +280,6 @@ fn save_approved(
     )
 }
 
-/// プラグインがこのツールを呼べるか。呼べないなら理由。
 pub fn allowed(tool: &str, permissions: &[Permission]) -> Result<(), String> {
     let Some(def) = api::tool(Group::Data, tool) else {
         return Err(format!("{tool} というツールはありません"));
@@ -336,10 +301,8 @@ pub fn allowed(tool: &str, permissions: &[Permission]) -> Result<(), String> {
     Ok(())
 }
 
-/// コマンドの途中で、プラグインのスレッドから届いたものを見に行く間隔。
 const POLL: std::time::Duration = std::time::Duration::from_millis(5);
 
-/// コマンドを動かすスレッドから、画面のスレッドへ届けるもの。
 enum Msg {
     Call(
         String,
@@ -349,7 +312,6 @@ enum Msg {
     Done(Result<String, String>),
 }
 
-/// コマンドに渡す ID。
 #[derive(Debug, Clone)]
 pub enum Target {
     Task(Id),
@@ -362,7 +324,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 承認の画面を出す。そのときのファイルのハッシュを覚え、承認する前に変わっていたら有効にしない。
     pub fn ask_enable_plugin(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         refresh(cx);
         let plugin = get(cx)
@@ -374,7 +335,6 @@ impl MainView {
         Ok(())
     }
 
-    /// 承認の画面の「有効にする」。ロックが有効なら、パスキーで確かめてから。
     pub fn confirm_enable_plugin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.lock_enabled(cx) {
             let name = self
@@ -453,7 +413,6 @@ impl MainView {
         saved
     }
 
-    /// スイッチを押したとき。オフならオンにする承認の画面を出し、オンならオフにする。
     fn toggle_plugin(&mut self, id: &str, cx: &mut Context<Self>) {
         let state = get(cx).plugin(id).map(|p| get(cx).state(p));
         match state {
@@ -474,7 +433,6 @@ impl MainView {
         read_settings(&self.db.read(cx).store).map(|s| s.dirs)
     }
 
-    /// フォルダーを足す。もう入っているものは足さない。
     pub fn add_plugin_folders(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) -> bool {
         let mut dirs = match self.extra_plugin_dirs(cx) {
             Ok(dirs) => dirs,
@@ -519,7 +477,6 @@ impl MainView {
         saved
     }
 
-    /// OS のフォルダーの選択で、プラグインのフォルダーを足す。
     pub fn pick_plugin_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -530,10 +487,8 @@ impl MainView {
         cx.spawn_in(window, async move |this, cx| {
             let paths = match chosen.await {
                 Ok(Ok(Some(paths))) => paths,
-                // 選ばずに閉じた
                 Ok(Ok(None)) | Err(_) => return,
                 Ok(Err(error)) => {
-                    // ウィンドウを閉じたあとなら、出す先がない
                     let _ = this.update(cx, |this, cx| {
                         this.error = Some(format!("フォルダーを選べませんでした: {error}").into());
                         cx.notify();
@@ -541,13 +496,11 @@ impl MainView {
                     return;
                 }
             };
-            // ウィンドウを閉じたあとなら、何もしない
             let _ = this.update(cx, |this, cx| this.add_plugin_folders(paths, cx));
         })
         .detach();
     }
 
-    /// フォルダーを OS のファイルの画面で開く。標準のフォルダーは、まだなければ作る。
     fn open_plugin_folder(&mut self, folder: &Folder, cx: &mut Context<Self>) {
         if folder.from == Source::Default {
             if let Err(error) = std::fs::create_dir_all(&folder.path) {
@@ -565,9 +518,6 @@ impl MainView {
         cx.open_with_system(&folder.path);
     }
 
-    /// プラグインの WASM の関数 `export` を別のスレッドで動かす。出力の文字は、終わったら返す受け口に届く。
-    /// プラグインが呼ぶツールは、画面のスレッドでデータベースに実行する。`read_only` なら、
-    /// 書き込みの権限があっても読むツールだけを許す（詳細の欄と一覧の列は、描くたびに動くので書かせない）。
     pub(crate) fn launch_plugin(
         &mut self,
         plugin_id: &str,
@@ -598,7 +548,6 @@ impl MainView {
         if read_only {
             permissions.retain(|p| *p == Permission::Read);
         }
-        // 画面のスレッドは、プラグインのスレッドから起こされずに、短い間隔で見に行く
         let (tx, rx) = std::sync::mpsc::channel::<Msg>();
         let calls = tx.clone();
         std::thread::Builder::new()
@@ -614,7 +563,6 @@ impl MainView {
                         .map_err(|_| "アプリのウィンドウが閉じられました".to_owned())?
                 });
                 let result = run_export(&plugin, &approved, export, &input, call);
-                // 受け取る側がもうない（ウィンドウを閉じた）なら、結果を出す先がない
                 let _ = tx.send(Msg::Done(result));
             })
             .map_err(|e| format!("プラグインを動かすスレッドを作れませんでした: {e}"))?;
@@ -637,7 +585,6 @@ impl MainView {
                                 this.plugin_tool(&name, &permissions, &tool, &args, cx)
                             })
                             .unwrap_or_else(|_| Err("アプリのウィンドウが閉じられました".into()));
-                        // プラグインのスレッドが先に終わっていたら、返す先がない
                         let _ = reply.send(result);
                     }
                     Msg::Done(result) => {
@@ -647,14 +594,12 @@ impl MainView {
                 }
             }
             let result = done.unwrap_or_else(|| Err("プラグインが途中で止まりました".into()));
-            // 待っている側がもうない（ウィンドウを閉じた、AI の会話を止めた）なら、返す先がない
             let _ = answer.send(result).await;
         })
         .detach();
         Ok(answered)
     }
 
-    /// 設定の値を入れた、プラグインに渡す入力。
     pub(crate) fn plugin_settings_of(&self, plugin_id: &str, cx: &App) -> Result<Value, String> {
         let plugin = get(cx)
             .plugin(plugin_id)
@@ -662,8 +607,6 @@ impl MainView {
         crate::plugin_views::values(&self.db.read(cx).store, plugin)
     }
 
-    /// プラグインのコマンドを始める。結果は、終わったら返す受け口に届く。
-    /// 画面から押したとき（`from_ai` が `false`）は、失敗を画面のエラーに出す。
     pub fn start_plugin_command(
         &mut self,
         plugin_id: &str,
@@ -746,14 +689,12 @@ impl MainView {
                 Ok(()) => result,
                 Err(_) => result.and(Err("アプリのウィンドウが閉じられました".into())),
             };
-            // AI の会話を止めたあとなら、受け取る側がない
             let _ = answer.send(result).await;
         })
         .detach();
         Ok(answered)
     }
 
-    /// メニューから押したコマンド。
     pub fn run_plugin_from_menu(
         &mut self,
         plugin_id: &str,
@@ -767,7 +708,6 @@ impl MainView {
         }
     }
 
-    /// プラグインが呼んだツールを実行する。
     fn plugin_tool(
         &mut self,
         plugin: &str,
@@ -782,7 +722,6 @@ impl MainView {
         allowed(tool, permissions)?;
         let actor = Actor::plugin(plugin);
         self.db.update(cx, |db, cx| {
-            // 自分が登録されていれば、コメントの書き手にする（AI と同じ）
             let author = db
                 .store
                 .people()
@@ -790,7 +729,6 @@ impl MainView {
                 .into_iter()
                 .find(|p| p.is_self)
                 .map(|p| p.id);
-            // 変更は、ツールの呼び出し 1 回を元に戻す 1 つの段にする（Ctrl+Z で戻せる）
             let write = tools::writes(tool);
             if write {
                 db.store.undo_mark().map_err(|e| e.to_string())?;
@@ -806,8 +744,6 @@ impl MainView {
             result
         })
     }
-
-    // ---- AI のツール ----
 
     pub(crate) fn plugins_json(&mut self, cx: &mut Context<Self>) -> Value {
         refresh(cx);
@@ -886,7 +822,6 @@ impl MainView {
             "set_plugin_enabled" => {
                 let id = text("plugin_id")?;
                 if flag("enabled")? {
-                    // 有効にするのは、ユーザーが承認の画面で押したときだけ
                     if !matches!(self.modal, crate::state::Modal::Appearance) {
                         self.open_appearance(window, cx);
                     }
@@ -942,7 +877,6 @@ impl MainView {
                     return Err(format!("プラグイン {id} が見つかりません"));
                 }
                 let mut value = args.get("value").cloned().ok_or("value が必要です")?;
-                // オンとオフの項目は、"true" / "false" の文字でも受ける
                 let toggle = get(cx).plugin(id).is_some_and(|p| {
                     p.manifest
                         .settings
@@ -976,9 +910,6 @@ impl MainView {
             .unwrap_or_else(|| "保存できませんでした".into())
     }
 
-    // ---- 画面 ----
-
-    /// 設定の「プラグイン」。見つけたプラグインと、読めなかったもの。
     pub(crate) fn plugins_editor(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let plugins = get(cx);
@@ -1124,13 +1055,11 @@ impl MainView {
             )
     }
 
-    /// 設定の「プラグインのフォルダー」。
     pub(crate) fn plugin_folders_editor(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let plugins = get(cx);
         let use_default = plugins.folders.iter().any(|f| f.from == Source::Default);
         let mut shown: Vec<Folder> = Vec::new();
-        // 標準のフォルダーは、外していても出して、「追加」で戻せるようにする
         if !use_default {
             if let Some(path) = malakt_plugins::default_dir() {
                 shown.push(Folder {
@@ -1186,7 +1115,6 @@ impl MainView {
                             })),
                     ))
                     .map(|d| match folder.from {
-                        // 標準のフォルダーも、足したフォルダーと同じ × で外す。外したあとは「追加」で戻す
                         Source::Default if use_default => {
                             let view = cx.entity().downgrade();
                             d.child(
@@ -1194,7 +1122,6 @@ impl MainView {
                                     "plugin-default-remove",
                                     "外す",
                                     move |_, _, cx| {
-                                        // 設定を閉じたあとなら、反映する先がない
                                         let _ = view.update(cx, |this, cx| {
                                             this.set_default_plugin_folder(false, cx);
                                         });
@@ -1220,7 +1147,6 @@ impl MainView {
                                 ("plugin-folder-remove", ix),
                                 "外す",
                                 move |_, _, cx| {
-                                    // 設定を閉じたあとなら、反映する先がない
                                     let _ = view.update(cx, |this, cx| {
                                         this.remove_plugin_folder(&remove, cx)
                                     });
@@ -1245,7 +1171,6 @@ impl MainView {
         )
     }
 
-    /// 有効にする前に出す画面。名前と、許すことと、コマンドを出す場所。
     pub(crate) fn plugin_approval(&self, cx: &mut Context<Self>) -> (String, Div) {
         let theme = cx.theme().clone();
         let plugin = self
@@ -1355,7 +1280,6 @@ fn source_code(from: Source) -> &'static str {
     }
 }
 
-/// 右クリックのメニューに、有効なプラグインのコマンドを足す。
 pub(crate) fn menu_items(
     mut menu: PopupMenu,
     commands: &[(String, String, String)],
@@ -1377,7 +1301,6 @@ pub(crate) fn menu_items(
             PopupMenuItem::new(title.clone())
                 .icon(app_icon("puzzle"))
                 .on_click(move |_, _, cx| {
-                    // ウィンドウを閉じたあとなら、反映する先がない
                     let _ = view.update(cx, |this, cx| {
                         this.run_plugin_from_menu(&plugin, &command, target.clone(), cx)
                     });
@@ -1387,7 +1310,6 @@ pub(crate) fn menu_items(
     menu
 }
 
-/// AI の `run_plugin_command`。結果はコマンドが終わってから届く。
 pub fn run_from_ai(
     args: &Value,
     cx: &mut App,
@@ -1422,7 +1344,6 @@ pub fn run_from_ai(
         .map_err(|_| "メインのウィンドウが閉じられました".to_owned())?
 }
 
-/// 有効なプラグインが足したツール（`plugin.toml` の `[[tools]]`）。名前は [`malakt_plugins::tool_name`]。
 pub fn tool_defs(cx: &App) -> Vec<malakt_ai::wire::ToolDef> {
     let plugins = get(cx);
     plugins
@@ -1447,8 +1368,6 @@ pub fn tool_defs(cx: &App) -> Vec<malakt_ai::wire::ToolDef> {
         .collect()
 }
 
-/// プラグインが足したツールの名前なら、そのプラグインと、読むだけのプラグイン（書き込みの権限がない）か。
-/// 有効でないプラグインの名前の形でも返す（呼んだときに、無効だと知らせる）。
 pub fn plugin_tool(name: &str, cx: &App) -> Option<(String, String, bool)> {
     let (plugin, tool) = malakt_plugins::split_tool_name(name)?;
     let found = get(cx).plugin(plugin)?;
@@ -1466,14 +1385,12 @@ pub fn plugin_tool(name: &str, cx: &App) -> Option<(String, String, bool)> {
         })
 }
 
-/// 画面に出す、プラグインのツールの呼び出しの短い説明。
 pub fn tool_summary(name: &str, cx: &App) -> Option<String> {
     let (plugin, tool, _) = plugin_tool(name, cx)?;
     let found = get(cx).plugin(&plugin)?;
     Some(format!("プラグイン「{}」: {tool}", found.manifest.name))
 }
 
-/// AI がプラグインのツールを呼ぶ。結果（ツールが返した JSON の文字）は、終わってから届く。
 pub fn run_tool_from_ai(
     name: &str,
     args: &Value,
@@ -1494,7 +1411,6 @@ pub fn run_tool_from_ai(
         .map_err(|_| "メインのウィンドウが閉じられました".to_owned())?
 }
 
-/// AI に返す、コマンドの結果。
 pub fn outcome_json(outcome: &Outcome) -> String {
     json!({"notice": outcome.notice, "copied": outcome.copy}).to_string()
 }
@@ -1522,10 +1438,8 @@ mod tests {
             .unwrap_err()
             .contains("\"write\""));
         assert!(allowed("update_task", &both).is_ok());
-        // 読むだけに見えないものは、書き込みとして扱う
         assert!(allowed("pomodoro", &read).is_err());
         assert!(allowed("get_task", &[Permission::Write]).is_err());
-        // PC のファイルを読むもの、アプリの中の AI だけのものは呼べない
         for tool in [
             "add_attachment",
             "add_schedule_attachment",
@@ -1568,7 +1482,6 @@ mod tests {
         assert!(!read.use_default);
         assert_eq!(read.dirs, [PathBuf::from("/p"), PathBuf::from("/れを行")]);
         assert_eq!(read.approved, approved);
-        // 空にしたら設定ごと消す
         save_dirs(&mut store, &[]).unwrap();
         save_approved(&mut store, &BTreeMap::new()).unwrap();
         assert_eq!(store.setting(SETTING_DIRS).unwrap(), None);

@@ -1,17 +1,11 @@
-// サイトの並び。タブ・グループ・ページの順は、ここだけで決める。
-// 文書のページの slug は docs/ のファイル名（拡張子なし）と同じにする。
-// docs/ に文書を足して、ここに書き忘れるとビルドが止まる（src/lib/server/site.ts）。
-
 export const REPO = 'ema0315/malakt-mahoz';
 export const REPO_URL = `https://github.com/${REPO}`;
 export const APP_NAME = 'Malakt Mahoz';
 
-/** doc: docs/<slug>.md、install: README の「起動とビルド」と GitHub Releases、tools: api/generated/tools.json */
 export type Kind = 'doc' | 'install' | 'tools';
 
 export interface Entry {
 	slug: string;
-	/** サイドバーに出す名前。省くと文書の H1 */
 	label?: string;
 	kind?: Kind;
 }
@@ -27,7 +21,6 @@ export interface Tab {
 	id: TabId;
 	label: string;
 	base: string;
-	/** タブの最初のページ（base そのもの）の題 */
 	title: string;
 	groups: Group[];
 }
@@ -105,7 +98,6 @@ export const TABS: Tab[] = [
 	}
 ];
 
-/** サイドバーと前後のリンクに渡す形 */
 export interface NavPage {
 	tab: TabId;
 	group: string;

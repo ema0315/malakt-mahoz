@@ -1,4 +1,3 @@
-// docs/images を static/images に写す（サイトの /images/）。static/images は git に入れない。
 import fs from 'node:fs';
 import path from 'node:path';
 

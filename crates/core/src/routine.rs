@@ -1,14 +1,3 @@
-//! bot のルーティン。決まった時刻が来るたびに、bot がワークスペースで指示を実行する。
-//!
-//! 定時タスク（`schedule`）が時刻ごとに新しいタスクを作るのに対して、ルーティンはタスクを作らない。
-//! ワークスペース（またはどのワークスペースにも入れない場所）の設定で、どの bot が・いつ・何を
-//! するかを持つ。時刻が来ると、アプリがその bot の会話を裏で始め、指示を渡す。結果は通知に出る。
-//!
-//! アプリが動いていなかった間の回は、いちばん新しい 1 回だけを実行する（溜めない）。
-//! 「今すぐ実行」は、時刻を待たずに 1 回実行する（`routine_now`）。次の時刻は変わらない。
-//! 設定（`bot_routines`）は元に戻せる。最後に始めた回（`routine_last`）と「今すぐ実行」の待ちは
-//! 元に戻す相手にしない。元に戻しても、同じ回をもう一度実行しない。
-
 use chrono::Duration;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -18,38 +7,28 @@ use crate::repeat::{date, Rule};
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
-/// 名前の長さの上限。
 pub const MAX_NAME_CHARS: usize = 100;
-/// 指示の長さの上限。
 pub const MAX_PROMPT_CHARS: usize = 4000;
-/// 名前を付けずに足したルーティンの名前。
 pub const NEW_NAME: &str = "新規ルーティン";
-/// 新しく足したときの時刻。
 pub const NEW_TIME: &str = "09:00";
-/// `routine_last` に残す行の数。消したルーティンの分は、これを超えたら古いものから消す。
 const MAX_LAST_ROWS: i64 = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Routine {
     pub id: Id,
-    /// 実行するワークスペース。なければ、どのワークスペースにも入れない場所（全体）。
     pub workspace_id: Option<Id>,
-    /// 実行する bot。
     pub bot_id: Id,
     pub name: String,
     pub rule: Rule,
-    /// bot に頼むこと。空の間は実行しない。
     #[serde(default)]
     pub prompt: String,
     pub enabled: bool,
-    /// 次に実行する時刻（`YYYY-MM-DD HH:MM`）。
     pub next_at: String,
     pub position: i64,
     pub created_at: i64,
     pub updated_at: i64,
 }
 
-/// 変える項目。`None` はそのまま。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RoutinePatch {
     pub name: Option<String>,
@@ -81,7 +60,6 @@ fn from_row(r: &Row) -> rusqlite::Result<Routine> {
     })
 }
 
-/// ID が同じものは上書きし、なければ足す。上書きは UPDATE にして、元に戻すで前の中身に戻るようにする。
 pub(crate) fn save(conn: &Connection, r: &Routine) -> Result<()> {
     conn.prepare_cached(&format!(
         "INSERT INTO bot_routines({COLUMNS}) \
@@ -133,7 +111,6 @@ fn clean_prompt(text: &str) -> Result<String> {
     Ok(text)
 }
 
-/// 取り込んだルーティンを確かめる。
 pub fn clean(r: &Routine) -> Result<Routine> {
     if r.id.is_empty() || r.bot_id.is_empty() || !is_valid_when(&r.next_at) {
         return Err(Error::Invalid(format!(
@@ -149,7 +126,6 @@ pub fn clean(r: &Routine) -> Result<Routine> {
     })
 }
 
-/// 次に実行する時刻。時刻が `now` より後の、最初の回。今日の回も、時刻がまだなら今日。
 fn next_at(rule: &Rule, now: &str) -> Result<String> {
     let today = date(date_of(now))
         .ok_or_else(|| Error::Invalid(format!("日時が正しくありません: {now}")))?;
@@ -160,7 +136,6 @@ fn next_at(rule: &Rule, now: &str) -> Result<String> {
 }
 
 impl Store {
-    /// その場所のルーティン。`None` ならワークスペースの外。並びは足した順。
     pub fn routines(&self, workspace: Option<&str>) -> Result<Vec<Routine>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {COLUMNS} FROM bot_routines WHERE workspace_id IS ?1 ORDER BY position, id"
@@ -169,7 +144,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// すべてのルーティン。
     pub fn all_routines(&self) -> Result<Vec<Routine>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {COLUMNS} FROM bot_routines ORDER BY position, id"
@@ -186,9 +160,6 @@ impl Store {
             .ok_or_else(|| Error::NotFound(format!("ルーティン {id}")))
     }
 
-    /// ルーティンを足す。名前が空なら「新規ルーティン」、bot がなければメインの bot、決まりが
-    /// なければ今日の曜日の毎週 9:00。`now` は今の日時（`YYYY-MM-DD HH:MM`）。
-    /// 今日の回の時刻がまだなら、最初の回は今日。
     pub fn create_routine(
         &mut self,
         workspace: Option<&str>,
@@ -241,7 +212,6 @@ impl Store {
         Ok(routine)
     }
 
-    /// 書き換える。決まりを変えたときと、有効にしたときは、次の時刻を `now` から決め直す。
     pub fn update_routine(&mut self, id: &str, patch: &RoutinePatch, now: &str) -> Result<Routine> {
         let mut r = self.routine(id)?;
         let before = r.clone();
@@ -281,8 +251,6 @@ impl Store {
         Ok(())
     }
 
-    /// 時刻を待たずに、1 回実行するよう頼む。アプリが次に見たとき（1 分以内）に始める。
-    /// 止めているルーティンでも実行する。次の時刻は変わらない。
     pub fn run_routine_now(&mut self, id: &str) -> Result<Routine> {
         let r = self.routine(id)?;
         if r.prompt.is_empty() {
@@ -301,7 +269,6 @@ impl Store {
         Ok(r)
     }
 
-    /// 始めるルーティン（時刻が来たもの、「今すぐ実行」を頼まれたもの）があるか。
     pub fn routine_due(&self, now: &str) -> Result<bool> {
         Ok(self
             .conn
@@ -312,11 +279,6 @@ impl Store {
             .query_row(params![now], |r| r.get(0))?)
     }
 
-    /// 始めるルーティンを 1 つ取る。取ったものは、呼んだ側が実行する。「今すぐ実行」を頼まれた
-    /// ものが先。時刻が来たものは、次の時刻へ進める。
-    /// 時刻が過ぎた回がいくつもあれば、いちばん新しい 1 回として数える。同じ回をもう始めて
-    /// いたもの（元に戻したあとなど）と、指示が空のものは、次の時刻だけを進める。
-    /// 次の時刻を進めたことは、元に戻す相手にしない。
     pub fn claim_routine(&mut self, now: &str) -> Result<Option<Routine>> {
         let asked: Option<Id> = self
             .conn
@@ -345,7 +307,6 @@ impl Store {
             let Some(routine) = due else {
                 return Ok(None);
             };
-            // 前の変更は、その前の段にする
             self.undo_mark()?;
             let claimed = self.advance_routine(routine, now);
             self.undo_skip()?;
@@ -363,7 +324,6 @@ impl Store {
                 r.name, r.next_at
             )));
         };
-        // 時刻が過ぎた回のうち、いちばん新しいもの。その前の回は実行しない
         let mut skipped = Vec::new();
         while let Some(next) = rule
             .next_after(day)
@@ -394,7 +354,6 @@ impl Store {
                  (SELECT rowid FROM routine_last ORDER BY at DESC LIMIT ?1)",
                 params![MAX_LAST_ROWS],
             )?;
-            // 前に始めた回は、実行しなかった回に数えない
             skipped.retain(|at| last.as_deref().is_none_or(|last| last < at.as_str()));
             crate::missed::note(
                 &tx,
@@ -413,7 +372,6 @@ impl Store {
         }
         match next {
             Some(next) => r.next_at = r.rule.when(next),
-            // 次の回がない（ずっと先）なら、止める
             None => r.enabled = false,
         }
         r.updated_at = now_ms();
@@ -447,7 +405,6 @@ mod tests {
         }
     }
 
-    /// 2026-11-30 は月曜。15:00 の前に足せば、最初の回は今日の 15:00。
     #[test]
     fn first_round_is_today_when_the_time_has_not_passed() {
         let (mut s, ws) = store();
@@ -463,12 +420,10 @@ mod tests {
             .unwrap();
         assert_eq!(r.next_at, "2026-11-30 15:00");
         assert_eq!(r.bot_id, s.ai_bots().unwrap()[0].id);
-        // 時刻を過ぎてから足せば、次の週
         let late = s
             .create_routine(Some(&ws), None, "めに", Some(&rule), "2026-11-30 15:00")
             .unwrap();
         assert_eq!(late.next_at, "2026-12-07 15:00");
-        // 何も決めなければ、今日の曜日の毎週 9:00
         let plain = s
             .create_routine(None, None, "", None, "2026-11-30 08:00")
             .unwrap();
@@ -502,13 +457,11 @@ mod tests {
         assert_eq!(claimed.prompt, "まとめを書く");
         assert_eq!(claimed.next_at, "2026-12-07 15:00");
         assert_eq!(s.claim_routine("2026-11-30 15:01").unwrap(), None);
-        // 閉じていた間に過ぎた回は、まとめて 1 回
         let again = s.claim_routine("2026-12-21 16:00").unwrap().unwrap();
         assert_eq!(again.next_at, "2026-12-28 15:00");
         assert_eq!(s.claim_routine("2026-12-21 16:00").unwrap(), None);
     }
 
-    /// 「今すぐ実行」は時刻を待たずに 1 回だけ取れて、今日の回の時刻はそのまま残る。
     #[test]
     fn run_now_is_claimed_once_and_keeps_the_next_round() {
         let (mut s, ws) = store();
@@ -516,7 +469,6 @@ mod tests {
         let r = s
             .create_routine(Some(&ws), None, "週次", Some(&rule), "2026-11-30 12:00")
             .unwrap();
-        // 指示が空のうちは頼めない
         assert!(s.run_routine_now(&r.id).is_err());
         assert!(!s.routine_due("2026-11-30 13:00").unwrap());
         s.update_routine(&r.id, &prompt("書く"), "2026-11-30 12:00")
@@ -527,10 +479,8 @@ mod tests {
         let now = s.claim_routine("2026-11-30 13:00").unwrap().unwrap();
         assert_eq!(now.next_at, "2026-11-30 15:00");
         assert_eq!(s.claim_routine("2026-11-30 13:00").unwrap(), None);
-        // 今日の 15:00 の回も実行する
         let round = s.claim_routine("2026-11-30 15:00").unwrap().unwrap();
         assert_eq!(round.next_at, "2026-12-07 15:00");
-        // 止めていても、今すぐなら実行する
         let off = RoutinePatch {
             enabled: Some(false),
             ..RoutinePatch::default()
@@ -547,7 +497,6 @@ mod tests {
         let empty = s
             .create_routine(Some(&ws), None, "ら", Some(&rule), "2026-11-30 12:00")
             .unwrap();
-        // 指示が空なら実行せず、次の回へ進める
         assert_eq!(s.claim_routine("2026-11-30 15:00").unwrap(), None);
         assert_eq!(s.routine(&empty.id).unwrap().next_at, "2026-12-07 15:00");
         s.update_routine(&empty.id, &prompt("書く"), "2026-11-30 15:01")
@@ -559,7 +508,6 @@ mod tests {
         s.update_routine(&empty.id, &off, "2026-11-30 15:02")
             .unwrap();
         assert_eq!(s.claim_routine("2026-12-07 15:00").unwrap(), None);
-        // 有効に戻すと、次の時刻は今から決め直す
         let on = RoutinePatch {
             enabled: Some(true),
             ..RoutinePatch::default()
@@ -582,7 +530,6 @@ mod tests {
             .unwrap();
         s.undo_mark().unwrap();
         assert!(s.claim_routine("2026-11-30 15:00").unwrap().is_some());
-        // 名前を変えて、元に戻す。次の時刻が前に戻っても、同じ回は始めない
         let rename = RoutinePatch {
             name: Some("理想".into()),
             ..RoutinePatch::default()
@@ -633,7 +580,6 @@ mod tests {
         assert!(s.delete_routine(&r.id).is_err());
     }
 
-    /// bot とワークスペースを消すと、そのルーティンも消える。
     #[test]
     fn routines_go_with_their_bot_and_workspace() {
         let (mut s, ws) = store();

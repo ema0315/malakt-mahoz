@@ -1,5 +1,3 @@
-//! タイマーのシナリオテスト。メインのウィンドウのメニューから開き、長さを決めて測る。
-
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     px, size, AnyWindowHandle, AppContext, Bounds, Entity, Modifiers, MouseButton, Pixels, Point,
@@ -79,7 +77,6 @@ fn time(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
     text
 }
 
-/// 時刻を進める代わりに、動いている時計の始まりを `ms` だけ前にずらす。
 fn rewind(cx: &mut TestAppContext, ms: i64) {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
@@ -95,8 +92,6 @@ fn rewind(cx: &mut TestAppContext, ms: i64) {
     cx.run_until_parked();
 }
 
-/// 最初の画面にはタイマーは出ない。上のバーの右クリックの「新しいウィンドウ」から開き、
-/// もう一度開いても 2 枚にはならない。
 #[gpui_kit::test]
 fn opens_from_the_new_window_menu(cx: &mut TestAppContext) {
     start(cx);
@@ -134,8 +129,6 @@ fn opens_from_the_new_window_menu(cx: &mut TestAppContext) {
     });
 }
 
-/// 長さを選んで始め、0 になると止まって、アプリの通知（ベル）と OS の通知に 1 回だけ出る。
-/// 通知を押すと既読になる。
 #[gpui_kit::test]
 fn the_countdown_ends_with_a_notice(cx: &mut TestAppContext) {
     start(cx);
@@ -143,14 +136,12 @@ fn the_countdown_ends_with_a_notice(cx: &mut TestAppContext) {
     let window = cx.update(|cx| timer::open(cx).unwrap());
     cx.run_until_parked();
 
-    // 「1 分」を選ぶ
     ui(cx, window, |window, cx| {
         window.click(("timer-preset", 0usize), cx)
     });
     assert_eq!(time(cx, window), "01:00");
     ui(cx, window, |window, cx| window.click("timer-toggle", cx));
     assert_eq!(state(cx).run(), Run::Running);
-    // 一時停止して、続きから
     ui(cx, window, |window, cx| window.press("space", cx));
     assert_eq!(state(cx).run(), Run::Paused);
     ui(cx, window, |window, cx| window.press("space", cx));
@@ -167,11 +158,9 @@ fn the_countdown_ends_with_a_notice(cx: &mut TestAppContext) {
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].title.as_ref(), "タイマーが終わりました");
     cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 1));
-    // 読み直しても、出し直さない
     rewind(cx, 0);
     assert_eq!(cx.shown_system_notifications().len(), 1);
 
-    // ベルの一覧から押すと既読になる
     ui(cx, main, |window, cx| window.click("open-notices", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Notices));
     cx.update(|cx| {
@@ -185,10 +174,8 @@ fn the_countdown_ends_with_a_notice(cx: &mut TestAppContext) {
         assert_eq!(view.read(cx).modal, Modal::None);
     });
 
-    // もう一度始めると、最初から
     ui(cx, window, |window, cx| window.click("timer-toggle", cx));
     assert_eq!(state(cx).run(), Run::Running);
-    // リセットで止めて最初に戻す
     ui(cx, window, |window, cx| window.click("timer-reset", cx));
     assert_eq!(
         (state(cx).run(), time(cx, window)),
@@ -196,8 +183,6 @@ fn the_countdown_ends_with_a_notice(cx: &mut TestAppContext) {
     );
 }
 
-/// 止まっている間は、時間を押すとその場で書き直せる。Enter で決まり、Esc で取り消し、
-/// 読めない書き方はエラーになる。
 #[gpui_kit::test]
 fn the_length_is_typed_in_place(cx: &mut TestAppContext) {
     start(cx);
@@ -214,7 +199,6 @@ fn the_length_is_typed_in_place(cx: &mut TestAppContext) {
     assert_eq!(state(cx).length, 90);
     assert_eq!(time(cx, window), "01:30");
 
-    // Esc で取り消す
     ui(cx, window, |window, cx| window.click("timer-time", cx));
     ui(cx, window, |window, cx| {
         window.input("10", cx);
@@ -225,7 +209,6 @@ fn the_length_is_typed_in_place(cx: &mut TestAppContext) {
     });
     assert_eq!(state(cx).length, 90);
 
-    // 日本語の書き方も読む
     ui(cx, window, |window, cx| window.click("timer-time", cx));
     ui(cx, window, |window, cx| {
         window.input("2分30秒", cx);
@@ -233,7 +216,6 @@ fn the_length_is_typed_in_place(cx: &mut TestAppContext) {
     });
     assert_eq!(state(cx).length, 150);
 
-    // 読めなければエラー
     ui(cx, window, |window, cx| window.click("timer-time", cx));
     ui(cx, window, |window, cx| {
         window.input("あとで", cx);
@@ -253,13 +235,10 @@ fn the_length_is_typed_in_place(cx: &mut TestAppContext) {
         assert!(window.try_find("timer-error").is_none());
     });
 
-    // ＋ で 1 分足す
     ui(cx, window, |window, cx| window.click("timer-add", cx));
     assert_eq!(state(cx).length, 210);
 }
 
-/// ストップウォッチに切り替えると 0 から数え、AI や MCP（データベースのツール）が動かしても
-/// 画面がそのまま追いかける。
 #[gpui_kit::test]
 fn the_stopwatch_and_the_ai_tools(cx: &mut TestAppContext) {
     start(cx);
@@ -271,7 +250,6 @@ fn the_stopwatch_and_the_ai_tools(cx: &mut TestAppContext) {
     assert_eq!(state(cx).mode, Mode::Stopwatch);
     assert_eq!(time(cx, window), "00:00");
     ui(cx, window, |window, _| {
-        // ストップウォッチには「足す」がない
         assert!(window.try_find("timer-add").is_none());
         assert!(window.try_find("timer-presets").is_none());
     });
@@ -324,7 +302,6 @@ fn the_stopwatch_and_the_ai_tools(cx: &mut TestAppContext) {
     );
     assert_eq!(got["mode"], "stopwatch");
     assert_eq!(got["shown_text"], "00:00");
-    // ストップウォッチのときに長さを渡して始めると、その長さのカウントダウンになる
     let got = run(
         cx,
         "timer",
@@ -348,8 +325,6 @@ fn the_stopwatch_and_the_ai_tools(cx: &mut TestAppContext) {
     assert_eq!(state(cx).run(), Run::Ready);
 }
 
-/// タイマーのウィンドウでも Ctrl+?（⌘?）でキー操作の一覧が開き、タイマーのキーが先頭に出る。
-/// 開いている間の Space は検索の欄の文字で、Esc で一覧を閉じると、Space はまたタイマーを動かす。
 #[gpui_kit::test]
 fn keys_help_opens_in_the_timer_window(cx: &mut TestAppContext) {
     start(cx);
@@ -385,8 +360,6 @@ fn keys_help_opens_in_the_timer_window(cx: &mut TestAppContext) {
     assert_ne!(state(cx).run(), before);
 }
 
-/// 表示テーマはバーのボタンのメニューで選ぶ。どの表示テーマでも時間が読めて、その場で書き直せる。
-/// 選んだ表示テーマは覚えていて、AI のツールからも変えられる。
 #[gpui_kit::test]
 fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
     use malakt_core::face::{Face, Owner};
@@ -397,7 +370,6 @@ fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
     let face = |cx: &mut TestAppContext| cx.update(|cx| timer::shared(cx).read(cx).face);
     assert_eq!(face(cx), Face::Ring);
 
-    // メニューには 10 個並び、今の表示テーマに印が付く
     ui(cx, window, |window, cx| window.click("timer-face-menu", cx));
     ui(cx, window, |window, _| {
         for f in Owner::Timer.faces() {
@@ -418,7 +390,6 @@ fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
             Some("dots")
         )
     });
-    // Esc でメニューだけが閉じる
     ui(cx, window, |window, cx| window.click("timer-face-menu", cx));
     ui(cx, window, |window, cx| window.press("escape", cx));
     ui(cx, window, |window, _| {
@@ -439,7 +410,6 @@ fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
                 "{f:?}"
             );
         });
-        // その場で書き直せる
         ui(cx, window, |window, cx| window.click("timer-time", cx));
         ui(cx, window, |window, cx| {
             assert!(window.try_find("timer-input").is_some(), "{f:?}");
@@ -449,7 +419,6 @@ fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
         assert_eq!(state(cx).length, 420, "{f:?}");
         cx.update(|cx| timer::shared(cx).update(cx, |s, cx| s.act(Op::SetLength(300), cx)));
         cx.run_until_parked();
-        // 動いている間も、1 時間を超える長さでも描ける
         cx.update(|cx| {
             timer::shared(cx).update(cx, |s, cx| {
                 s.act(Op::SetLength(3725), cx);
@@ -468,7 +437,6 @@ fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
 
-    // AI のツールで変えると、画面が追いかける。時間はそのまま
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let out = malakt_ai::tools::execute(

@@ -1,12 +1,3 @@
-//! bot の設定と会話が、保存して読み直しても、ほかの bot と混ざらないことを確かめるシナリオテスト。
-//!
-//! 確かめること:
-//! - 設定で書いた名前とインストラクションは、閉じる・ほかの bot を開く・別の場所の設定を開く、の
-//!   どれでも保存され、開き直すと同じものが出る
-//! - 設定を開いて閉じるだけでは、どの bot も 1 文字も変わらない
-//! - 設定を開いている間に AI や別の場所が bot を書き換えても、古い中身で上書きしない
-//! - 会話と並列の会話は、話した bot のものとしてだけ出る。アプリを開き直しても同じ
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -27,19 +18,14 @@ use malakt_mahoz::{db, AiConfig, AiPane, MainView, Modal};
 use serde_json::{json, Value};
 
 struct World {
-    /// AI に送った本文。
     sent: Arc<Mutex<Vec<Value>>>,
     replies: Arc<Mutex<VecDeque<Value>>>,
-    /// 振り分け役の答え（NEW で並列の会話にする）。
     routes: Arc<Mutex<VecDeque<String>>>,
-    /// GitHub のリンクを読むコマンド。長いコマンドにすると、その会話は読み終わるまで動いたままになる。
     gh: Arc<Mutex<String>>,
     config: AiConfig,
-    /// はじめからある bot と、足した 2 つ。
     first: AiBot,
     a: AiBot,
     b: AiBot,
-    /// データベースのファイル。別のプロセスの代わりのアプリも、同じファイルを開く（[`Spot::Child`]）。
     db: Option<(tempfile::TempDir, std::path::PathBuf)>,
 }
 
@@ -52,7 +38,6 @@ impl World {
         self.reply(text_reply(text));
     }
 
-    /// `n` 番目に送った本文の、最初の指示。
     fn system(&self, n: usize) -> String {
         self.sent.lock().unwrap()[n]["system"][0]["text"]
             .as_str()
@@ -75,7 +60,6 @@ fn tool_reply(id: &str, name: &str, input: Value) -> Value {
     ]})
 }
 
-/// bot を 3 つ持つデータベース。はじめからある bot、秘書、開発。
 fn three_bots(store: &mut Store) -> (AiBot, AiBot, AiBot) {
     let first = store.ai_bots().unwrap().remove(0);
     let a = store.create_ai_bot("迫と", "敬語で短く答える").unwrap();
@@ -96,7 +80,6 @@ fn start(cx: &mut TestAppContext) -> World {
     world
 }
 
-/// ファイルのデータベース。別のプロセスの代わりのアプリからも開ける。
 fn file_store() -> (tempfile::TempDir, std::path::PathBuf, Store) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data.sqlite3");
@@ -180,7 +163,6 @@ fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
         })
         .expect("ウィンドウを開く")
     });
-    // ほかの場所を押したときの保存（Blur）は、手前のウィンドウでだけ起きる
     ui(cx, opened.0, |window, _| window.activate_window());
     opened
 }
@@ -219,7 +201,6 @@ fn wait(cx: &mut TestAppContext, what: &str, f: impl Fn(&Session) -> bool) {
     panic!("の代表者がこれを行使しそ: {what}");
 }
 
-/// 保存してある bot。並びは一覧の順。
 fn bots(cx: &mut TestAppContext) -> Vec<AiBot> {
     cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap())
 }
@@ -228,7 +209,6 @@ fn bot(cx: &mut TestAppContext, id: &str) -> AiBot {
     cx.update(|cx| db::shared(cx).read(cx).store.ai_bot(id).unwrap())
 }
 
-/// 画面の外（AI のツールや MCP と同じ道）から bot を書き換える。
 fn write_bot(cx: &mut TestAppContext, id: &str, patch: BotPatch) -> AiBot {
     let changed = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
@@ -241,7 +221,6 @@ fn write_bot(cx: &mut TestAppContext, id: &str, patch: BotPatch) -> AiBot {
     changed
 }
 
-/// 「カスタマイズ」の AI bot を開く。
 fn open_customize(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
@@ -251,16 +230,13 @@ fn open_customize(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entit
     });
 }
 
-/// 「カスタマイズ」を閉じる（× や外側を押したとき）。
 fn close_customize(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.close_top_dialog(window, cx))
     });
-    // 閉じたあとに届くフォーカスの知らせまで進める
     ui(cx, window, |_, _| {});
 }
 
-/// チャットを開き、その中の「AI の設定」を出す。
 fn open_pane_settings(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -281,7 +257,6 @@ fn open_pane_settings(
     pane
 }
 
-/// その場所の設定。
 fn settings_of(
     cx: &mut TestAppContext,
     view: &Entity<MainView>,
@@ -300,14 +275,11 @@ fn settings_of(
     })
 }
 
-/// その場所の設定で、今開いている bot。
 fn open_bot_of(cx: &mut TestAppContext, view: &Entity<MainView>, place: Place) -> Option<String> {
     let settings = settings_of(cx, view, place);
     cx.update(|cx| settings.read(cx).bot_open.clone())
 }
 
-/// 設定の一覧の `ix` 番目の bot の行を押す（閉じていれば開き、開いていれば保存して閉じる）。
-/// 開いた bot の中身で下の行が画面の外に出るので、行を押したときの処理を直接呼ぶ。
 fn press_row(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -322,7 +294,6 @@ fn press_row(
     });
 }
 
-/// 開いている bot があれば、Esc で閉じる。
 fn close_open_bot(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -337,18 +308,14 @@ fn close_open_bot(
     }
 }
 
-/// 入力欄を押して、中身を全部 `text` に打ち替える。フォーカスは欄に残る。
 fn retype(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str, text: &str) {
     ui(cx, window, |window, cx| window.click(id, cx));
     ui(cx, window, |window, cx| window.press("secondary-a", cx));
     ui(cx, window, |window, cx| window.input(text, cx));
 }
 
-/// 開いている bot の入力欄に出ている名前とインストラクション。
-/// 出ているものを変えずに保存させると何も変わらないことで確かめる代わりに、欄を全部選んでコピーする。
 fn shown(cx: &mut TestAppContext, window: AnyWindowHandle) -> (String, String) {
     fn copy(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -> String {
-        // 空の欄ではコピーされないので、前のものが残らないようにしておく
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
         ui(cx, window, |window, cx| window.click(id, cx));
         ui(cx, window, |window, cx| window.press("secondary-a", cx));
@@ -362,7 +329,6 @@ fn shown(cx: &mut TestAppContext, window: AnyWindowHandle) -> (String, String) {
     (name, text)
 }
 
-/// チャットの入力欄に書いて送る。
 fn say(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>, text: &str) {
     ui(cx, window, |window, cx| {
         pane.update(cx, |pane, cx| pane.focus_input(window, cx));
@@ -392,7 +358,6 @@ fn current_bot(cx: &mut TestAppContext) -> String {
     cx.update(|cx| shared.read(cx).current_bot(cx).unwrap().id)
 }
 
-/// 設定を開く 2 つの場所。「カスタマイズ」のダイアログと、チャットの中の「AI の設定」。
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Place {
     Customize,
@@ -437,8 +402,6 @@ fn close_place(
     }
 }
 
-/// 設定を開いて閉じる、bot の行を開いて閉じる、Esc で閉じる、ほかの bot を開く。
-/// 何も書いていなければ、どの bot も 1 文字も変わらず、更新の時刻も進まない。
 #[gpui_kit::test]
 fn opening_and_closing_settings_changes_no_bot(cx: &mut TestAppContext) {
     start(cx);
@@ -446,18 +409,15 @@ fn opening_and_closing_settings_changes_no_bot(cx: &mut TestAppContext) {
     let before = bots(cx);
     assert_eq!(before.len(), 3);
     for place in PLACES {
-        // 開いて、そのまま閉じる
         open_place(cx, window, &view, place);
         close_place(cx, window, &view, place);
         assert_eq!(bots(cx), before, "{place:?}: び戦争の惨禍");
         open_place(cx, window, &view, place);
         for ix in 0..3 {
             close_open_bot(cx, window, &view, place);
-            // 行を開いて閉じる
             press_row(cx, window, &view, place, ix);
             press_row(cx, window, &view, place, ix);
             assert_eq!(bots(cx), before, "{place:?}: bot {ix} に諸国民との協");
-            // 開いて、欄を押してから Esc
             press_row(cx, window, &view, place, ix);
             ui(cx, window, |window, cx| window.click("ai-bot-name", cx));
             ui(cx, window, |window, cx| window.click("ai-bot-text", cx));
@@ -468,11 +428,9 @@ fn opening_and_closing_settings_changes_no_bot(cx: &mut TestAppContext) {
                 None,
                 "{place:?}: Esc で bot が閉じる"
             );
-            // 開いたまま、次の bot を開く
             press_row(cx, window, &view, place, ix);
             press_row(cx, window, &view, place, (ix + 1) % 3);
             assert_eq!(bots(cx), before, "{place:?}: bot {ix} から次を開く");
-            // 開いたまま、設定ごと閉じて開き直す
             close_place(cx, window, &view, place);
             assert_eq!(bots(cx), before, "{place:?}: bot の協和による成果と");
             open_place(cx, window, &view, place);
@@ -483,7 +441,6 @@ fn opening_and_closing_settings_changes_no_bot(cx: &mut TestAppContext) {
     assert_eq!(bots(cx), before);
 }
 
-/// 開いた bot の欄には、その bot の名前とインストラクションが出る。ほかの bot を開くと、その bot のものに変わる。
 #[gpui_kit::test]
 fn an_open_bot_shows_its_own_name_and_instructions(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -503,15 +460,12 @@ fn an_open_bot_shows_its_own_name_and_instructions(cx: &mut TestAppContext) {
         }
         close_place(cx, window, &view, place);
     }
-    // 見ただけなので、何も変わっていない
     assert_eq!(
         bots(cx),
         vec![world.first.clone(), world.a.clone(), world.b.clone()]
     );
 }
 
-/// 設定で書いた名前とインストラクションは、Enter・行を閉じる・ほかの bot を開く、のどれでも保存され、
-/// 書いた bot にだけ入る。開き直すと、書いたものが出る。
 #[gpui_kit::test]
 fn what_is_written_in_settings_is_saved_to_that_bot_and_read_back(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -522,12 +476,10 @@ fn what_is_written_in_settings_is_saved_to_that_bot_and_read_back(cx: &mut TestA
         let (b_name, b_text) = (format!("開発 {n}"), format!("コードだけ {n}"));
         let first = bot(cx, &world.first.id);
 
-        // 名前は Enter で保存する
         press_row(cx, window, &view, place, 1);
         retype(cx, window, "ai-bot-name", &a_name);
         ui(cx, window, |window, cx| window.press("enter", cx));
         assert_eq!(bot(cx, &world.a.id).name, a_name, "{place:?}");
-        // インストラクションは、書いたままほかの bot を開くと保存する
         retype(cx, window, "ai-bot-text", &a_text);
         press_row(cx, window, &view, place, 2);
         let a = bot(cx, &world.a.id);
@@ -535,11 +487,9 @@ fn what_is_written_in_settings_is_saved_to_that_bot_and_read_back(cx: &mut TestA
             (a.name.as_str(), a.instructions.as_str()),
             (&*a_name, &*a_text)
         );
-        // 開いた bot には、その bot の中身が出ている（前の bot に書いたものは出ない）
         let b = bot(cx, &world.b.id);
         assert_eq!(shown(cx, window), (b.name.clone(), b.instructions.clone()));
 
-        // 名前もインストラクションも書いたまま、行を閉じる
         retype(cx, window, "ai-bot-name", &b_name);
         retype(cx, window, "ai-bot-text", &b_text);
         press_row(cx, window, &view, place, 2);
@@ -548,14 +498,11 @@ fn what_is_written_in_settings_is_saved_to_that_bot_and_read_back(cx: &mut TestA
             (b.name.as_str(), b.instructions.as_str()),
             (&*b_name, &*b_text)
         );
-        // ほかの bot は変わらない
         assert_eq!(bot(cx, &world.a.id), a, "{place:?}");
         assert_eq!(bot(cx, &world.first.id), first, "{place:?}");
-        // 覚えたことなど、書いていない項目もそのまま
         assert_eq!(b.memory, world.b.memory);
         assert_eq!(a.memory, world.a.memory);
 
-        // 開き直すと、保存したものが出る
         press_row(cx, window, &view, place, 1);
         assert_eq!(shown(cx, window), (a_name.clone(), a_text.clone()));
         press_row(cx, window, &view, place, 2);
@@ -567,8 +514,6 @@ fn what_is_written_in_settings_is_saved_to_that_bot_and_read_back(cx: &mut TestA
     }
 }
 
-/// 名前やインストラクションを書いたまま（Enter も、ほかの場所を押すこともせずに）設定を閉じても、
-/// 書いたものは保存される。
 #[gpui_kit::test]
 fn what_is_written_is_saved_when_the_settings_close(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -583,7 +528,6 @@ fn what_is_written_is_saved_when_the_settings_close(cx: &mut TestAppContext) {
         assert_eq!(bot(cx, &world.a.id).name, name, "{place:?}: 名前");
 
         open_place(cx, window, &view, place);
-        // 閉じる前に開いていた bot が開いたままでも、閉じていても、押して開いた状態にそろえる
         if open_bot_of(cx, &view, place).is_none() {
             press_row(cx, window, &view, place, 1);
         }
@@ -595,16 +539,12 @@ fn what_is_written_is_saved_when_the_settings_close(cx: &mut TestAppContext) {
         assert_eq!(a.name, name, "{place:?}");
         assert_eq!(bot(cx, &world.b.id), b_before, "{place:?}: ほかの bot");
 
-        // 開き直しても、閉じても、保存したまま
         open_place(cx, window, &view, place);
         close_place(cx, window, &view, place);
         assert_eq!(bot(cx, &world.a.id), a, "{place:?}");
     }
 }
 
-/// 設定で bot を開いている間に、AI のツールや別の場所がその bot を書き換える。
-/// そのあと設定を閉じても、行を閉じても、ほかの bot を開いても、bot を足しても、
-/// 設定が開いたときの古い中身で上書きしない。
 #[gpui_kit::test]
 fn open_settings_do_not_overwrite_a_bot_changed_elsewhere(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -639,7 +579,6 @@ fn open_settings_do_not_overwrite_a_bot_changed_elsewhere(cx: &mut TestAppContex
             n += 1;
             let case = format!("{place:?}: {what}");
             open_place(cx, window, &view, place);
-            // 前の回で開いたままの bot があれば閉じて、秘書を開き直す
             close_open_bot(cx, window, &view, place);
             press_row(cx, window, &view, place, 1);
             let (name, text) = (
@@ -659,7 +598,6 @@ fn open_settings_do_not_overwrite_a_bot_changed_elsewhere(cx: &mut TestAppContex
             leave(cx, window, &view, place);
             assert_eq!(bot(cx, &world.a.id), written, "{case}");
             assert_eq!(bot(cx, &world.b.id), b, "{case}: ほかの bot");
-            // 開き直すと、書き換えたあとの中身が出る
             close_place(cx, window, &view, place);
             open_place(cx, window, &view, place);
             close_open_bot(cx, window, &view, place);
@@ -672,14 +610,11 @@ fn open_settings_do_not_overwrite_a_bot_changed_elsewhere(cx: &mut TestAppContex
     }
 }
 
-/// インストラクションを空にする書き換えが外から入っても、設定は古い指示を書き戻さない。
-/// 逆に、指示のある bot を、設定が開いたときの空の中身で消さない。
 #[gpui_kit::test]
 fn open_settings_neither_restore_nor_empty_instructions(cx: &mut TestAppContext) {
     let world = start(cx);
     let (window, view) = open(cx);
     for place in PLACES {
-        // 指示のない bot（はじめからある bot）を開いておき、外から指示を書く
         open_place(cx, window, &view, place);
         press_row(cx, window, &view, place, 0);
         let written = write_bot(
@@ -696,7 +631,6 @@ fn open_settings_neither_restore_nor_empty_instructions(cx: &mut TestAppContext)
         close_place(cx, window, &view, place);
         assert_eq!(bot(cx, &world.first.id), written, "{place:?}: れらの子");
 
-        // 今度は外から空にする
         open_place(cx, window, &view, place);
         let emptied = write_bot(
             cx,
@@ -708,7 +642,6 @@ fn open_settings_neither_restore_nor_empty_instructions(cx: &mut TestAppContext)
         );
         close_place(cx, window, &view, place);
         assert_eq!(bot(cx, &world.first.id), emptied, "{place:?}: 法法令及び詔");
-        // 次の場所のために、行を閉じておく
         open_place(cx, window, &view, place);
         close_open_bot(cx, window, &view, place);
         close_place(cx, window, &view, place);
@@ -716,13 +649,10 @@ fn open_settings_neither_restore_nor_empty_instructions(cx: &mut TestAppContext)
     }
 }
 
-/// 同じ bot を「カスタマイズ」とチャットの「AI の設定」の両方で開く。片方で書いて保存したものを、
-/// もう片方が閉じるときに古い中身で上書きしない。
 #[gpui_kit::test]
 fn two_open_settings_do_not_overwrite_each_other(cx: &mut TestAppContext) {
     let world = start(cx);
     let (window, view) = open(cx);
-    // チャットの設定で秘書を開いたまま、チャットに戻る
     let pane = open_pane_settings(cx, window, &view);
     press_row(cx, window, &view, Place::Pane, 1);
     assert_eq!(
@@ -732,7 +662,6 @@ fn two_open_settings_do_not_overwrite_each_other(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("ai-sub-close", cx));
     assert_eq!(bot(cx, &world.a.id), world.a);
 
-    // 「カスタマイズ」で同じ bot を開いて書き、行を閉じて保存する
     open_customize(cx, window, &view);
     press_row(cx, window, &view, Place::Customize, 1);
     retype(cx, window, "ai-bot-name", "し人間相互の関係を支配す");
@@ -744,7 +673,6 @@ fn two_open_settings_do_not_overwrite_each_other(cx: &mut TestAppContext) {
     close_customize(cx, window, &view);
     assert_eq!(bot(cx, &world.a.id), saved);
 
-    // チャットの設定に戻ると、開いたままの bot には保存した中身が出ている
     open_pane_settings(cx, window, &view);
     assert_eq!(
         open_bot_of(cx, &view, Place::Pane),
@@ -754,13 +682,11 @@ fn two_open_settings_do_not_overwrite_each_other(cx: &mut TestAppContext) {
         shown(cx, window),
         (saved.name.clone(), saved.instructions.clone())
     );
-    // 行を閉じても、設定を閉じても、古い中身で上書きしない
     press_row(cx, window, &view, Place::Pane, 1);
     assert_eq!(bot(cx, &world.a.id), saved, "チャットの設定の行を閉じる");
     ui(cx, window, |window, cx| window.click("ai-sub-close", cx));
     assert_eq!(bot(cx, &world.a.id), saved, "チャットの設定を閉じる");
 
-    // 逆に、チャットの設定で書いたものを、「カスタマイズ」が上書きしない
     open_customize(cx, window, &view);
     press_row(cx, window, &view, Place::Customize, 2);
     close_customize(cx, window, &view);
@@ -782,14 +708,11 @@ fn two_open_settings_do_not_overwrite_each_other(cx: &mut TestAppContext) {
     assert_eq!(bot(cx, &world.a.id), saved);
 }
 
-/// AI がツールで bot を書き換えたあと、開いたままの設定を閉じても、AI が書いた中身が残る。
-/// ほかの bot には何も入らない。
 #[gpui_kit::test]
 fn a_bot_changed_by_the_ai_survives_open_settings(cx: &mut TestAppContext) {
     let world = start(cx);
     let (window, view) = open(cx);
     let pane = open_chat_pane(cx, window, &view);
-    // 「カスタマイズ」で開発の bot を開いたままにする
     open_customize(cx, window, &view);
     press_row(cx, window, &view, Place::Customize, 2);
     close_customize(cx, window, &view);
@@ -810,7 +733,6 @@ fn a_bot_changed_by_the_ai_survives_open_settings(cx: &mut TestAppContext) {
         ("ないやうに", "国民は 3 つまで")
     );
 
-    // 設定を開いて閉じる、開いたままの行を閉じる
     open_customize(cx, window, &view);
     close_customize(cx, window, &view);
     assert_eq!(bot(cx, &world.b.id), changed, "び戦争の惨禍");
@@ -828,7 +750,6 @@ fn a_bot_changed_by_the_ai_survives_open_settings(cx: &mut TestAppContext) {
     assert_eq!(bot(cx, &world.first.id), world.first);
 }
 
-/// 今の会話が、会話の一覧でどの bot のものになっているか。まだ保存していない会話は `None`。
 fn listed_bot(cx: &mut TestAppContext, first: &str) -> Option<String> {
     read(cx, |s| {
         s.chats
@@ -838,15 +759,12 @@ fn listed_bot(cx: &mut TestAppContext, first: &str) -> Option<String> {
     })
 }
 
-/// 開いている会話は、いつもその会話を話した bot のものとして出る。
 fn assert_chat_matches_bot(cx: &mut TestAppContext, world: &World, case: &str) {
     if let Some(owner) = listed_bot(cx, &world.first.id) {
         assert_eq!(current_bot(cx), owner, "{case}: 会話の bot 想を深く自 bot");
     }
 }
 
-/// bot ごとに話した会話は、その bot のものとして残る。bot を切り替えても、会話を一覧から開いても、
-/// 出ている bot と会話の bot は同じで、送るときの指示もその bot のものになる。
 #[gpui_kit::test]
 fn each_chat_stays_with_the_bot_it_was_held_with(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -861,7 +779,6 @@ fn each_chat_stays_with_the_bot_it_was_held_with(cx: &mut TestAppContext) {
     for (ix, (bot, text)) in talks.iter().enumerate() {
         set_bot(cx, &bot.id);
         assert_eq!(current_bot(cx), bot.id);
-        // 切り替えた先に、前の bot の会話は出ない
         assert!(read(cx, |s| s.items.is_empty()), "{}", bot.name);
         world.say_back(&format!("{} です。", bot.name));
         say(cx, window, &pane, text);
@@ -881,7 +798,6 @@ fn each_chat_stays_with_the_bot_it_was_held_with(cx: &mut TestAppContext) {
         assert_chat_matches_bot(cx, &world, &bot.name);
         chats.push(read(cx, |s| s.chat_id().to_owned()));
     }
-    // 一覧には、話した bot ごとに 1 つずつ入っている
     let listed: Vec<(String, Option<String>)> = read(cx, |s| {
         s.chats
             .iter()
@@ -893,12 +809,10 @@ fn each_chat_stays_with_the_bot_it_was_held_with(cx: &mut TestAppContext) {
             .iter()
             .find(|(id, _)| id == chat)
             .expect("一覧にある");
-        // はじめからある bot と話した会話は、bot を選ぶ前のものなら bot なしで残る
         let owner = owner.1.as_deref().unwrap_or(&world.first.id);
         assert_eq!(owner, bot.id, "{}", bot.name);
     }
 
-    // bot を切り替えると、その bot と話した会話が開く
     for ((bot, text), chat) in talks.iter().zip(&chats) {
         set_bot(cx, &bot.id);
         assert_eq!(current_bot(cx), bot.id);
@@ -910,7 +824,6 @@ fn each_chat_stays_with_the_bot_it_was_held_with(cx: &mut TestAppContext) {
         assert_chat_matches_bot(cx, &world, &bot.name);
     }
 
-    // 一覧から会話を開いても、会話の bot と出ている bot はずれない。続きはその会話の bot が答える
     for ((bot, text), chat) in talks.iter().zip(&chats) {
         let shared = session(cx);
         cx.update(|cx| shared.update(cx, |s, cx| s.open_chat(chat, cx)));
@@ -918,7 +831,6 @@ fn each_chat_stays_with_the_bot_it_was_held_with(cx: &mut TestAppContext) {
         let case = format!("一覧から「{text}」を開く");
         assert_chat_matches_bot(cx, &world, &case);
         if read(cx, |s| s.chat_id().to_owned()) != *chat {
-            // ほかの bot の会話は開かない作りなら、今の会話のまま
             continue;
         }
         assert_eq!(current_bot(cx), bot.id, "{case}");
@@ -937,8 +849,6 @@ fn each_chat_stays_with_the_bot_it_was_held_with(cx: &mut TestAppContext) {
     }
 }
 
-/// アプリを閉じて開き直しても、選んでいた bot と、その bot の会話が戻る。
-/// ほかの bot の会話は、その bot のものとして一覧に残る。
 #[gpui_kit::test]
 fn the_bot_and_its_chat_come_back_after_a_restart(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -961,7 +871,6 @@ fn the_bot_and_its_chat_come_back_after_a_restart(cx: &mut TestAppContext) {
     assert_ne!(first_chat, a_chat);
     cx.update(ai::flush);
 
-    // 同じデータベースから、AI bot を作り直す（アプリの開き直し）
     let config = world.config.clone();
     cx.update(|cx| ai::init(config, cx));
     cx.run_until_parked();
@@ -988,14 +897,12 @@ fn the_bot_and_its_chat_come_back_after_a_restart(cx: &mut TestAppContext) {
         world.first.id,
         "{listed:?}"
     );
-    // 最初の bot に戻すと、その bot の会話が開く
     set_bot(cx, &world.first.id);
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), first_chat);
     assert_eq!(
         read(cx, |s| s.items.first().cloned()),
         Some(Item::User("最初の bot 和を愛".into()))
     );
-    // bot の設定そのものも、開き直したデータベースに同じものがある
     flush(cx);
     let reopened = Store::open(&path).unwrap();
     assert_eq!(
@@ -1004,13 +911,11 @@ fn the_bot_and_its_chat_come_back_after_a_restart(cx: &mut TestAppContext) {
     );
 }
 
-/// 保存を済ませる（別の接続から読む前に）。
 fn flush(cx: &mut TestAppContext) {
     cx.update(ai::flush);
     cx.run_until_parked();
 }
 
-/// 入力欄の上に出ている、並列の会話の行の数。
 fn parallel_rows(cx: &mut TestAppContext, window: AnyWindowHandle) -> usize {
     let mut rows = 0;
     ui(cx, window, |window, _| {
@@ -1021,8 +926,6 @@ fn parallel_rows(cx: &mut TestAppContext, window: AnyWindowHandle) -> usize {
     rows
 }
 
-/// ある bot との会話から始めた並列の会話は、その bot の会話にだけ出る。
-/// ほかの bot に切り替えると出ず、戻すとまた出る。結果も、頼んだ元の会話にだけ届く。
 #[gpui_kit::test]
 fn a_parallel_chat_shows_only_with_the_bot_that_started_it(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -1044,13 +947,11 @@ fn a_parallel_chat_shows_only_with_the_bot_that_started_it(cx: &mut TestAppConte
     let (window, view) = open(cx);
     let pane = open_chat_pane(cx, window, &view);
 
-    // 秘書との会話を、確認待ちで止めておく
     set_bot(cx, &world.a.id);
     world.reply(tool_reply("t1", "delete_task", json!({"id": one})));
     say(cx, window, &pane, "正当に選挙され");
     wait(cx, "が国民に存", |s| s.busy && s.pending.is_some());
     let a_chat = read(cx, |s| s.chat_id().to_owned());
-    // 別の依頼は並列の会話になり、リンクを読み終わるまで動いたままになる
     *world.gh.lock().unwrap() = if cfg!(windows) {
         "ping -n 120 127.0.0.1"
     } else {
@@ -1084,17 +985,14 @@ fn a_parallel_chat_shows_only_with_the_bot_that_started_it(cx: &mut TestAppConte
     };
     assert_eq!(worker_bot, world.a.id, "並列の会話も、同じ bot 従圧迫と");
 
-    // 開発に切り替えると、秘書の並列の会話は出ない
     set_bot(cx, &world.b.id);
     assert_eq!(current_bot(cx), world.b.id);
     assert!(read(cx, |s| s.items.is_empty()));
     assert_eq!(parallel_rows(cx, window), 0, "ほかの bot 平和を愛す");
-    // 最初の bot でも出ない
     set_bot(cx, &world.first.id);
     assert_eq!(parallel_rows(cx, window), 0, "最初の bot 除する日本");
     assert!(read(cx, |s| s.items.is_empty()));
 
-    // 秘書に戻して止めていた会話を開くと、並列の会話がまた出る
     set_bot(cx, &world.a.id);
     assert_eq!(parallel_rows(cx, window), 1, "この憲 bot 政は国民の厳");
     let shared = session(cx);
@@ -1103,15 +1001,12 @@ fn a_parallel_chat_shows_only_with_the_bot_that_started_it(cx: &mut TestAppConte
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), a_chat);
     assert_eq!(current_bot(cx), world.a.id);
     assert_eq!(parallel_rows(cx, window), 1, "持し専制と");
-    // 裏で動いていても、止まってはいない
     assert!(read(cx, |s| s.busy && s.pending.is_some()));
     assert!(read(cx, |s| !s.parallel[0].done));
-    // 動かしたままのコマンドを片づける
     cx.update(ai::kill_all);
     cx.run_until_parked();
 }
 
-/// 設定に出ている bot のエラーの数。
 fn bot_errors(cx: &mut TestAppContext, window: AnyWindowHandle) -> usize {
     let mut errors = 0;
     ui(cx, window, |window, _| {
@@ -1120,8 +1015,6 @@ fn bot_errors(cx: &mut TestAppContext, window: AnyWindowHandle) -> usize {
     errors
 }
 
-/// 書きかけの入力欄は、同じ bot がほかの場所で書き換えられても、書いたまま残る。
-/// 閉じると、書いた欄だけが保存され、書いていない欄はほかの場所の書き換えのまま。
 #[gpui_kit::test]
 fn what_is_being_typed_survives_a_change_elsewhere(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -1161,8 +1054,6 @@ fn what_is_being_typed_survives_a_change_elsewhere(cx: &mut TestAppContext) {
     }
 }
 
-/// 書きかけてから元の中身に打ち直した欄は、書いていない欄と同じに扱う。
-/// その間にほかの場所が書き換えた中身を、元の中身で上書きしない。
 #[gpui_kit::test]
 fn typing_the_old_text_back_does_not_overwrite_a_change_elsewhere(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -1199,7 +1090,6 @@ fn typing_the_old_text_back_does_not_overwrite_a_change_elsewhere(cx: &mut TestA
     }
 }
 
-/// 名前を空にして閉じても、今の名前のままで、エラーも出ない。
 #[gpui_kit::test]
 fn an_emptied_name_keeps_the_name_without_an_error(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -1212,7 +1102,6 @@ fn an_emptied_name_keeps_the_name_without_an_error(cx: &mut TestAppContext) {
         ui(cx, window, |window, cx| window.click("ai-bot-name", cx));
         ui(cx, window, |window, cx| window.press("secondary-a", cx));
         ui(cx, window, |window, cx| window.press("backspace", cx));
-        // ほかの欄を押すと、名前の欄を保存しようとする
         ui(cx, window, |window, cx| window.click("ai-bot-text", cx));
         ui(cx, window, |_, _| {});
         assert_eq!(bot(cx, &world.a.id), before, "{place:?}");
@@ -1223,19 +1112,15 @@ fn an_emptied_name_keeps_the_name_without_an_error(cx: &mut TestAppContext) {
     }
 }
 
-/// 削除のボタンは、その bot だけを消す。開いている bot を消すと行が閉じ、
-/// ほかの bot を消しても、開いている bot は開いたまま。
 #[gpui_kit::test]
 fn deleting_a_bot_removes_only_that_bot(cx: &mut TestAppContext) {
     let world = start(cx);
     let (window, view) = open(cx);
     let place = Place::Customize;
     open_place(cx, window, &view, place);
-    // いちばん下の bot を開いて、その上の bot を消す
     press_row(cx, window, &view, place, 2);
     let (first, b) = (bot(cx, &world.first.id), bot(cx, &world.b.id));
     let settings = settings_of(cx, &view, place);
-    // 開いた bot の中身で行が画面の外に出るので、削除のボタンを押したときの処理を直接呼ぶ
     ui(cx, window, |_, cx| {
         settings.update(cx, |s, cx| s.delete_bot(&world.a.id, cx))
     });
@@ -1246,7 +1131,6 @@ fn deleting_a_bot_removes_only_that_bot(cx: &mut TestAppContext) {
         Some(world.b.id.clone()),
         "を確定する bot のであつてそ"
     );
-    // 開いている bot を消すと、行が閉じる
     ui(cx, window, |_, cx| {
         settings.update(cx, |s, cx| s.delete_bot(&world.b.id, cx))
     });
@@ -1256,7 +1140,6 @@ fn deleting_a_bot_removes_only_that_bot(cx: &mut TestAppContext) {
     assert_eq!(bot_errors(cx, window), 0);
 }
 
-/// 覚えたことの × は、その bot のその 1 つだけを消す。
 #[gpui_kit::test]
 fn forgetting_removes_one_memory_of_that_bot(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -1280,7 +1163,6 @@ fn forgetting_removes_one_memory_of_that_bot(cx: &mut TestAppContext) {
     open_place(cx, window, &view, place);
     press_row(cx, window, &view, place, 1);
     let settings = settings_of(cx, &view, place);
-    // 覚えたことは指示の欄の下にあって画面の外に出るので、× を押したときの処理を直接呼ぶ
     ui(cx, window, |_, cx| {
         settings.update(cx, |s, cx| s.forget(&world.a.id, "これを行", cx))
     });
@@ -1290,7 +1172,6 @@ fn forgetting_removes_one_memory_of_that_bot(cx: &mut TestAppContext) {
     assert_eq!(bot(cx, &world.b.id), b, "ほかの bot 圧迫と偏狭を地上か");
 }
 
-/// bots のウィンドウの中身。ペインを持つ画面も一緒に返す。
 fn bots_window_panes(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -1308,7 +1189,6 @@ fn bots_window_panes(
     .unwrap()
 }
 
-/// ペインの配置と、ペインごとの bot・会話・ターミナルか。
 type PaneShape = (String, Vec<(u32, Option<String>, Option<String>, bool)>);
 
 fn pane_shape(cx: &mut TestAppContext, panes: &Entity<MainView>) -> PaneShape {
@@ -1325,9 +1205,6 @@ fn pane_shape(cx: &mut TestAppContext, panes: &Entity<MainView>) -> PaneShape {
     })
 }
 
-/// bots のウィンドウで分けたペインとタブは、bot ごとの会話とターミナルも一緒に保存され、
-/// ウィンドウを開き直しても、アプリを開き直しても、同じ配置と中身で戻る。
-/// 開いて閉じるだけでは、保存した中身は変わらない。ペインを 1 つに戻すと、保存した配置もなくなる。
 #[gpui_kit::test]
 fn the_panes_of_the_bots_window_come_back(cx: &mut TestAppContext) {
     use malakt_core::panes::{Action, Dir};
@@ -1353,7 +1230,6 @@ fn the_panes_of_the_bots_window_come_back(cx: &mut TestAppContext) {
         serde_json::from_str(&saved.expect("画面の状態")).unwrap()
     };
     let window = open_bots(cx);
-    // 分けていない間は、配置を保存しない
     assert_eq!(setting(cx)["panes"], Value::Null);
     let (chat, _) = bots_window_panes(cx, window);
     let panes = cx
@@ -1361,7 +1237,6 @@ fn the_panes_of_the_bots_window_come_back(cx: &mut TestAppContext) {
             chat.update(cx, |c, cx| c.window_panes(window, cx))
         })
         .unwrap();
-    // 右に分けて秘書を置き、そこにタブを足してターミナルにする
     let (a, b) = (world.a.id.clone(), world.b.id.clone());
     cx.update_window(window, |_, window, cx| {
         panes.update(cx, |p, cx| {
@@ -1379,7 +1254,6 @@ fn the_panes_of_the_bots_window_come_back(cx: &mut TestAppContext) {
     })
     .unwrap();
     ui(cx, window, |_, _| {});
-    // 秘書のペインで話す。話した会話は、同じ会話で戻る（まだ話していない会話は、新しい会話で始まる）
     let spoken = cx.update(|cx| panes.read(cx).layout.tabs(1)[0]);
     let secretary = cx
         .update(|cx| panes.read(cx).children[&spoken].read(cx).bot_pane.clone())
@@ -1407,7 +1281,6 @@ fn the_panes_of_the_bots_window_come_back(cx: &mut TestAppContext) {
     }
     drop(secretary);
     assert_eq!(world.sent.lock().unwrap().len(), 1, "国民は恒久");
-    // 比べるのは、配置と、ペインごとの bot・ターミナルか・話した会話
     let known = |shape: PaneShape| -> PaneShape {
         let panes = shape.1.into_iter();
         let panes =
@@ -1434,7 +1307,6 @@ fn the_panes_of_the_bots_window_come_back(cx: &mut TestAppContext) {
     let saved = setting(cx);
     assert!(saved["panes"].is_string(), "{saved}");
 
-    // ウィンドウを閉じて開き直すと、同じ配置と中身で戻る
     drop((chat, panes));
     cx.update_window(window, |_, window, _| window.remove_window())
         .unwrap();
@@ -1444,9 +1316,7 @@ fn the_panes_of_the_bots_window_come_back(cx: &mut TestAppContext) {
     let (_, panes) = bots_window_panes(cx, window);
     let panes = panes.expect("ペインが戻る");
     assert_eq!(known(pane_shape(cx, &panes)), before);
-    // まだ話していない会話のペインは、エラーを出さずに、その bot との新しい会話で始まる
     assert_eq!(read(cx, |s| s.error.clone()), None);
-    // 開いて閉じるだけでは、保存した中身は変わらない
     assert_eq!(setting(cx), saved);
     drop(panes);
     cx.update_window(window, |_, window, _| window.remove_window())
@@ -1455,22 +1325,18 @@ fn the_panes_of_the_bots_window_come_back(cx: &mut TestAppContext) {
     let closed = setting(cx);
     assert_eq!(closed["panes"], saved["panes"]);
 
-    // 同じデータベースから、AI bot を作り直す（アプリの開き直し）。配置も中身も同じで戻る
     let config = world.config.clone();
     cx.update(|cx| ai::init(config, cx));
     cx.run_until_parked();
-    // 最初のウィンドウがするのと同じに、前に開いていたウィンドウの覚えを受け取る
     let fresh = session(cx);
     cx.update(|cx| fresh.update(cx, |s, _| s.restore.take()));
     let window = open_bots(cx);
     let (_, panes) = bots_window_panes(cx, window);
     let panes = panes.expect("ペインが戻る");
     assert_eq!(known(pane_shape(cx, &panes)), before);
-    // まだ話していない会話のペインは、エラーを出さずに、その bot との新しい会話で始まる
     assert_eq!(read(cx, |s| s.error.clone()), None);
     assert_eq!(setting(cx)["panes"], closed["panes"]);
 
-    // ペインを 1 つに戻すと、保存した配置もなくなる。次に開いたときは分かれていない
     cx.update_window(window, |_, window, cx| {
         panes.update(cx, |p, cx| {
             for id in p.layout.panes() {
@@ -1493,8 +1359,6 @@ fn the_panes_of_the_bots_window_come_back(cx: &mut TestAppContext) {
     assert!(panes.is_none());
 }
 
-/// bots のウィンドウで bot を並べると、どのペインの会話もカードの枠の内側に同じ並びで収まる。
-/// 最初のペイン（ウィンドウのチャット）だけが枠の外にはみ出して、入力欄が下や右にずれていた。
 #[gpui_kit::test]
 fn bots_side_by_side_line_up_in_their_cards(cx: &mut TestAppContext) {
     use gpui_kit::test::TestQueryExt;
@@ -1502,12 +1366,10 @@ fn bots_side_by_side_line_up_in_their_cards(cx: &mut TestAppContext) {
     use malakt_mahoz::PaneMode;
     let mut store = Store::open_in_memory().unwrap();
     let bots = three_bots(&mut store);
-    // パネルを浮かせる（カードの間にすき間を空ける）配色
     store.set_setting("panels.float", Some("1")).unwrap();
     let world = start_with(cx, store, bots);
     let window = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
     let session = session(cx);
-    // シェルは閉じておく（開いていると、ウィンドウのチャットの下に並ぶ）
     cx.update(|cx| {
         let at = malakt_mahoz::ipc::win_ref(window, cx);
         session.update(cx, |s, _| {
@@ -1535,7 +1397,6 @@ fn bots_side_by_side_line_up_in_their_cards(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         let left = window.find(("pane", 0usize)).bounds();
         let right = window.find(("pane", 1usize)).bounds();
-        // 同じ幅に分ける（境界の線の 1px は右のペインに入る）
         let (lw, rw) = (f32::from(left.size.width), f32::from(right.size.width));
         assert!((lw - rw).abs() <= 1., "{lw} {rw}");
         let mut sends: Vec<_> = window
@@ -1548,19 +1409,15 @@ fn bots_side_by_side_line_up_in_their_cards(cx: &mut TestAppContext) {
             f32::from(a.bounds().origin.x).total_cmp(&f32::from(b.bounds().origin.x))
         });
         let (a, b) = (sends[0].bounds(), sends[1].bounds());
-        // 入力欄の送信ボタンは、同じ高さで、カードの右の縁から同じだけ内側にある。
-        // カードは、ペインとペインの間ではすき間の半分、ウィンドウの縁ではすき間の分だけ内側
         assert_eq!(a.origin.y, b.origin.y);
         let gap = 8.;
         let ia = f32::from(left.right() - a.right()) - gap / 2.;
         let ib = f32::from(right.right() - b.right()) - gap;
         assert!((ia - ib).abs() <= 1., "{ia} {ib}");
-        // はみ出していたときは、カードの外へすき間の分だけ出ていた
         assert!(ia > gap, "{ia}");
     });
 }
 
-/// bots のウィンドウの、ペインごとの bot（左から）。1 つ目はウィンドウのチャットの bot。
 fn window_bots(cx: &mut TestAppContext, panes: &Entity<MainView>) -> Vec<String> {
     let shared = current_bot(cx);
     cx.update(|cx| {
@@ -1579,7 +1436,6 @@ fn window_bots(cx: &mut TestAppContext, panes: &Entity<MainView>) -> Vec<String>
     })
 }
 
-/// 描き直して、左のメニューの選択中の bot を読む。
 fn selected_bot(
     cx: &mut TestAppContext,
     windows: &[AnyWindowHandle],
@@ -1591,10 +1447,6 @@ fn selected_bot(
     cx.update(|cx| view.read(cx).shown_bot(cx))
 }
 
-/// 左のメニューの bot の選択中の印は、フォーカスのあるペインの bot に付き、ほかのウィンドウで
-/// ペインを替えてもすぐ追う。押した bot がもうどこかのペインに出ていれば（隠れたタブでも）、
-/// そのペインとウィンドウを手前に出すだけで、ほかのペインの中身は替えない。どこにも出ていない
-/// bot は、選択中の印のペインで替える。
 #[gpui_kit::test]
 fn a_bot_in_the_sidebar_brings_its_pane_forward(cx: &mut TestAppContext) {
     use malakt_core::panes::Dir;
@@ -1615,7 +1467,6 @@ fn a_bot_in_the_sidebar_brings_its_pane_forward(cx: &mut TestAppContext) {
             .expect("左のメニューの行")
     };
 
-    // bots のウィンドウを 2 つのペインに分け、左に秘書、右に開発を出す
     let bots = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
     let shared = session(cx);
     cx.update(|cx| {
@@ -1642,7 +1493,6 @@ fn a_bot_in_the_sidebar_brings_its_pane_forward(cx: &mut TestAppContext) {
     assert_eq!(window_bots(cx, &panes), [a.clone(), b.clone()]);
     let windows = [main, bots];
 
-    // 選択中の印は、フォーカスのあるペインの bot。ペインを替えると、すぐ追う
     cx.update(|cx| panes.update(cx, |p, cx| p.focus_pane(left, cx)));
     ui(cx, bots, |window, _| window.activate_window());
     assert_eq!(selected_bot(cx, &windows, &view), Some(a.clone()));
@@ -1650,17 +1500,14 @@ fn a_bot_in_the_sidebar_brings_its_pane_forward(cx: &mut TestAppContext) {
     assert_eq!(selected_bot(cx, &windows, &view), Some(b.clone()));
     cx.update(|cx| panes.update(cx, |p, cx| p.focus_pane(left, cx)));
     assert_eq!(selected_bot(cx, &windows, &view), Some(a.clone()));
-    // タスクの画面のウィンドウを手前に出しても、bot を出していないので、印は bots のウィンドウのまま
     ui(cx, main, |window, _| window.activate_window());
     assert_eq!(selected_bot(cx, &windows, &view), Some(a.clone()));
 
-    // 右に出ている開発を押すと、右のペインと bots のウィンドウが手前に出る。左は秘書のまま
     ui(cx, main, |window, cx| window.click(("bot", row(&b)), cx));
     assert_eq!(window_bots(cx, &panes), [a.clone(), b.clone()]);
     assert_eq!(cx.update(|cx| panes.read(cx).layout.focus()), right);
     assert_eq!(cx.update(|cx| cx.active_window()), Some(bots));
     assert_eq!(selected_bot(cx, &windows, &view), Some(b.clone()));
-    // 左に出ている秘書を押すと、左へ戻る
     ui(cx, main, |window, _| window.activate_window());
     ui(cx, main, |window, cx| window.click(("bot", row(&a)), cx));
     assert_eq!(window_bots(cx, &panes), [a.clone(), b.clone()]);
@@ -1668,7 +1515,6 @@ fn a_bot_in_the_sidebar_brings_its_pane_forward(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| cx.active_window()), Some(bots));
     assert_eq!(selected_bot(cx, &windows, &view), Some(a.clone()));
 
-    // どこにも出ていない bot は、選択中の印のペイン（右）で替える
     cx.update(|cx| panes.update(cx, |p, cx| p.focus_pane(right, cx)));
     assert_eq!(selected_bot(cx, &windows, &view), Some(b.clone()));
     ui(cx, main, |window, _| window.activate_window());
@@ -1679,7 +1525,6 @@ fn a_bot_in_the_sidebar_brings_its_pane_forward(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| panes.read(cx).layout.focus()), right);
     assert_eq!(selected_bot(cx, &windows, &view), Some(first.clone()));
 
-    // 隠れたタブに出ている bot を押すと、そのタブが出る
     let tab = cx
         .update_window(bots, |_, window, cx| {
             panes.update(cx, |p, cx| {
@@ -1715,8 +1560,6 @@ fn a_bot_in_the_sidebar_brings_its_pane_forward(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.error.clone()), None);
 }
 
-/// 入力欄の上に出ている、動いている自動の実行の行と、並列の会話の行の数。`pane` を渡すと、
-/// そのペインの中だけを数える。
 fn tray_rows(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -1739,9 +1582,6 @@ fn tray_rows(
     rows
 }
 
-/// アプリが始めた実行（タスクの整理）はメインの bot がするので、メインの bot の会話にだけ出る。
-/// 並列の会話も、頼んだ bot の会話にだけ出る。チャットでほかの bot と話していても、bots のウィンドウで
-/// ほかの bot を出したペインにも出ず、その bot を出したペインに出る。
 #[gpui_kit::test]
 fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
     use malakt_core::panes::Dir;
@@ -1759,7 +1599,6 @@ fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
         .unwrap()
         .id;
     let world = start_with(cx, store, bots);
-    // メインの bot は、はじめからある bot
     let (main_bot, other) = (world.first.id.clone(), world.b.id.clone());
     assert_eq!(
         cx.update(|cx| db::shared(cx).read(cx).store.main_ai_bot().unwrap().id),
@@ -1768,7 +1607,6 @@ fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
     let (main, view) = open(cx);
     let pane = open_chat_pane(cx, main, &view);
 
-    // メインの bot との会話を確認待ちで止め、別の依頼を並列の会話にする。リンクを読み終わるまで動いたまま
     set_bot(cx, &main_bot);
     world.reply(tool_reply("t1", "delete_task", json!({"id": one})));
     say(cx, main, &pane, "正当に選挙され");
@@ -1787,7 +1625,6 @@ fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
         "https://github.com/example/repo/issues/1 の厳粛な",
     );
     wait(cx, "定するそもそも国", |s| s.parallel.len() == 1);
-    // リンクのあるタスクを作ると、メインの bot が裏で整え始める
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let draft = TaskDraft {
@@ -1807,11 +1644,9 @@ fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
         "メインの bot 恵沢を確保し政"
     );
 
-    // チャットでほかの bot と話すと、どちらも出ない
     set_bot(cx, &other);
     assert_eq!(tray_rows(cx, main, None), (0, 0), "ほかの bot 平和を愛す");
 
-    // bots のウィンドウの左（ウィンドウのチャット）はほかの bot、右のペインにメインの bot を出す
     let bots = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
     let shared = session(cx);
     cx.update(|cx| {
@@ -1847,7 +1682,6 @@ fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
     );
     assert_eq!(tray_rows(cx, main, None), (0, 0));
 
-    // 入れ替えると、出る場所も入れ替わる
     cx.update_window(bots, |_, window, cx| {
         panes.update(cx, |p, cx| p.put_bot_in_pane(right, &other, window, cx))
     })
@@ -1865,22 +1699,17 @@ fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
         "ほかの bot であつて平和を愛す"
     );
 
-    // 裏で動いていても、止まってはいない
     assert!(read(cx, |s| !s.parallel[0].done && s.autos_running().len() == 1));
-    // 動かしたままのコマンドを片づける
     cx.update(ai::kill_all);
     cx.run_until_parked();
 }
 
-/// 共有の会話に送る。
 fn send(cx: &mut TestAppContext, text: &str) {
     let shared = session(cx);
     cx.update(|cx| shared.update(cx, |s, cx| assert!(s.send(text, String::new(), cx))));
     cx.run_until_parked();
 }
 
-/// ペインの bot の並列の会話の行には「続きにする」を出さない。続きは頼んだ共有の会話に入り、
-/// ペインの会話には入らないため。ウィンドウのチャットで同じ bot と話していれば出る。
 #[gpui_kit::test]
 fn a_pane_offers_no_continue_for_a_parallel_chat(cx: &mut TestAppContext) {
     use malakt_core::panes::Dir;
@@ -1902,12 +1731,10 @@ fn a_pane_offers_no_continue_for_a_parallel_chat(cx: &mut TestAppContext) {
     let (main, view) = open(cx);
     let pane = open_chat_pane(cx, main, &view);
 
-    // 秘書との会話を確認待ちで止める
     set_bot(cx, &a);
     world.reply(tool_reply("t1", "delete_task", json!({"id": one})));
     say(cx, main, &pane, "正当に選挙され");
     wait(cx, "が国民に存", |s| s.busy && s.pending.is_some());
-    // bots のウィンドウの右のペインに、秘書の新しい会話を出しておく
     let bots = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
     let shared = session(cx);
     cx.update(|cx| {
@@ -1931,7 +1758,6 @@ fn a_pane_offers_no_continue_for_a_parallel_chat(cx: &mut TestAppContext) {
         })
         .unwrap();
     let left = cx.update(|cx| panes.read(cx).primary);
-    // 別の依頼は並列の会話になり、リンクを読み終わるまで動いたまま
     *world.gh.lock().unwrap() = if cfg!(windows) {
         "ping -n 120 127.0.0.1"
     } else {
@@ -1958,7 +1784,6 @@ fn a_pane_offers_no_continue_for_a_parallel_chat(cx: &mut TestAppContext) {
     assert_eq!(tray_rows(cx, bots, Some(right)), (0, 1));
     assert!(!continues(cx, right), "し人間相互の関係を");
 
-    // チャットはほかの bot にする
     set_bot(cx, &other);
     assert_eq!(tray_rows(cx, bots, Some(left)), (0, 0));
     assert_eq!(tray_rows(cx, bots, Some(right)), (0, 1));
@@ -1968,25 +1793,15 @@ fn a_pane_offers_no_continue_for_a_parallel_chat(cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-// ---- どこに置いた bot でも同じ操作ができる（docs/subjects.md） ----
-
-/// bot の画面を置ける場所。どこに置いても、同じ操作で同じことができる。
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Spot {
-    /// タスクの画面の右
     Right,
-    /// bots のウィンドウ
     Window,
-    /// bots のウィンドウを分けたペイン
     WindowPane,
-    /// タスクの画面を分けたペイン
     MainPane,
-    /// 別のプロセスの bots のウィンドウ（会話は親の写し）
     Child,
 }
 
-/// 置いた bot の画面。`pane` は、分けたペインに置いたときのペインの番号。`app` は、別のプロセスに
-/// 置いたときの、そのプロセスの代わりのアプリ。
 struct Here {
     window: AnyWindowHandle,
     pane: Option<u32>,
@@ -1995,13 +1810,11 @@ struct Here {
 }
 
 impl Here {
-    /// 置いた画面があるアプリ。画面（`window`・`chat`）は、これで触る。
     fn cx(&self, cx: &TestAppContext) -> TestAppContext {
         self.app.clone().unwrap_or_else(|| cx.clone())
     }
 }
 
-/// テストを置き場所ごとに作る。どの置き場所も、新しいアプリから始める。
 macro_rules! every_place {
     ($name:ident, $body:ident) => {
         mod $name {
@@ -2030,7 +1843,6 @@ macro_rules! every_place {
     };
 }
 
-/// bots のウィンドウを開く。
 fn open_bots_window(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<AiPane>) {
     let bots = cx
         .update(|cx| malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap());
@@ -2043,7 +1855,6 @@ fn open_bots_window(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<AiPane>
     (bots, chat)
 }
 
-/// `panes` を右に分け、そのペインに bot `bot` を置く。
 fn bot_in_new_pane(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -2077,7 +1888,6 @@ fn bot_in_new_pane(
     }
 }
 
-/// `spot` に bot `bot` の画面を置く。
 fn place(cx: &mut TestAppContext, world: &World, spot: Spot, bot: &str) -> Here {
     match spot {
         Spot::Right => {
@@ -2134,11 +1944,9 @@ fn place(cx: &mut TestAppContext, world: &World, spot: Spot, bot: &str) -> Here 
     }
 }
 
-/// 別のプロセスの代わりのアプリを作り、親（`cx`）の子としてつなぐ。データベースは同じファイルを開く。
 fn start_child(cx: &mut TestAppContext, world: &World) -> TestAppContext {
     let (_, path) = world.db.as_ref().expect("ファイルのデータベースで始める");
     let child = cx.new_app();
-    // 本物の子のプロセスは親より先に終わらない。テストが終わるまで、この代わりのアプリも残す
     std::mem::forget(child.clone());
     let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
     let me = cx.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
@@ -2149,7 +1957,6 @@ fn start_child(cx: &mut TestAppContext, world: &World) -> TestAppContext {
     child
 }
 
-/// 置いた画面の中に `id` の部品があるか。
 fn found_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::ElementId>) -> bool {
     let mut on = here.cx(cx);
     let cx = &mut on;
@@ -2167,7 +1974,6 @@ fn found_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::Elem
     found
 }
 
-/// 置いた画面の中の `id` の部品を押す。
 fn click_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::ElementId>) {
     let mut on = here.cx(cx);
     let cx = &mut on;
@@ -2178,13 +1984,11 @@ fn click_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::Elem
     });
 }
 
-/// 置いた画面の会話の一覧を出す（広い画面では、はじめから左に並んでいる）。
 fn show_chats_here(cx: &mut TestAppContext, here: &Here) {
     let mut on = here.cx(cx);
     let cx = &mut on;
     if !found_here(cx, here, "ai-chats-search") {
         click_here(cx, here, "ai-chats");
-        // 狭い画面では、一覧は横から出てくる。出きってから押す
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         cx.run_until_parked();
@@ -2192,7 +1996,6 @@ fn show_chats_here(cx: &mut TestAppContext, here: &Here) {
     assert!(found_here(cx, here, "ai-chats-search"), "言しこの憲法を確");
 }
 
-/// 置いた画面の入力欄に書いて送る。
 fn say_here(cx: &mut TestAppContext, here: &Here, text: &str) {
     let mut on = here.cx(cx);
     let cx = &mut on;
@@ -2204,7 +2007,6 @@ fn say_here(cx: &mut TestAppContext, here: &Here, text: &str) {
     });
 }
 
-/// 置いた画面が出している会話と bot。
 fn shown_here(cx: &mut TestAppContext, here: &Here) -> (String, Option<String>) {
     let mut on = here.cx(cx);
     let cx = &mut on;
@@ -2214,7 +2016,6 @@ fn shown_here(cx: &mut TestAppContext, here: &Here) -> (String, Option<String>) 
     })
 }
 
-/// 置いた画面の会話が答え終わるまで待つ。
 fn wait_here(cx: &mut TestAppContext, here: &Here, what: &str) {
     let mut on = here.cx(cx);
     let cx = &mut on;
@@ -2232,8 +2033,6 @@ fn wait_here(cx: &mut TestAppContext, here: &Here, what: &str) {
     panic!("の代表者がこれを行使しそ: {what}");
 }
 
-/// 秘書と開発に 1 つずつ会話を残し、はじめからある bot の空の会話にしておく。
-/// 返すのは、秘書の会話と開発の会話の ID。
 fn two_saved_chats(cx: &mut TestAppContext, world: &World) -> (String, String) {
     let shared = session(cx);
     let mut ids = Vec::new();
@@ -2250,8 +2049,6 @@ fn two_saved_chats(cx: &mut TestAppContext, world: &World) -> (String, String) {
     (ids[0].clone(), ids[1].clone())
 }
 
-/// どこに置いた bot の会話の一覧にも全 bot の会話が出て、押すとその会話がその場所に出る。
-/// 会話は、その会話の bot が続ける。
 fn lists_every_chat_and_opens_it_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let (a_chat, b_chat) = two_saved_chats(cx, &world);
@@ -2260,7 +2057,6 @@ fn lists_every_chat_and_opens_it_here(cx: &mut TestAppContext, spot: Spot) {
     assert!(found_here(cx, &here, ("ai-chat-row", 0usize)), "{spot:?}");
     assert!(found_here(cx, &here, ("ai-chat-row", 1usize)), "{spot:?}");
     assert!(!found_here(cx, &here, ("ai-chat-row", 2usize)), "{spot:?}");
-    // 新しい順なので、開発の会話が上
     click_here(cx, &here, ("ai-chat-row", 1usize));
     assert_eq!(
         shown_here(cx, &here),
@@ -2280,7 +2076,6 @@ every_place!(
     lists_every_chat_and_opens_it_here
 );
 
-/// どこに置いた bot の画面でも、会話の一覧の上の bot を押すと、その場所の bot が替わる。
 fn switches_its_bot_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
@@ -2294,7 +2089,6 @@ fn switches_its_bot_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_switches_its_bot_here, switches_its_bot_here);
 
-/// どこに置いた bot の画面でも、「新しいチャット」でその bot の空の会話になり、前の会話は一覧に残る。
 fn starts_a_new_chat_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());
@@ -2319,13 +2113,11 @@ fn starts_a_new_chat_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_starts_a_new_chat_here, starts_a_new_chat_here);
 
-/// どこに置いた bot の画面でも、会話の一覧のごみ箱でその会話だけが消える。
 fn deletes_a_chat_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let (a_chat, b_chat) = two_saved_chats(cx, &world);
     let here = place(cx, &world, spot, &world.first.id.clone());
     show_chats_here(cx, &here);
-    // 新しい順なので、秘書の会話は 2 つ目
     click_here(cx, &here, ("ai-chat-delete", 1usize));
     let left: Vec<String> = read(cx, |s| s.chats.iter().map(|c| c.id.clone()).collect());
     assert!(!left.contains(&a_chat), "{spot:?}: 由来しその権力は国");
@@ -2333,16 +2125,12 @@ fn deletes_a_chat_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_deletes_a_chat_here, deletes_a_chat_here);
 
-/// 前のコマに描いた面のうち、今のコマで同じ場所・同じ色のまま残っていないもの。
-/// `skip` に重なる面（ポインターを載せた所の色が変わる部品）は数えない。
 type Painted = (
     Bounds<gpui_kit::Pixels>,
     gpui_kit::Background,
     gpui_kit::Hsla,
 );
 
-/// 同じ見た目の面か。濃さは 1/50 まで違ってよい（全部を描き直す回に、部分の入れ物の濃さを
-/// 1/4096 だけ変えている。malakt_mahoz::part）。
 fn same_look(a: &Painted, b: &Painted) -> bool {
     let near = |x: gpui_kit::Hsla, y: gpui_kit::Hsla| {
         (x.h - y.h).abs() < 1e-3
@@ -2362,23 +2150,15 @@ fn same_look(a: &Painted, b: &Painted) -> bool {
 fn faded(before: &[Painted], now: &[Painted], skip: Bounds<gpui_kit::Pixels>) -> Vec<Painted> {
     before
         .iter()
-        // 入力欄のカーソル（細い縦線）は点滅するので比べない
         .filter(|quad| quad.0.size.width > px(2.))
         .filter(|quad| !quad.0.intersects(&skip) && !now.iter().any(|n| same_look(quad, n)))
         .copied()
         .collect()
 }
 
-/// どこに置いた bot の画面でも、ポインターを載せて動かしただけで、会話の発言がちらつかない
-/// （一度消えて、ふわっと出直さない）。
-///
-/// 前は、ホバーで描き直した部分のあとで全部を作り直すたびに、発言の「現れる動き」が最初から
-/// 流れ、bot の画面全体がちらついていた（#396 の行ごとの描き直しで、動きの状態を捨てていた）。
-/// 毎コマの絵（面の場所と色）を比べ、ポインターの近く以外の面が変わらないことを確かめる。
 fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    // ここからは、置いた画面があるアプリで操作する
     let mut on = here.cx(cx);
     let cx = &mut on;
     for text in ["はい", "を保持しよう", "と偏狭を地"] {
@@ -2405,13 +2185,11 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
         })
         .unwrap()
     };
-    // 頼まれた描き直しだけをするコマを、時計を進めながら描く
     let frame = |cx: &mut TestAppContext, wait: Duration| {
         cx.executor().advance_clock(wait);
         cx.run_until_parked();
         cx.simulate_window_frame(window);
     };
-    // 出てくる動きを終わらせる。全部を描き直したあとも、動きが流れ終わるまで待つ
     for _ in 0..10 {
         frame(cx, Duration::from_millis(100));
     }
@@ -2429,14 +2207,12 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
         "{spot:?}: が国民に存することを宣言 ({})",
         still.len()
     );
-    // ポインターの近く（載せた部品の色、出てくるボタン）は変わってよい
     let near = |at: gpui_kit::Point<gpui_kit::Pixels>| {
         Bounds::new(
             gpui_kit::point(at.x - px(160.), at.y - px(48.)),
             gpui_kit::size(px(320.), px(96.)),
         )
     };
-    // 画面を端から端までなぞる。前に載せていた所の色は、離したあとも少しの間変わってよい
     let mut points = Vec::new();
     for row in 1..12 {
         for col in 1..12 {
@@ -2453,7 +2229,6 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
         for &at in &points {
             cx.update_window(window, |_, window, cx| window.simulate_mouse_move(at, cx))
                 .unwrap();
-            // 載せたあとのコマと、少し待って全部を作り直すコマ（malakt_mahoz::part::OWED）を全部見る
             for step in 0..14 {
                 frame(cx, Duration::from_millis(if step == 0 { 0 } else { 50 }));
                 let now = quads(cx);
@@ -2477,7 +2252,6 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
     };
     sweep(cx, &still, "相互の関係を");
 
-    // bot が動いている間（経過時間の時計が進み、時計の行だけを描き直す）も同じ
     *world.gh.lock().unwrap() = if cfg!(windows) {
         "ping -n 120 127.0.0.1"
     } else {
@@ -2512,7 +2286,6 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
     for _ in 0..10 {
         frame(cx, Duration::from_millis(100));
     }
-    // 時計の数字の面は進むたびに変わるので、時計の行は比べない（行の中の文字は面ではない）
     let busy = quads(cx);
     sweep(cx, &busy, "bot 諸国民の公正と");
     assert!(checked > 0);
@@ -2522,15 +2295,9 @@ every_place!(
     keeps_still_under_the_pointer
 );
 
-/// どこに置いた bot の画面でも、書きかけの返事が伸びる間は、前の発言の行と、ほかの画面
-/// （タスクの一覧、左のメニュー）を作り直さない。返事が終わったら、増えた行だけを描く。
-///
-/// 前は、届いた文字の Markdown を読み終えるたびに（1 秒に 30 回ほど）、チャットの全部の行と、
-/// 置いた場所の画面全体を作り直していて、bot が動く間、どのウィンドウもかくかくした。
 fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    // ここからは、置いた画面があるアプリで操作する
     let mut on = here.cx(cx);
     let cx = &mut on;
     for text in ["はい", "を保持しよう", "と偏狭を地"] {
@@ -2539,12 +2306,9 @@ fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) 
         wait_here(cx, &here, "憲法を確定");
     }
     let window = here.window;
-    // 操作しているウィンドウにする。前に出ていないウィンドウは、本当の時計で間を空けてしか
-    // 次のコマを描かない（gpui の inactive_frame_interval）ので、テストの時計では数が揃わない
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
     cx.run_until_parked();
-    // 1 コマ。届く文字（1 秒に 30 回ほど）に合わせて時計を進める。出てくるときの動きも終わる
     let frame = |cx: &mut TestAppContext| {
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(33));
@@ -2555,7 +2319,6 @@ fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) 
         frame(cx);
     }
     let talk = cx.update(|cx| here.chat.read(cx).session().clone());
-    // 書きかけの返事のカードの高さ。出ていなければ `None`
     let card = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, _| {
             window
@@ -2576,9 +2339,6 @@ fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) 
         });
         frame(cx);
     };
-    // 数える前に、一度だけ起きる描き直しを済ませておく。書きかけのカードが出た回は、選べる
-    // 文字が増えるので gpui-base の文字選びがウィンドウを 1 回描き直す（返事 1 つに 1 回）。
-    // 返事がチャットからはみ出した回は、行の切り抜きが変わるので行を 1 回描き直す
     for i in 0..6 {
         stream(
             cx,
@@ -2586,7 +2346,6 @@ fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) 
         );
     }
     frame(cx);
-    // 下を追っている間: 画面全体は作り直さない（追って動いた行は、gpui が位置ごとに描き直す）
     let (_, full) = malakt_mahoz::part::redraw_counts();
     for i in 0..30 {
         stream(cx, &format!("しその{i}わた。"));
@@ -2596,7 +2355,6 @@ fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) 
         full,
         "{spot:?}: の福利は国民がこれを享受するこれは"
     );
-    // 上へスクロールして前の発言を読んでいる間: 前の発言の行も描き直さない
     let at = cx
         .update_window(window, |_, window, _| {
             window
@@ -2634,7 +2392,6 @@ fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) 
     assert_eq!(full_now, full, "{spot:?}: がこれを享受するこれは");
     assert_eq!(rows_now, rows, "{spot:?}: 再び戦争の惨禍が起ることの");
 
-    // 返事が終わって発言が 1 つ増えたら、増えた行だけを描く
     cx.update(|cx| {
         talk.update(cx, |s, cx| {
             s.streaming = None;
@@ -2645,9 +2402,6 @@ fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) 
     frame(cx);
     frame(cx);
     assert_eq!(card(cx), None, "{spot:?}: 人類普遍の原理でありこの");
-    // 返事が終わったあと、増えた行が出てくる動きを終えて選べる文字の並びが変わると、gpui-base の
-    // 文字選びがウィンドウを 1 回描き直す（返事 1 つに 1 回）。そのあとは、何も変わらなければ
-    // 何も描き直さない
     for _ in 0..20 {
         frame(cx);
     }
@@ -2666,7 +2420,6 @@ every_place!(
     streams_without_redrawing_the_rest_here
 );
 
-/// bots のウィンドウの右のペインに `bot` を出して、そのペインの画面と会話を返す。
 fn bot_in_right_pane(
     cx: &mut TestAppContext,
     bot: &str,
@@ -2719,7 +2472,6 @@ fn wait_guest(
     panic!("の代表者がこれを行使しそ: {what}");
 }
 
-/// ペイン `id` の入力欄に書いて送る。
 fn say_in(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -2734,9 +2486,6 @@ fn say_in(
     });
 }
 
-/// ペインに置いた bot の会話でも、考え中に送った発言は振り分け、「続き」の行の「並列にする」で
-/// 並列の会話として今の実行を止めずに始められる。結果はそのペインの会話に届く。
-/// 「↑別スレッドで」も、そのペインの続きを並列に移す。
 #[gpui_kit::test]
 fn a_pane_bot_sends_a_waiting_follow_up_to_parallel(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -2756,20 +2505,17 @@ fn a_pane_bot_sends_a_waiting_follow_up_to_parallel(cx: &mut TestAppContext) {
     let _main = open(cx);
     let (window, right, pane, guest) = bot_in_right_pane(cx, &a);
 
-    // ペインの会話を確認待ちで止める
     world.reply(tool_reply("t1", "delete_task", json!({"id": one})));
     say_in(cx, window, right, &pane, "正当に選挙され");
     wait_guest(cx, &guest, "が国民に存", |s| {
         s.busy && s.pending.is_some()
     });
 
-    // 考え中に送った発言は、振り分け役に聞いて続きにする
     world.routes.lock().unwrap().push_back("CONTINUE".into());
     say_in(cx, window, right, &pane, "て平和を愛す？");
     wait_guest(cx, &guest, "圧迫と偏狭を地", |s| s.queued.len() == 1);
     assert!(world.routes.lock().unwrap().is_empty(), "義に信頼してわれ");
 
-    // 「並列にする」は、ペインの行に出て、押すと並列の会話がすぐ始まる。今の実行は止めない
     world.say_back("法はか 200 深く自。");
     let ix = cx.update(|cx| {
         guest
@@ -2793,14 +2539,12 @@ fn a_pane_bot_sends_a_waiting_follow_up_to_parallel(cx: &mut TestAppContext) {
         let g = guest.read(cx);
         g.queued.is_empty() && g.busy && g.pending.is_some()
     }));
-    // 結果はペインの会話に届く
     wait_guest(cx, &guest, "こに主権が", |s| {
         s.items
             .iter()
             .any(|i| matches!(i, Item::Thread(r) if r.reply.as_ref() == "法はか 200 深く自。"))
     });
 
-    // 「↑別スレッドで」は、ペインの続きを並列に移す
     world.routes.lock().unwrap().push_back("CONTINUE".into());
     say_in(cx, window, right, &pane, "期限は明日にして");
     wait_guest(cx, &guest, "圧迫と偏狭を地", |s| s.queued.len() == 1);
@@ -2823,7 +2567,6 @@ fn a_pane_bot_sends_a_waiting_follow_up_to_parallel(cx: &mut TestAppContext) {
         .collect();
     assert!(sent.iter().all(|b| !b.contains("別スレッドで")));
 
-    // 並列の会話の結果は、ペインの bot にも次の発言で 1 度だけ伝わる
     world.say_back("る諸国民の公正と信。");
     ui(cx, window, |window, cx| {
         window.within(("pane", right as usize)).click("ai-deny", cx)
@@ -2846,7 +2589,6 @@ fn a_pane_bot_sends_a_waiting_follow_up_to_parallel(cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-/// ペインの bot が並列にした会話は、そのペインの「続きにする」で止めて、そのペインの会話の続きに戻せる。
 #[gpui_kit::test]
 fn a_pane_bot_takes_its_parallel_chat_back_as_a_follow_up(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -2871,7 +2613,6 @@ fn a_pane_bot_takes_its_parallel_chat_back_as_a_follow_up(cx: &mut TestAppContex
         s.busy && s.pending.is_some()
     });
 
-    // 別の依頼は並列の会話になり、リンクを読み終わるまで動いたまま
     *world.gh.lock().unwrap() = if cfg!(windows) {
         "ping -n 120 127.0.0.1"
     } else {
@@ -2917,9 +2658,6 @@ fn a_pane_bot_takes_its_parallel_chat_back_as_a_follow_up(cx: &mut TestAppContex
     cx.run_until_parked();
 }
 
-/// どこに置いた bot でも、考え中に送った発言は送った瞬間に会話へ出て、その下の「並列にする」で今の実行を
-/// 止めずに並列の会話として始まる。発言には並列の会話へのリンクが付き、結果はその場所の会話に届く。
-/// 動いている並列の会話は、発言の「続きにする」でその場所の会話の続きに戻せる。
 fn sends_a_waiting_follow_up_to_parallel_here(cx: &mut TestAppContext, spot: Spot) {
     let (dir, path, mut store) = file_store();
     let bots = three_bots(&mut store);
@@ -2997,7 +2735,6 @@ fn sends_a_waiting_follow_up_to_parallel_here(cx: &mut TestAppContext, spot: Spo
         "{spot:?}: 由のもたらす恵沢を、は恒久の平和を念願し人間相"
     );
 
-    // 動いている並列の会話は、「続きにする」でこの会話の続きに戻す
     *world.gh.lock().unwrap() = if cfg!(windows) {
         "ping -n 120 127.0.0.1"
     } else {
@@ -3032,8 +2769,6 @@ every_place!(
     sends_a_waiting_follow_up_to_parallel_here
 );
 
-/// どこに置いた bot の画面でも、入力欄に貼ったコメントへのリンクがそのコメントを添え、送るとその中身を
-/// bot に渡す。送った発言の上には、添えたコメントのチップが出る。
 fn attaches_a_pasted_comment_link_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let shared = session(cx);
@@ -3076,7 +2811,6 @@ every_place!(
     attaches_a_pasted_comment_link_here
 );
 
-/// 依頼の例と同じ形の返事（見出し、太字、箇条書き、URL）。
 const MARKDOWN_REPLY: &str = "## (2) ありこの憲法は、は国民がこれを
 
 **憲法**
@@ -3084,7 +2818,6 @@ const MARKDOWN_REPLY: &str = "## (2) ありこの憲法は、は国民がこれ�
 - 国民に由来 #5193「v4n8tq2c」われらは平和を維持し。https://github.com/e/x/issues/5193を見てください。
 - 2024-05-29T08:13:37Z つて再び戦争の。";
 
-/// 見出しから最後の行の途中までを選んでコピーした文が、元の書き方の頭からその所までになっているか。
 fn assert_copied_as_written(copied: &str, source: &str, what: &str) {
     let (head, last) = source.rsplit_once('\n').unwrap();
     let rest = copied
@@ -3099,15 +2832,11 @@ fn assert_copied_as_written(copied: &str, source: &str, what: &str) {
     );
 }
 
-/// どこに置いた bot の画面でも、返事の Markdown をドラッグで選んで Ctrl+C（⌘C）でコピーすると、
-/// 見た目の文字ではなく、元の書き方（`## 見出し`、`**太字**`、`- 箇条書き`、URL）が入る。
-/// 右クリックの「選択をコピー」も同じ。
 fn copies_markdown_as_written_here(cx: &mut TestAppContext, spot: Spot) {
     use gpui_kit::test::{TestEventExt, TestQueryExt};
     use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    // ここからは、置いた画面があるアプリで操作する
     let mut on = here.cx(cx);
     let cx = &mut on;
     world.say_back(MARKDOWN_REPLY);
@@ -3122,7 +2851,6 @@ fn copies_markdown_as_written_here(cx: &mut TestAppContext, spot: Spot) {
         })
     });
     let b = bounds.unwrap();
-    // 見出しの頭（枠の余白 16px の内側）から、最後の行の途中まで
     let (from, to) = (
         gpui_kit::point(b.left() + px(17.), b.top() + px(20.)),
         gpui_kit::point(b.left() + px(120.), b.bottom() - px(24.)),
@@ -3147,7 +2875,6 @@ fn copies_markdown_as_written_here(cx: &mut TestAppContext, spot: Spot) {
     let copied = clipboard(cx).unwrap_or_default();
     assert_copied_as_written(&copied, MARKDOWN_REPLY, &format!("{spot:?}"));
 
-    // 右クリックの「選択をコピー」も同じ
     cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into())));
     drag(cx);
     let mut v = VisualTestContext::from_window(here.window, cx);

@@ -1,10 +1,3 @@
-//! CalDAV のサーバー（と Notion のデータベース、Redmine のプロジェクト、Slack リストなど）との同期。
-//!
-//! 設定の「連携と同期」でアカウントを足し、サーバーのカレンダーをワークスペースにつないだときだけ動く。
-//! データが変わったら少し待ってから、そのほかは 1 分ごとに、つないだカレンダーと同期する。
-//! サーバーとのやり取りは裏のスレッドで行い、つながらない間はアプリのデータだけが変わる
-//! （つながったときに、たまっていた変更を送る）。
-
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -18,19 +11,15 @@ use malakt_core::Id;
 
 use crate::db::{self, Db};
 
-/// データが変わってから送るまで待つ時間。続けて書いている間は送らない。
 const SETTLE: Duration = Duration::from_millis(1500);
-/// サーバーを見に行く間隔。
 const POLL: Duration = Duration::from_secs(60);
 
-/// パスワードの置き場。
 pub trait Secrets: Send + Sync {
     fn get(&self, account_id: &str) -> Result<Option<String>, String>;
     fn set(&self, account_id: &str, password: &str) -> Result<(), String>;
     fn delete(&self, account_id: &str) -> Result<(), String>;
 }
 
-/// OS のキーチェーン（macOS のキーチェーン、Windows の資格情報マネージャー、Linux の Secret Service）。
 pub struct Keychain;
 
 impl Keychain {
@@ -67,7 +56,6 @@ impl Secrets for Keychain {
     }
 }
 
-/// メモリの中のパスワード（テスト用）。
 #[derive(Default)]
 pub struct MemorySecrets(std::sync::Mutex<HashMap<String, String>>);
 
@@ -101,18 +89,14 @@ impl Secrets for MemorySecrets {
 pub type Discover = Arc<dyn Fn(&str, &str, &str) -> Result<Discovery, String> + Send + Sync>;
 pub type Connect = Arc<dyn Fn(&str, &str, &str) -> Box<dyn Server + Send> + Send + Sync>;
 
-/// サーバーとキーチェーンへの入口。テストでは差し替える。
 pub struct CalDav {
     pub secrets: Arc<dyn Secrets>,
-    /// アカウントを調べる（URL、ユーザー名、パスワード）。
     pub discover: Discover,
-    /// サーバーにつなぐ（調べた URL、ユーザー名、パスワード）。
     pub connect: Connect,
 }
 
 impl Global for CalDav {}
 
-/// Slack リストの同期で、Slack CLI（`slack-cli api`）を呼ぶ。
 struct SlackCli;
 
 impl malakt_caldav::slack::Cli for SlackCli {
@@ -138,7 +122,6 @@ impl malakt_caldav::slack::Cli for SlackCli {
     }
 }
 
-/// アカウントのパスワードかトークン。Slack はアプリが持たない（Slack CLI が持つ）ので空。
 pub fn password_of(secrets: &dyn Secrets, account_id: &str, url: &str) -> Result<String, String> {
     if malakt_caldav::slack::is_slack(url) {
         return Ok(String::new());
@@ -159,29 +142,23 @@ impl CalDav {
     }
 }
 
-/// アカウントごとの今の様子。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct State {
     pub syncing: bool,
-    /// 最後の同期で失敗したこと。
     pub error: Option<String>,
 }
 
-/// 同期の進み具合。すべてのウィンドウで共有する。
 pub struct Syncer {
     db: Entity<Db>,
     running: HashSet<Id>,
     again: HashSet<Id>,
     states: HashMap<Id, State>,
-    /// 最後にそろったときの、アプリのタスクの印。同じなら、データが変わっても送らない。
     settled: HashMap<Id, u64>,
-    /// 最後に画面に出した失敗。同じ失敗を 1 分ごとに出さない。
     shown: HashMap<Id, Vec<String>>,
     pending: Option<Task<()>>,
     _watch: Subscription,
 }
 
-/// 画面に出すこと（失敗と、両方で変わっていたなどの知らせ）。
 pub struct Failed(pub SharedString);
 
 impl EventEmitter<Failed> for Syncer {}
@@ -194,12 +171,10 @@ pub fn shared(cx: &App) -> Entity<Syncer> {
     cx.global::<SharedSyncer>().0.clone()
 }
 
-/// 本物のサーバーとキーチェーンにつなぐ。アプリの起動のときに 1 回呼ぶ。
 pub fn connect_system(cx: &mut App) {
     connect(CalDav::system(), cx);
 }
 
-/// サーバーとキーチェーンへの入口を置き、すぐに同期する。
 pub fn connect(caldav: CalDav, cx: &mut App) {
     cx.set_global(caldav);
     if let Some(syncer) = cx.try_global::<SharedSyncer>().map(|s| s.0.clone()) {
@@ -208,8 +183,6 @@ pub fn connect(caldav: CalDav, cx: &mut App) {
 }
 
 pub fn init(cx: &mut App) {
-    // テストがキーチェーンやネットワークに触らないよう、[`connect_system`] か、テストが
-    // [`CalDav`] を置くまでは同期しない
     let db = db::shared(cx);
     let syncer = cx.new(|cx| Syncer {
         _watch: cx.observe(&db, |this: &mut Syncer, _, cx| this.soon(cx)),
@@ -232,7 +205,6 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-/// アプリのタスクの印。
 fn fingerprint(input: &Input) -> u64 {
     let mut h = DefaultHasher::new();
     for c in &input.calendars {
@@ -253,11 +225,9 @@ impl Syncer {
         self.states.get(account_id).cloned().unwrap_or_default()
     }
 
-    /// データが変わった。続けて変わる間は待ってから送る。
     fn soon(&mut self, cx: &mut Context<Self>) {
         self.pending = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SETTLE).await;
-            // 終了の途中なら、受け取る相手がもういない
             let _ = this.update(cx, |this, cx| {
                 this.pending = None;
                 this.all(false, cx);
@@ -280,7 +250,6 @@ impl Syncer {
         }
     }
 
-    /// 1 つのアカウントを同期する。`poll` は、アプリのデータが変わっていなくてもサーバーを見に行く。
     pub fn request(&mut self, account_id: &str, poll: bool, cx: &mut Context<Self>) {
         if self.running.contains(account_id) {
             self.again.insert(account_id.to_owned());
@@ -296,7 +265,6 @@ impl Syncer {
         });
         let (account, input) = match read {
             Ok(r) => r,
-            // 外したばかりのアカウント
             Err(malakt_core::Error::NotFound(_)) => return,
             Err(e) => {
                 self.fail(
@@ -331,7 +299,6 @@ impl Syncer {
         let id = account_id.to_owned();
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            // 終了の途中なら、受け取る相手がもういない
             let _ = this.update(cx, |this, cx| this.finish(&id, result, cx));
         })
         .detach();
@@ -355,13 +322,11 @@ impl Syncer {
                 });
                 match applied {
                     Ok(a) => errors.extend(a.errors),
-                    // 同期の間に外したアカウント
                     Err(malakt_core::Error::NotFound(_)) => {}
                     Err(e) => errors.push(format!("同期の結果を保存できませんでした。{e}")),
                 }
             }
         }
-        // そろったときの印。失敗したものがあれば、次のデータの変更でもう一度送る
         if errors.is_empty() {
             let input = self.db.update(cx, |db, _| db.store.caldav_input(id));
             match input {
@@ -384,7 +349,6 @@ impl Syncer {
         }
     }
 
-    /// 失敗を覚えて、前と違うときだけ画面に出す。空ならうまくいった。
     fn fail(&mut self, id: &str, errors: Vec<String>, cx: &mut Context<Self>) {
         let state = self.states.entry(id.to_owned()).or_default();
         state.syncing = false;
@@ -402,7 +366,6 @@ impl Syncer {
         cx.notify();
     }
 
-    /// アカウントを外したあとの片付け。
     pub fn forget(&mut self, id: &str, cx: &mut Context<Self>) {
         self.states.remove(id);
         self.settled.remove(id);
@@ -411,7 +374,6 @@ impl Syncer {
     }
 }
 
-/// 失敗を 1 行にまとめる。いくつもあるときは、最初の 1 つと件数だけを出す。
 fn failure_text(what: &str, errors: &[String]) -> String {
     match errors {
         [only] => format!("{what} の同期に失敗しました。{only}"),

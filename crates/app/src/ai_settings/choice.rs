@@ -1,5 +1,3 @@
-//! bot やルーティンが使う AI を選ぶボタン。サービス・モデル・考える深さを、それぞれのメニューで選ぶ。
-
 use std::rc::Rc;
 
 use crate::press::button;
@@ -12,14 +10,10 @@ use malakt_ai::Effort;
 use super::row;
 use crate::ai::{Choice, Session};
 
-/// 選んだ結果を受け取る。`None` は「選ばない」（ルーティンなら、その bot の AI で動く）。
 pub type PickChoice = Rc<dyn Fn(Option<Choice>, &mut App)>;
 
-/// 3 つのボタンの名前（サービス・モデル・考える深さ）。
 pub type Names = [&'static str; 3];
 
-/// AI を選ぶボタンの並び。`unset` があれば、サービスのメニューの先頭にその名前の「選ばない」が並び、
-/// `choice` が `None` の間はそのボタンだけを出す。
 pub fn buttons(
     names: Names,
     session: &Session,
@@ -62,7 +56,6 @@ pub fn buttons(
                     let checked = chosen.as_ref().is_some_and(|c| c.provider == to.provider);
                     menu = menu.item(PopupMenuItem::new(label.clone()).checked(checked).on_click(
                         move |_, _, cx| {
-                            // 同じサービスを選び直しても、モデルは変えない
                             if !checked {
                                 pick(Some(to.clone()), cx)
                             }
@@ -77,7 +70,6 @@ pub fn buttons(
         return out;
     };
 
-    // おすすめのモデル、今のモデル、このサービスが今のサービスなら聞いた一覧のモデル
     let mut models: Vec<String> = provider.models().iter().map(|m| m.to_string()).collect();
     if provider == session.provider {
         models.extend(session.listed.iter().map(|m| m.to_string()));

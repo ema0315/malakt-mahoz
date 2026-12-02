@@ -1,38 +1,18 @@
-//! GitHub 以外の Git ホスティング（GitLab・Bitbucket・Gitea / Forgejo・Azure DevOps）と、
-//! Subversion のリンクの検出と、中身を取りに行くコマンド。
-//!
-//! GitHub（[`crate::github`]）と同じく、それぞれの公式の CLI をシェルを通さずに起動し、CLI 自身の
-//! ログイン（ユーザーがふだんのターミナルでログインしたもの）で読む。
-//!
-//! - GitLab: `glab`
-//! - Gitea / Forgejo（Codeberg など）: `tea`。ログインはホストで選ぶ（`tea logins list`）
-//! - Azure DevOps: `az`（azure-devops 拡張）
-//! - Subversion: `svn`（`--non-interactive` で、保存してある認証情報だけを使う）
-//! - Bitbucket（Cloud と Data Center）: 公式の CLI がないので、git の認証情報（`git credential fill`。
-//!   Git Credential Manager など）で REST API を読む
-//!
-//! CLI がないとき（ログインがないとき）は、公開のリポジトリだけ API を直接読む（[`Link::public_requests`]）。
-
 use serde_json::Value;
 
 use crate::shell::Spec;
 
-/// Git ホスティングの種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Service {
     GitLab,
-    /// bitbucket.org
     Bitbucket,
-    /// 自分のサーバーに置く Bitbucket（Data Center / Server）
     BitbucketServer,
-    /// Gitea と Forgejo（Codeberg など）。API が同じ
     Gitea,
     Azure,
     Svn,
 }
 
 impl Service {
-    /// 画面と AI への文に出す名前。
     pub fn name(self) -> &'static str {
         match self {
             Service::GitLab => "GitLab",
@@ -44,7 +24,6 @@ impl Service {
         }
     }
 
-    /// 読むのに使うコマンド。
     pub fn cli(self) -> &'static str {
         match self {
             Service::GitLab => "glab",
@@ -59,41 +38,23 @@ impl Service {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
     Repo,
-    /// issue（Azure DevOps は作業項目）
     Issue(u64),
-    /// プルリクエスト（GitLab はマージリクエスト）
     Pull(u64),
-    /// ブランチやタグなどの名前と、ファイルのパス（先頭の `/` なし）。名前が空なら標準のブランチ。
-    /// Azure DevOps の名前は URL の `version` のまま（`GBmain` など）。
-    File {
-        reference: String,
-        path: String,
-    },
+    File { reference: String, path: String },
     Commit(String),
-    /// Subversion のパス。`revision` はペグリビジョン（`@123` や `?p=123`）
-    Path {
-        revision: Option<u64>,
-    },
+    Path { revision: Option<u64> },
 }
 
-/// リンク 1 つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
     pub service: Service,
-    /// スキームとホスト（`https://gitlab.com`）。Bitbucket Data Center はサーバーの置き場所のパスまで。
     pub origin: String,
-    /// リポジトリの場所。URL の `%xx` は戻してある。
-    /// GitLab はグループとプロジェクト、Bitbucket はワークスペースとリポジトリ、Bitbucket Data Center は
-    /// プロジェクトのキーとリポジトリ、Gitea は持ち主とリポジトリ、Azure DevOps は組織・プロジェクト・
-    /// リポジトリ（作業項目はリポジトリなし）、Subversion はパス全体。
     pub parts: Vec<String>,
     pub kind: Kind,
 }
 
-/// Gitea / Forgejo とみなすホスト。ほかのホストは、Gitea だけの URL の形（`/pulls/1`、`/src/branch/…`）で見分ける。
 const GITEA_HOSTS: [&str; 3] = ["codeberg.org", "gitea.com", "next.forgejo.org"];
 
-/// bitbucket.org の、リポジトリではないページの先頭の名前。
 const BITBUCKET_RESERVED: [&str; 9] = [
     "account",
     "dashboard",
@@ -106,7 +67,6 @@ const BITBUCKET_RESERVED: [&str; 9] = [
     "workspace",
 ];
 
-/// gitlab.com などの、リポジトリではないページの先頭の名前。
 const GITLAB_RESERVED: [&str; 8] = [
     "users",
     "explore",
@@ -118,16 +78,11 @@ const GITLAB_RESERVED: [&str; 8] = [
     "projects",
 ];
 
-/// URL を分けたもの。
 struct Url {
     scheme: String,
-    /// ホスト（ポートも）。小文字。
     host: String,
-    /// ユーザー名（`svn+ssh://user@host` のときだけ残す）
     user: Option<String>,
-    /// `%xx` を戻したパスの区切り。
     segments: Vec<String>,
-    /// `%xx` を戻したクエリ。
     query: Vec<(String, String)>,
 }
 
@@ -147,7 +102,6 @@ impl Url {
     }
 }
 
-/// `%xx` を戻す。UTF-8 にならないもの、制御文字は `None`。
 fn decode(s: &str) -> Option<String> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -166,7 +120,6 @@ fn decode(s: &str) -> Option<String> {
     (!text.chars().any(char::is_control)).then_some(text)
 }
 
-/// URL のパスの 1 区切りやクエリの値に入れるために、英数字と `-._~` 以外を `%xx` にする。
 pub(crate) fn encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -179,7 +132,6 @@ pub(crate) fn encode(s: &str) -> String {
     out
 }
 
-/// パス（`a/b c.rs`）を、区切りごとに [`encode`] する。
 fn encode_path(path: &str) -> String {
     path.split('/').map(encode).collect::<Vec<_>>().join("/")
 }
@@ -212,7 +164,6 @@ fn split_url(url: &str) -> Option<Url> {
     {
         return None;
     }
-    // パスワードは持たない。ユーザー名を残すのは svn+ssh だけ（ほかは URL から外す）
     let user = user
         .filter(|u| scheme == "svn+ssh" && !u.contains(':'))
         .filter(|u| {
@@ -251,12 +202,10 @@ fn is_sha(s: &str) -> bool {
     (7..=64).contains(&s.len()) && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// ファイルのパス。空や `..` を含むものは `None`。
 fn file_path(parts: &[String]) -> Option<String> {
     (!parts.is_empty() && !parts.iter().any(|p| p == "..")).then(|| parts.join("/"))
 }
 
-/// リンク 1 つを読む。GitHub と、ここで扱わないリンクは `None`。
 pub fn parse_link(url: &str) -> Option<Link> {
     let u = split_url(url)?;
     if u.scheme == "svn" || u.scheme == "svn+ssh" {
@@ -297,7 +246,6 @@ fn gitlab(u: &Url) -> Option<Link> {
         "tree",
         "commit",
     ];
-    // `/-/` のあとに、GitLab のページの名前が続く
     let dash = s
         .iter()
         .position(|p| p == "-")
@@ -306,7 +254,6 @@ fn gitlab(u: &Url) -> Option<Link> {
     let (repo, rest) = match dash {
         Some(i) => (&s[..i], &s[i + 1..]),
         None if known => {
-            // 古い形（`/group/proj/issues/1`）。2 つめより後ろの、ページの名前で分ける
             let i = (2..s.len())
                 .find(|&i| KEYS.contains(&s[i].as_str()))
                 .unwrap_or(s.len());
@@ -370,7 +317,6 @@ fn bitbucket(u: &Url) -> Option<Link> {
     })
 }
 
-/// Bitbucket Data Center: `/projects/KEY/repos/name/…`（個人のリポジトリは `/users/name/repos/…`）。
 fn bitbucket_server(u: &Url) -> Option<Link> {
     let s = &u.segments;
     let i = (0..s.len()).find(|&i| {
@@ -420,7 +366,6 @@ fn gitea(u: &Url) -> Option<Link> {
     if !specific && !known {
         return None;
     }
-    // ログインや設定のページ
     if [
         "user", "explore", "admin", "api", "assets", "-", "repo", "org",
     ]
@@ -447,7 +392,6 @@ fn gitea(u: &Url) -> Option<Link> {
     })
 }
 
-/// Azure DevOps: `https://dev.azure.com/org/project/_git/repo…` か `https://org.visualstudio.com/project/…`。
 fn azure(u: &Url) -> Option<Link> {
     let mut s: &[String] = &u.segments;
     let org = match u.host.strip_suffix(".visualstudio.com") {
@@ -468,7 +412,6 @@ fn azure(u: &Url) -> Option<Link> {
     } else {
         format!("https://{}", u.host)
     };
-    // プロジェクトを書かない形（`org/_git/repo`）は、リポジトリと同じ名前のプロジェクト
     let (project, rest) = match s {
         [git, repo, ..] if git == "_git" => (repo.clone(), s),
         [project, rest @ ..] => (project.clone(), rest),
@@ -513,7 +456,6 @@ fn svn(u: &Url) -> Option<Link> {
     if parts.is_empty() || parts.first().is_some_and(|p| p == "viewvc") {
         return None;
     }
-    // `…/file.c@123` のペグリビジョン
     let mut revision = None;
     if let Some(last) = parts.last_mut() {
         if let Some((name, rev)) = last.rsplit_once('@') {
@@ -535,7 +477,6 @@ fn svn(u: &Url) -> Option<Link> {
     })
 }
 
-/// 文章の中の、GitHub 以外の Git ホスティングと Subversion のリンクを、出てきた順に、重複なしで返す。
 pub fn find_links(text: &str) -> Vec<Link> {
     let mut links: Vec<Link> = Vec::new();
     let mut rest = text;
@@ -545,7 +486,6 @@ pub fn find_links(text: &str) -> Vec<Link> {
         .min()
     {
         let candidate = &rest[start..];
-        // リンクは ASCII だけ。日本語の文に続けて書かれていても、そこで切る
         let end = candidate
             .find(|c: char| !c.is_ascii_graphic() || "<>\"'()[]{}`".contains(c))
             .unwrap_or(candidate.len());
@@ -560,7 +500,6 @@ pub fn find_links(text: &str) -> Vec<Link> {
     links
 }
 
-/// 入力を待って止まらないようにし、色を付けさせない。
 pub(crate) fn quiet(spec: &mut Spec, extra: &[(&str, &str)]) {
     spec.env = [("NO_COLOR", "1")]
         .iter()
@@ -585,7 +524,6 @@ impl Link {
         rest.rsplit_once('@').map_or(rest, |(_, host)| host)
     }
 
-    /// リポジトリの名前（`group/proj`）。
     pub fn repo_name(&self) -> String {
         match self.service {
             Service::Azure => self.parts.last().cloned().unwrap_or_default(),
@@ -601,7 +539,6 @@ impl Link {
             .join("/")
     }
 
-    /// Azure DevOps の組織の URL、プロジェクト、リポジトリ。
     pub(crate) fn azure(&self) -> (String, &str, &str) {
         let part = |i: usize| self.parts.get(i).map(String::as_str).unwrap_or_default();
         let org = if self.origin == "https://dev.azure.com" {
@@ -612,7 +549,6 @@ impl Link {
         (org, part(1), part(2))
     }
 
-    /// リポジトリのページの URL。
     fn repo_url(&self) -> String {
         match self.service {
             Service::BitbucketServer => {
@@ -707,7 +643,6 @@ impl Link {
         }
     }
 
-    /// タスクの URL の欄に出す短い名前（`group/proj#12`、マージリクエストは `group/proj!3`）。
     pub fn label(&self) -> String {
         let repo = self.repo_name();
         match (&self.kind, self.service) {
@@ -732,13 +667,10 @@ impl Link {
         }
     }
 
-    /// 中身を読むのに要るログイン（Gitea / Forgejo の `tea` のログインの一覧、Bitbucket の git の認証情報）を
-    /// 調べるコマンド。要らなければ `None`。出力はシェルの画面に出さない。
     pub fn login_command(&self) -> Option<Spec> {
         match self.service {
             Service::Gitea => Some(direct("tea", &["logins", "list", "--output", "json"], &[])),
             Service::Bitbucket | Service::BitbucketServer => {
-                // 端末やウィンドウで聞き返させない。保存してある認証情報だけを読む
                 let mut spec = direct(
                     "git",
                     &["-c", "core.askPass=", "credential", "fill"],
@@ -762,9 +694,6 @@ impl Link {
         }
     }
 
-    /// CLI で中身を読むコマンド。順に実行し、出力をつなげて AI に渡す。
-    /// Gitea / Forgejo は `login`（[`parse_tea_login`] で選んだログインの名前）がないと空。Bitbucket は空
-    /// （[`Link::api_requests`] で読む）。
     pub fn commands(&self, login: Option<&str>) -> Vec<Spec> {
         match self.service {
             Service::GitLab => self.glab(),
@@ -780,7 +709,6 @@ impl Link {
 
     fn glab(&self) -> Vec<Spec> {
         let host = self.host().to_owned();
-        // 自分のサーバーの GitLab で、コメントを gitlab.com に読みに行かないように、ホストも渡す
         let env = [("NO_PROMPT", "1"), ("GITLAB_HOST", host.as_str())];
         let repo = self.repo_url();
         let enc = encode(&self.parts.join("/"));
@@ -868,7 +796,6 @@ impl Link {
 
     fn az(&self) -> Vec<Spec> {
         let (org, project, repo) = self.azure();
-        // 拡張を勝手に入れない（入っていなければ、az がそう答える）
         let env = [("AZURE_EXTENSION_USE_DYNAMIC_INSTALL", "no")];
         let tail = [
             "--org",
@@ -967,7 +894,6 @@ impl Link {
                 .collect();
             direct("svn", &args, &[])
         };
-        // 名前に拡張子があればファイル、なければフォルダーとして読む
         let file = self.parts.last().is_some_and(|name| {
             name.rsplit_once('.')
                 .is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty())
@@ -983,8 +909,6 @@ impl Link {
         ]
     }
 
-    /// Bitbucket の REST API で読む URL。順に読み、返事をつなげて [`Link::format_responses`] に渡す。
-    /// ほかのサービスは空。
     pub fn api_requests(&self) -> Vec<String> {
         match self.service {
             Service::Bitbucket => {
@@ -1046,8 +970,6 @@ impl Link {
         }
     }
 
-    /// CLI がないとき（Gitea / Forgejo はそのホストのログインがないとき）に、ログインなしで読む API の URL。
-    /// 公開のリポジトリだけ読める。Bitbucket は [`Link::api_requests`] と同じ。Azure DevOps と Subversion は空。
     pub fn public_requests(&self) -> Vec<String> {
         match self.service {
             Service::GitLab => {
@@ -1099,8 +1021,6 @@ impl Link {
         }
     }
 
-    /// API の返事（[`Link::api_requests`] / [`Link::public_requests`] の順）を、AI に渡す文章にする。
-    /// issue とプルリクエストは、題・状態・作った人・本文とコメントにする。そのほかはそのまま。
     pub fn format_responses(&self, bodies: &[String]) -> String {
         let parsed: Vec<Option<Value>> = bodies
             .iter()
@@ -1149,7 +1069,6 @@ impl Link {
             ),
             Service::Azure | Service::Svn => return bodies.join("\n\n"),
         };
-        // 新しい順に読んだコメント（数が多いときに新しいものを落とさないため）を、古い順に並べる
         let mut comments: Vec<(String, String, String)> = match parsed.get(1) {
             Some(Some(v)) => self.comments(v),
             Some(None) => {
@@ -1166,7 +1085,6 @@ impl Link {
         out
     }
 
-    /// コメントの一覧の返事から、書いた人・時刻・本文を読む。
     fn comments(&self, v: &Value) -> Vec<(String, String, String)> {
         let items = |v: &Value| -> Vec<Value> {
             match v {
@@ -1181,7 +1099,6 @@ impl Link {
         items(v)
             .iter()
             .filter_map(|c| match self.service {
-                // システムが書いた記録（ラベルの変更など）は除く
                 Service::GitLab if c.get("system").and_then(Value::as_bool) == Some(true) => None,
                 Service::GitLab => Some((
                     text(c, &["author", "username"]),
@@ -1217,7 +1134,6 @@ impl Link {
     }
 }
 
-/// JSON の中の文字列を、キーをたどって読む。なければ空。
 fn text(v: &Value, keys: &[&str]) -> String {
     let mut v = v;
     for key in keys {
@@ -1229,8 +1145,6 @@ fn text(v: &Value, keys: &[&str]) -> String {
     v.as_str().unwrap_or_default().to_owned()
 }
 
-/// `tea logins list --output json` の出力から、リンクのホストのログインの名前を選ぶ。
-/// 同じホストにいくつもあれば、標準のログインを先にする。
 pub fn parse_tea_login(output: &str, link: &Link) -> Option<String> {
     let v: Value = serde_json::from_str(output.trim()).ok()?;
     let field = |row: &Value, key: &str| -> String {
@@ -1260,7 +1174,6 @@ pub fn parse_tea_login(output: &str, link: &Link) -> Option<String> {
     found.into_iter().next().map(|(_, name)| name)
 }
 
-/// `git credential fill` の出力から、ユーザー名とパスワード（トークン）を読む。
 pub fn parse_credential(output: &str) -> Option<(String, String)> {
     let mut user = String::new();
     let mut password = String::new();
@@ -1274,8 +1187,6 @@ pub fn parse_credential(output: &str) -> Option<(String, String)> {
     (!password.is_empty()).then_some((user, password))
 }
 
-/// git の認証情報を、API に付けるヘッダーにする。上から順に試す。
-/// アプリのパスワードや API トークンは Basic、Git Credential Manager の OAuth のトークンは Bearer で通る。
 pub fn auth_headers(user: &str, password: &str) -> Vec<String> {
     use base64::Engine as _;
     let basic =
@@ -1340,7 +1251,6 @@ mod tests {
             kinds("https://gitlab.com/g/p/issues/7"),
             (GitLab, vec!["g", "p"], Kind::Issue(7))
         );
-        // 自分のサーバーの GitLab は、`/-/` の形で見分ける
         let link = parse_link("https://git.qzu8r022.example:8443/team/app/-/issues/4").unwrap();
         assert_eq!(link.service, GitLab);
         assert_eq!(link.origin, "https://git.qzu8r022.example:8443");
@@ -1348,7 +1258,6 @@ mod tests {
             kinds("https://gitlab.ij8nrifm.example/team/app"),
             (GitLab, vec!["team", "app"], Kind::Repo)
         );
-        // GitLab かどうか分からないホストの、`/-/` のない URL は読まない
         assert_eq!(parse_link("https://ij8nrifm.example/team/app"), None);
         assert_eq!(parse_link("https://ij8nrifm.example/a/-/b"), None);
         assert_eq!(parse_link("https://gitlab.com/users/sign_in"), None);
@@ -1408,7 +1317,6 @@ mod tests {
             kinds("https://codeberg.org/o/r"),
             (Gitea, vec!["o", "r"], Kind::Repo)
         );
-        // Gitea だけの形なら、どのホストでも読む
         assert_eq!(
             kinds("https://git.hi9ytqa4.example/o/r/pulls/8/files"),
             (Gitea, vec!["o", "r"], Kind::Pull(8))
@@ -1422,7 +1330,6 @@ mod tests {
             (Gitea, vec!["o", "r"], Kind::Commit("abcdef0123".into()))
         );
         assert_eq!(parse_link("https://codeberg.org/user/login"), None);
-        // GitHub はここでは読まない
         assert_eq!(parse_link("https://github.com/o/r/pulls/1"), None);
     }
 
@@ -1493,12 +1400,10 @@ mod tests {
                 Kind::Path { revision: None }
             )
         );
-        // ブラウザで見るページは読まない
         assert_eq!(
             parse_link("https://svn.f6tn9yqe.example/viewvc/r5bx3mjv/"),
             None
         );
-        // パスワードは URL に残さない
         let link = parse_link("svn+ssh://me:secret@host/repo").unwrap();
         assert_eq!(link.origin, "svn+ssh://host");
     }
@@ -1649,11 +1554,9 @@ mod tests {
             {"name":"cb","url":"https://codeberg.org","ssh_host":"","user":"k","default":"false"},
             {"name":"cb2","url":"https://codeberg.org/","ssh_host":"","user":"k2","default":"true"}
         ]"#;
-        // 同じホストでは、標準のログインが先
         assert_eq!(parse_tea_login(output, &link), Some("cb2".into()));
         assert_eq!(parse_tea_login("[]", &link), None);
         assert_eq!(parse_tea_login("not json", &link), None);
-        // そのホストのログインがなければ、tea は使わない（ほかのホストのログインで読まない）
         assert!(link.commands(None).is_empty());
         assert_eq!(
             args(&link.commands(Some("cb"))[0]),
@@ -1781,7 +1684,6 @@ mod tests {
         );
         let folder = parse_link("https://svn.ij8nrifm.example/repo/trunk").unwrap();
         assert_eq!(folder.commands(None)[1].args[0], "list");
-        // 名前の @ は、ペグリビジョンと読まれないように %40 にする
         let at = parse_link("svn://host/repo/a%40b.txt").unwrap();
         assert_eq!(at.commands(None)[0].args[2], "svn://host/repo/a%40b.txt");
     }
@@ -1838,7 +1740,6 @@ mod tests {
         let pr = parse_link("https://bitbucket.org/ws/r/pull-requests/4").unwrap();
         let text = pr.format_responses(&[
             r#"{"title":"れは","state":"OPEN","author":{"display_name":"Qm9z4S7s"},"description":"本文"}"#.into(),
-            // コメントは新しい順に読む。並べるのは古い順
             r#"{"values":[{"user":{"display_name":"Quiwsfox"},"created_on":"2026-11-30T02:00:00Z","content":{"raw":"再び戦"}},
                 {"user":{"display_name":"Hiuc3lgt"},"created_on":"2026-11-30T01:00:00Z","content":{"raw":"いいね"}}]}"#.into(),
         ]);
@@ -1855,7 +1756,6 @@ mod tests {
         assert!(text.starts_with("title: よつて\nstate: opened\nauthor: k\n\n起動で"));
         assert!(text.contains("--- b (t2)\n法を確定"));
         assert!(!text.contains("added label"));
-        // ファイルの中身や、JSON でない返事はそのまま
         let file = parse_link("https://bitbucket.org/ws/r/src/main/a.json").unwrap();
         assert_eq!(file.format_responses(&["{\"a\":1}".into()]), "{\"a\":1}");
     }

@@ -1,6 +1,3 @@
-//! 画面の速さを測る。1 万件のタスクを入れ、ヘッドレスのウィンドウでよくある操作の時間を出す。
-//! 重いので、ふだんのテストからは外している。`mise run perf` で回す。
-
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt;
@@ -13,7 +10,6 @@ use malakt_mahoz::{db, MainView, Nav};
 
 const TASKS: usize = 10_000;
 
-/// タスクの数。`MALAKT_PERF_TASKS` で変えられる。
 fn task_count() -> usize {
     std::env::var("MALAKT_PERF_TASKS")
         .ok()
@@ -22,9 +18,7 @@ fn task_count() -> usize {
 }
 const WORKSPACES: usize = 20;
 
-/// 1 万件のタスクを、20 のワークスペース（半分はサブワークスペース）に入れる。
 fn seed() -> (Store, Vec<String>) {
-    // 本物のアプリで測るときは、ファイルに作る
     let mut store = match std::env::var_os("MALAKT_PERF_DB") {
         Some(path) => Store::open(std::path::Path::new(&path)).unwrap(),
         None => Store::open_in_memory().unwrap(),
@@ -86,12 +80,10 @@ fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
     })
 }
 
-/// 測るものを 1 つに絞る（プロファイラーで見るとき）。名前の一部を `MALAKT_PERF_ONLY` に入れる。
 fn only() -> Option<String> {
     std::env::var("MALAKT_PERF_ONLY").ok()
 }
 
-/// `runs` 回の中央の時間を出す。1 つに絞っているときは、ほかを飛ばし、回数を 10 倍にする。
 fn measure(name: &str, runs: usize, mut f: impl FnMut()) {
     let runs = match only() {
         Some(only) if !name.contains(&only) => return,
@@ -109,7 +101,6 @@ fn measure(name: &str, runs: usize, mut f: impl FnMut()) {
     report(name, times[times.len() / 2]);
 }
 
-/// [`measure`] と同じ。時間は `f` が測って返す（描く時間を除くとき）。
 fn measure_inside(name: &str, runs: usize, mut f: impl FnMut() -> Duration) {
     let runs = match only() {
         Some(only) if !name.contains(&only) => return,
@@ -217,7 +208,6 @@ fn perf(cx: &mut TestAppContext) {
         frame(cx, window);
     });
 
-    // 描く時間を除いた、データの処理だけ（テストのウィンドウは、変更のたびに描き直す）
     measure_inside(
         "者を通じて行動しわれら（原理に基）",
         19,
@@ -241,7 +231,6 @@ fn perf(cx: &mut TestAppContext) {
         },
     );
     measure_inside("読み直す（原理に基）", 19, || {
-        // 1 つ変えてから読み直す（変わったタスクの分だけ直す道を通る）
         let id = ids[n % ids.len()].clone();
         let status = if (n / ids.len()).is_multiple_of(2) {
             Status::InProcess

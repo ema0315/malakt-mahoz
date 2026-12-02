@@ -1,10 +1,3 @@
-//! すべてのタスクの写し。変わったタスクだけを読み直す。
-//!
-//! タスクを 1 つ変えるたびに全部を読み直すと、タスクが多いほど遅くなる。そこで、タスクとその担当者・
-//! ラベル・URL・リンク・コメントが変わるたびに、トリガーでタスクの ID を一時表 `task_touched` に書き、
-//! 次に読むときは書かれたタスクだけを読み直す。一時表はこの接続だけのものなので、ほかのプロセス
-//! （コマンドや MCP サーバー）からの変更は `PRAGMA data_version` で見て、全部を読み直す。
-
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -13,21 +6,17 @@ use rusqlite::Connection;
 
 use crate::{Error, Id, Result, Scope, Store, Task, TaskFilter};
 
-/// タスクの中身を持つ表と、その表でタスクの ID が入っている列。
 const TABLES: &[(&str, &str)] = &[
     ("tasks", "id"),
     ("task_assignees", "task_id"),
     ("task_categories", "task_id"),
     ("task_urls", "task_id"),
     ("task_links", "task_id"),
-    // コメントの数と、いちばん新しいコメント（`Task::comments`）
     ("comments", "task_id"),
 ];
 
-/// 変わったタスクがこれより多いときは、1 つずつ読まずに全部を読み直す。
 const MAX_PATCH: usize = 200;
 
-/// 一時表とトリガーを作る。写しを初めて読むときに呼ぶ（写しを使わないコマンドでは、一時表に何も書かない）。
 fn install(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TEMP TABLE task_touched(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL);",
@@ -49,36 +38,22 @@ fn install(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// すべてのタスクの写しと、どこまでの変更を写したか。
 #[derive(Default)]
 pub(crate) struct Cache {
-    /// 一時表とトリガーを作ったか。
     installed: bool,
-    /// `task_touched` のどこまでを写したか。`None` はまだ読んでいない。
     seen: Option<Seen>,
-    /// `Store::tasks(Scope::All, …)` と同じ並び。変わっていないタスクは、前と同じ `Arc` のまま。
     tasks: Tasks,
-    /// 写しを読み直した回数。
     version: u64,
-    /// 読み直した回ごとの、変わったタスクの ID（`None` は全部を読み直した回）。新しい [`LOG`] 回分。
     log: VecDeque<(u64, Option<Vec<Id>>)>,
-    /// `tasks` を ID で引くもの。
     by_id: HashMap<Id, Arc<Task>>,
-    /// 写しから数えたもの。`None` なら、次に要るときに数え直す。
     derived: Option<Derived>,
-    /// タスクごとのコメント・添付のファイル名・アーティファクトの題（[`Store::inner_texts`]）。
     pub(crate) inner: crate::search::InnerCache,
 }
 
-/// 写しから数えたもの。タスクが変わるたびに全部を数え直さず、変わったタスクの分だけ直す。
 #[derive(Default)]
 struct Derived {
-    /// ワークスペースごとの、未完了のタスクの数（[`Store::listed_open_counts`]）。
     open: HashMap<Id, u32>,
-    /// タスクのある場所（ワークスペース、`None` はどこにも入っていない）ごとの、ラベルごとの
-    /// 付いているタスクの数（[`Store::listed_categories`]）。リンクで出している先にも数える。
     categories: HashMap<Option<Id>, BTreeMap<String, u32>>,
-    /// 最後に聞かれた期限の一覧（[`Store::listed_due`]）。
     due: Option<Due>,
 }
 
@@ -88,7 +63,6 @@ struct Due {
     tasks: Vec<Arc<Task>>,
 }
 
-/// 期限の一覧に入るか。
 fn is_due(task: &Task, until: &str, assignee: Option<&str>) -> bool {
     task.status.is_open()
         && task
@@ -98,7 +72,6 @@ fn is_due(task: &Task, until: &str, assignee: Option<&str>) -> bool {
         && assignee.is_none_or(|id| task.assignee_ids.iter().any(|a| a == id))
 }
 
-/// 期限の一覧の並び（期限、優先度、ID）。
 fn due_order(task: &Task) -> (Option<&str>, bool, u8, &str) {
     (
         task.due.as_deref(),
@@ -133,7 +106,6 @@ impl Derived {
         derived
     }
 
-    /// 件数に、そのタスクの分を足す・引く。0 になったものは残さない。
     fn count(&mut self, task: &Task, add: bool) {
         fn step(n: Option<&mut u32>, add: bool) -> bool {
             match n {
@@ -180,7 +152,6 @@ impl Derived {
         }
     }
 
-    /// 写しから外したタスクの分を引く。
     fn remove(&mut self, task: &Task) {
         self.count(task, false);
         if let Some(due) = &mut self.due {
@@ -195,7 +166,6 @@ impl Derived {
         }
     }
 
-    /// 写しに入れたタスクの分を足す。
     fn add(&mut self, task: &Arc<Task>) {
         self.count(task, true);
         if let Some(due) = &mut self.due {
@@ -209,20 +179,15 @@ impl Derived {
     }
 }
 
-/// 覚えておく読み直しの回数。これより前から見ていない相手には、全部が変わったと答える。
 const LOG: usize = 64;
 
-/// 前に見てから変わったタスク（[`Store::task_changes`]）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Changes {
-    /// 全部を見直す（初めて見るとき、ほかのプロセスが変えたとき、一度にたくさん変わったとき）。
     All,
-    /// 変わった・増えた・消えたタスクの ID。
     Tasks(Vec<Id>),
 }
 
 impl Cache {
-    /// 読み直した回を残す。
     fn note(&mut self, changed: Option<Vec<Id>>) {
         self.version += 1;
         self.log.push_back((self.version, changed));
@@ -238,17 +203,13 @@ struct Seen {
     data_version: i64,
 }
 
-/// タスクの並び。読み直しても、変わっていないタスクは同じ `Arc` を指す（写すのが軽く、
-/// `Arc::ptr_eq` で変わったかどうかが分かる）。
 pub type Tasks = Arc<Vec<Arc<Task>>>;
 
-/// 前に読んでから変わったもの。
 enum Touched {
     All,
     Tasks(Vec<Id>),
 }
 
-/// 一覧の並び（ワークスペース、位置、ID）。SQL の `ORDER BY t.workspace_id, t.position, t.id` と同じ。
 fn order(task: &Task) -> (Option<&str>, i64, &str) {
     (
         task.workspace_id.as_deref(),
@@ -258,7 +219,6 @@ fn order(task: &Task) -> (Option<&str>, i64, &str) {
 }
 
 impl Store {
-    /// 前に読んでから変わったタスク。読んだところまでを `seen` に進める。
     fn touched(&self, seen: &mut Option<Seen>) -> Result<Touched> {
         let data_version = self.data_version()?;
         let (first, last): (Option<i64>, Option<i64>) =
@@ -267,7 +227,6 @@ impl Store {
                     Ok((r.get(0)?, r.get(1)?))
                 })?;
         let before = seen.replace(Seen {
-            // 一時表が空なら、今までの番号のまま（番号は使い回されない）
             seq: last.unwrap_or(seen.map_or(0, |s| s.seq)),
             data_version,
         });
@@ -283,7 +242,6 @@ impl Store {
         if last <= before.seq {
             return Ok(Touched::Tasks(Vec::new()));
         }
-        // 写す前の行がもう消されていたら、何が変わったか分からない
         if first > before.seq + 1 {
             return Ok(Touched::All);
         }
@@ -294,7 +252,6 @@ impl Store {
                 r.get(0)
             })?
             .collect::<rusqlite::Result<_>>()?;
-        // 読んだ分は消す（番号は使い回されないので、続きから数えられる）
         self.conn
             .execute("DELETE FROM task_touched WHERE seq <= ?1", [last])?;
         if ids.len() > MAX_PATCH {
@@ -303,8 +260,6 @@ impl Store {
         Ok(Touched::Tasks(ids))
     }
 
-    /// すべてのタスク。並びも中身も `tasks(Scope::All, &TaskFilter::default())` と同じ。
-    /// 前に読んでから変わったタスクだけをデータベースから読む。
     pub fn all_tasks(&self) -> Result<Tasks> {
         let mut cache = self.cache.borrow_mut();
         if !cache.installed {
@@ -315,7 +270,6 @@ impl Store {
         let touched = match self.touched(&mut seen) {
             Ok(touched) => touched,
             Err(error) => {
-                // 次は全部を読み直す
                 cache.seen = None;
                 return Err(error);
             }
@@ -326,7 +280,6 @@ impl Store {
                 cache.derived = None;
                 cache.note(None);
                 let fresh = self.tasks(Scope::All, &TaskFilter::default())?;
-                // 中身が同じタスクは、前の `Arc` を使い続ける
                 let tasks = fresh
                     .into_iter()
                     .map(|task| match cache.by_id.get(&task.id) {
@@ -347,7 +300,6 @@ impl Store {
                 for id in &ids {
                     match self.task(id) {
                         Ok(task) => fresh.push(task),
-                        // 消されたタスク
                         Err(Error::NotFound(_)) => {}
                         Err(error) => {
                             cache.seen = None;
@@ -357,7 +309,6 @@ impl Store {
                 }
                 let cache = &mut *cache;
                 let tasks = Arc::make_mut(&mut cache.tasks);
-                // 前の中身から並びの位置が分かるので、全部のタスクを見ずに外せる
                 for id in &ids {
                     let Some(old) = cache.by_id.remove(id) else {
                         continue;
@@ -389,13 +340,10 @@ impl Store {
         Ok(cache.tasks.clone())
     }
 
-    /// 写しを読み直した回数（[`Store::task_changes`] に渡す番号）。写しを読んだあとに呼ぶ。
     pub fn tasks_version(&self) -> u64 {
         self.cache.borrow().version
     }
 
-    /// `since`（前にこれを呼んだときの戻り値の番号。初めては 0）から変わったタスク。
-    /// 戻り値の番号を次に渡す。写しは [`Store::all_tasks`] と同じく、ここで読み直す。
     pub fn task_changes(&self, since: u64) -> Result<(u64, Changes)> {
         self.all_tasks()?;
         let cache = self.cache.borrow();
@@ -420,9 +368,6 @@ impl Store {
         Ok((version, Changes::Tasks(ids)))
     }
 
-    /// 一覧に出すタスク。`tasks(scope, &TaskFilter { include_descendants: true, ..Default::default() })`
-    /// と同じものを、[`Store::all_tasks`] の写しから選ぶ（サブワークスペースのタスクと、
-    /// そこに並べただけのタスクも入る）。
     pub fn listed_tasks<'a>(&self, scope: impl Into<Scope<'a>>) -> Result<Tasks> {
         let all = self.all_tasks()?;
         let root = match scope.into() {
@@ -443,7 +388,6 @@ impl Store {
             .prepare_cached("SELECT id, parent_id FROM workspaces")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        // 親が入っているワークスペースを、増えなくなるまで足す
         loop {
             let before = parents.len();
             parents.retain(|(id, parent)| {
@@ -473,7 +417,6 @@ impl Store {
         ))
     }
 
-    /// 写しから数えたもの。なければ数える。
     fn derived<R>(&self, f: impl FnOnce(&mut Derived, &[Arc<Task>]) -> R) -> Result<R> {
         let tasks = self.all_tasks()?;
         let mut cache = self.cache.borrow_mut();
@@ -481,13 +424,10 @@ impl Store {
         Ok(f(derived, &tasks))
     }
 
-    /// ワークスペースごとの、未完了のタスクの数（子孫は含めない）。[`Store::open_task_counts`] と同じものを、
-    /// 写しから数える。
     pub fn listed_open_counts(&self) -> Result<HashMap<Id, u32>> {
         self.derived(|derived, _| derived.open.clone())
     }
 
-    /// その場所のタスクに付いているラベル。[`Store::categories`] と同じものを、写しから選ぶ。
     pub fn listed_categories<'a>(&self, scope: impl Into<Scope<'a>>) -> Result<Vec<String>> {
         let places: Option<Vec<Option<Id>>> = match scope.into() {
             Scope::All => None,
@@ -519,7 +459,6 @@ impl Store {
         })
     }
 
-    /// 未完了で、期限が `until` 以前のタスク。[`Store::due_tasks`] と同じものを、写しから選ぶ。
     pub fn listed_due(&self, until: &str, assignee_id: Option<&str>) -> Result<Vec<Arc<Task>>> {
         self.derived(|derived, tasks| {
             let same = derived
@@ -537,7 +476,6 @@ impl Store {
     }
 }
 
-/// [`Store`] が持つ写し。
 pub(crate) type Shared = RefCell<Cache>;
 
 #[cfg(test)]
@@ -555,7 +493,6 @@ mod tests {
         tasks.iter().map(|t| (**t).clone()).collect()
     }
 
-    /// 写しが、データベースから読み直したものと同じ。
     fn same(store: &Store) {
         let all = store.tasks(Scope::All, &TaskFilter::default()).unwrap();
         assert_eq!(plain(&store.all_tasks().unwrap()), all);
@@ -587,7 +524,6 @@ mod tests {
                 ws.name
             );
         }
-        // 前に聞いた期限の一覧（下の最後の組）は、変わったタスクの分だけ直してある
         let people = store.people().unwrap();
         let last = people
             .last()
@@ -661,7 +597,6 @@ mod tests {
         s.set_task_order(&order).unwrap();
         same(&s);
 
-        // 中身、担当者、ラベル、URL
         s.set_task_status(&t1.id, Status::InProcess).unwrap();
         same(&s);
         let mut d = TaskDraft::from(&s.task(&t2.id).unwrap());
@@ -680,7 +615,6 @@ mod tests {
         s.update_task(&t2.id, &d).unwrap();
         same(&s);
 
-        // 移動、並べ替え、ほかのワークスペースに並べる
         s.move_task(&t3.id, Some(&a.id)).unwrap();
         same(&s);
         s.link_task(&t4.id, &b.id).unwrap();
@@ -688,7 +622,6 @@ mod tests {
         s.unlink_task(&t4.id, &b.id).unwrap();
         same(&s);
 
-        // 元に戻す、やり直す
         s.undo_mark().unwrap();
         s.delete_task(&t1.id).unwrap();
         same(&s);
@@ -697,14 +630,12 @@ mod tests {
         s.redo().unwrap();
         same(&s);
 
-        // 担当者やワークスペースを消すと、つながっていたタスクも変わる
         s.delete_person(&you.id).unwrap();
         same(&s);
         s.delete_workspace(&a.id).unwrap();
         same(&s);
     }
 
-    /// コメントの数といちばん新しいコメントは、コメントを書く・直す・消すたびに写しにも入る。
     #[test]
     fn the_copy_follows_comments() {
         let mut s = Store::open_in_memory().unwrap();
@@ -739,7 +670,6 @@ mod tests {
         assert_eq!(last.author_id.as_deref(), Some(me.id.as_str()));
         assert_eq!(last.created_at, first.created_at);
         assert_eq!(last.id, first.id);
-        // 同じ時刻に書いても、あとから書いたもの（ID が大きいもの）がいちばん新しい
         let second = s.add_comment(&t1.id, None, "との\n2 行目").unwrap();
         same(&s);
         let newest = if second.created_at == first.created_at && second.id < first.id {
@@ -748,7 +678,6 @@ mod tests {
             "との\n2 行目"
         };
         assert_eq!(summary(&s, &t1.id), (2, Some(newest.into())));
-        // ほかのタスクは変わらない
         assert_eq!(summary(&s, &t2.id), (0, None));
 
         s.update_comment(&second.id, "再び戦").unwrap();
@@ -762,7 +691,6 @@ mod tests {
         same(&s);
         assert_eq!(summary(&s, &t1.id), (0, None));
 
-        // タスクを消すと、コメントも一緒に消える
         s.add_comment(&t2.id, None, "全と生").unwrap();
         same(&s);
         s.delete_task(&t2.id).unwrap();
@@ -782,13 +710,10 @@ mod tests {
         let t2 = s.create_task(None, &draft("2")).unwrap();
         s.all_tasks().unwrap();
         s.delete_task(&t1.id).unwrap();
-        // 途中でほかの読み手が読み直していても、前に見たところからの分が全部届く
         let (a2, changed) = s.task_changes(a1).unwrap();
         assert_eq!(changed, Changes::Tasks(vec![t2.id.clone(), t1.id.clone()]));
-        // 遅れて来た読み手にも同じ分が届く
         let (_, late) = s.task_changes(a0).unwrap();
         assert_eq!(late, Changes::Tasks(vec![t1.id.clone(), t2.id.clone()]));
-        // 覚えている回より前からの読み手は、全部を見直す
         for i in 0..super::LOG + 1 {
             s.set_task_status(
                 &t2.id,
@@ -802,7 +727,6 @@ mod tests {
             s.all_tasks().unwrap();
         }
         assert_eq!(s.task_changes(a2).unwrap().1, Changes::All);
-        // 一度にたくさん変わったときも、全部を見直す
         let (now, _) = s.task_changes(0).unwrap();
         for i in 0..super::MAX_PATCH + 1 {
             s.create_task(None, &draft(&i.to_string())).unwrap();
@@ -818,7 +742,6 @@ mod tests {
             s.create_task(None, &draft(&i.to_string())).unwrap();
         }
         same(&s);
-        // 写したあとの一時表は、大きくなり続けない
         for _ in 0..3 {
             for task in s.all_tasks().unwrap().iter().take(super::MAX_PATCH) {
                 s.set_task_status(&task.id, Status::Completed).unwrap();

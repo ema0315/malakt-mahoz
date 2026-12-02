@@ -1,5 +1,3 @@
-//! 利用者の操作の流れを、最初から最後まで通して確かめるシナリオテスト。
-
 #![allow(clippy::cloned_ref_to_slice_refs)]
 
 use std::io::{Cursor, Write};
@@ -16,7 +14,6 @@ fn draft(title: &str) -> TaskDraft {
     }
 }
 
-/// 入れ子のワークスペースを作り、担当を割り当て、進め、別の端末に移す。
 #[test]
 fn plan_work_and_move_to_another_device() {
     let mut a = Store::open_in_memory().unwrap();
@@ -34,7 +31,6 @@ fn plan_work_and_move_to_another_device() {
         "https://ij8nrifm.example/rental?id=1,2".into(),
         "github.com/v45vilpg/event/issues/3".into(),
     ];
-    // 予想工数と所要時間の基準も一緒に移す
     d.estimate = malakt_core::estimate::parse("1日3時間");
     let desk = a.create_task(Some(&venue.id), &d).unwrap();
     let created_first = malakt_core::timing::Basis::new(
@@ -54,13 +50,11 @@ fn plan_work_and_move_to_another_device() {
         .unwrap();
     a.set_comment_pinned(&pin.id, true).unwrap();
     a.set_task_status(&flyer.id, Status::Completed).unwrap();
-    // 繰り返しも一緒に移す
     let weekly = malakt_core::repeat::Rule::weekly("2026-12-20");
     a.set_repeat(&desk.id, Some(&weekly), "2026-11-27 12:00")
         .unwrap();
     a.set_repeat_ai(&desk.id, "自由のもたらす恵沢を確", "2026-11-27 12:00")
         .unwrap();
-    // 定時タスクも一緒に移す
     let report_rule = malakt_core::repeat::Rule {
         time: Some("09:00".into()),
         ..malakt_core::repeat::Rule::weekly("2026-11-30")
@@ -86,7 +80,6 @@ fn plan_work_and_move_to_another_device() {
             "2026-11-27 12:00",
         )
         .unwrap();
-    // AI のルールも一緒に移す
     let global = a
         .create_ai_rule(None, "定するそも", "生存を保持し")
         .unwrap();
@@ -103,7 +96,6 @@ fn plan_work_and_move_to_another_device() {
     )
     .unwrap();
 
-    // 親のワークスペースから、子孫の未完了だけを見る
     let open = a
         .tasks(
             &event.id,
@@ -117,7 +109,6 @@ fn plan_work_and_move_to_another_device() {
     assert_eq!(open.len(), 1);
     assert_eq!(open[0].id, desk.id);
 
-    // エクスポートして、空の別の端末に取り込む
     let mut zip = Cursor::new(Vec::new());
     let manifest = archive::export(&a, &mut zip).unwrap();
     assert_eq!(manifest.format, FORMAT);
@@ -165,14 +156,11 @@ fn plan_work_and_move_to_another_device() {
     assert_eq!(Some(repeat.clone()), a.repeat(&desk.id).unwrap());
     assert_eq!(repeat.rule.label(), "毎週 日");
     assert_eq!(repeat.ai, "自由のもたらす恵沢を確");
-    // 取り込んだ先でも、次の回が作られる
-    // 今のタスクが 12/20 の回なので、その日は今のタスクで AI が実行する
     assert_eq!(repeat.next_at, "2026-12-20 00:00");
     assert_eq!(b.sweep_repeats(&repeat.next_at).unwrap(), [desk.id.clone()]);
     let made = b.sweep_repeats("2026-12-27 00:00").unwrap();
     assert_eq!(made.len(), 1);
     assert_eq!(b.task(&made[0]).unwrap().due.as_deref(), Some("2026-12-27"));
-    // 定時タスクも同じ中身で戻り、取り込んだ先でタスクを作る
     assert_eq!(b.schedules(Some(&venue.id)).unwrap(), vec![report.clone()]);
     let made = b.sweep_schedules(&report.next_at).unwrap();
     assert_eq!(made.len(), 1);
@@ -182,7 +170,6 @@ fn plan_work_and_move_to_another_device() {
     assert_eq!(task.due.as_deref(), Some("2026-12-01 17:00"));
 }
 
-/// 2 台で別々に進めたあと取り込むと、同じものは上書き、ないものは追加になる。
 #[test]
 fn import_merges_by_id() {
     let mut a = Store::open_in_memory().unwrap();
@@ -202,13 +189,11 @@ fn import_merges_by_id() {
     first.set_position(0);
     archive::import(&mut b, &mut first).unwrap();
 
-    // 「自分」は B のまま。A の自分は普通の担当者として入る
     let people = b.people().unwrap();
     assert_eq!(people.iter().filter(|p| p.is_self).count(), 1);
     assert!(people.iter().any(|p| p.id == me_b.id && p.is_self));
     assert!(people.iter().any(|p| p.id == me_a.id && !p.is_self));
 
-    // A で進めて、もう一度取り込む
     let mut d = TaskDraft::from(&task);
     d.title = "のであるわ".into();
     d.assignee_ids = vec![me_a.id.clone()];
@@ -226,7 +211,6 @@ fn import_merges_by_id() {
     assert_eq!(b.tasks(&ws.id, &TaskFilter::default()).unwrap().len(), 2);
     assert_eq!(b.people().unwrap().iter().filter(|p| p.is_self).count(), 1);
 
-    // 同じものを 2 回取り込んでも増えない
     second.set_position(0);
     archive::import(&mut b, &mut second).unwrap();
     assert_eq!(b.tasks(&ws.id, &TaskFilter::default()).unwrap().len(), 2);
@@ -258,12 +242,10 @@ fn manifest_json(format: &str, version: u32) -> Vec<u8> {
 
 const WS: &str = "01aaaaaaaaaaaaaaaaaaaaaaaa";
 
-/// Windows のエディタで保存し直したような、BOM・CRLF・NFD の混ざった zip も読める。
 #[test]
 fn import_accepts_other_os_text() {
     let mut manifest = vec![0xEF, 0xBB, 0xBF];
     manifest.extend(manifest_json(FORMAT, FORMAT_VERSION));
-    // 「が」が NFD（か + 濁点）、説明が CRLF
     let workspaces = format!(
         "\u{feff}[{{\"id\":\"{WS}\",\"parent_id\":null,\"name\":\" か\u{3099}に反す \",\"position\":0,\"created_at\":1,\"updated_at\":1}}]"
     );
@@ -290,7 +272,6 @@ fn import_accepts_other_os_text() {
     assert_eq!(t.status, Status::InProcess);
 }
 
-/// 壊れた zip や別物の zip は取り込まず、元のデータを変えない。
 #[test]
 fn bad_archives_are_rejected_without_changes() {
     let mut s = Store::open_in_memory().unwrap();
@@ -320,27 +301,22 @@ fn bad_archives_are_rejected_without_changes() {
     };
     let one_ws = format!("[{}]", ws("null", WS));
 
-    // zip ではない
     assert!(matches!(
         archive::import(&mut s, Cursor::new(b"not a zip".to_vec())),
         Err(Error::Zip(_))
     ));
-    // 別のアプリの zip
     assert!(matches!(
         archive::import(&mut s, full(&manifest_json("other", 1), &one_ws, "[]")),
         Err(Error::Invalid(_))
     ));
-    // 新しすぎる形式
     assert!(matches!(
         archive::import(&mut s, full(&manifest_json(FORMAT, FORMAT_VERSION + 1), &one_ws, "[]")),
         Err(Error::UnsupportedFormat(v)) if v == FORMAT_VERSION + 1
     ));
-    // ファイルが足りない
     assert!(matches!(
         archive::import(&mut s, zip_with(&[("manifest.json", &ok_manifest)])),
         Err(Error::Invalid(_))
     ));
-    // UTF-8 ではない（Shift_JIS）
     let sjis = zip_with(&[
         ("manifest.json", &ok_manifest),
         (
@@ -352,7 +328,6 @@ fn bad_archives_are_rejected_without_changes() {
         archive::import(&mut s, sjis),
         Err(Error::Invalid(_))
     ));
-    // 知らない状態
     assert!(matches!(
         archive::import(
             &mut s,
@@ -364,7 +339,6 @@ fn bad_archives_are_rejected_without_changes() {
         ),
         Err(Error::Json(_))
     ));
-    // 正しくない期限・優先度・空のタイトル
     for bad in [
         task("").replace("\"due\":null", "\"due\":\"2026-02-30\""),
         task("").replace("\"priority\":0", "\"priority\":10"),
@@ -375,7 +349,6 @@ fn bad_archives_are_rejected_without_changes() {
             Err(Error::Invalid(_))
         ));
     }
-    // 空の名前のワークスペース
     assert!(matches!(
         archive::import(
             &mut s,
@@ -383,12 +356,10 @@ fn bad_archives_are_rejected_without_changes() {
         ),
         Err(Error::Invalid(_))
     ));
-    // 存在しないワークスペースを指すタスク
     assert!(matches!(
         archive::import(&mut s, full(&ok_manifest, "[]", &task(""))),
         Err(Error::Invalid(_))
     ));
-    // 親子が輪になっている
     let a = "01dddddddddddddddddddddddd";
     let b = "01eeeeeeeeeeeeeeeeeeeeeeee";
     let cycle = format!(
@@ -401,18 +372,15 @@ fn bad_archives_are_rejected_without_changes() {
         Err(Error::Cycle)
     ));
 
-    // どれも取り込まれていない
     let all = s.workspaces().unwrap();
     assert_eq!(all.len(), 1);
     assert_eq!(all[0], keep);
 
-    // 子が親より先に並んでいても、正しければ取り込める
     let child_first = format!("[{},{}]", ws(&format!("\"{b}\""), a), ws("null", b));
     archive::import(&mut s, full(&ok_manifest, &child_first, "[]")).unwrap();
     assert_eq!(s.workspace(a).unwrap().parent_id.as_deref(), Some(b));
 }
 
-/// zip の中のファイル名は ASCII だけで、中身は BOM なしの UTF-8。
 #[test]
 fn archive_layout_is_portable() {
     let mut s = Store::open_in_memory().unwrap();
@@ -457,7 +425,6 @@ fn archive_layout_is_portable() {
     }
 }
 
-/// ファイルへの書き出しと読み込み。失敗しても書きかけを残さない。
 #[test]
 fn export_and_import_through_files() {
     let dir = tempfile::tempdir().unwrap();
@@ -496,7 +463,6 @@ fn export_and_import_through_files() {
     ));
 }
 
-/// ロックを掛けて閉じ、開き直してもロックされたまま。無効にすると、開き直しても無効のまま。
 #[test]
 fn lock_survives_restart() {
     let dir = tempfile::tempdir().unwrap();
@@ -514,7 +480,6 @@ fn lock_survives_restart() {
     assert!(!lock::is_enabled(&s).unwrap());
 }
 
-/// 入れ子のワークスペースを消す。ほかで表示しているタスクは残し、元に戻すと全部戻る。
 #[test]
 fn delete_nested_workspace_keeps_shared_task_and_undo_restores() {
     let mut s = Store::open_in_memory().unwrap();
@@ -528,16 +493,13 @@ fn delete_nested_workspace_keeps_shared_task_and_undo_restores() {
     let shared_before = s.task(&shared.id).unwrap();
     let workspaces_before = s.workspaces().unwrap();
 
-    // 消す操作の前までを 1 段にしてから消す
     s.undo_mark().unwrap();
     s.delete_workspace(&mid.id).unwrap();
     s.undo_mark().unwrap();
 
-    // 子孫のワークスペースとそこだけのタスクは消える
     assert!(s.workspace(&mid.id).is_err());
     assert!(s.workspace(&leaf.id).is_err());
     assert!(s.task(&only_leaf.id).is_err());
-    // 表示していたタスクは、残っている表示先へ入る
     let shared_after = s.task(&shared.id).unwrap();
     assert_eq!(
         shared_after.workspace_id.as_deref(),
@@ -550,7 +512,6 @@ fn delete_nested_workspace_keeps_shared_task_and_undo_restores() {
     };
     assert_eq!(s.tasks(&top.id, &with_children).unwrap().len(), 1);
 
-    // 元に戻すと、ワークスペース・タスク・表示先の形まで戻る
     assert!(s.undo().unwrap());
     assert_eq!(s.workspaces().unwrap(), workspaces_before);
     assert_eq!(s.task(&shared.id).unwrap(), shared_before);
@@ -558,8 +519,6 @@ fn delete_nested_workspace_keeps_shared_task_and_undo_restores() {
     assert_eq!(s.tasks(&leaf.id, &TaskFilter::default()).unwrap().len(), 2);
 }
 
-/// 入れ子のワークスペースを自分の子孫（自分自身を含む）の下へ動かそうとすると、
-/// どれも断られ、配置は変わらない。横へ動かすのは普通にできる。
 #[test]
 fn moving_workspace_into_its_own_subtree_is_refused_without_change() {
     let mut s = Store::open_in_memory().unwrap();
@@ -588,7 +547,6 @@ fn moving_workspace_into_its_own_subtree_is_refused_without_change() {
     ));
     assert_eq!(s.workspaces().unwrap(), before);
 
-    // 横の別の木の下へは動ける。動かした先の経路もそのとおり
     s.move_workspace(&c.id, Some(&side.id)).unwrap();
     let path: Vec<String> = s
         .workspace_path(&d.id)
@@ -597,7 +555,6 @@ fn moving_workspace_into_its_own_subtree_is_refused_without_change() {
         .map(|w| w.name)
         .collect();
     assert_eq!(path, ["横", "C", "D"]);
-    // 最上位に戻す
     s.move_workspace(&c.id, None).unwrap();
     assert_eq!(s.workspace(&c.id).unwrap().parent_id, None);
     assert_eq!(
@@ -606,7 +563,6 @@ fn moving_workspace_into_its_own_subtree_is_refused_without_change() {
     );
 }
 
-/// 絞り込んだ一覧の曲だけに一括変更を当て、その操作を 1 回の元に戻すで全部戻す。
 #[test]
 fn bulk_change_on_filtered_list_touches_only_shown_tasks_and_undoes_once() {
     let mut s = Store::open_in_memory().unwrap();
@@ -624,7 +580,6 @@ fn bulk_change_on_filtered_list_touches_only_shown_tasks_and_undoes_once() {
         .map(|t| s.task(&t.id).unwrap())
         .collect();
 
-    // 「土に」で絞り、完了は除く。出ているのは 2 件だけ
     let filter = TaskFilter {
         query: Some("土に".into()),
         open_only: true,
@@ -648,7 +603,6 @@ fn bulk_change_on_filtered_list_touches_only_shown_tasks_and_undoes_once() {
     assert_eq!(s.task(&other.id).unwrap(), before[2]);
     assert_eq!(s.task(&finished.id).unwrap(), before[3]);
 
-    // 1 回の元に戻すで、絞り込みで選んだ 2 件とも戻る
     assert!(s.undo().unwrap());
     assert_eq!(s.task(&a1.id).unwrap(), before[0]);
     assert_eq!(s.task(&a2.id).unwrap(), before[1]);

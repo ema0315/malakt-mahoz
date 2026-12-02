@@ -4,7 +4,6 @@ import Root from "./kbd.svelte";
 export {
 	Root,
 	Group,
-	//
 	Root as Kbd,
 	Group as KbdGroup,
 };

@@ -1,4 +1,3 @@
-// api/generated/tools.json（API の定義から作るツールの一覧）を、ページの形にする。
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, type Section } from './markdown';
@@ -24,7 +23,6 @@ export interface ToolGroup {
 	tools: Tool[];
 }
 
-// docs/api.md の「ファイル」と「印」の表と同じ言い方にする
 const GROUPS: Record<string, { title: string; description: string }> = {
 	data: { title: 'Malakt.Data', description: 'データベースの操作。アプリの中の AI、MCP、コマンドのすべてに出す' },
 	app: { title: 'Malakt.App', description: '画面と設定の操作。アプリの中の AI にだけ出す' },

@@ -1,16 +1,9 @@
-//! コメントの `@名前` を読む。
-
 use crate::model::{Id, Person, MAX_MENTIONS};
 
-/// メンションで書く名前。表示名から空白を除いたもの。
 pub fn handle(name: &str) -> String {
     name.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-/// 本文で `@名前` と書かれた人を、出てきた順に返す。
-///
-/// 登録されていない名前は無視する。同じ人は 1 回だけ。名前が別の名前の前半に
-/// なっているとき（「zcqb7stw」と「zcqb7stwn3vypxli」）は、長いほうを優先する。
 pub fn find(body: &str, people: &[Person]) -> Vec<Id> {
     let mut handles: Vec<(String, &Id)> = people
         .iter()
@@ -30,7 +23,6 @@ pub fn find(body: &str, people: &[Person]) -> Vec<Id> {
     found
 }
 
-/// 入力の末尾が書きかけのメンション（`@さと`）なら、`@` のあとの文字列を返す。
 pub fn pending(text: &str) -> Option<&str> {
     let at = text.rfind('@')?;
     let query = &text[at + 1..];
@@ -41,7 +33,6 @@ pub fn pending(text: &str) -> Option<&str> {
     (starts_word && !query.chars().any(char::is_whitespace)).then_some(query)
 }
 
-/// 書きかけのメンションに合う人。名前の前方一致、名前の順。
 pub fn candidates<'a>(query: &str, people: &'a [Person]) -> Vec<&'a Person> {
     let query = query.to_lowercase();
     let mut hits: Vec<&Person> = people.iter().filter(|p| matches(&query, &p.name)).collect();
@@ -49,12 +40,10 @@ pub fn candidates<'a>(query: &str, people: &'a [Person]) -> Vec<&'a Person> {
     hits
 }
 
-/// 書きかけのメンションを、選んだ人の名前で置き換える。
 pub fn complete(text: &str, person: &Person) -> String {
     complete_name(text, &person.name)
 }
 
-/// 書きかけのメンションを、`name`（人や AI bot の名前）で置き換える。
 pub fn complete_name(text: &str, name: &str) -> String {
     match text.rfind('@') {
         Some(at) => format!("{}@{} ", &text[..at], handle(name)),
@@ -62,7 +51,6 @@ pub fn complete_name(text: &str, name: &str) -> String {
     }
 }
 
-/// 書きかけのメンションに名前が合うか（空白を除いた名前の前方一致、大文字と小文字は区別しない）。
 pub fn matches(query: &str, name: &str) -> bool {
     handle(name)
         .to_lowercase()
@@ -107,9 +95,7 @@ mod tests {
             find("@Epjomkef と @zcqb7stw にお願い。@Epjomkef", &people),
             ["c", "a"]
         );
-        // 長い名前を優先する
         assert_eq!(find("@zcqb7stwn3vypxli さん", &people), ["b"]);
-        // 知らない名前、@ だけ
         assert!(find("@mjqq5dfm @ 安全と生", &people).is_empty());
         assert!(find("", &people).is_empty());
     }

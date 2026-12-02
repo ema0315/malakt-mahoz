@@ -1,38 +1,23 @@
-//! タスクのコメントが、どの AI bot に向けて書かれたかを読む。
-//!
-//! bot に向けたコメントは、アプリがその bot への指示として渡し、bot はコメントで答える。
-
 use crate::actor::Actor;
 use crate::bots::AiBot;
 use crate::mention::handle;
 use crate::model::{Comment, Id, Person};
 
-/// 名前のあとに続けて書く敬称。「名前さん、」のように呼びかけた形を読む。
 const HONORIFICS: [&str; 6] = ["さん", "くん", "君", "ちゃん", "さま", "様"];
 
-/// コメントが bot に向いていると読んだ理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reach {
-    /// `@名前`、最初に名前で呼びかけた、bot が書いたスレッドへの返信。
     Named,
-    /// bot のコメントのすぐあとに書いた。bot への返事かどうかは、bot がコメントを読んで決める。
     After,
 }
 
-/// bot に渡すコメント 1 つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
     pub bot: Id,
     pub reach: Reach,
-    /// 返信のスレッドに書いたコメントなら、そのスレッドの最初のコメント。bot の答えもそこに返信する。
     pub thread: Option<Id>,
 }
 
-/// `comment` を渡す bot。`comments` はそのタスクのコメント（`comment` を含んでよい）、`people` は担当者。
-///
-/// アプリの画面で自分が書いたコメントだけを渡す（bot・外のエージェント・同期が書いたものは渡さない）。
-/// 名前で呼んだ bot があればその bot すべて。なければ、返信したスレッドで最後に書いた bot、
-/// スレッドでなければすぐ前のコメントを書いた bot。人にメンションしたコメントは、名前で呼んだ bot にだけ渡す。
 pub fn calls(
     comment: &Comment,
     comments: &[Comment],
@@ -67,7 +52,6 @@ pub fn calls(
         c.id != comment.id && (c.created_at, &c.id) < (comment.created_at, &comment.id)
     };
     match comment.reply_to.as_deref() {
-        // スレッドの中で最後に書いた bot（その後にほかの人が書いていても、bot との話の続き）
         Some(root) => latest(
             comments
                 .iter()
@@ -83,7 +67,6 @@ pub fn calls(
         })
         .into_iter()
         .collect(),
-        // すぐ前のコメントが bot のもの
         None => latest(
             comments
                 .iter()
@@ -101,17 +84,11 @@ pub fn calls(
     }
 }
 
-/// いちばん新しく書かれたコメント。
 fn latest<'a>(list: impl Iterator<Item = &'a Comment>) -> Option<&'a Comment> {
     list.max_by_key(|c| (c.created_at, &c.id))
 }
 
-/// 本文で `@名前` と書いた bot と、最初に名前で呼びかけた bot。出てきた順、同じ bot は 1 回だけ。
-///
-/// 名前が別の名前（bot か人）の前半になっているとき（`q7xk2mvp` と `q7xk2mvpn3vy`）は、長いほうを
-/// 優先する。人の名前だったら、bot には渡さない。
 pub fn named(body: &str, bots: &[AiBot], people: &[Person]) -> Vec<Id> {
-    // 書いた名前（空白を除いた名前）、空白を含む名前、bot なら ID。人は `None`
     let mut names: Vec<(String, &str, Option<&Id>)> = bots
         .iter()
         .map(|b| (handle(&b.name), b.name.as_str(), Some(&b.id)))
@@ -130,7 +107,6 @@ pub fn named(body: &str, bots: &[AiBot], people: &[Person]) -> Vec<Id> {
     });
     let mut found: Vec<Id> = Vec::new();
     let opening = body.trim_start();
-    // 呼びかけは、空白を含む名前のままでもよい。長い名前から見る
     let mut calls: Vec<(usize, Option<&Id>)> = names
         .iter()
         .flat_map(|(h, name, id)| {
@@ -158,7 +134,6 @@ pub fn named(body: &str, bots: &[AiBot], people: &[Person]) -> Vec<Id> {
     found
 }
 
-/// 名前のあとが、名前の続きの英数字でないか（`@q7xk2mvp` は `@q7xk2mvpn3vy` の前半ではない）。
 fn ends_name(name: &str, after: &str) -> bool {
     let ascii = name
         .chars()
@@ -171,7 +146,6 @@ fn ends_name(name: &str, after: &str) -> bool {
             .is_some_and(|c| c.is_ascii_alphanumeric()))
 }
 
-/// `text` が `name` で始まっていれば、名前のあとの残り。英字の大文字と小文字は区別しない。
 fn starts_with_name<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     if name.is_empty() {
         return None;
@@ -187,7 +161,6 @@ fn starts_with_name<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     Some(&text[at..])
 }
 
-/// 本文の最初で、`name` に呼びかけているか（「名前、」「名前さん」「名前:」「名前」だけ）。
 fn called(text: &str, name: &str) -> bool {
     let Some(rest) = starts_with_name(text, name) else {
         return false;
@@ -261,18 +234,15 @@ mod tests {
             comment("c1", 1, "安全と生存を", Actor::Me, None),
             comment("c2", 2, "決意した", by("a"), None),
         ];
-        // bot のコメントのすぐあと
         let after = comment("c3", 3, "平和を維持し", Actor::Me, None);
         list.push(after.clone());
         assert_eq!(
             calls_(&after, &list, &bots),
             [call("a", Reach::After, None)]
         );
-        // 間に自分のコメントがあれば、渡さない
         let next = comment("c4", 4, "専制と隷従", Actor::Me, None);
         list.push(next.clone());
         assert!(calls_(&next, &list, &bots).is_empty());
-        // 名前で呼べば、すぐ前が誰でも渡す。人へのメンションだけなら渡さない
         let named = comment("c5", 5, "@epjomkef 圧迫と偏狭", Actor::Me, None);
         assert_eq!(
             calls_(&named, &list, &bots),
@@ -282,10 +252,8 @@ mod tests {
         list[3] = comment("c4", 4, "専制", by("b"), None);
         person.mentions = vec!["p".into()];
         assert!(calls_(&person, &list, &bots).is_empty());
-        // bot・外のエージェントが書いたコメントは渡さない
         let from_bot = comment("c7", 6, "@q7xk2mvp 国際社会", by("b"), None);
         assert!(calls_(&from_bot, &list, &bots).is_empty());
-        // 消した bot のコメントのあとは渡さない
         list.push(comment("c8", 7, "名誉ある地位", by("z"), None));
         let gone = comment("c9", 8, "占めたい", Actor::Me, None);
         assert!(calls_(&gone, &list, &bots).is_empty());
@@ -299,7 +267,6 @@ mod tests {
             comment("c2", 2, "ひとしく恐怖と", Actor::Me, Some("r1")),
             comment("c3", 3, "欠乏から免かれ", Actor::Me, None),
         ];
-        // あとに人の返信があっても、スレッドで最後に書いた bot へ。答えもそのスレッドに返す
         let reply = comment("c4", 4, "平和のうちに", Actor::Me, Some("r1"));
         assert_eq!(
             calls_(&reply, &list, &bots),
@@ -309,7 +276,6 @@ mod tests {
                 thread: Some("r1".into()),
             }]
         );
-        // bot のいないスレッドへの返信は渡さない
         let list = vec![comment("r2", 1, "生存する権利", Actor::Me, None)];
         let reply = comment("c5", 2, "有することを", Actor::Me, Some("r2"));
         assert!(calls_(&reply, &list, &bots).is_empty());
@@ -338,7 +304,6 @@ mod tests {
         assert!(called("q7xk2mvpさん 安全と生存", "q7xk2mvp"));
         assert!(called("q7xk2mvp", "q7xk2mvp"));
         assert!(called("q7xk2mvp\n安全と生存", "q7xk2mvp"));
-        // 名前の続きの文字、名前の途中、名前のない本文
         assert!(!called("q7xk2mvpn 安全と生存", "q7xk2mvp"));
         assert!(!called("q7xk2mvpに安全と生存", "q7xk2mvp"));
         assert!(!called("q7xk", "q7xk2mvp"));
@@ -354,22 +319,16 @@ mod tests {
             bot("c", "Epjomkef"),
         ];
         assert_eq!(named("@epjomkef 安全と生存を", &bots, &[]), ["c"]);
-        // 長い名前を優先する。空白を除いた名前で書く
         assert_eq!(named("@q7xk2mvpn3vy 安全と生存を", &bots, &[]), ["b"]);
-        // 呼びかけとメンション、同じ bot は 1 回
         assert_eq!(
             named("Epjomkef、@q7xk2mvp と @Epjomkef で", &bots, &[]),
             ["c", "a"]
         );
-        // 空白を含む名前のままの呼びかけ
         assert_eq!(named("q7xk2mvp n3vy さん、安全と生存を", &bots, &[]), ["b"]);
-        // 文の途中の名前は呼びかけではない
         assert!(named("安全と生存を q7xk2mvp に", &bots, &[]).is_empty());
         assert!(named("@mjqq5dfm 安全と生存を", &bots, &[]).is_empty());
-        // 名前の続きの英数字があれば、その bot ではない。日本語が続くのはよい
         assert!(named("@q7xk2mvpz 安全と生存を", &bots, &[]).is_empty());
         assert_eq!(named("@q7xk2mvpさん 安全と生存を", &bots, &[]), ["a"]);
-        // bot の名前を前半に持つ人へのメンション・呼びかけは、bot に渡さない
         let people = [person("p", "q7xk2mvpw8")];
         assert!(named("@q7xk2mvpw8 安全と生存を", &bots, &people).is_empty());
         assert!(named("q7xk2mvpw8、安全と生存を", &bots, &people).is_empty());

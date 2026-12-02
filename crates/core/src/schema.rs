@@ -1,6 +1,5 @@
 use rusqlite::Connection;
 
-/// 順番に適用するマイグレーション。追記のみで、既存の要素は書き換えない。
 pub(crate) const MIGRATIONS: &[&str] = &[
     r#"
     CREATE TABLE workspaces (
@@ -82,12 +81,10 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         value TEXT NOT NULL
     ) STRICT, WITHOUT ROWID;
     "#,
-    // 2: 担当者ごとの役（RACI）と、担当者ごとの完了
     r#"
     ALTER TABLE task_assignees ADD COLUMN roles TEXT NOT NULL DEFAULT 'R';
     ALTER TABLE task_assignees ADD COLUMN completed_at INTEGER;
     "#,
-    // 3: 状態つきのコメント、レビューコメントのスレッド、メンション
     r#"
     ALTER TABLE comments ADD COLUMN status TEXT;
     ALTER TABLE comments ADD COLUMN review INTEGER NOT NULL DEFAULT 0;
@@ -97,8 +94,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ALTER TABLE comments ADD COLUMN mentions TEXT NOT NULL DEFAULT '';
     CREATE INDEX comments_reply ON comments(reply_to);
     "#,
-    // 4: 添付ファイル。中身は内容のハッシュごとに 1 つだけ持ち、
-    //    どの添付からも指されなくなったら消す
     r#"
     CREATE TABLE blobs (
         hash TEXT PRIMARY KEY NOT NULL,
@@ -123,7 +118,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         DELETE FROM blobs WHERE hash = OLD.hash;
     END;
     "#,
-    // 5: ワークスペースの基準日と、タスク追加時の既定値
     r#"
     ALTER TABLE workspaces ADD COLUMN date TEXT;
     CREATE TABLE task_defaults (
@@ -131,7 +125,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         data TEXT NOT NULL
     ) STRICT;
     "#,
-    // 6: 1 つのタスクを、ほかのワークスペースにも表示する
     r#"
     CREATE TABLE task_links (
         task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -141,7 +134,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX task_links_workspace ON task_links(workspace_id);
     "#,
-    // 7: 通知
     r#"
     CREATE TABLE notices (
         id TEXT PRIMARY KEY NOT NULL,
@@ -162,7 +154,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     CREATE INDEX notices_created ON notices(created_at);
     CREATE INDEX notices_task ON notices(task_id);
     "#,
-    // 8: 完了チケット。secret はハッシュだけを置く
     r#"
     CREATE TABLE tickets (
         id TEXT PRIMARY KEY NOT NULL,
@@ -177,13 +168,10 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ) STRICT;
     CREATE INDEX tickets_task ON tickets(task_id);
     "#,
-    // 9: ワークスペースのアイコンと色
     r#"
     ALTER TABLE workspaces ADD COLUMN icon TEXT;
     ALTER TABLE workspaces ADD COLUMN color TEXT;
     "#,
-    // 10: OS のリマインダーに作ったものの控え。タスクを消したあとにリマインダーを消せるよう、
-    //     タスクへの外部キーは付けない
     r#"
     CREATE TABLE reminder_links (
         kind TEXT NOT NULL,
@@ -194,7 +182,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (kind, key)
     ) STRICT, WITHOUT ROWID;
     "#,
-    // 11: 自分で足したアイコンの画像（小さな PNG）
     r#"
     CREATE TABLE custom_icons (
         name TEXT PRIMARY KEY NOT NULL,
@@ -202,7 +189,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         created_at INTEGER NOT NULL
     ) STRICT, WITHOUT ROWID;
     "#,
-    // 12: 担当者を使うワークスペース。行がない担当者は、すべてのワークスペースで使う
     r#"
     CREATE TABLE person_workspaces (
         person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
@@ -210,7 +196,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (person_id, workspace_id)
     ) STRICT, WITHOUT ROWID;
     "#,
-    // 13: 期限の通知。タスクごとの、いつ知らせるかの上書きと、通知に出す期限
     r#"
     CREATE TABLE task_alerts (
         task_id TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -219,9 +204,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ) STRICT, WITHOUT ROWID;
     ALTER TABLE notices ADD COLUMN due TEXT;
     "#,
-    // 14: AI のルール。ワークスペースのないルールはグローバル。
-    //     設定に 1 つずつ書いていた「いつも AI に伝えること」と、ワークスペースの「AI に伝えること」を
-    //     最初のルールに移す
     r#"
     CREATE TABLE ai_rules (
         id TEXT PRIMARY KEY NOT NULL,
@@ -248,14 +230,12 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         WHERE trim(s.value) <> '';
     DELETE FROM settings WHERE key = 'ai.context' OR key GLOB 'ai.context.ws.*';
     "#,
-    // 15: 誰が変えたか（`actor::Actor` の文字列）。前の版の行は空（分からない）
     r#"
     ALTER TABLE tasks ADD COLUMN created_by TEXT NOT NULL DEFAULT '';
     ALTER TABLE tasks ADD COLUMN updated_by TEXT NOT NULL DEFAULT '';
     ALTER TABLE changes ADD COLUMN actor TEXT NOT NULL DEFAULT '';
     ALTER TABLE comments ADD COLUMN actor TEXT NOT NULL DEFAULT '';
     "#,
-    // 16: タスクに付けた URL。position は足した順
     r#"
     CREATE TABLE task_urls (
         task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -264,8 +244,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (task_id, position)
     ) STRICT, WITHOUT ROWID;
     "#,
-    // 17: 繰り返し（`repeat`）。task_id は今の回。repeat_last は最後に作った回の日、
-    //     repeat_ai は回を作ったあと AI に頼むことの待ち行列（どちらも元に戻す相手にしない）
     r#"
     CREATE TABLE task_repeats (
         id TEXT PRIMARY KEY NOT NULL,
@@ -289,8 +267,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         created_at INTEGER NOT NULL
     ) STRICT, WITHOUT ROWID;
     "#,
-    // 18: 定時タスク（`schedule`）。workspace_id がなければワークスペースの外に作る。
-    //     schedule_last は最後に作った回の日（元に戻す相手にしない）
     r#"
     CREATE TABLE schedules (
         id TEXT PRIMARY KEY NOT NULL,
@@ -314,7 +290,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         at TEXT NOT NULL
     ) STRICT;
     "#,
-    // 19: アクセスキー（`access`）。secret はハッシュだけ、hint は最後の 4 文字。元に戻す相手にしない
     r#"
     CREATE TABLE access_keys (
         id TEXT PRIMARY KEY NOT NULL,
@@ -327,8 +302,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         used_at INTEGER
     ) STRICT;
     "#,
-    // 20: 定時タスクの雛形を、タスクと同じ項目にする。task はタイトル・担当・期限のほかの項目（JSON）。
-    //     schedule_files は雛形の添付。中身は添付と同じ blobs を使い、どちらからも指されなくなったら消す
     r#"
     ALTER TABLE schedules ADD COLUMN task TEXT NOT NULL DEFAULT '{}';
     CREATE TABLE schedule_files (
@@ -355,15 +328,11 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         DELETE FROM blobs WHERE hash = OLD.hash;
     END;
     "#,
-    // 21: アクセスキーの使える期間と時間帯。starts / expires は `YYYY-MM-DD` か `YYYY-MM-DD HH:MM`
-    //     （その PC の時刻）、windows は時間帯の JSON（`access::Window` の配列）
     r#"
     ALTER TABLE access_keys ADD COLUMN starts TEXT;
     ALTER TABLE access_keys ADD COLUMN expires TEXT;
     ALTER TABLE access_keys ADD COLUMN windows TEXT NOT NULL DEFAULT '[]';
     "#,
-    // 22: ポモドーロの作業の記録（`pomodoro`）。task_id がなければタスクを選ばずに測った分。
-    //     時刻は UNIX ミリ秒、seconds は一時停止の間を除いた長さ
     r#"
     CREATE TABLE work_logs (
         id TEXT PRIMARY KEY NOT NULL,
@@ -375,10 +344,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     CREATE INDEX work_logs_task ON work_logs(task_id, ended_at);
     CREATE INDEX work_logs_ended ON work_logs(ended_at);
     "#,
-    // 23: CalDAV のサーバーとの同期（`caldav`）。パスワードは OS のキーチェーンに置き、ここには入れない。
-    //     カレンダー 1 つをワークスペース 1 つにつなぐ。items はサーバーのタスクとアプリのタスクのつながりで、
-    //     ics はサーバーの中身、base は前の同期でそろっていた項目（JSON）。people は担当者の URI と担当者。
-    //     その端末だけのものなので、元に戻す相手にも書き出しにも入れない
     r#"
     CREATE TABLE caldav_accounts (
         id TEXT PRIMARY KEY NOT NULL,
@@ -418,8 +383,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (account_id, uri)
     ) STRICT;
     "#,
-    // 24: 予想工数（ISO 8601 の期間）と所要時間の基準（`in_process>completed` の形）、進行中にした時刻と
-    //     担当が付いた時刻。今までのタスクの 2 つの時刻は、変更履歴から埋める（残っていなければ作った時刻）
     r#"
     ALTER TABLE tasks ADD COLUMN estimate TEXT;
     ALTER TABLE tasks ADD COLUMN time_basis TEXT;
@@ -445,11 +408,9 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ), created_at)
     WHERE EXISTS (SELECT 1 FROM task_assignees a WHERE a.task_id = tasks.id);
     "#,
-    // 25: タスクに付けた GitHub の PR の時刻（JSON、`timing::PrTimes`）。所要時間の基準に PR の時刻を選んだときに読む
     r#"
     ALTER TABLE tasks ADD COLUMN pr TEXT;
     "#,
-    // 26: タスクに付かない通知（タイマーとポモドーロの終わり）。task_id を空にでき、文は text に置く
     r#"
     CREATE TABLE notices_new (
         id TEXT PRIMARY KEY NOT NULL,
@@ -479,8 +440,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     CREATE INDEX notices_created ON notices(created_at);
     CREATE INDEX notices_task ON notices(task_id);
     "#,
-    // 27: キーなしの接続を、キーと同じ表の決まり（keyless = 1）にする。secret_hash は 'keyless:' と id。
-    //     前の設定 mcp.keyless（標準・full は読み書き、read は読み取りのみ、off はなし）を決まりに移す
     r#"
     ALTER TABLE access_keys ADD COLUMN keyless INTEGER NOT NULL DEFAULT 0;
     INSERT INTO access_keys(id, name, secret_hash, hint, read_only, while_locked, created_at, keyless)
@@ -491,11 +450,9 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     WHERE v IS NULL OR v IN ('full', 'read');
     DELETE FROM settings WHERE key = 'mcp.keyless';
     "#,
-    // 28: CalDAV のアカウントに付ける名前（「説明」）。空なら `ユーザー名@ホスト名` で出す
     r#"
     ALTER TABLE caldav_accounts ADD COLUMN name TEXT NOT NULL DEFAULT '';
     "#,
-    // 29: AI bot。名前・インストラクション・アイコン・色・動き・覚えたこと。最初の bot「AI bot」を 1 つ作る
     r#"
     CREATE TABLE ai_bots (
         id TEXT PRIMARY KEY NOT NULL,
@@ -514,7 +471,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
                 CAST(strftime('%s', 'now') AS INTEGER) * 1000,
                 CAST(strftime('%s', 'now') AS INTEGER) * 1000);
     "#,
-    // 30: ほかのツール（Notion・Redmine など）から取り込んだタスクの元。同じものを二度取り込まない
     r#"
     CREATE TABLE import_keys (
         source TEXT NOT NULL,
@@ -524,17 +480,13 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX import_keys_task ON import_keys(task_id);
     "#,
-    // 31: bot から毎日声をかける時刻（HH:MM）と、声かけの通知から開く会話
     r#"
     ALTER TABLE ai_bots ADD COLUMN check_in TEXT;
     ALTER TABLE notices ADD COLUMN chat_id TEXT;
     "#,
-    // 32: コメントに結果を書いた、エージェントの CLI の会話（JSON）。そこから対話モードで続きを開く
     r#"
     ALTER TABLE comments ADD COLUMN agent_run TEXT NOT NULL DEFAULT '';
     "#,
-    // 33: bot のルーティン（`routine`）。workspace_id がなければワークスペースの外。
-    //     routine_last は最後に始めた回の時刻、routine_now は「今すぐ実行」の待ち（どちらも元に戻す相手にしない）
     r#"
     CREATE TABLE bot_routines (
         id TEXT PRIMARY KEY NOT NULL,
@@ -561,7 +513,6 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         created_at INTEGER NOT NULL
     ) STRICT;
     "#,
-    // アーティファクト（AI bot が作るページ）。中身は今の版だけを置く
     r#"
     CREATE TABLE artifacts (
         id TEXT PRIMARY KEY NOT NULL,
@@ -597,7 +548,6 @@ pub(crate) fn version() -> usize {
 mod tests {
     use rusqlite::Connection;
 
-    /// 最初の版のデータベースを開くと、担当者は全員 R、未完了として読める。
     #[test]
     fn upgrades_assignees_from_the_first_version() {
         let mut conn = Connection::open_in_memory().unwrap();
@@ -623,11 +573,9 @@ mod tests {
             )
             .unwrap();
         assert_eq!((roles.as_str(), done), ("R", None));
-        // もう一度開いても何もしない
         super::migrate(&mut conn).unwrap();
     }
 
-    /// 前の設定「キーなしの接続」は、キーなしの接続の決まりになって設定から消える。
     #[test]
     fn moves_the_keyless_setting_into_rules() {
         for (value, rules) in [
@@ -681,7 +629,6 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(left, 0);
-            // 前からあるキーは、キーのまま
             let keyless: bool = conn
                 .query_row("SELECT keyless FROM access_keys WHERE id = 'k'", [], |r| {
                     r.get(0)
@@ -691,7 +638,6 @@ mod tests {
         }
     }
 
-    /// 設定に書いていた「AI に伝えること」は、ルールになって設定から消える。
     #[test]
     fn moves_the_ai_context_into_rules() {
         let mut conn = Connection::open_in_memory().unwrap();
@@ -746,7 +692,6 @@ mod tests {
         assert_eq!(left, vec!["ai.provider".to_owned()]);
     }
 
-    /// 今までのタスクの、進行中にした時刻と担当が付いた時刻を、変更履歴から埋める。
     #[test]
     fn fills_start_and_assign_times_from_history() {
         let mut conn = Connection::open_in_memory().unwrap();
@@ -791,13 +736,11 @@ mod tests {
                 ("again".into(), Some(400), None),
                 ("born".into(), Some(100), Some(100)),
                 ("todo".into(), None, None),
-                // 変更履歴が残っていなければ、作った時刻を担当が付いた時刻にする
                 ("old".into(), None, Some(100)),
             ]
         );
     }
 
-    /// 通知の表を作り直しても、今までの通知はそのまま残り、タスクのない通知も入れられる。
     #[test]
     fn keeps_notices_and_allows_ones_without_a_task() {
         let mut conn = Connection::open_in_memory().unwrap();
@@ -837,7 +780,6 @@ mod tests {
             [],
         )
         .unwrap();
-        // タスクを消すと、そのタスクの通知だけが消える
         conn.execute("DELETE FROM tasks WHERE id = 't'", [])
             .unwrap();
         let ids: Vec<String> = conn

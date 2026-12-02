@@ -1,15 +1,3 @@
-//! ウィンドウごとのプロセスをつなぐ。
-//!
-//! 親のプロセス（最初に起動したもの）が、bot の会話やターミナルのような「動いているもの」を持つ。
-//! 別のプロセスで開いたウィンドウ（子）は、その写しを持って画面に出し、操作は親に送る。
-//! 画面を描くのはそれぞれのプロセスの UI スレッドなので、重いウィンドウがほかのウィンドウを待たせない。
-//!
-//! - 持ち主（親）: [`share`] で、`key` の名前を付けて共有する。変わるたびに、変わった項目だけを子に送る。
-//! - 写し（子）: [`mirror`] で、同じ型の entity を写しにする。届いた項目を [`Shared::take`] で入れる。
-//!   操作は [`call`] で親に送り、親の entity で [`Shared::run`] が動く。
-//!
-//! 送るのは項目の名前と JSON の中身。前に送ったものと同じ項目は送らない。
-
 pub mod host;
 pub mod wire;
 
@@ -23,26 +11,22 @@ use serde_json::{Map, Value};
 
 pub use wire::{Inbox, Msg, Peer};
 
-/// プロセスをまたいで指せるウィンドウ。`proc` はウィンドウを持つプロセス（親は 0）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
 pub struct WinRef {
     pub proc: u64,
     pub window: u64,
 }
 
-/// プロセスをまたいで指せる view（ペインの中身など）。`proc` は view を持つプロセス（親は 0）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
 pub struct ViewRef {
     pub proc: u64,
     pub entity: u64,
 }
 
-/// このプロセスの番号。親は 0、子は親が決めた番号。
 pub fn here(cx: &App) -> u64 {
     cx.try_global::<Ipc>().map_or(0, |state| state.me)
 }
 
-/// このプロセスのウィンドウを、ほかのプロセスからも指せる形にする。
 pub fn win_ref(handle: AnyWindowHandle, cx: &App) -> WinRef {
     WinRef {
         proc: here(cx),
@@ -50,7 +34,6 @@ pub fn win_ref(handle: AnyWindowHandle, cx: &App) -> WinRef {
     }
 }
 
-/// このプロセスの view を、ほかのプロセスからも指せる形にする。
 pub fn view_ref(entity: EntityId, cx: &App) -> ViewRef {
     ViewRef {
         proc: here(cx),
@@ -58,21 +41,14 @@ pub fn view_ref(entity: EntityId, cx: &App) -> ViewRef {
     }
 }
 
-/// ウィンドウへの頼み。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub enum WinOp {
-    /// 手前に出す
     Activate,
-    /// 閉じる
     Close,
-    /// メインのウィンドウと一緒に最小化する。自分で最小化してあるウィンドウは、そのまま
     Tuck,
-    /// [`WinOp::Tuck`] で最小化したウィンドウを戻す
     Untuck,
 }
 
-/// ウィンドウを手前に出す・閉じる。このプロセスのウィンドウならすぐ動かし、ほかのプロセスの
-/// ウィンドウなら、そのプロセスに頼む。ウィンドウがもうなければ `false`。
 pub fn window_op(r: WinRef, op: WinOp, cx: &mut App) -> bool {
     if r.proc == here(cx) {
         let Some(handle) = local_window(r, cx) else {
@@ -113,7 +89,6 @@ pub fn window_op(r: WinRef, op: WinOp, cx: &mut App) -> bool {
     let ask = serde_json::json!({ "window": r, "op": op });
     let state = ipc(cx);
     if state.parent.is_some() {
-        // 子からは、親に頼む（親が、そのウィンドウを持つプロセスに回す）
         return state.remote_windows.contains(&r)
             && state
                 .parent
@@ -128,14 +103,12 @@ pub fn window_op(r: WinRef, op: WinOp, cx: &mut App) -> bool {
             .is_some_and(|c| c.peer.send(Msg::Ask(ask)))
 }
 
-/// ほかのプロセスで開いているウィンドウ。
 pub fn remote_windows(cx: &App) -> Vec<WinRef> {
     cx.try_global::<Ipc>()
         .map(|state| state.remote_windows.iter().copied().collect())
         .unwrap_or_default()
 }
 
-/// ウィンドウへの頼みを、このプロセスで動かす。
 fn run_window_op(ask: &Value, cx: &mut App) -> bool {
     let (Some(r), Some(op)) = (
         ask.get("window")
@@ -148,7 +121,6 @@ fn run_window_op(ask: &Value, cx: &mut App) -> bool {
     window_op(r, op, cx)
 }
 
-/// `r` がこのプロセスのウィンドウなら、その handle。閉じていれば `None`。
 pub fn local_window(r: WinRef, cx: &App) -> Option<AnyWindowHandle> {
     (r.proc == here(cx))
         .then(|| {
@@ -159,29 +131,19 @@ pub fn local_window(r: WinRef, cx: &App) -> Option<AnyWindowHandle> {
         .flatten()
 }
 
-/// 写しにできるもの。持ち主と写しは同じ型。
 pub trait Shared: Sized + 'static {
-    /// 写しから持ち主に送る操作。
     type Cmd: Serialize + DeserializeOwned + 'static;
 
-    /// 写しの画面が読む項目。名前ごとの中身。`only` があれば、その名前の項目だけでよい
-    /// （[`mark_fields`] で、変わった項目を知らせたとき）。
     fn shown(&self, only: Option<&HashSet<String>>, cx: &App) -> Map<String, Value>;
 
-    /// 持ち主から届いた項目を、写しに入れる。届くのは前と変わった項目だけ。描き直しが要れば
-    /// `cx.notify()` などをここで呼ぶ。[`Shared::lists`] の項目は、[`take_list`] で入れる。
     fn take(&mut self, fields: Map<String, Value>, cx: &mut Context<Self>);
 
-    /// 後ろに足していく一覧の項目（会話の発言など）。前と同じ先頭は送らず、変わったところから
-    /// 後ろだけを送る。
     fn lists() -> &'static [&'static str] {
         &[]
     }
 
-    /// 写しから届いた操作を、持ち主で動かす。
     fn run(&mut self, cmd: Self::Cmd, cx: &mut Context<Self>);
 
-    /// 持ち主から届いた、項目では表せない知らせを写しに入れる。
     fn take_event(&mut self, _event: Value, _cx: &mut Context<Self>) {}
 }
 
@@ -195,38 +157,29 @@ type OnReady = Box<dyn FnOnce(&mut App)>;
 type OnChildGone = Rc<dyn Fn(u64, &mut App)>;
 type NoteHandler = Rc<dyn Fn(Value, u64, &mut App)>;
 
-/// 持ち主として共有しているもの。
 struct Owned {
-    /// 共有している entity。
     id: EntityId,
     entity: AnyWeakEntity,
     shown: Shown,
     run: Run,
-    /// 子に最後に送った項目。次は、これと違う項目だけを送る。
     last: Map<String, Value>,
-    /// 一覧の項目の名前（[`Shared::lists`]）。
     lists: &'static [&'static str],
     _subscriptions: Vec<Subscription>,
 }
 
-/// 写し。
 struct Mirror {
     take: Take,
     event: TakeEvent,
-    /// 持ち主がなくなるまで、写しを持っておく（[`hold`]）。
     held: Option<AnyEntity>,
 }
 
-/// つながっている子。
 struct Child {
     id: u64,
     peer: Peer,
 }
 
-/// このプロセスの、ほかのプロセスとのつながり。
 #[derive(Default)]
 struct Ipc {
-    /// このプロセスの番号（[`here`]）。
     me: u64,
     owned: HashMap<String, Owned>,
     children: Vec<Child>,
@@ -234,29 +187,18 @@ struct Ipc {
     parent: Option<Peer>,
     mirrors: HashMap<String, Mirror>,
     makers: Vec<(String, Maker)>,
-    /// 写しができる前に届いた項目。写しができたら入れる。
     waiting: HashMap<String, Map<String, Value>>,
-    /// 写しができる前に届いた知らせ。
     waiting_events: HashMap<String, Vec<Value>>,
-    /// 変わって、まだ子に送っていないもの。`None` は全部の項目、`Some` はその名前の項目だけ。
     dirty: HashMap<String, Option<HashSet<String>>>,
     flushing: bool,
-    /// 子のウィンドウの様子を受け取る（親）。
     on_window: Option<Handler>,
-    /// 親からの頼みを受け取る（子）。
     on_ask: Option<Handler>,
-    /// 親から全部を受け取り終えた（子）。
     ready: bool,
-    /// ほかのプロセスで開いているウィンドウ。親は子から知らせを受けて持ち、子には親が配る。
     remote_windows: HashSet<WinRef>,
-    /// メインのウィンドウと一緒に最小化した、このプロセスのウィンドウ（[`WinOp::Tuck`]）。
     tucked: HashSet<WinRef>,
     on_ready: Vec<OnReady>,
-    /// 子が終わったときに呼ぶもの（親）。
     on_child_gone: Vec<OnChildGone>,
-    /// 今動かしている操作を送ってきた子（親）。
     calling: Option<u64>,
-    /// プロセスの間の知らせ（[`send_note`]）を、名前ごとに受け取るもの。
     notes: HashMap<String, NoteHandler>,
 }
 
@@ -266,20 +208,16 @@ fn ipc(cx: &mut App) -> &mut Ipc {
     cx.default_global::<Ipc>()
 }
 
-/// このプロセスが、親につながった子か。
 pub fn is_child(cx: &App) -> bool {
     cx.try_global::<Ipc>()
         .is_some_and(|state| state.parent.is_some())
 }
 
-/// つながっている子の数（親）。
 pub fn child_count(cx: &App) -> usize {
     cx.try_global::<Ipc>()
         .map_or(0, |state| state.children.len())
 }
 
-/// `entity` を `key` の名前で共有する（持ち主）。変わるたびに、変わった項目を子に送る。
-/// `entity` がなくなったら、子の写しにも知らせる。同じ `key` で共有し直すと、前のものと入れ替える。
 pub fn share<T: Shared>(key: impl Into<String>, entity: &Entity<T>, cx: &mut App) {
     let key = key.into();
     let weak = entity.downgrade();
@@ -305,7 +243,6 @@ pub fn share<T: Shared>(key: impl Into<String>, entity: &Entity<T>, cx: &mut App
     let released = cx.observe_release(entity, {
         let key = key.clone();
         move |_, cx| {
-            // 同じ名前で共有し直したものは、前のものが消えても消さない
             if ipc(cx).owned.get(&key).is_some_and(|owned| owned.id == id) {
                 forget(&key, cx);
             }
@@ -324,7 +261,6 @@ pub fn share<T: Shared>(key: impl Into<String>, entity: &Entity<T>, cx: &mut App
     mark(&key, cx);
 }
 
-/// `key` の名前で共有しているもの（持ち主）。
 pub fn owned<T: 'static>(key: &str, cx: &mut App) -> Option<Entity<T>> {
     ipc(cx)
         .owned
@@ -333,7 +269,6 @@ pub fn owned<T: 'static>(key: &str, cx: &mut App) -> Option<Entity<T>> {
         .and_then(|e| e.downcast::<T>().ok())
 }
 
-/// `key` の共有をやめる。子の写しには、なくなったと知らせる。
 pub fn forget(key: &str, cx: &mut App) {
     let state = ipc(cx);
     if state.owned.remove(key).is_some() {
@@ -346,9 +281,7 @@ pub fn forget(key: &str, cx: &mut App) {
     }
 }
 
-/// 共有している `key` のものに、項目では表せない知らせを子へ送る（書きかけの返事が伸びた、など）。
 pub fn send_event(key: &str, event: Value, cx: &mut App) {
-    // 先に、たまっている項目を送る。知らせが項目より先に着くと、古い項目の上に入ってしまう
     flush(cx);
     for child in &ipc(cx).children {
         child.peer.send(Msg::Event {
@@ -358,7 +291,6 @@ pub fn send_event(key: &str, event: Value, cx: &mut App) {
     }
 }
 
-/// 共有している `key` のものに、項目では表せない知らせを、子 `id` にだけ送る。
 pub fn send_event_to(id: u64, key: &str, event: Value, cx: &mut App) -> bool {
     flush(cx);
     ipc(cx)
@@ -373,12 +305,10 @@ pub fn send_event_to(id: u64, key: &str, event: Value, cx: &mut App) -> bool {
         })
 }
 
-/// 今動かしている操作（[`Shared::run`]）を送ってきた子の番号（親）。子からの操作でなければ `None`。
 pub fn caller(cx: &App) -> Option<u64> {
     cx.try_global::<Ipc>().and_then(|state| state.calling)
 }
 
-/// 子 `id` へ送る口（親）。画面のスレッドの外（シェルの出力を読むスレッドなど）から送るのに使う。
 pub fn child_peer(id: u64, cx: &App) -> Option<Peer> {
     cx.try_global::<Ipc>()?
         .children
@@ -387,13 +317,10 @@ pub fn child_peer(id: u64, cx: &App) -> Option<Peer> {
         .map(|child| child.peer.clone())
 }
 
-/// 親へ送る口（子）。画面のスレッドの外から送るのに使う。
 pub fn parent_peer(cx: &App) -> Option<Peer> {
     cx.try_global::<Ipc>()?.parent.clone()
 }
 
-/// 変わったので、次にまとめて子に送る（持ち主）。共有した entity の notify では自動で呼ばれる。
-/// notify しない変化（書きかけの返事が伸びた、など）は、[`mark_fields`] で知らせる。
 pub fn mark(key: &str, cx: &mut App) {
     let state = ipc(cx);
     if state.children.is_empty() {
@@ -403,7 +330,6 @@ pub fn mark(key: &str, cx: &mut App) {
     schedule_flush(cx);
 }
 
-/// `fields` の項目だけが変わったので、次にまとめて子に送る（持ち主）。ほかの項目は作り直さない。
 pub fn mark_fields(key: &str, fields: &[&str], cx: &mut App) {
     let state = ipc(cx);
     if state.children.is_empty() {
@@ -426,7 +352,6 @@ fn schedule_flush(cx: &mut App) {
     let state = ipc(cx);
     if !state.flushing {
         state.flushing = true;
-        // 同じ回の中の変更は、まとめて 1 回で送る
         cx.defer(|cx| {
             ipc(cx).flushing = false;
             flush(cx);
@@ -434,7 +359,6 @@ fn schedule_flush(cx: &mut App) {
     }
 }
 
-/// 変わったものを、子に送る。
 pub(crate) fn flush(cx: &mut App) {
     let dirty: Vec<(String, Option<HashSet<String>>)> = ipc(cx).dirty.drain().collect();
     for (key, only) in dirty {
@@ -462,8 +386,6 @@ pub(crate) fn flush(cx: &mut App) {
     }
 }
 
-/// `now` のうち、`last` と違う項目。一覧の項目（`lists`）は、前と同じ先頭を除いた残りを
-/// `{"at": 変わった位置, "tail": そこから後ろ}` で送る。
 fn changed_fields(
     last: &Map<String, Value>,
     now: &Map<String, Value>,
@@ -484,8 +406,6 @@ fn changed_fields(
         .collect()
 }
 
-/// 一覧の項目を写しに入れる。全部（配列）でも、変わったところから後ろ（[`changed_fields`]）でもよい。
-/// 読めなければ `false`。
 pub fn take_list<T: DeserializeOwned>(list: &mut Vec<T>, value: Value) -> bool {
     match value {
         Value::Array(_) => match serde_json::from_value(value) {
@@ -521,24 +441,19 @@ pub fn take_list<T: DeserializeOwned>(list: &mut Vec<T>, value: Value) -> bool {
     }
 }
 
-/// 子の番号を 1 つ取る（親）。子のプロセスを起動するときに渡す。番号は 1 から（0 は親）。
 pub fn reserve_child_id(cx: &mut App) -> u64 {
     let state = ipc(cx);
     state.next_child += 1;
     state.next_child
 }
 
-/// 子がつながった（親）。今あるものを全部送り、そのあとは子からの操作を受け取る。
-/// 子とのつながりが切れたら、子を一覧から外す。子の番号を返す。
 pub fn add_child(peer: Peer, inbox: Inbox, cx: &mut App) -> u64 {
     let id = reserve_child_id(cx);
     add_child_as(id, peer, inbox, cx);
     id
 }
 
-/// 番号 `id`（[`reserve_child_id`]）の子がつながった（親）。
 pub fn add_child_as(id: u64, peer: Peer, inbox: Inbox, cx: &mut App) {
-    // ほかの子に送っていない変更を先に送り、`last` を今の中身にそろえる
     flush(cx);
     let keys: Vec<String> = ipc(cx).owned.keys().cloned().collect();
     for key in keys {
@@ -559,22 +474,17 @@ pub fn add_child_as(id: u64, peer: Peer, inbox: Inbox, cx: &mut App) {
         while let Ok(msg) = inbox.0.recv().await {
             cx.update(|cx| from_child(id, msg, cx));
         }
-        // つながりが切れた（子が終わった）
         cx.update(|cx| remove_child(id, cx));
     })
     .detach();
 }
 
-/// つながりを全部切る。子は親がいなくなったと受け取り、親は子がいなくなったと受け取る。
-/// アプリを閉じるときに呼ぶ（プロセスが終われば切れるが、先に切ると子がすぐ閉じられる）。
 pub fn close(cx: &mut App) {
     let state = ipc(cx);
     state.children.clear();
     state.parent = None;
 }
 
-/// 子のプロセスで開いているウィンドウの一覧を、すべての子に配る（親）。子は、ほかの子や親の
-/// ウィンドウを指して頼むときに、開いているかをこれで確かめる。
 fn broadcast_windows(cx: &mut App) {
     let me = here(cx);
     let parent_windows: Vec<WinRef> = cx
@@ -599,12 +509,10 @@ fn broadcast_windows(cx: &mut App) {
     }
 }
 
-/// 子が終わったときに `f` を呼ぶ（親）。子のウィンドウを指していたものを外すのに使う。
 pub fn on_child_gone(f: impl Fn(u64, &mut App) + 'static, cx: &mut App) {
     ipc(cx).on_child_gone.push(Rc::new(f));
 }
 
-/// 子を一覧から外す。
 fn remove_child(id: u64, cx: &mut App) {
     let state = ipc(cx);
     state.children.retain(|c| c.id != id);
@@ -618,7 +526,6 @@ fn remove_child(id: u64, cx: &mut App) {
     }
 }
 
-/// 子から届いたもの（親）。
 fn from_child(id: u64, msg: Msg, cx: &mut App) {
     match msg {
         Msg::Call { key, cmd } => {
@@ -639,7 +546,6 @@ fn from_child(id: u64, msg: Msg, cx: &mut App) {
                 return;
             }
             if note.get("op").is_some() {
-                // 子からのウィンドウへの頼み。親のウィンドウなら動かし、ほかの子のものなら回す
                 run_window_op(&note, cx);
                 return;
             }
@@ -665,12 +571,10 @@ fn from_child(id: u64, msg: Msg, cx: &mut App) {
     }
 }
 
-/// 子のウィンドウの様子を受け取る（親）。子が終わったときは `{"closed": true}` が届く。
 pub fn on_window(handler: impl Fn(Value, Option<u64>, &mut App) + 'static, cx: &mut App) {
     ipc(cx).on_window = Some(Rc::new(handler));
 }
 
-/// 子に頼む（親）。
 pub fn ask_child(id: u64, ask: Value, cx: &mut App) -> bool {
     ipc(cx)
         .children
@@ -679,8 +583,6 @@ pub fn ask_child(id: u64, ask: Value, cx: &mut App) -> bool {
         .is_some_and(|c| c.peer.send(Msg::Ask(ask)))
 }
 
-/// 親につながった（子）。`me` は親が決めたこのプロセスの番号。親から届くものを受け取り、写しに入れる。
-/// つながりが切れたら `on_gone` を呼ぶ（親が終わった。子も終わる）。
 pub fn attach_parent(
     peer: Peer,
     inbox: Inbox,
@@ -700,7 +602,6 @@ pub fn attach_parent(
     .detach();
 }
 
-/// 親から全部を受け取り終えたら `f` を呼ぶ（子）。もう受け取っていれば、すぐ呼ぶ。
 pub fn when_ready(f: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     if ipc(cx).ready {
         f(cx);
@@ -709,14 +610,10 @@ pub fn when_ready(f: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     }
 }
 
-/// 親からの頼みを受け取る（子）。
 pub fn on_ask(handler: impl Fn(Value, Option<u64>, &mut App) + 'static, cx: &mut App) {
     ipc(cx).on_ask = Some(Rc::new(handler));
 }
 
-/// ほかのプロセスに、名前 `topic` の知らせを送る。`to` はプロセスの番号（親は 0）で、`None` なら
-/// 自分のほかの全部のプロセス。子から子へは親が回す。受け取る側は [`on_note`] で受ける。
-/// どこにも送れなければ `false`。
 pub fn send_note(to: Option<u64>, topic: &str, body: Value, cx: &mut App) -> bool {
     let from = here(cx);
     if to == Some(from) {
@@ -728,12 +625,10 @@ pub fn send_note(to: Option<u64>, topic: &str, body: Value, cx: &mut App) -> boo
     )
 }
 
-/// ほかのプロセスからの、名前 `topic` の知らせを受け取る。`handler` には中身と、送ったプロセスの番号が届く。
 pub fn on_note(topic: &str, handler: impl Fn(Value, u64, &mut App) + 'static, cx: &mut App) {
     ipc(cx).notes.insert(topic.to_owned(), Rc::new(handler));
 }
 
-/// 知らせを宛先へ回す。子は自分の出したものを親へ送る。親は宛先の子へ回し、自分宛てなら受け取る。
 fn route_note(note: Value, cx: &mut App) -> bool {
     let me = here(cx);
     let from = note.get("from").and_then(Value::as_u64).unwrap_or(0);
@@ -754,7 +649,6 @@ fn route_note(note: Value, cx: &mut App) -> bool {
     sent
 }
 
-/// 届いた知らせを、その名前の受け取り手に渡す。
 fn dispatch_note(note: Value, cx: &mut App) {
     let topic = note.get("note").and_then(Value::as_str).unwrap_or_default();
     let from = note.get("from").and_then(Value::as_u64).unwrap_or(0);
@@ -766,7 +660,6 @@ fn dispatch_note(note: Value, cx: &mut App) {
     handler(body, from, cx);
 }
 
-/// 親に、子のウィンドウの様子を知らせる（子）。
 pub fn tell_parent(note: Value, cx: &mut App) -> bool {
     ipc(cx)
         .parent
@@ -774,7 +667,6 @@ pub fn tell_parent(note: Value, cx: &mut App) -> bool {
         .is_some_and(|p| p.send(Msg::Window(note)))
 }
 
-/// 親から届いたもの（子）。
 fn from_parent(msg: Msg, cx: &mut App) {
     match msg {
         Msg::State { key, fields } => take_state(key, fields, cx),
@@ -831,7 +723,6 @@ fn from_parent(msg: Msg, cx: &mut App) {
     }
 }
 
-/// 届いた項目を写しに入れる。写しがまだなければ、作れるなら作り、作れなければ取っておく。
 fn take_state(key: String, fields: Map<String, Value>, cx: &mut App) {
     if !ipc(cx).mirrors.contains_key(&key) {
         make(&key, cx);
@@ -842,13 +733,11 @@ fn take_state(key: String, fields: Map<String, Value>, cx: &mut App) {
         None => false,
     };
     if !taken {
-        // 写しがない（まだ作っていない、もう消えた）。作られたときに入れる
         let waiting = ipc(cx).waiting.entry(key).or_default();
         waiting.extend(fields);
     }
 }
 
-/// `key` の写しを、登録された作り方で作る。作れたら `true`。
 fn make(key: &str, cx: &mut App) -> bool {
     let maker = ipc(cx)
         .makers
@@ -858,7 +747,6 @@ fn make(key: &str, cx: &mut App) -> bool {
     maker.is_some_and(|maker| maker(key, cx))
 }
 
-/// 名前が `prefix` で始まる写しを、届いたときに作る（子）。`maker` は entity を作って [`mirror`] を呼ぶ。
 pub fn make_mirrors(
     prefix: impl Into<String>,
     maker: impl Fn(&str, &mut App) -> bool + 'static,
@@ -867,17 +755,14 @@ pub fn make_mirrors(
     ipc(cx).makers.push((prefix.into(), Rc::new(maker)));
 }
 
-/// `entity` を `key` の写しにする（子）。もう届いている項目があれば、すぐ入れる。
 pub fn mirror<T: Shared>(key: impl Into<String>, entity: &Entity<T>, cx: &mut App) {
     add_mirror(key.into(), entity, None, cx);
 }
 
-/// `entity` を `key` の写しにし、持ち主がなくなる（[`forget`]）まで持っておく（子）。
 pub fn hold<T: Shared>(key: impl Into<String>, entity: &Entity<T>, cx: &mut App) {
     add_mirror(key.into(), entity, Some(entity.clone().into_any()), cx);
 }
 
-/// [`hold`] で持っている `key` の写し。なければ、[`make_mirrors`] の作り方で作る。
 pub fn held<T: Shared>(key: &str, cx: &mut App) -> Option<Entity<T>> {
     let found = |cx: &mut App| {
         ipc(cx)
@@ -920,7 +805,6 @@ fn add_mirror<T: Shared>(key: String, entity: &Entity<T>, held: Option<AnyEntity
     }
 }
 
-/// 写しから、持ち主へ操作を送る（子）。親とつながっていなければ `false`。
 pub fn call<C: Serialize>(key: &str, cmd: &C, cx: &mut App) -> bool {
     let cmd = match serde_json::to_value(cmd) {
         Ok(cmd) => cmd,
@@ -937,7 +821,6 @@ pub fn call<C: Serialize>(key: &str, cmd: &C, cx: &mut App) -> bool {
     })
 }
 
-/// 項目を 1 つ、写しの値に読む。届いていない・読めない項目は `None`。
 pub fn field<V: DeserializeOwned>(fields: &Map<String, Value>, name: &str) -> Option<V> {
     let value = fields.get(name)?;
     match serde_json::from_value(value.clone()) {

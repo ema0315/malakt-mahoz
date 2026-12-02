@@ -1,5 +1,3 @@
-//! 一覧の絞り込み・並べ替えや、期限・優先度の見せ方。画面に依存しない。
-
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -7,20 +5,14 @@ use std::sync::Arc;
 use crate::model::*;
 use crate::search::{self, Needle};
 
-/// 一覧のタブ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
-    /// 未完了（未着手・進行中）
     #[default]
     Open,
-    /// 完了（完了・中止）
     Closed,
-    /// 担当外（未完了で、担当がいて、自分は担当でないか、自分の分は完了にしたもの）
     Others,
 }
 
-/// 未完了で、担当がいて、自分は担当でないか、担当者として自分の分は完了にしたタスク
-/// （ほかの人の分が残っている）。自分が決まっていなければ、どのタスクも当たらない。
 pub fn is_others(task: &Task, self_id: Option<&str>) -> bool {
     task.status.is_open()
         && !task.assignee_ids.is_empty()
@@ -28,7 +20,6 @@ pub fn is_others(task: &Task, self_id: Option<&str>) -> bool {
             .is_some_and(|me| !task.assignee_ids.iter().any(|a| a == me) || task.is_done_by(me))
 }
 
-/// タスクが入るタブ。
 pub fn tab_of(task: &Task, self_id: Option<&str>) -> Tab {
     if !task.status.is_open() {
         Tab::Closed
@@ -48,17 +39,11 @@ pub enum Sort {
     Created,
     Title,
     Status,
-    /// 担当者の名前の順。未割り当ては最後。
     Assignee,
-    /// 予想工数が短い順。予想工数のないものは最後。
     Estimate,
-    /// 所要時間が短い順。数えていないものは最後。
     Elapsed,
-    /// ドラッグで決めた順。
     Manual,
-    /// コメントが多い順。
     Comments,
-    /// いちばん新しいコメントが新しい順。コメントのないものは、逆の向きでも最後。
     LastComment,
 }
 
@@ -96,7 +81,6 @@ impl Sort {
     }
 }
 
-/// 優先度の区分。値は 0〜9 で持ち、画面では 4 つに丸める。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Priority {
     None,
@@ -108,7 +92,6 @@ pub enum Priority {
 impl Priority {
     pub const ALL: [Priority; 4] = [Priority::None, Priority::High, Priority::Mid, Priority::Low];
 
-    /// 1〜4 は高、5 は中、6〜9 は低、それ以外はなし。
     pub fn of(value: u8) -> Self {
         match value {
             1..=4 => Priority::High,
@@ -118,7 +101,6 @@ impl Priority {
         }
     }
 
-    /// 保存するときの代表値。
     pub fn value(self) -> u8 {
         match self {
             Priority::None => 0,
@@ -142,21 +124,15 @@ impl Priority {
 pub enum AssigneeFilter {
     #[default]
     All,
-    /// 自分
     Me,
-    /// 未割り当て
     Unassigned,
     Person(Id),
 }
 
-/// 予想工数と所要時間での絞り込み。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TimeFilter {
-    /// 予想工数を入れたもの
     Estimated,
-    /// 予想工数を入れていないもの
     NotEstimated,
-    /// 所要時間が予想工数を超えたもの（数えている途中のものを含む）
     Over,
 }
 
@@ -176,7 +152,6 @@ impl TimeFilter {
     }
 }
 
-/// 所要時間を数えるのに要るもの。
 #[derive(Debug, Clone, Copy)]
 pub struct Timing<'a> {
     pub workspaces: &'a [Workspace],
@@ -185,7 +160,6 @@ pub struct Timing<'a> {
 }
 
 impl Timing<'_> {
-    /// そのタスクの所要時間の区間。
     pub fn span(&self, task: &Task, self_id: Option<&str>) -> Option<crate::timing::Span> {
         let basis = crate::timing::basis_of(task, self.workspaces, self.standard);
         crate::timing::span(task, basis, self_id, self.now)
@@ -198,18 +172,15 @@ pub struct ListQuery {
     pub q: String,
     pub status: Option<Status>,
     pub assignee: AssigneeFilter,
-    /// 自分の役。自分がその役を持つタスクだけにする。
     pub my_role: Option<Role>,
     pub priority: Option<Priority>,
     pub category: Option<String>,
     pub time: Option<TimeFilter>,
     pub sort: Sort,
-    /// 並び順を逆にする。
     pub descending: bool,
 }
 
 impl ListQuery {
-    /// タブと並び順以外に、効いている絞り込みの数。
     pub fn active_count(&self) -> usize {
         usize::from(!self.q.trim().is_empty())
             + usize::from(self.status.is_some())
@@ -220,7 +191,6 @@ impl ListQuery {
             + usize::from(self.time.is_some())
     }
 
-    /// 絞り込みを外す。タブと並び順は残す。
     pub fn clear_filters(&mut self) {
         *self = ListQuery {
             tab: self.tab,
@@ -231,7 +201,6 @@ impl ListQuery {
     }
 }
 
-/// タブごとのタスクの数（[`tab_of`] で分ける）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Counts {
     pub open: usize,
@@ -249,7 +218,6 @@ impl Counts {
     }
 }
 
-/// タブごとのタスクの数。
 pub fn counts<T: Borrow<Task>>(tasks: &[T], self_id: Option<&str>) -> Counts {
     let tasks: Vec<&Task> = tasks.iter().map(Borrow::borrow).collect();
     let mut out = Counts::default();
@@ -263,12 +231,10 @@ pub fn counts<T: Borrow<Task>>(tasks: &[T], self_id: Option<&str>) -> Counts {
     out
 }
 
-/// 条件に合うタスクの添え字を、並び順どおりに返す。担当順では担当者の id で比べる。
 pub fn apply<T: Borrow<Task>>(tasks: &[T], query: &ListQuery, self_id: Option<&str>) -> Vec<usize> {
     apply_named(tasks, query, self_id, &|id| id.to_owned())
 }
 
-/// [`apply`] と同じ。担当順では `name` で引いた担当者の名前で比べる。
 pub fn apply_named<T: Borrow<Task>>(
     tasks: &[T],
     query: &ListQuery,
@@ -283,10 +249,6 @@ pub fn apply_named<T: Borrow<Task>>(
     apply_timed(tasks, query, self_id, name, &timing, None)
 }
 
-/// [`apply_named`] と同じ。所要時間は `timing` の基準と時刻で数える。
-///
-/// `texts` は `tasks` と同じ並びの探す文字（[`crate::search::Index::texts`]）。`None` なら、
-/// コメントを除いた探す文字をその場で作る。
 pub fn apply_timed<T: Borrow<Task>>(
     tasks: &[T],
     query: &ListQuery,
@@ -311,12 +273,6 @@ pub fn apply_timed<T: Borrow<Task>>(
     hits
 }
 
-/// [`apply_timed`] の結果を、変わったタスクの分だけ直す。`hits` は `changed` の添え字のタスクが変わる前の
-/// 結果で、ほかの添え字のタスクと条件は前と同じであること。直したあとは、今の `tasks` に
-/// [`apply_timed`] を使ったものと同じになる。
-///
-/// 所要時間で絞る・並べるときは、時刻が進むだけで結果が変わるので直せない。そのときは何もせず
-/// `false` を返す（[`apply_timed`] でやり直す）。
 #[allow(clippy::too_many_arguments)]
 pub fn patch_timed<T: Borrow<Task>>(
     tasks: &[T],
@@ -342,20 +298,15 @@ pub fn patch_timed<T: Borrow<Task>>(
     true
 }
 
-/// 絞り込みと並べ替えの条件を、タスクの並びに当てはめたもの。
 struct Sieve<'a> {
     tasks: Vec<&'a Task>,
     query: &'a ListQuery,
     self_id: Option<&'a str>,
     name: &'a dyn Fn(&str) -> String,
     timing: &'a Timing<'a>,
-    /// 検索の言葉。
     needle: Needle,
-    /// `tasks` と同じ並びの探す文字。`None` なら、要るときに作る。
     texts: Option<&'a [Arc<str>]>,
-    /// 先に数えておいた所要時間。ない添え字は、要るときに数える。
     spans: HashMap<usize, Option<i64>>,
-    /// 先に引いておいた担当者の名前。ない添え字は、要るときに引く。
     people: HashMap<usize, Vec<String>>,
 }
 
@@ -381,7 +332,6 @@ impl<'a> Sieve<'a> {
         }
     }
 
-    /// 所要時間を使うか。
     fn needs_span(&self) -> bool {
         self.query.time == Some(TimeFilter::Over) || self.query.sort == Sort::Elapsed
     }
@@ -399,7 +349,6 @@ impl<'a> Sieve<'a> {
         }
     }
 
-    /// 担当順の比べる名前。担当の並びどおりに、小文字にする。
     fn read_names(&self, i: usize) -> Vec<String> {
         self.tasks[i]
             .assignee_ids
@@ -415,11 +364,9 @@ impl<'a> Sieve<'a> {
         }
     }
 
-    /// 条件に合うか。
     fn matches(&self, i: usize) -> bool {
         let (t, query, self_id) = (self.tasks[i], self.query, self.self_id);
         let tab_ok = match query.status {
-            // 状態を選んだら、タブより状態を優先する
             Some(s) => t.status == s,
             None => tab_of(t, self_id) == query.tab,
         };
@@ -457,10 +404,8 @@ impl<'a> Sieve<'a> {
                 })
     }
 
-    /// 並び順。同じなら ID で比べるので、違うタスクが同じ順になることはない。
     fn order(&self, ia: usize, ib: usize) -> std::cmp::Ordering {
         let (a, b) = (self.tasks[ia], self.tasks[ib]);
-        // 優先度なし（0）と、期限も開始日もないものは最後に回す
         let prio = |t: &Task| if t.priority == 0 { u8::MAX } else { t.priority };
         fn due(t: &Task) -> (bool, Option<&str>) {
             let when = due_key(t);
@@ -500,7 +445,6 @@ impl<'a> Sieve<'a> {
                 .cmp(&a.comments.count)
                 .then(due(a).cmp(&due(b))),
             Sort::LastComment => {
-                // コメントのないものは、どちらの向きでも最後（向きを逆にする前に先へ回しておく）
                 let key = |t: &Task| {
                     let at = t.comments.last.as_ref().map(|c| c.created_at);
                     (at.is_none() != self.query.descending, std::cmp::Reverse(at))
@@ -517,13 +461,10 @@ impl<'a> Sieve<'a> {
     }
 }
 
-/// 期限で並べるときに比べる日付。期限がなければ開始日。
 pub fn due_key(task: &Task) -> Option<&str> {
     task.due.as_deref().or(task.start.as_deref())
 }
 
-/// 最上位からそのワークスペースまでの道筋（ワークスペースの並びの中の位置）。見つからなければ空。
-/// 親が見つからない所で止まり、親が輪になっていても同じワークスペースを 2 度は入れない。
 pub fn workspace_path(workspaces: &[Workspace], id: &str) -> Vec<usize> {
     let mut path = Vec::new();
     let mut current = workspaces.iter().position(|w| w.id == id);
@@ -541,36 +482,29 @@ pub fn workspace_path(workspaces: &[Workspace], id: &str) -> Vec<usize> {
     path
 }
 
-/// パンくずの 1 段。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Crumb {
-    /// 道筋の中の位置。
     At(usize),
-    /// 畳んだ段（道筋の中の位置、上から順）。「…」で出し、押すと選べる。
     More(Vec<usize>),
 }
 
-/// `len` 段の道筋を、多くても `max` 段（「…」を含む）に畳む。最上位と、今いる所に近い段を残し、
-/// 間を 1 つの「…」にまとめる。`max` は 3 より小さくしない（最上位・「…」・今いる所）。
 pub fn crumbs(len: usize, max: usize) -> Vec<Crumb> {
     let max = max.max(3);
     if len <= max {
         return (0..len).map(Crumb::At).collect();
     }
-    // 最上位と「…」の分を引いた残りを、今いる所の側に出す
     let tail = max - 2;
     let mut out = vec![Crumb::At(0), Crumb::More((1..len - tail).collect())];
     out.extend((len - tail..len).map(Crumb::At));
     out
 }
 
-/// 一覧の 1 行。タスクか、サブワークスペースの見出し。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListRow {
-    /// `index` は [`Outline::visible`] の中の位置。
-    Task { index: usize, depth: usize },
-    /// `workspace` はワークスペースの並びの中の位置。`count` は、その下（さらに下のサブワークスペースを含む）で
-    /// 条件に合うタスクの数。
+    Task {
+        index: usize,
+        depth: usize,
+    },
     Folder {
         workspace: usize,
         depth: usize,
@@ -579,18 +513,14 @@ pub enum ListRow {
     },
 }
 
-/// ワークスペースの一覧を、サブワークスペースを入れ子にして並べたもの。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Outline {
-    /// 画面に出ているタスクの添え字。上から順。
     pub visible: Vec<usize>,
-    /// `visible` と同じ並びで、そのタスクを出しているワークスペース（ワークスペースの並びの中の位置）。
     pub homes: Vec<Option<usize>>,
     pub rows: Vec<ListRow>,
 }
 
 impl Outline {
-    /// 入れ子にしない一覧。
     pub fn flat(hits: Vec<usize>) -> Self {
         Outline {
             rows: (0..hits.len())
@@ -601,7 +531,6 @@ impl Outline {
         }
     }
 
-    /// `visible` のその位置のタスクが、何行目にあるか。
     pub fn row_of(&self, index: usize) -> Option<usize> {
         self.rows
             .iter()
@@ -609,11 +538,6 @@ impl Outline {
     }
 }
 
-/// サブワークスペースを見出しの行として先に、`root` のタスクをその後ろに並べる。開いているサブワークスペース
-/// （`open`）は、見出しの下にさらに下のサブワークスペースと中のタスクを出す。
-///
-/// `hits` は [`apply`] の結果。タスクは、出ているワークスペースのうち上から順にたどって最初の 1 か所にだけ出す。
-/// `hide_empty` なら、条件に合うタスクがないサブワークスペースは出さない（絞り込み中）。
 pub fn outline<T: Borrow<Task>>(
     tasks: &[T],
     hits: &[usize],
@@ -640,13 +564,10 @@ pub fn outline<T: Borrow<Task>>(
             .get(workspaces[i].id.as_str())
             .map_or(&[], Vec::as_slice)
     };
-    // root から上から順にたどった並び（ワークスペース, 深さ, 親の位置）。深い入れ子でもスタックを
-    // 使い切らないよう、再帰しない
     let mut order: Vec<(usize, usize, usize)> = Vec::new();
     let mut rank: HashMap<&str, usize> = HashMap::new();
     let mut stack = vec![(root, 0, 0)];
     while let Some((i, depth, up)) = stack.pop() {
-        // 親をたどって自分に戻るデータでも、止まるようにする
         if rank.contains_key(workspaces[i].id.as_str()) {
             continue;
         }
@@ -655,7 +576,6 @@ pub fn outline<T: Borrow<Task>>(
         order.push((i, depth, up));
         stack.extend(kids(i).iter().rev().map(|&k| (k, depth + 1, at)));
     }
-    // ワークスペースごとのタスク。並びは `hits` のまま
     let mut own: Vec<Vec<usize>> = vec![Vec::new(); order.len()];
     for &hit in hits {
         let at = tasks[hit]
@@ -665,7 +585,6 @@ pub fn outline<T: Borrow<Task>>(
             .unwrap_or(0);
         own[at].push(hit);
     }
-    // 下のサブワークスペースを含めた数。`order` では子が親より後ろにあるので、後ろから足し上げる
     let mut total: Vec<usize> = own.iter().map(Vec::len).collect();
     let mut below: Vec<Vec<usize>> = vec![Vec::new(); order.len()];
     for at in (1..order.len()).rev() {
@@ -678,7 +597,6 @@ pub fn outline<T: Borrow<Task>>(
         Tasks(usize),
     }
     let mut out = Outline::default();
-    // `below` は後ろから足したので、そのまま積むと上から順に取り出せる
     let mut steps = vec![Step::Tasks(0)];
     steps.extend(below[0].iter().map(|&at| Step::Folder(at)));
     while let Some(step) = steps.pop() {
@@ -717,7 +635,6 @@ pub fn outline<T: Borrow<Task>>(
     out
 }
 
-/// 期限の状態。期限切れ・今日・近い（3 日以内）を目立たせるのに使う。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DueState {
     Overdue,
@@ -726,13 +643,9 @@ pub enum DueState {
     Later,
 }
 
-/// 期限が「近い」とする日数。
 pub const DUE_SOON_DAYS: i64 = 3;
-/// ホームの「期限が近いタスク」に出す日数。
 pub const HOME_DUE_DAYS: i64 = 30;
 
-/// 期限の近さ。`now` は今日の日付か、時刻つきのいま（`YYYY-MM-DD HH:MM`）。
-/// 時刻つきの期限は、いまの時刻も分かるときだけ、今日のうちに期限切れになる。
 pub fn due_state(due: &str, now: &str) -> DueState {
     let (day, today) = (crate::date_of(due), crate::date_of(now));
     if day < today {
@@ -749,13 +662,10 @@ pub fn due_state(due: &str, now: &str) -> DueState {
     }
 }
 
-/// 今日の日付（端末の時刻帯）。`YYYY-MM-DD`。
 pub fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
-/// `YYYY-MM-DD` に日数を足す。暦の上の計算なので時差の影響を受けない。
-/// 日付として読めなければ、そのまま返す。
 pub fn add_days(date: &str, days: i64) -> String {
     match chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d") {
         Ok(d) => (d + chrono::Duration::days(days))
@@ -765,7 +675,6 @@ pub fn add_days(date: &str, days: i64) -> String {
     }
 }
 
-/// `date` に、`from` の時刻があればそれを付ける。日付だけを変えるときに時刻を残すのに使う。
 pub fn with_time_of(date: &str, from: Option<&str>) -> String {
     match from.and_then(crate::time_of) {
         Some(time) => format!("{date} {time}"),
@@ -773,12 +682,10 @@ pub fn with_time_of(date: &str, from: Option<&str>) -> String {
     }
 }
 
-/// いまの日時（端末の時刻帯）。`YYYY-MM-DD HH:MM`。
 pub fn now() -> String {
     chrono::Local::now().format("%Y-%m-%d %H:%M").to_string()
 }
 
-/// 期限の表示。今年なら「12/24」、ほかの年なら「2027/1/3」。時刻があれば「12/24 18:00」。
 pub fn format_date(when: &str, today: &str) -> String {
     let date = crate::date_of(when);
     let part = |r: std::ops::Range<usize>| date.get(r).and_then(|v| v.parse::<u32>().ok());
@@ -793,13 +700,10 @@ pub fn format_date(when: &str, today: &str) -> String {
     }
 }
 
-/// 一覧での期限の見せ方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DueFormat {
-    /// 「11/24～11/27」のように日付で出す。
     #[default]
     Date,
-    /// 「明日」「あと 3 日」「2 日前」のように今日から数えて出す。
     Relative,
 }
 
@@ -813,7 +717,6 @@ impl DueFormat {
         }
     }
 
-    /// 保存するときの名前。
     pub fn key(self) -> &'static str {
         match self {
             DueFormat::Date => "date",
@@ -821,7 +724,6 @@ impl DueFormat {
         }
     }
 
-    /// 保存した名前から読む。読めなければ日付。
     pub fn from_key(key: Option<&str>) -> DueFormat {
         match key {
             Some("relative") => DueFormat::Relative,
@@ -830,9 +732,6 @@ impl DueFormat {
     }
 }
 
-/// 一覧での期限の表示。開始が期限より前の日なら「11/24～11/27」のように範囲で出す。
-/// 開始と期限が同じ日で、どちらにも時刻があれば「12/2 17:00–18:00」のように時間帯で出す。
-/// それ以外は期限だけ。
 pub fn format_span(start: Option<&str>, due: &str, today: &str) -> String {
     let text = format_date(due, today);
     match span_of(start, due) {
@@ -845,7 +744,6 @@ pub fn format_span(start: Option<&str>, due: &str, today: &str) -> String {
     }
 }
 
-/// 一覧での期限の表示を、見せ方に合わせて作る。
 pub fn format_due(start: Option<&str>, due: &str, today: &str, format: DueFormat) -> String {
     match format {
         DueFormat::Date => format_span(start, due, today),
@@ -853,7 +751,6 @@ pub fn format_due(start: Option<&str>, due: &str, today: &str, format: DueFormat
     }
 }
 
-/// 期限のない、開始だけのタスクの表示。「11/24～」「11/24 10:00～」、相対なら「2 日前～」「明日 10:00～」。
 pub fn format_start_only(start: &str, today: &str, format: DueFormat) -> String {
     let text = match format {
         DueFormat::Date => format_date(start, today),
@@ -862,7 +759,6 @@ pub fn format_start_only(start: &str, today: &str, format: DueFormat) -> String 
     format!("{text}～")
 }
 
-/// `format_span` の相対の版。「明日」「あと 3 日」「2 日前～あと 3 日」「今日 17:00–18:00」。
 pub fn format_span_relative(start: Option<&str>, due: &str, today: &str) -> String {
     match span_of(start, due) {
         Span::Range(start) => format!(
@@ -879,13 +775,9 @@ pub fn format_span_relative(start: Option<&str>, due: &str, today: &str) -> Stri
     }
 }
 
-/// 開始と期限の組み合わせ方。
 enum Span<'a> {
-    /// 開始の日（時刻なし）から期限まで。
     Range(&'a str),
-    /// 同じ日の、開始の時刻から期限の時刻まで。
     Hours(&'a str),
-    /// 期限だけ。
     Due,
 }
 
@@ -905,8 +797,6 @@ fn span_of<'a>(start: Option<&'a str>, due: &str) -> Span<'a> {
     }
 }
 
-/// 今日から数えた日の呼び方。今日・明日・昨日には時刻を添える。
-/// 期限（`due`）の先の日は「あと 3 日」、開始の先の日は「3 日後」、過ぎた日は「2 日前」。
 fn relative_day(when: &str, today: &str, due: bool) -> String {
     let parse = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
     let (Some(day), Some(now)) = (parse(crate::date_of(when)), parse(crate::date_of(today))) else {
@@ -927,7 +817,6 @@ fn relative_day(when: &str, today: &str, due: bool) -> String {
     }
 }
 
-/// 「3 分前」のような相対表示。7 日以上前は日付にする。
 pub fn format_relative(at_ms: i64, now_ms: i64) -> String {
     let secs = (now_ms - at_ms).max(0) / 1000;
     match secs {
@@ -939,8 +828,6 @@ pub fn format_relative(at_ms: i64, now_ms: i64) -> String {
     }
 }
 
-/// 会話の中の日時の区切り。端末の時刻帯で「今日 9:05」「昨日 23:18」「11/27 23:18」、
-/// ほかの年は「2025/11/27 23:18」。
 pub fn format_chat_time(at_ms: i64, now_ms: i64) -> String {
     use chrono::{Datelike, TimeZone};
     let (Some(at), Some(now)) = (
@@ -959,8 +846,6 @@ pub fn format_chat_time(at_ms: i64, now_ms: i64) -> String {
     }
 }
 
-/// 会話の発言の前に日時の区切りを出すか。最初の発言、前の発言から 30 分以上たった発言、
-/// 前の発言と日付（端末の時刻帯）が違う発言の前に出す。
 pub fn chat_time_break(prev_ms: Option<i64>, at_ms: i64) -> bool {
     use chrono::TimeZone;
     const GAP_MS: i64 = 30 * 60 * 1000;
@@ -973,7 +858,6 @@ pub fn chat_time_break(prev_ms: Option<i64>, at_ms: i64) -> bool {
     prev_ms.is_none_or(|prev| at_ms - prev >= GAP_MS || day(prev) != day(at_ms))
 }
 
-/// AI の処理にかかっている時間を「6秒」「1分6秒」「1時間2分」の形にする。1 秒に満たなければ出さない。
 pub fn chat_elapsed_label(ms: i64) -> Option<String> {
     let seconds = ms / 1000;
     match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
@@ -984,7 +868,6 @@ pub fn chat_elapsed_label(ms: i64) -> Option<String> {
     }
 }
 
-/// 端末の時刻帯での「2026/11/24 13:05」。
 pub fn format_datetime(at_ms: i64) -> String {
     use chrono::TimeZone;
     match chrono::Local.timestamp_millis_opt(at_ms).single() {
@@ -993,7 +876,6 @@ pub fn format_datetime(at_ms: i64) -> String {
     }
 }
 
-/// バイト数を「1.2 MB」の形にする。
 pub fn format_bytes(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if bytes < 1024 {
@@ -1068,7 +950,6 @@ mod tests {
         assert!(!chat_time_break(Some(at(29, 23, 40)), at(29, 23, 55)));
     }
 
-    /// 変わったタスクの分だけ直した結果が、全部をやり直した結果と同じ。
     #[test]
     fn patching_the_hits_gives_what_a_fresh_pass_gives() {
         let mut seed = 7u64;
@@ -1153,7 +1034,6 @@ mod tests {
                 );
             }
         }
-        // 所要時間で並べているときは直さない
         let query = ListQuery {
             sort: Sort::Elapsed,
             ..Default::default()
@@ -1235,7 +1115,6 @@ mod tests {
         }
     }
 
-    /// 行を「深さ:名前」で書き出す。見出しは `[名前 数]`、開いていれば `v`、閉じていれば `>` を付ける。
     fn drawn(tasks: &[Task], spaces: &[Workspace], open: &[&str], hide_empty: bool) -> Vec<String> {
         let hits = apply(tasks, &ListQuery::default(), None);
         let open = open.iter().map(|id| id.to_string()).collect();
@@ -1293,10 +1172,8 @@ mod tests {
         assert_eq!(workspace_path(&all, "c"), vec![1, 2, 0]);
         assert_eq!(workspace_path(&all, "a"), vec![1]);
         assert!(workspace_path(&all, "nope").is_empty());
-        // 親が消えていたら、そこで止まる
         let orphan = vec![space("x", Some("gone"), 0)];
         assert_eq!(workspace_path(&orphan, "x"), vec![0]);
-        // 親が輪になっていても止まる
         let ring = vec![space("p", Some("q"), 0), space("q", Some("p"), 0)];
         assert_eq!(workspace_path(&ring, "p"), vec![1, 0]);
     }
@@ -1312,24 +1189,20 @@ mod tests {
             crumbs(7, 4),
             vec![At(0), More(vec![1, 2, 3, 4]), At(5), At(6)]
         );
-        // 3 より小さい max は 3 として扱う
         assert_eq!(crumbs(4, 1), vec![At(0), More(vec![1, 2]), At(3)]);
     }
 
     #[test]
     fn outline_folds_sub_workspaces() {
         let (tasks, spaces) = nested();
-        // 閉じていれば見出しだけ。数は、さらに下のサブワークスペースの分も含む
         assert_eq!(
             drawn(&tasks, &spaces, &[], false),
             ["0:>[a 3]", "0:>[b 1]", "0:t1@w"]
         );
-        // 開くと、下のサブワークスペース、中のタスクの順に出る
         assert_eq!(
             drawn(&tasks, &spaces, &["a"], false),
             ["0:v[a 3]", "1:>[a1 2]", "1:t2@a", "0:>[b 1]", "0:t1@w"]
         );
-        // サブのサブのサブまで開ける
         assert_eq!(
             drawn(&tasks, &spaces, &["a", "a1", "a1x", "b"], false),
             [
@@ -1344,7 +1217,6 @@ mod tests {
                 "0:t1@w"
             ]
         );
-        // 上が閉じていれば、下が開いていても出ない
         assert_eq!(
             drawn(&tasks, &spaces, &["a1", "a1x"], false),
             ["0:>[a 3]", "0:>[b 1]", "0:t1@w"]
@@ -1368,9 +1240,7 @@ mod tests {
     #[test]
     fn outline_shows_a_task_once() {
         let (mut tasks, spaces) = nested();
-        // a1 に入っていて w にも出しているタスクは、w の行として 1 度だけ出る
         tasks[2].linked_workspace_ids = vec!["w".into()];
-        // よそに入っていて b に出しているタスクは、b の下に出る
         tasks.push(Task {
             linked_workspace_ids: vec!["b".into()],
             ..in_space("t6", "other")
@@ -1397,11 +1267,9 @@ mod tests {
         let hits = apply(&tasks, &ListQuery::default(), None);
         let open = ["a".to_string()].into_iter().collect();
         let nested = outline(&tasks, &hits, &spaces, "w", &open, false);
-        // t2 は 3 行目、t1 は最後の行
         assert_eq!(nested.row_of(0), Some(2));
         assert_eq!(nested.row_of(1), Some(4));
         assert_eq!(nested.row_of(2), None);
-        // ワークスペースが見つからなければ、入れ子にしない
         let flat = outline(&tasks, &hits, &spaces, "gone", &open, false);
         assert_eq!(flat, Outline::flat(hits.clone()));
         assert_eq!(flat.visible, hits);
@@ -1442,12 +1310,10 @@ mod tests {
         assert_eq!(ids(&tasks, &q, me), ["mine", "nobody"]);
         q.tab = Tab::Others;
         assert_eq!(ids(&tasks, &q, me), ["theirs"]);
-        // 担当で絞っても、タブの分け方は同じ
         q.assignee = AssigneeFilter::Person("hiuc3lgt".into());
         assert_eq!(ids(&tasks, &q, me), ["theirs"]);
         q.tab = Tab::Open;
         assert_eq!(ids(&tasks, &q, me), ["mine"]);
-        // 自分が決まっていなければ、担当外はない
         assert_eq!(counts(&tasks, None).others, 0);
         assert_eq!(tab_of(&tasks[1], None), Tab::Open);
         assert_eq!(tab_of(&tasks[3], me), Tab::Closed);
@@ -1455,20 +1321,16 @@ mod tests {
 
     #[test]
     fn tasks_whose_share_i_finished_go_to_the_others_tab() {
-        // 自分（R）は自分の分を完了、ほかの人（A）はまだ
         let mut shared = task("shared", Status::InProcess);
         shared.assignee_ids = vec!["me".into(), "hiuc3lgt".into()];
         shared.assignee_roles = vec![Roles::of(&[Role::R]), Roles::of(&[Role::A])];
         shared.assignee_done = vec![Some(1), None];
-        // 自分の分はまだで、ほかの人の分が済んでいる
         let mut waiting = task("waiting", Status::InProcess);
         waiting.assignee_ids = vec!["me".into(), "hiuc3lgt".into()];
         waiting.assignee_done = vec![None, Some(1)];
-        // 自分だけが担当で、自分の分が済んでもタスクは未完了（全員そろっても完了にしない設定）
         let mut alone = task("alone", Status::NeedsAction);
         alone.assignee_ids = vec!["me".into()];
         alone.assignee_done = vec![Some(1)];
-        // 全員の分が済んで完了
         let mut done = task("done", Status::Completed);
         done.assignee_ids = vec!["me".into(), "hiuc3lgt".into()];
         done.assignee_done = vec![Some(1), Some(2)];
@@ -1486,11 +1348,9 @@ mod tests {
                 others: 2
             }
         );
-        // ほかの人から見ると、自分の分がまだなら未完了、自分が担当でなければ担当外
         assert_eq!(tab_of(&tasks[0], Some("hiuc3lgt")), Tab::Open);
         assert_eq!(tab_of(&tasks[1], Some("hiuc3lgt")), Tab::Others);
         assert_eq!(tab_of(&tasks[2], Some("hiuc3lgt")), Tab::Others);
-        // 役によらず同じ。絞り込み（担当: 自分・自分の役）はタブの分け方を変えない
         for roles in [Role::R, Role::A, Role::C, Role::I] {
             let mut t = tasks[0].clone();
             t.assignee_roles[0] = Roles::of(&[roles]);
@@ -1514,7 +1374,6 @@ mod tests {
         assert_eq!(ids(&tasks, &q, me), ["waiting"]);
         q.tab = Tab::Others;
         assert_eq!(ids(&tasks, &q, me), ["alone", "shared"]);
-        // 自分が決まっていなければ、担当外はない
         assert_eq!(tab_of(&tasks[0], None), Tab::Open);
     }
 
@@ -1560,7 +1419,6 @@ mod tests {
         assert_eq!(ids(&tasks, &q, None), ["a", "b"]);
         q.tab = Tab::Closed;
         assert_eq!(ids(&tasks, &q, None), ["c", "d"]);
-        // 状態を選ぶとタブより優先
         q.status = Some(Status::InProcess);
         assert_eq!(ids(&tasks, &q, None), ["b"]);
     }
@@ -1591,7 +1449,6 @@ mod tests {
             ),
             ["a"]
         );
-        // 自分が分からなければ、自分の担当は 0 件
         assert!(ids(&tasks, &with(&|q| q.assignee = AssigneeFilter::Me), None).is_empty());
         assert_eq!(
             ids(
@@ -1626,8 +1483,6 @@ mod tests {
             ids(&tasks, &with(&|q| q.q = " cables ".into()), None),
             ["a"]
         );
-        // 空白で区切った語は、全部がタイトル・説明・ラベルなどのどこかに入っているものに当たる
-        // （a は説明の「Bring」に b が入っている）
         assert_eq!(
             ids(&tasks, &with(&|q| q.q = "task B".into()), None),
             ["a", "b"]
@@ -1737,7 +1592,6 @@ mod tests {
         };
         assert_eq!(run(Sort::Comments, false), ["b", "d", "a", "c"]);
         assert_eq!(run(Sort::Comments, true), ["c", "a", "d", "b"]);
-        // コメントのないものは、どちらの向きでも最後
         assert_eq!(run(Sort::LastComment, false), ["a", "d", "b", "c"]);
         assert_eq!(run(Sort::LastComment, true), ["b", "d", "a", "c"]);
         assert_eq!(Sort::Comments.label(), "コメントが多い順");
@@ -1783,7 +1637,6 @@ mod tests {
             tab: Tab::Closed,
             ..Default::default()
         };
-        // 完了のタブなので d（未着手）は出ない
         assert_eq!(run(all(Sort::Estimate, None)), ["b", "a", "c"]);
         assert_eq!(run(all(Sort::Elapsed, None)), ["c", "a", "b"]);
         assert_eq!(run(all(Sort::Title, Some(TimeFilter::Over))), ["b"]);
@@ -1825,7 +1678,6 @@ mod tests {
             mk("start-1-high", Some("2026-12-01"), None, 1),
             mk("start-4", Some("2026-12-04T09:00"), None, 0),
         ];
-        // 期限があれば期限、なければ開始日で比べる。同じ日は優先度、どちらもないものは最後
         let query = |sort, descending| ListQuery {
             sort,
             descending,
@@ -1855,7 +1707,6 @@ mod tests {
                 "start-1-high"
             ]
         );
-        // 優先度順の中の並びも同じ日付で比べる
         assert_eq!(
             ids(&tasks, &query(Sort::Priority, false), None),
             [
@@ -1888,7 +1739,6 @@ mod tests {
             mk("d", &["p1"], Some("2026-12-02")),
             mk("e", &["p1"], Some("2026-12-01")),
         ];
-        // p1 は「zcqb7stw」、p2 は「K4h2pq72」。id ではなく名前で比べる
         let name = |id: &str| match id {
             "p1" => "zcqb7stw".to_owned(),
             _ => "K4h2pq72".to_owned(),
@@ -1920,14 +1770,12 @@ mod tests {
             span(Some("2027-01-05 09:00"), "2027-01-05 10:30"),
             "2027/1/5 09:00–10:30"
         );
-        // 開始が前の日なら、開始の日から期限までの範囲
         assert_eq!(
             span(Some("2026-12-01 17:00"), "2026-12-02 18:00"),
             "12/1～12/2 18:00"
         );
         assert_eq!(span(Some("2026-11-24"), "2026-11-27"), "11/24～11/27");
         assert_eq!(span(Some("2026-12-28"), "2027-01-03"), "12/28～2027/1/3");
-        // 時刻がない、開始が期限より後のときは期限だけ
         assert_eq!(span(Some("2026-12-05"), "2026-12-02"), "12/2");
         assert_eq!(span(Some("2026-12-02"), "2026-12-02 18:00"), "12/2 18:00");
         assert_eq!(span(Some("2026-12-02 17:00"), "2026-12-02"), "12/2");
@@ -1951,7 +1799,6 @@ mod tests {
         assert_eq!(rel(None, "2027-01-04"), "あと 40 日");
         assert_eq!(rel(None, "2026-11-26 18:00"), "明日 18:00");
         assert_eq!(rel(None, "2026-11-30 18:00"), "あと 5 日");
-        // 開始があれば範囲。開始の先の日は「〜日後」
         assert_eq!(rel(Some("2026-11-23"), "2026-11-28"), "2 日前～あと 3 日");
         assert_eq!(rel(Some("2026-11-26"), "2026-11-30"), "明日～あと 5 日");
         assert_eq!(rel(Some("2026-11-27"), "2026-11-30"), "2 日後～あと 5 日");
@@ -1960,7 +1807,6 @@ mod tests {
             "今日 17:00–18:00"
         );
         assert_eq!(rel(Some("2026-11-29"), "2026-11-28"), "あと 3 日");
-        // 期限がなく開始だけなら「〜から」の形
         let start_only = |start: &str, format| format_start_only(start, today, format);
         assert_eq!(start_only("2026-11-24", DueFormat::Date), "11/24～");
         assert_eq!(
@@ -1975,9 +1821,7 @@ mod tests {
             "明日 10:00～"
         );
         assert_eq!(start_only("2026-11-28", DueFormat::Relative), "3 日後～");
-        // 日付として読めないものは、そのまま
         assert_eq!(rel(None, "bad"), "bad");
-        // 日付の見せ方は、これまでどおり
         assert_eq!(
             format_due(Some("2026-11-24"), "2026-11-27", today, DueFormat::Date),
             "11/24～11/27"
@@ -2043,7 +1887,6 @@ mod tests {
         assert_eq!(ago(86_400), "1 日前");
         assert_eq!(ago(604_799), "6 日前");
         assert_eq!(ago(604_800).len(), 10);
-        // 時計がずれて未来になっていても崩れない
         assert_eq!(ago(-100), "たった今");
         assert_eq!(format_datetime(now).len(), 16);
     }
@@ -2053,7 +1896,6 @@ mod tests {
         let mut a = task("a", Status::NeedsAction);
         a.assignee_ids = vec!["me".into(), "you".into()];
         a.assignee_roles = vec![Roles::of(&[Role::R, Role::A]), Roles::of(&[Role::C])];
-        // 役の記録がない担当者は R として読む
         let mut b = task("b", Status::NeedsAction);
         b.assignee_ids = vec!["me".into()];
         let mut c = task("c", Status::NeedsAction);
@@ -2075,7 +1917,6 @@ mod tests {
         assert_eq!(pick(Role::A, Some("me")), ["a"]);
         assert!(pick(Role::C, Some("me")).is_empty());
         assert_eq!(pick(Role::C, Some("you")), ["a"]);
-        // 自分が分からなければ 0 件
         assert!(pick(Role::R, None).is_empty());
     }
 

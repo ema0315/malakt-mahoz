@@ -1,13 +1,3 @@
-//! どのウィンドウのどのペインで、どの bot を見ているか。
-//!
-//! 左のメニューの bot の選択中の印は、フォーカスのあるペインの bot に付ける。ウィンドウが
-//! いくつあっても、最後に手前に出したウィンドウから順に見て、フォーカスのあるペインが bot を
-//! 出している最初のウィンドウのもの。タスクの一覧のペインにフォーカスがあるウィンドウは飛ばす。
-//!
-//! 左のメニューで bot を押したとき、その bot がもうどこかのペイン（どのウィンドウでも、隠れた
-//! タブでも）に出ていれば、そのペインとウィンドウを手前に出すだけにする。どこにも出ていないときだけ、
-//! 選択中の印のペインで、その bot に替える。ブラウザで、開いているタブに切り替えるのと同じ。
-
 use gpui_kit::{AnyWindowHandle, App, AppContext, Context, Entity, Global, Window};
 use malakt_core::panes::PaneId;
 use malakt_core::Id;
@@ -15,24 +5,19 @@ use malakt_core::Id;
 use crate::ai_view::{AiPane, PaneMode};
 use crate::MainView;
 
-/// ウィンドウで見ているもの。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seen {
     pub window: AnyWindowHandle,
-    /// フォーカスのあるペインが出している bot。タスクの一覧やターミナルなら `None`。
     pub bot: Option<Id>,
-    /// そのペイン。右のチャットや、分けていない bots のウィンドウのチャットなら `None`。
     pub pane: Option<PaneId>,
 }
 
-/// ウィンドウごとに見ているもの。前ほど、最近手前に出したウィンドウ。
 #[derive(Default)]
 pub struct BotFocus {
     seen: Vec<Seen>,
 }
 
 impl BotFocus {
-    /// 左のメニューで選択中にする bot と、それを出している場所。開いているウィンドウのものだけ。
     pub fn current(&self, cx: &App) -> Option<&Seen> {
         let open = cx.windows();
         self.seen
@@ -40,13 +25,10 @@ impl BotFocus {
             .find(|s| s.bot.is_some() && open.contains(&s.window))
     }
 
-    /// ウィンドウの並び。最近手前に出したウィンドウから。
     fn windows(&self) -> impl Iterator<Item = AnyWindowHandle> + '_ {
         self.seen.iter().map(|s| s.window)
     }
 
-    /// 描いたウィンドウで見ているものを覚える。手前のウィンドウは、並びのいちばん前へ移す。
-    /// 変わったら `true`。
     fn note(&mut self, seen: Seen, active: bool) -> bool {
         let at = self.seen.iter().position(|s| s.window == seen.window);
         match at {
@@ -71,7 +53,6 @@ impl BotFocus {
         }
     }
 
-    /// まだ覚えていない、または変わったか。描くたびに呼ぶので、書き換えずに比べるだけ。
     fn differs(&self, seen: &Seen, active: bool) -> bool {
         match self.seen.iter().position(|s| s.window == seen.window) {
             Some(at) => self.seen[at] != *seen || (active && at != 0),
@@ -84,7 +65,6 @@ struct Shared(Entity<BotFocus>);
 
 impl Global for Shared {}
 
-/// アプリに 1 つの、見ているものの記録。最初に使うときに作る。
 pub fn shared(cx: &mut App) -> Entity<BotFocus> {
     if let Some(shared) = cx.try_global::<Shared>() {
         return shared.0.clone();
@@ -94,13 +74,11 @@ pub fn shared(cx: &mut App) -> Entity<BotFocus> {
     focus
 }
 
-/// 左のメニューで選択中にする bot。
 pub fn shown(cx: &App) -> Option<Id> {
     let focus = cx.try_global::<Shared>()?.0.read(cx);
     focus.current(cx).and_then(|s| s.bot.clone())
 }
 
-/// 描いたウィンドウで見ているものを伝える。変わったときだけ、描き終わってから書き換える。
 pub fn report<T: 'static>(
     bot: Option<Id>,
     pane: Option<PaneId>,
@@ -120,7 +98,6 @@ pub fn report<T: 'static>(
     cx.defer(move |cx| {
         let open = cx.windows();
         focus.update(cx, |f, cx| {
-            // 閉じたウィンドウは忘れる
             f.seen.retain(|s| open.contains(&s.window));
             if f.note(seen, active) {
                 cx.notify();
@@ -129,7 +106,6 @@ pub fn report<T: 'static>(
     });
 }
 
-/// タスクの画面のウィンドウで見ているもの。フォーカスのあるペインの bot、なければ右のチャットの bot。
 pub fn of_main(view: &MainView, cx: &App) -> (Option<Id>, Option<PaneId>) {
     let pane = view.layout.focus();
     if let Some(bot) = view.pane_bot(pane, cx) {
@@ -142,7 +118,6 @@ pub fn of_main(view: &MainView, cx: &App) -> (Option<Id>, Option<PaneId>) {
     (None, Some(pane))
 }
 
-/// bots のウィンドウで見ているもの。分けていれば、フォーカスのあるペインの bot。
 pub fn of_chat_window(chat: &AiPane, cx: &App) -> (Option<Id>, Option<PaneId>) {
     match chat.panes() {
         Some(panes) => of_main(panes.read(cx), cx),
@@ -153,12 +128,9 @@ pub fn of_chat_window(chat: &AiPane, cx: &App) -> (Option<Id>, Option<PaneId>) {
     }
 }
 
-/// ウィンドウの中の、ペインを持つ画面。
 #[derive(Clone)]
 enum Host {
-    /// タスクの画面のウィンドウ。
     Tasks(Entity<MainView>),
-    /// bots のウィンドウ。分けていればそのペイン。
     Chat(Entity<AiPane>, Option<Entity<MainView>>),
 }
 
@@ -183,7 +155,6 @@ fn host_in(handle: AnyWindowHandle, cx: &mut App) -> Option<Host> {
         .flatten()
 }
 
-/// ペインを持つ画面の中で、`bot` を出しているペイン。フォーカスのあるペインから見る。
 fn pane_with(panes: &MainView, bot: &str, cx: &App) -> Option<PaneId> {
     let focus = panes.layout.focus();
     let mut all = panes.layout.panes();
@@ -192,9 +163,7 @@ fn pane_with(panes: &MainView, bot: &str, cx: &App) -> Option<PaneId> {
         .find(|p| panes.pane_bot(*p, cx).is_some_and(|b| b.id == bot))
 }
 
-/// `bot` を出している場所。
 fn find(bot: &str, cx: &mut App) -> Option<(AnyWindowHandle, Host, Option<PaneId>)> {
-    // 最近手前に出したウィンドウから見る
     let mut windows: Vec<AnyWindowHandle> = cx
         .try_global::<Shared>()
         .map(|s| s.0.read(cx).windows().collect())
@@ -232,8 +201,6 @@ fn find(bot: &str, cx: &mut App) -> Option<(AnyWindowHandle, Host, Option<PaneId
     None
 }
 
-/// `host` のペイン `pane`（`None` ならチャット）を手前に出し、入力欄にフォーカスを移す。
-/// `put` があれば、先にそのペインに bot `put` を出す。
 fn bring(
     handle: AnyWindowHandle,
     host: Host,
@@ -241,7 +208,6 @@ fn bring(
     put: Option<&str>,
     cx: &mut App,
 ) {
-    // 閉じたあとのウィンドウなら、出す先がない
     let _ = handle.update(cx, |_, window, cx| {
         window.activate_window();
         match (host, pane) {
@@ -275,8 +241,6 @@ fn bring(
     });
 }
 
-/// 左のメニューで bot を押した。出ているペインがあればそこへ移り、なければ選択中のペインで
-/// その bot に替える。選択中のペインもなければ、`from` のウィンドウのチャットで開く。
 pub fn open_bot(bot: &str, from: AnyWindowHandle, cx: &mut App) {
     if let Some((handle, host, pane)) = find(bot, cx) {
         bring(handle, host, pane, None, cx);
@@ -287,7 +251,6 @@ pub fn open_bot(bot: &str, from: AnyWindowHandle, cx: &mut App) {
         .and_then(|s| s.0.read(cx).current(cx).cloned());
     if let Some(seen) = current {
         if let Some(host) = host_in(seen.window, cx) {
-            // 分けたペインのウィンドウなのに、ペインがなくなっていたら、チャットで開く
             let pane = seen.pane.filter(|_| !matches!(host, Host::Chat(_, None)));
             bring(seen.window, host, pane, Some(bot), cx);
             return;

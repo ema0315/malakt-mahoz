@@ -1,5 +1,3 @@
-// Markdown を HTML にする。リンクと画像はサイトの URL に書き換え、行き先がないものは
-// エラーとして集める（呼ぶ側が全部まとめてビルドを止める）。
 import fs from 'node:fs';
 import path from 'node:path';
 import { unified } from 'unified';
@@ -28,7 +26,6 @@ export interface Heading {
 }
 
 export interface Section {
-	/** 見出しの ID。ページの最初の部分は空 */
 	id: string;
 	heading: string;
 	text: string;
@@ -42,11 +39,8 @@ export interface Rendered {
 	sections: Section[];
 }
 
-/** リンクの行き先を決めるための、サイト全体の表 */
 export interface LinkTable {
-	/** リポジトリの中のパス（docs/repeat.md）→ サイトの URL（/docs/repeat） */
 	pages: Map<string, string>;
-	/** リポジトリの中のパス → その文書の見出しの ID */
 	anchors: Map<string, Set<string>>;
 }
 
@@ -54,7 +48,6 @@ export function parse(md: string): MdRoot {
 	return unified().use(remarkParse).use(remarkGfm).parse(md) as MdRoot;
 }
 
-/** GitHub と同じ規則で、文書の見出しの ID を全部出す（rehype-slug と同じ） */
 export function headingIds(md: string): Set<string> {
 	const slugger = new GithubSlugger();
 	const ids = new Set<string>();
@@ -74,10 +67,6 @@ function decode(s: string): string {
 
 export type Target = 'html' | 'markdown';
 
-/**
- * from（リポジトリの中のパス）に書いたリンクを、サイトの URL にする。
- * target が markdown なら、文書のページは .md の URL にする。行き先がなければ null と理由。
- */
 export function resolveHref(
 	href: string,
 	from: string,
@@ -112,7 +101,6 @@ export function resolveHref(
 	return { url: `${REPO_URL}/${kind}/main/${repoPath}${hash ? `#${hash}` : ''}`, external: true };
 }
 
-/** README などに書いた画像のパス（リポジトリの中）を、サイトの URL と大きさにする */
 export function imageInfo(repoPath: string): { url: string; width: number; height: number } | null {
 	if (!repoPath.startsWith('docs/images/')) return null;
 	const abs = path.join(ROOT, repoPath);
@@ -138,7 +126,6 @@ function img(src: string, alt: string, size: { width: number; height: number }, 
 	};
 }
 
-/** リンクと画像を書き換え、表を囲み、見出しと検索の区切りを集める */
 function rehypeSite(opts: { from: string; table: LinkTable; errors: string[]; out: { headings: Heading[]; sections: Section[] }; title: string }) {
 	return (tree: HRoot) => {
 		visit(tree, 'element', (node: Element, index, parent) => {
@@ -164,7 +151,6 @@ function rehypeSite(opts: { from: string; table: LinkTable; errors: string[]; ou
 					opts.errors.push(`${opts.from}: 画像がありません: ${src}`);
 					return;
 				}
-				// ライトとダークの対があれば、サイトのテーマで切り替える
 				const dark = repoPath.replace(/-light(\.\w+)$/, '-dark$1');
 				const darkInfo = dark !== repoPath ? imageInfo(dark) : null;
 				const replacement: Element = darkInfo
@@ -180,7 +166,6 @@ function rehypeSite(opts: { from: string; table: LinkTable; errors: string[]; ou
 			}
 		});
 
-		// 表を横に送れる枠で囲む。リンクを書き換えたあとに別に回す（囲んだ所で中を飛ばすと、表の中のリンクを書き換えられない）
 		visit(tree, 'element', (node: Element, index, parent) => {
 			if (node.tagName === 'table' && parent && index !== undefined) {
 				parent.children[index] = {
@@ -193,11 +178,9 @@ function rehypeSite(opts: { from: string; table: LinkTable; errors: string[]; ou
 			}
 		});
 
-		// 題の H1 は本文に入れない（ページが別に出す）
 		const h1 = tree.children.findIndex((n) => n.type === 'element' && n.tagName === 'h1');
 		if (h1 >= 0) tree.children.splice(h1, 1);
 
-		// 見出しと、検索の区切り（H2・H3 ごと）
 		let current: Section = { id: '', heading: opts.title, text: '' };
 		const sections: Section[] = [current];
 		for (const node of tree.children) {
@@ -216,16 +199,11 @@ function rehypeSite(opts: { from: string; table: LinkTable; errors: string[]; ou
 	};
 }
 
-/** 文字を数えて切る（バイトでは切らない） */
 export function clip(s: string, n: number): string {
 	const chars = Array.from(s);
 	return chars.length > n ? chars.slice(0, n).join('') + '…' : s;
 }
 
-/**
- * Markdown を HTML にする。最初の H1 は題として抜き出し、本文には入れない。
- * errors に、行き先のないリンクと画像を足す。
- */
 export async function render(md: string, from: string, table: LinkTable, errors: string[]): Promise<Rendered> {
 	const tree = parse(md);
 	let title = '';
@@ -236,7 +214,6 @@ export async function render(md: string, from: string, table: LinkTable, errors:
 	if (firstPara) description = clip(mdToString(firstPara).replace(/\s+/g, ' ').trim(), 120);
 
 	const out = { headings: [] as Heading[], sections: [] as Section[] };
-	// H1 も入れたまま slug を振る（GitHub と同じ数え方にして、#見出し のリンクをそろえる）。H1 は rehypeSite で抜く
 	const processor = unified()
 		.use(remarkRehype)
 		.use(rehypeSlug)

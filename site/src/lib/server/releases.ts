@@ -1,4 +1,3 @@
-// GitHub Releases を、ビルドのときに 1 回だけ読む。読めなければビルドを止める。
 import { REPO } from '#lib/nav.js';
 import { render, type LinkTable } from './markdown';
 
@@ -33,7 +32,6 @@ interface ApiRelease {
 let cache: Promise<Release[]> | null = null;
 
 export function getReleases(): Promise<Release[]> {
-	// コミットの前の確認（.githooks/site）だけが skip にする。公開するビルドでは読む
 	if (process.env.MALAKT_SITE_RELEASES === 'skip') return Promise.resolve([]);
 	if (!cache) {
 		cache = load();
@@ -67,7 +65,6 @@ async function load(): Promise<Release[]> {
 	}
 	if (!res.ok) throw new Error(`GitHub Releases を読めませんでした（${api}）: HTTP ${res.status}`);
 	const list = (await res.json()) as ApiRelease[];
-	// リリースの本文の中のリンクは、どれも外のリンクとして扱う
 	const table: LinkTable = { pages: new Map(), anchors: new Map() };
 	const out: Release[] = [];
 	const problems: string[] = [];

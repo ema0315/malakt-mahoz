@@ -51,7 +51,6 @@ def sky(night):
     else:
         img = gradient((38, 120, 214), (176, 216, 248), 0.9)
         cloud, tone, amount = noise(3), (255, 255, 255), 0.95
-    # 雲は下のほうに多く、上は晴れている
     rise = np.linspace(0.25, 1.0, H)[:, None]
     alpha = np.clip((cloud - 0.5) * 4.2, 0, 1) * rise * amount
     return blend(img, tone, alpha)
@@ -68,7 +67,6 @@ def forest(night):
     ys = np.arange(H)[:, None]
     for i, color in enumerate(layers):
         rng = np.random.default_rng(20 + i)
-        # 稜線に、木の先のとがりを重ねる
         ridge = noise(40 + i, octaves=3, base=3)[0] * 150
         period = 34 - i * 4
         phase = rng.random() * period
@@ -77,7 +75,6 @@ def forest(night):
         top = H * (0.42 + i * 0.13) + ridge - (1 - spike) * (46 + i * 16) * height
         inside = (ys >= top[None, :]).astype(np.float32)
         img = blend(img, color, inside)
-        # 奥の層ほど霧がかかる
         haze = np.clip(1 - (ys - top[None, :]) / 220, 0, 1) * inside * (0.34 - i * 0.07)
         img = blend(img, mist, np.clip(haze, 0, 1))
     return img
@@ -93,10 +90,8 @@ def dusk(night):
         glow, cloud_tone, amount = (255, 226, 170), (236, 132, 120), 0.7
         hills = [(120, 80, 110), (66, 44, 76)]
     ys = np.arange(H)[:, None]
-    # 地平線の近くが明るい
     low = np.clip(1 - np.abs(ys - H * 0.74) / (H * 0.3), 0, 1) ** 2 * 0.7 + np.zeros((H, W))
     img = blend(img, glow, low)
-    # 横に長い雲
     rng = np.random.default_rng(11)
     grid = rng.random((40, 9)).astype(np.float32)
     streak = np.asarray(Image.fromarray((grid * 255).astype(np.uint8)).resize((W, H), Image.BICUBIC)) / 255.0

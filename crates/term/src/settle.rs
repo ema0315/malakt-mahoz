@@ -1,14 +1,3 @@
-//! シェルが終わる直前の出力を落とさないための PTY の包み。
-//!
-//! alacritty は、PTY から読んだ分を、端末の画面のロックが取れてから解釈する。
-//! ロックを待つ間にもう一度読み、シェルが閉じたあとの PTY が `EIO` を返すと、
-//! 読み終えていた分を解釈しないまま捨てる。画面を描いている最中にシェルが終わると、
-//! 最後の出力（`echo last-words; exit 3` の行）が出ないまま消える。
-//! Linux では、閉じたあとの `EIO` を「もう読むものがない」（0 バイト）として返し、
-//! 読み終えていた分をロックが取れてから解釈させる。
-//!
-//! 読んだ分は、別のプロセスの写し（[`crate::Terminal::watch`]）にもそのまま渡す。
-
 use std::io;
 use std::sync::{Arc, Mutex};
 
@@ -26,7 +15,6 @@ impl Pty {
         #[cfg(target_os = "linux")]
         {
             let mut inner = inner;
-            // 同じ PTY を指す 2 つ目の口。登録は元の口のまま、読むのはこちらで行う
             let reader = Reader {
                 inner: inner.reader().try_clone()?,
                 taps,
@@ -44,7 +32,6 @@ impl Pty {
     }
 }
 
-/// 読んだ分を渡す先（別のプロセスの写し）。番号ごとに 1 つ。
 #[derive(Default)]
 pub struct Taps(Mutex<Vec<(u64, Tap)>>);
 
@@ -68,18 +55,14 @@ impl Taps {
     }
 }
 
-/// PTY の読み口。Linux では、閉じたあとの `EIO` を読み終わり（0 バイト）として返す。
-/// 読んだ分は [`Taps`] にも渡す。
 pub struct Reader {
     #[cfg(target_os = "linux")]
     inner: std::fs::File,
-    /// 包んでいる PTY の読み口。[`Pty::reader`] で毎回指し直す（`Pty` が動いても指す先がずれない）。
     #[cfg(not(target_os = "linux"))]
     inner: *mut <tty::Pty as EventedReadWrite>::Reader,
     taps: Arc<Taps>,
 }
 
-// SAFETY: 指す先は同じ `Pty` が持つ読み口で、`Pty` と一緒に同じスレッドへ移る
 #[cfg(not(target_os = "linux"))]
 unsafe impl Send for Reader {}
 
@@ -90,7 +73,6 @@ impl io::Read for Reader {
             Err(err) if err.raw_os_error() == Some(libc::EIO) => Ok(0),
             other => other,
         };
-        // SAFETY: `Pty::reader` で、`Pty` が持つ読み口を指し直してから読む
         #[cfg(not(target_os = "linux"))]
         let read = unsafe { (*self.inner).read(buf) };
         let read = read?;
@@ -111,7 +93,6 @@ impl EventedReadWrite for Pty {
         event: Event,
         mode: PollMode,
     ) -> io::Result<()> {
-        // SAFETY: 包んでいる PTY の約束をそのまま引き継ぐ
         unsafe { self.inner.register(poll, event, mode) }
     }
 

@@ -1,5 +1,3 @@
-//! メモリの中のサーバー（テスト用）。
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -7,25 +5,15 @@ use crate::{Changes, Object, Server, WriteError};
 
 #[derive(Debug, Default)]
 pub struct Memory {
-    /// href → (ETag, ics)
     pub objects: BTreeMap<String, (String, String)>,
-    /// 版の番号。変わるたびに 1 進む。
     version: u64,
-    /// (版, href)。消したものも残す。
     log: Vec<(u64, String)>,
-    /// 差分（sync-collection）を出せる。
     pub delta: bool,
-    /// 前の印を受け付けない（印が古くなったサーバーのまね）。印なしで全部を返す。
     pub expired: bool,
-    /// つながらない。
     pub offline: bool,
-    /// 書き込めない。
     pub read_only: bool,
-    /// 書いたときに ETag を返さない（中身を整え直すサーバーのまね）。
     pub no_etag: bool,
-    /// 書いた中身をサーバーが整え直す。
     pub rewrite: Option<fn(&str) -> String>,
-    /// 呼ばれた操作（`put /a.ics` など）。
     pub calls: Vec<String>,
 }
 
@@ -43,13 +31,11 @@ impl Memory {
         format!("\"{}\"", self.version)
     }
 
-    /// サーバーの側で書く（ほかの人の変更のまね）。
     pub fn edit(&mut self, href: &str, ics: &str) {
         let etag = self.bump(href);
         self.objects.insert(href.to_owned(), (etag, ics.to_owned()));
     }
 
-    /// サーバーの側で消す。
     pub fn remove(&mut self, href: &str) {
         self.objects.remove(href);
         self.bump(href);
@@ -176,7 +162,6 @@ impl Server for Memory {
     }
 }
 
-/// ほかのスレッドと分け合うメモリのサーバー（アプリのテスト用）。
 #[derive(Debug, Clone, Default)]
 pub struct Shared(pub Arc<Mutex<Memory>>);
 

@@ -1,12 +1,3 @@
-//! AI bot。名前・インストラクション・アイコン・色・動きを持ち、いくつでも作れる。
-//!
-//! 会話はどれか 1 つの bot と話す。bot のインストラクションは、その bot の会話の最初の指示に入る。
-//! bot は 1 つ以上ある（最初の版のデータベースを開くと「AI bot」が 1 つできる。最後の 1 つは消せない）。
-//!
-//! bot のうち 1 つがメインの bot。bot を決めていない仕事（タスクの整理、コメントからの更新、
-//! 定期チェック、繰り返しと定時タスクの AI への指示、bot を選んでいない会話）は、メインの bot がする。
-//! 選んでいなければ、並びの最初の bot がメイン。
-
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
@@ -14,35 +5,22 @@ use crate::model::{new_id, now_ms, Id};
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
-/// メインの bot の ID を置く設定のキー。
 pub const MAIN_BOT_SETTING: &str = "ai.bot.main";
-/// インストラクションの長さの上限。
 pub const MAX_INSTRUCTIONS_CHARS: usize = 8000;
-/// 名前の長さの上限。
 pub const MAX_NAME_CHARS: usize = 40;
-/// 覚えたことの長さの上限。あふれたら古いものから消す。
 pub const MAX_MEMORY_CHARS: usize = 4000;
-/// 名前を付けずに足した bot の名前。
 pub const NEW_BOT_NAME: &str = "新しい bot";
-/// アイコンを選んでいない bot のアイコン。
 pub const DEFAULT_BOT_ICON: &str = "bot";
 
-/// bot のアイコンの動き。考えている間と、会話が空のときに動く。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Motion {
-    /// 動かない。
     Still,
-    /// 上下にゆっくり浮く。
     #[default]
     Float,
-    /// 跳ねる。
     Bounce,
-    /// 左右に傾く。
     Sway,
-    /// 回る。
     Spin,
-    /// 大きくなったり小さくなったりする。
     Pulse,
 }
 
@@ -87,53 +65,41 @@ impl Motion {
 pub struct AiBot {
     pub id: Id,
     pub name: String,
-    /// この bot への指示。会話の最初の指示に入る。
     #[serde(default)]
     pub instructions: String,
-    /// アイコンの名前（ワークスペースと同じもの）。`None` なら [`DEFAULT_BOT_ICON`]。
     #[serde(default)]
     pub icon: Option<String>,
-    /// アイコンの色（ワークスペースと同じ色の名前）。`None` なら文字と同じ色。
     #[serde(default)]
     pub color: Option<String>,
     #[serde(default)]
     pub motion: Motion,
-    /// bot が会話で覚えたこと（好みや直されたこと）。1 行に 1 つ。
     #[serde(default)]
     pub memory: String,
     pub position: i64,
     pub created_at: i64,
     pub updated_at: i64,
-    /// 毎日この時刻（`HH:MM`、手元の時刻）に、bot から声をかける。`None` なら声をかけない。
     #[serde(default)]
     pub check_in: Option<String>,
 }
 
 impl AiBot {
-    /// 出すアイコンの名前。
     pub fn icon_name(&self) -> &str {
         self.icon.as_deref().unwrap_or(DEFAULT_BOT_ICON)
     }
 
-    /// 覚えたことを 1 行ずつ。
     pub fn memories(&self) -> impl Iterator<Item = &str> {
         self.memory.lines().filter(|l| !l.trim().is_empty())
     }
 }
 
-/// bot の書き換え。`None` の項目は変えない。
 #[derive(Debug, Clone, Default)]
 pub struct BotPatch {
     pub name: Option<String>,
     pub instructions: Option<String>,
-    /// `Some(None)` でアイコンを最初のものに戻す。
     pub icon: Option<Option<String>>,
-    /// `Some(None)` で色を外す。
     pub color: Option<Option<String>>,
     pub motion: Option<Motion>,
-    /// 覚えたことを丸ごと置き換える。
     pub memory: Option<String>,
-    /// `Some(None)` で声かけをやめる。
     pub check_in: Option<Option<String>>,
 }
 
@@ -199,7 +165,6 @@ fn clean_color(color: Option<&str>) -> Result<Option<String>> {
     }
 }
 
-/// 声かけの時刻を `HH:MM` に整える。空なら声をかけない。
 fn clean_check_in(time: Option<&str>) -> Result<Option<String>> {
     let Some(time) = time.map(str::trim).filter(|t| !t.is_empty()) else {
         return Ok(None);
@@ -220,7 +185,6 @@ fn clean_check_in(time: Option<&str>) -> Result<Option<String>> {
     }
 }
 
-/// 覚えたことを 1 行ずつに整え、上限を超えたら古い行（上）から消す。
 fn clean_memory(text: &str) -> String {
     let lines: Vec<String> = normalize(text)
         .lines()
@@ -239,7 +203,6 @@ fn clean_memory(text: &str) -> String {
     lines[keep..].join("\n")
 }
 
-/// 取り込む bot を整えて確かめる。
 pub(crate) fn clean(bot: &AiBot) -> Result<AiBot> {
     if bot.id.is_empty() {
         return Err(Error::Invalid("bot の ID が空です".into()));
@@ -255,7 +218,6 @@ pub(crate) fn clean(bot: &AiBot) -> Result<AiBot> {
     })
 }
 
-/// ID が同じものは上書きし、なければ足す（インポート用）。
 pub(crate) fn save(conn: &Connection, bot: &AiBot) -> Result<()> {
     conn.prepare_cached(&format!(
         "INSERT INTO ai_bots({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
@@ -282,7 +244,6 @@ pub(crate) fn save(conn: &Connection, bot: &AiBot) -> Result<()> {
 }
 
 impl Store {
-    /// すべての bot。並びは足した順。
     pub fn ai_bots(&self) -> Result<Vec<AiBot>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {COLUMNS} FROM ai_bots ORDER BY position, id"
@@ -299,7 +260,6 @@ impl Store {
             .ok_or_else(|| Error::NotFound(format!("bot {id}")))
     }
 
-    /// メインの bot。選んだ bot がなければ（選んでいない、消した）、並びの最初の bot。
     pub fn main_ai_bot(&self) -> Result<AiBot> {
         let chosen = self.setting(MAIN_BOT_SETTING)?;
         if let Some(bot) = chosen.and_then(|id| self.ai_bot(&id).ok()) {
@@ -311,14 +271,12 @@ impl Store {
             .ok_or_else(|| Error::NotFound("bot".into()))
     }
 
-    /// メインの bot を決める。
     pub fn set_main_ai_bot(&mut self, id: &str) -> Result<AiBot> {
         let bot = self.ai_bot(id)?;
         self.set_setting(MAIN_BOT_SETTING, Some(id))?;
         Ok(bot)
     }
 
-    /// ID の bot。なければ（bot を決めていない、消した bot の会話など）メインの bot。
     pub fn ai_bot_or_main(&self, id: Option<&str>) -> Result<AiBot> {
         if let Some(bot) = id.and_then(|id| self.ai_bot(id).ok()) {
             return Ok(bot);
@@ -326,7 +284,6 @@ impl Store {
         self.main_ai_bot()
     }
 
-    /// bot を足す。名前が空なら「新しい bot」にする。
     pub fn create_ai_bot(&mut self, name: &str, instructions: &str) -> Result<AiBot> {
         let name = if name.trim().is_empty() {
             NEW_BOT_NAME.to_owned()
@@ -387,7 +344,6 @@ impl Store {
         Ok(bot)
     }
 
-    /// 覚えたことを 1 つ足す。同じものがあれば足さない。上限を超えたら古いものから消す。
     pub fn remember_ai_bot(&mut self, id: &str, fact: &str) -> Result<AiBot> {
         let fact = normalize_line(fact);
         if fact.is_empty() {
@@ -411,7 +367,6 @@ impl Store {
         )
     }
 
-    /// 覚えたことを 1 つ消す。`fact` と同じ行を消す。
     pub fn forget_ai_bot(&mut self, id: &str, fact: &str) -> Result<AiBot> {
         let fact = normalize_line(fact);
         let bot = self.ai_bot(id)?;
@@ -431,7 +386,6 @@ impl Store {
         )
     }
 
-    /// bot を消す。最後の 1 つは消せない。
     pub fn delete_ai_bot(&mut self, id: &str) -> Result<()> {
         let bot = self.ai_bot(id)?;
         let count: i64 = self
@@ -448,7 +402,6 @@ impl Store {
         Ok(())
     }
 
-    /// bot の並びを変える。`ids` の順にする（ない ID は後ろに残す）。
     pub fn reorder_ai_bots(&mut self, ids: &[String]) -> Result<()> {
         let all = self.ai_bots()?;
         let mut order: Vec<&str> = Vec::new();
@@ -527,7 +480,6 @@ mod tests {
         );
         assert_eq!(set(&mut store, Some("")).unwrap().check_in, None);
 
-        // 声かけの通知は、同じ鍵では 1 回だけ。押すと開く会話を持つ
         assert!(store
             .add_bot_check_in_notice("AI bot から", "今日は 2 件です", "chat-1", "check:1")
             .unwrap());
@@ -622,7 +574,6 @@ mod tests {
                 .unwrap();
         }
         assert!(last.memory.chars().count() <= MAX_MEMORY_CHARS);
-        // 新しいものが残る
         assert!(last.memory.ends_with(&format!("{line}5")));
         assert!(!last.memory.contains("これに反する一"));
     }
@@ -670,19 +621,15 @@ mod tests {
         let mut s = Store::open_in_memory().unwrap();
         let first = s.ai_bots().unwrap().remove(0);
         let helper = s.create_ai_bot("helper", "").unwrap();
-        // 選んでいなければ最初の bot
         assert_eq!(s.main_ai_bot().unwrap().id, first.id);
         assert_eq!(s.ai_bot_or_main(None).unwrap().id, first.id);
         assert_eq!(s.set_main_ai_bot(&helper.id).unwrap().id, helper.id);
         assert_eq!(s.main_ai_bot().unwrap().id, helper.id);
-        // bot を決めていない仕事と、もうない bot の仕事はメインの bot。決めてあればその bot
         assert_eq!(s.ai_bot_or_main(None).unwrap().id, helper.id);
         assert_eq!(s.ai_bot_or_main(Some("nope")).unwrap().id, helper.id);
         assert_eq!(s.ai_bot_or_main(Some(&first.id)).unwrap().id, first.id);
-        // ない bot はメインにできず、メインは変わらない
         assert!(matches!(s.set_main_ai_bot("nope"), Err(Error::NotFound(_))));
         assert_eq!(s.main_ai_bot().unwrap().id, helper.id);
-        // メインの bot を消すと、最初の bot がメインになる。消したのを元に戻すと、メインに戻る
         s.undo_mark().unwrap();
         s.delete_ai_bot(&helper.id).unwrap();
         s.undo_mark().unwrap();

@@ -1,9 +1,3 @@
-//! タスクとワークスペースの全体の標準（設定の「タスク」「ワークスペース」のページ）。
-//!
-//! どれも 1 つの値を 1 つの設定のキーに持つ。変えるときは変えた値のキーだけを書くので、
-//! 別のウィンドウや AI が同時にほかの値を変えても、古い値で上書きしない。標準の値はキーごと消す。
-//! 何も変えていなければ、今までと同じ動きになる。
-
 use serde::Serialize;
 
 use crate::model::*;
@@ -23,14 +17,11 @@ const WS_AI_ICON: &str = "workspace.ai_icon";
 const STATS_PERIOD: &str = "stats.period";
 const STATS_WEEK: &str = "stats.week";
 
-/// 新しいタスクの担当。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NewAssignee {
-    /// 自分
     #[default]
     Me,
-    /// 担当なし
     Nobody,
 }
 
@@ -56,7 +47,6 @@ impl NewAssignee {
     }
 }
 
-/// 新しいタスクの期限（追加した日から数える）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NewDue {
@@ -92,7 +82,6 @@ impl NewDue {
         }
     }
 
-    /// `today`（`YYYY-MM-DD`）に追加したときの期限。
     pub fn date(self, today: &str) -> Option<String> {
         let days = match self {
             NewDue::None => return None,
@@ -104,20 +93,14 @@ impl NewDue {
     }
 }
 
-/// 設定の「タスク」のページの値。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TaskPrefs {
-    /// 新しいタスクの状態（未着手か進行中）。
     pub status: Status,
-    /// 新しいタスクの優先度（0 / 1 / 5 / 9）。
     pub priority: u8,
     pub assignee: NewAssignee,
     pub due: NewDue,
-    /// ホーム・すべてのタスクで追加したタスクを入れるワークスペース。`None` は未所属。
     pub workspace_id: Option<Id>,
-    /// 一覧の追加行で選んだ状態・優先度・担当を覚える。
     pub remember_quick: bool,
-    /// 担当者全員が自分の分を完了にしたら、タスクも完了にする。
     pub all_done_completes: bool,
 }
 
@@ -135,7 +118,6 @@ impl Default for TaskPrefs {
     }
 }
 
-/// 「タスク」のページの 1 つの値の変更。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskPref {
     Status(Status),
@@ -147,12 +129,9 @@ pub enum TaskPref {
     AllDoneCompletes(bool),
 }
 
-/// 設定の「ワークスペース」のページの値。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WorkspacePrefs {
-    /// 新しいワークスペースを先頭に追加する（標準は末尾）。
     pub new_first: bool,
-    /// 名前を付けたら AI がアイコンを選ぶ。
     pub ai_icon: bool,
 }
 
@@ -165,30 +144,24 @@ impl Default for WorkspacePrefs {
     }
 }
 
-/// 「ワークスペース」のページの 1 つの値の変更。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkspacePref {
     NewFirst(bool),
     AiIcon(bool),
 }
 
-/// 設定の「タスク」のページの「統計」の値（所要時間の基準は [`crate::timing::BASIS_SETTING`]）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StatsPrefs {
-    /// 統計を開いたときの期間。
     pub period: Period,
-    /// 週ごとのグラフの区切り。
     pub week: WeekStart,
 }
 
-/// 「統計」の 1 つの値の変更。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatsPref {
     Period(Period),
     Week(WeekStart),
 }
 
-/// 新しいタスクに選べる状態。
 pub const NEW_STATUSES: [Status; 2] = [Status::NeedsAction, Status::InProcess];
 
 fn flag(value: Option<String>, standard: bool) -> bool {
@@ -199,13 +172,11 @@ fn flag(value: Option<String>, standard: bool) -> bool {
     }
 }
 
-/// 標準と同じならキーを消す。
 fn flag_value(on: bool, standard: bool) -> Option<&'static str> {
     (on != standard).then_some(if on { "1" } else { "0" })
 }
 
 impl Store {
-    /// 「タスク」のページの値。読めない値や、消えたワークスペースは標準に戻して返す。
     pub fn task_prefs(&self) -> Result<TaskPrefs> {
         let standard = TaskPrefs::default();
         let status = self
@@ -241,7 +212,6 @@ impl Store {
         })
     }
 
-    /// 「タスク」のページの値を 1 つ変える。
     pub fn set_task_pref(&mut self, pref: &TaskPref) -> Result<TaskPrefs> {
         let standard = TaskPrefs::default();
         match pref {
@@ -284,7 +254,6 @@ impl Store {
         self.task_prefs()
     }
 
-    /// 「ワークスペース」のページの値。
     pub fn workspace_prefs(&self) -> Result<WorkspacePrefs> {
         let standard = WorkspacePrefs::default();
         Ok(WorkspacePrefs {
@@ -293,7 +262,6 @@ impl Store {
         })
     }
 
-    /// 「ワークスペース」のページの値を 1 つ変える。
     pub fn set_workspace_pref(&mut self, pref: WorkspacePref) -> Result<WorkspacePrefs> {
         let standard = WorkspacePrefs::default();
         match pref {
@@ -307,7 +275,6 @@ impl Store {
         self.workspace_prefs()
     }
 
-    /// 「統計」の値。
     pub fn stats_prefs(&self) -> Result<StatsPrefs> {
         let standard = StatsPrefs::default();
         Ok(StatsPrefs {
@@ -322,7 +289,6 @@ impl Store {
         })
     }
 
-    /// 「統計」の値を 1 つ変える。
     pub fn set_stats_pref(&mut self, pref: StatsPref) -> Result<StatsPrefs> {
         let standard = StatsPrefs::default();
         match pref {
@@ -336,9 +302,6 @@ impl Store {
         self.stats_prefs()
     }
 
-    /// 画面でタスクを追加するときの下書き。「タスク」のページの標準を入れ、
-    /// ワークスペースの既定値（担当・期限・優先度・ラベル・説明）があればそちらを使う。
-    /// `today` は追加した日（`YYYY-MM-DD`）。
     pub fn new_task_draft(
         &self,
         workspace_id: Option<&str>,
@@ -429,7 +392,6 @@ mod tests {
                 all_done_completes: false,
             }
         );
-        // 1 つ変えても、ほかの値は変わらない（別の場所で変えた値を上書きしない）
         s.set_task_pref(&TaskPref::Priority(9)).unwrap();
         let after = s.task_prefs().unwrap();
         assert_eq!(after.priority, 9);
@@ -440,7 +402,6 @@ mod tests {
             },
             saved
         );
-        // 標準に戻すとキーが消える
         let standard = TaskPrefs::default();
         for change in [
             TaskPref::Status(standard.status),
@@ -569,7 +530,6 @@ mod tests {
         chosen.priority = 9;
         s.remember_quick(None, &chosen).unwrap();
         assert_eq!(s.setting("quick_choice:").unwrap(), None);
-        // オンに戻すと、前に覚えた値をまた使う
         s.set_task_pref(&TaskPref::RememberQuick(true)).unwrap();
         assert_eq!(s.quick_draft(Some(&ws.id)).unwrap().priority, 1);
     }
@@ -611,7 +571,6 @@ mod tests {
             .map(|w| w.name)
             .collect();
         assert_eq!(names, vec![top.name, first.name.clone(), last.name]);
-        // サブワークスペースも同じ親の中で先頭
         let a = s.create_workspace(Some(&first.id), "a").unwrap();
         let b = s.create_workspace(Some(&first.id), "b").unwrap();
         let subs: Vec<Id> = s

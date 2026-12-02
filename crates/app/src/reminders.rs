@@ -1,8 +1,3 @@
-//! OS のリマインダーとの連携。
-//!
-//! macOS は「リマインダー」、Windows は期限の時刻に出る通知の予約。標準はオフで、
-//! 設定のメニューで選んだときだけ動く。データが変わるたびと 1 分ごとに、OS の側を合わせる。
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,32 +8,24 @@ pub use malakt_reminders::Target;
 
 use crate::db::{self, Db};
 
-/// OS の側を合わせる関数。答えが出るまで戻らないので、裏のスレッドで呼ぶ。
 pub type Run = Arc<dyn Fn(Snapshot, Vec<Link>) -> Result<Outcome, String> + Send + Sync>;
 
-/// OS への入口。テストでは差し替える。
 pub struct Reminders {
-    /// この OS での連携の相手。なければ、設定のメニューに出さない。
     pub target: Option<Target>,
     pub run: Run,
 }
 
 impl Global for Reminders {}
 
-/// 連携の進み具合。すべてのウィンドウで共有する。
 pub struct Mirror {
     db: Entity<Db>,
     running: bool,
-    /// 合わせている間に、もう一度合わせる必要が出た。
     again: bool,
-    /// 始められなかった（許可がないなど）。設定を選び直すまで、やり直さない。
     stopped: bool,
-    /// 最後に合わせたときの「あってほしいもの」。同じなら、データの変更では合わせ直さない。
     last: Option<Snapshot>,
     _watch: Subscription,
 }
 
-/// 連携で失敗したこと。画面に出す。
 pub struct Failed(pub SharedString);
 
 impl EventEmitter<Failed> for Mirror {}
@@ -51,7 +38,6 @@ pub fn shared(cx: &App) -> Entity<Mirror> {
     cx.global::<Shared>().0.clone()
 }
 
-/// 設定のメニューに出す文。この OS に連携の相手がなければ `None`。
 pub fn menu_label(cx: &App) -> Option<&'static str> {
     let on = enabled(cx);
     Some(match (cx.global::<Reminders>().target?, on) {
@@ -62,7 +48,6 @@ pub fn menu_label(cx: &App) -> Option<&'static str> {
     })
 }
 
-/// 「設定」の通知に出す、連携のスイッチの名前。この OS に連携する先がなければ `None`。
 pub fn setting_label(cx: &App) -> Option<&'static str> {
     Some(match cx.global::<Reminders>().target? {
         Target::Reminders => "リマインダーと連携",
@@ -70,7 +55,6 @@ pub fn setting_label(cx: &App) -> Option<&'static str> {
     })
 }
 
-/// 「リマインダー」アプリと同期できる OS か（macOS）。設定の「連携と同期」のアカウントに出す。
 pub fn is_app(cx: &App) -> bool {
     cx.global::<Reminders>().target == Some(Target::Reminders)
 }
@@ -83,8 +67,6 @@ pub fn enabled(cx: &App) -> bool {
         .unwrap_or(false)
 }
 
-/// 本物の OS のリマインダーにつなぐ。アプリの起動のときに 1 回呼ぶ。
-/// テストが OS のリマインダーに触らないよう、[`init`] だけではつながない。
 pub fn connect_system(cx: &mut App) {
     cx.set_global(Reminders {
         target: malakt_reminders::target(),
@@ -109,7 +91,6 @@ pub fn init(cx: &mut App) {
         last: None,
     });
     cx.set_global(Shared(sync.clone()));
-    // 起動したときと、そのあと 1 分ごとに、OS の側で完了にされたものを受け取る
     let weak = sync.downgrade();
     cx.spawn(async move |cx| loop {
         if weak.update(cx, |this, cx| this.request(true, cx)).is_err() {
@@ -122,7 +103,6 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-/// 連携を始める・解除する。解除すると、このアプリが OS に作ったものを消す。
 pub fn set_enabled(on: bool, cx: &mut App) -> malakt_core::Result<()> {
     shared(cx).update(cx, |sync, _| sync.stopped = false);
     db::shared(cx).update(cx, |db, cx| {
@@ -133,7 +113,6 @@ pub fn set_enabled(on: bool, cx: &mut App) -> malakt_core::Result<()> {
 }
 
 impl Mirror {
-    /// OS の側を合わせる。`poll` は、データが変わっていなくても OS の側を見に行く。
     pub fn request(&mut self, poll: bool, cx: &mut Context<Self>) {
         if self.stopped || cx.global::<Reminders>().target.is_none() {
             return;
@@ -178,7 +157,6 @@ impl Mirror {
             .spawn(async move { run(snapshot, links) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            // 終了の途中なら、受け取る相手がもういない
             let _ = this.update(cx, |this, cx| this.finish(wanted, result, cx));
         })
         .detach();
@@ -194,7 +172,6 @@ impl Mirror {
         let outcome = match result {
             Ok(outcome) => outcome,
             Err(error) => {
-                // 始められなかった。設定をオフに戻して、理由を出す
                 self.stopped = true;
                 self.again = false;
                 let saved = self.db.update(cx, |db, cx| {
@@ -231,7 +208,6 @@ impl Mirror {
                     s.set_task_status(id, status)
                 }) {
                     Ok(_) => changed = true,
-                    // 合わせている間に消されたタスクは、次の回でリマインダーも消える
                     Err(malakt_core::Error::NotFound(_)) => {}
                     Err(error) => errors.push(error.to_string()),
                 }
@@ -241,19 +217,16 @@ impl Mirror {
             }
             changed
         });
-        // 失敗したものがあるときは、次の回にやり直す
         self.last = errors.is_empty().then_some(wanted);
         if !errors.is_empty() {
             cx.emit(Failed(failure_text(&errors).into()));
         }
-        // 完了を受け取ったときは、データの変更の知らせでもう一度合わせる
         if std::mem::take(&mut self.again) && !changed {
             self.request(false, cx);
         }
     }
 }
 
-/// 失敗を 1 行にまとめる。いくつもあるときは、最初の 1 つと件数だけを出す。
 fn failure_text(errors: &[String]) -> String {
     match errors {
         [only] => format!("リマインダーに反映できませんでした。{only}"),

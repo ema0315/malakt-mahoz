@@ -1,5 +1,3 @@
-//! 本物のサーバーとのやり取り（HTTPS、Basic 認証）。呼んだスレッドを止めるので、画面のスレッドからは呼ばない。
-
 use std::time::Duration;
 
 use base64::Engine;
@@ -10,11 +8,9 @@ use crate::{Changes, Object, Server, WriteError};
 const DAV: &str = "DAV:";
 const CALDAV: &str = "urn:ietf:params:xml:ns:caldav";
 const TIMEOUT: Duration = Duration::from_secs(30);
-/// multiget 1 回で読む数。
 const FETCH_CHUNK: usize = 100;
 const MAX_REDIRECTS: usize = 5;
 
-/// サーバーで見つけたカレンダー。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
     pub href: String,
@@ -22,23 +18,16 @@ pub struct Found {
     pub read_only: bool,
 }
 
-/// アカウントを調べた結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Discovery {
-    /// 調べた結果たどり着いたサーバーの URL（以後の基準）。
     pub base: String,
-    /// 自分を表す URI（担当者の自分を見分けるのに使う）。
     pub addresses: Vec<String>,
-    /// タスクを入れられるカレンダー。
     pub calendars: Vec<Found>,
-    /// サーバーが教えたアカウントの名前（Notion のワークスペースの名前など）。
-    /// あれば、入れたユーザー名の代わりに使う。
     pub user: Option<String>,
 }
 
 pub struct Http {
     agent: ureq::Agent,
-    /// href を URL にするときの基準。
     base: String,
     auth: String,
 }
@@ -50,7 +39,6 @@ struct Reply {
     body: String,
 }
 
-/// `scheme://host[:port]`。
 fn origin(url: &str) -> &str {
     let after = url.find("://").map_or(0, |i| i + 3);
     match url[after..].find('/') {
@@ -59,8 +47,6 @@ fn origin(url: &str) -> &str {
     }
 }
 
-/// リダイレクトの行き先にパスワードを送ってよいか。同じサーバーと、同じサーバーの http から https へは
-/// 進む。https から http へと、ほかのサーバーへは、パスワードを送らずに止める。
 fn check_redirect(from: &str, to: &str) -> Result<(), String> {
     let host = |u: &str| {
         origin(u)
@@ -85,7 +71,6 @@ fn check_redirect(from: &str, to: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `href` を `base` からの URL にする。
 pub fn resolve(base: &str, href: &str) -> String {
     let href = href.trim();
     if href.starts_with("http://") || href.starts_with("https://") {
@@ -101,7 +86,6 @@ pub fn resolve(base: &str, href: &str) -> String {
     format!("{dir}{href}")
 }
 
-/// 同じサーバーの URL はパスにする（サーバーが返す href と同じ形にそろえる）。
 fn to_href(base: &str, url: &str) -> String {
     let o = origin(base);
     match url.strip_prefix(o) {
@@ -142,17 +126,14 @@ fn text(node: Node) -> String {
         .to_owned()
 }
 
-/// `HTTP/1.1 200 OK` の 200。
 fn status_code(node: Option<Node>) -> Option<u16> {
     let t = text(node?);
     t.split_whitespace().nth(1)?.parse().ok()
 }
 
-/// multistatus の 1 件。
 struct Entry<'a> {
     href: String,
     status: Option<u16>,
-    /// 200 で返った prop の中身。
     props: Vec<Node<'a, 'a>>,
 }
 
@@ -224,7 +205,6 @@ impl Http {
         resolve(&self.base, href)
     }
 
-    /// 送る。リダイレクトはメソッドと中身を変えずにたどる。最後にたどり着いた URL も返す。
     fn send(
         &self,
         method: &str,
@@ -313,7 +293,6 @@ impl Http {
         Ok(reply)
     }
 
-    /// アカウントを調べる。`url` は、サーバーの URL か、CalDAV の URL。
     pub fn discover(url: &str, username: &str, password: &str) -> Result<Discovery, String> {
         let url = url.trim();
         let url = if url.contains("://") {
@@ -322,7 +301,6 @@ impl Http {
             format!("https://{url}")
         };
         let mut http = Http::new(&url, username, password);
-        // 1. 自分のプリンシパル。入れた URL で見つからなければ /.well-known/caldav（RFC 6764）
         let mut principal = None;
         let mut last_error = None;
         for candidate in [url.clone(), format!("{}/.well-known/caldav", origin(&url))] {
@@ -356,7 +334,6 @@ impl Http {
         let principal = principal.ok_or_else(|| {
             last_error.unwrap_or_else(|| "CalDAV のサーバーが見つかりません".into())
         })?;
-        // 2. カレンダーの置き場と、自分の URI
         let (reply, _) = http.propfind(
             &principal,
             "0",
@@ -382,7 +359,6 @@ impl Http {
             .filter(|a| !a.is_empty())
             .collect();
         addresses.push(principal.clone());
-        // 3. カレンダーの一覧
         let home = resolve(&principal, &home);
         let (reply, _) = http.propfind(
             &home,
@@ -401,7 +377,6 @@ impl Http {
             if !is_calendar {
                 continue;
             }
-            // 入れられるものの一覧がなければ、何でも入れられる
             let todo = e
                 .prop(CALDAV, "supported-calendar-component-set")
                 .is_none_or(|set| {
@@ -484,11 +459,9 @@ impl Server for Http {
         match reply.status {
             207 => {}
             401 => return Err(describe(401)),
-            // 印が古くなった（RFC 6578 3.2）。最初から読み直す
             403 | 409 if token.is_some() && reply.body.contains("valid-sync-token") => {
                 return self.changes(calendar, None);
             }
-            // 差分を出せないサーバー
             _ => {
                 return Ok(Changes::Full {
                     all: self.list_all(calendar)?,
@@ -512,7 +485,6 @@ impl Server for Http {
                 changed.push((href, etag));
             }
         }
-        // 印なしの返事は、今あるもの全部（RFC 6578 3.4）
         if token.is_none() {
             return Ok(Changes::Reset {
                 token: new_token,

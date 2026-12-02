@@ -1,38 +1,20 @@
-//! GitHub・GitLab などの Git ホスティング・Slack のリンクを、アプリ内ブラウザのログインで読む。
-//!
-//! `gh` や Slack CLI で読めなかったときの、もう 1 つの読み方。ここではページの場所と、
-//! ページの中で動かすスクリプト、その結果の読み方だけを作る。ページを開くのはアプリの側。
-//!
-//! スクリプトは結果を `window.__malaktRead` に置き、アプリは [`POLL`] で置かれるまで見に行く
-//! （ブラウザの部品は、通信を待つスクリプトの結果を返さない）。
-
 use serde_json::Value;
 
 use crate::{forge, github, slack};
 
-/// AI に渡すページの文字の上限。
 pub const MAX_CHARS: usize = 20_000;
 
-/// 結果が置かれたかを見るスクリプト。
 pub const POLL: &str = "JSON.stringify(window.__malaktRead || null)";
 
-/// Slack にログインしたブラウザが、ワークスペースごとのログインを置いている場所。
-/// ここを開いて、ページの中から Slack の API を呼ぶ（軽いページなので、Slack の画面は起動しない）。
 const SLACK_PAGE: &str = "https://app.slack.com/robots.txt";
 
-/// 1 回の読み取り。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Read {
-    /// 開くページ。
     pub url: String,
-    /// 読み込みが終わったあとに、ページの中で 1 回動かすスクリプト。
     pub script: String,
-    /// 読み込みが終わったあと、ページが中身を並べ終わるのを待つか。
-    /// ページの中身を読まない（API を呼ぶだけの）ときは待たない。
     pub settle: bool,
 }
 
-/// GitHub のページを開いて、本文の文字を読む。
 pub fn github(link: &github::Link) -> Read {
     Read {
         url: link.url(),
@@ -56,7 +38,6 @@ const GITHUB_SCRIPT: &str = r##"(() => {
   };
 })()"##;
 
-/// GitLab などの Git ホスティングと Subversion（http / https のもの）のページを開いて、本文の文字を読む。
 pub fn forge(link: &forge::Link) -> Read {
     Read {
         url: link.url(),
@@ -75,10 +56,8 @@ const FORGE_SCRIPT: &str = r##"(() => {
   };
 })()"##;
 
-/// ログインのページのパス（GitLab、Gitea / Forgejo、Bitbucket Data Center）。
 const SIGN_IN_PATHS: [&str; 4] = ["/users/sign_in", "/user/login", "/login", "/session"];
 
-/// Git ホスティングのページを読んだ結果を、AI に渡す文章にする。
 pub fn forge_text(link: &forge::Link, page: &Value) -> Result<String, String> {
     let text = |key: &str| page.get(key).and_then(Value::as_str).unwrap_or_default();
     let (url, title, body) = (text("url"), text("title"), text("text").trim());
@@ -94,7 +73,6 @@ pub fn forge_text(link: &forge::Link, page: &Value) -> Result<String, String> {
             })
             .unwrap_or_default()
     };
-    // ログインのために、別のホスト（Atlassian や Microsoft のログイン）へ移った
     if host(url) != host(&link.url()) {
         return Err(signed_out);
     }
@@ -120,8 +98,6 @@ pub fn forge_text(link: &forge::Link, page: &Value) -> Result<String, String> {
     Ok(out)
 }
 
-/// Slack のメッセージとスレッドを、ブラウザのログインで Slack の API から読む。
-/// 返ってくる JSON は Slack CLI と同じ形なので、[`slack::Link::format_response`] で読める。
 pub fn slack(link: &slack::Link) -> Read {
     let params: Vec<[String; 2]> = link
         .api_params()
@@ -141,7 +117,6 @@ pub fn slack(link: &slack::Link) -> Read {
     }
 }
 
-/// ログインの印（トークン）はページの外に出さない。ページの中で API を呼び、返事だけを置く。
 const SLACK_SCRIPT: &str = r#"(() => {
   const finish = (value) => { window.__malaktRead = Object.assign({ done: true }, value); };
   try {
@@ -169,9 +144,7 @@ const SLACK_SCRIPT: &str = r#"(() => {
   }
 })()"#;
 
-/// [`POLL`] の結果。まだ置かれていなければ `None`。
 pub fn parse_poll(raw: &str) -> Option<Value> {
-    // スクリプトの結果は、文字列を JSON にしたもの（さらに JSON の文字列に包まれる）
     let value = match serde_json::from_str::<Value>(raw).ok()? {
         Value::String(text) => serde_json::from_str(&text).ok()?,
         value => value,
@@ -179,7 +152,6 @@ pub fn parse_poll(raw: &str) -> Option<Value> {
     (value.get("done").and_then(Value::as_bool) == Some(true)).then_some(value)
 }
 
-/// GitHub のページを読んだ結果を、AI に渡す文章にする。
 pub fn github_text(link: &github::Link, page: &Value) -> Result<String, String> {
     let text = |key: &str| page.get(key).and_then(Value::as_str).unwrap_or_default();
     let signed_in = page.get("signedIn").and_then(Value::as_bool) == Some(true);
@@ -216,7 +188,6 @@ pub fn github_text(link: &github::Link, page: &Value) -> Result<String, String> 
     Ok(out)
 }
 
-/// Slack の API をページの中から呼んだ結果を、AI に渡す文章にする。
 pub fn slack_text(
     link: &slack::Link,
     page: &Value,
@@ -313,7 +284,6 @@ mod tests {
         assert_eq!(parse_poll(r#""{\"done\":false}""#), None);
         let done = parse_poll(r#""{\"done\":true,\"body\":\"x\"}""#).unwrap();
         assert_eq!(done["body"], "x");
-        // 部品によっては、包まずに返す
         assert!(parse_poll(r#"{"done":true}"#).is_some());
     }
 

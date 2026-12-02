@@ -1,11 +1,3 @@
-//! ほかのタスク管理ツール（Notion・Redmine・Backlog・ClickUp・Slack）からの取り込み。
-//!
-//! - ファイル（CSV、Notion の「Markdown & CSV」の zip）は、拡張子ではなく中身で形式を見分ける
-//! - 読めない行が 1 つでもあれば、何も取り込まずに、読めなかった行を全部挙げてエラーにする
-//! - 取り込んだものは、元のサービスの ID（[`Origin`]）を残す。同じものをもう一度取り込んでも、
-//!   新しいタスクは作らない（取り込み済みとして数える）
-//! - 元の URL が分かるものは、タスクの URL 欄に入れる
-
 mod csv;
 mod fields;
 mod notion;
@@ -28,12 +20,9 @@ use crate::{Error, Result, Store};
 
 pub use csv::decode;
 
-/// 1 回に取り込めるタスクの数。壊れたファイルでデータベースを膨らませないため。
 pub const MAX_ITEMS: usize = 20_000;
-/// 読むファイルの大きさの上限。
 pub const MAX_FILE_BYTES: u64 = 200 * 1024 * 1024;
 
-/// 取り込み元のサービス。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
@@ -42,9 +31,7 @@ pub enum Source {
     Backlog,
     #[serde(rename = "clickup")]
     ClickUp,
-    /// Slack のリマインダー
     SlackReminder,
-    /// Slack リストの項目
     SlackList,
 }
 
@@ -84,7 +71,6 @@ impl Source {
         }
     }
 
-    /// ファイルから取り込めるサービス。
     pub fn from_file(self) -> bool {
         matches!(
             self,
@@ -92,37 +78,28 @@ impl Source {
         )
     }
 
-    /// サーバーの URL を入れると、チケットの URL を作れるサービス（CSV に URL がないもの）。
     pub fn needs_base_url(self) -> bool {
         matches!(self, Source::Redmine | Source::Backlog)
     }
 }
 
-/// 取り込んだタスクが、どのサービスのどれから来たか。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Origin {
-    /// [`Source::as_str`]。サーバーが分かるときは `redmine:ホスト名` のようにホスト名を付ける
     pub source: String,
-    /// 元のサービスでの ID（Redmine のチケット番号、Backlog の課題キーなど）
     pub key: String,
     pub task_id: Id,
 }
 
-/// 取り込む 1 件のコメント。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ItemComment {
     pub author: String,
     pub body: String,
-    /// 書いた時刻（ミリ秒）。分からなければ取り込んだ時刻。
     pub at: Option<i64>,
 }
 
-/// 取り込む 1 件。ファイルの 1 行や、API の 1 件。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Item {
-    /// 元のサービスでの ID。重複を見分けるのに使う
     pub key: String,
-    /// 何行目か（ファイルのとき）。エラーの文に出す
     pub line: Option<usize>,
     pub title: String,
     pub description: String,
@@ -131,20 +108,16 @@ pub struct Item {
     pub start: Option<String>,
     pub due: Option<String>,
     pub percent: u8,
-    /// 親の `key`
     pub parent: Option<String>,
-    /// 担当者の名前
     pub assignees: Vec<String>,
     pub categories: Vec<String>,
     pub urls: Vec<String>,
     pub comments: Vec<ItemComment>,
 }
 
-/// 読んだ取り込みの中身。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Batch {
     pub source: Source,
-    /// サーバーのホスト名（分かるときだけ）。重複を見分けるときに、ほかのサーバーと分ける
     pub host: Option<String>,
     pub items: Vec<Item>,
 }
@@ -158,21 +131,15 @@ impl Batch {
     }
 }
 
-/// 取り込みの結果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
-    /// 新しく作ったタスク
     pub added: usize,
-    /// 前に取り込んだので作らなかったタスク
     pub skipped: usize,
-    /// 新しく足した担当者の名前
     pub people: Vec<String>,
-    /// 作ったタスクの id（取り込んだ順）
     pub task_ids: Vec<Id>,
 }
 
 impl Report {
-    /// 画面やツールの答えに出す文。
     pub fn summary(&self, source: Source) -> String {
         let mut text = format!(
             "{} から {} 件のタスクを取り込みました",
@@ -196,16 +163,12 @@ impl Report {
     }
 }
 
-/// ファイルを読むときの指定。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileOptions {
-    /// 決めた取り込み元。`None` なら中身で見分ける
     pub source: Option<Source>,
-    /// Redmine・Backlog のサーバーの URL。チケットの URL を作るのに使う
     pub base_url: Option<String>,
 }
 
-/// ファイルを読んで、取り込む中身にする。形式は中身で見分ける。
 pub fn read_file(path: impl AsRef<Path>, options: &FileOptions) -> Result<Batch> {
     let path = path.as_ref();
     let size = std::fs::metadata(path)?.len();
@@ -226,7 +189,6 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-/// ファイルの中身を読む。`name` はエラーの文に出すファイル名。
 pub fn read_bytes(bytes: &[u8], name: &str, options: &FileOptions) -> Result<Batch> {
     if options.source.is_some_and(|s| !s.from_file()) {
         return Err(Error::Invalid(format!(
@@ -271,7 +233,6 @@ pub fn read_bytes(bytes: &[u8], name: &str, options: &FileOptions) -> Result<Bat
     Ok(batch)
 }
 
-/// サーバーの URL を `https://host/path` の形にする（末尾の `/` なし）。
 pub fn clean_base_url(input: &str) -> Result<String> {
     let input = input.trim().trim_end_matches('/');
     let url = if input.contains("://") {
@@ -287,7 +248,6 @@ pub fn clean_base_url(input: &str) -> Result<String> {
     Ok(url)
 }
 
-/// URL のホスト名。
 pub fn host_of(url: &str) -> Option<String> {
     let rest = url.split_once("://")?.1;
     let host = rest.split(['/', '?', '#']).next()?;
@@ -295,7 +255,6 @@ pub fn host_of(url: &str) -> Option<String> {
     (!host.is_empty() && !host.contains(char::is_whitespace)).then(|| host.to_lowercase())
 }
 
-/// 読めなかった行を、まとめて 1 つのエラーにする。
 pub(crate) fn problems_error(name: &str, problems: &[String]) -> Error {
     const SHOWN: usize = 20;
     let mut text = format!("「{name}」の次の行を読めませんでした。何も取り込んでいません。");
@@ -309,7 +268,6 @@ pub(crate) fn problems_error(name: &str, problems: &[String]) -> Error {
     Error::Invalid(text)
 }
 
-/// 状態の名前（サービスの標準の名前と、よくある書き方）を、このアプリの状態にする。
 pub fn status_of(raw: &str) -> Status {
     let s = normalize_line(raw).to_lowercase();
     if s.is_empty() {
@@ -359,11 +317,9 @@ pub fn status_of(raw: &str) -> Status {
     if CANCELLED.iter().any(|k| s.contains(k)) {
         Status::Cancelled
     } else if s.starts_with("未") || s.starts_with("not ") || s.contains("処理済") {
-        // Backlog の「処理済み」は、完了の前の確認待ち
         if s.contains("処理済") {
             return Status::InProcess;
         }
-        // 「未完了」「not done」は完了ではない
         Status::NeedsAction
     } else if DONE.iter().any(|k| s.contains(k)) {
         Status::Completed
@@ -374,14 +330,12 @@ pub fn status_of(raw: &str) -> Status {
     }
 }
 
-/// 優先度の名前を、1（最高）〜 9（最低）にする。読めなければ 0（なし）。
 pub fn priority_of(raw: &str) -> u8 {
     let s = normalize_line(raw).to_lowercase();
     if s.is_empty() {
         return 0;
     }
     if let Ok(n) = s.parse::<u8>() {
-        // ClickUp は 1 = Urgent … 4 = Low
         return match n {
             1 => 1,
             2 => 3,
@@ -417,7 +371,6 @@ pub fn priority_of(raw: &str) -> u8 {
     }
 }
 
-/// 担当者の欄を名前に分ける。`[a, b]` のような括弧と、`、` `;` の区切りも読む。
 pub fn split_names(raw: &str) -> Vec<String> {
     let s = normalize_line(raw);
     let s = s.trim().trim_start_matches('[').trim_end_matches(']');
@@ -431,23 +384,16 @@ pub fn split_names(raw: &str) -> Vec<String> {
     names
 }
 
-/// 値を読めなかった。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unreadable;
 
-/// 日付や日時を `YYYY-MM-DD` か `YYYY-MM-DD HH:MM` にする。空なら `Ok(None)`、読めなければ `Err`。
-///
-/// 読む書き方: `2024-05-01`、`2024-05-01T10:00:00Z`、`2024/5/1 10:00`、`2024年5月1日`、
-/// `May 1, 2024`、`Wednesday, May 1st 2024`、`1 May 2024`、ミリ秒か秒の UNIX 時刻。
 pub fn date_of(raw: &str) -> std::result::Result<Option<String>, Unreadable> {
     let s = normalize_line(raw);
     let s = s.trim().trim_start_matches('@').trim();
     if s.is_empty() {
         return Ok(None);
     }
-    // 範囲（Notion の `A → B`）なら始まりを読む。終わりは [`range_of`] で
     let s = s.split('→').next().unwrap_or(s).trim();
-    // タイムゾーンの注記 `(GMT+9)` は外す
     let s = match s.find('(') {
         Some(i) => s[..i].trim(),
         None => s,
@@ -465,7 +411,6 @@ pub fn date_of(raw: &str) -> std::result::Result<Option<String>, Unreadable> {
         .ok_or(Unreadable)
 }
 
-/// 範囲（`A → B`）の終わり。範囲でなければ `None`。
 pub fn range_end(raw: &str) -> std::result::Result<Option<String>, Unreadable> {
     match raw.split_once('→') {
         Some((_, end)) => date_of(end),
@@ -483,7 +428,6 @@ fn join_date(y: i32, m: u32, d: u32, time: Option<(u32, u32)>) -> Option<String>
     })
 }
 
-/// `10:00`、`10:00:00`、`10:00 AM`、`午後3:00` を時と分にする。
 fn time_of(s: &str) -> Option<(u32, u32)> {
     let s = s.trim().trim_start_matches(['T', ' ']);
     if s.is_empty() {
@@ -511,7 +455,6 @@ fn time_of(s: &str) -> Option<(u32, u32)> {
     Some((h, m))
 }
 
-/// `2024-05-01`、`2024/5/1`、`2024.5.1`、`2024年5月1日` と、その後の時刻。
 fn numeric_date(s: &str) -> Option<String> {
     let bytes: Vec<char> = s.chars().collect();
     let mut nums: Vec<u32> = Vec::new();
@@ -539,7 +482,6 @@ fn numeric_date(s: &str) -> Option<String> {
     }
     let rest: String = bytes[i..].iter().collect();
     let rest = rest.trim();
-    // `Z` や `+09:00` の付いた ISO 8601 の日時は、この PC の時刻にする
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&s.replace(' ', "T")) {
         let local = dt.with_timezone(&chrono::Local);
         return join_date(
@@ -564,7 +506,6 @@ fn numeric_date(s: &str) -> Option<String> {
     join_date(nums[0] as i32, nums[1], nums[2], time)
 }
 
-/// `May 1, 2024`、`Wednesday, May 1st 2024 10:00 am`、`1 May 2024`。
 fn english_date(s: &str) -> Option<String> {
     const MONTHS: [&str; 12] = [
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
@@ -608,7 +549,6 @@ fn english_date(s: &str) -> Option<String> {
     join_date(year, month, day, time)
 }
 
-/// 進捗（`50`、`50%`、`0.5`）を 0〜100 にする。
 pub fn percent_of(raw: &str) -> std::result::Result<u8, Unreadable> {
     let s = normalize_line(raw);
     let s = s.trim().trim_end_matches('%').trim();
@@ -627,14 +567,11 @@ pub fn percent_of(raw: &str) -> std::result::Result<u8, Unreadable> {
     Ok(v.round() as u8)
 }
 
-/// 1 行の文字列の、タグの区切り。
 pub fn split_tags(raw: &str) -> Vec<String> {
     split_names(raw)
 }
 
 impl Store {
-    /// 取り込みの中身を `workspace_id`（`None` はどこにも入れない）に入れる。
-    /// 全部入れるか、何も入れないか（1 つのトランザクション）。
     pub fn import_batch(&mut self, workspace_id: Option<&str>, batch: &Batch) -> Result<Report> {
         if batch.items.len() > MAX_ITEMS {
             return Err(Error::Invalid(format!(
@@ -655,7 +592,6 @@ impl Store {
         let actor = self.actor.clone();
         let now = now_ms();
 
-        // 担当者は、このワークスペースで使える同じ名前の人。いなければ足す
         let usable = |p: &Person| {
             p.workspace_ids.is_empty()
                 || root
@@ -801,7 +737,6 @@ impl Store {
             };
             tasks.push((task, item));
         }
-        // 親子が輪になっていたら、輪を切る（先に出てきたほうを親のないタスクにする）
         let parent_of: HashMap<Id, Option<Id>> = tasks
             .iter()
             .map(|(t, _)| (t.id.clone(), t.parent_id.clone()))
@@ -872,7 +807,6 @@ impl Store {
         Ok(report)
     }
 
-    /// 取り込んだタスクの元（エクスポート用）。
     pub fn import_origins(&self) -> Result<Vec<Origin>> {
         let mut stmt = self
             .conn
@@ -887,7 +821,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// タスクの元。取り込んだものでなければ `None`。
     pub fn task_origin(&self, task_id: &str) -> Result<Option<Origin>> {
         Ok(self
             .conn
@@ -906,7 +839,6 @@ impl Store {
     }
 }
 
-/// エクスポートの取り込みで、元の記録を入れる。
 pub(crate) fn save_origin(conn: &rusqlite::Connection, o: &Origin) -> rusqlite::Result<usize> {
     conn.prepare_cached(
         "INSERT OR REPLACE INTO import_keys(source, key, task_id) VALUES (?1, ?2, ?3)",

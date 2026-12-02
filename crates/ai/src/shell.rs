@@ -1,9 +1,3 @@
-//! コマンドの実行。出力を 1 行ずつ受け取り、途中で強制終了できる。
-//!
-//! AI のコマンドが動くシェルは [`Shell`] で 1 つに決める。ユーザーが今開いているターミナルの
-//! タブのシェル、AI のタブなら設定で選んだシェル（選んでいなければ、Windows は PowerShell、
-//! macOS と Linux は bash）。
-
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
@@ -11,31 +5,23 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-/// 実行するコマンド。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Spec {
     pub program: String,
     pub args: Vec<String>,
-    /// 画面に出す形。
     pub display: String,
-    /// 画面でコマンドの前に出す印（`PS>` や `$`）。空なら `$`。
     pub mark: String,
     pub env: Vec<(String, String)>,
     pub cwd: Option<PathBuf>,
-    /// 標準入力に流す文字。なければ、標準入力は閉じておく。
     pub stdin: Option<String>,
-    /// 裏で動かす重い仕事（エージェントの CLI）。CPU とディスクの優先度を下げて動かし、
-    /// アプリやほかのアプリの操作を先にする。子のプロセス（ビルドなど）にも引き継がれる。
     pub background: bool,
 }
 
 impl Spec {
-    /// 標準のシェル（[`Shell::standard`]）に 1 行のコマンドを渡す。
     pub fn shell(command: &str) -> Self {
         Shell::standard().spec(command)
     }
 
-    /// シェルを通さずに、プログラムと引数をそのまま渡す。
     pub fn direct(program: &str, args: Vec<String>) -> Self {
         let display = std::iter::once(program)
             .chain(args.iter().map(String::as_str))
@@ -50,32 +36,20 @@ impl Spec {
     }
 }
 
-/// WSL の中で、ログインシェルを起こす前に優先度を下げる行。WSL の中のプロセスには、
-/// Windows の側の優先度が届かない。`nice` は CPU、`ionice` はディスク（best-effort のいちばん下）。
-/// 下げられなくても（`ionice` がないなど）、そのまま動かす。
 const WSL_BACKGROUND: &str =
     "renice -n 10 -p $$ >/dev/null 2>&1\nionice -c 2 -n 7 -p $$ >/dev/null 2>&1\n";
 
-/// WSL の中で動かすコマンドを入れる環境変数。引数にすると、`wsl.exe` を通る間に引用符が崩れる。
 const ENV_COMMAND: &str = "MALAKT_MAHOZ_COMMAND";
 
-/// AI のコマンドが動くシェル。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Shell {
-    /// PowerShell。`legacy` は Windows に最初から入っている Windows PowerShell 5.1。
     PowerShell { program: String, legacy: bool },
-    /// Windows のコマンドプロンプト（cmd.exe）。
     Cmd,
-    /// WSL のディストリビューションの中の、その人のログインシェル。
     Wsl { distro: String },
-    /// bash・zsh・sh などの、macOS と Linux のシェル。`program` は場所か名前。
     Unix { program: String },
 }
 
 impl Shell {
-    /// 設定でシェルを選んでいないときのシェル。Windows は PowerShell（PowerShell 7 が入っていれば
-    /// それ、なければ Windows PowerShell）、macOS と Linux は bash（なければ sh）。
-    /// アプリが動いている間は変えない（AI への指示が会話の途中で変わらないように）。
     pub fn standard() -> Self {
         static STANDARD: std::sync::OnceLock<Shell> = std::sync::OnceLock::new();
         STANDARD
@@ -107,7 +81,6 @@ impl Shell {
         }
     }
 
-    /// ターミナルのタブのシェル（[`malakt_term::Profile`]）と同じシェル。
     pub fn of_profile(profile: &malakt_term::Profile) -> Self {
         if profile.kind == malakt_term::profile::Kind::Wsl {
             return Self::Wsl {
@@ -134,7 +107,6 @@ impl Shell {
         }
     }
 
-    /// 画面と AI に見せる名前。
     pub fn label(&self) -> String {
         match self {
             Self::PowerShell { legacy: false, .. } => "PowerShell 7".into(),
@@ -145,7 +117,6 @@ impl Shell {
         }
     }
 
-    /// [`Shell::spec`] と同じ。CPU とディスクの優先度を下げて動かす（[`Spec::background`]）。
     pub fn background_spec(&self, command: &str) -> Spec {
         let mut spec = self.spec(command);
         spec.background = true;
@@ -155,7 +126,6 @@ impl Shell {
         spec
     }
 
-    /// 同じシェルを開くターミナルのプロファイルの名前（[`malakt_term::Profile::id`]）。
     pub fn profile_id(&self) -> String {
         match self {
             Self::PowerShell { legacy: false, .. } => "pwsh".into(),
@@ -166,7 +136,6 @@ impl Shell {
         }
     }
 
-    /// 短い名前。タブとメニューに出す。
     pub fn name(&self) -> String {
         match self {
             Self::PowerShell { legacy: false, .. } => "PowerShell".into(),
@@ -177,7 +146,6 @@ impl Shell {
         }
     }
 
-    /// 入力の行の頭に出すプロンプト。`dir` は今の場所。
     pub fn prompt(&self, dir: &str) -> String {
         match self {
             Self::PowerShell { .. } => format!("PS {dir}>"),
@@ -186,7 +154,6 @@ impl Shell {
         }
     }
 
-    /// AI に伝える、このシェルの書き方。
     pub fn guide(&self) -> String {
         match self {
             Self::PowerShell { legacy: false, .. } => {
@@ -222,7 +189,6 @@ impl Shell {
         }
     }
 
-    /// 画面に出すコマンドの行の頭（`PS>`、`>`、`$`）。
     pub fn mark(&self) -> &'static str {
         match self {
             Self::PowerShell { .. } => "PS>",
@@ -231,16 +197,13 @@ impl Shell {
         }
     }
 
-    /// WSL の中で動くか。WSL の中の `cd` は、アプリでは扱えない。
     pub fn is_wsl(&self) -> bool {
         matches!(self, Self::Wsl { .. })
     }
 
-    /// 1 行のコマンドを、このシェルで動かす形にする。
     pub fn spec(&self, command: &str) -> Spec {
         let (program, args, env, stdin) = match self {
             Self::PowerShell { program, .. } => {
-                // 引用符が Windows の引数の書き方で崩れないよう、スクリプトは Base64 で渡す
                 let args = [
                     "-NoLogo",
                     "-NoProfile",
@@ -272,7 +235,6 @@ impl Shell {
                     .map(|a| (*a).to_owned())
                     .collect(),
                 vec![(ENV_COMMAND.to_owned(), command.to_owned())],
-                // その人のログインシェル（zsh など）に、設定（PATH）を読ませて動かす
                 Some(format!(
                     "exec \"${{SHELL:-bash}}\" -lic \"${ENV_COMMAND}\"\n"
                 )),
@@ -296,7 +258,6 @@ impl Shell {
     }
 }
 
-/// シェルの場所から、名前（`/bin/zsh` なら `zsh`）。
 fn unix_name(program: &str) -> String {
     std::path::Path::new(program)
         .file_name()
@@ -304,8 +265,6 @@ fn unix_name(program: &str) -> String {
         .unwrap_or_else(|| program.to_owned())
 }
 
-/// PowerShell に渡すスクリプト。出力を UTF-8 にし、進み具合の表示を止め、
-/// 失敗したら終了コードを返す（外のコマンドの終了コードはそのまま）。
 fn powershell_script(command: &str) -> String {
     format!(
         "$ProgressPreference = 'SilentlyContinue'\n\
@@ -315,7 +274,6 @@ fn powershell_script(command: &str) -> String {
     )
 }
 
-/// PowerShell の `-EncodedCommand` の形（UTF-16LE を Base64 にしたもの）。
 fn encode_powershell(script: &str) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
@@ -340,11 +298,9 @@ fn encode_powershell(script: &str) -> String {
 pub enum Event {
     Stdout(String),
     Stderr(String),
-    /// 終了。シグナルで止まったときは `None`。
     Exit(Option<i32>),
 }
 
-/// 実行中のコマンド。
 #[derive(Debug, Clone)]
 pub struct Handle {
     pid: u32,
@@ -352,14 +308,11 @@ pub struct Handle {
 }
 
 impl Handle {
-    /// コマンドがもう終わったか。
     pub fn is_done(&self) -> bool {
         self.done.load(Ordering::SeqCst)
     }
 
-    /// 強制終了する。コマンドが起こした子のプロセスも止める。
     pub fn kill(&self) -> std::io::Result<()> {
-        // 終わったあとの pid は、別のプロセスに使い回されているかもしれない
         if self.done.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -368,7 +321,6 @@ impl Handle {
             c.args(["/PID", &self.pid.to_string(), "/T", "/F"]);
             c
         } else {
-            // 自分のプロセスグループを持たせてあるので、グループごと止める
             let mut c = Command::new("kill");
             c.args(["-KILL", "--", &format!("-{}", self.pid)]);
             c
@@ -387,7 +339,6 @@ impl Handle {
 fn hide_window(command: &mut Command, background: bool) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    // 子のプロセスにも引き継がれる（親が BELOW_NORMAL なら、子の標準も BELOW_NORMAL）
     const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
     command.creation_flags(if background {
         CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
@@ -399,7 +350,6 @@ fn hide_window(command: &mut Command, background: bool) {
 #[cfg(not(windows))]
 fn hide_window(_: &mut Command, _: bool) {}
 
-/// 起こしたプロセスのディスクの優先度を「低」にする（タスク マネージャーの「I/O 優先度」）。
 #[cfg(windows)]
 fn lower_io(child: &std::process::Child) {
     use std::os::windows::io::AsRawHandle;
@@ -415,7 +365,6 @@ fn lower_io(child: &std::process::Child) {
         ) -> i32;
     }
     let low = IO_PRIORITY_LOW;
-    // 下げられなくても、CPU の優先度は下がっていて、仕事はそのまま進む
     let _ = unsafe {
         NtSetInformationProcess(
             child.as_raw_handle(),
@@ -429,17 +378,13 @@ fn lower_io(child: &std::process::Child) {
 #[cfg(not(windows))]
 fn lower_io(_: &std::process::Child) {}
 
-/// 自分（起こしたばかりの子のプロセス）の CPU とディスクの優先度を下げる。子の子にも引き継がれる。
-/// `fork` と `exec` の間で呼ぶので、システムコールだけを使う。
 #[cfg(unix)]
 fn lower_self() {
-    // 下げられなくても、仕事はそのまま進む（優先度が下がらないだけ）
     unsafe {
         libc::setpriority(libc::PRIO_PROCESS, 0, 10);
     }
     #[cfg(target_os = "linux")]
     unsafe {
-        // best-effort（2）のいちばん下（7）
         const IOPRIO_WHO_PROCESS: libc::c_long = 1;
         const IOPRIO_BEST_EFFORT_LOWEST: libc::c_long = (2 << 13) | 7;
         libc::syscall(
@@ -451,7 +396,6 @@ fn lower_self() {
     }
     #[cfg(target_os = "macos")]
     unsafe {
-        // ディスクは「utility」（バックグラウンドの仕事の決まり）
         const IOPOL_TYPE_DISK: libc::c_int = 0;
         const IOPOL_SCOPE_PROCESS: libc::c_int = 0;
         const IOPOL_UTILITY: libc::c_int = 4;
@@ -466,7 +410,6 @@ fn lower_self() {
     }
 }
 
-/// Windows のコマンドが出力に使う文字コード（日本語の Windows なら 932）。
 #[cfg(windows)]
 fn oem_code_page() -> u32 {
     #[link(name = "kernel32")]
@@ -481,8 +424,6 @@ fn oem_code_page() -> u32 {
     65001
 }
 
-/// コマンドの出力 1 行を文字列にする。UTF-8 として読めればそのまま、読めなければ
-/// `code_page`（Windows の cmd や古いコマンドが使う Shift_JIS など）として読む。
 fn decode(line: &[u8], code_page: u32) -> String {
     if let Ok(text) = std::str::from_utf8(line) {
         return text.to_owned();
@@ -494,7 +435,6 @@ fn decode(line: &[u8], code_page: u32) -> String {
         950 => "big5".to_owned(),
         874 | 1250..=1258 => format!("windows-{code_page}"),
         866 => "ibm866".to_owned(),
-        // そのほかは、読めるところまで出す
         _ => return String::from_utf8_lossy(line).into_owned(),
     };
     match encoding_rs::Encoding::for_label(label.as_bytes()) {
@@ -518,8 +458,6 @@ fn pump(reader: impl Read, mut emit: impl FnMut(String)) {
     }
 }
 
-/// PATH から、実行するファイルを探す。`exts` は、名前に足して試す拡張子（Windows の PATHEXT）。
-/// Windows の `gh` は `gh.exe` とは限らず、`gh.cmd` のこともある。
 fn find_program(
     name: &str,
     dirs: &[PathBuf],
@@ -540,7 +478,6 @@ fn find_program(
     })
 }
 
-/// 起こすプログラム。Windows では PATH（`path`）と PATHEXT から探し、`.cmd` や `.bat` も見つける。
 fn program_path(program: &str, path: Option<&std::ffi::OsStr>) -> PathBuf {
     if !cfg!(windows) {
         return program.into();
@@ -557,14 +494,11 @@ fn program_path(program: &str, path: Option<&std::ffi::OsStr>) -> PathBuf {
     find_program(program, &dirs, &exts, |path| path.is_file()).unwrap_or_else(|| program.into())
 }
 
-/// 引数を足す。Windows の cmd に渡す 1 行は、cmd の書き方のまま渡す。
-/// ふつうに渡すと `"` が `\"` に書き換わり、cmd はそれを読めないので、引用符を含むコマンドが壊れる。
 fn add_args(command: &mut Command, spec: &Spec) {
     #[cfg(windows)]
     if let [flag, line] = spec.args.as_slice() {
         if spec.program == "cmd" && flag == "/C" {
             use std::os::windows::process::CommandExt;
-            // /S なら、cmd は外側の引用符を 1 組だけ外し、中はそのまま読む
             command.raw_arg(format!("/S /C \"{line}\""));
             return;
         }
@@ -572,8 +506,6 @@ fn add_args(command: &mut Command, spec: &Spec) {
     command.args(&spec.args);
 }
 
-/// WSL に渡す環境変数の名前（`WSLENV`）。WSL の中には、ここに名前を書いたものだけが届く。
-/// 場所は、Linux から見た場所（`/mnt/c/...`）に読み替えさせる。
 fn wslenv(spec: &Spec) -> Option<String> {
     let program = spec.program.to_ascii_lowercase();
     if spec.env.is_empty() || !(program == "wsl.exe" || program == "wsl") {
@@ -586,7 +518,6 @@ fn wslenv(spec: &Spec) -> Option<String> {
         .collect();
     for (name, value) in &spec.env {
         let is_path = std::path::Path::new(value).is_absolute() && !value.contains('\n');
-        // コマンドと、エージェントに頼む文は、場所に見えても読み替えさせない
         let text = name == ENV_COMMAND || name == crate::agent::ENV_PROMPT;
         names.push(if is_path && !text {
             format!("{name}/p")
@@ -597,13 +528,10 @@ fn wslenv(spec: &Spec) -> Option<String> {
     Some(names.join(":"))
 }
 
-/// コマンドを起こす。出力と終了は、別のスレッドから `on_event` に届く。
-/// 最後に必ず [`Event::Exit`] が 1 回届く。
 pub fn spawn(
     spec: &Spec,
     on_event: impl Fn(Event) + Send + Sync + 'static,
 ) -> std::io::Result<Handle> {
-    // アプリを起動したあとに入れたコマンド（slack-cli など）も見つかるように、PATH を読み直す
     let fresh = malakt_term::env_path::fresh();
     let path = fresh.clone().or_else(|| std::env::var_os("PATH"));
     let mut command = Command::new(program_path(&spec.program, path.as_deref()));
@@ -632,7 +560,6 @@ pub fn spawn(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
         if spec.background {
-            // SAFETY: lower_self はシステムコールを呼ぶだけで、メモリを確保もロックもしない
             unsafe {
                 command.pre_exec(|| {
                     lower_self();
@@ -646,9 +573,7 @@ pub fn spawn(
         lower_io(&child);
     }
     if let (Some(text), Some(mut pipe)) = (spec.stdin.clone(), child.stdin.take()) {
-        // 出力を読むのと並べて書く。書き終わったら閉じて、読む側に終わりを知らせる
         std::thread::spawn(move || {
-            // 読まずに終わったコマンドには、書けなくてよい
             let _ = pipe.write_all(text.as_bytes());
         });
     }
@@ -669,7 +594,6 @@ pub fn spawn(
             pump(pipe, |line| on_event(Event::Stderr(line)));
         }
         if let Some(out) = out {
-            // 読むスレッドが panic しても、終了は必ず知らせる
             let _ = out.join();
         }
         let code = child.wait().ok().and_then(|status| status.code());
@@ -679,29 +603,20 @@ pub fn spawn(
     Ok(handle)
 }
 
-/// [`spawn_paced`] が 1 回に渡す、出力の行の数の上限。
 pub const PACED_MAX: usize = 2048;
-/// [`spawn_paced`] が出力を渡す間。受け取る画面は、この間に描ける。
 pub const PACED_EVERY: std::time::Duration = std::time::Duration::from_millis(16);
 
-/// [`spawn`] と同じ。ただし出力は、まとめて `on_batch` に渡す。渡すのは [`PACED_EVERY`] に
-/// 1 回まで、1 回に [`PACED_MAX`] 行まで。`on_batch` が返るまでは次の出力を読まないので、
-/// 受け取る側が追いつかない間は、コマンドが書くのを待つ。止まらない出力でも、読んだ出力が
-/// たまり続けてメモリが増えることはない。`on_batch` が `false` を返したら（受け取る側がもうない）、
-/// そのあとの出力は読んで捨てる。終了（[`Event::Exit`]）は、最後のまとまりに入る。
 pub fn spawn_paced(
     spec: &Spec,
     mut on_batch: impl FnMut(Vec<Event>) -> bool + Send + 'static,
 ) -> std::io::Result<Handle> {
     let (tx, rx) = std::sync::mpsc::sync_channel::<Event>(PACED_MAX);
     let handle = spawn(spec, move |event| {
-        // まとめる側が止まっていれば（受け取る側がもうない）、読んだ出力は捨てる
         let _ = tx.send(event);
     })?;
     std::thread::spawn(move || {
         let mut last: Option<std::time::Instant> = None;
         while let Ok(first) = rx.recv() {
-            // 前に渡してから間がなければ、間があくまで待つ。待つ間に届いた出力も一緒に渡す
             if let Some(wait) = last.and_then(|at| PACED_EVERY.checked_sub(at.elapsed())) {
                 std::thread::sleep(wait);
             }
@@ -716,20 +631,16 @@ pub fn spawn_paced(
             if !on_batch(batch) || exited {
                 return;
             }
-            // 受け取る側が受け取り終わってから数える
             last = Some(std::time::Instant::now());
         }
     });
     Ok(handle)
 }
 
-/// コマンドを起こして、終わるまで待つ。終了コード、標準出力、標準出力と標準エラーを合わせたもの。
-/// 待つので、画面のスレッドでは呼ばない。
 pub fn run(spec: &Spec) -> std::io::Result<(Option<i32>, String, String)> {
     let (tx, rx) = std::sync::mpsc::channel();
     let tx = std::sync::Mutex::new(tx);
     spawn(spec, move |event| {
-        // 待つ側は終了まで受け取るので、送れないのは待つ側が先に終わったときだけ
         let _ = tx.lock().map(|tx| tx.send(event));
     })?;
     let (mut stdout, mut all) = (String::new(), String::new());
@@ -774,8 +685,6 @@ mod tests {
         }
     }
 
-    /// 止まらない出力でも、まとめて間をあけて渡し、受け取る側が受け取るまで次を読まない。
-    /// 止めると、残りの出力と終了が届く。
     #[cfg(unix)]
     #[test]
     fn paced_output_waits_for_the_receiver() {
@@ -788,7 +697,6 @@ mod tests {
         let mut got = Vec::new();
         for _ in 0..8 {
             got.push(rx.recv_timeout(Duration::from_secs(10)).unwrap());
-            // 受け取る側が遅い
             std::thread::sleep(Duration::from_millis(40));
         }
         assert!(!handle.is_done());
@@ -800,7 +708,6 @@ mod tests {
             );
             assert!(batch.iter().all(|e| *e == Event::Stdout("q7xk2mvp".into())));
         }
-        // 受け取ったあと、次を渡すまで間をあける（受け取る側が遅い分は、さらに待つ）
         for pair in got.windows(2) {
             assert!(
                 pair[1].0 - pair[0].0 >= PACED_EVERY,
@@ -816,12 +723,9 @@ mod tests {
         assert!(handle.is_done());
     }
 
-    /// 裏で動かすコマンドは、CPU（nice 10）とディスク（best-effort のいちばん下）の優先度を
-    /// 下げて動き、その子にも引き継がれる。ふつうのコマンドはそのまま。
     #[cfg(target_os = "linux")]
     #[test]
     fn background_commands_run_at_a_lower_priority() {
-        // ionice がない環境では、ディスクの優先度は確かめない
         let check =
             "nice; sh -c nice; cut -d' ' -f19 /proc/self/stat; ionice -p $$ 2>/dev/null || true";
         let lower = Shell::Unix {
@@ -848,7 +752,6 @@ mod tests {
     fn the_standard_shell_is_powershell_on_windows_and_bash_elsewhere() {
         let pwsh = Shell::standard_for(true, |name| name == "pwsh.exe");
         assert_eq!(pwsh.label(), "PowerShell 7");
-        // PowerShell 7 がなくても、Windows PowerShell はどの Windows にもある
         let legacy = Shell::standard_for(true, |_| false);
         assert_eq!(legacy.label(), "Windows PowerShell 5.1");
         assert!(legacy.guide().contains("`&&`"));
@@ -919,7 +822,6 @@ mod tests {
             ("cmd", &["/C".to_owned(), "echo a& echo b".to_owned()][..])
         );
 
-        // WSL のコマンドは、引用符が崩れないように環境変数で渡す
         let wsl = Shell::Wsl {
             distro: "Ubuntu".into(),
         }
@@ -945,7 +847,6 @@ mod tests {
 
     #[test]
     fn powershell_scripts_are_encoded_as_utf16_base64() {
-        // `powershell -EncodedCommand` の説明にある例と同じ形
         assert_eq!(encode_powershell("dir"), "ZABpAHIA");
         assert_eq!(encode_powershell("a"), "YQA=");
         assert_eq!(encode_powershell("ab"), "YQBiAA==");
@@ -963,12 +864,10 @@ mod tests {
             let files: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
             find_program(name, &dirs, &exts, |path| files.iter().any(|f| f == path))
         };
-        // gh.exe がなく、gh.cmd だけがある
         assert_eq!(
             found("gh", &["b/gh.CMD"]),
             Some(PathBuf::from("b").join("gh.CMD"))
         );
-        // 先のフォルダーが勝ち、同じフォルダーでは PATHEXT の順
         assert_eq!(
             found("gh", &["a/gh.CMD", "b/gh.EXE"]),
             Some(PathBuf::from("a").join("gh.CMD"))
@@ -987,7 +886,6 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let tx = std::sync::Mutex::new(tx);
         let handle = spawn(spec, move |event| {
-            // 受け取る側が先に終わったテストでは、送れなくてよい
             let _ = tx.lock().unwrap().send(event);
         })
         .unwrap();
@@ -1037,7 +935,6 @@ mod tests {
         let (_, code) = wait_exit(&rx);
         assert!(started.elapsed() < Duration::from_secs(20));
         assert_ne!(code, Some(0));
-        // 終わったあとにもう一度呼んでも、何も起きない
         handle.kill().unwrap();
     }
 
@@ -1051,14 +948,10 @@ mod tests {
 
     #[test]
     fn output_in_the_windows_code_page_is_readable() {
-        // UTF-8 はそのまま
         assert_eq!(decode("つて平和を".as_bytes(), 932), "つて平和を");
-        // 日本語の Windows の cmd が出す Shift_JIS
         let sjis = [0x82, 0xc2, 0x82, 0xc4, 0x95, 0xbd, 0x98, 0x61, 0x82, 0xf0];
         assert_eq!(decode(&sjis, 932), "つて平和を");
-        // 西欧の Windows-1252
         assert_eq!(decode(&[b'c', b'a', b'f', 0xe9], 1252), "café");
-        // 分からない文字コードでも、読めるところは出す
         assert_eq!(decode(&[b'o', b'k', 0xff], 437), "ok\u{fffd}");
         assert_eq!(decode(&[b'o', b'k', 0xff], 65001), "ok\u{fffd}");
     }

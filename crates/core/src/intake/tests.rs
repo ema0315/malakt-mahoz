@@ -71,7 +71,6 @@ fn importing_maps_people_parents_and_skips_what_was_imported() {
         .into_iter()
         .find(|p| p.name == "qyr028y3 dhg8u3y4")
         .unwrap();
-    // 新しい担当者は、取り込んだワークスペースの中だけで使う人
     assert_eq!(person.workspace_ids, vec![w.clone()]);
     assert_eq!(s.comments(&parent.id).unwrap()[0].body, "確認しました");
     assert_eq!(
@@ -79,7 +78,6 @@ fn importing_maps_people_parents_and_skips_what_was_imported() {
         "12".to_owned()
     );
 
-    // もう一度取り込んでも増えない。担当者も同じ人を使う
     let again = s.import_batch(Some(&w), &batch).unwrap();
     assert_eq!((again.added, again.skipped), (0, 2));
     assert!(again.people.is_empty());
@@ -88,7 +86,6 @@ fn importing_maps_people_parents_and_skips_what_was_imported() {
         2
     );
 
-    // 消したタスクは、もう一度取り込める
     s.delete_task(&child.id).unwrap();
     let third = s.import_batch(Some(&w), &batch).unwrap();
     assert_eq!((third.added, third.skipped), (1, 1));
@@ -98,7 +95,6 @@ fn importing_maps_people_parents_and_skips_what_was_imported() {
         .into_iter()
         .find(|t| t.title == "国民の代表者がこ")
         .unwrap();
-    // 親は前に取り込んだタスク
     assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
 }
 
@@ -165,7 +161,6 @@ fn clickup_csv_is_read_with_comments_and_task_urls() {
     assert_eq!(b.parent.as_deref(), Some("86a1"));
     assert_eq!(b.status, Status::Completed);
 
-    // コメントを書いた人が担当者にいれば、その人のコメントにする
     let (mut s, w) = store_with_workspace();
     let report = s.import_batch(Some(&w), &batch).unwrap();
     let id = &report.task_ids[0];
@@ -206,7 +201,6 @@ fn notion_zip() -> Vec<u8> {
             .unwrap();
         z.finish().unwrap();
     }
-    // 大きいエクスポートは zip の中に zip が入る
     let mut outer = Vec::new();
     {
         let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut outer));
@@ -225,7 +219,6 @@ fn notion_zip() -> Vec<u8> {
 fn notion_zip_is_read_with_pages_and_ranges() {
     let batch = read_bytes(&notion_zip(), "Export.zip", &FileOptions::default()).unwrap();
     assert_eq!(batch.source, Source::Notion);
-    // フィルターのかかった方の CSV は読まない
     assert_eq!(batch.items.len(), 2);
     let a = &batch.items[0];
     assert_eq!(a.key, "0123456789abcdef0123456789abcdef");
@@ -270,7 +263,6 @@ fn files_that_are_not_task_lists_are_refused() {
     assert!(err.to_string().contains("読めませんでした"));
     let err = read_bytes(b"", "x.csv", &FileOptions::default()).unwrap_err();
     assert!(err.to_string().contains("空"));
-    // 選んだサービスの CSV でなければ、足りない列を言う
     let err = read_bytes(
         b"Name\nA\n",
         "x.csv",
@@ -338,7 +330,6 @@ fn origins_survive_export_and_import() {
     let mut other = Store::open_in_memory().unwrap();
     crate::archive::import(&mut other, std::io::Cursor::new(&zip)).unwrap();
     assert_eq!(other.import_origins().unwrap(), s.import_origins().unwrap());
-    // 書き出して読み込んだ先でも、同じものは取り込み済み
     let again = other.import_batch(Some(&w), &batch).unwrap();
     assert_eq!((again.added, again.skipped), (0, 2));
 }

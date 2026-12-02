@@ -1,5 +1,3 @@
-//! Windows の SMTC（システムのメディア操作）。今のセッション（最後に操作したアプリ）に送る。
-
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager as Manager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
@@ -15,7 +13,6 @@ fn os(error: windows::core::Error) -> Failure {
 
 pub fn send(command: Command) -> Result<(), Failure> {
     let manager = Manager::RequestAsync().map_err(os)?.join().map_err(os)?;
-    // 何も開いていなければ、今のセッションはない
     let session = manager.GetCurrentSession().map_err(|_| Failure::NoPlayer)?;
     let operation: IAsyncOperation<bool> = match command {
         Command::Play => session.TryPlayAsync(),
@@ -35,7 +32,6 @@ pub fn send(command: Command) -> Result<(), Failure> {
     }
 }
 
-/// ジャケットの中身を読む。
 fn read_artwork(reference: &IRandomAccessStreamReference) -> Result<Option<Vec<u8>>, Failure> {
     let stream = reference.OpenReadAsync().map_err(os)?.join().map_err(os)?;
     let size = stream.Size().map_err(os)? as usize;
@@ -56,7 +52,6 @@ fn read_artwork(reference: &IRandomAccessStreamReference) -> Result<Option<Vec<u
 
 pub fn now_playing() -> Result<Option<NowPlaying>, Failure> {
     let manager = Manager::RequestAsync().map_err(os)?.join().map_err(os)?;
-    // 何も開いていなければ、今のセッションはない
     let Ok(session) = manager.GetCurrentSession() else {
         return Ok(None);
     };
@@ -76,7 +71,6 @@ pub fn now_playing() -> Result<Option<NowPlaying>, Failure> {
         == PlaybackStatus::Playing;
     let artwork = match properties.Thumbnail() {
         Ok(reference) => read_artwork(&reference)?,
-        // ジャケットのない曲
         Err(_) => None,
     };
     Ok(Some(NowPlaying {

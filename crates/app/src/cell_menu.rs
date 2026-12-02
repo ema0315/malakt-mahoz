@@ -1,9 +1,3 @@
-//! 値のボタンを押して開くメニュー。開いているメニューは、画面に 1 つだけ持つ。
-//!
-//! 一覧の行には、状態・優先度・担当のメニューが 1 行に 3 つ並ぶ。ボタンごとにメニューの仕組み
-//! （`dropdown_menu`）を付けると、開いていなくても描くたびに 1 つ約 0.13 ms かかり、8 行で画面を描く
-//! 時間の 3 割になる。そこで、ボタンには押したときの処理だけを付け、メニューは押したときに作る。
-
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -17,22 +11,17 @@ use gpui_kit::{
 use crate::press::Unpressed;
 use crate::state::MainView;
 
-/// 開いているメニュー。
 pub struct CellMenu {
-    /// どのボタンから開いたか。
     key: ElementId,
     menu: Entity<PopupMenu>,
     _dismiss: Subscription,
 }
 
-/// ボタンを押して閉じたあと、続くクリックで開き直さない時間。
 const SHUT: Duration = Duration::from_millis(400);
 
 type Build = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 
 impl MainView {
-    /// 押すとメニューが開くボタン。メニューはボタンの左下にそろえて出る。入りきらない長さになると
-    /// スクロールする。`key` は画面の中で重ならないもの（ボタンの ID と同じでよい）。
     pub(crate) fn cell_menu(
         &self,
         key: impl Into<ElementId>,
@@ -51,7 +40,6 @@ impl MainView {
         if let Some(open) = open {
             let shut = shut_key;
             cell = cell
-                // ボタンを押すと、メニューは外を押されたと見て閉じる。続くクリックで開き直さないように覚える
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _: &MouseDownEvent, _, _| {
@@ -72,7 +60,6 @@ impl MainView {
         cell
     }
 
-    /// 値のボタンからメニューが開いているか。
     pub fn cell_menu_open(&self) -> bool {
         self.cell_menu.is_some()
     }
@@ -84,7 +71,6 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // このボタンを押して閉じたところなら、開き直さない（押した時点でメニューは外を押されたと見て閉じている）
         if let Some((shut, at)) = self.cell_menu_shut.take() {
             if shut == key && at.elapsed() < SHUT {
                 return;
@@ -100,7 +86,6 @@ impl MainView {
         });
         let dismiss = cx.subscribe_in(&menu, window, {
             move |this, menu, _: &DismissEvent, window, cx| {
-                // 選んだ項目がフォーカスをほかへ移していなければ、開く前の所へ戻す
                 if menu.focus_handle(cx).contains_focused(window, cx) {
                     match &before {
                         Some(before) => before.focus(window, cx),

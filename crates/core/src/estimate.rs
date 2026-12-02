@@ -1,25 +1,11 @@
-//! 予想工数（タスクにかかると見込む時間）と、所要時間（着手から完了までの経過）の見せ方。
-//!
-//! 予想工数は月・日・時間・分を組み合わせて持ち、書いたとおりの単位で見せる（「90分」は「90分」のまま）。
-//! 保存は ISO 8601 の期間（`P1M2DT3H30M`）。並べ替えや所要時間との比べ合いでは、1 か月 = 30 日、
-//! 1 日 = 24 時間として分に直す（所要時間は時計の経過なので、同じ数え方にそろえる）。
-//!
-//! iCalendar では RFC 10051 の `ESTIMATED-DURATION` に当たる。値の型は RFC 5545 の DURATION で月がないので、
-//! 月は 30 日にして書く（[`Estimate::to_ical_duration`]）。
-//!
-//! ポモドーロで記録する「作業時間」（実際に手を動かした時間の合計）とは別のもの。
-
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
-/// 1 つの単位に入れられる数の上限。
 pub const MAX_PART: u32 = 999;
 
-/// 1 日・1 か月を分にしたもの（並べ替えと比べ合いで使う）。
 const DAY_MINUTES: i64 = 24 * 60;
 const MONTH_MINUTES: i64 = 30 * DAY_MINUTES;
 
-/// 予想工数。全部 0 なら「なし」と同じ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Estimate {
     pub months: u32,
@@ -28,7 +14,6 @@ pub struct Estimate {
     pub minutes: u32,
 }
 
-/// 単位。月・日・時間・分の順。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unit {
     Month,
@@ -49,7 +34,6 @@ impl Unit {
         }
     }
 
-    /// 要素の名前（テストで押す所）。
     pub fn key(self) -> &'static str {
         match self {
             Unit::Month => "months",
@@ -59,7 +43,6 @@ impl Unit {
         }
     }
 
-    /// ＋・−で動かす幅。
     pub fn step(self) -> u32 {
         match self {
             Unit::Minute => 15,
@@ -82,7 +65,6 @@ impl Estimate {
         *self == Estimate::default()
     }
 
-    /// 0 なら `None`。
     pub fn non_zero(self) -> Option<Self> {
         (!self.is_zero()).then_some(self)
     }
@@ -96,7 +78,6 @@ impl Estimate {
         }
     }
 
-    /// その単位の数を変えたもの。上限で止める。
     pub fn with(mut self, unit: Unit, value: u32) -> Self {
         let value = value.min(MAX_PART);
         match unit {
@@ -108,14 +89,12 @@ impl Estimate {
         self
     }
 
-    /// その単位を `step` 回ぶん増やす・減らす（0 より下と上限より上には行かない）。
     pub fn nudge(self, unit: Unit, step: i32) -> Self {
         let now = self.get(unit) as i64;
         let next = (now + step as i64 * unit.step() as i64).clamp(0, MAX_PART as i64);
         self.with(unit, next as u32)
     }
 
-    /// 分に直したもの（1 か月 = 30 日、1 日 = 24 時間）。
     pub fn total_minutes(&self) -> i64 {
         self.months as i64 * MONTH_MINUTES
             + self.days as i64 * DAY_MINUTES
@@ -123,12 +102,10 @@ impl Estimate {
             + self.minutes as i64
     }
 
-    /// ミリ秒に直したもの。所要時間と比べるのに使う。
     pub fn total_ms(&self) -> i64 {
         self.total_minutes() * 60_000
     }
 
-    /// 「1か月2日3時間30分」。0 の単位は書かない。全部 0 なら空。
     pub fn label(&self) -> String {
         Unit::ALL
             .into_iter()
@@ -137,7 +114,6 @@ impl Estimate {
             .collect()
     }
 
-    /// ISO 8601 の期間（`P1M2DT3H30M`）。全部 0 なら `PT0M`。
     pub fn to_iso(&self) -> String {
         let mut out = String::from("P");
         if self.months > 0 {
@@ -158,7 +134,6 @@ impl Estimate {
         out
     }
 
-    /// ISO 8601 の期間を読む。年・秒・小数は読まない（`P1W` は 7 日）。
     pub fn from_iso(text: &str) -> Option<Self> {
         let rest = text.trim().strip_prefix(['P', 'p'])?;
         let (date, time) = match rest.split_once(['T', 't']) {
@@ -186,7 +161,6 @@ impl Estimate {
                 match unit {
                     'H' => out.hours = add(out.hours, n)?,
                     'M' => out.minutes = add(out.minutes, n)?,
-                    // 秒は分に切り上げる
                     'S' => out.minutes = add(out.minutes, n.div_ceil(60))?,
                     _ => return None,
                 }
@@ -195,7 +169,6 @@ impl Estimate {
         any.then_some(out)
     }
 
-    /// iCalendar（RFC 5545 の DURATION）の形。月は 30 日にする。全部 0 なら `PT0M`。
     pub fn to_ical_duration(&self) -> String {
         Estimate {
             months: 0,
@@ -222,19 +195,16 @@ impl Estimate {
         out
     }
 
-    /// iCalendar の DURATION を読む（`P2W`・`P1DT3H`・`-` 付きは読まない）。
     pub fn from_ical_duration(text: &str) -> Option<Self> {
         let text = text.trim();
         let text = text.strip_prefix('+').unwrap_or(text);
         if text.contains('M') && !text.contains('T') {
-            // DURATION に月はない
             return None;
         }
         Self::from_iso(text)
     }
 }
 
-/// `1M2D` のような並びを（数, 単位）に分ける。
 fn iso_parts(text: &str) -> Option<Vec<(u32, char)>> {
     let mut out = Vec::new();
     let mut number = String::new();
@@ -276,16 +246,13 @@ impl<'de> Deserialize<'de> for Estimate {
     }
 }
 
-/// 入力を読んだ結果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reading {
-    /// 空（なしにする）
     Empty,
     Value(Estimate),
     Unreadable,
 }
 
-/// 入力を読む。空・0 は [`Reading::Empty`]。
 pub fn read(input: &str) -> Reading {
     if input.trim().is_empty() {
         return Reading::Empty;
@@ -297,7 +264,6 @@ pub fn read(input: &str) -> Reading {
     }
 }
 
-/// 単位の書き方。長いものから先に見る。
 const UNITS: &[(&str, Unit, u32)] = &[
     ("ヶ月", Unit::Month, 1),
     ("ケ月", Unit::Month, 1),
@@ -336,8 +302,6 @@ const UNITS: &[(&str, Unit, u32)] = &[
     ("m", Unit::Minute, 1),
 ];
 
-/// いろいろな書き方を読む。「1日3時間」「1d3h」「90分」「1.5時間」「2時間半」「1:30」「2週間」「P1DT3H」。
-/// 単位のない数は時間。小数は下の単位に回す（1.5 日 = 1 日 12 時間、0.5 か月 = 15 日）。読めなければ `None`。
 pub fn parse(input: &str) -> Option<Estimate> {
     let text: String = input.nfkc().collect::<String>().to_lowercase();
     let text = text.trim();
@@ -347,7 +311,6 @@ pub fn parse(input: &str) -> Option<Estimate> {
     if text.starts_with('p') {
         return Estimate::from_iso(text);
     }
-    // 1:30 は 1 時間 30 分
     if let Some((h, m)) = text.split_once(':') {
         let (h, m) = (h.trim(), m.trim());
         if !h.is_empty() && h.chars().all(|c| c.is_ascii_digit()) && m.len() == 2 {
@@ -356,7 +319,6 @@ pub fn parse(input: &str) -> Option<Estimate> {
         }
         return None;
     }
-    // 分ごとに足していく（小数を下の単位に回すため）。最後に単位ごとへ戻す
     let mut parts = [0f64; 4];
     let mut rest = text;
     let mut any = false;
@@ -379,11 +341,9 @@ pub fn parse(input: &str) -> Option<Estimate> {
         let found = UNITS.iter().find(|(word, _, _)| after.starts_with(word));
         let (unit, times, after) = match found {
             Some((word, unit, times)) => (*unit, *times, &after[word.len()..]),
-            // 単位のない数は時間。後ろにまだ何かあれば読めない
             None if after.trim().is_empty() => (Unit::Hour, 1, ""),
             None => return None,
         };
-        // 「2時間半」の半は、その単位の半分
         let (value, after) = match after.strip_prefix('半') {
             Some(after) => (value + 0.5, after),
             None => (value, after),
@@ -397,7 +357,6 @@ pub fn parse(input: &str) -> Option<Estimate> {
     if !any {
         return None;
     }
-    // 小数を下の単位へ回す（月→日は 30、日→時間は 24、時間→分は 60）
     const CARRY: [f64; 3] = [30., 24., 60.];
     let mut out = [0u32; 4];
     for i in 0..4 {
@@ -417,7 +376,6 @@ pub fn parse(input: &str) -> Option<Estimate> {
     Some(Estimate::new(out[0], out[1], out[2], out[3]))
 }
 
-/// よく使う予想工数（メニューのチップ）。
 pub fn common() -> [Estimate; 10] {
     [
         Estimate::new(0, 0, 0, 15),
@@ -433,8 +391,6 @@ pub fn common() -> [Estimate; 10] {
     ]
 }
 
-/// 経過したミリ秒を「3分」「2時間5分」「1日3時間」「1か月5日」の形にする（1 か月 = 30 日）。
-/// 上の 2 つの単位だけを出す。1 分に満たなければ「1分未満」。
 pub fn elapsed_label(ms: i64) -> String {
     let minutes = ms.max(0) / 60_000;
     if minutes == 0 {

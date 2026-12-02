@@ -1,9 +1,3 @@
-//! アーティファクト（AI bot が作るページ）を、アプリ内ブラウザに渡す。
-//!
-//! ページは `artifact://a<ID>/` という場所で開く。アーティファクトごとにホスト名が違うので、
-//! localStorage などの保存先はアーティファクトごとに分かれる。中身は OS のブラウザの部品が
-//! 取りに来たときにデータベースから読んで返すので、手元のファイルにはならず、ページからファイルは読めない。
-
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -12,24 +6,19 @@ use gpui_kit::{App, AsyncApp};
 use malakt_core::artifact::{self as core, Artifact};
 use malakt_core::Store;
 
-/// ページの場所のスキーム。
 pub const SCHEME: &str = "artifact";
 const PREFIX: &str = "artifact://";
-/// Windows の WebView2 での、同じ場所の書き方（`artifact://x/` が `http://artifact.x/` になる）。
 const WINDOWS_PREFIX: &str = "http://artifact.";
 
-/// アーティファクトのページの場所。
 pub fn page_url(id: &str) -> String {
     format!("{PREFIX}a{}/", id.to_ascii_lowercase())
 }
 
-/// アーティファクトのページの場所か。
 pub fn is_page(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     lower.starts_with(PREFIX)
 }
 
-/// OS の部品が知らせた場所を、アプリの中での書き方（`artifact://…`）にする。
 pub fn canonical(url: &str) -> Cow<'_, str> {
     match strip_ignore_case(url, WINDOWS_PREFIX) {
         Some(rest) => Cow::Owned(format!("{PREFIX}{rest}")),
@@ -37,7 +26,6 @@ pub fn canonical(url: &str) -> Cow<'_, str> {
     }
 }
 
-/// アプリの中での場所を、OS の部品に渡す書き方にする。
 pub fn for_engine(url: &str) -> Cow<'_, str> {
     if cfg!(windows) {
         if let Some(rest) = strip_ignore_case(url, PREFIX) {
@@ -53,7 +41,6 @@ fn strip_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
         .then(|| &text[prefix.len()..])
 }
 
-/// 場所のホスト名（`artifact://a01ab/x` なら `a01ab`）。アーティファクトのページでなければ `None`。
 pub fn host(url: &str) -> Option<String> {
     let url = canonical(url.trim());
     let rest = strip_ignore_case(&url, PREFIX)?;
@@ -62,14 +49,12 @@ pub fn host(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
-/// ページの場所が指すアーティファクトの ID（小文字）。
 pub fn id_in(url: &str) -> Option<String> {
     let host = host(url)?;
     let id = host.strip_prefix('a')?;
     (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())).then(|| id.to_owned())
 }
 
-/// 文章に書くリンク（`malakt-mahoz://artifact/<ID>`）か、ページの場所が指すアーティファクトのページの場所。
 pub fn target(text: &str) -> Option<String> {
     if let Some(id) = core::id_of(text) {
         return Some(page_url(id));
@@ -77,11 +62,8 @@ pub fn target(text: &str) -> Option<String> {
     id_in(text).map(|id| page_url(&id))
 }
 
-/// アプリ内ブラウザで開いたことのあるアーティファクトの ID（小文字、JSON の並び）を覚える設定。
-/// 開いたアーティファクトにだけ、ページの保存先（localStorage など）ができる。
 pub const OPENED_SETTING: &str = "artifacts.opened";
 
-/// 開いたことのあるアーティファクトの ID（小文字）。
 pub fn opened(store: &Store) -> malakt_core::Result<BTreeSet<String>> {
     Ok(store
         .setting(OPENED_SETTING)?
@@ -94,7 +76,6 @@ fn store_opened(store: &mut Store, ids: &BTreeSet<String>) -> malakt_core::Resul
     store.set_setting(OPENED_SETTING, Some(&text))
 }
 
-/// アーティファクト `id` を開いたことを覚える。もう覚えていれば、書き込まない。
 pub fn remember_opened(store: &mut Store, id: &str) -> malakt_core::Result<()> {
     let mut ids = opened(store)?;
     if ids.insert(id.to_ascii_lowercase()) {
@@ -103,7 +84,6 @@ pub fn remember_opened(store: &mut Store, id: &str) -> malakt_core::Result<()> {
     Ok(())
 }
 
-/// 開いたことがあり、今はもうないアーティファクト。ページの保存先が残っている。
 pub fn orphans(store: &Store) -> malakt_core::Result<Vec<String>> {
     let alive: BTreeSet<String> = store
         .artifacts()?
@@ -116,7 +96,6 @@ pub fn orphans(store: &Store) -> malakt_core::Result<Vec<String>> {
         .collect())
 }
 
-/// 消し終わった ID を、覚えている並びから外す。
 fn forget_opened(store: &mut Store, done: &[String]) -> malakt_core::Result<()> {
     let mut ids = opened(store)?;
     let before = ids.len();
@@ -129,8 +108,6 @@ fn forget_opened(store: &mut Store, done: &[String]) -> malakt_core::Result<()> 
     Ok(())
 }
 
-/// 消したアーティファクトのページで動かし、保存先（localStorage・sessionStorage・IndexedDB・
-/// Cache Storage）を空にする。終わると [`malakt_ai::page::POLL`] で読める印を置く。
 pub const CLEAR_SCRIPT: &str = "(async () => {\
   try {\
     localStorage.clear();\
@@ -145,14 +122,8 @@ pub const CLEAR_SCRIPT: &str = "(async () => {\
   }\
 })();";
 
-/// アプリを開いてから、片付けを始めるまで待つ長さ。開いてすぐの仕事の邪魔をしない。
 const SWEEP_AFTER: Duration = Duration::from_secs(20);
 
-/// 消したアーティファクトのページの保存先を、アプリを開いたときに片付ける。
-///
-/// 消したアーティファクトは `Ctrl/⌘ + Z` で戻せるので、消したときには片付けない。戻せる記録は
-/// メモリの中にだけあり、アプリを閉じると消えるので、次にアプリを開いたときに片付ける。
-/// ページを見せずに開いて（[`crate::browser::read_hidden`]）、ページの中で保存先を空にする。
 pub fn sweep_storage(cx: &mut App) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(SWEEP_AFTER).await;
@@ -161,8 +132,6 @@ pub fn sweep_storage(cx: &mut App) {
     .detach();
 }
 
-/// 消したアーティファクトのページの保存先を、今すぐ片付ける。消せなかったものは覚えたままにし、
-/// 次にアプリを開いたときにもう一度消す。失敗は画面のエラーに出す。
 pub async fn sweep_now(cx: &mut AsyncApp) {
     let db = cx.update(|cx| crate::db::shared(cx));
     let found = db.read_with(cx, |db, _| orphans(&db.store));
@@ -217,7 +186,6 @@ fn report(db: &gpui_kit::Entity<crate::db::Db>, error: String, cx: &mut AsyncApp
     });
 }
 
-/// OS の部品に返すもの。
 pub struct Reply {
     pub status: u16,
     pub body: Vec<u8>,
@@ -234,12 +202,8 @@ fn not_found() -> Reply {
     }
 }
 
-/// アーティファクトのページがアプリに送る、データを読む頼みの頭。
 pub const DATA_PREFIX: &str = "data:";
 
-/// アーティファクトのページに `window.malakt.call(name, args)` を置くスクリプト。ほかのページでは何もしない。
-/// 頼みは `data:{"id": 1, "name": "list_tasks", "args": {}}` でアプリに送り、アプリが
-/// `window.__malaktData(id, {"ok": …} か {"error": "…"})` を動かして答える。
 pub const DATA_SCRIPT: &str = r#"(() => {
   const here = location.protocol === "artifact:" ||
     (location.protocol === "http:" && /^artifact\.a[0-9a-z]+$/i.test(location.hostname));
@@ -269,9 +233,6 @@ pub const DATA_SCRIPT: &str = r#"(() => {
   Object.defineProperty(window, "malakt", { value: Object.freeze({ call }) });
 })();"#;
 
-/// ページからの頼み（[`DATA_PREFIX`] の後ろ）に答えるスクリプト。読むツール（`list_` と `get_` で
-/// 始まるもの。PC のファイルを読むものと、アプリの中の AI だけのものは除く）だけを、読むだけの
-/// データベースで動かす。ロック中は読ませない。答えの ID が読めない頼みには `None`。
 pub fn answer(text: &str, store: &mut Store, unlocked: bool) -> Option<String> {
     let asked: serde_json::Value = serde_json::from_str(text).ok()?;
     let id = asked.get("id")?.as_u64()?;
@@ -310,8 +271,6 @@ fn data_call(
     Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)))
 }
 
-/// `host` と `path` の場所に返すページ。`read` は ID からアーティファクトを読む。
-/// ページは 1 枚だけで、ほかのパスには何も置いていない。
 pub fn reply(
     host: &str,
     path: &str,
@@ -358,7 +317,6 @@ mod tests {
             id_in("artifact://a01abcxyz/index.html?x#y").as_deref(),
             Some("01abcxyz")
         );
-        // Windows の部品が知らせる書き方
         assert_eq!(canonical("http://artifact.a01abcxyz/"), url);
         assert_eq!(
             id_in("http://artifact.a01abcxyz/").as_deref(),
@@ -388,7 +346,6 @@ mod tests {
         ] {
             assert_eq!(id_in(bad), None, "{bad}");
         }
-        // 文章に書くリンクからも、ページの場所からも、同じ場所になる
         assert_eq!(
             target("malakt-mahoz://artifact/01ABCxyz"),
             Some(url.clone())
@@ -420,7 +377,6 @@ mod tests {
             reply(&host, "/index.html", |id| store.artifact(id)).status,
             200
         );
-        // ほかのパス、ほかのホスト、ない ID には何も返さない
         for (host, path) in [
             (host.as_str(), "/../data.sqlite3"),
             (host.as_str(), "/etc/passwd"),
@@ -435,8 +391,6 @@ mod tests {
         }
     }
 
-    /// ページからは読むツールだけが動き、書くツール・PC のファイルを読むツール・アプリの中の AI
-    /// だけのツールは断る。ロック中は何も読ませない。
     #[test]
     fn pages_read_task_data_and_change_nothing() {
         let mut store = Store::open_in_memory().unwrap();
@@ -469,7 +423,6 @@ mod tests {
             true,
         );
         assert_eq!(got["ok"]["title"], "深く自覚す");
-        // 引数を省いてもよい
         let workspaces = reply(
             &mut store,
             serde_json::json!({"id": 7, "name": "list_workspaces"}),
@@ -506,14 +459,12 @@ mod tests {
             true,
         );
         assert_eq!(bad["error"], "args はオブジェクトにしてください");
-        // ツールの失敗は、そのまま返す
         let missing = reply(
             &mut store,
             serde_json::json!({"id": 7, "name": "get_task", "args": {"id": "nosuch"}}),
             true,
         );
         assert!(missing["error"].is_string(), "{missing}");
-        // 答える先の ID がない頼みには答えない
         assert_eq!(answer("{}", &mut store, true), None);
         assert_eq!(answer("not json", &mut store, true), None);
         assert_eq!(

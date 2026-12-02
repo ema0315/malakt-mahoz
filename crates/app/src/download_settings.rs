@@ -1,6 +1,3 @@
-//! 設定の「ダウンロード」の行（保存先、保存先を毎回確認する、日付のフォルダ）。
-//! 決まりそのものは [`crate::download_rules`]、覚えるのは [`crate::downloads::Downloads::set_rules`]。
-
 use crate::press::button;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
@@ -14,28 +11,21 @@ use crate::download_rules::{self, Rules, DEFAULT_PATTERN};
 use crate::feel;
 use crate::render::{app_icon, col, row};
 
-/// 設定の「ダウンロード」の行。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DownloadRow {
-    /// 保存先のフォルダ
     Folder,
-    /// 保存先を毎回確認する
     Ask,
-    /// 日付のフォルダ
     Subfolder,
 }
 
 impl DownloadRow {
-    /// 名前の下に、変えるものを置く行か。
     pub fn wide(self) -> bool {
         self == DownloadRow::Subfolder
     }
 }
 
 pub struct DownloadSettings {
-    /// 日付のフォルダの形式の欄。
     pattern: Entity<InputState>,
-    /// 決まりを変えられなかった。変えた行の下に出す。
     error: Option<(DownloadRow, String)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -61,7 +51,6 @@ impl DownloadSettings {
                     return;
                 }
                 let rules = crate::downloads::shared(cx).read(cx).rules.clone();
-                // 日付のフォルダを使っていないときは、書くだけで決まりは変えない
                 if rules.subfolder.is_none() {
                     return;
                 }
@@ -83,7 +72,6 @@ impl DownloadSettings {
         }
     }
 
-    /// 決まりを変える。変えられなければ、その行に何がおかしいかを出す。
     fn apply(&mut self, at: DownloadRow, rules: Rules, cx: &mut Context<Self>) {
         let saved =
             crate::downloads::shared(cx).update(cx, |downloads, cx| downloads.set_rules(rules, cx));
@@ -91,7 +79,6 @@ impl DownloadSettings {
         cx.notify();
     }
 
-    /// 保存先のフォルダを選ぶ。
     fn choose_folder(&mut self, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -102,10 +89,8 @@ impl DownloadSettings {
         cx.spawn(async move |this, cx| {
             let folder = match chosen.await {
                 Ok(Ok(Some(mut paths))) if !paths.is_empty() => paths.remove(0),
-                // キャンセルした
                 Ok(Ok(_)) => return,
                 Ok(Err(e)) => {
-                    // 設定を閉じたあとなら、出す先がない
                     let _ = this.update(cx, |this, cx| {
                         this.error = Some((
                             DownloadRow::Folder,
@@ -117,7 +102,6 @@ impl DownloadSettings {
                 }
                 Err(_) => return,
             };
-            // 設定を閉じたあとなら、変える先がない
             let _ = this.update(cx, |this, cx| {
                 let rules = crate::downloads::shared(cx).read(cx).rules.clone();
                 this.apply(
@@ -133,7 +117,6 @@ impl DownloadSettings {
         .detach();
     }
 
-    /// 行の右（`wide` なら下）に置く、変えるもの。
     pub fn control(&mut self, at: DownloadRow, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let rules = crate::downloads::shared(cx).read(cx).rules.clone();
@@ -183,7 +166,6 @@ impl DownloadSettings {
                                     .ghost()
                                     .small()
                                     .tooltip("標準（OS のダウンロードのフォルダ）に戻す")
-                                    // 場所は取っておき、標準のままのときは見せない
                                     .when(rules.folder.is_none(), |b| b.invisible().disabled(true))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let rules =

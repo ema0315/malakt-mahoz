@@ -1,13 +1,3 @@
-//! 別のプロセスに置くターミナルの写し。
-//!
-//! シェルと PTY は持ち主のプロセスにだけ置く。写しのプロセスは持ち主から、最初に今の中身を
-//! 端末への出力の形（[`Dump`]）で受け取り、そのあとはシェルの出力をそのまま受け取って（[`Feed`]）、
-//! 自分の端末で解釈する。さかのぼる・選ぶ・リンクを探すは写しの中だけで済み、持ち主に聞かない。
-//! 打ったものと大きさの変化は持ち主へ送る（[`Out`]）。
-//!
-//! 出力を受け取り始める切れ目や、大きさを変えた切れ目で、写しが持ち主とずれることがある。
-//! [`check`] の値を比べ、違えば [`Dump`] から始め直す。
-
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 
@@ -18,21 +8,18 @@ use alacritty_terminal::term::cell::{Cell, Flags, Hyperlink};
 use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
 
-/// 持ち主から写しへ送る、シェルの続き。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Feed<'a> {
-    /// シェルの出力。
     Bytes(&'a [u8]),
-    /// 持ち主が画面の大きさを変えた。
     Resize { cols: usize, rows: usize },
 }
 
-/// 写しから持ち主へ送るもの。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Out {
-    /// シェルへの入力。`typed` は、人が打ったか。
-    Write { bytes: Vec<u8>, typed: bool },
-    /// 画面の大きさを変えたい。`cell` は 1 マスの幅と高さ（ピクセル）。
+    Write {
+        bytes: Vec<u8>,
+        typed: bool,
+    },
     Resize {
         cols: usize,
         rows: usize,
@@ -40,7 +27,6 @@ pub enum Out {
     },
 }
 
-/// 持ち主の今の中身。端末への出力の形で、新しい端末に流すと同じ画面になる。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Dump {
     pub cols: usize,
@@ -48,7 +34,6 @@ pub struct Dump {
     pub bytes: Vec<u8>,
 }
 
-/// 色やスタイルを比べるときに見るフラグ（全角の印と折り返しの印は、文字の並びから決まる）。
 const STYLE: Flags = Flags::INVERSE
     .union(Flags::BOLD)
     .union(Flags::ITALIC)
@@ -57,7 +42,6 @@ const STYLE: Flags = Flags::INVERSE
     .union(Flags::HIDDEN)
     .union(Flags::STRIKEOUT);
 
-/// 1 マスの見た目（文字を除く）。
 #[derive(PartialEq)]
 struct Pen {
     fg: Color,
@@ -85,7 +69,6 @@ impl Pen {
         }
     }
 
-    /// この見た目にする SGR（いったん戻してから全部つける）。
     fn sgr(&self, out: &mut String) {
         out.push_str("\x1b[0");
         for (flag, code) in [
@@ -127,8 +110,6 @@ impl Pen {
     }
 }
 
-/// 色の SGR を足す。`base` は 8 色、`bright` は明るい 8 色の始まり、`ext` は 256 色・RGB の番号。
-/// 標準の色（前景・背景）は何も足さない（0 で戻してあるので）。
 fn color(color: Color, base: u8, bright: u8, ext: u8, out: &mut String) {
     match color {
         Color::Named(named) => {
@@ -157,7 +138,6 @@ fn hyperlink_osc(link: Option<&Hyperlink>, out: &mut String) {
     }
 }
 
-/// 何も書いていないマスか（標準の色の空白）。行の右の、こういうマスは書かない。
 fn blank(cell: &Cell) -> bool {
     cell.c == ' '
         && Pen::of(cell) == Pen::plain()
@@ -165,7 +145,6 @@ fn blank(cell: &Cell) -> bool {
         && cell.hyperlink().is_none()
 }
 
-/// 今の画面（さかのぼれる行も含む）・カーソル・モードを、端末への出力の形にする。
 pub(crate) fn dump<T: EventListener>(term: &Term<T>) -> Dump {
     let grid = term.grid();
     let (cols, rows) = (grid.columns(), grid.screen_lines());
@@ -173,8 +152,6 @@ pub(crate) fn dump<T: EventListener>(term: &Term<T>) -> Dump {
     let mut out = String::new();
     let alt = mode.contains(TermMode::ALT_SCREEN);
     if alt {
-        // 代替画面の間は、ふだんの画面の中身は読めない。代替画面を出たあとにずれるので、
-        // そのとき [`check`] で比べて始め直す
         out.push_str("\x1b[?1049h");
     }
     let top = -(grid.history_size() as i32);
@@ -194,7 +171,6 @@ pub(crate) fn dump<T: EventListener>(term: &Term<T>) -> Dump {
         };
         for col in 0..end {
             let cell = &row[Column(col)];
-            // 全角の右半分と、全角が入らず次の行へ送った行末のすき間は、文字を書けば端末が作る
             if cell
                 .flags
                 .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
@@ -221,7 +197,6 @@ pub(crate) fn dump<T: EventListener>(term: &Term<T>) -> Dump {
                 hyperlink_osc(None, &mut out);
                 link = None;
             }
-            // 行を送ると、新しい行は今の背景の色で埋まる。標準の色に戻してから送る
             if pen != Pen::plain() {
                 pen = Pen::plain();
                 pen.sgr(&mut out);
@@ -232,7 +207,6 @@ pub(crate) fn dump<T: EventListener>(term: &Term<T>) -> Dump {
     if link.is_some() {
         hyperlink_osc(None, &mut out);
     }
-    // モード（カーソルの場所より先に。DECOM はカーソルを左上に戻す）
     let set = |out: &mut String, on: bool, code: &str| {
         let _ = write!(out, "\x1b[{code}{}", if on { 'h' } else { 'l' });
     };
@@ -251,7 +225,6 @@ pub(crate) fn dump<T: EventListener>(term: &Term<T>) -> Dump {
     ] {
         set(&mut out, mode.contains(flag), code);
     }
-    // マウスのモードは 1 つだけ（つけると、ほかは外れる）
     for (flag, code) in [
         (TermMode::MOUSE_REPORT_CLICK, "?1000"),
         (TermMode::MOUSE_DRAG, "?1002"),
@@ -273,7 +246,6 @@ pub(crate) fn dump<T: EventListener>(term: &Term<T>) -> Dump {
         _ => 1,
     } + u8::from(!style.blinking);
     let _ = write!(out, "\x1b[{shape} q");
-    // カーソルの場所と、このあと書く文字の見た目
     let cursor = &grid.cursor;
     let _ = write!(
         out,
@@ -302,9 +274,7 @@ fn color_key(color: Color) -> u32 {
     }
 }
 
-/// 写しが持ち主と同じかを比べる値。今の画面の文字と見た目、カーソル、さかのぼれる行数、モード。
 pub(crate) fn check<T: EventListener>(term: &Term<T>) -> u64 {
-    // 同じプログラムの持ち主と写しで同じ値になればよい（SipHash の鍵は固定）
     #[allow(deprecated)]
     let mut hasher = std::hash::SipHasher::new();
     let grid = term.grid();

@@ -1,17 +1,11 @@
-//! 画面の中のリンク（`https://…` の文字と、OSC 8 のハイパーリンク）。
-
 use std::ops::Range;
 
-/// 画面の中のリンク 1 つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
-    /// 開く URL。`http://` か `https://` で始まる。
     pub url: String,
-    /// リンクのマス（桁、行）。画面に見えているマスだけ。折り返して次の行に続くリンクは、両方の行のマスを持つ。
     pub cells: Vec<(usize, usize)>,
 }
 
-/// 開いてよい URL か。Web の URL だけを開く（プログラムが送るハイパーリンクで、ほかのアプリを起こさない）。
 pub fn openable(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     ["https://", "http://"]
@@ -19,7 +13,6 @@ pub fn openable(url: &str) -> bool {
         .any(|scheme| lower.starts_with(scheme) && lower.len() > scheme.len())
 }
 
-/// URL に入る文字か。日本語や空白、かっこの一部で URL は終わる。
 fn in_url(c: char) -> bool {
     c.is_ascii_graphic()
         && !matches!(
@@ -28,7 +21,6 @@ fn in_url(c: char) -> bool {
         )
 }
 
-/// 文字の中の URL の範囲（文字の位置）。文の終わりの句読点や、対になっていない閉じかっこは URL に入れない。
 pub fn find_urls(text: &[char]) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut ix = 0;
@@ -42,7 +34,6 @@ pub fn find_urls(text: &[char]) -> Vec<Range<usize>> {
                     .all(|(c, s)| c.to_ascii_lowercase() == s))
             .then_some(end)
         });
-        // 「xhttps://」のような、単語の途中は URL の始まりにしない
         let word_before = ix > 0 && text[ix - 1].is_ascii_alphanumeric();
         let Some(body) = starts.filter(|_| !word_before) else {
             ix += 1;

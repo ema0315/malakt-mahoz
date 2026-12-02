@@ -1,9 +1,3 @@
-//! 期限の通知のタイミング（期限の何分前・何日前に知らせるか）。
-//!
-//! 時刻つきの期限と日付だけの期限で、選べるものと標準が別にある。全体の標準のほかに、
-//! タスクごとに上書きできる。アプリの通知（[`Store::sweep_due_alerts`]）と、
-//! OS のリマインダーとの連携（[`crate::remind`]）が同じタイミングを使う。
-
 use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -11,39 +5,26 @@ use serde::{Deserialize, Serialize};
 use crate::model::*;
 use crate::{Error, Result, Store};
 
-/// 時刻つきの期限で選べるもの（期限の何分前か）。0 は期限ちょうど。
 pub const TIMED_CHOICES: [u32; 10] = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080];
-/// 日付だけの期限で選べるもの（期限の何日前か）。0 は当日。
 pub const DATE_CHOICES: [u32; 4] = [0, 1, 2, 7];
-/// 日付だけの期限を知らせる時刻（時）で選べるもの。
 pub const HOUR_CHOICES: [u32; 8] = [0, 6, 7, 8, 9, 10, 12, 18];
 
-/// 時刻つきの期限の標準。期限ちょうどに知らせる。
 pub const STANDARD_TIMED: &[u32] = &[0];
-/// 日付だけの期限の標準。当日に知らせる。
 pub const STANDARD_DATE: &[u32] = &[0];
-/// 日付だけの期限を知らせる時刻の標準（時）。
 pub const STANDARD_HOUR: u32 = 9;
 
-/// 何分前まで選べるか（4 週間）。
 pub const MAX_MINUTES: u32 = 28 * 24 * 60;
-/// 何日前まで選べるか。
 pub const MAX_DAYS: u32 = 28;
-/// 1 つの期限に付けられる通知の数。
 pub const MAX_ALERTS: usize = 10;
 
 const TIMED_KEY: &str = "due_alerts.timed";
 const DATE_KEY: &str = "due_alerts.date";
 const HOUR_KEY: &str = "due_alerts.hour";
 
-/// 全体の標準。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Standard {
-    /// 時刻つきの期限の、何分前に知らせるか（小さい順）。空なら知らせない。
     pub timed: Vec<u32>,
-    /// 日付だけの期限の、何日前に知らせるか（小さい順）。空なら知らせない。
     pub date: Vec<u32>,
-    /// 日付だけの期限を知らせる時刻（時）。
     pub hour: u32,
 }
 
@@ -57,14 +38,11 @@ impl Default for Standard {
     }
 }
 
-/// タスクごとの上書き。`None` の側は全体の標準を使う。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskAlerts {
     pub task_id: Id,
-    /// 時刻つきの期限のとき。空なら知らせない。
     #[serde(default)]
     pub timed: Option<Vec<u32>>,
-    /// 日付だけの期限のとき。空なら知らせない。
     #[serde(default)]
     pub date: Option<Vec<u32>>,
 }
@@ -75,7 +53,6 @@ impl TaskAlerts {
     }
 }
 
-/// 時刻つきの期限の、1 つ分の名前。
 pub fn timed_label(minutes: u32) -> String {
     const DAY: u32 = 24 * 60;
     match minutes {
@@ -88,7 +65,6 @@ pub fn timed_label(minutes: u32) -> String {
     }
 }
 
-/// 日付だけの期限の、1 つ分の名前。
 pub fn date_label(days: u32) -> String {
     match days {
         0 => "当日".into(),
@@ -102,7 +78,6 @@ pub fn hour_label(hour: u32) -> String {
     format!("{hour}:00")
 }
 
-/// 選んでいるものを 1 行にする。空なら「通知しない」。
 pub fn summary(values: &[u32], label: fn(u32) -> String) -> String {
     if values.is_empty() {
         "通知しない".into()
@@ -146,17 +121,14 @@ fn clean(values: &[u32], max: u32, what: &str) -> Result<Vec<u32>> {
     Ok(out)
 }
 
-/// 時刻つきの期限の通知（何分前）を整えて確かめる。
 pub fn clean_timed(values: &[u32]) -> Result<Vec<u32>> {
     clean(values, MAX_MINUTES, "期限の何分前か")
 }
 
-/// 日付だけの期限の通知（何日前）を整えて確かめる。
 pub fn clean_date(values: &[u32]) -> Result<Vec<u32>> {
     clean(values, MAX_DAYS, "期限の何日前か")
 }
 
-/// 端末の時刻帯で、その日時の UNIX 秒。夏時間で飛んだ時刻は、そのあとの時刻にする。
 fn local(at: NaiveDateTime) -> Option<i64> {
     Local
         .from_local_datetime(&at)
@@ -177,18 +149,14 @@ fn parse_time(due: &str) -> Option<NaiveTime> {
     NaiveTime::parse_from_str(time_of(due)?, "%H:%M").ok()
 }
 
-/// 期限の時刻（UNIX 秒）。日付だけの期限は `None`。
 pub fn due_at(due: &str) -> Option<i64> {
     local(parse_date(due)?.and_time(parse_time(due)?))
 }
 
-/// 期限の日の終わり（翌日の 0:00、UNIX 秒）。これを過ぎたら、もう知らせない。
 pub fn day_end(due: &str) -> Option<i64> {
     local(parse_date(due)?.succ_opt()?.and_time(NaiveTime::MIN))
 }
 
-/// 期限を知らせる時刻（UNIX 秒、古い順、重なりなし）。時刻つきの期限は `timed`、
-/// 日付だけの期限は `date` と `hour` を使う。
 pub fn fire_times(due: &str, timed: &[u32], date: &[u32], hour: u32) -> Vec<i64> {
     let mut out: Vec<i64> = match due_at(due) {
         Some(at) => timed.iter().map(|m| at - i64::from(*m) * 60).collect(),
@@ -210,7 +178,6 @@ pub fn fire_times(due: &str, timed: &[u32], date: &[u32], hour: u32) -> Vec<i64>
     out
 }
 
-/// 期限の通知の 1 行。`created_at` は通知を作った時刻（ミリ秒）で、そこから見た残りを書く。
 pub fn headline(title: &str, due: &str, created_at: i64) -> String {
     let created = created_at.div_euclid(1000);
     let Some(today) = Local
@@ -231,7 +198,6 @@ pub fn headline(title: &str, due: &str, created_at: i64) -> String {
     };
     match (due_at(due), time_of(due)) {
         (Some(at), Some(time)) => {
-            // 数秒の遅れは丸める
             let left = (at - created + 30).div_euclid(60);
             if left == 0 {
                 format!("「{title}」の期限です")
@@ -281,7 +247,6 @@ pub(crate) fn save(conn: &Connection, alerts: &TaskAlerts) -> Result<()> {
     Ok(())
 }
 
-/// 取り込むときに、上書きの値を確かめる。
 pub(crate) fn clean_task(alerts: &TaskAlerts) -> Result<TaskAlerts> {
     Ok(TaskAlerts {
         task_id: alerts.task_id.clone(),
@@ -291,7 +256,6 @@ pub(crate) fn clean_task(alerts: &TaskAlerts) -> Result<TaskAlerts> {
 }
 
 impl Store {
-    /// 全体の標準。
     pub fn due_alert_standard(&self) -> Result<Standard> {
         let hour = match self.setting(HOUR_KEY)? {
             Some(text) => text
@@ -308,21 +272,18 @@ impl Store {
         })
     }
 
-    /// 時刻つきの期限の標準を変える。
     pub fn set_due_alert_timed(&mut self, values: &[u32]) -> Result<()> {
         let values = clean_timed(values)?;
         let text = (values != STANDARD_TIMED).then(|| encode(&values));
         self.set_setting(TIMED_KEY, text.as_deref())
     }
 
-    /// 日付だけの期限の標準を変える。
     pub fn set_due_alert_date(&mut self, values: &[u32]) -> Result<()> {
         let values = clean_date(values)?;
         let text = (values != STANDARD_DATE).then(|| encode(&values));
         self.set_setting(DATE_KEY, text.as_deref())
     }
 
-    /// 日付だけの期限を知らせる時刻（時）を変える。
     pub fn set_due_alert_hour(&mut self, hour: u32) -> Result<()> {
         if hour >= 24 {
             return Err(Error::Invalid(format!(
@@ -333,7 +294,6 @@ impl Store {
         self.set_setting(HOUR_KEY, text.as_deref())
     }
 
-    /// タスクごとの上書き。なければ、両方 `None`。
     pub fn task_alerts(&self, task_id: &str) -> Result<TaskAlerts> {
         let row = self
             .conn
@@ -353,7 +313,6 @@ impl Store {
         })
     }
 
-    /// タスクごとの上書きを変える。両方 `None` なら標準に戻す。
     pub fn set_task_alerts(&mut self, alerts: &TaskAlerts) -> Result<()> {
         let alerts = clean_task(alerts)?;
         let exists: bool = self.conn.query_row(
@@ -367,7 +326,6 @@ impl Store {
         save(&self.conn, &alerts)
     }
 
-    /// そのタスクの期限を知らせる時刻（UNIX 秒、古い順）。期限がなければ空。
     pub fn task_fire_times(&self, task_id: &str, due: Option<&str>) -> Result<Vec<i64>> {
         let Some(due) = due else {
             return Ok(Vec::new());
@@ -469,7 +427,6 @@ mod tests {
         );
         assert!(s.set_due_alert_timed(&[MAX_MINUTES + 1]).is_err());
         assert!(s.set_due_alert_hour(24).is_err());
-        // 標準と同じにしたら、設定を消す
         s.set_due_alert_timed(&[0]).unwrap();
         assert_eq!(s.setting(TIMED_KEY).unwrap(), None);
     }
@@ -498,7 +455,6 @@ mod tests {
             s.task_fire_times(&task.id, due).unwrap(),
             [at("2026-12-24 17:45"), at("2026-12-24 17:55")]
         );
-        // 日付だけにしたら、日付だけの標準を使う
         assert_eq!(
             s.task_fire_times(&task.id, Some("2026-12-24")).unwrap(),
             [at("2026-12-24 09:00")]
@@ -516,7 +472,6 @@ mod tests {
                 date: None,
             })
             .is_err());
-        // タスクを消すと、上書きも消える
         s.set_task_alerts(&TaskAlerts {
             task_id: task.id.clone(),
             timed: Some(vec![]),
@@ -644,7 +599,6 @@ mod tests {
         assert_eq!(clean_date(&ten).unwrap(), ten);
         let eleven: Vec<u32> = (0..11).collect();
         assert!(clean_date(&eleven).is_err());
-        // 重なりは 1 つにまとめてから数える
         let dup: Vec<u32> = (0..11).map(|n| n % 10).collect();
         assert_eq!(clean_date(&dup).unwrap(), ten);
     }

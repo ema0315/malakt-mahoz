@@ -1,13 +1,3 @@
-//! 画面に出ているボタンを 1 つ残らず押して、押したら何かが変わることを確かめる。
-//!
-//! 画面ごとに、見えている押せるものをすべて拾い、1 つずつ新しい状態から押す。押して開いた
-//! メニューやダイアログの中のものも、同じように 1 つずつ押す。画面もデータも変わらなかった
-//! ものを「反応しないボタン」として並べ、1 つでもあれば失敗にする。
-//!
-//! 押したときの処理がないボタンは、`crate::press::button` の型でビルドの時点で止めている。
-//! このテストは画面を全部開いて押すので重く、macOS の CI では止まったまま終わらなかった。
-//! そのため `mise run test` と pre-commit からは外し、手で回す: `mise run test-buttons`
-
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -24,7 +14,6 @@ use malakt_core::{NewComment, Scope, Status, Store, TaskDraft, TaskFilter};
 use malakt_mahoz::state::{Column, CustomizeSection, Editing};
 use malakt_mahoz::{db, MainView, Nav};
 
-/// 押せるものではない入れ物や入力欄。押しても何も変わらないのが正しい。
 const NOT_BUTTONS: &[&str] = &[
     "appearance-scroll",
     "pane",
@@ -40,10 +29,8 @@ const NOT_BUTTONS: &[&str] = &[
     "rail-nav",
     "detail-panel",
     "dialog",
-    // ダイアログの外側の暗い所。真ん中にはダイアログがあるので、端を押して別に確かめる
     "dialog-backdrop",
     "dialog-under-backdrop",
-    // メニューの入れ物。中の項目は 1 つずつ押す
     "popup-menu",
     "col-head",
     "col-resize",
@@ -69,7 +56,6 @@ const NOT_BUTTONS: &[&str] = &[
     "keys-help-body",
     "keys-search",
     "keys-group",
-    // ブラウザの入れ物と、ページ・失敗・使用量の文字。ボタンは tests/browser.rs で押す
     "browser",
     "browser-page",
     "browser-error",
@@ -79,16 +65,11 @@ const NOT_BUTTONS: &[&str] = &[
     "browser-find-missing",
 ];
 
-/// 押せるものの縦と横の、いちばん小さい大きさ（拡大率を掛ける前の値）。
 const MIN_HIT: f32 = 17.5;
-/// スイッチは部品の高さが決まっている。ラベルごと押せるので、横に広い。
 const WIDE_SWITCHES: &[&str] = &["cards-switch", "float-switch"];
 
-/// 詳細のパネルの上の端に並ぶボタン。
 const PANEL_BAR: &[&str] = &["copy-link", "ticket-open", "close-panel"];
 
-/// 押さないもの。外のアプリで開く操作は、テストの土台では動かせない。
-/// ウィンドウの最小化・最大化・閉じる（Windows のタイトルバー）は OS が受けるので、押しても画面は変わらない。
 const NEVER: &[&str] = &[
     "att-open",
     "window-minimize",
@@ -97,7 +78,6 @@ const NEVER: &[&str] = &[
     "window-close",
 ];
 
-/// フォントとカラーの設定で、必ず押すもの。
 const MUST: &[&str] = &[
     "preset",
     "preset-save",
@@ -149,19 +129,13 @@ const MUST: &[&str] = &[
     "task-alerts",
 ];
 
-/// ロックを設定したときだけ出るもの。ロックは tests/ui.rs で確かめる。
 const LOCK: &[&str] = &["lock-disable", "lock-save", "unlock"];
 
-/// アイコンを選ぶ画面のもの。カテゴリは 5 つとも tests/ui.rs で押して確かめる。
-/// 画像を追加するボタンは OS のファイル選択を開くので、選んだあとの動きを tests/ui.rs で確かめる。
 const ICON_PICKER: &[&str] = &["icon-category", "icon-add-image"];
 
-/// 入力欄。名前が `-input` で終わるもののほかに、ここにあるもの。
 const INPUTS: &[&str] = &["ws-term-dir", "def-categories"];
 
-/// 押しても画面とデータが変わらないのが正しいもの。ID（番号つきは番号まで）と理由。
 const QUIET: &[(&str, &str)] = &[
-    // OS の画面や外のアプリを開く。テストの中では何も出ない
     ("att-add", "OS 福利は国民がこれを享"),
     ("comment-attach", "OS 福利は国民がこれを享"),
     ("desc-attach", "OS 福利は国民がこれを享"),
@@ -170,7 +144,6 @@ const QUIET: &[(&str, &str)] = &[
     ("att-save#0", "OS 国民の代表者がこれを"),
     ("ws-export", "OS 国民の代表者がこれを"),
     ("ws-import", "OS 福利は国民がこれを享"),
-    // 今いる場所・今選んでいる値をもう一度押す
     ("nav-home", "存すること"),
     ("rail-home", "存すること"),
     ("nav-all", "存すること"),
@@ -270,15 +243,12 @@ const QUIET: &[(&str, &str)] = &[
     ("due-format#0", "のであつてその権威は国"),
     ("feel#0", "和による成果とわが"),
     ("scene-file", "OS 福利は国民がこれを享"),
-    // 入力が空のときは送らない
     ("pane-keys#0", "ける代表者を通じて行動しわ"),
     ("quick-add-submit", "ることを決意"),
     ("comment-submit", "たらす恵沢を"),
     ("comment-review", "たらす恵沢を"),
 ];
 
-/// AI bot の中は tests/ai.rs で、ターミナルの中は tests/term.rs で確かめる。
-/// ここでは開け閉めだけを見る。
 fn ai_inside(name: &str) -> bool {
     name.starts_with("ai-") && name != "ai-toggle" || name.starts_with("term-")
 }
@@ -295,7 +265,6 @@ fn window_size(width: f32, height: f32) -> Size<Pixels> {
     size(px(width * scale), px(height * scale))
 }
 
-/// ひととおりのデータが入った保存先。どの画面にも、押せるものが出そろうようにする。
 fn seed() -> (Store, String, String) {
     let mut s = Store::open_in_memory().unwrap();
     s.ensure_self().unwrap();
@@ -308,7 +277,6 @@ fn seed() -> (Store, String, String) {
         title: "することを決".into(),
         description: "こに主 3 ることを、れらの子孫。".into(),
         priority: 1,
-        // 期限が今日のタスクの次に並ぶ
         start: Some(malakt_core::view::today()),
         due: Some(malakt_core::view::add_days(&malakt_core::view::today(), 3)),
         assignee_ids: vec![me.id.clone(), phj6yuzl.id.clone()],
@@ -338,7 +306,6 @@ fn seed() -> (Store, String, String) {
         .unwrap();
     s.add_attachment(&task.id, Some(&me.id), "われらと.txt", b"plan")
         .unwrap();
-    // 期限が今日のタスクは、通知に出る。日付だけの期限は 0:00 に知らせ、テストを走らせる時刻によらず出す
     s.set_due_alert_hour(0).unwrap();
     let today = TaskDraft {
         title: "を通じて行動".into(),
@@ -354,22 +321,17 @@ fn seed() -> (Store, String, String) {
     (s, w.id, task.id)
 }
 
-/// 新しいデータと新しいウィンドウで始める。前のウィンドウは閉じる。
 fn fresh(cx: &mut TestAppContext, size: Size<Pixels>) -> World {
     let (store, workspace, task) = seed();
     cx.update(|cx| {
         for window in cx.windows() {
-            // 閉じたあとのウィンドウなら、することがない
             let _ = window.update(cx, |_, window, _| window.remove_window());
         }
         db::shared(cx).update(cx, |db, _| {
             db.store = store;
-            // 前の画面で「今すぐロック」を押していても、ロックを解いて始める
             db.unlocked = true;
         });
-        // 前の画面で開いたターミナルとブラウザのタブを閉じる
         malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.close_all(cx));
-        // 前の画面で変えた書体と色を、新しいデータ（何も選んでいない）に合わせて戻す
         malakt_mahoz::theme::init(cx);
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
     });
@@ -409,7 +371,6 @@ fn frame(cx: &mut TestAppContext, world: &World) {
         .unwrap();
 }
 
-/// `QUIET` と照らす書き方。番号つきは `名前#番号`。
 fn key_of(id: &ElementId) -> String {
     match id {
         ElementId::NamedInteger(name, n) => format!("{name}#{n}"),
@@ -425,11 +386,9 @@ fn name_of(id: &ElementId) -> String {
     }
 }
 
-/// 今の画面で押せるもの（見えていて、入れ物や入力欄ではないもの）。
 fn targets(cx: &mut TestAppContext, world: &World) -> Vec<ElementId> {
     cx.update_window(world.window, |_, window, _| {
         let elements = window.elements();
-        // 詳細のパネルは一覧の上に重なる。下に隠れたものは押せない
         let panel = elements
             .iter()
             .find(|e| {
@@ -438,16 +397,13 @@ fn targets(cx: &mut TestAppContext, world: &World) -> Vec<ElementId> {
                     .is_some_and(|id| name_of(id) == "detail-panel")
             })
             .map(|e| e.bounds());
-        // ダイアログが開いている間は、その中のものしか押せない
         let dialog = elements
             .iter()
             .any(|e| e.path().last().is_some_and(|id| name_of(id) == "dialog"));
-        // 一覧の下の端で半分だけ見えている行は、スクロールしないと押せない。一覧は追加行の上で終わる
         let list_bottom = elements
             .iter()
             .find(|e| e.path().last().is_some_and(|id| name_of(id) == "quick-add"))
             .map(|e| e.bounds().top() - px(12.));
-        // 低い画面では一覧が画面ごとスクロールする。その下の端より下の行も、スクロールしないと押せない
         let page_bottom = elements
             .iter()
             .find(|e| e.path().last().is_some_and(|id| name_of(id) == "list-page"))
@@ -456,7 +412,6 @@ fn targets(cx: &mut TestAppContext, world: &World) -> Vec<ElementId> {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        // 「設定」のスクロールの上下の端で切れているものも、スクロールしないと押せない
         let settings_view = elements
             .iter()
             .find(|e| {
@@ -500,7 +455,6 @@ fn targets(cx: &mut TestAppContext, world: &World) -> Vec<ElementId> {
                 || name.ends_with("-input")
                 || ai_inside(&name)
                 || panel.is_some_and(|panel| {
-                    // パネルは上のバーの下から下の端まで。パネルの上のボタンは隠れていない
                     let center = element.bounds().center();
                     center.x >= panel.left()
                         && center.x <= panel.right()
@@ -514,7 +468,6 @@ fn targets(cx: &mut TestAppContext, world: &World) -> Vec<ElementId> {
             {
                 continue;
             }
-            // 同じ ID が 2 つ出ていると、どちらを押すか決まらない
             let same = elements
                 .iter()
                 .filter(|other| other.path().last() == Some(id))
@@ -528,7 +481,6 @@ fn targets(cx: &mut TestAppContext, world: &World) -> Vec<ElementId> {
     .unwrap()
 }
 
-/// 押せるもの同士が重なっている組。片方がもう片方の中にあるもの（行の中のボタンなど）は数えない。
 fn overlapping(cx: &mut TestAppContext, world: &World) -> Vec<String> {
     let ids = targets(cx, world);
     cx.update_window(world.window, |_, window, _| {
@@ -537,14 +489,12 @@ fn overlapping(cx: &mut TestAppContext, world: &World) -> Vec<String> {
         for (i, a) in found.iter().enumerate() {
             for b in &found[i + 1..] {
                 let nested = a.path().starts_with(b.path()) || b.path().starts_with(a.path());
-                // スクロールする一覧の行は、見えている範囲の外まで大きさを持つ
                 let scrolled = [a, b].iter().any(|e| {
                     e.path()
                         .iter()
                         .any(|id| ["task-list", "due-list"].contains(&name_of(id).as_str()))
                 });
                 let shared = a.bounds().intersect(&b.bounds());
-                // 境界が触れているだけのものは重なりではない
                 if !nested && !scrolled && shared.size.width > px(1.) && shared.size.height > px(1.)
                 {
                     pairs.push(format!(
@@ -560,7 +510,6 @@ fn overlapping(cx: &mut TestAppContext, world: &World) -> Vec<String> {
     .unwrap()
 }
 
-/// 押しにくいほど小さいもの。縦か横が `MIN_HIT` に届かないものを並べる。
 fn too_small(cx: &mut TestAppContext, world: &World) -> Vec<String> {
     let ids = targets(cx, world);
     let least = px(MIN_HIT * malakt_mahoz::UI_SCALE);
@@ -577,7 +526,6 @@ fn too_small(cx: &mut TestAppContext, world: &World) -> Vec<String> {
     .unwrap()
 }
 
-/// 画面とデータの様子を 1 つの文字列にまとめる。押す前と後で比べる。
 fn fingerprint(cx: &mut TestAppContext, world: &World) -> String {
     frame(cx, world);
     let elements = cx
@@ -703,7 +651,6 @@ fn fingerprint(cx: &mut TestAppContext, world: &World) -> String {
     })
 }
 
-/// 押す。今の画面に出ていなければ押さずに `false` を返す。
 fn click(cx: &mut TestAppContext, world: &World, id: &ElementId) -> bool {
     let found = cx
         .update_window(world.window, |_, window, cx| {
@@ -722,8 +669,6 @@ fn click(cx: &mut TestAppContext, world: &World, id: &ElementId) -> bool {
     found
 }
 
-/// ダイアログが出ていたら、外側の暗い所を押す。押して画面が変わったかを返す。
-/// ダイアログが出ていないとき、発行したチケットを見せているとき（閉じない決まり）は `None`。
 fn click_outside(cx: &mut TestAppContext, world: &World) -> Option<bool> {
     let at = cx
         .update_window(world.window, |_, window, cx| {
@@ -757,7 +702,6 @@ fn with_view(
 
 type Setup = fn(&mut TestAppContext, &World);
 
-/// 確かめる画面。名前、ウィンドウの大きさ、その画面にする手順。
 fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
     let wide = window_size(1600., 2400.);
     vec![
@@ -998,7 +942,6 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
             with_view(cx, w, |v, window, cx| {
                 v.open_appearance(window, cx);
                 v.open_font_picker(false, window, cx);
-                // この PC に入っている書体の代わり
                 v.fonts = ["LINE Seed JP", "Noto Sans", "Noto Serif"]
                     .map(String::from)
                     .to_vec();
@@ -1068,7 +1011,6 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
         ("者を通じて行動", window_size(420., 900.), |cx, w| {
             with_view(cx, w, |v, _, cx| v.go(Nav::All, cx))
         }),
-        // このあとの画面にも自動アップデートがつながったままになるので、最後に置く
         ("通じて行動しわれらとわれ", wide, |cx, _| {
             use malakt_mahoz::update::{Staged, Updater};
             cx.update(|cx| {
@@ -1091,29 +1033,21 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
     ]
 }
 
-/// 画面を開いたところで見えるもの。
 struct Opened {
     first: Vec<ElementId>,
     overlaps: Vec<String>,
     small: Vec<String>,
 }
 
-/// 新しい状態から 1 回押した結果。
 #[derive(Default)]
 struct Pressed {
-    /// 押せた（画面に出ていた）
     found: bool,
-    /// 画面かデータが変わった
     changed: bool,
-    /// 押して新しく出てきたもの
     opened: Vec<ElementId>,
-    /// 外側の暗い所を押して閉じたか。ダイアログが出ていなければ `None`
     outside: Option<bool>,
 }
 
-/// 1 つ目に押すもの: 画面の番号と、その画面で押すものの番号。
 type First = (usize, usize);
-/// 2 つ目に押すもの: 1 つ目と、それを押して出てきたものの番号。
 type Second = (usize, usize, usize);
 
 fn open_screen(cx: &mut TestAppContext, (_, size, setup): &(&str, Size<Pixels>, Setup)) -> Opened {
@@ -1148,7 +1082,6 @@ fn press_first(
         .into_iter()
         .filter(|id| !first.contains(id))
         .collect();
-    // 開いたダイアログは、外側の暗い所を押すと閉じる
     let world = fresh(cx, *size);
     setup(cx, &world);
     frame(cx, &world);
@@ -1170,7 +1103,6 @@ fn press_second(
     frame(cx, &world);
     click(cx, &world, one);
     let before = fingerprint(cx, &world);
-    // 開き直したら出てこないものは、押せない
     if !click(cx, &world, two) {
         return Pressed::default();
     }
@@ -1179,14 +1111,10 @@ fn press_second(
         found: true,
         changed: before != after,
         opened: Vec::new(),
-        // 中のボタンを押したあと（一覧を重ねたあとなど）も、外側を押すと閉じる
         outside: click_outside(cx, &world),
     }
 }
 
-/// `items` を CPU の数のスレッドで分けて `work` に渡し、結果を `items` の順で返す。
-/// スレッドごとにアプリを 1 つ作り、空いたスレッドが次のものを取る。
-/// どれも `fresh` で新しいデータと新しいウィンドウから始めるので、どのスレッドで押しても同じ結果になる。
 fn pool<T: Sync, R: Send>(items: &[T], work: fn(&mut TestAppContext, &T) -> R) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let done: Mutex<Vec<(usize, R)>> = Mutex::new(Vec::with_capacity(items.len()));
@@ -1207,7 +1135,6 @@ fn pool<T: Sync, R: Send>(items: &[T], work: fn(&mut TestAppContext, &T) -> R) -
                             dispatcher.clone(),
                             Some("every_button_responds"),
                         );
-                        // タスクから開くターミナルの出力は、別のスレッドから届く
                         cx.executor().allow_parking();
                         cx.update(|cx| malakt_mahoz::init(Store::open_in_memory().unwrap(), cx));
                         loop {
@@ -1243,12 +1170,6 @@ fn pool<T: Sync, R: Send>(items: &[T], work: fn(&mut TestAppContext, &T) -> R) -
     done.into_iter().map(|(_, result)| result).collect()
 }
 
-/// 画面に出ているボタンを 1 つずつ、新しい状態から押す。
-///
-/// 1 回押すたびに新しいデータと新しいウィンドウで始めるので、押す順は結果に関わらない。
-/// そこで、画面を開く・1 つ目を押す・2 つ目を押す、をそれぞれ CPU の数のスレッドで分けて押す。
-/// どれを押すか（同じ名前の中のボタンは、前の画面までに押していれば押さない）と結果のまとめは、
-/// 画面の順に 1 つのスレッドで決める。
 #[test]
 #[ignore = "和による成果とわ: mise run test-buttons"]
 fn every_button_responds() {
@@ -1283,7 +1204,6 @@ fn every_button_responds() {
         .zip(pool(&jobs, press_first))
         .collect();
 
-    // 2 つ目に押すものは、前の画面までに押した名前で決まる。足りない結果を押しては、決め直す
     let mut second: std::collections::HashMap<Second, Pressed> = std::collections::HashMap::new();
     loop {
         let mut dead: Vec<String> = Vec::new();
@@ -1309,13 +1229,11 @@ fn every_button_responds() {
                     }
                     continue;
                 }
-                // 押して新しく出てきたもの（メニューやダイアログの中）も、1 つずつ押す
                 for (j, two) in r.opened.iter().enumerate() {
                     if pressed.contains(&name_of(two)) {
                         continue;
                     }
                     let Some(p) = second.get(&(s, i, j)) else {
-                        // まだ押していない。押せるものとして先へ進み、押したあとで決め直す
                         missing.push((s, i, j));
                         pressed.insert(name_of(two));
                         continue;
@@ -1352,7 +1270,6 @@ fn every_button_responds() {
     }
 }
 
-/// まとめた結果を確かめる。
 fn finish(
     dead: Vec<String>,
     pressed: BTreeSet<String>,
@@ -1392,7 +1309,6 @@ fn finish(
     .concat();
     let mut missed: Vec<&str> = Vec::new();
     for (at, _) in source.match_indices("button(") {
-        // `icon_button(` などのほかの関数は数えない
         if source[..at]
             .chars()
             .next_back()
@@ -1414,7 +1330,6 @@ fn finish(
             }
         }
     }
-    // ボタンの部品で作っていない押せるもの（行や色の見本）は、名前で確かめる
     for name in MUST {
         assert!(
             pressed.contains(*name),

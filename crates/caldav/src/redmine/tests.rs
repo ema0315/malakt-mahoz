@@ -1,5 +1,3 @@
-//! Redmine との同期のテスト。Redmine の代わりに、メモリの中のチケットを使う。
-
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
@@ -9,14 +7,12 @@ use crate::testkit::{zone, App};
 
 const URL: &str = "redmine+https://redmine.ij8nrifm.example/";
 
-/// メモリの中の Redmine。プロジェクト 1（その下にサブプロジェクト 2）。
 struct Fake {
     issues: BTreeMap<u64, Value>,
     calls: Vec<String>,
     bodies: Vec<Value>,
     clock: u32,
     next: u64,
-    /// 次の書き込みで返す失敗。
     refuse: Option<(u16, Value)>,
 }
 
@@ -70,7 +66,6 @@ impl Fake {
         id
     }
 
-    /// 送られた値を、Redmine が返す形にして入れる。
     fn apply(&self, issue: &mut Value, changes: &Value) {
         for (k, v) in changes.as_object().unwrap() {
             let empty = v == "" || v.is_null();
@@ -253,7 +248,6 @@ fn issues_come_in_as_tasks() {
     let mut app = app();
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    // サブプロジェクトのチケットは、サブプロジェクトの側に入る
     assert_eq!(app.tasks.len(), 3);
     let (_, venue) = app.task("ために諸国民と");
     assert_eq!(venue.status, "IN-PROCESS");
@@ -304,12 +298,10 @@ fn local_changes_go_to_redmine_and_finer_values_stay() {
     assert_eq!(issue["due_date"], json!("2026-12-03"));
     assert_eq!(issue["estimated_hours"], json!(24.0));
     assert_eq!(issue["priority"]["name"], json!("ため"));
-    // 日だけ・時間だけでも、アプリの書き方のまま。タグはアプリにだけ残る
     let (_, t) = app.task("信義に信頼して");
     assert_eq!(t.due.as_deref(), Some("2026-12-03 18:00"));
     assert_eq!(t.estimate.as_deref(), Some("P1D"));
     assert_eq!(t.categories, vec!["権力"]);
-    // 送ったのは変えた項目だけ
     let put = fake(&mut server)
         .bodies
         .iter()
@@ -330,7 +322,6 @@ fn local_changes_go_to_redmine_and_finer_values_stay() {
             "subject"
         ]
     );
-    // 次の同期では何も送らない
     let before = fake(&mut server).calls.len();
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -360,7 +351,6 @@ fn new_tasks_become_issues_and_deleted_tasks_stay_in_redmine() {
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     let issues = &fake(&mut server).issues;
-    // アプリで消したものは、サービスには残る
     assert!(issues.contains_key(&old));
     let made = issues
         .values()
@@ -373,14 +363,12 @@ fn new_tasks_become_issues_and_deleted_tasks_stay_in_redmine() {
     assert_eq!(kid["parent"]["id"], made["id"]);
     assert_eq!(kid["status"]["name"], json!("進行中"));
     assert_eq!(kid["due_date"], json!("2026-12-05"));
-    // 優先度を付けていないタスクは、アプリでは付けていないまま
     let (_, t) = app.task("生存を保持しよ");
     assert_eq!(t.priority, 0);
     assert_eq!(
         t.url.as_deref(),
         Some(format!("https://redmine.ij8nrifm.example/issues/{}", made["id"]).as_str())
     );
-    // 次の同期でも取り込まない
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert!(!app.tasks.values().any(|t| t.summary == "ないやうにす"));
@@ -421,7 +409,6 @@ fn one_assignee_goes_to_redmine_and_the_rest_stay_here() {
             "urn:redmine:user:8"
         ]
     );
-    // Redmine で担当を外すと、アプリでも外れる（アプリだけの担当は残る）
     fake(&mut server)
         .issues
         .get_mut(&a)
@@ -455,7 +442,6 @@ fn redmine_changes_come_in() {
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     let (_, t) = app.task("信義に信頼して");
     assert_eq!(t.status, "IN-PROCESS");
-    // ほかのプロジェクトへ移したチケットは、ここから消える
     fake(&mut server).issues.get_mut(&a).unwrap()["project"] = json!({"id": 2});
     app.sync(&mut server);
     assert!(app.tasks.is_empty());

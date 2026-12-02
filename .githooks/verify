@@ -1,8 +1,6 @@
 #!/bin/sh
-# 書式・clippy・API の定義・全部のテストを確かめる。pre-commit と pre-push が呼ぶ。
 set -e
 cd "$(git rev-parse --show-toplevel)"
-# docs/ か site/ を変えたときは、ドキュメントサイトを書き出せるか（.githooks/site）
 .githooks/site </dev/null
 if command -v mise >/dev/null 2>&1; then
   mise run verify

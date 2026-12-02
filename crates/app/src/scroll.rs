@@ -1,13 +1,3 @@
-//! スクロールできる所に付けるスクロールバー。
-//!
-//! スクロールできる所には、どこでもスクロールバーを出す（`theme.rs` の `repaint` で、いつも出す設定にしている）。
-//! 色はテーマの `scrollbar.thumb.background`。乗せると `scrollbar.thumb.hover.background` に少し濃くなる。
-//!
-//! - ハンドルを持たないスクロールは `overflow_y_scrollbar()` にする（`overflow_y_scroll()` は使わない）
-//! - ハンドルで動かすスクロール（`track_scroll`）は、スクロールする要素の親に [`bar`] を重ねる
-//! - メニューは [`Menus`] の `pop_menu` / `pop_menu_at` / `right_menu` で開く。入りきらない長さになるとスクロールする
-//! - ターミナルは [`TermScroll`] で、さかのぼれる行をスクロールバーにする
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
@@ -16,18 +6,11 @@ use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, DropdownMenu, Popup
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle};
 use gpui_kit::*;
 
-/// ハンドルで動かすスクロールに重ねるスクロールバー。スクロールする要素を含む親の、最後の子に置く。
-/// バーはハンドルが覚えている、スクロールする要素の場所に出る。中身が入りきるときは出ない。
-///
-/// `name` はテストで見分ける名前（`scrollbar-<name>`）。
 pub fn bar<H: ScrollbarHandle + Clone>(name: &'static str, handle: &H) -> Div {
     overlay(name)
         .child(Scrollbar::vertical(handle).id(SharedString::from(format!("scrollbar-{name}"))))
 }
 
-/// [`bar`] だけを描く view。スクロールバーは、出る・消える動きのたびに、描いている view に
-/// 描き直しを頼む。描き直すと重い view（チャットの行が並ぶ所）では、バーを自分の view にして、
-/// 頼みがバーで止まるようにする。
 pub struct Bar {
     name: &'static str,
     handle: ScrollHandle,
@@ -46,13 +29,11 @@ impl Render for Bar {
     }
 }
 
-/// 横にスクロールする所に重ねるスクロールバー。置き方は [`bar`] と同じ。
 pub fn bar_x<H: ScrollbarHandle + Clone>(name: &'static str, handle: &H) -> Div {
     overlay(name)
         .child(Scrollbar::horizontal(handle).id(SharedString::from(format!("scrollbar-{name}"))))
 }
 
-/// ターミナルのような暗い地に重ねるスクロールバー。テーマにかかわらず地が暗いので、白の薄い色にする。
 pub fn bar_on_dark<H: ScrollbarHandle + Clone>(name: &'static str, handle: &H) -> Div {
     overlay(name).child(
         Scrollbar::vertical(handle)
@@ -73,10 +54,7 @@ fn overlay(name: &'static str) -> Div {
         .debug_selector(move || format!("scrollbar-{name}"))
 }
 
-/// メニューを開く。どのメニューも、入りきらない長さになるとスクロールしてスクロールバーが出る。
-/// `dropdown_menu` / `context_menu` は直接使わず、これを使う。
 pub trait Menus: Sized {
-    /// 押すと開くメニュー（左上をそろえる）。
     fn pop_menu(
         self,
         f: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
@@ -87,7 +65,6 @@ pub trait Menus: Sized {
         self.pop_menu_at(Anchor::TopLeft, f)
     }
 
-    /// 押すと開くメニュー。`anchor` の角をそろえる。
     fn pop_menu_at(
         self,
         anchor: impl Into<Anchor>,
@@ -101,7 +78,6 @@ pub trait Menus: Sized {
         })
     }
 
-    /// 右クリックで開くメニュー。
     #[track_caller]
     fn right_menu(
         self,
@@ -111,7 +87,6 @@ pub trait Menus: Sized {
         Self: ContextMenuExt,
     {
         self.context_menu(move |menu, window, cx| {
-            // ブラウザのページはメニューより手前に出るので、開いている間は隠す
             crate::browser::note_menu(cx);
             f(menu.scrollable(true), window, cx)
         })
@@ -120,35 +95,27 @@ pub trait Menus: Sized {
 
 impl<E> Menus for E {}
 
-/// ターミナルの、さかのぼれる行をスクロールバーで動かすためのハンドル。
-/// 描くたびに [`TermScroll::update`] で今のターミナルと 1 行の高さを渡す。
 #[derive(Clone, Default)]
 pub struct TermScroll(Rc<RefCell<TermView>>);
 
 #[derive(Default)]
 struct TermView {
-    /// 弱い参照にする。タブを閉じたら、ターミナル（とシェル）はここに残らず終わる。
     terminal: Weak<malakt_term::Terminal>,
-    /// 1 行の高さ。
     line: Pixels,
-    /// 画面（文字を描く所）の場所と大きさ。
     bounds: Bounds<Pixels>,
 }
 
 impl TermScroll {
-    /// 描く前に、今のターミナルを渡す。
     pub fn set_terminal(&self, terminal: Option<Arc<malakt_term::Terminal>>) {
         self.0.borrow_mut().terminal = terminal.as_ref().map(Arc::downgrade).unwrap_or_default();
     }
 
-    /// 描いたときの、画面の場所と 1 行の高さを覚える。
     pub fn update(&self, bounds: Bounds<Pixels>, line: Pixels) {
         let mut view = self.0.borrow_mut();
         view.bounds = bounds;
         view.line = line;
     }
 
-    /// さかのぼっている行数と、さかのぼれる行数。
     fn lines(&self) -> Option<(usize, usize, Pixels)> {
         let view = self.0.borrow();
         let terminal = view.terminal.upgrade()?;
@@ -165,7 +132,6 @@ impl ScrollbarHandle for TermScroll {
         self.0.borrow().bounds
     }
 
-    /// いちばん上（いちばん古い行）が 0。今の出力（いちばん下）は、さかのぼれる行の分だけ下。
     fn offset(&self) -> Point<Pixels> {
         match self.lines() {
             Some((offset, history, line)) => point(px(0.), -(line * (history - offset) as f32)),
@@ -197,8 +163,6 @@ impl ScrollbarHandle for TermScroll {
 
 #[cfg(test)]
 mod tests {
-    //! スクロールの書き方の決まりを、ソースで確かめる。スクロールできる所にバーを付け忘れないため。
-
     const SOURCES: &[(&str, &str)] = &[
         ("ai_settings.rs", include_str!("ai_settings.rs")),
         ("ai_view.rs", include_str!("ai_view.rs")),
@@ -227,7 +191,6 @@ mod tests {
         ("autoscroll.rs", include_str!("autoscroll.rs")),
     ];
 
-    /// コメントを除いたコードの行。
     fn code(source: &str) -> Vec<(usize, &str)> {
         let body = source.split("#[cfg(test)]").next().unwrap_or(source);
         body.lines()
@@ -262,7 +225,6 @@ mod tests {
         }
     }
 
-    /// `overflow_y_scroll()` は、`track_scroll(&self.x)` と組にして [`super::bar`] を重ねるときだけ使う。
     #[test]
     fn every_scroll_has_a_bar() {
         let mut missing = Vec::new();
@@ -279,7 +241,6 @@ mod tests {
                 if !bare {
                     continue;
                 }
-                // 前後 2 行に、同じ要素の track_scroll がある
                 let near = &lines[at.saturating_sub(2)..(at + 3).min(lines.len())];
                 let tracked = near.iter().find_map(|(_, l)| handle_of(l));
                 match tracked {
@@ -294,7 +255,6 @@ mod tests {
         );
     }
 
-    /// `uniform_list` や `v_virtual_list` の `track_scroll(&self.x)` にも、同じハンドルのバーを重ねる。
     #[test]
     fn every_tracked_list_has_a_bar() {
         let mut missing = Vec::new();
@@ -310,7 +270,6 @@ mod tests {
         assert!(missing.is_empty(), "ようと決意したわれ: {missing:?}");
     }
 
-    /// メニューは `scroll::Menus` で開き、入りきらないときにスクロールさせる。
     #[test]
     fn every_menu_scrolls() {
         let mut missing = Vec::new();
@@ -340,14 +299,12 @@ mod tests {
         Some(handle.to_owned())
     }
 
-    /// `scroll::bar(…, &handle)` か `vertical_scrollbar(&handle)` がある。
     fn has_bar(source: &str, handle: &str) -> bool {
         let needle = format!("&{handle})");
         let placed = source.match_indices(&needle).any(|(at, _)| {
             let before = &source[source.floor_char_boundary(at.saturating_sub(120))..at];
             before.contains("vertical_scrollbar(") || before.contains("scroll::bar")
         });
-        // バーだけの view（[`super::Bar`]）にハンドルを渡して作った
         let field = handle.rsplit('.').next().unwrap_or(handle);
         let viewed = source.match_indices(&format!("&{field}, ")).any(|(at, _)| {
             let before = &source[source.floor_char_boundary(at.saturating_sub(80))..at];

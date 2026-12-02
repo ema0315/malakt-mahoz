@@ -1,6 +1,5 @@
 [tools]
 rust = { version = "1.100.0", components = "rustfmt,clippy" }
-# API の定義（api/*.tsp）からツールの一覧を作るときと、ドキュメントサイト（site/）だけで使う。アプリのビルドには要らない
 node = "26.13.1"
 
 [tasks.dev]
@@ -21,7 +20,6 @@ run = "cargo build --profile dist --locked -p malakt-mahoz"
 
 [tasks.test]
 description = "ユニットテストとシナリオテストをすべて実行する"
-# 1 つのファイルで落ちても、残りのファイルのテストも走らせる。CI の 1 回で、その OS で落ちるものが全部わかる
 run = "cargo test --workspace --locked --no-fail-fast"
 
 [tasks.test-buttons]

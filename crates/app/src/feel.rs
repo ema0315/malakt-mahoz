@@ -1,9 +1,3 @@
-//! 乗せたとき・押したとき・選んでいるときの塗り方。テーマの `Feel` で変わる。
-//!
-//! 乗せたときと押している間の面は、部品の中に敷く 1 枚の絵（`wash`）として描き、
-//! 180ms で濃さを移す。動いている間だけ次のコマを頼むので、止まっている画面は描き直さない。
-//! UI 部品（gpui-component）のボタンも、同じ速さで面を移す（vendor/gpui-component/PATCHES.md）。
-
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -33,7 +27,6 @@ fn edge(color: Hsla, offset: f32, blur: f32, inset: bool) -> BoxShadow {
     }
 }
 
-/// ガラスの縁。内側を 1 周する細い光と、上の縁の少し強い光。
 fn ring(dark: bool) -> Vec<BoxShadow> {
     vec![
         BoxShadow {
@@ -44,7 +37,6 @@ fn ring(dark: bool) -> Vec<BoxShadow> {
     ]
 }
 
-/// 1 枚の面の描き方。面は上から下への 2 色、影は外と内。
 #[derive(Default)]
 struct Look {
     fill: Option<(Hsla, Hsla)>,
@@ -60,22 +52,17 @@ impl Look {
         }
     }
 
-    /// 乗せたとき。`on_top` は、中身の上に重ねて描く部品（ライブラリのボタン）。
-    /// `square` は角の丸みがない部品（一覧の行）。
     fn hover(color: Hsla, on_top: bool, square: bool, cx: &App) -> Self {
         Look::hover_as(crate::theme::feel(cx), color, on_top, square, cx)
     }
 
-    /// `feel` で描くときの、乗せたときの面。
     fn hover_as(feel: Feel, color: Hsla, on_top: bool, square: bool, cx: &App) -> Self {
         let theme = cx.theme();
         let dark = theme.mode.is_dark();
         match feel {
             Feel::Standard => Look::flat(color),
-            // 端から端まである行は、面を明るくするだけ。縁の線を引くと帯に見える
             Feel::Glass if square => Look::flat(white(if dark { 0.07 } else { 0.3 })),
             Feel::Glass => {
-                // 上が少し明るい面と、内側を 1 周する細い光。文字の上に重ねるときは薄くする
                 let (top, bottom) = match (on_top, dark) {
                     (false, true) => (0.16, 0.07),
                     (false, false) => (0.55, 0.3),
@@ -93,12 +80,10 @@ impl Look {
         }
     }
 
-    /// 押している間。
     fn press(color: Hsla, cx: &App) -> Self {
         let theme = cx.theme();
         match crate::theme::feel(cx) {
             Feel::Standard => Look::flat(color),
-            // 上が暗く下が明るい。面が沈んで見える
             Feel::Glass => Look {
                 fill: Some((dark_ink(0.16), white(0.1))),
                 glow: Vec::new(),
@@ -109,7 +94,6 @@ impl Look {
         }
     }
 
-    /// 濃さ `value`（0〜1）で描く。
     fn paint(
         &self,
         bounds: Bounds<Pixels>,
@@ -160,19 +144,15 @@ enum Kind {
     Press,
 }
 
-/// 面の濃さの動きと、この部品の上でボタンを押しているか。
-/// 濃さの動きは UI 部品のボタンと同じもの（`Fade`）を使い、ボタンと同じ速さでそろえる。
 struct WashState {
     fade: Fade,
     held: Rc<Cell<bool>>,
 }
 
-/// 面の濃さの倍率と、濃くなるときにすぐ移るか。
 #[derive(Clone, Copy)]
 struct Strength {
     scale: f32,
     snap: bool,
-    /// 濃さを動かさず、すぐに切り替える
     instant: bool,
 }
 
@@ -184,8 +164,6 @@ impl Strength {
     };
 }
 
-/// 乗せたとき・押している間の面。親の部品いっぱいに敷く。
-/// `radii` は親の角の丸み。`None` はライブラリのボタンの丸み。
 fn wash(
     kind: Kind,
     color: Hsla,
@@ -198,7 +176,6 @@ fn wash(
         move |bounds, hitbox, window, cx| {
             let hovered = hitbox.is_hovered(window);
             let now = Instant::now();
-            // 同じ親の中に並ぶ部品を、場所で見分ける
             let spot = ((f32::from(bounds.origin.x) as i64 as u64) << 32)
                 ^ (f32::from(bounds.origin.y) as i64 as u64 & 0xffff_ffff);
             let name = match kind {
@@ -252,7 +229,6 @@ fn wash(
                 look.paint(bounds, radii, value * strength.scale, window);
             }
 
-            // ポインターが出入りしたら、描き直す
             let view = window.current_view();
             window.on_mouse_event({
                 let hitbox = hitbox.clone();
@@ -284,8 +260,6 @@ fn wash(
                         }
                     }
                 });
-                // ウィンドウを動かしたあとは、離したことが届かない OS がある。
-                // ボタンを押さずに動かしたら、離したものとして戻す
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture
                         && held.get()
@@ -302,8 +276,6 @@ fn wash(
     .inset_0()
 }
 
-/// `feel` で乗せたときの面を、乗せたままの濃さで描く（「設定」のプレビュー）。
-/// 親の部品いっぱいに敷く。`radius` は親の角の丸みで、0 なら一覧の行の描き方になる。
 pub(crate) fn hover_sample(feel: Feel, color: Hsla, radius: Pixels) -> impl IntoElement {
     canvas(
         |_, _, _| {},
@@ -317,8 +289,6 @@ pub(crate) fn hover_sample(feel: Feel, color: Hsla, radius: Pixels) -> impl Into
     .inset_0()
 }
 
-/// 乗せたときの面を、テーマに合わせて付ける。
-/// 中身の後ろに敷くので、角の丸みを決めたあと、子を足す前に呼ぶ。
 pub(crate) trait Lit: Styled + ParentElement + Sized {
     fn lit(mut self, color: Hsla, _cx: &App) -> Self {
         let radii = self.style().corner_radii.clone();
@@ -327,7 +297,6 @@ pub(crate) trait Lit: Styled + ParentElement + Sized {
 }
 impl<E: Styled + ParentElement> Lit for E {}
 
-/// 押している間の面を、テーマに合わせて付ける。呼ぶ場所は `lit` と同じ。
 pub(crate) trait Sunk: Styled + ParentElement + Sized {
     fn sunk(mut self, color: Hsla, _cx: &App) -> Self {
         let radii = self.style().corner_radii.clone();
@@ -336,12 +305,6 @@ pub(crate) trait Sunk: Styled + ParentElement + Sized {
 }
 impl<E: Styled + ParentElement> Sunk for E {}
 
-/// ウィンドウを動かすバー（上のバー、別ウィンドウのバー）の、乗せたとき・つまんでいる間の面。
-/// バーはボタンより広いので、ボタンより薄く敷く。濃さは動かさず、すぐに切り替える
-/// （濃さを動かすと、その間は 1 コマごとにウィンドウ全体を作り直す。バーはポインターが
-/// よく通り、つまむとウィンドウが動くので、そのたびに描画が重なる）。
-/// ボタンの上（`occlude`）では出ない。
-/// 呼ぶ場所は `lit` と同じ。
 pub(crate) trait Grip: Styled + ParentElement + Sized {
     fn grip(mut self, cx: &App) -> Self {
         let radii = self.style().corner_radii.clone();
@@ -372,17 +335,14 @@ pub(crate) trait Grip: Styled + ParentElement + Sized {
 }
 impl<E: Styled + ParentElement> Grip for E {}
 
-/// ライブラリのボタンに、ガラスの反射と縁の光を重ねる。ガラスのテーマのときだけ箱で包む。
 pub(crate) fn gloss(button: Button) -> AnyElement {
     gloss_when(true, button)
 }
 
-/// 丸いボタン（`.rounded(px(999.))`）に重ねる。ボタンの丸みは外から読めないので、ここで合わせる。
 pub(crate) fn gloss_round(button: Button) -> AnyElement {
     gloss_when(true, button.rounded_full())
 }
 
-/// `enabled` が偽（押せないボタン）のときは、何も重ねない。
 pub(crate) fn gloss_when(enabled: bool, mut button: Button) -> AnyElement {
     match GlossFrame::take(enabled, &mut button) {
         Some(frame) => frame.wrap(button.flex_grow(1.)),
@@ -390,27 +350,22 @@ pub(crate) fn gloss_when(enabled: bool, mut button: Button) -> AnyElement {
     }
 }
 
-/// ガラスの反射を重ねる箱。ボタンの置き場所の指定を受け取り、ボタン（やメニューを付けたボタン）を包む。
 pub(crate) struct GlossFrame {
     outer: StyleRefinement,
     radii: Option<CornersRefinement<AbsoluteLength>>,
 }
 
 impl GlossFrame {
-    /// ガラスのテーマで、押せるボタンのときだけ作る。置き場所の指定をボタンから箱へ移す。
     pub(crate) fn take(enabled: bool, button: &mut Button) -> Option<GlossFrame> {
         if !enabled || crate::theme::feel_now() != Feel::Glass {
             return None;
         }
-        // 置き場所を決める指定は、外側の箱へ移す。箱の大きさはボタンと同じになる
         let inner = button.style();
-        // 丸みを自分で決めているボタン（丸いボタン）は、その丸みで描く
         let radii = inner
             .corner_radii
             .top_left
             .is_some()
             .then(|| inner.corner_radii.clone());
-        // 「親いっぱい」の幅と高さは箱にも付ける（ボタンは箱いっぱいになる）
         let relative = |length: Option<Length>| {
             length.filter(|length| matches!(length, Length::Definite(DefiniteLength::Fraction(_))))
         };
@@ -432,13 +387,10 @@ impl GlossFrame {
         Some(GlossFrame { outer, radii })
     }
 
-    /// ボタンを包み、反射と押している間の面を上に重ねる。
     pub(crate) fn wrap(self, child: impl IntoElement) -> AnyElement {
         self.wrap_as(false, child)
     }
 
-    /// メニューを付けたボタンを包む。メニューの入れ物は大きさを持たないので、縦に並べて
-    /// 箱の幅いっぱいに伸ばす（幅いっぱいのボタンが縮まない）。
     pub(crate) fn wrap_menu(self, child: impl IntoElement) -> AnyElement {
         self.wrap_as(true, child)
     }
@@ -468,12 +420,10 @@ impl GlossFrame {
     }
 }
 
-/// 枠つきのボタンの、乗せたときと押している間の色。部品が 1 色しか受け取らないので、面の色だけを変える。
 pub(crate) fn button(hover: Hsla, active: Hsla, cx: &App) -> (Hsla, Hsla) {
     let theme = cx.theme();
     match crate::theme::feel(cx) {
         Feel::Standard => (hover, active),
-        // 反射と光は `gloss` が重ねる
         Feel::Glass => (theme.background, theme.background),
         Feel::Crisp => (
             theme.background.blend(theme.foreground.opacity(0.08)),
@@ -486,7 +436,6 @@ pub(crate) fn button(hover: Hsla, active: Hsla, cx: &App) -> (Hsla, Hsla) {
     }
 }
 
-/// 選んでいる行や項目の面。角の丸みを決めたあとに呼ぶ。
 pub(crate) fn selected<E: Styled>(mut el: E, color: Hsla, cx: &App) -> E {
     let theme = cx.theme();
     let dark = theme.mode.is_dark();
@@ -508,7 +457,6 @@ pub(crate) fn selected<E: Styled>(mut el: E, color: Hsla, cx: &App) -> E {
     }
 }
 
-/// 部品の角の丸み。浮かせたパネルの中では、パネルの角に合わせて大きくする。
 pub(crate) fn md() -> AbsoluteLength {
     if crate::theme::floating_now() {
         px(crate::theme::FLOAT_RADIUS).into()
@@ -517,7 +465,6 @@ pub(crate) fn md() -> AbsoluteLength {
     }
 }
 
-/// カードの角の丸み。
 pub(crate) fn lg() -> AbsoluteLength {
     if crate::theme::floating_now() {
         px(crate::theme::FLOAT_RADIUS_LG).into()
@@ -526,7 +473,6 @@ pub(crate) fn lg() -> AbsoluteLength {
     }
 }
 
-/// 浮かせたパネルの影。ガラスのときは、上の縁の光と、下に落ちるやわらかい影にする。
 pub(crate) fn panel_shadow(cx: &App) -> Option<Vec<BoxShadow>> {
     let dark = cx.theme().mode.is_dark();
     (crate::theme::feel(cx) == Feel::Glass).then(|| {
@@ -537,7 +483,6 @@ pub(crate) fn panel_shadow(cx: &App) -> Option<Vec<BoxShadow>> {
     })
 }
 
-/// 浮かせたパネルの縁。ガラスのときは細い光の線にする。
 pub(crate) fn rim(cx: &App) -> Hsla {
     match crate::theme::feel(cx) {
         Feel::Glass => white(if cx.theme().mode.is_dark() { 0.22 } else { 0.7 }),
@@ -578,7 +523,6 @@ mod tests {
         assert!(!state.moving(now + FADE));
     }
 
-    /// 乗せてすぐ外したときは、途中の濃さから戻る（いったん消えたり濃くなったりしない）。
     #[test]
     fn a_fade_that_turns_around_starts_where_it_is() {
         let now = Instant::now();

@@ -1,13 +1,3 @@
-//! 入力欄の ↑↓ を、OS のふつうの動きに合わせる。
-//!
-//! いちばん上の行（1 行だけの欄ではその行）で ↑ を押すと文の先頭へ、いちばん下の行で ↓ を
-//! 押すと文の末尾へ動く。Shift を押していれば、そこまで選ぶ。gpui の入力欄はこのとき何も
-//! しないので、キーを押す前と後でカーソルが動かなかったときだけ、ここで先頭・末尾へ動かす。
-//! 折り返した行も、入力欄が実際に動かしたかどうかで見るので、見た目の行のとおりになる。
-//!
-//! アプリの中で作るすべての入力欄（[`InputState`] と [`TextareaState`]）に、作ったときに付く。
-//! ↑↓ をほかの用途に使ったとき（シェルの入力行の履歴、ペインのリサイズ）は、[`cancel`] を呼ぶ。
-
 use std::ops::Range;
 
 use gpui_kit::component::input::{InputState, MoveDown, MoveUp, TextareaState};
@@ -15,14 +5,12 @@ use gpui_kit::*;
 
 use gpui_kit::base::actions::{SelectDown, SelectUp};
 
-/// 入力欄。1 行の欄と、複数行の欄。
 #[derive(Clone)]
 enum Field {
     Line(WeakEntity<InputState>),
     Area(WeakEntity<TextareaState>),
 }
 
-/// 同じ処理を、1 行の欄と複数行の欄のどちらにも書く。
 macro_rules! on_field {
     ($field:expr, $state:ident => $body:expr) => {
         match $field {
@@ -61,7 +49,6 @@ impl Field {
     }
 }
 
-/// キーを押す前の、カーソルと選んでいる範囲と文字。
 #[derive(Clone, PartialEq)]
 struct Caret {
     range: Range<usize>,
@@ -70,7 +57,6 @@ struct Caret {
 }
 
 impl Caret {
-    /// 選び始めた側。選んでいなければカーソルの位置。
     fn anchor(&self) -> usize {
         if self.reversed {
             self.range.end
@@ -80,7 +66,6 @@ impl Caret {
     }
 }
 
-/// どちらへ動かすか。
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Step {
     Up,
@@ -119,7 +104,6 @@ impl Step {
         }
     }
 
-    /// 動かなかったときに選ぶ範囲と、カーソルが範囲の先頭にあるか。
     fn target(self, before: &Caret, len: usize) -> (Range<usize>, bool) {
         match self {
             Step::Up => (0..0, false),
@@ -133,13 +117,11 @@ impl Step {
 #[derive(Default)]
 struct Fields {
     all: Vec<Field>,
-    /// 押したキーを処理する前の、フォーカスがある入力欄の様子。
     pending: Option<(Field, Caret)>,
 }
 
 impl Global for Fields {}
 
-/// アプリの入力欄に付ける。起動のときに 1 回だけ呼ぶ。
 pub fn init(cx: &mut App) {
     cx.set_global(Fields::default());
     cx.observe_new(|_: &mut InputState, _, cx: &mut Context<InputState>| {
@@ -167,7 +149,6 @@ pub fn init(cx: &mut App) {
         let Some((field, before)) = cx.global_mut::<Fields>().pending.take() else {
             return;
         };
-        // 1 行の欄は ↑↓ を受けずに外へ回すので、そのときはキーで見る
         let step = match event.action.as_deref() {
             Some(action) => Step::of(action),
             None => Step::of_key(&event.keystroke),
@@ -175,7 +156,6 @@ pub fn init(cx: &mut App) {
         let Some(step) = step else {
             return;
         };
-        // 入力欄が自分で動かした（または、ほかの欄へ移った）なら、そのまま
         if !field.focused(window, cx) || field.snapshot(cx).as_ref() != Some(&before) {
             return;
         }
@@ -193,7 +173,6 @@ fn add(field: Field, cx: &mut App) {
     }
 }
 
-/// 今押したキーを、ほかの用途に使った。入力欄のカーソルは先頭・末尾へ動かさない。
 pub fn cancel(cx: &mut App) {
     if cx.has_global::<Fields>() {
         cx.global_mut::<Fields>().pending = None;

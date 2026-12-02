@@ -1,41 +1,24 @@
-//! タイマーとポモドーロの表示テーマ（時間の見せ方）。ウィンドウごとに 1 つ選び、設定に覚える。
-
 use crate::{Error, Result, Store};
 
-/// タイマーの表示テーマを覚える設定の名前。
 pub const TIMER_KEY: &str = "timer.face";
-/// ポモドーロの表示テーマを覚える設定の名前。
 pub const POMODORO_KEY: &str = "pomodoro.face";
 
-/// 表示テーマ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Face {
-    /// 残り時間の輪（最初の見た目）。
     #[default]
     Ring,
-    /// 再生中の曲のジャケットを全面に敷く。
     Jacket,
-    /// 針の時計。
     Analog,
-    /// 点を並べた数字。
     Dots,
-    /// 7 本の棒の数字。
     Segments,
-    /// めくる札の数字。
     Flip,
-    /// ローマ数字。
     Roman,
-    /// 漢数字。
     Kanji,
-    /// 大きい数字と細い線だけ。
     Minimal,
-    /// 砂時計（タイマーだけ）。
     Hourglass,
-    /// トマト（ポモドーロだけ）。
     Tomato,
 }
 
-/// どのウィンドウの表示テーマか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owner {
     Timer,
@@ -50,7 +33,6 @@ impl Owner {
         }
     }
 
-    /// 選べる表示テーマ。メニューに並べる順。
     pub fn faces(self) -> &'static [Face] {
         const TIMER: [Face; 10] = [
             Face::Ring,
@@ -82,7 +64,6 @@ impl Owner {
         }
     }
 
-    /// 選べる表示テーマの名前を「ring / jacket / …」の形で並べる（エラーの文に使う）。
     pub fn names(self) -> String {
         self.faces()
             .iter()
@@ -126,7 +107,6 @@ impl Face {
         ALL.into_iter().find(|f| f.as_str() == text)
     }
 
-    /// メニューに出す名前。
     pub fn label(self) -> &'static str {
         match self {
             Face::Ring => "輪",
@@ -144,7 +124,6 @@ impl Face {
     }
 }
 
-/// ローマ数字。0 は「N」（nulla）。4000 以上は、そのまま数字で書く。
 pub fn roman(n: i64) -> String {
     if n <= 0 {
         return "N".to_owned();
@@ -178,7 +157,6 @@ pub fn roman(n: i64) -> String {
     out
 }
 
-/// 漢数字（0〜9999）。0 は「〇」。それより大きい数は、そのまま数字で書く。
 pub fn kanji(n: i64) -> String {
     if n <= 0 {
         return "〇".to_owned();
@@ -194,7 +172,6 @@ pub fn kanji(n: i64) -> String {
         if d == 0 {
             continue;
         }
-        // 「一十」「一百」「一千」とは書かない
         if d > 1 || unit == 1 {
             out.push_str(DIGITS[d]);
         }
@@ -203,14 +180,12 @@ pub fn kanji(n: i64) -> String {
     out
 }
 
-/// 秒を、時・分・秒に分ける。
 pub fn split(secs: i64) -> (i64, i64, i64) {
     let secs = secs.max(0);
     (secs / 3600, secs / 60 % 60, secs % 60)
 }
 
 impl Store {
-    /// 選んである表示テーマ。選んでいなければ輪。そのウィンドウで選べないものが入っていれば輪。
     pub fn face(&self, owner: Owner) -> Result<Face> {
         Ok(self
             .setting(owner.key())?
@@ -219,7 +194,6 @@ impl Store {
             .unwrap_or_default())
     }
 
-    /// 表示テーマを選ぶ。
     pub fn set_face(&mut self, owner: Owner, face: Face) -> Result<()> {
         if !owner.faces().contains(&face) {
             return Err(Error::Invalid(format!(
@@ -261,7 +235,6 @@ mod tests {
         store.set_face(Owner::Pomodoro, Face::Tomato).unwrap();
         assert_eq!(store.face(Owner::Timer).unwrap(), Face::Hourglass);
         assert_eq!(store.face(Owner::Pomodoro).unwrap(), Face::Tomato);
-        // そのウィンドウにない表示テーマは選べない
         assert!(store.set_face(Owner::Timer, Face::Tomato).is_err());
         assert!(store.set_face(Owner::Pomodoro, Face::Hourglass).is_err());
         assert_eq!(store.face(Owner::Timer).unwrap(), Face::Hourglass);
