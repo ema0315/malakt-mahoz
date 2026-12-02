@@ -130,8 +130,6 @@ pub struct Sweep {
     pub next: Option<i64>,
 }
 
-pub const KEEP_READ_DAYS: i64 = 90;
-pub const MAX_NOTICES: usize = 500;
 pub const EXCERPT_CHARS: usize = 200;
 
 const COLUMNS: &str = "id, kind, task_id, task_title, actor, comment_id, excerpt, status, \
@@ -355,15 +353,6 @@ impl Store {
             };
             sweep.made += usize::from(insert(&tx, NoticeKind::Due, &new)?);
         }
-        tx.execute(
-            "DELETE FROM notices WHERE read_at IS NOT NULL AND read_at < ?1",
-            params![now_ms() - KEEP_READ_DAYS * 24 * 60 * 60 * 1000],
-        )?;
-        tx.execute(
-            "DELETE FROM notices WHERE id IN ( \
-                 SELECT id FROM notices ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ?1)",
-            params![MAX_NOTICES as i64],
-        )?;
         tx.commit()?;
         Ok(sweep)
     }
@@ -540,10 +529,10 @@ mod tests {
     }
 
     #[test]
-    fn old_and_excess_notices_are_removed() {
+    fn the_sweep_keeps_every_notice_old_or_read() {
         let (mut s, me, _) = setup();
         let t = task(&mut s, "a", None, &[&me]);
-        for i in 0..MAX_NOTICES + 20 {
+        for i in 0..520 {
             let new = NewNotice {
                 task_id: &t.id,
                 excerpt: &"あ".repeat(300),
@@ -557,8 +546,8 @@ mod tests {
             EXCERPT_CHARS
         );
         s.sweep_due_alerts(at("2026-12-24 10:00")).unwrap();
-        assert_eq!(s.notices(10_000).unwrap().len(), MAX_NOTICES);
-        let old = now_ms() - (KEEP_READ_DAYS + 1) * 24 * 60 * 60 * 1000;
+        assert_eq!(s.notices(10_000).unwrap().len(), 520);
+        let old = now_ms() - 3650 * 24 * 60 * 60 * 1000;
         s.conn
             .execute(
                 "UPDATE notices SET read_at = ?1 WHERE rowid % 2 = 0",
@@ -567,7 +556,8 @@ mod tests {
             .unwrap();
         s.sweep_due_alerts(at("2026-12-24 10:00")).unwrap();
         let left = s.notices(10_000).unwrap();
-        assert!(left.len() < MAX_NOTICES && left.iter().all(Notice::is_unread));
+        assert_eq!(left.len(), 520);
+        assert_eq!(left.iter().filter(|n| !n.is_unread()).count(), 260);
     }
 
     #[test]

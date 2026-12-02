@@ -454,9 +454,6 @@ pub struct Change {
 
 pub const CREATED_FIELD: &str = "created";
 
-pub const MAX_CHANGES_PER_TASK: usize = 500;
-pub const MAX_CHANGE_BYTES_PER_TASK: i64 = 1024 * 1024;
-
 impl Task {
     pub fn places(&self) -> impl Iterator<Item = &Id> {
         self.workspace_id.iter().chain(&self.linked_workspace_ids)

@@ -132,7 +132,6 @@ fn main() {
             }
             malakt_mahoz::pomodoro::reopen(cx);
             malakt_mahoz::timer::reopen(cx);
-            malakt_mahoz::artifact::sweep_storage(cx);
             cx.activate(true);
         });
 }

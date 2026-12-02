@@ -185,22 +185,19 @@ fn clean_check_in(time: Option<&str>) -> Result<Option<String>> {
     }
 }
 
-fn clean_memory(text: &str) -> String {
+fn clean_memory(text: &str) -> Result<String> {
     let lines: Vec<String> = normalize(text)
         .lines()
         .map(normalize_line)
         .filter(|l| !l.is_empty())
         .collect();
-    let mut total: usize = 0;
-    let mut keep = lines.len();
-    for (ix, line) in lines.iter().enumerate().rev() {
-        total += line.chars().count() + 1;
-        if total > MAX_MEMORY_CHARS {
-            break;
-        }
-        keep = ix;
+    let count: usize = lines.iter().map(|l| l.chars().count() + 1).sum();
+    if count > MAX_MEMORY_CHARS {
+        return Err(Error::Invalid(format!(
+            "bot の覚えたことは {MAX_MEMORY_CHARS} 文字までです（足すと {count} 文字）"
+        )));
     }
-    lines[keep..].join("\n")
+    Ok(lines.join("\n"))
 }
 
 pub(crate) fn clean(bot: &AiBot) -> Result<AiBot> {
@@ -212,7 +209,7 @@ pub(crate) fn clean(bot: &AiBot) -> Result<AiBot> {
         instructions: clean_instructions(&bot.instructions)?,
         icon: clean_icon(bot.icon.as_deref()),
         color: clean_color(bot.color.as_deref())?,
-        memory: clean_memory(&bot.memory),
+        memory: clean_memory(&bot.memory)?,
         check_in: clean_check_in(bot.check_in.as_deref())?,
         ..bot.clone()
     })
@@ -331,7 +328,7 @@ impl Store {
             bot.motion = motion;
         }
         if let Some(memory) = &patch.memory {
-            bot.memory = clean_memory(memory);
+            bot.memory = clean_memory(memory)?;
         }
         if let Some(time) = &patch.check_in {
             bot.check_in = clean_check_in(time.as_deref())?;
@@ -561,21 +558,23 @@ mod tests {
             .unwrap();
         assert_eq!(bot.memory, "これに反する一");
         assert!(store.forget_ai_bot(&bot.id, "ない").is_err());
-        let line = "あ".repeat(999);
-        for _ in 0..5 {
+        let line = "日本国民は".repeat(250);
+        for n in 1..=3 {
             store
-                .remember_ai_bot(&bot.id, &format!("{line}{}", 0))
-                .unwrap();
-        }
-        let mut last = store.ai_bot(&bot.id).unwrap();
-        for n in 1..6 {
-            last = store
                 .remember_ai_bot(&bot.id, &format!("{line}{n}"))
                 .unwrap();
         }
-        assert!(last.memory.chars().count() <= MAX_MEMORY_CHARS);
-        assert!(last.memory.ends_with(&format!("{line}5")));
-        assert!(!last.memory.contains("これに反する一"));
+        let before = store.ai_bot(&bot.id).unwrap();
+        let error = store
+            .remember_ai_bot(&bot.id, &format!("{line}4"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(&format!("{MAX_MEMORY_CHARS} 文字まで")),
+            "{error}"
+        );
+        assert_eq!(store.ai_bot(&bot.id).unwrap().memory, before.memory);
+        assert!(before.memory.starts_with("これに反する一"));
     }
 
     #[test]
