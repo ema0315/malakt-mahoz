@@ -3031,6 +3031,7 @@ impl MainView {
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.go(Nav::Workspace(id.clone()), cx)
                         }))
+                        .test_support()
                 }),
             ))
     }
@@ -6426,7 +6427,8 @@ impl MainView {
                     .child(div().flex_1().truncate().child(sub.title.clone()))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.open_panel(&id, window, cx)
-                    })),
+                    }))
+                    .test_support(),
             );
         }
 
@@ -6471,7 +6473,8 @@ impl MainView {
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.edit_task(cx, |d| d.percent = value)
-                })),
+                }))
+                .test_support(),
             );
         }
 
@@ -10099,17 +10102,22 @@ impl MainView {
     fn workspace_options(&self, cx: &mut Context<Self>) -> Div {
         let mut list = col().gap_1().child(
             chip("move-unfiled", "未所属", false, cx)
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.move_tasks_to(None, cx))),
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.move_tasks_to(None, cx)))
+                .test_support(),
         );
         let all = crate::state::build_tree(&self.workspaces, &Default::default());
         for (ix, node) in all.iter().enumerate() {
             let ws = &self.workspaces[node.index];
             let id = ws.id.clone();
-            list = list.child(div().pl(px(14.) * node.depth as f32).child(
-                chip(("move-to", ix), ws.name.clone(), false, cx).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| this.move_tasks_to(Some(id.clone()), cx),
-                )),
-            ));
+            list = list.child(
+                div().pl(px(14.) * node.depth as f32).child(
+                    chip(("move-to", ix), ws.name.clone(), false, cx)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.move_tasks_to(Some(id.clone()), cx)
+                        }))
+                        .test_support(),
+                ),
+            );
         }
         div().child(
             div()
@@ -10635,13 +10643,14 @@ impl MainView {
                 let mut options = row().gap_1().flex_wrap();
                 for (i, s) in Status::ALL.into_iter().enumerate() {
                     let id = id.clone();
-                    options =
-                        options.child(chip(("st-opt", i), s.label(), s == next, cx).on_click(
-                            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    options = options.child(
+                        chip(("st-opt", i), s.label(), s == next, cx)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.modal = Modal::Status(id.clone(), s);
                                 cx.notify();
-                            }),
-                        ));
+                            }))
+                            .test_support(),
+                    );
                 }
                 let body = col()
                     .gap_3()

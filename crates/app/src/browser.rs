@@ -4722,6 +4722,16 @@ mod tests {
     const LINK: &str = "https://ij8nrifm.example/a";
     const PAGE: u64 = 1;
 
+    #[gpui_kit::test]
+    fn a_link_that_is_not_a_web_page_opens_in_its_own_app(cx: &mut gpui_kit::TestAppContext) {
+        let url = gpui_kit::SharedString::from("mailto:q7xk2mvp@ij8nrifm.example");
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            super::on_link(&url, &gpui_kit::ClickEvent::default(), window, cx)
+        });
+        assert_eq!(cx.opened_url().as_deref(), Some(url.as_ref()));
+    }
+
     #[test]
     fn a_new_window_asked_by_the_page_opens_in_a_tab() {
         let mut asks = NewWindows::default();

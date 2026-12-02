@@ -7181,6 +7181,17 @@ fn assignees_are_registered_from_a_menu(cx: &mut TestAppContext) {
         window.press("enter", cx);
     });
     assert_eq!(person(cx, "zcqb7stw").unwrap().workspace_ids, [b]);
+
+    ui(cx, window, |window, cx| {
+        window.click(("person-scope", row), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    });
+    assert!(person(cx, "zcqb7stw").unwrap().is_global());
 }
 
 #[gpui_kit::test]
@@ -15510,4 +15521,509 @@ fn the_pomodoro_and_timer_opened_in_another_process_open_once_in_the_app(cx: &mu
     });
     settle_both(cx, &mut child);
     assert_eq!((windows(cx), windows(&mut child)), (3, 1));
+}
+
+#[gpui_kit::test]
+fn two_panes_keep_their_own_editing_and_drafts(cx: &mut TestAppContext) {
+    use malakt_mahoz::state::Editing;
+    start(cx);
+    let panes = two_task_panes(cx, &["主権が国民に", "存することを"]);
+    panes.click(cx, false, ("title", 0usize));
+    let first = cx.update(|cx| panes.left.read(cx).panel.clone()).unwrap();
+    let row = cx.update(|cx| {
+        let v = panes.right.read(cx);
+        v.visible
+            .iter()
+            .position(|&i| v.tasks[i].id == first)
+            .unwrap()
+    });
+    panes.click(cx, true, ("title", row));
+
+    panes.click(cx, false, "detail-title");
+    assert_eq!(panes.both(cx, |v| v.editing), (Some(Editing::Title), None));
+    ui(cx, panes.window, |window, cx| window.press("enter", cx));
+    assert_eq!(panes.both(cx, |v| v.editing), (None, None));
+
+    let set = |cx: &mut TestAppContext, view: &Entity<MainView>, comment: bool, text: &str| {
+        cx.update_window(panes.window, |_, window, cx| {
+            let inputs = &view.read(cx).inputs;
+            if comment {
+                let input = inputs.comment.clone();
+                input.update(cx, |s, cx| s.set_value(text.to_owned(), window, cx));
+            } else {
+                let input = inputs.subtask.clone();
+                input.update(cx, |s, cx| s.set_value(text.to_owned(), window, cx));
+            }
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let drafts = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let of = |v: &MainView| {
+                (
+                    v.inputs.comment.read(cx).value().to_string(),
+                    v.inputs.subtask.read(cx).value().to_string(),
+                )
+            };
+            (of(panes.left.read(cx)), of(panes.right.read(cx)))
+        })
+    };
+    set(cx, &panes.left, true, "国政は国民");
+    set(cx, &panes.right, false, "厳粛な信託");
+    assert_eq!(
+        drafts(cx),
+        (
+            ("国政は国民".to_owned(), String::new()),
+            (String::new(), "厳粛な信託".to_owned())
+        )
+    );
+
+    let left = panes.left.clone();
+    ui(cx, panes.window, |window, cx| {
+        left.update(cx, |v, cx| v.submit_comment(window, cx))
+    });
+    assert_eq!(
+        panes.both(cx, |v| v.detail.as_ref().map(|d| d.comments.len())),
+        (Some(1), Some(1))
+    );
+    assert_eq!(
+        drafts(cx),
+        (
+            (String::new(), String::new()),
+            (String::new(), "厳粛な信託".to_owned())
+        )
+    );
+}
+
+#[gpui_kit::test]
+fn the_rail_opens_notices_artifacts_bots_and_adds(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let first = store(cx, |s| s.ai_bots().unwrap()).remove(0);
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| s.create_workspace(None, "q7xk2mvp"))
+                .unwrap()
+        })
+    });
+    let hide = |cx: &mut TestAppContext| {
+        ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.update(|cx| assert!(view.read(cx).sidebar_hidden));
+    };
+    hide(cx);
+
+    ui(cx, window, |window, cx| window.click("rail-notices", cx));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Notices));
+    ui(cx, window, |window, cx| window.click("dialog-close", cx));
+    ui(cx, window, |window, cx| window.click("rail-artifacts", cx));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Artifacts));
+    ui(cx, window, |window, cx| window.click("dialog-close", cx));
+
+    ui(cx, window, |window, cx| {
+        window.click(("rail-bot", 0usize), cx)
+    });
+    cx.update(|cx| {
+        assert!(view.read(cx).ai_open);
+        assert_eq!(view.read(cx).shown_bot(cx), Some(first.id.clone()));
+    });
+
+    right_click_on(cx, window, ("rail-bot", 0usize));
+    pick(cx, window, "設定");
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.modal, Modal::Appearance);
+        assert_eq!(
+            v.ai_settings.read(cx).bot_open.as_deref(),
+            Some(first.id.as_str())
+        );
+    });
+    ui(cx, window, |window, cx| window.click("dialog-close", cx));
+
+    ui(cx, window, |window, cx| window.click("rail-add-bot", cx));
+    assert_eq!(store(cx, |s| s.ai_bots().unwrap()).len(), 2);
+
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    if !cx.update(|cx| view.read(cx).sidebar_hidden) {
+        hide(cx);
+    }
+    ui(cx, window, |window, cx| {
+        window.click("rail-add-workspace", cx)
+    });
+    let added = store(cx, |s| s.workspaces().unwrap());
+    assert_eq!(added.len(), 2);
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert!(!v.sidebar_hidden);
+        let new = added.iter().find(|w| w.name != "q7xk2mvp").unwrap();
+        assert_eq!(v.workspace_naming.as_ref().map(|n| &n.id), Some(&new.id));
+    });
+}
+
+#[gpui_kit::test]
+fn a_bot_name_is_saved_by_clicking_elsewhere_and_the_row_has_a_menu(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| window.click("add-bot", cx));
+    let added = store(cx, |s| s.ai_bots().unwrap()).remove(1);
+    cx.update(|cx| assert_eq!(view.read(cx).bot_naming.as_deref(), Some(added.id.as_str())));
+    ui(cx, window, |window, cx| window.input("天皇", cx));
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    cx.update(|cx| assert_eq!(view.read(cx).bot_naming, None));
+    assert_eq!(store(cx, |s| s.ai_bot(&added.id).unwrap()).name, "天皇");
+
+    right_click_on(cx, window, ("bot", 1usize));
+    pick(cx, window, "名前を変更");
+    cx.update(|cx| assert_eq!(view.read(cx).bot_naming.as_deref(), Some(added.id.as_str())));
+    ui(cx, window, |window, cx| window.press("escape", cx));
+
+    ui(cx, window, |window, cx| window.click("nav-notices", cx));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Notices));
+}
+
+#[gpui_kit::test]
+fn the_detail_changes_progress_parent_place_and_comments(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    let (parent, child, home) = cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let home = s.create_workspace(None, "q7xk2mvp")?.id;
+                let other = s.create_workspace(None, "w3nd8tra")?.id;
+                let parent = s.add_task_in(Some(&home), "諸国民との")?.id;
+                let draft = malakt_core::TaskDraft {
+                    title: "協和による成果".into(),
+                    parent_id: Some(parent.clone()),
+                    ..Default::default()
+                };
+                let child = s.create_task(Some(&home), &draft)?.id;
+                s.link_task(&child, &other)?;
+                s.add_comment(&child, None, "わが国全土")?;
+                Ok((parent, child, home))
+            })
+            .unwrap()
+        })
+    });
+    let task = |cx: &mut TestAppContext| store(cx, |s| s.task(&child).unwrap());
+    let open_panel = |cx: &mut TestAppContext, id: &str| {
+        let (id, view) = (id.to_owned(), view.clone());
+        ui(cx, window, move |window, cx| {
+            view.update(cx, |v, cx| v.open_panel(&id, window, cx))
+        });
+    };
+    cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(home.clone()), cx)));
+    open_panel(cx, &parent);
+    ui(cx, window, |window, cx| {
+        window.click(("subtask", 0usize), cx)
+    });
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(child.as_str())));
+
+    ui(cx, window, |window, cx| {
+        window.click(("p-percent", 2usize), cx)
+    });
+    assert_eq!(task(cx).percent, 50);
+
+    let comments = |cx: &mut TestAppContext| store(cx, |s| s.comments(&child).unwrap());
+    ui(cx, window, |window, cx| window.click(("pin", 0usize), cx));
+    assert!(comments(cx)[0].pinned);
+    ui(cx, window, |window, cx| window.click(("pin", 0usize), cx));
+    assert!(!comments(cx)[0].pinned);
+    ui(cx, window, |window, cx| {
+        window.click(("del-comment", 0usize), cx)
+    });
+    assert!(comments(cx).is_empty());
+
+    ui(cx, window, |window, cx| {
+        window.click(("unlink", 0usize), cx)
+    });
+    assert!(task(cx).linked_workspace_ids.is_empty());
+    ui(cx, window, |window, cx| window.click("parent-clear", cx));
+    assert_eq!(task(cx).parent_id, None);
+
+    ui(cx, window, |window, cx| window.click("move-task", cx));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::MoveTasks(vec![child.clone()])));
+    ui(cx, window, |window, cx| window.click("move-unfiled", cx));
+    assert_eq!(task(cx).workspace_id, None);
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
+
+    open_panel(cx, &child);
+    ui(cx, window, |window, cx| window.click("move-task", cx));
+    ui(cx, window, |window, cx| {
+        window.click(("move-to", 0usize), cx)
+    });
+    assert_eq!(task(cx).workspace_id.as_deref(), Some(home.as_str()));
+}
+
+#[gpui_kit::test]
+fn the_status_dialog_switches_the_next_status(cx: &mut TestAppContext) {
+    use malakt_core::Status;
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    let id = cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| Ok(s.add_task_in(None, "恵沢を確保し")?.id))
+                .unwrap()
+        })
+    });
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    let (to, at_view) = (id.clone(), view.clone());
+    ui(cx, window, move |window, cx| {
+        at_view.update(cx, |v, cx| v.ask_status(&to, window, cx))
+    });
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).modal,
+            Modal::Status(id.clone(), Status::Completed)
+        )
+    });
+    let at = Status::ALL
+        .iter()
+        .position(|s| *s == Status::InProcess)
+        .unwrap();
+    ui(cx, window, |window, cx| window.click(("st-opt", at), cx));
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).modal,
+            Modal::Status(id.clone(), Status::InProcess)
+        )
+    });
+    ui(cx, window, |window, cx| window.click("status-submit", cx));
+    assert_eq!(
+        store(cx, |s| s.task(&id).unwrap()).status,
+        Status::InProcess
+    );
+}
+
+#[gpui_kit::test]
+fn clearing_filters_brings_every_task_back(cx: &mut TestAppContext) {
+    use malakt_core::view::Priority;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                s.add_task_in(None, "政府の行為")?;
+                s.add_task_in(None, "によつて再び")?;
+                Ok(())
+            })
+            .unwrap()
+        })
+    });
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.query.priority = Some(Priority::High);
+            v.inputs
+                .search
+                .update(cx, |s, cx| s.set_value("政府", window, cx));
+            v.refilter();
+            cx.notify();
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert!(view.read(cx).visible.is_empty()));
+    ui(cx, window, |window, cx| window.click("clear-filters", cx));
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.query.priority, None);
+        assert_eq!(v.query.q, "");
+        assert_eq!(v.inputs.search.read(cx).value().as_ref(), "");
+        assert_eq!(v.visible.len(), 2);
+    });
+}
+
+#[gpui_kit::test]
+fn the_home_lists_due_tasks_mine_only_and_opens_workspaces(cx: &mut TestAppContext) {
+    start(cx);
+    let today = malakt_core::view::today();
+    let ws = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let s = &mut db.store;
+            let me = s.create_person("自分", true).unwrap();
+            let ws = s.create_workspace(None, "q7xk2mvp").unwrap().id;
+            for (title, mine) in [("平和を維持し", true), ("専制と隷従", false)] {
+                let draft = malakt_core::TaskDraft {
+                    title: title.into(),
+                    due: Some(today.clone()),
+                    assignee_ids: if mine {
+                        vec![me.id.clone()]
+                    } else {
+                        Vec::new()
+                    },
+                    ..Default::default()
+                };
+                s.create_task(Some(&ws), &draft).unwrap();
+            }
+            ws
+        })
+    });
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| window.click("nav-home", cx));
+    let due = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            view.read(cx)
+                .due
+                .iter()
+                .map(|t| t.title.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(due(cx).len(), 2);
+    ui(cx, window, |window, cx| window.click("due-mine", cx));
+    cx.update(|cx| assert!(view.read(cx).due_mine));
+    assert_eq!(due(cx), ["平和を維持し"]);
+    ui(cx, window, |window, cx| window.click("due-mine", cx));
+    assert_eq!(due(cx).len(), 2);
+
+    ui(cx, window, |window, cx| {
+        window.click(("home-ws", 0usize), cx)
+    });
+    cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(ws.clone())));
+}
+
+#[gpui_kit::test]
+fn the_title_and_url_are_saved_by_clicking_elsewhere(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        window.click("nav-all", cx);
+        window.click("quick-add", cx);
+        window.input("ために諸国民と", cx);
+        window.press("enter", cx);
+    });
+    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+
+    ui(cx, window, |window, cx| window.click("detail-title", cx));
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).editing,
+            Some(malakt_mahoz::state::Editing::Title)
+        )
+    });
+    ui(cx, window, |window, cx| {
+        window.press("end", cx);
+        window.input("の協和", cx);
+    });
+    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    assert_eq!(all_tasks(cx)[0].title, "ために諸国民との協和");
+    cx.update(|cx| assert_eq!(view.read(cx).editing, None));
+
+    ui(cx, window, |window, cx| window.click("url-add", cx));
+    ui(cx, window, |window, cx| {
+        window.input("https://ij8nrifm.example/map", cx)
+    });
+    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    assert_eq!(all_tasks(cx)[0].urls, ["https://ij8nrifm.example/map"]);
+    cx.update(|cx| assert_eq!(view.read(cx).editing, None));
+}
+
+#[gpui_kit::test]
+fn pane_header_buttons_and_menu_split_zoom_tab_and_close(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, win(3600., 1000.));
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    ui(cx, window, |window, cx| window.click("pane-split", cx));
+    let panes = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).layout.panes());
+    let zoomed = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).layout.zoomed());
+    assert_eq!(panes(cx).len(), 2);
+    cx.update(|cx| view.update(cx, |v, _| v.pane_pick = None));
+    let child = panes(cx)[1];
+    let in_pane = |cx: &mut TestAppContext, pane: u32, id: &'static str| {
+        ui(cx, window, |window, cx| {
+            window.click((id, pane as usize), cx)
+        });
+        cx.update(|cx| view.update(cx, |v, _| v.pane_pick = None));
+    };
+
+    in_pane(cx, child, "pane-split-down");
+    assert_eq!(panes(cx).len(), 3);
+    let down = *panes(cx).last().unwrap();
+    in_pane(cx, down, "pane-split-right");
+    assert_eq!(panes(cx).len(), 4);
+    let right = *panes(cx).last().unwrap();
+
+    in_pane(cx, right, "pane-zoom");
+    assert!(zoomed(cx));
+    in_pane(cx, right, "pane-zoom");
+    assert!(!zoomed(cx));
+
+    let menu = |cx: &mut TestAppContext, pane: u32, row: usize| {
+        right_click_on(cx, window, ("pane-bar", pane as usize));
+        for _ in 0..=row {
+            ui(cx, window, |window, cx| window.press("down", cx));
+        }
+        ui(cx, window, |window, cx| window.press("enter", cx));
+        cx.update(|cx| view.update(cx, |v, _| v.pane_pick = None));
+    };
+    menu(cx, right, 5);
+    assert!(zoomed(cx));
+    menu(cx, right, 5);
+    assert!(!zoomed(cx));
+    menu(cx, right, 3);
+    cx.update(|cx| assert_eq!(view.read(cx).layout.tabs(right).len(), 2));
+    let tab = cx.update(|cx| view.read(cx).layout.focus());
+    menu(cx, tab, 8);
+    cx.update(|cx| assert!(view.read(cx).layout.tabs(right).is_empty()));
+    menu(cx, right, 6);
+    assert_eq!(panes(cx).len(), 4);
+    menu(cx, right, 8);
+    assert_eq!(panes(cx).len(), 3);
+}
+
+#[gpui_kit::test]
+fn the_pane_bot_menu_puts_a_bot_in_the_pane(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, win(3600., 1000.));
+    let first = store(cx, |s| s.ai_bots().unwrap()).remove(0);
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    ui(cx, window, |window, cx| window.click("pane-split", cx));
+    cx.update(|cx| view.update(cx, |v, _| v.pane_pick = None));
+    let child = cx.update(|cx| view.read(cx).layout.panes()[1]);
+    ui(cx, window, |window, cx| {
+        window.click(("pane-bot", child as usize), cx)
+    });
+    for key in ["down", "enter"] {
+        ui(cx, window, |window, cx| window.press(key, cx));
+    }
+    let bot = cx.update(|cx| {
+        let pane = view.read(cx).children[&child]
+            .read(cx)
+            .bot_pane
+            .clone()
+            .unwrap();
+        pane.read(cx).pane_bot(cx)
+    });
+    assert_eq!(bot, Some(first.id));
+    cx.update(|cx| assert_eq!(view.read(cx).layout.focus(), child));
+}
+
+#[gpui_kit::test]
+fn dragging_the_pane_border_resizes_the_panes(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, win(1600., 1000.));
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    ui(cx, window, |window, cx| window.click("pane-split", cx));
+    cx.update(|cx| view.update(cx, |v, _| v.pane_pick = None));
+    let child = cx.update(|cx| view.read(cx).layout.panes()[1]);
+    let width = |cx: &mut TestAppContext| {
+        let mut w = px(0.);
+        ui(cx, window, |window, _| {
+            w = window.find(("pane", child as usize)).bounds().size.width
+        });
+        w
+    };
+    let before = width(cx);
+    ui(cx, window, |window, cx| {
+        let at = window.find(("pane-border", 0usize)).bounds().center();
+        let to = at - gpui_kit::point(px(200.), px(0.));
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+        window.pointer_up(to, MouseButton::Left, cx);
+    });
+    let after = width(cx);
+    assert!(after > before + px(150.), "{before:?} → {after:?}");
+    cx.update(|cx| assert!(view.read(cx).border_drag.is_none()));
 }

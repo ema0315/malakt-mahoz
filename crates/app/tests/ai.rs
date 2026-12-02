@@ -804,10 +804,7 @@ fn the_ai_creates_a_task_and_the_list_updates(cx: &mut TestAppContext) {
         hour
     );
     assert_eq!(first["system"][0]["cache_control"], hour);
-    assert_eq!(
-        first["messages"][0]["content"][0]["cache_control"],
-        json!({"type": "ephemeral"})
-    );
+    assert_eq!(first["messages"][0]["content"][0]["cache_control"], hour);
     let messages = sent[1].2["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 3);
     assert_eq!(messages[1]["content"][1]["id"], "toolu_1");
@@ -2738,10 +2735,7 @@ fn a_new_task_is_arranged_by_the_ai(cx: &mut TestAppContext) {
     assert!(message.contains("のレビュー（ID: "), "{message}");
     assert_eq!(sent[0].2["system"][0]["cache_control"]["ttl"], "1h");
     let results = sent[1].2["messages"][2]["content"].as_array().unwrap();
-    assert_eq!(
-        results.last().unwrap()["cache_control"],
-        json!({"type": "ephemeral"})
-    );
+    assert_eq!(results.last().unwrap()["cache_control"]["ttl"], "1h");
     assert_eq!(all_tasks(cx)[0].title, "うと決意したわ PR のレビュー");
     assert!(read(cx, |s| s.arranging.is_empty()));
     ui(cx, window, |window, _| {
@@ -10460,6 +10454,78 @@ fn a_bot_stays_working_while_its_chat_runs_behind(cx: &mut TestAppContext) {
     assert_eq!(working(cx), vec![first]);
     wait(cx, "し専制と隷従圧迫", |s| !s.chat_running(&chat));
     assert!(working(cx).is_empty());
+}
+
+fn without_cache_marks(mut value: Value) -> Value {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                map.remove("cache_control");
+                map.values_mut().for_each(strip);
+            }
+            Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    strip(&mut value);
+    value
+}
+
+#[gpui_kit::test]
+fn a_reopened_chat_sends_the_same_prefix_so_the_prompt_cache_is_read(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let answer = json!([
+        {"type": "thinking", "thinking": "", "signature": "q7xk2mvp"},
+        {"type": "text", "text": "国会における"},
+        {"type": "text", "text": "代表者を通じて"},
+    ]);
+    world.reply(json!({"stop_reason": "end_turn", "content": answer}));
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.send("つて平和を", String::new(), cx)));
+    wait(cx, "従圧迫と偏", |s| !s.busy);
+    let first = read(cx, |s| s.chat_id().to_owned());
+
+    let saved = |cx: &mut TestAppContext| {
+        let key = format!("ai.chat.{first}");
+        cx.update(|cx| db::shared(cx).read(cx).store.setting(&key).unwrap())
+    };
+    cx.update(|cx| session.update(cx, |s, cx| s.clear(cx)));
+    cx.run_until_parked();
+    let closed = saved(cx);
+    assert!(closed.as_deref().is_some_and(|c| c.contains("q7xk2mvp")));
+    session.update(cx, |s, cx| s.open_chat(&first, cx));
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), first);
+    cx.update(|cx| session.update(cx, |s, cx| s.clear(cx)));
+    cx.run_until_parked();
+    assert_eq!(saved(cx), closed);
+    session.update(cx, |s, cx| s.open_chat(&first, cx));
+    cx.run_until_parked();
+
+    world.reply(text_reply("はい"));
+    cx.update(|cx| session.update(cx, |s, cx| s.send("恒久の平和を", String::new(), cx)));
+    wait(cx, "念願し人", |s| !s.busy);
+
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let (before, after) = (
+        without_cache_marks(sent[0].2.clone()),
+        without_cache_marks(sent[1].2.clone()),
+    );
+    assert_eq!(before["tools"], after["tools"]);
+    assert_eq!(before["system"], after["system"]);
+    let messages = after["messages"].as_array().unwrap();
+    assert_eq!(messages[0], before["messages"][0]);
+    assert_eq!(messages[1], json!({"role": "assistant", "content": answer}));
+    assert_eq!(messages.len(), 3);
+    for body in [&sent[0].2, &sent[1].2] {
+        let last = body["messages"].as_array().unwrap().last().unwrap();
+        assert_eq!(
+            last["content"].as_array().unwrap().last().unwrap()["cache_control"],
+            json!({"type": "ephemeral", "ttl": "1h"})
+        );
+    }
 }
 
 #[cfg(unix)]

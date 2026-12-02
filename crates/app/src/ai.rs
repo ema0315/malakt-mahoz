@@ -4762,13 +4762,19 @@ impl Session {
                     "k": "files",
                     "files": parts.iter().map(FilePart::to_json).collect::<Vec<_>>(),
                 }),
-                Turn::Assistant { text, calls, .. } => serde_json::json!({
-                    "k": "assistant",
-                    "t": text,
-                    "calls": calls.iter().map(|c| serde_json::json!({
-                        "id": c.id, "name": c.name, "args": c.args,
-                    })).collect::<Vec<_>>(),
-                }),
+                Turn::Assistant { text, calls, raw } => {
+                    let mut value = serde_json::json!({
+                        "k": "assistant",
+                        "t": text,
+                        "calls": calls.iter().map(|c| serde_json::json!({
+                            "id": c.id, "name": c.name, "args": c.args,
+                        })).collect::<Vec<_>>(),
+                    });
+                    if let Some((wire, raw)) = raw {
+                        value["raw"] = serde_json::json!({"wire": wire, "v": raw});
+                    }
+                    value
+                }
                 Turn::Tool {
                     id,
                     name,
@@ -4880,7 +4886,9 @@ impl Session {
                             args: c["args"].clone(),
                         })
                         .collect(),
-                    raw: None,
+                    raw: serde_json::from_value::<Wire>(v["raw"]["wire"].clone())
+                        .ok()
+                        .map(|wire| (wire, v["raw"]["v"].clone())),
                 },
                 _ => Turn::Tool {
                     id: v["id"].as_str().unwrap_or_default().to_owned(),
