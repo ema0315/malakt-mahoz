@@ -3170,3 +3170,92 @@ fn a_pane_in_another_process_shows_the_picked_bot_before_the_owner_answers(
     assert_eq!(shown_here(cx, &right).1.as_deref(), Some(first.as_str()));
     assert_eq!(shown_here(cx, &left).1, Some(world.a.id.clone()));
 }
+
+fn pick_menu_item(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
+    use gpui_kit::test::{TestEventExt, TestQueryExt};
+    use gpui_kit::MouseButton;
+    ui(cx, window, |window, cx| {
+        let found: Vec<_> = window
+            .find_all_by_label(label)
+            .into_iter()
+            .filter(|e| format!("{:?}", e.path()).contains("popup-menu"))
+            .collect();
+        assert_eq!(found.len(), 1, "{label}");
+        let center = found[0].bounds().center();
+        window.pointer_move(center, None, cx);
+        window.pointer_down(center, MouseButton::Left, cx);
+        window.pointer_up(center, MouseButton::Left, cx);
+    });
+}
+
+fn hover(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<gpui_kit::ElementId>) {
+    use gpui_kit::test::TestEventExt;
+    let id = id.into();
+    ui(cx, window, |window, cx| {
+        let center = window.find(id).bounds().center();
+        window.pointer_move(center, None, cx);
+    });
+}
+
+fn scroll_settings(cx: &mut TestAppContext, window: AnyWindowHandle, by: f32) {
+    ui(cx, window, |window, cx| {
+        window.scroll(
+            "appearance-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(by))),
+            cx,
+        )
+    });
+}
+
+#[gpui_kit::test]
+fn a_bot_row_is_closed_by_escape_and_edited_by_its_buttons(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, view) = open(cx);
+    let place = Place::Customize;
+    open_place(cx, window, &view, place);
+
+    press_row(cx, window, &view, place, 1);
+    assert_eq!(open_bot_of(cx, &view, place), Some(world.a.id.clone()));
+    ui(cx, window, |window, cx| window.click("ai-bot-name", cx));
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    assert_eq!(open_bot_of(cx, &view, place), None);
+
+    press_row(cx, window, &view, place, 1);
+    let now = read(cx, |s| s.bot_choice(&world.a.id)).provider;
+    let other = read(cx, |s| s.providers())
+        .into_iter()
+        .find(|p| p.as_str() != now)
+        .unwrap();
+    ui(cx, window, |window, cx| window.click("ai-bot-service", cx));
+    pick_menu_item(cx, window, other.label());
+    assert_eq!(
+        read(cx, |s| s.bot_choice(&world.a.id)).provider,
+        other.as_str()
+    );
+    assert_ne!(
+        read(cx, |s| s.bot_choice(&world.b.id)).provider,
+        other.as_str()
+    );
+
+    let memories = bot(cx, &world.a.id).memories().count();
+    scroll_settings(cx, window, -600.);
+    ui(cx, window, |window, cx| {
+        use gpui_kit::test::TestEventExt;
+        use gpui_kit::MouseButton;
+        let list = window.find("ai-bot-memories").bounds();
+        let x = gpui_kit::point(list.right() - px(12.), list.top() + px(12.));
+        window.pointer_move(x, None, cx);
+        window.pointer_down(x, MouseButton::Left, cx);
+        window.pointer_up(x, MouseButton::Left, cx);
+    });
+    assert_eq!(bot(cx, &world.a.id).memories().count(), memories - 1);
+
+    close_open_bot(cx, window, &view, place);
+    scroll_settings(cx, window, 600.);
+    hover(cx, window, ("ai-bot", 2usize));
+    ui(cx, window, |window, cx| {
+        window.click(("ai-bot-delete", 2usize), cx)
+    });
+    let left: Vec<String> = bots(cx).into_iter().map(|b| b.id).collect();
+    assert_eq!(left, vec![world.first.id.clone(), world.a.id.clone()]);
+}
