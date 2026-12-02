@@ -41,6 +41,7 @@ struct World {
     replies: Arc<Mutex<VecDeque<Result<Value, String>>>>,
     written: Arc<Mutex<VecDeque<String>>>,
     fetched: Arc<Mutex<Vec<String>>>,
+    cursor_fails: Arc<Mutex<usize>>,
     routes: Arc<Mutex<VecDeque<String>>>,
     routed: Arc<Mutex<Vec<Value>>>,
     files: tempfile::TempDir,
@@ -125,6 +126,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         replies: Arc::default(),
         written: Arc::default(),
         fetched: Arc::default(),
+        cursor_fails: Arc::default(),
         routes: Arc::default(),
         routed: Arc::default(),
         files: tempfile::tempdir().unwrap(),
@@ -144,6 +146,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         world.fetched.clone(),
     );
     let written = world.written.clone();
+    let cursor_fails = world.cursor_fails.clone();
     let github = world.github.clone();
     let (progress, inline) = (world.progress.clone(), world.inline.clone());
     let forge_watch = world.forge_watch.clone();
@@ -239,6 +242,11 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 return Ok(json!({"data": [{"id": "claude-relay"}]}).to_string());
             }
             if url == "https://api.cursor.com/v1/models" {
+                let mut fails = cursor_fails.lock().unwrap();
+                if *fails > 0 {
+                    *fails -= 1;
+                    return Err("q7xk2mvp.example に接続できませんでした".into());
+                }
                 if !headers.contains(&("authorization", "Basic Y3VyLTE6".into())) {
                     return Err("401 Unauthorized".into());
                 }
@@ -13776,6 +13784,42 @@ fn saved_cursor_effort_and_fast_are_read_at_startup(cx: &mut TestAppContext) {
     assert_eq!(
         cursor_choice(cx, "q7xk2mvp"),
         ("effort=low,fast=true".into(), "q7xk2mvp-low-fast".into())
+    );
+}
+
+#[gpui_kit::test]
+fn a_saved_cursor_choice_is_sent_even_before_the_model_list_arrives(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .set_setting(
+            "ai.cursor_params",
+            Some(r#"{"q7xk2mvp":"effort=low,fast=true"}"#),
+        )
+        .unwrap();
+    store
+        .set_setting("ai.model.cursor", Some("q7xk2mvp"))
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Cursor, "cur-1").unwrap();
+    *world.cursor_fails.lock().unwrap() = 1;
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    open_settings(cx, window, &pane);
+    pick_service(cx, window, Provider::Cursor);
+    wait(cx, "Cursor のモデルの一覧の失敗", |s| {
+        s.error.is_some()
+    });
+    assert_eq!(read(cx, |s| s.cursor_cli_model("q7xk2mvp")), "q7xk2mvp");
+    say(cx, window, &pane, "吾輩は猫である");
+    wait(cx, "Cursor の CLI の起動", |s| {
+        s.shell.iter().any(|l| l.text.contains("agent -p"))
+    });
+    assert!(
+        shell_texts(cx)
+            .iter()
+            .any(|l| l.contains("--model q7xk2mvp-low-fast")),
+        "{:?}",
+        shell_texts(cx)
     );
 }
 

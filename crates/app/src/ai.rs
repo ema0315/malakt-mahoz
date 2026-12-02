@@ -10480,6 +10480,25 @@ impl Session {
             let Value::String(prompt) = wire::body(Wire::Cursor, &request) else {
                 return Err("Cursor に渡す文章を作れませんでした".into());
             };
+            let loaded = this
+                .update(cx, |s, _| matches!(&s.catalog, Some((Provider::Cursor, _))))
+                .map_err(gone)?;
+            if !loaded {
+                let (config, key) = (config.clone(), key.to_owned());
+                let catalog = cx
+                    .background_executor()
+                    .spawn(async move { malakt_ai::cursor::catalog(&key, &*config.get) })
+                    .await
+                    .map_err(|e| format!("Cursor のモデルの一覧を取得できませんでした: {e}"))?;
+                let catalog = Arc::new(
+                    catalog
+                        .into_iter()
+                        .map(malakt_ai::cursor::catalog_model)
+                        .collect::<Vec<_>>(),
+                );
+                this.update(cx, |s, _| s.catalog = Some((Provider::Cursor, catalog)))
+                    .map_err(gone)?;
+            }
             let model = this
                 .update(cx, |s, _| s.cursor_cli_model(model))
                 .map_err(gone)?;
