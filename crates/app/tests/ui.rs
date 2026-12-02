@@ -16768,3 +16768,110 @@ fn the_estimate_picker_closes_when_clicking_outside(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(view.read(cx).estimate_pick.is_none()));
     assert_eq!(all_tasks(cx)[0].estimate, None);
 }
+
+#[gpui_kit::test]
+fn a_done_task_outside_the_list_asks_to_reopen_with_a_comment(cx: &mut TestAppContext) {
+    use malakt_core::Status;
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    let (here, id) = cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let here = s.create_workspace(None, "k5vn2rqx")?.id;
+                let there = s.create_workspace(None, "t8hd4wme")?.id;
+                let id = s.add_task_in(Some(&there), "どこで生れたか")?.id;
+                s.set_task_status(&id, Status::Completed)?;
+                Ok((here, id))
+            })
+            .unwrap()
+        })
+    });
+    cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(here), cx)));
+    let (to, at) = (id.clone(), view.clone());
+    ui(cx, window, move |window, cx| {
+        at.update(cx, |v, cx| v.open_panel(&to, window, cx))
+    });
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert!(v.tasks.iter().all(|t| t.id != id));
+        assert_eq!(v.panel.as_deref(), Some(id.as_str()));
+    });
+    ui(cx, window, |window, cx| {
+        window.click("status-with-comment", cx)
+    });
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).modal,
+            Modal::Status(id.clone(), Status::NeedsAction)
+        )
+    });
+}
+
+#[gpui_kit::test]
+fn the_rail_menus_add_a_workspace_and_choose_the_main_bot(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let second = cx
+        .update(|cx| view.update(cx, |v, cx| v.write(cx, |s| s.create_ai_bot("n4kc8vzp", ""))))
+        .unwrap();
+    ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    cx.update(|cx| assert!(view.read(cx).sidebar_hidden));
+
+    let row = cx.update(|cx| {
+        view.read(cx)
+            .bots
+            .iter()
+            .position(|b| b.id == second.id)
+            .unwrap()
+    });
+    right_click_on(cx, window, ("rail-bot", row));
+    pick(cx, window, "メイン");
+    cx.update(|cx| assert_eq!(view.read(cx).main_bot.as_deref(), Some(second.id.as_str())));
+
+    let before = cx.update(|cx| view.read(cx).workspaces.len());
+    let mut blank = None;
+    ui(cx, window, |window, _| {
+        let rail = window.find("rail").bounds();
+        blank = Some(gpui_kit::point(rail.center().x, rail.bottom() - px(8.)));
+    });
+    right_click_at(cx, window, blank.unwrap());
+    pick(cx, window, "ワークスペースを追加");
+    cx.update(|cx| assert_eq!(view.read(cx).workspaces.len(), before + 1));
+}
+
+#[gpui_kit::test]
+fn the_estimate_picker_closes_by_pressing_its_value_again(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| Ok(s.add_task_in(None, "とんと見当がつかぬ")?.id))
+                .unwrap()
+        })
+    });
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    ui(cx, window, |window, cx| window.click("estimate-value", cx));
+    cx.update(|cx| assert!(view.read(cx).estimate_pick.is_some()));
+    ui(cx, window, |window, cx| window.click("estimate-value", cx));
+    cx.update(|cx| assert!(view.read(cx).estimate_pick.is_none()));
+}
+
+#[test]
+fn settings_pages_list_their_sections_and_ai_sections_name_their_group() {
+    use malakt_mahoz::ai_settings::AiGroup;
+    use malakt_mahoz::state::{CustomizeSection, SettingsPage};
+    let mut seen = Vec::new();
+    for page in SettingsPage::ALL {
+        for section in page.sections() {
+            assert_eq!(section.page(), page);
+            seen.push(section);
+        }
+    }
+    assert_eq!(seen.len(), CustomizeSection::ALL.len());
+    assert_eq!(CustomizeSection::AiBots.ai_group(), Some(AiGroup::Bots));
+    assert_eq!(CustomizeSection::AiGithub.ai_group(), Some(AiGroup::Github));
+    assert_eq!(CustomizeSection::Theme.ai_group(), None);
+}
