@@ -201,6 +201,7 @@
 | 別のプロセスのウィンドウのロック（どのウィンドウでロック・解除しても全部が同じになる。自動のロックはどのウィンドウの操作からも数え直し、親が決める） | — | 窓、別 | `lock_is_the_same_in_another_process_window` |
 | 別のプロセスのウィンドウとデータベースの変更（書き換えたプロセスがすぐ知らせ、ほかのプロセスが読み直す。タイマーとポモドーロもどのウィンドウでも同じ） | — | 窓、別 | `a_change_in_another_process_window_shows_at_once` |
 | 別のプロセスのウィンドウのダウンロード（一覧は親が持ち、どのウィンドウのツールバーにも同じ一覧が出る。見た・消した・PDF に保存したものも同じ一覧に入る） | — | 窓、別 | `downloads_in_another_process_window_join_the_same_list` |
+| 別のプロセスのウィンドウの連携の設定（CalDAV の追加・同期の状態・外す、自動アップデートの切り替えと「更新」、リマインダーとの連携、MCP の HTTP の開始・停止。同期・アップデートの入れ替え・HTTP のサーバーは親だけで動かし、子は親の状態を写して操作を親へ送る。失敗はどのウィンドウにも出る） | — | 窓、別 | `caldav_works_from_another_process_window`、`auto_update_works_from_another_process_window`、`reminders_work_from_another_process_window`、`mcp_http_runs_in_the_app_from_another_process_window` |
 | シェルだけのウィンドウを別のプロセスで開く（シェルの場所はそのウィンドウを指し、ターミナルとブラウザのタブはそのプロセスで描く） | — | 窓、別 | `a_shell_window_opens_in_another_process`、`every_window_survives_the_command_line` |
 | 追加のタスクの画面のウィンドウ・別ウィンドウに出したペインを別のプロセスで開く（画面の状態は親が受け取って保存し、次の起動で戻す。子のウィンドウの「終了」はアプリ全体を終わらせ、メインと一緒に最小化する。OS の通知は親だけが出す） | — | 窓、別 | `a_main_window_in_another_process_is_saved_by_the_parent`、`only_the_parent_delivers_os_notices`、`every_window_survives_the_command_line` |
 | 別のプロセスのウィンドウへのドラッグ（タスクとペインのタブを、ほかのプロセスのウィンドウへ落とせる。動かしている間はそのウィンドウに落とし先を出し、重なっていれば最後に手前に出したウィンドウを選ぶ） | — | 窓、別 | `tasks_are_dragged_to_a_window_of_another_process`、`pane_tabs_are_dropped_on_a_window_of_another_process` |

@@ -1387,7 +1387,10 @@ mod linux {
 
 #[cfg(test)]
 mod tests {
-    use super::{key_script, popup_script, popup_url, stays_inside, window_hint};
+    use super::{
+        find_script, key_script, leaves_artifact, popup_script, popup_url, rect, stays_inside,
+        window_hint,
+    };
     use crate::browser::WindowHint;
 
     #[test]
@@ -1413,12 +1416,12 @@ mod tests {
     fn window_hints_come_from_the_page() {
         assert_eq!(window_hint("window:"), Some(WindowHint::Pressed));
         assert_eq!(
-            window_hint("menu:https://github.com/a"),
-            Some(WindowHint::Menu(Some("https://github.com/a".into())))
+            window_hint("menu:https://ij8nrifm.example/a"),
+            Some(WindowHint::Menu(Some("https://ij8nrifm.example/a".into())))
         );
         assert_eq!(window_hint("menu:"), Some(WindowHint::Menu(None)));
         assert_eq!(window_hint("menu:javascript:alert(1)"), None);
-        assert_eq!(window_hint("popup:https://github.com/a"), None);
+        assert_eq!(window_hint("popup:https://ij8nrifm.example/a"), None);
         assert_eq!(window_hint("focus"), None);
     }
 
@@ -1438,8 +1441,8 @@ mod tests {
     #[test]
     fn only_web_links_open_in_a_small_window() {
         assert_eq!(
-            popup_url("popup:https://github.com/a"),
-            Some("https://github.com/a")
+            popup_url("popup:https://ij8nrifm.example/a"),
+            Some("https://ij8nrifm.example/a")
         );
         assert_eq!(popup_url("popup:javascript:alert(1)"), None);
         assert_eq!(popup_url("popup:file:///etc/passwd"), None);
@@ -1448,12 +1451,72 @@ mod tests {
 
     #[test]
     fn only_web_pages_stay_inside() {
-        assert!(stays_inside("https://github.com/"));
+        assert!(stays_inside("https://ij8nrifm.example/"));
         assert!(stays_inside("HTTP://ij8nrifm.example"));
         assert!(stays_inside("about:blank"));
         assert!(stays_inside("file:///C:/Users/me/a.html"));
         assert!(!stays_inside("mailto:a@ij8nrifm.example"));
         assert!(!stays_inside("malakt-mahoz://task/abc"));
         assert!(!stays_inside("vscode://file/x"));
+    }
+
+    #[test]
+    fn the_find_script_starts_over_unless_it_goes_on() {
+        let first = find_script("日本国民", false, false);
+        assert!(first.contains("removeAllRanges"));
+        assert!(first.contains(r#"window.find("日本国民", false, false, true"#));
+        let next = find_script("日本国民", true, true);
+        assert!(!next.contains("removeAllRanges"));
+        assert!(next.contains(r#"window.find("日本国民", false, true, true"#));
+    }
+
+    #[test]
+    fn an_artifact_page_leaves_only_for_another_place() {
+        let from = crate::artifact::host("artifact://aq7xk2mvp/");
+        assert!(from.is_some());
+        let from = from.as_deref();
+        assert!(!leaves_artifact(from, "artifact://aq7xk2mvp/page"));
+        assert!(!leaves_artifact(from, "about:blank"));
+        assert!(!leaves_artifact(from, "data:text/plain,q7xk2mvp"));
+        assert!(leaves_artifact(from, "artifact://az3r8wq/"));
+        assert!(leaves_artifact(from, "https://ij8nrifm.example/"));
+        assert!(!leaves_artifact(None, "https://ij8nrifm.example/"));
+    }
+
+    #[test]
+    fn the_page_is_placed_at_the_bounds_it_is_given() {
+        use gpui_kit::{point, px, size, Bounds};
+        let placed = rect(Bounds {
+            origin: point(px(10.), px(20.)),
+            size: size(px(300.), px(200.)),
+        });
+        assert_eq!(
+            placed.position,
+            wry::dpi::LogicalPosition::new(10.0, 20.0).into()
+        );
+        assert_eq!(placed.size, wry::dpi::LogicalSize::new(300.0, 200.0).into());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_page_picture_keeps_its_size_and_colors() {
+        use gtk::cairo::{Context, Format, ImageSurface};
+        let surface = ImageSurface::create(Format::ARgb32, 3, 2).unwrap();
+        {
+            let paint = Context::new(&surface).unwrap();
+            paint.set_source_rgb(1.0, 0.0, 0.0);
+            paint.paint().unwrap();
+        }
+        let image = super::linux::image((*surface).clone()).unwrap();
+        assert_eq!(
+            image.size(0),
+            gpui_kit::size(gpui_kit::DevicePixels(3), gpui_kit::DevicePixels(2))
+        );
+        let bytes = image.as_bytes(0).unwrap();
+        assert_eq!(bytes.len(), 3 * 2 * 4);
+        assert!(
+            bytes.chunks(4).all(|px| px == [0, 0, 255, 255]),
+            "{bytes:?}"
+        );
     }
 }

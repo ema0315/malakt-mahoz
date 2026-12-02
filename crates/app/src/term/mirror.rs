@@ -721,3 +721,41 @@ pub(super) fn mirror(terms: &Entity<Terms>, cx: &mut App) {
     terms.update(cx, |terms, _| terms.remote = true);
     ipc::mirror(KEY, terms, cx);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Cmd, OutShown};
+    use malakt_term::Out;
+
+    fn through_json(out: Out) -> Option<Out> {
+        let text = serde_json::to_string(&OutShown::of(out)).unwrap();
+        serde_json::from_str::<OutShown>(&text).unwrap().out()
+    }
+
+    #[test]
+    fn typed_bytes_reach_the_owner_unchanged() {
+        let out = Out::Write {
+            bytes: "echo 日本国民\r".as_bytes().to_vec(),
+            typed: true,
+        };
+        assert_eq!(through_json(out.clone()), Some(out));
+    }
+
+    #[test]
+    fn a_resize_reaches_the_owner_unchanged() {
+        let out = Out::Resize {
+            cols: 120,
+            rows: 40,
+            cell: (9, 18),
+        };
+        assert_eq!(through_json(out.clone()), Some(out));
+    }
+
+    #[test]
+    fn commands_are_named_by_their_op() {
+        let text = serde_json::to_string(&Cmd::StepTab { forward: true }).unwrap();
+        assert_eq!(text, r#"{"op":"step_tab","forward":true}"#);
+        let back: Cmd = serde_json::from_str(r#"{"op":"select_tab","n":3}"#).unwrap();
+        assert!(matches!(back, Cmd::SelectTab { n: 3 }));
+    }
+}

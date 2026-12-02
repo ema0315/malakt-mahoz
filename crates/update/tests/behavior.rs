@@ -1,15 +1,28 @@
 use malakt_update::{platform, Source};
 
 #[test]
-fn releases_come_from_the_github_repository() {
+fn releases_come_from_the_repository_of_the_package() {
     let source = Source::github();
-    assert_eq!(
-        source.latest,
-        "https://api.github.com/repos/ema0315/malakt-mahoz/releases/latest"
+    let repository = env!("CARGO_PKG_REPOSITORY");
+    let path = repository
+        .split_once("://")
+        .unwrap()
+        .1
+        .split_once('/')
+        .unwrap()
+        .1;
+    assert_eq!(source.downloads, format!("{repository}/releases/download/"));
+    assert!(
+        source.latest.starts_with("https://api."),
+        "{}",
+        source.latest
     );
-    assert_eq!(
-        source.downloads,
-        "https://github.com/ema0315/malakt-mahoz/releases/download/"
+    assert!(
+        source
+            .latest
+            .ends_with(&format!("/repos/{path}/releases/latest")),
+        "{}",
+        source.latest
     );
 }
 

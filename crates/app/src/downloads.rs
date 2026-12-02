@@ -1104,4 +1104,120 @@ mod tests {
         a.missing = true;
         assert_eq!(a.detail(0), "ファイルが見つかりません");
     }
+
+    #[::core::prelude::v1::test]
+    fn the_name_is_the_file_name_of_the_path() {
+        let a = item(1, "https://x/a", "/d/q7xk2mvp.zip", State::Running);
+        assert_eq!(a.name(), "q7xk2mvp.zip");
+    }
+
+    #[::core::prelude::v1::test]
+    fn only_a_running_download_is_running() {
+        let mut a = item(1, "https://x/a", "/d/a.zip", State::Running);
+        assert!(a.running());
+        a.state = State::Done;
+        assert!(!a.running());
+        a.state = State::Failed { reason: "x".into() };
+        assert!(!a.running());
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_ratio_needs_a_known_total() {
+        let mut a = item(1, "https://x/a", "/d/a.zip", State::Running);
+        a.received = 300;
+        assert_eq!(a.ratio(), None);
+        a.total = Some(1200);
+        assert_eq!(a.ratio(), Some(0.25));
+        a.received = 1200;
+        assert_eq!(a.ratio(), Some(1.0));
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_detail_line_follows_the_state() {
+        let mut pdf = item(1, "https://x/a", "/d/a.pdf", State::Running);
+        pdf.kind = Kind::Pdf;
+        assert_eq!(pdf.detail(0), "PDF を作成中");
+        pdf.waiting = true;
+        assert_eq!(pdf.detail(0), "保存先の確認待ち");
+        let mut done = item(2, "https://x/b", "/d/b.zip", State::Done);
+        done.received = 2048;
+        done.started_at = 0;
+        let shown = done.detail(0);
+        assert!(shown.starts_with("2.0 KB · "), "{shown}");
+        let failed = item(
+            3,
+            "https://x/c",
+            "/d/c.zip",
+            State::Failed {
+                reason: "q7xk2mvp".into(),
+            },
+        );
+        assert_eq!(failed.detail(0), "q7xk2mvp");
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_size_on_disk_counts_the_partial_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q7xk2mvp.zip");
+        assert_eq!(partial_size(&path), None);
+        std::fs::write(dir.path().join("q7xk2mvp.zip.crdownload"), vec![0u8; 300]).unwrap();
+        assert_eq!(partial_size(&path), Some(300));
+        std::fs::write(&path, vec![0u8; 500]).unwrap();
+        assert_eq!(partial_size(&path), Some(500));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_file_is_moved_to_the_chosen_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("a.zip");
+        let to = dir.path().join("b.zip");
+        std::fs::write(&from, b"q7xk2mvp").unwrap();
+        move_file(&from, &to).unwrap();
+        assert!(!from.exists());
+        assert_eq!(std::fs::read(&to).unwrap(), b"q7xk2mvp");
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    #[::core::prelude::v1::test]
+    fn the_file_uri_escapes_what_is_not_plain() {
+        assert_eq!(
+            file_uri(Path::new("/d/q7xk2mvp 1.zip")),
+            "file:///d/q7xk2mvp%201.zip"
+        );
+        assert_eq!(file_uri(Path::new("/d/国")), "file:///d/%E5%9B%BD");
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_restored_download_that_was_running_has_failed() {
+        let items = vec![
+            item(0, "https://x/a", "/d/a.zip", State::Done),
+            item(1, "https://x/b", "/d/b.zip", State::Running),
+        ];
+        let kept = restored(items);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0].state, State::Done);
+        assert_eq!(
+            kept[1].state,
+            State::Failed {
+                reason: "途中でアプリを終了しました".to_owned()
+            }
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_download_goes_to_the_folder_of_the_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        download_rules::set_current(&Rules {
+            folder: Some(dir.path().to_owned()),
+            ..Rules::default()
+        });
+        let suggested = Path::new("/q7xk2mvp/a.zip");
+        assert_eq!(download_target(suggested), dir.path().join("a.zip"));
+        std::fs::write(dir.path().join("a.zip"), b"q7xk2mvp").unwrap();
+        assert_eq!(download_target(suggested), dir.path().join("a (1).zip"));
+        let inside = dir.path().join("b.zip");
+        assert_eq!(download_target(&inside), inside);
+        download_rules::set_current(&Rules::default());
+        assert_eq!(download_rules::current(), Rules::default());
+    }
 }
