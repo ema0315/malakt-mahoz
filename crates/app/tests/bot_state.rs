@@ -3009,3 +3009,167 @@ fn two_panes_in_the_bots_window_do_not_follow_each_other(cx: &mut TestAppContext
         Some(world.b.id.as_str())
     );
 }
+
+fn chats_of(cx: &mut TestAppContext, world: &World, bot: &str, n: usize) {
+    let shared = session(cx);
+    for _ in 0..n {
+        set_bot(cx, bot);
+        world.say_back("q7xk2mvp");
+        send(cx, "その権威は");
+        wait(cx, "その権威は", |s| !s.busy);
+        cx.update(|cx| shared.update(cx, |s, cx| s.clear(cx)));
+        cx.run_until_parked();
+    }
+}
+
+fn pick_bot_here(cx: &mut TestAppContext, here: &Here, bot: &str) {
+    let ix = bots(cx).iter().position(|b| b.id == bot).expect("bot の行");
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    ui(cx, here.window, |window, cx| match here.pane {
+        Some(pane) => window
+            .within(("pane", pane as usize))
+            .click("ai-bot-pick", cx),
+        None => window.within("ai-pane-in").click("ai-bot-pick", cx),
+    });
+    ui(cx, here.window, |window, cx| {
+        for _ in 0..=ix {
+            window.press("down", cx);
+        }
+        window.press("enter", cx);
+    });
+}
+
+fn two_places(cx: &mut TestAppContext, world: &World, spot: Spot) -> (Here, Here) {
+    let (left_bot, right_bot) = (world.a.id.clone(), world.b.id.clone());
+    set_bot(cx, &left_bot);
+    match spot {
+        Spot::Right => {
+            let (window, view) = open(cx);
+            let chat = open_chat_pane(cx, window, &view);
+            let left = Here {
+                window,
+                pane: None,
+                chat,
+                app: None,
+            };
+            (left, bot_in_new_pane(cx, window, &view, &right_bot))
+        }
+        Spot::Window => {
+            let (window, chat) = open_bots_window(cx);
+            let panes = cx
+                .update_window(window, |_, window, cx| {
+                    chat.update(cx, |c, cx| c.window_panes(window, cx))
+                })
+                .unwrap();
+            let primary = cx.update(|cx| panes.read(cx).primary);
+            let right = bot_in_new_pane(cx, window, &panes, &right_bot);
+            let left = Here {
+                window,
+                pane: Some(primary),
+                chat,
+                app: None,
+            };
+            (left, right)
+        }
+        Spot::WindowPane => {
+            let (window, chat) = open_bots_window(cx);
+            let panes = cx
+                .update_window(window, |_, window, cx| {
+                    chat.update(cx, |c, cx| c.window_panes(window, cx))
+                })
+                .unwrap();
+            let left = bot_in_new_pane(cx, window, &panes, &left_bot);
+            (left, bot_in_new_pane(cx, window, &panes, &right_bot))
+        }
+        Spot::MainPane => {
+            let (window, view) = open(cx);
+            let left = bot_in_new_pane(cx, window, &view, &left_bot);
+            (left, bot_in_new_pane(cx, window, &view, &right_bot))
+        }
+        Spot::Child => {
+            let mut child = start_child(cx, world);
+            let window = child.update(|cx| {
+                malakt_mahoz::child::open_here(&malakt_mahoz::child::Open::Bots, cx).unwrap();
+                cx.windows()[0]
+            });
+            cx.run_until_parked();
+            let (chat, _) = bots_window_panes(&mut child, window);
+            let panes = child
+                .update_window(window, |_, window, cx| {
+                    chat.update(cx, |c, cx| c.window_panes(window, cx))
+                })
+                .unwrap();
+            let primary = child.update(|cx| panes.read(cx).primary);
+            let mut right = bot_in_new_pane(&mut child, window, &panes, &right_bot);
+            right.app = Some(child.clone());
+            let left = Here {
+                window,
+                pane: Some(primary),
+                chat,
+                app: Some(child),
+            };
+            (left, right)
+        }
+    }
+}
+
+fn bots_side_by_side_switch_on_their_own(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    chats_of(cx, &world, &world.first.id.clone(), 2);
+    chats_of(cx, &world, &world.a.id.clone(), 1);
+    chats_of(cx, &world, &world.b.id.clone(), 1);
+    let (first, a, b) = (
+        world.first.id.clone(),
+        world.a.id.clone(),
+        world.b.id.clone(),
+    );
+    let (left, right) = two_places(cx, &world, spot);
+    let bots_of = |cx: &mut TestAppContext| {
+        (
+            shown_here(cx, &left).1.expect("左の bot"),
+            shown_here(cx, &right).1.expect("右の bot"),
+        )
+    };
+    assert_eq!(bots_of(cx), (a.clone(), b.clone()), "{spot:?}");
+
+    for (here, bot, want) in [
+        (&right, &first, (a.clone(), first.clone())),
+        (&left, &b, (b.clone(), first.clone())),
+        (&right, &a, (b.clone(), a.clone())),
+        (&left, &first, (first.clone(), a.clone())),
+        (&right, &first, (first.clone(), first.clone())),
+    ] {
+        pick_bot_here(cx, here, bot);
+        assert_eq!(bots_of(cx), want, "{spot:?}: {bot}");
+        assert_ne!(
+            shown_here(cx, &left).0,
+            shown_here(cx, &right).0,
+            "{spot:?}: {bot}"
+        );
+    }
+    assert_eq!(read(cx, |s| s.error.clone()), None, "{spot:?}");
+}
+every_place!(
+    every_place_switches_bots_side_by_side_on_their_own,
+    bots_side_by_side_switch_on_their_own
+);
+
+#[gpui_kit::test]
+fn a_pane_in_another_process_shows_the_picked_bot_before_the_owner_answers(
+    cx: &mut TestAppContext,
+) {
+    let world = start(cx);
+    let (left, right) = two_places(cx, &world, Spot::Child);
+    assert_eq!(current_bot(cx), world.a.id);
+    let child = right.cx(cx);
+    let first = world.first.id.clone();
+    let shown = child.update(|cx| {
+        right.chat.update(cx, |p, cx| p.show_bot(&first, cx));
+        right.chat.read(cx).pane_bot(cx)
+    });
+    assert_eq!(shown.as_deref(), Some(first.as_str()));
+    child.run_until_parked();
+    assert_eq!(shown_here(cx, &right).1.as_deref(), Some(first.as_str()));
+    assert_eq!(shown_here(cx, &left).1, Some(world.a.id.clone()));
+}
