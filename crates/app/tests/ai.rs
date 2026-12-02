@@ -7448,6 +7448,9 @@ fn a_repeat_runs_its_ai_instruction_on_the_new_copy(cx: &mut TestAppContext) {
             .clone()
     });
     assert_eq!(actor.badge().as_deref(), Some("定期実行"));
+    // アプリが始めた実行で書いたものは、メインの bot のもの
+    let main = cx.update(|cx| db::shared(cx).read(cx).store.main_ai_bot().unwrap());
+    assert_eq!(actor.bot_id(), Some(main.id.as_str()));
     let run = read(cx, |s| s.runs.last().cloned().unwrap());
     assert_eq!(run.tasks, vec![(copy.clone(), "は平和を維持し".into())]);
     assert_eq!(run.error, None);
@@ -9986,6 +9989,103 @@ fn agents_get_the_bot_instructions_and_the_rules(cx: &mut TestAppContext) {
             .collect()
     });
     assert_eq!(prompts, ["PR を見て"]);
+}
+
+/// bot がタスクに書いたものは、その bot のものになる（メインでない bot でも）。bot が自分で書いた
+/// コメントも、並列で頼んだエージェントの結果も。bot が動かすコマンドとエージェントの CLI には、
+/// bot の ID を環境変数で渡し、そこから MCP やコマンドで書いたものも、その bot のものにする。
+#[cfg(unix)]
+#[gpui_kit::test]
+fn what_a_bot_writes_is_by_that_bot(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let mut store = Store::open_in_memory().unwrap();
+    let main = store.ai_bots().unwrap().remove(0);
+    let helper = store.create_ai_bot("u3fj8rkd", "").unwrap();
+    let task = store
+        .create_task(
+            None,
+            &TaskDraft {
+                title: "g6tw1zqa".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let id = helper.id.clone();
+    session(cx).update(cx, |s, cx| s.set_bot(&id, cx));
+    cx.run_until_parked();
+
+    // claude の代わりに、渡された bot の ID を書き残すスクリプト
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh
+if [ \"$1\" = \"-p\" ]; then cat > /dev/null; \
+             echo \"bot=$MALAKT_MAHOZ_BOT\" >> '{log}'; echo s5yx0moc; fi\n",
+            log = log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some(program.clone())));
+
+    let work = dir.path().to_string_lossy().into_owned();
+    world.reply(tool_reply(
+        "t1",
+        "add_comment",
+        json!({"task_id": task.id, "body": "a8kd2nvw"}),
+    ));
+    world.reply(tool_reply(
+        "t2",
+        "run_agents",
+        json!({"agent": "claude", "dir": work, "jobs": [
+            {"title": "j4cq7ple", "prompt": "o1rb6wzx", "task_id": task.id},
+        ]}),
+    ));
+    world.reply(tool_reply(
+        "t3",
+        "run_shell",
+        json!({"command": "echo \"bot=$MALAKT_MAHOZ_BOT\""}),
+    ));
+    world.reply(text_reply("y7hn3cfe"));
+    say(cx, window, &pane, "l2pe9tsk");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "e5ma0qvj", |s| {
+        s.pending
+            .as_ref()
+            .is_some_and(|p| p.text.contains("MALAKT_MAHOZ_BOT"))
+    });
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "w9gu4dly", |s| !s.busy && s.pending.is_none());
+
+    // エージェントの CLI とコマンドには、話している bot の ID が渡る
+    let got = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(got.trim(), format!("bot={}", helper.id), "{got}");
+    let lines = read(cx, |s| s.shell.clone());
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.kind == LineKind::Out && l.text.trim() == format!("bot={}", helper.id)),
+        "{lines:?}"
+    );
+    // bot が書いたコメントも、並列で頼んだ結果のコメントも、話している bot のもの
+    let comments = cx.update(|cx| db::shared(cx).read(cx).store.comments(&task.id).unwrap());
+    assert!(comments.len() >= 2, "{comments:?}");
+    for c in &comments {
+        assert_eq!(c.actor.bot_id(), Some(helper.id.as_str()), "{c:?}");
+        assert_eq!(c.actor.machine_name().as_deref(), Some("u3fj8rkd"));
+        assert!(matches!(
+            c.actor.via(),
+            malakt_core::Actor::Ai { run: None, .. }
+        ));
+    }
+    assert_ne!(helper.id, main.id);
 }
 
 /// Claude Code に頼むと `claude -p` に会話の ID を付けて動かし、チャットのボタンから

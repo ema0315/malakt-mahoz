@@ -73,6 +73,8 @@ fn main() {
         malakt_mahoz::mcp::forget_pid();
         std::process::exit(code);
     }
+    // bot のシェルからアプリを開いても、アプリのターミナルでしたことを、その bot のものにしない
+    std::env::remove_var(malakt_mahoz::mcp::ENV_BOT);
     // 同じプロファイルがもう動いていれば、そのウィンドウを前に出して終わる（ほかのプロファイルは別に動く）
     if malakt_mahoz::profiles::held(&path) {
         let base = malakt_mahoz::profiles::base_dir();

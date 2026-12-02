@@ -445,6 +445,7 @@ pub fn launch(base: &Path, id: &str) -> Result<(), String> {
         .env_remove(ENV)
         .env_remove(crate::mcp::ENV_DB)
         .env_remove(crate::mcp::ENV_KEY)
+        .env_remove(crate::mcp::ENV_BOT)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());

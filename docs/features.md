@@ -106,6 +106,7 @@
 | エージェントの CLI に並列で頼む・続きを開く | #272 #273 #282 #327 #328 | どこでも | `a_big_request_is_split_into_tasks_and_run_in_parallel`、`stopping_kills_every_parallel_agent`、`an_agent_run_can_be_resumed_in_a_terminal`、`resume_info_is_noted_as_soon_as_an_agent_starts`、`the_shell_refuses_work_for_an_agent_cli`、`the_resume_line_opens_the_same_session` |
 | Slack のリンクを Slack CLI を使わずにブラウザだけで読む | #411 | 設定 | `slack_links_are_read_only_in_the_browser_when_chosen`、`the_ai_changes_its_own_settings` |
 | 並列の会話・声かけ・エージェントにも bot のキャラとルールを渡す | #411 | どこでも | `a_parallel_chat_speaks_as_its_bot_and_a_failed_link_does_not_fail_it`、`agents_get_the_bot_instructions_and_the_rules`、`bots_check_in_every_day_and_the_notice_opens_the_chat`、`the_brief_carries_the_bot_instructions_and_the_rules` |
+| bot がタスクに書いたもの（bot の会話・並列の会話・アプリが始めた実行・bot が起こしたエージェントの CLI とコマンドから MCP やコマンドで書いたもの）を、その bot の名前・顔・星で出す | #16 | どこでも、詳細 | `what_a_bot_writes_is_by_that_bot`、`bot_comments_show_the_bot`、`changes_from_a_bot_agent_are_by_the_bot`、`commands_from_a_bot_are_by_the_bot`、`bot_actors_keep_the_bot_and_what_ran` |
 | 並列のエージェントの結果を、終わった順に bot に渡す | #385 | どこでも | `each_agent_result_reaches_the_bot_as_soon_as_it_finishes`、`choices_can_be_picked_while_agents_still_run`、`stopping_after_the_first_agent_result_kills_the_rest` |
 | 並べて動かすエージェントの優先度を下げる | #374 | 裏 | `agents_run_in_the_background_and_claude_stays_quiet` |
 | ロック中・アプリを閉じるときのエージェント | #296 | 裏 | `running_agents_finish_while_locked`、`quitting_kills_the_agents_of_background_chats` |

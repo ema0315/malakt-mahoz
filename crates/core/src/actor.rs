@@ -37,6 +37,14 @@ pub enum Actor {
     Sync(String),
     /// プラグイン。名前はマニフェストの `name`。
     Plugin(String),
+    /// AI bot がしたこと。bot 自身の会話（`via` は [`Actor::Ai`]）のほか、bot が起こした
+    /// エージェントの CLI が MCP（[`Actor::Agent`]）やコマンド（[`Actor::Command`]）でしたことも、
+    /// その bot のものにする。`name` は、したときの bot の名前（bot を消したあとに出す）。
+    Bot {
+        id: Id,
+        name: String,
+        via: Box<Actor>,
+    },
 }
 
 /// 同期の名前のうち、CalDAV でないサービスのもの（`notion:チーム` など）の、サービスと名前。
@@ -85,6 +93,40 @@ impl Actor {
         Actor::Agent(clean(name))
     }
 
+    /// AI bot `id`（名前は `name`）がしたこと。`self` は実際に動いたもの（AI、MCP、コマンド）。
+    /// もう bot のものなら、bot を付け替える。ID が空なら、そのまま返す。
+    pub fn by_bot(self, id: &str, name: &str) -> Self {
+        let id = clean(id);
+        if id.is_empty() {
+            return self;
+        }
+        let via = match self {
+            Actor::Bot { via, .. } => via,
+            other => Box::new(other),
+        };
+        Actor::Bot {
+            id,
+            name: clean(name),
+            via,
+        }
+    }
+
+    /// AI bot がしたことなら、その bot の ID。
+    pub fn bot_id(&self) -> Option<&str> {
+        match self {
+            Actor::Bot { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+
+    /// AI bot がしたことなら、実際に動いたもの。ほかは自分。
+    pub fn via(&self) -> &Actor {
+        match self {
+            Actor::Bot { via, .. } => via,
+            other => other,
+        }
+    }
+
     pub fn as_string(&self) -> String {
         match self {
             Actor::Unknown => String::new(),
@@ -102,6 +144,7 @@ impl Actor {
             Actor::Schedule => "schedule".into(),
             Actor::Sync(name) => format!("sync:{name}"),
             Actor::Plugin(name) => format!("plugin:{name}"),
+            Actor::Bot { id, name, via } => format!("bot:{id}|{name}|{}", via.as_string()),
         }
     }
 
@@ -126,6 +169,14 @@ impl Actor {
             Some(("mcp", name)) => Actor::agent(name),
             Some(("sync", name)) => Actor::sync(name),
             Some(("plugin", name)) => Actor::plugin(name),
+            Some(("bot", rest)) => {
+                let mut parts = rest.splitn(3, '|');
+                let (id, name) = (parts.next().unwrap_or_default(), parts.next());
+                match name {
+                    Some(name) => Actor::parse(parts.next().unwrap_or_default()).by_bot(id, name),
+                    None => Actor::Unknown,
+                }
+            }
             _ => Actor::Unknown,
         }
     }
@@ -150,6 +201,7 @@ impl Actor {
                 | Actor::Schedule
                 | Actor::Sync(_)
                 | Actor::Plugin(_)
+                | Actor::Bot { .. }
         )
     }
 
@@ -180,6 +232,8 @@ impl Actor {
             },
             Actor::Plugin(name) if name.is_empty() => Some("プラグイン".into()),
             Actor::Plugin(name) => Some(name.clone()),
+            Actor::Bot { name, .. } if name.is_empty() => Some("AI bot".into()),
+            Actor::Bot { name, .. } => Some(name.clone()),
             _ => None,
         }
     }
@@ -199,6 +253,13 @@ impl Actor {
                     .into(),
             ),
             Actor::Plugin(_) => Some("プラグイン".into()),
+            // bot は名前で分かるので、bot の会話からなら付けない。自動の実行や、bot が起こした
+            // エージェントの CLI・コマンドからなら、それを付ける
+            Actor::Bot { via, .. } => match via.as_ref() {
+                Actor::Ai { run, .. } => run.clone(),
+                Actor::Agent(name) if !name.is_empty() => Some(name.clone()),
+                other => other.badge().or_else(|| other.machine_name()),
+            },
             _ => None,
         }
     }
@@ -206,7 +267,7 @@ impl Actor {
     /// 人でないときのアイコン。
     pub fn machine_icon(&self) -> &'static str {
         match self {
-            Actor::Ai { .. } => "bot",
+            Actor::Ai { .. } | Actor::Bot { .. } => "bot",
             Actor::Agent(_) => "plug",
             Actor::Repeat => "repeat",
             Actor::Schedule => "alarm-clock",
@@ -269,6 +330,10 @@ mod tests {
             Actor::service(Kind::Notion, "チーム"),
             Actor::service(Kind::Redmine, "redmine.ij8nrifm.example"),
             Actor::plugin("Markdown でコピー"),
+            Actor::ai("q7xk2mvp", None).by_bot("b8w3nz5r", "t4hd9cle"),
+            Actor::ai("q7xk2mvp", Some("v2mf8sja")).by_bot("b8w3nz5r", "t4hd9cle"),
+            Actor::agent("r6pu1xko").by_bot("b8w3nz5r", ""),
+            Actor::Command.by_bot("b8w3nz5r", "t4hd9cle"),
         ];
         for actor in all {
             assert_eq!(Actor::parse(&actor.as_string()), actor, "{actor:?}");
@@ -292,6 +357,41 @@ mod tests {
         // 区切りの | を名前に入れられない
         let ai = Actor::ai("A|B", Some("C"));
         assert_eq!(Actor::parse(&ai.as_string()), ai);
+    }
+
+    /// bot がしたことは、bot の ID と名前、実際に動いたものを持つ。
+    #[test]
+    fn bot_actors_keep_the_bot_and_what_ran() {
+        let ai = Actor::ai("q7xk2mvp", None).by_bot("b8w3nz5r", "t4hd9cle");
+        assert_eq!(ai.bot_id(), Some("b8w3nz5r"));
+        assert_eq!(ai.via(), &Actor::ai("q7xk2mvp", None));
+        assert_eq!(ai.machine_name().as_deref(), Some("t4hd9cle"));
+        // bot の会話からなら印は付けない。自動の実行・エージェント・コマンドからなら付ける
+        assert_eq!(ai.badge(), None);
+        let run = Actor::ai("q7xk2mvp", Some("v2mf8sja")).by_bot("b8w3nz5r", "t4hd9cle");
+        assert_eq!(run.badge().as_deref(), Some("v2mf8sja"));
+        let agent = Actor::agent("r6pu1xko").by_bot("b8w3nz5r", "t4hd9cle");
+        assert_eq!(agent.badge().as_deref(), Some("r6pu1xko"));
+        let nameless = Actor::agent("").by_bot("b8w3nz5r", "t4hd9cle");
+        assert_eq!(nameless.badge().as_deref(), Some("外部エージェント"));
+        let command = Actor::Command.by_bot("b8w3nz5r", "t4hd9cle");
+        assert_eq!(command.badge().as_deref(), Some("コマンド"));
+        assert!(command.is_machine());
+        assert_eq!(command.machine_icon(), "bot");
+        // 名前のない bot
+        let blank = Actor::Command.by_bot("b8w3nz5r", "");
+        assert_eq!(blank.machine_name().as_deref(), Some("AI bot"));
+        // bot を付け替えても入れ子にしない。ID が空なら付けない
+        let moved = ai.clone().by_bot("k5jq0yhd", "m1zr7wep");
+        assert_eq!(moved.via(), &Actor::ai("q7xk2mvp", None));
+        assert_eq!(moved.bot_id(), Some("k5jq0yhd"));
+        assert_eq!(Actor::Command.by_bot("", "t4hd9cle"), Actor::Command);
+        assert_eq!(Actor::Me.bot_id(), None);
+        assert_eq!(Actor::Me.via(), &Actor::Me);
+        // 名前の区切りの | は名前に入れられない
+        let piped = Actor::Command.by_bot("b8w3nz5r", "t4|hd");
+        assert_eq!(Actor::parse(&piped.as_string()), piped);
+        assert_eq!(Actor::parse("bot:b8w3nz5r"), Actor::Unknown);
     }
 
     #[test]

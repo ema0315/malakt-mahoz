@@ -4182,23 +4182,34 @@ impl MainView {
         };
         let theme = cx.theme();
         let line = one_line(&last.body);
-        let author = last
-            .author_id
-            .as_deref()
-            .map_or("", |a| self.person_name(a))
-            .to_owned();
-        let head = [
-            author,
-            last.actor
-                .machine_name()
-                .or_else(|| last.actor.badge())
-                .unwrap_or_default(),
+        // AI bot が書いたものは、bot の今の名前と、どこから書いたかの印。メインの bot には星を付ける
+        let by_bot = last.actor.bot_id().is_some();
+        let author = if by_bot {
+            self.actor_name(&last.actor).unwrap_or_default()
+        } else {
+            last.author_id
+                .as_deref()
+                .map_or("", |a| self.person_name(a))
+                .to_owned()
+        };
+        let star = by_bot && last.actor.bot_id() == self.main_bot.as_deref();
+        let mark = if by_bot {
+            last.actor.badge()
+        } else {
+            last.actor.machine_name().or_else(|| last.actor.badge())
+        };
+        let rest = [
+            mark.unwrap_or_default(),
             view::format_datetime(last.created_at),
         ]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
+        let head = match author.is_empty() {
+            true => rest,
+            false => format!("{author} · {rest}"),
+        };
         let body = last.body.clone();
         let shown = row()
             .w_full()
@@ -4230,17 +4241,21 @@ impl MainView {
                     .child(value_shown(shown)),
             )
             .tooltip(move |window, cx| {
-                let (head, body) = (head.clone(), body.clone());
+                let (head, body, author) = (head.clone(), body.clone(), author.clone());
                 gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
+                    // メインの bot の星は、名前の右に置く
+                    let head = match head.strip_prefix(author.as_str()).filter(|_| star) {
+                        Some(rest) => row()
+                            .gap_0p5()
+                            .child(author.clone())
+                            .child(crate::bot_look::main_star().flex_none())
+                            .child(rest.to_owned()),
+                        None => row().child(head.clone()),
+                    };
                     col()
                         .max_w(cx.theme().font_size * 28.)
                         .gap_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(head.clone()),
-                        )
+                        .child(head.text_xs().text_color(cx.theme().muted_foreground))
                         // とても長い本文でも、画面からはみ出さない
                         .child(
                             div()
@@ -5504,61 +5519,81 @@ impl MainView {
                     .gap_2()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(author)
-                    // AI や外のエージェントが書いたものは、それが分かる印を付ける
-                    .children(
-                        c.actor
-                            .machine_name()
-                            .or_else(|| c.actor.badge())
-                            .map(|text| crate::history_view::badge(text, cx)),
+                    // AI bot が書いたもの（bot が起こしたエージェントの CLI からも）は、bot の顔と名前で出す
+                    .map(
+                        |d| match self.bot_byline(("comment-bot", ix), &c.actor, px(16.), cx) {
+                            Some(byline) => d.child(byline).children(
+                                c.actor
+                                    .badge()
+                                    .map(|text| crate::history_view::badge(text, cx)),
+                            ),
+                            // AI や外のエージェントが書いたものは、それが分かる印を付ける
+                            None => d.child(author).children(
+                                c.actor
+                                    .machine_name()
+                                    .or_else(|| c.actor.badge())
+                                    .map(|text| crate::history_view::badge(text, cx)),
+                            ),
+                        },
                     )
                     .child(view::format_relative(c.created_at, now))
                     .when(c.is_edited(), |d| d.child("（編集済み）"))
                     .child(div().flex_1())
-                    // コメントへのリンク。AI bot の入力欄に貼ると、このコメントが添えられる
-                    .child(feel::gloss(
-                        button(("comment-link", ix))
-                            .label("リンク")
-                            .ghost()
-                            .xsmall()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.copy_comment_link(&link_id, cx);
-                            })),
-                    ))
-                    .child(feel::gloss(
-                        button(("edit-comment", ix))
-                            .label("編集")
-                            .ghost()
-                            .xsmall()
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.start_edit_comment(&edit_id, window, cx)
-                            })),
-                    ))
-                    // 完了報告は最初から上に固定されているので、留めない
-                    .when(!c.is_completion_report(), |d| {
-                        d.child(feel::gloss(
-                            button(("pin", ix))
-                                .label(if pinned {
-                                    "ピン留めを外す"
-                                } else {
-                                    "ピン留め"
-                                })
-                                .ghost()
-                                .xsmall()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.write(cx, |s| s.set_comment_pinned(&pin_id, !pinned));
-                                })),
-                        ))
-                    })
-                    .child(feel::gloss(
-                        button(("del-comment", ix))
-                            .label("削除")
-                            .ghost()
-                            .xsmall()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.write(cx, |s| s.delete_comment(&delete_id));
-                            })),
-                    )),
+                    // 狭くて入らないときは、ボタンをまとめて次の行の右に送る（はみ出させない）
+                    .flex_wrap()
+                    .gap_y_0p5()
+                    .child(
+                        row()
+                            .flex_none()
+                            .ml_auto()
+                            .gap_2()
+                            // コメントへのリンク。AI bot の入力欄に貼ると、このコメントが添えられる
+                            .child(feel::gloss(
+                                button(("comment-link", ix))
+                                    .label("リンク")
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.copy_comment_link(&link_id, cx);
+                                    })),
+                            ))
+                            .child(feel::gloss(
+                                button(("edit-comment", ix))
+                                    .label("編集")
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.start_edit_comment(&edit_id, window, cx)
+                                    })),
+                            ))
+                            // 完了報告は最初から上に固定されているので、留めない
+                            .when(!c.is_completion_report(), |d| {
+                                d.child(feel::gloss(
+                                    button(("pin", ix))
+                                        .label(if pinned {
+                                            "ピン留めを外す"
+                                        } else {
+                                            "ピン留め"
+                                        })
+                                        .ghost()
+                                        .xsmall()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.write(cx, |s| {
+                                                s.set_comment_pinned(&pin_id, !pinned)
+                                            });
+                                        })),
+                                ))
+                            })
+                            .child(feel::gloss(
+                                button(("del-comment", ix))
+                                    .label("削除")
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.write(cx, |s| s.delete_comment(&delete_id));
+                                    })),
+                            )),
+                    ),
             )
             .when(editing, |d| d.child(self.render_comment_edit(ix, cx)))
             .when(!editing, |d| {

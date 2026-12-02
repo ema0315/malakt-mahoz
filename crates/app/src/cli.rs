@@ -58,7 +58,21 @@ pub fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    match execute(args, key, open, input, out) {
+    let bot = std::env::var(crate::mcp::ENV_BOT).ok();
+    run_by(args, key, bot, open, input, out, err)
+}
+
+/// [`run`] の、AI bot（[`crate::mcp::ENV_BOT`]）を渡すもの。`bot` があれば、変更をその bot のものにする。
+pub fn run_by(
+    args: &[String],
+    key: Option<String>,
+    bot: Option<String>,
+    open: impl FnOnce() -> malakt_core::Result<Store>,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    match execute(args, key, bot, open, input, out) {
         Ok(()) => 0,
         Err(Failure::Usage(message)) => {
             let _ = writeln!(err, "{message}\n\n{USAGE}");
@@ -97,6 +111,7 @@ impl From<std::io::Error> for Failure {
 fn execute(
     args: &[String],
     key: Option<String>,
+    bot: Option<String>,
     open: impl FnOnce() -> malakt_core::Result<Store>,
     input: &mut dyn BufRead,
     out: &mut dyn Write,
@@ -117,6 +132,7 @@ fn execute(
         "mcp" => match rest {
             [] => Ok(crate::mcp::Server::new(open)
                 .with_key(key)
+                .with_bot(bot)
                 .serve(input, out)?),
             [sub] if sub == "config" => {
                 let exe = std::env::current_exe()?;
@@ -141,7 +157,9 @@ fn execute(
         "workspaces" | "people" | "tasks" | "task" | "call" => {
             let (tool, tool_args) = tool_call(command, rest)?;
             let mut store = open()?;
-            store.set_actor(malakt_core::Actor::Command);
+            // bot が起こしたコマンドからなら、その bot のものにする
+            let actor = crate::mcp::by_bot(&store, malakt_core::Actor::Command, bot.as_deref());
+            store.set_actor(actor);
             let text = crate::mcp::call_tool_checked(
                 &mut store,
                 unix_now(),
@@ -311,7 +329,7 @@ fn json(value: &impl serde::Serialize) -> Result<String, Failure> {
 
 #[cfg(test)]
 mod tests {
-    use super::{run, USAGE};
+    use super::{run, run_by, USAGE};
     use malakt_core::{Status, Store, TaskDraft};
 
     fn call(store_path: &std::path::Path, args: &[&str]) -> (i32, String, String) {
@@ -338,6 +356,47 @@ mod tests {
             String::from_utf8(out).unwrap(),
             String::from_utf8(err).unwrap(),
         )
+    }
+
+    /// AI bot が起こしたシェルから（[`crate::mcp::ENV_BOT`]）コマンドで変えたことは、その bot のものになる。
+    /// その bot がもうなければ、コマンドのものにする。
+    #[test]
+    fn commands_from_a_bot_are_by_the_bot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let bot = Store::open(&path)
+            .unwrap()
+            .create_ai_bot("f3ug6wma", "")
+            .unwrap();
+        let make = |bot: Option<&str>, title: &str| {
+            let args: Vec<String> = ["call", "create_task", &format!(r#"{{"title":"{title}"}}"#)]
+                .iter()
+                .map(|a| (*a).to_owned())
+                .collect();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = run_by(
+                &args,
+                None,
+                bot.map(str::to_owned),
+                || Store::open(&path),
+                &mut std::io::empty(),
+                &mut out,
+                &mut err,
+            );
+            assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+            let made: serde_json::Value = serde_json::from_slice(&out).unwrap();
+            let id = made["id"].as_str().unwrap().to_owned();
+            Store::open(&path).unwrap().task(&id).unwrap().created_by
+        };
+        assert_eq!(
+            make(Some(&bot.id), "k8dp4rve"),
+            malakt_core::Actor::Command.by_bot(&bot.id, "f3ug6wma")
+        );
+        assert_eq!(
+            make(Some("n0yt5jic"), "c6wl1hxa"),
+            malakt_core::Actor::Command
+        );
+        assert_eq!(make(None, "e9sb2qmo"), malakt_core::Actor::Command);
     }
 
     #[test]
