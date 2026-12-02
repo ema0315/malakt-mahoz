@@ -890,3 +890,514 @@ fn the_ai_keeps_windows_on_top(cx: &mut TestAppContext) {
     let (text, error) = world.last_result();
     assert!(!error, "{text}");
 }
+
+fn tool(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+    name: &str,
+    args: Value,
+) -> Result<Value, String> {
+    let mut out = None;
+    ui(cx, window, |window, cx| {
+        out = Some(view.update(cx, |v, cx| v.run_ai_tool(name, &args, window, cx)));
+    });
+    out.unwrap()
+        .map(|text| serde_json::from_str(&text).expect("ツールの結果は JSON"))
+}
+
+fn setting_tool(cx: &mut TestAppContext, name: &str, args: Value) -> Result<Value, String> {
+    let session = session(cx);
+    let out = cx.update(|cx| session.update(cx, |s, cx| s.run_setting_tool(name, &args, cx)));
+    cx.run_until_parked();
+    out.map(|text| serde_json::from_str(&text).expect("ツールの結果は JSON"))
+}
+
+#[gpui_kit::test]
+fn the_ai_opens_the_pomodoro_and_timer_windows(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let before = cx.update(|cx| cx.windows().len());
+
+    let opened = tool(
+        cx,
+        window,
+        &view,
+        "open_window",
+        json!({"kind": "pomodoro"}),
+    )
+    .unwrap();
+    assert_eq!(opened, json!({"opened": "pomodoro"}));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), before + 1);
+
+    let opened = tool(cx, window, &view, "open_window", json!({"kind": "timer"})).unwrap();
+    assert_eq!(opened, json!({"opened": "timer"}));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), before + 2);
+}
+
+#[gpui_kit::test]
+fn the_ai_imports_what_it_exported_without_doubling_the_tasks(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    for title in ["q7xk2mvp", "w3n8rj5t"] {
+        let draft = TaskDraft {
+            title: title.into(),
+            ..Default::default()
+        };
+        store.create_task(None, &draft).unwrap();
+    }
+    start(cx, store);
+    let (window, view) = open(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("d4kq9zpe.zip");
+    let path_text = path.display().to_string();
+
+    let exported = tool(cx, window, &view, "export_data", json!({"path": path_text})).unwrap();
+    assert_eq!(exported["tasks"], 2);
+
+    let imported = tool(cx, window, &view, "import_data", json!({"path": path_text})).unwrap();
+    assert_eq!(imported, json!({"tasks": 2}));
+    let titles: Vec<String> = tasks(cx).into_iter().map(|t| t.title).collect();
+    assert_eq!(titles.iter().filter(|t| *t == "q7xk2mvp").count(), 1);
+    assert_eq!(titles.iter().filter(|t| *t == "w3n8rj5t").count(), 1);
+}
+
+#[gpui_kit::test]
+fn the_ai_finds_only_as_many_icons_as_asked(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let all = tool(cx, window, &view, "find_icons", json!({"query": "arrow"})).unwrap();
+    assert_eq!(all.as_array().unwrap().len(), 30);
+    let two = tool(
+        cx,
+        window,
+        &view,
+        "find_icons",
+        json!({"query": "arrow", "limit": 2}),
+    )
+    .unwrap();
+    assert_eq!(two.as_array().unwrap().len(), 2);
+}
+
+#[gpui_kit::test]
+fn the_ai_sets_the_icon_and_colour_of_a_bot(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let bot = store.create_ai_bot("k5wq2nfr", "").unwrap();
+    start(cx, store);
+    let (window, view) = open(cx);
+    let saved_bot = |cx: &mut TestAppContext| {
+        cx.update(|cx| db::shared(cx).read(cx).store.ai_bot(&bot.id).unwrap())
+    };
+
+    let set = tool(
+        cx,
+        window,
+        &view,
+        "set_bot_icon",
+        json!({"id": bot.id, "icon": "briefcase", "color": "blue"}),
+    )
+    .unwrap();
+    assert_eq!(set["icon"], "briefcase");
+    assert_eq!(set["color"], "blue");
+    let now = saved_bot(cx);
+    assert_eq!(now.icon.as_deref(), Some("briefcase"));
+    assert_eq!(now.color.as_deref(), Some("blue"));
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("m2xv7qcd.svg");
+    std::fs::write(
+        &path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#3366ff"/></svg>"##,
+    )
+    .unwrap();
+    tool(
+        cx,
+        window,
+        &view,
+        "set_bot_icon",
+        json!({"id": bot.id, "image_path": path.display().to_string()}),
+    )
+    .unwrap();
+    let now = saved_bot(cx);
+    assert!(malakt_core::icon::is_custom(now.icon.as_deref().unwrap()));
+    assert_eq!(now.color.as_deref(), Some("blue"));
+
+    tool(
+        cx,
+        window,
+        &view,
+        "set_bot_icon",
+        json!({"id": bot.id, "icon": null, "color": ""}),
+    )
+    .unwrap();
+    let now = saved_bot(cx);
+    assert_eq!(now.icon, None);
+    assert_eq!(now.color, None);
+}
+
+#[gpui_kit::test]
+fn the_ai_lists_the_fonts_that_match(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let all = tool(cx, window, &view, "list_fonts", json!({})).unwrap();
+    let all: Vec<String> = serde_json::from_value(all).unwrap();
+    let installed = cx.update(|cx| theme::fonts(cx));
+    assert_eq!(all, installed.iter().take(200).cloned().collect::<Vec<_>>());
+    let first = installed.first().expect("書体がある").clone();
+    let query = first.chars().take(3).collect::<String>().to_uppercase();
+    let found = tool(cx, window, &view, "list_fonts", json!({"query": query})).unwrap();
+    let found: Vec<String> = serde_json::from_value(found).unwrap();
+    assert!(found.contains(&first), "{found:?}");
+    assert!(found
+        .iter()
+        .all(|f| f.to_lowercase().contains(&query.to_lowercase())));
+}
+
+#[gpui_kit::test]
+fn the_ai_renames_its_own_theme(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    tool(cx, window, &view, "save_theme", json!({"name": "p8rt3wzn"})).unwrap();
+    let renamed = tool(
+        cx,
+        window,
+        &view,
+        "rename_theme",
+        json!({"name": "p8rt3wzn", "new_name": "h6cv2xqa"}),
+    )
+    .unwrap();
+    assert_eq!(renamed, json!({"renamed": "h6cv2xqa"}));
+    let names: Vec<String> = cx.update(|cx| {
+        theme::own_presets(cx)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect()
+    });
+    assert_eq!(names, vec!["h6cv2xqa".to_owned()]);
+    let look = tool(cx, window, &view, "get_customization", json!({})).unwrap();
+    assert_eq!(look["own_themes"], json!(["h6cv2xqa"]));
+    assert_eq!(look["current_theme"], "h6cv2xqa");
+}
+
+#[gpui_kit::test]
+fn the_ai_finds_a_theme_written_without_spaces(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let applied = tool(
+        cx,
+        window,
+        &view,
+        "apply_theme",
+        json!({"name": "ダーク フォレスト"}),
+    )
+    .unwrap();
+    assert_eq!(applied, json!({"applied": "ダークフォレスト"}));
+    cx.update(|cx| assert_eq!(theme::scene(cx), Scene::Forest));
+}
+
+#[gpui_kit::test]
+fn the_ai_changes_scene_glass_feel_and_due_format(cx: &mut TestAppContext) {
+    use malakt_core::view::DueFormat;
+    use malakt_mahoz::theme::Feel;
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let font = cx
+        .update(|cx| theme::fonts(cx))
+        .first()
+        .expect("書体がある")
+        .clone();
+    let look = tool(
+        cx,
+        window,
+        &view,
+        "set_appearance",
+        json!({
+            "scene": "dusk",
+            "clear": 20,
+            "blur": 40,
+            "feel": "tint",
+            "due_format": "relative",
+            "fonts": [font],
+        }),
+    )
+    .unwrap();
+    assert_eq!(look["scene"], "dusk");
+    assert_eq!(look["clear"], 20);
+    assert_eq!(look["blur"], 40);
+    assert_eq!(look["feel"], "tint");
+    assert_eq!(look["due_format"], "relative");
+    cx.update(|cx| {
+        assert_eq!(theme::scene(cx), Scene::Dusk);
+        assert_eq!(theme::clear(cx), 20);
+        assert_eq!(theme::blur(cx), 40);
+        assert_eq!(theme::feel(cx), Feel::Tint);
+        assert_eq!(theme::due_format(cx), DueFormat::Relative);
+    });
+}
+
+#[gpui_kit::test]
+fn the_ai_filters_the_list_by_person_priority_and_time(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let person = store.create_person("t9mz4kbx", false).unwrap();
+    let draft = TaskDraft {
+        title: "r2vn8qpl".into(),
+        priority: malakt_core::view::Priority::High.value(),
+        assignee_ids: vec![person.id.clone()],
+        ..Default::default()
+    };
+    store.create_task(None, &draft).unwrap();
+    let draft = TaskDraft {
+        title: "y5bk3wcz".into(),
+        ..Default::default()
+    };
+    store.create_task(None, &draft).unwrap();
+    start(cx, store);
+    let (window, view) = open(cx);
+    tool(cx, window, &view, "navigate", json!({"to": "all"})).unwrap();
+    let list = tool(
+        cx,
+        window,
+        &view,
+        "set_list_view",
+        json!({"tab": "others", "assignee": person.id, "priority": "high"}),
+    )
+    .unwrap();
+    assert_eq!(list["assignee"], person.id.as_str());
+    assert_eq!(list["priority"], "high");
+    assert_eq!(list["shown_tasks"], 1);
+
+    let list = tool(
+        cx,
+        window,
+        &view,
+        "set_list_view",
+        json!({"clear_filters": true, "tab": "open", "time": "not_estimated"}),
+    )
+    .unwrap();
+    assert_eq!(list["time"], "not_estimated");
+    assert_eq!(list["priority"], Value::Null);
+    assert_eq!(list["assignee"], Value::Null);
+    assert_eq!(list["shown_tasks"], 1);
+}
+
+#[gpui_kit::test]
+fn the_ai_puts_a_column_back_to_its_width(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    tool(
+        cx,
+        window,
+        &view,
+        "set_columns",
+        json!({"columns": [{"column": "due", "width": 200}]}),
+    )
+    .unwrap();
+    let columns = tool(
+        cx,
+        window,
+        &view,
+        "set_columns",
+        json!({"columns": [{"column": "due", "width": null}]}),
+    )
+    .unwrap();
+    let due = columns
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["column"] == "due")
+        .unwrap()
+        .clone();
+    assert_eq!(due["width"], f64::from(Column::Due.default_width()));
+}
+
+#[gpui_kit::test]
+fn the_ai_folds_workspaces_and_opens_and_closes_the_chat_and_shell(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let ws = store.create_workspace(None, "c3fp8vxa").unwrap();
+    start(cx, store);
+    let (window, view) = open(cx);
+    let session = session(cx);
+
+    tool(
+        cx,
+        window,
+        &view,
+        "set_panels",
+        json!({"expanded": {ws.id.clone(): false}}),
+    )
+    .unwrap();
+    cx.update(|cx| assert!(view.read(cx).collapsed.contains(&ws.id)));
+    tool(
+        cx,
+        window,
+        &view,
+        "set_panels",
+        json!({"expanded": {ws.id.clone(): true}}),
+    )
+    .unwrap();
+    cx.update(|cx| assert!(!view.read(cx).collapsed.contains(&ws.id)));
+
+    let shown = tool(cx, window, &view, "set_panels", json!({"shell": true})).unwrap();
+    assert_eq!(shown["chat"], true);
+    cx.update(|cx| {
+        assert_eq!(session.read(cx).shell_place, ai::ShellPlace::Docked);
+        assert!(view.read(cx).ai_open);
+    });
+
+    tool(cx, window, &view, "set_panels", json!({"shell": false})).unwrap();
+    cx.update(|cx| assert_eq!(session.read(cx).shell_place, ai::ShellPlace::Closed));
+
+    let shown = tool(cx, window, &view, "set_panels", json!({"chat": false})).unwrap();
+    assert_eq!(shown["chat"], false);
+    cx.update(|cx| assert!(!view.read(cx).ai_open));
+}
+
+#[gpui_kit::test]
+fn the_ai_saves_a_pane_layout_under_its_name(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    tool(cx, window, &view, "pane", json!({"action": "split_right"})).unwrap();
+    let saved = tool(
+        cx,
+        window,
+        &view,
+        "pane",
+        json!({"action": "save_layout", "name": " v7nq2ksd "}),
+    )
+    .unwrap();
+    assert_eq!(saved["saved_pane_layouts"], json!(["v7nq2ksd"]));
+}
+
+#[gpui_kit::test]
+fn the_ai_opens_workspace_settings_and_the_ticket_dialog(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let ws = store.create_workspace(None, "b8kt5rwm").unwrap();
+    let draft = TaskDraft {
+        title: "g4xp9nzc".into(),
+        ..Default::default()
+    };
+    let task = store.create_task(Some(&ws.id), &draft).unwrap();
+    start(cx, store);
+    let (window, view) = open(cx);
+
+    let opened = tool(
+        cx,
+        window,
+        &view,
+        "open_dialog",
+        json!({"name": "workspace_settings", "workspace_id": ws.id}),
+    )
+    .unwrap();
+    assert_eq!(opened, json!({"opened": "workspace_settings"}));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::WorkspaceSettings(ws.id.clone())));
+
+    let opened = tool(
+        cx,
+        window,
+        &view,
+        "open_dialog",
+        json!({"name": "workspace_icon", "workspace_id": ws.id}),
+    )
+    .unwrap();
+    assert_eq!(opened, json!({"opened": "workspace_icon"}));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::WorkspaceIcon(ws.id.clone())));
+
+    let opened = tool(
+        cx,
+        window,
+        &view,
+        "open_dialog",
+        json!({"name": "ticket", "task_id": task.id}),
+    )
+    .unwrap();
+    assert_eq!(opened, json!({"opened": "ticket"}));
+}
+
+#[gpui_kit::test]
+fn the_ai_opens_a_terminal_for_a_task(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let draft = TaskDraft {
+        title: "s6wd3mfq".into(),
+        ..Default::default()
+    };
+    let task = store.create_task(None, &draft).unwrap();
+    start(cx, store);
+    let (window, view) = open(cx);
+    let shell = cx.update(|cx| {
+        malakt_mahoz::term::shared(cx)
+            .read(cx)
+            .profiles()
+            .first()
+            .map(|p| p.id.clone())
+    });
+    let mut args = json!({"task_id": task.id});
+    if let Some(shell) = shell {
+        args["shell"] = json!(shell);
+    }
+    let opened = tool(cx, window, &view, "open_terminal", args).unwrap();
+    assert_eq!(opened, json!({"terminals": 1}));
+    let opened = tool(cx, window, &view, "open_terminal", json!({})).unwrap();
+    assert_eq!(opened, json!({"terminals": 2}));
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |t, cx| t.close_all(cx));
+    });
+}
+
+#[gpui_kit::test]
+fn the_ai_changes_the_locked_notices_and_pane_keys(cx: &mut TestAppContext) {
+    use malakt_core::lock::LockedNotices;
+    use malakt_core::panes::Keys;
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let lock = tool(
+        cx,
+        window,
+        &view,
+        "lock",
+        json!({"action": "set_options", "locked_notices": "hidden"}),
+    )
+    .unwrap();
+    assert_eq!(lock["locked_notices"], "hidden");
+    cx.update(|cx| assert_eq!(view.read(cx).locked_notices(cx), LockedNotices::Hidden));
+
+    let options = tool(
+        cx,
+        window,
+        &view,
+        "set_app_options",
+        json!({"pane_keys": "tmux"}),
+    )
+    .unwrap();
+    assert_eq!(options["pane_keys"], "tmux");
+    cx.update(|cx| assert_eq!(view.read(cx).pane_keys, Keys::Tmux));
+}
+
+#[gpui_kit::test]
+fn the_ai_chooses_the_provider_model_and_effort(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let session = session(cx);
+    let now = setting_tool(cx, "get_ai_settings", json!({})).unwrap();
+    let provider = now["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap().to_owned())
+        .find(|id| id != now["provider"].as_str().unwrap())
+        .expect("ほかのサービスがある");
+    let changed = setting_tool(cx, "set_ai_settings", json!({"provider": provider})).unwrap();
+    assert_eq!(changed["provider"], provider.as_str());
+    cx.update(|cx| assert_eq!(session.read(cx).provider.as_str(), provider));
+
+    let changed = setting_tool(
+        cx,
+        "set_ai_settings",
+        json!({"provider": "claude", "model": "x4nf8kwq", "effort": "low"}),
+    )
+    .unwrap();
+    assert_eq!(changed["provider"], "claude");
+    assert_eq!(changed["model"], "x4nf8kwq");
+    assert_eq!(changed["effort"], "low");
+    assert!(changed["listed_models"].is_array());
+}
