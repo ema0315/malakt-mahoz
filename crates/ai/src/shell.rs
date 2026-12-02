@@ -518,7 +518,7 @@ fn wslenv(spec: &Spec) -> Option<String> {
         .collect();
     for (name, value) in &spec.env {
         let is_path = std::path::Path::new(value).is_absolute() && !value.contains('\n');
-        let text = name == ENV_COMMAND || name == crate::agent::ENV_PROMPT;
+        let text = name == ENV_COMMAND;
         names.push(if is_path && !text {
             format!("{name}/p")
         } else {

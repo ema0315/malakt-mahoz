@@ -1447,6 +1447,7 @@ struct AgentPlan {
     shell: Shell,
     dir: std::path::PathBuf,
     inner: Option<String>,
+    _prompt: Option<malakt_ai::agent::PromptFile>,
 }
 
 impl AgentPlan {
@@ -9373,7 +9374,9 @@ impl Session {
             options: text("options").unwrap_or_default().to_owned(),
             inner_dir: inner.clone(),
         };
-        let mut spec = agent::spec(&shell, &run);
+        let prompts = std::env::temp_dir().join("malakt-mahoz-agent");
+        let (mut spec, prompt_file) = agent::spec(&shell, &run, &prompts)
+            .map_err(|e| format!("頼む文を {} に書けませんでした: {e}", prompts.display()))?;
         spec.cwd = Some(dir.clone());
         if shell != crate::term::ai_shell(cx) {
             spec.mark = format!("[{}] {}", shell.label(), shell.mark());
@@ -9388,6 +9391,7 @@ impl Session {
             shell,
             dir,
             inner,
+            _prompt: prompt_file,
         })
     }
 

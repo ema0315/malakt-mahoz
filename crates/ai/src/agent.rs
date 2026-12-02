@@ -10,7 +10,7 @@ pub const ASK_BOT: &str = "ask_bot";
 
 const RUN_SHELL_NAME: &str = crate::tools::RUN_SHELL;
 
-pub const ENV_PROMPT: &str = "MALAKT_MAHOZ_PROMPT";
+pub const ENV_PROMPT_FILE: &str = "MALAKT_MAHOZ_PROMPT_FILE";
 const ENV_DIR: &str = "MALAKT_MAHOZ_DIR";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -338,21 +338,61 @@ pub fn display(shell: &Shell, run: &Run) -> String {
     line(shell, run)
 }
 
-pub fn spec(shell: &Shell, run: &Run) -> Spec {
+#[derive(Debug)]
+pub struct PromptFile(std::path::PathBuf);
+
+impl PromptFile {
+    pub fn write(dir: &std::path::Path, text: &str) -> std::io::Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let path = dir.join(format!("{}.txt", new_session()));
+        std::fs::write(&path, text)?;
+        Ok(Self(path))
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for PromptFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+pub fn spec(
+    shell: &Shell,
+    run: &Run,
+    dir: &std::path::Path,
+) -> std::io::Result<(Spec, Option<PromptFile>)> {
     let text = stdin_text(run);
     let command = line(shell, run);
     let mut env = Vec::new();
+    let mut file = None;
     let mut spec = match shell {
         Shell::PowerShell { .. } => {
-            let var = match run.cli {
-                Cli::Agy => format!("$env:{ENV_PROMPT}.TrimEnd()"),
-                _ => format!("$env:{ENV_PROMPT}"),
+            let written = PromptFile::write(dir, &text)?;
+            env.push((
+                ENV_PROMPT_FILE.to_owned(),
+                written.path().display().to_string(),
+            ));
+            file = Some(written);
+            let read = format!(
+                "[System.IO.File]::ReadAllText($env:{ENV_PROMPT_FILE}, [System.Text.Encoding]::UTF8)"
+            );
+            let read = match run.cli {
+                Cli::Agy => format!("({read}).TrimEnd()"),
+                _ => read,
             };
-            env.push((ENV_PROMPT.to_owned(), text));
-            shell.background_spec(&format!("{var} | {command}"))
+            shell.background_spec(&format!("{read} | {command}"))
         }
         Shell::Wsl { .. } => {
-            env.push((ENV_PROMPT.to_owned(), text));
+            let written = PromptFile::write(dir, &text)?;
+            env.push((
+                ENV_PROMPT_FILE.to_owned(),
+                written.path().display().to_string(),
+            ));
+            file = Some(written);
             let cd = match &run.inner_dir {
                 Some(dir) => {
                     env.push((ENV_DIR.to_owned(), dir.clone()));
@@ -360,7 +400,7 @@ pub fn spec(shell: &Shell, run: &Run) -> Spec {
                 }
                 None => String::new(),
             };
-            shell.background_spec(&format!("{cd}printf '%s' \"${ENV_PROMPT}\" | {command}"))
+            shell.background_spec(&format!("{cd}{command} < \"${ENV_PROMPT_FILE}\""))
         }
         Shell::Cmd | Shell::Unix { .. } => {
             let mut spec = shell.background_spec(&command);
@@ -377,7 +417,7 @@ pub fn spec(shell: &Shell, run: &Run) -> Spec {
         );
     }
     spec.display = display(shell, run);
-    spec
+    Ok((spec, file))
 }
 
 pub fn resume_line(
@@ -564,6 +604,16 @@ mod tests {
         }
     }
 
+    fn spec_of(shell: &Shell, run: &Run) -> Spec {
+        spec(
+            shell,
+            run,
+            &std::env::temp_dir().join("malakt-mahoz-agent-test"),
+        )
+        .unwrap()
+        .0
+    }
+
     fn bash() -> Shell {
         Shell::Unix {
             program: "bash".into(),
@@ -690,7 +740,7 @@ mod tests {
         ];
         for shell in &shells {
             for cli in Cli::ALL {
-                let spec = spec(shell, &run(cli, false));
+                let spec = spec_of(shell, &run(cli, false));
                 assert!(spec.background, "{cli:?} {shell:?}");
                 let has = |key: &str| spec.env.iter().any(|(k, _)| k == key);
                 for (key, _) in CLAUDE_QUIET {
@@ -700,7 +750,7 @@ mod tests {
                 assert!(!spec.display.contains("--no-session-persistence"));
             }
         }
-        let wsl = spec(&shells[3], &run(Cli::Claude, false));
+        let wsl = spec_of(&shells[3], &run(Cli::Claude, false));
         let script = wsl.stdin.unwrap();
         assert!(script.starts_with("renice -n 10 -p $$"), "{script}");
         assert!(script.contains("ionice -c 2 -n 7 -p $$"), "{script}");
@@ -715,14 +765,14 @@ mod tests {
     #[test]
     fn the_prompt_goes_through_stdin_or_the_environment() {
         for shell in [bash(), Shell::Cmd] {
-            let spec = spec(&shell, &run(Cli::Claude, false));
+            let spec = spec_of(&shell, &run(Cli::Claude, false));
             let line = format!("claude -p --session-id {ID} --model sonnet");
             assert_eq!(spec.display, line);
             assert_eq!(spec.args.last(), Some(&line));
             assert_eq!(spec.stdin.as_deref(), Some("PR #12 を「レビュー」して"));
             assert_eq!(spec.env, quiet());
         }
-        let agy = spec(&bash(), &run(Cli::Agy, false));
+        let agy = spec_of(&bash(), &run(Cli::Agy, false));
         assert_eq!(
             agy.args.last().map(String::as_str),
             Some("agy --input-format stream-json --output-format stream-json --model sonnet")
@@ -735,15 +785,16 @@ mod tests {
         assert!(agy.stdin.unwrap().ends_with("}\n"));
         assert_eq!(agy.env, Vec::new());
         for cli in [Cli::Cursor, Cli::OpenCode] {
-            let cmd = spec(&Shell::Cmd, &run(cli, false));
+            let cmd = spec_of(&Shell::Cmd, &run(cli, false));
             assert_eq!(cmd.stdin.as_deref(), Some("PR #12 を「レビュー」して"));
             assert!(!cmd.args.last().unwrap().contains("PROMPT"), "{cmd:?}");
         }
     }
 
     #[test]
-    fn a_long_prompt_stays_off_the_command_line() {
+    fn a_long_prompt_stays_off_the_command_line_and_out_of_the_environment() {
         let prompt = "q7xk2mvp吾輩は猫である。".repeat(20_000);
+        let dir = tempfile::tempdir().unwrap();
         let shells = [
             bash(),
             Shell::Cmd,
@@ -759,15 +810,22 @@ mod tests {
             for cli in Cli::ALL {
                 let mut long = run(cli, true);
                 long.prompt = prompt.clone();
-                let spec = spec(shell, &long);
+                let (spec, file) = spec(shell, &long, dir.path()).unwrap();
                 let args: usize = spec.args.iter().map(String::len).sum();
                 assert!(args < 2_000, "{cli:?} {shell:?} {args}");
-                let carried = spec
-                    .stdin
-                    .iter()
-                    .chain(spec.env.iter().map(|(_, v)| v))
-                    .any(|text| text.contains(&prompt));
-                assert!(carried, "{cli:?} {shell:?}");
+                let env: usize = spec.env.iter().map(|(k, v)| k.len() + v.len()).sum();
+                assert!(env < 2_000, "{cli:?} {shell:?} {env}");
+                let carried = match &file {
+                    Some(file) => std::fs::read_to_string(file.path()).unwrap(),
+                    None => spec.stdin.clone().unwrap(),
+                };
+                assert!(carried.contains(&prompt), "{cli:?} {shell:?}");
+                assert_eq!(carried, stdin_text(&long));
+                let path = file.as_ref().map(|f| f.path().to_owned());
+                drop(file);
+                if let Some(path) = path {
+                    assert!(!path.exists(), "{cli:?} {shell:?}");
+                }
             }
         }
     }
@@ -785,7 +843,7 @@ mod tests {
             let mut long = run(cli, true);
             long.program = program.display().to_string();
             long.prompt = prompt.clone();
-            let spec = spec(&bash(), &long);
+            let spec = spec_of(&bash(), &long);
             let expected = spec.stdin.as_ref().unwrap().len();
             assert!(expected >= prompt.len());
             let (tx, rx) = std::sync::mpsc::channel();
@@ -812,6 +870,56 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_long_prompt_reaches_the_cli_from_powershell_and_cmd() {
+        let prompt = "q7xk2mvp".repeat(20_000);
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("k3vn8rtc.cmd");
+        std::fs::write(
+            &program,
+            "@echo off\r\npowershell -NoProfile -NonInteractive -Command \"[Console]::In.ReadToEnd().Length\"\r\n",
+        )
+        .unwrap();
+        let shells = [
+            Shell::PowerShell {
+                program: "powershell.exe".into(),
+                legacy: true,
+            },
+            Shell::Cmd,
+        ];
+        for shell in &shells {
+            for cli in [Cli::Cursor, Cli::Agy] {
+                let mut long = run(cli, true);
+                long.program = program.display().to_string();
+                long.prompt = prompt.clone();
+                let (spec, _file) = spec(shell, &long, dir.path()).unwrap();
+                let (tx, rx) = std::sync::mpsc::channel();
+                crate::shell::spawn(&spec, move |event| {
+                    let _ = tx.send(event);
+                })
+                .unwrap();
+                let mut out = Vec::new();
+                loop {
+                    match rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap() {
+                        crate::shell::Event::Exit(code) => {
+                            assert_eq!(code, Some(0), "{cli:?} {shell:?} {out:?}");
+                            break;
+                        }
+                        crate::shell::Event::Stdout(line) => out.push(line),
+                        crate::shell::Event::Stderr(line) => out.push(line),
+                    }
+                }
+                let length: usize = out
+                    .iter()
+                    .rev()
+                    .find_map(|line| line.trim().parse().ok())
+                    .unwrap_or_else(|| panic!("{cli:?} {shell:?} {out:?}"));
+                assert!(length >= prompt.len(), "{cli:?} {shell:?} {length}");
+            }
+        }
+    }
+
     #[test]
     fn agy_reads_the_answer_from_the_result_event() {
         let out = format!(
@@ -825,34 +933,60 @@ mod tests {
     }
 
     #[test]
-    fn powershell_and_wsl_pipe_the_prompt_from_the_environment() {
-        let power = spec(
+    fn powershell_and_wsl_read_the_prompt_from_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (power, file) = spec(
             &Shell::PowerShell {
                 program: "pwsh.exe".into(),
                 legacy: false,
             },
             &run(Cli::Codex, false),
-        );
+            dir.path(),
+        )
+        .unwrap();
+        let file = file.unwrap();
         assert_eq!(power.stdin, None);
         assert_eq!(power.display, "codex exec --model sonnet -");
+        assert!(file.path().starts_with(dir.path()));
+        assert_eq!(
+            std::fs::read_to_string(file.path()).unwrap(),
+            "PR #12 を「レビュー」して"
+        );
         assert!(power.env.contains(&(
-            ENV_PROMPT.to_owned(),
-            "PR #12 を「レビュー」して".to_owned()
+            ENV_PROMPT_FILE.to_owned(),
+            file.path().display().to_string()
         )));
+
+        let (agy, _file) = spec(
+            &Shell::PowerShell {
+                program: "powershell.exe".into(),
+                legacy: true,
+            },
+            &run(Cli::Agy, false),
+            dir.path(),
+        )
+        .unwrap();
+        assert_eq!(agy.stdin, None);
+        assert!(!agy.env.iter().any(|(_, v)| v.contains("レビュー")));
 
         let wsl = Shell::Wsl {
             distro: "Ubuntu".into(),
         };
         let mut inside = run(Cli::Claude, false);
         inside.inner_dir = Some("/home/me/repo".into());
-        let spec = spec(&wsl, &inside);
+        let (spec, file) = spec(&wsl, &inside, dir.path()).unwrap();
+        let file = file.unwrap();
         assert_eq!(
             spec.env[0].1,
-            format!("cd \"$MALAKT_MAHOZ_DIR\" && printf '%s' \"$MALAKT_MAHOZ_PROMPT\" | claude -p --session-id {ID} --model sonnet")
+            format!("cd \"$MALAKT_MAHOZ_DIR\" && claude -p --session-id {ID} --model sonnet < \"$MALAKT_MAHOZ_PROMPT_FILE\"")
         );
         assert!(spec
             .env
             .contains(&(ENV_DIR.to_owned(), "/home/me/repo".to_owned())));
+        assert!(spec.env.contains(&(
+            ENV_PROMPT_FILE.to_owned(),
+            file.path().display().to_string()
+        )));
         assert_eq!(
             spec.display,
             format!("claude -p --session-id {ID} --model sonnet")
