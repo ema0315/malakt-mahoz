@@ -3164,13 +3164,13 @@ fn closing_the_window_chat_hands_it_the_right_pane_chat(cx: &mut TestAppContext,
         read(cx, |s| s.chats.iter().any(|c| c.id == handed)),
         "{spot:?}"
     );
-    let heir = right.pane.expect("右のペイン");
+    let heir = right.pane.expect("吾輩は猫である");
     drop(right);
     let mut on = left.cx(cx);
     let app = &mut on;
     let (_, panes) = bots_window_panes(app, left.window);
-    let panes = panes.expect("ペインに分かれている");
-    let own = left.pane.expect("左のペイン");
+    let panes = panes.expect("名前はまだ無い");
+    let own = left.pane.expect("どこで生れたか");
     app.update_window(left.window, |_, window, cx| {
         panes.update(cx, |p, cx| p.close_pane(own, window, cx))
     })
