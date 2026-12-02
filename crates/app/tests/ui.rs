@@ -516,6 +516,97 @@ fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
     }
 }
 
+fn tasks_here(cx: &mut TestAppContext) -> malakt_core::Tasks {
+    cx.update(|cx| db::shared(cx).read(cx).store.all_tasks().unwrap())
+}
+
+fn task_here(cx: &mut TestAppContext, id: &str) -> std::sync::Arc<malakt_core::Task> {
+    tasks_here(cx)
+        .iter()
+        .find(|task| task.id == id)
+        .cloned()
+        .unwrap()
+}
+
+#[gpui_kit::test]
+fn a_task_changed_in_one_process_is_patched_in_the_others_without_reading_the_rest(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+    c: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let (kept, moved) = {
+        let mut store = Store::open(&path).unwrap();
+        let draft = |title: &str| malakt_core::TaskDraft {
+            title: title.into(),
+            ..Default::default()
+        };
+        (
+            store
+                .create_task(None, &draft("吾輩は猫である"))
+                .unwrap()
+                .id,
+            store
+                .create_task(None, &draft("名前はまだ無い"))
+                .unwrap()
+                .id,
+        )
+    };
+    start_pair(a, b, &path);
+    let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
+    let me = a.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
+    c.update(|cx| malakt_mahoz::ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
+    c.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
+    let settle = |a: &mut TestAppContext, b: &mut TestAppContext, c: &mut TestAppContext| {
+        for _ in 0..4 {
+            a.run_until_parked();
+            b.run_until_parked();
+            c.run_until_parked();
+        }
+    };
+    settle(a, b, c);
+    let before = [
+        task_here(a, &kept),
+        task_here(b, &kept),
+        task_here(c, &kept),
+    ];
+    let change = |cx: &mut TestAppContext, status: malakt_core::Status| {
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                db.store.set_task_status(&moved, status).unwrap();
+                cx.notify();
+            })
+        })
+    };
+    change(b, malakt_core::Status::Completed);
+    settle(a, b, c);
+    for cx in [&mut *a, &mut *b, &mut *c] {
+        assert_eq!(task_here(cx, &moved).status, malakt_core::Status::Completed);
+    }
+    change(a, malakt_core::Status::InProcess);
+    settle(a, b, c);
+    for cx in [&mut *a, &mut *b, &mut *c] {
+        assert_eq!(task_here(cx, &moved).status, malakt_core::Status::InProcess);
+    }
+    for (cx, before) in [&mut *a, &mut *b, &mut *c].into_iter().zip(&before) {
+        assert!(std::sync::Arc::ptr_eq(&task_here(cx, &kept), before));
+        let version = cx.update(|cx| db::shared(cx).read(cx).store.tasks_version());
+        let changes = cx.update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .task_changes(version - 1)
+                .unwrap()
+                .1
+        });
+        assert_eq!(changes, malakt_core::Changes::Tasks(vec![moved.clone()]));
+    }
+    b.update(malakt_mahoz::ipc::close);
+    c.update(malakt_mahoz::ipc::close);
+    settle(a, b, c);
+}
+
 fn unlocked(cx: &mut TestAppContext) -> bool {
     cx.update(|cx| db::shared(cx).read(cx).unlocked)
 }
