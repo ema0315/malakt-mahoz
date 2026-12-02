@@ -8,14 +8,14 @@ base=$(git merge-base "$main" HEAD) || exit 0
 changed=$(git -c core.quotePath=false diff --name-only "$base" HEAD)
 src=$(printf '%s\n' "$changed" | grep -E '^crates/[^/]+/src/.*\.rs$' || true)
 [ -n "$src" ] || exit 0
-if printf '%s\n' "$changed" | grep -qE '^crates/[^/]+/tests/|^docs/features\.md$'; then
+if printf '%s\n' "$changed" | grep -qE '^crates/[^/]+/tests/'; then
   exit 0
 fi
 if git diff -U0 "$base" HEAD -- $src | grep -qE '^\+.*#\[(gpui_kit::)?test'; then
   exit 0
 fi
-echo "pre-push: 機能のコードを変えましたが、テストも機能台帳（docs/features.md）も変えていません。" >&2
+echo "pre-push: 機能のコードを変えましたが、テストを変えていません。" >&2
 printf '%s\n' "$src" | sed 's/^/  /' >&2
-echo "変えた機能を台帳で探し、どの置き場所でも効くことを確かめるテストを足してください（docs/subjects.md）。" >&2
-echo "機能が変わらない変更で、台帳のテストが確かめているときは、MALAKT_FEATURES=ok を付けて push してください。" >&2
+echo "変えた機能が、どの置き場所でも効くことを確かめるテストを足してください。" >&2
+echo "機能が変わらない変更で、今のテストが確かめているときは、MALAKT_FEATURES=ok を付けて push してください。" >&2
 exit 1

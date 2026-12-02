@@ -61,16 +61,6 @@ description = "コミットの前の確認（書式、clippy、API の定義、�
 depends = ["lint", "api-check"]
 run = "cargo test --workspace --locked"
 
-[tasks.site]
-description = "ドキュメントサイト（site/）を開発用に起動する。docs/ を書き換えると、開いているページに出る"
-dir = "site"
-run = ["npm install --prefer-offline --no-audit --no-fund --silent", "npm run dev"]
-
-[tasks.site-build]
-description = "ドキュメントサイトを site/build に書き出す。更新履歴のために GitHub Releases を読む"
-dir = "site"
-run = ["npm ci --no-audit --no-fund", "npm run check", "npm test", "npm run build"]
-
 [tasks.hooks]
 description = "コミットと push の前の確認のフックを、このリポジトリに入れる"
 run = "git config core.hooksPath .githooks"

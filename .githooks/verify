@@ -1,7 +1,6 @@
 #!/bin/sh
 set -e
 cd "$(git rev-parse --show-toplevel)"
-.githooks/site </dev/null
 if command -v mise >/dev/null 2>&1; then
   mise run verify
   exit 0

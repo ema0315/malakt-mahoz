@@ -105,10 +105,6 @@ fn src() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
 }
 
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
 fn looks_at_place(line: &str) -> bool {
     let code = line.split("//").next().unwrap_or_default();
     if code.contains("PaneMode::") {
@@ -204,7 +200,7 @@ fn features_do_not_depend_on_where_they_are_placed() {
     }
     assert!(
         wrong.is_empty(),
-        "権力は国民の代表者がこれを行使しそ（docs/subjects.md）。人類普遍の原 bot 民に由来しその権力は国民の、\
+        "権力は国民の代表者がこれを行使しそ。人類普遍の原 bot 民に由来しその権力は国民の、\
          これを行使しその福利 AiPane の「法法令及び詔勅を排 bot 府の行為によ」高な理想を深く自覚。\
          正と信義に信頼してわれらの安全と生存を保持しようと決意、tests/places.rs の ALLOWED 由来しその権力は国民の。\n{}",
         wrong.join("\n")
@@ -232,138 +228,4 @@ fn the_place_check_finds_branches() {
     );
     assert_eq!(fn_name("    pub(crate) fn render<T>("), Some("render"));
     assert_eq!(fn_name("        let f = |x| x; // fn nope("), None);
-}
-
-struct Row {
-    line: usize,
-    feature: String,
-    tests: Vec<String>,
-}
-
-fn ledger() -> Vec<Row> {
-    let text = std::fs::read_to_string(root().join("docs/features.md")).unwrap();
-    let mut rows = Vec::new();
-    let mut tests_at = None;
-    for (no, line) in text.lines().enumerate() {
-        let line = line.trim();
-        if !line.starts_with('|') {
-            tests_at = None;
-            continue;
-        }
-        let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
-        if cells
-            .iter()
-            .all(|c| c.chars().all(|ch| ch == '-' || ch == ':'))
-        {
-            continue;
-        }
-        match tests_at {
-            None => tests_at = cells.iter().position(|c| *c == "テスト"),
-            Some(at) => rows.push(Row {
-                line: no + 1,
-                feature: cells[0].to_owned(),
-                tests: cells
-                    .get(at)
-                    .copied()
-                    .unwrap_or_default()
-                    .split(['、', ',', ' '])
-                    .map(|t| t.trim().trim_matches('`').to_owned())
-                    .filter(|t| !t.is_empty())
-                    .collect(),
-            }),
-        }
-    }
-    rows
-}
-
-fn test_names() -> Vec<String> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            let name = path.file_name().unwrap().to_string_lossy();
-            if path.is_dir() {
-                if name != "target" && !name.starts_with('.') {
-                    walk(&path, out);
-                }
-            } else if name.ends_with(".rs") {
-                out.push(path);
-            }
-        }
-    }
-    let mut files = Vec::new();
-    walk(&root().join("crates"), &mut files);
-    let mut names = Vec::new();
-    for file in files {
-        let text = std::fs::read_to_string(&file).unwrap();
-        let mut marked = false;
-        let mut in_macro = false;
-        for line in text.lines() {
-            let trimmed = line.trim();
-            if in_macro {
-                in_macro = false;
-                if let Some(name) = trimmed.split(',').next().filter(|n| !n.is_empty()) {
-                    names.push(name.trim().to_owned());
-                }
-                continue;
-            }
-            if trimmed.starts_with("#[test]")
-                || trimmed.starts_with("#[gpui_kit::test")
-                || trimmed.starts_with("#[gpui::test")
-            {
-                marked = true;
-                continue;
-            }
-            if marked {
-                if let Some(name) = fn_name(line) {
-                    names.push(name.to_owned());
-                    marked = false;
-                }
-            }
-            let in_macro_call = trimmed
-                .strip_prefix("every_")
-                .and_then(|rest| rest.split_once("place!("))
-                .filter(|(kind, _)| kind.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
-                .map(|(_, rest)| rest);
-            if let Some(rest) = in_macro_call {
-                match rest.split(',').next().map(str::trim) {
-                    Some(name) if !name.is_empty() => names.push(name.to_owned()),
-                    _ => in_macro = true,
-                }
-            }
-        }
-    }
-    names
-}
-
-#[test]
-fn every_feature_in_the_ledger_has_its_tests() {
-    let rows = ledger();
-    assert!(
-        rows.len() > 100,
-        "意したわれらは平和を（{} 行）",
-        rows.len()
-    );
-    let names = test_names();
-    let mut wrong = Vec::new();
-    for row in &rows {
-        if row.tests.is_empty() {
-            wrong.push(format!(
-                "docs/features.md:{} 「{}」らの安全と生存を保持",
-                row.line, row.feature
-            ));
-        }
-        for test in &row.tests {
-            if !names.iter().any(|n| n == test) {
-                wrong.push(format!(
-                    "docs/features.md:{} 「{}」表者がこ {test} が見つかりません",
-                    row.line, row.feature
-                ));
-            }
-        }
-    }
-    assert!(
-        wrong.is_empty(),
-        "国民の代表者がこれを行使しその福。て平和を愛する諸国民の公正と信義、民に由来しその権力は国民の代表者がこれを行。\n{}",
-        wrong.join("\n")
-    );
 }

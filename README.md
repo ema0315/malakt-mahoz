@@ -94,8 +94,6 @@ mise run api        # API の定義（api/*.tsp）からツールの一覧を作
 
 ## ドキュメント
 
-`docs/` の文書は、ドキュメントサイト（`site/`、SvelteKit）にもなります。`mise run site` で手元で開けます。文書を足したら、`site/src/lib/nav.ts` の並びにも足します。
-
 - [繰り返しのタスク](docs/repeat.md)
 - [定時タスク](docs/schedule.md)
 - [bot のルーティン](docs/routine.md)
@@ -118,8 +116,6 @@ mise run api        # API の定義（api/*.tsp）からツールの一覧を作
 - [タイマー](docs/timer.md)
 - [自動アップデート](docs/update.md)
 - [エクスポートの形式](docs/export.md)
-- [設計（構成、速さ、ディスクの使い方、モバイル）](docs/design.md)
-- [テストとリリース](docs/testing.md)
 
 ## ライセンス
 
