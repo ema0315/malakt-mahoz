@@ -2131,6 +2131,8 @@ pub struct Session {
     /// bot に向けたコメントを探すときの目印。この時刻までに書かれたコメントは、もう見た。
     /// 同じ時刻のコメントは ID で見分ける。
     call_mark: Option<(i64, Vec<String>)>,
+    /// もう見た取り込みの印。取り込んだコメントは、画面で書いたものでないので bot に渡さない。
+    import_seen: Option<String>,
     track_timer: Option<Task<()>>,
     /// 手が空いたら、待っているタスクを更新する。
     track_retry: bool,
@@ -2883,6 +2885,7 @@ impl Session {
             track_waiting: Vec::new(),
             comment_mark: None,
             call_mark: None,
+            import_seen: None,
             track_timer: None,
             track_retry: false,
             auto_key: None,
@@ -6802,18 +6805,21 @@ impl Session {
             return;
         }
         let Some((mark, seen)) = &self.call_mark else {
-            // 今あるコメントは、もう見たものにする
-            self.call_mark = match db.store.latest_comment_written().and_then(|latest| {
+            // 今あるコメントと、前にあった取り込みは、もう見たものにする
+            match db.store.latest_comment_written().and_then(|latest| {
                 let seen = db.store.comments_written_since(latest)?;
-                Ok((latest, seen.into_iter().map(|c| c.id).collect()))
+                let import = db.store.comments_imported(&[])?;
+                Ok(((latest, seen.into_iter().map(|c| c.id).collect()), import))
             }) {
-                Ok(mark) => Some(mark),
+                Ok((mark, import)) => {
+                    self.call_mark = Some(mark);
+                    self.import_seen = import.map(|(token, _)| token);
+                }
                 Err(e) => {
                     self.error =
                         Some(format!("bot に向けたコメントを探せませんでした: {e}").into());
-                    None
                 }
-            };
+            }
             return;
         };
         let (mark, seen) = (*mark, seen.clone());
@@ -6838,7 +6844,27 @@ impl Session {
                 .map(|c| c.id.clone()),
         );
         self.call_mark = Some((latest, seen));
-        for comment in new.iter().filter(|c| c.actor == malakt_core::Actor::Me) {
+        let mine: Vec<&malakt_core::Comment> = new
+            .iter()
+            .filter(|c| c.actor == malakt_core::Actor::Me)
+            .collect();
+        if mine.is_empty() {
+            return;
+        }
+        // 取り込んだコメントは、時刻も書き手もそのままなので、行番号で見分ける
+        let ids: Vec<String> = mine.iter().map(|c| c.id.clone()).collect();
+        let imported = match db.store.comments_imported(&ids) {
+            Ok(Some((token, imported))) if self.import_seen.as_ref() != Some(&token) => {
+                self.import_seen = Some(token);
+                imported
+            }
+            Ok(_) => Vec::new(),
+            Err(e) => {
+                self.error = Some(format!("bot に向けたコメントを探せませんでした: {e}").into());
+                return;
+            }
+        };
+        for comment in mine.into_iter().filter(|c| !imported.contains(&c.id)) {
             self.call_bots(comment, cx);
         }
     }

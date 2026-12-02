@@ -13481,6 +13481,68 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
     assert_eq!(read(cx, |s| s.parallel.len()), 2);
 }
 
+/// 取り込んだコメントは、画面で書いたものではないので、bot に向けた形でも bot に渡さない。
+/// 取り込んだあとに画面で書いたコメントは渡す。
+#[gpui_kit::test]
+fn an_imported_comment_to_a_bot_is_not_its_instruction(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q7xk2mvp.zip");
+    {
+        let mut theirs = Store::open_in_memory().unwrap();
+        theirs.create_ai_bot("q7xk2mvp", "らの安全と").unwrap();
+        let workspace = theirs.create_workspace(None, "支配").unwrap().id;
+        let task = theirs
+            .create_task(
+                Some(&workspace),
+                &malakt_core::TaskDraft {
+                    title: "政府の行為によ".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .id;
+        theirs
+            .add_comment(&task, None, "@q7xk2mvp 安全と生存を保持しようと")
+            .unwrap();
+        malakt_core::archive::export_to_path(&theirs, &path).unwrap();
+    }
+    let world = start_with(cx, Store::open_in_memory().unwrap());
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    // コメントから進捗を変える AI と、新しいタスクを整える AI は、ここでは動かさない
+    session(cx).update(cx, |s, cx| {
+        s.set_track(false, cx);
+        s.set_arrange(false, cx);
+    });
+    let (window, view) = open(cx, size(px(2000.), px(2400.)));
+    cx.run_until_parked();
+
+    cx.update(|cx| view.update(cx, |v, cx| v.import_from(&path, cx)));
+    cx.run_until_parked();
+    let task = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        assert!(store
+            .ai_bots()
+            .unwrap()
+            .iter()
+            .any(|b| b.name == "q7xk2mvp"));
+        store.all_tasks().unwrap()[0].id.clone()
+    });
+    assert!(world.sent().is_empty());
+    assert!(read(cx, |s| s.parallel.is_empty()));
+
+    // 取り込んだあとに画面で書いたコメントは渡す
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    world.reply(text_reply("名誉ある地位を占めたいと思ふ。"));
+    comment_on_detail(cx, window, &view, "@q7xk2mvp 平和を愛する諸国民の");
+    wait(cx, "諸国民の公正と信義", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    assert_eq!(world.sent().len(), 1);
+    let comments = cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap());
+    assert_eq!(comments.len(), 2);
+}
+
 /// コメント欄に `text` を入れる（書かない）。
 fn comment_on_detail_text(
     cx: &mut TestAppContext,
