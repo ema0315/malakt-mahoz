@@ -15259,3 +15259,74 @@ fn the_window_menu_opens_settings_and_switches_fullscreen_and_on_top(cx: &mut Te
     pick(cx, window, "最前面の表示を解除");
     assert_eq!(state(cx), (false, false));
 }
+
+fn settle_both(cx: &mut TestAppContext, child: &mut TestAppContext) {
+    for _ in 0..4 {
+        cx.run_until_parked();
+        child.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+fn the_look_chosen_in_one_process_shows_in_every_process(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme;
+    use malakt_mahoz::theme::{self, Choice, Color, Slot};
+    start_file(cx);
+    let mut child = start_task_child(cx);
+    let (window, _) = open(cx, wide());
+    let (child_window, _) = open(&mut child, wide());
+    let dark = |cx: &mut TestAppContext| cx.update(|cx| cx.theme().mode.is_dark());
+    let background =
+        |cx: &mut TestAppContext| cx.update(|cx| Color::from(cx.theme().background).hex());
+
+    ui(cx, window, |window, cx| {
+        theme::set(Choice::Dark, window, cx).unwrap()
+    });
+    settle_both(cx, &mut child);
+    assert!(dark(cx));
+    assert!(dark(&mut child));
+
+    ui(&mut child, child_window, |window, cx| {
+        theme::set(Choice::Light, window, cx).unwrap()
+    });
+    settle_both(cx, &mut child);
+    assert!(!dark(cx));
+    assert!(!dark(&mut child));
+
+    child.update(|cx| theme::set_color(Slot::Light, Color::parse("#fdf6e3"), cx).unwrap());
+    settle_both(cx, &mut child);
+    assert_eq!(background(cx), "#fdf6e3");
+    assert_eq!(background(&mut child), "#fdf6e3");
+
+    cx.update(|cx| theme::set_feel(theme::Feel::Glass, cx).unwrap());
+    settle_both(cx, &mut child);
+    assert_eq!(child.update(|cx| theme::feel(cx)), theme::Feel::Glass);
+}
+
+#[gpui_kit::test]
+fn the_pomodoro_and_timer_opened_in_another_process_open_once_in_the_app(cx: &mut TestAppContext) {
+    start_file(cx);
+    let mut child = start_task_child(cx);
+    open(cx, wide());
+    let (child_window, _) = open(&mut child, wide());
+    let windows = |cx: &mut TestAppContext| cx.update(|cx| cx.windows().len());
+    assert_eq!((windows(cx), windows(&mut child)), (1, 1));
+
+    ui(&mut child, child_window, |window, cx| {
+        window.dispatch_action(Box::new(malakt_mahoz::pomodoro::OpenPomodoro), cx)
+    });
+    settle_both(cx, &mut child);
+    assert_eq!((windows(cx), windows(&mut child)), (2, 1));
+
+    ui(&mut child, child_window, |window, cx| {
+        window.dispatch_action(Box::new(malakt_mahoz::pomodoro::OpenPomodoro), cx)
+    });
+    settle_both(cx, &mut child);
+    assert_eq!((windows(cx), windows(&mut child)), (2, 1));
+
+    ui(&mut child, child_window, |window, cx| {
+        window.dispatch_action(Box::new(malakt_mahoz::timer::OpenTimer), cx)
+    });
+    settle_both(cx, &mut child);
+    assert_eq!((windows(cx), windows(&mut child)), (3, 1));
+}
