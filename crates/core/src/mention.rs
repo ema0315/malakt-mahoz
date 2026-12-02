@@ -44,20 +44,29 @@ pub fn pending(text: &str) -> Option<&str> {
 /// 書きかけのメンションに合う人。名前の前方一致、名前の順。
 pub fn candidates<'a>(query: &str, people: &'a [Person]) -> Vec<&'a Person> {
     let query = query.to_lowercase();
-    let mut hits: Vec<&Person> = people
-        .iter()
-        .filter(|p| handle(&p.name).to_lowercase().starts_with(&query))
-        .collect();
+    let mut hits: Vec<&Person> = people.iter().filter(|p| matches(&query, &p.name)).collect();
     hits.sort_by(|a, b| a.name.cmp(&b.name));
     hits
 }
 
 /// 書きかけのメンションを、選んだ人の名前で置き換える。
 pub fn complete(text: &str, person: &Person) -> String {
+    complete_name(text, &person.name)
+}
+
+/// 書きかけのメンションを、`name`（人や AI bot の名前）で置き換える。
+pub fn complete_name(text: &str, name: &str) -> String {
     match text.rfind('@') {
-        Some(at) => format!("{}@{} ", &text[..at], handle(&person.name)),
+        Some(at) => format!("{}@{} ", &text[..at], handle(name)),
         None => text.to_owned(),
     }
+}
+
+/// 書きかけのメンションに名前が合うか（空白を除いた名前の前方一致、大文字と小文字は区別しない）。
+pub fn matches(query: &str, name: &str) -> bool {
+    handle(name)
+        .to_lowercase()
+        .starts_with(&query.to_lowercase())
 }
 
 #[cfg(test)]

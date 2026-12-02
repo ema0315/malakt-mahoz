@@ -1566,6 +1566,25 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// `since` かそれより後に書かれたコメント（書き直しは含まない）。古い順。
+    pub fn comments_written_since(&self, since: i64) -> Result<Vec<Comment>> {
+        let sql = format!(
+            "SELECT {COMMENT_COLUMNS} FROM comments WHERE created_at >= ?1 ORDER BY created_at, id"
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(params![since], comment_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// いちばん新しく書かれたコメントの時刻（書き直しは数えない）。コメントがなければ 0。
+    pub fn latest_comment_written(&self) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(MAX(created_at), 0) FROM comments",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
     /// いちばん新しいコメントの時刻。コメントがなければ 0。
     pub fn latest_comment_time(&self) -> Result<i64> {
         Ok(self.conn.query_row(

@@ -6,6 +6,7 @@
 //! - `alert`: 期限の通知のタイミング（何分前・何日前に知らせるか）
 //! - `archive`: zip へのエクスポート / インポート
 //! - `attachment`: 添付ファイル（重複なし・圧縮つきで保存）
+//! - `botcall`: タスクのコメントが、どの AI bot に向けて書かれたか
 //! - `bulk`: 複数のタスクをまとめて変える操作と、一覧での選択
 //! - `calendar`: 日付を選ぶカレンダー（月の並び・日本の祝日・よく使う日・入力の解釈）
 //! - `estimate`: 予想工数（月・日・時間・分の組み合わせ）の読み書き
@@ -43,6 +44,7 @@ pub mod archive;
 pub mod artifact;
 pub mod attachment;
 pub mod attachmentlink;
+pub mod botcall;
 pub mod bots;
 pub mod bulk;
 pub mod cache;
