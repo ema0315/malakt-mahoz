@@ -1794,6 +1794,7 @@ pub struct Session {
     pub queued: Vec<Queued>,
     pub parallel: Vec<Parallel>,
     pub guests: Vec<Guest>,
+    asked_guests: Vec<EntityId>,
     background: Vec<Conv>,
     front: Option<String>,
     results: Vec<(String, ThreadResult)>,
@@ -2458,6 +2459,7 @@ impl Session {
             queued: Vec::new(),
             parallel: Vec::new(),
             guests: Vec::new(),
+            asked_guests: Vec::new(),
             background: Vec::new(),
             front: None,
             results: Vec::new(),
@@ -3270,9 +3272,11 @@ impl Session {
     }
 
     pub fn holds_guest(&self, session: &Entity<Session>) -> bool {
-        self.guests
-            .iter()
-            .any(|g| g.session == *session || g.aliases.contains(&session.entity_id()))
+        self.asked_guests.contains(&session.entity_id())
+            || self
+                .guests
+                .iter()
+                .any(|g| g.session == *session || g.aliases.contains(&session.entity_id()))
     }
 
     fn add_guest(&mut self, session: Entity<Session>, cx: &mut Context<Self>) -> Entity<Session> {
@@ -3295,7 +3299,12 @@ impl Session {
     pub fn new_guest(&mut self, bot: &str, cx: &mut Context<Self>) -> Entity<Session> {
         if self.is_mirror() {
             let bot = bot.to_owned();
-            return self.mirror_guest(None, |key| Cmd::NewGuest { bot, key }, cx);
+            return self.mirror_guest(
+                None,
+                Some(bot.clone()),
+                |key| Cmd::NewGuest { bot, key },
+                cx,
+            );
         }
         let guest = self.new_worker(Some(bot.to_owned()), cx);
         self.add_guest(guest, cx)
@@ -3316,6 +3325,7 @@ impl Session {
                 let chat = chat.to_owned();
                 return Ok(self.mirror_guest(
                     Some(existing),
+                    None,
                     |key| Cmd::GuestChat { chat, key },
                     cx,
                 ));
@@ -3353,7 +3363,12 @@ impl Session {
         if self.is_mirror() {
             drop(saved);
             let chat = chat.to_owned();
-            return Ok(self.mirror_guest(None, |key| Cmd::GuestChat { chat, key }, cx));
+            return Ok(self.mirror_guest(
+                None,
+                info.bot.clone(),
+                |key| Cmd::GuestChat { chat, key },
+                cx,
+            ));
         }
         self.parallel
             .retain(|p| p.session.read(cx).conversation != chat);
@@ -3368,6 +3383,15 @@ impl Session {
     }
 
     pub fn bot_guest(&mut self, bot: &str, cx: &mut Context<Self>) -> Entity<Session> {
+        if self.is_mirror() {
+            let bot = bot.to_owned();
+            return self.mirror_guest(
+                None,
+                Some(bot.clone()),
+                |key| Cmd::BotGuest { bot, key },
+                cx,
+            );
+        }
         let first = self
             .db
             .read(cx)
@@ -3379,11 +3403,6 @@ impl Session {
             g.views == 0 && g.session.read(cx).bot.as_deref().or(first.as_deref()) == Some(bot)
         });
         if let Some(guest) = left {
-            if self.remote.is_some() {
-                let existing = guest.session.clone();
-                let bot = bot.to_owned();
-                return self.mirror_guest(Some(existing), |key| Cmd::BotGuest { bot, key }, cx);
-            }
             guest.views = 1;
             return guest.session.clone();
         }
@@ -3407,6 +3426,7 @@ impl Session {
             if !self.holds_guest(session) {
                 return;
             }
+            self.asked_guests.retain(|id| *id != session.entity_id());
             let key = session.read(cx).mirror_key().map(str::to_owned);
             if let Some(key) = key {
                 self.ask_owner(cx, || Cmd::ReleaseGuest { key });
@@ -3593,7 +3613,12 @@ impl Session {
         };
         if self.is_mirror() {
             let chat = chat.to_owned();
-            return Some(self.mirror_guest(None, |key| Cmd::ThreadSession { chat, key }, cx));
+            return Some(self.mirror_guest(
+                None,
+                info.bot.clone(),
+                |key| Cmd::ThreadSession { chat, key },
+                cx,
+            ));
         }
         let worker = self.new_worker(info.bot.clone(), cx);
         worker.update(cx, |w, _| {
