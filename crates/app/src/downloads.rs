@@ -1184,7 +1184,7 @@ mod tests {
             file_uri(Path::new("/d/q7xk2mvp 1.zip")),
             "file:///d/q7xk2mvp%201.zip"
         );
-        assert_eq!(file_uri(Path::new("/d/あ")), "file:///d/%E3%81%82");
+        assert_eq!(file_uri(Path::new("/d/国")), "file:///d/%E5%9B%BD");
     }
 
     #[::core::prelude::v1::test]

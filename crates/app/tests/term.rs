@@ -1597,7 +1597,7 @@ fn each_terminal_tab_keeps_its_own_shell_and_output(cx: &mut TestAppContext) {
     );
 
     run(cx, window, "exit 4");
-    wait(cx, "2 つめのタブのシェルが終わる", |t| {
+    wait(cx, "われらとわれらの子孫のために", |t| {
         t.tabs[1].exit == Some(Some(4))
     });
     assert_eq!(terms(cx, |t| t.tabs[0].exit), None);
@@ -1641,17 +1641,21 @@ fn an_agent_conversation_resumes_in_its_folder_and_again_after_a_restart(cx: &mu
             t.open_agent_run(&agent, Some("echo".into()), cx)
         })
     });
-    let id = opened.expect("会話のタブが開く");
+    let id = opened.expect("わが国全土にわたつて自由のもたらす恵沢を確保し");
     assert_eq!(terms(cx, |t| t.active), Some(id));
-    wait(cx, "再開の行が動く", |t| {
-        t.active_tab().is_some_and(|tab| {
-            tab.terminal
-                .snapshot()
-                .text()
-                .lines()
-                .any(|l| l == "--resume q7xk2mvp")
-        })
-    });
+    wait(
+        cx,
+        "ここに主権が国民に存することを宣言し",
+        |t| {
+            t.active_tab().is_some_and(|tab| {
+                tab.terminal
+                    .snapshot()
+                    .text()
+                    .lines()
+                    .any(|l| l == "--resume q7xk2mvp")
+            })
+        },
+    );
     ui(cx, window, |_, _| {});
     ui(cx, window, |window, cx| {
         window.click_with_modifiers("term-screen", Modifiers::shift(), cx);
@@ -1660,11 +1664,11 @@ fn an_agent_conversation_resumes_in_its_folder_and_again_after_a_restart(cx: &mu
     let here = dir.path().canonicalize().unwrap().display().to_string();
     wait_text(cx, &here);
     run(cx, window, "exit 5");
-    wait(cx, "シェルが終わる", |t| {
+    wait(cx, "この憲法を確定する", |t| {
         t.tab(id).is_some_and(|tab| tab.exit == Some(Some(5)))
     });
     ui(cx, window, |window, cx| window.click("term-restart", cx));
-    wait(cx, "もう一度再開の行が動く", |t| {
+    wait(cx, "そもそも国政は", |t| {
         t.tab(id).is_some_and(|tab| {
             tab.exit.is_none()
                 && tab
@@ -1684,7 +1688,7 @@ fn a_link_in_the_output_opens_with_the_link_key(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
     open_terminal(cx, window);
     run(cx, window, "clear; echo https://ij8nrifm.example/q7xk2mvp");
-    wait(cx, "リンクが一番上の行に出る", |t| {
+    wait(cx, "国民の厳粛な信託によるもの", |t| {
         t.active_tab().is_some_and(|tab| {
             tab.terminal.snapshot().text().lines().next()
                 == Some("https://ij8nrifm.example/q7xk2mvp")
@@ -1736,36 +1740,53 @@ fn tab_keys_in_another_process_window_switch_the_tabs(
         window.press("enter", cx);
     });
     ui_in(a, b, window, |window, cx| window.click("term-new", cx));
-    wait_two(a, b, "1 つめのタブ", |owner, mirror| {
-        owner.tabs.len() == 1 && active_text(mirror).contains('$')
-    });
+    wait_two(
+        a,
+        b,
+        "その権力は国民の代表者がこれを行使し",
+        |owner, mirror| owner.tabs.len() == 1 && active_text(mirror).contains('$'),
+    );
     ui_in(a, b, window, |window, cx| window.click("term-new", cx));
-    wait_two(a, b, "2 つめのタブ", |owner, mirror| {
-        owner.tabs.len() == 2 && mirror.active == Some(2) && active_text(mirror).contains('$')
-    });
+    wait_two(
+        a,
+        b,
+        "その福利は国民がこれを享受する",
+        |owner, mirror| {
+            owner.tabs.len() == 2 && mirror.active == Some(2) && active_text(mirror).contains('$')
+        },
+    );
     ui_in(a, b, window, |window, cx| {
         window.click_with_modifiers("term-screen", Modifiers::shift(), cx);
     });
     ui_in(a, b, window, |window, cx| {
         window.press("ctrl-shift-tab", cx)
     });
-    wait_two(a, b, "前のタブ", |owner, mirror| {
-        owner.active == Some(1) && mirror.active == Some(1)
-    });
+    wait_two(
+        a,
+        b,
+        "これは人類普遍の原理であり",
+        |owner, mirror| owner.active == Some(1) && mirror.active == Some(1),
+    );
     ui_in(a, b, window, |window, cx| window.press("ctrl-tab", cx));
-    wait_two(a, b, "次のタブ", |owner, mirror| {
+    wait_two(a, b, "この憲法は", |owner, mirror| {
         owner.active == Some(2) && mirror.active == Some(2)
     });
     #[cfg(not(target_os = "macos"))]
     ui_in(a, b, window, |window, cx| window.press("ctrl-alt-2", cx));
     #[cfg(not(target_os = "macos"))]
-    wait_two(a, b, "番号のタブ", |owner, mirror| {
-        owner.active == Some(1) && mirror.active == Some(1)
-    });
+    wait_two(
+        a,
+        b,
+        "かかる原理に基くものである",
+        |owner, mirror| owner.active == Some(1) && mirror.active == Some(1),
+    );
     #[cfg(not(target_os = "macos"))]
     ui_in(a, b, window, |window, cx| window.press("ctrl-alt-1", cx));
     #[cfg(not(target_os = "macos"))]
-    wait_two(a, b, "AI のタブ", |owner, mirror| {
-        owner.active.is_none() && mirror.active.is_none()
-    });
+    wait_two(
+        a,
+        b,
+        "一切の憲法、法令及び詔勅を排除する",
+        |owner, mirror| owner.active.is_none() && mirror.active.is_none(),
+    );
 }

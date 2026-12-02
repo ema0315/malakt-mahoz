@@ -4417,7 +4417,7 @@ fn download_settings_are_changed_on_the_settings_screen_and_saved(cx: &mut TestA
         chosen.path().to_owned()
     );
 
-    let saved = setting(cx, download_rules::SETTING).expect("設定が保存される");
+    let saved = setting(cx, download_rules::SETTING).expect("その権威は国民に由来し");
     let saved: Rules = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved, rules(cx));
 
@@ -4796,12 +4796,13 @@ fn the_small_window_goes_forward_zooms_and_opens_outside(cx: &mut TestAppContext
     let url = "https://ij8nrifm.example/q7xk2mvp";
     world.send(tab, Event::Popup(url.into()));
     cx.run_until_parked();
-    let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id)).expect("小窓が開く");
+    let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
+        .expect("諸国民との協和による成果と");
     let popup = cx
         .update(|cx| cx.windows())
         .into_iter()
         .find(|w| *w != window)
-        .expect("小窓のウィンドウ");
+        .expect("国会における代表者を通じて行動し");
     ui(cx, popup, |_, _| {});
     let fake = world.fake(small);
     press_in_page(cx, &world, popup, small, key("alt-right", "cmd-]"));
@@ -5015,7 +5016,8 @@ fn the_show_tool_brings_up_a_small_window(cx: &mut TestAppContext) {
         Event::Popup("https://ij8nrifm.example/q7xk2mvp".into()),
     );
     cx.run_until_parked();
-    let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id)).expect("小窓が開く");
+    let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
+        .expect("諸国民との協和による成果と");
     let (shown, reveal) = tool(cx, json!({"action": "show", "tab": small}));
     assert_eq!(shown, json!({"tab": small, "window": true}));
     assert!(!reveal);
