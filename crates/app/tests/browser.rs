@@ -302,6 +302,7 @@ fn start(cx: &mut TestAppContext, store: Store) -> World {
         whoami: Arc::new(|_| vec![Spec::shell("exit 1")]),
         gh_progress: Arc::new(|_| vec![Spec::shell("exit 1")]),
         files: std::env::temp_dir().join(format!("malakt-ai-files-{}", std::process::id())),
+        warming: Default::default(),
     };
     cx.update(|cx| malakt_mahoz::init_with(store, config, cx));
     let made = fake_browser(cx);
