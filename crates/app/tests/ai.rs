@@ -238,6 +238,16 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
             if url == "https://g.ij8nrifm.example/v1beta/models" {
                 return Ok(json!({"data": [{"id": "claude-relay"}]}).to_string());
             }
+            if url == "https://api.cursor.com/v1/models" {
+                if !headers.contains(&("authorization", "Basic Y3VyLTE6".into())) {
+                    return Err("401 Unauthorized".into());
+                }
+                return Ok(json!({"items": [
+                    {"id": "q7xk2mvp", "displayName": "Q7xk 2mvp"},
+                    {"id": "h3nd8wzr"},
+                ]})
+                .to_string());
+            }
             if url == "https://llm.ij8nrifm.example/v1/models" {
                 return Ok(
                     json!({"data": [{"id": "relay-small"}, {"id": "relay-large"}]}).to_string(),
@@ -13614,6 +13624,34 @@ fn the_model_list_is_fetched_again_from_its_button(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(asked(&world), before + 1);
+}
+
+#[gpui_kit::test]
+fn cursor_models_are_listed_from_its_api(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Cursor, "cur-1").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    open_settings(cx, window, &pane);
+    pick_service(cx, window, Provider::Cursor);
+    reveal(cx, window, "ai-chat", "ai-model-open");
+    ui(cx, window, |window, cx| window.click("ai-model-open", cx));
+    wait(cx, "Cursor のモデルの一覧", |s| !s.listed.is_empty());
+    assert_eq!(
+        read(cx, |s| s
+            .listed
+            .iter()
+            .map(|m| m.to_string())
+            .collect::<Vec<_>>()),
+        ["q7xk2mvp", "h3nd8wzr"]
+    );
+    assert_eq!(read(cx, |s| s.error.clone()), None);
+    assert_eq!(read(cx, |s| s.model_label("q7xk2mvp")), "Q7xk 2mvp");
+    assert!(world
+        .fetched
+        .lock()
+        .unwrap()
+        .contains(&"https://api.cursor.com/v1/models".to_owned()));
 }
 
 #[gpui_kit::test]

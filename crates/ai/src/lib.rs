@@ -2,6 +2,7 @@ pub mod agent;
 pub mod ansi;
 pub mod api;
 pub mod chatgpt;
+pub mod cursor;
 
 pub mod files;
 pub mod forge;
