@@ -13944,3 +13944,42 @@ fn the_model_picker_lists_local_models_with_what_they_can_do(cx: &mut TestAppCon
         "{model}"
     );
 }
+
+#[gpui_kit::test]
+fn a_rule_changed_elsewhere_while_it_is_open_is_kept(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_appearance(window, cx);
+            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::AiRules, window, cx);
+        })
+    });
+    ui(cx, window, |window, cx| window.click("ai-rule-add", cx));
+    cx.run_until_parked();
+    let id = rules_in(cx, None)[0].id.clone();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .update_ai_rule(
+                    &id,
+                    &malakt_core::rules::RulePatch {
+                        name: Some("吾輩は猫である".into()),
+                        body: Some("名前はまだ無い".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            cx.notify();
+        })
+    });
+    ui(cx, window, |_, _| {});
+    ui(cx, window, |window, cx| {
+        window.click(("ai-rule-fold", 0usize), cx)
+    });
+    let rule = rules_in(cx, None).remove(0);
+    assert_eq!(
+        (rule.name.as_str(), rule.body.as_str()),
+        ("吾輩は猫である", "名前はまだ無い")
+    );
+}
