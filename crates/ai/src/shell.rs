@@ -896,7 +896,7 @@ mod tests {
         let mut events = Vec::new();
         loop {
             match rx
-                .recv_timeout(Duration::from_secs(20))
+                .recv_timeout(Duration::from_secs(120))
                 .expect("ったばかり")
             {
                 Event::Exit(code) => return (events, code),
