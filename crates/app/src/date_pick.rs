@@ -96,6 +96,17 @@ impl DateTarget {
         *self != DateTarget::Bulk
     }
 
+    pub fn in_dialog(&self) -> bool {
+        matches!(
+            self,
+            DateTarget::Bulk
+                | DateTarget::DefaultDue
+                | DateTarget::BaseDate
+                | DateTarget::KeyStarts(_)
+                | DateTarget::KeyExpires(_)
+        )
+    }
+
     fn timed(&self) -> bool {
         *self != DateTarget::BaseDate
     }
@@ -379,6 +390,14 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let dropped = self.drop_date_pick(cx);
+        if dropped {
+            self.focus.focus(window, cx);
+        }
+        dropped
+    }
+
+    pub(crate) fn drop_date_pick(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(target) = self.date_pick.as_ref().map(|p| p.target.clone()) else {
             return false;
         };
@@ -399,7 +418,6 @@ impl MainView {
             return false;
         }
         self.date_pick = None;
-        self.focus.focus(window, cx);
         cx.notify();
         true
     }
