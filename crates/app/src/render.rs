@@ -12324,9 +12324,9 @@ impl Render for MainView {
                 }),
             )
             .on_action(cx.listener(|this, _: &ToggleAi, window, cx| this.toggle_ai(window, cx)))
-            .on_action(cx.listener(|this, _: &PanePrefix, _, cx| {
-                this.pane_prefix = true;
-                cx.notify();
+            .on_action(cx.listener(|this, _: &PanePrefix, window, cx| {
+                let holder = this.focus.clone();
+                this.start_pane_prefix(holder, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::ClosePane, window, cx| {
                 this.close_pane(this.layout.focus(), window, cx)
