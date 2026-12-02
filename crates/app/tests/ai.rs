@@ -13328,3 +13328,338 @@ fn a_chat_in_another_process_window_works_like_the_main_one(
     });
     assert_eq!(read(b, |s| s.items.clone()), read(a, |s| s.items.clone()));
 }
+
+/// タスクを詳細で開き、コメント欄に `text` を入れて書く。
+fn comment_on_detail(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+    text: &str,
+) {
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.inputs
+                .comment
+                .update(cx, |s, cx| s.set_value(text.to_owned(), window, cx))
+        })
+    })
+    .unwrap();
+    ui(cx, window, |window, cx| window.click("comment-submit", cx));
+}
+
+/// bot に向けて書いたコメント（`@名前`、最初に名前で呼びかける）は、その bot への指示になり、
+/// bot は並列の会話で実行して、タスクにコメントで答える。人に向けたコメントやふつうのコメントは渡さない。
+#[gpui_kit::test]
+fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("q7xk2mvp", "らの安全と").unwrap();
+    store.create_person("Epjomkef", false).unwrap();
+    let workspace = store.create_workspace(None, "支配").unwrap().id;
+    let task = store
+        .create_task(
+            Some(&workspace),
+            &malakt_core::TaskDraft {
+                title: "政府の行為によ".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    // コメントから進捗を変える AI は、ここでは動かさない
+    session(cx).update(cx, |s, cx| s.set_track(false, cx));
+    let (window, view) = open(cx, size(px(2000.), px(2400.)));
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    let comments = |cx: &mut TestAppContext| {
+        cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap())
+    };
+    let notices = |cx: &mut TestAppContext| {
+        cx.update(|cx| db::shared(cx).read(cx).store.notices(10).unwrap())
+    };
+
+    // `@` の候補に bot も出る。選ぶと名前が入る
+    comment_on_detail_text(cx, window, &view, "@q7");
+    let picks = cx.update(|cx| {
+        view.read(cx)
+            .mention_candidates(cx)
+            .into_iter()
+            .map(|p| p.name().to_owned())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(picks, ["q7xk2mvp"]);
+    ui(cx, window, |window, cx| {
+        window.click(("mention", 0usize), cx)
+    });
+    let typed = cx.update(|cx| view.read(cx).inputs.comment.read(cx).value().to_string());
+    assert_eq!(typed, "@q7xk2mvp ");
+
+    world.reply(tool_reply(
+        "c1",
+        "add_comment",
+        json!({"task_id": task, "body": "専制と隷従、圧迫と偏狭を地上から永遠に除去しようと努めてゐる。"}),
+    ));
+    world.reply(text_reply("名誉ある地位を占めたいと思ふ。"));
+    comment_on_detail(cx, window, &view, "@q7xk2mvp 安全と生存を保持しようと");
+    wait(cx, "われらの安全と生存", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    // 呼んだ bot のキャラで動き、コメントとタスクが渡る
+    let system = sent[0].2["system"][0]["text"].as_str().unwrap();
+    assert!(system.contains("「q7xk2mvp」という名前"), "{system}");
+    let first = sent[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        first.starts_with("タスクのコメントで、ユーザーがあなたに話しかけました"),
+        "{first}"
+    );
+    assert!(first.contains(&format!("task_id: {task}")), "{first}");
+    assert!(
+        first.contains("[添えたタスク「政府の行為によ」]"),
+        "{first}"
+    );
+    assert!(
+        first.contains("[添えたコメント「@q7xk2mvp 安全と生存を保持しようと」]"),
+        "{first}"
+    );
+    assert!(!first.contains("NONE"), "{first}");
+    // 答えはタスクのコメントに出る。bot が書いたコメントでは、もう一度動かない
+    let list = comments(cx);
+    assert_eq!(list.len(), 2);
+    assert_eq!(
+        list[1].body,
+        "専制と隷従、圧迫と偏狭を地上から永遠に除去しようと努めてゐる。"
+    );
+    cx.run_until_parked();
+    assert_eq!(world.sent().len(), 2);
+    // 通知に出し、入力欄の上には残さない
+    let notes = notices(cx);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        notes[0].headline(),
+        "q7xk2mvp が「政府の行為によ」のコメントに答えました"
+    );
+    assert_eq!(notes[0].excerpt, "名誉ある地位を占めたいと思ふ。");
+    assert!(read(cx, |s| s
+        .parallel
+        .iter()
+        .all(|p| !Session::parallel_listed(p))));
+    let chat = notes[0].chat_id.clone().unwrap();
+    let title = read(cx, |s| {
+        s.chats
+            .iter()
+            .find(|c| c.id == chat)
+            .map(|c| (c.title.clone(), c.bot.clone()))
+    });
+    assert_eq!(
+        title,
+        Some((
+            "q7xk2mvp: 「政府の行為によ」のコメント".into(),
+            Some(helper.id.clone())
+        ))
+    );
+
+    // 最初に名前で呼びかけても渡す
+    world.reply(text_reply("全世界の国民が、ひとしく恐怖と欠乏から免かれ。"));
+    comment_on_detail(cx, window, &view, "q7xk2mvpさん、平和を愛する諸国民の");
+    wait(cx, "諸国民の公正と信義", |s| {
+        s.parallel.len() == 2 && s.parallel.iter().all(|p| p.done)
+    });
+    assert_eq!(world.sent().len(), 3);
+
+    // 人に向けたコメント、名前を文の途中に書いたコメント、ふつうのコメントは渡さない
+    comment_on_detail(cx, window, &view, "@Epjomkef 公正と信義に信頼して");
+    comment_on_detail(cx, window, &view, "われらは q7xk2mvp と");
+    comment_on_detail(cx, window, &view, "恒久の平和を念願し");
+    cx.run_until_parked();
+    assert_eq!(world.sent().len(), 3);
+    assert_eq!(read(cx, |s| s.parallel.len()), 2);
+}
+
+/// 取り込んだコメントは、画面で書いたものではないので、bot に向けた形でも bot に渡さない。
+/// 取り込んだあとに画面で書いたコメントは渡す。
+#[gpui_kit::test]
+fn an_imported_comment_to_a_bot_is_not_its_instruction(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q7xk2mvp.zip");
+    {
+        let mut theirs = Store::open_in_memory().unwrap();
+        theirs.create_ai_bot("q7xk2mvp", "らの安全と").unwrap();
+        let workspace = theirs.create_workspace(None, "支配").unwrap().id;
+        let task = theirs
+            .create_task(
+                Some(&workspace),
+                &malakt_core::TaskDraft {
+                    title: "政府の行為によ".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .id;
+        theirs
+            .add_comment(&task, None, "@q7xk2mvp 安全と生存を保持しようと")
+            .unwrap();
+        malakt_core::archive::export_to_path(&theirs, &path).unwrap();
+    }
+    let world = start_with(cx, Store::open_in_memory().unwrap());
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    // コメントから進捗を変える AI と、新しいタスクを整える AI は、ここでは動かさない
+    session(cx).update(cx, |s, cx| {
+        s.set_track(false, cx);
+        s.set_arrange(false, cx);
+    });
+    let (window, view) = open(cx, size(px(2000.), px(2400.)));
+    cx.run_until_parked();
+
+    cx.update(|cx| view.update(cx, |v, cx| v.import_from(&path, cx)));
+    cx.run_until_parked();
+    let task = cx.update(|cx| {
+        let store = &db::shared(cx).read(cx).store;
+        assert!(store
+            .ai_bots()
+            .unwrap()
+            .iter()
+            .any(|b| b.name == "q7xk2mvp"));
+        store.all_tasks().unwrap()[0].id.clone()
+    });
+    assert!(world.sent().is_empty());
+    assert!(read(cx, |s| s.parallel.is_empty()));
+
+    // 取り込んだあとに画面で書いたコメントは渡す
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    world.reply(text_reply("名誉ある地位を占めたいと思ふ。"));
+    comment_on_detail(cx, window, &view, "@q7xk2mvp 平和を愛する諸国民の");
+    wait(cx, "諸国民の公正と信義", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    assert_eq!(world.sent().len(), 1);
+    let comments = cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap());
+    assert_eq!(comments.len(), 2);
+}
+
+/// コメント欄に `text` を入れる（書かない）。
+fn comment_on_detail_text(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+    text: &str,
+) {
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.inputs
+                .comment
+                .update(cx, |s, cx| s.set_value(text.to_owned(), window, cx))
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+/// bot のコメントのすぐあとに書いたコメントは、その bot が読んで、自分あてなら答え、そうでなければ何もしない
+/// （会話も通知も残さない）。bot が書いたスレッドへの返信は、その bot に渡し、答えもそのスレッドに返す。
+/// 答えている間は、タスクの詳細のコメントの下に印が出る。
+#[gpui_kit::test]
+fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("q7xk2mvp", "らの安全と").unwrap();
+    let task = store
+        .create_task(
+            None,
+            &malakt_core::TaskDraft {
+                title: "政府の行為によ".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    session(cx).update(cx, |s, cx| s.set_track(false, cx));
+    let (window, view) = open(cx, size(px(2000.), px(2400.)));
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    let comments = |cx: &mut TestAppContext| {
+        cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap())
+    };
+    let notices = |cx: &mut TestAppContext| {
+        cx.update(|cx| db::shared(cx).read(cx).store.notices(10).unwrap().len())
+    };
+    let done =
+        |n: usize| move |s: &Session| s.parallel.len() == n && s.parallel.iter().all(|p| p.done);
+
+    // bot が名前で呼ばれて、レビューコメント（スレッド）で答える
+    world.reply(tool_reply(
+        "c1",
+        "add_comment",
+        json!({"task_id": task, "body": "専制と隷従、圧迫と偏狭を地上から永遠に除去しようと努めてゐる。", "review": true}),
+    ));
+    world.reply(text_reply("国際社会において。"));
+    comment_on_detail(cx, window, &view, "@q7xk2mvp 安全と生存を保持しようと");
+    wait(cx, "われらの安全と生存", done(1));
+    let root = comments(cx)[1].clone();
+    assert!(root.is_thread_root());
+    assert_eq!(root.actor.bot_id(), Some(helper.id.as_str()));
+    assert_eq!(notices(cx), 1);
+
+    // すぐあとのコメントは、bot が自分あてでないと答えれば、何も残さない
+    world.reply(text_reply("NONE"));
+    comment_on_detail(cx, window, &view, "恒久の平和を念願し");
+    wait(cx, "恒久の平和を念願", done(1));
+    let sent = world.sent();
+    assert_eq!(sent.len(), 3);
+    let first = sent[2].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(first.contains("NONE とだけ答えてください"), "{first}");
+    assert_eq!(notices(cx), 1);
+    assert_eq!(read(cx, |s| s.chats.len()), 1);
+    assert_eq!(comments(cx).len(), 3);
+
+    // bot のスレッドへの返信は、その bot に渡し、答えもスレッドに返す。答えている間は印が出る
+    world.reply(tool_reply("d1", "delete_task", json!({"id": task})));
+    world.reply(tool_reply(
+        "c2",
+        "add_comment",
+        json!({"task_id": task, "body": "崇高な理想を", "reply_to": root.id}),
+    ));
+    world.reply(text_reply("平和のうちに生存する権利を有する。"));
+    let root_id = root.id.clone();
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.start_reply(&root_id, window, cx))
+    })
+    .unwrap();
+    comment_on_detail(cx, window, &view, "人間相互の関係を支配する");
+    wait(cx, "人間相互の関係", |s| s.parallel.len() == 2);
+    let worker = read(cx, |s| s.parallel[1].session.clone());
+    cx.run_until_parked();
+    assert!(cx.update(|cx| worker.read(cx).pending.is_some()));
+    let answering = |cx: &mut TestAppContext| {
+        read(cx, |s| {
+            s.answering(&task)
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(answering(cx), ["q7xk2mvp"]);
+    worker.update(cx, |w, cx| w.answer(malakt_mahoz::ai::Decision::Deny, cx));
+    wait(cx, "崇高な理想を深く自覚", done(2));
+    assert!(answering(cx).is_empty());
+    let first = world.sent()[3].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(first.contains(&format!("reply_to: {}", root.id)), "{first}");
+    assert!(!first.contains("NONE"), "{first}");
+    let list = comments(cx);
+    assert_eq!(list.len(), 5);
+    assert_eq!(list[4].reply_to.as_deref(), Some(root.id.as_str()));
+    assert_eq!(notices(cx), 2);
+}

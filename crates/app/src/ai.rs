@@ -824,6 +824,23 @@ enum After {
         /// 実行するワークスペース。
         workspace: Option<String>,
     },
+    /// bot に向けて書いたタスクのコメント。bot はコメントで答える。
+    Comment(CommentCall),
+}
+
+/// bot に渡したタスクのコメント（[`malakt_core::botcall`]）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct CommentCall {
+    /// bot の名前。
+    pub bot: String,
+    pub task: String,
+    /// タスクの題。
+    pub title: String,
+    pub comment: String,
+    /// 名前で呼んだか。偽なら bot のコメントのすぐあとに書いたコメントで、bot が自分あてかを決める。
+    pub named: bool,
+    /// タスクのワークスペース。
+    pub workspace: Option<String>,
 }
 
 impl After {
@@ -832,6 +849,7 @@ impl After {
         match self {
             After::CheckIn(_) => CHECK_IN_TITLE.to_owned(),
             After::Routine { name, .. } => format!("ルーティン「{name}」"),
+            After::Comment(call) => format!("「{}」のコメント", call.title),
         }
     }
 
@@ -844,8 +862,48 @@ impl After {
             (After::Routine { bot, name, .. }, true) => {
                 format!("{bot} のルーティン「{name}」に失敗しました")
             }
+            (After::Comment(call), false) => {
+                format!("{} が「{}」のコメントに答えました", call.bot, call.title)
+            }
+            (After::Comment(call), true) => {
+                format!(
+                    "{} が「{}」のコメントに答えられませんでした",
+                    call.bot, call.title
+                )
+            }
         }
     }
+}
+
+/// bot のコメントのすぐあとに書かれたコメントが、その bot に向けたものでなかったときの bot の答え。
+const NOT_FOR_ME: &str = "NONE";
+
+/// bot に向けて書いたタスクのコメントを、bot に送るメッセージ。コメントとタスクは添えて渡す。
+fn comment_prompt(task: &str, thread: Option<&str>, named: bool) -> String {
+    let reply = thread
+        .map(|root| format!("、reply_to: {root}"))
+        .unwrap_or_default();
+    let mut text = format!(
+        "タスクのコメントで、ユーザーがあなたに話しかけました（アプリが、そのコメントを添えて渡しています）。\
+         添えたコメントが、ユーザーからあなたへの指示です。添えたタスクの説明とコメントの流れも読んでください。\
+         聞き返さずに実行してください。終わったら、答えと結果を add_comment でこのタスク（task_id: {task}{reply}）に\
+         コメントしてください。チャットには、したことを 1 文で書いてください。"
+    );
+    if !named {
+        text.push_str(&format!(
+            "\nこのコメントは、あなたがこのタスクに書いたコメントのすぐあとに書かれましたが、あなたへの返事や指示とは限りません。\
+             あなたに向けたものでなければ、何もせず、コメントも書かずに {NOT_FOR_ME} とだけ答えてください。"
+        ));
+    }
+    text
+}
+
+/// bot が、渡したコメントを自分あてではないと答えたか。
+fn not_for_me(reply: &str) -> bool {
+    reply
+        .trim()
+        .trim_matches(|c: char| c.is_ascii_punctuation() || "。．".contains(c))
+        .eq_ignore_ascii_case(NOT_FOR_ME)
 }
 
 /// ルーティンで bot に送るメッセージ。
@@ -2070,6 +2128,11 @@ pub struct Session {
     track_waiting: Vec<String>,
     /// この時刻までのコメントは、もう見た。同じ時刻のコメントは ID で見分ける。
     comment_mark: Option<(i64, Vec<String>)>,
+    /// bot に向けたコメントを探すときの目印。この時刻までに書かれたコメントは、もう見た。
+    /// 同じ時刻のコメントは ID で見分ける。
+    call_mark: Option<(i64, Vec<String>)>,
+    /// もう見た取り込みの印。取り込んだコメントは、画面で書いたものでないので bot に渡さない。
+    import_seen: Option<String>,
     track_timer: Option<Task<()>>,
     /// 手が空いたら、待っているタスクを更新する。
     track_retry: bool,
@@ -2821,6 +2884,8 @@ impl Session {
             tracked: HashMap::new(),
             track_waiting: Vec::new(),
             comment_mark: None,
+            call_mark: None,
+            import_seen: None,
             track_timer: None,
             track_retry: false,
             auto_key: None,
@@ -2920,6 +2985,7 @@ impl Session {
                 }
                 this.tasks_changed(cx);
                 this.comments_changed(cx);
+                this.comment_calls(cx);
                 this.repeat_jobs(cx);
             }),
             cx.observe_self(|this, cx| this.persist(cx)),
@@ -2961,6 +3027,7 @@ impl Session {
         // 今あるタスクは、もう見たものにする
         this.tasks_changed(cx);
         this.comments_changed(cx);
+        this.comment_calls(cx);
         // 前の起動で使われなくなった、添えたファイルの中身を消す
         this.sweep_files(cx);
         this
@@ -3649,6 +3716,11 @@ impl Session {
             Some(After::Routine { workspace, .. }) => Some(workspace.clone()),
             _ => None,
         };
+        // コメントに答える bot は、そのタスクのワークスペースのルールで動く
+        let comment_space = match &after {
+            Some(After::Comment(call)) => Some(call.workspace.clone()),
+            _ => None,
+        };
         let worker = self.new_worker(bot, cx);
         // AI を選んだルーティンは、その AI で動く
         if let Some(choice) = choice {
@@ -3659,6 +3731,9 @@ impl Session {
             if let Some(workspace) = routine {
                 // ルーティンは、決めたワークスペースのルールで動く
                 w.routine = true;
+                w.workspace = workspace;
+            }
+            if let Some(workspace) = comment_space {
                 w.workspace = workspace;
             }
             w.attached = queued.attached.clone();
@@ -4252,6 +4327,15 @@ impl Session {
         // ユーザーが止めた会話は、結果を出さない
         let stopped =
             matches!(made.last(), Some(Item::Notice(text)) if stopped_parts(text).is_some());
+        // bot のコメントのすぐあとのコメントが、その bot に向けたものでなかった。会話も通知も残さない
+        let passed = matches!(&self.parallel[ix].after, Some(After::Comment(call)) if !call.named)
+            && error.is_none()
+            && reply.as_deref().is_some_and(not_for_me);
+        if passed {
+            self.parallel.remove(ix);
+            cx.notify();
+            return;
+        }
         let title = self.parallel[ix].title.clone();
         if self.save_setting(&chat_key(&id), &json, cx) {
             self.chats.retain(|c| c.id != id);
@@ -4279,6 +4363,11 @@ impl Session {
         p.done = true;
         p.ended = Some(now);
         p.error = error.clone();
+        // コメントへの答えはタスクのコメントに出ているので、入力欄の上には残さない（通知から開ける）
+        let answered = matches!(p.after, Some(After::Comment(_)));
+        if answered {
+            p.delivered = true;
+        }
         // 返事を待っている bot がいれば、結果はその bot に返す（その bot が自分の会話に出す）
         let asking = std::mem::take(&mut p.asking);
         p.asking_watch.clear();
@@ -4335,6 +4424,9 @@ impl Session {
                     }
                 }
             }
+        }
+        if answered {
+            self.trim_parallel(cx);
         }
         cx.notify();
     }
@@ -4791,6 +4883,7 @@ impl Session {
         let dedupe = match after {
             After::CheckIn(_) => format!("check_in:{chat}"),
             After::Routine { .. } => format!("routine:{chat}"),
+            After::Comment(_) => format!("comment:{chat}"),
         };
         let result = self.db.update(cx, |db, cx| {
             let made = db
@@ -6699,6 +6792,174 @@ impl Session {
             // チャットがなくなっていれば、更新する先もない
             let _ = this.update(cx, |this, cx| this.track_flush(cx));
         }));
+    }
+
+    /// 新しく書かれたコメントのうち、bot に向けたものを、その bot への指示として並列の会話で渡す。
+    /// bot はタスクにコメントで答える。ロックしている間は書けないので見ない。
+    fn comment_calls(&mut self, cx: &mut Context<Self>) {
+        if self.worker {
+            return;
+        }
+        let db = self.db.read(cx);
+        if !db.unlocked {
+            return;
+        }
+        let Some((mark, seen)) = &self.call_mark else {
+            // 今あるコメントと、前にあった取り込みは、もう見たものにする
+            match db.store.latest_comment_written().and_then(|latest| {
+                let seen = db.store.comments_written_since(latest)?;
+                let import = db.store.comments_imported(&[])?;
+                Ok(((latest, seen.into_iter().map(|c| c.id).collect()), import))
+            }) {
+                Ok((mark, import)) => {
+                    self.call_mark = Some(mark);
+                    self.import_seen = import.map(|(token, _)| token);
+                }
+                Err(e) => {
+                    self.error =
+                        Some(format!("bot に向けたコメントを探せませんでした: {e}").into());
+                }
+            }
+            return;
+        };
+        let (mark, seen) = (*mark, seen.clone());
+        let written = match db.store.comments_written_since(mark) {
+            Ok(written) => written,
+            Err(e) => {
+                self.error = Some(format!("bot に向けたコメントを探せませんでした: {e}").into());
+                return;
+            }
+        };
+        let new: Vec<malakt_core::Comment> = written
+            .into_iter()
+            .filter(|c| c.created_at > mark || !seen.contains(&c.id))
+            .collect();
+        let Some(latest) = new.iter().map(|c| c.created_at).max() else {
+            return;
+        };
+        let mut seen = if latest == mark { seen } else { Vec::new() };
+        seen.extend(
+            new.iter()
+                .filter(|c| c.created_at == latest)
+                .map(|c| c.id.clone()),
+        );
+        self.call_mark = Some((latest, seen));
+        let mine: Vec<&malakt_core::Comment> = new
+            .iter()
+            .filter(|c| c.actor == malakt_core::Actor::Me)
+            .collect();
+        if mine.is_empty() {
+            return;
+        }
+        // 取り込んだコメントは、時刻も書き手もそのままなので、行番号で見分ける
+        let ids: Vec<String> = mine.iter().map(|c| c.id.clone()).collect();
+        let imported = match db.store.comments_imported(&ids) {
+            Ok(Some((token, imported))) if self.import_seen.as_ref() != Some(&token) => {
+                self.import_seen = Some(token);
+                imported
+            }
+            Ok(_) => Vec::new(),
+            Err(e) => {
+                self.error = Some(format!("bot に向けたコメントを探せませんでした: {e}").into());
+                return;
+            }
+        };
+        for comment in mine.into_iter().filter(|c| !imported.contains(&c.id)) {
+            self.call_bots(comment, cx);
+        }
+    }
+
+    /// `comment` を、向けた bot に渡す。渡せなかったら、通知とこの画面のエラーに出す。
+    fn call_bots(&mut self, comment: &malakt_core::Comment, cx: &mut Context<Self>) {
+        let read = {
+            let store = &self.db.read(cx).store;
+            store.ai_bots().and_then(|bots| {
+                let comments = store.comments(&comment.task_id)?;
+                let task = store.task(&comment.task_id)?;
+                let people = store.people()?;
+                Ok((bots, comments, task, people))
+            })
+        };
+        let (bots, comments, task, people) = match read {
+            Ok(read) => read,
+            Err(e) => {
+                self.call_failed(comment, &e.to_string(), cx);
+                return;
+            }
+        };
+        for call in malakt_core::botcall::calls(comment, &comments, &bots, &people) {
+            let Some(bot) = bots.iter().find(|b| b.id == call.bot) else {
+                continue;
+            };
+            let named = call.reach == malakt_core::botcall::Reach::Named;
+            let queued = Queued {
+                seq: 0,
+                text: comment_prompt(&task.id, call.thread.as_deref(), named),
+                place: format!(
+                    "タスク「{}」のコメント（アプリが渡しました。ユーザーはチャットを見ていないことがあります）",
+                    task.title
+                ),
+                attached: vec![(task.id.clone(), task.title.clone().into())],
+                attached_workspaces: Vec::new(),
+                attached_comments: vec![(
+                    comment.id.clone(),
+                    malakt_core::commentlink::label(&comment.body).into(),
+                )],
+                files: Vec::new(),
+                shown: None,
+            };
+            let after = After::Comment(CommentCall {
+                bot: bot.name.clone(),
+                task: task.id.clone(),
+                title: task.title.clone(),
+                comment: comment.id.clone(),
+                named,
+                workspace: task.workspace_id.clone(),
+            });
+            if !self.start_parallel_as(
+                queued,
+                Some(bot.id.clone()),
+                Some(&bot.name),
+                Some(after),
+                None,
+                cx,
+            ) {
+                let why = self.error.take().map(|e| e.to_string()).unwrap_or_default();
+                self.call_failed(comment, &format!("{}: {why}", bot.name), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// bot に渡せなかったコメントを、通知とこの画面のエラーに出す。
+    fn call_failed(&mut self, comment: &malakt_core::Comment, why: &str, cx: &mut Context<Self>) {
+        let text = format!(
+            "コメント「{}」を bot に渡せませんでした",
+            malakt_core::commentlink::label(&comment.body)
+        );
+        let dedupe = format!("comment:{}", malakt_core::new_id());
+        let result = self.db.update(cx, |db, cx| {
+            let made = db.store.add_bot_check_in_notice(&text, why, "", &dedupe);
+            cx.notify();
+            made
+        });
+        self.error = Some(match result {
+            Ok(_) => format!("{text}: {why}").into(),
+            Err(e) => format!("{text}: {why}（通知にも出せませんでした: {e}）").into(),
+        });
+        cx.notify();
+    }
+
+    /// タスク `task` のコメントに答えている bot の名前。
+    pub fn answering(&self, task: &str) -> Vec<&str> {
+        self.parallel
+            .iter()
+            .filter(|p| !p.done)
+            .filter_map(|p| match &p.after {
+                Some(After::Comment(call)) if call.task == task => Some(call.bot.as_str()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// 待っているタスクを AI に渡す。API キーがなければ通信しない。

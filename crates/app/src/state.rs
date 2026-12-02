@@ -471,6 +471,23 @@ pub enum Compose {
     Edit,
 }
 
+/// コメントの `@` の候補。
+#[derive(Debug, Clone, PartialEq)]
+pub enum MentionPick {
+    Person(Person),
+    /// AI bot。この bot に向けたコメントは、bot への指示になる（[`malakt_core::botcall`]）。
+    Bot(malakt_core::bots::AiBot),
+}
+
+impl MentionPick {
+    pub fn name(&self) -> &str {
+        match self {
+            MentionPick::Person(p) => &p.name,
+            MentionPick::Bot(b) => &b.name,
+        }
+    }
+}
+
 /// コメント欄でいま書いているもの。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum CommentMode {
@@ -3012,8 +3029,8 @@ impl MainView {
         cx.notify();
     }
 
-    /// 書きかけの `@` に合う人。
-    pub fn mention_candidates(&self, cx: &App) -> Vec<Person> {
+    /// 書きかけの `@` に合う人と AI bot。bot に向けたコメントは、その bot への指示になる。
+    pub fn mention_candidates(&self, cx: &App) -> Vec<MentionPick> {
         let text = self.inputs.comment.read(cx).value();
         if self.mention_closed.as_ref() == Some(&text) {
             return Vec::new();
@@ -3026,11 +3043,21 @@ impl MainView {
                     .as_ref()
                     .and_then(|d| d.task.workspace_id.as_deref());
                 let people: Vec<Person> = self.people_in(workspace).into_iter().cloned().collect();
-                mention::candidates(query, &people)
+                let mut picks: Vec<MentionPick> = mention::candidates(query, &people)
                     .into_iter()
-                    .take(8)
                     .cloned()
-                    .collect()
+                    .map(MentionPick::Person)
+                    .chain(
+                        self.bots
+                            .iter()
+                            .filter(|b| mention::matches(query, &b.name))
+                            .cloned()
+                            .map(MentionPick::Bot),
+                    )
+                    .collect();
+                // 人を先に、bot をあとに出す
+                picks.truncate(8);
+                picks
             }
             None => Vec::new(),
         }
@@ -3038,12 +3065,12 @@ impl MainView {
 
     pub fn complete_mention(
         &mut self,
-        person: &Person,
+        pick: &MentionPick,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let text = self.inputs.comment.read(cx).value().to_string();
-        let next = mention::complete(&text, person);
+        let next = mention::complete_name(&text, pick.name());
         self.previewing.remove(&Compose::Comment);
         self.inputs.comment.update(cx, |s, cx| {
             let end = next.len();
