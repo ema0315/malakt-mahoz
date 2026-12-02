@@ -73,6 +73,8 @@ impl WindowState {
     }
 }
 
+type WhenFront = Box<dyn FnOnce(&mut App)>;
+
 #[derive(Default)]
 struct Sessions {
     windows: Vec<(ViewRef, WindowState)>,
@@ -81,6 +83,8 @@ struct Sessions {
     tucked: Vec<AnyWindowHandle>,
     unsaved: bool,
     waiting: bool,
+    behind: Vec<u64>,
+    when_front: Vec<WhenFront>,
 }
 
 pub(crate) const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -151,6 +155,46 @@ pub fn untuck(cx: &mut App) -> Vec<AnyWindowHandle> {
     tucked.into_iter().filter(|w| open.contains(w)).collect()
 }
 
+pub fn wait_behind(proc: u64, cx: &mut App) {
+    cx.default_global::<Sessions>().behind.push(proc);
+}
+
+pub fn when_main_front(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    cx.default_global::<Sessions>()
+        .when_front
+        .push(Box::new(then));
+    front_if_ready(cx);
+}
+
+fn behind_done(proc: u64, cx: &mut App) {
+    let sessions = cx.default_global::<Sessions>();
+    let before = sessions.behind.len();
+    sessions.behind.retain(|p| *p != proc);
+    if sessions.behind.len() != before {
+        front_if_ready(cx);
+    }
+}
+
+fn front_if_ready(cx: &mut App) {
+    let sessions = cx.default_global::<Sessions>();
+    if !sessions.behind.is_empty() {
+        return;
+    }
+    let then = std::mem::take(&mut sessions.when_front);
+    if let Some(main) = main_window(cx) {
+        if main
+            .update(cx, |_, window, _| window.activate_window())
+            .is_err()
+        {
+            return;
+        }
+    }
+    cx.activate(true);
+    for then in then {
+        then(cx);
+    }
+}
+
 pub fn keeps_sidebar(window: AnyWindowHandle, cx: &App) -> bool {
     match main_window(cx) {
         Some(main) => main == window,
@@ -209,6 +253,10 @@ fn save(cx: &mut App) {
 }
 
 pub(crate) fn take_from_child(note: &serde_json::Value, from: u64, cx: &mut App) -> bool {
+    if note.get("behind").is_some() {
+        behind_done(from, cx);
+        return true;
+    }
     if let Some(sent) = note.get("session") {
         let view = sent
             .get("view")
@@ -233,7 +281,13 @@ pub(crate) fn take_from_child(note: &serde_json::Value, from: u64, cx: &mut App)
 }
 
 pub(crate) fn serve_children(cx: &mut App) {
-    ipc::on_child_gone(|proc, cx| forget(|v| v.proc == proc, cx), cx);
+    ipc::on_child_gone(
+        |proc, cx| {
+            forget(|v| v.proc == proc, cx);
+            behind_done(proc, cx);
+        },
+        cx,
+    );
 }
 
 fn remember(view: ViewRef, state: WindowState, cx: &mut App) {

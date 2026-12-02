@@ -14,6 +14,7 @@ pub enum Open {
     Threads(String),
     Shell,
     Main(Option<Box<WindowState>>),
+    Behind(Box<WindowState>),
 }
 
 impl Open {
@@ -23,13 +24,8 @@ impl Open {
             Open::Threads(chat) => format!("threads:{chat}"),
             Open::Shell => "shell".to_owned(),
             Open::Main(None) => "main".to_owned(),
-            Open::Main(Some(state)) => match serde_json::to_string(state) {
-                Ok(json) => format!("main:{json}"),
-                Err(error) => {
-                    eprintln!("開く画面を起動の引数にできませんでした: {error}");
-                    "main".to_owned()
-                }
-            },
+            Open::Main(Some(state)) => state_arg("main", state),
+            Open::Behind(state) => state_arg("behind", state),
         }
     }
 
@@ -40,17 +36,34 @@ impl Open {
             "main" => Some(Open::Main(None)),
             _ => {
                 if let Some(json) = arg.strip_prefix("main:") {
-                    return match serde_json::from_str::<WindowState>(json) {
-                        Ok(state) => Some(Open::Main(Some(Box::new(state)))),
-                        Err(error) => {
-                            eprintln!("開く画面を読めませんでした: {error}");
-                            None
-                        }
-                    };
+                    return parse_state(json).map(|state| Open::Main(Some(state)));
+                }
+                if let Some(json) = arg.strip_prefix("behind:") {
+                    return parse_state(json).map(Open::Behind);
                 }
                 arg.strip_prefix("threads:")
                     .map(|chat| Open::Threads(chat.to_owned()))
             }
+        }
+    }
+}
+
+fn state_arg(kind: &str, state: &WindowState) -> String {
+    match serde_json::to_string(state) {
+        Ok(json) => format!("{kind}:{json}"),
+        Err(error) => {
+            eprintln!("開く画面を起動の引数にできませんでした: {error}");
+            "main".to_owned()
+        }
+    }
+}
+
+fn parse_state(json: &str) -> Option<Box<WindowState>> {
+    match serde_json::from_str::<WindowState>(json) {
+        Ok(state) => Some(Box::new(state)),
+        Err(error) => {
+            eprintln!("開く画面を読めませんでした: {error}");
+            None
         }
     }
 }
@@ -62,12 +75,16 @@ pub fn open_elsewhere(what: &Open, cx: &mut App) -> Result<bool> {
             cx,
         ));
     }
+    Ok(spawn_elsewhere(what, cx)?.is_some())
+}
+
+pub fn spawn_elsewhere(what: &Open, cx: &mut App) -> Result<Option<u64>> {
     if !host::enabled(cx) {
-        return Ok(false);
+        return Ok(None);
     }
-    host::spawn(&what.arg(), cx)
+    let proc = host::spawn(&what.arg(), cx)
         .map_err(|e| fail(format!("ウィンドウのプロセスを起動できませんでした: {e}")))?;
-    Ok(true)
+    Ok(Some(proc))
 }
 
 pub fn serve(cx: &mut App) {
@@ -170,6 +187,11 @@ pub fn open_here(open: &Open, cx: &mut App) -> Result<()> {
             let (handle, _) = crate::open_window_with(state.as_deref().cloned(), cx)?;
             handle.update(cx, |_, window, _| window.activate_window())?;
         }
+        Open::Behind(state) => {
+            crate::open_window_behind((**state).clone(), cx)?;
+            ipc::allow_foreground();
+            ipc::tell_parent(serde_json::json!({ "behind": true }), cx);
+        }
     }
     Ok(())
 }
@@ -192,7 +214,8 @@ mod tests {
             Open::Threads("q7zt3wkp".into()),
             Open::Shell,
             Open::Main(None),
-            Open::Main(Some(Box::new(state))),
+            Open::Main(Some(Box::new(state.clone()))),
+            Open::Behind(Box::new(state)),
         ] {
             assert_eq!(Open::parse(&open.arg()), Some(open));
         }

@@ -335,9 +335,30 @@ pub fn open_saved_windows(cx: &mut App) -> Result<(AnyWindowHandle, Entity<MainV
         None => return open_main_window(cx),
     };
     for state in saved {
-        open_main_window_anywhere(Some(state), cx)?;
+        open_behind(state, cx)?;
     }
     Ok(first)
+}
+
+fn open_behind(state: session::WindowState, cx: &mut App) -> Result<()> {
+    if let Some(proc) = child::spawn_elsewhere(&child::Open::Behind(Box::new(state.clone())), cx)? {
+        session::wait_behind(proc, cx);
+        return Ok(());
+    }
+    open_window_behind(state, cx).map(|_| ())
+}
+
+pub fn front_main_and_unlock(window: AnyWindowHandle, view: Entity<MainView>, cx: &mut App) {
+    session::when_main_front(
+        move |cx| {
+            if let Err(error) = window.update(cx, |_, window, cx| {
+                view.update(cx, |view, cx| view.request_unlock(window, cx))
+            }) {
+                eprintln!("ロックを解除する画面を出せませんでした: {error}");
+            }
+        },
+        cx,
+    );
 }
 
 pub fn open_main_window(cx: &mut App) -> Result<(AnyWindowHandle, Entity<MainView>)> {
@@ -361,6 +382,21 @@ pub(crate) fn open_window_with(
     saved: Option<session::WindowState>,
     cx: &mut App,
 ) -> Result<(AnyWindowHandle, Entity<MainView>)> {
+    open_window_at(saved, true, cx)
+}
+
+pub(crate) fn open_window_behind(
+    saved: session::WindowState,
+    cx: &mut App,
+) -> Result<(AnyWindowHandle, Entity<MainView>)> {
+    open_window_at(Some(saved), false, cx)
+}
+
+fn open_window_at(
+    saved: Option<session::WindowState>,
+    focus: bool,
+    cx: &mut App,
+) -> Result<(AnyWindowHandle, Entity<MainView>)> {
     let screen = cx.primary_display().map(|display| display.bounds().size);
     let mut bounds = Bounds::centered(None, initial_window_size(screen), cx);
     let offset = px(28.) * (cx.windows().len() % 8) as f32;
@@ -380,6 +416,7 @@ pub(crate) fn open_window_with(
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some(crate::app_id().into()),
         icon: window_icon(),
+        focus,
         ..crate::window_base()
     };
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
