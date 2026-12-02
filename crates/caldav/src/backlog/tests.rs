@@ -471,3 +471,28 @@ fn urls() {
     assert!(is_backlog(URL));
     assert_eq!(server(URL), "https://b7r1oamz.backlog.jp/");
 }
+
+#[test]
+fn an_issue_moved_to_another_workspace_is_deleted_and_one_issue_can_be_read_alone() {
+    let mut f = Fake::new();
+    let a = f.add(10, "国政は", json!({}));
+    let b = f.add(10, "国民の厳粛な信託", json!({}));
+    let mut server = bridge(f);
+    let mut app = app();
+    app.sync(&mut server);
+    let got = crate::Server::get(&mut server, &format!("10/{b}"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(got.href, format!("10/{b}"));
+    assert!(got.ics.contains("SUMMARY:国民の厳粛な信託"), "{}", got.ics);
+    let key = app.task("国政は").0;
+    app.tasks.remove(&key);
+    app.moved.insert(key);
+    let out = app.sync(&mut server);
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert!(!fake(&mut server).issues.contains_key(&a));
+    assert!(fake(&mut server).issues.contains_key(&b));
+    assert!(fake(&mut server)
+        .calls
+        .contains(&format!("DELETE issues/{a}")));
+}

@@ -491,3 +491,67 @@ fn high_priority_from_the_app_picks_the_high_option() {
         json!("高")
     );
 }
+
+#[test]
+fn a_page_moved_to_another_workspace_is_archived_and_one_page_can_be_read_alone() {
+    let mut f = tasks_db();
+    let a = f.add_page("国政は", json!({}));
+    let b = f.add_page("国民の厳粛な信託", json!({}));
+    let mut server = bridge(f);
+    let mut app = App::at(&format!("{DB}/"));
+    app.sync(&mut server);
+    let got = crate::Server::get(&mut server, &format!("{DB}/{b}"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(got.href, format!("{DB}/{b}"));
+    assert!(got.ics.contains("SUMMARY:国民の厳粛な信託"), "{}", got.ics);
+    let key = app.task("国政は").0;
+    app.tasks.remove(&key);
+    app.moved.insert(key);
+    let out = app.sync(&mut server);
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(fake(&mut server).pages[&a]["archived"], json!(true));
+    assert_ne!(fake(&mut server).pages[&b]["archived"], json!(true));
+}
+
+#[test]
+fn a_select_status_a_start_date_and_tags_are_written_to_the_page() {
+    let f = Fake::new(json!({
+        "名前": {"id": "title", "type": "title", "title": {}},
+        "状態": {"id": "s", "type": "select", "select": {"options": [
+            {"name": "未着手"}, {"name": "進行中"}, {"name": "完了"}
+        ]}},
+        "開始日": {"id": "a", "type": "date", "date": {}},
+        "期限": {"id": "d", "type": "date", "date": {}},
+        "タグ": {"id": "t", "type": "multi_select", "multi_select": {"options": []}}
+    }));
+    let mut server = bridge(f);
+    let id = fake(&mut server).add_page("国政は", json!({"状態": {"select": {"name": "未着手"}}}));
+    let mut app = App::at(&format!("{DB}/"));
+    app.sync(&mut server);
+    assert_eq!(app.task("国政は").1.status, "NEEDS-ACTION");
+    {
+        let (_, t) = app.task("国政は");
+        t.status = "IN-PROCESS".into();
+        t.start = Some("2026-12-01".into());
+        t.due = Some("2026-12-08".into());
+        t.categories = vec!["諸国民".into(), "協和".into()];
+    }
+    let out = app.sync(&mut server);
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    let f = fake(&mut server);
+    assert_eq!(f.prop(&id, "状態")["select"]["name"], json!("進行中"));
+    assert_eq!(f.prop(&id, "開始日")["date"]["start"], json!("2026-12-01"));
+    assert_eq!(f.prop(&id, "期限")["date"]["start"], json!("2026-12-08"));
+    let mut tags: Vec<String> = f.prop(&id, "タグ")["multi_select"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect();
+    tags.sort();
+    assert_eq!(tags, ["協和", "諸国民"]);
+    let (_, t) = app.task("国政は");
+    assert_eq!(t.status, "IN-PROCESS");
+    assert_eq!(t.start.as_deref(), Some("2026-12-01"));
+}

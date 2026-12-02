@@ -120,6 +120,7 @@ mod tests {
         assert_eq!(wsl_path(r"\\wsl.localhost\Ubuntu\home\me"), "/home/me");
         let text = drop_text(&paths(&[r"D:\My Photos\a.png"]), PathStyle::Wsl);
         assert_eq!(text, "'/mnt/d/My Photos/a.png' ");
+        assert_eq!(wsl_path(r"q7xk2mvp\a.png"), "q7xk2mvp/a.png");
     }
 
     #[test]

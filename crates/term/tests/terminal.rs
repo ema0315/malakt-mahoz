@@ -371,3 +371,73 @@ mod unix {
         }
     }
 }
+
+#[cfg(unix)]
+mod events {
+    use super::*;
+    use malakt_term::{Dump, Feed};
+    use std::sync::{Arc, Mutex};
+
+    fn next(rx: &mpsc::Receiver<Event>, wanted: impl Fn(&Event) -> bool) -> Event {
+        let started = Instant::now();
+        loop {
+            let event = rx.recv_timeout(Duration::from_secs(20)).expect("その権威");
+            if wanted(&event) {
+                return event;
+            }
+            assert!(started.elapsed() < Duration::from_secs(20));
+        }
+    }
+
+    #[test]
+    fn a_bell_a_copy_and_a_restored_title_reach_the_app() {
+        let (_terminal, rx) = start(&shell(
+            r"sleep 0.2; printf '\007'; printf '\033]52;c;5Zu95rCR\007'; printf '\033[22;0t\033]0;q7\007\033[23;0t'; sleep 5",
+        ));
+        assert_eq!(next(&rx, |e| *e == Event::Bell), Event::Bell);
+        assert_eq!(
+            next(&rx, |e| matches!(e, Event::Copy(_))),
+            Event::Copy("国民".into())
+        );
+        assert_eq!(
+            next(&rx, |e| matches!(e, Event::Title(None))),
+            Event::Title(None)
+        );
+    }
+
+    #[test]
+    fn color_and_size_queries_are_answered_to_the_program() {
+        let mut options = shell(
+            r"stty raw -echo; printf '\033]11;?\007\033[14t'; dd bs=1 count=36 2>/dev/null | od -An -c; stty sane; sleep 5",
+        );
+        options.cols = 120;
+        let (terminal, _rx) = start(&options);
+        wait(&terminal, "権力", |s| {
+            let text: String = s.text().split_whitespace().collect();
+            text.contains("]11;rgb:0f0f/1111/1515") && text.contains("[4;160;960t")
+        });
+    }
+
+    #[test]
+    fn a_watcher_gets_resizes_until_it_stops_watching() {
+        let (terminal, _rx) = start(&shell("sleep 5"));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let mut first = Dump::default();
+        terminal.watch(
+            3,
+            |d| first = d,
+            move |feed| {
+                if let Feed::Resize { cols, rows } = feed {
+                    log.lock().unwrap().push((cols, rows));
+                }
+            },
+        );
+        assert_eq!((first.cols, first.rows), (40, 10));
+        terminal.resize(50, 12, (8, 16));
+        terminal.unwatch(3);
+        terminal.resize(60, 14, (8, 16));
+        assert_eq!(*seen.lock().unwrap(), [(50, 12)]);
+        assert!(!terminal.is_replica());
+    }
+}
