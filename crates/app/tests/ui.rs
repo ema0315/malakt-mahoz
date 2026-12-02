@@ -634,6 +634,35 @@ fn a_main_window_in_another_process_is_saved_by_the_parent(
 }
 
 #[gpui_kit::test]
+fn the_app_ends_after_the_last_window_of_every_process(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use malakt_mahoz::{child, ipc, session};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_pair(a, b, &path);
+    a.update(child::serve);
+    a.update(malakt_mahoz::quit_when_last_window_closes);
+    b.update(ipc::watch_windows);
+    let (first, _) = a.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (other, _) = b.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    pump(a, b);
+    assert_eq!(a.update(|cx| ipc::remote_windows(cx).len()), 1);
+
+    a.update(|cx| first.update(cx, |_, window, _| window.remove_window()))
+        .unwrap();
+    pump(a, b);
+    assert!(!a.update(session::is_quitting));
+
+    b.update(|cx| other.update(cx, |_, window, _| window.remove_window()))
+        .unwrap();
+    pump(a, b);
+    assert!(a.update(|cx| ipc::remote_windows(cx).is_empty()));
+    assert!(a.update(session::is_quitting));
+}
+
+#[gpui_kit::test]
 fn ai_view_tools_run_in_the_last_used_window_of_another_process(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
@@ -8291,57 +8320,139 @@ fn clicking_outside_closes_the_top_dialog(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn closing_main_window_closes_the_others(cx: &mut TestAppContext) {
+fn the_app_ends_when_its_last_window_closes(cx: &mut TestAppContext) {
+    use malakt_mahoz::session;
     start(cx);
-    cx.update(malakt_mahoz::quit_when_main_closes);
-    let (main, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    cx.update(malakt_mahoz::quit_when_last_window_closes);
+    let (first, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     let (second, second_view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     let (third, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
-    cx.update(|cx| {
-        malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap();
+    let bots = cx.update(|cx| {
         second_view.update(cx, |v, cx| v.go(Nav::All, cx));
+        malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap()
     });
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), 4);
 
-    cx.update_window(third, |_, window, _| window.remove_window())
+    cx.update_window(first, |_, window, _| window.remove_window())
         .unwrap();
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), 3);
-    assert_eq!(cx.update(|cx| malakt_mahoz::session::saved(cx)).len(), 2);
+    assert!(!cx.update(session::is_quitting));
     assert!(cx.update_window(second, |_, _, _| ()).is_ok());
+    assert_eq!(cx.update(|cx| session::saved(cx)).len(), 2);
 
-    cx.update_window(main, |_, window, _| window.remove_window())
+    for window in [third, bots] {
+        cx.update_window(window, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+        assert!(!cx.update(session::is_quitting));
+    }
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+
+    cx.update_window(second, |_, window, _| window.remove_window())
         .unwrap();
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), 0);
+    assert!(cx.update(session::is_quitting));
+    let saved = cx.update(|cx| session::saved(cx));
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].nav, "all");
+}
 
-    let saved = cx.update(|cx| malakt_mahoz::session::saved(cx));
-    assert_eq!(saved.len(), 2);
-    assert_eq!(saved[0].nav, "home");
-    assert_eq!(saved[1].nav, "all");
+fn frame_of(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Entity<MainView> {
+    cx.update(|cx| {
+        handle
+            .downcast::<gpui_kit::base::Root>()
+            .and_then(|root| root.read(cx).ok())
+            .and_then(|root| root.view().clone().downcast::<MainView>().ok())
+            .expect("ウィンドウの根")
+    })
+}
+
+fn right_click_title(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+    let mut at = None;
+    ui(cx, handle, |window, _| {
+        let bell = window.find("open-notices").bounds();
+        at = Some(gpui_kit::point(px(40.), bell.center().y));
+    });
+    let at = at.unwrap();
+    let mut v = gpui_kit::VisualTestContext::from_window(handle, cx);
+    v.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    v.run_until_parked();
 }
 
 #[gpui_kit::test]
-fn windows_minimized_with_the_main_window_come_back_together(cx: &mut TestAppContext) {
-    use malakt_mahoz::session;
+fn every_window_has_the_header_and_opens_settings_in_itself(cx: &mut TestAppContext) {
+    use malakt_mahoz::PaneMode;
     start(cx);
-    let (main, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
-    let (second, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
-    let (third, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (tasks, tasks_view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let bots = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
+    let shell = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ShellWindow, cx).unwrap());
     cx.run_until_parked();
-    assert_eq!(cx.update(|cx| session::main_window(cx)), Some(main));
+    ui(cx, tasks, |_, _| {});
 
-    let tucked = cx.update(|cx| session::tuck(vec![second, third], cx));
-    assert_eq!(tucked, vec![second, third]);
-    assert!(cx.update(|cx| session::tuck(vec![second], cx)).is_empty());
+    for (handle, splits, opens_bots) in [(bots, true, false), (shell, false, true)] {
+        let view = frame_of(cx, handle);
+        assert!(cx.update(|cx| view.read(cx).hosted.is_some()));
+        ui(cx, handle, |window, _| {
+            for id in ["open-settings", "open-notices", "profile-menu"] {
+                assert!(window.find(id).visible(), "{id}");
+            }
+            assert!(window.find(("theme", 0usize)).visible());
+            assert_eq!(window.try_find("pane-split").is_some(), splits);
+            assert_eq!(window.try_find("ai-toggle").is_some(), opens_bots);
+            assert!(window.try_find("toggle-sidebar").is_none());
+        });
 
-    cx.update_window(third, |_, window, _| window.remove_window())
-        .unwrap();
+        ui(cx, handle, |window, cx| window.click("open-settings", cx));
+        cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
+        ui(cx, handle, |window, cx| window.press("escape", cx));
+        cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        ui(cx, handle, |_, _| {});
+
+        right_click_title(cx, handle);
+        pick(cx, handle, "設定");
+        cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
+        ui(cx, handle, |window, cx| window.press("escape", cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        ui(cx, handle, |_, _| {});
+    }
+    cx.update(|cx| assert_eq!(tasks_view.read(cx).modal, Modal::None));
+}
+
+#[gpui_kit::test]
+fn a_locked_bots_window_unlocks_by_itself(cx: &mut TestAppContext) {
+    use malakt_mahoz::PaneMode;
+    start(cx);
+    let bots = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
     cx.run_until_parked();
-    assert_eq!(cx.update(session::untuck), vec![second]);
-
-    assert!(cx.update(session::untuck).is_empty());
+    let view = frame_of(cx, bots);
+    enable_lock(cx);
+    ui(cx, bots, |window, cx| window.click("open-notices", cx));
+    ui(cx, bots, |window, _| {
+        assert!(window.find("dialog-close").visible());
+    });
+    cx.update(db::lock_now);
+    cx.run_until_parked();
+    ui(cx, bots, |window, _| {
+        assert!(window.find("unlock").visible());
+        assert!(window.try_find("ai-input").is_none());
+        assert!(window.try_find("open-settings").is_none());
+        assert!(window.try_find("dialog").is_none());
+    });
+    passkey(cx, Ok(()));
+    ui(cx, bots, |window, cx| window.click("unlock", cx));
+    cx.run_until_parked();
+    cx.update(|cx| assert!(view.read(cx).unlocked(cx)));
+    ui(cx, bots, |window, _| {
+        assert!(window.find("ai-input").visible());
+        assert!(window.find("open-settings").visible());
+    });
 }
 
 #[gpui_kit::test]

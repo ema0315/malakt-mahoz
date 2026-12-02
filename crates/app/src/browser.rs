@@ -4410,9 +4410,8 @@ pub async fn read_hidden(
     let terms = cx.update(|cx| term::shared(cx));
     let window = cx
         .update(|cx| {
-            crate::session::main_window(cx)
-                .or_else(|| cx.active_window())
-                .or_else(|| cx.windows().into_iter().next())
+            cx.active_window()
+                .or_else(|| crate::recent_windows(cx).into_iter().next())
         })
         .ok_or("ウィンドウを開いていません")?;
     let id = terms.update(cx, |terms, _| terms.open_reader(&read.url))?;

@@ -505,6 +505,14 @@ impl MainView {
             root.put_task_in_pane(pane, &id, nav, window, cx);
             root.focus_pane(pane, cx);
         };
+        if let Some(host) = self.hosted.clone() {
+            window.defer(cx, move |window, cx| {
+                let panes = host.update(cx, |host, cx| host.window_panes(window, cx));
+                panes.update(cx, |root, cx| place(root, window, cx));
+                host.update(cx, |_, cx| cx.notify());
+            });
+            return;
+        }
         match self.parent.as_ref().and_then(|p| p.upgrade()) {
             Some(root) => window.defer(cx, move |window, cx| {
                 root.update(cx, |root, cx| place(root, window, cx))

@@ -138,18 +138,15 @@ fn host_in(handle: AnyWindowHandle, cx: &mut App) -> Option<Host> {
     handle
         .update(cx, |root, _, cx| {
             let root = root.downcast::<gpui_kit::base::Root>().ok()?;
-            let view = root.read(cx).view().clone();
-            match view.clone().downcast::<MainView>() {
-                Ok(main) => Some(Host::Tasks(main)),
-                Err(_) => {
-                    let chat = view.downcast::<AiPane>().ok()?;
-                    if chat.read(cx).mode != PaneMode::ChatWindow {
-                        return None;
-                    }
-                    let panes = chat.read(cx).panes();
-                    Some(Host::Chat(chat, panes))
-                }
+            let main = root.read(cx).view().clone().downcast::<MainView>().ok()?;
+            let Some(chat) = main.read(cx).hosted.clone() else {
+                return Some(Host::Tasks(main));
+            };
+            if chat.read(cx).mode != PaneMode::ChatWindow {
+                return None;
             }
+            let panes = chat.read(cx).panes();
+            Some(Host::Chat(chat, panes))
         })
         .ok()
         .flatten()

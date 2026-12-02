@@ -45,8 +45,6 @@ pub fn view_ref(entity: EntityId, cx: &App) -> ViewRef {
 pub enum WinOp {
     Activate,
     Close,
-    Tuck,
-    Untuck,
 }
 
 pub fn window_op(r: WinRef, op: WinOp, cx: &mut App) -> bool {
@@ -54,39 +52,14 @@ pub fn window_op(r: WinRef, op: WinOp, cx: &mut App) -> bool {
         let Some(handle) = local_window(r, cx) else {
             return false;
         };
-        let untuck = op == WinOp::Untuck && ipc(cx).tucked.remove(&r);
-        let tucked = handle.update(cx, |_, window, _| match op {
-            WinOp::Activate => {
-                window.activate_window();
-                false
-            }
-            WinOp::Close => {
-                window.remove_window();
-                false
-            }
-            WinOp::Tuck => {
-                let open = !crate::is_minimized(window);
-                if open {
-                    window.minimize_window();
-                }
-                open
-            }
-            WinOp::Untuck => {
-                if untuck {
-                    window.activate_window();
-                }
-                false
-            }
-        });
-        let Ok(tucked) = tucked else {
-            return false;
-        };
-        if tucked {
-            ipc(cx).tucked.insert(r);
-        }
-        return true;
+        return handle
+            .update(cx, |_, window, _| match op {
+                WinOp::Activate => window.activate_window(),
+                WinOp::Close => window.remove_window(),
+            })
+            .is_ok();
     }
-    if matches!(op, WinOp::Activate | WinOp::Untuck) {
+    if op == WinOp::Activate {
         allow_foreground();
     }
     let ask = serde_json::json!({ "window": r, "op": op });
@@ -230,7 +203,6 @@ struct Ipc {
     on_ask: Option<Handler>,
     ready: bool,
     remote_windows: HashSet<WinRef>,
-    tucked: HashSet<WinRef>,
     on_ready: Vec<OnReady>,
     on_child_gone: Vec<OnChildGone>,
     calling: Option<u64>,

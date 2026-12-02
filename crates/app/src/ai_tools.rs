@@ -413,7 +413,7 @@ pub(crate) fn target(cx: &mut App) -> Option<(AnyWindowHandle, Entity<MainView>)
     };
     let list: Vec<_> = list
         .into_iter()
-        .filter(|(_, v)| !v.read(cx).embedded)
+        .filter(|(_, v)| !v.read(cx).embedded && v.read(cx).hosted.is_none())
         .collect();
     list.iter()
         .find(|(w, _)| Some(*w) == active)
@@ -436,7 +436,9 @@ pub fn reveal_shell(window: &mut Window, cx: &mut App) {
         .filter(|(w, _)| *w == here)
         .filter_map(|(_, v)| v.upgrade())
         .collect();
-    let own = views.into_iter().find(|v| !v.read(cx).embedded);
+    let own = views
+        .into_iter()
+        .find(|v| !v.read(cx).embedded && v.read(cx).hosted.is_none());
     match own {
         Some(view) => view.update(cx, |view, cx| view.reveal_shell(window, cx)),
         None => {
@@ -467,12 +469,12 @@ fn reveal_shell_in_target(cx: &mut App) {
 }
 
 pub fn run_view_tool(name: &str, args: &Value, cx: &mut App) -> Result<String, String> {
-    let (window, view) = target(cx).ok_or("メインのウィンドウが開いていません")?;
+    let (window, view) = target(cx).ok_or("タスクのウィンドウが開いていません")?;
     window
         .update(cx, |_, window, cx| {
             view.update(cx, |this, cx| this.run_ai_tool(name, args, window, cx))
         })
-        .map_err(|_| "メインのウィンドウが閉じられました".to_owned())?
+        .map_err(|_| "タスクのウィンドウが閉じられました".to_owned())?
 }
 
 fn nav_json(nav: &Nav) -> Value {
