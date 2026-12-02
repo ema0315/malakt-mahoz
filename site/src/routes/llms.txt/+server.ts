@@ -1,4 +1,3 @@
-// AI のエージェント向けの目次（llms.txt）。各ページは URL の末尾に .md を付けると Markdown で読める。
 import { APP_NAME } from '#lib/nav.js';
 import { getSite, siteUrl } from '#lib/server/site.js';
 import type { RequestHandler } from './$types';

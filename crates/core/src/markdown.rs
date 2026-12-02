@@ -1,28 +1,13 @@
-//! 本文（説明・コメント・完了報告・AI の返答）の Markdown を、画面に出す形にそろえる。
-//!
-//! - GitHub のコメントと同じく、段落の中の改行はそのまま改行として見せる（marked の
-//!   `breaks: true` と同じ）。CommonMark では段落の中の改行は空白になるので、改行の前に
-//!   空白 3 つ（強制改行）を足す。コードブロック・インラインコード・表などには足さない。
-//! - 文の中にそのまま書いた URL は、GFM では後ろの日本語の文字までリンクになる
-//!   （「https://e.x/aを見て」の「を見て」まで）。URL の部分だけを `<…>` で囲む。
-//!
-//! 足した分だけ位置がずれるので、画面で選んだ範囲を元の本文の位置に戻す
-//! [`Rendered::to_source`] を持つ。
-
 use ::markdown::mdast::Node;
 use ::markdown::ParseOptions;
 
-/// 画面に出す Markdown と、元の本文の位置への戻し方。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Rendered {
-    /// 描く文。
     pub text: String,
-    /// 足した文字列と、足した元の本文での位置（小さい順）。
     inserted: Vec<(usize, &'static str)>,
 }
 
 impl Rendered {
-    /// 描く文での位置を、元の本文での位置にする。足した文字の上なら、足した位置。
     pub fn to_source(&self, at: usize) -> usize {
         let mut added = 0;
         for &(pos, s) in &self.inserted {
@@ -39,16 +24,12 @@ impl Rendered {
     }
 }
 
-/// 強制改行（行の終わりの空白）。書いた人の強制改行（ふつうは空白 2 つ）と見分けるため、3 つにする。
-/// コピーするときは、3 つのものだけを外す（[`copied`]）。
 const BREAK: &str = "   ";
 
-/// 説明・コメント・完了報告: 改行をそのまま見せ、URL をリンクにする。
 pub fn with_line_breaks(source: &str) -> Rendered {
     render(source, true)
 }
 
-/// AI の返答: URL だけをリンクにする（改行は Markdown のまま）。
 pub fn with_links(source: &str) -> Rendered {
     render(source, false)
 }
@@ -61,7 +42,6 @@ fn render(source: &str, breaks: bool) -> Rendered {
             collect(&root, source, breaks, false, &mut inserted);
         }
     }
-    // 同じ位置に足すものは、集めた順（URL の閉じ `>` のあとに改行）のまま
     inserted.sort_by_key(|&(pos, _)| pos);
     let extra: usize = inserted.iter().map(|(_, s)| s.len()).sum();
     let mut text = String::with_capacity(source.len() + extra);
@@ -75,17 +55,6 @@ fn render(source: &str, breaks: bool) -> Rendered {
     Rendered { text, inserted }
 }
 
-/// 画面で選んでコピーした Markdown を、元の本文の書き方に戻す。
-///
-/// 画面の Markdown は、選んだ所を元の書き方（見出しの `#`、`**太字**`、箇条書きの `-`、
-/// `[文](URL)`）でコピーする。ただ、画面に描く文は元の本文に手を入れてあるので、その分を戻す。
-///
-/// - [`with_line_breaks`] が改行の前に足した空白 3 つ（強制改行）は、改行だけにする。書いた人の強制改行は残す。
-/// - [`with_links`] が URL を囲んだ `<…>` は外す。
-/// - [`with_chips`] が issue と PR をリンクにした `[issue #3851](malakt-mahoz://ref/…)` は、書いた文に戻す。
-/// - `tasklink::as_links` がタスクへのリンクにした `[タスク](malakt-mahoz://task/…)` は、リンクだけに戻す。
-///
-/// コードの中は変えない。読めない文はそのまま返す。
 pub fn copied(text: &str) -> String {
     let needed = text.contains("   \n")
         || text.contains("   \r\n")
@@ -124,7 +93,6 @@ fn copy_walk(node: &Node, text: &str, edits: &mut Vec<(usize, usize, String)>) {
         .map(|p| (p.start.offset, p.end.offset))
         .filter(|&(start, end)| text.get(start..end).is_some());
     match (node, span) {
-        // 足した強制改行（行の終わりの空白 3 つ）は改行だけにする。書いた人の強制改行（空白 2 つ、`\`）は残す
         (Node::Break(_), Some((start, end))) => {
             let slice = &text[start..end];
             let newline = slice.trim_start_matches(' ');
@@ -136,7 +104,6 @@ fn copy_walk(node: &Node, text: &str, edits: &mut Vec<(usize, usize, String)>) {
         (Node::Link(link), Some((start, end))) => {
             let slice = &text[start..end];
             if link.url.starts_with(crate::issueref::PREFIX) {
-                // チップにした issue と PR は、書いた文に戻す
                 let written = node
                     .children()
                     .and_then(|c| Some((c.first()?.position()?, c.last()?.position()?)))
@@ -152,10 +119,6 @@ fn copy_walk(node: &Node, text: &str, edits: &mut Vec<(usize, usize, String)>) {
                 edits.push((start, end, link.url.clone()));
                 return;
             }
-            // そのまま書いた URL は、画面が `[URL](URL)` の形でコピーする。書いた URL に戻す。
-            // 途中まで選ぶと `[https://e.x/a](https://e.x/abc)` になる。途中で切れるのは選んだ所の
-            // 頭と終わりだけなので、そこにあるリンクだけ、選んだ所までの URL にする（文の中の
-            // `[https://e.x](https://e.x/abc)` は書いたリンクとして残す）
             let shown = node
                 .children()
                 .and_then(|c| Some((c.first()?.position()?, c.last()?.position()?)))
@@ -191,10 +154,6 @@ fn copy_walk(node: &Node, text: &str, edits: &mut Vec<(usize, usize, String)>) {
     }
 }
 
-/// AI の返答の中の issue と PR（「issue #3851」「ha5ppzohjmvae9xd#2604」）を、`resolve` が返すリンクにする
-/// （画面でチップになる）。`resolve` は、リポジトリの名前から含めるか（`true`）と、リンクを返す。
-/// 見つからないものはそのまま。チップとチップの間の「、」などの区切りだけの文は、空白 1 つにする。
-/// [`with_links`] のあとに呼ぶ。
 pub fn with_chips(
     source: &str,
     resolve: &mut dyn FnMut(&crate::issueref::Ref) -> Option<(bool, String)>,
@@ -225,7 +184,6 @@ pub fn with_chips(
     out
 }
 
-/// 画面がチップにするリンク。
 fn is_chip_url(url: &str) -> bool {
     url.starts_with(crate::tasklink::PREFIX)
         || url.starts_with(crate::commentlink::PREFIX)
@@ -233,7 +191,6 @@ fn is_chip_url(url: &str) -> bool {
         || url.starts_with(crate::artifact::PREFIX)
 }
 
-/// 並んだ子の 1 つ。
 enum Piece {
     Chip,
     Plain(usize, usize),
@@ -246,7 +203,6 @@ fn chip_walk(
     resolve: &mut dyn FnMut(&crate::issueref::Ref) -> Option<(bool, String)>,
     edits: &mut Vec<(usize, usize, String)>,
 ) {
-    // リンクの文字とコードの中は、そのまま
     if matches!(
         node,
         Node::Link(_)
@@ -311,12 +267,10 @@ fn chip_walk(
     }
 }
 
-/// 画面と同じ読み方（GFM と数式）で読む。読めない本文は `None`（そのまま描く）。
 fn parse(source: &str) -> Option<Node> {
     let mut options = ParseOptions::gfm();
     options.constructs.math_text = true;
     options.constructs.math_flow = true;
-    // markdown 1.0.0 は入力によって panic するので、アプリごと落とさない
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         ::markdown::to_mdast(source, &options)
     }))
@@ -324,7 +278,6 @@ fn parse(source: &str) -> Option<Node> {
     .ok()
 }
 
-/// 文の中の改行と、日本語の文字まで続いてしまった URL の位置を集める。
 fn collect(
     node: &Node,
     source: &str,
@@ -339,7 +292,6 @@ fn collect(
     };
     match node {
         Node::Text(_) => {
-            // そのまま書いたアーティファクトへのリンクは、リンクにする（画面でチップになる）
             if !in_link {
                 for (from, to) in crate::artifact::spans(slice) {
                     out.push((start + from, "<"));
@@ -349,7 +301,6 @@ fn collect(
             if breaks {
                 for (i, _) in slice.match_indices('\n') {
                     let at = start + i;
-                    // CRLF なら CR の前に足す
                     let at = if at > start && source.as_bytes()[at - 1] == b'\r' {
                         at - 1
                     } else {
@@ -360,8 +311,6 @@ fn collect(
             }
             return;
         }
-        // 文の中にそのまま書いた URL（`<…>` や `[…](…)` でないもの）は、GFM では
-        // 「詳細はhttps://e.x/aを見て」の「を見て」までリンクになる。日本語の前で切る
         Node::Link(_) if !in_link && find_scheme(slice) == Some(0) => {
             let url = url_end(slice);
             if url < slice.len() {
@@ -372,7 +321,6 @@ fn collect(
         }
         _ => {}
     }
-    // リンクの文字の中は、リンクにし直さない
     let in_link = in_link || matches!(node, Node::Link(_) | Node::LinkReference(_));
     if let Some(children) = node.children() {
         for child in children {
@@ -381,8 +329,6 @@ fn collect(
     }
 }
 
-/// `http://` `https://` で始まる文の、URL の終わり。空白・日本語の文字・`<` の前で終わり、
-/// 終わりの句読点と、対になっていない `)` は含めない。
 fn url_end(text: &str) -> usize {
     let bytes = text.as_bytes();
     let mut end = 0;
@@ -409,7 +355,6 @@ fn find_scheme(text: &str) -> Option<usize> {
     }
 }
 
-/// URL に含める文字。ASCII の、空白・`<` `>` `"` `` ` `` `\` 以外。
 fn is_url_byte(b: u8) -> bool {
     b.is_ascii_graphic() && !matches!(b, b'<' | b'>' | b'"' | b'`' | b'\\')
 }
@@ -433,7 +378,6 @@ mod tests {
             with_links(&format!("{link}\n次の行")).text,
             format!("<{link}>\n次の行")
         );
-        // リンクとして書いたものと、コードの中はそのまま
         for kept in [
             format!("[表]({link})"),
             format!("<{link}>"),
@@ -441,12 +385,10 @@ mod tests {
         ] {
             assert_eq!(text(&kept), kept);
         }
-        // 選んだ場所を、元の本文の場所に戻せる
         let rendered = with_line_breaks(&format!("a {link} b"));
         assert_eq!(rendered.to_source(rendered.text.len()), 4 + link.len());
     }
 
-    /// 「issue #N」は `T{N}` のタスクへ、名前は「web」だけを知っているリポジトリとして読む。
     fn chips(source: &str) -> String {
         with_chips(source, &mut |found| {
             let named = found.repo.as_deref() == Some("web");
@@ -464,7 +406,6 @@ mod tests {
             "- [issue #3851](malakt-mahoz://ref/task/T3851): 土にわた\n\
              - [web PR #54](malakt-mahoz://ref/task/T54) と [#55](malakt-mahoz://ref/task/T55)"
         );
-        // 知らない名前は含めない。コードとリンクの中はそのまま
         assert_eq!(
             chips("the PR #3、`PR #4`、[PR #5](https://e.x/)"),
             "the [PR #3](malakt-mahoz://ref/task/T3)、`PR #4`、[PR #5](https://e.x/)"
@@ -483,14 +424,12 @@ mod tests {
                  [PR #8](malakt-mahoz://ref/task/T8)、残り"
             )
         );
-        // チップでないリンクの間は、そのまま
         assert_eq!(
             chips("[a](https://e.x/)、[b](https://e.y/)"),
             "[a](https://e.x/)、[b](https://e.y/)"
         );
     }
 
-    /// 依頼の例: AI の返答の見出し・太字・箇条書き・URL を、そのままの書き方でコピーする。
     pub(crate) const REPORT: &str = "## (2) ありこの憲法は、は国民がこれを
 **憲法**
 
@@ -534,7 +473,6 @@ mod tests {
 
     #[test]
     fn copies_bare_urls_as_written() {
-        // 画面は、そのまま書いた URL を `[URL](URL)` の形でコピーする。途中まで選ぶと、選んだ所まで
         assert_eq!(
             copied("者を[https://e.x/a](https://e.x/a)を"),
             "者をhttps://e.x/aを"
@@ -543,9 +481,7 @@ mod tests {
             copied("て再び戦争の。[https://](https://github.com/e/x/issues/5193)"),
             "て再び戦争の。https://"
         );
-        // 選んだ所の頭から途中まで
         assert_eq!(copied("[e.x/abc](https://e.x/abc)を見て"), "e.x/abcを見て");
-        // 文を付けたリンクと、文の中の書いたリンクはそのまま
         for same in [
             "[たわ](https://e.x/a)",
             "[https://e.y](https://e.x/a)",
@@ -557,7 +493,6 @@ mod tests {
 
     #[test]
     fn copy_keeps_breaks_that_were_written() {
-        // 書いた強制改行（空白 2 つ）は、改行を見せる表示（説明・コメント）でも AI の返事でも残す
         for source in ["一行目  \n二行目", "a  \r\nb", "- a  \n  b"] {
             assert_eq!(copied(&with_line_breaks(source).text), source, "{source}");
             assert_eq!(copied(&with_links(source).text), source, "{source}");
@@ -700,7 +635,6 @@ mod tests {
         assert_eq!(&source[r.to_source(cd)..r.to_source(cd + 2)], "cd");
         let ef = r.text.find("ef").unwrap();
         assert_eq!(&source[r.to_source(ef)..r.to_source(ef + 2)], "ef");
-        // 足した空白の上は、元の改行の位置
         assert_eq!(r.to_source(3), 2);
         assert_eq!(r.to_source(0), 0);
         assert_eq!(r.to_source(r.text.len()), source.len());

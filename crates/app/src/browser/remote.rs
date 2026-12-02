@@ -1,19 +1,3 @@
-//! 別のプロセスのウィンドウに置いたページ。
-//!
-//! ページの部品（OS のブラウザの部品）は、ページを見せているウィンドウのプロセスに置く。
-//! 子のウィンドウがページを見せると、子が部品を作って親に知らせ（[`Cmd::Hosted`]）、
-//! 親はそのページの部品を [`RemoteEngine`] にする。親（AI のツール、ほかのウィンドウの操作）が
-//! ページを動かすと、[`Op`] にして子へ送り、子が自分の部品で動かして、答えを返す
-//! （[`Cmd::EngineDone`]）。ページからの知らせ（読み込み、題名など）は、子が親へ回す
-//! （[`Cmd::PageNote`]）。
-//!
-//! 親のウィンドウがそのページを見せると、ほかのウィンドウへ移すときと同じく部品を作り直し、
-//! 子の部品は捨ててもらう（[`RemoteEngine`] を捨てると、子に知らせる）。
-//!
-//! [`Cmd::Hosted`]: crate::term::mirror::Cmd::Hosted
-//! [`Cmd::EngineDone`]: crate::term::mirror::Cmd::EngineDone
-//! [`Cmd::PageNote`]: crate::term::mirror::Cmd::PageNote
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -29,7 +13,6 @@ use super::{Engine, Event, PdfDone, Shot, WindowHint};
 use crate::ipc::{Msg, Peer};
 use crate::term::mirror::{Cmd, KEY};
 
-/// 子の部品で動かす操作。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
@@ -69,15 +52,12 @@ pub enum Op {
     },
 }
 
-/// 答えを待っている操作の、答えを渡す先。
 enum Done {
     Text(Box<dyn Fn(String) + Send + 'static>),
     Found(Box<dyn Fn(bool) + Send + 'static>),
     Pdf(PdfDone),
 }
 
-/// 子に頼んで答えを待っている操作（親）。子が終わったら、待っているものを捨てる
-/// （渡す先を捨てると、待っている側には届かなかったことが分かる）。
 #[derive(Default)]
 pub(crate) struct Calls {
     next: AtomicU64,
@@ -91,7 +71,6 @@ impl Calls {
         req
     }
 
-    /// 子から届いた答えを渡す。
     pub(crate) fn answer(&self, req: u64, value: Value) {
         let Some((_, done)) = self.waiting.lock().unwrap().remove(&req) else {
             return;
@@ -106,7 +85,6 @@ impl Calls {
         }
     }
 
-    /// 終わった子に頼んでいたものを捨てる。
     pub(crate) fn forget_child(&self, child: u64) {
         self.waiting
             .lock()
@@ -115,18 +93,15 @@ impl Calls {
     }
 }
 
-/// 子が見ているページの場所と、戻れるか・進めるか。子からの知らせのたびに新しくする。
 #[derive(Default)]
 pub(crate) struct Seen {
     pub url: Option<String>,
     pub history: (bool, bool),
 }
 
-/// 子のプロセスのウィンドウに置いたページの部品を、親から動かす口。
 pub(crate) struct RemoteEngine {
     child: u64,
     page: u64,
-    /// 子が部品を作った回。捨ててと頼むときに添えて、そのあとに作り直した部品を捨てさせない。
     gen: u64,
     peer: Peer,
     calls: Arc<Calls>,
@@ -160,7 +135,6 @@ impl RemoteEngine {
 
 impl Drop for RemoteEngine {
     fn drop(&mut self) {
-        // 子のウィンドウが先に閉じていれば、知らせる先もない
         self.peer.send(Msg::Event {
             key: KEY.to_owned(),
             event: json!({"page": self.page, "release": self.gen}),
@@ -186,7 +160,6 @@ impl Engine for RemoteEngine {
     fn stop(&self) -> Result<(), String> {
         self.send(Op::Stop)
     }
-    // 置く・見せる・キーの入力先は、ページを見せている子のウィンドウが決める
     fn place(&self, _bounds: Bounds<Pixels>) -> Result<(), String> {
         Ok(())
     }
@@ -220,7 +193,6 @@ impl Engine for RemoteEngine {
         self.send(Op::ClearData)
     }
     fn snapshot(&self, _done: Shot) -> Result<(), String> {
-        // メニューの後ろに出す画像は、ページを見せている子のウィンドウが撮る
         Err("このページは別のウィンドウで開いています".to_owned())
     }
     fn zoom(&self, factor: f64) -> Result<(), String> {
@@ -265,7 +237,6 @@ impl Engine for RemoteEngine {
     }
 }
 
-/// 子で、親から頼まれた操作を自分の部品で動かす。答えは `parent` へ返す。
 pub(crate) fn run(engine: &Rc<dyn Engine>, op: Op, parent: Option<Peer>) -> Result<(), String> {
     let reply = move |req: u64, value: Value| {
         let Some(parent) = &parent else {
@@ -331,7 +302,6 @@ pub(crate) fn run(engine: &Rc<dyn Engine>, op: Op, parent: Option<Peer>) -> Resu
     }
 }
 
-/// ページからの知らせのうち、親へ回すもの（ページの様子とタブの操作）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Note {
@@ -348,8 +318,6 @@ pub enum Note {
 }
 
 impl Note {
-    /// 親へ回す知らせなら、その形にする。キー・拡大・マウス・画像は、ページを見せている
-    /// ウィンドウ（子）で扱う。
     pub(crate) fn of(event: &Event) -> Option<Self> {
         Some(match event.clone() {
             Event::Load { done, url } => Self::Load { done, url },

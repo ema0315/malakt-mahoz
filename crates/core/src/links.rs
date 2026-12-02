@@ -1,8 +1,3 @@
-//! 1 つのタスクを、複数のワークスペースに表示する。
-//!
-//! タスクは 1 つのワークスペースに「入って」いて、ほかのワークスペースにも
-//! 「表示」できる。どこから開いても同じタスクで、内容は 1 つ。
-
 use rusqlite::{params, Connection};
 
 use crate::model::*;
@@ -21,8 +16,6 @@ pub(crate) fn insert(
     .execute(params![task_id, workspace_id, at])
 }
 
-/// ワークスペース（と子孫）を消す前に、そこに入っているタスクのうち、
-/// 外のワークスペースにも表示しているものを、そちらへ移しておく。
 pub(crate) fn rehome_before_delete(conn: &Connection, workspace_id: &str) -> Result<()> {
     const SUB: &str = "WITH RECURSIVE sub(id) AS ( \
          SELECT id FROM workspaces WHERE id = ?1 \
@@ -59,8 +52,6 @@ pub(crate) fn rehome_before_delete(conn: &Connection, workspace_id: &str) -> Res
 }
 
 impl Store {
-    /// タスクを、ほかのワークスペースにも表示する。すでに出ていれば何もしない。
-    /// どこにも入っていないタスクは、そのワークスペースに入れる。
     pub fn link_task(&mut self, id: &str, workspace_id: &str) -> Result<Task> {
         let task = self.task(id)?;
         self.workspace(workspace_id)?;
@@ -81,8 +72,6 @@ impl Store {
         self.task(id)
     }
 
-    /// そのワークスペースに出すのをやめる。入っている場所から外すなら、
-    /// 次の表示先に入れ直す。最後の 1 つは外せない（消すときはタスクを削除する）。
     pub fn unlink_task(&mut self, id: &str, workspace_id: &str) -> Result<Task> {
         let task = self.task(id)?;
         if !task.is_in(workspace_id) {
@@ -117,13 +106,11 @@ impl Store {
         self.task(id)
     }
 
-    /// ワークスペースの既定値を入れてタスクを作る。既定の表示先にも出す。
     pub fn add_task_in(&mut self, workspace_id: Option<&str>, title: &str) -> Result<Task> {
         let draft = self.draft_for(workspace_id, title)?;
         self.create_task_shown(workspace_id, &draft)
     }
 
-    /// 下書きのとおりにタスクを作り、ワークスペースの既定の表示先にも出す。
     pub fn create_task_shown(
         &mut self,
         workspace_id: Option<&str>,
@@ -184,17 +171,14 @@ mod tests {
         assert!(linked.is_in(&a.id) && linked.is_in(&b.id));
         assert_eq!(titles(&s, &a.id), ["深く自覚す"]);
         assert_eq!(titles(&s, &b.id), ["深く自覚す"]);
-        // 全体の一覧では 1 件のまま
         assert_eq!(
             s.tasks(Scope::All, &TaskFilter::default()).unwrap().len(),
             1
         );
         let counts = s.open_task_counts().unwrap();
         assert_eq!((counts.get(&a.id), counts.get(&b.id)), (Some(&1), Some(&1)));
-        // どちらから完了にしても、両方で完了になる
         s.set_task_status(&task.id, Status::Completed).unwrap();
         assert!(s.open_task_counts().unwrap().is_empty());
-        // 二重に足しても増えない
         s.link_task(&task.id, &b.id).unwrap();
         s.link_task(&task.id, &a.id).unwrap();
         assert_eq!(s.task(&task.id).unwrap().linked_workspace_ids.len(), 1);
@@ -221,13 +205,11 @@ mod tests {
     #[test]
     fn unlinking_keeps_the_task_somewhere() {
         let (mut s, a, b, task) = setup();
-        // 最後の 1 つは外せない
         assert!(matches!(
             s.unlink_task(&task.id, &a.id),
             Err(Error::Invalid(_))
         ));
         s.link_task(&task.id, &b.id).unwrap();
-        // 入っている場所から外すと、表示先に入れ直す
         let t = s.unlink_task(&task.id, &a.id).unwrap();
         assert_eq!(t.workspace_id.as_deref(), Some(b.id.as_str()));
         assert!(t.linked_workspace_ids.is_empty());
@@ -236,7 +218,6 @@ mod tests {
         let t = s.unlink_task(&task.id, &a.id).unwrap();
         assert_eq!(t.workspace_id.as_deref(), Some(b.id.as_str()));
         assert!(t.linked_workspace_ids.is_empty());
-        // 出ていない場所を外しても何も起きない
         assert_eq!(s.unlink_task(&task.id, &a.id).unwrap(), t);
         let fields: Vec<String> = s
             .edits(&task.id)
@@ -251,17 +232,14 @@ mod tests {
     fn moving_and_unfiled_tasks() {
         let (mut s, a, b, task) = setup();
         s.link_task(&task.id, &b.id).unwrap();
-        // 表示先へ移すと、表示は外れて 1 か所になる
         s.move_task(&task.id, Some(&b.id)).unwrap();
         let t = s.task(&task.id).unwrap();
         assert_eq!(t.workspace_id.as_deref(), Some(b.id.as_str()));
         assert!(t.linked_workspace_ids.is_empty());
-        // どこにも入れない状態に戻すと、表示先も外れる
         s.link_task(&task.id, &a.id).unwrap();
         s.move_task(&task.id, None).unwrap();
         let t = s.task(&task.id).unwrap();
         assert!(t.workspace_id.is_none() && t.linked_workspace_ids.is_empty());
-        // どこにも入っていないタスクを表示すると、そこに入る
         let t = s.link_task(&task.id, &a.id).unwrap();
         assert_eq!(t.workspace_id.as_deref(), Some(a.id.as_str()));
         assert!(t.linked_workspace_ids.is_empty());
@@ -290,7 +268,6 @@ mod tests {
             )
             .unwrap();
         s.link_task(&task.id, &b.id).unwrap();
-        // 消す範囲の中だけに出ているものは、一緒に消える
         s.link_task(&inside.id, &a.id).unwrap();
         s.delete_workspace(&a.id).unwrap();
         let t = s.task(&task.id).unwrap();
@@ -298,7 +275,6 @@ mod tests {
         assert!(t.linked_workspace_ids.is_empty());
         assert!(s.task(&inside.id).is_err());
         assert!(s.task(&only_here.id).is_err());
-        // 表示先のほうを消すと、表示だけが外れる
         let c = s.create_workspace(None, "令及").unwrap();
         s.link_task(&task.id, &c.id).unwrap();
         s.delete_workspace(&c.id).unwrap();

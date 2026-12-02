@@ -1,4 +1,3 @@
-// 文書のタブ（docs・dev）のページで共通の読み込み。
 import { error } from '@sveltejs/kit';
 import type { TabId } from '#lib/nav.js';
 import { getSite } from './site';

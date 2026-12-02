@@ -27,7 +27,7 @@ RED = (229, 32, 32)
 WHITE = (255, 255, 255)
 PAD = (226, 228, 233)
 FONT = Path(__file__).resolve().parent.parent / "crates/app/assets/fonts/LINESeedJP-Bold.ttf"
-SS = 2  # なめらかに描くため、2 倍で描いて縮める
+SS = 2
 
 
 def font(size):
@@ -41,7 +41,6 @@ def shape(f, c):
 
 
 def has_glyph(f, c):
-    # フォントにない字は .notdef（豆腐）と同じ形になる
     return shape(f, c) != shape(f, "\U0010fffd")
 
 
@@ -53,7 +52,6 @@ def arrow(d, a, b, width):
     (x1, y1), (x2, y2) = s(a), s(b)
     ang = math.atan2(y2 - y1, x2 - x1)
     head = 16 * SS
-    # 線は矢じりの手前で止める
     bx, by = x2 - math.cos(ang) * head * 0.8, y2 - math.sin(ang) * head * 0.8
     d.line([(x1, y1), (bx, by)], fill=RED, width=width * SS)
     left = (x2 - head * math.cos(ang - 0.45), y2 - head * math.sin(ang - 0.45))
@@ -74,7 +72,6 @@ def label(d, pos, text, n, size, bounds):
     th = lh * len(lines) + 2 * pad - (lh - size * SS)
     r = (size + 6) * SS // 2
     full = tw + (2 * r + 6 * SS if n is not None else 0)
-    # 画像の外にはみ出すときは内側へ寄せる
     x = max(4 * SS, min(x, bounds[0] - full - 4 * SS))
     y = max(4 * SS, min(y, bounds[1] - max(th, 2 * r) - 4 * SS))
     x0 = x + 2 * r + 6 * SS if n is not None else x
@@ -83,7 +80,6 @@ def label(d, pos, text, n, size, bounds):
     for i, ln in enumerate(lines):
         d.text((x0 + pad, y + pad + i * lh - top), ln, font=f, fill=WHITE)
     if n is not None:
-        # 番号の丸は札の縦の真ん中に置く
         cy = y + th / 2
         d.ellipse([x, cy - r, x + 2 * r, cy + r], fill=RED, outline=WHITE, width=2 * SS)
         nb = d.textbbox((0, 0), str(n), font=f)
@@ -100,7 +96,6 @@ def main(src, spec_path, out):
     else:
         dx = dy = 0
     if "pad" in spec:
-        # 小さいウィンドウの外に札を置くための余白。座標は撮った PNG のまま書ける
         left, top, right, bottom = spec["pad"]
         canvas = Image.new("RGB", (img.width + left + right, img.height + top + bottom), PAD)
         canvas.paste(img, (left, top))

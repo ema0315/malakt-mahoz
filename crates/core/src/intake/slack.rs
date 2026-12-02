@@ -1,10 +1,3 @@
-//! Slack の API の答え（slack-cli の `api` の出力）を、取り込む中身にする。
-//!
-//! - リマインダー: `reminders.list`
-//! - Slack リスト: `slackLists.items.list`（`include_list_metadata` で列の名前と種類も受け取る）
-//!
-//! 担当者は Slack のユーザー ID で返るので、名前は呼ぶ側が `users.info` で調べて渡す。
-
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -12,7 +5,6 @@ use serde_json::Value;
 use super::{status_of, Batch, Item, Source};
 use crate::{Error, Result};
 
-/// 出力から JSON の所を読む。シェルの設定が何か書いていても、`{` から `}` までを読む。
 pub fn json_of(output: &str) -> Result<Value> {
     let json = match (output.find('{'), output.rfind('}')) {
         (Some(start), Some(end)) if start < end => &output[start..=end],
@@ -37,13 +29,11 @@ fn text(v: &Value, key: &str) -> String {
         .unwrap_or_default()
 }
 
-/// 秒の UNIX 時刻を、この PC の日時にする。
 fn local(secs: i64) -> Option<String> {
     let dt = chrono::DateTime::from_timestamp(secs, 0)?.with_timezone(&chrono::Local);
     Some(dt.format("%Y-%m-%d %H:%M").to_string())
 }
 
-/// `reminders.list` の答え。
 pub fn reminders(value: &Value) -> Batch {
     let list = value
         .get("reminders")
@@ -78,8 +68,6 @@ pub fn reminders(value: &Value) -> Batch {
     }
 }
 
-/// Slack リストの URL（`https://<ワークスペース>.slack.com/lists/<チーム>/<リスト>`）から、
-/// リストの ID とホスト名。ID だけ（`F…`）も受け付ける。
 pub fn list_target(input: &str) -> Option<(String, Option<String>)> {
     let input = input.trim();
     let is_id = |s: &str| {
@@ -102,7 +90,6 @@ pub fn list_target(input: &str) -> Option<(String, Option<String>)> {
     is_id(id).then(|| (id.to_owned(), Some(host)))
 }
 
-/// リストの列。
 struct Column {
     id: String,
     kind: String,
@@ -131,7 +118,6 @@ fn columns(value: &Value) -> Vec<Column> {
         .collect()
 }
 
-/// 1 つのセルの、文字としての値。
 fn cell_text(field: &Value) -> String {
     let t = text(field, "text");
     if !t.is_empty() {
@@ -161,7 +147,6 @@ fn strings(field: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// リストの項目の中の、担当者のユーザー ID（名前を調べるため）。
 pub fn list_users(value: &Value) -> Vec<String> {
     let mut users = Vec::new();
     for item in value
@@ -186,7 +171,6 @@ pub fn list_users(value: &Value) -> Vec<String> {
     users
 }
 
-/// `users.info` の答えから、出す名前。
 pub fn user_name(value: &Value) -> Option<String> {
     let user = value.get("user")?;
     [
@@ -202,7 +186,6 @@ pub fn user_name(value: &Value) -> Option<String> {
     .map(str::to_owned)
 }
 
-/// `slackLists.items.list` の答え。`names` はユーザー ID と名前、`list_url` は項目の URL の元。
 pub fn list_items(value: &Value, names: &HashMap<String, String>, list_url: Option<&str>) -> Batch {
     let cols = columns(value);
     let col = |id: &str| cols.iter().find(|c| c.id == id);

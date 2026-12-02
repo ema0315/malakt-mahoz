@@ -1,37 +1,27 @@
 use crate::wire::Wire;
 use serde::{Deserialize, Serialize};
 
-/// API キーを設定できるサービス。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Provider {
     Claude,
     OpenAi,
-    /// OpenCode の従量課金
     OpenCode,
-    /// OpenCode Go（定額）
     OpenCodeGo,
     Cursor,
-    /// 手元で動かす AI のサーバー（Ollama、LM Studio、llama.cpp など。[`crate::local`]）
     Local,
-    /// ほかのサービスの API と同じ形で、送り先の URL だけが違うサービス（[`Compat`]）
     Compat(&'static Compat),
 }
 
-/// 互換のサービスが合わせている API の形。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Shape {
-    /// OpenAI の Chat Completions API（`<ベース URL>/chat/completions`）
     OpenAi,
-    /// Anthropic の Messages API（`<ベース URL>/messages`）
     Claude,
-    /// Gemini の API（`<ベース URL>/models/<モデル>:generateContent`）
     Gemini,
 }
 
 impl Shape {
     pub const ALL: [Shape; 3] = [Shape::OpenAi, Shape::Claude, Shape::Gemini];
 
-    /// 設定に使う名前。
     pub fn as_str(self) -> &'static str {
         match self {
             Shape::OpenAi => "openai",
@@ -52,7 +42,6 @@ impl Shape {
         }
     }
 
-    /// ベース URL の例。
     pub fn example(self) -> &'static str {
         match self {
             Shape::OpenAi | Shape::Claude => "https://example.com/v1",
@@ -60,7 +49,6 @@ impl Shape {
         }
     }
 
-    /// API キーを付けるヘッダー。キーがなければ付けない。
     fn headers(self, key: &str) -> Vec<(&'static str, String)> {
         let mut headers = Vec::new();
         if self == Shape::Claude {
@@ -77,19 +65,12 @@ impl Shape {
     }
 }
 
-/// ほかのサービスの API と同じ形で呼べるサービス。送り先のベース URL だけが違う。
-///
-/// 同じかどうかは `id` だけで決める。ユーザーが名前や URL を変えても、同じ接続先のまま。
 #[derive(Debug)]
 pub struct Compat {
-    /// 設定やキーチェーンに使う名前。
     pub id: &'static str,
     pub name: &'static str,
-    /// ベース URL（`…/v1`）。この下の `chat/completions` や `models` を呼ぶ。
     pub base: &'static str,
-    /// 合わせている API の形。
     pub shape: Shape,
-    /// キーチェーンにキーがないときに読む環境変数。ユーザーが足した接続先は空。
     pub env: &'static str,
 }
 
@@ -108,7 +89,6 @@ impl std::hash::Hash for Compat {
 }
 
 impl Compat {
-    /// はじめから選べるサービス。
     pub const BUILT_IN: [Compat; 6] = [
         Compat {
             id: "gemini",
@@ -154,13 +134,8 @@ impl Compat {
         },
     ];
 
-    /// ユーザーが足した接続先の、設定に使う名前の頭。
     pub const CUSTOM: &'static str = "custom-";
 
-    /// ユーザーが足した接続先を作る。`number` は接続先ごとの番号で、名前や URL を変えても同じ。
-    ///
-    /// 作った値はアプリが終わるまで残る（[`Provider`] をコピーできる値のままにするため）。
-    /// 名前や URL を変えるたびに作り直すが、1 つ数十バイト。
     pub fn custom(number: u32, name: &str, base: &str, shape: Shape) -> &'static Compat {
         Box::leak(Box::new(Compat {
             id: Box::leak(format!("{}{number}", Self::CUSTOM).into_boxed_str()),
@@ -171,8 +146,6 @@ impl Compat {
         }))
     }
 
-    /// [`Compat::custom`] と同じだが、同じ中身ならもう作ったものを使う。別のプロセスから何度も届く
-    /// 接続先で、作るたびに残るものを増やさないため。
     pub fn custom_cached(number: u32, name: &str, base: &str, shape: Shape) -> &'static Compat {
         static MADE: std::sync::Mutex<Vec<&'static Compat>> = std::sync::Mutex::new(Vec::new());
         let id = format!("{}{number}", Self::CUSTOM);
@@ -192,22 +165,18 @@ impl Compat {
         compat
     }
 
-    /// ユーザーが足した接続先か。
     pub fn is_custom(&self) -> bool {
         self.number().is_some()
     }
 
-    /// モデルの一覧を聞く URL と、付けるヘッダー。
     pub fn models_request(&self, key: &str) -> (String, Vec<(&'static str, String)>) {
         let url = match self.shape {
-            // Gemini は、何も付けないと最初の 50 個だけを返す
             Shape::Gemini => format!("{}/models?pageSize=1000", self.base),
             _ => format!("{}/models", self.base),
         };
         (url, self.shape.headers(key))
     }
 
-    /// モデルの一覧の返事から、モデルの ID と名前を読む。
     pub fn parse_models(
         &self,
         response: &serde_json::Value,
@@ -218,14 +187,11 @@ impl Compat {
         }
     }
 
-    /// ユーザーが足した接続先の番号。
     pub fn number(&self) -> Option<u32> {
         self.id.strip_prefix(Self::CUSTOM)?.parse().ok()
     }
 }
 
-/// 入力されたベース URL をそろえる。前後の空白と終わりの `/` を取り、`chat/completions` や
-/// `messages` まで貼り付けられていたらベース URL に戻す。
 pub fn normalize_base(url: &str) -> String {
     let url = url.trim().trim_end_matches('/');
     let url = ["/chat/completions", "/messages"]
@@ -235,8 +201,6 @@ pub fn normalize_base(url: &str) -> String {
     url.trim_end_matches('/').to_owned()
 }
 
-/// 別のプロセスに送るときの形。はじめからあるサービスは設定の名前、ユーザーが足した接続先は
-/// 番号・名前・URL・API の形。
 impl serde::Serialize for Provider {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self.compat().filter(|c| c.is_custom()) {
@@ -277,7 +241,6 @@ impl<'de> serde::Deserialize<'de> for Provider {
 }
 
 impl Provider {
-    /// はじめから選べるサービス。ユーザーが足した接続先は入らない。
     pub const ALL: [Provider; 12] = [
         Provider::Claude,
         Provider::OpenAi,
@@ -293,7 +256,6 @@ impl Provider {
         Provider::Compat(&Compat::BUILT_IN[5]),
     ];
 
-    /// OpenAI の API と同じ形で呼ぶサービスなら、その送り先。
     pub fn compat(self) -> Option<&'static Compat> {
         match self {
             Provider::Compat(compat) => Some(compat),
@@ -301,12 +263,10 @@ impl Provider {
         }
     }
 
-    /// ユーザーが足した接続先か。
     pub fn is_custom(self) -> bool {
         self.compat().is_some_and(Compat::is_custom)
     }
 
-    /// 設定やキーチェーンに使う名前。
     pub fn as_str(self) -> &'static str {
         match self {
             Provider::Claude => "claude",
@@ -335,7 +295,6 @@ impl Provider {
         }
     }
 
-    /// キーチェーンにキーがないときに読む環境変数。
     pub fn env_var(self) -> &'static str {
         match self {
             Provider::Claude => "ANTHROPIC_API_KEY",
@@ -347,13 +306,10 @@ impl Provider {
         }
     }
 
-    /// API キーがなければ使えないか。ローカルの AI はキーなしで動くものが多い（Jan などはキーが要る）。
     pub fn needs_key(self) -> bool {
-        // ユーザーが足した接続先には、手元の中継サーバーのようにキーなしで動くものがある
         self != Provider::Local && !self.is_custom()
     }
 
-    /// すぐ選べるモデル。ほかのモデルは ID を入力して使う。
     pub fn models(self) -> &'static [&'static str] {
         match self {
             Provider::Claude => &[
@@ -383,25 +339,18 @@ impl Provider {
                 "claude-haiku-5-5",
                 "gpt-6-luna",
             ],
-            // Cursor のモデルはアカウントごとに違う（`agent models` で一覧が出る）。
-            // ローカルの AI は、サーバーに入っているモデルを一覧から選ぶ
-            // 互換のサービスは、サービスにモデルの一覧を聞く
             Provider::Cursor | Provider::Local | Provider::Compat(_) => &[],
         }
     }
 
-    /// 最初に選ばれているモデル。Cursor は空（Cursor 側の標準のモデル）。
     pub fn default_model(self) -> &'static str {
         self.models().first().copied().unwrap_or("")
     }
 
-    /// effort を選べるか。Cursor の CLI には指定する方法がない。
     pub fn supports_effort(self) -> bool {
-        // Gemini の形では、考える深さを送らない（モデルの標準に任せる）
         self != Provider::Cursor && self.compat().is_none_or(|c| c.shape != Shape::Gemini)
     }
 
-    /// OpenCode のモデルの一覧の URL。OpenCode でなければ `None`。
     pub fn catalog_url(self) -> Option<&'static str> {
         match self {
             Provider::OpenCode => Some("https://opencode.ai/inference/v1/models"),
@@ -411,7 +360,6 @@ impl Provider {
     }
 }
 
-/// 考える深さ。`Default` は何も指定せず、モデルの標準に任せる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Effort {
     Default,
@@ -454,34 +402,26 @@ impl Effort {
         }
     }
 
-    /// API に送る値。`Default` は送らない。
     pub fn wire(self) -> Option<&'static str> {
         (self != Effort::Default).then(|| self.as_str())
     }
 }
 
-/// HTTP の送り先。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
     pub wire: Wire,
     pub url: String,
     pub headers: Vec<(&'static str, String)>,
-    /// Claude が回答を断ったとき、サーバーの側で別のモデルに回す指定を付けるか。
     pub fallbacks: bool,
-    /// Messages API で、ツールと最初の指示のキャッシュを残す時間（[`crate::wire::Request::prefix_ttl`]）。
     pub prefix_ttl: Option<&'static str>,
-    /// ChatGPT のプランでの呼び出し（[`crate::wire::Request::plan`]）。
     pub plan: bool,
 }
 
-/// OpenCode に送る Messages API のバージョン。
 const ANTHROPIC_VERSION_COMPAT: &str = "2023-06-01";
 const ANTHROPIC_VERSION: &str = "2026-10-21";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
-/// Claude に送る、ツールと最初の指示のキャッシュを残す時間。
 const PREFIX_TTL: &str = "1h";
 
-/// サーバーの側の回し先（`fallbacks`）を使えるモデル。
 fn claude_has_fallbacks(model: &str) -> bool {
     [
         "claude-fable-5-2",
@@ -493,8 +433,6 @@ fn claude_has_fallbacks(model: &str) -> bool {
     .contains(&model)
 }
 
-/// モデルの ID から、画面に出す名前を作る。`claude-opus-5-5` なら「Claude Opus 5.5」。
-/// Claude のモデルでなければ、ID のまま。
 pub fn display_name(id: &str) -> String {
     if !id.starts_with("claude-") {
         return id.to_owned();
@@ -503,7 +441,6 @@ pub fn display_name(id: &str) -> String {
     let mut after_number = false;
     for part in id.split('-') {
         let number = !part.is_empty() && part.chars().all(|c| c.is_ascii_digit());
-        // 終わりに付く日付（20251101 など）は出さない
         if number && part.len() == 8 {
             continue;
         }
@@ -522,25 +459,17 @@ pub fn display_name(id: &str) -> String {
     out
 }
 
-/// OpenCode のモデル 1 つ。モデルの一覧（`/v1/models`）から読む。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogModel {
     pub id: String,
-    /// 画面に出す名前。一覧に書いてあるときだけ。
     pub name: Option<String>,
-    /// このアプリから呼べる形式と、そのベース URL。呼べない形式（Gemini など）なら `None`。
     pub api: Option<(Wire, String)>,
-    /// 選べる effort。空なら effort を指定できない。
     pub efforts: Vec<String>,
-    /// ツールを呼べるか。`None` は一覧に書いていない（送ってみて、断られたら外す）。
     pub tools: Option<bool>,
-    /// 画像を読めるか。`None` は一覧に書いていない。
     pub vision: Option<bool>,
-    /// 一度に読める長さ（トークン）。
     pub context: Option<u32>,
 }
 
-/// OpenCode のモデルの一覧を読む。チャット用のモデルだけを残す。
 pub fn parse_catalog(response: &serde_json::Value) -> Result<Vec<CatalogModel>, String> {
     let data = response
         .get("data")
@@ -562,7 +491,6 @@ pub fn parse_catalog(response: &serde_json::Value) -> Result<Vec<CatalogModel>, 
                 .and_then(|a| text(a, "base_url"))
                 .map(|base| (wire, base))
         };
-        // すすめられている形式を先に見る
         let recommended = match model.get("recommended_api").and_then(|r| r.as_str()) {
             Some("messages") => pick("messages", Wire::Messages),
             Some("responses") => pick("responses", Wire::Responses),
@@ -596,7 +524,6 @@ pub fn parse_catalog(response: &serde_json::Value) -> Result<Vec<CatalogModel>, 
     Ok(models)
 }
 
-/// OpenCode の送り先を、モデルの一覧から決める。
 pub fn opencode_endpoint(
     catalog: &[CatalogModel],
     model: &str,
@@ -624,7 +551,6 @@ pub fn opencode_endpoint(
     }
     let mut headers = vec![
         ("authorization", format!("Bearer {key}")),
-        // 会話ごとに同じ値を送る（OpenCode がキャッシュと振り分けに使う）
         ("x-opencode-session", session.to_owned()),
     ];
     let path = match wire {
@@ -640,13 +566,11 @@ pub fn opencode_endpoint(
         url: format!("{}/{path}", base.trim_end_matches('/')),
         headers,
         fallbacks: false,
-        // 互換の API には、ttl のない標準の形（5 分）だけを送る
         prefix_ttl: None,
         plan: false,
     })
 }
 
-/// Claude と ChatGPT の送り先を決める。OpenCode は [`opencode_endpoint`]、Cursor は CLI で呼ぶ。
 pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, String> {
     match provider {
         Provider::Claude => {
@@ -663,8 +587,6 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
                 url: "https://api.anthropic.com/v1/messages".into(),
                 headers,
                 fallbacks,
-                // ツールと最初の指示は会話をまたいで同じ。チャットの合間が 5 分を超えても読めるように
-                // 1 時間残す（書き込みは 5 分より高いが、読むのはふつうの入力よりずっと安い）
                 prefix_ttl: Some(PREFIX_TTL),
                 plan: false,
             })
@@ -696,7 +618,6 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
                 Shape::OpenAi => (Wire::Chat, format!("{}/chat/completions", compat.base)),
                 Shape::Claude => (Wire::Messages, format!("{}/messages", compat.base)),
                 Shape::Gemini => {
-                    // 一覧の「models/gemini-…」の形でも、頭を取った ID でも呼べるようにする
                     let model = model.strip_prefix("models/").unwrap_or(model);
                     (
                         Wire::Gemini,
@@ -716,7 +637,6 @@ pub fn endpoint(provider: Provider, model: &str, key: &str) -> Result<Endpoint, 
     }
 }
 
-/// OpenAI の形のモデルの一覧（`GET …/models`）から、モデルの ID と名前を読む。
 pub fn parse_models(response: &serde_json::Value) -> Result<Vec<(String, Option<String>)>, String> {
     let data = response
         .get("data")
@@ -727,8 +647,6 @@ pub fn parse_models(response: &serde_json::Value) -> Result<Vec<(String, Option<
     Ok(data
         .iter()
         .filter_map(|m| {
-            // ID はサービスが返したまま使う（送るときに、そのサービスが分かる ID にする）。
-            // Gemini は「models/gemini-…」の形で返すので、名前がなければ頭を取ったものを名前にする
             let id = text(m, "id")?;
             let name = text(m, "display_name")
                 .or_else(|| text(m, "name"))
@@ -738,7 +656,6 @@ pub fn parse_models(response: &serde_json::Value) -> Result<Vec<(String, Option<
         .collect())
 }
 
-/// Gemini の形のモデルの一覧（`GET …/models`）から、文章を作れるモデルの ID と名前を読む。
 fn parse_gemini_models(
     response: &serde_json::Value,
 ) -> Result<Vec<(String, Option<String>)>, String> {
@@ -749,7 +666,6 @@ fn parse_gemini_models(
     Ok(models
         .iter()
         .filter(|m| {
-            // 埋め込みだけのモデルなどは出さない。書いていなければ出す
             m.get("supportedGenerationMethods")
                 .and_then(|l| l.as_array())
                 .is_none_or(|l| l.iter().any(|x| x == "generateContent"))
@@ -783,7 +699,6 @@ mod tests {
                 ("x-api-key", "k".to_owned())
             ]
         );
-        // 互換の API には、回し先も ttl も送らない
         assert!(!sent.fallbacks && sent.prefix_ttl.is_none());
         assert_eq!(claude.models_request("").0, "https://c.example/v1/models");
         assert!(Provider::Compat(claude).supports_effort());
@@ -836,7 +751,6 @@ mod tests {
         assert!(gemini.needs_key() && !gemini.is_custom());
         assert!(endpoint(gemini, "", "k").unwrap_err().contains("モデル"));
 
-        // 貼り付けた URL は、ベース URL にそろえる
         let custom = Provider::Compat(Compat::custom(
             3,
             " つて再び戦 ",
@@ -848,9 +762,7 @@ mod tests {
         assert!(custom.is_custom() && !custom.needs_key());
         let sent = endpoint(custom, "m", "").unwrap();
         assert_eq!(sent.url, "http://localhost:4000/v1/chat/completions");
-        // キーがなければ、Authorization を付けない
         assert!(sent.headers.is_empty());
-        // 足した接続先は、名前からは引けない（設定から読む）
         assert_eq!(Provider::parse("custom-3"), None);
         let empty = Provider::Compat(Compat::custom(4, "x", "", Shape::OpenAi));
         assert!(endpoint(empty, "m", "").unwrap_err().contains("URL"));
@@ -890,7 +802,6 @@ mod tests {
             display_name("claude-haiku-4-5-20251001"),
             "Claude Haiku 4.5"
         );
-        // ほかのサービスのモデルは、ID のまま
         assert_eq!(display_name("glm-5.3"), "glm-5.3");
         assert_eq!(display_name(""), "");
     }
@@ -928,14 +839,12 @@ mod tests {
         assert!(claude
             .headers
             .contains(&("anthropic-version", "2026-10-21".into())));
-        // 断られたときの回し先は、対応しているモデルにだけ付ける
         assert!(claude.fallbacks);
         assert!(claude
             .headers
             .contains(&("anthropic-beta", "server-side-fallback-2026-07-01".into())));
         let haiku = endpoint(Provider::Claude, "claude-haiku-5-5", "k").unwrap();
         assert!(!haiku.fallbacks);
-        // ツールと最初の指示のキャッシュは、どのモデルでも 1 時間
         assert_eq!(claude.prefix_ttl, Some("1h"));
         assert_eq!(haiku.prefix_ttl, Some("1h"));
         assert!(!haiku
@@ -987,7 +896,6 @@ mod tests {
         assert_eq!(catalog[0].efforts, ["low", "high", "max"]);
         assert!(catalog[2].efforts.is_empty());
         assert_eq!(catalog[3].api, None);
-        // すすめられている形式で呼べなければ、呼べる形式を使う
         assert_eq!(catalog[4].api, Some((Wire::Messages, "https://m".into())));
         assert!(parse_catalog(&serde_json::json!({"error": "x"})).is_err());
     }
@@ -1008,7 +916,6 @@ mod tests {
 
         let messages = route("claude-haiku-5-5", Effort::Default).unwrap();
         assert_eq!(messages.wire, Wire::Messages);
-        // 互換の API には ttl を送らない
         assert_eq!(messages.prefix_ttl, None);
         assert_eq!(
             messages.url,

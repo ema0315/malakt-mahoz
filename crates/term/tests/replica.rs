@@ -1,11 +1,8 @@
-//! 別のプロセスに置くターミナルの写し。持ち主の中身から始めた写しが、持ち主と同じ画面になるか。
-
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use malakt_term::{Dump, Feed, Key, Options, Out, Terminal};
 
-/// 何もしない写し。`bytes` を流した端末。
 fn replica_of(cols: usize, rows: usize, bytes: &[u8]) -> (Terminal, mpsc::Receiver<Out>) {
     let (tx, rx) = mpsc::channel();
     let tx = Mutex::new(tx);
@@ -17,7 +14,6 @@ fn replica_of(cols: usize, rows: usize, bytes: &[u8]) -> (Terminal, mpsc::Receiv
     let terminal = Terminal::replica(
         &dump,
         move |out| {
-            // 受け取る側が先に終わったテストでは、送れなくてよい
             let _ = tx.lock().unwrap().send(out);
         },
         |_| {},
@@ -25,7 +21,6 @@ fn replica_of(cols: usize, rows: usize, bytes: &[u8]) -> (Terminal, mpsc::Receiv
     (terminal, rx)
 }
 
-/// 2 つの画面が同じ。違えば、最初に違うマスを出す。
 fn same(b: &malakt_term::Snapshot, a: &malakt_term::Snapshot) {
     if let Some(at) =
         (0..a.cells.len().max(b.cells.len())).find(|&ix| a.cells.get(ix) != b.cells.get(ix))
@@ -42,7 +37,6 @@ fn same(b: &malakt_term::Snapshot, a: &malakt_term::Snapshot) {
     assert_eq!(b, a);
 }
 
-/// `a` の今の中身から始めた写しが、`a` と同じ画面・さかのぼった中身・モードになる。
 fn same_after_dump(a: &Terminal) -> Terminal {
     let dump = a.dump();
     let (b, _) = replica_of(dump.cols, dump.rows, &dump.bytes);
@@ -65,29 +59,22 @@ fn same_after_dump(a: &Terminal) -> Terminal {
 #[test]
 fn a_replica_started_from_a_dump_shows_the_same_screen() {
     let mut out = String::new();
-    // さかのぼれる行（画面より多い行）
     for n in 0..30 {
         out.push_str(&format!("行 {n}\r\n"));
     }
-    // 色とスタイル
     out.push_str("\x1b[1;31mりこの憲\x1b[0m \x1b[2;3;4mび詔勅を排除する\x1b[0m\r\n");
     out.push_str("\x1b[38;5;208m256色\x1b[48;2;10;20;30m RGB の背景 \x1b[0m\x1b[7m本国\x1b[0m\r\n");
     out.push_str(
         "\x1b[4:3;58;2;255;0;0m全と\x1b[0m \x1b[21mれを\x1b[0m \x1b[9m取り消し\x1b[0m\r\n",
     );
-    // 折り返す長い行と、行末に入らない全角
     out.push_str("0123456789012345678本国民は恒久の平和を念願し人間\r\n");
-    // 結合文字とリンク
     out.push_str(
         "か\u{3099}れ\u{3099} \x1b]8;;https://ij8nrifm.example/\x1b\\リンク\x1b]8;;\x1b\\ がこ\r\n",
     );
-    // 背景の色で消した行
     out.push_str("\x1b[44m\x1b[K\x1b[0m\r\n");
-    // カーソルを途中に置き、このあと書く色を決め、モードを変える
     out.push_str("\x1b[3;5H\x1b[32m\x1b[?2004h\x1b[?1h\x1b[?1002h\x1b[?1006h\x1b[5 q");
     let (a, _) = replica_of(20, 8, out.as_bytes());
     let b = same_after_dump(&a);
-    // このあとに書いた文字も、同じ場所に同じ色で出る
     for t in [&a, &b] {
         t.feed(Feed::Bytes("福利は".as_bytes()));
     }
@@ -140,11 +127,9 @@ fn a_replica_sends_what_is_typed_and_its_size_to_the_owner() {
             },
         ]
     );
-    // 大きさは、持ち主が変えた知らせが届いてから変わる
     assert_eq!(b.snapshot().cols, 20);
     b.feed(Feed::Resize { cols: 30, rows: 6 });
     assert_eq!((b.snapshot().cols, b.snapshot().rows), (30, 6));
-    // 写しは、プログラムへの答え（カーソルの場所など）を持ち主に任せる
     b.feed(Feed::Bytes(b"\x1b[6n"));
     assert!(out.try_iter().next().is_none());
 }
@@ -154,7 +139,6 @@ fn a_replica_that_drifted_is_found_and_restarted() {
     let (a, _) = replica_of(20, 5, b"hello");
     let dump = a.dump();
     let (b, _) = replica_of(dump.cols, dump.rows, &dump.bytes);
-    // 写しだけが、続きの一部を受け取りそこねた
     a.feed(Feed::Bytes(b" world"));
     assert_ne!(b.check(), a.check());
     b.restart(&a.dump());
@@ -162,7 +146,6 @@ fn a_replica_that_drifted_is_found_and_restarted() {
     assert_eq!(b.snapshot(), a.snapshot());
 }
 
-/// 持ち主から写しへ届いたもの（テストでは同じプロセスの中で渡す）。
 enum Got {
     Bytes(Vec<u8>),
     Resize(usize, usize),
@@ -182,8 +165,6 @@ fn give(replica: &Terminal, got: Got) {
     }
 }
 
-/// 持ち主の本物のシェルの出力を写しに流すと、写しも同じ画面になる。写しで打ったものは
-/// 持ち主のシェルに届き、写しで変えた大きさは持ち主のシェルの大きさになる。
 #[cfg(unix)]
 #[test]
 fn a_replica_follows_a_real_shell_and_types_into_it() {
@@ -200,14 +181,12 @@ fn a_replica_follows_a_real_shell_and_types_into_it() {
         ..Default::default()
     };
     let owner = Arc::new(Terminal::spawn(&options, |_| {}).unwrap());
-    // シェルが書き始めてから写しをつなぐ（つないだ切れ目でずれても、比べて直せる）
     std::thread::sleep(Duration::from_millis(200));
     let (feeds, got) = mpsc::channel();
     let feeds = Arc::new(Mutex::new(feeds));
     let tap = || {
         let feeds = feeds.clone();
         move |feed: Feed<'_>| {
-            // 受け取る側が先に終わったテストでは、送れなくてよい
             let _ = feeds.lock().unwrap().send(owned(feed));
         }
     };
@@ -235,7 +214,6 @@ fn a_replica_follows_a_real_shell_and_types_into_it() {
                 return;
             }
             if started.elapsed() > Duration::from_secs(3) && replica.check() != owner.check() {
-                // ずれたら、持ち主の中身から始め直す（アプリでも、落ち着いたときに比べて直す）
                 owner.watch(7, |d| replica.restart(&d), tap());
             }
             assert!(

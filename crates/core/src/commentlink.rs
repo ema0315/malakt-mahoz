@@ -1,26 +1,18 @@
-//! コメントへのリンク。AI bot の入力欄に貼ると、そのコメントを添える。開くと、そのタスクの詳細でコメントを出す。
-
-/// リンクの頭。この後ろにコメントの ID が続く。
 pub const PREFIX: &str = "malakt-mahoz://comment/";
 
-/// コメントへのリンク。
 pub fn url(comment_id: &str) -> String {
     format!("{PREFIX}{comment_id}")
 }
 
-/// 文章の中のリンクが指すコメントの ID。出てきた順で、同じものは 1 回だけ。
 pub fn find(text: &str) -> Vec<&str> {
     crate::tasklink::find_ids(PREFIX, text)
 }
 
-/// リンクが指すコメントの ID。コメントへのリンクでなければ `None`。
 pub fn id_of(url: &str) -> Option<&str> {
     let id = url.strip_prefix(PREFIX)?;
     (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric())).then_some(id)
 }
 
-/// 添えたコメントのチップに出す名前。本文の最初の行を `LABEL_CHARS` 文字まで。本文がなければ「コメント」。
-/// 本文のタスクへのリンクは、詳細ではカードで出るので名前に入れない。
 pub fn label(body: &str) -> String {
     let body = crate::tasklink::strip(body);
     let line = body
@@ -39,7 +31,6 @@ pub fn label(body: &str) -> String {
     out
 }
 
-/// チップに出す本文の頭の文字数。
 const LABEL_CHARS: usize = 30;
 
 #[cfg(test)]
@@ -53,7 +44,6 @@ mod tests {
         assert_eq!(a, "malakt-mahoz://comment/01ABC");
         let text = format!("{a}\n{b} と {a}、タスクは {}", crate::tasklink::url("01T"));
         assert_eq!(find(&text), ["01ABC", "01XYZ"]);
-        // タスクやワークスペースのリンクとは混ざらない
         assert_eq!(crate::tasklink::find(&text), ["01T"]);
         assert!(crate::wslink::find(&text).is_empty());
         assert!(find("malakt-mahoz://comment/ だけ").is_empty());

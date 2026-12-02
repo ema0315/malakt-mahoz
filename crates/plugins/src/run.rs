@@ -1,24 +1,3 @@
-//! プラグインの WASM を動かす（Extism）。
-//!
-//! プラグインが出す関数は 4 つで、使うものだけを出せばよい。
-//!
-//! - `command`: メニューのコマンド。入力は [`Request`] の JSON、出力は [`Outcome`] の JSON
-//! - `field`: タスクの詳細の欄。入力は `{"field", "task_id", "settings"}`、出力は `{"markdown"}`（[`field_markdown`]）
-//! - `column`: 一覧の列。入力は `{"column", "task_ids", "settings"}`、出力は `{"values": {ID: 文字}}`（[`column_values`]）
-//! - `tool`: AI と MCP のツール。入力は `{"tool", "args", "settings"}`、出力はそのまま結果として返す
-//!
-//! `settings` は、設定の「プラグイン」で決めた値（[`crate::Manifest::values`]）。
-//! プラグインからアプリを操作するのは、ホストの関数 `call_tool` だけ。
-//! 入力は `{"name": "<ツール>", "args": {…}}`、返事は `{"ok": <結果>}` か `{"error": "<文>"}`。
-//! ツールは MCP と同じもの（api/data.tsp）で、使えるかどうかはアプリが権限で決める。
-//!
-//! ファイルとネットワークには触れられない。WASI は付ける（TinyGo や JavaScript の PDK が使う）が、
-//! フォルダーを渡さず、ネットワークも許さないので、使えるのは時計と乱数くらい。HTTP の関数は付けない
-//! （extism の http の機能を入れていない）。1 回の呼び出しは
-//! [`TIMEOUT`] とメモリ [`MEMORY_PAGES`] までで、超えたら止める。時間は、プラグインが `call_tool` で
-//! アプリの返事を待っている間を数えない（[`Budget`]）。コンパイルしたもののキャッシュは
-//! ディスクに置かない。
-
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -29,22 +8,14 @@ use serde_json::{json, Value};
 use crate::discover::{self, Found};
 use crate::manifest;
 
-/// 1 回のコマンドにかけられる時間（アプリのツールの返事を待つ間は数えない）。
 pub const TIMEOUT: Duration = Duration::from_secs(5);
-/// 使えるメモリ（64 KiB のページの数）。1024 で 64 MiB。
 pub const MEMORY_PAGES: u32 = 1024;
-/// メニューのコマンドで呼ぶ関数。
 pub const EXPORT: &str = "command";
-/// タスクの詳細の欄で呼ぶ関数。
 pub const EXPORT_FIELD: &str = "field";
-/// 一覧の列で呼ぶ関数。
 pub const EXPORT_COLUMN: &str = "column";
-/// AI と MCP のツールで呼ぶ関数。
 pub const EXPORT_TOOL: &str = "tool";
-/// アプリを操作するホストの関数。
 pub const HOST_CALL_TOOL: &str = "call_tool";
 
-/// コマンドを呼ぶときにプラグインへ渡すもの。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Request {
     pub command: String,
@@ -52,23 +23,17 @@ pub struct Request {
     pub task_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
-    /// 設定の値
     pub settings: Value,
 }
 
-/// コマンドの結果。どれも省ける。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Outcome {
-    /// 画面に出す知らせ（数秒で消える）
     pub notice: Option<String>,
-    /// クリップボードに入れる文字
     pub copy: Option<String>,
 }
 
-/// プラグインから呼ばれたツールを実行するもの。結果は AI に渡すのと同じ JSON の文字列。
 pub type CallTool = Box<dyn FnMut(&str, &Value) -> Result<String, String> + Send>;
 
-/// 結果の文字の上限。
 const MAX_OUTCOME_CHARS: usize = 100_000;
 
 pub fn outcome(text: &str) -> Result<Outcome, String> {
@@ -118,7 +83,6 @@ fn call_tool(
                     .lock()
                     .map_err(|_| extism::Error::msg("call_tool を呼べません"))?;
                 match call(name, &args) {
-                    // ツールの結果は JSON の文字列。JSON でなければ文字列のまま渡す
                     Ok(text) => {
                         json!({"ok": serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text))})
                     }
@@ -134,7 +98,6 @@ fn call_tool(
     Ok(())
 }
 
-/// 欄の出力を読む。空なら欄を出さない。
 pub fn field_markdown(text: &str) -> Result<Option<String>, String> {
     if text.trim().is_empty() {
         return Ok(None);
@@ -158,10 +121,8 @@ pub fn field_markdown(text: &str) -> Result<Option<String>, String> {
     }
 }
 
-/// 列の 1 つの欄の文字の上限。
 const MAX_CELL_CHARS: usize = 200;
 
-/// 列の出力を読む。タスクの ID ごとの文字。
 pub fn column_values(text: &str) -> Result<std::collections::BTreeMap<String, String>, String> {
     if text.trim().is_empty() {
         return Ok(Default::default());
@@ -206,10 +167,8 @@ pub fn column_values(text: &str) -> Result<std::collections::BTreeMap<String, St
     Ok(out)
 }
 
-/// ツールの結果の文字の上限。
 const MAX_TOOL_CHARS: usize = 400_000;
 
-/// ツールの出力を、AI に返す文字にする。空なら `{}`。
 pub fn tool_result(text: &str) -> Result<String, String> {
     if text.chars().count() > MAX_TOOL_CHARS {
         return Err(format!("結果が長すぎます（{MAX_TOOL_CHARS} 文字まで）"));
@@ -221,7 +180,6 @@ pub fn tool_result(text: &str) -> Result<String, String> {
     })
 }
 
-/// コマンドを 1 回実行する。`approved` は承認したときのハッシュ。ファイルがそのあとで変わっていれば動かさない。
 pub fn run_command(
     found: &Found,
     approved: &str,
@@ -232,8 +190,6 @@ pub fn run_command(
     outcome(&run_export(found, approved, EXPORT, &input, call)?)
 }
 
-/// WASM の関数 `export` を 1 回呼び、出力の文字を返す。`approved` は承認したときのハッシュ。
-/// ファイルがそのあとで変わっていれば動かさない。
 pub fn run_export(
     found: &Found,
     approved: &str,
@@ -251,7 +207,6 @@ pub fn run_export(
     call_wasm(wasm, export, input, call, TIMEOUT)
 }
 
-/// WASM の `export` を呼ぶ。プラグインが自分で動いた時間が `limit` を超えたら止める（"timeout"）。
 fn call_wasm(
     wasm: Vec<u8>,
     export: &str,
@@ -260,7 +215,6 @@ fn call_wasm(
     limit: Duration,
 ) -> Result<String, String> {
     let budget = Arc::new(Budget::new(limit));
-    // アプリの返事を待つ間（画面のスレッドが忙しい、テストで時計を進めていない）は、時間を止める
     let paused = budget.clone();
     let call: CallTool = Box::new(move |name, args| {
         paused.pause();
@@ -292,14 +246,12 @@ fn call_wasm(
         .map(str::to_owned)
         .map_err(|e| format!("{e}"));
     budget.finish();
-    // 測るスレッドは、終わりの印を見てすぐ抜ける。止まっていても結果は変わらない
     if watch.join().is_err() {
         return Err("プラグインの時間を測るスレッドが止まりました".into());
     }
     result
 }
 
-/// プラグインが自分で動いた時間。`call_tool` でアプリの返事を待つ間は数えない。
 struct Budget {
     limit: Duration,
     state: Mutex<Spent>,
@@ -308,9 +260,7 @@ struct Budget {
 
 #[derive(Default)]
 struct Spent {
-    /// 止めるまでに数えた時間
     used: Duration,
-    /// 数えている途中なら、数え始めた時刻
     since: Option<Instant>,
     done: bool,
 }
@@ -324,8 +274,6 @@ impl Spent {
     }
 }
 
-/// 上限を超えたあと、止める知らせを送り直す間隔。呼び出しが始まる前に送った知らせは
-/// 届かない（extism が呼び出しを覚える前）ので、終わるまで送り続ける。
 const CANCEL_AGAIN: Duration = Duration::from_millis(50);
 
 impl Budget {
@@ -360,7 +308,6 @@ impl Budget {
         self.changed.notify_all();
     }
 
-    /// 終わるまで見張り、上限を超えたら `cancel` を呼ぶ（終わるまで間を置いて呼び直す）。
     fn watch(&self, cancel: impl Fn() -> bool) {
         let mut spent = self.lock();
         loop {
@@ -369,7 +316,6 @@ impl Budget {
             }
             let used = spent.at(Instant::now());
             let wait = if used >= self.limit {
-                // 送れなければ（extism の時計がもうない）、止める手段がない
                 if !cancel() {
                     return;
                 }
@@ -377,7 +323,6 @@ impl Budget {
             } else if spent.since.is_some() {
                 self.limit - used
             } else {
-                // 待っている間は時間が進まない。再開か終わりの知らせで起きる
                 self.limit
             };
             spent = self
@@ -389,8 +334,6 @@ impl Budget {
     }
 }
 
-/// [`run_export`] を別のスレッドで動かし、プラグインが呼んだツールは、呼んだこのスレッドで
-/// `serve` に実行させる。データベースを持つ側（MCP のサーバーなど）が、同じスレッドのまま使う。
 pub fn run_here(
     found: &Found,
     approved: &str,
@@ -422,14 +365,12 @@ pub fn run_here(
                     .map_err(|_| "呼んだ側が止まりました".to_owned())?
             });
             let result = run_export(&found, &approved, export, &input, call);
-            // 呼んだ側がもう待っていなければ、返す先がない
             let _ = tx.send(Msg::Done(result));
         })
         .map_err(|e| format!("プラグインを動かすスレッドを作れませんでした: {e}"))?;
     loop {
         match rx.recv() {
             Ok(Msg::Call(name, args, reply)) => {
-                // プラグインのスレッドが先に終わっていたら、返す先がない
                 let _ = reply.send(serve(&name, &args));
             }
             Ok(Msg::Done(result)) => return result,
@@ -444,7 +385,6 @@ mod tests {
 
     use std::sync::{Arc, Mutex};
 
-    /// 見本のプラグイン（examples/plugins/task-markdown）
     fn example() -> Found {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/plugins/task-markdown");
@@ -571,7 +511,6 @@ mod tests {
             field_markdown(&text).unwrap().as_deref(),
             Some("■■■■■□□□□□ **1 / 2** 件が完了")
         );
-        // 設定の印で描く
         let text = run_export(
             &found,
             &found.hash,
@@ -584,7 +523,6 @@ mod tests {
             field_markdown(&text).unwrap().as_deref(),
             Some("●●●●●○○○○○ **1 / 2** 件が完了")
         );
-        // サブタスクがなければ、欄を出さない
         let text = run_export(
             &found,
             &found.hash,
@@ -606,7 +544,6 @@ mod tests {
             column_values(&text).unwrap(),
             [("t1".to_owned(), "1/2".to_owned())].into()
         );
-        // 設定で期限を外す
         let text = run_export(
             &found,
             &found.hash,
@@ -680,7 +617,6 @@ mod tests {
         assert!(outcome(r#"{"open": "x"}"#).unwrap_err().contains("open"));
     }
 
-    /// 止まらないプラグインは、上限で止まり "timeout" になる。
     #[test]
     fn a_plugin_that_never_returns_is_stopped() {
         let wat =
@@ -703,8 +639,6 @@ mod tests {
         );
     }
 
-    /// アプリがツールの返事に時間をかけても（画面のスレッドが忙しいなど）、プラグインの時間には
-    /// 数えず、止めない。
     #[test]
     fn waiting_for_the_app_is_not_counted() {
         let found = example();
@@ -740,7 +674,6 @@ mod tests {
             spent.at(start + Duration::from_secs(2)),
             Duration::from_secs(2)
         );
-        // 2 秒で止め、3 秒待ってから再開
         spent.used = Duration::from_secs(2);
         spent.since = None;
         assert_eq!(

@@ -1,27 +1,14 @@
-//! 単純なタイマー。カウントダウン（決めた時間から 0 まで）とストップウォッチ（0 から数える）。
-//!
-//! 状態は設定（[`STATE_KEY`]）に JSON で置く。アプリの画面、AI bot、MCP のどこから動かしても
-//! 同じ状態を読み書きし、アプリを閉じても続きから戻る。カウントダウンの時刻が来たら、次に読んだときに
-//! 止めて（[`Timer::advance`]）、通知（[`crate::notice`] の [`NoticeKind::Timer`]）を 1 回作る。
-//!
-//! 設定の表は元に戻す相手にしないので、タイマーの操作も元に戻す段にならない。
-
 use serde::{Deserialize, Serialize};
 
 use crate::notice::{self, NoticeKind};
 use crate::{Error, Result, Store};
 
-/// 状態を置く設定の名前。
 pub const STATE_KEY: &str = "timer.state";
-/// カウントダウンの長さの範囲（秒）。上は 99:59:59。
 pub const MIN_SECS: i64 = 1;
 pub const MAX_SECS: i64 = 100 * 3600 - 1;
-/// 最初のカウントダウンの長さ（秒）。
 pub const DEFAULT_SECS: i64 = 5 * 60;
-/// ストップウォッチで数える上限（ミリ秒）。
 pub const STOPWATCH_MAX_MS: i64 = (MAX_SECS + 1) * 1000 - 1;
 
-/// どちらで測るか。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
@@ -52,14 +39,11 @@ impl Mode {
     }
 }
 
-/// 今どうなっているか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Run {
-    /// 始める前。
     Ready,
     Running,
     Paused,
-    /// カウントダウンが 0 になって止まった。
     Done,
 }
 
@@ -74,22 +58,15 @@ impl Run {
     }
 }
 
-/// タイマーの状態。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Timer {
     pub mode: Mode,
-    /// カウントダウンの長さ（秒）。
     pub length: i64,
-    /// 動いているなら、動かし始めた時刻（UNIX ミリ秒）。
     pub since: Option<i64>,
-    /// `since` より前に進んだ分（ミリ秒）。
     pub elapsed: i64,
-    /// カウントダウンが 0 になって止まっている。
     pub done: bool,
-    /// 時刻が来て終わったカウントダウンの数。画面はこれが増えたら知らせる。
     pub ended: u64,
-    /// 最後に終わった時刻（UNIX ミリ秒）。
     pub ended_at: Option<i64>,
 }
 
@@ -107,19 +84,13 @@ impl Default for Timer {
     }
 }
 
-/// タイマーへの操作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
-    /// 始める。一時停止していれば続きから、終わっていれば最初から。
     Start,
     Pause,
-    /// 止めて、最初に戻す。
     Reset,
-    /// カウントダウンの長さ（秒）を決めて、最初に戻す。
     SetLength(i64),
-    /// カウントダウンの長さに足す（秒）。動いていれば、そのまま続く。
     Add(i64),
-    /// カウントダウンとストップウォッチを切り替える。最初に戻す。
     SetMode(Mode),
 }
 
@@ -147,18 +118,15 @@ impl Timer {
         }
     }
 
-    /// 進んだ時間（ミリ秒）。
     pub fn elapsed_ms(&self, now: i64) -> i64 {
         let running = self.since.map_or(0, |since| (now - since).max(0));
         (self.elapsed + running).min(self.cap())
     }
 
-    /// カウントダウンの残り時間（ミリ秒）。
     pub fn remaining_ms(&self, now: i64) -> i64 {
         (self.length * 1000 - self.elapsed_ms(now)).max(0)
     }
 
-    /// 画面に出す時間（ミリ秒）。カウントダウンは残り、ストップウォッチは進んだ時間。
     pub fn shown_ms(&self, now: i64) -> i64 {
         match self.mode {
             Mode::Countdown => self.remaining_ms(now),
@@ -166,7 +134,6 @@ impl Timer {
         }
     }
 
-    /// 画面に出す時間の文字（「04:59」「1:05:00」）。
     pub fn label(&self, now: i64) -> String {
         match self.mode {
             Mode::Countdown => crate::pomodoro::clock_label(self.remaining_ms(now)),
@@ -174,7 +141,6 @@ impl Timer {
         }
     }
 
-    /// 輪に出す割合（0〜1）。カウントダウンは進んだ割合、ストップウォッチは 1 分で 1 周。
     pub fn progress(&self, now: i64) -> f32 {
         let elapsed = self.elapsed_ms(now);
         match self.mode {
@@ -186,7 +152,6 @@ impl Timer {
         }
     }
 
-    /// カウントダウンの時刻が来ていたら止める。止めたら `true`。
     pub fn advance(&mut self, now: i64) -> bool {
         let Some(since) = self.since else {
             return false;
@@ -226,7 +191,6 @@ impl Timer {
         self.done = false;
     }
 
-    /// 操作する。`now` は今の時刻（UNIX ミリ秒）。
     pub fn apply(&mut self, op: Op, now: i64) -> Result<()> {
         match op {
             Op::Start => self.start(now),
@@ -250,11 +214,9 @@ impl Timer {
                 }
                 let length = (self.length + secs).min(MAX_SECS);
                 if self.done {
-                    // 終わったあとに足したら、足した分を残して一時停止にする
                     self.done = false;
                     self.elapsed = self.length * 1000;
                 }
-                // 動いていれば、そのまま数え続ける
                 self.length = length;
             }
             Op::SetMode(mode) => {
@@ -268,7 +230,6 @@ impl Timer {
     }
 }
 
-/// カウントダウンの長さを確かめる。
 pub fn check_length(secs: i64) -> Result<()> {
     if (MIN_SECS..=MAX_SECS).contains(&secs) {
         Ok(())
@@ -279,7 +240,6 @@ pub fn check_length(secs: i64) -> Result<()> {
     }
 }
 
-/// ストップウォッチの時間を「04:59」（1 時間以上は「1:05:00」）の形で書く。秒は切り捨てる。
 pub fn stopwatch_label(ms: i64) -> String {
     let total = ms.max(0) / 1000;
     let (h, m, s) = (total / 3600, total / 60 % 60, total % 60);
@@ -290,7 +250,6 @@ pub fn stopwatch_label(ms: i64) -> String {
     }
 }
 
-/// 長さ（秒）を「1 時間 5 分 30 秒」のように書く。
 pub fn length_label(secs: i64) -> String {
     let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
     let mut parts = Vec::new();
@@ -306,8 +265,6 @@ pub fn length_label(secs: i64) -> String {
     parts.join(" ")
 }
 
-/// 入力した長さを読む。数字だけなら分、「1:30」は分と秒、「1:00:00」は時・分・秒。
-/// 「1時間30分」「90秒」「5分」のようにも書ける。全角の数字とコロンも読む。
 pub fn parse_length(text: &str) -> Option<i64> {
     let text: String = text
         .trim()
@@ -340,7 +297,6 @@ pub fn parse_length(text: &str) -> Option<i64> {
     if let Some(minutes) = number(&text) {
         return minutes.checked_mul(60);
     }
-    // 「1時間30分」「90秒」
     let mut total = 0i64;
     let mut digits = String::new();
     let mut rest = text.as_str();
@@ -370,7 +326,6 @@ pub fn parse_length(text: &str) -> Option<i64> {
 }
 
 impl Store {
-    /// 保存してあるタイマー（時刻が来たカウントダウンは止めていない）。
     pub fn timer_state(&self) -> Result<Timer> {
         match self.setting(STATE_KEY)? {
             Some(text) => Ok(serde_json::from_str(&text)?),
@@ -378,12 +333,10 @@ impl Store {
         }
     }
 
-    /// 今のタイマー。時刻が来たカウントダウンは止めて、通知を作る。
     pub fn timer_now(&mut self, now: i64) -> Result<Timer> {
         self.timer_apply(None, now)
     }
 
-    /// タイマーを操作する。先に時刻が来たカウントダウンを止める。
     pub fn timer(&mut self, op: Op, now: i64) -> Result<Timer> {
         self.timer_apply(Some(op), now)
     }
@@ -442,7 +395,6 @@ mod tests {
             (Run::Done, 1, Some(160_000))
         );
         assert_eq!(t.label(200_000), "00:00");
-        // もう一度始めると、最初から
         t.apply(Op::Start, 200_000).unwrap();
         assert_eq!(t.label(200_000), "01:30");
         t.apply(Op::Reset, 210_000).unwrap();
@@ -455,12 +407,10 @@ mod tests {
         t.apply(Op::SetLength(60), 0).unwrap();
         t.apply(Op::Start, 0).unwrap();
         t.apply(Op::Add(60), 30_000).unwrap();
-        // 動いている間に足しても、止まらずに数え続ける
         assert_eq!(t.run(), Run::Running);
         assert_eq!(t.label(30_000), "01:30");
         assert!(!t.advance(119_000));
         assert!(t.advance(120_000));
-        // 終わったあとに足すと、足した分が残って一時停止になる
         t.apply(Op::Add(60), 130_000).unwrap();
         assert_eq!((t.run(), t.label(130_000)), (Run::Paused, "01:00".into()));
         t.apply(Op::Start, 130_000).unwrap();
@@ -511,7 +461,6 @@ mod tests {
         assert!(s.notices(10).unwrap().is_empty());
         let t = s.timer_now(61_000).unwrap();
         assert_eq!((t.run(), t.ended), (Run::Done, 1));
-        // 読み直しても、通知は 1 回だけ
         s.timer_now(62_000).unwrap();
         let notices = s.notices(10).unwrap();
         assert_eq!(notices.len(), 1);
@@ -521,7 +470,6 @@ mod tests {
         assert_eq!(notices[0].excerpt, "1 分");
         assert_eq!(notices[0].created_at, 60_000);
         assert_eq!(s.undelivered_notices().unwrap().len(), 1);
-        // 止めたあとの操作は、通知を作らない
         s.timer(Op::Reset, 70_000).unwrap();
         assert_eq!(s.notices(10).unwrap().len(), 1);
         assert!(s.timer(Op::SetLength(0), 0).is_err());

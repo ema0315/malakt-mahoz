@@ -1,9 +1,3 @@
-//! Notion の「Markdown & CSV」のエクスポート（zip）。
-//!
-//! 中身は、データベースごとの CSV（`名前 <32 桁>.csv` と、フィルターなしの `名前 <32 桁>_all.csv`）と、
-//! 1 行 1 ページの Markdown（`タイトル <32 桁>.md`）。大きいエクスポートは、zip の中に
-//! `…-Part-1.zip` のような zip がさらに入っている。
-
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 
@@ -14,12 +8,9 @@ use super::{csv, problems_error, Batch, Source};
 use crate::text::normalize;
 use crate::{Error, Result};
 
-/// zip の中の 1 つのファイルの上限。
 const MAX_ENTRY: u64 = 64 * 1024 * 1024;
-/// zip の中の zip を開く深さ。
 const MAX_DEPTH: usize = 2;
 
-/// 文字列の中の、Notion のページの ID（32 桁の 16 進数、ハイフンありも）。最後に出てきたもの。
 pub fn page_id(s: &str) -> Option<String> {
     let chars: Vec<char> = s.chars().collect();
     let mut found = None;
@@ -48,7 +39,6 @@ pub fn page_id(s: &str) -> Option<String> {
     found
 }
 
-/// ページの URL。
 pub fn page_url(id: &str) -> String {
     format!("https://www.notion.so/{id}")
 }
@@ -59,7 +49,6 @@ struct Page {
     body: String,
 }
 
-/// `タイトル <32 桁>.md` から、タイトルと ID。
 fn split_name(file: &str) -> Option<(String, String)> {
     let stem = file.rsplit('/').next()?.strip_suffix(".md")?;
     let (title, id) = stem.rsplit_once(' ')?;
@@ -67,7 +56,6 @@ fn split_name(file: &str) -> Option<(String, String)> {
     Some((title.trim().to_owned(), id))
 }
 
-/// Markdown のページから、見出し（タイトル）とプロパティの行を除いた本文。
 fn page_body(text: &str) -> String {
     let text = normalize(text);
     let mut lines = text.lines().peekable();
@@ -77,7 +65,6 @@ fn page_body(text: &str) -> String {
     while lines.peek().is_some_and(|l| l.trim().is_empty()) {
         lines.next();
     }
-    // プロパティは `名前: 値` の行のかたまり
     let mut rest: Vec<&str> = lines.collect();
     let props = rest
         .iter()
@@ -137,7 +124,6 @@ fn collect(bytes: &[u8], depth: usize, files: &mut Files) -> Result<()> {
     Ok(())
 }
 
-/// Notion の zip を読む。データベースが いくつあっても、全部の行を取り込む。
 pub fn read_zip(bytes: &[u8], name: &str) -> Result<Batch> {
     let mut files = Files {
         csvs: Vec::new(),
@@ -145,7 +131,6 @@ pub fn read_zip(bytes: &[u8], name: &str) -> Result<Batch> {
     };
     collect(bytes, 0, &mut files)
         .map_err(|e| Error::Invalid(format!("「{name}」を zip として読めませんでした: {e}")))?;
-    // `_all.csv` があるデータベースは、フィルターのかかった方を読まない
     let all: Vec<String> = files
         .csvs
         .iter()
@@ -163,7 +148,6 @@ pub fn read_zip(bytes: &[u8], name: &str) -> Result<Batch> {
             "「{name}」はページだけのエクスポートです。データベースを開いて書き出してください"
         )));
     }
-    // タイトルごとのページ。同じタイトルのページが複数あれば、行の順で割り当てる
     let mut by_title: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, p) in files.pages.iter().enumerate() {
         by_title
@@ -185,7 +169,6 @@ pub fn read_zip(bytes: &[u8], name: &str) -> Result<Batch> {
         let table = csv::parse(&text);
         let short = csv_name.rsplit('/').next().unwrap_or(csv_name);
         let mut page = |title: &str, _line: usize| {
-            // Notion はファイル名に使えない文字を除いたり、長いタイトルを切ったりする
             let key = crate::text::normalize_line(title);
             let candidates = by_title.get(&key).or_else(|| {
                 let cut: String = key

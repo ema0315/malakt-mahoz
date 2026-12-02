@@ -1,10 +1,3 @@
-//! アプリの画面と設定を、AI bot から操作するためのツール。
-//!
-//! データベースだけで済む操作（タスク、ワークスペース、担当者、コメントなど）は
-//! `malakt_ai::tools` にあり、MCP でつなぐ外のエージェントにも同じものを出す。
-//! ここにあるのは、画面（今見ている場所、一覧の並び、パネル、ペイン）と、
-//! カスタマイズ、AI の設定、ロック、エクスポートのように、アプリの中でしかできない操作。
-
 use gpui_kit::*;
 use malakt_ai::api::{self, Group};
 use malakt_ai::wire::ToolDef;
@@ -21,12 +14,10 @@ fn mark(name: &str, pick: fn(&api::Tool) -> bool) -> bool {
     api::tool(Group::App, name).is_some_and(pick)
 }
 
-/// 画面を動かすツールか（api/app.tsp の `@view`）。メインのウィンドウで実行する。
 pub fn is_view_tool(name: &str) -> bool {
     mark(name, |t| t.view)
 }
 
-/// AI の設定を変えるツールか（api/app.tsp の `@session`）。チャットで実行する。
 pub fn is_session_tool(name: &str) -> bool {
     mark(name, |t| t.session)
 }
@@ -129,13 +120,10 @@ fn names<T>(table: &[(&'static str, T)]) -> Vec<&'static str> {
     table.iter().map(|(k, _)| *k).collect()
 }
 
-/// AI に見せる、アプリのツールの一覧。定義は api/app.tsp。
 pub fn definitions() -> Vec<ToolDef> {
     api::definitions(Group::App)
 }
 
-/// 実行の前にユーザーの確認が要るか。
-/// いつも確認するもの（`@confirm`）は api/app.tsp に、中身で決まるものはここに書く。
 pub fn needs_confirmation(name: &str, args: &Value) -> bool {
     if mark(name, |t| t.confirm) {
         return true;
@@ -147,7 +135,6 @@ pub fn needs_confirmation(name: &str, args: &Value) -> bool {
     }
 }
 
-/// 確認に出す文。
 pub fn confirmation_text(name: &str, args: &Value) -> String {
     let arg = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
     match name {
@@ -167,7 +154,6 @@ pub fn confirmation_text(name: &str, args: &Value) -> String {
     }
 }
 
-/// 画面に出す、ツールの呼び出しの短い説明。アプリのツールでなければ `None`。
 pub fn summary(name: &str, args: &Value) -> Option<String> {
     let arg = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
     Some(match name {
@@ -267,7 +253,6 @@ fn bool_arg(args: &Value, key: &str) -> Result<Option<bool>, String> {
     }
 }
 
-/// 数か null。null は `Some(None)`。
 fn width_arg(args: &Value, key: &str, min: f32, max: f32) -> Result<Option<Option<f32>>, String> {
     match args.get(key) {
         None => Ok(None),
@@ -291,19 +276,12 @@ fn required<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("{key} が必要です"))
 }
 
-// ---- どのウィンドウで動かすか ----
-
-/// 開いているメインのウィンドウ。AI の操作は、いちばん最近使ったものに届く。
 #[derive(Default)]
 struct Views {
     list: Vec<(AnyWindowHandle, WeakEntity<MainView>)>,
-    /// このプロセスのタスクの画面のウィンドウを、最後に使った回（[`Views::tick`] の値）。
     local_at: u64,
-    /// 別のプロセスのタスクの画面のウィンドウを最後に使ったときの、そのプロセスと回（親）。
     remote: Option<(u64, u64)>,
-    /// 使った順を比べるための数。
     tick: u64,
-    /// 別のプロセスに頼んで、答えを待っている画面のツール（親）。番号ごとの、頼んだプロセスと答えの送り先。
     pending: HashMap<u64, (u64, ViewAnswer)>,
     next: u64,
 }
@@ -312,8 +290,6 @@ type ViewAnswer = async_channel::Sender<Result<String, String>>;
 
 impl Global for Views {}
 
-/// メインのウィンドウを登録する。手前に出たときにも呼び、いちばん後ろを最近のものにする。
-/// 別のプロセスのウィンドウなら、親にも知らせる（AI の画面の操作が、そのウィンドウに届くように）。
 pub fn register(window: AnyWindowHandle, view: WeakEntity<MainView>, cx: &mut App) {
     let views = cx.default_global::<Views>();
     views
@@ -327,7 +303,6 @@ pub fn register(window: AnyWindowHandle, view: WeakEntity<MainView>, cx: &mut Ap
     }
 }
 
-/// 別のプロセスのウィンドウで、AI の画面のツールを動かせるようにする。アプリを起動したときに呼ぶ。
 pub fn init(cx: &mut App) {
     crate::ipc::on_note(
         "ai.view_used",
@@ -338,7 +313,6 @@ pub fn init(cx: &mut App) {
         },
         cx,
     );
-    // 親から頼まれた画面のツールを、このプロセスのウィンドウで動かして答える（子）
     crate::ipc::on_note(
         "ai.view_tool",
         |body, from, cx| {
@@ -372,7 +346,6 @@ pub fn init(cx: &mut App) {
                 (_, Some(Value::String(error))) => Err(error.clone()),
                 _ => Err("別のウィンドウから、画面のツールの結果を読めませんでした".to_owned()),
             };
-            // 待っていた側がもう終わっていれば、渡す先がない
             let _ = answer.try_send(result);
         },
         cx,
@@ -391,7 +364,6 @@ pub fn init(cx: &mut App) {
                 .collect();
             for id in gone {
                 if let Some((_, answer)) = views.pending.remove(&id) {
-                    // 待っていた側がもう終わっていれば、渡す先がない
                     let _ = answer.try_send(Err(
                         "画面のツールを動かしていたウィンドウが閉じられました".to_owned(),
                     ));
@@ -402,8 +374,6 @@ pub fn init(cx: &mut App) {
     );
 }
 
-/// AI の画面のツールを、別のプロセスのウィンドウで動かすなら、そのプロセスに頼んで答えの受け口を返す（親）。
-/// いちばん最近使ったタスクの画面のウィンドウが、別のプロセスにあるとき。このプロセスで動かすなら `None`。
 pub fn run_view_tool_elsewhere(
     name: &str,
     args: &Value,
@@ -412,7 +382,6 @@ pub fn run_view_tool_elsewhere(
     if crate::ipc::is_child(cx) {
         return None;
     }
-    // このプロセスのタスクの画面を、あとから使っていれば、そこで動かす
     let views = cx.default_global::<Views>();
     let (proc, at) = views.remote?;
     if at < views.local_at {
@@ -430,8 +399,6 @@ pub fn run_view_tool_elsewhere(
     Some(rx)
 }
 
-/// 操作を届けるウィンドウ。手前にあるメインのウィンドウか、いちばん最近使ったもの。
-/// ほかのウィンドウの中に置かれたペインは、そのウィンドウのメインのビューが受け持つ。
 pub(crate) fn target(cx: &mut App) -> Option<(AnyWindowHandle, Entity<MainView>)> {
     let active = cx.active_window();
     let list: Vec<(AnyWindowHandle, Entity<MainView>)> = {
@@ -453,12 +420,8 @@ pub(crate) fn target(cx: &mut App) -> Option<(AnyWindowHandle, Entity<MainView>)
         .cloned()
 }
 
-/// シェルの場所（ターミナルとブラウザのタブ）を見える所に出す。`window` のメインの画面か、
-/// なければ最近使ったメインのウィンドウで出す。
 pub fn reveal_shell(window: &mut Window, cx: &mut App) {
     let here = window.window_handle();
-    // シェルだけのウィンドウの中から呼ばれたら、もう見えている（ページの右の詳細のリンクなど）。
-    // このウィンドウを動かしている途中なので、メインの画面からは手前に出せない
     if let crate::ai::ShellPlace::Window(handle) = crate::ai::shared(cx).read(cx).shell_place {
         if handle == crate::ipc::win_ref(here, cx) {
             window.activate_window();
@@ -477,7 +440,6 @@ pub fn reveal_shell(window: &mut Window, cx: &mut App) {
         Some(view) => view.update(cx, |view, cx| view.reveal_shell(window, cx)),
         None => {
             if let Some((other, view)) = target(cx) {
-                // ウィンドウを閉じていれば、出す先がない
                 let _ = other.update(cx, |_, window, cx| {
                     view.update(cx, |view, cx| view.reveal_shell(window, cx))
                 });
@@ -486,7 +448,6 @@ pub fn reveal_shell(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// 画面のツールを、メインのウィンドウで実行する。
 pub fn run_view_tool(name: &str, args: &Value, cx: &mut App) -> Result<String, String> {
     let (window, view) = target(cx).ok_or("メインのウィンドウが開いていません")?;
     window
@@ -495,8 +456,6 @@ pub fn run_view_tool(name: &str, args: &Value, cx: &mut App) -> Result<String, S
         })
         .map_err(|_| "メインのウィンドウが閉じられました".to_owned())?
 }
-
-// ---- 画面 ----
 
 fn nav_json(nav: &Nav) -> Value {
     match nav {
@@ -512,12 +471,10 @@ fn status_name(status: Status) -> &'static str {
 }
 
 impl MainView {
-    /// 今のペインのビュー（分けて増えたペインなら、その中身）。
     fn ai_pane_view(&self) -> Option<Entity<MainView>> {
         self.focused_child()
     }
 
-    /// AI のツールを 1 つ実行する。返すのは AI に渡す文字列。
     pub fn run_ai_tool(
         &mut self,
         name: &str,
@@ -525,7 +482,6 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
-        // 一覧と詳細の操作は、今のペインに届ける
         if matches!(
             name,
             "navigate" | "open_task" | "close_task" | "set_list_view" | "set_columns"
@@ -554,7 +510,6 @@ impl MainView {
                     json!({"opened": true})
                 }
                 "pomodoro" => {
-                    // ウィンドウの更新中なので、終わってから開く
                     cx.defer(|cx| {
                         if let Err(e) = crate::pomodoro::open(cx) {
                             crate::pomodoro::shared(cx).update(cx, |p, cx| {
@@ -565,7 +520,6 @@ impl MainView {
                     json!({"opened": "pomodoro"})
                 }
                 "timer" => {
-                    // ウィンドウの更新中なので、終わってから開く
                     cx.defer(|cx| {
                         if let Err(e) = crate::timer::open(cx) {
                             crate::timer::shared(cx).update(cx, |t, cx| {
@@ -584,7 +538,6 @@ impl MainView {
             "set_on_top" => {
                 let on = bool_arg(args, "on")?.ok_or("on（true か false）が必要です")?;
                 let kind = crate::on_top::Kind::parse(str_arg(args, "window").unwrap_or("task"))?;
-                // タスクのウィンドウは、このウィンドウ（ほかのウィンドウを更新している間は触れない）
                 if kind == crate::on_top::Kind::Task {
                     crate::on_top::set(window, on, cx)?;
                 } else {
@@ -855,7 +808,6 @@ impl MainView {
         Ok(value.to_string())
     }
 
-    /// 書き込みで出た失敗を、画面に残さず AI に返す。
     fn take_error(&mut self, what: &str) -> String {
         match self.error.take() {
             Some(error) => error.to_string(),
@@ -863,7 +815,6 @@ impl MainView {
         }
     }
 
-    /// 一覧と詳細の操作。このペインの中で動かす。
     fn pane_tool(
         &mut self,
         name: &str,
@@ -1084,7 +1035,6 @@ impl MainView {
             Some(Value::Null) => q.category = None,
             Some(Value::String(s)) if s.is_empty() => q.category = None,
             Some(Value::String(s)) => {
-                // ラベルはワークスペースごと。開いている場所のタスクにないラベルでは絞り込まない
                 if !self.categories.contains(s) {
                     return Err(format!(
                         "この画面のタスクにないラベルです: {s}（ある: {}）",
@@ -1108,7 +1058,6 @@ impl MainView {
             q.descending = desc;
         }
         let mine = bool_arg(args, "home_mine_only")?;
-        // 検索欄にも、同じキーワードを出す
         if q.q != self.query.q {
             let text = q.q.clone();
             self.inputs
@@ -1228,7 +1177,6 @@ impl MainView {
                     })
                 }
                 (false, crate::ai::ShellPlace::Window(handle)) => {
-                    // 閉じたあとのウィンドウなら、することがない
                     crate::ipc::window_op(handle, crate::ipc::WinOp::Close, cx);
                     self.ai_session.update(cx, |s, cx| {
                         s.set_shell_place(crate::ai::ShellPlace::Closed, cx);
@@ -1236,7 +1184,6 @@ impl MainView {
                 }
                 _ => {}
             }
-            // シェルは AI bot の横に出るので、チャットも出す
             if shell && chat.is_none() && !self.ai_open {
                 self.toggle_ai(window, cx);
             }
@@ -1244,13 +1191,11 @@ impl MainView {
         if let Some(chat) = chat {
             let window_handle = self.ai_session.read(cx).chat_window;
             if chat {
-                // 別ウィンドウに出していれば、それで出ている
                 if window_handle.is_none() && !self.ai_open {
                     self.toggle_ai(window, cx);
                 }
             } else {
                 if let Some(handle) = window_handle {
-                    // 閉じたあとのウィンドウなら、することがない
                     crate::ipc::window_op(handle, crate::ipc::WinOp::Close, cx);
                     self.ai_session
                         .update(cx, |s, cx| s.set_chat_window(None, cx));
@@ -1454,7 +1399,6 @@ impl MainView {
         args: &Value,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
-        // 先に全部の値を確かめ、1 つでも正しくなければ何も変えない
         let minutes = match args.get("auto_lock_minutes") {
             None | Some(Value::Null) => None,
             Some(value) => {
@@ -1510,7 +1454,6 @@ impl MainView {
                     .ok_or_else(|| format!("pane_keys は herdr / tmux のどれかです: {code}"))?,
             ),
         };
-        // OS に書くものから先に変える。失敗したら、ほかの項目も変えない
         if let Some(on) = autostart {
             crate::autostart::set_enabled(on, cx)?;
         }
@@ -1535,8 +1478,6 @@ impl MainView {
             "pane_keys": self.pane_keys.code(),
         }))
     }
-
-    // ---- カスタマイズ ----
 
     fn find_theme(&self, name: &str, cx: &App) -> Result<Preset, String> {
         let own = theme::own_presets(cx)?;
@@ -1572,7 +1513,6 @@ impl MainView {
         Ok(())
     }
 
-    /// 見た目を変えたあと、色を選ぶところと一覧の行の高さを合わせる。
     fn after_look_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_color_pickers(window, cx);
         self.size_rows(cx);
@@ -1633,7 +1573,6 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Value, String> {
-        // 先に全部を確かめて、一部だけ変わることがないようにする
         let mode = str_arg(args, "mode")
             .map(|m| parse_in(&MODES, m, "mode"))
             .transpose()?;
@@ -1676,7 +1615,6 @@ impl MainView {
         let due_format = str_arg(args, "due_format")
             .map(|f| parse_in(&DUE_FORMATS, f, "due_format"))
             .transpose()?;
-        // 書体の名前は、この PC にあるものの綴りにそろえる
         let installed = theme::fonts(cx);
         let find = |name: &str| -> Result<String, String> {
             let name = name.trim();
@@ -1776,7 +1714,6 @@ impl MainView {
         for (slot, color) in colors {
             theme::set_color(slot, color, cx).map_err(core)?;
         }
-        // ライトとダークで敷く画像が変わる。読めなかったら知らせる
         if let Some(error) = theme::take_failure(cx) {
             self.after_look_change(window, cx);
             return Err(error);
@@ -1786,10 +1723,7 @@ impl MainView {
     }
 }
 
-// ---- AI の設定 ----
-
 impl Session {
-    /// AI の設定のツールを実行する。
     pub fn run_setting_tool(
         &mut self,
         name: &str,
@@ -1858,7 +1792,6 @@ impl Session {
     }
 
     fn ai_set_settings(&mut self, args: &Value, cx: &mut Context<Self>) -> Result<(), String> {
-        // 先に全部を確かめて、一部だけ変わることがないようにする
         let provider = str_arg(args, "provider")
             .map(|p| {
                 let wanted = p.trim().to_lowercase().replace([' ', '-'], "_");
@@ -1967,7 +1900,6 @@ mod tests {
         all.sort_unstable();
         all.dedup();
         assert_eq!(all.len(), tools.len());
-        // データベースのツールと名前が重ならない
         let core: Vec<_> = malakt_ai::tools::definitions()
             .iter()
             .map(|t| t.name.clone())
@@ -1980,7 +1912,6 @@ mod tests {
         }
     }
 
-    /// 候補の並びは api/app.tsp に書き、アプリの表と同じであることをここで確かめる
     #[test]
     fn app_enums_match_the_code() {
         let tools = definitions();
@@ -2044,7 +1975,6 @@ mod tests {
             &json!({"model": "m"})
         ));
         assert!(!needs_confirmation("apply_theme", &json!({"name": "標準"})));
-        // 書き出しは、同じ名前のファイルがあるときだけ
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("out.zip");
         let args = json!({"path": file.display().to_string()});

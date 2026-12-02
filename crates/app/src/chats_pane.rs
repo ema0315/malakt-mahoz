@@ -1,9 +1,3 @@
-//! ペインに置く会話の一覧。上に bot の顔を大きく並べ、下に全 bot の会話を新しい順に並べる。
-//!
-//! ペインの「中身を変える…」で「会話の一覧」を選ぶと置ける。行を押すとその会話を開き、
-//! bot の顔を押すとその bot と話す。開く場所は、ペインを持つウィンドウが決める
-//! （`MainView::open_listed_chat`・`MainView::open_listed_bot`）。
-
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -20,18 +14,14 @@ use crate::press::button;
 use crate::render::{app_icon, col, row};
 use crate::state::MainView;
 
-/// 参照する寸法を、画面全体の拡大率に合わせる。
 const fn px(value: f32) -> Pixels {
     gpui_kit::px(value * crate::UI_SCALE)
 }
 
-/// 上に並べる bot の顔の大きさ。
 const BOT_FACE: f32 = 48.;
-/// 会話の行の bot の顔の大きさ。
 const ROW_FACE: f32 = 34.;
 
 pub struct ChatsPane {
-    /// 会話を開く・bot と話すのを頼む、このペインがあるウィンドウの画面。
     root: WeakEntity<MainView>,
     search: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
@@ -41,9 +31,7 @@ impl ChatsPane {
     pub fn new(root: WeakEntity<MainView>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("検索"));
         let subscriptions = vec![
-            // 会話が増えた・消えた・動き始めた・終わった
             cx.observe(&ai::shared(cx), |_, _, cx| cx.notify()),
-            // bot の名前・顔・メインが変わった
             cx.observe(&db::shared(cx), |_, _, cx| cx.notify()),
             cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -58,12 +46,10 @@ impl ChatsPane {
         }
     }
 
-    /// 検索欄に書いた文字。
     pub fn query(&self, cx: &App) -> String {
         self.search.read(cx).value().trim().to_lowercase()
     }
 
-    /// 一覧に出す会話の ID。新しい順。検索欄の文字で、題・最後の発言・bot の名前を絞る。
     pub fn shown_chats(&self, cx: &App) -> Vec<String> {
         let query = self.query(cx);
         let bots = db::shared(cx).read(cx).store.ai_bots().unwrap_or_default();
@@ -92,8 +78,6 @@ impl Render for ChatsPane {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let now = malakt_core::now_ms();
-        // bot が決まっていない会話と、消した bot の会話は、メインの bot のものにする。
-        // 読めなければ、もとの印を出す（失敗は bot を使う所で出る）
         let (bots, main) = {
             let store = &db::shared(cx).read(cx).store;
             (
@@ -107,7 +91,6 @@ impl Render for ChatsPane {
                 .or(main.as_ref())
         };
         let shared = ai::shared(cx).read(cx);
-        // 動いている bot。bot を決めていない会話・消した bot の会話・アプリが始めた実行は、メインの bot がする
         let working: std::collections::HashSet<String> = shared
             .working_bots(cx)
             .into_iter()
@@ -119,7 +102,6 @@ impl Render for ChatsPane {
         let ids = self.shown_chats(cx);
         let query_empty = self.query(cx).is_empty();
 
-        // 上に検索と bot の追加（今のチャットの会話の一覧と同じ）
         let head = row()
             .flex_none()
             .px_2()
@@ -148,7 +130,6 @@ impl Render for ChatsPane {
                 let root = self.root.clone();
                 icon_button("chats-pane-add-bot", "plus", "bot を追加").on_click(
                     move |_, window, cx| {
-                        // 足した bot の名前を、左のメニューでそのまま書ける
                         if let Some(root) = root.upgrade() {
                             root.update(cx, |v, cx| v.add_listed_bot(window, cx));
                         }
@@ -156,7 +137,6 @@ impl Render for ChatsPane {
                 )
             }));
 
-        // bot の顔を大きく横に並べる。押すと、その bot と話す
         let mut faces = row()
             .flex_none()
             .flex_wrap()
@@ -260,7 +240,6 @@ impl Render for ChatsPane {
             };
             let name: SharedString =
                 bot.map_or_else(|| chat.title.clone(), |b| b.name.clone().into());
-            // 最後の発言がない前の版の会話は、題を出す
             let line: SharedString = if chat.preview.is_empty() {
                 chat.title.clone()
             } else {
@@ -304,7 +283,6 @@ impl Render for ChatsPane {
                                                     .text_sm()
                                                     .child(name),
                                             )
-                                            // 動いている会話（開いていない間も裏で続く）には、時刻の代わりに印を出す
                                             .child(if running {
                                                 div()
                                                     .id(("chats-pane-running", ix))

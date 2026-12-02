@@ -1,18 +1,3 @@
-//! Slack リストとの同期（[`Service`]）。
-//!
-//! Slack の Lists API を Slack CLI（`slack-cli api`）で呼ぶ。トークンは CLI が環境変数から読み、
-//! このアプリは持たない。リスト 1 つを、ワークスペース 1 つにつなぐ。項目 1 つが 1 つのタスク。
-//! アカウントの URL は `https://slack.com/api/?lists=F…,F…`（同期するリストの ID）。
-//!
-//! 列は種類と名前で使い分ける。
-//!
-//! - 名前の列（いちばん左の列）がタスクの名前、ほかの文字の列（説明・メモなど）が説明
-//! - 完了のチェック（ToDo の列）と、「ステータス」「状態」の選択肢の列が状態
-//! - 「優先度」の選択肢の列が優先度、「タグ」「カテゴリ」の選択肢の列がラベル
-//! - 担当（ToDo の列か、人の列）、期限（ToDo の列か、日付の列）、「開始」の日付の列
-//!
-//! リストにない列の項目、選択肢にないラベル、Slack にいない担当者は、アプリだけに残る。
-
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -23,15 +8,10 @@ use crate::http::{Discovery, Found};
 use crate::notion::{has_word, priority_band, priority_of_name, status_label, status_of_name};
 use crate::{Attendee, Fields, WriteError};
 
-/// アカウントの URL の前の部分。
 pub const BASE: &str = "https://slack.com/api/";
-/// 担当者の URI の前に付ける印（メールアドレスが分からない人）。
 const USER: &str = "urn:slack:user:";
-/// 一覧を 1 回に読む数。
 const PAGE: &str = "1000";
 
-/// Slack CLI の `api` を呼ぶもの。`args` の値は文字のまま（配列は JSON の文字）渡す。
-/// 答え（標準出力）を返す。
 pub trait Cli {
     fn call(&mut self, method: &str, args: &[(&str, String)]) -> Result<String, String>;
 }
@@ -42,16 +22,12 @@ impl Cli for Box<dyn Cli + Send> {
     }
 }
 
-/// アプリが Slack CLI を呼ぶ方法を入れる所。
 static CLI: OnceLock<fn() -> Box<dyn Cli + Send>> = OnceLock::new();
 
-/// Slack CLI を呼ぶ方法を入れる。アプリの起動で 1 回。
 pub fn install(make: fn() -> Box<dyn Cli + Send>) {
-    // 2 回目は同じものなので、入れ直さなくてよい
     let _ = CLI.set(make);
 }
 
-/// 入れていないときの代わり。どの呼び出しも失敗にする。
 struct Missing;
 
 impl Cli for Missing {
@@ -67,17 +43,14 @@ fn cli() -> Box<dyn Cli + Send> {
     }
 }
 
-/// アカウントの URL が Slack か。
 pub fn is_slack(url: &str) -> bool {
     url.starts_with(BASE)
 }
 
-/// 同期するリストの ID から、アカウントの URL。
 pub fn account_url(lists: &[String]) -> String {
     format!("{BASE}?lists={}", lists.join(","))
 }
 
-/// アカウントの URL の、同期するリストの ID。
 pub fn lists_of(url: &str) -> Vec<String> {
     url.split_once("?lists=")
         .map(|(_, l)| {
@@ -96,8 +69,6 @@ fn is_list_id(s: &str) -> bool {
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
 
-/// 入れたリストの URL（`https://<ワークスペース>.slack.com/lists/<チーム>/<リスト>`）か ID から、
-/// リストの ID。空白・カンマ・改行で区切れば、いくつでも。
 pub fn list_ids(input: &str) -> Result<Vec<String>, String> {
     let mut ids: Vec<String> = Vec::new();
     let mut wrong = Vec::new();
@@ -139,7 +110,6 @@ pub fn list_ids(input: &str) -> Result<Vec<String>, String> {
     Ok(ids)
 }
 
-/// Slack が断った呼び出し。
 struct Refused {
     code: String,
     text: String,
@@ -155,7 +125,6 @@ impl From<Refused> for WriteError {
     fn from(r: Refused) -> WriteError {
         match r.code.as_str() {
             "record_not_found" | "row_not_found" | "record_deleted" => WriteError::Gone,
-            // リストやその列が書けない。トークンの権限が足りないときは、直せば書けるので失敗にする
             "permission_denied" | "restricted_action" | "uneditable_column" => {
                 WriteError::Forbidden(r.code)
             }
@@ -164,7 +133,6 @@ impl From<Refused> for WriteError {
     }
 }
 
-/// Slack の断りの理由を、出す文にする。
 fn message(code: &str, needed: &str) -> String {
     match code {
         "not_authed" | "invalid_auth" | "token_revoked" | "token_expired" | "account_inactive" => {
@@ -179,14 +147,12 @@ fn message(code: &str, needed: &str) -> String {
     }
 }
 
-/// 呼んで、答えの JSON を読む。`ok` が `true` でなければ、断った理由を返す。
 fn call<C: Cli>(cli: &mut C, method: &str, args: &[(&str, String)]) -> Result<Value, Refused> {
     let fail = |text: String| Refused {
         code: String::new(),
         text,
     };
     let out = cli.call(method, args).map_err(fail)?;
-    // シェルの設定が何か書いていても、`{` から `}` までを読む
     let json = match (out.find('{'), out.rfind('}')) {
         (Some(s), Some(e)) if s < e => &out[s..=e],
         _ => return Err(fail("Slack CLI の答えを読めませんでした".into())),
@@ -226,7 +192,6 @@ fn strings(v: &Value) -> Vec<String> {
         .collect()
 }
 
-/// リッチテキストの文字。段落ごとに改行で区切る。
 fn plain(rich: &Value) -> String {
     fn walk(v: &Value, out: &mut String) {
         match v {
@@ -264,7 +229,6 @@ fn plain(rich: &Value) -> String {
     out.trim_end_matches('\n').to_owned()
 }
 
-/// 文字を、Slack リストに送るリッチテキストにする。
 fn rich(text: &str) -> Value {
     let elements = if text.is_empty() {
         json!([])
@@ -274,14 +238,12 @@ fn rich(text: &str) -> Value {
     json!([{"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": elements}]}])
 }
 
-/// 選択肢。`value` を送り、`label` を出す。
 #[derive(Debug, Clone)]
 struct Choice {
     value: String,
     label: String,
 }
 
-/// リストの列。
 #[derive(Debug, Clone)]
 struct Column {
     id: String,
@@ -320,11 +282,9 @@ const PRIORITY_NAMES: &[&str] = &["priority", "優先"];
 const TAG_NAMES: &[&str] = &["tag", "タグ", "カテゴリ", "category", "label", "ラベル"];
 const BODY_NAMES: &[&str] = &["description", "note", "説明", "メモ", "詳細", "内容"];
 
-/// リストの形。どの列を何に使うか。
 #[derive(Debug, Clone, Default)]
 struct Schema {
     name: String,
-    /// リストの URL（項目の URL の元）。
     permalink: Option<String>,
     title: Option<Column>,
     body: Option<Column>,
@@ -370,7 +330,6 @@ impl Schema {
         }
     }
 
-    /// 状態をそのまま持てるか（チェックだけなら未着手と完了だけ）。
     fn holds_status(&self, status: &str) -> bool {
         match &self.status {
             Some(col) => col
@@ -382,7 +341,6 @@ impl Schema {
     }
 }
 
-/// 列の一覧を読む。
 fn columns(schema: &Value) -> Vec<Column> {
     schema
         .as_array()
@@ -410,7 +368,6 @@ fn columns(schema: &Value) -> Vec<Column> {
         .collect()
 }
 
-/// リストの情報（`list`）の中の、列の並び。
 fn schema_in(list: &Value) -> Option<&Value> {
     [
         list.pointer("/list_metadata/schema"),
@@ -421,29 +378,24 @@ fn schema_in(list: &Value) -> Option<&Value> {
     .find(|s| s.is_array())
 }
 
-/// 自分（`auth.test` の答え）。
 #[derive(Debug, Clone)]
 struct Me {
     user_id: String,
     user: String,
     team_id: String,
-    /// ワークスペースの URL（`https://example.slack.com/`）
     url: String,
 }
 
-/// Slack の人。
 #[derive(Debug, Clone)]
 struct Person {
     uri: String,
     name: String,
 }
 
-/// Slack リストとの同期。
 pub struct Slack<C> {
     cli: C,
     me: Option<Me>,
     schemas: HashMap<String, Schema>,
-    /// ユーザー ID から、その人。
     people: HashMap<String, Person>,
 }
 
@@ -479,7 +431,6 @@ impl<C: Cli> Slack<C> {
         Ok(me)
     }
 
-    /// その人を読む。名前とメールアドレスは `users.info` で調べる。
     fn person(&mut self, id: &str) -> Result<Person, String> {
         if let Some(p) = self.people.get(id) {
             return Ok(p.clone());
@@ -508,7 +459,6 @@ impl<C: Cli> Slack<C> {
         Ok(p)
     }
 
-    /// リストの形を読む。`fresh` なら読み直す。
     fn load(&mut self, list: &str, fresh: bool) -> Result<Schema, String> {
         if !fresh {
             if let Some(s) = self.schemas.get(list) {
@@ -516,7 +466,6 @@ impl<C: Cli> Slack<C> {
             }
         }
         let me = self.me()?;
-        // 自分は、まだ担当していなくても送れるように読んでおく
         self.person(&me.user_id)?;
         let v = call(
             &mut self.cli,
@@ -529,7 +478,6 @@ impl<C: Cli> Slack<C> {
         )?;
         let mut info = v["list"].clone();
         if schema_in(&info).is_none() {
-            // 一覧に付いてこなければ、項目 1 つの情報から読む
             let first = v["items"][0]["id"].as_str().map(str::to_owned);
             if let Some(id) = first {
                 let one = call(
@@ -573,7 +521,6 @@ impl<C: Cli> Slack<C> {
         self.schemas.get(list).cloned().unwrap_or_default()
     }
 
-    /// 項目を、アプリのタスクにする。担当者の名前はもう読んであること（[`Self::meet`]）。
     fn remote(&self, list: &str, item: &Value) -> Option<Remote> {
         let id = item["id"].as_str()?.to_owned();
         let s = self.schema(list);
@@ -694,7 +641,6 @@ impl<C: Cli> Slack<C> {
         })
     }
 
-    /// 項目の担当者の名前を読んでおく。
     fn meet(&mut self, list: &str, items: &[Value]) -> Result<(), String> {
         let Some(col) = self.schema(list).people else {
             return Ok(());
@@ -714,7 +660,6 @@ impl<C: Cli> Slack<C> {
         Ok(())
     }
 
-    /// 担当者の、Slack のユーザー ID。Slack にいない人は送らない。
     fn user_ids(&self, f: &Fields) -> Vec<String> {
         let mut ids: Vec<String> = f
             .attendees
@@ -732,7 +677,6 @@ impl<C: Cli> Slack<C> {
         ids
     }
 
-    /// 状態に当たる選択肢。なければ近いもの（進行中は未着手、中止は完了）。
     fn status_choice(col: &Column, status: &str) -> Option<String> {
         let find = |s: &str| {
             col.choices
@@ -747,7 +691,6 @@ impl<C: Cli> Slack<C> {
         })
     }
 
-    /// 優先度に当たる選択肢。なしは `None`（選択を外す）。
     fn priority_choice(col: &Column, priority: u8) -> Result<Option<String>, WriteError> {
         let band = priority_band(priority);
         if band == 0 {
@@ -758,7 +701,6 @@ impl<C: Cli> Slack<C> {
             .iter()
             .find(|c| priority_of_name(&c.label) == band)
             .or_else(|| {
-                // 高に当たるものがなければ、最高（緊急）でもよい
                 (band == 2).then(|| col.choices.iter().find(|c| priority_of_name(&c.label) == 1))?
             });
         found.map(|c| Some(c.value.clone())).ok_or_else(|| {
@@ -774,7 +716,6 @@ impl<C: Cli> Slack<C> {
         })
     }
 
-    /// `old` から `new` で変わった列の値（`column_id` と値）。`old` が `None`（新しく作る）なら、値のあるもの全部。
     fn cells(
         &self,
         list: &str,
@@ -813,7 +754,6 @@ impl<C: Cli> Slack<C> {
             if changed(&|f| f.status.clone()) {
                 match Self::status_choice(c, &new.status) {
                     Some(v) => put(c, "select", json!([v])),
-                    // チェックの列があれば、それで足りる
                     None if s.done.is_some() => {}
                     None => {
                         return Err(WriteError::Other(format!(
@@ -874,7 +814,6 @@ impl<C: Cli> Slack<C> {
         Ok(out)
     }
 
-    /// 項目 1 つ。もうなければ `None`。
     fn item(&mut self, list: &str, id: &str) -> Result<Option<Value>, Refused> {
         match call(
             &mut self.cli,
@@ -887,7 +826,6 @@ impl<C: Cli> Slack<C> {
         }
     }
 
-    /// 項目 1 つを読み、担当者の名前も読んでタスクにする。
     fn read(&mut self, list: &str, id: &str) -> Result<Option<Remote>, String> {
         let Some(item) = self.item(list, id)? else {
             return Ok(None);
@@ -899,7 +837,6 @@ impl<C: Cli> Slack<C> {
 
 impl<C: Cli> Service for Slack<C> {
     fn list(&mut self, list: &str) -> Result<Vec<Remote>, String> {
-        // 列は、同期のたびに読み直す（足したときなど）
         self.load(list, true)?;
         let mut items: Vec<Value> = Vec::new();
         let mut cursor = String::new();
@@ -1029,7 +966,6 @@ impl<C: Cli> Service for Slack<C> {
         let Some(s) = self.schemas.get(list) else {
             return;
         };
-        // リストで持てない状態（チェックだけの進行中・中止など）は、近いものとして戻るので、アプリのまま
         let near = matches!(
             (known.status.as_str(), fresh.status.as_str()),
             ("IN-PROCESS", "NEEDS-ACTION") | ("CANCELLED", "COMPLETED")
@@ -1037,7 +973,6 @@ impl<C: Cli> Service for Slack<C> {
         if near && !s.holds_status(&known.status) {
             fresh.status = known.status.clone();
         }
-        // 選択肢にないラベルは、アプリだけのラベルとして残す
         if let Some(c) = &s.tags {
             for k in &known.categories {
                 let in_list = c
@@ -1060,12 +995,10 @@ impl<C: Cli> Service for Slack<C> {
     }
 }
 
-/// Slack リストにつなぐ。`url` はアカウントの URL。
 pub fn connect(_url: &str) -> Bridge<Slack<Box<dyn Cli + Send>>> {
     Bridge::new(Slack::new(cli()), jiff::tz::TimeZone::system())
 }
 
-/// アカウントの URL のリストを調べる。自分は `auth.test` で読む。
 pub fn discover<C: Cli>(url: &str, cli: C) -> Result<Discovery, String> {
     let lists = lists_of(url);
     if lists.is_empty() {
@@ -1098,7 +1031,6 @@ pub fn discover<C: Cli>(url: &str, cli: C) -> Result<Discovery, String> {
     })
 }
 
-/// アプリが入れた Slack CLI で調べる。
 pub fn discover_installed(url: &str) -> Result<Discovery, String> {
     discover(url, cli())
 }

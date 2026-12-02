@@ -1,6 +1,3 @@
-//! タスクのドラッグと、右クリックのコピー・貼り付けのシナリオテスト。
-//! 詳細を開いたまま、ほかのペインへ、ほかのウィンドウへ、のどれでも同じように落とせることを確かめる。
-
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     point, px, size, AnyWindowHandle, AppContext, Bounds, ElementId, Entity, Modifiers,
@@ -12,7 +9,6 @@ use malakt_core::{Scope, Store, Task, TaskFilter};
 use malakt_mahoz::state::DropTarget;
 use malakt_mahoz::{ai, db, MainView, Nav};
 
-/// 2 つのワークスペースと、そのタスク。
 struct Seed {
     festival: String,
     sports: String,
@@ -41,7 +37,6 @@ fn win(width: f32, height: f32) -> Size<Pixels> {
     size(px(width * scale), px(height * scale))
 }
 
-/// 画面の上の `origin` に、`nav` を開いたウィンドウを出す。
 fn open(
     cx: &mut TestAppContext,
     origin: Point<Pixels>,
@@ -106,7 +101,6 @@ fn task(cx: &mut TestAppContext, title: &str) -> Task {
         .unwrap_or_else(|| panic!("「{title}」がない"))
 }
 
-/// 一覧に出ているタイトル。上から順。
 fn titles(cx: &mut TestAppContext, view: &Entity<MainView>) -> Vec<String> {
     cx.update(|cx| {
         let v = view.read(cx);
@@ -117,7 +111,6 @@ fn titles(cx: &mut TestAppContext, view: &Entity<MainView>) -> Vec<String> {
     })
 }
 
-/// ウィンドウの中の、その要素の真ん中。同じ名前の要素がいくつもあるとき（ペイン）は、全部を左から。
 fn centers(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -143,14 +136,11 @@ fn center(
     centers(cx, window, id)[0]
 }
 
-/// 一覧の、行のないところ（右下の「＋」の左）。
 fn blank(cx: &mut TestAppContext, window: AnyWindowHandle) -> Point<Pixels> {
     let fab = center(cx, window, "fab-new-task");
     point(fab.x - px(200.), fab.y)
 }
 
-/// `window` の中で押して、少しずつ動かす。`drop` なら最後に離す。
-/// 押している間のマウスの動きは、ウィンドウの外へ出ても、押し始めたウィンドウに届く。
 fn drag(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -173,8 +163,6 @@ fn drag(
     v.run_until_parked();
 }
 
-/// 詳細を開いたままでも、行をドラッグして並べ替えられる。詳細の上でもマウスを追い、
-/// 詳細の上で離したら、何も動かさずにドラッグを終える。
 #[gpui_kit::test]
 fn rows_are_dragged_while_the_detail_is_open(cx: &mut TestAppContext) {
     let seed = start(cx);
@@ -190,7 +178,6 @@ fn rows_are_dragged_while_the_detail_is_open(cx: &mut TestAppContext) {
     let opened = cx.update(|cx| view.read(cx).panel.clone());
     assert!(opened.is_some());
 
-    // 詳細の上へ動かす。マウスに付いたタイトルは詳細の上まで来て、落とし先はなくなる
     let from = center(cx, window, ("title", 0usize));
     let third = center(cx, window, ("title", 2usize));
     let panel = center(cx, window, "detail-panel");
@@ -209,7 +196,6 @@ fn rows_are_dragged_while_the_detail_is_open(cx: &mut TestAppContext) {
         assert_eq!(d.at, panel);
         assert_eq!(d.over, None);
     });
-    // 詳細の上で離すと、ドラッグは終わり、並びは変わらない
     {
         let mut v = VisualTestContext::from_window(window, cx);
         v.simulate_mouse_up(panel, MouseButton::Left, Modifiers::default());
@@ -218,7 +204,6 @@ fn rows_are_dragged_while_the_detail_is_open(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(view.read(cx).task_drag.is_none()));
     assert_eq!(titles(cx, &view), before);
 
-    // 詳細を開いたまま、3 行目へ落とすと並びが変わる。詳細は開いていたタスクのまま
     let from = center(cx, window, ("title", 0usize));
     let third = center(cx, window, ("title", 2usize));
     drag(cx, window, from, third, true);
@@ -232,7 +217,6 @@ fn rows_are_dragged_while_the_detail_is_open(cx: &mut TestAppContext) {
         assert_eq!(v.panel, opened);
     });
 
-    // 詳細を開いたまま、左のワークスペースへ落とすと、そこへ移る
     let from = center(cx, window, ("title", 0usize));
     let to = center(cx, window, ("ws", 1usize));
     drag(cx, window, from, to, true);
@@ -242,7 +226,6 @@ fn rows_are_dragged_while_the_detail_is_open(cx: &mut TestAppContext) {
     );
 }
 
-/// ほかのウィンドウへドラッグすると、そのウィンドウの行・一覧・左のワークスペースに落とせる。
 #[gpui_kit::test]
 fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
     let seed = start(cx);
@@ -253,13 +236,10 @@ fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
         size,
         Nav::Workspace(seed.festival.clone()),
     );
-    // 右隣に、少し下げて置く
     let origin = point(size.width + px(40.), px(60.));
     let (right, to_view) = open(cx, origin, size, Nav::Workspace(seed.sports.clone()));
-    // 右のウィンドウの中の位置を、左のウィンドウから見た位置にする
     let across = |at: Point<Pixels>| at + origin;
 
-    // 動かしている間、右のウィンドウに落とし先が出て、マウスにタイトルが付く
     let from = center(cx, left, ("title", 0usize));
     let row = center(cx, right, ("title", 0usize));
     drag(cx, left, from, across(row), false);
@@ -276,7 +256,6 @@ fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
             .over_view
             .is_some());
     });
-    // 離すと、その行の上に入り、その行のワークスペースへ移る
     {
         let mut v = VisualTestContext::from_window(left, cx);
         v.simulate_mouse_up(across(row), MouseButton::Left, Modifiers::default());
@@ -296,11 +275,9 @@ fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
         let to = to_view.read(cx);
         assert!(to.task_drop.is_none());
         assert!(to.notice.is_some());
-        // 落としたことが、落とした先の行のクリックにならない
         assert!(to.panel.is_none());
     });
 
-    // 行のないところに落とすと、右のウィンドウが開いているワークスペースへ移る
     let from = center(cx, left, ("title", 0usize));
     let blank = blank(cx, right);
     drag(cx, left, from, across(blank), true);
@@ -310,7 +287,6 @@ fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
     );
     assert_eq!(titles(cx, &from_view), ["意しここに主"]);
 
-    // 右のウィンドウの、左のメニューのワークスペースにも落とせる
     let from = center(cx, right, ("title", 0usize));
     let moving = titles(cx, &to_view)[0].clone();
     let back = center(cx, left, ("ws", 0usize));
@@ -320,7 +296,6 @@ fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
         Some(seed.festival.as_str())
     );
 
-    // どのウィンドウでもないところで離すと、何も動かない
     let tasks = all_tasks(cx);
     let from = center(cx, left, ("title", 0usize));
     drag(cx, left, from, point(px(-500.), px(-500.)), true);
@@ -340,7 +315,6 @@ fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
         assert!(to_view.read(cx).task_drop.is_none());
     });
 
-    // 右のウィンドウで詳細を開いていると、詳細の下に隠れた場所には落ちない
     ui(cx, right, |window, cx| window.click(("title", 0usize), cx));
     let panel = center(cx, right, "detail-panel");
     let moving = titles(cx, &from_view)[0].clone();
@@ -350,7 +324,6 @@ fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
         task(cx, &moving).workspace_id.as_deref(),
         Some(seed.festival.as_str())
     );
-    // 詳細を開いたままの行には落とせる
     let from = center(cx, left, ("title", 0usize));
     let row = center(cx, right, ("title", 0usize));
     drag(cx, left, from, across(row), true);
@@ -360,7 +333,6 @@ fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
     );
 }
 
-/// 同じウィンドウの中の、ほかのペインへもドラッグできる。
 #[gpui_kit::test]
 fn tasks_are_dragged_to_another_pane(cx: &mut TestAppContext) {
     let seed = start(cx);
@@ -370,7 +342,6 @@ fn tasks_are_dragged_to_another_pane(cx: &mut TestAppContext) {
         win(1900., 1000.),
         Nav::Workspace(seed.festival.clone()),
     );
-    // 右に分けて、右のペインで体育祭を開く
     let pane = cx.update(|cx| {
         window
             .update(cx, |_, window, cx| {
@@ -388,7 +359,6 @@ fn tasks_are_dragged_to_another_pane(cx: &mut TestAppContext) {
     let rows = centers(cx, window, ("title", 1usize));
     assert_eq!(rows.len(), 2);
     let from = centers(cx, window, ("title", 0usize))[0];
-    // 左のペインから、右のペインの 2 行目へ
     drag(cx, window, from, rows[1], false);
     cx.update(|cx| {
         let d = pane.read(cx).task_drop.clone().unwrap();
@@ -409,7 +379,6 @@ fn tasks_are_dragged_to_another_pane(cx: &mut TestAppContext) {
     );
     assert_eq!(titles(cx, &view), ["の協和による", "意しここに主"]);
 
-    // 右のペインから、左のペインの 1 行目へ戻す
     let from = centers(cx, window, ("title", 1usize))[1];
     let to = centers(cx, window, ("title", 0usize))[0];
     drag(cx, window, from, to, true);
@@ -423,7 +392,6 @@ fn tasks_are_dragged_to_another_pane(cx: &mut TestAppContext) {
     });
 }
 
-/// 行の右クリックの「コピー」でコピーし、ほかのワークスペースやウィンドウの右クリックの「貼り付け」で写しを作る。
 #[gpui_kit::test]
 fn the_row_menu_copies_and_pastes(cx: &mut TestAppContext) {
     let seed = start(cx);
@@ -440,7 +408,6 @@ fn the_row_menu_copies_and_pastes(cx: &mut TestAppContext) {
         size,
         Nav::Workspace(seed.sports.clone()),
     );
-    // メニューを開いて、上から `nth` 番目（0 から）の項目を押す
     let pick = |cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>, nth: usize| {
         {
             let mut v = VisualTestContext::from_window(window, cx);
@@ -457,19 +424,16 @@ fn the_row_menu_copies_and_pastes(cx: &mut TestAppContext) {
         cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
     };
 
-    // クリップボードが空の間は、「貼り付け」を押しても何も起きない
     let empty = blank(cx, right);
     pick(cx, right, empty, 0);
     assert_eq!(all_tasks(cx).len(), 5);
 
-    // 開く、状態を変更、コピー、貼り付け、削除 の順
     let second = center(cx, left, ("title", 1usize));
     pick(cx, left, second, 2);
     let copied = task(cx, "の協和による");
     assert_eq!(clipboard(cx), Some(malakt_core::tasklink::url(&copied.id)));
     cx.update(|cx| assert!(from_view.read(cx).notice.is_some()));
 
-    // ほかのウィンドウの、行のないところで貼り付けると、そこのワークスペースに写しができる
     pick(cx, right, empty, 0);
     let made: Vec<Task> = all_tasks(cx)
         .into_iter()
@@ -484,12 +448,10 @@ fn the_row_menu_copies_and_pastes(cx: &mut TestAppContext) {
         .any(|t| t.workspace_id.as_deref() == Some(seed.festival.as_str())));
     assert_eq!(titles(cx, &to_view).len(), 3);
 
-    // 行の上の右クリックからも貼り付けられる
     let first = center(cx, left, ("title", 0usize));
     pick(cx, left, first, 3);
     assert_eq!(titles(cx, &from_view).len(), 4);
 
-    // 選んでいる行の上でコピーすると、選んでいる全部がコピーされる
     cx.update(|cx| {
         from_view.update(cx, |v, cx| {
             let ids: Vec<_> = v.visible.iter().map(|&i| v.tasks[i].id.clone()).collect();
@@ -502,7 +464,6 @@ fn the_row_menu_copies_and_pastes(cx: &mut TestAppContext) {
     assert_eq!(clipboard(cx).unwrap().lines().count(), 2);
 }
 
-/// ペインのタブは、ドラッグで並べ替え、ほかのペインへ移し、ウィンドウの外で放すと別のウィンドウに出る。
 #[gpui_kit::test]
 fn pane_tabs_are_dragged(cx: &mut TestAppContext) {
     use malakt_core::panes::Action;
@@ -517,7 +478,6 @@ fn pane_tabs_are_dragged(cx: &mut TestAppContext) {
                 .unwrap()
         });
         ui(cx, window, |_, _| {});
-        // 足したペインに出る、中身を選ぶところを閉じる
         if cx.update(|cx| view.read(cx).pane_pick.is_some()) {
             cx.simulate_keystrokes(window, "escape");
             ui(cx, window, |_, _| {});
@@ -528,31 +488,26 @@ fn pane_tabs_are_dragged(cx: &mut TestAppContext) {
     act(cx, Action::Tab);
     act(cx, Action::Tab);
     assert_eq!(tabs(cx, 1), [1, 2, 3]);
-    // タブごとに別の場所にしておく（動かしても中身が付いてくるのを確かめる）
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::All, cx)));
     ui(cx, window, |_, _| {});
 
-    // 押して放すだけ（動かさない）なら、並びは変わらない
     let at = center(cx, window, ("pane-tab", 3usize));
     drag(cx, window, at, at, true);
     ui(cx, window, |_, _| {});
     assert_eq!(tabs(cx, 1), [1, 2, 3]);
 
-    // 右のタブを左のタブに落とすと、その前に入る
     let from = center(cx, window, ("pane-tab", 3usize));
     let to = center(cx, window, ("pane-tab", 1usize));
     drag(cx, window, from, to, true);
     ui(cx, window, |_, _| {});
     assert_eq!(tabs(cx, 1), [3, 1, 2]);
     assert_eq!(cx.update(|cx| view.read(cx).layout.focus()), 3);
-    // 左のタブを右のタブに落とすと、そのうしろに入る
     let from = center(cx, window, ("pane-tab", 3usize));
     let to = center(cx, window, ("pane-tab", 2usize));
     drag(cx, window, from, to, true);
     ui(cx, window, |_, _| {});
     assert_eq!(tabs(cx, 1), [1, 2, 3]);
 
-    // ほかのペインの中に落とすと、そのペインのタブになる。中身も付いてくる
     let from = center(cx, window, ("pane-tab", 3usize));
     let to = center(cx, window, ("pane", 0usize));
     drag(cx, window, from, to, true);
@@ -565,14 +520,12 @@ fn pane_tabs_are_dragged(cx: &mut TestAppContext) {
         assert_eq!(v.layout.focus(), 3);
         assert!(v.tab_drag.is_none());
     });
-    // 動かした配置は、保存する形に入る
     let saved = cx.update(|cx| view.read(cx).session_state(cx));
     assert_eq!(
         saved.layout.as_deref(),
         Some("h(0.5000,t(1,0,3),t(1,1,2))@3")
     );
 
-    // ウィンドウの外で放すと、そのタブが別のウィンドウに出て、元のウィンドウからなくなる
     let windows = cx.update(|cx| cx.windows().len());
     let from = center(cx, window, ("pane-tab", 3usize));
     drag(cx, window, from, point(px(-80.), px(-80.)), true);
@@ -596,8 +549,6 @@ fn pane_tabs_are_dragged(cx: &mut TestAppContext) {
     assert_eq!(moved, [Nav::All]);
 }
 
-/// タブをほかのウィンドウのペインの上で放すと、そのペインのタブになる。中身も付いてくる。
-/// bots のウィンドウにも落とせ、bots のウィンドウのタブも、タスクの画面のウィンドウへ落とせる。
 #[gpui_kit::test]
 fn pane_tabs_are_dropped_on_another_window(cx: &mut TestAppContext) {
     use malakt_core::panes::Action;
@@ -612,7 +563,6 @@ fn pane_tabs_are_dropped_on_another_window(cx: &mut TestAppContext) {
                     .update(cx, |_, window, cx| {
                         view.update(cx, |v, cx| {
                             v.pane_action(action, window, cx);
-                            // 足したペインに出る、中身を選ぶところを閉じる
                             v.pane_pick = None;
                         })
                     })
@@ -620,27 +570,22 @@ fn pane_tabs_are_dropped_on_another_window(cx: &mut TestAppContext) {
             });
             ui(cx, window, |_, _| {});
         };
-    // 左のウィンドウは、右のペインにタブを 2 つ。今のタブは「すべてのタスク」
     act(cx, left, &from_view, Action::Split(Dir::Right));
     act(cx, left, &from_view, Action::Tab);
     cx.update(|cx| from_view.update(cx, |v, cx| v.go(Nav::All, cx)));
     ui(cx, left, |_, _| {});
     assert_eq!(cx.update(|cx| from_view.read(cx).layout.tabs(1)), [1, 2]);
-    // 右のウィンドウは、左右に分ける
     act(cx, right, &to_view, Action::Split(Dir::Right));
     let windows = cx.update(|cx| cx.windows().len());
 
-    // 左のウィンドウのタブを、右のウィンドウの右のペインの上で放す
     let from = center(cx, left, ("pane-tab", 2usize));
     let over = center(cx, right, ("pane", 1usize));
-    // 放す前は、マウスの下のウィンドウが、タブの名前と落ちる先のペインを見せる
     drag(cx, left, from, over + far, false);
     cx.update(|cx| {
         let (name, at, pane) = to_view.read(cx).tab_guest.clone().expect("利は国民がこ");
         assert_eq!(name.as_ref(), "すべてのタスク");
         assert_eq!((at, pane), (over, Some(1)));
     });
-    // 元のウィンドウへ戻ると、見せるのをやめる
     {
         let mut v = VisualTestContext::from_window(left, cx);
         v.simulate_mouse_move(from, MouseButton::Left, Modifiers::default());
@@ -659,7 +604,6 @@ fn pane_tabs_are_dropped_on_another_window(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| to_view.read(cx).tab_guest.is_none()));
     ui(cx, left, |_, _| {});
     ui(cx, right, |_, _| {});
-    // 新しいウィンドウは開かず、元のウィンドウからタブがなくなる
     assert_eq!(cx.update(|cx| cx.windows().len()), windows);
     assert_eq!(cx.update(|cx| from_view.read(cx).layout.panes()), [0, 1]);
     cx.update(|cx| {
@@ -667,7 +611,6 @@ fn pane_tabs_are_dropped_on_another_window(cx: &mut TestAppContext) {
         assert_eq!(v.layout.tabs(1), [1, 2]);
         assert_eq!(v.layout.focus(), 2);
         assert_eq!(v.children[&2].read(cx).nav, Nav::All);
-        // 落とした配置は、保存する形に入る
         let saved = v.session_state(cx);
         assert_eq!(saved.layout.as_deref(), Some("h(0.5000,0,t(1,1,2))@2"));
         assert_eq!(
@@ -676,7 +619,6 @@ fn pane_tabs_are_dropped_on_another_window(cx: &mut TestAppContext) {
         );
     });
 
-    // bots のウィンドウにも落とせる。分けていないウィンドウでは、チャットと並ぶタブになる
     let below = point(px(40.), px(2400.));
     let bots = cx.update(|cx| {
         ai::shared(cx).update(cx, |s, _| {
@@ -716,7 +658,6 @@ fn pane_tabs_are_dropped_on_another_window(cx: &mut TestAppContext) {
         id
     });
 
-    // bots のウィンドウのタブを、タスクの画面のウィンドウへ落とす
     let from = center(cx, bots, ("pane-tab", moved as usize));
     let over = center(cx, left, ("pane", 0usize));
     drag(cx, bots, from, over - below, true);
@@ -733,9 +674,6 @@ fn pane_tabs_are_dropped_on_another_window(cx: &mut TestAppContext) {
     });
 }
 
-// ---- 別のプロセスのウィンドウ ----
-
-/// 親（`a`）と子（`b`）のプロセスを、同じデータベースでつなぐ。
 fn start_pair(a: &mut TestAppContext, b: &mut TestAppContext) -> (Seed, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data.sqlite3");
@@ -765,8 +703,6 @@ fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
     }
 }
 
-/// 押し始めたウィンドウ（`a` の `window`）から、`to`（そのウィンドウから見た位置）までマウスを動かす。
-/// 動かし始めたところで、ほかのプロセスとのやりとりを落ち着かせる（ウィンドウの位置を聞く）。
 fn drag_across(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
@@ -808,8 +744,6 @@ fn release(
     pump(a, b);
 }
 
-/// ほかのプロセスのウィンドウへも、タスクをドラッグして落とせる。動かしている間はそのウィンドウに
-/// 落とし先とタイトルが出て、離すとその行のワークスペースへ移る。元のウィンドウへ戻ると、見せるのをやめる。
 #[gpui_kit::test]
 fn tasks_are_dragged_to_a_window_of_another_process(
     a: &mut TestAppContext,
@@ -833,7 +767,6 @@ fn tasks_are_dragged_to_a_window_of_another_process(
         assert_eq!(d.title.as_ref(), "することを決");
         assert_eq!(d.over, Some(DropTarget::Row(0)));
     });
-    // 元のウィンドウへ戻ると、子のウィンドウは見せるのをやめる
     {
         let mut v = VisualTestContext::from_window(left, a);
         v.simulate_mouse_move(from, MouseButton::Left, Modifiers::default());
@@ -860,7 +793,6 @@ fn tasks_are_dragged_to_a_window_of_another_process(
     a.update(|cx| assert!(from_view.read(cx).task_drag.is_none()));
 }
 
-/// タブを、ほかのプロセスのウィンドウのペインの上で放すと、そのペインのタブになる。
 #[gpui_kit::test]
 fn pane_tabs_are_dropped_on_a_window_of_another_process(
     a: &mut TestAppContext,

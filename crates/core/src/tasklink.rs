@@ -1,19 +1,13 @@
-//! タスクへのリンク。コメントや説明に貼ると、そのタスクのカードになる。
-
-/// リンクの頭。この後ろにタスクの ID が続く。
 pub const PREFIX: &str = "malakt-mahoz://task/";
 
-/// タスクへのリンク。
 pub fn url(task_id: &str) -> String {
     format!("{PREFIX}{task_id}")
 }
 
-/// 文章の中のリンクが指すタスクの ID。出てきた順で、同じものは 1 回だけ。
 pub fn find(text: &str) -> Vec<&str> {
     find_ids(PREFIX, text)
 }
 
-/// 文章の中の、頭が `prefix` のリンクが指す ID。出てきた順で、同じものは 1 回だけ。
 pub(crate) fn find_ids<'a>(prefix: &str, text: &'a str) -> Vec<&'a str> {
     let mut ids: Vec<&str> = Vec::new();
     let mut rest = text;
@@ -31,7 +25,6 @@ pub(crate) fn find_ids<'a>(prefix: &str, text: &'a str) -> Vec<&'a str> {
     ids
 }
 
-/// 文章からリンクを抜いたもの。リンクをカードで見せるときに、同じものを 2 回出さない。
 pub fn strip(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -42,7 +35,6 @@ pub fn strip(text: &str) -> String {
             .unwrap_or(after.len());
         out.push_str(&rest[..at]);
         if end == 0 {
-            // ID のないものはリンクではないので、そのまま残す
             out.push_str(PREFIX);
         }
         rest = &after[end..];
@@ -51,8 +43,6 @@ pub fn strip(text: &str) -> String {
     out.trim().to_owned()
 }
 
-/// AI の返答にそのまま書かれたタスクへのリンクを、`[タスク](リンク)` の形にする。
-/// 画面は、この形のリンクをタスクのチップにする。`[文](リンク)` と `<リンク>` はそのまま。
 pub fn as_links(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -86,7 +76,6 @@ mod tests {
             as_links("存を malakt-mahoz://task/01ABC、次"),
             "存を [タスク](malakt-mahoz://task/01ABC)、次"
         );
-        // リンクの形で書いたものと、ほかのリンク、ID のないものはそのまま
         for same in [
             "[題](malakt-mahoz://task/01ABC) 動しわれら",
             "<malakt-mahoz://task/01ABC>",
@@ -106,7 +95,6 @@ mod tests {
         assert_eq!(strip(&text), "覚するの 、次に\n と、厳粛な信 。");
         assert_eq!(strip(&a), "");
         assert!(find("リンクなし").is_empty());
-        // ID のないものはリンクとして扱わない
         assert!(find("malakt-mahoz://task/ だけ").is_empty());
         assert_eq!(
             strip("malakt-mahoz://task/ だけ"),

@@ -1,5 +1,3 @@
-//! 画面の描画。状態は `state` にあり、ここは見た目だけを組み立てる。
-
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -38,39 +36,25 @@ use crate::ws_drag::{Spot as WsSpot, Zone as WsZone};
 use crate::{Dismiss, LockNow, NewWindow, PanePrefix, ToggleAi};
 use malakt_core::{Id, Person};
 
-/// 参照する寸法（CSS の px）を、画面全体の拡大率に合わせる。
 pub(crate) const fn px(value: f32) -> Pixels {
     gpui_kit::px(value * crate::UI_SCALE)
 }
 
-/// アイコンを選ぶ画面に一度に出す数。それより多いときは検索で絞る。
 const ICONS_SHOWN: usize = 400;
-/// 担当者の一覧の 1 行の高さ。名前を書く入力欄と同じ高さにする。
 const PERSON_ROW_HEIGHT: Pixels = gpui_kit::px(34. * crate::UI_SCALE);
-/// 上のバーの、画面の名前の左に出すアイコンの大きさ。
 const TILE_ICON_SIZE: Pixels = px(18.);
-/// ホームのカードの枠（56px）の中のアイコンの大きさ。
 const CARD_ICON_SIZE: Pixels = px(32.);
-/// アイコンを選ぶ画面のアイコンの大きさ。
 const PICKER_ICON_SIZE: Pixels = px(36.);
-/// 上のバーの高さ。1 行だけにする。浮かせても変えない（中身の場所を変えないため）。
 const HEADER_HEIGHT: Pixels = px(46.);
-/// 詳細を右に並べても、一覧に残す幅。
 const LIST_MIN: f32 = 320.;
-/// 詳細を狭めてでも一覧に残したい幅。
 const LIST_ROOM: f32 = 400.;
-/// 表の「最後のコメント」のヒントに出す本文の行数。
 const LAST_COMMENT_TIP_LINES: usize = 12;
-/// 表の「最後のコメント」の列がこの幅より狭いときは、時刻を出さない。
 const LAST_COMMENT_TIME_FROM: f32 = 160.;
 const ROW_HEIGHT: Pixels = px(60.);
 const CARD_HEIGHT: Pixels = px(96.);
-/// 一覧で、サブワークスペースの中の行を 1 段下げる幅。
 const LIST_INDENT: Pixels = px(24.);
-/// 一覧の、サブワークスペースの見出しの行の高さ。
 const FOLDER_HEIGHT: Pixels = px(44.);
 
-/// タスクの 1 行の高さ。表の行か、2 段のカードか。
 fn task_height(table: bool, density: crate::theme::Density) -> Pixels {
     if table {
         ROW_HEIGHT * density.rows()
@@ -79,7 +63,6 @@ fn task_height(table: bool, density: crate::theme::Density) -> Pixels {
     }
 }
 
-/// 一覧の行ごとの高さと、その合計。
 pub(crate) fn row_sizes(
     rows: &[ListRow],
     table: bool,
@@ -101,11 +84,8 @@ pub(crate) fn row_sizes(
     (std::rc::Rc::new(sizes), total)
 }
 
-/// 左のメニューの行で、「…」のために名前の右に空ける幅。
 const MORE_ROOM: f32 = 32.;
 
-/// 左のメニューの行の「…」。行の面の中に置くので、自分の面は薄くする。
-/// 行に乗せたときと、選んでいる行でだけ見せる。
 fn row_more(id: impl Into<ElementId>, active: bool, group: &SharedString, cx: &App) -> Unpressed {
     let ink = cx.theme().foreground;
     let group = group.clone();
@@ -126,7 +106,6 @@ fn row_more(id: impl Into<ElementId>, active: bool, group: &SharedString, cx: &A
         })
 }
 
-/// 行の右の端の内側に「…」を重ねる。行の面と「…」が 1 つに見える。
 fn with_more(link: impl IntoElement, more: impl IntoElement) -> Div {
     div()
         .relative()
@@ -146,7 +125,6 @@ fn with_more(link: impl IntoElement, more: impl IntoElement) -> Div {
         )
 }
 
-/// 枠つきのボタン。乗せると淡い金、押している間ははっきり濃くなる。
 pub(crate) trait Framed {
     fn framed(self, cx: &App) -> Self;
 }
@@ -168,7 +146,6 @@ impl Framed for Button {
                 .hover(hover)
                 .active(active),
         )
-        // 部品は地を透かして塗るので、下の影が透けて暗く見える。地の色で塗りつぶす
         .bg(theme.background)
         .border_1()
         .border_color(theme.border)
@@ -176,8 +153,6 @@ impl Framed for Button {
     }
 }
 
-/// 最小化・最大化・閉じるのボタン。macOS は OS が描くので出さない。
-/// バーの高さいっぱいに右の端まで並べる。浮かせるときは、カードの中にほかのボタンと同じ高さで並べる。
 pub(crate) fn window_controls(
     height: Pixels,
     floating: bool,
@@ -187,7 +162,6 @@ pub(crate) fn window_controls(
     if cfg!(target_os = "macos") {
         return None;
     }
-    // OS がタイトルバーを描いているときは、そちらのボタンを使う
     #[cfg(target_os = "linux")]
     if !matches!(window.window_decorations(), Decorations::Client { .. }) {
         return None;
@@ -225,7 +199,6 @@ pub(crate) fn window_controls(
             continue;
         }
         let close = area == WindowControlArea::Close;
-        // 閉じるは、テーマの赤を淡く敷く
         let (hover_bg, hover_fg, active_bg) = if close {
             (
                 theme.danger.opacity(0.2),
@@ -257,7 +230,6 @@ pub(crate) fn window_controls(
                 .text_color(theme.foreground)
                 .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                 .active(move |s| s.bg(active_bg).text_color(hover_fg))
-                // Windows では、OS がこの場所をウィンドウのボタンとして扱う
                 .when(cfg!(target_os = "windows"), |d| d.window_control_area(area))
                 .when(!cfg!(target_os = "windows"), |d| {
                     d.on_mouse_down(MouseButton::Left, |_, window, cx| {
@@ -270,7 +242,6 @@ pub(crate) fn window_controls(
                             WindowControlArea::Min => window.minimize_window(),
                             WindowControlArea::Max => window.zoom_window(),
                             _ => {
-                                // ページの部品は、ウィンドウより先に捨てる
                                 crate::browser::window_closing(window, cx);
                                 window.remove_window()
                             }
@@ -278,7 +249,6 @@ pub(crate) fn window_controls(
                     })
                 })
                 .child(Icon::new(icon).small())
-                // × は、ウィンドウが押せない状態で残っても閉じられるよう、見張りに場所を知らせる
                 .when(close, |d| d.relative().child(crate::close_guard::mark()))
                 .test_support(),
         );
@@ -286,9 +256,6 @@ pub(crate) fn window_controls(
     Some(controls)
 }
 
-/// ウィンドウのヘッダー（上のバー）を右クリックしたときのメニュー。どのウィンドウのヘッダーも、これを出す。
-/// `main` は、設定を開くタスクの画面。メインのウィンドウなら自分、別ウィンドウなら開いたもとの画面
-/// （ないときは、メインのウィンドウに開く）。`panes` は、このウィンドウのペインを持つ画面。
 pub(crate) fn window_menu(
     menu: PopupMenu,
     main: Option<WeakEntity<MainView>>,
@@ -297,7 +264,6 @@ pub(crate) fn window_menu(
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let unlocked = crate::db::shared(cx).read(cx).unlocked;
-    // ペインを並べているときだけ、全部のペインの幅を均等にできる
     let split = panes
         .and_then(|p| p.upgrade())
         .filter(|p| p.read(cx).layout.panes().len() > 1);
@@ -318,13 +284,11 @@ pub(crate) fn window_menu(
         ("pin", "常に最前面に表示")
     };
     let menu = menu.item(
-        // ロックが無効なときは、ロックの設定を開く（`lib.rs` の LockNow）
         PopupMenuItem::new("ロックする")
             .icon(app_icon("lock"))
             .action(Box::new(LockNow))
             .disabled(!unlocked),
     );
-    // 新しいウィンドウは、タスクの画面のほかに、ポモドーロも開ける
     let menu = if unlocked {
         menu.submenu_with_icon(
             Some(app_icon("app-window")),
@@ -409,14 +373,12 @@ pub(crate) fn window_menu(
         PopupMenuItem::new("閉じる")
             .icon(Icon::new(IconName::WindowClose))
             .on_click(|_, window, cx| {
-                // ページの部品は、ウィンドウより先に捨てる
                 crate::browser::window_closing(window, cx);
                 window.remove_window()
             }),
     )
 }
 
-/// タスクの画面の地。背景の画像の上では薄く塗って、文字を読めるようにする。
 pub(crate) fn page_fill(theme: &gpui_kit::component::Theme, cx: &App) -> Hsla {
     match crate::theme::backdrop(cx) {
         Some(backdrop) => theme.background.opacity(backdrop.alpha * 0.45),
@@ -424,7 +386,6 @@ pub(crate) fn page_fill(theme: &gpui_kit::component::Theme, cx: &App) -> Hsla {
     }
 }
 
-/// 背景の画像を出しているときは、面を透かして塗る。
 fn glass(color: Hsla, cx: &App) -> Hsla {
     match crate::theme::backdrop(cx) {
         Some(backdrop) => color.opacity(backdrop.alpha),
@@ -432,22 +393,15 @@ fn glass(color: Hsla, cx: &App) -> Hsla {
     }
 }
 
-/// 「カスタマイズ」のダイアログの大きさと、テーマの見本の幅。見本は 1 行に 5 つ並ぶ。
 const APPEARANCE_WIDTH: Pixels = px(1280.);
 const APPEARANCE_HEIGHT: Pixels = px(700.);
-/// 「設定」の右に出すプレビューの幅。
 const PREVIEW_WIDTH: Pixels = px(300.);
-/// 「設定」のダイアログがこれより狭いときは、プレビューを出さない。
 const SETTINGS_PREVIEW_WIDTH: Pixels = px(1080.);
-/// 「設定」のダイアログがこれより狭いときは、左をアイコンだけの列にする。
 const SETTINGS_COMPACT_WIDTH: Pixels = px(760.);
-/// 「設定」のカードの幅の上限。広いダイアログでも、名前と変えるものを離しすぎない。
 const SETTINGS_CONTENT_WIDTH: Pixels = px(860.);
-/// 「カスタマイズ」の行の右に置く、一覧を開くボタンやスライダーの幅。
 pub(crate) const CONTROL_WIDTH: Pixels = px(220.);
 const PRESET_WIDTH: Pixels = px(124.);
 
-/// 期限の通知で選べるものと、その名前。`timed` は時刻つきの期限（何分前）、ほかは日付だけの期限（何日前）。
 fn alert_kind(timed: bool) -> (&'static [u32], fn(u32) -> String) {
     use malakt_core::alert;
     if timed {
@@ -457,13 +411,11 @@ fn alert_kind(timed: bool) -> (&'static [u32], fn(u32) -> String) {
     }
 }
 
-/// 「カスタマイズ」の設定 1 つ。
 pub(crate) struct Setting {
     section: crate::state::CustomizeSection,
     key: SettingKey,
     name: &'static str,
     note: Option<&'static str>,
-    /// 名前と補足のほかに、検索で当たる言葉（小文字）。
     words: String,
 }
 
@@ -530,7 +482,6 @@ pub(crate) enum SettingKey {
 }
 
 impl SettingKey {
-    /// ほかの設定（スイッチや選んだもの）しだいで出る設定。上の設定の下に字下げして並べる。
     fn nested(self) -> bool {
         matches!(
             self,
@@ -564,7 +515,6 @@ impl Setting {
         }
     }
 
-    /// 検索の言葉（小文字）が、名前・補足・カテゴリ・言葉のどれかに入っている。
     fn matches(&self, query: &str) -> bool {
         self.name.to_lowercase().contains(query)
             || self.note.is_some_and(|n| n.to_lowercase().contains(query))
@@ -573,11 +523,8 @@ impl Setting {
     }
 }
 
-/// 浮かせたパネルのすき間。
 pub(crate) const FLOAT_GAP: Pixels = px(8.);
 
-/// 浮かせたパネルの地（角丸のカード）。パネルの最初の子にして、中身の後ろに敷く。
-/// `edges` は上・右・下・左のすき間。隣のパネルと接する辺は半分にして、すき間をそろえる。
 pub(crate) fn floating_card(fill: Hsla, edges: [Pixels; 4], cx: &App) -> Div {
     let [top, right, bottom, left] = edges;
     div()
@@ -596,9 +543,6 @@ pub(crate) fn floating_card(fill: Hsla, edges: [Pixels; 4], cx: &App) -> Div {
         })
 }
 
-/// タスクの画面（ホーム・一覧）の下端を、置く場所の下端からどれだけ上げるか。
-/// 浮かせたカードは下に [`FLOAT_GAP`] のすき間と 1px の枠を持つので、その内側で止めて、
-/// スクロールした中身がカードの枠やとなりのペインにかからないようにする。
 fn page_bottom(cx: &App) -> Pixels {
     if crate::theme::floating(cx) {
         FLOAT_GAP + px(1.)
@@ -607,8 +551,6 @@ fn page_bottom(cx: &App) -> Pixels {
     }
 }
 
-/// ペインに置いた bot の会話を入れる場所。浮かせたカードの枠の内側に収める
-/// （中身を置く場所は、カードより左に半分、右と下に [`FLOAT_GAP`] だけ広い）。
 pub(crate) fn bot_pane_frame(cx: &App) -> Div {
     div().size_full().when(crate::theme::floating(cx), |d| {
         d.pl(FLOAT_GAP / 2. + px(1.))
@@ -618,12 +560,10 @@ pub(crate) fn bot_pane_frame(cx: &App) -> Div {
 }
 
 thread_local! {
-    /// 背景の画像を最後に描いた場所（ウィンドウごと）。すりガラスの面が、同じ場所に画像を合わせる。
     static BACKDROP_AT: std::cell::RefCell<Vec<(WindowId, Bounds<Pixels>)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// 画面の後ろに敷く画像。描いた場所を覚えておき、すりガラスの面（`frosted_glass`）が使う。
 fn backdrop_layer(cx: &App) -> Option<impl IntoElement> {
     let image = crate::theme::backdrop(cx)?.image.clone();
     Some(
@@ -639,7 +579,6 @@ fn backdrop_layer(cx: &App) -> Option<impl IntoElement> {
                 if let Err(error) =
                     window.paint_image(bounds, fit, Corners::default(), image.clone(), 0, false)
                 {
-                    // 描く途中なので画面には出せない。前の img と同じくログに残す
                     eprintln!("背景の画像を描けませんでした: {error}");
                 }
             },
@@ -650,10 +589,6 @@ fn backdrop_layer(cx: &App) -> Option<impl IntoElement> {
     )
 }
 
-/// 一覧の上に重ねるパネルの地。後ろの一覧は見せず、背景の画像を強くぼかしたものを
-/// 画面の後ろの画像と同じ位置に敷いて、その上を `fills` の順に塗る（すりガラス）。
-/// gpui には後ろをぼかす塗りがないので、ぼかした画像で代わりにする。
-/// パネルの最初の子にする。`corners` はパネルの角の丸み。
 fn frosted_glass(corners: Corners<Pixels>, fills: Vec<Hsla>, cx: &App) -> Option<impl IntoElement> {
     let image = crate::theme::backdrop(cx)?.frosted.clone();
     Some(
@@ -668,7 +603,6 @@ fn frosted_glass(corners: Corners<Pixels>, fills: Vec<Hsla>, cx: &App) -> Option
                 if let Err(error) =
                     window.paint_image(bounds, fit, corners, image.clone(), 0, false)
                 {
-                    // 描く途中なので画面には出せない。ログに残す
                     eprintln!("パネルの後ろの画像を描けませんでした: {error}");
                 }
                 for color in fills {
@@ -681,7 +615,6 @@ fn frosted_glass(corners: Corners<Pixels>, fills: Vec<Hsla>, cx: &App) -> Option
     )
 }
 
-/// 同梱の画像の小さい絵。選ぶ画面に出す。
 fn scene_thumbnail(scene: &crate::theme::Scene, dark: bool) -> Option<Arc<Image>> {
     use std::sync::OnceLock;
     static MADE: OnceLock<[Option<Arc<Image>>; 6]> = OnceLock::new();
@@ -718,7 +651,6 @@ pub(crate) fn col() -> Div {
     div().flex().flex_col()
 }
 
-/// 「設定」の、設定の行をまとめるカード。
 pub(crate) fn setting_card(cx: &App) -> Div {
     let theme = cx.theme();
     col()
@@ -729,8 +661,6 @@ pub(crate) fn setting_card(cx: &App) -> Div {
         .border_color(theme.border.opacity(0.6))
 }
 
-/// 「設定」の 1 行。左に名前と補足、右に変えるもの。`wide` のときは、変えるものを名前の下に横いっぱいに出す。
-/// 狭いところでは、右に置くものが名前の下に回る。
 pub(crate) fn setting_line(
     name: &'static str,
     note: Option<&'static str>,
@@ -770,8 +700,6 @@ pub(crate) fn setting_line(
     .into_any_element()
 }
 
-/// スイッチの左に、今の状態を「オン」「オフ」の文字で出す。スイッチの色だけでは状態が読み取りにくいので、
-/// 「設定」のスイッチはすべてこれで包む。
 pub(crate) fn on_off(on: bool, switch: impl IntoElement, cx: &App) -> AnyElement {
     let theme = cx.theme();
     row()
@@ -791,7 +719,6 @@ pub(crate) fn on_off(on: bool, switch: impl IntoElement, cx: &App) -> AnyElement
         .into_any_element()
 }
 
-/// 押すと、選べる値のメニューが開くボタン。
 fn menu_choice(
     id: &'static str,
     shown: SharedString,
@@ -810,8 +737,6 @@ fn menu_choice(
     )
 }
 
-/// 押せる小さなラベル。選ばれているものは色を付ける。
-/// 進捗の棒。
 fn percent_bar(percent: u8, width: Pixels, cx: &App) -> Div {
     let theme = cx.theme();
     div()
@@ -830,15 +755,10 @@ fn percent_bar(percent: u8, width: Pixels, cx: &App) -> Div {
         )
 }
 
-/// 本文の Markdown の見た目。表のセルの左右の余白を px で決める。画面を 1.25 倍にしているので、
-/// 標準の余白（`rem` で決まる）のままだと、表の幅の計算（16px の `rem` で測る）より余白が広くなり、
-/// セルの最後の文字が次の行に落ちる。
 pub(crate) fn md_style() -> TextViewStyle {
     TextViewStyle::default().table_cell(StyleRefinement::default().px(px(12. * crate::UI_SCALE)))
 }
 
-/// ドラッグで選んで Ctrl+C（⌘C）でコピーできる、Markdown にしない文字。選んだ所の色は
-/// AI の返答（TextView）と同じ。チャットの発言、知らせ、エラーのように、読むだけの文に使う。
 pub(crate) fn selectable_text(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
@@ -874,9 +794,6 @@ pub(crate) fn chip(
         .child(label.into())
 }
 
-/// 付いているものを外す ×（ラベル・URL・AI に渡すタスク）。ベースの `CategoryInput.vue` と同じ
-/// 丸いボタン（size-6、アイコン 3.5）で、乗せると accent の面と文字色に、押している間は濃い金になる。
-/// 何を外すかはホバーのラベルで出す。押したときの処理を渡さないと作れない。
 pub(crate) fn remove_x(
     id: impl Into<ElementId>,
     tip: impl Into<SharedString>,
@@ -886,8 +803,6 @@ pub(crate) fn remove_x(
     round_icon(id, "x", tip, on_click, cx)
 }
 
-/// 行の中の小さな丸いアイコンのボタン。乗せたときと押したときの動きは [`remove_x`] と同じ。
-/// 同じ行に並べるボタンは、これでそろえる。
 pub(crate) fn round_icon(
     id: impl Into<ElementId>,
     icon: &'static str,
@@ -915,13 +830,11 @@ pub(crate) fn round_icon(
             gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
         })
         .on_click(move |event, window, cx| {
-            // チップ（URL など）が押したときの処理を持っていても、外すだけにする
             cx.stop_propagation();
             on_click(event, window, cx);
         })
 }
 
-/// ファイルの種類のアイコン（ダウンロードの一覧、チャットに添えたファイル）。
 pub(crate) fn file_icon(name: &str) -> &'static str {
     let ext = name
         .rsplit_once('.')
@@ -962,7 +875,6 @@ pub(crate) fn status_icon(status: Status) -> &'static str {
     }
 }
 
-/// 状態の丸いラベル。
 fn status_badge(status: Status, cx: &App) -> Div {
     let theme = cx.theme();
     row()
@@ -984,10 +896,8 @@ fn status_badge(status: Status, cx: &App) -> Div {
         .child(status.label())
 }
 
-/// 数の丸に出す数の上限。これを超えたら「99+」にする（ベースの COUNT_BUBBLE_LIMIT）。
 const BUBBLE_LIMIT: u32 = 99;
 
-/// 数の丸に出す文字。0 のときは丸を出さない。
 pub(crate) fn bubble_text(count: u32) -> Option<String> {
     match count {
         0 => None,
@@ -996,17 +906,13 @@ pub(crate) fn bubble_text(count: u32) -> Option<String> {
     }
 }
 
-/// 数の丸の大きさ。ベースの 2 か所の値をそのまま持つ。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Bubble {
-    /// ベルのアイコンの右上に重ねる（AdminNotificationBell: 高さ 1.125rem・文字 0.6875rem・px-1）
     Bell,
-    /// 左のメニューの「通知」の右（AdminSidebar: 高さ 1.25rem・文字 text-xs・px-1.5）
     Nav,
 }
 
 impl Bubble {
-    /// 高さ（rem）。幅の最小もこの値にして、1 桁は正円にする。
     pub(crate) const fn height(self) -> f32 {
         match self {
             Bubble::Bell => 1.125,
@@ -1014,7 +920,6 @@ impl Bubble {
         }
     }
 
-    /// 文字の大きさ（rem）
     pub(crate) const fn text(self) -> f32 {
         match self {
             Bubble::Bell => 0.6875,
@@ -1022,7 +927,6 @@ impl Bubble {
         }
     }
 
-    /// 左右の余白（rem）。2 桁以上はこの余白のまま横に伸びる。
     pub(crate) const fn pad(self) -> f32 {
         match self {
             Bubble::Bell => 0.25,
@@ -1031,8 +935,6 @@ impl Bubble {
     }
 }
 
-/// 未読などの数の丸。1 桁は正円、2 桁以上は横に伸びる丸。数は上下左右の真ん中に置く。
-/// `corner` があれば、親の右上から（上, 右）だけずらして重ねる。数が 0 のときは何も出さない。
 pub(crate) fn count_bubble(
     id: impl Into<ElementId>,
     count: u32,
@@ -1066,8 +968,6 @@ pub(crate) fn count_bubble(
     )
 }
 
-/// 表の値のボタンの中身。ボタンは中身を真ん中に寄せるので、幅いっぱいの行に入れて左から並べる。
-/// 列に入らない文字は、末尾を「…」にする。
 fn value_shown(shown: Div) -> impl IntoElement {
     row()
         .id("value")
@@ -1078,7 +978,6 @@ fn value_shown(shown: Div) -> impl IntoElement {
         .test_support()
 }
 
-/// 知らせの中に出す「元に戻す」ボタン。
 fn notice_undo(cx: &mut Context<MainView>) -> impl IntoElement {
     let theme = cx.theme();
     feel::gloss(
@@ -1093,7 +992,6 @@ fn notice_undo(cx: &mut Context<MainView>) -> impl IntoElement {
     )
 }
 
-/// 状態を選ぶメニューの中身。選ぶとすぐ変わり、コメントを付けるときだけダイアログを開く。
 fn status_items(
     mut menu: PopupMenu,
     view: &WeakEntity<MainView>,
@@ -1106,7 +1004,6 @@ fn status_items(
             PopupMenuItem::new(status.label())
                 .checked(status == current)
                 .on_click(move |_, _, cx| {
-                    // ウィンドウを閉じたあとなら、反映する先がない
                     let _ = view.update(cx, |this, cx| this.set_status(&task, status, cx));
                 }),
         );
@@ -1115,14 +1012,11 @@ fn status_items(
     menu.separator()
         .item(
             PopupMenuItem::new("コメントを付けて変更…").on_click(move |_, window, cx| {
-                // ウィンドウを閉じたあとなら、反映する先がない
                 let _ = view.update(cx, |this, cx| this.ask_status(&task, window, cx));
             }),
         )
 }
 
-/// 担当者を登録するメニューの中身。ほかのワークスペースの担当者を選ぶと、このワークスペースでも
-/// 使えるようになって担当に入る。いちばん下から、新しい担当者をその場で足す。
 fn person_items(
     mut menu: PopupMenu,
     view: &WeakEntity<MainView>,
@@ -1131,7 +1025,6 @@ fn person_items(
     for (id, name) in others {
         let (view, id) = (view.clone(), id.clone());
         menu = menu.item(PopupMenuItem::new(name.clone()).on_click(move |_, _, cx| {
-            // ウィンドウを閉じたあとなら、反映する先がない
             let _ = view.update(cx, |this, cx| this.register_assignee(&id, cx));
         }));
     }
@@ -1141,13 +1034,11 @@ fn person_items(
     let view = view.clone();
     menu.item(
         PopupMenuItem::new("新規担当として登録").on_click(move |_, window, cx| {
-            // ウィンドウを閉じたあとなら、反映する先がない
             let _ = view.update(cx, |this, cx| this.add_assignee_person(window, cx));
         }),
     )
 }
 
-/// 担当者を使うワークスペースを選ぶメニューの中身。
 fn person_workspace_items(
     menu: PopupMenu,
     view: &WeakEntity<MainView>,
@@ -1160,7 +1051,6 @@ fn person_workspace_items(
         PopupMenuItem::new("すべてのワークスペース")
             .checked(current.is_empty())
             .on_click(move |_, _, cx| {
-                // ウィンドウを閉じたあとなら、反映する先がない
                 let _ = view.update(cx, |this, cx| {
                     this.set_person_workspaces(&person, Vec::new(), cx)
                 });
@@ -1175,7 +1065,6 @@ fn person_workspace_items(
             PopupMenuItem::new(name.clone())
                 .checked(current.contains(&id))
                 .on_click(move |_, _, cx| {
-                    // ウィンドウを閉じたあとなら、反映する先がない
                     let _ = view.update(cx, |this, cx| {
                         this.toggle_person_workspace(&person, &id, cx)
                     });
@@ -1185,7 +1074,6 @@ fn person_workspace_items(
     menu
 }
 
-/// 優先度。棒の本数と色で見分ける。
 fn priority_label(priority: Prio, cx: &App) -> Div {
     let theme = cx.theme();
     let (icon, color) = match priority {
@@ -1207,12 +1095,10 @@ fn priority_label(priority: Prio, cx: &App) -> Div {
         .child(priority.label())
 }
 
-/// 本文を 1 行にする（改行と続く空白を 1 つの空白にまとめる）。
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// 名前の頭文字の丸。
 pub(crate) fn avatar(name: &str, cx: &App) -> Div {
     let theme = cx.theme();
     div()
@@ -1228,9 +1114,6 @@ pub(crate) fn avatar(name: &str, cx: &App) -> Div {
         .child(name.chars().next().map(String::from).unwrap_or_default())
 }
 
-/// 欄の上に付ける小さな見出し。
-/// 絞り込みを外す ×。場所がずれないよう、効いていないときも薄く置いておき、押せなくする。
-/// 押せるようになったときと、押せなくなったときに、薄い所から濃さを戻して変わったことを見せる。
 fn clear_filter(
     id: impl Into<SharedString>,
     active: bool,
@@ -1264,7 +1147,6 @@ fn field_label(text: &'static str, cx: &App) -> Div {
         .child(text)
 }
 
-/// ワークスペースのアイコンの色。`None` は文字と同じ色。
 pub(crate) fn workspace_color(color: Option<&str>) -> Option<Hsla> {
     let hex = match color? {
         "red" => 0xe5484d,
@@ -1280,7 +1162,6 @@ pub(crate) fn workspace_color(color: Option<&str>) -> Option<Hsla> {
     Some(rgb(hex).into())
 }
 
-/// ワークスペースのアイコン。自分で足した画像はそのままの色で、ほかは選んだ色の線画で出す。
 pub fn workspace_icon(
     icon: Option<&str>,
     color: Option<&str>,
@@ -1307,15 +1188,10 @@ pub fn workspace_icon(
     }
 }
 
-/// 左のメニューの行に出すアイコンの大きさ。
 const NAV_ICON_SIZE: Pixels = px(14.);
-/// パンくずに並べる段の数の上限（「…」を含む）。
 const MAX_CRUMBS: usize = 4;
-/// パンくずの 1 段の、名前のほかの幅（アイコン・すき間・左右の余白、rem）。
 const CRUMB_CHROME: f32 = 2.;
 
-/// パンくずの名前を縮めるときの、いちばん狭い幅（rem）。名前の幅の見積もり（text_sm で、英数字は 0.7 字、
-/// ほかは 1 字）と `cap` の小さいほう。
 fn crumb_min(name: &str, cap: f32) -> f32 {
     let em: f32 = name
         .chars()
@@ -1323,31 +1199,23 @@ fn crumb_min(name: &str, cap: f32) -> f32 {
         .sum();
     (em * 0.875).min(cap)
 }
-/// 畳んだ左のメニューの、アイコンの大きさと押せる四角の大きさ（拡大率を掛ける前の値）。
 const RAIL_ICON_SIZE: Pixels = px(18.);
-/// 左のメニューの AI bot のアイコンの大きさ。設定の一覧の行と同じ。
 const BOT_ICON_SIZE: Pixels = px(24.);
 const RAIL_BUTTON: f32 = 36.;
 
-/// 同梱の線画アイコン。
 pub(crate) fn app_icon(name: &str) -> Icon {
     Icon::default().path(crate::state::icon_path(name))
 }
 
-/// 出てくるときの動き。すっと出て、ゆっくり止まる。
 fn appear(ms: u64) -> Animation {
     Animation::new(std::time::Duration::from_millis(ms)).with_easing(ease_out_quint())
 }
 
-/// ダイアログが閉じてから消えるまでの長さ（ミリ秒）。
 const DIALOG_CLOSE_MS: u64 = 150;
 
-/// タスクの詳細が出てくる動きと消える動きの長さ（ミリ秒）。ベースのサイドパネルと同じ。
 const PANEL_MOTION_MS: u64 = 200;
 
-/// 出入りの途中のタスクの詳細。`t` が 0 で右に 48px ずれて消えていて、1 で出きっている。
 fn panel_shift(panel: Div, t: f32) -> Div {
-    // 浮かせたパネルの中では、右のすき間の分だけ内側で止まる
     let rest = if crate::theme::floating_now() {
         FLOAT_GAP
     } else {
@@ -1360,7 +1228,6 @@ pub(crate) fn section_title(text: &'static str) -> Div {
     div().font_weight(FontWeight::BOLD).child(text)
 }
 
-/// 詳細の中の 1 まとまり。白い地に枠。
 pub(crate) fn card(cx: &App) -> Div {
     let theme = cx.theme();
     col()
@@ -1374,7 +1241,6 @@ pub(crate) fn card(cx: &App) -> Div {
 }
 
 impl MainView {
-    /// 詳細の開始日か期限。値を押すと、その場にカレンダーが開く。
     fn when_property(&self, task: &Todo, which: When, cx: &mut Context<Self>) -> Div {
         let (value, name) = match which {
             When::Start => (task.start.as_deref(), "start"),
@@ -1399,7 +1265,6 @@ impl MainView {
         )
     }
 
-    /// 詳細の「通知」。押すと、期限をいつ知らせるかのメニューが開く。期限がなければ出さない。
     fn task_alert_menu(
         &self,
         task_id: &str,
@@ -1444,7 +1309,6 @@ impl MainView {
                         PopupMenuItem::new(standard_label.clone())
                             .checked(own.is_none())
                             .on_click(move |_, _, cx| {
-                                // ウィンドウを閉じたあとなら、反映する先がない
                                 let _ = reset_view.update(cx, |this, cx| {
                                     this.reset_task_alerts(&reset_task, timed, cx);
                                 });
@@ -1458,7 +1322,6 @@ impl MainView {
                         PopupMenuItem::new(label(value))
                             .checked(chosen.contains(&value))
                             .on_click(move |_, _, cx| {
-                                // ウィンドウを閉じたあとなら、反映する先がない
                                 let _ = view.update(cx, |this, cx| {
                                     this.toggle_task_alert(&task_id, timed, value, cx);
                                 });
@@ -1474,7 +1337,6 @@ impl MainView {
         let theme = cx.theme();
         let format = crate::theme::due_format(cx);
         let Some(due) = &task.due else {
-            // 期限がなく開始だけなら「11/24～」
             return match &task.start {
                 Some(start) => {
                     let text = view::format_start_only(start, &self.today, format);
@@ -1494,7 +1356,6 @@ impl MainView {
         }
         let past_day = malakt_core::date_of(due) < self.today.as_str();
         match view::due_state(due, &view::now()) {
-            // 相対の表示は「2 日前」「今日」と書いてあるので、添えない
             DueState::Overdue if relative && past_day => div().text_color(theme.danger).child(text),
             DueState::Overdue => div()
                 .text_color(theme.danger)
@@ -1508,9 +1369,6 @@ impl MainView {
         }
     }
 
-    // ---- 左のメニュー ----
-
-    /// 左のメニューの 1 行。選んでいる行は色を付ける。
     fn nav_link(
         &self,
         id: impl Into<ElementId>,
@@ -1539,7 +1397,6 @@ impl MainView {
             .child(div().flex_1().truncate().child(label.into()))
     }
 
-    /// 「設定」の左で、開いているページの下に並べる見出し。ページより小さく、アイコンなしで出す。
     fn sub_nav_link(
         &self,
         id: impl Into<ElementId>,
@@ -1582,7 +1439,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// ドラッグ中のタスクを落とせる場所にする。マウスが上にある間は色を付ける。
     fn drop_zone(
         &self,
         el: Stateful<Div>,
@@ -1602,8 +1458,6 @@ impl MainView {
             )
     }
 
-    /// タスクをドラッグしている間、ウィンドウに届くマウスの動きをすべて受ける。
-    /// 詳細の上でも、ウィンドウの外（ほかのウィンドウの上）でも追える。
     fn task_drag_listener(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         self.task_drag.as_ref()?;
         let view = cx.entity().downgrade();
@@ -1616,7 +1470,6 @@ impl MainView {
                         if phase != DispatchPhase::Capture {
                             return;
                         }
-                        // 閉じた画面のドラッグは、もう続かない
                         let _ = moved.update(cx, |this, cx| {
                             if event.pressed_button == Some(MouseButton::Left) {
                                 this.drag_task_at(event.position, window, cx);
@@ -1630,7 +1483,6 @@ impl MainView {
                         if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
                             return;
                         }
-                        // 閉じた画面のドラッグは、もう続かない
                         let _ = released.update(cx, |this, cx| this.finish_task_drag(cx));
                     });
                 },
@@ -1640,7 +1492,6 @@ impl MainView {
         )
     }
 
-    /// ワークスペースをドラッグしている間、ウィンドウに届くマウスの動きをすべて受ける。
     fn ws_drag_listener(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         self.ws_drag.as_ref()?;
         let view = cx.entity().downgrade();
@@ -1653,7 +1504,6 @@ impl MainView {
                         if phase != DispatchPhase::Capture {
                             return;
                         }
-                        // 閉じた画面のドラッグは、もう続かない
                         let _ = moved.update(cx, |this, cx| {
                             if event.pressed_button == Some(MouseButton::Left) {
                                 this.drag_ws_at(event.position, window, cx);
@@ -1667,7 +1517,6 @@ impl MainView {
                         if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
                             return;
                         }
-                        // 閉じた画面のドラッグは、もう続かない
                         let _ = released.update(cx, |this, cx| this.finish_ws_drag(cx));
                     });
                 },
@@ -1677,7 +1526,6 @@ impl MainView {
         )
     }
 
-    /// マウスに付いて動く、ドラッグ中のワークスペース。
     fn ws_drag_ghost(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let drag = self.ws_drag.as_ref().filter(|d| d.moved)?;
         let ws = self.workspaces.iter().find(|w| w.id == drag.id)?;
@@ -1714,7 +1562,6 @@ impl MainView {
         })
     }
 
-    /// マウスに付いて動く、ドラッグ中のタスクのタイトル。
     fn task_drag_ghost(&self, cx: &mut Context<Self>) -> Option<Div> {
         let own = self
             .task_drag
@@ -1745,8 +1592,6 @@ impl MainView {
         )
     }
 
-    /// 左のメニューを開く・閉じる。広いウィンドウではアイコンだけの列に畳み、
-    /// 狭いウィンドウでは中身と入れ替えで出す。
     fn toggle_sidebar(&mut self, wide: bool, cx: &mut Context<Self>) {
         if wide {
             self.sidebar_hidden = !self.sidebar_hidden;
@@ -1757,7 +1602,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// ワークスペースの「…」と右クリックで出すメニュー。
     fn workspace_menu(
         &self,
         id: Id,
@@ -1776,7 +1620,6 @@ impl MainView {
                     })
                 };
             menu.item(item("アイコンを変更", |this, id, window, cx| {
-                // 開いたらすぐ打って探せるよう、検索欄を空にしてフォーカスする
                 this.inputs.icon_search.update(cx, |state, cx| {
                     state.set_value("", window, cx);
                     state.focus(window, cx);
@@ -1827,14 +1670,12 @@ impl MainView {
         }
     }
 
-    /// bot の「…」と右クリックのメニュー。
     fn bot_menu(
         &self,
         id: Id,
         cx: &mut Context<Self>,
     ) -> impl Fn(PopupMenu) -> PopupMenu + Clone + 'static {
         let view = cx.entity().downgrade();
-        // 最後の 1 つは消せないので、「削除」を出さない
         let single = self.bots.len() <= 1;
         let main = self.main_bot.as_ref() == Some(&id);
         move |menu: PopupMenu| {
@@ -1857,7 +1698,6 @@ impl MainView {
                 .item(item("設定", |this, id, window, cx| {
                     this.edit_bot(&id, window, cx)
                 }))
-                // bot を決めていない仕事をする bot。チェックが付いているのが今のメイン
                 .item(item("メイン", |this, id, _, cx| this.set_main_bot(&id, cx)).checked(main));
             if single {
                 return menu;
@@ -1867,7 +1707,6 @@ impl MainView {
         }
     }
 
-    /// 左のメニューの AI bot の行。押すと、その bot のチャットが開く。
     fn bot_rows(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let shown = self.shown_bot(cx);
@@ -1884,7 +1723,6 @@ impl MainView {
             let busy = working.contains(&id);
             let group = SharedString::from(format!("bot-row-{ix}"));
             let menu = self.bot_menu(id.clone(), cx);
-            // 動いている bot は、チャットを開いていなくても、アイコンが動く。メインの bot には星を付ける
             let face = crate::bot_look::with_main(
                 "bot-row-main",
                 crate::bot_look::avatar(("bot-row-face", ix), bot, BOT_ICON_SIZE, busy, cx),
@@ -1892,7 +1730,6 @@ impl MainView {
                 self.main_bot.as_ref() == Some(&id),
                 cx,
             );
-            // 「…」は、行に乗せたときと、話している bot でだけ見せる
             let more = row_more(("bot-more", ix), active, &group, cx).pop_menu({
                 let menu = menu.clone();
                 move |m, _, _| menu(m)
@@ -1901,17 +1738,13 @@ impl MainView {
             let line = row()
                 .id(("bot-row", ix))
                 .group(group)
-                // ワークスペースの行の、矢印のぶんを空けて、アイコンの位置をそろえる
                 .child(div().w_4().flex_none())
                 .child(if naming {
-                    // その場で名前を書く。文字の大きさも位置も、読むときと同じ。
-                    // Enter かほかの場所を押すと保存、Esc で取り消し
                     row()
                         .flex_1()
                         .min_w_0()
                         .gap_2()
                         .px_3()
-                        // 入力欄の高さに足して、読むときの行と同じ高さにする
                         .py(px(5.2))
                         .rounded(feel::md())
                         .text_sm()
@@ -1945,7 +1778,6 @@ impl MainView {
                     )
                     .into_any_element()
                 })
-                // 右クリックでも同じメニューを出す
                 .right_menu(move |m, _, _| menu(m));
             list = list.child(line);
         }
@@ -1975,7 +1807,6 @@ impl MainView {
             let ws = &self.workspaces[node.index];
             let id = ws.id.clone();
             let collapsed = self.collapsed.contains(&ws.id);
-            // ドラッグ中のワークスペースを落とすと入るところ
             let line = match &ws_over {
                 Some(WsSpot::Row(over, zone)) if *over == ws.id => match zone {
                     WsZone::Before => Some((true, node.depth)),
@@ -1998,7 +1829,6 @@ impl MainView {
                 div().w_4().flex_none().into_any_element()
             } else {
                 let id = id.clone();
-                // 矢印は小さいまま、押せる範囲は行の高さいっぱいで、左へも広げる
                 div()
                     .id(("caret", ix))
                     .w(px(22.))
@@ -2035,7 +1865,6 @@ impl MainView {
                 .as_ref()
                 .is_some_and(|naming| naming.id == id);
             let menu = self.workspace_menu(id.clone(), cx);
-            // 「…」は、行に乗せたときと、開いているワークスペースでだけ見せる
             let more = row_more(("ws-more", ix), active, &group, cx).pop_menu({
                 let menu = menu.clone();
                 move |m, _, _| menu(m)
@@ -2092,14 +1921,11 @@ impl MainView {
                 })
                 .child(caret)
                 .child(if naming {
-                    // その場で名前を書く。文字の大きさも位置も、読むときと同じ。
-                    // Enter かほかの場所を押すと保存、Esc で取り消し
                     row()
                         .flex_1()
                         .min_w_0()
                         .gap_2()
                         .px_3()
-                        // 入力欄の高さに足して、読むときの行と同じ高さにする
                         .py(px(3.2))
                         .rounded(feel::md())
                         .text_sm()
@@ -2128,7 +1954,6 @@ impl MainView {
                         .into_any_element()
                 } else {
                     let nav = Nav::Workspace(id);
-                    // 押したまま動かすと、ワークスペースを並べ替えたり入れ子にしたりできる
                     let synced = self.synced_workspaces.get(&ws.id).cloned();
                     let link = self
                         .nav_link(
@@ -2144,7 +1969,6 @@ impl MainView {
                             cx,
                         )
                         .pr(px(MORE_ROOM))
-                        // 同期しているワークスペースには、名前の右に印を付ける
                         .when_some(synced, |d, label| {
                             d.child(
                                 div()
@@ -2171,21 +1995,17 @@ impl MainView {
                             }),
                         )
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            // ドラッグの終わりは、クリックにしない
                             if this.dragging_ws() {
                                 return;
                             }
-                            // 入力欄から離し、Ctrl+C でこのワークスペースをコピーできるようにする
                             this.focus.focus(window, cx);
                             this.go(nav.clone(), cx)
                         }))
                         .test_support();
                     with_more(link, more).into_any_element()
                 })
-                // 右クリックでも同じメニューを出す
                 .right_menu(move |m, _, _| menu(m));
             tree = tree.child(match landed {
-                // 置いたばかりの行を、少しの間だけ光らせる
                 Some(turn) => row_el
                     .with_animation(
                         ("ws-landed", turn),
@@ -2200,7 +2020,6 @@ impl MainView {
                 None => row_el.into_any_element(),
             });
         }
-        // 一覧の下の空いたところ。落とすと最上位の末尾に入る
         let end_line = ws_over == Some(WsSpot::End);
         let ws_end = div()
             .id("ws-end")
@@ -2234,7 +2053,6 @@ impl MainView {
             .size_full()
             .relative()
             .text_color(theme.sidebar_foreground)
-            // 浮かせるときも枠の幅は取っておき、中身の場所を変えない
             .border_r_1()
             .border_color(theme.transparent)
             .when(!floating, |d| {
@@ -2244,7 +2062,6 @@ impl MainView {
             .when(floating, |d| {
                 d.child(floating_card(
                     glass(theme.sidebar, cx),
-                    // 上は、上のバーとの間のすき間の半分
                     [half, half, FLOAT_GAP, FLOAT_GAP],
                     cx,
                 ))
@@ -2348,7 +2165,6 @@ impl MainView {
                             .gap_2()
                             .text_color(theme.muted_foreground)
                             .child(
-                                // 見出しを押すと、bot の一覧を畳む・開く
                                 row()
                                     .id("bots-fold")
                                     .flex_1()
@@ -2385,7 +2201,6 @@ impl MainView {
                     .when(!self.bots_folded, |d| d.child(self.bot_rows(cx)))
                     .child(ws_end),
             )
-            // 何もないところの右クリックで、ワークスペースを足せる
             .right_menu(move |menu, _, _| {
                 let view = view.clone();
                 menu.item(PopupMenuItem::new("ワークスペースを追加").on_click(
@@ -2403,7 +2218,6 @@ impl MainView {
         if !wide {
             return outer;
         }
-        // 右の境界をドラッグして幅を変える。ダブルクリックで最初の幅に戻す
         let resizing = self.sidebar_resizing;
         outer.child(
             div()
@@ -2432,12 +2246,10 @@ impl MainView {
         )
     }
 
-    /// 畳んだ左のメニュー。アイコンだけを縦に並べ、名前は乗せたときに出す。
     fn render_rail(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let floating = crate::theme::floating(cx);
         let half = FLOAT_GAP / 2.;
-        // アイコンは列の真ん中に置く。浮かせるときは、カードの真ん中
         let inset = if floating {
             (RAIL_WIDTH - RAIL_BUTTON - 4.) / 2. + 4.
         } else {
@@ -2548,7 +2360,6 @@ impl MainView {
             let ws = &self.workspaces[node.index];
             let nav_to = Nav::Workspace(ws.id.clone());
             let active = shown == nav_to;
-            // サブワークスペースは少し小さく出して、上のワークスペースと見分ける
             let size = if node.depth == 0 {
                 RAIL_ICON_SIZE
             } else {
@@ -2658,7 +2469,6 @@ impl MainView {
             })
             .child(nav)
             .test_support()
-            // 何もないところの右クリックで、ワークスペースを足せる（広げたときと同じ）
             .right_menu(move |menu, _, _| {
                 let view = view.clone();
                 menu.item(PopupMenuItem::new("ワークスペースを追加").on_click(
@@ -2670,7 +2480,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// アイコンだけの列の 1 つ。選んでいるものは色を付け、乗せると名前が出る。
     fn rail_link(
         &self,
         id: impl Into<ElementId>,
@@ -2717,8 +2526,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// 広いウィンドウの左の列。開いているときはメニュー、畳んだときはアイコンだけの列。
-    /// 開け閉めのときは、幅を動かして切り替える。
     fn render_side(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let rail = self.sidebar_hidden;
         let (from, to) = if rail {
@@ -2740,7 +2547,6 @@ impl MainView {
             appear(220),
             move |d, t| {
                 let d = d.w(px(from + (to - from) * t));
-                // 動いている間だけ、はみ出した所を切る（止まったら境界のつまみを見せる）
                 if t < 1. {
                     d.overflow_hidden()
                 } else {
@@ -2751,11 +2557,7 @@ impl MainView {
         .into_any_element()
     }
 
-    // ---- 上のバー ----
-
-    /// 今の画面の名前と、名前の左に出すアイコン。
     pub(crate) fn header_title(&self, cx: &App) -> (SharedString, Option<AnyElement>) {
-        // bot を置いたペインは、その bot の名前と顔
         let bot = self.bot_pane.as_ref().and_then(|pane| {
             let id = pane.read(cx).pane_bot(cx)?;
             self.db.read(cx).store.ai_bot(&id).ok()
@@ -2805,7 +2607,6 @@ impl MainView {
         use crate::theme::Choice;
         let theme = cx.theme();
         let current = crate::theme::choice(cx);
-        // 枠は付けず、選んでいるものだけに面を敷く
         let mut toggle = row().flex_none().gap_0p5();
         for (ix, (choice, icon)) in [
             (Choice::Light, "sun"),
@@ -2832,7 +2633,6 @@ impl MainView {
                                         format!("配色の選択を保存できませんでした。{error}").into(),
                                     );
                                 }
-                                // ライトとダークで敷く画像が変わる。読めなかったら知らせる
                                 if let Some(error) = crate::theme::take_failure(cx) {
                                     this.error = Some(error.into());
                                 }
@@ -2844,7 +2644,6 @@ impl MainView {
         toggle
     }
 
-    /// 上のバー。右クリックで、ウィンドウのメニュー（ロック・最小化・閉じるなど）が開く。
     fn render_header(
         &self,
         unlocked: bool,
@@ -2868,19 +2667,14 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = cx.theme().clone();
-        // バーの空いているところを掴むと、ウィンドウを動かせる。
-        // Windows は OS に任せ、ほかは押したまま動かしたときに自分で動かし始める
         let floating = crate::theme::floating(cx);
         let half = FLOAT_GAP / 2.;
-        // 中身はどれも、この行の中で縦の中央にそろう（flex）。
-        // 浮かせるときは、カードの内側に収まるように、まわりのすき間の分だけ内側に寄せる
         let bar = row()
             .flex_none()
             .h(HEADER_HEIGHT)
             .relative()
             .border_b_1()
             .border_color(theme.transparent)
-            // 空いているところに乗せるとうっすら、つまんでいる間は少し濃くなる
             .when(!floating, |d| {
                 d.border_color(theme.border)
                     .bg(glass(theme.background, cx))
@@ -2903,7 +2697,6 @@ impl MainView {
                 d.on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                        // ボタンが受けた押下では動かさない
                         if window.default_prevented() {
                             return;
                         }
@@ -2941,12 +2734,10 @@ impl MainView {
                     div()
                         .flex_1()
                         .px_4()
-                        // macOS は左上に信号機ボタンが乗るので、その分を空ける
                         .when(cfg!(target_os = "macos"), |d| d.pl(px(84.)))
                         .font_weight(FontWeight::BOLD)
                         .child(crate::APP_NAME.to_uppercase()),
                 )
-                // 下のバーの判定に取られないよう、ボタンのある場所はマウスを受け止める
                 .child(
                     row()
                         .occlude()
@@ -2959,7 +2750,6 @@ impl MainView {
                         .children(window_controls(HEADER_HEIGHT, floating, window, cx)),
                 );
         }
-        // 分けているときは、今のペインの場所を出す
         let (title, icon) = match self.focused_child() {
             Some(child) => child.read(cx).header_title(cx),
             None => self.header_title(cx),
@@ -2973,10 +2763,8 @@ impl MainView {
                 .min_w_0()
                 .gap_2()
                 .pl_2()
-                // macOS は左上に信号機ボタンが乗るので、その分を空ける
                 .when(cfg!(target_os = "macos"), |d| d.pl(px(84.)))
                 .child(
-                    // ボタンのある場所はマウスを受け止める（右のボタンと同じ理由）
                     div().occlude().child(feel::gloss(
                         button("toggle-sidebar")
                             .icon(app_icon("menu"))
@@ -2988,7 +2776,6 @@ impl MainView {
                             ),
                     )),
                 )
-                // 狭いウィンドウでは、アプリの名前を出さず、今の画面の名前に場所を譲る
                 .when(wide, |d| {
                     d.child(
                         div()
@@ -3012,10 +2799,7 @@ impl MainView {
             row()
                 .flex_none()
                 .gap_1()
-                // ウィンドウのボタンは、浮かせないときは右の端まで寄せる
                 .when(floating || controls.is_none(), |d| d.pr_2())
-                // 下のバーの判定に取られないよう、ボタンのある場所はマウスを受け止める。
-                // これがないと、Windows ではボタンを離したときのクリックがウィンドウの移動に取られる
                 .occlude()
                 .child(self.theme_toggle(cx))
                 .child(feel::gloss(
@@ -3036,14 +2820,12 @@ impl MainView {
                     !(self.ai_session.read(cx).busy),
                     button("ai-toggle")
                         .icon(app_icon("bot"))
-                        // AI が動いている間は、回る印に変わる
                         .loading(self.ai_session.read(cx).busy)
                         .ghost()
                         .small()
                         .tooltip("bots")
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_ai(window, cx))),
                 ))
-                // 新しい版を取ってあるときだけ出る。閉じても同じ版に入れ替わる
                 .children(update_ready.map(|version| {
                     feel::gloss(
                         button("update-now")
@@ -3096,8 +2878,6 @@ impl MainView {
         )
     }
 
-    // ---- ホーム ----
-
     fn render_home(&self, roomy: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let due = self.due.clone();
@@ -3117,7 +2897,6 @@ impl MainView {
             .p_6()
             .gap_3()
             .child(
-                // 狭いペインでは、「自分の担当だけ」を見出しの下に折り返し、ペインの外にはみ出させない
                 row()
                     .flex_wrap()
                     .gap_x_3()
@@ -3126,7 +2905,6 @@ impl MainView {
                     .child(div().flex_1())
                     .child(
                         Checkbox::new("due-mine")
-                            // 見た目はそのままで、押せる範囲を上下に広げる
                             .py(px(4.))
                             .my(px(-4.))
                             .label("自分の担当だけ")
@@ -3257,7 +3035,6 @@ impl MainView {
             .h(task_height(true, crate::theme::density(cx)))
             .px_3()
             .gap_3()
-            // 最後の行の下には線を引かない（枠の角丸の外に線の端が出る）
             .when(ix + 1 < self.due.len(), |d| {
                 d.border_b_1().border_color(theme.border)
             })
@@ -3270,7 +3047,6 @@ impl MainView {
                     .truncate()
                     .child(task.title.clone()),
             )
-            // 狭いウィンドウでは、タイトルが読めるように場所と担当を省く
             .when(roomy, |d| {
                 d.child(
                     div()
@@ -3288,7 +3064,6 @@ impl MainView {
                     .flex_none()
                     .child(self.due_label(task, cx).w(px(170.)).truncate().text_sm())
                     .test_support()
-                    // 右クリックで、期限の見せ方を選ぶ
                     .right_menu(move |menu, _, _| {
                         crate::state::due_format_items(menu, &view, format)
                     })
@@ -3312,14 +3087,11 @@ impl MainView {
             .into_any_element()
     }
 
-    // ---- 一覧 ----
-
     pub(crate) fn list_title(&self) -> SharedString {
         match &self.nav {
             Nav::Home => "ホーム".into(),
             Nav::All => "すべてのタスク".into(),
             Nav::Unfiled => "未所属のタスク".into(),
-            // 上の段への道筋は、一覧の上のパンくずに出す
             Nav::Workspace(id) => self
                 .workspaces
                 .iter()
@@ -3329,7 +3101,6 @@ impl MainView {
         }
     }
 
-    /// 選択肢から 1 つを選ぶ欄。押すとメニューが開く。
     fn select<T: Clone + 'static>(
         &self,
         id: &'static str,
@@ -3341,7 +3112,6 @@ impl MainView {
         self.select_with(id, label, options, apply, false, cx)
     }
 
-    /// 絞り込みの選択。最初の選択肢（すべて）以外を選んでいるとき、右の × で外せる。
     fn filter_select<T: Clone + 'static>(
         &self,
         id: &'static str,
@@ -3362,7 +3132,6 @@ impl MainView {
         clearable: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        // 最初の選択肢が「すべて」。それを選んでいないときが、絞り込みが効いているとき
         let reset = clearable
             .then(|| options.first().map(|o| (!o.1, o.2.clone())))
             .flatten();
@@ -3387,7 +3156,6 @@ impl MainView {
                     let view = view.clone();
                     menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                         move |_, _, cx| {
-                            // ウィンドウを閉じたあとなら、反映する先がない
                             let _ = view.update(cx, |this, cx| {
                                 apply(this, value.clone());
                                 this.refilter();
@@ -3700,7 +3468,6 @@ impl MainView {
                 .find(|w| &w.id == id)
                 .and_then(|w| w.date.clone())
         });
-        // パンくずは、狭いときは名前を省いて縮む（右のボタンを押し出さない）
         let crumbs = self.render_crumbs(cx);
         let has_crumbs = crumbs.is_some();
         header = header
@@ -3714,7 +3481,6 @@ impl MainView {
                     .child(c)
             }))
             .child(
-                // 基準日が入らない幅では、右のボタンを次の行へ送る
                 row()
                     .when(!has_crumbs, |d| d.flex_1())
                     .flex_shrink_0()
@@ -3809,11 +3575,9 @@ impl MainView {
                 })
         } else {
             let (sizes, height) = self.row_sizes[usize::from(!table)].clone();
-            // 件数が少ないときは、表を中身の高さで終える
             col()
                 .relative()
                 .h(height)
-                // 低いペインでも、1 行は見えるようにする。入りきらない分は画面ごとスクロールする
                 .min_h(height.min(task_height(table, self.row_density)))
                 .child(
                     gpui_kit::base::v_virtual_list(
@@ -3883,7 +3647,6 @@ impl MainView {
                         self,
                         cx,
                     ))
-                    // ほかの人だけが担当しているか、自分の分は完了にした未完了のタスク
                     .child(tab(
                         "tab-others",
                         "users",
@@ -3906,11 +3669,9 @@ impl MainView {
         div()
             .size_full()
             .relative()
-            // ほかのペインやウィンドウから来たタスクは、一覧のどこに落としても、ここのワークスペースへ移る
             .when_some(list_target, |d, target| {
                 d.child(self.drops.mark(view.clone(), Some(target), true))
             })
-            // 下は、右下の「＋」が表に重ならないだけ空ける
             .child(
                 div()
                     .id("list-page")
@@ -3920,7 +3681,6 @@ impl MainView {
                     .child(
                         col()
                             .size_full()
-                            // 絞り込みと 1 行と追加欄が入る高さ。ペインがこれより低いときは画面ごとスクロールする
                             .min_h(px(if table { 380. } else { 520. }))
                             .p_6()
                             .pb(px(72.))
@@ -3928,11 +3688,9 @@ impl MainView {
                             .child(header)
                             .child(card),
                     )
-                    // 何もないところの右クリックで、コピーしたタスクを貼り付けられる
                     .right_menu(move |menu, _, cx| menu.item(paste_item(&view, cx))),
             )
             .vertical_scrollbar(&self.page_scroll)
-            // 右下の「＋」。どこまでスクロールしていても、新しいタスクを始められる
             .child(
                 div()
                     .absolute()
@@ -3968,7 +3726,6 @@ impl MainView {
             .child(
                 div().w_6().flex_none().child(
                     Checkbox::new("select-all")
-                        // 見た目はそのままで、押せる範囲を上下に広げる
                         .py(px(4.))
                         .my(px(-4.))
                         .accessibility_label("表示中のタスクをすべて選択")
@@ -4008,7 +3765,6 @@ impl MainView {
                             .items_center()
                             .when(over, |d| d.bg(theme.accent))
                             .when(dragged, |d| d.opacity(0.5))
-                            // 見出しを押したまま横へ動かすと、列を並べ替える
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -4036,7 +3792,6 @@ impl MainView {
                                 cx,
                             ))
                             .child(
-                                // 左の境界をドラッグして幅を変える。ダブルクリックで最初の幅に戻す
                                 div()
                                     .id(("col-resize", column as usize))
                                     .absolute()
@@ -4070,8 +3825,6 @@ impl MainView {
             .children(self.plugin_heads(cx))
     }
 
-    /// 表の見出し。押すとその列で並べ替え（押すたびに昇順と降順が入れ替わる）、右クリックで
-    /// 並べ替えと、列を出す・隠すメニューが開く。`column` が `None` はタイトル。
     fn column_menu(
         &self,
         id: impl Into<ElementId>,
@@ -4087,7 +3840,6 @@ impl MainView {
             .filter(|open| open.column == column);
         let motion = self.motion && self.sort_turns > 0;
         let turns = self.sort_turns;
-        // 列を狭めても、見出しは隣の列に重ならずに「…」で切る
         div()
             .relative()
             .flex()
@@ -4114,7 +3866,6 @@ impl MainView {
                         if !motion {
                             return d.child(arrow);
                         }
-                        // 向きが変わるたびに、矢印の向きの方へすっと入る
                         let from = if descending { -5. } else { 5. };
                         d.child(arrow.with_animation(
                             ("sort-arrow", turns),
@@ -4123,7 +3874,6 @@ impl MainView {
                         ))
                     })
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                        // 見出しを動かして離したときは、並べ替えない
                         if this.column_drag.as_ref().is_some_and(|d| d.moved) {
                             return;
                         }
@@ -4154,7 +3904,6 @@ impl MainView {
             })
     }
 
-    /// 表の 1 行に、今出している列の順でセルを並べる。
     fn column_cells(&self, mut cells: [Option<AnyElement>; Column::ALL.len()]) -> Vec<Div> {
         self.shown_columns()
             .map(|c| {
@@ -4168,8 +3917,6 @@ impl MainView {
             .collect()
     }
 
-    /// 表の「最後のコメント」。本文の 1 行目と書いた時刻を 1 行に出し、入らない分は「…」にする。
-    /// マウスを乗せると、書いた人・時刻と本文の全文が出る。押すとタスクの詳細を開く。
     fn last_comment_cell(
         &self,
         task: &Todo,
@@ -4182,7 +3929,6 @@ impl MainView {
         };
         let theme = cx.theme();
         let line = one_line(&last.body);
-        // AI bot が書いたものは、bot の今の名前と、どこから書いたかの印。メインの bot には星を付ける
         let by_bot = last.actor.bot_id().is_some();
         let author = if by_bot {
             self.actor_name(&last.actor).unwrap_or_default()
@@ -4217,7 +3963,6 @@ impl MainView {
             .gap_2()
             .text_sm()
             .child(div().flex_1().min_w_0().truncate().child(line))
-            // 列を狭めたときは、時刻（ヒントに出る）を外して本文に幅を回す
             .when(
                 self.column_width(Column::LastComment) >= LAST_COMMENT_TIME_FROM,
                 |d| {
@@ -4243,7 +3988,6 @@ impl MainView {
             .tooltip(move |window, cx| {
                 let (head, body, author) = (head.clone(), body.clone(), author.clone());
                 gpui_kit::component::tooltip::Tooltip::element(move |_, cx| {
-                    // メインの bot の星は、名前の右に置く
                     let head = match head.strip_prefix(author.as_str()).filter(|_| star) {
                         Some(rest) => row()
                             .gap_0p5()
@@ -4256,7 +4000,6 @@ impl MainView {
                         .max_w(cx.theme().font_size * 28.)
                         .gap_1()
                         .child(head.text_xs().text_color(cx.theme().muted_foreground))
-                        // とても長い本文でも、画面からはみ出さない
                         .child(
                             div()
                                 .whitespace_normal()
@@ -4270,7 +4013,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// 表の「コメント数」。コメントがなければ何も出さない。押すと最新のコメントを開く。
     fn comment_count_cell(&self, task: &Todo, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(last) = task
             .comments
@@ -4293,8 +4035,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// 表のコメントの欄のボタン。ほかの値のボタンと同じ見た目で、押すとタスクの詳細を開き、
-    /// そのコメントまでスクロールして強調する。
     fn comment_button(
         &self,
         id: impl Into<ElementId>,
@@ -4308,7 +4048,6 @@ impl MainView {
             .max_w_full()
             .justify_start()
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                // ドラッグの終わりは、クリックにしない
                 if this.dragging_task() {
                     return;
                 }
@@ -4316,22 +4055,17 @@ impl MainView {
             }))
     }
 
-    /// 一覧の 1 件の中で、担当の欄に使える高さ。表は行の高さ、カードは 1 段目（タイトル）の下の残り。
     fn assignee_room(&self, table: bool, cx: &App) -> Pixels {
         let rem = cx.theme().font_size;
-        // 値のボタンの上下の余白（py_0p5）
         let pad = rem * 0.25;
         let height = task_height(table, self.row_density) - pad;
         if table {
             height
         } else {
-            // タイトルの段（チェックボックスの高さ）と、段の間（gap_1）
             height - rem * 1.5 - rem * 0.25
         }
     }
 
-    /// 一覧での担当の表示。全員を頭文字の丸と名前で並べ、幅が足りなければ人ごとに折り返す。
-    /// 折り返すのは、1 件の高さに丸ごと入る行までにする（入らない行は丸ごと隠し、丸を途中で切らない）。
     fn assignee_cell(&self, ids: &[Id], table: bool, cx: &App) -> Div {
         let theme = cx.theme();
         if ids.is_empty() {
@@ -4340,7 +4074,6 @@ impl MainView {
                 .text_color(theme.muted_foreground)
                 .child("未割り当て");
         }
-        // 1 行は頭文字の丸（size_6）の高さ、行の間は gap_y_1
         let rem = theme.font_size;
         let line = rem * 1.5;
         let gap = rem * 0.25;
@@ -4367,7 +4100,6 @@ impl MainView {
         cell
     }
 
-    /// 値を押して選ぶメニュー。表の中と追加行で使う。
     fn value_menu<T: Clone + 'static>(
         &self,
         id: impl Into<ElementId>,
@@ -4381,7 +4113,6 @@ impl MainView {
         let trigger = button(id.clone())
             .ghost()
             .small()
-            // 中身（折り返した担当など）の高さに合わせて伸ばす。小さいボタンの高さのままだと、はみ出た上下が切れる
             .h_auto()
             .min_h_6()
             .max_w_full()
@@ -4397,7 +4128,6 @@ impl MainView {
                     let apply = apply.clone();
                     menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                         move |_, _, cx| {
-                            // ウィンドウを閉じたあとなら、反映する先がない
                             let _ = view.update(cx, |this, cx| apply(this, value.clone(), cx));
                         },
                     ));
@@ -4408,7 +4138,6 @@ impl MainView {
         )
     }
 
-    /// 状態を押して選ぶメニュー。選ぶとすぐ変わる。
     fn status_menu(
         &self,
         id: impl Into<ElementId>,
@@ -4439,7 +4168,6 @@ impl MainView {
             .collect()
     }
 
-    /// そのワークスペースで選べる担当者と、もう担当になっている人。
     fn assignee_options(
         &self,
         workspace: Option<&str>,
@@ -4452,9 +4180,6 @@ impl MainView {
             .collect()
     }
 
-    /// サブワークスペースの見出しの行。左の矢印で開く・閉じる。行を押すと、そのワークスペースへ移る。
-    /// 一覧の上のパンくず（最上位 › … › 今いる所）。押すとそのワークスペースへ移り、タスクを落とすとそこへ移す。
-    /// 最上位のワークスペースでは出さない（上のバーの名前と同じになる）。
     fn render_crumbs(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Nav::Workspace(id) = &self.nav else {
             return None;
@@ -4496,7 +4221,6 @@ impl MainView {
                                 let (view, id) = (view.clone(), id.clone());
                                 menu = menu.item(PopupMenuItem::new(name.clone()).on_click(
                                     move |_, _, cx| {
-                                        // ウィンドウを閉じたあとなら、反映する先がない
                                         let _ = view.update(cx, |this, cx| {
                                             this.go_here(Nav::Workspace(id.clone()), cx)
                                         });
@@ -4512,7 +4236,6 @@ impl MainView {
         Some(bar.test_support().into_any_element())
     }
 
-    /// パンくずの 1 段。長い名前は省いて、乗せると全体を出す。今いる所は押せない。
     fn render_crumb(&self, workspace: usize, current: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let ws = &self.workspaces[workspace];
@@ -4521,7 +4244,6 @@ impl MainView {
         let go = ws.id.clone();
         let el = row()
             .id(("crumb", workspace))
-            // 狭いときは長い名前から縮む。短い名前と今いる所は、なるべく省かない
             .min_w(rems(
                 crumb_min(&ws.name, if current { 8. } else { 4. }) + CRUMB_CHROME,
             ))
@@ -4529,7 +4251,6 @@ impl MainView {
             .px_1p5()
             .py_0p5()
             .rounded(feel::md())
-            // 乗せたとき・押している間の面は、名前より奥に敷く（先に付ける）
             .when(!current, |d| {
                 d.cursor_pointer()
                     .text_color(theme.muted_foreground)
@@ -4537,7 +4258,6 @@ impl MainView {
                     .lit(theme.accent, cx)
                     .sunk(theme.primary.opacity(0.4), cx)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        // ドラッグの終わりは、クリックにしない
                         if this.dragging_task() {
                             return;
                         }
@@ -4601,7 +4321,6 @@ impl MainView {
             })
             .when(!cursor, |d| d.lit(theme.muted.opacity(0.4), cx))
             .sunk(theme.accent.opacity(0.6), cx)
-            // 矢印は、タスクの行のチェックボックスの列に置く
             .child(
                 row()
                     .flex_1()
@@ -4658,13 +4377,11 @@ impl MainView {
                     ),
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                // ドラッグの終わりは、クリックにしない
                 if this.dragging_task() {
                     return;
                 }
                 this.go_here(Nav::Workspace(go_id.clone()), cx);
             }));
-        // ドラッグ中のタスクを落とすと、このワークスペースへ移す
         self.drop_zone(el, DropTarget::Workspace(Some(ws.id.clone())), cx)
             .rounded_none()
             .test_support()
@@ -4674,7 +4391,6 @@ impl MainView {
                         let view = view.clone();
                         let id = menu_id.clone();
                         PopupMenuItem::new(label).on_click(move |_, _, cx| {
-                            // ウィンドウを閉じたあとなら、反映する先がない
                             let _ = view.update(cx, |this, cx| run(this, id.clone(), cx));
                         })
                     };
@@ -4712,22 +4428,17 @@ impl MainView {
             let id = id.clone();
             div().w_6().flex_none().child(
                 Checkbox::new(("select", ix))
-                    // 見た目はそのままで、押せる範囲を上下に広げる
                     .py(px(4.))
                     .my(px(-4.))
                     .accessibility_label(format!("「{}」を選択", task.title))
                     .checked(self.selected.contains(&task.id))
-                    .on_click(
-                        // Shift を押しながらなら、前に押した行からの範囲をまとめて選ぶ
-                        cx.listener(move |this, _: &bool, window, cx| {
-                            this.click_select(&id, window.modifiers().shift, cx)
-                        }),
-                    ),
+                    .on_click(cx.listener(move |this, _: &bool, window, cx| {
+                        this.click_select(&id, window.modifiers().shift, cx)
+                    })),
             )
         };
         let mut chips = row().gap_1().overflow_hidden();
         let mut has_chips = false;
-        // 「すべてのタスク」では、所属するワークスペースを先頭に出す。押すとそこへ移る
         let home = (self.nav == Nav::All)
             .then_some(task.workspace_id.as_deref())
             .flatten()
@@ -4742,7 +4453,6 @@ impl MainView {
                 .map(|&at| self.workspaces[at].name.as_str())
                 .collect();
             let tip: SharedString = names.join(" › ").into();
-            // サブワークスペースは、上のワークスペースの名前を前に添える
             let parents = names[..names.len() - 1]
                 .iter()
                 .map(|name| format!("{name} › "))
@@ -4778,7 +4488,6 @@ impl MainView {
                         gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                     })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        // ドラッグの終わりは、クリックにしない
                         if this.dragging_task() {
                             return;
                         }
@@ -4803,7 +4512,6 @@ impl MainView {
         }
         if !closed && task.percent > 0 {
             has_chips = true;
-            // 進んでいるタスクには、進捗の棒と数字を添える
             chips = chips.child(
                 row()
                     .flex_none()
@@ -4817,7 +4525,6 @@ impl MainView {
         }
         if !task.linked_workspace_ids.is_empty() {
             has_chips = true;
-            // ほかのワークスペースにも出しているタスクには、か所の数を添える
             chips = chips.child(
                 row()
                     .flex_none()
@@ -4828,7 +4535,6 @@ impl MainView {
                     .child(format!("同期 {}", task.linked_workspace_ids.len() + 1)),
             );
         }
-        // 繰り返しのあるタスク（今の回）には、タイトルの横に印を添える。行の高さは変えない
         let repeating = self.repeating.contains(&task.id).then(|| {
             div()
                 .id(("repeating", ix))
@@ -4853,7 +4559,6 @@ impl MainView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        // AI が整えている間は、タイトルの前で印が回る
                         .when(arranging, |d| {
                             d.child(
                                 div()
@@ -4875,7 +4580,6 @@ impl MainView {
                         .child(task.title.clone())
                         .children(repeating)
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            // ドラッグの終わりは、クリックにしない
                             if this.dragging_task() {
                                 return;
                             }
@@ -4928,12 +4632,10 @@ impl MainView {
                         which: When::Due,
                         list: true,
                     },
-                    // 列の幅に入らない範囲は、後ろを「…」にする
                     self.due_label(task, cx).min_w_0().truncate().text_sm(),
                     cx,
                 ))
                 .test_support()
-                // 右クリックで、期限の見せ方を選ぶ（行のメニューは開かない）
                 .right_menu(move |menu, _, _| crate::state::due_format_items(menu, &view, format))
         };
         let updated = div()
@@ -4959,7 +4661,6 @@ impl MainView {
             .task_drag
             .as_ref()
             .is_some_and(|d| d.moved && d.id == id);
-        // 落とすと入る側の縁に線を出す。ほかの画面から来たタスクは、行の上に入る
         let drop_edge = (self.drop_over() == Some(&DropTarget::Row(ix)))
             .then(|| {
                 let from = self
@@ -5001,7 +4702,6 @@ impl MainView {
                 self.drops
                     .mark(view.clone(), Some(DropTarget::Row(ix)), false),
             )
-            // キーで選んでいる行は、左の縁に線を出す
             .when(cursor, |d| {
                 d.child(
                     div()
@@ -5041,7 +4741,6 @@ impl MainView {
                 ]))
                 .children(self.plugin_cells(&id, cx))
         } else {
-            // 狭い画面では 1 件を 2 段のカードにする
             base.h(task_height(false, self.row_density))
                 .flex()
                 .flex_col()
@@ -5059,7 +4758,6 @@ impl MainView {
                         .child(assignees),
                 )
         };
-        // 右クリックで、その行の操作を出す
         row_el
             .right_menu(move |menu, window, cx| {
                 let item = |label: &'static str,
@@ -5067,7 +4765,6 @@ impl MainView {
                     let view = view.clone();
                     let id = menu_id.clone();
                     PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                        // ウィンドウを閉じたあとなら、反映する先がない
                         let _ = view.update(cx, |this, cx| run(this, id.clone(), window, cx));
                     })
                 };
@@ -5098,7 +4795,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// 表の最後の追加行。タイトルと、状態・優先度・担当・期限を決めて足す。
     fn render_quick_add_row(&self, table: bool, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let quick = &self.quick;
@@ -5162,12 +4858,10 @@ impl MainView {
             let view = view.clone();
             feel::gloss(button("quick-add-submit").label("追加").primary().on_click(
                 move |_, window, cx| {
-                    // ウィンドウを閉じたあとなら、反映する先がない
                     let _ = view.update(cx, |this, cx| this.submit_quick_add(window, cx));
                 },
             ))
         };
-        // 追加のボタンは「更新」の列に置く。隠しているときは右の端に出す
         let updated_shown = self.shown_columns().any(|c| c.column == Column::Updated);
         let base = div()
             .flex_none()
@@ -5213,9 +4907,6 @@ impl MainView {
         }
     }
 
-    // ---- 詳細パネル ----
-
-    /// Markdown の入力欄。上の「書く」「プレビュー」で、入力欄と描いた本文を切り替える。
     fn compose(
         &self,
         which: Compose,
@@ -5337,14 +5028,12 @@ impl MainView {
         col()
             .gap_2()
             .rounded(feel::md())
-            // 書く欄に落としたファイルは、添付してリンクを入れる（詳細のほかの所に落としたときは添付だけ）
             .drops_files_into(which, cx)
             .child(tabs)
             .child(body)
             .child(attach)
     }
 
-    /// 書く欄 `which` の貼り付け。ファイルや画像なら、添付してリンクを入れる（文字はふつうに貼る）。
     fn paste_files_into(
         &self,
         which: Compose,
@@ -5368,7 +5057,6 @@ impl MainView {
         }
     }
 
-    /// 書く欄 `which` の「ファイルを添付」。
     fn attach_button(&self, which: Compose, cx: &mut Context<Self>) -> impl IntoElement {
         let key = match which {
             Compose::Description => "desc",
@@ -5388,7 +5076,6 @@ impl MainView {
         )
     }
 
-    /// コメント 1 件。書いた人・時刻・操作と、Markdown の本文。
     fn render_attachments(&self, detail: &Detail, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let mut list = col().gap_1();
@@ -5482,7 +5169,6 @@ impl MainView {
             c.id.clone(),
             c.pinned,
         );
-        // リンクから開いたコメントは、少しの間、枠の色で強調する
         let focus = self
             .comment_focus
             .as_ref()
@@ -5493,7 +5179,6 @@ impl MainView {
             .as_deref()
             .map_or("", |a| self.person_name(a))
             .to_owned();
-        // スレッドの中では枠を重ねない
         let boxed = !c.review && c.reply_to.is_none();
         let editing = self.editing_comment.as_deref() == Some(c.id.as_str());
         let links = malakt_core::tasklink::find(&c.body);
@@ -5505,7 +5190,6 @@ impl MainView {
                     .border_color(theme.border)
                     .rounded(feel::md())
             })
-            // 書き直している間は、カードの枠の色で知らせる（入力欄の枠は重ねない）
             .when(boxed && editing, |d| d.border_color(theme.ring))
             .when_some(focus, |d, scroll| {
                 d.relative()
@@ -5519,7 +5203,6 @@ impl MainView {
                     .gap_2()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    // AI bot が書いたもの（bot が起こしたエージェントの CLI からも）は、bot の顔と名前で出す
                     .map(
                         |d| match self.bot_byline(("comment-bot", ix), &c.actor, px(16.), cx) {
                             Some(byline) => d.child(byline).children(
@@ -5527,7 +5210,6 @@ impl MainView {
                                     .badge()
                                     .map(|text| crate::history_view::badge(text, cx)),
                             ),
-                            // AI や外のエージェントが書いたものは、それが分かる印を付ける
                             None => d.child(author).children(
                                 c.actor
                                     .machine_name()
@@ -5539,7 +5221,6 @@ impl MainView {
                     .child(view::format_relative(c.created_at, now))
                     .when(c.is_edited(), |d| d.child("（編集済み）"))
                     .child(div().flex_1())
-                    // 狭くて入らないときは、ボタンをまとめて次の行の右に送る（はみ出させない）
                     .flex_wrap()
                     .gap_y_0p5()
                     .child(
@@ -5547,7 +5228,6 @@ impl MainView {
                             .flex_none()
                             .ml_auto()
                             .gap_2()
-                            // コメントへのリンク。AI bot の入力欄に貼ると、このコメントが添えられる
                             .child(feel::gloss(
                                 button(("comment-link", ix))
                                     .label("リンク")
@@ -5566,7 +5246,6 @@ impl MainView {
                                         this.start_edit_comment(&edit_id, window, cx)
                                     })),
                             ))
-                            // 完了報告は最初から上に固定されているので、留めない
                             .when(!c.is_completion_report(), |d| {
                                 d.child(feel::gloss(
                                     button(("pin", ix))
@@ -5602,7 +5281,6 @@ impl MainView {
                 } else {
                     malakt_core::tasklink::strip(&c.body)
                 };
-                // 本文の高さを測っておき、書き直し始めの入力欄の高さにする
                 let heights = self.comment_text_heights.clone();
                 let measured = c.id.clone();
                 d.child(
@@ -5643,7 +5321,6 @@ impl MainView {
                     .enumerate()
                     .map(|(n, id)| self.task_card(("task-card", ix * 16 + n), id, cx)),
             )
-            // エージェントの CLI の結果を書いたコメントからは、その会話の続きを開ける
             .children(c.agent_run.as_ref().and_then(|run| {
                 crate::agent_chip::chip(
                     ("comment-agent-row", ix),
@@ -5658,8 +5335,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// その場で書き直しているコメントの本文。読むときと同じ大きさ・位置の入力欄と、保存・キャンセル。
-    /// Ctrl / ⌘ + Enter かほかの場所を押すと保存、Esc で取り消し。
     fn render_comment_edit(&self, ix: usize, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         col()
@@ -5671,9 +5346,6 @@ impl MainView {
                 }
             }))
             .child(
-                // 入力欄の枠と背景は出さず（カードの外へはみ出さない）、入力欄の内側の余白（左 8px・上 6.5px）
-                // だけ外へずらして、文字を読むときと同じ位置に出す。入力欄は右に余白を空けて折り返すので、
-                // 右は 16px 広げ、読むときと同じ所で折り返す（英字・日本語の長い行で測った。広げた所には何も描かない）
                 div()
                     .id(("comment-edit-input", ix))
                     .ml(px(-8.))
@@ -5686,13 +5358,11 @@ impl MainView {
                         Textarea::new(&self.inputs.comment_edit)
                             .appearance(false)
                             .text_sm()
-                            // 行の間隔も、読むときの Markdown と同じにする
                             .line_height(relative(1.625))
                             .on_paste(self.paste_files_into(Compose::Edit, cx)),
                     ),
             )
             .child(
-                // 狭いペインでは折り返し、カードの外へはみ出さない
                 row()
                     .flex_wrap()
                     .gap_2()
@@ -5724,8 +5394,6 @@ impl MainView {
             )
     }
 
-    /// リンクから開いたコメントに重ねる、見えない要素。描いたときのコメントの位置から、詳細を
-    /// コメントの頭（少し上を空ける）までスクロールする。送るのは 1 回だけ。
     fn scroll_to_comment(&self, pending: Rc<Cell<bool>>) -> impl IntoElement {
         let handle = self.detail_scroll.clone();
         canvas(
@@ -5734,7 +5402,6 @@ impl MainView {
                     return;
                 }
                 let view = handle.bounds();
-                // 詳細がまだ並んでいなければ、次に描くときに送る
                 if view.size.height <= px(0.) {
                     window.refresh();
                     return;
@@ -5754,7 +5421,6 @@ impl MainView {
         .inset_0()
     }
 
-    /// リンクが指すタスクのカード。状態とタイトルを出し、押すとそのタスクを開く。
     fn task_card(&self, id: impl Into<ElementId>, task_id: &str, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let task = self
@@ -5810,8 +5476,6 @@ impl MainView {
         div().child(card.test_support())
     }
 
-    /// 詳細の「担当」。1 人ずつ、完了のチェック・頭文字の丸・名前・役（R・A など）を並べる。
-    /// 押すと、担当者と役を選ぶところが下に開く。
     fn assignee_property(&self, task: &Todo, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let roles_on = self.detail.as_ref().is_none_or(|d| d.roles);
@@ -5863,7 +5527,6 @@ impl MainView {
                 .on_click(cx.listener({
                     let id = person_id.clone();
                     move |this, _: &ClickEvent, _, cx| {
-                        // 行を押したことにしない（担当を選ぶところを開かない）
                         cx.stop_propagation();
                         this.toggle_assignee_done(&id, cx)
                     }
@@ -5897,7 +5560,6 @@ impl MainView {
                     .child(check)
                     .child(avatar(name, cx))
                     .child(div().min_w_0().text_sm().child(name.to_owned()))
-                    // 同期しているタスクでは、役を出さない
                     .when(roles_on, |d| d.child(badge)),
             );
         }
@@ -5923,7 +5585,6 @@ impl MainView {
         people
     }
 
-    /// 担当者を選ぶところ。選んだ人の下に、役（R・A・C・I）を選ぶチップが出る。
     fn assignee_picker(&self, task: &Todo, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let roles_on = self.detail.as_ref().is_none_or(|d| d.roles);
@@ -5933,7 +5594,6 @@ impl MainView {
             .border_color(theme.border)
             .bg(theme.background);
         let workspace = task.workspace_id.as_deref();
-        // このワークスペースで選べる人と、もう担当になっている人
         let (here, others): (Vec<&Person>, Vec<&Person>) = self
             .people
             .iter()
@@ -5976,7 +5636,6 @@ impl MainView {
                         .child(avatar(&p.name, cx))
                         .map(|d| {
                             if naming == Some(&p.id) {
-                                // その場で名前を書く。Enter かほかの場所を押すと保存、Esc で取り消し
                                 d.child(
                                     div()
                                         .id("p-as-name")
@@ -5985,7 +5644,6 @@ impl MainView {
                                         .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                                             this.save_person_name(window, cx)
                                         }))
-                                        // 名前の欄を押しても、担当から外さない
                                         .on_click(|_, _, cx| cx.stop_propagation())
                                         .child(
                                             Input::new(&self.inputs.name)
@@ -6066,8 +5724,6 @@ impl MainView {
         )
     }
 
-    /// タイトルの下に並べる URL。押すとアプリ内ブラウザで開き、右クリックでリンクのメニューを出す。
-    /// 足すときは、その場に入力欄を出す。
     fn render_urls(&self, task: &Todo, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let mut urls = row().gap_1p5().flex_wrap().items_center();
@@ -6113,7 +5769,6 @@ impl MainView {
                     .tooltip(move |window, cx| {
                         gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                     })
-                    // 左とホイールはアプリ内ブラウザ、右はリンクのメニュー
                     .on_click({
                         let open = crate::browser::task_link(Some(&task.id));
                         move |event, window, cx| open(&link, event, window, cx)
@@ -6125,7 +5780,6 @@ impl MainView {
                     .test_support(),
             );
         }
-        // このタスクに付けたアーティファクト。押すとアプリ内ブラウザで開く
         if let Some(detail) = self.detail.as_ref().filter(|d| d.task.id == task.id) {
             for (ix, artifact) in detail.artifacts.iter().enumerate() {
                 let (link, remove) = (
@@ -6173,7 +5827,6 @@ impl MainView {
             }
         }
         if self.editing == Some(Editing::Url) {
-            // Enter かほかの場所を押すと足し、Esc で取り消し。空白で区切って、いくつも貼れる
             urls.child(
                 div()
                     .w(px(320.))
@@ -6217,14 +5870,10 @@ impl MainView {
         )
     }
 
-    /// タスクの詳細の「…」のメニュー。詳細をペインや別のウィンドウに出す。
-    /// 一覧の右や上に重ねた詳細でも、詳細だけを置いたペインでも、同じ並びで出す。
     fn render_detail_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity().downgrade();
         let in_pane = self.task_pane;
         let beside_browser = self.beside_browser;
-        // AI bot のウィンドウのペインは、タスクを分けて出す先がない
-        // ブラウザのページの右に並べた詳細も、ここから分けて出す先がない
         let splits = !self.bots_window
             && !self.beside_browser
             && !self
@@ -6245,7 +5894,6 @@ impl MainView {
                         PopupMenuItem::new(label)
                             .icon(app_icon(icon))
                             .on_click(move |_, window, cx| {
-                                // 詳細を閉じたあとなら、することがない
                                 let _ = view.update(cx, |this, cx| run(this, window, cx));
                             })
                     };
@@ -6289,7 +5937,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// タスクの詳細だけを置いたペイン（とウィンドウ）の中身。タスクが消えていれば、そう出す。
     fn render_task_pane(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let panel = self.render_panel(None, cx);
@@ -6310,10 +5957,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// タスクの詳細。`width` があれば一覧の右に並ぶカラム、なければ全面のシート。
-    /// タスクの詳細に、出入りの動きを付けて描く。開くと右から入り、閉じると右へ抜けながら
-    /// 薄くなって消える（どちらも 200ms）。消えるまでの間は閉じた詳細の上を覆い、
-    /// そのボタンは押せない。
     fn render_panel_motion(
         &mut self,
         width: Option<Pixels>,
@@ -6337,7 +5980,6 @@ impl MainView {
             return None;
         }
         window.request_animation_frame();
-        // 閉じる前の中身で描く。描いたら元の閉じた状態に戻す
         let editing = self.editing.take();
         self.detail = Some(last);
         let panel = self.render_panel(width, cx);
@@ -6356,7 +5998,6 @@ impl MainView {
 
     fn render_panel(&self, width: Option<Pixels>, cx: &mut Context<Self>) -> Option<Div> {
         let sheet = width.is_none();
-        // 詳細だけを置いたペインでは、ペインの枠いっぱいに出す（枠の角と影はペインが持つ）
         let in_pane = self.task_pane;
         let detail = self.detail.as_ref()?;
         let theme = cx.theme().clone();
@@ -6365,8 +6006,6 @@ impl MainView {
         let open = task.status.is_open();
 
         let title = if self.editing == Some(Editing::Title) {
-            // その場で書き直す。文字の大きさも太さも位置も、読むときと同じ。
-            // Enter かほかの場所を押すと保存、Esc で取り消し
             div()
                 .mx(px(-8.))
                 .text_xl()
@@ -6409,11 +6048,9 @@ impl MainView {
             )
         };
 
-        // AI が整えている間の印と、整えられなかった理由
         let ai_state = {
             let session = self.ai_session.read(cx);
             if session.is_tracking(&task.id) {
-                // コメントからの更新中の印は「進捗」の行に出す（書いている途中の画面を動かさない）
                 None
             } else if let Some(note) = session.track_notes.get(&task.id) {
                 let detail = note.clone();
@@ -6425,7 +6062,6 @@ impl MainView {
                         .text_sm()
                         .text_color(theme.muted_foreground)
                         .child(
-                            // 短い言葉だけを出し、くわしい理由はホバーで出す
                             row()
                                 .id("ai-track-note")
                                 .gap_2()
@@ -6473,7 +6109,6 @@ impl MainView {
                         .text_sm()
                         .text_color(theme.muted_foreground)
                         .child(
-                            // 短い言葉だけを出し、くわしい理由はホバーで出す
                             row()
                                 .id("ai-note")
                                 .gap_2()
@@ -6501,7 +6136,6 @@ impl MainView {
             }
         };
 
-        // このタスクについての AI の記録と、AI と話すボタン
         let ai_log = {
             let session = self.ai_session.read(cx);
             let runs = session.runs_for(&task.id);
@@ -6605,7 +6239,6 @@ impl MainView {
                 };
             let note = task.complete_note(self.self_id.as_deref());
             if open {
-                // 自分の分がもう完了していて、ほかの担当者が残っているときは、押しても変わらないので出さない
                 match note {
                     Some(malakt_core::CompleteNote::MineDone(_)) => {}
                     Some(malakt_core::CompleteNote::Mine(_)) => {
@@ -6631,7 +6264,6 @@ impl MainView {
                 actions = actions.child(set("再開する", "to-reopen", Status::NeedsAction, true));
             }
             let id = task.id.clone();
-            // 完了にする前・再開する前の案内（自分の分だけが変わるときなど）
             let hint = if open {
                 self.complete_note_text()
             } else {
@@ -6707,7 +6339,6 @@ impl MainView {
                     })),
             )
         } else {
-            // Markdown で見せる。押すと編集になる（リンクを押したとき・文字を選んだときはならない）
             col()
                 .gap_1()
                 .child(
@@ -6784,7 +6415,6 @@ impl MainView {
             );
         }
 
-        // プロパティ
         let status_chips = self
             .property("状態", cx)
             .child(
@@ -6830,7 +6460,6 @@ impl MainView {
             );
         }
 
-        // AI がコメントから更新している間の印と、変えたあとの元に戻すボタン。同じ場所に出す
         if self.ai_session.read(cx).is_tracking(&task.id) {
             percent = percent.child(
                 div()
@@ -6859,7 +6488,6 @@ impl MainView {
         }
 
         let mut categories = row().gap_1p5().flex_wrap();
-        // ベースの CategoryInput.vue と同じ形: 名前と、外す × のボタン。外すのは × だけ
         for (i, c) in task.categories.iter().enumerate() {
             let value = c.clone();
             categories = categories.child(
@@ -6980,7 +6608,6 @@ impl MainView {
                         )),
                 );
             }
-            // どこにも入っていないタスクは「移動」で入れる
             places.when(task.workspace_id.is_some(), |d| {
                 d.child(
                     row().child(feel::gloss(
@@ -6997,14 +6624,12 @@ impl MainView {
             })
         };
 
-        // 返信はルートの下にまとめる。完了報告は上に固定して出すので、ここには出さない
         let unresolved = detail
             .comments
             .iter()
             .filter(|c| c.is_thread_root() && c.resolved_at.is_none())
             .count();
         let mut comments = col().gap_2();
-        // 変更の出来事を、コメントと時刻の順に挟む（同じ時刻なら出来事が先）
         let events = self.timeline_events(detail, cx);
         let mut events = events.iter().enumerate().peekable();
         for (ix, c) in detail.comments.iter().enumerate() {
@@ -7073,7 +6698,6 @@ impl MainView {
                     );
             if open {
                 if let Some(anchor) = &c.anchor {
-                    // 引用。説明が書き換わって見つからなくなったら、そう伝える
                     let found = task.description.contains(anchor.exact.as_str());
                     thread = thread.child(
                         col()
@@ -7116,7 +6740,6 @@ impl MainView {
         for (n, event) in events {
             comments = comments.child(self.render_event(n, event, now, cx));
         }
-        // bot に向けて書いたコメントに、bot が答えている間の印
         for (i, bot) in self
             .ai_session
             .read(cx)
@@ -7144,7 +6767,6 @@ impl MainView {
             .collect();
         let report_items_empty = report_items.is_empty();
 
-        // コメント欄の上に、いま何を書いているかを出す
         let composing: Option<SharedString> = match (&self.comment_mode, &self.pending_anchor) {
             (CommentMode::Reply(_), _) => Some("スレッドに返信します".into()),
             (CommentMode::New, Some(anchor)) => {
@@ -7157,7 +6779,6 @@ impl MainView {
         let reporting = self.comment_mode == CommentMode::Report;
         let comment_empty = self.inputs.comment.read(cx).value().trim().is_empty();
         let comment_actions = self.comment_actions(cx);
-        // 完了報告の案内と、完了にする前の案内（ふつうの新しいコメントのとき）
         let comment_notes: Vec<String> =
             if is_new && self.pending_anchor.is_none() && task.status.is_open() {
                 std::iter::once(crate::state::REPORT_HINT.to_owned())
@@ -7192,7 +6813,6 @@ impl MainView {
             .gap_2()
             .border_b_1()
             .border_color(theme.border)
-            // 浮かせたパネルの中では、パネルの地と角の丸みをそのまま見せる
             .when(!crate::theme::floating_now(), |d| d.bg(theme.popover))
             .child(
                 div()
@@ -7237,7 +6857,6 @@ impl MainView {
                     .framed(cx)
                     .small()
                     .on_click(cx.listener(|this, _, window, cx| {
-                        // 詳細だけを置いたペインは、ペインごと閉じる
                         if this.task_pane {
                             this.close_task_pane(window, cx);
                         } else {
@@ -7249,7 +6868,6 @@ impl MainView {
             col()
                 .p_4()
                 .gap_4()
-                // URL はタイトルのすぐ下に並べる
                 .child(
                     col()
                         .gap_1p5()
@@ -7277,7 +6895,6 @@ impl MainView {
                                 })),
                         ))
                         .child(self.workspace_name(task.workspace_id.as_deref()))
-                        // 同期している先（CalDAV のカレンダーなど）
                         .when_some(detail.synced.clone(), |d, label| {
                             d.child(
                                 row()
@@ -7295,12 +6912,10 @@ impl MainView {
                                     .test_support(),
                             )
                         })
-                        // 作った人・最後に変えた人（AI や外のエージェントなら、その名前と印）
                         .child(self.render_authorship(task, now, cx)),
                 )
                 .child(
                     card(cx)
-                        // 行ごとにボタンが並ぶので、行の間を空ける
                         .gap_3()
                         .child(status_chips)
                         .child(self.property("優先度", cx).child(prio_chips))
@@ -7319,7 +6934,6 @@ impl MainView {
                             d.child(self.property("AI への指示", cx).child(ai))
                         })
                         .child(self.property("進捗", cx).child(percent))
-                        // ポモドーロで測ったことがあるタスクだけに出す
                         .when(detail.work.0 > 0, |d| {
                             d.child(self.property("作業時間", cx).child({
                                 let text = format!(
@@ -7396,7 +7010,6 @@ impl MainView {
                             .children(report_items),
                     )
                 })
-                // 完了しているのに、報告がまだない
                 .when(
                     report_items_empty && task.status == Status::Completed,
                     |d| {
@@ -7510,12 +7123,10 @@ impl MainView {
                         })
                         .child(
                             div()
-                                // `@` の候補が出ている間の ↑↓・Enter・Tab・Esc は、入力欄より先に受ける
                                 .mention_keys(cx)
                                 .relative()
                                 .child(self.scroll_to_comment(self.reveal_composer.clone()))
                                 .when(reporting, |d| {
-                                    // 完了報告を書いている間は、入力欄を完了の色で囲む
                                     d.p_2()
                                         .rounded(feel::md())
                                         .border_2()
@@ -7541,7 +7152,6 @@ impl MainView {
                         .child(
                             row()
                                 .gap_2()
-                                // 狭い詳細では、入らないボタンと案内を次の行へ送る
                                 .flex_wrap()
                                 .when(!reporting, |d| {
                                     d.child(feel::gloss(
@@ -7615,12 +7225,9 @@ impl MainView {
                     ),
                 );
 
-        // 背景の画像の上に浮かせたパネルは、地を透かして塗る
         let glass_fill = crate::theme::backdrop(cx)
             .filter(|_| crate::theme::floating_now())
             .map(|backdrop| theme.background.opacity((backdrop.alpha + 1.) / 2.));
-        // 一覧の上に重ねる（全面のシートか、重ねる詳細）ときの角の丸み。一覧の上では
-        // 地をすりガラスにする
         let corner = px(15.);
         let frost = (!in_pane && (sheet || crate::theme::overlay(cx))).then(|| {
             if !crate::theme::floating_now() {
@@ -7645,7 +7252,6 @@ impl MainView {
                 .when_some(width, |d, width| {
                     d.w(width).border_l_1().border_color(theme.border)
                 })
-                // 浮かせたパネルの中に収めて、角をパネルに合わせる
                 .when(crate::theme::floating_now() && !in_pane, |d| {
                     let half = FLOAT_GAP / 2.;
                     d.top(half)
@@ -7658,12 +7264,9 @@ impl MainView {
                         })
                         .overflow_hidden()
                 })
-                // 一覧の上に重ねるときは、影で浮かせる
                 .when(!sheet && crate::theme::overlay(cx), |d| {
                     d.elevate(Elevation::High, cx)
                 })
-                // 背景の画像の上では、後ろが少し透ける。一覧の上に重ねるときは、一覧は透かさず、
-                // ぼかした背景の画像だけを透かす（すりガラス）
                 .map(|d| match (frost, glass_fill) {
                     (Some(corners), Some(fill)) => d.children(frosted_glass(
                         corners,
@@ -7673,7 +7276,6 @@ impl MainView {
                     (_, fill) => d.bg(fill.unwrap_or(theme.background)),
                 })
                 .occlude()
-                // 詳細の下にある行は、ドラッグの落とし先にしない
                 .child(self.drops.mark(cx.entity().downgrade(), None, false))
                 .flex()
                 .flex_col()
@@ -7683,7 +7285,6 @@ impl MainView {
                         .id("detail-panel")
                         .flex_1()
                         .min_h_0()
-                        // ファイルは、詳細のどこに落としても添付になる
                         .drag_over::<ExternalPaths>(drop_tint)
                         .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                             this.attach_paths(paths.paths(), cx);
@@ -7700,7 +7301,6 @@ impl MainView {
                         .vertical_scrollbar(&self.detail_scroll)
                         .test_support(),
                 )
-                // 左の境界をドラッグして幅を変える。ダブルクリックで最初の幅に戻す
                 .when(!sheet, |d| {
                     d.child(
                         div()
@@ -7730,8 +7330,6 @@ impl MainView {
         )
     }
 
-    // ---- ダイアログ ----
-
     pub(crate) fn dialog(
         &self,
         title: impl Into<SharedString>,
@@ -7741,7 +7339,6 @@ impl MainView {
         self.dialog_as("dialog", px(460.), title, body, cx)
     }
 
-    /// 下に敷いたダイアログは `dialog-under`、いちばん上のものは `dialog` と名付ける。
     pub(crate) fn dialog_as(
         &self,
         id: &'static str,
@@ -7753,7 +7350,6 @@ impl MainView {
         self.dialog_sized(id, width, None, title, body, cx)
     }
 
-    /// 高さを決めたダイアログ。中身を切り替えても、大きさが変わらない。
     pub(crate) fn dialog_sized(
         &self,
         id: &'static str,
@@ -7764,14 +7360,11 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = cx.theme().clone();
-        // 外側の暗い所。押して離すまでがここなら、いちばん上のダイアログを閉じる。
-        // ダイアログの中で押し始めて外で離したときは閉じない
         let backdrop = if id == "dialog" {
             "dialog-backdrop"
         } else {
             "dialog-under-backdrop"
         };
-        // 出てくるときと消えるときは、全体を薄くして、ダイアログを少し下から浮かび上がらせる
         let t = self.dialog_t.get();
         let dialog = div()
             .id(backdrop)
@@ -7783,7 +7376,6 @@ impl MainView {
             .when(t < 1., |d| d.opacity(t))
             .occlude()
             .child(self.drops.mark(cx.entity().downgrade(), None, false))
-            // 名前を書いている途中で外を押したら、その 1 回は名前を確定するだけにする
             .capture_any_mouse_down(cx.listener(|this, _, _, _| {
                 this.outside_busy = this.person_naming.is_some()
                     || this.preset_naming.is_some()
@@ -7803,7 +7395,6 @@ impl MainView {
                     .max_h(relative(0.9))
                     .p_4()
                     .gap_3()
-                    // 浮かせたパネルと同じ丸みにする
                     .map(|d| {
                         if crate::theme::floating_now() {
                             d.rounded(px(16.))
@@ -7835,7 +7426,6 @@ impl MainView {
         div().absolute().inset_0().child(dialog)
     }
 
-    /// 担当者の一覧。名前はその場で書き換え、使うワークスペースを選び、足し、消す。
     fn people_editor(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let mut list = col().gap_1();
@@ -7848,10 +7438,8 @@ impl MainView {
             .collect();
         for (ix, p) in self.people.iter().enumerate() {
             let id = p.id.clone();
-            // 使うワークスペース。「自分」は、すべてのワークスペースで使う
             let scope = (!p.is_self).then(|| {
                 let (view, person, roots) = (view.clone(), p.id.clone(), roots.clone());
-                // いちばん上の親に直して、メニューの印と合わせる
                 let current: Vec<Id> = p
                     .workspace_ids
                     .iter()
@@ -7877,7 +7465,6 @@ impl MainView {
                     })
             });
             let name = if self.person_naming.as_ref() == Some(&p.id) {
-                // その場で名前を書く。Enter かほかの場所を押すと保存、Esc で取り消し
                 div()
                     .flex_1()
                     .min_w_0()
@@ -7947,12 +7534,6 @@ impl MainView {
         body
     }
 
-    /// 「設定」。左に検索とページ、まん中に今のページの設定を見出しごとに 1 本の縦スクロールで並べ、
-    /// 「見た目」のページでは右に見た目のプレビューを出す。左のページを押すとそのページを出し、
-    /// 今のページの下に並ぶ見出しを押すと、その見出しまでスクロールする。スクロールすると、
-    /// いちばん上に見えている見出しを左で光らせる。検索している間は、当たった設定をページをまたいで並べる。
-    /// 狭いウィンドウでは、プレビューを出さず、左はアイコンだけの列にする。
-    /// 書体と背景の画像の一覧は、この上にもう 1 枚重ねて出す。
     fn render_appearance(&self, cx: &mut Context<Self>) -> Div {
         use crate::state::CustomizeSection as Section;
         use crate::state::SettingsPage as Page;
@@ -7966,12 +7547,10 @@ impl MainView {
             .to_lowercase();
         let searching = !query.is_empty();
         let every = self.customize_settings(cx);
-        // 今出せる設定があるページ（この OS にない連携だけのページは出さない）
         let pages: Vec<Page> = Page::ALL
             .into_iter()
             .filter(|page| every.iter().any(|item| item.section.page() == *page))
             .collect();
-        // 検索していなければ、すべての設定を 1 本のスクロールに並べる
         let items: Vec<Setting> = every
             .into_iter()
             .filter(|item| !searching || item.matches(&query))
@@ -7980,7 +7559,6 @@ impl MainView {
             .into_iter()
             .filter(|section| items.iter().any(|item| item.section == *section))
             .collect();
-        // 左を押した直後はその見出し、スクロールしたら、いちばん上に見えている見出し
         let active = if self.appearance_pinned && shown.contains(&self.appearance_section) {
             self.appearance_section
         } else {
@@ -7990,9 +7568,7 @@ impl MainView {
                 .copied()
                 .unwrap_or(self.appearance_section)
         };
-        // 今見ているページ。左でそのページを光らせ、その下に見出しを並べる
         let page = active.page();
-        // ダイアログの幅。狭いウィンドウでは、ウィンドウに合わせて縮む
         let width = if self.viewport_width * 0.94 < APPEARANCE_WIDTH {
             self.viewport_width * 0.94
         } else {
@@ -8009,7 +7585,6 @@ impl MainView {
                 .cleanable(true)
         };
 
-        // 左: 検索とページ。今のページの下に、そのページの見出しを並べる
         let nav = if compact {
             let mut rail = col().items_center().gap_1();
             for (ix, each) in Page::ALL.into_iter().enumerate() {
@@ -8054,7 +7629,6 @@ impl MainView {
                     continue;
                 }
                 let here = !searching && page == each;
-                // 検索している間は、当たったもののないページを薄く出す
                 let found = !searching || shown.iter().any(|s| s.page() == each);
                 list = list.child(
                     row().child(
@@ -8072,7 +7646,6 @@ impl MainView {
                         .test_support(),
                     ),
                 );
-                // 見出しが 2 つ以上あるページは、見ている間だけ見出しを下に並べる
                 let own: Vec<Section> =
                     shown.iter().copied().filter(|s| s.page() == each).collect();
                 if here && own.len() > 1 {
@@ -8105,7 +7678,6 @@ impl MainView {
                     });
                 }
             }
-            // 低いウィンドウで入りきらないときは、左の列だけスクロールする。版はいちばん下
             col()
                 .w(px(216.))
                 .flex_none()
@@ -8117,7 +7689,6 @@ impl MainView {
                         .id("customize-nav-list")
                         .flex_1()
                         .min_h_0()
-                        // 右の端はスクロールバーの場所
                         .pr_3()
                         .child(list)
                         .overflow_y_scrollbar(),
@@ -8132,12 +7703,10 @@ impl MainView {
                 )
         };
 
-        // まん中: 見出しとカード。1 つの見出しが、スクロールする所の子 1 つ
         let mut list = div()
             .id("appearance-scroll")
             .size_full()
             .pl_6()
-            // 右の端はスクロールバーの場所
             .pr_5()
             .pb_4()
             .track_scroll(&self.appearance_scroll)
@@ -8151,7 +7720,6 @@ impl MainView {
         let mut heading = None;
         for section in &shown {
             let mut block = col().max_w(SETTINGS_CONTENT_WIDTH).gap_3().pb_8();
-            // ページの最初の見出しの上に、ページの名前を出す
             let title = (heading != Some(section.page())).then(|| section.page().label());
             heading = Some(section.page());
             if let Some(title) = title {
@@ -8161,7 +7729,6 @@ impl MainView {
             let mut first = true;
             for item in items.iter().filter(|item| item.section == *section) {
                 let line = self.setting_row(item, first, cx);
-                // ほかの設定がオンのときだけ出る設定は、その下に字下げして並べる
                 card = card.child(if item.key.nested() {
                     div().pl_6().child(line).into_any_element()
                 } else {
@@ -8169,7 +7736,6 @@ impl MainView {
                 });
                 first = false;
             }
-            // 見出しが 1 つだけのページで、ページと同じ名前なら、見出しは出さない
             let single = shown.iter().filter(|s| s.page() == section.page()).count() == 1;
             let label = !(single && section.label() == section.page().label());
             list = list.child(
@@ -8207,12 +7773,10 @@ impl MainView {
             .min_w_0()
             .min_h_0()
             .gap_2()
-            // 狭いときは、検索をまん中の上に出す
             .when(compact, |d| {
                 d.child(div().pl_6().pr_5().pb_2().child(search()))
             })
             .child(scroller)
-            // 失敗の理由は、どこまでスクロールしていても見える所に出す
             .when_some(self.error.clone(), |d, error| {
                 d.child(div().pl_6().text_sm().text_color(theme.danger).child(error))
             });
@@ -8358,8 +7922,6 @@ impl MainView {
             .child(over)
     }
 
-    /// 「設定」の右のプレビュー。今の見た目（選択肢にマウスを乗せている間は、その選択肢）で、
-    /// 左のメニュー・一覧・詳細を小さく描く。一覧の 2 行目は、マウスを乗せたときの見え方。
     fn appearance_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::state::PreviewPick as Pick;
         let theme = cx.theme().clone();
@@ -8404,7 +7966,6 @@ impl MainView {
                 .rounded(radius)
                 .when(floating, |d| d.border_1().border_color(theme.border))
         };
-        // 左のメニュー
         let side = panel()
             .w(px(46.))
             .flex_none()
@@ -8413,7 +7974,6 @@ impl MainView {
             .child(line(1., ink))
             .child(line(0.7, ink))
             .child(line(0.85, ink));
-        // 一覧。期限は今日から数えた見本
         let today = view::today();
         let due_label =
             |days: i64| view::format_due(None, &view::add_days(&today, days), &today, due);
@@ -8491,7 +8051,6 @@ impl MainView {
             })
             .child(div().text_xs().child("すべてのタスク"))
             .child(rows);
-        // 詳細
         let detail = panel()
             .w(px(66.))
             .flex_none()
@@ -8516,7 +8075,6 @@ impl MainView {
         } else {
             detail
         };
-        // AI bot
         let chat_panel = chat.then(|| {
             panel()
                 .w(px(46.))
@@ -8568,7 +8126,6 @@ impl MainView {
             .test_support()
     }
 
-    /// 「設定」に出す見出し。今出せる設定があるものだけ、並ぶ順に。
     pub(crate) fn customize_sections(&self, cx: &App) -> Vec<crate::state::CustomizeSection> {
         let items = self.customize_settings(cx);
         crate::state::CustomizeSection::ALL
@@ -8577,7 +8134,6 @@ impl MainView {
             .collect()
     }
 
-    /// 「設定」に並ぶ設定。名前・補足・カテゴリの名前と、検索で使う言葉を持つ。
     fn customize_settings(&self, cx: &App) -> Vec<Setting> {
         use crate::state::CustomizeSection as Section;
         let mut themes = String::from("プリセット 見本 保存");
@@ -8611,7 +8167,6 @@ impl MainView {
                 list(&["壁紙", "ガラス", "青い空", "森", "夕暮れ"]),
             ),
         ];
-        // 透明度とぼかしは、背景の画像を出しているときだけ
         if crate::theme::scene(cx) != crate::theme::Scene::None {
             all.push(Setting::new(
                 Section::Backdrop,
@@ -8718,7 +8273,6 @@ impl MainView {
             list(&["パスキー", "Windows Hello", "Touch ID"]),
         ));
         let locked = self.lock_enabled(cx);
-        // 自動でロックする時間と通知は、ロックが有効なときだけ
         if locked {
             all.push(Setting::new(
                 Section::Lock,
@@ -8848,7 +8402,6 @@ impl MainView {
                 ),
             ]);
         }
-        // macOS のリマインダーは「連携と同期」のアカウントに並べる。ここは Windows の通知の予約
         if let Some(name) =
             crate::reminders::setting_label(cx).filter(|_| !crate::reminders::is_app(cx))
         {
@@ -9030,7 +8583,6 @@ impl MainView {
         all
     }
 
-    /// 設定 1 つ分の行。左に名前と補足、右に変えるもの。テーマとレイアウトは見本を並べる。
     fn setting_row(&self, item: &Setting, first: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let edge = |d: Div| {
@@ -9175,10 +8727,8 @@ impl MainView {
                 .ghost()
                 .small()
                 .tooltip("標準に戻す")
-                // 場所は取っておき、標準のままのときは見せない
                 .when(!shown, |b| b.invisible().disabled(true))
         };
-        // 押すと一覧が重なって開くもの（書体、背景の画像）
         let opener = |id: &'static str, text: String, cx: &mut Context<Self>| {
             row()
                 .id(id)
@@ -9530,7 +9080,6 @@ impl MainView {
                                     PopupMenuItem::new(option.label())
                                         .checked(when == option)
                                         .on_click(move |_, _, cx| {
-                                            // ウィンドウを閉じたあとなら、反映する先がない
                                             let _ = view.update(cx, |this, cx| {
                                                 let mut notices = this.done_notices(cx);
                                                 notices.when = option;
@@ -9616,8 +9165,6 @@ impl MainView {
                         .into_any_element()
                 }
                 SettingKey::LockOn => {
-                    // 「オン／オフ」では、今ロックしているのか、ロックを使うのかが読み取れない。
-                    // ロックのしかたを 2 つから選ぶ。どちらに変えるときもパスキーで確認する
                     let on = self.lock_enabled(cx);
                     let busy = self.verifying(cx);
                     row()
@@ -9657,7 +9204,6 @@ impl MainView {
                                     PopupMenuItem::new(auto_lock_label(minutes))
                                         .checked(auto == minutes)
                                         .on_click(move |_, _, cx| {
-                                            // ウィンドウを閉じたあとなら、反映する先がない
                                             let _ = view.update(cx, |this, cx| {
                                                 this.set_auto_lock(minutes, cx);
                                             });
@@ -9679,7 +9225,6 @@ impl MainView {
                                     PopupMenuItem::new(option.label())
                                         .checked(notices == option)
                                         .on_click(move |_, _, cx| {
-                                            // ウィンドウを閉じたあとなら、反映する先がない
                                             let _ = view.update(cx, |this, cx| {
                                                 this.set_locked_notices(option, cx);
                                             });
@@ -9764,12 +9309,10 @@ impl MainView {
                         .into_any_element()
                 }
             };
-        // 時刻の選択肢は、期限の通知の 2 行と同じく名前の下に並べる
         let wide = item.key == SettingKey::AlertHour;
         setting_line(item.name, item.note, control, wide, first, &theme)
     }
 
-    /// 期限をいつ知らせるかの行。上に名前、下に選べるものを並べ、押すたびに入れる・外す。
     fn due_alert_row(&self, item: &Setting, timed: bool, cx: &mut Context<Self>) -> Div {
         use malakt_core::alert;
         let standard = self.due_alert_standard(cx);
@@ -9831,7 +9374,6 @@ impl MainView {
             .child(chips)
     }
 
-    /// テーマの見本。おすすめ、自分で保存したもの、今のテーマを保存するボタンの順に並べる。
     fn preset_tiles(&self, cx: &mut Context<Self>) -> Div {
         use crate::theme::{Preset, Scene};
         let theme = cx.theme().clone();
@@ -9853,7 +9395,6 @@ impl MainView {
                 .lit(theme.accent, cx)
                 .sunk(theme.primary.opacity(0.4), cx)
         };
-        // 見本は、そのテーマの画像と色で、浮かせたパネルの形を小さく描く
         let picture = |preset: &Preset| {
             let dark = preset.dark(theme.is_dark());
             let (accent, page) = preset.swatch(dark);
@@ -9949,13 +9490,11 @@ impl MainView {
         for (ix, preset) in self.own_presets.iter().enumerate() {
             let group = SharedString::from(format!("own-preset-{ix}"));
             let label = if self.preset_naming == Some(ix) {
-                // その場で名前を書く。Enter かほかの場所を押すと保存、Esc で取り消し
                 div()
                     .h_6()
                     .on_mouse_down_out(
                         cx.listener(|this, _, window, cx| this.save_preset_name(window, cx)),
                     )
-                    // 名前を書いている間は、見本を押したことにしない
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         Input::new(&self.inputs.preset_name)
@@ -10036,7 +9575,6 @@ impl MainView {
         )
     }
 
-    /// レイアウトの見本。一覧・詳細・AI bot の並び方を、小さい図で出す。
     fn layout_tiles(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let chat = self.ai_docked(cx);
@@ -10059,7 +9597,6 @@ impl MainView {
         let picture = |layout: &crate::theme::Layout| {
             let float = layout.floating;
             let list = if layout.cards {
-                // 一覧の 1 行ずつがカード
                 col()
                     .flex_1()
                     .p(px(3.))
@@ -10103,7 +9640,6 @@ impl MainView {
                 .child(list)
                 .when(!layout.overlay, |d| d.child(side(true)))
                 .when(layout.chat == Some(true), |d| d.child(side(false)))
-                // 重ねる詳細は、一覧の上に影つきで乗る
                 .when(layout.overlay, |d| {
                     d.child(
                         side(true)
@@ -10148,8 +9684,6 @@ impl MainView {
         tiles
     }
 
-    /// 書体の優先順と、この PC に入っている書体の一覧。上の行はドラッグで並べ替え、× で外す。
-    /// 下の一覧を押すと末尾に足し、入っているものを押すと外す。
     fn font_picker(&self, mono: bool, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let chosen = self.font_list(mono, cx);
@@ -10159,7 +9693,6 @@ impl MainView {
         for (ix, name) in chosen.iter().enumerate() {
             let missing = !crate::fonts::is_installed(name, cx);
             let dragged = drag.as_ref().is_some_and(|d| d.moved && d.from == ix);
-            // 落とす場所の印。上から下へ動かすときは行の下、下から上へは行の上
             let mark = drag
                 .as_ref()
                 .filter(|d| d.moved && d.over == Some(ix) && d.from != ix)
@@ -10203,7 +9736,6 @@ impl MainView {
                         .text_color(theme.muted_foreground)
                         .child((ix + 1).to_string()),
                 )
-                // 名前は、その書体で出す
                 .child(
                     div()
                         .flex_1()
@@ -10242,7 +9774,6 @@ impl MainView {
                     )
                 })
                 .when_some(mark, |d, below| d.child(line(below)))
-                // 押したまま上下へ動かすと、並べ替える
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -10265,7 +9796,6 @@ impl MainView {
                     }
                 }))
                 .test_support();
-            // 足した行は、すっと出てくる
             chain = chain.child(item.with_animation(
                 SharedString::from(format!("font-in-{row_name}")),
                 appear(200),
@@ -10315,7 +9845,6 @@ impl MainView {
                             .cursor_pointer()
                             .lit(theme.accent.opacity(0.6), cx)
                             .sunk(theme.primary.opacity(0.4), cx)
-                            // 名前は、その書体で出す
                             .child(
                                 div()
                                     .flex_1()
@@ -10337,7 +9866,6 @@ impl MainView {
             }),
         )
         .track_scroll(&self.font_scroll)
-        // 右の端はスクロールバーの場所
         .pr_4()
         .size_full();
         col()
@@ -10368,12 +9896,9 @@ impl MainView {
             )
     }
 
-    /// ほかの人の完了を知らせる担当者・ワークスペースを選ぶ。押すたびに入れる・外す。
-    /// ワークスペースは左のメニューと同じ順に、サブワークスペースを字下げして並べる。
     fn done_picker(&self, people: bool, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let notices = self.done_notices(cx);
-        // (ID, 名前, 字下げ, 知らせるか)
         let items: Vec<(Id, String, usize, bool)> = if people {
             self.people
                 .iter()
@@ -10388,7 +9913,6 @@ impl MainView {
                 .into_iter()
                 .map(|r| {
                     let w = &self.workspaces[r.index];
-                    // 親を外していれば、サブワークスペースも知らせない
                     let mut on = true;
                     let mut at = Some(w);
                     while let Some(here) = at {
@@ -10458,7 +9982,6 @@ impl MainView {
         })
     }
 
-    /// 背景の画像を選ぶ。同梱の画像は、今のライト/ダークの絵を小さく出す。
     fn scene_picker(&self, cx: &mut Context<Self>) -> Div {
         use crate::theme::Scene;
         let theme = cx.theme().clone();
@@ -10546,7 +10069,6 @@ impl MainView {
         col()
             .gap_3()
             .rounded(feel::md())
-            // 画像は、ここに落としても背景になる
             .drag_over::<ExternalPaths>(drop_tint)
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 if let Some(path) = paths.paths().first() {
@@ -10588,15 +10110,12 @@ impl MainView {
         self.render_modal_of(&modal, cx)
     }
 
-    /// ダイアログが出てくる動きと消える動きを、今の時刻まで進める。
-    /// 出てきたら 200ms でふわっと浮かび上がり、閉じたら 150ms で薄くなって消える。
     fn tick_dialog_motion(&mut self, window: &mut Window, cx: &App) {
         use std::time::Duration;
         const OPEN: Duration = Duration::from_millis(200);
         const CLOSE: Duration = Duration::from_millis(DIALOG_CLOSE_MS);
         let shown = (self.modal != Modal::None || self.pane_overlay.is_some())
             .then(|| (self.modal.clone(), self.pane_overlay));
-        // 画面の時計（テストでは進めたときだけ進む）で測る
         let now = cx.background_executor().now();
         self.motion_now = now;
         match (self.modal_seen.take(), &shown) {
@@ -10611,7 +10130,6 @@ impl MainView {
             _ => {}
         }
         self.modal_seen = shown;
-        // 重ねたダイアログだけを閉じたときは、下のダイアログの上で薄くなって消える
         match (self.sub_seen.take(), self.sub_modal) {
             (Some(last), None) if self.modal != Modal::None => {
                 self.sub_closing = Some((now, last));
@@ -10652,8 +10170,6 @@ impl MainView {
         }
     }
 
-    /// 重ねて出しているダイアログと、その濃さ（出ているときは 1）。閉じたばかりなら、
-    /// 消える動きの間だけそれを返し、濃さは 1 から 0 へ下がる。
     fn sub_shown(&self) -> Option<(SubModal, f32)> {
         if let Some(sub) = self.sub_modal {
             return Some((sub, 1.));
@@ -10664,8 +10180,6 @@ impl MainView {
         (progress < 1.).then(|| (sub, 1. - ease_out_quint()(progress)))
     }
 
-    /// 重ねたダイアログに出入りの動きを付ける。出るときは薄い所から浮かび、閉じたあとは
-    /// 薄くなって消える。消えるまでの間は上を覆い、閉じたダイアログのボタンは押せない。
     fn sub_motion(&self, over: Div) -> AnyElement {
         if !self.motion {
             return over.into_any_element();
@@ -10688,7 +10202,6 @@ impl MainView {
         }
     }
 
-    /// 閉じたばかりのダイアログ。薄くしながら描き、上を覆って押せないようにする。
     fn render_closing_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (at, modal, overlay) = self.modal_closing.clone()?;
         let elapsed = self.motion_now.saturating_duration_since(at);
@@ -10782,7 +10295,6 @@ impl MainView {
                     &crate::state::WORKSPACE_ICONS,
                     ICONS_SHOWN,
                 );
-                // カテゴリはもう一度押すと外れる
                 let mut categories = row().gap_1();
                 for (ix, category) in crate::icons::Category::ALL.into_iter().enumerate() {
                     let active = self.icon_category == Some(category);
@@ -10816,7 +10328,6 @@ impl MainView {
                             })),
                     )
                 });
-                // 自分で足した画像は、絞り込んでいないときに先頭に出す
                 let (custom, custom_error) =
                     if query.trim().is_empty() && self.icon_category.is_none() {
                         match self.db.read(cx).store.custom_icons() {
@@ -10891,7 +10402,6 @@ impl MainView {
                 let body = col()
                     .gap_3()
                     .rounded(feel::md())
-                    // 画像は、このダイアログに落としてもアイコンになる
                     .drag_over::<ExternalPaths>(drop_tint)
                     .on_drop(cx.listener({
                         let ws = id.clone();
@@ -10912,7 +10422,6 @@ impl MainView {
                     .child(categories)
                     .child(
                         div()
-                            // カテゴリごとに別のものにして、切り替えたら上から見せる
                             .id((
                                 "icon-list",
                                 self.icon_category
@@ -10986,7 +10495,6 @@ impl MainView {
                         row()
                             .gap_3()
                             .child(
-                                // 薄くなったり濃くなったりする。描いた絵の濃さだけを変える（画面を作り直さない）
                                 div().flex_none().text_color(theme.primary).child(
                                     app_icon("bot").size_8().timed_transform(
                                         TimedTransformation::new(std::time::Duration::from_millis(
@@ -11013,13 +10521,11 @@ impl MainView {
                                 this.set_ai_promo_never(*checked, cx)
                             })),
                     )
-                    // ボタンが 3 つあるので、チェックとは別の行で右に寄せる
                     .child(
                         row()
                             .gap_2()
                             .justify_end()
                             .child(cancel(cx))
-                            // 手元で動かす AI なら、API キーも通信もいらない
                             .child(feel::gloss(
                                 button("ai-promo-local")
                                     .icon(app_icon("server"))
@@ -11060,7 +10566,6 @@ impl MainView {
                 self.dialog("ワークスペースを削除", body, cx)
             }
             Modal::DeleteTasks(ids) => {
-                // ほかのワークスペースにも出しているタスクは、ここから外すだけにもできる
                 let here = self.current_workspace();
                 let shared = here.is_some()
                     && self
@@ -11162,7 +10667,6 @@ impl MainView {
                     .as_ref()
                     .map(|d| &d.task)
                     .filter(|t| &t.id == id);
-                // 自分（タスク全体を完了にする）と、ほかの担当者（その人の分だけ）
                 let mut who = row().gap_1().flex_wrap();
                 let mut options: Vec<(Option<malakt_core::Id>, String)> = Vec::new();
                 match self.people.iter().find(|p| p.is_self) {
@@ -11282,7 +10786,6 @@ impl MainView {
                 let mut list = col().gap_1();
                 for (ix, n) in self.notices.iter().enumerate() {
                     let id = n.id.clone();
-                    // 相手のタスクがあれば、ここで完了にできる
                     let status = n
                         .task_id
                         .as_ref()
@@ -11296,7 +10799,6 @@ impl MainView {
                                 .accessibility_label(format!("「{}」を完了にする", n.task_title))
                                 .checked(!status.is_open())
                                 .on_click(cx.listener(move |this, _: &bool, _, cx| {
-                                    // 行を押したこと（詳細を開く）にしない
                                     cx.stop_propagation();
                                     this.check_notice(&id, cx)
                                 })),
@@ -11503,7 +11005,6 @@ impl MainView {
                     .as_ref()
                     .map(|d| &d.task)
                     .filter(|t| &t.id == id);
-                // 基準日が同じワークスペースを先に出す（同じ日の催しに出すことが多い）
                 let date_of = |ws: Option<&str>| {
                     self.workspaces
                         .iter()
@@ -11709,7 +11210,6 @@ impl MainView {
                             .child(label("AI のルール"))
                             .child(self.rules_opener(id, cx)),
                     )
-                    // 時刻で動くもの 2 つは、横に並べて高さを増やさない
                     .child(
                         row()
                             .gap_2()
@@ -11774,7 +11274,6 @@ impl MainView {
                     );
                 let title = format!("「{}」の設定", self.workspace_name(Some(id)));
                 let name = self.workspace_name(Some(id));
-                // AI のルールと定時タスクは、設定の上にもう 1 枚重ねる
                 let (over_title, over_body) = match self.sub_shown().map(|(sub, _)| sub) {
                     Some(SubModal::Rules) => (
                         format!("「{name}」の AI のルール"),
@@ -11805,7 +11304,6 @@ impl MainView {
         })
     }
 
-    /// ワークスペースの設定の「AI のルール」。ルールの数を出し、押すとルールの一覧を重ねて開く。
     fn rules_opener(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let rules = self.db.read(cx).store.ai_rules(Some(id));
@@ -11848,7 +11346,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// ワークスペースの設定の「ルーティン」。数を出し、押すとルーティンの一覧を重ねて開く。
     fn routines_opener(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let list = self.db.read(cx).store.routines(Some(id));
@@ -11893,7 +11390,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// ワークスペースの設定の「定時タスク」。数を出し、押すと定時タスクの一覧を重ねて開く。
     fn schedules_opener(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let list = self.db.read(cx).store.schedules(Some(id));
@@ -11964,12 +11460,6 @@ impl MainView {
 }
 
 impl MainView {
-    /// 一覧と詳細の分け方。`own_width` は一覧と詳細を置く場所の幅。
-    ///
-    /// 詳細は一覧の右に並ぶカラムで、一覧はその残りの幅に収まる。幅が足りないときは、
-    /// 詳細を `PANEL_MIN` まで狭めて一覧に `LIST_ROOM` を残す（1920 幅の画面で AI bot を
-    /// 右に並べても、一覧・詳細・チャットの 3 つが並ぶ）。詳細を `PANEL_MIN` にしても一覧に
-    /// `LIST_MIN` を残せない狭さでは、詳細が全面を使う（`None`）。返すのは詳細の幅。
     fn panel_split(&self, own_width: Pixels) -> Option<Pixels> {
         let least = px(crate::state::PANEL_MIN);
         if own_width < least + px(LIST_MIN) {
@@ -11982,8 +11472,6 @@ impl MainView {
         )
     }
 
-    /// 詳細の境界をドラッグしている間だけ、全面に敷く。詳細の上でも一覧の上でもマウスを追い、
-    /// 下にあるものには触らせない。
     fn panel_drag_layer(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         self.panel_resize?;
         Some(
@@ -12007,7 +11495,6 @@ impl MainView {
         )
     }
 
-    /// ドラッグの途中は、どこにマウスがあっても追えるように、いちばん外の要素で受ける。
     fn with_drags(&self, d: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         d.when(self.border_drag.is_some(), |d| {
             d.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
@@ -12026,7 +11513,6 @@ impl MainView {
                 }),
             )
         })
-        // 左のメニューの境界をドラッグしている間は、どこにマウスがあっても幅を追う
         .when(self.sidebar_resizing, |d| {
             d.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 if event.pressed_button == Some(MouseButton::Left) {
@@ -12040,7 +11526,6 @@ impl MainView {
                 cx.listener(|this, _, _, cx| this.finish_sidebar_drag(cx)),
             )
         })
-        // 表の列の幅を変えている間と、見出しを動かしている間も、どこにマウスがあっても追う
         .when(self.column_resize.is_some(), |d| {
             d.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 if event.pressed_button == Some(MouseButton::Left) {
@@ -12072,7 +11557,6 @@ impl MainView {
         })
     }
 
-    /// 時間がたって消えていくバー（知らせと失敗）。少し下へずれながら薄くなる。
     fn notice_fade(&self, notice: impl IntoElement) -> AnyElement {
         let clock = &self.notice_clock;
         let notice = div().relative().child(notice);
@@ -12088,9 +11572,7 @@ impl MainView {
             .into_any_element()
     }
 
-    /// ほかのウィンドウの中のペインとして出す。左のメニューと上のバーは出さない。
     fn render_embedded(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // bot を置いたペインは、タスクの画面の代わりに会話を出す
         if let Some(pane) = &self.bot_pane {
             self.drops.clear();
             return bot_pane_frame(cx)
@@ -12098,7 +11580,6 @@ impl MainView {
                 .child(pane.clone())
                 .into_any_element();
         }
-        // 会話の一覧を置いたペインも、タスクの画面の代わりに一覧を出す
         if let Some(pane) = &self.chats_pane {
             self.drops.clear();
             return bot_pane_frame(cx)
@@ -12112,9 +11593,7 @@ impl MainView {
         let bounds = self.pane_bounds.unwrap_or_default();
         let width = bounds.size.width;
         let panel_width = self.panel_split(width);
-        // 詳細を開いている間、一覧はその左の残りの幅に収まる
         let beside = panel_width.filter(|_| self.detail.is_some() && !crate::theme::overlay(cx));
-        // タスクの詳細だけを置いたペインは、一覧の代わりに詳細を幅いっぱいに出す
         let list_width = match self.task_pane {
             true => width,
             false => width - beside.unwrap_or(px(0.)),
@@ -12122,7 +11601,6 @@ impl MainView {
         let table = list_width >= px(880.) && !crate::theme::cards(cx);
         self.list_width = f32::from(list_width) / crate::UI_SCALE;
         self.ensure_plugin_views(table, cx);
-        // 行の詰め方が変わっていたら、行の高さを作り直す
         if self.row_density != crate::theme::density(cx) {
             self.size_rows(cx);
         }
@@ -12138,8 +11616,6 @@ impl MainView {
         div()
             .id("pane-view")
             .track_focus(&self.focus)
-            // ブラウザのページの右に並べた詳細は、ウィンドウの画面のペインではないので、Esc を自分で受ける
-            // タスクのキー（F2・Delete・Ctrl+C など）も、ほかの場所の詳細と同じく、この詳細に効かせる
             .when(self.beside_browser, |d| self.with_shortcuts(d, cx))
             .when(self.beside_browser, |d| {
                 d.key_context("MainView")
@@ -12157,7 +11633,6 @@ impl MainView {
             .map(|d| self.with_drags(d, cx))
             .size_full()
             .relative()
-            // ペインの後ろには、ウィンドウが敷いた画像か、浮かせたカードが見えている
             .when(
                 crate::theme::backdrop(cx).is_none() && !crate::theme::floating(cx),
                 |d| d.bg(theme.background),
@@ -12232,13 +11707,11 @@ impl MainView {
     }
 }
 
-/// 画面の部分の番号（[`crate::part::Parts`]）。
 const PART_HEADER: usize = 0;
 const PART_SIDE: usize = 1;
 const PART_PAGE: usize = 2;
 const PART_PANEL: usize = 3;
 
-/// 上のバー。
 fn draw_header(this: &mut MainView, window: &mut Window, cx: &mut Context<MainView>) -> AnyElement {
     let wide = this.frame.wide;
     div()
@@ -12249,7 +11722,6 @@ fn draw_header(this: &mut MainView, window: &mut Window, cx: &mut Context<MainVi
         .into_any_element()
 }
 
-/// 広い画面の左のメニュー（たたんでいるときは、アイコンだけの列）。
 fn draw_side(this: &mut MainView, _: &mut Window, cx: &mut Context<MainView>) -> AnyElement {
     this.drops
         .begin_part(crate::drops::ROOT, crate::drops::RANK_SIDE);
@@ -12261,7 +11733,6 @@ fn draw_side(this: &mut MainView, _: &mut Window, cx: &mut Context<MainView>) ->
     div().size_full().child(side).into_any_element()
 }
 
-/// ホームかタスクの一覧。狭い画面でメニューを開いているあいだは、メニューだけを見せる。
 fn draw_page(this: &mut MainView, _: &mut Window, cx: &mut Context<MainView>) -> AnyElement {
     this.drops
         .begin_part(crate::drops::ROOT, crate::drops::RANK_PAGE);
@@ -12281,7 +11752,6 @@ fn draw_page(this: &mut MainView, _: &mut Window, cx: &mut Context<MainView>) ->
     div().size_full().child(main).into_any_element()
 }
 
-/// タスクの詳細。開くときと閉じるときは動く。
 fn draw_panel(this: &mut MainView, window: &mut Window, cx: &mut Context<MainView>) -> AnyElement {
     this.drops
         .begin_part(crate::drops::ROOT, crate::drops::RANK_PANEL);
@@ -12295,8 +11765,6 @@ fn draw_panel(this: &mut MainView, window: &mut Window, cx: &mut Context<MainVie
 
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // 「連携を追加」を Esc や外側で閉じたら、調べている途中の結果を捨てる。
-        // 前に描いたときに出していたかで見る（開いた直後は、まだ `sub_modal` に入っていない）
         if self.sub_seen == Some(SubModal::AddAccount)
             && self.sub_modal != Some(SubModal::AddAccount)
         {
@@ -12307,28 +11775,21 @@ impl Render for MainView {
         if self.embedded {
             return self.render_embedded(window, cx);
         }
-        // このウィンドウで見ている bot を伝える。左のメニューの選択中の印に使う
         let (bot, pane) = crate::bot_focus::of_main(self, cx);
         crate::bot_focus::report(bot, pane, window, cx);
         self.arm_notice(cx);
         self.return_from_keys(window, cx);
-        // 起動してすぐ出した AI のおすすめを、Esc で閉じられるようにする
         if std::mem::take(&mut self.ai_promo_focus) {
             self.focus.focus(window, cx);
         }
-        // 動いた部分だけが描き直しを頼んだ回は、ほかの部分の前の絵を使う
         let reuse = self.parts.begin(window, cx);
-        // 部分の落とせる場所は、部分を描き直すときに覚え直す。前の絵を使う部分の場所は残す
-        // （置かなかった部分の場所は、描き終わりに忘れる）
         self.drops
             .begin_part(crate::drops::ROOT, crate::drops::RANK_SHELL);
         if !reuse {
-            // 描かれなかったペインと AI bot の場所は残さない
             self.forget_pane_drops(cx);
         }
         let theme = cx.theme().clone();
         let window_width = window.viewport_size().width;
-        // 右に AI bot を置いた分、タスクの画面は狭くなる
         let ai = self.ai_docked(cx).then(|| self.ai_pane.clone()).flatten();
         let ai_width = ai.as_ref().and_then(|_| {
             let s = self.ai_session.read(cx);
@@ -12337,7 +11798,6 @@ impl Render for MainView {
         });
         let width = window_width - ai_width.unwrap_or(px(0.));
         let unlocked = self.unlocked(cx);
-        // 狭いウィンドウでは左のメニューをたたみ、詳細は全面のシートにする
         let wide = width >= TASKS_MIN;
         let sidebar = if wide {
             !self.sidebar_hidden
@@ -12345,7 +11805,6 @@ impl Render for MainView {
             self.sidebar_open && self.panel.is_none()
         };
         if !unlocked {
-            // ロックの画面に、閉じかけの詳細は出さない
             self.panel_closing = None;
             self.forget_hidden_parts();
             return col()
@@ -12354,7 +11813,6 @@ impl Render for MainView {
                 .text_color(theme.foreground)
                 .child(self.render_header(false, wide, window, cx))
                 .child(div().flex_1().min_h_0().child(self.render_lock_screen(cx)))
-                // ロックしている間は、ブラウザのページも隠す
                 .child(crate::browser::frame_end(true, window, cx))
                 .into_any_element();
         }
@@ -12365,7 +11823,6 @@ impl Render for MainView {
         } else {
             width
         };
-        // ペインを並べる場所。上のバーの下で、左のメニューの右
         let area = Bounds::new(
             point(width - main_width, HEADER_HEIGHT),
             size(
@@ -12373,7 +11830,6 @@ impl Render for MainView {
                 (window.viewport_size().height - HEADER_HEIGHT).max(px(0.)),
             ),
         );
-        // 分けているときは、このウィンドウが兼ねているペインの幅で決める
         let own_width = self
             .layout
             .visible()
@@ -12381,14 +11837,11 @@ impl Render for MainView {
             .find(|(id, _)| *id == self.primary)
             .map_or(main_width, |(_, rect)| main_width * rect.w);
         let panel_width = self.panel_split(own_width);
-        // 詳細を開いている間、一覧はその左の残りの幅に収まる
         let beside = panel_width.filter(|_| self.detail.is_some() && !crate::theme::overlay(cx));
         let list_width = own_width - beside.unwrap_or(px(0.));
-        // 表は、タイトルの列に読める幅が残るときだけ
         let table = list_width >= px(880.) && !crate::theme::cards(cx);
         self.list_width = f32::from(list_width) / crate::UI_SCALE;
         self.ensure_plugin_views(table, cx);
-        // 行の詰め方が変わっていたら、行の高さを作り直す
         if self.row_density != crate::theme::density(cx) {
             self.size_rows(cx);
         }
@@ -12402,7 +11855,6 @@ impl Render for MainView {
         let main = self
             .parts
             .place(PART_PAGE, draw_page, crate::part::full(), cx);
-        // 詳細は右から入って右へ抜け、ダイアログはふわっと出る
         let panel = (self.detail.is_some() || self.panel_closing.is_some()).then(|| {
             div()
                 .absolute()
@@ -12413,7 +11865,6 @@ impl Render for MainView {
                 )
                 .into_any_element()
         });
-        // AI bot とペインが自分で描き直すときも、ほかの部分の前の絵を使う
         if let Some(ai) = &ai {
             self.parts.watch(ai, cx);
         }
@@ -12425,10 +11876,8 @@ impl Render for MainView {
         }
         let chat_width = self.ai_session.read(cx).chat_width;
         let ai = ai.map(|ai| self.parts.view(ai, crate::part::full()));
-        // 幅が足りないときは、AI bot を上のバーの下で、タスクの画面の右に重ねる
         let (ai_beside, ai_over) = match ai_width {
             Some(w) => (ai.map(|ai| div().flex_none().h_full().w(w).child(ai)), None),
-            // 重ねるときは、タスクの画面が左に見える幅までにする
             None => (
                 None,
                 ai.map(|ai| {
@@ -12449,7 +11898,6 @@ impl Render for MainView {
             .key_context("MainView")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss_in(window, cx)))
-            // 色を選ぶところにフォーカスがあると、Esc はそちらの取り消しとして届く
             .on_action(
                 cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
                     this.dismiss_in(window, cx)
@@ -12463,7 +11911,6 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &crate::ClosePane, window, cx| {
                 this.close_pane(this.layout.focus(), window, cx)
             }))
-            // Ctrl+B のあとのキーとリサイズモードのキーは、入力欄より先に受ける
             .when(self.pane_prefix || self.pane_resize, |d| {
                 d.capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if this.pane_key(&event.keystroke, window, cx) {
@@ -12478,19 +11925,15 @@ impl Render for MainView {
             .relative()
             .flex()
             .flex_col()
-            // パネルを浮かせるときは、すき間に少し暗い地が見える
             .bg(if crate::theme::floating(cx) {
                 theme.muted
             } else {
                 theme.background
             })
             .text_color(theme.foreground)
-            // ホイールクリックの自動スクロール。ほかの部品が受け止めたクリックを見分けるので、先に置く
             .child(crate::autoscroll::layer(window, cx))
             .children(backdrop_layer(cx))
-            // 操作がないまま決めた時間が過ぎたらロックするので、マウスの操作を見張る
             .child(crate::db::input_watcher())
-            // 上のバーは、ウィンドウの端から端まで 1 本
             .child(
                 div()
                     .flex_none()
@@ -12508,26 +11951,21 @@ impl Render for MainView {
                     .items_stretch()
                     .when(wide, |d| d.child(self.render_side(cx)))
                     .child(
-                        // 上のバーの下に、タスクの画面と AI bot を横に並べる
                         row()
                             .flex_1()
                             .min_h_0()
                             .relative()
-                            // 背景の画像の上では、中身の後ろも薄く塗って文字を読めるようにする
                             .when(
                                 !crate::theme::floating(cx) && crate::theme::backdrop(cx).is_some(),
                                 |d| d.bg(page_fill),
                             )
                             .items_stretch()
                             .child(
-                                // 画面を切り替えたときは、少し下から浮かび上がる
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .h_full()
                                     .relative()
-                                    // 浮かせたカードはタスクの画面だけを包み、右に並べた AI bot の
-                                    // 手前で角丸の端として閉じる。分けているときは、ペインごとにカードを置く
                                     .when(
                                         crate::theme::floating(cx)
                                             && self.layout.panes().len() == 1,
@@ -12566,7 +12004,6 @@ impl Render for MainView {
                                             )
                                             .children(panel)
                                             .into_any_element();
-                                        // このウィンドウが兼ねているペインに bot を置いていれば、会話を出す
                                         let own = match (
                                             self.bot_pane.clone(),
                                             self.chats_pane.clone(),
@@ -12577,7 +12014,6 @@ impl Render for MainView {
                                             (None, Some(pane)) => bot_pane_frame(cx)
                                                 .child(self.parts.view(pane, crate::part::full()))
                                                 .into_any_element(),
-                                            // タスクの詳細だけを置いていれば、一覧の代わりに詳細を出す
                                             (None, None) if self.task_pane => {
                                                 self.render_task_pane(cx)
                                             }
@@ -12591,13 +12027,11 @@ impl Render for MainView {
                     ),
             )
             .children(self.task_drag_listener(cx))
-            // ドラッグ中のタスクは、マウスに付いて動く
             .children(self.task_drag_ghost(cx))
             .children(self.ws_drag_listener(cx))
             .children(self.ws_drag_ghost(cx))
             .children(self.panel_drag_layer(cx))
             .children(self.render_modal(cx))
-            // キーの一覧は、設定などのダイアログの上にも開く
             .children(self.render_pane_overlay(cx))
             .children(self.render_closing_dialog(cx))
             .children(crate::image_view::overlay(window, cx))
@@ -12619,7 +12053,6 @@ impl Render for MainView {
                                 self.notice_fade(
                                     row()
                                         .id("notice")
-                                        // 下に重なったボタンまで押さない
                                         .occlude()
                                         .gap_3()
                                         .px_3()
@@ -12655,8 +12088,6 @@ impl Render for MainView {
                     )
                 },
             )
-            // ブラウザのページは画面の上に重なるので、ダイアログやメニューが出ている間は隠す。
-            // 前の絵を使った部分のページは、前に描いた場所にそのまま見せる
             .child(crate::browser::frame_end_kept(
                 !matches!(self.modal, Modal::None)
                     || self.sub_modal.is_some()
@@ -12674,7 +12105,6 @@ impl Render for MainView {
 }
 
 impl MainView {
-    /// 今の回に置かなかった部分の、落とせる場所を忘れる。
     fn forget_hidden_parts(&self) {
         use crate::drops::{RANK_PAGE, RANK_PANEL, RANK_SIDE};
         for (ix, rank) in [
@@ -12689,7 +12119,6 @@ impl MainView {
     }
 }
 
-/// 右クリックのメニューの「貼り付け」。クリップボードに文字がないときは押せない。
 fn paste_item(view: &WeakEntity<MainView>, cx: &App) -> PopupMenuItem {
     let filled = cx
         .read_from_clipboard()
@@ -12699,12 +12128,10 @@ fn paste_item(view: &WeakEntity<MainView>, cx: &App) -> PopupMenuItem {
     PopupMenuItem::new("貼り付け")
         .disabled(!filled)
         .on_click(move |_, _, cx| {
-            // ウィンドウを閉じたあとなら、反映する先がない
             let _ = view.update(cx, |this, cx| this.paste_here(cx));
         })
 }
 
-/// 自動でロックするまでの時間の表示。`None` は自動でロックしない。
 fn auto_lock_label(minutes: Option<u32>) -> String {
     match minutes {
         None => "しない".to_owned(),
@@ -12713,9 +12140,6 @@ fn auto_lock_label(minutes: Option<u32>) -> String {
     }
 }
 
-/// ファイルをドラッグしている間、落とせる所に付ける色。
-/// `@` の候補が出ている間のキー（[`MainView::mention_key`]）。入力欄の動き（行の移動・改行・字下げ・
-/// 取り消し）より先に受ける。候補がなければ、入力欄にそのまま渡す。
 trait MentionKeys: InteractiveElement + Sized {
     fn mention_keys(self, cx: &mut Context<MainView>) -> Self {
         use gpui_kit::component::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
@@ -12747,10 +12171,8 @@ trait MentionKeys: InteractiveElement + Sized {
 
 impl<T: InteractiveElement> MentionKeys for T {}
 
-/// 落としたファイルを、書く欄に添付してリンクを入れる。
 trait DropsFiles: InteractiveElement + Sized {
     fn drops_files_into(self, which: Compose, cx: &mut Context<MainView>) -> Self {
-        // 書く欄に落としたファイルは、添付してリンクを入れる（詳細のほかの所に落としたときは添付だけ）
         self.drag_over::<ExternalPaths>(drop_tint)
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
                 let files = crate::state::read_files(paths.paths());
@@ -12761,7 +12183,6 @@ trait DropsFiles: InteractiveElement + Sized {
 
 impl<T: InteractiveElement> DropsFiles for T {}
 
-/// 本文の中の添付の画像（`![名前](添付へのリンク)`）を、その場で絵として出す。
 fn shows_images(view: TextView, images: std::collections::HashMap<Id, Arc<Image>>) -> TextView {
     if images.is_empty() {
         return view;
@@ -12795,11 +12216,9 @@ mod tests {
         assert_eq!(bubble_text(100).as_deref(), Some("99+"));
     }
 
-    /// 1 桁が正円になるのは、幅の最小が高さと同じで、余白を足しても 1 文字が高さに収まるとき。
     #[::core::prelude::v1::test]
     fn one_digit_fits_in_a_circle() {
         for size in [Bubble::Bell, Bubble::Nav] {
-            // 数字 1 文字の幅は文字の大きさの 0.6 倍以下
             assert!(
                 size.pad() * 2. + size.text() * 0.6 <= size.height(),
                 "{size:?}"

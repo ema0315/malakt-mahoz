@@ -1,7 +1,5 @@
 name: リリース
 
-# main の Cargo.toml のバージョンに対応するタグがまだなければ、ビルドして公開する。
-
 on:
   push:
     branches: [main]
@@ -47,7 +45,6 @@ jobs:
     needs: check
     if: needs.check.outputs.release == 'true'
     runs-on: ${{ matrix.os }}
-    # ふだんは 20 分ほど（リリースビルドは lto と codegen-units = 1 で遅い）
     timeout-minutes: 40
     strategy:
       fail-fast: true

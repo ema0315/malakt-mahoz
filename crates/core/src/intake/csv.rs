@@ -1,6 +1,3 @@
-//! CSV（と TSV）を読む。文字コードは UTF-8・UTF-16（BOM つき）・Shift_JIS（CP932）・EUC-JP を見分ける。
-
-/// バイト列を文字列にする。日本語の Redmine や Backlog の CSV は Shift_JIS（CP932）のことがある。
 pub fn decode(bytes: &[u8]) -> Result<String, String> {
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         return String::from_utf8(rest.to_vec())
@@ -25,7 +22,6 @@ pub fn decode(bytes: &[u8]) -> Result<String, String> {
     Err("の文字コードを読めませんでした（UTF-8・Shift_JIS・EUC-JP のどれでもありません）".into())
 }
 
-/// 区切り文字。1 行目にタブがあってカンマがなければ TSV。
 fn delimiter(text: &str) -> char {
     let first = text.lines().next().unwrap_or_default();
     if first.contains('\t') && !first.contains(',') {
@@ -37,7 +33,6 @@ fn delimiter(text: &str) -> char {
     }
 }
 
-/// CSV を行と列にする。引用符の中の改行と `""` を読む。空の行は飛ばす。
 pub fn parse(text: &str) -> Vec<Vec<String>> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let sep = delimiter(text);

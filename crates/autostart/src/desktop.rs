@@ -1,10 +1,7 @@
-//! Linux の XDG autostart（`~/.config/autostart/<ID>.desktop`）。
-
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use std::path::{Path, PathBuf};
 
-/// `Exec=` の 1 つの引数。予約の文字があるので、いつも二重引用符で囲む。
 fn quote(argument: &str) -> String {
     let mut quoted = String::from("\"");
     for c in argument.chars() {
@@ -13,17 +10,14 @@ fn quote(argument: &str) -> String {
                 quoted.push('\\');
                 quoted.push(c);
             }
-            // `%` はフィールドコードの印なので、`%%` にする
             '%' => quoted.push_str("%%"),
             _ => quoted.push(c),
         }
     }
     quoted.push('"');
-    // .desktop の文字列の値では、`\` をもう一度 `\\` にする
     quoted.replace('\\', "\\\\")
 }
 
-/// [`quote`] の逆。最初の引数だけを読む。
 fn first_argument(exec: &str) -> Option<String> {
     let mut value = String::new();
     let mut chars = exec.chars();
@@ -61,7 +55,6 @@ fn first_argument(exec: &str) -> Option<String> {
     (!argument.is_empty()).then_some(argument)
 }
 
-/// ログインしたときに `exe` を `args` を付けて起動する .desktop。
 pub fn entry(name: &str, exe: &Path, args: &[String]) -> String {
     let name = name.replace('\\', "\\\\").replace('\n', " ");
     let mut exec = quote(&exe.to_string_lossy());
@@ -74,7 +67,6 @@ pub fn entry(name: &str, exe: &Path, args: &[String]) -> String {
     )
 }
 
-/// .desktop が起動するもの。止めてあれば（`Hidden=true` など）`None`。
 pub fn target(text: &str) -> Option<PathBuf> {
     let mut exec = None;
     let mut in_entry = false;
@@ -150,7 +142,6 @@ mod tests {
             "X-GNOME-Autostart-enabled=false",
         );
         assert_eq!(target(&text), None);
-        // ほかの人が書いた、引用符のない Exec も読む
         let text = "[Desktop Entry]\nExec=/usr/bin/malakt-mahoz --flag\n";
         assert_eq!(
             target(text).as_deref(),

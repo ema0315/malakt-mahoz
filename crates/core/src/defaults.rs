@@ -1,8 +1,3 @@
-//! ワークスペースごとの「タスク追加時の既定値」と、ワークスペースの基準日。
-//!
-//! 既定値は、タスクを足す画面が入力欄に入れてから作る。あとから変えても、
-//! すでにあるタスクは変わらない。
-
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::model::*;
@@ -11,7 +6,6 @@ use crate::text::{normalize, normalize_line};
 use crate::view::add_days;
 use crate::{Error, Result, Store};
 
-/// 追加行で前に選んだ値。
 #[derive(serde::Serialize, serde::Deserialize)]
 struct QuickChoice {
     status: Status,
@@ -23,7 +17,6 @@ fn quick_key(workspace_id: Option<&str>) -> String {
     format!("quick_choice:{}", workspace_id.unwrap_or(""))
 }
 
-/// 入力を整えて確かめる。エラーは画面に出す文。
 pub fn clean(input: &TaskDefaults) -> Result<TaskDefaults> {
     let unique = |ids: &[Id]| {
         let mut out: Vec<Id> = Vec::new();
@@ -95,7 +88,6 @@ pub fn clean(input: &TaskDefaults) -> Result<TaskDefaults> {
     })
 }
 
-/// 保存する。何も入れない設定なら、行ごと消す。
 pub(crate) fn save(conn: &Connection, d: &TaskDefaults) -> Result<()> {
     if d.has_any() {
         conn.prepare_cached(
@@ -113,7 +105,6 @@ pub(crate) fn save(conn: &Connection, d: &TaskDefaults) -> Result<()> {
 }
 
 impl Store {
-    /// ワークスペースの所要時間の基準を決める。`None` は全体の標準に従う。
     pub fn set_workspace_time_basis(
         &mut self,
         id: &str,
@@ -129,7 +120,6 @@ impl Store {
         self.workspace(id)
     }
 
-    /// 全体の標準の、所要時間の基準。
     pub fn time_basis_standard(&self) -> Result<crate::timing::Basis> {
         Ok(self
             .setting(crate::timing::BASIS_SETTING)?
@@ -138,8 +128,6 @@ impl Store {
             .unwrap_or_default())
     }
 
-    /// どこかで所要時間の基準に GitHub の PR の時刻を使っているか（全体の標準・ワークスペース・タスク）。
-    /// 使っていなければ、PR の時刻を読みに行かない。
     pub fn uses_pr_basis(&self) -> Result<bool> {
         if self.time_basis_standard()?.uses_pr() {
             return Ok(true);
@@ -152,13 +140,11 @@ impl Store {
         )?)
     }
 
-    /// 全体の標準を変える。
     pub fn set_time_basis_standard(&mut self, basis: crate::timing::Basis) -> Result<()> {
         let code = basis.code();
         self.set_setting(crate::timing::BASIS_SETTING, Some(&code))
     }
 
-    /// ワークスペースの基準日（開催日など）を決める。`None` で消す。
     pub fn set_workspace_date(&mut self, id: &str, date: Option<&str>) -> Result<Workspace> {
         let date = match date.map(str::trim) {
             None | Some("") => None,
@@ -179,7 +165,6 @@ impl Store {
         self.workspace(id)
     }
 
-    /// そのワークスペースか、いちばん近い親の基準日。
     pub fn workspace_date(&self, id: &str) -> Result<Option<String>> {
         Ok(self
             .workspace_path(id)?
@@ -188,7 +173,6 @@ impl Store {
             .find_map(|w| w.date))
     }
 
-    /// 既定値。なければ空。いなくなった担当者や、消えたワークスペースは除いて返す。
     pub fn task_defaults(&self, workspace_id: &str) -> Result<TaskDefaults> {
         self.workspace(workspace_id)?;
         let data: Option<String> = self
@@ -227,12 +211,10 @@ impl Store {
             self.workspace(id)?;
         }
         save(&self.conn, &cleaned)?;
-        // 既定値を決め直したら、追加行で前に選んだ値よりそちらを使う
         self.set_setting(&quick_key(Some(&cleaned.workspace_id)), None)?;
         self.task_defaults(&cleaned.workspace_id)
     }
 
-    /// 既定値を入れた、新しいタスクの下書き。ワークスペースの外なら何も入れない。
     pub fn draft_for(&self, workspace_id: Option<&str>, title: &str) -> Result<TaskDraft> {
         let mut draft = TaskDraft {
             title: title.to_owned(),
@@ -263,8 +245,6 @@ impl Store {
         Ok(draft)
     }
 
-    /// 一覧の追加行に最初に入れる値。前にその行で選んだ状態・優先度・担当があればそれを
-    /// （設定の「追加行の記憶」がオンのときだけ）、なければ [`Store::new_task_draft`] の値を使う。
     pub fn quick_draft(&self, workspace_id: Option<&str>) -> Result<TaskDraft> {
         let mut draft = self.new_task_draft(workspace_id, "", &crate::view::today())?;
         if !self.task_prefs()?.remember_quick {
@@ -286,8 +266,6 @@ impl Store {
         Ok(draft)
     }
 
-    /// 追加行で選んだ状態・優先度・担当を、ワークスペースごとに覚える。
-    /// 設定の「追加行の記憶」がオフなら何もしない。
     pub fn remember_quick(&mut self, workspace_id: Option<&str>, draft: &TaskDraft) -> Result<()> {
         if !self.task_prefs()?.remember_quick {
             return Ok(());
@@ -367,7 +345,6 @@ mod tests {
         assert_eq!(saved.assignee_ids, [phj6yuzl.id.clone()]);
         assert_eq!(saved.categories, ["権力"]);
         assert_eq!(saved.description, "## は正\n\n## 普遍");
-        // 自分自身は「一緒に表示する先」にならない
         assert!(saved.link_workspace_ids.is_empty());
         let draft = s.draft_for(Some(&ws.id), "権力は国民").unwrap();
         assert_eq!(draft.due.as_deref(), Some("2026-12-20 18:00"));
@@ -377,7 +354,6 @@ mod tests {
         assert_eq!(task.categories, ["権力"]);
         assert_eq!(task.description, "## は正\n\n## 普遍");
         assert_eq!(task.status, Status::NeedsAction);
-        // 既定値を変えても、すでにあるタスクは変わらない
         s.set_task_defaults(&TaskDefaults {
             workspace_id: ws.id.clone(),
             ..Default::default()
@@ -397,14 +373,12 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        // 基準日がまだなければ、期限は入れない
         assert_eq!(s.draft_for(Some(&child.id), "子孫").unwrap().due, None);
         s.set_workspace_date(&ws.id, Some("2027-01-03")).unwrap();
         assert_eq!(
             s.draft_for(Some(&child.id), "子孫").unwrap().due.as_deref(),
             Some("2026-12-27")
         );
-        // 自分の基準日があれば、そちらを使う
         s.set_workspace_date(&child.id, Some("2026-03-01")).unwrap();
         assert_eq!(
             s.draft_for(Some(&child.id), "子孫").unwrap().due.as_deref(),
@@ -458,7 +432,6 @@ mod tests {
             s.set_task_defaults(&with(&|d| d.assignee_ids = vec!["ない".into()])),
             Err(Error::NotFound(_))
         ));
-        // 上限ちょうどは通る。期限なしなら時刻は捨てる
         let ok = s
             .set_task_defaults(&with(&|d| {
                 d.due = DueRule::Relative { days: -3650 };
@@ -491,7 +464,6 @@ mod tests {
         let d = s.task_defaults(&ws.id).unwrap();
         assert!(d.assignee_ids.is_empty() && d.link_workspace_ids.is_empty());
         assert_eq!(d.priority, Some(5));
-        // ワークスペースを消すと、既定値も消える
         s.delete_workspace(&ws.id).unwrap();
         assert!(s.all_task_defaults().unwrap().is_empty());
     }
@@ -534,7 +506,6 @@ mod tests {
         let phj6yuzl = store.create_person("zcqb7stw", false).unwrap();
         let ws = store.create_workspace(None, "仕事").unwrap();
 
-        // 何も決めていなければ、担当は自分
         let draft = store.quick_draft(Some(&ws.id)).unwrap();
         assert_eq!(draft.assignee_ids, vec![me.id.clone()]);
         assert_eq!(
@@ -542,7 +513,6 @@ mod tests {
             vec![me.id.clone()]
         );
 
-        // 選んだ値は、そのワークスペースでだけ残る。担当なしも選んだ値として残る
         let mut chosen = draft.clone();
         chosen.status = Status::InProcess;
         chosen.priority = 1;
@@ -560,7 +530,6 @@ mod tests {
         store.remember_quick(None, &chosen).unwrap();
         assert!(store.quick_draft(None).unwrap().assignee_ids.is_empty());
 
-        // 消した担当者は入れない
         store.delete_person(&phj6yuzl.id).unwrap();
         assert!(store
             .quick_draft(Some(&ws.id))
@@ -568,7 +537,6 @@ mod tests {
             .assignee_ids
             .is_empty());
 
-        // 既定値を決め直したら、そちらを使う
         store
             .set_task_defaults(&TaskDefaults {
                 workspace_id: ws.id.clone(),
@@ -582,7 +550,6 @@ mod tests {
         assert_eq!(draft.priority, 5);
         assert_eq!(draft.status, Status::NeedsAction);
 
-        // ワークスペースを消すと、覚えた値も消える
         store.remember_quick(Some(&ws.id), &chosen).unwrap();
         store.delete_workspace(&ws.id).unwrap();
         assert_eq!(

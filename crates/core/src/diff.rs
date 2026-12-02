@@ -1,10 +1,3 @@
-//! 文字列の差分。変更履歴で、変わったところを赤（消えた）と緑（増えた）で見せるのに使う。
-//!
-//! 短い値は文字ごとに比べ、説明のような長い文は行ごとに比べて、変わったところの前後だけ（ハンク）を出す。
-//! 最長共通部分列は O(n×m) なので、先頭と末尾の同じところを除いてから比べ、それでも大きすぎるときは
-//! 全部を入れ替えたものとして扱う。
-
-/// 1 つの部分が、両方にあるか、消えたか、増えたか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PartKind {
     Equal,
@@ -27,24 +20,19 @@ impl Part {
     }
 }
 
-/// 行ごとの差分の 1 行。`before` は変更前の側に、`after` は変更後の側に出す部分。
-/// 変わらない行は両方に出る。片方にない行は空。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Line {
     pub before: Vec<Part>,
     pub after: Vec<Part>,
 }
 
-/// 変わったところと、その前後の変わらない行のまとまり。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Hunk {
     pub lines: Vec<Line>,
 }
 
-/// 比べる表の大きさの上限（マスの数）。超えたら全部を入れ替えたものとして扱う。
 const MAX_CELLS: usize = 2_000_000;
 
-/// 変わったところの前後に残す、変わらない行の数。
 pub const HUNK_CONTEXT_LINES: usize = 2;
 
 fn diff_sequences<T: PartialEq + Clone>(before: &[T], after: &[T]) -> Vec<(PartKind, T)> {
@@ -114,7 +102,6 @@ fn diff_sequences<T: PartialEq + Clone>(before: &[T], after: &[T]) -> Vec<(PartK
     ops
 }
 
-/// 同じ種類が続くところをまとめる。`skip` の種類は、その側には出さない。
 fn collapse(ops: &[(PartKind, char)], skip: PartKind) -> Vec<Part> {
     let mut parts: Vec<Part> = Vec::new();
     for (kind, c) in ops {
@@ -129,7 +116,6 @@ fn collapse(ops: &[(PartKind, char)], skip: PartKind) -> Vec<Part> {
     parts
 }
 
-/// 文字ごとの差分。変更前の側と変更後の側に出す部分。
 pub fn inline(before: &str, after: &str) -> (Vec<Part>, Vec<Part>) {
     if before == after {
         return (
@@ -146,7 +132,6 @@ pub fn inline(before: &str, after: &str) -> (Vec<Part>, Vec<Part>) {
     )
 }
 
-/// 続けて消えた行と増えた行は、同じ順で 1 行ずつ組にして文字ごとに比べる。
 fn build_lines(ops: &[(PartKind, String)]) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut index = 0;
@@ -190,7 +175,6 @@ fn build_lines(ops: &[(PartKind, String)]) -> Vec<Line> {
     lines
 }
 
-/// 行ごとの差分を、変わったところの前後 [`HUNK_CONTEXT_LINES`] 行ずつのまとまりにする。同じなら空。
 pub fn hunks(before: &str, after: &str) -> Vec<Hunk> {
     if before == after {
         return Vec::new();
@@ -252,11 +236,9 @@ mod tests {
         assert_eq!(text(&before, PartKind::Delete), "子孫");
         assert_eq!(text(&after, PartKind::Insert), "国民");
         assert_eq!(text(&before, PartKind::Equal), "われらの");
-        // 両側をつなげると元の文になる
         let join = |parts: &[Part]| parts.iter().map(|p| p.text.as_str()).collect::<String>();
         assert_eq!(join(&before), "われらの子孫");
         assert_eq!(join(&after), "われらの国民");
-        // 同じなら全部が変わらない部分
         let (same, _) = inline("a", "a");
         assert_eq!(same, vec![Part::new(PartKind::Equal, "a")]);
     }
@@ -269,7 +251,6 @@ mod tests {
         after[16] = "行17われらは".into();
         let found = hunks(&before.join("\n"), &after.join("\n"));
         assert_eq!(found.len(), 2, "民がこ 2 果とわが国全土にわ");
-        // 前後 2 行と、変わった 1 行
         assert_eq!(found[0].lines.len(), 5);
         let changed = &found[0].lines[2];
         assert_eq!(text(&changed.after, PartKind::Insert), "われらは");
@@ -298,7 +279,6 @@ mod tests {
         assert_eq!(after, vec![Part::new(PartKind::Insert, b)]);
     }
 
-    /// 最長共通部分列の長さ（確かめ用の素朴な実装）。
     fn lcs(a: &[char], b: &[char]) -> usize {
         let mut table = vec![vec![0usize; b.len() + 1]; a.len() + 1];
         for i in 1..=a.len() {
@@ -373,11 +353,9 @@ mod tests {
                 .filter(|(k, _)| *k == PartKind::Equal)
                 .count()
         };
-        // 表のマスの数が上限ちょうど（2000 × 1000）なら比べる
         let (l, r) = (big('b', 'c', 1997), big('d', 'e', 997));
         assert_eq!(equal(&l, &r), 997);
         assert_eq!(equal(&r, &l), 997);
-        // 上限を 1 つでも超えたら、全部を入れ替えたものにする
         let (l, r) = (big('b', 'c', 1998), big('d', 'e', 997));
         assert_eq!(equal(&l, &r), 0);
         assert_eq!(equal(&r, &l), 0);
@@ -420,7 +398,6 @@ mod tests {
             after[5 + gap + 1] = "令".into();
             (before.join("\n"), after.join("\n"))
         };
-        // 間の変わらない行が 4 行までなら 1 つ
         let (b, a) = make(4);
         assert_eq!(hunks(&b, &a).len(), 1);
         let (b, a) = make(5);
@@ -431,7 +408,6 @@ mod tests {
 
     #[test]
     fn 先頭と末尾の同じところは比べずに変わらない部分にする() {
-        // 全部を比べると表が大きすぎて、全部を入れ替えたものになる長さ
         let same: Vec<u32> = (0..5000).collect();
         let mut changed = same.clone();
         changed[2500] = 99_999;
@@ -440,7 +416,6 @@ mod tests {
         assert_eq!(count(PartKind::Equal), 4999);
         assert_eq!(count(PartKind::Delete), 1);
         assert_eq!(count(PartKind::Insert), 1);
-        // 変わるのが先頭に近くても、末尾に近くても同じ
         for at in [3, 4996] {
             let mut changed = same.clone();
             changed[at] = 99_999;

@@ -1,6 +1,3 @@
-//! AI の設定。「設定」のウィンドウ（モデル・動作・GitHub のカテゴリ）と、AI bot のペインの
-//! 設定の両方に、同じ行を出す。どちらも自分の入力欄を持つので、1 つずつ作る。
-
 use crate::press::button;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
@@ -28,12 +25,10 @@ mod routines;
 mod rules;
 mod schedules;
 
-/// 参照する寸法を、画面全体の拡大率に合わせる。
 const fn px(value: f32) -> Pixels {
     gpui_kit::px(value * crate::UI_SCALE)
 }
 
-/// 行の右に置く、メニューを開くボタンの幅。
 const CONTROL_WIDTH: Pixels = px(220.);
 
 fn row() -> Div {
@@ -44,7 +39,6 @@ fn col() -> Div {
     div().flex().flex_col()
 }
 
-/// AI の設定のまとまり。「設定」のウィンドウでは、左のカテゴリ 1 つずつになる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AiGroup {
     Bots,
@@ -80,14 +74,11 @@ impl AiGroup {
     }
 }
 
-/// AI の設定の 1 行。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AiRow {
     Bots,
     Service,
-    /// 足したサービスの名前と URL
     Custom,
-    /// ローカル AI のサーバー
     Server,
     Model,
     Effort,
@@ -115,7 +106,6 @@ impl AiRow {
         AiRow::Service,
         AiRow::Custom,
         AiRow::Server,
-        // キーはサービスごとなので、サービスのすぐ下に置く
         AiRow::ChatGpt,
         AiRow::Key,
         AiRow::Model,
@@ -216,7 +206,6 @@ impl AiRow {
         })
     }
 
-    /// 検索で当たる、名前と補足のほかの言葉。
     pub fn words(self) -> &'static str {
         match self {
             AiRow::Bots => "AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 記憶 覚えたこと",
@@ -246,7 +235,6 @@ impl AiRow {
         }
     }
 
-    /// 名前の下に、横いっぱいに出す行（入力欄や一覧）。
     pub fn wide(self) -> bool {
         matches!(
             self,
@@ -262,7 +250,6 @@ impl AiRow {
         )
     }
 
-    /// 今の設定で出す行。
     pub fn shown(self, cx: &App) -> bool {
         let session = ai::shared(cx).read(cx);
         match self {
@@ -271,7 +258,6 @@ impl AiRow {
             AiRow::Effort => session.provider.supports_effort(),
             AiRow::Coordinator => session.provider != Provider::Cursor,
             AiRow::ChatGpt => session.provider == Provider::OpenAi,
-            // ChatGPT のアカウントでサインインしている間は、API キーを使わない
             AiRow::Key => !session.on_chatgpt_plan(),
             AiRow::WatchMinutes | AiRow::WatchInstruction => session.watch.enabled,
             _ => true,
@@ -279,76 +265,48 @@ impl AiRow {
     }
 }
 
-/// AI の設定の入力欄と、モデルの一覧の開け閉め。
 pub struct AiSettings {
     session: Entity<Session>,
     key_input: Entity<InputState>,
-    /// ローカル AI のサーバーの URL。
     local_input: Entity<InputState>,
-    /// キーの入力欄が、任意のキー（ローカル AI）の案内になっている。
     key_optional: bool,
-    /// 保存済みの API キーを、新しいキーに変えている。
     key_editing: bool,
     model_input: Entity<InputState>,
-    /// 定期チェックの指示。
     watch_input: Entity<TextareaState>,
-    /// 開いている（中身を変えている）bot。
     pub bot_open: Option<String>,
-    /// 開いている bot とルールの入力欄に、読み込んだとき（保存したとき）の名前と本文。
-    /// 入力欄がこれと同じなら、ユーザーは書き換えていない。
     bot_loaded: (String, String),
     rule_loaded: (String, String),
     bot_name: Entity<InputState>,
     bot_text: Entity<TextareaState>,
-    /// bot のアイコンを探す欄。
     bot_icon_query: Entity<InputState>,
-    /// bot のアイコンを選ぶところを開いている。
     bot_icons_open: bool,
-    /// bot を保存できなかった理由。
     bots_error: Option<SharedString>,
-    /// ルールの一覧で見ている場所。`None` はグローバル（すべてのワークスペース）。
     pub rules_scope: Option<String>,
-    /// 開いている（名前と本文を書いている）ルール。
     rule_open: Option<String>,
     rule_name: Entity<InputState>,
     rule_body: Entity<TextareaState>,
-    /// ルールを保存できなかった理由。
     rules_error: Option<SharedString>,
-    /// ルーティンの一覧で見ている場所。`None` は未所属。
     pub routines_scope: Option<String>,
-    /// 開いている（中身を変えている）ルーティン。
     routine_open: Option<String>,
     routine_name: Entity<InputState>,
     routine_prompt: Entity<TextareaState>,
-    /// ルーティンを保存できなかった理由。
     routines_error: Option<SharedString>,
-    /// 定時タスクの一覧で見ている場所。`None` は未所属。
     pub schedules_scope: Option<String>,
-    /// 開いている（中身を変えている）定時タスク。
     schedule_open: Option<String>,
     schedule_title: Entity<InputState>,
     schedule_ai: Entity<TextareaState>,
-    /// 開いた定時タスクの、雛形の説明・URL・ラベル・サブタスクを書く欄。
     schedule_inputs: schedules::TemplateInputs,
-    /// 定時タスクを保存できなかった理由。
     schedules_error: Option<SharedString>,
-    /// モデルの一覧を開いている。
     pub model_open: bool,
-    /// サービスを、検索して選ぶ一覧。
     pub service_picker: Entity<AiPicker>,
-    /// 足したサービスの名前と URL。
     custom_name: Entity<InputState>,
     custom_url: Entity<InputState>,
-    /// 入力欄に出している、足したサービス。
     custom_shown: Option<&'static Compat>,
-    /// 足したサービスを消してよいか、聞いている。
     custom_removing: bool,
     _subscriptions: Vec<Subscription>,
 }
 
 impl AiSettings {
-    /// 開いている bot・ルール・ルーティン・定時タスクの書きかけを保存する。
-    /// 設定を閉じると入力欄がなくなり、ほかの場所を押したときの保存が起きないので、閉じる前に呼ぶ。
     pub fn save_open(&mut self, cx: &mut Context<Self>) {
         self.save_open_bot(cx);
         self.save_open_rule(cx);
@@ -456,7 +414,6 @@ impl AiSettings {
                 },
             ),
             cx.observe(&session, |_, _, cx| cx.notify()),
-            // ローカル AI のキーは任意。サービスに合わせて、入力欄の案内を変える
             cx.observe_in(&session, window, |this, session, window, cx| {
                 let optional = !session.read(cx).provider.needs_key();
                 if this.key_optional != optional {
@@ -466,7 +423,6 @@ impl AiSettings {
                         .update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
                 }
             }),
-            // 足したサービスを選んだら、その名前と URL を入力欄に出す
             cx.observe_in(&session, window, |this, _, window, cx| {
                 this.sync_custom(window, cx)
             }),
@@ -491,8 +447,6 @@ impl AiSettings {
                 }
             }),
             cx.observe(&crate::term::shared(cx), |_, _, cx| cx.notify()),
-            // AI や外のエージェントがルールを変えたら、一覧を読み直す
-            // 開いている bot やルールを AI が書き換えたら、ユーザーが書きかけていない入力欄も読み直す
             cx.observe_in(&crate::db::shared(cx), window, |this, _, window, cx| {
                 this.reload_open_bot(window, cx);
                 this.reload_open_rule(window, cx);
@@ -549,7 +503,6 @@ impl AiSettings {
                 &model_input,
                 window,
                 |this, input, event: &InputEvent, window, cx| match event {
-                    // 絞り込んだ先頭のモデルを選ぶ。一覧になければ、入力した ID をそのまま使う
                     InputEvent::PressEnter { .. } => {
                         let typed = input.read(cx).value().trim().to_owned();
                         if typed.is_empty() {
@@ -615,7 +568,6 @@ impl AiSettings {
         this
     }
 
-    /// 選んでいる足したサービスの名前と URL を、入力欄に出す。
     fn sync_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self
             .session
@@ -644,13 +596,11 @@ impl AiSettings {
         cx.notify();
     }
 
-    /// 足したサービスの名前を、すぐ書き直せるようにする。
     pub fn focus_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_custom(window, cx);
         self.custom_name.update(cx, |s, cx| s.focus(window, cx));
     }
 
-    /// 選んでいる足したサービスの、API の形を変える。入力欄の名前と URL も一緒に保存する。
     fn set_custom_shape(&mut self, shape: Shape, cx: &mut Context<Self>) {
         let provider = self.session.read(cx).provider;
         let name = self.custom_name.read(cx).value().to_string();
@@ -659,7 +609,6 @@ impl AiSettings {
             .update(cx, |s, cx| s.edit_custom(provider, &name, &url, shape, cx));
     }
 
-    /// 入力欄の名前と URL を、選んでいる足したサービスに保存する。
     fn save_custom(&mut self, cx: &mut Context<Self>) {
         let provider = self.session.read(cx).provider;
         let name = self.custom_name.read(cx).value().to_string();
@@ -671,13 +620,11 @@ impl AiSettings {
             .update(cx, |s, cx| s.edit_custom(provider, &name, &url, shape, cx));
     }
 
-    /// モデルの一覧を開く・閉じる。開くときは検索欄に書けるようにし、一覧がまだなければ取ってくる。
     pub fn toggle_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.model_open = !self.model_open;
         if self.model_open {
             self.model_input.update(cx, |s, cx| s.focus(window, cx));
             self.session.update(cx, |s, cx| {
-                // ローカル AI は、開くたびに読み直す（入れたばかりのモデルも出す）
                 let local = s.provider == Provider::Local && !s.local_searching;
                 if local || (s.listed.is_empty() && matches!(s.key, KeyState::Present { .. })) {
                     s.fetch_models(cx);
@@ -687,7 +634,6 @@ impl AiSettings {
         cx.notify();
     }
 
-    /// 定期チェックの設定を、入力欄の指示と一緒に保存する。
     fn set_watch(&mut self, change: impl FnOnce(&mut Watch), cx: &mut Context<Self>) {
         let mut watch = self.session.read(cx).watch.clone();
         watch.instruction = self.watch_input.read(cx).value().to_string();
@@ -695,21 +641,17 @@ impl AiSettings {
         self.session.update(cx, |s, cx| s.set_watch(watch, cx));
     }
 
-    /// 入力欄の URL を、ローカル AI のサーバーにする。空なら手元のポートを探す。
     fn save_local_url(&mut self, cx: &mut Context<Self>) {
         let url = self.local_input.read(cx).value().to_string();
         self.session.update(cx, |s, cx| s.set_local_url(&url, cx));
     }
 
-    /// 見つけたサーバーを選ぶ。
     fn pick_server(&mut self, base: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.local_input
             .update(cx, |s, cx| s.set_value(base.to_owned(), window, cx));
         self.session.update(cx, |s, cx| s.set_local_url(base, cx));
     }
 
-    /// ChatGPT のアカウントの行。サインインしていればメールアドレスとサインアウト、
-    /// していなければ「ChatGPT で続ける」。
     fn chatgpt_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let session = self.session.read(cx);
@@ -743,7 +685,6 @@ impl AiSettings {
                         .small()
                         .loading(true)
                         .disabled(true)
-                        // 待っている間は押せない。やめるときは ✕
                         .on_click(|_, _, _| {}),
                 )
                 .child(feel::gloss(
@@ -807,21 +748,18 @@ impl AiSettings {
         }
     }
 
-    /// キーの入力欄に書けるようにする（「API キーを設定」から来たとき）。保存済みなら何もしない。
     pub fn focus_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.session.read(cx).key, KeyState::Present { .. }) {
             self.key_input.update(cx, |s, cx| s.focus(window, cx));
         }
     }
 
-    /// 保存済みのキーを、新しいキーに変え始める。
     fn edit_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.key_editing = true;
         self.key_input.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
     }
 
-    /// 書きかけの新しいキーを捨てて、保存済みのキーの表示に戻す。
     fn cancel_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.key_editing = false;
         self.key_input
@@ -829,13 +767,11 @@ impl AiSettings {
         cx.notify();
     }
 
-    /// 検索の言葉に合うモデル。おすすめを先に、残りは名前の頭でまとめる。
     fn model_groups(&self, cx: &App) -> Vec<(SharedString, Vec<SharedString>)> {
         let query = self.model_input.read(cx).value().to_string();
         crate::ai_pick::model_groups(self.session.read(cx), &query)
     }
 
-    /// 1 行の、右（広い行は下）に置くもの。
     pub fn control(&self, row_kind: AiRow, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let session = self.session.read(cx);
@@ -964,7 +900,6 @@ impl AiSettings {
                     .into_any_element()
             }
             AiRow::Server => {
-                // 見つけたサーバーと、URL で選んだサーバー
                 let mut servers: Vec<malakt_ai::local::Server> = session.local_found.clone();
                 if let Some(used) = &session.local_server {
                     if !servers.contains(used) {
@@ -1041,8 +976,6 @@ impl AiSettings {
                         .small()
                         .w_full()
                         .justify_between()
-                        // 一覧と同じ名前を出し、ID はホバーで出す
-                        // 互換のサービスには標準のモデルがないので、選ぶまで「未選択」
                         .label(if model.is_empty() && provider.compat().is_some() {
                             SharedString::from("未選択")
                         } else if model.is_empty() {
@@ -1067,7 +1000,6 @@ impl AiSettings {
             AiRow::Effort => {
                 let mut efforts = row().gap_1().flex_wrap();
                 for e in Effort::ALL {
-                    // 今のモデルで選べない値は、薄くして押せなくする
                     let allowed = session.effort_allowed(e);
                     efforts = efforts.child(
                         chip(
@@ -1118,7 +1050,6 @@ impl AiSettings {
                             let checked = id == set;
                             menu = menu.item(PopupMenuItem::new(name).checked(checked).on_click(
                                 move |_, _, cx| {
-                                    // 設定を閉じたあとなら、反映する先がない
                                     let _ = settings.update(cx, |this, cx| {
                                         this.session.update(cx, |s, cx| {
                                             s.set_coordinator(id.as_deref(), cx)
@@ -1133,7 +1064,6 @@ impl AiSettings {
             }
             AiRow::ChatGpt => self.chatgpt_row(cx),
             AiRow::Key => {
-                // 保存済みなら、伏せたキーを 1 行で出す。入力欄は、未設定のときと変えるときだけ
                 let saved = match &session.key {
                     KeyState::Present { masked, source }
                         if !self.key_editing && *source != Source::None =>
@@ -1158,7 +1088,6 @@ impl AiSettings {
                             "variable",
                             format!("環境変数 {}", provider.env_var()).into(),
                         ),
-                        // ChatGPT のアカウントは「ChatGPT アカウント」の行に出す（この行は出さない）
                         Source::ChatGpt => ("circle-user-round", "ChatGPT アカウント".into()),
                     };
                     return row()
@@ -1192,10 +1121,8 @@ impl AiSettings {
                         })
                         .into_any_element();
                 }
-                // 保存済みのキーがあるときだけ、変えるのをキャンセルできる
                 let editing = self.key_editing
                     && matches!(&session.key, KeyState::Present { source, .. } if *source != Source::None);
-                // 読めなかった理由と保存できなかった理由は、入力欄のすぐ下に出す
                 let errors: Vec<SharedString> = [
                     match &session.key {
                         KeyState::Failed(e) => Some(e.clone()),
@@ -1206,7 +1133,6 @@ impl AiSettings {
                 .into_iter()
                 .flatten()
                 .collect();
-                // 狭くて名前の下に回ったときは、横いっぱいに広げる
                 col()
                     .flex_1()
                     .min_w(CONTROL_WIDTH)
@@ -1216,7 +1142,6 @@ impl AiSettings {
                             .id("ai-key-editor")
                             .w_full()
                             .gap_1()
-                            // Esc は、書きかけの新しいキーを捨てるだけ（設定は閉じない）
                             .when(editing, |d| {
                                 d.key_context("AiKeyEditor").on_action(cx.listener(
                                     |this, _: &crate::CancelKeyEdit, window, cx| {
@@ -1431,7 +1356,6 @@ impl AiSettings {
         }
     }
 
-    /// モデルを探して選ぶ一覧。
     fn model_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let session = self.session.read(cx);
@@ -1484,7 +1408,6 @@ impl AiSettings {
                                 .truncate()
                                 .child(session.model_label(&m)),
                         )
-                        // ローカル AI のモデルは、ツールと画像を使えるかを印で出す
                         .children(session.model_abilities(&m).into_iter().map(|(icon, _)| {
                             app_icon(icon).size_3p5().text_color(theme.muted_foreground)
                         }))
@@ -1564,7 +1487,6 @@ impl AiSettings {
             .into_any_element()
     }
 
-    /// 「AI のタブのシェル」。AI のタブで動かすシェルを、ターミナルで開けるシェルから選ぶ。
     fn shell_choice(&self, cx: &mut Context<Self>) -> Div {
         let terms = crate::term::shared(cx).read(cx);
         let chosen = terms.ai_profile.clone();
@@ -1583,7 +1505,6 @@ impl AiSettings {
         let shown = terms.ai_shell().name();
         let muted = cx.theme().muted_foreground;
         let settings = cx.entity().downgrade();
-        // 押すと、選べるシェルのメニューが開く
         let menu = button("shell-choice")
             .outline()
             .w_full()
@@ -1600,7 +1521,6 @@ impl AiSettings {
                     let settings = settings.clone();
                     menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                         move |_, _, cx| {
-                            // 設定を閉じたあとなら、反映する先がない
                             let _ = settings.update(cx, |_, cx| {
                                 crate::term::shared(cx)
                                     .update(cx, |terms, cx| terms.set_ai_profile(id.as_deref(), cx))
@@ -1620,7 +1540,6 @@ impl AiSettings {
                     .ghost()
                     .small()
                     .tooltip("標準に戻す")
-                    // 場所は取っておき、標準のままのときは見せない
                     .when(chosen.is_none(), |b| b.invisible().disabled(true))
                     .on_click(cx.listener(|_, _, _, cx| {
                         crate::term::shared(cx)
@@ -1629,7 +1548,6 @@ impl AiSettings {
             ))
     }
 
-    /// AI bot のペインに出す設定。まとまりごとに見出しとカードを並べる。
     pub fn render_all(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let mut all = col().gap_4();

@@ -1,12 +1,3 @@
-//! 押したときの処理がないボタンを、コンパイルの時点で作れなくする。
-//!
-//! ボタンは `button(id)` で作る。できるのは [`Unpressed`] で、見た目（アイコン、ラベル、色、
-//! 大きさ）は `Button` と同じように付けられるが、画面には置けない（`IntoElement` ではない）。
-//! `on_click` か `pop_menu` / `pop_menu_at` を付けたときにはじめて置けるものになるので、
-//! 押しても何も起きないボタンはビルドが通らない。
-//!
-//! `Button::new` を直接呼ぶことは clippy（`clippy.toml` の `disallowed-methods`）で止めている。
-
 use gpui_kit::base::Disableable;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariant, ButtonVariants};
 use gpui_kit::component::menu::PopupMenu;
@@ -18,19 +9,15 @@ use gpui_kit::{
 
 use crate::scroll::Menus;
 
-/// 押したときの処理がまだないボタン。
 #[must_use = "on_click か pop_menu を付けないと、画面に置けない"]
-/// 2 つ目は押せないボタンか（押せないボタンには、ガラスの反射を重ねない）。
 pub struct Unpressed(Button, bool);
 
-/// ボタンを作る。押したときの処理を付けるまで、画面には置けない。
 pub fn button(id: impl Into<ElementId>) -> Unpressed {
-    #[allow(clippy::disallowed_methods)] // ボタンはここでだけ作る
+    #[allow(clippy::disallowed_methods)]
     Unpressed(Button::new(id), false)
 }
 
 impl Unpressed {
-    /// 押したときの処理を付ける。
     pub fn on_click(
         self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -38,7 +25,6 @@ impl Unpressed {
         self.0.on_click(handler)
     }
 
-    /// 押すと開くメニューを付ける（左上をそろえる）。
     pub fn pop_menu(
         self,
         f: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
@@ -46,8 +32,6 @@ impl Unpressed {
         self.pop_menu_at(gpui_kit::Anchor::TopLeft, f)
     }
 
-    /// 押すと開くメニューを付ける。`anchor` の角をそろえる。
-    /// ガラスのテーマでは、ほかのボタンと同じく反射を重ねる。
     pub fn pop_menu_at(
         self,
         anchor: impl Into<gpui_kit::Anchor>,
@@ -60,12 +44,10 @@ impl Unpressed {
         }
     }
 
-    /// 場所だけを取る、見えない押せないボタンにする。並びをそろえるために置く。
     pub fn placeholder(self) -> Button {
         self.0.invisible().disabled(true)
     }
 
-    /// `Button` を組み立てる途中で、自分の手で変える（`Framed` などのため）。
     pub(crate) fn map_button(self, f: impl FnOnce(Button) -> Button) -> Self {
         Self(f(self.0), self.1)
     }
@@ -82,7 +64,6 @@ impl Unpressed {
         Self(self.0.label(label), self.1)
     }
 
-    /// 読み上げとテストで使う名前。見えている文字が値だけのときに付ける。
     pub fn accessibility_label(self, label: impl Into<SharedString>) -> Self {
         Self(self.0.accessibility_label(label), self.1)
     }

@@ -20,14 +20,10 @@ runs:
     - name: rustfmt と clippy を入れる
       shell: bash
       run: mise exec -- rustup component add rustfmt clippy
-    # テストが落ちたときもビルドしたものを残す。残さないと、次も依存クレートを全部ビルドし直す
     - uses: Swatinem/rust-cache@v2
       with:
         prefix-key: ${{ inputs.cache-prefix }}
         cache-on-failure: true
-    # ただし取り消された実行（新しい push・タイムアウト）では残さない。ビルドの途中で止まった
-    # キャッシュが先に保存されると、同じキーは上書きされないので、そのあとの実行がずっと
-    # 依存クレートをビルドし直す。落ちたときだけ、ジョブの最後の手順で true に戻す
     - name: 取り消されたときはキャッシュを残さない
       shell: bash
       run: echo "CACHE_ON_FAILURE=false" >> "$GITHUB_ENV"

@@ -1,13 +1,3 @@
-//! 完了チケット。
-//!
-//! アプリを開いていない人や、無人の処理が、あとでタスクを完了報告つきで完了に
-//! するための引換券。画面で発行しておき、コマンドで引き換える。
-//!
-//! - 自分として発行したチケットは、タスク全体を完了にする（自分が完了報告を書いたのと同じ）
-//! - 担当者として発行したチケットは、その人の分だけを完了にする
-//!
-//! チケットの文字列（secret）は 256 ビットの乱数で、データベースにはそのハッシュだけを置く。
-
 use rand::RngCore;
 use rusqlite::{params, OptionalExtension};
 
@@ -16,24 +6,18 @@ use crate::model::*;
 use crate::notice::{self, NewNotice, NoticeKind};
 use crate::{Actor, Error, Result, Store};
 
-/// 1 つのタスクに持てる、引き換えていない有効なチケットの数。
 pub const MAX_ACTIVE_TICKETS_PER_TASK: usize = 1000;
-/// チケットの有効期間（発行から）。
 pub const TICKET_LIFETIME_DAYS: i64 = 400;
 pub const SECRET_PREFIX: &str = "mmct_";
 const SECRET_BYTES: usize = 32;
-/// 32 バイトを base64url（パディングなし）にした長さ。
 const SECRET_BODY_CHARS: usize = 43;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
-/// 発行したチケット。`secret` はこのときしか分からない。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssuedTicket {
     pub id: Id,
     pub task_id: Id,
-    /// だれとして報告するか。`None` は「自分」（担当者の登録がないとき）。
     pub person_id: Option<Id>,
-    /// タスク全体を完了にするか（そうでなければ、その人の分だけ）。
     pub whole_task: bool,
     pub secret: String,
     pub expires_at: i64,
@@ -63,7 +47,6 @@ fn base64_url(bytes: &[u8]) -> String {
     out
 }
 
-/// `prefix` のあとに 256 ビットの乱数を付けた secret。アクセスキー（`access`）も同じ形。
 pub(crate) fn random_secret(prefix: &str) -> String {
     let mut bytes = [0u8; SECRET_BYTES];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
@@ -74,12 +57,10 @@ fn generate_secret() -> String {
     random_secret(SECRET_PREFIX)
 }
 
-/// 発行する secret の形か。この形でないものは、探すまでもなく「見つからない」。
 fn looks_like_secret(secret: &str) -> bool {
     has_secret_shape(secret, SECRET_PREFIX)
 }
 
-/// [`random_secret`] が作る形か。
 pub(crate) fn has_secret_shape(secret: &str, prefix: &str) -> bool {
     secret.strip_prefix(prefix).is_some_and(|body| {
         body.len() == SECRET_BODY_CHARS
@@ -89,14 +70,11 @@ pub(crate) fn has_secret_shape(secret: &str, prefix: &str) -> bool {
     })
 }
 
-/// secret が違う・期限切れ・タスクが消えたは、区別できないように同じエラーにする。
 fn not_found() -> Error {
     Error::NotFound("完了チケット".into())
 }
 
 impl Store {
-    /// 完了チケットを発行する。`person_id` は、自分か、そのタスクの担当者。
-    /// 自分として発行するとタスク全体を、担当者として発行するとその人の分だけを完了にできる。
     pub fn issue_ticket(&mut self, task_id: &str, person_id: Option<&str>) -> Result<IssuedTicket> {
         let task = self.task(task_id)?;
         let people = self.people()?;
@@ -118,7 +96,6 @@ impl Store {
         };
         let now = now_ms();
         let tx = self.conn.transaction()?;
-        // 期限の切れたチケットは、もう使えないので消す（ディスクに残さない）
         tx.execute("DELETE FROM tickets WHERE expires_at <= ?1", params![now])?;
         let active: usize = tx.query_row(
             "SELECT COUNT(*) FROM tickets WHERE task_id = ?1 AND redeemed_at IS NULL",
@@ -155,7 +132,6 @@ impl Store {
         Ok(ticket)
     }
 
-    /// そのタスクの、引き換えていない有効なチケットの数。
     pub fn active_ticket_count(&self, task_id: &str) -> Result<usize> {
         Ok(self.conn.query_row(
             "SELECT COUNT(*) FROM tickets \
@@ -165,7 +141,6 @@ impl Store {
         )?)
     }
 
-    /// そのタスクの、引き換えていないチケットをすべて取り消す。取り消した数を返す。
     pub fn revoke_tickets(&mut self, task_id: &str) -> Result<usize> {
         Ok(self.conn.execute(
             "DELETE FROM tickets WHERE task_id = ?1 AND redeemed_at IS NULL",
@@ -199,14 +174,11 @@ impl Store {
             .ok_or_else(not_found)
     }
 
-    /// チケットのタスクを読む。引き換えず、何も書かない。引き換え済みでも読める。
     pub fn ticket_task(&self, secret: &str) -> Result<Task> {
         let row = self.ticket_row(secret)?;
         self.task(&row.task_id).map_err(|_| not_found())
     }
 
-    /// チケットを引き換えて、完了報告を書く。もう引き換えてあれば、そのとき書いた
-    /// 完了報告を返して何もしない（失敗したときに、そのままやり直してよい）。
     pub fn redeem_ticket(&mut self, secret: &str, body: &str) -> Result<Comment> {
         if crate::text::normalize(body).trim().is_empty() {
             return Err(Error::Invalid("完了報告の本文が空です".into()));
@@ -224,7 +196,6 @@ impl Store {
                     )
                 });
         }
-        // 担当者として発行したチケットは、その人がまだ担当者のときだけ使える
         let task = self.task(&row.task_id).map_err(|_| not_found())?;
         if let Some(person) = row.person_id.as_deref().filter(|_| !row.whole_task) {
             if task.roles_of(person).is_none() {
@@ -233,7 +204,6 @@ impl Store {
                 ));
             }
         }
-        // 先に「引き換えた」と書いて、同時に引き換えようとした片方だけが進むようにする
         let won = self.conn.execute(
             "UPDATE tickets SET redeemed_at = ?2 WHERE id = ?1 AND redeemed_at IS NULL",
             params![row.id, now_ms()],
@@ -241,7 +211,6 @@ impl Store {
         if won == 0 {
             return self.redeem_ticket(secret, body);
         }
-        // 報告した人がしたこととして残す
         let reporter = Actor::Ticket(row.person_id.clone());
         let written = self.acting(reporter, |s| s.write_report(&row, body));
         match written {
@@ -253,7 +222,6 @@ impl Store {
                 Ok(comment)
             }
             Err(error) => {
-                // 書けなかったら、チケットを使っていない状態に戻す
                 self.conn.execute(
                     "UPDATE tickets SET redeemed_at = NULL WHERE id = ?1",
                     params![row.id],
@@ -277,7 +245,6 @@ impl Store {
             author,
             &NewComment {
                 body: body.to_owned(),
-                // 全員の分がそろった（か、タスク全体を完了にする）ときだけ、完了報告になる
                 status: finished.then_some(Status::Completed),
                 ..Default::default()
             },
@@ -286,7 +253,6 @@ impl Store {
         Ok(comment)
     }
 
-    /// 自分以外の人の報告なら、通知に出す。
     fn notify_report(&mut self, row: &Row, comment: &Comment, finished: bool) -> Result<()> {
         let people = self.people()?;
         let me = people.iter().find(|p| p.is_self);
@@ -369,14 +335,12 @@ mod tests {
         let ticket = s.issue_ticket(&task.id, Some(&me.id)).unwrap();
         assert!(ticket.whole_task);
         assert_eq!(s.active_ticket_count(&task.id).unwrap(), 1);
-        // データベースには secret そのものを置かない
         let stored: String = s
             .conn
             .query_row("SELECT secret_hash FROM tickets", [], |r| r.get(0))
             .unwrap();
         assert_ne!(stored, ticket.secret);
         assert!(!stored.contains(&ticket.secret[SECRET_PREFIX.len()..]));
-        // 引き換えずに読める
         assert_eq!(s.ticket_task(&ticket.secret).unwrap().id, task.id);
         assert_eq!(s.task(&task.id).unwrap().status, Status::NeedsAction);
 
@@ -390,16 +354,13 @@ mod tests {
         assert_eq!(done.status, Status::Completed);
         assert_eq!(done.done_count(), (2, 2));
         assert_eq!(s.active_ticket_count(&task.id).unwrap(), 0);
-        // 自分の報告は、通知にしない
         assert_eq!(s.unread_notice_count().unwrap(), 0);
-        // もう一度引き換えても、同じ報告が返るだけで増えない。引き換え済みでも読める
         assert_eq!(s.redeem_ticket(&ticket.secret, "な信託").unwrap(), report);
         assert_eq!(s.comments(&task.id).unwrap().len(), 1);
         assert_eq!(
             s.ticket_task(&ticket.secret).unwrap().status,
             Status::Completed
         );
-        // 報告を消したあとは、引き換え済みだと分かるエラーになる
         s.delete_comment(&report.id).unwrap();
         assert!(matches!(
             s.redeem_ticket(&ticket.secret, "厳粛な信"),
@@ -436,7 +397,6 @@ mod tests {
         assert_eq!(changed.excerpt, "@自分 と決意したわれらは平和");
         assert_eq!(changed.comment_id.as_deref(), Some(report.id.as_str()));
 
-        // 最後の 1 人の分がそろうと、タスクが完了になり、報告は完了報告になる
         s.set_assignee_done(&task.id, &me.id, true).unwrap();
         s.set_assignee_done(&task.id, &phj6yuzl.id, false).unwrap();
         let again = s.issue_ticket(&task.id, Some(&phj6yuzl.id)).unwrap();
@@ -465,7 +425,6 @@ mod tests {
             s.issue_ticket("ない", None),
             Err(Error::NotFound(_))
         ));
-        // 担当者でなくなった人のチケットは使えず、使っていない状態のまま残る
         let ticket = s.issue_ticket(&task.id, Some(&phj6yuzl.id)).unwrap();
         let mut draft = TaskDraft::from(&s.task(&task.id).unwrap());
         draft.assignee_ids = vec![me.id.clone()];
@@ -476,7 +435,6 @@ mod tests {
         ));
         assert_eq!(s.active_ticket_count(&task.id).unwrap(), 1);
         assert!(s.comments(&task.id).unwrap().is_empty());
-        // 担当者の登録がなくても、自分としては発行できる
         let mut plain = Store::open_in_memory().unwrap();
         let t = plain
             .create_task(
@@ -501,13 +459,11 @@ mod tests {
         assert!(is_missing(s.redeem_ticket(&generate_secret(), "x")));
         assert!(is_missing(s.redeem_ticket("mmct_short", "x")));
         assert!(matches!(s.redeem_ticket("", "x"), Err(Error::Invalid(_))));
-        // 本文が空なら、チケットを使わない
         assert!(matches!(
             s.redeem_ticket(&ticket.secret, " \n"),
             Err(Error::Invalid(_))
         ));
         assert_eq!(s.active_ticket_count(&task.id).unwrap(), 1);
-        // 期限は発行から 400 日
         let lifetime = ticket.expires_at - now_ms();
         assert!((399 * DAY_MS..=400 * DAY_MS).contains(&lifetime));
         s.conn
@@ -519,14 +475,12 @@ mod tests {
             Err(Error::NotFound(_))
         ));
         assert_eq!(s.active_ticket_count(&task.id).unwrap(), 0);
-        // 次に発行するとき、期限の切れたものは消える
         let fresh = s.issue_ticket(&task.id, Some(&me.id)).unwrap();
         let rows: usize = s
             .conn
             .query_row("SELECT COUNT(*) FROM tickets", [], |r| r.get(0))
             .unwrap();
         assert_eq!(rows, 1);
-        // タスクを消すと、チケットも消える
         s.delete_task(&task.id).unwrap();
         assert!(is_missing(s.redeem_ticket(&fresh.secret, "x")));
     }
@@ -547,7 +501,6 @@ mod tests {
         );
         let ticket = s.issue_ticket(&task.id, Some(&me.id)).unwrap();
         s.redeem_ticket(&ticket.secret, "済み").unwrap();
-        // 引き換え済みのものは取り消さない（やり直しに同じ報告を返せるように）
         assert_eq!(s.revoke_tickets(&task.id).unwrap(), 0);
         assert!(s.redeem_ticket(&ticket.secret, "済み").is_ok());
     }
@@ -576,7 +529,6 @@ mod tests {
             Err(Error::Invalid(_))
         ));
         assert_eq!(s.task(&task.id).unwrap().status, Status::NeedsAction);
-        // 自分のチケットは、そのまま使える
         s.redeem_ticket(&mine.secret, "終わりました").unwrap();
         assert_eq!(s.task(&task.id).unwrap().status, Status::Completed);
     }

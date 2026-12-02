@@ -1,6 +1,3 @@
-//! AI bot の、画面を通したシナリオテスト。
-//! API とキーチェーンと gh は差し替え、通信はしない。シェルのコマンドは実際に動かす。
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -22,50 +19,36 @@ use malakt_mahoz::ai::{
 use malakt_mahoz::{db, AiConfig, AiPane, MainView};
 use serde_json::{json, Value};
 
-/// シェルに出るコマンドの行。標準のシェルの印（Windows は `PS>`、ほかは `$`）が頭に付く。
+const CTRL_C_COPIES_SHELL_OUTPUT_ON_EVERY_OS: &str = "ctrl-c";
+
 fn cmd_line(command: &str) -> String {
     format!("{} {command}", Shell::standard().mark())
 }
 
-/// 送られたリクエスト（URL、ヘッダー、本文）。
-/// 送ったリクエスト（URL、ヘッダー、本文）。
 type Request = (String, Vec<(String, String)>, Value);
 type Sent = Arc<Mutex<Vec<Request>>>;
 
 struct World {
     keys: Arc<MemoryKeys>,
     sent: Sent,
-    /// gh が返す中身に付け足す文字。
     github: Arc<Mutex<String>>,
-    /// 定期チェックで gh が返す issue・プルリクエストの JSON。null は gh の失敗、"missing" は gh がない。
     progress: Arc<Mutex<Value>>,
-    /// 定期チェックで gh が返す、コードへのコメントの JSON。
     inline: Arc<Mutex<Value>>,
-    /// 定期チェックで glab などが返す JSON（コマンドごとに 1 つ）。"missing" はコマンドがない。
     forge_watch: Arc<Mutex<Value>>,
-    /// Slack CLI の様子。"missing" は入っていない、"not_authed" は断られた。ほかは本文に付け足す文字。
     slack: Arc<Mutex<String>>,
-    /// gh にログインしているアカウント。`None` はログインしていない。
     account: Arc<Mutex<Option<String>>>,
     replies: Arc<Mutex<VecDeque<Result<Value, String>>>>,
-    /// 次の返事の前に、ストリームで届く文（返事が途中で失敗する場合）。返事の文は、いつも届いた分ずつ渡す。
     written: Arc<Mutex<VecDeque<String>>>,
     fetched: Arc<Mutex<Vec<String>>>,
-    /// 振り分け役の答え（STOP・CONTINUE・NEW）と、振り分け役に送られた本文。
     routes: Arc<Mutex<VecDeque<String>>>,
     routed: Arc<Mutex<Vec<Value>>>,
-    /// チャットに添えたファイルを置く場所。
     files: tempfile::TempDir,
-    /// 手元のサーバーの代わり。URL ごとの状態コードと本文。ないものはつながらない。
     local: Arc<Mutex<std::collections::HashMap<String, (u16, Value)>>>,
-    /// Ollama の `/api/show` の答え。モデルの名前ごと。
     shows: Arc<Mutex<std::collections::HashMap<String, Value>>>,
-    /// 手元のサーバーに聞いた URL。
     probed: Arc<Mutex<Vec<String>>>,
 }
 
 impl World {
-    /// 手元のサーバーが、この URL で答えるようにする。
     fn serve(&self, url: &str, status: u16, body: Value) {
         self.local
             .lock()
@@ -73,7 +56,6 @@ impl World {
             .insert(url.to_owned(), (status, body));
     }
 
-    /// 11434 番で Ollama が動き、2 つのモデルが入っている。qwen3 はツールを使え、gemma3 は画像だけ読める。
     fn ollama(&self) {
         self.serve(
             "http://127.0.0.1:11434/api/version",
@@ -107,7 +89,6 @@ impl World {
         self.replies.lock().unwrap().push_back(Err(error.into()));
     }
 
-    /// 返事を `written` まで書いたところで、`error` で失敗する。
     fn fail_after(&self, written: &str, error: &str) {
         self.written.lock().unwrap().push_back(written.into());
         self.fail(error);
@@ -122,8 +103,6 @@ impl World {
     }
 }
 
-/// Slack CLI がリンク 1 つを読むのを待つ長さ。シェルの起動が遅い CI の Windows でも、読めるものは待つ
-/// （PowerShell の起動だけで 1 秒を超えることがある）。
 const SLACK_WAIT: Duration = Duration::from_secs(5);
 
 fn start(cx: &mut TestAppContext) -> World {
@@ -131,7 +110,6 @@ fn start(cx: &mut TestAppContext) -> World {
 }
 
 fn start_with(cx: &mut TestAppContext, store: Store) -> World {
-    // コマンドの出力は、別のスレッドから届く
     cx.executor().allow_parking();
     let world = World {
         keys: Arc::new(MemoryKeys::default()),
@@ -173,7 +151,6 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         keys: world.keys.clone(),
         env: Arc::new(|_| None),
         post: Arc::new(move |url, headers, body, on_text| {
-            // Ollama のモデルの詳しい情報は、会話の返事とは別に答える
             if url.ends_with("/api/show") {
                 let model = body["model"].as_str().unwrap_or_default().to_owned();
                 return shows
@@ -183,7 +160,6 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                     .cloned()
                     .ok_or_else(|| format!("{model} 国民の代表者がこれ"));
             }
-            // 振り分け役への問い合わせは、会話の返事とは別に答える
             if body["system"].to_string().contains("振り分け役") {
                 routed.lock().unwrap().push(body.clone());
                 let answer = routes.lock().unwrap().pop_front();
@@ -206,7 +182,6 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 .unwrap()
                 .pop_front()
                 .unwrap_or_else(|| Err("言しこの憲法を確定するそもそも国".into()));
-            // 返事の文は、本物のストリームと同じく少しずつ届く
             if let Ok(reply) = &reply {
                 for block in reply["content"].as_array().into_iter().flatten() {
                     if let Some(text) = block["text"].as_str() {
@@ -221,7 +196,6 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         }),
         get: Arc::new(move |url, headers| {
             fetched.lock().unwrap().push(url.to_owned());
-            // Bitbucket の API は、git の認証情報（k / tok）の Basic でだけ読める
             if let Some(path) = url.strip_prefix("https://api.bitbucket.org/2.0/repositories/ws/r/")
             {
                 if !headers.contains(&("authorization", "Basic azp0b2s=".into())) {
@@ -235,7 +209,6 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 }
                 .to_string());
             }
-            // Gitea の公開の API（ログインのないホスト）
             if url == "https://gitea.com/api/v1/repos/o/r/issues/2" {
                 return Ok(json!({"title": "公開の issue", "state": "open",
                     "user": {"login": "pub"}, "body": "基くものであ"})
@@ -252,7 +225,6 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 ]})
                 .to_string());
             }
-            // Gemini の形と Claude の形のサービスのモデルの一覧
             if url == "https://g.ij8nrifm.example/v1beta/models?pageSize=1000" {
                 return Ok(json!({"models": [
                     {"name": "models/gem-pro", "displayName": "Gem Pro",
@@ -264,7 +236,6 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
             if url == "https://g.ij8nrifm.example/v1beta/models" {
                 return Ok(json!({"data": [{"id": "claude-relay"}]}).to_string());
             }
-            // OpenAI の API と同じ形のサービスのモデルの一覧
             if url == "https://llm.ij8nrifm.example/v1/models" {
                 return Ok(
                     json!({"data": [{"id": "relay-small"}, {"id": "relay-large"}]}).to_string(),
@@ -281,7 +252,6 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 .map(|(status, body)| (*status, body.to_string()))
                 .ok_or_else(|| format!("{url} に接続できませんでした"))
         }),
-        // ChatGPT のトークンの更新は、いつも新しいトークンを返す
         form: Arc::new(|url, pairs| {
             assert_eq!(url, malakt_ai::chatgpt::TOKEN_URL);
             assert!(pairs.contains(&("grant_type", "refresh_token".into())));
@@ -292,7 +262,6 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         }),
         gh: Arc::new(move |link| {
             let state = github.lock().unwrap().clone();
-            // PowerShell の echo は、引数を 1 行ずつに分けて出すので、一重引用符でまとめる
             Spec::shell(&format!("echo 'fetched {}'{state}", link.url()))
         }),
         forge: Arc::new(|link, login| match link.service {
@@ -303,7 +272,6 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                 login.unwrap_or("-")
             ))],
         }),
-        // tea には codeberg.org のログインだけがある。git には Bitbucket の認証情報がある
         forge_login: Arc::new(|link| match link.service {
             forge::Service::Gitea => Some(Spec::shell(
                 r#"echo '[{"name":"cb","url":"https://codeberg.org","default":"false"}]'"#,
@@ -318,7 +286,6 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                     vec![Spec::direct("malakt-mahoz-no-such-program", Vec::new())]
                 }
                 Value::Array(outputs) => {
-                    // 表示はそのままにして、本物の glab などの代わりに用意した JSON を出す
                     for (spec, output) in specs.iter_mut().zip(outputs.iter()) {
                         let display = spec.display.clone();
                         *spec = print_json(output);
@@ -332,20 +299,14 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         slack_wait: SLACK_WAIT,
         slack: Arc::new(move |link| {
             let state = slack.lock().unwrap().clone();
-            // PowerShell も sh も、一重引用符の中をそのまま出す
             let echo =
                 |json: String, exit: i32| Spec::shell(&format!("echo '{json}'; exit {exit}"));
             let missing = Spec::direct("malakt-mahoz-no-such-program", Vec::new());
             match state.as_str() {
-                // Slack CLI が入っていない
                 "missing" => vec![missing],
-                // 終わらない
                 "hang" => vec![Spec::shell("sleep 30")],
-                // トークンがなく、Slack に断られた
                 "not_authed" => vec![echo(r#"{"ok":false,"error":"not_authed"}"#.into(), 1)],
-                // Slack がなかなか答えない
                 "slow" => vec![Spec::shell("sleep 120")],
-                // 最初の呼び方では起動できず、次の呼び方（WSL の中など）で読めた
                 _ => vec![
                     missing,
                     echo(
@@ -372,7 +333,6 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                     vec![Spec::direct("malakt-mahoz-no-such-program", Vec::new())]
                 }
                 value => {
-                    // 表示はそのままにして、本物の gh の代わりに用意した JSON を出す
                     let outputs = [value, inline.lock().unwrap().clone()];
                     for (spec, output) in specs.iter_mut().zip(outputs.iter()) {
                         let display = spec.display.clone();
@@ -389,9 +349,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
     world
 }
 
-/// 用意した JSON をそのまま出すコマンド。
 fn print_json(value: &Value) -> Spec {
-    // JSON の中の \n を、シェルの echo に読み替えさせない
     let json = value.to_string();
     Spec::shell(&if cfg!(windows) {
         format!("Write-Output '{json}'")
@@ -412,7 +370,6 @@ fn open(cx: &mut TestAppContext, window_size: Size<Pixels>) -> (AnyWindowHandle,
         gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| {
                 let mut view = MainView::new(window, cx);
-                // 出入りの動きを待たずに、すぐ最後の位置で確かめる
                 view.motion = false;
                 view
             })
@@ -421,7 +378,6 @@ fn open(cx: &mut TestAppContext, window_size: Size<Pixels>) -> (AnyWindowHandle,
     })
 }
 
-/// 会話の `ix` 番目にある、添えて送ったものの種類と名前。
 fn ref_names(cx: &mut TestAppContext, ix: usize) -> Vec<String> {
     match read(cx, |s| s.items[ix].clone()) {
         Item::Refs(refs) => refs
@@ -461,7 +417,6 @@ fn session(cx: &mut TestAppContext) -> Entity<Session> {
     cx.update(|cx| ai::shared(cx))
 }
 
-/// 別ウィンドウの参照から、このテストのウィンドウを取り出す
 fn handle(cx: &mut TestAppContext, at: malakt_mahoz::ipc::WinRef) -> gpui_kit::AnyWindowHandle {
     cx.update(|cx| malakt_mahoz::ipc::local_window(at, cx))
         .expect("われらの子孫のために諸国")
@@ -472,7 +427,6 @@ fn read<R>(cx: &mut TestAppContext, f: impl FnOnce(&Session) -> R) -> R {
     cx.update(|cx| f(session.read(cx)))
 }
 
-/// コマンドは別のスレッドで動くので、条件がそろうまで待つ。
 fn wait(cx: &mut TestAppContext, what: &str, f: impl Fn(&Session) -> bool) {
     for _ in 0..1500 {
         cx.run_until_parked();
@@ -484,7 +438,6 @@ fn wait(cx: &mut TestAppContext, what: &str, f: impl Fn(&Session) -> bool) {
     panic!("の代表者がこれを行使しそ: {what}");
 }
 
-/// AI bot を開き、右のパネルを返す。
 fn open_chat(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -495,9 +448,7 @@ fn open_chat(
         .expect("チャットが開く")
 }
 
-/// 入力欄に書いて、送信を押す。
 fn say(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>, text: &str) {
-    // 設定を開いている間は入力欄が出ないので、開いていれば閉じる
     if cx.update(|cx| pane.read(cx).settings_open) {
         ui(cx, window, |window, cx| {
             window.click("ai-settings-toggle", cx)
@@ -510,16 +461,13 @@ fn say(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>, 
     });
 }
 
-/// 設定を開く（開いていればそのまま）。
 fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>) {
     if !cx.update(|cx| pane.read(cx).settings_open) {
         menu(cx, window, 0);
     }
 }
 
-/// 開いている「設定」の「サービス」の一覧から、はじめからあるサービスを選ぶ。
 fn pick_service(cx: &mut TestAppContext, window: AnyWindowHandle, provider: Provider) {
-    // 一覧は見出しから始まり、その下にサービスが並ぶ
     let ix = Provider::ALL.iter().position(|p| *p == provider).unwrap();
     ui(cx, window, |window, cx| window.click("ai-service-open", cx));
     ui(cx, window, |window, cx| {
@@ -527,7 +475,6 @@ fn pick_service(cx: &mut TestAppContext, window: AnyWindowHandle, provider: Prov
     });
 }
 
-/// チャットの「…」メニューの `n` 番目（0 から）を選ぶ。
 fn menu(cx: &mut TestAppContext, window: AnyWindowHandle, n: usize) {
     ui(cx, window, |window, cx| window.click("ai-menu", cx));
     ui(cx, window, |window, cx| {
@@ -538,7 +485,6 @@ fn menu(cx: &mut TestAppContext, window: AnyWindowHandle, n: usize) {
     });
 }
 
-/// チャットのメニューの「シェルを開く」で、チャットの横にシェルを開く。最初は閉じている。
 fn open_shell(cx: &mut TestAppContext, window: AnyWindowHandle) {
     menu(cx, window, 1);
     assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
@@ -565,7 +511,6 @@ fn all_tasks(cx: &mut TestAppContext) -> Vec<malakt_core::Task> {
     })
 }
 
-/// キーを保存していなければ、送っても通信しない。キーチェーンにもデータベースにもキーは入らない。
 #[gpui_kit::test]
 fn nothing_is_sent_without_a_key(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -591,7 +536,6 @@ fn nothing_is_sent_without_a_key(cx: &mut TestAppContext) {
     assert!(world.fetched.lock().unwrap().is_empty());
 }
 
-/// 会話が長くなると、右にスクロールバーが出る。つまみをドラッグして、前の発言に戻れる。
 #[gpui_kit::test]
 fn the_chat_has_a_scrollbar(cx: &mut TestAppContext) {
     let _world = start(cx);
@@ -611,7 +555,6 @@ fn the_chat_has_a_scrollbar(cx: &mut TestAppContext) {
     let bar = visual
         .debug_bounds("scrollbar-ai-messages")
         .expect("ることのないやうにすることを決");
-    // ホイールでいちばん下へ
     visual.simulate_event(gpui_kit::ScrollEvent {
         position: bar.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-100_000.))),
@@ -626,7 +569,6 @@ fn the_chat_has_a_scrollbar(cx: &mut TestAppContext) {
     };
     assert!(shown(cx, 59), "ないやうにすることを決意");
     assert!(!shown(cx, 0));
-    // つまみは下の端にある。上の端までドラッグする
     let x = bar.right() - px(6.);
     ui(cx, window, |window, cx| {
         window.drag(
@@ -639,7 +581,6 @@ fn the_chat_has_a_scrollbar(cx: &mut TestAppContext) {
     assert!(!shown(cx, 59));
 }
 
-/// 設定で API キーを保存すると、キーチェーンに入り、画面には末尾だけが出る。
 #[gpui_kit::test]
 fn the_key_is_saved_to_the_keychain_from_settings(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -663,12 +604,10 @@ fn the_key_is_saved_to_the_keychain_from_settings(cx: &mut TestAppContext) {
             source: Source::Keychain
         }
     );
-    // 保存したら入力欄はなくなり、伏せたキーだけが出る
     ui(cx, window, |window, _| {
         assert!(window.find("ai-key-state").visible());
         assert!(window.try_find("ai-key-input").is_none());
     });
-    // 変えるときだけ入力欄が出る。Esc で書きかけを捨てて、元の表示に戻る
     ui(cx, window, |window, cx| {
         window.click("ai-key-edit", cx);
         window.input("sk-ant-other", cx);
@@ -682,7 +621,6 @@ fn the_key_is_saved_to_the_keychain_from_settings(cx: &mut TestAppContext) {
         world.keys.get(Provider::Claude).unwrap().as_deref(),
         Some("sk-ant-test-12345678")
     );
-    // 新しいキーを入れて Enter で保存する
     ui(cx, window, |window, cx| {
         window.click("ai-key-edit", cx);
         window.input("sk-ant-next-87654321", cx);
@@ -695,7 +633,6 @@ fn the_key_is_saved_to_the_keychain_from_settings(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.try_find("ai-key-input").is_none());
     });
-    // データベースには入れない（エクスポートにも入らない）
     let leaked = cx.update(|cx| {
         let store = &db::shared(cx).read(cx).store;
         [
@@ -716,8 +653,6 @@ fn the_key_is_saved_to_the_keychain_from_settings(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.key.clone()), KeyState::Missing);
 }
 
-/// ChatGPT のアカウントでサインインしていれば、API キーより先にそのアカウント（ChatGPT のプラン）で
-/// 呼ぶ。サインアウトすると API キーに戻る。
 #[gpui_kit::test]
 fn the_chatgpt_account_is_used_instead_of_the_api_key(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -744,7 +679,6 @@ fn the_chatgpt_account_is_used_instead_of_the_api_key(cx: &mut TestAppContext) {
             source: Source::ChatGpt
         }
     );
-    // サインインしている間は、API キーの行を出さない
     ui(cx, window, |window, _| {
         assert!(window.find("ai-chatgpt-state").visible());
         assert!(window.find("ai-chatgpt-sign-out").visible());
@@ -770,20 +704,17 @@ fn the_chatgpt_account_is_used_instead_of_the_api_key(cx: &mut TestAppContext) {
     assert_eq!(body["stream"], true);
     assert_eq!(body["store"], false);
     assert_eq!(body["tools"][0]["type"], "namespace");
-    // ツールの結果を返して、続きを聞く
     let input = sent[1].2["input"].as_array().unwrap().clone();
     assert!(input.iter().any(|i| i["type"] == "function_call_output"));
     assert_eq!(
         read(cx, |s| s.items.last().cloned()),
         Some(Item::Assistant("れらの安全".into()))
     );
-    // 新しいリフレッシュトークンはキーチェーンに残し、アクセストークンは残さない
     let saved = malakt_ai::chatgpt::Account::load(&*world.keys)
         .unwrap()
         .unwrap();
     assert_eq!(saved.refresh_token.as_deref(), Some("rt_next"));
 
-    // サインアウトする。ChatGPT の側で外せなかったことは行に出し、API キーに戻る
     open_settings(cx, window, &pane);
     ui(cx, window, |window, cx| {
         window.click("ai-chatgpt-sign-out", cx)
@@ -808,7 +739,6 @@ fn the_chatgpt_account_is_used_instead_of_the_api_key(cx: &mut TestAppContext) {
     });
 }
 
-/// 頼むと AI がツールでタスクを作り、開いている一覧にすぐ出る。
 #[gpui_kit::test]
 fn the_ai_creates_a_task_and_the_list_updates(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -844,17 +774,14 @@ fn the_ai_creates_a_task_and_the_list_updates(cx: &mut TestAppContext) {
             Item::Assistant("久の平和を念願し人間相互の関。".into()),
         ]
     );
-    // ツールの行は 1 つでも畳んで出て、押すと中身が開く
     ui(cx, window, |window, cx| {
         assert!(window.find(("ai-tools", 2usize)).visible());
         assert!(window.try_find(("ai-tool", 2usize)).is_none());
-        // 1 秒に満たない時間は出さない
         assert!(window.try_find(("ai-tools-time", 2usize)).is_none());
         window.click(("ai-tools", 2usize), cx);
     });
     ui(cx, window, |window, _| {
         assert!(window.find(("ai-tool", 2usize)).visible());
-        // 送ったあと、入力欄は空に戻る
     });
 
     let sent = world.sent();
@@ -864,7 +791,6 @@ fn the_ai_creates_a_task_and_the_list_updates(cx: &mut TestAppContext) {
     assert!(headers.contains(&("x-api-key".into(), "sk-ant-1".into())));
     assert_eq!(first["model"], "claude-opus-5-5");
     assert!(first.get("output_config").is_none(), "effort 国会における");
-    // 今の画面は、最初の指示ではなくメッセージに添える
     let first_message = first["messages"][0]["content"][0]["text"].as_str().unwrap();
     assert!(first_message.contains("すべてのタスク"), "{first_message}");
     assert!(!first["system"][0]["text"]
@@ -872,7 +798,6 @@ fn the_ai_creates_a_task_and_the_list_updates(cx: &mut TestAppContext) {
         .unwrap()
         .contains("すべてのタスク"));
     assert!(first["tools"].as_array().unwrap().len() >= 10);
-    // プロンプトキャッシュ: ツールと最初の指示は 1 時間、会話は 5 分
     let hour = json!({"type": "ephemeral", "ttl": "1h"});
     assert_eq!(
         first["tools"].as_array().unwrap().last().unwrap()["cache_control"],
@@ -883,7 +808,6 @@ fn the_ai_creates_a_task_and_the_list_updates(cx: &mut TestAppContext) {
         first["messages"][0]["content"][0]["cache_control"],
         json!({"type": "ephemeral"})
     );
-    // 2 回目は、返ってきたブロックをそのまま返し、ツールの結果を付ける
     let messages = sent[1].2["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 3);
     assert_eq!(messages[1]["content"][1]["id"], "toolu_1");
@@ -895,8 +819,6 @@ fn the_ai_creates_a_task_and_the_list_updates(cx: &mut TestAppContext) {
         .contains("久の平和を"));
 }
 
-/// 返事が 1 回の長さの上限で切れたら、知らせを出さずに続きを書いてもらい、頼まれたことをやり切る。
-/// 切れた文とその続きは 1 つの発言になり、途中で切れたツールの呼び出しは実行せずにやり直してもらう。
 #[gpui_kit::test]
 fn a_reply_cut_at_the_length_limit_continues_by_itself(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -904,11 +826,9 @@ fn a_reply_cut_at_the_length_limit_continues_by_itself(cx: &mut TestAppContext) 
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
 
-    // 文の途中で切れる
     world.reply(json!({"stop_reason": "max_tokens", "content": [
         {"type": "text", "text": "国会における代"},
     ]}));
-    // 続きを書いたあと、ツールの呼び出しの途中で切れる
     world.reply(json!({"stop_reason": "max_tokens", "content": [
         {"type": "text", "text": "本国民は。"},
         {"type": "tool_use", "id": "toolu_cut", "name": "create_task", "input": {}},
@@ -943,7 +863,6 @@ fn a_reply_cut_at_the_length_limit_continues_by_itself(cx: &mut TestAppContext) 
     assert_eq!(sent.len(), 4);
     assert_eq!(sent[0].2["max_tokens"], 128_000);
     assert_eq!(sent[0].2["stream"], true);
-    // 2 回目は、切れた文と「続けてください」を付けて聞く
     let messages = sent[1].2["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 3);
     assert_eq!(messages[1]["role"], "assistant");
@@ -952,11 +871,9 @@ fn a_reply_cut_at_the_length_limit_continues_by_itself(cx: &mut TestAppContext) 
     assert!(messages[2]["content"]
         .to_string()
         .contains("切れたところから続けて"));
-    // 切れたツールの呼び出しは、会話に残さない
     assert!(!sent[2].2["messages"].to_string().contains("toolu_cut"));
 }
 
-/// モデルが出せる長さより大きい max_tokens を断られたら、サーバーが言った上限で送り直す。
 #[gpui_kit::test]
 fn a_refused_max_tokens_is_sent_again_with_the_limit_of_the_model(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -978,7 +895,6 @@ fn a_refused_max_tokens_is_sent_again_with_the_limit_of_the_model(cx: &mut TestA
     assert_eq!(sent[1].2["max_tokens"], 64_000);
 }
 
-/// タスクの削除は、実行の前に確認が出る。「実行しない」なら消えず、AI にもそう伝わる。
 #[gpui_kit::test]
 fn deleting_asks_first(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -1019,7 +935,6 @@ fn deleting_asks_first(cx: &mut TestAppContext) {
     assert_eq!(result["is_error"], true);
     assert_eq!(result["content"], "ユーザーが拒否しました");
 
-    // もう一度頼んで、今度は実行する
     world.reply(tool_reply("t2", "delete_task", json!({"id": task.id})));
     world.reply(text_reply("削除しました。"));
     say(cx, window, &pane, "国民の代表者が");
@@ -1027,7 +942,6 @@ fn deleting_asks_first(cx: &mut TestAppContext) {
     assert!(all_tasks(cx).is_empty());
     assert!(!read(cx, |s| s.busy));
 
-    // 「このチャットでは常に許可」を選ぶと、同じ種類の操作は、この会話の間は聞かれない
     let mut tasks = Vec::new();
     for title in ["a", "b"] {
         let made = cx.update(|cx| {
@@ -1058,7 +972,6 @@ fn deleting_asks_first(cx: &mut TestAppContext) {
     );
 }
 
-/// シェルのコマンドは確認のあとで動き、コマンドと出力がシェルに出て、AI に結果が返る。
 #[gpui_kit::test]
 fn shell_commands_run_after_confirmation(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -1102,7 +1015,6 @@ fn shell_commands_run_after_confirmation(cx: &mut TestAppContext) {
     assert!(result.contains("終了コード: 0"));
     assert!(result.contains("hello-shell"));
 
-    // 「この会話では確認なしで実行」を選ぶと、次からは聞かれない
     world.reply(tool_reply(
         "t2",
         "run_shell",
@@ -1120,14 +1032,11 @@ fn shell_commands_run_after_confirmation(cx: &mut TestAppContext) {
     let lines = read(cx, |s| s.shell.clone());
     assert!(lines.iter().any(|l| l.text == cmd_line("echo third")));
     assert!(read(cx, |s| s.pending.is_none()));
-    // 新しい会話にすると、また聞かれる
     ui(cx, window, |window, cx| window.click("ai-new-chat", cx));
     assert!(read(cx, |s| s.allowed.is_empty()));
     assert!(read(cx, |s| s.items.is_empty()));
 }
 
-/// bot が動かしたコマンドの出力（AI のタブ）は、最初は出さずに裏で動かす。チャットのツールの行の
-/// 「ターミナルで見る」で開くと、AI のタブが並んで出力が見える。開いた場所は保存され、次の起動で戻る。
 #[gpui_kit::test]
 fn the_ai_terminal_opens_only_when_asked(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -1156,7 +1065,6 @@ fn the_ai_terminal_opens_only_when_asked(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.shell.iter().any(|l| l.kind
         == LineKind::Out
         && l.text.trim() == "hidden-run")));
-    // 動かしても、シェルは開かない
     assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Closed);
     let at = read(cx, |s| {
         s.items
@@ -1169,7 +1077,6 @@ fn the_ai_terminal_opens_only_when_asked(cx: &mut TestAppContext) {
         assert!(window.try_find("term-tab-ai").is_none());
         assert!(window.find(("ai-tools-shell", at)).visible());
     });
-    // ツールの行のボタンで開く。行は畳んだまま
     ui(cx, window, |window, cx| {
         window.click(("ai-tools-shell", at), cx)
     });
@@ -1195,7 +1102,6 @@ fn the_ai_terminal_opens_only_when_asked(cx: &mut TestAppContext) {
     );
 }
 
-/// 保存した表示の状態 `saved` で起動して、シェルの場所を確かめる。開いて何もしなければ、保存したものは変わらない。
 fn shell_at_startup(cx: &mut TestAppContext, saved: &str, place: ShellPlace) {
     let mut store = Store::open_in_memory().unwrap();
     store.set_setting("ai.ui", Some(saved)).unwrap();
@@ -1213,7 +1119,6 @@ fn shell_at_startup(cx: &mut TestAppContext, saved: &str, place: ShellPlace) {
     assert_eq!(setting(cx, "ai.ui").as_deref(), Some(saved));
 }
 
-/// 前の版は最初からシェルを開いていて、印のない "docked" が残っている。それは閉じて読む。
 #[gpui_kit::test]
 fn a_shell_left_open_by_an_older_version_starts_closed(cx: &mut TestAppContext) {
     shell_at_startup(
@@ -1223,7 +1128,6 @@ fn a_shell_left_open_by_an_older_version_starts_closed(cx: &mut TestAppContext) 
     );
 }
 
-/// 今の版で開いたシェルは、次の起動でも開いている。
 #[gpui_kit::test]
 fn a_shell_opened_by_the_user_comes_back_open(cx: &mut TestAppContext) {
     shell_at_startup(
@@ -1233,7 +1137,6 @@ fn a_shell_opened_by_the_user_comes_back_open(cx: &mut TestAppContext) {
     );
 }
 
-/// 今の版で閉じたシェルは、次の起動でも閉じている。
 #[gpui_kit::test]
 fn a_closed_shell_stays_closed(cx: &mut TestAppContext) {
     shell_at_startup(
@@ -1243,8 +1146,6 @@ fn a_closed_shell_stays_closed(cx: &mut TestAppContext) {
     );
 }
 
-/// エージェントの CLI への依頼をシェルで実行しようとすると、確認も出さずに断り、
-/// 並列の依頼（run_agents）に回すよう bot に返す。
 #[gpui_kit::test]
 fn the_shell_refuses_work_for_an_agent_cli(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -1273,7 +1174,6 @@ fn the_shell_refuses_work_for_an_agent_cli(cx: &mut TestAppContext) {
     assert!(result.contains("agent は claude"), "{result}");
 }
 
-/// 動いているコマンドは、シェルで Ctrl+C を押すと強制終了し、AI の返事も止まる。
 #[gpui_kit::test]
 fn ctrl_c_kills_the_running_command(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -1310,7 +1210,6 @@ fn ctrl_c_kills_the_running_command(cx: &mut TestAppContext) {
     }));
     assert_eq!(world.sent().len(), 1, "てその権威は AI 類普遍の原");
 
-    // 続けて送れる。止めた呼び出しには、中止の結果が付いている
     world.reply(text_reply("はかかる。"));
     say(cx, window, &pane, "もういいよ");
     let messages = world.sent()[1].2["messages"].as_array().unwrap().clone();
@@ -1322,7 +1221,6 @@ fn ctrl_c_kills_the_running_command(cx: &mut TestAppContext) {
         .starts_with("もういいよ\n\n（アプリからの補足）"));
 }
 
-/// 「止める」ボタンでも止まる。確認を待っている間でも止められる。
 #[gpui_kit::test]
 fn the_stop_button_cancels_a_pending_confirmation(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -1341,7 +1239,6 @@ fn the_stop_button_cancels_a_pending_confirmation(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.shell.is_empty()), "係を支配する崇高な理想");
 }
 
-/// gh にログインしているアカウントを読み、設定に出して、AI に伝える。
 #[gpui_kit::test]
 fn the_github_account_is_read_from_gh(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -1349,7 +1246,6 @@ fn the_github_account_is_read_from_gh(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
     open_settings(cx, window, &pane);
-    // GitHub の欄は設定の下のほうにあるので、下までスクロールする
     ui(cx, window, |window, cx| {
         window.scroll(
             "ai-key-state",
@@ -1358,7 +1254,6 @@ fn the_github_account_is_read_from_gh(cx: &mut TestAppContext) {
         )
     });
 
-    // ログインしていない
     ui(cx, window, |window, cx| window.click("ai-github-read", cx));
     wait(cx, "じて行動しわれらとわれ", |s| {
         *s.github() == GithubAccount::Missing
@@ -1367,16 +1262,13 @@ fn the_github_account_is_read_from_gh(cx: &mut TestAppContext) {
         assert!(window.find("ai-github-account").visible());
     });
 
-    // ログインしたあとに読み直すと、名前が出る。先に失敗したコマンドの次を試している
     *world.account.lock().unwrap() = Some("cse85tc2".into());
     ui(cx, window, |window, cx| window.click("ai-github-read", cx));
     wait(cx, "じて行動しわれらとわれ", |s| {
         *s.github() == GithubAccount::Login("cse85tc2".into())
     });
-    // シェルには出さない
     assert_eq!(read(cx, |s| s.shell.len()), 0);
 
-    // AI には、メッセージの補足で伝える
     world.reply(text_reply("はい"));
     say(cx, window, &pane, "自分のレビュー待ちは？");
     wait(cx, "従圧迫と偏", |s| !s.busy);
@@ -1384,7 +1276,6 @@ fn the_github_account_is_read_from_gh(cx: &mut TestAppContext) {
     assert!(body.contains("ユーザーの GitHub アカウントは cse85tc2 です"));
 }
 
-/// メッセージに GitHub のリンクがあると、gh で中身を取ってきて AI に渡す。
 #[gpui_kit::test]
 fn github_links_are_fetched_before_sending(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -1412,13 +1303,11 @@ fn github_links_are_fetched_before_sending(cx: &mut TestAppContext) {
     assert!(message.starts_with("https://github.com/o/r/issues/3 をタスクにして"));
     assert!(message.contains("[https://github.com/o/r/issues/3 の中身]"));
     assert!(message.contains("fetched https://github.com/o/r/issues/3"));
-    // 画面には、ユーザーが書いたとおりに出る
     assert_eq!(
         read(cx, |s| s.items[0].clone()),
         Item::User("https://github.com/o/r/issues/3 をタスクにして".into())
     );
 
-    // AI が自分で取りに行くこともできる（確認は出ない）
     world.reply(tool_reply(
         "t1",
         "github_fetch",
@@ -1439,7 +1328,6 @@ fn github_links_are_fetched_before_sending(cx: &mut TestAppContext) {
     assert!(result.contains("fetched https://github.com/o/r/pull/4"));
 }
 
-/// GitLab・Gitea / Forgejo・Bitbucket のリンクは、それぞれの CLI か git の認証情報で取ってきて AI に渡す。
 #[gpui_kit::test]
 fn other_git_host_links_are_fetched_with_their_own_login(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -1461,27 +1349,21 @@ fn other_git_host_links_are_fetched_with_their_own_login(cx: &mut TestAppContext
         .as_str()
         .unwrap()
         .to_owned();
-    // GitLab は glab で読む
     assert!(
         message.contains("fetched https://gitlab.com/g/p/-/merge_requests/2 as -"),
         "{message}"
     );
-    // tea は、そのホストのログインで読む
     assert!(message.contains("fetched https://codeberg.org/o/r/issues/5 as cb"));
-    // tea にログインのないホストは、公開の API を読む
     assert!(message.contains("title: 公開の issue\nstate: open\nauthor: pub\n\n基くものであ"));
-    // Bitbucket は、git の認証情報で API を読む
     assert!(message.contains(
         "title: れは\nstate: OPEN\nauthor: Qm9z4S7s\n\nPR の本文\n\n--- Hiuc3lgt (2026-11-30T01:00:00Z)\nいいね"
     ));
-    // 認証情報は、シェルの画面に出さない
     let lines = read(cx, |s| s.shell.clone());
     assert!(lines.iter().all(|l| !l.text.contains("tok")));
     assert!(lines.iter().any(|l| l
         .text
         .contains("git の認証情報で Bitbucket の API を読みます")));
 
-    // AI が自分で取りに行くこともできる。CLI がなく、ほかの読み方もなければ、そう返す
     world.reply(tool_reply(
         "t1",
         "repo_fetch",
@@ -1505,7 +1387,6 @@ fn other_git_host_links_are_fetched_with_their_own_login(cx: &mut TestAppContext
     );
 }
 
-/// メッセージに Slack のリンクがあると、Slack CLI で中身を取ってきて AI に渡す。
 #[gpui_kit::test]
 fn slack_links_are_fetched_before_sending(cx: &mut TestAppContext) {
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
@@ -1535,7 +1416,6 @@ fn slack_links_are_fetched_before_sending(cx: &mut TestAppContext) {
         .iter()
         .any(|i| matches!(i, Item::Error(_)))));
 
-    // AI が自分で取りに行くこともできる（確認は出ない）
     world.reply(tool_reply(
         "t1",
         "slack_fetch",
@@ -1555,7 +1435,6 @@ fn slack_links_are_fetched_before_sending(cx: &mut TestAppContext) {
         .to_owned();
     assert!(result.contains("slack body"), "{result}");
 
-    // Slack のメッセージではないリンクは、取りに行かない
     world.reply(tool_reply(
         "t2",
         "slack_fetch",
@@ -1568,8 +1447,6 @@ fn slack_links_are_fetched_before_sending(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.shell.len()), before);
 }
 
-/// リンクの中身を取ってくる途中で止めても、頼んだ発言は会話に残り、次の発言と一緒に AI に渡る。
-/// 止めたことも AI に伝わる。知らせには実行時間が付く。
 #[gpui_kit::test]
 fn a_request_stopped_while_reading_a_link_stays_in_the_conversation(cx: &mut TestAppContext) {
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
@@ -1611,7 +1488,6 @@ fn a_request_stopped_while_reading_a_link_stays_in_the_conversation(cx: &mut Tes
         "念願し人間相 AI と偏狭を: {messages}"
     );
 
-    // 止めたことを伝えるのは 1 度だけ
     world.reply(text_reply("はい。"));
     say(cx, window, &pane, "してわれらの安");
     wait(cx, "の協和によ", |s| !s.busy);
@@ -1619,7 +1495,6 @@ fn a_request_stopped_while_reading_a_link_stays_in_the_conversation(cx: &mut Tes
     assert_eq!(messages.matches("実行を途中で止めました").count(), 1);
 }
 
-/// サービス・モデル・effort は設定で選べ、保存されて、次のリクエストに使われる。
 #[gpui_kit::test]
 fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -1629,15 +1504,12 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
     let pane = open_chat(cx, window, &view);
     menu(cx, window, 0);
 
-    // Claude のモデルと effort を変える
-    // モデルは、開いた一覧から選ぶ。選ぶと一覧は閉じる
     ui(cx, window, |window, cx| window.click("ai-model-open", cx));
     ui(cx, window, |window, cx| {
         window.click(("ai-model", 2usize), cx)
     });
     ui(cx, window, |window, cx| {
         assert!(window.try_find("ai-model-list").is_none());
-        // 選んだモデルは、一覧と同じ名前で出る（ID のままにしない）
         assert!(window.try_find_by_label("Claude Sonnet 5.5").is_some());
         assert!(window.try_find_by_label("claude-sonnet-5-5").is_none());
         window.click(("ai-effort", Effort::High as usize), cx);
@@ -1653,21 +1525,18 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
     assert_eq!(body["output_config"], json!({"effort": "high"}));
     assert_eq!(body["fallbacks"], "default");
 
-    // モデルの ID を入力して選ぶ
     open_settings(cx, window, &pane);
     ui(cx, window, |window, cx| window.click("ai-model-open", cx));
     ui(cx, window, |window, cx| {
         window.click("ai-model-input", cx);
         window.input("haiku 5.5", cx);
     });
-    // 検索の言葉に合うものだけが残る。画面に出す名前でも探せる
     ui(cx, window, |window, cx| {
         assert!(window.try_find(("ai-model", 1usize)).is_none());
         window.press("enter", cx);
     });
     assert_eq!(read(cx, |s| s.model().to_owned()), "claude-haiku-5-5");
 
-    // 考える深さはモデルごとに覚える。Haiku はまだ選んでいないので「標準」、Sonnet に戻すと high
     assert_eq!(read(cx, |s| s.effort), Effort::Default);
     let shared = session(cx);
     cx.update(|cx| {
@@ -1680,7 +1549,6 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
     cx.update(|cx| shared.update(cx, |s, cx| s.set_model("claude-haiku-5-5", cx)));
     assert_eq!(read(cx, |s| s.effort), Effort::Low);
 
-    // OpenCode Go に切り替える。送り先はモデルの一覧から決まる
     open_settings(cx, window, &pane);
     pick_service(cx, window, Provider::OpenCodeGo);
     assert_eq!(read(cx, |s| s.model().to_owned()), "glm-5.3");
@@ -1688,7 +1556,6 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         read(cx, |s| s.key.clone()),
         KeyState::Present { .. }
     ));
-    // サービスが違えば別のモデル。glm-5.3 はまだ選んでいないので「標準」
     assert_eq!(read(cx, |s| s.effort), Effort::Default);
     ui(cx, window, |window, cx| {
         window.click(("ai-effort", Effort::High as usize), cx)
@@ -1715,7 +1582,6 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         read(cx, |s| s.items.last().cloned()),
         Some(Item::Assistant("法法".into()))
     );
-    // モデルの一覧を開いた 2 回は Claude の一覧を、送るときは OpenCode Go の一覧を読む
     assert_eq!(
         *world.fetched.lock().unwrap(),
         [
@@ -1725,7 +1591,6 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         ]
     );
 
-    // このモデルで選べない effort は、押せない
     assert_eq!(
         read(cx, |s| Effort::ALL.map(|e| s.effort_allowed(e))),
         [true, true, false, true, false, true]
@@ -1735,7 +1600,6 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         window.click(("ai-effort", Effort::Medium as usize), cx)
     });
     assert_eq!(read(cx, |s| s.effort), Effort::High);
-    // 前から選んであった値が合わないときは、送る前にエラーになる
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.set_effort(Effort::Medium, cx)));
     say(cx, window, &pane, "厳粛な信");
@@ -1745,7 +1609,6 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         Some(Item::Error(e)) if e.contains("low / high / max")
     ));
 
-    // 選んだ内容は保存され、起動し直しても戻る
     let saved = cx.update(|cx| {
         let store = &db::shared(cx).read(cx).store;
         (
@@ -1766,12 +1629,10 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         )
     );
 
-    // Claude に戻すと、Haiku で選んだ low に戻る
     cx.update(|cx| shared.update(cx, |s, cx| s.set_provider(Provider::Claude, cx)));
     assert_eq!(read(cx, |s| s.effort), Effort::Low);
 }
 
-/// 前の版の、すべてのモデルで共通の考える深さは、起動したときのモデルのものとして移す。
 #[gpui_kit::test]
 fn shared_effort_from_older_version_moves_to_current_model(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -1792,13 +1653,11 @@ fn shared_effort_from_older_version_moves_to_current_model(cx: &mut TestAppConte
         saved,
         (Some(r#"{"claude:claude-fable-5-2":"low"}"#.into()), None)
     );
-    // ほかのモデルは「標準」から
     let shared = session(cx);
     cx.update(|cx| shared.update(cx, |s, cx| s.set_model("claude-opus-5-5", cx)));
     assert_eq!(read(cx, |s| s.effort), Effort::Default);
 }
 
-/// チャットとシェルは、別のウィンドウに出して、また戻せる。会話はそのまま続く。
 #[gpui_kit::test]
 fn chat_and_shell_detach_into_their_own_windows(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -1809,7 +1668,6 @@ fn chat_and_shell_detach_into_their_own_windows(cx: &mut TestAppContext) {
     world.reply(text_reply("はい"));
     say(cx, window, &pane, "つて平和を");
 
-    // シェルを別ウィンドウへ
     ui(cx, window, |window, cx| window.click("ai-shell-detach", cx));
     let shell_window = match read(cx, |s| s.shell_place) {
         ShellPlace::Window(at) => handle(cx, at),
@@ -1826,7 +1684,6 @@ fn chat_and_shell_detach_into_their_own_windows(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
     assert_eq!(cx.update(|cx| cx.windows().len()), 1);
 
-    // チャットを別ウィンドウへ。シェルはチャットの右に付いていく
     menu(cx, window, 2);
     let chat_window = read(cx, |s| s.chat_window)
         .map(|at| handle(cx, at))
@@ -1843,7 +1700,6 @@ fn chat_and_shell_detach_into_their_own_windows(cx: &mut TestAppContext) {
             window.find(("ai-assistant", 1usize)).visible(),
             "は国民の代表者が"
         );
-        // 別ウィンドウでも、同じように送れる
         window.click("ai-input", cx);
         window.input("れは人", cx);
         window.click("ai-send", cx);
@@ -1853,7 +1709,6 @@ fn chat_and_shell_detach_into_their_own_windows(cx: &mut TestAppContext) {
         Some(Item::Assistant("続きです".into()))
     );
 
-    // 戻すと、メインのウィンドウの右に出る
     menu(cx, chat_window, 2);
     assert_eq!(read(cx, |s| s.chat_window), None);
     ui(cx, window, |window, _| {
@@ -1862,7 +1717,6 @@ fn chat_and_shell_detach_into_their_own_windows(cx: &mut TestAppContext) {
     });
 }
 
-/// 最初のウィンドウの大きさでチャットを開いても、タスクの画面はそのまま使える。
 #[gpui_kit::test]
 fn the_task_screen_stays_usable_beside_the_chat(cx: &mut TestAppContext) {
     start(cx);
@@ -1871,20 +1725,16 @@ fn the_task_screen_stays_usable_beside_the_chat(cx: &mut TestAppContext) {
     open_shell(cx, window);
     ui(cx, window, |window, _| {
         let chat = window.find("ai-chat").bounds();
-        // 右の 400（左の罫線 1 を含む）がチャット。寸法は 1.25 倍の拡大後の値
         assert_eq!(chat.origin.x, px(1076.));
         assert_eq!(chat.size.width, px(399.));
-        // シェルはチャットの下に入る
         let shell = window.find("ai-shell").bounds();
         assert_eq!(shell.origin.x, chat.origin.x);
         assert!(shell.origin.y > chat.origin.y);
-        // メニューをたたむ表示にはならない
         assert!(window.find("nav-home").visible());
         assert!(window.find("ai-toggle").visible());
     });
 }
 
-/// 広いウィンドウでは、シェルはチャットの右に並ぶ。
 #[gpui_kit::test]
 fn the_shell_sits_right_of_the_chat_in_a_wide_window(cx: &mut TestAppContext) {
     start(cx);
@@ -1902,8 +1752,6 @@ fn the_shell_sits_right_of_the_chat_in_a_wide_window(cx: &mut TestAppContext) {
     });
 }
 
-/// 最初の大きさのウィンドウでは、上のバーとタスクの画面を残して右に重ねる。
-/// 上のバーのボタンでも、チャットの × でも閉じられる。
 #[gpui_kit::test]
 fn the_chat_leaves_the_bar_and_tasks_in_a_small_window(cx: &mut TestAppContext) {
     start(cx);
@@ -1913,10 +1761,8 @@ fn the_chat_leaves_the_bar_and_tasks_in_a_small_window(cx: &mut TestAppContext) 
         ui(cx, window, |window, cx| {
             let chat = window.find("ai-chat").bounds();
             let toggle = window.find("ai-toggle").bounds();
-            // 上のバー（ウィンドウを動かす・閉じる所）を隠さない
             assert!(chat.origin.y >= toggle.origin.y + toggle.size.height);
             assert_eq!(chat.origin.x + chat.size.width, px(width));
-            // タスクの画面が左に残る
             assert!(chat.origin.x >= px(width) - px(475.));
             window.click("ai-toggle", cx);
         });
@@ -1930,19 +1776,15 @@ fn the_chat_leaves_the_bar_and_tasks_in_a_small_window(cx: &mut TestAppContext) 
     }
 }
 
-/// 設定・会話・実行履歴を開いている間の右上の × は、その画面を閉じてチャットに戻る。
-/// チャットごと閉じる × は、チャットの画面にだけ出る。
 #[gpui_kit::test]
 fn the_x_on_a_sub_screen_goes_back_to_the_chat(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, size(px(1280.), px(720.)));
     let pane = open_chat(cx, window, &view);
-    // 設定（メニューの 0 番目）と実行履歴（3 番目）
     for item in [0, 3] {
         menu(cx, window, item);
         ui(cx, window, |window, cx| {
             assert!(window.try_find("ai-close").is_none());
-            // チャットを閉じる × があった場所に出る
             let x = window.find("ai-sub-close").bounds();
             let chat = window.find("ai-chat").bounds();
             assert!(chat.right() - x.right() < px(16.), "{x:?} {chat:?}");
@@ -1960,8 +1802,6 @@ fn the_x_on_a_sub_screen_goes_back_to_the_chat(cx: &mut TestAppContext) {
     }
 }
 
-/// 履歴のボタンは、狭いチャットでは会話の一覧をチャットの上に左から重ねる。
-/// 外を押す、Esc、もう一度ボタン、会話を選ぶ、のどれでも閉じる。チャットは閉じない。
 #[gpui_kit::test]
 fn the_chat_list_slides_over_a_narrow_chat(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -1976,7 +1816,6 @@ fn the_chat_list_slides_over_a_narrow_chat(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("ai-chats", cx));
     assert!(shown(cx));
     ui(cx, window, |window, _| {
-        // 上のバーとチャットは残り、一覧はチャットの左の端から出る
         let chat = window.find("ai-chat").bounds();
         let drawer = window.find("ai-chats-drawer").bounds();
         let bar = window.find("ai-chats").bounds();
@@ -1986,14 +1825,12 @@ fn the_chat_list_slides_over_a_narrow_chat(cx: &mut TestAppContext) {
         assert!(window.find("ai-send").visible());
         assert!(window.find(("ai-chat-row", 0usize)).visible());
     });
-    // Esc は一覧だけを閉じる
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert!(!shown(cx));
     assert!(cx.update(|cx| view.read(cx).ai_open));
     ui(cx, window, |window, _| {
         assert!(window.try_find("ai-chats-drawer").is_none())
     });
-    // 外を押す
     ui(cx, window, |window, cx| window.click("ai-chats", cx));
     ui(cx, window, |window, cx| {
         let shade = window.find("ai-chats-shade").bounds();
@@ -2004,12 +1841,10 @@ fn the_chat_list_slides_over_a_narrow_chat(cx: &mut TestAppContext) {
         );
     });
     assert!(!shown(cx));
-    // もう一度ボタン
     ui(cx, window, |window, cx| window.click("ai-chats", cx));
     assert!(shown(cx));
     ui(cx, window, |window, cx| window.click("ai-chats", cx));
     assert!(!shown(cx));
-    // 会話を選ぶ
     ui(cx, window, |window, cx| window.click("ai-chats", cx));
     ui(cx, window, |window, cx| {
         window.click(("ai-chat-row", 0usize), cx)
@@ -2019,8 +1854,6 @@ fn the_chat_list_slides_over_a_narrow_chat(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.chats_shown));
 }
 
-/// 会話の一覧の上には bot が並び、押すとその bot に切り替わる。メインの bot には星が付く。
-/// 会話の行には最後の発言が出て、検索の欄で絞れる。
 #[gpui_kit::test]
 fn the_chat_list_switches_bots_and_shows_the_last_message(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -2038,9 +1871,7 @@ fn the_chat_list_switches_bots_and_shows_the_last_message(cx: &mut TestAppContex
 
     ui(cx, window, |window, cx| window.click("ai-chats", cx));
     ui(cx, window, |window, cx| {
-        // 最後の発言の 1 行目が、題の下に出る
         assert!(window.find(("ai-chat-preview", 0usize)).visible());
-        // 星は、メインの bot（最初の bot）のアイコンに付く
         let star = window.find("ai-side-bot-main").bounds();
         let main = window.find(("ai-side-bot", 0usize)).bounds();
         let other = window.find(("ai-side-bot", 1usize)).bounds();
@@ -2056,7 +1887,6 @@ fn the_chat_list_switches_bots_and_shows_the_last_message(cx: &mut TestAppContex
     });
     assert_eq!(bot(cx).as_deref(), Some(first.id.as_str()));
 
-    // 検索の欄で、題と最後の発言を絞る
     ui(cx, window, |window, cx| window.click("ai-chats", cx));
     ui(cx, window, |window, cx| {
         window.click("ai-chats-search", cx);
@@ -2072,13 +1902,10 @@ fn the_chat_list_switches_bots_and_shows_the_last_message(cx: &mut TestAppContex
     });
 }
 
-/// 広いチャットでは、ボタンを押さなくても会話の一覧が左に並ぶ。狭くすると隠れる。
-/// ボタンでしまえ、しまったことは次に起動したときも戻る。
 #[gpui_kit::test]
 fn the_chat_list_sits_beside_a_wide_chat(cx: &mut TestAppContext) {
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();
-    // シェルを右に並べても、チャットに 900 の幅が残るウィンドウ
     let (window, view) = open(cx, size(px(3000.), px(800.)));
     let pane = open_chat(cx, window, &view);
     session(cx).update(cx, |s, cx| s.set_widths(900., 360., cx));
@@ -2086,13 +1913,11 @@ fn the_chat_list_sits_beside_a_wide_chat(cx: &mut TestAppContext) {
     say(cx, window, &pane, "つて平和を");
     wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
 
-    // ボタンを押さなくても、広ければ出ている
     assert!(!cx.update(|cx| pane.read(cx).chats_drawer));
     ui(cx, window, |window, cx| {
         let column = window.find("ai-chats-column").bounds();
         let chat = window.find("ai-chat").bounds();
         let send = window.find("ai-send").bounds();
-        // 重ねずに、チャットの左に並ぶ
         assert_eq!(column.left(), chat.left());
         assert!(column.right() < send.left(), "{column:?} {send:?}");
         assert!(window.try_find("ai-chats-shade").is_none());
@@ -2101,7 +1926,6 @@ fn the_chat_list_sits_beside_a_wide_chat(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.find("ai-chats-column").visible())
     });
-    // 狭くすると隠れ、ボタンで左から重ねて出る
     session(cx).update(cx, |s, cx| s.set_widths(400., 360., cx));
     ui(cx, window, |window, cx| {
         assert!(window.try_find("ai-chats-column").is_none());
@@ -2111,12 +1935,10 @@ fn the_chat_list_sits_beside_a_wide_chat(cx: &mut TestAppContext) {
         window.find("ai-chats-drawer");
         window.press("escape", cx);
     });
-    // 広くすると、また出る
     session(cx).update(cx, |s, cx| s.set_widths(900., 360., cx));
     ui(cx, window, |window, _| {
         assert!(window.find("ai-chats-column").visible())
     });
-    // ボタンを押すと、しまう。しまったことは保存される
     ui(cx, window, |window, cx| window.click("ai-chats", cx));
     assert!(!read(cx, |s| s.chats_shown));
     ui(cx, window, |window, _| {
@@ -2129,7 +1951,6 @@ fn the_chat_list_sits_beside_a_wide_chat(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.chats_shown));
 }
 
-/// ロック中は、チャットで送れない。
 #[gpui_kit::test]
 fn a_locked_app_does_not_talk_to_the_ai(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -2144,9 +1965,7 @@ fn a_locked_app_does_not_talk_to_the_ai(cx: &mut TestAppContext) {
     let _ = Status::Completed;
 }
 
-/// リンク付きのタスクを 1 つ作り、定期チェックの間隔を決める（標準でオン）。
 fn watched_task(cx: &mut TestAppContext, minutes: u32) -> String {
-    // 定期チェックだけを見るので、新しいタスクを整えるほうは切る
     let arrange = session(cx);
     cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(false, cx)));
     let id = cx.update(|cx| {
@@ -2181,7 +2000,6 @@ fn tick(cx: &mut TestAppContext, minutes: u64) {
     wait(cx, "令及び詔勅を排除する", |s| !s.busy);
 }
 
-/// gh が返すプルリクエストの様子。
 fn pull(state: &str, comments: Value, reviews: Value) -> Value {
     json!({
         "title": "うと決意したわ",
@@ -2220,7 +2038,6 @@ fn gh_runs(cx: &mut TestAppContext) -> usize {
     })
 }
 
-/// 定期チェックは標準でオンで、24 時間に 1 回。起動して少ししたら比べる元を覚え、そのあとは 1 日ごとに見る。
 #[gpui_kit::test]
 fn github_is_checked_once_a_day_by_default(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -2248,24 +2065,20 @@ fn github_is_checked_once_a_day_by_default(cx: &mut TestAppContext) {
         })
     });
 
-    // 1 回目は、比べる元を覚えるだけ。AI は呼ばない
     tick(cx, 1);
     assert_eq!(gh_runs(cx), 1);
     assert!(world.sent().is_empty());
     let status = read(cx, |s| s.watch_status.clone()).unwrap();
     assert!(status.contains("リンク 1 件中、進展 0 件"), "{status}");
 
-    // 24 時間たつまでは見に行かない
     tick(cx, 1438);
     assert_eq!(gh_runs(cx), 1);
     tick(cx, 2);
     assert_eq!(gh_runs(cx), 2);
-    // 進展がなければ、AI も呼ばず、何も書かない
     assert!(world.sent().is_empty());
     assert!(read(cx, |s| s.items.is_empty() && s.runs.is_empty()));
 }
 
-/// 間隔は、最後にチェックした時刻から数える。起動し直しても、数え直しにはならない。
 #[gpui_kit::test]
 fn the_interval_continues_across_restarts(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -2273,7 +2086,6 @@ fn the_interval_continues_across_restarts(cx: &mut TestAppContext) {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    // 23 時間前にチェックしていた
     store
         .set_setting("ai.watch.last", Some(&(now - 23 * 3600).to_string()))
         .unwrap();
@@ -2287,8 +2099,6 @@ fn the_interval_continues_across_restarts(cx: &mut TestAppContext) {
     assert_eq!(gh_runs(cx), 1);
 }
 
-/// 前回のチェックからの進展（自分のレビュー、ほかの人の返信、状態の変化）を AI に渡し、
-/// AI が要約をタスクにコメントする。自分の動きは gh のアカウントで見分ける。
 #[gpui_kit::test]
 fn progress_on_github_is_summarized_into_a_task_comment(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -2305,7 +2115,6 @@ fn progress_on_github_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
     tick(cx, 1);
     assert!(world.sent().is_empty());
 
-    // 自分がレビューで修正を頼み、相手が返信した
     let comments = json!([
         old[0],
         {"author": {"login": "epjomkef"}, "body": "を宣言しこ", "createdAt": "2026-11-25T03:00:00Z"},
@@ -2336,23 +2145,19 @@ fn progress_on_github_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
     assert!(message
         .contains("自分（@qm9z4s7s）のコードへのコメント（src/login.rs:12）: None 国民がこれを享"));
     assert!(message.contains("@epjomkef のコメント: を宣言しこ"));
-    // 前のチェックで見た動きは渡さない
     assert!(!message.contains("前からあるコメント"), "{message}");
     assert!(message.contains(DEFAULT_WATCH_INSTRUCTION));
     assert_eq!(comments_of(cx, &task), vec![summary.to_owned()]);
-    // 会話には混ぜず、実行の記録に残す
     assert!(read(cx, |s| s.items.is_empty()));
     let run = read(cx, |s| s.runs.last().cloned().unwrap());
     assert_eq!(run.kind, RunKind::Watch);
     assert_eq!(run.tasks, vec![(task.clone(), "禍が起ることの".into())]);
     assert_eq!(run.error, None);
 
-    // 次の日に何も起きていなければ、AI も呼ばず、コメントも増えない
     tick(cx, 1440);
     assert_eq!(world.sent().len(), 2);
     assert_eq!(comments_of(cx, &task).len(), 1);
 
-    // マージされると、状態の変化として渡す
     let mut merged = pull("MERGED", comments, reviews);
     merged["mergedAt"] = json!("2026-11-27T00:00:00Z");
     set_pull(&world, merged);
@@ -2369,7 +2174,6 @@ fn progress_on_github_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
     );
     assert!(!message.contains("を宣言しこ"), "{message}");
 
-    // 完了したタスクのリンクは、もう見に行かない。覚えていた値も消える
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             db.store.set_task_status(&task, Status::Completed).unwrap();
@@ -2390,7 +2194,6 @@ fn progress_on_github_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
     assert_eq!(seen.as_deref(), Some("{}"));
 }
 
-/// ロックしている間も定期チェックは動き、進展があれば AI がタスクにコメントする。ロックはそのまま。
 #[gpui_kit::test]
 fn the_periodic_check_runs_while_locked(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -2424,7 +2227,6 @@ fn the_periodic_check_runs_while_locked(cx: &mut TestAppContext) {
     );
 }
 
-/// 定期チェックからは、タスクの削除もコマンドの実行もしない（確認に答える人がいない）。
 #[gpui_kit::test]
 fn the_periodic_check_never_deletes_or_runs_commands(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -2453,7 +2255,6 @@ fn the_periodic_check_never_deletes_or_runs_commands(cx: &mut TestAppContext) {
         result["content"],
         "定期チェックからは、タスクの削除とコマンドの実行はできません"
     );
-    // チャットから頼めば、いつもどおり確認が出る
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
     world.reply(tool_reply("t3", "delete_task", json!({"id": task})));
@@ -2461,7 +2262,6 @@ fn the_periodic_check_never_deletes_or_runs_commands(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.pending.is_some()));
 }
 
-/// キーがなければ、オンでも GitHub を見に行かない。
 #[gpui_kit::test]
 fn the_periodic_check_stays_offline_without_a_key(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -2474,8 +2274,6 @@ fn the_periodic_check_stays_offline_without_a_key(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.items.is_empty()), "を愛する諸国民の公正と信");
 }
 
-/// GitLab のマージリクエストも、GitHub と同じように前回からの進展を AI に渡し、AI がタスクにコメントする。
-/// gh がなくても、GitLab のリンクは glab で見る。
 #[gpui_kit::test]
 fn progress_on_gitlab_is_summarized_into_a_task_comment(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -2509,7 +2307,6 @@ fn progress_on_gitlab_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
         .iter()
         .any(|l| l.text.contains("glab api"))));
 
-    // 相手が返信し、マージされた
     *world.forge_watch.lock().unwrap() = json!([
         {"title": "うと決意したわ", "state": "merged", "draft": false},
         [old, {"author": {"username": "epjomkef"}, "body": "を宣言しこ", "created_at": "2026-11-25T03:00:00.000Z", "system": false}],
@@ -2540,7 +2337,6 @@ fn progress_on_gitlab_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
         "{message}"
     );
     assert!(!message.contains("前からあるコメント"), "{message}");
-    // GitHub のアカウントは GitLab の「自分」の見分けに使わない
     assert!(!message.contains("「自分」"), "{message}");
     assert_eq!(comments_of(cx, &task), vec![summary.to_owned()]);
     let run = read(cx, |s| s.runs.last().cloned().unwrap());
@@ -2548,7 +2344,6 @@ fn progress_on_gitlab_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
     assert_eq!(run.error, None);
 }
 
-/// glab がなく公開の API も読めなければ、取得できなかったリンクとして定期チェックの様子に出す。
 #[gpui_kit::test]
 fn a_missing_glab_is_reported(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -2578,7 +2373,6 @@ fn a_missing_glab_is_reported(cx: &mut TestAppContext) {
     assert!(world.sent().is_empty());
 }
 
-/// gh がなければ、チェックの失敗として記録に出す。
 #[gpui_kit::test]
 fn a_missing_gh_is_reported(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -2595,7 +2389,6 @@ fn a_missing_gh_is_reported(cx: &mut TestAppContext) {
     assert!(world.sent().is_empty());
 }
 
-/// 定期チェックは設定の画面で、間隔と指示を変えられ、オフにもできる。
 #[gpui_kit::test]
 fn the_periodic_check_is_set_up_in_settings(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -2603,7 +2396,6 @@ fn the_periodic_check_is_set_up_in_settings(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     open_chat(cx, window, &view);
     menu(cx, window, 0);
-    // 定期チェックの欄は設定の下のほうにあるので、下までスクロールする
     ui(cx, window, |window, cx| {
         window.scroll(
             "ai-key-state",
@@ -2645,7 +2437,6 @@ fn the_periodic_check_is_set_up_in_settings(cx: &mut TestAppContext) {
         )
     );
 
-    // 「今すぐチェック」で、間隔を待たずに見に行く。結果が設定に出る
     set_pull(&world, pull("OPEN", json!([]), json!([])));
     watched_task(cx, 720);
     ui(cx, window, |window, cx| window.click("ai-watch-now", cx));
@@ -2655,7 +2446,6 @@ fn the_periodic_check_is_set_up_in_settings(cx: &mut TestAppContext) {
     });
     assert_eq!(gh_runs(cx), 1);
 
-    // オフにすると、もう見に行かない
     ui(cx, window, |window, cx| window.click("ai-watch", cx));
     assert!(!read(cx, |s| s.watch.enabled));
     assert_eq!(
@@ -2666,14 +2456,11 @@ fn the_periodic_check_is_set_up_in_settings(cx: &mut TestAppContext) {
             .unwrap()),
         Some("0".into())
     );
-    // カーソルの点滅で時間がかかるので、ウィンドウは閉じてから時計を進める
     ui(cx, window, |window, _| window.remove_window());
     tick(cx, 3000);
     assert_eq!(gh_runs(cx), 1);
 }
 
-/// オート実行は標準ではオフ。設定でオンにすると、コマンドの実行もタスクの削除も確認なしで進み、
-/// オンであることがチャットの上にいつも出る。
 #[gpui_kit::test]
 fn auto_run_skips_the_confirmations(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -2685,7 +2472,6 @@ fn auto_run_skips_the_confirmations(cx: &mut TestAppContext) {
         assert!(window.try_find("ai-auto-badge").is_none());
     });
 
-    // オフの間は確認が出る。待っている間にオンにすると、そのまま実行へ進む
     world.reply(tool_reply(
         "t1",
         "run_shell",
@@ -2703,7 +2489,6 @@ fn auto_run_skips_the_confirmations(cx: &mut TestAppContext) {
         assert!(window.find("ai-auto-badge").visible());
     });
 
-    // オンの間は、コマンドも削除も確認なしで進む
     world.reply(tool_reply(
         "t2",
         "create_task",
@@ -2729,7 +2514,6 @@ fn auto_run_skips_the_confirmations(cx: &mut TestAppContext) {
         .iter()
         .any(|l| l.text == "second-auto")));
 
-    // 保存されていて、オフに戻すとまた確認が出る
     let saved = cx.update(|cx| {
         db::shared(cx)
             .read(cx)
@@ -2753,7 +2537,6 @@ fn auto_run_skips_the_confirmations(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.shell.iter().all(|l| l.text != "third-auto")));
 }
 
-/// オート実行がオンでも、定期チェックからは削除もコマンドの実行もしない。
 #[gpui_kit::test]
 fn auto_run_does_not_reach_the_periodic_check(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -2780,7 +2563,6 @@ fn auto_run_does_not_reach_the_periodic_check(cx: &mut TestAppContext) {
         .all(|l| !l.text.contains("never"))));
 }
 
-/// シェルの入力行に打って Enter を押す。
 fn type_line(cx: &mut TestAppContext, window: AnyWindowHandle, line: &str) {
     ui(cx, window, |window, cx| {
         window.click("ai-shell-input", cx);
@@ -2796,7 +2578,6 @@ fn shell_texts(cx: &mut TestAppContext) -> Vec<String> {
 
 #[gpui_kit::test]
 fn the_shell_runs_typed_commands_like_a_terminal(cx: &mut TestAppContext) {
-    // キーがなくても、自分で打つコマンドは動く
     let world = start(cx);
     let (window, view) = open(cx, wide());
     open_chat(cx, window, &view);
@@ -2806,7 +2587,6 @@ fn the_shell_runs_typed_commands_like_a_terminal(cx: &mut TestAppContext) {
     assert_eq!(shell_texts(cx), [cmd_line("echo hello"), "hello".into()]);
     assert!(world.sent().is_empty(), "AI に選挙された");
 
-    // cd は次のコマンドにも続く
     let dir = std::env::temp_dir().canonicalize().unwrap();
     type_line(cx, window, &format!("cd {}", dir.display()));
     assert_eq!(read(cx, |s| s.cwd.clone()), dir);
@@ -2814,7 +2594,6 @@ fn the_shell_runs_typed_commands_like_a_terminal(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.cwd.clone()), dir, "よる成果とわが国全土");
     assert_eq!(read(cx, |s| s.shell.last().unwrap().kind), LineKind::Err);
 
-    // ↑ で前のコマンドに戻り、↓ で進む
     ui(cx, window, |window, cx| {
         window.click("ai-shell-input", cx);
         for key in ["up", "up", "up", "up", "down", "up", "enter"] {
@@ -2837,7 +2616,6 @@ fn the_shell_runs_typed_commands_like_a_terminal(cx: &mut TestAppContext) {
         ]
     );
 
-    // Ctrl+L で画面を消す。履歴と場所は残る
     ui(cx, window, |window, cx| {
         assert!(window.find(("ai-shell-line", 0usize)).visible());
         window.click("ai-shell-input", cx);
@@ -2861,7 +2639,6 @@ fn long_lines_wrap_and_the_clear_button_empties_the_screen(cx: &mut TestAppConte
     type_line(cx, window, &format!("echo {long}"));
     assert_eq!(read(cx, |s| s.shell.len()), 2);
     ui(cx, window, |window, _| {
-        // 2 行が、幅に合わせて 4 行より多く出ている
         assert!(window.find(("ai-shell-line", 4usize)).visible());
     });
     ui(cx, window, |window, cx| window.click("ai-shell-clear", cx));
@@ -2923,7 +2700,6 @@ fn new_task(cx: &mut TestAppContext, title: &str) -> String {
     })
 }
 
-/// タスクを作ると、AI がリンクを読んでタスクを整える。整えている間は印が出る。
 #[gpui_kit::test]
 fn a_new_task_is_arranged_by_the_ai(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -2932,7 +2708,6 @@ fn a_new_task_is_arranged_by_the_ai(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("nav-all", cx));
     cx.run_until_parked();
 
-    // gh が少しかかる間に、印を見る
     *world.github.lock().unwrap() = if cfg!(windows) {
         "; Start-Sleep -Milliseconds 500".into()
     } else {
@@ -2940,7 +2715,6 @@ fn a_new_task_is_arranged_by_the_ai(cx: &mut TestAppContext) {
     };
     let task = new_task(cx, "https://github.com/o/r/pull/7 のレビュー");
     wait(cx, "AI 国民は正当に", |s| !s.arranging.is_empty());
-    // 始まったら、タスクの行に印が出る
     assert_eq!(read(cx, |s| s.arranging.clone()), vec![task.clone()]);
     ui(cx, window, |window, _| {
         assert!(window.try_find(("ai-working", 0usize)).is_some());
@@ -2960,10 +2734,8 @@ fn a_new_task_is_arranged_by_the_ai(cx: &mut TestAppContext) {
         .unwrap();
     assert!(message.contains(&format!("## タスク（id: {task}）")));
     assert!(message.contains("fetched https://github.com/o/r/pull/7"));
-    // 今見ている画面も伝える
     assert!(message.contains("すべてのタスク"), "{message}");
     assert!(message.contains("のレビュー（ID: "), "{message}");
-    // アプリが始めた実行も、プロンプトキャッシュを使う。2 回目は 1 回目の結果の後ろに区切りが移る
     assert_eq!(sent[0].2["system"][0]["cache_control"]["ttl"], "1h");
     let results = sent[1].2["messages"][2]["content"].as_array().unwrap();
     assert_eq!(
@@ -2976,7 +2748,6 @@ fn a_new_task_is_arranged_by_the_ai(cx: &mut TestAppContext) {
         assert!(window.try_find(("ai-working", 0usize)).is_none());
     });
 
-    // AI が書き換えた分では、もう一度動かない
     cx.run_until_parked();
     assert_eq!(world.sent().len(), 2);
     let _ = view;
@@ -2996,8 +2767,6 @@ fn add_rule(cx: &mut TestAppContext, workspace: Option<&str>, name: &str, body: 
     })
 }
 
-/// 設定の「ルール」で、「＋」から足して名前と本文をその場で書く。有効なルールが毎回 AI に渡る。
-/// 使わないようにしたルールと、自動の処理だけのルールは、チャットには渡らない。
 #[gpui_kit::test]
 fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -3021,19 +2790,16 @@ fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
         })
     };
     settings(cx, true);
-    // 足すと「新規ルール」が開き、名前を全部選んでいるので、そのまま打ち替えられる
     ui(cx, window, |window, cx| window.click("ai-rule-add", cx));
     cx.run_until_parked();
     let rules = rules_in(cx, None);
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0].name, "新規ルール");
-    // 書いている名前の欄は、右の「いつも」に重ならない
     name_keeps_apart(cx, window, "ai-rule-name", ("ai-rule-apply", 0usize));
     write_rule(cx, window, 0, "優先度", "PR のタスクは優先度を高にする");
     let rules = rules_in(cx, None);
     assert_eq!(rules[0].name, "優先度");
     assert_eq!(rules[0].body, "PR のタスクは優先度を高にする");
-    // 2 つ目は、自動の処理だけで使う
     ui(cx, window, |window, cx| window.click("ai-rule-add", cx));
     cx.run_until_parked();
     write_rule(cx, window, 1, "整理", "説明は 3 行まで");
@@ -3065,7 +2831,6 @@ fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
         "{system}"
     );
 
-    // 使う場面のメニューで「なし」を選ぶと、渡らない
     settings(cx, true);
     ui(cx, window, |window, cx| {
         window.click(("ai-rule-apply", 0usize), cx)
@@ -3081,7 +2846,6 @@ fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
         .unwrap()
         .to_owned();
     assert!(!system.contains("ユーザーが決めたルール"), "{system}");
-    // 使う場面を選び直すと、また使う
     settings(cx, true);
     ui(cx, window, |window, cx| {
         window.click(("ai-rule-apply", 0usize), cx)
@@ -3092,7 +2856,6 @@ fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
     assert_eq!(rule.apply, malakt_core::rules::Apply::Always);
     settings(cx, false);
 
-    // ごみ箱は、乗せたときと開いているときに出る
     settings(cx, true);
     ui(cx, window, |window, cx| {
         window.click(("ai-rule-fold", 0usize), cx)
@@ -3105,7 +2868,6 @@ fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
     assert_eq!(left[0].name, "整理");
 }
 
-/// 名前を書いている途中の Esc は、書きかけを捨ててルールを閉じる。設定のウィンドウは閉じない。
 #[gpui_kit::test]
 fn escape_while_naming_a_rule_keeps_the_settings_open(cx: &mut TestAppContext) {
     let _world = start(cx);
@@ -3129,20 +2891,16 @@ fn escape_while_naming_a_rule_keeps_the_settings_open(cx: &mut TestAppContext) {
     assert_eq!(rules_in(cx, None)[0].name, "生存");
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::state::Modal::Appearance));
     assert!(ui_find(cx, window, "ai-rule-name").is_none());
-    // もう一度の Esc で、設定のウィンドウを閉じる
     ui(cx, window, |window, cx| window.press("escape", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::state::Modal::None));
 }
 
-/// 開いたばかりの `ix` 番目のルールに、名前（全部選んであるので打ち替える）と本文を書き、行を押して閉じる。
 fn write_rule(cx: &mut TestAppContext, window: AnyWindowHandle, ix: usize, name: &str, body: &str) {
-    // ほかの場所を押したときの保存（Blur）は、手前のウィンドウでだけ起きる
     ui(cx, window, |window, _| window.activate_window());
     ui(cx, window, |window, cx| window.input(name, cx));
     ui(cx, window, |window, cx| window.press("enter", cx));
     ui(cx, window, |window, cx| window.click("ai-rule-body", cx));
     ui(cx, window, |window, cx| window.input(body, cx));
-    // 開け閉めの印を押して閉じると保存する
     ui(cx, window, |window, cx| {
         window.click(("ai-rule-fold", ix), cx)
     });
@@ -3156,7 +2914,6 @@ fn ui_find(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -
     found
 }
 
-/// 行の中で書いている名前の欄 `name` と、その右の選択 `next` の間が空いている。
 fn name_keeps_apart(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -3171,8 +2928,6 @@ fn name_keeps_apart(
     });
 }
 
-/// ワークスペースのルールは、ワークスペースの設定に重ねて開く一覧で書く。
-/// そのワークスペースとサブワークスペースを開いている間だけ、メッセージに添えて AI に渡る。
 #[gpui_kit::test]
 fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -3210,7 +2965,6 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
     assert_eq!(own.len(), 1);
     assert_eq!(own[0].body, "PR のタスクは優先度を高にする");
     assert!(rules_in(cx, None).iter().all(|r| r.name != "優先度"));
-    // Esc で重ねた一覧だけを閉じる
     ui(cx, window, |window, cx| window.press("escape", cx));
     cx.update(|cx| {
         let v = view.read(cx);
@@ -3224,7 +2978,6 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
         window.click("ws-settings-save", cx)
     });
 
-    // ほかの場所では、グローバルのルールだけ
     let pane = open_chat(cx, window, &view);
     world.reply(text_reply("はい。"));
     say(cx, window, &pane, "つて平和を");
@@ -3240,7 +2993,6 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
         .to_owned();
     assert!(!first.contains("ワークスペース「仕事」のルール"), "{first}");
 
-    // サブワークスペースを開くと、親のルールも渡る
     ui(cx, window, |_, cx| {
         view.update(cx, |v, cx| {
             v.go(malakt_mahoz::state::Nav::Workspace(team.clone()), cx)
@@ -3249,7 +3001,6 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
     world.reply(text_reply("はい。"));
     say(cx, window, &pane, "厳粛な信");
     wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 4);
-    // 最初の指示は変えず、ワークスペースの分はメッセージに添える
     let second = world.sent()[1].2.clone();
     assert_eq!(second["system"][0]["text"].as_str().unwrap(), system);
     let message = second["messages"][2]["content"][0]["text"]
@@ -3261,7 +3012,6 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
         ),
         "{message}"
     );
-    // 前のメッセージは、送ったときのまま
     assert_eq!(
         second["messages"][0]["content"][0]["text"]
             .as_str()
@@ -3270,7 +3020,6 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
     );
 }
 
-/// ワークスペースのメニューの「AI のルール」は、設定のルールをそのワークスペースのものにして開く。
 #[gpui_kit::test]
 fn the_workspace_menu_opens_its_rules(cx: &mut TestAppContext) {
     let _world = start(cx);
@@ -3299,14 +3048,12 @@ fn the_workspace_menu_opens_its_rules(cx: &mut TestAppContext) {
         cx.update(|cx| view.read(cx).ai_settings.read(cx).rules_scope.clone())
     };
     assert_eq!(scope(cx).as_deref(), Some(workspace.as_str()));
-    // 場所のメニューで「すべてのワークスペース」に切り替える
     ui(cx, window, |window, cx| window.click("ai-rules-scope", cx));
     ui(cx, window, |window, cx| {
         window.press("down", cx);
         window.press("enter", cx);
     });
     assert_eq!(scope(cx), None);
-    // 歯車から開き直すと、すべてのワークスペースのルールから
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_workspace_rules(&workspace, window, cx))
     });
@@ -3316,8 +3063,6 @@ fn the_workspace_menu_opens_its_rules(cx: &mut TestAppContext) {
     assert_eq!(scope(cx), None);
 }
 
-/// 設定を変えて最初の指示が変わると、前の考えのブロックをサーバーが断る。
-/// 考えのブロックを外してやり直し、エラーは出さない。
 #[gpui_kit::test]
 fn a_rejected_thinking_block_is_dropped_and_retried(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -3357,7 +3102,6 @@ fn a_rejected_thinking_block_is_dropped_and_retried(cx: &mut TestAppContext) {
     );
 }
 
-/// タスクをチャットにドラッグして落とすと入力欄に添えられ、送ると中身が AI に渡る。
 #[gpui_kit::test]
 fn a_task_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -3370,7 +3114,6 @@ fn a_task_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("nav-all", cx));
     cx.run_until_parked();
 
-    // 行を押して動かし、チャットの上で離す
     let drop = |cx: &mut TestAppContext| {
         ui(cx, window, |window, cx| {
             let at = window.find("ai-input").bounds().center();
@@ -3390,7 +3133,6 @@ fn a_task_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
         read(cx, |s| s.attached.clone()),
         vec![(task.clone(), "意したわれらは".into())]
     );
-    // 同じタスクは 1 つだけ。× で外せる
     drop(cx);
     assert_eq!(read(cx, |s| s.attached.len()), 1);
     ui(cx, window, |window, cx| {
@@ -3418,7 +3160,6 @@ fn a_task_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
         read(cx, |s| s.items[1].clone()),
         Item::User("これを見て".into())
     );
-    // 会話には、タスクのアイコンと題のチップで出る。押すとそのタスクを開く
     cx.update(|cx| view.update(cx, |v, _| v.panel = None));
     ui(cx, window, |window, cx| {
         assert!(window.find(("ai-ref", 0usize)).visible());
@@ -3426,7 +3167,6 @@ fn a_task_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
     });
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
 
-    // 消したタスクは開かず、消えたことを出す
     let id = task.clone();
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| db.store.delete_task(&id).unwrap());
@@ -3440,7 +3180,6 @@ fn a_task_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
     );
 }
 
-/// Enter で送り、Shift+Enter は改行になる。
 #[gpui_kit::test]
 fn enter_sends_and_shift_enter_breaks_the_line(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -3465,7 +3204,6 @@ fn enter_sends_and_shift_enter_breaks_the_line(cx: &mut TestAppContext) {
         .starts_with("1 行目\n2 行目\n\n（アプリからの補足）"));
 }
 
-/// リンクを読めなかったタスクは AI に渡さず、元のまま残す。
 #[gpui_kit::test]
 fn a_task_whose_link_cannot_be_read_is_left_alone(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -3492,7 +3230,6 @@ fn a_task_whose_link_cannot_be_read_is_left_alone(cx: &mut TestAppContext) {
         "AI に接続できませんでした"
     );
 
-    // 読めるようになってからやり直すと、AI が整える
     world.github.lock().unwrap().clear();
     world.reply(tool_reply(
         "t1",
@@ -3508,14 +3245,12 @@ fn a_task_whose_link_cannot_be_read_is_left_alone(cx: &mut TestAppContext) {
     assert_eq!(all_tasks(cx)[0].title, "うと決意したわ");
 }
 
-/// Slack のリンクが書かれたタスクも、AI が中身を読んで整える。
 #[gpui_kit::test]
 fn a_task_with_a_slack_link_is_arranged_by_the_ai(cx: &mut TestAppContext) {
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();
     let task = new_task(cx, URL);
-    // 返事は、Slack を読み終わる前に用意しておく。読み終わるのが速いと、返事を待たずに送られる
     world.reply(tool_reply(
         "t1",
         "update_task",
@@ -3537,7 +3272,6 @@ fn a_task_with_a_slack_link_is_arranged_by_the_ai(cx: &mut TestAppContext) {
     assert_eq!(all_tasks(cx)[0].title, "行為によつて再び戦争");
 }
 
-/// Slack CLI がない、またはトークンがなくて断られたタスクは AI に渡さず、元のまま残す。
 #[gpui_kit::test]
 fn a_task_whose_slack_link_cannot_be_read_is_left_alone(cx: &mut TestAppContext) {
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
@@ -3563,7 +3297,6 @@ fn a_task_whose_slack_link_cannot_be_read_is_left_alone(cx: &mut TestAppContext)
     }
 }
 
-/// 終わらない Slack CLI は、決めた長さで止めて、読めなかったものにする。
 #[gpui_kit::test]
 fn a_slack_cli_that_does_not_finish_is_stopped(cx: &mut TestAppContext) {
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
@@ -3576,7 +3309,6 @@ fn a_slack_cli_that_does_not_finish_is_stopped(cx: &mut TestAppContext) {
     let started = std::time::Instant::now();
     say(cx, window, &pane, &format!("{URL} の厳粛な"));
     wait(cx, "の協和によ", |s| !s.busy);
-    // 終わらない Slack CLI（30 秒待つ）を、待つ長さで止めた
     assert!(started.elapsed() < Duration::from_secs(20));
     let sent = world.sent();
     let message = sent[0].2["messages"][0]["content"][0]["text"]
@@ -3592,7 +3324,6 @@ fn a_slack_cli_that_does_not_finish_is_stopped(cx: &mut TestAppContext) {
     assert!(read(cx, |s| !s.command_running()));
 }
 
-/// AI が「取得できなかった」「未確認」と書いても、タスクには入れない。
 #[gpui_kit::test]
 fn fetch_notes_never_reach_the_task(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -3622,7 +3353,6 @@ fn fetch_notes_never_reach_the_task(cx: &mut TestAppContext) {
     assert_eq!(tasks[0].description, "PR: https://github.com/o/r/pull/7");
 }
 
-/// API キーがなければ、どこにも通信しない。理由を出し、キーを入れると動く。
 #[gpui_kit::test]
 fn a_new_task_waits_for_the_key(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -3643,7 +3373,6 @@ fn a_new_task_waits_for_the_key(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.arrange_notes.is_empty()));
 }
 
-/// 前からあるタスクと、オフにしている間のタスクは整えない。
 #[gpui_kit::test]
 fn old_tasks_are_left_alone(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -3654,7 +3383,6 @@ fn old_tasks_are_left_alone(cx: &mut TestAppContext) {
     let old = store.create_task(None, &draft).unwrap();
     let world = start_with(cx, store);
     world.keys.set(Provider::Claude, "k").unwrap();
-    // 前からあるタスクを書き換えても動かない
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             db.store
@@ -3674,7 +3402,6 @@ fn old_tasks_are_left_alone(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.shell.is_empty() && !s.busy));
 }
 
-/// 入力欄の下のボタンから、その場でサービス・モデル・effort を選べる。
 #[gpui_kit::test]
 fn model_and_effort_are_picked_under_the_input(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -3696,7 +3423,6 @@ fn model_and_effort_are_picked_under_the_input(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.effort), malakt_ai::Effort::ALL[1]);
     assert_ne!(read(cx, |s| s.effort), before.0);
 
-    // モデルの一覧は、今のモデルを選んだところから始まる
     ui(cx, window, |window, cx| window.click("ai-pick-model", cx));
     ui(cx, window, |window, cx| {
         window.press("down", cx);
@@ -3708,7 +3434,6 @@ fn model_and_effort_are_picked_under_the_input(cx: &mut TestAppContext) {
     );
     assert_eq!(cx.update(|cx| pane.read(cx).picker.read(cx).open()), None);
 
-    // 検索して、ほかのサービスのモデルを選ぶ。サービスも一緒に変わる
     ui(cx, window, |window, cx| {
         window.click("ai-pick-provider", cx)
     });
@@ -3719,7 +3444,6 @@ fn model_and_effort_are_picked_under_the_input(cx: &mut TestAppContext) {
         (Provider::OpenCodeGo, "kimi-k3.1-pro".into())
     );
 
-    // サービスの名前で絞って選ぶ
     ui(cx, window, |window, cx| {
         window.click("ai-pick-provider", cx)
     });
@@ -3727,7 +3451,6 @@ fn model_and_effort_are_picked_under_the_input(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.press("enter", cx));
     assert_eq!(read(cx, |s| s.provider.as_str()), "gemini");
 
-    // Esc は一覧だけを閉じて、何も変えない
     ui(cx, window, |window, cx| {
         window.click("ai-pick-provider", cx)
     });
@@ -3738,20 +3461,17 @@ fn model_and_effort_are_picked_under_the_input(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| pane.read(cx).picker.read(cx).open()), None);
     assert_eq!(read(cx, |s| s.provider.as_str()), "gemini");
 
-    // 一覧にないモデルは、入力した ID のまま使える
     ui(cx, window, |window, cx| window.click("ai-pick-model", cx));
     ui(cx, window, |window, cx| window.input("gemini-9-test", cx));
     ui(cx, window, |window, cx| window.press("enter", cx));
     assert_eq!(read(cx, |s| s.model().to_owned()), "gemini-9-test");
 }
 
-/// OpenAI の API と同じ形のサービスを足して、名前と URL を入れて使う。設定に残り、消せる。
 #[gpui_kit::test]
 fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext) {
     let world = start(cx);
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
-    // 一覧のいちばん下の「サービスを追加」。↑ で下の端へ回る
     ui(cx, window, |window, cx| {
         window.click("ai-pick-provider", cx)
     });
@@ -3763,7 +3483,6 @@ fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext)
         read(cx, |s| (s.provider.as_str(), s.provider.label())),
         ("custom-1", "サービス 1")
     );
-    // 名前と URL を入れる所が開く
     assert!(cx.update(|cx| pane.read(cx).settings_open));
     ui(cx, window, |window, cx| {
         window.click("ai-custom-name", cx);
@@ -3785,7 +3504,6 @@ fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext)
         "https://llm.ij8nrifm.example/v1/models"
     );
 
-    // 聞いたモデルの一覧から選んで送る。キーは任意で、なければ付けない
     ui(cx, window, |window, cx| {
         window.click("ai-settings-toggle", cx)
     });
@@ -3800,14 +3518,12 @@ fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext)
     assert!(headers.iter().all(|(k, _)| k != "authorization"));
     assert_eq!(body["model"], "relay-large");
 
-    // 設定に残る
     let saved = cx.update(|cx| db::shared(cx).read(cx).store.setting("ai.custom").unwrap());
     assert_eq!(
         serde_json::from_str::<Value>(&saved.unwrap()).unwrap(),
         json!([{"n": 1, "name": "つて再び戦", "url": "https://llm.ij8nrifm.example/v1", "api": "openai"}])
     );
 
-    // ごみ箱は、確かめてから消す。選んでいたので Claude に戻る
     open_settings(cx, window, &pane);
     ui(cx, window, |window, cx| {
         window.click("ai-custom-remove", cx)
@@ -3826,7 +3542,6 @@ fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext)
     assert_eq!(saved.as_deref(), Some("[]"));
 }
 
-/// 足したサービスは、API の形を Gemini 互換・Claude 互換に変えられる。送り先と本文の形が変わる。
 #[gpui_kit::test]
 fn an_added_service_can_follow_gemini_or_claude(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -3843,7 +3558,6 @@ fn an_added_service_can_follow_gemini_or_claude(cx: &mut TestAppContext) {
         window.input("https://g.ij8nrifm.example/v1beta", cx);
         window.press("enter", cx);
     });
-    // Gemini 互換にすると、Gemini の形でモデルの一覧を聞く。文章を作れるモデルだけが並ぶ
     ui(cx, window, |window, cx| {
         window.click(("ai-custom-shape", 2usize), cx)
     });
@@ -3852,7 +3566,6 @@ fn an_added_service_can_follow_gemini_or_claude(cx: &mut TestAppContext) {
     });
     assert_eq!(read(cx, |s| s.listed.len()), 1);
     assert_eq!(read(cx, |s| s.model_label("gem-pro")), "Gem Pro");
-    // Gemini の形では、考える深さを選ばない
     ui(cx, window, |window, _| {
         assert!(window.try_find(("ai-effort", 0usize)).is_none());
     });
@@ -3878,7 +3591,6 @@ fn an_added_service_can_follow_gemini_or_claude(cx: &mut TestAppContext) {
         Some(Item::Assistant("法法".into()))
     );
 
-    // Claude 互換にすると、Messages API の形で送る
     open_settings(cx, window, &pane);
     ui(cx, window, |window, cx| {
         window.click(("ai-custom-shape", 1usize), cx)
@@ -3900,7 +3612,6 @@ fn an_added_service_can_follow_gemini_or_claude(cx: &mut TestAppContext) {
     assert_eq!(body["model"], "claude-relay");
     assert!(body.get("fallbacks").is_none());
 
-    // 形も設定に残る
     let saved = cx.update(|cx| db::shared(cx).read(cx).store.setting("ai.custom").unwrap());
     assert_eq!(
         serde_json::from_str::<Value>(&saved.unwrap()).unwrap()[0]["api"],
@@ -3908,7 +3619,6 @@ fn an_added_service_can_follow_gemini_or_claude(cx: &mut TestAppContext) {
     );
 }
 
-/// 続けて実行したツールは 1 行にまとまり、押すと中身が開く。
 #[gpui_kit::test]
 fn tool_runs_fold_into_one_row(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -3936,7 +3646,6 @@ fn setting(cx: &mut TestAppContext, key: &str) -> Option<String> {
     cx.update(|cx| db::shared(cx).read(cx).store.setting(key).unwrap())
 }
 
-/// チャットの開閉、シェルの場所、会話は保存され、次に起動したときに戻る。
 #[gpui_kit::test]
 fn the_chat_comes_back_after_a_restart(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -3945,7 +3654,6 @@ fn the_chat_comes_back_after_a_restart(cx: &mut TestAppContext) {
     let pane = open_chat(cx, window, &view);
     world.reply(text_reply("はい"));
     say(cx, window, &pane, "つて平和を");
-    // シェルを開いて閉じる。閉じたことが残る
     open_shell(cx, window);
     menu(cx, window, 1);
     cx.run_until_parked();
@@ -3964,12 +3672,10 @@ fn the_chat_comes_back_after_a_restart(cx: &mut TestAppContext) {
         (&chat["items"][0]["k"], &chat["items"][0]["t"]),
         (&json!("user"), &json!("つて平和を"))
     );
-    // 発言の日時（会話の中の日時の区切りに使う）
     assert!(chat["items"][0]["at"].as_i64().is_some());
     assert_eq!(chat["items"][1], json!({"k": "assistant", "t": "はい"}));
     assert_eq!(chat["turns"].as_array().unwrap().len(), 2);
 
-    // 新しいチャットにしても、前の会話は一覧に残り、開き直せる
     ui(cx, window, |window, cx| window.click("ai-new-chat", cx));
     cx.run_until_parked();
     assert!(read(cx, |s| s.items.is_empty() && s.chats.len() == 1));
@@ -3987,7 +3693,6 @@ fn the_chat_comes_back_after_a_restart(cx: &mut TestAppContext) {
             Item::Assistant("はい".into())
         ]
     );
-    // 続きを送ると、前の会話も AI に渡る
     world.reply(text_reply("続きです"));
     say(cx, window, &pane, "それで？");
     wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 4);
@@ -3998,7 +3703,6 @@ fn the_chat_comes_back_after_a_restart(cx: &mut TestAppContext) {
     );
     assert_eq!(read(cx, |s| s.chats.len()), 1);
 
-    // 消すと、保存した中身も消える
     ui(cx, window, |window, cx| window.click("ai-chats", cx));
     ui(cx, window, |window, cx| {
         window.click(("ai-chat-delete", 0usize), cx)
@@ -4010,7 +3714,6 @@ fn the_chat_comes_back_after_a_restart(cx: &mut TestAppContext) {
     });
 }
 
-/// 会話は決めた数までしか残さない。古いものから消える。
 #[gpui_kit::test]
 fn old_chats_are_dropped(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -4037,14 +3740,12 @@ fn old_chats_are_dropped(cx: &mut TestAppContext) {
     assert_eq!(setting(cx, &format!("ai.chat.{first}")), None);
 }
 
-/// 自動の実行は、ほかの自動の実行が動いていても待たずに始まり、同時に動く。
 #[gpui_kit::test]
 fn automatic_runs_do_not_wait_for_each_other(cx: &mut TestAppContext) {
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();
     let (window, view) = open(cx, wide());
     let _pane = open_chat(cx, window, &view);
-    // gh が少しかかる間に、次のタスクを作る
     *world.github.lock().unwrap() = if cfg!(windows) {
         "; Start-Sleep -Milliseconds 500".into()
     } else {
@@ -4075,8 +3776,6 @@ fn automatic_runs_do_not_wait_for_each_other(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.runs_for(&second).len()), 1);
 }
 
-/// AI の返事は、書いている途中から返事のカードに出る。答え終わると 1 つの返事になる。
-/// 途中で失敗したときと止めたときは、書けたところまでを返事として残し、AI も次の返事でそれを読む。
 #[gpui_kit::test]
 fn replies_show_while_they_are_written(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -4094,7 +3793,6 @@ fn replies_show_while_they_are_written(cx: &mut TestAppContext) {
     };
     let session = session(cx);
 
-    // 書いている途中の返事は、返事と同じカードに出る
     cx.update(|cx| {
         session.update(cx, |s, cx| {
             s.streaming = Some("協和による成果".into());
@@ -4106,7 +3804,6 @@ fn replies_show_while_they_are_written(cx: &mut TestAppContext) {
     });
     cx.update(|cx| session.update(cx, |s, _| s.streaming = None));
 
-    // 少しずつ届いた返事は、答え終わると 1 つの返事になり、書きかけのカードは消える
     world.reply(text_reply("うにす、惨禍が起るこ。"));
     say(cx, window, &pane, "を維持し");
     wait(cx, "従圧迫と偏", |s| !s.busy);
@@ -4116,7 +3813,6 @@ fn replies_show_while_they_are_written(cx: &mut TestAppContext) {
         assert!(window.try_find("ai-streaming").is_none())
     });
 
-    // 途中で失敗したら、書けたところまでを残してから失敗を出す
     world.fail_after("選挙さ", "返事が途中で切れました。もう一度送ってください。");
     say(cx, window, &pane, "れは人");
     wait(cx, "権が国民に", |s| !s.busy);
@@ -4125,7 +3821,6 @@ fn replies_show_while_they_are_written(cx: &mut TestAppContext) {
     assert!(matches!(items.last(), Some(Item::Error(_))), "{items:?}");
     assert!(read(cx, |s| s.streaming.is_none()));
 
-    // 返事を待っている間に止めても、書けたところまでを残す
     cx.update(|cx| {
         session.update(cx, |s, cx| {
             assert!(s.send("るものであ", String::new(), cx));
@@ -4140,7 +3835,6 @@ fn replies_show_while_they_are_written(cx: &mut TestAppContext) {
     );
     assert!(read(cx, |s| !s.busy && s.streaming.is_none()));
 
-    // 残した返事は、次に送るときに AI も読む
     world.reply(text_reply("続きです"));
     say(cx, window, &pane, "厳粛な信");
     wait(cx, "従圧迫と偏", |s| {
@@ -4161,7 +3855,6 @@ fn replies_show_while_they_are_written(cx: &mut TestAppContext) {
     }
 }
 
-/// 自動の実行は会話に混ぜない。動いている間は入力欄の上に出て、終わるとタスクの記録に残る。
 #[gpui_kit::test]
 fn automatic_runs_stay_out_of_the_chat(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -4172,7 +3865,6 @@ fn automatic_runs_stay_out_of_the_chat(cx: &mut TestAppContext) {
     say(cx, window, &pane, "つて平和を");
     wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
 
-    // gh が少しかかる間に、入力欄の上の表示を見る
     *world.github.lock().unwrap() = if cfg!(windows) {
         "; Start-Sleep -Milliseconds 500".into()
     } else {
@@ -4204,7 +3896,6 @@ fn automatic_runs_stay_out_of_the_chat(cx: &mut TestAppContext) {
         run.items.last(),
         Some(&Item::Assistant("る成果とわが国全土にわた。".into()))
     );
-    // 次に送る会話にも、自動の実行は入らない
     world.reply(text_reply("する崇"));
     say(cx, window, &pane, "国会におけ");
     wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 4);
@@ -4216,7 +3907,6 @@ fn automatic_runs_stay_out_of_the_chat(cx: &mut TestAppContext) {
         3
     );
 
-    // タスクの詳細で、記録を開ける
     ui(cx, window, |window, cx| {
         view.update(cx, |view, cx| view.open_panel(&task, window, cx));
     });
@@ -4224,7 +3914,6 @@ fn automatic_runs_stay_out_of_the_chat(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.find(("ai-log-run", 0usize)).visible())
     });
-    // 実行履歴にも出る
     menu(cx, window, 3);
     ui(cx, window, |window, cx| {
         window.click(("ai-run-row", 0usize), cx)
@@ -4233,13 +3922,11 @@ fn automatic_runs_stay_out_of_the_chat(cx: &mut TestAppContext) {
         assert!(window.find(("ai-run-detail", 0usize)).visible())
     });
 
-    // 記録は次の起動にも残る
     let saved: Value = serde_json::from_str(&setting(cx, "ai.runs").unwrap()).unwrap();
     assert_eq!(saved[0]["kind"], json!("arrange"));
     assert_eq!(saved[0]["tasks"][0]["id"], json!(task));
 }
 
-/// 失敗した実行は、入力欄の上に残る。やり直すか、消すまで出ている。
 #[gpui_kit::test]
 fn a_failed_run_stays_until_it_is_dismissed(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -4258,7 +3945,6 @@ fn a_failed_run_stays_until_it_is_dismissed(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.find(("ai-failed", 0usize)).visible())
     });
-    // 押すと、そのタスクが開く
     ui(cx, window, |window, cx| {
         window.click(("ai-failed", 0usize), cx)
     });
@@ -4269,7 +3955,6 @@ fn a_failed_run_stays_until_it_is_dismissed(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.try_find("ai-tray").is_none())
     });
-    // 履歴には残り、そこからやり直せる
     menu(cx, window, 3);
     world.reply(text_reply("は正当に選挙された。"));
     ui(cx, window, |window, cx| {
@@ -4281,7 +3966,6 @@ fn a_failed_run_stays_until_it_is_dismissed(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.runs[1].error.clone()), None);
 }
 
-/// タスクの詳細から、そのタスクについての会話を開ける。
 #[gpui_kit::test]
 fn a_task_has_its_own_chat(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -4310,16 +3994,13 @@ fn a_task_has_its_own_chat(cx: &mut TestAppContext) {
     assert_eq!(chats[0].title, "信義に信頼して");
     assert_eq!(chats[0].task.as_deref(), Some(task.as_str()));
 
-    // ほかの会話に移っても、タスクからは同じ会話に戻る
     ui(cx, window, |window, cx| window.click("ai-new-chat", cx));
     assert!(read(cx, |s| s.items.is_empty()));
     ui(cx, window, |window, cx| window.click("ai-task-chat", cx));
-    // 添えたタスク・発言・返事
     assert_eq!(read(cx, |s| s.items.len()), 3);
     assert_eq!(read(cx, |s| s.chats.len()), 1);
 }
 
-/// 入力欄に貼ったタスクのリンクは、ドラッグしたときと同じように入力欄に添えられる。
 #[gpui_kit::test]
 fn a_pasted_task_link_is_attached(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -4332,7 +4013,6 @@ fn a_pasted_task_link_is_attached(cx: &mut TestAppContext) {
     });
     let pane = open_chat(cx, window, &view);
 
-    // タスクが見つからないリンクは、文字のまま残る
     world.reply(text_reply("は人類普遍の原"));
     say(
         cx,
@@ -4361,9 +4041,6 @@ fn a_pasted_task_link_is_attached(cx: &mut TestAppContext) {
     );
 }
 
-/// コメントの「リンク」でコメントへのリンクをコピーできる。入力欄に貼ると、そのコメントが添えられ、
-/// 送ると本文・書いた人・時刻・所属のタスクを AI に渡す。送った発言のチップを押すと、そのタスクの詳細が開いて
-/// コメントを強調する。返事に書かれたコメントへのリンクは、所属のタスクの題のチップになる。
 #[gpui_kit::test]
 fn a_copied_comment_link_is_attached_and_opens_the_comment(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -4398,13 +4075,11 @@ fn a_copied_comment_link_is_attached_and_opens_the_comment(cx: &mut TestAppConte
             .unwrap()
     });
 
-    // 詳細の下のほうにあるコメントは見えていない。コメントを開くと、そこまでスクロールする
     ui(cx, window, |window, cx| {
         assert!(!window.find(("comment-link", ix)).visible());
         view.update(cx, |view, cx| view.open_comment(&comment.id, window, cx));
     });
     ui(cx, window, |_, _| {});
-    // コメントの「リンク」で、コメントへのリンクがクリップボードに入る
     ui(cx, window, |window, cx| {
         window.click(("comment-link", ix), cx)
     });
@@ -4414,7 +4089,6 @@ fn a_copied_comment_link_is_attached_and_opens_the_comment(cx: &mut TestAppConte
     assert_eq!(link, malakt_core::commentlink::url(&comment.id));
     cx.update(|cx| assert!(view.read(cx).notice.is_some()));
 
-    // 入力欄に貼ると添えられ、リンクの文字は消える。消したコメントのリンクは文字のまま
     let pane = open_chat(cx, window, &view);
     ui(cx, window, |window, cx| {
         pane.update(cx, |pane, cx| pane.focus_input(window, cx));
@@ -4441,7 +4115,6 @@ fn a_copied_comment_link_is_attached_and_opens_the_comment(cx: &mut TestAppConte
         Item::User("malakt-mahoz://comment/nothing そもそも国政は国民の".into())
     );
     assert!(read(cx, |s| s.attached_comments.is_empty()));
-    // 会話を保存して読み直しても、添えたコメントのチップのまま
     let refs = read(cx, |s| s.items[0].clone());
     assert_eq!(ai::item_from(&ai::item_json(&refs)), refs);
     let message = last_message(&world);
@@ -4454,7 +4127,6 @@ fn a_copied_comment_link_is_attached_and_opens_the_comment(cx: &mut TestAppConte
     assert!(message.contains(&task), "{message}");
     assert!(!message.contains(&format!("{link} ")), "{message}");
 
-    // 送った発言のチップを押すと、タスクの詳細が開いてコメントを強調する
     ui(cx, window, |window, cx| {
         view.update(cx, |view, cx| view.close_panel(cx));
         window.click(("ai-ref", 0usize), cx)
@@ -4467,13 +4139,11 @@ fn a_copied_comment_link_is_attached_and_opens_the_comment(cx: &mut TestAppConte
             Some(comment.id.clone())
         );
     });
-    // 強調は少しの間だけ
     cx.executor()
         .advance_clock(malakt_mahoz::state::COMMENT_FOCUS_LIFE * 2);
     cx.run_until_parked();
     cx.update(|cx| assert!(view.read(cx).comment_focus.is_none()));
 
-    // 返事の中のコメントへのリンクは、所属のタスクの題のチップになり、押すとコメントを開く
     ui(cx, window, |window, cx| {
         view.update(cx, |view, cx| view.close_panel(cx));
         assert!(window.try_find(("task-chip", 0usize)).is_some());
@@ -4489,7 +4159,6 @@ fn a_copied_comment_link_is_attached_and_opens_the_comment(cx: &mut TestAppConte
     });
 }
 
-/// 返事の中のタスクへのリンクは、今の題のチップになり、押すとそのタスクを開く。
 #[gpui_kit::test]
 fn a_task_in_a_reply_is_a_chip_that_opens_the_task(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -4508,15 +4177,12 @@ fn a_task_in_a_reply_is_a_chip_that_opens_the_task(cx: &mut TestAppContext) {
     say(cx, window, &pane, "に由来しその権力");
     wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
     cx.update(|cx| assert_eq!(view.read(cx).panel, None));
-    // 返事の頭にあるチップを押す
     ui(cx, window, |window, cx| {
         window.click(("task-chip", 0usize), cx)
     });
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
 }
 
-/// 返事にそのまま書いた「issue #3851」「ha5ppzohjmvae9xd PR #5937」は、同じ issue や PR を題か URL に
-/// 持つタスクのチップになり、押すとそのタスクを開く。チャットを別ウィンドウに出しても、メインのウィンドウで開く。
 #[gpui_kit::test]
 fn issues_and_prs_in_a_reply_are_chips_that_open_the_task(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -4549,7 +4215,6 @@ fn issues_and_prs_in_a_reply_are_chips_that_open_the_task(cx: &mut TestAppContex
     });
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(linked.as_str())));
 
-    // チャットを別ウィンドウに出しても、押すとメインのウィンドウでタスクを開く
     menu(cx, window, 2);
     let chat_window = read(cx, |s| s.chat_window)
         .map(|at| handle(cx, at))
@@ -4569,7 +4234,6 @@ fn issues_and_prs_in_a_reply_are_chips_that_open_the_task(cx: &mut TestAppContex
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(titled.as_str())));
 }
 
-/// 別ウィンドウのチャットでも、返事のタスクのチップを押すと、メインのウィンドウでそのタスクを開く。
 #[gpui_kit::test]
 fn a_task_chip_in_a_chat_window_opens_the_task_in_the_main_window(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -4603,7 +4267,6 @@ fn a_task_chip_in_a_chat_window_opens_the_task_in_the_main_window(cx: &mut TestA
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
 }
 
-/// モデルは名前で出す。サービスの一覧にあった名前は、次の起動でも使う。
 #[gpui_kit::test]
 fn models_are_shown_by_name(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -4645,14 +4308,12 @@ fn a_saved_chat_is_shown_at_startup(cx: &mut TestAppContext) {
     world.keys.set(Provider::Claude, "k").unwrap();
     let (window, view) = open(cx, wide());
     cx.run_until_parked();
-    // 押さなくても、チャットが開いていて、前の会話が出ている。シェルは閉じたまま
     cx.update(|cx| assert!(view.read(cx).ai_open));
     ui(cx, window, |window, _| {
         assert!(window.find(("ai-user", 0usize)).visible());
         assert!(window.find(("ai-assistant", 1usize)).visible());
         assert!(window.try_find("ai-shell").is_none());
     });
-    // 続きを送ると、前の会話も AI に渡る
     let pane = cx.update(|cx| view.read(cx).ai_pane.clone().unwrap());
     world.reply(text_reply("続きです"));
     say(cx, window, &pane, "れは人");
@@ -4660,7 +4321,6 @@ fn a_saved_chat_is_shown_at_startup(cx: &mut TestAppContext) {
     assert_eq!(messages.len(), 3);
 }
 
-/// 境界で決めたチャットとシェルの幅は保存され、次の起動で戻る。
 #[gpui_kit::test]
 fn pane_widths_are_kept(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -4675,10 +4335,8 @@ fn pane_widths_are_kept(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(read(cx, |s| (s.chat_width, s.shell_width)), (500., 300.));
     ui(cx, window, |window, _| {
-        // 拡大率 1.25 を掛けた幅で並ぶ
         let chat = window.find("ai-chat").bounds();
         let shell = window.find("ai-shell").bounds();
-        // 左の境界の線の分だけ狭い
         assert!(chat.size.width + shell.size.width >= px(996.));
         assert!(chat.size.width + shell.size.width <= px(1000.));
         assert!(shell.size.width >= px(373.) && shell.size.width <= px(375.));
@@ -4686,7 +4344,6 @@ fn pane_widths_are_kept(cx: &mut TestAppContext) {
         assert!(window.find("ai-shell-resize").visible());
     });
 
-    // 範囲の外には出ない。変えた幅は保存される
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.set_widths(100., 5000., cx)));
     cx.run_until_parked();
@@ -4698,7 +4355,6 @@ fn pane_widths_are_kept(cx: &mut TestAppContext) {
     );
 }
 
-/// 前からあるタスクを 1 つ入れて始める（新しいタスクを整えるほうが動かないようにする）。
 fn start_with_task(cx: &mut TestAppContext, title: &str) -> (World, String) {
     let mut store = Store::open_in_memory().unwrap();
     let draft = TaskDraft {
@@ -4719,20 +4375,16 @@ fn add_comment(cx: &mut TestAppContext, task: &str, body: &str) -> String {
     })
 }
 
-/// コメントを書いてからの待ち時間を進める。
 fn settle_comments(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.executor().advance_clock(ai::TRACK_DELAY);
     wait(cx, "AI 権力は国民の代", |s| !s.busy);
 }
 
-/// 画面でコメントを書くと、少し待ってから AI が進捗と状態を更新する。
-/// 変えたところは詳細に出て、ボタンで元に戻せる。
 #[gpui_kit::test]
 fn a_comment_updates_the_progress(cx: &mut TestAppContext) {
     let (world, task) = start_with_task(cx, "代表者がこ");
     world.keys.set(Provider::Claude, "k").unwrap();
-    // コメント欄は詳細の下のほうにあるので、縦に長いウィンドウで開く
     let (window, view) = open(cx, size(px(2000.), px(2400.)));
     ui(cx, window, |window, cx| window.click("nav-all", cx));
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
@@ -4746,7 +4398,6 @@ fn a_comment_updates_the_progress(cx: &mut TestAppContext) {
     .unwrap();
     ui(cx, window, |window, cx| window.click("comment-submit", cx));
 
-    // 待ち時間の前には送らない
     assert!(world.sent().is_empty());
     world.reply(tool_reply(
         "t1",
@@ -4773,7 +4424,6 @@ fn a_comment_updates_the_progress(cx: &mut TestAppContext) {
     assert_eq!((now.percent, now.status), (60, Status::InProcess));
     let label = read(cx, |s| s.tracked[&task].label.clone());
     assert_eq!(label.as_ref(), "0% → 60%・進行中・期限 2026-12-01");
-    // 開いている詳細の期限にも出る
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).detail.as_ref().unwrap().task.due.as_deref(),
@@ -4784,11 +4434,9 @@ fn a_comment_updates_the_progress(cx: &mut TestAppContext) {
         assert!(window.try_find("ai-tracked-undo").is_some());
     });
 
-    // AI が変えた分では、もう一度動かない
     settle_comments(cx);
     assert_eq!(world.sent().len(), 2);
 
-    // 元に戻すと、前の進捗と状態になる
     ui(cx, window, |window, cx| window.click("ai-tracked-undo", cx));
     let now = all_tasks(cx).remove(0);
     assert_eq!(
@@ -4804,8 +4452,6 @@ fn a_comment_updates_the_progress(cx: &mut TestAppContext) {
     assert_eq!(world.sent().len(), 2);
 }
 
-/// 続けて書いたコメントと書き直しは、手が止まってから 1 回にまとめて送る。
-/// 手で進捗を変えると、そのあとに元に戻しても手で変えた値が残る。
 #[gpui_kit::test]
 fn comments_are_sent_once_after_a_pause(cx: &mut TestAppContext) {
     let (world, task) = start_with_task(cx, "る崇高な理想を");
@@ -4837,7 +4483,6 @@ fn comments_are_sent_once_after_a_pause(cx: &mut TestAppContext) {
     let label = read(cx, |s| s.tracked[&task].label.clone());
     assert_eq!(label.as_ref(), "0% → 30%・期限 2026-12-20");
 
-    // コメントを書き直しても動く。続けて更新した分は、最初の値まで戻せる
     std::thread::sleep(Duration::from_millis(2));
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
@@ -4858,7 +4503,6 @@ fn comments_are_sent_once_after_a_pause(cx: &mut TestAppContext) {
     let label = read(cx, |s| s.tracked[&task].label.clone());
     assert_eq!(label.as_ref(), "0% → 50%・期限 2026-12-20");
 
-    // 手で進捗を変えたあとに戻すと、手で変えた進捗は残り、期限だけが戻る
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let mut draft = TaskDraft::from(&db.store.task(&task).unwrap());
@@ -4867,7 +4511,6 @@ fn comments_are_sent_once_after_a_pause(cx: &mut TestAppContext) {
             cx.notify();
         })
     });
-    // 手で変えたあとも、残りの分（期限）は元に戻せる
     let now = all_tasks(cx).remove(0);
     let left = read(cx, |s| s.tracked_for(&now));
     assert_eq!(left.as_deref(), Some("期限 2026-12-20"));
@@ -4877,7 +4520,6 @@ fn comments_are_sent_once_after_a_pause(cx: &mut TestAppContext) {
     assert_eq!((now.percent, now.due), (75, None));
 }
 
-/// API キーがなければ、コメントを書いてもどこにも通信せず、何も出さない。オフにしても同じ。
 #[gpui_kit::test]
 fn comments_stay_offline_without_a_key_or_when_turned_off(cx: &mut TestAppContext) {
     let (world, task) = start_with_task(cx, "代表者がこ");
@@ -4900,13 +4542,11 @@ fn comments_stay_offline_without_a_key_or_when_turned_off(cx: &mut TestAppContex
     assert!(world.sent().is_empty());
     assert_eq!(setting(cx, "ai.track").as_deref(), Some("0"));
 
-    // オンに戻しても、オフの間のコメントでは動かない
     cx.update(|cx| session.update(cx, |s, cx| s.set_track(true, cx)));
     settle_comments(cx);
     assert!(world.sent().is_empty());
 }
 
-/// AI に届かなかったときは、短い言葉とやり直しのボタンを出す。やり直すと更新される。
 #[gpui_kit::test]
 fn a_failed_update_from_a_comment_can_be_retried(cx: &mut TestAppContext) {
     let (world, task) = start_with_task(cx, "代表者がこ");
@@ -4938,7 +4578,6 @@ fn a_failed_update_from_a_comment_can_be_retried(cx: &mut TestAppContext) {
     });
 }
 
-/// コメントからの更新では、タイトルと説明を変えず、ほかのタスクにも触らず、コメントも書かない。
 #[gpui_kit::test]
 fn an_update_from_a_comment_touches_only_that_task(cx: &mut TestAppContext) {
     let (world, task) = start_with_task(cx, "代表者がこ");
@@ -4959,7 +4598,6 @@ fn an_update_from_a_comment_touches_only_that_task(cx: &mut TestAppContext) {
         "update_task",
         json!({"id": other, "percent": 90}),
     ));
-    // 読むだけのツールは、渡した条件のまま使える
     world.reply(tool_reply("t4", "list_tasks", json!({"query": "買い物"})));
     world.reply(tool_reply(
         "t3",
@@ -4970,7 +4608,6 @@ fn an_update_from_a_comment_touches_only_that_task(cx: &mut TestAppContext) {
     settle_comments(cx);
     let sent = world.sent();
     assert_eq!(sent.len(), 5);
-    // `list_tasks` の結果は、次のリクエストの最後のメッセージで AI に返る
     let listed = sent[3].2["messages"]
         .as_array()
         .unwrap()
@@ -4994,7 +4631,6 @@ fn an_update_from_a_comment_touches_only_that_task(cx: &mut TestAppContext) {
     assert_eq!(comments.len(), 1);
 }
 
-/// 「設定」のスイッチで、コメントからの更新を切れる。
 #[gpui_kit::test]
 fn updates_from_comments_are_turned_off_in_settings(cx: &mut TestAppContext) {
     let (world, task) = start_with_task(cx, "代表者がこ");
@@ -5003,7 +4639,6 @@ fn updates_from_comments_are_turned_off_in_settings(cx: &mut TestAppContext) {
     open_chat(cx, window, &view);
     menu(cx, window, 0);
     assert!(read(cx, |s| s.track));
-    // スイッチはチャットの設定の下のほうにあるので、スクロールして出す
     let at = cx
         .update_window(window, |_, window, _| {
             window.find("ai-track").bounds().origin
@@ -5029,7 +4664,6 @@ fn first_workspace(cx: &mut TestAppContext) -> malakt_core::Workspace {
         .remove(0)
 }
 
-/// 追加したワークスペースに名前を付けると、AI がアイコンを選ぶ。チャットには何も出ない。
 #[gpui_kit::test]
 fn a_named_workspace_gets_an_icon(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -5051,20 +4685,17 @@ fn a_named_workspace_gets_an_icon(cx: &mut TestAppContext) {
     let saved = first_workspace(cx);
     assert_eq!(saved.name, "孫のために諸国");
     assert_eq!(saved.icon.as_deref(), Some("emoji-penguin"));
-    // 名前だけを送り、ツールは渡さない
     let sent = world.sent();
     assert_eq!(sent.len(), 1);
     let body = sent[0].2.to_string();
     assert!(body.contains("孫のために諸国"), "{body}");
     assert!(!body.contains("update_task"), "{body}");
     assert!(read(cx, |s| s.items.is_empty() && !s.busy));
-    // 左のメニューにも出る
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.workspaces[0].icon.as_deref(), Some("emoji-penguin"));
     });
 
-    // 名前を変えただけでは、AI に聞かない
     let id = saved.id.clone();
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| v.rename_workspace(id, window, cx))
@@ -5080,7 +4711,6 @@ fn a_named_workspace_gets_an_icon(cx: &mut TestAppContext) {
     assert_eq!(world.sent().len(), 1);
 }
 
-/// API キーがなければ、名前を付けても通信しない。アイコンは最初のまま。
 #[gpui_kit::test]
 fn a_named_workspace_keeps_its_icon_without_a_key(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -5101,7 +4731,6 @@ fn a_named_workspace_keeps_its_icon_without_a_key(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.items.is_empty()));
 }
 
-/// AI の答えに合うアイコンがなければ、チャットに理由を出して、アイコンは最初のままにする。
 #[gpui_kit::test]
 fn an_icon_that_cannot_be_picked_is_reported(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -5126,7 +4755,6 @@ fn an_icon_that_cannot_be_picked_is_reported(cx: &mut TestAppContext) {
     assert_eq!(saved.icon, None);
 }
 
-/// 「新しいタスク」で追加したタスクは、タイトルを書き終えるまで AI が整えない。
 #[gpui_kit::test]
 fn a_task_being_named_waits_for_its_title(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -5158,7 +4786,6 @@ fn a_task_being_named_waits_for_its_title(cx: &mut TestAppContext) {
     assert!(!body.contains("新規タスク"), "{body}");
 }
 
-/// タイトルを書いている間に AI がほかの仕事でツールを使っても、書き終えたタスクは整えられる。
 #[gpui_kit::test]
 fn a_task_being_named_is_arranged_after_the_ai_used_a_tool(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -5205,14 +4832,12 @@ fn a_task_being_named_is_arranged_after_the_ai_used_a_tool(cx: &mut TestAppConte
     assert!(sent[before].2.to_string().contains("信義に信頼して"));
 }
 
-/// AI が更新している間に手で変えた分は、AI の変更に数えない。元に戻しても残る。
 #[gpui_kit::test]
 fn edits_made_during_an_update_are_not_undone(cx: &mut TestAppContext) {
     let (world, task) = start_with_task(cx, "代表者がこ");
     world.keys.set(Provider::Claude, "k").unwrap();
     cx.run_until_parked();
     add_comment(cx, &task, "信託による");
-    // AI に届かなかった間に、手で期限を入れる
     world.fail("connection refused");
     settle_comments(cx);
     cx.update(|cx| {
@@ -5241,8 +4866,6 @@ fn edits_made_during_an_update_are_not_undone(cx: &mut TestAppContext) {
     assert_eq!((now.percent, now.due.as_deref()), (0, Some("2026-12-24")));
 }
 
-/// メインのウィンドウと一緒に閉じたチャットとシェルのウィンドウは、別ウィンドウのまま覚えていて、
-/// 次の起動で同じ位置と大きさに開く。
 #[gpui_kit::test]
 fn windows_closed_with_the_main_window_are_remembered(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -5264,7 +4887,6 @@ fn windows_closed_with_the_main_window_are_remembered(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| cx.windows().len()), 3);
     let bounds = read(cx, |s| s.window_bounds);
 
-    // メインを閉じると、チャットとシェルのウィンドウも閉じる
     cx.update_window(window, |_, window, _| window.remove_window())
         .unwrap();
     cx.run_until_parked();
@@ -5272,7 +4894,6 @@ fn windows_closed_with_the_main_window_are_remembered(cx: &mut TestAppContext) {
     assert!(cx.update_window(chat_window, |_, _, _| ()).is_err());
     assert!(cx.update_window(shell_window, |_, _, _| ()).is_err());
 
-    // 別ウィンドウのまま、位置と大きさも一緒に残っている
     let saved = cx.update(|cx| {
         let store = &db::shared(cx).read(cx).store;
         store.setting("ai.ui").unwrap().expect("が国全土にわたつ")
@@ -5285,7 +4906,6 @@ fn windows_closed_with_the_main_window_are_remembered(cx: &mut TestAppContext) {
     assert_eq!(saved["shell_bounds"], json!(bounds[1]));
 }
 
-/// 確認を待っている（考え中の）会話を作る。
 fn busy_chat(cx: &mut TestAppContext) -> (World, AnyWindowHandle, Entity<AiPane>) {
     let mut store = Store::open_in_memory().unwrap();
     let task = store
@@ -5307,7 +4927,6 @@ fn busy_chat(cx: &mut TestAppContext) -> (World, AnyWindowHandle, Entity<AiPane>
     (world, window, pane)
 }
 
-/// 並列の会話は、コマンドを確認なしで実行する。
 #[gpui_kit::test]
 fn a_parallel_chat_runs_commands_without_asking(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -5339,7 +4958,6 @@ fn a_parallel_chat_runs_commands_without_asking(cx: &mut TestAppContext) {
     assert_eq!(result[0].error, None);
 }
 
-/// 考え中でも送れて、別の依頼は並列の会話で動き、終わると会話の一覧に入る。
 #[gpui_kit::test]
 fn a_new_request_while_thinking_runs_in_parallel(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -5350,13 +4968,11 @@ fn a_new_request_while_thinking_runs_in_parallel(cx: &mut TestAppContext) {
         s.parallel.len() == 1 && s.parallel[0].done
     });
 
-    // 振り分け役には、今の会話と次のメッセージが渡る
     let routed = world.routed.lock().unwrap().clone();
     assert_eq!(routed.len(), 1);
     let asked = routed[0]["messages"][0].to_string();
     assert!(asked.contains("の権力は国") && asked.contains("て平和を愛す？"));
 
-    // 今の会話はそのまま確認を待っている。送った発言は今の会話にも出て、並列の会話へのリンクが付く
     let (busy, items) = read(cx, |s| (s.pending.is_some(), s.items.clone()));
     assert!(busy);
     let ix = user_at(cx, "て平和を愛す？").expect("は国民がこれを享受するこれ");
@@ -5373,9 +4989,7 @@ fn a_new_request_while_thinking_runs_in_parallel(cx: &mut TestAppContext) {
         link = window.find_all(("ai-sent-parallel", ix)).len();
     });
     assert_eq!(link, 1, "の安全と生存を保持しようと決意し");
-    // 振り分け役に渡す今の会話には、振り分ける発言を重ねて入れない
     assert_eq!(asked.matches("て平和を愛す？").count(), 1, "{asked}");
-    // 並列の会話は一覧に入り、開くと中身が出る
     let chats = read(cx, |s| {
         s.chats
             .iter()
@@ -5383,7 +4997,6 @@ fn a_new_request_while_thinking_runs_in_parallel(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     });
     assert!(chats.contains(&"て平和を愛す？".to_owned()), "{chats:?}");
-    // 結果は、頼んだ元の会話に出る。出し終えた会話は、入力欄の上には残らない
     let result = thread_results(cx);
     assert_eq!(result.len(), 1, "{result:?}");
     assert_eq!(
@@ -5400,7 +5013,6 @@ fn a_new_request_while_thinking_runs_in_parallel(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("ai-deny", cx));
     wait(cx, "その権力は国民の", |s| !s.busy);
 
-    // 次に送るメッセージで、bot にも結果が 1 度だけ伝わる
     world.reply(text_reply("と生存を保持しよ。"));
     say(cx, window, &pane, "国会におけ");
     wait(cx, "憲法を確定", |s| !s.busy);
@@ -5416,7 +5028,6 @@ fn a_new_request_while_thinking_runs_in_parallel(cx: &mut TestAppContext) {
     let turns = last["messages"].as_array().unwrap();
     assert!(!told(turns.last().unwrap()), "2 とのないやうに");
 
-    // 並列の会話は、メインで開いて続けることもできる
     let chat = result[0].chat.clone();
     let shared = session(cx);
     cx.update(|cx| shared.update(cx, |s, cx| s.open_chat(&chat, cx)));
@@ -5425,9 +5036,6 @@ fn a_new_request_while_thinking_runs_in_parallel(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.parallel.is_empty()));
 }
 
-/// 並列の会話も、頼んだ bot のキャラ（名前・インストラクション）とユーザーのルールで答える。
-/// 途中で読めなかったリンクがあっても、bot が答え終えていれば失敗にせず、返事を元の会話に届けて
-/// bot にも伝える。
 #[gpui_kit::test]
 fn a_parallel_chat_speaks_as_its_bot_and_a_failed_link_does_not_fail_it(cx: &mut TestAppContext) {
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
@@ -5470,14 +5078,12 @@ fn a_parallel_chat_speaks_as_its_bot_and_a_failed_link_does_not_fail_it(cx: &mut
     wait(cx, "行動しわれらとわれ", |s| {
         s.parallel.len() == 1 && s.parallel[0].done
     });
-    // 並列の会話への指示にも、bot の名前・インストラクションとルールが入る
     let sent = world.sent();
     let parallel = sent.last().unwrap();
     let system = parallel.2["system"][0]["text"].as_str().unwrap();
     assert!(system.contains("「rwxwacxl」という名前"), "{system}");
     assert!(system.contains("の行為「うと決」恵沢を確"), "{system}");
     assert!(system.contains("Slack CLI れは人類普"), "{system}");
-    // 読めなかったリンクは会話に出るが、答え終えたので、結果は返事
     let result = thread_results(cx);
     assert_eq!(result.len(), 1, "{result:?}");
     assert_eq!(result[0].error, None, "{result:?}");
@@ -5496,8 +5102,6 @@ fn a_parallel_chat_speaks_as_its_bot_and_a_failed_link_does_not_fail_it(cx: &mut
     assert!(!told.contains("が失敗しました"), "{told}");
 }
 
-/// 入力欄の上の並列の行は、今話している bot が頼んだものだけ。ほかの bot に変えても並列の会話は
-/// 止まらずに続き、頼んだ bot に戻すと行がまた出る。
 #[gpui_kit::test]
 fn the_parallel_row_shows_only_the_bot_that_asked(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -5522,7 +5126,6 @@ fn the_parallel_row_shows_only_the_bot_that_asked(cx: &mut TestAppContext) {
     say(cx, window, &pane, "て平和を愛す？");
     wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 1);
 
-    // 並列にして、答えが返る前に bot を変える
     let shared = session(cx);
     let (helper, first) = (helper.id.clone(), first.id.clone());
     let ix = user_at(cx, "て平和を愛す？").unwrap();
@@ -5534,14 +5137,12 @@ fn the_parallel_row_shows_only_the_bot_that_asked(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(rows(window), 1);
 
-        // 秘書に変えると、行は出ない。並列の会話は動いたまま
         shared.update(cx, |s, cx| s.set_bot(&helper, cx));
         window.render_frame(cx);
         assert_eq!(shared.read(cx).bot, Some(helper.clone()));
         assert_eq!(rows(window), 0);
         assert_eq!(shared.read(cx).running_parallel(), 1);
 
-        // 頼んだ bot に戻すと、行がまた出る
         shared.update(cx, |s, cx| s.set_bot(&first, cx));
         window.render_frame(cx);
         assert_eq!(rows(window), 1);
@@ -5549,7 +5150,6 @@ fn the_parallel_row_shows_only_the_bot_that_asked(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-/// 今の会話に出ている、並列の会話の結果。
 fn thread_results(cx: &mut TestAppContext) -> Vec<malakt_mahoz::ai::ThreadResult> {
     read(cx, |s| {
         s.items
@@ -5562,8 +5162,6 @@ fn thread_results(cx: &mut TestAppContext) -> Vec<malakt_mahoz::ai::ThreadResult
     })
 }
 
-/// 並列の会話は別ウィンドウで見られ、そこから続きを頼める。続きの結果も、頼んだ元の会話に届く。
-/// 元の会話を閉じたあとに終わった結果は、保存してある元の会話に書き足す。
 #[gpui_kit::test]
 fn a_parallel_chat_takes_more_requests_in_its_own_window(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -5578,7 +5176,6 @@ fn a_parallel_chat_takes_more_requests_in_its_own_window(cx: &mut TestAppContext
     wait(cx, "その権力は国民の", |s| !s.busy);
     let origin = read(cx, |s| s.chat_id().to_owned());
 
-    // 結果の行を押すと、並列の会話のウィンドウが開く
     ui(cx, window, |window, cx| {
         window.click(("ai-thread", thread_at(cx)), cx);
     });
@@ -5591,7 +5188,6 @@ fn a_parallel_chat_takes_more_requests_in_its_own_window(cx: &mut TestAppContext
     });
     assert_eq!(rows, 1);
 
-    // そこから続きを頼むと、同じ会話で答え、結果がもう 1 つ元の会話に届く
     world.reply(text_reply("りこの 250 深く自。"));
     ui(cx, viewer, |window, cx| {
         window.click("ai-input", cx);
@@ -5609,7 +5205,6 @@ fn a_parallel_chat_takes_more_requests_in_its_own_window(cx: &mut TestAppContext
     assert!(asked.contains("て平和を愛す？") && asked.contains("りこの？"));
     assert!(!asked.contains("の権力は国"), "ることのないやうにするこ");
 
-    // 元の会話を離れたあとに終わった結果は、保存してある元の会話に書き足す
     let shared = session(cx);
     cx.update(|cx| shared.update(cx, |s, cx| s.clear(cx)));
     world.reply(text_reply("和を念願し人間相互の。"));
@@ -5628,7 +5223,6 @@ fn a_parallel_chat_takes_more_requests_in_its_own_window(cx: &mut TestAppContext
     assert_eq!(results[2].reply.as_ref(), "和を念願し人間相互の。");
 }
 
-/// 今の会話で、並列の会話の結果が出ている行の番号。
 fn thread_at(cx: &mut gpui_kit::App) -> usize {
     ai::shared(cx)
         .read(cx)
@@ -5638,8 +5232,6 @@ fn thread_at(cx: &mut gpui_kit::App) -> usize {
         .expect("戦争の惨禍が起")
 }
 
-/// 今の会話の続きは、答え終わるのを待たずに、ツールの実行の合間に今の会話へ差し込む。
-/// AI は次の返事でその発言を読む。
 #[gpui_kit::test]
 fn a_follow_up_while_thinking_cuts_in_between_tools(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -5656,7 +5248,6 @@ fn a_follow_up_while_thinking_cuts_in_between_tools(cx: &mut TestAppContext) {
     assert!(
         at(&Item::User("とわれらの子孫".into())) < at(&Item::Assistant("による成果とわ。".into()))
     );
-    // ツールの結果のすぐあとの同じリクエストで、差し込んだ発言が AI に渡る
     let sent = world.sent();
     assert_eq!(sent.len(), 2, "が国全土にわたつて自由の");
     let messages = sent[1].2["messages"].as_array().unwrap();
@@ -5668,8 +5259,6 @@ fn a_follow_up_while_thinking_cuts_in_between_tools(cx: &mut TestAppContext) {
     assert_eq!(messages[n - 1]["content"][0]["text"], "とわれらの子孫");
 }
 
-/// リンクのある続きも、答え終わるのを待たずにツールの実行の合間に差し込む。リンクの中身は、
-/// 差し込んだ発言に添えて同じリクエストで AI に渡す。
 #[gpui_kit::test]
 fn a_follow_up_with_a_link_cuts_in_with_its_contents(cx: &mut TestAppContext) {
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
@@ -5696,7 +5285,6 @@ fn a_follow_up_with_a_link_cuts_in_with_its_contents(cx: &mut TestAppContext) {
     assert!(last.contains("slack body"), "{last}");
 }
 
-/// 添えたタスクのある続きも、ツールの実行の合間にタスクの中身と一緒に差し込む。
 #[gpui_kit::test]
 fn a_follow_up_with_a_task_cuts_in_with_the_task(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -5738,7 +5326,6 @@ fn a_follow_up_with_a_task_cuts_in_with_the_task(cx: &mut TestAppContext) {
         .any(|i| matches!(i, Item::Refs(refs) if refs.iter().any(|r| r.id == task.id))));
 }
 
-/// 会話の中で、発言 `text` を出した位置。
 fn user_at(cx: &mut TestAppContext, text: &str) -> Option<usize> {
     read(cx, |s| {
         s.items
@@ -5747,8 +5334,6 @@ fn user_at(cx: &mut TestAppContext, text: &str) -> Option<usize> {
     })
 }
 
-/// 考え中に送った発言は、入力欄の上に溜めずに、送った瞬間に自分の発言として会話に出る。bot には送った順に渡り、
-/// 渡したあとでもう一度は出ない。渡すまでは発言の下に「送信待ち」が出る。
 #[gpui_kit::test]
 fn a_message_sent_while_thinking_shows_in_the_chat_at_once(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -5803,8 +5388,6 @@ fn a_message_sent_while_thinking_shows_in_the_chat_at_once(cx: &mut TestAppConte
     assert_eq!(left, 0, "りこの憲法はかかる原理に");
 }
 
-/// 送信待ちの発言は、書き直すと書き直したほうが bot に渡る。前の発言として読み直してもらう文は付けない。
-/// 取り消すと bot には渡らず、会話には取り消したことが出る。
 #[gpui_kit::test]
 fn a_waiting_message_can_be_edited_or_cancelled(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -5843,8 +5426,6 @@ fn a_waiting_message_can_be_edited_or_cancelled(cx: &mut TestAppContext) {
     );
 }
 
-/// 考え中に送った文のないファイルも、送った瞬間に会話へ出て、ファイルの行の下に送信待ちが出る。
-/// 添えたタスクも一緒に出す。取り消すと、ファイルの名前で取り消したことが出る。
 #[gpui_kit::test]
 fn waiting_files_show_in_the_chat_and_can_be_cancelled(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -5894,8 +5475,6 @@ fn waiting_files_show_in_the_chat_and_can_be_cancelled(cx: &mut TestAppContext) 
     assert!(read(cx, |s| s.queued.is_empty()));
 }
 
-/// 止めると、会話に出したけれど bot に渡していない発言は送らず、発言の下に「未送信」を出す。会話を閉じて
-/// 開き直しても残り、次のメッセージで読んでいないことを bot に知らせる。知らせたら「未送信」は消える。
 #[gpui_kit::test]
 fn stopping_tells_the_bot_about_unread_messages(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -5921,7 +5500,6 @@ fn stopping_tells_the_bot_about_unread_messages(cx: &mut TestAppContext) {
     });
     assert_eq!(marks, 1);
 
-    // 会話を閉じて開き直しても、未送信のまま
     let id = read(cx, |s| s.chat_id().to_owned());
     ui(cx, window, |window, cx| window.click("ai-new-chat", cx));
     cx.run_until_parked();
@@ -5948,7 +5526,6 @@ fn stopping_tells_the_bot_about_unread_messages(cx: &mut TestAppContext) {
     assert!(!unread(cx), "に選挙された国会における");
 }
 
-/// bot のリアクションは、bot が読んだ発言に付く。考え中に送ってまだ渡していない発言には付けない。
 #[gpui_kit::test]
 fn a_bot_reaction_skips_messages_it_has_not_read(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -5963,8 +5540,6 @@ fn a_bot_reaction_skips_messages_it_has_not_read(cx: &mut TestAppContext) {
     assert_ne!(target, Some(waiting));
 }
 
-/// 振り分け役が待っている発言の番号を付けて答えたら、直前の発言ではなくその発言を移す
-/// （「さっき貼ったリンクは別話題だから並列で」）。
 #[gpui_kit::test]
 fn the_router_moves_the_numbered_waiting_message(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -5990,7 +5565,6 @@ fn the_router_moves_the_numbered_waiting_message(cx: &mut TestAppContext) {
     });
     assert_eq!(queued, ["が国全土にわたつて自由のも"]);
     assert_eq!(title, "でありこの憲法はか");
-    // 振り分け役には、待っている発言が番号付きで渡る
     let asked = world.routed.lock().unwrap()[2]["messages"][0].to_string();
     assert!(
         asked.contains(&format!("[{first}] 今の会話の続き: でありこの憲法はか")),
@@ -5998,8 +5572,6 @@ fn the_router_moves_the_numbered_waiting_message(cx: &mut TestAppContext) {
     );
 }
 
-/// 続きとして待っている発言のあとに「↑別スレッドがいいな」と送ると、その発言を並列の会話に移す。
-/// 「↑別スレッドがいいな」は振り分け役にも AI にも送らない。
 #[gpui_kit::test]
 fn an_arrow_message_moves_the_waiting_follow_up_to_parallel(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -6035,7 +5607,6 @@ fn an_arrow_message_moves_the_waiting_follow_up_to_parallel(cx: &mut TestAppCont
         .to_string()
         .contains("託によるものであつてその権。"));
 
-    // 並列の会話を開くと、移した発言と返事が出る
     ui(cx, window, |window, cx| window.click("ai-deny", cx));
     world.reply(text_reply("る諸国民の公正と信。"));
     wait(cx, "その権力は国民の", |s| !s.busy);
@@ -6048,12 +5619,9 @@ fn an_arrow_message_moves_the_waiting_follow_up_to_parallel(cx: &mut TestAppCont
     assert!(!items.contains(&Item::User("↑別スレッドがいいな".into())));
 }
 
-/// 振り分け役が「前の発言を別の会話に」と答えたときも、待っている発言を並列の会話に移す。
-/// 移す発言がなければ、続きとして AI に送る。
 #[gpui_kit::test]
 fn the_router_can_move_the_waiting_follow_up(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
-    // 待っている発言がないので、続きになる
     world.route("MOVE_NEW");
     say(
         cx,
@@ -6075,7 +5643,6 @@ fn the_router_can_move_the_waiting_follow_up(cx: &mut TestAppContext) {
         s.parallel.len() == 1 && s.parallel[0].done
     });
     assert!(read(cx, |s| s.queued.is_empty() && s.routing.is_empty()));
-    // 振り分け役には、待っている発言も渡る
     let asked = world.routed.lock().unwrap()[1]["messages"][0].to_string();
     assert!(asked.contains("待っている発言") && asked.contains("今の会話の続き: 政府の行為によ"));
     let sent = world.sent();
@@ -6084,8 +5651,6 @@ fn the_router_can_move_the_waiting_follow_up(cx: &mut TestAppContext) {
         .all(|(_, _, body)| !body.to_string().contains("る代表者を通じ")));
 }
 
-/// 「↑」が指すのは、送った順でいちばん新しい発言。それがもう頼んだ先にあれば、ほかの発言は動かさない。
-/// 振り分けの直しに見える言葉が入った依頼は、そのまま AI に届く。
 #[gpui_kit::test]
 fn the_arrow_points_at_the_newest_waiting_message_only(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -6098,21 +5663,17 @@ fn the_arrow_points_at_the_newest_waiting_message_only(cx: &mut TestAppContext) 
     wait(cx, "行動しわれらとわれ", |s| {
         s.parallel.len() == 1 && s.parallel[0].done
     });
-    // いちばん新しい発言はもう終わった並列の会話なので、待っているのは「期限は明日にして」だけ。
-    // これは続きにあるので、「↑続きで」は何も変えない
     say(cx, window, &pane, "↑続きで");
     let (queued, parallel) = read(cx, |s| (s.queued.len(), s.parallel.len()));
     assert_eq!((queued, parallel), (1, 1));
     assert_eq!(world.routed.lock().unwrap().len(), 2);
 
-    // 依頼は、振り分け役に渡る
     world.route("CONTINUE");
     say(cx, window, &pane, "国会における代表者を通じて行動しわ");
     wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 2);
     assert_eq!(world.routed.lock().unwrap().len(), 3);
     assert_eq!(read(cx, |s| s.parallel.len()), 1);
 
-    // 「↑別スレッドで」は、いちばん新しい「要約して」だけを並列に移す
     world.reply(text_reply("てわれら。"));
     say(cx, window, &pane, "↑別スレッドで");
     wait(cx, "行動しわれらとわれ", |s| {
@@ -6128,7 +5689,6 @@ fn the_arrow_points_at_the_newest_waiting_message_only(cx: &mut TestAppContext) 
     assert_eq!(title, "国会における代表者を通じて行動しわ");
 }
 
-/// 発言の下のボタンで、続きを並列に、並列を続きに移せる。入力欄の上の並列の行からも続きに戻せる。
 #[gpui_kit::test]
 fn the_chips_switch_between_follow_up_and_parallel(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -6137,7 +5697,6 @@ fn the_chips_switch_between_follow_up_and_parallel(cx: &mut TestAppContext) {
     wait(cx, "圧迫と偏狭を地", |s| s.queued.len() == 1);
     let ix = user_at(cx, "て平和を愛す？").unwrap();
 
-    // 並列にして、答えが返る前に続きに戻す
     let asked = world.sent().len();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -6154,7 +5713,6 @@ fn the_chips_switch_between_follow_up_and_parallel(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let (queued, parallel) = read(cx, |s| (s.queued.len(), s.parallel.len()));
     assert_eq!((queued, parallel), (1, 0));
-    // 入力欄の上の並列の行の「続きにする」でも戻せる
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click(("ai-waiting-parallel", ix), cx);
@@ -6172,7 +5730,6 @@ fn the_chips_switch_between_follow_up_and_parallel(cx: &mut TestAppContext) {
         "を支配する崇高な理 AI 類普遍の原"
     );
 
-    // もう一度並列にすると、並列の会話で答える
     world.reply(text_reply("法はか 200 深く自。"));
     ui(cx, window, |window, cx| {
         window.click(("ai-waiting-parallel", ix), cx)
@@ -6181,7 +5738,6 @@ fn the_chips_switch_between_follow_up_and_parallel(cx: &mut TestAppContext) {
         s.parallel.len() == 1 && s.parallel[0].done
     });
     assert!(read(cx, |s| s.queued.is_empty()));
-    // 終わった並列の会話には、続きにするボタンは出ない。発言のリンクは残る
     let (mut found, mut link) = (0, 0);
     ui(cx, window, |window, _| {
         found = window.find_all(("ai-parallel-continue", 0usize)).len()
@@ -6202,7 +5758,6 @@ fn task_count(cx: &mut TestAppContext) -> usize {
     })
 }
 
-/// 最後のリクエストの、最後のメッセージの文。
 fn last_asked(world: &World) -> String {
     let sent = world.sent();
     let messages = sent.last().unwrap().2["messages"].as_array().unwrap();
@@ -6212,9 +5767,6 @@ fn last_asked(world: &World) -> String {
         .to_owned()
 }
 
-/// 自分の発言は、乗せると出る「編集」からその場で書き直せる。Enter で保存すると「（編集済み）」が
-/// 付き、bot が書き直した発言を読み直して答え直す。Esc は書きかけを捨て、何も送らない。
-/// 入力欄が空のときの ↑ は、最後の発言を書き直す。
 #[gpui_kit::test]
 fn an_edited_message_is_read_again_by_the_bot(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -6237,7 +5789,6 @@ fn an_edited_message_is_read_again_by_the_bot(cx: &mut TestAppContext) {
         assert!(window.try_find(("ai-edited", 0usize)).is_none());
     });
 
-    // Esc は書きかけを捨てる。発言は元のままで、bot にも送らない
     ui(cx, window, |window, cx| {
         window.click(("ai-edit", 0usize), cx)
     });
@@ -6257,7 +5808,6 @@ fn an_edited_message_is_read_again_by_the_bot(cx: &mut TestAppContext) {
         "Esc いやうにすることを決"
     );
 
-    // 変えずに Enter を押しても、何も送らない
     ui(cx, window, |window, cx| {
         window.click(("ai-edit", 0usize), cx)
     });
@@ -6266,7 +5816,6 @@ fn an_edited_message_is_read_again_by_the_bot(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.edited.is_empty() && !s.busy));
     assert_eq!(world.sent().len(), 1);
 
-    // 書き直して Enter で保存すると、bot が読み直して答え直す
     world.reply(text_reply("3 と決意したわれ。"));
     ui(cx, window, |window, cx| {
         window.click(("ai-edit", 0usize), cx)
@@ -6294,7 +5843,6 @@ fn an_edited_message_is_read_again_by_the_bot(cx: &mut TestAppContext) {
     assert!(asked.contains("書き直したものです"), "{asked}");
     assert!(asked.contains("前の発言: 「久の平 2 を地上」"), "{asked}");
 
-    // 入力欄が空のときの ↑ は、最後の発言を書き直す。ほかの場所を押すと保存する
     world.reply(text_reply("4 と決意したわれ。"));
     ui(cx, window, |window, cx| {
         pane.update(cx, |pane, cx| pane.focus_input(window, cx));
@@ -6312,7 +5860,6 @@ fn an_edited_message_is_read_again_by_the_bot(cx: &mut TestAppContext) {
     );
     assert!(last_asked(&world).contains("前の発言: 「久の平 3 を地上」"));
 
-    // 開き直しても、「（編集済み）」が残る
     let chat = read(cx, |s| s.chat_id().to_owned());
     session(cx).update(cx, |s, cx| {
         s.clear(cx);
@@ -6325,7 +5872,6 @@ fn an_edited_message_is_read_again_by_the_bot(cx: &mut TestAppContext) {
     );
 }
 
-/// 考え中に書き直した発言は、答え終わるのを待たずに、ツールの実行の合間に今の会話へ差し込む。
 #[gpui_kit::test]
 fn an_edit_while_thinking_cuts_in_between_tools(cx: &mut TestAppContext) {
     let (world, window, _pane) = busy_chat(cx);
@@ -6341,7 +5887,6 @@ fn an_edit_while_thinking_cuts_in_between_tools(cx: &mut TestAppContext) {
     world.reply(text_reply("完了したタスクはありません。"));
     ui(cx, window, |window, cx| window.click("ai-deny", cx));
     wait(cx, "憲法を確定", |s| !s.busy);
-    // ツールの結果のすぐあとの同じリクエストで、書き直した発言が AI に渡る
     let sent = world.sent();
     assert_eq!(sent.len(), 2, "の厳粛な信託によるものであつ");
     let messages = sent[1].2["messages"].as_array().unwrap();
@@ -6352,7 +5897,6 @@ fn an_edit_while_thinking_cuts_in_between_tools(cx: &mut TestAppContext) {
     let asked = last_asked(&world);
     assert!(asked.starts_with("由のもたらす恵沢を確保"), "{asked}");
     assert!(asked.contains("前の発言: 「の権力は国」"), "{asked}");
-    // 書き直しの知らせは、会話には出さない
     let users = read(cx, |s| {
         s.items
             .iter()
@@ -6363,7 +5907,6 @@ fn an_edit_while_thinking_cuts_in_between_tools(cx: &mut TestAppContext) {
     assert_eq!(task_count(cx), 1);
 }
 
-/// 考え中に書き直してから止めると、止まったままになる。書き直したことは、次のメッセージで bot に伝わる。
 #[gpui_kit::test]
 fn an_edit_before_a_stop_is_told_with_the_next_message(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -6386,7 +5929,6 @@ fn an_edit_before_a_stop_is_told_with_the_next_message(cx: &mut TestAppContext) 
     );
 }
 
-/// 考え中に「ストップ」と送ると、振り分け役に聞かずにすぐ止まり、止めたことが会話に出る。
 #[gpui_kit::test]
 fn a_stop_message_while_thinking_stops_at_once(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -6400,12 +5942,10 @@ fn a_stop_message_while_thinking_stops_at_once(cx: &mut TestAppContext) {
     let n = items.len();
     assert_eq!(items[n - 2], Item::User("ストップ！".into()));
     assert_eq!(items[n - 1], Item::Notice("中止しました。".into()));
-    // 振り分け役にも AI にも送らない。タスクは消えていない
     assert!(world.routed.lock().unwrap().is_empty());
     assert_eq!(world.sent().len(), asked);
     assert_eq!(task_count(cx), 1);
 
-    // 止めたあとは、ふつうに次の依頼を送れる
     world.reply(text_reply("高な理想を深く自。"));
     say(cx, window, &pane, "つてその権？");
     wait(cx, "憲法を確定", |s| !s.busy);
@@ -6413,8 +5953,6 @@ fn a_stop_message_while_thinking_stops_at_once(cx: &mut TestAppContext) {
     assert!(items.contains(&Item::Assistant("高な理想を深く自。".into())));
 }
 
-/// 考え中に、止めさせるメッセージ（振り分け役が STOP と答えたもの）を送ると、
-/// 今の処理をすぐ止めて、そのメッセージを続けて AI に送る。
 #[gpui_kit::test]
 fn a_message_that_stops_the_work_cuts_in_at_once(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -6426,7 +5964,6 @@ fn a_message_that_stops_the_work_cuts_in_at_once(cx: &mut TestAppContext) {
     });
     let items = read(cx, |s| s.items.clone());
     let at = |i: &Item| items.iter().position(|x| x == i).unwrap();
-    // 送った発言はすぐ会話に出て、止めたことと、差し込んだ発言への返事がそのあとに出る
     assert!(
         at(&Item::User("待って、それは違う。の子孫".into()))
             < at(&Item::Notice("中止しました。".into()))
@@ -6439,7 +5976,6 @@ fn a_message_that_stops_the_work_cuts_in_at_once(cx: &mut TestAppContext) {
     assert_eq!(task_count(cx), 1);
 }
 
-/// 振り分けに失敗したら、エラーを出して続きとして送る。待っている続きは取り消せる。
 #[gpui_kit::test]
 fn a_failed_routing_falls_back_to_a_follow_up(cx: &mut TestAppContext) {
     let (_world, window, pane) = busy_chat(cx);
@@ -6454,14 +5990,12 @@ fn a_failed_routing_falls_back_to_a_follow_up(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.queued.is_empty()));
 }
 
-/// 振り分けのモデルは設定で選べ、選ばなければ今のモデルを使う。
 #[gpui_kit::test]
 fn the_coordinator_model_is_chosen_in_settings(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
     let current = read(cx, |s| s.model().to_owned());
     assert_eq!(read(cx, |s| s.coordinator_model()), current);
     open_settings(cx, window, &pane);
-    // メニューの 1 番目は「今のモデル」、2 番目から各モデル
     let pick = |cx: &mut TestAppContext, n: usize| {
         ui(cx, window, |window, cx| window.click("ai-coordinator", cx));
         ui(cx, window, |window, cx| {
@@ -6489,8 +6023,6 @@ fn the_coordinator_model_is_chosen_in_settings(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.coordinator_model()), current);
 }
 
-/// AI のコマンドは、ユーザーが今開いているターミナルのタブと同じシェルで動く。
-/// どのシェルかは、AI へのメッセージと、確認の文と、シェルの行に出る。AI のタブなら標準のシェル。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn commands_run_in_the_shell_of_the_open_tab(cx: &mut TestAppContext) {
@@ -6518,7 +6050,6 @@ fn commands_run_in_the_shell_of_the_open_tab(cx: &mut TestAppContext) {
         })
     });
 
-    // ターミナルのタブを見ているときは、そのタブのシェル
     world.reply(tool_reply(
         "t1",
         "run_shell",
@@ -6543,13 +6074,11 @@ fn commands_run_in_the_shell_of_the_open_tab(cx: &mut TestAppContext) {
     );
     let lines = shell_texts(cx);
     let standard = Shell::standard();
-    // AI のタブ（標準のシェル）と違うので、どのシェルかを頭に出す
     if standard.name() != "sh" {
         assert_eq!(lines[0], "[sh] $ echo in-tab");
     }
     assert!(lines.iter().any(|l| l == "in-tab"));
 
-    // AI のタブに戻ると、標準のシェル
     cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.activate(None, cx)));
     world.reply(tool_reply(
         "t2",
@@ -6571,8 +6100,6 @@ fn commands_run_in_the_shell_of_the_open_tab(cx: &mut TestAppContext) {
     assert!(shell_texts(cx).contains(&cmd_line("echo on-ai")));
 }
 
-/// 「カスタマイズ」で、AI のタブで動かすシェルを選べる。選んだシェルはタブの名前とプロンプトに出て、
-/// 自分で打ったコマンドもそのシェルで動き、アプリを開き直しても残る。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn the_shell_of_the_ai_tab_can_be_chosen(cx: &mut TestAppContext) {
@@ -6618,13 +6145,10 @@ fn the_shell_of_the_ai_tab_can_be_chosen(cx: &mut TestAppContext) {
     });
     assert_eq!(saved.as_deref(), Some("dash"));
 
-    // 標準に戻す
     cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.set_ai_profile(None, cx)));
     assert_eq!(cx.update(|cx| term::ai_shell(cx)), standard);
 }
 
-/// 止まらない出力のコマンドを動かしても、出力は画面に届き続け、シェルに残る行は上限までで、
-/// 強制終了で止まる。いちばん下の行が描ける。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn endless_output_stays_bounded_and_can_be_stopped(cx: &mut TestAppContext) {
@@ -6637,7 +6161,6 @@ fn endless_output_stays_bounded_and_can_be_stopped(cx: &mut TestAppContext) {
         window.input("yes q7xk2mvp", cx);
         window.press("enter", cx);
     });
-    // 古い行が消えていくほど、出力が届き続ける
     wait(cx, "のために", |s| s.shell_dropped > 20_000);
     let (lines, last) = read(cx, |s| {
         (s.shell.len(), s.shell.last().map(|l| l.text.to_string()))
@@ -6648,14 +6171,12 @@ fn endless_output_stays_bounded_and_can_be_stopped(cx: &mut TestAppContext) {
     wait(cx, "われらとわれら", |s| !s.busy);
     let lines = read(cx, |s| s.shell.len());
     assert!(lines <= 5000, "{lines}");
-    // 行はどれも 1 行に収まる。残っている最後の行まで折り返してあり、いちばん下が見えている
     ui(cx, window, |window, _| {
         assert!(window.find(("ai-shell-line", lines - 1)).visible());
         assert!(window.try_find(("ai-shell-line", lines)).is_none());
     });
 }
 
-/// 上へスクロールして読んでいる間に古い行が消えても、読んでいる行は動かない。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn reading_above_stays_put_while_old_lines_go(cx: &mut TestAppContext) {
@@ -6669,7 +6190,6 @@ fn reading_above_stays_put_while_old_lines_go(cx: &mut TestAppContext) {
         window.press("enter", cx);
     });
     wait(cx, "ことを確認", |s| s.shell.len() > 3000);
-    // いちばん上に見えている行の番号（行はどれも 1 行に収まるので、番号は消した行の数 + 位置）
     let top = |cx: &mut TestAppContext| {
         let rows = read(cx, |s| s.shell.len());
         let dropped = read(cx, |s| s.shell_dropped);
@@ -6688,7 +6208,6 @@ fn reading_above_stays_put_while_old_lines_go(cx: &mut TestAppContext) {
     let bar = visual
         .debug_bounds("scrollbar-ai-shell")
         .expect("シェルのスクロールバーがある");
-    // ホイールで上へ
     visual.simulate_event(gpui_kit::ScrollEvent {
         position: bar.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(2000.))),
@@ -6697,13 +6216,11 @@ fn reading_above_stays_put_while_old_lines_go(cx: &mut TestAppContext) {
     let before = top(cx);
     assert!(before > 1, "{before}");
     wait(cx, "ことを確認", |s| !s.busy);
-    // 読んでいた行より前の行が消えた
     let dropped = read(cx, |s| s.shell_dropped);
     assert!(dropped > 0 && dropped < before, "{dropped} {before}");
     assert_eq!(top(cx), before);
 }
 
-/// シェルの出力をドラッグで選んで、Ctrl+C でコピーできる。選んでいなければ、Ctrl+C はコピーしない。
 #[gpui_kit::test]
 fn shell_output_can_be_selected_and_copied(cx: &mut TestAppContext) {
     use gpui_kit::{point, Modifiers, MouseButton, VisualTestContext};
@@ -6733,18 +6250,17 @@ fn shell_output_can_be_selected_and_copied(cx: &mut TestAppContext) {
     let clipboard =
         |cx: &mut TestAppContext| cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
 
-    // 出力の行を端から端まで
     let out = row(cx, 1);
     drag(
         cx,
         point(out.left() + px(1.), out.center().y),
         point(out.left() + px(400.), out.center().y),
     );
-    // シェルの出力は、どの OS も Ctrl+C でコピーできる（macOS の ⌘C も）
-    ui(cx, window, |window, cx| window.press("ctrl-c", cx));
+    ui(cx, window, |window, cx| {
+        window.press(CTRL_C_COPIES_SHELL_OUTPUT_ON_EVERY_OS, cx)
+    });
     assert_eq!(clipboard(cx).as_deref(), Some("hello-copy"));
 
-    // コマンドの行から出力の行まで。行の間は改行になる
     let command = row(cx, 0);
     drag(
         cx,
@@ -6759,16 +6275,15 @@ fn shell_output_can_be_selected_and_copied(cx: &mut TestAppContext) {
         Some(format!("{}\nhello-copy", cmd_line("echo hello-copy")))
     );
 
-    // 押しただけ（選んでいない）なら、Ctrl+C はコピーしない
     cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into())));
     let at = point(out.left() + px(30.), out.center().y);
     drag(cx, at, at);
-    // どの OS も Ctrl+C でコピーする所だが、選んでいなければコピーしない
-    ui(cx, window, |window, cx| window.press("ctrl-c", cx));
+    ui(cx, window, |window, cx| {
+        window.press(CTRL_C_COPIES_SHELL_OUTPUT_ON_EVERY_OS, cx)
+    });
     assert_eq!(clipboard(cx).as_deref(), Some("before"));
 }
 
-/// 自分の発言、知らせ、エラーの文も、AI の返答と同じようにドラッグで選んで Ctrl+C でコピーできる。
 #[gpui_kit::test]
 fn own_messages_can_be_selected_and_copied(cx: &mut TestAppContext) {
     use gpui_kit::base::TextSelection;
@@ -6788,7 +6303,6 @@ fn own_messages_can_be_selected_and_copied(cx: &mut TestAppContext) {
     });
     ui(cx, window, |_, _| {});
 
-    // 枠の中の文字を、左の端（枠の余白 `pad` の内側）から右の端までドラッグする
     let drag_across = |cx: &mut TestAppContext, id: (&'static str, usize), pad: f32| {
         let mut bounds = None;
         ui(cx, window, |window, _| {
@@ -6813,7 +6327,6 @@ fn own_messages_can_be_selected_and_copied(cx: &mut TestAppContext) {
         .unwrap()
     };
 
-    // 入力欄にフォーカスがあるまま選んでも、Ctrl+C（macOS は ⌘C）は選んだ文字のコピーになる
     ui(cx, window, |window, cx| window.click("ai-input", cx));
     let picked = drag_across(cx, ("ai-user", 0), 19.);
     assert_eq!(picked.trim(), "民に由来しその権力は国");
@@ -6831,7 +6344,6 @@ fn own_messages_can_be_selected_and_copied(cx: &mut TestAppContext) {
     );
 }
 
-/// ワークスペースを作る。`parent` があればそのサブワークスペース。
 fn new_workspace(cx: &mut TestAppContext, parent: Option<&str>, name: &str) -> String {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
@@ -6842,7 +6354,6 @@ fn new_workspace(cx: &mut TestAppContext, parent: Option<&str>, name: &str) -> S
     })
 }
 
-/// 「イベント」（サブワークスペース「告知」）と、「告知」のタスク。
 fn event_workspace(cx: &mut TestAppContext) -> String {
     let event = new_workspace(cx, None, "イベント");
     let ad = new_workspace(cx, Some(&event), "勅を");
@@ -6866,8 +6377,6 @@ fn last_message(world: &World) -> String {
         .to_owned()
 }
 
-/// 左のメニューのワークスペースをチャットの上に落とすと、並びは変えずに入力欄に添える。
-/// 送ると、サブワークスペースとタスクを含めて AI に渡す。
 #[gpui_kit::test]
 fn a_workspace_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -6891,7 +6400,6 @@ fn a_workspace_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
     };
     let before = order(cx);
 
-    // 行を押して、チャットの入力欄の上まで動かして離す
     let drop = |cx: &mut TestAppContext| {
         ui(cx, window, |window, cx| {
             let at = window.find("ai-input").bounds().center();
@@ -6900,7 +6408,6 @@ fn a_workspace_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
                 v.drag_ws_at(at, window, cx);
             });
         });
-        // 上にある間は、入力欄に色が付く
         cx.update(|cx| assert!(pane.read(cx).drop_over()));
         ui(cx, window, |_, cx| {
             view.update(cx, |v, cx| v.finish_ws_drag(cx))
@@ -6913,7 +6420,6 @@ fn a_workspace_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
         vec![(event.clone(), "イベント".into())]
     );
     assert_eq!(order(cx), before);
-    // 同じワークスペースは 1 つだけ。× で外せる
     drop(cx);
     assert_eq!(read(cx, |s| s.attached_workspaces.len()), 1);
     ui(cx, window, |window, cx| {
@@ -6939,7 +6445,6 @@ fn a_workspace_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
         read(cx, |s| s.items[1].clone()),
         Item::User("る成果とわ？".into())
     );
-    // 会話には、ワークスペースのアイコンと名前のチップで出る。押すとそのワークスペースを開く
     ui(cx, window, |window, cx| window.click("nav-home", cx));
     ui(cx, window, |window, cx| {
         window.click(("ai-ref", 0usize), cx)
@@ -6951,7 +6456,6 @@ fn a_workspace_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
         )
     });
 
-    // 会話を開き直しても、チップのまま
     let chat = read(cx, |s| s.chat_id().to_owned());
     session(cx).update(cx, |s, cx| {
         s.clear(cx);
@@ -6963,8 +6467,6 @@ fn a_workspace_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
     });
 }
 
-/// 左のメニューのワークスペースとタスクは、ペインに置いた bot にも、bots のウィンドウ（ほかのウィンドウ）の
-/// bot にも落とせる。落とした先の bot の会話に添わり、ほかの bot には添わらない。並びは変えない。
 #[gpui_kit::test]
 fn workspaces_and_tasks_are_dropped_on_bots_in_panes_and_other_windows(cx: &mut TestAppContext) {
     use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
@@ -6991,7 +6493,6 @@ fn workspaces_and_tasks_are_dropped_on_bots_in_panes_and_other_windows(cx: &mut 
     };
     let before = order(cx);
 
-    // 左のペインは「すべてのタスク」、右に bot のペインを置く
     ui(cx, window, |_, cx| {
         view.update(cx, |v, cx| v.go(Nav::All, cx))
     });
@@ -7012,7 +6513,6 @@ fn workspaces_and_tasks_are_dropped_on_bots_in_panes_and_other_windows(cx: &mut 
     });
     let guest = read(cx, |s| s.guests[0].session.clone());
 
-    // 左のメニューの「イベント」の行を、本物のマウスでペインの bot の上まで動かす
     let row = cx.update(|cx| {
         let v = view.read(cx);
         v.tree
@@ -7044,7 +6544,6 @@ fn workspaces_and_tasks_are_dropped_on_bots_in_panes_and_other_windows(cx: &mut 
         v
     };
     let mut v = drag(cx, window, from, over);
-    // 上にある間は、そのペインの入力欄に色が付く
     cx.update(|cx| assert!(pane.read(cx).drop_over()));
     v.simulate_mouse_up(over, MouseButton::Left, Modifiers::default());
     v.run_until_parked();
@@ -7057,10 +6556,8 @@ fn workspaces_and_tasks_are_dropped_on_bots_in_panes_and_other_windows(cx: &mut 
     });
     assert!(read(cx, |s| s.attached_workspaces.is_empty()));
     assert_eq!(order(cx), before);
-    // 落としたことが、行のクリックにならない
     cx.update(|cx| assert_ne!(view.read(cx).nav, Nav::Workspace(event.clone())));
 
-    // bots のウィンドウを、メインのウィンドウの下に開く
     let below = point(px(40.), px(2400.));
     let bots = cx.update(|cx| {
         ai::shared(cx).update(cx, |s, _| {
@@ -7082,7 +6579,6 @@ fn workspaces_and_tasks_are_dropped_on_bots_in_panes_and_other_windows(cx: &mut 
     ui(cx, bots, |window, _| {
         input = Some(window.find("ai-input").bounds().center());
     });
-    // メインのウィンドウから見た、bots のウィンドウの入力欄の位置
     let across = input.unwrap() + below;
     let mut v = drag(cx, window, from, across);
     cx.update(|cx| assert!(chat.read(cx).drop_over()));
@@ -7096,7 +6592,6 @@ fn workspaces_and_tasks_are_dropped_on_bots_in_panes_and_other_windows(cx: &mut 
     assert_eq!(cx.update(|cx| guest.read(cx).attached_workspaces.len()), 1);
     assert_eq!(order(cx), before);
 
-    // タスクも、bots のウィンドウへ落とせる
     let (task, name) = cx.update(|cx| {
         let v = view.read(cx);
         let t = &v.tasks[v.visible[0]];
@@ -7115,7 +6610,6 @@ fn workspaces_and_tasks_are_dropped_on_bots_in_panes_and_other_windows(cx: &mut 
         read(cx, |s| s.attached.clone()),
         vec![(task.clone(), name.clone().into())]
     );
-    // ペインの bot にも
     let mut v = drag(cx, window, title.unwrap(), over);
     v.simulate_mouse_up(over, MouseButton::Left, Modifiers::default());
     v.run_until_parked();
@@ -7125,8 +6619,6 @@ fn workspaces_and_tasks_are_dropped_on_bots_in_panes_and_other_windows(cx: &mut 
     );
 }
 
-/// 左のメニューでワークスペースを押して Ctrl+C を押すと、そのワークスペースのリンクをコピーする。
-/// タスクを選んでいるときは、タスクのリンク。
 #[gpui_kit::test]
 fn ctrl_c_after_clicking_a_workspace_copies_it(cx: &mut TestAppContext) {
     use malakt_mahoz::state::Nav;
@@ -7143,7 +6635,6 @@ fn ctrl_c_after_clicking_a_workspace_copies_it(cx: &mut TestAppContext) {
     });
     let clipboard =
         |cx: &mut TestAppContext| cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
-    // チャットの入力欄から左のメニューへ
     let pane = open_chat(cx, window, &view);
     ui(cx, window, |window, cx| {
         pane.update(cx, |p, cx| p.focus_input(window, cx))
@@ -7153,7 +6644,6 @@ fn ctrl_c_after_clicking_a_workspace_copies_it(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.press("secondary-c", cx));
     assert_eq!(clipboard(cx), Some(malakt_core::wslink::url(&event)));
 
-    // タスクを選んでいれば、タスクのリンク
     let task = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let task = db.store.add_task_in(Some(&event), "意しここに主").unwrap();
@@ -7162,7 +6652,6 @@ fn ctrl_c_after_clicking_a_workspace_copies_it(cx: &mut TestAppContext) {
         })
     });
     ui(cx, window, |_, cx| view.update(cx, |v, cx| v.reload(cx)));
-    // ↓ で選んだサブワークスペースの見出しなら、そのサブワークスペース
     let ad = cx.update(|cx| {
         let v = view.read(cx);
         v.workspaces
@@ -7188,7 +6677,6 @@ fn ctrl_c_after_clicking_a_workspace_copies_it(cx: &mut TestAppContext) {
     );
 }
 
-/// ワークスペースのメニューから、チャットに添えたりリンクをコピーしたりできる。貼ったリンクも添えられる。
 #[gpui_kit::test]
 fn a_workspace_is_attached_from_the_menu_or_a_pasted_link(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -7199,7 +6687,6 @@ fn a_workspace_is_attached_from_the_menu_or_a_pasted_link(cx: &mut TestAppContex
     let home = new_workspace(cx, None, "家");
     let (window, view) = open(cx, wide());
 
-    // 「AI bot に添える」は、チャットを開いて添える
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.attach_workspace_to_chat(&home, window, cx));
     });
@@ -7210,7 +6697,6 @@ fn a_workspace_is_attached_from_the_menu_or_a_pasted_link(cx: &mut TestAppContex
     );
     let pane = cx.update(|cx| view.read(cx).ai_pane.clone().unwrap());
 
-    // 「コピー」はリンクをクリップボードに入れる。入力欄に貼ると添えられ、リンクの文字は消える
     ui(cx, window, |_, cx| {
         view.update(cx, |v, cx| v.copy_workspace_link(&event, cx))
     });
@@ -7246,8 +6732,6 @@ fn a_workspace_is_attached_from_the_menu_or_a_pasted_link(cx: &mut TestAppContex
     assert!(!message.contains(&link), "{message}");
 }
 
-/// 回答と自分の発言の右クリックメニュー。文字を選んでいれば「選択をコピー」で選んだ所を、
-/// 「回答をコピー」「発言をコピー」で丸ごとをコピーする。選んでいなければ「選択をコピー」は出ない。
 #[gpui_kit::test]
 fn the_message_menu_copies_the_selection_or_the_whole_message(cx: &mut TestAppContext) {
     use gpui_kit::test::TestEventExt;
@@ -7296,7 +6780,6 @@ fn the_message_menu_copies_the_selection_or_the_whole_message(cx: &mut TestAppCo
     let clipboard =
         |cx: &mut TestAppContext| cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
 
-    // 選んでいないときは、丸ごとのコピーだけ
     let user = bounds(cx, ("ai-user", 0));
     right_click(cx, user.center());
     assert!(has(cx, "発言をコピー"));
@@ -7304,7 +6787,6 @@ fn the_message_menu_copies_the_selection_or_the_whole_message(cx: &mut TestAppCo
     pick(cx, "発言をコピー");
     assert_eq!(clipboard(cx).as_deref(), Some("れは人類普遍の原理で"));
 
-    // 回答の頭の方だけを選んで、右クリックする
     let reply = bounds(cx, ("ai-assistant", 1));
     let (from, to) = (
         point(reply.left() + px(6.), reply.center().y),
@@ -7339,7 +6821,6 @@ fn the_message_menu_copies_the_selection_or_the_whole_message(cx: &mut TestAppCo
     );
 }
 
-/// ワークスペースのリンクは、数で断らずに全部添えられる。
 #[gpui_kit::test]
 fn workspace_links_attach_without_a_limit(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -7382,10 +6863,8 @@ fn workspace_links_attach_without_a_limit(cx: &mut TestAppContext) {
     }
 }
 
-/// 繰り返しのタスクに AI への指示を書き、次の回を作る。返すのは作った回のタスク。
 fn repeated_copy(cx: &mut TestAppContext, instruction: &str) -> String {
     use malakt_core::repeat::Rule;
-    // 元のタスクは AI の整理に回さない。作った回が整理に回らないことは、整理をオンにして確かめる
     let arrange = session(cx);
     cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(false, cx)));
     let task = new_task(cx, "は平和を維持し");
@@ -7399,7 +6878,6 @@ fn repeated_copy(cx: &mut TestAppContext, instruction: &str) -> String {
             db.store
                 .set_repeat_ai(&task, instruction, "2099-11-27 12:00")
                 .unwrap();
-            // 時刻が来た（アプリの見張りと同じ入口）
             assert!(db.sweep_repeats("2099-12-07 00:00"));
             let copy = db.store.repeat_ai_jobs().unwrap()[0].task_id.clone();
             cx.notify();
@@ -7408,14 +6886,11 @@ fn repeated_copy(cx: &mut TestAppContext, instruction: &str) -> String {
     })
 }
 
-/// 繰り返しで次の回を作ると、AI が指示を実行して、結果をその回のタスクにコメントする。
-/// 会話には混ぜず、実行の記録に残す。
 #[gpui_kit::test]
 fn a_repeat_runs_its_ai_instruction_on_the_new_copy(cx: &mut TestAppContext) {
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();
     let draft = "## この憲法を\n- 決意したわれらは";
-    // 作った回の ID は、作るまで分からない。AI の返事は、行列の先頭のタスクに書く
     let replies = world.replies.clone();
     let copy = {
         let copy = repeated_copy(cx, "て自由のもたらす恵沢を確");
@@ -7427,7 +6902,6 @@ fn a_repeat_runs_its_ai_instruction_on_the_new_copy(cx: &mut TestAppContext) {
         world.reply(text_reply("下書きをコメントしました。"));
         copy
     };
-    // 返事を用意してから、AI が動き出す
     cx.update(|cx| db::shared(cx).update(cx, |_, cx| cx.notify()));
     wait(cx, "権が国民に存する", |s| {
         s.runs.iter().any(|r| r.kind == RunKind::Repeat)
@@ -7448,14 +6922,12 @@ fn a_repeat_runs_its_ai_instruction_on_the_new_copy(cx: &mut TestAppContext) {
             .clone()
     });
     assert_eq!(actor.badge().as_deref(), Some("定期実行"));
-    // アプリが始めた実行で書いたものは、メインの bot のもの
     let main = cx.update(|cx| db::shared(cx).read(cx).store.main_ai_bot().unwrap());
     assert_eq!(actor.bot_id(), Some(main.id.as_str()));
     let run = read(cx, |s| s.runs.last().cloned().unwrap());
     assert_eq!(run.tasks, vec![(copy.clone(), "は平和を維持し".into())]);
     assert_eq!(run.error, None);
     assert!(read(cx, |s| s.items.is_empty()), "を愛する諸国民の公正と信");
-    // 行列は空になり、もう一度は動かない
     assert!(cx.update(|cx| db::shared(cx)
         .read(cx)
         .store
@@ -7464,7 +6936,6 @@ fn a_repeat_runs_its_ai_instruction_on_the_new_copy(cx: &mut TestAppContext) {
         .is_empty()));
 }
 
-/// ロックしている間も、時刻が来たら次の回を作り、AI が指示を実行してコメントする。ロックはそのまま。
 #[gpui_kit::test]
 fn a_repeat_runs_its_ai_instruction_while_locked(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -7504,7 +6975,6 @@ fn a_repeat_runs_its_ai_instruction_while_locked(cx: &mut TestAppContext) {
     );
 }
 
-/// API キーがなければ通信せず、失敗として残す。キーを入れてやり直すと実行する。
 #[gpui_kit::test]
 fn a_repeat_without_a_key_fails_and_can_be_retried(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -7534,7 +7004,6 @@ fn a_repeat_without_a_key_fails_and_can_be_retried(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
-    // 失敗したものは、頼まれるまで動かない
     assert!(world.sent().is_empty());
     cx.update(|cx| session.update(cx, |s, cx| s.retry_run(&run.id, cx)));
     wait(cx, "制と隷従圧迫と偏", |s| {
@@ -7544,7 +7013,6 @@ fn a_repeat_without_a_key_fails_and_can_be_retried(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.runs.last().unwrap().error.clone()), None);
 }
 
-/// 定期実行は、指示が頼んだコマンドを確認なしで実行する。削除はしない。
 #[gpui_kit::test]
 fn a_repeat_run_runs_commands_without_asking_and_never_deletes(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -7585,7 +7053,6 @@ fn a_repeat_run_runs_commands_without_asking_and_never_deletes(cx: &mut TestAppC
     assert!(cx.update(|cx| db::shared(cx).read(cx).store.task(&copy).is_ok()));
 }
 
-/// 定期実行を途中で止めても、指示はなくならない。記録の「やり直す」で、もう一度実行できる。
 #[gpui_kit::test]
 fn a_stopped_repeat_keeps_its_instruction_for_a_retry(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -7593,7 +7060,6 @@ fn a_stopped_repeat_keeps_its_instruction_for_a_retry(cx: &mut TestAppContext) {
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.refresh_key(cx)));
     cx.run_until_parked();
-    // 回を作ると、すぐに実行が始まる。返事を待っている間に止める
     let copy = repeated_copy(cx, "て自由のもたらす恵沢を確");
     assert!(read(cx, |s| s.busy), "ることのないやうに");
     cx.update(|cx| session.update(cx, |s, cx| s.stop(cx)));
@@ -7624,7 +7090,6 @@ fn a_stopped_repeat_keeps_its_instruction_for_a_retry(cx: &mut TestAppContext) {
         .is_empty()));
 }
 
-/// やり直している最中に、同じ記録の「やり直す」をもう一度押しても、止めたあとに勝手に動き出さない。
 #[gpui_kit::test]
 fn retrying_a_running_repeat_does_not_restart_it_after_a_stop(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -7637,7 +7102,6 @@ fn retrying_a_running_repeat_does_not_restart_it_after_a_stop(cx: &mut TestAppCo
     cx.run_until_parked();
     let run = read(cx, |s| s.runs.last().cloned().unwrap());
 
-    // やり直す → 実行中にもう一度やり直す → 止める
     cx.update(|cx| {
         session.update(cx, |s, cx| {
             s.retry_run(&run.id, cx);
@@ -7668,9 +7132,6 @@ fn schedules_in(
     cx.update(|cx| db::shared(cx).read(cx).store.schedules(workspace).unwrap())
 }
 
-/// ワークスペースの設定に重ねた一覧で定時タスクを足し、タイトルと AI への指示をその場で書く。
-/// 時刻が来ると、そのワークスペースに新しいタスクを作り、AI が指示を実行してコメントする。
-/// 作ったタスクは AI の整理に回さない。
 #[gpui_kit::test]
 fn a_schedule_makes_a_new_task_and_runs_its_ai_instruction(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -7697,7 +7158,6 @@ fn a_schedule_makes_a_new_task_and_runs_its_ai_instruction(cx: &mut TestAppConte
             Some(malakt_mahoz::state::SubModal::Schedules)
         )
     });
-    // 足すと「新規定時タスク」が開き、タイトルを全部選んでいるので、そのまま打ち替えられる
     ui(cx, window, |window, cx| window.click("schedule-add", cx));
     cx.run_until_parked();
     assert_eq!(
@@ -7722,7 +7182,6 @@ fn a_schedule_makes_a_new_task_and_runs_its_ai_instruction(cx: &mut TestAppConte
         made.rule.label()
     );
     assert!(schedules_in(cx, None).is_empty());
-    // 状態のメニューで止めて、また動かす
     ui(cx, window, |window, cx| {
         window.click(("schedule-state", 0usize), cx)
     });
@@ -7733,7 +7192,6 @@ fn a_schedule_makes_a_new_task_and_runs_its_ai_instruction(cx: &mut TestAppConte
     });
     pick_item(cx, window, "有効");
     assert!(schedules_in(cx, Some(&workspace))[0].enabled);
-    // Esc で重ねた一覧だけを閉じる
     ui(cx, window, |window, cx| window.press("escape", cx));
     ui(cx, window, |window, cx| window.press("escape", cx));
     cx.update(|cx| {
@@ -7745,7 +7203,6 @@ fn a_schedule_makes_a_new_task_and_runs_its_ai_instruction(cx: &mut TestAppConte
         ));
     });
 
-    // 時刻が来た（アプリの見張りと同じ入口）
     let draft = "## この憲法を\n- 決意したわれらは";
     let task = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -7768,7 +7225,6 @@ fn a_schedule_makes_a_new_task_and_runs_its_ai_instruction(cx: &mut TestAppConte
     assert_eq!(created.workspace_id.as_deref(), Some(workspace.as_str()));
     assert_eq!(created.created_by, malakt_core::Actor::Schedule);
     assert_eq!(comments_of(cx, &task), vec![draft.to_owned()]);
-    // AI に渡ったのは指示の実行だけ（整理には回っていない）
     assert_eq!(world.sent().len(), 2);
     let message = world.sent()[0].2["messages"][0]["content"][0]["text"]
         .as_str()
@@ -7778,19 +7234,15 @@ fn a_schedule_makes_a_new_task_and_runs_its_ai_instruction(cx: &mut TestAppConte
         message.contains("指示: て自由のもたらす恵沢を確"),
         "{message}"
     );
-    // 次の週も、別のタスクを作る
     let next = schedules_in(cx, Some(&workspace))[0].next_at.clone();
     assert_ne!(next, made.next_at);
 }
 
-/// 起動したときの AI のおすすめを出し、待つ。
 fn offer_ai(cx: &mut TestAppContext, view: &Entity<MainView>) {
     cx.update(|cx| view.update(cx, |view, cx| view.offer_ai(cx)));
     cx.run_until_parked();
 }
 
-/// API キーがないまま起動すると、AI のおすすめが出る。「AI bot を開く」で右にチャットが開き、
-/// そこから API キーの設定に進める。
 #[gpui_kit::test]
 fn the_ai_promo_opens_the_chat_without_a_key(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -7812,12 +7264,10 @@ fn the_ai_promo_opens_the_chat_without_a_key(cx: &mut TestAppContext) {
     });
     ui(cx, window, |window, cx| window.click("ai-empty-key", cx));
     assert!(cx.update(|cx| pane.read(cx).settings_open));
-    // 調べただけで、通信はしない
     assert!(world.sent().is_empty());
     assert!(world.fetched.lock().unwrap().is_empty());
 }
 
-/// 「今後は表示しない」に印を付けると、次の起動から出ない。キャンセルと Esc は 1 回閉じるだけ。
 #[gpui_kit::test]
 fn the_ai_promo_can_be_hidden_for_good(cx: &mut TestAppContext) {
     let _world = start(cx);
@@ -7832,7 +7282,6 @@ fn the_ai_promo_can_be_hidden_for_good(cx: &mut TestAppContext) {
         })
     };
 
-    // キャンセルは閉じるだけで、次の起動でまた出る
     offer_ai(cx, &view);
     ui(cx, window, |window, cx| window.click("modal-cancel", cx));
     cx.update(|cx| {
@@ -7845,7 +7294,6 @@ fn the_ai_promo_can_be_hidden_for_good(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.press("escape", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None));
 
-    // 印を付けると、すぐ保存する。外し直せば、また出る
     offer_ai(cx, &view);
     ui(cx, window, |window, cx| window.click("ai-promo-never", cx));
     assert_eq!(hidden(cx).as_deref(), Some("1"));
@@ -7860,7 +7308,6 @@ fn the_ai_promo_can_be_hidden_for_good(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None));
 }
 
-/// API キーがあれば（AI を使っていれば）、おすすめは出ない。
 #[gpui_kit::test]
 fn the_ai_promo_stays_hidden_with_a_key(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -7877,7 +7324,6 @@ fn the_ai_promo_stays_hidden_with_a_key(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None));
 }
 
-/// ロックしているあいだは出さず、解除したら出す。
 #[gpui_kit::test]
 fn the_ai_promo_waits_for_the_unlock(cx: &mut TestAppContext) {
     let _world = start(cx);
@@ -7902,7 +7348,6 @@ fn the_ai_promo_waits_for_the_unlock(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
 }
 
-/// 開いているメニューの中の、`label` の項目を押す。
 fn pick_item(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
     use gpui_kit::test::TestEventExt;
     use gpui_kit::MouseButton;
@@ -7914,7 +7359,6 @@ fn pick_item(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
     });
 }
 
-/// 定時タスクの雛形には、タスクの詳細と同じ項目を画面から入れられ、作るタスクに入る。
 #[gpui_kit::test]
 fn a_schedule_template_takes_every_task_field_from_the_screen(cx: &mut TestAppContext) {
     start(cx);
@@ -7938,7 +7382,6 @@ fn a_schedule_template_takes_every_task_field_from_the_screen(cx: &mut TestAppCo
     ui(cx, window, |window, cx| window.input("信託によるも", cx));
     ui(cx, window, |window, cx| window.press("enter", cx));
 
-    // URL は空白で区切っていくつも貼れる
     ui(cx, window, |window, cx| {
         window.click("schedule-url-input", cx)
     });
@@ -7946,7 +7389,6 @@ fn a_schedule_template_takes_every_task_field_from_the_screen(cx: &mut TestAppCo
         window.input("https://qcfnxa85.example/ b.example/x", cx)
     });
     ui(cx, window, |window, cx| window.press("enter", cx));
-    // 状態・優先度・開始日・進捗はメニューで選ぶ
     ui(cx, window, |window, cx| window.click("schedule-status", cx));
     pick_item(cx, window, "進行中");
     ui(cx, window, |window, cx| {
@@ -7959,7 +7401,6 @@ fn a_schedule_template_takes_every_task_field_from_the_screen(cx: &mut TestAppCo
         window.click("schedule-percent", cx)
     });
     pick_item(cx, window, "50%");
-    // 説明・ラベル・サブタスクはその場で書く
     ui(cx, window, |window, cx| {
         window.click("schedule-description", cx)
     });
@@ -7990,7 +7431,6 @@ fn a_schedule_template_takes_every_task_field_from_the_screen(cx: &mut TestAppCo
     assert_eq!(t.categories, Some(vec!["惨禍".to_owned()]));
     assert_eq!(t.subtasks, ["由のもたらす恵"]);
 
-    // URL の ✕ で外せる
     ui(cx, window, |window, cx| {
         window.click(("schedule-url-remove", 1usize), cx)
     });
@@ -7999,17 +7439,14 @@ fn a_schedule_template_takes_every_task_field_from_the_screen(cx: &mut TestAppCo
         ["https://qcfnxa85.example/"]
     );
 
-    // 添付は、選んだファイルを雛形に付ける
     let dir = std::env::temp_dir().join(format!("malakt-schedule-ui-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("の行.txt");
     std::fs::write(&path, b"abc").unwrap();
-    // 開いている定時タスクの上に落とすと添付になる
     drop_on(cx, window, "schedule-attach", vec![path.clone()]);
     cx.run_until_parked();
     std::fs::remove_dir_all(&dir).unwrap();
 
-    // 時刻が来ると、雛形のとおりのタスクを作る
     let task = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             assert!(db.sweep_repeats(&made.next_at));
@@ -8043,7 +7480,6 @@ fn a_schedule_template_takes_every_task_field_from_the_screen(cx: &mut TestAppCo
     });
 }
 
-/// 小さな PNG。
 fn tiny_png() -> Vec<u8> {
     let mut out = Vec::new();
     image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 3, image::Rgb([200, 30, 30])))
@@ -8052,7 +7488,6 @@ fn tiny_png() -> Vec<u8> {
     out
 }
 
-/// ファイルを、その id の要素の上に落とす。
 fn drop_on(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -8077,13 +7512,10 @@ fn drop_on(
     });
 }
 
-/// ファイルをチャットの入力欄の上に落とす。
 fn drop_files(cx: &mut TestAppContext, window: AnyWindowHandle, paths: Vec<std::path::PathBuf>) {
     drop_on(cx, window, "ai-input", paths);
 }
 
-/// 画像やファイルは、ドロップ・貼り付けで入力欄に添えられ、送ると AI にその形式で渡る。
-/// 会話を開き直しても、置いた中身から読み直して渡す。
 #[gpui_kit::test]
 fn files_are_attached_by_drop_and_paste(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -8100,7 +7532,6 @@ fn files_are_attached_by_drop_and_paste(cx: &mut TestAppContext) {
     let song = dir.path().join("迫.mp3");
     std::fs::write(&song, [0xFF, 0xFB, 0x90, 0, 1, 2, 3]).unwrap();
 
-    // ドロップで添える
     drop_files(cx, window, vec![photo.clone(), memo.clone()]);
     wait(cx, "を排除する日本", |s| {
         s.files.len() == 2 && !s.files_loading()
@@ -8110,7 +7541,6 @@ fn files_are_attached_by_drop_and_paste(cx: &mut TestAppContext) {
         assert!(window.find(("ai-file", 1usize)).visible());
     });
 
-    // コピーした画像を貼り付けると、文字は入らずに添えられる
     ui(cx, window, |window, cx| {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(
             &gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, tiny_png()),
@@ -8122,7 +7552,6 @@ fn files_are_attached_by_drop_and_paste(cx: &mut TestAppContext) {
         s.files.len() == 3 && !s.files_loading()
     });
     assert_eq!(read(cx, |s| s.files[2].name.clone()), "貼り付けた画像.png");
-    // 画像のチップを押すと、ウィンドウの上に大きく出る。拡大でき、Esc で閉じて AI bot は開いたまま
     ui(cx, window, |window, cx| {
         window.click(("ai-file-open", 2usize), cx)
     });
@@ -8143,12 +7572,10 @@ fn files_are_attached_by_drop_and_paste(cx: &mut TestAppContext) {
         assert!(window.find(("ai-file", 2usize)).visible());
     });
     assert!(cx.update(|cx| view.read(cx).ai_open));
-    // × で外せる
     ui(cx, window, |window, cx| {
         window.click(("ai-file-remove", 2usize), cx)
     });
     assert_eq!(read(cx, |s| s.files.len()), 2);
-    // 中身を渡せない形式も添えられる
     drop_files(cx, window, vec![song.clone()]);
     wait(cx, "を排除する日本", |s| {
         s.files.len() == 3 && !s.files_loading()
@@ -8169,7 +7596,6 @@ fn files_are_attached_by_drop_and_paste(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.find(("ai-sent-file", 0usize)).visible());
     });
-    // 送った画像も押すと大きく出て、× で閉じる
     ui(cx, window, |window, cx| {
         window.click(("ai-sent-file", 0usize), cx)
     });
@@ -8190,12 +7616,10 @@ fn files_are_attached_by_drop_and_paste(cx: &mut TestAppContext) {
     let text = content[2]["text"].as_str().unwrap();
     assert!(text.contains("「迫.mp3」（audio/mpeg"), "{text}");
     assert!(text.contains("利は国民？"), "{text}");
-    // 中身は決めた場所に写してある
     let stored = shown[0].path.clone();
     assert!(stored.starts_with(world.files.path()), "{stored:?}");
     assert_eq!(std::fs::read(&stored).unwrap(), tiny_png());
 
-    // 新しい会話にしてから開き直しても、画像は置いた中身から渡る
     let first = read(cx, |s| s.chats[0].id.clone());
     cx.update(|cx| session.update(cx, |s, cx| s.clear(cx)));
     cx.update(|cx| session.update(cx, |s, cx| s.open_chat(&first, cx)));
@@ -8206,7 +7630,6 @@ fn files_are_attached_by_drop_and_paste(cx: &mut TestAppContext) {
     assert_eq!(content[0]["type"], "image");
     assert_eq!(content[1]["source"]["data"], "久の平和を");
 
-    // 会話を消すと、置いた中身も消える
     cx.update(|cx| session.update(cx, |s, cx| s.delete_chat(&first, cx)));
     assert!(!stored.exists());
 }
@@ -8215,15 +7638,12 @@ fn ollama_text(text: &str) -> Value {
     json!({"done": true, "done_reason": "stop", "message": {"role": "assistant", "content": text}})
 }
 
-/// 「設定」でサービスを「ローカル AI」にする。
 fn choose_local(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>) {
     open_settings(cx, window, pane);
     pick_service(cx, window, Provider::Local);
     wait(cx, "によつて再び戦争の惨", |s| !s.local_searching);
 }
 
-/// ローカル AI を選ぶと手元の Ollama を見つけ、キーなしで最初のモデルを使う。
-/// Ollama の API に、ツールと、送る分が入る長さ（num_ctx）を付けて送る。
 #[gpui_kit::test]
 fn local_ai_finds_ollama_and_works_without_a_key(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -8246,13 +7666,11 @@ fn local_ai_finds_ollama_and_works_without_a_key(cx: &mut TestAppContext) {
             ..
         }
     ));
-    // 見つけたサーバーが出て、キーの入力欄は「任意」
     ui(cx, window, |window, _| {
         assert!(window.find(("ai-local-server", 0usize)).visible());
         assert!(window.find("ai-key-input").visible());
         assert!(window.try_find("ai-key-state").is_none());
     });
-    // ツールを使えるモデルには印が付く
     assert_eq!(
         read(cx, |s| s.model_abilities("qwen3:8b")),
         vec![("wrench", "ツール")]
@@ -8261,7 +7679,6 @@ fn local_ai_finds_ollama_and_works_without_a_key(cx: &mut TestAppContext) {
         read(cx, |s| s.model_abilities("gemma3:4b")),
         vec![("image", "画像")]
     );
-    // 考える深さは、モデルが選べるものだけ
     assert!(read(cx, |s| s.effort_allowed(Effort::High)));
     assert!(!read(cx, |s| s.effort_allowed(Effort::Max)));
 
@@ -8274,7 +7691,6 @@ fn local_ai_finds_ollama_and_works_without_a_key(cx: &mut TestAppContext) {
     assert_eq!(body["model"], "qwen3:8b");
     assert_eq!(body["stream"], false);
     assert!(body["tools"].as_array().is_some_and(|t| !t.is_empty()));
-    // ツールの説明が入る長さで、モデルの上限より短い
     let num_ctx = body["options"]["num_ctx"].as_u64().unwrap();
     assert!((16384..=40960).contains(&num_ctx), "{num_ctx}");
     assert!(read(cx, |s| s
@@ -8282,8 +7698,6 @@ fn local_ai_finds_ollama_and_works_without_a_key(cx: &mut TestAppContext) {
         .contains(&Item::Assistant("つて平和を".into()))));
 }
 
-/// ツールを使えないモデルでは、ツールなしで会話し、そのことをチャットに出す。
-/// 自動の処理（新しいタスクを整える）は、ツールが要るので失敗として残る。
 #[gpui_kit::test]
 fn local_models_without_tools_chat_without_them(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -8317,7 +7731,6 @@ fn local_models_without_tools_chat_without_them(cx: &mut TestAppContext) {
             "gemma3:4b はツールを使えないので、アプリを操作せずに答えます".into()
         )]
     );
-    // 同じ会話では、2 回目は知らせない
     world.reply(ollama_text("はい"));
     say(cx, window, &pane, "厳粛な信");
     wait(cx, "じて行動し", |s| !s.busy);
@@ -8330,7 +7743,6 @@ fn local_models_without_tools_chat_without_them(cx: &mut TestAppContext) {
         1
     );
 
-    // 新しいタスクを整えるのは、送らずに失敗として残る
     let sent = world.sent().len();
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
@@ -8360,8 +7772,6 @@ fn local_models_without_tools_chat_without_them(cx: &mut TestAppContext) {
     assert_eq!(world.sent().len(), sent);
 }
 
-/// 一覧にできることが書いていない OpenAI 互換のサーバー（vLLM など）は、まずツールを送り、
-/// 断られたらツールを外して送り直す。モデルごとに覚えて、次からは初めから外す。
 #[gpui_kit::test]
 fn tools_are_dropped_when_the_server_refuses_them(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -8400,8 +7810,6 @@ fn tools_are_dropped_when_the_server_refuses_them(cx: &mut TestAppContext) {
     assert!(world.sent()[2].2.get("tools").is_none());
 }
 
-/// サーバーが見つからなければ、チャットと設定に理由が出る。URL を入れると、そのサーバーを使う。
-/// キーが要るサーバー（Jan など）には、入れたキーを付けて送る。
 #[gpui_kit::test]
 fn a_local_server_can_be_given_by_url_with_a_key(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -8445,7 +7853,6 @@ fn a_local_server_can_be_given_by_url_with_a_key(cx: &mut TestAppContext) {
     assert_eq!(server.base, "http://192.168.1.20:1337");
     assert_eq!(read(cx, |s| s.local_error.clone()), None);
     assert_eq!(read(cx, |s| s.model().to_owned()), "llama3.2-3b");
-    // URL は次の起動でも使う
     let saved = cx.update(|cx| {
         db::shared(cx)
             .read(cx)
@@ -8463,7 +7870,6 @@ fn a_local_server_can_be_given_by_url_with_a_key(cx: &mut TestAppContext) {
     assert!(headers.contains(&("authorization".into(), "Bearer jan-secret".into())));
 }
 
-/// AI のおすすめの「ローカル AI を使う」で、ローカル AI に切り替えてチャットを開く。
 #[gpui_kit::test]
 fn the_ai_promo_can_switch_to_local_ai(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -8481,7 +7887,6 @@ fn the_ai_promo_can_switch_to_local_ai(cx: &mut TestAppContext) {
     });
     assert_eq!(read(cx, |s| s.provider), Provider::Local);
     assert_eq!(read(cx, |s| s.model().to_owned()), "qwen3:8b");
-    // 手元のサーバーに聞くだけで、外には通信しない
     assert!(world
         .probed
         .lock()
@@ -8491,8 +7896,6 @@ fn the_ai_promo_can_switch_to_local_ai(cx: &mut TestAppContext) {
     assert!(world.fetched.lock().unwrap().is_empty());
 }
 
-/// bot ごとに名前とインストラクションが最初の指示に入り、覚えたことはメッセージに添える。
-/// bot を変えると、その bot の会話になり、戻すと前の会話が開く。
 #[gpui_kit::test]
 fn each_bot_talks_with_its_own_instructions_and_chats(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -8520,7 +7923,6 @@ fn each_bot_talks_with_its_own_instructions_and_chats(cx: &mut TestAppContext) {
     assert!(!system(0).contains("迫と"));
     let first_chat = read(cx, |s| s.chat_id().to_owned());
 
-    // 秘書に変えると、話していた会話は一覧に残り、新しい会話になる
     let id = helper.id.clone();
     session(cx).update(cx, |s, cx| s.set_bot(&id, cx));
     cx.run_until_parked();
@@ -8543,7 +7945,6 @@ fn each_bot_talks_with_its_own_instructions_and_chats(cx: &mut TestAppContext) {
         assert!(window.find("ai-bot-pick").visible());
     });
 
-    // 最初の bot に戻すと、その bot と話していた会話が開く
     let id = first.id.clone();
     session(cx).update(cx, |s, cx| s.set_bot(&id, cx));
     cx.run_until_parked();
@@ -8555,7 +7956,6 @@ fn each_bot_talks_with_its_own_instructions_and_chats(cx: &mut TestAppContext) {
     let bots: Vec<Option<String>> = read(cx, |s| s.chats.iter().map(|c| c.bot.clone()).collect());
     assert!(bots.contains(&Some(helper.id.clone())), "{bots:?}");
 
-    // 会話の一覧から秘書の会話を開くと、話す bot は秘書になり、会話は秘書のもののまま
     let helper_chat = read(cx, |s| {
         let chat = s.chats.iter().find(|c| c.bot.as_ref() == Some(&helper.id));
         chat.unwrap().id.clone()
@@ -8577,7 +7977,6 @@ fn each_bot_talks_with_its_own_instructions_and_chats(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), first_chat);
 
-    // 上の名前のメニューで「bot を追加」を押すと、足した bot の設定が開き、その bot と話す
     ui(cx, window, |window, cx| window.click("ai-bot-pick", cx));
     ui(cx, window, |window, cx| {
         window.press("up", cx);
@@ -8591,7 +7990,6 @@ fn each_bot_talks_with_its_own_instructions_and_chats(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.find("ai-bot-name").visible());
     });
-    // 名前を書いて、Enter を押さずにチャットへ戻っても、書いた名前になる
     ui(cx, window, |window, cx| window.input("gujiwpr7", cx));
     ui(cx, window, |window, cx| {
         window.click("ai-settings-toggle", cx)
@@ -8602,8 +8000,6 @@ fn each_bot_talks_with_its_own_instructions_and_chats(cx: &mut TestAppContext) {
     assert_eq!(name, "gujiwpr7");
 }
 
-/// 声かけの時刻を決めた bot は、毎日その時刻に今日のタスクを読み、伝えたいことを通知に出す。
-/// 声かけでは読むだけのツールしか使えない。通知を押すと、その会話が開く。
 #[gpui_kit::test]
 fn bots_check_in_every_day_and_the_notice_opens_the_chat(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -8624,7 +8020,6 @@ fn bots_check_in_every_day_and_the_notice_opens_the_chat(cx: &mut TestAppContext
         cx.update(|cx| db::shared(cx).read(cx).store.notices(10).unwrap())
     };
 
-    // 時刻の前は何もしない
     let started = session(cx).update(cx, |s, cx| s.check_in_at("2099-01-05", "08:59", cx));
     assert_eq!(started, 0);
 
@@ -8642,8 +8037,6 @@ fn bots_check_in_every_day_and_the_notice_opens_the_chat(cx: &mut TestAppContext
     wait(cx, "われらはこれに", |s| {
         s.parallel.len() == 1 && s.parallel[0].done
     });
-    // 調べる会話も秘書のキャラ（名前・インストラクション）で動き、読むだけのツールしか使えない。
-    // 書いた返事を、そのまま通知に出す（言い直しの往復はしない）
     let sent = world.sent();
     assert_eq!(sent.len(), 3);
     let system = |n: usize| sent[n].2["system"][0]["text"].as_str().unwrap().to_owned();
@@ -8673,11 +8066,9 @@ fn bots_check_in_every_day_and_the_notice_opens_the_chat(cx: &mut TestAppContext
     );
     let chat = made[0].chat_id.clone().unwrap();
 
-    // 同じ日には 2 回声をかけない。次の日はまた声をかける
     let again = session(cx).update(cx, |s, cx| s.check_in_at("2099-01-05", "18:00", cx));
     assert_eq!(again, 0);
 
-    // 通知を押すと、AI bot に声かけの会話が開き、秘書と話せる
     let id = made[0].id.clone();
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| {
@@ -8690,7 +8081,6 @@ fn bots_check_in_every_day_and_the_notice_opens_the_chat(cx: &mut TestAppContext
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
     assert_eq!(read(cx, |s| s.bot.clone()), Some(helper.id.clone()));
     assert!(read(cx, |s| s.parallel.is_empty()));
-    // 会話に出る返事は秘書の言葉だけ
     let said: Vec<_> = read(cx, |s| {
         s.items
             .iter()
@@ -8705,7 +8095,6 @@ fn bots_check_in_every_day_and_the_notice_opens_the_chat(cx: &mut TestAppContext
         Some("今日は期限のタスクがありません。\n意したわれらは平和を維持し。")
     );
     assert!(notices(cx)[0].read_at.is_some());
-    // 送った指示は会話に出さず、「毎日の声かけ」と出す
     assert_eq!(
         read(cx, |s| s.items.first().cloned()),
         Some(Item::Notice(malakt_mahoz::ai::CHECK_IN_TITLE.into()))
@@ -8718,7 +8107,6 @@ fn bots_check_in_every_day_and_the_notice_opens_the_chat(cx: &mut TestAppContext
     });
     assert_eq!(title.as_deref(), Some("迫と: 毎日の声かけ"));
 
-    // 答えると、秘書（キャラあり）として続きを話す
     world.reply(text_reply("を排除する日本国。"));
     let sent = session(cx).update(cx, |s, cx| s.send("お願い", String::new(), cx));
     assert!(sent);
@@ -8741,9 +8129,6 @@ fn bots_check_in_every_day_and_the_notice_opens_the_chat(cx: &mut TestAppContext
     assert_eq!(notices(cx).len(), 2);
 }
 
-/// ワークスペースの設定に重ねた一覧でルーティンを足し、名前・bot・指示をその場で決める。
-/// 時刻が来ると、選んだ bot がそのワークスペースで指示を実行し、結果を通知に出す。
-/// 通知を押すと、その会話が開く。「今すぐ実行」は時刻を待たずに 1 回実行する。
 #[gpui_kit::test]
 fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -8759,7 +8144,6 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
         )
         .unwrap()
         .id;
-    // 自動の処理のルールはルーティンに渡り、チャットのルールは渡らない
     for (name, body, apply) in [
         (
             "自動",
@@ -8807,7 +8191,6 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
             Some(malakt_mahoz::state::SubModal::Routines)
         )
     });
-    // 足すと「新規ルーティン」が開き、名前を全部選んでいるので、そのまま打ち替えられる
     ui(cx, window, |window, cx| window.click("routine-add", cx));
     cx.run_until_parked();
     assert_eq!(routines(cx)[0].name, "新規ルーティン");
@@ -8815,7 +8198,6 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     ui(cx, window, |window, _| window.activate_window());
     ui(cx, window, |window, cx| window.input("週次のまとめ", cx));
     ui(cx, window, |window, cx| window.press("enter", cx));
-    // 指示が空のうちは、今すぐ実行できない
     ui(cx, window, |window, cx| {
         window.click(("routine-run", 0usize), cx)
     });
@@ -8833,7 +8215,6 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     assert_eq!(made.bot_id, helper.id);
     assert_eq!(made.prompt, "今週のまとめをコメントする");
     assert!(made.enabled);
-    // 状態のメニューで止めて、また動かす
     ui(cx, window, |window, cx| {
         window.click(("routine-state", 0usize), cx)
     });
@@ -8846,7 +8227,6 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     let made = routines(cx).remove(0);
     assert!(made.enabled);
 
-    // 時刻の前は何もしない。時刻が来ると、秘書がこのワークスペースで実行する
     let started = session(cx).update(cx, |s, cx| s.run_routines("2000-01-01 00:00", cx));
     assert_eq!(started, 0);
     world.reply(tool_reply(
@@ -8868,7 +8248,6 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     });
     let sent = world.sent();
     assert_eq!(sent.len(), 4);
-    // 選んだ bot のキャラで動き、指示とワークスペースの中身が渡る
     let system = sent[0].2["system"][0]["text"].as_str().unwrap();
     assert!(system.contains("「迫と」という名前"), "{system}");
     let first = sent[0].2["messages"][0]["content"][0]["text"]
@@ -8883,7 +8262,6 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     assert!(first.contains("[添えたワークスペース「支配」]"), "{first}");
     assert!(first.contains("コメントは 3 行まで"), "{first}");
     assert!(!first.contains("び詔勅を排"), "{first}");
-    // 確認の要らない操作は実行し、削除は断る
     let comments = cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap());
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0].body, "今週は 1 件が進行中です。");
@@ -8893,7 +8271,6 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
         refused["content"],
         "定期実行とルーティンからは、削除と取り込みはできません"
     );
-    // 指示が頼んだコマンドは、確認を出さずに実行する
     let ran = &sent[3].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
     assert_ne!(ran["is_error"], true, "{ran}");
     assert!(
@@ -8901,7 +8278,6 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
         "{ran}"
     );
     assert_eq!(all_tasks(cx).len(), 1);
-    // 次の回へ進み、同じ回はもう始めない
     let after = routines(cx).remove(0);
     assert!(after.next_at > made.next_at);
     let again = session(cx).update(cx, |s, cx| s.run_routines(&made.next_at, cx));
@@ -8915,7 +8291,6 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
         "まとめを 「週次のまとめ」にコメントしました。"
     );
     let chat = list[0].chat_id.clone().unwrap();
-    // 通知を押すと、その会話が秘書で開く。送った指示の代わりに、ルーティンの名前が出る
     let id = list[0].id.clone();
     ui(cx, window, |window, cx| window.press("escape", cx));
     ui(cx, window, |window, cx| window.press("escape", cx));
@@ -8942,7 +8317,6 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     });
     assert_eq!(title.as_deref(), Some("迫と: ルーティン「週次のまとめ」"));
 
-    // 今すぐ実行は、時刻を待たずに 1 回実行し、次の時刻は変えない
     world.reply(text_reply("び戦争の惨禍が起るこ。"));
     let ran = session(cx).update(cx, |s, cx| s.run_routine_now(&made.id, cx));
     assert_eq!(ran, Ok(()));
@@ -8952,7 +8326,6 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     assert_eq!(notices(cx).len(), 2);
     assert_eq!(routines(cx)[0].next_at, after.next_at);
 
-    // ロックしている間も実行する（ロックは解除しない）
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             db.unlocked = false;
@@ -8969,7 +8342,6 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     assert_eq!(notices(cx).len(), 3);
 }
 
-/// API キーがないなど、実行に失敗したルーティンは、失敗したことを通知に出す。
 #[gpui_kit::test]
 fn a_failed_routine_is_reported_in_a_notice(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -9005,8 +8377,6 @@ fn a_failed_routine_is_reported_in_a_notice(cx: &mut TestAppContext) {
     );
 }
 
-/// bot を決めていない仕事は、メインの bot がする。新しいタスクを整えるのも、bot を選んでいない会話も、
-/// メインの bot の名前・インストラクション・覚えたことで動く。メインの bot は設定の行の星で選ぶ。
 #[gpui_kit::test]
 fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -9030,7 +8400,6 @@ fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
             .unwrap()
             .to_owned()
     };
-    // 選ぶまでは、最初の bot がメイン。bot を選んでいない会話は、その bot と話す
     assert_eq!(main(cx), first.id);
     assert_eq!(read(cx, |s| s.bot.clone()), None);
     assert_eq!(
@@ -9038,20 +8407,17 @@ fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
         first.id
     );
 
-    // 上のバーの bot のボタンは、メインの bot と話しているので、顔に星が付く
     ui(cx, window, |window, _| {
         let star = window.find("ai-bot-pick-main").bounds();
         assert!(window.find("ai-bot-pick").bounds().contains(&star.center()));
     });
 
-    // 設定の bot の一覧の星で、秘書をメインにする
     ui(cx, window, |window, cx| window.click("ai-bot-pick", cx));
     ui(cx, window, |window, cx| {
         window.press("up", cx);
         window.press("enter", cx);
     });
     cx.run_until_parked();
-    // メインの bot の星はいつも見える。ほかの bot の星は、行に乗せると出る
     ui(cx, window, |window, _| {
         assert!(window.find(("ai-bot-main", 0usize)).visible());
         assert!(!window.find(("ai-bot-main", 1usize)).visible());
@@ -9064,13 +8430,11 @@ fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(main(cx), helper.id);
-    // メインの bot の星をもう一度押しても、メインのまま
     ui(cx, window, |window, cx| {
         window.click(("ai-bot-main", 1usize), cx)
     });
     assert_eq!(main(cx), helper.id);
 
-    // bot を選んでいない会話は、メインの bot と話す
     assert_eq!(
         cx.update(|cx| ai::shared(cx).read(cx).current_bot(cx).unwrap().id),
         helper.id
@@ -9080,7 +8444,6 @@ fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
     wait(cx, "憲法を確定", |s| !s.busy);
     assert!(system(0).contains("「迫と」という名前"), "{}", system(0));
 
-    // 新しいタスクを整えるのも、メインの bot がする。gh が少しかかる間に、動いている行を見る
     *world.github.lock().unwrap() = if cfg!(windows) {
         "; Start-Sleep -Milliseconds 500".into()
     } else {
@@ -9092,7 +8455,6 @@ fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
             .iter()
             .any(|(kind, _)| *kind == RunKind::Arrange)
     });
-    // 動いている間は、入力欄の上の行にメインの bot のアイコンが出る
     ui(cx, window, |window, _| {
         assert!(window.try_find(("ai-running-bot", 0usize)).is_some());
     });
@@ -9124,7 +8486,6 @@ fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
     let message = sent[arrange].2["messages"][0]["content"].to_string();
     assert!(message.contains("て自由のもたらす恵沢を確保"), "{message}");
 
-    // 最初の bot と話している間も、自動の処理はメインの bot がする
     let id = first.id.clone();
     session(cx).update(cx, |s, cx| s.set_bot(&id, cx));
     cx.run_until_parked();
@@ -9143,8 +8504,6 @@ fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
     let _ = task;
 }
 
-/// アプリが始めた実行は、今話している bot の AI ではなく、メインの bot に選んだ AI で動く。
-/// bot を選んでいない会話は、メインの bot を変えると、その bot の AI になる。
 #[gpui_kit::test]
 fn automatic_work_uses_the_ai_of_the_main_bot(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -9158,7 +8517,6 @@ fn automatic_work_uses_the_ai_of_the_main_bot(cx: &mut TestAppContext) {
         model: model.into(),
         effort: Effort::Default,
     };
-    // 最初の bot は Fable、秘書は Haiku
     cx.update(|cx| {
         shared.update(cx, |s, cx| {
             s.set_bot_choice(&first.id, pick("claude-fable-5-2"), cx);
@@ -9168,7 +8526,6 @@ fn automatic_work_uses_the_ai_of_the_main_bot(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(read(cx, |s| s.model().to_owned()), "claude-fable-5-2");
 
-    // 秘書をメインにすると、bot を選んでいない会話は秘書の AI になる
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             db.store.set_main_ai_bot(&helper.id).unwrap();
@@ -9179,7 +8536,6 @@ fn automatic_work_uses_the_ai_of_the_main_bot(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.bot.clone()), None);
     assert_eq!(read(cx, |s| s.model().to_owned()), "claude-haiku-5-5");
 
-    // 最初の bot と話している間も、新しいタスクを整えるのは秘書の AI
     let id = first.id.clone();
     shared.update(cx, |s, cx| s.set_bot(&id, cx));
     cx.run_until_parked();
@@ -9191,11 +8547,9 @@ fn automatic_work_uses_the_ai_of_the_main_bot(cx: &mut TestAppContext) {
         !s.busy && s.autos_running().is_empty()
     });
     assert_eq!(world.sent()[0].2["model"], "claude-haiku-5-5");
-    // チャットの AI は変わらない
     assert_eq!(read(cx, |s| s.model().to_owned()), "claude-fable-5-2");
 }
 
-/// 声かけの時刻を今日決めて、もう過ぎていれば、次の日から声をかける。
 #[gpui_kit::test]
 fn a_check_in_set_after_its_time_starts_the_next_day(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -9216,7 +8570,6 @@ fn a_check_in_set_after_its_time_starts_the_next_day(cx: &mut TestAppContext) {
     assert_eq!(started, 0);
     assert!(world.sent().is_empty());
 
-    // 声かけの時刻は、開いた bot の「毎日の声かけ」のメニューで選ぶ
     let (window, view) = open(cx, wide());
     let _pane = open_chat(cx, window, &view);
     ui(cx, window, |window, cx| window.click("ai-bot-pick", cx));
@@ -9227,7 +8580,6 @@ fn a_check_in_set_after_its_time_starts_the_next_day(cx: &mut TestAppContext) {
     cx.run_until_parked();
     ui(cx, window, |window, cx| window.click("ai-bot-check-in", cx));
     ui(cx, window, |window, cx| {
-        // メニューは下に開く。「しない」の次の 06:00 を選ぶ
         window.press("down", cx);
         window.press("down", cx);
         window.press("enter", cx);
@@ -9238,8 +8590,6 @@ fn a_check_in_set_after_its_time_starts_the_next_day(cx: &mut TestAppContext) {
     assert!(time.ends_with(":00"), "{time}");
 }
 
-/// 上のバーの真ん中に bot のボタンがあり、発言の前に日時の区切りが出る。区切りの日時は
-/// 会話を開き直しても残る。入力欄には「bot の名前 に聞く」と出る。
 #[gpui_kit::test]
 fn the_chat_shows_the_bot_in_the_middle_and_times_between_messages(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -9254,7 +8604,6 @@ fn the_chat_shows_the_bot_in_the_middle_and_times_between_messages(cx: &mut Test
             (middle(chat) - middle(pick)).abs() < px(2.),
             "{chat:?} {pick:?}"
         );
-        // Linux には OS の音声入力がないので、マイクは出さない
         assert_eq!(
             window.try_find("ai-dictate").is_some(),
             cfg!(any(target_os = "macos", target_os = "windows"))
@@ -9267,7 +8616,6 @@ fn the_chat_shows_the_bot_in_the_middle_and_times_between_messages(cx: &mut Test
     world.reply(text_reply("く自覚。"));
     say(cx, window, &pane, "れは人");
     wait(cx, "安全と", |s| !s.busy);
-    // 続けて話した発言の前には出さない
     ui(cx, window, |window, _| {
         assert!(window.try_find(("ai-time", 0usize)).is_some());
         assert!(window.try_find(("ai-time", 2usize)).is_none());
@@ -9275,7 +8623,6 @@ fn the_chat_shows_the_bot_in_the_middle_and_times_between_messages(cx: &mut Test
     let times = read(cx, |s| s.item_times.clone());
     assert_eq!(times.len(), 2);
 
-    // 開き直しても、発言の日時が戻る
     let chat = read(cx, |s| s.chat_id().to_owned());
     session(cx).update(cx, |s, cx| {
         s.clear(cx);
@@ -9290,9 +8637,6 @@ fn the_chat_shows_the_bot_in_the_middle_and_times_between_messages(cx: &mut Test
     );
 }
 
-/// 返事の要らない発言には、bot がリアクションだけで返す。ユーザーも発言と返事に
-/// リアクションを付け外しでき、返事に付けたことは次のメッセージで bot に伝わる。
-/// 付けたリアクションは会話に残る。
 #[gpui_kit::test]
 fn reactions_go_on_messages_from_the_user_and_the_bot(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -9308,7 +8652,6 @@ fn reactions_go_on_messages_from_the_user_and_the_bot(cx: &mut TestAppContext) {
     say(cx, window, &pane, "に存することを宣言しこの");
     wait(cx, "安全と", |s| !s.busy);
 
-    // 返事に乗せると出るボタンから、❤️ を付ける
     ui(cx, window, |window, cx| {
         window.click(("ai-react-add", 1usize), cx)
     });
@@ -9330,7 +8673,6 @@ fn reactions_go_on_messages_from_the_user_and_the_bot(cx: &mut TestAppContext) {
         assert!(window.try_find(("ai-reaction", 100usize)).is_some());
     });
 
-    // お礼には、bot が 👍 だけで返す。ツールの行も、空の返事も出さない
     world.reply(json!({"stop_reason": "tool_use", "content": [
         {"type": "tool_use", "id": "r1", "name": "react_to_message", "input": {"emoji": "👍"}},
     ]}));
@@ -9350,11 +8692,9 @@ fn reactions_go_on_messages_from_the_user_and_the_bot(cx: &mut TestAppContext) {
             by_bot: true
         }]
     );
-    // 一覧にない絵文字は付けられない
     session(cx).update(cx, |s, cx| s.toggle_reaction(2, "abc", cx));
     assert!(read(cx, |s| s.error.clone()).is_some());
 
-    // 伝えたことは、もう伝えない
     world.reply(text_reply("はい"));
     say(cx, window, &pane, "次は？");
     wait(cx, "安全と", |s| !s.busy);
@@ -9367,13 +8707,11 @@ fn reactions_go_on_messages_from_the_user_and_the_bot(cx: &mut TestAppContext) {
         .to_string();
     assert!(!asked.contains("平和を愛する諸国民の公正"), "{asked}");
 
-    // 付いたリアクションを押すと外れる
     ui(cx, window, |window, cx| {
         window.click(("ai-reaction", 100usize), cx)
     });
     assert!(reactions(cx, 1).is_empty());
 
-    // 開き直しても残る
     let chat = read(cx, |s| s.chat_id().to_owned());
     session(cx).update(cx, |s, cx| {
         s.clear(cx);
@@ -9383,8 +8721,6 @@ fn reactions_go_on_messages_from_the_user_and_the_bot(cx: &mut TestAppContext) {
     assert!(reactions(cx, 1).is_empty());
 }
 
-/// 返事に付けたリアクションは、少し待ってから bot に知らせる。返事が要らなければチャットに何も足さず、
-/// 要るときだけ bot が答える。続けて付け外ししている間は知らせない。
 #[gpui_kit::test]
 fn the_bot_hears_reactions_and_answers_only_when_needed(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -9403,7 +8739,6 @@ fn the_bot_hears_reactions_and_answers_only_when_needed(cx: &mut TestAppContext)
     say(cx, window, &pane, "未完了は？");
     wait(cx, "安全と", |s| !s.busy);
 
-    // 😁 には、文章もリアクションも返さない
     world.reply(text_reply(""));
     session(cx).update(cx, |s, cx| s.toggle_reaction(1, "😁", cx));
     cx.executor().advance_clock(Duration::from_secs(1));
@@ -9417,7 +8752,6 @@ fn the_bot_hears_reactions_and_answers_only_when_needed(cx: &mut TestAppContext)
     assert!(asked.contains("リアクションの知らせ"), "{asked}");
     assert_eq!(read(cx, |s| s.items.len()), 2, "を愛する諸国民の公正と信");
 
-    // 👎 には答える
     world.reply(text_reply("すみません。義に信頼してわれらの安全と生。"));
     session(cx).update(cx, |s, cx| s.toggle_reaction(1, "👎", cx));
     cx.executor().advance_clock(Duration::from_secs(3));
@@ -9428,7 +8762,6 @@ fn the_bot_hears_reactions_and_answers_only_when_needed(cx: &mut TestAppContext)
         Item::Assistant("すみません。義に信頼してわれらの安全と生。".into())
     );
 
-    // 付けてすぐ外したら、知らせない
     session(cx).update(cx, |s, cx| s.toggle_reaction(2, "❤️", cx));
     session(cx).update(cx, |s, cx| s.toggle_reaction(2, "❤️", cx));
     cx.executor().advance_clock(Duration::from_secs(3));
@@ -9437,8 +8770,6 @@ fn the_bot_hears_reactions_and_answers_only_when_needed(cx: &mut TestAppContext)
     assert!(!read(cx, |s| s.busy));
 }
 
-/// 狭いチャットでも、上のバーのボタン（オート実行の印も）と bot の名前は重ならない。
-/// 狭いときは bot の名前のボタンが縮む。
 #[gpui_kit::test]
 fn the_top_bar_keeps_its_buttons_apart_in_a_narrow_chat(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -9477,7 +8808,6 @@ fn the_top_bar_keeps_its_buttons_apart_in_a_narrow_chat(cx: &mut TestAppContext)
                 );
                 for (b, bb) in &boxes[i + 1..] {
                     assert!(!ba.intersects(bb), "{width}: {a} {ba:?} と {b} {bb:?}");
-                    // 左から順に並ぶ
                     assert!(ba.right() <= bb.left(), "{width}: {a} {ba:?} と {b} {bb:?}");
                 }
             }
@@ -9486,8 +8816,6 @@ fn the_top_bar_keeps_its_buttons_apart_in_a_narrow_chat(cx: &mut TestAppContext)
     }
 }
 
-/// 設定で bot を開いている間に AI が書いたインストラクションは、設定を閉じても残る。
-/// 開いたときの入力欄の中身（空）で上書きしない。
 #[gpui_kit::test]
 fn instructions_written_while_the_bot_is_open_in_settings_are_kept(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -9505,7 +8833,6 @@ fn instructions_written_while_the_bot_is_open_in_settings_are_kept(cx: &mut Test
     ui(cx, window, |window, _| {
         assert!(window.find("ai-bot-name").visible());
     });
-    // AI のツールが、開いている bot にインストラクションを書く
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let patch = malakt_core::bots::BotPatch {
@@ -9517,7 +8844,6 @@ fn instructions_written_while_the_bot_is_open_in_settings_are_kept(cx: &mut Test
         })
     });
     cx.run_until_parked();
-    // 行を畳む（開いている bot を保存して閉じる）
     ui(cx, window, |window, cx| {
         window.click(("ai-bot-fold", 0usize), cx);
     });
@@ -9526,7 +8852,6 @@ fn instructions_written_while_the_bot_is_open_in_settings_are_kept(cx: &mut Test
     assert_eq!(saved.instructions, "恵沢を確保し政府の");
 }
 
-/// bot のアイコンに、自分の画像を選べる。開けないファイルは断り、アイコンはそのまま。
 #[gpui_kit::test]
 fn a_bot_can_use_an_image_as_its_icon(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -9534,7 +8859,6 @@ fn a_bot_can_use_an_image_as_its_icon(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
     let bot = cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap().remove(0));
-    // 上の名前のメニューの「bot を編集」で、その bot の設定が開く
     ui(cx, window, |window, cx| window.click("ai-bot-pick", cx));
     ui(cx, window, |window, cx| {
         window.press("up", cx);
@@ -9543,7 +8867,6 @@ fn a_bot_can_use_an_image_as_its_icon(cx: &mut TestAppContext) {
     cx.run_until_parked();
     ui(cx, window, |window, cx| {
         assert!(window.find("ai-bot-name").visible());
-        // 動きは選ばない（動くのは考えている間と実行している間だけ）
         assert!(window.try_find(("ai-bot-motion", 0usize)).is_none());
         window.click("ai-bot-icon-pick", cx);
     });
@@ -9574,7 +8897,6 @@ fn a_bot_can_use_an_image_as_its_icon(cx: &mut TestAppContext) {
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="#e5484d"/></svg>"##,
     )
     .unwrap();
-    // 画像は、アイコンを選ぶところに落としてもアイコンになる
     drop_on(cx, window, "ai-bot-icons", vec![svg.clone()]);
     cx.run_until_parked();
     let custom = icon(cx).unwrap();
@@ -9582,13 +8904,11 @@ fn a_bot_can_use_an_image_as_its_icon(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         assert!(window.try_find("ai-bots-error").is_none());
         assert!(malakt_mahoz::icons::custom_image(&custom, cx).is_some());
-        // 足した画像は、選ぶところの先頭に並ぶ
         assert!(window.find(("ai-bot-icon-choice", 0usize)).visible());
         assert!(window.find("ai-bot-icon-pick").visible());
     });
 }
 
-/// 空の会話では、bot のアイコンを押すとアイコンと色をその場で選べ、名前を押すとその場で書ける。
 #[gpui_kit::test]
 fn the_empty_chat_changes_the_icon_and_name_of_the_bot(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -9611,7 +8931,6 @@ fn the_empty_chat_changes_the_icon_and_name_of_the_bot(cx: &mut TestAppContext) 
     };
     let before = bot(cx);
 
-    // 名前を押すと、同じ場所で書ける。Enter で保存する
     let mut shown = Bounds::default();
     ui(cx, window, |window, cx| {
         assert!(window.find("ai-empty-face").visible());
@@ -9628,7 +8947,6 @@ fn the_empty_chat_changes_the_icon_and_name_of_the_bot(cx: &mut TestAppContext) 
     assert_eq!(bot(cx).name, "gujiwpr7");
     assert!(ui_find(cx, window, "ai-empty-name-input").is_none());
 
-    // Esc は、書きかけを捨てる
     ui(cx, window, |window, cx| window.click("ai-empty-name", cx));
     ui(cx, window, |window, cx| {
         window.input("信頼", cx);
@@ -9638,7 +8956,6 @@ fn the_empty_chat_changes_the_icon_and_name_of_the_bot(cx: &mut TestAppContext) 
     assert_eq!(bot(cx).name, "gujiwpr7");
     assert!(ui_find(cx, window, "ai-empty-name-input").is_none());
 
-    // アイコンを押すと、アイコンと色を選ぶところがその場に開き、1 回押すと変わる
     ui(cx, window, |window, cx| window.click("ai-empty-face", cx));
     ui(cx, window, |window, cx| {
         assert!(window.find("ai-empty-looks").visible());
@@ -9653,7 +8970,6 @@ fn the_empty_chat_changes_the_icon_and_name_of_the_bot(cx: &mut TestAppContext) 
     });
     cx.run_until_parked();
     assert!(bot(cx).color.is_some());
-    // Esc で閉じる。設定の画面は開かない
     ui(cx, window, |window, cx| window.press("escape", cx));
     cx.run_until_parked();
     assert!(ui_find(cx, window, "ai-empty-looks").is_none());
@@ -9663,15 +8979,12 @@ fn the_empty_chat_changes_the_icon_and_name_of_the_bot(cx: &mut TestAppContext) 
     });
 }
 
-/// 同期で入ってきたタスクは、AI が整えない（ほかのサービスのもので、ルールで書き換えると
-/// そのサービスにも送られる）。アプリで作ったタスクは、これまでどおり整える。
 #[gpui_kit::test]
 fn tasks_from_a_sync_are_not_arranged(cx: &mut TestAppContext) {
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();
     let (_window, _view) = open(cx, wide());
     cx.run_until_parked();
-    // 同期で入ってきたタスク（あとで同期で URL が増えても整えない）
     let synced = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let before = db
@@ -9705,7 +9018,6 @@ fn tasks_from_a_sync_are_not_arranged(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(world.sent().is_empty());
 
-    // アプリで作ったタスクは整える
     world.reply(text_reply("は正当に選挙された。"));
     let mine = new_task(cx, "https://github.com/o/r/pull/9 のレビュー");
     wait(cx, "AI 者を通じて行", |s| {
@@ -9720,8 +9032,6 @@ fn tasks_from_a_sync_are_not_arranged(cx: &mut TestAppContext) {
     assert!(!message.contains(&synced), "{message}");
 }
 
-/// bot が選んでもらうときは、返事の下に選択肢のボタンが出る。押すと、その文を送る。
-/// 答えたあとは押せず、選んだものに印が付く。
 #[gpui_kit::test]
 fn the_bot_offers_choices_as_buttons(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -9735,7 +9045,6 @@ fn the_bot_offers_choices_as_buttons(cx: &mut TestAppContext) {
     ]}));
     say(cx, window, &pane, "和を念願し人間相互の関？");
     wait(cx, "従圧迫と偏", |s| !s.busy);
-    // 選択肢を出したら、選ぶまで AI にもう一度聞かない（同じ返事が 2 回出ない）
     assert_eq!(world.sent().len(), 1);
     let items = read(cx, |s| s.items.clone());
     assert_eq!(
@@ -9753,11 +9062,9 @@ fn the_bot_offers_choices_as_buttons(cx: &mut TestAppContext) {
         items[ix],
         Item::Choices(vec!["互の関係を支配す".into(), "ルールを削除する".into()])
     );
-    // 選択肢のツールの行は出さない
     assert!(!items.iter().any(|i| matches!(i, Item::Tool { .. })));
     assert_eq!(read(cx, |s| s.open_choices()), Some(ix));
 
-    // 押すと、その文が自分の発言になって送られる
     world.reply(text_reply("削除しました。"));
     let second = ix * ai::MAX_CHOICES + 1;
     ui(cx, window, |window, cx| {
@@ -9765,7 +9072,6 @@ fn the_bot_offers_choices_as_buttons(cx: &mut TestAppContext) {
         window.click(("ai-choice", second), cx);
     });
     wait(cx, "従圧迫と偏", |s| !s.busy);
-    // 選んだ文は、選択肢の結果に続けて送られる
     let sent = world.sent();
     assert_eq!(sent.len(), 2);
     let last = sent[1].2["messages"].as_array().unwrap().last().unwrap();
@@ -9775,7 +9081,6 @@ fn the_bot_offers_choices_as_buttons(cx: &mut TestAppContext) {
     assert_eq!(items[ix + 1], Item::User("ルールを削除する".into()));
     assert_eq!(read(cx, |s| s.open_choices()), None);
 
-    // 会話を開き直しても、選択肢は残る（もう押せない）
     let chat = read(cx, |s| s.chat_id().to_owned());
     session(cx).update(cx, |s, cx| {
         s.clear(cx);
@@ -9788,8 +9093,6 @@ fn the_bot_offers_choices_as_buttons(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.open_choices()), None);
 }
 
-/// ほかのツールと同じ返事で選択肢を出そうとしても、ツールの結果と返事より先に選択肢を出さない。
-/// AI にツールの結果を渡して返事を書いてもらい、選択肢はその返事のあとに出す。
 #[gpui_kit::test]
 fn choices_come_after_the_tool_results_and_the_reply(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -9810,7 +9113,6 @@ fn choices_come_after_the_tool_results_and_the_reply(cx: &mut TestAppContext) {
     say(cx, window, &pane, "レビューの PR 正と信義に");
     wait(cx, "従圧迫と偏", |s| !s.busy);
 
-    // 最初の選択肢は出さず、ツールの結果を AI に渡して、もう一度聞く
     let sent = world.sent();
     assert_eq!(sent.len(), 2);
     let results = sent[1].2["messages"]
@@ -9828,7 +9130,6 @@ fn choices_come_after_the_tool_results_and_the_reply(cx: &mut TestAppContext) {
         "{results}"
     );
 
-    // 選択肢は 1 つだけで、ツールの行と 2 つ目の返事のあとに出る
     let items = read(cx, |s| s.items.clone());
     let choices: Vec<usize> = items
         .iter()
@@ -9850,8 +9151,6 @@ fn choices_come_after_the_tool_results_and_the_reply(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.open_choices()), Some(choices[0]));
 }
 
-/// 発言に答える本文を書かずに、ツールのあとで選択肢だけを出そうとしても出せない。AI に断りを返し、
-/// 発言に答える返事を書いてもらい、選択肢はその返事のすぐ後ろに出す。
 #[gpui_kit::test]
 fn choices_cannot_come_without_a_reply(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -9873,7 +9172,6 @@ fn choices_cannot_come_without_a_reply(cx: &mut TestAppContext) {
     say(cx, window, &pane, "粛な信託によるも？");
     wait(cx, "従圧迫と偏", |s| !s.busy);
 
-    // 本文のない返事の選択肢は断り、AI にもう一度聞く
     let sent = world.sent();
     assert_eq!(sent.len(), 3);
     let refused = sent[2].2["messages"]
@@ -9888,7 +9186,6 @@ fn choices_cannot_come_without_a_reply(cx: &mut TestAppContext) {
         "{refused}"
     );
 
-    // 選択肢は 1 つだけで、発言に答える返事のすぐ後ろに出る
     let items = read(cx, |s| s.items.clone());
     let choices: Vec<usize> = items
         .iter()
@@ -9906,8 +9203,6 @@ fn choices_cannot_come_without_a_reply(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.open_choices()), Some(choices[0]));
 }
 
-/// エージェントの CLI は bot の最初の指示を読まないので、並列で頼む文の最後に、頼んだ bot の
-/// インストラクションとユーザーのルールを添えて渡す。チャットに出す頼んだ文には添えない。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn agents_get_the_bot_instructions_and_the_rules(cx: &mut TestAppContext) {
@@ -9932,7 +9227,6 @@ fn agents_get_the_bot_instructions_and_the_rules(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
 
-    // claude の代わりに、頼まれた文を書き残すスクリプト
     let dir = tempfile::tempdir().unwrap();
     let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
     std::fs::write(
@@ -9978,7 +9272,6 @@ fn agents_get_the_bot_instructions_and_the_rules(cx: &mut TestAppContext) {
     assert_eq!(got.matches("AI bot「rwxwacxl」").count(), 2, "{got}");
     assert_eq!(got.matches("の行為「うと決」恵沢を確").count(), 2, "{got}");
     assert_eq!(got.matches("Slack CLI れは人類普").count(), 2, "{got}");
-    // チャットに出す頼んだ文は、bot が書いたものだけ
     let prompts: Vec<String> = read(cx, |s| {
         s.items
             .iter()
@@ -9991,9 +9284,6 @@ fn agents_get_the_bot_instructions_and_the_rules(cx: &mut TestAppContext) {
     assert_eq!(prompts, ["PR を見て"]);
 }
 
-/// bot がタスクに書いたものは、その bot のものになる（メインでない bot でも）。bot が自分で書いた
-/// コメントも、並列で頼んだエージェントの結果も。bot が動かすコマンドとエージェントの CLI には、
-/// bot の ID を環境変数で渡し、そこから MCP やコマンドで書いたものも、その bot のものにする。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn what_a_bot_writes_is_by_that_bot(cx: &mut TestAppContext) {
@@ -10018,7 +9308,6 @@ fn what_a_bot_writes_is_by_that_bot(cx: &mut TestAppContext) {
     session(cx).update(cx, |s, cx| s.set_bot(&id, cx));
     cx.run_until_parked();
 
-    // claude の代わりに、渡された bot の ID を書き残すスクリプト
     let dir = tempfile::tempdir().unwrap();
     let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
     std::fs::write(
@@ -10064,7 +9353,6 @@ if [ \"$1\" = \"-p\" ]; then cat > /dev/null; \
     ui(cx, window, |window, cx| window.click("ai-allow", cx));
     wait(cx, "w9gu4dly", |s| !s.busy && s.pending.is_none());
 
-    // エージェントの CLI とコマンドには、話している bot の ID が渡る
     let got = std::fs::read_to_string(&log).unwrap();
     assert_eq!(got.trim(), format!("bot={}", helper.id), "{got}");
     let lines = read(cx, |s| s.shell.clone());
@@ -10074,7 +9362,6 @@ if [ \"$1\" = \"-p\" ]; then cat > /dev/null; \
             .any(|l| l.kind == LineKind::Out && l.text.trim() == format!("bot={}", helper.id)),
         "{lines:?}"
     );
-    // bot が書いたコメントも、並列で頼んだ結果のコメントも、話している bot のもの
     let comments = cx.update(|cx| db::shared(cx).read(cx).store.comments(&task.id).unwrap());
     assert!(comments.len() >= 2, "{comments:?}");
     for c in &comments {
@@ -10088,8 +9375,6 @@ if [ \"$1\" = \"-p\" ]; then cat > /dev/null; \
     assert_ne!(helper.id, main.id);
 }
 
-/// Claude Code に頼むと `claude -p` に会話の ID を付けて動かし、チャットのボタンから
-/// ターミナルで同じ会話を `claude --resume` で開ける。続きを頼むと、同じ会話で動く。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
@@ -10099,7 +9384,6 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
 
-    // claude の代わりに、渡された引数と頼まれた文を書き残すスクリプト
     let dir = tempfile::tempdir().unwrap();
     let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
     std::fs::write(
@@ -10128,7 +9412,6 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("ai-allow", cx));
     wait(cx, "claude 理に基くものであるわ", |s| !s.busy);
 
-    // 会話の ID は、bot への結果とチャットの両方に残る
     let items = read(cx, |s| s.items.clone());
     let runs: Vec<_> = items
         .iter()
@@ -10162,7 +9445,6 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
     let logged = std::fs::read_to_string(&log).unwrap();
     assert_eq!(logged, format!("args: -p --session-id {id}\n"));
 
-    // 続きを頼むと同じ会話で動き、続きを開くボタンは最後の返事にだけ付く
     world.reply(tool_reply(
         "t2",
         "run_agent",
@@ -10188,7 +9470,6 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
         assert_eq!(window.find_all(("ai-agent", at)).len(), 1);
     });
 
-    // 区切りを押すと、bot とエージェントのやりとりだけが並び、「チャットを閉じる」で戻る
     ui(cx, window, |window, cx| {
         window.click(("ai-talk", first), cx)
     });
@@ -10207,7 +9488,6 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
         assert_eq!(window.find_all(("ai-talk", first)).len(), 1);
     });
 
-    // 結果をタスクのコメントに書くと、コメントからも同じ会話を開ける
     world.reply(tool_reply(
         "t3",
         "add_comment",
@@ -10241,11 +9521,9 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
     });
     let terms = cx.update(|cx| malakt_mahoz::term::shared(cx));
 
-    // 保存した会話を読み直しても、ボタンは残る
     let saved = ai::item_json(&items[at]);
     assert_eq!(ai::item_from(&saved), items[at]);
 
-    // ボタンを押すと、ターミナルが頼んだフォルダーで開いて `claude --resume <ID>` が動く
     ui(cx, window, |window, cx| window.click(("ai-agent", at), cx));
     assert_eq!(cx.update(|cx| terms.read(cx).tabs.len()), 1);
     let resumed = format!("args: --resume {id}\n");
@@ -10260,7 +9538,6 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
     assert!(logged.ends_with(&resumed), "{logged}");
     cx.update(|cx| terms.update(cx, |terms, cx| terms.close_all(cx)));
 
-    // フォルダーがなくなっていたら、開かずに理由を出す
     drop(dir);
     ui(cx, window, |window, cx| window.click(("ai-agent", at), cx));
     cx.update(|cx| {
@@ -10271,9 +9548,6 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
     });
 }
 
-/// 「全部レビューして」のような依頼は、対象ごとの作業に分けて、エージェントの CLI に並列で頼む。
-/// 頼んだ作業は全部すぐに同時に動かし、タスクのない作業にはタスクを作り、結果は各タスクのコメントに入る。
-/// bot は全部を待たずに、終わった作業から順に結果を受け取る。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext) {
@@ -10284,7 +9558,6 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
 
-    // claude の代わりに、始まりと終わりを書き残して少し待つスクリプト。PR #1・#2・#3 の順に終わる
     let dir = tempfile::tempdir().unwrap();
     let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
     std::fs::write(
@@ -10316,7 +9589,6 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
             .unwrap()
     };
 
-    // 始められない作業が 1 つでもあれば、どれも始めず、タスクも作らない
     world.reply(tool_reply(
         "t0",
         "run_agents",
@@ -10370,7 +9642,6 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
             _ => false,
         })
     });
-    // 進み具合がチャットに出る
     let at = read(cx, |s| {
         s.items
             .iter()
@@ -10382,7 +9653,6 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
     });
     wait(cx, "めに諸国民との協和によ", |s| !s.busy);
 
-    // 3 つとも、待たずに同時に動いた
     let logged = std::fs::read_to_string(&log).unwrap();
     let (mut now, mut most) = (0i32, 0i32);
     for line in logged.lines() {
@@ -10407,7 +9677,6 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
     );
     assert!(batch.jobs.iter().all(|j| j.started <= j.ended));
 
-    // タスクのなかった作業にはタスクができ、終わった作業の結果がコメントに入る
     let tasks = all_tasks(cx);
     assert_eq!(tasks.len(), 3);
     assert_eq!(batch.jobs[0].task, task);
@@ -10426,11 +9695,9 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
             Some(body) => {
                 assert_eq!(comments.len(), 1);
                 assert_eq!(comments[0].body, body);
-                // コメントからも、同じ会話の続きを開ける
                 assert_eq!(comments[0].agent_run, job.run);
                 assert!(malakt_ai::agent::is_session(&job.run.as_ref().unwrap().id));
             }
-            // 失敗した作業も、起動したときに控えた会話から続きを開ける
             None => {
                 assert_eq!(comments.len(), 1);
                 assert_eq!(
@@ -10444,7 +9711,6 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
     }
     assert_ne!(batch.jobs[0].run, batch.jobs[1].run);
 
-    // bot には、終わった作業から 1 つずつ結果が届き、その都度答える
     let sent = world.sent();
     let results: Vec<String> = sent[sent.len() - 3..]
         .iter()
@@ -10493,7 +9759,6 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
     );
     let id = &batch.jobs[1].run.as_ref().unwrap().id;
     assert!(result.contains(&format!("session_id: {id}")), "{result}");
-    // 失敗した作業の会話の ID も返り、bot がその続きを頼める
     let failed = &batch.jobs[2].run.as_ref().unwrap().id;
     assert!(
         result.contains(&format!("session_id: {failed}")),
@@ -10501,7 +9766,6 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
     );
     assert!(result.contains("session_id を渡して頼み直す"), "{result}");
 
-    // 起動した作業には、続きを開くボタンが付く。失敗した作業には理由も出る
     ui(cx, window, |window, _| {
         assert!(window.find(("ai-agent-job-chip", at * 100_000)).visible());
         assert!(window
@@ -10514,12 +9778,10 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
             .find(("ai-agent-job-why", at * 100_000 + 2))
             .visible());
     });
-    // 保存した会話を読み直しても、進み具合とボタンは残る
     let saved = ai::item_json(&Item::Agents(batch.clone()));
     assert_eq!(ai::item_from(&saved), Item::Agents(batch));
 }
 
-/// 並列で頼んだ作業は、止めるとまとめて強制終了し、待っていた作業は始まらない。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn stopping_kills_every_parallel_agent(cx: &mut TestAppContext) {
@@ -10591,7 +9853,6 @@ fn stopping_kills_every_parallel_agent(cx: &mut TestAppContext) {
     });
     assert_eq!(states, vec![JobState::Failed("中止しました".into()); 3]);
     assert!(!read(cx, |s| s.busy));
-    // 動いていた 3 つは、どれも終わりまで行かない
     std::thread::sleep(Duration::from_millis(300));
     cx.run_until_parked();
     assert_eq!(
@@ -10600,8 +9861,6 @@ fn stopping_kills_every_parallel_agent(cx: &mut TestAppContext) {
     );
 }
 
-/// 並列で頼んだ作業は、全部が終わるのを待たない。終わった作業の結果はその場で bot に渡り、bot はすぐ答える。
-/// 残りの作業は裏で動き続け、その間にユーザーが送った続きにも bot はすぐ答える。終わると、その結果も届く。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn each_agent_result_reaches_the_bot_as_soon_as_it_finishes(cx: &mut TestAppContext) {
@@ -10611,7 +9870,6 @@ fn each_agent_result_reaches_the_bot_as_soon_as_it_finishes(cx: &mut TestAppCont
     world.keys.set(Provider::Claude, "k").unwrap();
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
-    // 「遅い」作業は、gate ができるまで終わらない
     let dir = tempfile::tempdir().unwrap();
     let (fake, gate) = (dir.path().join("claude"), dir.path().join("gate"));
     std::fs::write(
@@ -10659,7 +9917,6 @@ fn each_agent_result_reaches_the_bot_as_soon_as_it_finishes(cx: &mut TestAppCont
     say(cx, window, &pane, "2 とわが国");
     ui(cx, window, |window, cx| window.click("ai-allow", cx));
 
-    // 速い作業が終わると、遅い作業が動いている間に bot が答える
     wait(
         cx,
         "のであつて平和を bot 従圧迫と",
@@ -10673,7 +9930,6 @@ fn each_agent_result_reaches_the_bot_as_soon_as_it_finishes(cx: &mut TestAppCont
     assert!(first.contains("残りの 1 件は裏で動いています"), "{first}");
     assert!(!first.contains("## めに諸国"), "{first}");
 
-    // 待っている間に送った続きにも、振り分けずにすぐ答える
     world.reply(text_reply("めに諸国民との協和による成。"));
     say(cx, window, &pane, "もう 1 のために？");
     wait(
@@ -10684,7 +9940,6 @@ fn each_agent_result_reaches_the_bot_as_soon_as_it_finishes(cx: &mut TestAppCont
     assert_eq!(read(cx, job_states), [JobState::Done, JobState::Running]);
     assert!(last_sent(&world).contains("もう 1 のために？"));
 
-    // 遅い作業が終わると、その結果も届いて bot が答え、そこで終わる
     world.reply(text_reply("ないやうにすることを決。"));
     std::fs::write(&gate, "").unwrap();
     wait(cx, "れた国会における代表者", |s| !s.busy);
@@ -10705,8 +9960,6 @@ fn each_agent_result_reaches_the_bot_as_soon_as_it_finishes(cx: &mut TestAppCont
     );
 }
 
-/// 並列で頼んだ作業がどれもまだ終わっていない間（エージェント 0 / 2）に送った続きも、作業の終わりを待たずに
-/// すぐ bot に差し込む。作業は止めずに動き続け、終わると結果が届く。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_follow_up_reaches_the_bot_before_any_agent_finishes(cx: &mut TestAppContext) {
@@ -10716,7 +9969,6 @@ fn a_follow_up_reaches_the_bot_before_any_agent_finishes(cx: &mut TestAppContext
     world.keys.set(Provider::Claude, "k").unwrap();
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
-    // どの作業も、gate ができるまで終わらない
     let dir = tempfile::tempdir().unwrap();
     let (fake, gate) = (dir.path().join("claude"), dir.path().join("gate"));
     std::fs::write(
@@ -10757,7 +10009,6 @@ fn a_follow_up_reaches_the_bot_before_any_agent_finishes(cx: &mut TestAppContext
         job_states(s) == [JobState::Running, JobState::Running]
     });
 
-    // どの作業も終わっていないうちに送った続きに、bot はすぐ答える
     world.route("CONTINUE");
     world.reply(text_reply("slack-cli 関係を支配す。"));
     say(cx, window, &pane, "slack-cli行為によ");
@@ -10784,8 +10035,6 @@ fn a_follow_up_reaches_the_bot_before_any_agent_finishes(cx: &mut TestAppContext
     );
     assert_eq!(messages[n - 1]["content"][0]["text"], "slack-cli行為によ");
 
-    // 作業が終わると、結果が届いて bot が答える
-    // 2 つが別々に終わると、結果も別々に届く
     world.reply(text_reply("2 つとも終わりました。"));
     world.reply(text_reply("2 つとも終わりました。"));
     std::fs::write(&gate, "").unwrap();
@@ -10799,8 +10048,6 @@ fn a_follow_up_reaches_the_bot_before_any_agent_finishes(cx: &mut TestAppContext
     );
 }
 
-/// 先に終わった作業の結果に bot が選択肢で聞いたら、残りの作業を待っている間も選択肢を押せ、
-/// 選んだ答えにすぐ bot が答える。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn choices_can_be_picked_while_agents_still_run(cx: &mut TestAppContext) {
@@ -10880,7 +10127,6 @@ fn choices_can_be_picked_while_agents_still_run(cx: &mut TestAppContext) {
     assert_eq!(world.sent().len(), 4);
 }
 
-/// bot が答え終わって残りの作業を待っている間に発言を書き直すと、作業の終わりを待たずに bot が読み直す。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn an_edit_while_agents_still_run_reaches_the_bot_at_once(cx: &mut TestAppContext) {
@@ -10960,8 +10206,6 @@ fn an_edit_while_agents_still_run_reaches_the_bot_at_once(cx: &mut TestAppContex
     wait(cx, "れた国会における代表者", |s| !s.busy);
 }
 
-/// 終わった作業の結果を bot に渡したあと、残りの作業を待っている間に止めると、残りも強制終了し、
-/// 止めたあとに届いた結果を次の発言で bot に渡さない。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn stopping_after_the_first_agent_result_kills_the_rest(cx: &mut TestAppContext) {
@@ -11012,7 +10256,6 @@ fn stopping_after_the_first_agent_result_kills_the_rest(cx: &mut TestAppContext)
         read(cx, job_states),
         [JobState::Done, JobState::Failed("中止しました".into())]
     );
-    // 次の発言では、止めた作業の結果を渡さない
     world.reply(text_reply("はい"));
     say(cx, window, &pane, "国会におけ");
     wait(cx, "憲法を確定", |s| !s.busy);
@@ -11023,9 +10266,6 @@ fn stopping_after_the_first_agent_result_kills_the_rest(cx: &mut TestAppContext)
     assert!(!log.exists(), "国民の公正と信義に信頼してわ");
 }
 
-/// 並列で頼む作業の代わりに動かすプログラムを作り、2 つの作業を頼んで、どちらも動き出すまで待つ。
-/// プログラムは `log` に start を書き、`secs` 秒待って end を書く。B は A より少しあとに終わり、
-/// bot は終わった順に 1 つずつ結果を受け取る。頼んだ会話の ID を返す。
 #[cfg(unix)]
 fn two_agents_running(
     cx: &mut TestAppContext,
@@ -11083,7 +10323,6 @@ fn two_agents_running(
     (read(cx, |s| s.chat_id().to_owned()), log)
 }
 
-/// 会話の中の、並列の作業の状態。
 #[cfg(unix)]
 fn job_states(s: &Session) -> Vec<malakt_mahoz::ai::JobState> {
     s.items
@@ -11095,7 +10334,6 @@ fn job_states(s: &Session) -> Vec<malakt_mahoz::ai::JobState> {
         .unwrap_or_default()
 }
 
-/// 新しい会話にしても、並列で頼んだ作業は中止されずに裏で最後まで動き、結果が会話に残る。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_new_chat_keeps_the_running_agents_going(cx: &mut TestAppContext) {
@@ -11105,7 +10343,6 @@ fn a_new_chat_keeps_the_running_agents_going(cx: &mut TestAppContext) {
     let (chat, log) = two_agents_running(cx, &world, dir.path(), "1");
     session(cx).update(cx, |s, cx| s.clear(cx));
     cx.run_until_parked();
-    // 新しい会話は空で、すぐ使える。前の会話は裏で動いている
     assert!(read(cx, |s| !s.busy && s.items.is_empty()));
     assert!(read(cx, |s| s.chat_running(&chat)));
     assert!(read(cx, |s| s.chats.iter().any(|c| c.id == chat)));
@@ -11114,7 +10351,6 @@ fn a_new_chat_keeps_the_running_agents_going(cx: &mut TestAppContext) {
         std::fs::read_to_string(&log).unwrap(),
         "start\nstart\nend\nend\n"
     );
-    // 終わった会話を開くと、結果が残っている
     session(cx).update(cx, |s, cx| s.open_chat(&chat, cx));
     cx.run_until_parked();
     assert_eq!(read(cx, job_states), vec![JobState::Done; 2]);
@@ -11128,8 +10364,6 @@ fn a_new_chat_keeps_the_running_agents_going(cx: &mut TestAppContext) {
         .any(|i| matches!(i, Item::Notice(t) if t.contains("中止")))));
 }
 
-/// 動いている bot は、会話が裏に回っても、別の bot と話し始めても、動いている bot のまま。
-/// 終わると外れる（左のメニューで、その間だけアイコンが動く）。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_bot_stays_working_while_its_chat_runs_behind(cx: &mut TestAppContext) {
@@ -11145,7 +10379,6 @@ fn a_bot_stays_working_while_its_chat_runs_behind(cx: &mut TestAppContext) {
     let (chat, _log) = two_agents_running(cx, &world, dir.path(), "1");
     let first = read(cx, |s| s.bot.clone());
     assert_eq!(working(cx), vec![first.clone()]);
-    // 別の bot と話し始めても、前の bot は裏で動いている
     session(cx).update(cx, |s, cx| s.set_bot(&helper, cx));
     cx.run_until_parked();
     assert!(read(cx, |s| !s.busy && s.bot.as_deref() == Some(helper.as_str())));
@@ -11155,14 +10388,12 @@ fn a_bot_stays_working_while_its_chat_runs_behind(cx: &mut TestAppContext) {
     assert!(working(cx).is_empty());
 }
 
-/// 別の会話を開いても実行は続き、動いている途中の会話に戻ると進み具合がそのまま見える。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn opening_another_chat_and_coming_back_shows_the_progress(cx: &mut TestAppContext) {
     use malakt_mahoz::ai::JobState;
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();
-    // 先に、別の会話を 1 つ作っておく
     world.reply(text_reply("はい"));
     let first = {
         let session = session(cx);
@@ -11178,7 +10409,6 @@ fn opening_another_chat_and_coming_back_shows_the_progress(cx: &mut TestAppConte
     cx.run_until_parked();
     assert!(read(cx, |s| !s.busy && s.chat_id() == first));
     assert!(read(cx, |s| s.chat_running(&chat)));
-    // 動いている途中に戻る
     session(cx).update(cx, |s, cx| s.open_chat(&chat, cx));
     cx.run_until_parked();
     assert!(read(cx, |s| s.busy && s.chat_id() == chat));
@@ -11191,7 +10421,6 @@ fn opening_another_chat_and_coming_back_shows_the_progress(cx: &mut TestAppConte
     );
 }
 
-/// ロックしている間も実行は続き、結果はタスクのコメントと会話に残る。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn running_agents_finish_while_locked(cx: &mut TestAppContext) {
@@ -11207,7 +10436,6 @@ fn running_agents_finish_while_locked(cx: &mut TestAppContext) {
     });
     wait(cx, "れらはこれに反す", |s| !s.busy);
     assert_eq!(read(cx, job_states), vec![JobState::Done; 2]);
-    // 結果は、タスクのコメントに書いてある
     let tasks: Vec<String> = read(cx, |s| {
         s.items
             .iter()
@@ -11220,7 +10448,6 @@ fn running_agents_finish_while_locked(cx: &mut TestAppContext) {
     for task in &tasks {
         assert_eq!(comments_of(cx, task), vec!["しこの憲法".to_owned()]);
     }
-    // 会話も、ロックしている間に保存してある
     let saved = cx.update(|cx| {
         db::shared(cx)
             .read(cx)
@@ -11231,8 +10458,6 @@ fn running_agents_finish_while_locked(cx: &mut TestAppContext) {
     assert!(saved.is_some_and(|json| json.contains("2 件とも終わりました")));
 }
 
-/// エージェントを起動したら、終わるのを待たずに、会話の続きを開くための情報をタスクのコメントと
-/// チャットに控える。途中で止めても残る。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn resume_info_is_noted_as_soon_as_an_agent_starts(cx: &mut TestAppContext) {
@@ -11268,19 +10493,16 @@ fn resume_info_is_noted_as_soon_as_an_agent_starts(cx: &mut TestAppContext) {
         assert_eq!(job.run.as_ref(), Some(run));
         assert_eq!(run.cli, "claude");
         assert!(!run.id.is_empty());
-        // macOS の一時フォルダーは /var が /private/var への近道なので、本当の場所で比べる
         assert_eq!(
             std::fs::canonicalize(&run.dir).unwrap(),
             std::fs::canonicalize(dir.path()).unwrap()
         );
     }
-    // 止めても、控えた情報は残る
     session(cx).update(cx, |s, cx| s.stop(cx));
     cx.run_until_parked();
     assert_eq!(noted(cx), runs);
 }
 
-/// アプリを閉じるときは、裏で動いている会話のエージェントも強制終了する。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn quitting_kills_the_agents_of_background_chats(cx: &mut TestAppContext) {
@@ -11296,8 +10518,6 @@ fn quitting_kills_the_agents_of_background_chats(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "start\nstart\n");
 }
 
-/// シェルに自分で打ったコマンドは、打ったあとで新しい会話にしても最後まで動き、
-/// 終わると裏に残らない。新しい会話を動いているままにしない。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_typed_command_finishes_after_a_new_chat(cx: &mut TestAppContext) {
@@ -11309,7 +10529,6 @@ fn a_typed_command_finishes_after_a_new_chat(cx: &mut TestAppContext) {
     wait(cx, "支配する崇高な", |s| s.command_running());
     cx.update(|cx| session.update(cx, |s, cx| s.clear(cx)));
     cx.run_until_parked();
-    // 新しい会話は動いていない。コマンドは裏で動いていて、シェルからは動いていると分かる
     assert!(read(cx, |s| !s.busy && s.running_behind() == 1));
     assert!(read(cx, |s| s.command_running()));
     wait(cx, "理に基くものであ", |s| !s.command_running());
@@ -11318,8 +10537,6 @@ fn a_typed_command_finishes_after_a_new_chat(cx: &mut TestAppContext) {
     assert!(shell_texts(cx).iter().any(|line| line == "owari"));
 }
 
-/// ペインに置いた bot が動かしたコマンドは、その bot の会話の出力に出る。ツールの行の「ターミナルで見る」は、
-/// そのペインのチャットの横に、その会話の出力を開く。右のチャットのシェルは閉じたまま。
 #[gpui_kit::test]
 fn a_bot_pane_opens_its_own_terminal(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -11355,7 +10572,6 @@ fn a_bot_pane_opens_its_own_terminal(cx: &mut TestAppContext) {
         window.input("echo して", cx);
         pane.update(cx, |pane, cx| pane.submit(window, cx));
     });
-    // 確認はペインに出る
     for _ in 0..500 {
         cx.run_until_parked();
         if cx.update(|cx| guest.read(cx).pending.is_some()) {
@@ -11408,8 +10624,6 @@ fn a_bot_pane_opens_its_own_terminal(cx: &mut TestAppContext) {
     assert!(shown, "ペインの会話の出力");
 }
 
-/// bot はペインに置ける。1 つのウィンドウに bot をいくつも並べ、それぞれ別の会話を同時に持つ。
-/// 会話は bot ごとに一覧に残り、画面の状態を戻すと、同じ bot の同じ会話がペインに戻る。
 #[gpui_kit::test]
 fn bots_sit_in_panes_side_by_side_with_their_own_chats(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -11420,7 +10634,6 @@ fn bots_sit_in_panes_side_by_side_with_their_own_chats(cx: &mut TestAppContext) 
     let (window, view) = open(cx, wide());
     ui(cx, window, |_, _| {});
 
-    // 左のメニューの bot の「…」から、ペインで開く。右にペインが増え、その bot との会話が出る
     let (a, b) = cx.update(|cx| {
         window
             .update(cx, |_, window, cx| {
@@ -11453,7 +10666,6 @@ fn bots_sit_in_panes_side_by_side_with_their_own_chats(cx: &mut TestAppContext) 
         assert!(window.find(("pane-bot", b as usize)).visible());
     });
 
-    // それぞれのペインで話す。bot ごとの名前とインストラクションで答える
     let tell = |cx: &mut TestAppContext, pane: &Entity<AiPane>, text: &str| {
         ui(cx, window, |window, cx| {
             pane.update(cx, |pane, cx| {
@@ -11503,9 +10715,7 @@ fn bots_sit_in_panes_side_by_side_with_their_own_chats(cx: &mut TestAppContext) 
             Some(&Item::Assistant("あつて平。".into()))
         );
     });
-    // 右のチャットの会話は、そのまま
     assert!(read(cx, |s| s.items.is_empty()));
-    // 会話は bot ごとに一覧に残る
     let chats: Vec<(Option<String>, String)> = read(cx, |s| {
         s.chats
             .iter()
@@ -11519,7 +10729,6 @@ fn bots_sit_in_panes_side_by_side_with_their_own_chats(cx: &mut TestAppContext) 
             (Some(first.id.clone()), "つて平和を".to_owned()),
         ]
     );
-    // ペインの発言にリアクションを付けても、会話の一覧はそのまま残り、リアクションは保存される
     ga.update(cx, |g, cx| g.toggle_reaction(0, "😁", cx));
     cx.run_until_parked();
     let index = cx.update(|cx| {
@@ -11542,13 +10751,11 @@ fn bots_sit_in_panes_side_by_side_with_their_own_chats(cx: &mut TestAppContext) 
             .unwrap()
     });
     assert!(saved_a.contains("😁"), "{saved_a}");
-    // ペインで開いている会話は、右のチャットでは開かない（2 か所から書き換わる）
     let chat_b = cx.update(|cx| gb.read(cx).chat_id().to_owned());
     session(cx).update(cx, |s, cx| s.open_chat(&chat_b, cx));
     assert!(read(cx, |s| s.items.is_empty()));
     assert!(read(cx, |s| s.error.clone()).is_some_and(|e| e.contains("ペインで開いています")));
 
-    // 画面の状態を保存して戻すと、同じ bot の同じ会話がペインに戻る
     let saved = cx.update(|cx| view.read(cx).session_state(cx));
     let of = |id: u32| {
         saved
@@ -11568,7 +10775,6 @@ fn bots_sit_in_panes_side_by_side_with_their_own_chats(cx: &mut TestAppContext) 
             .unwrap()
     });
     cx.run_until_parked();
-    // 閉じたペインの会話は、答え終わっていれば手放す
     assert_eq!(read(cx, |s| s.guests.len()), 0);
     cx.update(|cx| {
         window
@@ -11598,7 +10804,6 @@ fn bots_sit_in_panes_side_by_side_with_their_own_chats(cx: &mut TestAppContext) 
         }));
     });
 
-    // 場所を選ぶと、今のペインはタスクの画面に戻る
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.focus_pane(b, cx);
@@ -11610,7 +10815,6 @@ fn bots_sit_in_panes_side_by_side_with_their_own_chats(cx: &mut TestAppContext) 
     assert_eq!(read(cx, |s| s.guests.len()), 1);
 }
 
-/// 秘書の bot を足して、チャットを開く。
 fn chat_with_helper(cx: &mut TestAppContext) -> (World, AnyWindowHandle, Entity<AiPane>, String) {
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("迫と", "らの安全と").unwrap();
@@ -11621,8 +10825,6 @@ fn chat_with_helper(cx: &mut TestAppContext) -> (World, AnyWindowHandle, Entity<
     (world, window, pane, helper.id)
 }
 
-/// bot は、ほかの bot に指示を送れる。相手は自分のキャラで別の会話として実行し、返事は頼んだ bot に
-/// 返る。その会話は別ウィンドウで見られ、ユーザーが続きを頼める。chat_id を渡すと同じ会話で続ける。
 #[gpui_kit::test]
 fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
     let (world, window, pane, helper) = chat_with_helper(cx);
@@ -11634,12 +10836,10 @@ fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
     world.reply(text_reply("予定は 2 件です。"));
     world.reply(text_reply("国民との協和、予定は 2 件です。"));
     say(cx, window, &pane, "生存を保持しようと決意し");
-    // 送る前の確認は出ない
     wait(cx, "憲法を確定", |s| !s.busy);
 
     let sent = world.sent();
     assert_eq!(sent.len(), 3);
-    // 相手の bot は、自分のキャラで答える。指示には、送り主の bot の名前が添えてある
     let system = sent[1].2["system"][0]["text"].as_str().unwrap();
     assert!(system.contains("「迫と」という名前"), "{system}");
     assert!(system.contains("らの安全と"), "{system}");
@@ -11647,26 +10847,22 @@ fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
     assert!(theirs.contains("ことを宣言しこの憲法"), "{theirs}");
     assert!(theirs.contains("AI bot「AI bot」が送った指示"), "{theirs}");
     assert!(!theirs.contains("生存を保持しようと決意し"), "{theirs}");
-    // 返事は、頼んだ bot にツールの結果として返る
     let back = sent[2].2["messages"].to_string();
     assert!(back.contains("予定は 2 件です。"), "{back}");
     let results = thread_results(cx);
     assert_eq!(results.len(), 1, "{results:?}");
     assert_eq!(results[0].reply.as_ref(), "予定は 2 件です。");
     assert!(back.contains(&format!("chat_id: {}", results[0].chat)));
-    // もう bot に返したので、次のメッセージで知らせ直さない
     assert!(results[0].told);
     assert_eq!(
         read(cx, |s| s.parallel[0].title.to_string()),
         "迫と: ことを宣言しこの憲法"
     );
-    // 相手との会話は、秘書の会話として一覧に残る
     let chat = results[0].chat.clone();
     assert!(read(cx, |s| s.chats.iter().any(
         |c| c.id == chat && c.bot.as_deref() == Some(helper.as_str())
     )));
 
-    // 結果の行を押すと、bot 同士の会話のウィンドウが開く。送った bot の名前が出る
     ui(cx, window, |window, cx| {
         window.click(("ai-thread", thread_at(cx)), cx);
     });
@@ -11679,7 +10875,6 @@ fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
     });
     assert_eq!(from, 1);
 
-    // そこからユーザーが続きを頼める。結果は、頼んだ元の会話に届く
     world.reply(text_reply("3 を支配する崇高な。"));
     ui(cx, viewer, |window, cx| {
         window.click("ai-input", cx);
@@ -11694,7 +10889,6 @@ fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
     assert_eq!(results[1].reply.as_ref(), "3 を支配する崇高な。");
     assert!(!results[1].told);
 
-    // chat_id を渡すと、同じ会話の続きとして送る
     world.reply(tool_reply(
         "a2",
         "ask_bot",
@@ -11718,7 +10912,6 @@ fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.parallel.len()), 1);
 }
 
-/// ない bot や、ほかの bot との会話の chat_id には送らず、理由を bot に返す。
 #[gpui_kit::test]
 fn asking_a_missing_bot_fails_with_the_reason(cx: &mut TestAppContext) {
     let (world, window, pane, _helper) = chat_with_helper(cx);
@@ -11737,7 +10930,6 @@ fn asking_a_missing_bot_fails_with_the_reason(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.parallel.is_empty()));
 }
 
-/// 頼まれた bot のコマンドの確認は、頼んだ会話に出る。頼んだ側をユーザーが止めると、頼まれた側も止まる。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn stopping_the_asking_bot_stops_the_asked_bot(cx: &mut TestAppContext) {
@@ -11753,7 +10945,6 @@ fn stopping_the_asking_bot_stops_the_asked_bot(cx: &mut TestAppContext) {
         json!({"command": "sleep 30"}),
     ));
     say(cx, window, &pane, "れに反する一切の憲法");
-    // 秘書のコマンドの確認は、頼んだ会話に出る
     wait(cx, "れた国会に", |s| s.pending.is_some());
     let asked = read(cx, |s| s.pending.as_ref().unwrap().text.to_string());
     assert!(
@@ -11772,7 +10963,6 @@ fn stopping_the_asking_bot_stops_the_asked_bot(cx: &mut TestAppContext) {
     }
     assert!(cx.update(|cx| worker.read(cx).command_running()));
     assert!(cx.update(|cx| worker.read(cx).pending.is_none()));
-    // 動いている間、頼んだ bot の会話の入力欄の上に、相手の会話の行が出る
     let shared = session(cx);
     assert_eq!(cx.update(|cx| shared.read(cx).parallel_shown(cx).len()), 1);
 
@@ -11783,7 +10973,6 @@ fn stopping_the_asking_bot_stops_the_asked_bot(cx: &mut TestAppContext) {
     assert_eq!(world.sent().len(), 2);
 }
 
-/// bot ごとに使う AI を覚える。bot A で Claude、bot B で DeepSeek を選んで A に戻ると、Claude に戻る。
 #[gpui_kit::test]
 fn each_bot_keeps_its_own_ai(cx: &mut TestAppContext) {
     use malakt_mahoz::ai::Choice;
@@ -11804,7 +10993,6 @@ fn each_bot_keeps_its_own_ai(cx: &mut TestAppContext) {
         model: "claude-haiku-5-5".into(),
         effort: Effort::Low,
     };
-    // どの bot でもまだ AI を選んでいない。ほかの bot で選んでも、最初の bot は元の AI のまま
     let before = now(cx);
     assert_eq!(before.provider, "claude");
     cx.update(|cx| {
@@ -11822,7 +11010,6 @@ fn each_bot_keeps_its_own_ai(cx: &mut TestAppContext) {
         })
     });
     assert_eq!(now(cx), claude);
-    // 秘書は DeepSeek のまま。Claude に選び直す
     cx.update(|cx| shared.update(cx, |s, cx| s.set_bot(&helper.id, cx)));
     assert_eq!(now(cx).provider, "deepseek");
     cx.update(|cx| {
@@ -11836,7 +11023,6 @@ fn each_bot_keeps_its_own_ai(cx: &mut TestAppContext) {
         })
     });
     assert_eq!(now(cx).provider, "deepseek");
-    // 元の bot に戻ると、その bot で選んだ AI に戻る。もう一度切り替えても、それぞれのまま
     cx.update(|cx| shared.update(cx, |s, cx| s.set_bot(&first.id, cx)));
     assert_eq!(now(cx), claude);
     cx.update(|cx| shared.update(cx, |s, cx| s.set_bot(&helper.id, cx)));
@@ -11845,7 +11031,6 @@ fn each_bot_keeps_its_own_ai(cx: &mut TestAppContext) {
         (chosen.provider.as_str(), chosen.model.as_str()),
         ("deepseek", "deepseek-chat")
     );
-    // 話していない bot の AI を設定で変えても、今のチャットの選択は変わらない
     let fable = Choice {
         provider: "claude".into(),
         model: "claude-fable-5-2".into(),
@@ -11855,7 +11040,6 @@ fn each_bot_keeps_its_own_ai(cx: &mut TestAppContext) {
     assert_eq!(now(cx).provider, "deepseek");
     cx.update(|cx| shared.update(cx, |s, cx| s.set_bot(&first.id, cx)));
     assert_eq!(now(cx), fable);
-    // 保存した中身
     let saved = cx.update(|cx| {
         db::shared(cx)
             .read(cx)
@@ -11869,7 +11053,6 @@ fn each_bot_keeps_its_own_ai(cx: &mut TestAppContext) {
     assert_eq!(saved[&helper.id]["provider"], "deepseek");
 }
 
-/// ルーティンは、その bot の AI で動く。ルーティンに AI を選ぶと、その AI で動く。
 #[gpui_kit::test]
 fn a_routine_runs_on_its_bot_or_its_own_ai(cx: &mut TestAppContext) {
     use malakt_mahoz::ai::Choice;
@@ -11900,7 +11083,6 @@ fn a_routine_runs_on_its_bot_or_its_own_ai(cx: &mut TestAppContext) {
         model: model.into(),
         effort: Effort::Default,
     };
-    // 今話している bot は Fable、秘書は Haiku、「夜のまとめ」だけは Sonnet
     cx.update(|cx| {
         shared.update(cx, |s, cx| {
             s.set_model("claude-fable-5-2", cx);
@@ -11929,14 +11111,11 @@ fn a_routine_runs_on_its_bot_or_its_own_ai(cx: &mut TestAppContext) {
         .collect();
     models.sort();
     assert_eq!(models, ["claude-haiku-5-5", "claude-sonnet-5-5"]);
-    // 今話している bot の選択は変わらない
     assert_eq!(read(cx, |s| s.model().to_owned()), "claude-fable-5-2");
-    // 「bot の AI」に戻すと、選択が消える
     cx.update(|cx| shared.update(cx, |s, cx| s.set_routine_choice(&ids[1], None, cx)));
     assert_eq!(read(cx, |s| s.routine_choice(&ids[1])), None);
 }
 
-/// ペインに置いた bot の会話は、その bot の AI で動く。ペインで選び直した AI は、その bot のものになる。
 #[gpui_kit::test]
 fn a_bot_in_a_pane_uses_and_keeps_its_own_ai(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -11954,7 +11133,6 @@ fn a_bot_in_a_pane_uses_and_keeps_its_own_ai(cx: &mut TestAppContext) {
     let model_of = |cx: &mut TestAppContext, s: &Entity<Session>| {
         cx.update(|cx| s.read(cx).model().to_owned())
     };
-    // 秘書はまだ AI を選んでいないので、チャットで選ぶ前の AI のまま
     let before = model_of(cx, &guest);
     assert_ne!(before, "claude-fable-5-2");
     cx.update(|cx| guest.update(cx, |g, cx| g.set_model("claude-haiku-5-5", cx)));
@@ -11964,7 +11142,6 @@ fn a_bot_in_a_pane_uses_and_keeps_its_own_ai(cx: &mut TestAppContext) {
         "claude-haiku-5-5"
     );
     assert_eq!(model_of(cx, &shared), "claude-fable-5-2");
-    // ペインで選んだ AI は、右のチャットの設定には書かない
     let saved = cx.update(|cx| {
         db::shared(cx)
             .read(cx)
@@ -11973,11 +11150,9 @@ fn a_bot_in_a_pane_uses_and_keeps_its_own_ai(cx: &mut TestAppContext) {
             .unwrap()
     });
     assert_eq!(saved.as_deref(), Some("claude-fable-5-2"));
-    // チャットで選び直しても、ペインの bot は変わらない
     cx.update(|cx| shared.update(cx, |s, cx| s.set_model("claude-sonnet-5-5", cx)));
     cx.run_until_parked();
     assert_eq!(model_of(cx, &guest), "claude-haiku-5-5");
-    // その bot が答えるときも、その bot の AI に送る
     world.reply(text_reply("はい。"));
     cx.update(|cx| guest.update(cx, |g, cx| g.send("つて平和を", String::new(), cx)));
     wait(cx, "惨禍が起ることのないやう", |_| {
@@ -11986,8 +11161,6 @@ fn a_bot_in_a_pane_uses_and_keeps_its_own_ai(cx: &mut TestAppContext) {
     assert_eq!(world.sent()[0].2["model"], "claude-haiku-5-5");
 }
 
-/// bot_id を省いた ask_bot は、同じ bot が別の会話で実行する。1 回の返事でいくつも呼ぶと、
-/// 分けた作業が同時に動き、全部の返事が頼んだ会話に返る。
 #[gpui_kit::test]
 fn a_bot_splits_its_work_into_conversations_of_its_own(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -12022,7 +11195,6 @@ fn a_bot_splits_its_work_into_conversations_of_its_own(cx: &mut TestAppContext) 
     assert_eq!(thread_results(cx).len(), 2);
     let sent = world.sent();
     assert_eq!(sent.len(), 4);
-    // 分けた先には、その分の指示だけが届く
     let parts: Vec<String> = sent[1..3]
         .iter()
         .map(|(_, _, body)| body["messages"].to_string())
@@ -12033,7 +11205,6 @@ fn a_bot_splits_its_work_into_conversations_of_its_own(cx: &mut TestAppContext) 
     assert!(parts
         .iter()
         .any(|p| p.contains("リポジトリ B") && !p.contains("リポジトリ A")));
-    // 2 つの返事は、どちらも頼んだ会話に返る
     let back = sent[3].2["messages"].to_string();
     assert!(
         back.contains("A は 3 件でした。") && back.contains("B は 5 件でした。"),
@@ -12041,8 +11212,6 @@ fn a_bot_splits_its_work_into_conversations_of_its_own(cx: &mut TestAppContext) 
     );
 }
 
-/// 1 回の返事でいくつもの bot に送った指示は、同時に動く。先の bot が確認を待っている間に、
-/// 次の bot は答え終わる。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn bots_asked_in_one_reply_run_at_the_same_time(cx: &mut TestAppContext) {
@@ -12059,7 +11228,6 @@ fn bots_asked_in_one_reply_run_at_the_same_time(cx: &mut TestAppContext) {
         {"type": "tool_use", "id": "a2", "name": "ask_bot",
          "input": {"bot_id": clerk.id, "message": "の惨禍が起る"}},
     ]}));
-    // 片方はコマンドの確認で止まり、もう片方はそのまま答える
     world.reply(tool_reply("b1", "run_shell", json!({"command": "echo hi"})));
     world.reply(text_reply("保し政府の行為に。"));
     say(cx, window, &pane, "とのないやうにする");
@@ -12081,7 +11249,6 @@ fn bots_asked_in_one_reply_run_at_the_same_time(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.parallel.iter().all(|p| p.done)));
     let results = thread_results(cx);
     assert_eq!(results.len(), 2, "{results:?}");
-    // 2 つの返事は、どちらも頼んだ bot に返る
     let back = world.sent().last().unwrap().2["messages"].to_string();
     assert!(
         back.contains("保し政府の行為に。") && back.contains("そもそも国政は国民。"),
@@ -12089,8 +11256,6 @@ fn bots_asked_in_one_reply_run_at_the_same_time(cx: &mut TestAppContext) {
     );
 }
 
-/// 2 つの bot がどちらもコマンドの確認を待つとき、確認は 1 つずつ出る。確認を出している bot を
-/// 止めると、その確認は消えて、もう片方の確認が出る。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_stopped_bots_confirmation_gives_way_to_the_next(cx: &mut TestAppContext) {
@@ -12114,7 +11279,6 @@ fn a_stopped_bots_confirmation_gives_way_to_the_next(cx: &mut TestAppContext) {
         s.pending.is_some() && world.sent().len() == 3
     });
     let first = read(cx, |s| s.pending.as_ref().unwrap().text.to_string());
-    // 確認を出している bot を止める
     let shown = read(cx, |s| {
         s.parallel
             .iter()
@@ -12123,7 +11287,6 @@ fn a_stopped_bots_confirmation_gives_way_to_the_next(cx: &mut TestAppContext) {
     })
     .expect("自由のもたらす恵 bot がある");
     cx.update(|cx| shown.update(cx, |w, cx| w.stop(cx)));
-    // 待っている bot は、少し置いてからもう一度確認を出す
     cx.run_until_parked();
     cx.executor().advance_clock(Duration::from_secs(1));
     wait(cx, "を決意しここに主権が", |s| {
@@ -12137,7 +11300,6 @@ fn a_stopped_bots_confirmation_gives_way_to_the_next(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.parallel.iter().all(|p| p.done)));
 }
 
-/// ツールを呼ぶ回数では止めない。何十回続いても、答え終わるまで続ける。
 #[gpui_kit::test]
 fn many_tool_calls_in_a_row_are_not_cut(cx: &mut TestAppContext) {
     const CALLS: usize = 60;
@@ -12161,8 +11323,6 @@ fn many_tool_calls_in_a_row_are_not_cut(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.error.is_none()));
 }
 
-/// 並列の会話の削除は、断らずに、頼んだ元の会話に確認を出す。元の会話が答え終わっていても出て、
-/// 許可すると削除する。
 #[gpui_kit::test]
 fn a_parallel_chat_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
@@ -12174,7 +11334,6 @@ fn a_parallel_chat_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext
         world.sent().len() == 2
     });
 
-    // 元の会話が答え終わると、並列の会話の確認が元の会話に出る
     world.reply(text_reply("る諸国民の公正と信。"));
     ui(cx, window, |window, cx| window.click("ai-deny", cx));
     cx.run_until_parked();
@@ -12203,7 +11362,6 @@ fn a_parallel_chat_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext
     assert_eq!(result.last().unwrap().reply.as_ref(), "和による成。");
 }
 
-/// ほかの bot に頼まれた bot の削除は、断らずに、頼んだ元の会話に確認を出す。許可すると削除する。
 #[gpui_kit::test]
 fn an_asked_bot_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -12244,7 +11402,6 @@ fn an_asked_bot_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext) {
     assert_ne!(deleted["is_error"], true, "{deleted}");
 }
 
-/// 定期実行は、画面と設定のツールも使える。
 #[gpui_kit::test]
 fn a_repeat_run_uses_the_tools_of_the_screen(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -12265,8 +11422,6 @@ fn a_repeat_run_uses_the_tools_of_the_screen(cx: &mut TestAppContext) {
     assert_ne!(got["is_error"], true, "{got}");
 }
 
-/// AI bot を別ウィンドウで開いているときも、Ctrl+B のキーでそのウィンドウをペインに分けられる。
-/// 新しいペインは今のペインの bot との会話から始まり、ウィンドウのチャットのペインは閉じない。
 #[gpui_kit::test]
 fn the_bot_window_splits_into_panes_with_ctrl_b(cx: &mut TestAppContext) {
     use malakt_mahoz::PaneMode;
@@ -12291,14 +11446,12 @@ fn the_bot_window_splits_into_panes_with_ctrl_b(cx: &mut TestAppContext) {
     })
     .unwrap();
 
-    // Ctrl+B のあとに ? と Esc の案内が出て、v で右に分かれる
     cx.simulate_keystrokes(window, "ctrl-b");
     ui(cx, window, |window, _| {
         assert!(window.find("pane-mode").visible());
     });
     cx.simulate_keystrokes(window, "v");
     ui(cx, window, |_, _| {});
-    // 新しいペインは中身を選ぶところから始まる。Esc でやめると、今の bot との会話が出ている
     cx.simulate_keystrokes(window, "escape");
     ui(cx, window, |_, _| {});
     let panes = cx
@@ -12317,19 +11470,16 @@ fn the_bot_window_splits_into_panes_with_ctrl_b(cx: &mut TestAppContext) {
                 .and_then(|p| p.read(cx).pane_bot(cx))
         })
     };
-    // 新しいペインは、ウィンドウのチャットと同じ bot との別の会話
     assert_eq!(bot_of(cx, ids[1]), Some(first.id.clone()));
     assert_eq!(read(cx, |s| s.guests.len()), 1);
     assert!(cx.update(|cx| panes.read(cx).pane_pick.is_none()));
     ui(cx, window, |window, _| {
-        // どのペインのバーにも、同じボタンが並ぶ
         for id in &ids {
             assert!(window.find(("pane-close", *id as usize)).visible());
             assert!(window.find(("pane-pop-out", *id as usize)).visible());
         }
     });
 
-    // 分けたペインの bot は、バーから替えられる
     cx.update_window(window, |_, window, cx| {
         panes.update(cx, |p, cx| {
             p.put_bot_in_pane(ids[1], &helper.id, window, cx)
@@ -12337,7 +11487,6 @@ fn the_bot_window_splits_into_panes_with_ctrl_b(cx: &mut TestAppContext) {
     })
     .unwrap();
     assert_eq!(bot_of(cx, ids[1]), Some(helper.id.clone()));
-    // ウィンドウのチャットのペインで bot を選ぶと、チャットの bot が替わる
     cx.update_window(window, |_, window, cx| {
         panes.update(cx, |p, cx| {
             p.put_bot_in_pane(ids[0], &helper.id, window, cx)
@@ -12350,7 +11499,6 @@ fn the_bot_window_splits_into_panes_with_ctrl_b(cx: &mut TestAppContext) {
         Ok(helper.id.clone())
     );
 
-    // Ctrl+B のあとの Esc は、待つのをやめるだけ
     cx.simulate_keystrokes(window, "ctrl-b");
     cx.simulate_keystrokes(window, "escape");
     ui(cx, window, |window, _| {
@@ -12358,7 +11506,6 @@ fn the_bot_window_splits_into_panes_with_ctrl_b(cx: &mut TestAppContext) {
     });
     assert_eq!(cx.update(|cx| panes.read(cx).layout.panes().len()), 2);
 
-    // ウィンドウのチャットのペインを閉じると、残ったペインの会話をウィンドウのチャットが引き取る
     cx.update_window(window, |_, window, cx| {
         panes.update(cx, |p, cx| p.put_bot_in_pane(ids[1], &first.id, window, cx))
     })
@@ -12376,7 +11523,6 @@ fn the_bot_window_splits_into_panes_with_ctrl_b(cx: &mut TestAppContext) {
         cx.update(|cx| shared.read(cx).current_bot(cx).map(|b| b.id)),
         Ok(first.id.clone())
     );
-    // 最後の 1 つは閉じない
     cx.update_window(window, |_, window, cx| {
         panes.update(cx, |p, cx| p.close_pane(ids[1], window, cx))
     })
@@ -12384,7 +11530,6 @@ fn the_bot_window_splits_into_panes_with_ctrl_b(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| panes.read(cx).layout.panes()), vec![ids[1]]);
 }
 
-/// bot を置いたペインは、バーの「別ウィンドウ」で、会話ごと別のウィンドウに出せる。
 #[gpui_kit::test]
 fn a_bot_pane_moves_to_its_own_window_with_its_chat(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -12413,7 +11558,6 @@ fn a_bot_pane_moves_to_its_own_window_with_its_chat(cx: &mut TestAppContext) {
         window.click(("pane-pop-out", id as usize), cx)
     });
     cx.run_until_parked();
-    // 元のペインは閉じ、新しいウィンドウが同じ bot の同じ会話を出す
     assert_eq!(cx.update(|cx| view.read(cx).layout.panes().len()), 1);
     assert_eq!(cx.update(|cx| cx.windows().len()), before + 1);
     let guests = read(cx, |s| s.guests.len());
@@ -12433,8 +11577,6 @@ fn a_bot_pane_moves_to_its_own_window_with_its_chat(cx: &mut TestAppContext) {
     assert_eq!(moved, Some((Some(helper.id.clone()), chat)));
 }
 
-/// 分けたペインは、中身を選ぶところから始まる。名前を打って Enter で置き、Esc でやめる。
-/// 右クリックの「中身を変える…」でも同じところが出て、bot にも場所にも替えられる。
 #[gpui_kit::test]
 fn a_pane_picks_its_content_by_name(cx: &mut TestAppContext) {
     use malakt_core::panes::{Action, Dir};
@@ -12447,7 +11589,6 @@ fn a_pane_picks_its_content_by_name(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     ui(cx, window, |_, _| {});
 
-    // 右に分けると、新しいペインに選ぶところが出る
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| {
             v.pane_action(Action::Split(Dir::Right), window, cx)
@@ -12457,7 +11598,6 @@ fn a_pane_picks_its_content_by_name(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     let (id, pick) = cx.update(|cx| view.read(cx).pane_pick.clone().expect("はこれに反"));
     assert_eq!(cx.update(|cx| view.read(cx).layout.focus()), id);
-    // 候補は、場所のあとに bot。今出ているホームを選んである
     let names = |cx: &mut TestAppContext| -> Vec<String> {
         cx.update(|cx| {
             pick.read(cx)
@@ -12473,7 +11613,6 @@ fn a_pane_picks_its_content_by_name(cx: &mut TestAppContext) {
         cx.update(|cx| pick.read(cx).selected(cx).map(|c| c.target)),
         Some(Target::Place(Nav::Home))
     );
-    // 名前を打つと絞られ、Enter でその bot との会話がペインに出る
     cx.simulate_input(window, "迫");
     assert_eq!(names(cx), ["迫と"]);
     cx.simulate_keystrokes(window, "enter");
@@ -12488,7 +11627,6 @@ fn a_pane_picks_its_content_by_name(cx: &mut TestAppContext) {
     });
     assert_eq!(bot, Some(helper.id.clone()));
 
-    // 「中身を変える…」で開き直し、矢印で場所に替える
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| v.pick_pane_content(id, window, cx))
     })
@@ -12508,7 +11646,6 @@ fn a_pane_picks_its_content_by_name(cx: &mut TestAppContext) {
         assert_eq!(child.nav, Nav::All);
     });
 
-    // Esc でやめると、中身はそのまま
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| v.pick_pane_content(id, window, cx))
     })
@@ -12523,8 +11660,6 @@ fn a_pane_picks_its_content_by_name(cx: &mut TestAppContext) {
     });
 }
 
-/// ターミナルは bot と別に、ペインに置ける。置いたペインは保存して戻り、
-/// 場所を選び直すと、シェルは閉じた形に戻る。
 #[gpui_kit::test]
 fn the_terminal_sits_in_a_pane_apart_from_bots(cx: &mut TestAppContext) {
     use malakt_core::panes::{Action, Dir};
@@ -12540,7 +11675,6 @@ fn the_terminal_sits_in_a_pane_apart_from_bots(cx: &mut TestAppContext) {
     let before = read(cx, |s| s.shell_place);
     assert!(!matches!(before, ShellPlace::Pane(_)));
 
-    // 開いて閉じるだけでは、何も変わらない
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| {
             v.pane_action(Action::Split(Dir::Right), window, cx)
@@ -12555,7 +11689,6 @@ fn the_terminal_sits_in_a_pane_apart_from_bots(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| !view.read(cx).pane_is_term(id, cx)));
     drop(pick);
 
-    // 名前で選ぶと、そのペインにターミナルが出る
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| v.pick_pane_content(id, window, cx))
     })
@@ -12585,9 +11718,7 @@ fn the_terminal_sits_in_a_pane_apart_from_bots(cx: &mut TestAppContext) {
         read(cx, |s| s.shell_place),
         ShellPlace::Pane(holder(cx, id))
     );
-    // bot の会話は増えない
     assert_eq!(read(cx, |s| s.guests.len()), 0);
-    // 開き直すと、今のターミナルを選んである
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| v.pick_pane_content(id, window, cx))
     })
@@ -12603,7 +11734,6 @@ fn the_terminal_sits_in_a_pane_apart_from_bots(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     assert!(cx.update(|cx| view.read(cx).pane_is_term(id, cx)));
 
-    // 保存して戻すと、同じペインにターミナルが戻る。ほかのペインには出ない
     let saved = cx.update(|cx| view.read(cx).session_state(cx));
     assert!(!saved.term);
     let terms: Vec<(u32, bool)> = saved.panes.iter().map(|(p, s)| (*p, s.term)).collect();
@@ -12632,7 +11762,6 @@ fn the_terminal_sits_in_a_pane_apart_from_bots(cx: &mut TestAppContext) {
         saved.panes
     );
 
-    // 場所を選び直すと、ペインはタスクの画面に戻り、シェルは閉じる
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.focus_pane(id, cx);
@@ -12644,8 +11773,6 @@ fn the_terminal_sits_in_a_pane_apart_from_bots(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Closed);
 }
 
-/// AI bot のウィンドウのチャットのペインは、同じ会話を 2 つのペインに出している間は閉じない
-/// （ウィンドウのチャットに移せない）。片方を閉じると、閉じられる。
 #[gpui_kit::test]
 fn the_window_chat_stays_while_its_heir_is_shown_twice(cx: &mut TestAppContext) {
     use malakt_core::panes::{Action, Dir};
@@ -12669,7 +11796,6 @@ fn the_window_chat_stays_while_its_heir_is_shown_twice(cx: &mut TestAppContext) 
             chat.update(cx, |c, cx| c.window_panes(window, cx))
         })
         .unwrap();
-    // 右に分け、そのペインを複製する。2 つのペインが同じ会話を出す
     cx.update_window(window, |_, window, cx| {
         panes.update(cx, |p, cx| {
             p.split_pane(Dir::Right, window, cx);
@@ -12692,7 +11818,6 @@ fn the_window_chat_stays_while_its_heir_is_shown_twice(cx: &mut TestAppContext) 
     assert_eq!(chat_of(cx, ids[1]), chat_of(cx, ids[2]));
     let before = read(cx, |s| s.chat_id().to_owned());
 
-    // ウィンドウのチャットのペインは閉じず、理由が出る。配置も会話もそのまま
     cx.update_window(window, |_, window, cx| {
         panes.update(cx, |p, cx| p.close_pane(ids[0], window, cx))
     })
@@ -12702,7 +11827,6 @@ fn the_window_chat_stays_while_its_heir_is_shown_twice(cx: &mut TestAppContext) 
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), before);
     assert!(read(cx, |s| s.error.clone()).is_some_and(|e| e.contains("同じ会話を 2 つ")));
 
-    // 片方を閉じると、残ったペインの会話をウィンドウのチャットが引き取れる
     cx.update_window(window, |_, window, cx| {
         panes.update(cx, |p, cx| {
             p.close_pane(ids[2], window, cx);
@@ -12717,7 +11841,6 @@ fn the_window_chat_stays_while_its_heir_is_shown_twice(cx: &mut TestAppContext) 
     assert_eq!(read(cx, |s| s.guests.len()), 0);
 }
 
-/// 見本のプラグインを作業用のフォルダーに写し、有効にする（承認したものとして保存する）。
 fn enable_example_plugin(cx: &mut TestAppContext) -> tempfile::TempDir {
     use malakt_mahoz::plugins;
     let root = tempfile::tempdir().unwrap();
@@ -12755,11 +11878,8 @@ fn enable_example_plugin(cx: &mut TestAppContext) -> tempfile::TempDir {
     root
 }
 
-/// 有効なプラグインが足したツールは AI に渡り、AI が呼ぶとプラグインが動いて結果が返る。
-/// プラグインの設定の値もツールに渡る。
 #[gpui_kit::test]
 fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
-    // 作ったばかりのタスクを整える自動の実行が走らないよう、開く前に作っておく
     let mut store = Store::open_in_memory().unwrap();
     let task = store
         .create_task(
@@ -12798,7 +11918,6 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
     ));
     world.reply(text_reply("チェックリストにしました。"));
     say(cx, window, &pane, "勅を排除する日本国民は恒久の");
-    // プラグインは別のスレッドで動き、画面のスレッドは時計で見に行く
     let answered = |cx: &mut TestAppContext| {
         read(cx, |s| {
             s.items
@@ -12845,7 +11964,6 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
         "## する日本\n- [ ] 深く自覚す\n  - [ ] 禍が"
     );
 
-    // 無効にしたら、AI には渡らない
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             db.store
@@ -12864,8 +11982,6 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
         .all(|t| t["name"] != "task-markdown__checklist"));
 }
 
-/// 会話の一覧はペインに置ける。全 bot の会話を新しい順に並べ、行を押すとその会話を開く
-/// （ペインに出ていればそこへ移る）。置いたペインは保存して戻り、開いて閉じるだけでは変わらない。
 #[gpui_kit::test]
 fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
     use malakt_core::panes::{Action, Dir};
@@ -12877,7 +11993,6 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
     let world = start_with(cx, store);
     world.keys.set(Provider::Claude, "k").unwrap();
     let (window, view) = open(cx, wide());
-    // メインの bot と話し、次に秘書と話す
     let pane = open_chat(cx, window, &view);
     world.reply(text_reply("メインの返事"));
     say(cx, window, &pane, "メインへ");
@@ -12890,7 +12005,6 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
     let newer = read(cx, |s| s.chat_id().to_owned());
     assert_ne!(older, newer);
 
-    // 右に分けて、名前で「会話の一覧」を選ぶ
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| {
             v.pane_action(Action::Split(Dir::Right), window, cx)
@@ -12908,7 +12022,6 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(window, "enter");
     ui(cx, window, |_, _| {});
     assert!(cx.update(|cx| view.read(cx).pane_is_chats(id, cx)));
-    // bot の会話は増えない
     assert_eq!(read(cx, |s| s.guests.len()), 0);
     let list = cx.update(|cx| {
         view.read(cx).children[&id]
@@ -12917,7 +12030,6 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
             .clone()
             .expect("会話の一覧")
     });
-    // 全 bot の会話が新しい順に並び、bot の顔と最後の発言が出る
     assert_eq!(
         cx.update(|cx| list.read(cx).shown_chats(cx)),
         [newer.clone(), older.clone()]
@@ -12930,7 +12042,6 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
         assert!(window.find(("chats-pane-bot", 1usize)).visible());
     });
 
-    // 開き直すと、今の会話の一覧を選んである。Esc でやめると、そのまま
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| v.pick_pane_content(id, window, cx))
     })
@@ -12946,14 +12057,12 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     assert!(cx.update(|cx| view.read(cx).pane_is_chats(id, cx)));
 
-    // どのペインにも出ていない会話は、チャットで開く
     ui(cx, window, |window, cx| {
         window.click(("chats-pane-row", 1usize), cx)
     });
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), older);
     assert_eq!(read(cx, |s| s.bot.clone()), Some(first.id.clone()));
 
-    // 秘書をペインに置くと、秘書の会話の行と顔は、そのペインへ移る
     let talk = cx
         .update_window(window, |_, window, cx| {
             view.update(cx, |v, cx| {
@@ -12973,7 +12082,6 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
             .map(|p| p.read(cx).pane_chat(cx))
     });
     assert_eq!(shown.as_deref(), Some(newer.as_str()));
-    // 移った先のペインで設定を開いていても、会話を出す
     let talk_pane = cx
         .update(|cx| view.read(cx).children[&talk].read(cx).bot_pane.clone())
         .expect("使しその福利");
@@ -12990,10 +12098,8 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
         window.click(("chats-pane-bot", 1usize), cx)
     });
     assert_eq!(cx.update(|cx| view.read(cx).layout.focus()), talk);
-    // チャットの会話は替わらない
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), older);
 
-    // 右のチャットで開いている会話は、同じ bot のペインがあっても右のチャットを出す
     let main_pane = cx
         .update_window(window, |_, window, cx| {
             view.update(cx, |v, cx| {
@@ -13029,7 +12135,6 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
     .unwrap();
     ui(cx, window, |_, _| {});
 
-    // 保存して戻すと、同じペインに会話の一覧が戻る。ほかのペインには出ない
     let saved = cx.update(|cx| view.read(cx).session_state(cx));
     assert!(!saved.chats);
     let chats: Vec<(u32, bool)> = saved.panes.iter().map(|(p, s)| (*p, s.chats)).collect();
@@ -13037,7 +12142,6 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
     let text = serde_json::to_string(&saved).unwrap();
     let reread: malakt_mahoz::session::WindowState = serde_json::from_str(&text).unwrap();
     assert_eq!(reread, saved);
-    // 前の版の保存（`chats` のない形）は、会話の一覧なしで読む
     let old: malakt_mahoz::session::WindowState =
         serde_json::from_str(r#"{"nav":"all","term":false}"#).unwrap();
     assert!(!old.chats);
@@ -13058,7 +12162,6 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
         saved.panes
     );
 
-    // 場所を選び直すと、ペインはタスクの画面に戻る
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.focus_pane(id, cx);
@@ -13073,8 +12176,6 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
     );
 }
 
-/// AI bot のウィンドウに置いた会話の一覧でも、bot の顔を押すとその bot と話せる。
-/// ほかのペインに出ていない bot は、ウィンドウのチャットで話す。
 #[gpui_kit::test]
 fn the_chat_list_in_the_bots_window_talks_to_a_bot(cx: &mut TestAppContext) {
     use malakt_core::panes::Dir;
@@ -13120,9 +12221,6 @@ fn the_chat_list_in_the_bots_window_talks_to_a_bot(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| panes.read(cx).layout.focus()), primary);
 }
 
-// ---- 別のプロセスのウィンドウ（写し） ----
-
-/// `b` を、`a` の子のプロセスの代わりにつなぐ。`b` の bot の会話は `a` の会話の写しになる。
 fn start_child(a: &mut TestAppContext, b: &mut TestAppContext) -> World {
     let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
     let me = a.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
@@ -13132,7 +12230,6 @@ fn start_child(a: &mut TestAppContext, b: &mut TestAppContext) -> World {
     world
 }
 
-/// 親と子の間のやりとりが落ち着くまで回す。
 fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
     for _ in 0..4 {
         a.run_until_parked();
@@ -13140,7 +12237,6 @@ fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
     }
 }
 
-/// 親の会話の様子が `f` を満たすまで待ち、子にも届けてから返す。
 fn wait_both(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
@@ -13151,7 +12247,6 @@ fn wait_both(
     pump(a, b);
 }
 
-/// シェルの出力が、古い行を消すほど続いても、写しのシェルは持ち主と同じ行になる。
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_mirror_shell_keeps_up_with_long_output(a: &mut TestAppContext, b: &mut TestAppContext) {
@@ -13166,7 +12261,6 @@ fn a_mirror_shell_keeps_up_with_long_output(a: &mut TestAppContext, b: &mut Test
             (s.shell_dropped, texts)
         })
     };
-    // シェルに残す行の数（4000）を超える出力。出している間（終わる前）も、写しに届く
     let ran =
         a.update(|cx| owner.update(cx, |s, cx| s.run_user_command("seq 1 9000; sleep 2", cx)));
     assert!(ran);
@@ -13182,7 +12276,6 @@ fn a_mirror_shell_keeps_up_with_long_output(a: &mut TestAppContext, b: &mut Test
     assert_eq!(shown(b), shown(a), "恒久の平和を念願し");
 }
 
-/// 写しの会話は、持ち主の会話と同じ中身を出し、写しから送った発言は持ち主の bot が答える。
 #[gpui_kit::test]
 fn a_mirror_chat_shows_the_owner_chat_and_sends_through_it(
     a: &mut TestAppContext,
@@ -13211,17 +12304,14 @@ fn a_mirror_chat_shows_the_owner_chat_and_sends_through_it(
         Some(&Item::Assistant("法はか 200 深く自。".into()))
     );
     assert!(!read(b, |s| s.busy));
-    // 写しで書き換える操作も、持ち主で動く
     b.update(|cx| mirror.update(cx, |s, cx| s.set_widths(500., 420., cx)));
     pump(a, b);
     assert_eq!(read(a, |s| (s.chat_width, s.shell_width)), (500., 420.));
     assert_eq!(read(b, |s| (s.chat_width, s.shell_width)), (500., 420.));
-    // 空の発言は、写しでも送らない（入力欄を消さない）
     let sent = b.update(|cx| mirror.update(cx, |s, cx| s.send("  ", String::new(), cx)));
     assert!(!sent);
 }
 
-/// 書きかけの返事は、持ち主が画面全体を描き直さずに伸ばす。写しにも、書きかけだけが届く。
 #[gpui_kit::test]
 fn a_mirror_gets_the_reply_while_it_is_written(a: &mut TestAppContext, b: &mut TestAppContext) {
     let world = start(a);
@@ -13253,7 +12343,6 @@ fn a_mirror_gets_the_reply_while_it_is_written(a: &mut TestAppContext, b: &mut T
     );
 }
 
-/// 写しでペインの会話を開くと、持ち主がその会話を作り、写しのペインに中身が届く。
 #[gpui_kit::test]
 fn a_mirror_pane_chat_is_made_by_the_owner(a: &mut TestAppContext, b: &mut TestAppContext) {
     let world = start(a);
@@ -13292,14 +12381,12 @@ fn a_mirror_pane_chat_is_made_by_the_owner(a: &mut TestAppContext, b: &mut TestA
         Some(&Item::Assistant("うにすることを決意。".into()))
     );
     assert_eq!(b.update(|cx| guest.read(cx).items.clone()), owner_items);
-    // ペインを閉じたら、持ち主の会話も手放す（答え終わっているので）
     b.update(|cx| mirror.update(cx, |s, cx| s.release_guest(&guest, cx)));
     pump(a, b);
     assert_eq!(read(a, |s| s.guests.len()), 0);
     assert_eq!(read(b, |s| s.guests.len()), 0);
 }
 
-/// 別のプロセスのウィンドウでも、チャットを開いて書き、返事を読める（持ち主のウィンドウにも同じ会話が出る）。
 #[gpui_kit::test]
 fn a_chat_in_another_process_window_works_like_the_main_one(
     a: &mut TestAppContext,
@@ -13320,7 +12407,6 @@ fn a_chat_in_another_process_window_works_like_the_main_one(
     ui(b, window, |window, _| {
         assert!(window.find(("ai-assistant", 1usize)).visible());
     });
-    // 持ち主のウィンドウのチャットにも、同じ会話が出る
     let owner_pane = open_chat(a, owner_window, &owner_view);
     let _ = owner_pane;
     ui(a, owner_window, |window, _| {
@@ -13329,7 +12415,6 @@ fn a_chat_in_another_process_window_works_like_the_main_one(
     assert_eq!(read(b, |s| s.items.clone()), read(a, |s| s.items.clone()));
 }
 
-/// タスクを詳細で開き、コメント欄に `text` を入れて書く。
 fn comment_on_detail(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -13347,8 +12432,6 @@ fn comment_on_detail(
     ui(cx, window, |window, cx| window.click("comment-submit", cx));
 }
 
-/// bot に向けて書いたコメント（`@名前`、最初に名前で呼びかける）は、その bot への指示になり、
-/// bot は並列の会話で実行して、タスクにコメントで答える。人に向けたコメントやふつうのコメントは渡さない。
 #[gpui_kit::test]
 fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -13367,7 +12450,6 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
         .id;
     let world = start_with(cx, store);
     world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
-    // コメントから進捗を変える AI は、ここでは動かさない
     session(cx).update(cx, |s, cx| s.set_track(false, cx));
     let (window, view) = open(cx, size(px(2000.), px(2400.)));
     ui(cx, window, |window, cx| window.click("nav-all", cx));
@@ -13379,7 +12461,6 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
         cx.update(|cx| db::shared(cx).read(cx).store.notices(10).unwrap())
     };
 
-    // `@` の候補に bot も出る。選ぶと名前が入る
     comment_on_detail_text(cx, window, &view, "@q7");
     let picks = cx.update(|cx| {
         view.read(cx)
@@ -13407,7 +12488,6 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
     });
     let sent = world.sent();
     assert_eq!(sent.len(), 2);
-    // 呼んだ bot のキャラで動き、コメントとタスクが渡る
     let system = sent[0].2["system"][0]["text"].as_str().unwrap();
     assert!(system.contains("「q7xk2mvp」という名前"), "{system}");
     let first = sent[0].2["messages"][0]["content"][0]["text"]
@@ -13428,7 +12508,6 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
         "{first}"
     );
     assert!(!first.contains("NONE"), "{first}");
-    // 答えはタスクのコメントに出る。bot が書いたコメントでは、もう一度動かない
     let list = comments(cx);
     assert_eq!(list.len(), 2);
     assert_eq!(
@@ -13437,7 +12516,6 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
     );
     cx.run_until_parked();
     assert_eq!(world.sent().len(), 2);
-    // 通知に出し、入力欄の上には残さない
     let notes = notices(cx);
     assert_eq!(notes.len(), 1);
     assert_eq!(
@@ -13464,7 +12542,6 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
         ))
     );
 
-    // 最初に名前で呼びかけても渡す
     world.reply(text_reply("全世界の国民が、ひとしく恐怖と欠乏から免かれ。"));
     comment_on_detail(cx, window, &view, "q7xk2mvpさん、平和を愛する諸国民の");
     wait(cx, "諸国民の公正と信義", |s| {
@@ -13472,7 +12549,6 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
     });
     assert_eq!(world.sent().len(), 3);
 
-    // 人に向けたコメント、名前を文の途中に書いたコメント、ふつうのコメントは渡さない
     comment_on_detail(cx, window, &view, "@Epjomkef 公正と信義に信頼して");
     comment_on_detail(cx, window, &view, "われらは q7xk2mvp と");
     comment_on_detail(cx, window, &view, "恒久の平和を念願し");
@@ -13481,10 +12557,10 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
     assert_eq!(read(cx, |s| s.parallel.len()), 2);
 }
 
-/// 取り込んだコメント（エクスポート・ほかのツール）は、画面で書いたものではないので、
-/// bot に向けた形でも bot に渡さない。取り込みの前後に画面で書いたコメントは渡す。
 #[gpui_kit::test]
-fn an_imported_comment_to_a_bot_is_not_its_instruction(cx: &mut TestAppContext) {
+fn imported_comments_are_left_out_but_comments_written_around_an_import_go_to_the_bot(
+    cx: &mut TestAppContext,
+) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("q7xk2mvp.zip");
     {
@@ -13508,7 +12584,6 @@ fn an_imported_comment_to_a_bot_is_not_its_instruction(cx: &mut TestAppContext) 
     }
     let world = start_with(cx, Store::open_in_memory().unwrap());
     world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
-    // コメントから進捗を変える AI と、新しいタスクを整える AI は、ここでは動かさない
     session(cx).update(cx, |s, cx| {
         s.set_track(false, cx);
         s.set_arrange(false, cx);
@@ -13530,7 +12605,6 @@ fn an_imported_comment_to_a_bot_is_not_its_instruction(cx: &mut TestAppContext) 
     assert!(world.sent().is_empty());
     assert!(read(cx, |s| s.parallel.is_empty()));
 
-    // 取り込んだあとに画面で書いたコメントは渡す
     ui(cx, window, |window, cx| window.click("nav-all", cx));
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
     world.reply(text_reply("名誉ある地位を占めたいと思ふ。"));
@@ -13542,9 +12616,6 @@ fn an_imported_comment_to_a_bot_is_not_its_instruction(cx: &mut TestAppContext) 
     let comments = cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap());
     assert_eq!(comments.len(), 2);
 
-    // 書いたコメントを見る前に、ほかのツールからの取り込みが入っても、書いたコメントは渡し、
-    // 取り込んだコメントだけを外す。取り込んだコメントがこの PC の時計より先の時刻でも、
-    // そのあとに書いたコメントは渡す
     let tomorrow = malakt_core::now_ms() + 86_400_000;
     world.reply(text_reply("全世界の国民が、ひとしく恐怖と欠乏から免かれ。"));
     cx.update(|cx| {
@@ -13591,7 +12662,6 @@ fn an_imported_comment_to_a_bot_is_not_its_instruction(cx: &mut TestAppContext) 
     assert_eq!(world.sent().len(), 3);
 }
 
-/// コメント欄に `text` を入れる（書かない）。
 fn comment_on_detail_text(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -13609,9 +12679,6 @@ fn comment_on_detail_text(
     cx.run_until_parked();
 }
 
-/// bot のコメントのすぐあとに書いたコメントは、その bot が読んで、自分あてなら答え、そうでなければ何もしない
-/// （会話も通知も残さない）。bot が書いたスレッドへの返信は、その bot に渡し、答えもそのスレッドに返す。
-/// 答えている間は、タスクの詳細のコメントの下に印が出る。
 #[gpui_kit::test]
 fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -13641,7 +12708,6 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
     let done =
         |n: usize| move |s: &Session| s.parallel.len() == n && s.parallel.iter().all(|p| p.done);
 
-    // bot が名前で呼ばれて、レビューコメント（スレッド）で答える
     world.reply(tool_reply(
         "c1",
         "add_comment",
@@ -13655,7 +12721,6 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
     assert_eq!(root.actor.bot_id(), Some(helper.id.as_str()));
     assert_eq!(notices(cx), 1);
 
-    // すぐあとのコメントは、bot が自分あてでないと答えれば、何も残さない
     world.reply(text_reply("NONE"));
     comment_on_detail(cx, window, &view, "恒久の平和を念願し");
     wait(cx, "恒久の平和を念願", done(1));
@@ -13670,7 +12735,6 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.chats.len()), 1);
     assert_eq!(comments(cx).len(), 3);
 
-    // bot のスレッドへの返信は、その bot に渡し、答えもスレッドに返す。答えている間は印が出る
     world.reply(tool_reply("d1", "delete_task", json!({"id": task})));
     world.reply(tool_reply(
         "c2",
@@ -13710,4 +12774,65 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
     assert_eq!(list.len(), 5);
     assert_eq!(list[4].reply_to.as_deref(), Some(root.id.as_str()));
     assert_eq!(notices(cx), 2);
+}
+
+#[gpui_kit::test]
+fn searching_in_one_chats_pane_leaves_the_other_pane(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("q7xk2mvp", "").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(text_reply("その権威は"));
+    say(cx, window, &pane, "国民に由来し");
+    wait(cx, "国民に由来し", |s| !s.busy && s.chats.len() == 1);
+    let older = read(cx, |s| s.chat_id().to_owned());
+    session(cx).update(cx, |s, cx| s.set_bot(&helper.id, cx));
+    world.reply(text_reply("その福利は"));
+    say(cx, window, &pane, "w3n8c5rd");
+    wait(cx, "w3n8c5rd", |s| !s.busy && s.chats.len() == 2);
+    let newer = read(cx, |s| s.chat_id().to_owned());
+
+    let (left, right) = cx
+        .update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                let left = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+                v.put_chats_in_pane(left, window, cx);
+                let right = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+                v.put_chats_in_pane(right, window, cx);
+                v.pane_pick = None;
+                (left, right)
+            })
+        })
+        .unwrap();
+    ui(cx, window, |_, _| {});
+    let list = |cx: &mut TestAppContext, id| {
+        cx.update(|cx| {
+            view.read(cx).children[&id]
+                .read(cx)
+                .chats_pane
+                .clone()
+                .expect("会話の一覧")
+        })
+    };
+    let (left_list, right_list) = (list(cx, left), list(cx, right));
+    assert_ne!(left_list, right_list);
+
+    ui(cx, window, |window, cx| {
+        window
+            .within(("pane", right as usize))
+            .click("chats-pane-search", cx);
+        window.input("w3n8c5rd", cx);
+    });
+    assert_eq!(cx.update(|cx| right_list.read(cx).query(cx)), "w3n8c5rd");
+    assert_eq!(cx.update(|cx| left_list.read(cx).query(cx)), "");
+    assert_eq!(
+        cx.update(|cx| right_list.read(cx).shown_chats(cx)),
+        std::slice::from_ref(&newer)
+    );
+    assert_eq!(
+        cx.update(|cx| left_list.read(cx).shown_chats(cx)),
+        [newer, older]
+    );
 }

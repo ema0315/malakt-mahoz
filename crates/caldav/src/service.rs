@@ -1,13 +1,6 @@
-//! アカウントの種類（CalDAV のサーバーか、ほかのサービスか）と、それぞれのつなぎ方。
-//!
-//! 種類はアカウントの URL で見分ける。Notion と ClickUp は API の URL、Redmine と Backlog は `redmine+`・`backlog+`
-//! を前に付けたサーバーの URL（`redmine+https://redmine.example.com/`）。Slack は同期するリストの ID を付けた
-//! `https://slack.com/api/?lists=F…`。
-
 use crate::http::{Discovery, Http};
 use crate::{backlog, clickup, notion, redmine, slack, Server};
 
-/// アカウントの種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     CalDav,
@@ -19,7 +12,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// CalDAV でないもの。
     pub const SERVICES: [Kind; 5] = [
         Kind::Notion,
         Kind::Redmine,
@@ -44,7 +36,6 @@ impl Kind {
         }
     }
 
-    /// 画面に出す名前。
     pub fn name(self) -> &'static str {
         match self {
             Kind::CalDav => "CalDAV",
@@ -56,7 +47,6 @@ impl Kind {
         }
     }
 
-    /// 変更元の記録に使う印（`notion` など）。
     pub fn tag(self) -> &'static str {
         match self {
             Kind::CalDav => "caldav",
@@ -73,7 +63,6 @@ impl Kind {
     }
 }
 
-/// アカウントを調べる（URL、ユーザー名、パスワードかトークン）。Slack はトークンを使わない（Slack CLI が持つ）。
 pub fn discover(url: &str, user: &str, password: &str) -> Result<Discovery, String> {
     match Kind::of(url) {
         Kind::Notion => notion::discover(&mut notion::api(password)),
@@ -85,7 +74,6 @@ pub fn discover(url: &str, user: &str, password: &str) -> Result<Discovery, Stri
     }
 }
 
-/// 調べたアカウントにつなぐ。
 pub fn connect(base: &str, user: &str, password: &str) -> Box<dyn Server + Send> {
     match Kind::of(base) {
         Kind::Notion => Box::new(notion::connect(password)),

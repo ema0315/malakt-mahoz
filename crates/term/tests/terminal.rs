@@ -1,5 +1,3 @@
-//! 本物のシェルを PTY で起こして、端末としての動きを確かめる。
-
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -24,14 +22,12 @@ fn start(options: &Options) -> (Terminal, mpsc::Receiver<Event>) {
     let (tx, rx) = mpsc::channel();
     let tx = std::sync::Mutex::new(tx);
     let terminal = Terminal::spawn(options, move |event| {
-        // 受け取る側が先に終わったテストでは、送れなくてよい
         let _ = tx.lock().unwrap().send(event);
     })
     .unwrap();
     (terminal, rx)
 }
 
-/// 画面が `ready` になるまで待つ。
 fn wait(terminal: &Terminal, what: &str, ready: impl Fn(&malakt_term::Snapshot) -> bool) {
     let started = Instant::now();
     loop {
@@ -71,7 +67,6 @@ fn output_and_exit_code_arrive() {
     assert_eq!(wait_exit(&rx), Some(3));
     wait(&terminal, "hello", |s| s.text().contains("hello"));
     assert!(terminal.exited());
-    // 終わったあとの入力は、どこにも届かずに捨てられる
     terminal.input("x");
 }
 
@@ -83,7 +78,6 @@ fn a_missing_program_fails_to_start() {
         rows: 24,
         ..Default::default()
     };
-    // Unix では子プロセスの中で失敗し、終了として届く。Windows では起こすときに失敗する
     match Terminal::spawn(&options, |_| {}) {
         Err(_) => {}
         Ok(terminal) => {
@@ -107,7 +101,6 @@ mod unix {
 
     #[test]
     fn colors_and_styles_are_kept_per_cell() {
-        // 16 色、256 色、TrueColor、太字、下線、反転
         let script = r"printf '\033[31mR\033[0m\033[38;5;208mO\033[0m\033[38;2;1;2;3mT\033[0m\033[1mB\033[0m\033[4mU\033[0m\033[7mI\033[0m\033[48;2;10;20;30mG\033[0m'; sleep 5";
         let (terminal, _rx) = start(&shell(script));
         wait(&terminal, "ROTBUIG", |s| s.line(0) == "ROTBUIG");
@@ -137,16 +130,13 @@ mod unix {
 
     #[test]
     fn a_url_that_wraps_is_one_link() {
-        // 40 桁。「go https://」の 3 桁目から始まる URL が、次の行に折り返す
         let url = "https://ij8nrifm.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/end";
         let (terminal, _rx) = start(&shell(&format!("printf 'go {url}. ok'; sleep 5")));
         wait(&terminal, "url", |s| s.line(1).ends_with(". ok"));
-        // 2 行目の URL の上でも、1 行目からの URL 全体
         let link = terminal.link_at((2, 1)).expect("リンク");
         assert_eq!(link.url, url);
         assert_eq!(link.cells.first(), Some(&(3, 0)));
         assert_eq!(link.cells.len(), url.len());
-        // URL の外（「go」と句点）はリンクではない
         assert_eq!(terminal.link_at((0, 0)), None);
         let dot = url.len() + 3 - 40;
         assert_eq!(terminal.link_at((dot, 1)), None);
@@ -154,14 +144,12 @@ mod unix {
 
     #[test]
     fn a_hyperlink_opens_its_own_url() {
-        // OSC 8。見えている文字と開く URL が違う
         let script = r"printf 'a \033]8;;https://ij8nrifm.example/x\033\\here\033]8;;\033\\ b \033]8;;file:///etc\033\\f\033]8;;\033\\'; sleep 5";
         let (terminal, _rx) = start(&shell(script));
         wait(&terminal, "here", |s| s.line(0) == "a here b f");
         let link = terminal.link_at((3, 0)).expect("リンク");
         assert_eq!(link.url, "https://ij8nrifm.example/x");
         assert_eq!(link.cells, [(2, 0), (3, 0), (4, 0), (5, 0)]);
-        // Web でない URL は開かない
         assert_eq!(terminal.link_at((9, 0)), None);
         assert_eq!(terminal.link_at((7, 0)), None);
     }
@@ -178,7 +166,6 @@ mod unix {
         wait(&terminal, "got", |s| s.text().contains("got:つて平和を"));
     }
 
-    /// IME は、変換を取り消したときなどに空の文字を確定してくる。そのあとの入力も届く。
     #[test]
     fn input_still_arrives_after_an_empty_one() {
         let (terminal, _rx) = start(&shell("read a; echo got-$a; read b; echo again-$b"));
@@ -192,7 +179,6 @@ mod unix {
         wait(&terminal, "2 く自", |s| s.text().contains("again-two"));
     }
 
-    /// カーソルを隠すプログラム（Claude Code など）でも、入力の場所は分かる。IME の変換をそこに出す。
     #[test]
     fn the_input_place_is_known_while_the_cursor_is_hidden() {
         let (terminal, _rx) = start(&shell(
@@ -245,7 +231,6 @@ mod unix {
         wait(&terminal, "TUI", |s| s.line(0) == "TUI");
         assert!(terminal.alt_screen());
         assert!(!terminal.snapshot().text().contains("main"));
-        // 画面全体を使うプログラムでは、ホイールは ↑↓ として届く
         terminal.wheel(1, (0, 0), &Key::default());
         terminal.input("\r");
         wait(&terminal, "back", |s| s.text().contains("back"));
@@ -255,7 +240,6 @@ mod unix {
 
     #[test]
     fn the_mouse_is_reported_to_a_program_that_asks() {
-        // SGR のマウスを有効にして、届いた報告を 16 進で出す
         let (terminal, _rx) = start(&shell(
             r"printf '\033[?1000h\033[?1006h'; stty raw -echo; dd bs=1 count=9 2>/dev/null | od -An -c; stty sane; sleep 5",
         ));
@@ -271,7 +255,6 @@ mod unix {
                 .collect::<String>()
                 .contains("[<0;3;4M")
         });
-        // ボタンを押さずに動かしただけでは、送らない
         assert!(terminal.mouse(Button::None, Action::Move, (5, 5), &none));
     }
 
@@ -285,7 +268,6 @@ mod unix {
         let last = format!("line{}", lines - 1);
         wait(&terminal, "最後の行", |s| s.text().contains(&last));
         assert_eq!(terminal.snapshot().history, malakt_term::SCROLLBACK);
-        // さかのぼると古い行が出て、カーソルは出ない。入力すると今の出力に戻る
         terminal.wheel(3, (0, 0), &Key::default());
         let s = terminal.snapshot();
         assert_eq!(s.offset, 3);
@@ -327,7 +309,6 @@ mod unix {
         let (terminal, _rx) = start(&shell(
             r"printf '\033[?2004h'; stty raw -echo; dd bs=1 count=15 2>/dev/null | od -An -c; stty sane; sleep 5",
         ));
-        // 貼り付けの印を受けるようになるまで待つ
         std::thread::sleep(Duration::from_millis(300));
         terminal.paste("a\nb");
         wait(&terminal, "貼り付け", |s| {

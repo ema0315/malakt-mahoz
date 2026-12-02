@@ -1,28 +1,13 @@
-//! 手元で動かす AI のサーバー（ローカル AI）。
-//!
-//! - Ollama: Ollama の API（`/api/chat`）。モデルの一覧は `/api/tags`、できること
-//!   （ツール・画像・考える深さ）と一度に読める長さは `/api/show` から読む
-//! - LM Studio: OpenAI 互換の API（`/v1/chat/completions`）。モデルの一覧とできることは
-//!   `/api/v1/models`（古い版は `/api/v0/models`）から読む
-//! - llama.cpp、vLLM、LocalAI、Jan、KoboldCpp、text-generation-webui、GPT4All など:
-//!   OpenAI 互換の API。モデルの一覧は `/v1/models`（llama.cpp は画像を読めるかを `/props` から）
-//!
-//! できることが一覧に書いていないモデルには、ツールや画像を送ってみて、断られたら外して送り直す
-//! （[`lacking`]）。
-
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::provider::{CatalogModel, Effort, Endpoint};
 use crate::wire::{error_message, Wire};
 
-/// GET で読む関数。答えたら状態コードと本文、つながらなければ `Err`（[`crate::http::probe`]）。
 pub type Probe<'a> = &'a (dyn Fn(&str, &[(&str, String)]) -> Result<(u16, String), String> + Sync);
-/// JSON を POST する関数（[`crate::http::post_json`]）。
 pub type Post<'a> =
     &'a (dyn Fn(&str, &[(&'static str, String)], &Value) -> Result<Value, String> + Sync);
 
-/// サーバーの種類。画面に出す名前と、モデルの一覧の読み方が変わる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Kind {
     Ollama,
@@ -34,7 +19,6 @@ pub enum Kind {
     KoboldCpp,
     TextGen,
     Gpt4All,
-    /// ほかの OpenAI 互換のサーバー
     Other,
 }
 
@@ -55,7 +39,6 @@ impl Kind {
     }
 }
 
-/// 自動で探すポートと、そこで動くことが多いサーバー（どれもアプリの最初の設定のポート）。
 pub const CANDIDATES: [(u16, Kind); 9] = [
     (11434, Kind::Ollama),
     (1234, Kind::LmStudio),
@@ -68,16 +51,13 @@ pub const CANDIDATES: [(u16, Kind); 9] = [
     (4891, Kind::Gpt4All),
 ];
 
-/// 見つけたサーバー。
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Server {
     pub kind: Kind,
-    /// `http://127.0.0.1:11434` のような、`/v1` を付けない URL
     pub base: String,
 }
 
 impl Server {
-    /// 画面に出す場所。`127.0.0.1:11434` のように、頭の `http://` を外す。
     pub fn address(&self) -> &str {
         self.base
             .split_once("://")
@@ -85,7 +65,6 @@ impl Server {
     }
 }
 
-/// 入力された URL を、比べられる形にする。`/v1` や `/api` で終わっていれば外し、`http://` がなければ付ける。
 pub fn normalize(url: &str) -> String {
     let mut url = url.trim().trim_end_matches('/').to_owned();
     if url.is_empty() {
@@ -115,7 +94,6 @@ fn json_of(text: &str) -> Option<Value> {
     serde_json::from_str(text).ok()
 }
 
-/// その URL で答える AI のサーバーを見分ける。つながらない、AI のサーバーでないなら `None`。
 pub fn identify(probe: Probe, base: &str, key: &str) -> Option<Server> {
     let base = normalize(base);
     let headers = auth(key);
@@ -125,12 +103,10 @@ pub fn identify(probe: Probe, base: &str, key: &str) -> Option<Server> {
             base: base.clone(),
         })
     };
-    // Ollama は版を答える。動いていないポートは、ここですぐ断られる
     let (status, text) = probe(&format!("{base}/api/version"), &headers).ok()?;
     if status == 200 && json_of(&text).is_some_and(|v| v["version"].is_string()) {
         return server(Kind::Ollama);
     }
-    // LM Studio の API（v1 と、古い v0）
     if let Ok((200, text)) = probe(&format!("{base}/api/v1/models"), &headers) {
         if json_of(&text).is_some_and(|v| v["models"].is_array()) {
             return server(Kind::LmStudio);
@@ -142,13 +118,11 @@ pub fn identify(probe: Probe, base: &str, key: &str) -> Option<Server> {
         }
     }
     let (status, text) = probe(&format!("{base}/v1/models"), &headers).ok()?;
-    // キーが要るサーバー（Jan など）は、キーがないと断る。キーを入れれば使える
     let by_port = || {
         let port = base.rsplit(':').next().and_then(|p| p.parse::<u16>().ok());
         CANDIDATES.iter().find(|(p, _)| Some(*p) == port).map_or(
             Kind::Other,
             |(_, kind)| match kind {
-                // 8080 は llama.cpp か LocalAI。llama.cpp なら `owned_by` で分かる
                 Kind::LlamaCpp if port == Some(8080) => Kind::LocalAi,
                 kind => *kind,
             },
@@ -166,7 +140,6 @@ pub fn identify(probe: Probe, base: &str, key: &str) -> Option<Server> {
     })
 }
 
-/// 手元のよく使われるポートを、まとめて探す。見つけた順は [`CANDIDATES`] の順。
 pub fn detect(probe: Probe, key: &str) -> Vec<Server> {
     let found: Vec<Option<Server>> = std::thread::scope(|scope| {
         let handles: Vec<_> = CANDIDATES
@@ -177,14 +150,12 @@ pub fn detect(probe: Probe, key: &str) -> Vec<Server> {
             .collect();
         handles
             .into_iter()
-            // 探す途中で落ちたスレッドは、見つからなかったポートと同じ
             .map(|h| h.join().ok().flatten())
             .collect()
     });
     found.into_iter().flatten().collect()
 }
 
-/// GET して JSON を読む。エラーの状態コードなら、理由を付けて `Err`。
 fn get_json(probe: Probe, url: &str, key: &str) -> Result<Value, String> {
     let (status, text) = probe(url, &auth(key))?;
     let value = json_of(&text);
@@ -205,7 +176,6 @@ fn get_json(probe: Probe, url: &str, key: &str) -> Result<Value, String> {
     value.ok_or_else(|| format!("{url} の返事が JSON として読めません"))
 }
 
-/// サーバーが選べると書いている考える深さのうち、このアプリで送れるもの。
 fn efforts_of(values: Option<&Value>) -> Vec<String> {
     values
         .and_then(Value::as_array)
@@ -233,7 +203,6 @@ fn model(id: String, wire: Wire, base: &str) -> CatalogModel {
     }
 }
 
-/// サーバーに入っている、チャットに使えるモデルの一覧を読む。
 pub fn catalog(
     probe: Probe,
     post: Post,
@@ -250,7 +219,6 @@ pub fn catalog(
                     continue;
                 };
                 let mut m = model(name.to_owned(), Wire::Ollama, base);
-                // 詳しい情報が読めなくても、一覧にあるモデルは選べる。できることは送って確かめる
                 if let Ok(show) = post(
                     &format!("{base}/api/show"),
                     &auth(key),
@@ -258,7 +226,6 @@ pub fn catalog(
                 ) {
                     if let Some(caps) = show["capabilities"].as_array() {
                         let has = |c: &str| caps.iter().any(|v| v == c);
-                        // 文の埋め込みだけのモデルは、チャットに使えない
                         if !has("completion") {
                             continue;
                         }
@@ -294,7 +261,6 @@ pub fn catalog(
                         m.name = entry["display_name"].as_str().map(str::to_owned);
                         let caps = &entry["capabilities"];
                         m.vision = caps["vision"].as_bool();
-                        // 学習していないモデルも、LM Studio の標準の書き方でツールを呼べる
                         m.tools = (caps["trained_for_tool_use"] == true).then_some(true);
                         m.efforts = efforts_of(caps.pointer("/reasoning/allowed_options"));
                         m.context = entry
@@ -331,7 +297,6 @@ pub fn catalog(
         }
         _ => {
             let list = get_json(probe, &format!("{base}/v1/models"), key)?;
-            // llama.cpp は、読み込んだモデルが画像を読めるかを答える
             let vision = (server.kind == Kind::LlamaCpp)
                 .then(|| get_json(probe, &format!("{base}/props"), key).ok())
                 .flatten()
@@ -355,7 +320,6 @@ pub fn catalog(
     }
 }
 
-/// サーバーへの送り先。
 pub fn endpoint(server: &Server, key: &str) -> Endpoint {
     let (wire, path) = match server.kind {
         Kind::Ollama => (Wire::Ollama, "api/chat"),
@@ -366,22 +330,17 @@ pub fn endpoint(server: &Server, key: &str) -> Endpoint {
         url: format!("{}/{path}", server.base),
         headers: auth(key),
         fallbacks: false,
-        // 手元のサーバーは、同じ頭の部分を自分で使い回す（キャッシュの指定はない）
         prefix_ttl: None,
         plan: false,
     }
 }
 
-/// モデルが受け付けなかったもの。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Lack {
     Tools,
     Images,
 }
 
-/// サーバーのエラーが、ツールか画像を受け付けないというものか。
-/// Ollama は「does not support tools」、llama.cpp は `--jinja` や画像の `mmproj`、
-/// vLLM は `--enable-auto-tool-choice` を求める文を返す。
 pub fn lacking(error: &str) -> Option<Lack> {
     let e = error.to_lowercase();
     let refused = ["not support", "unsupported", "not supported", "not enabled"]
@@ -402,9 +361,6 @@ pub fn lacking(error: &str) -> Option<Lack> {
     None
 }
 
-/// Ollama に、一度に読む長さ（`num_ctx`）を付ける。Ollama の標準の長さはツールの説明より短く、
-/// 超えた分は黙って前から切られるので、送る分が入る長さを 8,192 トークンごとに選ぶ
-/// （長さを変えるとモデルを読み込み直すので、細かくは変えない）。モデルの上限は超えない。
 pub fn fit_context(body: &mut Value, context: Option<u32>) {
     fn chars(value: &Value) -> usize {
         match value {
@@ -412,7 +368,6 @@ pub fn fit_context(body: &mut Value, context: Option<u32>) {
             Value::Array(items) => items.iter().map(chars).sum(),
             Value::Object(map) => map
                 .iter()
-                // 画像はトークンの数え方が違うので、文字としては数えない
                 .filter(|(k, _)| k.as_str() != "images")
                 .map(|(k, v)| k.chars().count() + chars(v))
                 .sum(),
@@ -420,7 +375,6 @@ pub fn fit_context(body: &mut Value, context: Option<u32>) {
         }
     }
     const STEP: usize = 8192;
-    // 日本語は 1 文字が 1 トークン近くになる。少なめに 2 文字で 1 トークンと見て、返事の分を足す
     let needed = chars(&body["messages"]) / 2 + chars(&body["tools"]) / 2 + 4096;
     let mut size = needed.div_ceil(STEP).max(1) * STEP;
     if let Some(max) = context.filter(|m| *m > 0) {
@@ -436,7 +390,6 @@ mod tests {
 
     type Answer = Result<(u16, String), String>;
 
-    /// URL ごとに決めた答えを返す、手元のサーバーの代わり。ないものはつながらない。
     fn fake(answers: &[(&str, u16, Value)]) -> impl Fn(&str, &[(&str, String)]) -> Answer + Sync {
         let map: HashMap<String, (u16, String)> = answers
             .iter()
@@ -480,7 +433,6 @@ mod tests {
                 200,
                 json!({"version": "0.13.0"}),
             ),
-            // LM Studio は知らない場所にも 200 でエラーを返す
             (
                 "http://127.0.0.1:1234/api/version",
                 200,
@@ -513,7 +465,6 @@ mod tests {
                 200,
                 json!({"data": [{"id": "q", "owned_by": "vllm"}]}),
             ),
-            // AI のサーバーでないもの
             ("http://127.0.0.1:5000/api/version", 404, json!({})),
             ("http://127.0.0.1:5000/v1/models", 404, json!({})),
         ]);
@@ -568,7 +519,6 @@ mod tests {
         assert_eq!(models[1].tools, Some(false));
         assert_eq!(models[1].vision, Some(true));
         assert!(models[1].efforts.is_empty());
-        // 詳しく読めなかったモデルは、送って確かめる
         assert_eq!((models[2].tools, models[2].vision), (None, None));
     }
 
@@ -621,7 +571,6 @@ mod tests {
         assert_eq!(lm[0].name.as_deref(), Some("Qwen3 VL 8B"));
         assert_eq!((lm[0].tools, lm[0].vision), (Some(true), Some(true)));
         assert_eq!(lm[0].efforts, ["low", "high"]);
-        // 読み込んでいる長さが先
         assert_eq!(lm[0].context, Some(16384));
         assert_eq!(lm[0].api, Some((Wire::Chat, "http://l/v1".into())));
         assert_eq!((lm[1].tools, lm[1].vision), (None, Some(false)));
@@ -711,9 +660,7 @@ mod tests {
         let mut big = json!({"messages": [{"role": "user", "content": long, "images": ["x".repeat(100_000)]}],
                              "tools": [{"description": "t"}]});
         fit_context(&mut big, Some(131072));
-        // 20,000 + 返事の分 4,096 が入る長さ
         assert_eq!(big["options"]["num_ctx"], 24576);
-        // モデルの上限は超えない
         fit_context(&mut big, Some(16384));
         assert_eq!(big["options"]["num_ctx"], 16384);
     }

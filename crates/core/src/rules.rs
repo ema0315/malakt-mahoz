@@ -1,8 +1,3 @@
-//! AI のルール。名前と本文を持ち、1 つずつ有効・無効を切り替えられる。
-//!
-//! ワークスペースを持たないルールはすべてのワークスペースで使う（グローバル）。
-//! ワークスペースのルールは、そのワークスペースとサブワークスペースで使う。
-
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
@@ -10,25 +5,17 @@ use crate::model::{new_id, now_ms, Id};
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
-/// 1 つの場所（グローバル、またはワークスペース 1 つ）に置けるルールの数。
 pub const MAX_RULES: usize = 50;
-/// ルールの本文の長さの上限。
 pub const MAX_RULE_CHARS: usize = 4000;
-/// ルールの名前の長さの上限。
 pub const MAX_NAME_CHARS: usize = 100;
-/// 名前を付けずに足したルールの名前。
 pub const NEW_RULE_NAME: &str = "新規ルール";
 
-/// ルールを AI に渡す場面。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Apply {
-    /// チャットと自動の処理の両方。
     #[default]
     Always,
-    /// ユーザーが始めたチャットだけ。
     Chat,
-    /// アプリが始める処理（新しいタスクを整える、コメントから更新、定期チェック）だけ。
     Auto,
 }
 
@@ -55,7 +42,6 @@ impl Apply {
         }
     }
 
-    /// `auto` の実行（アプリが始めたもの）で、このルールを渡すか。
     pub fn applies(self, auto: bool) -> bool {
         match self {
             Apply::Always => true,
@@ -68,7 +54,6 @@ impl Apply {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiRule {
     pub id: Id,
-    /// なければグローバル。
     pub workspace_id: Option<Id>,
     pub name: String,
     pub body: String,
@@ -80,7 +65,6 @@ pub struct AiRule {
     pub updated_at: i64,
 }
 
-/// ルールの書き換え。`None` の項目は変えない。
 #[derive(Debug, Clone, Default)]
 pub struct RulePatch {
     pub name: Option<String>,
@@ -107,7 +91,6 @@ fn from_row(r: &Row) -> rusqlite::Result<AiRule> {
     })
 }
 
-/// 名前と本文を整えて、長さを確かめる。
 fn clean_name(name: &str) -> Result<String> {
     let name = normalize_line(name);
     if name.is_empty() {
@@ -133,7 +116,6 @@ fn clean_body(body: &str) -> Result<String> {
     Ok(body)
 }
 
-/// 取り込むルールを整えて確かめる。
 pub(crate) fn clean(rule: &AiRule) -> Result<AiRule> {
     if rule.id.is_empty() {
         return Err(Error::Invalid("ルールの ID が空です".into()));
@@ -145,8 +127,6 @@ pub(crate) fn clean(rule: &AiRule) -> Result<AiRule> {
     })
 }
 
-/// ID が同じものは上書きし、なければ足す（インポート用）。
-/// 上書きは UPDATE にして、元に戻すで前の中身に戻るようにする（REPLACE は削除のトリガーを通らない）。
 pub(crate) fn save(conn: &Connection, rule: &AiRule) -> Result<()> {
     conn.prepare_cached(&format!(
         "INSERT INTO ai_rules({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
@@ -170,7 +150,6 @@ pub(crate) fn save(conn: &Connection, rule: &AiRule) -> Result<()> {
 }
 
 impl Store {
-    /// その場所のルール。`None` ならグローバル。並びは足した順。
     pub fn ai_rules(&self, workspace: Option<&str>) -> Result<Vec<AiRule>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {COLUMNS} FROM ai_rules WHERE workspace_id IS ?1 ORDER BY position, id"
@@ -195,7 +174,6 @@ impl Store {
             .ok_or_else(|| Error::NotFound(format!("ルール {id}")))
     }
 
-    /// ルールを足す。名前が空なら「新規ルール」にする。
     pub fn create_ai_rule(
         &mut self,
         workspace: Option<&str>,
@@ -281,8 +259,6 @@ impl Store {
         Ok(())
     }
 
-    /// そのワークスペースで使うルール。いちばん上の親から順に、ワークスペースの名前と一緒に返す。
-    /// 無効なルールと、本文が空のルールは入れない。
     pub fn ai_rules_in(&self, workspace: &str) -> Result<Vec<(String, AiRule)>> {
         let mut out = Vec::new();
         for w in self.workspace_path(workspace)? {
@@ -345,7 +321,6 @@ mod tests {
         assert!(!changed.enabled);
         assert_eq!(changed.apply, Apply::Chat);
         assert_eq!(changed.body, "生存を保持し");
-        // 名前を空にはできない。長すぎる本文は断る
         let empty = RulePatch {
             name: Some(" ".into()),
             ..RulePatch::default()
@@ -359,7 +334,6 @@ mod tests {
         store.delete_ai_rule(&first.id).unwrap();
         assert!(store.ai_rules(None).unwrap().is_empty());
         assert!(store.delete_ai_rule(&first.id).is_err());
-        // ワークスペースを消すと、そのルールも消える
         store.delete_workspace(&home.id).unwrap();
         assert!(store.ai_rule(&local.id).is_err());
     }

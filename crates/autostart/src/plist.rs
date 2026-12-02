@@ -1,8 +1,3 @@
-//! macOS の LaunchAgent（`~/Library/LaunchAgents/<ID>.plist`）。
-//!
-//! ログインしたときに launchd が読み、`RunAtLoad` で 1 回だけ起動する。`.app` は `open -a` で開く
-//! （すでに動いていれば、新しく起動しない）。ファイルを置くだけで、今は起動しない。
-
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use std::path::{Path, PathBuf};
@@ -24,9 +19,6 @@ fn unescape(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// `target`（`.app` か実行ファイル）を、ログインしたときに起動する LaunchAgent。
-/// 引数があれば（プロファイル）、`.app` は `open -n` で別のプロセスとして開く。
-/// `-n` がないと、ほかのプロファイルが先に起動していたときに、そちらが前に出るだけになる。
 pub fn agent(label: &str, target: &Path, args: &[String]) -> String {
     let target = target.to_string_lossy();
     let mut arguments: Vec<&str> = if !target.ends_with(".app") {
@@ -61,7 +53,6 @@ pub fn agent(label: &str, target: &Path, args: &[String]) -> String {
     text
 }
 
-/// LaunchAgent が起動するもの。`Disabled` が付いていれば、起動しないので `None`。
 pub fn target(text: &str) -> Option<PathBuf> {
     let compact: String = text.split_whitespace().collect();
     if compact.contains("<key>Disabled</key><true/>") {

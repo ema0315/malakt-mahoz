@@ -1,20 +1,12 @@
 #!/bin/sh
-# push の前に、書式・clippy・テストを確かめる。通らなければ push しない。
-#
-# コミットの前の確認は、最新の main に載せ直したとき（rebase、merge）には走らない。
-# 載せ直したあとの組み合わせを確かめずに push してマージすると、main が壊れる。
-# コミットのときに確かめた中身と同じなら、確かめ直さない。
 set -e
 cd "$(git rev-parse --show-toplevel)"
-# main に載せ直したときに、先にマージされた行を消していないか（.githooks/main-drops）
 .githooks/main-drops </dev/null
-# 機能のコードを変えたのに、テストも機能台帳も変えていないか（.githooks/features）
 .githooks/features </dev/null
 mark="$(git rev-parse --git-dir)/malakt-verified"
 verified=$(cat "$mark" 2>/dev/null || true)
 head=$(git rev-parse 'HEAD^{tree}')
 while read -r _ sha _ _; do
-  # ブランチを消す push
   case "$sha" in *[!0]*) ;; *) continue ;; esac
   tree=$(git rev-parse "$sha^{tree}")
   [ "$tree" = "$verified" ] && continue
@@ -22,7 +14,6 @@ while read -r _ sha _ _; do
     echo "pre-push: $sha は今開いているコミットではないので、ここでは確かめられません。チェックアウトして確かめてから push してください" >&2
     exit 1
   fi
-  # 確かめるのは手元のファイルなので、push するコミットと同じ中身でなければ確かめられない
   if ! git diff --quiet HEAD || [ -n "$(git ls-files --others --exclude-standard)" ]; then
     echo "pre-push: コミットしていない変更があるので、push する中身を確かめられません。コミットするか stash してから push してください" >&2
     exit 1

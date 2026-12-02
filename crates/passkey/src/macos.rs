@@ -8,7 +8,6 @@ use objc2_local_authentication::{LAContext, LAPolicy};
 use crate::{Failure, Request};
 
 pub fn verify(request: &Request) -> Result<(), Failure> {
-    // Touch ID、なければログインのパスワード
     let policy = LAPolicy::DeviceOwnerAuthentication;
     let context = unsafe { LAContext::new() };
     if unsafe { context.canEvaluatePolicy_error(policy) }.is_err() {
@@ -16,10 +15,8 @@ pub fn verify(request: &Request) -> Result<(), Failure> {
     }
     let (sender, receiver) = mpsc::channel();
     let reply = RcBlock::new(move |ok: Bool, _error: *mut NSError| {
-        // 受け取る側がもういないなら、答えを渡す相手がいない
         let _ = sender.send(ok.as_bool());
     });
-    // macOS は「"アプリ名" が <目的> しようとしています」と出す
     let reason = NSString::from_str(&request.action);
     unsafe { context.evaluatePolicy_localizedReason_reply(policy, &reason, &reply) };
     match receiver.recv() {

@@ -1,5 +1,3 @@
-# 見本のプラグイン。アプリのワークスペースには入れない（WASM 向けに別にビルドする）。
-# ビルド: mise run plugin-example
 [package]
 name = "task-markdown"
 version = "1.0.0"

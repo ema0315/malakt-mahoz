@@ -1,10 +1,3 @@
-//! アプリ内ブラウザの中身。OS のブラウザの部品（Windows は WebView2、macOS は WKWebView、
-//! Linux は WebKitGTK）を、ウィンドウの中に子として置く。
-//!
-//! 画面の部品はウィンドウの上に重なるので、位置と見せるかどうかは `browser` が描くたびに決める。
-//! メニューやダイアログが上に出るときは、隠す前に今のページの画像を撮り（[`snapshot`]）、
-//! `browser` がその画像をページの代わりに描く。
-
 use std::cell::RefCell;
 use std::rc::Rc;
 #[cfg(any(windows, target_os = "macos"))]
@@ -20,17 +13,12 @@ use crate::browser::{Engine, Event, PdfDone, Setup, Shot, WindowHint, Zoom};
 use crate::downloads::Note;
 
 thread_local! {
-    /// ログインの情報（Cookie）とキャッシュを置く場所。すべてのタブで 1 つを使う。
     static CONTEXT: RefCell<Option<WebContext>> = const { RefCell::new(None) };
 }
 
-/// Windows のキャッシュの上限（バイト）。ほかの OS は、起動のときに `browser::trim_caches` で整理する。
 #[cfg(windows)]
 const WINDOWS_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 
-/// ページを押したときと、ページの中に入力が移ったときに知らせる。
-/// 知らせを受けたら、アプリの画面を押したときにキーの入力先をアプリへ戻す。
-/// マウスがページに入ったとき・出たときも知らせる。出たときに、メニューの後ろに出す画像を撮っておく。
 const FOCUS_SCRIPT: &str = r#"(() => {
   const post = (m) => { try { window.ipc.postMessage(m); } catch (_) {} };
   const tell = () => post("focus");
@@ -40,9 +28,6 @@ const FOCUS_SCRIPT: &str = r#"(() => {
   window.addEventListener("mouseout", (e) => { if (!e.relatedTarget) post("leave"); }, true);
 })();"#;
 
-/// ページを読み込まずに場所が変わったこと（`history.pushState` / `replaceState`、戻る・進む、`#` の移動）を、
-/// アプリに知らせる。GitHub などは読み込みの知らせなしに場所を変えるので、これがないと URL の欄が古いまま残る。
-/// 場所そのものは送らない（ページが好きな URL を書けてしまう）。アプリが OS の部品から読む。
 const MOVE_SCRIPT: &str = r#"(() => {
   const tell = () => { try { window.ipc.postMessage("moved"); } catch (_) {} };
   for (const name of ["pushState", "replaceState"]) {
@@ -58,10 +43,6 @@ const MOVE_SCRIPT: &str = r#"(() => {
   window.addEventListener("hashchange", tell);
 })();"#;
 
-/// ページの上の Ctrl+ホイールと Ctrl++ / Ctrl+- / Ctrl+0、ロックのキー（Ctrl+Shift+L / ⇧⌘L）を、アプリに知らせる。
-/// 拡大率はアプリが変えて、場所の欄の右に出す（OS の部品に任せると、今の拡大率が分からない）。
-/// 中の枠（iframe）からは、いちばん外のページを通して知らせる。
-/// 地図など、自分で Ctrl+ホイールを使うページ（`preventDefault` したもの）はそのまま渡す。
 const ZOOM_SCRIPT: &str = r#"(() => {
   const top = window.top === window;
   const mac = /Mac/.test(navigator.platform || "");
@@ -114,21 +95,6 @@ const ZOOM_SCRIPT: &str = r#"(() => {
   }, true);
 })();"#;
 
-/// ページの中のリンクを新しいウィンドウで開く操作（ホイールクリック、Shift+クリック、右クリックのメニューの
-/// 「新しいウィンドウで開く」）を、新しいタブではなく小さなウィンドウで開くよう、アプリに知らせる。
-///
-/// - ホイールクリック: ページより先に（`window` の capture で）受けて、部品が新しいウィンドウを頼む・その場で
-///   移るのを止め、ページが受け終わってから `popup:<URL>` を知らせる。ページの受け口（bubble）で受けると、ページが
-///   押下の伝わりを止めた（`stopPropagation`）ときに届かず、部品の頼みがタブで開いていた。ページが自分で
-///   ホイールの押下を使ったとき（`preventDefault` したもの）は知らせない。部品によって `auxclick` と `click` の
-///   どちらか、または両方が届くので、両方を受けて 1 回だけ知らせる。
-/// - Shift+クリック（ブラウザの「新しいウィンドウで開く」）: 押したことを `window:` で知らせ、すぐあとに届く
-///   部品の頼みを、アプリが小さなウィンドウで開く。
-/// - 右クリックのメニュー（`__MENU__` が `true` の OS だけ）: 右クリックしたリンクを `menu:<URL>` で知らせ、
-///   そのメニューから届く同じリンクの頼みを、アプリが小さなウィンドウで開く。次にページを押す・キーを押すと
-///   `menu:` で取り消す。Windows はメニューの項目をアプリが置き換えるので要らない。
-///
-/// 中の枠（iframe）からは、いちばん外のページを通して知らせる。
 const POPUP_SCRIPT: &str = r#"(() => {
   const top = window.top === window;
   const kinds = /^(popup|window|menu):/;
@@ -201,18 +167,15 @@ const POPUP_SCRIPT: &str = r#"(() => {
   }
 })();"#;
 
-/// [`POPUP_SCRIPT`] に、右クリックのメニューを見るかを埋める。
 fn popup_script() -> String {
     POPUP_SCRIPT.replace("__MENU__", if cfg!(windows) { "false" } else { "true" })
 }
 
-/// ページから届いた、小さなウィンドウで開くリンク。
 fn popup_url(body: &str) -> Option<&str> {
     body.strip_prefix("popup:")
         .filter(|url| crate::browser::is_web(url))
 }
 
-/// ページから届いた、新しいウィンドウで開く操作の知らせ（[`POPUP_SCRIPT`]）。
 fn window_hint(body: &str) -> Option<WindowHint> {
     if body == "window:" {
         return Some(WindowHint::Pressed);
@@ -224,10 +187,6 @@ fn window_hint(body: &str) -> Option<WindowHint> {
     crate::browser::is_web(url).then(|| WindowHint::Menu(Some(url.to_owned())))
 }
 
-/// ページの中で押したブラウザやアプリのキー（[`crate::shell_keys::page_keys`]）を、アプリに知らせる。
-/// OS の部品にキーの入力先があると、キーはアプリに届かないため。
-/// `__TAKE__` のキーはページより先に受けてページには渡さない。`__SOFT__` のキーは、ページが使わなかった
-/// （`preventDefault` しなかった）ときだけ知らせる。中の枠（iframe）からは、いちばん外のページを通して知らせる。
 const KEY_SCRIPT: &str = r#"(() => {
   const take = new Set(__TAKE__);
   const soft = new Set(__SOFT__);
@@ -280,7 +239,6 @@ const KEY_SCRIPT: &str = r#"(() => {
   }, true);
 })();"#;
 
-/// [`KEY_SCRIPT`] に、知らせるキーを入れる。
 fn key_script() -> String {
     let keys = crate::shell_keys::page_keys();
     let list = |keys: &[String]| serde_json::Value::from(keys.to_vec()).to_string();
@@ -293,19 +251,16 @@ fn key_script() -> String {
         )
 }
 
-/// ページの中を探す。`window.find` は見つけた所を選んで、見える所まで動かす。
 fn find_script(text: &str, backwards: bool, again: bool) -> String {
     let text = serde_json::Value::from(text).to_string();
     let restart = if again {
         ""
     } else {
-        // 書き換えたときは、ページの頭から探し直す
         "const s = window.getSelection(); if (s) s.removeAllRanges();"
     };
     format!("(() => {{ {restart} return window.find({text}, false, {backwards}, true, false, false, false); }})()")
 }
 
-/// ページの文字を読むスクリプト。AI に渡す。
 const READ_SCRIPT: &str = r#"(() => JSON.stringify({
   url: location.href,
   title: document.title,
@@ -313,8 +268,6 @@ const READ_SCRIPT: &str = r#"(() => JSON.stringify({
   text: document.body ? document.body.innerText : ""
 }))()"#;
 
-/// 印刷するときの題名を読むスクリプト。アプリの印刷のダイアログはページの `window.print` を通らないので、
-/// ページが印刷の前後に受けるはずの `beforeprint` / `afterprint` をここで知らせ、その間の題名を読む。
 const PRINT_TITLE_SCRIPT: &str = r#"(() => {
   const tell = (name) => { try { window.dispatchEvent(new Event(name)); } catch (_) {} };
   tell("beforeprint");
@@ -323,12 +276,10 @@ const PRINT_TITLE_SCRIPT: &str = r#"(() => {
   return title;
 })()"#;
 
-/// 子を置くウィンドウ。Linux（X11）では、gpui の xcb の番号を Xlib の番号として渡す。
 struct Parent(RawWindowHandle);
 
 impl HasWindowHandle for Parent {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        // 番号はウィンドウが開いている間は変わらない。ブラウザはウィンドウより先に閉じる
         Ok(unsafe { WindowHandle::borrow_raw(self.0) })
     }
 }
@@ -363,7 +314,6 @@ fn rect(bounds: Bounds<Pixels>) -> Rect {
     }
 }
 
-/// アプリの中で開くリンク。ほかのもの（mailto: など）は OS に渡す。
 fn stays_inside(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     [
@@ -379,8 +329,6 @@ fn stays_inside(url: &str) -> bool {
     .any(|scheme| lower.starts_with(scheme))
 }
 
-/// アーティファクトのページ（ホスト名が `from`）から、`url` へ移ると、そのアーティファクトを離れるか。
-/// 同じアーティファクトの中と、ページの中で作った場所（`about:` `data:` `blob:`）は離れない。
 fn leaves_artifact(from: Option<&str>, url: &str) -> bool {
     let Some(from) = from else {
         return false;
@@ -395,14 +343,12 @@ fn leaves_artifact(from: Option<&str>, url: &str) -> bool {
     crate::artifact::host(url).as_deref() != Some(from)
 }
 
-/// アーティファクトのページを、データベースから読んで返す。
 fn artifact_response(
     request: &wry::http::Request<Vec<u8>>,
 ) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
     use wry::http::{header, Method, Response};
     let uri = request.uri();
     let reply = if request.method() == Method::GET {
-        // データベースの場所は、起動してから変わらない
         static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
         let path = PATH.get_or_init(crate::database_path);
         crate::artifact::reply(uri.host().unwrap_or_default(), uri.path(), |id| {
@@ -421,11 +367,9 @@ fn artifact_response(
         .header(header::CACHE_CONTROL, "no-store")
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .body(std::borrow::Cow::Owned(reply.body));
-    // 決まった値の見出ししか入れていないので、作れないことはない
     built.unwrap_or_else(|_| Response::new(std::borrow::Cow::Borrowed(&[][..])))
 }
 
-/// OS のブラウザの部品で作ったページ。
 struct Wry {
     view: WebView,
 }
@@ -479,7 +423,6 @@ impl Engine for Wry {
     }
 
     fn history(&self) -> (bool, bool) {
-        // 調べられなければ、押せないものとして出す
         (
             self.view.can_go_back().unwrap_or(false),
             self.view.can_go_forward().unwrap_or(false),
@@ -517,7 +460,6 @@ impl Engine for Wry {
     }
 
     fn print(&self) -> Result<(), String> {
-        // Windows の wry は window.print を呼ぶ。ページの window.print はアプリのダイアログを開くので、元のものを呼ぶ
         #[cfg(windows)]
         return self
             .view
@@ -552,7 +494,6 @@ impl Engine for Wry {
     }
 }
 
-/// RGBA の画像を、gpui が描く BGRA の画像にする。ページは透けないので、アルファは 255 にそろえる。
 #[cfg(any(windows, target_os = "macos"))]
 fn bgra(mut rgba: image::RgbaImage) -> Arc<RenderImage> {
     for pixel in rgba.pixels_mut() {
@@ -562,12 +503,10 @@ fn bgra(mut rgba: image::RgbaImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]))
 }
 
-/// 撮った画像（PNG・TIFF）を、画面を止めないように別のスレッドで読む。
 #[cfg(any(windows, target_os = "macos"))]
 fn decode(bytes: Vec<u8>, format: image::ImageFormat, done: Shot) {
     use std::sync::Mutex;
 
-    // スレッドを作れなかったときに `done` を取り戻せるよう、外にも持っておく
     let slot = Arc::new(Mutex::new(Some((bytes, done))));
     let job = slot.clone();
     let spawned = std::thread::Builder::new()
@@ -590,7 +529,6 @@ fn decode(bytes: Vec<u8>, format: image::ImageFormat, done: Shot) {
     }
 }
 
-/// Windows: WebView2 の CapturePreview で、今見えている部分を PNG にする。
 #[cfg(windows)]
 fn snapshot(view: &WebView, done: Shot) -> Result<(), String> {
     use webview2_com::CapturePreviewCompletedHandler;
@@ -641,7 +579,6 @@ fn snapshot(view: &WebView, done: Shot) -> Result<(), String> {
     .map_err(|e| format!("ページの画像を撮れませんでした: {}", e.message()))
 }
 
-/// macOS: WKWebView の takeSnapshot で、今見えている部分を TIFF にする。
 #[cfg(target_os = "macos")]
 fn snapshot(view: &WebView, done: Shot) -> Result<(), String> {
     use std::cell::Cell;
@@ -653,7 +590,6 @@ fn snapshot(view: &WebView, done: Shot) -> Result<(), String> {
 
     let done = Cell::new(Some(done));
     let block = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
-        // 完了は 1 回だけ届く
         let Some(done) = done.take() else {
             return;
         };
@@ -682,7 +618,6 @@ fn snapshot(view: &WebView, done: Shot) -> Result<(), String> {
     Ok(())
 }
 
-/// Linux: WebKitGTK の snapshot で、今見えている部分を cairo の画像にする。
 #[cfg(target_os = "linux")]
 fn snapshot(view: &WebView, done: Shot) -> Result<(), String> {
     use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt};
@@ -707,11 +642,9 @@ fn snapshot(_view: &WebView, _done: Shot) -> Result<(), String> {
     Err("この OS では、ページの画像を撮れません".into())
 }
 
-/// ダウンロードの進み具合を知らせる間隔。部品はもっと細かく知らせてくる。
 #[cfg(any(windows, target_os = "linux"))]
 const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_millis(150);
 
-/// Windows: WebView2 のダウンロードの、受け取った大きさと全体の大きさを知らせる。
 #[cfg(windows)]
 fn watch_downloads(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Result<(), String> {
     use std::time::Instant;
@@ -766,12 +699,6 @@ fn watch_downloads(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Re
         .map_err(|e| format!("ダウンロードの進み具合を読めません: {}", e.message()))
 }
 
-/// Windows: ページの右クリックのメニューを、アプリの動きに合わせる。
-///
-/// - 「印刷」を、Ctrl+P と同じアプリの印刷のダイアログにする。WebView2 の印刷のプレビューから
-///   「Microsoft Print to PDF」で保存すると、ファイル名にページの題名が入らない。
-/// - リンクの「新しいウィンドウで開く」を、アプリの小さなウィンドウで開く。部品に任せると、新しいウィンドウの
-///   頼み（タブで開く）になる。その上に「新しいタブで開く」を足す。
 #[cfg(windows)]
 fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Result<(), String> {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -796,7 +723,6 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
         let Some(args) = args else {
             return Ok(());
         };
-        // 押すと `event` を知らせる項目
         let custom = |label: &HSTRING,
                       event: Event|
          -> windows::core::Result<ICoreWebView2ContextMenuItem> {
@@ -816,7 +742,6 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
             unsafe { item.add_CustomItemSelected(&selected, &mut token)? };
             Ok(item)
         };
-        // 右クリックしたリンク（Web のページだけ）
         let link = {
             let target = unsafe { args.ContextMenuTarget()? };
             let mut has = BOOL::default();
@@ -859,7 +784,6 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
                         items.InsertValueAtIndex(index, &window)?;
                         items.InsertValueAtIndex(index, &tab)?;
                     }
-                    // 足した「新しいタブで開く」の分、1 つ先へ
                     index += 1;
                     count += 1;
                 }
@@ -878,19 +802,14 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
     .map_err(failed)
 }
 
-/// 右クリックのメニューに足す、リンクを新しいタブで開く項目の名前（Windows）。
-/// 隣の「リンクを新しいウィンドウで開く」（WebView2 の項目の名前）とそろえる。
 #[cfg(windows)]
 const NEW_TAB_LABEL: &str = "リンクを新しいタブで開く";
 
-/// macOS: 部品は進み具合を知らせないので、ダウンロードの一覧がファイルの大きさを見る。
 #[cfg(target_os = "macos")]
 fn watch_downloads(_: &WebView, _: impl Fn(Event) + Clone + 'static) -> Result<(), String> {
     Ok(())
 }
 
-/// Linux: WebKitGTK のダウンロードの、受け取った大きさと全体の大きさを知らせる。
-/// ダウンロードはすべてのタブで 1 つの置き場所（WebContext）が受けるので、最初のページを作ったときに 1 回だけ見張る。
 #[cfg(target_os = "linux")]
 fn watch_downloads(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Result<(), String> {
     use std::cell::Cell;
@@ -940,8 +859,6 @@ fn watch_downloads(_: &WebView, _: impl Fn(Event) + Clone + 'static) -> Result<(
     Ok(())
 }
 
-/// Windows: WebView2 の PrintToPdf で、印刷の設定どおりの PDF にする。
-/// 長さはインチで渡す。フォントは WebView2 が埋め込む。
 #[cfg(windows)]
 fn save_pdf(
     view: &WebView,
@@ -1029,10 +946,6 @@ fn save_pdf(
     unsafe { webview.PrintToPdf(&path, &settings, &handler) }.map_err(|e| e.message().to_string())
 }
 
-/// macOS: WKWebView の印刷（NSPrintOperation）を、パネルを出さずにファイルへ保存する。
-/// 長さはポイント（1/72 インチ）で渡す。WebKit はフォントを埋め込む。
-/// 1 枚に何ページも並べることはできない（[`crate::print_setup::N_UP`]）ので、`pages` は来ない。
-/// ページは保存したあとで選ぶ。
 #[cfg(target_os = "macos")]
 fn save_pdf(
     view: &WebView,
@@ -1058,7 +971,6 @@ fn save_pdf(
         done: Cell<Option<PdfDone>>,
     }
     define_class!(
-        /// 印刷が終わったことを受け取る。
         #[unsafe(super(NSObject))]
         #[thread_kind = MainThreadOnly]
         #[name = "MalaktPrintFinished"]
@@ -1084,7 +996,6 @@ fn save_pdf(
         }
     );
     thread_local! {
-        /// 印刷している途中の受け取り口。終わるまで持っておく。
         static WAITING: RefCell<Vec<Retained<PrintFinished>>> = const { RefCell::new(Vec::new()) };
     }
 
@@ -1096,7 +1007,6 @@ fn save_pdf(
     let window = webview
         .window()
         .ok_or("ページがウィンドウに入っていないので、PDF にできません")?;
-    // 背景を印刷する設定は macOS 13.3 から
     let preferences = unsafe { webview.configuration().preferences() };
     if preferences.respondsToSelector(sel!(setShouldPrintBackgrounds:)) {
         unsafe { preferences.setShouldPrintBackgrounds(setup.backgrounds) };
@@ -1139,7 +1049,6 @@ fn save_pdf(
     let operation = unsafe { webview.printOperationWithPrintInfo(&info) };
     operation.setShowsPrintPanel(false);
     operation.setShowsProgressPanel(false);
-    // 印刷するビューに大きさがないと、白紙の PDF になる
     if let Some(printing) = operation.view() {
         printing.setFrame(webview.frame());
     }
@@ -1159,8 +1068,6 @@ fn save_pdf(
     Ok(())
 }
 
-/// Linux: WebKitGTK の印刷を、ダイアログを出さずに「ファイルへ印刷」（PDF）に送る。
-/// 余白は mm、倍率は % で渡す。cairo がフォントを埋め込む。
 #[cfg(target_os = "linux")]
 fn save_pdf(
     view: &WebView,
@@ -1173,7 +1080,6 @@ fn save_pdf(
     use wry::WebViewExtUnix;
 
     thread_local! {
-        /// 印刷している途中の PDF。終わるまで持っておく。
         static PRINTING: RefCell<Vec<PrintOperation>> = const { RefCell::new(Vec::new()) };
     }
     let uri = gtk::glib::filename_to_uri(path, None)
@@ -1193,7 +1099,6 @@ fn save_pdf(
     settings.set_scale(setup.scale_factor() * 100.);
     settings.set_number_up(i32::from(setup.per_sheet()));
     if let Some(pages) = pages {
-        // GTK のページは 0 から数える
         let ranges: Vec<gtk::PageRange> = pages
             .iter()
             .map(|p| {
@@ -1230,7 +1135,6 @@ fn save_pdf(
             done(Err(error.to_string()));
         }
     });
-    // 失敗したときも、そのあとに finished が届く
     operation.connect_finished(move |operation| {
         if let Some(done) = done.borrow_mut().take() {
             done(Ok(()));
@@ -1253,17 +1157,11 @@ fn save_pdf(
     Err("この OS では、ページを PDF にできません".into())
 }
 
-/// ページを作る用意をする。ウィンドウの番号を読み、部品を作る関数を返す。
-///
-/// 部品を作る間、Windows の WebView2 は自分でメッセージを回して待つ。その間に gpui のタイマーや
-/// 裏の仕事の続きが走るので、アプリの状態を借りたまま作ると二重に借りて落ちる。
-/// 返した関数は、アプリの状態を借りていない所（`cx.spawn` の中で、`update` の外）で呼ぶ。
 pub fn create(window: &mut Window, setup: Setup) -> Result<crate::browser::Build, String> {
     let parent = parent(window)?;
     Ok(Box::new(move || build(parent, setup)))
 }
 
-/// ページを作って、ウィンドウの中に置く。最初は隠しておき、描いたときに見せる。
 fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
     #[cfg(target_os = "linux")]
     linux::init()?;
@@ -1275,24 +1173,18 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
         events,
     } = setup;
     let send = move |event: Event| {
-        // アプリを閉じている途中なら、受け取る先がない
         let _ = events.try_send((id, event));
     };
     CONTEXT.with(|context| {
-        // 作っている途中にもう 1 つ作ると、ログインの置き場所を二重に借りる。呼ぶ側が 1 つずつ作る
         let mut context = context
             .try_borrow_mut()
             .map_err(|_| "ほかのページを開いている途中で、ブラウザを開けませんでした".to_owned())?;
         let context =
             context.get_or_insert_with(|| WebContext::new(Some(crate::browser::profile_dir())));
-        // 今のページがアーティファクトなら、そのホスト名。アーティファクトから外へ移るときに見る
         let artifact_host: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-        // WebKitGTK では、置き場所（WebContext）に 1 回登録すると、すべてのページで使える。2 回目は断られる
         let served = context.is_custom_protocol_registered(crate::artifact::SCHEME);
         let mut builder = WebViewBuilder::new_with_web_context(context)
             .with_url(crate::artifact::for_engine(&url));
-        // macOS の WKWebView は置き場所のフォルダーを選べないので、プロファイルごとに別の置き場の ID を使う
-        // （ログインをほかのプロファイルと分ける。macOS 14 より前は、すべてのプロファイルで同じ置き場）
         #[cfg(target_os = "macos")]
         {
             let profile = crate::profiles::current_id();
@@ -1311,7 +1203,6 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
             .with_visible(false)
             .with_accept_first_mouse(true)
             .with_clipboard(true)
-            // 拡大縮小は ZOOM_SCRIPT で受けて、アプリが変える
             .with_hotkeys_zoom(false)
             .with_initialization_script(FOCUS_SCRIPT)
             .with_initialization_script_for_main_only(MOVE_SCRIPT, true)
@@ -1323,7 +1214,6 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
                 let send = send.clone();
                 move |request| {
                     let body = request.body();
-                    // データを読む頼みは、アーティファクトのページから来たものだけを受ける
                     if let Some(asked) = body.strip_prefix(crate::artifact::DATA_PREFIX) {
                         let from = crate::artifact::canonical(&request.uri().to_string()).into_owned();
                         if crate::artifact::is_page(&from) {
@@ -1364,8 +1254,6 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
                         return false;
                     }
                     match leaves_artifact(artifact_host.borrow().as_deref(), &url) {
-                        // アーティファクトのタブは、そのアーティファクトのままにする。
-                        // 外のページは新しいタブで開くので、ページが黙ってほかの場所へ移ることはない
                         true => {
                             send(Event::NewTab(url));
                             false
@@ -1377,8 +1265,6 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
             .with_new_window_req_handler({
                 let send = send.clone();
                 move |url, _| {
-                    // OS の部品のウィンドウではなく、アプリの新しいタブか小さなウィンドウで開く。
-                    // どちらにするかは、POPUP_SCRIPT の知らせを見て browser が決める（`NewWindows`）
                     send(Event::NewTab(crate::artifact::canonical(&url).into_owned()));
                     NewWindowResponse::Deny
                 }
@@ -1398,7 +1284,6 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
                 let send = send.clone();
                 move |url, path| {
                     *path = crate::downloads::download_target(path);
-                    // ダウンロードのフォルダがなければ作る。作れなければ、部品がダウンロードの失敗を知らせる
                     if let Some(dir) = path.parent() {
                         let _ = std::fs::create_dir_all(dir);
                     }
@@ -1421,8 +1306,6 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
         #[cfg(windows)]
         let builder = {
             use wry::WebViewBuilderExtWindows;
-            // ブラウザのキー（Ctrl+R、Ctrl+F など）は KEY_SCRIPT で受けて、アプリが動かす。
-            // OS の部品にも任せると、ほかの OS と働きが変わり、同じキーで 2 回動くこともある
             builder.with_browser_accelerator_keys(false).with_additional_browser_args(format!(
                 "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disk-cache-size={WINDOWS_CACHE_BYTES}"
             ))
@@ -1430,7 +1313,6 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
         let view = builder
             .build_as_child(&parent)
             .map_err(|e| format!("ブラウザを開けませんでした: {e}"))?;
-        // 進み具合は、部品の知らせから読む（macOS は、ダウンロード中のファイルの大きさを見る）
         #[cfg(windows)]
         customize_menu(&view, send.clone())?;
         watch_downloads(&view, send)?;
@@ -1438,15 +1320,11 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
     })
 }
 
-/// OS のブラウザの部品の知らせを進める。Linux の GTK だけが要る。
 pub fn pump() {
     #[cfg(target_os = "linux")]
     linux::pump();
 }
 
-/// 捨てたページの後片付けを、ウィンドウを閉じる前に済ませる。
-/// Linux では、GTK がページの X のウィンドウを消す頼みを、親のウィンドウが消える前に X サーバーへ届ける
-/// （親が先に消えると BadWindow になり、アプリが落ちる）。
 pub fn settle() {
     #[cfg(target_os = "linux")]
     linux::settle();
@@ -1481,7 +1359,6 @@ mod linux {
         pump();
     }
 
-    /// cairo の画像（ARGB32。リトルエンディアンでは B, G, R, A の順）を、gpui の画像にする。
     pub fn image(
         surface: gtk::cairo::Surface,
     ) -> Result<std::sync::Arc<gpui_kit::RenderImage>, String> {
@@ -1491,7 +1368,6 @@ mod linux {
         let (width, height) = (surface.width().max(0), surface.height().max(0));
         let stride = surface.stride().max(0) as usize;
         let row = width as usize * 4;
-        // gpui の画像も B, G, R, A の順なので、行の余りを除いてそのまま写す
         let mut bgra = Vec::with_capacity(row * height as usize);
         surface
             .with_data(|data| {
@@ -1515,8 +1391,6 @@ mod tests {
     use super::{key_script, popup_script, popup_url, stays_inside, window_hint};
     use crate::browser::WindowHint;
 
-    /// ページのスクリプトに、埋めていない印が残らない。右クリックのメニューを見るのは、
-    /// メニューの項目をアプリが置き換えない OS（Windows 以外）だけ
     #[test]
     fn the_popup_script_has_every_value_filled_in() {
         let script = popup_script();
@@ -1529,7 +1403,6 @@ mod tests {
         assert!(script.contains(menu));
     }
 
-    /// ページが伝わりを止めても届くよう、押したことはページより先（capture）に受ける
     #[test]
     fn the_popup_script_hears_the_press_before_the_page() {
         let script = popup_script();
@@ -1550,7 +1423,6 @@ mod tests {
         assert_eq!(window_hint("focus"), None);
     }
 
-    /// ページのスクリプトに、埋めていない印（__TAKE__ など）が残らない。印刷のボタンは印刷のキーとして知らせる
     #[test]
     fn the_key_script_has_every_value_filled_in() {
         let script = key_script();

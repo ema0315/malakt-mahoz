@@ -1,18 +1,13 @@
-//! HTTPS の呼び出し。呼んだスレッドを止めるので、画面のスレッドからは呼ばない。
-
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use crate::wire::error_message;
 
-/// 深く考えるモデルは、返事までに何分もかかることがある。
 const TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-/// ストリームで受け取る返事を待つ長さ。長い返事は、書き終わるまでに何十分もかかることがある。
 const STREAM_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
-/// 手元のサーバーを探すときに待つ長さ。動いていないポートは、すぐに断られる。
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn agent() -> ureq::Agent {
@@ -21,14 +16,11 @@ fn agent() -> ureq::Agent {
 
 fn agent_with(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
-        // エラーの本文を読んで、理由を画面に出す
         .http_status_as_error(false)
         .timeout_global(Some(timeout))
-        // OpenCode は、クライアントが自分の名前を名乗ることを求めている
         .user_agent(concat!("malakt-mahoz/", env!("CARGO_PKG_VERSION")))
         .tls_config(
             ureq::tls::TlsConfig::builder()
-                // 会社のプロキシなどの証明書も通るように、OS の証明書を使う
                 .root_certs(ureq::tls::RootCerts::PlatformVerifier)
                 .build(),
         )
@@ -38,7 +30,6 @@ fn agent_with(timeout: Duration) -> ureq::Agent {
 
 fn describe(status: u16, body: &str) -> String {
     let value = serde_json::from_str::<Value>(body).ok();
-    // ChatGPT のプランの呼び出しのエラー（`error.code`）は、それに合った文にする
     if let Some(text) = value.as_ref().and_then(plan_error) {
         return text;
     }
@@ -57,7 +48,6 @@ fn describe(status: u16, body: &str) -> String {
     format!("サーバーがエラーを返しました（{status}）。{hint}{detail}")
 }
 
-/// `{"error": {"code": …, "param": …}}` が ChatGPT のプランのエラーなら、その文。
 fn plan_error(value: &Value) -> Option<String> {
     let error = value.get("error")?;
     crate::chatgpt::error_text(
@@ -66,17 +56,10 @@ fn plan_error(value: &Value) -> Option<String> {
     )
 }
 
-/// JSON を POST して、JSON の返事を受け取る。
-///
-/// 返事がストリーム（`text/event-stream`。Responses API の `stream: true`）なら、
-/// 終わりのイベント（`response.completed`）まで読み、その `response` を返す。Messages API の
-/// ストリームは、ストリームでない返事と同じ形の 1 つのメッセージにまとめて返す。
 pub fn post_json(url: &str, headers: &[(&str, String)], body: &Value) -> Result<Value, String> {
     post_json_with(url, headers, body, &|_| {})
 }
 
-/// [`post_json`] と同じ。返事がストリームなら、届いた返事の文を届いた分ずつ `on_text` に渡す
-/// （書きながら画面に出すため）。考えた内容とツールの引数は渡さない。
 pub fn post_json_with(
     url: &str,
     headers: &[(&str, String)],
@@ -112,8 +95,6 @@ pub fn post_json_with(
     read_reply(&text)
 }
 
-/// 返事の本文を読む。JSON でなければ、ストリームの形（`event:` や `data:` の行）かどうかを見る。
-/// ストリームなのに `content-type` がそう名乗っていない返事がある。
 fn read_reply(text: &str) -> Result<Value, String> {
     if let Ok(value) = serde_json::from_str(text) {
         return Ok(value);
@@ -128,11 +109,9 @@ fn read_reply(text: &str) -> Result<Value, String> {
     Err("サーバーの返事を読めませんでした。もう一度送ってください。".into())
 }
 
-/// Messages API のストリームを、1 つのメッセージに組み立てる。
 #[derive(Default)]
 struct Assembled {
     message: Value,
-    /// ツールの引数の JSON。ブロックの番号ごとに、届いた分をつなぐ
     inputs: std::collections::HashMap<u64, String>,
 }
 
@@ -159,7 +138,6 @@ impl Assembled {
         block[key] = text.into();
     }
 
-    /// イベントを 1 つ読む。メッセージが終わったら、組み立てたものを返す。
     fn handle(
         &mut self,
         kind: &str,
@@ -229,8 +207,6 @@ impl Assembled {
         None
     }
 
-    /// ツールの引数を JSON にして、メッセージを返す。長さの上限で切れた呼び出しの引数は
-    /// 途中までしかないので、空にする（切れた返事の呼び出しは、読む側が実行しない）。
     fn finish(&mut self) -> Result<Value, String> {
         let cut = self.message["stop_reason"] == "max_tokens";
         for (index, text) in std::mem::take(&mut self.inputs) {
@@ -249,12 +225,9 @@ impl Assembled {
     }
 }
 
-/// Responses API と Messages API のストリームを、終わりのイベントまで読む。
-/// 返事の文は、届いた分ずつ `on_text` に渡す。
 fn read_events(reader: impl std::io::BufRead, on_text: &dyn Fn(&str)) -> Result<Value, String> {
     let mut data = String::new();
     let mut assembled = Assembled::default();
-    // 終わりのイベントに output が入っていなかったときのために、出てきた項目を残す
     let mut items: Vec<Value> = Vec::new();
     let mut handle = |data: &str| -> Option<Result<Value, String>> {
         let event: Value = match serde_json::from_str(data) {
@@ -348,8 +321,6 @@ fn read_events(reader: impl std::io::BufRead, on_text: &dyn Fn(&str)) -> Result<
     Err("返事が途中で切れました。もう一度送ってください。".into())
 }
 
-/// フォームを POST して、HTTP の状態と JSON の本文（空なら `Null`）を返す（[`crate::chatgpt::FormFn`]）。
-/// `Err` は、つながらなかったときと、本文が読めなかったとき。
 pub fn post_form(url: &str, pairs: &[(&str, String)]) -> Result<(u16, Value), String> {
     let mut response = agent()
         .post(url)
@@ -366,7 +337,6 @@ pub fn post_form(url: &str, pairs: &[(&str, String)]) -> Result<(u16, Value), St
     }
     match serde_json::from_str(&text) {
         Ok(value) => Ok((status, value)),
-        // エラーの本文が JSON でなければ、そのまま文として渡す
         Err(_) if !(200..300).contains(&status) => Ok((
             status,
             json!({"detail": text.chars().take(300).collect::<String>()}),
@@ -375,7 +345,6 @@ pub fn post_form(url: &str, pairs: &[(&str, String)]) -> Result<(u16, Value), St
     }
 }
 
-/// 文字列を GET する。
 pub fn get_text(url: &str, headers: &[(&str, String)]) -> Result<String, String> {
     let mut request = agent().get(url);
     for (name, value) in headers {
@@ -395,8 +364,6 @@ pub fn get_text(url: &str, headers: &[(&str, String)]) -> Result<String, String>
     Ok(text)
 }
 
-/// 手元のサーバーが答えるかを、短く待って確かめる。答えたら状態コードと本文を返す
-/// （エラーの状態コードでも `Ok`）。`Err` は、つながらなかったとき。
 pub fn probe(url: &str, headers: &[(&str, String)]) -> Result<(u16, String), String> {
     let mut request = agent_with(PROBE_TIMEOUT).get(url);
     for (name, value) in headers {
@@ -419,7 +386,6 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
-    /// 1 回だけ返事をする、手元の HTTP サーバー。受け取ったリクエストを返す。
     fn serve(status: &str, body: &'static str) -> (String, std::thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1/test", listener.local_addr().unwrap());
@@ -486,7 +452,6 @@ mod tests {
             json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 9}}),
             json!({"type": "message_stop"}),
         ]);
-        // 返事の文だけが、届いた分ずつ渡る（考えた内容とツールの引数は渡らない）
         let parts = std::sync::Mutex::new(Vec::new());
         let message = read_events(stream.as_bytes(), &|text| {
             parts.lock().unwrap().push(text.to_owned())
@@ -604,7 +569,6 @@ mod tests {
         let error = post_json(&url, &[], &serde_json::json!({})).unwrap_err();
         server.join().unwrap();
         assert!(error.contains("返事を読めませんでした"));
-        // 英語の解析エラーは画面に出さない
         assert!(!error.contains("expected"));
         let (url, server) = serve("200 OK", "");
         let error = post_json(&url, &[], &serde_json::json!({})).unwrap_err();
@@ -614,7 +578,6 @@ mod tests {
 
     #[test]
     fn streams_without_the_stream_content_type_are_still_read() {
-        // content-type は application/json のまま、本文はストリーム
         let (url, server) = serve(
             "200 OK",
             "event: response.created\ndata: {\"type\":\"response.created\"}\n\n\
@@ -638,7 +601,6 @@ mod tests {
         assert_eq!(response["output"][0]["type"], "message");
         assert_eq!(*parts.lock().unwrap(), ["は"]);
 
-        // 終わりのイベントに output がなければ、途中の項目を使う
         let stream = "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\"}}\n\n\
             data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n";
         let response = read_events(stream.as_bytes(), &|_| {}).unwrap();
@@ -685,7 +647,6 @@ mod tests {
 
     #[test]
     fn connection_failures_name_the_url() {
-        // すぐ閉じたポートには、だれも待っていない
         let port = TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()

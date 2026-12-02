@@ -1,6 +1,3 @@
-//! 文章の中のアーティファクト。`[題](malakt-mahoz://artifact/ID)` と、そのまま書いたリンクを、
-//! アイコンと今の題名のチップにする。押すと、アプリ内ブラウザでページを開く。
-
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::text::{
     markdown_ast, InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode,
@@ -16,23 +13,18 @@ use crate::render::app_icon;
 
 const NAME: &str = "artifact-chip";
 
-/// アーティファクトのアイコン。
 pub const ICON: &str = "panels-top-left";
 
-/// チップの幅の上限。長い題は「…」で切る。
 const MAX_WIDTH: f32 = 320.;
 
-/// 説明やコメントの Markdown に足す、アーティファクトのチップ。
 pub fn extensions() -> MarkdownExtensions {
     MarkdownExtensions::default()
-        // 読み方はいつも同じなので、描くたびに本文を読み直さない
         .parser_revision(1)
         .plugin(ArtifactChip)
 }
 
 pub struct ArtifactChip;
 
-/// リンクが指すアーティファクトの ID。
 struct Linked(String);
 
 impl MarkdownPlugin for ArtifactChip {
@@ -50,7 +42,6 @@ impl MarkdownPlugin for ArtifactChip {
         };
         let id = malakt_core::artifact::id_of(&link.url)?;
         let written = crate::task_chip::label(&link.children);
-        // そのまま書いたリンクは、リンクの文字ではなく名前を出す
         let written = if written.trim().is_empty() || written.trim() == link.url {
             malakt_core::artifact::NEW_TITLE.to_owned()
         } else {
@@ -67,7 +58,6 @@ impl MarkdownPlugin for ArtifactChip {
         cx: &mut App,
     ) -> Option<InlineElement> {
         let Linked(id) = node.data::<Linked>()?;
-        // 消したアーティファクトはチップにせず、書いてある文のまま出す
         let title = crate::db::shared(cx)
             .read(cx)
             .store

@@ -1,14 +1,9 @@
 name: ドキュメントサイト
 
-# docs/ などから site/ でドキュメントサイトを書き出し、GitHub Pages に出す。
-# 独自ドメインはリポジトリの Settings → Pages の Custom domain で決める（ここには書かない）。
 on:
   push:
     branches: [main]
     paths: [docs/**, site/**, README.md, api/generated/**, .github/workflows/site.yml]
-  # 新しい版を公開したら、更新履歴とダウンロードのリンクを作り直す。リリースのワークフローが
-  # github.token で公開した版では release のイベントからワークフローが走らないので、
-  # そのワークフローが終わったときにも作り直す
   release:
     types: [published]
   workflow_run:
@@ -21,7 +16,6 @@ permissions:
   pages: write
   id-token: write
 
-# 公開の途中で取り消さない。待っている実行だけが、いちばん新しいものに替わる
 concurrency:
   group: pages
   cancel-in-progress: false
@@ -30,12 +24,10 @@ jobs:
   build:
     name: 書き出す
     runs-on: ubuntu-latest
-    # ふだんは 2 分ほど
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
-          # 各ページの最終更新の日付を git の履歴から読む
           fetch-depth: 0
       - uses: jdx/mise-action@v2
         with:
@@ -44,9 +36,7 @@ jobs:
         uses: actions/configure-pages@v5
       - run: mise run site-build
         env:
-          # 更新履歴とダウンロードのリンクのために GitHub Releases を読む
           GITHUB_TOKEN: ${{ github.token }}
-          # .md と llms.txt に書く URL の頭
           SITE_URL: ${{ steps.pages.outputs.base_url }}
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# 配布用のアーカイブを dist/ に作る。
-#   scripts/package.sh <バージョン> <名前> <実行ファイル>
-# 名前が macos-* なら .app、linux-* ならメニュー用のファイルとアイコンつき、windows-* なら zip にする。
 set -euo pipefail
 
 version=$1
@@ -26,7 +23,6 @@ case "$name" in
     cp "$binary" "$app/MacOS/malakt-mahoz"
     cp "$assets/icon/icon.icns" "$app/Resources/icon.icns"
     sed "s/@VERSION@/$version/g" "$root/packaging/Info.plist" > "$app/Info.plist"
-    # 署名のないアプリは Apple シリコンで起動できないので、その場かぎりの署名を付ける
     if command -v codesign >/dev/null; then
       codesign --force --deep --sign - "$out/Malakt Mahoz.app"
     fi

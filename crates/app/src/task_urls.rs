@@ -1,20 +1,13 @@
-//! タスクの詳細で、タイトルの下に並べる URL の見せ方。
-
 use malakt_ai::{forge, github, slack};
 
-/// URL を並べるときの印と、短い名前。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
-    /// 同梱のアイコンの名前。
     pub icon: &'static str,
     pub label: String,
 }
 
-/// 名前に出す文字数。長いものは「…」で切る（全体はホバーで出す）。
 const MAX_LABEL_CHARS: usize = 48;
 
-/// GitHub は「owner/repo#12」、GitLab などの Git ホスティングも同じ形（マージリクエストは「group/proj!3」）、
-/// Slack はワークスペースの名前、そのほかはホストとパス。
 pub fn shown(url: &str) -> Shown {
     if let Some(link) = github::parse_link(url) {
         let repo = format!("{}/{}", link.owner, link.repo);
@@ -57,7 +50,6 @@ pub fn shown(url: &str) -> Shown {
         };
     }
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    // ユーザー名は出さない（パスの中の @ はそのまま）
     let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let rest = match rest[..host_end].rfind('@') {
         Some(at) => &rest[at + 1..],

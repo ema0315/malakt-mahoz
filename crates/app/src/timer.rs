@@ -1,11 +1,3 @@
-//! 単純なタイマー（カウントダウンとストップウォッチ）。最初の画面には出さず、「新しいウィンドウ」から
-//! 別ウィンドウで開く。
-//!
-//! 状態はデータベース（[`malakt_core::timer`]）にあり、画面・AI bot・MCP のどこから動かしても
-//! 同じものを見る。ここは、1 秒ごとに時刻を見ること、終わったらウィンドウの輪を光らせること
-//! （通知はデータベースが作り、メインのウィンドウが OS とベルに出す）と、ウィンドウを受け持つ。
-//! ウィンドウを閉じてもタイマーは止まらない。部品はポモドーロと同じもの（[`crate::clock`]）。
-
 use std::time::Instant;
 
 use gpui_kit::base::TestSupportExt;
@@ -27,7 +19,6 @@ use crate::scroll::Menus;
 
 actions!(timer, [OpenTimer, ToggleTimer, CloseTimerEdit]);
 
-/// キーの一覧に出す、タイマーのキー。
 pub fn help() -> Vec<(&'static str, &'static str)> {
     vec![
         ("Space", "開始 / 一時停止"),
@@ -35,33 +26,22 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
-/// 開いたときの大きさ。
 const SIZE: Size<Pixels> = Size {
     width: px(320.),
     height: px(420.),
 };
-/// 位置と大きさ、開いていたかを覚える設定の名前。
 const WINDOW_KEY: &str = "timer.window";
 const OPEN_KEY: &str = "timer.open";
-/// すぐ選べる長さ（秒）。
 pub const PRESETS: [i64; 5] = [60, 180, 300, 600, 1800];
-/// すぐ選べる長さの列の高さ。出していないときも空けておく。
 const PRESETS_HEIGHT: Pixels = px(28.);
-/// 「足す」ボタンで足す長さ（秒）。
 const ADD_SECS: i64 = 60;
 
-/// タイマーの、画面から見た状態。
 pub struct TimerState {
     pub timer: Timer,
-    /// 選んである表示テーマ。
     pub face: Face,
-    /// 失敗したこと。ウィンドウに出す。
     pub error: Option<SharedString>,
-    /// 光らせた、時刻が来て終わったカウントダウンの数。
     seen_ended: u64,
-    /// 終わった時刻。ウィンドウはしばらく輪を光らせる。
     pub flashed: Option<Instant>,
-    /// 開いているウィンドウ。
     window: Option<AnyWindowHandle>,
 }
 
@@ -73,7 +53,6 @@ pub fn shared(cx: &App) -> Entity<TimerState> {
     cx.global::<Shared>().0.clone()
 }
 
-/// 準備する。データベース（[`db::init`]）のあとに 1 回呼ぶ。
 pub fn init(cx: &mut App) {
     let db = db::shared(cx);
     let loaded = {
@@ -91,7 +70,6 @@ pub fn init(cx: &mut App) {
         ),
     };
     let entity = cx.new(|cx| {
-        // ほかのウィンドウ・AI・MCP がタイマーを動かしたら、読み直す
         cx.observe(&db, |this: &mut TimerState, _, cx| this.refresh(cx))
             .detach();
         TimerState {
@@ -110,7 +88,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", CloseTimerEdit, Some("TimerWindow")),
     ]);
     cx.on_action(|_: &OpenTimer, cx| {
-        // メニューやキーから呼ぶときは、ウィンドウを更新している最中なので、終わってから開く
         cx.defer(|cx| {
             if let Err(e) = open(cx) {
                 shared(cx).update(cx, |this, cx| {
@@ -121,7 +98,6 @@ pub fn init(cx: &mut App) {
     });
 }
 
-/// 時刻を見続ける。動いている間は 1 秒ごとに読み直し、画面を描き直す。起動したときに 1 回呼ぶ。
 pub fn run(cx: &mut App) {
     cx.spawn(async move |cx| loop {
         cx.background_executor().timer(TICK).await;
@@ -135,7 +111,6 @@ pub fn run(cx: &mut App) {
     .detach();
 }
 
-/// 前に閉じたときに開いていれば、タイマーのウィンドウを開き直す。
 pub fn reopen(cx: &mut App) {
     if clock::was_open(OPEN_KEY, cx) {
         if let Err(e) = open(cx) {
@@ -147,7 +122,6 @@ pub fn reopen(cx: &mut App) {
 }
 
 impl TimerState {
-    /// データベースのタイマーを読み直す。時刻が来たカウントダウンは止まり、通知ができる。
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let now = malakt_core::now_ms();
         let result = db::shared(cx).update(cx, |db, cx| {
@@ -156,7 +130,6 @@ impl TimerState {
                 .store
                 .timer_now(now)
                 .and_then(|timer| Ok((timer, db.store.face(Owner::Timer)?)));
-            // 終わって通知ができたら、メインのウィンドウに OS とベルへ出させる
             if let (Ok(before), Ok((after, _))) = (&ended, &result) {
                 if *before != after.ended {
                     cx.notify();
@@ -182,7 +155,6 @@ impl TimerState {
         cx.notify();
     }
 
-    /// タイマーを操作する。
     pub fn act(&mut self, op: Op, cx: &mut Context<Self>) {
         let now = malakt_core::now_ms();
         let result = db::shared(cx).update(cx, |db, cx| {
@@ -196,7 +168,6 @@ impl TimerState {
         }
     }
 
-    /// 始める・一時停止する。
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
         let op = if self.timer.running() {
             Op::Pause
@@ -206,7 +177,6 @@ impl TimerState {
         self.act(op, cx);
     }
 
-    /// 表示テーマを選ぶ。保存できなければ、前の表示テーマのままにする。
     pub fn set_face(&mut self, face: Face, cx: &mut Context<Self>) {
         let result = db::shared(cx).update(cx, |db, cx| {
             let result = db.store.set_face(Owner::Timer, face);
@@ -234,12 +204,10 @@ impl TimerState {
     }
 }
 
-/// 開いているタイマーのウィンドウ。
 pub fn window(cx: &App) -> Option<AnyWindowHandle> {
     shared(cx).read(cx).window
 }
 
-/// タイマーのウィンドウを開く。開いていれば手前に出す。
 pub fn open(cx: &mut App) -> Result<AnyWindowHandle> {
     if let Some(handle) = shared(cx).read(cx).window {
         if handle
@@ -259,21 +227,14 @@ pub fn open(cx: &mut App) -> Result<AnyWindowHandle> {
     Ok(handle)
 }
 
-/// タイマーのウィンドウの中身。
 pub struct TimerView {
     state: Entity<TimerState>,
-    /// 前に見た表示テーマ。ジャケットに変えたときに、曲をすぐ読む。
     face_seen: Face,
-    /// ウィンドウの中の大きさ。表示テーマは、これに合わせて大きく描く。
     area: Size<Pixels>,
-    /// バーの空いているところを押している。動かし始めたらウィンドウを動かす。
     bar_pressed: bool,
-    /// キー（Space）の入力先。
     focus: FocusHandle,
-    /// 長さをその場で書き直している。
     pub editing: bool,
     input: Entity<InputState>,
-    /// ウィンドウの位置と大きさ。閉じるときに覚える。
     bounds: Option<[f32; 4]>,
     _subscriptions: Vec<Subscription>,
 }
@@ -284,7 +245,6 @@ impl TimerView {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("5:00"));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        // ジャケットの表示テーマを選んでいる間だけ、再生中の曲を読み続ける
         let music = crate::now_playing::shared(cx);
         cx.spawn(async move |this, cx| loop {
             let alive = this.update(cx, |this: &mut Self, cx| {
@@ -302,7 +262,6 @@ impl TimerView {
         .detach();
         let subscriptions = vec![
             cx.observe(&state, |this, state, cx| {
-                // ジャケットを選んだら、次の読み直しを待たずにすぐ読む
                 let face = state.read(cx).face;
                 if face == Face::Jacket && this.face_seen != face {
                     crate::now_playing::shared(cx).update(cx, |m, cx| m.read(cx));
@@ -320,7 +279,6 @@ impl TimerView {
                 window,
                 |this, _, event: &InputEvent, window, cx| match event {
                     InputEvent::PressEnter { .. } => this.commit(window, cx),
-                    // ほかの場所を押したら保存する
                     InputEvent::Blur if this.editing => this.commit(window, cx),
                     _ => {}
                 },
@@ -328,7 +286,6 @@ impl TimerView {
             cx.observe_window_bounds(window, |this, window, _| {
                 this.bounds = Some(clock::bounds_of(window));
             }),
-            // 閉じたら、位置と大きさを覚える。終了で閉じるときは、次の起動で開き直す
             cx.on_release(|this, cx| {
                 let bounds = this.bounds;
                 cx.defer(move |cx| {
@@ -362,7 +319,6 @@ impl TimerView {
         self.state.update(cx, |s, cx| s.act(op, cx));
     }
 
-    /// 長さをその場で書き直し始める。
     pub fn start_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let length = self.state.read(cx).timer.length;
         let text = malakt_core::pomodoro::clock_label(length * 1000);
@@ -376,7 +332,6 @@ impl TimerView {
         cx.notify();
     }
 
-    /// 書いた長さにする。読めなければエラーを出して、書いたまま残す。
     fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.editing {
             return;
@@ -447,7 +402,6 @@ impl TimerView {
         )
     }
 
-    /// 輪と、今の様子、時間。カウントダウンが止まっている間は、時間を押すと書き直せる。
     fn render_face(&self, now: i64, reduce_motion: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let s = self.state.read(cx);
@@ -475,7 +429,6 @@ impl TimerView {
         } else {
             t.shown_ms(now) / 1000
         };
-        // 1 秒前に出していた時間（動いていないときは、今と同じ）
         let prev = match (t.running(), countdown) {
             (false, _) => label.clone(),
             (true, true) => malakt_core::pomodoro::clock_label((secs + 1) * 1000),
@@ -495,7 +448,6 @@ impl TimerView {
         };
         let style = faces::time_style(face, &reading);
         let time = if self.editing {
-            // その場で書き直す。時間の欄と同じ場所に、入力欄を出す
             style
                 .apply(div())
                 .flex()
@@ -507,7 +459,6 @@ impl TimerView {
                         Input::new(&self.input)
                             .id("timer-input")
                             .aria_label("時間")
-                            // `Input::h` は複数行の入力欄のもの。1 行の高さは最小の高さで広げる
                             .min_h(style.height.unwrap_or(px(52.)).min(px(52.)))
                             .text_size(style.font.min(px(40.)))
                             .line_height(style.line.min(px(44.)))
@@ -560,7 +511,6 @@ impl TimerView {
             .child(status)
             .test_support()
             .into_any_element();
-        // 終わったら、面の外側が 3 回ふくらんで消える
         faces::frame(
             face,
             "timer-face",
@@ -575,7 +525,6 @@ impl TimerView {
         .into_any_element()
     }
 
-    /// 表示テーマが後ろに敷くもの。
     fn backdrop(&self, now: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = self.state.read(cx);
         let t = &s.timer;
@@ -603,8 +552,6 @@ impl TimerView {
         let t = self.state.read(cx).timer.clone();
         let running = t.running();
         let countdown = t.mode == Mode::Countdown;
-        // 書き直している間も出したままにする。出さないときも場所は空けておき、
-        // 時間とボタンの位置を動かさない（押そうとしたボタンがずれない）
         let presets = (countdown && !running).then(|| {
             let ready = t.run() == Run::Ready;
             row().id("timer-presets").gap_1().justify_center().children(
@@ -705,11 +652,9 @@ impl Render for TimerView {
                 s.flashed.is_some_and(|at| at.elapsed() < FLASH),
             )
         };
-        // 光っている間は描き続け、終わったら止める
         if flashing {
             window.request_animation_frame();
         }
-        // 面に使える大きさ。ウィンドウの中から、バーと下のボタンの分を除く
         let view = window.viewport_size();
         self.area = size(view.width - px(24.), (view.height - px(168.)).max(px(120.)));
         let body = self.render_body(now, reduce_motion, cx);
@@ -745,9 +690,7 @@ impl Render for TimerView {
             .on_action(|_: &crate::shortcuts::ShowKeys, window, cx| {
                 crate::keys_help::toggle(window, cx)
             })
-            // ホイールクリックの自動スクロール
             .child(crate::autoscroll::layer(window, cx))
-            // ここでもマウスの操作を見張る（自動でロックするまでの時間）
             .child(db::input_watcher())
             .child(bar)
             .children(error.map(|error| {

@@ -19,14 +19,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::{Clicks, Hwnd, Moving, Rect, Step, Stuck};
 
-/// マウスのボタンを見る間隔。
 const POLL: Duration = Duration::from_millis(15);
-/// 押せないまま残ったウィンドウを探す間隔。
 const SWEEP: Duration = Duration::from_millis(500);
-/// ウィンドウの重なりをたどる上限。
 const DEPTH: usize = 4096;
 
-/// ウィンドウごとの × の場所（ウィンドウの中の位置）。
 static CLOSE: Mutex<Option<HashMap<Hwnd, Rect>>> = Mutex::new(None);
 
 fn handle(hwnd: Hwnd) -> HWND {
@@ -48,7 +44,6 @@ pub fn close_button(hwnd: Hwnd, rect: Rect) {
 pub fn start() {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
-        // 起こせなければ、見張りなしで動く（これまでと同じ動き）
         let _ = std::thread::Builder::new()
             .name("window-guard".into())
             .spawn(watch);
@@ -91,7 +86,6 @@ fn watch() {
 
 fn act(step: Step) {
     match step {
-        // 届かなければ、開いたままなので、あとでアプリを終了する
         Step::Close(hwnd) => unsafe {
             let _ = PostMessageW(Some(handle(hwnd)), WM_CLOSE, WPARAM(0), LPARAM(0));
         },
@@ -99,7 +93,6 @@ fn act(step: Step) {
     }
 }
 
-/// 左のボタン（左右を入れ替えていれば右）を押しているか。
 fn button_down() -> bool {
     let key = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
         VK_RBUTTON
@@ -128,7 +121,6 @@ fn forget_closed() {
     }
 }
 
-/// マウスの場所に × が見えているウィンドウ。
 fn close_at_cursor() -> Option<Hwnd> {
     let mut at = POINT::default();
     unsafe { GetCursorPos(&mut at) }.ok()?;
@@ -139,7 +131,6 @@ fn close_at_cursor() -> Option<Hwnd> {
         .iter()
         .map(|(hwnd, rect)| (*hwnd, *rect))
         .collect();
-    // その場所でマウスを受け取るウィンドウ。押せない状態のウィンドウは飛ばして、その下のものが返る
     let under = unsafe { GetAncestor(WindowFromPoint(at), GA_ROOT) };
     close
         .into_iter()
@@ -164,7 +155,6 @@ fn close_at_cursor() -> Option<Hwnd> {
         })
 }
 
-/// `hwnd` が `under` より手前に重なっているか。
 fn above(hwnd: HWND, under: HWND) -> bool {
     if under.is_invalid() {
         return true;
@@ -189,7 +179,6 @@ struct Seen {
 }
 
 unsafe extern "system" fn collect(hwnd: HWND, list: LPARAM) -> BOOL {
-    // SAFETY: `list` は、`blocked` が EnumWindows の間だけ貸している Vec
     let list = unsafe { &mut *(list.0 as *mut Vec<Seen>) };
     if unsafe { IsWindowVisible(hwnd).as_bool() } {
         let mut process = 0u32;
@@ -203,10 +192,8 @@ unsafe extern "system" fn collect(hwnd: HWND, list: LPARAM) -> BOOL {
     BOOL(1)
 }
 
-/// このアプリの、押せない状態で、上に画面（ファイルを選ぶ画面、本人確認の画面）が出ていないウィンドウ。
 fn blocked() -> Vec<Hwnd> {
     let mut seen: Vec<Seen> = Vec::new();
-    // 読めなければ、何も戻さない
     if unsafe { EnumWindows(Some(collect), LPARAM(&mut seen as *mut Vec<Seen> as isize)) }.is_err()
     {
         return Vec::new();
@@ -218,7 +205,6 @@ fn blocked() -> Vec<Hwnd> {
         .collect()
 }
 
-/// 押せる状態に戻す。画面を描くスレッドが止まっているときは、待たされるので戻さない。
 fn enable(hwnd: Hwnd) {
     let hwnd = handle(hwnd);
     let mut answer = 0usize;
@@ -234,14 +220,11 @@ fn enable(hwnd: Hwnd) {
         )
     };
     if alive.0 != 0 {
-        // 戻せなければ、次の見回りでもう一度試す
         let _ = unsafe { EnableWindow(hwnd, true) };
     }
 }
 
-/// 動かしている間の位置の知らせを止めているウィンドウ。
 static MOVING: Mutex<Option<HashMap<Hwnd, Moving>>> = Mutex::new(None);
-/// ウィンドウに挟む処理の番号。
 const MOVE_HOOK: usize = 0x6d61_6c6b;
 
 fn moving<T>(hwnd: HWND, change: impl FnOnce(&mut Moving) -> T) -> Option<T> {
@@ -262,7 +245,6 @@ pub fn smooth_move(hwnd: Hwnd) {
         }
         hooked.insert(hwnd, Moving::default());
     }
-    // 挟めなければ、これまでと同じ動き（動かすたびに描き直す）
     if !unsafe { SetWindowSubclass(handle(hwnd), Some(hold_moves), MOVE_HOOK, 0) }.as_bool() {
         forget_moving(handle(hwnd));
     }
@@ -278,8 +260,6 @@ fn forget_moving(hwnd: HWND) {
     }
 }
 
-/// ウィンドウを動かしている間の WM_MOVE を gpui に渡さず、動かし終わったときに今の位置を 1 度渡す。
-/// 記録の鍵は、次の処理を呼ぶ前に必ず放す（次の処理の中から、ここへ戻ってくることがある）。
 unsafe extern "system" fn hold_moves(
     hwnd: HWND,
     message: u32,
@@ -301,7 +281,6 @@ unsafe extern "system" fn hold_moves(
             if moving(hwnd, Moving::end) == Some(true) {
                 let mut origin = POINT::default();
                 if unsafe { ClientToScreen(hwnd, &mut origin).as_bool() } {
-                    // WM_MOVE は、中身の左上の位置を下位 16 ビットに x、上位 16 ビットに y で運ぶ
                     let place = (origin.x as u16 as u32) | ((origin.y as u16 as u32) << 16);
                     unsafe { DefSubclassProc(hwnd, WM_MOVE, WPARAM(0), LPARAM(place as isize)) };
                 }
@@ -309,7 +288,6 @@ unsafe extern "system" fn hold_moves(
         }
         WM_NCDESTROY => {
             forget_moving(hwnd);
-            // 外せなくても、ウィンドウはこのあとなくなる
             let _ = unsafe { RemoveWindowSubclass(hwnd, Some(hold_moves), MOVE_HOOK) };
         }
         _ => {}

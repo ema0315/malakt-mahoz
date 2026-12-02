@@ -1,8 +1,3 @@
-//! アプリの中のターミナルで動かす Claude Code と Cursor に、このアプリの MCP サーバーを登録する。
-//! Claude Code は、ターミナルと同じシェルで `claude mcp add --scope user` を呼ぶ。Cursor は `~/.cursor/mcp.json` に書き足す。
-//! どちらも、使っていなければ何もしない。登録済みで場所も同じなら、書き換えない。
-//! WSL の中には、`malakt-mahoz` の名前でこのアプリを呼ぶコマンドも置く。
-
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -15,24 +10,18 @@ use serde_json::{json, Value};
 
 use crate::mcp::{ENV_BIN, NAME};
 
-/// 1 つのコマンドを待つ長さ。シェルの設定で止まったままになるのを防ぐ。
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-/// 動かすコマンド。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Line {
     pub program: String,
     pub args: Vec<String>,
-    /// 標準入力に流すスクリプト。
     pub stdin: Option<String>,
-    /// 足す環境変数。WSL の中にも渡す。
     pub env: Vec<(String, String)>,
 }
 
-/// WSL の中で動かすコマンドを入れる環境変数。引数にすると、`wsl.exe` を通る間に引用符が崩れる。
 const ENV_RUN: &str = "MALAKT_MAHOZ_RUN";
 
-/// WSL の中で、スクリプトを `sh` に標準入力から読ませる。
 fn wsl_sh(profile: &Profile, script: String, env: Vec<(String, String)>) -> Line {
     let mut args = profile.args.clone();
     args.extend(["--".to_owned(), "sh".to_owned()]);
@@ -44,20 +33,15 @@ fn wsl_sh(profile: &Profile, script: String, env: Vec<(String, String)>) -> Line
     }
 }
 
-/// WSL の中の、その人のログインシェル（zsh など）でコマンドを動かす。設定（PATH）を読ませる。
 fn wsl_login(profile: &Profile, command: String) -> Line {
     let script = format!("exec \"${{SHELL:-bash}}\" -lic \"${ENV_RUN}\"\n");
     wsl_sh(profile, script, vec![(ENV_RUN.to_owned(), command)])
 }
 
-/// 登録の手順。どれも、ターミナルと同じシェルの中で動かす。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Steps {
-    /// `claude` があれば成功する。
     pub exists: Line,
-    /// 登録の中身を出す。
     pub get: Line,
-    /// 出力にこの文字があれば、今の場所で登録済み。`None` なら、`get` の成功が登録済み。
     pub needle: Option<String>,
     pub remove: Line,
     pub add: Line,
@@ -71,18 +55,13 @@ fn line(program: &str, head: &[&str], tail: &[&str]) -> Line {
     }
 }
 
-/// シェルごとの手順。`exe` は、このアプリの実行ファイル。
 pub fn steps(profile: &Profile, exe: &str, windows: bool) -> Steps {
-    // ログインシェルの設定（PATH）を読ませる
     steps_with(profile, exe, windows, "-lic")
 }
 
 fn steps_with(profile: &Profile, exe: &str, windows: bool, flag: &str) -> Steps {
     if profile.kind == Kind::Wsl || !windows {
-        // sh・bash・zsh・fish のどれでも通る書き方にする。
-        // 実行ファイルの場所は環境変数から取る（WSL の中では /mnt/c/... に読み替えられている）
         let exists = "command -v claude >/dev/null 2>&1".to_owned();
-        // WSL では Windows の実行ファイルを直接ではなく、見張りのスクリプト（[`WSL_COMMAND`]）を通して起こす
         let exe = if profile.kind == Kind::Wsl {
             WSL_COMMAND.to_owned()
         } else {
@@ -148,7 +127,6 @@ fn run(line: &Line, env: &[(String, String)]) -> Result<Output, String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // コンソールの窓を出さない
         command.creation_flags(0x0800_0000);
     }
     if !line.env.is_empty() {
@@ -163,7 +141,6 @@ fn run(line: &Line, env: &[(String, String)]) -> Result<Output, String> {
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     if let (Some(script), Some(mut pipe)) = (line.stdin.clone(), child.stdin.take()) {
         std::thread::spawn(move || {
-            // 読まずに終わったシェルには、書けなくてよい
             let _ = pipe.write_all(script.as_bytes());
         });
     }
@@ -182,7 +159,6 @@ fn run(line: &Line, env: &[(String, String)]) -> Result<Output, String> {
     .map(|mut pipe| {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
-            // 読めなかった分は、出力がなかったものとして扱う
             let _ = pipe.read_to_end(&mut bytes);
             String::from_utf8_lossy(&bytes).into_owned()
         })
@@ -193,7 +169,6 @@ fn run(line: &Line, env: &[(String, String)]) -> Result<Output, String> {
         match child.try_wait().map_err(|e| e.to_string())? {
             Some(status) => break status,
             None if started.elapsed() > TIMEOUT => {
-                // もう終わっていれば、止めるものがない
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!(
@@ -215,9 +190,7 @@ fn run(line: &Line, env: &[(String, String)]) -> Result<Output, String> {
     })
 }
 
-/// 登録する。新しく登録したら `true`、`claude` がないか登録済みなら `false`。
 pub fn register(steps: &Steps, env: &[(String, String)]) -> Result<bool, String> {
-    // シェルを起こせない、`claude` がない、のどちらも「使っていない」として扱う
     if !run(&steps.exists, env).is_ok_and(|out| out.ok) {
         return Ok(false);
     }
@@ -229,7 +202,6 @@ pub fn register(steps: &Steps, env: &[(String, String)]) -> Result<bool, String>
     if same {
         return Ok(false);
     }
-    // 古い場所の登録があれば消す。なければ失敗するが、そのまま足す
     let _ = run(&steps.remove, env);
     let added = run(&steps.add, env)?;
     if added.ok {
@@ -246,8 +218,6 @@ pub fn register(steps: &Steps, env: &[(String, String)]) -> Result<bool, String>
     }
 }
 
-/// Cursor の設定（`mcp.json`）に、このアプリの MCP サーバーを書き足す。ほかのサーバーはそのまま残す。
-/// 書き換えたら `true`、同じ中身がもうあれば `false`。読めないファイルは書き換えない。
 pub fn merge_cursor(file: &Path, exe: &str) -> Result<bool, String> {
     let shown = file.display();
     let mut root = match std::fs::read_to_string(file) {
@@ -257,7 +227,6 @@ pub fn merge_cursor(file: &Path, exe: &str) -> Result<bool, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
         Err(e) => return Err(format!("{shown} を読めません（{e}）")),
     };
-    // 前に書いた登録にアクセスキーがあれば、そのまま残す
     let key = root
         .pointer(&format!("/mcpServers/{NAME}/env/{}", crate::mcp::ENV_KEY))
         .and_then(Value::as_str)
@@ -280,8 +249,6 @@ pub fn merge_cursor(file: &Path, exe: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// WSL の中の Cursor の設定の場所（Windows から見た場所）と、WSL から見たこのアプリの場所を調べる。
-/// Cursor を使っていなければ、何も出さない。
 fn cursor_probe(profile: &Profile) -> Line {
     let command = format!(
         "test -d ~/.cursor && printf '{MARK}%s\\n{MARK}%s\\n' \"$(wslpath -w ~/.cursor)\" \"{WSL_COMMAND}\""
@@ -289,18 +256,8 @@ fn cursor_probe(profile: &Profile) -> Line {
     wsl_sh(profile, command + "\n", Vec::new())
 }
 
-/// WSL の中でこのアプリを呼ぶコマンド（シェルが展開する書き方）。Claude Code・Codex・Cursor には、
-/// Windows の実行ファイルではなく、これを MCP サーバーとして登録する。
 pub const WSL_COMMAND: &str = "$HOME/.malakt-mahoz/bin/malakt-mahoz";
 
-/// [`WSL_COMMAND`] の中身のうち、実行ファイルの場所（`exe`）を決めたあとの部分。
-///
-/// WSL から起こした Windows のプログラムは、WSL の側の入力が閉じても、WSL の側のプロセスを止めても終わらない。
-/// MCP のサーバー（`malakt-mahoz mcp`）は Claude Code を起こすたびに 1 つ起き、そのまま残ると、
-/// 1 つずつが WSL とつなぐソケットを持ったまま溜まる（WSL が `Wsl/Service/WSAENOBUFS` で起動できなくなる）。
-/// そこで、入力は `cat` で中継し、入力が閉じたら 1 秒待って、まだ動いていれば Windows のプロセスを
-/// `taskkill.exe` で止める。見張りが止められたときは、すぐ止める。
-/// Windows のプロセスの番号は、サーバーが `MALAKT_MAHOZ_PID_FILE` のファイルに書く（[`crate::mcp::note_pid`]）。
 const WSL_COMMAND_BODY: &str = r##"if [ "$#" -ne 1 ] || [ "$1" != mcp ]; then exec "$exe" "$@"; fi
 f=$(mktemp "${TMPDIR:-/tmp}/malakt-mahoz-mcp.XXXXXX") || exec "$exe" "$@"
 k=taskkill.exe
@@ -318,8 +275,6 @@ wait $!
 rm -f "$f"
 "##;
 
-/// [`WSL_COMMAND`] を置き、`~/.local/bin` があればそこにも `malakt-mahoz` の名前で置くスクリプト。
-/// ほかの人が `~/.local/bin` に置いた同じ名前のファイルは書き換えない。中身が同じなら書き換えない。
 fn command_script() -> String {
     let head = r##"[ -n "$MALAKT_MAHOZ_BIN" ] || exit 0
 d="$HOME/.malakt-mahoz/bin"; f="$d/@NAME@"
@@ -339,7 +294,6 @@ if cmp -s "$l.new" "$l"; then rm -f "$l.new"; else mv -f "$l.new" "$l"; fi
     format!("{head}{WSL_COMMAND_BODY}{tail}").replace("@NAME@", NAME)
 }
 
-/// WSL の中で、`malakt-mahoz mcp` のように名前でこのアプリを呼べるようにする。
 pub fn install_command(profile: &Profile, env: &[(String, String)]) -> Result<(), String> {
     if profile.kind != Kind::Wsl {
         return Ok(());
@@ -358,10 +312,8 @@ pub fn install_command(profile: &Profile, env: &[(String, String)]) -> Result<()
     }
 }
 
-/// シェルの設定が出す文字と見分けるための目印。
 const MARK: &str = "malakt-mahoz:";
 
-/// [`cursor_probe`] の出力から、設定のフォルダーとアプリの場所を取り出す。
 fn parse_probe(text: &str) -> Option<(PathBuf, String)> {
     let mut found = text
         .lines()
@@ -370,9 +322,6 @@ fn parse_probe(text: &str) -> Option<(PathBuf, String)> {
     Some((PathBuf::from(found.next()?), found.next()?.to_owned()))
 }
 
-/// このシェルで使う Cursor（`agent` コマンドとエディター）に登録する。
-/// 書き換えたら `Some(true)`、登録済みなら `Some(false)`、Cursor のフォルダー（`~/.cursor`）がなければ `None`。
-/// `home` は、このアプリを動かしている人のホーム。
 pub fn register_cursor(
     profile: &Profile,
     exe: &str,
@@ -380,7 +329,6 @@ pub fn register_cursor(
     home: Option<&Path>,
 ) -> Result<Option<bool>, String> {
     let (dir, exe) = if profile.kind == Kind::Wsl {
-        // シェルを起こせない、Cursor がない、のどちらも「使っていない」として扱う
         let Some(found) = run(&cursor_probe(profile), env)
             .ok()
             .and_then(|out| parse_probe(&out.text))
@@ -400,15 +348,12 @@ pub fn register_cursor(
     merge_cursor(&dir.join("mcp.json"), &exe).map(Some)
 }
 
-/// ターミナルのメニューから登録できるエージェント。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Agent {
     Claude,
     Codex,
 }
 
-/// 見ているシェルで、このアプリを登録するコマンド。実行ファイルの場所は、ターミナルに渡した環境変数から取る。
-/// `shell` は、シェルの名前（[`Profile::id`]）。
 pub fn command(agent: Agent, shell: &str, style: malakt_term::PathStyle) -> String {
     use malakt_term::PathStyle;
     let exe = match (style, shell) {
@@ -452,7 +397,6 @@ mod tests {
         let steps = steps(&wsl(), r"C:\Apps\malakt-mahoz.exe", true);
         assert_eq!(steps.add.program, "wsl.exe");
         assert_eq!(steps.add.args, ["-d", "Ubuntu", "--", "sh"]);
-        // その人のログインシェルで動かす。コマンドは環境変数で渡す
         assert_eq!(
             steps.add.stdin.as_deref(),
             Some("exec \"${SHELL:-bash}\" -lic \"$MALAKT_MAHOZ_RUN\"\n")
@@ -497,7 +441,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let env = Vec::new();
-        // Cursor を使っていなければ、何も作らない
         assert_eq!(
             register_cursor(&shell("sh"), "/apps/mm", &env, Some(home)),
             Ok(None)
@@ -516,7 +459,6 @@ mod tests {
             read(),
             json!({"mcpServers": {"malakt-mahoz": {"type": "stdio", "command": "/apps/mm", "args": ["mcp"]}}})
         );
-        // 同じ中身なら書き換えない
         assert_eq!(
             register_cursor(&shell("sh"), "/apps/mm", &env, Some(home)),
             Ok(Some(false))
@@ -539,7 +481,6 @@ mod tests {
         assert_eq!(after["extra"], 1);
         assert_eq!(after["mcpServers"]["malakt-mahoz"]["command"], "/apps/two");
 
-        // アクセスキーを付けて登録してあれば、場所を書き直してもキーは残す
         let mut keyed = read();
         keyed["mcpServers"]["malakt-mahoz"]["env"] =
             json!({crate::mcp::ENV_KEY: "mmak_abc", "OTHER": "x"});
@@ -616,7 +557,6 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         use std::path::Path;
 
-        /// 登録を 1 つのファイルに覚える、にせの `claude`。
         fn fake_claude(dir: &Path) {
             let script = r#"#!/bin/sh
 state="$FAKE_STATE"
@@ -647,7 +587,6 @@ esac
         fn claude_is_registered_once_and_again_when_the_app_moves() {
             let dir = tempfile::tempdir().unwrap();
             fake_claude(dir.path());
-            // テストでは、シェルの設定を読ませずに、にせの `claude` を PATH から見つけさせる
             let steps = steps_with(&shell("sh"), "", false, "-c");
             let log = dir.path().join("state.log");
 
@@ -657,7 +596,6 @@ esac
                 std::fs::read_to_string(dir.path().join("state")).unwrap(),
                 "Command: /apps/one/malakt-mahoz\n"
             );
-            // 同じ場所なら、書き換えない
             assert_eq!(register(&steps, &first), Ok(false));
             assert_eq!(std::fs::read_to_string(&log).unwrap(), "remove\nadd\n");
 
@@ -669,7 +607,6 @@ esac
             );
         }
 
-        /// WSL の代わりに、手元の `sh` にスクリプトを読ませる。
         fn local(line: Line) -> Line {
             Line {
                 program: "sh".into(),
@@ -699,7 +636,6 @@ esac
             );
         }
 
-        /// 見張りのコマンドを置くスクリプトを、`home` をホームにして動かす。
         fn install(home: &Path, exe: &str) -> bool {
             let line = local(wsl_sh(&super::wsl(), command_script(), Vec::new()));
             let env = vec![
@@ -720,13 +656,11 @@ esac
             let home = dir.path();
             let ours = home.join(".malakt-mahoz/bin/malakt-mahoz");
             let file = home.join(".local/bin/malakt-mahoz");
-            // ~/.local/bin がなければ、見張りのコマンドだけを置く
             assert!(install(home, "/mnt/c/Apps/mm.exe"));
             assert!(ours.exists());
             assert!(!home.join(".local").exists());
 
             std::fs::create_dir_all(home.join(".local/bin")).unwrap();
-            // 実行ファイルの代わりに、引数を出すスクリプトを呼ばせる。場所に ' があっても崩れない
             let exe = home.join("my app's.sh");
             executable(&exe, "#!/bin/sh\necho \"called:$1:$2\"\n");
             assert!(install(home, &exe.display().to_string()));
@@ -738,7 +672,6 @@ esac
                 assert_eq!(String::from_utf8_lossy(&out.stdout), "called:mcp:a b\n");
             }
 
-            // アプリの場所が変わったら、書き直す
             assert!(install(home, "/mnt/d/New/mm.exe"));
             let text = std::fs::read_to_string(&file).unwrap();
             assert!(
@@ -749,7 +682,6 @@ esac
             assert!(!home.join(".local/bin/malakt-mahoz.new").exists());
             assert!(!home.join(".malakt-mahoz/bin/malakt-mahoz.new").exists());
 
-            // ほかの人が置いた同じ名前のファイルは、書き換えない
             std::fs::write(&file, "#!/bin/sh\necho mine\n").unwrap();
             assert!(install(home, "/mnt/c/Apps/mm.exe"));
             assert_eq!(
@@ -758,20 +690,16 @@ esac
             );
         }
 
-        /// WSL から起こした Windows のプログラムのように、入力が閉じても終わらない MCP サーバーを、
-        /// 見張りのコマンドが止める。入力が閉じたとき、見張りが止められたときのどちらでも。
         #[test]
         fn the_server_is_stopped_when_its_input_closes() {
             use std::io::{BufRead, BufReader, Write};
             let dir = tempfile::tempdir().unwrap();
             let home = dir.path();
-            // 番号を書いてから、入力を読まずに眠り続ける（入力が閉じても終わらない）
             let exe = home.join("stuck.sh");
             executable(
                 &exe,
                 "#!/bin/sh\nprintf '%s' $$ > \"$MALAKT_MAHOZ_PID_FILE\"\necho ready\nexec sleep 600 </dev/null\n",
             );
-            // `taskkill.exe` の代わり。`/FI "PID eq <番号>"` のプロセスを止め、止めた番号を残す
             let bin = home.join("bin");
             std::fs::create_dir_all(&bin).unwrap();
             let killed = home.join("killed");
@@ -807,7 +735,6 @@ esac
                 let mut ready = String::new();
                 out.read_line(&mut ready).unwrap();
                 assert_eq!(ready, "ready\n");
-                // サーバーへの入力は、そのまま届く（読まないサーバーなので、書けるだけでよい）
                 let mut input = child.stdin.take().unwrap();
                 input.write_all(b"{}\n").unwrap();
                 let pid = std::fs::read_dir(home)
@@ -847,12 +774,10 @@ esac
             assert_eq!(std::fs::read_to_string(&killed).unwrap().lines().count(), 2);
         }
 
-        /// 自分で終わったサーバーの番号は、止めない（番号が別のプロセスに使い回されていても止めない）。
         #[test]
         fn a_server_that_ended_by_itself_is_not_stopped_again() {
             let dir = tempfile::tempdir().unwrap();
             let home = dir.path();
-            // 番号を書き、入力を読み終えたら番号を消して終わる（`mcp::forget_pid` と同じ）
             let exe = home.join("polite.sh");
             executable(
                 &exe,
@@ -883,7 +808,6 @@ esac
         #[test]
         fn nothing_happens_without_claude() {
             let dir = tempfile::tempdir().unwrap();
-            // テストでは、シェルの設定を読ませずに、にせの `claude` を PATH から見つけさせる
             let steps = steps_with(&shell("sh"), "", false, "-c");
             let mut env = env(dir.path(), "/apps/malakt-mahoz");
             env[0].1 = "/usr/bin:/bin".into();
@@ -897,7 +821,6 @@ esac
         fn a_failed_registration_carries_the_reason() {
             let dir = tempfile::tempdir().unwrap();
             fake_claude(dir.path());
-            // テストでは、シェルの設定を読ませずに、にせの `claude` を PATH から見つけさせる
             let steps = steps_with(&shell("sh"), "", false, "-c");
             let mut env = env(dir.path(), "/apps/malakt-mahoz");
             env.push(("FAKE_FAIL".into(), "1".into()));

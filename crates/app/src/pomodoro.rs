@@ -1,11 +1,3 @@
-//! ポモドーロタイマー。最初の画面には出さず、「新しいウィンドウ」から別ウィンドウで開く。
-//!
-//! タイマーの状態はデータベース（[`malakt_core::pomodoro`]）にあり、画面・AI bot・MCP の
-//! どこから動かしても同じものを見る。ここは、1 秒ごとに時刻を見て段を進めること、段が終わったら
-//! ウィンドウの輪を光らせること（通知はデータベースが作り、メインのウィンドウが OS とベルに出す）、
-//! 段の始まりに OS で再生中の音楽を操作すること（[`malakt_media`]、標準は何もしない）と、
-//! ウィンドウを受け持つ。ウィンドウを閉じてもタイマーは止まらない。
-
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -32,7 +24,6 @@ use crate::scroll::Menus;
 
 actions!(pomodoro, [OpenPomodoro, TogglePomodoro, ClosePomodoroPage]);
 
-/// キーの一覧に出す、ポモドーロのキー。
 pub fn help() -> Vec<(&'static str, &'static str)> {
     vec![
         ("Space", "開始 / 一時停止"),
@@ -40,40 +31,28 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
-/// 開いたときの大きさ。
 const SIZE: Size<Pixels> = Size {
     width: px(340.),
     height: px(440.),
 };
-/// タスクを選ぶ一覧に出す数。
 const PICK_LIMIT: usize = 100;
-/// 位置と大きさ、開いていたかを覚える設定の名前。
 const WINDOW_KEY: &str = "pomodoro.window";
 const OPEN_KEY: &str = "pomodoro.open";
-/// これより前に終わった段では、音楽を操作しない（アプリを閉じていた間に終わった段）。
 const MEDIA_LATE_MS: i64 = 60_000;
 
-/// OS で再生中のメディアに操作を送る。テストでは差し替える。
 #[derive(Clone)]
 pub struct MediaSender(pub Arc<dyn Fn(Command) -> Result<(), Failure> + Send + Sync>);
 
 impl Global for MediaSender {}
 
-/// タイマーの、画面から見た状態。
 pub struct Pomodoro {
     pub timer: Timer,
     pub settings: Settings,
-    /// 選んである表示テーマ。
     pub face: Face,
-    /// 今日の作業の回数と合計（秒）。
     pub today: (usize, i64),
-    /// 失敗したこと。ウィンドウに出す。
     pub error: Option<SharedString>,
-    /// 知らせた、時刻が来て終わった段の数。
     seen_ended: u64,
-    /// 段が終わった時刻。ウィンドウはしばらく輪を光らせる。
     pub flashed: Option<Instant>,
-    /// 開いているウィンドウ。
     window: Option<AnyWindowHandle>,
 }
 
@@ -85,7 +64,6 @@ pub fn shared(cx: &App) -> Entity<Pomodoro> {
     cx.global::<Shared>().0.clone()
 }
 
-/// 準備する。データベース（[`db::init`]）のあとに 1 回呼ぶ。
 pub fn init(cx: &mut App) {
     let db = db::shared(cx);
     let loaded = {
@@ -108,7 +86,6 @@ pub fn init(cx: &mut App) {
         ),
     };
     let entity = cx.new(|cx| {
-        // ほかのウィンドウ・AI・MCP がタイマーを動かしたら、読み直す
         cx.observe(&db, |this: &mut Pomodoro, _, cx| this.refresh(cx))
             .detach();
         Pomodoro {
@@ -132,7 +109,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", ClosePomodoroPage, Some("Pomodoro")),
     ]);
     cx.on_action(|_: &OpenPomodoro, cx| {
-        // メニューやキーから呼ぶときは、ウィンドウを更新している最中なので、終わってから開く
         cx.defer(|cx| {
             if let Err(e) = open(cx) {
                 shared(cx).update(cx, |this, cx| {
@@ -143,7 +119,6 @@ pub fn init(cx: &mut App) {
     });
 }
 
-/// 時刻を見続ける。動いている間は 1 秒ごとに段を進め、画面を描き直す。起動したときに 1 回呼ぶ。
 pub fn run(cx: &mut App) {
     cx.spawn(async move |cx| loop {
         cx.background_executor().timer(TICK).await;
@@ -157,7 +132,6 @@ pub fn run(cx: &mut App) {
     .detach();
 }
 
-/// 前に閉じたときに開いていれば、ポモドーロのウィンドウを開き直す。
 pub fn reopen(cx: &mut App) {
     if clock::was_open(OPEN_KEY, cx) {
         if let Err(e) = open(cx) {
@@ -168,7 +142,6 @@ pub fn reopen(cx: &mut App) {
     }
 }
 
-/// どの段を始めたかで、音楽に送る操作。
 fn media_command(media: Media) -> Option<Command> {
     match media {
         Media::None => None,
@@ -177,9 +150,6 @@ fn media_command(media: Media) -> Option<Command> {
     }
 }
 
-/// タイマーが `before` から `after` に変わったときに、音楽に送る操作。
-/// 作業を始めた（一時停止から戻した）ら作業の設定、作業が終わった・休憩を始めたら休憩の設定。
-/// 作業で再生を選んでいて、作業を一時停止・停止したら、音楽も一時停止する。
 pub fn media_step(before: &Timer, after: &Timer, settings: &Settings, now: i64) -> Option<Command> {
     let was = before.since.map(|_| before.phase);
     let is = after.since.map(|_| after.phase);
@@ -189,7 +159,6 @@ pub fn media_step(before: &Timer, after: &Timer, settings: &Settings, now: i64) 
     }
     let break_began = is.is_some_and(Phase::is_break) && !was.is_some_and(Phase::is_break);
     if work_ended || break_began {
-        // アプリを閉じていた間に終わった作業では、音楽を操作しない
         let late = after.ended_at.is_some_and(|at| now - at > MEDIA_LATE_MS)
             && after.ended > before.ended
             && !break_began;
@@ -202,7 +171,6 @@ pub fn media_step(before: &Timer, after: &Timer, settings: &Settings, now: i64) 
 }
 
 impl Pomodoro {
-    /// データベースのタイマーを読み直す。時刻が来た段は進めて、作業を記録する。
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let now = malakt_core::now_ms();
         let today = pomodoro::day_start(&malakt_core::view::today()).unwrap_or(0);
@@ -216,7 +184,6 @@ impl Pomodoro {
                     db.store.face(Owner::Pomodoro)?,
                 ))
             });
-            // 記録が増えたら、タスクの作業時間を出している画面に読み直させる
             if let (Ok(before), Ok((after, ..))) = (&before, &result) {
                 if before.ended != after.ended {
                     cx.notify();
@@ -254,7 +221,6 @@ impl Pomodoro {
         cx.notify();
     }
 
-    /// タイマーを操作する。
     pub fn act(&mut self, op: Op, cx: &mut Context<Self>) {
         let now = malakt_core::now_ms();
         let result = db::shared(cx).update(cx, |db, cx| {
@@ -263,13 +229,11 @@ impl Pomodoro {
             result
         });
         match result {
-            // 読み直しは、データベースの知らせで動く
             Ok(_) => self.refresh(cx),
             Err(e) => self.fail(format!("ポモドーロを操作できませんでした: {e}"), cx),
         }
     }
 
-    /// 始める・一時停止する。
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
         let op = if self.timer.running() {
             Op::Pause
@@ -279,7 +243,6 @@ impl Pomodoro {
         self.act(op, cx);
     }
 
-    /// 設定を変える。
     pub fn set_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
         let result = db::shared(cx).update(cx, |db, cx| {
             let result = db.store.set_pomodoro_settings(&settings);
@@ -292,7 +255,6 @@ impl Pomodoro {
         }
     }
 
-    /// 表示テーマを選ぶ。保存できなければ、前の表示テーマのままにする。
     pub fn set_face(&mut self, face: Face, cx: &mut Context<Self>) {
         let result = db::shared(cx).update(cx, |db, cx| {
             let result = db.store.set_face(Owner::Pomodoro, face);
@@ -319,7 +281,6 @@ impl Pomodoro {
         cx.notify();
     }
 
-    /// OS で再生中の音楽に、操作を送る。待つ間に画面を止めないよう、裏で送る。
     pub fn send_media(&mut self, command: Command, cx: &mut Context<Self>) {
         let sender = cx.global::<MediaSender>().clone();
         let task = cx
@@ -327,7 +288,6 @@ impl Pomodoro {
             .spawn(async move { (sender.0)(command) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            // ウィンドウを閉じたあとでも、次に開いたときに出す
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => crate::now_playing::shared(cx).update(cx, |m, cx| m.read_soon(cx)),
                 Err(e) => this.fail(
@@ -339,19 +299,15 @@ impl Pomodoro {
         .detach();
     }
 
-    /// 段が終わったら、ウィンドウの輪を光らせる。通知はデータベースが作り
-    /// （[`malakt_core::notice::NoticeKind::Pomodoro`]）、メインのウィンドウが OS とベルに出す。
     fn announce(&mut self) {
         self.flashed = Some(Instant::now());
     }
 }
 
-/// 開いているポモドーロのウィンドウ。
 pub fn window(cx: &App) -> Option<AnyWindowHandle> {
     shared(cx).read(cx).window
 }
 
-/// ポモドーロのウィンドウを開く。開いていれば手前に出す。
 pub fn open(cx: &mut App) -> Result<AnyWindowHandle> {
     if let Some(handle) = shared(cx).read(cx).window {
         if handle
@@ -372,31 +328,22 @@ pub fn open(cx: &mut App) -> Result<AnyWindowHandle> {
     Ok(handle)
 }
 
-/// ウィンドウの中で見ているもの。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Timer,
-    /// タスクを選ぶ。
     Tasks,
     Settings,
 }
 
-/// ポモドーロのウィンドウの中身。
 pub struct PomodoroView {
     pomodoro: Entity<Pomodoro>,
     pub page: Page,
-    /// バーの空いているところを押している。動かし始めたらウィンドウを動かす。
     bar_pressed: bool,
-    /// タイマーの面のキー（Space）の入力先。
     focus: FocusHandle,
-    /// 設定の面のキー（Esc）の入力先。
     page_focus: FocusHandle,
     search: Entity<InputState>,
-    /// タスクを選ぶ一覧。
     pub found: Vec<Task>,
-    /// ウィンドウの位置と大きさ。閉じるときに覚える。
     bounds: Option<[f32; 4]>,
-    /// ウィンドウの中の大きさ。表示テーマは、これに合わせて大きく描く。
     area: Size<Pixels>,
     _subscriptions: Vec<Subscription>,
 }
@@ -407,7 +354,6 @@ impl PomodoroView {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("タスクを検索"));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        // 開いている間だけ、再生中の曲を読み続ける
         let music = crate::now_playing::shared(cx);
         cx.spawn(async move |this, cx| loop {
             let alive = this.update(cx, |_, cx| {
@@ -438,7 +384,6 @@ impl PomodoroView {
             cx.observe_window_bounds(window, |this, window, _| {
                 this.bounds = Some(clock::bounds_of(window));
             }),
-            // 閉じたら、位置と大きさを覚える。終了で閉じるときは、次の起動で開き直す
             cx.on_release(|this, cx| {
                 let bounds = this.bounds;
                 cx.defer(move |cx| {
@@ -468,7 +413,6 @@ impl PomodoroView {
         }
     }
 
-    /// 見るものを変える。
     pub fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
         if page == Page::Tasks {
@@ -485,7 +429,6 @@ impl PomodoroView {
         cx.notify();
     }
 
-    /// タスクを選ぶ一覧を、検索の欄に合わせて読み直す。
     fn find_tasks(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value().trim().to_owned();
         let filter = TaskFilter {
@@ -519,7 +462,6 @@ impl PomodoroView {
             .update(cx, |this, cx| this.set_settings(settings, cx));
     }
 
-    /// 上の低い 1 行のバー。空いているところを掴むと、ウィンドウを動かせる。
     fn render_bar(&self, unlocked: bool, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let (back, title) = match self.page {
             Page::Timer => (false, "ポモドーロ"),
@@ -563,7 +505,6 @@ impl PomodoroView {
         clock::bar("pomodoro-bar", left, title.into(), right, window, cx)
     }
 
-    /// 残り時間の輪と、段の名前、残り時間、済んだ作業の数。
     fn render_face(&self, now: i64, reduce_motion: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let p = self.pomodoro.read(cx);
@@ -605,7 +546,6 @@ impl PomodoroView {
         let clock_label = pomodoro::clock_label(timer.remaining_ms(now));
         let dim = timer.run() == Run::Paused;
         let secs = (timer.remaining_ms(now) + 999) / 1000;
-        // 1 秒前に出していた時間（動いていないときは、今と同じ）
         let prev = if timer.running() {
             pomodoro::clock_label((secs + 1) * 1000)
         } else {
@@ -652,7 +592,6 @@ impl PomodoroView {
             ))
             .test_support()
             .into_any_element();
-        // 段が終わったら、面の外側が 3 回ふくらんで消える
         faces::frame(
             face,
             "pomodoro-face",
@@ -667,7 +606,6 @@ impl PomodoroView {
         .into_any_element()
     }
 
-    /// 表示テーマが後ろに敷くもの。
     fn backdrop(&self, now: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.pomodoro.read(cx);
         let theme = cx.theme();
@@ -696,7 +634,6 @@ impl PomodoroView {
     ) -> AnyElement {
         let (running, fresh, task_id) = {
             let timer = &self.pomodoro.read(cx).timer;
-            // 最初の作業を始める前は、止めるものがない
             let fresh = timer.run() == Run::Ready && timer.phase == Phase::Work && timer.done == 0;
             (timer.running(), fresh, timer.task_id.clone())
         };
@@ -705,7 +642,6 @@ impl PomodoroView {
             .and_then(|id| db::shared(cx).read(cx).store.task(id).ok().map(|t| t.title));
         let task = button("pomodoro-task")
             .icon(app_icon("list-todo"))
-            // ロック中は、タスクの名前を出さない
             .label(match (&task_title, unlocked) {
                 (Some(title), true) => title.clone(),
                 _ => "タスクなし".to_owned(),
@@ -768,7 +704,6 @@ impl PomodoroView {
             .into_any_element()
     }
 
-    /// 再生中の曲（ジャケット・曲名・アーティスト）と、前・再生 / 一時停止・次のボタン。
     fn render_music(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let music = crate::now_playing::shared(cx);
@@ -967,7 +902,6 @@ impl PomodoroView {
                        max: u32,
                        set: fn(&mut Settings, u32),
                        cx: &mut Context<Self>| {
-            // 長さは 5 分ごと（5 分より短いときは 1 分ごと）に変える
             let step = |value: u32, up: bool| -> u32 {
                 let by = if unit == "回" || value < 5 || (value == 5 && !up) {
                     1
@@ -1114,7 +1048,6 @@ impl Render for PomodoroView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let unlocked = db::shared(cx).read(cx).unlocked;
-        // ロックしたら、タスクの一覧と設定は閉じる
         if !unlocked && self.page != Page::Timer {
             self.page = Page::Timer;
         }
@@ -1127,11 +1060,9 @@ impl Render for PomodoroView {
                 p.flashed.is_some_and(|at| at.elapsed() < FLASH),
             )
         };
-        // 光っている間は描き続け、終わったら止める
         if flashing {
             window.request_animation_frame();
         }
-        // 面に使える大きさ。ウィンドウの中から、バーと下のボタンの分を除く
         let view = window.viewport_size();
         self.area = size(view.width - px(24.), (view.height - px(164.)).max(px(120.)));
         let body = match self.page {
@@ -1173,9 +1104,7 @@ impl Render for PomodoroView {
             .on_action(|_: &crate::shortcuts::ShowKeys, window, cx| {
                 crate::keys_help::toggle(window, cx)
             })
-            // ホイールクリックの自動スクロール
             .child(crate::autoscroll::layer(window, cx))
-            // ここでもマウスの操作を見張る（自動でロックするまでの時間）
             .child(db::input_watcher())
             .child(bar)
             .children(error.map(|error| {
@@ -1209,23 +1138,19 @@ mod tests {
         let mut running = ready.clone();
         running.start(0);
         assert_eq!(media_step(&ready, &running, &s, 0), Some(Command::Play));
-        // 一時停止・停止で、音楽も止める
         let mut paused = running.clone();
         paused.pause(1000);
         assert_eq!(
             media_step(&running, &paused, &s, 1000),
             Some(Command::Pause)
         );
-        // 作業が終わったら、休憩の設定
         let mut ended = running.clone();
         ended.advance(&s, 25 * 60_000);
         assert_eq!(
             media_step(&running, &ended, &s, 25 * 60_000),
             Some(Command::Pause)
         );
-        // 閉じていた間に終わった作業では、何もしない
         assert_eq!(media_step(&running, &ended, &s, 3 * 3_600_000), None);
-        // 何も選んでいなければ、何も送らない
         let none = Settings::default();
         assert_eq!(media_step(&ready, &running, &none, 0), None);
         assert_eq!(media_step(&running, &paused, &none, 0), None);
