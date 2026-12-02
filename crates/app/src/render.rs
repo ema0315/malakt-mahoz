@@ -1198,6 +1198,9 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+const COMMENT_FACE: Pixels = px(24.);
+const COMMENT_BUBBLE: Pixels = px(14.);
+
 pub(crate) fn avatar(name: &str, cx: &App) -> Div {
     let theme = cx.theme();
     div()
@@ -5024,6 +5027,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = cx.theme().clone();
+        let line = crate::theme::strong_border(cx);
         let preview = self.previewing.contains(&which);
         let key = match which {
             Compose::Description => "desc",
@@ -5046,7 +5050,7 @@ impl MainView {
                 .font_weight(FontWeight::BOLD)
                 .cursor_pointer()
                 .when(active, |d| {
-                    d.border_color(theme.border)
+                    d.border_color(line)
                         .bg(theme.background)
                         .text_color(theme.foreground)
                 })
@@ -5065,7 +5069,7 @@ impl MainView {
             .items_end()
             .gap_1()
             .border_b_1()
-            .border_color(theme.border)
+            .border_color(line)
             .child(tab("write", "書く", !preview, cx))
             .child(tab("preview", "プレビュー", preview, cx))
             .child(
@@ -5089,7 +5093,7 @@ impl MainView {
                 .py_2()
                 .rounded(feel::md())
                 .border_1()
-                .border_color(theme.border)
+                .border_color(line)
                 .bg(theme.background)
                 .text_sm();
             if value.trim().is_empty() {
@@ -5116,9 +5120,16 @@ impl MainView {
                     .into_any_element()
             }
         } else {
-            Textarea::new(input)
-                .h(height)
-                .on_paste(self.paste_files_into(which, cx))
+            div()
+                .id(SharedString::from(format!("{key}-body")))
+                .w_full()
+                .child(
+                    Textarea::new(input)
+                        .h(height)
+                        .border_color(line)
+                        .on_paste(self.paste_files_into(which, cx)),
+                )
+                .test_support()
                 .into_any_element()
         };
         let attach = row()
@@ -5267,6 +5278,7 @@ impl MainView {
         &self,
         ix: usize,
         c: &Comment,
+        grouped: bool,
         now: i64,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -5288,101 +5300,123 @@ impl MainView {
             .as_deref()
             .map_or("", |a| self.person_name(a))
             .to_owned();
-        let boxed = !c.review && c.reply_to.is_none();
         let editing = self.editing_comment.as_deref() == Some(c.id.as_str());
         let links = malakt_core::tasklink::find(&c.body);
-        col()
-            .gap_1()
-            .when(boxed, |d| {
-                d.p_2()
-                    .border_1()
-                    .border_color(theme.border)
-                    .rounded(feel::md())
-            })
-            .when(boxed && editing, |d| d.border_color(theme.ring))
-            .when_some(focus, |d, scroll| {
-                d.relative()
-                    .rounded(feel::md())
-                    .border_color(theme.primary)
-                    .bg(theme.primary.opacity(0.08))
-                    .child(self.scroll_to_comment(scroll))
-            })
-            .child(
+        let mine = c.author_id.is_some()
+            && c.author_id == self.self_id
+            && c.actor.bot_id().is_none()
+            && c.actor.machine_name().is_none();
+        let (face, name) = match self.bot_speaker(("comment-bot", ix), &c.actor, COMMENT_FACE, cx) {
+            Some((face, name)) => (
+                face,
+                name.children(
+                    c.actor
+                        .badge()
+                        .map(|text| crate::history_view::badge(text, cx)),
+                ),
+            ),
+            None => (
+                match c.actor.machine_name() {
+                    Some(_) => div()
+                        .size(COMMENT_FACE)
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(theme.muted)
+                        .text_color(theme.muted_foreground)
+                        .child(app_icon(c.actor.machine_icon()).size(COMMENT_FACE * 0.6))
+                        .into_any_element(),
+                    None => avatar(&author, cx).size(COMMENT_FACE).into_any_element(),
+                },
                 row()
-                    .gap_2()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .map(
-                        |d| match self.bot_byline(("comment-bot", ix), &c.actor, px(16.), cx) {
-                            Some(byline) => d.child(byline).children(
-                                c.actor
-                                    .badge()
-                                    .map(|text| crate::history_view::badge(text, cx)),
-                            ),
-                            None => d.child(author).children(
-                                c.actor
-                                    .machine_name()
-                                    .or_else(|| c.actor.badge())
-                                    .map(|text| crate::history_view::badge(text, cx)),
-                            ),
+                    .gap_1()
+                    .flex_none()
+                    .when(!mine, |d| d.child(author))
+                    .children(
+                        c.actor
+                            .machine_name()
+                            .or_else(|| c.actor.badge())
+                            .map(|text| crate::history_view::badge(text, cx)),
+                    ),
+            ),
+        };
+        let group = SharedString::from(format!("comment-group-{ix}"));
+        let tool = |id: ElementId, icon: &str, tip: &'static str| {
+            button(id)
+                .icon(app_icon(icon))
+                .ghost()
+                .xsmall()
+                .tooltip(tip)
+        };
+        let actions = row()
+            .flex_none()
+            .gap_0p5()
+            .items_center()
+            .opacity(0.)
+            .group_hover(group.clone(), |s| s.opacity(1.))
+            .child(feel::gloss(
+                tool(("comment-link", ix).into(), "link", "リンク").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.copy_comment_link(&link_id, cx);
+                    },
+                )),
+            ))
+            .child(feel::gloss(
+                tool(("edit-comment", ix).into(), "pen", "編集").on_click(cx.listener(
+                    move |this, _, window, cx| this.start_edit_comment(&edit_id, window, cx),
+                )),
+            ))
+            .when(!c.is_completion_report(), |d| {
+                d.child(feel::gloss(
+                    tool(
+                        ("pin", ix).into(),
+                        if pinned { "pin-off" } else { "pin" },
+                        if pinned {
+                            "ピン留めを外す"
+                        } else {
+                            "ピン留め"
                         },
                     )
-                    .child(view::format_relative(c.created_at, now))
-                    .when(c.is_edited(), |d| d.child("（編集済み）"))
-                    .child(div().flex_1())
-                    .flex_wrap()
-                    .gap_y_0p5()
-                    .child(
-                        row()
-                            .flex_none()
-                            .ml_auto()
-                            .gap_2()
-                            .child(feel::gloss(
-                                button(("comment-link", ix))
-                                    .label("リンク")
-                                    .ghost()
-                                    .xsmall()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.copy_comment_link(&link_id, cx);
-                                    })),
-                            ))
-                            .child(feel::gloss(
-                                button(("edit-comment", ix))
-                                    .label("編集")
-                                    .ghost()
-                                    .xsmall()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.start_edit_comment(&edit_id, window, cx)
-                                    })),
-                            ))
-                            .when(!c.is_completion_report(), |d| {
-                                d.child(feel::gloss(
-                                    button(("pin", ix))
-                                        .label(if pinned {
-                                            "ピン留めを外す"
-                                        } else {
-                                            "ピン留め"
-                                        })
-                                        .ghost()
-                                        .xsmall()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.write(cx, |s| {
-                                                s.set_comment_pinned(&pin_id, !pinned)
-                                            });
-                                        })),
-                                ))
-                            })
-                            .child(feel::gloss(
-                                button(("del-comment", ix))
-                                    .label("削除")
-                                    .ghost()
-                                    .xsmall()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.write(cx, |s| s.delete_comment(&delete_id));
-                                    })),
-                            )),
-                    ),
-            )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.write(cx, |s| s.set_comment_pinned(&pin_id, !pinned));
+                    })),
+                ))
+            })
+            .child(feel::gloss(
+                tool(("del-comment", ix).into(), "trash", "削除").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.write(cx, |s| s.delete_comment(&delete_id));
+                    },
+                )),
+            ));
+        let meta = row()
+            .gap_2()
+            .items_center()
+            .flex_wrap()
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .when(mine, |d| d.justify_end())
+            .child(div().text_sm().text_color(theme.foreground).child(name))
+            .child(view::format_relative(c.created_at, now))
+            .when(c.is_edited(), |d| d.child("（編集済み）"));
+        let corner = px(4.);
+        let bubble = col()
+            .id(("comment-bubble", ix))
+            .min_w_0()
+            .gap_1()
+            .px_3()
+            .py_2()
+            .rounded(COMMENT_BUBBLE)
+            .when(mine, |d| d.rounded_tr(corner).bg(theme.accent))
+            .when(!mine, |d| {
+                d.rounded_tl(corner).bg(theme.foreground.opacity(0.08))
+            })
+            .border_1()
+            .border_color(transparent_black())
+            .when(editing, |d| d.w_full().border_color(theme.ring))
+            .when(focus.is_some(), |d| d.border_color(theme.primary))
             .when(editing, |d| d.child(self.render_comment_edit(ix, cx)))
             .when(!editing, |d| {
                 let body = if links.is_empty() {
@@ -5439,6 +5473,40 @@ impl MainView {
                     cx,
                 )
             }))
+            .test_support();
+        let said = col()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .when(mine, |d| d.items_end())
+            .when(!mine, |d| d.items_start())
+            .when(!grouped, |d| d.child(meta))
+            .child(
+                row()
+                    .max_w(relative(0.85))
+                    .when(editing, |d| d.w_full())
+                    .gap_1()
+                    .items_start()
+                    .when(mine, |d| d.flex_row_reverse())
+                    .child(bubble)
+                    .when(!editing, |d| d.child(actions)),
+            );
+        row()
+            .group(group)
+            .gap_2()
+            .items_start()
+            .when(mine, |d| d.flex_row_reverse())
+            .when(grouped, |d| d.mt(px(-4.)))
+            .child(
+                div()
+                    .size(COMMENT_FACE)
+                    .flex_none()
+                    .when(!grouped, |d| d.child(face)),
+            )
+            .child(said)
+            .when_some(focus, |d, scroll| {
+                d.relative().child(self.scroll_to_comment(scroll))
+            })
             .id(("comment", ix))
             .test_support()
             .into_any_element()
@@ -6737,17 +6805,22 @@ impl MainView {
         let mut comments = col().gap_2();
         let events = self.timeline_events(detail, cx);
         let mut events = events.iter().enumerate().peekable();
+        let mut said: Option<&Comment> = None;
         for (ix, c) in detail.comments.iter().enumerate() {
             if c.reply_to.is_some() || c.is_completion_report() {
                 continue;
             }
             while let Some((n, event)) = events.next_if(|(_, e)| e.at <= c.created_at) {
                 comments = comments.child(self.render_event(n, event, now, cx));
+                said = None;
             }
             if !c.is_thread_root() {
-                comments = comments.child(self.render_comment(ix, c, now, cx));
+                let grouped = said.is_some_and(|prev| view::comment_follows(prev, c));
+                comments = comments.child(self.render_comment(ix, c, grouped, now, cx));
+                said = Some(c);
                 continue;
             }
+            said = None;
             let resolved = c.resolved_at.is_some();
             let open = !resolved || self.expanded_threads.contains(&c.id);
             let (toggle_id, resolve_id, reply_id) = (c.id.clone(), c.id.clone(), c.id.clone());
@@ -6821,11 +6894,15 @@ impl MainView {
                             }),
                     );
                 }
-                thread = thread.child(self.render_comment(ix, c, now, cx));
+                thread = thread.child(self.render_comment(ix, c, false, now, cx));
                 let mut replies = col().gap_1().pl_4();
+                let mut prev = c;
                 for (reply_ix, reply) in detail.comments.iter().enumerate() {
                     if reply.reply_to.as_deref() == Some(c.id.as_str()) {
-                        replies = replies.child(self.render_comment(reply_ix, reply, now, cx));
+                        let grouped = view::comment_follows(prev, reply);
+                        replies =
+                            replies.child(self.render_comment(reply_ix, reply, grouped, now, cx));
+                        prev = reply;
                     }
                 }
                 thread = thread.child(replies).child(
@@ -6871,7 +6948,7 @@ impl MainView {
             .iter()
             .enumerate()
             .filter(|(_, c)| c.is_completion_report())
-            .map(|(ix, c)| self.render_comment(ix, c, now, cx))
+            .map(|(ix, c)| self.render_comment(ix, c, false, now, cx))
             .collect();
         let report_items_empty = report_items.is_empty();
 

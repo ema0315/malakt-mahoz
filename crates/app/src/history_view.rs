@@ -93,11 +93,22 @@ impl MainView {
 
     pub(crate) fn bot_byline(
         &self,
-        (place, ix): (&'static str, usize),
+        place: (&'static str, usize),
         actor: &Actor,
         size: Pixels,
         cx: &App,
     ) -> Option<Div> {
+        let (face, name) = self.bot_speaker(place, actor, size, cx)?;
+        Some(row().gap_1().flex_none().child(face).child(name))
+    }
+
+    pub(crate) fn bot_speaker(
+        &self,
+        (place, ix): (&'static str, usize),
+        actor: &Actor,
+        size: Pixels,
+        cx: &App,
+    ) -> Option<(AnyElement, Div)> {
         actor.bot_id()?;
         let theme = cx.theme();
         let (face, name) = match self.actor_bot(actor) {
@@ -126,11 +137,11 @@ impl MainView {
                 actor.machine_name().unwrap_or_default(),
             ),
         };
-        Some(
+        Some((
+            face,
             row()
                 .gap_1()
                 .flex_none()
-                .child(face)
                 .child(div().max_w(rems(14.)).truncate().child(name))
                 .when(self.by_main_bot(actor), |d| {
                     d.child(
@@ -145,7 +156,7 @@ impl MainView {
                             .test_support(),
                     )
                 }),
-        )
+        ))
     }
 
     pub fn actor_name(&self, actor: &Actor) -> Option<String> {

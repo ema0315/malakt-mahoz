@@ -817,6 +817,14 @@ fn relative_day(when: &str, today: &str, due: bool) -> String {
     }
 }
 
+pub const COMMENT_FOLLOW_MS: i64 = 5 * 60 * 1000;
+
+pub fn comment_follows(prev: &Comment, next: &Comment) -> bool {
+    prev.author_id == next.author_id
+        && prev.actor == next.actor
+        && (0..COMMENT_FOLLOW_MS).contains(&(next.created_at - prev.created_at))
+}
+
 pub fn format_relative(at_ms: i64, now_ms: i64) -> String {
     let secs = (now_ms - at_ms).max(0) / 1000;
     match secs {
