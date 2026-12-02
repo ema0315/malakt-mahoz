@@ -604,4 +604,21 @@ mod tests {
         assert!(!CSP.contains(" *"));
         assert!(!CSP.contains("https:;") && !CSP.contains("https: "));
     }
+
+    #[test]
+    fn title_and_stamp_are_read_by_id_in_any_case() {
+        let mut store = Store::open_in_memory().unwrap();
+        let made = store
+            .create_artifact(None, "q7xk2mvp", Kind::Markdown, "w3n8c5rd")
+            .unwrap();
+        let upper = made.id.to_uppercase();
+        assert_eq!(
+            store.artifact_title(&upper).unwrap().as_deref(),
+            Some("q7xk2mvp")
+        );
+        assert_eq!(
+            store.artifact_stamp(&made.id).unwrap(),
+            Some(made.updated_at)
+        );
+    }
 }

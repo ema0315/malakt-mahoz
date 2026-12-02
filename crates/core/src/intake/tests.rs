@@ -346,3 +346,21 @@ fn an_import_is_undone_in_one_step() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn sources_read_back_by_name_and_have_labels() {
+    for source in Source::ALL {
+        assert_eq!(Source::parse(source.as_str()), Some(source));
+    }
+    assert_eq!(
+        Source::ALL.map(Source::label),
+        [
+            "Notion",
+            "Redmine",
+            "Backlog",
+            "ClickUp",
+            "Slack のリマインダー",
+            "Slack リスト"
+        ]
+    );
+}

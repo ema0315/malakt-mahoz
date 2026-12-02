@@ -1347,4 +1347,19 @@ mod tests {
             assert_eq!(Period::parse(p.key()), Some(p));
         }
     }
+
+    #[test]
+    fn week_starts_and_periods_have_labels() {
+        for w in WeekStart::ALL {
+            assert_eq!(WeekStart::parse(w.key()), Some(w));
+        }
+        assert_eq!(
+            WeekStart::ALL.map(WeekStart::label),
+            ["直近 7 日", "月曜", "日曜"]
+        );
+        assert_eq!(
+            Period::ALL.map(Period::label),
+            ["7 日", "30 日", "90 日", "1 年", "すべて"]
+        );
+    }
 }

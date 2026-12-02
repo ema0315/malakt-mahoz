@@ -9,6 +9,7 @@ mise run lint       # 書式と clippy
 mise run verify     # 書式、clippy、テストをまとめて（コミットの前の確認）
 mise run hooks      # コミットの前に verify を走らせるフックを入れる
 mise run mutants    # ミューテーションテスト（cargo-mutants が必要）
+mise run coverage   # テストで通っていない行を出す（cargo-llvm-cov が必要）
 mise run perf       # 1 万件のタスクで、画面の操作の時間を測る
 ```
 
@@ -18,6 +19,7 @@ mise run perf       # 1 万件のタスクで、画面の操作の時間を測�
 - **画面の速さ**: `crates/app/tests/perf.rs` は、1 万件のタスクを入れたヘッドレスのウィンドウで、一覧を開く・状態を変える・検索する・詳細を開くなどの時間を出します。重いので `mise run test` と CI からは外していて、`mise run perf` で手で回します。`MALAKT_PERF_TASKS` でタスクの数を、`MALAKT_PERF_ONLY` で測る項目を変えられます
 - **かくかく（描き直しの広がり）**: `crates/app/tests/bot_state.rs` の `every_place_streams_without_redrawing_the_rest` は、bot の画面を置ける 5 か所（別のプロセスのウィンドウを含む）で、書きかけの返事が伸びる間に前の発言の行と画面全体を作り直さないこと、返事が終わったら増えた行だけを描くことを、描いた回数（`part::redraw_counts`）で確かめます。`every_place_keeps_still_under_the_pointer` は、毎コマの絵を比べてちらつきを見つけます
 - **メインスレッドの詰まりを測る**: `cargo build --release -p malakt-mahoz --features hangs` で作ったアプリを `MALAKT_HANGS=<ファイル>` を付けて起動すると、メインスレッドの仕事（タスク・入力・ウィンドウの描画）の時間を 1 秒ごとにまとめ、4ms 以上かかった仕事を 1 行ずつ JSON で書き出します（`crates/app/src/hangs.rs`）。別のプロセスのウィンドウは、ファイルの名前のうしろに `.<プロセスの番号>` を付けたファイルに書きます。かくかくの原因を、推測ではなく時間で探すときに使います
+- **今の挙動を確定させる**: すべてのコードについて、ふつうの使い方の挙動を確定させるテストを書きます。エッジケースのテストは書きません。テストで通っていない行は `mise run coverage` で探します（`cargo install cargo-llvm-cov --locked` と `rustup component add llvm-tools-preview` が要ります。`mise run coverage -p malakt-core` のようにクレートで絞れます）。同じ主体を複数のペインに開いてもペイン同士が同期しないことは、`two_panes_with_the_same_bot_keep_their_own_chats` などのテストで確かめます
 - **コードにコメントを書かない**: 意図や振る舞いは、テストの名前と中身で説明します。`crates/core/tests/no_comments.rs` の `no_source_file_in_the_repository_has_comments` が、リポジトリのファイル（ベンダーした `vendor/`、Markdown、ライセンスの文、データのファイルを除く）からコメントを探し、見つかればコミットと push の前の確認で止めます。API の定義の説明は、コメントでなく `@doc` で書きます
 - **コミットと push の前の確認**: コミットのたびに書式・clippy・全部のテスト（`mise run verify`）が走り、通らなければコミットされません。push の前にも走るので、最新の main に載せ直したあとの形も確かめられます（コミットのときに確かめた中身と同じなら、確かめ直しません）。フックは、アプリを 1 回ビルドすると入ります（`mise run hooks` でも入ります）
 - **CI**: main に入ったものを、Linux・macOS・Windows で全部のテストにかけます。プルリクエストでは動きません。新しい push が来ても走っている実行は取り消さないので、マージが続いても最後まで走ります。ジョブには、ふだんかかる時間の 1.5〜2 倍のタイムアウトがあります
