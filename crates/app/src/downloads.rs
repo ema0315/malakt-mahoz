@@ -485,15 +485,20 @@ impl Downloads {
     }
 
     fn ask_where(&mut self, id: u64, cx: &mut Context<Self>) {
+        let base = base_dir(cx);
+        let folder = self
+            .rules
+            .dir(&base, download_rules::today())
+            .unwrap_or(base);
         let Some(item) = self.items.iter_mut().find(|i| i.id == id) else {
             return;
         };
         item.waiting = true;
-        let dir = item
-            .path
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(default_download_dir);
+        let dir = match item.path.parent() {
+            Some(_) if item.path.starts_with(holding_dir()) => folder,
+            Some(parent) => parent.to_path_buf(),
+            None => default_download_dir(),
+        };
         let chosen = cx.prompt_for_new_path(&dir, Some(&item.name()));
         self.asking.insert(id, Ask::default());
         cx.spawn(async move |this, cx| {
@@ -559,13 +564,20 @@ impl Downloads {
                     .into(),
                 );
             }
+            leave_hold(&from);
             self.save(cx);
             cx.notify();
             return;
         };
         let moved = cx.background_spawn({
             let to = to.clone();
-            async move { move_file(&from, &to) }
+            async move {
+                let moved = move_file(&from, &to);
+                if moved.is_ok() {
+                    leave_hold(&from);
+                }
+                moved
+            }
         });
         cx.spawn(async move |this, cx| {
             let moved = moved.await;
@@ -831,18 +843,80 @@ pub fn default_download_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-pub fn download_target(suggested: &Path) -> PathBuf {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub path: PathBuf,
+    pub taken: bool,
+}
+
+pub fn download_target(suggested: &Path) -> Target {
     let base = default_download_dir();
     let dir = download_rules::current()
         .dir(&base, download_rules::today())
         .unwrap_or(base);
-    if suggested.parent() == Some(dir.as_path()) {
-        return suggested.to_path_buf();
+    target_in(&dir, suggested)
+}
+
+pub fn target_in(dir: &Path, suggested: &Path) -> Target {
+    let Some(name) = suggested.file_name() else {
+        return Target {
+            path: suggested.to_path_buf(),
+            taken: false,
+        };
+    };
+    let name = name.to_string_lossy();
+    let name = match suggested.parent() {
+        Some(from) => unnumbered(from, &name),
+        None => name.into_owned(),
+    };
+    let path = dir.join(&name);
+    if !path.exists() {
+        return Target { path, taken: false };
     }
-    match suggested.file_name() {
-        Some(name) => unique_path(&dir, &name.to_string_lossy()),
-        None => suggested.to_path_buf(),
+    Target {
+        path: holding_dir().join(next_hold()).join(&name),
+        taken: true,
     }
+}
+
+pub fn holding_dir() -> PathBuf {
+    std::env::temp_dir().join("malakt-mahoz-downloads")
+}
+
+fn next_hold() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    format!(
+        "{}-{}-{}",
+        std::process::id(),
+        malakt_core::now_ms(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
+}
+
+fn unnumbered(dir: &Path, name: &str) -> String {
+    let numbers = name.match_indices(" (").filter_map(|(at, _)| {
+        let rest = &name[at + 2..];
+        let close = rest.find(')')?;
+        let n: u32 = rest[..close].parse().ok()?;
+        let after = &rest[close + 1..];
+        let fits = n >= 1
+            && at > 0
+            && rest[..close].bytes().all(|b| b.is_ascii_digit())
+            && (after.is_empty() || after.starts_with('.'));
+        fits.then(|| (&name[..at], n, after))
+    });
+    numbers
+        .filter(|(stem, n, ext)| {
+            dir.join(format!("{stem}{ext}")).exists()
+                && (1..*n).all(|k| dir.join(format!("{stem} ({k}){ext}")).exists())
+        })
+        .last()
+        .map(|(stem, _, ext)| format!("{stem}{ext}"))
+        .unwrap_or_else(|| name.to_owned())
+}
+
+pub fn pdf_taken(title: &str, cx: &App) -> bool {
+    download_dir(cx).is_ok_and(|dir| dir.join(pdf_name(title)).exists())
 }
 
 pub fn pdf_name(title: &str) -> String {
@@ -865,6 +939,12 @@ pub fn pdf_name(title: &str) -> String {
     name
 }
 
+fn leave_hold(file: &Path) {
+    if let Some(hold) = file.parent().filter(|dir| dir.starts_with(holding_dir())) {
+        let _ = std::fs::remove_dir(hold);
+    }
+}
+
 fn move_file(from: &Path, to: &Path) -> Result<(), String> {
     let failed = |e: std::io::Error| {
         format!(
@@ -878,21 +958,6 @@ fn move_file(from: &Path, to: &Path) -> Result<(), String> {
     }
     std::fs::copy(from, to).map_err(failed)?;
     std::fs::remove_file(from).map_err(failed)
-}
-
-pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
-    let path = dir.join(name);
-    if !path.exists() {
-        return path;
-    }
-    let (stem, ext) = match name.rfind('.') {
-        Some(at) if at > 0 => (&name[..at], &name[at..]),
-        _ => (name, ""),
-    };
-    (1..)
-        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
-        .find(|p| !p.exists())
-        .unwrap_or(path)
 }
 
 pub fn reveal(path: &Path) -> Result<(), String> {
@@ -1006,19 +1071,59 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn a_taken_name_gets_a_number() {
+    fn a_name_the_browser_numbered_goes_back_to_the_original() {
+        let from = tempfile::tempdir().unwrap();
+        let to = tempfile::tempdir().unwrap();
+        std::fs::write(from.path().join("q7xk2mvp.md"), b"x").unwrap();
+        assert_eq!(
+            target_in(to.path(), &from.path().join("q7xk2mvp (1).md")),
+            Target {
+                path: to.path().join("q7xk2mvp.md"),
+                taken: false,
+            }
+        );
+        std::fs::write(from.path().join("q7xk2mvp (1).md"), b"x").unwrap();
+        assert_eq!(
+            target_in(to.path(), &from.path().join("q7xk2mvp (2).md")).path,
+            to.path().join("q7xk2mvp.md")
+        );
+        std::fs::write(from.path().join("q7xk2mvp.tar.gz"), b"x").unwrap();
+        assert_eq!(
+            target_in(to.path(), &from.path().join("q7xk2mvp (1).tar.gz")).path,
+            to.path().join("q7xk2mvp.tar.gz")
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_name_that_came_with_a_number_keeps_it() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(unique_path(dir.path(), "a.pdf"), dir.path().join("a.pdf"));
-        std::fs::write(dir.path().join("a.pdf"), b"x").unwrap();
         assert_eq!(
-            unique_path(dir.path(), "a.pdf"),
-            dir.path().join("a (1).pdf")
+            target_in(dir.path(), &dir.path().join("q7xk2mvp (1).md")),
+            Target {
+                path: dir.path().join("q7xk2mvp (1).md"),
+                taken: false,
+            }
         );
-        std::fs::write(dir.path().join("a (1).pdf"), b"x").unwrap();
+        std::fs::write(dir.path().join("q7xk2mvp.md"), b"x").unwrap();
         assert_eq!(
-            unique_path(dir.path(), "a.pdf"),
-            dir.path().join("a (2).pdf")
+            target_in(dir.path(), &dir.path().join("q7xk2mvp (2).md")).path,
+            dir.path().join("q7xk2mvp (2).md")
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_taken_name_waits_outside_the_folder_with_the_same_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("q7xk2mvp.md"), b"x").unwrap();
+        let first = target_in(dir.path(), &dir.path().join("q7xk2mvp (1).md"));
+        let second = target_in(dir.path(), &dir.path().join("q7xk2mvp.md"));
+        for target in [&first, &second] {
+            assert!(target.taken);
+            assert!(target.path.starts_with(holding_dir()));
+            assert_eq!(target.path.file_name().unwrap(), "q7xk2mvp.md");
+        }
+        assert_ne!(first.path, second.path);
+        assert_eq!(std::fs::read(dir.path().join("q7xk2mvp.md")).unwrap(), b"x");
     }
 
     #[::core::prelude::v1::test]

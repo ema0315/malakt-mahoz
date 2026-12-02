@@ -1136,7 +1136,7 @@ impl Terms {
                 return;
             }
         };
-        let path = crate::downloads::unique_path(&dir, &crate::downloads::pdf_name(name));
+        let path = dir.join(crate::downloads::pdf_name(name));
         self.save_page_pdf_at(id, path, setup, cx);
     }
 
@@ -3179,7 +3179,10 @@ impl PrintDialog {
         }
         let name = self.name.read(cx).value().trim().to_string();
         let setup = self.setup.clone();
-        if pdf && crate::downloads::shared(cx).read(cx).rules.ask {
+        if pdf
+            && (crate::downloads::shared(cx).read(cx).rules.ask
+                || crate::downloads::pdf_taken(&name, cx))
+        {
             let dir = match crate::downloads::download_dir(cx) {
                 Ok(dir) if dir.is_dir() => dir,
                 Ok(_) => crate::downloads::root_dir(cx),
