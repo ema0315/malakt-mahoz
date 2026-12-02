@@ -2518,6 +2518,93 @@ every_place!(
     a_streamed_chunk_draws_once_here
 );
 
+fn a_long_streamed_reply_builds_only_the_blocks_near_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    world.say_back("はい");
+    say_here(cx, &here, "はい");
+    wait_here(cx, &here, "生れたかと");
+    let window = here.window;
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    let frame = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(33));
+        cx.run_until_parked();
+        cx.simulate_window_frame(window);
+    };
+    for _ in 0..30 {
+        frame(cx);
+    }
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    let mut text = String::new();
+    for i in 0..160 {
+        text.push_str(&format!("猫であ{i}た事。\n\n"));
+        if i % 8 == 7 {
+            let now = text.clone();
+            cx.update(|cx| {
+                talk.update(cx, |s, cx| {
+                    s.streaming = Some(now);
+                    cx.emit(ai::TextChanged);
+                })
+            });
+            frame(cx);
+        }
+    }
+    for _ in 0..3 {
+        frame(cx);
+    }
+    let card = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, _| {
+            window.try_find("ai-streaming").map(|card| card.bounds())
+        })
+        .unwrap()
+        .expect("フワした感じがあった")
+    };
+    let built = |cx: &mut TestAppContext| cx.update(|cx| here.chat.read(cx).stream_blocks(cx));
+    let whole = card(cx);
+    let near_end = built(cx);
+    assert!(
+        near_end.contains(&159) && near_end.len() < 80,
+        "{spot:?}: 名前はまだ無い {near_end:?}"
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_event(
+            gpui_kit::PlatformInput::Scroll(gpui_kit::ScrollEvent {
+                position: gpui_kit::point(whole.center().x, whole.bottom() - px(40.)),
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                    px(0.),
+                    whole.size.height - px(100.),
+                )),
+                ..Default::default()
+            }),
+            cx,
+        );
+    })
+    .unwrap();
+    for _ in 0..4 {
+        frame(cx);
+    }
+    let near_start = built(cx);
+    assert!(
+        near_start.contains(&0) && near_start.len() < 80,
+        "{spot:?}: 吾輩は猫である {near_start:?}"
+    );
+    assert_eq!(
+        card(cx).size.height,
+        whole.size.height,
+        "{spot:?}: どこで生れたか"
+    );
+}
+
+every_place!(
+    every_place_a_long_streamed_reply_builds_only_the_blocks_near,
+    a_long_streamed_reply_builds_only_the_blocks_near_here
+);
+
 every_place!(
     every_place_streams_without_redrawing_the_rest,
     streams_without_redrawing_the_rest_here

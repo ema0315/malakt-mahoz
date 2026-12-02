@@ -1,0 +1,248 @@
+--- a/src/text/document.rs
++++ b/src/text/document.rs
+@@ -1,17 +1,40 @@
+ use gpui::{
+-    App, IntoElement, ListState, ParentElement as _, SharedString, Styled as _, Window, div,
++    App, EntityId, IntoElement, ListState, ParentElement as _, Pixels, SharedString, Styled as _,
++    Window, div, px,
+ };
+ 
+ use std::{
++    cell::RefCell,
+     ops::{Range, RangeInclusive},
++    rc::Rc,
+     sync::Arc,
+ };
+ 
+ use crate::text::{
+     SelectionFormat,
+-    node::{BlockNode, NodeContext, SelectionStyles, SourceRangeSelection},
++    node::{BlockNode, NodeContext, SelectionStyles, SourceRangeSelection, Span},
+ };
+ 
++/// What a text view that leaves far blocks out remembers between frames: the
++/// height each block measured, and the part of the view that was on screen.
++#[derive(Default)]
++pub(crate) struct FarBlocks {
++    width: Pixels,
++    rows: Vec<Option<(Span, Pixels)>>,
++    seen: Option<(Pixels, Pixels)>,
++    built: Vec<usize>,
++}
++
++impl FarBlocks {
++    pub(crate) fn forget(&mut self) {
++        self.rows.clear();
++    }
++
++    pub(crate) fn built(&self) -> &[usize] {
++        &self.built
++    }
++}
++
+ /// The parsed document AST.
+ #[derive(Debug, Clone, PartialEq, Default)]
+ pub(crate) struct ParsedDocument {
+@@ -242,26 +265,110 @@
+         list_state: Option<ListState>,
+         node_cx: &NodeContext,
+         window: &mut Window,
++        far: Option<(Rc<RefCell<FarBlocks>>, EntityId)>,
+         cx: &mut App,
+     ) -> impl IntoElement {
+         let Some(list_state) = list_state else {
+             let blocks_len = self.blocks.len();
+-            return div().children(self.blocks.iter().enumerate().map(move |(ix, node)| {
++            let block = |ix: usize, window: &mut Window, cx: &mut App| {
+                 let is_last = ix + 1 == blocks_len;
+                 let (is_first, prev) = flow_position(&self.blocks, ix);
+-                node.render_block(
+-                    NodeRenderOptions {
+-                        ix,
+-                        is_last,
+-                        is_first,
+-                        prev,
+-                        ..Default::default()
+-                    },
+-                    node_cx,
+-                    window,
+-                    cx,
+-                )
+-            }));
++                self.blocks[ix]
++                    .render_block(
++                        NodeRenderOptions {
++                            ix,
++                            is_last,
++                            is_first,
++                            prev,
++                            ..Default::default()
++                        },
++                        node_cx,
++                        window,
++                        cx,
++                    )
++                    .into_any_element()
++            };
++            let Some((far, view)) = far else {
++                return div().children(
++                    (0..blocks_len)
++                        .map(|ix| block(ix, window, cx))
++                        .collect::<Vec<_>>(),
++                );
++            };
++            // Each child is either one block, or one space standing in for a
++            // run of settled blocks far from the part on screen.
++            let mut children = Vec::new();
++            let mut runs: Vec<(usize, Option<Span>, bool)> = Vec::new();
++            {
++                let mut state = far.borrow_mut();
++                state.built.clear();
++                let mut top = px(0.);
++                let mut known = true;
++                let mut space: Option<Pixels> = None;
++                for ix in 0..blocks_len {
++                    let span = self.blocks[ix].span();
++                    let measured = state
++                        .rows
++                        .get(ix)
++                        .copied()
++                        .flatten()
++                        .filter(|(seen, _)| Some(*seen) == span);
++                    let is_far = known
++                        && ix + 2 < blocks_len
++                        && measured
++                            .zip(state.seen)
++                            .is_some_and(|((_, height), (from, to))| {
++                                let reach = to - from;
++                                top + height < from - reach || top > to + reach
++                            });
++                    match measured {
++                        Some((_, height)) => top += height,
++                        None => known = false,
++                    }
++                    if is_far {
++                        let height = measured.map_or(px(0.), |(_, height)| height);
++                        space = Some(space.unwrap_or(px(0.)) + height);
++                        continue;
++                    }
++                    if let Some(height) = space.take() {
++                        children.push(div().w_full().h(height).into_any_element());
++                        runs.push((ix, None, true));
++                    }
++                    children.push(block(ix, window, cx));
++                    runs.push((ix, span, false));
++                    state.built.push(ix);
++                }
++            }
++            return div()
++                .children(children)
++                .on_children_prepainted(move |bounds, window, cx| {
++                    let Some(first) = bounds.first() else {
++                        return;
++                    };
++                    let mask = window.content_mask().bounds;
++                    let mut state = far.borrow_mut();
++                    let resized = state.width != first.size.width;
++                    if resized {
++                        state.rows.clear();
++                        state.width = first.size.width;
++                    }
++                    let mut shown = false;
++                    for (child, (ix, span, space)) in bounds.iter().zip(&runs) {
++                        if *space {
++                            shown |= child.bottom() > mask.top() && child.top() < mask.bottom();
++                            continue;
++                        }
++                        if state.rows.len() <= *ix {
++                            state.rows.resize(*ix + 1, None);
++                        }
++                        state.rows[*ix] = span.map(|span| (span, child.size.height));
++                    }
++                    state.seen = Some((mask.top() - first.top(), mask.bottom() - first.top()));
++                    let spaced = runs.iter().any(|(_, _, space)| *space);
++                    if shown || (resized && spaced) {
++                        cx.defer(move |cx| cx.notify(view));
++                    }
++                });
+         };
+ 
+         let options = NodeRenderOptions {
+--- a/src/text/state.rs
++++ b/src/text/state.rs
+@@ -26,7 +26,7 @@
+         CodeBlockActionsFn, CodeBlockHighlighterFn, LinkClickHandlerFn, LinkFn, MarkdownExtensions,
+         RangeHighlight, RangeHighlightError, RenderedText, TableActionsFn, TaskToggleHandlerFn,
+         TextViewStyle,
+-        document::ParsedDocument,
++        document::{FarBlocks, ParsedDocument},
+         format,
+         node::{self, NodeContext},
+         range_highlight::{
+@@ -112,6 +112,7 @@
+ /// The state of a TextView.
+ pub struct TextViewState {
+     entity_id: EntityId,
++    far_blocks: Option<Rc<std::cell::RefCell<FarBlocks>>>,
+     pub(super) focus_handle: FocusHandle,
+     pub(super) list_state: ListState,
+ 
+@@ -230,6 +231,7 @@
+         let _parse_task = cx.background_spawn(UpdateFuture::new(format, rx, tx_result));
+ 
+         let mut this = Self {
++            far_blocks: None,
+             entity_id: cx.entity_id(),
+             focus_handle,
+             bounds: Bounds::default(),
+@@ -343,6 +345,22 @@
+         self.clamped
+     }
+ 
++    /// Leaves out the settled blocks far from the part on screen, keeping
++    /// the room each one measured, so a long text that grows at its end only
++    /// builds the blocks near the viewport. For a view that is drawn again
++    /// whenever its scroll container moves.
++    pub fn cull_far_blocks(mut self, cull: bool) -> Self {
++        self.far_blocks = cull.then(Default::default);
++        self
++    }
++
++    /// The blocks the last frame built, for a view that leaves far blocks out.
++    pub fn built_blocks(&self) -> Vec<usize> {
++        self.far_blocks
++            .as_ref()
++            .map_or(Vec::new(), |far| far.borrow().built().to_vec())
++    }
++
+     /// Set the text content.
+     ///
+     /// Markdown that extends the current non-empty text is appended like
+@@ -545,6 +563,9 @@
+     fn increment_update(&mut self, text: &str, append: bool, cx: &mut Context<Self>) {
+         self.revision += 1;
+         if !append {
++            if let Some(far) = &self.far_blocks {
++                far.borrow_mut().forget();
++            }
+             self.full_update_revision = self.revision;
+             self.selection_revision = self.selection_revision.wrapping_add(1);
+             // Old native layouts must not project a still-active gesture back
+@@ -1192,6 +1213,9 @@
+             // not know that an inherited font or rem change affects offscreen
+             // inline metrics. Retain logical selections just as for resources.
+             self.preserve_selection_for_reflow();
++            if let Some(far) = &self.far_blocks {
++                far.borrow_mut().forget();
++            }
+         }
+         self.layout_text_style = Some(typography);
+         let state = cx.entity();
+@@ -1240,6 +1264,7 @@
+                     },
+                     &node_cx,
+                     window,
++                    self.far_blocks.clone().map(|far| (far, state.entity_id())),
+                     cx,
+                 )),
+                 Some(err) => this.child(
