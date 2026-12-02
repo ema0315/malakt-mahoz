@@ -876,4 +876,18 @@ mod tests {
         let bad = outcome(Cli::Codex, "", "session id: a;b\n");
         assert_eq!(bad.session, None);
     }
+
+    #[test]
+    fn an_error_event_from_opencode_becomes_the_answer() {
+        let out = "{\"type\":\"error\",\"sessionID\":\"ses_k4t9\",\"error\":{\"name\":\"z8qm\"}}\n";
+        let opencode = outcome(Cli::OpenCode, out, out);
+        assert_eq!(opencode.session.as_deref(), Some("ses_k4t9"));
+        assert_eq!(opencode.text, r#"{"name":"z8qm"}"#);
+    }
+
+    #[test]
+    fn antigravity_without_its_json_shows_everything_it_printed() {
+        let agy = outcome(Cli::Agy, "日本国民は\n", "日本国民は\n");
+        assert_eq!((agy.session, agy.text.as_str()), (None, "日本国民は\n"));
+    }
 }

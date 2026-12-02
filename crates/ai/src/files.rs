@@ -1086,4 +1086,346 @@ mod tests {
         let text = describe(&old, &flags[0], false);
         assert!(text.contains("このリクエストに入っていません"), "{text}");
     }
+
+    fn encoded(format: image::ImageFormat) -> Vec<u8> {
+        let mut out = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(6, 6))
+            .write_to(&mut Cursor::new(&mut out), format)
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn kinds_are_saved_by_name() {
+        for kind in [Kind::Image, Kind::Pdf, Kind::Text, Kind::Other] {
+            assert_eq!(Kind::parse(kind.as_str()), kind);
+        }
+        assert_eq!(
+            [Kind::Image, Kind::Pdf, Kind::Text, Kind::Other].map(Kind::as_str),
+            ["image", "pdf", "text", "other"]
+        );
+    }
+
+    #[test]
+    fn every_known_extension_has_its_type() {
+        let rows = [
+            ("a.png", "image/png"),
+            ("a.JPG", "image/jpeg"),
+            ("a.jpeg", "image/jpeg"),
+            ("a.gif", "image/gif"),
+            ("a.webp", "image/webp"),
+            ("a.bmp", "image/bmp"),
+            ("a.tif", "image/tiff"),
+            ("a.tiff", "image/tiff"),
+            ("a.ico", "image/x-icon"),
+            ("a.heic", "image/heic"),
+            ("a.heif", "image/heic"),
+            ("a.avif", "image/avif"),
+            ("a.svg", "image/svg+xml"),
+            ("a.pdf", "application/pdf"),
+            ("a.mp3", "audio/mpeg"),
+            ("a.wav", "audio/wav"),
+            ("a.m4a", "audio/mp4"),
+            ("a.aac", "audio/aac"),
+            ("a.flac", "audio/flac"),
+            ("a.ogg", "audio/ogg"),
+            ("a.oga", "audio/ogg"),
+            ("a.opus", "audio/opus"),
+            ("a.mp4", "video/mp4"),
+            ("a.m4v", "video/mp4"),
+            ("a.mov", "video/quicktime"),
+            ("a.webm", "video/webm"),
+            ("a.mkv", "video/x-matroska"),
+            ("a.avi", "video/x-msvideo"),
+            ("a.zip", "application/zip"),
+            ("a.gz", "application/gzip"),
+            ("a.tgz", "application/gzip"),
+            ("a.7z", "application/x-7z-compressed"),
+            ("a.rar", "application/vnd.rar"),
+            ("a.doc", "application/msword"),
+            ("a.xls", "application/vnd.ms-excel"),
+            ("a.ppt", "application/vnd.ms-powerpoint"),
+            (
+                "a.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ),
+            (
+                "a.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ),
+            (
+                "a.pptx",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            ),
+            ("a.odt", "application/vnd.oasis.opendocument.text"),
+            ("a.ods", "application/vnd.oasis.opendocument.spreadsheet"),
+            ("a.odp", "application/vnd.oasis.opendocument.presentation"),
+            ("a.rtf", "application/rtf"),
+            ("a.csv", "text/csv"),
+            ("a.md", "text/markdown"),
+            ("a.markdown", "text/markdown"),
+            ("a.html", "text/html"),
+            ("a.htm", "text/html"),
+            ("a.json", "application/json"),
+            ("a.xml", "application/xml"),
+            ("a.txt", "text/plain"),
+            ("a.log", "text/plain"),
+            ("a", "application/octet-stream"),
+            ("a.q7xk", "application/octet-stream"),
+        ];
+        for (name, mime) in rows {
+            assert_eq!(mime_of(name), mime, "{name}");
+        }
+    }
+
+    #[test]
+    fn jpeg_and_gif_pictures_pass_through_and_icons_become_png_or_jpeg() {
+        for (format, mime) in [
+            (image::ImageFormat::Jpeg, "image/jpeg"),
+            (image::ImageFormat::Gif, "image/gif"),
+        ] {
+            let bytes = encoded(format);
+            let prepared = prepare("a.bin", bytes.clone()).unwrap();
+            assert_eq!((prepared.kind, prepared.mime.as_str()), (Kind::Image, mime));
+            assert_eq!(prepared.bytes, bytes);
+        }
+        let mut ico = Vec::new();
+        image::DynamicImage::ImageRgba8(image::RgbaImage::new(6, 6))
+            .write_to(&mut Cursor::new(&mut ico), image::ImageFormat::Ico)
+            .unwrap();
+        let icon = prepare("a.ico", ico).unwrap();
+        assert_eq!(icon.kind, Kind::Image);
+        assert!(["image/png", "image/jpeg"].contains(&icon.mime.as_str()));
+    }
+
+    #[test]
+    fn avif_pictures_are_kept_as_they_are() {
+        let avif = [&[0u8, 0, 0, 24][..], b"ftypavif", &[0; 8]].concat();
+        let prepared = prepare("a.avif", avif).unwrap();
+        assert_eq!(
+            (prepared.kind, prepared.mime.as_str()),
+            (Kind::Other, "image/avif")
+        );
+    }
+
+    #[test]
+    fn text_with_a_byte_order_mark_is_read() {
+        let mut utf16 = vec![0xFF, 0xFE];
+        utf16.extend("日本国民は".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(decode_text(&utf16).as_deref(), Some("日本国民は"));
+        let mut utf8 = vec![0xEF, 0xBB, 0xBF];
+        utf8.extend("正当に".as_bytes());
+        assert_eq!(decode_text(&utf8).as_deref(), Some("正当に"));
+        let (euc, _, _) = encoding_rs::EUC_JP.encode("選挙された国会");
+        assert_eq!(decode_text(&euc).as_deref(), Some("選挙された国会"));
+    }
+
+    #[test]
+    fn text_files_keep_their_text_type() {
+        for (name, mime) in [
+            ("a.json", "application/json"),
+            ("a.svg", "image/svg+xml"),
+            ("a.md", "text/markdown"),
+            ("a.bin", "text/plain"),
+        ] {
+            let prepared = prepare(name, b"{}".to_vec()).unwrap();
+            assert_eq!(
+                (prepared.kind, prepared.mime.as_str()),
+                (Kind::Text, mime),
+                "{name}"
+            );
+        }
+    }
+
+    fn odf(mime: &str, body: &str) -> Vec<u8> {
+        let content = format!(
+            r#"<office:document-content xmlns:office="o" xmlns:text="t" xmlns:table="b"><office:body>{body}</office:body></office:document-content>"#
+        );
+        zip_of(&[("mimetype", mime), ("content.xml", &content)])
+    }
+
+    #[test]
+    fn open_document_text_becomes_text() {
+        let odt = odf(
+            "application/vnd.oasis.opendocument.text",
+            r#"<text:h>における</text:h><text:p>代表者<text:s/>を<text:tab/>通じて<text:line-break/>行動し</text:p>"#,
+        );
+        let prepared = prepare("a.odt", odt).unwrap();
+        assert_eq!(prepared.kind, Kind::Text);
+        assert_eq!(prepared.mime, "application/vnd.oasis.opendocument.text");
+        assert_eq!(
+            prepared.text.as_deref(),
+            Some("における\n代表者 を\t通じて\n行動し")
+        );
+    }
+
+    #[test]
+    fn open_document_spreadsheets_become_tab_separated_rows() {
+        let ods = odf(
+            "application/vnd.oasis.opendocument.spreadsheet",
+            r#"<table:table><table:table-row><table:table-cell><text:p>われら</text:p></table:table-cell><table:table-cell><text:p>とわれらの</text:p></table:table-cell></table:table-row><table:table-row><table:table-cell><text:p>子孫</text:p></table:table-cell></table:table-row></table:table>"#,
+        );
+        let prepared = prepare("a.ods", ods).unwrap();
+        assert_eq!(
+            prepared.mime,
+            "application/vnd.oasis.opendocument.spreadsheet"
+        );
+        assert_eq!(prepared.text.as_deref(), Some("われら\tとわれらの\n子孫"));
+        let odp = odf(
+            "application/vnd.oasis.opendocument.presentation",
+            "<text:p>のために</text:p>",
+        );
+        let prepared = prepare("a.odp", odp).unwrap();
+        assert_eq!(
+            prepared.mime,
+            "application/vnd.oasis.opendocument.presentation"
+        );
+        assert_eq!(prepared.text.as_deref(), Some("のために"));
+    }
+
+    #[test]
+    fn spreadsheet_cells_with_inline_text_and_sheets_without_names_are_read() {
+        let xlsx = zip_of(&[
+            ("xl/workbook.xml", "<workbook><sheets/></workbook>"),
+            (
+                "xl/worksheets/sheet3.xml",
+                r#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>諸国民</t></is></c><c r="B1"><v>7</v></c></row></sheetData></worksheet>"#,
+            ),
+        ]);
+        let prepared = prepare("a.xlsx", xlsx).unwrap();
+        assert_eq!(prepared.text.as_deref(), Some("## シート 3\n諸国民\t7"));
+    }
+
+    #[test]
+    fn the_shelf_names_converted_pictures_by_their_new_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let shelf = Shelf::new(dir.path());
+        let mut bmp = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(8, 8))
+            .write_to(&mut Cursor::new(&mut bmp), image::ImageFormat::Bmp)
+            .unwrap();
+        let part = shelf.put("v4ke.bmp", bmp.clone()).unwrap();
+        assert_eq!(part.name, "v4ke.jpg");
+        assert_eq!(part.mime, "image/jpeg");
+        assert!(part.is_image());
+        assert_eq!(part.size, bmp.len() as u64);
+        assert!(part.path.ends_with("v4ke.jpg"));
+        assert!(part.path.starts_with(dir.path()));
+        let mut rgba = Vec::new();
+        image::DynamicImage::ImageRgba8(image::RgbaImage::new(8, 8))
+            .write_to(&mut Cursor::new(&mut rgba), image::ImageFormat::Tiff)
+            .unwrap();
+        assert_eq!(shelf.put("b2nw.tiff", rgba).unwrap().name, "b2nw.png");
+        let text = shelf.put("c8hp.txt", b"t".to_vec()).unwrap();
+        assert!(!text.is_image());
+        assert_eq!(text.data, None);
+        assert_eq!(text.text.as_deref(), Some("t"));
+    }
+
+    #[test]
+    fn a_small_file_is_copied_onto_the_shelf_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let shelf = Shelf::new(dir.path().join("shelf"));
+        let source = dir.path().join("q3vd.txt");
+        std::fs::write(&source, "日本国民は").unwrap();
+        let part = shelf.put_path(&source).unwrap();
+        assert_eq!(part.name, "q3vd.txt");
+        assert_ne!(part.path, source);
+        assert!(part.path.starts_with(dir.path().join("shelf")));
+        assert_eq!(std::fs::read_to_string(&part.path).unwrap(), "日本国民は");
+        let loaded = shelf.load(&part.to_json());
+        assert_eq!(loaded.name, part.name);
+        assert_eq!(loaded.kind, Kind::Text);
+        assert_eq!(loaded.size, part.size);
+        assert_eq!(loaded.text.as_deref(), Some("日本国民は"));
+    }
+
+    #[test]
+    fn a_big_file_left_in_place_is_read_back_by_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let shelf = Shelf::new(dir.path().join("shelf"));
+        let big = dir.path().join("y6tq.mp4");
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len(MAX_COPY_BYTES + 1)
+            .unwrap();
+        let part = shelf.put_path(&big).unwrap();
+        let loaded = shelf.load(&part.to_json());
+        assert_eq!(loaded.path, big);
+        assert_eq!(loaded.mime, "video/mp4");
+        assert_eq!(loaded.size, MAX_COPY_BYTES + 1);
+        assert_eq!(loaded.note, None);
+    }
+
+    #[test]
+    fn sizes_are_shown_in_the_largest_whole_unit() {
+        assert_eq!(size_label(512), "512 B");
+        assert_eq!(size_label(1536), "1.5 KB");
+        assert_eq!(size_label(5 * 1024 * 1024), "5.0 MB");
+        assert_eq!(size_label(3 * 1024 * 1024 * 1024), "3.0 GB");
+    }
+
+    #[test]
+    fn the_description_says_how_each_file_was_sent() {
+        let part = |name: &str, kind: Kind, text: Option<&str>, note: Option<&str>| FilePart {
+            name: name.into(),
+            mime: "m/t".into(),
+            kind,
+            size: 10,
+            hash: "h".into(),
+            path: PathBuf::from(name),
+            data: None,
+            text: text.map(Arc::from),
+            note: note.map(str::to_owned),
+        };
+        let parts = [
+            part("a.png", Kind::Image, None, None),
+            part("b.pdf", Kind::Pdf, None, None),
+            part("c.txt", Kind::Text, Some("政府の行為"), None),
+            part("d.bin", Kind::Other, None, Some("補足の文")),
+        ];
+        let below = describe(&parts, &[true, true, false, false], true);
+        assert_eq!(
+            below,
+            format!(
+                "[添えたファイル]\n\
+                 - 「a.png」（m/t、10 B）: 画像として添付しています。パス: {}\n\
+                 - 「b.pdf」（m/t、10 B）: PDF として添付しています。パス: {}\n\
+                 - 「c.txt」（m/t、10 B）: 文字にした中身を下に続けています。パス: {}\n\
+                 - 「d.bin」（m/t、10 B）: この形式は直接は渡せません。中身が要るときは、シェルのコマンド（変換や文字起こしの道具など）でパスのファイルを読んでください。パス: {}\n  補足: 補足の文\n\
+                 \n[「c.txt」の中身]\n政府の行為\n",
+                PathBuf::from("a.png").display(),
+                PathBuf::from("b.pdf").display(),
+                PathBuf::from("c.txt").display(),
+                PathBuf::from("d.bin").display(),
+            )
+        );
+        let attached = describe(&parts[2..3], &[false], false);
+        assert!(attached.contains("文字にした中身を文書として添付しています"));
+        assert!(!attached.contains("政府の行為"));
+    }
+
+    #[test]
+    fn data_urls_carry_the_type_and_base64() {
+        assert_eq!(base64(b"ab"), "YWI=");
+        assert_eq!(data_url("image/png", b"ab"), "data:image/png;base64,YWI=");
+    }
+
+    #[test]
+    fn only_allowed_media_counts_toward_one_request() {
+        let part = |name: &str| FilePart {
+            name: name.into(),
+            mime: "image/png".into(),
+            kind: Kind::Image,
+            size: 1,
+            hash: "h".into(),
+            path: PathBuf::from(name),
+            data: Some(Arc::new(vec![0])),
+            text: None,
+            note: None,
+        };
+        let group = vec![part("a.png"), part("b.png")];
+        let flags = inline_flags_where([group.as_slice()].into_iter(), |p| p.name == "b.png");
+        assert_eq!(flags, vec![vec![false, true]]);
+    }
 }

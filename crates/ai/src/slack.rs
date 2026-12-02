@@ -725,4 +725,27 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_link_is_read_with_slack_cli_the_way_this_os_starts_it() {
+        let link = link("1700000000.123456", Some("1699999999.000100"));
+        let specs = link.commands();
+        let display = format!("slack-cli {}", link.args().join(" "));
+        assert!(display.contains("channel=C0123ABCD"));
+        assert!(display.contains("ts=1699999999.000100"));
+        if cfg!(windows) {
+            assert_eq!(specs.len(), 2);
+            assert_eq!(specs[0].program, "slack-cli");
+            assert_eq!(specs[1].program, "wsl.exe");
+        } else {
+            assert_eq!(specs.len(), 1);
+            let shell = std::env::var("SHELL")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "sh".into());
+            assert_eq!(specs[0].program, shell);
+            assert_eq!(specs[0].args[0], "-lic");
+            assert_eq!(specs[0].display, display);
+        }
+    }
 }

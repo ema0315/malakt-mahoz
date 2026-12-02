@@ -1759,4 +1759,283 @@ mod tests {
         let file = parse_link("https://bitbucket.org/ws/r/src/main/a.json").unwrap();
         assert_eq!(file.format_responses(&["{\"a\":1}".into()]), "{\"a\":1}");
     }
+
+    fn link(url: &str) -> Link {
+        parse_link(url).unwrap_or_else(|| panic!("{url}"))
+    }
+
+    fn all_args(link: &Link, login: Option<&str>) -> Vec<Vec<String>> {
+        link.commands(login)
+            .iter()
+            .map(|s| args(s).iter().map(|a| a.to_string()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn every_service_has_a_name_and_a_command_line_tool() {
+        let rows: Vec<(&str, &str)> = [
+            Service::GitLab,
+            Service::Bitbucket,
+            Service::BitbucketServer,
+            Service::Gitea,
+            Service::Azure,
+            Service::Svn,
+        ]
+        .iter()
+        .map(|s| (s.name(), s.cli()))
+        .collect();
+        assert_eq!(
+            rows,
+            [
+                ("GitLab", "glab"),
+                ("Bitbucket", "git"),
+                ("Bitbucket Data Center", "git"),
+                ("Gitea / Forgejo", "tea"),
+                ("Azure DevOps", "az"),
+                ("Subversion", "svn"),
+            ]
+        );
+    }
+
+    #[test]
+    fn glab_views_a_project_and_reads_a_commit_diff() {
+        assert_eq!(
+            all_args(&link("https://gitlab.com/g/p"), None),
+            [vec!["glab", "repo", "view", "https://gitlab.com/g/p"]]
+        );
+        assert_eq!(
+            all_args(&link("https://gitlab.com/g/p/-/commit/abcdef1"), None),
+            [vec![
+                "glab",
+                "api",
+                "--hostname",
+                "gitlab.com",
+                "projects/g%2Fp/repository/commits/abcdef1/diff"
+            ]]
+        );
+    }
+
+    #[test]
+    fn tea_reads_pulls_repositories_and_commits() {
+        let login = Some("w3cn");
+        assert_eq!(
+            all_args(&link("https://codeberg.org/o/r/pulls/2"), login),
+            [vec![
+                "tea",
+                "pulls",
+                "2",
+                "--repo",
+                "o/r",
+                "--login",
+                "w3cn",
+                "--comments"
+            ]]
+        );
+        assert_eq!(
+            all_args(&link("https://codeberg.org/o/r"), login),
+            [vec!["tea", "api", "--login", "w3cn", "repos/o/r"]]
+        );
+        assert_eq!(
+            all_args(&link("https://codeberg.org/o/r/commit/abcdef1"), login),
+            [vec![
+                "tea",
+                "api",
+                "--login",
+                "w3cn",
+                "repos/o/r/git/commits/abcdef1.diff"
+            ]]
+        );
+    }
+
+    #[test]
+    fn az_shows_a_repository_and_invokes_the_api_for_commits_and_files() {
+        let tail = [
+            "--org",
+            "https://dev.azure.com/org",
+            "--output",
+            "json",
+            "--only-show-errors",
+        ];
+        let with_tail = |head: &[&str]| -> Vec<String> {
+            head.iter()
+                .chain(tail.iter())
+                .map(|a| a.to_string())
+                .collect()
+        };
+        assert_eq!(
+            all_args(&link("https://dev.azure.com/org/proj/_git/web"), None),
+            [with_tail(&[
+                "az",
+                "repos",
+                "show",
+                "--repository",
+                "web",
+                "--project",
+                "proj"
+            ])]
+        );
+        assert_eq!(
+            all_args(
+                &link("https://dev.azure.com/org/proj/_git/web/commit/abcdef1"),
+                None
+            ),
+            [with_tail(&[
+                "az",
+                "devops",
+                "invoke",
+                "--area",
+                "git",
+                "--resource",
+                "commits",
+                "--route-parameters",
+                "project=proj",
+                "repositoryId=web",
+                "commitId=abcdef1",
+                "--api-version",
+                "7.1"
+            ])]
+        );
+        let file = all_args(
+            &link("https://dev.azure.com/org/proj/_git/web?path=%2Fa.cs&version=GCabcdef1"),
+            None,
+        );
+        assert!(file[0].contains(&"versionDescriptor.version=abcdef1".to_owned()));
+        assert!(file[0].contains(&"versionDescriptor.versionType=commit".to_owned()));
+    }
+
+    #[test]
+    fn bitbucket_cloud_requests_cover_repositories_files_and_commits() {
+        let base = "https://api.bitbucket.org/2.0/repositories/ws/r";
+        assert_eq!(link("https://bitbucket.org/ws/r").api_requests(), [base]);
+        assert_eq!(
+            link("https://bitbucket.org/ws/r/issues/1").api_requests(),
+            [
+                format!("{base}/issues/1"),
+                format!("{base}/issues/1/comments?pagelen=100&sort=-created_on"),
+            ]
+        );
+        assert_eq!(
+            link("https://bitbucket.org/ws/r/src/main/a.md").api_requests(),
+            [format!("{base}/src/main/a.md")]
+        );
+        assert_eq!(
+            link("https://bitbucket.org/ws/r/commits/abcdef1").api_requests(),
+            [format!("{base}/diff/abcdef1")]
+        );
+    }
+
+    #[test]
+    fn bitbucket_data_center_requests_cover_repositories_files_and_commits() {
+        let origin = "https://git.ij8nrifm.example";
+        let base = format!("{origin}/rest/api/1.0/projects/APP/repos/web");
+        assert_eq!(
+            link("https://git.ij8nrifm.example/projects/APP/repos/web").api_requests(),
+            [base.as_str()]
+        );
+        assert_eq!(
+            link("https://git.ij8nrifm.example/projects/APP/repos/web/browse/a.ts?at=dev")
+                .api_requests(),
+            [format!("{origin}/projects/APP/repos/web/raw/a.ts?at=dev")]
+        );
+        assert_eq!(
+            link("https://git.ij8nrifm.example/projects/APP/repos/web/browse/a.ts").api_requests(),
+            [format!("{origin}/projects/APP/repos/web/raw/a.ts")]
+        );
+        let commit = link("https://git.ij8nrifm.example/projects/APP/repos/web/commits/abcdef1");
+        assert_eq!(
+            commit.api_requests(),
+            [
+                format!("{base}/commits/abcdef1"),
+                format!("{base}/commits/abcdef1/diff?contextLines=3"),
+            ]
+        );
+        assert_eq!(
+            commit.url(),
+            "https://git.ij8nrifm.example/projects/APP/repos/web/commits/abcdef1"
+        );
+        assert_eq!(commit.public_requests(), commit.api_requests());
+    }
+
+    #[test]
+    fn public_gitlab_and_gitea_pages_are_read_from_their_api() {
+        let gl = "https://gitlab.com/api/v4/projects/g%2Fp";
+        assert_eq!(link("https://gitlab.com/g/p").public_requests(), [gl]);
+        assert_eq!(
+            link("https://gitlab.com/g/p/-/merge_requests/2").public_requests(),
+            [
+                format!("{gl}/merge_requests/2"),
+                format!("{gl}/merge_requests/2/notes?sort=desc&per_page=100"),
+            ]
+        );
+        assert_eq!(
+            link("https://gitlab.com/g/p/-/blob/main/a/b.rs").public_requests(),
+            [format!("{gl}/repository/files/a%2Fb.rs/raw?ref=main")]
+        );
+        assert_eq!(
+            link("https://gitlab.com/g/p/-/commit/abcdef1").public_requests(),
+            [format!("{gl}/repository/commits/abcdef1/diff")]
+        );
+        let gt = "https://codeberg.org/api/v1/repos/o/r";
+        assert_eq!(link("https://codeberg.org/o/r").public_requests(), [gt]);
+        assert_eq!(
+            link("https://codeberg.org/o/r/pulls/2").public_requests(),
+            [format!("{gt}/pulls/2"), format!("{gt}/issues/2/comments")]
+        );
+        assert_eq!(
+            link("https://codeberg.org/o/r/src/branch/main/a.go").public_requests(),
+            [format!("{gt}/raw/a.go?ref=main")]
+        );
+        assert_eq!(
+            link("https://codeberg.org/o/r/commit/abcdef1").public_requests(),
+            [format!("{gt}/git/commits/abcdef1.diff")]
+        );
+        assert!(link("https://dev.azure.com/org/proj/_git/web")
+            .public_requests()
+            .is_empty());
+        assert_eq!(
+            link("https://bitbucket.org/ws/r").public_requests(),
+            link("https://bitbucket.org/ws/r").api_requests()
+        );
+    }
+
+    #[test]
+    fn gitea_and_bitbucket_issue_replies_become_readable_text() {
+        let gitea = link("https://codeberg.org/o/r/issues/1").format_responses(&[
+            r#"{"title":"そもそも","state":"open","user":{"login":"j2"},"body":"国政は"}"#.into(),
+            r#"[{"user":{"login":"k5"},"created_at":"t1","body":"国民の"}]"#.into(),
+        ]);
+        assert_eq!(
+            gitea,
+            "title: そもそも\nstate: open\nauthor: j2\n\n国政は\n\n--- k5 (t1)\n国民の"
+        );
+        let issue = link("https://bitbucket.org/ws/r/issues/1").format_responses(&[
+            r#"{"title":"厳粛な","state":"new","reporter":{"display_name":"m8"},"content":{"raw":"信託"}}"#.into(),
+        ]);
+        assert_eq!(issue, "title: 厳粛な\nstate: new\nauthor: m8\n\n信託");
+    }
+
+    #[test]
+    fn bitbucket_data_center_pull_replies_keep_only_comments() {
+        let pr = link("https://git.ij8nrifm.example/projects/APP/repos/web/pull-requests/3");
+        let text = pr.format_responses(&[
+            r#"{"title":"によるものであつて","state":"OPEN","author":{"user":{"displayName":"p4"}},"description":"その権威"}"#.into(),
+            r#"{"values":[
+                {"action":"APPROVED","user":{"displayName":"r7"},"createdDate":2},
+                {"action":"COMMENTED","user":{"displayName":"r7"},"createdDate":1,"comment":{"text":"国民に由来"}}
+            ]}"#.into(),
+        ]);
+        assert_eq!(
+            text,
+            "title: によるものであつて\nstate: OPEN\nauthor: p4\n\nその権威\n\n--- r7 (1)\n国民に由来"
+        );
+    }
+
+    #[test]
+    fn comments_that_are_not_json_are_added_as_they_are() {
+        let text = link("https://codeberg.org/o/r/issues/1").format_responses(&[
+            r#"{"title":"t","state":"open","user":{"login":"j2"},"body":"b"}"#.into(),
+            "q6wd".into(),
+        ]);
+        assert_eq!(text, "title: t\nstate: open\nauthor: j2\n\nb\n\nq6wd");
+    }
 }

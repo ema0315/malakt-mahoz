@@ -387,6 +387,14 @@ mod tests {
     use std::net::TcpListener;
 
     fn serve(status: &str, body: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        serve_as(status, "application/json", body)
+    }
+
+    fn serve_as(
+        status: &str,
+        content_type: &'static str,
+        body: &'static str,
+    ) -> (String, std::thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1/test", listener.local_addr().unwrap());
         let status = status.to_owned();
@@ -415,7 +423,7 @@ mod tests {
             }
             write!(
                 stream,
-                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
             )
             .unwrap();
@@ -654,5 +662,94 @@ mod tests {
             .port();
         let url = format!("http://127.0.0.1:{port}/");
         assert!(get_text(&url, &[]).unwrap_err().contains(&url));
+    }
+
+    #[test]
+    fn an_event_stream_is_read_as_it_arrives() {
+        let (url, server) = serve_as(
+            "200 OK",
+            "text/event-stream",
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"日本\"}\n\n\
+             data: {\"type\":\"response.output_text.delta\",\"delta\":\"国民\"}\n\n\
+             data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\"}]}}\n\n",
+        );
+        let parts = std::sync::Mutex::new(Vec::new());
+        let reply = post_json_with(&url, &[], &json!({"stream": true}), &|text| {
+            parts.lock().unwrap().push(text.to_owned())
+        })
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!(*parts.lock().unwrap(), ["日本", "国民"]);
+        assert_eq!(reply["output"][0]["type"], "message");
+    }
+
+    #[test]
+    fn a_probe_returns_the_status_and_text_as_they_are() {
+        let (url, server) = serve("404 Not Found", "w7cz");
+        assert_eq!(
+            probe(&url, &[("authorization", "Bearer k3".into())]).unwrap(),
+            (404, "w7cz".to_owned())
+        );
+        let request = server.join().unwrap();
+        assert!(request.starts_with("GET /v1/test HTTP/1.1"));
+        assert!(request
+            .to_ascii_lowercase()
+            .contains("authorization: bearer k3"));
+    }
+
+    #[test]
+    fn a_rate_limit_asks_to_wait() {
+        assert_eq!(
+            describe(429, r#"{"error":{"message":"slow down"}}"#),
+            "サーバーがエラーを返しました（429）。利用の上限に達しています。少し待ってから送り直してください。slow down"
+        );
+        assert_eq!(
+            describe(404, "z2"),
+            "サーバーがエラーを返しました（404）。モデルの名前を確認してください。z2"
+        );
+    }
+
+    #[test]
+    fn citations_in_a_message_stream_are_kept_on_their_block() {
+        let stream = events(&[
+            json!({"type": "message_start", "message": {}}),
+            json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "t"}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "citations_delta", "citation": {"url": "https://q7xk2mvp.example/a"}}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "citations_delta", "citation": {"url": "https://q7xk2mvp.example/b"}}}),
+            json!({"type": "message_stop"}),
+        ]);
+        let message = read_events(stream.as_bytes(), &|_| {}).unwrap();
+        assert_eq!(
+            message["content"][0]["citations"],
+            json!([
+                {"url": "https://q7xk2mvp.example/a"},
+                {"url": "https://q7xk2mvp.example/b"},
+            ])
+        );
+    }
+
+    #[test]
+    fn data_split_over_lines_is_joined() {
+        let stream = "data: {\"type\":\"response.completed\",\ndata: \"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\"}]}}\n\n";
+        let response = read_events(stream.as_bytes(), &|_| {}).unwrap();
+        assert_eq!(response["status"], "completed");
+    }
+
+    #[test]
+    fn a_failed_response_without_a_plan_error_says_what_the_server_said() {
+        let failed = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"m4qk\"}}}\n\n";
+        assert_eq!(
+            read_events(failed.as_bytes(), &|_| {}).unwrap_err(),
+            "サーバーが返事の途中でエラーを返しました。m4qk"
+        );
+    }
+
+    #[test]
+    fn a_form_refused_with_text_keeps_the_text_as_detail() {
+        let (url, server) = serve("503 Service Unavailable", "r6vn");
+        let (status, body) = post_form(&url, &[]).unwrap();
+        server.join().unwrap();
+        assert_eq!((status, body), (503, json!({"detail": "r6vn"})));
     }
 }

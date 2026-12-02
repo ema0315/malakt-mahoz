@@ -1092,4 +1092,82 @@ mod tests {
         assert!(error.contains("てその権威は国"));
         assert!(!Account::load(&keys).unwrap().unwrap().signed_in());
     }
+
+    #[test]
+    fn chatgpt_answers_through_the_responses_api_with_the_plan() {
+        let sent = endpoint("v3qn8ftz");
+        assert_eq!(sent.wire, Wire::Responses);
+        assert_eq!(sent.url, RESPONSES_URL);
+        assert_eq!(
+            sent.headers,
+            vec![("authorization", "Bearer v3qn8ftz".to_owned())]
+        );
+        assert!(sent.plan);
+        assert!(!sent.fallbacks);
+        assert_eq!(sent.prefix_ttl, None);
+    }
+
+    #[test]
+    fn every_plan_error_has_its_own_text() {
+        let text = |code: &str| error_text(code, None).unwrap();
+        assert_eq!(
+            text("subscription_sharing_user_not_eligible"),
+            "この ChatGPT アカウントのプランでは、ほかのアプリから ChatGPT を使えません。"
+        );
+        for code in [
+            "subscription_sharing_usage_unavailable",
+            "subscription_sharing_user_unavailable",
+        ] {
+            assert_eq!(
+                text(code),
+                "ChatGPT のプランが一時的に使えません。少し待ってから送り直してください。"
+            );
+        }
+        assert_eq!(text("subscription_sharing_invalid_user"), SIGNED_OUT);
+        for code in [
+            "subscription_sharing_route_not_supported",
+            "chatpass_v2_scope_not_authorized",
+            "chatpass_v2_invalid_authorization_context",
+        ] {
+            assert_eq!(
+                text(code),
+                format!("ChatGPT のプランでの呼び出しが受け付けられませんでした（{code}）。")
+            );
+        }
+    }
+
+    #[test]
+    fn an_id_token_may_list_several_audiences() {
+        let token = id_token(json!({
+            "iss": ISSUER,
+            "aud": ["b7xw2kqe", "c4lm9pza"],
+            "nonce": "n5rt",
+            "email": "y8dk@q7xk2mvp.example",
+        }));
+        assert_eq!(
+            check_id_token(&token, "c4lm9pza", "n5rt"),
+            Ok(Some("y8dk@q7xk2mvp.example".to_owned()))
+        );
+    }
+
+    #[test]
+    fn the_model_list_is_read_with_the_access_token() {
+        let get = |url: &str, headers: &[(&'static str, String)]| {
+            assert_eq!(url, MODELS_URL);
+            assert_eq!(headers, [("authorization", "Bearer h3qz8ndk".to_owned())]);
+            Ok(json!({"models": [
+                {"slug": "m1ye4wpa", "display_name": "w6tc0jsx", "visibility": "list"},
+                {"slug": "m2fb7kur", "visibility": "list"},
+                {"slug": "m3gn5vql", "visibility": "hide"},
+            ]})
+            .to_string())
+        };
+        assert_eq!(
+            models("h3qz8ndk", &get),
+            Ok(vec![
+                ("m1ye4wpa".to_owned(), Some("w6tc0jsx".to_owned())),
+                ("m2fb7kur".to_owned(), None),
+            ])
+        );
+    }
 }
