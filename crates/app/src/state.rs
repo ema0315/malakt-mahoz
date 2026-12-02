@@ -5758,10 +5758,23 @@ impl MainView {
         place
     }
 
+    pub fn dismiss_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.dismiss_date_pick(window, cx) || self.dismiss_estimate_pick(window, cx)
+    }
+
+    fn dismiss_pick_in_focused_pane(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.focused_child()
+            .is_some_and(|child| child.update(cx, |c, cx| c.dismiss_pick(window, cx)))
+    }
+
     pub fn dismiss_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dismiss_profile_menu(window, cx)
-            || self.dismiss_date_pick(window, cx)
-            || self.dismiss_estimate_pick(window, cx)
+            || self.dismiss_pick(window, cx)
+            || self.dismiss_pick_in_focused_pane(window, cx)
         {
             return;
         }
@@ -5779,7 +5792,7 @@ impl MainView {
     }
 
     pub fn dismiss_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dismiss_date_pick(window, cx) || self.dismiss_estimate_pick(window, cx) {
+        if self.dismiss_pick(window, cx) {
             return;
         }
         if self.pane_overlay.take().is_some() {
