@@ -845,3 +845,63 @@ fn pane_tabs_are_dropped_on_a_window_of_another_process(
         assert_eq!(v.children[&2].read(cx).nav, Nav::All);
     });
 }
+
+#[gpui_kit::test]
+fn tasks_and_workspaces_are_dropped_on_the_bot_window_of_another_process(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let (seed, _dir) = start_pair(a, b);
+    let size = win(1200., 800.);
+    let (left, from_view) = open(
+        a,
+        Point::default(),
+        size,
+        Nav::Workspace(seed.festival.clone()),
+    );
+    let origin = point(size.width + px(40.), px(60.));
+    let bots = b.update(|cx| {
+        ai::shared(cx).update(cx, |s, _| {
+            s.window_bounds[0] = Some([f32::from(origin.x), f32::from(origin.y), 900., 700.])
+        });
+        malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap()
+    });
+    ui(b, bots, |_, _| {});
+    pump(a, b);
+    let chat = b
+        .update_window(bots, |_, window, cx| {
+            malakt_mahoz::window_pane(window, cx).expect("獰悪な種族であ")
+        })
+        .unwrap();
+    let across = center(b, bots, "ai-input") + origin;
+    let attached = |a: &mut TestAppContext| {
+        a.update(|cx| {
+            let s = ai::shared(cx).read(cx);
+            (s.attached.clone(), s.attached_workspaces.clone())
+        })
+    };
+
+    let from = center(a, left, ("title", 0usize));
+    drag_across(a, b, left, from, across);
+    assert!(b.update(|cx| chat.read(cx).drop_over()));
+    release(a, b, left, across);
+    assert!(!b.update(|cx| chat.read(cx).drop_over()));
+    let id = task(a, "なかったただ").id;
+    assert_eq!(attached(a).0, vec![(id, "なかったただ".into())]);
+    assert_eq!(titles(a, &from_view), ["なかったただ", "浮いた時ばか"]);
+
+    let row = a.update(|cx| {
+        let v = from_view.read(cx);
+        v.tree
+            .iter()
+            .position(|r| v.workspaces[r.index].id == seed.sports)
+            .unwrap()
+    });
+    let from = center(a, left, ("ws", row));
+    drag_across(a, b, left, from, across);
+    assert!(b.update(|cx| chat.read(cx).drop_over()));
+    release(a, b, left, across);
+    assert!(!b.update(|cx| chat.read(cx).drop_over()));
+    assert_eq!(attached(a).1, vec![(seed.sports.clone(), "なかっ".into())]);
+    a.update(|cx| assert!(from_view.read(cx).ws_drag.is_none()));
+}

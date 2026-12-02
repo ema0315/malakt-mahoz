@@ -12,6 +12,7 @@ use crate::state::{MainView, TaskDrop};
 pub enum Carried {
     Task { id: String, title: String },
     Tab { name: String },
+    Workspace { id: String, name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -243,6 +244,7 @@ fn take_drag(body: Value, cx: &mut App) {
     match carried {
         Carried::Task { id, title } => task(handle, &phase, screen, id, title.into(), cx),
         Carried::Tab { name } => tab(handle, &phase, screen, name.into(), state, cx),
+        Carried::Workspace { id, name } => workspace(handle, &phase, screen, id, name.into(), cx),
     }
 }
 
@@ -312,7 +314,64 @@ fn task(
     let Some((owner, target)) = dropped else {
         return;
     };
-    let _ = owner.update(cx, |view, cx| view.drop_task(&id, title, target, cx));
+    match target {
+        crate::state::DropTarget::Chat(pane) => {
+            let added = pane.update(cx, |pane, cx| pane.attach_task(&id, title.clone(), cx));
+            if added.is_err() {
+                not_attached(&title, cx);
+            }
+        }
+        target => {
+            let _ = owner.update(cx, |view, cx| view.drop_task(&id, title, target, cx));
+        }
+    }
+    if let Some(handle) = handle {
+        let _ = handle.update(cx, |_, window, _| window.activate_window());
+    }
+}
+
+fn not_attached(name: &str, cx: &mut App) {
+    crate::ai::shared(cx).update(cx, |s, cx| {
+        s.set_error(
+            Some(
+                format!("「{name}」を AI bot に添えられませんでした。bot の画面が閉じています。")
+                    .into(),
+            ),
+            cx,
+        );
+    });
+}
+
+fn workspace(
+    handle: Option<AnyWindowHandle>,
+    phase: &str,
+    screen: Point<Pixels>,
+    id: String,
+    name: SharedString,
+    cx: &mut App,
+) {
+    let chat = handle
+        .filter(|_| phase != "leave")
+        .and_then(|handle| Some((handle, inside(handle, screen, cx)?)))
+        .and_then(|(handle, at)| crate::drops::hit_window(None, handle, at, cx))
+        .and_then(|hit| hit.zone)
+        .and_then(|(_, target)| match target {
+            crate::state::DropTarget::Chat(pane) => Some(pane),
+            _ => None,
+        });
+    let shown = chat.clone().filter(|_| phase == "over");
+    let was = std::mem::replace(&mut far(cx).shown.chat, shown.clone());
+    crate::ai_view::show_drop_over(was, shown, cx);
+    if phase != "drop" {
+        return;
+    }
+    let Some(pane) = chat else {
+        return;
+    };
+    let added = pane.update(cx, |pane, cx| pane.attach_workspace(&id, name.clone(), cx));
+    if added.is_err() {
+        not_attached(&name, cx);
+    }
     if let Some(handle) = handle {
         let _ = handle.update(cx, |_, window, _| window.activate_window());
     }
