@@ -229,6 +229,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     reminders::init(cx);
     caldav::init(cx);
     update::init(cx);
+    mcp_http::init(cx);
     autostart::init(cx);
     now_playing::init(cx);
     pomodoro::init(cx);
