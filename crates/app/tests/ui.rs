@@ -8625,6 +8625,41 @@ fn closing_the_main_window_closes_the_others(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn minimizing_the_main_window_minimizes_the_others_and_brings_them_back(cx: &mut TestAppContext) {
+    use gpui_kit::WindowVisibility::{Hidden, Visible};
+    start(cx);
+    let (main, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (second, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (third, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let bots = cx
+        .update(|cx| malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap());
+    cx.run_until_parked();
+
+    cx.simulate_window_visibility_change(second, Hidden);
+    cx.run_until_parked();
+    for window in [main, third, bots] {
+        assert_eq!(cx.window_visibility(window), Visible);
+    }
+    cx.simulate_window_visibility_change(second, Visible);
+    cx.simulate_window_visibility_change(third, Hidden);
+    cx.run_until_parked();
+
+    cx.simulate_window_visibility_change(main, Hidden);
+    cx.run_until_parked();
+    for window in [second, third, bots] {
+        assert_eq!(cx.window_visibility(window), Hidden);
+    }
+
+    cx.simulate_window_visibility_change(main, Visible);
+    cx.run_until_parked();
+    for window in [second, bots] {
+        assert_eq!(cx.window_visibility(window), Visible);
+    }
+    assert_eq!(cx.window_visibility(third), Hidden);
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(main));
+}
+
+#[gpui_kit::test]
 fn only_the_main_window_shows_the_star(cx: &mut TestAppContext) {
     start(cx);
     let (main, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());

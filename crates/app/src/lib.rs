@@ -388,13 +388,70 @@ pub(crate) fn open_window_with(
             view.track_session(window, cx);
             view
         });
-        session::set_main(view.entity_id(), window.window_handle(), cx);
+        if session::set_main(view.entity_id(), window.window_handle(), cx) {
+            window
+                .observe_window_visibility(|_, window, cx| follow_main(window, cx))
+                .detach();
+        }
         view
     })?;
     let pinned = saved.as_ref().is_some_and(|state| state.on_top);
     on_top::opened(opened.0, on_top::Kind::Task, Some(pinned), cx);
     profile_icon::opened(opened.0, cx);
     Ok(opened)
+}
+
+pub(crate) fn is_minimized(window: &Window) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return false;
+        };
+        let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+            return false;
+        };
+        let view = handle.ns_view.as_ptr().cast::<objc2::runtime::AnyObject>();
+        unsafe {
+            let native: *mut objc2::runtime::AnyObject = objc2::msg_send![view, window];
+            !native.is_null() && objc2::msg_send![native, isMiniaturized]
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        !window.is_visible()
+    }
+}
+
+fn follow_main(main: &mut Window, cx: &mut App) {
+    let main_handle = main.window_handle();
+    if is_minimized(main) {
+        let mut shown = Vec::new();
+        for window in cx.windows() {
+            let open = window.update(cx, |_, window, _| !is_minimized(window));
+            if window != main_handle && open.unwrap_or(false) {
+                shown.push(window);
+            }
+        }
+        for window in session::tuck(shown, cx) {
+            let _ = window.update(cx, |_, window, _| window.minimize_window());
+        }
+        for window in ipc::remote_windows(cx) {
+            ipc::window_op(window, ipc::WinOp::Tuck, cx);
+        }
+    } else {
+        for window in ipc::remote_windows(cx) {
+            ipc::window_op(window, ipc::WinOp::Untuck, cx);
+        }
+        let tucked = session::untuck(cx);
+        if tucked.is_empty() {
+            return;
+        }
+        for window in tucked {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+        }
+        main.activate_window();
+    }
 }
 
 pub fn quit_when_main_closes(cx: &mut App) {
