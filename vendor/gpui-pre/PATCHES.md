@@ -1,6 +1,6 @@
 # gpui-pre（直したもの）
 
-crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 6 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 7 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -47,9 +47,15 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 6 か所だけを
 - テスト用に、光らせている文字の `TextShimmer` を返す `Window::text_shimmers` を足しました。
 - アプリの `crates/app/src/shimmer.rs` が使い、`crates/app/tests/bot_state.rs` の `every_place_lights_the_working_words_without_redrawing` が確かめます。
 
+テストのウィンドウで、ウィンドウを動かす頼みと最大化を確かめられるようにしました（`test-window-moves.patch`）。
+
+- 元のテストのウィンドウは、`Window::start_window_move` と `Window::zoom_window` で止まっていました（`unimplemented!`）。
+- `start_window_move` は頼まれた回数を数え、`TestAppContext::window_moves_started` で読めます。`zoom_window` は最大化と元に戻すを切り替え、`Window::is_maximized` が返します。
+- `crates/app/tests/term.rs` の `every_shell_place_grips_the_tab_strip_only_in_its_own_window` が使います。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-pre` をこのフォルダーに写し直す（`examples`、`tests`、`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。`resources` は必ず入れる（Windows のビルドが `resources/windows/gpui.rc` を読む。`crates/app/tests/vendor.rs` が確かめる）。`Cargo.toml` の `[[example]]` と `[[test]]` の表は消す。
-2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`text-shimmer.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
-3. 直した差分で、6 つの `.patch` を作り直す。
+2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`text-shimmer.patch`、`test-window-moves.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+3. 直した差分で、7 つの `.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。

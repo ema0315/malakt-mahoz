@@ -486,6 +486,12 @@ impl TestAppContext {
         self.test_window(window_handle).simulate_move(origin);
     }
 
+    /// How many times the window asked the platform to let the user drag it
+    /// (`Window::start_window_move`).
+    pub fn window_moves_started(&self, window_handle: AnyWindowHandle) -> usize {
+        self.test_window(window_handle).moves_started()
+    }
+
     /// Delivers a frame request to the window, as the display's frame source would. The
     /// window draws only what changed since the last frame.
     pub fn simulate_window_frame(&self, window_handle: AnyWindowHandle) {
