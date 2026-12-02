@@ -157,6 +157,25 @@ pub fn untuck(cx: &mut App) -> Vec<AnyWindowHandle> {
 
 pub fn wait_behind(proc: u64, cx: &mut App) {
     cx.default_global::<Sessions>().behind.push(proc);
+    cx.spawn(async move |cx| loop {
+        cx.background_executor()
+            .timer(Duration::from_millis(500))
+            .await;
+        let waiting = cx.update(|cx| {
+            if !cx.default_global::<Sessions>().behind.contains(&proc) {
+                return false;
+            }
+            if ipc::host::exited(proc, cx) {
+                behind_done(proc, cx);
+                return false;
+            }
+            true
+        });
+        if !waiting {
+            break;
+        }
+    })
+    .detach();
 }
 
 pub fn when_main_front(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
