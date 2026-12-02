@@ -159,17 +159,14 @@ impl Framed for Button {
 
     fn danger_framed(self, cx: &App) -> Self {
         let theme = cx.theme();
-        let (hover, active) = feel::button(
-            theme.background.blend(theme.danger.opacity(0.12)),
-            theme.background.blend(theme.danger.opacity(0.24)),
-            cx,
-        );
         self.custom(
             ButtonCustomVariant::new(cx)
                 .color(theme.background)
                 .foreground(theme.danger)
-                .hover(hover)
-                .active(active),
+                .hover(theme.danger)
+                .active(theme.danger_active)
+                .pointed_foreground(theme.danger_foreground)
+                .pointed_border(theme.danger),
         )
         .bg(theme.background)
         .border_1()

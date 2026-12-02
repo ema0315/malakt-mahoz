@@ -45,6 +45,8 @@ pub struct ButtonCustomVariant {
     shadow: bool,
     hover: Hsla,
     active: Hsla,
+    pointed_foreground: Option<Hsla>,
+    pointed_border: Option<Hsla>,
 }
 
 pub trait ButtonVariants: Sized {
@@ -109,6 +111,8 @@ impl ButtonCustomVariant {
             hover: cx.theme().transparent,
             active: cx.theme().transparent,
             shadow: false,
+            pointed_foreground: None,
+            pointed_border: None,
         }
     }
 
@@ -144,6 +148,20 @@ impl ButtonCustomVariant {
     /// Set shadow, default is false.
     pub fn shadow(mut self, shadow: bool) -> Self {
         self.shadow = shadow;
+        self
+    }
+
+    /// Set the text color while the pointer is over or pressing the button,
+    /// default is the [`foreground`](Self::foreground) color.
+    pub fn pointed_foreground(mut self, color: Hsla) -> Self {
+        self.pointed_foreground = Some(color);
+        self
+    }
+
+    /// Set the border color while the pointer is over or pressing the button,
+    /// default is the base [`color`](Self::color).
+    pub fn pointed_border(mut self, color: Hsla) -> Self {
+        self.pointed_border = Some(color);
         self
     }
 }
@@ -1162,6 +1180,26 @@ impl ButtonVariant {
         }
     }
 
+    fn pointed_text_color(&self, outline: bool, cx: &mut App) -> Hsla {
+        match self {
+            Self::Custom(ButtonCustomVariant {
+                pointed_foreground: Some(color),
+                ..
+            }) => *color,
+            _ => self.text_color(outline, cx),
+        }
+    }
+
+    fn pointed_border(&self, outline: bool, cx: &mut App) -> Hsla {
+        match self {
+            Self::Custom(ButtonCustomVariant {
+                pointed_border: Some(color),
+                ..
+            }) => *color,
+            _ => self.border_color(outline, cx),
+        }
+    }
+
     fn underline(&self, _: &App) -> bool {
         match self {
             Self::Link => true,
@@ -1256,12 +1294,12 @@ impl ButtonVariant {
             Self::Text => cx.theme().transparent.into(),
         };
 
-        let border = self.border_color(outline, cx);
+        let border = self.pointed_border(outline, cx);
         let fg = match self {
             Self::Link => cx.theme().link_hover,
             Self::Text => cx.theme().foreground,
             Self::Ghost => cx.theme().accent_foreground,
-            _ => self.text_color(outline, cx),
+            _ => self.pointed_text_color(outline, cx),
         };
 
         let underline = self.underline(cx);
@@ -1332,11 +1370,11 @@ impl ButtonVariant {
             Self::Link => cx.theme().transparent.into(),
             Self::Text => cx.theme().transparent.into(),
         };
-        let border = self.border_color(outline, cx);
+        let border = self.pointed_border(outline, cx);
         let fg = match self {
             Self::Link => cx.theme().link_active,
             Self::Text => cx.theme().foreground.opacity(0.7),
-            _ => self.text_color(outline, cx),
+            _ => self.pointed_text_color(outline, cx),
         };
         let underline = self.underline(cx);
         let shadow = self.shadow(outline, cx);

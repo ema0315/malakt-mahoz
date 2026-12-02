@@ -1,6 +1,6 @@
 # gpui-component（直したもの）
 
-crates.io の `gpui-component` 0.11.0 をそのまま写し、次の 2 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-component` 0.11.0 をそのまま写し、次の 3 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -17,9 +17,14 @@ crates.io の `gpui-component` 0.11.0 をそのまま写し、次の 2 か所だ
 - アイコン（`Icon`）に `timed_transform` を足し、GPUI の `TimedTransformation` で回します。ウィンドウが毎コマ、描いた絵の向きだけを変えます。
 - 回り方の指定（`ease`）は、関数ではなく `Easing` を受け取ります。
 
+自分で色を決めるボタン（`ButtonCustomVariant`）に、ポインターが乗っている間と押している間の文字の色（`pointed_foreground`）と枠の色（`pointed_border`）を足します（`custom-pointed.patch`）。
+
+- 元は文字と枠の色がいつも同じで、ホバーで背景を濃い色に塗ると文字が読めなくなっていました。
+- 指定しなければ、今までどおりの色のままです。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-component` をこのフォルダーに写し直す（`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。
-2. `hover-fade.patch` と `spinner-turn.patch` を当てる（`patch -p1 -d vendor/gpui-component < vendor/gpui-component/hover-fade.patch`、`spinner-turn.patch` も同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
-3. 直した差分で、2 つの `.patch` を作り直す。
+2. `hover-fade.patch`、`spinner-turn.patch`、`custom-pointed.patch` をこの順に当てる（`patch -p1 -d vendor/gpui-component < vendor/gpui-component/hover-fade.patch`、ほかの 2 つも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+3. 直した差分で、3 つの `.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` を消す。
