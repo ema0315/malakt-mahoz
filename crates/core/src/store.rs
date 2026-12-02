@@ -13,6 +13,7 @@ pub struct Store {
     pub(crate) history: crate::undo::History,
     pub(crate) actor: Actor,
     pub(crate) cache: crate::cache::Shared,
+    pub(crate) who: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -104,11 +105,13 @@ impl Store {
         conn.set_prepared_statement_cache_capacity(64);
         schema::migrate(&mut conn)?;
         crate::undo::install(&conn)?;
+        let who = crate::cache::log_changes(&conn)?;
         let mut store = Self {
             conn,
             history: Default::default(),
             actor: Actor::Me,
             cache: Default::default(),
+            who,
         };
         store.fix_caldav_names(true)?;
         Ok(store)

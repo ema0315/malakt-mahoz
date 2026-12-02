@@ -17,6 +17,33 @@ const TABLES: &[(&str, &str)] = &[
 
 const MAX_PATCH: usize = 200;
 
+const LOG_SLOTS: i64 = 64;
+
+pub(crate) fn log_changes(conn: &Connection) -> Result<i64> {
+    let who: i64 = conn.query_row("SELECT random()", [], |r| r.get(0))?;
+    let log = |id: &str, when: &str| {
+        format!(
+            "UPDATE task_log SET n = n + 1 WHERE slot = -1{when};
+             UPDATE task_log SET n = (SELECT n FROM task_log WHERE slot = -1), id = {id}, who = {who}
+                 WHERE slot = (SELECT n % {LOG_SLOTS} FROM task_log WHERE slot = -1){when};"
+        )
+    };
+    for (table, column) in TABLES {
+        let new = log(&format!("new.{column}"), "");
+        let old = log(&format!("old.{column}"), "");
+        let moved = log(
+            &format!("new.{column}"),
+            &format!(" AND new.{column} <> old.{column}"),
+        );
+        conn.execute_batch(&format!(
+            "CREATE TEMP TRIGGER logged_{table}_insert AFTER INSERT ON main.{table} BEGIN {new} END;
+             CREATE TEMP TRIGGER logged_{table}_update AFTER UPDATE ON main.{table} BEGIN {old} {moved} END;
+             CREATE TEMP TRIGGER logged_{table}_delete AFTER DELETE ON main.{table} BEGIN {old} END;"
+        ))?;
+    }
+    Ok(who)
+}
+
 fn install(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TEMP TABLE task_touched(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL);",
@@ -47,6 +74,7 @@ pub(crate) struct Cache {
     log: VecDeque<(u64, Option<Vec<Id>>)>,
     by_id: HashMap<Id, Arc<Task>>,
     derived: Option<Derived>,
+    log_seen: Option<i64>,
     pub(crate) inner: crate::search::InnerCache,
 }
 
@@ -200,7 +228,6 @@ impl Cache {
 #[derive(Clone, Copy)]
 struct Seen {
     seq: i64,
-    data_version: i64,
 }
 
 pub type Tasks = Arc<Vec<Arc<Task>>>;
@@ -219,23 +246,37 @@ fn order(task: &Task) -> (Option<&str>, i64, &str) {
 }
 
 impl Store {
-    fn touched(&self, seen: &mut Option<Seen>) -> Result<Touched> {
-        let data_version = self.data_version()?;
+    fn log_head(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT COALESCE(MAX(n), -1) FROM task_log WHERE slot = -1")?
+            .query_row([], |r| r.get(0))?)
+    }
+
+    fn logged_elsewhere(&self, before: i64, head: i64, own: i64) -> Result<Touched> {
+        if head - before == own {
+            return Ok(Touched::Tasks(Vec::new()));
+        }
+        if head < before || head - before > LOG_SLOTS {
+            return Ok(Touched::All);
+        }
+        let ids: Vec<Id> = self
+            .conn
+            .prepare_cached(
+                "SELECT DISTINCT id FROM task_log
+                 WHERE slot >= 0 AND n > ?1 AND who IS NOT ?2 AND id IS NOT NULL",
+            )?
+            .query_map(rusqlite::params![before, self.who], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Touched::Tasks(ids))
+    }
+
+    fn own_touched(&self, before: Seen) -> Result<Touched> {
         let (first, last): (Option<i64>, Option<i64>) =
             self.conn
                 .query_row("SELECT MIN(seq), MAX(seq) FROM task_touched", [], |r| {
                     Ok((r.get(0)?, r.get(1)?))
                 })?;
-        let before = seen.replace(Seen {
-            seq: last.unwrap_or(seen.map_or(0, |s| s.seq)),
-            data_version,
-        });
-        let Some(before) = before else {
-            return Ok(Touched::All);
-        };
-        if before.data_version != data_version {
-            return Ok(Touched::All);
-        }
         let Some((first, last)) = first.zip(last) else {
             return Ok(Touched::Tasks(Vec::new()));
         };
@@ -260,6 +301,37 @@ impl Store {
         Ok(Touched::Tasks(ids))
     }
 
+    fn touched(&self, cache: &mut Cache, seen: &mut Option<Seen>) -> Result<Touched> {
+        let last: Option<i64> =
+            self.conn
+                .query_row("SELECT MAX(seq) FROM task_touched", [], |r| r.get(0))?;
+        let before = seen.replace(Seen {
+            seq: last.unwrap_or(seen.map_or(0, |s| s.seq)),
+        });
+        let head = self.log_head()?;
+        let logged = cache.log_seen.replace(head);
+        let Some((before, logged)) = before.zip(logged) else {
+            return Ok(Touched::All);
+        };
+        let own = self.own_touched(before)?;
+        let wrote = last.map_or(0, |last| last - before.seq);
+        let Touched::Tasks(mut ids) = self.logged_elsewhere(logged, head, wrote)? else {
+            return Ok(Touched::All);
+        };
+        let Touched::Tasks(own) = own else {
+            return Ok(Touched::All);
+        };
+        for id in own {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        if ids.len() > MAX_PATCH {
+            return Ok(Touched::All);
+        }
+        Ok(Touched::Tasks(ids))
+    }
+
     pub fn all_tasks(&self) -> Result<Tasks> {
         let mut cache = self.cache.borrow_mut();
         if !cache.installed {
@@ -267,7 +339,7 @@ impl Store {
             cache.installed = true;
         }
         let mut seen = cache.seen;
-        let touched = match self.touched(&mut seen) {
+        let touched = match self.touched(&mut cache, &mut seen) {
             Ok(touched) => touched,
             Err(error) => {
                 cache.seen = None;
@@ -769,5 +841,74 @@ mod tests {
         other.delete_task(&task.id).unwrap();
         same(&s);
         assert!(s.all_tasks().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_change_from_another_connection_patches_only_that_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let mut writer = Store::open(&path).unwrap();
+        let kept = writer.create_task(None, &draft("吾輩は猫である")).unwrap();
+        let moved = writer.create_task(None, &draft("名前はまだ無い")).unwrap();
+        let mut reader = Store::open(&path).unwrap();
+        let before = reader.all_tasks().unwrap();
+        writer.set_setting("q7xk2mvp", Some("z4nw8rtc")).unwrap();
+        reader.set_task_status(&kept.id, Status::InProcess).unwrap();
+        writer
+            .set_task_status(&moved.id, Status::Completed)
+            .unwrap();
+        same(&reader);
+        same(&writer);
+        let after = reader.all_tasks().unwrap();
+        let find = |tasks: &crate::Tasks, id: &str| {
+            tasks.iter().find(|task| task.id == id).cloned().unwrap()
+        };
+        assert_eq!(find(&after, &moved.id).status, Status::Completed);
+        assert_eq!(find(&after, &kept.id).status, Status::InProcess);
+        assert_eq!(find(&before, &kept.id).status, Status::NeedsAction);
+        let (_, changes) = reader.task_changes(1).unwrap();
+        let super::Changes::Tasks(mut ids) = changes else {
+            panic!("{changes:?}");
+        };
+        ids.sort();
+        let mut both = vec![kept.id, moved.id];
+        both.sort();
+        assert_eq!(ids, both);
+    }
+
+    #[test]
+    fn a_setting_changed_by_another_connection_keeps_the_tasks_as_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let mut writer = Store::open(&path).unwrap();
+        writer.create_task(None, &draft("吾輩は猫である")).unwrap();
+        let reader = Store::open(&path).unwrap();
+        let before = reader.all_tasks().unwrap();
+        let version = reader.tasks_version();
+        writer.set_setting("q7xk2mvp", Some("z4nw8rtc")).unwrap();
+        let after = reader.all_tasks().unwrap();
+        assert!(std::sync::Arc::ptr_eq(&before, &after));
+        assert_eq!(reader.tasks_version(), version);
+    }
+
+    #[test]
+    fn more_changes_from_another_connection_than_the_log_holds_are_read_again_as_a_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let mut writer = Store::open(&path).unwrap();
+        let reader = Store::open(&path).unwrap();
+        same(&reader);
+        for round in 0..3 {
+            for i in 0..super::LOG_SLOTS * 2 {
+                writer
+                    .create_task(None, &draft(&format!("{round} {i}")))
+                    .unwrap();
+            }
+            same(&reader);
+        }
+        let task = writer.all_tasks().unwrap()[0].id.clone();
+        writer.set_task_status(&task, Status::Completed).unwrap();
+        same(&reader);
+        same(&writer);
     }
 }

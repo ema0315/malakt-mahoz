@@ -23,6 +23,11 @@ fn seed() -> (Store, Vec<String>) {
         Some(path) => Store::open(std::path::Path::new(&path)).unwrap(),
         None => Store::open_in_memory().unwrap(),
     };
+    let workspaces = fill(&mut store);
+    (store, workspaces)
+}
+
+fn fill(store: &mut Store) -> Vec<String> {
     let me = store.create_person("Me", true).unwrap();
     let other = store.create_person("Lorem", false).unwrap();
     let mut workspaces: Vec<String> = Vec::new();
@@ -56,7 +61,7 @@ fn seed() -> (Store, Vec<String>) {
             .create_task(Some(&workspaces[i % WORKSPACES]), &draft)
             .unwrap();
     }
-    (store, workspaces)
+    workspaces
 }
 
 fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
@@ -308,4 +313,56 @@ fn perf(cx: &mut TestAppContext) {
             });
         });
     });
+}
+
+#[gpui_kit::test]
+#[ignore = "があった mise run perf という"]
+fn another_process_write(a: &mut TestAppContext, b: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let task = {
+        let mut store = Store::open(&path).unwrap();
+        fill(&mut store);
+        store.all_tasks().unwrap()[0].id.clone()
+    };
+    let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
+    a.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
+    let me = a.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
+    b.update(|cx| malakt_mahoz::ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
+    b.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
+    let (window, view) = open(b);
+    b.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.go(Nav::All, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    for _ in 0..4 {
+        a.run_until_parked();
+        b.run_until_parked();
+    }
+    let mut done = false;
+    measure_inside(
+        "ほかのプロセスがタスクの状態を変える",
+        19,
+        || {
+            done = !done;
+            let status = if done {
+                Status::Completed
+            } else {
+                Status::NeedsAction
+            };
+            let started = Instant::now();
+            a.update(|cx| {
+                db::shared(cx).update(cx, |db, cx| {
+                    db.store.set_task_status(&task, status).unwrap();
+                    cx.notify();
+                })
+            });
+            a.run_until_parked();
+            b.run_until_parked();
+            frame(b, window);
+            b.run_until_parked();
+            started.elapsed()
+        },
+    );
 }
