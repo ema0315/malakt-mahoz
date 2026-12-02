@@ -8525,7 +8525,7 @@ impl Session {
         }) {
             return;
         }
-        self.error = Some(format!("「{name}」は、保存の上限を超えたので整理で消えました").into());
+        self.error = Some(format!("「{name}」のファイルが見つかりません").into());
         cx.notify();
     }
 
