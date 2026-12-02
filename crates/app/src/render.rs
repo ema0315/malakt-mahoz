@@ -6352,7 +6352,8 @@ impl MainView {
                     .child("説明を追加…")
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.start_editing(Editing::Description, window, cx)
-                    })),
+                    }))
+                    .test_support(),
             )
         } else {
             col()
@@ -11723,7 +11724,8 @@ impl MainView {
                                             this.error = None;
                                             this.notice = None;
                                             cx.notify();
-                                        })),
+                                        }))
+                                        .test_support(),
                                 ),
                             ),
                     )
