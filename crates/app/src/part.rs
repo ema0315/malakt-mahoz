@@ -356,33 +356,72 @@ impl<V: 'static> Rows<V> {
         let (top, bottom) = (bounds.top() + moved, bounds.bottom() + moved);
         let margin = near.size.height;
         let far = bottom < near.top() - margin || top > near.bottom() + margin;
-        far.then(|| div().w_full().h(bounds.size.height).into_any_element())
+        far.then(|| div().into_any_element())
     }
 
     pub fn list(&self, rows: Vec<AnyElement>) -> Div {
         let measured = self.measured.clone();
         let (epoch, scroll, offset) = (self.epoch, self.scroll.clone(), self.offset);
-        let (spaced, owner) = (self.spaced.clone(), self.owner);
+        let owner = self.owner;
+        let before = self.measured.borrow().2.clone();
+        let spaced =
+            |ix: &usize| self.spaced.binary_search(ix).is_ok() && before.get(*ix).is_some();
+        let mut children = Vec::new();
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        let mut rows = rows.into_iter().enumerate().peekable();
+        while let Some((ix, row)) = rows.next() {
+            if !spaced(&ix) {
+                children.push(row);
+                runs.push((ix, ix));
+                continue;
+            }
+            let mut end = ix;
+            while let Some((next, _)) = rows.next_if(|(next, _)| spaced(next)) {
+                end = next;
+            }
+            let height = before[end].bottom() - before[ix].top();
+            children.push(div().w_full().h(height).into_any_element());
+            runs.push((ix, end));
+        }
+        let spaces: Vec<usize> = runs
+            .iter()
+            .enumerate()
+            .filter(|(_, (ix, _))| spaced(ix))
+            .map(|(child, _)| child)
+            .collect();
         div()
             .flex()
             .flex_col()
             .w_full()
-            .children(rows)
+            .children(children)
             .on_children_prepainted(move |bounds, _, cx| {
                 let at = scroll.as_ref().map_or(offset, |s| s.offset().y);
                 let seen = scroll
                     .as_ref()
                     .map(ScrollHandle::bounds)
                     .is_some_and(|seen| {
-                        spaced
+                        spaces
                             .iter()
-                            .filter_map(|ix| bounds.get(*ix))
+                            .filter_map(|child| bounds.get(*child))
                             .any(|space| space.bottom() > seen.top() && space.top() < seen.bottom())
                     });
                 if let Some(owner) = owner.filter(|_| seen) {
                     cx.defer(move |cx| cx.notify(owner));
                 }
-                *measured.borrow_mut() = (epoch, at, bounds)
+                let mut each = Vec::with_capacity(before.len().max(bounds.len()));
+                for (child, (start, end)) in bounds.iter().zip(&runs) {
+                    if start == end {
+                        each.push(*child);
+                        continue;
+                    }
+                    let moved = child.origin - before[*start].origin;
+                    each.extend(before[*start..=*end].iter().map(|row| {
+                        let mut row = *row;
+                        row.origin += moved;
+                        row
+                    }));
+                }
+                *measured.borrow_mut() = (epoch, at, each)
             })
     }
 
@@ -862,5 +901,43 @@ mod tests {
             .unwrap();
         next_list_frame(cx, window);
         assert_eq!(drawn.borrow().len(), 12);
+    }
+
+    #[gpui_kit::test]
+    fn far_rows_keep_each_place_while_they_share_one_space(cx: &mut TestAppContext) {
+        let (window, drawn, _) = open_list(cx);
+        let viewport = Some(gpui_kit::Bounds::new(
+            gpui_kit::point(px(0.), px(0.)),
+            gpui_kit::size(px(100.), px(10.)),
+        ));
+        window
+            .update(cx, |l, _, cx| {
+                l.heights = (0..12).map(|n| 10. + n as f32).collect();
+                l.viewport = viewport;
+                cx.notify();
+            })
+            .unwrap();
+        next_list_frame(cx, window);
+        let places = |cx: &mut TestAppContext| {
+            window
+                .update(cx, |l, _, _| {
+                    let measured = l.rows.measured.borrow();
+                    measured
+                        .2
+                        .iter()
+                        .map(|row| (f32::from(row.top()), f32::from(row.size.height)))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap()
+        };
+        let all = places(cx);
+        assert_eq!(all.len(), 12);
+        for _ in 0..3 {
+            drawn.borrow_mut().clear();
+            window.update(cx, |_, _, cx| cx.notify()).unwrap();
+            next_list_frame(cx, window);
+            assert_eq!(*drawn.borrow(), vec![0, 1]);
+            assert_eq!(places(cx), all);
+        }
     }
 }
