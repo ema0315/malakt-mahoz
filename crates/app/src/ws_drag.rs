@@ -207,6 +207,7 @@ pub struct WsDrag {
     pub over: Option<Spot>,
     pub wait: usize,
     pub chat: Option<WeakEntity<AiPane>>,
+    pub far: Option<(crate::ipc::WinRef, Point<Pixels>)>,
 }
 
 impl MainView {
@@ -222,6 +223,7 @@ impl MainView {
             over: None,
             wait: 0,
             chat: None,
+            far: None,
         });
         cx.notify();
     }
@@ -232,18 +234,41 @@ impl MainView {
 
     pub fn drag_ws_at(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let me = cx.entity().downgrade();
-        let chat = crate::drops::hit(&me, at, window, cx)
+        let screen = window.bounds().origin + at;
+        let far = match self.ws_drag.as_ref().filter(|d| d.moved) {
+            Some(_) => crate::far_drag::remote_at(screen, window.window_handle(), cx),
+            None => None,
+        };
+        let moved = self.ws_drag.as_ref().filter(|d| d.moved);
+        if let Some(id) = moved.map(|d| d.id.clone()) {
+            let carried = self.ws_carried(&id);
+            crate::far_drag::over(far, screen, &carried, cx);
+            if let Some(drag) = self.ws_drag.as_mut() {
+                drag.far = far.map(|far| (far, screen));
+            }
+        }
+        let chat = far
+            .is_none()
+            .then(|| crate::drops::hit(&me, at, window, cx))
+            .flatten()
             .and_then(|hit| hit.zone)
             .and_then(|(_, target)| match target {
                 DropTarget::Chat(pane) => Some(pane),
                 _ => None,
             });
-        let spot = match chat {
-            Some(_) => None,
-            None => self.ws_rows.at(at),
+        let spot = match (&chat, far) {
+            (None, None) => self.ws_rows.at(at),
+            _ => None,
         };
         self.drag_ws_to(at, spot, cx);
         self.drag_ws_chat(chat, cx);
+    }
+
+    fn ws_carried(&self, id: &Id) -> crate::far_drag::Carried {
+        crate::far_drag::Carried::Workspace {
+            id: id.to_string(),
+            name: self.workspace_name(Some(id)).to_string(),
+        }
     }
 
     pub fn drag_ws_chat(&mut self, chat: Option<WeakEntity<AiPane>>, cx: &mut Context<Self>) {
@@ -273,6 +298,9 @@ impl MainView {
         );
         if !drag.moved && dx.abs().max(dy.abs()) <= SLOP {
             return;
+        }
+        if !drag.moved {
+            crate::far_drag::begin(cx);
         }
         drag.moved = true;
         drag.at = at;
@@ -314,6 +342,7 @@ impl MainView {
         let moved = drag.as_ref().is_some_and(|d| d.moved);
         crate::ai_view::show_drop_over(drag.and_then(|d| d.chat), None, cx);
         if moved {
+            crate::far_drag::end(cx);
             self.suppress_ws_click(cx);
         }
         cx.notify();
@@ -338,6 +367,16 @@ impl MainView {
             return;
         }
         self.suppress_ws_click(cx);
+        if let Some((far, screen)) = drag.far {
+            let carried = self.ws_carried(&drag.id);
+            if !crate::far_drag::drop(far, screen, &carried, None, cx) {
+                let name = self.workspace_name(Some(&drag.id));
+                self.error =
+                    Some(format!("「{name}」をほかのウィンドウに移せませんでした。").into());
+            }
+            return;
+        }
+        crate::far_drag::end(cx);
         if let Some(pane) = drag.chat {
             let name = self.workspace_name(Some(&drag.id));
             let added = pane.update(cx, |pane, cx| {
