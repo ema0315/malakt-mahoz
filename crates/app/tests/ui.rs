@@ -567,6 +567,101 @@ fn lock_is_the_same_in_another_process_window(a: &mut TestAppContext, b: &mut Te
 }
 
 #[gpui_kit::test]
+fn one_passkey_unlocks_every_window_in_every_process(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use malakt_mahoz::PaneMode;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    lock::enable(&mut Store::open(&path).unwrap()).unwrap();
+    start_pair(a, b, &path);
+    let (first, _) = open(a, wide());
+    let (second, _) = open(a, wide());
+    let (third, _) = open(b, wide());
+    let bots = b.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
+    pump(a, b);
+    let shows_unlock = |a: &mut TestAppContext, b: &mut TestAppContext, locked: bool| {
+        for window in [first, second] {
+            ui(a, window, |window, _| {
+                assert_eq!(window.try_find("unlock").is_some(), locked)
+            });
+        }
+        for window in [third, bots] {
+            ui(b, window, |window, _| {
+                assert_eq!(window.try_find("unlock").is_some(), locked)
+            });
+        }
+    };
+    shows_unlock(a, b, true);
+
+    let asked_here = passkey(a, Ok(()));
+    let asked_there = passkey(b, Ok(()));
+    ui(b, bots, |window, cx| window.click("unlock", cx));
+    pump(a, b);
+    assert_eq!(*asked_there.lock().unwrap(), ["ロックを解除"]);
+    assert!(asked_here.lock().unwrap().is_empty());
+    assert!(unlocked(a) && unlocked(b));
+    shows_unlock(a, b, false);
+
+    a.update(db::lock_now);
+    pump(a, b);
+    shows_unlock(a, b, true);
+    ui(a, second, |window, cx| window.click("unlock", cx));
+    pump(a, b);
+    assert_eq!(*asked_here.lock().unwrap(), ["ロックを解除"]);
+    assert_eq!(asked_there.lock().unwrap().len(), 1);
+    shows_unlock(a, b, false);
+}
+
+#[gpui_kit::test]
+fn a_passkey_open_in_another_process_is_the_only_one(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    lock::enable(&mut Store::open(&path).unwrap()).unwrap();
+    start_pair(a, b, &path);
+    let (window, view) = open(a, wide());
+    let (_there, there_view) = open(b, wide());
+    pump(a, b);
+    let request = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| v.request_unlock(window, cx))
+        })
+        .unwrap();
+    };
+
+    b.update(|cx| assert!(db::begin_verifying(cx)));
+    pump(a, b);
+    a.update(|cx| assert!(view.read(cx).verifying(cx)));
+    a.update(|cx| assert!(!db::begin_verifying(cx)));
+    let asked = passkey(a, Ok(()));
+    request(a);
+    pump(a, b);
+    assert!(asked.lock().unwrap().is_empty());
+    assert!(!unlocked(a));
+
+    b.update(db::end_verifying);
+    pump(a, b);
+    a.update(|cx| assert!(!view.read(cx).verifying(cx)));
+    b.update(|cx| assert!(!there_view.read(cx).verifying(cx)));
+    request(a);
+    pump(a, b);
+    assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
+    assert!(unlocked(a) && unlocked(b));
+    b.update(|cx| assert!(!there_view.read(cx).verifying(cx)));
+
+    b.update(|cx| assert!(db::begin_verifying(cx)));
+    pump(a, b);
+    a.update(|cx| assert!(view.read(cx).verifying(cx)));
+    b.update(malakt_mahoz::ipc::close);
+    pump(a, b);
+    a.update(|cx| assert!(!view.read(cx).verifying(cx)));
+}
+
+#[gpui_kit::test]
 fn a_main_window_in_another_process_is_saved_by_the_parent(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
