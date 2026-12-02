@@ -41,7 +41,7 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 6 か所だけを
 文字の上を光の帯が流れる動きを、文字を描き直さずに出せるようにしました（`text-shimmer.patch`）。
 
 - 元の gpui で文字の色を動かすには、その view を毎コマ作り直すしかありませんでした。
-- `Window::with_text_shimmer` の中で描いた文字は、1 文字ずつ `TextShimmer` を持つ面になります。ウィンドウが、画面に出す直前に、帯の位置から 1 文字ごとの濃さを決めます（アイコンを回す `TimedTransformation` と同じ段）。view は作り直しません。
+- `Window::with_text_shimmer` の中で描いた文字は、1 文字を幅 2 ピクセルの縦の帯に分けた、`TextShimmer` を持つ面になります。ウィンドウが、画面に出す直前に、光の帯の位置から縦の帯ごとの濃さを決めます（アイコンを回す `TimedTransformation` と同じ段）。view は作り直しません。
 - 帯の外の文字は色の `rest` 倍の濃さ、帯の真ん中の文字は元の色です。背景の色は使いません。
 - 前の絵を使う回（`Scene::replay`）は、動かす面を、動かす前の色から置き直します。
 - テスト用に、光らせている文字の `TextShimmer` を返す `Window::text_shimmers` を足しました。
