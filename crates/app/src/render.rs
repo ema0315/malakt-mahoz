@@ -264,9 +264,8 @@ pub(crate) fn window_menu(
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let unlocked = crate::db::shared(cx).read(cx).unlocked;
-    let split = panes
-        .and_then(|p| p.upgrade())
-        .filter(|p| p.read(cx).layout.panes().len() > 1);
+    let host = panes.and_then(|p| p.upgrade()).filter(|_| unlocked);
+    let split = host.clone().filter(|p| p.read(cx).layout.panes().len() > 1);
     let supported = window.window_controls();
     let (max_icon, max_label) = if window.is_maximized() {
         (IconName::WindowRestore, "元のサイズに戻す")
@@ -330,6 +329,18 @@ pub(crate) fn window_menu(
             .action(Box::new(crate::shortcuts::ShowKeys))
             .on_click(|_, window, cx| crate::keys_help::open_from_menu(window, cx)),
     )
+    .when_some(host, |menu, host| {
+        menu.item(
+            PopupMenuItem::new("中身を変える…")
+                .icon(app_icon("panels-top-left"))
+                .on_click(move |_, window, cx| {
+                    host.update(cx, |view, cx| {
+                        let focus = view.layout.focus();
+                        view.pick_pane_content(focus, window, cx)
+                    })
+                }),
+        )
+    })
     .separator()
     .when(supported.minimize, |menu| {
         menu.item(
@@ -576,6 +587,15 @@ fn page_bottom(cx: &App) -> Pixels {
     } else {
         px(0.)
     }
+}
+
+pub(crate) fn lone_pane_frame(cx: &App) -> Div {
+    div().size_full().when(crate::theme::floating(cx), |d| {
+        d.pt(FLOAT_GAP / 2. + px(1.))
+            .pl(FLOAT_GAP / 2. + px(1.))
+            .pr(FLOAT_GAP + px(1.))
+            .pb(FLOAT_GAP + px(1.))
+    })
 }
 
 pub(crate) fn bot_pane_frame(cx: &App) -> Div {
