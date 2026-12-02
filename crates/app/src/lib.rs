@@ -9,6 +9,7 @@ mod artifact_chip;
 pub mod artifact_list;
 pub mod autoscroll;
 pub mod autostart;
+mod backdrop;
 pub mod bot_focus;
 mod bot_look;
 pub mod browser;

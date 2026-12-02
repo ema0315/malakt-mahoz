@@ -476,6 +476,7 @@ fn bot_json(b: &AiBot, main: &str) -> Value {
         "color": b.color,
         "memories": b.memories().collect::<Vec<_>>(),
         "check_in": b.check_in,
+        "background": b.background,
     })
 }
 
@@ -490,6 +491,8 @@ fn bot_patch(args: &Value) -> BotPatch {
         instructions: optional(args, "instructions").map(str::to_owned),
         check_in: optional(args, "check_in")
             .map(|t| Some(t.to_owned()).filter(|t| !t.trim().is_empty())),
+        background: optional(args, "background")
+            .map(|b| Some(b.to_owned()).filter(|b| !b.trim().is_empty())),
         ..Default::default()
     }
 }
