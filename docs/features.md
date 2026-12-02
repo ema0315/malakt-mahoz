@@ -60,7 +60,7 @@
 | bot ごとのインストラクション・覚えたこと・会話 | #212 #229 | どこでも | `each_bot_talks_with_its_own_instructions_and_chats`、`each_chat_stays_with_the_bot_it_was_held_with` |
 | bot の設定を保存して読み直す・開いて閉じても変えない・外の書き換えを上書きしない | #316 #320 #335 | 右、カスタマイズ | `opening_and_closing_settings_changes_no_bot`、`what_is_written_in_settings_is_saved_to_that_bot_and_read_back`、`what_is_written_is_saved_when_the_settings_close`、`open_settings_do_not_overwrite_a_bot_changed_elsewhere`、`two_open_settings_do_not_overwrite_each_other`、`a_bot_changed_by_the_ai_survives_open_settings`、`what_is_being_typed_survives_a_change_elsewhere` |
 | bot を消す・覚えたことを消す | #212 | カスタマイズ | `deleting_a_bot_removes_only_that_bot`、`forgetting_removes_one_memory_of_that_bot` |
-| bot の画像のアイコン | #212 | カスタマイズ | `a_bot_can_use_an_image_as_its_icon` |
+| bot の画像のアイコン | #212 | カスタマイズ | `a_bot_can_use_an_image_as_its_icon`、`a_bot_image_stays_after_a_day_and_after_reopening`、`images_are_not_removed_even_when_nothing_uses_them`、`export_and_import_carry_bot_images` |
 | bot と会話をアプリの開き直しで戻す | #18 #320 | 右、窓 | `the_bot_and_its_chat_come_back_after_a_restart`、`the_chat_comes_back_after_a_restart`、`a_saved_chat_is_shown_at_startup` |
 | メインの bot（bot を決めていない仕事をする） | #306 #359 #360 | どこでも | `work_without_a_bot_goes_to_the_main_bot`、`automatic_work_uses_the_ai_of_the_main_bot`、`the_main_bot_is_the_chosen_one_or_the_first` |
 | bot がほかの bot に指示を送る・作業を分ける | #315 #317 #323 | どこでも | `a_bot_sends_an_instruction_to_another_bot`、`asking_a_missing_bot_fails_with_the_reason`、`stopping_the_asking_bot_stops_the_asked_bot`、`a_bot_splits_its_work_into_conversations_of_its_own`、`bots_asked_in_one_reply_run_at_the_same_time`、`an_asked_bot_deletes_after_asking_in_the_main_chat` |
