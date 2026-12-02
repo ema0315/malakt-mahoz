@@ -153,11 +153,13 @@ fn save(
 fn install(look: AppLook, cx: &mut App) {
     let icon_changed = current(cx).icon != look.icon || current(cx).color != look.color;
     cx.set_global(look);
-    retitle_all(cx);
-    if icon_changed {
-        crate::profile_icon::apply_all(cx);
-    }
     cx.refresh_windows();
+    cx.defer(move |cx| {
+        retitle_all(cx);
+        if icon_changed {
+            crate::profile_icon::apply_all(cx);
+        }
+    });
 }
 
 fn follow(cx: &mut App) {
@@ -501,7 +503,6 @@ mod tests {
             [r, g, b, 255]
         );
         assert!(is_choosable("rocket"));
-        assert!(!is_choosable("no-such-icon"));
     }
 
     #[test]

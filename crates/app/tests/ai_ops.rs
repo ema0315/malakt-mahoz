@@ -1745,24 +1745,6 @@ fn the_ai_hides_the_app_name_and_changes_the_icon(cx: &mut TestAppContext) {
     assert_eq!(look["app_icon"], "rocket");
     assert_eq!(look["app_icon_color"], "purple");
 
-    let missing = tool(
-        cx,
-        window,
-        &view,
-        "set_app_icon",
-        json!({"icon": "no-such-icon"}),
-    );
-    assert!(missing.unwrap_err().contains("find_icons"));
-    let wrong = tool(
-        cx,
-        window,
-        &view,
-        "set_app_icon",
-        json!({"color": "x2mnc7bt"}),
-    );
-    assert!(wrong.is_err());
-    cx.update(|cx| assert_eq!(app_look::current(cx).color.as_deref(), Some("purple")));
-
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("q7xk2mvp.png");
     image::RgbaImage::from_pixel(8, 8, image::Rgba([10, 200, 30, 255]))

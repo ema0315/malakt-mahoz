@@ -18178,7 +18178,7 @@ fn opening_the_app_settings_keeps_what_others_wrote(cx: &mut TestAppContext) {
 fn a_hidden_app_name_leaves_the_window_titles(cx: &mut TestAppContext) {
     use malakt_mahoz::app_look;
     start(cx);
-    let (main, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (main, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     let bots = cx
         .update(|cx| malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap());
     cx.run_until_parked();
@@ -18190,7 +18190,11 @@ fn a_hidden_app_name_leaves_the_window_titles(cx: &mut TestAppContext) {
         assert_eq!(app_look::window_title("bots", cx), "bots - Malakt Mahoz");
     });
 
-    cx.update(|cx| app_look::set_hidden(true, cx).unwrap());
+    open_settings_at(cx, main, &view, malakt_mahoz::state::CustomizeSection::App);
+    ui(cx, main, |window, cx| {
+        window.click(("app-name-shown", 1usize), cx)
+    });
+    cx.run_until_parked();
     assert_eq!(title(cx, main).as_deref(), Some(app_look::HIDDEN_TITLE));
     assert_eq!(title(cx, bots).as_deref(), Some("bots"));
 
@@ -18198,6 +18202,7 @@ fn a_hidden_app_name_leaves_the_window_titles(cx: &mut TestAppContext) {
         app_look::set_hidden(false, cx).unwrap();
         app_look::set_name(Some("q7xk2mvp"), cx).unwrap();
     });
+    cx.run_until_parked();
     assert_eq!(title(cx, main).as_deref(), Some("q7xk2mvp"));
     assert_eq!(title(cx, bots).as_deref(), Some("bots - q7xk2mvp"));
 }
