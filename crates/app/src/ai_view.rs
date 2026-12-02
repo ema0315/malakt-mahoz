@@ -588,6 +588,7 @@ pub struct AiPane {
     db: Entity<Db>,
     pub mode: PaneMode,
     main: Option<WeakEntity<MainView>>,
+    pub hosted: bool,
     face_edit: bool,
     naming: bool,
     bot_name: Entity<InputState>,
@@ -1037,6 +1038,7 @@ impl AiPane {
             run_open: None,
             resize: None,
             bar_pressed: false,
+            hosted: false,
             window_title: SharedString::default(),
             asking: SharedString::default(),
             reacting: None,
@@ -5587,13 +5589,20 @@ impl AiPane {
         cx.notify();
     }
 
+    pub fn window_label(&self, cx: &App) -> Option<SharedString> {
+        match self.mode {
+            PaneMode::ShellWindow => Some(term::shared(cx).read(cx).active_label(cx)),
+            PaneMode::ChatWindow => Some("bots".into()),
+            PaneMode::Threads => Some(THREADS_TITLE.into()),
+            PaneMode::Docked | PaneMode::Pane | PaneMode::ShellPane => None,
+        }
+    }
+
     fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let title: SharedString = match self.mode {
-            PaneMode::ShellWindow => term::shared(cx).read(cx).active_label(cx),
-            PaneMode::ChatWindow => "bots".into(),
-            PaneMode::Threads => THREADS_TITLE.into(),
-            PaneMode::Docked | PaneMode::Pane | PaneMode::ShellPane => return None,
-        };
+        if self.hosted {
+            return None;
+        }
+        let title = self.window_label(cx)?;
         #[cfg(target_os = "linux")]
         if !matches!(window.window_decorations(), Decorations::Client { .. }) {
             return None;
@@ -6524,7 +6533,7 @@ impl AiPane {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child("ロックされています。メインのウィンドウで解除してください。"),
+                        .child("ロックされています。ほかのウィンドウで解除してください。"),
                 )
                 .child(crate::browser::frame_end(true, window, cx))
                 .into_any_element();
@@ -6607,7 +6616,9 @@ impl AiPane {
                 .child(self.render_shell(cx))
                 .children(crate::keys_help::overlay(window, cx))
                 .children(crate::image_view::overlay(window, cx))
-                .child(crate::browser::frame_end(keys_open, window, cx))
+                .when(!self.hosted, |d| {
+                    d.child(crate::browser::frame_end(keys_open, window, cx))
+                })
                 .into_any_element(),
             PaneMode::ChatWindow => {
                 let side_by_side = width >= px(640.);
@@ -6644,7 +6655,9 @@ impl AiPane {
                     });
                 let body = match self.panes.clone() {
                     Some(panes) => {
-                        let top = if title_bar.is_some() {
+                        let top = if self.hosted {
+                            crate::render::HEADER_HEIGHT
+                        } else if title_bar.is_some() {
                             TITLE_BAR_HEIGHT
                         } else {
                             px(0.)
@@ -6733,7 +6746,9 @@ impl AiPane {
                     .child(body)
                     .children(crate::keys_help::overlay(window, cx))
                     .children(crate::image_view::overlay(window, cx))
-                    .child(crate::browser::frame_end(keys_open, window, cx))
+                    .when(!self.hosted, |d| {
+                        d.child(crate::browser::frame_end(keys_open, window, cx))
+                    })
                     .into_any_element()
             }
             PaneMode::Threads => {
@@ -6753,7 +6768,9 @@ impl AiPane {
                     )
                     .children(crate::keys_help::overlay(window, cx))
                     .children(crate::image_view::overlay(window, cx))
-                    .child(crate::browser::frame_end(keys_open, window, cx))
+                    .when(!self.hosted, |d| {
+                        d.child(crate::browser::frame_end(keys_open, window, cx))
+                    })
                     .into_any_element()
             }
             PaneMode::ShellPane => {

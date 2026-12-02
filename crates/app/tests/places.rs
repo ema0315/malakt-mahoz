@@ -28,9 +28,15 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "ai_view.rs",
-        "render_title_bar",
+        "window_label",
         5,
         "別ウィンドウのタイトル",
+    ),
+    (
+        "render.rs",
+        "render_header_bar",
+        2,
+        "われらとわれらの子孫のために",
     ),
     ("ai_view.rs", "detach", 3, "相互の関係を支配す"),
     (
@@ -91,8 +97,8 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ),
     ("panes.rs", "set_bot_pane", 1, "bot 厳粛な信託によ"),
     ("panes.rs", "set_term_pane", 1, "政は国民の厳粛な信託によ"),
-    ("state.rs", "new", 4, "果とわが国全土にわたつて自由のも"),
-    ("state.rs", "toggle_ai", 1, "する一切の憲法法令"),
+    ("state.rs", "bare", 4, "果とわが国全土にわたつて自由のも"),
+    ("state.rs", "toggle_ai", 2, "する一切の憲法法令"),
 ];
 
 fn src() -> PathBuf {

@@ -116,6 +116,7 @@ actions!(
 );
 
 pub const APP_NAME: &str = "Malakt Mahoz";
+pub const FRAME_CONTEXT: &str = "WindowFrame";
 pub const UI_SCALE: f32 = 1.25;
 pub const TEXT_SCALE: f32 = 1.1;
 pub const APP_ID: &str = "io.github.ema0315.malakt-mahoz";
@@ -224,7 +225,6 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     downloads::init(cx);
     far_drag::init(cx);
     ai_tools::init(cx);
-    serve_main_ops(cx);
     ipc::watch_windows(cx);
     reminders::init(cx);
     caldav::init(cx);
@@ -241,6 +241,10 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
         KeyBinding::new("cmd-j", ToggleAi, Some("MainView")),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-j", ToggleAi, Some("MainView")),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-j", ToggleAi, Some(FRAME_CONTEXT)),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-j", ToggleAi, Some(FRAME_CONTEXT)),
         KeyBinding::new("ctrl-c", StopAi, Some("AiChat")),
         KeyBinding::new("ctrl-c", StopAi, Some("AiShell")),
         KeyBinding::new(secondary!("shift-n"), NewWindow, None),
@@ -255,6 +259,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
         KeyBinding::new("ctrl-l", ClearShell, Some("AiShell")),
         KeyBinding::new("ctrl-l", ClearShell, Some("AiShell > Input")),
         KeyBinding::new("escape", Dismiss, Some("MainView")),
+        KeyBinding::new("escape", Dismiss, Some(FRAME_CONTEXT)),
         KeyBinding::new("escape", CloseChats, Some("AiChats")),
         KeyBinding::new("escape", CancelKeyEdit, Some("AiKeyEditor")),
         KeyBinding::new("escape", CancelKeyEdit, Some("CalDavForm")),
@@ -384,82 +389,21 @@ pub(crate) fn open_window_with(
     let pinned = saved.as_ref().is_some_and(|state| state.on_top);
     on_top::opened(opened.0, on_top::Kind::Task, Some(pinned), cx);
     profile_icon::opened(opened.0, cx);
-    if session::set_main(opened.1.entity_id(), opened.0, cx) {
-        opened.0.update(cx, |_, window, _| {
-            window
-                .observe_window_visibility(|_, window, cx| follow_main(window, cx))
-                .detach();
-        })?;
-    }
     Ok(opened)
 }
 
-pub(crate) fn is_minimized(window: &Window) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let Ok(handle) = HasWindowHandle::window_handle(window) else {
-            return false;
-        };
-        let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-            return false;
-        };
-        let view = handle.ns_view.as_ptr().cast::<objc2::runtime::AnyObject>();
-        unsafe {
-            let native: *mut objc2::runtime::AnyObject = objc2::msg_send![view, window];
-            !native.is_null() && objc2::msg_send![native, isMiniaturized]
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        !window.is_visible()
-    }
+pub fn quit_when_last_window_closes(cx: &mut App) {
+    cx.set_quit_mode(QuitMode::Explicit);
+    cx.on_window_closed(|cx, _| quit_if_no_windows(cx)).detach();
 }
 
-fn follow_main(main: &mut Window, cx: &mut App) {
-    let main_handle = main.window_handle();
-    if is_minimized(main) {
-        let mut shown = Vec::new();
-        for window in cx.windows() {
-            let open = window.update(cx, |_, window, _| !is_minimized(window));
-            if window != main_handle && open.unwrap_or(false) {
-                shown.push(window);
-            }
-        }
-        for window in session::tuck(shown, cx) {
-            let _ = window.update(cx, |_, window, _| window.minimize_window());
-        }
-        for window in ipc::remote_windows(cx) {
-            ipc::window_op(window, ipc::WinOp::Tuck, cx);
-        }
-    } else {
-        for window in ipc::remote_windows(cx) {
-            ipc::window_op(window, ipc::WinOp::Untuck, cx);
-        }
-        let tucked = session::untuck(cx);
-        if tucked.is_empty() {
-            return;
-        }
-        for window in tucked {
-            let _ = window.update(cx, |_, window, _| window.activate_window());
-        }
-        main.activate_window();
+pub(crate) fn quit_if_no_windows(cx: &mut App) {
+    if session::is_quitting(cx) || !cx.windows().is_empty() || !ipc::remote_windows(cx).is_empty() {
+        return;
     }
-}
-
-pub fn quit_when_main_closes(cx: &mut App) {
-    cx.on_window_closed(|cx, _| {
-        if session::is_quitting(cx) || !(session::main_closed(cx) || cx.windows().is_empty()) {
-            return;
-        }
-        session::quitting(cx);
-        for window in cx.windows() {
-            let _ = window.update(cx, |_, window, _| window.remove_window());
-        }
-        update::install_on_quit(cx);
-        cx.quit();
-    })
-    .detach();
+    session::quitting(cx);
+    update::install_on_quit(cx);
+    cx.quit();
 }
 
 pub(crate) fn lock_now_or_settings(cx: &mut App) {
@@ -501,8 +445,6 @@ impl MainOp {
     }
 }
 
-const MAIN_OP: &str = "main.op";
-
 pub(crate) fn in_main(
     main: Option<&WeakEntity<MainView>>,
     op: MainOp,
@@ -513,30 +455,29 @@ pub(crate) fn in_main(
         main.update(cx, |main, cx| op.run(main, window, cx));
         return;
     }
-    if ipc::is_child(cx) {
-        ipc::allow_foreground();
-        match serde_json::to_value(&op) {
-            Ok(body) => {
-                if ipc::send_note(Some(0), MAIN_OP, body, cx) {
-                    return;
-                }
-            }
-            Err(error) => eprintln!(
-                "タスクの画面の操作を、メインのウィンドウに送れる形にできませんでした: {error}"
-            ),
-        }
+    let here = window
+        .root::<gpui_kit::base::Root>()
+        .flatten()
+        .and_then(|root| root.read(cx).view().clone().downcast::<MainView>().ok());
+    if let Some(main) = here.filter(|main| op.shows_in(main.read(cx))) {
+        main.update(cx, |main, cx| op.run(main, window, cx));
+        return;
     }
-    in_main_window(&op, cx);
+    in_recent_task_window(&op, cx);
 }
 
-fn in_main_window(op: &MainOp, cx: &mut App) {
-    let mut handles: Vec<AnyWindowHandle> = session::main_window(cx).into_iter().collect();
-    handles.extend(cx.windows());
-    for handle in handles {
+impl MainOp {
+    fn shows_in(&self, main: &MainView) -> bool {
+        main.hosted.is_none() || !matches!(self, MainOp::OpenWorkspace(_))
+    }
+}
+
+fn in_recent_task_window(op: &MainOp, cx: &mut App) {
+    for handle in recent_windows(cx) {
         let Some(main) = main_view_in(handle, cx) else {
             continue;
         };
-        if main.read(cx).bots_window {
+        if main.read(cx).bots_window || main.read(cx).hosted.is_some() {
             continue;
         }
         let _ = handle.update(cx, |_, window, cx| {
@@ -545,36 +486,57 @@ fn in_main_window(op: &MainOp, cx: &mut App) {
         });
         return;
     }
+    let state = match op {
+        MainOp::OpenWorkspace(id) => session::WindowState {
+            nav: format!("ws:{id}"),
+            ..session::WindowState::default()
+        },
+        MainOp::OpenTask(id) => session::WindowState {
+            panel: Some(id.clone()),
+            ..session::WindowState::default()
+        },
+        MainOp::OpenComment(_) | MainOp::ViewAttachment(_) => return,
+    };
+    if let Err(err) = open_main_window_anywhere(Some(state), cx) {
+        ai::shared(cx).update(cx, |s, cx| {
+            s.set_error(
+                Some(format!("タスクの画面のウィンドウを開けませんでした: {err}").into()),
+                cx,
+            )
+        });
+    }
 }
 
-fn serve_main_ops(cx: &mut App) {
-    ipc::on_note(
-        MAIN_OP,
-        |body, _, cx| match serde_json::from_value::<MainOp>(body) {
-            Ok(op) => in_main_window(&op, cx),
-            Err(error) => {
-                eprintln!("別のウィンドウから届いたタスクの画面の操作を読めませんでした: {error}")
-            }
-        },
-        cx,
-    );
+pub(crate) fn recent_windows(cx: &App) -> Vec<AnyWindowHandle> {
+    let mut windows = cx.windows();
+    if let Some(stack) = cx.window_stack() {
+        windows.sort_by_key(|w| stack.iter().position(|s| s == w).unwrap_or(usize::MAX));
+    }
+    windows
+}
+
+pub(crate) fn recent_task_window(cx: &App) -> Option<AnyWindowHandle> {
+    recent_windows(cx).into_iter().find(|handle| {
+        handle
+            .downcast::<gpui_kit::base::Root>()
+            .and_then(|root| root.read(cx).ok())
+            .and_then(|root| root.view().clone().downcast::<MainView>().ok())
+            .is_some_and(|main| main.read(cx).hosted.is_none())
+    })
 }
 
 pub(crate) fn pane_host_in(handle: AnyWindowHandle, cx: &mut App) -> Option<Entity<MainView>> {
     handle
         .update(cx, |root, window, cx| {
             let root = root.downcast::<gpui_kit::base::Root>().ok()?;
-            let view = root.read(cx).view().clone();
-            match view.clone().downcast::<MainView>() {
-                Ok(main) => Some(main),
-                Err(_) => {
-                    let chat = view.downcast::<AiPane>().ok()?;
-                    if chat.read(cx).mode != PaneMode::ChatWindow {
-                        return None;
-                    }
-                    Some(chat.update(cx, |chat, cx| chat.window_panes(window, cx)))
-                }
+            let main = root.read(cx).view().clone().downcast::<MainView>().ok()?;
+            let Some(chat) = main.read(cx).hosted.clone() else {
+                return Some(main);
+            };
+            if chat.read(cx).mode != PaneMode::ChatWindow {
+                return None;
             }
+            Some(chat.update(cx, |chat, cx| chat.window_panes(window, cx)))
         })
         .ok()
         .flatten()
@@ -619,12 +581,9 @@ fn open_settings_now(
     section: Option<state::CustomizeSection>,
     cx: &mut App,
 ) {
-    let mut windows = cx.windows();
-    for first in [session::main_window(cx), cx.active_window()]
-        .into_iter()
-        .flatten()
-    {
-        if let Some(ix) = windows.iter().position(|w| *w == first) {
+    let mut windows = recent_windows(cx);
+    if let Some(active) = cx.active_window() {
+        if let Some(ix) = windows.iter().position(|w| *w == active) {
             let window = windows.remove(ix);
             windows.insert(0, window);
         }
@@ -720,9 +679,7 @@ pub fn open_ai_window(mode: PaneMode, cx: &mut App) -> Result<AnyWindowHandle> {
         icon: window_icon(),
         ..crate::window_base()
     };
-    let (handle, _) = gpui_kit::open_window(options, cx, |window, cx| {
-        cx.new(|cx| AiPane::new(mode, None, window, cx))
-    })?;
+    let (handle, _) = gpui_kit::open_window(options, cx, |window, cx| hosting(mode, window, cx))?;
     let kind = match mode {
         PaneMode::ShellWindow => on_top::Kind::Shell,
         _ => on_top::Kind::Chat,
@@ -730,6 +687,23 @@ pub fn open_ai_window(mode: PaneMode, cx: &mut App) -> Result<AnyWindowHandle> {
     on_top::opened(handle, kind, None, cx);
     profile_icon::opened(handle, cx);
     Ok(handle)
+}
+
+fn hosting(mode: PaneMode, window: &mut Window, cx: &mut App) -> Entity<MainView> {
+    let pane = cx.new(|cx| {
+        let mut pane = AiPane::new(mode, None, window, cx);
+        pane.hosted = true;
+        pane
+    });
+    cx.new(|cx| MainView::hosting(pane, window, cx))
+}
+
+pub fn window_pane(window: &Window, cx: &App) -> Option<Entity<AiPane>> {
+    window
+        .root::<gpui_kit::base::Root>()
+        .flatten()
+        .and_then(|root| root.read(cx).view().clone().downcast::<MainView>().ok())
+        .and_then(|main| main.read(cx).hosted.clone())
 }
 
 pub fn open_threads(chat: &str, cx: &mut App) -> Result<()> {
@@ -775,7 +749,7 @@ pub(crate) fn open_threads_in(chat: &str, elsewhere: bool, cx: &mut App) -> Resu
         ..crate::window_base()
     };
     let (handle, _) = gpui_kit::open_window(options, cx, |window, cx| {
-        cx.new(|cx| AiPane::new(PaneMode::Threads, None, window, cx))
+        hosting(PaneMode::Threads, window, cx)
     })?;
     let at = ipc::win_ref(handle, cx);
     session.update(cx, |s, cx| s.set_threads_window(Some(at), cx));

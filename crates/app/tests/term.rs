@@ -1642,18 +1642,14 @@ fn an_agent_conversation_resumes_in_its_folder_and_again_after_a_restart(cx: &mu
         })
     });
     let id = opened.expect("わが国全土にわたつて自由のもたらす恵沢を確保し");
+    let resumed = |l: &str| l.ends_with("--resume q7xk2mvp") && !l.contains("echo");
     assert_eq!(terms(cx, |t| t.active), Some(id));
     wait(
         cx,
         "ここに主権が国民に存することを宣言し",
         |t| {
-            t.active_tab().is_some_and(|tab| {
-                tab.terminal
-                    .snapshot()
-                    .text()
-                    .lines()
-                    .any(|l| l == "--resume q7xk2mvp")
-            })
+            t.active_tab()
+                .is_some_and(|tab| tab.terminal.snapshot().text().lines().any(resumed))
         },
     );
     ui(cx, window, |_, _| {});
@@ -1670,15 +1666,7 @@ fn an_agent_conversation_resumes_in_its_folder_and_again_after_a_restart(cx: &mu
     ui(cx, window, |window, cx| window.click("term-restart", cx));
     wait(cx, "そもそも国政は", |t| {
         t.tab(id).is_some_and(|tab| {
-            tab.exit.is_none()
-                && tab
-                    .terminal
-                    .snapshot()
-                    .text()
-                    .lines()
-                    .filter(|l| *l == "--resume q7xk2mvp")
-                    .count()
-                    >= 1
+            tab.exit.is_none() && tab.terminal.snapshot().text().lines().any(resumed)
         })
     });
 }

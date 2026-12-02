@@ -31,7 +31,7 @@
 | タスク・ワークスペースを落として添える | #59 #161 #379 | どこでも | `a_task_dropped_on_the_chat_is_attached`、`a_workspace_dropped_on_the_chat_is_attached`、`workspaces_and_tasks_are_dropped_on_bots_in_panes_and_other_windows` |
 | 貼ったタスク・ワークスペースのリンクを添える | #95 #161 | どこでも | `a_pasted_task_link_is_attached`、`a_workspace_is_attached_from_the_menu_or_a_pasted_link`、`workspace_links_attach_without_a_limit` |
 | 貼ったコメントのリンクを添える（本文・書いた人・時刻・所属のタスクを渡す） | #394 | どこでも | `every_place_attaches_a_pasted_comment_link_here`、`a_copied_comment_link_is_attached_and_opens_the_comment` |
-| 返事のタスク・issue・PR をチップにし、押すとタスクを開く | #278 #377 | どこでも | `a_task_in_a_reply_is_a_chip_that_opens_the_task`、`issues_and_prs_in_a_reply_are_chips_that_open_the_task`、`a_task_chip_in_a_chat_window_opens_the_task_in_the_main_window`、`refs_open_the_task_that_has_them` |
+| 返事のタスク・issue・PR をチップにし、押すとそのウィンドウでタスクを開く（詳細のメニューの分割・タブはそのウィンドウのペインに出す。ワークスペースのチップは、いちばん最近使ったタスクの画面のウィンドウで開き、なければ新しく開く） | #278 #377 | どこでも | `a_task_in_a_reply_is_a_chip_that_opens_the_task`、`issues_and_prs_in_a_reply_are_chips_that_open_the_task`、`a_task_chip_in_a_chat_window_opens_the_task_in_that_window`、`a_workspace_chip_in_a_chat_window_opens_the_workspace_in_a_task_window`、`refs_open_the_task_that_has_them` |
 | 選択肢をボタンで出す（返事のすぐ後ろ） | #238 #265 #365 #381 | どこでも | `the_bot_offers_choices_as_buttons`、`choices_come_after_the_tool_results_and_the_reply`、`choices_cannot_come_without_a_reply`、`choices_only_follow_a_reply` |
 | 並列の行は頼んだ bot の会話にだけ出す | #310 #378 | どこでも | `the_parallel_row_shows_only_the_bot_that_asked`、`a_parallel_chat_shows_only_with_the_bot_that_started_it`、`the_work_of_a_bot_shows_only_in_its_own_panes` |
 | 自動の実行と失敗の行はメインの bot の会話にだけ出す | #378 | どこでも | `the_work_of_a_bot_shows_only_in_its_own_panes`、`automatic_runs_stay_out_of_the_chat`、`a_failed_run_stays_until_it_is_dismissed` |
@@ -189,8 +189,9 @@
 | タスクの詳細を「…」からペイン・タブ・別のウィンドウに出す | — | 詳細、ペイン、別 | `the_task_detail_moves_to_a_pane_or_a_window` |
 | 前に閉じたときの画面に戻す | #25 #290 | どこでも | `the_last_screen_comes_back_after_a_restart`、`the_screen_state_is_saved_in_batches` |
 | ウィンドウの変更をほかのウィンドウにも出す | #1 | 別 | `windows_share_changes` |
-| メインを閉じたら全部閉じる・最小化を一緒に | #81 #94 | 別 | `closing_main_window_closes_the_others`、`windows_minimized_with_the_main_window_come_back_together` |
-| 別ウィンドウの位置と一緒に閉じたウィンドウを戻す | #19 #89 | 別 | `windows_closed_with_the_main_window_are_remembered`、`chat_and_shell_detach_into_their_own_windows` |
+| メインのウィンドウはない。どのウィンドウを閉じてもほかは開いたまま、最後のウィンドウを閉じたらアプリが終わる（最小化もそのウィンドウだけ） | — | 窓、別 | `the_app_ends_when_its_last_window_closes`、`the_app_ends_after_the_last_window_of_every_process` |
+| どのウィンドウにも同じヘッダー（テーマ・分割・bots・更新・通知・プロファイル・設定・最前面）とロックの画面を出し、設定や通知はそのウィンドウの中で開く（bots・並列の会話・シェルのウィンドウも根はタスクの画面と同じ部品） | — | 窓、別 | `every_window_has_the_header_and_opens_settings_in_itself`、`a_locked_bots_window_unlocks_by_itself` |
+| 別ウィンドウの位置と、終了したときに開いていたウィンドウを戻す | #19 #89 | 別 | `windows_open_at_quit_are_remembered`、`chat_and_shell_detach_into_their_own_windows` |
 | 上のバーの右クリックのメニュー・ロック・最前面 | #144 #200 | どこでも | `header_menu_locks_the_app`、`header_menu_keeps_the_window_on_top`、`the_ai_keeps_windows_on_top` |
 | キー操作の一覧（Ctrl+?） | #213 | どこでも | `keys_help_opens_with_ctrl_question`、`keys_help_opens_in_the_timer_window`、`settings_search_has_every_key` |
 | 動いた所だけ描き直す | #371 | どこでも | `hovering_redraws_only_that_part`、`a_moving_part_draws_only_itself` |
@@ -203,9 +204,9 @@
 | 別のプロセスのウィンドウのダウンロード（一覧は親が持ち、どのウィンドウのツールバーにも同じ一覧が出る。見た・消した・PDF に保存したものも同じ一覧に入る） | — | 窓、別 | `downloads_in_another_process_window_join_the_same_list` |
 | 別のプロセスのウィンドウの連携の設定（CalDAV の追加・同期の状態・外す、自動アップデートの切り替えと「更新」、リマインダーとの連携、MCP の HTTP の開始・停止。同期・アップデートの入れ替え・HTTP のサーバーは親だけで動かし、子は親の状態を写して操作を親へ送る。失敗はどのウィンドウにも出る） | — | 窓、別 | `caldav_works_from_another_process_window`、`auto_update_works_from_another_process_window`、`reminders_work_from_another_process_window`、`mcp_http_runs_in_the_app_from_another_process_window` |
 | シェルだけのウィンドウを別のプロセスで開く（シェルの場所はそのウィンドウを指し、ターミナルとブラウザのタブはそのプロセスで描く） | — | 窓、別 | `a_shell_window_opens_in_another_process`、`every_window_survives_the_command_line` |
-| 追加のタスクの画面のウィンドウ・別ウィンドウに出したペインを別のプロセスで開く（画面の状態は親が受け取って保存し、次の起動で戻す。子のウィンドウの「終了」はアプリ全体を終わらせ、メインと一緒に最小化する。OS の通知は親だけが出す） | — | 窓、別 | `a_main_window_in_another_process_is_saved_by_the_parent`、`only_the_parent_delivers_os_notices`、`every_window_survives_the_command_line` |
+| 追加のタスクの画面のウィンドウ・別ウィンドウに出したペインを別のプロセスで開く（画面の状態は親が受け取って保存し、次の起動で戻す。子のウィンドウの「終了」はアプリ全体を終わらせる。OS の通知は親だけが出す） | — | 窓、別 | `a_main_window_in_another_process_is_saved_by_the_parent`、`only_the_parent_delivers_os_notices`、`every_window_survives_the_command_line` |
 | 別のプロセスのウィンドウへのドラッグ（タスクとペインのタブを、ほかのプロセスのウィンドウへ落とせる。動かしている間はそのウィンドウに落とし先を出し、重なっていれば最後に手前に出したウィンドウを選ぶ） | — | 窓、別 | `tasks_are_dragged_to_a_window_of_another_process`、`pane_tabs_are_dropped_on_a_window_of_another_process` |
-| 別のプロセスのウィンドウからリンクを開く（ページはすでに開いているシェルだけのウィンドウに出してそのウィンドウを手前に出し、なければメインのウィンドウのシェルの場所に出す。タスク・コメント・添付・ワークスペースのリンクはメインのウィンドウで開いて手前に出す） | — | 窓、別 | `a_link_opens_in_the_shell_window_already_open_in_another_process`、`a_link_in_a_bots_window_of_another_process_opens_in_the_main_window`、`a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_the_main_window` |
+| 別のプロセスのウィンドウからリンクを開く（ページはすでに開いているシェルだけのウィンドウに出してそのウィンドウを手前に出し、なければいちばん最近使ったタスクの画面のウィンドウのシェルの場所に出す。タスク・コメント・添付・ワークスペースのリンクは、リンクを押したウィンドウで開く） | — | 窓、別 | `a_link_opens_in_the_shell_window_already_open_in_another_process`、`a_link_in_a_bots_window_of_another_process_opens_in_the_shell_of_a_task_window`、`a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_that_window` |
 | 別のプロセスのウィンドウへの AI の画面の操作（いちばん最近使ったタスクの画面のウィンドウが別のプロセスにあれば、そのプロセスで画面のツールを動かして答える） | — | 窓、別 | `ai_view_tools_run_in_the_last_used_window_of_another_process` |
 | ほかのプロセスが止まっても待たない（片方のプロセスが重い仕事で止まっている間も、もう片方のウィンドウは操作でき、描き続ける。動き出すと、その間の変化が届く） | — | 窓、別 | `a_window_does_not_wait_for_a_stuck_process` |
 | 別のプロセスのウィンドウの bot のターミナル（出力が続く間は足した行だけを送り、古い行を消しても持ち主と同じ行になる） | — | 窓、別 | `a_mirror_shell_keeps_up_with_long_output` |

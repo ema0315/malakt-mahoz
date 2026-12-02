@@ -1178,11 +1178,8 @@ fn bots_window_panes(
 ) -> (Entity<AiPane>, Option<Entity<MainView>>) {
     ui(cx, window, |_, _| {});
     cx.update_window(window, |_, window, cx| {
-        let chat: Entity<AiPane> = window
-            .root::<gpui_kit::base::Root>()
-            .flatten()
-            .and_then(|root| root.read(cx).view().clone().downcast().ok())
-            .expect("bots のウィンドウ");
+        let chat: Entity<AiPane> =
+            malakt_mahoz::window_pane(window, cx).expect("bots のウィンドウ");
         let panes = chat.read(cx).panes();
         (chat, panes)
     })

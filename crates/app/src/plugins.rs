@@ -1334,14 +1334,14 @@ pub fn run_from_ai(
         }
         (None, None) => return Err("task_id か workspace_id が必要です".into()),
     };
-    let (window, view) = crate::ai_tools::target(cx).ok_or("メインのウィンドウが開いていません")?;
+    let (window, view) = crate::ai_tools::target(cx).ok_or("タスクのウィンドウが開いていません")?;
     window
         .update(cx, |_, _, cx| {
             view.update(cx, |this, cx| {
                 this.start_plugin_command(&plugin, &command, target, true, cx)
             })
         })
-        .map_err(|_| "メインのウィンドウが閉じられました".to_owned())?
+        .map_err(|_| "タスクのウィンドウが閉じられました".to_owned())?
 }
 
 pub fn tool_defs(cx: &App) -> Vec<malakt_ai::wire::ToolDef> {
@@ -1398,7 +1398,7 @@ pub fn run_tool_from_ai(
 ) -> Result<async_channel::Receiver<Result<String, String>>, String> {
     let (plugin, tool, _) =
         plugin_tool(name, cx).ok_or_else(|| format!("{name} というツールはありません"))?;
-    let (window, view) = crate::ai_tools::target(cx).ok_or("メインのウィンドウが開いていません")?;
+    let (window, view) = crate::ai_tools::target(cx).ok_or("タスクのウィンドウが開いていません")?;
     let args = args.clone();
     window
         .update(cx, |_, _, cx| {
@@ -1408,7 +1408,7 @@ pub fn run_tool_from_ai(
                 this.launch_plugin(&plugin, malakt_plugins::EXPORT_TOOL, input, false, cx)
             })
         })
-        .map_err(|_| "メインのウィンドウが閉じられました".to_owned())?
+        .map_err(|_| "タスクのウィンドウが閉じられました".to_owned())?
 }
 
 pub fn outcome_json(outcome: &Outcome) -> String {

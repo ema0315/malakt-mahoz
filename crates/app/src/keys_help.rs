@@ -395,7 +395,14 @@ fn main_view(window: &Window, cx: &App) -> Option<Entity<crate::state::MainView>
     window
         .root::<gpui_kit::base::Root>()
         .flatten()
-        .and_then(|root| root.read(cx).view().clone().downcast().ok())
+        .and_then(|root| {
+            root.read(cx)
+                .view()
+                .clone()
+                .downcast::<crate::state::MainView>()
+                .ok()
+        })
+        .filter(|main| main.read(cx).hosted.is_none())
 }
 
 pub fn open_from_menu(window: &Window, cx: &mut App) {

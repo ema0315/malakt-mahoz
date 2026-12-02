@@ -1,0 +1,18 @@
+#!/bin/sh
+set -e
+label=$1
+shift
+text=$(sed '/^# -\{24\} >8 -\{24\}$/,$d' | git stripspace "$@")
+[ -n "$text" ] || exit 0
+first=$(printf '%s\n' "$text" | head -n 1)
+rest=$(printf '%s\n' "$text" | sed 1d)
+if [ -n "$rest" ]; then
+  echo "$label: コミットメッセージは 1 行だけにしてください。2 行目からを消してください。" >&2
+  printf '%s\n' "$rest" | sed '/^$/d; s/^/  /' >&2
+  exit 1
+fi
+if printf '%s\n' "$first" | grep -qE '^(・|[-*+]|[0-9]+[.)])([[:space:]]|　)| - '; then
+  echo "$label: コミットメッセージを「- 」などの箇条書きで区切らず、1 つの文にしてください。" >&2
+  printf '  %s\n' "$first" >&2
+  exit 1
+fi
