@@ -437,6 +437,36 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn turning_it_off_drops_the_version_already_fetched(cx: &mut TestAppContext) {
+        start(cx);
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("w5kc9nqe");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("payload"), b"x7pq").unwrap();
+        let staged = Staged {
+            version: "0.2.0".into(),
+            payload: dir.join("payload"),
+            dir: dir.clone(),
+        };
+        cx.update(|cx| {
+            cx.set_global(Updater {
+                available: true,
+                check: Arc::new(move |_| Ok(Some(staged.clone()))),
+                install: Arc::new(|_| Ok(())),
+            });
+            super::check_now(cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(ready_version(cx).as_deref(), Some("0.2.0")));
+        cx.update(|cx| super::set_enabled(false, cx)).unwrap();
+        cx.update(|cx| {
+            assert_eq!(ready_version(cx), None);
+            assert_eq!(menu_label(cx), Some("自動アップデートを有効にする"));
+        });
+        assert!(!dir.exists());
+    }
+
+    #[gpui_kit::test]
     fn install_and_restart_installs_the_ready_version_and_restarts(cx: &mut TestAppContext) {
         start(cx);
         let root = tempfile::tempdir().unwrap();

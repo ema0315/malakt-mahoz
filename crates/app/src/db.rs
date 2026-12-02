@@ -485,6 +485,28 @@ mod tests {
         cx.update(|cx| assert!(crate::on_top::saved(crate::on_top::Kind::Pomodoro, cx)));
     }
 
+    #[gpui_kit::test]
+    fn the_watch_redraws_when_a_due_alert_comes_and_not_otherwise(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(|cx| crate::init(Store::open_in_memory().unwrap(), cx));
+        cx.update(super::watch);
+        cx.run_until_parked();
+        let notified = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = notified.clone();
+        let _watch =
+            cx.update(|cx| cx.observe(&super::shared(cx), move |_, _| count.set(count.get() + 1)));
+        cx.executor().advance_clock(super::WATCH_EVERY);
+        cx.run_until_parked();
+        assert_eq!(notified.get(), 0);
+        cx.update(|cx| {
+            super::shared(cx).update(cx, |db, _| db.next_alert = Some(super::unix_now()))
+        });
+        cx.executor().advance_clock(super::WATCH_EVERY);
+        cx.run_until_parked();
+        assert!(notified.get() > 0);
+    }
+
     #[test]
     fn the_open_mark_follows_the_lock() {
         let dir = tempfile::tempdir().unwrap();
