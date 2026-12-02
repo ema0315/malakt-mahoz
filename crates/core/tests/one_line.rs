@@ -52,7 +52,7 @@ fn commit_msg(message: &str) -> Option<String> {
 fn a_one_line_message_is_committed() {
     assert_eq!(commit_msg("q7xk2mvp\n"), None);
     assert_eq!(
-        commit_msg("日本国民は、正当に選挙された国会における代表者を通じて行動し\n"),
+        commit_msg("たから別段、種族であったそうだこの書生というのは時々我々を捕\n"),
         None
     );
 }

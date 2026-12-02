@@ -11655,7 +11655,7 @@ mod tests {
     fn endless_output_keeps_the_head_and_the_tail() {
         let mut output = Output::default();
         output.push("session id: q7xk2mvp", true);
-        let line = "y9fz3wqd本国民".repeat(64);
+        let line = "y9fz3wqdある名".repeat(64);
         let lines = MAX_OUTPUT_BYTES / line.len() * 3;
         for n in 0..lines {
             output.push(&line, n % 2 == 0);
@@ -11689,28 +11689,28 @@ mod tests {
     #[test]
     fn choices_only_follow_a_reply() {
         let tool = || Item::Tool {
-            summary: "タスクを検索: に諸".into(),
+            summary: "タスクを検索: もな".into(),
             state: ToolState::Done,
         };
         let reply = |t: &str| Item::Assistant(t.into());
         let choices = || Item::Choices(vec!["はい".into(), "いいえ".into()]);
         let after = |items: Vec<Item>| choices_follow_reply(&items, items.len());
         assert!(after(vec![
-            Item::User("の代表者？".into()),
+            Item::User("かりであ？".into()),
             reply("どちらにしますか。")
         ]));
         assert!(after(vec![tool(), reply("結果です。どちらにしますか。")]));
         assert!(!after(vec![
-            Item::User("粛な信託によるも？".into()),
+            Item::User("浮いた時ばかりは？".into()),
             tool()
         ]));
-        assert!(!after(vec![Item::User("粛な信託によるも？".into())]));
-        assert!(!after(vec![reply("ここに主権。"), tool()]));
+        assert!(!after(vec![Item::User("浮いた時ばかりは？".into())]));
+        assert!(!after(vec![reply("いた事だけ。"), tool()]));
         assert!(!after(vec![reply("  \n")]));
         assert!(!after(vec![reply("どちらにしますか。"), choices()]));
         assert!(!after(vec![
-            reply("享受するこれは人"),
-            Item::Notice("由のもたら".into())
+            reply("で聞くとそれは書"),
+            Item::Notice("ニャー泣い".into())
         ]));
         assert!(!after(Vec::new()));
         let items = vec![reply("どちらにしますか。"), choices(), tool(), choices()];
@@ -11746,16 +11746,16 @@ mod tests {
         for text in [
             "",
             "↑",
-            "された国会における代表者を",
-            "はかかる原理",
-            "この憲法はかかる原理",
+            "じめした所でニャーニャー泣",
+            "捕えて煮て食",
+            "々我々を捕えて煮て食",
             "前のタスクの続きをして",
             "さっきのタスクを完了にして",
-            "由のもたらす恵沢を確、を深く自覚するのであつて平和を愛する諸国民、期限も明日にして",
-            "国会における代表者を通じて行動しわ",
-            "を行使しその福利は国民がこ",
-            "の安全と生存を保持しよう",
-            "を念願し人間相互の関係",
+            "一番獰悪な種族であっ、たばかりである吾輩は猫である名前はまだ無い、期限も明日にして",
+            "て人間というものを見たしかもあとで",
+            "という話であるしかしその当",
+            "いた時ばかりは何だかフワ",
+            "られてぷうわりと浮いた",
         ] {
             assert_eq!(reroute(text), None, "{text}");
         }
@@ -11782,10 +11782,10 @@ mod tests {
         for text in [
             "",
             "！",
-            "意したわれらは平和を維持",
-            "国全土にわ",
+            "う考もなかったから別段恐",
+            "る吾輩はこ",
             "待って、期限は明日にして",
-            "国民は恒久の平和を念願し人間相互",
+            "あったそうだこの書生というのは時",
             "ちょっと",
             "stop the timer",
         ] {
@@ -11795,7 +11795,7 @@ mod tests {
 
     #[test]
     fn cursor_runs_in_ask_mode_and_hides_the_prompt_and_key() {
-        let spec = cursor_spec("gpt-x", "secret-key", "のないや".into()).unwrap();
+        let spec = cursor_spec("gpt-x", "secret-key", "の当時は".into()).unwrap();
         assert_eq!(spec.program, "agent");
         assert_eq!(
             spec.args,
@@ -11807,11 +11807,11 @@ mod tests {
                 "ask",
                 "--model",
                 "gpt-x",
-                "のないや"
+                "の当時は"
             ]
         );
         assert!(spec.display.contains("会話 4 文字"));
-        assert!(!spec.display.contains("のないや"));
+        assert!(!spec.display.contains("の当時は"));
         assert!(!spec.display.contains("secret-key"));
         assert!(spec
             .env

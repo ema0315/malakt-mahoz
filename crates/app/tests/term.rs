@@ -97,7 +97,7 @@ fn terms<R>(cx: &mut TestAppContext, f: impl FnOnce(&Terms) -> R) -> R {
 fn screen(cx: &mut TestAppContext) -> Snapshot {
     terms(cx, |t| {
         t.active_tab()
-            .expect("相互の関係を支配する")
+            .expect("時は何という考もなか")
             .terminal
             .snapshot()
     })
@@ -118,7 +118,7 @@ fn wait(cx: &mut TestAppContext, what: &str, f: impl Fn(&Terms) -> bool) {
     let shown = terms(cx, |t| {
         t.active_tab().map(|tab| tab.terminal.snapshot().text())
     });
-    panic!("の代表者がこれを行使しそ: {what}\n画面:\n{shown:?}");
+    panic!("輩は猫である名前はまだ無: {what}\n画面:\n{shown:?}");
 }
 
 #[cfg(target_os = "macos")]
@@ -182,8 +182,8 @@ fn a_terminal_opens_and_runs_what_is_typed(cx: &mut TestAppContext) {
         assert!(window.try_find("ai-shell-prompt").is_none());
     });
     wait_text(cx, "$");
-    run(cx, window, "echo sum-$((40+2)) れを行 ok");
-    wait_text(cx, "sum-42 れを行 ok");
+    run(cx, window, "echo sum-$((40+2)) 憶して ok");
+    wait_text(cx, "sum-42 憶して ok");
 }
 
 #[gpui_kit::test]
@@ -202,7 +202,7 @@ fn keys_go_to_the_program_not_to_the_app(cx: &mut TestAppContext) {
         window.press("up", cx);
         window.press("ctrl-j", cx);
     });
-    cx.update(|cx| assert!(view.read(cx).ai_open, "Ctrl+J のために諸国民との協"));
+    cx.update(|cx| assert!(view.read(cx).ai_open, "Ctrl+J と浮いた時ばかりは何"));
     ui(cx, window, |window, _| {
         assert!(window.find("term-screen").visible());
     });
@@ -233,7 +233,7 @@ fn a_full_screen_program_takes_the_screen_and_gives_it_back(cx: &mut TestAppCont
         window,
         r"printf '\033[?1049h\033[2J\033[H\033[38;2;255;128;0mTUI\033[0m'; read x; printf '\033[?1049l'",
     );
-    wait(cx, "て自由の", |t| {
+    wait(cx, "だ無いど", |t| {
         t.active_tab().is_some_and(|tab| tab.terminal.alt_screen())
     });
     let shown = screen(cx);
@@ -266,7 +266,7 @@ fn quitting_ends_what_runs_in_the_terminals(cx: &mut TestAppContext) {
         if text.ends_with('\n') {
             break text.trim().to_owned();
         }
-        assert!(started.elapsed().as_secs() < 10, "代表者を通じて行動しわ");
+        assert!(started.elapsed().as_secs() < 10, "何という考もなかったか");
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
     let alive = || {
@@ -279,7 +279,7 @@ fn quitting_ends_what_runs_in_the_terminals(cx: &mut TestAppContext) {
     assert_eq!(terms(cx, |t| t.active), None);
     let started = std::time::Instant::now();
     while alive() {
-        assert!(started.elapsed().as_secs() < 10, "れに反する一切の憲法法");
+        assert!(started.elapsed().as_secs() < 10, "その当時は何という考も");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
@@ -347,7 +347,7 @@ fn shells_are_chosen_and_tabs_switch_and_close(cx: &mut TestAppContext) {
             cx,
         )
     });
-    assert_eq!(terms(cx, |t| t.active), Some(3), "に諸国民との協和による");
+    assert_eq!(terms(cx, |t| t.active), Some(3), "である名前はまだ無いど");
 }
 
 #[gpui_kit::test]
@@ -355,7 +355,7 @@ fn a_failed_shell_stays_and_a_finished_one_closes(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
     open_terminal(cx, window);
     run(cx, window, "echo last-words; exit 3");
-    wait(cx, "確定するそもそも", |t| {
+    wait(cx, "無いどこで生れた", |t| {
         t.tabs[0].exit == Some(Some(3))
     });
     ui(cx, window, |window, _| {
@@ -403,13 +403,13 @@ fn a_shell_that_cannot_start_is_reported(cx: &mut TestAppContext) {
     });
     open_shell(cx, window);
     ui(cx, window, |window, cx| window.click("term-new", cx));
-    wait(cx, "権が国民に", |t| {
+    wait(cx, "は記憶して", |t| {
         t.error.is_some() || t.tabs.first().is_some_and(|tab| tab.exit.is_some())
     });
     ui(cx, window, |window, _| {
         let reported =
             window.try_find("term-error").is_some() || window.try_find("term-exit").is_some();
-        assert!(reported, "は人類普遍の原理");
+        assert!(reported, "も薄暗いじめじめ");
     });
 }
 
@@ -422,7 +422,7 @@ fn a_task_opens_a_terminal_with_its_folder_and_context(cx: &mut TestAppContext) 
         db::shared(cx).update(cx, |db, cx| {
             let workspace = db.store.create_workspace(None, "仕事").unwrap();
             let draft = TaskDraft {
-                title: "協和による".into(),
+                title: "いじめじめ".into(),
                 ..Default::default()
             };
             let task = db.store.create_task(Some(&workspace.id), &draft).unwrap();
@@ -445,7 +445,7 @@ fn a_task_opens_a_terminal_with_its_folder_and_context(cx: &mut TestAppContext) 
             .read(cx)
             .error
             .clone()
-            .expect("も国政は国民の厳粛な信託に");
+            .expect("しいとも思わなかったただ彼");
         assert_eq!(
             error.to_string(),
             "フォルダーが見つかりません: /no/such/folder"
@@ -476,7 +476,7 @@ fn a_task_opens_a_terminal_with_its_folder_and_context(cx: &mut TestAppContext) 
         assert!(view.read(cx).ai_open);
         assert_eq!(ai::shared(cx).read(cx).shell_place, ShellPlace::Docked);
     });
-    assert_eq!(terms(cx, |t| t.tabs[0].label().to_string()), "協和による");
+    assert_eq!(terms(cx, |t| t.tabs[0].label().to_string()), "いじめじめ");
     wait_text(cx, "$");
     ui(cx, window, |window, _| {
         assert!(window.find("term-screen").visible());
@@ -492,7 +492,7 @@ fn a_task_opens_a_terminal_with_its_folder_and_context(cx: &mut TestAppContext) 
         .unwrap()
         .to_string_lossy()
         .to_string();
-    wait_text(cx, &format!("[協和による][仕事][{task}]"));
+    wait_text(cx, &format!("[いじめじめ][仕事][{task}]"));
     assert!(screen(cx).text().contains(&name));
 }
 
@@ -516,7 +516,7 @@ fn the_terminal_follows_the_size_of_its_place(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(
             window.try_find("ai-chat").is_none(),
-            "ものであつてその権威は国"
+            "の書生というのは時々我々"
         );
     });
     let after = screen(cx);
@@ -536,7 +536,7 @@ fn text_is_selected_copied_pasted_and_scrolled(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
     open_terminal(cx, window);
     run(cx, window, "clear; echo copy-me-please");
-    wait(cx, "よつ", |t| {
+    wait(cx, "そう", |t| {
         t.active_tab()
             .is_some_and(|tab| tab.terminal.snapshot().line(0) == "copy-me-please")
     });
@@ -598,15 +598,15 @@ fn the_scrollbar_moves_through_the_output(cx: &mut TestAppContext) {
     wait_text(cx, "row199");
     ui(cx, window, |_, _| {});
     let history = screen(cx).history;
-    assert!(history > 0, "政府の行為によつ");
+    assert!(history > 0, "生れたかとんと見");
     assert_eq!(screen(cx).offset, 0);
     let bar = gpui_kit::VisualTestContext::from_window(window, cx)
         .debug_bounds("scrollbar-term")
-        .expect("保持しようと決意した");
+        .expect("ャーニャー泣いていた");
     let area = cx
         .update_window(window, |_, window, _| window.find("term-screen").bounds())
         .unwrap();
-    assert!(area.contains(&bar.center()), "憲法法令及び詔勅を排除する日");
+    assert!(area.contains(&bar.center()), "別段恐ろしいとも思わなかった");
     let x = bar.right() - px(6.);
     ui(cx, window, |window, cx| {
         window.drag(
@@ -616,7 +616,7 @@ fn the_scrollbar_moves_through_the_output(cx: &mut TestAppContext) {
         );
     });
     let top = screen(cx);
-    assert_eq!(top.offset, top.history, "つてその権威は国民に由");
+    assert_eq!(top.offset, top.history, "何という考もなかったか");
     assert!(top.text().contains("row0"));
     ui(cx, window, |window, cx| {
         window.drag(
@@ -643,11 +643,11 @@ fn a_new_shell_starts_at_the_size_of_its_place(cx: &mut TestAppContext) {
         })
     });
     open_shell(cx, window);
-    let (cols, rows) = terms(cx, |t| t.place).expect("切の憲法法令及び");
+    let (cols, rows) = terms(cx, |t| t.place).expect("ったただ彼の掌に");
     assert_ne!(
         (cols, rows),
         (80, 24),
-        "る一切の憲法法令及び詔勅を、標準の 80x24 てその権威は国民に"
+        "なかったただ彼の掌に載せら、標準の 80x24 吾輩はここで始めて"
     );
     ui(cx, window, |window, cx| window.click("ai-toggle", cx));
     cx.update(|cx| {
@@ -670,7 +670,7 @@ fn dropped_files_are_typed_as_paths(cx: &mut TestAppContext) {
 
     ui(cx, window, |window, cx| window.input("cat ", cx));
     let pane = cx.update(|cx| {
-        let pane = view.read(cx).ai_pane.clone().expect("人類普遍の原理であり");
+        let pane = view.read(cx).ai_pane.clone().expect("間というものを見たし");
         pane.read(cx).term_pane()
     });
     ui(cx, window, |window, cx| {
@@ -699,7 +699,7 @@ fn the_mcp_button_types_the_command_and_registers_cursor(cx: &mut TestAppContext
         window.press("down", cx);
         window.press("enter", cx);
     });
-    wait(cx, "た国会における", |t| {
+    wait(cx, "いる吾輩はここ", |t| {
         t.active_tab().is_some_and(|tab| {
             tab.terminal
                 .snapshot()
@@ -726,7 +726,7 @@ fn the_mcp_button_types_the_command_and_registers_cursor(cx: &mut TestAppContext
         });
     };
     pick_cursor(cx);
-    wait(cx, "Cursor 信義に信頼し", |t| t.error.is_some());
+    wait(cx, "Cursor した感じがあ", |t| t.error.is_some());
     assert_eq!(
         terms(cx, |t| t.error.clone()).unwrap().to_string(),
         "Cursor のフォルダー（~/.cursor）が見つかりません。"
@@ -734,7 +734,7 @@ fn the_mcp_button_types_the_command_and_registers_cursor(cx: &mut TestAppContext
 
     std::fs::create_dir(home.path().join(".cursor")).unwrap();
     pick_cursor(cx);
-    wait(cx, "果とわが国全", |t| t.notice.is_some());
+    wait(cx, "は記憶してい", |t| t.notice.is_some());
     assert_eq!(
         terms(cx, |t| t.notice.clone()).unwrap().to_string(),
         "Cursor に登録しました。"
@@ -748,7 +748,7 @@ fn the_mcp_button_types_the_command_and_registers_cursor(cx: &mut TestAppContext
     assert!(terms(cx, |t| t.notice.is_none() && t.error.is_none()));
 
     pick_cursor(cx);
-    wait(cx, "することを宣言し", |t| t.notice.is_some());
+    wait(cx, "生れたかとんと見", |t| t.notice.is_some());
     cx.executor().advance_clock(malakt_mahoz::NOTICE_LIFE);
     cx.run_until_parked();
     assert!(terms(cx, |t| t.notice_closing && t.notice.is_some()));
@@ -758,7 +758,7 @@ fn the_mcp_button_types_the_command_and_registers_cursor(cx: &mut TestAppContext
 
     std::fs::remove_dir_all(home.path().join(".cursor")).unwrap();
     pick_cursor(cx);
-    wait(cx, "Cursor 信義に信頼し", |t| t.error.is_some());
+    wait(cx, "Cursor した感じがあ", |t| t.error.is_some());
     cx.executor()
         .advance_clock(malakt_mahoz::NOTICE_LIFE - std::time::Duration::from_secs(1));
     cx.run_until_parked();
@@ -781,7 +781,7 @@ fn clicks_reach_a_program_that_asks_for_the_mouse(cx: &mut TestAppContext) {
         window,
         r"printf '\033[?1000h\033[?1006h'; stty raw -echo; dd bs=1 count=9 2>/dev/null | od -An -c; stty sane; printf '\033[?1000l'",
     );
-    wait(cx, "に諸国民との協和", |t| {
+    wait(cx, "ばかりである吾輩", |t| {
         t.active_tab().is_some_and(|tab| tab.terminal.mouse_mode())
     });
     ui(cx, window, |window, cx| {
@@ -796,7 +796,7 @@ fn clicks_reach_a_program_that_asks_for_the_mouse(cx: &mut TestAppContext) {
     assert_eq!(
         terms(cx, |t| t.active_tab().unwrap().terminal.selected_text()),
         None,
-        "保し政府の行為によつて"
+        "時は何という考もなかっ"
     );
 }
 
@@ -810,8 +810,8 @@ fn the_terminal_keeps_running_in_its_own_window(cx: &mut TestAppContext) {
     let shell_window = match cx.update(|cx| ai::shared(cx).read(cx).shell_place) {
         ShellPlace::Window(handle) => cx
             .update(|cx| malakt_mahoz::ipc::local_window(handle, cx))
-            .expect("ことを宣言しこの憲法を確定する"),
-        other => panic!("することを宣言しこの憲法を: {other:?}"),
+            .expect("しかもあとで聞くとそれは書生と"),
+        other => panic!("した感じがあったばかりであ: {other:?}"),
     };
     ui(cx, shell_window, |window, cx| {
         assert!(window.find("term-screen").visible());
@@ -843,8 +843,8 @@ fn the_shell_window_is_named_after_its_tab_and_tabs_close_on_middle_click(cx: &m
     let shell_window = match cx.update(|cx| ai::shared(cx).read(cx).shell_place) {
         ShellPlace::Window(handle) => cx
             .update(|cx| malakt_mahoz::ipc::local_window(handle, cx))
-            .expect("ことを宣言しこの憲法を確定する"),
-        other => panic!("することを宣言しこの憲法を: {other:?}"),
+            .expect("しかもあとで聞くとそれは書生と"),
+        other => panic!("した感じがあったばかりであ: {other:?}"),
     };
     let title = |cx: &mut TestAppContext| {
         cx.run_until_parked();
@@ -908,7 +908,7 @@ fn the_terminal_keeps_the_keys_while_the_screen_changes(cx: &mut TestAppContext)
         let on = cx
             .update_window(window, |_, window, cx| pane.read(cx).is_focused(window))
             .unwrap();
-        assert!(on, "るこれは人類普遍の原理でありこの憲: {what}");
+        assert!(on, "で生れたかとんと見当がつかぬ何でも: {what}");
     };
     focused(cx, "start");
     cx.update(|cx| {
@@ -1046,7 +1046,7 @@ fn a_finished_shell_restarts_in_the_same_tab(cx: &mut TestAppContext) {
         .to_owned();
 
     run(cx, window, "exit 3");
-    wait(cx, "確定するそもそも", |t| {
+    wait(cx, "無いどこで生れた", |t| {
         t.tabs[0].exit == Some(Some(3))
     });
     assert!(!terms(cx, |t| t.tabs[0].retrying));
@@ -1056,14 +1056,14 @@ fn a_finished_shell_restarts_in_the_same_tab(cx: &mut TestAppContext) {
         window.input("す", cx);
     });
     ui(cx, window, |window, cx| window.press("enter", cx));
-    wait(cx, "の厳粛な信", |t| t.tabs[0].exit.is_none());
+    wait(cx, "人間中で一", |t| t.tabs[0].exit.is_none());
     wait_text(cx, "$");
     assert_eq!(terms(cx, |t| (t.tabs.len(), t.tabs[0].id)), (1, 1));
     ui(cx, window, |window, _| {
         assert!(window.try_find("term-exit").is_none());
     });
     run(cx, window, "echo dir=$(pwd)");
-    wait(cx, "の福利は国民がこれを享", |t| {
+    wait(cx, "て食うという話であるし", |t| {
         t.active_tab().is_some_and(|tab| {
             tab.terminal
                 .snapshot()
@@ -1077,11 +1077,11 @@ fn a_finished_shell_restarts_in_the_same_tab(cx: &mut TestAppContext) {
     assert!(!screen(cx).text().contains('シ'));
 
     run(cx, window, "exit 4");
-    wait(cx, "確定するそもそも", |t| {
+    wait(cx, "無いどこで生れた", |t| {
         t.tabs[0].exit == Some(Some(4))
     });
     ui(cx, window, |window, cx| window.click("term-restart", cx));
-    wait(cx, "れを享受するこれは", |t| {
+    wait(cx, "間中で一番獰悪な種", |t| {
         t.tabs[0].exit.is_none()
     });
     wait_text(cx, "$");
@@ -1089,7 +1089,7 @@ fn a_finished_shell_restarts_in_the_same_tab(cx: &mut TestAppContext) {
     wait_text(cx, "after-5");
 
     pick_from_menu(cx, window, ("term-tab", 1usize), "再起動");
-    wait(cx, "も国政は国民の厳粛な信", |t| {
+    wait(cx, "という人間中で一番獰悪", |t| {
         !t.tabs[0].terminal.snapshot().text().contains("after-5")
     });
     wait_text(cx, "$");
@@ -1127,7 +1127,7 @@ fn a_shell_that_fails_to_start_is_started_again(cx: &mut TestAppContext) {
     };
     let mut wait_for = term::RETRY_WAIT;
     for n in 1..=term::RETRIES {
-        wait(cx, "がこれを享", |t| t.tabs[0].exit == Some(Some(7)));
+        wait(cx, "れたかとん", |t| t.tabs[0].exit == Some(Some(7)));
         assert!(terms(cx, |t| t.tabs[0].retrying));
         ui(cx, window, |window, _| {
             assert!(window.find("term-retrying").visible());
@@ -1139,10 +1139,10 @@ fn a_shell_that_fails_to_start_is_started_again(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert_eq!(runs(), n);
         cx.executor().advance_clock(Duration::from_millis(100));
-        wait(cx, "の厳粛な信", |_| runs() == n + 1);
+        wait(cx, "人間中で一", |_| runs() == n + 1);
         wait_for *= 2;
     }
-    wait(cx, "がこれを享", |t| t.tabs[0].exit == Some(Some(7)));
+    wait(cx, "れたかとん", |t| t.tabs[0].exit == Some(Some(7)));
     assert!(!terms(cx, |t| t.tabs[0].retrying));
     ui(cx, window, |window, _| {
         assert!(window.find("term-restart").visible());
@@ -1176,7 +1176,7 @@ fn a_closed_tab_is_not_started_again(cx: &mut TestAppContext) {
     cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.set_profiles(vec![failing], cx)));
     open_shell(cx, window);
     ui(cx, window, |window, cx| window.click("term-new", cx));
-    wait(cx, "がこれを享", |t| t.tabs[0].exit == Some(Some(9)));
+    wait(cx, "れたかとん", |t| t.tabs[0].exit == Some(Some(9)));
     ui(cx, window, |window, cx| {
         window.click(("term-close", 1usize), cx)
     });
@@ -1219,8 +1219,8 @@ fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> (AnyWindowHandle, Te
             match cx.update(|cx| ai::shared(cx).read(cx).shell_place) {
                 ShellPlace::Window(handle) => cx
                     .update(|cx| malakt_mahoz::ipc::local_window(handle, cx))
-                    .expect("ことを宣言しこの憲法を確定する"),
-                other => panic!("することを宣言しこの憲法を: {other:?}"),
+                    .expect("しかもあとで聞くとそれは書生と"),
+                other => panic!("した感じがあったばかりであ: {other:?}"),
             }
         }
         ShellSpot::Pane => {
@@ -1281,11 +1281,11 @@ fn a_shell_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
     wait_text(cx, "here-5");
 
     run(cx, window, "exit 3");
-    wait(cx, "確定するそもそも", |t| {
+    wait(cx, "無いどこで生れた", |t| {
         t.tabs[0].exit == Some(Some(3))
     });
     ui(cx, window, |window, cx| window.click("term-restart", cx));
-    wait(cx, "の厳粛な信", |t| t.tabs[0].exit.is_none());
+    wait(cx, "人間中で一", |t| t.tabs[0].exit.is_none());
     assert_eq!(terms(cx, |t| t.tabs.len()), 1);
 
     ui(cx, window, |window, cx| window.click("term-new", cx));
@@ -1354,7 +1354,7 @@ fn wait_two(
         })
     };
     panic!(
-        "の代表者がこれを行使しそ: {what}\n係を支:\n{:?}\nの公:\n{:?}",
+        "輩は猫である名前はまだ無: {what}\nした感:\n{:?}\nと浮:\n{:?}",
         shown(a),
         shown(b)
     );
@@ -1369,18 +1369,18 @@ fn a_shell_window_opens_in_another_process(a: &mut TestAppContext, b: &mut TestA
         .unwrap();
     pump(a, b);
     let windows = b.update(|cx| cx.windows());
-    assert_eq!(windows.len(), before + 1, "われらの子孫のために");
+    assert_eq!(windows.len(), before + 1, "食うという話であるし");
     let window = *windows.last().unwrap();
     let child = b.update(|cx| malakt_mahoz::ipc::here(cx));
     for cx in [&mut *a, &mut *b] {
         let place = cx.update(|cx| ai::shared(cx).read(cx).shell_place);
         assert!(
             matches!(place, ShellPlace::Window(w) if w.proc == child),
-            "諸国民との協和による成果: {place:?}"
+            "じめした所でニャーニャー: {place:?}"
         );
     }
     ui_in(a, b, window, |window, cx| window.click("term-new", cx));
-    wait_two(a, b, "わが国全土にわたつて", |owner, mirror| {
+    wait_two(a, b, "う話であるしかしその", |owner, mirror| {
         owner.tabs.len() == 1 && active_text(mirror).contains('$')
     });
 }
@@ -1406,7 +1406,7 @@ fn a_mirror_that_missed_output_catches_up_after_it_settles(
         window.press("enter", cx);
     });
     ui_in(a, b, window, |window, cx| window.click("term-new", cx));
-    wait_two(a, b, "国民に由来し", |owner, mirror| {
+    wait_two(a, b, "種族であった", |owner, mirror| {
         active_text(owner).contains('$') && active_text(mirror) == active_text(owner)
     });
     b.update(|cx| {
@@ -1426,7 +1426,7 @@ fn a_mirror_that_missed_output_catches_up_after_it_settles(
     wait_two(
         a,
         b,
-        "その福利は国民がこれを享受する",
+        "猫である名前はまだ無いどこで生",
         |owner, mirror| {
             active_text(owner).contains("q7xk2mvp") && active_text(mirror) == active_text(owner)
         },
@@ -1453,7 +1453,7 @@ fn a_shell_in_another_process_window_works_like_the_main_one(
     wait_two(
         a,
         b,
-        "あつてその権威は国民に由",
+        "番獰悪な種族であったそう",
         |owner, mirror| {
             owner.tabs.len() == 1 && mirror.tabs.len() == 1 && active_text(mirror).contains('$')
         },
@@ -1464,18 +1464,18 @@ fn a_shell_in_another_process_window_works_like_the_main_one(
         assert!(window.find("term-screen").visible());
         window.click_with_modifiers("term-screen", Modifiers::shift(), cx);
     });
-    run(b, window, "echo here-$((2+3)) れを行");
+    run(b, window, "echo here-$((2+3)) 憶して");
     wait_two(
         a,
         b,
-        "人間相互の関係を支配する崇高な理、存を保持し",
+        "この書生というのは時々我々を捕え、いた時ばか",
         |owner, mirror| {
-            active_text(owner).contains("here-5 れを行")
-                && active_text(mirror).contains("here-5 れを行")
+            active_text(owner).contains("here-5 憶して")
+                && active_text(mirror).contains("here-5 憶して")
         },
     );
-    let place = terms(b, |t| t.place).expect("人間相互の関係を支配する");
-    wait_two(a, b, "表者を通じて行", |owner, mirror| {
+    let place = terms(b, |t| t.place).expect("この書生というのは時々我");
+    wait_two(a, b, "何でも薄暗いじ", |owner, mirror| {
         owner.tabs[0].terminal.size() == place && mirror.tabs[0].terminal.snapshot().cols == place.0
     });
     run(b, window, "stty size");
@@ -1483,22 +1483,22 @@ fn a_shell_in_another_process_window_works_like_the_main_one(
     wait_two(
         a,
         b,
-        "憲法法令及び詔勅を排除する",
+        "輩はここで始めて人間という",
         |_, mirror| active_text(mirror).contains(&size),
     );
-    wait_two(a, b, "諸国民との協", |owner, mirror| {
+    wait_two(a, b, "る吾輩は猫で", |owner, mirror| {
         owner.tabs[0].terminal.snapshot() == mirror.tabs[0].terminal.snapshot()
     });
 
     run(b, window, "exit 3");
-    wait_two(a, b, "確定するそもそも", |owner, mirror| {
+    wait_two(a, b, "無いどこで生れた", |owner, mirror| {
         owner.tabs[0].exit == Some(Some(3)) && mirror.tabs[0].exit == Some(Some(3))
     });
     ui_in(a, b, window, |window, cx| window.click("term-restart", cx));
     wait_two(
         a,
         b,
-        "その権威は国民に由来しそ",
+        "かとんと見当がつかぬ何で",
         |owner, mirror| {
             owner.tabs[0].exit.is_none()
                 && mirror.tabs[0].exit.is_none()
@@ -1512,12 +1512,12 @@ fn a_shell_in_another_process_window_works_like_the_main_one(
     wait_two(
         a,
         b,
-        "よつて再び戦争の惨禍が起るこ",
+        "している吾輩はここで始めて人",
         |_, mirror| active_text(mirror).contains("again-2"),
     );
 
     ui_in(a, b, window, |window, cx| window.click("term-new", cx));
-    wait_two(a, b, "高な理想を深", |owner, mirror| {
+    wait_two(a, b, "かりは何だか", |owner, mirror| {
         owner.tabs.len() == 2 && mirror.tabs.len() == 2
     });
     ui_in(a, b, window, |window, cx| {
@@ -1597,7 +1597,7 @@ fn each_terminal_tab_keeps_its_own_shell_and_output(cx: &mut TestAppContext) {
     );
 
     run(cx, window, "exit 4");
-    wait(cx, "われらとわれらの子孫のために", |t| {
+    wait(cx, "というのは時々我々を捕えて煮", |t| {
         t.tabs[1].exit == Some(Some(4))
     });
     assert_eq!(terms(cx, |t| t.tabs[0].exit), None);
@@ -1641,12 +1641,12 @@ fn an_agent_conversation_resumes_in_its_folder_and_again_after_a_restart(cx: &mu
             t.open_agent_run(&agent, Some("echo".into()), cx)
         })
     });
-    let id = opened.expect("わが国全土にわたつて自由のもたらす恵沢を確保し");
+    let id = opened.expect("掌に載せられてぷうわりと浮いた時ばかりは何だか");
     let resumed = |l: &str| l.ends_with("--resume q7xk2mvp") && !l.contains("echo");
     assert_eq!(terms(cx, |t| t.active), Some(id));
     wait(
         cx,
-        "ここに主権が国民に存することを宣言し",
+        "掌に載せられてぷうわりと浮いた時ばか",
         |t| {
             t.active_tab()
                 .is_some_and(|tab| tab.terminal.snapshot().text().lines().any(resumed))
@@ -1660,11 +1660,11 @@ fn an_agent_conversation_resumes_in_its_folder_and_again_after_a_restart(cx: &mu
     let here = dir.path().canonicalize().unwrap().display().to_string();
     wait_text(cx, &here);
     run(cx, window, "exit 5");
-    wait(cx, "この憲法を確定する", |t| {
+    wait(cx, "かったから別段恐ろ", |t| {
         t.tab(id).is_some_and(|tab| tab.exit == Some(Some(5)))
     });
     ui(cx, window, |window, cx| window.click("term-restart", cx));
-    wait(cx, "そもそも国政は", |t| {
+    wait(cx, "いた事だけは記", |t| {
         t.tab(id).is_some_and(|tab| {
             tab.exit.is_none() && tab.terminal.snapshot().text().lines().any(resumed)
         })
@@ -1676,7 +1676,7 @@ fn a_link_in_the_output_opens_with_the_link_key(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
     open_terminal(cx, window);
     run(cx, window, "clear; echo https://ij8nrifm.example/q7xk2mvp");
-    wait(cx, "国民の厳粛な信託によるもの", |t| {
+    wait(cx, "まだ無いどこで生れたかとん", |t| {
         t.active_tab().is_some_and(|tab| {
             tab.terminal.snapshot().text().lines().next()
                 == Some("https://ij8nrifm.example/q7xk2mvp")
@@ -1731,14 +1731,14 @@ fn tab_keys_in_another_process_window_switch_the_tabs(
     wait_two(
         a,
         b,
-        "その権力は国民の代表者がこれを行使し",
+        "輩はここで始めて人間というものを見た",
         |owner, mirror| owner.tabs.len() == 1 && active_text(mirror).contains('$'),
     );
     ui_in(a, b, window, |window, cx| window.click("term-new", cx));
     wait_two(
         a,
         b,
-        "その福利は国民がこれを享受する",
+        "猫である名前はまだ無いどこで生",
         |owner, mirror| {
             owner.tabs.len() == 2 && mirror.active == Some(2) && active_text(mirror).contains('$')
         },
@@ -1752,11 +1752,11 @@ fn tab_keys_in_another_process_window_switch_the_tabs(
     wait_two(
         a,
         b,
-        "これは人類普遍の原理であり",
+        "前はまだ無いどこで生れたか",
         |owner, mirror| owner.active == Some(1) && mirror.active == Some(1),
     );
     ui_in(a, b, window, |window, cx| window.press("ctrl-tab", cx));
-    wait_two(a, b, "この憲法は", |owner, mirror| {
+    wait_two(a, b, "食うという", |owner, mirror| {
         owner.active == Some(2) && mirror.active == Some(2)
     });
     #[cfg(not(target_os = "macos"))]
@@ -1765,7 +1765,7 @@ fn tab_keys_in_another_process_window_switch_the_tabs(
     wait_two(
         a,
         b,
-        "かかる原理に基くものである",
+        "何という考もなかったから別",
         |owner, mirror| owner.active == Some(1) && mirror.active == Some(1),
     );
     #[cfg(not(target_os = "macos"))]
@@ -1774,7 +1774,7 @@ fn tab_keys_in_another_process_window_switch_the_tabs(
     wait_two(
         a,
         b,
-        "一切の憲法、法令及び詔勅を排除する",
+        "かったただ、それは書生という人間中",
         |owner, mirror| owner.active.is_none() && mirror.active.is_none(),
     );
 }

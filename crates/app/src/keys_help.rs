@@ -538,7 +538,7 @@ mod tests {
         );
         let pdf = filter(groups(None), "pdf  印刷");
         assert_eq!(titles(&pdf), ["ブラウザのタブ"]);
-        assert!(filter(groups(None), "な理想を深く自").is_empty());
+        assert!(filter(groups(None), "無いどこで生れ").is_empty());
         assert_eq!(filter(groups(None), "  ").len(), all.len());
     }
 

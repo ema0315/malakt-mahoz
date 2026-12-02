@@ -299,8 +299,8 @@ mod tests {
         let v = json_of(
             r#"warn: x
             {"ok":true,"reminders":[
-              {"id":"Rm1","text":"詔勅を排除す","time":1700000000,"complete_ts":0,"recurring":false},
-              {"id":"Rm2","text":"平和を維持","time":1700000000,"complete_ts":1700000100},
+              {"id":"Rm1","text":"ったばかりで","time":1700000000,"complete_ts":0,"recurring":false},
+              {"id":"Rm2","text":"じがあった","time":1700000000,"complete_ts":1700000100},
               {"id":"Rm3","text":"  "}
             ]}"#,
         )
@@ -308,7 +308,7 @@ mod tests {
         let b = reminders(&v);
         assert_eq!(b.items.len(), 2);
         assert_eq!(b.items[0].key, "Rm1");
-        assert_eq!(b.items[0].title, "詔勅を排除す");
+        assert_eq!(b.items[0].title, "ったばかりで");
         assert!(b.items[0].due.as_deref().unwrap().starts_with("2023-11-1"));
         assert_eq!(b.items[1].status, crate::Status::Completed);
         assert!(json_of(r#"{"ok":false,"error":"method_deprecated"}"#)
@@ -344,11 +344,11 @@ mod tests {
               ]},
               "items":[
                 {"id":"Rec1","fields":[
-                  {"column_id":"Col1","key":"name","text":"われらは"},
+                  {"column_id":"Col1","key":"name","text":"であった"},
                   {"column_id":"Col2","user":["U1","U2"]},
                   {"column_id":"Col3","date":["2025-01-31"]},
                   {"column_id":"Col4","select":["Done"]},
-                  {"column_id":"Col5","text":"法 3 恵沢を"}
+                  {"column_id":"Col5","text":"法 3 々を捕"}
                 ]},
                 {"id":"Rec2","fields":[{"column_id":"Col5","text":""}]}
               ]}"#,
@@ -363,11 +363,11 @@ mod tests {
         );
         assert_eq!(b.items.len(), 1);
         let it = &b.items[0];
-        assert_eq!(it.title, "われらは");
+        assert_eq!(it.title, "であった");
         assert_eq!(it.assignees, vec!["qyr028y3", "U2"]);
         assert_eq!(it.due.as_deref(), Some("2025-01-31"));
         assert_eq!(it.status, crate::Status::Completed);
-        assert_eq!(it.description, "法 3 恵沢を");
+        assert_eq!(it.description, "法 3 々を捕");
         assert_eq!(
             it.urls,
             vec!["https://v45vilpg.slack.com/lists/T0/F0ABCDEFGH?record_id=Rec1"]

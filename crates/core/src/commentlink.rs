@@ -56,7 +56,7 @@ mod tests {
     #[test]
     fn the_label_is_the_first_line() {
         assert_eq!(
-            label("\n  会場はwybqrlivにした\n府の行為"),
+            label("\n  会場はwybqrlivにした\n捕えて煮"),
             "会場はwybqrlivにした"
         );
         assert_eq!(label("  \n"), "コメント");

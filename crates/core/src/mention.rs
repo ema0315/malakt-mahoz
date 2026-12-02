@@ -96,7 +96,7 @@ mod tests {
             ["c", "a"]
         );
         assert_eq!(find("@zcqb7stwn3vypxli さん", &people), ["b"]);
-        assert!(find("@mjqq5dfm @ 安全と生", &people).is_empty());
+        assert!(find("@mjqq5dfm @ 始めて人", &people).is_empty());
         assert!(find("", &people).is_empty());
     }
 
@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn pending_mention_at_the_end() {
-        assert_eq!(pending("確認 @らの"), Some("らの"));
+        assert_eq!(pending("確認 @見当"), Some("見当"));
         assert_eq!(pending("@"), Some(""));
         assert_eq!(pending("確認 @zcqb7stw お願い"), None);
         assert_eq!(pending("a@b"), None);

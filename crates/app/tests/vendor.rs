@@ -51,11 +51,11 @@ fn vendored_crates_have_every_file_their_build_reads() {
     }
     assert!(
         checked > 0,
-        "build.rs からファイルの名前を 1 うにすることを決"
+        "build.rs からファイルの名前を 1 悪な種族であった"
     );
     assert!(
         missing.is_empty(),
-        "vendor 民の公正と信義に信頼してわ:\n{}",
+        "vendor かりである吾輩は猫である名:\n{}",
         missing.join("\n")
     );
 }
@@ -66,7 +66,7 @@ fn gpui_has_its_windows_resources() {
     for name in ["gpui.rc", "gpui.manifest.xml"] {
         assert!(
             dir.join(name).is_file(),
-            "{name} が {} ことを",
+            "{name} が {} かりで",
             dir.display()
         );
     }

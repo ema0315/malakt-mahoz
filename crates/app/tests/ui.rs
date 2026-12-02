@@ -93,16 +93,16 @@ fn works_right_after_first_launch(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("久の平和を", cx);
+        window.input("たそうだこ", cx);
         window.press("enter", cx);
     });
     let tasks = all_tasks(cx);
     assert_eq!(tasks.len(), 1);
-    assert_eq!(tasks[0].title, "久の平和を");
+    assert_eq!(tasks[0].title, "たそうだこ");
     assert_eq!(tasks[0].workspace_id, None);
     ui(cx, window, |window, cx| {
         assert_eq!(window.find("quick-add").value(), Some(""));
-        window.input("て再び戦", cx);
+        window.input("から別段", cx);
         window.click("quick-add-submit", cx);
     });
     assert_eq!(all_tasks(cx).len(), 2);
@@ -132,7 +132,7 @@ fn works_right_after_first_launch(cx: &mut TestAppContext) {
         assert_eq!(
             view.visible.len(),
             1,
-            "公正と信義に信頼してわれらの安全と生"
+            "一番獰悪な種族であったそうだこの書生"
         );
     });
 
@@ -158,8 +158,8 @@ fn tasks_only_others_hold_go_to_the_others_tab(cx: &mut TestAppContext) {
                     assignee_ids: people,
                     ..Default::default()
                 };
-                s.create_task(None, &draft("ために諸国民と", vec![phj6yuzl.clone()]))?;
-                s.create_task(None, &draft("するのであ", vec![]))?;
+                s.create_task(None, &draft("て煮て食うとい", vec![phj6yuzl.clone()]))?;
+                s.create_task(None, &draft("人間中で一", vec![]))?;
                 Ok(phj6yuzl)
             })
             .unwrap()
@@ -168,7 +168,7 @@ fn tasks_only_others_hold_go_to_the_others_tab(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("ることのな", cx);
+        window.input("の書生とい", cx);
         window.press("enter", cx);
     });
     let titles = |cx: &mut TestAppContext| {
@@ -188,18 +188,18 @@ fn tasks_only_others_hold_go_to_the_others_tab(cx: &mut TestAppContext) {
         assert_eq!(v.query.tab, Tab::Open);
         assert_eq!((v.counts.open, v.counts.closed, v.counts.others), (2, 0, 1));
     });
-    assert_eq!(titles(cx), ["するのであ", "ることのな"]);
+    assert_eq!(titles(cx), ["の書生とい", "人間中で一"]);
 
     ui(cx, window, |window, cx| window.click("tab-others", cx));
     cx.update(|cx| assert_eq!(view.read(cx).query.tab, Tab::Others));
-    assert_eq!(titles(cx), ["ために諸国民と"]);
+    assert_eq!(titles(cx), ["て煮て食うとい"]);
 
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
     ui(cx, window, |window, cx| window.click("p-assignees", cx));
     ui(cx, window, |window, cx| window.click(("p-as", 0usize), cx));
     let task = all_tasks(cx)
         .into_iter()
-        .find(|t| t.title == "ために諸国民と")
+        .find(|t| t.title == "て煮て食うとい")
         .unwrap();
     assert_eq!(task.assignee_ids.len(), 2);
     assert!(task.assignee_ids.contains(&phj6yuzl));
@@ -215,7 +215,7 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("権力は国民", cx);
+        window.input("たしかもあ", cx);
         window.press("enter", cx);
     });
     let unfiled = all_tasks(cx).remove(0);
@@ -230,11 +230,11 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
     assert_eq!(parent.name, malakt_mahoz::state::NEW_WORKSPACE_NAME);
     ui(cx, window, |window, cx| {
         assert!(window.find("workspace-name-input").visible());
-        window.input("の安全と生存", cx);
+        window.input("族であったそ", cx);
         window.press("enter", cx);
     });
     let parent = store(cx, |s| s.workspaces().unwrap()).remove(0);
-    assert_eq!(parent.name, "の安全と生存");
+    assert_eq!(parent.name, "族であったそ");
     cx.update(|cx| assert_eq!(view.read(cx).workspace_naming, None));
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(parent.id.clone())));
 
@@ -251,18 +251,18 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
     let child = all
         .iter()
         .find(|w| w.name == "会場")
-        .expect("は平和を維")
+        .expect("も思わなか")
         .clone();
     assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
 
     ui(cx, window, |window, cx| {
         window.click("quick-add", cx);
-        window.input("法はかかる", cx);
+        window.input("た所でニャ", cx);
         window.press("enter", cx);
     });
     let inside = store(cx, |s| s.tasks(&child.id, &TaskFilter::default()).unwrap());
     assert_eq!(inside.len(), 1);
-    assert_eq!(inside[0].title, "法はかかる");
+    assert_eq!(inside[0].title, "た所でニャ");
 
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(parent.id.clone()), cx)));
     cx.update(|cx| {
@@ -293,7 +293,7 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
     );
     cx.update(|cx| {
         let view = view.read(cx);
-        assert!(view.visible.is_empty(), "反する一切の憲法法");
+        assert!(view.visible.is_empty(), "と浮いた時ばかりは");
         assert!(view.selected.is_empty());
         assert_eq!(view.open_counts.get(&child.id), Some(&2));
     });
@@ -327,7 +327,7 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
             .read(cx)
             .workspace_naming
             .clone()
-            .expect("に主権が国民に存");
+            .expect("とんと見当がつか");
         assert!(!naming.created);
     });
     ui(cx, window, |window, cx| {
@@ -339,7 +339,7 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
         malakt_mahoz::state::NEW_WORKSPACE_NAME
     );
     rename(cx);
-    ui(cx, window, |window, cx| window.input("自覚するの", cx));
+    ui(cx, window, |window, cx| window.input("かったただ", cx));
     ui(cx, window, |window, cx| window.press("escape", cx));
     cx.update(|cx| assert_eq!(view.read(cx).workspace_naming, None));
     assert_eq!(
@@ -348,10 +348,10 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
     );
     rename(cx);
     ui(cx, window, |window, cx| {
-        window.input("ことを宣", cx);
+        window.input("は猫であ", cx);
         window.press("enter", cx);
     });
-    assert_eq!(store(cx, |s| s.workspace(&added).unwrap()).name, "ことを宣");
+    assert_eq!(store(cx, |s| s.workspace(&added).unwrap()).name, "は猫であ");
 }
 
 #[gpui_kit::test]
@@ -366,14 +366,14 @@ fn windows_share_changes(cx: &mut TestAppContext) {
 
     ui(cx, first, |window, cx| {
         window.click("quick-add", cx);
-        window.input("代表者を通じて行", cx);
+        window.input("あるしかしその当", cx);
         window.press("enter", cx);
     });
     ui(cx, second, |_, _| {});
     cx.update(|cx| {
         assert_eq!(first_view.read(cx).visible.len(), 1);
         assert_eq!(second_view.read(cx).visible.len(), 1);
-        assert_eq!(second_view.read(cx).tasks[0].title, "代表者を通じて行");
+        assert_eq!(second_view.read(cx).tasks[0].title, "あるしかしその当");
     });
 
     let id = all_tasks(cx).remove(0).id;
@@ -425,7 +425,7 @@ fn lock_hides_every_window(cx: &mut TestAppContext) {
         assert!(first_view.read(cx).unlocked(cx));
         assert!(
             second_view.read(cx).unlocked(cx),
-            "ことを宣言しこの憲法を確定す"
+            "たばかりである吾輩は猫である"
         );
         assert!(first_view.read(cx).error.is_none());
     });
@@ -454,7 +454,7 @@ fn lock_changes_only_after_the_passkey(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| v.enable_lock(window, cx))
     });
     assert!(enabled(cx));
-    cx.update(|cx| assert!(view.read(cx).unlocked(cx), "しその権力は国民の代表者が"));
+    cx.update(|cx| assert!(view.read(cx).unlocked(cx), "ている吾輩はここで始めて人"));
 
     passkey(cx, Err(Failure::Denied));
     ui(cx, window, |window, cx| {
@@ -686,7 +686,7 @@ fn a_main_window_in_another_process_is_saved_by_the_parent(
         ..Default::default()
     };
     let arg = child::Open::Main(Some(Box::new(asked))).arg();
-    let open = child::Open::parse(&arg).expect("自由のもたらす恵沢");
+    let open = child::Open::parse(&arg).expect("名前はまだ無いどこ");
     b.update(|cx| child::open_here(&open, cx)).unwrap();
     pump(a, b);
     assert_eq!(
@@ -695,19 +695,19 @@ fn a_main_window_in_another_process_is_saved_by_the_parent(
             ("home".to_owned(), String::new()),
             ("all".to_owned(), "k3vq9mzt".to_owned())
         ],
-        "政府の行為によつて"
+        "あとで聞くとそれは"
     );
     let (second, view) = b.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     pump(a, b);
     view.update(b, |view, cx| view.go(Nav::All, cx));
     pump(a, b);
     assert_eq!(saved(a).len(), 3);
-    assert_eq!(saved(a)[2].0, "all", "主権が国民に存する");
+    assert_eq!(saved(a)[2].0, "all", "時は何という考もな");
     assert_eq!(stored(a), 0);
     a.executor()
         .advance_clock(std::time::Duration::from_secs(5 * 60));
     pump(a, b);
-    assert_eq!(stored(a), 3, "この憲法を確定する");
+    assert_eq!(stored(a), 3, "かったから別段恐ろ");
     drop(view);
     b.update(|cx| {
         second
@@ -715,7 +715,7 @@ fn a_main_window_in_another_process_is_saved_by_the_parent(
             .unwrap()
     });
     pump(a, b);
-    assert_eq!(saved(a).len(), 2, "国民の厳粛な信託");
+    assert_eq!(saved(a).len(), 2, "猫である名前はま");
     a.update(session::quitting);
     let first = b.update(|cx| cx.windows()[0]);
     b.update(|cx| {
@@ -724,7 +724,7 @@ fn a_main_window_in_another_process_is_saved_by_the_parent(
             .unwrap()
     });
     pump(a, b);
-    assert_eq!(saved(a).len(), 2, "その権威は国民に由来し");
+    assert_eq!(saved(a).len(), 2, "う考もなかったから別段");
     assert_eq!(stored(a), 2);
 }
 
@@ -791,14 +791,14 @@ fn ai_view_tools_run_in_the_last_used_window_of_another_process(
     let args = serde_json::json!({});
     let answer = a
         .update(|cx| ai_tools::run_view_tool_elsewhere("get_screen", &args, cx))
-        .expect("恒久の平和を念願し");
+        .expect("かしその当時は何と");
     pump(a, b);
     let screen = answer
         .try_recv()
-        .expect("崇高な理想を深く自覚する")
+        .expect("れたかとんと見当がつかぬ")
         .unwrap();
     let screen: serde_json::Value = serde_json::from_str(&screen).unwrap();
-    assert_eq!(screen["shown"], "all", "公正と信義に信頼して");
+    assert_eq!(screen["shown"], "all", "ニャー泣いていた事だ");
     a.update(|cx| ai_tools::register(main, main_view.downgrade(), cx));
     assert!(a
         .update(|cx| ai_tools::run_view_tool_elsewhere("get_screen", &args, cx))
@@ -894,13 +894,13 @@ fn a_window_does_not_wait_for_a_stuck_process(a: &mut TestAppContext, b: &mut Te
     assert_eq!(
         b.update(|cx| view.read(cx).nav.clone()),
         Nav::All,
-        "正当に選挙された国会"
+        "ている吾輩はここで始"
     );
-    assert_eq!(titles(b, &view), ["q7xk2mvp"], "代表者を通じて行動し");
+    assert_eq!(titles(b, &view), ["q7xk2mvp"], "ったから別段恐ろしい");
     main_view.update(a, |view, cx| view.go(Nav::All, cx));
     add(a, "z4nw8rtc");
     ui(a, main, |_, _| {});
-    assert_eq!(titles(a, &main_view).len(), 2, "われらとわれらの子孫");
+    assert_eq!(titles(a, &main_view).len(), 2, "せられてぷうわりと浮");
     let saved = |cx: &mut TestAppContext| -> Vec<String> {
         cx.update(|cx| session::saved(cx))
             .into_iter()
@@ -911,8 +911,8 @@ fn a_window_does_not_wait_for_a_stuck_process(a: &mut TestAppContext, b: &mut Te
     gate.open = true;
     pump_gated(a, b, &gate);
     ui(b, second, |_, _| {});
-    assert_eq!(saved(a), ["all", "all"], "諸国民との協和");
-    assert_eq!(titles(b, &view).len(), 2, "自由のもたらす恵沢");
+    assert_eq!(saved(a), ["all", "all"], "我々を捕えて煮");
+    assert_eq!(titles(b, &view).len(), 2, "名前はまだ無いどこ");
 }
 
 #[gpui_kit::test]
@@ -941,10 +941,10 @@ fn only_the_parent_delivers_os_notices(a: &mut TestAppContext, b: &mut TestAppCo
         })
     });
     pump(a, b);
-    assert_eq!(pending(b), 1, "その福利は国民がこれを享受する");
+    assert_eq!(pending(b), 1, "猫である名前はまだ無いどこで生");
     let (_main, _) = open(a, wide());
     pump(a, b);
-    assert_eq!(pending(a), 0, "人類普遍の原理");
+    assert_eq!(pending(a), 0, "でも薄暗いじめ");
 }
 
 #[gpui_kit::test]
@@ -1111,7 +1111,7 @@ fn header_menu_keeps_the_window_on_top(cx: &mut TestAppContext) {
     pick(cx, window, "常に最前面に表示");
     assert!(cx.update(|cx| view.read(cx).on_top));
     ui(cx, window, |window, _| {
-        assert!(window.try_find("window-on-top").is_some(), "理でありこ");
+        assert!(window.try_find("window-on-top").is_some(), "あとで聞く");
     });
     ui(cx, second, |window, _| {
         assert!(window.try_find("window-on-top").is_none());
@@ -1158,7 +1158,7 @@ fn header_menu_keeps_the_window_on_top(cx: &mut TestAppContext) {
                 .unwrap()
         })
         .count();
-    assert_eq!(pinned, 1, "2 愛する諸国民の公正と信");
+    assert_eq!(pinned, 1, "2 けは記憶している吾輩は");
 }
 
 #[gpui_kit::test]
@@ -1201,7 +1201,7 @@ fn export_then_import(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("人間相互の関係", cx);
+        window.input("この書生という", cx);
         window.press("enter", cx);
     });
     cx.update(|cx| view.update(cx, |v, cx| v.export_to(&path, cx)));
@@ -1235,15 +1235,15 @@ fn all_tasks_show_their_workspace(cx: &mut TestAppContext) {
     let child = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let s = &mut db.store;
-            let parent = s.create_workspace(None, "の安全と生存").unwrap();
+            let parent = s.create_workspace(None, "族であったそ").unwrap();
             let child = s.create_workspace(Some(&parent.id), "会場").unwrap();
             let draft = |title: &str| malakt_core::TaskDraft {
                 title: title.into(),
                 ..Default::default()
             };
-            s.create_task(Some(&child.id), &draft("法はかかる"))
+            s.create_task(Some(&child.id), &draft("た所でニャ"))
                 .unwrap();
-            s.create_task(None, &draft("久の平和を")).unwrap();
+            s.create_task(None, &draft("たそうだこ")).unwrap();
             child.id
         })
     });
@@ -1258,7 +1258,7 @@ fn all_tasks_show_their_workspace(cx: &mut TestAppContext) {
                     .position(|&i| v.tasks[i].title == title)
                     .unwrap()
             };
-            (at("法はかかる"), at("久の平和を"))
+            (at("た所でニャ"), at("たそうだこ"))
         });
         ui(cx, window, |window, cx| {
             assert!(window.try_find(("home", unfiled)).is_none());
@@ -1289,8 +1289,8 @@ fn labels_belong_to_their_workspace(cx: &mut TestAppContext) {
                 s.create_task(ws, &draft).unwrap();
             };
             mk(s, Some(&a.id), &["PR"]);
-            mk(s, Some(&a1.id), &["平和"]);
-            mk(s, Some(&b.id), &["issue", "平和"]);
+            mk(s, Some(&a1.id), &["感じ"]);
+            mk(s, Some(&b.id), &["issue", "感じ"]);
             mk(s, None, &["買い物"]);
             (a.id, a1.id, b.id)
         })
@@ -1300,11 +1300,11 @@ fn labels_belong_to_their_workspace(cx: &mut TestAppContext) {
         cx.update(|cx| view.update(cx, |v, cx| v.go(nav, cx)));
         cx.update(|cx| view.read(cx).categories.clone())
     };
-    assert_eq!(go(cx, Nav::Workspace(a.clone())), ["PR", "平和"]);
-    assert_eq!(go(cx, Nav::Workspace(a1.clone())), ["PR", "平和"]);
-    assert_eq!(go(cx, Nav::Workspace(b.clone())), ["issue", "平和"]);
+    assert_eq!(go(cx, Nav::Workspace(a.clone())), ["PR", "感じ"]);
+    assert_eq!(go(cx, Nav::Workspace(a1.clone())), ["PR", "感じ"]);
+    assert_eq!(go(cx, Nav::Workspace(b.clone())), ["issue", "感じ"]);
     assert_eq!(go(cx, Nav::Unfiled), ["買い物"]);
-    assert_eq!(go(cx, Nav::All), ["PR", "issue", "平和", "買い物"]);
+    assert_eq!(go(cx, Nav::All), ["PR", "issue", "感じ", "買い物"]);
 
     ui(cx, window, |window, _| {
         assert!(window.find("f-category").visible())
@@ -1313,12 +1313,12 @@ fn labels_belong_to_their_workspace(cx: &mut TestAppContext) {
     go(cx, Nav::Workspace(a.clone()));
     cx.update(|cx| {
         view.update(cx, |v, _| {
-            v.query.category = Some("平和".into());
+            v.query.category = Some("感じ".into());
             v.refilter();
         })
     });
     go(cx, Nav::Workspace(b.clone()));
-    cx.update(|cx| assert_eq!(view.read(cx).query.category.as_deref(), Some("平和")));
+    cx.update(|cx| assert_eq!(view.read(cx).query.category.as_deref(), Some("感じ")));
     cx.update(|cx| {
         view.update(cx, |v, _| {
             v.query.category = Some("issue".into());
@@ -1336,14 +1336,14 @@ fn labels_belong_to_their_workspace(cx: &mut TestAppContext) {
                 .unwrap()
                 .remove(0);
             let mut draft = malakt_core::TaskDraft::from(&task);
-            draft.categories.push("諸国民".into());
+            draft.categories.push("もあと".into());
             s.update_task(&task.id, &draft).unwrap();
             cx.notify();
         })
     });
     cx.run_until_parked();
-    assert_eq!(go(cx, Nav::Workspace(a.clone())), ["PR", "平和"]);
-    assert_eq!(go(cx, Nav::Workspace(b)), ["issue", "平和", "諸国民"]);
+    assert_eq!(go(cx, Nav::Workspace(a.clone())), ["PR", "感じ"]);
+    assert_eq!(go(cx, Nav::Workspace(b)), ["issue", "もあと", "感じ"]);
 }
 
 #[gpui_kit::test]
@@ -1356,15 +1356,15 @@ fn every_screen_renders_at_any_size(cx: &mut TestAppContext) {
             s.create_workspace(Some(&w.id), "子").unwrap();
             let me = s.create_person("自分", true).unwrap();
             let mut d = malakt_core::TaskDraft {
-                title: "するそも".into(),
+                title: "れてぷう".into(),
                 due: Some(malakt_core::view::today()),
                 assignee_ids: vec![me.id],
-                categories: vec!["れら".into()],
+                categories: vec!["けは".into()],
                 priority: 1,
                 ..Default::default()
             };
             let t = s.create_task(Some(&w.id), &d).unwrap();
-            d.title = "民の".into();
+            d.title = "見当".into();
             d.parent_id = Some(t.id.clone());
             s.create_task(Some(&w.id), &d).unwrap();
             let c = s.add_comment(&t.id, None, "メモ").unwrap();
@@ -1452,7 +1452,7 @@ fn narrow_window_menu_opens_and_closes(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("nav-all", cx));
     ui(cx, window, |window, cx| {
         window.click("quick-add", cx);
-        window.input("久の平和を", cx);
+        window.input("たそうだこ", cx);
         window.press("enter", cx);
     });
     assert_eq!(all_tasks(cx).len(), 1);
@@ -1492,7 +1492,7 @@ fn assignee_roles_and_per_person_completion(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("することを決", cx);
+        window.input("なかったただ", cx);
         window.press("enter", cx);
     });
     ui(cx, window, |window, cx| window.click("nav-all", cx));
@@ -1577,8 +1577,8 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
                 s.create_task(
                     None,
                     &malakt_core::TaskDraft {
-                        title: "代表者がこ".into(),
-                        description: "確保し政府。**本文**を書く。".into(),
+                        title: "かぬ何でも".into(),
+                        description: "ったそうだ。**本文**を書く。".into(),
                         ..Default::default()
                     },
                 )?;
@@ -1603,14 +1603,14 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
 
-    write(cx, "諸国民との協和 @z");
+    write(cx, "我々を捕えて煮 @z");
     ui(cx, window, |window, cx| {
         window.click(("mention", 0usize), cx)
     });
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).inputs.comment.read(cx).value().as_ref(),
-            "諸国民との協和 @zcqb7stwn3vypxli "
+            "我々を捕えて煮 @zcqb7stwn3vypxli "
         );
     });
     ui(cx, window, |window, cx| window.click("comment-submit", cx));
@@ -1641,19 +1641,19 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
         assert_eq!(view.comment_mode, CommentMode::New);
         assert_eq!(
             view.inputs.comment_edit.read(cx).value().as_ref(),
-            "諸国民との協和 @zcqb7stwn3vypxli"
+            "我々を捕えて煮 @zcqb7stwn3vypxli"
         );
         assert_eq!(view.inputs.comment.read(cx).value().as_ref(), "");
     });
     ui(cx, window, |window, _| {
         assert!(window.try_find(("comment-edit-input", 0usize)).is_some());
     });
-    rewrite(cx, "が起ることのないやうに");
+    rewrite(cx, "たから別段恐ろしいとも");
     ui(cx, window, |window, cx| {
         window.click(("comment-edit-save", 0usize), cx)
     });
     let list = comments(cx);
-    assert_eq!(list[0].body, "が起ることのないやうに");
+    assert_eq!(list[0].body, "たから別段恐ろしいとも");
     assert!(list[0].mentions.is_empty());
     cx.update(|cx| assert_eq!(view.read(cx).editing_comment, None));
     ui(cx, window, |window, _| {
@@ -1663,18 +1663,18 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click(("edit-comment", 0usize), cx)
     });
-    rewrite(cx, "に存するこ");
+    rewrite(cx, "たしかもあ");
     ui(cx, window, |window, cx| {
         window.click(("comment-edit-cancel", 0usize), cx)
     });
-    assert_eq!(body(cx), "が起ることのないやうに");
+    assert_eq!(body(cx), "たから別段恐ろしいとも");
     cx.update(|cx| assert_eq!(view.read(cx).editing_comment, None));
     ui(cx, window, |window, cx| {
         window.click(("edit-comment", 0usize), cx)
     });
-    rewrite(cx, "に存するこ");
+    rewrite(cx, "たしかもあ");
     ui(cx, window, |window, cx| window.press("escape", cx));
-    assert_eq!(body(cx), "が起ることのないやうに");
+    assert_eq!(body(cx), "たから別段恐ろしいとも");
     cx.update(|cx| assert_eq!(view.read(cx).editing_comment, None));
 
     ui(cx, window, |window, cx| {
@@ -1688,9 +1688,9 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click(("edit-comment", 0usize), cx)
     });
-    rewrite(cx, "な信託によるも");
+    rewrite(cx, "吾輩はここで始");
     ui(cx, window, |window, cx| window.click("detail-title", cx));
-    assert_eq!(body(cx), "な信託によるも");
+    assert_eq!(body(cx), "吾輩はここで始");
     cx.update(|cx| assert_eq!(view.read(cx).editing_comment, None));
     cx.update_window(window, |_, _, cx| {
         view.update(cx, |v, cx| {
@@ -1700,15 +1700,15 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     })
     .unwrap();
 
-    let anchor = malakt_mahoz::anchor_at("確保し政府。**本文**を書く。", 18..28);
+    let anchor = malakt_mahoz::anchor_at("ったそうだ。**本文**を書く。", 18..28);
     assert_eq!(anchor.exact, "**本文**");
-    assert_eq!(anchor.prefix, "確保し政府。");
+    assert_eq!(anchor.prefix, "ったそうだ。");
     assert_eq!(anchor.suffix, "を書く。");
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| v.set_pending_anchor(anchor.clone(), window, cx))
     })
     .unwrap();
-    write(cx, "全土にわたつて自由");
+    write(cx, "めじめした所でニャ");
     ui(cx, window, |window, cx| window.click("comment-submit", cx));
     let list = comments(cx);
     let root = list
@@ -1723,7 +1723,7 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click(("thread-reply", root_ix), cx)
     });
-    write(cx, "戦争の惨禍");
+    write(cx, "は猫である");
     ui(cx, window, |window, cx| window.click("comment-submit", cx));
     let list = comments(cx);
     let reply = list.iter().find(|c| c.reply_to.is_some()).expect("返信");
@@ -1741,7 +1741,7 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     });
     assert!(comments(cx)[root_ix].resolved_at.is_none());
 
-    write(cx, "会における代表者を通");
+    write(cx, "る名前はまだ無いどこ");
     ui(cx, window, |window, cx| window.click("comment-review", cx));
     let list = comments(cx);
     assert_eq!(list.iter().filter(|c| c.is_thread_root()).count(), 2);
@@ -1752,7 +1752,7 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
             v.ask_status(&id, window, cx);
             v.inputs
                 .status_comment
-                .update(cx, |s, cx| s.set_value("は正当に選挙", window, cx));
+                .update(cx, |s, cx| s.set_value("てぷうわりと", window, cx));
             v.submit_status(window, cx);
         })
     })
@@ -1763,7 +1763,7 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
         .iter()
         .find(|c| c.is_completion_report())
         .expect("完了報告");
-    assert_eq!(report.body, "は正当に選挙");
+    assert_eq!(report.body, "てぷうわりと");
     assert_eq!(
         store(cx, |s| s.task(&id).unwrap()).status,
         Status::Completed
@@ -1782,7 +1782,7 @@ fn markdown_preview_and_click_to_edit(cx: &mut TestAppContext) {
                 s.create_task(
                     None,
                     &malakt_core::TaskDraft {
-                        title: "代表者がこ".into(),
+                        title: "かぬ何でも".into(),
                         description: "1 行目\n2 行目".into(),
                         ..Default::default()
                     },
@@ -1811,7 +1811,7 @@ fn markdown_preview_and_click_to_edit(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| {
             v.inputs
                 .description
-                .update(cx, |s, cx| s.set_value("**の憲**\n- らす", window, cx))
+                .update(cx, |s, cx| s.set_value("**であ**\n- たた", window, cx))
         })
     })
     .unwrap();
@@ -1829,7 +1829,7 @@ fn markdown_preview_and_click_to_edit(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("desc-save", cx));
     assert_eq!(
         store(cx, |s| s.task(&id).unwrap()).description,
-        "**の憲**\n- らす"
+        "**であ**\n- たた"
     );
     cx.update(|cx| assert_eq!(view.read(cx).editing, None));
     ui(cx, window, |window, cx| window.click("desc-edit", cx));
@@ -1845,14 +1845,14 @@ fn markdown_preview_and_click_to_edit(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| {
             v.inputs
                 .comment
-                .update(cx, |s, cx| s.set_value("自覚する\n迫と偏狭", window, cx))
+                .update(cx, |s, cx| s.set_value("ーニャー\nろしいと", window, cx))
         })
     })
     .unwrap();
     ui(cx, window, |window, cx| window.click("comment-preview", cx));
     ui(cx, window, |window, cx| window.click("comment-submit", cx));
     let comments = store(cx, |s| s.comments(&id).unwrap());
-    assert_eq!(comments[0].body, "自覚する\n迫と偏狭");
+    assert_eq!(comments[0].body, "ーニャー\nろしいと");
     cx.update(|cx| assert!(!view.read(cx).previewing.contains(&Compose::Comment)));
 }
 
@@ -1866,7 +1866,7 @@ fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
                 s.create_task(
                     None,
                     &malakt_core::TaskDraft {
-                        title: "選挙された国会".into(),
+                        title: "まだ無いどこで".into(),
                         ..Default::default()
                     },
                 )
@@ -1879,9 +1879,9 @@ fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
     let id = all_tasks(cx).remove(0).id;
 
     let dir = tempfile::tempdir().unwrap();
-    let estimate = dir.path().join("の行為に.txt");
+    let estimate = dir.path().join("だかフワ.txt");
     std::fs::write(&estimate, "合計 12,000 深\n".repeat(200)).unwrap();
-    let copy = dir.path().join("ので.txt");
+    let copy = dir.path().join("かと.txt");
     std::fs::copy(&estimate, &copy).unwrap();
     let huge = dir.path().join("huge.bin");
     std::fs::File::create(&huge)
@@ -1901,7 +1901,7 @@ fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
             .iter()
             .map(|a| a.name.as_str())
             .collect::<Vec<_>>(),
-        ["の行為に.txt", "ので.txt"]
+        ["だかフワ.txt", "かと.txt"]
     );
     cx.update(|cx| {
         let view = view.read(cx);
@@ -1923,7 +1923,7 @@ fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
     );
 
     let opened = cx.update(|cx| view.read(cx).opened_copy(&attachments[0].id, cx).unwrap());
-    assert_eq!(opened.file_name().unwrap(), "の行為に.txt");
+    assert_eq!(opened.file_name().unwrap(), "だかフワ.txt");
     assert_eq!(
         std::fs::read(&opened).unwrap(),
         std::fs::read(&estimate).unwrap()
@@ -1948,7 +1948,7 @@ fn synced_tasks_hide_roles(cx: &mut TestAppContext) {
     let (synced, local) = cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.write(cx, |s| {
-                let synced = s.create_workspace(None, "民は")?.id;
+                let synced = s.create_workspace(None, "れは")?.id;
                 let local = s.create_workspace(None, "家")?.id;
                 let account = s.add_caldav_account(
                     "https://dav.ij8nrifm.example/dav/",
@@ -1957,7 +1957,7 @@ fn synced_tasks_hide_roles(cx: &mut TestAppContext) {
                     &[],
                     &[malakt_core::caldav::Found {
                         href: "/dav/cal/".into(),
-                        name: "民は".into(),
+                        name: "れは".into(),
                         read_only: false,
                     }],
                 )?;
@@ -1966,7 +1966,7 @@ fn synced_tasks_hide_roles(cx: &mut TestAppContext) {
                 let me = s.create_person("自分", true)?.id;
                 for ws in [&synced, &local] {
                     let draft = malakt_core::TaskDraft {
-                        title: "恵沢を確保".into(),
+                        title: "は記憶して".into(),
                         assignee_ids: vec![me.clone()],
                         ..Default::default()
                     };
@@ -2003,7 +2003,7 @@ fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| {
             v.write(cx, |s| {
                 Ok((
-                    s.create_workspace(None, "の安全と生存")?.id,
+                    s.create_workspace(None, "族であったそ")?.id,
                     s.create_person("zcqb7stw n3vypxli", false)?.id,
                 ))
             })
@@ -2044,7 +2044,7 @@ fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click(("def-prio", 1usize), cx)
     });
-    set(cx, |v| &v.inputs.def_categories, "権力、会場, 権力");
+    set(cx, |v| &v.inputs.def_categories, "たし、会場, たし");
     ui(cx, window, |window, cx| {
         window.click("ws-settings-save", cx)
     });
@@ -2055,13 +2055,13 @@ fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
     });
     let saved = store(cx, |s| s.task_defaults(&ws).unwrap());
     assert_eq!(saved.due, DueRule::Relative { days: -7 });
-    assert_eq!(saved.categories, ["権力", "会場"]);
+    assert_eq!(saved.categories, ["たし", "会場"]);
     assert_eq!(
         store(cx, |s| s.workspace(&ws).unwrap()).date.as_deref(),
         Some("2027-01-03")
     );
 
-    set(cx, |v| &v.inputs.quick_add, "国民との協和に");
+    set(cx, |v| &v.inputs.quick_add, "ったそうだこの");
     ui(cx, window, |window, cx| {
         window.click("quick-add-submit", cx)
     });
@@ -2069,7 +2069,7 @@ fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
     assert_eq!(task.due.as_deref(), Some("2026-12-27 18:00"));
     assert_eq!(task.assignee_ids, std::slice::from_ref(&phj6yuzl));
     assert_eq!(task.priority, 1);
-    assert_eq!(task.categories, ["会場", "権力"]);
+    assert_eq!(task.categories, ["たし", "会場"]);
 
     ui(cx, window, |window, cx| window.click("ws-settings", cx));
     cx.update(|cx| {
@@ -2107,9 +2107,9 @@ fn task_shown_in_two_workspaces(cx: &mut TestAppContext) {
     let (event, press) = cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.write(cx, |s| {
-                let event = s.create_workspace(None, "の安全と生存")?.id;
-                let press = s.create_workspace(None, "会に")?.id;
-                s.add_task_in(Some(&event), "深く自覚す")?;
+                let event = s.create_workspace(None, "族であったそ")?.id;
+                let press = s.create_workspace(None, "かも")?.id;
+                s.add_task_in(Some(&event), "ここで始め")?;
                 Ok((event, press))
             })
             .unwrap()
@@ -2249,7 +2249,7 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
     assert!(assignees(cx, &shown[0]).is_empty());
 
     ui(cx, window, |window, cx| window.click("bulk-categories", cx));
-    set(cx, |v| &v.inputs.bulk_categories, "権力、会場");
+    set(cx, |v| &v.inputs.bulk_categories, "たし、会場");
     ui(cx, window, |window, cx| {
         window.click("bulk-categories-submit", cx)
     });
@@ -2257,7 +2257,7 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click(("bulk-cat-mode", 1usize), cx)
     });
-    set(cx, |v| &v.inputs.bulk_categories, "権力");
+    set(cx, |v| &v.inputs.bulk_categories, "たし");
     ui(cx, window, |window, cx| {
         window.click("bulk-categories-submit", cx)
     });
@@ -2270,11 +2270,11 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("bulk-due-clear", cx));
     assert_eq!(due(cx, &shown[0]), None);
 
-    set(cx, |v| &v.inputs.quick_add, "選挙された国会");
+    set(cx, |v| &v.inputs.quick_add, "まだ無いどこで");
     ui(cx, window, |window, cx| window.click("new-task-open", cx));
     let made = all_tasks(cx)
         .into_iter()
-        .find(|t| t.title == "選挙された国会")
+        .find(|t| t.title == "まだ無いどこで")
         .unwrap();
     cx.update(|cx| {
         let view = view.read(cx);
@@ -2299,13 +2299,13 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
         assert_eq!(view.naming_task.as_deref(), Some(added.id.as_str()));
     });
     ui(cx, window, |window, cx| {
-        window.input("関係を支配する崇", cx);
+        window.input("煮て食うという話", cx);
         window.press("enter", cx);
     });
     cx.run_until_parked();
     assert_eq!(
         store(cx, |s| s.task(&added.id).unwrap()).title,
-        "関係を支配する崇"
+        "煮て食うという話"
     );
     cx.update(|cx| {
         let view = view.read(cx);
@@ -2316,7 +2316,7 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).panel, None));
 
     ui(cx, window, |window, cx| window.click("new-task-open", cx));
-    ui(cx, window, |window, cx| window.input("国民は恒久の平", cx));
+    ui(cx, window, |window, cx| window.input("はここで始めて", cx));
     ui(cx, window, |window, cx| window.press("escape", cx));
     cx.run_until_parked();
     cx.update(|cx| {
@@ -2326,7 +2326,7 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
     });
     let titles: Vec<String> = all_tasks(cx).into_iter().map(|t| t.title).collect();
     assert!(titles.contains(&malakt_mahoz::state::NEW_TASK_TITLE.to_owned()));
-    assert!(!titles.contains(&"国民は恒久の平".to_owned()));
+    assert!(!titles.contains(&"はここで始めて".to_owned()));
 }
 
 #[gpui_kit::test]
@@ -2337,7 +2337,7 @@ fn due_today_reaches_the_notice_list_and_the_os(cx: &mut TestAppContext) {
         db::shared(cx).update(cx, |db, _| {
             let me = db.store.create_person("自分", true).unwrap();
             let draft = malakt_core::TaskDraft {
-                title: "表者を通じて".into(),
+                title: "しかもあとで".into(),
                 due: Some(today.clone()),
                 assignee_ids: vec![me.id],
                 ..Default::default()
@@ -2349,7 +2349,7 @@ fn due_today_reaches_the_notice_list_and_the_os(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let shown = cx.shown_system_notifications();
     assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].title.as_ref(), "「表者を通じて」の期限は今日です");
+    assert_eq!(shown[0].title.as_ref(), "「しかもあとで」の期限は今日です");
     cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 1));
 
     let (_second, second_view) = open(cx, wide());
@@ -2408,7 +2408,7 @@ fn done_notices_can_be_chosen(cx: &mut TestAppContext) {
             db.store.create_person("自分", true).unwrap();
             let phj6yuzl = db.store.create_person("zcqb7stw", false).unwrap();
             let event = db.store.create_workspace(None, "イベント").unwrap();
-            db.store.create_workspace(Some(&event.id), "の協").unwrap();
+            db.store.create_workspace(Some(&event.id), "こで").unwrap();
             (phj6yuzl, event)
         })
     });
@@ -2494,7 +2494,7 @@ fn due_alert_timing_can_be_chosen(cx: &mut TestAppContext) {
         db::shared(cx).update(cx, |db, _| {
             let me = db.store.create_person("自分", true).unwrap();
             let draft = malakt_core::TaskDraft {
-                title: "平和".into(),
+                title: "感じ".into(),
                 due: Some(due.clone()),
                 assignee_ids: vec![me.id],
                 ..Default::default()
@@ -2522,7 +2522,7 @@ fn due_alert_timing_can_be_chosen(cx: &mut TestAppContext) {
     let shown = cx.shown_system_notifications();
     assert_eq!(shown.len(), 1);
     assert!(
-        shown[0].title.starts_with("「平和」の期限は"),
+        shown[0].title.starts_with("「感じ」の期限は"),
         "{}",
         shown[0].title
     );
@@ -2582,7 +2582,7 @@ fn notices_arrive_while_locked(cx: &mut TestAppContext) {
     let task = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let draft = malakt_core::TaskDraft {
-                title: "確保し政府の".into(),
+                title: "かしその当時".into(),
                 due: Some(today.clone()),
                 ..Default::default()
             };
@@ -2597,7 +2597,7 @@ fn notices_arrive_while_locked(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(!view.read(cx).unlocked(cx)));
     let shown = cx.shown_system_notifications();
     assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].title.as_ref(), "「確保し政府の」の期限は今日です");
+    assert_eq!(shown[0].title.as_ref(), "「かしその当時」の期限は今日です");
 
     let asked = passkey(cx, Ok(()));
     cx.simulate_system_notification_response(gpui_kit::SystemNotificationResponse {
@@ -2641,7 +2641,7 @@ fn locked_notices_hide_what_was_chosen(cx: &mut TestAppContext) {
                 let task = db.store.create_task(None, &draft).unwrap();
                 let ticket = db.store.issue_ticket(&task.id, Some(&phj6yuzl.id)).unwrap();
                 db.store
-                    .redeem_ticket(&ticket.secret, "享受するこれは人類普")
+                    .redeem_ticket(&ticket.secret, "時ばかりは何だかフワ")
                     .unwrap();
                 cx.notify();
             })
@@ -2650,22 +2650,22 @@ fn locked_notices_hide_what_was_chosen(cx: &mut TestAppContext) {
     };
     cx.update(db::lock_now);
     cx.run_until_parked();
-    comment(cx, "託によるもの");
+    comment(cx, "うだこの書生");
     let shown = cx.shown_system_notifications();
     assert_eq!(shown.len(), 1);
     assert!(
-        shown[0].title.contains("託によるもの"),
+        shown[0].title.contains("うだこの書生"),
         "{}",
         shown[0].title
     );
-    assert_eq!(shown[0].body.as_ref(), "", "その福利は国民がこれを享");
+    assert_eq!(shown[0].body.as_ref(), "", "暗いじめじめした所でニャ");
 
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             assert!(v.set_locked_notices(lock::LockedNotices::Hidden, cx))
         })
     });
-    comment(cx, "を維持し専制と");
+    comment(cx, "それは書生とい");
     let shown = cx.shown_system_notifications();
     assert_eq!(shown.len(), 2);
     assert_eq!(shown[1].title.as_ref(), "新しい通知があります");
@@ -2757,11 +2757,11 @@ fn auto_lock_after_the_chosen_minutes(cx: &mut TestAppContext) {
         window.pointer_move(Point::new(px(200.), px(200.)), None, cx)
     });
     let moved = cx.update(|cx| db::shared(cx).read(cx).last_input);
-    assert!(moved > 0, "しわれらとわれらの子孫のた");
+    assert!(moved > 0, "たかとんと見当がつかぬ何で");
     cx.update(|cx| db::shared(cx).update(cx, |db, _| db.last_input = 0));
     cx.simulate_keystrokes(window, "a");
     let typed = cx.update(|cx| db::shared(cx).read(cx).last_input);
-    assert!(typed > 0, "に基くものであるわれらは");
+    assert!(typed > 0, "ャー泣いていた事だけは記");
 
     ui(cx, window, |window, cx| {
         window.click(page_nav(malakt_mahoz::state::SettingsPage::Security), cx)
@@ -3588,7 +3588,7 @@ fn task_detail_slides_out_when_closed(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     let ids: Vec<String> = cx.update(|cx| {
         view.update(cx, |v, cx| {
-            ["託によるもの", "のないやうに"]
+            ["うだこの書生", "りである吾輩"]
                 .into_iter()
                 .map(|title| {
                     let draft = malakt_core::TaskDraft {
@@ -3719,7 +3719,7 @@ fn completion_ticket_issued_here_and_redeemed_by_command(cx: &mut TestAppContext
                 let me = s.create_person("自分", true)?;
                 let phj6yuzl = s.create_person("zcqb7stw", false)?;
                 let draft = malakt_core::TaskDraft {
-                    title: "託によるもの".into(),
+                    title: "うだこの書生".into(),
                     assignee_ids: vec![me.id, phj6yuzl.id],
                     ..Default::default()
                 };
@@ -3762,7 +3762,7 @@ fn completion_ticket_issued_here_and_redeemed_by_command(cx: &mut TestAppContext
     ui(cx, window, |window, cx| window.click("dialog-close", cx));
     cx.update(|cx| assert!(view.read(cx).issued_ticket.is_none()));
 
-    let args: Vec<String> = ["redeem", &secret, "--message", "享受するこれは人類普"]
+    let args: Vec<String> = ["redeem", &secret, "--message", "時ばかりは何だかフワ"]
         .iter()
         .map(|a| (*a).to_owned())
         .collect();
@@ -3797,9 +3797,9 @@ fn completion_ticket_issued_here_and_redeemed_by_command(cx: &mut TestAppContext
     assert_eq!(shown.len(), 1);
     assert_eq!(
         shown[0].title.as_ref(),
-        "zcqb7stw さんが「託によるもの」の自分の分を完了にしました（1/2 人）"
+        "zcqb7stw さんが「うだこの書生」の自分の分を完了にしました（1/2 人）"
     );
-    assert_eq!(shown[0].body.as_ref(), "享受するこれは人類普");
+    assert_eq!(shown[0].body.as_ref(), "時ばかりは何だかフワ");
 }
 
 #[gpui_kit::test]
@@ -3877,11 +3877,11 @@ fn quick_add_row_takes_status_and_priority(cx: &mut TestAppContext) {
 
     ui(cx, window, |window, cx| {
         window.click("quick-add", cx);
-        window.input("選挙された国会", cx);
+        window.input("まだ無いどこで", cx);
         window.press("enter", cx);
     });
     let task = all_tasks(cx).remove(0);
-    assert_eq!(task.title, "選挙された国会");
+    assert_eq!(task.title, "まだ無いどこで");
     assert_eq!(task.priority, 1);
     assert_eq!(task.status, Status::InProcess);
     cx.update(|cx| {
@@ -3904,7 +3904,7 @@ fn quick_add_row_starts_with_me_and_remembers(cx: &mut TestAppContext) {
 
     ui(cx, window, |window, cx| {
         window.click("quick-add", cx);
-        window.input("信義に信頼して", cx);
+        window.input("食うという話で", cx);
         window.press("enter", cx);
     });
     assert_eq!(all_tasks(cx)[0].assignee_ids, vec![me.clone()]);
@@ -3922,12 +3922,12 @@ fn quick_add_row_starts_with_me_and_remembers(cx: &mut TestAppContext) {
     });
     ui(cx, window, |window, cx| {
         window.click("quick-add", cx);
-        window.input("選挙された国会", cx);
+        window.input("まだ無いどこで", cx);
         window.press("enter", cx);
     });
     let task = all_tasks(cx)
         .into_iter()
-        .find(|t| t.title == "選挙された国会")
+        .find(|t| t.title == "まだ無いどこで")
         .unwrap();
     assert!(task.assignee_ids.is_empty());
     assert_eq!(task.status, Status::InProcess);
@@ -3948,18 +3948,18 @@ fn title_is_edited_in_place(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("久の平和を", cx);
+        window.input("ら別段恐ろ", cx);
         window.press("enter", cx);
     });
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
 
     ui(cx, window, |window, cx| window.click("detail-title", cx));
     ui(cx, window, |window, cx| {
-        assert_eq!(window.find("title-input").value(), Some("久の平和を"));
-        window.input("成果", cx);
+        assert_eq!(window.find("title-input").value(), Some("ら別段恐ろ"));
+        window.input("しい", cx);
         window.press("enter", cx);
     });
-    assert_eq!(all_tasks(cx)[0].title, "久の平和を成果");
+    assert_eq!(all_tasks(cx)[0].title, "ら別段恐ろしい");
     assert!(cx.update(|cx| view.read(cx).editing.is_none()));
 
     ui(cx, window, |window, cx| window.click("detail-title", cx));
@@ -3967,7 +3967,7 @@ fn title_is_edited_in_place(cx: &mut TestAppContext) {
         window.input("も", cx);
         window.press("escape", cx);
     });
-    assert_eq!(all_tasks(cx)[0].title, "久の平和を成果");
+    assert_eq!(all_tasks(cx)[0].title, "ら別段恐ろしい");
     assert!(cx.update(|cx| view.read(cx).editing.is_none()));
 }
 
@@ -3978,7 +3978,7 @@ fn categories_are_removed_only_by_their_x(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("ために諸国民と", cx);
+        window.input("て煮て食うとい", cx);
         window.press("enter", cx);
     });
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
@@ -4015,7 +4015,7 @@ fn urls_are_added_and_removed_under_the_title(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("ために諸国民と", cx);
+        window.input("て煮て食うとい", cx);
         window.press("enter", cx);
     });
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
@@ -4076,7 +4076,7 @@ fn due_picker_takes_days_times_and_spellings(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("したわれら", cx);
+        window.input("の掌に載せ", cx);
         window.press("enter", cx);
     });
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
@@ -4542,7 +4542,7 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
     start(cx);
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
-            db.store.add_task_in(None, "法を確定す").unwrap();
+            db.store.add_task_in(None, "何という考").unwrap();
             cx.notify();
         })
     });
@@ -4588,7 +4588,7 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
         let right = gpui_kit::point(slider.size.width * 0.9, slider.size.height / 2.);
         window.click_at("clear-slider", right, cx)
     });
-    assert!(alpha(cx) < before, "もそも国政は国民、反する一切の");
+    assert!(alpha(cx) < before, "恐ろしいとも思わ、なかったから");
     assert_eq!(
         saved(cx, "scene.clear").and_then(|v| v.parse::<u8>().ok()),
         Some(cx.update(|cx| theme::clear(cx)))
@@ -4667,8 +4667,8 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
     assert_ne!(cx.update(|cx| theme::backdrop(cx).unwrap().image.id), day);
 
     let dir = tempfile::tempdir().unwrap();
-    let missing = dir.path().join("ない.png");
-    let broken = dir.path().join("し人間.png");
+    let missing = dir.path().join("に載.png");
+    let broken = dir.path().join("とんと.png");
     std::fs::write(&broken, b"png?").unwrap();
     for bad in [missing, broken] {
         ui(cx, window, |window, cx| {
@@ -4772,13 +4772,13 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
     assert_eq!(
         cx.update(|cx| view.read(cx).preset_naming),
         Some(0),
-        "ことを決意しここに主権が国民に存"
+        "だかフワフワした感じがあったばか"
     );
-    ui(cx, window, |window, cx| window.input("うにするこ", cx));
+    ui(cx, window, |window, cx| window.input("えて煮て食", cx));
     ui(cx, window, |window, cx| window.press("enter", cx));
     let own = cx.update(|cx| theme::own_presets(cx).unwrap());
     assert_eq!(own.len(), 1);
-    assert_eq!(own[0].name, "うにするこ");
+    assert_eq!(own[0].name, "えて煮て食");
     assert!(own[0].cards && own[0].mode == Some(Choice::Light));
     assert_eq!(own[0].look.accent, Color::parse("#c2477a"));
 
@@ -4805,7 +4805,7 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
     }));
     assert_eq!(
         cx.update(|cx| theme::own_presets(cx).unwrap()[0].name.clone()),
-        "うにするこ"
+        "えて煮て食"
     );
 
     ui(cx, window, |window, cx| window.press("escape", cx));
@@ -4816,7 +4816,7 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
 
     let gone = Preset {
         name: "海".into(),
-        scene: Scene::File("/ない/海.png".into()),
+        scene: Scene::File("/に載/海.png".into()),
         ..own[0].clone()
     };
     ui(cx, window, |window, cx| {
@@ -4843,7 +4843,7 @@ fn layouts_are_chosen_in_settings(cx: &mut TestAppContext) {
     start(cx);
     let task = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
-            let task = db.store.add_task_in(None, "法を確定す").unwrap();
+            let task = db.store.add_task_in(None, "何という考").unwrap();
             cx.notify();
             task.id
         })
@@ -4976,7 +4976,7 @@ fn customize_settings_are_searched(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| {
             v.inputs
                 .customize_search
-                .update(cx, |s, cx| s.set_value("本国民は正当に", window, cx))
+                .update(cx, |s, cx| s.set_value("とで聞くとそれ", window, cx))
         })
     });
     ui(cx, window, |window, _| {
@@ -5019,7 +5019,7 @@ fn three_columns_fit_a_1920_wide_screen(cx: &mut TestAppContext) {
     start(cx);
     let task = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
-            let task = db.store.add_task_in(None, "法を確定す").unwrap();
+            let task = db.store.add_task_in(None, "何という考").unwrap();
             cx.notify();
             task.id
         })
@@ -5057,7 +5057,7 @@ fn density_and_editor_themes(cx: &mut TestAppContext) {
     start(cx);
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
-            db.store.add_task_in(None, "法を確定す").unwrap();
+            db.store.add_task_in(None, "何という考").unwrap();
             cx.notify();
         })
     });
@@ -5331,7 +5331,7 @@ fn sidebar_toggles_and_keeps_its_width(cx: &mut TestAppContext) {
     start(cx);
     let ws = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
-            db.store.create_workspace(None, "民は恒").unwrap().id
+            db.store.create_workspace(None, "のは時").unwrap().id
         })
     });
     let (window, view) = open(cx, wide());
@@ -5352,7 +5352,7 @@ fn sidebar_toggles_and_keeps_its_width(cx: &mut TestAppContext) {
             assert!(window.try_find(id).is_some(), "{id}");
         }
         assert_eq!(window.find("rail-all").label(), Some("すべてのタスク"));
-        assert_eq!(window.find(("rail-ws", 0usize)).label(), Some("民は恒"));
+        assert_eq!(window.find(("rail-ws", 0usize)).label(), Some("のは時"));
     });
     ui(cx, window, |window, cx| {
         window.click(("rail-ws", 0usize), cx)
@@ -5417,7 +5417,7 @@ fn assignee_cell_wraps_without_cutting(cx: &mut TestAppContext) {
             .map(|name| s.create_person(name, false).unwrap().id)
             .to_vec();
             let draft = malakt_core::TaskDraft {
-                title: "の協".into(),
+                title: "こで".into(),
                 assignee_ids: ids,
                 ..Default::default()
             };
@@ -5462,7 +5462,7 @@ fn table_values_start_at_the_left_of_the_cell(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("することを決", cx);
+        window.input("なかったただ", cx);
         window.press("enter", cx);
     });
     let scale = malakt_mahoz::UI_SCALE;
@@ -5501,7 +5501,7 @@ fn row_more_sits_inside_the_row(cx: &mut TestAppContext) {
     start(cx);
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
-            db.store.create_workspace(None, "民は恒").unwrap();
+            db.store.create_workspace(None, "のは時").unwrap();
         })
     });
     let (window, _view) = open(cx, wide());
@@ -5522,8 +5522,8 @@ fn tree_caret_has_room_to_press(cx: &mut TestAppContext) {
     start(cx);
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
-            let ws = db.store.create_workspace(None, "民は恒").unwrap();
-            db.store.create_workspace(Some(&ws.id), "れら").unwrap();
+            let ws = db.store.create_workspace(None, "のは時").unwrap();
+            db.store.create_workspace(Some(&ws.id), "けは").unwrap();
         })
     });
     let scale = malakt_mahoz::UI_SCALE;
@@ -5562,7 +5562,7 @@ fn detail_panel_resizes_and_keeps_its_width(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("することを決", cx);
+        window.input("なかったただ", cx);
         window.press("enter", cx);
     });
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
@@ -5578,10 +5578,10 @@ fn detail_panel_resizes_and_keeps_its_width(cx: &mut TestAppContext) {
         ui(cx, window, |window, _| {
             let panel = window.find("detail-panel").bounds();
             let row = window.find(("title", 0usize)).bounds();
-            assert!(row.right() <= panel.left(), "とわが国全土にわたつて");
-            assert!(row.size.width >= px(120. * scale), "その福利は国民がこ");
+            assert!(row.right() <= panel.left(), "は書生という人間中で一");
+            assert!(row.size.width >= px(120. * scale), "たしかもあとで聞く");
             let add = window.find("new-task-open").bounds();
-            assert!(add.right() <= panel.left(), "もそも国政は国民の厳粛な信");
+            assert!(add.right() <= panel.left(), "じめした所でニャーニャー泣");
         });
     };
     beside(cx);
@@ -5650,7 +5650,7 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("することを決", cx);
+        window.input("なかったただ", cx);
         window.press("enter", cx);
     });
     let head = |column: Column| ("col-head", column as usize);
@@ -5801,8 +5801,8 @@ fn task_link_is_copied_and_opens_from_a_comment_card(cx: &mut TestAppContext) {
     let (first, second) = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let s = &mut db.store;
-            let first = s.add_task_in(None, "することを決").unwrap();
-            let second = s.add_task_in(None, "の協和による").unwrap();
+            let first = s.add_task_in(None, "なかったただ").unwrap();
+            let second = s.add_task_in(None, "浮いた時ばか").unwrap();
             (first, second)
         })
     });
@@ -5824,7 +5824,7 @@ fn task_link_is_copied_and_opens_from_a_comment_card(cx: &mut TestAppContext) {
 
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
-            let body = format!("覚するので {url}");
+            let body = format!("て食うとい {url}");
             db.store.add_comment(&second.id, None, &body).unwrap();
             let gone = malakt_core::tasklink::url("01NOSUCHTASK");
             db.store.add_comment(&second.id, None, &gone).unwrap();
@@ -5857,8 +5857,8 @@ fn table_shows_last_comment_and_comment_count(cx: &mut TestAppContext) {
     let (quiet, busy) = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let s = &mut db.store;
-            let quiet = s.add_task_in(None, "することを決").unwrap();
-            let busy = s.add_task_in(None, "の協和による").unwrap();
+            let quiet = s.add_task_in(None, "なかったただ").unwrap();
+            let busy = s.add_task_in(None, "浮いた時ばか").unwrap();
             (quiet, busy)
         })
     });
@@ -5882,11 +5882,11 @@ fn table_shows_last_comment_and_comment_count(cx: &mut TestAppContext) {
     let comment = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             db.store
-                .add_comment(&busy.id, None, "マイクは 2 本\nにわたつて")
+                .add_comment(&busy.id, None, "マイクは 2 本\n憶している")
                 .unwrap();
             let c = db
                 .store
-                .add_comment(&busy.id, None, "つて再び戦争の惨")
+                .add_comment(&busy.id, None, "れてぷうわりと浮")
                 .unwrap();
             cx.notify();
             c
@@ -5900,7 +5900,7 @@ fn table_shows_last_comment_and_comment_count(cx: &mut TestAppContext) {
         assert_eq!(task.comments.count, 2);
         assert_eq!(
             task.comments.last.as_ref().unwrap().body,
-            "つて再び戦争の惨"
+            "れてぷうわりと浮"
         );
     });
     ui(cx, window, |window, _| {
@@ -5965,7 +5965,7 @@ fn table_shows_last_comment_and_comment_count(cx: &mut TestAppContext) {
         assert_eq!(task.comments.count, 1);
         assert_eq!(
             task.comments.last.as_ref().unwrap().body,
-            "マイクは 2 本\nにわたつて"
+            "マイクは 2 本\n憶している"
         );
     });
 
@@ -5999,8 +5999,8 @@ fn task_rows_are_dragged_to_reorder_and_to_another_workspace(cx: &mut TestAppCon
     let (ws, _ids) = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let s = &mut db.store;
-            let ws = s.create_workspace(None, "民は恒").unwrap();
-            let ids: Vec<_> = ["することを決", "の協和による", "意しここに主"]
+            let ws = s.create_workspace(None, "のは時").unwrap();
+            let ids: Vec<_> = ["なかったただ", "浮いた時ばか", "ろしいとも思"]
                 .iter()
                 .map(|title| s.add_task_in(None, title).unwrap().id)
                 .collect();
@@ -6099,9 +6099,9 @@ fn the_last_screen_comes_back_after_a_restart(cx: &mut TestAppContext) {
     let (ws, sub, task) = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let s = &mut db.store;
-            let ws = s.create_workspace(None, "民は恒").unwrap();
+            let ws = s.create_workspace(None, "のは時").unwrap();
             let sub = s.create_workspace(Some(&ws.id), "会場").unwrap();
-            let task = s.add_task_in(Some(&ws.id), "の協和による").unwrap();
+            let task = s.add_task_in(Some(&ws.id), "浮いた時ばか").unwrap();
             (ws, sub, task)
         })
     });
@@ -6114,7 +6114,7 @@ fn the_last_screen_comes_back_after_a_restart(cx: &mut TestAppContext) {
                     v.reload(cx);
                     v.go(Nav::Workspace(ws.id.clone()), cx);
                     v.query.tab = Tab::Open;
-                    v.query.q = "行為".into();
+                    v.query.q = "はま".into();
                     v.query.status = Some(Status::NeedsAction);
                     v.query.sort = malakt_core::view::Sort::Title;
                     v.query.descending = true;
@@ -6147,12 +6147,12 @@ fn the_last_screen_comes_back_after_a_restart(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let v = again.read(cx);
         assert_eq!(v.nav, Nav::Workspace(ws.id.clone()));
-        assert_eq!(v.query.q, "行為");
+        assert_eq!(v.query.q, "はま");
         assert_eq!(v.query.status, Some(Status::NeedsAction));
         assert!(v.query.descending && v.sidebar_hidden);
         assert!(v.collapsed.contains(&ws.id));
         assert_eq!(v.panel.as_deref(), Some(task.id.as_str()));
-        assert_eq!(v.inputs.search.read(cx).value().as_ref(), "行為");
+        assert_eq!(v.inputs.search.read(cx).value().as_ref(), "はま");
         let mut state = v.session_state(cx);
         state.bounds = before.bounds;
         state.maximized = before.maximized;
@@ -6220,7 +6220,7 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
     assert_eq!(
         cx.update(|cx| view.read(cx).pane_preset_naming.clone()),
         Some("配置 1".to_string()),
-        "との協和による成果とわが国全土"
+        "であるしかしその当時は何という"
     );
     ui(cx, window, |window, cx| window.input("作業と確認", cx));
     ui(cx, window, |window, cx| window.press("enter", cx));
@@ -6245,7 +6245,7 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
         assert_eq!(
             v.pane_overlay,
             Some(malakt_mahoz::panes::PaneOverlay::Presets),
-            "Esc 来しその権力は国民の代"
+            "Esc とそれは書生という人間"
         );
         assert!(v.pane_preset_naming.is_none());
     });
@@ -6266,12 +6266,12 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click(("pane-preset-rename", 0usize), cx)
     });
-    ui(cx, window, |window, cx| window.input("平和", cx));
+    ui(cx, window, |window, cx| window.input("感じ", cx));
     ui(cx, window, |window, cx| window.press("enter", cx));
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).pane_presets,
-            vec![("平和".to_string(), saved.clone())]
+            vec![("感じ".to_string(), saved.clone())]
         )
     });
 
@@ -6279,8 +6279,8 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let json = serde_json::to_string(&vec![
-                ("平和".to_string(), saved.clone()),
-                ("AI 令及び詔".to_string(), other.clone()),
+                ("感じ".to_string(), saved.clone()),
+                ("AI ャーニャ".to_string(), other.clone()),
             ])
             .unwrap();
             db.store.set_setting("panes.presets", Some(&json)).unwrap();
@@ -6289,14 +6289,14 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click(("pane-preset-rename", 0usize), cx)
     });
-    ui(cx, window, |window, cx| window.input("る日本国民", cx));
+    ui(cx, window, |window, cx| window.input("憶している", cx));
     ui(cx, window, |window, cx| window.press("enter", cx));
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).pane_presets,
             vec![
-                ("る日本国民".to_string(), saved.clone()),
-                ("AI 令及び詔".to_string(), other.clone()),
+                ("憶している".to_string(), saved.clone()),
+                ("AI ャーニャ".to_string(), other.clone()),
             ]
         )
     });
@@ -6322,7 +6322,7 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).pane_presets,
-            vec![("る日本国民".to_string(), saved.clone())]
+            vec![("憶している".to_string(), saved.clone())]
         )
     });
     cx.update(|cx| {
@@ -6349,8 +6349,8 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
     start(cx);
     let ws = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
-            let ws = db.store.create_workspace(None, "民は恒").unwrap();
-            db.store.add_task_in(Some(&ws.id), "の協和による").unwrap();
+            let ws = db.store.create_workspace(None, "のは時").unwrap();
+            db.store.add_task_in(Some(&ws.id), "浮いた時ばか").unwrap();
             ws
         })
     });
@@ -6643,7 +6643,7 @@ fn reminders_follow_tasks_once_chosen(cx: &mut TestAppContext) {
     let os = reminders(cx, None);
     let (desk, milk) = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
-            let event = db.store.create_workspace(None, "の安全と生存").unwrap();
+            let event = db.store.create_workspace(None, "族であったそ").unwrap();
             let venue = db.store.create_workspace(Some(&event.id), "会場").unwrap();
             let draft = |title: &str, due: &str| malakt_core::TaskDraft {
                 title: title.into(),
@@ -6652,11 +6652,11 @@ fn reminders_follow_tasks_once_chosen(cx: &mut TestAppContext) {
             };
             let desk = db
                 .store
-                .create_task(Some(&venue.id), &draft("であつて平", "2099-12-20 18:30"))
+                .create_task(Some(&venue.id), &draft("いうものを", "2099-12-20 18:30"))
                 .unwrap();
             let milk = db
                 .store
-                .create_task(None, &draft("久の平和を", "2099-12-01"))
+                .create_task(None, &draft("たそうだこ", "2099-12-01"))
                 .unwrap();
             (desk, milk)
         })
@@ -6669,10 +6669,10 @@ fn reminders_follow_tasks_once_chosen(cx: &mut TestAppContext) {
     cx.run_until_parked();
     {
         let os = os.lock().unwrap();
-        assert_eq!(os.titles_in("の安全と生存 / 会場"), ["であつて平"]);
-        assert_eq!(os.titles_in("Malakt Mahoz"), ["久の平和を"]);
+        assert_eq!(os.titles_in("族であったそ / 会場"), ["いうものを"]);
+        assert_eq!(os.titles_in("Malakt Mahoz"), ["たそうだこ"]);
         assert_eq!(
-            os.find("であつて平").unwrap().due_parts(),
+            os.find("いうものを").unwrap().due_parts(),
             Some((2099, 12, 20, Some((18, 30))))
         );
     }
@@ -6683,9 +6683,9 @@ fn reminders_follow_tasks_once_chosen(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
-    assert!(os.lock().unwrap().find("であつて平").unwrap().done);
+    assert!(os.lock().unwrap().find("いうものを").unwrap().done);
 
-    os.lock().unwrap().set_done("久の平和を", true);
+    os.lock().unwrap().set_done("たそうだこ", true);
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(61));
     cx.run_until_parked();
@@ -6721,7 +6721,7 @@ fn reminders_refused_by_the_os_turn_back_off(cx: &mut TestAppContext) {
                 .create_task(
                     None,
                     &malakt_core::TaskDraft {
-                        title: "久の平和を".into(),
+                        title: "たそうだこ".into(),
                         ..Default::default()
                     },
                 )
@@ -6932,7 +6932,7 @@ fn a_failed_install_is_shown_on_the_next_launch(cx: &mut TestAppContext) {
     let (checked, installed) = updater(
         cx,
         Ok(Some(staged.clone())),
-        Err("v0.2.0 に更新できませんでした。/Applications れた国会における"),
+        Err("v0.2.0 に更新できませんでした。/Applications と浮いた時ばかり"),
     );
     cx.update(malakt_mahoz::update::install_on_quit);
     assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
@@ -6942,7 +6942,7 @@ fn a_failed_install_is_shown_on_the_next_launch(cx: &mut TestAppContext) {
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).error.as_deref(),
-            Some("v0.2.0 に更新できませんでした。/Applications れた国会における")
+            Some("v0.2.0 に更新できませんでした。/Applications と浮いた時ばかり")
         )
     });
     let (_, second) = open(cx, wide());
@@ -6957,7 +6957,7 @@ fn a_bad_download_is_reported_but_being_offline_is_not(cx: &mut TestAppContext) 
     use malakt_mahoz::update::Error;
     start(cx);
     let (window, view) = open(cx, wide());
-    updater(cx, Err(Error::Offline("てその権威は国".into())), Ok(()));
+    updater(cx, Err(Error::Offline("る名前はまだ無".into())), Ok(()));
     cx.update(|cx| assert!(view.read(cx).error.is_none()));
     assert!(!has(cx, window, "update-now"));
 
@@ -6984,12 +6984,12 @@ fn narrow_widths_keep_the_title_and_never_overlap(cx: &mut TestAppContext) {
     let ws = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let s = &mut db.store;
-            let ws = s.create_workspace(None, "民は恒").unwrap();
-            s.create_workspace(Some(&ws.id), "れら").unwrap();
+            let ws = s.create_workspace(None, "のは時").unwrap();
+            s.create_workspace(Some(&ws.id), "けは").unwrap();
             s.set_workspace_date(&ws.id, Some(&malakt_core::view::today()))
                 .unwrap();
             let d = malakt_core::TaskDraft {
-                title: "の協和による".into(),
+                title: "浮いた時ばか".into(),
                 due: Some(malakt_core::view::today()),
                 ..Default::default()
             };
@@ -7025,18 +7025,18 @@ fn narrow_widths_keep_the_title_and_never_overlap(cx: &mut TestAppContext) {
                 })
             })
             .unwrap();
-            let case = format!("憲 {width}、AI bot {ai}、との協和に {widened}");
+            let case = format!("憲 {width}、AI bot {ai}、考もなかっ {widened}");
             ui(cx, window, |window, _| {
                 let mut right = px(0.);
                 for id in header {
                     let button = window.find(id).bounds();
-                    assert!(button.left() >= px(0.), "{case}: {id} 維持し専制と隷");
+                    assert!(button.left() >= px(0.), "{case}: {id} もなかったから");
                     if button.left() >= right {
                         right = button.right();
                     } else {
                         assert!(
                             button.left() < px(200.) || button.left() >= right,
-                            "{case}: {id} るもので"
+                            "{case}: {id} 彼の掌に"
                         );
                         right = button.right();
                     }
@@ -7047,17 +7047,17 @@ fn narrow_widths_keep_the_title_and_never_overlap(cx: &mut TestAppContext) {
                 }
                 let folder = window
                     .try_find(("folder", 0usize))
-                    .unwrap_or_else(|| panic!("{case}: 民の代表者がこれを行使しその福利は国民"))
+                    .unwrap_or_else(|| panic!("{case}: で聞くとそれは書生という人間中で一番獰"))
                     .bounds();
                 let title = window
                     .try_find(("title", 0usize))
-                    .unwrap_or_else(|| panic!("{case}: 制と隷従圧迫と偏狭を"))
+                    .unwrap_or_else(|| panic!("{case}: である名前はまだ無い"))
                     .bounds();
                 assert!(folder.bottom() <= title.top(), "{case}");
                 let shown = chat.map_or(title.right(), |left| left.min(title.right()));
                 assert!(
                     shown - title.left() >= px(TITLE_MIN * scale * 0.6),
-                    "{case}: 争の惨禍が起る {:?}",
+                    "{case}: どこで生れたか {:?}",
                     shown - title.left()
                 );
                 if let Some(head) = window.try_find(("col-head", Column::Priority as usize)) {
@@ -7132,7 +7132,7 @@ fn escape_after_cancelling_a_name_closes_what_is_open(cx: &mut TestAppContext) {
             .unwrap()
     });
     ui(cx, window, |window, cx| window.click(("person", row), cx));
-    ui(cx, window, |window, cx| window.input("自覚するの", cx));
+    ui(cx, window, |window, cx| window.input("かったただ", cx));
     ui(cx, window, |window, cx| window.press("escape", cx));
     cx.update(|cx| {
         let view = view.read(cx);
@@ -7352,7 +7352,7 @@ fn people_are_added_and_named_in_the_list(cx: &mut TestAppContext) {
             .unwrap()
     });
     ui(cx, window, |window, cx| window.click(("person", row), cx));
-    ui(cx, window, |window, cx| window.input("自覚するの", cx));
+    ui(cx, window, |window, cx| window.input("かったただ", cx));
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert_eq!(names(cx), ["zcqb7stw"]);
     cx.update(|cx| {
@@ -7583,7 +7583,7 @@ fn keys_help_opens_with_ctrl_question(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).cursor, None));
     ui(cx, window, |window, cx| {
         window.press("secondary-a", cx);
-        window.input("原理に基く", cx);
+        window.input("たばかりで", cx);
     });
     assert!(keys_shown(cx, &view).is_empty());
     ui(cx, window, |window, _| {
@@ -7702,13 +7702,13 @@ fn undo_redo_and_paste_work_with_keys(cx: &mut TestAppContext) {
 
     cx.update(|cx| {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-            "諸国民を\n\nhttps://ij8nrifm.example/a\n".into(),
+            "猫である\n\nhttps://ij8nrifm.example/a\n".into(),
         ))
     });
     key(cx, "secondary-v");
     assert_eq!(
         titles(cx),
-        ["https://ij8nrifm.example/a", "一二", "二", "諸国民を"]
+        ["https://ij8nrifm.example/a", "一二", "二", "猫である"]
     );
     assert!(all_tasks(cx)
         .iter()
@@ -7735,13 +7735,13 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
     let (ws, hall, setup, press) = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let s = &mut db.store;
-            let ws = s.create_workspace(None, "民は恒").unwrap();
+            let ws = s.create_workspace(None, "のは時").unwrap();
             let hall = s.create_workspace(Some(&ws.id), "会場").unwrap();
-            let setup = s.create_workspace(Some(&hall.id), "れら").unwrap();
-            let press = s.create_workspace(Some(&ws.id), "会に").unwrap();
-            s.add_task_in(Some(&ws.id), "和による成果").unwrap();
-            s.add_task_in(Some(&hall.id), "法はかかる").unwrap();
-            s.add_task_in(Some(&setup.id), "われらとわ").unwrap();
+            let setup = s.create_workspace(Some(&hall.id), "けは").unwrap();
+            let press = s.create_workspace(Some(&ws.id), "かも").unwrap();
+            s.add_task_in(Some(&ws.id), "も思わなかっ").unwrap();
+            s.add_task_in(Some(&hall.id), "た所でニャ").unwrap();
+            s.add_task_in(Some(&setup.id), "だけは記憶").unwrap();
             (ws, hall, setup, press)
         })
     });
@@ -7789,7 +7789,7 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
         at
     };
 
-    assert_eq!(rows(cx), ["0:>会場 2", "0:>会に 0", "0:和による成果"]);
+    assert_eq!(rows(cx), ["0:>会場 2", "0:>かも 0", "0:も思わなかっ"]);
     assert!(!has(cx, window, "include-descendants"));
     cx.update(|cx| assert_eq!(view.read(cx).counts.open, 3));
 
@@ -7798,10 +7798,10 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
         rows(cx),
         [
             "0:v会場 2",
-            "1:>れら 1",
-            "1:法はかかる",
-            "0:>会に 0",
-            "0:和による成果"
+            "1:>けは 1",
+            "1:た所でニャ",
+            "0:>かも 0",
+            "0:も思わなかっ"
         ]
     );
     click(cx, ("folder-toggle", 1usize).into());
@@ -7809,11 +7809,11 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
         rows(cx),
         [
             "0:v会場 2",
-            "1:vれら 1",
-            "2:われらとわ",
-            "1:法はかかる",
-            "0:>会に 0",
-            "0:和による成果"
+            "1:vけは 1",
+            "2:だけは記憶",
+            "1:た所でニャ",
+            "0:>かも 0",
+            "0:も思わなかっ"
         ]
     );
     let (deep, mid, top) = (
@@ -7833,12 +7833,12 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
 
     cx.update(|cx| {
         view.update(cx, |v, cx| {
-            v.query.q = "わ".into();
+            v.query.q = "記憶".into();
             v.refilter();
             cx.notify();
         })
     });
-    assert_eq!(rows(cx), ["0:v会場 1", "1:vれら 1", "2:われらとわ"]);
+    assert_eq!(rows(cx), ["0:v会場 1", "1:vけは 1", "2:だけは記憶"]);
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.query.clear_filters();
@@ -7848,7 +7848,7 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
     });
 
     click(cx, "tab-closed".into());
-    assert_eq!(rows(cx), ["0:v会場 0", "1:vれら 0", "0:>会に 0"]);
+    assert_eq!(rows(cx), ["0:v会場 0", "1:vけは 0", "0:>かも 0"]);
     click(cx, "tab-open".into());
 
     cx.update_window(window, |_, window, cx| {
@@ -7867,10 +7867,10 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
         rows(cx),
         [
             "0:v会場 2",
-            "1:>れら 1",
-            "1:法はかかる",
-            "0:>会に 0",
-            "0:和による成果"
+            "1:>けは 1",
+            "1:た所でニャ",
+            "0:>かも 0",
+            "0:も思わなかっ"
         ]
     );
     key(cx, "shift-down");
@@ -7882,7 +7882,7 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
             .filter(|t| v.selected.contains(&t.id))
             .map(|t| t.title.clone())
             .collect();
-        assert_eq!(picked, ["法はかかる"]);
+        assert_eq!(picked, ["た所でニャ"]);
     });
     key(cx, "up");
     cx.update(|cx| assert_eq!(view.read(cx).cursor.as_deref(), Some(setup.id.as_str())));
@@ -7902,7 +7902,7 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
     key(cx, "delete");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     click(cx, ("folder-toggle", 0usize).into());
-    assert_eq!(rows(cx), ["0:>会場 2", "0:>会に 0", "0:和による成果"]);
+    assert_eq!(rows(cx), ["0:>会場 2", "0:>かも 0", "0:も思わなかっ"]);
     cx.update(|cx| assert_eq!(view.read(cx).cursor, None));
     key(cx, "down");
     key(cx, "down");
@@ -7934,7 +7934,7 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
         center(cx, ("folder", 1usize).into()),
     );
     drag(cx, from, to);
-    assert_eq!(rows(cx), ["0:>会場 2", "0:>会に 1"]);
+    assert_eq!(rows(cx), ["0:>会場 2", "0:>かも 1"]);
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(ws.id.clone())));
 
     click(cx, ("folder-toggle", 0usize).into());
@@ -7943,10 +7943,10 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
         rows(cx),
         [
             "0:v会場 2",
-            "1:>れら 1",
-            "1:法はかかる",
-            "0:v会に 1",
-            "1:和による成果"
+            "1:>けは 1",
+            "1:た所でニャ",
+            "0:vかも 1",
+            "1:も思わなかっ"
         ]
     );
     let (from, to) = (
@@ -7958,21 +7958,21 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
         rows(cx),
         [
             "0:v会場 1",
-            "1:>れら 1",
-            "0:v会に 2",
-            "1:和による成果",
-            "1:法はかかる"
+            "1:>けは 1",
+            "0:vかも 2",
+            "1:も思わなかっ",
+            "1:た所でニャ"
         ]
     );
     let moved = all_tasks(cx)
         .into_iter()
-        .find(|t| t.title == "法はかかる")
+        .find(|t| t.title == "た所でニャ")
         .unwrap();
     assert_eq!(moved.workspace_id.as_deref(), Some(press.id.as_str()));
 
     click(cx, ("folder", 0usize).into());
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(hall.id.clone())));
-    assert_eq!(rows(cx), ["0:>れら 1"]);
+    assert_eq!(rows(cx), ["0:>けは 1"]);
 
     let (narrow, small) = open(cx, win(420., 800.));
     cx.update(|cx| small.update(cx, |v, cx| v.go(Nav::Workspace(hall.id.clone()), cx)));
@@ -7988,7 +7988,7 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let v = small.read(cx);
         assert_eq!(v.visible.len(), 1);
-        assert_eq!(v.tasks[v.visible[0]].title, "われらとわ");
+        assert_eq!(v.tasks[v.visible[0]].title, "だけは記憶");
     });
 }
 
@@ -7998,11 +7998,11 @@ fn breadcrumbs_lead_to_upper_workspaces(cx: &mut TestAppContext) {
     let (top, hall, setup, desk, chair) = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let s = &mut db.store;
-            let top = s.create_workspace(None, "民は恒").unwrap();
+            let top = s.create_workspace(None, "のは時").unwrap();
             let hall = s.create_workspace(Some(&top.id), "会場").unwrap();
-            let setup = s.create_workspace(Some(&hall.id), "れら").unwrap();
+            let setup = s.create_workspace(Some(&hall.id), "けは").unwrap();
             let desk = s.create_workspace(Some(&setup.id), "わ").unwrap();
-            let chair = s.create_workspace(Some(&desk.id), "由の").unwrap();
+            let chair = s.create_workspace(Some(&desk.id), "その").unwrap();
             (top.id, hall.id, setup.id, desk.id, chair.id)
         })
     });
@@ -8354,7 +8354,7 @@ fn clicking_outside_closes_the_top_dialog(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| {
             v.write(cx, |s| {
                 let draft = malakt_core::TaskDraft {
-                    title: "託によるもの".into(),
+                    title: "うだこの書生".into(),
                     ..Default::default()
                 };
                 Ok(s.create_task(None, &draft)?.id)
@@ -8430,7 +8430,7 @@ fn clicking_outside_closes_the_top_dialog(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| {
             v.inputs
                 .status_comment
-                .update(cx, |s, cx| s.set_value("らはこれに", window, cx))
+                .update(cx, |s, cx| s.set_value("間というも", window, cx))
         })
     })
     .unwrap();
@@ -8438,7 +8438,7 @@ fn clicking_outside_closes_the_top_dialog(cx: &mut TestAppContext) {
     press(cx, outside, outside);
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     ask(cx);
-    assert_eq!(comment(cx), "らはこれに");
+    assert_eq!(comment(cx), "間というも");
     ui(cx, window, |window, cx| window.click("modal-cancel", cx));
     ask(cx);
     assert_eq!(comment(cx), "");
@@ -8605,7 +8605,7 @@ fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("持し専制と隷従圧迫", cx);
+        window.input("うのは時々我々を捕", cx);
         window.press("enter", cx);
     });
     let id = all_tasks(cx).remove(0).id;
@@ -8763,8 +8763,8 @@ fn each_filter_is_cleared_by_its_own_x(cx: &mut TestAppContext) {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let s = &mut db.store;
-            s.add_task_in(None, "することを決").unwrap();
-            s.add_task_in(None, "の協和による").unwrap();
+            s.add_task_in(None, "なかったただ").unwrap();
+            s.add_task_in(None, "浮いた時ばか").unwrap();
         })
     });
     ui(cx, window, |window, cx| window.click("nav-all", cx));
@@ -8788,12 +8788,12 @@ fn each_filter_is_cleared_by_its_own_x(cx: &mut TestAppContext) {
     };
     let before: Vec<_> = ids.iter().map(|id| place(cx, id)).collect();
     for id in ids {
-        assert!(disabled(cx, id), "{id} 惨禍が起る");
+        assert!(disabled(cx, id), "{id} めじめした");
     }
 
     ui(cx, window, |window, cx| {
         window.click("task-search", cx);
-        window.input("することを", cx);
+        window.input("なかったた", cx);
     });
     cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 1));
     assert!(!disabled(cx, "task-search-clear"));
@@ -8816,13 +8816,13 @@ fn each_filter_is_cleared_by_its_own_x(cx: &mut TestAppContext) {
             v.query.priority = Some(malakt_core::view::Priority::High);
             v.query.my_role = Some(Role::A);
             v.query.assignee = malakt_core::view::AssigneeFilter::Unassigned;
-            v.query.category = Some("れら".into());
+            v.query.category = Some("けは".into());
             v.refilter();
             cx.notify();
         })
     });
     for id in &ids[1..] {
-        assert!(!disabled(cx, id), "{id} の憲法は");
+        assert!(!disabled(cx, id), "{id} せられて");
     }
     ui(cx, window, |window, cx| window.click("f-status-clear", cx));
     cx.update(|cx| {
@@ -8848,7 +8848,7 @@ fn each_filter_is_cleared_by_its_own_x(cx: &mut TestAppContext) {
     let after: Vec<_> = ids.iter().map(|id| place(cx, id)).collect();
     assert_eq!(before, after);
     for id in ids {
-        assert!(disabled(cx, id), "{id} 惨禍が起る");
+        assert!(disabled(cx, id), "{id} めじめした");
     }
 }
 
@@ -8865,8 +8865,8 @@ fn the_search_looks_inside_tasks(cx: &mut TestAppContext) {
                 .create_task(
                     None,
                     &malakt_core::TaskDraft {
-                        title: "することを決".into(),
-                        description: "民に存 3 つ".into(),
+                        title: "なかったただ".into(),
+                        description: "う話で 3 つ".into(),
                         categories: vec!["イベント".into()],
                         assignee_ids: vec![me.id.clone(), jl1czvlt.id.clone()],
                         ..Default::default()
@@ -8877,7 +8877,7 @@ fn the_search_looks_inside_tasks(cx: &mut TestAppContext) {
                 .create_task(
                     None,
                     &malakt_core::TaskDraft {
-                        title: "の協和による".into(),
+                        title: "浮いた時ばか".into(),
                         urls: vec!["https://ij8nrifm.example/gear".into()],
                         ..Default::default()
                     },
@@ -8907,24 +8907,24 @@ fn the_search_looks_inside_tasks(cx: &mut TestAppContext) {
     };
     for (text, want) in [
         ("イベント", vec![venue.id.clone()]),
-        ("民に", vec![venue.id.clone()]),
+        ("う話", vec![venue.id.clone()]),
         ("jl1czvlt", vec![venue.id.clone()]),
         ("ＧＥＡＲ", vec![gear.id.clone()]),
         ("マイク", vec![gear.id.clone()]),
-        ("協和 マイク", vec![gear.id.clone()]),
+        ("いた マイク", vec![gear.id.clone()]),
         ("決 マイク", vec![]),
     ] {
         search(cx, text);
         assert_eq!(shown(cx), want, "{text}");
     }
 
-    search(cx, "代表");
+    search(cx, "生と");
     assert!(shown(cx).is_empty());
     let note = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let note = db
                 .store
-                .add_comment(&venue.id, None, "の代表 10 とを")
+                .add_comment(&venue.id, None, "書生と 10 たた")
                 .unwrap();
             cx.notify();
             note
@@ -8934,13 +8934,13 @@ fn the_search_looks_inside_tasks(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), std::slice::from_ref(&venue.id));
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
-            db.store.update_comment(&note.id, "しその福利は国").unwrap();
+            db.store.update_comment(&note.id, "始めて人間とい").unwrap();
             cx.notify();
         })
     });
     cx.run_until_parked();
     assert!(shown(cx).is_empty());
-    search(cx, "福利");
+    search(cx, "人間");
     assert_eq!(shown(cx), std::slice::from_ref(&venue.id));
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
@@ -9025,9 +9025,9 @@ fn up_and_down_go_to_the_ends_in_a_line(cx: &mut TestAppContext) {
     };
     ui(cx, window, |window, cx| {
         line.update(cx, |s, cx| s.focus(window, cx));
-        window.input("久の平和を", cx);
+        window.input("たそうだこ", cx);
     });
-    let len = "久の平和を".len();
+    let len = "たそうだこ".len();
 
     at(cx, 6..6);
     ui(cx, window, |window, cx| window.press("up", cx));
@@ -9039,12 +9039,12 @@ fn up_and_down_go_to_the_ends_in_a_line(cx: &mut TestAppContext) {
 
     at(cx, 6..6);
     ui(cx, window, |window, cx| window.press("shift-up", cx));
-    assert_eq!(selected(cx), (0..6, true), "Shift+↑ るそもそも国政");
+    assert_eq!(selected(cx), (0..6, true), "Shift+↑ うのは時々我々");
     ui(cx, window, |window, cx| window.press("shift-down", cx));
     assert_eq!(
         selected(cx),
         (6..len, false),
-        "Shift+↓ で、ることを決意しここに主権が国"
+        "Shift+↓ で、名前はまだ無いどこで生れたか"
     );
 
     at(cx, 3..9);
@@ -9072,7 +9072,7 @@ fn up_and_down_go_to_the_ends_in_a_textarea(cx: &mut TestAppContext) {
     let range = cursor(cx);
     assert!(
         range.is_empty() && range.start > 0 && range.start < first.len(),
-        "↑ がこれ 1 行目へ: {range:?}"
+        "↑ 何だか 1 行目へ: {range:?}"
     );
     ui(cx, window, |window, cx| window.press("up", cx));
     assert_eq!(cursor(cx), 0..0, "1 行目の ↑ で先頭へ");
@@ -9094,7 +9094,7 @@ fn up_and_down_go_to_the_ends_in_a_textarea(cx: &mut TestAppContext) {
 fn up_moves_by_wrapped_rows_first(cx: &mut TestAppContext) {
     let (window, view) = open_fields(cx);
     let area = cx.update(|cx| view.read(cx).area.clone());
-    let text = "に信頼してわれらの安、切の憲法法令及び詔勅を排、法を確定するそもそも国政は国民。";
+    let text = "なかったから別段恐ろ、何だかフワフワした感じが、の当時は何という考もなかったか。";
     ui(cx, window, |window, cx| {
         area.update(cx, |s, cx| {
             s.set_value(text, window, cx);
@@ -9106,7 +9106,7 @@ fn up_moves_by_wrapped_rows_first(cx: &mut TestAppContext) {
     let range = cx.update(|cx| area.read(cx).selected_range());
     assert!(
         range.start > 0 && range.start < text.len(),
-        "信託によるもので、狭を 1 つ上の見た目の行へ: {range:?}"
+        "は猫である名前は、いど 1 つ上の見た目の行へ: {range:?}"
     );
 }
 
@@ -9117,11 +9117,11 @@ fn up_goes_to_the_start_in_quick_add(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("久の平和を", cx);
+        window.input("たそうだこ", cx);
     });
     let quick_add = cx.update(|cx| view.read(cx).inputs.quick_add.clone());
     let cursor = |cx: &mut TestAppContext| cx.update(|cx| quick_add.read(cx).selected_range());
-    let len = "久の平和を".len();
+    let len = "たそうだこ".len();
     assert_eq!(cursor(cx), len..len);
     ui(cx, window, |window, cx| window.press("up", cx));
     assert_eq!(cursor(cx), 0..0, "↑ で先頭へ");
@@ -9138,7 +9138,7 @@ fn due_format_is_picked_from_the_due_column_and_settings(cx: &mut TestAppContext
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let draft = malakt_core::TaskDraft {
-                title: "ために諸国民と".into(),
+                title: "て煮て食うとい".into(),
                 start: Some(view::add_days(&today, -2)),
                 due: Some(view::add_days(&today, 3)),
                 ..Default::default()
@@ -9331,7 +9331,7 @@ fn history_shows_who_changed_what(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| {
             v.write(cx, |s| {
                 let draft = TaskDraft {
-                    title: "その権力は".into(),
+                    title: "した感じが".into(),
                     ..Default::default()
                 };
                 Ok(s.create_task(None, &draft)?.id)
@@ -9346,7 +9346,7 @@ fn history_shows_who_changed_what(cx: &mut TestAppContext) {
             let mut d = TaskDraft::from(&s.task(&id).unwrap());
             d.due = Some("2099-01-05".into());
             s.acting(watch.clone(), |s| s.update_task(&id, &d)).unwrap();
-            d.description = "こに主権が国".into();
+            d.description = "はまだ無いど".into();
             s.acting(Actor::agent("claude-code"), |s| s.update_task(&id, &d))
                 .unwrap();
             s.acting(Actor::Reminders, |s| {
@@ -9411,7 +9411,7 @@ fn history_shows_who_changed_what(cx: &mut TestAppContext) {
                 .collect()
         })
         .unwrap();
-    let added = ids.first().expect("原理でありこの憲法はかかる").clone();
+    let added = ids.first().expect("のは時々我々を捕えて煮て食").clone();
     let mut bounds = None;
     ui(cx, window, |window, _| {
         bounds = Some(
@@ -9442,7 +9442,7 @@ fn history_shows_who_changed_what(cx: &mut TestAppContext) {
     }
     ui(cx, window, |window, cx| window.press("secondary-c", cx));
     let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
-    assert_eq!(copied.as_deref(), Some("こに主権が国"));
+    assert_eq!(copied.as_deref(), Some("はまだ無いど"));
 }
 
 #[gpui_kit::test]
@@ -9451,7 +9451,7 @@ fn repeat_is_chosen_in_place_and_makes_the_next_copy(cx: &mut TestAppContext) {
     let task = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let draft = malakt_core::TaskDraft {
-                title: "は平和を維持し".into(),
+                title: "いた事だけは記".into(),
                 due: Some("2099-11-30 10:00".into()),
                 ..Default::default()
             };
@@ -9481,14 +9481,14 @@ fn repeat_is_chosen_in_place_and_makes_the_next_copy(cx: &mut TestAppContext) {
 
     ui(cx, window, |window, cx| window.click("repeat-ai-add", cx));
     ui(cx, window, |window, cx| {
-        window.input("て自由のもたらす恵沢を確", cx);
+        window.input("捕えて煮て食うという話で", cx);
         window.press("shift-enter", cx);
-        window.input("法令及び詔勅を排除する日", cx);
+        window.input("ある名前はまだ無いどこで", cx);
         window.press("enter", cx);
     });
     assert_eq!(
         repeat(cx).unwrap().ai,
-        "て自由のもたらす恵沢を確\n法令及び詔勅を排除する日"
+        "捕えて煮て食うという話で\nある名前はまだ無いどこで"
     );
     ui(cx, window, |window, _| {
         assert!(window.find("repeat-ai-text").visible());
@@ -9530,7 +9530,7 @@ fn estimate_is_typed_picked_and_counted_in_the_stats(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("したわれら", cx);
+        window.input("の掌に載せ", cx);
         window.press("enter", cx);
     });
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
@@ -9552,7 +9552,7 @@ fn estimate_is_typed_picked_and_counted_in_the_stats(cx: &mut TestAppContext) {
     click(cx, "estimate-value");
     ui(cx, window, |window, cx| {
         window.press("secondary-a", cx);
-        window.input("は国民が", cx);
+        window.input("なかった", cx);
         window.press("enter", cx);
     });
     assert!(open_now(cx));
@@ -9652,7 +9652,7 @@ fn fake_caldav(
                     addresses: vec!["https://id.ij8nrifm.example/users/me".into()],
                     calendars: vec![Found {
                         href: "/dav/cal/".into(),
-                        name: "われらの子孫の".into(),
+                        name: "という話である".into(),
                         read_only: false,
                     }],
                     user: None,
@@ -9719,7 +9719,7 @@ fn caldav_calendar_syncs_with_a_workspace(cx: &mut TestAppContext) {
     server.lock().edit(
         "/dav/cal/r1.ics",
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Other//EN\r\nBEGIN:VTODO\r\nUID:r1\r\n\
-         SUMMARY:使しその福利は\r\nDESCRIPTION:れらとわれら\\n\\nhttps://tasks.ij8nrifm.example/t/r1\r\n\
+         SUMMARY:である吾輩は猫\r\nDESCRIPTION:載せられてぷ\\n\\nhttps://tasks.ij8nrifm.example/t/r1\r\n\
          ESTIMATED-DURATION:PT1H30M\r\nSTATUS:NEEDS-ACTION\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
     );
     let (window, view) = open(cx, wide());
@@ -9745,7 +9745,7 @@ fn caldav_calendar_syncs_with_a_workspace(cx: &mut TestAppContext) {
     assert_eq!(parent.parent_id, None);
     let w = workspaces
         .iter()
-        .find(|w| w.name == "われらの子孫の")
+        .find(|w| w.name == "という話である")
         .expect("カレンダーの名前のワークスペース")
         .clone();
     assert_eq!(w.parent_id.as_ref(), Some(&parent.id));
@@ -9753,9 +9753,9 @@ fn caldav_calendar_syncs_with_a_workspace(cx: &mut TestAppContext) {
         s.tasks(w.id.as_str(), &TaskFilter::default()).unwrap()
     })
     .into_iter()
-    .find(|t| t.title == "使しその福利は")
+    .find(|t| t.title == "である吾輩は猫")
     .expect("サーバーのタスク");
-    assert_eq!(task.description, "れらとわれら");
+    assert_eq!(task.description, "載せられてぷ");
     assert_eq!(
         task.urls,
         vec!["https://tasks.ij8nrifm.example/t/r1".to_owned()]
@@ -9768,7 +9768,7 @@ fn caldav_calendar_syncs_with_a_workspace(cx: &mut TestAppContext) {
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.write(cx, |s| {
-                s.add_task_in(Some(&w.id), "ために諸国民と").map(|_| ())
+                s.add_task_in(Some(&w.id), "て煮て食うとい").map(|_| ())
             })
         })
     });
@@ -9779,7 +9779,7 @@ fn caldav_calendar_syncs_with_a_workspace(cx: &mut TestAppContext) {
         .lock()
         .objects
         .values()
-        .any(|(_, ics)| ics.contains("SUMMARY:ために諸国民と")));
+        .any(|(_, ics)| ics.contains("SUMMARY:て煮て食うとい")));
     cx.update(|cx| assert!(view.read(cx).error.is_none()));
 
     ui(cx, window, |window, cx| {
@@ -10022,7 +10022,7 @@ fn wait_for(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -
         }
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
-    panic!("の行為によつて再び戦争の");
+    panic!("て人間というものを見たし");
 }
 
 #[gpui_kit::test]
@@ -10046,12 +10046,12 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
                 .unwrap();
             s.set_setting(plugins::SETTING_DIRS, Some(&folders))
                 .unwrap();
-            let ws = s.create_workspace(None, "勅を").unwrap();
+            let ws = s.create_workspace(None, "じが").unwrap();
             let task = s
                 .create_task(
                     Some(&ws.id),
                     &malakt_core::TaskDraft {
-                        title: "深く自覚す".into(),
+                        title: "ここで始め".into(),
                         ..Default::default()
                     },
                 )
@@ -10059,7 +10059,7 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
             s.create_task(
                 Some(&ws.id),
                 &malakt_core::TaskDraft {
-                    title: "禍が".into(),
+                    title: "いと".into(),
                     parent_id: Some(task.id.clone()),
                     ..Default::default()
                 },
@@ -10149,7 +10149,7 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
     wait_for(cx, |cx| clipboard(cx).is_some());
     assert_eq!(
         clipboard(cx).as_deref(),
-        Some("- [ ] 深く自覚す\n  - [ ] 禍が")
+        Some("- [ ] ここで始め\n  - [ ] いと")
     );
     cx.update(|cx| {
         let v = view.read(cx);
@@ -10168,7 +10168,7 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
     right_click(cx, ("ws", ws_ix).into());
     pick(cx, window, "未完了のタスクを Markdown でコピー");
     wait_for(cx, |cx| clipboard(cx).is_some_and(|t| !t.is_empty()));
-    assert!(clipboard(cx).unwrap().contains("- [ ] 深く自覚す"));
+    assert!(clipboard(cx).unwrap().contains("- [ ] ここで始め"));
 
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
@@ -10237,12 +10237,12 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
                 .create_task(
                     None,
                     &malakt_core::TaskDraft {
-                        title: "深く自覚す".into(),
+                        title: "ここで始め".into(),
                         ..Default::default()
                     },
                 )
                 .unwrap();
-            for (title, status) in [("禍が", Status::Completed), ("画像", Status::NeedsAction)]
+            for (title, status) in [("いと", Status::Completed), ("画像", Status::NeedsAction)]
             {
                 s.create_task(
                     None,
@@ -10403,7 +10403,7 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
     pick(cx, window, "●○");
     ui(cx, window, |window, cx| {
         window.click(("plugin-setting-text", 1usize), cx);
-        window.input("する日本", cx);
+        window.input("たしかも", cx);
     });
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
@@ -10418,14 +10418,14 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
     };
     assert_eq!(
         values(cx),
-        serde_json::json!({"due": true, "bar": "●○", "heading": "する日本"})
+        serde_json::json!({"due": true, "bar": "●○", "heading": "たしかも"})
     );
     close_settings(cx);
     open_settings(cx);
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).plugin_setting_text("heading", cx).as_deref(),
-            Some("する日本")
+            Some("たしかも")
         );
     });
     ui(cx, window, |window, _| {
@@ -10433,13 +10433,13 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
     });
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
-            let args = serde_json::json!({"plugin_id": "task-markdown", "setting_id": "heading", "value": "存を保持"});
+            let args = serde_json::json!({"plugin_id": "task-markdown", "setting_id": "heading", "value": "て人間と"});
             v.run_ai_tool("set_plugin_setting", &args, window, cx)
                 .unwrap();
         })
     });
     close_settings(cx);
-    assert_eq!(values(cx)["heading"], "存を保持");
+    assert_eq!(values(cx)["heading"], "て人間と");
     wait_for(cx, |cx| {
         field(cx)
             .first()
@@ -10618,12 +10618,12 @@ fn importing_another_tools_csv_into_the_workspace(cx: &mut TestAppContext) {
     let path = dir.path().join("issues.csv");
     std::fs::write(
         &path,
-        "#,トラッカー,ステータス,題名,担当者\n5,るこ,新規,国民の代表,zcqb7stw\n6,バグ,終了,われらはこれ,\n",
+        "#,トラッカー,ステータス,題名,担当者\n5,なか,新規,時々我々を,zcqb7stw\n6,バグ,終了,書生という人,\n",
     )
     .unwrap();
     start(cx);
     let workspace = cx.update(|cx| {
-        db::shared(cx).update(cx, |db, _| db.store.create_workspace(None, "久の").unwrap())
+        db::shared(cx).update(cx, |db, _| db.store.create_workspace(None, "がつ").unwrap())
     });
     let (_window, view) = open(cx, wide());
     cx.run_until_parked();
@@ -10944,7 +10944,7 @@ fn slack_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppContext
                 addresses: vec!["urn:slack:user:U1".into()],
                 calendars: vec![Found {
                     href: "F0LIST0001/".into(),
-                    name: "権力".into(),
+                    name: "たし".into(),
                     read_only: false,
                 }],
                 user: Some("phj6yuzl".into()),
@@ -10998,7 +10998,7 @@ fn slack_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppContext
     assert_eq!(secrets.get(&accounts[0].id).unwrap(), None);
     let workspaces = store(cx, |s| s.workspaces().unwrap());
     assert!(workspaces.iter().any(|w| w.name == "Slack（phj6yuzl）"));
-    assert!(workspaces.iter().any(|w| w.name == "権力"));
+    assert!(workspaces.iter().any(|w| w.name == "たし"));
 }
 
 #[gpui_kit::test]
@@ -11129,11 +11129,11 @@ fn bots_in_the_sidebar(cx: &mut TestAppContext) {
     });
     ui(cx, window, |window, cx| {
         assert!(window.find("bot-name-input").visible());
-        window.input("迫と", cx);
+        window.input("たば", cx);
         window.press("enter", cx);
     });
     cx.update(|cx| assert_eq!(view.read(cx).bot_naming, None));
-    assert_eq!(store(cx, |s| s.ai_bot(&added.id).unwrap()).name, "迫と");
+    assert_eq!(store(cx, |s| s.ai_bot(&added.id).unwrap()).name, "たば");
 
     ui(cx, window, |window, cx| window.click(("bot", 0usize), cx));
     cx.update(|cx| {
@@ -11150,11 +11150,11 @@ fn bots_in_the_sidebar(cx: &mut TestAppContext) {
     }
     cx.update(|cx| assert_eq!(view.read(cx).bot_naming.as_deref(), Some(added.id.as_str())));
     ui(cx, window, |window, cx| {
-        window.input("よる成果と", cx);
+        window.input("いうのは時", cx);
         window.press("escape", cx);
     });
     cx.update(|cx| assert_eq!(view.read(cx).bot_naming, None));
-    assert_eq!(store(cx, |s| s.ai_bot(&added.id).unwrap()).name, "迫と");
+    assert_eq!(store(cx, |s| s.ai_bot(&added.id).unwrap()).name, "たば");
 
     ui(cx, window, |window, cx| window.click("bots-fold", cx));
     cx.update(|cx| assert!(view.read(cx).bots_folded));
@@ -11526,7 +11526,7 @@ fn hovering_redraws_only_that_part(cx: &mut TestAppContext) {
             reused += 1;
         }
     }
-    assert!(reused > 0, "理でありこの、と信義に信頼してわれらの");
+    assert!(reused > 0, "時は何という、いる吾輩はここで始めて人");
     cx.executor().advance_clock(malakt_mahoz::part::OWED);
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| window.render_frame(cx))
@@ -11547,7 +11547,7 @@ fn moving_the_window_does_not_redraw_it(cx: &mut TestAppContext) {
     let before = frames(cx);
     cx.run_until_parked();
     cx.simulate_window_frame(window);
-    assert_eq!(frames(cx), before, "ものであつてその権威は国民に由来");
+    assert_eq!(frames(cx), before, "て食うという話であるしかしその当");
     for step in 1..=5 {
         let at = gpui_kit::point(px(40. * step as f32), px(20. * step as f32));
         cx.simulate_window_move(window, at);
@@ -11557,7 +11557,7 @@ fn moving_the_window_does_not_redraw_it(cx: &mut TestAppContext) {
     assert_eq!(
         frames(cx),
         before,
-        "及び詔勅を排除する日本国民は恒久の平和を"
+        "る吾輩はここで始めて人間というものを見た"
     );
     assert_eq!(
         cx.update_window(window, |_, window, _| window.bounds().origin)
@@ -11567,7 +11567,7 @@ fn moving_the_window_does_not_redraw_it(cx: &mut TestAppContext) {
     cx.simulate_window_resize(window, size(px(1300.), px(820.)));
     cx.run_until_parked();
     cx.simulate_window_frame(window);
-    assert!(frames(cx) > before, "もたらす恵沢を確保し政府の行為に");
+    assert!(frames(cx) > before, "の書生というのは時々我々を捕えて");
     assert!(!cx.update(|cx| view.read(cx).parts.reusing()));
 }
 
@@ -11661,11 +11661,11 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("ために諸国民と", cx);
+        window.input("て煮て食うとい", cx);
         window.press("enter", cx);
     });
     let tasks = all_tasks(cx);
-    let task = tasks.iter().find(|t| t.title == "ために諸国民と").unwrap();
+    let task = tasks.iter().find(|t| t.title == "て煮て食うとい").unwrap();
     assert_eq!(task.workspace_id.as_deref(), Some(ws.id.as_str()));
     assert_eq!(task.status, Status::InProcess);
     assert_eq!(task.priority, 9);
@@ -11761,7 +11761,7 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
     let id: String = cx.update(|cx| {
         view.update(cx, |v, cx| {
             let draft = malakt_core::TaskDraft {
-                title: "託によるもの".into(),
+                title: "うだこの書生".into(),
                 ..Default::default()
             };
             v.write(cx, |s| Ok(s.create_task(None, &draft)?.id))
@@ -12093,7 +12093,7 @@ fn adds_and_opens_a_task_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let cx = &mut on;
     click_task_here(cx, &here, "quick-add");
     ui(cx, here.window, |window, cx| {
-        window.input("久の平和を", cx);
+        window.input("たそうだこ", cx);
         window.press("enter", cx);
     });
     assert_eq!(all_tasks(cx).len(), 1);
@@ -12118,7 +12118,7 @@ fn keys_pick_and_open_a_task_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let mut on = here.cx(cx);
     let cx = &mut on;
     click_task_here(cx, &here, "quick-add");
-    for title in ["正当に", "正と信"] {
+    for title in ["それは", "た時ば"] {
         ui(cx, here.window, |window, cx| {
             window.input(title, cx);
             window.press("enter", cx);
@@ -12150,7 +12150,7 @@ fn a_dialog_here_holds_the_keys(cx: &mut TestAppContext, spot: TaskSpot) {
     let mut on = here.cx(cx);
     let cx = &mut on;
     click_task_here(cx, &here, "quick-add");
-    for title in ["正当に", "正と信"] {
+    for title in ["それは", "た時ば"] {
         ui(cx, here.window, |window, cx| {
             window.input(title, cx);
             window.press("enter", cx);
@@ -12184,7 +12184,7 @@ fn escape_closes_the_detail_pickers_here(cx: &mut TestAppContext, spot: TaskSpot
     let cx = &mut on;
     click_task_here(cx, &here, "quick-add");
     ui(cx, here.window, |window, cx| {
-        window.input("久の平和を", cx);
+        window.input("た感じがあ", cx);
         window.press("enter", cx);
     });
     click_task_here(cx, &here, ("title", 0usize));
@@ -12240,7 +12240,7 @@ fn the_detail_menu_works_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let cx = &mut on;
     click_task_here(cx, &here, "quick-add");
     ui(cx, here.window, |window, cx| {
-        window.input("久の平和を", cx);
+        window.input("たそうだこ", cx);
         window.press("enter", cx);
     });
     click_task_here(cx, &here, ("title", 0usize));
@@ -12267,7 +12267,7 @@ every_task_place!(
 fn a_workspace_works_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let ws = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
-            db.store.create_workspace(None, "の安全と生存").unwrap().id
+            db.store.create_workspace(None, "族であったそ").unwrap().id
         })
     });
     let here = task_place(cx, spot);
@@ -12299,7 +12299,7 @@ fn a_workspace_works_here(cx: &mut TestAppContext, spot: TaskSpot) {
 
     click_task_here(cx, &here, "quick-add");
     ui(cx, here.window, |window, cx| {
-        window.input("法はかかる", cx);
+        window.input("た所でニャ", cx);
         window.press("enter", cx);
     });
     let tasks = all_tasks(cx);
@@ -12318,11 +12318,11 @@ fn copies_and_edits_a_comment_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let comment = cx.update(|cx| {
         here.view.update(cx, |v, cx| {
             v.write(cx, |s| {
-                let task = s.add_task_in(None, "信義に信頼して")?;
+                let task = s.add_task_in(None, "食うという話で")?;
                 s.add_comment(
                     &task.id,
                     None,
-                    "会場はwybqrlivにした\n理想を 18 時から\n40 民は恒久",
+                    "会場はwybqrlivにした\nした所 18 時から\n40 しその当",
                 )
             })
             .unwrap()
@@ -12378,7 +12378,7 @@ fn copies_and_edits_a_comment_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let input = bounds(cx, ("comment-edit-input", 0));
     assert!(
         input.left() >= card.left() && input.top() >= card.top() && input.bottom() <= card.bottom(),
-        "{spot:?}: {input:?} は {card:?} その権威は国民"
+        "{spot:?}: {input:?} は {card:?} けは記憶してい"
     );
     cx.update(|cx| {
         assert_eq!(
@@ -12389,14 +12389,14 @@ fn copies_and_edits_a_comment_here(cx: &mut TestAppContext, spot: TaskSpot) {
     });
     assert!(
         input.size.height >= read.size.height + px(16.),
-        "{spot:?}: たらす恵沢を確保し政 {input:?} が本文 {read:?} れらの安"
+        "{spot:?}: いる吾輩はここで始め {input:?} が本文 {read:?} 生という"
     );
     let view = here.view.clone();
     ui(cx, here.window, move |window, cx| {
         view.update(cx, |v, cx| {
             v.inputs
                 .comment_edit
-                .update(cx, |s, cx| s.set_value("やうにすること", window, cx))
+                .update(cx, |s, cx| s.set_value("た所でニャーニ", window, cx))
         })
     });
     ui(cx, here.window, |window, cx| {
@@ -12415,7 +12415,7 @@ fn copies_and_edits_a_comment_here(cx: &mut TestAppContext, spot: TaskSpot) {
             .unwrap()
             .body
     });
-    assert_eq!(body, "やうにすることた", "{spot:?}");
+    assert_eq!(body, "た所でニャーニた", "{spot:?}");
     cx.update(|cx| assert_eq!(here.view.read(cx).editing_comment, None, "{spot:?}"));
 }
 every_task_place!(
@@ -12436,13 +12436,13 @@ fn opens_the_newest_comment_from_the_table_here(cx: &mut TestAppContext, spot: T
     let (other, busy, root, reply) = cx.update(|cx| {
         here.view.update(cx, |v, cx| {
             v.write(cx, |s| {
-                let other = s.add_task_in(None, "の協和による")?;
-                let busy = s.add_task_in(None, "信義に信頼して")?;
+                let other = s.add_task_in(None, "浮いた時ばか")?;
+                let busy = s.add_task_in(None, "食うという話で")?;
                 let root = s.add_comment_with(
                     &busy.id,
                     None,
                     &NewComment {
-                        body: "wybqrliv安全と生存を保持しよ？".into(),
+                        body: "wybqrlivたそうだこの書生とい？".into(),
                         review: true,
                         ..Default::default()
                     },
@@ -12600,7 +12600,7 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
                 let task = s.create_task(
                     None,
                     &malakt_core::TaskDraft {
-                        title: "信義に信頼して".into(),
+                        title: "食うという話で".into(),
                         assignee_ids: vec![me.clone(), phj6yuzl.clone()],
                         ..Default::default()
                     },
@@ -12635,7 +12635,7 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
         ),
         "{spot:?}"
     );
-    write_comment_here(cx, &here, "の原理であり");
+    write_comment_here(cx, &here, "のは時々我々");
     assert_eq!(
         actions(cx),
         [
@@ -12654,7 +12654,7 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
     );
     assert!(t.is_done_by(&me), "{spot:?}");
     assert_eq!(comments.len(), 1, "{spot:?}");
-    assert_eq!(comments[0].body, "の原理であり", "{spot:?}");
+    assert_eq!(comments[0].body, "のは時々我々", "{spot:?}");
     assert!(comments[0].is_completion_report(), "{spot:?}");
     cx.update(|cx| {
         assert_eq!(
@@ -12698,7 +12698,7 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
         ),
         "{spot:?}"
     );
-    write_comment_here(cx, &here, "憲法法令及び詔");
+    write_comment_here(cx, &here, "た感じがあった");
     assert_eq!(
         actions(cx),
         [(Status::NeedsAction, "再開してコメント")],
@@ -12720,7 +12720,7 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
         "{spot:?}"
     );
 
-    write_comment_here(cx, &here, "するそもそ");
+    write_comment_here(cx, &here, "考もなかっ");
     reveal_composer_here(cx, &here);
     click_task_here(cx, &here, "comment-cancelled");
     let (t, comments) = task_and_comments(cx, &task.id);
@@ -12750,7 +12750,7 @@ fn writes_a_report_here(cx: &mut TestAppContext, spot: TaskSpot) {
                 s.create_task(
                     None,
                     &malakt_core::TaskDraft {
-                        title: "めに諸国民と".into(),
+                        title: "煮て食うとい".into(),
                         assignee_ids: vec![phj6yuzl],
                         ..Default::default()
                     },
@@ -12820,7 +12820,7 @@ fn writes_a_report_here(cx: &mut TestAppContext, spot: TaskSpot) {
     reveal_composer_here(cx, &here);
     click_task_here(cx, &here, "comment-report");
     assert!(task_and_comments(cx, &task.id).1.is_empty(), "{spot:?}");
-    write_comment_here(cx, &here, "500 戦争の惨禍が");
+    write_comment_here(cx, &here, "500 こで生れたか");
     reveal_composer_here(cx, &here);
     click_task_here(cx, &here, "comment-report");
     let (t, comments) = task_and_comments(cx, &task.id);
@@ -12916,7 +12916,7 @@ fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
                 s.create_task(
                     None,
                     &malakt_core::TaskDraft {
-                        title: "めに諸国民と".into(),
+                        title: "煮て食うとい".into(),
                         ..Default::default()
                     },
                 )
@@ -12934,7 +12934,7 @@ fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let notes = dir.path().join("notes [v2].pdf");
     std::fs::write(&notes, b"%PDF-1.4").unwrap();
 
-    write_comment_here(cx, &here, "安全と生存を");
+    write_comment_here(cx, &here, "載せられてぷ");
     focus_comment_here(cx, &here);
     ui(cx, here.window, |window, cx| {
         window.press(key("ctrl-end", "cmd-down"), cx)
@@ -12955,7 +12955,7 @@ fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
     assert_eq!(
         comment_text(cx, &here),
         format!(
-            "安全と生存を\n![見本.png]({})\n[notes \\[v2\\].pdf]({})\n",
+            "載せられてぷ\n![見本.png]({})\n[notes \\[v2\\].pdf]({})\n",
             link("見本.png"),
             link("notes [v2].pdf")
         ),
@@ -12983,10 +12983,10 @@ fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
         "{spot:?}"
     );
     ui(cx, here.window, |window, cx| {
-        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("託に".into()));
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("ある".into()));
         window.press("secondary-v", cx);
     });
-    assert!(comment_text(cx, &here).ends_with(")\n託に"), "{spot:?}");
+    assert!(comment_text(cx, &here).ends_with(")\nある"), "{spot:?}");
     assert_eq!(attachments(cx).len(), 3, "{spot:?}");
 
     reveal_composer_here(cx, &here);
@@ -13038,14 +13038,14 @@ fn comments_on_a_selected_part_of_the_description_here(cx: &mut TestAppContext, 
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);
     let cx = &mut on;
-    let description = "日本国民は、正当に選挙された国会における代表者を通じて行動し";
+    let description = "たから別段、種族であったそうだこの書生というのは時々我々を捕";
     let task = cx.update(|cx| {
         here.view.update(cx, |v, cx| {
             v.write(cx, |s| {
                 s.create_task(
                     None,
                     &malakt_core::TaskDraft {
-                        title: "われらとわれらの子孫".into(),
+                        title: "じめした所でニャーニ".into(),
                         description: description.into(),
                         ..Default::default()
                     },
@@ -13122,7 +13122,7 @@ fn comments_on_a_selected_part_of_the_description_here(cx: &mut TestAppContext, 
         );
     });
 
-    write_comment_here(cx, &here, "平和を愛する諸国民の公正と信義");
+    write_comment_here(cx, &here, "て煮て食うという話であるしかし");
     reveal_composer_here(cx, &here);
     click_task_here(cx, &here, "comment-submit");
     let (_, comments) = task_and_comments(cx, &task.id);
@@ -13152,7 +13152,7 @@ fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
                 s.create_task(
                     None,
                     &malakt_core::TaskDraft {
-                        title: "信義に信頼して".into(),
+                        title: "食うという話で".into(),
                         ..Default::default()
                     },
                 )
@@ -13172,7 +13172,7 @@ fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
         })
     };
     let active = |cx: &mut TestAppContext| cx.update(|cx| here.view.read(cx).mention_active);
-    write_comment_here(cx, &here, "諸国民との協和 @");
+    write_comment_here(cx, &here, "我々を捕えて煮 @");
     focus_comment_here(cx, &here);
     ui(cx, here.window, |window, cx| {
         window.press(key("ctrl-end", "cmd-down"), cx)
@@ -13192,7 +13192,7 @@ fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
     ui(cx, here.window, |window, cx| window.press("enter", cx));
     assert_eq!(
         comment_text(cx, &here),
-        "諸国民との協和 @Hiuc3lgt ",
+        "我々を捕えて煮 @Hiuc3lgt ",
         "{spot:?}"
     );
     assert!(names(cx).is_empty(), "{spot:?}");
@@ -13202,7 +13202,7 @@ fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
     ui(cx, here.window, |window, cx| window.press("tab", cx));
     assert_eq!(
         comment_text(cx, &here),
-        "諸国民との協和 @Hiuc3lgt @Epjomkef ",
+        "我々を捕えて煮 @Hiuc3lgt @Epjomkef ",
         "{spot:?}"
     );
 
@@ -13229,11 +13229,11 @@ every_task_place!(
     picks_mentions_by_keys_here
 );
 
-const MARKDOWN_NOTE: &str = "**(2) ありこの憲法は、は国民がこれを**
-**憲法**
+const MARKDOWN_NOTE: &str = "**(2) つかぬ何でも薄、た所でニャーニ**
+**でも**
 
-- 国民に由来 #5193「v4n8tq2c」われらは平和を維持し。https://github.com/e/x/issues/5193を見てください。
-- 2024-05-29T08:13:37Z つて再び戦争の。";
+- しその当時 #5193「v4n8tq2c」ーニャー泣いていた事。https://github.com/e/x/issues/5193を見てください。
+- 2024-05-29T08:13:37Z に載せられてぷ。";
 
 fn drag_select(
     cx: &mut TestAppContext,
@@ -13259,7 +13259,7 @@ fn markdown_is_copied_as_written_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let id = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let draft = malakt_core::TaskDraft {
-                title: "戦争".into(),
+                title: "何だ".into(),
                 description: MARKDOWN_NOTE.into(),
                 ..Default::default()
             };
@@ -13332,10 +13332,10 @@ fn markdown_is_copied_as_written_here(cx: &mut TestAppContext, spot: TaskSpot) {
         let rest = copied
             .strip_prefix(head)
             .and_then(|rest| rest.strip_prefix('\n'))
-            .unwrap_or_else(|| panic!("{spot:?} {target:?}: 持し専制と隷従圧迫と偏: {copied:?}"));
+            .unwrap_or_else(|| panic!("{spot:?} {target:?}: れてぷうわりと浮いた時: {copied:?}"));
         assert!(
             rest.len() > 4 && last.starts_with(rest),
-            "{spot:?} {target:?}: あるわれらはこれに反す: {copied:?}"
+            "{spot:?} {target:?}: 猫である名前はまだ無い: {copied:?}"
         );
     }
 }
@@ -13356,7 +13356,7 @@ fn finishing_my_share_moves_to_others_here(cx: &mut TestAppContext, spot: TaskSp
                 let task = s.create_task(
                     None,
                     &malakt_core::TaskDraft {
-                        title: "信義に信頼して".into(),
+                        title: "食うという話で".into(),
                         assignee_ids: vec![me.clone(), phj6yuzl.clone()],
                         ..Default::default()
                     },
@@ -13379,7 +13379,7 @@ fn finishing_my_share_moves_to_others_here(cx: &mut TestAppContext, spot: TaskSp
     };
     assert_eq!(
         shown(cx),
-        (Tab::Open, (1, 0), vec!["信義に信頼して".to_owned()]),
+        (Tab::Open, (1, 0), vec!["食うという話で".to_owned()]),
         "{spot:?}"
     );
     let open_detail = |cx: &mut TestAppContext| {
@@ -13408,7 +13408,7 @@ fn finishing_my_share_moves_to_others_here(cx: &mut TestAppContext, spot: TaskSp
     click_task_here(cx, &here, "tab-others");
     assert_eq!(
         shown(cx),
-        (Tab::Others, (0, 1), vec!["信義に信頼して".to_owned()]),
+        (Tab::Others, (0, 1), vec!["食うという話で".to_owned()]),
         "{spot:?}"
     );
 
@@ -13419,7 +13419,7 @@ fn finishing_my_share_moves_to_others_here(cx: &mut TestAppContext, spot: TaskSp
     click_task_here(cx, &here, "tab-open");
     assert_eq!(
         shown(cx),
-        (Tab::Open, (1, 0), vec!["信義に信頼して".to_owned()]),
+        (Tab::Open, (1, 0), vec!["食うという話で".to_owned()]),
         "{spot:?}"
     );
 
@@ -13445,7 +13445,7 @@ fn hands_a_bot_comment_to_the_bot_here(cx: &mut TestAppContext, spot: TaskSpot) 
                 s.create_task(
                     None,
                     &malakt_core::TaskDraft {
-                        title: "信義に信頼して".into(),
+                        title: "食うという話で".into(),
                         ..Default::default()
                     },
                 )
@@ -13464,19 +13464,19 @@ fn hands_a_bot_comment_to_the_bot_here(cx: &mut TestAppContext, spot: TaskSpot) 
                 .collect::<Vec<_>>()
         })
     };
-    write_comment_here(cx, &here, "諸国民との協和");
+    write_comment_here(cx, &here, "我々を捕えて煮");
     reveal_composer_here(cx, &here);
     click_task_here(cx, &here, "comment-submit");
     parent.run_until_parked();
     assert!(calls(&mut parent).is_empty(), "{spot:?}");
-    write_comment_here(cx, &here, "@AIbot 諸国民との協和");
+    write_comment_here(cx, &here, "@AIbot 我々を捕えて煮");
     reveal_composer_here(cx, &here);
     click_task_here(cx, &here, "comment-submit");
     parent.run_until_parked();
     assert_eq!(task_and_comments(cx, &task.id).1.len(), 2, "{spot:?}");
     assert_eq!(
         calls(&mut parent),
-        ["AI bot: 「信義に信頼して」のコメント"],
+        ["AI bot: 「食うという話で」のコメント"],
         "{spot:?}"
     );
     cx.run_until_parked();
@@ -13499,7 +13499,7 @@ fn two_list_panes(cx: &mut TestAppContext) -> (TaskHere, Vec<String>, String) {
             v.write(cx, |s| {
                 let ws = s.create_workspace(None, "q7xk2mvp")?.id;
                 let mut ids = Vec::new();
-                for (title, at) in [("その権威は", None), ("国民に由来し", Some(ws.as_str()))]
+                for (title, at) in [("も思わなか", None), ("種族であった", Some(ws.as_str()))]
                 {
                     let draft = malakt_core::TaskDraft {
                         title: title.into(),
@@ -13534,11 +13534,11 @@ fn searching_in_one_list_pane_leaves_the_other_pane(cx: &mut TestAppContext) {
     assert_eq!(shown_ids(cx, &here.view), all);
 
     click_task_here(cx, &here, "task-search");
-    ui(cx, here.window, |window, cx| window.input("国民に由来", cx));
+    ui(cx, here.window, |window, cx| window.input("種族であ", cx));
     assert_eq!(shown_ids(cx, &here.view), vec![ids[1].clone()]);
     assert_eq!(shown_ids(cx, &here.root), all);
     cx.update(|cx| {
-        assert_eq!(here.view.read(cx).query.q, "国民に由来");
+        assert_eq!(here.view.read(cx).query.q, "種族であ");
         assert_eq!(here.root.read(cx).query.q, "");
     });
 }
@@ -13675,7 +13675,7 @@ fn two_task_panes(cx: &mut TestAppContext, titles: &[&str]) -> TwoPanes {
 #[gpui_kit::test]
 fn two_panes_open_the_same_task_without_sharing_the_detail(cx: &mut TestAppContext) {
     start(cx);
-    let panes = two_task_panes(cx, &["日本国民は", "正当に選挙"]);
+    let panes = two_task_panes(cx, &["ニャーニャ", "フワフワし"]);
     panes.click(cx, false, ("title", 0usize));
     let first = cx.update(|cx| panes.left.read(cx).panel.clone()).unwrap();
     assert_eq!(
@@ -13728,7 +13728,7 @@ fn two_panes_open_the_same_task_without_sharing_the_detail(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn two_panes_keep_their_own_tab_search_and_selection(cx: &mut TestAppContext) {
     start(cx);
-    let panes = two_task_panes(cx, &["われらとわれ", "らの子孫のた"]);
+    let panes = two_task_panes(cx, &["わりと浮いた", "捕えて煮て食"]);
     panes.click(cx, false, "tab-closed");
     assert_eq!(panes.both(cx, |v| v.query.tab), (Tab::Closed, Tab::Open));
     assert_eq!(panes.both(cx, |v| v.visible.len()), (0, 2));
@@ -13748,7 +13748,7 @@ fn two_panes_keep_their_own_tab_search_and_selection(cx: &mut TestAppContext) {
 
     panes.click(cx, false, "quick-add");
     ui(cx, panes.window, |window, cx| {
-        window.input("めに諸国民", cx);
+        window.input("浮いた時ば", cx);
         window.press("enter", cx);
     });
     assert_eq!(panes.both(cx, |v| v.visible.len()), (3, 3));
@@ -13758,7 +13758,7 @@ fn two_panes_keep_their_own_tab_search_and_selection(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn two_panes_come_back_with_their_own_screen(cx: &mut TestAppContext) {
     start(cx);
-    let panes = two_task_panes(cx, &["ために諸国", "民との協和"]);
+    let panes = two_task_panes(cx, &["を見たしか", "フワした感"]);
     panes.click(cx, false, "tab-closed");
     panes.click(cx, true, ("title", 1usize));
     let opened = cx.update(|cx| panes.right.read(cx).panel.clone()).unwrap();
@@ -13794,8 +13794,8 @@ fn export_and_import_buttons_ask_for_a_file(cx: &mut TestAppContext) {
     let (ws, task) = cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.write(cx, |s| {
-                let ws = s.create_workspace(None, "わが国全土")?;
-                let task = s.add_task_in(Some(&ws.id), "にわたつて自由")?;
+                let ws = s.create_workspace(None, "一番獰悪な")?;
+                let task = s.add_task_in(Some(&ws.id), "当がつかぬ何で")?;
                 Ok((ws.id, task.id))
             })
             .unwrap()
@@ -13852,7 +13852,7 @@ fn attachments_are_chosen_and_saved_through_a_file_dialog(cx: &mut TestAppContex
     let (window, view) = open(cx, win(1280., 2400.));
     let task = cx.update(|cx| {
         view.update(cx, |v, cx| {
-            v.write(cx, |s| s.add_task_in(None, "の恵沢を確保"))
+            v.write(cx, |s| s.add_task_in(None, "掌に載せられ"))
                 .unwrap()
         })
     });
@@ -13860,7 +13860,7 @@ fn attachments_are_chosen_and_saved_through_a_file_dialog(cx: &mut TestAppContex
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("w3xr8kqa.txt");
-    std::fs::write(&file, "政府の行為によつて").unwrap();
+    std::fs::write(&file, "あとで聞くとそれは").unwrap();
 
     ui(cx, window, |window, cx| window.click("att-add", cx));
     let chosen = file.clone();
@@ -13884,7 +13884,7 @@ fn attachments_are_chosen_and_saved_through_a_file_dialog(cx: &mut TestAppContex
     cx.run_until_parked();
     assert_eq!(
         std::fs::read_to_string(&saved).unwrap(),
-        "政府の行為によつて"
+        "あとで聞くとそれは"
     );
     cx.update(|cx| {
         let notice = view.read(cx).notice.clone().unwrap();
@@ -13922,12 +13922,12 @@ fn the_calendar_moves_by_keys_months_and_today(cx: &mut TestAppContext) {
     let ws = cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.write(cx, |s| {
-                let ws = s.create_workspace(None, "政府の行為")?;
+                let ws = s.create_workspace(None, "は何という")?;
                 s.set_workspace_date(&ws.id, Some("2027-03-15"))?;
                 s.create_task(
                     Some(&ws.id),
                     &malakt_core::TaskDraft {
-                        title: "再び戦争の惨禍".into(),
+                        title: "るしかしその当".into(),
                         start: Some("2027-03-10".into()),
                         due: Some("2027-03-20".into()),
                         ..Default::default()
@@ -14039,7 +14039,7 @@ fn an_attached_image_opens_zooms_pans_and_closes(cx: &mut TestAppContext) {
     let (window, view) = open(cx, win(1280., 2400.));
     cx.update(|cx| {
         view.update(cx, |v, cx| {
-            v.write(cx, |s| s.add_task_in(None, "主権が国民")).unwrap()
+            v.write(cx, |s| s.add_task_in(None, "て食うとい")).unwrap()
         })
     });
     ui(cx, window, |window, cx| window.click("nav-all", cx));
@@ -14278,13 +14278,13 @@ fn history_names_the_parent_and_splits_long_descriptions(cx: &mut TestAppContext
     let (parent, child) = cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.write(cx, |s| {
-                let parent = s.add_task_in(None, "国政は国民")?;
-                let child = s.add_task_in(None, "の厳粛な信託")?;
+                let parent = s.add_task_in(None, "ある吾輩は")?;
+                let child = s.add_task_in(None, "から別段恐ろ")?;
                 let mut d = TaskDraft::from(&s.task(&child.id)?);
                 d.parent_id = Some(parent.id.clone());
-                d.description = "によるもので\nあつて".into();
+                d.description = "る吾輩はここ\nけは記".into();
                 s.update_task(&child.id, &d)?;
-                d.description = "によるもので\nその権威は".into();
+                d.description = "る吾輩はここ\nも思わなか".into();
                 s.update_task(&child.id, &d)?;
                 Ok((parent, child))
             })
@@ -14315,7 +14315,7 @@ fn history_names_the_parent_and_splits_long_descriptions(cx: &mut TestAppContext
         let newest = entries.last().unwrap();
         assert_eq!(
             newest.changes.last().unwrap().new_value,
-            "によるもので\nその権威は"
+            "る吾輩はここ\nも思わなか"
         );
         newest.changes.len() - 1
     });
@@ -14340,9 +14340,9 @@ fn the_time_basis_and_stats_period_are_picked_in_the_stats(cx: &mut TestAppConte
                 let top = s.create_workspace(None, "z4mq8tpa")?;
                 let first = s.create_workspace(Some(&top.id), "h2vk9rcx")?;
                 let second = s.create_workspace(Some(&top.id), "p7nw3yeb")?;
-                s.add_task_in(Some(&top.id), "これは人類普遍")?;
-                s.add_task_in(Some(&first.id), "の原理であり")?;
-                s.add_task_in(Some(&second.id), "この憲法は")?;
+                s.add_task_in(Some(&top.id), "した所でニャー")?;
+                s.add_task_in(Some(&first.id), "のは時々我々")?;
+                s.add_task_in(Some(&second.id), "食うという")?;
                 Ok((top.id, first.id, second.id))
             })
             .unwrap()
@@ -14595,7 +14595,7 @@ fn reminders_work_from_another_process_window(a: &mut TestAppContext, b: &mut Te
                 .create_task(
                     None,
                     &malakt_core::TaskDraft {
-                        title: "久の平和を".into(),
+                        title: "たそうだこ".into(),
                         due: Some("2099-12-01".into()),
                         ..Default::default()
                     },
@@ -14641,7 +14641,7 @@ fn reminders_work_from_another_process_window(a: &mut TestAppContext, b: &mut Te
     assert!(store(a, |s| s.reminders_enabled().unwrap()));
     assert_eq!(
         os.lock().unwrap().titles_in("Malakt Mahoz"),
-        ["久の平和を"],
+        ["たそうだこ"],
         "子で連携しても、親がリマインダーに入れない"
     );
     assert_eq!(view_error(b, &view), None);
@@ -14980,8 +14980,8 @@ fn task_and_folder_rows_have_their_own_menus(cx: &mut TestAppContext) {
             v.write(cx, |s| {
                 let ws = s.create_workspace(None, "f6ta2kzr")?;
                 let sub = s.create_workspace(Some(&ws.id), "c1xn7wqe")?;
-                let task = s.add_task_in(Some(&ws.id), "全世界の国民")?;
-                s.add_task_in(Some(&sub.id), "がひとしく恐怖")?;
+                let task = s.add_task_in(Some(&ws.id), "ぷうわりと浮")?;
+                s.add_task_in(Some(&sub.id), "ワフワした感じ")?;
                 Ok((ws.id, sub.id, task))
             })
             .unwrap()
@@ -15109,7 +15109,7 @@ fn the_due_cell_in_the_table_opens_the_calendar(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
-            db.store.add_task_in(None, "自由のもたら").unwrap()
+            db.store.add_task_in(None, "せられてぷう").unwrap()
         });
     });
     ui(cx, window, |window, cx| window.click("nav-all", cx));
@@ -15130,7 +15130,7 @@ fn the_repeat_ai_note_is_edited_in_place_and_removed(cx: &mut TestAppContext) {
     start(cx);
     let task = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
-            db.store.add_task_in(None, "類普遍の原理").unwrap()
+            db.store.add_task_in(None, "うという話で").unwrap()
         })
     });
     let (window, view) = open(cx, wide());
@@ -15146,10 +15146,10 @@ fn the_repeat_ai_note_is_edited_in_place_and_removed(cx: &mut TestAppContext) {
 
     ui(cx, window, |window, cx| window.click("repeat-ai-add", cx));
     ui(cx, window, |window, cx| {
-        window.input("であり", cx);
+        window.input("はここ", cx);
         window.press("enter", cx);
     });
-    assert_eq!(repeat(cx).unwrap().ai, "であり");
+    assert_eq!(repeat(cx).unwrap().ai, "はここ");
 
     ui(cx, window, |window, cx| window.click("repeat-ai-text", cx));
     cx.update(|cx| {
@@ -15160,11 +15160,11 @@ fn the_repeat_ai_note_is_edited_in_place_and_removed(cx: &mut TestAppContext) {
     });
     ui(cx, window, |window, cx| {
         window.press("end", cx);
-        window.input("この憲法", cx);
+        window.input("で始めて", cx);
     });
     ui(cx, window, |window, cx| window.click("task-repeat", cx));
     ui(cx, window, |window, cx| window.press("escape", cx));
-    assert_eq!(repeat(cx).unwrap().ai, "でありこの憲法");
+    assert_eq!(repeat(cx).unwrap().ai, "はここで始めて");
     cx.update(|cx| assert_eq!(view.read(cx).editing, None));
 
     ui(cx, window, |window, cx| {
@@ -15184,7 +15184,7 @@ fn every_filter_comes_back_with_the_screen(cx: &mut TestAppContext) {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let draft = malakt_core::TaskDraft {
-                title: "自由のもたら".into(),
+                title: "せられてぷう".into(),
                 categories: vec!["k2vb".into()],
                 ..Default::default()
             };
@@ -15236,7 +15236,7 @@ fn the_column_menu_sorts_hides_and_shows_columns(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("することを決", cx);
+        window.input("なかったただ", cx);
         window.press("enter", cx);
     });
     let right_click = |cx: &mut TestAppContext, id: gpui_kit::ElementId| {
@@ -15343,7 +15343,7 @@ fn every_notice_is_marked_read_at_once(cx: &mut TestAppContext) {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let me = db.store.create_person("自分", true).unwrap();
-            for title in ["表者を通じて", "行動し"] {
+            for title in ["しかもあとで", "時ばか"] {
                 let draft = malakt_core::TaskDraft {
                     title: title.into(),
                     due: Some(today.clone()),
@@ -15381,7 +15381,7 @@ fn a_ticket_is_copied_and_every_ticket_revoked(cx: &mut TestAppContext) {
             v.write(cx, |s| {
                 let me = s.create_person("自分", true)?;
                 let draft = malakt_core::TaskDraft {
-                    title: "託によるもの".into(),
+                    title: "うだこの書生".into(),
                     assignee_ids: vec![me.id],
                     ..Default::default()
                 };
@@ -15501,8 +15501,8 @@ fn a_selected_part_of_the_description_becomes_a_review_comment(cx: &mut TestAppC
         view.update(cx, |v, cx| {
             v.write(cx, |s| {
                 let draft = malakt_core::TaskDraft {
-                    title: "代表者がこ".into(),
-                    description: "われらとわれらの子孫のために".into(),
+                    title: "かぬ何でも".into(),
+                    description: "というのは時々我々を捕えて煮".into(),
                     ..Default::default()
                 };
                 Ok(s.create_task(None, &draft)?.id)
@@ -15526,7 +15526,7 @@ fn a_selected_part_of_the_description_becomes_a_review_comment(cx: &mut TestAppC
     };
     quote(cx);
     let anchor = cx.update(|cx| view.read(cx).pending_anchor.clone().unwrap());
-    assert_eq!(anchor.exact, "われらとわれらの子孫のために");
+    assert_eq!(anchor.exact, "というのは時々我々を捕えて煮");
     ui(cx, window, |window, cx| {
         assert!(window.find("comment-cancel").visible());
         window.click("comment-cancel", cx)
@@ -15544,7 +15544,7 @@ fn a_selected_part_of_the_description_becomes_a_review_comment(cx: &mut TestAppC
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| {
             v.inputs.comment.update(cx, |s, cx| {
-                s.set_value("子孫のために".to_owned(), window, cx)
+                s.set_value("々を捕えて煮".to_owned(), window, cx)
             })
         })
     })
@@ -15562,7 +15562,7 @@ fn a_subtask_is_added_by_enter_in_the_detail(cx: &mut TestAppContext) {
     let (window, view) = open(cx, win(1280., 2400.));
     let parent = cx.update(|cx| {
         view.update(cx, |v, cx| {
-            v.write(cx, |s| Ok(s.add_task_in(None, "国民の厳粛")?.id))
+            v.write(cx, |s| Ok(s.add_task_in(None, "間中で一番")?.id))
                 .unwrap()
         })
     });
@@ -15570,12 +15570,12 @@ fn a_subtask_is_added_by_enter_in_the_detail(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
     ui(cx, window, |window, cx| {
         window.click("subtask-input", cx);
-        window.input("信託によるもの", cx);
+        window.input("恐ろしいとも思", cx);
         window.press("enter", cx);
     });
     let subtasks = store(cx, |s| s.subtasks(&parent).unwrap());
     assert_eq!(subtasks.len(), 1);
-    assert_eq!(subtasks[0].title, "信託によるもの");
+    assert_eq!(subtasks[0].title, "恐ろしいとも思");
     assert_eq!(subtasks[0].parent_id.as_deref(), Some(parent.as_str()));
     cx.update(|cx| {
         let v = view.read(cx);
@@ -15773,7 +15773,7 @@ fn the_pomodoro_and_timer_opened_in_another_process_open_once_in_the_app(cx: &mu
 fn two_panes_keep_their_own_editing_and_drafts(cx: &mut TestAppContext) {
     use malakt_mahoz::state::Editing;
     start(cx);
-    let panes = two_task_panes(cx, &["主権が国民に", "存することを"]);
+    let panes = two_task_panes(cx, &["たしかもあと", "たただ彼の掌"]);
     panes.click(cx, false, ("title", 0usize));
     let first = cx.update(|cx| panes.left.read(cx).panel.clone()).unwrap();
     let row = cx.update(|cx| {
@@ -15815,13 +15815,13 @@ fn two_panes_keep_their_own_editing_and_drafts(cx: &mut TestAppContext) {
             (of(panes.left.read(cx)), of(panes.right.read(cx)))
         })
     };
-    set(cx, &panes.left, true, "国政は国民");
-    set(cx, &panes.right, false, "厳粛な信託");
+    set(cx, &panes.left, true, "そうだこの");
+    set(cx, &panes.right, false, "のを見たし");
     assert_eq!(
         drafts(cx),
         (
-            ("国政は国民".to_owned(), String::new()),
-            (String::new(), "厳粛な信託".to_owned())
+            ("そうだこの".to_owned(), String::new()),
+            (String::new(), "のを見たし".to_owned())
         )
     );
 
@@ -15837,7 +15837,7 @@ fn two_panes_keep_their_own_editing_and_drafts(cx: &mut TestAppContext) {
         drafts(cx),
         (
             (String::new(), String::new()),
-            (String::new(), "厳粛な信託".to_owned())
+            (String::new(), "のを見たし".to_owned())
         )
     );
 }
@@ -15938,15 +15938,15 @@ fn the_detail_changes_progress_parent_place_and_comments(cx: &mut TestAppContext
             v.write(cx, |s| {
                 let home = s.create_workspace(None, "q7xk2mvp")?.id;
                 let other = s.create_workspace(None, "w3nd8tra")?.id;
-                let parent = s.add_task_in(Some(&home), "諸国民との")?.id;
+                let parent = s.add_task_in(Some(&home), "のを見たし")?.id;
                 let draft = malakt_core::TaskDraft {
-                    title: "協和による成果".into(),
+                    title: "わりと浮いた時".into(),
                     parent_id: Some(parent.clone()),
                     ..Default::default()
                 };
                 let child = s.create_task(Some(&home), &draft)?.id;
                 s.link_task(&child, &other)?;
-                s.add_comment(&child, None, "わが国全土")?;
+                s.add_comment(&child, None, "ここで始め")?;
                 Ok((parent, child, home))
             })
             .unwrap()
@@ -16009,7 +16009,7 @@ fn the_status_dialog_switches_the_next_status(cx: &mut TestAppContext) {
     let (window, view) = open(cx, win(1280., 2400.));
     let id = cx.update(|cx| {
         view.update(cx, |v, cx| {
-            v.write(cx, |s| Ok(s.add_task_in(None, "恵沢を確保し")?.id))
+            v.write(cx, |s| Ok(s.add_task_in(None, "とんと見当が")?.id))
                 .unwrap()
         })
     });
@@ -16050,8 +16050,8 @@ fn clearing_filters_brings_every_task_back(cx: &mut TestAppContext) {
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.write(cx, |s| {
-                s.add_task_in(None, "政府の行為")?;
-                s.add_task_in(None, "によつて再び")?;
+                s.add_task_in(None, "見たしかも")?;
+                s.add_task_in(None, "うのは時々我")?;
                 Ok(())
             })
             .unwrap()
@@ -16063,7 +16063,7 @@ fn clearing_filters_brings_every_task_back(cx: &mut TestAppContext) {
             v.query.priority = Some(Priority::High);
             v.inputs
                 .search
-                .update(cx, |s, cx| s.set_value("政府", window, cx));
+                .update(cx, |s, cx| s.set_value("見た", window, cx));
             v.refilter();
             cx.notify();
         })
@@ -16090,7 +16090,7 @@ fn the_home_lists_due_tasks_mine_only_and_opens_workspaces(cx: &mut TestAppConte
             let s = &mut db.store;
             let me = s.create_person("自分", true).unwrap();
             let ws = s.create_workspace(None, "q7xk2mvp").unwrap().id;
-            for (title, mine) in [("平和を維持し", true), ("専制と隷従", false)] {
+            for (title, mine) in [("人間中で一番", true), ("こで生れた", false)] {
                 let draft = malakt_core::TaskDraft {
                     title: title.into(),
                     due: Some(today.clone()),
@@ -16120,7 +16120,7 @@ fn the_home_lists_due_tasks_mine_only_and_opens_workspaces(cx: &mut TestAppConte
     assert_eq!(due(cx).len(), 2);
     ui(cx, window, |window, cx| window.click("due-mine", cx));
     cx.update(|cx| assert!(view.read(cx).due_mine));
-    assert_eq!(due(cx), ["平和を維持し"]);
+    assert_eq!(due(cx), ["人間中で一番"]);
     ui(cx, window, |window, cx| window.click("due-mine", cx));
     assert_eq!(due(cx).len(), 2);
 
@@ -16137,7 +16137,7 @@ fn the_title_and_url_are_saved_by_clicking_elsewhere(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
-        window.input("ために諸国民と", cx);
+        window.input("だけは記憶して", cx);
         window.press("enter", cx);
     });
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
@@ -16151,10 +16151,10 @@ fn the_title_and_url_are_saved_by_clicking_elsewhere(cx: &mut TestAppContext) {
     });
     ui(cx, window, |window, cx| {
         window.press("end", cx);
-        window.input("の協和", cx);
+        window.input("いる吾", cx);
     });
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
-    assert_eq!(all_tasks(cx)[0].title, "ために諸国民との協和");
+    assert_eq!(all_tasks(cx)[0].title, "だけは記憶している吾");
     cx.update(|cx| assert_eq!(view.read(cx).editing, None));
 
     ui(cx, window, |window, cx| window.click("url-add", cx));

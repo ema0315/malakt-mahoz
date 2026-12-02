@@ -3317,7 +3317,7 @@ mod tests {
         use super::{shows_in_shell, summary, RUN_AGENT, RUN_AGENTS, RUN_SHELL};
         use serde_json::json;
         for cli in crate::agent::Cli::ALL {
-            let text = summary(RUN_AGENT, &json!({"agent": cli.key(), "prompt": "政府の"}));
+            let text = summary(RUN_AGENT, &json!({"agent": cli.key(), "prompt": "載せら"}));
             assert!(shows_in_shell(&text), "{text}");
         }
         for text in [
@@ -3346,7 +3346,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("issues.csv");
-        std::fs::write(&file, "#,題名,ステータス\n7,国民の代表,新規\n").unwrap();
+        std::fs::write(&file, "#,題名,ステータス\n7,時々我々を,新規\n").unwrap();
         let args = json!({
             "source": "file",
             "path": file.display().to_string(),
@@ -3380,7 +3380,7 @@ mod tests {
         let task = run(
             &mut store,
             "create_task",
-            json!({"title": "は平和を維持し", "due": "2099-11-30 10:00"}),
+            json!({"title": "いた事だけは記", "due": "2099-11-30 10:00"}),
         );
         let id = task["id"].as_str().unwrap();
         let err = execute(
@@ -3397,7 +3397,7 @@ mod tests {
             json!({
                 "task_id": id,
                 "repeat": {"unit": "week", "time": "09:00"},
-                "ai_instruction": "安全と生存を保持しようと決意したわれ",
+                "ai_instruction": "ある吾輩は猫である名前はまだ無いどこ",
             }),
         );
         let repeat = &set["repeat"];
@@ -3406,7 +3406,7 @@ mod tests {
         assert_eq!(repeat["next_at"], "2099-11-30 09:00");
         assert_eq!(
             repeat["ai_instruction"],
-            "安全と生存を保持しようと決意したわれ"
+            "ある吾輩は猫である名前はまだ無いどこ"
         );
         let changed = run(
             &mut store,
@@ -3416,7 +3416,7 @@ mod tests {
         assert_eq!(changed["repeat"]["text"], "2 週間ごと 月・木");
         assert_eq!(
             changed["repeat"]["ai_instruction"],
-            "安全と生存を保持しようと決意したわれ"
+            "ある吾輩は猫である名前はまだ無いどこ"
         );
         assert_eq!(
             run(&mut store, "get_task", json!({"id": id}))["repeat"]["text"],
@@ -3453,7 +3453,7 @@ mod tests {
     #[test]
     fn schedules_are_created_changed_listed_and_deleted() {
         let mut store = Store::open_in_memory().unwrap();
-        let ws = run(&mut store, "create_workspace", json!({"name": "支配"}));
+        let ws = run(&mut store, "create_workspace", json!({"name": "に載"}));
         let ws_id = ws["id"].as_str().unwrap();
         let person = run(&mut store, "create_person", json!({"name": "zcqb7stw"}));
         let person_id = person["id"].as_str().unwrap();
@@ -3462,9 +3462,9 @@ mod tests {
             "create_schedule",
             json!({
                 "workspace_id": ws_id,
-                "title": "は平和を維持し",
+                "title": "いた事だけは記",
                 "schedule": {"unit": "week", "from": "2099-11-30", "time": "09:00"},
-                "ai_instruction": "この憲法を確定するそもそ",
+                "ai_instruction": "のを見たしかもあとで聞く",
                 "assignee_ids": [person_id],
                 "due_days": 1,
                 "due_time": "17:00",
@@ -3472,7 +3472,7 @@ mod tests {
         );
         assert_eq!(made["schedule"]["text"], "毎週 月 9:00");
         assert_eq!(made["next_at"], "2099-11-30 09:00");
-        assert_eq!(made["ai_instruction"], "この憲法を確定するそもそ");
+        assert_eq!(made["ai_instruction"], "のを見たしかもあとで聞く");
         assert_eq!(made["assignee_ids"], json!([person_id]));
         assert_eq!(made["due_days"], 1);
         let id = made["id"].as_str().unwrap();
@@ -3484,7 +3484,7 @@ mod tests {
         assert_eq!(changed["schedule"]["text"], "毎週 金 18:00");
         assert_eq!(changed["schedule"]["from"], "2099-11-30");
         assert!(changed["due_days"].is_null());
-        assert_eq!(changed["title"], "は平和を維持し");
+        assert_eq!(changed["title"], "いた事だけは記");
         let list = run(&mut store, "list_schedules", json!({}));
         assert_eq!(list["outside"], json!([]));
         assert_eq!(list["workspaces"][0]["schedules"][0]["id"], id);
@@ -3515,7 +3515,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let ws = run(&mut store, "create_workspace", json!({"name": "仕事"}));
         let ws_id = ws["id"].as_str().unwrap();
-        let bot = store.create_ai_bot("迫と", "").unwrap();
+        let bot = store.create_ai_bot("たば", "").unwrap();
         let made = run(
             &mut store,
             "create_routine",
@@ -3529,7 +3529,7 @@ mod tests {
         );
         let id = made["id"].as_str().unwrap();
         assert_eq!(made["schedule"]["text"], "毎週 月 15:00");
-        assert_eq!(made["bot_name"], "迫と");
+        assert_eq!(made["bot_name"], "たば");
         assert_eq!(made["instruction"], "今週のタスクのまとめを書く");
         assert_eq!(made["enabled"], true);
         assert_eq!(made["next_at"], "2099-11-30 15:00");
@@ -3553,8 +3553,8 @@ mod tests {
         assert_eq!(claimed.id, id);
         for bad in [
             json!({"name": "x", "schedule": {"unit": "hour"}}),
-            json!({"name": "x", "bot_id": "ない"}),
-            json!({"name": "x", "workspace_id": "ない"}),
+            json!({"name": "x", "bot_id": "に載"}),
+            json!({"name": "x", "workspace_id": "に載"}),
             json!({"name": "x", "instruction": "あ".repeat(malakt_core::routine::MAX_PROMPT_CHARS + 1)}),
             json!({"name": "x", "enabled": "yes"}),
         ] {
@@ -3585,24 +3585,24 @@ mod tests {
     #[test]
     fn schedule_templates_take_every_task_field() {
         let mut store = Store::open_in_memory().unwrap();
-        let ws = run(&mut store, "create_workspace", json!({"name": "いや"}));
+        let ws = run(&mut store, "create_workspace", json!({"name": "うと"}));
         let ws_id = ws["id"].as_str().unwrap();
-        let other = run(&mut store, "create_workspace", json!({"name": "民は"}));
+        let other = run(&mut store, "create_workspace", json!({"name": "れは"}));
         let other_id = other["id"].as_str().unwrap();
         let parent = run(
             &mut store,
             "create_task",
-            json!({"title": "いや", "workspace_id": ws_id}),
+            json!({"title": "うと", "workspace_id": ws_id}),
         );
         let made = run(
             &mut store,
             "create_schedule",
             json!({
                 "workspace_id": ws_id,
-                "title": "ktc 信託によるも",
+                "title": "ktc 捕えて煮て食",
                 "schedule": {"unit": "month", "from": "2099-11-28", "time": "09:00"},
                 "urls": ["https://qcfnxa85.example/"],
-                "description": "の憲法",
+                "description": "な種族",
                 "status": "in_process",
                 "priority": "high",
                 "start_days": 0,
@@ -3611,14 +3611,14 @@ mod tests {
                 "due_alerts": {"date_days": [1]},
                 "percent": 10,
                 "parent_id": parent["id"],
-                "assignees": [{"person": "ここに主", "roles": ["R", "A"]}],
-                "categories": ["よる"],
+                "assignees": [{"person": "あったば", "roles": ["R", "A"]}],
+                "categories": ["煮て"],
                 "linked_workspace_ids": [other_id],
-                "subtasks": ["由のもたらす恵"],
+                "subtasks": ["いどこで生れた"],
             }),
         );
         assert_eq!(made["urls"], json!(["https://qcfnxa85.example/"]));
-        assert_eq!(made["description"], "の憲法");
+        assert_eq!(made["description"], "な種族");
         assert_eq!(made["status"], "in_process");
         assert_eq!(made["priority"], "high");
         assert_eq!(made["start_days"], 0);
@@ -3630,15 +3630,15 @@ mod tests {
         assert_eq!(made["percent"], 10);
         assert_eq!(made["parent_id"], parent["id"]);
         assert_eq!(made["assignees"][0]["roles"], json!(["R", "A"]));
-        assert_eq!(made["categories"], json!(["よる"]));
+        assert_eq!(made["categories"], json!(["煮て"]));
         assert_eq!(made["linked_workspace_ids"], json!([other_id]));
-        assert_eq!(made["subtasks"], json!(["由のもたらす恵"]));
+        assert_eq!(made["subtasks"], json!(["いどこで生れた"]));
         let people = run(&mut store, "list_people", json!({}));
         assert!(people
             .as_array()
             .unwrap()
             .iter()
-            .any(|p| p["name"] == "ここに主"));
+            .any(|p| p["name"] == "あったば"));
         let id = made["id"].as_str().unwrap();
 
         let changed = run(
@@ -3648,29 +3648,29 @@ mod tests {
         );
         assert_eq!(changed["urls"], json!(["https://b.example/x"]));
         assert!(changed["priority"].is_null());
-        assert_eq!(changed["description"], "の憲法");
+        assert_eq!(changed["description"], "な種族");
         assert_eq!(changed["assignees"][0]["roles"], json!(["R", "A"]));
 
         let dir = std::env::temp_dir().join(format!("malakt-schedule-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("の行.txt");
+        let path = dir.join("いう.txt");
         std::fs::write(&path, b"abc").unwrap();
         let file = run(
             &mut store,
             "add_schedule_attachment",
             json!({"schedule_id": id, "path": path.to_string_lossy()}),
         );
-        assert_eq!(file["name"], "の行.txt");
+        assert_eq!(file["name"], "いう.txt");
         let list = run(&mut store, "list_schedules", json!({"workspace_id": ws_id}));
-        assert_eq!(list[0]["attachments"][0]["name"], "の行.txt");
+        assert_eq!(list[0]["attachments"][0]["name"], "いう.txt");
         let tasks = store.sweep_schedules("2099-11-28 09:00").unwrap();
         let task = run(&mut store, "get_task", json!({"id": tasks[0]}));
         assert_eq!(task["urls"], json!(["https://b.example/x"]));
         assert_eq!(task["status"], "in_process");
         assert_eq!(task["start"], "2099-11-28 10:00");
         assert_eq!(task["due"], "2099-12-01");
-        assert_eq!(task["attachments"][0]["name"], "の行.txt");
-        assert_eq!(task["subtasks"][0]["title"], "由のもたらす恵");
+        assert_eq!(task["attachments"][0]["name"], "いう.txt");
+        assert_eq!(task["subtasks"][0]["title"], "いどこで生れた");
         assert_eq!(task["due_alerts"]["own"]["date_days"], json!([1]));
         run(
             &mut store,
@@ -3689,8 +3689,8 @@ mod tests {
             json!({"id": id, "start_days": -1}),
             json!({"id": id, "urls": ["リンク"]}),
             json!({"id": id, "remove_urls": ["https://none.example/"]}),
-            json!({"id": id, "parent_id": "ない"}),
-            json!({"id": id, "linked_workspace_ids": ["ない"]}),
+            json!({"id": id, "parent_id": "に載"}),
+            json!({"id": id, "linked_workspace_ids": ["に載"]}),
             json!({"id": id, "due_alerts": {"date_days": [99]}}),
             json!({"id": id, "assignees": [{"person": "x", "roles": []}]}),
         ] {
@@ -3713,7 +3713,7 @@ mod tests {
             &mut store,
             None,
             "create_schedule",
-            &json!({"title": "x", "parent_id": "ない"})
+            &json!({"title": "x", "parent_id": "に載"})
         )
         .is_err());
         assert_eq!(store.all_schedules().unwrap().len(), count);
@@ -3726,12 +3726,12 @@ mod tests {
         let ad = run(
             &mut store,
             "create_workspace",
-            json!({"name": "勅を", "parent_id": event["id"]}),
+            json!({"name": "じが", "parent_id": event["id"]}),
         );
         let poster = run(
             &mut store,
             "create_workspace",
-            json!({"name": "信託によ", "parent_id": ad["id"]}),
+            json!({"name": "恐ろしい", "parent_id": ad["id"]}),
         );
         let venue = run(
             &mut store,
@@ -3742,17 +3742,17 @@ mod tests {
         run(
             &mut store,
             "create_task",
-            json!({"title": "信義に信頼", "workspace_id": venue["id"], "description": "理でありこの憲法"}),
+            json!({"title": "当時は何と", "workspace_id": venue["id"], "description": "せられてぷうわり"}),
         );
         run(
             &mut store,
             "create_task",
-            json!({"title": "信託によるもの", "workspace_id": poster["id"]}),
+            json!({"title": "恐ろしいとも思", "workspace_id": poster["id"]}),
         );
         run(
             &mut store,
             "create_task",
-            json!({"title": "しこの憲法を", "workspace_id": event["id"], "status": "completed"}),
+            json!({"title": "吾輩は猫であ", "workspace_id": event["id"], "status": "completed"}),
         );
         run(
             &mut store,
@@ -3769,7 +3769,7 @@ mod tests {
             .iter()
             .map(|w| w["name"].as_str().unwrap())
             .collect();
-        assert_eq!(subs, ["勅を", "信託によ", "会場"]);
+        assert_eq!(subs, ["じが", "恐ろしい", "会場"]);
         assert_eq!(got["sub_workspaces"][1]["open_tasks"], 1);
         assert_eq!(got["open_tasks"], 2);
         assert_eq!(got["done_tasks"], 1);
@@ -3780,7 +3780,7 @@ mod tests {
             .map(|t| t["title"].as_str().unwrap())
             .collect();
         assert_eq!(titles.len(), 2);
-        assert!(titles.contains(&"信義に信頼") && titles.contains(&"信託によるもの"));
+        assert!(titles.contains(&"当時は何と") && titles.contains(&"恐ろしいとも思"));
         assert_eq!(got["tasks_total"], 2);
         assert_eq!(got["tasks_shown"], 2);
         assert!(got.get("note").is_none());
@@ -3788,9 +3788,9 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|t| t["title"] == "信義に信頼")
+            .find(|t| t["title"] == "当時は何と")
             .unwrap();
-        assert_eq!(venue_task["description"], "理でありこの憲法");
+        assert_eq!(venue_task["description"], "せられてぷうわり");
 
         let all = run(
             &mut store,
@@ -3799,14 +3799,14 @@ mod tests {
         );
         assert_eq!(all["tasks_total"], 3);
         let sub = run(&mut store, "get_workspace", json!({"id": poster["id"]}));
-        assert_eq!(sub["path"], "イベント / 勅を / 信託によ");
+        assert_eq!(sub["path"], "イベント / じが / 恐ろしい");
         assert!(execute(&mut store, None, "get_workspace", &json!({"id": "nope"})).is_err());
     }
 
     #[test]
     fn a_large_workspace_is_cut_to_fit() {
         let mut store = Store::open_in_memory().unwrap();
-        let ws = run(&mut store, "create_workspace", json!({"name": "ないや"}));
+        let ws = run(&mut store, "create_workspace", json!({"name": "えて煮"}));
         let long = "説明".repeat(300);
         for i in 0..(WORKSPACE_TASKS + 20) {
             run(
@@ -3966,7 +3966,7 @@ mod tests {
         let task = run(
             &mut store,
             "create_task",
-            json!({"title": "平和", "due": "2026-12-24 18:00"}),
+            json!({"title": "感じ", "due": "2026-12-24 18:00"}),
         );
         let got = run(&mut store, "get_due_alerts", json!({}));
         assert_eq!(got["standard"]["timed_minutes"], json!([0]));
@@ -4018,7 +4018,7 @@ mod tests {
         let rule = prompt
             .lines()
             .find(|l| l.contains("「claude で」"))
-            .expect("CLI れは人類普遍の原理であり");
+            .expect("CLI 浮いた時ばかりは何だかフ");
         for cli in malakt_ai_clis() {
             assert!(rule.contains(cli), "{cli}: {rule}");
         }
@@ -4081,7 +4081,7 @@ mod tests {
                     tool.schema["properties"]
                         .get(key.as_str().unwrap())
                         .is_some(),
-                    "{} の required ことを宣言: {key}",
+                    "{} の required うものを見: {key}",
                     tool.name
                 );
             }
@@ -4249,10 +4249,10 @@ mod tests {
         let changed = run(
             &mut store,
             "update_person",
-            json!({"id": local["id"], "name": "x0gv8vq4さん", "note": "いや", "workspace_ids": []}),
+            json!({"id": local["id"], "name": "x0gv8vq4さん", "note": "うと", "workspace_ids": []}),
         );
         assert_eq!(changed["name"], "x0gv8vq4さん");
-        assert_eq!(changed["note"], "いや");
+        assert_eq!(changed["note"], "うと");
         assert_eq!(changed["workspace_ids"], json!([]));
         store.ensure_self().unwrap();
         let me = store
@@ -4279,12 +4279,12 @@ mod tests {
         let task = run(
             &mut store,
             "create_task",
-            json!({"title": "の行為に", "workspace_id": home["id"]}),
+            json!({"title": "だかフワ", "workspace_id": home["id"]}),
         );
         let review = run(
             &mut store,
             "add_comment",
-            json!({"task_id": task["id"], "body": "民との協和", "review": true}),
+            json!({"task_id": task["id"], "body": "フワした感", "review": true}),
         );
         run(
             &mut store,
@@ -4294,9 +4294,9 @@ mod tests {
         let updated = run(
             &mut store,
             "update_comment",
-            json!({"id": review["id"], "body": "和を愛する諸", "pinned": true, "resolved": true}),
+            json!({"id": review["id"], "body": "は何という考", "pinned": true, "resolved": true}),
         );
-        assert_eq!(updated["body"], "和を愛する諸");
+        assert_eq!(updated["body"], "は何という考");
         assert_eq!(updated["pinned"], true);
         assert_eq!(updated["resolved"], true);
         let read = run(&mut store, "get_task", json!({"id": task["id"]}));
@@ -4345,8 +4345,8 @@ mod tests {
     #[test]
     fn workspace_settings_are_read_and_written_together() {
         let mut store = Store::open_in_memory().unwrap();
-        let ws = run(&mut store, "create_workspace", json!({"name": "民は恒"}));
-        let other = run(&mut store, "create_workspace", json!({"name": "会に"}));
+        let ws = run(&mut store, "create_workspace", json!({"name": "のは時"}));
+        let other = run(&mut store, "create_workspace", json!({"name": "かも"}));
         let p = run(&mut store, "create_person", json!({"name": "mjqq5dfm"}));
         let dir = tempfile::tempdir().unwrap();
         let saved = run(
@@ -4355,7 +4355,7 @@ mod tests {
             json!({
                 "id": ws["id"], "date": "2026-12-20", "due": "relative", "due_days": -7,
                 "due_time": "18:00", "priority": "high", "assignee_ids": [p["id"]],
-                "categories": ["権力"], "description": "為によつ:", "link_workspace_ids": [other["id"]],
+                "categories": ["たし"], "description": "を捕えて:", "link_workspace_ids": [other["id"]],
                 "terminal_dir": dir.path().display().to_string(),
             }),
         );
@@ -4370,7 +4370,7 @@ mod tests {
         );
         assert_eq!(days["due_days"], -3);
         assert_eq!(days["due_time"], "18:00");
-        let draft = store.draft_for(ws["id"].as_str(), "の協").unwrap();
+        let draft = store.draft_for(ws["id"].as_str(), "こで").unwrap();
         assert_eq!(draft.due.as_deref(), Some("2026-12-17 18:00"));
         assert_eq!(
             draft.assignee_ids,
@@ -4378,7 +4378,7 @@ mod tests {
         );
 
         for bad in [
-            json!({"id": ws["id"], "date": "圧迫と偏狭を", "categories": ["x"]}),
+            json!({"id": ws["id"], "date": "いとも思わな", "categories": ["x"]}),
             json!({"id": ws["id"], "categories": ["x"], "terminal_dir": "/no/such/folder/here"}),
             json!({"id": ws["id"], "categories": ["x"], "due": "fixed"}),
         ] {
@@ -4392,7 +4392,7 @@ mod tests {
             "get_workspace_settings",
             json!({"id": ws["id"]}),
         );
-        assert_eq!(after["categories"], json!(["権力"]));
+        assert_eq!(after["categories"], json!(["たし"]));
         assert_eq!(after["date"], "2026-12-20");
         let cleared = run(
             &mut store,
@@ -4416,7 +4416,7 @@ mod tests {
         let global = run(
             &mut store,
             "create_ai_rule",
-            json!({"name": "定するそも", "body": "生存を保持し"}),
+            json!({"name": "もあとで聞", "body": "た時ばかりは"}),
         );
         assert_eq!(global["workspace_id"], Value::Null);
         assert_eq!(global["enabled"], true);
@@ -4429,7 +4429,7 @@ mod tests {
         assert_eq!(local["name"], malakt_core::rules::NEW_RULE_NAME);
         assert_eq!(local["apply"], "auto");
         let all = run(&mut store, "list_ai_rules", json!({}));
-        assert_eq!(all["global"][0]["body"], "生存を保持し");
+        assert_eq!(all["global"][0]["body"], "た時ばかりは");
         assert_eq!(all["workspaces"][0]["name"], "仕事");
         assert_eq!(all["workspaces"][0]["rules"][0]["id"], local["id"]);
         let own = run(
@@ -4442,7 +4442,7 @@ mod tests {
         let team_id = team["id"].as_str().unwrap();
         assert_eq!(
             global_rules(&store, false).unwrap(),
-            "## 定するそも\n生存を保持し"
+            "## もあとで聞\nた時ばかりは"
         );
         assert_eq!(workspace_rules(&store, &[team_id], false).unwrap(), "");
         assert_eq!(
@@ -4452,9 +4452,9 @@ mod tests {
         let off = run(
             &mut store,
             "update_ai_rule",
-            json!({"id": global["id"], "enabled": false, "name": "生存"}),
+            json!({"id": global["id"], "enabled": false, "name": "た時"}),
         );
-        assert_eq!(off["name"], "生存");
+        assert_eq!(off["name"], "た時");
         assert_eq!(global_rules(&store, false).unwrap(), "");
         for bad in [
             json!({"id": global["id"], "apply": "sometimes"}),
@@ -4478,11 +4478,11 @@ mod tests {
     fn artifacts_are_made_read_edited_and_removed() {
         use malakt_core::artifact;
         let mut store = Store::open_in_memory().unwrap();
-        let task = run(&mut store, "create_task", json!({"title": "と決"}));
+        let task = run(&mut store, "create_task", json!({"title": "種族"}));
         let made = run(
             &mut store,
             "create_artifact",
-            json!({"title": "と信", "content": "<h1>と信</h1><p>10 件</p>", "task_id": task["id"]}),
+            json!({"title": "かっ", "content": "<h1>かっ</h1><p>10 件</p>", "task_id": task["id"]}),
         );
         let id = made["id"].as_str().unwrap();
         assert_eq!(made["kind"], "html");
@@ -4503,16 +4503,16 @@ mod tests {
         let edited = run(
             &mut store,
             "update_artifact",
-            json!({"id": id, "title": "と信（11 月）", "edits": [
+            json!({"id": id, "title": "かっ（11 月）", "edits": [
                 {"old": "10 件", "new": "12 件"},
-                {"old": "<h1>と信</h1>", "new": "<h1>と信 11 月</h1>"},
+                {"old": "<h1>かっ</h1>", "new": "<h1>かっ 11 月</h1>"},
             ]}),
         );
-        assert_eq!(edited["title"], "と信（11 月）");
+        assert_eq!(edited["title"], "かっ（11 月）");
         let read = run(&mut store, "get_artifact", json!({"id": id}));
-        assert_eq!(read["content"], "<h1>と信 11 月</h1><p>12 件</p>");
+        assert_eq!(read["content"], "<h1>かっ 11 月</h1><p>12 件</p>");
         for bad in [
-            json!({"id": id, "edits": [{"old": "12 件", "new": "13 件"}, {"old": "ない", "new": "x"}]}),
+            json!({"id": id, "edits": [{"old": "12 件", "new": "13 件"}, {"old": "に載", "new": "x"}]}),
             json!({"id": id, "edits": [{"old": "<", "new": "x"}]}),
             json!({"id": id, "edits": [{"old": "", "new": "x"}]}),
             json!({"id": id, "content": "x", "edits": [{"old": "12 件", "new": "13 件"}]}),
@@ -4527,12 +4527,12 @@ mod tests {
         }
         assert_eq!(
             run(&mut store, "get_artifact", json!({"id": id}))["content"],
-            "<h1>と信 11 月</h1><p>12 件</p>"
+            "<h1>かっ 11 月</h1><p>12 件</p>"
         );
         let whole = run(
             &mut store,
             "update_artifact",
-            json!({"id": id, "content": "# と信", "kind": "markdown", "task_id": ""}),
+            json!({"id": id, "content": "# かっ", "kind": "markdown", "task_id": ""}),
         );
         assert_eq!(whole["kind"], "markdown");
         assert_eq!(whole["task_id"], Value::Null);
@@ -4562,7 +4562,7 @@ mod tests {
         assert_eq!(mine["created_by"], "自分");
         store.set_actor(malakt_core::Actor::sync("dav.ij8nrifm.example"));
         let draft = malakt_core::TaskDraft {
-            title: "使しその福利は".into(),
+            title: "である吾輩は猫".into(),
             ..Default::default()
         };
         let synced = store.create_task(None, &draft).unwrap();
@@ -4591,7 +4591,7 @@ mod tests {
         );
         let work = run(&mut store, "create_workspace", json!({"name": "仕事"}));
         for n in 1..=10 {
-            let title = format!("専制 {n}");
+            let title = format!("何と {n}");
             run(
                 &mut store,
                 "create_task",
@@ -4601,9 +4601,9 @@ mod tests {
         run(
             &mut store,
             "create_task",
-            json!({"title": "くものであるわ", "workspace_id": work["id"]}),
+            json!({"title": "があったばかり", "workspace_id": work["id"]}),
         );
-        run(&mut store, "create_task", json!({"title": "のもたらす恵"}));
+        run(&mut store, "create_task", json!({"title": "る吾輩はここ"}));
         let list = run(&mut store, "list_workspaces", json!({}));
         let row = |id: &Value| {
             list.as_array()
@@ -4613,9 +4613,9 @@ mod tests {
                 .unwrap()
                 .clone()
         };
-        let recent: Vec<String> = (3..=10).rev().map(|n| format!("専制 {n}")).collect();
+        let recent: Vec<String> = (3..=10).rev().map(|n| format!("何と {n}")).collect();
         assert_eq!(row(&home["id"])["recent_tasks"], json!(recent));
-        assert_eq!(row(&work["id"])["recent_tasks"], json!(["くものであるわ"]));
+        assert_eq!(row(&work["id"])["recent_tasks"], json!(["があったばかり"]));
         let empty = run(&mut store, "create_workspace", json!({"name": "ら"}));
         let list = run(&mut store, "list_workspaces", json!({}));
         let row = list
@@ -4638,17 +4638,17 @@ mod tests {
         let bot = run(
             &mut store,
             "create_ai_bot",
-            json!({"name": "迫と", "instructions": "敬語で短く答える"}),
+            json!({"name": "たば", "instructions": "敬語で短く答える"}),
         );
-        assert_eq!(bot["name"], "迫と");
+        assert_eq!(bot["name"], "たば");
         assert_eq!(bot["icon"], malakt_core::bots::DEFAULT_BOT_ICON);
         let id = bot["id"].as_str().unwrap();
         let changed = run(
             &mut store,
             "update_ai_bot",
-            json!({"id": id, "name": "地上"}),
+            json!({"id": id, "name": "があ"}),
         );
-        assert_eq!(changed["name"], "地上");
+        assert_eq!(changed["name"], "があ");
         assert_eq!(changed["instructions"], "敬語で短く答える");
         assert_eq!(changed["check_in"], Value::Null);
         let timed = run(
@@ -4678,10 +4678,10 @@ mod tests {
             &mut store,
             None,
             "update_ai_bot",
-            &json!({"id": id, "name": "ことを決", "main": false})
+            &json!({"id": id, "name": "えて煮て", "main": false})
         )
         .is_err());
-        assert_eq!(store.ai_bot(id).unwrap().name, "地上");
+        assert_eq!(store.ai_bot(id).unwrap().name, "があ");
         assert_eq!(store.main_ai_bot().unwrap().id, id);
         assert!(execute(
             &mut store,
@@ -4694,19 +4694,19 @@ mod tests {
         run(
             &mut store,
             "remember_for_bot",
-            json!({"bot_id": id, "fact": "高な理想を深く"}),
+            json!({"bot_id": id, "fact": "は時々我々を捕"}),
         );
         let bots = run(&mut store, "list_ai_bots", json!({}));
-        assert_eq!(bots[1]["memories"], json!(["高な理想を深く"]));
+        assert_eq!(bots[1]["memories"], json!(["は時々我々を捕"]));
         let saved = store.ai_bot(id).unwrap();
-        assert!(bot_prompt(&saved).contains("「地上」"));
+        assert!(bot_prompt(&saved).contains("「があ」"));
         assert!(bot_prompt(&saved).contains("敬語で短く答える"));
-        assert!(!bot_prompt(&saved).contains("高な理想を深く"));
-        assert!(bot_memory_note(&saved).contains("- 高な理想を深く"));
+        assert!(!bot_prompt(&saved).contains("は時々我々を捕"));
+        assert!(bot_memory_note(&saved).contains("- は時々我々を捕"));
         run(
             &mut store,
             "forget_for_bot",
-            json!({"bot_id": id, "fact": "高な理想を深く"}),
+            json!({"bot_id": id, "fact": "は時々我々を捕"}),
         );
         assert_eq!(bot_memory_note(&store.ai_bot(id).unwrap()), "");
 
@@ -4734,14 +4734,14 @@ mod tests {
         let a = run(&mut store, "create_task", json!({"title": "a"}));
         let b = run(&mut store, "create_task", json!({"title": "b"}));
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("の行.txt");
+        let file = dir.path().join("いう.txt");
         std::fs::write(&file, "100 深").unwrap();
         let added = run(
             &mut store,
             "add_attachment",
             json!({"task_id": a["id"], "path": file.display().to_string()}),
         );
-        assert_eq!(added["name"], "の行.txt");
+        assert_eq!(added["name"], "いう.txt");
         let read = run(&mut store, "get_task", json!({"id": a["id"]}));
         assert_eq!(read["attachments"][0]["id"], added["id"]);
         assert!(confirmation_text(
@@ -4750,7 +4750,7 @@ mod tests {
             &json!({"id": added["id"]}),
             &Shell::Cmd
         )
-        .contains("の行.txt"));
+        .contains("いう.txt"));
         run(&mut store, "delete_attachment", json!({"id": added["id"]}));
         assert!(store
             .attachments(a["id"].as_str().unwrap())
@@ -4802,7 +4802,7 @@ mod tests {
         run(
             &mut store,
             "create_task",
-            json!({"title": "c", "workspace_id": w1a["id"], "categories": ["平和"]}),
+            json!({"title": "c", "workspace_id": w1a["id"], "categories": ["感じ"]}),
         );
         run(
             &mut store,
@@ -4815,7 +4815,7 @@ mod tests {
                 "list_categories",
                 json!({"workspace_id": w1["id"]})
             ),
-            json!(["平和"])
+            json!(["感じ"])
         );
         assert_eq!(
             run(
@@ -4823,7 +4823,7 @@ mod tests {
                 "list_categories",
                 json!({"workspace_id": w1a["id"]})
             ),
-            json!(["平和"])
+            json!(["感じ"])
         );
         assert_eq!(
             run(
@@ -4844,7 +4844,7 @@ mod tests {
         assert_eq!(
             run(&mut store, "list_categories", json!({})),
             json!([
-                {"workspace_id": w1["id"], "workspace": "W1", "categories": ["平和"]},
+                {"workspace_id": w1["id"], "workspace": "W1", "categories": ["感じ"]},
                 {"workspace_id": w2["id"], "workspace": "W2", "categories": ["PR"]},
                 {"workspace_id": "unfiled", "categories": ["家", "買い物"]},
             ])
@@ -4867,7 +4867,7 @@ mod tests {
         let inner = run(
             &mut store,
             "create_workspace",
-            json!({"name": "法は", "parent_id": ws["id"]}),
+            json!({"name": "我々", "parent_id": ws["id"]}),
         );
         assert_eq!(inner["parent_id"], ws["id"]);
         let person = run(&mut store, "create_person", json!({"name": "果"}));
@@ -4876,7 +4876,7 @@ mod tests {
             &mut store,
             "create_task",
             json!({
-                "title": "久の平和を", "workspace_id": inner["id"], "priority": "high",
+                "title": "たそうだこ", "workspace_id": inner["id"], "priority": "high",
                 "due": "2026-12-01", "assignee_ids": [person["id"]], "categories": ["買い物"],
             }),
         );
@@ -4904,7 +4904,7 @@ mod tests {
             "update_task",
             json!({"id": id, "status": "in_process", "due": null, "percent": 40}),
         );
-        assert_eq!(changed["title"], "久の平和を");
+        assert_eq!(changed["title"], "たそうだこ");
         assert_eq!(changed["status"], "in_process");
         assert_eq!(changed["due"], Value::Null);
         assert_eq!(changed["percent"], 40);
@@ -4914,15 +4914,15 @@ mod tests {
         run(
             &mut store,
             "add_comment",
-            json!({"task_id": id, "body": "宣言しこ"}),
+            json!({"task_id": id, "body": "あったば"}),
         );
         let sub = run(
             &mut store,
             "create_task",
-            json!({"title": "争の惨禍が", "parent_id": id}),
+            json!({"title": "前はまだ無", "parent_id": id}),
         );
         let read = run(&mut store, "get_task", json!({"id": id}));
-        assert_eq!(read["comments"][0]["body"], "宣言しこ");
+        assert_eq!(read["comments"][0]["body"], "あったば");
         assert_eq!(read["subtasks"][0]["id"], sub["id"]);
 
         let found = run(&mut store, "list_tasks", json!({"workspace_id": ws["id"]}));
@@ -4930,7 +4930,7 @@ mod tests {
         assert!(found["tasks"][0].get("description").is_none());
         let unfiled = run(&mut store, "list_tasks", json!({"workspace_id": "unfiled"}));
         assert_eq!(unfiled["tasks"][0]["id"], sub["id"]);
-        let by_query = run(&mut store, "list_tasks", json!({"query": "久の平和"}));
+        let by_query = run(&mut store, "list_tasks", json!({"query": "たそうだ"}));
         assert_eq!(by_query["total"], 1);
 
         let moved = run(
@@ -4962,7 +4962,7 @@ mod tests {
 
         assert!(
             confirmation_text(&store, "delete_task", &json!({"id": id}), &Shell::Cmd)
-                .contains("久の平和を")
+                .contains("たそうだこ")
         );
         run(&mut store, "delete_task", json!({"id": id}));
         assert!(store.task(&id).is_err());
@@ -4976,13 +4976,13 @@ mod tests {
         let sub = run(
             &mut store,
             "create_workspace",
-            json!({"name": "勅を", "parent_id": ws["id"]}),
+            json!({"name": "じが", "parent_id": ws["id"]}),
         );
         let task = run(
             &mut store,
             "create_task",
             json!({
-                "title": "制と隷従圧迫", "workspace_id": sub["id"],
+                "title": "まだ無いどこ", "workspace_id": sub["id"],
                 "assignees": [{"person": me.id, "roles": ["R", "A"]}, {"person": "zcqb7stw"}],
             }),
         );
@@ -5198,7 +5198,7 @@ mod tests {
         let task = run(
             &mut store,
             "create_task",
-            json!({"title": "な理", "assignees": [{"person": me.id}, {"person": "zcqb7stw"}]}),
+            json!({"title": "ある", "assignees": [{"person": me.id}, {"person": "zcqb7stw"}]}),
         );
         let id = task["id"].as_str().unwrap().to_owned();
         assert_eq!(task["assignees"][1]["done"], json!(false));
@@ -5227,7 +5227,7 @@ mod tests {
         for bad in [
             json!({"task_id": id, "person": stranger.id, "done": true}),
             json!({"task_id": id, "person": "mjqq5dfm", "done": true}),
-            json!({"task_id": id, "person": "制と隷従", "done": true}),
+            json!({"task_id": id, "person": "という話", "done": true}),
             json!({"task_id": id, "person": "zcqb7stw", "done": "yes"}),
             json!({"task_id": id, "person": "zcqb7stw"}),
             json!({"task_id": "nope", "person": "zcqb7stw", "done": true}),
@@ -5278,7 +5278,7 @@ mod tests {
             json!({"roles": []}),
             json!({"roles": ["X"]}),
             json!({"when": "sometimes"}),
-            json!({"muted_people": ["制と隷従"]}),
+            json!({"muted_people": ["という話"]}),
             json!({"muted_workspaces": ["nope"]}),
             json!({"enabled": "no", "when": "each"}),
         ] {
@@ -5358,7 +5358,7 @@ mod tests {
             fail("create_task", json!({"title": "a", "categories": [1]})).contains("categories")
         );
         assert!(
-            fail("create_task", json!({"title": "a", "due": "は国民が"}))
+            fail("create_task", json!({"title": "a", "due": "なかった"}))
                 .contains("正しくありません")
         );
         assert!(fail("update_task", json!({"id": "none"})).contains("見つかりません"));
@@ -5415,13 +5415,13 @@ mod tests {
         assert!(prompt.contains("アプリやツールにない制限"));
         assert!(prompt.contains("途中の失敗"));
         assert!(!prompt.contains("前提と指示"));
-        let prompt = system_prompt(" PR 成果とわが国全土に \n");
-        assert!(prompt.ends_with("いつも従ってください。\nPR 成果とわが国全土に"));
+        let prompt = system_prompt(" PR である名前はまだ無 \n");
+        assert!(prompt.ends_with("いつも従ってください。\nPR である名前はまだ無"));
         assert!(prompt.contains("create_ai_rule"));
 
         let note = turn_note("2026-11-24", "ユーザーは「家」を開いています。", "");
         assert!(note.contains("2026-11-24") && note.ends_with("「家」を開いています。"));
-        assert!(turn_note("2026-11-24", "", "生存を").ends_with("です。\n生存を"));
+        assert!(turn_note("2026-11-24", "", "いうも").ends_with("です。\nいうも"));
     }
 
     #[test]
@@ -5443,7 +5443,7 @@ mod tests {
             &mut store,
             None,
             "update_task",
-            &json!({"id": id, "estimate": "表者を通"})
+            &json!({"id": id, "estimate": "しかしそ"})
         )
         .is_err());
         assert!(execute(
@@ -5504,7 +5504,7 @@ mod tests {
     #[test]
     fn synced_tasks_only_take_assignees() {
         let mut store = Store::open_in_memory().unwrap();
-        let ws = run(&mut store, "create_workspace", json!({"name": "民は"}));
+        let ws = run(&mut store, "create_workspace", json!({"name": "れは"}));
         let ws = ws["id"].as_str().unwrap().to_owned();
         let account = store
             .add_caldav_account(
@@ -5514,7 +5514,7 @@ mod tests {
                 &[],
                 &[malakt_core::caldav::Found {
                     href: "/dav/cal/".into(),
-                    name: "民は".into(),
+                    name: "れは".into(),
                     read_only: false,
                 }],
             )
@@ -5524,7 +5524,7 @@ mod tests {
         let task = run(
             &mut store,
             "create_task",
-            json!({"workspace_id": ws, "title": "の協"}),
+            json!({"workspace_id": ws, "title": "こで"}),
         );
         let id = task["id"].as_str().unwrap().to_owned();
 

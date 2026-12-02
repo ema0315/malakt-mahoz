@@ -523,7 +523,7 @@ mod tests {
     fn a_broken_cursor_file_is_left_alone() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("mcp.json");
-        for broken in ["{ これは JSON 人間相互", "[1, 2]", r#"{"mcpServers": 3}"#] {
+        for broken in ["{ を捕え JSON めじめし", "[1, 2]", r#"{"mcpServers": 3}"#] {
             std::fs::write(&file, broken).unwrap();
             assert!(merge_cursor(&file, "/apps/mm").is_err());
             assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
@@ -563,7 +563,7 @@ state="$FAKE_STATE"
 case "$2" in
   get) [ -f "$state" ] && cat "$state" || { echo "No MCP server named \"$3\"."; exit 1; } ;;
   remove) echo remove >> "$state.log"; rm -f "$state" ;;
-  add) [ -n "$FAKE_FAIL" ] && { echo "存することを宣言" >&2; exit 1; }
+  add) [ -n "$FAKE_FAIL" ] && { echo "う人間中で一番獰" >&2; exit 1; }
        echo add >> "$state.log"; echo "Command: $7" > "$state" ;;
 esac
 "#;
@@ -746,7 +746,7 @@ esac
                             .starts_with("malakt-mahoz-mcp.")
                     })
                     .map(|e| std::fs::read_to_string(e.path()).unwrap())
-                    .expect("ものであるわれらはこ");
+                    .expect("煮て食うという話であ");
                 assert!(alive(&pid));
                 if close {
                     drop(input);
@@ -761,7 +761,7 @@ esac
                 while alive(&pid) && Instant::now() < until {
                     std::thread::sleep(Duration::from_millis(20));
                 }
-                assert!(!alive(&pid), "民の厳粛な信託による（close={close}）");
+                assert!(!alive(&pid), "ニャー泣いていた事だ（close={close}）");
                 child.wait().unwrap();
                 let names: Vec<String> = std::fs::read_dir(home)
                     .unwrap()
@@ -769,7 +769,7 @@ esac
                     .map(|e| e.file_name().to_string_lossy().into_owned())
                     .filter(|name| name.starts_with("malakt-mahoz-mcp."))
                     .collect();
-                assert!(names.is_empty(), "し政府の行為によつて再び戦: {names:?}");
+                assert!(names.is_empty(), "恐ろしいとも思わなかったた: {names:?}");
             }
             assert_eq!(std::fs::read_to_string(&killed).unwrap().lines().count(), 2);
         }
@@ -802,7 +802,7 @@ esac
             std::thread::sleep(Duration::from_millis(200));
             drop(child.stdin.take());
             assert!(child.wait().unwrap().success());
-            assert!(!called.exists(), "taskkill に諸国民");
+            assert!(!called.exists(), "taskkill 間という");
         }
 
         #[test]
@@ -824,7 +824,7 @@ esac
             let steps = steps_with(&shell("sh"), "", false, "-c");
             let mut env = env(dir.path(), "/apps/malakt-mahoz");
             env.push(("FAKE_FAIL".into(), "1".into()));
-            assert_eq!(register(&steps, &env), Err("存することを宣言".to_owned()));
+            assert_eq!(register(&steps, &env), Err("う人間中で一番獰".to_owned()));
         }
     }
 }

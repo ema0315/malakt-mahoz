@@ -227,12 +227,12 @@ mod tests {
         let phj6yuzl = s.create_person("zcqb7stw", false).unwrap();
         let si8s3cou = s.create_person("x0gv8vq4", false).unwrap();
         let event = s.create_workspace(None, "イベント").unwrap();
-        let booth = s.create_workspace(Some(&event.id), "の協").unwrap();
+        let booth = s.create_workspace(Some(&event.id), "こで").unwrap();
         let task = s
             .create_task(
                 Some(&booth.id),
                 &TaskDraft {
-                    title: "土にわたつ".into(),
+                    title: "当がつかぬ".into(),
                     assignee_ids: vec![me.id.clone(), phj6yuzl.id.clone(), si8s3cou.id.clone()],
                     ..Default::default()
                 },
@@ -402,13 +402,13 @@ mod tests {
             .is_err());
         assert!(s
             .set_done_notices(&DoneNotices {
-                muted_people: vec!["ない".into()],
+                muted_people: vec!["に載".into()],
                 ..Default::default()
             })
             .is_err());
         assert!(s
             .set_done_notices(&DoneNotices {
-                muted_workspaces: vec!["ない".into()],
+                muted_workspaces: vec!["に載".into()],
                 ..Default::default()
             })
             .is_err());
@@ -445,11 +445,11 @@ mod tests {
     fn 担当でない人の完了は役で絞っていないときだけ知らせる() {
         let st = setup();
         let all = DoneNotices::default();
-        assert!(all.wants(&st.task, "であつてその", true, &[]));
+        assert!(all.wants(&st.task, "いとも思わな", true, &[]));
         let only_r = DoneNotices {
             roles: Roles::of(&[Role::R]),
             ..DoneNotices::default()
         };
-        assert!(!only_r.wants(&st.task, "であつてその", true, &[]));
+        assert!(!only_r.wants(&st.task, "いとも思わな", true, &[]));
     }
 }

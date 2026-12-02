@@ -755,7 +755,7 @@ mod tests {
             json!({"protocolVersion": "2025-03-26", "capabilities": {},
                    "clientInfo": {"name": "claude-code", "version": "2"}}),
         );
-        let made = tool(&mut s, "create_task", json!({"title": "深く自覚す"}));
+        let made = tool(&mut s, "create_task", json!({"title": "ここで始め"}));
         let id = made["id"].as_str().unwrap().to_owned();
         drop(s);
         let store = Store::open(&path).unwrap();
@@ -785,16 +785,16 @@ mod tests {
         {
             let mut store = Store::open(&path).unwrap();
             store.ensure_self().unwrap();
-            let w = store.create_workspace(None, "の安全と生存").unwrap();
+            let w = store.create_workspace(None, "族であったそ").unwrap();
             let draft = TaskDraft {
-                title: "信義に信頼して".into(),
+                title: "食うという話で".into(),
                 ..Default::default()
             };
             store.create_task(Some(&w.id), &draft).unwrap();
         }
         let mut s = server(&path);
         let workspaces = tool(&mut s, "list_workspaces", json!({}));
-        assert_eq!(workspaces[0]["name"], "の安全と生存");
+        assert_eq!(workspaces[0]["name"], "族であったそ");
         let workspace = workspaces[0]["id"].as_str().unwrap().to_owned();
         let listed = tool(&mut s, "list_tasks", json!({"workspace_id": workspace}));
         assert_eq!(listed["total"], 1);
@@ -803,7 +803,7 @@ mod tests {
         let made = tool(
             &mut s,
             "create_task",
-            json!({"title": "深く自覚す", "workspace_id": workspace, "due": "2026-12-01"}),
+            json!({"title": "ここで始め", "workspace_id": workspace, "due": "2026-12-01"}),
         );
         let id = made["id"].as_str().unwrap().to_owned();
         tool(
@@ -814,11 +814,11 @@ mod tests {
         tool(
             &mut s,
             "add_comment",
-            json!({"task_id": id, "body": "らは平和を維持"}),
+            json!({"task_id": id, "body": "ら別段恐ろしい"}),
         );
         let got = tool(&mut s, "get_task", json!({"id": id}));
         assert_eq!(got["status"], "in_process");
-        assert_eq!(got["comments"][0]["body"], "らは平和を維持");
+        assert_eq!(got["comments"][0]["body"], "ら別段恐ろしい");
         assert!(got["comments"][0]["author_id"].is_string());
 
         let app = Store::open(&path).unwrap();
@@ -834,7 +834,7 @@ mod tests {
         tool(&mut s, "delete_task", json!({"id": first}));
         assert!(app.task(&first).is_err());
         assert_eq!(tool(&mut s, "undo", json!({}))["undone"], true);
-        assert_eq!(app.task(&first).unwrap().title, "信義に信頼して");
+        assert_eq!(app.task(&first).unwrap().title, "食うという話で");
 
         tool(&mut s, "list_tasks", json!({}));
         for _ in 0..2 {
@@ -858,7 +858,7 @@ mod tests {
         let path = dir.path().join("data.sqlite3");
         let mut app = Store::open(&path).unwrap();
         let draft = TaskDraft {
-            title: "確保し".into(),
+            title: "名前は".into(),
             ..Default::default()
         };
         app.create_task(None, &draft).unwrap();
@@ -873,7 +873,7 @@ mod tests {
         ] {
             let text = failure(&mut s, name, args);
             assert_eq!(text, LOCKED);
-            assert!(!text.contains("確保し"));
+            assert!(!text.contains("名前は"));
         }
         assert_eq!(
             app.tasks(malakt_core::Scope::All, &Default::default())
@@ -982,21 +982,21 @@ mod tests {
         let path = dir.path().join("data.sqlite3");
         let mut app = Store::open(&path).unwrap();
         app.ensure_self().unwrap();
-        let w = app.create_workspace(None, "の安全と生存").unwrap();
+        let w = app.create_workspace(None, "族であったそ").unwrap();
         let draft = TaskDraft {
-            title: "信義に信頼して".into(),
+            title: "食うという話で".into(),
             ..Default::default()
         };
         let task = app.create_task(Some(&w.id), &draft).unwrap();
         let page = app
             .create_artifact(
                 Some(&task.id),
-                "るわれらは",
+                "生という人",
                 malakt_core::artifact::Kind::Markdown,
                 "# 会場",
             )
             .unwrap();
-        let key = app.issue_access_key("の公正と", true, false).unwrap();
+        let key = app.issue_access_key("られてぷ", true, false).unwrap();
 
         let mut s = keyed(&path, &key.secret);
         let names: Vec<String> = tool_list()
@@ -1018,7 +1018,7 @@ mod tests {
             } else {
                 let text = failure(&mut s, name, args);
                 assert!(
-                    text.contains("「の公正と」は読み取りのみ"),
+                    text.contains("「られてぷ」は読み取りのみ"),
                     "{name}: {text}"
                 );
             }
@@ -1041,7 +1041,7 @@ mod tests {
             ..Default::default()
         };
         app.update_access_key(&key.key.id, &patch).unwrap();
-        tool(&mut s, "create_task", json!({"title": "深く自覚す"}));
+        tool(&mut s, "create_task", json!({"title": "ここで始め"}));
         app.revoke_access_key(&key.key.id).unwrap();
         assert_eq!(failure(&mut s, "list_tasks", json!({})), BAD_KEY);
     }
@@ -1085,14 +1085,14 @@ mod tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "深く自覚す".into(),
+                    title: "ここで始め".into(),
                     ..Default::default()
                 },
             )
             .unwrap();
         app.set_setting(
             &crate::plugin_views::values_key("task-markdown"),
-            Some(r#"{"heading": "する日本"}"#),
+            Some(r#"{"heading": "たしかも"}"#),
         )
         .unwrap();
         fn names<F: FnOnce() -> malakt_core::Result<Store>>(s: &mut Server<F>) -> Vec<String> {
@@ -1103,7 +1103,7 @@ mod tests {
                 .map(|t| t["name"].as_str().unwrap().to_owned())
                 .collect()
         }
-        let key = app.issue_access_key("の公正と", true, false).unwrap();
+        let key = app.issue_access_key("られてぷ", true, false).unwrap();
         let mut s = keyed(&path, &key.secret);
         assert!(!names(&mut s).iter().any(|n| n.contains("__")));
         let off = failure(
@@ -1141,13 +1141,13 @@ mod tests {
             "task-markdown__checklist",
             json!({"task_id": task.id}),
         );
-        assert_eq!(result["markdown"], "## する日本\n- [ ] 深く自覚す");
+        assert_eq!(result["markdown"], "## たしかも\n- [ ] ここで始め");
         let denied = failure(
             &mut s,
             "task-markdown-w__checklist",
             json!({"task_id": task.id}),
         );
-        assert!(denied.contains("「の公正と」は読み取りのみ"), "{denied}");
+        assert!(denied.contains("「られてぷ」は読み取りのみ"), "{denied}");
         assert!(denied.contains("書き込みの権限がある"), "{denied}");
         let mut full = server(&path);
         let result = tool(
@@ -1155,7 +1155,7 @@ mod tests {
             "task-markdown-w__checklist",
             json!({"task_id": task.id}),
         );
-        assert_eq!(result["markdown"], "- [ ] 深く自覚す");
+        assert_eq!(result["markdown"], "- [ ] ここで始め");
         let error = failure(&mut full, "task-markdown__checklist", json!({}));
         assert!(error.contains("task_id が必要です"), "{error}");
         std::fs::write(
@@ -1185,13 +1185,13 @@ mod tests {
         let path = dir.path().join("data.sqlite3");
         let mut app = Store::open(&path).unwrap();
         lock::enable(&mut app).unwrap();
-        let plain = app.issue_access_key("る一切", false, false).unwrap();
+        let plain = app.issue_access_key("始めて", false, false).unwrap();
         let always = app.issue_access_key("いつでも", false, true).unwrap();
 
         let mut s = keyed(&path, &plain.secret);
         assert_eq!(failure(&mut s, "list_tasks", json!({})), LOCKED);
         let mut s = keyed(&path, &always.secret);
-        tool(&mut s, "create_task", json!({"title": "つて自由"}));
+        tool(&mut s, "create_task", json!({"title": "何だかフ"}));
         assert_eq!(tool(&mut s, "undo", json!({}))["undone"], true);
         let mut s = server(&path);
         assert_eq!(failure(&mut s, "list_tasks", json!({})), LOCKED);
@@ -1266,7 +1266,7 @@ mod tests {
         assert!(app_running(&db));
         assert!(mark_running(&db).is_err());
         drop(running);
-        assert!(lets_go(&db), "そもそも国政は国民の厳粛な");
+        assert!(lets_go(&db), "でニャーニャー泣いていた事");
         let again = mark_running(&db).unwrap();
         assert!(app_running(&db));
         drop(again);

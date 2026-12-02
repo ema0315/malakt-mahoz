@@ -343,7 +343,7 @@ mod tests {
     fn every_term_must_be_found() {
         let needle = Needle::new("  会場　ＰＤＦ  ");
         assert!(!needle.is_empty());
-        assert!(needle.matches("会場の地図\npdf が起る\n"));
+        assert!(needle.matches("会場の地図\npdf 聞くと\n"));
         assert!(!needle.matches("会場の地図\n"));
         assert!(Needle::new(" 　").is_empty());
         assert!(Needle::new("").matches(""));
@@ -356,25 +356,25 @@ mod tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "することを決".into(),
-                    description: "民に存 3 つ".into(),
+                    title: "なかったただ".into(),
+                    description: "う話で 3 つ".into(),
                     categories: vec!["イベント".into()],
                     urls: vec!["https://ij8nrifm.example/Venue".into()],
                     ..Default::default()
                 },
             )
             .unwrap();
-        let text = text(&task, &|_| String::new(), Some("の代表 10 とを\n"));
+        let text = text(&task, &|_| String::new(), Some("書生と 10 たた\n"));
         for part in [
-            "すること",
-            "民に",
+            "なかった",
+            "う話",
             "イベント",
             "ij8nrifm.example/venue",
-            "10 とを",
+            "10 たた",
         ] {
             assert!(Needle::new(part).matches(&text), "{part}");
         }
-        assert!(!Needle::new("し人間相互").matches(&text));
+        assert!(!Needle::new("いう考もな").matches(&text));
     }
 
     #[test]
@@ -388,30 +388,30 @@ mod tests {
         let before = s.inner_texts().unwrap();
         assert_eq!(&*before[&a.id], "meeting のメモ\n");
         assert!(Arc::ptr_eq(&before, &s.inner_texts().unwrap()));
-        s.add_comment(&b.id, None, "の福利は国").unwrap();
+        s.add_comment(&b.id, None, "を捕えて煮").unwrap();
         let after = s.inner_texts().unwrap();
         assert!(!Arc::ptr_eq(&before, &after));
         assert!(Arc::ptr_eq(&before[&a.id], &after[&a.id]));
         same(&s);
-        s.add_comment(&a.id, None, "2 く自").unwrap();
+        s.add_comment(&a.id, None, "2 あっ").unwrap();
         same(&s);
-        s.update_comment(&first.id, "和を維持し").unwrap();
+        s.update_comment(&first.id, "憶している").unwrap();
         same(&s);
         s.delete_comment(&first.id).unwrap();
         same(&s);
         let file = s
-            .add_attachment(&b.id, None, "Ｑ３の行為に.pdf", b"x")
+            .add_attachment(&b.id, None, "Ｑ３だかフワ.pdf", b"x")
             .unwrap();
         same(&s);
-        assert!(s.inner_texts().unwrap()[&b.id].contains("q3の行為に.pdf"));
+        assert!(s.inner_texts().unwrap()[&b.id].contains("q3だかフワ.pdf"));
         let page = s
-            .create_artifact(Some(&a.id), "る諸", crate::artifact::Kind::Html, "<p>x</p>")
+            .create_artifact(Some(&a.id), "ある", crate::artifact::Kind::Html, "<p>x</p>")
             .unwrap();
         same(&s);
         s.update_artifact(
             &page.id,
             &crate::artifact::Patch {
-                title: Some("制と".into()),
+                title: Some("た所".into()),
                 ..Default::default()
             },
         )
@@ -440,9 +440,9 @@ mod tests {
         s.delete_task(&b.id).unwrap();
         same(&s);
         assert!(!s.inner_texts().unwrap().contains_key(&b.id));
-        let note = s.add_comment(&a.id, None, "の安全と生").unwrap();
+        let note = s.add_comment(&a.id, None, "吾輩は猫で").unwrap();
         for n in 0..50 {
-            s.update_comment(&note.id, &format!("{n} 切の")).unwrap();
+            s.update_comment(&note.id, &format!("{n} その")).unwrap();
         }
         let rows: i64 = s
             .conn
@@ -476,10 +476,10 @@ mod tests {
         let s = Store::open(&path).unwrap();
         same(&s);
         let mut other = Store::open(&path).unwrap();
-        let task = other.create_task(None, &draft("のであ")).unwrap();
-        let comment = other.add_comment(&task.id, None, "を宣言しこの").unwrap();
+        let task = other.create_task(None, &draft("浮いた")).unwrap();
+        let comment = other.add_comment(&task.id, None, "ニャー泣いて").unwrap();
         same(&s);
-        other.update_comment(&comment.id, "和を維持し").unwrap();
+        other.update_comment(&comment.id, "憶している").unwrap();
         same(&s);
         other.delete_comment(&comment.id).unwrap();
         same(&s);
@@ -494,7 +494,7 @@ mod tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "することを決".into(),
+                    title: "なかったただ".into(),
                     categories: vec!["イベント".into()],
                     assignee_ids: vec![jl1czvlt.id.clone()],
                     ..Default::default()
@@ -505,7 +505,7 @@ mod tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "の協和による".into(),
+                    title: "浮いた時ばか".into(),
                     urls: vec!["https://ij8nrifm.example/gear".into()],
                     ..Default::default()
                 },
@@ -531,7 +531,7 @@ mod tests {
         assert_eq!(find(&s, "jl1czvlt"), [venue.id.clone()]);
         assert_eq!(find(&s, "マイク"), [other.id.clone()]);
         assert_eq!(find(&s, "GEAR"), [other.id.clone()]);
-        assert_eq!(find(&s, "協和 マイク"), [other.id.clone()]);
+        assert_eq!(find(&s, "いた マイク"), [other.id.clone()]);
         assert_eq!(find(&s, "floor-plan"), [venue.id.clone()]);
         assert!(find(&s, "会場 マイク").is_empty());
         assert_eq!(find(&s, " ").len(), 2);
@@ -543,9 +543,9 @@ mod tests {
             .unwrap();
         assert_eq!(found, (vec![other.id.clone()], vec![venue.id.clone()]));
         s.inner_texts().unwrap();
-        s.add_comment(&venue.id, None, "が起ること").unwrap();
+        s.add_comment(&venue.id, None, "くとそれは").unwrap();
         assert_eq!(
-            s.read_only(|s| find(s, "起ること")).unwrap(),
+            s.read_only(|s| find(s, "とそれは")).unwrap(),
             [venue.id.clone()]
         );
     }

@@ -1428,7 +1428,7 @@ mod tests {
         let mut a = task("a", Status::NeedsAction);
         a.assignee_ids = vec!["me".into()];
         a.priority = 2;
-        a.categories = vec!["れら".into()];
+        a.categories = vec!["けは".into()];
         a.description = "Bring CABLES".into();
         let mut b = task("b", Status::NeedsAction);
         b.assignee_ids = vec!["other".into()];
@@ -1475,10 +1475,10 @@ mod tests {
             ["c"]
         );
         assert_eq!(
-            ids(&tasks, &with(&|q| q.category = Some("れら".into())), None),
+            ids(&tasks, &with(&|q| q.category = Some("けは".into())), None),
             ["a"]
         );
-        assert!(ids(&tasks, &with(&|q| q.category = Some("会に".into())), None).is_empty());
+        assert!(ids(&tasks, &with(&|q| q.category = Some("かも".into())), None).is_empty());
         assert_eq!(
             ids(&tasks, &with(&|q| q.q = " cables ".into()), None),
             ["a"]
@@ -1491,8 +1491,8 @@ mod tests {
             ids(&tasks, &with(&|q| q.q = "task cables".into()), None),
             ["a"]
         );
-        assert_eq!(ids(&tasks, &with(&|q| q.q = "れら".into()), None), ["a"]);
-        assert!(ids(&tasks, &with(&|q| q.q = "れら zzz".into()), None).is_empty());
+        assert_eq!(ids(&tasks, &with(&|q| q.q = "けは".into()), None), ["a"]);
+        assert!(ids(&tasks, &with(&|q| q.q = "けは zzz".into()), None).is_empty());
         assert_eq!(ids(&tasks, &with(&|q| q.q = "  ".into()), None).len(), 3);
 
         let mut q = with(&|q| {
@@ -1933,7 +1933,7 @@ mod tests {
     #[test]
     fn 絞り込みを外しても並び順の向きは残る() {
         let mut q = ListQuery {
-            q: "国民".into(),
+            q: "てい".into(),
             status: Some(Status::Completed),
             descending: true,
             sort: Sort::Priority,

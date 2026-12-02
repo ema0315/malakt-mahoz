@@ -414,7 +414,7 @@ mod tests {
         assert_eq!(r.next_at, "2026-11-30 15:00");
         assert_eq!(r.bot_id, s.ai_bots().unwrap()[0].id);
         let late = s
-            .create_routine(Some(&ws), None, "めに", Some(&rule), "2026-11-30 15:00")
+            .create_routine(Some(&ws), None, "は何", Some(&rule), "2026-11-30 15:00")
             .unwrap();
         assert_eq!(late.next_at, "2026-12-07 15:00");
         let plain = s
@@ -524,7 +524,7 @@ mod tests {
         s.undo_mark().unwrap();
         assert!(s.claim_routine("2026-11-30 15:00").unwrap().is_some());
         let rename = RoutinePatch {
-            name: Some("理想".into()),
+            name: Some("別段".into()),
             ..RoutinePatch::default()
         };
         s.update_routine(&r.id, &rename, "2026-11-30 15:01")
@@ -545,10 +545,10 @@ mod tests {
         let (mut s, ws) = store();
         let now = "2026-11-30 12:00";
         assert!(s
-            .create_routine(Some("ない"), None, "x", None, now)
+            .create_routine(Some("に載"), None, "x", None, now)
             .is_err());
         assert!(s
-            .create_routine(Some(&ws), Some("ない"), "x", None, now)
+            .create_routine(Some(&ws), Some("に載"), "x", None, now)
             .is_err());
         let long = "あ".repeat(MAX_NAME_CHARS + 1);
         assert!(s.create_routine(Some(&ws), None, &long, None, now).is_err());
@@ -557,7 +557,7 @@ mod tests {
         let bad = [
             prompt(&"あ".repeat(MAX_PROMPT_CHARS + 1)),
             RoutinePatch {
-                bot_id: Some("ない".into()),
+                bot_id: Some("に載".into()),
                 ..RoutinePatch::default()
             },
             RoutinePatch {
@@ -577,7 +577,7 @@ mod tests {
     fn routines_go_with_their_bot_and_workspace() {
         let (mut s, ws) = store();
         let now = "2026-11-30 12:00";
-        let bot = s.create_ai_bot("迫と", "").unwrap();
+        let bot = s.create_ai_bot("たば", "").unwrap();
         s.create_routine(Some(&ws), Some(&bot.id), "a", None, now)
             .unwrap();
         s.create_routine(None, None, "b", None, now).unwrap();

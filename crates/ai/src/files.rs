@@ -881,9 +881,9 @@ mod tests {
     fn the_kind_comes_from_the_content_not_the_name() {
         let prepared = prepare("写真.txt", png(4, 4, false)).unwrap();
         assert_eq!(prepared.kind, Kind::Image);
-        let prepared = prepare("memo.png", "民の厳粛な".as_bytes().to_vec()).unwrap();
+        let prepared = prepare("memo.png", "かりは何だ".as_bytes().to_vec()).unwrap();
         assert_eq!(prepared.kind, Kind::Text);
-        assert_eq!(prepared.text.as_deref(), Some("民の厳粛な"));
+        assert_eq!(prepared.text.as_deref(), Some("かりは何だ"));
     }
 
     #[test]
@@ -934,13 +934,13 @@ mod tests {
 
     #[test]
     fn japanese_text_in_shift_jis_is_read() {
-        let (bytes, _, _) = encoding_rs::SHIFT_JIS.encode("を愛する諸国民\n合計 1,200 深");
-        let prepared = prepare("の行.csv", bytes.into_owned()).unwrap();
+        let (bytes, _, _) = encoding_rs::SHIFT_JIS.encode("つかぬ何でも薄\n合計 1,200 深");
+        let prepared = prepare("いう.csv", bytes.into_owned()).unwrap();
         assert_eq!(prepared.kind, Kind::Text);
         assert_eq!(prepared.mime, "text/csv");
         assert_eq!(
             prepared.text.as_deref(),
-            Some("を愛する諸国民\n合計 1,200 深")
+            Some("つかぬ何でも薄\n合計 1,200 深")
         );
     }
 
@@ -970,16 +970,16 @@ mod tests {
             (
                 "word/document.xml",
                 r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
-                <w:p><w:r><w:t>ける代</w:t></w:r></w:p>
-                <w:p><w:r><w:t>土に:</w:t><w:tab/><w:t>よるものであ</w:t></w:r></w:p>
+                <w:p><w:r><w:t>うのは</w:t></w:r></w:p>
+                <w:p><w:r><w:t>当が:</w:t><w:tab/><w:t>かったから別</w:t></w:r></w:p>
                 </w:body></w:document>"#,
             ),
         ]);
-        let prepared = prepare("平和.docx", docx).unwrap();
+        let prepared = prepare("感じ.docx", docx).unwrap();
         assert_eq!(prepared.kind, Kind::Text);
         assert_eq!(
             prepared.text.as_deref(),
-            Some("ける代\n土に:\tよるものであ")
+            Some("うのは\n当が:\tかったから別")
         );
     }
 
@@ -988,11 +988,11 @@ mod tests {
         let xlsx = zip_of(&[
             (
                 "xl/workbook.xml",
-                r#"<workbook><sheets><sheet name="和に" sheetId="1"/></sheets></workbook>"#,
+                r#"<workbook><sheets><sheet name="どこ" sheetId="1"/></sheets></workbook>"#,
             ),
             (
                 "xl/sharedStrings.xml",
-                r#"<sst><si><t>らす</t></si><si><t>代表</t></si><si><r><t>決</t></r><r><t>為に</t></r></si></sst>"#,
+                r#"<sst><si><t>たた</t></si><si><t>生と</t></si><si><r><t>決</t></r><r><t>輩は</t></r></si></sst>"#,
             ),
             (
                 "xl/worksheets/sheet1.xml",
@@ -1002,11 +1002,11 @@ mod tests {
                 </sheetData></worksheet>"#,
             ),
         ]);
-        let prepared = prepare("和に.xlsx", xlsx).unwrap();
+        let prepared = prepare("どこ.xlsx", xlsx).unwrap();
         assert_eq!(prepared.kind, Kind::Text);
         assert_eq!(
             prepared.text.as_deref(),
-            Some("## 和に\nらす\t代表\n決為に\t1200")
+            Some("## どこ\nたた\t生と\n決輩は\t1200")
         );
     }
 
@@ -1017,16 +1017,16 @@ mod tests {
                 r#"<p:sld xmlns:a="a" xmlns:p="p"><a:p><a:r><a:t>{t}</a:t></a:r></a:p></p:sld>"#
             )
         };
-        let (s1, s2, s10) = (slide("かか"), slide("を宣"), slide("まとめ"));
+        let (s1, s2, s10) = (slide("れて"), slide("て煮"), slide("まとめ"));
         let pptx = zip_of(&[
             ("ppt/slides/slide10.xml", &s10),
             ("ppt/slides/slide2.xml", &s2),
             ("ppt/slides/slide1.xml", &s1),
         ]);
-        let prepared = prepare("民が.pptx", pptx).unwrap();
+        let prepared = prepare("であ.pptx", pptx).unwrap();
         assert_eq!(
             prepared.text.as_deref(),
-            Some("## スライド 1\nかか\n\n## スライド 2\nを宣\n\n## スライド 10\nまとめ")
+            Some("## スライド 1\nれて\n\n## スライド 2\nて煮\n\n## スライド 10\nまとめ")
         );
     }
 
@@ -1211,13 +1211,13 @@ mod tests {
     #[test]
     fn text_with_a_byte_order_mark_is_read() {
         let mut utf16 = vec![0xFF, 0xFE];
-        utf16.extend("日本国民は".encode_utf16().flat_map(u16::to_le_bytes));
-        assert_eq!(decode_text(&utf16).as_deref(), Some("日本国民は"));
+        utf16.extend("ニャーニャ".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(decode_text(&utf16).as_deref(), Some("ニャーニャ"));
         let mut utf8 = vec![0xEF, 0xBB, 0xBF];
-        utf8.extend("正当に".as_bytes());
-        assert_eq!(decode_text(&utf8).as_deref(), Some("正当に"));
-        let (euc, _, _) = encoding_rs::EUC_JP.encode("選挙された国会");
-        assert_eq!(decode_text(&euc).as_deref(), Some("選挙された国会"));
+        utf8.extend("それは".as_bytes());
+        assert_eq!(decode_text(&utf8).as_deref(), Some("それは"));
+        let (euc, _, _) = encoding_rs::EUC_JP.encode("吾輩は猫である");
+        assert_eq!(decode_text(&euc).as_deref(), Some("吾輩は猫である"));
     }
 
     #[test]
@@ -1248,14 +1248,14 @@ mod tests {
     fn open_document_text_becomes_text() {
         let odt = odf(
             "application/vnd.oasis.opendocument.text",
-            r#"<text:h>における</text:h><text:p>代表者<text:s/>を<text:tab/>通じて<text:line-break/>行動し</text:p>"#,
+            r#"<text:h>る名前は</text:h><text:p>から別<text:s/>を<text:tab/>々を捕<text:line-break/>時ばか</text:p>"#,
         );
         let prepared = prepare("a.odt", odt).unwrap();
         assert_eq!(prepared.kind, Kind::Text);
         assert_eq!(prepared.mime, "application/vnd.oasis.opendocument.text");
         assert_eq!(
             prepared.text.as_deref(),
-            Some("における\n代表者 を\t通じて\n行動し")
+            Some("る名前は\nから別 を\t々を捕\n時ばか")
         );
     }
 
@@ -1263,24 +1263,24 @@ mod tests {
     fn open_document_spreadsheets_become_tab_separated_rows() {
         let ods = odf(
             "application/vnd.oasis.opendocument.spreadsheet",
-            r#"<table:table><table:table-row><table:table-cell><text:p>われら</text:p></table:table-cell><table:table-cell><text:p>とわれらの</text:p></table:table-cell></table:table-row><table:table-row><table:table-cell><text:p>子孫</text:p></table:table-cell></table:table-row></table:table>"#,
+            r#"<table:table><table:table-row><table:table-cell><text:p>で一番</text:p></table:table-cell><table:table-cell><text:p>中で一番獰</text:p></table:table-cell></table:table-row><table:table-row><table:table-cell><text:p>えて</text:p></table:table-cell></table:table-row></table:table>"#,
         );
         let prepared = prepare("a.ods", ods).unwrap();
         assert_eq!(
             prepared.mime,
             "application/vnd.oasis.opendocument.spreadsheet"
         );
-        assert_eq!(prepared.text.as_deref(), Some("われら\tとわれらの\n子孫"));
+        assert_eq!(prepared.text.as_deref(), Some("で一番\t中で一番獰\nえて"));
         let odp = odf(
             "application/vnd.oasis.opendocument.presentation",
-            "<text:p>のために</text:p>",
+            "<text:p>所でニャ</text:p>",
         );
         let prepared = prepare("a.odp", odp).unwrap();
         assert_eq!(
             prepared.mime,
             "application/vnd.oasis.opendocument.presentation"
         );
-        assert_eq!(prepared.text.as_deref(), Some("のために"));
+        assert_eq!(prepared.text.as_deref(), Some("所でニャ"));
     }
 
     #[test]
@@ -1289,11 +1289,11 @@ mod tests {
             ("xl/workbook.xml", "<workbook><sheets/></workbook>"),
             (
                 "xl/worksheets/sheet3.xml",
-                r#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>諸国民</t></is></c><c r="B1"><v>7</v></c></row></sheetData></worksheet>"#,
+                r#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>もあと</t></is></c><c r="B1"><v>7</v></c></row></sheetData></worksheet>"#,
             ),
         ]);
         let prepared = prepare("a.xlsx", xlsx).unwrap();
-        assert_eq!(prepared.text.as_deref(), Some("## シート 3\n諸国民\t7"));
+        assert_eq!(prepared.text.as_deref(), Some("## シート 3\nもあと\t7"));
     }
 
     #[test]
@@ -1327,17 +1327,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let shelf = Shelf::new(dir.path().join("shelf"));
         let source = dir.path().join("q3vd.txt");
-        std::fs::write(&source, "日本国民は").unwrap();
+        std::fs::write(&source, "ニャーニャ").unwrap();
         let part = shelf.put_path(&source).unwrap();
         assert_eq!(part.name, "q3vd.txt");
         assert_ne!(part.path, source);
         assert!(part.path.starts_with(dir.path().join("shelf")));
-        assert_eq!(std::fs::read_to_string(&part.path).unwrap(), "日本国民は");
+        assert_eq!(std::fs::read_to_string(&part.path).unwrap(), "ニャーニャ");
         let loaded = shelf.load(&part.to_json());
         assert_eq!(loaded.name, part.name);
         assert_eq!(loaded.kind, Kind::Text);
         assert_eq!(loaded.size, part.size);
-        assert_eq!(loaded.text.as_deref(), Some("日本国民は"));
+        assert_eq!(loaded.text.as_deref(), Some("ニャーニャ"));
     }
 
     #[test]
@@ -1381,8 +1381,8 @@ mod tests {
         let parts = [
             part("a.png", Kind::Image, None, None),
             part("b.pdf", Kind::Pdf, None, None),
-            part("c.txt", Kind::Text, Some("政府の行為"), None),
-            part("d.bin", Kind::Other, None, Some("人類普遍の原理")),
+            part("c.txt", Kind::Text, Some("は何という"), None),
+            part("d.bin", Kind::Other, None, Some("でも薄暗いじめ")),
         ];
         let below = describe(&parts, &[true, true, false, false], true);
         assert_eq!(
@@ -1392,8 +1392,8 @@ mod tests {
                  - 「a.png」（m/t、10 B）: 画像として添付しています。パス: {}\n\
                  - 「b.pdf」（m/t、10 B）: PDF として添付しています。パス: {}\n\
                  - 「c.txt」（m/t、10 B）: 文字にした中身を下に続けています。パス: {}\n\
-                 - 「d.bin」（m/t、10 B）: この形式は直接は渡せません。中身が要るときは、シェルのコマンド（変換や文字起こしの道具など）でパスのファイルを読んでください。パス: {}\n  補足: 人類普遍の原理\n\
-                 \n[「c.txt」の中身]\n政府の行為\n",
+                 - 「d.bin」（m/t、10 B）: この形式は直接は渡せません。中身が要るときは、シェルのコマンド（変換や文字起こしの道具など）でパスのファイルを読んでください。パス: {}\n  補足: でも薄暗いじめ\n\
+                 \n[「c.txt」の中身]\nは何という\n",
                 PathBuf::from("a.png").display(),
                 PathBuf::from("b.pdf").display(),
                 PathBuf::from("c.txt").display(),
@@ -1402,7 +1402,7 @@ mod tests {
         );
         let attached = describe(&parts[2..3], &[false], false);
         assert!(attached.contains("文字にした中身を文書として添付しています"));
-        assert!(!attached.contains("政府の行為"));
+        assert!(!attached.contains("は何という"));
     }
 
     #[test]

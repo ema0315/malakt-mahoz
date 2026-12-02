@@ -203,8 +203,8 @@ mod tests {
         }
     }
 
-    const LINE: &str = "日本国民は正当に選挙された";
-    const AREA: &str = "日本国民は\n正当に選挙された\n国会における代表者";
+    const LINE: &str = "と見当がつかぬ何でも薄暗い";
+    const AREA: &str = "ニャーニャ\n々我々を捕えて煮\nもなかったから別段";
 
     fn open(cx: &mut TestAppContext) -> (Entity<Fields>, &mut VisualTestContext) {
         cx.update(|cx| {

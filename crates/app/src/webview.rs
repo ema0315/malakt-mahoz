@@ -1463,12 +1463,12 @@ mod tests {
 
     #[test]
     fn the_find_script_starts_over_unless_it_goes_on() {
-        let first = find_script("日本国民", false, false);
+        let first = find_script("ニャーニ", false, false);
         assert!(first.contains("removeAllRanges"));
-        assert!(first.contains(r#"window.find("日本国民", false, false, true"#));
-        let next = find_script("日本国民", true, true);
+        assert!(first.contains(r#"window.find("ニャーニ", false, false, true"#));
+        let next = find_script("ニャーニ", true, true);
         assert!(!next.contains("removeAllRanges"));
-        assert!(next.contains(r#"window.find("日本国民", false, true, true"#));
+        assert!(next.contains(r#"window.find("ニャーニ", false, true, true"#));
     }
 
     #[test]

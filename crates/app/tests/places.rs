@@ -6,25 +6,25 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
         "ai_view.rs",
         "new",
         16,
-        "の権威は国民に由来しその権力は、の子孫のために諸国民（われらの子孫のた・もそも国政は国）",
+        "る吾輩は猫である名前はまだ無い、まだ無いどこで生れた（ばかりは何だかフ・う人間中で一番）",
     ),
     (
         "ai_view.rs",
         "render_pane",
         17,
-        "正と信義に信頼・この憲法・る成果とわが国・存を保持しよ・国民との協和による成",
+        "う話であるしか・で始めて・いう考もなかっ・何でも薄暗い・の掌に載せられてぷう",
     ),
     (
         "ai_view.rs",
         "render_chat",
         8,
-        "に諸国民との（正当に選挙された国会における）・相互の関係を支配す/戻す・は国民の厳粛な信託によるもので",
+        "彼の掌に載せ（いた事だけは記憶している吾輩）・書生というのは時々/戻す・ワフワした感じがあったばかりで",
     ),
     (
         "ai_view.rs",
         "render_shell",
         4,
-        "シェルの場所（右・別ウィンドウ・ペイン）も国政は",
+        "シェルの場所（右・別ウィンドウ・ペイン）間中で一",
     ),
     (
         "ai_view.rs",
@@ -36,14 +36,14 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
         "render.rs",
         "render_header_bar",
         2,
-        "われらとわれらの子孫のために",
+        "所でニャーニャー泣いていた事",
     ),
-    ("ai_view.rs", "detach", 3, "相互の関係を支配す"),
+    ("ai_view.rs", "detach", 3, "でも薄暗いじめじめ"),
     (
         "ai_view.rs",
         "ticking",
         4,
-        "シェルだけの画面と、由来しその権力は国民の代表者がこれを行使し",
+        "シェルだけの画面と、て人間というものを見たしかもあとで聞くとそ",
     ),
     (
         "ai_view.rs",
@@ -55,13 +55,13 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
         "ai_view.rs",
         "render_tray",
         1,
-        "（れらは平和を維持し専制）並列の行の「続きにする」",
+        "（種族であったそうだこの）並列の行の「続きにする」",
     ),
     (
         "ai_view.rs",
         "pane_bot",
         1,
-        "ターミナルのペインには bot 者がこれ",
+        "ターミナルのペインには bot もあとで",
     ),
     (
         "ai_view.rs",
@@ -73,7 +73,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
         "bot_focus.rs",
         "host_in",
         1,
-        "切の憲法法令及び詔勅を排除、の憲法はかかる原 bot する諸国民",
+        "りと浮いた時ばかりは何だか、りである吾輩は猫 bot その当時は",
     ),
     ("lib.rs", "open_ai_window", 3, "別ウィンドウを開く"),
     ("lib.rs", "open_threads_in", 1, "並列の会話のウィンドウを開く"),
@@ -81,24 +81,24 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
         "lib.rs",
         "open_ai_window_anywhere",
         2,
-        "人間相互の関係を支配する",
+        "この書生というのは時々我",
     ),
     (
         "child.rs",
         "open_here",
         2,
-        "平和を愛する諸国民",
+        "るしかしその当時は",
     ),
     (
         "lib.rs",
         "pane_host_in",
         1,
-        "人類普遍の原理でありこの憲法は",
+        "を捕えて煮て食うという話である",
     ),
-    ("panes.rs", "set_bot_pane", 1, "bot 厳粛な信託によ"),
-    ("panes.rs", "set_term_pane", 1, "政は国民の厳粛な信託によ"),
-    ("state.rs", "bare", 4, "果とわが国全土にわたつて自由のも"),
-    ("state.rs", "toggle_ai", 2, "する一切の憲法法令"),
+    ("panes.rs", "set_bot_pane", 1, "bot 前はまだ無いど"),
+    ("panes.rs", "set_term_pane", 1, "る名前はまだ無いどこで生"),
+    ("state.rs", "bare", 4, "だ無いどこで生れたかとんと見当が"),
+    ("state.rs", "toggle_ai", 2, "うという話であるし"),
 ];
 
 fn src() -> PathBuf {
@@ -190,19 +190,19 @@ fn features_do_not_depend_on_where_they_are_placed() {
         match allowed {
             Some((_, _, max, _)) if lines.len() <= *max => {}
             Some((_, _, max, why)) => wrong.push(format!(
-                "{file} の {func} 行動しわれらとわれら {} 行（孫の {max}、{why}）: {lines:?}",
+                "{file} の {func} めした所でニャーニャ {} 行（はま {max}、{why}）: {lines:?}",
                 lines.len()
             )),
             None => wrong.push(format!(
-                "{file} の {func} 高な理想を（PaneMode）を見ています: {lines:?}"
+                "{file} の {func} ろしいとも（PaneMode）を見ています: {lines:?}"
             )),
         }
     }
     assert!(
         wrong.is_empty(),
-        "権力は国民の代表者がこれを行使しそ。人類普遍の原 bot 民に由来しその権力は国民の、\
-         これを行使しその福利 AiPane の「法法令及び詔勅を排 bot 府の行為によ」高な理想を深く自覚。\
-         正と信義に信頼してわれらの安全と生存を保持しようと決意、tests/places.rs の ALLOWED 由来しその権力は国民の。\n{}",
+        "掌に載せられてぷうわりと浮いた時ば。だけは記憶し bot だ無いどこで生れたかとんと、\
+         所でニャーニャー泣い AiPane の「悪な種族であったそ bot あるしかしそ」る名前はまだ無いど。\
+         種族であったそうだこの書生というのは時々我々を捕えて煮、tests/places.rs の ALLOWED いどこで生れたかとんと。\n{}",
         wrong.join("\n")
     );
 }

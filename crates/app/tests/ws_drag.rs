@@ -12,10 +12,10 @@ fn start(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let s = &mut db.store;
-            let festival = s.create_workspace(None, "民は恒").unwrap().id;
-            s.create_workspace(Some(&festival), "の協").unwrap();
-            s.create_workspace(None, "するこ").unwrap();
-            s.create_workspace(None, "意した").unwrap();
+            let festival = s.create_workspace(None, "のは時").unwrap().id;
+            s.create_workspace(Some(&festival), "こで").unwrap();
+            s.create_workspace(None, "なかっ").unwrap();
+            s.create_workspace(None, "れたか").unwrap();
         })
     });
     let scale = malakt_mahoz::UI_SCALE;
@@ -112,18 +112,18 @@ fn workspaces_are_nested_and_reordered_by_dragging(cx: &mut TestAppContext) {
     let (window, view) = start(cx);
     assert_eq!(
         sidebar(cx, &view),
-        names(&[("民は恒", 0), ("の協", 1), ("するこ", 0), ("意した", 0)])
+        names(&[("のは時", 0), ("こで", 1), ("なかっ", 0), ("れたか", 0)])
     );
 
-    let from = row(cx, window, &view, "意した").center();
-    let to = row(cx, window, &view, "するこ").center();
+    let from = row(cx, window, &view, "れたか").center();
+    let to = row(cx, window, &view, "なかっ").center();
     let mut v = press_and_move(cx, window, from, to);
     let over = cx.update(|cx| view.read(cx).ws_drag.clone().unwrap().over);
     let sports = cx.update(|cx| {
         view.read(cx)
             .workspaces
             .iter()
-            .find(|w| w.name == "するこ")
+            .find(|w| w.name == "なかっ")
             .unwrap()
             .id
             .clone()
@@ -136,19 +136,19 @@ fn workspaces_are_nested_and_reordered_by_dragging(cx: &mut TestAppContext) {
     v.run_until_parked();
     assert_eq!(
         sidebar(cx, &view),
-        names(&[("民は恒", 0), ("の協", 1), ("するこ", 0), ("意した", 1)])
+        names(&[("のは時", 0), ("こで", 1), ("なかっ", 0), ("れたか", 1)])
     );
     let nav = cx.update(|cx| view.read(cx).nav.clone());
     assert_eq!(nav, Nav::Home);
 
-    let from = row(cx, window, &view, "の協").center();
-    let to = at(row(cx, window, &view, "民は恒"), 0.1);
+    let from = row(cx, window, &view, "こで").center();
+    let to = at(row(cx, window, &view, "のは時"), 0.1);
     let mut v = press_and_move(cx, window, from, to);
     v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
     v.run_until_parked();
     assert_eq!(
         sidebar(cx, &view),
-        names(&[("の協", 0), ("民は恒", 0), ("するこ", 0), ("意した", 1)])
+        names(&[("こで", 0), ("のは時", 0), ("なかっ", 0), ("れたか", 1)])
     );
 
     cx.update(|cx| {
@@ -159,7 +159,7 @@ fn workspaces_are_nested_and_reordered_by_dragging(cx: &mut TestAppContext) {
     frame(cx, window);
     assert_eq!(
         sidebar(cx, &view),
-        names(&[("民は恒", 0), ("の協", 1), ("するこ", 0), ("意した", 1)])
+        names(&[("のは時", 0), ("こで", 1), ("なかっ", 0), ("れたか", 1)])
     );
 }
 
@@ -168,8 +168,8 @@ fn dragging_into_itself_or_cancelled_changes_nothing(cx: &mut TestAppContext) {
     let (window, view) = start(cx);
     let before = sidebar(cx, &view);
 
-    let from = row(cx, window, &view, "民は恒").center();
-    let to = row(cx, window, &view, "の協").center();
+    let from = row(cx, window, &view, "のは時").center();
+    let to = row(cx, window, &view, "こで").center();
     let mut v = press_and_move(cx, window, from, to);
     let over = cx.update(|cx| view.read(cx).ws_drag.clone().unwrap().over);
     assert_eq!(over, None);
@@ -177,8 +177,8 @@ fn dragging_into_itself_or_cancelled_changes_nothing(cx: &mut TestAppContext) {
     v.run_until_parked();
     assert_eq!(sidebar(cx, &view), before);
 
-    let from = row(cx, window, &view, "するこ").center();
-    let to = row(cx, window, &view, "民は恒").center();
+    let from = row(cx, window, &view, "なかっ").center();
+    let to = row(cx, window, &view, "のは時").center();
     let mut v = press_and_move(cx, window, from, to);
     assert!(cx.update(|cx| view.read(cx).ws_drag.clone().unwrap().over.is_some()));
     v.update(|window, cx| window.press("escape", cx));
@@ -196,7 +196,7 @@ fn holding_a_workspace_over_a_folded_one_opens_it(cx: &mut TestAppContext) {
         view.read(cx)
             .workspaces
             .iter()
-            .find(|w| w.name == "民は恒")
+            .find(|w| w.name == "のは時")
             .unwrap()
             .id
             .clone()
@@ -206,11 +206,11 @@ fn holding_a_workspace_over_a_folded_one_opens_it(cx: &mut TestAppContext) {
     frame(cx, window);
     assert_eq!(
         sidebar(cx, &view),
-        names(&[("民は恒", 0), ("するこ", 0), ("意した", 0)])
+        names(&[("のは時", 0), ("なかっ", 0), ("れたか", 0)])
     );
 
-    let from = row(cx, window, &view, "意した").center();
-    let to = row(cx, window, &view, "民は恒").center();
+    let from = row(cx, window, &view, "れたか").center();
+    let to = row(cx, window, &view, "のは時").center();
     let mut v = press_and_move(cx, window, from, to);
     let over = cx.update(|cx| view.read(cx).ws_drag.clone().unwrap().over);
     assert_eq!(over, Some(Spot::Row(folded.clone(), Zone::Into)));
@@ -220,12 +220,12 @@ fn holding_a_workspace_over_a_folded_one_opens_it(cx: &mut TestAppContext) {
     frame(cx, window);
     assert_eq!(
         sidebar(cx, &view),
-        names(&[("民は恒", 0), ("の協", 1), ("するこ", 0), ("意した", 0)])
+        names(&[("のは時", 0), ("こで", 1), ("なかっ", 0), ("れたか", 0)])
     );
     v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
     v.run_until_parked();
     assert_eq!(
         sidebar(cx, &view),
-        names(&[("民は恒", 0), ("の協", 1), ("意した", 1), ("するこ", 0)])
+        names(&[("のは時", 0), ("こで", 1), ("れたか", 1), ("なかっ", 0)])
     );
 }

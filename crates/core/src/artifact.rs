@@ -399,7 +399,7 @@ mod tests {
 
     fn task(store: &mut Store) -> crate::Task {
         let draft = crate::TaskDraft {
-            title: "と決".into(),
+            title: "種族".into(),
             ..Default::default()
         };
         store.create_task(None, &draft).unwrap()
@@ -419,12 +419,12 @@ mod tests {
         let made = store
             .create_artifact(
                 Some(&task.id),
-                " と信義\nグラフ ",
+                " 段恐ろ\nグラフ ",
                 Kind::Html,
-                "<h1>と信</h1>",
+                "<h1>かっ</h1>",
             )
             .unwrap();
-        assert_eq!(made.title, "と信義 グラフ");
+        assert_eq!(made.title, "段恐ろ グラフ");
         assert_eq!(made.task_id.as_deref(), Some(task.id.as_str()));
         assert_eq!(store.artifact(&made.id).unwrap(), made);
         assert_eq!(store.artifact(&made.id.to_lowercase()).unwrap(), made);
@@ -436,22 +436,22 @@ mod tests {
         let listed = store.task_artifacts(&task.id).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, made.id);
-        assert_eq!(listed[0].size, "<h1>と信</h1>".len());
+        assert_eq!(listed[0].size, "<h1>かっ</h1>".len());
         assert_eq!(store.artifacts().unwrap().len(), 2);
 
         let changed = store
             .update_artifact(
                 &made.id,
                 &Patch {
-                    title: Some("と信".into()),
-                    body: Some("<h1>と信 2</h1>".into()),
+                    title: Some("かっ".into()),
+                    body: Some("<h1>かっ 2</h1>".into()),
                     task_id: Some(None),
                     ..Default::default()
                 },
             )
             .unwrap();
-        assert_eq!(changed.title, "と信");
-        assert_eq!(changed.body, "<h1>と信 2</h1>");
+        assert_eq!(changed.title, "かっ");
+        assert_eq!(changed.body, "<h1>かっ 2</h1>");
         assert_eq!(changed.task_id, None);
         assert!(store.task_artifacts(&task.id).unwrap().is_empty());
         let same = store.update_artifact(&made.id, &Patch::default()).unwrap();
@@ -560,35 +560,35 @@ mod tests {
         let mut a = Artifact {
             id: "01A".into(),
             task_id: None,
-            title: "と信 <2026>".into(),
+            title: "かっ <2026>".into(),
             kind: Kind::Html,
-            body: "<h1>と信</h1><script>1</script>".into(),
+            body: "<h1>かっ</h1><script>1</script>".into(),
             created_at: 0,
             updated_at: 0,
         };
         assert_eq!(
             page(&a),
-            "<!doctype html><meta charset=\"utf-8\"><title>と信 &lt;2026&gt;</title><h1>と信</h1><script>1</script>"
+            "<!doctype html><meta charset=\"utf-8\"><title>かっ &lt;2026&gt;</title><h1>かっ</h1><script>1</script>"
         );
         a.body = "<!DOCTYPE html><html lang=\"ja\"><head><meta charset=\"utf-8\"></head><body></body></html>".into();
         assert_eq!(
             page(&a),
-            "<!DOCTYPE html><html lang=\"ja\"><head><title>と信 &lt;2026&gt;</title><meta charset=\"utf-8\"></head><body></body></html>"
+            "<!DOCTYPE html><html lang=\"ja\"><head><title>かっ &lt;2026&gt;</title><meta charset=\"utf-8\"></head><body></body></html>"
         );
         a.body = "<!doctype html><p>a".into();
         assert_eq!(
             page(&a),
-            "<!doctype html><title>と信 &lt;2026&gt;</title><p>a"
+            "<!doctype html><title>かっ &lt;2026&gt;</title><p>a"
         );
-        a.body = "<html><head><TITLE>ようと</TITLE></head></html>".into();
+        a.body = "<html><head><TITLE>ある吾</TITLE></head></html>".into();
         assert_eq!(page(&a), a.body);
 
         a.kind = Kind::Markdown;
-        a.body = "# 使しそ\n\n- [x] 済み\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<script>alert(1)</script>".into();
+        a.body = "# 生とい\n\n- [x] 済み\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<script>alert(1)</script>".into();
         let html = page(&a);
         assert!(html.starts_with("<!doctype html>"));
-        assert!(html.contains("<title>と信 &lt;2026&gt;</title>"));
-        assert!(html.contains("<h1>使しそ</h1>"));
+        assert!(html.contains("<title>かっ &lt;2026&gt;</title>"));
+        assert!(html.contains("<h1>生とい</h1>"));
         assert!(html.contains("<table>"));
         assert!(html.contains("type=\"checkbox\""));
         assert!(!html.contains("<script>alert"));

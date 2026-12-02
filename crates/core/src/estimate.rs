@@ -476,7 +476,7 @@ mod tests {
     fn 読めないものは読まない() {
         assert_eq!(parse(""), None);
         assert_eq!(parse("あした"), None);
-        assert_eq!(parse("3当に選挙さ"), None);
+        assert_eq!(parse("3で一番獰悪"), None);
         assert_eq!(parse("日"), None);
         assert_eq!(parse("1..5h"), None);
         assert_eq!(parse("1000日"), None);

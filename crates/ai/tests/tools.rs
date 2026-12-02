@@ -46,14 +46,14 @@ fn the_pomodoro_starts_with_the_standard_settings() {
 #[test]
 fn the_pomodoro_is_started_paused_and_stopped_with_its_task() {
     let mut store = Store::open_in_memory().unwrap();
-    let id = new_task(&mut store, "日本国民は");
+    let id = new_task(&mut store, "ニャーニャ");
     let started = run(
         &mut store,
         "pomodoro",
         json!({"action": "start", "task_id": id}),
     );
     assert_eq!(started["run"], "running");
-    assert_eq!(started["task"], json!({"id": id, "title": "日本国民は"}));
+    assert_eq!(started["task"], json!({"id": id, "title": "ニャーニャ"}));
     std::thread::sleep(std::time::Duration::from_millis(20));
     let paused = run(&mut store, "pomodoro", json!({"action": "pause"}));
     assert_eq!(paused["run"], "paused");
@@ -119,7 +119,7 @@ fn the_pomodoro_settings_and_face_are_changed_together() {
 #[test]
 fn stopping_a_running_pomodoro_writes_a_work_log() {
     let mut store = Store::open_in_memory().unwrap();
-    let id = new_task(&mut store, "正当に選挙された");
+    let id = new_task(&mut store, "々我々を捕えて煮");
     let before = malakt_core::now_ms() - 3 * 60 * 1000;
     store
         .pomodoro(
@@ -144,7 +144,7 @@ fn stopping_a_running_pomodoro_writes_a_work_log() {
         json!(malakt_core::view::format_datetime(before))
     );
 
-    let other = new_task(&mut store, "国会における代表者");
+    let other = new_task(&mut store, "もなかったから別段");
     let none = run(&mut store, "list_work_logs", json!({"task_id": other}));
     assert_eq!(none["logs"], json!([]));
     assert_eq!(none["total_seconds"], 0);

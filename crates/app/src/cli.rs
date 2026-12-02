@@ -429,7 +429,7 @@ mod tests {
         let (task, secret) = {
             let mut s = Store::open(&path).unwrap();
             let draft = TaskDraft {
-                title: "深く自覚す".into(),
+                title: "ここで始め".into(),
                 ..Default::default()
             };
             let task = s.create_task(None, &draft).unwrap();
@@ -440,11 +440,11 @@ mod tests {
         let (code, out, _) = call(&path, &["ticket", &secret]);
         assert_eq!(code, 0);
         let read: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(read["title"], "深く自覚す");
+        assert_eq!(read["title"], "ここで始め");
         assert_eq!(read["status"], "needs_action");
 
         let report = dir.path().join("report.md");
-        std::fs::write(&report, "\u{feff}は正当に選挙\r\n- 使し\r\n").unwrap();
+        std::fs::write(&report, "\u{feff}てぷうわりと\r\n- えて\r\n").unwrap();
         let (code, out, err) = call(
             &path,
             &[
@@ -457,7 +457,7 @@ mod tests {
         assert_eq!((code, err.as_str()), (0, ""));
         assert_eq!(out.lines().count(), 1);
         let comment: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(comment["body"], "は正当に選挙\n- 使し");
+        assert_eq!(comment["body"], "てぷうわりと\n- えて");
         let s = Store::open(&path).unwrap();
         assert_eq!(s.task(&task.id).unwrap().status, Status::Completed);
         assert_eq!(
@@ -465,7 +465,7 @@ mod tests {
             malakt_core::Actor::Ticket(None)
         );
 
-        let (code, again, _) = call(&path, &["redeem", &secret, "-m", "な信託"]);
+        let (code, again, _) = call(&path, &["redeem", &secret, "-m", "考もな"]);
         assert_eq!((code, again), (0, out));
         assert_eq!(s.comments(&task.id).unwrap().len(), 1);
     }
@@ -556,7 +556,7 @@ mod tests {
         let path = dir.path().join("data.sqlite3");
         let workspace = {
             let mut s = Store::open(&path).unwrap();
-            s.create_workspace(None, "の安全と生存").unwrap().id
+            s.create_workspace(None, "族であったそ").unwrap().id
         };
         let value = |args: &[&str]| -> serde_json::Value {
             let (code, out, err) = call(&path, args);
@@ -564,11 +564,11 @@ mod tests {
             assert_eq!(out.lines().count(), 1);
             serde_json::from_str(&out).unwrap()
         };
-        assert_eq!(value(&["workspaces"])[0]["name"], "の安全と生存");
+        assert_eq!(value(&["workspaces"])[0]["name"], "族であったそ");
         let made = value(&[
             "call",
             "create_task",
-            &format!(r#"{{"title":"深く自覚す","workspace_id":"{workspace}"}}"#),
+            &format!(r#"{{"title":"ここで始め","workspace_id":"{workspace}"}}"#),
         ]);
         let id = made["id"].as_str().unwrap();
         value(&[
@@ -578,10 +578,10 @@ mod tests {
         ]);
         assert_eq!(value(&["tasks"])["total"], 0);
         assert_eq!(
-            value(&["tasks", "--all", "-w", &workspace, "-q", "自覚"])["total"],
+            value(&["tasks", "--all", "-w", &workspace, "-q", "で始"])["total"],
             1
         );
-        assert_eq!(value(&["task", id])["title"], "深く自覚す");
+        assert_eq!(value(&["task", id])["title"], "ここで始め");
         assert_eq!(value(&["call", "list_people"]), serde_json::json!([]));
         {
             let s = Store::open(&path).unwrap();
@@ -610,13 +610,13 @@ mod tests {
 
         let key = {
             let mut s = Store::open(&path).unwrap();
-            s.issue_access_key("であつてそ", true, true).unwrap().secret
+            s.issue_access_key("感じがあっ", true, true).unwrap().secret
         };
         let (code, out, _) = call_with_key(&path, Some(&key), &["task", id]);
         assert_eq!(code, 0);
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&out).unwrap()["title"],
-            "深く自覚す"
+            "ここで始め"
         );
         let (code, _, err) = call_with_key(
             &path,
@@ -641,7 +641,7 @@ mod tests {
         assert_eq!(code, 3);
         assert_eq!(
             err.trim(),
-            "アクセスキー「であつてそ」の期限が切れています（2000/01/01 09:00 まで）。"
+            "アクセスキー「感じがあっ」の期限が切れています（2000/01/01 09:00 まで）。"
         );
         let (code, out, _) = call_with_key(&path, Some(&key), &["mcp", "config"]);
         assert_eq!(code, 0);

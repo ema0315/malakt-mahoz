@@ -205,17 +205,17 @@ fn fake(b: &mut Bridge<Notion<Fake>>) -> &mut Fake {
 fn pages_come_in_as_tasks() {
     let mut f = tasks_db();
     let a = f.add_page(
-        "ために諸国民と",
+        "て煮て食うとい",
         json!({
             "ステータス": {"status": {"name": "進行中"}},
             "期限": {"date": {"start": "2026-12-01"}},
             "担当者": {"people": [{"object": "user", "id": "u-zcqb7stw"}]},
-            "タグ": {"multi_select": [{"name": "権力"}]},
+            "タグ": {"multi_select": [{"name": "たし"}]},
             "優先度": {"select": {"name": "高"}}
         }),
     );
     let b = f.add_page(
-        "めに諸国民と",
+        "煮て食うとい",
         json!({
             "ステータス": {"status": {"name": "中止"}},
             "期限": {"date": {"start": "2026-12-02T10:30:00.000+09:00"}},
@@ -226,10 +226,10 @@ fn pages_come_in_as_tasks() {
     let mut app = App::at(&format!("{DB}/"));
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    let (_, venue) = app.task("ために諸国民と");
+    let (_, venue) = app.task("て煮て食うとい");
     assert_eq!(venue.status, "IN-PROCESS");
     assert_eq!(venue.due.as_deref(), Some("2026-12-01"));
-    assert_eq!(venue.categories, vec!["権力"]);
+    assert_eq!(venue.categories, vec!["たし"]);
     assert_eq!(venue.priority, 2);
     assert_eq!(venue.attendees[0].uri, "mailto:phj6yuzl@ij8nrifm.example");
     assert_eq!(venue.attendees[0].name, "zcqb7stw");
@@ -237,7 +237,7 @@ fn pages_come_in_as_tasks() {
         venue.url.as_deref(),
         Some(format!("https://www.notion.so/{}", a.replace('-', "")).as_str())
     );
-    let (_, flyer) = app.task("めに諸国民と");
+    let (_, flyer) = app.task("煮て食うとい");
     assert_eq!(flyer.status, "CANCELLED");
     assert_eq!(flyer.due.as_deref(), Some("2026-12-02 10:30"));
     assert_eq!(flyer.parent.as_deref(), Some(a.as_str()));
@@ -256,15 +256,15 @@ fn pages_come_in_as_tasks() {
 #[test]
 fn local_changes_go_to_notion_and_unheld_fields_stay() {
     let mut f = tasks_db();
-    let a = f.add_page("ために諸国民と", json!({}));
+    let a = f.add_page("て煮て食うとい", json!({}));
     let mut server = bridge(f);
     let mut app = App::at(&format!("{DB}/"));
     app.sync(&mut server);
     {
-        let (_, t) = app.task("ために諸国民と");
+        let (_, t) = app.task("て煮て食うとい");
         t.status = "COMPLETED".into();
         t.due = Some("2026-12-24 18:00".into());
-        t.body = "利は国民がこれを享".into();
+        t.body = "てぷうわりと浮いた".into();
         t.estimate = Some("PT2H".into());
     }
     let out = app.sync(&mut server);
@@ -280,12 +280,12 @@ fn local_changes_go_to_notion_and_unheld_fields_stay() {
     );
     notion.edit(
         &a,
-        json!({"名前": {"title": [{"type": "text", "text": {"content": "信義に信頼して"}}]}}),
+        json!({"名前": {"title": [{"type": "text", "text": {"content": "食うという話で"}}]}}),
     );
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    let (_, t) = app.task("信義に信頼して");
-    assert_eq!(t.body, "利は国民がこれを享");
+    let (_, t) = app.task("食うという話で");
+    assert_eq!(t.body, "てぷうわりと浮いた");
     assert_eq!(t.estimate.as_deref(), Some("PT2H"));
     assert_eq!(t.status, "COMPLETED");
 }
@@ -294,13 +294,13 @@ fn local_changes_go_to_notion_and_unheld_fields_stay() {
 fn new_tasks_become_pages_and_deleted_tasks_stay_in_notion() {
     let mut server = bridge(tasks_db());
     let mut app = App::at(&format!("{DB}/"));
-    let key = app.add("意しここに主");
+    let key = app.add("ろしいとも思");
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     let notion = fake(&mut server);
     let (id, page) = notion.pages.iter().next().unwrap();
     let id = id.clone();
-    assert_eq!(plain(&page["properties"]["名前"]["title"]), "意しここに主");
+    assert_eq!(plain(&page["properties"]["名前"]["title"]), "ろしいとも思");
     assert_eq!(
         page["properties"]["ステータス"]["status"]["name"],
         json!("未着手")
@@ -326,9 +326,9 @@ fn new_tasks_become_pages_and_deleted_tasks_stay_in_notion() {
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert!(app.tasks.is_empty());
-    let b = fake(&mut server).add_page("子孫", json!({}));
+    let b = fake(&mut server).add_page("えて", json!({}));
     app.sync(&mut server);
-    assert!(app.tasks.values().any(|t| t.summary == "子孫"));
+    assert!(app.tasks.values().any(|t| t.summary == "えて"));
     fake(&mut server).pages.get_mut(&b).unwrap()["archived"] = json!(true);
     let out = app.sync(&mut server);
     assert_eq!(out.deletes.len(), 1);
@@ -338,7 +338,7 @@ fn new_tasks_become_pages_and_deleted_tasks_stay_in_notion() {
 #[test]
 fn both_sides_changed_takes_notion_and_unknown_people_stay_here() {
     let mut f = tasks_db();
-    let a = f.add_page("ために諸国民と", json!({}));
+    let a = f.add_page("て煮て食うとい", json!({}));
     let mut server = bridge(f);
     let mut app = App::at(&format!("{DB}/"));
     app.sync(&mut server);
@@ -346,7 +346,7 @@ fn both_sides_changed_takes_notion_and_unknown_people_stay_here() {
         &a,
         json!({"名前": {"title": [{"type": "text", "text": {"content": "会場A"}}]}}),
     );
-    app.task("ために諸国民と").1.summary = "会場B".into();
+    app.task("て煮て食うとい").1.summary = "会場B".into();
     let out = app.sync(&mut server);
     assert!(
         out.notices.iter().any(|n| n.contains("タイトル")),
@@ -455,8 +455,8 @@ fn values_are_read_and_written() {
 fn children_made_in_the_same_sync_point_to_their_parent() {
     let mut server = bridge(tasks_db());
     let mut app = App::at(&format!("{DB}/"));
-    let parent = app.add("権力");
-    let child = app.add("ために諸国民と");
+    let parent = app.add("たし");
+    let child = app.add("て煮て食うとい");
     app.tasks.get_mut(&child).unwrap().parent = Some(format!("uid-{parent}"));
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -487,11 +487,11 @@ fn children_made_in_the_same_sync_point_to_their_parent() {
 #[test]
 fn high_priority_from_the_app_picks_the_high_option() {
     let mut f = tasks_db();
-    let a = f.add_page("ために諸国民と", json!({}));
+    let a = f.add_page("て煮て食うとい", json!({}));
     let mut server = bridge(f);
     let mut app = App::at(&format!("{DB}/"));
     app.sync(&mut server);
-    app.task("ために諸国民と").1.priority = 1;
+    app.task("て煮て食うとい").1.priority = 1;
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(
@@ -503,8 +503,8 @@ fn high_priority_from_the_app_picks_the_high_option() {
 #[test]
 fn a_page_moved_to_another_workspace_is_archived_and_one_page_can_be_read_alone() {
     let mut f = tasks_db();
-    let a = f.add_page("国政は", json!({}));
-    let b = f.add_page("国民の厳粛な信託", json!({}));
+    let a = f.add_page("のは時", json!({}));
+    let b = f.add_page("猫である名前はま", json!({}));
     let mut server = bridge(f);
     let mut app = App::at(&format!("{DB}/"));
     app.sync(&mut server);
@@ -512,8 +512,8 @@ fn a_page_moved_to_another_workspace_is_archived_and_one_page_can_be_read_alone(
         .unwrap()
         .unwrap();
     assert_eq!(got.href, format!("{DB}/{b}"));
-    assert!(got.ics.contains("SUMMARY:国民の厳粛な信託"), "{}", got.ics);
-    let key = app.task("国政は").0;
+    assert!(got.ics.contains("SUMMARY:猫である名前はま"), "{}", got.ics);
+    let key = app.task("のは時").0;
     app.tasks.remove(&key);
     app.moved.insert(key);
     let out = app.sync(&mut server);
@@ -535,18 +535,18 @@ fn a_select_status_a_start_date_and_tags_are_written_to_the_page() {
     }));
     let mut server = bridge(f);
     let id = fake(&mut server).add_page(
-        "国政は",
+        "のは時",
         json!({"Status": {"select": {"name": "Not started"}}}),
     );
     let mut app = App::at(&format!("{DB}/"));
     app.sync(&mut server);
-    assert_eq!(app.task("国政は").1.status, "NEEDS-ACTION");
+    assert_eq!(app.task("のは時").1.status, "NEEDS-ACTION");
     {
-        let (_, t) = app.task("国政は");
+        let (_, t) = app.task("のは時");
         t.status = "IN-PROCESS".into();
         t.start = Some("2026-12-01".into());
         t.due = Some("2026-12-08".into());
-        t.categories = vec!["諸国民".into(), "協和".into()];
+        t.categories = vec!["もあと".into(), "いた".into()];
     }
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -567,8 +567,8 @@ fn a_select_status_a_start_date_and_tags_are_written_to_the_page() {
         .map(|t| t["name"].as_str().unwrap().to_owned())
         .collect();
     tags.sort();
-    assert_eq!(tags, ["協和", "諸国民"]);
-    let (_, t) = app.task("国政は");
+    assert_eq!(tags, ["いた", "もあと"]);
+    let (_, t) = app.task("のは時");
     assert_eq!(t.status, "IN-PROCESS");
     assert_eq!(t.start.as_deref(), Some("2026-12-01"));
 }

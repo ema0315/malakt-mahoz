@@ -2366,8 +2366,8 @@ mod tests {
             s.create_workspace(None, "  \n "),
             Err(Error::Invalid(_))
         ));
-        let w = s.create_workspace(None, " か\u{3099}かる原理 ").unwrap();
-        assert_eq!(w.name, "がかる原理");
+        let w = s.create_workspace(None, " か\u{3099}かったた ").unwrap();
+        assert_eq!(w.name, "がかったた");
         assert!(matches!(
             s.rename_workspace(&w.id, ""),
             Err(Error::Invalid(_))
@@ -2607,7 +2607,7 @@ mod tests {
     fn only_one_self() {
         let mut s = store();
         let me = s.create_person("自分", true).unwrap();
-        let guest = s.create_person("一切のmjqq5dfmさん", false).unwrap();
+        let guest = s.create_person("とんとmjqq5dfmさん", false).unwrap();
         let me2 = s.create_person("新しい自分", true).unwrap();
         let people = s.people().unwrap();
         assert_eq!(people.len(), 3);
@@ -2615,7 +2615,7 @@ mod tests {
         assert!(people[0].is_self);
         assert_eq!(people.iter().filter(|p| p.is_self).count(), 1);
         assert!(people.iter().any(|p| p.id == me.id && !p.is_self));
-        s.update_person(&guest.id, "mjqq5dfm", "れた国会\r\n午前のみ")
+        s.update_person(&guest.id, "mjqq5dfm", "あるしか\r\n午前のみ")
             .unwrap();
         let g = s
             .people()
@@ -2625,7 +2625,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             (g.name.as_str(), g.note.as_str()),
-            ("mjqq5dfm", "れた国会\n午前のみ")
+            ("mjqq5dfm", "あるしか\n午前のみ")
         );
         assert!(matches!(
             s.create_person(" ", false),
@@ -2710,7 +2710,7 @@ mod tests {
         let b = s.create_workspace(Some(&a.id), "B").unwrap();
         let z = s.create_workspace(None, "Z").unwrap();
         let me = s.create_person("me", true).unwrap();
-        let t1 = s.create_task(Some(&a.id), &draft("遍の原理で")).unwrap();
+        let t1 = s.create_task(Some(&a.id), &draft("間というも")).unwrap();
         let mut d = draft("Print Flyers");
         d.assignee_ids = vec![me.id.clone()];
         d.description = "A4 で 100 る".into();
@@ -2719,7 +2719,7 @@ mod tests {
         s.set_task_status(&t3.id, Status::Completed).unwrap();
         let t4 = s.create_task(Some(&a.id), &draft("cancel")).unwrap();
         s.set_task_status(&t4.id, Status::Cancelled).unwrap();
-        s.create_task(Some(&z.id), &draft("すること")).unwrap();
+        s.create_task(Some(&z.id), &draft("なかった")).unwrap();
 
         let ids = |s: &Store, ws: &str, f: TaskFilter| -> Vec<Id> {
             s.tasks(ws, &f).unwrap().into_iter().map(|t| t.id).collect()
@@ -2764,7 +2764,7 @@ mod tests {
         for (q, n) in [
             ("flyers", 1),
             ("100 る", 1),
-            ("遍の", 1),
+            ("間と", 1),
             ("  ", 4),
             ("zzz", 0),
         ] {
@@ -2891,9 +2891,9 @@ mod tests {
     #[test]
     fn changed_comments_are_found_by_time() {
         let mut s = Store::open_in_memory().unwrap();
-        let t = s.create_task(None, &draft("使し")).unwrap();
+        let t = s.create_task(None, &draft("えて")).unwrap();
         assert_eq!(s.latest_comment_time().unwrap(), 0);
-        let a = s.add_comment(&t.id, None, "為によ").unwrap();
+        let a = s.add_comment(&t.id, None, "である").unwrap();
         assert_eq!(s.latest_comment_time().unwrap(), a.updated_at);
         assert_eq!(
             s.comments_changed_since(a.updated_at).unwrap(),
@@ -2904,7 +2904,7 @@ mod tests {
             .unwrap()
             .is_empty());
         std::thread::sleep(std::time::Duration::from_millis(2));
-        let edited = s.update_comment(&a.id, "和を維持し").unwrap();
+        let edited = s.update_comment(&a.id, "憶している").unwrap();
         assert_eq!(
             s.comments_changed_since(a.updated_at + 1).unwrap(),
             vec![(a.id, t.id, edited.updated_at)]
@@ -2923,15 +2923,15 @@ mod tests {
             inner: Some("/home/me/repo".into()),
         };
         let new = NewComment {
-            body: "国民は 2 国".into(),
+            body: "ワした 2 国".into(),
             agent_run: Some(run.clone()),
             ..Default::default()
         };
         let written = s.add_comment_with(&t.id, None, &new).unwrap();
         assert_eq!(written.agent_run.as_ref(), Some(&run));
-        let plain = s.add_comment(&t.id, None, "る一切の憲法法令").unwrap();
+        let plain = s.add_comment(&t.id, None, "のは時々我々を捕").unwrap();
         assert_eq!(s.comment(&plain.id).unwrap().agent_run, None);
-        let edited = s.update_comment(&written.id, "国民は 3 国").unwrap();
+        let edited = s.update_comment(&written.id, "ワした 3 国").unwrap();
         assert_eq!(edited.agent_run.as_ref(), Some(&run));
 
         let mut zip = std::io::Cursor::new(Vec::new());
@@ -3000,10 +3000,10 @@ mod tests {
         let path = dir.path().join("db.sqlite3");
         let id = {
             let mut s = Store::open(&path).unwrap();
-            s.create_workspace(None, "詔勅").unwrap().id
+            s.create_workspace(None, "ここ").unwrap().id
         };
         let s = Store::open(&path).unwrap();
-        assert_eq!(s.workspace(&id).unwrap().name, "詔勅");
+        assert_eq!(s.workspace(&id).unwrap().name, "ここ");
     }
 
     #[test]
@@ -3025,7 +3025,7 @@ mod tests {
         let a = Store::open(&path).unwrap();
         let mut b = Store::open(&path).unwrap();
         let before = a.data_version().unwrap();
-        b.create_task(None, &draft("の権威は")).unwrap();
+        b.create_task(None, &draft("だ無いど")).unwrap();
         assert_ne!(a.data_version().unwrap(), before);
     }
 
@@ -3126,7 +3126,7 @@ mod tests {
         let mut s = store();
         let t = s.create_task(None, &draft("t")).unwrap();
         let mut d = TaskDraft::from(&t);
-        let big = "日本国民は".repeat(20_000);
+        let big = "ニャーニャ".repeat(20_000);
         for n in 0..12 {
             d.description = format!("{n}{big}");
             s.update_task(&t.id, &d).unwrap();
@@ -3278,14 +3278,14 @@ mod extra_tests {
         ));
         d.start = Some("2026-12-01".into());
         d.percent = 40;
-        d.categories = vec![" れら ".into(), "会に".into(), "れら".into(), " ".into()];
+        d.categories = vec![" けは ".into(), "かも".into(), "けは".into(), " ".into()];
         let t = s.create_task(Some(&w.id), &d).unwrap();
         assert_eq!(t.start.as_deref(), Some("2026-12-01"));
         assert_eq!(t.percent, 40);
-        assert_eq!(t.categories, ["れら", "会に"]);
+        assert_eq!(t.categories, ["かも", "けは"]);
         assert_eq!(s.task(&t.id).unwrap(), t);
         assert_eq!(s.tasks(&w.id, &TaskFilter::default()).unwrap()[0], t);
-        assert_eq!(s.categories(Scope::All).unwrap(), ["れら", "会に"]);
+        assert_eq!(s.categories(Scope::All).unwrap(), ["かも", "けは"]);
 
         let done = s.set_task_status(&t.id, Status::Completed).unwrap();
         assert_eq!(done.percent, 100);
@@ -3295,14 +3295,14 @@ mod extra_tests {
         );
 
         let mut d = TaskDraft::from(&s.task(&t.id).unwrap());
-        d.categories = vec!["民と".into()];
+        d.categories = vec!["もあ".into()];
         d.start = None;
         d.percent = 0;
         let u = s.update_task(&t.id, &d).unwrap();
         assert_eq!(u, s.task(&t.id).unwrap());
-        assert_eq!(u.categories, ["民と"]);
+        assert_eq!(u.categories, ["もあ"]);
         assert_eq!((u.start.clone(), u.percent), (None, 0));
-        assert_eq!(s.categories(Scope::All).unwrap(), ["民と"]);
+        assert_eq!(s.categories(Scope::All).unwrap(), ["もあ"]);
         let fields: Vec<String> = s
             .edits(&t.id)
             .unwrap()
@@ -3325,27 +3325,27 @@ mod extra_tests {
             d.categories = labels.iter().map(|l| (*l).to_owned()).collect();
             s.create_task(ws, &d).unwrap()
         };
-        mk(&mut s, Some(&a1.id), &["平和"]);
+        mk(&mut s, Some(&a1.id), &["感じ"]);
         mk(&mut s, Some(&a2.id), &["PR"]);
-        let in_b = mk(&mut s, Some(&b.id), &["issue", "平和"]);
+        let in_b = mk(&mut s, Some(&b.id), &["issue", "感じ"]);
         mk(&mut s, None, &["買い物"]);
 
         for ws in [&a, &a1, &a2] {
-            assert_eq!(s.categories(ws.id.as_str()).unwrap(), ["PR", "平和"]);
+            assert_eq!(s.categories(ws.id.as_str()).unwrap(), ["PR", "感じ"]);
         }
-        assert_eq!(s.categories(b.id.as_str()).unwrap(), ["issue", "平和"]);
+        assert_eq!(s.categories(b.id.as_str()).unwrap(), ["issue", "感じ"]);
         assert_eq!(s.categories(Scope::Unfiled).unwrap(), ["買い物"]);
         assert_eq!(
             s.categories(Scope::All).unwrap(),
-            ["PR", "issue", "平和", "買い物"]
+            ["PR", "issue", "感じ", "買い物"]
         );
 
         s.link_task(&in_b.id, &a2.id).unwrap();
         assert_eq!(
             s.categories(a.id.as_str()).unwrap(),
-            ["PR", "issue", "平和"]
+            ["PR", "issue", "感じ"]
         );
-        assert_eq!(s.categories(b.id.as_str()).unwrap(), ["issue", "平和"]);
+        assert_eq!(s.categories(b.id.as_str()).unwrap(), ["issue", "感じ"]);
 
         assert!(matches!(
             s.categories("no-such-workspace"),
@@ -3409,7 +3409,7 @@ mod unfiled_tests {
     fn works_with_nothing_set_up() {
         let mut s = Store::open_in_memory().unwrap();
         let d = TaskDraft {
-            title: "久の平和を".into(),
+            title: "たそうだこ".into(),
             ..Default::default()
         };
         let t = s.create_task(None, &d).unwrap();
@@ -3418,7 +3418,7 @@ mod unfiled_tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "正と信".into(),
+                    title: "た時ば".into(),
                     ..Default::default()
                 },
             )
@@ -3488,7 +3488,7 @@ mod raci_tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "することを決".into(),
+                    title: "なかったただ".into(),
                     assignee_ids: ids.to_vec(),
                     ..Default::default()
                 },
@@ -3504,7 +3504,7 @@ mod raci_tests {
         let loaded = s.task(&task.id).unwrap();
         assert_eq!(loaded, task);
         assert_eq!(loaded.roles_of(&ids[0]), Some(Roles::R));
-        assert_eq!(loaded.roles_of("制と隷従"), None);
+        assert_eq!(loaded.roles_of("という話"), None);
         let listed = s.tasks(Scope::All, &TaskFilter::default()).unwrap();
         assert_eq!(listed[0], task);
     }
@@ -3652,7 +3652,7 @@ mod raci_tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "久の平和を".into(),
+                    title: "たそうだこ".into(),
                     assignee_ids: vec![me.id.clone()],
                     ..Default::default()
                 },
@@ -3694,19 +3694,19 @@ mod raci_tests {
         );
         assert!(task.completes_share_of(&ids[0]));
         assert_eq!(
-            task.complete_note(Some("制と隷従")),
+            task.complete_note(Some("という話")),
             Some(CompleteNote::All)
         );
         assert_eq!(task.complete_note(None), None);
 
         let t = s
-            .comment_with_status(&task.id, Some(&ids[0]), "の原理であり", Status::Completed)
+            .comment_with_status(&task.id, Some(&ids[0]), "のは時々我々", Status::Completed)
             .unwrap();
         assert_eq!((t.status, t.done_count()), (Status::NeedsAction, (1, 3)));
         assert!(t.is_done_by(&ids[0]));
         let comments = s.comments(&task.id).unwrap();
         assert_eq!(comments.len(), 1);
-        assert_eq!(comments[0].body, "の原理であり");
+        assert_eq!(comments[0].body, "のは時々我々");
         assert_eq!(comments[0].author_id.as_deref(), Some(ids[0].as_str()));
         assert!(comments[0].is_completion_report());
         assert_eq!(
@@ -3718,7 +3718,7 @@ mod raci_tests {
             .comment_with_status(
                 &task.id,
                 Some(&ids[0]),
-                "恵沢を確保し政府",
+                "うものを見たしか",
                 Status::Completed,
             )
             .unwrap();
@@ -3733,7 +3733,7 @@ mod raci_tests {
 
         assert_eq!(t.complete_note(Some(&ids[2])), None);
         let t = s
-            .comment_with_status(&task.id, Some(&ids[2]), "当に選挙され", Status::Completed)
+            .comment_with_status(&task.id, Some(&ids[2]), "ったただ彼の", Status::Completed)
             .unwrap();
         assert_eq!((t.status, t.done_count()), (Status::Completed, (3, 3)));
         assert!(s.comments(&task.id).unwrap()[2].is_completion_report());
@@ -3743,7 +3743,7 @@ mod raci_tests {
             .comment_with_status(
                 &task.id,
                 Some(&ids[1]),
-                "憲法法令及び詔",
+                "た感じがあった",
                 Status::NeedsAction,
             )
             .unwrap();
@@ -3772,7 +3772,7 @@ mod raci_tests {
             .comment_with_status(
                 &task.id,
                 Some(&me.id),
-                "を維持し専制と隷従圧",
+                "は何だかフワフワした",
                 Status::Completed,
             )
             .unwrap();
@@ -3790,7 +3790,7 @@ mod raci_tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "和によ".into(),
+                    title: "輩はこ".into(),
                     assignee_ids: vec![me.id.clone()],
                     ..Default::default()
                 },
@@ -3842,8 +3842,8 @@ mod comment_tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "代表者がこ".into(),
-                    description: "確保し政府。本文を書く。".into(),
+                    title: "かぬ何でも".into(),
+                    description: "ったそうだ。本文を書く。".into(),
                     ..Default::default()
                 },
             )
@@ -3875,7 +3875,7 @@ mod comment_tests {
                 &task.id,
                 None,
                 &NewComment {
-                    body: "は正当に選挙".into(),
+                    body: "てぷうわりと".into(),
                     status: Some(Status::Completed),
                     ..Default::default()
                 },
@@ -3893,7 +3893,7 @@ mod comment_tests {
                 &task.id,
                 None,
                 &NewComment {
-                    body: "従圧迫と偏狭".into(),
+                    body: "ら別段恐ろし".into(),
                     status: Some(Status::InProcess),
                     ..Default::default()
                 },
@@ -3977,8 +3977,8 @@ mod comment_tests {
             c
         );
         std::thread::sleep(std::time::Duration::from_millis(2));
-        let edited = s.update_comment(&c.id, "@mjqq5dfm は国民の代表").unwrap();
-        assert_eq!(edited.body, "@mjqq5dfm は国民の代表");
+        let edited = s.update_comment(&c.id, "@mjqq5dfm そうだこの書").unwrap();
+        assert_eq!(edited.body, "@mjqq5dfm そうだこの書");
         assert_eq!(edited.mentions, [g6lrz0o8.id.clone()]);
         assert!(edited.is_edited());
         assert_eq!(edited.created_at, c.created_at);
@@ -3987,7 +3987,7 @@ mod comment_tests {
             Err(Error::Invalid(_))
         ));
         assert!(matches!(
-            s.update_comment("ない", "本文"),
+            s.update_comment("に載", "本文"),
             Err(Error::NotFound(_))
         ));
         assert_eq!(s.comments(&task.id).unwrap(), [edited]);
@@ -3997,11 +3997,11 @@ mod comment_tests {
     fn review_threads_reply_resolve_and_reopen() {
         let (mut s, task) = setup();
         let root = s
-            .add_comment_with(&task.id, None, &review("会における代表者を通"))
+            .add_comment_with(&task.id, None, &review("る名前はまだ無いどこ"))
             .unwrap();
         assert!(root.is_thread_root());
         let first = s
-            .add_comment_with(&task.id, None, &reply(&root, "は国民の"))
+            .add_comment_with(&task.id, None, &reply(&root, "記憶して"))
             .unwrap();
         assert_eq!(first.reply_to.as_deref(), Some(root.id.as_str()));
         assert!(!first.is_thread_root());
@@ -4028,10 +4028,10 @@ mod comment_tests {
                 &task.id,
                 None,
                 &NewComment {
-                    body: "じて行動しわ".into(),
+                    body: "獰悪な種族で".into(),
                     anchor: Some(Anchor {
                         exact: "本文を書く".into(),
-                        prefix: "確保し政府。".into(),
+                        prefix: "ったそうだ。".into(),
                         suffix: "。".into(),
                     }),
                     ..Default::default()
@@ -4056,7 +4056,7 @@ mod comment_tests {
     #[test]
     fn thread_rules_are_enforced() {
         let (mut s, task) = setup();
-        let plain = s.add_comment(&task.id, None, "る一切の憲法法令").unwrap();
+        let plain = s.add_comment(&task.id, None, "のは時々我々を捕").unwrap();
         let root = s
             .add_comment_with(&task.id, None, &review("レビュー"))
             .unwrap();
@@ -4104,7 +4104,7 @@ mod comment_tests {
         let anchored = NewComment {
             body: "@zcqb7stw ここ".into(),
             anchor: Some(Anchor {
-                exact: "政は".into(),
+                exact: "の書".into(),
                 ..Default::default()
             }),
             ..Default::default()
@@ -4112,7 +4112,7 @@ mod comment_tests {
         let root = s
             .add_comment_with(&task.id, Some(&phj6yuzl.id), &anchored)
             .unwrap();
-        s.add_comment_with(&task.id, None, &reply(&root, "を宣言しこ"))
+        s.add_comment_with(&task.id, None, &reply(&root, "も思わなか"))
             .unwrap();
         s.set_comment_resolved(&root.id, true).unwrap();
         s.add_comment_with(
@@ -4154,7 +4154,7 @@ mod disk_tests {
             .map(|i| {
                 let draft = TaskDraft {
                     title: format!("タスク {i}"),
-                    description: "通じて行。".repeat(400),
+                    description: "思わなか。".repeat(400),
                     ..Default::default()
                 };
                 s.create_task(None, &draft).unwrap().id
@@ -4186,7 +4186,7 @@ mod disk_tests {
                 .map(|i| {
                     let draft = TaskDraft {
                         title: format!("タスク {i}"),
-                        description: "通じて行。".repeat(800),
+                        description: "思わなか。".repeat(800),
                         ..Default::default()
                     };
                     s.create_task(None, &draft).unwrap().id
@@ -4255,7 +4255,7 @@ mod disk_tests {
         assert!(store
             .set_workspace_icon(&ws.id, Some("plane"), Some("#fff"))
             .is_err());
-        assert!(store.set_workspace_icon("ない", None, None).is_err());
+        assert!(store.set_workspace_icon("に載", None, None).is_err());
         assert_eq!(store.workspace(&ws.id).unwrap(), ws);
         let ws = store.set_workspace_icon(&ws.id, None, Some(" ")).unwrap();
         assert_eq!((ws.icon, ws.color), (None, None));
@@ -4293,7 +4293,7 @@ mod actor_tests {
     fn creation_and_updates_remember_who() {
         let mut s = Store::open_in_memory().unwrap();
         let w = s.create_workspace(None, "W").unwrap();
-        let t = s.create_task(Some(&w.id), &draft("子孫")).unwrap();
+        let t = s.create_task(Some(&w.id), &draft("えて")).unwrap();
         assert_eq!((&t.created_by, &t.updated_by), (&Actor::Me, &Actor::Me));
         let ch = s.changes(&t.id).unwrap();
         assert_eq!(ch.len(), 1);
@@ -4309,7 +4309,7 @@ mod actor_tests {
 
         let ai = Actor::ai("Claude", Some("GitHub の定期チェック"));
         let mut d = TaskDraft::from(&t);
-        d.title = "その権力は".into();
+        d.title = "した感じが".into();
         let u = s.acting(ai.clone(), |s| s.update_task(&t.id, &d)).unwrap();
         assert_eq!((&u.created_by, &u.updated_by), (&Actor::Me, &ai));
         assert_eq!(s.actor(), &Actor::Me, "終わったら自分に戻る");
@@ -4360,11 +4360,11 @@ mod actor_tests {
         let mut s = Store::open_in_memory().unwrap();
         let p = s.create_person("zcqb7stw", false).unwrap();
         let q = s.create_person("x0gv8vq4", false).unwrap();
-        let mut d = draft("勅を");
+        let mut d = draft("じが");
         d.assignee_ids = vec![p.id.clone(), q.id.clone()];
         let t = s.create_task(None, &d).unwrap();
         let issued = s.issue_ticket(&t.id, Some(&p.id)).unwrap();
-        let comment = s.redeem_ticket(&issued.secret, "は正当に選挙").unwrap();
+        let comment = s.redeem_ticket(&issued.secret, "てぷうわりと").unwrap();
         let reporter = Actor::Ticket(Some(p.id.clone()));
         assert_eq!(comment.actor, reporter);
         let last = s.changes(&t.id).unwrap().pop().unwrap();
@@ -4431,9 +4431,9 @@ mod actor_tests {
         tx.pragma_update(None, "user_version", 14).unwrap();
         tx.execute_batch(
             "INSERT INTO tasks(id, title, description, status, priority, position, created_at, updated_at)
-             VALUES ('t', '子孫', '', 'needs_action', 0, 0, 0, 0);
+             VALUES ('t', 'えて', '', 'needs_action', 0, 0, 0, 0);
              INSERT INTO changes(id, task_id, field, old_value, new_value, created_at)
-             VALUES ('c', 't', 'title', 'a', '子孫', 1);",
+             VALUES ('c', 't', 'title', 'a', 'えて', 1);",
         )
         .unwrap();
         tx.commit().unwrap();
@@ -4481,7 +4481,7 @@ mod actor_tests {
         let json = serde_json::to_value(&got).unwrap();
         assert_eq!(json["pr"]["reviewed"], 20);
         let mut d = TaskDraft::from(&got);
-        d.title = "であるわれらはこ".into();
+        d.title = "であったそうだこ".into();
         assert_eq!(s.update_task(&t.id, &d).unwrap().pr, Some(pr));
         s.set_task_pr(&t.id, None).unwrap();
         assert_eq!(s.task(&t.id).unwrap().pr, None);
@@ -4496,7 +4496,7 @@ mod actor_tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "子孫".into(),
+                    title: "えて".into(),
                     ..Default::default()
                 },
             )
@@ -4505,7 +4505,7 @@ mod actor_tests {
         let mut d = TaskDraft::from(&t);
         d.assignee_ids = vec![p.id.clone()];
         let t = s.update_task(&t.id, &d).unwrap();
-        let assigned = t.assigned_at.expect("は国民がこれを享");
+        let assigned = t.assigned_at.expect("たただ彼の掌に載");
         let t = s.set_task_status(&t.id, Status::InProcess).unwrap();
         let started = t.started_at.expect("進行中にした時刻");
         assert!(started >= assigned);
@@ -4524,7 +4524,7 @@ mod actor_tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "れら".into(),
+                    title: "けは".into(),
                     status: Status::InProcess,
                     assignee_ids: vec![p.id.clone()],
                     ..Default::default()
@@ -4544,7 +4544,7 @@ mod actor_tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "子孫".into(),
+                    title: "えて".into(),
                     status: Status::InProcess,
                     assignee_ids: vec![p.id.clone()],
                     ..Default::default()
@@ -4558,7 +4558,7 @@ mod actor_tests {
             )
             .unwrap();
         let mut d = TaskDraft::from(&s.task(&t.id).unwrap());
-        d.title = "法はかかる".into();
+        d.title = "た所でニャ".into();
         let t = s.update_task(&t.id, &d).unwrap();
         assert_eq!(t.started_at, None);
         let mut d = TaskDraft::from(&t);
@@ -4585,7 +4585,7 @@ mod actor_tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "の行為に".into(),
+                    title: "だかフワ".into(),
                     estimate: Some(Estimate::new(0, 0, 0, 0)),
                     ..Default::default()
                 },
@@ -4618,7 +4618,7 @@ mod actor_tests {
         let w = s.set_workspace_time_basis(&w.id, Some(created)).unwrap();
         assert_eq!(w.time_basis, Some(created));
         assert_eq!(s.workspace(&w.id).unwrap().time_basis, Some(created));
-        assert!(s.set_workspace_time_basis("ない", None).is_err());
+        assert!(s.set_workspace_time_basis("に載", None).is_err());
     }
 
     #[test]
@@ -4627,19 +4627,19 @@ mod actor_tests {
         let a = s.create_workspace(None, "q7xk2mvp").unwrap();
         let b = s.create_workspace(None, "w3n8c5rd").unwrap();
         for (ws, title) in [
-            (&a.id, "その権威は"),
-            (&a.id, "国民に由来し"),
-            (&a.id, "その権力は"),
-            (&b.id, "国民の代表者が"),
+            (&a.id, "も思わなか"),
+            (&a.id, "種族であった"),
+            (&a.id, "した感じが"),
+            (&b.id, "めじめした所で"),
         ] {
             s.create_task(Some(ws), &draft(title)).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        s.create_task(None, &draft("これを行使し")).unwrap();
+        s.create_task(None, &draft("いう話である")).unwrap();
         let recent = s.recent_titles_by_workspace(2).unwrap();
         assert_eq!(recent.len(), 2);
-        assert_eq!(recent[&a.id], ["その権力は", "国民に由来し"]);
-        assert_eq!(recent[&b.id], ["国民の代表者が"]);
+        assert_eq!(recent[&a.id], ["した感じが", "種族であった"]);
+        assert_eq!(recent[&b.id], ["めじめした所で"]);
     }
 
     #[test]
@@ -4650,7 +4650,7 @@ mod actor_tests {
             host: None,
             items: vec![crate::intake::Item {
                 key: key.into(),
-                title: "その福利は".into(),
+                title: "間中で一番".into(),
                 comments: vec![crate::intake::ItemComment {
                     author: String::new(),
                     body: body.into(),
@@ -4661,12 +4661,12 @@ mod actor_tests {
         };
         assert_eq!(s.comments_imported(&[], &[]).unwrap(), (vec![], vec![]));
         let first = s
-            .import_batch(None, &batch("q7xk2mvp", "国民がこれを享受する"))
+            .import_batch(None, &batch("q7xk2mvp", "聞くとそれは書生とい"))
             .unwrap();
-        let task = s.create_task(None, &draft("人類普遍の原理")).unwrap();
-        let mine = s.add_comment(&task.id, None, "この憲法は").unwrap();
+        let task = s.create_task(None, &draft("でも薄暗いじめ")).unwrap();
+        let mine = s.add_comment(&task.id, None, "食うという").unwrap();
         let second = s
-            .import_batch(None, &batch("w8n3vyq2", "かかる原理に基く"))
+            .import_batch(None, &batch("w8n3vyq2", "という人間中で一"))
             .unwrap();
         let comment_of = |s: &Store, task: &str| s.comments(task).unwrap()[0].id.clone();
         let a = comment_of(&s, &first.task_ids[0]);
@@ -4683,7 +4683,7 @@ mod actor_tests {
             s.comments_imported(&ids, &tokens).unwrap(),
             (tokens.clone(), vec![])
         );
-        s.import_batch(None, &batch("q7xk2mvp", "国民がこれを享受する"))
+        s.import_batch(None, &batch("q7xk2mvp", "聞くとそれは書生とい"))
             .unwrap();
         assert_eq!(s.comments_imported(&ids, &[]).unwrap().0.len(), 2);
     }
@@ -4692,12 +4692,12 @@ mod actor_tests {
     fn comments_written_since_a_time_and_the_latest_written_time() {
         let mut s = Store::open_in_memory().unwrap();
         assert_eq!(s.latest_comment_written(i64::MAX).unwrap(), 0);
-        let task = s.create_task(None, &draft("その福利は")).unwrap();
+        let task = s.create_task(None, &draft("間中で一番")).unwrap();
         let first = s
-            .add_comment(&task.id, None, "国民がこれを享受する")
+            .add_comment(&task.id, None, "聞くとそれは書生とい")
             .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(2));
-        let second = s.add_comment(&task.id, None, "人類普遍の原理").unwrap();
+        let second = s.add_comment(&task.id, None, "でも薄暗いじめ").unwrap();
         assert_eq!(
             s.latest_comment_written(i64::MAX).unwrap(),
             second.created_at
@@ -4720,14 +4720,14 @@ mod actor_tests {
     #[test]
     fn comments_brought_in_by_an_import_are_marked() {
         let mut from = Store::open_in_memory().unwrap();
-        let task = from.create_task(None, &draft("その福利は")).unwrap();
-        let comment = from.add_comment(&task.id, None, "人類普遍の原理").unwrap();
+        let task = from.create_task(None, &draft("間中で一番")).unwrap();
+        let comment = from.add_comment(&task.id, None, "でも薄暗いじめ").unwrap();
         let mut to = Store::open_in_memory().unwrap();
         assert_eq!(to.comments_imported(&[], &[]).unwrap(), (vec![], vec![]));
         to.merge(&from.dump().unwrap(), &mut |hash| from.blob(hash))
             .unwrap();
         let later = to
-            .add_comment(&task.id, None, "国民がこれを享受する")
+            .add_comment(&task.id, None, "聞くとそれは書生とい")
             .unwrap();
         let (tokens, imported) = to
             .comments_imported(&[comment.id.clone(), later.id], &[])
@@ -4745,10 +4745,10 @@ mod actor_tests {
             host: None,
             items: vec![crate::intake::Item {
                 key: key.into(),
-                title: "その福利は".into(),
+                title: "間中で一番".into(),
                 comments: vec![crate::intake::ItemComment {
                     author: String::new(),
-                    body: "国民がこれを享受する".into(),
+                    body: "聞くとそれは書生とい".into(),
                     at: None,
                 }],
                 ..Default::default()
@@ -4794,7 +4794,7 @@ mod actor_tests {
         let mut s = Store::open_in_memory().unwrap();
         s.all_tasks().unwrap();
         let (changes, version) = (s.total_changes(), s.tasks_version());
-        s.create_task(None, &draft("その権威は")).unwrap();
+        s.create_task(None, &draft("も思わなか")).unwrap();
         assert!(s.total_changes() > changes);
         s.all_tasks().unwrap();
         assert!(s.tasks_version() > version);

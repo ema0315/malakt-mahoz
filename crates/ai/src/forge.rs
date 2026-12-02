@@ -1740,21 +1740,21 @@ mod tests {
         let pr = parse_link("https://bitbucket.org/ws/r/pull-requests/4").unwrap();
         let text = pr.format_responses(&[
             r#"{"title":"れは","state":"OPEN","author":{"display_name":"Qm9z4S7s"},"description":"本文"}"#.into(),
-            r#"{"values":[{"user":{"display_name":"Quiwsfox"},"created_on":"2026-11-30T02:00:00Z","content":{"raw":"再び戦"}},
+            r#"{"values":[{"user":{"display_name":"Quiwsfox"},"created_on":"2026-11-30T02:00:00Z","content":{"raw":"時は何"}},
                 {"user":{"display_name":"Hiuc3lgt"},"created_on":"2026-11-30T01:00:00Z","content":{"raw":"いいね"}}]}"#.into(),
         ]);
         assert_eq!(
             text,
-            "title: れは\nstate: OPEN\nauthor: Qm9z4S7s\n\n本文\n\n--- Hiuc3lgt (2026-11-30T01:00:00Z)\nいいね\n\n--- Quiwsfox (2026-11-30T02:00:00Z)\n再び戦"
+            "title: れは\nstate: OPEN\nauthor: Qm9z4S7s\n\n本文\n\n--- Hiuc3lgt (2026-11-30T01:00:00Z)\nいいね\n\n--- Quiwsfox (2026-11-30T02:00:00Z)\n時は何"
         );
         let issue = parse_link("https://gitlab.com/g/p/-/issues/1").unwrap();
         let text = issue.format_responses(&[
-            r#"{"title":"よつて","state":"opened","author":{"username":"k"},"description":"起動で"}"#.into(),
+            r#"{"title":"ある吾","state":"opened","author":{"username":"k"},"description":"起動で"}"#.into(),
             r#"[{"system":true,"author":{"username":"k"},"created_at":"t","body":"added label"},
-                {"system":false,"author":{"username":"b"},"created_at":"t2","body":"法を確定"}]"#.into(),
+                {"system":false,"author":{"username":"b"},"created_at":"t2","body":"に載せら"}]"#.into(),
         ]);
-        assert!(text.starts_with("title: よつて\nstate: opened\nauthor: k\n\n起動で"));
-        assert!(text.contains("--- b (t2)\n法を確定"));
+        assert!(text.starts_with("title: ある吾\nstate: opened\nauthor: k\n\n起動で"));
+        assert!(text.contains("--- b (t2)\nに載せら"));
         assert!(!text.contains("added label"));
         let file = parse_link("https://bitbucket.org/ws/r/src/main/a.json").unwrap();
         assert_eq!(file.format_responses(&["{\"a\":1}".into()]), "{\"a\":1}");
@@ -2025,32 +2025,32 @@ mod tests {
     #[test]
     fn gitea_and_bitbucket_issue_replies_become_readable_text() {
         let gitea = link("https://gitea.h2pw6tne.example/f6jd/u1ks/issues/1").format_responses(&[
-            r#"{"title":"そもそも","state":"open","user":{"login":"j2"},"body":"国政は"}"#.into(),
-            r#"[{"user":{"login":"k5"},"created_at":"t1","body":"国民の"}]"#.into(),
+            r#"{"title":"くとそれ","state":"open","user":{"login":"j2"},"body":"のは時"}"#.into(),
+            r#"[{"user":{"login":"k5"},"created_at":"t1","body":"はまだ"}]"#.into(),
         ]);
         assert_eq!(
             gitea,
-            "title: そもそも\nstate: open\nauthor: j2\n\n国政は\n\n--- k5 (t1)\n国民の"
+            "title: くとそれ\nstate: open\nauthor: j2\n\nのは時\n\n--- k5 (t1)\nはまだ"
         );
         let issue = link("https://bitbucket.org/t5vm/e2ho/issues/1").format_responses(&[
-            r#"{"title":"厳粛な","state":"new","reporter":{"display_name":"m8"},"content":{"raw":"信託"}}"#.into(),
+            r#"{"title":"何だか","state":"new","reporter":{"display_name":"m8"},"content":{"raw":"捕え"}}"#.into(),
         ]);
-        assert_eq!(issue, "title: 厳粛な\nstate: new\nauthor: m8\n\n信託");
+        assert_eq!(issue, "title: 何だか\nstate: new\nauthor: m8\n\n捕え");
     }
 
     #[test]
     fn bitbucket_data_center_pull_replies_keep_only_comments() {
         let pr = link("https://git.ij8nrifm.example/projects/Z8QF/repos/w4tj/pull-requests/3");
         let text = pr.format_responses(&[
-            r#"{"title":"によるものであつて","state":"OPEN","author":{"user":{"displayName":"p4"}},"description":"その権威"}"#.into(),
+            r#"{"title":"という考もなかった","state":"OPEN","author":{"user":{"displayName":"p4"}},"description":"間という"}"#.into(),
             r#"{"values":[
                 {"action":"APPROVED","user":{"displayName":"r7"},"createdDate":2},
-                {"action":"COMMENTED","user":{"displayName":"r7"},"createdDate":1,"comment":{"text":"国民に由来"}}
+                {"action":"COMMENTED","user":{"displayName":"r7"},"createdDate":1,"comment":{"text":"しその当時"}}
             ]}"#.into(),
         ]);
         assert_eq!(
             text,
-            "title: によるものであつて\nstate: OPEN\nauthor: p4\n\nその権威\n\n--- r7 (1)\n国民に由来"
+            "title: という考もなかった\nstate: OPEN\nauthor: p4\n\n間という\n\n--- r7 (1)\nしその当時"
         );
     }
 }

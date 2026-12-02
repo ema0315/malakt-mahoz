@@ -336,7 +336,7 @@ mod tests {
 
         let mut s = Store::open_in_memory().unwrap();
         s.set_undo_limits(100, 2000);
-        let t = s.create_task(None, &draft("ないや")).unwrap();
+        let t = s.create_task(None, &draft("えて煮")).unwrap();
         s.undo_mark().unwrap();
         let mut d = TaskDraft::from(&t);
         d.description = "あ".repeat(2000);

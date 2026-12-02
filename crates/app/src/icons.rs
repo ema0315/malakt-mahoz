@@ -509,7 +509,7 @@ mod tests {
     #[test]
     fn every_icon_is_a_valid_svg_with_a_short_name() {
         assert!(all().len() > 2900);
-        assert_eq!(all().len(), by_name().len(), "がこれを行使しその福");
+        assert_eq!(all().len(), by_name().len(), "しかしその当時は何と");
         for entry in all() {
             assert!(entry.name.len() <= 40, "{}", entry.name);
             assert!(

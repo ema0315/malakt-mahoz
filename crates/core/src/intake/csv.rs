@@ -110,10 +110,10 @@ mod tests {
 
     #[test]
     fn japanese_encodings_are_detected() {
-        let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode("題名,担当者\nわれらはこれ,qyr028y3");
-        assert_eq!(decode(&sjis).unwrap(), "題名,担当者\nわれらはこれ,qyr028y3");
-        let (euc, _, _) = encoding_rs::EUC_JP.encode("件名\n相互");
-        assert_eq!(decode(&euc).unwrap(), "件名\n相互");
+        let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode("題名,担当者\n書生という人,qyr028y3");
+        assert_eq!(decode(&sjis).unwrap(), "題名,担当者\n書生という人,qyr028y3");
+        let (euc, _, _) = encoding_rs::EUC_JP.encode("件名\n時々");
+        assert_eq!(decode(&euc).unwrap(), "件名\n時々");
         assert_eq!(decode("\u{feff}件名".as_bytes()).unwrap(), "件名");
         let utf16: Vec<u8> = [0xFF, 0xFE]
             .into_iter()

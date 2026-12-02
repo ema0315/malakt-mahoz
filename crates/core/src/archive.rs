@@ -580,7 +580,7 @@ mod tests {
                 },
             )
             .unwrap();
-        s.create_ai_rule(Some(&ws.id), "反す", "本文").unwrap();
+        s.create_ai_rule(Some(&ws.id), "ぷう", "本文").unwrap();
         s.set_repeat(
             &t.id,
             Some(&crate::repeat::Rule::weekly("2026-11-30")),
@@ -669,7 +669,7 @@ mod tests {
             |d| d.tasks[0].parent_id = Some(d.tasks[0].id.clone())
         ));
         assert!(!rejects(
-            |d| d.tasks[0].parent_id = Some("の福利は国".into())
+            |d| d.tasks[0].parent_id = Some("を捕えて煮".into())
         ));
     }
 
@@ -689,18 +689,18 @@ mod tests {
 
     #[test]
     fn ほかのデータが指す先がなければ断る() {
-        assert!(rejects(|d| d.ai_rules[0].workspace_id = Some("ない".into())));
+        assert!(rejects(|d| d.ai_rules[0].workspace_id = Some("に載".into())));
         assert!(!rejects(|d| d.ai_rules[0].workspace_id = None));
-        assert!(rejects(|d| d.repeats[0].task_id = "ない".into()));
+        assert!(rejects(|d| d.repeats[0].task_id = "に載".into()));
         assert!(rejects(
-            |d| d.schedules[0].workspace_id = Some("ない".into())
+            |d| d.schedules[0].workspace_id = Some("に載".into())
         ));
         assert!(!rejects(|d| d.schedules[0].workspace_id = None));
-        assert!(rejects(|d| d.routines[0].workspace_id = Some("ない".into())));
+        assert!(rejects(|d| d.routines[0].workspace_id = Some("に載".into())));
         assert!(!rejects(|d| d.routines[0].workspace_id = None));
-        assert!(rejects(|d| d.routines[0].bot_id = "ない".into()));
-        assert!(rejects(|d| d.task_alerts[0].task_id = "ない".into()));
-        assert!(rejects(|d| d.schedule_files[0].schedule_id = "ない".into()));
+        assert!(rejects(|d| d.routines[0].bot_id = "に載".into()));
+        assert!(rejects(|d| d.task_alerts[0].task_id = "に載".into()));
+        assert!(rejects(|d| d.schedule_files[0].schedule_id = "に載".into()));
     }
 
     #[test]
@@ -770,7 +770,7 @@ mod tests {
         let mut zip = zip_with("a.bin", &[7u8; 10]);
         assert_eq!(read_entry(&mut zip, "a.bin", 10).unwrap(), vec![7u8; 10]);
         assert!(read_entry(&mut zip, "a.bin", 9).is_err());
-        assert!(read_entry(&mut zip, "ない.bin", 10).is_err());
+        assert!(read_entry(&mut zip, "に載.bin", 10).is_err());
     }
 
     #[test]

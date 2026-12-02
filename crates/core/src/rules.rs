@@ -279,28 +279,28 @@ mod tests {
     #[test]
     fn undoing_an_import_brings_back_the_rule_it_overwrote() {
         let mut store = Store::open_in_memory().unwrap();
-        let rule = store.create_ai_rule(None, "保し", "生存を保持し").unwrap();
+        let rule = store.create_ai_rule(None, "こで", "た時ばかりは").unwrap();
         let mut zip = std::io::Cursor::new(Vec::new());
         crate::archive::export(&store, &mut zip).unwrap();
         let patch = RulePatch {
-            body: Some("らの安全と".into()),
+            body: Some("かったから".into()),
             ..Default::default()
         };
         store.update_ai_rule(&rule.id, &patch).unwrap();
         store.undo_mark().unwrap();
         zip.set_position(0);
         crate::archive::import(&mut store, zip).unwrap();
-        assert_eq!(store.ai_rule(&rule.id).unwrap().body, "生存を保持し");
+        assert_eq!(store.ai_rule(&rule.id).unwrap().body, "た時ばかりは");
         store.undo_mark().unwrap();
         assert!(store.undo().unwrap());
-        assert_eq!(store.ai_rule(&rule.id).unwrap().body, "らの安全と");
+        assert_eq!(store.ai_rule(&rule.id).unwrap().body, "かったから");
     }
 
     #[test]
     fn rules_are_added_changed_and_removed_per_place() {
         let mut store = Store::open_in_memory().unwrap();
         let home = store.create_workspace(None, "家").unwrap();
-        let first = store.create_ai_rule(None, "", "生存を保持し").unwrap();
+        let first = store.create_ai_rule(None, "", "た時ばかりは").unwrap();
         assert_eq!(first.name, NEW_RULE_NAME);
         assert!(first.enabled);
         let local = store.create_ai_rule(Some(&home.id), "買い物", "").unwrap();
@@ -310,17 +310,17 @@ mod tests {
             .update_ai_rule(
                 &first.id,
                 &RulePatch {
-                    name: Some(" 定するそも ".into()),
+                    name: Some(" もあとで聞 ".into()),
                     enabled: Some(false),
                     apply: Some(Apply::Chat),
                     ..RulePatch::default()
                 },
             )
             .unwrap();
-        assert_eq!(changed.name, "定するそも");
+        assert_eq!(changed.name, "もあとで聞");
         assert!(!changed.enabled);
         assert_eq!(changed.apply, Apply::Chat);
-        assert_eq!(changed.body, "生存を保持し");
+        assert_eq!(changed.body, "た時ばかりは");
         let empty = RulePatch {
             name: Some(" ".into()),
             ..RulePatch::default()
@@ -347,7 +347,7 @@ mod tests {
             .create_ai_rule(Some(&work.id), "", "PR は優先度を高")
             .unwrap();
         let off = store
-            .create_ai_rule(Some(&team.id), "", "は人類普")
+            .create_ai_rule(Some(&team.id), "", "から別段")
             .unwrap();
         store
             .update_ai_rule(
@@ -409,15 +409,15 @@ mod tests {
     #[test]
     fn 取り込むルールは名前と本文を整える() {
         let mut store = Store::open_in_memory().unwrap();
-        let rule = store.create_ai_rule(None, "保し", "生存").unwrap();
+        let rule = store.create_ai_rule(None, "こで", "た時").unwrap();
         let dirty = AiRule {
-            name: "  定するそも ".into(),
-            body: " らの安全と \n".into(),
+            name: "  もあとで聞 ".into(),
+            body: " かったから \n".into(),
             ..rule
         };
         let cleaned = clean(&dirty).unwrap();
-        assert_eq!(cleaned.name, "定するそも");
-        assert_eq!(cleaned.body, "らの安全と");
+        assert_eq!(cleaned.name, "もあとで聞");
+        assert_eq!(cleaned.body, "かったから");
         assert_eq!(cleaned.id, dirty.id);
         let no_id = AiRule {
             id: String::new(),

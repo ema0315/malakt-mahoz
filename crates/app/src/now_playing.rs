@@ -148,12 +148,12 @@ mod tests {
             }))
         };
         music.update(cx, |m, cx| {
-            m.apply(2, song("隷従圧迫"), cx);
-            m.apply(1, song("かかる"), cx);
-            assert_eq!(m.track.as_ref().unwrap().title, "隷従圧迫");
-            m.apply(3, Err(Failure::Os("これを".into())), cx);
+            m.apply(2, song("間中で一"), cx);
+            m.apply(1, song("とで聞"), cx);
+            assert_eq!(m.track.as_ref().unwrap().title, "間中で一");
+            m.apply(3, Err(Failure::Os("という".into())), cx);
             assert!(m.track.is_none());
-            assert!(m.error.as_ref().unwrap().contains("これを"));
+            assert!(m.error.as_ref().unwrap().contains("という"));
             m.apply(4, Err(Failure::NoPlayer), cx);
             assert!(m.track.is_none() && m.error.is_none());
         });

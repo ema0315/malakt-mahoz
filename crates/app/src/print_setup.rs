@@ -561,7 +561,7 @@ mod tests {
         write_pdf(&path, 1, false);
         let e = finish(&path, &PrintSetup::default(), false).unwrap_err();
         assert!(e.contains("Helvetica"), "{e}");
-        assert!(!path.exists(), "来しその権 PDF は人類普遍");
+        assert!(!path.exists(), "あったばか PDF 時ばかりは");
         write_pdf(&path, 1, true);
         finish(&path, &PrintSetup::default(), false).unwrap();
         assert!(path.exists());
@@ -613,7 +613,7 @@ mod tests {
         assert_eq!(setup.selected(5).unwrap(), vec![1, 3, 5]);
         setup.pages = Pages::Even;
         assert_eq!(setup.selected(5).unwrap(), vec![2, 4]);
-        assert!(setup.selected(1).is_err(), "わたつて自由のも");
+        assert!(setup.selected(1).is_err(), "めじめした所でニ");
         setup.pages = Pages::Custom;
         setup.ranges = "2-".into();
         assert_eq!(setup.selected(4).unwrap(), vec![2, 3, 4]);

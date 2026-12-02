@@ -542,11 +542,11 @@ mod tests {
         let drawn = seen.borrow().clone();
         assert!(
             drawn.contains(&(1, 7)),
-            "福利は国民がこれを享受するこれは: {drawn:?}"
+            "というのは時々我々を捕えて煮て食: {drawn:?}"
         );
         assert!(
             !drawn.iter().any(|(ix, _)| *ix == 2),
-            "を深く自覚するのであつて: {drawn:?}"
+            "だかフワフワした感じがあ: {drawn:?}"
         );
         window.update(cx, |r, _, _| r.moving = false).unwrap();
         frame(cx);

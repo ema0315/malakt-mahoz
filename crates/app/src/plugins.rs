@@ -1476,11 +1476,11 @@ mod tests {
             },
         );
         save_approved(&mut store, &approved).unwrap();
-        save_dirs(&mut store, &[PathBuf::from("/p"), PathBuf::from("/れを行")]).unwrap();
+        save_dirs(&mut store, &[PathBuf::from("/p"), PathBuf::from("/憶して")]).unwrap();
         store.set_setting(SETTING_DEFAULT, Some("off")).unwrap();
         let read = read_settings(&store).unwrap();
         assert!(!read.use_default);
-        assert_eq!(read.dirs, [PathBuf::from("/p"), PathBuf::from("/れを行")]);
+        assert_eq!(read.dirs, [PathBuf::from("/p"), PathBuf::from("/憶して")]);
         assert_eq!(read.approved, approved);
         save_dirs(&mut store, &[]).unwrap();
         save_approved(&mut store, &BTreeMap::new()).unwrap();
