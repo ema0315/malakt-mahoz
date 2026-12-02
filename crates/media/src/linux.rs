@@ -138,3 +138,22 @@ fn now_playing_on(conn: &Connection) -> Result<Option<NowPlaying>, Failure> {
         artwork,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn owned(value: Value<'_>) -> OwnedValue {
+        OwnedValue::try_from(value).unwrap()
+    }
+
+    #[test]
+    fn metadata_text_reads_a_string_or_joins_a_list() {
+        assert_eq!(text(Some(&owned(Value::from("q7xk2mvp")))), "q7xk2mvp");
+        assert_eq!(
+            text(Some(&owned(Value::from(vec!["r4tn", "h2mv"])))),
+            "r4tn, h2mv"
+        );
+        assert_eq!(text(None), "");
+    }
+}

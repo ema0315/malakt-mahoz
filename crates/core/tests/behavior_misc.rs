@@ -1,0 +1,173 @@
+use std::io::Cursor;
+use std::sync::Arc;
+
+use malakt_core::panes::{Dir, Layout};
+use malakt_core::timing::{self, Basis, EndBasis, Item, Period, StartBasis};
+use malakt_core::view::{self, ListQuery, Timing};
+use malakt_core::{archive, Status, Store, Task, TaskDraft};
+
+fn draft(title: &str) -> TaskDraft {
+    TaskDraft {
+        title: title.into(),
+        ..Default::default()
+    }
+}
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+#[test]
+fn now_local_is_the_local_clock() {
+    let before = chrono::Local::now().naive_local();
+    let now = malakt_core::access::now_local();
+    let after = chrono::Local::now().naive_local();
+    assert!(before <= now && now <= after);
+}
+
+#[test]
+fn a_child_workspace_takes_the_time_basis_of_its_parent() {
+    let mut s = Store::open_in_memory().unwrap();
+    let parent = s.create_workspace(None, "q7xk").unwrap();
+    let child = s.create_workspace(Some(&parent.id), "r4tn").unwrap();
+    let other = s.create_workspace(None, "h2mv").unwrap();
+    let basis = Basis::new(StartBasis::InProcess, EndBasis::Completed);
+    s.set_workspace_time_basis(&parent.id, Some(basis)).unwrap();
+    let workspaces = s.workspaces().unwrap();
+    assert_eq!(timing::workspace_basis(&workspaces, &child.id), Some(basis));
+    assert_eq!(
+        timing::workspace_basis(&workspaces, &parent.id),
+        Some(basis)
+    );
+    assert_eq!(timing::workspace_basis(&workspaces, &other.id), None);
+}
+
+#[test]
+fn the_all_time_chart_counts_by_year_when_the_work_spans_years() {
+    let mut s = Store::open_in_memory().unwrap();
+    let made = s.create_task(None, &draft("z3pk")).unwrap();
+    let now = malakt_core::model::now_ms();
+    let finished = |days_ago: i64| -> Task {
+        let mut t = made.clone();
+        t.status = Status::Completed;
+        t.started_at = Some(now - days_ago * DAY_MS - DAY_MS);
+        t.completed_at = Some(now - days_ago * DAY_MS);
+        t
+    };
+    let tasks = [finished(3 * 366), finished(400), finished(1)];
+    let basis = Basis::new(StartBasis::InProcess, EndBasis::Completed);
+    let items: Vec<Item> = tasks.iter().map(|task| Item { task, basis }).collect();
+    let charts = timing::charts(&items, None, now, Period::All);
+    use chrono::Datelike;
+    let year = chrono::Local::now().year();
+    let labels: Vec<String> = charts.trend.iter().map(|b| b.label.clone()).collect();
+    assert_eq!(labels.last(), Some(&year.to_string()));
+    assert_eq!(
+        labels.first(),
+        Some(&(year - (labels.len() as i32 - 1)).to_string())
+    );
+    assert!((4..=5).contains(&labels.len()), "{labels:?}");
+    assert_eq!(charts.trend.iter().map(|b| b.total()).sum::<usize>(), 3);
+    assert_eq!(charts.trend.last().unwrap().total(), 1);
+}
+
+#[test]
+fn search_texts_given_by_the_caller_are_used_to_find_tasks() {
+    let mut s = Store::open_in_memory().unwrap();
+    let a = s.create_task(None, &draft("b8wd")).unwrap();
+    let b = s.create_task(None, &draft("y6qe")).unwrap();
+    let tasks = vec![a, b];
+    let name = |id: &str| id.to_owned();
+    let texts: Vec<Arc<str>> = vec![
+        malakt_core::search::text(&tasks[0], &name, Some("n5ra")).into(),
+        malakt_core::search::text(&tasks[1], &name, Some("k9sv")).into(),
+    ];
+    let timing = Timing {
+        workspaces: &[],
+        standard: Basis::default(),
+        now: malakt_core::model::now_ms(),
+    };
+    let query = ListQuery {
+        q: "k9sv".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        view::apply_timed(&tasks, &query, None, &name, &timing, Some(&texts)),
+        [1]
+    );
+    assert!(view::apply_timed(&tasks, &query, None, &name, &timing, None).is_empty());
+}
+
+#[test]
+fn swapping_a_tab_trades_places_with_the_neighbouring_pane() {
+    let mut layout = Layout::default();
+    let right = layout.split(Dir::Right);
+    let tab = layout.add_tab();
+    assert_eq!(layout.panes(), [0, right, tab]);
+    layout.swap_dir(Dir::Left);
+    assert_eq!(layout.panes(), [tab, right, 0]);
+    assert_eq!(layout.tabs(0), [right, 0]);
+    assert_eq!(layout.focus(), tab);
+}
+
+#[test]
+fn due_tasks_follow_edits_and_completion() {
+    let mut s = Store::open_in_memory().unwrap();
+    let mut first = draft("m3lc");
+    first.due = Some("2026-12-01".into());
+    let mut second = draft("p7oy");
+    second.due = Some("2026-12-02".into());
+    let a = s.create_task(None, &first).unwrap();
+    let b = s.create_task(None, &second).unwrap();
+    let titles = |s: &Store| -> Vec<String> {
+        s.listed_due("2026-12-31", None)
+            .unwrap()
+            .iter()
+            .map(|t| t.title.clone())
+            .collect()
+    };
+    assert_eq!(titles(&s), ["m3lc", "p7oy"]);
+    let mut renamed = TaskDraft::from(&s.task(&a.id).unwrap());
+    renamed.title = "c6ni".into();
+    renamed.due = Some("2026-12-03".into());
+    s.update_task(&a.id, &renamed).unwrap();
+    assert_eq!(titles(&s), ["p7oy", "c6ni"]);
+    s.set_task_status(&b.id, Status::Completed).unwrap();
+    assert_eq!(titles(&s), ["c6ni"]);
+    let mut later = draft("w8dz");
+    later.due = Some("2026-12-02".into());
+    s.create_task(None, &later).unwrap();
+    assert_eq!(titles(&s), ["w8dz", "c6ni"]);
+}
+
+#[test]
+fn routines_move_to_another_device_with_the_archive() {
+    let mut a = Store::open_in_memory().unwrap();
+    let bot = a.create_ai_bot("x5gt", "e5tq").unwrap();
+    let rule = malakt_core::repeat::Rule::weekly("2026-12-07");
+    let made = a
+        .create_routine(None, Some(&bot.id), "g7hu", Some(&rule), "2026-12-02 10:00")
+        .unwrap();
+    let mut zip = Cursor::new(Vec::new());
+    archive::export(&a, &mut zip).unwrap();
+    let mut b = Store::open_in_memory().unwrap();
+    zip.set_position(0);
+    archive::import(&mut b, &mut zip).unwrap();
+    let moved = b.routine(&made.id).unwrap();
+    assert_eq!(moved, a.routine(&made.id).unwrap());
+    assert_eq!(moved.name, "g7hu");
+    assert_eq!(moved.bot_id, bot.id);
+}
+
+#[test]
+fn english_weekday_names_pick_the_coming_day() {
+    let now = "2026-12-02 10:00";
+    let monday = malakt_core::when::parse("monday", now, None);
+    let mon = malakt_core::when::parse("mon", now, None);
+    let friday = malakt_core::when::parse("Friday", now, None);
+    assert_eq!(monday.as_deref(), Some("2026-12-07"));
+    assert_eq!(mon, monday);
+    assert_eq!(friday.as_deref(), Some("2026-12-04"));
+    assert_eq!(
+        malakt_core::when::parse("fri 9:30", now, None).as_deref(),
+        Some("2026-12-04 09:30")
+    );
+}
