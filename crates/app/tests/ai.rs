@@ -3175,6 +3175,17 @@ fn a_task_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_missing_sent_file_says_it_is_not_found(cx: &mut TestAppContext) {
+    let _world = start(cx);
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.file_gone("q7xk2mvp.txt", cx)));
+    assert_eq!(
+        read(cx, |s| s.error.clone()),
+        Some("「q7xk2mvp.txt」のファイルが見つかりません".into())
+    );
+}
+
+#[gpui_kit::test]
 fn enter_sends_and_shift_enter_breaks_the_line(cx: &mut TestAppContext) {
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();
