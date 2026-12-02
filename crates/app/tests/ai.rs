@@ -13981,3 +13981,245 @@ fn a_rule_changed_elsewhere_while_it_is_open_is_kept(cx: &mut TestAppContext) {
         ("吾輩は猫である", "名前はまだ無い")
     );
 }
+
+#[gpui_kit::test]
+fn the_chat_list_in_the_bots_window_opens_chats_where_their_bot_is_and_adds_a_bot(
+    cx: &mut TestAppContext,
+) {
+    use malakt_core::panes::Dir;
+    use malakt_mahoz::PaneMode;
+    let mut store = Store::open_in_memory().unwrap();
+    let first = store.ai_bots().unwrap().remove(0).id;
+    let helper = store.create_ai_bot("q7xk2mvp", "").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let window = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
+    ui(cx, window, |_, _| {});
+    let chat: Entity<AiPane> = cx
+        .update_window(window, |_, window, cx| {
+            malakt_mahoz::window_pane(window, cx).expect("AI bot のウィンドウ")
+        })
+        .unwrap();
+    let panes = cx
+        .update_window(window, |_, window, cx| {
+            chat.update(cx, |c, cx| c.window_panes(window, cx))
+        })
+        .unwrap();
+    let talk = |cx: &mut TestAppContext, text: &str, n: usize| {
+        world.reply(text_reply("吾輩は猫である"));
+        say(cx, window, &chat, text);
+        wait(cx, "名前はまだ無い", |s| {
+            !s.busy && s.chats.len() == n
+        });
+        let id = read(cx, |s| s.chat_id().to_owned());
+        session(cx).update(cx, |s, cx| s.clear(cx));
+        id
+    };
+    let older = talk(cx, "どこで", 1);
+    let newer = talk(cx, "生れたか", 2);
+    session(cx).update(cx, |s, cx| s.set_bot(&helper.id, cx));
+    let helper_older = talk(cx, "とんと", 3);
+    let helper_newer = talk(cx, "見当が", 4);
+    session(cx).update(cx, |s, cx| {
+        s.set_bot(&first, cx);
+        s.open_chat(&newer, cx);
+    });
+
+    let (list, held) = cx
+        .update_window(window, |_, window, cx| {
+            panes.update(cx, |p, cx| {
+                let list = p.split_pane(Dir::Right, window, cx);
+                p.pane_pick = None;
+                p.put_chats_in_pane(list, window, cx);
+                let primary = p.primary;
+                p.focus_pane(primary, cx);
+                let held = p.split_pane(Dir::Down, window, cx);
+                p.pane_pick = None;
+                p.put_bot_in_pane(held, &helper.id, window, cx);
+                (list, held)
+            })
+        })
+        .unwrap();
+    ui(cx, window, |_, _| {});
+    let held_pane = cx
+        .update(|cx| panes.read(cx).children[&held].read(cx).bot_pane.clone())
+        .expect("q7xk2mvp の会話");
+    cx.update(|cx| held_pane.update(cx, |p, cx| p.show_chat(&helper_newer, cx)));
+    ui(cx, window, |_, _| {});
+    let rows = cx.update(|cx| {
+        panes.read(cx).children[&list]
+            .read(cx)
+            .chats_pane
+            .clone()
+            .expect("会話の一覧")
+            .read(cx)
+            .shown_chats(cx)
+    });
+    let row = |id: &str| rows.iter().position(|c| c == id).expect("一覧に出る");
+
+    cx.update(|cx| panes.update(cx, |p, cx| p.focus_pane(list, cx)));
+    ui(cx, window, |window, cx| {
+        window.click(("chats-pane-row", row(&helper_older)), cx)
+    });
+    assert_eq!(
+        cx.update(|cx| held_pane.read(cx).pane_chat(cx)),
+        helper_older
+    );
+    assert_eq!(cx.update(|cx| panes.read(cx).layout.focus()), held);
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), newer);
+
+    cx.update(|cx| panes.update(cx, |p, cx| p.focus_pane(list, cx)));
+    ui(cx, window, |window, cx| {
+        window.click(("chats-pane-row", row(&older)), cx)
+    });
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), older);
+    let primary = cx.update(|cx| panes.read(cx).primary);
+    assert_eq!(cx.update(|cx| panes.read(cx).layout.focus()), primary);
+
+    let before = cx
+        .update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap())
+        .len();
+    cx.update(|cx| panes.update(cx, |p, cx| p.focus_pane(list, cx)));
+    ui(cx, window, |window, cx| {
+        window.click("chats-pane-add-bot", cx)
+    });
+    let bots = cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap());
+    assert_eq!(bots.len(), before + 1);
+    let added = bots
+        .iter()
+        .find(|b| b.id != helper.id && b.id != first)
+        .map(|b| b.id.clone());
+    assert_eq!(read(cx, |s| s.bot.clone()), added);
+    assert_eq!(cx.update(|cx| panes.read(cx).layout.focus()), primary);
+}
+
+#[gpui_kit::test]
+fn a_task_left_alone_is_arranged_again_from_its_detail(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    *world.github.lock().unwrap() = "; exit 1".into();
+    let task = new_task(cx, "https://github.com/q7xk2mvp/r/pull/7");
+    wait(cx, "吾輩は猫である", |s| {
+        !s.busy && !s.arrange_notes.is_empty()
+    });
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.open_panel(&task, window, cx))
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-note").visible())
+    });
+    world.github.lock().unwrap().clear();
+    world.reply(tool_reply(
+        "t1",
+        "update_task",
+        json!({"id": task, "title": "名前はまだ無い"}),
+    ));
+    world.reply(text_reply("どこで生れたか"));
+    ui(cx, window, |window, cx| window.click("ai-note-retry", cx));
+    wait(cx, "とんと見当がつかぬ", |s| {
+        !s.busy && s.arrange_notes.is_empty()
+    });
+    assert_eq!(all_tasks(cx)[0].title, "名前はまだ無い");
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("ai-note").is_none())
+    });
+}
+
+#[gpui_kit::test]
+fn the_bots_and_shell_windows_left_open_come_back_at_startup(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .set_setting(
+            "ai.ui",
+            Some(r#"{"v":2,"open":true,"chat":"window","shell":"window"}"#),
+        )
+        .unwrap();
+    start_with(cx, store);
+    let (window, view) = open(cx, wide());
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.chat_window.is_some()));
+    assert!(read(cx, |s| matches!(s.shell_place, ShellPlace::Window(_))));
+    assert_eq!(cx.windows().len(), 3);
+
+    for other in cx.windows().into_iter().filter(|w| *w != window) {
+        cx.update_window(other, |_, window, _| window.remove_window())
+            .unwrap();
+    }
+    cx.run_until_parked();
+    let before = cx.update(|cx| view.read(cx).ai_open);
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.toggle_ai(window, cx))
+    });
+    assert!(read(cx, |s| s.chat_window.is_none()));
+    assert_eq!(cx.update(|cx| view.read(cx).ai_open), !before);
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.reveal_shell(window, cx))
+    });
+    assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
+    ui(cx, window, |window, _| {
+        assert!(window.find("ai-shell").visible())
+    });
+}
+
+#[gpui_kit::test]
+fn the_bots_window_splits_clears_its_notice_and_opens_settings_and_bots_by_key(
+    cx: &mut TestAppContext,
+) {
+    use malakt_mahoz::state::Modal;
+    use malakt_mahoz::PaneMode;
+    start(cx);
+    let window = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
+    ui(cx, window, |_, _| {});
+    let view = cx.update(|cx| {
+        window
+            .downcast::<gpui_kit::base::Root>()
+            .and_then(|root| root.read(cx).ok())
+            .and_then(|root| root.view().clone().downcast::<MainView>().ok())
+            .expect("ウィンドウの根")
+    });
+    let chat: Entity<AiPane> = cx
+        .update_window(window, |_, window, cx| {
+            malakt_mahoz::window_pane(window, cx).expect("AI bot のウィンドウ")
+        })
+        .unwrap();
+    let panes = cx
+        .update_window(window, |_, window, cx| {
+            chat.update(cx, |c, cx| c.window_panes(window, cx))
+        })
+        .unwrap();
+
+    ui(cx, window, |window, cx| window.click("pane-split", cx));
+    assert_eq!(cx.update(|cx| panes.read(cx).layout.panes().len()), 2);
+
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.notice = Some("吾輩は猫である".into());
+            cx.notify();
+        })
+    });
+    ui(cx, window, |window, cx| window.click("notice", cx));
+    assert_eq!(cx.update(|cx| view.read(cx).notice.clone()), None);
+
+    ui(cx, window, |window, cx| {
+        let focus = view.read(cx).focus.clone();
+        window.focus(&focus, cx);
+    });
+    cx.simulate_keystrokes(window, "secondary-,");
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    ui(cx, window, |_, _| {});
+
+    let before = cx.windows().len();
+    assert!(read(cx, |s| s.chat_window.is_none()));
+    cx.simulate_keystrokes(window, "ctrl-j");
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.chat_window.is_some()));
+    assert_eq!(cx.windows().len(), before + 1);
+    cx.simulate_keystrokes(window, "ctrl-j");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), before + 1);
+}
