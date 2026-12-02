@@ -17333,3 +17333,95 @@ fn floating_panes_cut_their_content_to_the_round_card_corner(cx: &mut TestAppCon
     assert!(split.len() >= 2, "{split:?}");
     assert!(split.iter().all(|radius| *radius >= 10.), "{split:?}");
 }
+
+fn quads_cut_outside_the_side_card(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    side: &'static str,
+) -> Vec<String> {
+    cx.update_window(window, |_, window, _| {
+        let scale = window.scale_factor();
+        let gap = 8. * malakt_mahoz::UI_SCALE;
+        let side = window.find(side).bounds();
+        let card = (
+            (f32::from(side.left()) + gap) * scale,
+            (f32::from(side.top()) + gap / 2.) * scale,
+            (f32::from(side.right()) - gap / 2.) * scale,
+            (f32::from(side.bottom()) - gap) * scale,
+        );
+        let inside = |b: &gpui_kit::Bounds<gpui_kit::ScaledPixels>| {
+            b.origin.x.0 >= card.0 - 0.5
+                && b.origin.y.0 >= card.1 - 0.5
+                && b.origin.x.0 + b.size.width.0 <= card.2 + 0.5
+                && b.origin.y.0 + b.size.height.0 <= card.3 + 0.5
+        };
+        let area = side.scale(scale);
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| !quad.background.is_transparent())
+            .filter(|quad| {
+                let b = quad.bounds;
+                b.origin.x >= area.origin.x
+                    && b.origin.y >= area.origin.y
+                    && b.origin.x.0 + b.size.width.0 <= area.origin.x.0 + area.size.width.0
+                    && b.origin.y.0 + b.size.height.0 <= area.origin.y.0 + area.size.height.0
+            })
+            .filter(|quad| {
+                (quad.bounds.size.width.0 - (card.2 - card.0)).abs() > 0.5
+                    || (quad.bounds.size.height.0 - (card.3 - card.1)).abs() > 0.5
+            })
+            .filter(|quad| !inside(&quad.content_mask.bounds))
+            .map(|quad| format!("{:?} {:?}", quad.bounds, quad.content_mask.bounds))
+            .collect()
+    })
+    .unwrap()
+}
+
+#[gpui_kit::test]
+fn the_side_menu_and_the_rail_scroll_inside_their_floating_card(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| malakt_mahoz::theme::set_floating(true, cx).unwrap());
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            for _ in 0..40 {
+                db.store.create_workspace(None, "q7xk2mvp").unwrap();
+            }
+        })
+    });
+    let (window, view) = open(cx, win(1280., 480.));
+    cx.update(|cx| view.update(cx, |v, cx| v.reload(cx)));
+    ui(cx, window, |_, _| {});
+    let mut top = None;
+    ui(cx, window, |window, cx| {
+        top = Some(window.find("nav-home").bounds().top());
+        window.scroll(
+            "nav-home",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-3000.))),
+            cx,
+        )
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find("nav-home").bounds().top() < top.unwrap());
+    });
+    let cut = quads_cut_outside_the_side_card(cx, window, "sidebar");
+    assert!(cut.is_empty(), "{cut:?}");
+
+    ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    ui(cx, window, |window, cx| {
+        top = Some(window.find("rail-home").bounds().top());
+        window.scroll(
+            "rail-home",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-3000.))),
+            cx,
+        )
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find("rail-home").bounds().top() < top.unwrap());
+        assert!(window.find(("rail-ws", 39usize)).visible());
+    });
+    let cut = quads_cut_outside_the_side_card(cx, window, "rail");
+    assert!(cut.is_empty(), "{cut:?}");
+}

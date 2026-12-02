@@ -556,6 +556,28 @@ pub(crate) fn floating_card(fill: Hsla, edges: [Pixels; 4], cx: &App) -> Div {
         })
 }
 
+pub(crate) fn card_inside(edges: [Pixels; 4]) -> Div {
+    let [top, right, bottom, left] = edges;
+    div()
+        .absolute()
+        .top(top + CARD_LINE)
+        .right(right + CARD_LINE)
+        .bottom(bottom + CARD_LINE)
+        .left(left + CARD_LINE)
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(FLOAT_CORNER - CARD_LINE)
+}
+
+fn padding_in_card(pad: Pixels, edge: Pixels, floating: bool) -> Pixels {
+    if floating {
+        (pad - edge - CARD_LINE).max(Pixels::ZERO)
+    } else {
+        pad
+    }
+}
+
 pub(crate) fn floating_clip(edges: [Pixels; 4], under_bar: bool, content: impl IntoElement) -> Div {
     let [top, right, bottom, left] = edges;
     let top = if under_bar { top } else { top + CARD_LINE };
@@ -1833,7 +1855,7 @@ impl MainView {
         list
     }
 
-    fn render_sidebar(&self, wide: bool, cx: &mut Context<Self>) -> Div {
+    fn render_sidebar(&self, wide: bool, rem: Pixels, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let mut tree = col()
             .ml_5()
@@ -2097,6 +2119,142 @@ impl MainView {
         let view = cx.entity().downgrade();
         let floating = crate::theme::floating(cx);
         let half = FLOAT_GAP / 2.;
+        let edges = [half, half, FLOAT_GAP, FLOAT_GAP];
+        let pad = rem * 0.75;
+        let nav = col()
+            .id("sidebar-nav")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .pt(padding_in_card(pad, edges[0], floating))
+            .pr(padding_in_card(pad, edges[1], floating))
+            .pb(padding_in_card(pad, edges[2], floating))
+            .pl(padding_in_card(pad, edges[3], floating))
+            .gap_1()
+            .child(row().child(self.nav_item(
+                "nav-home",
+                app_icon("house").size(NAV_ICON_SIZE).flex_none(),
+                "ホーム",
+                Nav::Home,
+                cx,
+            )))
+            .child(
+                row().child(
+                    self.nav_link(
+                        "nav-notices",
+                        app_icon("bell").size(NAV_ICON_SIZE).flex_none(),
+                        "通知",
+                        self.modal == Modal::Notices,
+                        cx,
+                    )
+                    .children(count_bubble(
+                        "nav-notices-count",
+                        unread,
+                        Bubble::Nav,
+                        None,
+                        cx,
+                    ))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.modal = Modal::Notices;
+                        cx.notify();
+                    }))
+                    .test_support(),
+                ),
+            )
+            .child(
+                row().child(
+                    self.nav_link(
+                        "nav-artifacts",
+                        app_icon(crate::artifact_chip::ICON)
+                            .size(NAV_ICON_SIZE)
+                            .flex_none(),
+                        "アーティファクト",
+                        matches!(self.modal, Modal::Artifacts | Modal::ArtifactEdit),
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_artifacts(window, cx)
+                    }))
+                    .test_support(),
+                ),
+            )
+            .child(row().child(self.nav_item(
+                "nav-all",
+                app_icon("list-todo").size(NAV_ICON_SIZE).flex_none(),
+                "すべてのタスク",
+                Nav::All,
+                cx,
+            )))
+            .child(
+                self.drop_zone(row().id("drop-unfiled"), DropTarget::Workspace(None), cx)
+                    .child(self.nav_item(
+                        "nav-unfiled",
+                        app_icon("inbox").size(NAV_ICON_SIZE).flex_none(),
+                        "未所属",
+                        Nav::Unfiled,
+                        cx,
+                    )),
+            )
+            .child(
+                row()
+                    .mt_3()
+                    .px_3()
+                    .gap_2()
+                    .text_color(theme.muted_foreground)
+                    .child(app_icon("layers").xsmall().flex_none())
+                    .child(div().flex_1().text_xs().child("ワークスペース"))
+                    .child(feel::gloss(
+                        button("add-workspace")
+                            .icon(app_icon("plus"))
+                            .ghost()
+                            .small()
+                            .tooltip("ワークスペースを追加")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.add_workspace(None, window, cx)
+                            })),
+                    )),
+            )
+            .when(!self.workspaces.is_empty(), |d| d.child(tree))
+            .child(
+                row()
+                    .mt_3()
+                    .px_3()
+                    .gap_2()
+                    .text_color(theme.muted_foreground)
+                    .child(
+                        row()
+                            .id("bots-fold")
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .cursor_pointer()
+                            .child(
+                                app_icon(if self.bots_folded {
+                                    "chevron-right"
+                                } else {
+                                    "bot"
+                                })
+                                .xsmall()
+                                .flex_none(),
+                            )
+                            .child(div().flex_1().text_xs().child("bots"))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.bots_folded = !this.bots_folded;
+                                cx.notify();
+                            }))
+                            .test_support(),
+                    )
+                    .child(feel::gloss(
+                        button("add-bot")
+                            .icon(app_icon("plus"))
+                            .ghost()
+                            .small()
+                            .tooltip("bot を追加")
+                            .on_click(cx.listener(|this, _, window, cx| this.add_bot(window, cx))),
+                    )),
+            )
+            .when(!self.bots_folded, |d| d.child(self.bot_rows(cx)))
+            .child(ws_end);
         let inner = col()
             .id("sidebar")
             .size_full()
@@ -2104,152 +2262,17 @@ impl MainView {
             .text_color(theme.sidebar_foreground)
             .border_r_1()
             .border_color(theme.transparent)
-            .when(!floating, |d| {
-                d.bg(glass(theme.sidebar, cx))
-                    .border_color(theme.sidebar_border)
+            .map(|d| {
+                if floating {
+                    d.child(floating_card(glass(theme.sidebar, cx), edges, cx))
+                        .child(card_inside(edges).child(nav))
+                } else {
+                    d.bg(glass(theme.sidebar, cx))
+                        .border_color(theme.sidebar_border)
+                        .child(nav)
+                }
             })
-            .when(floating, |d| {
-                d.child(floating_card(
-                    glass(theme.sidebar, cx),
-                    [half, half, FLOAT_GAP, FLOAT_GAP],
-                    cx,
-                ))
-            })
-            .child(
-                col()
-                    .id("sidebar-nav")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scrollbar()
-                    .p_3()
-                    .gap_1()
-                    .child(row().child(self.nav_item(
-                        "nav-home",
-                        app_icon("house").size(NAV_ICON_SIZE).flex_none(),
-                        "ホーム",
-                        Nav::Home,
-                        cx,
-                    )))
-                    .child(
-                        row().child(
-                            self.nav_link(
-                                "nav-notices",
-                                app_icon("bell").size(NAV_ICON_SIZE).flex_none(),
-                                "通知",
-                                self.modal == Modal::Notices,
-                                cx,
-                            )
-                            .children(count_bubble(
-                                "nav-notices-count",
-                                unread,
-                                Bubble::Nav,
-                                None,
-                                cx,
-                            ))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.modal = Modal::Notices;
-                                cx.notify();
-                            }))
-                            .test_support(),
-                        ),
-                    )
-                    .child(
-                        row().child(
-                            self.nav_link(
-                                "nav-artifacts",
-                                app_icon(crate::artifact_chip::ICON)
-                                    .size(NAV_ICON_SIZE)
-                                    .flex_none(),
-                                "アーティファクト",
-                                matches!(self.modal, Modal::Artifacts | Modal::ArtifactEdit),
-                                cx,
-                            )
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.open_artifacts(window, cx)
-                            }))
-                            .test_support(),
-                        ),
-                    )
-                    .child(row().child(self.nav_item(
-                        "nav-all",
-                        app_icon("list-todo").size(NAV_ICON_SIZE).flex_none(),
-                        "すべてのタスク",
-                        Nav::All,
-                        cx,
-                    )))
-                    .child(
-                        self.drop_zone(row().id("drop-unfiled"), DropTarget::Workspace(None), cx)
-                            .child(self.nav_item(
-                                "nav-unfiled",
-                                app_icon("inbox").size(NAV_ICON_SIZE).flex_none(),
-                                "未所属",
-                                Nav::Unfiled,
-                                cx,
-                            )),
-                    )
-                    .child(
-                        row()
-                            .mt_3()
-                            .px_3()
-                            .gap_2()
-                            .text_color(theme.muted_foreground)
-                            .child(app_icon("layers").xsmall().flex_none())
-                            .child(div().flex_1().text_xs().child("ワークスペース"))
-                            .child(feel::gloss(
-                                button("add-workspace")
-                                    .icon(app_icon("plus"))
-                                    .ghost()
-                                    .small()
-                                    .tooltip("ワークスペースを追加")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.add_workspace(None, window, cx)
-                                    })),
-                            )),
-                    )
-                    .when(!self.workspaces.is_empty(), |d| d.child(tree))
-                    .child(
-                        row()
-                            .mt_3()
-                            .px_3()
-                            .gap_2()
-                            .text_color(theme.muted_foreground)
-                            .child(
-                                row()
-                                    .id("bots-fold")
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_2()
-                                    .cursor_pointer()
-                                    .child(
-                                        app_icon(if self.bots_folded {
-                                            "chevron-right"
-                                        } else {
-                                            "bot"
-                                        })
-                                        .xsmall()
-                                        .flex_none(),
-                                    )
-                                    .child(div().flex_1().text_xs().child("bots"))
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.bots_folded = !this.bots_folded;
-                                        cx.notify();
-                                    }))
-                                    .test_support(),
-                            )
-                            .child(feel::gloss(
-                                button("add-bot")
-                                    .icon(app_icon("plus"))
-                                    .ghost()
-                                    .small()
-                                    .tooltip("bot を追加")
-                                    .on_click(
-                                        cx.listener(|this, _, window, cx| this.add_bot(window, cx)),
-                                    ),
-                            )),
-                    )
-                    .when(!self.bots_folded, |d| d.child(self.bot_rows(cx)))
-                    .child(ws_end),
-            )
+            .test_support()
             .right_menu(move |menu, _, _| {
                 let view = view.clone();
                 menu.item(PopupMenuItem::new("ワークスペースを追加").on_click(
@@ -2295,7 +2318,7 @@ impl MainView {
         )
     }
 
-    fn render_rail(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_rail(&self, rem: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let floating = crate::theme::floating(cx);
         let half = FLOAT_GAP / 2.;
@@ -2304,14 +2327,17 @@ impl MainView {
         } else {
             (RAIL_WIDTH - RAIL_BUTTON) / 2.
         };
+        let edges = [half, half, FLOAT_GAP, FLOAT_GAP];
+        let pad = rem * 0.75;
         let shown = self.shown_nav(cx);
         let mut nav = col()
             .id("rail-nav")
             .flex_1()
             .min_h_0()
             .overflow_y_scrollbar()
-            .py_3()
-            .pl(px(inset))
+            .pt(padding_in_card(pad, edges[0], floating))
+            .pb(padding_in_card(pad, edges[2], floating))
+            .pl(padding_in_card(px(inset), edges[3], floating))
             .gap_1()
             .child(self.rail_item(
                 "rail-home",
@@ -2505,18 +2531,16 @@ impl MainView {
             .text_color(theme.sidebar_foreground)
             .border_r_1()
             .border_color(theme.transparent)
-            .when(!floating, |d| {
-                d.bg(glass(theme.sidebar, cx))
-                    .border_color(theme.sidebar_border)
+            .map(|d| {
+                if floating {
+                    d.child(floating_card(glass(theme.sidebar, cx), edges, cx))
+                        .child(card_inside(edges).child(nav))
+                } else {
+                    d.bg(glass(theme.sidebar, cx))
+                        .border_color(theme.sidebar_border)
+                        .child(nav)
+                }
             })
-            .when(floating, |d| {
-                d.child(floating_card(
-                    glass(theme.sidebar, cx),
-                    [half, half, FLOAT_GAP, FLOAT_GAP],
-                    cx,
-                ))
-            })
-            .child(nav)
             .test_support()
             .right_menu(move |menu, _, _| {
                 let view = view.clone();
@@ -12006,23 +12030,24 @@ fn draw_header(this: &mut MainView, window: &mut Window, cx: &mut Context<MainVi
         .into_any_element()
 }
 
-fn draw_side(this: &mut MainView, _: &mut Window, cx: &mut Context<MainView>) -> AnyElement {
+fn draw_side(this: &mut MainView, window: &mut Window, cx: &mut Context<MainView>) -> AnyElement {
     this.drops
         .begin_part(crate::drops::ROOT, crate::drops::RANK_SIDE);
     let side = if this.sidebar_hidden {
-        this.render_rail(cx)
+        this.render_rail(window.rem_size(), cx)
     } else {
-        this.render_sidebar(true, cx).into_any_element()
+        this.render_sidebar(true, window.rem_size(), cx)
+            .into_any_element()
     };
     div().size_full().child(side).into_any_element()
 }
 
-fn draw_page(this: &mut MainView, _: &mut Window, cx: &mut Context<MainView>) -> AnyElement {
+fn draw_page(this: &mut MainView, window: &mut Window, cx: &mut Context<MainView>) -> AnyElement {
     this.drops
         .begin_part(crate::drops::ROOT, crate::drops::RANK_PAGE);
     let frame = this.frame;
     let main = if frame.menu_only {
-        this.render_sidebar(false, cx)
+        this.render_sidebar(false, window.rem_size(), cx)
             .w_full()
             .flex_1()
             .min_h_0()
