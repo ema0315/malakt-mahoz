@@ -5146,9 +5146,8 @@ fn a_thread_comes_back_after_a_restart_and_goes_with_its_chat(cx: &mut TestAppCo
     assert_eq!(left, None);
 }
 
-#[gpui_kit::test]
-fn a_running_parallel_chat_opens_as_the_thread_of_its_message(cx: &mut TestAppContext) {
-    let mut store = Store::open_in_memory().unwrap();
+fn opens_a_running_parallel_chat_as_a_thread_here(cx: &mut TestAppContext, spot: Spot) {
+    let (dir, path, mut store) = file_store();
     let bots = three_bots(&mut store);
     let one = store
         .create_task(
@@ -5160,15 +5159,27 @@ fn a_running_parallel_chat_opens_as_the_thread_of_its_message(cx: &mut TestAppCo
         )
         .unwrap()
         .id;
-    let world = start_with(cx, store, bots);
-    let a = world.a.id.clone();
-    let _main = open(cx);
-    let (window, right, pane, guest) = bot_in_right_pane(cx, &a);
+    let mut world = start_with(cx, store, bots);
+    world.db = Some((dir, path));
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    let seen = |cx: &mut TestAppContext, talk: &Entity<Session>, f: &dyn Fn(&Session) -> bool| {
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            if on.update(|cx| f(talk.read(cx))) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    };
     world.reply(tool_reply("t1", "delete_task", json!({"id": one})));
-    say_in(cx, window, right, &pane, "聞くとそれは書");
-    wait_guest(cx, &guest, "しその当時", |s| {
-        s.busy && s.pending.is_some()
-    });
+    say_here(cx, &here, "聞くとそれは書");
+    assert!(
+        seen(cx, &talk, &|s| s.busy && s.pending.is_some()),
+        "{spot:?}"
+    );
     *world.gh.lock().unwrap() = if cfg!(windows) {
         "ping -n 120 127.0.0.1"
     } else {
@@ -5176,38 +5187,59 @@ fn a_running_parallel_chat_opens_as_the_thread_of_its_message(cx: &mut TestAppCo
     }
     .to_owned();
     world.routes.lock().unwrap().push_back("NEW".into());
-    let text = "https://github.com/example/repo/issues/1 ばかりで";
-    say_in(cx, window, right, &pane, text);
+    let text = "https://github.com/k3vq9zmt/x8w2pdln/issues/1 ばかりで";
+    say_here(cx, &here, text);
     wait(cx, "じがあったばかり", |s| s.parallel.len() == 1);
-    let running = read(cx, |s| s.parallel[0].session.clone());
-    let ix = cx.update(|cx| {
-        guest
-            .read(cx)
+    assert!(
+        seen(cx, &talk, &|s| s.items.iter().any(
+            |item| matches!(item, Item::User(t) if t.as_ref() == text)
+        )),
+        "{spot:?}"
+    );
+    let ix = on.update(|cx| {
+        talk.read(cx)
             .items
             .iter()
             .position(|item| matches!(item, Item::User(t) if t.as_ref() == text))
             .unwrap()
     });
-    let before = cx.update(|cx| guest.read(cx).items.len());
+    let before = items_here(cx, &here);
+    let (chat, _) = shown_here(cx, &here);
 
-    ui(cx, window, |window, cx| {
-        window
-            .within(("pane", right as usize))
-            .click(("ai-sent-parallel", ix), cx)
+    let marked = (0..1500).any(|_| {
+        cx.run_until_parked();
+        on.run_until_parked();
+        let found = on.update(|cx| {
+            ai::shared(cx)
+                .read(cx)
+                .thread_marks(&chat, cx)
+                .contains_key(&ix)
+        });
+        if !found {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        found
     });
-    let thread = cx
-        .update(|cx| pane.read(cx).branch())
-        .expect("スレッドが開く");
-    let shown = cx.update(|cx| thread.read(cx).session().clone());
-    assert_eq!(shown, running);
-    assert!(read(cx, |s| s.parallel.is_empty()));
-    assert!(cx.update(|cx| running.read(cx).busy));
-    assert_eq!(cx.update(|cx| guest.read(cx).items.len()), before);
-    let marks = cx.update(|cx| {
-        let chat = guest.read(cx).chat_id().to_owned();
-        ai::shared(cx).read(cx).thread_marks(&chat, cx)
-    });
-    assert!(marks[&ix].busy);
+    assert!(marked, "{spot:?}");
+    let thread = open_thread_here(cx, &here, ("ai-sent-parallel", ix));
+    let shown = on.update(|cx| thread.chat.read(cx).session().clone());
+    assert!(
+        seen(cx, &shown, &|s| s.busy
+            && s.thread
+                == Some(ai::ThreadOf {
+                    chat: chat.clone(),
+                    at: ix
+                })),
+        "{spot:?}"
+    );
+    wait(cx, "じがあったばかり", |s| s.parallel.is_empty());
+    assert_eq!(items_here(cx, &here), before, "{spot:?}");
+    let marks = cx.update(|cx| ai::shared(cx).read(cx).thread_marks(&chat, cx));
+    assert!(marks[&ix].busy, "{spot:?}");
     cx.update(ai::kill_all);
     cx.run_until_parked();
 }
+every_place!(
+    every_place_opens_a_running_parallel_chat_as_a_thread,
+    opens_a_running_parallel_chat_as_a_thread_here
+);

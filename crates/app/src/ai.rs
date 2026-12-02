@@ -3581,13 +3581,15 @@ impl Session {
             let existing = self
                 .thread_guest_at(&of, cx)
                 .map(|at| self.guests[at].session.clone());
-            let bot_for = bot.clone();
-            return Ok(self.mirror_guest(
+            let (bot_for, at) = (bot.clone(), of.clone());
+            let guest = self.mirror_guest(
                 existing,
                 bot_for,
                 |key| Cmd::ThreadGuest { of, bot, note, key },
                 cx,
-            ));
+            );
+            guest.update(cx, |g, _| g.thread = Some(at));
+            return Ok(guest);
         }
         if let Some(at) = self.thread_guest_at(&of, cx) {
             self.guests[at].views += 1;
