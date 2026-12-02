@@ -173,18 +173,36 @@ test('every document page has its title as label unless the navigation names it'
 	}
 });
 
-test('the install page is made from the build section of the readme', () => {
+test('the install page is made from the install and build sections of the readme', () => {
 	const e = entries.find((e) => e.kind === 'install');
 	const page = site.pages.find((p) => p.slug === e.slug);
+	const readme = read('README.md');
 	assert.equal(page.source, 'README.md');
 	assert.equal(page.title, e.label);
-	assert.equal(page.description, 'GitHub Releases からダウンロードして使います。ソースからもビルドできます。');
-	assert.deepEqual(page.headings[0], { depth: 2, id: 'download', text: 'ダウンロードする' });
-	assert.deepEqual(page.headings[1], { depth: 2, id: 'ソースからビルドする', text: 'ソースからビルドする' });
+	assert.equal(page.description, 'ワンライナーか GitHub Releases からのダウンロードで入れます。ソースからもビルドできます。');
+	assert.deepEqual(page.headings[0], { depth: 2, id: 'ワンライナーで入れる', text: 'ワンライナーで入れる' });
+	assert.deepEqual(page.headings[1], { depth: 2, id: 'download', text: 'ダウンロードする' });
+	assert.deepEqual(page.headings[2], { depth: 2, id: 'ソースからビルドする', text: 'ソースからビルドする' });
+	const intro = page.intro.replace(/<[^>]+>/g, '');
+	assert.match(intro, /curl -fsSL \S+\/install\.sh \| sh/);
+	assert.match(intro, /irm \S+\/install\.ps1 \| iex/);
 	assert.equal(
 		page.markdown,
-		lib.rewriteMarkdown(`# ${e.label}\n\n## ソースからビルドする\n\n${lib.readmeSection(read('README.md'), '起動とビルド')}\n`, 'README.md', fullTable(), '')
+		lib.rewriteMarkdown(
+			`# ${e.label}\n\n## ワンライナーで入れる\n\n${lib.readmeSection(readme, 'インストール')}\n\n## ソースからビルドする\n\n${lib.readmeSection(readme, '起動とビルド')}\n`,
+			'README.md',
+			fullTable(),
+			''
+		)
 	);
+});
+
+test('the install scripts are served as utf-8 text from the root of the site', () => {
+	const headers = fs.readFileSync(path.join(siteDir, 'static/_headers'), 'utf8');
+	for (const script of ['install.sh', 'install.ps1']) {
+		assert.ok(fs.existsSync(path.join(siteDir, 'static', script)));
+		assert.match(headers, new RegExp(`^/${script.replace('.', '\\.')}\\n  Content-Type: text/plain; charset=utf-8$`, 'm'));
+	}
 });
 
 test('the tools page lists the tools of generated/tools.json', () => {
