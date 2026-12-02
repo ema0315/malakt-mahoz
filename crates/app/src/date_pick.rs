@@ -390,6 +390,14 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let dropped = self.drop_date_pick(cx);
+        if dropped {
+            self.focus.focus(window, cx);
+        }
+        dropped
+    }
+
+    pub(crate) fn drop_date_pick(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(target) = self.date_pick.as_ref().map(|p| p.target.clone()) else {
             return false;
         };
@@ -410,7 +418,6 @@ impl MainView {
             return false;
         }
         self.date_pick = None;
-        self.focus.focus(window, cx);
         cx.notify();
         true
     }

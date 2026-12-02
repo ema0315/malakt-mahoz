@@ -5764,6 +5764,10 @@ impl MainView {
         self.dismiss_date_pick(window, cx) || self.dismiss_estimate_pick(window, cx)
     }
 
+    fn drop_pick(&mut self, cx: &mut Context<Self>) -> bool {
+        self.drop_date_pick(cx) || self.drop_estimate_pick(cx)
+    }
+
     fn dismiss_dialog_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.date_pick
             .as_ref()
@@ -5782,8 +5786,10 @@ impl MainView {
         let over = self.sub_modal.is_some()
             || self.pane_preset_naming.is_some()
             || self.modal == Modal::ArtifactEdit;
-        self.dismiss(window, cx);
-        if over {
+        let picked = self.dismiss(cx);
+        if let Some(focus) = picked {
+            focus.focus(window, cx);
+        } else if over {
             self.focus.focus(window, cx);
         }
     }
@@ -5856,7 +5862,7 @@ impl MainView {
         self.close_top_dialog(window, cx);
     }
 
-    pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) -> Option<FocusHandle> {
         if self.sub_modal == Some(SubModal::PluginSettings) {
             self.flush_plugin_settings(cx);
         }
@@ -5886,16 +5892,23 @@ impl MainView {
             self.issued_access_key = None;
         } else if self.workspace_naming.take().is_some() || self.bot_naming.take().is_some() {
         } else {
-            let closed = match self.focused_child() {
-                Some(child) => {
-                    child.update(cx, |c, cx| c.dismiss_pick(window, cx) || c.dismiss_own(cx))
-                }
-                None => self.dismiss_pick(window, cx) || self.dismiss_own(cx),
+            let (closed, picked) = match self.focused_child() {
+                Some(child) => child.update(cx, |c, cx| c.dismiss_own_or_pick(cx)),
+                None => self.dismiss_own_or_pick(cx),
             };
             if !closed && self.layout.zoomed() {
                 self.layout.toggle_zoom();
             }
+            return picked;
         }
+        None
+    }
+
+    fn dismiss_own_or_pick(&mut self, cx: &mut Context<Self>) -> (bool, Option<FocusHandle>) {
+        if self.drop_pick(cx) {
+            return (true, Some(self.focus.clone()));
+        }
+        (self.dismiss_own(cx), None)
     }
 
     pub fn dismiss_own(&mut self, cx: &mut Context<Self>) -> bool {

@@ -1288,16 +1288,15 @@ fn every_screen_renders_at_any_size(cx: &mut TestAppContext) {
             });
             ui(cx, window, |_, _| {});
         }
-        cx.update_window(window, |_, window, cx| {
+        cx.update(|cx| {
             view.update(cx, |v, cx| {
-                v.dismiss(window, cx);
+                v.dismiss(cx);
                 assert_eq!(v.modal, Modal::None);
                 assert!(v.panel.is_some());
-                v.dismiss(window, cx);
+                v.dismiss(cx);
                 assert!(v.panel.is_none());
             })
-        })
-        .unwrap();
+        });
         ui(cx, window, |_, _| {});
     }
 }
@@ -2144,10 +2143,7 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
         assert_eq!(view.inputs.quick_add.read(cx).value().as_ref(), "");
     });
 
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |v, cx| v.dismiss(window, cx))
-    })
-    .unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     cx.run_until_parked();
     ui(cx, window, |window, cx| window.click("new-task-open", cx));
     let added = all_tasks(cx)
@@ -6284,10 +6280,7 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.try_find(("pane", 0usize)).is_none())
     });
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |v, cx| v.dismiss(window, cx))
-    })
-    .unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     cx.update(|cx| assert!(!view.read(cx).layout.zoomed()));
 
     let width = |cx: &mut TestAppContext| {
@@ -6306,24 +6299,15 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
     keys(cx, &["r", "l", "l"]);
     cx.update(|cx| assert!(view.read(cx).pane_resize));
     assert!(width(cx) > before);
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |v, cx| v.dismiss(window, cx))
-    })
-    .unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     cx.update(|cx| assert!(!view.read(cx).pane_resize));
 
     keys(cx, &["shift-/"]);
     cx.update(|cx| assert_eq!(view.read(cx).pane_overlay, Some(PaneOverlay::Help)));
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |v, cx| v.dismiss(window, cx))
-    })
-    .unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     keys(cx, &["b"]);
     cx.update(|cx| assert_eq!(view.read(cx).pane_overlay, Some(PaneOverlay::Presets)));
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |v, cx| v.dismiss(window, cx))
-    })
-    .unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     cx.update(|cx| assert_eq!(view.read(cx).pane_overlay, None));
 
     keys(cx, &["d"]);
@@ -9150,10 +9134,7 @@ fn history_shows_who_changed_what(cx: &mut TestAppContext) {
 
     ui(cx, window, |window, cx| window.click("history", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::History));
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |v, cx| v.dismiss(window, cx))
-    })
-    .unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     ui(cx, window, |window, cx| {
         window.click(("event-history", 2usize), cx)
     });
@@ -14042,10 +14023,7 @@ fn the_time_basis_and_stats_period_are_picked_in_the_stats(cx: &mut TestAppConte
     assert_eq!(basis(cx, &first), None);
     assert_eq!(basis(cx, &second), None);
 
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |v, cx| v.dismiss(window, cx))
-    })
-    .unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     ui(cx, window, |window, cx| window.click("nav-all", cx));
     ui(cx, window, |window, cx| window.click("open-stats", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Stats(None)));
@@ -14476,10 +14454,7 @@ fn the_workspace_menu_runs_each_item(cx: &mut TestAppContext) {
 
     menu(cx, "設定");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::WorkspaceSettings(ws.id.clone())));
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |v, cx| v.dismiss(window, cx))
-    })
-    .unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
 
     for (label, section) in [
         ("AI のルール", CustomizeSection::AiRules),
@@ -14492,10 +14467,7 @@ fn the_workspace_menu_runs_each_item(cx: &mut TestAppContext) {
             assert_eq!(v.modal, Modal::Appearance, "{label}");
             assert_eq!(v.appearance_section, section, "{label}");
         });
-        cx.update_window(window, |_, window, cx| {
-            view.update(cx, |v, cx| v.dismiss(window, cx))
-        })
-        .unwrap();
+        cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     }
 
     menu(cx, "コピー");
@@ -14623,10 +14595,7 @@ fn the_bulk_bar_changes_moves_deletes_and_clears_the_selection(cx: &mut TestAppC
     cx.update(|cx| {
         assert!(matches!(&view.read(cx).modal, Modal::MoveTasks(ids) if ids.len() == 2))
     });
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |v, cx| v.dismiss(window, cx))
-    })
-    .unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     ui(cx, window, |window, cx| window.click("bulk-delete", cx));
     cx.update(|cx| {
         assert!(matches!(&view.read(cx).modal, Modal::DeleteTasks(ids) if ids.len() == 2))
@@ -14693,10 +14662,7 @@ fn task_and_folder_rows_have_their_own_menus(cx: &mut TestAppContext) {
             Modal::DeleteTasks(vec![task.id.clone()])
         )
     });
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |v, cx| v.dismiss(window, cx))
-    })
-    .unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
 
     let at = folder(cx);
     right_click_on(cx, window, ("folder", at));
