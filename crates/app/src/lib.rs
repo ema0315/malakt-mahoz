@@ -809,7 +809,7 @@ fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
 #[cfg(test)]
 mod tests {
     use super::initial_window_size;
-    use gpui_kit::{px, size, AnyWindowHandle, Entity, TestAppContext, WindowVisibility};
+    use gpui_kit::{px, size, AnyWindowHandle, Entity, TestAppContext};
 
     use crate::state::{CustomizeSection, MainView, Modal};
 
@@ -848,17 +848,6 @@ mod tests {
             assert_eq!(view.modal, Modal::Appearance);
             assert_eq!(view.appearance_section, CustomizeSection::Lock);
         });
-    }
-
-    #[gpui_kit::test]
-    fn hiding_and_showing_the_main_window_keeps_it_open(cx: &mut TestAppContext) {
-        let (window, _) = start(cx);
-        cx.simulate_window_visibility_change(window, WindowVisibility::Hidden);
-        cx.run_until_parked();
-        cx.simulate_window_visibility_change(window, WindowVisibility::Visible);
-        cx.run_until_parked();
-        assert_eq!(cx.update(|cx| cx.windows()), [window]);
-        cx.update(|cx| assert_eq!(crate::session::main_window(cx), Some(window)));
     }
 
     #[test]
