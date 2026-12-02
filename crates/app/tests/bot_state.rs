@@ -3410,6 +3410,21 @@ every_place!(
 const CODE_REPLY: &str =
     "吾輩は猫である。\n\n```yaml\nq7xk2mvp: 1\nzr4w: 2\n```\n\n```\nh8tn3c\n```";
 
+fn code_labels_here(cx: &mut TestAppContext, here: &Here) -> Vec<String> {
+    let mut found = Vec::new();
+    ui(cx, here.window, |window, _| {
+        found = match here.pane {
+            Some(pane) => window.within(("pane", pane as usize)).find_all("code-copy"),
+            None => window.find_all("code-copy"),
+        }
+        .into_iter()
+        .filter(|button| button.visible())
+        .map(|button| button.label().unwrap_or_default().to_owned())
+        .collect();
+    });
+    found
+}
+
 fn code_buttons_here(cx: &mut TestAppContext, here: &Here) -> Vec<Bounds<gpui_kit::Pixels>> {
     let mut found = Vec::new();
     ui(cx, here.window, |window, _| {
@@ -3451,8 +3466,18 @@ fn copies_each_code_block_from_its_button_here(cx: &mut TestAppContext, spot: Sp
     assert_eq!(buttons.len(), 2, "{spot:?}");
     assert!(buttons[0].top() < buttons[1].top(), "{spot:?}");
 
+    assert_eq!(
+        code_labels_here(cx, &here),
+        ["コピー", "コピー"],
+        "{spot:?}"
+    );
     press_at(cx, here.window, buttons[1]);
     assert_eq!(clipboard(cx).as_deref(), Some("h8tn3c"), "{spot:?}");
+    assert_eq!(
+        code_labels_here(cx, &here),
+        ["コピー", "コピーしました"],
+        "{spot:?}"
+    );
     press_at(cx, here.window, buttons[0]);
     assert_eq!(
         clipboard(cx).as_deref(),
@@ -3463,6 +3488,11 @@ fn copies_each_code_block_from_its_button_here(cx: &mut TestAppContext, spot: Sp
 
     cx.executor().advance_clock(Duration::from_millis(1300));
     cx.run_until_parked();
+    assert_eq!(
+        code_labels_here(cx, &here),
+        ["コピー", "コピー"],
+        "{spot:?}"
+    );
     cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into())));
     press_at(cx, here.window, buttons[1]);
     assert_eq!(clipboard(cx).as_deref(), Some("h8tn3c"), "{spot:?}");
@@ -3477,8 +3507,8 @@ fn copies_a_code_block_still_being_written_here(cx: &mut TestAppContext, spot: S
     let here = place(cx, &world, spot, &world.first.id.clone());
     let mut on = here.cx(cx);
     let cx = &mut on;
-    world.say_back("はい");
-    say_here(cx, &here, "はい");
+    world.say_back("名前はまだ無い");
+    say_here(cx, &here, "どこで生れたか");
     wait_here(cx, &here, "生れたかと");
     let talk = cx.update(|cx| here.chat.read(cx).session().clone());
     let stream = |cx: &mut TestAppContext, text: &str| {
