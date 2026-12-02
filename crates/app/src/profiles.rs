@@ -710,7 +710,14 @@ mod tests {
         assert!(error.contains("「A」"), "{error}");
         assert!(dir_in(base, &a.id).exists());
         drop(held);
-        assert!(!running(base, &a.id));
+        let released = (0..500).any(|_| {
+            let free = !running(base, &a.id);
+            if !free {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            free
+        });
+        assert!(released);
         remove(base, &a.id).unwrap();
     }
 

@@ -14271,11 +14271,11 @@ fn the_bots_window_splits_clears_its_notice_and_opens_settings_and_bots_by_key(
 
     let before = cx.windows().len();
     assert!(read(cx, |s| s.chat_window.is_none()));
-    cx.simulate_keystrokes(window, "ctrl-j");
+    cx.simulate_keystrokes(window, "secondary-j");
     cx.run_until_parked();
     assert!(read(cx, |s| s.chat_window.is_some()));
     assert_eq!(cx.windows().len(), before + 1);
-    cx.simulate_keystrokes(window, "ctrl-j");
+    cx.simulate_keystrokes(window, "secondary-j");
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), before + 1);
 }

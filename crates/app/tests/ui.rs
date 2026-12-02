@@ -17089,9 +17089,9 @@ fn pane_keys_split_and_close_panes_and_open_the_ai(cx: &mut TestAppContext) {
 
     let open_ai = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).ai_open);
     let before = open_ai(cx);
-    ui(cx, window, |window, cx| window.press("ctrl-j", cx));
+    ui(cx, window, |window, cx| window.press("secondary-j", cx));
     assert_eq!(open_ai(cx), !before);
-    ui(cx, window, |window, cx| window.press("ctrl-j", cx));
+    ui(cx, window, |window, cx| window.press("secondary-j", cx));
     assert_eq!(open_ai(cx), before);
 }
 
