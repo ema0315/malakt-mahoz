@@ -4204,7 +4204,15 @@ impl AiPane {
                         })
                         .on_click(move |_, window, cx| {
                             let _ = pane.update(cx, |this, cx| {
-                                let threaded = this.branch_marks.iter().any(|(at, _)| *at == ix);
+                                let of = ai::ThreadOf {
+                                    chat: this.session.read(cx).chat_id().to_owned(),
+                                    at: ix,
+                                };
+                                let threaded = ai::shared(cx)
+                                    .read(cx)
+                                    .parallel
+                                    .iter()
+                                    .any(|p| p.session.read(cx).thread.as_ref() == Some(&of));
                                 if threaded {
                                     this.open_branch(ix, window, cx);
                                 } else {
