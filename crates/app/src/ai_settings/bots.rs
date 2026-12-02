@@ -197,12 +197,14 @@ impl AiSettings {
     }
 
     pub fn cancel_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_keys(window, cx);
         if self.bot_icons_open {
             self.bot_icons_open = false;
             cx.notify();
             return;
         }
         let Some(id) = self.bot_open.take() else {
+            cx.propagate();
             return;
         };
         if let Some(bot) = self.bot(&id, cx) {

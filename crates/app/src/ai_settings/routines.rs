@@ -181,7 +181,9 @@ impl AiSettings {
     }
 
     pub fn cancel_routine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_keys(window, cx);
         let Some(id) = self.routine_open.take() else {
+            cx.propagate();
             return;
         };
         if let Some(r) = self.routine(&id, cx) {

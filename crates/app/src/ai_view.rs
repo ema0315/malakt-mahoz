@@ -878,7 +878,7 @@ impl AiPane {
                 crate::part::quiet_redraw(&this.pulse, cx)
             }),
             cx.subscribe_in(&picker, window, |this, _, _: &PickerEvent, window, cx| {
-                this.settings_open = true;
+                this.open_settings(window, cx);
                 this.settings.update(cx, |s, cx| s.focus_custom(window, cx));
                 cx.notify();
             }),
@@ -2074,6 +2074,37 @@ impl AiPane {
             .into_any_element()
     }
 
+    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_open = true;
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub fn open_side(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
+        self.side = Some(side);
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub fn dismiss_here(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.settings_open {
+            if self.settings.update(cx, |s, cx| s.close_open(window, cx)) {
+                self.focus.focus(window, cx);
+                return true;
+            }
+            self.close_settings(cx);
+        } else if self.side.take().is_none() {
+            if !self.chats_drawer {
+                return false;
+            }
+            self.close_chats(window, cx);
+            return true;
+        }
+        self.focus_input(window, cx);
+        cx.notify();
+        true
+    }
+
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
         if self.settings_open {
             self.settings.update(cx, |s, cx| s.save_open(cx));
@@ -2600,10 +2631,7 @@ impl AiPane {
                             })
                             .on_click(cx.listener(move |this, _, window, cx| match &task {
                                 Some(id) => this.open_task(id, window, cx),
-                                None => {
-                                    this.side = Some(Side::Runs);
-                                    cx.notify();
-                                }
+                                None => this.open_side(Side::Runs, window, cx),
                             }))
                             .test_support(),
                     )
@@ -2815,7 +2843,7 @@ impl AiPane {
             .child(feel::gloss(
                 icon_button("ai-side-add-bot", "plus", "bot を追加").on_click(cx.listener(
                     |this, _, window, cx| {
-                        this.settings_open = true;
+                        this.open_settings(window, cx);
                         if let Some(bot) = this.settings.update(cx, |s, cx| s.add_bot(window, cx)) {
                             this.pick_bot(&bot.id, cx);
                         }
@@ -4732,7 +4760,7 @@ impl AiPane {
                             .icon(app_icon("plus"))
                             .on_click(move |_, window, cx| {
                                 let _ = add.update(cx, |this, cx| {
-                                    this.settings_open = true;
+                                    this.open_settings(window, cx);
                                     if let Some(bot) =
                                         this.settings.update(cx, |s, cx| s.add_bot(window, cx))
                                     {
@@ -4748,7 +4776,7 @@ impl AiPane {
                             .on_click(move |_, window, cx| {
                                 let editing = editing.clone();
                                 let _ = edit.update(cx, |this, cx| {
-                                    this.settings_open = true;
+                                    this.open_settings(window, cx);
                                     if let Some(id) = editing {
                                         this.settings
                                             .update(cx, |s, cx| s.open_bot(&id, window, cx));
@@ -4979,66 +5007,65 @@ impl AiPane {
                 )),
             )
         };
-        let header =
-            if mode == PaneMode::Threads {
-                let shared = ai::shared(cx).read(cx);
-                let thread = shared.parallel.iter().find(|p| p.session == self.session);
-                let title = thread.map_or_else(SharedString::default, |p| p.title.clone());
-                let elapsed =
-                    thread.and_then(|p| malakt_core::view::chat_elapsed_label(p.elapsed(now_ms())));
-                bar()
-                    .gap_2()
-                    .children(thread.map(|p| thread_state(p.done, p.error.is_some(), &theme)))
-                    .child(div().flex_1().min_w_0().truncate().text_sm().child(title))
-                    .when_some(elapsed, |d, elapsed| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .pr_1()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .mono_font(cx)
-                                .child(elapsed),
-                        )
-                    })
-            } else if self.settings_open {
-                bar()
-                    .pl_2()
-                    .child(feel::gloss(
-                        icon_button("ai-settings-toggle", "arrow-left", "チャットに戻る")
-                            .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
-                    ))
-                    .child(div().flex_1().min_w_0().pl_1().text_sm().child("AI の設定"))
-                    .children(badge)
-                    .child(sub_close())
-            } else if let Some(side) = self.side {
-                bar()
-                    .pl_2()
-                    .child(feel::gloss(
-                        icon_button("ai-side-back", "arrow-left", "チャットに戻る").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.side = None;
-                                cx.notify();
-                            }),
-                        ),
-                    ))
-                    .child(div().flex_1().min_w_0().pl_1().text_sm().child(match side {
-                        Side::Runs => "AI の実行履歴",
-                    }))
-                    .children(badge)
-                    .child(sub_close())
-            } else {
-                let side = |items: usize| {
-                    row()
-                        .flex_1()
-                        .flex_shrink_0()
-                        .min_w(round_row(items))
-                        .gap(ROUND_GAP)
-                };
-                let menu = round_button("ai-menu", "ellipsis", "メニュー", cx).pop_menu_at(
-                    Anchor::TopRight,
-                    move |menu, _, _| {
-                        let item = |label: &'static str,
+        let header = if mode == PaneMode::Threads {
+            let shared = ai::shared(cx).read(cx);
+            let thread = shared.parallel.iter().find(|p| p.session == self.session);
+            let title = thread.map_or_else(SharedString::default, |p| p.title.clone());
+            let elapsed =
+                thread.and_then(|p| malakt_core::view::chat_elapsed_label(p.elapsed(now_ms())));
+            bar()
+                .gap_2()
+                .children(thread.map(|p| thread_state(p.done, p.error.is_some(), &theme)))
+                .child(div().flex_1().min_w_0().truncate().text_sm().child(title))
+                .when_some(elapsed, |d, elapsed| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .pr_1()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .mono_font(cx)
+                            .child(elapsed),
+                    )
+                })
+        } else if self.settings_open {
+            bar()
+                .pl_2()
+                .child(feel::gloss(
+                    icon_button("ai-settings-toggle", "arrow-left", "チャットに戻る")
+                        .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+                ))
+                .child(div().flex_1().min_w_0().pl_1().text_sm().child("AI の設定"))
+                .children(badge)
+                .child(sub_close())
+        } else if let Some(side) = self.side {
+            bar()
+                .pl_2()
+                .child(feel::gloss(
+                    icon_button("ai-side-back", "arrow-left", "チャットに戻る").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.side = None;
+                            cx.notify();
+                        }),
+                    ),
+                ))
+                .child(div().flex_1().min_w_0().pl_1().text_sm().child(match side {
+                    Side::Runs => "AI の実行履歴",
+                }))
+                .children(badge)
+                .child(sub_close())
+        } else {
+            let side = |items: usize| {
+                row()
+                    .flex_1()
+                    .flex_shrink_0()
+                    .min_w(round_row(items))
+                    .gap(ROUND_GAP)
+            };
+            let menu = round_button("ai-menu", "ellipsis", "メニュー", cx).pop_menu_at(
+                Anchor::TopRight,
+                move |menu, _, _| {
+                    let item = |label: &'static str,
                                 icon: &str,
                                 run: fn(&mut AiPane, &mut Window, &mut Context<AiPane>)| {
                         let pane = pane.clone();
@@ -5048,69 +5075,69 @@ impl AiPane {
                             },
                         )
                     };
-                        let menu = menu.item(item("設定", "settings", |this, _, cx| {
-                            this.settings_open = true;
-                            cx.notify();
-                        }));
-                        let history = item("AI の実行履歴", "list-todo", |this, _, cx| {
-                            this.side = Some(Side::Runs);
-                            cx.notify();
-                        });
-                        if mode == PaneMode::Pane {
-                            return menu.item(history);
-                        }
-                        menu.item(item(shell_label, "terminal", |this, _, cx| {
-                            this.toggle_shell(cx)
-                        }))
-                        .item(if mode == PaneMode::ChatWindow {
-                            item(
-                                "メインウィンドウに戻す",
-                                "panel-right",
-                                |_, window, _| window.remove_window(),
-                            )
-                        } else {
-                            item(
-                                "別ウィンドウで開く",
-                                "picture-in-picture-2",
-                                |this, _, cx| this.detach(PaneMode::ChatWindow, cx),
-                            )
-                        })
-                        .item(history)
-                    },
-                );
-                bar()
-                    .h(px(48.))
-                    .pl_2()
-                    .gap_2()
-                    .child(side(1).child(feel::gloss(
+                    let menu = menu.item(item("設定", "settings", |this, window, cx| {
+                        this.open_settings(window, cx);
+                    }));
+                    let history = item("AI の実行履歴", "list-todo", |this, window, cx| {
+                        this.open_side(Side::Runs, window, cx);
+                    });
+                    if mode == PaneMode::Pane {
+                        return menu.item(history);
+                    }
+                    menu.item(item(shell_label, "terminal", |this, _, cx| {
+                        this.toggle_shell(cx)
+                    }))
+                    .item(if mode == PaneMode::ChatWindow {
+                        item(
+                            "メインウィンドウに戻す",
+                            "panel-right",
+                            |_, window, _| window.remove_window(),
+                        )
+                    } else {
+                        item(
+                            "別ウィンドウで開く",
+                            "picture-in-picture-2",
+                            |this, _, cx| this.detach(PaneMode::ChatWindow, cx),
+                        )
+                    })
+                    .item(history)
+                },
+            );
+            bar()
+                .h(px(48.))
+                .pl_2()
+                .gap_2()
+                .child(side(1).child(
+                    feel::gloss(
                         round_button("ai-chats", "history", "会話の一覧", cx).on_click(
                             cx.listener(|this, _, window, cx| this.toggle_chats(window, cx)),
                         ),
-                    )))
-                    .child(
-                        div()
-                            .flex_shrink(1.)
-                            .max_w(px(220.))
-                            .min_w_0()
-                            .child(self.bot_picker(bot.as_ref(), &bots, busy, pane_for_picker, cx)),
-                    )
-                    .child(
-                        side(right_items)
-                            .justify_end()
-                            .children(badge)
-                            .child(feel::gloss(
-                                round_button(
-                                    "ai-new-chat",
-                                    "message-square-plus",
-                                    "新しいチャット",
-                                    cx,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| this.new_chat_here(cx))),
-                            ))
-                            .child(menu)
-                            .children(close),
-                    )
-            };
+                    ),
+                ))
+                .child(
+                    div()
+                        .flex_shrink(1.)
+                        .max_w(px(220.))
+                        .min_w_0()
+                        .child(self.bot_picker(bot.as_ref(), &bots, busy, pane_for_picker, cx)),
+                )
+                .child(
+                    side(right_items)
+                        .justify_end()
+                        .children(badge)
+                        .child(feel::gloss(
+                            round_button(
+                                "ai-new-chat",
+                                "message-square-plus",
+                                "新しいチャット",
+                                cx,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.new_chat_here(cx))),
+                        ))
+                        .child(menu)
+                        .children(close),
+                )
+        };
 
         let mut list = col().gap_2().p_3();
         if session.shown_items().is_empty() {
@@ -5138,9 +5165,8 @@ impl AiPane {
                             .label("サーバーを設定")
                             .outline()
                             .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.settings_open = true;
-                                cx.notify();
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_settings(window, cx);
                             })),
                     ))
                     .when_some(session.local_error.clone(), |d, error| {
@@ -5161,7 +5187,7 @@ impl AiPane {
                         .outline()
                         .small()
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.settings_open = true;
+                            this.open_settings(window, cx);
                             this.settings.update(cx, |s, cx| s.focus_key(window, cx));
                             cx.notify();
                         })),
@@ -5733,6 +5759,18 @@ impl AiPane {
         col()
             .id("ai-chat")
             .key_context("AiChat")
+            .on_action(cx.listener(|this, _: &crate::Dismiss, window, cx| {
+                if !this.dismiss_here(window, cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(
+                cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
+                    if !this.dismiss_here(window, cx) {
+                        cx.propagate();
+                    }
+                }),
+            )
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 let paths = paths.paths().to_vec();
                 this.session.update(cx, |s, cx| s.attach_paths(paths, cx));

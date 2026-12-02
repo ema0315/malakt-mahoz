@@ -3749,6 +3749,23 @@ fn a_bot_row_is_closed_by_escape_and_edited_by_its_buttons(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn escape_in_the_settings_dialog_closes_the_open_bot_row_first(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx);
+    let place = Place::Customize;
+    open_place(cx, window, &view, place);
+    ui(cx, window, |window, cx| {
+        window.click(("ai-bot", 1usize), cx)
+    });
+    assert!(open_bot_of(cx, &view, place).is_some());
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    assert_eq!(open_bot_of(cx, &view, place), None);
+    assert!(cx.update(|cx| view.read(cx).modal == Modal::Appearance));
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    assert!(cx.update(|cx| view.read(cx).modal == Modal::None));
+}
+
+#[gpui_kit::test]
 fn the_same_bot_in_a_task_screen_pane_and_another_process_window_keeps_apart(
     cx: &mut TestAppContext,
 ) {
@@ -4504,3 +4521,133 @@ fn opening_and_closing_a_chat_saves_no_spot(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(saved_spot(cx, &long), None);
 }
+
+fn press_here(cx: &mut TestAppContext, here: &Here, key: &str) {
+    let mut on = here.cx(cx);
+    ui(&mut on, here.window, |window, cx| window.press(key, cx));
+}
+
+fn type_here(cx: &mut TestAppContext, here: &Here, text: &str) {
+    let mut on = here.cx(cx);
+    ui(&mut on, here.window, |window, cx| window.input(text, cx));
+}
+
+fn pick_menu_item_here(cx: &mut TestAppContext, here: &Here, label: &str) {
+    let mut on = here.cx(cx);
+    pick_menu_item(&mut on, here.window, label);
+}
+
+fn pane_flag(cx: &mut TestAppContext, here: &Here, f: impl FnOnce(&AiPane) -> bool) -> bool {
+    let on = here.cx(cx);
+    let chat = here.chat.clone();
+    on.update(|cx| f(chat.read(cx)))
+}
+
+fn escape_closes_one_thing_at_a_time_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let name = bot(cx, &world.first.id).name;
+
+    click_here(cx, &here, "ai-empty-name");
+    assert!(found_here(cx, &here, "ai-empty-name-input"), "{spot:?}");
+    type_here(cx, &here, "q7xk2mvp");
+    press_here(cx, &here, "escape");
+    assert!(!found_here(cx, &here, "ai-empty-name-input"), "{spot:?}");
+    assert_eq!(bot(cx, &world.first.id).name, name, "{spot:?}");
+
+    click_here(cx, &here, "ai-empty-face");
+    assert!(found_here(cx, &here, "ai-empty-looks"), "{spot:?}");
+    type_here(cx, &here, "c");
+    press_here(cx, &here, "escape");
+    assert!(
+        !found_here(cx, &here, "ai-empty-looks"),
+        "{spot:?}: 検索の欄"
+    );
+
+    click_here(cx, &here, "ai-empty-face");
+    click_here(cx, &here, ("ai-bot-color", 2usize));
+    press_here(cx, &here, "escape");
+    assert!(!found_here(cx, &here, "ai-empty-looks"), "{spot:?}: 色");
+
+    click_here(cx, &here, "ai-empty-face");
+    click_here(cx, &here, ("ai-bot-icon-choice", 4usize));
+    press_here(cx, &here, "escape");
+    assert!(
+        !found_here(cx, &here, "ai-empty-looks"),
+        "{spot:?}: アイコン"
+    );
+
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "設定");
+    assert!(pane_flag(cx, &here, |p| p.settings_open), "{spot:?}");
+    press_here(cx, &here, "escape");
+    assert!(!pane_flag(cx, &here, |p| p.settings_open), "{spot:?}: 設定");
+
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "設定");
+    click_here(cx, &here, ("ai-bot", 1usize));
+    assert!(found_here(cx, &here, "ai-bot-name"), "{spot:?}");
+    press_here(cx, &here, "escape");
+    assert!(
+        !found_here(cx, &here, "ai-bot-name"),
+        "{spot:?}: 開いた bot の行"
+    );
+    assert!(
+        pane_flag(cx, &here, |p| p.settings_open),
+        "{spot:?}: 開いた行だけ"
+    );
+    click_here(cx, &here, ("ai-bot", 1usize));
+    click_here(cx, &here, "ai-bot-name");
+    press_here(cx, &here, "escape");
+    assert!(!found_here(cx, &here, "ai-bot-name"), "{spot:?}: bot の行");
+    assert!(
+        pane_flag(cx, &here, |p| p.settings_open),
+        "{spot:?}: bot の行だけ"
+    );
+    press_here(cx, &here, "escape");
+    assert!(
+        !pane_flag(cx, &here, |p| p.settings_open),
+        "{spot:?}: 次に設定"
+    );
+
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "設定");
+    click_here(cx, &here, "ai-model-open");
+    let models = |cx: &mut TestAppContext| {
+        let on = here.cx(cx);
+        let chat = here.chat.clone();
+        on.update(|cx| chat.read(cx).settings.read(cx).model_open)
+    };
+    assert!(models(cx), "{spot:?}");
+    press_here(cx, &here, "escape");
+    assert!(!models(cx), "{spot:?}: モデルの一覧");
+    assert!(
+        pane_flag(cx, &here, |p| p.settings_open),
+        "{spot:?}: 一覧だけ"
+    );
+    press_here(cx, &here, "escape");
+    assert!(
+        !pane_flag(cx, &here, |p| p.settings_open),
+        "{spot:?}: 一覧の次に設定"
+    );
+
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "AI の実行履歴");
+    assert!(pane_flag(cx, &here, |p| p.side.is_some()), "{spot:?}");
+    press_here(cx, &here, "escape");
+    assert!(
+        !pane_flag(cx, &here, |p| p.side.is_some()),
+        "{spot:?}: 実行履歴"
+    );
+
+    show_chats_here(cx, &here);
+    press_here(cx, &here, "escape");
+    assert!(
+        !pane_flag(cx, &here, |p| p.chats_drawer),
+        "{spot:?}: 会話の一覧"
+    );
+}
+every_place!(
+    every_place_closes_one_thing_at_a_time_by_escape,
+    escape_closes_one_thing_at_a_time_here
+);
