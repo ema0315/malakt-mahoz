@@ -264,7 +264,10 @@ impl Db {
     }
 
     pub fn take_notices(&mut self, now: i64) -> (Vec<malakt_core::notice::Notice>, bool) {
-        let sweep = self.sweep_due_alerts(now).unwrap_or_default();
+        let sweep = self.sweep_due_alerts(now).unwrap_or_else(|_| {
+            self.alerts_swept = None;
+            Default::default()
+        });
         self.next_alert = sweep.next;
         let made = sweep.made;
         let pending = self.store.undelivered_notices().unwrap_or_default();
