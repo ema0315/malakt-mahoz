@@ -643,6 +643,7 @@ pub struct AiPane {
     row_bot: std::cell::RefCell<SharedString>,
     chat_seen: ChatSeen,
     seen_outside: Option<(Option<String>, Option<String>, bool)>,
+    notices_chat: Option<String>,
     thread_watch: Vec<Subscription>,
     thread_scroll: ScrollHandle,
     chat_scroll: ScrollHandle,
@@ -1079,6 +1080,7 @@ impl AiPane {
             rows: Default::default(),
             chat_seen: ChatSeen::default(),
             seen_outside: None,
+            notices_chat: None,
             row_times: Default::default(),
             row_shown: Default::default(),
             row_bot: Default::default(),
@@ -1361,11 +1363,13 @@ impl AiPane {
         self.chat_seen = now;
         let outside = self.shown_outside(cx);
         let outside_changed = self.seen_outside.as_ref() != Some(&outside);
-        let chat_changed = self.seen_outside.as_ref().map(|seen| &seen.1) != Some(&outside.1);
-        let chat = outside.1.clone();
         self.seen_outside = Some(outside);
-        if let Some(chat) = chat.filter(|_| chat_changed) {
-            self.read_chat_notices(&chat, cx);
+        let displayed = self.displayed_chat(cx);
+        if displayed != self.notices_chat {
+            self.notices_chat = displayed.clone();
+            if let Some(chat) = displayed {
+                self.read_chat_notices(&chat, cx);
+            }
         }
         if outside_changed {
             cx.notify();
@@ -1375,6 +1379,14 @@ impl AiPane {
             self.rows.borrow_mut().redraw_from(from, cx);
         }
         crate::part::quiet_redraw(&self.pulse, cx);
+    }
+
+    fn displayed_chat(&self, cx: &App) -> Option<String> {
+        match self.mode {
+            PaneMode::ShellWindow | PaneMode::ShellPane | PaneMode::Threads => None,
+            PaneMode::Docked if !self.session.read(cx).open => None,
+            _ => Some(self.pane_chat(cx)),
+        }
     }
 
     fn read_chat_notices(&mut self, chat: &str, cx: &mut Context<Self>) {

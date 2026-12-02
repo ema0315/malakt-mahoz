@@ -70,6 +70,12 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
         "ターミナルのペインか",
     ),
     (
+        "ai_view.rs",
+        "displayed_chat",
+        3,
+        "会話を出していない置き場所（シェルだけ・並列・閉じた右）",
+    ),
+    (
         "bot_focus.rs",
         "host_in",
         1,
