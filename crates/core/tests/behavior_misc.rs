@@ -44,7 +44,18 @@ fn a_child_workspace_takes_the_time_basis_of_its_parent() {
 fn the_all_time_chart_counts_by_year_when_the_work_spans_years() {
     let mut s = Store::open_in_memory().unwrap();
     let made = s.create_task(None, &draft("z3pk")).unwrap();
-    let now = malakt_core::model::now_ms();
+    let now = {
+        use chrono::TimeZone;
+        let noon = chrono::NaiveDate::from_ymd_opt(2026, 6, 15)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+        chrono::Local
+            .from_local_datetime(&noon)
+            .earliest()
+            .unwrap()
+            .timestamp_millis()
+    };
     let finished = |days_ago: i64| -> Task {
         let mut t = made.clone();
         t.status = Status::Completed;
@@ -56,17 +67,10 @@ fn the_all_time_chart_counts_by_year_when_the_work_spans_years() {
     let basis = Basis::new(StartBasis::InProcess, EndBasis::Completed);
     let items: Vec<Item> = tasks.iter().map(|task| Item { task, basis }).collect();
     let charts = timing::charts(&items, None, now, Period::All);
-    use chrono::Datelike;
-    let year = chrono::Local::now().year();
     let labels: Vec<String> = charts.trend.iter().map(|b| b.label.clone()).collect();
-    assert_eq!(labels.last(), Some(&year.to_string()));
-    assert_eq!(
-        labels.first(),
-        Some(&(year - (labels.len() as i32 - 1)).to_string())
-    );
-    assert!((4..=5).contains(&labels.len()), "{labels:?}");
-    assert_eq!(charts.trend.iter().map(|b| b.total()).sum::<usize>(), 3);
-    assert_eq!(charts.trend.last().unwrap().total(), 1);
+    assert_eq!(labels, ["2023", "2024", "2025", "2026"]);
+    let totals: Vec<usize> = charts.trend.iter().map(|b| b.total()).collect();
+    assert_eq!(totals, [1, 0, 1, 1]);
 }
 
 #[test]
@@ -97,15 +101,16 @@ fn search_texts_given_by_the_caller_are_used_to_find_tasks() {
 }
 
 #[test]
-fn swapping_a_tab_trades_places_with_the_neighbouring_pane() {
+fn swapping_a_pane_with_tabs_moves_all_its_tabs_to_the_neighbouring_place() {
     let mut layout = Layout::default();
     let right = layout.split(Dir::Right);
     let tab = layout.add_tab();
     assert_eq!(layout.panes(), [0, right, tab]);
     layout.swap_dir(Dir::Left);
-    assert_eq!(layout.panes(), [tab, right, 0]);
-    assert_eq!(layout.tabs(0), [right, 0]);
+    assert_eq!(layout.panes(), [right, tab, 0]);
+    assert_eq!(layout.tabs(tab), [right, tab]);
     assert_eq!(layout.focus(), tab);
+    assert_eq!(layout.neighbor(Dir::Right), Some(0));
 }
 
 #[test]

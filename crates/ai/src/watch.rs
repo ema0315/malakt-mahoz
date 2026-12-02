@@ -201,8 +201,8 @@ pub fn read(link: &Link, outputs: &[String]) -> Result<Snapshot, String> {
             let path = text(c, "path");
             let line = c
                 .get("line")
-                .or_else(|| c.get("original_line"))
-                .and_then(Value::as_u64);
+                .and_then(Value::as_u64)
+                .or_else(|| c.get("original_line").and_then(Value::as_u64));
             let place = match line {
                 Some(line) => format!("{path}:{line}"),
                 None => path,
@@ -502,6 +502,18 @@ mod tests {
     }
 
     #[test]
+    fn an_outdated_code_comment_shows_its_original_line() {
+        let inline = json!([
+            {"user": {"login": "w3nd8rqa"}, "body": "諸国民との協和", "created_at": "2026-11-25T01:00:30Z",
+             "path": "src/k4tz.rs", "line": null, "original_line": 27},
+        ])
+        .to_string();
+        let snap = read(&pull(), &[pull_json(), inline]).unwrap();
+        let comment = snap.events.iter().find(|e| e.who == "w3nd8rqa").unwrap();
+        assert_eq!(comment.what, "コードへのコメント（src/k4tz.rs:27）");
+    }
+
+    #[test]
     fn only_new_activity_and_state_changes_are_progress() {
         let snap = read(&pull(), &[pull_json(), inline_json()]).unwrap();
         assert_eq!(snap.since(&snap.mark()), None);
@@ -618,5 +630,117 @@ mod tests {
             assert_eq!(parse_time(&format_time(secs)), Some(secs));
         }
         assert_eq!(format_time(1_795_600_800), "2026-11-25T10:00:00Z");
+    }
+
+    #[test]
+    fn every_review_kind_is_named() {
+        let reviews: Vec<Value> = ["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED"]
+            .iter()
+            .enumerate()
+            .map(|(i, state)| {
+                json!({"author": {"login": "w2pz8kxe"}, "state": state, "body": "",
+                       "submittedAt": format!("2026-11-25T0{i}:00:00Z")})
+            })
+            .collect();
+        let v = json!({"title": "t", "state": "OPEN", "reviews": reviews});
+        let snap = read(&pull(), &[v.to_string(), "[]".into()]).unwrap();
+        let whats: Vec<&str> = snap.events.iter().map(|e| e.what.as_str()).collect();
+        assert_eq!(
+            whats,
+            [
+                "レビュー（承認）",
+                "レビュー（修正の依頼）",
+                "レビュー（コメント）",
+                "レビュー（取り下げ）",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pull_state_carries_draft_and_review_decision() {
+        let state = |v: Value| read(&pull(), &[v.to_string(), "[]".into()]).unwrap().state;
+        assert_eq!(
+            state(json!({"title": "t", "state": "OPEN", "isDraft": true})),
+            "オープン・下書き"
+        );
+        assert_eq!(
+            state(json!({"title": "t", "state": "OPEN", "reviewDecision": "APPROVED"})),
+            "オープン・承認済み"
+        );
+        assert_eq!(
+            state(json!({"title": "t", "state": "OPEN", "reviewDecision": "REVIEW_REQUIRED"})),
+            "オープン・レビュー待ち"
+        );
+        assert_eq!(state(json!({"title": "t", "state": "OPEN"})), "オープン");
+        assert_eq!(
+            state(json!({"title": "t", "state": "CLOSED", "closedAt": "2026-11-26T00:00:00Z"})),
+            "クローズ"
+        );
+        let open = read(
+            &issue(),
+            &[json!({"title": "t", "state": "OPEN"}).to_string()],
+        )
+        .unwrap();
+        assert_eq!(open.state, "オープン");
+    }
+
+    #[test]
+    fn a_closed_pull_reports_its_close() {
+        let v = json!({"title": "t", "state": "CLOSED", "closedAt": "2026-11-26T00:00:00Z"});
+        let snap = read(&pull(), &[v.to_string(), "[]".into()]).unwrap();
+        assert_eq!(snap.events.len(), 1);
+        assert_eq!(snap.events[0].what, "クローズ");
+        assert_eq!(snap.events[0].who, "");
+    }
+
+    #[test]
+    fn commits_without_a_login_show_the_author_name() {
+        let v = json!({"title": "t", "state": "OPEN", "commits": [
+            {"messageHeadline": "h", "committedDate": "2026-11-25T03:00:00Z", "authors": [{"login": "", "name": "r8jx2nqd"}]},
+        ]});
+        let snap = read(&pull(), &[v.to_string(), "[]".into()]).unwrap();
+        assert_eq!(snap.events[0].who, "r8jx2nqd");
+    }
+
+    #[test]
+    fn code_comments_on_old_lines_and_whole_files_name_their_place() {
+        let inline = json!([
+            {"user": {"login": "a"}, "body": "b", "created_at": "2026-11-25T01:00:00Z", "path": "src/f7mq.rs", "original_line": 4},
+            {"user": {"login": "a"}, "body": "b", "created_at": "2026-11-25T02:00:00Z", "path": "src/k2wz.rs"},
+        ]);
+        let v = json!({"title": "t", "state": "OPEN"});
+        let snap = read(&pull(), &[v.to_string(), inline.to_string()]).unwrap();
+        let whats: Vec<&str> = snap.events.iter().map(|e| e.what.as_str()).collect();
+        assert_eq!(
+            whats,
+            [
+                "コードへのコメント（src/f7mq.rs:4）",
+                "コードへのコメント（src/k2wz.rs）",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_state_change_alone_is_described_without_a_list() {
+        let v = json!({"title": "t", "state": "MERGED"});
+        let snap = read(&pull(), &[v.to_string(), "[]".into()]).unwrap();
+        let progress = snap
+            .since(&Mark {
+                at: String::new(),
+                state: "オープン".into(),
+            })
+            .unwrap();
+        assert_eq!(
+            progress.describe(None, |_| String::new()),
+            "題: t\n状態: マージ済み（前回のチェックでは オープン）\n"
+        );
+    }
+
+    #[test]
+    fn times_west_of_utc_are_read() {
+        assert_eq!(
+            parse_time("2026-11-25T05:00:00-05:00"),
+            parse_time("2026-11-25T10:00:00Z")
+        );
     }
 }

@@ -253,4 +253,73 @@ mod tests {
         assert_eq!(masked("short"), "••••");
         assert_eq!(masked("本国民は恒久の平和を"), "••••の平和を");
     }
+
+    #[test]
+    fn a_signed_in_chatgpt_account_is_used_before_an_api_key() {
+        let keys = MemoryKeys::default();
+        keys.set(Provider::OpenAi, "r5vbn8qk").unwrap();
+        let account = crate::chatgpt::Account {
+            host_id: "x3mz7tqa".into(),
+            client_id: Some("p0cw4hjd".into()),
+            email: Some("t8ks2nwe@q7xk2mvp.example".into()),
+            refresh_token: Some("g6yl1rfu".into()),
+        };
+        account.save(&keys).unwrap();
+        let (secret, source) = lookup(&keys, Provider::OpenAi, no_env).unwrap().unwrap();
+        assert_eq!(source, Source::ChatGpt);
+        assert_eq!(secret, account.secret());
+        assert_eq!(shown(&secret, source), "t8ks2nwe@q7xk2mvp.example");
+        assert_eq!(lookup(&keys, Provider::Claude, no_env).unwrap(), None);
+    }
+
+    #[test]
+    fn a_signed_out_chatgpt_account_falls_back_to_the_api_key() {
+        let keys = MemoryKeys::default();
+        keys.set(Provider::OpenAi, "r5vbn8qk").unwrap();
+        crate::chatgpt::Account {
+            host_id: "x3mz7tqa".into(),
+            client_id: Some("p0cw4hjd".into()),
+            email: None,
+            refresh_token: None,
+        }
+        .save(&keys)
+        .unwrap();
+        assert_eq!(
+            lookup(&keys, Provider::OpenAi, no_env),
+            Ok(Some(("r5vbn8qk".into(), Source::Keychain)))
+        );
+    }
+
+    #[test]
+    fn keys_are_shown_masked_and_chatgpt_by_its_email_or_name() {
+        assert_eq!(shown("r5vbn8qkw2ze", Source::Keychain), "••••w2ze");
+        assert_eq!(shown("r5vbn8qkw2ze", Source::Env), "••••w2ze");
+        let no_email = crate::chatgpt::Account {
+            host_id: String::new(),
+            client_id: Some("p0cw4hjd".into()),
+            email: None,
+            refresh_token: None,
+        }
+        .secret();
+        assert_eq!(shown(&no_email, Source::ChatGpt), "ChatGPT");
+    }
+
+    #[test]
+    fn keys_are_named_per_service_in_the_store() {
+        let keys = MemoryKeys::default();
+        keys.set(Provider::Claude, "f2hq9xmb").unwrap();
+        assert_eq!(
+            keys.read("api-key-claude", "").unwrap().as_deref(),
+            Some("f2hq9xmb")
+        );
+        assert_eq!(key_what(Provider::Claude), "Claude の API キー");
+        assert_eq!(key_name(Provider::OpenCodeGo), "api-key-opencode-go");
+    }
+
+    #[test]
+    fn the_keychain_service_is_chosen_once() {
+        set_service("j7wd3kpe".into());
+        set_service("n1bx5rca".into());
+        assert_eq!(service(), "j7wd3kpe");
+    }
 }

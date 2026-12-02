@@ -4937,4 +4937,86 @@ mod tests {
         let out: serde_json::Value = serde_json::from_str(&page_text(3, "null", false, 3)).unwrap();
         assert!(out["error"].is_string());
     }
+
+    #[test]
+    fn web_and_file_places_open_inside() {
+        use super::is_file;
+        assert!(is_web("https://ij8nrifm.example/"));
+        assert!(is_web("HTTP://ij8nrifm.example/"));
+        assert!(!is_web("file:///q7xk2mvp.html"));
+        assert!(is_file("file:///q7xk2mvp.html"));
+        assert!(!is_file("https://ij8nrifm.example/"));
+        assert!(opens_inside("file:///q7xk2mvp.html"));
+        assert!(opens_inside(&crate::artifact::page_url("q7xk2mvp")));
+        assert!(!opens_inside("mailto:q7xk2mvp@ij8nrifm.example"));
+    }
+
+    #[test]
+    fn a_blank_page_shows_an_empty_url_bar() {
+        use super::{bar_text, BLANK};
+        assert_eq!(bar_text(BLANK), "");
+        assert_eq!(bar_text(LINK), LINK);
+    }
+
+    #[test]
+    fn only_one_hundred_percent_is_the_actual_size() {
+        use super::is_actual_size;
+        assert!(is_actual_size(1.0));
+        assert!(!is_actual_size(1.1));
+        assert!(!is_actual_size(0.9));
+    }
+
+    #[test]
+    fn millimetres_drop_a_zero_fraction() {
+        use super::mm_text;
+        assert_eq!(mm_text(10.0), "10");
+        assert_eq!(mm_text(12.5), "12.5");
+    }
+
+    #[test]
+    fn full_width_digits_are_read_as_digits() {
+        use super::to_ascii_digits;
+        assert_eq!(to_ascii_digits("１２．５％"), "12.5%");
+        assert_eq!(to_ascii_digits("1-3"), "1-3");
+    }
+
+    #[test]
+    fn the_print_title_is_the_trimmed_title_the_page_gives() {
+        use super::print_title;
+        assert_eq!(print_title(r#"" 日本国民 ""#).as_deref(), Some("日本国民"));
+        assert_eq!(print_title(r#""""#), None);
+        assert_eq!(print_title("null"), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_uuid_is_written_in_groups() {
+        use super::uuid_text;
+        let bytes = [
+            0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+            0xcd, 0xef,
+        ];
+        assert_eq!(uuid_text(bytes), "01234567-89AB-CDEF-0123-456789ABCDEF");
+    }
+
+    #[test]
+    fn the_size_of_a_folder_adds_up_every_file_inside() {
+        use super::dir_size;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a"), vec![0u8; 100]).unwrap();
+        std::fs::create_dir(dir.path().join("q7xk2mvp")).unwrap();
+        std::fs::write(dir.path().join("q7xk2mvp").join("b"), vec![0u8; 50]).unwrap();
+        assert_eq!(dir_size(dir.path()), 150);
+    }
+
+    #[test]
+    fn an_older_turn_is_stale() {
+        use super::Turn;
+        let mut turn = Turn::default();
+        let first = turn.next();
+        assert!(!turn.stale(first));
+        let second = turn.next();
+        assert!(turn.stale(first));
+        assert!(!turn.stale(second));
+    }
 }

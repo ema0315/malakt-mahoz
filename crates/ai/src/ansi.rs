@@ -389,4 +389,18 @@ mod tests {
         assert_eq!(rows.len(), lines.len());
         assert_eq!(rows.get(0).map(|(line, _)| line), Some(first));
     }
+
+    #[test]
+    fn links_ended_by_the_string_terminator_keep_their_text() {
+        let mut state = State::default();
+        let line = "\u{1b}]8;;https://q7xk2mvp.example/\u{1b}\\恒久の平和\u{1b}]8;;\u{1b}\\ x";
+        assert_eq!(parse(line, &mut state).0, "恒久の平和 x");
+    }
+
+    #[test]
+    fn background_and_unknown_codes_leave_the_color_as_it_is() {
+        let mut state = State::default();
+        let (_, spans) = parse("\u{1b}[31;41;4mz", &mut state);
+        assert_eq!(spans, vec![(0..1, Color::Red)]);
+    }
 }
