@@ -944,4 +944,145 @@ mod tests {
         assert!(fail("glm-5.3", Effort::Medium).contains("low / high / max"));
         assert!(fail("gpt-6-luna", Effort::Low).contains("標準"));
     }
+
+    #[test]
+    fn every_service_has_a_label_a_key_variable_and_its_models() {
+        let rows: Vec<(&str, &str, &str, &str)> = Provider::ALL
+            .iter()
+            .map(|p| (p.as_str(), p.label(), p.env_var(), p.default_model()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("claude", "Claude", "ANTHROPIC_API_KEY", "claude-opus-5-5"),
+                ("openai", "ChatGPT", "OPENAI_API_KEY", "gpt-6.2-astra"),
+                (
+                    "opencode",
+                    "OpenCode",
+                    "OPENCODE_API_KEY",
+                    "claude-sonnet-5-5"
+                ),
+                ("opencode-go", "OpenCode Go", "OPENCODE_API_KEY", "glm-5.3"),
+                ("cursor", "Cursor", "CURSOR_API_KEY", ""),
+                ("local", "ローカル AI", "LOCAL_AI_API_KEY", ""),
+                ("gemini", "Gemini", "GEMINI_API_KEY", ""),
+                ("openrouter", "OpenRouter", "OPENROUTER_API_KEY", ""),
+                ("xai", "xAI", "XAI_API_KEY", ""),
+                ("deepseek", "DeepSeek", "DEEPSEEK_API_KEY", ""),
+                ("groq", "Groq", "GROQ_API_KEY", ""),
+                ("mistral", "Mistral", "MISTRAL_API_KEY", ""),
+            ]
+        );
+        assert_eq!(Provider::Claude.models().len(), 4);
+        assert_eq!(Provider::OpenAi.models().len(), 4);
+        assert_eq!(Provider::OpenCode.models().len(), 5);
+        assert_eq!(Provider::OpenCodeGo.models().len(), 6);
+        assert!(Provider::Cursor.models().is_empty());
+    }
+
+    #[test]
+    fn only_opencode_reads_its_models_from_a_catalog() {
+        assert_eq!(
+            Provider::OpenCode.catalog_url(),
+            Some("https://opencode.ai/inference/v1/models")
+        );
+        assert_eq!(
+            Provider::OpenCodeGo.catalog_url(),
+            Some("https://opencode.ai/inference/go/v1/models")
+        );
+        for p in [
+            Provider::Claude,
+            Provider::OpenAi,
+            Provider::Cursor,
+            Provider::Local,
+        ] {
+            assert_eq!(p.catalog_url(), None, "{}", p.as_str());
+        }
+    }
+
+    #[test]
+    fn efforts_and_shapes_have_labels() {
+        let efforts: Vec<&str> = Effort::ALL.iter().map(|e| e.label()).collect();
+        assert_eq!(efforts, ["標準", "low", "medium", "high", "xhigh", "max"]);
+        let shapes: Vec<(&str, &str)> = Shape::ALL
+            .iter()
+            .map(|s| (s.label(), s.example()))
+            .collect();
+        assert_eq!(
+            shapes,
+            [
+                ("OpenAI 互換", "https://example.com/v1"),
+                ("Claude 互換", "https://example.com/v1"),
+                ("Gemini 互換", "https://example.com/v1beta"),
+            ]
+        );
+        assert!(Provider::Claude.supports_effort());
+        assert!(!Provider::Cursor.supports_effort());
+    }
+
+    #[test]
+    fn built_in_services_are_saved_by_their_name() {
+        for p in Provider::ALL {
+            let saved = serde_json::to_value(p).unwrap();
+            assert_eq!(saved, serde_json::json!(p.as_str()));
+            assert_eq!(serde_json::from_value::<Provider>(saved).unwrap(), p);
+        }
+    }
+
+    #[test]
+    fn custom_services_are_saved_with_their_name_url_and_shape() {
+        let custom = Provider::Compat(Compat::custom_cached(
+            7,
+            "k2ujq9rw",
+            "https://k2ujq9rw.example/v1beta/",
+            Shape::Gemini,
+        ));
+        let saved = serde_json::to_value(custom).unwrap();
+        assert_eq!(
+            saved,
+            serde_json::json!({
+                "n": 7,
+                "name": "k2ujq9rw",
+                "url": "https://k2ujq9rw.example/v1beta",
+                "api": "gemini",
+            })
+        );
+        let read: Provider = serde_json::from_value(saved).unwrap();
+        assert_eq!(read, custom);
+        assert!(std::ptr::eq(
+            read.compat().unwrap(),
+            custom.compat().unwrap()
+        ));
+        assert_eq!(read.compat().unwrap().number(), Some(7));
+    }
+
+    #[test]
+    fn a_cached_custom_service_is_made_once_per_name_url_and_shape() {
+        let first =
+            Compat::custom_cached(8, "m3pxe5tv", "https://m3pxe5tv.example/v1", Shape::OpenAi);
+        let again = Compat::custom_cached(
+            8,
+            " m3pxe5tv ",
+            "https://m3pxe5tv.example/v1/",
+            Shape::OpenAi,
+        );
+        assert!(std::ptr::eq(first, again));
+        let renamed =
+            Compat::custom_cached(8, "w6dh0zqa", "https://m3pxe5tv.example/v1", Shape::OpenAi);
+        assert!(!std::ptr::eq(first, renamed));
+        assert_eq!(renamed.name, "w6dh0zqa");
+        assert_eq!(first, renamed);
+        let mut seen = std::collections::HashSet::new();
+        seen.insert(Provider::Compat(first));
+        assert!(seen.contains(&Provider::Compat(renamed)));
+    }
+
+    #[test]
+    fn openai_shaped_custom_services_read_the_data_list() {
+        let custom = Compat::custom(9, "v8tn2kcl", "https://v8tn2kcl.example/v1", Shape::OpenAi);
+        let models = custom
+            .parse_models(&serde_json::json!({"data": [{"id": "v8tn2kcl-a"}]}))
+            .unwrap();
+        assert_eq!(models, vec![("v8tn2kcl-a".to_owned(), None)]);
+    }
 }

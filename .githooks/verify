@@ -7,7 +7,7 @@ if command -v mise >/dev/null 2>&1; then
   exit 0
 fi
 if [ -d api/node_modules ] && command -v node >/dev/null 2>&1; then
-  (cd api && node build.mjs --check)
+  (cd api && node build.mjs --check && npm test)
 fi
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings

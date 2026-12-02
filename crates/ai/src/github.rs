@@ -601,4 +601,21 @@ mod tests {
         assert!(parse_pr_times("not json").is_err());
         assert!(parse_pr_times(r#"{"reviews":[]}"#).is_err());
     }
+
+    #[test]
+    fn the_account_check_follows_this_os() {
+        assert_eq!(whoami(true), whoami_for(true, cfg!(windows)));
+        assert_eq!(whoami(false), whoami_for(false, cfg!(windows)));
+    }
+
+    #[test]
+    fn a_repository_is_read_from_the_repository_api() {
+        assert_eq!(
+            link("u5kd9wle", "t3ny", Kind::Repo).api_request(),
+            (
+                "https://api.github.com/repos/u5kd9wle/t3ny".to_owned(),
+                "application/vnd.github+json"
+            )
+        );
+    }
 }
