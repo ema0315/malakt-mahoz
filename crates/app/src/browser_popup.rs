@@ -395,7 +395,7 @@ impl Render for PopupView {
                         .justify_center()
                         .text_color(theme.muted_foreground)
                         .when(!unlocked, |d| {
-                            d.child("ロックされています。メインのウィンドウで解除してください。")
+                            d.child("ロックされています。ほかのウィンドウで解除してください。")
                         }),
                 )
                 .child(browser::frame_end(true, window, cx))

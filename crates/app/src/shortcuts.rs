@@ -77,6 +77,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new(secondary!("z"), Undo, at),
         KeyBinding::new(secondary!("shift-z"), Redo, at),
         KeyBinding::new(secondary!(","), OpenSettings, at),
+        KeyBinding::new(secondary!(","), OpenSettings, Some(crate::FRAME_CONTEXT)),
         KeyBinding::new("f1", ShowKeys, None),
         KeyBinding::new(secondary!("/"), ShowKeys, None),
         KeyBinding::new(secondary!("shift-/"), ShowKeys, None),

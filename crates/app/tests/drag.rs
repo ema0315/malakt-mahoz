@@ -642,11 +642,8 @@ fn pane_tabs_are_dropped_on_another_window(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| to_view.read(cx).layout.panes()), [0, 1]);
     let host = cx
         .update_window(bots, |_, window, cx| {
-            let chat: Entity<malakt_mahoz::AiPane> = window
-                .root::<gpui_kit::base::Root>()
-                .flatten()
-                .and_then(|root| root.read(cx).view().clone().downcast().ok())
-                .expect("bots のウィンドウ");
+            let chat: Entity<malakt_mahoz::AiPane> =
+                malakt_mahoz::window_pane(window, cx).expect("bots のウィンドウ");
             chat.read(cx).panes().expect("一切の憲法法令")
         })
         .unwrap();

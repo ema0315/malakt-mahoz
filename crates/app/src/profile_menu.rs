@@ -641,9 +641,21 @@ pub fn tick(cx: &mut App) {
 }
 
 fn come_to_front(cx: &mut App) {
-    let window = crate::session::main_window(cx).or_else(|| cx.windows().first().copied());
     cx.activate(true);
-    if let Some(window) = window {
+    if let Some(window) = crate::recent_windows(cx).into_iter().next() {
         let _ = window.update(cx, |_, window, _| window.activate_window());
+        return;
+    }
+    if let Some(window) = crate::ipc::remote_windows(cx).into_iter().next() {
+        crate::ipc::window_op(window, crate::ipc::WinOp::Activate, cx);
+        return;
+    }
+    if let Err(error) = crate::open_main_window_anywhere(None, cx) {
+        crate::ai::shared(cx).update(cx, |s, cx| {
+            s.set_error(
+                Some(format!("ウィンドウを開けませんでした: {error}").into()),
+                cx,
+            )
+        });
     }
 }

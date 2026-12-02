@@ -4368,7 +4368,7 @@
     {
       "name": "get_on_top",
       "group": "mcp",
-      "description": "アプリのウィンドウを常に最前面に表示しているかを読む。task はメインのウィンドウ（最初に開いた 1 枚）、pomodoro はポモドーロ、timer はタイマー、chat は AI bot だけのウィンドウ、shell はシェルだけのウィンドウ。開いていないウィンドウは、次に開いたときの状態。",
+      "description": "アプリのウィンドウを常に最前面に表示しているかを読む。task はいちばん最近使ったタスクの画面のウィンドウ、pomodoro はポモドーロ、timer はタイマー、chat は AI bot だけのウィンドウ、shell はシェルだけのウィンドウ。開いていないウィンドウは、次に開いたときの状態。",
       "input_schema": {
         "type": "object",
         "properties": {},
