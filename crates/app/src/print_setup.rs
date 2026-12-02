@@ -654,4 +654,97 @@ mod tests {
         assert!(setup.backgrounds);
         assert_eq!(setup.per_sheet(), 1);
     }
+
+    #[test]
+    fn each_paper_has_its_print_name() {
+        let names: Vec<&str> = Paper::ALL.iter().map(|p| p.pwg()).collect();
+        assert_eq!(
+            names,
+            [
+                "iso_a3",
+                "iso_a4",
+                "iso_a5",
+                "jis_b4",
+                "jis_b5",
+                "na_letter",
+                "na_legal",
+                "na_ledger"
+            ]
+        );
+    }
+
+    #[test]
+    fn margins_follow_the_chosen_kind() {
+        let mut setup = PrintSetup::default();
+        assert_eq!(setup.margins_mm(), Edges::all(DEFAULT_MARGIN_MM));
+        setup.margins = Margins::None;
+        assert_eq!(setup.margins_mm(), Edges::all(0.));
+        setup.margins = Margins::Minimum;
+        assert_eq!(setup.margins_mm(), Edges::all(MINIMUM_MARGIN_MM));
+        setup.margins = Margins::Custom;
+        for (n, side) in Side::ALL.into_iter().enumerate() {
+            setup.custom_margins.set(side, n as f32 + 1.);
+        }
+        assert_eq!(
+            setup.margins_mm(),
+            Edges {
+                top: 1.,
+                right: 2.,
+                bottom: 3.,
+                left: 4.
+            }
+        );
+        let read: Vec<f32> = Side::ALL
+            .iter()
+            .map(|side| setup.margins_mm().get(*side))
+            .collect();
+        assert_eq!(read, [1., 2., 3., 4.]);
+    }
+
+    #[test]
+    fn the_scale_is_a_factor_of_one_hundred_percent() {
+        let mut setup = PrintSetup::default();
+        assert_eq!(setup.scale_factor(), 1.);
+        setup.scale = Some(150);
+        assert_eq!(setup.scale_factor(), 1.5);
+        setup.scale = Some(50);
+        assert_eq!(setup.scale_factor(), 0.5);
+    }
+
+    #[test]
+    fn composite_fonts_count_by_their_descendants() {
+        use lopdf::{dictionary, Document, Object, Stream};
+        let mut doc = Document::with_version("1.7");
+        let file = doc.add_object(Stream::new(dictionary! {}, b"font".to_vec()));
+        let descriptor = doc.add_object(dictionary! {
+            "Type" => "FontDescriptor",
+            "FontName" => "x7k2q9mv",
+            "FontFile2" => file,
+        });
+        let embedded = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "CIDFontType2",
+            "BaseFont" => "x7k2q9mv",
+            "FontDescriptor" => descriptor,
+        });
+        doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type0",
+            "BaseFont" => "x7k2q9mv",
+            "DescendantFonts" => vec![Object::from(embedded)],
+        });
+        assert!(unembedded_fonts(&doc).is_empty());
+        let bare = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "CIDFontType2",
+            "BaseFont" => "r3pz8wkd",
+        });
+        doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type0",
+            "BaseFont" => "r3pz8wkd",
+            "DescendantFonts" => vec![Object::from(bare)],
+        });
+        assert_eq!(unembedded_fonts(&doc), ["r3pz8wkd"]);
+    }
 }
