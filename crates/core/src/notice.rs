@@ -753,4 +753,18 @@ mod tests {
         let sweep = s.sweep_due_alerts(now).unwrap();
         assert_eq!(sweep.made, 1);
     }
+
+    #[test]
+    fn statuses_of_the_tasks_with_notices() {
+        let (mut s, me, _) = setup();
+        let a = task(&mut s, "a", Some("2026-12-24"), &[&me]);
+        let b = task(&mut s, "b", Some("2026-12-24"), &[&me]);
+        task(&mut s, "c", None, &[&me]);
+        s.sweep_due_alerts(at("2026-12-24 10:00")).unwrap();
+        s.set_task_status(&b.id, Status::Completed).unwrap();
+        let statuses = s.notice_task_statuses(10).unwrap();
+        assert_eq!(statuses.len(), 2);
+        assert_eq!(statuses[&a.id], Status::NeedsAction);
+        assert_eq!(statuses[&b.id], Status::Completed);
+    }
 }

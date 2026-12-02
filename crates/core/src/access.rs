@@ -1431,4 +1431,12 @@ mod tests {
         assert_eq!(Denied::Locked.short(), "ロック中");
         assert_eq!(Denied::NeedsKey.short(), "キー必須");
     }
+
+    #[test]
+    fn expiry_choices_have_labels() {
+        assert_eq!(
+            Expiry::ALL.map(Expiry::label),
+            ["1 時間", "今日中", "7 日", "30 日", "90 日"]
+        );
+    }
 }

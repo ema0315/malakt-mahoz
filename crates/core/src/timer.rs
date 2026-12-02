@@ -474,4 +474,32 @@ mod tests {
         assert_eq!(s.notices(10).unwrap().len(), 1);
         assert!(s.timer(Op::SetLength(0), 0).is_err());
     }
+
+    #[test]
+    fn modes_and_states_are_written_and_read_back_by_name() {
+        for mode in Mode::ALL {
+            assert_eq!(Mode::parse(mode.as_str()), Some(mode));
+        }
+        assert_eq!(
+            Mode::ALL.map(Mode::label),
+            ["カウントダウン", "ストップウォッチ"]
+        );
+        assert_eq!(
+            [Run::Ready, Run::Running, Run::Paused, Run::Done].map(Run::as_str),
+            ["ready", "running", "paused", "done"]
+        );
+    }
+
+    #[test]
+    fn the_countdown_shows_what_is_left_and_the_stopwatch_what_has_passed() {
+        let mut t = Timer::default();
+        t.apply(Op::SetLength(90), 0).unwrap();
+        t.apply(Op::Start, 0).unwrap();
+        assert!(t.running());
+        assert_eq!(t.shown_ms(30_000), 60_000);
+        t.apply(Op::SetMode(Mode::Stopwatch), 30_000).unwrap();
+        assert!(!t.running());
+        t.apply(Op::Start, 30_000).unwrap();
+        assert_eq!(t.shown_ms(45_000), 15_000);
+    }
 }
