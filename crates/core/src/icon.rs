@@ -5,7 +5,6 @@ use crate::{Error, Result, Store};
 
 pub const CUSTOM_PREFIX: &str = "custom-";
 pub const MAX_CUSTOM_ICON_BYTES: usize = 256 * 1024;
-pub const MAX_CUSTOM_ICONS: i64 = 200;
 
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 const HASH_CHARS: usize = 24;
@@ -60,14 +59,6 @@ impl Store {
         check(png)?;
         let name = name_of(png);
         if get(&self.conn, &name)?.is_none() {
-            let count: i64 = self
-                .conn
-                .query_row("SELECT COUNT(*) FROM custom_icons", [], |r| r.get(0))?;
-            if count >= MAX_CUSTOM_ICONS {
-                return Err(Error::Invalid(format!(
-                    "アイコンの画像は {MAX_CUSTOM_ICONS} 個までです"
-                )));
-            }
             put(&self.conn, &name, png)?;
         }
         Ok(name)
@@ -206,6 +197,17 @@ mod tests {
         };
         let store = Store::open(&path).unwrap();
         assert_eq!(store.custom_icon(&name).unwrap(), Some(png(6)));
+    }
+
+    #[test]
+    fn images_can_be_added_past_two_hundred() {
+        let mut store = Store::open_in_memory().unwrap();
+        for n in 0..=200u32 {
+            let mut image = PNG_MAGIC.to_vec();
+            image.extend(n.to_le_bytes());
+            store.add_custom_icon(&image).unwrap();
+        }
+        assert_eq!(store.custom_icons().unwrap().len(), 201);
     }
 
     #[test]
