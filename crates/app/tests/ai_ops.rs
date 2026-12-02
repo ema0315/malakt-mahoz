@@ -1642,3 +1642,57 @@ fn the_ai_opens_a_task_in_the_focused_pane_only(cx: &mut TestAppContext) {
     tool(cx, window, &view, "close_task", json!({})).unwrap();
     assert_eq!(cx.update(|cx| child.read(cx).panel.clone()), None);
 }
+
+#[gpui_kit::test]
+fn the_ai_closes_the_bots_and_shell_windows(cx: &mut TestAppContext) {
+    use malakt_mahoz::PaneMode;
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let session = session(cx);
+    let bots = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
+    let shell = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ShellWindow, cx).unwrap());
+    cx.update(|cx| {
+        let (bots, shell) = (
+            malakt_mahoz::ipc::win_ref(bots, cx),
+            malakt_mahoz::ipc::win_ref(shell, cx),
+        );
+        session.update(cx, |s, cx| {
+            s.set_chat_window(Some(bots), cx);
+            s.set_shell_place(ai::ShellPlace::Window(shell), cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 3);
+
+    tool(
+        cx,
+        window,
+        &view,
+        "set_panels",
+        json!({"shell": false, "chat": false}),
+    )
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(session.read(cx).shell_place, ai::ShellPlace::Closed);
+        assert_eq!(session.read(cx).chat_window, None);
+    });
+    assert_eq!(cx.windows(), vec![window]);
+}
+
+#[gpui_kit::test]
+fn the_ai_saves_a_second_theme_beside_the_first(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    tool(cx, window, &view, "save_theme", json!({"name": "p8rt3wzn"})).unwrap();
+    let saved = tool(cx, window, &view, "save_theme", json!({"name": "h6cv2xqa"})).unwrap();
+    assert_eq!(saved, json!({"saved": "h6cv2xqa"}));
+    let names: Vec<String> = cx.update(|cx| {
+        theme::own_presets(cx)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect()
+    });
+    assert_eq!(names, ["p8rt3wzn", "h6cv2xqa"]);
+}
