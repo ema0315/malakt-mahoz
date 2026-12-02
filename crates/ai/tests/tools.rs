@@ -468,6 +468,7 @@ fn a_bot_is_created_and_remembers_and_forgets_facts() {
             "icon": "bot",
             "color": null,
             "check_in": null,
+            "background": null,
             "main": false,
             "memories": [],
         })
@@ -484,6 +485,18 @@ fn a_bot_is_created_and_remembers_and_forgets_facts() {
         json!({"bot_id": id, "fact": "f5mw2ybh"}),
     );
     assert_eq!(forgotten["memories"], json!([]));
+    let painted = run(
+        &mut store,
+        "update_ai_bot",
+        json!({"id": id, "background": "fade:#8E4EC6,#3e63dd"}),
+    );
+    assert_eq!(painted["background"], "fade:#8e4ec6,#3e63dd");
+    let plain = run(
+        &mut store,
+        "update_ai_bot",
+        json!({"id": id, "background": ""}),
+    );
+    assert_eq!(plain["background"], Value::Null);
 }
 
 #[test]

@@ -80,9 +80,85 @@ pub struct AiBot {
     pub updated_at: i64,
     #[serde(default)]
     pub check_in: Option<String>,
+    #[serde(default)]
+    pub background: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Backdrop {
+    Tint(Option<u32>),
+    Fade(Option<u32>, Option<u32>),
+    Lines(Option<u32>),
+    Image(String),
+}
+
+fn hex(text: &str) -> Option<u32> {
+    let digits = text.trim().strip_prefix('#')?;
+    (digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| u32::from_str_radix(digits, 16).ok())
+        .flatten()
+}
+
+fn one_hue(rest: Option<&str>) -> Option<Option<u32>> {
+    match rest {
+        None => Some(None),
+        Some(text) => hex(text).map(Some),
+    }
+}
+
+impl Backdrop {
+    pub fn parse(text: &str) -> Option<Self> {
+        let (kind, rest) = match text.trim().split_once(':') {
+            Some((kind, rest)) => (kind.trim(), Some(rest.trim())),
+            None => (text.trim(), None),
+        };
+        match kind {
+            "tint" => one_hue(rest).map(Self::Tint),
+            "lines" => one_hue(rest).map(Self::Lines),
+            "fade" => match rest.map(|r| r.split_once(',')) {
+                None => Some(Self::Fade(None, None)),
+                Some(None) => hex(rest?).map(|top| Self::Fade(Some(top), None)),
+                Some(Some((top, bottom))) => Some(Self::Fade(Some(hex(top)?), Some(hex(bottom)?))),
+            },
+            "image" => rest
+                .filter(|name| crate::icon::is_custom(name))
+                .map(|name| Self::Image(name.to_owned())),
+            _ => None,
+        }
+    }
+
+    pub fn key(&self) -> String {
+        let hue = |kind: &str, hue: &Option<u32>| match hue {
+            None => kind.to_owned(),
+            Some(hue) => format!("{kind}:#{hue:06x}"),
+        };
+        match self {
+            Self::Tint(h) => hue("tint", h),
+            Self::Lines(h) => hue("lines", h),
+            Self::Fade(Some(top), Some(bottom)) => format!("fade:#{top:06x},#{bottom:06x}"),
+            Self::Fade(top, _) => hue("fade", top),
+            Self::Image(name) => format!("image:{name}"),
+        }
+    }
 }
 
 impl AiBot {
+    pub fn custom_images(&self) -> Vec<String> {
+        let icon = self
+            .icon
+            .clone()
+            .filter(|icon| crate::icon::is_custom(icon));
+        let behind = match self.backdrop() {
+            Some(Backdrop::Image(name)) => Some(name),
+            _ => None,
+        };
+        icon.into_iter().chain(behind).collect()
+    }
+
+    pub fn backdrop(&self) -> Option<Backdrop> {
+        self.background.as_deref().and_then(Backdrop::parse)
+    }
+
     pub fn icon_name(&self) -> &str {
         self.icon.as_deref().unwrap_or(DEFAULT_BOT_ICON)
     }
@@ -101,10 +177,11 @@ pub struct BotPatch {
     pub motion: Option<Motion>,
     pub memory: Option<String>,
     pub check_in: Option<Option<String>>,
+    pub background: Option<Option<String>>,
 }
 
 const COLUMNS: &str = "id, name, instructions, icon, color, motion, memory, position, \
-                       created_at, updated_at, check_in";
+                       created_at, updated_at, check_in, background";
 
 fn from_row(r: &Row) -> rusqlite::Result<AiBot> {
     let motion: String = r.get(5)?;
@@ -120,6 +197,7 @@ fn from_row(r: &Row) -> rusqlite::Result<AiBot> {
         created_at: r.get(8)?,
         updated_at: r.get(9)?,
         check_in: r.get(10)?,
+        background: r.get(11)?,
     })
 }
 
@@ -162,6 +240,18 @@ fn clean_color(color: Option<&str>) -> Result<Option<String>> {
             "bot の色「{c}」は使えません（{}）",
             crate::model::WORKSPACE_COLORS.join("、")
         ))),
+    }
+}
+
+fn clean_background(background: Option<&str>) -> Result<Option<String>> {
+    match background.map(str::trim).filter(|b| !b.is_empty()) {
+        None => Ok(None),
+        Some(text) => match Backdrop::parse(text) {
+            Some(backdrop) => Ok(Some(backdrop.key())),
+            None => Err(Error::Invalid(format!(
+                "bot の背景「{text}」は使えません（tint、fade、lines、image:追加した画像の名前。色は tint:#rrggbb、fade:#rrggbb,#rrggbb、lines:#rrggbb）"
+            ))),
+        },
     }
 }
 
@@ -211,18 +301,19 @@ pub(crate) fn clean(bot: &AiBot) -> Result<AiBot> {
         color: clean_color(bot.color.as_deref())?,
         memory: clean_memory(&bot.memory)?,
         check_in: clean_check_in(bot.check_in.as_deref())?,
+        background: clean_background(bot.background.as_deref())?,
         ..bot.clone()
     })
 }
 
 pub(crate) fn save(conn: &Connection, bot: &AiBot) -> Result<()> {
     conn.prepare_cached(&format!(
-        "INSERT INTO ai_bots({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+        "INSERT INTO ai_bots({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
          ON CONFLICT(id) DO UPDATE SET name = excluded.name, \
          instructions = excluded.instructions, icon = excluded.icon, color = excluded.color, \
          motion = excluded.motion, memory = excluded.memory, position = excluded.position, \
          created_at = excluded.created_at, updated_at = excluded.updated_at, \
-         check_in = excluded.check_in"
+         check_in = excluded.check_in, background = excluded.background"
     ))?
     .execute(params![
         bot.id,
@@ -235,7 +326,8 @@ pub(crate) fn save(conn: &Connection, bot: &AiBot) -> Result<()> {
         bot.position,
         bot.created_at,
         bot.updated_at,
-        bot.check_in
+        bot.check_in,
+        bot.background
     ])?;
     Ok(())
 }
@@ -304,6 +396,7 @@ impl Store {
             created_at: now,
             updated_at: now,
             check_in: None,
+            background: None,
         };
         save(&self.conn, &bot)?;
         Ok(bot)
@@ -332,6 +425,16 @@ impl Store {
         }
         if let Some(time) = &patch.check_in {
             bot.check_in = clean_check_in(time.as_deref())?;
+        }
+        if let Some(background) = &patch.background {
+            bot.background = clean_background(background.as_deref())?;
+            if let Some(Backdrop::Image(name)) = bot.backdrop() {
+                if self.custom_icon(&name)?.is_none() {
+                    return Err(Error::Invalid(format!(
+                        "bot の背景の画像「{name}」がありません"
+                    )));
+                }
+            }
         }
         if bot == before {
             return Ok(bot);

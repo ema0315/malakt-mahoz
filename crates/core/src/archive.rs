@@ -474,19 +474,16 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
         let limit = crate::icon::MAX_CUSTOM_ICON_BYTES as u64;
         icons.push((icon.to_owned(), read_entry(zip, &entry, limit)?));
     }
-    for b in &ai_bots {
-        let Some(icon) = b.icon.as_deref().filter(|i| crate::icon::is_custom(i)) else {
-            continue;
-        };
-        if icons.iter().any(|(name, _)| name == icon) {
+    for icon in ai_bots.iter().flat_map(|b| b.custom_images()) {
+        if icons.iter().any(|(name, _)| *name == icon) {
             continue;
         }
-        let entry = icon_entry(icon);
+        let entry = icon_entry(&icon);
         if zip.index_for_name(&entry).is_none() {
             continue;
         }
         let limit = crate::icon::MAX_CUSTOM_ICON_BYTES as u64;
-        icons.push((icon.to_owned(), read_entry(zip, &entry, limit)?));
+        icons.push((icon, read_entry(zip, &entry, limit)?));
     }
     let mut data = Data {
         icons,
@@ -789,6 +786,26 @@ mod tests {
         let (_, data) = read(out).unwrap();
         assert_eq!(data.icons.len(), 1);
         assert_eq!(data.icons[0].0, icon);
+    }
+
+    #[test]
+    fn an_image_behind_a_bot_comes_back_from_an_export() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend([5u8; 16]);
+        let image = s.add_custom_icon(&png).unwrap();
+        let bot = s.ai_bots().unwrap().remove(0);
+        let patch = crate::bots::BotPatch {
+            background: Some(Some(format!("image:{image}"))),
+            ..Default::default()
+        };
+        let bot = s.update_ai_bot(&bot.id, &patch).unwrap();
+        let mut out = std::io::Cursor::new(Vec::new());
+        export(&s, &mut out).unwrap();
+        out.set_position(0);
+        let (_, data) = read(out).unwrap();
+        assert_eq!(data.icons, [(image, png)]);
+        assert_eq!(data.ai_bots[0].background, bot.background);
     }
 
     #[test]

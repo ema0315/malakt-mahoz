@@ -4522,6 +4522,63 @@ fn opening_and_closing_a_chat_saves_no_spot(cx: &mut TestAppContext) {
     assert_eq!(saved_spot(cx, &long), None);
 }
 
+fn a_background_shows_only_behind_its_bot(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let (a, b) = (world.a.id.clone(), world.b.id.clone());
+    let (left, right) = two_places(cx, &world, spot);
+    let saved = |cx: &mut TestAppContext, here: &Here, id: &str| {
+        let id = id.to_owned();
+        here.cx(cx).update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .ai_bot(&id)
+                .unwrap()
+                .background
+        })
+    };
+    assert!(!found_here(cx, &left, "ai-backdrop"), "{spot:?}");
+    assert!(!found_here(cx, &right, "ai-backdrop"), "{spot:?}");
+
+    left.cx(cx).update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .update_ai_bot(
+                    &a,
+                    &BotPatch {
+                        background: Some(Some("tint:#8e4ec6".into())),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    assert!(found_here(cx, &left, "ai-backdrop"), "{spot:?}");
+    assert!(!found_here(cx, &right, "ai-backdrop"), "{spot:?}");
+
+    click_here(cx, &right, "ai-empty-face");
+    click_here(cx, &right, ("ai-bot-backdrop", 2usize));
+    assert_eq!(saved(cx, &right, &b).as_deref(), Some("fade"), "{spot:?}");
+    assert_eq!(
+        saved(cx, &left, &a).as_deref(),
+        Some("tint:#8e4ec6"),
+        "{spot:?}"
+    );
+    assert!(found_here(cx, &right, "ai-backdrop"), "{spot:?}");
+
+    click_here(cx, &right, ("ai-bot-backdrop", 0usize));
+    assert_eq!(saved(cx, &right, &b), None, "{spot:?}");
+    assert!(!found_here(cx, &right, "ai-backdrop"), "{spot:?}");
+    assert!(found_here(cx, &left, "ai-backdrop"), "{spot:?}");
+    assert_eq!(read(cx, |s| s.error.clone()), None, "{spot:?}");
+}
+every_place!(
+    every_place_shows_a_background_only_behind_its_bot,
+    a_background_shows_only_behind_its_bot
+);
+
 fn press_here(cx: &mut TestAppContext, here: &Here, key: &str) {
     let mut on = here.cx(cx);
     ui(&mut on, here.window, |window, cx| window.press(key, cx));

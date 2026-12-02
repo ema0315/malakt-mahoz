@@ -554,7 +554,7 @@ op update_artifact(
 @writes
 op delete_artifact(id: string): void;
 
-@doc("AI bot の一覧を返す。bot ごとに名前・インストラクション・アイコン・色・覚えたことの memories がある。ユーザーは bot を選んで話し、選んだ bot のインストラクションに従って答える。main が true の bot がメインの bot。bot を決めていない仕事は、メインの bot がする。bot を決めていない仕事は、タスクの整理、コメントからの更新、定期チェック、繰り返しと定時タスクの AI への指示、bot を選んでいない会話。")
+@doc("AI bot の一覧を返す。bot ごとに名前・インストラクション・アイコン・色・背景・覚えたことの memories がある。ユーザーは bot を選んで話し、選んだ bot のインストラクションに従って答える。main が true の bot がメインの bot。bot を決めていない仕事は、メインの bot がする。bot を決めていない仕事は、タスクの整理、コメントからの更新、定期チェック、繰り返しと定時タスクの AI への指示、bot を選んでいない会話。")
 op list_ai_bots(): void;
 
 @doc("AI bot を追加する。アイコンは set_bot_icon で変える。")
@@ -580,6 +580,9 @@ op update_ai_bot(
 
   @doc("毎日この HH:MM の時刻に、bot が今日のタスクを見て、通知で声をかける。09:00 の形で書く。空文字でやめる")
   check_in?: string,
+
+  @doc("会話の画面の背景。tint は色を薄く敷く、fade は上から下へのグラデーション、lines は斜めの線、image:追加した画像の名前 は画像。tint:#rrggbb、fade:#rrggbb,#rrggbb、lines:#rrggbb で色を決められる。色を書かないと bot の色になる。アイコンや色に合う色を選ぶ。色はアプリがテーマの背景に薄く混ぜて敷くので、ライトでもダークでも文字が読める。空文字で背景なし")
+  background?: string,
 
   @doc("true でこの bot をメインの bot にする。それまでのメインの bot と入れ替わる")
   main?: boolean,

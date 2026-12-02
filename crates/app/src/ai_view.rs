@@ -5331,10 +5331,17 @@ impl AiPane {
         let attached_comments = self.session.read(cx).attached_comments.clone();
         let dropping = self.drop_over;
 
+        let backdrop = (!self.settings_open && self.side.is_none())
+            .then(|| self.session.read(cx).current_bot(cx).ok())
+            .flatten()
+            .and_then(|bot| crate::backdrop::layer(&bot, cx))
+            .map(|layer| layer.id("ai-backdrop").test_support());
         let body = col()
+            .relative()
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .children(backdrop)
             .when(self.settings_open, |d| d.child(self.render_settings(cx)))
             .when_some(self.side.filter(|_| !self.settings_open), |d, side| {
                 d.child(match side {

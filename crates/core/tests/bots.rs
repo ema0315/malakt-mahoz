@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use malakt_core::bots::{
-    AiBot, BotPatch, Motion, MAX_INSTRUCTIONS_CHARS, MAX_MEMORY_CHARS, MAX_NAME_CHARS,
+    AiBot, Backdrop, BotPatch, Motion, MAX_INSTRUCTIONS_CHARS, MAX_MEMORY_CHARS, MAX_NAME_CHARS,
 };
 use malakt_core::Store;
 use serde_json::Value;
@@ -77,6 +77,13 @@ fn single_patches() -> Vec<(&'static str, BotPatch)> {
                 ..Default::default()
             },
         ),
+        (
+            "background",
+            BotPatch {
+                background: Some(Some("fade".into())),
+                ..Default::default()
+            },
+        ),
     ]
 }
 
@@ -92,6 +99,7 @@ fn two_full_bots(store: &mut Store) -> (AiBot, AiBot) {
                 motion: Some(Motion::Bounce),
                 memory: Some("うわりと浮いた時ばか".into()),
                 check_in: Some(Some("08:30".into())),
+                background: Some(Some("tint:#3e63dd".into())),
                 ..Default::default()
             },
         )
@@ -105,6 +113,7 @@ fn two_full_bots(store: &mut Store) -> (AiBot, AiBot) {
                 motion: Some(Motion::Sway),
                 memory: Some("吾輩はここで始め".into()),
                 check_in: Some(Some("18:00".into())),
+                background: Some(Some("lines".into())),
                 ..Default::default()
             },
         )
@@ -151,6 +160,7 @@ fn a_patch_with_nothing_new_writes_nothing() {
         motion: Some(a.motion),
         memory: Some(a.memory.clone()),
         check_in: Some(a.check_in.clone()),
+        background: Some(a.background.clone()),
     };
     std::thread::sleep(std::time::Duration::from_millis(3));
     assert_eq!(store.update_ai_bot(&a.id, &BotPatch::default()).unwrap(), a);
@@ -647,4 +657,60 @@ fn the_main_bot_is_one_choice_that_changes_no_bot() {
     store.delete_ai_bot(&b.id).unwrap();
     assert_eq!(store.main_ai_bot().unwrap(), first);
     assert_eq!(store.ai_bot_or_main(Some(&b.id)).unwrap(), first);
+}
+
+#[test]
+fn a_background_is_saved_in_one_spelling_and_read_back() {
+    let mut store = Store::open_in_memory().unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let mut set = |text: &str| {
+        store
+            .update_ai_bot(
+                &bot.id,
+                &BotPatch {
+                    background: Some(Some(text.into())),
+                    ..Default::default()
+                },
+            )
+            .map(|bot| (bot.background.clone(), bot.backdrop()))
+    };
+    assert_eq!(
+        set(" tint ").unwrap(),
+        (Some("tint".into()), Some(Backdrop::Tint(None)))
+    );
+    assert_eq!(
+        set("fade: #8E4EC6 , #3e63dd").unwrap(),
+        (
+            Some("fade:#8e4ec6,#3e63dd".into()),
+            Some(Backdrop::Fade(Some(0x8e4ec6), Some(0x3e63dd)))
+        )
+    );
+    assert_eq!(
+        set("fade:#8e4ec6").unwrap(),
+        (
+            Some("fade:#8e4ec6".into()),
+            Some(Backdrop::Fade(Some(0x8e4ec6), None))
+        )
+    );
+    assert_eq!(
+        set("lines:#30a46c").unwrap(),
+        (
+            Some("lines:#30a46c".into()),
+            Some(Backdrop::Lines(Some(0x30a46c)))
+        )
+    );
+    assert_eq!(set("").unwrap(), (None, None));
+    let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[7; 16]].concat();
+    let name = store.add_custom_icon(&png).unwrap();
+    let saved = store
+        .update_ai_bot(
+            &bot.id,
+            &BotPatch {
+                background: Some(Some(format!("image:{name}"))),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(saved.backdrop(), Some(Backdrop::Image(name)));
+    assert_eq!(store.ai_bot(&bot.id).unwrap(), saved);
 }

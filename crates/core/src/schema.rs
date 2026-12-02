@@ -525,6 +525,9 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ) STRICT;
     CREATE INDEX artifacts_task ON artifacts(task_id);
     "#,
+    r#"
+    ALTER TABLE ai_bots ADD COLUMN background TEXT;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
