@@ -1,13 +1,5 @@
-//! 文の中の issue と PR の書き方（「issue #3851」「PR #1468」「ha5ppzohjmvae9xd PR #54」
-//! 「ha5ppzohjmvae9xd#2604」「owner/repo#12」「PR #1468 と #1479」）を見つける。
-//!
-//! 画面は、見つけたものをタスクか GitHub のページへのチップにする（`[issue #3851](malakt-mahoz://ref/…)`）。
-
-/// 画面がチップにする、issue と PR のリンクの頭。
 pub const PREFIX: &str = "malakt-mahoz://ref/";
-/// タスクを指すとき: `malakt-mahoz://ref/task/ID`
 pub const TASK: &str = "malakt-mahoz://ref/task/";
-/// タスクがなく、ページを指すとき: `malakt-mahoz://ref/web/https://…`
 pub const WEB: &str = "malakt-mahoz://ref/web/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -16,12 +8,9 @@ pub enum Kind {
     Pull,
 }
 
-/// 文の中の 1 つ。位置はバイト。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ref {
-    /// リポジトリの名前から始めたときの頭。
     pub start: usize,
-    /// リポジトリの名前を除いた頭（「PR #54」の「P」）。名前がリポジトリでなかったときに使う。
     pub bare_start: usize,
     pub end: usize,
     pub owner: Option<String>,
@@ -30,7 +19,6 @@ pub struct Ref {
     pub number: u64,
 }
 
-/// 「#番号」の前に書く言葉と、その種類。英字は大文字小文字を問わない。
 const KEYWORDS: [(&str, Kind); 8] = [
     ("pull request", Kind::Pull),
     ("pull", Kind::Pull),
@@ -42,14 +30,12 @@ const KEYWORDS: [(&str, Kind); 8] = [
     ("イシュー", Kind::Issue),
 ];
 
-/// 前の 1 つから続けて書いた「#番号」（「PR #1468 と #1479」）とみなす、間の文字数。
 const MAX_GAP_CHARS: usize = 6;
 
 fn is_name_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
 }
 
-/// `text[..end]` の終わりにあるリポジトリの名前（`repo` か `owner/repo`）の頭と、owner と repo。
 fn name_before(text: &str, end: usize) -> Option<(usize, Option<String>, String)> {
     let bytes = text.as_bytes();
     let mut s = end;
@@ -74,7 +60,6 @@ fn name_before(text: &str, end: usize) -> Option<(usize, Option<String>, String)
         owner = Some(name.to_owned());
         start = o;
     }
-    // URL やパスの途中、メールアドレスは名前ではない
     if start > 0 && matches!(bytes[start - 1], b'/' | b'@' | b':' | b'#' | b'&') {
         return None;
     }
@@ -88,7 +73,6 @@ fn valid_name(name: &str) -> bool {
         && !name.ends_with('.')
 }
 
-/// `text[..end]` の終わりにある言葉（「PR」「issue」）の頭と種類。前が英数字なら言葉ではない。
 fn keyword_before(text: &str, end: usize) -> Option<(usize, Kind)> {
     let head = &text[..end];
     for (word, kind) in KEYWORDS {
@@ -107,7 +91,6 @@ fn keyword_before(text: &str, end: usize) -> Option<(usize, Kind)> {
     None
 }
 
-/// 文の中の issue と PR を、出てきた順に返す。
 pub fn find(text: &str) -> Vec<Ref> {
     let bytes = text.as_bytes();
     let mut found: Vec<Ref> = Vec::new();
@@ -130,9 +113,7 @@ pub fn find(text: &str) -> Vec<Ref> {
             continue;
         };
         i = end;
-        // repo#12、owner/repo#12
         let glued = hash > 0 && is_name_byte(bytes[hash - 1]);
-        // 「Issue#3」「PR#3」は言葉
         let word_glued = glued
             && keyword_before(text, hash).is_some_and(|(at, _)| {
                 at == 0 || !is_name_byte(bytes[at - 1]) && bytes[at - 1] != b'/'
@@ -154,7 +135,6 @@ pub fn find(text: &str) -> Vec<Ref> {
         if hash > 0 && matches!(bytes[hash - 1], b'&' | b'/' | b':') {
             continue;
         }
-        // PR #12、repo issue #12
         let word_end = if hash > 0 && bytes[hash - 1] == b' ' {
             hash - 1
         } else {
@@ -183,7 +163,6 @@ pub fn find(text: &str) -> Vec<Ref> {
             });
             continue;
         }
-        // 「PR #1468 と #1479」の 2 つ目は、前のものと同じリポジトリと種類
         if let Some(prev) = found.last() {
             let gap = &text[prev.end..hash];
             if gap.chars().count() <= MAX_GAP_CHARS && !gap.contains(['\n', '。', '.', ':', '：'])
@@ -204,7 +183,6 @@ pub fn find(text: &str) -> Vec<Ref> {
     found
 }
 
-/// 2 つのチップの間に書いた区切りだけの文（「、」「,」「・」と空白）。チップを詰めて並べるために、空白 1 つにする。
 pub fn is_separator(text: &str) -> bool {
     !text.is_empty()
         && text
@@ -281,7 +259,6 @@ mod tests {
         );
         let r = &find("owner/repo#12")[0];
         assert_eq!(r.owner.as_deref(), Some("owner"));
-        // 名前を除いた頭は、言葉の頭
         let r = &find("者を the PR #5")[0];
         assert_eq!(&"者を the PR #5"[r.bare_start..r.end], "PR #5");
     }

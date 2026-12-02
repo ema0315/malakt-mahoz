@@ -1,17 +1,9 @@
-//! OS に見せるアプリのアイコンに、プロファイルの印（[`profiles::icon_image`]）を付ける。
-//!
-//! - Windows: ウィンドウのアイコン（タスクバーと Alt+Tab）。プロファイルごとに AppUserModelID が違うので、
-//!   タスクバーのボタンもプロファイルごとに分かれる
-//! - macOS: Dock のアイコン（プロセスごと）
-//! - Linux（X11）: ウィンドウを開くときに渡し（`WindowOptions::icon`）、変えたら `_NET_WM_ICON` を書き直す
-
 use gpui_kit::*;
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use crate::profiles;
 use crate::profiles::Profile;
 
-/// 今のプロファイルの印を、開いているすべてのウィンドウ（と Dock）に付ける。印がなければ、元のアイコンに戻す。
 pub fn apply_all(profile: &Profile, cx: &mut App) {
     #[cfg(target_os = "macos")]
     mac::set_dock(profiles::icon_image(profile, 256).as_ref());
@@ -19,7 +11,6 @@ pub fn apply_all(profile: &Profile, cx: &mut App) {
     {
         let icon = win::remember(profile);
         for window in cx.windows() {
-            // もう閉じたウィンドウには付けない
             let _ = window.update(cx, |_, window, _| win::set(window, icon));
         }
     }
@@ -48,7 +39,6 @@ pub fn apply_all(profile: &Profile, cx: &mut App) {
                 })
                 .collect();
             if let Err(error) = x11::set(&ids, &image) {
-                // ウィンドウのアイコンが変わらないだけ。次に開いたウィンドウには付く
                 eprintln!("{error}");
             }
         }
@@ -56,7 +46,6 @@ pub fn apply_all(profile: &Profile, cx: &mut App) {
     let _ = (profile, &cx);
 }
 
-/// 開いたばかりのウィンドウに、今のプロファイルの印を付ける（Windows）。
 pub fn opened(window: AnyWindowHandle, cx: &mut App) {
     #[cfg(windows)]
     {
@@ -65,7 +54,6 @@ pub fn opened(window: AnyWindowHandle, cx: &mut App) {
             return;
         }
         let icon = win::remember(&profile);
-        // もう閉じたウィンドウには付けない
         let _ = window.update(cx, |_, window, _| win::set(window, icon));
     }
     let _ = (window, cx);
@@ -75,7 +63,6 @@ pub fn opened(window: AnyWindowHandle, cx: &mut App) {
 mod x11 {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-    /// X11 のウィンドウの番号。Wayland なら `None`。
     pub fn id(window: &gpui_kit::Window) -> Option<u32> {
         let handle = HasWindowHandle::window_handle(window).ok()?;
         match handle.as_raw() {
@@ -85,7 +72,6 @@ mod x11 {
         }
     }
 
-    /// ウィンドウのアイコン（`_NET_WM_ICON`）を書き直す。
     pub fn set(windows: &[u32], image: &image::RgbaImage) -> Result<(), String> {
         use x11rb::connection::Connection;
         use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, PropMode};
@@ -132,10 +118,8 @@ mod win {
 
     use crate::profiles::{self, Profile};
 
-    /// 作ったアイコン（の値）と、その元のアイコンと色。印を変えるまで使い続ける。
     static ICON: Mutex<Option<(String, isize)>> = Mutex::new(None);
 
-    /// プロファイルの印のアイコンを作って覚える。印がなければ元のアイコン（0）。
     pub fn remember(profile: &Profile) -> isize {
         let Some(image) = profiles::icon_image(profile, 256) else {
             return 0;
@@ -160,9 +144,7 @@ mod win {
             .pixels()
             .flat_map(|p| [p.0[2], p.0[1], p.0[0], p.0[3]])
             .collect();
-        // 1 行は 16 ビットの倍数にそろえる
         let mask = vec![0u8; (width.div_ceil(16) * 2 * height) as usize];
-        // SAFETY: 渡すバッファは、呼んでいる間だけ生きていればよい（OS が写す）
         unsafe {
             let color = CreateBitmap(
                 width as i32,
@@ -186,7 +168,6 @@ mod win {
                 hbmColor: color,
             };
             let icon = CreateIconIndirect(&info).ok();
-            // アイコンは写しを持つので、元の画像は要らない（消せなくても少し残るだけ）
             let _ = DeleteObject(HGDIOBJ(color.0));
             let _ = DeleteObject(HGDIOBJ(mask.0));
             icon
@@ -201,7 +182,6 @@ mod win {
             return;
         };
         let hwnd = HWND(handle.hwnd.get() as *mut core::ffi::c_void);
-        // SAFETY: `hwnd` は、このウィンドウが開いている間ずっと生きている。メインスレッドで呼ぶ
         unsafe {
             for size in [ICON_BIG, ICON_SMALL] {
                 SendMessageW(
@@ -221,14 +201,12 @@ mod mac {
     use objc2_app_kit::{NSApplication, NSImage};
     use objc2_foundation::NSData;
 
-    /// Dock のアイコンを変える。`None` なら、バンドルのアイコンに戻す。
     pub fn set_dock(image: Option<&image::RgbaImage>) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
         let app = NSApplication::sharedApplication(mtm);
         let Some(image) = image else {
-            // SAFETY: メインスレッドで呼ぶ
             unsafe { app.setApplicationIconImage(None) };
             return;
         };
@@ -240,7 +218,6 @@ mod mac {
         let Some(icon) = NSImage::initWithData(NSImage::alloc(), &data) else {
             return;
         };
-        // SAFETY: メインスレッドで呼ぶ
         unsafe { app.setApplicationIconImage(Some(&icon)) };
     }
 }

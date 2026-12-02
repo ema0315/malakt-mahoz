@@ -1,25 +1,15 @@
-//! メインスレッドの詰まりを測る（`hangs` の機能を付けてビルドしたときだけ）。
-//!
-//! `MALAKT_HANGS=<ファイル>` を付けて起動すると、gpui が記録するメインスレッドの仕事
-//! （タスクの 1 回の実行・入力・ウィンドウの描画・画面への送り出し）を別のスレッドで読み、
-//! 1 秒ごとのまとめと、長くかかった仕事を 1 行ずつ JSON でファイルに書く。別のプロセスのウィンドウは、
-//! ファイルの名前のうしろに `.<プロセスの番号>` を付けたファイルに書く。
-//! かくかくの原因を、推測ではなく実際の時間で探すために使う。
-
 use gpui_kit::profiler::journal::{ForegroundEvent, ForegroundJournalEntry};
 use gpui_kit::App;
 use std::collections::HashMap;
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-/// これより長い仕事は、1 つずつ書き出す。
 const LONG: Duration = Duration::from_millis(4);
 
 pub fn start(cx: &mut App) {
     let Some(mut path) = std::env::var_os("MALAKT_HANGS") else {
         return;
     };
-    // 別のプロセスのウィンドウは、プロセスごとのファイルに書く（親と同じファイルを取り合わない）
     if std::env::var_os(crate::ipc::host::ENV).is_some() {
         path.push(format!(".{}", std::process::id()));
     }
@@ -38,7 +28,6 @@ pub fn start(cx: &mut App) {
             std::thread::sleep(Duration::from_secs(1));
             let drained = collector.collect_unseen();
             let summary = summarize(&drained.entries, origin, drained.lost, &mut file);
-            // 書けなくなったら（ディスクがいっぱいなど）測るのをやめる
             if writeln!(file, "{summary}")
                 .and_then(|()| file.flush())
                 .is_err()
@@ -61,7 +50,6 @@ fn summarize(
     lost: u64,
     out: &mut impl Write,
 ) -> serde_json::Value {
-    // 入れ子の仕事（タスクの中の描画など）を二重に数えないよう、区間を合わせて数える
     let mut spans: Vec<(Instant, Instant)> = Vec::new();
     let mut draws: HashMap<u64, (u32, f64, f64)> = HashMap::new();
     let mut tasks: HashMap<String, (u32, f64, f64)> = HashMap::new();

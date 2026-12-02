@@ -1,11 +1,3 @@
-//! プラグインが足す画面: 設定の項目、タスクの詳細の読むだけの欄、一覧（表）の列。
-//!
-//! - 設定の値はプラグインごとに設定 `plugins.values.<ID>`（JSON）に置き、変えた項目だけを書く。
-//!   コマンド・欄・列・ツールを呼ぶたびに `settings` で渡す
-//! - 欄と列は、データベースが変わるたび（[`Views::gen`]）と、開いているタスクや一覧が変わるたびに、
-//!   別のスレッドで WASM を動かして作り直す。作り直している間は前の中身を出したままにする。
-//!   描くたびに動くので、書き込みの権限があっても読むツールだけを許す
-
 use std::collections::{BTreeMap, HashMap};
 
 use gpui_kit::base::TestSupportExt;
@@ -24,15 +16,12 @@ use crate::press::button;
 use crate::render::{app_icon, col, row};
 use crate::state::{MainView, Nav, SubModal};
 
-/// プラグインの列の幅（拡大率を掛ける前の値）。
 pub const COLUMN_WIDTH: f32 = 110.;
 
-/// プラグイン `id` の設定の値を置く設定のキー。
 pub fn values_key(id: &str) -> String {
     format!("plugins.values.{id}")
 }
 
-/// 保存した設定の値（項目の ID → 値）。保存していなければ空。
 pub fn saved_values(store: &Store, id: &str) -> Result<Value, String> {
     match store.setting(&values_key(id)).map_err(|e| e.to_string())? {
         None => Ok(json!({})),
@@ -43,14 +32,12 @@ pub fn saved_values(store: &Store, id: &str) -> Result<Value, String> {
     }
 }
 
-/// プラグインに渡す設定の値。保存していない項目は最初の値。
 pub fn values(store: &Store, plugin: &Found) -> Result<Value, String> {
     Ok(plugin
         .manifest
         .values(&saved_values(store, &plugin.manifest.id)?))
 }
 
-/// 設定の項目 `key` を `value` にする。ほかの項目は、今保存されているまま。
 pub fn set_value(store: &mut Store, plugin: &Found, key: &str, value: Value) -> Result<(), String> {
     let m = &plugin.manifest;
     let setting = m
@@ -69,51 +56,39 @@ pub fn set_value(store: &mut Store, plugin: &Found, key: &str, value: Value) -> 
         .map_err(|e| e.to_string())
 }
 
-/// 欄 1 つの今の中身。
 #[derive(Default)]
 struct FieldShown {
-    /// 出しているタスク
     task: Option<Id>,
-    /// 最後に作り始めたときのタスクと回
     started: Option<(Id, u64)>,
     running: bool,
-    /// 作った中身。`Ok(None)` は欄を出さない
     value: Option<Result<Option<String>, String>>,
 }
 
-/// 列 1 つの今の中身。
 #[derive(Default)]
 struct ColumnShown {
-    /// 最後に作り始めたときの回と一覧
     started: Option<(u64, usize)>,
     running: bool,
     values: HashMap<Id, String>,
     error: Option<String>,
 }
 
-/// 欄と列の中身。ウィンドウごとに持つ。
 #[derive(Default)]
 pub struct Views {
-    /// データベースを読み直した回。増えたら欄と列を作り直す
     pub gen: u64,
     fields: BTreeMap<(String, String), FieldShown>,
     columns: BTreeMap<(String, String), ColumnShown>,
 }
 
-/// 開いている設定の画面。
 pub struct SettingsEdit {
     pub plugin: String,
-    /// 開いたとき（と、保存したとき）の文字の値。変えた項目だけを保存する
     opened: Value,
     texts: Vec<(String, Entity<InputState>)>,
     _subscriptions: Vec<Subscription>,
 }
 
-/// 一覧に出す列（プラグインの ID、列の ID、見出し、プラグインの名前）。
 pub type ShownColumn = (String, String, String, String);
 
 impl MainView {
-    /// 有効なプラグインの列。
     pub(crate) fn plugin_columns(&self, cx: &App) -> Vec<ShownColumn> {
         if self.nav == Nav::Home {
             return Vec::new();
@@ -137,7 +112,6 @@ impl MainView {
             .collect()
     }
 
-    /// 欄と列の中身を、今のタスクと一覧に合わせる。描く前に呼ぶ。
     pub(crate) fn ensure_plugin_views(&mut self, table: bool, cx: &mut Context<Self>) {
         let plugins = get(cx);
         let task = self.detail.as_ref().map(|d| d.task.id.clone());
@@ -169,7 +143,6 @@ impl MainView {
             for key in fields {
                 let shown = self.plugin_views.fields.entry(key.clone()).or_default();
                 if shown.task.as_ref() != Some(&task) {
-                    // ほかのタスクの中身は出さない
                     shown.task = Some(task.clone());
                     shown.value = None;
                 }
@@ -218,11 +191,9 @@ impl MainView {
                 Ok(result) => result.and_then(|text| malakt_plugins::field_markdown(&text)),
                 Err(_) => Err("プラグインが途中で止まりました".into()),
             };
-            // ウィンドウを閉じたあとなら、出す先がない
             let _ = this.update(cx, |this, cx| {
                 if let Some(shown) = this.plugin_views.fields.get_mut(&key) {
                     shown.running = false;
-                    // 待っている間にほかのタスクを開いていたら、捨てる
                     if shown.task.as_ref() == Some(&task) {
                         shown.value = Some(result);
                     }
@@ -250,7 +221,6 @@ impl MainView {
                 Ok(result) => result.and_then(|text| malakt_plugins::column_values(&text)),
                 Err(_) => Err("プラグインが途中で止まりました".into()),
             };
-            // ウィンドウを閉じたあとなら、出す先がない
             let _ = this.update(cx, |this, cx| this.plugin_column_done(&key, result, cx));
         })
         .detach();
@@ -279,7 +249,6 @@ impl MainView {
                 shown.error = None;
             }
             Err(error) => {
-                // 同じ失敗は、作り直すたびに出し直さない
                 if shown.error.as_ref() != Some(&error) {
                     let (name, title) = title.unwrap_or_default();
                     self.error = Some(
@@ -293,7 +262,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 詳細に出す欄（見出しと、Markdown か失敗の理由）。
     pub fn plugin_fields(&self, cx: &App) -> Vec<(String, Result<String, String>)> {
         let task = self.detail.as_ref().map(|d| &d.task.id);
         let plugins = get(cx);
@@ -317,14 +285,12 @@ impl MainView {
                         p.manifest.name
                     )),
                 )),
-                // 作っている途中か、出さない
                 _ => {}
             }
         }
         out
     }
 
-    /// 表の見出しに足す、プラグインの列。
     pub(crate) fn plugin_heads(&self, cx: &App) -> Vec<AnyElement> {
         let theme = cx.theme();
         self.shown_plugin_columns(cx)
@@ -357,7 +323,6 @@ impl MainView {
             .collect()
     }
 
-    /// 表に出している `ix` 番目のプラグインの列の、タスク `task` のセルの文字。
     pub fn plugin_cell(&self, ix: usize, task: &str, cx: &App) -> Option<String> {
         let (plugin, column, _, _) = self.shown_plugin_columns(cx).into_iter().nth(ix)?;
         self.plugin_views
@@ -366,7 +331,6 @@ impl MainView {
             .and_then(|c| c.values.get(task).cloned())
     }
 
-    /// 表の 1 行に足す、プラグインの列のセル。
     pub(crate) fn plugin_cells(&self, task: &str, cx: &App) -> Vec<AnyElement> {
         (0..self.shown_plugin_columns(cx).len())
             .map(|ix| {
@@ -385,7 +349,6 @@ impl MainView {
             .collect()
     }
 
-    /// 表の追加の行で、プラグインの列の幅だけ空ける。
     pub(crate) fn plugin_blanks(&self, cx: &App) -> Vec<Div> {
         self.shown_plugin_columns(cx)
             .into_iter()
@@ -393,9 +356,6 @@ impl MainView {
             .collect()
     }
 
-    // ---- 設定の画面 ----
-
-    /// プラグインの設定の画面を開く。
     pub fn open_plugin_settings(
         &mut self,
         id: &str,
@@ -439,7 +399,6 @@ impl MainView {
         Ok(())
     }
 
-    /// 設定の項目を 1 つ保存する。
     pub fn set_plugin_setting(
         &mut self,
         id: &str,
@@ -463,7 +422,6 @@ impl MainView {
         saved
     }
 
-    /// 文字の項目を、変えていたら保存する。
     fn save_plugin_text(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(edit) = self.plugin_settings.as_ref() else {
             return;
@@ -486,14 +444,12 @@ impl MainView {
         }
     }
 
-    /// 開いている設定の画面の、文字の項目 `key` の入力欄の中身。
     pub fn plugin_setting_text(&self, key: &str, cx: &App) -> Option<String> {
         let edit = self.plugin_settings.as_ref()?;
         let (_, input) = edit.texts.iter().find(|(k, _)| k == key)?;
         Some(input.read(cx).value().to_string())
     }
 
-    /// 設定の画面を閉じる前に、書いた文字を保存する。
     pub(crate) fn flush_plugin_settings(&mut self, cx: &mut Context<Self>) {
         let keys: Vec<String> = self
             .plugin_settings
@@ -505,7 +461,6 @@ impl MainView {
         }
     }
 
-    /// 設定の画面の中身。
     pub(crate) fn plugin_settings_dialog(&self, cx: &mut Context<Self>) -> (String, Div) {
         let theme = cx.theme().clone();
         let Some(edit) = self.plugin_settings.as_ref() else {
@@ -556,7 +511,6 @@ impl MainView {
                         Switch::new(("plugin-setting-toggle", ix))
                             .checked(on)
                             .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                                // 失敗は画面のエラーに出している
                                 let _ = this.set_plugin_setting(&id, &key, json!(*checked), cx);
                             })),
                         cx,
@@ -581,9 +535,7 @@ impl MainView {
                                     PopupMenuItem::new(option.clone())
                                         .checked(option == picked)
                                         .on_click(move |_, _, cx| {
-                                            // 設定を閉じたあとなら、反映する先がない
                                             let _ = view.update(cx, |this, cx| {
-                                                // 失敗は画面のエラーに出している
                                                 let _ = this.set_plugin_setting(
                                                     &id,
                                                     &key,

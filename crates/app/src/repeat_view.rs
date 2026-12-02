@@ -1,6 +1,3 @@
-//! タスクの詳細の「繰り返し」。押すとその場のメニューで、間隔・曜日・時刻を選ぶ。
-//! 繰り返しがあるときは、回を作ったときに AI に頼むことをその場で書ける。
-
 use crate::press::button;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
@@ -15,10 +12,8 @@ use crate::feel::{self, Lit};
 use crate::render::{app_icon, px, remove_x, row};
 use crate::state::{Detail, Editing, MainView};
 
-/// 次の回を作る時刻のメニューに出す時（0 は日付が変わったとき）。
 const HOURS: [u32; 11] = [0, 6, 7, 8, 9, 10, 12, 13, 15, 17, 18];
 
-/// 間隔のメニューの 1 行の名前（「毎週」「2 週間ごと」）。
 fn every_label(unit: Unit, every: u32) -> String {
     match (unit, every) {
         (Unit::Day, 1) => "毎日".into(),
@@ -29,10 +24,8 @@ fn every_label(unit: Unit, every: u32) -> String {
     }
 }
 
-/// メニューで選んだ決まりを受け取る。`None` は外す。
 pub(crate) type Pick = std::rc::Rc<dyn Fn(Option<Rule>, &mut App)>;
 
-/// メニューの 1 行。押すと決まりを `rule` にする（`None` は外す）。
 fn choose(
     pick: &Pick,
     label: impl Into<SharedString>,
@@ -45,8 +38,6 @@ fn choose(
         .on_click(move |_, _, cx| pick(rule.clone(), cx))
 }
 
-/// 繰り返しの決まりを選ぶメニュー。`none` のときは「なし」も出す。
-/// 決まりがあれば、間隔・曜日・時刻のサブメニューも出す。
 pub(crate) fn repeat_menu(
     mut menu: PopupMenu,
     view: &Pick,
@@ -118,7 +109,6 @@ pub(crate) fn repeat_menu(
                     } else {
                         weekdays.push(day);
                     }
-                    // 曜日は 1 つ以上
                     let rule = (!weekdays.is_empty()).then(|| Rule {
                         weekdays,
                         ..current.clone()
@@ -163,7 +153,6 @@ pub(crate) fn repeat_menu(
 }
 
 impl MainView {
-    /// 詳細の「繰り返し」の値。押すとメニュー。付いていれば、次の回を作る日時を横に出す。
     pub(crate) fn repeat_property(&self, detail: &Detail, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let current = detail.repeat.as_ref().map(|r| r.rule.clone());
@@ -175,7 +164,6 @@ impl MainView {
             .map_or_else(|| "なし".to_owned(), Rule::label);
         let view = cx.entity().downgrade();
         let pick: Pick = std::rc::Rc::new(move |rule, cx| {
-            // ウィンドウを閉じたあとなら、反映する先がない
             let _ = view.update(cx, |this, cx| this.set_repeat(rule, cx));
         });
         let menu = button("task-repeat")
@@ -219,7 +207,6 @@ impl MainView {
             })
     }
 
-    /// 詳細の「AI への指示」。繰り返しがあるときだけ出す。押すとその場で書ける。
     pub(crate) fn repeat_ai_property(
         &self,
         detail: &Detail,
@@ -228,7 +215,6 @@ impl MainView {
         let r = detail.repeat.as_ref()?;
         let theme = cx.theme().clone();
         if self.editing == Some(Editing::RepeatAi) {
-            // Enter かほかの場所を押すと保存、Esc で取り消し
             return Some(
                 div()
                     .flex_1()
@@ -260,7 +246,6 @@ impl MainView {
             );
         }
         Some(
-            // 欄の幅に収め、長い指示は折り返して全部出す
             row()
                 .flex_1()
                 .min_w_0()

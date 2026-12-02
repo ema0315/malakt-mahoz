@@ -1,12 +1,3 @@
-//! 本物の Claude API で、プロンプトキャッシュが効いているかを確かめる。
-//! お金がかかるので、ふだんのテストでは動かさない。
-//!
-//! ```sh
-//! ANTHROPIC_API_KEY=sk-ant-... mise run cache-check
-//! ```
-//!
-//! モデルを変えるときは `MALAKT_CACHE_MODEL=claude-haiku-5-5` のように指定する。
-
 use malakt_ai::provider::{self, Effort, Provider};
 use malakt_ai::wire::{self, Media, Request, Turn, Wire};
 use malakt_ai::{http, tools};
@@ -23,7 +14,6 @@ fn the_second_request_reads_the_cache() {
     let model = std::env::var("MALAKT_CACHE_MODEL")
         .unwrap_or_else(|_| Provider::Claude.default_model().to_owned());
     let endpoint = provider::endpoint(Provider::Claude, &model, &key).unwrap();
-    // アプリが始めた実行と同じ、ツールと最初の指示
     let system = tools::system_prompt("");
     let definitions = tools::definitions();
     let mut turns = vec![Turn::User("「はい」とだけ答えてください。".into())];
@@ -59,7 +49,6 @@ fn the_second_request_reads_the_cache() {
     ));
     let second = send(&turns);
 
-    // 1 時間残るので、少し前に同じものを送っていれば 1 回目から読める
     assert!(
         usage(&first, "cache_creation_input_tokens") + usage(&first, "cache_read_input_tokens") > 0,
         "1 切の憲法法令及び詔勅を排除する: {}",

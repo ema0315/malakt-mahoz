@@ -1,9 +1,3 @@
-//! bot のルーティンの一覧。未所属（どのワークスペースにも入れない）と、ワークスペースごと。
-//!
-//! 「＋」で「新規ルーティン」を足し、その場で名前を書く。行を押すと開き、bot・いつ・指示を
-//! その場で変えられる。名前と指示は Enter かほかの場所を押すと保存し（指示は Shift+Enter で改行）、
-//! Esc で書きかけを捨てて閉じる。▶ は時刻を待たずに 1 回実行する。
-
 use crate::press::button;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
@@ -23,10 +17,8 @@ use crate::feel::{self, Lit};
 use crate::render::app_icon;
 use crate::repeat_view::{repeat_menu, Pick};
 
-/// 開いた行の、項目名の幅。
 const LABEL_WIDTH: Pixels = px(88.);
 
-/// 項目名と値の 1 行。
 fn field(label: &'static str, value: impl IntoElement, cx: &App) -> Div {
     row()
         .gap_2()
@@ -43,7 +35,6 @@ fn field(label: &'static str, value: impl IntoElement, cx: &App) -> Div {
         .child(div().flex_1().min_w_0().flex().child(value))
 }
 
-/// メニューを開く、値を出したボタンの中身。
 fn menu_face(icon: &'static str, text: SharedString, cx: &App) -> Div {
     let muted = cx.theme().muted_foreground;
     row()
@@ -55,7 +46,6 @@ fn menu_face(icon: &'static str, text: SharedString, cx: &App) -> Div {
 }
 
 impl AiSettings {
-    /// ルーティンの一覧で見る場所を変える。`None` は未所属。
     pub fn show_routines(&mut self, scope: Option<String>, cx: &mut Context<Self>) {
         if self.routines_scope != scope {
             self.routines_scope = scope;
@@ -65,7 +55,6 @@ impl AiSettings {
         cx.notify();
     }
 
-    /// データベースを変える。1 回の操作を、元に戻す 1 つの段にする。失敗したら、一覧の下に理由を出す。
     fn write_routines<R>(
         &mut self,
         cx: &mut Context<Self>,
@@ -95,7 +84,6 @@ impl AiSettings {
         crate::db::shared(cx).read(cx).store.routine(id).ok()
     }
 
-    /// 「新規ルーティン」を足して開き、名前を全部選んで書けるようにする。bot は今話している bot。
     pub fn add_routine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_open_routine(cx);
         let scope = self.routines_scope.clone();
@@ -109,7 +97,6 @@ impl AiSettings {
         };
         self.open_routine_now(&made, window, cx);
         let input = self.routine_name.clone();
-        // メニューやボタンからフォーカスが戻ったあとに移す
         cx.defer_in(window, move |this, window, cx| {
             if this.routine_open.is_none() {
                 return;
@@ -131,7 +118,6 @@ impl AiSettings {
         cx.notify();
     }
 
-    /// 行を押した。閉じているなら開き、開いているなら保存して閉じる。
     pub fn toggle_routine(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let same = self.routine_open.as_deref() == Some(id);
         self.save_open_routine(cx);
@@ -150,7 +136,6 @@ impl AiSettings {
         self.save_routine_prompt(cx);
     }
 
-    /// 書いた名前を保存する。空にしたときと変えていないときは、今の名前のまま。
     pub(super) fn save_routine_name(&mut self, cx: &mut Context<Self>) {
         let Some(r) = self
             .routine_open
@@ -195,7 +180,6 @@ impl AiSettings {
         );
     }
 
-    /// Esc。書きかけの名前と指示を捨てて、閉じる。
     pub fn cancel_routine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.routine_open.take() else {
             return;
@@ -224,7 +208,6 @@ impl AiSettings {
         self.write_routines(cx, |s| s.delete_routine(&id));
     }
 
-    /// 時刻を待たずに、今 1 回実行する。書きかけの指示は先に保存する。
     pub fn run_routine_now(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.routine_open.as_deref() == Some(id) {
             self.save_open_routine(cx);
@@ -237,7 +220,6 @@ impl AiSettings {
         cx.notify();
     }
 
-    /// ルーティンの一覧。`picker` のときは、上に場所（未所属かワークスペース）を選ぶボタンを出す。
     pub fn routines_editor(&self, picker: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let store = &crate::db::shared(cx).read(cx).store;
@@ -293,11 +275,9 @@ impl AiSettings {
                     for (id, name, depth) in choices {
                         let settings = settings.clone();
                         let checked = id == scope;
-                        // サブワークスペースは、深さの分だけ下げて出す
                         let label = format!("{}{name}", "　".repeat(depth));
                         menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                             move |_, _, cx| {
-                                // 設定を閉じたあとなら、反映する先がない
                                 let _ = settings.update(cx, |this, cx| {
                                     this.save_open_routine(cx);
                                     this.show_routines(id.clone(), cx)
@@ -369,13 +349,11 @@ impl AiSettings {
         let open = self.routine_open.as_deref() == Some(r.id.as_str());
         let id = r.id.clone();
         let group = SharedString::from(format!("routine-{ix}"));
-        // 名前のところ。開いているときは、同じ大きさ・位置のまま入力欄になる
         let name = if open {
             div()
                 .flex_1()
                 .min_w_0()
                 .ml(px(-8.))
-                // 右は、隣の選択やボタンとの間を空ける
                 .mr_1()
                 .child(
                     Input::new(&self.routine_name)
@@ -438,7 +416,6 @@ impl AiSettings {
             .on_click(cx.listener({
                 let id = id.clone();
                 move |this, _: &ClickEvent, window, cx| {
-                    // 開いている間に名前の欄を押したときは、書き続ける
                     if this.routine_open.as_deref() == Some(id.as_str())
                         && this
                             .routine_name
@@ -452,7 +429,6 @@ impl AiSettings {
                 }
             }))
             .test_support();
-        // 動いているかを文字で出し、メニューで選び直す。スイッチだけでは、色でしか分からない
         let settings = cx.entity().downgrade();
         let enabled = r.enabled;
         let state = button(("routine-state", ix))
@@ -471,7 +447,6 @@ impl AiSettings {
                         menu =
                             menu.item(PopupMenuItem::new(label).checked(on == enabled).on_click(
                                 move |_, _, cx| {
-                                    // 設定を閉じたあとなら、反映する先がない
                                     let _ = settings.update(cx, |this, cx| {
                                         this.patch_routine(
                                             &id,
@@ -488,7 +463,6 @@ impl AiSettings {
                     menu
                 }
             });
-        // 乗せたときと、開いているときだけ見せる
         let quiet = |b: gpui_kit::component::button::Button| {
             b.when(!open, |b| {
                 b.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
@@ -544,7 +518,6 @@ impl AiSettings {
             .when(open, |d| d.bg(theme.accent.opacity(0.4)))
             .child(line)
             .when(open, |d| d.child(self.routine_fields(r, bots, cx)))
-            // Esc は、書きかけを捨てて閉じる。設定のウィンドウは閉じない
             .on_action(
                 cx.listener(|this, _: &crate::Dismiss, window, cx| this.cancel_routine(window, cx)),
             )
@@ -556,7 +529,6 @@ impl AiSettings {
             .into_any_element()
     }
 
-    /// 開いたルーティンの、bot・いつ・指示。
     fn routine_fields(
         &self,
         r: &Routine,
@@ -592,7 +564,6 @@ impl AiSettings {
                             menu = menu.item(
                                 PopupMenuItem::new(name.clone()).checked(checked).on_click(
                                     move |_, _, cx| {
-                                        // 設定を閉じたあとなら、反映する先がない
                                         let _ = settings.update(cx, |this, cx| {
                                             this.patch_routine(
                                                 &id,
@@ -612,11 +583,9 @@ impl AiSettings {
                 }),
         );
 
-        // 使う AI。選ばなければ、その bot の AI で動く
         let pick_ai: super::choice::PickChoice = std::rc::Rc::new({
             let (settings, id) = (settings.clone(), id.clone());
             move |choice, cx: &mut App| {
-                // 設定を閉じたあとなら、反映する先がない
                 let _ = settings.update(cx, |this, cx| {
                     this.session
                         .update(cx, |s, cx| s.set_routine_choice(&id, choice, cx));
@@ -639,7 +608,6 @@ impl AiSettings {
                 let Some(rule) = rule else {
                     return;
                 };
-                // 設定を閉じたあとなら、反映する先がない
                 let _ = settings.update(cx, |this, cx| {
                     this.patch_routine(
                         &id,

@@ -1,15 +1,11 @@
-//! GitHub のリンクの検出と、中身を取りに行くコマンド。
-
 use serde_json::Value;
 
 use crate::shell::Spec;
 
-/// 1 回のメッセージで取りに行くリンクの上限。
 pub const MAX_LINKS: usize = 5;
 
 const HOST: &str = "https://github.com/";
 
-/// リポジトリではない、GitHub のページの先頭の名前。
 const RESERVED: [&str; 14] = [
     "orgs",
     "settings",
@@ -32,11 +28,7 @@ pub enum Kind {
     Repo,
     Issue(u64),
     Pull(u64),
-    /// ブランチやタグなどの名前と、ファイルのパス
-    File {
-        reference: String,
-        path: String,
-    },
+    File { reference: String, path: String },
     Commit(String),
 }
 
@@ -55,7 +47,6 @@ fn is_name(s: &str, extra: &[char]) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || extra.contains(&c))
 }
 
-/// GitHub のリンク 1 つを読む。GitHub のリンクでなければ `None`。
 pub fn parse_link(url: &str) -> Option<Link> {
     let rest = url.strip_prefix(HOST)?;
     let rest = rest.split(['?', '#']).next()?;
@@ -93,13 +84,11 @@ pub fn parse_link(url: &str) -> Option<Link> {
     })
 }
 
-/// 文章の中の GitHub のリンクを、出てきた順に、重複なしで返す（[`MAX_LINKS`] 個まで）。
 pub fn find_links(text: &str) -> Vec<Link> {
     let mut links: Vec<Link> = Vec::new();
     let mut rest = text;
     while let Some(start) = rest.find(HOST) {
         let candidate = &rest[start..];
-        // リンクは ASCII だけ。日本語の文に続けて書かれていても、そこで切る
         let end = candidate
             .find(|c: char| !c.is_ascii_graphic() || "<>\"'()[]{}`".contains(c))
             .unwrap_or(candidate.len());
@@ -114,8 +103,6 @@ pub fn find_links(text: &str) -> Vec<Link> {
     links
 }
 
-/// `gh` にログインしているアカウントの名前を調べるコマンド。上から順に試し、最初に読めたものを使う。
-/// `network` が `false` なら、`gh` の設定を読むだけで、GitHub には通信しない。
 pub fn whoami(network: bool) -> Vec<Spec> {
     whoami_for(network, cfg!(windows))
 }
@@ -123,7 +110,6 @@ pub fn whoami(network: bool) -> Vec<Spec> {
 fn whoami_for(network: bool, windows: bool) -> Vec<Spec> {
     let mut commands = vec!["gh config get user -h github.com"];
     if network {
-        // 環境変数のトークンでログインしていると、設定には名前がない
         commands.push("gh api user --jq .login");
     }
     let mut specs = Vec::new();
@@ -133,7 +119,6 @@ fn whoami_for(network: bool, windows: bool) -> Vec<Spec> {
         spec.env = quiet_env();
         specs.push(spec);
         if windows {
-            // gh を WSL の中にだけ入れている。ログインシェルに PATH を読ませる
             let mut spec = Spec::direct(
                 "wsl.exe",
                 vec!["-e".into(), "sh".into(), "-lc".into(), command.into()],
@@ -145,7 +130,6 @@ fn whoami_for(network: bool, windows: bool) -> Vec<Spec> {
     specs
 }
 
-/// [`whoami`] のコマンドの出力から、アカウントの名前を読む。
 pub fn parse_login(output: &str) -> Option<String> {
     let line = output
         .lines()
@@ -155,14 +139,12 @@ pub fn parse_login(output: &str) -> Option<String> {
     (is_name(line, &[]) && line.len() <= 39).then(|| line.to_owned())
 }
 
-/// ユーザーの GitHub のアカウントを、AI に伝える文。
 pub fn account_note(login: &str) -> String {
     format!(
         "ユーザーの GitHub アカウントは {login} です。GitHub で {login} が担当やレビューを頼まれているものは、ユーザー自身（担当者の「自分」）のものです。"
     )
 }
 
-/// 入力を待って止まらないようにする。
 pub(crate) fn quiet_env() -> Vec<(String, String)> {
     vec![
         ("GH_PROMPT_DISABLED".into(), "1".into()),
@@ -170,10 +152,8 @@ pub(crate) fn quiet_env() -> Vec<(String, String)> {
     ]
 }
 
-/// `gh issue view --json` で受け取る項目。
 const ISSUE_FIELDS: &str =
     "number,title,state,author,body,labels,assignees,milestone,closedAt,url,comments";
-/// `gh pr view --json` で受け取る項目。
 const PULL_FIELDS: &str = "number,title,state,isDraft,author,body,labels,assignees,baseRefName,headRefName,reviewDecision,mergedAt,closedAt,additions,deletions,changedFiles,url,comments,reviews";
 
 impl Link {
@@ -192,12 +172,10 @@ impl Link {
         }
     }
 
-    /// REST API のパスと、Accept に入れる形式。
     fn api(&self) -> (String, &'static str) {
         let base = format!("repos/{}", self.slug());
         match &self.kind {
             Kind::Repo => (base, "application/vnd.github+json"),
-            // プルリクエストも issue として読める
             Kind::Issue(n) | Kind::Pull(n) => {
                 (format!("{base}/issues/{n}"), "application/vnd.github+json")
             }
@@ -212,13 +190,10 @@ impl Link {
         }
     }
 
-    /// `gh` で取りに行くコマンド。シェルを通さず、引数はこちらで組み立てる。
     pub fn gh(&self) -> Spec {
         let slug = self.slug();
         let args: Vec<String> = match &self.kind {
             Kind::Repo => vec!["repo".into(), "view".into(), slug],
-            // `--comments` は、端末でないときはコメントだけを出す（コメントがなければ空になる）。
-            // 題、本文、状態、コメントを必ず取れるように、項目を決めて JSON で受け取る
             Kind::Issue(n) => vec![
                 "issue".into(),
                 "view".into(),
@@ -247,13 +222,11 @@ impl Link {
         spec
     }
 
-    /// `gh` がないときに読む URL と Accept（公開のリポジトリだけ読める）。
     pub fn api_request(&self) -> (String, &'static str) {
         let (path, accept) = self.api();
         (format!("https://api.github.com/{path}"), accept)
     }
 
-    /// API の返事を、AI に渡す文章にする。
     pub fn format_api_response(&self, body: &str) -> String {
         let field = |v: &Value, key: &str| {
             v.get(key)
@@ -283,22 +256,16 @@ impl Link {
     }
 }
 
-/// PR の時刻（所要時間の基準）を読むときに受け取る項目。
 const PR_TIME_FIELDS: &str = "author,createdAt,mergedAt,reviews";
 
-/// PR の時刻（UNIX 時刻、ミリ秒）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PrTimes {
-    /// 作った時
     pub opened: i64,
-    /// 作った人以外が初めてレビューした時（承認・変更の依頼・コメントのどれでも）
     pub reviewed: Option<i64>,
-    /// マージした時
     pub merged: Option<i64>,
 }
 
 impl Link {
-    /// PR の時刻を読むコマンド。PR のリンクでなければ `None`。
     pub fn pr_times_command(&self) -> Option<Spec> {
         let Kind::Pull(n) = self.kind else {
             return None;
@@ -320,7 +287,6 @@ impl Link {
     }
 }
 
-/// [`Link::pr_times_command`] の出力を読む。
 pub fn parse_pr_times(output: &str) -> Result<PrTimes, String> {
     let v: Value = serde_json::from_str(output.trim())
         .map_err(|e| format!("gh の出力を JSON として読めませんでした: {e}"))?;
@@ -348,7 +314,6 @@ pub fn parse_pr_times(output: &str) -> Result<PrTimes, String> {
         .flatten()
     {
         let state = review.get("state").and_then(Value::as_str).unwrap_or("");
-        // 下書きのレビューと、作った人が自分の PR に付けたものは数えない
         if state == "PENDING" || (author.is_some() && login(review) == author) {
             continue;
         }
@@ -411,7 +376,6 @@ mod tests {
                 }
             ))
         );
-        // 一覧のページなどは、リポジトリとして読む
         assert_eq!(parse("o/r/issues"), Some(link("o", "r", Kind::Repo)));
         assert_eq!(parse("o/r/tree/main"), Some(link("o", "r", Kind::Repo)));
     }
@@ -468,7 +432,6 @@ mod tests {
             issue.args,
             ["issue", "view", "3", "-R", "o/r", "--json", ISSUE_FIELDS]
         );
-        // コメントがなくても、題と本文は必ず出る形で取る
         assert!(ISSUE_FIELDS.contains("title") && ISSUE_FIELDS.contains("body"));
         assert!(PULL_FIELDS.contains("title") && PULL_FIELDS.contains("body"));
         assert!(issue
@@ -509,7 +472,6 @@ mod tests {
     fn the_account_is_read_from_the_gh_settings_first() {
         let display =
             |specs: Vec<Spec>| -> Vec<String> { specs.into_iter().map(|s| s.display).collect() };
-        // 通信しないときは、設定を読むだけ
         assert_eq!(
             display(whoami_for(false, false)),
             ["gh config get user -h github.com"]
@@ -521,7 +483,6 @@ mod tests {
                 "gh api user --jq .login"
             ]
         );
-        // Windows では、gh が WSL の中にだけあるときも読む
         let windows = whoami_for(true, true);
         assert_eq!(
             display(windows.clone()),
@@ -593,7 +554,6 @@ mod tests {
             r#"{"full_name":"o/r","description":"説明","default_branch":"main","open_issues_count":2}"#,
         );
         assert!(text.contains("description: 説明") && text.contains("open issues: 2"));
-        // ファイルの中身や、JSON でない返事はそのまま
         assert_eq!(issue.format_api_response("not json"), "not json");
         let file = link(
             "o",
@@ -636,7 +596,6 @@ mod tests {
         assert_eq!(t.opened, at("2026-11-27T01:00:00Z"));
         assert_eq!(t.reviewed, Some(at("2026-11-27T02:00:00Z")));
         assert_eq!(t.merged, Some(at("2026-11-27T05:00:00Z")));
-        // まだのものは None。読めないものはエラー
         let t = parse_pr_times(r#"{"author":{"login":"me"},"createdAt":"2026-11-27T01:00:00Z","mergedAt":null,"reviews":[]}"#).unwrap();
         assert_eq!((t.reviewed, t.merged), (None, None));
         assert!(parse_pr_times("not json").is_err());

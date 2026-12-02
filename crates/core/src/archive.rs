@@ -1,12 +1,3 @@
-//! zip へのエクスポートと、zip からのインポート。
-//!
-//! OS が違っても同じ結果になるように、次を守る。
-//!
-//! - zip の中のファイル名は ASCII だけ。タイトルなどの利用者の文字列をファイル名にしない
-//!   （文字コードの違い、Windows の予約名、パス区切りの違いを避ける）
-//! - 中身は UTF-8（BOM なし）の JSON。文字列は NFC、改行は LF
-//! - 読むときは BOM・CRLF・NFD が混ざっていても受け入れ、正規化して取り込む
-
 use std::io::{Read, Seek, Write};
 use std::path::Path;
 
@@ -21,7 +12,6 @@ use crate::{Error, Result, Store};
 pub const FORMAT: &str = "malakt-mahoz";
 pub const FORMAT_VERSION: u32 = 1;
 
-/// 1 ファイルあたりの上限。壊れた zip や zip 爆弾でメモリを使い切らないため。
 const MAX_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,42 +30,29 @@ pub struct Counts {
     pub tasks: usize,
     pub comments: usize,
     pub changes: usize,
-    /// 古い書き出しにはない。
     #[serde(default)]
     pub attachments: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Data {
-    /// 自分で足したアイコンの画像（名前と PNG）。zip の `icons/<名前>.png` に 1 つずつ入る。
     pub icons: Vec<(String, Vec<u8>)>,
     pub workspaces: Vec<Workspace>,
     pub people: Vec<Person>,
     pub tasks: Vec<Task>,
     pub comments: Vec<Comment>,
     pub changes: Vec<Change>,
-    /// 添付の名前や大きさ。中身は zip の `files/<ハッシュ>` に 1 つずつ入る。
     pub attachments: Vec<Attachment>,
     pub task_defaults: Vec<TaskDefaults>,
-    /// タスクごとの、期限をいつ知らせるかの上書き。
     pub task_alerts: Vec<crate::alert::TaskAlerts>,
-    /// AI のルール（グローバルとワークスペースごと）。
     pub ai_rules: Vec<crate::rules::AiRule>,
-    /// AI bot。
     pub ai_bots: Vec<crate::bots::AiBot>,
-    /// タスクに付けた繰り返し。
     pub repeats: Vec<crate::repeat::Repeat>,
-    /// 定時タスク。
     pub schedules: Vec<crate::schedule::Schedule>,
-    /// 定時タスクの雛形の添付。中身は添付と同じく zip の `files/<ハッシュ>` に入る。
     pub schedule_files: Vec<crate::schedule::ScheduleFile>,
-    /// bot のルーティン。
     pub routines: Vec<crate::routine::Routine>,
-    /// ポモドーロの作業の記録。
     pub work_logs: Vec<crate::pomodoro::WorkLog>,
-    /// アーティファクト（AI bot が作るページ）。
     pub artifacts: Vec<crate::artifact::Artifact>,
-    /// ほかのツールから取り込んだタスクの元（同じものを二度取り込まないため）。
     pub import_origins: Vec<crate::intake::Origin>,
 }
 
@@ -112,7 +89,6 @@ impl Data {
             t.categories.retain(|c| !c.is_empty());
             t.categories.sort_unstable();
             t.categories.dedup();
-            // URL は足した順のまま。同じものは最初の 1 つだけ
             let mut urls: Vec<String> = Vec::new();
             for url in &t.urls {
                 let url = url.trim();
@@ -239,7 +215,6 @@ impl Data {
                 a.task_id
             )));
         }
-        // ハッシュは zip の中のファイル名になるので、16 進 64 桁だけを通す
         let bad_file = |id: &str, size: u64, hash: &str| {
             id.is_empty()
                 || size > MAX_ATTACHMENT_BYTES
@@ -302,7 +277,6 @@ fn file_entry(hash: &str) -> String {
     format!("files/{hash}")
 }
 
-/// すべてのデータを zip に書き出す。
 pub fn export<W: Write + Seek>(store: &Store, out: W) -> Result<Manifest> {
     let data = store.dump()?;
     let manifest = Manifest {
@@ -360,7 +334,6 @@ pub fn export<W: Write + Seek>(store: &Store, out: W) -> Result<Manifest> {
     for (name, png) in &data.icons {
         put(&icon_entry(name), png.clone())?;
     }
-    // 中身は 1 つずつ読んで書く（全部を一度にメモリへ載せない）。同じ中身は 1 回だけ
     let mut written = std::collections::HashSet::new();
     let hashes = data
         .attachments
@@ -376,7 +349,6 @@ pub fn export<W: Write + Seek>(store: &Store, out: W) -> Result<Manifest> {
     Ok(manifest)
 }
 
-/// ファイルに書き出す。途中で失敗しても壊れたファイルを残さないよう、別名で書いてから置き換える。
 pub fn export_to_path(store: &Store, path: impl AsRef<Path>) -> Result<Manifest> {
     let path = path.as_ref();
     let mut tmp = path.as_os_str().to_owned();
@@ -394,12 +366,9 @@ pub fn export_to_path(store: &Store, path: impl AsRef<Path>) -> Result<Manifest>
     result
 }
 
-/// zip を読んで取り込む。ID が同じものは上書きし、ないものは追加する。
-/// 途中で失敗したら何も変えない。
 pub fn import<R: Read + Seek>(store: &mut Store, input: R) -> Result<Manifest> {
     let mut zip = ZipArchive::new(input)?;
     let (manifest, data) = read_zip(&mut zip)?;
-    // 「自分」がまだいないところへの取り込みは復元なので、割り当ての通知は作らない
     let had_self = store.people()?.iter().any(|p| p.is_self);
     let before = store.open_tasks_of_self()?;
     store.merge(&data, &mut |hash| {
@@ -415,8 +384,6 @@ pub fn import_from_path(store: &mut Store, path: impl AsRef<Path>) -> Result<Man
     import(store, std::io::BufReader::new(std::fs::File::open(path)?))
 }
 
-/// このアプリのエクスポートの zip か（中に `manifest.json` がある）。
-/// ほかのツールの zip（Notion のエクスポートなど）と見分けるのに使う。
 pub fn is_export(path: impl AsRef<Path>) -> bool {
     let Ok(file) = std::fs::File::open(path) else {
         return false;
@@ -425,7 +392,6 @@ pub fn is_export(path: impl AsRef<Path>) -> bool {
         .is_ok_and(|zip| zip.index_for_name("manifest.json").is_some())
 }
 
-/// zip を読んで確かめるだけで、取り込まない。
 pub fn read<R: Read + Seek>(input: R) -> Result<(Manifest, Data)> {
     read_zip(&mut ZipArchive::new(input)?)
 }
@@ -440,7 +406,6 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
     if manifest.format_version != FORMAT_VERSION {
         return Err(Error::UnsupportedFormat(manifest.format_version));
     }
-    // あとから足した種類のデータは、古い書き出しにはない
     let attachments = read_optional(zip, "data/attachments.json")?;
     let task_defaults: Vec<TaskDefaults> = read_optional(zip, "data/task_defaults.json")?;
     let task_defaults = task_defaults
@@ -576,7 +541,6 @@ fn read_entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, limit: u64) -
         return Err(Error::Invalid(format!("{name} が大きすぎます")));
     }
     let mut bytes = Vec::with_capacity(entry.size() as usize);
-    // 申告されたサイズが嘘でも、上限までしか読まない。
     entry.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(Error::Invalid(format!("{name} が大きすぎます")));
@@ -589,7 +553,6 @@ mod tests {
     use super::*;
     use crate::TaskDraft;
 
-    /// 作業の場所・担当者・タスク・ルール・繰り返し・定時タスク・添付・期限の通知を 1 つずつ持つデータ。
     fn base() -> Data {
         let mut s = Store::open_in_memory().unwrap();
         let ws = s.create_workspace(None, "場所").unwrap();
@@ -634,7 +597,6 @@ mod tests {
         data
     }
 
-    /// 変えたデータが正しくないと断られること。
     fn rejects(edit: impl FnOnce(&mut Data)) -> bool {
         let mut data = base();
         edit(&mut data);
@@ -747,7 +709,6 @@ mod tests {
         let file = s.add_schedule_file(&made.id, "b.txt", b"def").unwrap();
         let mut zip = std::io::Cursor::new(Vec::new());
         export(&s, &mut zip).unwrap();
-        // 中身のファイルを抜いた zip を作り直す
         zip.set_position(0);
         let mut from = ZipArchive::new(zip).unwrap();
         let mut out = ZipWriter::new(std::io::Cursor::new(Vec::new()));

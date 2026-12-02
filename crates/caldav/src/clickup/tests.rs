@@ -1,5 +1,3 @@
-//! ClickUp との同期のテスト。ClickUp の代わりに、メモリの中のタスクを使う。
-
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
@@ -9,7 +7,6 @@ use crate::testkit::{zone, App};
 
 const LIST: &str = "901";
 
-/// メモリの中の ClickUp。リスト 901。
 struct Fake {
     tasks: BTreeMap<String, Value>,
     calls: Vec<String>,
@@ -30,7 +27,6 @@ const USERS: &[(u64, &str, &str)] = &[
     (8, "g6lrz0o8", ""),
 ];
 
-/// `%XX` を元の文字にする。
 fn unescape(text: &str) -> String {
     let b = text.as_bytes();
     let mut out = Vec::new();
@@ -85,7 +81,6 @@ impl Fake {
         id
     }
 
-    /// 送られた値を、ClickUp が返す形にして入れる。
     fn apply(&self, task: &mut Value, changes: &Value) {
         for (k, v) in changes.as_object().unwrap() {
             match k.as_str() {
@@ -239,9 +234,7 @@ fn app() -> App {
     App::at(&format!("{LIST}/"))
 }
 
-/// 2026-12-01 10:30（+09:00）のミリ秒。
 const DEC1_1030: i64 = 1_796_088_600_000;
-/// 2026-12-02 00:00（+09:00）のミリ秒。
 const DEC2: i64 = 1_796_137_200_000;
 
 #[test]
@@ -337,12 +330,10 @@ fn local_changes_go_to_clickup() {
         .map(|u| u["id"].as_u64().unwrap())
         .collect();
     assert_eq!(ids, [7, 8]);
-    // 工数の単位、タグの大文字、ClickUp にいない担当者はアプリのまま
     let (_, t) = app.task("信義に信頼して");
     assert_eq!(t.estimate.as_deref(), Some("P1D"));
     assert_eq!(t.categories, vec!["Venue"]);
     assert_eq!(t.attendees.len(), 3);
-    // 次の同期では何も送らない
     let before = fake(&mut server).calls.len();
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -372,7 +363,6 @@ fn new_tasks_are_made_and_deleted_tasks_stay_in_clickup() {
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     let tasks = &fake(&mut server).tasks;
-    // アプリで消したものは、サービスには残る
     assert!(tasks.contains_key(&old));
     let made = tasks
         .values()
@@ -387,13 +377,11 @@ fn new_tasks_are_made_and_deleted_tasks_stay_in_clickup() {
     assert_eq!(kid["due_date"], json!(DEC2.to_string()));
     assert_eq!(kid["due_date_time"], json!(false));
     assert_eq!(kid["tags"], json!([{"name": "行為"}]));
-    // 優先度を付けていないタスクは、ClickUp でも付けていない
     assert!(made["priority"].is_null());
     assert_eq!(
         app.task("らす恵沢を確保").1.due.as_deref(),
         Some("2026-12-02")
     );
-    // 次の同期でも取り込まない
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert!(!app.tasks.values().any(|t| t.summary == "ないやうにす"));
@@ -413,7 +401,6 @@ fn clickup_changes_come_in() {
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(app.task("信義に信頼して").1.status, "IN-PROCESS");
-    // ほかのリストへ移したタスクは、ここから消える
     fake(&mut server).tasks.get_mut(&a).unwrap()["list"] = json!({"id": "902"});
     app.sync(&mut server);
     assert!(app.tasks.is_empty());

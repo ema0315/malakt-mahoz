@@ -1,8 +1,3 @@
-//! AI bot の一覧。名前・インストラクション・アイコン（自分の画像も）・色・覚えたことを、その場で変える。
-//!
-//! 「＋」で「新しい bot」を足し、その場で名前を書く。行を押すと開く。
-//! 名前は Enter かほかの場所を押すと、インストラクションはほかの場所を押すと保存し、Esc で書きかけを捨てて閉じる。
-
 use crate::press::button;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
@@ -19,7 +14,6 @@ use crate::bot_look;
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
 
-/// 絞り込んでいないときに、アイコンの先頭に並べるもの。
 const BOT_ICONS: [&str; 16] = [
     "bot",
     "bot-message-square",
@@ -38,15 +32,10 @@ const BOT_ICONS: [&str; 16] = [
     "coffee",
     "flower",
 ];
-/// 毎日の声かけで選べる時刻（毎時ちょうど）。
 const CHECK_IN_HOURS: std::ops::RangeInclusive<u32> = 6..=22;
-/// アイコンを選ぶところに出す数。
 const ICONS_SHOWN: usize = 48;
-/// 一覧の行のアイコンの大きさ。
 const ROW_ICON: Pixels = px(24.);
-/// 開いた bot の、アイコンの見本の大きさ。
 const PREVIEW_ICON: Pixels = px(56.);
-/// 選ぶところのアイコンの大きさ。
 const PICK_ICON: Pixels = px(36.);
 
 fn field_label(text: &'static str, cx: &App) -> Div {
@@ -57,7 +46,6 @@ fn field_label(text: &'static str, cx: &App) -> Div {
 }
 
 impl AiSettings {
-    /// データベースを変える。1 回の操作を、元に戻す 1 つの段にする。
     fn write_bots<R>(
         &mut self,
         cx: &mut Context<Self>,
@@ -87,14 +75,11 @@ impl AiSettings {
         crate::db::shared(cx).read(cx).store.ai_bot(id).ok()
     }
 
-    /// 「新しい bot」を足して開き、名前を全部選んで書けるようにする。
-    /// bot を 1 つ足して開く。足した bot を返す（足せなければ None、失敗は設定の中に出る）。
     pub fn add_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AiBot> {
         self.save_open_bot(cx);
         let bot = self.write_bots(cx, |s| s.create_ai_bot("", ""))?;
         self.open_bot_now(&bot, window, cx);
         let input = self.bot_name.clone();
-        // メニューやボタンからフォーカスが戻ったあとに移す
         cx.defer_in(window, move |this, window, cx| {
             if this.bot_open.is_none() {
                 return;
@@ -107,7 +92,6 @@ impl AiSettings {
         Some(bot)
     }
 
-    /// その bot を開く（AI bot の画面の「bot を編集」から）。
     pub fn open_bot(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.bot_open.as_deref() == Some(id) {
             return;
@@ -130,7 +114,6 @@ impl AiSettings {
         cx.notify();
     }
 
-    /// 行を押した。閉じているなら開き、開いているなら保存して閉じる。
     pub fn toggle_bot(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let same = self.bot_open.as_deref() == Some(id);
         self.save_open_bot(cx);
@@ -149,7 +132,6 @@ impl AiSettings {
         self.save_bot_text(cx);
     }
 
-    /// 書いた名前を保存する。空にしたときと変えていないときは、今の名前のまま。
     pub(super) fn save_bot_name(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.bot_open.clone() else {
             return;
@@ -158,8 +140,6 @@ impl AiSettings {
             return;
         };
         let name = self.bot_name.read(cx).value().trim().to_owned();
-        // 入力欄が読み込んだときのままなら、ユーザーは書き換えていない。AI やほかの画面が
-        // その間に変えた名前を、古い入力欄の中身で上書きしない
         if name.is_empty() || name == bot.name || name == self.bot_loaded.0.trim() {
             return;
         }
@@ -182,8 +162,6 @@ impl AiSettings {
             return;
         };
         let text = self.bot_text.read(cx).value().to_string();
-        // 入力欄が読み込んだときのままなら、ユーザーは書き換えていない。AI やほかの画面が
-        // その間に書いたインストラクションを、古い入力欄の中身（空など）で上書きしない
         if text.trim() == bot.instructions || text.trim() == self.bot_loaded.1.trim() {
             return;
         }
@@ -198,8 +176,6 @@ impl AiSettings {
         );
     }
 
-    /// 開いている bot がほかの場所（AI のツールなど）で書き換えられたら、ユーザーが書きかけて
-    /// いない入力欄を、保存されている中身に読み直す。書きかけの入力欄はそのまま残す。
     pub(super) fn reload_open_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(bot) = self.bot_open.clone().and_then(|id| self.bot(&id, cx)) else {
             return;
@@ -220,7 +196,6 @@ impl AiSettings {
         }
     }
 
-    /// Esc。アイコンを選んでいたらそれを閉じ、そうでなければ書きかけを捨てて bot を閉じる。
     pub fn cancel_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.bot_icons_open {
             self.bot_icons_open = false;
@@ -246,7 +221,6 @@ impl AiSettings {
         self.write_bots(cx, |s| s.update_ai_bot(&id, &patch));
     }
 
-    /// 画像を選んで、その bot のアイコンにする。
     fn add_bot_image(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -258,10 +232,8 @@ impl AiSettings {
         cx.spawn_in(window, async move |this, cx| {
             let paths = match chosen.await {
                 Ok(Ok(Some(paths))) => paths,
-                // 選ばずに閉じた（Err は、選ぶ画面がなくなって答えが来ないとき）
                 Ok(Ok(None)) | Err(_) => return,
                 Ok(Err(error)) => {
-                    // 設定を閉じたあとなら、出す先がない
                     let _ = this.update(cx, |this, cx| {
                         this.bots_error =
                             Some(format!("画像を選ぶ画面を開けませんでした。{error}").into());
@@ -273,13 +245,11 @@ impl AiSettings {
             let Some(path) = paths.first() else {
                 return;
             };
-            // 設定を閉じたあとなら、反映する先がない
             let _ = this.update(cx, |this, cx| this.add_bot_image_file(&id, path, cx));
         })
         .detach();
     }
 
-    /// 画像のファイルを小さくして足し、その bot のアイコンにする。
     pub fn add_bot_image_file(&mut self, id: &str, path: &std::path::Path, cx: &mut Context<Self>) {
         let png = match crate::icons::shrink_file(path) {
             Ok(png) => png,
@@ -302,7 +272,6 @@ impl AiSettings {
         });
     }
 
-    /// メインの bot を決める。bot を決めていない仕事は、この bot がする。
     fn set_main_bot(&mut self, id: &str, cx: &mut Context<Self>) {
         let id = id.to_owned();
         self.write_bots(cx, |s| s.set_main_ai_bot(&id));
@@ -322,7 +291,6 @@ impl AiSettings {
         self.write_bots(cx, |s| s.forget_ai_bot(&id, &fact));
     }
 
-    /// bot の一覧。
     pub fn bots_editor(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let bots = match crate::db::shared(cx).read(cx).store.ai_bots() {
@@ -370,12 +338,10 @@ impl AiSettings {
             .gap_2()
             .child(row().child(div().flex_1()).child(add))
             .child(list.test_support())
-            // アイコンを選ぶところを開いている間は、そこに出す（一覧の下は画面の外になる）
             .when(!self.bot_icons_open, |d| d.children(self.bots_error(cx)))
             .into_any_element()
     }
 
-    /// bot を変えられなかったときのエラー。
     pub fn bots_error(&self, cx: &App) -> Option<AnyElement> {
         let error = self.bots_error.clone()?;
         Some(
@@ -401,7 +367,6 @@ impl AiSettings {
         let open = self.bot_open.as_deref() == Some(bot.id.as_str());
         let id = bot.id.clone();
         let group = SharedString::from(format!("ai-bot-{ix}"));
-        // 名前のところ。開いているときは入力欄になる。アイコンとの間を空け、右の端まで広げる
         let name = if open {
             div()
                 .flex_1()
@@ -459,7 +424,6 @@ impl AiSettings {
             .on_click(cx.listener({
                 let id = id.clone();
                 move |this, _: &ClickEvent, window, cx| {
-                    // 開いている間に名前の欄を押したときは、書き続ける
                     if this.bot_open.as_deref() == Some(id.as_str())
                         && this.bot_name.read(cx).focus_handle(cx).is_focused(window)
                     {
@@ -469,7 +433,6 @@ impl AiSettings {
                 }
             }))
             .test_support();
-        // 最後の 1 つは消せないので、消すボタンを出さない
         let delete = (!single).then(|| {
             feel::gloss(
                 button(("ai-bot-delete", ix))
@@ -477,7 +440,6 @@ impl AiSettings {
                     .tooltip("削除")
                     .ghost()
                     .xsmall()
-                    // 乗せたときと、開いているときだけ見せる
                     .when(!open, |b| {
                         b.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
                     })
@@ -487,11 +449,8 @@ impl AiSettings {
                     })),
             )
         });
-        // メインの bot の星。メインの bot ではいつも見せ、ほかの bot では乗せたときと開いているときに
-        // 見せて、押すとメインにする
         let star = feel::gloss(
             button(("ai-bot-main", ix))
-                // メインは塗った星、ほかは線の星
                 .icon(
                     app_icon(if main { bot_look::MAIN_STAR } else { "star" }).text_color(if main {
                         bot_look::main_gold()
@@ -528,7 +487,6 @@ impl AiSettings {
             .when(open, |d| d.bg(theme.accent.opacity(0.4)))
             .child(line)
             .when(open, |d| d.child(self.bot_body(bot, cx)))
-            // Esc は、書きかけを捨てて bot を閉じる。設定のウィンドウは閉じない
             .on_action(
                 cx.listener(|this, _: &crate::Dismiss, window, cx| this.cancel_bot(window, cx)),
             )
@@ -540,7 +498,6 @@ impl AiSettings {
             .into_any_element()
     }
 
-    /// 開いた bot の中身。インストラクション、アイコンと色、毎日の声かけ、覚えたこと。
     fn bot_body(&self, bot: &AiBot, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let id = bot.id.clone();
@@ -586,7 +543,6 @@ impl AiSettings {
 
         let icons = self.bot_icons_open.then(|| self.icon_picker(bot, cx));
 
-        // 覚えたこと。× で 1 つずつ消せる
         let memories: Vec<String> = bot.memories().map(str::to_owned).collect();
         let mut memory = col().id("ai-bot-memories").gap_1();
         for (ix, fact) in memories.iter().enumerate() {
@@ -605,7 +561,6 @@ impl AiSettings {
             );
         }
 
-        // 毎日の声かけ。押すと時刻を選ぶメニューが開く
         let muted = theme.muted_foreground;
         let shown = match &bot.check_in {
             Some(time) => format!("毎日 {time}"),
@@ -626,7 +581,6 @@ impl AiSettings {
             .pop_menu(move |mut menu, _, _| {
                 let mut options: Vec<Option<String>> = vec![None];
                 options.extend(CHECK_IN_HOURS.map(|h| Some(format!("{h:02}:00"))));
-                // AI などで決めた半端な時刻も、選んだものとして並べる
                 if chosen.is_some() && !options.contains(&chosen) {
                     options.push(chosen.clone());
                 }
@@ -637,7 +591,6 @@ impl AiSettings {
                     menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                         move |_, _, cx| {
                             let time = time.clone();
-                            // 設定を閉じたあとなら、反映する先がない
                             let _ = settings.update(cx, |this, cx| {
                                 this.set_bot(
                                     &id,
@@ -654,14 +607,12 @@ impl AiSettings {
                 menu
             });
 
-        // 使う AI。今話している bot なら、チャットの入力欄の下の選択と同じもの
         let pick_ai: super::choice::PickChoice = std::rc::Rc::new({
             let (settings, id) = (cx.entity().downgrade(), id.clone());
             move |choice, cx: &mut App| {
                 let Some(choice) = choice else {
                     return;
                 };
-                // 設定を閉じたあとなら、反映する先がない
                 let _ = settings.update(cx, |this, cx| {
                     this.session
                         .update(cx, |s, cx| s.set_bot_choice(&id, choice, cx));
@@ -723,7 +674,6 @@ impl AiSettings {
             .into_any_element()
     }
 
-    /// 色を選ぶ行。
     fn color_row(&self, bot: &AiBot, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let id = bot.id.clone();
@@ -771,7 +721,6 @@ impl AiSettings {
         colors
     }
 
-    /// アイコンと色を選ぶところ。空の会話のアイコンを押したときに、その場に出す。
     pub fn bot_looks(&self, bot: &AiBot, cx: &mut Context<Self>) -> AnyElement {
         col()
             .gap_2()
@@ -780,12 +729,10 @@ impl AiSettings {
             .into_any_element()
     }
 
-    /// アイコンを探す欄に、すぐ書けるようにする。
     pub fn focus_icon_search(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.bot_icon_query.update(cx, |s, cx| s.focus(window, cx));
     }
 
-    /// bot の名前を変える。失敗は `bots_error` に出る。
     pub fn rename_bot(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
         self.set_bot(
             id,
@@ -797,7 +744,6 @@ impl AiSettings {
         );
     }
 
-    /// アイコンを探して選ぶところ。自分で足した画像も並べる。
     fn icon_picker(&self, bot: &AiBot, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let query = self.bot_icon_query.read(cx).value().to_string();
@@ -896,7 +842,6 @@ impl AiSettings {
             )
             .children(self.bots_error(cx))
             .child(grid)
-            // 画像は、ここに落としてもアイコンになる
             .drag_over::<ExternalPaths>(crate::render::drop_tint)
             .on_drop(cx.listener({
                 let id = bot.id.clone();

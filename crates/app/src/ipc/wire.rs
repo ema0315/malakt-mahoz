@@ -1,42 +1,38 @@
-//! プロセスの間で送り合うメッセージと、その送り方。
-//!
-//! 1 通は「長さ（4 バイト、リトルエンディアン）＋ JSON」。読み書きはそれぞれ専用のスレッドで行い、
-//! UI スレッドは channel から受け取るだけにする（読み書きで画面を止めない）。
-
 use std::io::{Read, Write};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// 1 通の上限。これより長い長さが届いたら、壊れたつながりとして切る。
 const MAX_FRAME: usize = 256 * 1024 * 1024;
 
-/// プロセスの間のメッセージ。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Msg {
-    /// 子のプロセスが最初に送る。親が渡した合言葉と番号、子のプロセス ID。
-    Hello { token: String, id: u64, pid: u32 },
-    /// 持ち主から写しへ。`key` のものの、変わった項目。
+    Hello {
+        token: String,
+        id: u64,
+        pid: u32,
+    },
     State {
         key: String,
         fields: Map<String, Value>,
     },
-    /// 持ち主から写しへ。項目では表せない知らせ（書きかけの返事が伸びた、など）。
-    Event { key: String, event: Value },
-    /// 持ち主から写しへ。`key` のものがなくなった。
-    Gone { key: String },
-    /// 持ち主から写しへ。今あるものを全部送り終えた（子はここでウィンドウを開く）。
+    Event {
+        key: String,
+        event: Value,
+    },
+    Gone {
+        key: String,
+    },
     Ready,
-    /// 写しから持ち主へ。`key` のものへの操作。
-    Call { key: String, cmd: Value },
-    /// 子から親へ。子のウィンドウの様子。
+    Call {
+        key: String,
+        cmd: Value,
+    },
     Window(Value),
-    /// 親から子へ。子のウィンドウへの頼み（前に出す、閉じる、など）。
     Ask(Value),
 }
 
-/// 1 通を書く。
 pub fn write_msg(out: &mut impl Write, msg: &Msg) -> std::io::Result<()> {
     let body = serde_json::to_vec(msg)?;
     let len =
@@ -46,7 +42,6 @@ pub fn write_msg(out: &mut impl Write, msg: &Msg) -> std::io::Result<()> {
     out.flush()
 }
 
-/// 1 通を読む。つながりが閉じていれば `Ok(None)`。
 pub fn read_msg(input: &mut impl Read) -> std::io::Result<Option<Msg>> {
     let mut len = [0u8; 4];
     match input.read_exact(&mut len) {
@@ -67,29 +62,23 @@ pub fn read_msg(input: &mut impl Read) -> std::io::Result<Option<Msg>> {
         .map_err(std::io::Error::other)
 }
 
-/// 相手へ送る口。何本でも複製できる。送るだけで待たない。
 #[derive(Clone)]
 pub struct Peer {
     out: async_channel::Sender<Msg>,
 }
 
 impl Peer {
-    /// 送る。相手とのつながりがもう切れていれば `false`。
     pub fn send(&self, msg: Msg) -> bool {
         self.out.try_send(msg).is_ok()
     }
 
-    /// つながりが切れているか。
     pub fn is_closed(&self) -> bool {
         self.out.is_closed()
     }
 }
 
-/// 相手から届いたものを受け取る口。つながりが切れると、受け取りが終わる。
 pub struct Inbox(pub async_channel::Receiver<Msg>);
 
-/// 同じプロセスの中でつないだ 2 つの口（片方の送る口と受け取る口、もう片方の送る口と受け取る口）。
-/// テストで、親と子を 1 つのプロセスで動かすのに使う。
 pub fn pair() -> ((Peer, Inbox), (Peer, Inbox)) {
     let (a_tx, a_rx) = async_channel::unbounded();
     let (b_tx, b_rx) = async_channel::unbounded();
@@ -99,10 +88,7 @@ pub fn pair() -> ((Peer, Inbox), (Peer, Inbox)) {
     )
 }
 
-/// TCP のつながりを、読み書きのスレッドにつなぐ。どちらかのスレッドが終わったら（相手が閉じた、
-/// こちらの送る口を全部捨てた）、つながりを閉じる。相手の受け取りも、それで終わる。
 pub fn attach(stream: std::net::TcpStream, name: &str) -> std::io::Result<(Peer, Inbox)> {
-    // 小さなメッセージ（操作、書きかけの返事）をまとめず、すぐ送る
     stream.set_nodelay(true)?;
     let mut reader = stream.try_clone()?;
     let mut writer = stream.try_clone()?;
@@ -119,7 +105,6 @@ pub fn attach(stream: std::net::TcpStream, name: &str) -> std::io::Result<(Peer,
                         break;
                     }
                 }
-                // もう閉じたつながりなら、閉じる失敗は気にしなくてよい
                 let _ = stream.shutdown(std::net::Shutdown::Both);
             }
         })?;
@@ -140,7 +125,6 @@ pub fn attach(stream: std::net::TcpStream, name: &str) -> std::io::Result<(Peer,
                     }
                 }
             }
-            // もう閉じたつながりなら、閉じる失敗は気にしなくてよい
             let _ = stream.shutdown(std::net::Shutdown::Both);
         })?;
     Ok((Peer { out: out_tx }, Inbox(in_rx)))
@@ -217,7 +201,6 @@ mod tests {
             a_in.0.recv_blocking().unwrap(),
             Msg::Gone { key: "x".into() }
         );
-        // 片方が送る口を全部捨てると、つながりが閉じ、もう片方の受け取りも終わる
         drop(a);
         assert!(b_in.0.recv_blocking().is_err());
         assert!(a_in.0.recv_blocking().is_err());

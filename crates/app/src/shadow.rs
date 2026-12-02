@@ -1,22 +1,14 @@
-//! 影。面の高さを 3 段で表し、どの画面も同じ影を使う。
-
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{hsla, px, App, BoxShadow, Styled};
 
-/// 面の高さ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Elevation {
-    /// 背景に置いたカードやボタン。
     Low,
-    /// 少し浮いたもの（選んだタブ、吹き出し）。
     Mid,
-    /// 画面の上に重なるもの（パネル、ダイアログ、メニュー、知らせ、右下のボタン）。
     High,
 }
 
-/// その高さの影。暗い画面では背景に埋もれないよう、濃くする。
 pub fn shadow(level: Elevation, cx: &App) -> Vec<BoxShadow> {
-    // 背景の画像の上の面は透けるので、下に敷いた影が面の中に見えてしまう
     if level == Elevation::Low && crate::theme::backdrop(cx).is_some() {
         return Vec::new();
     }
@@ -34,7 +26,6 @@ pub fn shadow(level: Elevation, cx: &App) -> Vec<BoxShadow> {
     }
 }
 
-/// 要素に高さの影を付ける。
 pub trait Elevate: Styled + Sized {
     fn elevate(mut self, level: Elevation, cx: &App) -> Self {
         self.style().box_shadow = Some(shadow(level, cx));

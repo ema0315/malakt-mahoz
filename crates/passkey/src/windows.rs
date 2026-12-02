@@ -11,11 +11,9 @@ use windows_future::IAsyncOperation;
 use crate::{Failure, Request};
 
 pub fn verify(request: &Request) -> Result<(), Failure> {
-    // このスレッドがすでに別の形で初期化されていても、そのまま呼べる
     let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
     let message = HSTRING::from(format!("{}: {}", request.app, request.action));
     let operation: IAsyncOperation<Outcome> = match request.window {
-        // ウィンドウを渡すと、Windows Hello のダイアログがそのウィンドウの前に出る
         Some(window) => unsafe {
             factory::<UserConsentVerifier, IUserConsentVerifierInterop>()
                 .and_then(|interop| {

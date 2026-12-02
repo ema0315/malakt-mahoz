@@ -19,12 +19,21 @@
 - 手で確かめるときのデータ、GIF・動画・スクリーンショットに映るデータも同じ。
 - docs のスクリーンショットは、映ったランダム英数字の部分にモザイクをかける。
 
+## コードにコメントを書かない
+
+- ソースコード（Rust、API の定義、site の TypeScript・Svelte・CSS、スクリプト、フック、設定のファイル）にコメントを書かない。ドキュメントコメントも、Rust の `#[doc]` も書かない。
+- 意図や振る舞いは、テストの名前と中身で説明する。説明が要るのにテストがなければ、テストを足す。名前で伝わるように、関数・型・定数の名前を付ける。
+- 機能に要る説明文はコメントにしない。API の定義（`api/*.tsp`）のツールと項目の説明は `@doc("…")` で書く（`api/generated/tools.json` に載る）。
+- 設定やビルドの理由のように、テストで確かめられないものは docs/ に書く。
+- `crates/core/tests/no_comments.rs` の `no_source_file_in_the_repository_has_comments` が、リポジトリのファイル（`git ls-files`。まだ足していないファイルも含む）からコメントを探し、見つかれば止める。コミットと push の前の確認（`.githooks/verify`）で走る。
+- 対象外は、ベンダーした外部のコード（`vendor/`）、docs/ と README などの Markdown、ライセンスの文、データのファイル。
+
 ## 主体ごとに操作を 1 つにする
 
 bot・タスク・ワークスペース・会話の一覧・ターミナルは、どこに置いても（タスクの画面の右、ペイン、bots のウィンドウ、そのペイン、別ウィンドウ）同じ部品・同じ関数で同じことができる。「メインのチャット」「右のチャットだけの機能」は作らない（[docs/subjects.md](docs/subjects.md)）。
 
 - 置き場所（`PaneMode`）を機能の分岐に使わない。使ってよい関数は `crates/app/tests/places.rs` の `ALLOWED` だけで、増やすとそのテストで止まる。
-- bot の会話の操作は `AiPane` の「置き場所によらない bot の会話の操作」に書き、`crates/app/tests/bot_state.rs` の `every_place!` で、別のプロセスのウィンドウを含む 5 か所を確かめる。タスク・ワークスペースは `every_task_place!`（`tests/ui.rs`）、ターミナル・ブラウザは `every_shell_place!`（`tests/term.rs`・`tests/browser.rs`）で、別のプロセスのウィンドウを含む 4 か所を確かめる。
+- bot の会話の操作は `AiPane` のメソッドに 1 つずつ書き（会話の入れ物の違いは `holds_own_chat` だけが見る）、`crates/app/tests/bot_state.rs` の `every_place!` で、別のプロセスのウィンドウを含む 5 か所を確かめる。タスク・ワークスペースは `every_task_place!`（`tests/ui.rs`）、ターミナル・ブラウザは `every_shell_place!`（`tests/term.rs`・`tests/browser.rs`）で、別のプロセスのウィンドウを含む 4 か所を確かめる。
 - 機能を足す・作り直す PR では、[機能台帳](docs/features.md) にテストと一緒に書く。機能のコードを変えてテストも台帳も変えないブランチは、push の前に止まる（`.githooks/features`。機能が変わらない変更だけ `MALAKT_FEATURES=ok`）。
 
 ## ドキュメントサイト

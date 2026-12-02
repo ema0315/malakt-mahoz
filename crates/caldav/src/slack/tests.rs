@@ -1,5 +1,3 @@
-//! Slack リストとの同期のテスト。Slack CLI の代わりに、メモリの中のリストを使う。
-
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
@@ -9,7 +7,6 @@ use crate::testkit::App;
 
 const LIST: &str = "F0LIST0001";
 
-/// 列（ID・名前・種類・選択肢）。
 fn schema(with_status: bool) -> Value {
     let mut cols = vec![
         json!({"id": "Col1", "key": "name", "name": "Name", "type": "text", "is_primary_column": true}),
@@ -32,16 +29,13 @@ fn schema(with_status: bool) -> Value {
     Value::Array(cols)
 }
 
-/// メモリの中の Slack。リスト `LIST` だけがある。
 struct Fake {
     with_status: bool,
-    /// 項目の ID から、列の ID と値（`select` などを持つオブジェクト）。
     items: BTreeMap<String, BTreeMap<String, Value>>,
     stamps: BTreeMap<String, u64>,
     calls: Vec<String>,
     clock: u64,
     next: u32,
-    /// 断る呼び出しと理由。
     refuse: Option<(&'static str, &'static str)>,
 }
 
@@ -80,7 +74,6 @@ impl Fake {
         id
     }
 
-    /// 送られた値（`column_id` と値の並び）を入れる。空の配列は値を消す。
     fn set(&mut self, id: &str, cells: &Value) {
         let fields = self.items.get_mut(id).unwrap();
         for c in cells.as_array().unwrap() {
@@ -103,7 +96,6 @@ impl Fake {
         json!({"id": LIST, "name": "権力", "list_metadata": {"schema": schema(self.with_status)}})
     }
 
-    /// Slack が返す形の項目。
     fn item(&self, id: &str) -> Value {
         let cols = schema(self.with_status);
         let fields: Vec<Value> = self.items[id]
@@ -155,7 +147,6 @@ impl Cli for Fake {
             "slackLists.items.list" => {
                 let limit: usize = arg(args, "limit").unwrap().parse().unwrap();
                 let ids: Vec<&String> = self.items.keys().collect();
-                // 2 件ずつ返して、続きを読むことを確かめる
                 let start: usize = arg(args, "cursor").map_or(0, |c| c.parse().unwrap());
                 let take = limit.min(2);
                 let page: Vec<Value> = ids
@@ -211,7 +202,6 @@ impl Cli for Fake {
             },
             _ => json!({"ok": false, "error": "unknown_method"}),
         };
-        // シェルが何か書いても読める
         Ok(format!("warn: profile\n{v}\n"))
     }
 }
@@ -295,7 +285,6 @@ fn items_come_in() {
     let (_, names) = app.task("崇高な理想");
     assert_eq!(names.status, "NEEDS-ACTION");
     assert_eq!(names.priority, 0);
-    // 続きのページも読む
     assert!(
         fake(&mut server)
             .calls
@@ -348,20 +337,17 @@ fn local_changes_go_to_slack() {
         plain(&field(f, &a, "Col8").unwrap()["rich_text"]),
         "ることの"
     );
-    // 時刻、選択肢にないラベル、Slack にいない担当者はアプリのまま
     let (_, t) = app.task("信義に信頼して");
     assert_eq!(t.due.as_deref(), Some("2026-12-01 10:30"));
     assert_eq!(t.categories, vec!["会場", "新規"]);
     assert_eq!(t.attendees.len(), 3);
     assert_eq!(t.status, "COMPLETED");
-    // 次の同期では何も送らない
     let before = fake(&mut server).calls.len();
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert!(!fake(&mut server).calls[before..]
         .iter()
         .any(|c| c.ends_with(".update") || c.ends_with(".create") || c.ends_with(".delete")));
-    // 期限を外すと、Slack でも外れる
     app.task("信義に信頼して").1.due = None;
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -388,7 +374,6 @@ fn new_items_are_made_and_deleted_items_stay_in_slack() {
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     let f = fake(&mut server);
-    // アプリで消したものは、サービスには残る
     assert!(f.items.contains_key(&old));
     let (id, _) = f
         .items
@@ -405,7 +390,6 @@ fn new_items_are_made_and_deleted_items_stay_in_slack() {
         json!(["2026-12-02"])
     );
     assert_eq!(field(f, &id, "Col3").unwrap()["user"], json!(["U1"]));
-    // 優先度を付けていないタスクは、Slack でも付けていない
     assert!(field(f, &id, "Col6").is_none());
     let (_, t) = app.task("生存を保持しよ");
     assert_eq!(t.status, "IN-PROCESS");
@@ -414,7 +398,6 @@ fn new_items_are_made_and_deleted_items_stay_in_slack() {
         .as_deref()
         .unwrap()
         .ends_with(&format!("?record_id={id}")));
-    // 次の同期でも取り込まない
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert!(!app.tasks.values().any(|t| t.summary == "ないやうにす"));
@@ -436,7 +419,6 @@ fn slack_changes_come_in() {
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     let (_, t) = app.task("と決意し 500 念願し");
     assert_eq!(t.priority, 2);
-    // Slack で消した項目は、アプリからも消える
     fake(&mut server).items.remove(&a);
     app.sync(&mut server);
     assert!(app.tasks.is_empty());
@@ -492,7 +474,6 @@ fn lists_are_found_from_the_urls() {
     assert_eq!(found.calendars.len(), 1);
     assert_eq!(found.calendars[0].href, format!("{LIST}/"));
     assert_eq!(found.calendars[0].name, "権力");
-    // ないリストは、何が読めなかったかを出す
     let e = discover(&account_url(&["F0NOTHERE1".to_owned()]), Fake::new(true)).unwrap_err();
     assert!(
         e.contains("F0NOTHERE1") && e.contains("list_not_found"),
@@ -512,9 +493,7 @@ fn refusals_say_what_is_missing() {
     let out = app.sync(&mut server);
     assert_eq!(out.errors.len(), 1);
     assert!(out.errors[0].contains("missing_scope"), "{:?}", out.errors);
-    // アプリの変更は残る
     assert_eq!(app.task("信義に信頼して").1.summary, "信義に信頼して");
-    // Slack CLI を入れていなければ、呼べないと出る
     let e = Missing.call("auth.test", &[]).unwrap_err();
     assert!(e.contains("Slack CLI"));
 }

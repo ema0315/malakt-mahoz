@@ -1,18 +1,3 @@
-//! ChatGPT のアカウントでのサインイン（OpenAI の「Sign in with ChatGPT」の、オープンソースの
-//! アプリ向けの流れ）。API キーの代わりに、ユーザーの ChatGPT のプランで AI を呼ぶ。
-//!
-//! 仕様: <https://developers.openai.com/siwc/token-sharing-open-source>
-//!
-//! - 最初のサインインは `client_id=dynamic_agent_client` で始め、OpenAI が返す `client_id` を保存して、
-//!   次からはそれを使う。クライアントの秘密もパートナーの API キーも要らない
-//! - ブラウザからの戻り先は `http://127.0.0.1:<port>/auth/callback`（PKCE の S256）
-//! - 呼び出しは `https://api.openai.com/v1/responses`（`store: false`、`stream: true`）
-//! - アクセストークンは 1 時間、リフレッシュトークンは 30 日で、更新のたびに新しいものに替わる
-//!
-//! OS のキーチェーンには、小さな値（ホストの ID、発行された client_id、メールアドレス、
-//! リフレッシュトークン）だけを入れる。Windows の資格情報マネージャーは 1 つ 2560 バイトまでしか
-//! 入らないため。アクセストークンはメモリの中だけに持ち、起動し直したら更新して取り直す。
-
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -32,58 +17,38 @@ use crate::wire::Wire;
 pub const ISSUER: &str = "https://auth.openai.com";
 pub const AUTHORIZE_URL: &str = "https://auth.openai.com/api/accounts/authorize";
 pub const TOKEN_URL: &str = "https://auth.openai.com/api/accounts/oauth/token";
-/// サインアウトで使う `revocation_endpoint` が書いてある所。
 pub const DISCOVERY_URL: &str = "https://auth.openai.com/.well-known/openid-configuration";
-/// トークンを使う先（`resource`）。
 pub const RESOURCE: &str = "https://api.openai.com/v1";
 pub const RESPONSES_URL: &str = "https://api.openai.com/v1/responses";
 pub const MODELS_URL: &str = "https://api.openai.com/v1/models";
-/// ChatGPT の使用量の画面。上限に達したときに案内する。
 pub const USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 
-/// 最初の登録の入口。保存する client_id ではない。
 const REGISTER_CLIENT: &str = "dynamic_agent_client";
 const SCOPE: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
-/// ChatGPT のプランで呼んでよいという許可。ID トークンだけでは使えない。
 const PLAN_SCOPE: &str = "chatgpt.tokens.use.direct";
-/// 同意の画面に出す、このアプリの名前。
 pub const AGENT_NAME: &str = "Malakt Mahoz";
-/// 戻り先のポート。使われていれば、空いているポートにする（変えてよいのはポートだけ）。
 const PORT: u16 = 1455;
 const CALLBACK_PATH: &str = "/auth/callback";
-/// ブラウザでのサインインを待つ長さ。
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-/// アクセストークンは、切れるこの秒数前に更新する。
 const REFRESH_MARGIN: u64 = 120;
-/// AI に渡すツールをまとめる名前空間（ChatGPT のプランの呼び出しでは、ツールを名前空間に入れる）。
 pub const NAMESPACE: &str = "malakt";
 
-/// キーチェーンでの名前。
 const ENTRY: &str = "chatgpt-account";
 const WHAT: &str = "ChatGPT のサインイン";
-/// [`Account::secret`] の目印。API キーとは混ざらない（API キーは `{` で始まらない）。
 const SECRET_MARK: &str = "malakt-chatgpt";
 
-/// フォームの POST。返事の HTTP の状態と、JSON の本文（空なら `Null`）を返す。
-/// `Err` は、つながらなかったときだけ。
 pub type FormFn = dyn Fn(&str, &[(&str, String)]) -> Result<(u16, Value), String> + Send + Sync;
-/// 文字列の GET（[`crate::http::get_text`] と同じ形）。
 pub type GetFn = dyn Fn(&str, &[(&'static str, String)]) -> Result<String, String> + Send + Sync;
 
-/// キーチェーンに入れる、ChatGPT のアカウント。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
-    /// この PC の ID（`urn:uuid:…`）。同じ PC では、サインインし直しても同じものを送る。
     pub host_id: String,
-    /// 最初の登録で発行された client_id。サインアウトしても残し、次のサインインで使う。
     pub client_id: Option<String>,
     pub email: Option<String>,
-    /// サインアウトしたら消す。
     pub refresh_token: Option<String>,
 }
 
 impl Account {
-    /// この PC の新しい ID を持つ、サインインしていないアカウント。
     pub fn for_this_pc() -> Self {
         Self {
             host_id: new_host_id(),
@@ -116,7 +81,6 @@ impl Account {
         })
     }
 
-    /// キーの代わりに持ち回る文字列（[`crate::keys::lookup`] が返す）。トークンは入れない。
     pub fn secret(&self) -> String {
         json!({
             SECRET_MARK: true,
@@ -126,7 +90,6 @@ impl Account {
         .to_string()
     }
 
-    /// [`Account::secret`] から読む。API キーなら `None`。
     pub fn from_secret(secret: &str) -> Option<Self> {
         if !secret.starts_with('{') {
             return None;
@@ -160,10 +123,8 @@ impl Account {
     }
 }
 
-/// サインインを待つのをやめたときの `Err`。
 pub const CANCELED: &str = "サインインをキャンセルしました";
 
-/// サインインし直さないと使えなくなったときの文。
 pub const SIGNED_OUT: &str =
     "ChatGPT のサインインが切れました。設定の「ChatGPT アカウント」でもう一度サインインしてください。";
 
@@ -176,7 +137,6 @@ fn now() -> u64 {
 
 fn random_bytes<const N: usize>() -> [u8; N] {
     let mut bytes = [0u8; N];
-    // OS の乱数が使えない PC では、そもそもアプリが動かない（TLS も使えない）
     getrandom::fill(&mut bytes).expect("OS の乱数を読めません");
     bytes
 }
@@ -185,7 +145,6 @@ fn random_text() -> String {
     URL_SAFE_NO_PAD.encode(random_bytes::<32>())
 }
 
-/// UUID の版 4 を `urn:uuid:…` の形で。
 fn new_host_id() -> String {
     let mut b = random_bytes::<16>();
     b[6] = (b[6] & 0x0f) | 0x40;
@@ -201,7 +160,6 @@ fn new_host_id() -> String {
     )
 }
 
-/// PKCE の `code_challenge`（S256）。
 fn challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
@@ -219,7 +177,6 @@ fn encode(text: &str) -> String {
     out
 }
 
-/// フォームや URL の問い合わせの形にする。
 pub fn form_encode(pairs: &[(&str, String)]) -> String {
     pairs
         .iter()
@@ -263,18 +220,12 @@ fn parse_query(query: &str) -> HashMap<String, String> {
         .collect()
 }
 
-/// JWT の中身（2 つ目の部分）を読む。署名は見ない（[`check_id_token`] を参照）。
 fn jwt_claims(token: &str) -> Option<Value> {
     let payload = token.split('.').nth(1)?;
     let bytes = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
-/// ID トークンを確かめて、メールアドレスを返す。
-///
-/// トークンはトークンの窓口から TLS で直接受け取ったものなので、署名の代わりに TLS の
-/// サーバーの確認で発行元を確かめる（OpenID Connect Core 1.0 の 3.1.3.7 の 6）。
-/// 発行元・宛先・期限・nonce は、ここで確かめる。
 fn check_id_token(token: &str, client_id: &str, nonce: &str) -> Result<Option<String>, String> {
     let claims = jwt_claims(token).ok_or("ChatGPT の ID トークンを読めませんでした")?;
     if claims.get("iss").and_then(Value::as_str) != Some(ISSUER) {
@@ -320,7 +271,6 @@ fn oauth_error(body: &Value) -> (String, String) {
     (code, detail)
 }
 
-/// リフレッシュトークンがもう使えないことを示すエラー。サインインし直す。
 const DEAD_REFRESH: [&str; 6] = [
     "invalid_grant",
     "invalid_refresh_token",
@@ -330,9 +280,7 @@ const DEAD_REFRESH: [&str; 6] = [
     "refresh_token_reused",
 ];
 
-/// メモリの中だけに持つアクセストークン（client_id → トークンと切れる時刻）。
 static TOKENS: Mutex<Option<HashMap<String, (String, u64)>>> = Mutex::new(None);
-/// 更新は 1 つずつ（リフレッシュトークンは 1 回しか使えない）。
 static REFRESH: Mutex<()> = Mutex::new(());
 
 fn tokens() -> MutexGuard<'static, Option<HashMap<String, (String, u64)>>> {
@@ -360,10 +308,8 @@ fn cached(client_id: &str) -> Option<String> {
         .map(|(token, _)| token.clone())
 }
 
-/// 使えるアクセストークンを返す。切れそうなら、リフレッシュトークンで更新して保存し直す。
 pub fn access_token(store: &dyn KeyStore, form: &FormFn) -> Result<String, String> {
     let _one = REFRESH.lock().unwrap_or_else(|e| e.into_inner());
-    // 更新したリフレッシュトークンはキーチェーンにあるので、毎回そこから読む
     let mut account = Account::load(store)?.filter(Account::signed_in).ok_or(
         "ChatGPT にサインインしていません。設定の「ChatGPT アカウント」でサインインしてください。",
     )?;
@@ -388,7 +334,6 @@ pub fn access_token(store: &dyn KeyStore, form: &FormFn) -> Result<String, Strin
     if !(200..300).contains(&status) {
         let (code, detail) = oauth_error(&body);
         if DEAD_REFRESH.contains(&code.as_str()) || code == "invalid_client" {
-            // もう使えないトークンは消す。登録（client_id）が使えないときは、登録からやり直す
             account.refresh_token = None;
             if code == "invalid_client" {
                 account.client_id = None;
@@ -420,7 +365,6 @@ pub fn access_token(store: &dyn KeyStore, form: &FormFn) -> Result<String, Strin
     Ok(access)
 }
 
-/// ChatGPT のプランでの送り先。
 pub fn endpoint(access_token: &str) -> Endpoint {
     Endpoint {
         wire: Wire::Responses,
@@ -432,7 +376,6 @@ pub fn endpoint(access_token: &str) -> Endpoint {
     }
 }
 
-/// ChatGPT のプランで使えるモデル（ID と表示名）。
 pub fn models(access_token: &str, get: &GetFn) -> Result<Vec<(String, Option<String>)>, String> {
     let text = get(
         MODELS_URL,
@@ -462,7 +405,6 @@ fn parse_models(value: &Value) -> Result<Vec<(String, Option<String>)>, String> 
         .collect())
 }
 
-/// ChatGPT のプランの呼び出しが返したエラーの `code` を、読める文にする。知らない `code` なら `None`。
 pub fn error_text(code: &str, param: Option<&str>) -> Option<String> {
     Some(match code {
         "subscription_sharing_usage_limit_exceeded" => {
@@ -488,7 +430,6 @@ pub fn error_text(code: &str, param: Option<&str>) -> Option<String> {
     })
 }
 
-/// ブラウザでのサインインの途中。[`SignIn::begin`] で戻り先を開けてから、ブラウザで [`SignIn::url`] を開く。
 pub struct SignIn {
     listener: TcpListener,
     account: Account,
@@ -496,11 +437,9 @@ pub struct SignIn {
     state: String,
     nonce: String,
     verifier: String,
-    /// ブラウザで開く URL。
     pub url: String,
 }
 
-/// ブラウザから戻ってきた中身。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Callback {
     code: String,
@@ -508,12 +447,10 @@ pub struct Callback {
 }
 
 impl SignIn {
-    /// 戻り先を開けて、サインインの URL を作る。保存済みの登録があれば、それを使う。
     pub fn begin(store: &dyn KeyStore) -> Result<Self, String> {
         let account = match Account::load(store)? {
             Some(account) => account,
             None => {
-                // 同じ PC では、いつも同じ ID を送る
                 let account = Account::for_this_pc();
                 account.save(store)?;
                 account
@@ -566,7 +503,6 @@ impl SignIn {
         })
     }
 
-    /// ブラウザが戻ってくるのを待つ。`cancel` が立つか、`timeout` を過ぎたら止める。
     pub fn wait(&self, cancel: &AtomicBool, timeout: Duration) -> Result<Callback, String> {
         self.listener
             .set_nonblocking(true)
@@ -593,16 +529,12 @@ impl SignIn {
         }
     }
 
-    /// 1 つのリクエストに答える。戻り先でなければ `None`（待ち続ける）。
     fn answer(&self, mut stream: TcpStream) -> Option<Result<Callback, String>> {
-        // 受け取ったつなぎは、ふつうの（待つ）読み書きにする
         stream.set_nonblocking(false).ok()?;
         stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
         let mut line = String::new();
         let mut reader = BufReader::new(&stream);
         reader.read_line(&mut line).ok()?;
-        // ヘッダーを空行まで読んでから答える。読み残したまま閉じると、送っている途中の
-        // ブラウザにはつなぎが切られた（RST）ように見え、返した文が届かない
         let mut header = String::new();
         while reader.read_line(&mut header).ok()? > 0 && !header.trim().is_empty() {
             header.clear();
@@ -611,7 +543,6 @@ impl SignIn {
         let target = line.split_whitespace().nth(1).unwrap_or_default();
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         if path != CALLBACK_PATH {
-            // ブラウザが favicon などを取りに来ても、待ち続ける。返せなくても困らない
             let _ = stream.write_all(
                 b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
             );
@@ -630,7 +561,6 @@ impl SignIn {
              <body style=\"font-family:sans-serif;padding:48px\"><p>{}</p></body>",
             page.replace('&', "&amp;").replace('<', "&lt;")
         );
-        // ブラウザに出す文が届かなくても、サインインの結果は変わらない
         let _ = write!(
             stream,
             "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{html}",
@@ -640,7 +570,6 @@ impl SignIn {
     }
 
     fn read_callback(&self, query: &HashMap<String, String>) -> Result<Callback, String> {
-        // state が違えば、ほかのだれかの戻りなので何も使わない
         if query.get("state") != Some(&self.state) {
             return Err("サインインの戻りが、このサインインのものではありません。もう一度サインインしてください。".into());
         }
@@ -666,7 +595,6 @@ impl SignIn {
         })
     }
 
-    /// 受け取った code をトークンに替えて、アカウントを保存する。
     pub fn finish(
         self,
         callback: Callback,
@@ -736,10 +664,6 @@ impl SignIn {
     }
 }
 
-/// サインアウトする。ChatGPT の側でトークンを無効にしてから、キーチェーンのトークンを消す。
-/// 登録（client_id）とこの PC の ID は、次のサインインのために残す。
-///
-/// ChatGPT の側で無効にできなかったときも、手元のトークンは消して、そのことを `Err` で返す。
 pub fn sign_out(store: &dyn KeyStore, form: &FormFn, get: &GetFn) -> Result<(), String> {
     let _one = REFRESH.lock().unwrap_or_else(|e| e.into_inner());
     let Some(mut account) = Account::load(store)? else {
@@ -815,7 +739,6 @@ mod tests {
 
     #[test]
     fn pkce_uses_s256() {
-        // base64url(SHA-256(verifier))、= なし
         assert_eq!(
             challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r7wW1gXrFWFrcM"),
             "fdAuNR2jo16SMGm2HQfy2Bgso2xrfPCd2eFpk_94Iso"
@@ -899,10 +822,8 @@ mod tests {
         assert_eq!(error_text("rate_limit_exceeded", None), None);
     }
 
-    /// 送ったフォーム（URL と、名前と値）。
     type Sent = (String, Vec<(String, String)>);
 
-    /// フォームの POST の台本。受け取ったものを残す。
     struct Script {
         replies: Mutex<Vec<(u16, Value)>>,
         sent: Mutex<Vec<Sent>>,
@@ -972,7 +893,6 @@ mod tests {
         assert!(query["redirect_uri"].starts_with("http://127.0.0.1:"));
         let host = query["ext_agent_host_id"].clone();
 
-        // ブラウザが戻ってくる（ほかのパスは無視して待ち続ける）
         let redirect = redirect_of(&sign_in);
         let state = query["state"].clone();
         let nonce = query["nonce"].clone();
@@ -1004,14 +924,12 @@ mod tests {
         let saved = Account::load(&keys).unwrap().unwrap();
         assert!(saved.signed_in());
         assert_eq!(saved.host_id, host);
-        // アクセストークンはキーチェーンに入れない
         assert!(!keys.read(ENTRY, "").unwrap().unwrap().contains("at_1"));
         assert_eq!(
             access_token(&keys, &*Script::new(vec![]).form()).unwrap(),
             "at_1"
         );
 
-        // 2 回目は、発行された client_id と同じ PC の ID で始める
         let again = SignIn::begin(&keys).unwrap();
         let query = query_of(&again);
         assert_eq!(query["client_id"], "oaiapp_9");
@@ -1058,7 +976,6 @@ mod tests {
         let sign_in = SignIn::begin(&keys).unwrap();
         let redirect = redirect_of(&sign_in);
         let browser = std::thread::spawn(move || {
-            // ヘッダーが遅れて届いても、戻り先は読み終えてから答える
             let rest = redirect.strip_prefix("http://").unwrap();
             let (host, _) = rest.split_once('/').unwrap();
             let mut stream = TcpStream::connect(host).unwrap();
@@ -1118,7 +1035,6 @@ mod tests {
                 .as_deref(),
             Some("rt_new")
         );
-        // 切れるまでは、更新しない
         assert_eq!(
             access_token(&keys, &*Script::new(vec![]).form()).unwrap(),
             "at_new"
@@ -1139,7 +1055,6 @@ mod tests {
         assert!(!account.signed_in());
         assert_eq!(account.client_id.as_deref(), Some("oaiapp_dead"));
 
-        // 一時的な失敗では、サインインを消さない
         signed_in(&keys, "oaiapp_dead");
         let script = Script::new(vec![(503, json!({"detail": "busy"}))]);
         assert!(access_token(&keys, &*script.form())
@@ -1171,7 +1086,6 @@ mod tests {
         assert!(!account.signed_in());
         assert_eq!(account.client_id.as_deref(), Some("oaiapp_out"));
 
-        // ChatGPT の側で外せなくても、手元のトークンは消す
         signed_in(&keys, "oaiapp_out");
         let broken: Box<GetFn> = Box::new(|_, _| Err("てその権威は国".into()));
         let error = sign_out(&keys, &*Script::new(vec![]).form(), &*broken).unwrap_err();

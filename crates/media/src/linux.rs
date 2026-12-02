@@ -1,5 +1,3 @@
-//! MPRIS（D-Bus）。
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -12,10 +10,8 @@ const PREFIX: &str = "org.mpris.MediaPlayer2.";
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 
-/// 最後に止めたプレイヤー。次に鳴らすときは、これを鳴らす。
 static LAST: Mutex<Option<String>> = Mutex::new(None);
 
-/// D-Bus のつなぎ。曲を 2 秒ごとに読むので、つなぎ直さずに使い回す。
 static CONNECTION: Mutex<Option<Connection>> = Mutex::new(None);
 
 fn connection() -> Result<Connection, Failure> {
@@ -28,7 +24,6 @@ fn connection() -> Result<Connection, Failure> {
     Ok(conn)
 }
 
-/// つなぎが切れていたら、次はつなぎ直す。
 fn forget<T>(result: Result<T, Failure>) -> Result<T, Failure> {
     if result.is_err() {
         *CONNECTION.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -40,7 +35,6 @@ fn os(error: zbus::Error) -> Failure {
     Failure::Os(error.to_string())
 }
 
-/// 開いているプレイヤーの名前と状態。
 fn players(conn: &Connection) -> Result<Vec<(String, Status)>, Failure> {
     let names = DBusProxy::new(conn)
         .map_err(os)?
@@ -53,7 +47,6 @@ fn players(conn: &Connection) -> Result<Vec<(String, Status)>, Failure> {
             continue;
         }
         let proxy = Proxy::new(conn, name.clone(), PATH, PLAYER).map_err(os)?;
-        // 状態を読めないプレイヤーは、止まっているものとして扱う
         let status = match proxy.get_property::<String>("PlaybackStatus") {
             Ok(s) if s == "Playing" => Status::Playing,
             Ok(s) if s == "Paused" => Status::Paused,
@@ -91,7 +84,6 @@ fn send_on(conn: &Connection, command: Command) -> Result<(), Failure> {
     Ok(())
 }
 
-/// 文字列の値。アーティストのように配列のときは「, 」でつなぐ。
 fn text(value: Option<&OwnedValue>) -> String {
     match value.map(|v| &**v) {
         Some(Value::Str(s)) => s.to_string(),
@@ -126,16 +118,13 @@ fn now_playing_on(conn: &Connection) -> Result<Option<NowPlaying>, Failure> {
     if title.is_empty() {
         return Ok(None);
     }
-    // ジャケットは手元のファイルだけ読む（ネットには取りに行かない）
     let artwork = match file_url_path(&text(metadata.get("mpris:artUrl"))) {
         Some(path) => match std::fs::metadata(&path) {
             Ok(meta) if meta.len() as usize <= MAX_ARTWORK => Some(
                 std::fs::read(&path)
                     .map_err(|e| Failure::Os(format!("{}: {e}", path.display())))?,
             ),
-            // 大きすぎるものは出さない
             Ok(_) => None,
-            // プレイヤーが消したあとのファイルは、ジャケットなしで出す
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(Failure::Os(format!("{}: {e}", path.display()))),
         },

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 自分のユーザーだけに入れる。アプリの一覧に、アイコンつきで出るようになる。
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)

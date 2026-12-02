@@ -1,25 +1,13 @@
-//! OS にログインしたときに、アプリを起動する（スタートアップ）。
-//!
-//! 設定の「スタートアップ」、アプリ内の AI（`set_app_options`）、MCP（`set_autostart`）から切り替える。
-//! 登録しているかどうかは OS の側だけが持つ。Windows のタスク マネージャーなどで外したときも、
-//! そのとおりに出る。登録するのは動いている実行ファイル（macOS は `.app`）の場所で、自動アップデートは
-//! 同じ場所で入れ替えるので、登録はそのまま使える。アプリを別の場所へ動かしたときは、
-//! 起動したときに登録し直す（[`connect_system`]）。
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use gpui_kit::*;
 
-/// 登録しているか読む関数。
 pub type Read = Arc<dyn Fn() -> Result<bool, String> + Send + Sync>;
-/// 登録する・外す関数。
 pub type Write = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
 
-/// OS への入口。テストでは差し替える。
 #[derive(Clone)]
 pub struct Launcher {
-    /// この OS で登録できる。そうでなければ、設定に出さない。
     pub available: bool,
     pub read: Read,
     pub write: Write,
@@ -27,7 +15,6 @@ pub struct Launcher {
 
 impl Global for Launcher {}
 
-/// 登録する名前と引数。プロファイルごとに別に登録し、起動するとそのプロファイルが開く。
 struct Entry {
     name: String,
     args: Vec<String>,
@@ -37,8 +24,6 @@ impl Entry {
     fn current() -> Self {
         let id = crate::profiles::current_id();
         Self {
-            // Windows では Run の値の名前になる。プロファイルの名前を変えても登録が残るよう、ID を使う。
-            // ほかの OS はファイルの名前が ID で決まるので、表示名（Linux の Name=）はプロファイルの名前
             name: if id.is_empty() || !cfg!(windows) {
                 crate::app_name().to_owned()
             } else {
@@ -57,7 +42,6 @@ impl Entry {
     }
 }
 
-/// プロファイル `id` の登録を外す（プロファイルを削除したとき）。
 pub fn forget(id: &str) -> Result<(), String> {
     let entry = Entry {
         name: format!("{} {id}", crate::APP_NAME),
@@ -73,11 +57,9 @@ pub fn forget(id: &str) -> Result<(), String> {
 
 const UNAVAILABLE: &str = "この OS ではスタートアップに登録できません";
 
-/// 動いている実行ファイル。macOS と Linux はリンクをたどった先。
 fn current_exe() -> Result<PathBuf, String> {
     let exe = std::env::current_exe()
         .map_err(|e| format!("動いているアプリの場所がわかりません: {e}"))?;
-    // Windows で canonicalize すると `\\?\` の付いた場所になり、Run に書くと起動しない
     if cfg!(windows) {
         return Ok(exe);
     }
@@ -89,8 +71,6 @@ fn current_exe() -> Result<PathBuf, String> {
     })
 }
 
-/// `exe` を登録してよいか。macOS でダウンロードしたフォルダーから動かしているときは、
-/// 次に起動するときにはない仮の場所なので、登録できない。
 fn registrable(exe: &Path) -> Result<(), String> {
     if exe
         .components()
@@ -105,7 +85,6 @@ fn registrable(exe: &Path) -> Result<(), String> {
 }
 
 impl Launcher {
-    /// どこにも登録しない（テストと、登録できない OS）。
     pub fn none() -> Self {
         Self {
             available: false,
@@ -114,7 +93,6 @@ impl Launcher {
         }
     }
 
-    /// 本物の OS に登録する。
     pub fn system() -> Self {
         if !malakt_autostart::supported() {
             return Self::none();
@@ -140,16 +118,12 @@ impl Launcher {
     }
 }
 
-/// コマンドと MCP サーバーが使う入口。[`use_system`] を呼ぶまでは、どこにも登録しない。
 static PROCESS: OnceLock<Launcher> = OnceLock::new();
 
-/// このプロセスのコマンドと MCP サーバーを、本物の OS につなぐ。起動してすぐ 1 回呼ぶ。
 pub fn use_system() {
-    // 2 回目に呼ばれても、もう同じものにつないである
     let _ = PROCESS.set(Launcher::system());
 }
 
-/// コマンドと MCP サーバーが使う入口。
 pub fn process() -> Launcher {
     PROCESS.get().cloned().unwrap_or_else(Launcher::none)
 }
@@ -158,12 +132,8 @@ pub fn init(cx: &mut App) {
     cx.set_global(Launcher::none());
 }
 
-/// 画面を本物の OS につなぐ。アプリの起動のときに 1 回呼ぶ。
-/// 登録してある場所にアプリがもうなければ（アプリを動かしたとき）、今のアプリを登録し直す。
-/// 直せなかったら、その理由を返す（画面に出す）。
 pub fn connect_system(cx: &mut App) -> Result<(), String> {
     cx.set_global(Launcher::system());
-    // 開発用のビルドは、配ったアプリの登録を自分に向け直さない
     if cfg!(debug_assertions) || !malakt_autostart::supported() {
         return Ok(());
     }
@@ -190,13 +160,11 @@ pub fn available(cx: &App) -> bool {
     cx.global::<Launcher>().available
 }
 
-/// 登録してあるか。読めなければ、登録していないものとして出す（切り替えるときに理由が出る）。
 pub fn enabled(cx: &App) -> bool {
     let launcher = cx.global::<Launcher>();
     launcher.available && (launcher.read)().unwrap_or(false)
 }
 
-/// 登録する・外す。
 pub fn set_enabled(on: bool, cx: &App) -> Result<(), String> {
     let launcher = cx.global::<Launcher>();
     if !launcher.available {
@@ -205,7 +173,6 @@ pub fn set_enabled(on: bool, cx: &App) -> Result<(), String> {
     (launcher.write)(on)
 }
 
-/// 今と逆にする。
 pub fn toggle(cx: &App) -> Result<(), String> {
     let launcher = cx.global::<Launcher>();
     if !launcher.available {
@@ -217,7 +184,6 @@ pub fn toggle(cx: &App) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    // gpui_kit の `test` マクロを持ち込まないよう、使うものだけ読む
     use super::{process, registrable};
     use std::path::Path;
 

@@ -1,6 +1,3 @@
-//! アプリ内ブラウザの、画面を通したシナリオテスト。OS のブラウザの部品は偽物に差し替え、
-//! タブ・リンク・戻る進む・隠す見せる・AI のツールを、本物の画面で確かめる。
-
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -24,10 +21,8 @@ use malakt_mahoz::term::{self, Terms};
 use malakt_mahoz::{AiConfig, AiPane, MainView, Modal, Nav};
 use serde_json::{json, Value};
 
-/// 印刷するときの題名の答えを受ける関数。
 type TitleDone = Box<dyn Fn(String) + Send + 'static>;
 
-/// 偽のページが受けた操作と、今の状態。
 #[derive(Default)]
 struct Fake {
     calls: RefCell<Vec<String>>,
@@ -36,18 +31,12 @@ struct Fake {
     history: Cell<(bool, bool)>,
     url: RefCell<String>,
     dropped: Cell<bool>,
-    /// 見せずに読むページの、スクリプトが置いた結果。
     poll: RefCell<Option<Value>>,
-    /// 印刷するときだけページが付ける題名。
     print_title: RefCell<Option<String>>,
-    /// 印刷するときの題名の答え。テストがあとから返すときに取っておく。
     hold_print_title: Cell<bool>,
     held_print_title: RefCell<Option<TitleDone>>,
-    /// 画像を撮った回数。
     shots: Cell<usize>,
-    /// 作っている途中の PDF。テストが終わったことにする。
     pdf: RefCell<Option<browser::PdfDone>>,
-    /// PDF を作るときに受け取った設定と、選んだページ。
     pdf_setup: RefCell<Vec<(PrintSetup, Option<Vec<u32>>)>>,
 }
 
@@ -116,7 +105,6 @@ impl Engine for FakeEngine {
     }
     fn eval(&self, script: &str, done: Box<dyn Fn(String) + Send + 'static>) -> Result<(), String> {
         if script == malakt_ai::page::POLL {
-            // スクリプトを動かす前は、結果がまだない
             let ran = self.0.calls.borrow().iter().any(|c| c.starts_with("eval "));
             let answer = self.0.poll.borrow().clone().filter(|_| ran);
             done(
@@ -188,7 +176,6 @@ impl Engine for FakeEngine {
         Ok(())
     }
     fn snapshot(&self, done: Shot) -> Result<(), String> {
-        // 本物と同じく、見えていないページは撮らない
         assert!(self.0.visible.get(), "受するこれは人類普遍の原理");
         self.0.shots.set(self.0.shots.get() + 1);
         let frame = image::Frame::new(image::RgbaImage::new(4, 3));
@@ -197,7 +184,6 @@ impl Engine for FakeEngine {
     }
 }
 
-/// 作ったページ（タブの番号、状態、知らせを送る口）。
 type Made = Rc<RefCell<Vec<(u64, Rc<Fake>, async_channel::Sender<(u64, Event)>)>>>;
 
 fn fake_browser(cx: &mut TestAppContext) -> Made {
@@ -212,8 +198,6 @@ fn fake_browser(cx: &mut TestAppContext) -> Made {
             let log = log.clone();
             let app = app.clone();
             Ok(Box::new(move || {
-                // 本物の部品（Windows の WebView2）は、作っている間にタイマーや裏の仕事の続きを走らせる。
-                // それらはアプリの状態を借りるので、借りたまま作っていれば、ここで二重に借りて落ちる
                 app.update(|_| {});
                 log.borrow_mut()
                     .push((setup.id, fake.clone(), setup.events.clone()));
@@ -230,12 +214,10 @@ struct World {
     sent: Sent,
     replies: Arc<Mutex<VecDeque<Value>>>,
     made: Made,
-    /// Slack CLI のコマンドを作らせた回数。
     slack_asked: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl World {
-    /// AI がツールを 1 つ呼び、その結果を受けて `done` と答える。
     fn call(&self, name: &str, input: Value, done: &str) {
         let mut replies = self.replies.lock().unwrap();
         let id = format!("toolu_{}", replies.len());
@@ -247,7 +229,6 @@ impl World {
         );
     }
 
-    /// 最後に送ったリクエストの、最後のツールの結果。
     fn last_result(&self) -> (String, bool) {
         let sent = self.sent.lock().unwrap();
         let body = sent.last().expect("恒久の平和");
@@ -365,13 +346,11 @@ fn ui(
     })
     .unwrap();
     cx.run_until_parked();
-    // 部品を作るのは描き終わってから。作ったあとにもう一度描いて、見せるかを決める
     cx.update_window(window, |_, window, cx| window.render_frame(cx))
         .unwrap();
     cx.run_until_parked();
 }
 
-/// チャットを開いて、チャットのメニューの「シェルを開く」でシェルの場所を開く。最初は閉じている。
 fn open_shell(cx: &mut TestAppContext, window: AnyWindowHandle) {
     ui(cx, window, |window, cx| window.click("ai-toggle", cx));
     ui(cx, window, |window, cx| window.click("ai-menu", cx));
@@ -411,10 +390,8 @@ fn open_task(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<Mai
     ui(cx, window, |_, _| {});
 }
 
-/// 説明の最初の文字（リンク）の上を押す場所。説明は押せる面の内側（左 8・上 4）から始まる。
 const ON_LINK: Point<Pixels> = point(px(14.), px(10.));
 
-/// タスクの詳細のリンクを押すと、シェルの場所にブラウザのタブが開き、ページが見える。
 #[gpui_kit::test]
 fn a_link_in_the_task_detail_opens_in_a_browser_tab(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -429,9 +406,7 @@ fn a_link_in_the_task_detail_opens_in_a_browser_tab(cx: &mut TestAppContext) {
         (page.id, page.url.clone())
     });
     assert_eq!(url, "https://ij8nrifm.example/doc");
-    // リンクを押したときは、説明の編集にならない
     assert!(cx.update(|cx| view.read(cx).editing.is_none()));
-    // チャットとシェルが開き、タブとページが出る
     assert!(cx.update(|cx| view.read(cx).ai_open));
     assert_eq!(
         cx.update(|cx| ai::shared(cx).read(cx).shell_place),
@@ -448,7 +423,6 @@ fn a_link_in_the_task_detail_opens_in_a_browser_tab(cx: &mut TestAppContext) {
     assert!(placed.size.width > px(100.) && placed.size.height > px(100.));
 }
 
-/// タイトルの下の URL を押すと、アプリ内ブラウザで開く。右クリックではメニューを出す。
 #[gpui_kit::test]
 fn a_task_url_opens_in_a_browser_tab(cx: &mut TestAppContext) {
     let _world = start(cx, Store::open_in_memory().unwrap());
@@ -486,7 +460,6 @@ fn a_task_url_opens_in_a_browser_tab(cx: &mut TestAppContext) {
     );
 }
 
-/// リンクの右クリックで、アプリ内で開く・ブラウザで開く・コピーを選べる。メニューの間はページを隠す。
 #[gpui_kit::test]
 fn a_right_click_on_a_link_offers_where_to_open(cx: &mut TestAppContext) {
     let _world = start(cx, Store::open_in_memory().unwrap());
@@ -502,7 +475,6 @@ fn a_right_click_on_a_link_offers_where_to_open(cx: &mut TestAppContext) {
             cx,
         )
     });
-    // 右クリックでは開かず、メニューが出る
     assert!(terms(cx, |t| t.pages.is_empty()));
     assert!(cx.update(|cx| browser::menus_open(cx)));
     ui(cx, window, |window, cx| {
@@ -515,8 +487,6 @@ fn a_right_click_on_a_link_offers_where_to_open(cx: &mut TestAppContext) {
     );
 }
 
-/// 「新しいブラウザのタブ」で何もないタブが開き、場所の欄に書いて Enter で開く。
-/// 読み込み・題名・戻る進むは、ページの知らせで変わる。
 #[gpui_kit::test]
 fn the_url_bar_opens_what_is_typed(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -533,7 +503,6 @@ fn the_url_bar_opens_what_is_typed(cx: &mut TestAppContext) {
         .calls
         .borrow()
         .contains(&"load https://ij8nrifm.example/a".to_owned()));
-    // ページが読み込みを始め、題名が付き、戻れるようになる
     fake.history.set((true, false));
     world.send(
         tab,
@@ -567,7 +536,6 @@ fn the_url_bar_opens_what_is_typed(cx: &mut TestAppContext) {
         calls.ends_with(&["back".to_owned(), "reload".to_owned()]),
         "{calls:?}"
     );
-    // ページが新しいウィンドウを開こうとしたら、新しいタブにする
     world.send(tab, Event::NewTab("https://ij8nrifm.example/b".into()));
     ui(cx, window, |_, _| {});
     assert_eq!(terms(cx, |t| t.pages.len()), 2);
@@ -577,9 +545,6 @@ fn the_url_bar_opens_what_is_typed(cx: &mut TestAppContext) {
     );
 }
 
-/// ページを開くと、シェルの場所にはブラウザのタブだけが並ぶ（bot の AI のタブは勝手に出さない）。
-/// AI のタブは「∨」のメニューから開け、× で並びから外せる。AI のタブを開かずに最後のタブを閉じると、
-/// チャットの横のシェルの場所も閉じる。
 #[gpui_kit::test]
 fn a_page_opens_without_the_ai_tab(cx: &mut TestAppContext) {
     let _world = start(cx, Store::open_in_memory().unwrap());
@@ -605,7 +570,6 @@ fn a_page_opens_without_the_ai_tab(cx: &mut TestAppContext) {
             "AI ける代表者を通じ"
         );
     });
-    // 「∨」のメニューのいちばん上で、AI のタブを開く
     ui(cx, window, |window, cx| window.click("term-shells", cx));
     ui(cx, window, |window, cx| {
         window.press("down", cx);
@@ -616,14 +580,12 @@ fn a_page_opens_without_the_ai_tab(cx: &mut TestAppContext) {
         assert!(window.find("term-tab-ai").visible());
         assert!(window.find("ai-shell-prompt").visible());
     });
-    // × で並びから外すと、となりのブラウザのタブを見せる
     ui(cx, window, |window, cx| window.click("term-close-ai", cx));
     assert_eq!(terms(cx, |t| (t.ai_shown, t.active)), (false, Some(tab)));
     ui(cx, window, |window, _| {
         assert!(window.try_find("term-tab-ai").is_none());
         assert!(window.find(("browser-tab", tab as usize)).visible());
     });
-    // 最後のタブを閉じると、シェルの場所も閉じる。AI のタブに切り替わらない
     ui(cx, window, |window, cx| {
         window.click(("term-close", tab as usize), cx)
     });
@@ -637,8 +599,6 @@ fn a_page_opens_without_the_ai_tab(cx: &mut TestAppContext) {
     });
 }
 
-/// ページはアプリの画面の上に重なるので、ほかのタブ・ダイアログ・ロックの間は隠す。
-/// タブを閉じると、ページも捨てる。
 #[gpui_kit::test]
 fn the_page_hides_when_something_is_over_it(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -652,7 +612,6 @@ fn the_page_hides_when_something_is_over_it(cx: &mut TestAppContext) {
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     let fake = world.fake(tab);
     assert!(fake.visible.get());
-    // AI のタブに切り替えると隠れ、戻すと見える
     cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.show_ai(cx)));
     ui(cx, window, |window, cx| window.click("term-tab-ai", cx));
     assert!(!fake.visible.get());
@@ -660,7 +619,6 @@ fn the_page_hides_when_something_is_over_it(cx: &mut TestAppContext) {
         window.click(("browser-tab", tab as usize), cx)
     });
     assert!(fake.visible.get());
-    // ダイアログの間は隠れる
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.modal = Modal::Notices;
@@ -677,10 +635,8 @@ fn the_page_hides_when_something_is_over_it(cx: &mut TestAppContext) {
     });
     ui(cx, window, |_, _| {});
     assert!(fake.visible.get());
-    // シェルを閉じると隠れる
     ui(cx, window, |window, cx| window.click("ai-shell-close", cx));
     assert!(!fake.visible.get());
-    // 同じリンクをもう一度開くと、同じタブがまた見える
     cx.update_window(window, |_, window, cx| {
         browser::open("https://ij8nrifm.example/", window, cx)
     })
@@ -688,7 +644,6 @@ fn the_page_hides_when_something_is_over_it(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     assert_eq!(terms(cx, |t| t.pages.len()), 1);
     assert!(fake.visible.get());
-    // タブを閉じると、ページを捨てる
     ui(cx, window, |window, cx| {
         window.click(("term-close", tab as usize), cx)
     });
@@ -696,8 +651,6 @@ fn the_page_hides_when_something_is_over_it(cx: &mut TestAppContext) {
     assert!(terms(cx, |t| t.pages.is_empty() && t.active.is_none()));
 }
 
-/// シェルを選ぶメニューを開いても、後ろのページは消えない。ページは上に重なるので隠すが、
-/// 隠す前に撮った画像を同じ場所に出す。閉じるとページに戻る。
 #[gpui_kit::test]
 fn the_page_stays_on_screen_behind_a_menu(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -711,23 +664,19 @@ fn the_page_stays_on_screen_behind_a_menu(cx: &mut TestAppContext) {
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     let fake = world.fake(tab);
     assert!(fake.visible.get());
-    // メニューを開くと、ページの画像を撮ってから隠す
     ui(cx, window, |window, cx| window.click("term-shells", cx));
     assert!(cx.update(|cx| browser::menus_open(cx)));
     assert_eq!(fake.shots.get(), 1);
     assert!(!fake.visible.get());
     assert!(terms(cx, |t| t.page(tab).is_some_and(|p| p.shot.is_some())));
-    // 閉じると、ページに戻る
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert!(!cx.update(|cx| browser::menus_open(cx)));
     assert!(fake.visible.get());
-    // ページが変わっていなければ、次は撮った画像ですぐに隠す
     ui(cx, window, |window, cx| window.click("term-shells", cx));
     assert_eq!(fake.shots.get(), 1);
     assert!(!fake.visible.get());
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert!(fake.visible.get());
-    // マウスがページに入ると画像を捨て、出たときに撮り直す
     world.send(tab, Event::Pointer(true));
     cx.run_until_parked();
     assert!(terms(cx, |t| t.page(tab).is_some_and(|p| p.shot.is_none())));
@@ -735,7 +684,6 @@ fn the_page_stays_on_screen_behind_a_menu(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(fake.shots.get(), 2);
     assert!(terms(cx, |t| t.page(tab).is_some_and(|p| p.shot.is_some())));
-    // 読み込むと、画像を捨てる
     world.send(
         tab,
         Event::Load {
@@ -745,7 +693,6 @@ fn the_page_stays_on_screen_behind_a_menu(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     assert!(terms(cx, |t| t.page(tab).is_some_and(|p| p.shot.is_none())));
-    // メニューの間に読み込みが終わっても、出している画像は閉じるまで残す
     ui(cx, window, |window, cx| window.click("term-shells", cx));
     assert_eq!(fake.shots.get(), 3);
     assert!(!fake.visible.get());
@@ -759,13 +706,11 @@ fn the_page_stays_on_screen_behind_a_menu(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     assert!(!fake.visible.get());
     assert!(terms(cx, |t| t.page(tab).is_some_and(|p| p.shot.is_some())));
-    // 閉じてページを見せたら、古い画像を捨てる
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert!(fake.visible.get());
     assert!(terms(cx, |t| t.page(tab).is_some_and(|p| p.shot.is_none())));
 }
 
-/// 開いていたタブの場所は残り、次に起動したときに並ぶ。ページは見せるときに作る。
 #[gpui_kit::test]
 fn tabs_come_back_after_a_restart(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -792,7 +737,6 @@ fn tabs_come_back_after_a_restart(cx: &mut TestAppContext) {
     });
     assert_eq!(world.made.borrow().len(), 1);
     assert!(world.fake(tabs[1].0).visible.get());
-    // 閉じたタブは、残した場所からも消える
     ui(cx, window, |window, cx| {
         window.click(("term-close", tabs[1].0 as usize), cx)
     });
@@ -806,7 +750,6 @@ fn tabs_come_back_after_a_restart(cx: &mut TestAppContext) {
     assert_eq!(saved.as_deref(), Some(r#"["https://ij8nrifm.example/a"]"#));
 }
 
-/// タブは、数で断らずに開ける。前に開いていたタブも、数で切らずに全部並ぶ。
 #[gpui_kit::test]
 fn tabs_open_without_a_limit(cx: &mut TestAppContext) {
     let saved: Vec<String> = (0..15)
@@ -857,8 +800,6 @@ fn say(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>, 
     ui(cx, window, |_, _| {});
 }
 
-/// AI はアプリ内ブラウザでページを開き、ユーザーのログインのまま中身を読める。
-/// 見ているページは、送るたびに AI に伝わる。
 #[gpui_kit::test]
 fn the_ai_opens_and_reads_a_page(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -881,7 +822,6 @@ fn the_ai_opens_and_reads_a_page(cx: &mut TestAppContext) {
     let page: Value = serde_json::from_str(&result).unwrap();
     assert_eq!(page["text"], "ページの本文です");
     assert_eq!(page["tab"], tab);
-    // 見ているページを、メッセージに添えている
     let sent = world.sent.lock().unwrap();
     let first = sent
         .iter()
@@ -891,7 +831,6 @@ fn the_ai_opens_and_reads_a_page(cx: &mut TestAppContext) {
         .to_string();
     assert!(first.contains("アプリ内ブラウザ"), "{first}");
     drop(sent);
-    // 一覧と、閉じる
     world.call("browser", json!({"action": "list"}), "一覧です");
     say(cx, window, &pane, "タブは？");
     let (result, _) = world.last_result();
@@ -905,8 +844,6 @@ fn the_ai_opens_and_reads_a_page(cx: &mut TestAppContext) {
     assert!(terms(cx, |t| t.pages.is_empty()));
 }
 
-/// ページの上で Ctrl+ホイールや Ctrl++ / Ctrl+- を押すと、拡大率が 1 段ずつ変わり、
-/// 場所の欄の右に今の拡大率が出る。押すと 100% に戻り、少したつと消える。
 #[gpui_kit::test]
 fn zooming_the_page_shows_the_zoom_level(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -919,7 +856,6 @@ fn zooming_the_page_shows_the_zoom_level(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     let fake = world.fake(tab);
-    // 100% のあいだは出さない
     ui(cx, window, |window, _| {
         assert!(window.try_find("browser-zoom").is_none())
     });
@@ -935,14 +871,12 @@ fn zooming_the_page_shows_the_zoom_level(cx: &mut TestAppContext) {
         assert!(window.find("browser-zoom").visible())
     });
     assert_eq!(browser::zoom_label(1.25), "125%");
-    // 時間がたっても、100% でなければ出したまま
     cx.executor()
         .advance_clock(browser::ZOOM_SHOWN + std::time::Duration::from_secs(1));
     ui(cx, window, |window, _| {
         assert!(window.find("browser-zoom").visible())
     });
     assert!(!terms(cx, |t| t.page(tab).unwrap().zoom_recent));
-    // 押すと 100% に戻り、100% を少し出してから消える
     ui(cx, window, |window, cx| window.click("browser-zoom", cx));
     assert_eq!(terms(cx, |t| t.page(tab).unwrap().zoom), 1.0);
     assert_eq!(fake.calls.borrow().last().unwrap(), "zoom 1");
@@ -954,7 +888,6 @@ fn zooming_the_page_shows_the_zoom_level(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.try_find("browser-zoom").is_none())
     });
-    // 縮めるときも 1 段ずつ。端より先へは動かない
     world.send(tab, Event::Zoom(Zoom::Out));
     ui(cx, window, |_, _| {});
     assert_eq!(terms(cx, |t| t.page(tab).unwrap().zoom), 0.9);
@@ -968,7 +901,6 @@ fn zooming_the_page_shows_the_zoom_level(cx: &mut TestAppContext) {
     assert_eq!(terms(cx, |t| t.page(tab).unwrap().zoom), 1.0);
 }
 
-/// AI もページの拡大率を変えられる。
 #[gpui_kit::test]
 fn the_ai_zooms_the_page(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -992,8 +924,6 @@ fn the_ai_zooms_the_page(cx: &mut TestAppContext) {
     assert_eq!(terms(cx, |t| t.page(tab).unwrap().zoom), 1.0);
 }
 
-/// ページの中のリンクをホイールで押すと、小さなウィンドウで開く。タブの並びには出ない。
-/// 「タブで開く」で、ブラウザのタブに移ってウィンドウは閉じる。ウィンドウを閉じると、ページも閉じる。
 #[gpui_kit::test]
 fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1006,7 +936,6 @@ fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     world.send(tab, Event::Popup("https://ij8nrifm.example/b".into()));
-    // ホイールの押下を止められない部品から届く「新しいタブで開く」は、捨てる
     world.send(tab, Event::NewTab("https://ij8nrifm.example/b".into()));
     cx.run_until_parked();
     let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
@@ -1030,7 +959,6 @@ fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
         world.fake(tab).visible.get(),
         "に主権が国民に存することを宣言し"
     );
-    // 小さなウィンドウの中でも、戻る・拡大縮小ができる
     fake.history.set((true, false));
     *fake.url.borrow_mut() = "https://ij8nrifm.example/b2".into();
     world.send(
@@ -1047,7 +975,6 @@ fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
     ui(cx, popup, |window, _| {
         assert!(window.find("browser-zoom").visible())
     });
-    // タブで開くと、ブラウザのタブに移り、ウィンドウは閉じる
     cx.update_window(popup, |_, window, cx| window.click("popup-dock", cx))
         .unwrap();
     cx.run_until_parked();
@@ -1065,7 +992,6 @@ fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
     assert!(docked.visible.get(), "とわが国全土にわたつて自");
     assert_eq!(docked.url.borrow().as_str(), "https://ij8nrifm.example/b2");
     assert_eq!(terms(cx, |t| t.page(small).unwrap().zoom), 1.1);
-    // 小さなウィンドウは、場所を残さない。タブに移したものは残す
     world.send(tab, Event::Popup("https://ij8nrifm.example/c".into()));
     cx.run_until_parked();
     let other =
@@ -1081,7 +1007,6 @@ fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
         saved.as_deref(),
         Some(r#"["https://ij8nrifm.example/","https://ij8nrifm.example/b2"]"#)
     );
-    // ウィンドウを閉じると、ページも閉じる
     let popup = cx
         .update(|cx| cx.windows())
         .into_iter()
@@ -1100,9 +1025,6 @@ fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
     assert_eq!(terms(cx, |t| t.pages.len()), 2);
 }
 
-/// ページの中で新しいウィンドウで開く操作をしたリンクは、タブではなく小さなウィンドウで開く。
-/// Shift+クリックで、部品の「新しいウィンドウ」の頼みが届くときも同じ。
-/// 右クリックのメニューの「新しいウィンドウで開く」も同じ。ほかの頼み（`target="_blank"`）はタブで開く。
 #[gpui_kit::test]
 fn opening_in_a_new_window_opens_a_window_not_a_tab(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1118,7 +1040,6 @@ fn opening_in_a_new_window_opens_a_window_not_a_tab(cx: &mut TestAppContext) {
     let popups =
         |cx: &mut TestAppContext| terms(cx, |t| t.pages.iter().filter(|p| p.popup).count());
 
-    // Shift+クリックのあとに、部品の頼みが届く
     world.send(tab, Event::WindowHint(WindowHint::Pressed));
     world.send(tab, Event::NewTab("https://ij8nrifm.example/b".into()));
     cx.run_until_parked();
@@ -1127,7 +1048,6 @@ fn opening_in_a_new_window_opens_a_window_not_a_tab(cx: &mut TestAppContext) {
     assert_eq!(terms(cx, |t| t.order()), vec![tab], "れらの安全と生");
     assert_eq!(terms(cx, |t| t.active), Some(tab));
 
-    // 右クリックのメニューの「新しいウィンドウで開く」
     world.send(
         tab,
         Event::WindowHint(WindowHint::Menu(Some("https://ij8nrifm.example/c".into()))),
@@ -1138,14 +1058,12 @@ fn opening_in_a_new_window_opens_a_window_not_a_tab(cx: &mut TestAppContext) {
     assert_eq!(windows(cx), 3);
     assert_eq!(terms(cx, |t| t.order()), vec![tab], "れらの安全と生");
 
-    // Shift+クリックをページが止めて頼みが届かなかったら、次に押した Ctrl+クリックはタブで開く
     world.send(tab, Event::WindowHint(WindowHint::Pressed));
     world.send(tab, Event::Focused);
     world.send(tab, Event::NewTab("https://ij8nrifm.example/e".into()));
     cx.run_until_parked();
     assert_eq!(popups(cx), 2);
     assert_eq!(terms(cx, |t| t.order()).len(), 2, "タブで開く");
-    // 新しいウィンドウで開く操作でない頼みは、タブで開く
     world.send(tab, Event::NewTab("https://ij8nrifm.example/d".into()));
     cx.run_until_parked();
     assert_eq!(popups(cx), 2);
@@ -1158,7 +1076,6 @@ fn opening_in_a_new_window_opens_a_window_not_a_tab(cx: &mut TestAppContext) {
     );
 }
 
-/// AI は小さなウィンドウのページも一覧で見られ、閉じるとウィンドウも閉じる。
 #[gpui_kit::test]
 fn the_ai_sees_and_closes_a_small_window(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1196,7 +1113,6 @@ fn the_ai_sees_and_closes_a_small_window(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| cx.windows().len()), 1);
 }
 
-/// macOS では ⌘、ほかでは Ctrl などのキー。
 fn key(others: &'static str, mac: &'static str) -> &'static str {
     if cfg!(target_os = "macos") {
         mac
@@ -1205,7 +1121,6 @@ fn key(others: &'static str, mac: &'static str) -> &'static str {
     }
 }
 
-/// ブラウザのタブを 1 つ開いて、ページの部品を作る。
 fn open_page(cx: &mut TestAppContext, window: AnyWindowHandle, url: &str) -> u64 {
     cx.update_window(window, |_, window, cx| browser::open(url, window, cx))
         .unwrap();
@@ -1213,7 +1128,6 @@ fn open_page(cx: &mut TestAppContext, window: AnyWindowHandle, url: &str) -> u64
     terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く")
 }
 
-/// ブラウザのタブを 1 つ開いて、ページの部品を作り始める（作り終わる前）。
 fn start_page(cx: &mut TestAppContext, window: AnyWindowHandle, url: &str) -> u64 {
     cx.update_window(window, |_, window, cx| {
         browser::open(url, window, cx);
@@ -1223,7 +1137,6 @@ fn start_page(cx: &mut TestAppContext, window: AnyWindowHandle, url: &str) -> u6
     terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く")
 }
 
-/// ページの部品を作っている間に閉じたタブは、そのまま閉じる。作り終わった部品は捨てる。
 #[gpui_kit::test]
 fn a_tab_closed_while_its_page_is_made_stays_closed(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1234,12 +1147,10 @@ fn a_tab_closed_while_its_page_is_made_stays_closed(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     assert!(terms(cx, |t| t.pages.is_empty()));
     assert!(world.fake(tab).dropped.get(), "諸国民の公正と信義に信頼");
-    // 次のタブは、ふつうに開く
     let next = open_page(cx, window, "https://ij8nrifm.example/b");
     assert!(world.fake(next).visible.get());
 }
 
-/// ページの部品を作っている間に入れた場所は、作り終わってから開く。
 #[gpui_kit::test]
 fn a_url_typed_while_the_page_is_made_opens_afterwards(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1258,7 +1169,6 @@ fn a_url_typed_while_the_page_is_made_opens_afterwards(cx: &mut TestAppContext) 
     );
 }
 
-/// ページの中でキーを押した（ページのスクリプトが知らせた）。
 fn press_in_page(
     cx: &mut TestAppContext,
     world: &World,
@@ -1272,8 +1182,6 @@ fn press_in_page(
     ui(cx, window, |_, _| {});
 }
 
-/// ページの中にキーの入力先があっても、Chrome と同じキーで読み込み直す・戻る・進む・
-/// 新しいタブ・タブを閉じる・閉じたタブを開き直す・タブを切り替える。
 #[gpui_kit::test]
 fn browser_keys_work_inside_the_page(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1282,7 +1190,6 @@ fn browser_keys_work_inside_the_page(cx: &mut TestAppContext) {
     let tab = open_page(cx, window, "https://ij8nrifm.example/a");
     let fake = world.fake(tab);
     press_in_page(cx, &world, window, tab, key("ctrl-r", "cmd-r"));
-    // macOS（Safari）は F5 ではなく ⌘⇧R
     press_in_page(cx, &world, window, tab, key("f5", "cmd-shift-r"));
     press_in_page(cx, &world, window, tab, key("alt-left", "cmd-["));
     press_in_page(cx, &world, window, tab, key("alt-right", "cmd-]"));
@@ -1292,25 +1199,20 @@ fn browser_keys_work_inside_the_page(cx: &mut TestAppContext) {
         .filter(|c| ["reload", "back", "forward"].contains(&c.as_str()))
         .collect();
     assert_eq!(steps, ["reload", "reload", "back", "forward"], "{calls:?}");
-    // 知らせると決めていないキーは受けない
     press_in_page(cx, &world, window, tab, "ctrl-shift-alt-x");
     assert_eq!(fake.calls.borrow().len(), calls.len());
 
-    // 新しいタブ。何もないタブは、すぐに URL を書ける
     press_in_page(cx, &world, window, tab, key("ctrl-t", "cmd-t"));
     let blank = terms(cx, |t| t.active_page().map(|p| (p.id, p.url.clone())));
     let (blank, url) = blank.expect("の代表者がこれを行使");
     assert_ne!(blank, tab);
     assert_eq!(url, browser::BLANK);
-    // タブを切り替える。AI のタブ → a → 新しいタブ の順で回る
     press_in_page(cx, &world, window, tab, "ctrl-tab");
     assert_eq!(terms(cx, |t| t.active), None, "でありこ AI そも国政は国");
-    // AI のタブでは、入力行で続けて押せる
     ui(cx, window, |window, cx| {
         window.press(key("ctrl-2", "cmd-2"), cx)
     });
     assert_eq!(terms(cx, |t| t.active), Some(tab));
-    // 見せたページには、続けてキーを使えるように入力先を移す
     assert_eq!(
         fake.calls.borrow().last().map(String::as_str),
         Some("focus")
@@ -1322,7 +1224,6 @@ fn browser_keys_work_inside_the_page(cx: &mut TestAppContext) {
     });
     assert_eq!(terms(cx, |t| t.active), Some(blank), "9 は最後のタブ");
 
-    // 閉じて、開き直す
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(tab), cx)));
     ui(cx, window, |_, _| {});
     press_in_page(cx, &world, window, tab, key("ctrl-w", "cmd-w"));
@@ -1341,14 +1242,11 @@ fn browser_keys_work_inside_the_page(cx: &mut TestAppContext) {
     );
 }
 
-/// ページの中の Ctrl+L（⌘L）は URL の欄に移って、書いてある場所をすべて選ぶ。
-/// URL の欄にいるときの Ctrl+R は、アプリではなくページを読み込み直す。
 #[gpui_kit::test]
 fn ctrl_l_moves_to_the_url_bar_and_ctrl_r_reloads_the_page(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, _view) = open(cx);
     ui(cx, window, |window, cx| window.click("ai-toggle", cx));
-    // ロックを使える状態でも、Ctrl+L はロックしない
     cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, _| {
             malakt_core::lock::enable(&mut db.store).unwrap()
@@ -1362,7 +1260,6 @@ fn ctrl_l_moves_to_the_url_bar_and_ctrl_r_reloads_the_page(cx: &mut TestAppConte
         "ロックしない"
     );
     assert!(fake.calls.borrow().contains(&"focus_parent".to_owned()));
-    // 選んだ場所を書き換えて開く
     ui(cx, window, |window, cx| {
         window.input("hi9ytqa4.example", cx);
         window.press("enter", cx);
@@ -1376,14 +1273,12 @@ fn ctrl_l_moves_to_the_url_bar_and_ctrl_r_reloads_the_page(cx: &mut TestAppConte
     ui(cx, window, |window, cx| {
         window.press(key("ctrl-r", "cmd-r"), cx)
     });
-    // 開いたあとはページにいる。URL の欄を押すと、キーの入力先がアプリに戻る
     assert_eq!(
         fake.calls.borrow()[before..],
         ["focus_parent".to_owned(), "reload".to_owned()]
     );
 }
 
-/// ほかの場所から URL の欄を押すと、書いてある URL がすべて選ばれ、打つとそのまま置き換わる。
 #[gpui_kit::test]
 fn a_click_on_the_url_bar_selects_the_whole_url(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1405,8 +1300,6 @@ fn a_click_on_the_url_bar_selects_the_whole_url(cx: &mut TestAppContext) {
     );
 }
 
-/// Ctrl+F（⌘F）でページの中を探す欄が出る。書くと頭から探し、Enter で次、Shift+Enter で前、
-/// 見つからなければ「見つかりません」。Esc で閉じてページに戻る。
 #[gpui_kit::test]
 fn ctrl_f_finds_in_the_page(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1436,14 +1329,12 @@ fn ctrl_f_finds_in_the_page(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.find("browser-find-missing").visible())
     });
-    // F3（⌘G）でも次を探す
     press_in_page(cx, &world, window, tab, key("f3", "cmd-g"));
     assert!(fake
         .calls
         .borrow()
         .last()
         .is_some_and(|c| c.ends_with("next")));
-    // Esc で閉じて、ページに戻る
     ui(cx, window, |window, cx| {
         window.click("browser-find-input", cx)
     });
@@ -1455,14 +1346,12 @@ fn ctrl_f_finds_in_the_page(cx: &mut TestAppContext) {
         fake.calls.borrow().last().map(String::as_str),
         Some("focus")
     );
-    // 印刷のダイアログ
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
     ui(cx, window, |window, _| {
         assert!(window.find("browser-print").visible())
     });
 }
 
-/// ページの中で押したアプリのキー（全画面、AI bot）も、いつもどおりに働く。
 #[gpui_kit::test]
 fn app_keys_work_inside_the_page(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1478,7 +1367,6 @@ fn app_keys_work_inside_the_page(cx: &mut TestAppContext) {
         .unwrap();
     press_in_page(cx, &world, window, tab, key("f11", "ctrl-cmd-f"));
     assert!(fullscreen(cx), "しわれらとわ");
-    // ダウンロードの一覧（Chrome と同じく Ctrl+J、macOS は ⌥⌘L）
     press_in_page(cx, &world, window, tab, key("ctrl-j", "cmd-alt-l"));
     ui(cx, window, |window, _| {
         assert!(
@@ -1494,15 +1382,12 @@ fn app_keys_work_inside_the_page(cx: &mut TestAppContext) {
         cx.update(|cx| view.read(cx).ai_open),
         "ダウンロードのキーでは AI bot 国民との協"
     );
-    // AI bot のキー（macOS の ⌘J）。AI bot を閉じるとページも隠れるので、最後に確かめる
     #[cfg(target_os = "macos")]
     press_in_page(cx, &world, window, tab, "cmd-j");
     #[cfg(target_os = "macos")]
     assert!(!cx.update(|cx| view.read(cx).ai_open), "AI bot を閉じる");
 }
 
-/// 小さなウィンドウのバーを右クリックすると、ほかのウィンドウと同じメニューが出る。
-/// メニューの間はページを隠し、「閉じる」でウィンドウとページを閉じる。
 #[gpui_kit::test]
 fn the_small_window_bar_has_the_window_menu(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1535,7 +1420,6 @@ fn the_small_window_bar_has_the_window_menu(cx: &mut TestAppContext) {
     });
     assert!(cx.update(|cx| browser::menus_open(cx)));
     assert!(!fake.visible.get(), "憲法を確定するそもそも国政");
-    // いちばん下の「閉じる」
     cx.update_window(popup, |_, window, cx| {
         window.render_frame(cx);
         window.press("up", cx);
@@ -1548,8 +1432,6 @@ fn the_small_window_bar_has_the_window_menu(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| cx.windows().len()), 1);
 }
 
-/// 小さなウィンドウのページでも、タブと同じキーで読み込み直す・戻る・探す・印刷し、
-/// タブを閉じるキーでウィンドウを閉じる。
 #[gpui_kit::test]
 fn the_small_window_takes_the_browser_keys(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1576,7 +1458,6 @@ fn the_small_window_takes_the_browser_keys(cx: &mut TestAppContext) {
         .filter(|c| ["reload", "back"].contains(&c.as_str()))
         .collect();
     assert_eq!(done, ["reload", "back"], "{calls:?}");
-    // 印刷のダイアログも、このウィンドウの中に出る。プリンターを選ぶと、OS の印刷のダイアログ
     press_in_page(cx, &world, popup, small, key("ctrl-p", "cmd-p"));
     ui(cx, popup, |window, _| {
         assert!(window.find("browser-print").visible())
@@ -1596,7 +1477,6 @@ fn the_small_window_takes_the_browser_keys(cx: &mut TestAppContext) {
         tab_calls,
         "勅を排除する日本国民は"
     );
-    // ページの中を探す
     press_in_page(cx, &world, popup, small, key("ctrl-f", "cmd-f"));
     ui(cx, popup, |window, _| {
         assert!(window.find("browser-find").visible())
@@ -1615,7 +1495,6 @@ fn the_small_window_takes_the_browser_keys(cx: &mut TestAppContext) {
     ui(cx, popup, |window, _| {
         assert!(window.try_find("browser-find").is_none())
     });
-    // タブを閉じるキーで、ウィンドウを閉じる
     world.send(small, Event::Focused);
     ui(cx, popup, |_, _| {});
     world.send(small, Event::Key(key("ctrl-w", "cmd-w").into()));
@@ -1625,7 +1504,6 @@ fn the_small_window_takes_the_browser_keys(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| cx.windows().len()), 1);
 }
 
-/// URL の欄に出ている文字。
 fn bar(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
     let mut shown = String::new();
     ui(cx, window, |window, _| {
@@ -1638,14 +1516,11 @@ fn bar(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
     shown
 }
 
-/// ページの場所が変わった（OS の部品の場所を変えてから知らせる）。
 fn move_page(world: &World, tab: u64, url: &str, event: Event) {
     *world.fake(tab).url.borrow_mut() = url.to_owned();
     world.send(tab, event);
 }
 
-/// URL の欄を押してからページに戻ると、そのあとの移動で URL の欄が変わる。
-/// リンクで読み込んだとき、リダイレクトしたとき、読み込まずに場所だけ変わったとき（GitHub など）のどれも。
 #[gpui_kit::test]
 fn the_url_bar_follows_the_page_after_going_back_into_it(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1653,11 +1528,9 @@ fn the_url_bar_follows_the_page_after_going_back_into_it(cx: &mut TestAppContext
     ui(cx, window, |window, cx| window.click("ai-toggle", cx));
     let tab = open_page(cx, window, "https://ij8nrifm.example/a");
     assert_eq!(bar(cx, window), "https://ij8nrifm.example/a");
-    // URL の欄を押してから、ページを押す
     ui(cx, window, |window, cx| window.click("browser-url", cx));
     world.send(tab, Event::Focused);
     ui(cx, window, |_, _| {});
-    // ページの中のリンク
     let load = |done: bool, url: &str| Event::Load {
         done,
         url: url.into(),
@@ -1670,7 +1543,6 @@ fn the_url_bar_follows_the_page_after_going_back_into_it(cx: &mut TestAppContext
     );
     ui(cx, window, |_, _| {});
     assert_eq!(bar(cx, window), "https://ij8nrifm.example/b");
-    // リダイレクトで、読み込み終わった場所が変わる
     move_page(
         &world,
         tab,
@@ -1679,7 +1551,6 @@ fn the_url_bar_follows_the_page_after_going_back_into_it(cx: &mut TestAppContext
     );
     ui(cx, window, |_, _| {});
     assert_eq!(bar(cx, window), "https://ij8nrifm.example/c");
-    // 読み込まずに場所だけ変わる（history.pushState、戻る・進む、# の移動）
     move_page(
         &world,
         tab,
@@ -1694,8 +1565,6 @@ fn the_url_bar_follows_the_page_after_going_back_into_it(cx: &mut TestAppContext
     );
 }
 
-/// URL の欄を押して選んだだけなら、ページの場所が変われば欄も変わる。
-/// 書き換えている間は書き換えず、戻る・進む・読み込み直すを押したら、ページの場所に戻す。
 #[gpui_kit::test]
 fn the_url_bar_keeps_only_what_is_being_typed(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1706,12 +1575,10 @@ fn the_url_bar_keeps_only_what_is_being_typed(cx: &mut TestAppContext) {
     move_page(&world, tab, "https://ij8nrifm.example/b", Event::Moved);
     ui(cx, window, |_, _| {});
     assert_eq!(bar(cx, window), "https://ij8nrifm.example/b", "た国会にお");
-    // 書いている途中は、そのまま
     ui(cx, window, |window, cx| window.input("rust gpui", cx));
     move_page(&world, tab, "https://ij8nrifm.example/c", Event::Moved);
     ui(cx, window, |_, _| {});
     assert_eq!(bar(cx, window), "rust gpui", "協和による成果");
-    // 戻るを押したら、書きかけを捨ててページの場所を出す
     world.fake(tab).history.set((true, false));
     world.send(tab, Event::Title("C".into()));
     ui(cx, window, |_, _| {});
@@ -1723,7 +1590,6 @@ fn the_url_bar_keeps_only_what_is_being_typed(cx: &mut TestAppContext) {
     assert_eq!(bar(cx, window), "https://ij8nrifm.example/b");
 }
 
-/// 書きかけの URL があっても、タブを切り替えたらそのタブの場所を出す。
 #[gpui_kit::test]
 fn the_url_bar_shows_the_tab_that_is_switched_to(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1737,7 +1603,6 @@ fn the_url_bar_shows_the_tab_that_is_switched_to(cx: &mut TestAppContext) {
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(a), cx)));
     ui(cx, window, |_, _| {});
     assert_eq!(bar(cx, window), "https://ij8nrifm.example/a");
-    // 見ていないタブの場所が変わっても、今のタブの欄はそのまま
     move_page(&world, b, "https://ij8nrifm.example/b2", Event::Moved);
     ui(cx, window, |_, _| {});
     assert_eq!(bar(cx, window), "https://ij8nrifm.example/a");
@@ -1746,7 +1611,6 @@ fn the_url_bar_shows_the_tab_that_is_switched_to(cx: &mut TestAppContext) {
     assert_eq!(bar(cx, window), "https://ij8nrifm.example/b2");
 }
 
-/// 小さなウィンドウのページも、読み込まずに変わった場所を覚える（「ブラウザで開く」「タブで開く」で使う）。
 #[gpui_kit::test]
 fn the_small_window_follows_the_page(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1771,7 +1635,6 @@ fn the_small_window_follows_the_page(cx: &mut TestAppContext) {
     );
 }
 
-/// `pages` ページの PDF を書く。`embedded` でなければ、埋め込んでいない Helvetica を使う。
 fn write_pdf(path: &std::path::Path, pages: usize, embedded: bool) {
     use lopdf::{dictionary, Document, Object, Stream};
     let mut doc = Document::with_version("1.7");
@@ -1821,7 +1684,6 @@ fn write_pdf(path: &std::path::Path, pages: usize, embedded: bool) {
     doc.save(path).unwrap();
 }
 
-/// 最後に PDF に保存した場所。
 fn last_pdf(fake: &Fake) -> String {
     fake.calls
         .borrow()
@@ -1832,8 +1694,6 @@ fn last_pdf(fake: &Fake) -> String {
         .unwrap_or_default()
 }
 
-/// ページからのダウンロードは、上のバーのアイコンに数と進み具合が出て、押すと一覧が出る。
-/// 一覧を開くと数は消え、終わると数がまた出る。一覧から消してもファイルは残る。
 #[gpui_kit::test]
 fn downloads_show_in_the_header_with_a_count(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1871,13 +1731,10 @@ fn downloads_show_in_the_header_with_a_count(cx: &mut TestAppContext) {
     let item =
         |cx: &mut TestAppContext| cx.update(|cx| downloads::shared(cx).read(cx).items[0].clone());
     assert_eq!(item(cx).ratio(), Some(0.25));
-    // 一覧を開くと、見たことになる
     ui(cx, window, |window, cx| window.click("open-downloads", cx));
     ui(cx, window, |window, _| {
         assert!(window.find(("download", 0usize)).visible());
         assert!(window.try_find("open-downloads-count").is_none());
-        // Chrome と同じく、ボタンはブラウザの画面のツールバーの右の端にあり、
-        // 一覧はボタンのすぐ下に、右の端をそろえて出る
         let browser = window.find("browser").bounds();
         let button = window.find("open-downloads").bounds();
         let url = window.find("browser-url").bounds();
@@ -1888,7 +1745,6 @@ fn downloads_show_in_the_header_with_a_count(cx: &mut TestAppContext) {
             "{browser:?} {button:?}"
         );
         let list = window.find("downloads").bounds();
-        // 出てくる間は少し上から下りてくる
         assert!(
             list.top() + gpui_kit::px(8.) >= button.bottom(),
             "{list:?} {button:?}"
@@ -1918,7 +1774,6 @@ fn downloads_show_in_the_header_with_a_count(cx: &mut TestAppContext) {
     });
     assert_eq!(item(cx).state, downloads::State::Done);
     assert_eq!(item(cx).received, 2048);
-    // 一覧は残り、次に起動したときも出る
     let saved = cx.update(|cx| {
         malakt_mahoz::db::shared(cx)
             .read(cx)
@@ -1927,12 +1782,10 @@ fn downloads_show_in_the_header_with_a_count(cx: &mut TestAppContext) {
             .unwrap()
     });
     assert!(saved.is_some_and(|s| s.contains("たわ.zip")));
-    // 一覧から消しても、ファイルは消さない
     ui(cx, window, |window, cx| window.click("open-downloads", cx));
     ui(cx, window, |window, cx| {
         window.hover(("download", 0usize), cx)
     });
-    // 乗せると「フォルダで表示」と「一覧から削除」が同じ大きさのボタンで並ぶ
     ui(cx, window, |window, _| {
         let reveal = window.find(("download-reveal", 0usize));
         let remove = window.find(("download-remove", 0usize));
@@ -1950,7 +1803,6 @@ fn downloads_show_in_the_header_with_a_count(cx: &mut TestAppContext) {
     });
 }
 
-/// 失敗したダウンロードは、失敗と出る。
 #[gpui_kit::test]
 fn a_failed_download_says_so(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -1988,8 +1840,6 @@ fn a_failed_download_says_so(cx: &mut TestAppContext) {
     });
 }
 
-/// Ctrl+P で印刷のダイアログが出て、送信先は「PDF に保存」。ファイル名はページの題名で、
-/// Enter でダウンロードのフォルダに保存し、ダウンロードの一覧に出る。Esc で閉じる。
 #[gpui_kit::test]
 fn ctrl_p_saves_the_page_as_a_pdf(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -2001,7 +1851,6 @@ fn ctrl_p_saves_the_page_as_a_pdf(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_global(downloads::DownloadDir(dir.path().to_owned())));
     world.send(tab, Event::Title("週次: 報告".into()));
     cx.run_until_parked();
-    // Esc で閉じる
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
     ui(cx, window, |window, _| {
         assert!(window.find("browser-print").visible())
@@ -2012,7 +1861,6 @@ fn ctrl_p_saves_the_page_as_a_pdf(cx: &mut TestAppContext) {
         assert!(window.try_find("browser-print").is_none())
     });
     assert!(fake.visible.get());
-    // ファイル名を変えて保存する
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
     ui(cx, window, |window, cx| {
         window.input("ける代", cx);
@@ -2034,7 +1882,6 @@ fn ctrl_p_saves_the_page_as_a_pdf(cx: &mut TestAppContext) {
     let item = cx.update(|cx| downloads::shared(cx).read(cx).items[0].clone());
     assert_eq!(item.state, downloads::State::Done);
     assert_eq!(item.received, std::fs::metadata(&saved).unwrap().len());
-    // 同じ名前があれば、番号を付ける
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
     ui(cx, window, |window, cx| {
         window.input("ける代", cx);
@@ -2045,7 +1892,6 @@ fn ctrl_p_saves_the_page_as_a_pdf(cx: &mut TestAppContext) {
     write_pdf(&dir.path().join("ける代 (1).pdf"), 1, true);
     fake.pdf.borrow_mut().take().unwrap()(Ok(()));
     cx.run_until_parked();
-    // 題名がそのままファイル名になる（使えない文字は _）
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
     ui(cx, window, |window, cx| {
         window.click("browser-print-submit", cx)
@@ -2054,8 +1900,6 @@ fn ctrl_p_saves_the_page_as_a_pdf(cx: &mut TestAppContext) {
     assert!(call.ends_with("週次_ 報告.pdf"), "{call}");
 }
 
-/// 印刷のときだけ題名を変えるページ（請求書など）は、その題名が PDF のファイル名になる。
-/// ページの答えを待つ間に名前を書き換えていたら、書いた名前のままにする。
 #[gpui_kit::test]
 fn the_pdf_is_named_after_the_title_the_page_sets_for_printing(cx: &mut TestAppContext) {
     let (world, window, tab, fake, dir) = pdf_page(cx);
@@ -2070,7 +1914,6 @@ fn the_pdf_is_named_after_the_title_the_page_sets_for_printing(cx: &mut TestAppC
     write_pdf(&saved, 1, true);
     fake.pdf.borrow_mut().take().unwrap()(Ok(()));
     cx.run_until_parked();
-    // 答えが届く前に書いた名前は、書き換えない
     fake.hold_print_title.set(true);
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
     ui(cx, window, |window, cx| window.input("ので", cx));
@@ -2086,7 +1929,6 @@ fn the_pdf_is_named_after_the_title_the_page_sets_for_printing(cx: &mut TestAppC
     assert!(call.ends_with("ので.pdf"), "{call}");
 }
 
-/// メニューの項目を押す。
 fn pick(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
     ui(cx, window, |window, cx| {
         let center = window.find_by_label(label).bounds().center();
@@ -2096,7 +1938,6 @@ fn pick(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
     });
 }
 
-/// PDF を作る準備: ページを開き、ダウンロードのフォルダを決める。
 fn pdf_page(cx: &mut TestAppContext) -> (World, AnyWindowHandle, u64, Rc<Fake>, tempfile::TempDir) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, _view) = open(cx);
@@ -2110,8 +1951,6 @@ fn pdf_page(cx: &mut TestAppContext) -> (World, AnyWindowHandle, u64, Rc<Fake>, 
     (world, window, tab, fake, dir)
 }
 
-/// 詳細設定で余白「なし」と背景のグラフィック、レイアウト「横」を選ぶと、その設定で PDF を作る。
-/// 設定は覚えて、次に開いたときも同じ。
 #[gpui_kit::test]
 fn print_settings_reach_the_pdf_and_are_remembered(cx: &mut TestAppContext) {
     let (world, window, tab, fake, dir) = pdf_page(cx);
@@ -2149,7 +1988,6 @@ fn print_settings_reach_the_pdf_and_are_remembered(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let item = cx.update(|cx| downloads::shared(cx).read(cx).items[0].clone());
     assert_eq!(item.state, downloads::State::Done);
-    // 覚えた設定で開く（詳細設定も開いたまま）
     let stored = cx.update(|cx| {
         malakt_mahoz::db::shared(cx)
             .read(cx)
@@ -2169,7 +2007,6 @@ fn print_settings_reach_the_pdf_and_are_remembered(cx: &mut TestAppContext) {
     assert_eq!(again, setup);
 }
 
-/// 奇数ページだけを選ぶと、保存したあとで偶数のページを除く。
 #[gpui_kit::test]
 fn odd_pages_are_kept_after_saving(cx: &mut TestAppContext) {
     let (world, window, tab, fake, dir) = pdf_page(cx);
@@ -2193,7 +2030,6 @@ fn odd_pages_are_kept_after_saving(cx: &mut TestAppContext) {
     assert_eq!(print_setup::page_count(&saved).unwrap(), 3);
 }
 
-/// ページを選んで 1 枚に 2 ページ並べるときは、先にページの数を数えてから、選んだページで作り直す。
 #[cfg(not(target_os = "macos"))]
 #[gpui_kit::test]
 fn chosen_pages_side_by_side_are_counted_first(cx: &mut TestAppContext) {
@@ -2239,7 +2075,6 @@ fn chosen_pages_side_by_side_are_counted_first(cx: &mut TestAppContext) {
     );
 }
 
-/// 読めないページの範囲では保存できず、何がおかしいかを出す。
 #[gpui_kit::test]
 fn wrong_page_ranges_cannot_be_saved(cx: &mut TestAppContext) {
     let (world, window, tab, fake, _dir) = pdf_page(cx);
@@ -2263,7 +2098,6 @@ fn wrong_page_ranges_cannot_be_saved(cx: &mut TestAppContext) {
     });
 }
 
-/// フォントを埋め込んでいない PDF は失敗にして、ファイルを残さない。
 #[gpui_kit::test]
 fn a_pdf_without_embedded_fonts_fails(cx: &mut TestAppContext) {
     let (world, window, tab, fake, dir) = pdf_page(cx);
@@ -2286,8 +2120,6 @@ fn a_pdf_without_embedded_fonts_fails(cx: &mut TestAppContext) {
     assert!(!saved.exists());
 }
 
-/// 印刷のダイアログを開くと、今の設定で作った PDF をプレビューに並べる。設定を変えると作り直し、
-/// プレビューの PDF は残さない。作っている途中に保存すると、プレビューが終わってから保存を作る。
 #[gpui_kit::test]
 fn the_print_dialog_previews_the_pages(cx: &mut TestAppContext) {
     let (world, window, tab, fake, dir) = pdf_page(cx);
@@ -2311,7 +2143,6 @@ fn the_print_dialog_previews_the_pages(cx: &mut TestAppContext) {
     });
     assert_eq!(terms(cx, |t| t.preview(tab).unwrap().pages.len()), 2);
     assert!(!path.exists(), "プレビューの PDF は消す");
-    // 横にすると、横の設定で作り直す
     ui(cx, window, |window, cx| {
         window.click("browser-print-layout", cx)
     });
@@ -2322,7 +2153,6 @@ fn the_print_dialog_previews_the_pages(cx: &mut TestAppContext) {
     assert!(setup.landscape);
     let again = std::path::PathBuf::from(last_pdf(&fake).trim_start_matches("pdf "));
     assert_ne!(again, path);
-    // 作っている途中に保存すると、プレビューが終わるのを待つ
     let made = fake.pdf_setup.borrow().len();
     ui(cx, window, |window, cx| {
         window.click("browser-print-submit", cx)
@@ -2342,7 +2172,6 @@ fn the_print_dialog_previews_the_pages(cx: &mut TestAppContext) {
     assert!(setup.landscape);
 }
 
-/// 設定を変えてすぐ元に戻したら、プレビューは作り直さない。
 #[gpui_kit::test]
 fn a_setting_changed_back_keeps_the_preview(cx: &mut TestAppContext) {
     let (world, window, tab, fake, _dir) = pdf_page(cx);
@@ -2367,7 +2196,6 @@ fn a_setting_changed_back_keeps_the_preview(cx: &mut TestAppContext) {
     assert_eq!(fake.pdf_setup.borrow().len(), made, "子孫のために諸国民と");
 }
 
-/// フォントを埋め込めないページは、保存する前にプレビューで分かる。
 #[gpui_kit::test]
 fn the_preview_shows_why_it_cannot_be_saved(cx: &mut TestAppContext) {
     let (world, window, tab, fake, _dir) = pdf_page(cx);
@@ -2387,7 +2215,6 @@ fn the_preview_shows_why_it_cannot_be_saved(cx: &mut TestAppContext) {
     assert!(!path.exists());
 }
 
-/// 設定の保存先と日付のフォルダに、PDF を保存する。
 #[gpui_kit::test]
 fn pdfs_follow_the_download_rules(cx: &mut TestAppContext) {
     let (world, window, tab, fake, _dir) = pdf_page(cx);
@@ -2411,7 +2238,6 @@ fn pdfs_follow_the_download_rules(cx: &mut TestAppContext) {
         .join("報告.pdf");
     assert_eq!(last_pdf(&fake), format!("pdf {}", want.display()));
     assert!(want.parent().unwrap().is_dir(), "を保持しようと決意し");
-    // 決まりは覚えている
     let stored = cx.update(|cx| {
         malakt_mahoz::db::shared(cx)
             .read(cx)
@@ -2423,7 +2249,6 @@ fn pdfs_follow_the_download_rules(cx: &mut TestAppContext) {
     assert_eq!(stored, rules);
 }
 
-/// 「保存先を毎回確認する」なら、PDF は選んだ場所に保存する。キャンセルなら作らない。
 #[gpui_kit::test]
 fn pdfs_ask_where_to_save(cx: &mut TestAppContext) {
     let (world, window, tab, fake, dir) = pdf_page(cx);
@@ -2458,7 +2283,6 @@ fn pdfs_ask_where_to_save(cx: &mut TestAppContext) {
     assert_eq!(last_pdf(&fake), format!("pdf {}", target.display()));
 }
 
-/// 「保存先を毎回確認する」なら、ダウンロードは終わってから選んだ場所へ移す。キャンセルなら消す。
 #[gpui_kit::test]
 fn downloads_move_to_the_chosen_place(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -2481,7 +2305,6 @@ fn downloads_move_to_the_chosen_place(cx: &mut TestAppContext) {
     let item =
         |cx: &mut TestAppContext| cx.update(|cx| downloads::shared(cx).read(cx).items[0].clone());
     assert!(item(cx).waiting);
-    // 選ぶ前に終わっても、選ぶまで待つ
     std::fs::write(&path, b"zip").unwrap();
     world.send(
         tab,
@@ -2502,7 +2325,6 @@ fn downloads_move_to_the_chosen_place(cx: &mut TestAppContext) {
     assert_eq!(done.state, downloads::State::Done);
     assert_eq!(done.path, target);
     assert!(target.is_file() && !path.exists(), "であつて平和を愛");
-    // キャンセルなら、ファイルを消して一覧からも消す
     let other = dir.path().join("b.zip");
     world.send(
         tab,
@@ -2530,7 +2352,6 @@ fn downloads_move_to_the_chosen_place(cx: &mut TestAppContext) {
     assert_eq!(items.len(), 1, "{items:?}");
 }
 
-/// 上のバーを右クリックする（ウィンドウのメニュー）。
 fn right_click_header(cx: &mut TestAppContext, window: AnyWindowHandle) {
     ui(cx, window, |window, cx| {
         let at = window.find("toggle-sidebar").bounds().center() + point(px(300.), px(0.));
@@ -2540,8 +2361,6 @@ fn right_click_header(cx: &mut TestAppContext, window: AnyWindowHandle) {
     });
 }
 
-/// 右クリックのメニューを閉じたら、ページがまた見える。メニューの部品が残っていても、
-/// 閉じたメニューでページを隠し続けない（上のバーのメニューのあとでページが消えていた）。
 #[gpui_kit::test]
 fn the_page_comes_back_after_a_right_click_menu(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -2555,20 +2374,17 @@ fn the_page_comes_back_after_a_right_click_menu(cx: &mut TestAppContext) {
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     let fake = world.fake(tab);
     assert!(fake.visible.get());
-    // 開いている間は隠れ、Esc で閉じると見える
     right_click_header(cx, window);
     assert!(cx.update(|cx| browser::menus_open(cx)));
     assert!(!fake.visible.get());
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert!(!cx.update(|cx| browser::menus_open(cx)));
     assert!(fake.visible.get(), "Esc と信義に信頼してわれらの安全と生存");
-    // 項目を選んで閉じても見える
     right_click_header(cx, window);
     assert!(!fake.visible.get());
     pick(cx, window, "常に最前面に表示");
     assert!(!cx.update(|cx| browser::menus_open(cx)));
     assert!(fake.visible.get(), "その権威は国民に由来しその権");
-    // 外を押して閉じても見える
     right_click_header(cx, window);
     assert!(!fake.visible.get());
     ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
@@ -2576,8 +2392,6 @@ fn the_page_comes_back_after_a_right_click_menu(cx: &mut TestAppContext) {
     assert!(fake.visible.get(), "排除する日本国民は恒久の平和を念");
 }
 
-/// 印刷のダイアログを出したままほかのタブに切り替えても、どちらのページも消えない。
-/// ダイアログはそのページのものなので閉じ、切り替えた先のページを見せ、戻ると元のページも見える。
 #[gpui_kit::test]
 fn switching_tabs_under_the_print_dialog_keeps_both_pages(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -2608,8 +2422,6 @@ fn switching_tabs_under_the_print_dialog_keeps_both_pages(cx: &mut TestAppContex
     assert!(!one.visible.get());
 }
 
-/// ダウンロードの一覧を出したままタブを切り替えると、一覧は出したまま切り替えた先のページを隠し、
-/// 閉じるとそのページが見える。前のページも、戻ると見える。
 #[gpui_kit::test]
 fn the_downloads_list_hides_the_page_that_is_shown(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -2630,7 +2442,6 @@ fn the_downloads_list_hides_the_page_that_is_shown(cx: &mut TestAppContext) {
     cx.run_until_parked();
     ui(cx, window, |window, cx| window.click("open-downloads", cx));
     assert!(!two.visible.get(), "表者を通じて行動しわれ");
-    // Ctrl+Tab で切り替える（一覧は出したまま）
     ui(cx, window, |window, cx| {
         window.press(key("ctrl-shift-tab", "ctrl-shift-tab"), cx)
     });
@@ -2647,8 +2458,6 @@ fn the_downloads_list_hides_the_page_that_is_shown(cx: &mut TestAppContext) {
     assert!(two.visible.get(), "は国民の代表者がこれを行");
 }
 
-/// AI のタブの名前が長くても（bot の名前が長いとき）、狭い場所で
-/// ほかのタブとその × が隠れず押せる。狭いときは AI のタブの名前から縮める。
 #[gpui_kit::test]
 fn tabs_stay_visible_beside_a_long_ai_tab(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -2677,7 +2486,6 @@ fn tabs_stay_visible_beside_a_long_ai_tab(cx: &mut TestAppContext) {
         })
     });
     let ids: Vec<u64> = terms(cx, |t| t.pages.iter().map(|p| p.id).collect());
-    // AI のタブの名前は、話している bot の名前
     assert_eq!(
         cx.update(|cx| term::shared(cx).read(cx).ai_label(cx))
             .as_ref(),
@@ -2685,7 +2493,6 @@ fn tabs_stay_visible_beside_a_long_ai_tab(cx: &mut TestAppContext) {
     );
     open_shell(cx, window);
     ui(cx, window, |_, _| {});
-    // タブの並びの中に、どのタブも全部入っている
     let inside = |cx: &mut TestAppContext, ids: &[ElementId]| {
         ui(cx, window, |window, _| {
             let area = window.find("term-tabs").bounds();
@@ -2703,7 +2510,6 @@ fn tabs_stay_visible_beside_a_long_ai_tab(cx: &mut TestAppContext) {
         .map(|id| ("browser-tab", *id as usize).into())
         .collect();
     inside(cx, &tab_ids);
-    // 見ているタブの × も入っていて、押せる
     ui(cx, window, |window, cx| {
         window.click(("browser-tab", ids[1] as usize), cx)
     });
@@ -2715,9 +2521,6 @@ fn tabs_stay_visible_beside_a_long_ai_tab(cx: &mut TestAppContext) {
     assert_eq!(terms(cx, |t| t.pages.len()), 1);
 }
 
-/// GitHub のリンクを AI に読ませる。`gh` は失敗する。見せずに開いたページがあれば、
-/// 読み込みが終わったことにして、スクリプトの結果に `answer` を置く。
-/// 見せずに開いたページの番号（開かなければ `None`）を返す。
 fn fetch_with_page(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -2743,7 +2546,6 @@ fn fetch_with_page(
         let made = world.made.borrow().get(before).map(|(id, _, _)| *id);
         if let (None, Some(id)) = (reader, made) {
             reader = Some(id);
-            // 隠したまま読み込む
             assert!(!world.fake(id).visible.get());
             let url = world.fake(id).url.borrow().clone();
             world.send(id, Event::Load { done: true, url });
@@ -2764,8 +2566,6 @@ fn set_browser_links(cx: &mut TestAppContext, on: bool) {
     cx.update(|cx| ai::shared(cx).update(cx, |s, cx| s.set_browser_links(on, cx)));
 }
 
-/// `gh` で読めなかった GitHub のリンクは、設定がオンなら、アプリ内ブラウザのログインで読む。
-/// ページは見せずに開き、読み終わったら捨てる。タブには出ない。
 #[gpui_kit::test]
 fn a_github_link_gh_cannot_read_is_read_in_the_browser(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -2800,7 +2600,6 @@ fn a_github_link_gh_cannot_read_is_read_in_the_browser(cx: &mut TestAppContext) 
     assert_eq!(saved, None);
 }
 
-/// 設定がオフ（標準）なら、`gh` で読めなかったリンクをブラウザでは開かない。
 #[gpui_kit::test]
 fn the_browser_is_not_used_for_links_unless_turned_on(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -2815,8 +2614,6 @@ fn the_browser_is_not_used_for_links_unless_turned_on(cx: &mut TestAppContext) {
     assert!(!result.contains("ブラウザ"), "{result}");
 }
 
-/// Slack CLI で読めなかった Slack のリンクは、ブラウザのログインで Slack の API から読む。
-/// Slack のアプリを開こうとする知らせは、外に渡さない。
 #[gpui_kit::test]
 fn a_slack_link_the_cli_cannot_read_is_read_in_the_browser(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -2853,7 +2650,6 @@ fn a_slack_link_the_cli_cannot_read_is_read_in_the_browser(cx: &mut TestAppConte
     assert!(fake.dropped.get());
 }
 
-/// Slack CLI を使えなかったあとのリンクは、CLI を待たずにブラウザで読む。
 #[gpui_kit::test]
 fn slack_links_skip_the_cli_after_it_could_not_be_used(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -2882,7 +2678,6 @@ fn slack_links_skip_the_cli_after_it_could_not_be_used(cx: &mut TestAppContext) 
         assert!(result.contains(text), "{result}");
         assert_eq!(asked(), 1, "CLI が国民に存するこ 1 回だけ");
     }
-    // 設定をオフにすると、CLI から読む
     set_browser_links(cx, false);
     let link = "https://t54mo7v4.slack.com/archives/C0123ABCD/p1700000000123459";
     let reader = fetch_with_page(cx, window, &pane, &world, "slack_fetch", link, json!({}));
@@ -2890,8 +2685,6 @@ fn slack_links_skip_the_cli_after_it_could_not_be_used(cx: &mut TestAppContext) 
     assert_eq!(asked(), 2);
 }
 
-/// 「Slack をブラウザで読む」をオンにすると、Slack のリンクは Slack CLI を呼ばずに、最初から
-/// アプリ内ブラウザのログインで読む。設定は保存され、開き直しても残る。
 #[gpui_kit::test]
 fn slack_links_are_read_only_in_the_browser_when_chosen(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -2923,7 +2716,6 @@ fn slack_links_are_read_only_in_the_browser_when_chosen(cx: &mut TestAppContext)
     assert!(result.contains("われらはこれに反す"), "{result}");
     assert_eq!(asked(), 0, "Slack CLI 福利は国民");
 
-    // オフにすると保存され、Slack CLI から読む
     cx.update(|cx| ai::shared(cx).update(cx, |s, cx| s.set_slack_browser(false, cx)));
     let saved = cx.update(|cx| {
         malakt_mahoz::db::shared(cx)
@@ -2939,7 +2731,6 @@ fn slack_links_are_read_only_in_the_browser_when_chosen(cx: &mut TestAppContext)
     assert_eq!(asked(), 1);
 }
 
-/// ブラウザでも読めなければ、両方の理由を AI に返す。
 #[gpui_kit::test]
 fn a_link_neither_can_read_reports_both_reasons(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -3011,8 +2802,6 @@ fn reloads(fake: &Fake) -> usize {
         .count()
 }
 
-/// タスクに付けたアーティファクトは、タイトルの下のチップからアプリ内ブラウザのタブで開く。
-/// AI が中身を変えると、開いているそのページだけを読み直す。× で消すと、元に戻すで戻る。
 #[gpui_kit::test]
 fn an_artifact_opens_from_its_task_and_follows_changes(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -3032,12 +2821,10 @@ fn an_artifact_opens_from_its_task_and_follows_changes(cx: &mut TestAppContext) 
     assert_eq!(terms(cx, |t| t.page(tab).unwrap().url.clone()), url);
     let fake = world.fake(tab);
     assert_eq!(*fake.url.borrow(), url);
-    // もう一度押しても、同じタブを見せる
     ui(cx, window, |window, cx| {
         window.click(("task-artifact", 0usize), cx)
     });
     assert_eq!(terms(cx, |t| t.pages.len()), 1);
-    // 開いていたタブは、設定に残る
     let saved = cx.update(|cx| {
         malakt_mahoz::db::shared(cx)
             .read(cx)
@@ -3047,20 +2834,16 @@ fn an_artifact_opens_from_its_task_and_follows_changes(cx: &mut TestAppContext) 
     });
     assert!(saved.is_some_and(|saved| saved.contains(&url)));
 
-    // ほかのアーティファクトを変えても、このページは読み直さない
     set_artifact_body(cx, &other, "<p>メモ 2</p>");
     ui(cx, window, |_, _| {});
     assert_eq!(reloads(&fake), 0);
-    // AI やほかのウィンドウがこのアーティファクトを変えると、開いているページを読み直す
     set_artifact_body(cx, &id, "<h1>と信</h1><p>12 件</p>");
     ui(cx, window, |_, _| {});
     assert_eq!(reloads(&fake), 1);
-    // 同じ中身の書き換えでは、読み直さない
     set_artifact_body(cx, &id, "<h1>と信</h1><p>12 件</p>");
     ui(cx, window, |_, _| {});
     assert_eq!(reloads(&fake), 1);
 
-    // × で消すと、チップが消えてページは「見つかりません」に読み直す。元に戻すと戻る
     ui(cx, window, |window, cx| {
         window.click(("task-artifact-remove", 0usize), cx)
     });
@@ -3085,7 +2868,6 @@ fn an_artifact_opens_from_its_task_and_follows_changes(cx: &mut TestAppContext) 
     assert_eq!(reloads(&fake), 3);
 }
 
-/// AI が作ったアーティファクトは、返事の中のチップから開く。説明に書いたリンクも、今の題名のチップになる。
 #[gpui_kit::test]
 fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -3108,7 +2890,6 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
         Some("# 国民との\n\n- [x] 行使")
     );
 
-    // AI のツールで開く
     world.call(
         "browser",
         json!({"action": "open", "url": link}),
@@ -3118,7 +2899,6 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
     let url = malakt_mahoz::artifact::page_url(&id);
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     assert_eq!(terms(cx, |t| t.page(tab).unwrap().url.clone()), url);
-    // 題名が届くまでは「アーティファクト」、届いたらページの題名をタブに出す
     assert_eq!(
         terms(cx, |t| t.page(tab).unwrap().label().to_string()),
         "アーティファクト"
@@ -3129,7 +2909,6 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
         terms(cx, |t| t.page(tab).unwrap().label().to_string()),
         "国民との"
     );
-    // アーティファクトのページからは、Web のページだけを新しいタブで開ける
     for bad in [
         "file:///etc/passwd".to_owned(),
         "malakt-mahoz://artifact/01NOSUCH".to_owned(),
@@ -3152,7 +2931,6 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
     ui(cx, window, |_, _| {});
     assert!(terms(cx, |t| t.pages.is_empty()));
 
-    // 返事の中のチップを押すと開く
     ui(cx, window, |window, cx| {
         window.click(("artifact-chip", 0usize), cx)
     });
@@ -3168,13 +2946,11 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
     });
     ui(cx, window, |window, cx| window.click("ai-toggle", cx));
 
-    // 消したアーティファクトへのリンクは、チップにしない
     let gone = task_with(cx, &malakt_core::artifact::url("01NOSUCH"));
     open_task(cx, window, &view, &gone);
     ui(cx, window, |window, _| {
         assert!(window.try_find(("artifact-chip", 0usize)).is_none());
     });
-    // 説明にそのまま書いたリンクは、チップになり、押すと開く
     let task = task_with(cx, &format!("{link}\n表を見てください"));
     open_task(cx, window, &view, &task);
     ui(cx, window, |window, cx| {
@@ -3208,8 +2984,6 @@ fn set_editor_body(
     });
 }
 
-/// 左のメニューの「アーティファクト」で一覧を開き、行で開く・鉛筆で直す・ごみ箱で削除する。
-/// 「＋」で作ると最初の題名ですぐにでき、そのまま題名を書ける。開いて閉じるだけでは何も変わらない。
 #[gpui_kit::test]
 fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -3223,7 +2997,6 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
         assert!(window.try_find(("artifact-row", 1usize)).is_none());
     });
 
-    // 開いて閉じるだけでは、何も変わらない
     let before = artifact_now(cx, &id).unwrap();
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", 0usize), cx)
@@ -3244,7 +3017,6 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Artifacts));
     assert_eq!(artifact_now(cx, &id).unwrap(), before);
 
-    // 行を押すと、アプリ内ブラウザのタブで開き、一覧は閉じる
     ui(cx, window, |window, cx| {
         window.click(("artifact-row", 0usize), cx)
     });
@@ -3253,7 +3025,6 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     assert_eq!(*world.fake(tab).url.borrow(), url);
 
-    // 「＋」で Markdown を作る。最初の題名ですぐにでき、題名を書いて Enter で保存する
     ui(cx, window, |window, cx| window.click("nav-artifacts", cx));
     ui(cx, window, |window, cx| window.click("artifact-new", cx));
     pick(cx, window, "Markdown");
@@ -3274,7 +3045,6 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
     assert_eq!(now.title, "国民との");
     assert_eq!(now.body, made.body);
 
-    // 中身と種類を直して保存する。閉じて開き直すと、同じものが戻る
     let row = cx.update(|cx| {
         view.read(cx)
             .artifacts
@@ -3313,7 +3083,6 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
     });
     ui(cx, window, |window, cx| window.click("artifact-cancel", cx));
 
-    // ごみ箱で削除すると一覧から消え、元に戻すで戻る
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", row), cx)
     });
@@ -3329,13 +3098,10 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
     assert_eq!(artifact_now(cx, &made.id).unwrap().title, "国民との");
     cx.update(|cx| assert!(view.read(cx).artifacts.iter().any(|a| a.id == made.id)));
 
-    // 一覧も Esc で閉じる
     ui(cx, window, |window, cx| window.press("escape", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 }
 
-/// 直す画面を開いている間に、AI やほかのウィンドウがアーティファクトを書き換えても、
-/// 開いたときの古い中身で上書きしない。違う項目なら両方残し、同じ項目なら保存せずに知らせる。
 #[gpui_kit::test]
 fn the_artifact_editor_keeps_changes_made_elsewhere(cx: &mut TestAppContext) {
     let _world = start(cx, Store::open_in_memory().unwrap());
@@ -3349,7 +3115,6 @@ fn the_artifact_editor_keeps_changes_made_elsewhere(cx: &mut TestAppContext) {
         window.click(("artifact-edit", 0usize), cx)
     });
 
-    // ほかの場所が中身を変え、この画面では題名だけを変える。中身は上書きしない
     set_artifact_body(cx, &id, "<p>2</p>");
     ui(cx, window, |window, cx| {
         let title = view.read(cx).inputs.artifact_title.clone();
@@ -3362,7 +3127,6 @@ fn the_artifact_editor_keeps_changes_made_elsewhere(cx: &mut TestAppContext) {
         ("らす恵沢を", "<p>2</p>")
     );
 
-    // 同じ中身をどちらも変えたら、保存せずに知らせる。「読み直す」で今の中身になる
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", 0usize), cx)
     });
@@ -3386,12 +3150,10 @@ fn the_artifact_editor_keeps_changes_made_elsewhere(cx: &mut TestAppContext) {
         assert_eq!(v.error, None);
         assert_eq!(v.inputs.artifact_body.read(cx).value(), "<p>3</p>");
     });
-    // 読み直したあとは、保存できる
     set_editor_body(cx, window, &view, "<p>4</p>");
     ui(cx, window, |window, cx| window.click("artifact-save", cx));
     assert_eq!(artifact_body(cx, &id).as_deref(), Some("<p>4</p>"));
 
-    // 開いている間に削除されたら、保存せずに知らせる
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", 0usize), cx)
     });
@@ -3422,8 +3184,6 @@ fn opened_setting(cx: &mut TestAppContext) -> Vec<String> {
     })
 }
 
-/// 消したアーティファクトの片付けを動かす。見せずに開いたページの読み込みを終わらせ、
-/// スクリプトの結果に `answer` を置く。開いたページの番号を返す。
 fn sweep(cx: &mut TestAppContext, world: &World, answer: Value) -> Vec<u64> {
     let before = world.made.borrow().len();
     let done = Rc::new(Cell::new(false));
@@ -3460,8 +3220,6 @@ fn sweep(cx: &mut TestAppContext, world: &World, answer: Value) -> Vec<u64> {
     readers
 }
 
-/// 開いたアーティファクトのページには保存先（localStorage など）ができる。消したアーティファクトの
-/// 保存先は、元に戻せる間は残し、次にアプリを開いたときに、見せずに開いたページの中で空にする。
 #[gpui_kit::test]
 fn deleted_artifacts_lose_their_page_storage(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -3479,7 +3237,6 @@ fn deleted_artifacts_lose_their_page_storage(cx: &mut TestAppContext) {
     expected.sort();
     assert_eq!(opened_setting(cx), expected);
 
-    // 消しても、元に戻せる間は保存先を残す
     cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
             db.store.delete_artifact(&id).unwrap();
@@ -3490,7 +3247,6 @@ fn deleted_artifacts_lose_their_page_storage(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     assert_eq!(opened_setting(cx), expected);
 
-    // ページの中で消せなかったら、覚えたままにして画面に出す
     let readers = sweep(cx, &world, json!({"done": true, "error": "SecurityError"}));
     assert_eq!(readers.len(), 1, "れらは平和を維持、は平和を維持し専制と");
     let fake = world.fake(readers[0]);
@@ -3509,16 +3265,12 @@ fn deleted_artifacts_lose_their_page_storage(cx: &mut TestAppContext) {
     let (_, error) = error.expect("圧迫と偏狭");
     assert!(error.contains("SecurityError"), "{error}");
 
-    // 消せたら、覚えている並びから外す
     let readers = sweep(cx, &world, json!({"done": true}));
     assert_eq!(readers.len(), 1);
     assert_eq!(opened_setting(cx), vec![kept.to_ascii_lowercase()]);
-    // 片付けるものがなければ、何も開かない
     assert!(sweep(cx, &world, json!({"done": true})).is_empty());
 }
 
-/// アーティファクトのページは `window.malakt.call` でタスクのデータを読める。答えは頼んだページにだけ返し、
-/// ほかの場所へ移ったページや、アーティファクトでないページからの頼みには答えない。
 #[gpui_kit::test]
 fn an_artifact_page_reads_task_data(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -3560,7 +3312,6 @@ fn an_artifact_page_reads_task_data(cx: &mut TestAppContext) {
     assert_eq!(got.len(), 1);
     assert!(got[0].starts_with("1, {\"ok\":"), "{}", got[0]);
     assert!(got[0].contains(&task), "{}", got[0]);
-    // 書くツールは断る
     ask(
         cx,
         &url,
@@ -3573,14 +3324,12 @@ fn an_artifact_page_reads_task_data(cx: &mut TestAppContext) {
         .store
         .task(&task)
         .is_ok()));
-    // 頼んだあとでほかのアーティファクトへ移っていたら答えない
     ask(
         cx,
         &malakt_mahoz::artifact::page_url(&other),
         json!({"id": 3, "name": "list_tasks"}),
     );
     assert_eq!(answers(&fake).len(), 2);
-    // ロック中は読ませない
     cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, _| db.unlocked = false);
     });
@@ -3589,26 +3338,19 @@ fn an_artifact_page_reads_task_data(cx: &mut TestAppContext) {
     assert_eq!(got[2], "4, {\"error\":\"アプリがロックされています\"});");
 }
 
-// ---- どこに置いたブラウザでも、同じ操作ができる ----
-
-/// シェルの場所（ブラウザのタブ）を置く場所。チャットの横、別のウィンドウ、タスクの画面のペイン、
-/// 別のプロセスのウィンドウ。
 #[derive(Clone, Copy, Debug)]
 enum ShellSpot {
     Docked,
     Window,
     Pane,
-    /// 別のプロセスのシェルだけのウィンドウ。タブの一覧は親の写しで、ページの部品はそのプロセスに置く。
     Child,
 }
 
 thread_local! {
-    /// 別のプロセスのウィンドウのテストで開いた、データベースのファイル。
     static SHELL_DB: std::cell::RefCell<Option<(tempfile::TempDir, std::path::PathBuf)>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// `spot` のテストを始める。別のプロセスのウィンドウなら、子からも開けるファイルのデータベースにする。
 fn start_for(cx: &mut TestAppContext, spot: ShellSpot) -> World {
     match spot {
         ShellSpot::Child => {
@@ -3622,15 +3364,12 @@ fn start_for(cx: &mut TestAppContext, spot: ShellSpot) -> World {
     }
 }
 
-/// 置いたシェルの場所。`app` はウィンドウがあるアプリ、`world` は別のプロセスなら、そのプロセスの
-/// ページの部品の記録。
 struct ShellHere {
     window: AnyWindowHandle,
     app: TestAppContext,
     world: Option<World>,
 }
 
-/// `spot` にシェルの場所を置いて、そのウィンドウを返す。
 fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> ShellHere {
     let (window, view) = open(cx);
     let window = match spot {
@@ -3646,7 +3385,6 @@ fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> ShellHere {
                     .expect("start_for で始める")
             });
             let mut child = cx.new_app();
-            // 本物の子のプロセスは親より先に終わらない。テストが終わるまで、この代わりのアプリも残す
             std::mem::forget(child.clone());
             let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
             let me = cx.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
@@ -3723,8 +3461,6 @@ macro_rules! every_shell_place {
     };
 }
 
-/// どこに置いたブラウザでも、「＋」でタブを開いて URL を打つと開き、戻る・読み込み直す・
-/// タブを閉じるができる。
 fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let world = start_for(cx, spot);
     let here = shell_place(cx, spot);
@@ -3764,9 +3500,6 @@ fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
 }
 every_shell_place!(every_shell_place_browses, a_browser_works_here);
 
-// ---- ページの右のタスクの詳細 ----
-
-/// URL を 1 つ付けたタスクを作る。
 fn task_with_url(cx: &mut TestAppContext, title: &str, url: &str) -> String {
     cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, _| {
@@ -3780,7 +3513,6 @@ fn task_with_url(cx: &mut TestAppContext, title: &str, url: &str) -> String {
     })
 }
 
-/// タスク `task` から、ブラウザのタブを開く。
 fn open_page_for(cx: &mut TestAppContext, window: AnyWindowHandle, url: &str, task: &str) -> u64 {
     cx.update_window(window, |_, window, cx| {
         browser::open_for(url, Some(task), window, cx)
@@ -3808,8 +3540,6 @@ fn shown(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -> 
     found
 }
 
-/// どこに置いたブラウザでも、タスクから開いたページの右にそのタスクの詳細を並べられる。
-/// 詳細は詳細だけのペインと同じ部品で、コメントを書け、× で並べるのをやめてもページは残る。
 fn the_task_shows_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
     let world = start_for(cx, spot);
     let here = shell_place(cx, spot);
@@ -3822,7 +3552,6 @@ fn the_task_shows_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
             db.store.add_comment(&id, None, "確認しました").unwrap();
         })
     });
-    // タスクから開いていないタブには、詳細のボタンがない
     let plain = open_page(cx, window, "https://ij8nrifm.example/other");
     assert!(!shown(cx, window, "browser-task"));
     assert_eq!(terms(cx, |t| t.page(plain).unwrap().task.clone()), None);
@@ -3830,7 +3559,6 @@ fn the_task_shows_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
     let tab = open_page_for(cx, window, "https://ij8nrifm.example/pull/1", &id);
     let fake = world.fake(tab);
     assert!(shown(cx, window, "browser-task"));
-    // 押すまでは並べない。開いて閉じるだけでは、何も保存しない
     assert!(!shown(cx, window, "browser-task-side"));
     assert_eq!(setting(cx, "browser.task_side"), None);
     let wide = fake.bounds.get().expect("つて自由のもたらす");
@@ -3844,7 +3572,6 @@ fn the_task_shows_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
         assert!(side.try_find("detail-menu").is_some());
         assert!(side.try_find("close-panel").is_some());
     });
-    // ページは詳細の左に収まり、見えたまま
     let narrow = fake.bounds.get().expect("つて自由のもたらす");
     assert!(narrow.size.width < wide.size.width, "{narrow:?} / {wide:?}");
     assert_eq!(narrow.origin.x, wide.origin.x);
@@ -3859,7 +3586,6 @@ fn the_task_shows_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
         "{side:?} / {narrow:?}"
     );
 
-    // 右の詳細の URL を押しても、ブラウザは同じ場所のまま、同じタブを見せる
     let place = cx.update(|cx| format!("{:?}", ai::shared(cx).read(cx).shell_place));
     ui(cx, window, |window, cx| {
         window
@@ -3874,7 +3600,6 @@ fn the_task_shows_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
     assert_eq!(terms(cx, |t| t.active_page().map(|p| p.id)), Some(tab));
     assert!(shown(cx, window, "browser-task-side"));
 
-    // タスクから開いていないタブに切り替えると、詳細は出ない。戻ると出る
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(plain), cx)));
     ui(cx, window, |_, _| {});
     assert!(!shown(cx, window, "browser-task-side"));
@@ -3882,7 +3607,6 @@ fn the_task_shows_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
     ui(cx, window, |_, _| {});
     assert!(shown(cx, window, "browser-task-side"));
 
-    // 詳細の × で並べるのをやめる。ページとウィンドウはそのまま
     ui(cx, window, |window, cx| window.click("close-panel", cx));
     ui(cx, window, |_, _| {});
     assert!(!shown(cx, window, "browser-task-side"));
@@ -3899,8 +3623,6 @@ every_shell_place!(
     the_task_shows_beside_the_page
 );
 
-/// タスクの詳細の URL を押して開いたページは、そのタスクを覚える。タブごとに別のタスクを覚え、
-/// 切り替えると右の詳細もそのタブのタスクになる。
 #[gpui_kit::test]
 fn a_page_remembers_the_task_it_was_opened_from(cx: &mut TestAppContext) {
     let _world = start(cx, Store::open_in_memory().unwrap());
@@ -3938,14 +3660,12 @@ fn a_page_remembers_the_task_it_was_opened_from(cx: &mut TestAppContext) {
         terms(cx, |t| t.page(two).unwrap().task.clone()),
         Some(second.clone())
     );
-    // 一覧の詳細は閉じて、ページの右の詳細だけを見る
     cx.update_window(window, |_, _, cx| {
         view.update(cx, |v, cx| v.close_panel(cx))
     })
     .unwrap();
     ui(cx, window, |window, cx| window.click("browser-task", cx));
     ui(cx, window, |_, _| {});
-    // 一つ目のタスクにだけ、2 つ目の URL がある
     let title = |cx: &mut TestAppContext| {
         let mut two_urls = false;
         ui(cx, window, |window, _| {
@@ -3964,7 +3684,6 @@ fn a_page_remembers_the_task_it_was_opened_from(cx: &mut TestAppContext) {
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(one), cx)));
     ui(cx, window, |_, _| {});
     assert_eq!(title(cx), "正当に");
-    // ページが別の場所へ移っても、開いたタスクは同じ
     cx.update(|cx| {
         term::shared(cx).update(cx, |t, cx| {
             t.navigate(one, "https://ij8nrifm.example/1/files", cx)
@@ -3978,7 +3697,6 @@ fn a_page_remembers_the_task_it_was_opened_from(cx: &mut TestAppContext) {
     assert_eq!(title(cx), "正当に");
 }
 
-/// タブを開いたタスク・詳細を並べているか・幅は残り、次に起動したときに戻る。
 #[gpui_kit::test]
 fn the_task_beside_the_page_comes_back_after_a_restart(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -4017,7 +3735,6 @@ fn the_task_beside_the_page_comes_back_after_a_restart(cx: &mut TestAppContext) 
     assert_eq!(tabs[1].1.as_deref(), Some(task.as_str()));
     assert!(terms(cx, |t| t.task_side));
     assert_eq!(terms(cx, |t| t.task_side_width), 360.);
-    // 幅を変えられる広さのある、ペインに置く
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| {
             let id = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
@@ -4032,7 +3749,6 @@ fn the_task_beside_the_page_comes_back_after_a_restart(cx: &mut TestAppContext) 
     });
     ui(cx, window, |_, _| {});
     assert!(shown(cx, window, "browser-task-side"));
-    // 戻しただけでは、書き直さない
     assert_eq!(
         setting(cx, "browser.tab_tasks"),
         Some(json!([null, task]).to_string())
@@ -4041,13 +3757,11 @@ fn the_task_beside_the_page_comes_back_after_a_restart(cx: &mut TestAppContext) 
         setting(cx, "browser.task_side.width").as_deref(),
         Some("360")
     );
-    // 境界をダブルクリックすると、最初の幅に戻る
     ui(cx, window, |window, cx| {
         window.double_click("browser-task-resize", cx)
     });
     assert_eq!(terms(cx, |t| t.task_side_width), browser::TASK_SIDE_WIDTH);
     assert_eq!(setting(cx, "browser.task_side.width"), None);
-    // 境界をドラッグすると幅が変わり、放したときに残る
     ui(cx, window, |window, cx| {
         let at = window.find("browser-task-resize").bounds().center();
         window.pointer_down(at, MouseButton::Left, cx);
@@ -4071,13 +3785,11 @@ fn the_task_beside_the_page_comes_back_after_a_restart(cx: &mut TestAppContext) 
         setting(cx, "browser.task_side.width"),
         Some(width.to_string())
     );
-    // タスクのタブを閉じると、残したタスクも消える
     ui(cx, window, |window, cx| {
         window.click(("term-close", tabs[1].0 as usize), cx)
     });
     assert_eq!(setting(cx, "browser.tab_tasks"), None);
     assert_eq!(setting(cx, "browser.task_side").as_deref(), Some("1"));
-    // 閉じたタブを開き直すと、開いたタスクも戻る
     let reopened = cx
         .update(|cx| term::shared(cx).update(cx, |t, cx| t.reopen_page(cx)))
         .expect("その福利は");
@@ -4091,7 +3803,6 @@ fn the_task_beside_the_page_comes_back_after_a_restart(cx: &mut TestAppContext) 
     );
 }
 
-/// 同じ場所のタブが 2 つあっても、開き直したときにタスクは元のタブに戻る。
 #[gpui_kit::test]
 fn the_task_stays_with_its_own_tab_after_a_restart(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -4112,7 +3823,6 @@ fn the_task_stays_with_its_own_tab_after_a_restart(cx: &mut TestAppContext) {
     assert_eq!(tasks, vec![None, Some("t1".to_owned())]);
 }
 
-/// タブの数と合わないタスクの並びは、黙って別のタブに付けず、読めなかったことを出す。
 #[gpui_kit::test]
 fn tab_tasks_that_do_not_match_the_tabs_are_reported(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -4129,8 +3839,6 @@ fn tab_tasks_that_do_not_match_the_tabs_are_reported(cx: &mut TestAppContext) {
     assert!(terms(cx, |t| t.error.is_some()));
 }
 
-/// ページの右の詳細を「…」から別のウィンドウに出すと、詳細のウィンドウが開き、並べるのをやめる。
-/// ここには分ける先がないので、分割と「一覧に戻す」は出ない。
 #[gpui_kit::test]
 fn the_task_beside_the_page_moves_to_its_own_window(cx: &mut TestAppContext) {
     let _world = start(cx, Store::open_in_memory().unwrap());
@@ -4156,8 +3864,6 @@ fn the_task_beside_the_page_moves_to_its_own_window(cx: &mut TestAppContext) {
     assert!(shown(cx, window, "browser-task"));
 }
 
-/// ページの右の詳細のタスクが消されたら、詳細の場所に「タスクが見つかりません」と出る。
-/// 一覧には変わらない。
 #[gpui_kit::test]
 fn a_deleted_task_beside_the_page_says_so(cx: &mut TestAppContext) {
     let _world = start(cx, Store::open_in_memory().unwrap());
@@ -4171,7 +3877,6 @@ fn a_deleted_task_beside_the_page_says_so(cx: &mut TestAppContext) {
     cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
             db.store.delete_task(&id).unwrap();
-            // ほかの場所で消したときと同じく、画面に読み直させる
             cx.notify();
         });
     });
@@ -4184,8 +3889,6 @@ fn a_deleted_task_beside_the_page_says_so(cx: &mut TestAppContext) {
     });
 }
 
-/// ページの右の詳細で書き直している題名は、Esc で取り消す。ウィンドウの画面の詳細は閉じない。
-/// もう一度 Esc を押しても、右の詳細は並んだまま。
 fn esc_stays_in_the_task_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
     let _world = start_for(cx, spot);
     let here = shell_place(cx, spot);
@@ -4219,8 +3922,6 @@ every_shell_place!(
     esc_stays_in_the_task_beside_the_page
 );
 
-/// ページの右の詳細から親のタスクを開くと、右の詳細に親が出る。タブを切り替えて戻ると、
-/// タブのタスクに戻る。
 #[gpui_kit::test]
 fn the_task_beside_the_page_opens_its_parent(cx: &mut TestAppContext) {
     let _world = start(cx, Store::open_in_memory().unwrap());
@@ -4271,7 +3972,6 @@ fn the_task_beside_the_page_opens_its_parent(cx: &mut TestAppContext) {
         });
         found
     };
-    // 子の詳細には親を開くボタンがある。押すと親の詳細になり、そのまま残る
     assert!(has_parent(cx));
     ui(cx, window, |window, cx| {
         window.within("browser-task-side").click("parent-open", cx)
@@ -4280,7 +3980,6 @@ fn the_task_beside_the_page_opens_its_parent(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     assert!(!has_parent(cx), "の行為によつて再（{parent}）");
     assert!(shown(cx, window, "browser-task-side"));
-    // タブを切り替えて戻ると、タブのタスク（子）に戻る
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(other), cx)));
     ui(cx, window, |_, _| {});
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(tab), cx)));
@@ -4288,8 +3987,6 @@ fn the_task_beside_the_page_opens_its_parent(cx: &mut TestAppContext) {
     assert!(has_parent(cx));
 }
 
-/// ページの右の詳細で押したタスクのキーは、その詳細のタスクに効く。F2 で題名を書き直し、
-/// Ctrl+C でそのタスクのリンクをコピーする。ウィンドウの画面で開いている別のタスクには効かない。
 fn task_keys_work_in_the_task_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
     let _world = start_for(cx, spot);
     let here = shell_place(cx, spot);
@@ -4299,7 +3996,6 @@ fn task_keys_work_in_the_task_beside_the_page(cx: &mut TestAppContext, spot: She
     open_page_for(cx, window, "https://ij8nrifm.example/pull/1", &id);
     ui(cx, window, |window, cx| window.click("browser-task", cx));
     ui(cx, window, |_, _| {});
-    // 詳細の題名を書き直して Enter で保存すると、キーの入力先は詳細に残る
     ui(cx, window, |window, cx| {
         window.within("browser-task-side").click("detail-title", cx)
     });
@@ -4313,7 +4009,6 @@ fn task_keys_work_in_the_task_beside_the_page(cx: &mut TestAppContext, spot: She
         assert_eq!(copied, Some(malakt_core::tasklink::url(&id)));
     };
     copy_link(cx);
-    // キーの一覧（F1）は、ほかの場所の詳細と同じく、ウィンドウに出る。もう一度押すと閉じる
     let keys_shown = |cx: &mut TestAppContext| {
         let mut shown = (false, false);
         ui(cx, window, |window, _| {
@@ -4338,7 +4033,6 @@ fn task_keys_work_in_the_task_beside_the_page(cx: &mut TestAppContext, spot: She
     cx.run_until_parked();
     ui(cx, window, |_, _| {});
     assert_eq!(keys_shown(cx), (false, false), "閉じる");
-    // 閉じたあとも、詳細のキーはそのまま効く
     copy_link(cx);
     ui(cx, window, |window, cx| window.press("f2", cx));
     ui(cx, window, |window, _| {
@@ -4356,10 +4050,6 @@ every_shell_place!(
     task_keys_work_in_the_task_beside_the_page
 );
 
-// ---- 別のプロセスのウィンドウ ----
-
-/// `b` を、`a` の子のプロセスの代わりにつなぐ。`b` のページの一覧は `a` の一覧の写しになり、
-/// `b` のウィンドウで見せるページの部品は `b` が作る。
 fn start_child(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
@@ -4373,7 +4063,6 @@ fn start_child(
     (world, window, view)
 }
 
-/// 親と子の間のやりとりが落ち着くまで回す。
 fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
     for _ in 0..4 {
         a.run_until_parked();
@@ -4381,7 +4070,6 @@ fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
     }
 }
 
-/// 子のウィンドウで操作する。操作のあと、親とのやりとりを落ち着かせて描き直す。
 fn ui_in(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
@@ -4394,7 +4082,6 @@ fn ui_in(
     pump(a, b);
 }
 
-/// 親のチャットで送り、AI が答え終わるまで、子とのやりとりも回しながら待つ。
 fn say_two(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
@@ -4417,7 +4104,6 @@ fn say_two(
     ui(a, window, |_, _| {});
 }
 
-/// 子のウィンドウで、チャットのメニューからシェルの場所を開き、新しいタブの場所の欄に `url` を入れて開く。
 fn page_in_child(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
@@ -4441,9 +4127,6 @@ fn page_in_child(
     tab
 }
 
-/// 別のプロセスのウィンドウでも、ページをメインと同じように使える。ページの部品は
-/// 見せているウィンドウのプロセスに置き、タブの一覧・場所・題名はどのプロセスでも同じになる。
-/// 親の AI はそのページを読め、親のウィンドウが見せると、部品は親に移る。
 #[gpui_kit::test]
 fn a_page_in_another_process_window_works_like_the_main_one(
     a: &mut TestAppContext,
@@ -4453,9 +4136,7 @@ fn a_page_in_another_process_window_works_like_the_main_one(
     let (main_window, main_view) = open(a);
     let (child, window, _view) = start_child(a, b);
     assert!(terms(b, |t| t.is_mirror()));
-    // 子のウィンドウの場所の欄で開く
     let tab = page_in_child(a, b, window, "q7zt3wkp.example/a");
-    // 部品は子が作り、持ち主は作らない
     assert!(main.made.borrow().is_empty(), "持ち主が部品を作った");
     let fake = child.fake(tab);
     assert!(fake.visible.get(), "子のウィンドウにページが出ない");
@@ -4466,7 +4147,6 @@ fn a_page_in_another_process_window_works_like_the_main_one(
         "{:?}",
         fake.calls.borrow()
     );
-    // ページの知らせは、持ち主にも写しにも届く
     fake.history.set((true, false));
     child.send(
         tab,
@@ -4487,7 +4167,6 @@ fn a_page_in_another_process_window_works_like_the_main_one(
             "https://q7zt3wkp.example/a"
         );
     }
-    // 子のボタンは、持ち主を通って子の部品を動かす
     ui_in(a, b, window, |window, cx| window.click("browser-back", cx));
     ui_in(a, b, window, |window, cx| {
         window.click("browser-reload", cx)
@@ -4497,7 +4176,6 @@ fn a_page_in_another_process_window_works_like_the_main_one(
         calls.ends_with(&["back".to_owned(), "reload".to_owned()]),
         "{calls:?}"
     );
-    // 持ち主の AI は、子のウィンドウのページを読める
     let pane = open_chat(a, main_window, &main_view);
     main.call("read_browser", json!({}), "読みました");
     say_two(a, b, main_window, &pane, "正当に選挙された");
@@ -4509,12 +4187,10 @@ fn a_page_in_another_process_window_works_like_the_main_one(
         main.made.borrow().is_empty(),
         "読むだけで持ち主が部品を作った"
     );
-    // 子のウィンドウが見せている間、持ち主のウィンドウはページを取らず、「このウィンドウに表示」を出す
     ui(a, main_window, |window, _| {
         assert!(window.find("browser-here").visible());
         assert!(window.try_find("browser-page").is_none());
     });
-    // 押すと持ち主のウィンドウに移り、子の部品は捨てる。子のウィンドウは取り返さない
     ui(a, main_window, |window, cx| {
         window.click("browser-here", cx)
     });
@@ -4535,7 +4211,6 @@ fn a_page_in_another_process_window_works_like_the_main_one(
     }
     assert_eq!(main.made.borrow().len(), 1, "持ち主が作り直し続けた");
     assert_eq!(child.made.borrow().len(), 1, "子が作り直し続けた");
-    // 子のウィンドウで押すと、子に戻る
     ui_in(a, b, window, |window, cx| window.click("browser-here", cx));
     ui(a, main_window, |_, _| {});
     ui_in(a, b, window, |_, _| {});
@@ -4545,7 +4220,6 @@ fn a_page_in_another_process_window_works_like_the_main_one(
     ui(a, main_window, |window, _| {
         assert!(window.find("browser-here").visible());
     });
-    // 子のウィンドウを閉じると、持ち主のウィンドウが作り直して見せる
     b.update_window(window, |_, window, cx| {
         browser::window_closing(window, cx);
         window.remove_window();
@@ -4562,8 +4236,6 @@ fn a_page_in_another_process_window_works_like_the_main_one(
     assert_eq!(*mine.url.borrow(), "https://q7zt3wkp.example/a");
 }
 
-/// 別のプロセスのウィンドウのページのダウンロードも、メインと同じ一覧に入り、どのウィンドウの
-/// ツールバーにも同じ一覧が出る。写しのウィンドウで見た・消した・PDF に保存したものも、同じ一覧に入る。
 #[gpui_kit::test]
 fn downloads_in_another_process_window_join_the_same_list(
     a: &mut TestAppContext,
@@ -4603,7 +4275,6 @@ fn downloads_in_another_process_window_join_the_same_list(
         assert!(window.find("open-downloads").visible());
         assert!(window.find("open-downloads-count").visible());
     });
-    // 写しのウィンドウで一覧を開くと、持ち主でも見たことになる
     ui_in(a, b, window, |window, cx| {
         window.click("open-downloads", cx)
     });
@@ -4613,7 +4284,6 @@ fn downloads_in_another_process_window_join_the_same_list(
     });
     assert_eq!(a.update(|cx| downloads::shared(cx).read(cx).unseen()), 0);
     ui_in(a, b, window, |window, cx| window.press("escape", cx));
-    // 終わったら、どちらでも終わったことになる
     std::fs::write(&path, vec![0u8; 2048]).unwrap();
     child.send(
         tab,
@@ -4626,12 +4296,10 @@ fn downloads_in_another_process_window_join_the_same_list(
     ui_in(a, b, window, |_, _| {});
     assert_eq!(items(a)[0].state, downloads::State::Done);
     assert_eq!(items(b), items(a));
-    // 写しで消すと、持ち主の一覧からも消える
     let id = items(b)[0].id;
     b.update(|cx| downloads::shared(cx).update(cx, |d, cx| d.remove(id, cx)));
     pump(a, b);
     assert!(items(a).is_empty() && items(b).is_empty());
-    // 写しのウィンドウで PDF に保存したものも、持ち主の一覧に入る。番号は持ち主の番号と重ならない
     let pdf = dir.path().join("x4kq9tzn.pdf");
     let id = b.update(|cx| {
         downloads::shared(cx).update(cx, |d, cx| {

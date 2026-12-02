@@ -1,13 +1,3 @@
-//! チャットに添えるファイル。
-//!
-//! 種類は拡張子ではなく中身で見分ける。AI が直接読める形（画像と PDF）はそのまま渡し、
-//! テキストと Office の文書（docx・xlsx・pptx・odt など）は文字を取り出して渡す。
-//! それ以外（音声・動画・圧縮ファイルなど）は、名前と大きさと置いた場所を渡し、
-//! AI がシェルのコマンドで読めるようにする。
-//!
-//! 中身は [`Shelf`] が、決めた場所に内容のハッシュごとに 1 つだけ置く。合計の大きさに
-//! 上限があり、どの会話からも使われなくなったものと、上限を超えた古いものから消す。
-
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::{Cursor, Read};
@@ -17,32 +7,19 @@ use std::sync::Arc;
 use base64::Engine as _;
 use serde_json::{json, Value};
 
-/// 中身を写して置くファイルの大きさの上限。これより大きいファイルは写さず、元の場所を AI に伝える。
 pub const MAX_COPY_BYTES: u64 = 20 * 1024 * 1024;
-/// 置いておく中身の合計の上限。超えたら古いものから消す。
 pub const MAX_SHELF_BYTES: u64 = 200 * 1024 * 1024;
-/// 1 回のリクエストに入れる、画像と PDF の中身の合計の上限。
-/// Claude の PDF を含むリクエストの上限（32 MB）に、base64 で膨らむ分の余裕を見る。
 pub const MAX_INLINE_BYTES: usize = 20 * 1024 * 1024;
-/// 1 回のリクエストに入れる、画像と PDF の数の上限。
 pub const MAX_INLINE_PARTS: usize = 50;
-/// 文字にしたファイルを AI に渡す長さの上限（文字数）。
 pub const MAX_TEXT_CHARS: usize = 100_000;
-/// 画像の長い辺の上限。Claude の高解像度の上限（2,576 px）に合わせる。
 pub const IMAGE_EDGE: u32 = 2576;
-/// 画像 1 枚の大きさの上限。base64 にして 5 MB（Bedrock などの上限）に収まる大きさ。
 pub const IMAGE_BYTES: usize = 3_700_000;
 
-/// ファイルの種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
-    /// AI に画像として渡す（PNG・JPEG・GIF・WebP）
     Image,
-    /// AI に PDF として渡す
     Pdf,
-    /// 文字にして渡す（テキスト、Office の文書）
     Text,
-    /// 中身は渡さず、名前と場所を伝える
     Other,
 }
 
@@ -66,30 +43,22 @@ impl Kind {
     }
 }
 
-/// 添えたファイル 1 つ。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilePart {
     pub name: String,
     pub mime: String,
     pub kind: Kind,
-    /// 元のファイルの大きさ。
     pub size: u64,
-    /// 置いた中身のハッシュ。写さなかった大きいファイルは空。
     pub hash: String,
-    /// AI がコマンドで読める場所（置いた場所か、写さなかったファイルの元の場所）。
     pub path: PathBuf,
-    /// 画像と PDF の中身。別のウィンドウのプロセスには送らない（送るのは AI に渡すプロセスだけ）。
     #[serde(skip)]
     pub data: Option<Arc<Vec<u8>>>,
-    /// 文字にした中身。別のウィンドウのプロセスには送らない。
     #[serde(skip)]
     pub text: Option<Arc<str>>,
-    /// AI に伝える補足（長くて途中まで、読めなくなった、など）。
     pub note: Option<String>,
 }
 
 impl FilePart {
-    /// 会話を保存するときの形。中身は入れない。
     pub fn to_json(&self) -> Value {
         json!({
             "name": self.name,
@@ -101,24 +70,19 @@ impl FilePart {
         })
     }
 
-    /// 画像として描けるか。
     pub fn is_image(&self) -> bool {
         self.kind == Kind::Image
     }
 }
 
-/// 読み取った中身。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Prepared {
     pub kind: Kind,
     pub mime: String,
-    /// 置く中身。画像は小さくしたもの、ほかは元のまま。
     pub bytes: Vec<u8>,
     pub text: Option<String>,
     pub note: Option<String>,
 }
-
-// ---- 種類の見分け ----
 
 fn ext_of(name: &str) -> String {
     name.rsplit_once('.')
@@ -126,7 +90,6 @@ fn ext_of(name: &str) -> String {
         .unwrap_or_default()
 }
 
-/// 拡張子からの MIME タイプ。中身で見分けられなかったときに使う。
 pub fn mime_of(name: &str) -> &'static str {
     match ext_of(name).as_str() {
         "png" => "image/png",
@@ -176,7 +139,6 @@ pub fn mime_of(name: &str) -> &'static str {
     }
 }
 
-/// 頭のバイトから見分けた画像の形式。
 fn image_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
@@ -197,7 +159,6 @@ fn image_mime(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// HEIC・AVIF（このアプリでは画像として開けない）。
 fn heif_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.len() < 12 || &bytes[4..8] != b"ftyp" {
         return None;
@@ -209,7 +170,6 @@ fn heif_mime(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// AI がそのまま読める画像の形式か。
 fn direct_image(mime: &str) -> bool {
     matches!(
         mime,
@@ -217,7 +177,6 @@ fn direct_image(mime: &str) -> bool {
     )
 }
 
-/// 中身を読み取り、AI に渡せる形にする。
 pub fn prepare(name: &str, bytes: Vec<u8>) -> Result<Prepared, String> {
     if let Some(mime) = image_mime(&bytes) {
         return prepare_image(mime, bytes);
@@ -271,7 +230,6 @@ fn other(mime: &str, bytes: Vec<u8>) -> Prepared {
     }
 }
 
-/// 長い文字は先頭から上限まで。省いたときは、そのことを補足にする。
 fn clip_text(text: String) -> (String, Option<String>) {
     let count = text.chars().count();
     if count <= MAX_TEXT_CHARS {
@@ -286,13 +244,11 @@ fn clip_text(text: String) -> (String, Option<String>) {
     )
 }
 
-/// 文字として読めれば、その文字。UTF-8（BOM 付きも）、UTF-16（BOM 付き）、Shift_JIS、EUC-JP を試す。
 pub fn decode_text(bytes: &[u8]) -> Option<String> {
     if let Some((encoding, skip)) = encoding_rs::Encoding::for_bom(bytes) {
         let (text, had_errors) = encoding.decode_without_bom_handling(&bytes[skip..]);
         return (!had_errors).then(|| text.into_owned());
     }
-    // 先頭に NUL があるものは、文字ではないファイルとして扱う
     if bytes.iter().take(8192).any(|&b| b == 0) {
         return None;
     }
@@ -309,7 +265,6 @@ pub fn decode_text(bytes: &[u8]) -> Option<String> {
     None
 }
 
-/// 制御文字ばかりのものは、文字のファイルとして扱わない。
 fn looks_like_text(text: &str) -> bool {
     let control = text
         .chars()
@@ -319,10 +274,6 @@ fn looks_like_text(text: &str) -> bool {
     control * 100 <= text.chars().take(8192).count().max(1)
 }
 
-// ---- 画像 ----
-
-/// 画像を AI に渡せる形にする。そのまま渡せる形式で大きすぎなければ、元のまま。
-/// ほかは長い辺を [`IMAGE_EDGE`] までに縮め、PNG（透明があるとき）か JPEG にする。
 fn prepare_image(mime: &'static str, bytes: Vec<u8>) -> Result<Prepared, String> {
     let fail = |e: image::ImageError| format!("画像として読めませんでした: {e}");
     let (width, height) = image::ImageReader::new(Cursor::new(&bytes))
@@ -367,7 +318,6 @@ fn prepare_image(mime: &'static str, bytes: Vec<u8>) -> Result<Prepared, String>
     }
 }
 
-/// 透明があれば PNG、なければ JPEG にする。PNG が大きすぎれば、白の上に置いた JPEG にする。
 fn encode(picture: &image::DynamicImage) -> Result<(&'static str, Vec<u8>), image::ImageError> {
     if picture.color().has_alpha() {
         let mut png = Vec::new();
@@ -390,9 +340,6 @@ fn encode(picture: &image::DynamicImage) -> Result<(&'static str, Vec<u8>), imag
     Ok(("image/jpeg", jpeg))
 }
 
-// ---- Office の文書と zip ----
-
-/// zip の形の文書（docx・xlsx・pptx・ODF）なら文字を取り出す。ほかの zip は、入っているファイルの一覧を渡す。
 fn prepare_zip(name: &str, bytes: Vec<u8>) -> Prepared {
     let mime = mime_of(name);
     let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(bytes.as_slice())) else {
@@ -472,7 +419,6 @@ fn prepare_zip(name: &str, bytes: Vec<u8>) -> Prepared {
 
 type Zip<'a> = zip::ZipArchive<Cursor<&'a [u8]>>;
 
-/// 取り出す 1 ファイルの大きさの上限。展開すると膨らむ zip で、メモリを使い切らない。
 const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 
 fn read_entry(zip: &mut Zip, name: &str) -> Result<Vec<u8>, String> {
@@ -490,8 +436,6 @@ fn read_xml(zip: &mut Zip, name: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|e| format!("{name}: {e}"))
 }
 
-/// XML の木をたどり、文字の要素と区切りの要素から文字を組み立てる。
-/// `text` の要素の中身を足し、`breaks` の要素の終わりで改行、`tabs` の要素で tab を足す。
 fn xml_text(xml: &str, text: &[&str], breaks: &[&str], tabs: &[&str]) -> Result<String, String> {
     let doc = roxmltree::Document::parse(xml).map_err(|e| e.to_string())?;
     let mut out = String::new();
@@ -520,7 +464,6 @@ fn docx_text(zip: &mut Zip) -> Result<String, String> {
     xml_text(&xml, &["t"], &["p", "br"], &["tab"])
 }
 
-/// `ppt/slides/slide12.xml` の 12。並べ替えに使う。
 fn number_in(name: &str, prefix: &str) -> Option<u32> {
     name.strip_prefix(prefix)?
         .strip_suffix(".xml")?
@@ -642,7 +585,6 @@ fn odf_walk(node: roxmltree::Node, out: &mut String) {
     }
     match name {
         "p" | "h" => {
-            // 表のセルの中の段落は、セルの区切りに任せる
             let in_cell = node
                 .ancestors()
                 .skip(1)
@@ -662,9 +604,6 @@ fn odf_walk(node: roxmltree::Node, out: &mut String) {
     }
 }
 
-// ---- 置き場所 ----
-
-/// 添えたファイルの中身を置く場所。
 #[derive(Debug, Clone)]
 pub struct Shelf {
     pub dir: PathBuf,
@@ -679,13 +618,11 @@ impl Shelf {
         self.dir.join(&hash[..hash.len().min(16)])
     }
 
-    /// 中身を読み取って置く。同じ中身がもう置いてあれば、置き直さない。
     pub fn put(&self, name: &str, bytes: Vec<u8>) -> Result<FilePart, String> {
         let size = bytes.len() as u64;
         let name = malakt_core::attachment::clean_name(name);
         let prepared = prepare(&name, bytes)?;
         let hash = malakt_core::attachment::hash_of(&prepared.bytes);
-        // 縮めた画像は、形式に合う拡張子にする
         let name = match prepared.mime.as_str() {
             "image/jpeg" if !matches!(ext_of(&name).as_str(), "jpg" | "jpeg") => {
                 format!("{}.jpg", stem(&name))
@@ -700,12 +637,10 @@ impl Shelf {
                 .and_then(|()| std::fs::write(&path, &prepared.bytes))
                 .map_err(|e| format!("{} に保存できませんでした: {e}", path.display()))?;
         }
-        // 新しく使ったものとして、整理で最後まで残す
         touch(&folder);
         Ok(part_of(name, size, hash, path, prepared))
     }
 
-    /// ファイルを添える。大きすぎるファイルは写さず、元の場所を伝える。
     pub fn put_path(&self, path: &Path) -> Result<FilePart, String> {
         let name = path
             .file_name()
@@ -723,7 +658,6 @@ impl Shelf {
                 .put(&name, bytes)
                 .map_err(|e| format!("「{name}」を添えられませんでした: {e}"));
         }
-        // 頭だけ読んで種類を見分ける
         let mut head = vec![0; 16];
         let n = std::fs::File::open(path)
             .and_then(|mut f| f.read(&mut head))
@@ -749,7 +683,6 @@ impl Shelf {
         })
     }
 
-    /// 保存した会話の添えたファイルを、置いてある中身から戻す。消えていれば、そのことを補足にする。
     pub fn load(&self, v: &Value) -> FilePart {
         let text = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
         let name = text("name");
@@ -767,7 +700,6 @@ impl Shelf {
             note: None,
         };
         if hash.is_empty() {
-            // 写さなかった大きいファイル。元の場所を伝えるだけ
             if !path.exists() {
                 part.note = Some("元の場所にファイルがなくなっています".into());
             }
@@ -797,8 +729,6 @@ impl Shelf {
         }
     }
 
-    /// 整理する。`keep` にないハッシュの中身を消し、残りが上限を超えていれば古いものから消す。
-    /// `pinned` は今の入力欄と会話のもの。上限を超えていても消さない。
     pub fn sweep(&self, keep: &HashSet<String>, pinned: &HashSet<String>) -> Result<(), String> {
         let entries = match std::fs::read_dir(&self.dir) {
             Ok(entries) => entries,
@@ -889,17 +819,12 @@ fn dir_size(path: &Path) -> u64 {
     }
 }
 
-/// フォルダの更新時刻を今にする（整理で最近使ったものとして残す）。
 fn touch(folder: &Path) {
-    // 時刻が付けられなくても、整理の順番が変わるだけで、中身はそのまま使える
     if let Ok(dir) = std::fs::File::open(folder) {
         let _ = dir.set_modified(std::time::SystemTime::now());
     }
 }
 
-// ---- AI への渡し方 ----
-
-/// 大きさを読みやすく。
 pub fn size_label(size: u64) -> String {
     const K: f64 = 1024.;
     let s = size as f64;
@@ -914,14 +839,10 @@ pub fn size_label(size: u64) -> String {
     }
 }
 
-/// 中身をこのリクエストに入れるか（新しいものから、合計の上限まで）。
-/// 戻り値は `turns` の順に、ファイルの順に並ぶ。
 pub fn inline_flags<'a>(groups: impl DoubleEndedIterator<Item = &'a [FilePart]>) -> Vec<Vec<bool>> {
     inline_flags_where(groups, |_| true)
 }
 
-/// [`inline_flags`] の、送り先が読める種類（`allow`）のファイルだけを入れるもの。
-/// 読めない種類は上限に数えない。
 pub fn inline_flags_where<'a>(
     groups: impl DoubleEndedIterator<Item = &'a [FilePart]>,
     allow: impl Fn(&FilePart) -> bool,
@@ -946,8 +867,6 @@ pub fn inline_flags_where<'a>(
     out
 }
 
-/// AI に伝える、添えたファイルの説明。`inline` は中身をこのリクエストに入れたか。
-/// `text_below` は、文字にした中身をこの説明の下に続けるか（入れられる文書の形がないとき）。
 pub fn describe(parts: &[FilePart], inline: &[bool], text_below: bool) -> String {
     let mut out = String::from("[添えたファイル]\n");
     for (ix, part) in parts.iter().enumerate() {
@@ -987,12 +906,10 @@ pub fn describe(parts: &[FilePart], inline: &[bool], text_below: bool) -> String
     out
 }
 
-/// base64 にする。
 pub fn base64(data: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(data)
 }
 
-/// `data:` の URL にする。
 pub fn data_url(mime: &str, data: &[u8]) -> String {
     format!("data:{mime};base64,{}", base64(data))
 }
@@ -1211,10 +1128,8 @@ mod tests {
         assert_eq!(a.path, again.path);
         assert_eq!(std::fs::read(&a.path).unwrap(), b"one");
         let b = shelf.put("b.txt", b"two".to_vec()).unwrap();
-        // 会話から読み直せる
         let loaded = shelf.load(&a.to_json());
         assert_eq!(loaded.text.as_deref(), Some("one"));
-        // 使われていない b は消え、a は残る
         shelf
             .sweep(&HashSet::from([a.hash.clone()]), &HashSet::new())
             .unwrap();

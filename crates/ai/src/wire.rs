@@ -1,36 +1,23 @@
-//! 各 API の形式への変換。会話は 1 つの形（[`Turn`]）で持ち、送るたびに組み立てる。
-
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::files::{self, FilePart, Kind};
 use crate::provider::Effort;
 
-/// API の形式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Wire {
-    /// Anthropic の Messages API
     Messages,
-    /// OpenAI の Chat Completions API（互換のサービスを含む）
     Chat,
-    /// OpenAI の Responses API
     Responses,
-    /// Cursor の CLI（ツールの呼び出しは文章の中の決まった形で受け取る）
     Cursor,
-    /// Ollama の API（`/api/chat`）
     Ollama,
-    /// Gemini の API（`models/<モデル>:generateContent`）
     Gemini,
 }
 
-/// 添えたファイルのうち、中身をそのまま送り先に渡せる種類。渡せないものは、置いた場所だけを伝える。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Media {
-    /// 画像と PDF
     All,
-    /// 画像だけ（画像を読めるローカルのモデル）
     Images,
-    /// どちらも渡さない
     None,
 }
 
@@ -51,17 +38,13 @@ pub struct ToolCall {
     pub args: Value,
 }
 
-/// 会話の 1 つ分。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Turn {
     User(String),
-    /// ユーザーが添えたファイル。すぐ後ろの [`Turn::User`] と 1 つのメッセージにして送る。
     Files(Vec<FilePart>),
     Assistant {
         text: String,
         calls: Vec<ToolCall>,
-        /// 返ってきたままの中身。同じ形式に送り返すときは、これをそのまま使う
-        /// （考えた内容のブロックなどを、変えずに返す必要がある）。
         raw: Option<(Wire, Value)>,
     },
     Tool {
@@ -72,27 +55,20 @@ pub enum Turn {
     },
 }
 
-/// AI に見せるツールの定義。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolDef {
-    /// アプリのツールは決まった名前。プラグインが足したツールは読んだときに決まる
     pub name: std::borrow::Cow<'static, str>,
     pub description: std::borrow::Cow<'static, str>,
-    /// 引数の JSON Schema
     pub schema: Value,
 }
 
-/// AI の返事 1 回分。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Reply {
     pub text: String,
     pub calls: Vec<ToolCall>,
     pub raw: Option<Value>,
-    /// 途中で終わった理由（断られた、長さの上限に達した）。
     pub notice: Option<String>,
-    /// 1 回の返事の長さの上限で切れた。会話に [`CONTINUE`] を足してもう一度聞くと、続きが届く。
     pub cut: bool,
-    /// 切れたのが文の途中（ツールの呼び出しの途中ではない）。次の返事の文は、この文の続き。
     pub cut_in_text: bool,
 }
 
@@ -112,29 +88,18 @@ pub struct Request<'a> {
     pub system: &'a str,
     pub turns: &'a [Turn],
     pub tools: &'a [ToolDef],
-    /// Messages API で、断られたときの回し先をサーバーに任せる（`fallbacks: "default"`）。
     pub fallbacks: bool,
-    /// Messages API で、ツールと最初の指示のキャッシュを残す時間（`"1h"` など）。
-    /// `None` なら API の標準（5 分）。
     pub prefix_ttl: Option<&'static str>,
-    /// 中身をそのまま渡せるファイルの種類。
     pub media: Media,
-    /// Responses API で、ChatGPT のプランで呼ぶ（[`crate::chatgpt`]）。返事はストリームで受け取り、
-    /// ツールは名前空間 [`crate::chatgpt::NAMESPACE`] にまとめる。
     pub plan: bool,
 }
 
-/// Messages API の 1 回の返事の上限。今のモデルが出せるいちばん大きい値を頼み、返事はストリームで
-/// 受け取る。考えた内容もこの中に入るので、小さいとツールを呼ぶ前に切れる。
 const MAX_TOKENS: u64 = 128_000;
 
-/// サーバーが上限の数字を言わずに断ったときに頼む大きさ。
 const SMALL_MAX_TOKENS: u64 = 16_000;
 
-/// 返事が長さの上限で切れたあと、続きを書いてもらうために会話に足す発言。
 pub const CONTINUE: &str = "（アプリから: 今の返事は、1 回の返事の長さの上限で途中で切れました。切れた文は会話に残っていて、途中だったツールの呼び出しは実行されていません。どう進めるかは、あなたが決めてください。文の途中なら、同じことを書き直さずに切れたところから続けてください。一度に扱う量が多すぎたのなら、小さく分けてやり直してください（100 件で切れたなら 30 件ずつ処理し、残りは次の回で続ける、など）。頼まれたことが全部終わるまで続けてください。）";
 
-/// サーバーに断られて分かった、モデルごとの 1 回の返事の上限。
 static OUTPUT_CAPS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
     std::sync::LazyLock::new(Default::default);
 
@@ -143,7 +108,6 @@ fn output_cap(model: &str) -> u64 {
     caps.get(model).copied().unwrap_or(MAX_TOKENS)
 }
 
-/// エラーが「max_tokens が大きすぎる」なら、そこに書いてある上限。数字がなければ小さい値。
 fn smaller_cap(error: &str, sent: u64) -> Option<u64> {
     if !error.contains("max_tokens") {
         return None;
@@ -154,7 +118,6 @@ fn smaller_cap(error: &str, sent: u64) -> Option<u64> {
             .collect()
     };
     let small = (sent > SMALL_MAX_TOKENS).then_some(SMALL_MAX_TOKENS);
-    // 「入力 + max_tokens > コンテキストの大きさ」は、会話が長くて入らないとき。残りの分だけ頼む
     if error.contains("context") {
         let fits = error.split_once('>').and_then(|(before, after)| {
             let input = numbers(before).into_iter().rev().nth(1)?;
@@ -170,8 +133,6 @@ fn smaller_cap(error: &str, sent: u64) -> Option<u64> {
     told.or(small)
 }
 
-/// Messages API が `max_tokens` を大きすぎると断ったら、モデルの上限を覚える。覚えたら `true`
-/// （同じリクエストを組み立て直して送ると、通る大きさになる）。
 pub fn learn_output_cap(model: &str, error: &str) -> bool {
     let Some(cap) = smaller_cap(error, output_cap(model)) else {
         return false;
@@ -181,7 +142,6 @@ pub fn learn_output_cap(model: &str, error: &str) -> bool {
     true
 }
 
-/// リクエストの本文を組み立てる。
 pub fn body(wire: Wire, request: &Request) -> Value {
     match wire {
         Wire::Messages => messages_body(request),
@@ -193,7 +153,6 @@ pub fn body(wire: Wire, request: &Request) -> Value {
     }
 }
 
-/// 返事を読み取る。
 pub fn parse(wire: Wire, response: &Value) -> Result<Reply, String> {
     match wire {
         Wire::Messages => messages_parse(response),
@@ -205,7 +164,6 @@ pub fn parse(wire: Wire, response: &Value) -> Result<Reply, String> {
     }
 }
 
-/// API のエラーの本文から、読める文を取り出す。
 pub fn error_message(response: &Value) -> Option<String> {
     let error = response.get("error")?;
     error
@@ -223,15 +181,12 @@ fn text_of(value: &Value, key: &str) -> String {
         .to_owned()
 }
 
-/// 添えたファイルと、それを 1 つのメッセージにまとめるユーザーの発言。
-/// `inline` はファイルごとに、中身をこのリクエストに入れるか。
 struct Message<'a> {
     files: &'a [FilePart],
     inline: &'a [bool],
     text: &'a str,
 }
 
-/// 会話のファイルのうち、中身をこのリクエストに入れるもの。`Turn::Files` ごとに並ぶ。
 fn inline_of(turns: &[Turn], media: Media) -> Vec<Vec<bool>> {
     let groups: Vec<&[FilePart]> = turns
         .iter()
@@ -243,8 +198,6 @@ fn inline_of(turns: &[Turn], media: Media) -> Vec<Vec<bool>> {
     files::inline_flags_where(groups.into_iter(), |part| media.allows(part.kind))
 }
 
-/// 会話の順に、ファイルをすぐ後ろの発言とまとめながら回る。
-/// ファイルのあとに発言がなければ、文字が空の発言として渡す。
 fn each_turn<'a>(turns: &'a [Turn], flags: &'a [Vec<bool>], mut f: impl FnMut(Step<'a>)) {
     let mut pending: Option<(&'a [FilePart], &'a [bool])> = None;
     let mut group = 0;
@@ -295,7 +248,6 @@ enum Step<'a> {
     Other(&'a Turn),
 }
 
-/// ファイルの説明と発言を 1 つの文にする。
 fn user_text(message: &Message, text_below: bool) -> String {
     if message.files.is_empty() {
         return message.text.to_owned();
@@ -304,9 +256,6 @@ fn user_text(message: &Message, text_below: bool) -> String {
     format!("{note}\n{}", message.text)
 }
 
-/// Messages API のユーザーのメッセージの中身。画像と PDF と文字にした文書のブロックを先に置く。
-/// 文字列ではなくブロックで送る。最後のメッセージにはキャッシュの区切りを付けるので、
-/// 次の回も同じ形にしておく
 fn messages_user(message: &Message) -> Value {
     let mut blocks = Vec::new();
     for (part, &inline) in message.files.iter().zip(message.inline) {
@@ -332,7 +281,6 @@ fn messages_user(message: &Message) -> Value {
     Value::Array(blocks)
 }
 
-/// Chat Completions API のユーザーのメッセージの中身。文字にした文書は文の中に続ける。
 fn chat_user(message: &Message) -> Value {
     if message.files.is_empty() {
         return Value::String(message.text.to_owned());
@@ -354,7 +302,6 @@ fn chat_user(message: &Message) -> Value {
     Value::Array(parts)
 }
 
-/// Responses API のユーザーのメッセージの中身。
 fn responses_user(message: &Message) -> Value {
     if message.files.is_empty() {
         return Value::String(message.text.to_owned());
@@ -377,11 +324,8 @@ fn responses_user(message: &Message) -> Value {
     Value::Array(parts)
 }
 
-// ---- Messages API ----
-
 fn messages_body(request: &Request) -> Value {
     let mut messages: Vec<Value> = Vec::new();
-    // ツールの結果は、続いているものを 1 つの user メッセージにまとめる
     let mut results: Vec<Value> = Vec::new();
     let flags = inline_of(request.turns, request.media);
     each_turn(request.turns, &flags, |step| {
@@ -444,9 +388,6 @@ fn messages_body(request: &Request) -> Value {
         .iter()
         .map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.schema}))
         .collect();
-    // プロンプトキャッシュ。並びは tools → system → messages で、前から同じ部分を読み直さずに済む。
-    // 区切りは 3 つ: ツールの最後（最初の指示を変えても、ツールの分は残る）、最初の指示の最後
-    // （会話をまたいで同じ）、最後のメッセージの最後（同じ会話の次の回が、ここまでを読む）
     let mut prefix = json!({"type": "ephemeral"});
     if let Some(ttl) = request.prefix_ttl {
         prefix["ttl"] = ttl.into();
@@ -465,12 +406,10 @@ fn messages_body(request: &Request) -> Value {
     let mut body = json!({
         "model": request.model,
         "max_tokens": output_cap(request.model),
-        // 長い返事でも時間切れにならないように、ストリームで受け取る（[`crate::http::post_json`] が 1 つにまとめる）
         "stream": true,
         "messages": messages,
         "tools": tools,
     });
-    // 空の文のブロックはサーバーが断るので、最初の指示がなければ送らない
     if !request.system.is_empty() {
         body["system"] = json!([{
             "type": "text",
@@ -515,14 +454,11 @@ fn messages_parse(response: &Value) -> Result<Reply, String> {
     reply.cut = response.get("stop_reason").and_then(Value::as_str) == Some("max_tokens");
     reply.cut_in_text = reply.cut && reply.calls.is_empty();
     if reply.notice.is_some() {
-        // 途中で切れたツールの呼び出しは実行しない
         reply.calls.clear();
         reply.raw = None;
     }
     Ok(reply)
 }
-
-// ---- Chat Completions API ----
 
 fn chat_body(request: &Request) -> Value {
     let mut messages = vec![json!({"role": "system", "content": request.system})];
@@ -575,7 +511,6 @@ fn chat_body(request: &Request) -> Value {
         })
         .collect();
     let mut body = json!({"model": request.model, "messages": messages});
-    // ツールを渡さないときは、空の一覧も送らない（空の tools を断るサーバーがある）
     if !tools.is_empty() {
         body["tools"] = tools.into();
     }
@@ -585,7 +520,6 @@ fn chat_body(request: &Request) -> Value {
     body
 }
 
-/// 文字列で届く引数を JSON にする。壊れていたら、そのことを AI に返せるようにエラーにする。
 fn parse_arguments(name: &str, arguments: Option<&Value>) -> Result<Value, String> {
     match arguments {
         Some(Value::String(s)) if s.trim().is_empty() => Ok(json!({})),
@@ -632,8 +566,6 @@ fn chat_parse(response: &Value) -> Result<Reply, String> {
     }
     Ok(reply)
 }
-
-// ---- Responses API ----
 
 fn responses_body(request: &Request) -> Value {
     let mut input: Vec<Value> = Vec::new();
@@ -688,7 +620,6 @@ fn responses_body(request: &Request) -> Value {
         })
         .collect();
     let tools = if request.plan && !tools.is_empty() {
-        // ChatGPT のプランでは、関数のツールを名前空間に入れて渡す
         vec![json!({
             "type": "namespace",
             "name": crate::chatgpt::NAMESPACE,
@@ -703,12 +634,10 @@ fn responses_body(request: &Request) -> Value {
         "instructions": request.system,
         "input": input,
         "tools": tools,
-        // 会話はサーバーに残さず、毎回こちらから全部送る
         "store": false,
         "include": ["reasoning.encrypted_content"],
     });
     if request.plan {
-        // ChatGPT のプランは、ストリームでしか受け付けない
         body["stream"] = json!(true);
     }
     if let Some(effort) = request.effort.wire() {
@@ -771,9 +700,6 @@ fn responses_parse(response: &Value) -> Result<Reply, String> {
     Ok(reply)
 }
 
-// ---- Ollama の API ----
-
-/// ツールの呼び出しに付ける ID。Ollama の返事には ID がないので、会話の中で重ならないものを作る。
 fn ollama_call_id(index: usize) -> String {
     format!("ollama-{}-{index}", malakt_core::new_id())
 }
@@ -818,7 +744,6 @@ fn ollama_body(request: &Request) -> Value {
                 }
                 messages.push(message);
             }
-            // Ollama は、結果をツールの名前で呼び出しと結ぶ
             Turn::Tool { name, output, .. } => {
                 messages.push(json!({"role": "tool", "tool_name": name, "content": output}))
             }
@@ -838,7 +763,6 @@ fn ollama_body(request: &Request) -> Value {
             .collect();
         body["tools"] = tools.into();
     }
-    // 「標準」は送らず、モデルの標準に任せる（考えるモデルは、標準で考える）
     if let Some(effort) = request.effort.wire() {
         body["think"] = effort.into();
     }
@@ -879,9 +803,6 @@ fn ollama_parse(response: &Value) -> Result<Reply, String> {
     Ok(reply)
 }
 
-// ---- Gemini の API ----
-
-/// Gemini の API のユーザーのメッセージの中身。文字にした文書は文の中に続ける。
 fn gemini_user(message: &Message) -> Vec<Value> {
     let text = if message.files.is_empty() {
         message.text.to_owned()
@@ -902,7 +823,6 @@ fn gemini_user(message: &Message) -> Vec<Value> {
 
 fn gemini_body(request: &Request) -> Value {
     let mut contents: Vec<Value> = Vec::new();
-    // ツールの結果は、続いているものを 1 つの user の発言にまとめる
     let mut in_results = false;
     let flags = inline_of(request.turns, request.media);
     each_turn(request.turns, &flags, |step| {
@@ -918,7 +838,6 @@ fn gemini_body(request: &Request) -> Value {
             Turn::User(_) | Turn::Files(_) => {}
             Turn::Assistant { text, calls, raw } => {
                 in_results = false;
-                // 同じ形式に送り返すときは、返ってきたままにする（考えた内容の署名を変えずに返す）
                 if let Some((Wire::Gemini, raw)) = raw {
                     contents.push(raw.clone());
                     return;
@@ -934,7 +853,6 @@ fn gemini_body(request: &Request) -> Value {
                     contents.push(json!({"role": "model", "parts": parts}));
                 }
             }
-            // Gemini は、結果をツールの名前で呼び出しと結ぶ
             Turn::Tool {
                 name,
                 output,
@@ -951,7 +869,6 @@ fn gemini_body(request: &Request) -> Value {
             }
         }
     });
-    // モデルは URL に入れる。考える深さは送らず、モデルの標準に任せる
     let mut body = json!({
         "systemInstruction": {"parts": [{"text": request.system}]},
         "contents": contents,
@@ -973,7 +890,6 @@ fn gemini_body(request: &Request) -> Value {
     body
 }
 
-/// ツールの呼び出しに付ける ID。Gemini の返事に ID がなければ、会話の中で重ならないものを作る。
 fn gemini_call_id(index: usize) -> String {
     format!("gemini-{}-{index}", malakt_core::new_id())
 }
@@ -1003,7 +919,6 @@ fn gemini_parse(response: &Value) -> Result<Reply, String> {
                 args: call.get("args").cloned().unwrap_or_else(|| json!({})),
             });
         } else if part.get("thought").and_then(Value::as_bool) != Some(true) {
-            // 考えた内容の要約は、返事に入れない
             reply.text.push_str(&text_of(part, "text"));
         }
     }
@@ -1012,7 +927,6 @@ fn gemini_parse(response: &Value) -> Result<Reply, String> {
             reply.notice = Some("返事が長さの上限に達して、途中で終わりました。".into());
             reply.cut = true;
             reply.cut_in_text = reply.calls.is_empty();
-            // 途中で切れたツールの呼び出しは実行しない
             reply.calls.clear();
         }
         Some("SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII") => {
@@ -1030,12 +944,8 @@ fn gemini_parse(response: &Value) -> Result<Reply, String> {
     Ok(reply)
 }
 
-// ---- Cursor の CLI ----
-
-/// ツールの呼び出しを書いてもらうコードブロックの名前。
 const CURSOR_FENCE: &str = "malakt-tool";
 
-/// CLI には会話もツールも渡せないので、全部を 1 つの文章にして渡す。
 fn cursor_prompt(request: &Request) -> String {
     let mut prompt = String::new();
     prompt.push_str(request.system);
@@ -1055,7 +965,6 @@ fn cursor_prompt(request: &Request) -> String {
         ));
     }
     prompt.push_str("\n# これまでの会話\n");
-    // CLI には画像や PDF を渡せないので、すべてパスで伝え、文字にしたものは文の中に続ける
     let flags: Vec<Vec<bool>> = inline_of(request.turns, request.media)
         .into_iter()
         .map(|g| vec![false; g.len()])
@@ -1101,7 +1010,6 @@ fn cursor_prompt(request: &Request) -> String {
     prompt
 }
 
-/// `agent -p --output-format json` の出力を読む。
 fn cursor_parse(response: &Value) -> Result<Reply, String> {
     let result = response
         .get("result")
@@ -1130,9 +1038,6 @@ fn cursor_parse(response: &Value) -> Result<Reply, String> {
     Ok(reply)
 }
 
-/// 会話の中の、考えた内容のブロックをすべて外す。外したものがあれば `true`。
-/// 最初の指示やツールが変わったあとは、前の考えのブロックを送り返すとサーバーが断る。
-/// すべて外せば、そのまま続けられる。
 pub fn strip_thinking(turns: &mut [Turn]) -> bool {
     let mut stripped = false;
     for turn in turns {
@@ -1151,14 +1056,12 @@ pub fn strip_thinking(turns: &mut [Turn]) -> bool {
         });
         stripped |= blocks.len() != before;
         if blocks.is_empty() {
-            // 残るものがなければ、文とツールの呼び出しから組み立て直す
             *raw = None;
         }
     }
     stripped
 }
 
-/// サーバーが、考えた内容のブロックを別の会話のものとして断ったか。
 pub fn is_thinking_mismatch(error: &str) -> bool {
     error.contains("`signature` in `thinking` block")
 }
@@ -1264,7 +1167,6 @@ mod tests {
         ];
         let body = body(Wire::Gemini, &request(&turns, &tools, Effort::High));
         assert_eq!(body["systemInstruction"]["parts"][0]["text"], "system");
-        // モデルは URL に入れるので、本文には入れない
         assert!(body.get("model").is_none());
         let contents = body["contents"].as_array().unwrap();
         assert_eq!(contents.len(), 3);
@@ -1277,7 +1179,6 @@ mod tests {
             contents[1]["parts"][1],
             json!({"functionCall": {"name": "list_tasks", "args": {"limit": 3}}})
         );
-        // 続いた結果は、1 つの発言にまとまる
         assert_eq!(
             contents[2],
             json!({"role": "user", "parts": [
@@ -1303,7 +1204,6 @@ mod tests {
         assert_eq!(reply.calls[0].name, "list_tasks");
         assert_eq!(reply.calls[0].args, json!({"limit": 1}));
         assert!(reply.calls[0].id.starts_with("gemini-"));
-        // 返ってきた中身は、署名ごとそのまま送り返す
         let again = vec![Turn::User("x".into()), reply.into_turn(Wire::Gemini)];
         let body = super::body(Wire::Gemini, &request(&again, &[], Effort::Default));
         assert_eq!(body["contents"][1], content);
@@ -1361,8 +1261,6 @@ mod tests {
         assert_eq!(messages[3]["role"], "assistant");
     }
 
-    /// プロンプトキャッシュの区切りは、ツールの最後・最初の指示・最後のメッセージの 3 つ。
-    /// 区切りを外せば、前の回の本文が次の回の本文の頭とそのまま同じになる。
     #[test]
     fn messages_body_marks_cache_breakpoints() {
         let mut turns = vec![Turn::User("これは人類普".into())];
@@ -1387,7 +1285,6 @@ mod tests {
         let breakpoints = |body: &Value| body.to_string().matches("cache_control").count();
         assert_eq!(breakpoints(&first), 3, "行動しわ 4 つまで");
 
-        // ツールを呼んで、結果を返す 2 回目。区切りは最後のツールの結果に移る
         turns.extend(conversation(None)[1..4].iter().cloned());
         let mut long = request(&turns, &tools, Effort::Default);
         long.prefix_ttl = Some("1h");
@@ -1414,7 +1311,6 @@ mod tests {
         assert_eq!(first["system"], second["system"]);
         assert_eq!(first["messages"][0], second["messages"][0]);
 
-        // 標準の 5 分なら ttl は送らない。最初の指示が空なら system ごと送らない
         let mut short = request(&turns, &tools, Effort::Default);
         short.system = "";
         let short = body(Wire::Messages, &short);
@@ -1443,7 +1339,6 @@ mod tests {
             super::body(Wire::Messages, &with_fallbacks)["fallbacks"],
             "default"
         );
-        // ほかの形式で受け取った中身は、そのままは使わない
         let turns = conversation(Some((Wire::Responses, json!([{"type": "reasoning"}]))));
         let body = super::body(Wire::Messages, &request(&turns, &tools, Effort::Default));
         assert_eq!(body["messages"][1]["content"][0]["type"], "text");
@@ -1708,7 +1603,6 @@ mod tests {
         assert_eq!(reply.text, "はい");
         assert_eq!(reply.calls[0].id, "c1");
         assert_eq!(reply.calls[0].args, json!({"id": "1"}));
-        // 返ってきた項目は、次に送るときそのまま並べる
         let turns = vec![reply.into_turn(Wire::Responses)];
         let body = super::body(Wire::Responses, &request(&turns, &tools, Effort::Default));
         assert_eq!(body["input"], response["output"]);
@@ -1730,15 +1624,12 @@ mod tests {
         assert_eq!(namespaces[0]["name"], crate::chatgpt::NAMESPACE);
         assert_eq!(namespaces[0]["tools"][0]["name"], "list_tasks");
         assert_eq!(namespaces[0]["tools"][0]["type"], "function");
-        // ほかの形式から続けた呼び出しにも、名前空間を付ける
         assert_eq!(body["input"][2]["namespace"], crate::chatgpt::NAMESPACE);
         assert_eq!(body["input"][2]["name"], "list_tasks");
 
-        // ツールがなければ、名前空間も送らない
         let none = super::body(Wire::Responses, &Request { tools: &[], ..plan });
         assert_eq!(none["tools"], json!([]));
 
-        // 名前空間の中の関数の呼び出しは、名前だけで読む
         let response = json!({"status": "completed", "output": [
             {"type": "function_call", "call_id": "c1", "name": "get_task",
              "namespace": "malakt", "arguments": "{\"id\":\"1\"}"},
@@ -1757,7 +1648,6 @@ mod tests {
         assert!(prompt.starts_with("system"));
         assert!(prompt.contains("- list_tasks: タスクの一覧"));
         assert!(prompt.contains("## ユーザー\nこれは人類普"));
-        // キーの並びは serde_json の設定で変わる
         assert!(prompt.contains("```malakt-tool\n{"));
         assert!(prompt.contains("\"arguments\":{\"query\":\"国会\"}"));
         assert!(prompt.contains("\"name\":\"list_tasks\""));
@@ -1876,12 +1766,10 @@ mod tests {
         assert_eq!(body["tools"][0]["function"]["name"], "list_tasks");
         let messages = body["messages"].as_array().unwrap();
         assert_eq!(messages[0], json!({"role": "system", "content": "system"}));
-        // 引数は文字列ではなく、JSON のまま
         assert_eq!(
             messages[2]["tool_calls"][0],
             json!({"type": "function", "function": {"name": "list_tasks", "arguments": {"query": "国会"}}})
         );
-        // 結果は、ツールの名前で呼び出しと結ぶ
         assert_eq!(
             messages[3],
             json!({"role": "tool", "tool_name": "list_tasks", "content": "[]"})
@@ -1900,7 +1788,6 @@ mod tests {
         .unwrap();
         assert_eq!(reply.calls[0].args, json!({"title": "買い物"}));
         assert_eq!(reply.calls[1].name, "list_people");
-        // ID は返ってこないので作る。会話の中で重ならない
         assert_ne!(reply.calls[0].id, reply.calls[1].id);
         assert!(!reply.calls[0].id.is_empty());
         let cut = parse(
@@ -1936,7 +1823,6 @@ mod tests {
         assert!(ollama["messages"][1].get("images").is_none());
         let chat = body(Wire::Chat, &req);
         assert_eq!(chat["messages"][1]["content"].as_array().unwrap().len(), 1);
-        // ツールを渡さないときは、tools を送らない
         req.tools = &[];
         assert!(body(Wire::Chat, &req).get("tools").is_none());
     }

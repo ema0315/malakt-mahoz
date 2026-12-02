@@ -1,5 +1,3 @@
-//! GitHub Releases から新しい版を探し、取ってきて確かめ、取り出して置く。
-
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -9,20 +7,16 @@ use sha2::{Digest, Sha256};
 use crate::{lock, newer, staged, write_ready, Error, Release, Source, Staged};
 
 const SUMS: &str = "SHA256SUMS";
-/// アーカイブの大きさの上限。これを超えるものは取り込まない。
 const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
-/// アーカイブの中に入っている、入れ替えるもの。
 const PAYLOADS: [&str; 3] = ["Malakt Mahoz.app", "malakt-mahoz.exe", "malakt-mahoz"];
 
 fn agent(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(timeout))
-        // GitHub の API は、クライアントが名乗ることを求めている
         .user_agent(concat!("malakt-mahoz/", env!("CARGO_PKG_VERSION")))
         .tls_config(
             ureq::tls::TlsConfig::builder()
-                // 会社のプロキシなどの証明書も通るように、OS の証明書を使う
                 .root_certs(ureq::tls::RootCerts::PlatformVerifier)
                 .build(),
         )
@@ -48,7 +42,6 @@ fn text(url: &str) -> Result<(u16, String), Error> {
     Ok((status, body))
 }
 
-/// アーカイブの名前。
 fn archive_name(version: &str, platform: &str) -> String {
     let extension = if platform.starts_with("windows") {
         "zip"
@@ -58,17 +51,12 @@ fn archive_name(version: &str, platform: &str) -> String {
     format!("malakt-mahoz-v{version}-{platform}.{extension}")
 }
 
-/// 最新のリリースが `current` より新しく、`platform` 用のアーカイブがあれば返す。
-///
-/// リリースがまだない、新しくない、この OS 用のファイルがない、下書きや先行版、のときは
-/// `Ok(None)`。つながらない・返事が読めないときは [`Error::Offline`]。
 pub fn latest(source: &Source, current: &str, platform: &str) -> Result<Option<Release>, Error> {
     let (status, body) = text(&source.latest)?;
     if status == 404 {
         return Ok(None);
     }
     if !(200..300).contains(&status) {
-        // 回数の制限など。次の確認でやり直す
         return Err(Error::Offline(format!(
             "{} が {status} を返しました",
             source.latest
@@ -93,7 +81,6 @@ pub fn latest(source: &Source, current: &str, platform: &str) -> Result<Option<R
             .iter()
             .find(|asset| asset["name"] == name)?["browser_download_url"]
             .as_str()
-            // リリースの置き場のほかからは取らない
             .filter(|url| url.starts_with(&source.downloads))
             .map(str::to_owned)
     };
@@ -108,10 +95,6 @@ pub fn latest(source: &Source, current: &str, platform: &str) -> Result<Option<R
     })
 }
 
-/// 新しい版を探し、あれば取ってきて `dir` に置く。前に置いたものがあれば、それを返す。
-///
-/// `skipped` は、入れ替えに失敗して見送っている版。同じ版は取ってこない。
-/// ほかのプロセスが `dir` で取ってきている・入れ替えている最中なら、何も触らずに `Ok(None)`。
 pub fn check(
     source: &Source,
     current: &str,
@@ -139,7 +122,6 @@ pub fn check(
     }
 }
 
-/// `SHA256SUMS` から、`name` の行のハッシュを読む。
 fn expected_hash(sums: &str, name: &str) -> Option<String> {
     sums.lines().find_map(|line| {
         let (hash, file) = line.split_once(char::is_whitespace)?;
@@ -149,7 +131,6 @@ fn expected_hash(sums: &str, name: &str) -> Option<String> {
     })
 }
 
-/// アーカイブを `to` に書きながらハッシュを計算する。
 fn download(url: &str, to: &Path) -> Result<String, Error> {
     let mut response = get(url, Duration::from_secs(30 * 60))?;
     let status = response.status().as_u16();
@@ -201,7 +182,6 @@ fn unpack(archive: &Path, name: &str, into: &Path) -> Result<(), String> {
     }
 }
 
-/// 取り出した中から、入れ替えるものを探す。アーカイブは、フォルダー 1 つに全部が入っている。
 fn find_payload(unpacked: &Path) -> Option<PathBuf> {
     let tops = std::fs::read_dir(unpacked).ok()?;
     tops.flatten().find_map(|top| {
@@ -212,14 +192,9 @@ fn find_payload(unpacked: &Path) -> Option<PathBuf> {
     })
 }
 
-/// 新しい版を取ってきて、`SHA256SUMS` と合うことを確かめ、`dir` に取り出して置く。
-///
-/// `dir` の中身は先に消す（前に取ったものを残さない）。失敗したら `dir` ごと消す。
-/// 置いたあとに `dir` に残るのは、入れ替えるものと目印だけ。
 pub fn stage(release: &Release, dir: &Path) -> Result<Staged, Error> {
     let result = stage_into(release, dir);
     if result.is_err() {
-        // 消せなければ、次の起動で消す
         let _ = std::fs::remove_dir_all(dir);
     }
     result
@@ -281,10 +256,8 @@ fn stage_into(release: &Release, dir: &Path) -> Result<Staged, Error> {
     let payload = dir.join("payload").join(&name);
     std::fs::create_dir_all(dir.join("payload")).map_err(|e| disk("に置けませんでした", e))?;
     std::fs::rename(&found, &payload).map_err(|e| disk("に置けませんでした", e))?;
-    // アーカイブと、使わないファイル（README など）は残さない
     std::fs::remove_file(&archive).map_err(|e| disk("のアーカイブを消せませんでした", e))?;
     std::fs::remove_dir_all(&unpacked).map_err(|e| disk("を片付けられませんでした", e))?;
-    // 目印は最後に書く。ここまで来なかったものは、次の起動で消える
     write_ready(dir, &release.version, &name).map_err(|e| disk("に目印を書けませんでした", e))?;
     Ok(Staged {
         version: release.version.clone(),
@@ -299,7 +272,6 @@ mod tests {
     use std::collections::HashMap;
     use std::net::TcpListener;
 
-    /// 手元の HTTP サーバー。パスごとに決めた中身を返し、ないパスには 404 を返す。
     fn serve_on(listener: TcpListener, routes: HashMap<String, Vec<u8>>) {
         std::thread::spawn(move || {
             for stream in listener.incoming() {
@@ -368,7 +340,6 @@ mod tests {
             .collect()
     }
 
-    /// `version` のリリースを 1 つ持つサーバー。`sums` を渡すと、SHA256SUMS をそれに差し替える。
     fn release_server(version: &str, archive: &str, data: Vec<u8>, sums: Option<String>) -> Source {
         let sums = sums.unwrap_or_else(|| {
             format!(
@@ -377,7 +348,6 @@ mod tests {
                 sha256(&data)
             )
         });
-        // 自分の住所を返事に書くので、先に場所を決めてから中身を作る
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let base = format!("http://127.0.0.1:{port}");
@@ -431,7 +401,6 @@ mod tests {
 
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("update");
-        // 前に取ったものは残さない
         std::fs::create_dir_all(dir.join("payload/older")).unwrap();
         let got = stage(&release, &dir).unwrap();
         assert_eq!(got.version, "0.2.0");
@@ -445,7 +414,6 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o111, 0o111);
         }
-        // ディスクに残るのは、入れ替えるものと目印だけ
         let mut left: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -453,7 +421,6 @@ mod tests {
         left.sort();
         assert_eq!(left, ["payload", "ready.json"]);
         assert_eq!(std::fs::read_dir(dir.join("payload")).unwrap().count(), 1);
-        // 次の起動でも、置いてあるものが見つかる
         assert_eq!(staged(&dir, "0.1.0"), Some(got));
     }
 
@@ -466,7 +433,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(first.version, "0.2.0");
-        // 2 回目（もう 1 つのアプリ）は、置いてあるものをそのまま使う
         let marker = std::fs::metadata(dir.join("ready.json"))
             .unwrap()
             .modified()
@@ -480,7 +446,6 @@ mod tests {
                 .unwrap(),
             marker
         );
-        // 見送っている版は取ってこない
         let other = root.path().join("other");
         assert_eq!(
             check(&source, "0.1.0", "linux-x86_64", Some("0.2.0"), &other),
@@ -494,7 +459,6 @@ mod tests {
         let source = release_server("0.2.0", LINUX, linux_archive(), None);
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("update");
-        // もう 1 つのアプリが取ってきている途中（鍵を持っていて、目印はまだない）
         let held = lock(&dir).unwrap().unwrap();
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("archive"), b"half").unwrap();
@@ -503,7 +467,6 @@ mod tests {
             Ok(None)
         );
         assert_eq!(std::fs::read(dir.join("archive")).unwrap(), b"half");
-        // 終わったら（落ちたら）、残りを片付けて取り直す
         drop(held);
         let got = check(&source, "0.1.0", "linux-x86_64", None, &dir)
             .unwrap()
@@ -517,7 +480,6 @@ mod tests {
         let source = release_server("0.2.0", LINUX, linux_archive(), None);
         assert_eq!(latest(&source, "0.2.0", "linux-x86_64"), Ok(None));
         assert_eq!(latest(&source, "0.3.0", "linux-x86_64"), Ok(None));
-        // この OS 用のファイルがないリリース
         assert_eq!(latest(&source, "0.1.0", "macos-aarch64"), Ok(None));
     }
 
@@ -574,13 +536,11 @@ mod tests {
             check(serde_json::json!({ "tag_name": "v0.2.0", "draft": true, "assets": good }))
                 .is_none()
         );
-        // リリースの置き場ではない URL
         let elsewhere = [
             asset(LINUX, "https://evil.example/a.tar.gz"),
             asset(SUMS, "https://releases.example/download/v0.2.0/SHA256SUMS"),
         ];
         assert!(check(serde_json::json!({ "tag_name": "v0.2.0", "assets": elsewhere })).is_none());
-        // SHA256SUMS のないリリース
         assert!(
             check(serde_json::json!({ "tag_name": "v0.2.0", "assets": [good[0].clone()] }))
                 .is_none()
@@ -600,7 +560,6 @@ mod tests {
         assert!(text.contains("v0.2.0") && text.contains(LINUX) && text.contains("SHA256SUMS"));
         assert!(!dir.exists());
 
-        // 自分の行がない SHA256SUMS
         let missing = format!("{}  other.tar.gz\n", "a".repeat(64));
         let source = release_server("0.2.0", LINUX, linux_archive(), Some(missing));
         let release = latest(&source, "0.1.0", "linux-x86_64").unwrap().unwrap();
@@ -625,7 +584,6 @@ mod tests {
         assert!(text.contains("アプリが入っていません"));
         assert!(!dir.exists());
 
-        // 壊れたアーカイブ
         let source = release_server("0.2.0", LINUX, b"not a tarball".to_vec(), None);
         let release = latest(&source, "0.1.0", "linux-x86_64").unwrap().unwrap();
         assert!(matches!(stage(&release, &dir), Err(Error::Failed(_))));

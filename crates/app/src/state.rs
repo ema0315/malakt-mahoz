@@ -1,5 +1,3 @@
-//! 1 枚のウィンドウの状態と操作。描画は `render` にある。
-
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -28,87 +26,57 @@ use crate::ai_view::{AiPane, PaneMode};
 use crate::db::{self, Db};
 use crate::passkey::{self, Passkey};
 
-/// 左のメニューで選んでいる場所。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Nav {
     Home,
-    /// すべてのタスク
     All,
-    /// どのワークスペースにも入れていないタスク
     Unfiled,
     Workspace(Id),
 }
 
-/// 画面の上に重ねて出すダイアログ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Modal {
     None,
     DeleteWorkspace(Id),
     DeleteTasks(Vec<Id>),
-    /// 移動先のワークスペースを選ぶ
     MoveTasks(Vec<Id>),
     History,
-    /// 状態の変更（コメントを添えられる）
     Status(Id, Status),
-    /// ワークスペースの基準日と、タスク追加時の既定値
     WorkspaceSettings(Id),
-    /// ワークスペースのアイコンと色を選ぶ
     WorkspaceIcon(Id),
-    /// タスクをほかのワークスペースにも表示する（表示先を選ぶ）
     LinkTask(Id),
-    /// 選んだタスクの期限をまとめて変える
     BulkDue,
-    /// 選んだタスクの担当者をまとめて変える
     BulkAssignees,
-    /// 選んだタスクのラベルをまとめて変える
     BulkCategories,
-    /// 通知の一覧
     Notices,
-    /// 完了チケットの発行
     Ticket(Id),
-    /// 書体と色
     Appearance,
-    /// AI を使っていないときに、起動してすぐ出す AI のおすすめ
     AiPromo,
-    /// 予想工数と所要時間の統計。`None` は全体、ワークスペースならサブワークスペースを含む
     Stats(Option<Id>),
-    /// プロファイルのアイコンと色を選ぶ
     ProfileIcon(String),
-    /// プロファイルを削除してよいか聞く
     RemoveProfile(String),
-    /// アーティファクトの一覧
     Artifacts,
-    /// アーティファクトを手で直す（直しているものは `MainView::artifact_edit`）
     ArtifactEdit,
 }
 
-/// AI のおすすめを「今後は表示しない」にしたかを覚える設定。
 pub const AI_PROMO_SETTING: &str = "ai.promo.hidden";
 
-/// 左のメニューで、その場で名前を書いているワークスペース。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceNaming {
     pub id: Id,
-    /// 追加したばかりで、最初の名前を書いている
     pub created: bool,
 }
 
-/// 追加したばかりのタスクのタイトル。
 pub const NEW_TASK_TITLE: &str = "新規タスク";
 
-/// 追加したばかりの担当者の名前。
 pub const NEW_PERSON_NAME: &str = "新規担当者";
 
-/// 追加したばかりのワークスペースの名前。
 pub const NEW_WORKSPACE_NAME: &str = "新規ワークスペース";
 
-/// 保存したばかりのテーマの名前。同じ名前があれば、後ろの番号を増やす。
 pub const NEW_PRESET_NAME: &str = "マイテーマ";
 
-/// アクセスキーと MCP の接続の、その場で書き直す値。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LimitField {
-    /// MCP を HTTP で開くポート（キーにはよらない）
     Port,
 }
 
@@ -120,7 +88,6 @@ impl LimitField {
     }
 }
 
-/// 「設定」の左に並ぶページ。1 つのページに、見出し（[`CustomizeSection`]）を 1 つ以上並べる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPage {
     Appearance,
@@ -183,7 +150,6 @@ impl SettingsPage {
         }
     }
 
-    /// このページに並ぶ見出し。並ぶ順に。
     pub fn sections(self) -> impl Iterator<Item = CustomizeSection> {
         CustomizeSection::ALL
             .into_iter()
@@ -191,7 +157,6 @@ impl SettingsPage {
     }
 }
 
-/// 「設定」の見出し。どれも、どこかのページ（[`SettingsPage`]）に入る。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CustomizeSection {
     Theme,
@@ -229,7 +194,6 @@ pub enum CustomizeSection {
 }
 
 impl CustomizeSection {
-    /// ページの順に並べた、すべての見出し。
     pub const ALL: [CustomizeSection; 32] = [
         CustomizeSection::Theme,
         CustomizeSection::Layout,
@@ -339,7 +303,6 @@ impl CustomizeSection {
         }
     }
 
-    /// この見出しが入るページ。
     pub fn page(self) -> SettingsPage {
         match self {
             CustomizeSection::Startup
@@ -377,7 +340,6 @@ impl CustomizeSection {
         }
     }
 
-    /// AI のカテゴリなら、その AI の設定のまとまり。
     pub fn ai_group(self) -> Option<crate::ai_settings::AiGroup> {
         use crate::ai_settings::AiGroup;
         match self {
@@ -393,7 +355,6 @@ impl CustomizeSection {
     }
 }
 
-/// 「設定」のプレビューに映す、マウスを乗せている選択肢。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewPick {
     Density(crate::theme::Density),
@@ -401,81 +362,53 @@ pub enum PreviewPick {
     Feel(crate::theme::Feel),
     Cards(bool),
     Float(bool),
-    /// `Layout::PATTERNS` の何番目か
     Layout(usize),
 }
 
-/// ダイアログの上に、もう 1 枚重ねて出すダイアログ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubModal {
-    /// 画面の書体の優先順
     Font,
-    /// 等幅の書体の優先順（ターミナル・コード）
     MonoFont,
-    /// 背景の画像を選ぶ
     Scene,
-    /// ワークスペースの AI のルール（ワークスペースの設定の上に重ねる）
     Rules,
-    /// ワークスペースの bot のルーティン（ワークスペースの設定の上に重ねる）
     Routines,
-    /// ワークスペースの定時タスク（ワークスペースの設定の上に重ねる）
     Schedules,
-    /// アプリ内ブラウザのデータを消す前の確認
     ClearBrowser,
-    /// ほかの人の完了を知らせる担当者を選ぶ
     DonePeople,
-    /// ほかの人の完了を知らせるワークスペースを選ぶ
     DoneWorkspaces,
-    /// ホーム・すべてのタスクで追加したタスクを入れるワークスペースを選ぶ
     TaskWorkspace,
-    /// 設定（基準日と既定値）を開くワークスペースを選ぶ
     WorkspaceSettingsPick,
-    /// プラグインを有効にする前の承認
     EnablePlugin,
-    /// プラグインの設定の項目
     PluginSettings,
-    /// 同期するアカウントを足す（プロバイダを選び、アカウントを書く）
     AddAccount,
-    /// アカウントを外す・同期をやめる前の確認
     RemoveAccount,
 }
 
-/// 詳細で日付と時刻を入れる 2 つの項目。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum When {
     Start,
     Due,
 }
 
-/// 詳細パネルで編集中の項目。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Editing {
     Title,
     Description,
-    /// タイトルの下の欄に、URL を足している
     Url,
-    /// 繰り返しの、回を作ったときに AI に頼むこと
     RepeatAi,
 }
 
-/// 「書く」「プレビュー」を切り替えられる、Markdown の入力欄。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Compose {
-    /// 詳細の説明
     Description,
-    /// 詳細のコメント欄
     Comment,
-    /// 「状態を変更」のコメント（完了報告）
     Status,
-    /// その場で書き直しているコメント（「書く」「プレビュー」はなく、ファイルの添付だけ）
     Edit,
 }
 
-/// コメントの `@` の候補。
 #[derive(Debug, Clone, PartialEq)]
 pub enum MentionPick {
     Person(Person),
-    /// AI bot。この bot に向けたコメントは、bot への指示になる（[`malakt_core::botcall`]）。
     Bot(malakt_core::bots::AiBot),
 }
 
@@ -488,19 +421,14 @@ impl MentionPick {
     }
 }
 
-/// コメント欄でいま書いているもの。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum CommentMode {
-    /// 新しいコメント
     #[default]
     New,
-    /// スレッドへの返信（ルートのコメント）
     Reply(Id),
-    /// 完了したタスクに、完了報告だけを書く（「完了報告を書く」から入る）
     Report,
 }
 
-/// 詳細パネルに出すタスクと、その周りのデータ。
 pub struct Detail {
     pub task: Todo,
     pub comments: Vec<Comment>,
@@ -508,21 +436,14 @@ pub struct Detail {
     pub changes: Vec<Change>,
     pub subtasks: Vec<Todo>,
     pub parent: Option<Todo>,
-    /// コメントに貼ったリンクが指すタスク。
     pub linked: Vec<Todo>,
-    /// このタスクに付けたアーティファクト。
     pub artifacts: Vec<malakt_core::artifact::Info>,
-    /// タスクに付いている繰り返し。
     pub repeat: Option<malakt_core::repeat::Repeat>,
-    /// ポモドーロで測った作業の回数と、合計の秒数。
     pub work: (usize, i64),
-    /// 同期している先（CalDAV のカレンダーなど）。同期していなければ `None`。
     pub synced: Option<String>,
-    /// 担当者の役（RACI）を出すか。同期しているタスクでは出さない。
     pub roles: bool,
 }
 
-/// ワークスペースのツリーの 1 行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeRow {
     pub index: usize,
@@ -539,33 +460,23 @@ pub struct Inputs {
     pub font_search: Entity<InputState>,
     pub customize_search: Entity<InputState>,
     pub preset_name: Entity<InputState>,
-    /// 配置のプリセットの一覧で、その場で書く配置の名前
     pub pane_preset_name: Entity<InputState>,
-    /// 手で直すアーティファクトの題名と中身。
     pub artifact_title: Entity<InputState>,
     pub artifact_body: Entity<gpui_kit::component::input::EditorState>,
-    /// 設定の「アクセスキー」の、キーの名前
     pub key_name: Entity<InputState>,
-    /// ヘッダーのプロファイルのパネルで、その場で書くプロファイルの名前
     pub profile_name: Entity<InputState>,
-    /// 設定の「アクセスキー」の、開始・期限・時刻
     pub key_limit: Entity<InputState>,
     pub name: Entity<InputState>,
     pub title: Entity<InputState>,
-    /// タスクに足す URL。
     pub url: Entity<InputState>,
-    /// 繰り返しの、回を作ったときに AI に頼むこと。
     pub repeat_ai: Entity<TextareaState>,
     pub subtask: Entity<InputState>,
-    /// カレンダーの、日付と時刻の入力欄。
     pub pick_date: Entity<InputState>,
     pub pick_time: Entity<InputState>,
-    /// 予想工数のパネルの入力欄。
     pub estimate: Entity<InputState>,
     pub category: Entity<InputState>,
     pub description: Entity<TextareaState>,
     pub comment: Entity<TextareaState>,
-    /// その場で書き直しているコメントの本文。
     pub comment_edit: Entity<TextareaState>,
     pub status_comment: Entity<TextareaState>,
     pub ws_date: Entity<InputState>,
@@ -574,21 +485,15 @@ pub struct Inputs {
     pub def_time: Entity<InputState>,
     pub def_categories: Entity<InputState>,
     pub def_description: Entity<TextareaState>,
-    /// ターミナルを始めるフォルダー。
     pub ws_term_dir: Entity<InputState>,
     pub bulk_categories: Entity<InputState>,
 }
 
-/// 画面の部分を描くときに使う、今の回の並べ方。外側の画面（`MainView` の `render`）が決める。
 #[derive(Clone, Copy, Default)]
 pub struct PartFrame {
-    /// 左のメニューを横に並べられる幅がある。
     pub wide: bool,
-    /// 一覧を表で出す。
     pub table: bool,
-    /// 狭い画面でメニューを開いていて、メニューだけを見せる。
     pub menu_only: bool,
-    /// 詳細の幅。`None` は全面のシート。
     pub panel_width: Option<Pixels>,
 }
 
@@ -597,75 +502,44 @@ pub struct MainView {
     pub focus: FocusHandle,
     pub nav: Nav,
     pub collapsed: HashSet<Id>,
-    /// タスクの一覧で開いているサブワークスペース。
     pub list_open: HashSet<Id>,
-    /// 追加したばかりで、詳細で最初のタイトルを書いているタスク。
     pub naming_task: Option<Id>,
-    /// 担当者の一覧で名前を書いている担当者。
     pub person_naming: Option<Id>,
-    /// 設定の「アクセスキー」で名前を書いているアクセスキー。
     pub key_naming: Option<Id>,
-    /// 発行したばかりのアクセスキー。文字列は設定を閉じるまでだけ出す。
     pub issued_access_key: Option<malakt_core::access::IssuedKey>,
-    /// パスキーの確認が済んだら、ロック中のアクセスを許可するアクセスキー。
     pub pending_key_unlock: Option<Id>,
-    /// パスキーの確認を待っている、ローテートするアクセスキー
     pub pending_key_rotate: Option<Id>,
-    /// 詳細を開いているアクセスキーか、キーなしの接続の決まり。
     pub key_limits_open: Option<Id>,
-    /// 使える時間を「曜日ごと」で決めているアクセスキー（時刻が毎日・平日と同じでも、曜日ごとに出す）。
     pub key_hours_per_day: Option<Id>,
-    /// MCP を HTTP で開けなかった理由。設定の「HTTP 接続」の欄に出す。
     pub mcp_http_error: Option<SharedString>,
-    /// MCP の HTTP を起動・停止している途中。その間はボタンを押せない。
     pub mcp_http_busy: bool,
-    /// 承認の画面を出しているプラグインの ID と、出したときのファイルのハッシュ。
     pub plugin_approving: Option<(String, String)>,
-    /// 開いているプラグインの設定の画面。
     pub plugin_settings: Option<crate::plugin_views::SettingsEdit>,
-    /// プラグインが足した、詳細の欄と一覧の列の中身。
     pub plugin_views: crate::plugin_views::Views,
-    /// その場で書き直している値（MCP の HTTP のポート）。
     pub key_limit_editing: Option<(Id, LimitField)>,
-    /// 左のメニューで名前を書いているワークスペース。
     pub workspace_naming: Option<WorkspaceNaming>,
-    /// 左のメニューで名前を書いている AI bot。
     pub bot_naming: Option<Id>,
-    /// 左のメニューの AI bot の一覧を畳んでいる。
     pub bots_folded: bool,
-    /// 左のメニューに並べる AI bot。
     pub bots: Vec<malakt_core::bots::AiBot>,
-    /// メインの bot の ID。bot を決めていない仕事をする。
     pub main_bot: Option<Id>,
-    /// アイコンを選ぶ画面で選んでいるカテゴリ。
     pub icon_category: Option<crate::icons::Category>,
     pub workspaces: Vec<Workspace>,
     pub tree: Vec<TreeRow>,
     pub open_counts: HashMap<Id, u32>,
-    /// 繰り返しが付いているタスク。一覧に印を出す。
     pub repeating: HashSet<Id>,
-    /// 同期しているワークスペースと、同期している先の名前。
     pub synced_workspaces: HashMap<Id, String>,
     pub people: Vec<Person>,
     pub self_id: Option<Id>,
-    /// 所要時間の基準の、全体の標準。
     pub time_standard: malakt_core::timing::Basis,
     pub categories: Vec<String>,
     pub tasks: malakt_core::Tasks,
     pub visible: Rc<Vec<usize>>,
-    /// 一覧の行（タスクと、サブワークスペースの見出し）と、`visible` の各タスクを出しているワークスペース。
     pub rows: Rc<Vec<ListRow>>,
     pub homes: Vec<Option<usize>>,
-    /// 前に絞り込んだときの条件と結果。次は、変わったタスクの分だけ直す（`patch_filtered`）。
     filtered: Option<Filtered>,
-    /// 検索しているときの、タスクごとのコメント・添付のファイル名・アーティファクトの題
-    /// （`Store::inner_texts`）。検索していなければ `None`。
     inner_texts: Option<malakt_core::search::InnerTexts>,
-    /// タスクごとの探す文字。検索をやめたら空にする（メモリを空ける）。
     search: malakt_core::search::Index,
-    /// 行ごとの高さと、その合計。表のときと、カードのとき。
     pub row_sizes: [(Rc<Vec<Size<Pixels>>>, Pixels); 2],
-    /// `row_sizes` を作ったときの、行の詰め方。
     pub row_density: crate::theme::Density,
     pub counts: view::Counts,
     pub due: Rc<Vec<Arc<Todo>>>,
@@ -673,311 +547,178 @@ pub struct MainView {
     pub query: ListQuery,
     pub filters_open: bool,
     pub selected: HashSet<Id>,
-    /// キー（↑↓）で選んでいる行。Enter・F2・Delete の相手になる
     pub cursor: Option<Id>,
-    /// Shift を押しながらの範囲選択の起点（最後に押した行）
     pub select_anchor: Option<Id>,
-    /// まとめて変えるダイアログの入力（担当者の変え方、選んだ担当者、ラベルを足すか外すか）
     pub bulk_mode: ListMode,
     pub bulk_people: Vec<Id>,
     pub bulk_category_add: bool,
-    /// 新しいタスクのダイアログで編集中の下書き（入力欄にないもの: 優先度・担当者）
-    /// 一覧の最後の追加行に入れている状態・優先度・担当・期限
     pub quick: TaskDraft,
-    /// `quick` を作ったときの行き先。行き先が変わったら作り直す
     quick_nav: Option<Nav>,
-    /// 追加行の値を手で変えた。変えるまでは、既定値の変更に合わせて作り直す
     pub quick_touched: bool,
     pub panel: Option<Id>,
     pub detail: Option<Detail>,
     pub editing: Option<Editing>,
     pub comment_mode: CommentMode,
-    /// `@` の候補のうち、↑↓ で選んでいるもの。打つたびに最初に戻る。
     pub mention_active: usize,
-    /// 次に描くときに、詳細をコメントの入力欄まで送る（「完了報告を書く」を押したとき）。
     pub reveal_composer: Rc<Cell<bool>>,
-    /// Esc で候補を閉じたときのコメントの本文。本文が変わるまで候補を出さない。
     mention_closed: Option<SharedString>,
-    /// 次のコメントを付ける、説明の選択範囲。
     pub pending_anchor: Option<Anchor>,
-    /// 開いて見せている、解決済みのスレッド。
     pub expanded_threads: HashSet<Id>,
-    /// リンクから開いたコメント。詳細をそこまでスクロールし、少しの間、枠の色で強調する。
     pub comment_focus: Option<CommentFocus>,
-    /// その場で書き直しているコメント。
     pub editing_comment: Option<Id>,
-    /// 読むときのコメントの本文の高さ（描いた回に測る）。書き直し始めの入力欄の高さにする。
     pub comment_text_heights: Rc<std::cell::RefCell<HashMap<Id, Pixels>>>,
-    /// 書き直す入力欄の高さの下限。入力欄が行数を測るまでの最初のコマも、本文と同じ高さにする
-    /// （低いと下の物が跳ね、いちばん下までスクロールした詳細が戻る）。書き換えたら外す。
     pub comment_edit_floor: Option<Pixels>,
-    /// 詳細のスクロール。リンクから開いたコメントまで送る。
     pub detail_scroll: ScrollHandle,
-    /// 説明の表示。文字を選んでレビューコメントを付けられる。
     pub description_view: Entity<TextViewState>,
     description_shown: String,
-    /// 説明の表示に描いている Markdown（選んだ範囲を元の説明の位置に戻すのに使う）。
     description_rendered: malakt_core::markdown::Rendered,
-    /// プレビューを出している入力欄。
     pub previewing: HashSet<Compose>,
-    /// コメントの本文から作った、描く Markdown。本文が同じなら作り直さない。
     md_cache: std::cell::RefCell<HashMap<String, SharedString>>,
-    /// 本文の中に絵として出す添付の画像。添付の ID ごと（中身は変わらないので、読むのは 1 回だけ）。
     attachment_images: std::cell::RefCell<HashMap<Id, Arc<gpui_kit::Image>>>,
     pub modal: Modal,
-    /// 値のボタンから開いているメニュー（`cell_menu`）。
     pub(crate) cell_menu: Option<crate::cell_menu::CellMenu>,
-    /// 値のボタンを押してメニューを閉じたときの、そのボタンと時刻。
     pub(crate) cell_menu_shut: Option<(gpui_kit::ElementId, std::time::Instant)>,
-    /// 開いているカレンダー。
     pub date_pick: Option<crate::date_pick::DatePick>,
-    /// ヘッダーから開いたプロファイルのパネル
     pub profile_menu: Option<crate::profile_menu::ProfileMenu>,
-    /// カレンダーを開いた回数（出てくる動きに使う）。
     pub date_opens: usize,
-    /// 統計の期間。
     pub stats_period: malakt_core::timing::Period,
-    /// 出した、PR の時刻を読めなかった失敗の番号（[`crate::db::Db::pr_error`]）。
     pr_error_seen: u64,
-    /// 出した、アーティファクトの保存先を消せなかった失敗の番号（[`crate::db::Db::artifact_error`]）。
     artifact_error_seen: u64,
-    /// 統計のダイアログに出す数字。
     pub stats_view: Option<crate::timing_view::StatsView>,
-    /// 開いている予想工数のパネル。
     pub estimate_pick: Option<crate::estimate_pick::EstimatePick>,
-    /// 予想工数のパネルを開いた回数（出てくる動きに使う）。
     pub estimate_opens: usize,
-    /// カレンダーの、キーで日を動かす所。
     pub date_grid: FocusHandle,
-    /// カレンダーの月の一覧のスクロール。
     pub month_scroll: ScrollHandle,
-    /// 期限をまとめて変えるダイアログで選んだ期限。
     pub bulk_due: Option<String>,
-    /// 完了チケットをだれの分として発行するか（`None` は自分）と、発行したばかりのチケット。
-    /// チケットの文字列は発行したときしか分からないので、ダイアログを閉じるまで持つ
     pub ticket_person: Option<Id>,
-    /// 外側を押して閉じた「状態を変更」の、書きかけのコメントを残してあるタスク。
     pub status_draft: Option<Id>,
-    /// 外側を押し始めたとき、名前を書いている途中だった。
     pub outside_busy: bool,
     pub issued_ticket: Option<IssuedTicket>,
-    /// 通知（新しい順）と、未読の数
     pub notices: Vec<Notice>,
-    /// 通知の相手のタスクの状態。消したタスクは入らない。
     pub notice_tasks: HashMap<Id, Status>,
     pub unread_notices: u32,
-    /// 設定のダイアログで編集中の既定値（入力欄にないもの: 担当者・期限の決め方・優先度・表示先）
     pub defaults_draft: TaskDefaults,
     pub error: Option<SharedString>,
     pub notice: Option<SharedString>,
-    /// 「元に戻す」ボタンを付けて出す知らせ。`notice` と同じ間だけボタンが出る
     pub notice_undo: Option<SharedString>,
-    /// 画面の下のバー（知らせと失敗）を時間で閉じる時計
     pub notice_clock: NoticeClock,
     pub sidebar_open: bool,
-    /// このウィンドウの右に AI bot を出しているか。
     pub ai_open: bool,
-    /// タスクの詳細で、AI の記録を開いている。
     pub ai_log_open: bool,
     pub ai_pane: Option<Entity<AiPane>>,
     pub ai_session: Entity<Session>,
-    /// AI のおすすめを出すかどうかを、キーを調べ終わるまで待っている（起動した最初のウィンドウだけ）
     pub ai_promo_waiting: bool,
-    /// AI のおすすめのために、キーを調べ始めた
     ai_promo_asked: bool,
-    /// AI のおすすめで「今後は表示しない」に印を付けている
     pub ai_promo_never: bool,
-    /// AI のおすすめを出したので、次に描くときにキー（Esc）をこのウィンドウで受ける
     pub(crate) ai_promo_focus: bool,
-    /// 広いウィンドウで、左のメニューをアイコンだけの細い列に畳んでいる
     pub sidebar_hidden: bool,
-    /// 左のメニューを開け閉めした回数。開け閉めの動きを、そのたびに頭から始めるのに使う
     pub sidebar_turns: usize,
-    /// 見出しで並べ替えた回数。並べ替えの矢印を動かす鍵にする。
     pub sort_turns: usize,
-    /// 左のメニューの幅（拡大率を掛ける前の値）。境界をドラッグして変えられ、保存される。
     pub sidebar_width: f32,
-    /// 左のメニューの境界をドラッグしている間だけ `true`。
     pub sidebar_resizing: bool,
-    /// タスクの詳細の幅（拡大率を掛ける前の値）。左の境界をドラッグして変えられ、保存される。
     pub panel_width: f32,
-    /// 詳細の境界をドラッグしている間の、押した位置（ウィンドウの中の x）とそのときの幅。
     pub panel_resize: Option<(f32, f32)>,
-    /// 上のバーの空いているところを押している間だけ `true`（ウィンドウを動かし始めるため）。
     pub header_pressed: bool,
-    /// 表の列。並び順どおり。幅と、隠しているかを持つ。
     pub columns: Vec<TableColumn>,
-    /// 一覧に使える幅（拡大率を掛ける前の値）。描くたびに、ウィンドウかペインの幅から決める
     pub list_width: f32,
-    /// 幅を変えている列と、押し始めた位置・そのときの幅。
     pub column_resize: Option<(Column, f32, f32)>,
-    /// タスクの一覧と、期限が近いタスクの一覧のスクロール位置。
     pub list_scroll: gpui_kit::base::VirtualListScrollHandle,
     pub due_scroll: UniformListScrollHandle,
-    /// 低いペインで、一覧を画面ごとスクロールする位置
     pub page_scroll: gpui_kit::ScrollHandle,
-    /// 開いている見出しのメニュー。
     pub column_menu: Option<ColumnMenu>,
-    /// 見出しをドラッグして動かしている列。
     pub column_drag: Option<ColumnDrag>,
-    /// ウィンドウの位置と大きさ（x, y, 幅, 高さ）と、最大化しているか。
     pub window_place: Option<([f32; 4], bool)>,
-    /// ウィンドウを常に最前面に表示しているか（`crate::on_top`）。
     pub on_top: bool,
-    /// ペインの配置と、今のペイン。
     pub layout: malakt_core::panes::Layout,
-    /// このウィンドウが中身を兼ねているペイン。
     pub primary: malakt_core::panes::PaneId,
-    /// 分けて増えたペインの中身。
     pub children: HashMap<malakt_core::panes::PaneId, Entity<MainView>>,
-    /// ほかのウィンドウの中にペインとして置かれている。
     pub embedded: bool,
-    /// ペインとして置かれているときの、ウィンドウの画面。
     pub parent: Option<WeakEntity<MainView>>,
-    /// このペインに置いた bot。置いている間は、タスクの画面の代わりに bot との会話を出す。
     pub bot_pane: Option<Entity<AiPane>>,
-    /// このペインに置いた会話の一覧（`crate::chats_pane`）。`bot_pane` とは同時に置かない。
     pub chats_pane: Option<Entity<crate::chats_pane::ChatsPane>>,
-    /// このペインに、開いているタスク（`panel`）の詳細だけを置いている。一覧は出さない。
     pub task_pane: bool,
-    /// アプリ内ブラウザのページの右に並べた詳細（`crate::browser::BrowserPane`）。枠と閉じる・
-    /// 別のウィンドウに出すは、ブラウザの側が決める。
     pub beside_browser: bool,
-    /// ペインとして置かれている場所（ウィンドウの中の位置と大きさ）。
     pub pane_bounds: Option<Bounds<Pixels>>,
-    /// ペインを並べる場所（ウィンドウの中の位置と大きさ）。
     pub pane_area: Bounds<Pixels>,
-    /// Ctrl+B を押して、次のキーを待っている。
-    /// AI bot のウィンドウのペインを持っている。1 つ目のペインの中身は、そのウィンドウのチャット。
     pub bots_window: bool,
-    /// ドラッグしている途中のタブ。ウィンドウの外で放すと、別のウィンドウに出す。
     pub tab_drag: Option<malakt_core::panes::PaneId>,
-    /// ドラッグ中のタブを見せている、ほかのウィンドウの画面。
     pub tab_shown: Option<WeakEntity<MainView>>,
-    /// ほかのウィンドウからドラッグされて来ているタブ。名前、マウスの位置、落ちる先のペイン。
     pub tab_guest: Option<(
         SharedString,
         Point<Pixels>,
         Option<malakt_core::panes::PaneId>,
     )>,
-    /// 中身を選んでいるペインと、その選ぶところ。
     pub pane_pick: Option<(
         malakt_core::panes::PaneId,
         Entity<crate::pane_pick::PanePick>,
     )>,
     pub pane_prefix: bool,
-    /// リサイズモード。
     pub pane_resize: bool,
     pub pane_keys: malakt_core::panes::Keys,
     pub pane_overlay: Option<crate::panes::PaneOverlay>,
-    /// 最後に開いたキー操作の一覧。閉じたあとも、消える動きの間は描く
     pub keys_help: Option<Entity<crate::keys_help::KeysHelp>>,
-    /// 自分で保存した配置（名前、配置）
     pub pane_presets: Vec<(String, String)>,
-    /// 名前を書いている保存した配置（今の名前）
     pub pane_preset_naming: Option<String>,
-    /// 一覧に出すアーティファクト（一覧を開いている間だけ読む）と、付けたタスクの題名。
     pub artifacts: Vec<malakt_core::artifact::Info>,
     pub artifact_tasks: HashMap<Id, String>,
-    /// 手で直しているアーティファクト。
     pub artifact_edit: Option<crate::artifact_list::ArtifactEdit>,
     pub border_drag: Option<crate::panes::BorderDrag>,
-    /// ドラッグして動かしているタスク。
     pub task_drag: Option<TaskDrag>,
-    /// ほかのペインやウィンドウからドラッグされてきているタスク。
     pub task_drop: Option<TaskDrop>,
-    /// タスクを落とした直後。マウスを離したことを、クリックとして扱わない。
     pub dropped: bool,
-    /// この画面が描いた、タスクを落とせる場所。
     pub drops: Rc<crate::drops::Surface>,
-    /// 画面の部分（上のバー、左のメニュー、一覧、詳細）。動いた部分だけを描き直す。
     pub parts: crate::part::Parts<MainView>,
-    /// 前に描き直したときに、会話から読んだもの（[`crate::ai::Session::outside`]）。
     pub ai_outside: Option<crate::ai::Outside>,
-    /// 部分を描くときに使う、今の回の並べ方。
     pub frame: PartFrame,
-    /// 左のメニューでドラッグしているワークスペース。
     pub ws_drag: Option<crate::ws_drag::WsDrag>,
-    /// ワークスペースを落とした直後。マウスを離したことを、クリックとして扱わない。
     pub ws_dropped: bool,
-    /// 左のメニューに描いたワークスペースの行の位置。
     pub ws_rows: Rc<crate::ws_drag::Rows>,
-    /// ドラッグで置いたばかりのワークスペースと、置いた回数（動きを毎回始めから見せる）。
     pub ws_landed: Option<(Id, usize)>,
-    /// 詳細で、担当者と役を選ぶところを開いている。
     pub assignee_picker: bool,
-    /// ダイアログの上に重ねて出しているダイアログ。
     pub sub_modal: Option<SubModal>,
-    /// ロック中に OS の通知を押したときの、その通知。解除したら開く。
     pub open_after_unlock: Option<Id>,
-    /// 「設定」の左で押したカテゴリ。
     pub appearance_section: CustomizeSection,
-    /// 左でカテゴリを押してから、まだスクロールしていない。左はそのカテゴリを光らせる。
     pub appearance_pinned: bool,
-    /// 「設定」のプレビューに映している、マウスを乗せている選択肢。
     pub preview_pick: Option<PreviewPick>,
-    /// 「設定」の AI のカテゴリに出す行。
     pub ai_settings: Entity<crate::ai_settings::AiSettings>,
     pub download_settings: Entity<crate::download_settings::DownloadSettings>,
-    /// 「設定」の「連携と同期」。
     pub caldav_settings: Entity<crate::caldav_settings::CalDavSettings>,
     pub appearance_scroll: gpui_kit::ScrollHandle,
-    /// 自分で保存したテーマ。
     pub own_presets: Vec<crate::theme::Preset>,
-    /// 名前を書いている自分のテーマ（`own_presets` の何番目か）。
     pub preset_naming: Option<usize>,
-    /// 書体を選ぶ一覧に出す名前（この PC に入っている書体）。
     pub fonts: Vec<String>,
     pub font_scroll: UniformListScrollHandle,
-    /// 書体の優先順の行をドラッグして並べ替えている。
     pub font_drag: Option<FontDrag>,
-    /// アクセント、背景（ライト）、背景（ダーク）の色を選ぶところ。
     pub color_pickers: [Entity<ColorPickerState>; 3],
-    /// 面の透明度と、背景の画像のぼかし。
     pub clear_slider: Entity<SliderState>,
     pub blur_slider: Entity<SliderState>,
-    /// 出入りの動きを付ける。テストでは止めて、すぐ最後の位置に出す
     pub motion: bool,
-    /// 前に描いたときのウィンドウの幅。狭いウィンドウでは「設定」の並べ方を変える
     pub viewport_width: Pixels,
-    /// ダイアログが出た時刻。出てくる動きに使う。
     pub modal_opened: Option<std::time::Instant>,
-    /// 閉じたばかりのダイアログと、閉じた時刻。消える動きの間だけ描く。
     pub modal_closing: Option<(std::time::Instant, Modal, Option<crate::panes::PaneOverlay>)>,
-    /// 閉じたばかりの重ねたダイアログと、閉じた時刻。消える動きの間だけ描く。
     pub sub_closing: Option<(std::time::Instant, SubModal)>,
-    /// 前に描いたときに重ねていたダイアログ。
     pub sub_seen: Option<SubModal>,
-    /// 今描いているフレームの時刻（画面の時計）。消える動きの進み具合は、描くのにかかる
-    /// 時間に左右されないよう、これで測る（閉じた直後のフレームは、いつも動きの始まりになる）。
     pub motion_now: std::time::Instant,
-    /// 閉じたばかりのタスクの詳細と、閉じた時刻。消える動きの間だけ描く。
     pub panel_closing: Option<(std::time::Instant, Detail)>,
-    /// 前に描いたときに出ていたダイアログ。
     pub modal_seen: Option<(Modal, Option<crate::panes::PaneOverlay>)>,
-    /// 今描いているダイアログの出方。0 で消えていて、1 で出きっている。
     pub dialog_t: std::cell::Cell<f32>,
     pub today: String,
     pub inputs: Inputs,
     _subscriptions: Vec<Subscription>,
 }
 
-/// 絞り込んだときの条件と結果。
 struct Filtered {
     tasks: malakt_core::Tasks,
     query: ListQuery,
     self_id: Option<String>,
     counts: view::Counts,
-    /// 条件に合うタスクの添え字（[`view::apply_timed`]）。
     hits: Vec<usize>,
-    /// `tasks` と同じ並びの探す文字。検索していなければ `None`。
     texts: Option<Arc<Vec<Arc<str>>>>,
 }
 
 impl MainView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let db = db::shared(cx);
-        // AI の画面の操作を受けられるようにする（ペインとして置かれたものは、あとで外す）
         crate::ai_tools::register(window.window_handle(), cx.weak_entity(), cx);
         let drops = Rc::new(crate::drops::Surface::default());
         crate::drops::register(
@@ -1014,7 +755,6 @@ impl MainView {
             key_limit: input(window, cx, "12/31 18:00"),
             title: input(window, cx, "タイトル"),
             url: input(window, cx, "https://"),
-            // 長い指示も全部見えるように、書いた分だけ伸ばす（8 行を超えたらスクロール）
             repeat_ai: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .submit_on_enter(true)
@@ -1028,7 +768,6 @@ impl MainView {
             category: input(window, cx, "ラベルを追加して Enter"),
             description: area(window, cx, "説明"),
             comment: area(window, cx, "コメントを追加"),
-            // 書いた分だけ伸ばす（読むときと同じ高さから始まる）
             comment_edit: cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 20)),
             status_comment: area(window, cx, "コメントを追加"),
             ws_date: input(window, cx, "YYYY-MM-DD"),
@@ -1048,8 +787,6 @@ impl MainView {
         let caldav_settings = cx.new(|cx| crate::caldav_settings::CalDavSettings::new(window, cx));
         let bot_focus = crate::bot_focus::shared(cx);
         let mut subs = vec![
-            // AI の設定は、会話が変わるたびに描き直しを頼む。この画面が設定から読んで出すのは、
-            // 設定とワークスペースの設定のダイアログの中だけなので、開いていないときは作り直さない
             cx.observe(&ai_settings, |this, _, cx| {
                 if this.modal != Modal::None
                     || this.modal_closing.is_some()
@@ -1061,7 +798,6 @@ impl MainView {
             }),
             cx.observe(&download_settings, |_, _, cx| cx.notify()),
             cx.observe(&caldav_settings, |_, _, cx| cx.notify()),
-            // 「連携と同期」の「連携を追加」は、設定の上に重ねて出す
             cx.subscribe_in(
                 &caldav_settings,
                 window,
@@ -1089,21 +825,15 @@ impl MainView {
             ),
             cx.observe(&db, |this, _, cx| {
                 this.reload(cx);
-                // ロックを解除したら、待っていた AI のおすすめを出す
                 this.check_ai_promo(cx);
             }),
-            // ほかのウィンドウでフォーカスのあるペインを替えたら、左のメニューの bot の選択中の印を合わせる
             cx.observe(&bot_focus, |this, _, cx| {
                 if !this.embedded {
                     cx.notify();
                 }
             }),
-            // チャットを別ウィンドウに出した・戻したときに、右の表示を合わせる。
-            // キーを調べ終わったら、AI のおすすめを出すかを決める
             cx.observe(&ai_session, |this, session, cx| {
                 this.check_ai_promo(cx);
-                // 会話の中だけの変化（書いている途中の返事、ツールの行）では、この画面を作り直さない。
-                // チャットは自分で描き直す
                 let outside = session.read(cx).outside(cx);
                 if this.ai_outside.as_ref() != Some(&outside) {
                     this.ai_outside = Some(outside);
@@ -1112,9 +842,7 @@ impl MainView {
                     this.parts.keep();
                 }
             }),
-            // 今見ている場所を、AI に伝えられるようにしておく
             cx.observe_self(|this, cx| {
-                // 中身が変わったので、画面の部分を全部描き直す
                 this.parts.redraw();
                 this.finish_naming_task(cx);
                 let place = this.ai_place();
@@ -1128,7 +856,6 @@ impl MainView {
                         .update(cx, |s, cx| s.set_place(place, workspace, cx));
                 }
             }),
-            // リマインダーとの連携で失敗したことを出す
             cx.subscribe(
                 &crate::reminders::shared(cx),
                 |this, _, failed: &crate::reminders::Failed, cx| {
@@ -1136,9 +863,7 @@ impl MainView {
                     cx.notify();
                 },
             ),
-            // 新しい版を取ってきたら、上のバーに印を出す
             cx.observe(&crate::update::shared(cx), |_, _, cx| cx.notify()),
-            // CalDAV の同期で失敗したこと・知らせることを出す
             cx.subscribe(
                 &crate::caldav::shared(cx),
                 |this, _, failed: &crate::caldav::Failed, cx| {
@@ -1153,11 +878,9 @@ impl MainView {
                     cx.notify();
                 },
             ),
-            // 読み直すたびに、まだ出していない通知を OS に出す
             cx.observe_in(&db, window, |this, _, window, cx| {
                 this.deliver_notices(window, cx)
             }),
-            // AI やほかのウィンドウが開始日と期限を変えたら、開いているカレンダーの入力欄も合わせる
             cx.observe_in(&db, window, |this, _, window, cx| {
                 this.sync_date_texts(window, cx);
                 this.sync_estimate_text(window, cx);
@@ -1210,7 +933,6 @@ impl MainView {
                 }
             },
         ));
-        // 担当者の名前も、ほかの場所を押したときに保存する
         subs.push(cx.subscribe_in(
             &inputs.name,
             window,
@@ -1221,7 +943,6 @@ impl MainView {
             },
         ));
         on_enter!(url, save_url);
-        // URL も、ほかの場所を押したときに足す
         subs.push(cx.subscribe_in(
             &inputs.url,
             window,
@@ -1231,7 +952,6 @@ impl MainView {
                 }
             },
         ));
-        // AI への指示は、Enter かほかの場所を押すと保存する。Shift+Enter で改行
         subs.push(cx.subscribe_in(
             &inputs.repeat_ai,
             window,
@@ -1244,7 +964,6 @@ impl MainView {
             },
         ));
         on_enter!(title, save_title);
-        // タイトルは、ほかの場所を押したときにも保存する
         subs.push(cx.subscribe_in(
             &inputs.title,
             window,
@@ -1255,7 +974,6 @@ impl MainView {
             },
         ));
         on_enter!(workspace_name, save_workspace_name);
-        // ワークスペースの名前も、ほかの場所を押したときに保存する
         subs.push(cx.subscribe_in(
             &inputs.workspace_name,
             window,
@@ -1266,7 +984,6 @@ impl MainView {
             },
         ));
         on_enter!(bot_name, save_bot_name);
-        // bot の名前も、ほかの場所を押したときに保存する
         subs.push(cx.subscribe_in(
             &inputs.bot_name,
             window,
@@ -1277,13 +994,11 @@ impl MainView {
             },
         ));
         on_enter!(subtask, submit_subtask);
-        // プロファイルの名前は、Enter と、ほかの場所を押したときに保存する
         subs.push(Self::subscribe_profile_name(
             &inputs.profile_name,
             window,
             cx,
         ));
-        // カレンダーの入力欄は、Enter と、書き換えてからほかの場所を押したときに保存する
         subs.extend(Self::subscribe_date_pick(
             [(&inputs.pick_date, false), (&inputs.pick_time, true)],
             window,
@@ -1372,7 +1087,6 @@ impl MainView {
                 }
             },
         ));
-        // 複数行の欄は Ctrl / ⌘ + Enter で送る
         macro_rules! on_secondary_enter {
             ($field:ident, $method:ident) => {
                 subs.push(cx.subscribe_in(
@@ -1399,7 +1113,6 @@ impl MainView {
             &inputs.comment_edit,
             window,
             |this, input, event: &InputEvent, _, cx| {
-                // 書き換えたら、入力欄が測った高さに任せる（消した行の分、縮む）
                 if matches!(event, InputEvent::Change) && this.comment_edit_floor.is_some() {
                     let value = input.read(cx).value();
                     let unchanged = this.editing_comment.as_ref().is_some_and(|id| {
@@ -1416,14 +1129,11 @@ impl MainView {
                 }
             },
         ));
-        // 書き直す入力欄は、書いた分だけ伸びる。伸びたら詳細を並べ直す（入力欄だけが描き直すと、
-        // 下の物が、次に全部を描き直すまで元の場所に残る）
         subs.push(cx.observe(&inputs.comment_edit, |this, _, cx| {
             if this.editing_comment.is_some() {
                 cx.notify();
             }
         }));
-        // `@` の候補を、打つたびに出し直す
         subs.push(cx.subscribe_in(
             &inputs.comment,
             window,
@@ -1541,7 +1251,6 @@ impl MainView {
             notice_tasks: HashMap::new(),
             unread_notices: 0,
             defaults_draft: TaskDefaults::default(),
-            // 起動のときに背景の画像を読めなかったら、最初のウィンドウが知らせる
             error: crate::update::take_failure(cx)
                 .or_else(|| crate::theme::take_failure(cx).map(Into::into)),
             notice: None,
@@ -1645,7 +1354,6 @@ impl MainView {
             _subscriptions: subs,
         };
         Self::start_timing_clock(cx);
-        // ダイアログを閉じて入力欄がなくなっても、続けてキーで操作できるようにする
         this._subscriptions
             .push(cx.on_focus_lost(window, |this, window, cx| {
                 if !this.embedded {
@@ -1658,8 +1366,6 @@ impl MainView {
         this.load_pane_keys(cx);
         this.load_pane_presets(cx);
         this.reload(cx);
-        // ウィンドウの準備が終わってから、たまっている通知を出す
-        // 「システムに合わせる」のとき、OS の外観が変わったら塗り直す
         cx.observe_window_appearance(window, |_, window, cx| {
             crate::theme::system_changed(window, cx)
         })
@@ -1668,7 +1374,6 @@ impl MainView {
             crate::theme::system_changed(window, cx)
         });
         cx.defer_in(window, |this, window, cx| this.deliver_notices(window, cx));
-        // 前に閉じたときの AI bot とシェルを、最初のウィンドウで戻す
         if let Some((chat_window, shell_window)) =
             this.ai_session.update(cx, |s, cx| s.take_restore(cx))
         {
@@ -1689,7 +1394,6 @@ impl MainView {
                     }
                     let opened = crate::open_ai_window_anywhere(mode, cx);
                     session.update(cx, |s, cx| match (opened, mode) {
-                        // 別のプロセスで開いた。開いたウィンドウが自分で知らせる
                         (Ok(None), _) => {}
                         (Ok(Some(handle)), PaneMode::ChatWindow) => {
                             s.set_chat_window(Some(handle), cx)
@@ -1710,9 +1414,6 @@ impl MainView {
         self.db.read(cx).unlocked
     }
 
-    // ---- 読み込み ----
-
-    /// データベースから読み直す。どのウィンドウで変えても、全部のウィンドウで呼ばれる。
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.today = view::today();
         if !self.quick_touched || self.quick_nav.as_ref() != Some(&self.nav) {
@@ -1751,7 +1452,6 @@ impl MainView {
         if self.modal == Modal::Artifacts {
             self.load_artifacts(cx);
         }
-        // プラグインの欄と列を、次に描くときに作り直す
         self.plugin_views.gen += 1;
         self.refilter();
         cx.notify();
@@ -1774,7 +1474,6 @@ impl MainView {
         self.people = store.people()?;
         self.self_id = self.people.iter().find(|p| p.is_self).map(|p| p.id.clone());
         self.time_standard = store.time_basis_standard()?;
-        // ラベルはワークスペースごと。開いているワークスペース（のいちばん上の親）のタスクのものだけを出す
         self.categories = match &self.nav {
             Nav::Home | Nav::All => store.listed_categories(Scope::All)?,
             Nav::Unfiled => store.listed_categories(Scope::Unfiled)?,
@@ -1783,8 +1482,6 @@ impl MainView {
         self.notices = store.notices(NOTICES_SHOWN)?;
         self.notice_tasks = store.notice_task_statuses(NOTICES_SHOWN)?;
         self.unread_notices = store.unread_notice_count()?;
-        // サブワークスペースのタスクは、一覧で見出しを開くと出る。
-        // 変わったタスクだけを読み直す（`Store::all_tasks`）
         self.tasks = match &self.nav {
             Nav::Home => Arc::new(Vec::new()),
             Nav::All => store.listed_tasks(Scope::All)?,
@@ -1816,7 +1513,6 @@ impl MainView {
                                 }
                             }
                         }
-                        // 消したタスクへのリンクは、見つからないものとしてカードに出す
                         ids.into_iter()
                             .filter_map(|linked| store.task(linked).ok())
                             .collect()
@@ -1833,7 +1529,6 @@ impl MainView {
                     parent: task.parent_id.as_deref().and_then(|p| store.task(p).ok()),
                     task,
                 }),
-                // ほかのウィンドウで消された
                 Err(_) => None,
             },
             None => None,
@@ -1847,7 +1542,6 @@ impl MainView {
         Ok(())
     }
 
-    /// 所要時間を数えるのに要るもの（今の時刻で）。
     pub fn timing(&self) -> view::Timing<'_> {
         view::Timing {
             workspaces: &self.workspaces,
@@ -1856,23 +1550,18 @@ impl MainView {
         }
     }
 
-    /// そのタスクの所要時間の基準。
     pub fn task_basis(&self, task: &malakt_core::Task) -> malakt_core::timing::Basis {
         malakt_core::timing::basis_of(task, &self.workspaces, self.time_standard)
     }
 
-    /// そのタスクの所要時間の区間。
     pub fn task_span(&self, task: &malakt_core::Task) -> Option<malakt_core::timing::Span> {
         self.timing().span(task, self.self_id.as_deref())
     }
 
-    /// 前の絞り込みの結果を、変わったタスクの分だけ直す。条件が変わった、タスクが増えた・減った、
-    /// たくさん変わった、担当者の名前や所要時間で並べている、のどれかなら `None`（全部をやり直す）。
     fn patch_filtered(
         &mut self,
         texts: Option<&Arc<Vec<Arc<str>>>>,
     ) -> Option<(view::Counts, Vec<usize>)> {
-        /// これより多く変わっていたら、全部をやり直す。
         const MAX_PATCH: usize = 64;
         let old = self.filtered.take()?;
         if old.query != self.query
@@ -1883,8 +1572,6 @@ impl MainView {
         {
             return None;
         }
-        // 変わっていないタスクは、同じ `Arc` のまま（`Store::all_tasks`）。探す文字も、
-        // タスク・コメント・担当者の名前が変わっていなければ同じ `Arc` のまま（`search::Index`）
         let mut changed: Vec<usize> = Vec::new();
         let same_texts = match (&old.texts, texts) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -1934,12 +1621,10 @@ impl MainView {
         .then_some((counts, hits))
     }
 
-    /// 検索欄に言葉が入っているか。
     fn searching(&self) -> bool {
         !self.query.q.trim().is_empty()
     }
 
-    /// 検索を始めたらコメント・添付のファイル名・アーティファクトの題を読み、やめたら手放す。
     pub fn load_inner_texts(&mut self, cx: &App) {
         if !self.searching() {
             self.inner_texts = None;
@@ -1955,7 +1640,6 @@ impl MainView {
         }
     }
 
-    /// 検索しているときの、`tasks` と同じ並びの探す文字。
     fn search_texts(&mut self) -> Option<Arc<Vec<Arc<str>>>> {
         if !self.searching() {
             return None;
@@ -1976,7 +1660,6 @@ impl MainView {
         ))
     }
 
-    /// 絞り込みと並べ替えだけをやり直す（データベースは読まない）。
     pub fn refilter(&mut self) {
         let texts = self.search_texts();
         let (counts, hits) = match self.patch_filtered(texts.as_ref()) {
@@ -2006,7 +1689,6 @@ impl MainView {
             texts,
         });
         let outline = match &self.nav {
-            // 絞り込んでいる間は、条件に合うタスクがないサブワークスペースを出さない
             Nav::Workspace(id) => view::outline(
                 &self.tasks,
                 &hits,
@@ -2019,21 +1701,17 @@ impl MainView {
         };
         self.visible = Rc::new(outline.visible);
         self.homes = outline.homes;
-        // 行の並びが前と同じなら、行の高さもそのまま
         if *self.rows != outline.rows {
             self.rows = Rc::new(outline.rows);
-            // 行の詰め方は、画面を描くときに今の設定と合わせ直す（`size_rows`）
             let density = self.row_density;
             self.row_sizes =
                 [true, false].map(|table| crate::render::row_sizes(&self.rows, table, density));
         }
-        // 見出しがなくなったら、キーで選んでいる行を外す
         if let Some(cursor) = &self.cursor {
             if self.workspaces.iter().any(|w| &w.id == cursor) && self.cursor_folder().is_none() {
                 self.cursor = None;
             }
         }
-        // 見えなくなったタスクは、選択から外す（見えていないものをまとめて変えないように）
         if self.selected.is_empty() {
             return;
         }
@@ -2045,21 +1723,17 @@ impl MainView {
         self.selected.retain(|id| shown.contains(id.as_str()));
     }
 
-    /// データベースを書き換える。失敗したら画面に出す。
     pub fn write<R>(
         &mut self,
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut Store) -> malakt_core::Result<R>,
     ) -> Option<R> {
         let result = self.db.update(cx, |db, cx| {
-            // この操作を、元に戻すときの 1 つの段にする。前の区切りからの変更（AI が変えた分など）は、
-            // その前の段になる
             let result = db.store.undo_mark().and_then(|()| f(&mut db.store));
             let marked = db.store.undo_mark();
             cx.notify();
             result.and_then(|value| marked.map(|()| value))
         });
-        // PR の時刻を読むタスクが増えたかもしれない
         crate::pr_times::nudge(cx);
         match result {
             Ok(value) => {
@@ -2074,7 +1748,6 @@ impl MainView {
         }
     }
 
-    /// ワークスペースのアイコンと色を決める。`None` は既定に戻す。
     pub fn set_workspace_icon(
         &mut self,
         id: &str,
@@ -2085,7 +1758,6 @@ impl MainView {
         self.write(cx, |s| s.set_workspace_icon(id, icon, color));
     }
 
-    /// 画像ファイルを選んで、ワークスペースのアイコンにする。
     pub fn add_icon_image(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -2100,13 +1772,11 @@ impl MainView {
             let Some(path) = paths.first() else {
                 return;
             };
-            // ウィンドウを閉じたあとなら、何もしない
             let _ = this.update(cx, |this, cx| this.add_icon_file(&id, path, cx));
         })
         .detach();
     }
 
-    /// 画像を小さくして保存し、ワークスペースのアイコンにする。色はそのまま。
     pub fn add_icon_file(&mut self, id: &str, path: &std::path::Path, cx: &mut Context<Self>) {
         let png = match crate::icons::shrink_file(path) {
             Ok(png) => png,
@@ -2127,11 +1797,7 @@ impl MainView {
         });
     }
 
-    // ---- 移動 ----
-
-    /// 今のペインを、その場所にする。
     pub fn go(&mut self, nav: Nav, cx: &mut Context<Self>) {
-        // bot を置いたペインで場所を選んだら、タスクの画面に戻す
         if let Some(child) = self.focused_child() {
             self.sidebar_open = false;
             child.update(cx, |c, cx| {
@@ -2149,9 +1815,7 @@ impl MainView {
         self.go_here(nav, cx);
     }
 
-    /// このビューが持つ画面を、その場所にする。
     pub fn go_here(&mut self, nav: Nav, cx: &mut Context<Self>) {
-        // 狭いウィンドウでは、行き先を選んだらメニューを閉じて中身を見せる
         self.sidebar_open = false;
         let moved = self.nav != nav;
         if moved {
@@ -2163,7 +1827,6 @@ impl MainView {
             self.notice = None;
         }
         self.reload(cx);
-        // ラベルはワークスペースごと。移った先にないラベルで絞り込んだままにしない
         if moved
             && self
                 .query
@@ -2177,7 +1840,6 @@ impl MainView {
         }
     }
 
-    /// タスクの一覧で、サブワークスペースの見出しを開く・閉じる。
     pub fn toggle_list_folder(&mut self, id: &str, cx: &mut Context<Self>) {
         if !self.list_open.remove(id) {
             self.list_open.insert(id.to_owned());
@@ -2186,7 +1848,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// キーで選んでいる行がサブワークスペースの見出しなら、その行の位置とワークスペース。
     pub fn cursor_folder(&self) -> Option<(usize, &Workspace)> {
         let cursor = self.cursor.as_ref()?;
         self.rows
@@ -2208,7 +1869,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 今の場所で新しく作るタスクの入れ先。
     pub fn current_workspace(&self) -> Option<&str> {
         match &self.nav {
             Nav::Workspace(id) => Some(id),
@@ -2223,25 +1883,10 @@ impl MainView {
         }
     }
 
-    /// ワークスペースのいちばん上の親。
     pub fn root_of<'a>(&'a self, id: &'a str) -> &'a str {
-        let mut at = id;
-        // 親をたどる。壊れたデータで輪になっていても、ワークスペースの数で止まる
-        for _ in 0..self.workspaces.len() {
-            match self
-                .workspaces
-                .iter()
-                .find(|w| w.id == at)
-                .and_then(|w| w.parent_id.as_deref())
-            {
-                Some(parent) => at = parent,
-                None => break,
-            }
-        }
-        at
+        crate::ws_drag::root(&self.workspaces, id)
     }
 
-    /// その担当者を、そのワークスペースで選べるか。`None` は、どのワークスペースにも入っていないタスク。
     pub fn person_is_in(&self, person: &Person, workspace: Option<&str>) -> bool {
         if person.is_global() {
             return true;
@@ -2252,8 +1897,6 @@ impl MainView {
         person.workspace_ids.iter().any(|w| self.root_of(w) == root)
     }
 
-    /// そのワークスペースで選べる担当者。すべてのワークスペースで使う人と、
-    /// そのワークスペース（のいちばん上の親）で使う人。
     pub fn people_in(&self, workspace: Option<&str>) -> Vec<&Person> {
         self.people
             .iter()
@@ -2261,7 +1904,6 @@ impl MainView {
             .collect()
     }
 
-    /// 今の場所で選べる担当者。ワークスペースを開いていないときは全員。
     pub fn people_here(&self) -> Vec<&Person> {
         match self.current_workspace() {
             Some(w) => self.people_in(Some(w)),
@@ -2287,8 +1929,6 @@ impl MainView {
             .into()
     }
 
-    // ---- タスク ----
-
     fn take(input: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>) -> String {
         let value = input.read(cx).value().to_string();
         input.update(cx, |state, cx| state.set_value("", window, cx));
@@ -2305,12 +1945,10 @@ impl MainView {
         value
     }
 
-    /// 追加行で状態・優先度・担当を選んだら、次に足すときも、起動し直しても同じ値で始まるように覚える。
     pub fn touch_quick(&mut self, cx: &mut Context<Self>) {
         self.quick_touched = true;
         let workspace = self.add_target(cx);
         let quick = self.quick.clone();
-        // 元に戻す（Ctrl+Z）の段にはしない
         let saved = self.db.update(cx, |db, _| {
             db.store.remember_quick(workspace.as_deref(), &quick)
         });
@@ -2320,11 +1958,8 @@ impl MainView {
         cx.notify();
     }
 
-    /// 追加行の状態・優先度・担当・期限を、最初の値に戻す。前にこの行で選んだ値があればそれ、
-    /// なければ今のワークスペースの既定値で、担当は自分。
     pub fn reset_quick(&mut self, cx: &mut Context<Self>) {
         let workspace = self.add_target(cx);
-        // 既定値を読めないときは、何も入っていない状態から始める（追加のときに同じ失敗が画面に出る）
         self.quick = self
             .db
             .read(cx)
@@ -2346,7 +1981,6 @@ impl MainView {
         if let Some(task) = self.write(cx, |s| s.create_task_shown(workspace.as_deref(), &draft)) {
             Self::take(&self.inputs.quick_add.clone(), window, cx);
             self.reset_quick(cx);
-            // 追加したものが見えるように、そのタスクのタブにする
             self.query.tab = view::tab_of(&task, self.self_id.as_deref());
             self.refilter();
             cx.notify();
@@ -2355,14 +1989,12 @@ impl MainView {
 
     pub fn open_panel(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.panel.as_deref() != Some(id) {
-            // 閉じたときの完了報告の入力は、ここで戻す
             self.leave_report(window, cx);
             self.comment_mode = CommentMode::New;
             self.pending_anchor = None;
             self.expanded_threads.clear();
             self.comment_focus = None;
             self.editing_comment = None;
-            // 別のタスクは、いちばん上から見せる
             self.detail_scroll.set_offset(Point::default());
         }
         self.panel = Some(id.to_owned());
@@ -2374,8 +2006,6 @@ impl MainView {
         self.reload(cx);
     }
 
-    /// 詳細の中身を変える。閉じたときは、消える動きの間だけ最後の中身を残す。
-    /// 別のタスクを開いたら、消えかけの詳細はすぐ消す。
     fn set_detail(&mut self, next: Option<Detail>, cx: &App) {
         match (self.detail.take(), &next) {
             (Some(last), None) if self.motion => {
@@ -2388,7 +2018,6 @@ impl MainView {
     }
 
     pub fn close_panel(&mut self, cx: &mut Context<Self>) {
-        // 詳細だけを置いたペインで詳細を閉じたら、そのペインは一覧に戻る
         self.task_pane = false;
         self.comment_focus = None;
         self.editing_comment = None;
@@ -2401,7 +2030,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 詳細パネルのタスクを書き換える。
     pub fn edit_task(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut TaskDraft)) {
         let Some(detail) = &self.detail else { return };
         let id = detail.task.id.clone();
@@ -2410,7 +2038,6 @@ impl MainView {
         self.write(cx, |s| s.update_task(&id, &draft));
     }
 
-    /// 一覧の行のタスクを書き換える。
     pub fn edit_task_by_id(
         &mut self,
         id: &str,
@@ -2473,8 +2100,6 @@ impl MainView {
         }
     }
 
-    /// Enter で書き終えた入力欄は消えるので、フォーカスを画面に戻して Esc などのキーを受けられるようにする。
-    /// ほかの場所を押して書き終えたときは、押した先のフォーカスをそのままにする。
     pub(crate) fn leave_input(
         &mut self,
         input: &Entity<InputState>,
@@ -2504,7 +2129,6 @@ impl MainView {
         });
     }
 
-    /// 担当者の役を付ける・外す。最後の 1 つは外せない。
     pub fn toggle_role(
         &mut self,
         person_id: &str,
@@ -2529,7 +2153,6 @@ impl MainView {
         self.write(cx, |s| s.set_assignee_roles(&id, person_id, next));
     }
 
-    /// 担当者の「自分の分」を完了にする・取り消す。
     pub fn toggle_assignee_done(&mut self, person_id: &str, cx: &mut Context<Self>) {
         let Some(detail) = &self.detail else { return };
         let id = detail.task.id.clone();
@@ -2537,8 +2160,6 @@ impl MainView {
         self.write(cx, |s| s.set_assignee_done(&id, person_id, done));
     }
 
-    /// 書いた URL を足す。空白や改行で区切って、いくつも貼れる。空なら何も足さずに閉じる。
-    /// 足せなかったとき（URL でないものがあるとき）は、欄を開いたままエラーを出す。
     pub fn save_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing != Some(Editing::Url) {
             return;
@@ -2560,14 +2181,12 @@ impl MainView {
         cx.notify();
     }
 
-    /// 詳細のタスクの繰り返しを変える。`None` で外す。
     pub fn set_repeat(&mut self, rule: Option<malakt_core::repeat::Rule>, cx: &mut Context<Self>) {
         let Some(id) = self.panel.clone() else { return };
         let now = view::now();
         self.write(cx, |s| s.set_repeat(&id, rule.as_ref(), &now));
     }
 
-    /// 繰り返しを変えるときの元。付いていれば今の繰り返し、なければタスクの日から作る毎日。
     pub fn repeat_base(&self) -> Option<malakt_core::repeat::Rule> {
         let detail = self.detail.as_ref()?;
         Some(match &detail.repeat {
@@ -2579,7 +2198,6 @@ impl MainView {
         })
     }
 
-    /// 書いた AI への指示を保存する。空にすると頼まない。
     pub fn save_repeat_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing != Some(Editing::RepeatAi) {
             return;
@@ -2647,8 +2265,6 @@ impl MainView {
         self.submit_comment_as(false, window, cx);
     }
 
-    /// コメント欄の内容を送る。返信・書き直しの途中ならそれを、
-    /// 選択範囲があるか `review` ならレビューコメントを書く。
     pub fn submit_comment_as(&mut self, review: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.comment_mode == CommentMode::Report {
             self.submit_comment_status(Status::Completed, window, cx);
@@ -2691,9 +2307,6 @@ impl MainView {
         }
     }
 
-    /// コメント欄の、状態を変えて送るボタン（「コメントして完了」「中止にしてコメント」
-    /// 「再開してコメント」「完了報告を投稿」）。書いた本文を添えて状態を変える
-    /// （[`malakt_core::Store::comment_with_status`]）。本文が空なら状態を変えるだけ。
     pub fn submit_comment_status(
         &mut self,
         status: Status,
@@ -2705,7 +2318,6 @@ impl MainView {
         };
         let body = self.inputs.comment.read(cx).value().to_string();
         let empty = body.trim().is_empty();
-        // 完了報告だけを書くときは、本文が要る
         if empty && self.comment_mode == CommentMode::Report {
             return;
         }
@@ -2723,9 +2335,6 @@ impl MainView {
         }
     }
 
-    /// コメント欄の、状態を変えて送るボタン（状態, 名前）。本文が空なら、状態を変えるだけの名前
-    /// （「完了にする」など）。担当者の自分が自分の分だけを完了にするときは「自分の分を」。
-    /// 返信・選択範囲へのコメントでは出さない。完了報告を書くときは「完了報告を投稿」だけ。
     pub fn comment_actions(&self, cx: &App) -> Vec<(Status, &'static str)> {
         let Some(detail) = &self.detail else {
             return Vec::new();
@@ -2758,8 +2367,6 @@ impl MainView {
         }
     }
 
-    /// 完了にする前の案内。担当者でなければ「担当者全員の分を完了にします」、担当者の自分なら
-    /// 「自分の分を完了にします（残り: zcqb7stw さん）」。完了・中止のタスクでは出さない。
     pub fn complete_note_text(&self) -> Option<String> {
         let task = &self.detail.as_ref()?.task;
         if !task.status.is_open() {
@@ -2782,7 +2389,6 @@ impl MainView {
         })
     }
 
-    /// 完了したタスクを再開するとき、自分の分だけを戻すなら、その案内。
     pub fn reopen_note_text(&self) -> Option<&'static str> {
         let task = &self.detail.as_ref()?.task;
         let me = self.self_id.as_deref()?;
@@ -2790,12 +2396,10 @@ impl MainView {
             .then_some("自分の分だけを未完了に戻します（ほかの担当者の分は完了のままです）")
     }
 
-    /// 「完了報告を書く」: 完了したタスクのコメント欄を、完了報告の入力にする。
     pub fn start_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.comment_mode = CommentMode::Report;
         self.pending_anchor = None;
         self.previewing.remove(&Compose::Comment);
-        // 報告の欄は詳細の上のほうにあるので、書く欄が見える所まで送る
         self.reveal_composer.set(true);
         self.inputs.comment.update(cx, |s, cx| {
             s.set_placeholder(REPORT_HINT, window, cx);
@@ -2804,7 +2408,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 完了報告の入力をやめて、ふつうのコメント欄に戻す。
     fn leave_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.comment_mode = CommentMode::New;
         self.inputs
@@ -2813,12 +2416,10 @@ impl MainView {
         cx.notify();
     }
 
-    /// 説明の文字を選んでいるか（選んでいる間は、押しても編集にしない）。
     pub fn description_selected(&self, cx: &App) -> bool {
         !self.description_view.read(cx).selected_text().is_empty()
     }
 
-    /// 説明で選んでいる文字列に、次のコメントを付ける。
     pub fn quote_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(detail) = &self.detail else { return };
         let source = detail.task.description.as_str();
@@ -2837,7 +2438,6 @@ impl MainView {
         self.set_pending_anchor(anchor_at(source, range), window, cx);
     }
 
-    /// 入力欄の「書く」と「プレビュー」を切り替える。「書く」に戻ったら、すぐ続きを書けるようにする。
     pub fn set_preview(
         &mut self,
         which: Compose,
@@ -2860,13 +2460,11 @@ impl MainView {
         cx.notify();
     }
 
-    /// 本文を、改行をそのまま見せる Markdown にする（コメント・ピン留め・完了報告）。
     pub fn md_text(&self, body: &str) -> SharedString {
         let mut cache = self.md_cache.borrow_mut();
         if let Some(text) = cache.get(body) {
             return text.clone();
         }
-        // 開いたタスクを替え続けても増え続けないようにする
         if cache.len() >= 512 {
             cache.clear();
         }
@@ -2875,14 +2473,12 @@ impl MainView {
         text
     }
 
-    /// 本文 `body` が絵として出す添付の画像（添付の ID ごと）。読めない添付は入れない（名前の文が出る）。
     pub fn inline_images(&self, body: &str, cx: &App) -> HashMap<Id, Arc<gpui_kit::Image>> {
         let ids = malakt_core::attachmentlink::find(body);
         if ids.is_empty() {
             return HashMap::new();
         }
         let mut cache = self.attachment_images.borrow_mut();
-        // 開いたタスクを替え続けても増え続けないようにする
         if cache.len() >= 64 {
             cache.clear();
         }
@@ -2937,8 +2533,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// コメントをその場で書き直す。本文が、読むときと同じ場所・同じ大きさの入力欄になる。
-    /// Ctrl / ⌘ + Enter かほかの場所を押すと保存、Esc で取り消し。
     pub fn start_edit_comment(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(body) = self
             .detail
@@ -2949,7 +2543,6 @@ impl MainView {
             return;
         };
         self.editing_comment = Some(id.to_owned());
-        // 入力欄の上下の余白（8px ずつ）の分を足す
         self.comment_edit_floor = self
             .comment_text_heights
             .borrow()
@@ -2959,8 +2552,6 @@ impl MainView {
             s.set_value(body, window, cx);
             s.focus(window, cx);
         });
-        // 入力欄が行数を測り終えたら（2 コマ目）、測った高さに任せる。Markdown の箇条書きのように、
-        // 書いた文が読むときより低いときに、下に空きを残さない
         fn release_floor(frames: usize, view: Entity<MainView>, window: &mut Window) {
             window.on_next_frame(move |window, cx| {
                 if frames > 1 {
@@ -2978,7 +2569,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// その場で書き直したコメントを保存する。空のときは保存せず、書き直しを続ける。
     pub fn save_comment_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.editing_comment.clone() else {
             return;
@@ -2999,7 +2589,6 @@ impl MainView {
         }
     }
 
-    /// その場の書き直しを取り消す。
     pub fn cancel_comment_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing_comment.take().is_some() {
             Self::take_area(&self.inputs.comment_edit.clone(), window, cx);
@@ -3007,7 +2596,6 @@ impl MainView {
         }
     }
 
-    /// 返信・書き直し・選択範囲の指定をやめる。
     pub fn cancel_comment_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.comment_mode == CommentMode::Report {
             self.leave_report(window, cx);
@@ -3029,7 +2617,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 書きかけの `@` に合う人と AI bot。bot に向けたコメントは、その bot への指示になる。
     pub fn mention_candidates(&self, cx: &App) -> Vec<MentionPick> {
         let text = self.inputs.comment.read(cx).value();
         if self.mention_closed.as_ref() == Some(&text) {
@@ -3037,7 +2624,6 @@ impl MainView {
         }
         match mention::pending(&text) {
             Some(query) => {
-                // 開いているタスクのワークスペースで選べる人だけ
                 let workspace = self
                     .detail
                     .as_ref()
@@ -3055,7 +2641,6 @@ impl MainView {
                             .map(MentionPick::Bot),
                     )
                     .collect();
-                // 人を先に、bot をあとに出す
                 picks.truncate(8);
                 picks
             }
@@ -3075,15 +2660,12 @@ impl MainView {
         self.inputs.comment.update(cx, |s, cx| {
             let end = next.len();
             s.set_value(next, window, cx);
-            // 続けて書けるように、入れた名前の後ろにカーソルを置く
             s.set_selected_range(end..end, cx);
             s.focus(window, cx);
         });
         cx.notify();
     }
 
-    /// `@` の候補が出ているときのキー。↑↓ で選び、Enter・Tab で入れ、Esc で閉じる。
-    /// 受けたら `true`（入力欄には渡さない）。
     pub fn mention_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let candidates = self.mention_candidates(cx);
         if candidates.is_empty() {
@@ -3105,7 +2687,6 @@ impl MainView {
         true
     }
 
-    /// 状態を変える前に、コメントを添えるダイアログを出す。
     pub fn ask_status(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let current = self
             .tasks
@@ -3119,13 +2700,11 @@ impl MainView {
                     .map(|d| d.task.status)
             })
             .unwrap_or(Status::NeedsAction);
-        // よく使う変更を最初から選んでおく（未完了なら完了、完了なら未着手）
         let next = if current.is_open() {
             Status::Completed
         } else {
             Status::NeedsAction
         };
-        // 外側を押して閉じたときの書きかけは、同じタスクなら残す
         if self.status_draft.take().as_deref() != Some(id) {
             self.inputs
                 .status_comment
@@ -3133,7 +2712,6 @@ impl MainView {
         }
         self.modal = Modal::Status(id.to_owned(), next);
         self.previewing.remove(&Compose::Status);
-        // すぐ書けるようにする。メニューから開いたときは、メニューが閉じたあとでフォーカスを移す
         let input = self.inputs.status_comment.clone();
         cx.defer_in(window, move |this, window, cx| {
             if matches!(this.modal, Modal::Status(..)) {
@@ -3143,8 +2721,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 状態をすぐ変える。コメントは付けない。
-    /// 担当者の自分が変えると、完了と完了の取り消しは自分の分だけ（[`malakt_core::Store::set_status_as`]）。
     pub fn set_status(&mut self, id: &str, status: Status, cx: &mut Context<Self>) {
         let me = self.self_id.clone();
         let Some(before) = self.write(cx, |s| s.task(id)) else {
@@ -3153,7 +2729,6 @@ impl MainView {
         if let Some(after) = self.write(cx, |s| s.set_status_as(id, status, me.as_deref())) {
             if let Some(text) = status_notice(&before, &after, status, false) {
                 self.show_notice(text);
-                // この知らせが出ている間は、その場で元に戻せる
                 self.notice_undo = self.notice.clone();
             }
         }
@@ -3168,7 +2743,6 @@ impl MainView {
         let Some(before) = self.write(cx, |s| s.task(&id)) else {
             return;
         };
-        // 状態つきのコメント。完了なら完了報告として残る
         let done = self.write(cx, |s| {
             s.comment_with_status(&id, author.as_deref(), &body, status)
         });
@@ -3199,8 +2773,6 @@ impl MainView {
         }
     }
 
-    /// 選んだタスクを、いま見ているワークスペースから外す（タスクは消さない）。
-    /// ほかに出ている場所がないタスクは、そのまま残す。
     pub fn unlink_selected_here(&mut self, cx: &mut Context<Self>) {
         let Modal::DeleteTasks(ids) = self.modal.clone() else {
             return;
@@ -3233,7 +2805,6 @@ impl MainView {
         }
     }
 
-    /// 開いているタスクを、ほかのワークスペースにも表示する。
     pub fn link_task_to(&mut self, workspace: &str, cx: &mut Context<Self>) {
         let Modal::LinkTask(id) = self.modal.clone() else {
             return;
@@ -3267,14 +2838,10 @@ impl MainView {
         }
     }
 
-    // ---- タスクのドラッグ ----
-
-    /// タスクの行を押した。少し動かすまでは、ただのクリックとして扱う。
     pub fn start_task_drag(&mut self, id: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(task) = self.tasks.iter().find(|t| t.id == id) else {
             return;
         };
-        // 押した行が、キーの操作の相手になる
         self.cursor = Some(task.id.clone());
         self.task_drag = Some(TaskDrag {
             id: task.id.clone(),
@@ -3291,12 +2858,10 @@ impl MainView {
         cx.notify();
     }
 
-    /// タスクをドラッグしている、または落とした直後。この間のクリックは、ドラッグの終わりとして扱う。
     pub fn dragging_task(&self) -> bool {
         self.dropped || self.task_drag.as_ref().is_some_and(|d| d.moved)
     }
 
-    /// この画面の中で、今の落とし先になっている場所。
     pub fn drop_over(&self) -> Option<&DropTarget> {
         match &self.task_drag {
             Some(drag) if drag.moved && drag.over_view.is_none() => {
@@ -3306,7 +2871,6 @@ impl MainView {
         }
     }
 
-    /// この画面の上をドラッグされているタスク。
     pub fn dragged_task(&self) -> Option<&Id> {
         match &self.task_drag {
             Some(drag) if drag.moved => Some(&drag.id),
@@ -3314,14 +2878,12 @@ impl MainView {
         }
     }
 
-    /// ドラッグ中のマウスの位置から、落とし先を探す。詳細の上でも、ほかのペインやウィンドウの上でも探せる。
     pub fn drag_task_at(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.drag_task(at, cx);
         if !self.task_drag.as_ref().is_some_and(|d| d.moved) {
             return;
         }
         let me = cx.entity().downgrade();
-        // ほかのプロセスのウィンドウの上なら、そのプロセスに見せてもらう
         let screen = window.bounds().origin + at;
         let far = crate::far_drag::remote_at(screen, window.window_handle(), cx);
         let hit = match far {
@@ -3347,7 +2909,6 @@ impl MainView {
             at,
             over,
         };
-        // ドラッグを見せるほかの画面
         let mut shows: Vec<(WeakEntity<MainView>, TaskDrop)> = Vec::new();
         drag.over = None;
         drag.over_view = None;
@@ -3356,14 +2917,12 @@ impl MainView {
             if let Some((owner, target)) = hit.zone {
                 drag.over = Some((target.clone(), at));
                 if let DropTarget::Chat(pane) = &target {
-                    // AI bot の画面は、自分で落とし先の色を付ける
                     chat = Some(pane.clone());
                 } else if owner != me {
                     drag.over_view = Some(owner.clone());
                     shows.push((owner, show(None, Some(target))));
                 }
             }
-            // マウスに付いて動くタイトルは、マウスの下のウィンドウが出す
             if let Some(root) = hit.root.filter(|root| *root != me) {
                 match shows.iter_mut().find(|(view, _)| *view == root) {
                     Some((_, drop)) => drop.at = Some(hit.at),
@@ -3391,7 +2950,6 @@ impl MainView {
     }
 
     fn show_drop(view: &WeakEntity<MainView>, drop: Option<TaskDrop>, cx: &mut Context<Self>) {
-        // 閉じた画面には、見せる先がない
         let _ = view.update(cx, |view, cx| {
             if view.task_drop != drop {
                 view.task_drop = drop;
@@ -3400,7 +2958,6 @@ impl MainView {
         });
     }
 
-    /// ドラッグ中のマウスの位置。行やワークスペースの上にいるときは、先に `drag_task_over` が呼ばれている。
     pub fn drag_task(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(drag) = &mut self.task_drag else {
             return;
@@ -3413,11 +2970,9 @@ impl MainView {
             return;
         }
         if !drag.moved {
-            // ほかのプロセスのウィンドウにも落とせるよう、位置を聞いておく
             crate::far_drag::begin(cx);
         }
         drag.moved = true;
-        // 落とせる場所から出たら、落とし先を消す
         if drag.over.as_ref().is_some_and(|(_, seen)| *seen != at) {
             drag.over = None;
         }
@@ -3425,7 +2980,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// ドラッグ中に、落とせる場所の上にマウスが来た。
     pub fn drag_task_over(
         &mut self,
         target: DropTarget,
@@ -3440,7 +2994,6 @@ impl MainView {
         }
     }
 
-    /// ドラッグ中のタスクを、今の落とし先に落とす。
     pub fn finish_task_drag(&mut self, cx: &mut Context<Self>) {
         let Some(drag) = self.task_drag.take() else {
             return;
@@ -3453,7 +3006,6 @@ impl MainView {
         if !drag.moved {
             return;
         }
-        // ほかのプロセスのウィンドウの上で離したら、そのプロセスが受け取る
         if let Some((far, screen)) = drag.far {
             let carried = crate::far_drag::Carried::Task {
                 id: drag.id.to_string(),
@@ -3467,29 +3019,24 @@ impl MainView {
             self.dropped = true;
             let me = cx.entity().downgrade();
             cx.defer(move |cx| {
-                // 閉じた画面なら、戻す先がない
                 let _ = me.update(cx, |this, _| this.dropped = false);
             });
             return;
         }
         crate::far_drag::end(cx);
-        // マウスを離したことが、下にある行やボタンのクリックにならないようにする
         self.dropped = true;
         let me = cx.entity().downgrade();
         cx.defer(move |cx| {
-            // 閉じた画面なら、戻す先がない
             let _ = me.update(cx, |this, _| this.dropped = false);
         });
         let Some((target, _)) = drag.over else {
             return;
         };
         match drag.over_view {
-            // AI bot の画面には、どのウィンドウのものでも、ここから添える
             _ if matches!(target, DropTarget::Chat(_)) => {
                 self.drop_task(&drag.id, drag.title, target, cx)
             }
             Some(view) => {
-                // 落とす前に閉じた画面には、落とせない
                 let _ = view.update(cx, |view, cx| {
                     view.drop_task(&drag.id, drag.title.clone(), target, cx)
                 });
@@ -3498,7 +3045,6 @@ impl MainView {
         }
     }
 
-    /// タスクを、この画面の落とし先に落とす。ほかのペインやウィンドウから来たタスクも受ける。
     pub fn drop_task(
         &mut self,
         id: &str,
@@ -3551,13 +3097,11 @@ impl MainView {
                         }
                         let moved = order.remove(from);
                         order.insert(to, moved);
-                        // ほかのサブワークスペースの行へ落としたら、そのワークスペースへ移す
                         let home =
                             |ix: usize| self.homes[ix].map(|w| self.workspaces[w].id.clone());
                         home(to).filter(|_| home(from) != home(to)).map(Some)
                     }
                     None => {
-                        // ほかの画面から来たタスクは、落とした行の上に入り、その行のワークスペースへ移る
                         let workspace = self.tasks[self.visible[to]].workspace_id.clone();
                         order.insert(to, old.id.clone());
                         (workspace != old.workspace_id).then_some(workspace)
@@ -3569,7 +3113,6 @@ impl MainView {
                     }
                     s.set_task_order(&order)
                 });
-                // 並べ替えた結果が見えるように、手動の順で出す
                 if done.is_some() {
                     if let Some(workspace) = target.filter(|_| from.is_none()) {
                         let name = self.workspace_name(workspace.as_deref());
@@ -3583,13 +3126,10 @@ impl MainView {
         }
     }
 
-    // ---- 選択と一括操作 ----
-
     pub fn toggle_selected(&mut self, id: &str, cx: &mut Context<Self>) {
         self.click_select(id, false, cx);
     }
 
-    /// 行のチェックボックスを押した。Shift つきなら、前に押した行からの範囲をまとめて変える。
     pub fn click_select(&mut self, id: &str, shift: bool, cx: &mut Context<Self>) {
         let visible: Vec<&Id> = self.visible.iter().map(|&i| &self.tasks[i].id).collect();
         if shift {
@@ -3621,7 +3161,6 @@ impl MainView {
             .collect()
     }
 
-    /// 選んだタスクすべてに同じ変更を当てる。
     pub fn bulk_apply(&mut self, op: &BulkOp, cx: &mut Context<Self>) -> bool {
         let ids = self.selected_ids();
         match self.write(cx, |s| s.bulk_apply(&ids, op)) {
@@ -3641,7 +3180,6 @@ impl MainView {
         }
     }
 
-    /// まとめて変えるダイアログを開く。入力は毎回空から始める。
     pub fn open_bulk(&mut self, modal: Modal, window: &mut Window, cx: &mut Context<Self>) {
         Self::take(&self.inputs.bulk_categories.clone(), window, cx);
         self.bulk_due = None;
@@ -3657,7 +3195,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 期限をまとめて決める。`clear` なら期限をなくす。
     pub fn submit_bulk_due(&mut self, clear: bool, cx: &mut Context<Self>) {
         let due = if clear {
             None
@@ -3713,10 +3250,6 @@ impl MainView {
         }
     }
 
-    // ---- 新しいタスク ----
-
-    /// 「新規タスク」というタイトルで追加して、詳細でそのままタイトルを書けるようにする。
-    /// いまのワークスペースの既定値が入る。上の入力欄に書きかけたタイトルがあれば、それで作る。
     pub fn add_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let workspace = self.add_target(cx);
         let typed = self.inputs.quick_add.read(cx).value().trim().to_owned();
@@ -3746,7 +3279,6 @@ impl MainView {
         Self::take(&self.inputs.quick_add.clone(), window, cx);
         self.query.tab = view::tab_of(&task, self.self_id.as_deref());
         if typed.is_empty() {
-            // タイトルを書き終えるまで、AI に整えさせない
             let id = task.id.clone();
             self.ai_session
                 .update(cx, |session, cx| session.hold(id, cx));
@@ -3755,14 +3287,12 @@ impl MainView {
         if typed.is_empty() {
             self.naming_task = Some(task.id);
             self.start_editing(Editing::Title, window, cx);
-            // すぐ打ち替えられるように、タイトルを全部選んでおく
             self.inputs
                 .title
                 .update(cx, |s, cx| s.select_all(window, cx));
         }
     }
 
-    /// 最初のタイトルを書き終えた（保存した、取り消した、ほかのタスクに移った）ら、AI に整えさせる。
     fn finish_naming_task(&mut self, cx: &mut Context<Self>) {
         let Some(id) = &self.naming_task else { return };
         if self.editing == Some(Editing::Title) && self.panel.as_ref() == Some(id) {
@@ -3774,9 +3304,6 @@ impl MainView {
         }
     }
 
-    // ---- ワークスペースと担当者 ----
-
-    /// 「新規ワークスペース」という名前で追加して、左のメニューでそのまま名前を書けるようにする。
     pub fn add_workspace(
         &mut self,
         parent: Option<Id>,
@@ -3791,14 +3318,12 @@ impl MainView {
         if let Some(parent) = &parent {
             self.collapsed.remove(parent);
         }
-        // 名前を書く行が見えるように、左のメニューを出す
         self.show_sidebar();
         self.sidebar_open = true;
         self.go(Nav::Workspace(workspace.id.clone()), cx);
         self.name_workspace(workspace.id, true, window, cx);
     }
 
-    /// 広いウィンドウで、畳んだ左のメニューを広げる。
     pub fn show_sidebar(&mut self) {
         if self.sidebar_hidden {
             self.sidebar_hidden = false;
@@ -3806,9 +3331,7 @@ impl MainView {
         }
     }
 
-    /// 左のメニューの行で、ワークスペースの名前を書き直す。
     pub fn rename_workspace(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
-        // アイコンだけの列から始めたときは、名前を書く行が見えるように広げる
         self.show_sidebar();
         self.name_workspace(id, false, window, cx);
     }
@@ -3825,8 +3348,6 @@ impl MainView {
             .workspace_name
             .update(cx, |s, cx| s.set_value(name, window, cx));
         self.workspace_naming = Some(WorkspaceNaming { id, created });
-        // メニューから始めたときは、メニューが閉じてからフォーカスを移す。
-        // すぐ打ち替えられるように、名前を全部選んでおく
         let input = self.inputs.workspace_name.clone();
         cx.defer_in(window, move |this, window, cx| {
             if this.workspace_naming.is_none() {
@@ -3840,8 +3361,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 書いた名前を保存する。Enter か、ほかの場所を押したとき。
-    /// 追加したばかりのワークスペースに名前を付けたら、AI にアイコンを選ばせる（設定の「アイコンの自動選択」がオンのとき）。
     pub fn save_workspace_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(naming) = self.workspace_naming.clone() else {
             return;
@@ -3854,7 +3373,6 @@ impl MainView {
             .trim()
             .to_owned();
         let current = self.workspace_name(Some(&naming.id));
-        // 空にしたときと変えていないときは、今の名前のままにする
         if !name.is_empty() && name != current {
             if self
                 .write(cx, |s| s.rename_workspace(&naming.id, &name))
@@ -3880,36 +3398,24 @@ impl MainView {
         cx.notify();
     }
 
-    // ---- 左のメニューの AI bot ----
-
-    /// 左のメニューで押した bot と話す。その bot がもうどこかのペイン（どのウィンドウでも）に
-    /// 出ていれば、そのペインとウィンドウを手前に出す。どこにも出ていなければ、選択中のペインで
-    /// その bot に替える（`bot_focus::open_bot`）。
     pub fn open_bot_chat(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let (bot, from) = (id.to_owned(), window.window_handle());
-        // ほかのウィンドウとこのウィンドウの画面を見て回るので、描き終わってからする
         cx.defer(move |cx| crate::bot_focus::open_bot(&bot, from, cx));
     }
 
-    /// 「新しい bot」を足して、左のメニューでそのまま名前を書けるようにする。
     pub fn add_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(bot) = self.write(cx, |s| s.create_ai_bot("", "")) else {
             return;
         };
-        // 名前を書く行が見えるように、左のメニューを出す
         self.show_sidebar();
         self.sidebar_open = true;
         self.reload(cx);
-        // 足した bot はどこにも出ていないので、このウィンドウのチャットで始める。
-        // 名前を書く行から、ほかのウィンドウへフォーカスを移さない
         self.ai_session.update(cx, |s, cx| s.set_bot(&bot.id, cx));
         self.show_chat_input(window, cx);
         self.name_bot(bot.id, window, cx);
     }
 
-    /// 左のメニューの行で、bot の名前を書き直す。
     pub fn rename_bot(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
-        // アイコンだけの列から始めたときは、名前を書く行が見えるように広げる
         self.show_sidebar();
         self.name_bot(id, window, cx);
     }
@@ -3927,10 +3433,7 @@ impl MainView {
             .bot_name
             .update(cx, |s, cx| s.set_value(name, window, cx));
         self.bot_naming = Some(id);
-        // 畳んでいると名前を書く行が見えない
         self.bots_folded = false;
-        // メニューやチャットにフォーカスが移ったあとで、名前の欄に移す。
-        // すぐ打ち替えられるように、名前を全部選んでおく
         let input = self.inputs.bot_name.clone();
         cx.defer_in(window, move |this, window, cx| {
             if this.bot_naming.is_none() {
@@ -3944,7 +3447,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 書いた bot の名前を保存する。Enter か、ほかの場所を押したとき。
     pub fn save_bot_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.bot_naming.clone() else {
             return;
@@ -3955,7 +3457,6 @@ impl MainView {
             .iter()
             .find(|b| b.id == id)
             .map(|b| b.name.clone());
-        // 空にしたときと変えていないときは、今の名前のままにする
         if !name.is_empty() && current.as_deref() != Some(name.as_str()) {
             let patch = malakt_core::bots::BotPatch {
                 name: Some(name),
@@ -3970,7 +3471,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 「設定」の AI bot を、その bot を開いて出す。
     pub fn edit_bot(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_appearance(window, cx);
         self.show_appearance_section(CustomizeSection::AiBots, window, cx);
@@ -3978,14 +3478,12 @@ impl MainView {
             .update(cx, |s, cx| s.open_bot(id, window, cx));
     }
 
-    /// メインの bot を決める。bot を決めていない仕事は、この bot がする。
     pub fn set_main_bot(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.write(cx, |s| s.set_main_ai_bot(id)).is_some() {
             self.reload(cx);
         }
     }
 
-    /// bot を消す。最後の 1 つは消せない（理由を画面に出す）。
     pub fn delete_bot(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.bot_naming.as_deref() == Some(id) {
             self.bot_naming = None;
@@ -3993,42 +3491,32 @@ impl MainView {
         self.write(cx, |s| s.delete_ai_bot(id));
     }
 
-    /// 左のメニューで選択中にする bot。最後に手前に出したウィンドウから順に見て、フォーカスのある
-    /// ペイン（右のチャットを含む）が bot を出している最初のウィンドウの、その bot（`bot_focus`）。
     pub fn shown_bot(&self, cx: &App) -> Option<Id> {
         crate::bot_focus::shown(cx)
     }
 
-    /// 動いている bot。チャットを閉じていても、別の会話を開いていても、その bot の会話・並列の会話・
-    /// 声かけ・ルーティンが動いている間は入る。左のメニューで、その bot のアイコンを動かす。
     pub fn working_bots(&self, cx: &App) -> HashSet<Id> {
         self.ai_session
             .read(cx)
             .working_bots(cx)
             .into_iter()
             .filter_map(|bot| {
-                // bot を決めていない会話、消した bot の会話、アプリが始めた実行は、メインの bot がする
                 let known = bot.filter(|id| self.bots.iter().any(|b| b.id == *id));
                 known.or_else(|| self.main_bot.clone())
             })
             .collect()
     }
 
-    /// 「新規担当者」という名前で追加して、一覧のその行でそのまま名前を書けるようにする。
     pub fn add_person(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(person) = self.write(cx, |s| s.create_person(NEW_PERSON_NAME, false)) {
-            // 一覧を読み直して、増えた行を出す
             self.reload(cx);
             self.rename_person(person.id, window, cx);
         }
     }
 
-    /// 開いているタスクのワークスペースで使う担当者を「新規担当者」という名前で足し、
-    /// そのタスクの担当にして、担当を選ぶところの行でそのまま名前を書けるようにする。
     pub fn add_assignee_person(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(detail) = &self.detail else { return };
         let (task, workspace) = (detail.task.id.clone(), detail.task.workspace_id.clone());
-        // 足すのと担当にするのを、元に戻すときの 1 つの段にする
         let Some(person) = self.write(cx, |s| {
             let person = match &workspace {
                 Some(w) => s.create_local_person(NEW_PERSON_NAME, w)?,
@@ -4043,14 +3531,11 @@ impl MainView {
         };
         self.reload(cx);
         self.assignee_picker = true;
-        // メニューが閉じるときのフォーカス戻しのあとで、名前の欄に移る
         cx.defer_in(window, move |this, window, cx| {
             this.rename_person(person.id.clone(), window, cx)
         });
     }
 
-    /// ほかのワークスペースの担当者を、開いているタスクのワークスペースでも使えるようにして、
-    /// そのタスクの担当にする。
     pub fn register_assignee(&mut self, person: &str, cx: &mut Context<Self>) {
         let Some(detail) = &self.detail else { return };
         let (task, workspace) = (detail.task.id.clone(), detail.task.workspace_id.clone());
@@ -4069,7 +3554,6 @@ impl MainView {
         }
     }
 
-    /// 担当者を使うワークスペースを付ける・外す。全部外すと、すべてのワークスペースで使う。
     pub fn toggle_person_workspace(
         &mut self,
         person: &str,
@@ -4089,7 +3573,6 @@ impl MainView {
         self.set_person_workspaces(person, ids, cx);
     }
 
-    /// 担当者を使うワークスペースを決める。空なら、すべてのワークスペースで使う。
     pub fn set_person_workspaces(&mut self, person: &str, ids: Vec<Id>, cx: &mut Context<Self>) {
         if self
             .write(cx, |s| s.set_person_workspaces(person, &ids))
@@ -4099,7 +3582,6 @@ impl MainView {
         }
     }
 
-    /// 担当者の一覧の行で、名前を書き直す。
     pub fn rename_person(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
         let Some(name) = self
             .people
@@ -4112,21 +3594,18 @@ impl MainView {
         self.inputs.name.update(cx, |s, cx| {
             s.set_value(name, window, cx);
             s.focus(window, cx);
-            // すぐ打ち替えられるように、名前を全部選んでおく
             s.select_all(window, cx);
         });
         self.person_naming = Some(id);
         cx.notify();
     }
 
-    /// 書いた担当者の名前を保存する。Enter か、ほかの場所を押したとき。
     pub fn save_person_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.person_naming.clone() else {
             return;
         };
         let name = self.inputs.name.read(cx).value().trim().to_owned();
         let current = self.people.iter().find(|p| p.id == id).cloned();
-        // 空にしたときと変えていないときは、今の名前のままにする
         if let Some(person) = current.filter(|p| !name.is_empty() && p.name != name) {
             if self
                 .write(cx, |s| s.update_person(&id, &name, &person.note))
@@ -4149,7 +3628,6 @@ impl MainView {
         }
     }
 
-    /// アプリ内ブラウザのログインの情報とキャッシュを消す。
     pub fn clear_browser_data(&mut self, cx: &mut Context<Self>) {
         self.sub_modal = None;
         let cleared = crate::term::shared(cx).update(cx, |terms, cx| terms.clear_browser_data(cx));
@@ -4161,21 +3639,15 @@ impl MainView {
         cx.notify();
     }
 
-    /// ディスクの使用量。
     pub fn usage(&self, cx: &App) -> malakt_core::Usage {
         self.db.read(cx).store.usage().unwrap_or_default()
     }
 
-    // ---- 書体と色 ----
-
     pub fn open_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_color_pickers(window, cx);
-        // メニューから開くとフォーカスがなくなるので、Esc を受けられるように戻す
         self.focus.focus(window, cx);
         self.sub_modal = None;
-        // エディタ風のテーマが使う書体は、この PC に入っているものから決まる
         self.fonts = crate::theme::fonts(cx);
-        // 「AI のタブのシェル」で選べるシェルの一覧
         crate::term::shared(cx).update(cx, |terms, cx| terms.load_profiles(cx));
         self.preset_naming = None;
         self.key_naming = None;
@@ -4184,18 +3656,14 @@ impl MainView {
         self.key_hours_per_day = None;
         self.key_limit_editing = None;
         self.plugin_approving = None;
-        // プラグインのフォルダーは、開くたびに読み直す
         crate::plugins::refresh(cx);
-        // 開くたびに、最初のページ（見た目）のいちばん上から出す
         self.appearance_section = CustomizeSection::ALL[0];
         self.appearance_pinned = false;
         self.preview_pick = None;
         self.ai_settings.update(cx, |s, cx| s.show_rules(None, cx));
-        // 「データ」に出す、アプリ内ブラウザのデータの大きさ
         crate::browser::count_usage(cx);
         self.appearance_scroll
             .set_offset(gpui_kit::Point::default());
-        // 開いたらすぐ、設定を探す文字を書ける
         self.inputs.customize_search.update(cx, |s, cx| {
             s.set_value("", window, cx);
             s.focus(window, cx);
@@ -4208,7 +3676,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 一覧の行の高さを、今の行の詰め方で作り直す。
     pub fn size_rows(&mut self, cx: &App) {
         let density = crate::theme::density(cx);
         self.row_density = density;
@@ -4216,7 +3683,6 @@ impl MainView {
             [true, false].map(|table| crate::render::row_sizes(&self.rows, table, density));
     }
 
-    /// 一覧の行の詰め方を変える。
     pub fn set_density(&mut self, density: crate::theme::Density, cx: &mut Context<Self>) {
         match crate::theme::set_density(density, cx) {
             Ok(()) => self.error = None,
@@ -4225,7 +3691,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 一覧での期限の見せ方（日付・相対）を変える。
     pub fn set_due_format(&mut self, format: malakt_core::view::DueFormat, cx: &mut Context<Self>) {
         match crate::theme::set_due_format(format, cx) {
             Ok(()) => self.error = None,
@@ -4236,7 +3701,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 乗せたとき・押したときの描き方を変える。
     pub fn set_feel(&mut self, feel: crate::theme::Feel, cx: &mut Context<Self>) {
         match crate::theme::set_feel(feel, cx) {
             Ok(()) => self.error = None,
@@ -4247,7 +3711,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 「設定」の左で、ページを選ぶ。検索していたら検索をやめ、そのページをいちばん上から出す。
     pub fn show_settings_page(
         &mut self,
         page: SettingsPage,
@@ -4262,7 +3725,6 @@ impl MainView {
         self.show_appearance_section(first, window, cx);
     }
 
-    /// 「設定」で、見出しを選ぶ。検索していたら検索をやめ、その見出しまでスクロールする。
     pub fn show_appearance_section(
         &mut self,
         section: CustomizeSection,
@@ -4282,9 +3744,7 @@ impl MainView {
         cx.notify();
     }
 
-    /// 設定の 1 本のスクロールで、その見出しを上に出す。
     pub(crate) fn scroll_to_section(&mut self, section: CustomizeSection, cx: &App) {
-        // 何番目の見出しか。スクロールする所の子 1 つが、見出し 1 つ
         if let Some(ix) = self
             .customize_sections(cx)
             .into_iter()
@@ -4294,7 +3754,6 @@ impl MainView {
         }
     }
 
-    /// 「設定」のプレビューに、マウスを乗せた選択肢を映す。外れたら今の設定に戻す。
     pub fn preview_hover(&mut self, pick: PreviewPick, on: bool, cx: &mut Context<Self>) {
         if on {
             self.preview_pick = Some(pick);
@@ -4306,7 +3765,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// テーマを使う。使えないときは、前のままにして理由を出す。
     pub fn apply_preset(
         &mut self,
         preset: &crate::theme::Preset,
@@ -4321,7 +3779,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// レイアウトを使う。AI bot を並べるレイアウトでは、チャットも開く。
     pub fn apply_layout(
         &mut self,
         layout: &crate::theme::Layout,
@@ -4345,13 +3802,11 @@ impl MainView {
             .is_some_and(|wanted| wanted != self.ai_docked(cx))
         {
             self.toggle_ai(window, cx);
-            // チャットの入力欄に移ったフォーカスを戻して、Esc でこのダイアログを閉じられるようにする
             self.focus.focus(window, cx);
         }
         cx.notify();
     }
 
-    /// 今の見た目を自分のテーマとして保存して、そのまま名前を書けるようにする。
     pub fn save_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let taken = |name: &str| self.own_presets.iter().any(|p| p.name == name);
         let name = (1..)
@@ -4365,7 +3820,6 @@ impl MainView {
         }
     }
 
-    /// 自分のテーマの名前を、その場で書き直す。
     pub fn rename_preset(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(preset) = self.own_presets.get(ix) else {
             return;
@@ -4380,14 +3834,12 @@ impl MainView {
         cx.notify();
     }
 
-    /// 書いたテーマの名前を保存する。Enter か、ほかの場所を押したとき。
     pub fn save_preset_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.preset_naming else {
             return;
         };
         let name = self.inputs.preset_name.read(cx).value().trim().to_owned();
         let mut presets = self.own_presets.clone();
-        // 空にしたときと変えていないときは、今の名前のままにする
         if let Some(preset) = presets
             .get_mut(ix)
             .filter(|p| !name.is_empty() && p.name != name)
@@ -4402,7 +3854,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 自分のテーマを消す。画面の見た目は変えない。
     pub fn delete_preset(&mut self, ix: usize, cx: &mut Context<Self>) {
         if ix >= self.own_presets.len() {
             return;
@@ -4413,7 +3864,6 @@ impl MainView {
         self.store_presets(presets, cx);
     }
 
-    /// 自分のテーマの一覧を保存する。保存できなければ、画面の一覧は前のままにする。
     fn store_presets(
         &mut self,
         presets: Vec<crate::theme::Preset>,
@@ -4434,7 +3884,6 @@ impl MainView {
         }
     }
 
-    /// 色を選ぶところに、今の画面の色を出す。
     pub(crate) fn sync_color_pickers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for (slot, picker) in crate::theme::Slot::ALL.into_iter().zip(&self.color_pickers) {
             let color = crate::theme::shown(slot, cx);
@@ -4453,7 +3902,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 背景の画像を変える。読めない画像のときは、前のままにして理由を出す。
     pub fn set_scene(
         &mut self,
         scene: crate::theme::Scene,
@@ -4464,12 +3912,10 @@ impl MainView {
             Ok(()) => self.error = None,
             Err(error) => self.error = Some(error.into()),
         }
-        // 背景の画像に合う色に変わるので、色を選ぶところも合わせる
         self.sync_color_pickers(window, cx);
         cx.notify();
     }
 
-    /// 自分の画像を、OS のファイル選択で選ぶ。
     pub fn pick_scene_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -4484,7 +3930,6 @@ impl MainView {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            // ウィンドウを閉じたあとなら、することがない
             let _ = this.update_in(cx, |this, window, cx| {
                 this.set_scene(crate::theme::Scene::File(path), window, cx)
             });
@@ -4492,7 +3937,6 @@ impl MainView {
         .detach();
     }
 
-    /// 左のメニュー・上のバー・中身を、角丸のカードとして浮かせる。
     pub fn set_floating(&mut self, on: bool, cx: &mut Context<Self>) {
         match crate::theme::set_floating(on, cx) {
             Ok(()) => self.error = None,
@@ -4503,7 +3947,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// タスクの一覧を、広い画面でもカードで出す。
     pub fn set_cards(&mut self, on: bool, cx: &mut Context<Self>) {
         match crate::theme::set_cards(on, cx) {
             Ok(()) => self.error = None,
@@ -4515,7 +3958,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 書体の優先順を開く。`mono` は等幅（ターミナル・コード）のほう。
     pub fn open_font_picker(&mut self, mono: bool, window: &mut Window, cx: &mut Context<Self>) {
         crate::fonts::forget_installed(cx);
         self.fonts = crate::theme::fonts(cx);
@@ -4533,7 +3975,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 今の書体の優先順。
     pub fn font_list(&self, mono: bool, cx: &App) -> Vec<String> {
         if mono {
             crate::fonts::mono_list(cx)
@@ -4542,14 +3983,12 @@ impl MainView {
         }
     }
 
-    /// 書体の優先順を変えて保存する。空にはしない（最後の 1 つは外せない）。
     pub fn set_font_list(&mut self, mono: bool, list: Vec<String>, cx: &mut Context<Self>) {
         let list = crate::theme::tidy_fonts(&list);
         if list.is_empty() {
             return;
         }
         let saved = if mono {
-            // 標準と同じ並びなら、何も選んでいない形で残す（配色の等幅の書体が変わっても追う）
             let standard = list == crate::fonts::default_mono(cx);
             crate::theme::set_mono_fonts((!standard).then_some(list.as_slice()), cx)
         } else {
@@ -4564,7 +4003,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 一覧の書体を、優先順の末尾に足す。もう入っていれば外す。
     pub fn toggle_font(&mut self, mono: bool, name: &str, cx: &mut Context<Self>) {
         let mut list = self.font_list(mono, cx);
         match list.iter().position(|have| have == name) {
@@ -4579,7 +4017,6 @@ impl MainView {
         self.set_font_list(mono, list, cx);
     }
 
-    /// 優先順の `ix` 番目を外す。
     pub fn remove_font(&mut self, mono: bool, ix: usize, cx: &mut Context<Self>) {
         let mut list = self.font_list(mono, cx);
         if ix < list.len() && list.len() > 1 {
@@ -4588,7 +4025,6 @@ impl MainView {
         }
     }
 
-    /// 優先順の `from` 番目を `to` 番目へ動かす。
     pub fn move_font(&mut self, mono: bool, from: usize, to: usize, cx: &mut Context<Self>) {
         let mut list = self.font_list(mono, cx);
         if from >= list.len() || to >= list.len() || from == to {
@@ -4599,7 +4035,6 @@ impl MainView {
         self.set_font_list(mono, list, cx);
     }
 
-    /// 書体の優先順を標準に戻す。
     pub fn reset_fonts(&mut self, mono: bool, cx: &mut Context<Self>) {
         let saved = if mono {
             crate::theme::set_mono_fonts(None, cx)
@@ -4615,7 +4050,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 優先順の行のドラッグを終える。ほかの行の上で離したら、そこへ動かす。
     pub fn finish_font_drag(&mut self, cx: &mut Context<Self>) {
         let Some(drag) = self.font_drag.take() else {
             return;
@@ -4626,7 +4060,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 検索に合う書体。
     pub fn found_fonts(&self, cx: &App) -> Vec<String> {
         let query = self.inputs.font_search.read(cx).value().to_lowercase();
         self.fonts
@@ -4636,7 +4069,6 @@ impl MainView {
             .collect()
     }
 
-    /// 色を変える。`None` は同梱の配色の色。
     pub fn set_color(
         &mut self,
         slot: crate::theme::Slot,
@@ -4651,21 +4083,16 @@ impl MainView {
                     Some(format!("{}の色を保存できませんでした。{error}", slot.label()).into())
             }
         }
-        // 保存できなかったときも、色を選ぶところは今の画面の色に合わせる
         self.sync_color_pickers(window, cx);
         cx.notify();
     }
 
-    /// 「設定」を担当者のカテゴリで開く。
     pub fn open_people(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_appearance(window, cx);
         self.person_naming = None;
         self.show_appearance_section(CustomizeSection::People, window, cx);
     }
 
-    // ---- 左のメニューの幅 ----
-
-    /// 保存してある幅を読む。
     fn load_sidebar_width(&mut self, cx: &App) {
         let saved = self.db.read(cx).store.setting(SIDEBAR_WIDTH_SETTING);
         if let Ok(Some(saved)) = saved {
@@ -4675,7 +4102,6 @@ impl MainView {
         }
     }
 
-    /// ドラッグ中の幅。`width` は拡大率を掛ける前の値。
     pub fn drag_sidebar(&mut self, width: f32, cx: &mut Context<Self>) {
         let width = width.clamp(SIDEBAR_MIN, SIDEBAR_MAX).round();
         if width != self.sidebar_width {
@@ -4684,7 +4110,6 @@ impl MainView {
         }
     }
 
-    /// ドラッグを終えて、幅を保存する。
     pub fn finish_sidebar_drag(&mut self, cx: &mut Context<Self>) {
         if !self.sidebar_resizing {
             return;
@@ -4695,14 +4120,12 @@ impl MainView {
         cx.notify();
     }
 
-    /// 左のメニューの幅を決めて、保存する。
     pub fn set_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
         self.sidebar_width = width.clamp(SIDEBAR_MIN, SIDEBAR_MAX).round();
         self.sidebar_resizing = true;
         self.finish_sidebar_drag(cx);
     }
 
-    /// タスクの詳細の幅を決めて、保存する。
     pub fn set_panel_width(&mut self, width: f32, cx: &mut Context<Self>) {
         let width = width.clamp(PANEL_MIN, PANEL_MAX).round();
         self.panel_width = width;
@@ -4710,16 +4133,12 @@ impl MainView {
         self.finish_panel_resize(cx);
     }
 
-    /// 境界をダブルクリックして、最初の幅に戻す。
     pub fn reset_sidebar_width(&mut self, cx: &mut Context<Self>) {
         self.sidebar_width = SIDEBAR_WIDTH;
         self.sidebar_resizing = true;
         self.finish_sidebar_drag(cx);
     }
 
-    // ---- タスクの詳細の幅 ----
-
-    /// 保存してある幅を読む。
     fn load_panel_width(&mut self, cx: &App) {
         let saved = self.db.read(cx).store.setting(PANEL_WIDTH_SETTING);
         if let Ok(Some(saved)) = saved {
@@ -4729,15 +4148,12 @@ impl MainView {
         }
     }
 
-    /// 詳細の左の境界を押して、幅を変え始める。`x` はウィンドウの中の位置。
     pub fn start_panel_resize(&mut self, x: f32, cx: &mut Context<Self>) {
-        // 行を押したまま離した合図が届いていないと、タスクのドラッグが残っている
         self.task_drag = None;
         self.panel_resize = Some((x, self.panel_width));
         cx.notify();
     }
 
-    /// ドラッグ中の幅。境界は詳細の左にあるので、左へ動かすと広がる。
     pub fn drag_panel(&mut self, x: f32, cx: &mut Context<Self>) {
         let Some((start_x, start_width)) = self.panel_resize else {
             return;
@@ -4751,7 +4167,6 @@ impl MainView {
         }
     }
 
-    /// ドラッグを終えて、幅を保存する。
     pub fn finish_panel_resize(&mut self, cx: &mut Context<Self>) {
         if self.panel_resize.take().is_none() {
             return;
@@ -4761,29 +4176,24 @@ impl MainView {
         cx.notify();
     }
 
-    /// 境界をダブルクリックして、最初の幅に戻す。
     pub fn reset_panel_width(&mut self, cx: &mut Context<Self>) {
         self.panel_width = PANEL_WIDTH;
         self.panel_resize = Some((0., PANEL_WIDTH));
         self.finish_panel_resize(cx);
     }
 
-    /// 開いているタスクへのリンクをクリップボードに入れる。
     pub fn copy_task_link(&mut self, id: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(malakt_core::tasklink::url(id)));
         self.show_notice("リンクをコピーしました。".into());
         cx.notify();
     }
 
-    /// コメントへのリンクをクリップボードに入れる。AI bot の入力欄に貼ると、そのコメントが付く。
     pub fn copy_comment_link(&mut self, id: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(malakt_core::commentlink::url(id)));
         self.show_notice("リンクをコピーしました。".into());
         cx.notify();
     }
 
-    /// コメントを開く。そのタスクの詳細を開き、コメントまでスクロールして、少しの間、枠の色で強調する。
-    /// 閉じた（解決済みの）スレッドの中のコメントなら、スレッドを開いて見せる。
     pub fn open_comment(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let comment = match self.db.read(cx).store.comment(id) {
             Ok(comment) => comment,
@@ -4805,7 +4215,6 @@ impl MainView {
         );
         let clear = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(COMMENT_FOCUS_LIFE).await;
-            // ウィンドウを閉じたあとなら、強調を外す画面もない
             let _ = this.update(cx, |this, cx| {
                 this.comment_focus = None;
                 cx.notify();
@@ -4819,16 +4228,12 @@ impl MainView {
         cx.notify();
     }
 
-    /// ワークスペースへのリンクをクリップボードに入れる。AI bot の入力欄に貼ると、そのワークスペースが付く。
     pub fn copy_workspace_link(&mut self, id: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(malakt_core::wslink::url(id)));
         self.show_notice("リンクをコピーしました。".into());
         cx.notify();
     }
 
-    // ---- 表の列 ----
-
-    /// 保存してある列の並び・幅・表示を読む。読めない項目は最初の形のままにする。
     fn load_columns(&mut self, cx: &App) {
         if let Ok(Some(saved)) = self.db.read(cx).store.setting(COLUMNS_SETTING) {
             self.columns = parse_columns(&saved);
@@ -4841,8 +4246,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 今出している列。タイトルに `TITLE_MIN` の幅が残らないときは、右の列から出さない。
-    /// 表の列の今の幅。
     pub fn column_width(&self, column: Column) -> f32 {
         self.columns
             .iter()
@@ -4858,7 +4261,6 @@ impl MainView {
         })
     }
 
-    /// 今出しているプラグインの列。表の列を出した残りの幅に入るものだけ。
     pub(crate) fn shown_plugin_columns(&self, cx: &App) -> Vec<crate::plugin_views::ShownColumn> {
         let mut room = self.list_width
             - TABLE_FIXED
@@ -4876,7 +4278,6 @@ impl MainView {
             .collect()
     }
 
-    /// 列の左の境界を押して、幅を変え始める。`x` はウィンドウの中の位置。
     pub fn start_column_resize(&mut self, column: Column, x: f32, cx: &mut Context<Self>) {
         if let Some(c) = self.columns.iter().find(|c| c.column == column) {
             self.column_resize = Some((column, x, c.width));
@@ -4884,7 +4285,6 @@ impl MainView {
         }
     }
 
-    /// ドラッグ中の幅。境界は列の左にあるので、左へ動かすと広がる。
     pub fn drag_column(&mut self, x: f32, cx: &mut Context<Self>) {
         let Some((column, start_x, start_width)) = self.column_resize else {
             return;
@@ -4906,7 +4306,6 @@ impl MainView {
         }
     }
 
-    /// 境界をダブルクリックして、最初の幅に戻す。
     pub fn reset_column_width(&mut self, column: Column, cx: &mut Context<Self>) {
         self.column_resize = None;
         if let Some(c) = self.columns.iter_mut().find(|c| c.column == column) {
@@ -4915,7 +4314,6 @@ impl MainView {
         self.save_columns(cx);
     }
 
-    /// 列を出す・隠す。
     pub fn toggle_column(&mut self, column: Column, cx: &mut Context<Self>) {
         if let Some(c) = self.columns.iter_mut().find(|c| c.column == column) {
             c.hidden = !c.hidden;
@@ -4923,7 +4321,6 @@ impl MainView {
         self.save_columns(cx);
     }
 
-    /// 列を、`target` の列がある位置へ動かす。
     pub fn move_column(&mut self, column: Column, target: Column, cx: &mut Context<Self>) {
         let from = self.columns.iter().position(|c| c.column == column);
         let to = self.columns.iter().position(|c| c.column == target);
@@ -4936,7 +4333,6 @@ impl MainView {
         }
     }
 
-    /// 見出しのドラッグを終える。ほかの列の上で離したら、そこへ動かす。
     pub fn finish_column_drag(&mut self, cx: &mut Context<Self>) {
         if let Some(drag) = self.column_drag.take() {
             if let Some(target) = drag.over.filter(|_| drag.moved) {
@@ -4946,14 +4342,11 @@ impl MainView {
         }
     }
 
-    /// その見出しの列で並べ替えているときの向き（`true` は降順）。`column` が `None` はタイトル。
     pub fn column_sorted(&self, column: Option<Column>) -> Option<bool> {
         let sort = column_sort(column);
-        // 更新やコメントは新しい順・多い順がもとの向きなので、昇順（古い順・少ない順）は逆にする
         (sort == self.query.sort).then_some(self.query.descending != flipped(sort))
     }
 
-    /// 見出しのメニューを開く（見出しを右クリック）。開いている見出しをもう一度右クリックすると閉じる。
     pub fn toggle_column_menu(
         &mut self,
         column: Option<Column>,
@@ -4984,7 +4377,6 @@ impl MainView {
                     PopupMenuItem::new(text)
                         .checked(current == Some(descending))
                         .on_click(move |_, _, cx| {
-                            // ウィンドウを閉じたあとなら、反映する先がない
                             let _ = view
                                 .update(cx, |this, cx| this.sort_by(sort, descending != flip, cx));
                         }),
@@ -4999,7 +4391,6 @@ impl MainView {
                 menu = menu
                     .item(
                         PopupMenuItem::new("この列を隠す").on_click(move |_, _, cx| {
-                            // ウィンドウを閉じたあとなら、反映する先がない
                             let _ = view.update(cx, |this, cx| this.toggle_column(column, cx));
                         }),
                     )
@@ -5009,7 +4400,6 @@ impl MainView {
                 let view = view.clone();
                 menu = menu.item(PopupMenuItem::new(other.label()).checked(!hidden).on_click(
                     move |_, _, cx| {
-                        // ウィンドウを閉じたあとなら、反映する先がない
                         let _ = view.update(cx, |this, cx| this.toggle_column(other, cx));
                     },
                 ));
@@ -5030,10 +4420,8 @@ impl MainView {
         cx.notify();
     }
 
-    /// 見出しを押して、その列で並べ替える。押すたびに昇順と降順が入れ替わる。最初は昇順。
     pub fn sort_by_column(&mut self, column: Option<Column>, cx: &mut Context<Self>) {
         let sort = column_sort(column);
-        // 更新やコメントは新しい順・多い順がもとの向きなので、昇順（古い順・少ない順）は逆にする
         let flip = flipped(sort);
         let descending = self.column_sorted(column) == Some(false);
         if self.column_menu.take().is_some() {
@@ -5045,7 +4433,6 @@ impl MainView {
         self.reload(cx);
     }
 
-    /// 見出しのメニューから並べ替える。同じ列で同じ向きをもう一度選ぶと、最初の並び順に戻る。
     pub fn sort_by(&mut self, sort: view::Sort, descending: bool, cx: &mut Context<Self>) {
         if self.query.sort == sort && self.query.descending == descending {
             self.query.sort = view::Sort::default();
@@ -5057,8 +4444,6 @@ impl MainView {
         self.reload(cx);
     }
 
-    // ---- ロック ----
-
     pub fn lock_enabled(&self, cx: &App) -> bool {
         lock::is_enabled(&self.db.read(cx).store).unwrap_or(false)
     }
@@ -5067,7 +4452,6 @@ impl MainView {
         self.db.read(cx).verifying
     }
 
-    /// パスキーで本人確認をして、通ったら `done` を実行する。
     pub(crate) fn with_passkey(
         &mut self,
         action: &str,
@@ -5091,13 +4475,11 @@ impl MainView {
             cx.notify();
         });
         cx.spawn(async move |this, cx| {
-            // OS のダイアログに答えるまで戻らないので、画面のスレッドでは待たない
             let result = cx.background_spawn(async move { verify(request) }).await;
             db.update(cx, |db, cx| {
                 db.verifying = false;
                 cx.notify();
             });
-            // 待っている間にウィンドウを閉じたなら、結果を出す先がない
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => done(this, cx),
@@ -5109,7 +4491,6 @@ impl MainView {
         .detach();
     }
 
-    /// ロック画面を、パスキーで開く。
     pub fn request_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.unlocked(cx) {
             return;
@@ -5119,7 +4500,6 @@ impl MainView {
         });
     }
 
-    /// ロックを有効にする。この端末のパスキーで確認できたときだけ有効になる。
     pub fn enable_lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.with_passkey("ロックを有効にする", window, cx, |this, cx| {
             if this.write(cx, lock::enable).is_some() {
@@ -5129,40 +4509,31 @@ impl MainView {
         });
     }
 
-    /// ロックの設定を開く。
-    /// 「設定」をロックのカテゴリで開く。
     pub fn open_lock_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_appearance(window, cx);
         self.error = None;
         self.show_appearance_section(CustomizeSection::Lock, window, cx);
     }
 
-    /// 操作がないまま自動でロックするまでの分数。自動でロックしないなら `None`。
     pub fn auto_lock(&self, cx: &App) -> Option<u32> {
         lock::auto_after(&self.db.read(cx).store).ok().flatten()
     }
 
-    /// ロック中の OS の通知に何を出すか。
     pub fn locked_notices(&self, cx: &App) -> lock::LockedNotices {
         lock::locked_notices(&self.db.read(cx).store).unwrap_or_default()
     }
 
-    /// 自動でロックするまでの分数を変える。`None` で自動でロックしない。
     pub fn set_auto_lock(&mut self, minutes: Option<u32>, cx: &mut Context<Self>) -> bool {
         let saved = self
             .write(cx, |s| lock::set_auto_after(s, minutes))
             .is_some();
         if saved {
-            // 選んだときから数える
             crate::db::note_input(cx);
         }
         cx.notify();
         saved
     }
 
-    // ---- ほかの人の完了の通知 ----
-
-    /// ほかの人が完了にしたときに知らせるかの設定。
     pub fn done_notices(&self, cx: &App) -> malakt_core::done_notice::DoneNotices {
         self.db.read(cx).store.done_notices().unwrap_or_default()
     }
@@ -5177,7 +4548,6 @@ impl MainView {
         saved
     }
 
-    /// 完了にした人の役で、`role` を入れる・外す。最後の 1 つは外さない。
     pub fn toggle_done_role(&mut self, role: malakt_core::Role, cx: &mut Context<Self>) -> bool {
         let mut notices = self.done_notices(cx);
         let roles = if notices.roles.contains(role) {
@@ -5192,14 +4562,12 @@ impl MainView {
         self.set_done_notices(&notices, cx)
     }
 
-    /// その担当者の完了を、知らせる・知らせないを切り替える。
     pub fn toggle_done_person(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         let mut notices = self.done_notices(cx);
         toggle_id(&mut notices.muted_people, id);
         self.set_done_notices(&notices, cx)
     }
 
-    /// そのワークスペースのタスクの完了を、知らせる・知らせないを切り替える。
     pub fn toggle_done_workspace(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         let mut notices = self.done_notices(cx);
         toggle_id(&mut notices.muted_workspaces, id);
@@ -5215,9 +4583,6 @@ impl MainView {
         cx.notify();
     }
 
-    // ---- 期限の通知 ----
-
-    /// 期限をいつ知らせるかの、全体の標準。
     pub fn due_alert_standard(&self, cx: &App) -> alert::Standard {
         self.db
             .read(cx)
@@ -5226,7 +4591,6 @@ impl MainView {
             .unwrap_or_default()
     }
 
-    /// 時刻つきの期限の標準で、`minutes` 分前を入れる・外す。
     pub fn toggle_due_alert_timed(&mut self, minutes: u32, cx: &mut Context<Self>) -> bool {
         let mut values = self.due_alert_standard(cx).timed;
         toggle_value(&mut values, minutes);
@@ -5239,7 +4603,6 @@ impl MainView {
         saved
     }
 
-    /// 日付だけの期限の標準で、`days` 日前を入れる・外す。
     pub fn toggle_due_alert_date(&mut self, days: u32, cx: &mut Context<Self>) -> bool {
         let mut values = self.due_alert_standard(cx).date;
         toggle_value(&mut values, days);
@@ -5252,14 +4615,12 @@ impl MainView {
         saved
     }
 
-    /// 日付だけの期限を知らせる時刻（時）を変える。
     pub fn set_due_alert_hour(&mut self, hour: u32, cx: &mut Context<Self>) -> bool {
         let saved = self.write(cx, |s| s.set_due_alert_hour(hour)).is_some();
         cx.notify();
         saved
     }
 
-    /// タスクごとの上書き。
     pub fn task_alerts(&self, task_id: &str, cx: &App) -> alert::TaskAlerts {
         self.db
             .read(cx)
@@ -5271,8 +4632,6 @@ impl MainView {
             })
     }
 
-    /// タスクの期限の通知で、1 つを入れる・外す。期限が時刻つきなら何分前、日付だけなら何日前。
-    /// 標準のままなら、標準から始めて上書きにする。
     pub fn toggle_task_alert(
         &mut self,
         task_id: &str,
@@ -5291,7 +4650,6 @@ impl MainView {
         self.set_task_alerts(&own, cx)
     }
 
-    /// タスクの期限の通知を、時刻つき（`timed`）か日付だけの側で、標準に戻す。
     pub fn reset_task_alerts(
         &mut self,
         task_id: &str,
@@ -5313,7 +4671,6 @@ impl MainView {
         saved
     }
 
-    /// ロック中の OS の通知に何を出すかを変える。
     pub fn set_locked_notices(
         &mut self,
         notices: lock::LockedNotices,
@@ -5335,8 +4692,6 @@ impl MainView {
         });
     }
 
-    // ---- 完了チケット ----
-
     pub fn open_ticket_dialog(&mut self, task_id: &str, cx: &mut Context<Self>) {
         self.ticket_person = self.self_id.clone();
         self.issued_ticket = None;
@@ -5353,7 +4708,6 @@ impl MainView {
         self.issued_ticket = self.write(cx, |s| s.issue_ticket(&task_id, person.as_deref()));
     }
 
-    /// 発行したチケットをクリップボードに写す。
     pub fn copy_ticket(&mut self, cx: &mut Context<Self>) {
         if let Some(ticket) = &self.issued_ticket {
             cx.write_to_clipboard(ClipboardItem::new_string(ticket.secret.clone()));
@@ -5372,7 +4726,6 @@ impl MainView {
         }
     }
 
-    /// そのタスクの、引き換えていない有効なチケットの数。
     pub fn active_tickets(&self, task_id: &str, cx: &App) -> usize {
         self.db
             .read(cx)
@@ -5381,9 +4734,6 @@ impl MainView {
             .unwrap_or(0)
     }
 
-    // ---- リマインダー ----
-
-    /// OS のリマインダーとの連携を始める・解除する。
     pub fn toggle_reminders(&mut self, cx: &mut Context<Self>) {
         let on = !crate::reminders::enabled(cx);
         match crate::reminders::set_enabled(on, cx) {
@@ -5393,50 +4743,35 @@ impl MainView {
         cx.notify();
     }
 
-    // ---- スタートアップ ----
-
-    /// OS にログインしたときにアプリを起動するかを切り替える。
     pub fn toggle_autostart(&mut self, cx: &mut Context<Self>) {
         self.error = crate::autostart::toggle(cx).err().map(Into::into);
         cx.notify();
     }
 
-    // ---- 自動アップデート ----
-
-    /// 自動アップデートを有効にする・無効にする。
     pub fn toggle_auto_update(&mut self, cx: &mut Context<Self>) {
         let on = !crate::update::enabled(cx);
         self.error = crate::update::set_enabled(on, cx).err().map(Into::into);
         cx.notify();
     }
 
-    /// 取ってきた新しい版に今すぐ入れ替えて、起動し直す。
     pub fn update_now(&mut self, cx: &mut Context<Self>) {
         self.error = crate::update::install_and_restart(cx).err().map(Into::into);
         cx.notify();
     }
 
-    // ---- 知らせ ----
-
-    /// 画面の下に、うまくいったことの知らせを出す。`NOTICE_LIFE` たつと閉じる。
     pub fn show_notice(&mut self, text: SharedString) {
         self.notice = Some(text);
         self.notice_clock.shown += 1;
     }
 
-    /// 画面の下のバーに今出ているもの。失敗があれば失敗、なければ知らせ。
     fn bar_shown(&self) -> Bar {
         match (&self.error, &self.notice) {
-            // 失敗はあちこちで `error` に直接入れるので、文の置き場所で出し直しを見分ける
-            // （`arm_notice` が出した失敗をここだけの置き場所に写す）
             (Some(error), _) => Bar::Error(error.as_ptr() as usize, error.len()),
             (None, Some(_)) => Bar::Notice(self.notice_clock.shown),
             (None, None) => Bar::None,
         }
     }
 
-    /// 画面の下のバー（知らせと失敗）に時計を合わせる。描くたびに呼ぶ。
-    /// 出ているものが変わったら、そこから `NOTICE_LIFE` で閉じる。
     pub fn arm_notice(&mut self, cx: &mut Context<Self>) {
         let mut shown = self.bar_shown();
         let clock = &mut self.notice_clock;
@@ -5444,7 +4779,6 @@ impl MainView {
             return;
         }
         if shown == Bar::None {
-            // 消えたバーの上にあったマウスは、離れたバーを受け取れない
             *clock = NoticeClock {
                 shown: clock.shown,
                 closes: clock.closes,
@@ -5453,20 +4787,16 @@ impl MainView {
             return;
         }
         if let (Bar::Error(..), Some(error)) = (shown, &self.error) {
-            // 出した失敗を、ここだけの置き場所に写す。同じ文字列（定数の文など）の失敗を
-            // もう一度入れたときも置き場所が変わるので、そこから 1 分になる
             let own = SharedString::from(error.to_string());
             shown = Bar::Error(own.as_ptr() as usize, own.len());
             self.error = Some(own);
         }
         let clock = &mut self.notice_clock;
-        // 知らせから失敗に変わっても、バーは同じ場所にあるので、マウスが乗っているかはそのまま
         clock.armed = shown;
         clock.expired = false;
         clock.closing = false;
         clock.task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(NOTICE_LIFE).await;
-            // ウィンドウを閉じたあとなら、閉じるバーもない
             let _ = this.update(cx, |this, cx| {
                 if this.notice_clock.armed == shown {
                     this.notice_clock.expired = true;
@@ -5476,13 +4806,11 @@ impl MainView {
         }));
     }
 
-    /// 時間がたったバーを、マウスが乗っていなければ閉じる。
     fn close_notice_if_idle(&mut self, cx: &mut Context<Self>) {
         let clock = &mut self.notice_clock;
         if !clock.expired || clock.hovered || clock.closing {
             return;
         }
-        // 動きを止めているときは、すぐ消す
         if !self.motion {
             self.clear_bar();
             cx.notify();
@@ -5493,7 +4821,6 @@ impl MainView {
         let armed = clock.armed;
         clock.task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(NOTICE_FADE).await;
-            // ウィンドウを閉じたあとなら、閉じるバーもない
             let _ = this.update(cx, |this, cx| {
                 let clock = &this.notice_clock;
                 if clock.armed == armed && clock.closing {
@@ -5505,14 +4832,12 @@ impl MainView {
         cx.notify();
     }
 
-    /// 画面の下のバーを閉じる。失敗の後ろに隠れていた知らせも、もう古いので一緒に閉じる。
     fn clear_bar(&mut self) {
         self.error = None;
         self.notice = None;
         self.notice_undo = None;
     }
 
-    /// バーにマウスが乗った・離れた。乗っている間は閉じず、閉じかけていたら戻す。
     pub fn hover_notice(&mut self, hovered: bool, cx: &mut Context<Self>) {
         let clock = &mut self.notice_clock;
         clock.hovered = hovered;
@@ -5527,11 +4852,6 @@ impl MainView {
         }
     }
 
-    // ---- 通知 ----
-
-    /// 知らせる時刻が来た期限の通知を作り、まだ出していない通知を OS の通知に出す。
-    /// ロック中も出す。そのときはコメントの本文を出さず、タイトルも設定によっては出さない
-    /// （[`lock::LockedNotices`]）。ロック中に押された通知は、解除してから開く。
     pub fn deliver_notices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let unlocked = self.unlocked(cx);
         if unlocked {
@@ -5539,7 +4859,6 @@ impl MainView {
                 self.open_notice(&id, window, cx);
             }
         }
-        // OS の通知は親のプロセスが出す。どのプロセスからも取り出すと、同じ通知が 2 回出ることがある
         if self.db.read(cx).is_remote() {
             return;
         }
@@ -5551,7 +4870,6 @@ impl MainView {
         let now = crate::db::unix_now();
         let (pending, changed) = self.db.update(cx, |db, cx| {
             let (pending, made) = db.take_notices(now);
-            // 通知が増えたときだけ、ほかのウィンドウにも読み直させる
             if made {
                 cx.notify();
             }
@@ -5572,7 +4890,6 @@ impl MainView {
                 .title(title)
                 .system()
                 .on_click(move |_, window, cx| {
-                    // ウィンドウを閉じたあとなら、開く先がない
                     let _ = view.update(cx, |this, cx| {
                         if this.unlocked(cx) {
                             this.open_notice(&id, window, cx);
@@ -5582,7 +4899,6 @@ impl MainView {
                         }
                     });
                 });
-            // コメントの本文は、解除している間だけ出す
             if shown.is_none() && !notice.excerpt.is_empty() {
                 note = note.message(notice.excerpt.clone());
             }
@@ -5590,8 +4906,6 @@ impl MainView {
         }
     }
 
-    /// 通知を開く。既読にして、そのタスクの詳細を出す。タイマーとポモドーロの通知は、
-    /// そのウィンドウを手前に出す。
     pub fn open_notice(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some((kind, task_id, chat)) = self
             .notices
@@ -5604,8 +4918,6 @@ impl MainView {
         self.write(cx, |s| s.mark_notice_read(id));
         self.modal = Modal::None;
         if kind == malakt_core::notice::NoticeKind::BotCheckIn {
-            // bot の声かけは、その会話を AI bot に開く
-            // 始められなかったルーティンの通知には、会話がない
             if let Some(chat) = chat.filter(|chat| !chat.is_empty()) {
                 self.ai_session
                     .update(cx, |s, cx| s.open_check_in(&chat, cx));
@@ -5615,7 +4927,6 @@ impl MainView {
             return;
         }
         let Some(task_id) = task_id else {
-            // 遅れて始めたルーティンの通知は、既読にするだけ
             if kind == malakt_core::notice::NoticeKind::Missed {
                 cx.notify();
                 return;
@@ -5641,8 +4952,6 @@ impl MainView {
         self.open_panel(&task_id, window, cx);
     }
 
-    /// 通知の行のチェックボックス。相手のタスクを完了にして、その通知を既読にする。
-    /// 完了・中止のタスクなら、未着手に戻す。一覧は開いたまま。
     pub fn check_notice(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(task_id) = self
             .notices
@@ -5674,8 +4983,6 @@ impl MainView {
     pub fn mark_all_notices_read(&mut self, cx: &mut Context<Self>) {
         self.write(cx, |s| s.mark_all_notices_read());
     }
-
-    // ---- ワークスペースの設定 ----
 
     pub fn open_workspace_settings(
         &mut self,
@@ -5743,7 +5050,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 「設定」の AI のルールを、そのワークスペースのものにして開く（ワークスペースのメニューから）。
     pub fn open_workspace_rules(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_appearance(window, cx);
         self.show_appearance_section(CustomizeSection::AiRules, window, cx);
@@ -5752,7 +5058,6 @@ impl MainView {
             .update(cx, |s, cx| s.show_rules(Some(id), cx));
     }
 
-    /// 「設定」のルーティンを、そのワークスペースのものにして開く（ワークスペースのメニューから）。
     pub fn open_workspace_routines(
         &mut self,
         id: &str,
@@ -5766,7 +5071,6 @@ impl MainView {
             .update(cx, |s, cx| s.show_routines(Some(id), cx));
     }
 
-    /// ワークスペースの設定の上に、そのワークスペースのルーティンを重ねて出す。
     pub fn open_routines_over_settings(&mut self, cx: &mut Context<Self>) {
         let Modal::WorkspaceSettings(id) = self.modal.clone() else {
             return;
@@ -5777,7 +5081,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 「設定」の定時タスクを、そのワークスペースのものにして開く（ワークスペースのメニューから）。
     pub fn open_workspace_schedules(
         &mut self,
         id: &str,
@@ -5791,7 +5094,6 @@ impl MainView {
             .update(cx, |s, cx| s.show_schedules(Some(id), cx));
     }
 
-    /// ワークスペースの設定の上に、そのワークスペースの定時タスクを重ねて出す。
     pub fn open_schedules_over_settings(&mut self, cx: &mut Context<Self>) {
         let Modal::WorkspaceSettings(id) = self.modal.clone() else {
             return;
@@ -5802,7 +5104,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// ワークスペースの設定の上に、そのワークスペースの AI のルールを重ねて出す。
     pub fn open_rules_over_settings(&mut self, cx: &mut Context<Self>) {
         let Modal::WorkspaceSettings(id) = self.modal.clone() else {
             return;
@@ -5828,7 +5129,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 期限の決め方を切り替える。日数や日付は、保存するときに入力欄から読む。
     pub fn set_default_due(&mut self, due: DueRule, cx: &mut Context<Self>) {
         self.defaults_draft.due = due;
         cx.notify();
@@ -5848,7 +5148,6 @@ impl MainView {
             },
             DueRule::Relative { .. } => {
                 let text = read(&self.inputs.def_days);
-                // 全角の数字やマイナスで入れても読む
                 let ascii: String = text
                     .chars()
                     .map(|c| match c {
@@ -5882,11 +5181,9 @@ impl MainView {
         }
         let dir_key = crate::term::workspace_dir_key(&id);
         let saved = self.write(cx, |s| {
-            // 先に両方を確かめて、片方だけ保存されることがないようにする
             malakt_core::defaults::clean(&defaults)?;
             s.set_workspace_date(&id, Some(&date))?;
             s.set_task_defaults(&defaults)?;
-            // 空にしたら、保存してあるものを消す
             s.set_setting(
                 &dir_key,
                 (!term_dir.is_empty()).then_some(term_dir.as_str()),
@@ -5898,9 +5195,6 @@ impl MainView {
         }
     }
 
-    // ---- 添付 ----
-
-    /// ファイルを選んで、開いているタスクに添付する。
     pub fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -5924,8 +5218,6 @@ impl MainView {
         self.add_files(&task_id, read_files(paths), cx);
     }
 
-    /// 読んだファイルをタスク `task_id` に添付する。添付できたものを返し、できなかったものは
-    /// 名前とわけをエラーに並べる。
     fn add_files(
         &mut self,
         task_id: &str,
@@ -5953,7 +5245,6 @@ impl MainView {
         added
     }
 
-    /// 書く欄 `which` のタスク（状態の変更なら、その画面のタスク）。
     fn compose_task(&self, which: Compose) -> Option<Id> {
         match (which, &self.modal) {
             (Compose::Status, Modal::Status(id, _)) => Some(id.clone()),
@@ -5971,7 +5262,6 @@ impl MainView {
         }
     }
 
-    /// 書く欄の「ファイルを添付」。ファイルを選んで、[`Self::attach_into`] と同じように入れる。
     pub fn pick_files_into(&mut self, which: Compose, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -5983,7 +5273,6 @@ impl MainView {
             let Ok(Ok(Some(paths))) = chosen.await else {
                 return;
             };
-            // 選んでいる間に詳細を閉じていたら、何もしない（閉じたビューには入れようがない）
             let _ = this.update_in(cx, |this, window, cx| {
                 this.attach_into(which, read_files(&paths), window, cx)
             });
@@ -5991,8 +5280,6 @@ impl MainView {
         .detach();
     }
 
-    /// 書く欄 `which` にファイルを添付し、カーソルの所（選んでいればそこを置き換えて）に
-    /// 添付へのリンクを 1 行ずつ入れる。選ぶ・貼り付ける・落とすのどれもここを通る。
     pub fn attach_into(
         &mut self,
         which: Compose,
@@ -6012,7 +5299,6 @@ impl MainView {
             .map(|a| malakt_core::attachmentlink::snippet(&a.name, &a.id))
             .collect::<Vec<_>>()
             .join("\n");
-        // プレビューを開いていたら書く方に戻して、入れた所から続きを書けるようにする
         self.previewing.remove(&which);
         let input = self.compose_input(which);
         input.update(cx, |s, cx| {
@@ -6025,8 +5311,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 添付を一時ファイルに書き出す。外のアプリで開くためのもので、
-    /// 起動時・ロック時・終了時にまとめて消す。
     pub fn opened_copy(&self, id: &str, cx: &App) -> malakt_core::Result<std::path::PathBuf> {
         let db = self.db.read(cx);
         let store = &db.store;
@@ -6038,7 +5322,6 @@ impl MainView {
         Ok(path)
     }
 
-    /// 添付を OS の既定のアプリで開く。
     pub fn open_attachment(&mut self, id: &str, cx: &mut Context<Self>) {
         match self.opened_copy(id, cx) {
             Ok(path) => {
@@ -6050,7 +5333,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 添付を開く。画像はこのウィンドウの上に大きく出し、ほかは OS の既定のアプリで開く。
     pub fn view_attachment(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let image = self
             .db
@@ -6075,7 +5357,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 添付を、選んだ場所に保存する。
     pub fn save_attachment(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(attachment) = self.db.read(cx).store.attachment(id) else {
             return;
@@ -6110,8 +5391,6 @@ impl MainView {
         }
         cx.notify();
     }
-
-    // ---- エクスポート / インポート ----
 
     pub fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dir = dirs::document_dir()
@@ -6165,8 +5444,6 @@ impl MainView {
         .detach();
     }
 
-    /// ファイルを取り込む。このアプリのエクスポートなら全体を戻し、ほかのツール（Notion・Redmine・
-    /// Backlog・ClickUp）のファイルなら、今のワークスペースに入れる（開いていなければ新しく作る）。
     pub fn import_from(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
         if archive::is_export(path) {
             if let Some(manifest) = self.write(cx, |s| archive::import_from_path(s, path)) {
@@ -6190,7 +5467,6 @@ impl MainView {
                 let w = s.create_workspace(None, batch.source.label())?;
                 match s.import_batch(Some(&w.id), &batch) {
                     Ok(report) => Ok(report),
-                    // 取り込めなければ、作ったワークスペースも残さない
                     Err(e) => match s.delete_workspace(&w.id) {
                         Ok(()) => Err(e),
                         Err(more) => Err(malakt_core::Error::Invalid(format!(
@@ -6205,10 +5481,6 @@ impl MainView {
         }
     }
 
-    // ---- AI bot ----
-
-    /// AI bot を開く・閉じる。別ウィンドウに出しているときは、そのウィンドウを手前に出す。
-    /// あるタスクについての会話を、チャットに開く。
     pub fn chat_about_task(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let title = match self.db.read(cx).store.task(id) {
             Ok(task) => task.title,
@@ -6223,7 +5495,6 @@ impl MainView {
         self.show_chat_input(window, cx);
     }
 
-    /// ワークスペースを AI bot の入力欄に添えて、チャットを開く。
     pub fn attach_workspace_to_chat(
         &mut self,
         id: &str,
@@ -6243,7 +5514,6 @@ impl MainView {
         self.show_chat_input(window, cx);
     }
 
-    /// チャットを出して、入力欄にフォーカスする。別ウィンドウに出しているときは、そのウィンドウを手前に出す。
     pub(crate) fn show_chat_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.ai_open || self.ai_session.read(cx).chat_window.is_some() {
             self.toggle_ai(window, cx);
@@ -6257,14 +5527,10 @@ impl MainView {
         cx.notify();
     }
 
-    /// あるタスクのためのターミナルを開く。ワークスペースに決めたフォルダーで始め、
-    /// タスクの ID・タイトル・ワークスペースの名前を環境変数で渡す。
     pub fn open_task_terminal(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_terminal(Some(id), None, window, cx);
     }
 
-    /// ターミナルを開いて、見える所に出す。`task` があれば、そのタスクのフォルダーで開く。
-    /// `profile` を選んだときは、次からも同じシェルを開く。
     pub fn open_terminal(
         &mut self,
         task: Option<&str>,
@@ -6309,14 +5575,12 @@ impl MainView {
             .update(cx, |terms, cx| terms.open(profile, context, cx).is_some());
         self.reveal_shell(window, cx);
         if opened {
-            // チャットを開くと入力欄に移るので、あらためてターミナルに移す
             crate::term::shared(cx)
                 .update(cx, |terms, cx| terms.set_focus(true, terms.focus_ai, cx));
         }
         cx.notify();
     }
 
-    /// シェルの場所（ターミナルとブラウザのタブ）を見える所に出す。
     pub fn reveal_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let place = self.ai_session.read(cx).shell_place;
         let mut in_window = false;
@@ -6324,7 +5588,6 @@ impl MainView {
             ShellPlace::Window(handle) => {
                 in_window = crate::ipc::window_op(handle, crate::ipc::WinOp::Activate, cx);
                 if !in_window {
-                    // そのウィンドウはもうない
                     self.ai_session
                         .update(cx, |s, cx| s.set_shell_place(ShellPlace::Docked, cx));
                 }
@@ -6333,7 +5596,6 @@ impl MainView {
                 .ai_session
                 .update(cx, |s, cx| s.set_shell_place(ShellPlace::Docked, cx)),
             ShellPlace::Docked => {}
-            // ペインに置いてあれば、もう見えている
             ShellPlace::Pane(_) => in_window = true,
         }
         if !in_window && (!self.ai_open || self.ai_session.read(cx).chat_window.is_some()) {
@@ -6347,7 +5609,6 @@ impl MainView {
             if crate::ipc::window_op(handle, crate::ipc::WinOp::Activate, cx) {
                 return;
             }
-            // そのウィンドウはもうない
             self.ai_session
                 .update(cx, |s, cx| s.set_chat_window(None, cx));
         }
@@ -6369,8 +5630,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 起動したときに、AI を使っていなければ（選んでいるサービスの API キーがなければ）
-    /// AI のおすすめを出す。「今後は表示しない」にしてあれば出さない。ロック中は解除するまで待つ。
     pub fn offer_ai(&mut self, cx: &mut Context<Self>) {
         self.ai_promo_waiting = true;
         self.check_ai_promo(cx);
@@ -6395,14 +5654,12 @@ impl MainView {
         }
         let key = self.ai_session.read(cx).key.clone();
         match key {
-            // キーチェーンを読むだけで、通信はしない。調べ終わると、もう一度ここに来る
             KeyState::Unknown => {
                 if !std::mem::replace(&mut self.ai_promo_asked, true) {
                     self.ai_session.update(cx, |s, cx| s.refresh_key(cx));
                 }
             }
             KeyState::Missing => {
-                // ほかのダイアログを開いているあいだは、閉じるまで待つ
                 if self.modal != Modal::None {
                     return;
                 }
@@ -6418,7 +5675,6 @@ impl MainView {
         }
     }
 
-    /// AI のおすすめの「今後は表示しない」。押したらすぐ保存する。
     pub fn set_ai_promo_never(&mut self, never: bool, cx: &mut Context<Self>) {
         let value = never.then_some("1");
         let result = self
@@ -6431,7 +5687,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// AI のおすすめから、右に AI bot を開く。キーがなければ、そこから設定に進める。
     pub fn open_ai_from_promo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.modal = Modal::None;
         if !self.ai_docked(cx) {
@@ -6440,20 +5695,16 @@ impl MainView {
         cx.notify();
     }
 
-    /// AI のおすすめから、ローカル AI に切り替えてチャットを開く。手元のサーバーを探し、
-    /// 見つけたサーバーの最初のモデルを使う。
     pub fn use_local_ai_from_promo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ai_session
             .update(cx, |s, cx| s.set_provider(malakt_ai::Provider::Local, cx));
         self.open_ai_from_promo(window, cx);
     }
 
-    /// このウィンドウの右に、チャットを出すか。
     pub fn ai_docked(&self, cx: &App) -> bool {
         self.ai_open && self.ai_session.read(cx).chat_window.is_none()
     }
 
-    /// AI に伝える、ユーザーが今開いている場所。
     pub fn ai_place(&self) -> String {
         let place = match &self.nav {
             Nav::Home => "ユーザーはホームを開いています。".to_owned(),
@@ -6466,7 +5717,6 @@ impl MainView {
         };
         let mut place = place;
         if !matches!(self.nav, Nav::Home) {
-            // 一覧に今出ているもの
             place.push_str(match self.query.tab {
                 view::Tab::Open => "\n一覧は未完了のタブです。",
                 view::Tab::Closed => "\n一覧は完了のタブです。",
@@ -6516,23 +5766,17 @@ impl MainView {
         place
     }
 
-    /// Esc。重ねたダイアログを閉じたときは、下のダイアログが次の Esc を受けられるようにする
-    /// （重ねたほうの入力欄がなくなると、フォーカスの行き先がなくなる）。
     pub fn dismiss_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // その場に開いたカレンダーとプロファイルのパネルがいちばん上にある
         if self.dismiss_profile_menu(window, cx)
             || self.dismiss_date_pick(window, cx)
             || self.dismiss_estimate_pick(window, cx)
         {
             return;
         }
-        // ペインの中身を選んでいるところは、Esc でやめる
         if self.pane_pick.take().is_some() {
             cx.notify();
             return;
         }
-        // 書きかけの配置の名前を捨てたり、アーティファクトを直す画面を閉じたりすると入力欄がなくなるので、
-        // 下の一覧が次の Esc を受けられるようにする
         let over = self.sub_modal.is_some()
             || self.pane_preset_naming.is_some()
             || self.modal == Modal::ArtifactEdit;
@@ -6542,9 +5786,6 @@ impl MainView {
         }
     }
 
-    /// ブラウザのページの右に並べた詳細の Esc。詳細の中で開いているもの（書き直し、カレンダー、
-    /// ダイアログなど）を 1 つだけ閉じる。詳細そのものは閉じない（並べるのをやめるのは ×）。
-    /// 閉じるものがなくても、外（ウィンドウの画面）には渡さない。
     pub fn dismiss_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dismiss_date_pick(window, cx) || self.dismiss_estimate_pick(window, cx) {
             return;
@@ -6563,9 +5804,7 @@ impl MainView {
         }
     }
 
-    /// 「閉じる」。いちばん上に出ているダイアログを 1 枚だけ閉じる。
     pub fn close_top_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 重ねたダイアログと、ペインのキーの一覧やプリセットは、いちばん上に出ている
         if self.sub_modal.is_some() {
             self.dismiss_in(window, cx);
             return;
@@ -6590,7 +5829,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// ダイアログを閉じたら、その中のカレンダーも閉じる。
     pub fn drop_dialog_pick(&mut self) {
         use crate::date_pick::DateTarget;
         if self.date_pick.as_ref().is_some_and(|p| {
@@ -6607,9 +5845,6 @@ impl MainView {
         }
     }
 
-    /// ダイアログの外側の暗い所を押した。いちばん上のダイアログを 1 枚だけ閉じる。
-    /// 発行したチケットの文字列は閉じると二度と出せないので、出ている間は閉じない。
-    /// 状態の変更に書きかけたコメントは取っておき、同じタスクで開き直すと戻る。
     pub fn dismiss_outside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.outside_busy) {
             return;
@@ -6625,18 +5860,16 @@ impl MainView {
         self.close_top_dialog(window, cx);
     }
 
-    /// Esc。今開いているものを 1 つだけ閉じる。
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
         if self.sub_modal == Some(SubModal::PluginSettings) {
-            // 書いた文字は、閉じる前に保存する
             self.flush_plugin_settings(cx);
         }
         self.error = None;
         cx.notify();
-        // ドラッグ中のワークスペースは、元の場所のまま
-        if self.cancel_ws_drag(cx) || self.sub_modal.take().is_some() {
-        } else if self.pane_preset_naming.take().is_some() {
-            // 書きかけの配置の名前を捨てる。プリセットの一覧は開いたまま
+        if self.cancel_ws_drag(cx)
+            || self.sub_modal.take().is_some()
+            || self.pane_preset_naming.take().is_some()
+        {
         } else if self.pane_overlay.is_some() {
             self.pane_overlay = None;
         } else if self.pane_prefix || self.pane_resize {
@@ -6646,12 +5879,9 @@ impl MainView {
             || self.preset_naming.take().is_some()
             || self.key_naming.take().is_some()
             || self.key_limit_editing.take().is_some()
+            || self.close_access_entry()
         {
-            // 書きかけの名前を捨てる。ダイアログは開いたまま
-        } else if self.close_access_entry() {
-            // アクセスキーの詳細から、一覧に戻る
         } else if self.modal == Modal::ArtifactEdit {
-            // 書いたところを捨てて、アーティファクトの一覧に戻る
             self.close_artifact_edit(cx);
         } else if self.modal != Modal::None {
             self.modal = Modal::None;
@@ -6659,9 +5889,7 @@ impl MainView {
             self.drop_dialog_pick();
             self.issued_access_key = None;
         } else if self.workspace_naming.take().is_some() || self.bot_naming.take().is_some() {
-            // 書きかけの名前を捨てる
         } else {
-            // 今のペインで開いているものを閉じ、何もなければ拡大表示を戻す
             let closed = match self.focused_child() {
                 Some(child) => child.update(cx, |c, cx| c.dismiss_own(cx)),
                 None => self.dismiss_own(cx),
@@ -6672,7 +5900,6 @@ impl MainView {
         }
     }
 
-    /// このビューで開いているものを 1 つ閉じる。閉じたら `true`。
     pub fn dismiss_own(&mut self, cx: &mut Context<Self>) -> bool {
         if self.sub_modal == Some(SubModal::PluginSettings) {
             self.flush_plugin_settings(cx);
@@ -6692,7 +5919,6 @@ impl MainView {
             self.drop_dialog_pick();
             self.issued_access_key = None;
         } else if self.editing_comment.take().is_some() {
-            // その場の書き直しを取り消す
         } else if self.editing.is_some() {
             self.editing = None;
         } else if self.assignee_picker {
@@ -6702,7 +5928,6 @@ impl MainView {
         } else if !self.selected.is_empty() {
             self.selected.clear();
         } else if self.cursor.take().is_some() {
-            // キーで選んでいた行を外す
         } else {
             return false;
         }
@@ -6710,73 +5935,51 @@ impl MainView {
     }
 }
 
-/// AI に伝える、一覧に出ているタスクの数。
 const AI_PLACE_TASKS: usize = 30;
-/// AI に伝える、開いているタスクの説明の文字数。
 const AI_PLACE_CHARS: usize = 1500;
 
-/// 通知の一覧に出す数。
 const NOTICES_SHOWN: usize = 100;
 
-/// 画面の下のバーに、知らせや失敗を出しておく時間。マウスが乗っている間は数えない。
 pub const NOTICE_LIFE: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// リンクから開いたコメントを強調しておく間。
 pub const COMMENT_FOCUS_LIFE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// リンクから開いたコメント。
 pub struct CommentFocus {
     pub id: Id,
-    /// まだそこまでスクロールしていない。描いたときに 1 回だけ送る。
     pub scroll: Rc<Cell<bool>>,
-    /// 強調を外す時計。
     _clear: Task<()>,
 }
-/// 知らせが消えていく時間。
 pub const NOTICE_FADE: std::time::Duration = std::time::Duration::from_millis(240);
 
-/// 画面の下のバーに出ているもの。時計はこれが変わるたびに合わせ直す。
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Bar {
     #[default]
     None,
-    /// 知らせ（`NoticeClock::shown` の何回目か）
     Notice(u64),
-    /// 失敗（文の置き場所と長さ）
     Error(usize, usize),
 }
 
-/// 画面の下のバー（知らせと失敗）を、時間で閉じるための時計。
 #[derive(Default)]
 pub struct NoticeClock {
-    /// 知らせを出した回数。同じ文の知らせを出し直しても、時計を合わせ直す
     shown: u64,
-    /// 時計を合わせたもの
     armed: Bar,
-    /// 時間がたった。マウスが乗っていれば、離れたときに閉じる
     expired: bool,
     hovered: bool,
-    /// 消えていく途中
     pub closing: bool,
-    /// 消えていく動きを始めた回数。動きを毎回はじめから描く
     pub closes: u64,
     task: Option<Task<()>>,
 }
 
-/// 左のメニューの最初の幅と、変えられる範囲（拡大率を掛ける前の値）。
 pub const SIDEBAR_WIDTH: f32 = 256.;
 pub const SIDEBAR_MIN: f32 = 200.;
 pub const SIDEBAR_MAX: f32 = 480.;
-/// 左のメニューを畳んだときの、アイコンだけの列の幅（拡大率を掛ける前の値）。
 pub const RAIL_WIDTH: f32 = 56.;
 const SIDEBAR_WIDTH_SETTING: &str = "sidebar.width";
-/// タスクの詳細の幅。境界をドラッグして変えられる。
 pub const PANEL_WIDTH: f32 = 544.;
 pub const PANEL_MIN: f32 = 400.;
 pub const PANEL_MAX: f32 = 1600.;
 const PANEL_WIDTH_SETTING: &str = "panel.width";
 
-/// 表の列（タイトルのほか）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
     Status,
@@ -6786,9 +5989,7 @@ pub enum Column {
     Updated,
     Estimate,
     Elapsed,
-    /// いちばん新しいコメント。
     LastComment,
-    /// コメントの数。
     Comments,
 }
 
@@ -6833,7 +6034,6 @@ impl Column {
         }
     }
 
-    /// 最初の幅（拡大率を掛ける前の値）。
     pub fn default_width(self) -> f32 {
         match self {
             Column::Status => 96.,
@@ -6848,7 +6048,6 @@ impl Column {
         }
     }
 
-    /// 最初は隠しておく列（あとから足した列。見出しの右クリックで出す）。
     pub fn hidden_at_first(self) -> bool {
         matches!(
             self,
@@ -6856,7 +6055,6 @@ impl Column {
         )
     }
 
-    /// この列で並べ替えるときの並び順。
     pub fn sort(self) -> view::Sort {
         match self {
             Column::Status => view::Sort::Status,
@@ -6872,11 +6070,8 @@ impl Column {
     }
 }
 
-/// 表でタイトルに必ず残す幅。最初の列幅なら、表にするいちばん狭い幅でも全部の列が入る。
 pub const TITLE_MIN: f32 = 140.;
-/// 列と列の間。
 const COLUMN_GAP: f32 = 12.;
-/// 表の左右の余白と、選択のチェックボックスの幅。
 const TABLE_FIXED: f32 = 48. + 2. + 24. + 24.;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -6896,7 +6091,6 @@ impl TableColumn {
     }
 }
 
-/// 期限の見せ方を選ぶメニューの項目（「日付で表示」「相対で表示」）。選ぶとすぐ変わる。
 pub(crate) fn due_format_items(
     mut menu: PopupMenu,
     view: &gpui_kit::WeakEntity<MainView>,
@@ -6912,7 +6106,6 @@ pub(crate) fn due_format_items(
             PopupMenuItem::new(label)
                 .checked(current == format)
                 .on_click(move |_, _, cx| {
-                    // ウィンドウを閉じたあとなら、反映する先がない
                     let _ = view.update(cx, |this, cx| this.set_due_format(format, cx));
                 }),
         );
@@ -6920,7 +6113,6 @@ pub(crate) fn due_format_items(
     menu
 }
 
-/// 並び順のもとの向きが、大きい方・新しい方からか（見出しの ↑ は小さい方・古い方から）。
 fn flipped(sort: view::Sort) -> bool {
     matches!(
         sort,
@@ -6928,7 +6120,6 @@ fn flipped(sort: view::Sort) -> bool {
     )
 }
 
-/// 見出しの列で並べ替えるときの並び順。`None` はタイトル。
 fn column_sort(column: Option<Column>) -> view::Sort {
     match column {
         Some(column) => column.sort(),
@@ -6936,15 +6127,12 @@ fn column_sort(column: Option<Column>) -> view::Sort {
     }
 }
 
-/// 開いている見出しのメニュー。
 pub struct ColumnMenu {
-    /// `None` はタイトル。
     pub column: Option<Column>,
     pub menu: Entity<PopupMenu>,
     _closed: Subscription,
 }
 
-/// タスクのドラッグ。押し始めた位置から少し動くまでは、ただのクリックとして扱う。
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskDrag {
     pub id: Id,
@@ -6952,67 +6140,49 @@ pub struct TaskDrag {
     pub start: Point<Pixels>,
     pub at: Point<Pixels>,
     pub moved: bool,
-    /// 今の落とし先と、それを見たときのマウスの位置。
     pub over: Option<(DropTarget, Point<Pixels>)>,
-    /// 落とし先がほかのペインやウィンドウにあるときの、その画面。
     pub over_view: Option<WeakEntity<MainView>>,
-    /// このドラッグを見せている、ほかの画面。
     pub shown: Vec<WeakEntity<MainView>>,
-    /// 上にある AI bot の画面。落とすと、その入力欄に添える。
     pub chat: Option<WeakEntity<AiPane>>,
-    /// 上にある、ほかのプロセスのウィンドウと、画面の上のマウスの位置。落とすと、そのプロセスが受け取る。
     pub far: Option<(crate::ipc::WinRef, Point<Pixels>)>,
 }
 
-/// ほかのペインやウィンドウからドラッグされてきているタスク。
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskDrop {
     pub id: Id,
     pub title: SharedString,
-    /// マウスに付けてタイトルを出す位置（ウィンドウの中）。
     pub at: Option<Point<Pixels>>,
-    /// この画面の中の落とし先。
     pub over: Option<DropTarget>,
 }
 
-/// ドラッグしたタスクを落とせる場所。
 #[derive(Debug, Clone, PartialEq)]
 pub enum DropTarget {
-    /// 一覧のこの行の位置へ並べ替える。
     Row(usize),
-    /// このワークスペースへ移す。`None` は未所属。
     Workspace(Option<Id>),
-    /// この AI bot の画面の入力欄に添える。右のチャット、ペインに置いた bot、bots のウィンドウのどれでも。
     Chat(WeakEntity<AiPane>),
 }
 
-/// 書体の優先順の行のドラッグ。押し始めた位置から少し動くまでは、ただのクリックとして扱う。
 #[derive(Debug, Clone, PartialEq)]
 pub struct FontDrag {
     pub mono: bool,
     pub from: usize,
     pub start_y: f32,
     pub moved: bool,
-    /// 今マウスが上にある行。
     pub over: Option<usize>,
 }
 
-/// 見出しのドラッグ。押し始めた位置から少し動くまでは、ただのクリックとして扱う。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColumnDrag {
     pub column: Column,
     pub start_x: f32,
     pub moved: bool,
-    /// 今マウスが上にある列。
     pub over: Option<Column>,
 }
 
-/// 列の幅を変えられる範囲（拡大率を掛ける前の値）。
 pub const COLUMN_MIN: f32 = 56.;
 pub const COLUMN_MAX: f32 = 480.;
 const COLUMNS_SETTING: &str = "table.columns";
 
-/// `status:96,-assignee:160` の形。頭の `-` は隠している列。
 fn format_columns(columns: &[TableColumn]) -> String {
     columns
         .iter()
@@ -7024,7 +6194,6 @@ fn format_columns(columns: &[TableColumn]) -> String {
         .join(",")
 }
 
-/// 保存した列を読む。知らない名前や重複は飛ばし、保存になかった列は最初の並びの位置に足す。
 fn parse_columns(saved: &str) -> Vec<TableColumn> {
     let mut columns: Vec<TableColumn> = Vec::new();
     for part in saved.split(',') {
@@ -7047,7 +6216,6 @@ fn parse_columns(saved: &str) -> Vec<TableColumn> {
             hidden,
         });
     }
-    // 保存になかった列（あとから足した列）は、最初の並びで前に来る列のすぐ後ろに入れる
     for (i, column) in Column::ALL.into_iter().enumerate() {
         if columns.iter().any(|c| c.column == column) {
             continue;
@@ -7062,7 +6230,6 @@ fn parse_columns(saved: &str) -> Vec<TableColumn> {
     columns
 }
 
-/// 「、」や「,」で区切った入力を、空でない項目の並びにする。
 fn split_list(text: &str) -> Vec<String> {
     text.split(['、', ',', '，'])
         .map(|item| item.trim().to_owned())
@@ -7070,7 +6237,6 @@ fn split_list(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// あれば外し、なければ足す。
 fn toggle(list: &mut Vec<Id>, id: &str) {
     match list.iter().position(|x| x == id) {
         Some(ix) => {
@@ -7080,7 +6246,6 @@ fn toggle(list: &mut Vec<Id>, id: &str) {
     }
 }
 
-/// 選んだ範囲と、その前後の文脈（探し直すための手がかり）。
 pub fn anchor_at(source: &str, range: std::ops::Range<usize>) -> Anchor {
     const CONTEXT: usize = 32;
     let before = &source[..range.start];
@@ -7101,7 +6266,6 @@ pub fn anchor_at(source: &str, range: std::ops::Range<usize>) -> Anchor {
     }
 }
 
-/// 親ごとに `position` 順で、折りたたまれた下は飛ばして並べる。
 pub fn build_tree(workspaces: &[Workspace], collapsed: &HashSet<Id>) -> Vec<TreeRow> {
     let mut children: HashMap<Option<&str>, Vec<usize>> = HashMap::new();
     for (i, w) in workspaces.iter().enumerate() {
@@ -7111,7 +6275,6 @@ pub fn build_tree(workspaces: &[Workspace], collapsed: &HashSet<Id>) -> Vec<Tree
         list.sort_by_key(|&i| (workspaces[i].position, workspaces[i].id.as_str()));
     }
     let mut rows = Vec::with_capacity(workspaces.len());
-    // 深い入れ子でもスタックを使い切らないよう、再帰しない
     let mut stack: Vec<(usize, usize)> = children
         .get(&None)
         .map(|roots| roots.iter().rev().map(|&i| (i, 0)).collect())
@@ -7133,15 +6296,12 @@ pub fn build_tree(workspaces: &[Workspace], collapsed: &HashSet<Id>) -> Vec<Tree
     rows
 }
 
-/// アイコンを選ばなかったワークスペースに出すアイコン。
 pub const DEFAULT_WORKSPACE_ICON: &str = "folder";
 
 macro_rules! bundled_icons {
     (workspace: [$($name:literal),* $(,)?], other: [$($other:literal),* $(,)?] $(,)?) => {
-        /// ワークスペースに付けられるアイコン。名前は同梱の線画アイコンのファイル名。
         pub const WORKSPACE_ICONS: [&str; 48] = [$($name),*];
 
-        /// 同梱しているアイコンの SVG。
         pub fn icon_svg(name: &str) -> Option<&'static [u8]> {
             match name {
                 $($name => Some(include_bytes!(concat!("../assets/icons/", $name, ".svg"))),)*
@@ -7204,7 +6364,6 @@ bundled_icons! {
         "shopping-cart",
     ],
     other: [
-        // メインの bot の印。線の星を塗ったもの
         "star-filled",
         "panels-top-left",
         "settings",
@@ -7277,19 +6436,16 @@ bundled_icons! {
     ],
 }
 
-/// アイコンのファイルの場所。[`Assets`] が読む。
 pub fn icon_path(icon: &str) -> String {
     format!("{ICON_DIR}{icon}.svg")
 }
 
-/// ワークスペースのアイコンのファイルの場所。選んでいなければ既定のアイコン。
 pub fn workspace_icon_path(icon: Option<&str>) -> String {
     icon_path(icon.unwrap_or(DEFAULT_WORKSPACE_ICON))
 }
 
 const ICON_DIR: &str = "app-icons/";
 
-/// アプリが使う絵の置き場。このアプリのアイコンはここから、ほかは UI 部品の同梱分から読む。
 pub struct Assets;
 
 impl AssetSource for Assets {
@@ -7298,7 +6454,6 @@ impl AssetSource for Assets {
             .strip_prefix(ICON_DIR)
             .and_then(|file| file.strip_suffix(".svg"));
         match own {
-            // 取り込んだデータに知らない名前があっても、既定のアイコンで出す
             Some(name) => Ok(icon_svg(name)
                 .map(Into::into)
                 .or_else(|| crate::icons::svg(name).map(Into::into))
@@ -7312,7 +6467,6 @@ impl AssetSource for Assets {
     }
 }
 
-/// 並びに `value` がなければ入れ、あれば外す。
 fn toggle_id(ids: &mut Vec<Id>, id: &str) {
     if let Some(ix) = ids.iter().position(|v| v == id) {
         ids.remove(ix);
@@ -7330,12 +6484,9 @@ fn toggle_value(values: &mut Vec<u32>, value: u32) {
     }
 }
 
-/// 完了報告を書くときの入力欄の案内。
 pub const REPORT_HINT: &str =
     "成果物やエビデンス（スクショ・ファイル）を添えて書くと、タスクの上に固定されます";
 
-/// 状態を変えたあとの知らせ。担当者の自分の分だけが変わったときは、そう書く。
-/// 何も変わらず、本文も書いていなければ `None`。
 fn status_notice(before: &Todo, after: &Todo, status: Status, wrote: bool) -> Option<SharedString> {
     if after.status != before.status && after.status == status {
         return Some(format!("状態を「{}」にしました。", status.label()).into());
@@ -7359,7 +6510,6 @@ fn status_notice(before: &Todo, after: &Todo, status: Status, wrote: bool) -> Op
     })
 }
 
-/// パスのファイルを読む。名前と、読めた中身か読めなかったわけ。大きすぎるファイルは読む前に断る。
 pub fn read_files(paths: &[std::path::PathBuf]) -> Vec<(String, malakt_core::Result<Vec<u8>>)> {
     paths
         .iter()
@@ -7384,7 +6534,6 @@ pub fn read_files(paths: &[std::path::PathBuf]) -> Vec<(String, malakt_core::Res
         .collect()
 }
 
-/// 本文の中に絵として出す画像の形式。名前の拡張子で決める。
 fn image_format(name: &str) -> Option<gpui_kit::ImageFormat> {
     if !malakt_core::attachmentlink::is_inline_image(name) {
         return None;
@@ -7400,14 +6549,11 @@ fn image_format(name: &str) -> Option<gpui_kit::ImageFormat> {
 
 #[cfg(test)]
 mod tests {
-    // `super::*` は gpui の `test` マクロまで持ち込むので、使うものだけを書く
     use super::{build_tree, HashSet, Id, TreeRow, Workspace};
 
-    /// あとから足した列は、前に保存した列の並びを崩さず、最初の並びの位置に入る。
     #[test]
     fn columns_added_later_go_where_they_belong() {
         use super::{format_columns, parse_columns, Column};
-        // コメントの列を足す前に保存した形
         let old =
             "updated:84,status:116,priority:84,-assignee:160,due:150,-estimate:96,-elapsed:96";
         let columns = parse_columns(old);
@@ -7416,9 +6562,7 @@ mod tests {
             "updated:84,-last_comment:240,comments:84,status:116,priority:84,-assignee:160,\
              due:150,-estimate:96,-elapsed:96"
         );
-        // 保存して読み直すと同じものが戻る
         assert_eq!(parse_columns(&format_columns(&columns)), columns);
-        // 何も保存していなければ、最初の並び
         let fresh: Vec<Column> = parse_columns("").into_iter().map(|c| c.column).collect();
         assert_eq!(fresh, Column::ALL);
     }
@@ -7435,13 +6579,10 @@ mod tests {
             assert!(load(Some(icon)).starts_with(b"<svg"), "{icon}");
         }
         assert_ne!(load(Some("rocket")), folder);
-        // 知らない名前は既定のアイコンになる
         assert_eq!(load(Some("no-such-icon")), folder);
-        // UI 部品のアイコンも読める
         assert!(super::Assets.load("icons/check.svg").unwrap().is_some());
     }
 
-    /// コードに書いたアイコンの名前は、どれも同梱のアイコンにある（ないと、黙ってフォルダの絵になる）。
     #[test]
     fn every_icon_named_in_the_code_exists() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -7466,8 +6607,6 @@ mod tests {
         assert!(missing.is_empty(), "{missing:?}");
     }
 
-    /// AI は bot として出すので、AI の印にキラキラ（sparkles）を使わず bot のアイコンにする。
-    /// キラキラは、bot やワークスペースに選べるアイコンの 1 つとしてだけ残す。
     #[test]
     fn ai_is_shown_with_the_bot_icon() {
         assert_eq!(super::SettingsPage::Ai.icon(), "bot");

@@ -1,8 +1,3 @@
-//! 設定の「タスク」「ワークスペース」のページ（新しいタスクの標準・完了・統計・新しいワークスペース）。
-//!
-//! 値は `malakt_core::prefs` に 1 つずつ保存する。画面は描くたびにデータベースから読むので、
-//! 別のウィンドウや AI が変えた値もそのまま出る。
-
 use gpui_kit::base::{Disableable, TestSupportExt};
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::scroll::ScrollableElement;
@@ -22,7 +17,6 @@ use crate::press::{button, Unpressed};
 use crate::render::{app_icon, chip, col, on_off, px, row, Setting, SettingKey, CONTROL_WIDTH};
 use crate::state::{build_tree, CustomizeSection as Section, MainView, Nav, SubModal};
 
-/// 「タスク」「ワークスペース」のページに並ぶ設定。名前・補足と、検索で使う言葉。
 pub(crate) fn settings(list: impl Fn(&[&str]) -> String) -> Vec<Setting> {
     vec![
         Setting::new(
@@ -172,7 +166,6 @@ pub(crate) fn settings(list: impl Fn(&[&str]) -> String) -> Vec<Setting> {
     ]
 }
 
-/// 標準に戻すボタン（設定のほかの行と同じ形）。標準のままなら場所だけを取る。
 fn reset(id: &'static str, shown: bool) -> Unpressed {
     button(id)
         .icon(app_icon("rotate-ccw"))
@@ -182,7 +175,6 @@ fn reset(id: &'static str, shown: bool) -> Unpressed {
         .when(!shown, |b| b.invisible().disabled(true))
 }
 
-/// 押すと一覧が重なって開くもの。
 fn opener(id: &'static str, text: String, cx: &mut Context<MainView>) -> Stateful<Div> {
     let theme = cx.theme().clone();
     row()
@@ -206,7 +198,6 @@ fn opener(id: &'static str, text: String, cx: &mut Context<MainView>) -> Statefu
         )
 }
 
-/// いくつかから 1 つを選ぶチップの並び。`on_pick` は選んだときの動き。
 fn pref_chips<T: Copy + PartialEq + 'static, const N: usize>(
     id: &'static str,
     choices: [(&'static str, T); N],
@@ -224,7 +215,6 @@ fn pref_chips<T: Copy + PartialEq + 'static, const N: usize>(
 }
 
 impl MainView {
-    /// 「タスク」「ワークスペース」のページの設定の操作部分。
     pub(crate) fn pref_control(&self, key: SettingKey, cx: &mut Context<Self>) -> AnyElement {
         match key {
             SettingKey::TaskStatus => {
@@ -422,22 +412,18 @@ impl MainView {
             _ => unreachable!("prefs_view の設定ではありません"),
         }
     }
-    /// 「タスク」のページの値。読めなければ標準。
     pub fn task_prefs(&self, cx: &App) -> TaskPrefs {
         self.db.read(cx).store.task_prefs().unwrap_or_default()
     }
 
-    /// 「ワークスペース」のページの値。読めなければ標準。
     pub fn workspace_prefs(&self, cx: &App) -> WorkspacePrefs {
         self.db.read(cx).store.workspace_prefs().unwrap_or_default()
     }
 
-    /// 「統計」の値。読めなければ標準。
     pub fn stats_prefs(&self, cx: &App) -> StatsPrefs {
         self.db.read(cx).store.stats_prefs().unwrap_or_default()
     }
 
-    /// 「タスク」のページの値を 1 つ変える。追加行の最初の値も選び直す。
     pub fn set_task_pref(&mut self, pref: TaskPref, cx: &mut Context<Self>) -> bool {
         let saved = self.write(cx, |s| s.set_task_pref(&pref)).is_some();
         if saved {
@@ -447,14 +433,12 @@ impl MainView {
         saved
     }
 
-    /// 「ワークスペース」のページの値を 1 つ変える。
     pub fn set_workspace_pref(&mut self, pref: WorkspacePref, cx: &mut Context<Self>) -> bool {
         let saved = self.write(cx, |s| s.set_workspace_pref(pref)).is_some();
         cx.notify();
         saved
     }
 
-    /// 「統計」の値を 1 つ変える。統計を開いていれば数え直す。
     pub fn set_stats_pref(&mut self, pref: StatsPref, cx: &mut Context<Self>) -> bool {
         let saved = self.write(cx, |s| s.set_stats_pref(pref)).is_some();
         if saved {
@@ -467,8 +451,6 @@ impl MainView {
         saved
     }
 
-    /// 今の場所でタスクを追加するときのワークスペース。ワークスペースならそこ、未所属なら未所属、
-    /// ホームとすべてのタスクは設定の「ワークスペース」（なければ未所属）。
     pub fn add_target(&self, cx: &App) -> Option<Id> {
         match &self.nav {
             Nav::Workspace(id) => Some(id.clone()),
@@ -477,13 +459,11 @@ impl MainView {
         }
     }
 
-    /// 設定の「ワークスペース」の名前。
     pub(crate) fn task_workspace_label(&self, cx: &App) -> String {
         self.workspace_name(self.task_prefs(cx).workspace_id.as_deref())
             .to_string()
     }
 
-    /// ワークスペースを選ぶ一覧を重ねる。`settings` なら選んだワークスペースの設定を開く。
     pub fn open_workspace_pick(&mut self, settings: bool, cx: &mut Context<Self>) {
         self.sub_modal = Some(if settings {
             SubModal::WorkspaceSettingsPick
@@ -493,7 +473,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 重ねた一覧でワークスペースを選んだ。
     fn pick_workspace(
         &mut self,
         id: Option<Id>,
@@ -503,7 +482,6 @@ impl MainView {
     ) {
         if settings {
             let Some(id) = id else { return };
-            // 設定を閉じ、そのワークスペースの設定（基準日と既定値）を開く
             self.sub_modal = None;
             self.open_workspace_settings(&id, window, cx);
             return;
@@ -514,11 +492,9 @@ impl MainView {
         cx.notify();
     }
 
-    /// ワークスペースを選ぶ一覧。`settings` でなければ、いちばん上に「未所属」を出す。
     pub(crate) fn workspace_pick(&self, settings: bool, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let chosen = (!settings).then(|| self.task_prefs(cx).workspace_id);
-        // (ID, 名前, 字下げ)
         let mut items: Vec<(Option<Id>, String, usize)> = Vec::new();
         if !settings {
             items.push((None, "未所属".to_owned(), 0));

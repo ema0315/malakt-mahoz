@@ -1,9 +1,3 @@
-//! アーティファクトの一覧と、手で作る・直す画面。
-//!
-//! 一覧は左のメニューの「アーティファクト」で開く。行を押すとアプリ内ブラウザで開き、
-//! 鉛筆で題名・種類・中身を直し、ごみ箱で削除する（`Ctrl/⌘ + Z` で戻せる）。
-//! 「＋」で HTML か Markdown を選ぶと、最初の題名ですぐに作り、そのまま題名を書ける。
-
 use std::collections::HashMap;
 
 use gpui_kit::base::TestSupportExt;
@@ -23,22 +17,16 @@ use crate::press::button;
 use crate::render::app_icon;
 use crate::state::{MainView, Modal};
 
-/// 一覧の幅。
 pub(crate) const LIST_WIDTH: f32 = 560.;
-/// 直す画面の幅と、中身の欄の高さ。
 pub(crate) const EDIT_WIDTH: f32 = 820.;
 const BODY_HEIGHT: f32 = 440.;
 
-/// 手で直しているアーティファクト。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtifactEdit {
-    /// 開いたとき（と、読み直したとき）の中身。保存するときに、ほかの場所の書き換えと比べる
     pub opened: Artifact,
-    /// 選んでいる種類。
     pub kind: Kind,
 }
 
-/// 手で作ったときの最初の中身。
 pub fn template(kind: Kind) -> String {
     match kind {
         Kind::Html => format!(
@@ -48,7 +36,6 @@ pub fn template(kind: Kind) -> String {
     }
 }
 
-/// 中身の欄の色分けに使う言語。
 fn language(kind: Kind) -> &'static str {
     match kind {
         Kind::Html => "html",
@@ -71,7 +58,6 @@ fn kind_icon(kind: Kind) -> &'static str {
 }
 
 impl MainView {
-    /// アーティファクトの一覧を開く。
     pub fn open_artifacts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.artifact_edit = None;
         self.modal = Modal::Artifacts;
@@ -80,7 +66,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 一覧に出すアーティファクトと、付けたタスクの題名を読み直す。
     pub(crate) fn load_artifacts(&mut self, cx: &App) {
         let store = &self.db.read(cx).store;
         let listed = store.artifacts().and_then(|list| {
@@ -104,7 +89,6 @@ impl MainView {
         }
     }
 
-    /// 新しいアーティファクトを最初の題名ですぐに作り、直す画面で題名を書けるようにする。
     pub fn new_artifact(
         &mut self,
         kind: Kind,
@@ -122,7 +106,6 @@ impl MainView {
         Some(made.id)
     }
 
-    /// アーティファクト `id` を直す画面を開く。
     pub fn edit_artifact(
         &mut self,
         id: &str,
@@ -164,7 +147,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 直している画面の種類を変える（保存するまで、アーティファクトは変わらない）。
     pub fn set_artifact_kind(&mut self, kind: Kind, cx: &mut Context<Self>) {
         let Some(edit) = self.artifact_edit.as_mut() else {
             return;
@@ -176,10 +158,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 直したところを保存して、一覧に戻る。
-    ///
-    /// 書き換えるのは、この画面で変えた項目だけ。画面を開いている間に、AI やほかのウィンドウが
-    /// 同じ項目を書き換えていたら、どちらも残せないので保存せず、何が書き換わったかを出す。
     pub fn save_artifact(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(edit) = self.artifact_edit.clone() else {
             return false;
@@ -214,7 +192,6 @@ impl MainView {
         };
         let mut patch = Patch::default();
         let mut clashed = Vec::new();
-        // 空にした題名は、今の題名のまま
         if !title.is_empty() && title != opened.title {
             if now.title != opened.title {
                 clashed.push("題名");
@@ -258,12 +235,10 @@ impl MainView {
         true
     }
 
-    /// 題名の欄で Enter を押した。
     pub fn save_artifact_from_title(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.save_artifact(cx);
     }
 
-    /// 直している画面を、今の中身で開き直す（書いたところは捨てる）。
     pub fn reload_artifact_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.artifact_edit.as_ref().map(|e| e.opened.id.clone()) else {
             return;
@@ -274,7 +249,6 @@ impl MainView {
         }
     }
 
-    /// 直す画面を閉じて、一覧に戻る。書いたところは捨てる。
     pub fn close_artifact_edit(&mut self, cx: &mut Context<Self>) {
         self.artifact_edit = None;
         self.modal = Modal::Artifacts;
@@ -283,7 +257,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 一覧から削除する。`Ctrl/⌘ + Z` で戻せる。
     pub fn delete_listed_artifact(&mut self, id: &str, cx: &mut Context<Self>) {
         let id = id.to_owned();
         if self.write(cx, |s| s.delete_artifact(&id)).is_some() {
@@ -292,16 +265,13 @@ impl MainView {
         }
     }
 
-    /// アプリ内ブラウザで開く。一覧は閉じる。
     pub fn open_listed_artifact(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.modal = Modal::None;
         cx.notify();
-        // ブラウザはこの画面を読むので、この画面を書き換え終わってから開く
         let url = malakt_core::artifact::url(id);
         window.defer(cx, move |window, cx| crate::browser::open(&url, window, cx));
     }
 
-    /// 一覧の中身。
     pub(crate) fn artifacts_dialog(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let now = malakt_core::now_ms();
@@ -318,7 +288,6 @@ impl MainView {
                         PopupMenuItem::new(kind_label(kind))
                             .icon(app_icon(kind_icon(kind)))
                             .on_click(move |_, window, cx| {
-                                // ウィンドウを閉じたあとなら、作る先がない
                                 let _ = view.update(cx, |this, cx| {
                                     this.new_artifact(kind, window, cx);
                                 });
@@ -422,7 +391,6 @@ impl MainView {
                             .xsmall()
                             .tooltip("編集")
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                // 行を押したこと（開く）にしない
                                 cx.stop_propagation();
                                 if let Err(error) = this.edit_artifact(&edit, window, cx) {
                                     this.error = Some(error.into());
@@ -449,7 +417,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// 直す画面の中身。
     pub(crate) fn artifact_editor(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let Some(edit) = self.artifact_edit.clone() else {

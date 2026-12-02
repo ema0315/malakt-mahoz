@@ -1,8 +1,3 @@
-//! キーボードのショートカット。Windows と macOS の、それぞれのふつうのキーに合わせる。
-//!
-//! 一覧のキー（↑↓、Enter、Delete、F2 など）は、入力欄やメニューにフォーカスがないときだけ受ける。
-//! 入力欄の中では、同じキーは文字の編集のまま。
-
 use gpui_kit::*;
 use malakt_core::{Id, TaskDraft};
 
@@ -43,13 +38,10 @@ actions!(
 
 const MAC: bool = cfg!(target_os = "macos");
 
-/// 1 回の貼り付けで作るタスクの数の上限。
 const PASTE_MAX: usize = 200;
 
-/// PageUp / PageDown で動く行の数。
 const PAGE: isize = 10;
 
-/// macOS では ⌘、ほかでは Ctrl と一緒に押すキー。
 #[macro_export]
 macro_rules! secondary {
     ($key:literal) => {
@@ -61,7 +53,6 @@ macro_rules! secondary {
     };
 }
 
-/// キーを割り当てる。
 pub fn bind(cx: &mut App) {
     let at = Some("MainView");
     let mut keys = vec![
@@ -86,11 +77,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new(secondary!("z"), Undo, at),
         KeyBinding::new(secondary!("shift-z"), Redo, at),
         KeyBinding::new(secondary!(","), OpenSettings, at),
-        // キー操作の一覧は、どのウィンドウ・どの場所でも開く
         KeyBinding::new("f1", ShowKeys, None),
         KeyBinding::new(secondary!("/"), ShowKeys, None),
         KeyBinding::new(secondary!("shift-/"), ShowKeys, None),
-        // メニューには最後に割り当てたキー（Ctrl+? / ⌘?）が出る
         KeyBinding::new(secondary!("?"), ShowKeys, None),
         KeyBinding::new("f5", Reload, at),
         KeyBinding::new(secondary!("r"), Reload, at),
@@ -103,21 +92,16 @@ pub fn bind(cx: &mut App) {
         keys.push(KeyBinding::new("ctrl-y", Redo, at));
     }
     cx.bind_keys(keys);
-    // 全画面は、AI bot のウィンドウでも同じキーで切り替える。画面の中で受けなかったときは、前に出ているウィンドウ
     cx.on_action(|_: &ToggleFullscreen, cx| {
         if let Some(window) = cx.active_window() {
-            // 閉じたばかりのウィンドウなら、切り替える先がない
             let _ = window.update(cx, |_, window, _| window.toggle_fullscreen());
         }
     });
 }
 
-/// 「今すぐロック」のキー。
 pub const LOCK_KEY: &str = if MAC { "⇧⌘L" } else { "Ctrl+Shift+L" };
-/// 「新しいウィンドウ」のキー。
 pub const NEW_WINDOW_KEY: &str = if MAC { "⇧⌘N" } else { "Ctrl+Shift+N" };
 
-/// 「キー操作」の一覧を開くキー。
 pub const KEYS_KEY: &str = if MAC { "⌘?" } else { "Ctrl+?" };
 
 fn pick(windows: &'static str, mac: &'static str) -> &'static str {
@@ -128,7 +112,6 @@ fn pick(windows: &'static str, mac: &'static str) -> &'static str {
     }
 }
 
-/// キーの一覧に出す、タスクの画面のキー。
 pub fn list_help() -> Vec<(&'static str, &'static str)> {
     vec![
         (pick("Ctrl+N", "⌘N"), "新しいタスク"),
@@ -155,7 +138,6 @@ pub fn list_help() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
-/// キーの一覧に出す、どのウィンドウでも使えるキー。
 pub fn app_help() -> Vec<(&'static str, &'static str)> {
     vec![
         (pick("Ctrl+? / Ctrl+/ / F1", "⌘? / ⌘/ / F1"), "キー操作"),
@@ -167,9 +149,7 @@ pub fn app_help() -> Vec<(&'static str, &'static str)> {
 }
 
 impl MainView {
-    /// キーの割り当てを受けるところを、いちばん外の要素に付ける。
     pub(crate) fn with_shortcuts(&self, d: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
-        /// 一覧のキー。入力欄やメニューの中では受けず、そちらに渡す。
         fn list<A: Action>(
             d: Stateful<Div>,
             cx: &mut Context<MainView>,
@@ -181,7 +161,6 @@ impl MainView {
                 }
             }))
         }
-        /// どこにフォーカスがあっても受けるキー。
         fn anywhere<A: Action>(
             d: Stateful<Div>,
             cx: &mut Context<MainView>,
@@ -201,7 +180,6 @@ impl MainView {
         let d = anywhere::<NewTask>(d, cx, |v, window, cx| v.add_task(window, cx));
         let d = anywhere::<Find>(d, cx, |v, window, cx| v.find(window, cx));
         let d = anywhere::<Reload>(d, cx, |v, _, cx| v.reload(cx));
-        // F2 は、選んでいるタスクがなければ、見ているワークスペースの名前を左のメニューで変える
         let d = d.on_action(cx.listener(|this, _: &Rename, window, cx| {
             if !this.list_keys(window, cx) {
                 cx.propagate();
@@ -227,13 +205,11 @@ impl MainView {
         let d = list::<ExtendDown>(d, cx, |v, _, cx| v.move_cursor(1, true, cx));
         let d = list::<ToggleRow>(d, cx, |v, _, cx| v.toggle_cursor(cx));
         let d = list::<SelectAll>(d, cx, |v, _, cx| v.select_all(cx));
-        // 文字を選んでいれば、選んだ文のコピー（Markdown は元の書き方）。なければタスクのリンク
         let d = list::<CopyLink>(d, cx, |v, window, cx| {
             crate::md_copy::copy_selection(window, cx) || v.copy_links(cx)
         });
         let d = list::<Duplicate>(d, cx, |v, _, cx| v.duplicate_targets(cx));
         let d = list::<Paste>(d, cx, |v, _, cx| v.paste(cx));
-        // 元に戻す・やり直しは、どのペインで押しても、データ全体のいちばん新しい操作に働く
         let d = d
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
                 if !this.undo_keys(window, cx) || !this.undo(false, cx) {
@@ -245,8 +221,6 @@ impl MainView {
                     cx.propagate();
                 }
             }));
-        // ブラウザのページの右に並べた詳細では、ウィンドウのキー（キーの一覧・設定・追加・検索・
-        // 読み込み直し）は受けず、そのウィンドウに渡す（ほかの場所の詳細と同じく、ウィンドウで開く）
         d.on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
             if this.covered(cx) || this.beside_browser {
                 cx.propagate();
@@ -261,11 +235,9 @@ impl MainView {
             }
             this.toggle_keys(window, cx)
         }))
-        // 押したウィンドウを全画面にする（ブラウザのページの中で押したときも、そのウィンドウ）
         .on_action(|_: &ToggleFullscreen, window, _| window.toggle_fullscreen())
     }
 
-    /// キーの一覧を出す。出ていれば閉じる。
     pub fn toggle_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pane_overlay == Some(PaneOverlay::Help) {
             self.pane_overlay = None;
@@ -275,7 +247,6 @@ impl MainView {
         }
     }
 
-    /// キーの一覧を出す。今のキーの入力先の場所のキーを先頭にする。
     pub fn open_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pane_overlay == Some(PaneOverlay::Help) {
             return;
@@ -294,7 +265,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// キーの一覧を閉じたあと、開く前のキーの入力先に戻す。描くたびに呼ぶ。
     pub(crate) fn return_from_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pane_overlay == Some(PaneOverlay::Help) {
             return;
@@ -310,8 +280,6 @@ impl MainView {
         }
     }
 
-    /// ダイアログや、ペインのキーの待ちが上に出ている。今のペインの中で開いたダイアログも含める
-    /// （ペインのダイアログの下で、そのペインの一覧がキーで動かないように）。
     fn covered(&self, cx: &App) -> bool {
         self.covered_here()
             || self
@@ -319,7 +287,6 @@ impl MainView {
                 .is_some_and(|child| child.read(cx).covered_here())
     }
 
-    /// このビューの中で、ダイアログや、ペインのキーの待ちが上に出ている。
     fn covered_here(&self) -> bool {
         self.modal != Modal::None
             || self.sub_modal.is_some()
@@ -328,8 +295,6 @@ impl MainView {
             || self.pane_resize
     }
 
-    /// 元に戻す・やり直しを受けるか。一覧のキーを受けるときと、アーティファクトの一覧
-    /// （ごみ箱で削除したものを戻す）を開いているとき。
     fn undo_keys(&self, window: &Window, cx: &App) -> bool {
         let artifacts = |view: &MainView| view.modal == Modal::Artifacts;
         self.list_keys(window, cx)
@@ -343,7 +308,6 @@ impl MainView {
                     .is_some_and(|context| context.contains("MainView")))
     }
 
-    /// 一覧のキーを受けてよいか。入力欄・メニュー・AI bot にフォーカスがあるときは受けない。
     fn list_keys(&self, window: &Window, cx: &App) -> bool {
         !self.covered(cx)
             && window
@@ -352,7 +316,6 @@ impl MainView {
                 .is_some_and(|context| context.contains("MainView"))
     }
 
-    /// 今のペインの中身に、キーの操作をさせる。
     fn in_pane(
         &mut self,
         window: &mut Window,
@@ -365,7 +328,6 @@ impl MainView {
         }
     }
 
-    /// キーで選んでいる行の位置。
     pub fn cursor_index(&self) -> Option<usize> {
         let cursor = self.cursor.as_ref()?;
         self.visible
@@ -373,7 +335,6 @@ impl MainView {
             .position(|&i| &self.tasks[i].id == cursor)
     }
 
-    /// キーで選んでいる行が、一覧の何行目か。タスクでも、サブワークスペースの見出しでも。
     fn cursor_row(&self) -> Option<usize> {
         match self.cursor_index() {
             Some(ix) => self
@@ -384,7 +345,6 @@ impl MainView {
         }
     }
 
-    /// 一覧のその行の、タスクかワークスペースの ID。
     fn row_id(&self, row: usize) -> Id {
         match self.rows[row] {
             ListRow::Task { index, .. } => self.tasks[self.visible[index]].id.clone(),
@@ -392,7 +352,6 @@ impl MainView {
         }
     }
 
-    /// 作ったばかりのタスクを読み込んで、キーで選んでいる行が見えるところまで一覧を動かす。
     fn reveal_cursor(&mut self, cx: &mut Context<Self>) {
         self.reload(cx);
         if let Some(row) = self.cursor_row() {
@@ -400,13 +359,11 @@ impl MainView {
         }
     }
 
-    /// キーの操作の相手。チェックを付けたタスク、なければキーで選んでいる行、なければ開いているタスク。
     fn targets(&self) -> Vec<Id> {
         let selected = self.selected_ids();
         if !selected.is_empty() {
             return selected;
         }
-        // サブワークスペースの見出しを選んでいる間は、タスクを相手にしない
         if self.cursor_folder().is_some() {
             return Vec::new();
         }
@@ -424,7 +381,6 @@ impl MainView {
         if extend {
             return self.extend_cursor(by, cx);
         }
-        // サブワークスペースの見出しにも止まる
         if self.rows.is_empty() {
             return false;
         }
@@ -433,7 +389,6 @@ impl MainView {
             _ if by == isize::MIN => 0,
             _ if by == isize::MAX => last,
             Some(at) => at.saturating_add_signed(by).min(last),
-            // まだ選んでいなければ、下へは最初の行、上へは最後の行から始める
             None if by < 0 => last,
             None => 0,
         };
@@ -447,13 +402,11 @@ impl MainView {
         true
     }
 
-    /// Shift を押しながらの ↑↓。タスクだけを相手に、範囲をまとめて選ぶ。
     fn extend_cursor(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
         if self.visible.is_empty() {
             return false;
         }
         let last = self.visible.len() - 1;
-        // 見出しを選んでいるときは、その行から進む向きにある最初のタスクへ移る
         let beside = self.cursor_folder().map(|(row, _)| {
             let task = |row: &ListRow| match *row {
                 ListRow::Task { index, .. } => Some(index),
@@ -468,7 +421,6 @@ impl MainView {
         let to = match (self.cursor_index(), beside) {
             (Some(at), _) => at.saturating_add_signed(by).min(last),
             (None, Some(Some(at))) => at,
-            // その向きにタスクがなければ、動かさない
             (None, Some(None)) => return true,
             (None, None) if by < 0 => last,
             (None, None) => 0,
@@ -498,7 +450,6 @@ impl MainView {
     }
 
     fn toggle_cursor(&mut self, cx: &mut Context<Self>) -> bool {
-        // 見出しなら、開く・閉じる
         if let Some(id) = self.cursor_folder().map(|(_, w)| w.id.clone()) {
             self.toggle_list_folder(&id, cx);
             return true;
@@ -525,7 +476,6 @@ impl MainView {
     }
 
     fn open_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // 見出しなら、そのワークスペースへ移る
         if let Some(id) = self.cursor_folder().map(|(_, w)| w.id.clone()) {
             self.go_here(Nav::Workspace(id), cx);
             return true;
@@ -538,7 +488,6 @@ impl MainView {
         true
     }
 
-    /// F2。選んでいるタスクのタイトルを、詳細でその場で変える。相手のタスクがなければ `false`。
     fn rename_task(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.editing.is_some() {
             return true;
@@ -554,14 +503,12 @@ impl MainView {
             self.open_panel(&id, window, cx);
         }
         self.start_editing(Editing::Title, window, cx);
-        // すぐ打ち替えられるように、タイトルを全部選んでおく
         self.inputs
             .title
             .update(cx, |title, cx| title.select_all(window, cx));
         true
     }
 
-    /// Delete。消す前に確認を出す。
     fn delete_targets(&mut self, cx: &mut Context<Self>) -> bool {
         let ids = self.targets();
         if ids.is_empty() {
@@ -575,8 +522,6 @@ impl MainView {
     fn copy_links(&mut self, cx: &mut Context<Self>) -> bool {
         let ids = self.targets();
         if ids.is_empty() {
-            // タスクを選んでいなければ、選んでいるサブワークスペースの見出しか、開いているワークスペース。
-            // AI bot の入力欄に貼ると、そのワークスペースが付く
             let workspace = match (self.cursor_folder(), &self.nav) {
                 (Some((_, ws)), _) => Some(ws.id.clone()),
                 (None, Nav::Workspace(id)) => Some(id.clone()),
@@ -602,7 +547,6 @@ impl MainView {
         true
     }
 
-    /// 右クリックのメニューの「コピー」。選んでいる行の上なら選んでいる全部を、ほかの行ならその 1 件をコピーする。
     pub fn copy_task(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.selected.contains(id) {
             self.copy_links(cx);
@@ -613,12 +557,10 @@ impl MainView {
         cx.notify();
     }
 
-    /// 右クリックのメニューの「貼り付け」。
     pub fn paste_here(&mut self, cx: &mut Context<Self>) {
         self.paste(cx);
     }
 
-    /// 同じ中身のタスクを、同じワークスペースにもう 1 つ作る。
     fn duplicate_targets(&mut self, cx: &mut Context<Self>) -> bool {
         let ids = self.targets();
         if ids.is_empty() {
@@ -636,14 +578,12 @@ impl MainView {
         });
         if let Some(last) = made {
             self.show_notice(format!("{} 件のタスクを複製しました。", ids.len()).into());
-            // 続けて名前を変えたり開いたりできるよう、できたタスクを選ぶ
             self.cursor = last;
             self.reveal_cursor(cx);
         }
         true
     }
 
-    /// いちばん新しい操作を元に戻す。`redo` なら、戻した操作をやり直す。相手がなければ `false`。
     pub fn undo(&mut self, redo: bool, cx: &mut Context<Self>) -> bool {
         let result = self.db.update(cx, |db, cx| {
             let result = if redo {
@@ -680,8 +620,6 @@ impl MainView {
         true
     }
 
-    /// クリップボードの中身からタスクを作る。タスクのリンクなら、そのタスクの写しを今の場所に作り、
-    /// ほかの文字なら、1 行を 1 つのタスクにする。
     fn paste(&mut self, cx: &mut Context<Self>) -> bool {
         if self.nav == Nav::Home {
             return false;
@@ -711,7 +649,6 @@ impl MainView {
         let workspace = self.add_target(cx);
         let self_today = self.today.clone();
         let made = self.write(cx, |store| {
-            // 先に全部の下書きを作り、1 つでも作れなければ何も足さない
             let mut drafts = Vec::new();
             for line in &lines {
                 let linked = match line.strip_prefix(malakt_core::tasklink::PREFIX) {
@@ -721,7 +658,6 @@ impl MainView {
                 drafts.push(match linked {
                     Some(task) => {
                         let mut draft = TaskDraft::from(&task);
-                        // 親のタスクは元の場所にあるので、写しは親なしで作る
                         draft.parent_id = None;
                         draft
                     }
@@ -736,7 +672,6 @@ impl MainView {
         });
         if let Some((count, last)) = made {
             self.show_notice(format!("{count} 件のタスクを追加しました。").into());
-            // 最後に足したものが見えるように、そのタスクのタブにする
             self.query.tab = last.as_ref().map_or(malakt_core::view::Tab::Open, |t| {
                 malakt_core::view::tab_of(t, self.self_id.as_deref())
             });
@@ -746,7 +681,6 @@ impl MainView {
         true
     }
 
-    /// 検索欄にフォーカスする。ホームには一覧がないので、すべてのタスクを開く。
     fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.nav == Nav::Home {
             self.go_here(Nav::All, cx);

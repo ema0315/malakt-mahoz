@@ -1,5 +1,3 @@
-//! 同期の判断のテスト。アプリの側はメモリの中の表で代わりをする。
-
 use std::collections::{BTreeMap, HashSet};
 
 use crate::memory::Memory;
@@ -13,14 +11,12 @@ fn zone() -> TimeZone {
 
 fn no_normalize(_: &mut Fields) {}
 
-/// アプリの代わり。タスクは key → 項目。
 #[derive(Default)]
 struct App {
     tasks: BTreeMap<String, Fields>,
     items: Vec<Item>,
     token: Option<String>,
     read_only: bool,
-    /// ほかのワークスペースへ移したタスク。
     moved: HashSet<String>,
     notices: Vec<String>,
     errors: Vec<String>,
@@ -130,7 +126,6 @@ fn local_tasks_are_sent_once() {
         .unwrap()
         .contains("SUMMARY:ために諸国民と"));
     assert_eq!(app.items.len(), 1);
-    // 何も変えなければ、何も送らない
     server.calls.clear();
     let out = app.sync(&mut server);
     assert_eq!(puts(&server), 0);
@@ -146,7 +141,6 @@ fn remote_tasks_come_in_and_changes_go_both_ways() {
     let (key, _) = app.task("子孫");
     let key = key.clone();
 
-    // サーバーで変わった → アプリに入る
     let ics = server
         .ics(&format!("{CAL}a.ics"))
         .unwrap()
@@ -155,7 +149,6 @@ fn remote_tasks_come_in_and_changes_go_both_ways() {
     app.sync(&mut server);
     assert_eq!(app.tasks[&key].summary, "法はかかる");
 
-    // アプリで変えた → サーバーへ。読まない項目は残る
     app.tasks.get_mut(&key).unwrap().priority = 1;
     app.sync(&mut server);
     let stored = server.ics(&format!("{CAL}a.ics")).unwrap();
@@ -172,7 +165,6 @@ fn different_fields_merge_and_the_same_field_takes_the_server() {
     app.sync(&mut server);
     let key = app.task("子孫").0.clone();
 
-    // サーバーでタイトル、アプリで優先度
     let ics = server
         .ics(&format!("{CAL}a.ics"))
         .unwrap()
@@ -188,7 +180,6 @@ fn different_fields_merge_and_the_same_field_takes_the_server() {
         .contains("PRIORITY:3"));
     assert!(app.notices.is_empty());
 
-    // 両方でタイトル → サーバーの値にして知らせる
     let ics = server
         .ics(&format!("{CAL}a.ics"))
         .unwrap()
@@ -211,13 +202,10 @@ fn server_deletions_come_in_and_app_deletions_stay_here() {
     app.sync(&mut server);
     assert_eq!(app.tasks.len(), 3);
 
-    // サーバーで消した（アプリは変えていない）→ アプリでも消える
     server.remove(&format!("{CAL}a.ics"));
-    // サーバーで消したが、アプリで変えていた → 作り直す
     server.remove(&format!("{CAL}b.ics"));
     let b = app.task("B").0.clone();
     app.tasks.get_mut(&b).unwrap().priority = 2;
-    // アプリで消した → サーバーには残る
     let c = app.task("C").0.clone();
     app.tasks.remove(&c);
     server.calls.clear();
@@ -261,7 +249,6 @@ fn tasks_deleted_here_do_not_come_back() {
             let k = app.task(title).0.clone();
             app.tasks.remove(&k);
         }
-        // 読み直しても、サーバーで変えられても、印が古くなっても、取り込まない
         app.sync(&mut server);
         server.edit(
             &format!("{CAL}a.ics"),
@@ -281,7 +268,6 @@ fn tasks_deleted_here_do_not_come_back() {
             "{delta}: {:?}",
             server.calls
         );
-        // サーバーで消したら、つながりも捨てる
         server.remove(&format!("{CAL}a.ics"));
         app.sync(&mut server);
         assert_eq!(app.items.len(), 1, "{delta}");
@@ -339,7 +325,6 @@ fn read_only_calendars_take_the_server() {
 
 #[test]
 fn server_side_rewrites_come_back_once() {
-    // 書いた中身を整え直し（説明の末尾にタスクの画面の URL を足す）、ETag を返さないサーバー
     fn add_link(ics: &str) -> String {
         ics.replace(
             "END:VTODO",
@@ -387,14 +372,12 @@ fn a_write_that_loses_the_race_merges_again() {
     app.sync(&mut server);
     let key = app.task("A").0.clone();
     app.tasks.get_mut(&key).unwrap().priority = 4;
-    // アプリが知らない間にサーバーで変わった（同期の印より後）
     let mut input = app.input();
     let ics = server
         .ics(&format!("{CAL}a.ics"))
         .unwrap()
         .replace("SUMMARY:A", "SUMMARY:A2");
     server.edit(&format!("{CAL}a.ics"), &ics);
-    // 変化を受け取らずに書く（印を新しくして、変化がないことにする）
     input.calendars[0].token = Some("999".into());
     let out = crate::sync(&mut server, &input);
     app.apply(&out);
@@ -413,14 +396,12 @@ fn a_reset_token_still_finds_deletions() {
     app.sync(&mut server);
     assert_eq!(app.tasks.len(), 2);
 
-    // 印が古くなって全部を読み直したとき、ないものはサーバーで消えたもの
     server.remove(&format!("{CAL}a.ics"));
     server.expired = true;
     app.sync(&mut server);
     assert!(!app.tasks.values().any(|f| f.summary == "A"));
     assert!(app.errors.is_empty(), "{:?}", app.errors);
 
-    // つなぎ直して印がないときも同じ
     server.expired = false;
     server.remove(&format!("{CAL}b.ics"));
     app.token = None;
@@ -447,7 +428,6 @@ fn assignees_merge_one_person_at_a_time_and_keep_this_app() {
         who("u:me", "", "R", false),
         who("u:epjomkef", "", "R", false),
     ]);
-    // このアプリ: 自分を外してヘイを足し、ytpzfk9sを A に。サーバー: 自分の名前、ytpzfk9sの名前と完了、ボブを足した
     let local = with(vec![
         who("u:epjomkef", "", "A", false),
         who("u:hey", "動し", "R", false),

@@ -1,13 +1,3 @@
-//! ウィンドウを常に最前面に表示する。どのウィンドウでも、上のバーの右クリックメニューで切り替える。
-//!
-//! 覚え方はウィンドウの種類で違う。タスクのウィンドウは、ほかの画面の状態と一緒に
-//! `session.windows` に残す（[`crate::session::WindowState::on_top`]）。ポモドーロ、AI bot、
-//! シェルのウィンドウは、種類ごとに [`SETTING`] に残し、次に開いたときに戻す。
-//! ブラウザの小さなウィンドウは、開いている間だけ覚える。
-//!
-//! MCP のサーバー（別のプロセス）は、切り替えたいことを [`ASK_PREFIX`] の設定に書く。
-//! アプリは外からの変更を見張っていて（`db::watch`）、書かれたらそのウィンドウに当てて消す。
-
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::notification::Notification;
@@ -16,21 +6,15 @@ use gpui_kit::{AnyWindowHandle, App, Global, Window, WindowId};
 use malakt_core::Store;
 use serde_json::{json, Map, Value};
 
-/// ポモドーロ、AI bot、シェルのウィンドウを最前面に出しておくか（種類の名前 → true / false）。
 pub const SETTING: &str = "window.on_top";
-/// MCP のサーバーからの切り替えの頼み。後ろに種類の名前が付き、中身は "1"（出す）か "0"（戻す）。
 pub const ASK_PREFIX: &str = "window.on_top.ask.";
 
-/// 最前面に出せるウィンドウの種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
-    /// タスクのウィンドウ。MCP からはメインのウィンドウ（最初に開いた 1 枚）
     Task,
     Pomodoro,
     Timer,
-    /// AI bot だけのウィンドウ
     Chat,
-    /// シェル（ターミナルとブラウザのタブ）だけのウィンドウ
     Shell,
 }
 
@@ -43,7 +27,6 @@ impl Kind {
         Kind::Shell,
     ];
 
-    /// API（api/app.tsp と api/mcp.tsp の OnTopWindow）で使う名前。
     pub fn key(self) -> &'static str {
         match self {
             Kind::Task => "task",
@@ -63,7 +46,6 @@ impl Kind {
             })
     }
 
-    /// 文の中で使う名前。
     pub fn label(self) -> &'static str {
         match self {
             Kind::Task => "タスクのウィンドウ",
@@ -75,7 +57,6 @@ impl Kind {
     }
 }
 
-/// 今、最前面に出しているウィンドウと、開いているウィンドウの種類。
 #[derive(Default)]
 pub(crate) struct Pinned {
     on: HashSet<WindowId>,
@@ -84,7 +65,6 @@ pub(crate) struct Pinned {
 
 impl Global for Pinned {}
 
-/// このウィンドウを最前面に出しているか。
 pub fn is_on(window: &Window, cx: &App) -> bool {
     is_on_id(window.window_handle().window_id(), cx)
 }
@@ -94,7 +74,6 @@ fn is_on_id(id: WindowId, cx: &App) -> bool {
         .is_some_and(|pinned| pinned.on.contains(&id))
 }
 
-/// 最前面に出す・戻す。OS のウィンドウを変えてから、覚える。OS が受け付けなかったら、何も変えずに理由を返す。
 pub fn set(window: &mut Window, on: bool, cx: &mut App) -> Result<(), String> {
     native(window, on)?;
     let id = window.window_handle().window_id();
@@ -105,18 +84,15 @@ pub fn set(window: &mut Window, on: bool, cx: &mut App) -> Result<(), String> {
         pinned.on.remove(&id);
     }
     let kind = pinned.kinds.get(&id).copied();
-    // ヘッダーのピンを出し直す
     window.refresh();
     match kind {
         Some(kind @ (Kind::Pomodoro | Kind::Timer | Kind::Chat | Kind::Shell)) => {
             remember(kind, on, cx)
         }
-        // タスクのウィンドウは、画面の状態と一緒に覚える（MainView::track_session）
         _ => Ok(()),
     }
 }
 
-/// メニューやピンのボタンから切り替える。できなかったら、そのウィンドウに知らせる。
 pub fn toggle(window: &mut Window, cx: &mut App) {
     let on = !is_on(window, cx);
     if let Err(error) = set(window, on, cx) {
@@ -124,7 +100,6 @@ pub fn toggle(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// 最前面に出しているときに、ヘッダーのウィンドウのボタンの左に出すピン。押すと解除する。
 pub(crate) fn pin(
     size: gpui_kit::component::Size,
     window: &Window,
@@ -152,10 +127,7 @@ fn fail(window: &mut Window, error: String, cx: &mut App) {
     window.push_notification(Notification::error(error).title("最前面の表示"), cx);
 }
 
-/// ウィンドウを開いたときに呼ぶ。種類を覚え、前に最前面に出していたなら、また出す。
-/// タスクのウィンドウは `on` に保存してあった値を渡す。ほかの種類は保存した値を読む。
 pub fn opened(handle: AnyWindowHandle, kind: Kind, on: Option<bool>, cx: &mut App) {
-    // ほかのプロセスのウィンドウと重なったときの順を決めるため、手前に出した時刻を覚えていく
     crate::far_drag::opened(handle, cx);
     cx.default_global::<Pinned>()
         .kinds
@@ -164,9 +136,7 @@ pub fn opened(handle: AnyWindowHandle, kind: Kind, on: Option<bool>, cx: &mut Ap
     if !on {
         return;
     }
-    // ウィンドウが画面に出てから当てる（X11 は、出ているウィンドウにしか頼めない）
     cx.defer(move |cx| {
-        // 開いてすぐ閉じたウィンドウなら、当てる先がない
         let _ = handle.update(cx, |_, window, cx| {
             if let Err(error) = set(window, true, cx) {
                 fail(window, error, cx);
@@ -175,7 +145,6 @@ pub fn opened(handle: AnyWindowHandle, kind: Kind, on: Option<bool>, cx: &mut Ap
     });
 }
 
-/// 保存してある、その種類のウィンドウを最前面に出すか。
 pub fn saved(kind: Kind, cx: &App) -> bool {
     stored(&crate::db::shared(cx).read(cx).store)
         .ok()
@@ -204,8 +173,6 @@ fn save_kind(store: &mut Store, kind: Kind, on: bool) -> Result<(), String> {
         })
 }
 
-/// データベースに残してある、種類ごとの最前面の表示。タスクはメインのウィンドウのもの。
-/// MCP の `get_on_top` が使う。
 pub fn stored(store: &Store) -> Result<Map<String, Value>, String> {
     let core = |e: malakt_core::Error| e.to_string();
     let mut all: Map<String, Value> = store
@@ -231,7 +198,6 @@ pub fn stored(store: &Store) -> Result<Map<String, Value>, String> {
     Ok(out)
 }
 
-/// MCP のサーバーから、切り替えを頼む。アプリが 2 秒以内に読んで当てる。
 pub fn ask(store: &mut Store, kind: Kind, on: bool) -> Result<(), String> {
     store
         .set_setting(
@@ -241,7 +207,6 @@ pub fn ask(store: &mut Store, kind: Kind, on: bool) -> Result<(), String> {
         .map_err(|e| format!("{}の切り替えを頼めませんでした: {e}", kind.label()))
 }
 
-/// 開いている、その種類のウィンドウ。タスクはメインのウィンドウ。
 pub fn find(kind: Kind, cx: &App) -> Option<AnyWindowHandle> {
     let open = cx.windows();
     let handle = match kind {
@@ -260,7 +225,6 @@ pub fn find(kind: Kind, cx: &App) -> Option<AnyWindowHandle> {
     handle.filter(|h| open.contains(h))
 }
 
-/// 種類のウィンドウを切り替える。開いていないウィンドウは、次に開いたときのために覚える。
 pub fn set_kind(
     kind: Kind,
     target: Option<AnyWindowHandle>,
@@ -276,8 +240,6 @@ pub fn set_kind(
     }
 }
 
-/// 種類ごとの今の状態（AI の get_screen）。`task` は操作しているタスクのウィンドウの状態。
-/// 開いていないウィンドウは、次に開いたときの状態。
 pub fn states(task: bool, cx: &App) -> Value {
     let mut out = Map::new();
     for kind in Kind::ALL {
@@ -291,7 +253,6 @@ pub fn states(task: bool, cx: &App) -> Value {
     Value::Object(out)
 }
 
-/// MCP のサーバーからの頼みを読んで当てる。外からの変更があったときに呼ぶ。
 pub fn answer_asks(cx: &mut App) {
     let mut asks = Vec::new();
     let result = crate::db::shared(cx).update(cx, |db, _| {
@@ -319,20 +280,16 @@ pub fn answer_asks(cx: &mut App) {
     if failed.is_empty() {
         return;
     }
-    // 知らせる先は、メインのウィンドウ
     if let Some(main) = crate::session::main_window(cx) {
         let text = failed.join("\n");
-        // メインを閉じたあとなら、知らせる先がない
         let _ = main.update(cx, |_, window, cx| fail(window, text, cx));
     }
 }
 
-/// OS のウィンドウを、最前面に出す・戻す。
 fn native(window: &Window, on: bool) -> Result<(), String> {
     use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle};
     let raw = match HasWindowHandle::window_handle(window) {
         Ok(handle) => handle.as_raw(),
-        // テストのウィンドウは、OS のウィンドウを持たない
         Err(HandleError::NotSupported) => return Ok(()),
         Err(e) => return Err(format!("ウィンドウの番号を読めませんでした: {e}")),
     };
@@ -360,7 +317,6 @@ fn windows(hwnd: isize, on: bool) -> Result<(), String> {
         SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     };
     let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
-    // SAFETY: `hwnd` は、このウィンドウが開いている間ずっと生きている。メインスレッドで呼ぶ
     unsafe {
         SetWindowPos(
             HWND(hwnd as *mut core::ffi::c_void),
@@ -377,11 +333,9 @@ fn windows(hwnd: isize, on: bool) -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 fn macos(view: *mut core::ffi::c_void, on: bool) -> Result<(), String> {
-    /// NSNormalWindowLevel と NSFloatingWindowLevel。
     const NORMAL: isize = 0;
     const FLOATING: isize = 3;
     let view = view.cast::<objc2::runtime::AnyObject>();
-    // SAFETY: `view` は、このウィンドウが開いている間ずっと生きている NSView。メインスレッドで呼ぶ
     unsafe {
         let native: *mut objc2::runtime::AnyObject = objc2::msg_send![view, window];
         if native.is_null() {
@@ -395,7 +349,6 @@ fn macos(view: *mut core::ffi::c_void, on: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// X11 では、ウィンドウマネージャーに `_NET_WM_STATE_ABOVE` を頼む（EWMH）。
 #[cfg(target_os = "linux")]
 fn x11(window: u32, on: bool) -> Result<(), String> {
     use x11rb::connection::Connection;
@@ -414,7 +367,6 @@ fn x11(window: u32, on: bool) -> Result<(), String> {
     };
     let state = atom(b"_NET_WM_STATE")?;
     let above = atom(b"_NET_WM_STATE_ABOVE")?;
-    // 1 = 足す、0 = 外す。最後の 1 は、ふつうのアプリからの頼み
     let event = ClientMessageEvent::new(32, window, state, [u32::from(on), above, 0, 1, 0]);
     conn.send_event(
         false,

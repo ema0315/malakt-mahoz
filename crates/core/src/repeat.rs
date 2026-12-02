@@ -1,15 +1,3 @@
-//! 繰り返すタスク（定期実行）。
-//!
-//! 繰り返しは 1 つのタスク（いちばん新しい回）に付く。次の回の時刻が来ると、そのタスクを写した
-//! 新しいタスクを作り、繰り返しを新しいほうへ移す。開始日と期限は、回の日付に合わせてずらす。
-//! アプリが動いていなかった間の回は、いちばん新しい 1 回だけを作る（溜めない）。
-//! AI への指示があれば、作った回を AI の待ち行列に入れる。アプリの AI が実行し、結果をタスクに
-//! コメントする。繰り返しを付けたタスクは今の回なので、その日が回の日で、時刻がまだなら、
-//! その時刻に今のタスクで AI が実行する（タスクは写さない）。
-//!
-//! 繰り返しの設定（`task_repeats`）は元に戻せる。最後に作った回（`repeat_last`）と AI の待ち行列
-//! （`repeat_ai`）は元に戻す相手にしない。元に戻しても、同じ回をもう一度作らない。
-
 use std::collections::HashSet;
 
 use chrono::{Datelike, Duration, Months, NaiveDate};
@@ -21,18 +9,12 @@ use crate::model::*;
 use crate::store::{insert_change, insert_task, record_created, touch};
 use crate::{Error, Result, Store};
 
-/// 間隔の数の上限（99 日ごと、99 週間ごと…）。
 pub const MAX_EVERY: u32 = 99;
-/// AI への指示の長さ（文字）。
 pub const MAX_AI_CHARS: usize = 4000;
-/// 1 回に写すサブタスクの数。
 pub const MAX_COPIED_SUBTASKS: usize = 10_000;
-/// AI の待ち行列（失敗したものを含む）に残す数。超えたら古いものから消す。
 pub const MAX_AI_QUEUE: usize = 50;
-/// 次の回を探す日数。99 年ごとでも見つかる長さ。
 const SEARCH_DAYS: i64 = 366 * 100;
 
-/// 変更履歴の項目の名前。
 pub const FIELD: &str = "repeat";
 pub const AI_FIELD: &str = "repeat_ai";
 
@@ -61,7 +43,6 @@ impl Unit {
         Self::ALL.into_iter().find(|u| u.as_str() == s)
     }
 
-    /// 「2 日ごと」の「日」。
     pub fn label(self) -> &'static str {
         match self {
             Unit::Day => "日",
@@ -71,7 +52,6 @@ impl Unit {
         }
     }
 
-    /// 間隔のメニューに出す数。
     pub fn choices(self) -> &'static [u32] {
         match self {
             Unit::Day => &[1, 2, 3, 4, 5, 6, 7, 10, 14],
@@ -82,24 +62,17 @@ impl Unit {
     }
 }
 
-/// 曜日の名前。0 が月曜。
 pub const WEEKDAYS: [&str; 7] = ["月", "火", "水", "木", "金", "土", "日"];
-/// 平日（月〜金）。
 pub const WORKDAYS: [u8; 5] = [0, 1, 2, 3, 4];
 
-/// いつ繰り返すか。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     pub unit: Unit,
-    /// 何日・何週間・何か月・何年ごとか。
     #[serde(default = "one")]
     pub every: u32,
-    /// 毎週のときの曜日（0 = 月 … 6 = 日）。小さい順。
     #[serde(default)]
     pub weekdays: Vec<u8>,
-    /// 数え始めの日（`YYYY-MM-DD`）。毎月・毎年の日付と、2 週間ごとなどの数え始めになる。
     pub from: String,
-    /// 次の回を作る時刻（`HH:MM`）。`None` は 0:00（日付が変わったとき）。
     #[serde(default)]
     pub time: Option<String>,
 }
@@ -120,7 +93,6 @@ fn weekday(d: NaiveDate) -> u8 {
     d.weekday().num_days_from_monday() as u8
 }
 
-/// 「9:00」。時の頭の 0 は付けない。
 fn time_label(time: &str) -> String {
     time.strip_prefix('0')
         .filter(|rest| rest.len() == 4)
@@ -129,7 +101,6 @@ fn time_label(time: &str) -> String {
 }
 
 impl Rule {
-    /// 起点の日から作る、よく使う形。
     pub fn daily(from: &str) -> Self {
         Self::of(Unit::Day, from)
     }
@@ -153,7 +124,6 @@ impl Rule {
         Self::of(Unit::Year, from)
     }
 
-    /// 間隔 1、曜日は起点の曜日。
     pub fn of(unit: Unit, from: &str) -> Self {
         let weekdays = match (unit, date(from)) {
             (Unit::Week, Some(d)) => vec![weekday(d)],
@@ -168,7 +138,6 @@ impl Rule {
         }
     }
 
-    /// 単位を変える。間隔・曜日・時刻は、変えた先で使えるものだけ残す。
     pub fn with_unit(&self, unit: Unit) -> Self {
         let mut rule = Rule {
             time: self.time.clone(),
@@ -181,7 +150,6 @@ impl Rule {
         rule
     }
 
-    /// 正しい形にそろえる。正しくなければエラー。
     pub fn clean(&self) -> Result<Rule> {
         let from = date(&self.from).ok_or_else(|| {
             Error::Invalid(format!("繰り返しの起点が正しくありません: {}", self.from))
@@ -223,7 +191,6 @@ impl Rule {
         })
     }
 
-    /// その日が回の日か。
     pub fn occurs(&self, d: NaiveDate) -> bool {
         let Some(from) = date(&self.from) else {
             return false;
@@ -250,13 +217,11 @@ impl Rule {
                 if months % step != 0 {
                     return false;
                 }
-                // 起点が 31 日なら、短い月は月末
                 from.checked_add_months(Months::new(months as u32)) == Some(d)
             }
         }
     }
 
-    /// `d` より後の、最初の回の日。
     pub fn next_after(&self, d: NaiveDate) -> Option<NaiveDate> {
         let mut day = d;
         for _ in 0..SEARCH_DAYS {
@@ -268,22 +233,18 @@ impl Rule {
         None
     }
 
-    /// その日の回を作る時刻（`YYYY-MM-DD HH:MM`）。
     pub fn when(&self, d: NaiveDate) -> String {
         format!("{} {}", ymd(d), self.time.as_deref().unwrap_or("00:00"))
     }
 
-    /// `at` より後で、作る時刻が `now` より後の、最初の回。
     pub fn upcoming(&self, at: NaiveDate, now: &str) -> Option<NaiveDate> {
         let mut d = self.next_after(at)?;
-        // 今日の、もう過ぎた時刻の回は飛ばす（設定したとたんに回を作らない）
         while self.when(d).as_str() <= now {
             d = self.next_after(d)?;
         }
         Some(d)
     }
 
-    /// 曜日の並び（「月・木」）。
     fn weekday_names(&self) -> String {
         self.weekdays
             .iter()
@@ -293,7 +254,6 @@ impl Rule {
             .join("・")
     }
 
-    /// 画面に出す名前（「毎週 月」「2 週間ごと 月・木」「毎月 20 日 9:00」）。
     pub fn label(&self) -> String {
         let from = date(&self.from);
         let every = self.every;
@@ -328,7 +288,6 @@ impl Rule {
     }
 }
 
-/// 次に作る時刻の短い表示（「12/8（月）9:00」）。
 pub fn next_label(next_at: &str) -> String {
     let Some(d) = date(date_of(next_at)) else {
         return next_at.to_owned();
@@ -345,35 +304,27 @@ pub fn next_label(next_at: &str) -> String {
     text
 }
 
-/// タスクに付けた繰り返し。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Repeat {
     pub id: Id,
-    /// 今の回（いちばん新しく作られたタスク）。次の回はこのタスクを写して作る。
     pub task_id: Id,
     pub rule: Rule,
-    /// 回を作ったときに AI に頼むこと。空なら頼まない。
     #[serde(default)]
     pub ai: String,
-    /// 今の回の日（`YYYY-MM-DD`）。次の回の開始日と期限は、ここからの日数でずらす。
     pub at: String,
-    /// 次の回を作る時刻（`YYYY-MM-DD HH:MM`）。
     pub next_at: String,
     pub created_at: i64,
     pub updated_at: i64,
 }
 
-/// AI の待ち行列の 1 件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiJob {
     pub task_id: Id,
     pub title: String,
     pub prompt: String,
-    /// 実行中か、前に失敗した・止めた（もう一度頼まれるまで実行しない）。
     pub failed: bool,
 }
 
-/// タスクの、回の日にする日。開始日、なければ期限、どちらもなければ今日。
 pub fn anchor(task: &Task, today: &str) -> String {
     task.start
         .as_deref()
@@ -383,9 +334,6 @@ pub fn anchor(task: &Task, today: &str) -> String {
         .to_owned()
 }
 
-/// 次に時刻が来る回の日。`at` は今の回（繰り返しが付いているタスク）の日。
-/// AI への指示があり、今の回の時刻がまだなら、今の回（その時刻に、今のタスクで AI が実行する）。
-/// それ以外は、`at` より後で、時刻が `now` より後の最初の回。
 fn next_round(rule: &Rule, at: NaiveDate, now: &str, ai: bool) -> Option<NaiveDate> {
     if ai && rule.occurs(at) && rule.when(at).as_str() > now {
         return Some(at);
@@ -393,7 +341,6 @@ fn next_round(rule: &Rule, at: NaiveDate, now: &str, ai: bool) -> Option<NaiveDa
     rule.upcoming(at, now)
 }
 
-/// 期限や開始を日数でずらす。時刻はそのまま。
 fn shift(when: &str, days: i64) -> String {
     let Some(d) = date(date_of(when)) else {
         return when.to_owned();
@@ -444,7 +391,6 @@ pub(crate) fn save(conn: &Connection, r: &Repeat) -> rusqlite::Result<usize> {
     ])
 }
 
-/// 取り込んだ繰り返しを確かめる。
 pub fn clean_repeat(r: &Repeat) -> Result<Repeat> {
     let bad = || Error::Invalid(format!("タスク {} の繰り返しが正しくありません", r.task_id));
     if r.id.is_empty()
@@ -472,7 +418,6 @@ pub(crate) fn clean_ai(text: &str) -> Result<String> {
 }
 
 impl Store {
-    /// そのタスクに付いている繰り返し。
     pub fn repeat(&self, task_id: &str) -> Result<Option<Repeat>> {
         Ok(self
             .conn
@@ -483,7 +428,6 @@ impl Store {
             .optional()?)
     }
 
-    /// 繰り返しが付いているタスク。一覧に印を出すのに使う。
     pub fn repeating_task_ids(&self) -> Result<HashSet<Id>> {
         let mut stmt = self
             .conn
@@ -500,8 +444,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// 繰り返しを付ける・変える。`None` で外す。`now` は今の日時（`YYYY-MM-DD HH:MM`）。
-    /// 付けたとたんに回は作らない。次の回は、作る時刻が `now` より後の最初の回。
     pub fn set_repeat(
         &mut self,
         task_id: &str,
@@ -570,8 +512,6 @@ impl Store {
         Ok(saved)
     }
 
-    /// 回を作ったときに AI に頼むことを変える。空にすると頼まない。
-    /// `now` は今の日時（`YYYY-MM-DD HH:MM`）。
     pub fn set_repeat_ai(&mut self, task_id: &str, text: &str, now: &str) -> Result<Repeat> {
         let text = clean_ai(text)?;
         let mut repeat = self
@@ -581,7 +521,6 @@ impl Store {
             return Ok(repeat);
         }
         let old = std::mem::replace(&mut repeat.ai, text);
-        // 指示を付けた・外したときは、今の回で実行するかが変わる
         if old.is_empty() != repeat.ai.is_empty() {
             if let Some(next) = date(&repeat.at)
                 .and_then(|at| next_round(&repeat.rule, at, now, !repeat.ai.is_empty()))
@@ -601,10 +540,6 @@ impl Store {
         Ok(repeat)
     }
 
-    /// 作る時刻が来た回を作る。作ったタスク（今のタスクがその回なら、AI の待ち行列に入れた
-    /// 今のタスク）の ID を返す。`now` は今の日時（`YYYY-MM-DD HH:MM`）。
-    /// 1 つの繰り返しにつき、作るのは 1 回分だけ（時刻が過ぎた回がいくつもあれば、いちばん新しいもの）。
-    /// 作った回は元に戻す相手にしない。
     pub fn sweep_repeats(&mut self, now: &str) -> Result<Vec<Id>> {
         let due: Vec<Repeat> = self
             .conn
@@ -616,7 +551,6 @@ impl Store {
         if due.is_empty() {
             return Ok(Vec::new());
         }
-        // 前の変更（AI が変えた分など）は、その前の段にする
         self.undo_mark()?;
         let mut made = Vec::new();
         for repeat in due {
@@ -628,10 +562,8 @@ impl Store {
         Ok(made)
     }
 
-    /// 1 つの繰り返しの次の回を作る。同じ回をもう作っていれば、次の時刻だけを進める。
     fn make_next(&mut self, mut repeat: Repeat, now: &str) -> Result<Option<Id>> {
         let rule = &repeat.rule;
-        // 時刻が過ぎた回のうち、いちばん新しいもの
         let Some(mut day) = date(date_of(&repeat.next_at)) else {
             return Err(Error::Invalid(format!(
                 "繰り返しの次の時刻が正しくありません: {}",
@@ -654,7 +586,6 @@ impl Store {
             .as_deref()
             .is_some_and(|last| last >= ymd(day).as_str());
         let holder = self.task(&repeat.task_id)?;
-        // 今のタスクがその回なら、写さない。AI への指示だけを今のタスクで実行する
         let own_round = ymd(day) == repeat.at;
         let subtasks = if made_already || own_round {
             Vec::new()
@@ -713,7 +644,6 @@ impl Store {
                 repeat.updated_at = now_ms;
                 save(&tx, &repeat)?;
             }
-            // 次の回がない（ずっと先）なら、繰り返しは終わり
             None => {
                 tx.execute("DELETE FROM task_repeats WHERE id = ?1", params![repeat.id])?;
             }
@@ -722,10 +652,8 @@ impl Store {
         Ok(made)
     }
 
-    /// AI の待ち行列。古い順。
     pub fn repeat_ai_jobs(&self) -> Result<Vec<AiJob>> {
         let mut stmt = self.conn.prepare_cached(
-            // 待ち行列から先に読む（CROSS JOIN は並べ替えられない。空の行列のためにタスクを全部読まない）
             "SELECT q.task_id, t.title, q.prompt, q.failed FROM repeat_ai q \
              CROSS JOIN tasks t ON t.id = q.task_id ORDER BY q.created_at, q.task_id",
         )?;
@@ -740,9 +668,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// 待ち行列から、失敗していない 1 件を取り出す。行列には失敗の印を付けて残し、
-    /// 終わったら [`Store::finish_repeat_ai`] で消す。途中で止めたり、アプリが落ちたりしても、
-    /// 指示はなくならず、やり直せる。
     pub fn take_repeat_ai(&mut self) -> Result<Option<AiJob>> {
         let Some(job) = self.repeat_ai_jobs()?.into_iter().find(|j| !j.failed) else {
             return Ok(None);
@@ -754,21 +679,18 @@ impl Store {
         Ok(Some(job))
     }
 
-    /// 最後まで実行できた指示を、待ち行列から消す。
     pub fn finish_repeat_ai(&mut self, task_id: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM repeat_ai WHERE task_id = ?1", params![task_id])?;
         Ok(())
     }
 
-    /// 失敗した実行を、行列に戻す。もう一度頼まれるまで実行しない。
     pub fn fail_repeat_ai(&mut self, task_id: &str, prompt: &str) -> Result<()> {
         let exists: bool = self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?1)",
             params![task_id],
             |r| r.get(0),
         )?;
-        // 消えたタスクの分は、やり直す先がない
         if exists {
             self.conn.execute(
                 "INSERT OR REPLACE INTO repeat_ai(task_id, prompt, failed, created_at) \
@@ -780,7 +702,6 @@ impl Store {
         Ok(())
     }
 
-    /// 失敗した実行を、もう一度実行する。行列になければ `false`。
     pub fn retry_repeat_ai(&mut self, task_id: &str) -> Result<bool> {
         Ok(self.conn.execute(
             "UPDATE repeat_ai SET failed = 0 WHERE task_id = ?1",
@@ -798,7 +719,6 @@ pub(crate) fn trim_ai_queue(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// タスクを写す。状態は未着手に戻し、開始日と期限を `days` 日ずらす。`parent` は写した親。
 fn copy_task(
     conn: &Connection,
     from: &Task,
@@ -843,7 +763,6 @@ fn copy_task(
     };
     insert_task(conn, &task)?;
     record_created(conn, &task, &Actor::Repeat)?;
-    // タスクごとの、期限をいつ知らせるかの上書きも写す
     conn.prepare_cached(
         "INSERT INTO task_alerts(task_id, timed, date) \
          SELECT ?1, timed, date FROM task_alerts WHERE task_id = ?2",
@@ -890,17 +809,14 @@ mod tests {
             next(&r, "2026-11-27", 3),
             ["2026-11-30", "2026-12-03", "2026-12-06"]
         );
-        // 起点より前は回にならない
         assert_eq!(next(&r, "2026-11-01", 1), ["2026-11-27"]);
 
-        // 2026-11-30 は月曜。2 週間ごとの月・木
         let r = rule(Unit::Week, 2, &[3, 0], "2026-11-30");
         assert_eq!(r.weekdays, [0, 3]);
         assert_eq!(
             next(&r, "2026-11-29", 4),
             ["2026-11-30", "2026-12-03", "2026-12-14", "2026-12-17"]
         );
-        // 曜日を決めなければ、起点の曜日
         let r = rule(Unit::Week, 1, &[], "2026-11-27");
         assert_eq!(r.weekdays, [4]);
         assert_eq!(next(&r, "2026-11-27", 2), ["2026-12-04", "2026-12-11"]);
@@ -915,7 +831,6 @@ mod tests {
         );
         let r = rule(Unit::Month, 3, &[], "2026-11-20");
         assert_eq!(next(&r, "2026-11-20", 2), ["2027-02-20", "2027-05-20"]);
-        // うるう年の 2/29 は、ほかの年は 2/28
         let r = rule(Unit::Year, 1, &[], "2028-02-29");
         assert_eq!(next(&r, "2028-02-29", 2), ["2029-02-28", "2030-02-28"]);
         let r = rule(Unit::Year, 2, &[], "2026-11-27");
@@ -970,7 +885,6 @@ mod tests {
             time: Some("25:00".into()),
             ..Rule::daily("2026-11-27")
         }));
-        // 毎週でないときの曜日は捨てる
         let r = Rule {
             weekdays: vec![1],
             ..Rule::daily("2026-11-27")
@@ -1003,7 +917,6 @@ mod tests {
         store_with(TaskDraft {
             title: "は平和を維持し".into(),
             description: "この憲法を".into(),
-            // 2026-11-30 は月曜
             start: Some("2026-11-30 09:00".into()),
             due: Some("2026-11-30 10:00".into()),
             priority: 1,
@@ -1024,13 +937,11 @@ mod tests {
             )
             .unwrap()
             .unwrap();
-        // 今の回は 11/30。次は 12/7 の 0:00
         assert_eq!(
             (r.at.as_str(), r.next_at.as_str()),
             ("2026-11-30", "2026-12-07 00:00")
         );
         assert!(store.sweep_repeats("2026-12-06 23:59").unwrap().is_empty());
-        // 履歴に残る
         let changes = store.changes(&task.id).unwrap();
         let last = changes.last().unwrap();
         assert_eq!(
@@ -1041,7 +952,6 @@ mod tests {
             ),
             (FIELD, "", "毎週 月")
         );
-        // 外すと消える
         assert!(store
             .set_repeat(&task.id, None, "2026-11-27 12:00")
             .unwrap()
@@ -1055,7 +965,6 @@ mod tests {
 
     #[test]
     fn an_old_task_does_not_make_a_copy_right_away() {
-        // 3 週間前が期限のタスクに付けても、今日より前の回は作らない
         let (mut store, task) = store_with(TaskDraft {
             title: "人間".into(),
             due: Some("2026-11-06".into()),
@@ -1073,7 +982,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(r.next_at, "2026-11-27 18:00");
-        // 時刻を過ぎていれば明日
         let (mut store, task) = store_with(TaskDraft {
             title: "人間".into(),
             ..Default::default()
@@ -1136,11 +1044,9 @@ mod tests {
         assert_eq!(copy.assignee_ids, [me.clone()]);
         assert!(!copy.is_done_by(&me));
         assert_eq!(copy.created_by, Actor::Repeat);
-        // サブタスクも写す
         let subs = store.subtasks(&copy.id).unwrap();
         assert_eq!(subs.len(), 1);
         assert_eq!(subs[0].title, "令及び詔勅を");
-        // 繰り返しは新しい回へ移る
         assert!(store.repeat(&task.id).unwrap().is_none());
         let r = store.repeat(&copy.id).unwrap().unwrap();
         assert_eq!(
@@ -1148,13 +1054,10 @@ mod tests {
             ("2026-12-07", "2026-12-14 08:00")
         );
         assert_eq!(r.ai, "安全と生存を保持しようと決意したわれ");
-        // AI の待ち行列に入る
         let jobs = store.repeat_ai_jobs().unwrap();
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].task_id, copy.id);
-        // 同じ時刻では、もう作らない
         assert!(store.sweep_repeats("2026-12-07 08:01").unwrap().is_empty());
-        // 元のタスクはそのまま
         assert_eq!(store.task(&task.id).unwrap().status, Status::Completed);
     }
 
@@ -1168,7 +1071,6 @@ mod tests {
                 "2026-11-27 12:00",
             )
             .unwrap();
-        // 3 週間アプリを開いていなかった
         let made = store.sweep_repeats("2026-12-23 10:00").unwrap();
         assert_eq!(made.len(), 1);
         let copy = store.task(&made[0]).unwrap();
@@ -1195,10 +1097,8 @@ mod tests {
         store.undo_mark().unwrap();
         let made = store.sweep_repeats("2026-12-07 00:00").unwrap();
         assert_eq!(made.len(), 1);
-        // 作った回は戻す相手にならない。戻すのは AI の指示の変更
         assert!(store.undo().unwrap());
         assert!(store.task(&made[0]).is_ok());
-        // 繰り返しが前の回に戻っても、同じ回はもう作らない
         assert!(store.sweep_repeats("2026-12-07 00:01").unwrap().is_empty());
         let open = store
             .tasks(Scope::All, &TaskFilter::default())
@@ -1247,12 +1147,10 @@ mod tests {
             (made[0].as_str(), "下書き")
         );
         assert!(store.take_repeat_ai().unwrap().is_none());
-        // 実行している間も行列に残る。途中で止まったら、そのままやり直せる
         assert!(store.repeat_ai_jobs().unwrap()[0].failed);
         assert!(store.retry_repeat_ai(&job.task_id).unwrap());
         let job = store.take_repeat_ai().unwrap().unwrap();
         store.fail_repeat_ai(&job.task_id, &job.prompt).unwrap();
-        // 失敗したものは、頼まれるまで取り出さない
         assert!(store.take_repeat_ai().unwrap().is_none());
         assert!(store.repeat_ai_jobs().unwrap()[0].failed);
         assert!(store.retry_repeat_ai(&job.task_id).unwrap());
@@ -1260,12 +1158,10 @@ mod tests {
             store.take_repeat_ai().unwrap().unwrap().task_id,
             job.task_id
         );
-        // 最後まで実行できたら消える
         store.finish_repeat_ai(&job.task_id).unwrap();
         assert!(store.repeat_ai_jobs().unwrap().is_empty());
         assert!(!store.retry_repeat_ai(&job.task_id).unwrap());
         store.fail_repeat_ai(&job.task_id, &job.prompt).unwrap();
-        // 消えたタスクの分は戻さない
         store.delete_task(&job.task_id).unwrap();
         store.fail_repeat_ai(&job.task_id, "下書き").unwrap();
         assert!(store.repeat_ai_jobs().unwrap().is_empty());
@@ -1353,7 +1249,6 @@ mod tests {
 
     #[test]
     fn 二週間ごとは起点の週から数える() {
-        // 2026-11-25 は水曜
         let r = rule(Unit::Week, 2, &[0, 2], "2026-11-25");
         let on: Vec<&str> = [
             "2026-11-25",
@@ -1379,7 +1274,6 @@ mod tests {
         r.time = None;
         assert_eq!(r.when(d("2026-11-25")), "2026-11-25 00:00");
         r.time = Some("09:00".into());
-        // 作る時刻ちょうどは、もう過ぎたものとして次の日にする
         assert_eq!(
             r.upcoming(d("2026-11-24"), "2026-11-25 09:00"),
             Some(d("2026-11-26"))
@@ -1412,7 +1306,6 @@ mod tests {
         assert!(clean_repeat(&with(|r| r.task_id.clear())).is_err());
         assert!(clean_repeat(&with(|r| r.at = "2026-13-01".into())).is_err());
         assert!(clean_repeat(&with(|r| r.next_at = "あした".into())).is_err());
-        // 規則と AI への指示は整えて返す
         let dirty = with(|r| r.ai = "  下書き \n".into());
         let cleaned = clean_repeat(&dirty).unwrap();
         assert_eq!(cleaned.ai, "下書き");
@@ -1476,7 +1369,6 @@ mod tests {
         assert!(store
             .set_repeat(&extra.id, Some(&Rule::weekly("2026-11-30")), now)
             .is_ok());
-        // すでに付いているものは、変えられるし外せる
         assert!(store
             .set_repeat(&ids[0], Some(&Rule::daily("2026-11-30")), now)
             .is_ok());
@@ -1517,7 +1409,6 @@ mod tests {
 
     #[test]
     fn 七週間ごとは起点の週から七週あけて回になる() {
-        // 2026-11-23 は月曜
         let r = rule(Unit::Week, 7, &[0], "2026-11-23");
         assert!(r.occurs(d("2026-11-23")));
         assert!(!r.occurs(d("2026-11-30")));
@@ -1551,15 +1442,12 @@ mod own_round_tests {
             .unwrap()
     }
 
-    /// 月曜の 12:50 に「毎週 月 15:00」と AI への指示を付けると、今日の 15:00 に今のタスクで
-    /// AI が実行する。タスクは写さず、次の回は 12/7。
     #[test]
     fn ai_runs_on_the_current_task_when_todays_time_has_not_passed() {
         let mut store = Store::open_in_memory().unwrap();
         let t = task(&mut store);
         let now = "2026-11-30 12:50";
         let r = store.set_repeat(&t.id, Some(&monday_15()), now).unwrap();
-        // 指示がないうちは、今日は何もしないので次の週
         assert_eq!(r.unwrap().next_at, "2026-12-07 15:00");
         let r = store.set_repeat_ai(&t.id, "まとめを書く", now).unwrap();
         assert_eq!(r.next_at, "2026-11-30 15:00");
@@ -1579,14 +1467,12 @@ mod own_round_tests {
                 .len(),
             1
         );
-        // 同じ回はもう実行しない。次の週は、タスクを写して作る
         assert!(store.sweep_repeats("2026-11-30 15:01").unwrap().is_empty());
         let made = store.sweep_repeats("2026-12-07 15:00").unwrap();
         assert_eq!(made.len(), 1);
         assert_ne!(made[0], t.id);
     }
 
-    /// 指示を先に付けてあれば、決まりを変えたときにも今日の回になる。指示を外すと次の週に戻る。
     #[test]
     fn changing_the_rule_or_the_instruction_moves_the_next_round() {
         let mut store = Store::open_in_memory().unwrap();
@@ -1596,7 +1482,6 @@ mod own_round_tests {
             .set_repeat(&t.id, Some(&Rule::weekly("2026-11-30")), now)
             .unwrap();
         store.set_repeat_ai(&t.id, "まとめを書く", now).unwrap();
-        // 0:00 の回はもう過ぎている
         assert_eq!(
             store.repeat(&t.id).unwrap().unwrap().next_at,
             "2026-12-07 00:00"
@@ -1605,14 +1490,12 @@ mod own_round_tests {
         assert_eq!(r.unwrap().next_at, "2026-11-30 15:00");
         let r = store.set_repeat_ai(&t.id, "", now).unwrap();
         assert_eq!(r.next_at, "2026-12-07 15:00");
-        // 15:00 を過ぎてから付けたら、次の週
         let r = store
             .set_repeat_ai(&t.id, "書く", "2026-11-30 15:00")
             .unwrap();
         assert_eq!(r.next_at, "2026-12-07 15:00");
     }
 
-    /// 繰り返しが作った回（今の回）で時刻を後ろへ変えても、同じ回を二度実行しない。
     #[test]
     fn a_round_made_by_the_sweep_is_not_run_twice() {
         let mut store = Store::open_in_memory().unwrap();

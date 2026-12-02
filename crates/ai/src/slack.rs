@@ -1,32 +1,21 @@
-//! Slack のリンクの検出と、中身を取りに行くコマンド。
-//! Slack CLI の `api` コマンドで `conversations.replies` を呼ぶ。トークンは CLI が
-//! 環境変数（`SLACK_USER_TOKEN` など）から読むので、このアプリは持たない。
-
 use serde_json::Value;
 
 use crate::shell::Spec;
 
-/// 1 回のメッセージで取りに行くリンクの上限。
 pub const MAX_LINKS: usize = 5;
 
-/// 1 つのスレッドで受け取るメッセージの数。
 const LIMIT: usize = 100;
 
 const SCHEME: &str = "https://";
 const DOMAIN: &str = ".slack.com";
 
-/// WSL の中で動かすコマンドを入れる環境変数。引数にすると、`wsl.exe` を通る間に引用符が崩れる。
 const ENV_RUN: &str = "MALAKT_MAHOZ_RUN";
 
-/// Slack のメッセージへのリンク。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
-    /// `example.slack.com` のような、ワークスペースの名前
     pub host: String,
     pub channel: String,
-    /// メッセージの時刻（`1700000000.123456`）
     pub ts: String,
-    /// 返信へのリンクなら、スレッドの最初のメッセージの時刻
     pub thread_ts: Option<String>,
 }
 
@@ -38,7 +27,6 @@ fn is_ts(s: &str) -> bool {
     digits(secs) && digits(micros) && micros.len() == 6
 }
 
-/// Slack のリンク 1 つを読む。メッセージへのリンクでなければ `None`。
 pub fn parse_link(url: &str) -> Option<Link> {
     let rest = url.strip_prefix(SCHEME)?;
     let (rest, _) = rest.split_once('#').unwrap_or((rest, ""));
@@ -66,7 +54,6 @@ pub fn parse_link(url: &str) -> Option<Link> {
     {
         return None;
     }
-    // `p1700000000123456` は、時刻の小数点を抜いたもの
     let stamp = parts.next()?.strip_prefix('p')?;
     if stamp.len() <= 6 || !stamp.chars().all(|c| c.is_ascii_digit()) {
         return None;
@@ -86,13 +73,11 @@ pub fn parse_link(url: &str) -> Option<Link> {
     })
 }
 
-/// 文章の中の Slack のリンクを、出てきた順に、重複なしで返す（[`MAX_LINKS`] 個まで）。
 pub fn find_links(text: &str) -> Vec<Link> {
     let mut links: Vec<Link> = Vec::new();
     let mut rest = text;
     while let Some(start) = rest.find(SCHEME) {
         let candidate = &rest[start..];
-        // リンクは ASCII だけ。日本語の文に続けて書かれていても、そこで切る
         let end = candidate
             .find(|c: char| !c.is_ascii_graphic() || "<>\"'()[]{}`|".contains(c))
             .unwrap_or(candidate.len());
@@ -117,9 +102,6 @@ impl Link {
         }
     }
 
-    /// Slack CLI に渡す引数。スレッドの最初のメッセージから、返信をまとめて読む。
-    /// 返信のないメッセージなら、そのメッセージだけが返る。
-    /// どれも英数字と決まった記号だけなので、シェルを通しても崩れない。
     fn args(&self) -> Vec<String> {
         [
             "api".into(),
@@ -138,12 +120,10 @@ impl Link {
         .collect()
     }
 
-    /// 取りに行くコマンド。前のものが起動できなければ、次のものを試す。
     pub fn commands(&self) -> Vec<Spec> {
         commands(&self.args())
     }
 
-    /// `conversations.replies` に渡す項目。CLI と同じものを、ブラウザから読むときにも使う。
     pub fn api_params(&self) -> Vec<(&'static str, String)> {
         vec![
             ("channel", self.channel.clone()),
@@ -152,14 +132,11 @@ impl Link {
         ]
     }
 
-    /// CLI の出力を、AI に渡す文章にする。`time` は、秒を画面に出す時刻にする。
-    /// 読めなかったときは、Slack が返した理由を返す。
     pub fn format_response(
         &self,
         output: &str,
         time: impl Fn(i64) -> String,
     ) -> Result<String, String> {
-        // シェルの設定が何か書いていても、JSON の所だけを読む
         let json = match (output.find('{'), output.rfind('}')) {
             (Some(start), Some(end)) if start < end => &output[start..=end],
             _ => return Err("Slack CLI の出力を読めませんでした".into()),
@@ -227,8 +204,6 @@ impl Link {
     }
 }
 
-/// シェルの中で Slack CLI を呼ぶ 1 行。sh・bash・zsh・fish のどれでも通る書き方にする。
-/// `slack` の名前でも呼ぶのは、その名前が Slack のアプリを指さない所（macOS と WSL）だけ。
 fn script(args: &[String], also_slack: bool) -> String {
     let args = args.join(" ");
     if also_slack {
@@ -244,19 +219,16 @@ fn display(args: &[String]) -> String {
     format!("slack-cli {}", args.join(" "))
 }
 
-/// その人のログインシェルで呼ぶ。シェルの設定にある PATH とトークンを読ませる。
 fn login(args: &[String], shell: &str, also_slack: bool) -> Spec {
     let mut spec = Spec::direct(shell, vec!["-lic".into(), script(args, also_slack)]);
     spec.display = display(args);
     spec
 }
 
-/// Windows で、`slack-cli` をそのまま呼ぶ。
 fn native(args: &[String]) -> Spec {
     Spec::direct("slack-cli", args.to_vec())
 }
 
-/// WSL の中の、その人のログインシェルで呼ぶ。`wslenv` は、今の `WSLENV`。
 fn wsl(args: &[String], wslenv: Option<&str>) -> Spec {
     let names = match wslenv.filter(|names| !names.is_empty()) {
         Some(names) => format!("{names}:{ENV_RUN}"),
@@ -275,7 +247,6 @@ fn wsl(args: &[String], wslenv: Option<&str>) -> Spec {
     }
 }
 
-/// WSL の中へ、環境変数を渡す（`WSLENV` に名前を足す）。
 fn add_wsl_envs(spec: &mut Spec, envs: &[(String, String)]) {
     if envs.is_empty() {
         return;
@@ -289,7 +260,6 @@ fn add_wsl_envs(spec: &mut Spec, envs: &[(String, String)]) {
     spec.env.extend(envs.iter().cloned());
 }
 
-/// Slack CLI を呼ぶコマンド。前のものが起動できなければ、次のものを試す。
 fn commands(args: &[String]) -> Vec<Spec> {
     if cfg!(windows) {
         let wslenv = std::env::var("WSLENV").ok();
@@ -302,22 +272,18 @@ fn commands(args: &[String]) -> Vec<Spec> {
     vec![login(args, &shell, cfg!(target_os = "macos"))]
 }
 
-/// Slack の Web API の 1 回の呼び出し（`slack-cli api <method> key=value …`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Api {
     pub method: String,
     pub params: Vec<(String, String)>,
-    /// シェルを通すと崩れる値（JSON など）。シェルには環境変数で渡す。
     pub data: Vec<(String, String)>,
 }
 
-/// [`Api::data`] の `i` 番目を入れる環境変数。
 fn data_env(i: usize) -> String {
     format!("MALAKT_MAHOZ_ARG{i}")
 }
 
 impl Api {
-    /// 値は英数字と `-._` だけにする（シェルを通しても崩れない）。ほかの文字が入る値は渡さない。
     pub fn new(method: &str, params: &[(&str, &str)]) -> Option<Self> {
         let safe = |s: &str| {
             !s.is_empty()
@@ -337,7 +303,6 @@ impl Api {
         })
     }
 
-    /// どんな文字でもよい値（JSON など）を足す。名前は英数字と `_` だけ。
     pub fn with_data(mut self, key: &str, value: &str) -> Option<Self> {
         if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
             return None;
@@ -346,7 +311,6 @@ impl Api {
         Some(self)
     }
 
-    /// シェルに渡す引数。[`Api::data`] は環境変数から読ませる。
     fn shell_args(&self) -> Vec<String> {
         let mut args = self.args();
         for (i, (k, _)) in self.data.iter().enumerate() {
@@ -355,7 +319,6 @@ impl Api {
         args
     }
 
-    /// シェルを通さずに渡す引数。
     fn plain_args(&self) -> Vec<String> {
         let mut args = self.args();
         args.extend(self.data.iter().map(|(k, v)| format!("{k}={v}")));
@@ -395,7 +358,6 @@ impl Api {
         specs
     }
 
-    /// 呼んで、出力（標準出力）を返す。待つので、画面のスレッドでは呼ばない。
     pub fn call(&self) -> Result<String, String> {
         for spec in self.commands() {
             match crate::shell::run(&spec) {
@@ -404,7 +366,6 @@ impl Api {
                     return Err("Slack CLI（slack-cli）が見つかりませんでした".into())
                 }
                 Ok((code, stdout, all)) => {
-                    // Slack が断ったときも、JSON の答えは標準出力に出る
                     if stdout.contains("\"ok\"") {
                         return Ok(stdout);
                     }
@@ -422,7 +383,6 @@ impl Api {
     }
 }
 
-/// Slack のリマインダーを、取り込む中身にする。待つので、画面のスレッドでは呼ばない。
 pub fn import_reminders() -> Result<malakt_core::intake::Batch, String> {
     use malakt_core::intake::slack;
     let api = Api::new("reminders.list", &[]).ok_or("呼び出しを作れませんでした")?;
@@ -430,8 +390,6 @@ pub fn import_reminders() -> Result<malakt_core::intake::Batch, String> {
     Ok(slack::reminders(&value))
 }
 
-/// Slack リストの項目を、取り込む中身にする。`target` はリストの URL か ID。
-/// 担当者の名前は `users.info` で調べる。調べられない人がいれば、取り込まずにエラーにする。
 pub fn import_list(target: &str) -> Result<malakt_core::intake::Batch, String> {
     use malakt_core::intake::slack;
     let (id, host) = slack::list_target(target)
@@ -439,7 +397,6 @@ pub fn import_list(target: &str) -> Result<malakt_core::intake::Batch, String> {
     let mut items: Vec<serde_json::Value> = Vec::new();
     let mut first: Option<serde_json::Value> = None;
     let mut cursor = String::new();
-    // 1 回に 1000 件まで、全部で 20 回まで
     for _ in 0..20 {
         let mut params = vec![
             ("list_id", id.as_str()),
@@ -526,7 +483,6 @@ mod tests {
             ),
             Some(link("1700000111.000200", Some("1700000000.123456")))
         );
-        // スレッドの最初のメッセージ自身へのリンク
         assert_eq!(
             parse_link(
                 "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456?thread_ts=1700000000.123456"
@@ -561,7 +517,6 @@ mod tests {
         ] {
             assert_eq!(parse_link(url), None, "{url}");
         }
-        // 時刻として読めない thread_ts は使わない
         let odd = parse_link(
             "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456?thread_ts=1;rm%20-rf",
         )
@@ -620,7 +575,6 @@ mod tests {
         );
         let reply = link("1700000111.000200", Some("1700000000.123456")).args();
         assert_eq!(reply[7], "ts=1700000000.123456");
-        // シェルを通しても崩れない文字だけ
         assert!(reply.iter().all(|arg| arg
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "-.=".contains(c))));
@@ -646,7 +600,6 @@ mod tests {
             ]
         );
         assert_eq!(mac.display, format!("slack-cli {args}"));
-        // Linux の `slack` は Slack のアプリのことがあるので、呼ばない
         let linux = login(&link.args(), "/bin/bash", false);
         assert_eq!(linux.args[1], format!("exec slack-cli {args}"));
 
@@ -694,7 +647,6 @@ mod tests {
             .with_data("cells", cells)
             .unwrap();
         assert!(Api::new("x", &[]).unwrap().with_data("a b", "1").is_none());
-        // シェルには変数の名前だけを書き、値は環境変数で渡す
         let shell = api.shell_args();
         assert_eq!(shell.last().unwrap(), "cells=\"$MALAKT_MAHOZ_ARG0\"");
         let script = script(&shell, false);
@@ -703,7 +655,6 @@ mod tests {
             api.data_envs(),
             [("MALAKT_MAHOZ_ARG0".to_owned(), cells.to_owned())]
         );
-        // シェルを通さないときは、そのまま
         assert_eq!(api.plain_args().last().unwrap(), &format!("cells={cells}"));
         let mut inner = wsl(&shell, Some("FOO/p"));
         add_wsl_envs(&mut inner, &api.data_envs());
@@ -745,7 +696,6 @@ mod tests {
              B01 t1700000222:\n\n\n\
              （最初の 100 件まで）"
         );
-        // メッセージが 1 つなら、目印は付けない
         let one = link("1700000000.123456", None)
             .format_response(
                 r#"{"ok":true,"messages":[{"user":"U01","ts":"1700000000.123456","text":"ひとつ"}]}"#,

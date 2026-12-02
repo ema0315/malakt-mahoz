@@ -1,5 +1,3 @@
-//! 所要時間の見せ方（一覧の列・詳細）と、基準のメニュー、統計のダイアログ。
-
 use std::collections::HashMap;
 
 use gpui_kit::base::TestSupportExt;
@@ -18,27 +16,19 @@ use crate::press::button;
 use crate::render::{app_icon, chip, col, px, row, Framed};
 use crate::state::{MainView, Modal};
 
-/// 時間がたつと変わる表示を描き直す間隔。
 const TIMING_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// 統計のダイアログに出す数字。開いたとき・期間を変えたとき・データが変わったときに数え直す。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StatsView {
-    /// `None` は全体。
     pub scope: Option<Id>,
     pub total: Stats,
-    /// 担当者ごと（名前と数字）。担当なしは最後。
     pub people: Vec<(String, Stats)>,
-    /// ワークスペースごと（全体なら最上位のワークスペース、ワークスペースならサブワークスペース）。
     pub groups: Vec<(String, Stats)>,
-    /// グラフ（完了数の推移・所要時間の分布・予想工数との比）。
     pub charts: timing::Charts,
 }
 
-/// 基準を選ぶメニューの、選んだときの動き。`None` は「標準に合わせる」。
 type OnBasis = std::rc::Rc<dyn Fn(&mut MainView, Option<Basis>, &mut Context<MainView>)>;
 
-/// 区間を「11/27 10:00 → 11/28 13:00」の形にする。
 fn span_text(span: &Span) -> String {
     let at = |ms: i64| {
         view::format_datetime(ms)
@@ -53,7 +43,6 @@ fn span_text(span: &Span) -> String {
     }
 }
 
-/// 予想工数との差（「+1時間20分」「−40分」）。予想工数がなければ `None`。
 fn diff_text(task: &Task, span: &Span) -> Option<(String, bool)> {
     let est = task.estimate?.total_ms();
     let diff = span.ms() - est;
@@ -62,8 +51,6 @@ fn diff_text(task: &Task, span: &Span) -> Option<(String, bool)> {
     Some((format!("{}{text}", if over { "+" } else { "−" }), over))
 }
 
-/// 詳細の、予想工数に対してどれだけ時間がたったかの棒。予想工数がなければ出さない。
-/// 収まっている間は予想工数を全体にして緑で伸び、超えたら所要時間を全体にして超えた分を赤で出す。
 fn estimate_meter(task: &Task, span: &Span, cx: &App) -> Option<AnyElement> {
     let est = task.estimate?.total_ms();
     if est <= 0 {
@@ -117,7 +104,6 @@ fn estimate_meter(task: &Task, span: &Span, cx: &App) -> Option<AnyElement> {
     )
 }
 
-/// 数えた区間の補足（ホバーで出す）。選んだ基準の時刻がなく、ほかの時刻から数えたときは、使った基準を出す。
 fn span_tip(span: &Span) -> String {
     let mut tip = span_text(span);
     tip.push('\n');
@@ -125,7 +111,6 @@ fn span_tip(span: &Span) -> String {
     tip
 }
 
-/// 詳細の、付けた PR の時刻の行（基準に PR の時刻を使うときだけ）。
 fn pr_line(task: &Task, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let at = |ms: Option<i64>| {
@@ -158,7 +143,6 @@ fn pr_line(task: &Task, cx: &App) -> AnyElement {
 }
 
 impl MainView {
-    /// 一覧の「所要時間」の列。予想工数を超えていれば赤。
     pub(crate) fn elapsed_cell(&self, task: &Task, ix: usize, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let Some(span) = self.task_span(task) else {
@@ -185,7 +169,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// 詳細の「所要時間」。押すと、このタスクの基準を選ぶメニューが開く。
     pub(crate) fn elapsed_property(&self, task: &Task, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let basis = self.task_basis(task);
@@ -256,7 +239,6 @@ impl MainView {
         let meter = span
             .as_ref()
             .and_then(|span| estimate_meter(task, span, cx));
-        // ボタンは中身の幅にする（下の行に合わせて広げない）
         col()
             .min_w_0()
             .gap_1()
@@ -299,14 +281,12 @@ impl MainView {
             .into_any_element()
     }
 
-    /// そのワークスペースの基準（なければ全体の標準）。タスクで「標準に合わせる」ときの値。
     pub(crate) fn workspace_or_standard(&self, workspace_id: Option<&str>) -> Basis {
         workspace_id
             .and_then(|id| timing::workspace_basis(&self.workspaces, id))
             .unwrap_or(self.time_standard)
     }
 
-    /// 全体の標準を変える。
     pub(crate) fn set_time_standard(&mut self, basis: Basis, cx: &mut Context<Self>) {
         self.write(cx, |s| s.set_time_basis_standard(basis));
         self.reload(cx);
@@ -315,7 +295,6 @@ impl MainView {
         }
     }
 
-    /// ワークスペースの基準を変える。`None` は全体の標準に合わせる。
     pub(crate) fn set_workspace_basis(
         &mut self,
         id: &str,
@@ -329,7 +308,6 @@ impl MainView {
         }
     }
 
-    /// 基準を選ぶボタン（統計とワークスペースの設定）。`workspace` が `None` なら全体の標準を変える。
     pub(crate) fn basis_button(
         &self,
         id: &'static str,
@@ -346,7 +324,6 @@ impl MainView {
                         .iter()
                         .find(|w| w.id == ws)
                         .and_then(|w| w.time_basis);
-                    // 親のワークスペースの基準があれば、それが「合わせる」先
                     let parent = self
                         .workspaces
                         .iter()
@@ -398,31 +375,23 @@ impl MainView {
             })
     }
 
-    // ---- 統計 ----
-
-    /// 統計のダイアログを開く。`scope` が `None` なら全体。
     pub(crate) fn open_stats(&mut self, scope: Option<Id>, cx: &mut Context<Self>) {
         self.modal = Modal::Stats(scope);
-        // 開くたびに、設定の「統計」の期間から始める
         self.stats_period = self.stats_prefs(cx).period;
         self.refresh_stats(cx);
         cx.notify();
     }
 
-    /// 統計の期間を変える。
     pub(crate) fn set_stats_period(&mut self, period: Period, cx: &mut Context<Self>) {
         self.stats_period = period;
         self.refresh_stats(cx);
         cx.notify();
     }
 
-    /// 時間がたつと変わるもの（数えている所要時間、「予想工数を超えた」の絞り込み、所要時間の並べ替え、
-    /// 統計）を 1 分ごとに描き直す。ウィンドウを閉じると止まる。
     pub(crate) fn start_timing_clock(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(TIMING_EVERY).await;
             if this.update(cx, |v, cx| v.tick_timing(cx)).is_err() {
-                // ウィンドウを閉じた
                 break;
             }
         })
@@ -439,7 +408,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 統計を数え直す。ダイアログを開いていなければ捨てる。
     pub(crate) fn refresh_stats(&mut self, cx: &App) {
         let Modal::Stats(scope) = &self.modal else {
             self.stats_view = None;
@@ -480,7 +448,6 @@ impl MainView {
                 (name, stats)
             })
             .collect();
-        // 1 段下のワークスペースごと。タスクは入っている場所から上へたどって、その段のどれかに入れる
         let children: Vec<&malakt_core::Workspace> = self
             .workspaces
             .iter()
@@ -531,14 +498,12 @@ impl MainView {
         });
     }
 
-    /// 統計のダイアログ。描く関数のスタックを大きくしないよう、ダイアログの描き分けから分けている。
     #[inline(never)]
     pub(crate) fn stats_dialog(&self, scope: Option<&str>, cx: &mut Context<Self>) -> Div {
         let title = match scope {
             Some(id) => format!("「{}」の統計", self.workspace_name(Some(id))),
             None => "すべてのタスクの統計".to_owned(),
         };
-        // グラフと表で長くなるので、高さを決めて中身をスクロールする
         let body = col().flex_1().min_h_0().child(
             div()
                 .id("stats-scroll")
@@ -550,7 +515,6 @@ impl MainView {
         self.dialog_sized("dialog", px(760.), Some(px(860.)), title, body, cx)
     }
 
-    /// ワークスペースの設定の「所要時間の基準」の欄。
     #[inline(never)]
     pub(crate) fn workspace_basis_setting(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
         col()
@@ -564,7 +528,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// 統計のダイアログの中身。
     pub(crate) fn render_stats(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let Some(stats) = &self.stats_view else {
@@ -746,7 +709,6 @@ impl MainView {
             })
     }
 
-    /// 統計を開くボタン（一覧の上）。ワークスペースを見ていればそのワークスペース、ほかは全体。
     pub(crate) fn stats_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let scope = self.current_workspace().map(str::to_owned);
         feel::gloss(
@@ -759,8 +721,6 @@ impl MainView {
     }
 }
 
-/// 基準を選ぶメニューの項目。`current` が `None` なら「合わせる」の側（`standard`）を選んでいる。
-/// `reset` が空なら「合わせる」の項目を出さない（全体の標準そのもの）。
 fn basis_items(
     mut menu: PopupMenu,
     view: &WeakEntity<MainView>,
@@ -773,7 +733,6 @@ fn basis_items(
         let view = view.clone();
         let on = on.clone();
         move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            // ウィンドウを閉じたあとなら、反映する先がない
             let _ = view.update(cx, |this, cx| on(this, basis, cx));
         }
     };
@@ -808,7 +767,6 @@ fn basis_items(
     menu
 }
 
-/// 統計のグラフ 3 つ（凡例は 1 つ）。終わったタスクがないときは出さない。
 #[inline(never)]
 fn charts(charts: &timing::Charts, cx: &App) -> AnyElement {
     use crate::stats_chart::{bar_chart, legend};

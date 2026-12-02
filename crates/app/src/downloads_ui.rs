@@ -1,6 +1,3 @@
-//! ブラウザのツールバーの右のダウンロードのボタンと、その下に出す一覧（Chrome と同じ）。
-//! 一覧の項目を押すと、OS のファイルマネージャーでそのファイルを選んで開く。
-
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -20,19 +17,13 @@ use crate::scroll::Menus;
 use crate::shadow::{Elevate, Elevation};
 use crate::term::{self, Terms};
 
-/// 一覧の幅。
 const WIDTH: f32 = 380.;
 
-/// ダウンロードの一覧。ブラウザの画面ごとに 1 つ持ち、ツールバーのボタンの下に出す。
 pub(crate) struct DownloadsBubble {
     terms: Entity<Terms>,
-    /// 一覧で隠すページ（見ているページ）。
     page: crate::browser::PageOf,
-    /// 出している。
     open: bool,
-    /// ツールバーのボタンの場所。
     anchor: Rc<Cell<Bounds<Pixels>>>,
-    /// 開いた回数。出てくる動きを毎回はじめから描く。
     opens: usize,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -44,15 +35,12 @@ impl DownloadsBubble {
         cx: &mut Context<Self>,
     ) -> Self {
         let downloads = crate::downloads::shared(cx);
-        let subscriptions = vec![
-            // 一覧を出している間に増えたものは、見たことにする
-            cx.observe(&downloads, |this, downloads, cx| {
-                if this.open && downloads.read(cx).unseen() > 0 {
-                    downloads.update(cx, |d, cx| d.opened(cx));
-                }
-                cx.notify();
-            }),
-        ];
+        let subscriptions = vec![cx.observe(&downloads, |this, downloads, cx| {
+            if this.open && downloads.read(cx).unseen() > 0 {
+                downloads.update(cx, |d, cx| d.opened(cx));
+            }
+            cx.notify();
+        })];
         Self {
             terms: term::shared(cx),
             page: Box::new(page),
@@ -64,7 +52,6 @@ impl DownloadsBubble {
         }
     }
 
-    /// 出す・閉じる（ボタン、Ctrl+J）。
     pub(crate) fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.open {
             self.hide(cx);
@@ -79,7 +66,6 @@ impl DownloadsBubble {
             return;
         }
         let page = (self.page)(cx);
-        // ページは一覧より手前に出るので、出している間は隠して画像を出す
         if let Some(id) = page {
             self.terms
                 .update(cx, |terms, cx| terms.release_page(id, cx));
@@ -91,12 +77,10 @@ impl DownloadsBubble {
         cx.notify();
     }
 
-    /// 閉じる（Esc、外を押す）。出していなければ false。
     pub(crate) fn hide(&mut self, cx: &mut Context<Self>) -> bool {
         if !std::mem::take(&mut self.open) {
             return false;
         }
-        // タブを切り替えていれば、今見ているページに戻る
         if let Some(id) = (self.page)(cx) {
             self.terms.update(cx, |terms, cx| terms.focus_page(id, cx));
         }
@@ -105,8 +89,6 @@ impl DownloadsBubble {
     }
 }
 
-/// ツールバーの右の、ダウンロードのボタン。一覧に何かあるときだけ出す。
-/// まだ見ていない数を右上に出し、ダウンロード中は下に進み具合の線を出す。
 pub(crate) fn toolbar_button(bubble: &Entity<DownloadsBubble>, cx: &App) -> Option<AnyElement> {
     let downloads = crate::downloads::shared(cx);
     let (empty, unseen, activity) = {
@@ -156,7 +138,6 @@ pub(crate) fn toolbar_button(bubble: &Entity<DownloadsBubble>, cx: &App) -> Opti
                     .ghost()
                     .small()
                     .tooltip("ダウンロード")
-                    // ページは上に重なるので、名前はボタンの上に出す
                     .tooltip_placement(Placement::Top)
                     .on_click(move |_, window, cx| {
                         bubble.update(cx, |bubble, cx| bubble.toggle(window, cx))
@@ -170,7 +151,6 @@ pub(crate) fn toolbar_button(bubble: &Entity<DownloadsBubble>, cx: &App) -> Opti
                 Some((px(-4.), px(-4.))),
                 cx,
             ))
-            // 新しいものが増えるたびに、アイコンを少し弾ませる
             .with_animation(
                 ("open-downloads-bump", unseen as usize),
                 Animation::new(Duration::from_millis(if motion { 360 } else { 1 }))
@@ -186,7 +166,6 @@ pub(crate) fn toolbar_button(bubble: &Entity<DownloadsBubble>, cx: &App) -> Opti
     )
 }
 
-/// 一覧の中身（項目、失敗、下のボタン）。
 fn list(cx: &mut App) -> Div {
     let theme = cx.theme().clone();
     let downloads = crate::downloads::shared(cx);
@@ -223,7 +202,6 @@ fn list(cx: &mut App) -> Div {
                 .px_2()
                 .py_1p5()
                 .rounded(feel::md())
-                // 1 件ずつカードにして、一覧の地と分ける
                 .bg(theme.secondary)
                 .border_1()
                 .border_color(theme.border.opacity(0.6))
@@ -288,7 +266,6 @@ fn list(cx: &mut App) -> Div {
                                 .child(item.detail(now)),
                         ),
                 )
-                // 乗せたときに出すボタン。「フォルダで表示」と「一覧から削除」は同じ形と動き
                 .when(open, |d| {
                     let downloads = downloads.clone();
                     d.child(
@@ -429,7 +406,6 @@ impl Render for DownloadsBubble {
         if !self.open {
             return div().into_any_element();
         }
-        // 一覧はタブを切り替えても出したまま。そのとき見ているページを隠す
         let page = (self.page)(cx);
         let theme = cx.theme().clone();
         let anchor = self.anchor.get();
@@ -449,12 +425,10 @@ impl Render for DownloadsBubble {
             .gap_2()
             .rounded(feel::lg())
             .border_1()
-            // ほかの重なる面（日付の選択など）と同じ色と縁にして、後ろのページやツールバーと分ける
             .border_color(feel::rim(cx))
             .bg(theme.popover)
             .text_color(theme.popover_foreground)
             .elevate(Elevation::High, cx)
-            // 外（ほかのペインやアプリのどこか）を押したら閉じる
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.hide(cx);
             }))
@@ -489,7 +463,6 @@ impl Render for DownloadsBubble {
             )
             .child(body)
             .test_support()
-            // ボタンから下へ、ふわっと出す
             .with_animation(
                 ("downloads-in", self.opens),
                 Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
@@ -498,7 +471,6 @@ impl Render for DownloadsBubble {
         div()
             .absolute()
             .size_0()
-            // 出している間は、ページを隠して画像を出す（ページは一覧より手前に出る）
             .children(page.map(crate::browser::cover))
             .child(
                 deferred(

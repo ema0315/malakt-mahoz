@@ -1,20 +1,14 @@
-//! 複数のタスクをまとめて変える操作と、一覧での選択。
-
 use std::collections::HashSet;
 
 use crate::model::*;
 use crate::text::normalize_line;
 use crate::{Result, Store};
 
-/// 担当者などの一覧の変え方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ListMode {
-    /// いまの一覧に足す
     #[default]
     Add,
-    /// いまの一覧から外す
     Remove,
-    /// 一覧をまるごと置き換える
     Set,
 }
 
@@ -30,26 +24,16 @@ impl ListMode {
     }
 }
 
-/// まとめて当てる変更。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BulkOp {
     Status(Status),
     Priority(u8),
-    /// `None` で期限をなくす。
     Due(Option<String>),
-    Assignees {
-        mode: ListMode,
-        ids: Vec<Id>,
-    },
-    /// ラベルは足すか外すかだけ（置き換えはない）。
-    Categories {
-        add: bool,
-        values: Vec<String>,
-    },
+    Assignees { mode: ListMode, ids: Vec<Id> },
+    Categories { add: bool, values: Vec<String> },
 }
 
 impl BulkOp {
-    /// 1 件のタスクをどう変えるか。
     pub fn apply(&self, draft: &mut TaskDraft) {
         match self {
             BulkOp::Status(status) => draft.status = *status,
@@ -87,8 +71,6 @@ impl BulkOp {
 }
 
 impl Store {
-    /// 選んだタスクすべてに同じ変更を当てる。変わったタスクの数を返す。
-    /// 途中で失敗したら、そこで止めてエラーを返す。
     pub fn bulk_apply(&mut self, ids: &[Id], op: &BulkOp) -> Result<usize> {
         let mut changed = 0;
         for id in ids {
@@ -103,16 +85,12 @@ impl Store {
     }
 }
 
-/// 1 件の選択を反転する。
 pub fn toggle(selected: &mut HashSet<Id>, id: &str) {
     if !selected.remove(id) {
         selected.insert(id.to_owned());
     }
 }
 
-/// Shift を押しながらの選択。押した行の新しい状態（いまの逆）を、起点の行から
-/// 押した行まで（表示中の並びで、両端を含む）に当てる。起点がないか表示中に
-/// なければ、押した行だけを反転する。
 pub fn toggle_range(selected: &mut HashSet<Id>, visible: &[&Id], anchor: Option<&str>, id: &str) {
     let position = |target: &str| visible.iter().position(|v| v.as_str() == target);
     let (Some(from), Some(to)) = (anchor.and_then(position), position(id)) else {
@@ -129,8 +107,6 @@ pub fn toggle_range(selected: &mut HashSet<Id>, visible: &[&Id], anchor: Option<
     }
 }
 
-/// 見出しのチェックボックス。表示中がすべて選ばれていれば表示中を外し、
-/// そうでなければ表示中をすべて選ぶ。
 pub fn toggle_all(selected: &mut HashSet<Id>, visible: &[&Id]) {
     if !visible.is_empty() && visible.iter().all(|id| selected.contains(id.as_str())) {
         for id in visible {
@@ -220,7 +196,6 @@ mod tests {
             [phj6yuzl.id.clone()]
         );
         assert!(s.task(&made[2]).unwrap().assignee_ids.is_empty());
-        // 正しくない値は、どのタスクも変えずに断る
         let bad = BulkOp::Due(Some("来週".into()));
         assert!(s.bulk_apply(&made, &bad).is_err());
         assert_eq!(s.task(&made[2]).unwrap().due.as_deref(), Some("2026-12-24"));
@@ -233,15 +208,12 @@ mod tests {
         let mut sel = HashSet::new();
         toggle(&mut sel, "b");
         assert_eq!(sel, set(&["b"]));
-        // 起点から押した行まで、上下どちらでも
         toggle_range(&mut sel, &visible, Some("b"), "d");
         assert_eq!(sel, set(&["b", "c", "d"]));
         toggle_range(&mut sel, &visible, Some("d"), "a");
         assert_eq!(sel, set(&["a", "b", "c", "d"]));
-        // 選ばれている行を押すと、範囲を外す
         toggle_range(&mut sel, &visible, Some("a"), "c");
         assert_eq!(sel, set(&["d"]));
-        // 起点がない・見えていないときは、その行だけ
         toggle_range(&mut sel, &visible, None, "a");
         toggle_range(&mut sel, &visible, Some("ない"), "e");
         assert_eq!(sel, set(&["a", "d", "e"]));
@@ -253,7 +225,6 @@ mod tests {
         toggle_all(&mut sel, &[]);
         assert!(sel.is_empty());
 
-        // 見えていないものの選択には触れない
         let mut sel = set(&["a", "c", "x"]);
         toggle_all(&mut sel, &visible[..2]);
         assert_eq!(sel, set(&["a", "b", "c", "x"]));

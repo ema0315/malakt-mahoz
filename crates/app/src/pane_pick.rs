@@ -1,8 +1,3 @@
-//! ペインの中身を選ぶところ。名前を打って Tab・矢印で選び、Enter で置く。
-//!
-//! ペインの右クリックの「中身を変える…」と、分けたばかりのペインに出す。
-//! 上に名前の入力欄、その下に候補の名前を並べ、選んでいる候補を下に大きく出す。
-
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::ActiveTheme;
@@ -14,38 +9,27 @@ use crate::feel::{self, Lit};
 use crate::render::app_icon;
 use crate::state::Nav;
 
-/// 参照する寸法を、画面全体の拡大率に合わせる。
 const fn px(value: f32) -> Pixels {
     gpui_kit::px(value * crate::UI_SCALE)
 }
 
-/// 候補を横に並べる数。↑↓ は、この数だけ動く。
 const COLUMNS: usize = 3;
 
-/// ペインに出すもの。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
-    /// タスクの画面の場所。
     Place(Nav),
-    /// bot との会話。
     Bot(String),
-    /// ターミナル（シェルのタブ）。
     Term,
-    /// 全 bot の会話の一覧。
     Chats,
 }
 
-/// 候補の 1 つ。
 #[derive(Clone)]
 pub struct Candidate {
     pub target: Target,
     pub name: SharedString,
-    /// 何が出るかの 1 行。
     pub about: SharedString,
     pub icon: &'static str,
-    /// bot なら、その顔を出す。
     pub bot: Option<AiBot>,
-    /// 名前のほかに、この言葉でも見つかる。
     pub words: Vec<&'static str>,
 }
 
@@ -127,7 +111,6 @@ impl Candidate {
         }
     }
 
-    /// 候補の一覧に出す名前。英字は大文字にそろえる。
     pub fn tag(&self) -> SharedString {
         self.name.to_uppercase().into()
     }
@@ -147,7 +130,6 @@ pub enum PickEvent {
 pub struct PanePick {
     input: Entity<InputState>,
     all: Vec<Candidate>,
-    /// 選んでいる候補（絞り込んだ一覧の位置）。
     cursor: usize,
     scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -156,7 +138,6 @@ pub struct PanePick {
 impl EventEmitter<PickEvent> for PanePick {}
 
 impl PanePick {
-    /// `current` は今そのペインに出ているもの。開いたときに選んでおく。
     pub fn new(
         all: Vec<Candidate>,
         current: Option<Target>,
@@ -198,7 +179,6 @@ impl PanePick {
         self.input.read(cx).value().trim().to_lowercase()
     }
 
-    /// 打った名前に合う候補。
     pub fn shown(&self, cx: &App) -> Vec<Candidate> {
         let query = self.query(cx);
         self.all
@@ -208,7 +188,6 @@ impl PanePick {
             .collect()
     }
 
-    /// 選んでいる候補。
     pub fn selected(&self, cx: &App) -> Option<Candidate> {
         let shown = self.shown(cx);
         shown
@@ -216,7 +195,6 @@ impl PanePick {
             .cloned()
     }
 
-    /// 選んでいる候補を `by` だけ動かす。端では反対の端へ回る。
     pub fn step(&mut self, by: isize, cx: &mut Context<Self>) {
         let count = self.shown(cx).len() as isize;
         if count == 0 {
@@ -227,7 +205,6 @@ impl PanePick {
         cx.notify();
     }
 
-    /// Enter で、選んでいる候補を置く。
     pub fn confirm(&mut self, cx: &mut Context<Self>) {
         if let Some(chosen) = self.selected(cx) {
             cx.emit(PickEvent::Picked(chosen.target));
@@ -236,7 +213,6 @@ impl PanePick {
 
     fn face(candidate: &Candidate, size: Pixels, cx: &App) -> AnyElement {
         match &candidate.bot {
-            // メインの bot なら、顔の右下に星を付ける
             Some(bot) => crate::bot_look::with_main(
                 "pane-pick-main",
                 crate::bot_look::face("pane-pick-face", bot, size, false, cx),
@@ -289,7 +265,6 @@ impl Render for PanePick {
                     })
                     .when(ix != cursor, |d| d.lit(theme.muted, cx))
                     .child(candidate.tag())
-                    // マウスを乗せた候補を、矢印の続きの場所にする
                     .on_mouse_move(cx.listener(move |this, _, _, cx| {
                         if this.cursor != ix {
                             this.cursor = ix;
@@ -361,7 +336,6 @@ impl Render for PanePick {
             .gap_2()
             .p_3()
             .bg(theme.background)
-            // Tab と矢印は候補を動く。入力欄の中では動かさない
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 let by = match e.keystroke.key.as_str() {
                     "tab" if e.keystroke.modifiers.shift => -1,
@@ -369,7 +343,6 @@ impl Render for PanePick {
                     "left" => -1,
                     "down" => COLUMNS as isize,
                     "up" => -(COLUMNS as isize),
-                    // Esc は、選ぶのをやめる
                     "escape" => {
                         cx.emit(PickEvent::Cancelled);
                         cx.stop_propagation();

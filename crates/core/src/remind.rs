@@ -1,8 +1,3 @@
-//! OS のリマインダーとの連携のうち、データベースに関わる部分。
-//!
-//! いま OS にあってほしいもの（[`Snapshot`]）をタスクから作り、OS に作ったものの控え（[`Link`]）を持つ。
-//! OS とのやり取りと、何を作り・直し・消すかの判断は `malakt-reminders` にある。
-
 use std::collections::{HashMap, HashSet};
 
 pub use malakt_reminders::{sync, Item, Kind, Link, List, Memory, Os, Outcome, Seen, Snapshot};
@@ -11,17 +6,13 @@ use rusqlite::params;
 use crate::model::*;
 use crate::{Result, Store};
 
-/// 連携するかどうかの設定の鍵。値は `"1"`。
 pub const SETTING: &str = "reminders.enabled";
 
-/// どのワークスペースにも入れていないタスクを入れるリストの名前。
 pub const UNFILED_LIST: &str = "Malakt Mahoz";
 
-/// リマインダーのメモに写す説明の長さ（文字数）。
 const NOTES_CHARS: usize = 2000;
 
 impl Store {
-    /// 連携が有効か。
     pub fn reminders_enabled(&self) -> Result<bool> {
         Ok(self.setting(SETTING)?.as_deref() == Some("1"))
     }
@@ -30,10 +21,6 @@ impl Store {
         self.set_setting(SETTING, on.then_some("1"))
     }
 
-    /// いま OS にあってほしいリストとリマインダー。
-    ///
-    /// 未完了のタスクすべてと、前にリマインダーを作ったタスクのうち完了になったもの。
-    /// 中止・削除したタスクは入らないので、合わせるとリマインダーが消える。
     pub fn reminder_snapshot(&self) -> Result<Snapshot> {
         let workspaces = self.workspaces()?;
         let by_id: HashMap<&str, &Workspace> =
@@ -107,7 +94,6 @@ impl Store {
         Ok(snapshot)
     }
 
-    /// OS に作ったものの控え。
     pub fn reminder_links(&self) -> Result<Vec<Link>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT kind, key, external, hash, done FROM reminder_links ORDER BY kind, key",
@@ -130,7 +116,6 @@ impl Store {
         Ok(links)
     }
 
-    /// 控えを丸ごと置き換える。
     pub fn replace_reminder_links(&mut self, links: &[Link]) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM reminder_links", [])?;
@@ -166,7 +151,6 @@ mod tests {
         }
     }
 
-    /// 1 回合わせて、結果をストアに反映する（アプリがすることと同じ）。
     fn run(store: &mut Store, os: &mut Memory) -> Outcome {
         let out = sync(
             os,
@@ -202,7 +186,6 @@ mod tests {
         assert!(out.errors.is_empty());
         assert_eq!(os.titles_in("の安全と生存 / 会場"), ["であつて平"]);
         assert_eq!(os.titles_in(UNFILED_LIST).len(), 2);
-        // タスクのないワークスペースのリストは作らない
         assert_eq!(os.lists.len(), 2);
 
         let desk = os.find("であつて平").unwrap();
@@ -210,7 +193,6 @@ mod tests {
         assert_eq!((desk.priority, desk.notes.as_str()), (1, "の関係を支配す"));
         let milk = os.find("久の平和を").unwrap();
         assert_eq!(milk.due_parts(), Some((2026, 12, 1, None)));
-        // 標準は、時刻のない期限はその日の 9 時、時刻つきは期限ちょうどに知らせる
         assert_eq!(
             milk.alarms[0] + 9 * 3600 + 30 * 60,
             os.find("であつて平").unwrap().alarms[0] - 19 * 86400
@@ -228,13 +210,11 @@ mod tests {
             .unwrap();
         run(&mut store, &mut os);
         let at = os.find("平和").unwrap().alarms[0];
-        // 標準を変えると、リマインダーも書き直す
         store.set_due_alert_timed(&[0, 15]).unwrap();
         let writes = os.writes;
         run(&mut store, &mut os);
         assert_eq!(os.writes, writes + 1);
         assert_eq!(os.find("平和").unwrap().alarms, [at - 15 * 60, at]);
-        // タスクごとの上書きが勝つ
         store
             .set_task_alerts(&crate::alert::TaskAlerts {
                 task_id: task.id.clone(),
@@ -282,7 +262,6 @@ mod tests {
             os.find("民は恒久の平和").unwrap().due.as_deref(),
             Some("2026-12-03 10:00")
         );
-        // 空になった「未所属」のリストは消える
         assert_eq!(os.lists.len(), 1);
 
         store.rename_workspace(&a.id, "しごと").unwrap();
@@ -299,22 +278,18 @@ mod tests {
         let b = store.create_task(None, &draft("B", None)).unwrap();
         run(&mut store, &mut os);
 
-        // アプリで完了にすると、リマインダーも完了になる
         store.set_task_status(&a.id, Status::Completed).unwrap();
-        // リマインダーで完了にすると、タスクも完了になる
         os.set_done("B", true);
         let out = run(&mut store, &mut os);
         assert_eq!(out.completed, [b.id.clone()]);
         assert!(os.find("A").unwrap().done);
         assert_eq!(store.task(&b.id).unwrap().status, Status::Completed);
 
-        // 落ち着いたら、もう何も書かない
         let writes = os.writes;
         let out = run(&mut store, &mut os);
         assert!(out.completed.is_empty() && out.reopened.is_empty());
         assert_eq!(os.writes, writes);
 
-        // 完了を外すのも両方向
         store.set_task_status(&a.id, Status::NeedsAction).unwrap();
         os.set_done("B", false);
         let out = run(&mut store, &mut os);
@@ -350,7 +325,6 @@ mod tests {
         os.items.clear();
         run(&mut store, &mut os);
         assert_eq!(store.task(&a.id).unwrap().status, Status::NeedsAction);
-        // 未完了のものだけ作り直す
         assert_eq!(os.titles_in(UNFILED_LIST), ["A"]);
     }
 
@@ -360,7 +334,6 @@ mod tests {
         let mut os = Memory::default();
         let a = store.create_task(None, &draft("A", None)).unwrap();
         run(&mut store, &mut os);
-        // 利用者が、同じリストに自分でリマインダーを足した
         let list = os.lists.keys().next().unwrap().clone();
         let mine = Item {
             task_id: String::new(),

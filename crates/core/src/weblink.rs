@@ -1,12 +1,6 @@
-//! タスクに付ける URL。
-
-/// 1 つのタスクに付けられる URL の数。
 pub const MAX_URLS: usize = 50;
-/// URL 1 つの長さ（文字数）。
 pub const MAX_URL_CHARS: usize = 2048;
 
-/// 書いた URL を、保存する形にする。`https://` を省いたもの（`github.com/a/b`）には付ける。
-/// URL でなければ `None`。
 pub fn clean(input: &str) -> Option<String> {
     let text = input.trim();
     if text.is_empty()
@@ -34,13 +28,10 @@ pub fn clean(input: &str) -> Option<String> {
     Some(format!("{}://{text}", if local { "http" } else { "https" }))
 }
 
-/// 入力欄に書いた（貼った）文から、URL を 1 つずつ取り出す。空白と改行で区切る。
 pub fn split(text: &str) -> Vec<&str> {
     text.split_whitespace().collect()
 }
 
-/// URL の並びを保存する形にする。同じものは最初の 1 つだけを残す。
-/// URL でないものや、数が多すぎるときは、その理由を返す。
 pub fn clean_all(urls: &[String]) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
     let mut bad: Vec<&str> = Vec::new();
@@ -64,7 +55,6 @@ pub fn clean_all(urls: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// 長すぎる文を、エラーに入れる長さに切る。
 fn clip(text: &str) -> String {
     const MAX: usize = 60;
     if text.chars().count() <= MAX {

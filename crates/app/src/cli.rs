@@ -1,17 +1,3 @@
-//! コマンドとしての使い方。ウィンドウを開かずに、タスクを読み書きし、完了チケットを引き換える。
-//!
-//! ```text
-//! malakt-mahoz mcp                      MCP サーバー（Claude Code などから使う）
-//! malakt-mahoz tasks --query 告知
-//! malakt-mahoz call create_task '{"title":"告知を出す"}'
-//! malakt-mahoz redeem <チケット> --message "公開しました"
-//! malakt-mahoz redeem <チケット> --message-file report.md
-//! malakt-mahoz ticket <チケット>
-//! ```
-//!
-//! チケットは、引数の代わりに環境変数 `MALAKT_MAHOZ_TICKET` でも渡せる
-//! （コマンドの履歴に残したくないとき）。結果は JSON を 1 行で出す。
-
 use std::io::{BufRead, Write};
 
 use malakt_core::Store;
@@ -43,13 +29,10 @@ pub const USAGE: &str = "\
 （ロック中も使えるアクセスキーを除く）。
 ";
 
-/// 引数がコマンドか。そうでなければ、アプリを開く。
 pub fn is_command(args: &[String]) -> bool {
     !args.is_empty()
 }
 
-/// 終了コード。0 は成功、1 は失敗、2 は使い方の誤り、3 はロックやアクセスキーで使えない。
-/// `key` は、環境変数 `MALAKT_MAHOZ_KEY` で渡されたアクセスキー。
 pub fn run(
     args: &[String],
     key: Option<String>,
@@ -62,7 +45,6 @@ pub fn run(
     run_by(args, key, bot, open, input, out, err)
 }
 
-/// [`run`] の、AI bot（[`crate::mcp::ENV_BOT`]）を渡すもの。`bot` があれば、変更をその bot のものにする。
 pub fn run_by(
     args: &[String],
     key: Option<String>,
@@ -92,7 +74,6 @@ pub fn run_by(
 enum Failure {
     Usage(String),
     Failed(String),
-    /// ロックやアクセスキー（期限・時間帯・読み取りのみ）で使えない
     Denied(String),
 }
 
@@ -157,7 +138,6 @@ fn execute(
         "workspaces" | "people" | "tasks" | "task" | "call" => {
             let (tool, tool_args) = tool_call(command, rest)?;
             let mut store = open()?;
-            // bot が起こしたコマンドからなら、その bot のものにする
             let actor = crate::mcp::by_bot(&store, malakt_core::Actor::Command, bot.as_deref());
             store.set_actor(actor);
             let text = crate::mcp::call_tool_checked(
@@ -223,7 +203,6 @@ fn execute(
     }
 }
 
-/// API の定義のファイルを `dir` に書く。同じ名前のファイルがあれば、どれも書かずに失敗する。
 fn write_api_files(dir: &std::path::Path, out: &mut dyn Write) -> Result<(), Failure> {
     let files = malakt_ai::api::FILES;
     let taken: Vec<_> = files
@@ -241,7 +220,6 @@ fn write_api_files(dir: &std::path::Path, out: &mut dyn Write) -> Result<(), Fai
     std::fs::create_dir_all(dir)?;
     for (i, (name, text)) in files.iter().enumerate() {
         if let Err(error) = std::fs::write(dir.join(name), text) {
-            // 途中までのものを残さない。消せなかったものは、失敗の文に並べる
             let left: Vec<_> = files[..i]
                 .iter()
                 .map(|(done, _)| dir.join(done))
@@ -271,7 +249,6 @@ fn unix_now() -> i64 {
         .unwrap_or(0)
 }
 
-/// コマンドの引数を、ツールの名前と引数にする。データベースを開く前に、使い方の誤りを断る。
 fn tool_call(command: &str, rest: &[String]) -> Result<(String, serde_json::Value), Failure> {
     use serde_json::json;
     let usage = |message: String| Failure::Usage(message);
@@ -358,8 +335,6 @@ mod tests {
         )
     }
 
-    /// AI bot が起こしたシェルから（[`crate::mcp::ENV_BOT`]）コマンドで変えたことは、その bot のものになる。
-    /// その bot がもうなければ、コマンドのものにする。
     #[test]
     fn commands_from_a_bot_are_by_the_bot() {
         let dir = tempfile::tempdir().unwrap();
@@ -414,14 +389,12 @@ mod tests {
             (task, secret)
         };
 
-        // 読むだけでは何も変わらない
         let (code, out, _) = call(&path, &["ticket", &secret]);
         assert_eq!(code, 0);
         let read: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(read["title"], "深く自覚す");
         assert_eq!(read["status"], "needs_action");
 
-        // 本文はファイルからも渡せる（BOM や CRLF が付いていてもよい）
         let report = dir.path().join("report.md");
         std::fs::write(&report, "\u{feff}は正当に選挙\r\n- 使し\r\n").unwrap();
         let (code, out, err) = call(
@@ -439,13 +412,11 @@ mod tests {
         assert_eq!(comment["body"], "は正当に選挙\n- 使し");
         let s = Store::open(&path).unwrap();
         assert_eq!(s.task(&task.id).unwrap().status, Status::Completed);
-        // 完了チケットで報告したことが、変えた人として残る
         assert_eq!(
             s.task(&task.id).unwrap().updated_by,
             malakt_core::Actor::Ticket(None)
         );
 
-        // やり直しても同じ報告が返り、増えない
         let (code, again, _) = call(&path, &["redeem", &secret, "-m", "な信託"]);
         assert_eq!((code, again), (0, out));
         assert_eq!(s.comments(&task.id).unwrap().len(), 1);
@@ -471,7 +442,6 @@ mod tests {
         for (name, text) in malakt_ai::api::FILES {
             assert_eq!(&std::fs::read_to_string(target.join(name)).unwrap(), text);
         }
-        // もうあるファイルは上書きしない
         std::fs::write(target.join("main.tsp"), "mine").unwrap();
         std::fs::remove_file(target.join("app.tsp")).unwrap();
         let (code, _, err) = call(&path, &["api", "tsp", where_]);
@@ -501,7 +471,6 @@ mod tests {
         let (code, out, err) = call(&path, &["redeem", &wrong, "--message", "x"]);
         assert_eq!((code, out.as_str()), (1, ""));
         assert!(err.contains("完了チケット"), "{err}");
-        // 使い方の誤りは、データベースを開く前に断る
         let missing = dir.path().join("none").join("data.sqlite3");
         for args in [
             &["redeem", wrong.as_str()][..],
@@ -566,7 +535,6 @@ mod tests {
         );
         assert_eq!(value(&["task", id])["title"], "深く自覚す");
         assert_eq!(value(&["call", "list_people"]), serde_json::json!([]));
-        // コマンドで変えたことが、作った人・変えた人として残る
         {
             let s = Store::open(&path).unwrap();
             let task = s.task(id).unwrap();
@@ -578,7 +546,6 @@ mod tests {
         assert_eq!((code, out.as_str()), (1, ""));
         assert!(err.contains("見つかりません"), "{err}");
 
-        // ロックが有効で、アプリが解除していなければ読めない
         {
             let mut s = Store::open(&path).unwrap();
             malakt_core::lock::enable(&mut s).unwrap();
@@ -589,12 +556,10 @@ mod tests {
             &["call", "create_task", r#"{"title":"x"}"#],
         ] {
             let (code, out, err) = call(&path, args);
-            // 使えないときの終了コードは 3（ツールの失敗の 1 と分ける）
             assert_eq!((code, out.as_str()), (3, ""), "{args:?}");
             assert_eq!(err.trim(), crate::mcp::LOCKED);
         }
 
-        // ロック中も使えるアクセスキーなら読める。読み取りのみなら書けない
         let key = {
             let mut s = Store::open(&path).unwrap();
             s.issue_access_key("であつてそ", true, true).unwrap().secret
@@ -615,7 +580,6 @@ mod tests {
         let (code, _, err) = call_with_key(&path, Some("mmak_nope"), &["tasks"]);
         assert_eq!(code, 3);
         assert_eq!(err.trim(), crate::mcp::BAD_KEY);
-        // 期限が切れたキーは、期限を添えて断る
         {
             let mut s = Store::open(&path).unwrap();
             let id = s.access_keys().unwrap()[0].id.clone();
@@ -631,7 +595,6 @@ mod tests {
             err.trim(),
             "アクセスキー「であつてそ」の期限が切れています（2000/01/01 09:00 まで）。"
         );
-        // mcp config は、渡したキーを設定に入れる
         let (code, out, _) = call_with_key(&path, Some(&key), &["mcp", "config"]);
         assert_eq!(code, 0);
         let config: serde_json::Value = serde_json::from_str(&out).unwrap();

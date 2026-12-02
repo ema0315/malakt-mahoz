@@ -1,14 +1,3 @@
-//! OS にログインしたときに、アプリを起動する（スタートアップ）。
-//!
-//! - Windows: レジストリの `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`。タスク マネージャーの
-//!   「スタートアップ アプリ」で無効にされたもの（`StartupApproved\Run`）は、登録されていないものとして扱う
-//! - macOS: `~/Library/LaunchAgents` の LaunchAgent。`.app` の中で動いているときは `open -a` で `.app` を開く
-//! - Linux: `~/.config/autostart` の `.desktop`
-//!
-//! 登録するのは、そのとき動いている実行ファイル（macOS は `.app`）の場所。自動アップデートは
-//! 同じ場所で入れ替えるので、登録はそのまま使える。アプリを動かしたときは、起動したアプリが
-//! [`registered`] の場所がなくなっていることを見て、登録し直す。
-
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -17,26 +6,19 @@ mod plist;
 #[cfg(windows)]
 mod windows;
 
-/// 登録するアプリ。
 #[derive(Debug, Clone, Copy)]
 pub struct App<'a> {
-    /// 逆ドメインの ID（`io.github.….malakt-mahoz`）。macOS と Linux のファイル名にする
     pub id: &'a str,
-    /// 表示名。Windows の Run の名前、Linux の `Name=` にする
     pub name: &'a str,
-    /// 起動するときに付ける引数（プロファイルを選ぶ `--profile <ID>` など）
     pub args: &'a [String],
 }
 
-/// この OS でスタートアップに登録できるか。
 pub fn supported() -> bool {
     cfg!(any(windows, target_os = "macos", target_os = "linux"))
 }
 
-/// `.app` の中の実行ファイルの場所。
 const BUNDLE_BINARY: &str = "Contents/MacOS";
 
-/// 起動するときに登録するもの。macOS の `.app` の中の実行ファイルなら、その `.app`。
 pub fn target(exe: &Path) -> PathBuf {
     let bundle = exe
         .parent()
@@ -49,23 +31,18 @@ pub fn target(exe: &Path) -> PathBuf {
     }
 }
 
-/// 登録されていて、OS で止められていなければ、ログインしたときに起動するもの
-/// （実行ファイル、macOS は `.app`）。
 pub fn registered(app: App) -> io::Result<Option<PathBuf>> {
     os::registered(app)
 }
 
-/// ログインしたときに `exe` を起動するように登録する。もう登録してあれば、置き換える。
 pub fn enable(app: App, exe: &Path) -> io::Result<()> {
     os::enable(app, &target(exe))
 }
 
-/// 登録を外す。登録していなければ何もしない。
 pub fn disable(app: App) -> io::Result<()> {
     os::disable(app)
 }
 
-/// ファイルを、書きかけのものが残らないように置く。
 #[cfg_attr(windows, allow(dead_code))]
 fn write_file(path: &Path, text: &str) -> io::Result<()> {
     let dir = path
@@ -77,7 +54,6 @@ fn write_file(path: &Path, text: &str) -> io::Result<()> {
     let temporary = PathBuf::from(temporary);
     std::fs::write(&temporary, text)?;
     std::fs::rename(&temporary, path).inspect_err(|_| {
-        // 置けなかった書きかけは要らない。消せなくても、次に書くときに上書きする
         let _ = std::fs::remove_file(&temporary);
     })
 }
@@ -195,7 +171,6 @@ mod tests {
             exe
         };
         assert_eq!(target(exe), expected);
-        // `.app` の外に実行ファイルだけを置いたときは、実行ファイル
         let bare = Path::new("/opt/malakt/malakt-mahoz");
         assert_eq!(target(bare), bare);
         let odd = Path::new("/x/Contents/MacOS/malakt-mahoz");

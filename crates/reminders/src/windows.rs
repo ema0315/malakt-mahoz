@@ -1,8 +1,3 @@
-//! Windows の、予約した通知。
-//!
-//! Windows には標準のリマインダーアプリがないので、期限の時刻に出る通知を OS に予約する。
-//! 予約は OS が持つので、アプリを閉じていても出る。ワークスペースは通知の見出しになる。
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows::core::{Error, HSTRING, PCWSTR};
@@ -15,7 +10,6 @@ use windows::UI::Notifications::{
 
 use crate::{toast_alarm_id, toast_id, Item, List, Os, Seen, MAX_TOASTS};
 
-/// 1601 年から 1970 年までの秒数。
 const EPOCH_GAP: i64 = 11_644_473_600;
 
 pub struct Toasts {
@@ -30,8 +24,6 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// 通知の出どころとして、アプリの名前を Windows に登録する。インストーラーのないアプリは、
-/// これがないと通知を出せない。
 fn register(app_id: &str, app_name: &str) -> Result<(), String> {
     let key = wide(&format!("Software\\Classes\\AppUserModelId\\{app_id}"));
     let value = wide("DisplayName");
@@ -64,7 +56,6 @@ fn escape(text: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
-            // XML に書けない制御文字は落とす
             c if c.is_control() && c != '\n' && c != '\t' => {}
             c => out.push(c),
         }
@@ -73,7 +64,6 @@ fn escape(text: &str) -> String {
 }
 
 impl Toasts {
-    /// `id` で始まる予約をすべて消す（1 つのタスクの通知は、みな同じ id で始まる）。
     fn unschedule(&self, id: &str) -> windows::core::Result<()> {
         for toast in self.notifier.GetScheduledToastNotifications()? {
             if toast.Id()?.to_string_lossy().starts_with(id) {
@@ -85,7 +75,6 @@ impl Toasts {
 
     fn schedule(&self, id: &str, list: &str, item: &Item, at: i64) -> windows::core::Result<()> {
         let due = item.due.as_deref().unwrap_or_default();
-        // 見出し（ワークスペース）ごとに、通知の一覧でまとまる。閉じるまで画面に残す
         let xml = format!(
             "<toast scenario=\"reminder\">\
              <header id=\"{}\" title=\"{}\" arguments=\"\"/>\
@@ -111,7 +100,6 @@ impl Toasts {
 }
 
 impl Os for Toasts {
-    /// リストは通知の見出しになるだけなので、名前をそのまま id にする。
     fn save_list(&mut self, _: Option<&str>, list: &List) -> Result<String, String> {
         Ok(list.name.clone())
     }
@@ -136,7 +124,6 @@ impl Os for Toasts {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
         if !item.done {
-            // 過ぎた時刻には予約できない
             let ahead = item.alarms.iter().filter(|at| **at > now + 5);
             for (n, at) in ahead.take(MAX_TOASTS).enumerate() {
                 self.schedule(&toast_alarm_id(&id, n), list_external, item, *at)

@@ -1,9 +1,3 @@
-//! 予想工数を選ぶパネル。値を押すとその場に開く。
-//!
-//! 上から、自由入力（打つと下に解釈を出す）、よく使う予想工数のチップ、月・日・時間・分ごとの −／＋ の順に並ぶ。
-//! チップと −／＋ は押すとすぐ保存する（開いたまま続けて足せる）。選んでいるチップをもう 1 度押すと閉じる。
-//! 打った文字は Enter と、欄を離れたときに保存する。Esc は書きかけを捨てて閉じ、外を押すと保存して閉じる。
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -21,29 +15,22 @@ use crate::press::button;
 use crate::render::{app_icon, col, px, row};
 use crate::state::MainView;
 
-/// パネルの幅。
 const PANEL_WIDTH: f32 = 320.;
 
-/// どのタスクの予想工数か。`list` なら一覧のセル、そうでなければ詳細。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EstimateTarget {
     pub id: Id,
     pub list: bool,
 }
 
-/// 開いているパネル。
 pub struct EstimatePick {
     pub target: EstimateTarget,
-    /// 値のボタンの場所。外を押したかを見るときに、値のボタンは外に入れない（押すと閉じる）
     pub anchor: Rc<Cell<Bounds<Pixels>>>,
-    /// 開いた回数。出てくる動きを毎回はじめから描く
     pub opens: usize,
-    /// 入力欄に入れた値。欄の文字がこれと違えば書きかけ
     filled: Option<Estimate>,
 }
 
 impl MainView {
-    /// 入力欄の、Enter と欄を離れたときの動き。`new` で 1 度だけ呼ぶ。
     pub(crate) fn subscribe_estimate_pick(
         input: &Entity<InputState>,
         window: &mut Window,
@@ -65,7 +52,6 @@ impl MainView {
         )
     }
 
-    /// いまの値。
     pub(crate) fn estimate_value(&self, target: &EstimateTarget) -> Option<Estimate> {
         self.detail
             .as_ref()
@@ -75,7 +61,6 @@ impl MainView {
             .and_then(|t| t.estimate)
     }
 
-    /// 値を変えてすぐ保存する。保存できなかったときは `false`（エラーは画面に出る）。
     fn set_estimate_value(
         &mut self,
         target: &EstimateTarget,
@@ -96,7 +81,6 @@ impl MainView {
         true
     }
 
-    /// 入力欄を、いまの値に合わせる。
     fn fill_estimate_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pick) = &self.estimate_pick else {
             return;
@@ -111,7 +95,6 @@ impl MainView {
             .update(cx, |s, cx| s.set_value(text, window, cx));
     }
 
-    /// AI やほかのウィンドウが値を変えたら、書きかけでない欄を合わせる。
     pub(crate) fn sync_estimate_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pick) = &self.estimate_pick else {
             return;
@@ -122,7 +105,6 @@ impl MainView {
         self.fill_estimate_text(window, cx);
     }
 
-    /// 値を押した。開いていれば閉じ、閉じていれば開く。
     pub(crate) fn toggle_estimate_pick(
         &mut self,
         target: EstimateTarget,
@@ -140,7 +122,6 @@ impl MainView {
         if self.estimate_pick.is_some() {
             self.close_estimate_pick(window, cx);
         }
-        // カレンダーと同時には開かない
         if self.date_pick.is_some() {
             self.close_date_pick(window, cx);
         }
@@ -152,7 +133,6 @@ impl MainView {
             filled: None,
         });
         self.fill_estimate_text(window, cx);
-        // 開いた直後は欄に書ける。値のボタンからフォーカスが戻るのに負けないよう、後で移す
         let input = self.inputs.estimate.clone();
         cx.defer_in(window, move |_, window, cx| {
             input.update(cx, |s, cx| {
@@ -163,7 +143,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 書きかけの文字を保存して閉じる。
     pub(crate) fn close_estimate_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.estimate_pick.is_none() {
             return;
@@ -174,7 +153,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 閉じる（Esc）。選んだものはもう保存してあるので、書きかけの文字だけを捨てる。
     pub(crate) fn dismiss_estimate_pick(
         &mut self,
         window: &mut Window,
@@ -183,7 +161,6 @@ impl MainView {
         let Some(target) = self.estimate_pick.as_ref().map(|p| p.target.clone()) else {
             return false;
         };
-        // 置いてあった詳細がもうないなら、閉じたことにして Esc を次へ回す
         let shown = target.list || self.detail.as_ref().is_some_and(|d| d.task.id == target.id);
         self.estimate_pick = None;
         if !shown {
@@ -194,7 +171,6 @@ impl MainView {
         true
     }
 
-    /// 入力欄の文字が、いまの値と違う（書きかけ）か。
     fn estimate_text_dirty(&self, cx: &App) -> bool {
         let Some(pick) = &self.estimate_pick else {
             return false;
@@ -203,8 +179,6 @@ impl MainView {
         text != pick.filled.map(|e| e.label()).unwrap_or_default()
     }
 
-    /// 入力欄の文字を値にする。読めなければ `false`（値は変えない）。
-    /// `revert` なら、読めなかった文字を捨てていまの値に戻す（欄を離れたとき）。
     fn apply_estimate_text(
         &mut self,
         revert: bool,
@@ -229,7 +203,6 @@ impl MainView {
         ok
     }
 
-    /// 入力欄で Enter。読めたら閉じる。
     fn estimate_text_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.apply_estimate_text(false, window, cx) {
             cx.notify();
@@ -238,7 +211,6 @@ impl MainView {
         self.close_estimate_pick(window, cx);
     }
 
-    /// チップを押した。選んでいるものをもう 1 度押したら閉じる。
     fn pick_estimate(&mut self, value: Estimate, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.estimate_pick.as_ref().map(|p| p.target.clone()) else {
             return;
@@ -251,7 +223,6 @@ impl MainView {
         self.fill_estimate_text(window, cx);
     }
 
-    /// 単位の −／＋。
     fn nudge_estimate(
         &mut self,
         unit: Unit,
@@ -270,7 +241,6 @@ impl MainView {
         self.fill_estimate_text(window, cx);
     }
 
-    /// 「クリア」。予想工数をなくして閉じる。
     fn clear_estimate_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.estimate_pick.as_ref().map(|p| p.target.clone()) else {
             return;
@@ -282,7 +252,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 値のボタン。押すとその場にパネルが開く。開いている間は、ボタンの下にパネルを出す。
     pub(crate) fn estimate_trigger(
         &self,
         id: impl Into<ElementId>,
@@ -346,7 +315,6 @@ impl MainView {
             })
     }
 
-    /// その場に開くパネル。外を押すと、書きかけを保存して閉じる。
     fn estimate_popover(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(pick) = &self.estimate_pick else {
             return div().into_any_element();
@@ -457,7 +425,6 @@ impl MainView {
             .shadow_lg()
             .on_mouse_down_out(
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    // 値のボタンを押したときは、ボタンのほうで閉じる
                     if anchor.get().contains(&event.position) {
                         return;
                     }
@@ -496,7 +463,6 @@ impl MainView {
         if !self.motion {
             return panel.into_any_element();
         }
-        // すっと下りて出る（カレンダーと同じ）
         panel
             .with_animation(
                 ("estimate-pick-in", opens),

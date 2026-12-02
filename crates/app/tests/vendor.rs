@@ -1,16 +1,9 @@
-//! `vendor/` に写したクレートが、ビルドで読むファイルを全部持っているかを確かめる。
-//!
-//! Windows のリソース（`resources/windows/gpui.rc`）のように、その OS でビルドしたときにだけ
-//! 読むファイルは、ほかの OS のビルドやテストでは足りなくても気づけない。ここでは
-//! `build.rs` に書いてあるファイルの名前を拾い、どの OS のテストでも、あるかどうかを確かめる。
-
 use std::path::{Path, PathBuf};
 
 fn vendor() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor")
 }
 
-/// `build.rs` の文字列のうち、ファイルやフォルダーの名前に見えるもの。
 fn paths_in(build: &str) -> Vec<String> {
     let mut found = Vec::new();
     for line in build.lines() {
@@ -48,7 +41,6 @@ fn vendored_crates_have_every_file_their_build_reads() {
         };
         let names = paths_in(&build);
         for name in &names {
-            // `Path::new("resources/windows").join("gpui.rc")` のように、フォルダーと分けて書いた名前も探す
             let found = root.join(name).exists()
                 || names.iter().any(|dir| root.join(dir).join(name).exists());
             checked += 1;
@@ -68,7 +60,6 @@ fn vendored_crates_have_every_file_their_build_reads() {
     );
 }
 
-/// Windows のビルドが読むリソース。上のテストが名前を拾えなくなっても、これで止まる。
 #[test]
 fn gpui_has_its_windows_resources() {
     let dir = vendor().join("gpui-pre/resources/windows");

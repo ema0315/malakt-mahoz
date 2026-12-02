@@ -1,5 +1,3 @@
-//! SQLite への保存と読み出し。
-
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -10,36 +8,24 @@ use crate::model::*;
 use crate::text::{normalize, normalize_line};
 use crate::{schema, Error, Result};
 
-/// 1 つのデータベースへの接続。
-///
-/// 書き込みはすべてトランザクションで行う。複数ウィンドウからは 1 つの `Store` を共有する。
 pub struct Store {
     pub(crate) conn: Connection,
-    /// 元に戻す・やり直しの段（`undo`）。
     pub(crate) history: crate::undo::History,
-    /// これからの変更を誰がするか。作成者・最終更新者・変更履歴・コメントに残す。
     pub(crate) actor: Actor,
-    /// すべてのタスクの写し（`cache`）。
     pub(crate) cache: crate::cache::Shared,
 }
 
-/// ディスクの使用量（バイト）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Usage {
-    /// データベースのファイルの大きさ。
     pub database_bytes: u64,
-    /// そのうち、消したデータの跡で、整理すると返せる分。
     pub reclaimable_bytes: u64,
-    /// そのうち、添付ファイルの中身（圧縮後、重複なし）。
     pub attachment_bytes: u64,
 }
 
 const AUTO_VACUUM_INCREMENTAL: i64 = 2;
-/// WAL のファイルをこの大きさまで切り詰める。
 const WAL_SIZE_LIMIT: i64 = 4 * 1024 * 1024;
 
 impl Drop for Store {
-    /// 閉じるときに、消した分の領域を返し、WAL を空にする。
     fn drop(&mut self) {
         let _ = self.compact();
     }
@@ -49,53 +35,40 @@ const TASK_COLUMNS: &str = "t.id, t.workspace_id, t.title, t.description, t.stat
      t.due, t.position, t.created_at, t.updated_at, t.completed_at, t.start, t.percent, t.parent_id, \
      t.created_by, t.updated_by, t.estimate, t.time_basis, t.started_at, t.assigned_at, t.pr";
 
-/// タスクごとのコメントに、新しい順の番号（`n`）と数（`count`）を付ける。`n = 1` がいちばん新しい
-/// コメント。同じ時刻なら ID で決める（1 つのタスクを読み直しても、全部を読み直しても同じものになる）。
 const COMMENT_SUMMARY: &str = "SELECT id, task_id, author_id, actor, body, created_at, \
      COUNT(*) OVER (PARTITION BY task_id) AS count, \
      ROW_NUMBER() OVER (PARTITION BY task_id ORDER BY created_at DESC, id DESC) AS n \
      FROM comments";
-/// [`comment_summary_from_row`] が読む列。
 const LAST_COMMENT_COLUMNS: &str = "count, author_id, actor, body, created_at, id";
 
-/// 自動で作る「自分」の名前。あとから変えられる。
 const SELF_NAME: &str = "自分";
-/// 最後の取り込みの印と、そのときのコメントの最後の行番号を置く設定。
 const COMMENTS_IMPORTED: &str = "comments.imported";
 
 impl Store {
-    /// ファイルを開く。なければ作る。
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let conn = Connection::open(path)?;
-        // 消した分の領域をファイルから返せるようにする。途中から変えるには作り直しが要る
         let auto_vacuum: i64 = conn.query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
         if auto_vacuum != AUTO_VACUUM_INCREMENTAL {
             conn.pragma_update(None, "auto_vacuum", AUTO_VACUUM_INCREMENTAL)?;
             conn.execute_batch("VACUUM")?;
         }
-        // WAL は読み書きが互いを止めず、fsync の回数も少ない。
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        // WAL のファイルが大きくなったまま残らないようにする
         conn.pragma_update(None, "journal_size_limit", WAL_SIZE_LIMIT)?;
-        // 一時表（変わったタスクの記録など）と並べ替えの作業は、ディスクに書かずメモリで済ませる
         conn.pragma_update(None, "temp_store", "MEMORY")?;
         Self::init(conn)
     }
 
-    /// ほかのプロセス（コマンドなど）がデータベースを書き換えるたびに変わる番号。
     pub fn data_version(&self) -> Result<i64> {
         Ok(self
             .conn
             .query_row("PRAGMA data_version", [], |r| r.get(0))?)
     }
 
-    /// このアプリが開いてから、データベースの行を書き換えた数。読むだけの処理の前後では変わらない。
     pub fn total_changes(&self) -> u64 {
         self.conn.total_changes()
     }
 
-    /// ディスクの使用量。
     pub fn usage(&self) -> Result<Usage> {
         let get = |name: &str| -> rusqlite::Result<u64> {
             self.conn
@@ -110,22 +83,18 @@ impl Store {
         })
     }
 
-    /// 使っていない領域をファイルから返し、WAL を空にする。
     pub fn compact(&mut self) -> Result<Usage> {
         {
-            // 1 行進めるごとに 1 ページ返るので、最後まで進める
             let mut stmt = self.conn.prepare("PRAGMA incremental_vacuum")?;
             let mut rows = stmt.query([])?;
             while rows.next()?.is_some() {}
         }
-        // メモリ上のデータベースなど、WAL でないときは何も起きない
         self.conn
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
             .optional()?;
         self.usage()
     }
 
-    /// メモリ上に作る（テスト用）。
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?)
     }
@@ -146,9 +115,6 @@ impl Store {
         Ok(store)
     }
 
-    // ---- 誰が変えるか ----
-
-    /// これからの変更を誰がするか。最初は自分。前の値を返す。
     pub fn set_actor(&mut self, actor: Actor) -> Actor {
         std::mem::replace(&mut self.actor, actor)
     }
@@ -157,7 +123,6 @@ impl Store {
         &self.actor
     }
 
-    /// `f` の間だけ、変更を `actor` がしたものとして残す。
     pub fn acting<R>(&mut self, actor: Actor, f: impl FnOnce(&mut Self) -> R) -> R {
         let before = self.set_actor(actor);
         let result = f(self);
@@ -165,15 +130,12 @@ impl Store {
         result
     }
 
-    // ---- ワークスペース ----
-
     pub fn create_workspace(&mut self, parent_id: Option<&str>, name: &str) -> Result<Workspace> {
         let name = required_line(name, "ワークスペース名")?;
         if let Some(p) = parent_id {
             self.workspace(p)?;
         }
         let now = now_ms();
-        // 標準は末尾。設定の「追加位置」が先頭なら、いちばん前に入れる
         let sql = if self.workspace_prefs()?.new_first {
             "SELECT COALESCE(MIN(position), 1) - 1 FROM workspaces WHERE parent_id IS ?1"
         } else {
@@ -207,7 +169,6 @@ impl Store {
             .ok_or_else(|| Error::NotFound(format!("ワークスペース {id}")))
     }
 
-    /// すべてのワークスペース。親ごとに `position` 順。
     pub fn workspaces(&self) -> Result<Vec<Workspace>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, parent_id, name, position, created_at, updated_at, date, icon, color, time_basis \
@@ -226,7 +187,6 @@ impl Store {
         found(n, "ワークスペース", id)
     }
 
-    /// 別の親の下（`None` なら最上位）の末尾に移す。自分や子孫の中には移せない。
     pub fn move_workspace(&mut self, id: &str, new_parent_id: Option<&str>) -> Result<()> {
         self.workspace(id)?;
         if let Some(p) = new_parent_id {
@@ -248,8 +208,6 @@ impl Store {
         Ok(())
     }
 
-    /// 親 `parent_id`（`None` なら最上位）の下の、`index` 番目に置く。
-    /// `index` は自分を除いた兄弟の中での位置で、多すぎるときは末尾になる。自分や子孫の中には移せない。
     pub fn place_workspace(
         &mut self,
         id: &str,
@@ -282,7 +240,6 @@ impl Store {
                     params![id, parent_id, position as i64, now],
                 )?;
             } else {
-                // 番号が変わらない兄弟は書き直さない（元に戻す履歴を増やさない）
                 tx.execute(
                     "UPDATE workspaces SET position = ?2 WHERE id = ?1 AND position <> ?2",
                     params![sibling, position as i64],
@@ -293,12 +250,9 @@ impl Store {
         Ok(())
     }
 
-    /// 子孫のワークスペースと、その中のタスクもすべて消す。
-    /// ほかのワークスペースにも表示しているタスクは消さず、そちらに残す。
     pub fn delete_workspace(&mut self, id: &str) -> Result<()> {
         let tx = self.conn.transaction()?;
         crate::links::rehome_before_delete(&tx, id)?;
-        // 消すワークスペースの中でだけ使っていた担当者も消す。残すと、すべてのワークスペースに出てしまう
         tx.execute(
             "WITH RECURSIVE sub(id) AS ( \
                  SELECT id FROM workspaces WHERE id = ?1 \
@@ -311,7 +265,6 @@ impl Store {
                                  AND pw.workspace_id NOT IN (SELECT id FROM sub))",
             params![id],
         )?;
-        // 追加行で選んだ値も、消すワークスペースの分は残さない
         tx.execute(
             "WITH RECURSIVE sub(id) AS ( \
                  SELECT id FROM workspaces WHERE id = ?1 \
@@ -326,7 +279,6 @@ impl Store {
         Ok(())
     }
 
-    /// 自分自身と、すべての子孫の ID。
     pub fn workspace_subtree_ids(&self, id: &str) -> Result<Vec<Id>> {
         let mut stmt = self.conn.prepare_cached(
             "WITH RECURSIVE sub(id) AS ( \
@@ -339,12 +291,10 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// そのワークスペースのいちばん上の親。
     pub fn workspace_root(&self, id: &str) -> Result<Id> {
         Ok(self.workspace_path(id)?.swap_remove(0).id)
     }
 
-    /// 最上位からそのワークスペースまでの道筋（パンくず用）。
     pub fn workspace_path(&self, id: &str) -> Result<Vec<Workspace>> {
         let mut stmt = self.conn.prepare_cached(
             "WITH RECURSIVE up(id, parent_id, name, position, created_at, updated_at, date, icon, color, time_basis, depth) AS ( \
@@ -365,7 +315,6 @@ impl Store {
         Ok(path)
     }
 
-    /// ワークスペースごとの、未完了のタスクの数（子孫は含めない）。
     pub fn open_task_counts(&self) -> Result<HashMap<Id, u32>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT place, COUNT(*) FROM ( \
@@ -380,7 +329,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// ワークスペースのアイコンと色を決める。`None` で既定に戻す。
     pub fn set_workspace_icon(
         &mut self,
         id: &str,
@@ -420,9 +368,6 @@ impl Store {
         self.workspace(id)
     }
 
-    // ---- 担当者 ----
-
-    /// 「自分」がまだいなければ作る。自分はいつでも担当に選べる。
     pub fn ensure_self(&mut self) -> Result<()> {
         let has_self: bool = self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM people WHERE is_self = 1)",
@@ -456,7 +401,6 @@ impl Store {
         Ok(person)
     }
 
-    /// そのワークスペースのいちばん上の親と、そのサブワークスペースで使う担当者を作る。
     pub fn create_local_person(&mut self, name: &str, workspace_id: &str) -> Result<Person> {
         let name = required_line(name, "名前")?;
         let root = self.workspace_root(workspace_id)?;
@@ -477,8 +421,6 @@ impl Store {
         Ok(person)
     }
 
-    /// 担当者を使うワークスペースを決める。空なら、すべてのワークスペースで使う。
-    /// 渡したワークスペースは、いちばん上の親に直して持つ。
     pub fn set_person_workspaces(&mut self, id: &str, workspace_ids: &[Id]) -> Result<()> {
         let mut roots = Vec::new();
         for w in workspace_ids {
@@ -522,8 +464,6 @@ impl Store {
         Ok(())
     }
 
-    /// 担当者を、そのワークスペース（のいちばん上の親）でも使えるようにする。
-    /// すべてのワークスペースで使う担当者は、そのまま。
     pub fn share_person(&mut self, id: &str, workspace_id: &str) -> Result<()> {
         let root = self.workspace_root(workspace_id)?;
         let mut ids: Vec<Id> = self
@@ -543,7 +483,6 @@ impl Store {
         self.set_person_workspaces(id, &ids)
     }
 
-    /// 自分が先頭、あとは名前順。
     pub fn people(&self) -> Result<Vec<Person>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, name, is_self, note, created_at, updated_at \
@@ -573,7 +512,6 @@ impl Store {
         found(n, "担当者", id)
     }
 
-    /// 担当から外れるだけで、タスクは残る。担当がいなくなったタスクは、担当が付いた時刻を消す。
     pub fn delete_person(&mut self, id: &str) -> Result<()> {
         let tx = self.conn.transaction()?;
         let n = tx.execute("DELETE FROM people WHERE id = ?1", params![id])?;
@@ -587,9 +525,6 @@ impl Store {
         Ok(())
     }
 
-    // ---- タスク ----
-
-    /// `workspace_id` が `None` なら、どのワークスペースにも入れずに作る。
     pub fn create_task(&mut self, workspace_id: Option<&str>, draft: &TaskDraft) -> Result<Task> {
         let draft = clean_draft(draft)?;
         if let Some(w) = workspace_id {
@@ -645,10 +580,7 @@ impl Store {
         Ok(task)
     }
 
-    /// タスクに付けた GitHub の PR の時刻を残す（`None` で消す）。GitHub から読んだ値なので、
-    /// 変更履歴にも元に戻すにも入れず、更新の時刻も変えない。
     pub fn set_task_pr(&mut self, id: &str, pr: Option<&crate::timing::PrTimes>) -> Result<()> {
-        // 前の操作は前の段に入れ、この変更は元に戻す相手にしない
         self.undo_mark()?;
         let changed = self.conn.execute(
             "UPDATE tasks SET pr = ?2 WHERE id = ?1",
@@ -710,7 +642,6 @@ impl Store {
         Ok(task)
     }
 
-    /// サブタスク。`position` 順。
     pub fn subtasks(&self, parent_id: &str) -> Result<Vec<Task>> {
         let sql = format!(
             "SELECT {TASK_COLUMNS} FROM tasks t WHERE t.parent_id = ?1 ORDER BY t.position, t.id"
@@ -724,7 +655,6 @@ impl Store {
         Ok(tasks)
     }
 
-    /// 未完了で、期限が `until` 以前（期限切れを含む）のタスク。全ワークスペースから、期限の近い順。
     pub fn due_tasks(&self, until: &str, assignee_id: Option<&str>) -> Result<Vec<Task>> {
         let sql = format!(
             "SELECT {TASK_COLUMNS} FROM tasks t \
@@ -743,11 +673,6 @@ impl Store {
         Ok(tasks)
     }
 
-    /// その場所のタスクに使われているラベル。名前順。
-    ///
-    /// ラベルはワークスペースごと。`Scope::Workspace` はそのワークスペースのいちばん上の親と、
-    /// その中のサブワークスペース（入れ子の全部）のタスク（リンクで出しているものを含む）のラベル。
-    /// `Scope::Unfiled` はどのワークスペースにも入っていないタスクのラベル、`Scope::All` は全部。
     pub fn categories<'a>(&self, scope: impl Into<Scope<'a>>) -> Result<Vec<String>> {
         let rows = match scope.into() {
             Scope::All => self
@@ -786,7 +711,6 @@ impl Store {
         Ok(rows)
     }
 
-    /// タスクの一覧。`position` 順。
     pub fn tasks<'a>(&self, scope: impl Into<Scope<'a>>, filter: &TaskFilter) -> Result<Vec<Task>> {
         let scope = scope.into();
         let workspace_id = match scope {
@@ -822,7 +746,6 @@ impl Store {
         if filter.open_only {
             sql.push_str(" AND t.status IN ('needs_action', 'in_process')");
         }
-        // 使わない条件も番号を固定して、SQL の種類を減らしキャッシュを効かせる。
         sql.push_str(
             " AND (?2 IS NULL OR EXISTS (SELECT 1 FROM task_assignees a \
                    WHERE a.task_id = t.id AND a.person_id = ?2)) \
@@ -833,13 +756,11 @@ impl Store {
             .query_map(params![workspace_id, filter.assignee_id], task_from_row)?
             .collect::<rusqlite::Result<_>>()?;
         self.fill_links(&mut tasks)?;
-        // 検索は画面の検索欄と同じく、ラベル・担当者・URL・コメント・添付のファイル名・アーティファクトの題の中も探す
         let needle = crate::search::Needle::new(filter.query.as_deref().unwrap_or_default());
         if !needle.is_empty() {
             let people: HashMap<Id, String> =
                 self.people()?.into_iter().map(|p| (p.id, p.name)).collect();
             let name = |id: &str| people.get(id).cloned().unwrap_or_default();
-            // 読み取りのみのキー（`query_only`）でも探せるように、一時表を使わずに読む
             let comments = crate::search::read_inner_texts(self)?;
             tasks.retain(|task| {
                 needle.matches(&crate::search::text(
@@ -852,8 +773,6 @@ impl Store {
         Ok(tasks)
     }
 
-    /// ワークスペースごとの、新しく作った順のタスク名（`n` 件まで、完了したものも含む）。
-    /// AI が新しいタスクをどのワークスペースに入れるかを決めるのに使う。
     pub fn recent_titles_by_workspace(&self, n: usize) -> Result<HashMap<Id, Vec<String>>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT workspace_id, title FROM ( \
@@ -873,7 +792,6 @@ impl Store {
         Ok(out)
     }
 
-    /// 担当者・ラベル・URL をまとめて埋める（タスクごとに問い合わせない）。
     fn fill_links(&self, tasks: &mut [Task]) -> Result<()> {
         if tasks.is_empty() {
             return Ok(());
@@ -972,7 +890,6 @@ impl Store {
         Ok(())
     }
 
-    /// 内容を更新する。変わった項目は変更履歴に残す。
     pub fn update_task(&mut self, id: &str, draft: &TaskDraft) -> Result<Task> {
         let draft = clean_draft(draft)?;
         let old = self.task(id)?;
@@ -985,9 +902,6 @@ impl Store {
             (Status::Completed, _) => old.completed_at,
             _ => Some(now),
         };
-        // 進行中にした時刻は、進行中になったときに付け、未着手に戻すと消す。担当が付いた時刻は、
-        // 担当がいない状態から付いたときに付け、担当がいなくなると消す。わからない時刻（前の書き出しから
-        // 取り込んだものなど）は、ほかの項目を変えただけでは付けない
         let started_at = match draft.status {
             Status::NeedsAction => None,
             Status::InProcess if old.status == Status::InProcess => old.started_at,
@@ -1097,7 +1011,6 @@ impl Store {
             ],
         )?;
         if old.assignee_ids != draft.assignee_ids {
-            // 残る人の役と完了は変えない。足した人は R から始まる
             for person_id in &old.assignee_ids {
                 if !draft.assignee_ids.contains(person_id) {
                     tx.execute(
@@ -1108,7 +1021,6 @@ impl Store {
             }
             insert_assignees(&tx, id, &draft.assignee_ids, &[], &[])?;
         }
-        // タスクごと完了にしたら全員の分を完了にし、完了から戻したら全員の分を取り消す
         match (old.status, draft.status) {
             (Status::Completed, s) if s != Status::Completed => {
                 tx.execute(
@@ -1141,7 +1053,6 @@ impl Store {
         self.task(id)
     }
 
-    /// 親タスクにできるか。自分自身や、自分の子孫は親にできない。
     fn check_parent(&self, id: &str, parent_id: Option<&str>) -> Result<()> {
         let Some(parent_id) = parent_id else {
             return Ok(());
@@ -1170,10 +1081,6 @@ impl Store {
         self.update_task(id, &draft)
     }
 
-    /// 担当者の役を変える。
-    ///
-    /// 役は 1 つ以上。A（説明責任者）は 1 つのタスクに 1 人までなので、
-    /// A を付けるとほかの人の A は外れる（役がなくなる人は R に戻る）。
     pub fn set_assignee_roles(&mut self, id: &str, person_id: &str, roles: Roles) -> Result<Task> {
         let old = self.task(id)?;
         let Some(current) = old.roles_of(person_id) else {
@@ -1226,10 +1133,6 @@ impl Store {
         self.task(id)
     }
 
-    /// 担当者の「自分の分」を完了にする・取り消す。
-    ///
-    /// 全員の分がそろうとタスクが完了になる。完了したタスクで誰かの分を
-    /// 取り消すと、タスクは進行中に戻る。
     pub fn set_assignee_done(&mut self, id: &str, person_id: &str, done: bool) -> Result<Task> {
         let old = self.task(id)?;
         if old.roles_of(person_id).is_none() {
@@ -1242,11 +1145,9 @@ impl Store {
         }
         let (was_done, total) = old.done_count();
         if done && was_done + 1 == total && self.task_prefs()?.all_done_completes {
-            // 最後の 1 人。タスクごと完了にする（全員の分も完了になる）
             return self.set_task_status(id, Status::Completed);
         }
         if !done && old.status == Status::Completed {
-            // タスクを戻すと全員の分が取り消されるので、ほかの人の分を戻す
             let keep: Vec<(Id, i64)> = old
                 .assignee_ids
                 .iter()
@@ -1293,7 +1194,6 @@ impl Store {
         self.task(id)
     }
 
-    /// タスクを渡した順に並べ直す。手動の順は、この順で決まる。
     pub fn set_task_order(&mut self, ids: &[Id]) -> Result<()> {
         let tx = self.conn.transaction()?;
         for (position, id) in ids.iter().enumerate() {
@@ -1306,7 +1206,6 @@ impl Store {
         Ok(())
     }
 
-    /// 別のワークスペースの末尾に移す。`None` ならどこにも入れない状態に戻す。
     pub fn move_task(&mut self, id: &str, workspace_id: Option<&str>) -> Result<()> {
         let old = self.task(id)?;
         if old.workspace_id.as_deref() == workspace_id {
@@ -1327,8 +1226,6 @@ impl Store {
              WHERE id = ?1",
             params![id, workspace_id, position, now, self.actor],
         )?;
-        // 移した先にすでに表示していたなら、二重にならないよう表示のほうを外す。
-        // どこにも入れない状態に戻すなら、表示先もすべて外す
         tx.execute(
             "DELETE FROM task_links WHERE task_id = ?1 AND (?2 IS NULL OR workspace_id = ?2)",
             params![id, workspace_id],
@@ -1354,7 +1251,6 @@ impl Store {
         found(n, "タスク", id)
     }
 
-    /// 変更履歴。古い順（同じ時刻なら残した順）。
     pub fn changes(&self, task_id: &str) -> Result<Vec<Change>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, task_id, field, old_value, new_value, created_at, actor \
@@ -1364,15 +1260,12 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// 作成の記録を除いた変更履歴（テスト用）。
     #[cfg(test)]
     pub(crate) fn edits(&self, task_id: &str) -> Result<Vec<Change>> {
         let mut changes = self.changes(task_id)?;
         changes.retain(|c| c.field != CREATED_FIELD);
         Ok(changes)
     }
-
-    // ---- コメント ----
 
     pub fn add_comment(
         &mut self,
@@ -1390,11 +1283,6 @@ impl Store {
         )
     }
 
-    /// コメントを書く。状態の変更、レビューコメント、返信もここから。
-    ///
-    /// - `status` があれば、同時にタスクの状態を変える（完了なら完了報告）
-    /// - `review` か `anchor` があれば、返信と解決ができるスレッドのルートになる
-    /// - `reply_to` はスレッドのルートだけを指せる。解決済みのスレッドに返信すると未解決に戻る
     pub fn add_comment_with(
         &mut self,
         task_id: &str,
@@ -1404,8 +1292,6 @@ impl Store {
         self.write_comment(task_id, author_id, new, true)
     }
 
-    /// コメントを書く。`apply_status` が偽なら、`new.status` はコメントに残すだけで、
-    /// タスクの状態は変えない（呼ぶ側が先に変えている）。
     fn write_comment(
         &mut self,
         task_id: &str,
@@ -1482,10 +1368,6 @@ impl Store {
         Ok(comment)
     }
 
-    /// `me`（操作した人）として状態を変える。`me` が担当者なら、完了にするのは自分の分だけで
-    /// （ほかの人の分がそろえばタスクも完了）、完了したタスクを戻すのも自分の分だけ
-    /// （ほかに担当者がいれば、ほかの人の分は完了のまま進行中になる）。担当者でない人・
-    /// `me` が分からないとき・中止は、タスク全体を変える。
     pub fn set_status_as(&mut self, id: &str, status: Status, me: Option<&str>) -> Result<Task> {
         let task = self.task(id)?;
         let Some(me) = me.filter(|me| task.roles_of(me).is_some()) else {
@@ -1494,7 +1376,6 @@ impl Store {
         match status {
             Status::Completed if task.status != Status::Completed => {
                 if task.is_done_by(me) {
-                    // 自分の分はもう完了している。ほかの人の分は変えない
                     let (done, total) = task.done_count();
                     if done == total {
                         return self.set_task_status(id, status);
@@ -1511,9 +1392,6 @@ impl Store {
         }
     }
 
-    /// 本文を添えて状態を変える（「コメントして完了」「中止にしてコメント」「再開してコメント」
-    /// 「完了報告を投稿」）。状態は [`Self::set_status_as`] で変え、本文があれば、変えた状態を
-    /// 持つコメントを書く（完了なら、自分の分だけのときも完了報告）。本文が空なら状態を変えるだけ。
     pub fn comment_with_status(
         &mut self,
         task_id: &str,
@@ -1547,7 +1425,6 @@ impl Store {
             .ok_or_else(|| Error::NotFound(format!("コメント {id}")))
     }
 
-    /// ピン留めが先、あとは古い順。
     pub fn comments(&self, task_id: &str) -> Result<Vec<Comment>> {
         let sql = format!(
             "SELECT {COMMENT_COLUMNS} FROM comments WHERE task_id = ?1 \
@@ -1558,7 +1435,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// `since` かそれより後に書かれた・書き直されたコメントの、ID とタスクの ID と時刻。古い順。
     pub fn comments_changed_since(&self, since: i64) -> Result<Vec<(Id, Id, i64)>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, task_id, updated_at FROM comments WHERE updated_at >= ?1 \
@@ -1568,7 +1444,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// `since` かそれより後に書かれたコメント（書き直しは含まない）。古い順。
     pub fn comments_written_since(&self, since: i64) -> Result<Vec<Comment>> {
         let sql = format!(
             "SELECT {COMMENT_COLUMNS} FROM comments WHERE created_at >= ?1 ORDER BY created_at, id"
@@ -1578,9 +1453,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// 最後の取り込み（[`crate::archive::import`]）の印と、そのときに入ったコメント。
-    /// `ids` のうち、その取り込みまでにあったものを返す。取り込んだことがなければ `None`。
-    /// 印は取り込むたびに変わるので、同じ取り込みを 2 回数えないのに使う。
     pub fn comments_imported(&self, ids: &[Id]) -> Result<Option<(String, Vec<Id>)>> {
         let Some(mark) = self.setting(COMMENTS_IMPORTED)? else {
             return Ok(None);
@@ -1600,7 +1472,6 @@ impl Store {
         Ok(Some((token.to_owned(), imported)))
     }
 
-    /// いちばん新しく書かれたコメントの時刻（書き直しは数えない）。コメントがなければ 0。
     pub fn latest_comment_written(&self) -> Result<i64> {
         Ok(self.conn.query_row(
             "SELECT COALESCE(MAX(created_at), 0) FROM comments",
@@ -1609,7 +1480,6 @@ impl Store {
         )?)
     }
 
-    /// いちばん新しいコメントの時刻。コメントがなければ 0。
     pub fn latest_comment_time(&self) -> Result<i64> {
         Ok(self.conn.query_row(
             "SELECT COALESCE(MAX(updated_at), 0) FROM comments",
@@ -1618,7 +1488,6 @@ impl Store {
         )?)
     }
 
-    /// 本文を書き直す。メンションも読み直す。
     pub fn update_comment(&mut self, id: &str, body: &str) -> Result<Comment> {
         let body = normalize(body).trim().to_owned();
         if body.is_empty() {
@@ -1636,8 +1505,6 @@ impl Store {
         self.comment(id)
     }
 
-    /// ピン留めする・外す。1 つのタスクに 10 件まで。
-    /// 完了報告は最初から目立つ場所に出るので、留める対象にしない。
     pub fn set_comment_pinned(&mut self, id: &str, pinned: bool) -> Result<()> {
         let comment = self.comment(id)?;
         if comment.pinned == pinned {
@@ -1665,7 +1532,6 @@ impl Store {
         Ok(())
     }
 
-    /// レビューコメントのスレッドを解決済みにする・再開する。何度呼んでも同じ。
     pub fn set_comment_resolved(&mut self, id: &str, resolved: bool) -> Result<Comment> {
         let comment = self.comment(id)?;
         if !comment.is_thread_root() {
@@ -1690,9 +1556,6 @@ impl Store {
         found(n, "コメント", id)
     }
 
-    // ---- 設定 ----
-
-    /// データベースのファイルの場所。メモリーの中に開いたものは `None`。
     pub fn file_path(&self) -> Option<std::path::PathBuf> {
         self.conn
             .path()
@@ -1708,7 +1571,6 @@ impl Store {
             .optional()?)
     }
 
-    /// 設定を書く。同じ値をもう持っていれば、ディスクに書き込まない。
     pub fn set_setting(&mut self, key: &str, value: Option<&str>) -> Result<()> {
         match value {
             Some(v) => self.conn.execute(
@@ -1723,8 +1585,6 @@ impl Store {
         };
         Ok(())
     }
-
-    // ---- エクスポート / インポート用 ----
 
     pub(crate) fn dump(&self) -> Result<crate::archive::Data> {
         let workspaces = self.workspaces()?;
@@ -1751,7 +1611,6 @@ impl Store {
             )?
             .query_map([], change_from_row)?
             .collect::<rusqlite::Result<_>>()?;
-        // 使っている画像だけを書き出す
         let mut icons = Vec::new();
         for w in &workspaces {
             let Some(icon) = w.icon.as_deref().filter(|i| crate::icon::is_custom(i)) else {
@@ -1786,18 +1645,13 @@ impl Store {
         })
     }
 
-    /// ID が同じものは上書き、なければ追加する。全体を 1 つのトランザクションで行う。
-    /// 添付の中身は、まだ持っていないものだけ `fetch` にハッシュを渡して受け取る。
     pub(crate) fn merge(
         &mut self,
         data: &crate::archive::Data,
         fetch: &mut dyn FnMut(&str) -> Result<Vec<u8>>,
     ) -> Result<()> {
         let tx = self.conn.transaction()?;
-        // 親より先に子が来ても入るように、検査をコミットまで遅らせる。
         tx.pragma_update(None, "defer_foreign_keys", "ON")?;
-        // 自動で作ったままの「自分」しかいないところへ、自分のいるデータを取り込むなら復元。
-        // 取り込む側の「自分」を使い、手つかずのほうは消す。
         if let Some(theirs) = data.people.iter().find(|p| p.is_self) {
             tx.execute(
                 "DELETE FROM people WHERE is_self = 1 AND id <> ?1 AND name = ?2 \
@@ -1822,7 +1676,6 @@ impl Store {
             insert_workspace(&tx, w)?;
         }
         for p in &data.people {
-            // 「自分」は 1 人だけ。すでにいれば、取り込む側は普通の担当者にする。
             let mut p = p.clone();
             if had_self {
                 let same: bool = tx.query_row(
@@ -1879,7 +1732,6 @@ impl Store {
             crate::bots::save(&tx, b)?;
         }
         for r in &data.repeats {
-            // 同じタスクに別の繰り返しがあれば、取り込む側にする
             tx.execute(
                 "DELETE FROM task_repeats WHERE task_id = ?1 AND id <> ?2",
                 params![r.task_id, r.id],
@@ -1933,7 +1785,6 @@ impl Store {
         for o in &data.import_origins {
             crate::intake::save_origin(&tx, o)?;
         }
-        // 取り込んだ結果、親子が輪になっていないか確かめる。
         let reachable: i64 = tx.query_row(
             "WITH RECURSIVE down(id) AS ( \
                  SELECT id FROM workspaces WHERE parent_id IS NULL \
@@ -1947,8 +1798,6 @@ impl Store {
         if reachable != total {
             return Err(Error::Cycle);
         }
-        // 取り込んだコメントは、画面で書いたものではない。どこまでが取り込んだ分かを、
-        // コメントと一緒に残す（bot に向けたコメントを探すときに、別のプロセスからも読める）
         let upto: i64 = tx.query_row("SELECT COALESCE(MAX(rowid), 0) FROM comments", [], |r| {
             r.get(0)
         })?;
@@ -2023,7 +1872,6 @@ pub(crate) fn clean_draft(draft: &TaskDraft) -> Result<TaskDraft> {
         priority: draft.priority,
         start,
         due,
-        // 完了にすると進捗は 100% になる
         percent: if draft.status == Status::Completed {
             100
         } else {
@@ -2078,7 +1926,6 @@ pub(crate) fn insert_person(conn: &Connection, p: &Person) -> rusqlite::Result<u
     ])
 }
 
-/// 担当者を使うワークスペースを、`p` のとおりに置き換える。
 pub(crate) fn put_person_workspaces(conn: &Connection, p: &Person) -> rusqlite::Result<()> {
     conn.execute(
         "DELETE FROM person_workspaces WHERE person_id = ?1",
@@ -2171,7 +2018,6 @@ fn insert_categories(
     Ok(())
 }
 
-/// 担当者を足す。すでにいる人はそのままにする。役の指定がない人は R。
 fn insert_assignees(
     conn: &Connection,
     task_id: &str,
@@ -2246,7 +2092,6 @@ pub(crate) fn insert_change(
     .execute(params![new_id(), task_id, field, old, new, now, actor])
 }
 
-/// 中身を変えた時刻と人を残す。
 pub(crate) fn touch(
     conn: &Connection,
     task_id: &str,
@@ -2257,8 +2102,6 @@ pub(crate) fn touch(
         .execute(params![task_id, now, actor])
 }
 
-/// 作ったことを変更履歴に残す。作ったときの値（空でないもの）は、項目の名前と値の JSON にして
-/// 同じ行に入れる（[`crate::history::created_values`] で読む）。
 pub(crate) fn record_created(conn: &Connection, t: &Task, actor: &Actor) -> rusqlite::Result<()> {
     let number = |n: u8| if n == 0 { String::new() } else { n.to_string() };
     let fields = [
@@ -2293,8 +2136,6 @@ pub(crate) fn record_created(conn: &Connection, t: &Task, actor: &Actor) -> rusq
     Ok(())
 }
 
-/// 変更履歴が [`MAX_CHANGES_PER_TASK`] 件か [`MAX_CHANGE_BYTES_PER_TASK`] を超えたら、
-/// 古いものから消す。作成の記録（誰がいつ作ったか）は残す。
 pub(crate) fn trim_changes(conn: &Connection, task_id: &str) -> rusqlite::Result<()> {
     let (count, bytes): (i64, i64) = conn
         .prepare_cached(
@@ -2305,7 +2146,6 @@ pub(crate) fn trim_changes(conn: &Connection, task_id: &str) -> rusqlite::Result
     if count as usize <= MAX_CHANGES_PER_TASK && bytes <= MAX_CHANGE_BYTES_PER_TASK {
         return Ok(());
     }
-    // 新しいものから数えて、件数と大きさの両方に収まるところまで残す
     let rows: Vec<(String, i64)> = conn
         .prepare_cached(
             "SELECT id, LENGTH(CAST(old_value AS BLOB)) + LENGTH(CAST(new_value AS BLOB)) \
@@ -2319,7 +2159,6 @@ pub(crate) fn trim_changes(conn: &Connection, task_id: &str) -> rusqlite::Result
     let (mut kept, mut size) = (0usize, 0i64);
     let mut stmt = conn.prepare_cached("DELETE FROM changes WHERE id = ?1")?;
     for (id, len) in rows {
-        // 作成の記録の分も、上限に数える。いちばん新しい変更は、大きくても残す
         if kept == 0 || (kept + 1 < MAX_CHANGES_PER_TASK && size + len <= MAX_CHANGE_BYTES_PER_TASK)
         {
             kept += 1;
@@ -2358,7 +2197,6 @@ fn person_from_row(r: &Row<'_>) -> rusqlite::Result<Person> {
     })
 }
 
-/// 保存した所要時間の基準。空・読めないものは `None`（標準に従う）。
 fn basis_at(r: &Row<'_>, i: usize) -> rusqlite::Result<Option<crate::timing::Basis>> {
     Ok(r.get_ref(i)?
         .as_str_or_null()?
@@ -2398,7 +2236,6 @@ fn task_from_row(r: &Row<'_>) -> rusqlite::Result<Task> {
         time_basis: basis_at(r, 17)?,
         started_at: r.get(18)?,
         assigned_at: r.get(19)?,
-        // 読めない値は、読み直せばよいので捨てる
         pr: r
             .get_ref(20)?
             .as_str_or_null()?
@@ -2407,7 +2244,6 @@ fn task_from_row(r: &Row<'_>) -> rusqlite::Result<Task> {
     })
 }
 
-/// [`LAST_COMMENT_COLUMNS`] を `at` 番目の列から読む。
 fn comment_summary_from_row(r: &Row<'_>, at: usize) -> rusqlite::Result<CommentSummary> {
     Ok(CommentSummary {
         count: r.get(at)?,
@@ -2421,7 +2257,6 @@ fn comment_summary_from_row(r: &Row<'_>, at: usize) -> rusqlite::Result<CommentS
     })
 }
 
-/// PR の時刻を保存する形。
 fn pr_json(pr: Option<&crate::timing::PrTimes>) -> Option<String> {
     pr.and_then(|pr| serde_json::to_string(pr).ok())
 }
@@ -2569,7 +2404,6 @@ mod tests {
         let c = s.workspace(&c.id).unwrap();
         assert_eq!(c.parent_id.as_deref(), Some(a.id.as_str()));
         assert_eq!(c.position, 1);
-        // 同じ親に移し直しても、自分の分で番号が増えない
         s.move_workspace(&c.id, Some(&a.id)).unwrap();
         assert_eq!(s.workspace(&c.id).unwrap().position, 1);
     }
@@ -2591,16 +2425,12 @@ mod tests {
         let a = s.create_workspace(None, "A").unwrap();
         let b = s.create_workspace(None, "B").unwrap();
         let c = s.create_workspace(None, "C").unwrap();
-        // 同じ親の中で前へ
         s.place_workspace(&c.id, None, 0).unwrap();
         assert_eq!(order(&s, None), ["C", "A", "B"]);
-        // 同じ親の中で後ろへ。番号は自分を除いた位置
         s.place_workspace(&c.id, None, 2).unwrap();
         assert_eq!(order(&s, None), ["A", "B", "C"]);
-        // 多すぎる番号は末尾
         s.place_workspace(&a.id, None, 99).unwrap();
         assert_eq!(order(&s, None), ["B", "C", "A"]);
-        // サブワークスペースにする（子孫ごと移る）
         let a1 = s.create_workspace(Some(&a.id), "A1").unwrap();
         s.place_workspace(&a.id, Some(&b.id), 0).unwrap();
         assert_eq!(order(&s, None), ["B", "C"]);
@@ -2609,11 +2439,9 @@ mod tests {
             s.workspace(&a1.id).unwrap().parent_id.as_deref(),
             Some(a.id.as_str())
         );
-        // 兄弟の間に入れる
         let d = s.create_workspace(None, "D").unwrap();
         s.place_workspace(&d.id, Some(&b.id), 0).unwrap();
         assert_eq!(order(&s, Some(&b.id)), ["D", "A"]);
-        // 外して最上位の先頭へ
         s.place_workspace(&a.id, None, 0).unwrap();
         assert_eq!(order(&s, None), ["A", "B", "C"]);
         assert_eq!(order(&s, Some(&b.id)), ["D"]);
@@ -2640,7 +2468,6 @@ mod tests {
             s.place_workspace(&b.id, Some("nope"), 0),
             Err(Error::NotFound(_))
         ));
-        // 断ったときは何も変わらない
         assert_eq!(
             s.workspace(&b.id).unwrap().parent_id.as_deref(),
             Some(a.id.as_str())
@@ -2698,7 +2525,6 @@ mod tests {
         let a = s.create_workspace(None, "A").unwrap();
         let sub = s.create_workspace(Some(&a.id), "A-1").unwrap();
         let b = s.create_workspace(None, "B").unwrap();
-        // サブワークスペースで作っても、いちばん上の親のものになる
         let phj6yuzl = s.create_local_person("zcqb7stw", &sub.id).unwrap();
         assert_eq!(phj6yuzl.workspace_ids, [a.id.clone()]);
         let get = |s: &Store, id: &str| {
@@ -2711,13 +2537,11 @@ mod tests {
         assert_eq!(get(&s, &phj6yuzl.id), phj6yuzl);
         assert!(!phj6yuzl.is_global());
 
-        // ほかのワークスペースでも使えるようにする。2 回しても同じ
         s.share_person(&phj6yuzl.id, &b.id).unwrap();
         s.share_person(&phj6yuzl.id, &b.id).unwrap();
         let mut both = vec![a.id.clone(), b.id.clone()];
         both.sort();
         assert_eq!(get(&s, &phj6yuzl.id).workspace_ids, both);
-        // すべてのワークスペースで使う担当者は、そのまま
         let me = s.people().unwrap().remove(0);
         s.share_person(&me.id, &b.id).unwrap();
         assert!(get(&s, &me.id).is_global());
@@ -2725,7 +2549,6 @@ mod tests {
             s.share_person("nope", &b.id),
             Err(Error::NotFound(_))
         ));
-        // 「自分」は、ワークスペースを決められない
         assert!(matches!(
             s.set_person_workspaces(&me.id, std::slice::from_ref(&b.id)),
             Err(Error::Invalid(_))
@@ -2735,20 +2558,16 @@ mod tests {
             Err(Error::NotFound(_))
         ));
 
-        // 片方のワークスペースを消しても、もう片方で使っているので残る
         s.delete_workspace(&b.id).unwrap();
         assert_eq!(get(&s, &phj6yuzl.id).workspace_ids, [a.id.clone()]);
-        // 使っているワークスペースがなくなると、担当者も消える。「自分」は残る
         s.undo_mark().unwrap();
         s.delete_workspace(&a.id).unwrap();
         let left = s.people().unwrap();
         assert_eq!(left.len(), 1);
         assert!(left[0].is_self);
-        // 元に戻すと、担当者もワークスペースとの対応も戻る
         assert!(s.undo().unwrap());
         assert_eq!(get(&s, &phj6yuzl.id).workspace_ids, [a.id.clone()]);
 
-        // 空にすると、すべてのワークスペースで使う
         s.set_person_workspaces(&phj6yuzl.id, &[]).unwrap();
         assert!(get(&s, &phj6yuzl.id).is_global());
         s.set_person_workspaces(&phj6yuzl.id, std::slice::from_ref(&sub.id))
@@ -2767,7 +2586,6 @@ mod tests {
         let mut other = store();
         crate::archive::import(&mut other, &mut zip).unwrap();
         assert_eq!(other.people().unwrap(), s.people().unwrap());
-        // 取り込み直すと、書き出したときの対応に戻る
         other.set_person_workspaces(&phj6yuzl.id, &[]).unwrap();
         zip.set_position(0);
         crate::archive::import(&mut other, &mut zip).unwrap();
@@ -2869,7 +2687,6 @@ mod tests {
         assert_eq!(list[0].assignee_ids, expect);
         assert!(list[1].assignee_ids.is_empty());
         assert_eq!(list[1].id, other.id);
-        // 担当者を消すと担当から外れるだけ
         s.delete_person(&p2.id).unwrap();
         assert_eq!(s.task(&t.id).unwrap().assignee_ids, [p1.id.clone()]);
         assert!(matches!(s.delete_person(&p2.id), Err(Error::NotFound(_))));
@@ -2933,7 +2750,6 @@ mod tests {
             ),
             [t2.id.clone()]
         );
-        // 大文字小文字を区別しない。説明も探す。空の検索語は絞り込まない。
         for (q, n) in [
             ("flyers", 1),
             ("100 る", 1),
@@ -2965,7 +2781,6 @@ mod tests {
         let p = s.create_person("p", false).unwrap();
         let t = s.create_task(Some(&w.id), &draft("old")).unwrap();
 
-        // 何も変えなければ履歴も更新時刻も変わらない
         let same = s.update_task(&t.id, &TaskDraft::from(&t)).unwrap();
         assert_eq!(same, t);
         assert!(s.edits(&t.id).unwrap().is_empty());
@@ -3015,19 +2830,16 @@ mod tests {
             ("needs_action", "completed")
         );
 
-        // 完了のまま別の項目を変えても、完了時刻は保たれる
         let mut d2 = d.clone();
         d2.title = "newer".into();
         let u2 = s.update_task(&t.id, &d2).unwrap();
         assert_eq!(u2.completed_at, u.completed_at);
         assert_eq!(s.task(&t.id).unwrap().assignee_ids, [p.id.clone()]);
 
-        // 完了を取り消すと完了時刻は消える
         let u3 = s.set_task_status(&t.id, Status::InProcess).unwrap();
         assert_eq!(u3.completed_at, None);
         assert_eq!(s.task(&t.id).unwrap().completed_at, None);
 
-        // 担当を外す
         let mut d4 = TaskDraft::from(&u3);
         d4.assignee_ids.clear();
         s.update_task(&t.id, &d4).unwrap();
@@ -3088,7 +2900,6 @@ mod tests {
         );
     }
 
-    /// コメントに添えたエージェントの会話は、読み直しても、書き出して読み込んでも残る。
     #[test]
     fn a_comment_keeps_its_agent_run_through_export_and_import() {
         let mut s = store();
@@ -3109,7 +2920,6 @@ mod tests {
         assert_eq!(written.agent_run.as_ref(), Some(&run));
         let plain = s.add_comment(&t.id, None, "る一切の憲法法令").unwrap();
         assert_eq!(s.comment(&plain.id).unwrap().agent_run, None);
-        // 本文を直しても、会話は残る
         let edited = s.update_comment(&written.id, "国民は 3 国").unwrap();
         assert_eq!(edited.agent_run.as_ref(), Some(&run));
 
@@ -3150,7 +2960,6 @@ mod tests {
         assert_eq!(list[1].author_id.as_deref(), Some(p.id.as_str()));
         s.set_comment_pinned(&c2.id, false).unwrap();
         assert!(!s.comments(&t.id).unwrap().iter().any(|c| c.pinned));
-        // 書いた人を消してもコメントは残る
         s.delete_person(&p.id).unwrap();
         let list = s.comments(&t.id).unwrap();
         assert_eq!(list.iter().find(|c| c.id == c1.id).unwrap().author_id, None);
@@ -3317,7 +3126,6 @@ mod tests {
             .map(|c| (c.old_value.len() + c.new_value.len()) as i64)
             .sum();
         assert!(bytes <= MAX_CHANGE_BYTES_PER_TASK, "{bytes}");
-        // 上限に収まる分は残る
         assert!(changes.len() >= 6, "{}", changes.len());
         assert!(changes.len() < 13, "{}", changes.len());
         assert_eq!(changes[0].field, CREATED_FIELD);
@@ -3363,7 +3171,6 @@ mod extra_tests {
             Err(Error::NotFound(_))
         ));
 
-        // 自分自身・子・孫は親にできない
         for target in [&parent.id, &child.id, &grand.id] {
             let mut d = TaskDraft::from(&s.task(&parent.id).unwrap());
             d.parent_id = Some(target.clone());
@@ -3372,16 +3179,13 @@ mod extra_tests {
                 "{target}"
             );
         }
-        // 孫を親の直下に付け替えるのはできる
         let mut d = TaskDraft::from(&s.task(&grand.id).unwrap());
         d.parent_id = Some(parent.id.clone());
         s.update_task(&grand.id, &d).unwrap();
         assert_eq!(s.subtasks(&parent.id).unwrap().len(), 2);
         assert_eq!(s.edits(&grand.id).unwrap()[0].field, "parent");
-        // 空文字の親は「なし」
         d.parent_id = Some(String::new());
         assert_eq!(s.update_task(&grand.id, &d).unwrap().parent_id, None);
-        // 親を消すとサブタスクは残り、親なしになる
         s.delete_task(&parent.id).unwrap();
         assert_eq!(s.task(&child.id).unwrap().parent_id, None);
     }
@@ -3408,7 +3212,6 @@ mod extra_tests {
         assert_eq!(s.task(&t.id).unwrap(), t);
         assert_eq!(s.tasks(&w.id, &TaskFilter::default()).unwrap()[0], t);
 
-        // 足す・外す・並べ替えは変更履歴に残る
         let mut d = TaskDraft::from(&t);
         d.urls.insert(0, "https://a.example.jp/".into());
         d.urls.retain(|u| !u.contains("b.example"));
@@ -3427,7 +3230,6 @@ mod extra_tests {
             "https://b.example.jp/x\nhttps://github.com/v45vilpg/app/pull/7"
         );
 
-        // URL でないものがあれば、何も変えずに失敗する
         let mut bad = TaskDraft::from(&u);
         bad.urls.push("メモ".into());
         assert!(matches!(
@@ -3436,7 +3238,6 @@ mod extra_tests {
         ));
         assert_eq!(s.task(&t.id).unwrap().urls, u.urls);
 
-        // 元に戻せる。タスクを消すと URL も消える
         s.undo_mark().unwrap();
         let mut d = TaskDraft::from(&u);
         d.urls.clear();
@@ -3479,7 +3280,6 @@ mod extra_tests {
         assert_eq!(s.tasks(&w.id, &TaskFilter::default()).unwrap()[0], t);
         assert_eq!(s.categories(Scope::All).unwrap(), ["れら", "会に"]);
 
-        // 完了にすると進捗は 100%。戻しても数字はそのまま
         let done = s.set_task_status(&t.id, Status::Completed).unwrap();
         assert_eq!(done.percent, 100);
         assert_eq!(
@@ -3523,7 +3323,6 @@ mod extra_tests {
         let in_b = mk(&mut s, Some(&b.id), &["issue", "平和"]);
         mk(&mut s, None, &["買い物"]);
 
-        // ワークスペースのラベルは、いちばん上の親の中のタスクのものだけ。サブワークスペースでも同じ
         for ws in [&a, &a1, &a2] {
             assert_eq!(s.categories(ws.id.as_str()).unwrap(), ["PR", "平和"]);
         }
@@ -3534,7 +3333,6 @@ mod extra_tests {
             ["PR", "issue", "平和", "買い物"]
         );
 
-        // ほかのワークスペースにも出しているタスクのラベルは、出している先でも使える
         s.link_task(&in_b.id, &a2.id).unwrap();
         assert_eq!(
             s.categories(a.id.as_str()).unwrap(),
@@ -3579,7 +3377,6 @@ mod extra_tests {
             .into_iter()
             .map(|t| t.id)
             .collect();
-        // 期限順。同じ日なら優先度の高い順で、優先度なしは最後
         assert_eq!(
             ids,
             [
@@ -3601,7 +3398,6 @@ mod extra_tests {
 mod unfiled_tests {
     use super::*;
 
-    /// ワークスペースも担当者も作らずに、そのまま使える。
     #[test]
     fn works_with_nothing_set_up() {
         let mut s = Store::open_in_memory().unwrap();
@@ -3635,7 +3431,6 @@ mod unfiled_tests {
         s.set_task_status(&t.id, Status::Completed).unwrap();
         assert!(s.open_task_counts().unwrap().is_empty());
 
-        // あとからワークスペースに入れる。戻すこともできる
         let w = s.create_workspace(None, "買い物").unwrap();
         s.move_task(&t.id, Some(&w.id)).unwrap();
         assert_eq!(
@@ -3649,7 +3444,6 @@ mod unfiled_tests {
             s.tasks(Scope::All, &TaskFilter::default()).unwrap().len(),
             2
         );
-        // 「すべて」と「未所属」では、子孫を含める指定は無視される
         let f = TaskFilter {
             include_descendants: true,
             open_only: true,
@@ -3666,7 +3460,6 @@ mod unfiled_tests {
             (last.old_value.as_str(), last.new_value.as_str()),
             (w.id.as_str(), "")
         );
-        // ワークスペースを消しても、未所属のタスクは残る
         s.delete_workspace(&w.id).unwrap();
         assert_eq!(
             s.tasks(Scope::All, &TaskFilter::default()).unwrap().len(),
@@ -3681,7 +3474,6 @@ mod raci_tests {
     use crate::model::*;
     use crate::Error;
 
-    /// 担当者 3 人のタスクを用意する。
     fn setup() -> (Store, Task, [Id; 3]) {
         let mut s = Store::open_in_memory().unwrap();
         let ids = ["あ", "い", "う"].map(|name| s.create_person(name, false).unwrap().id);
@@ -3716,7 +3508,6 @@ mod raci_tests {
         let ra = Roles::of(&[Role::R, Role::A]);
         let t = s.set_assignee_roles(&task.id, &ids[0], ra).unwrap();
         assert_eq!(t.roles_of(&ids[0]), Some(ra));
-        // A だけの人から A が移ると、その人は R に戻る
         let only_a = Roles::of(&[Role::A]);
         let t = s.set_assignee_roles(&task.id, &ids[1], only_a).unwrap();
         assert_eq!(t.roles_of(&ids[0]), Some(Roles::R));
@@ -3733,7 +3524,6 @@ mod raci_tests {
                 .count(),
             1
         );
-        // A 以外は何人でも持てる
         let c = Roles::of(&[Role::C]);
         s.set_assignee_roles(&task.id, &ids[0], c).unwrap();
         let t = s.set_assignee_roles(&task.id, &ids[1], c).unwrap();
@@ -3764,7 +3554,6 @@ mod raci_tests {
         let (mut s, task, ids) = setup();
         s.set_assignee_roles(&task.id, &ids[0], Roles::of(&[Role::A]))
             .unwrap();
-        // 同じ役をもう一度付けても履歴は増えない
         s.set_assignee_roles(&task.id, &ids[0], Roles::of(&[Role::A]))
             .unwrap();
         s.set_assignee_roles(&task.id, &ids[1], Roles::of(&[Role::A, Role::C]))
@@ -3798,7 +3587,6 @@ mod raci_tests {
         assert_eq!(t.assignee_ids, [ids[0].clone(), ids[2].clone()]);
         assert_eq!(t.assignee_roles, [ci, Roles::R]);
         assert!(t.is_done_by(&ids[0]) && !t.is_done_by(&ids[2]));
-        // 外して足し直した人は R から
         draft.assignee_ids = vec![ids[2].clone()];
         s.update_task(&task.id, &draft).unwrap();
         draft.assignee_ids = vec![ids[0].clone(), ids[2].clone()];
@@ -3814,7 +3602,6 @@ mod raci_tests {
         assert_eq!((t.status, t.done_count()), (Status::NeedsAction, (1, 3)));
         let t = s.set_assignee_done(&task.id, &ids[1], true).unwrap();
         assert_eq!((t.status, t.done_count()), (Status::NeedsAction, (2, 3)));
-        // 役に関わらず全員を数える
         s.set_assignee_roles(&task.id, &ids[2], Roles::of(&[Role::I]))
             .unwrap();
         let t = s.set_assignee_done(&task.id, &ids[2], true).unwrap();
@@ -3833,7 +3620,6 @@ mod raci_tests {
         assert_eq!((t.status, t.done_count()), (Status::InProcess, (2, 3)));
         assert!(t.is_done_by(&ids[0]) && !t.is_done_by(&ids[1]) && t.is_done_by(&ids[2]));
         assert_eq!(t.completed_at, None);
-        // 取り消しの取り消しは何もしない
         assert_eq!(s.set_assignee_done(&task.id, &ids[1], false).unwrap(), t);
     }
 
@@ -3844,12 +3630,9 @@ mod raci_tests {
         let first = s.task(&task.id).unwrap().assignee_done[0];
         let t = s.set_task_status(&task.id, Status::Completed).unwrap();
         assert_eq!(t.done_count(), (3, 3));
-        // 先に完了していた人の時刻は変えない
         assert_eq!(t.assignee_done[0], first);
-        // タスクを戻すと全員の分が取り消される
         let t = s.set_task_status(&task.id, Status::NeedsAction).unwrap();
         assert_eq!(t.done_count(), (0, 3));
-        // 中止では誰の分も完了にしない
         let t = s.set_task_status(&task.id, Status::Cancelled).unwrap();
         assert_eq!(t.done_count(), (0, 3));
     }
@@ -3895,8 +3678,6 @@ mod raci_tests {
         );
     }
 
-    /// 担当者が状態を変えると、完了と完了の取り消しは自分の分だけ。本文を添えた完了は、
-    /// 自分の分だけのときも完了報告になる。
     #[test]
     fn an_assignee_completes_and_reopens_only_their_share() {
         let (mut s, task, ids) = setup();
@@ -3911,7 +3692,6 @@ mod raci_tests {
         );
         assert_eq!(task.complete_note(None), None);
 
-        // 自分の分だけ。コメントは完了報告
         let t = s
             .comment_with_status(&task.id, Some(&ids[0]), "の原理であり", Status::Completed)
             .unwrap();
@@ -3927,7 +3707,6 @@ mod raci_tests {
             Some(CompleteNote::MineDone(vec![ids[1].clone(), ids[2].clone()]))
         );
 
-        // 自分の分が済んでいれば、もう一度完了にしても誰の分も変わらない。報告は残る
         let t = s
             .comment_with_status(
                 &task.id,
@@ -3939,14 +3718,12 @@ mod raci_tests {
         assert_eq!((t.status, t.done_count()), (Status::NeedsAction, (1, 3)));
         assert_eq!(s.comments(&task.id).unwrap().len(), 2);
 
-        // 本文が空なら、完了にするだけ
         let t = s
             .comment_with_status(&task.id, Some(&ids[1]), "  \n", Status::Completed)
             .unwrap();
         assert_eq!((t.status, t.done_count()), (Status::NeedsAction, (2, 3)));
         assert_eq!(s.comments(&task.id).unwrap().len(), 2);
 
-        // 最後の 1 人はタスクを完了にする
         assert_eq!(t.complete_note(Some(&ids[2])), None);
         let t = s
             .comment_with_status(&task.id, Some(&ids[2]), "当に選挙され", Status::Completed)
@@ -3954,7 +3731,6 @@ mod raci_tests {
         assert_eq!((t.status, t.done_count()), (Status::Completed, (3, 3)));
         assert!(s.comments(&task.id).unwrap()[2].is_completion_report());
 
-        // 再開は自分の分だけ。ほかの人の分は完了のまま、タスクは進行中
         assert!(t.reopens_share_of(&ids[1]));
         let t = s
             .comment_with_status(
@@ -3970,7 +3746,6 @@ mod raci_tests {
         assert_eq!(comments[3].status, Some(Status::NeedsAction));
         assert!(!comments[3].is_completion_report());
 
-        // 中止はタスク全体
         let t = s
             .comment_with_status(&task.id, Some(&ids[0]), "中止です", Status::Cancelled)
             .unwrap();
@@ -3981,7 +3756,6 @@ mod raci_tests {
         );
     }
 
-    /// 担当者でない人の操作と、担当者 1 人のタスクの再開は、タスク全体を変える。
     #[test]
     fn someone_else_changes_the_whole_task() {
         let (mut s, task, ids) = setup();
@@ -4026,7 +3800,6 @@ mod raci_tests {
             .unwrap();
         assert_eq!((t.status, t.done_count()), (Status::NeedsAction, (0, 1)));
 
-        // 担当者がいないタスク
         let bare = s.add_task_in(None, "掃除").unwrap();
         let t = s
             .comment_with_status(&bare.id, None, "", Status::Completed)
@@ -4104,12 +3877,10 @@ mod comment_tests {
         assert!(c.is_completion_report());
         assert_eq!(s.task(&task.id).unwrap().status, Status::Completed);
         assert_eq!(s.comments(&task.id).unwrap(), [c.clone()]);
-        // 完了報告はピン留めできない
         assert!(matches!(
             s.set_comment_pinned(&c.id, true),
             Err(Error::Invalid(_))
         ));
-        // 状態つきでも、完了でなければ完了報告ではない
         let c = s
             .add_comment_with(
                 &task.id,
@@ -4155,13 +3926,11 @@ mod comment_tests {
         for id in &ids[..MAX_PINNED_COMMENTS] {
             s.set_comment_pinned(id, true).unwrap();
         }
-        // すでに留めてあるものをもう一度留めても数えない
         s.set_comment_pinned(&ids[0], true).unwrap();
         assert!(matches!(
             s.set_comment_pinned(&ids[MAX_PINNED_COMMENTS], true),
             Err(Error::Invalid(_))
         ));
-        // 1 つ外せば留められる
         s.set_comment_pinned(&ids[0], false).unwrap();
         s.set_comment_pinned(&ids[MAX_PINNED_COMMENTS], true)
             .unwrap();
@@ -4172,7 +3941,6 @@ mod comment_tests {
             .filter(|c| c.pinned)
             .count();
         assert_eq!(pinned, MAX_PINNED_COMMENTS);
-        // 別のタスクの数は別
         let other = s
             .create_task(
                 None,
@@ -4196,7 +3964,6 @@ mod comment_tests {
             .unwrap();
         assert_eq!(c.mentions, [phj6yuzl.id.clone()]);
         assert!(!c.is_edited());
-        // 同じ本文なら何も変わらない
         assert_eq!(
             s.update_comment(&c.id, "@zcqb7stw 確認お願いします\n")
                 .unwrap(),
@@ -4234,9 +4001,7 @@ mod comment_tests {
 
         let resolved = s.set_comment_resolved(&root.id, true).unwrap();
         assert!(resolved.resolved_at.is_some());
-        // 何度呼んでも同じ
         assert_eq!(s.set_comment_resolved(&root.id, true).unwrap(), resolved);
-        // 解決済みのスレッドに返信すると未解決に戻る
         s.add_comment_with(&task.id, None, &reply(&root, "まだでした"))
             .unwrap();
         assert_eq!(s.comment(&root.id).unwrap().resolved_at, None);
@@ -4244,7 +4009,6 @@ mod comment_tests {
         let reopened = s.set_comment_resolved(&root.id, false).unwrap();
         assert_eq!(reopened.resolved_at, None);
 
-        // ルートを消すと返信も消える
         s.delete_comment(&root.id).unwrap();
         assert!(s.comments(&task.id).unwrap().is_empty());
     }
@@ -4267,7 +4031,6 @@ mod comment_tests {
                 },
             )
             .unwrap();
-        // 選択範囲があればレビューコメントになる
         assert!(c.review && c.is_thread_root());
         let loaded = s.comment(&c.id).unwrap();
         assert_eq!(loaded, c);
@@ -4299,10 +4062,8 @@ mod comment_tests {
                 Err(Error::Invalid(_))
             ));
         };
-        // ふつうのコメントや返信には返信できない（スレッドは 1 段）
         invalid(&mut s, &task.id, &reply(&plain, "x"));
         invalid(&mut s, &task.id, &reply(&child, "x"));
-        // 別のタスクのスレッドには返信できない
         let other = s
             .create_task(
                 None,
@@ -4313,7 +4074,6 @@ mod comment_tests {
             )
             .unwrap();
         invalid(&mut s, &other.id, &reply(&root, "x"));
-        // レビュー、返信、状態の変更は同時に指定できない
         let mut both = reply(&root, "x");
         both.review = true;
         invalid(&mut s, &task.id, &both);
@@ -4321,7 +4081,6 @@ mod comment_tests {
         with_status.status = Some(Status::Completed);
         invalid(&mut s, &task.id, &with_status);
         assert_eq!(s.task(&task.id).unwrap().status, Status::NeedsAction);
-        // 解決済みにできるのはルートだけ
         for id in [&plain.id, &child.id] {
             assert!(matches!(
                 s.set_comment_resolved(id, true),
@@ -4402,7 +4161,6 @@ mod disk_tests {
         for id in &ids {
             s.delete_task(id).unwrap();
         }
-        // 消した直後は、跡が返せる領域として残る
         assert!(s.usage().unwrap().reclaimable_bytes > 500_000);
         let after = s.compact().unwrap();
         assert_eq!(after.reclaimable_bytes, 0);
@@ -4435,7 +4193,6 @@ mod disk_tests {
         };
         assert!(size(&path) < full / 4);
         assert_eq!(size(&dir.path().join("data.sqlite3-wal")), 0);
-        // 開き直しても中身は読める
         let s = Store::open(&path).unwrap();
         assert!(s
             .tasks(Scope::All, &TaskFilter::default())
@@ -4448,7 +4205,6 @@ mod disk_tests {
     fn existing_databases_are_converted_once() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("old.sqlite3");
-        // 領域を返さない設定で作られた、古いデータベース
         {
             let conn = rusqlite::Connection::open(&path).unwrap();
             conn.execute_batch(
@@ -4486,7 +4242,6 @@ mod disk_tests {
         assert_eq!(ws.icon.as_deref(), Some("plane"));
         assert_eq!(ws.color.as_deref(), Some("blue"));
         assert_eq!(store.workspaces().unwrap()[0], ws);
-        // 正しくない値は入れない
         assert!(store
             .set_workspace_icon(&ws.id, Some("../x"), None)
             .is_err());
@@ -4495,7 +4250,6 @@ mod disk_tests {
             .is_err());
         assert!(store.set_workspace_icon("ない", None, None).is_err());
         assert_eq!(store.workspace(&ws.id).unwrap(), ws);
-        // 既定に戻す
         let ws = store.set_workspace_icon(&ws.id, None, Some(" ")).unwrap();
         assert_eq!((ws.icon, ws.color), (None, None));
     }
@@ -4509,7 +4263,6 @@ mod disk_tests {
         assert_eq!(people.len(), 1);
         assert!(people[0].is_self);
         assert_eq!(people[0].name, "自分");
-        // すでに自分がいれば足さない
         let mut store = Store::open_in_memory().unwrap();
         let me = store.create_person("mjqq5dfm", true).unwrap();
         store.ensure_self().unwrap();
@@ -4535,7 +4288,6 @@ mod actor_tests {
         let w = s.create_workspace(None, "W").unwrap();
         let t = s.create_task(Some(&w.id), &draft("子孫")).unwrap();
         assert_eq!((&t.created_by, &t.updated_by), (&Actor::Me, &Actor::Me));
-        // 作成の記録が 1 行、作ったときの値つきで残る
         let ch = s.changes(&t.id).unwrap();
         assert_eq!(ch.len(), 1);
         assert_eq!(ch[0].field, CREATED_FIELD);
@@ -4557,12 +4309,10 @@ mod actor_tests {
         let last = s.changes(&t.id).unwrap().pop().unwrap();
         assert_eq!((last.field.as_str(), &last.actor), ("title", &ai));
 
-        // 何も変えなければ、最後に変えた人もそのまま
         let agent = Actor::agent("claude-code");
         s.set_actor(agent.clone());
         let same = s.update_task(&t.id, &d).unwrap();
         assert_eq!(same.updated_by, ai);
-        // 移す・表示する・役を変える・担当の分を完了にするのも、変えた人が残る
         let p = s.create_person("zcqb7stw", false).unwrap();
         let q = s.create_person("x0gv8vq4", false).unwrap();
         d.assignee_ids = vec![p.id.clone(), q.id.clone()];
@@ -4593,7 +4343,6 @@ mod actor_tests {
             ]
             .map(|f| (f.to_owned(), agent.clone()))
         );
-        // コメントにも、書いた操作をしたものが残る
         let c = s.add_comment(&t.id, None, "メモ").unwrap();
         assert_eq!(c.actor, agent);
         assert_eq!(s.comment(&c.id).unwrap().actor, agent);
@@ -4638,7 +4387,6 @@ mod actor_tests {
         );
         assert_eq!(ch[1].old_value, "t20", "に基くものであるわ");
 
-        // 大きな説明を何度も書き換えても、大きさの上限で収まる
         let big = "あ".repeat(100_000);
         for n in 0..10 {
             d.description = format!("{n}{big}");
@@ -4681,7 +4429,6 @@ mod actor_tests {
         );
     }
 
-    /// 前の版のデータベースの行は、誰がしたか分からないものとして読める。
     #[test]
     fn rows_before_the_upgrade_are_unknown() {
         let mut conn = Connection::open_in_memory().unwrap();
@@ -4722,7 +4469,6 @@ mod actor_tests {
                 },
             )
             .unwrap();
-        // PR の基準をどこでも使っていなければ、読みに行かない
         assert!(!s.uses_pr_basis().unwrap());
         let mut d = TaskDraft::from(&t);
         d.time_basis = crate::timing::Basis::parse("in_process>pr_merged");
@@ -4741,10 +4487,8 @@ mod actor_tests {
         assert_eq!(got.pr.as_ref(), Some(&pr));
         assert_eq!(got.updated_at, t.updated_at);
         assert_eq!(s.changes(&t.id).unwrap().len(), before);
-        // 書き出して読み込んでも残る
         let json = serde_json::to_value(&got).unwrap();
         assert_eq!(json["pr"]["reviewed"], 20);
-        // ほかの項目を変えても消えない
         let mut d = TaskDraft::from(&got);
         d.title = "であるわれらはこ".into();
         assert_eq!(s.update_task(&t.id, &d).unwrap().pr, Some(pr));
@@ -4774,20 +4518,17 @@ mod actor_tests {
         let t = s.set_task_status(&t.id, Status::InProcess).unwrap();
         let started = t.started_at.expect("進行中にした時刻");
         assert!(started >= assigned);
-        // 完了にしても、完了から戻しても、進行中にした時刻はそのまま
         let t = s.set_task_status(&t.id, Status::Completed).unwrap();
         assert_eq!(t.started_at, Some(started));
         let t = s.set_task_status(&t.id, Status::InProcess).unwrap();
         assert_eq!(t.started_at, Some(started));
         assert_eq!(t.assigned_at, Some(assigned));
-        // 未着手に戻すと消え、担当がいなくなると消える
         let t = s.set_task_status(&t.id, Status::NeedsAction).unwrap();
         assert_eq!(t.started_at, None);
         let mut d = TaskDraft::from(&t);
         d.assignee_ids.clear();
         let t = s.update_task(&t.id, &d).unwrap();
         assert_eq!(t.assigned_at, None);
-        // 進行中や担当付きで作れば、作った時刻
         let made = s
             .create_task(
                 None,
@@ -4819,7 +4560,6 @@ mod actor_tests {
                 },
             )
             .unwrap();
-        // 前の書き出しから取り込んだタスクのように、進行中にした時刻がわからない
         s.conn
             .execute(
                 "UPDATE tasks SET started_at = NULL, assigned_at = 1 WHERE id = ?1",
@@ -4830,12 +4570,10 @@ mod actor_tests {
         d.title = "法はかかる".into();
         let t = s.update_task(&t.id, &d).unwrap();
         assert_eq!(t.started_at, None);
-        // 担当がいるまま入れ替えても、担当が付いた時刻はそのまま
         let mut d = TaskDraft::from(&t);
         d.assignee_ids = vec![p.id.clone(), q.id.clone()];
         let t = s.update_task(&t.id, &d).unwrap();
         assert_eq!(t.assigned_at, Some(1));
-        // 担当者を消して担当がいなくなると消え、次に付けた時刻から数える
         s.delete_person(&p.id).unwrap();
         assert_eq!(s.task(&t.id).unwrap().assigned_at, Some(1));
         s.delete_person(&q.id).unwrap();
@@ -4862,7 +4600,6 @@ mod actor_tests {
                 },
             )
             .unwrap();
-        // 0 はなしと同じ
         assert_eq!(t.estimate, None);
         let mut d = TaskDraft::from(&t);
         d.estimate = Some(Estimate::new(0, 1, 3, 0));
@@ -4878,7 +4615,6 @@ mod actor_tests {
         );
         let basis = edits.iter().find(|c| c.field == "time_basis").unwrap();
         assert_eq!(basis.new_value, "created>self_done");
-        // 全体の標準とワークスペースの基準。選んでいなければ 作った時 → 自分の分を完了にした時
         assert_eq!(s.time_basis_standard().unwrap(), Basis::default());
         assert_eq!(
             s.time_basis_standard().unwrap(),

@@ -1,31 +1,21 @@
-//! API キーの保存。OS のキーチェーンに入れ、データベースやエクスポートには入れない。
-
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use crate::provider::Provider;
 
-/// キーチェーンでの、このアプリの名前（[`set_service`] で変えていないとき）。
 const SERVICE: &str = "malakt-mahoz";
 
 static CHOSEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// キーチェーンでの、このアプリの名前を決める。プロファイルごとに別の名前にして、キーを分ける。
-/// 起動してすぐ、キーを読む前に 1 回呼ぶ。2 回目からは何もしない。
 pub fn set_service(name: String) {
-    // 2 回目は、もう決めた名前のまま
     let _ = CHOSEN.set(name);
 }
 
-/// キーチェーンでの、このアプリの名前。
 pub fn service() -> &'static str {
     CHOSEN.get().map_or(SERVICE, String::as_str)
 }
 
-/// 秘密の値の置き場。値は名前ごとに 1 つ。
-///
-/// `what` は失敗の文に入れる、値の呼び名（「Claude の API キー」など）。
 pub trait KeyStore: Send + Sync {
     fn read(&self, name: &str, what: &str) -> Result<Option<String>, String>;
     fn write(&self, name: &str, what: &str, value: &str) -> Result<(), String>;
@@ -50,7 +40,6 @@ fn key_what(provider: Provider) -> String {
     format!("{} の API キー", provider.label())
 }
 
-/// OS のキーチェーン（macOS のキーチェーン、Windows の資格情報マネージャー、Linux の Secret Service）。
 pub struct Keychain;
 
 impl Keychain {
@@ -87,7 +76,6 @@ impl KeyStore for Keychain {
     }
 }
 
-/// メモリの中だけに持つ。テスト用。
 #[derive(Default)]
 pub struct MemoryKeys(Mutex<HashMap<String, String>>);
 
@@ -113,29 +101,20 @@ impl KeyStore for MemoryKeys {
     }
 }
 
-/// キーがどこにあったか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Source {
     Keychain,
-    /// 環境変数（`ANTHROPIC_API_KEY` など）
     Env,
-    /// キーを入れていない。キーが要らないサービス（ローカルの AI）だけ
     None,
-    /// ChatGPT のアカウントでサインインした（キーの代わりに [`crate::chatgpt::Account`] の秘密を持つ）
     ChatGpt,
 }
 
-/// キーを探す。キーチェーンが先で、なければ環境変数。ChatGPT は、サインインしていれば
-/// API キーより先にそのアカウントを使う。
-///
-/// `env` は環境変数を読む関数（テストで差し替える）。
 pub fn lookup(
     store: &dyn KeyStore,
     provider: Provider,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<Option<(String, Source)>, String> {
     let from_env = || {
-        // ユーザーが足した接続先には、環境変数がない
         Some(provider.env_var())
             .filter(|name| !name.is_empty())
             .and_then(&env)
@@ -149,14 +128,12 @@ pub fn lookup(
                 return Ok(Some((account.secret(), Source::ChatGpt)))
             }
             Ok(_) => {}
-            // キーチェーンがない環境でも、環境変数のキーで使える
             Err(error) => return from_env().map(Some).ok_or(error),
         }
     }
     let found = match store.get(provider) {
         Ok(Some(key)) => Ok(Some((key, Source::Keychain))),
         Ok(None) => Ok(from_env()),
-        // キーチェーンがない環境でも、環境変数のキーで使える
         Err(error) => from_env().map(Some).ok_or(error),
     };
     if provider.needs_key() {
@@ -164,13 +141,10 @@ pub fn lookup(
     }
     match found {
         Ok(Some(found)) => Ok(Some(found)),
-        // キーが要らないサービスは、キーなしで送る。キーチェーンが読めなくても止めない
-        // （キーが要るサーバーなら、送ったときに 401 のエラーが画面に出る）
         Ok(None) | Err(_) => Ok(Some((String::new(), Source::None))),
     }
 }
 
-/// 画面に出す、キーの代わりの文字。ChatGPT のアカウントならメールアドレス、キーなら伏せたキー。
 pub fn shown(key: &str, source: Source) -> String {
     match source {
         Source::ChatGpt => crate::chatgpt::Account::from_secret(key)
@@ -180,7 +154,6 @@ pub fn shown(key: &str, source: Source) -> String {
     }
 }
 
-/// 画面に出す、伏せたキー。末尾の 4 文字だけ見せる。
 pub fn masked(key: &str) -> String {
     let count = key.chars().count();
     if count <= 8 {
@@ -254,7 +227,6 @@ mod tests {
         let keys = MemoryKeys::default();
         let none = Ok(Some((String::new(), Source::None)));
         assert_eq!(lookup(&keys, Provider::Local, no_env), none);
-        // キーチェーンが読めなくても、キーなしで送る
         assert_eq!(lookup(&Broken, Provider::Local, no_env), none);
         keys.set(Provider::Local, "jan-key").unwrap();
         assert_eq!(

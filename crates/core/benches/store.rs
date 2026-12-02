@@ -1,5 +1,3 @@
-//! 一覧の読み出しなど、画面の速さに効く操作のベンチマーク。
-
 use criterion::{criterion_group, criterion_main, Criterion};
 use malakt_core::{Store, TaskDraft, TaskFilter};
 

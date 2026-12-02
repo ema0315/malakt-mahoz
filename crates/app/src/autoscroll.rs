@@ -1,38 +1,17 @@
-//! ホイールクリック（中クリック）の自動スクロール。
-//!
-//! スクロールできる所でホイールを押すと、押した所に印が出て、マウスを動かした向きと距離に合わせて
-//! 続けてスクロールする（Windows のブラウザと同じ）。もう一度クリックするか、Esc か、ホイールを回すと終わる。
-//! ホイールを押したまま動かしたときは、離すと終わる。
-//!
-//! - どのウィンドウも、根元に [`layer`] を 1 つ置く（`db::input_watcher` と同じ所）。
-//! - スクロールは、押した所にホイールのスクロール（`ScrollEvent`）を毎コマ送って動かす。ホイールで動く所
-//!   （一覧、詳細、チャット、設定、メニュー、ターミナルのさかのぼり）は、どこも同じように動く。
-//!   置き場所ごとの作り分けはしない。
-//! - リンクやタブのホイールクリック（開く・閉じる）は、離したときに受け止める（`stop_propagation`）。
-//!   だれも受け止めなかったときだけ始める。ホイールを押したまま動かして始めたときは、離したことを
-//!   リンクやタブに渡さない（開いたり閉じたりしない）。
-//! - 動いている間だけ次のコマを頼む。止まる範囲（印の近く）にマウスがある間は、何も描き直さない。
-
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 
-/// 印の近くの、動かない範囲（印の中心からの距離）。
 const DEAD_ZONE: f32 = 12. * crate::UI_SCALE;
 
-/// 押したまま、これより動かしたら「押している間だけ」のスクロールにする。
 const DRAG: f32 = 6. * crate::UI_SCALE;
 
-/// 1 コマで進める時間の上限。コマが遅れても、一度に大きく飛ばない。
 const MAX_STEP: Duration = Duration::from_millis(50);
 
-/// 最初のコマで進める時間（60 コマ/秒の 1 コマ）。
 const FIRST_STEP: f32 = 1. / 60.;
 
-/// 印から縦に `offset` だけ離れたときの速さ（ピクセル/秒）。下が正で、下へスクロールする。
-/// 動かない範囲を出た所から、離れるほど速くなる。
 pub fn speed(offset: f32) -> f32 {
     let beyond = offset.abs() - DEAD_ZONE;
     if beyond <= 0. {
@@ -45,16 +24,12 @@ pub fn speed(offset: f32) -> f32 {
 enum Phase {
     #[default]
     Idle,
-    /// ホイールを押した。離すか動かすまでは始めない（リンクやタブが受け止めるかもしれない）。
     Pressed(Point<Pixels>),
-    /// ホイールを押したまま動かしている。離すと終わる。
     Held(Point<Pixels>),
-    /// ホイールをクリックした。次のクリックか Esc で終わる。
     Toggled(Point<Pixels>),
 }
 
 impl Phase {
-    /// 動いている間の、印の場所。
     fn anchor(self) -> Option<Point<Pixels>> {
         match self {
             Phase::Held(at) | Phase::Toggled(at) => Some(at),
@@ -63,23 +38,15 @@ impl Phase {
     }
 }
 
-/// ウィンドウ 1 つの自動スクロール。
 #[derive(Default)]
 pub struct AutoScroll {
     phase: Phase,
-    /// 今のマウスの場所。
     cursor: Point<Pixels>,
-    /// ホイールを離したのを、まだだれも受け止めていない。
     releasing: bool,
-    /// 自動スクロールを終わらせたクリックの、離す方も受け止める。
     swallow_up: Option<MouseButton>,
-    /// 自分で送っているスクロールの途中。ホイールを回したのと見分ける。
     injecting: bool,
-    /// 次のコマを頼んでいる。
     ticking: bool,
-    /// 前のコマの時刻。
     last: Option<Instant>,
-    /// 今の向き（-1 は上、0 は止まる、1 は下）。印とマウスカーソルの形に使う。
     dir: i8,
 }
 
@@ -107,8 +74,6 @@ impl AutoScroll {
     }
 }
 
-/// ウィンドウの根元に置く、自動スクロールの見張りと印。ウィンドウの根元の view の子の、
-/// なるべく前に置く（ほかの部品が受け止めたホイールクリックを、後から見分けるため）。
 pub fn layer(window: &mut Window, cx: &mut App) -> impl IntoElement {
     let state = window.use_keyed_state("autoscroll", cx, |_, _| AutoScroll::default());
     register(&state, window, cx);
@@ -143,7 +108,6 @@ fn mark_size(window: &Window) -> Pixels {
     window.rem_size() * 1.75
 }
 
-/// 押した所に出す印。上と下の矢印のうち、今スクロールしている向きを濃くする。
 fn mark(dir: i8, window: &Window, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let arrow = |name: &str, on: bool| {
@@ -185,7 +149,6 @@ fn listen(state: &Entity<AutoScroll>, window: &mut Window, cx: &mut App) {
     let s = state.read(cx);
     if s.active() {
         window.set_window_cursor_style(cursor_style(s.dir));
-        // ほかのウィンドウに移ったら終わる
         if !window.is_window_active() {
             let state = state.clone();
             window.defer(cx, move |window, cx| end(&state, window, cx));
@@ -212,7 +175,6 @@ fn listen(state: &Entity<AutoScroll>, window: &mut Window, cx: &mut App) {
     window.on_mouse_event({
         let state = state.clone();
         move |_: &ScrollEvent, phase, window, cx| {
-            // ホイールを回したら終わる（回した分は、そのままスクロールする）
             let s = state.read(cx);
             if phase == DispatchPhase::Capture && s.active() && !s.injecting {
                 end(&state, window, cx);
@@ -221,13 +183,11 @@ fn listen(state: &Entity<AutoScroll>, window: &mut Window, cx: &mut App) {
     });
 }
 
-/// ウィンドウごとの自動スクロール。キーは、どの部品にフォーカスがあっても届く所（[`init`]）で見る。
 #[derive(Default)]
 struct Windows(HashMap<WindowId, WeakEntity<AutoScroll>>);
 
 impl Global for Windows {}
 
-/// キーで終わらせる見張りを始める。起動時に 1 回呼ぶ。
 pub fn init(cx: &mut App) {
     cx.set_global(Windows::default());
     cx.intercept_keystrokes(|event, window, cx| {
@@ -241,7 +201,6 @@ pub fn init(cx: &mut App) {
         };
         if state.read(cx).active() {
             end(&state, window, cx);
-            // Esc は終わらせるだけ。ほかのキーは、終わらせてからそのまま渡す
             if event.keystroke.key == "escape" {
                 cx.stop_propagation();
             }
@@ -250,7 +209,6 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-/// このウィンドウの自動スクロールを、キーの見張りに教える。
 fn register(state: &Entity<AutoScroll>, window: &Window, cx: &mut App) {
     let id = window.window_handle().window_id();
     let known = cx
@@ -259,7 +217,6 @@ fn register(state: &Entity<AutoScroll>, window: &Window, cx: &mut App) {
         .is_some_and(|weak| weak.entity_id() == state.entity_id());
     if !known && cx.has_global::<Windows>() {
         let all = &mut cx.global_mut::<Windows>().0;
-        // 閉じたウィンドウの分は捨てる
         all.retain(|_, weak| weak.upgrade().is_some());
         all.insert(id, state.downgrade());
     }
@@ -275,7 +232,6 @@ fn mouse_down(
     let now = state.read(cx).phase;
     match phase {
         DispatchPhase::Capture => match now {
-            // 動いている間のクリックは、終わらせるだけ。下の部品には渡さない
             Phase::Held(_) | Phase::Toggled(_) => {
                 end(state, window, cx);
                 state.update(cx, |s, _| s.swallow_up = Some(event.button));
@@ -287,7 +243,6 @@ fn mouse_down(
             }
             _ => {}
         },
-        // だれも受け止めなかったホイールの押し下げ
         DispatchPhase::Bubble => {
             if event.button == MouseButton::Middle && now == Phase::Idle {
                 state.update(cx, |s, _| {
@@ -311,7 +266,6 @@ fn mouse_move(
         s.cursor = event.position;
         match s.phase {
             Phase::Pressed(_) if !held => {
-                // ウィンドウの外で離した
                 s.phase = Phase::Idle;
                 (false, false)
             }
@@ -333,7 +287,6 @@ fn mouse_move(
             Phase::Idle => (false, false),
         }
     });
-    // 押したまま動かしていたのに、ボタンを離していた（ウィンドウの外で離した）
     if matches!(state.read(cx).phase, Phase::Held(_)) && !held {
         end(state, window, cx);
         return;
@@ -362,14 +315,12 @@ fn mouse_up(
                 return;
             }
             match s.phase {
-                // 押したまま動かして始めたときは、離すと終わる。リンクやタブには渡さない
                 Phase::Held(_) if event.button == MouseButton::Middle => {
                     end(state, window, cx);
                     cx.stop_propagation();
                 }
                 Phase::Pressed(_) if event.button == MouseButton::Middle => {
                     state.update(cx, |s, _| s.releasing = true);
-                    // リンクやタブが受け止めたら、根元まで届かない。届かなかったら始めない
                     let state = state.clone();
                     window.defer(cx, move |_, cx| {
                         state.update(cx, |s, _| {
@@ -403,7 +354,6 @@ fn mouse_up(
     }
 }
 
-/// 自動スクロールを終わらせる。
 fn end(state: &Entity<AutoScroll>, window: &mut Window, cx: &mut App) {
     let was = state.update(cx, |s, _| {
         let was = s.active();
@@ -418,7 +368,6 @@ fn end(state: &Entity<AutoScroll>, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// 次のコマから動かし始める。もう動いていれば何もしない。
 fn run(state: &Entity<AutoScroll>, window: &mut Window, cx: &mut App) {
     let begin = state.update(cx, |s, _| {
         let begin = !s.ticking;
@@ -434,7 +383,6 @@ fn run(state: &Entity<AutoScroll>, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// 1 コマ分スクロールする。止まる範囲に入ったか、終わったら、次のコマを頼まない。
 fn tick(state: &Entity<AutoScroll>, window: &mut Window, cx: &mut App) {
     let now = cx.background_executor().now();
     let s = state.read(cx);
@@ -471,9 +419,7 @@ fn tick(state: &Entity<AutoScroll>, window: &mut Window, cx: &mut App) {
         s.last = Some(now);
         s.injecting = true;
     });
-    // キーを押していても、ただのスクロールとして送る（Ctrl+ホイールの拡大などにしない）
     let modifiers = Modifiers::default();
-    // ホイールで上へ回すと正の値。下へスクロールするときは負の値を送る
     window.dispatch_event(
         PlatformInput::Scroll(ScrollEvent {
             position: anchor,
@@ -484,8 +430,6 @@ fn tick(state: &Entity<AutoScroll>, window: &mut Window, cx: &mut App) {
         }),
         cx,
     );
-    // スクロールを送るとウィンドウはマウスが印の所にあると思うので、今の場所に戻す
-    // （ホバーの色が、印の下と今の場所の間で行き来しないように）
     window.dispatch_event(
         PlatformInput::MouseMove(MouseMoveEvent {
             position: cursor,
@@ -514,12 +458,9 @@ mod tests {
 
     use super::{layer, speed, DEAD_ZONE};
 
-    /// スクロールする一覧と、ホイールクリックで閉じるタブ（受け止める）と、ホイールクリックに
-    /// 何もしない行を置いた画面。
     struct Screen {
         handle: ScrollHandle,
         closed: Rc<Cell<usize>>,
-        /// 画像のプレビューのように、ホイールで拡大する所に届いたスクロール。
         zoomed: Rc<Cell<usize>>,
     }
 
@@ -608,7 +549,6 @@ mod tests {
         });
     }
 
-    /// 次のコマを `count` 回描く。1 コマは 16ms。
     fn frames(cx: &mut VisualTestContext, count: usize) -> usize {
         let mut ran = 0;
         for _ in 0..count {
@@ -630,7 +570,6 @@ mod tests {
         cx.debug_bounds("autoscroll-mark").is_some()
     }
 
-    /// ホイールをクリックすると印が出て、下へ動かすと下へスクロールし続ける。もう一度クリックで終わる。
     #[gpui_kit::test]
     fn a_wheel_click_scrolls_toward_the_mouse(cx: &mut TestAppContext) {
         let (view, cx) = open(cx);
@@ -638,23 +577,19 @@ mod tests {
         up(cx, LIST, MouseButton::Middle);
         frames(cx, 1);
         assert!(active(cx));
-        // 印の近くでは動かない（次のコマも頼まない）
         move_to(cx, LIST + point(px(0.), px(5.)), None);
         assert_eq!(frames(cx, 3), 0);
         assert_eq!(offset(&view, cx), px(0.));
-        // 下へ離すと、下へ続けてスクロールする
         move_to(cx, LIST + point(px(0.), px(80.)), None);
         frames(cx, 10);
         let first = offset(&view, cx);
         assert!(first < px(0.), "{first:?}");
         frames(cx, 10);
         assert!(offset(&view, cx) < first);
-        // 上へ動かすと、上へ戻る
         move_to(cx, LIST - point(px(0.), px(80.)), None);
         let low = offset(&view, cx);
         frames(cx, 5);
         assert!(offset(&view, cx) > low);
-        // クリックで終わる。そのクリックは下の部品に渡さない
         down(cx, LIST, MouseButton::Left);
         up(cx, LIST, MouseButton::Left);
         frames(cx, 1);
@@ -664,7 +599,6 @@ mod tests {
         assert_eq!(offset(&view, cx), stopped);
     }
 
-    /// Esc で終わる。
     #[gpui_kit::test]
     fn escape_ends_the_scroll(cx: &mut TestAppContext) {
         let (view, cx) = open(cx);
@@ -681,7 +615,6 @@ mod tests {
         assert_eq!(offset(&view, cx), stopped);
     }
 
-    /// 押したまま動かすと、押している間だけスクロールする。離すと終わり、離したことは下の部品に渡さない。
     #[gpui_kit::test]
     fn holding_the_wheel_scrolls_until_release(cx: &mut TestAppContext) {
         let (view, cx) = open(cx);
@@ -694,7 +627,6 @@ mod tests {
         frames(cx, 5);
         assert!(active(cx));
         assert!(offset(&view, cx) < px(0.));
-        // タブの上で離しても、タブは閉じない
         move_to(cx, TAB, Some(MouseButton::Middle));
         up(cx, TAB, MouseButton::Middle);
         frames(cx, 1);
@@ -702,7 +634,6 @@ mod tests {
         assert_eq!(view.read_with(cx, |s, _| s.closed.get()), 0);
     }
 
-    /// タブのように、ホイールクリックを受け止める所では始めない。タブはそのまま閉じる。
     #[gpui_kit::test]
     fn a_wheel_click_on_a_tab_closes_it_without_scrolling(cx: &mut TestAppContext) {
         let (view, cx) = open(cx);
@@ -717,7 +648,6 @@ mod tests {
         assert_eq!(offset(&view, cx), px(0.));
     }
 
-    /// 画像のプレビューのように、押し下げを受け止める所では始めない（ホイールで拡大しない）。
     #[gpui_kit::test]
     fn a_wheel_click_on_a_zoom_surface_does_not_start(cx: &mut TestAppContext) {
         let (view, cx) = open(cx);
@@ -730,7 +660,6 @@ mod tests {
         assert_eq!(view.read_with(cx, |s, _| s.zoomed.get()), 0);
     }
 
-    /// ホイールを回すと終わる。回した分はそのままスクロールする。
     #[gpui_kit::test]
     fn the_wheel_ends_the_scroll(cx: &mut TestAppContext) {
         let (_, cx) = open(cx);
@@ -748,7 +677,6 @@ mod tests {
         assert_eq!(frames(cx, 3), 0);
     }
 
-    /// どのウィンドウの根元にも置く。マウスの操作を見張る所（`db::input_watcher`）が、ウィンドウの根元。
     #[test]
     fn every_window_has_the_layer() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src");

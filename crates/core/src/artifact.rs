@@ -1,9 +1,3 @@
-//! アーティファクト。AI bot が作る 1 枚のページ（HTML か Markdown）で、アプリ内ブラウザで開く。
-//!
-//! 中身はデータベースに今の版だけを置く（前の版は、元に戻すの記録にだけ残る）。
-//! タスクに付けたアーティファクトは、タスクを消すと一緒に消える。
-//! 文章に `malakt-mahoz://artifact/<ID>` を書くと、そのアーティファクトを開くチップになる。
-
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
@@ -11,18 +5,10 @@ use crate::model::{new_id, now_ms, Id};
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
-/// 文章に書くリンクの頭。この後ろにアーティファクトの ID が続く。
 pub const PREFIX: &str = "malakt-mahoz://artifact/";
-/// 中身の大きさの上限（バイト）。
 pub const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
-/// 題名を付けずに作ったアーティファクトの題名。
 pub const NEW_TITLE: &str = "アーティファクト";
 
-/// ページに付ける Content-Security-Policy。
-///
-/// ページの中のスクリプト・スタイル・画像（`data:` と `blob:`）は使える。外へは、ライブラリを置いている
-/// 3 つの CDN からスクリプト・スタイル・フォントを読むことだけができ、`fetch` などでの通信、
-/// 外の画像、フォームの送信、ほかのページの埋め込みはできない。
 pub const CSP: &str = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; \
 script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; \
 style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com; \
@@ -30,14 +16,11 @@ font-src 'self' data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net http
 img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; \
 frame-src 'self' data: blob:; object-src 'none'; form-action 'none'; base-uri 'none'";
 
-/// 中身の書き方。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
-    /// HTML のページ。JavaScript や localStorage が使える。
     #[default]
     Html,
-    /// Markdown。アプリがページにして見せる。
     Markdown,
 }
 
@@ -59,7 +42,6 @@ impl Kind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Artifact {
     pub id: Id,
-    /// 付けたタスク。なければ、どのタスクのものでもない。
     pub task_id: Option<Id>,
     pub title: String,
     #[serde(default)]
@@ -69,46 +51,38 @@ pub struct Artifact {
     pub updated_at: i64,
 }
 
-/// 一覧に出す分（中身は持たない）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Info {
     pub id: Id,
     pub task_id: Option<Id>,
     pub title: String,
     pub kind: Kind,
-    /// 中身の大きさ（バイト）。
     pub size: usize,
     pub created_at: i64,
     pub updated_at: i64,
 }
 
-/// アーティファクトの書き換え。`None` の項目は変えない。
 #[derive(Debug, Clone, Default)]
 pub struct Patch {
     pub title: Option<String>,
     pub kind: Option<Kind>,
     pub body: Option<String>,
-    /// `Some(None)` でタスクから外す。
     pub task_id: Option<Option<Id>>,
 }
 
-/// アーティファクトへのリンク。
 pub fn url(id: &str) -> String {
     format!("{PREFIX}{id}")
 }
 
-/// リンクが指すアーティファクトの ID。リンクでなければ `None`。
 pub fn id_of(link: &str) -> Option<&str> {
     let id = link.trim().strip_prefix(PREFIX)?;
     is_id(id).then_some(id)
 }
 
-/// 文章の中のリンクが指すアーティファクトの ID。出てきた順で、同じものは 1 回だけ。
 pub fn find(text: &str) -> Vec<&str> {
     crate::tasklink::find_ids(PREFIX, text)
 }
 
-/// 文章の中の、そのまま書いたリンクの場所（始まりと終わり）。
 pub(crate) fn spans(text: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut from = 0;
@@ -182,7 +156,6 @@ fn clean_body(body: &str) -> Result<String> {
     Ok(body)
 }
 
-/// 取り込むアーティファクトを整えて確かめる。
 pub(crate) fn clean(a: &Artifact) -> Result<Artifact> {
     if !is_id(&a.id) {
         return Err(Error::Invalid(format!(
@@ -197,8 +170,6 @@ pub(crate) fn clean(a: &Artifact) -> Result<Artifact> {
     })
 }
 
-/// ID が同じものは上書きし、なければ足す。
-/// 上書きは UPDATE にして、元に戻すで前の中身に戻るようにする（REPLACE は削除のトリガーを通らない）。
 pub(crate) fn save(conn: &Connection, a: &Artifact) -> Result<()> {
     conn.prepare_cached(&format!(
         "INSERT INTO artifacts({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
@@ -219,7 +190,6 @@ pub(crate) fn save(conn: &Connection, a: &Artifact) -> Result<()> {
 }
 
 fn read(conn: &Connection, id: &str) -> Result<Artifact> {
-    // ページの場所（ホスト名）は小文字になるので、大文字と小文字を区別せずに探す
     conn.prepare_cached(&format!(
         "SELECT {COLUMNS} FROM artifacts WHERE id = ?1 COLLATE NOCASE"
     ))?
@@ -228,8 +198,6 @@ fn read(conn: &Connection, id: &str) -> Result<Artifact> {
     .ok_or_else(|| Error::NotFound(format!("アーティファクト {id}")))
 }
 
-/// データベースのファイルから、アーティファクトを 1 つ読む。ブラウザの部品がページを取りに来たときに使う
-/// （部品の呼び出しはアプリの状態の外で届くので、読むだけの接続を別に開く）。
 pub fn read_from(path: &std::path::Path, id: &str) -> Result<Artifact> {
     let conn = Connection::open_with_flags(
         path,
@@ -243,7 +211,6 @@ impl Store {
         read(&self.conn, id)
     }
 
-    /// すべてのアーティファクト（中身は除く）。新しく変えたものから。
     pub fn artifacts(&self) -> Result<Vec<Info>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {INFO_COLUMNS} FROM artifacts ORDER BY updated_at DESC, id DESC"
@@ -252,7 +219,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// そのタスクに付けたアーティファクト（中身は除く）。作った順。
     pub fn task_artifacts(&self, task: &str) -> Result<Vec<Info>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {INFO_COLUMNS} FROM artifacts WHERE task_id = ?1 ORDER BY created_at, id"
@@ -269,7 +235,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// アーティファクトの題名。チップに出す。なければ `None`。
     pub fn artifact_title(&self, id: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -278,7 +243,6 @@ impl Store {
             .optional()?)
     }
 
-    /// アーティファクトを最後に変えた時刻。開いているページを読み直すかを決める。なければ `None`。
     pub fn artifact_stamp(&self, id: &str) -> Result<Option<i64>> {
         Ok(self
             .conn
@@ -287,7 +251,6 @@ impl Store {
             .optional()?)
     }
 
-    /// アーティファクトを作る。`task` を渡すと、そのタスクに付ける。
     pub fn create_artifact(
         &mut self,
         task: Option<&str>,
@@ -363,7 +326,6 @@ fn escape(text: &str) -> String {
     out
 }
 
-/// Markdown のページの見た目。OS の明るい・暗いに合わせる。
 const MARKDOWN_STYLE: &str = "\
 :root{color-scheme:light dark;--fg:#1f2328;--bg:#fff;--muted:#59636e;--line:#d1d9e0;--soft:#f6f8fa;--link:#0969da}\
 @media(prefers-color-scheme:dark){:root{--fg:#f0f6fc;--bg:#0d1117;--muted:#9198a1;--line:#3d444d;--soft:#151b23;--link:#4493f8}}\
@@ -384,10 +346,8 @@ img{max-width:100%}\
 hr{border:0;border-top:1px solid var(--line)}\
 li>input[type=checkbox]{margin-right:.4em}";
 
-/// Markdown を HTML にする。本文に書いた HTML は、そのまま文字として出す。
 fn markdown_html(source: &str) -> String {
     let options = ::markdown::Options::gfm();
-    // markdown 1.0.0 は入力によって panic するので、アプリごと落とさない
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         ::markdown::to_html_with_options(source, &options)
     }))
@@ -396,7 +356,6 @@ fn markdown_html(source: &str) -> String {
     .unwrap_or_else(|| format!("<pre>{}</pre>", escape(source)))
 }
 
-/// HTML の中の、`<title>` を足す場所。`<head>`、なければ `<html>`、なければ `<!doctype>` のすぐ後ろ。
 fn title_place(html: &str) -> usize {
     let lower = html.to_ascii_lowercase();
     for tag in ["<head", "<html", "<!doctype"] {
@@ -409,7 +368,6 @@ fn title_place(html: &str) -> usize {
     0
 }
 
-/// ブラウザに渡すページ（HTML の全体）。
 pub fn page(artifact: &Artifact) -> String {
     let title = format!("<title>{}</title>", escape(&artifact.title));
     match artifact.kind {
@@ -425,7 +383,6 @@ pub fn page(artifact: &Artifact) -> String {
             if lower.contains("<title") {
                 return body.clone();
             }
-            // 題名のないページには、タブに出す題名を足す
             if lower.contains("<html") || lower.contains("<!doctype") || lower.contains("<head") {
                 let at = title_place(body);
                 format!("{}{title}{}", &body[..at], &body[at..])
@@ -470,7 +427,6 @@ mod tests {
         assert_eq!(made.title, "と信義 グラフ");
         assert_eq!(made.task_id.as_deref(), Some(task.id.as_str()));
         assert_eq!(store.artifact(&made.id).unwrap(), made);
-        // ページの場所は小文字になるので、小文字の ID でも読める
         assert_eq!(store.artifact(&made.id.to_lowercase()).unwrap(), made);
         let free = store
             .create_artifact(None, "", Kind::Markdown, "# メモ")
@@ -498,7 +454,6 @@ mod tests {
         assert_eq!(changed.body, "<h1>と信 2</h1>");
         assert_eq!(changed.task_id, None);
         assert!(store.task_artifacts(&task.id).unwrap().is_empty());
-        // 何も変えなければ、時刻も変えない
         let same = store.update_artifact(&made.id, &Patch::default()).unwrap();
         assert_eq!(same, changed);
 
@@ -548,7 +503,6 @@ mod tests {
         store.undo_mark().unwrap();
         assert!(store.artifact(&own.id).is_err());
         assert_eq!(store.artifact(&free.id).unwrap(), free);
-        // 元に戻すと、消したタスクと一緒に戻り、もう 1 回で前の中身に戻る
         assert!(store.undo().unwrap());
         assert_eq!(store.artifact(&own.id).unwrap().body, "<p>こ</p>");
         assert!(store.undo().unwrap());
@@ -570,13 +524,11 @@ mod tests {
             crate::archive::export(&store, &mut zip).unwrap();
             (made, zip)
         };
-        // 開き直しても同じものが戻り、ブラウザの部品が使う読むだけの接続でも同じものが読める
         let store = Store::open(&path).unwrap();
         assert_eq!(store.artifact(&made.id).unwrap(), made);
         assert_eq!(read_from(&path, &made.id.to_lowercase()).unwrap(), made);
         assert!(matches!(read_from(&path, "nope"), Err(Error::NotFound(_))));
         drop(store);
-        // 書き出したものを、空のデータベースに読み込むと同じものが入る
         let mut other = Store::open_in_memory().unwrap();
         let mut zip = zip;
         zip.set_position(0);
@@ -628,7 +580,6 @@ mod tests {
             page(&a),
             "<!doctype html><title>と信 &lt;2026&gt;</title><p>a"
         );
-        // 題名のあるページは、そのまま出す
         a.body = "<html><head><TITLE>ようと</TITLE></head></html>".into();
         assert_eq!(page(&a), a.body);
 
@@ -640,7 +591,6 @@ mod tests {
         assert!(html.contains("<h1>使しそ</h1>"));
         assert!(html.contains("<table>"));
         assert!(html.contains("type=\"checkbox\""));
-        // 本文に書いた HTML は動かさない
         assert!(!html.contains("<script>alert"));
         assert!(html.contains("&lt;script&gt;"));
     }

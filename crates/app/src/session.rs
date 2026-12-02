@@ -1,6 +1,3 @@
-//! 前に閉じたときの画面。ウィンドウごとに、見ていた場所・絞り込み・開いていた詳細・位置と大きさを
-//! 設定に残し、次に起動したときに戻す。
-
 use std::time::Duration;
 
 use gpui_kit::{
@@ -17,13 +14,11 @@ use crate::state::{MainView, Nav};
 
 pub(crate) const SETTING: &str = "session.windows";
 
-/// ウィンドウ 1 枚の状態。保存する形なので、足した項目は `default` で読めるようにする。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WindowState {
     pub nav: String,
     pub closed_tab: bool,
-    /// 担当外のタブ（`closed_tab` より先に見る）。
     pub others_tab: bool,
     pub q: String,
     pub status: Option<Status>,
@@ -31,42 +26,29 @@ pub struct WindowState {
     pub my_role: Option<String>,
     pub priority: Option<String>,
     pub category: Option<String>,
-    /// 予想工数と所要時間での絞り込み。
     pub time: Option<String>,
     pub sort: String,
     pub descending: bool,
-    /// タスクの一覧で開いているサブワークスペース。
     pub list_open: Vec<String>,
     pub due_mine: bool,
     pub panel: Option<String>,
     pub collapsed: Vec<String>,
     pub sidebar_hidden: bool,
-    /// 左のメニューの AI bot の一覧を畳んでいる。
     pub bots_folded: bool,
-    /// 位置と大きさ（x, y, 幅, 高さ）。
     pub bounds: Option<[f32; 4]>,
     pub maximized: bool,
-    /// 常に最前面に表示する（`crate::on_top`）。
     pub on_top: bool,
-    /// ペインの配置（`malakt_core::panes::Layout::encode`）。分けていなければ `None`。
     pub layout: Option<String>,
-    /// このウィンドウが中身を兼ねているペインの番号。
     pub primary: u32,
-    /// 分けて増えたペインの番号と中身。
     pub panes: Vec<(u32, WindowState)>,
-    /// このペインに置いた bot の ID と、出している会話の ID。
     pub bot: Option<String>,
     pub bot_chat: Option<String>,
-    /// このペインにターミナルを置いている。
     pub term: bool,
-    /// このペインに会話の一覧を置いている。
     pub chats: bool,
-    /// このペインに、開いているタスク（`panel`）の詳細だけを置いている。
     pub task: bool,
 }
 
 impl WindowState {
-    /// このウィンドウを開く場所。保存した位置がどの画面にも掛からないときは `None`。
     pub fn window_bounds(&self, cx: &App) -> Option<WindowBounds> {
         let [x, y, w, h] = self.bounds?;
         let bounds = Bounds::new(gpui_kit::point(px(x), px(y)), gpui_kit::size(px(w), px(h)));
@@ -89,30 +71,20 @@ impl WindowState {
     }
 }
 
-/// 開いているメインのウィンドウの状態。開いた順に並ぶ。親は、別のプロセスで開いたウィンドウの
-/// 状態も子から受け取って持つ（保存するのは親だけ）。
 #[derive(Default)]
 struct Sessions {
     windows: Vec<(ViewRef, WindowState)>,
-    /// 終了の途中。閉じていくウィンドウを一覧から外さない。
     quitting: bool,
-    /// メインのウィンドウ（最初に開いた 1 枚）。閉じるとアプリが終了する。
     main: Option<(EntityId, AnyWindowHandle)>,
-    /// メインと一緒に最小化したウィンドウ。メインを元に戻すときに、一緒に戻す。
     tucked: Vec<AnyWindowHandle>,
-    /// 画面の状態が、保存したものから変わっている。
     unsaved: bool,
-    /// 次の保存を待っている。
     waiting: bool,
 }
 
-/// 画面の状態（見ている場所、絞り込み、配置、位置と大きさ）を保存する間隔。
-/// 次の起動で戻すためのものなので、変わるたびには書き込まない。落ちたときに失うのは、この間隔の分まで。
 pub(crate) const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
 
 impl Global for Sessions {}
 
-/// 次の起動で戻すウィンドウ。開いているウィンドウがあれば今の状態、なければ前に閉じたときのもの。
 pub fn saved(cx: &App) -> Vec<WindowState> {
     if let Some(sessions) = cx.try_global::<Sessions>() {
         if !sessions.windows.is_empty() {
@@ -122,7 +94,6 @@ pub fn saved(cx: &App) -> Vec<WindowState> {
     stored(cx)
 }
 
-/// データベースに保存してあるウィンドウ。なければ空。
 pub fn stored(cx: &App) -> Vec<WindowState> {
     let saved = db::shared(cx).read(cx).store.setting(SETTING);
     match saved {
@@ -131,28 +102,21 @@ pub fn stored(cx: &App) -> Vec<WindowState> {
     }
 }
 
-/// 終了を始める。このあと閉じるウィンドウは、次の起動で戻す。
 pub fn quitting(cx: &mut App) {
     crate::db::close_open_mark(cx);
-    // 動いているシェルと、その中のプログラムを終わらせる
     if let Some(terms) = cx.try_global::<crate::term::SharedTerms>() {
         terms.0.clone().update(cx, |terms, cx| terms.close_all(cx));
     }
-    // AI bot が動かしているコマンドとエージェントを終わらせる。アプリを閉じたあとに残さない
     crate::ai::kill_all(cx);
-    // Claude Code や Cursor が起こした MCP サーバーを終わらせる
     let _held = crate::mcp::quitting();
     cx.default_global::<Sessions>().quitting = true;
-    // 動かしてすぐ終了しても、最後の位置と大きさが残る
     if cx.default_global::<Sessions>().unsaved {
         save(cx);
     }
     crate::ai::flush(cx);
 }
 
-/// 最初に開いたウィンドウをメインにする。もう決まっていれば変えずに `false` を返す。
 pub(crate) fn set_main(view: EntityId, window: AnyWindowHandle, cx: &mut App) -> bool {
-    // メインのウィンドウは親のプロセスにある。別のプロセスのウィンドウはメインにならない
     if ipc::is_child(cx) {
         return false;
     }
@@ -164,14 +128,12 @@ pub(crate) fn set_main(view: EntityId, window: AnyWindowHandle, cx: &mut App) ->
     true
 }
 
-/// メインのウィンドウ。まだ開いていなければ `None`。
 pub fn main_window(cx: &App) -> Option<AnyWindowHandle> {
     cx.try_global::<Sessions>()
         .and_then(|sessions| sessions.main)
         .map(|(_, window)| window)
 }
 
-/// メインと一緒に最小化するウィンドウを覚える。もう覚えているときは、変えずに空を返す。
 pub fn tuck(windows: Vec<AnyWindowHandle>, cx: &mut App) -> Vec<AnyWindowHandle> {
     let sessions = cx.default_global::<Sessions>();
     if !sessions.tucked.is_empty() {
@@ -181,28 +143,22 @@ pub fn tuck(windows: Vec<AnyWindowHandle>, cx: &mut App) -> Vec<AnyWindowHandle>
     sessions.tucked.clone()
 }
 
-/// メインと一緒に最小化したウィンドウのうち、まだ開いているものを返して、覚えを消す。
 pub fn untuck(cx: &mut App) -> Vec<AnyWindowHandle> {
     let open = cx.windows();
     let tucked = std::mem::take(&mut cx.default_global::<Sessions>().tucked);
     tucked.into_iter().filter(|w| open.contains(w)).collect()
 }
 
-/// メインのウィンドウを閉じたか。メインを開いていないうちは `false`。
 pub fn main_closed(cx: &mut App) -> bool {
     let main = cx.default_global::<Sessions>().main;
     main.is_some_and(|(_, window)| !cx.windows().contains(&window))
 }
 
-/// 終了を始めたあとか。
 pub fn is_quitting(cx: &mut App) -> bool {
     cx.default_global::<Sessions>().quitting
 }
 
-/// 画面の状態が変わった。ここでは覚えるだけにして、[`SAVE_EVERY`] ごとにまとめて 1 度保存する。
-/// 終了を始めるときと、ウィンドウを閉じるときは、待たずに保存する。
 pub(crate) fn save_soon(cx: &mut App) {
-    // 別のプロセスのウィンドウは、状態を親に送り、親が保存する
     if ipc::is_child(cx) {
         return;
     }
@@ -219,7 +175,6 @@ pub(crate) fn save_soon(cx: &mut App) {
             if sessions.unsaved {
                 save(cx);
             }
-            // AI とシェルの別ウィンドウの位置と大きさも、ここでまとめて保存する
             crate::ai::flush(cx);
         });
     })
@@ -244,8 +199,6 @@ fn save(cx: &mut App) {
     }
 }
 
-/// 別のプロセスのウィンドウから届いた画面の状態を受け取る（親）。受け取ったら `true`。
-/// `{"session": {"view", "state"}}` は今の状態、`{"session_closed": view}` はウィンドウを閉じた。
 pub(crate) fn take_from_child(note: &serde_json::Value, from: u64, cx: &mut App) -> bool {
     if let Some(sent) = note.get("session") {
         let view = sent
@@ -255,7 +208,6 @@ pub(crate) fn take_from_child(note: &serde_json::Value, from: u64, cx: &mut App)
             .get("state")
             .and_then(|v| serde_json::from_value::<WindowState>(v.clone()).ok());
         match (view, state) {
-            // 別の子の番号を名乗るものは受け取らない
             (Some(view), Some(state)) if view.proc == from => remember(view, state, cx),
             _ => eprintln!("別のウィンドウの画面の状態を読めませんでした"),
         }
@@ -271,13 +223,10 @@ pub(crate) fn take_from_child(note: &serde_json::Value, from: u64, cx: &mut App)
     false
 }
 
-/// 子のプロセスが終わったら、そのプロセスのウィンドウを次の起動で戻す一覧から外す（親）。
-/// アプリを閉じている途中なら、外さずに次の起動で戻す。
 pub(crate) fn serve_children(cx: &mut App) {
     ipc::on_child_gone(|proc, cx| forget(|v| v.proc == proc, cx), cx);
 }
 
-/// ウィンドウ `view` の今の状態を覚える。変わっていれば、少しあとで保存する。
 fn remember(view: ViewRef, state: WindowState, cx: &mut App) {
     let sessions = cx.default_global::<Sessions>();
     match sessions.windows.iter_mut().find(|(v, _)| *v == view) {
@@ -288,8 +237,6 @@ fn remember(view: ViewRef, state: WindowState, cx: &mut App) {
     save_soon(cx);
 }
 
-/// 閉じたウィンドウを、次の起動で戻す一覧から外す。メインのウィンドウ（閉じるとアプリが終わる）、
-/// 最後の 1 枚、終了で閉じるウィンドウは、次の起動で戻すので残す。
 fn forget(closed: impl Fn(&ViewRef) -> bool, cx: &mut App) {
     let main = cx
         .default_global::<Sessions>()
@@ -319,7 +266,6 @@ fn named<T: std::fmt::Debug + Copy>(all: &[T], saved: &str) -> Option<T> {
 const PRIORITIES: [Priority; 4] = [Priority::None, Priority::High, Priority::Mid, Priority::Low];
 
 impl MainView {
-    /// 今の画面を、保存する形にする。分けて増えたペインの中身も入る。
     pub fn session_state(&self, cx: &App) -> WindowState {
         let mut state = self.own_state(cx);
         if self.layout.panes().len() > 1 {
@@ -336,7 +282,6 @@ impl MainView {
         state
     }
 
-    /// 保存した画面に戻す。ペインの配置と、それぞれのペインの中身も戻す。
     pub fn restore_session(
         &mut self,
         state: &WindowState,
@@ -351,7 +296,6 @@ impl MainView {
         let Some(layout) = layout else {
             return;
         };
-        // 配置にあるペインが、保存した中身とちょうど合うときだけ戻す
         let mut wanted = layout.panes();
         wanted.sort_unstable();
         let mut saved: Vec<u32> = state.panes.iter().map(|(id, _)| *id).collect();
@@ -369,8 +313,6 @@ impl MainView {
         }
     }
 
-    /// 外側（ペインを並べた画面・bots のウィンドウ）が、このペインから読むもの。上のバーと
-    /// タブの名前、保存する状態。これが変わったときだけ、外側を描き直す。
     pub fn shown_outside(&self, cx: &App) -> (WindowState, SharedString) {
         let title = match self.focused_child() {
             Some(child) => child.read(cx).header_title(cx).0,
@@ -379,7 +321,6 @@ impl MainView {
         (self.session_state(cx), title)
     }
 
-    /// このペインだけの状態を、保存する形にする。
     pub fn own_state(&self, cx: &App) -> WindowState {
         let q = &self.query;
         WindowState {
@@ -441,7 +382,6 @@ impl MainView {
         }
     }
 
-    /// このペインを保存した画面に戻す。なくなったワークスペースやタスクは、開かずに飛ばす。
     pub fn restore_own(
         &mut self,
         state: &WindowState,
@@ -497,7 +437,6 @@ impl MainView {
             },
         };
         self.go_here(nav, cx);
-        // bot を置いていたペインは、同じ bot の同じ会話に戻す。消えた bot は、タスクの画面のまま
         self.bot_pane = None;
         self.chats_pane = None;
         if state.chats {
@@ -508,7 +447,6 @@ impl MainView {
         }
         if let Some(bot) = &state.bot {
             if self.db.read(cx).store.ai_bot(bot).is_ok() {
-                // まだ話していなかった会話は保存していないので、その bot との新しい会話で始める
                 let chat = state
                     .bot_chat
                     .as_deref()
@@ -521,13 +459,11 @@ impl MainView {
             let exists = self.db.read(cx).store.task(id).is_ok();
             if exists {
                 self.open_panel(id, window, cx);
-                // 詳細だけを置いていたペインは、同じタスクの詳細に戻す。消えたタスクなら一覧のまま
                 self.task_pane = state.task && self.bot_pane.is_none() && self.chats_pane.is_none();
             }
         }
     }
 
-    /// 画面の状態が変わるたびに保存し、位置と大きさも追う。ウィンドウを作るときに 1 度呼ぶ。
     pub fn track_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let place = |window: &Window| {
             let b = window.bounds();
@@ -542,7 +478,6 @@ impl MainView {
             )
         };
         self.window_place = Some(place(window));
-        // AI の画面の操作は、いちばん最近手前に出したウィンドウに届く
         crate::ai_tools::register(window.window_handle(), cx.weak_entity(), cx);
         cx.observe_window_activation(window, |_, window, cx| {
             if window.is_window_active() {
@@ -550,7 +485,6 @@ impl MainView {
             }
         })
         .detach();
-        // 開いてすぐ、キーで操作できるようにする
         self.focus.focus(window, cx);
         cx.observe_window_bounds(window, move |this, window, cx| {
             let now = Some(place(window));
@@ -562,7 +496,6 @@ impl MainView {
         .detach();
         cx.observe_self(|this, cx| this.remember_session(cx))
             .detach();
-        // 最前面の表示を切り替えたら、覚えてヘッダーのピンを出し直す
         cx.observe_global_in::<crate::on_top::Pinned>(window, |this, window, cx| {
             let on = crate::on_top::is_on(window, cx);
             if this.on_top != on {
@@ -574,7 +507,6 @@ impl MainView {
         .detach();
         let me = ipc::view_ref(cx.entity_id(), cx);
         cx.on_release(move |_, cx| {
-            // 別のプロセスのウィンドウは、親に一覧から外してもらう。親が終わっていれば送れなくてよい
             if ipc::is_child(cx) {
                 ipc::tell_parent(serde_json::json!({ "session_closed": me }), cx);
                 return;
@@ -585,8 +517,6 @@ impl MainView {
         self.remember_session(cx);
     }
 
-    /// ウィンドウの位置と大きさが変わった。動かしている間はマウスが動くたびに呼ばれるので、
-    /// 画面の状態を作り直さず、位置と大きさだけを書き換える。
     fn place_moved(&mut self, cx: &mut Context<Self>) {
         let place = self.window_place;
         let me = ipc::view_ref(cx.entity_id(), cx);
@@ -612,7 +542,6 @@ impl MainView {
         self.tell_session(me, state, cx);
     }
 
-    /// 変わった画面の状態を保存に回す。別のプロセスのウィンドウなら、親に送って親が保存する。
     fn tell_session(&self, me: ViewRef, state: WindowState, cx: &mut App) {
         if !ipc::is_child(cx) {
             save_soon(cx);

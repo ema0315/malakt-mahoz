@@ -1,14 +1,3 @@
-//! 見本のプラグイン: タスク（とサブタスク）や、ワークスペースの未完了のタスクを、
-//! Markdown のチェックリストにしてクリップボードに入れる。
-//!
-//! プラグインが足せるものを 1 つずつ使う。
-//!
-//! - コマンド（`command`）: タスクとワークスペースの右クリックの「Markdown でコピー」
-//! - 設定（`settings`）: チェックリストに期限を付けるか、チェックリストの見出し、進み具合の印
-//! - 詳細の欄（`field`）: サブタスクの進み具合
-//! - 一覧の列（`column`）: 完了したサブタスクの数
-//! - AI と MCP のツール（`tool`）: タスクを Markdown のチェックリストにする
-
 use extism_pdk::*;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -27,7 +16,6 @@ struct Request {
     settings: Value,
 }
 
-/// アプリのツールを呼ぶ。返事の `ok` を返し、`error` ならそのまま失敗にする。
 fn app(name: &str, args: Value) -> Result<Value, Error> {
     let request = json!({"name": name, "args": args}).to_string();
     let reply: Value = serde_json::from_str(&unsafe { call_tool(request)? })?;
@@ -41,7 +29,6 @@ fn done(task: &Value) -> bool {
     matches!(task["status"].as_str(), Some("completed" | "cancelled"))
 }
 
-/// 設定「期限を付ける」。決めていなければ付ける。
 fn with_due(settings: &Value) -> bool {
     settings.get("due").and_then(Value::as_bool).unwrap_or(true)
 }
@@ -55,7 +42,6 @@ fn line(task: &Value, indent: &str, due: bool) -> String {
     }
 }
 
-/// 設定「見出し」。書いていれば、チェックリストの前に `## 見出し` を付ける。
 fn heading(settings: &Value) -> Vec<String> {
     match settings
         .get("heading")
@@ -67,7 +53,6 @@ fn heading(settings: &Value) -> Vec<String> {
     }
 }
 
-/// タスクとサブタスクのチェックリスト。
 fn checklist(id: &str, settings: &Value) -> Result<Vec<String>, Error> {
     let due = with_due(settings);
     let task = app("get_task", json!({"id": id}))?;
@@ -114,7 +99,6 @@ pub fn command(input: String) -> FnResult<String> {
     )
 }
 
-/// サブタスクの数と、完了した数。
 fn subtask_count(task: &Value) -> (usize, usize) {
     let subs = task["subtasks"].as_array().cloned().unwrap_or_default();
     let finished = subs.iter().filter(|s| done(s)).count();
@@ -138,10 +122,8 @@ pub fn field(input: String) -> FnResult<String> {
     let task = app("get_task", json!({"id": request.task_id}))?;
     let (finished, all) = subtask_count(&task);
     if all == 0 {
-        // サブタスクがなければ、欄を出さない
         return Ok(json!({"markdown": null}).to_string());
     }
-    // 設定「進み具合の印」: 1 文字目が完了、2 文字目が未完了
     let marks: Vec<char> = request.settings["bar"]
         .as_str()
         .unwrap_or("■□")

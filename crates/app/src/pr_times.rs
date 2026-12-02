@@ -1,10 +1,3 @@
-//! 所要時間の基準に GitHub の PR の時刻（作った時・1 回目のレビュー・マージ）を選んだタスクの、
-//! PR の時刻を `gh` で読んでタスクに残す。
-//!
-//! 読むのは基準に PR の時刻を使うタスクだけ（[`timing::pr_jobs`]）。データが変わったとき（数秒待ってから）、
-//! 1 時間ごと、基準を PR にしたとき・「PR の時刻を読み直す」を押したときに見る。どのウィンドウから
-//! 頼まれても、読むのはアプリ全体で 1 か所。
-
 use std::sync::Arc;
 
 use gpui_kit::*;
@@ -12,30 +5,22 @@ use malakt_ai::{github, shell};
 use malakt_core::timing::{self, PrJob, PrTimes};
 use malakt_core::{now_ms, Id};
 
-/// PR を読めなかった理由。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadError {
-    /// `gh` が見つからない
     NoGh,
     Failed(String),
 }
 
-/// PR の URL から時刻を読む。テストでは差し替える。
 pub type ReadFn = dyn Fn(&str) -> Result<github::PrTimes, ReadError> + Send + Sync;
 
-/// データが変わってから見るまでの間。続けて変わる間は待つ。
 const SETTLE_MS: i64 = 3_000;
-/// `gh` の返事を待つ長さ。過ぎたら止める。
 const GH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 struct PrSync {
     read: Arc<ReadFn>,
     running: bool,
-    /// 読んでいる間に頼まれた（終わったら、もう一度見る）。頼まれたタスクがあれば、その id
     again: Option<Option<Id>>,
-    /// 最後に見た時刻（ミリ秒）
     last: Option<i64>,
-    /// データが変わった時刻（ミリ秒）。まだ見ていなければ入る
     dirty: Option<i64>,
 }
 
@@ -53,12 +38,10 @@ impl Default for PrSync {
 
 impl Global for PrSync {}
 
-/// 読み方を差し替える（テスト用）。
 pub fn set_reader(read: Arc<ReadFn>, cx: &mut App) {
     cx.default_global::<PrSync>().read = read;
 }
 
-/// データが変わった。少し待ってから、読むものがあるかを見る。
 pub fn nudge(cx: &mut App) {
     let sync = cx.default_global::<PrSync>();
     if sync.dirty.is_none() {
@@ -66,7 +49,6 @@ pub fn nudge(cx: &mut App) {
     }
 }
 
-/// 時刻を見る（[`crate::db::watch`] から 2 秒ごと）。変わってから少したったか、前に見てから 1 時間たったら見る。
 pub fn tick(cx: &mut App) {
     let now = now_ms();
     let sync = cx.default_global::<PrSync>();
@@ -79,7 +61,6 @@ pub fn tick(cx: &mut App) {
     }
 }
 
-/// すぐに見る。`task` を渡すと、そのタスクの PR は読んだばかりでも読み直す。
 pub fn read_now(task: Option<Id>, cx: &mut App) {
     let sync = cx.default_global::<PrSync>();
     if sync.running {
@@ -158,7 +139,6 @@ fn run(force: Option<Id>, cx: &mut App) {
                             }),
                         ),
                         Err(ReadError::NoGh) => {
-                            // どの PR も読めないので、ここでやめる
                             errors.push(
                                 "gh が見つかりません。GitHub CLI を入れて gh auth login してください"
                                     .to_owned(),
@@ -174,7 +154,6 @@ fn run(force: Option<Id>, cx: &mut App) {
             };
             let wrote = cx.update(|cx| {
                 db.update(cx, |db, _| match db.store.set_task_pr(&id, pr.as_ref()) {
-                    // 読んでいる間にタスクが消された
                     Err(malakt_core::Error::NotFound(_)) => Ok(false),
                     other => other.map(|()| true),
                 })
@@ -190,7 +169,6 @@ fn run(force: Option<Id>, cx: &mut App) {
     .detach();
 }
 
-/// 読み終わった。変わったら全ウィンドウを読み直させ、失敗があれば画面に出す。頼まれていたらもう一度見る。
 fn finish(errors: Vec<String>, changed: bool, asked: bool, cx: &mut App) {
     let error = (!errors.is_empty()).then(|| {
         format!(
@@ -200,7 +178,6 @@ fn finish(errors: Vec<String>, changed: bool, asked: bool, cx: &mut App) {
     });
     let db = crate::db::shared(cx);
     db.update(cx, |db, cx| {
-        // 同じ失敗は 1 時間ごとに出し直さない。頼まれて読んだときは出す
         let before = db.pr_error.clone();
         match error {
             Some(error) if asked || before.as_ref().map(|e| &e.1) != Some(&error) => {
@@ -221,14 +198,12 @@ fn finish(errors: Vec<String>, changed: bool, asked: bool, cx: &mut App) {
     }
 }
 
-/// `gh pr view` で読む。
 fn read_with_gh(url: &str) -> Result<github::PrTimes, ReadError> {
     let spec = github::parse_link(url)
         .and_then(|link| link.pr_times_command())
         .ok_or_else(|| ReadError::Failed("PR のリンクとして読めません".into()))?;
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = shell::spawn(&spec, move |event| {
-        // 待つのをやめたあとの出力は、送れなくてよい
         let _ = tx.send(event);
     })
     .map_err(|e| match e.kind() {
@@ -258,7 +233,6 @@ fn read_with_gh(url: &str) -> Result<github::PrTimes, ReadError> {
                 )));
             }
             Err(_) => {
-                // 止められなくても、このコマンドの結果は使わない
                 let _ = handle.kill();
                 return Err(ReadError::Failed(format!(
                     "gh が {} 秒たっても終わりませんでした",

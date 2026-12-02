@@ -1,5 +1,3 @@
-//! macOS の「リマインダー」（EventKit）。
-
 use std::sync::mpsc;
 
 use block2::RcBlock;
@@ -19,7 +17,6 @@ pub struct Reminders {
     store: Retained<EKEventStore>,
 }
 
-/// 「リマインダー」を開く。最初の 1 回は、macOS がアクセスの許可を聞く。
 pub fn open() -> Result<Reminders, String> {
     let store = unsafe { EKEventStore::new() };
     let status = unsafe { EKEventStore::authorizationStatusForEntityType(EKEntityType::Reminder) };
@@ -31,11 +28,9 @@ pub fn open() -> Result<Reminders, String> {
     }
     let (sender, receiver) = mpsc::channel();
     let reply = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
-        // 受け取る側がもういないなら、答えを渡す相手がいない
         let _ = sender.send(granted.as_bool());
     });
     unsafe {
-        // macOS 14 からは、読み書きの許可を別の呼び出しで求める
         if store.respondsToSelector(sel!(requestFullAccessToRemindersWithCompletion:)) {
             store.requestFullAccessToRemindersWithCompletion(RcBlock::as_ptr(&reply));
         } else {
@@ -73,7 +68,6 @@ impl Reminders {
         .and_then(|item| item.downcast::<EKReminder>().ok())
     }
 
-    /// リストに入っているリマインダーの数。
     fn count_in(&self, calendar: &EKCalendar) -> Result<usize, String> {
         let calendars = NSArray::from_slice(&[calendar]);
         let predicate = unsafe {
@@ -83,7 +77,6 @@ impl Reminders {
         let (sender, receiver) = mpsc::channel();
         let reply = RcBlock::new(move |found: *mut NSArray<EKReminder>| {
             let count = unsafe { found.as_ref() }.map(|found| found.count());
-            // 受け取る側がもういないなら、答えを渡す相手がいない
             let _ = sender.send(count);
         });
         let _request = unsafe {
@@ -112,7 +105,6 @@ impl Os for Reminders {
                     EKEntityType::Reminder,
                     &self.store,
                 );
-                // 新しいリストは、標準のリストと同じ置き場所（このMac 内 / iCloud）に作る
                 let source = self
                     .store
                     .defaultCalendarForNewReminders()
@@ -137,7 +129,6 @@ impl Os for Reminders {
         let Some(calendar) = self.calendar(external) else {
             return Ok(());
         };
-        // 利用者が自分で足したリマインダーが入っているリストは残す
         if self.count_in(&calendar)? > 0 {
             return Ok(());
         }
@@ -171,7 +162,6 @@ impl Os for Reminders {
             let notes = (!item.notes.is_empty()).then(|| NSString::from_str(&item.notes));
             reminder.setNotes(notes.as_deref());
             reminder.setPriority(usize::from(item.priority));
-            // 期限と、アプリの設定で決めた知らせる時刻
             reminder.setAlarms(None);
             match item.due_parts() {
                 Some((year, month, day, time)) => {

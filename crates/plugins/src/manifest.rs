@@ -1,60 +1,16 @@
-//! プラグインのマニフェスト（`plugin.toml`）。
-//!
-//! ```toml
-//! id = "task-markdown"
-//! name = "Markdown でコピー"
-//! version = "1.0.0"
-//! api = 1
-//! permissions = ["read"]
-//!
-//! [[commands]]
-//! id = "copy"
-//! title = "Markdown でコピー"
-//! on = "task"
-//!
-//! [[settings]]
-//! id = "due"
-//! title = "期限を付ける"
-//! type = "toggle"
-//! default = true
-//!
-//! [[fields]]
-//! id = "progress"
-//! title = "サブタスクの進み具合"
-//!
-//! [[columns]]
-//! id = "subtasks"
-//! title = "サブタスク"
-//!
-//! [[tools]]
-//! name = "checklist"
-//! description = "タスクを Markdown のチェックリストにする"
-//! [tools.input]
-//! type = "object"
-//! required = ["task_id"]
-//! [tools.input.properties.task_id]
-//! type = "string"
-//! ```
-
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-/// このアプリが読める API の版。マニフェストの `api` がこれと同じものだけを読む。
 pub const API_VERSION: u32 = 1;
 
-/// マニフェストのファイル名。
 pub const FILE: &str = "plugin.toml";
 
-/// `wasm` を省いたときのファイル名。
 pub const DEFAULT_WASM: &str = "plugin.wasm";
 
-/// プラグインに許すこと。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Permission {
-    /// `list_` / `get_` で始まるツール（読むだけ）
     Read,
-    /// データベースを書き換えるツール
     Write,
 }
 
@@ -74,7 +30,6 @@ impl Permission {
         }
     }
 
-    /// 承認のモーダルに出す文。
     pub fn label(self) -> &'static str {
         match self {
             Permission::Read => "タスク・ワークスペース・担当者・コメントを読む",
@@ -85,13 +40,10 @@ impl Permission {
     }
 }
 
-/// コマンドを出す場所。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Place {
-    /// タスクの右クリックのメニュー。呼ぶときに `task_id` を渡す
     Task,
-    /// ワークスペースの右クリックのメニュー。呼ぶときに `workspace_id` を渡す
     Workspace,
 }
 
@@ -99,24 +51,18 @@ pub enum Place {
 #[serde(deny_unknown_fields)]
 pub struct Command {
     pub id: String,
-    /// メニューに出す名前
     pub title: String,
     pub on: Place,
 }
 
-/// 設定の項目の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SettingKind {
-    /// 1 行の文字
     Text,
-    /// オンとオフ
     Toggle,
-    /// `options` から 1 つ選ぶ
     Select,
 }
 
-/// 設定の「プラグイン」に出す項目。値はコマンド・欄・列・ツールを呼ぶたびに `settings` で渡す。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Setting {
@@ -124,17 +70,13 @@ pub struct Setting {
     pub title: String,
     #[serde(rename = "type")]
     pub kind: SettingKind,
-    /// 最初の値。text は文字、toggle は true / false、select は `options` のどれか。
-    /// 省くと、空の文字・false・`options` の最初
     #[serde(default)]
     pub default: Option<Value>,
-    /// select の選択肢
     #[serde(default)]
     pub options: Vec<String>,
 }
 
 impl Setting {
-    /// 最初の値。
     pub fn initial(&self) -> Value {
         match (&self.default, self.kind) {
             (Some(value), _) => value.clone(),
@@ -144,7 +86,6 @@ impl Setting {
         }
     }
 
-    /// 値がこの項目に入れられるものか。入れられないなら理由。
     pub fn check(&self, value: &Value) -> Result<(), String> {
         match (self.kind, value) {
             (SettingKind::Text, Value::String(text)) if text.chars().count() <= MAX_TEXT_CHARS => {
@@ -170,32 +111,25 @@ impl Setting {
     }
 }
 
-/// タスクの詳細に出す、読むだけの欄。WASM の `field` が Markdown を返す。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Field {
     pub id: String,
-    /// 欄の見出し
     pub title: String,
 }
 
-/// 一覧（表）に足す列。WASM の `column` が、タスクごとの文字を返す。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Column {
     pub id: String,
-    /// 列の見出し
     pub title: String,
 }
 
-/// アプリの中の AI と MCP に出すツール。WASM の `tool` が結果を返す。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tool {
-    /// 英小文字・数字・`_`。AI と MCP には [`tool_name`] の名前で出す
     pub name: String,
     pub description: String,
-    /// 引数の JSON Schema（`type = "object"`）。省くと引数なし
     #[serde(default = "empty_input")]
     pub input: Value,
 }
@@ -204,12 +138,10 @@ fn empty_input() -> Value {
     json!({"type": "object", "properties": {}})
 }
 
-/// プラグインのツールを AI と MCP に出すときの名前。アプリのツールの名前には `__` がないので重ならない。
 pub fn tool_name(plugin: &str, tool: &str) -> String {
     format!("{plugin}__{tool}")
 }
 
-/// [`tool_name`] の名前を、プラグインの ID とツールの名前に分ける。
 pub fn split_tool_name(name: &str) -> Option<(&str, &str)> {
     name.split_once("__")
         .filter(|(plugin, tool)| is_id(plugin) && is_tool(tool))
@@ -218,17 +150,14 @@ pub fn split_tool_name(name: &str) -> Option<(&str, &str)> {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
-    /// プラグインの ID。英小文字・数字・`-`。承認はこの ID で覚える
     pub id: String,
     pub name: String,
     pub version: String,
-    /// 使う API の版
     pub api: u32,
     #[serde(default)]
     pub description: String,
     #[serde(default)]
     pub permissions: Vec<Permission>,
-    /// WASM のファイル（マニフェストのフォルダーからの相対）
     #[serde(default = "default_wasm")]
     pub wasm: String,
     #[serde(default)]
@@ -249,9 +178,7 @@ fn default_wasm() -> String {
 
 const MAX_ID_CHARS: usize = 64;
 const MAX_NAME_CHARS: usize = 60;
-/// 文字の設定の値の長さ。
 pub const MAX_TEXT_CHARS: usize = 1000;
-/// AI のサービスが受け付けるツールの名前の長さ。
 pub const MAX_TOOL_NAME: usize = 64;
 const MAX_DESCRIPTION_CHARS: usize = 1000;
 
@@ -264,7 +191,6 @@ fn is_tool(text: &str) -> bool {
         && !text.contains("__")
 }
 
-/// 見出しや名前が 1〜60 文字か。
 fn titled(text: &str) -> bool {
     let text = text.trim();
     !text.is_empty() && text.chars().count() <= MAX_NAME_CHARS
@@ -280,7 +206,6 @@ fn is_id(text: &str) -> bool {
 }
 
 impl Manifest {
-    /// `plugin.toml` の中身を読む。正しくないところは、全部を並べて返す。
     pub fn parse(text: &str) -> Result<Manifest, String> {
         let mut manifest: Manifest = toml::from_str(text).map_err(|e| e.message().to_owned())?;
         manifest.permissions.sort_unstable();
@@ -339,7 +264,6 @@ impl Manifest {
         }
     }
 
-    /// 設定の項目・欄・列・ツールを確かめる。
     fn check_parts(&self, problems: &mut Vec<String>) {
         let ids = |what: &str, list: Vec<(&str, &str)>, problems: &mut Vec<String>| {
             let mut seen = std::collections::HashSet::new();
@@ -448,7 +372,6 @@ impl Manifest {
         }
     }
 
-    /// 設定の今の値。保存した値のうち、項目にあって入れられるものを使い、ほかは最初の値にする。
     pub fn values(&self, saved: &Value) -> Value {
         let mut out = serde_json::Map::new();
         for setting in &self.settings {
@@ -564,7 +487,6 @@ type = "string"
             m.tools[0].input,
             json!({"type": "object", "required": ["task_id"], "properties": {"task_id": {"type": "string"}}})
         );
-        // 保存した値のうち、入れられないものは最初の値にする
         assert_eq!(
             m.values(&json!({"due": false, "mark": "?", "head": "## 今日", "gone": 1})),
             json!({"due": false, "mark": "[x]", "head": "## 今日"})

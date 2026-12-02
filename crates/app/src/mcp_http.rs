@@ -1,19 +1,3 @@
-//! MCP を HTTP のポートで開く（MCP の Streamable HTTP）。
-//!
-//! ```text
-//! http://127.0.0.1:39217/mcp
-//! ```
-//!
-//! アプリが動いている間だけ、この PC（127.0.0.1）からの接続だけを受ける。標準は止めてあり、設定の
-//! 「MCP の接続」の「起動する」で開く。「起動時に自動起動」なら、アプリを起動したときに開く。
-//! 開く・閉じるはポートの確保や前のサーバーの終わりを待つので、画面のスレッドでは呼ばない。中身は `malakt-mahoz mcp`（標準入出力）と同じ [`crate::mcp::Server`] で、
-//! アクセスキーは `Authorization: Bearer mmak_…` で渡す。キーなしの接続は、キーなしの接続の決まりで決まる。
-//!
-//! - `POST /mcp` に JSON-RPC を 1 つ（または配列）送ると、`application/json` で答える。通知だけなら 202
-//! - `initialize` に答えるときに `Mcp-Session-Id` を返す。以後その ID を付けると、名乗った名前が履歴に残る
-//! - `DELETE /mcp` でセッションを閉じる。サーバーからの通知はないので、`GET` は 405
-//! - ほかのサイトのページから送られたもの（`Origin` が違う）や、`Host` が違うもの（DNS の付け替え）は断る
-
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -27,28 +11,18 @@ use serde_json::{json, Value};
 
 use crate::mcp::Server;
 
-/// 標準のポート。
 pub const DEFAULT_PORT: u16 = 39217;
-/// MCP を受ける道。
 pub const PATH: &str = "/mcp";
 const ON_KEY: &str = "mcp.http";
 const PORT_KEY: &str = "mcp.http.port";
-/// 頭（リクエスト行とヘッダー）の大きさの上限。
 const MAX_HEAD: usize = 64 * 1024;
-/// 本文の大きさの上限。
 const MAX_BODY: usize = 16 * 1024 * 1024;
-/// 覚えておくセッションの数。超えたら古いものから忘れる。
 const MAX_SESSIONS: usize = 64;
-/// つないだまま何も来ないとき、閉じるまでの時間。
 const IDLE: Duration = Duration::from_secs(120);
 
-/// ポートの決め方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PortMode {
-    /// 前に使ったポート（はじめは標準のポート）が空いていればそれ、使われていれば空いているポート。
-    /// 選んだポートは覚えて、次も使う
     Auto,
-    /// 決めたポートだけ。使われていれば開かない
     Fixed,
 }
 
@@ -61,13 +35,10 @@ impl PortMode {
     }
 }
 
-/// HTTP の設定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
-    /// アプリを起動したときに開く
     pub autostart: bool,
     pub mode: PortMode,
-    /// 固定ならそのポート、自動なら前に使ったポート
     pub port: u16,
 }
 
@@ -83,7 +54,6 @@ impl Default for Config {
 
 const MODE_KEY: &str = "mcp.http.port_mode";
 
-/// 保存した設定。読めない値は標準のもの。
 pub fn config(store: &Store) -> malakt_core::Result<Config> {
     Ok(Config {
         autostart: store.setting(ON_KEY)?.as_deref() == Some("on"),
@@ -112,12 +82,10 @@ pub fn save(store: &mut Store, config: &Config) -> malakt_core::Result<()> {
     )
 }
 
-/// MCP の URL。
 pub fn url(port: u16) -> String {
     format!("http://127.0.0.1:{port}{PATH}")
 }
 
-/// Claude Code に HTTP で登録するコマンド。
 pub fn claude_add_command(port: u16, key: &str) -> String {
     format!(
         "claude mcp add --scope user --transport http {} {} --header \"Authorization: Bearer {key}\"",
@@ -126,7 +94,6 @@ pub fn claude_add_command(port: u16, key: &str) -> String {
     )
 }
 
-/// 動いている HTTP のサーバー。落とすと、ポートを閉じる。
 pub struct Http {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
@@ -134,7 +101,6 @@ pub struct Http {
 }
 
 impl Http {
-    /// 127.0.0.1 の `port` で受け始める。`0` なら空いているポート（テスト用）。
     pub fn start(db: PathBuf, port: u16) -> std::io::Result<Http> {
         let listener = TcpListener::bind(("127.0.0.1", port))?;
         let addr = listener.local_addr()?;
@@ -177,9 +143,7 @@ impl Http {
 impl Drop for Http {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        // 受け待ちの accept を起こす。つながらなくても、止める印は付いている
         if TcpStream::connect_timeout(&self.addr, Duration::from_millis(500)).is_ok() {
-            // ポートが閉じるまで待つ（すぐ同じポートで開き直せるように）
             if let Some(accept) = self.accept.take() {
                 let _ = accept.join();
             }
@@ -188,9 +152,7 @@ impl Drop for Http {
 }
 
 static RUNNING: Mutex<Option<Http>> = Mutex::new(None);
-/// 開いているポート（0 は閉じている）。画面はこれだけを読み、開く・閉じる途中でも待たない。
 static PORT: AtomicU32 = AtomicU32::new(0);
-/// 開く・閉じるを 1 つずつにする。
 static CHANGING: Mutex<()> = Mutex::new(());
 
 fn put_running(http: Option<Http>) -> Option<Http> {
@@ -203,14 +165,10 @@ fn put_running(http: Option<Http>) -> Option<Http> {
     before
 }
 
-/// 開けなかった理由。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenError {
-    /// ほかのものがそのポートで受けている。`ours` なら、ほかに起動している Malakt Mahoz
     Busy { port: u16, ours: bool },
-    /// OS が使わせない（Windows が予約しているポートなど）
     Denied { port: u16 },
-    /// 空いているポートが見つからない、ほか
     Failed { port: u16 },
 }
 
@@ -234,15 +192,12 @@ impl std::fmt::Display for OpenError {
     }
 }
 
-/// そのポートで受けているのが Malakt Mahoz の MCP か。答えの `Server` を見る。
-/// 相手が答えなくても、全部で 1 秒ほどであきらめる。
 fn answered_by_us(port: u16) -> bool {
     let deadline = Instant::now() + Duration::from_secs(1);
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else {
         return false;
     };
-    // 時間切れを付けられなくても、下の締め切りで止まる
     let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
     let ask = format!("GET {PATH} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     if stream.write_all(ask.as_bytes()).is_err() {
@@ -264,29 +219,23 @@ fn answered_by_us(port: u16) -> bool {
     head.contains(&format!("\r\nserver: {}\r\n", crate::mcp::NAME))
 }
 
-/// `port` で開く。開けなければ理由。`ask` なら、使っている相手が Malakt Mahoz かを確かめる。
 fn open_on(db: &Path, port: u16, ask: bool) -> Result<Http, OpenError> {
     Http::start(db.to_owned(), port).map_err(|error| match error.kind() {
         std::io::ErrorKind::AddrInUse => OpenError::Busy {
             port,
             ours: ask && answered_by_us(port),
         },
-        // Windows の予約（除外）しているポートは、ここに来る
         std::io::ErrorKind::PermissionDenied => OpenError::Denied { port },
         _ => OpenError::Failed { port },
     })
 }
 
-/// 自動のときに試すポート。前に使ったポート、標準のポートから 100 個、OS の選ぶ空きポート。
 fn auto_ports(preferred: u16) -> impl Iterator<Item = u16> {
     std::iter::once(preferred)
         .chain((DEFAULT_PORT..DEFAULT_PORT + 100).filter(move |p| *p != preferred))
         .chain(std::iter::once(0))
 }
 
-/// `config` のポートの決め方で開き、開いたポートを返す。開いていて、そのポートのままでよければそのまま。
-/// 開けなければ理由を返し、前の状態のまま（開いていたら、前のポートで開いたまま）。
-/// 時間がかかることがあるので、画面のスレッドでは呼ばない。
 pub fn open(db: &Path, config: &Config) -> Result<u16, OpenError> {
     let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(now) = running_port() {
@@ -294,7 +243,6 @@ pub fn open(db: &Path, config: &Config) -> Result<u16, OpenError> {
             return Ok(now);
         }
     }
-    // 同じポートで開き直すときのために、先に閉じる
     let before = put_running(None);
     let before_port = before.as_ref().map(Http::port);
     drop(before);
@@ -304,7 +252,6 @@ pub fn open(db: &Path, config: &Config) -> Result<u16, OpenError> {
             let mut first = None;
             let mut found = None;
             for port in auto_ports(config.port) {
-                // 使われていれば、相手を確かめずに次のポートへ
                 match open_on(db, port, false) {
                     Ok(http) => {
                         found = Some(http);
@@ -326,7 +273,6 @@ pub fn open(db: &Path, config: &Config) -> Result<u16, OpenError> {
         }
         Err(error) => {
             if let Some(before) = before_port {
-                // 前のポートで開き直す。開けなければ閉じたまま（理由は返す文のとおり）
                 put_running(Http::start(db.to_owned(), before).ok());
             }
             Err(error)
@@ -334,13 +280,11 @@ pub fn open(db: &Path, config: &Config) -> Result<u16, OpenError> {
     }
 }
 
-/// 閉じる。前のサーバーが受け付けを終えるまで待つので、画面のスレッドでは呼ばない。
 pub fn close() {
     let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     drop(put_running(None));
 }
 
-/// 今開いているポート。開く・閉じる途中でも待たずに答える。
 pub fn running_port() -> Option<u16> {
     match PORT.load(Ordering::SeqCst) {
         0 => None,
@@ -358,7 +302,6 @@ struct Shared {
 
 #[derive(Default)]
 struct Sessions {
-    /// 作った順
     order: Vec<String>,
     by_id: HashMap<String, Arc<Mutex<Server<Opener>>>>,
 }
@@ -393,7 +336,6 @@ impl Shared {
         sessions.by_id.remove(id).is_some()
     }
 
-    /// 1 つのリクエストに答える。
     fn respond(&self, request: &Request) -> Response {
         if let Some(refused) = self.check_origin(request) {
             return refused;
@@ -418,7 +360,6 @@ impl Shared {
         }
     }
 
-    /// ほかのサイトのページや、ほかの名前（DNS の付け替え）から来たものを断る。
     fn check_origin(&self, request: &Request) -> Option<Response> {
         let local = |text: &str, scheme: &str| {
             let port = self.port;
@@ -520,10 +461,8 @@ impl Shared {
 struct Request {
     method: String,
     path: String,
-    /// 名前は小文字
     headers: Vec<(String, String)>,
     body: Vec<u8>,
-    /// 答えたら閉じる（HTTP/1.0 か Connection: close）
     close: bool,
 }
 
@@ -582,7 +521,6 @@ impl Response {
             head.push_str(&format!("Content-Type: {content_type}\r\n"));
         }
         head.push_str(&format!("Content-Length: {}\r\n", self.body.len()));
-        // 同じポートを開こうとしたほかの Malakt Mahoz が、相手を見分けられるように
         head.push_str(&format!("Server: {}\r\n", crate::mcp::NAME));
         for (name, value) in &self.headers {
             head.push_str(&format!("{name}: {value}\r\n"));
@@ -598,9 +536,7 @@ impl Response {
     }
 }
 
-/// 1 つの接続で、閉じられるまでリクエストに答える。
 fn serve_connection(stream: TcpStream, shared: &Shared) {
-    // 読み書きの時間切れは、つないだまま止まった相手を閉じるため。付けられなくても答えはする
     let _ = stream.set_read_timeout(Some(IDLE));
     let _ = stream.set_write_timeout(Some(IDLE));
     let Ok(reader) = stream.try_clone() else {
@@ -611,7 +547,6 @@ fn serve_connection(stream: TcpStream, shared: &Shared) {
     loop {
         let (response, close) = match read_request(&mut reader) {
             Ok(Some(request)) => (shared.respond(&request), request.close),
-            // 相手が閉じた、または時間切れ
             Ok(None) => return,
             Err(Bad(status, reason, text)) => (Response::text(status, reason, text), true),
         };
@@ -621,11 +556,9 @@ fn serve_connection(stream: TcpStream, shared: &Shared) {
     }
 }
 
-/// 読めなかったリクエスト。答えてから閉じる。
 struct Bad(u16, &'static str, String);
 
 fn read_request(reader: &mut impl BufRead) -> Result<Option<Request>, Bad> {
-    // 頭は、空の行まで
     let mut head = Vec::new();
     loop {
         let before = head.len();
@@ -646,7 +579,6 @@ fn read_request(reader: &mut impl BufRead) -> Result<Option<Request>, Bad> {
                 "ヘッダーが大きすぎます。".into(),
             ));
         }
-        // リクエストの前の空行は読み飛ばす
         let line = &head[before..];
         if before == 0 && (line == b"\r\n" || line == b"\n") {
             head.clear();
@@ -726,7 +658,6 @@ fn read_chunked(reader: &mut impl BufRead) -> Result<Vec<u8>, Bad> {
         let size = usize::from_str_radix(line.trim().split(';').next().unwrap_or(""), 16)
             .map_err(|_| bad())?;
         if size == 0 {
-            // 後ろのヘッダーは読み捨てる
             loop {
                 line.clear();
                 reader.read_line(&mut line).map_err(|_| bad())?;
@@ -751,7 +682,6 @@ mod tests {
     use super::*;
     use malakt_core::lock;
 
-    /// 開いたサーバーに、生の HTTP を送って答えを読む。
     fn send(port: u16, raw: &str) -> (u16, Vec<(String, String)>, String) {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         stream.write_all(raw.as_bytes()).unwrap();
@@ -814,7 +744,6 @@ mod tests {
         let http = Http::start(path.clone(), 0).unwrap();
         let port = http.port();
 
-        // initialize でセッションができる
         let (code, headers, body) = post(
             port,
             "",
@@ -826,7 +755,6 @@ mod tests {
         let session = header(&headers, "mcp-session-id").unwrap().to_owned();
         let reply: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(reply["result"]["serverInfo"]["name"], crate::mcp::NAME);
-        // 通知には 202 で、本文なし
         let (code, _, body) = post(
             port,
             &format!("Mcp-Session-Id: {session}\r\n"),
@@ -834,7 +762,6 @@ mod tests {
         );
         assert_eq!((code, body.as_str()), (202, ""));
 
-        // キーなし（標準の決まりで読み書きできる）
         let with_session = format!("Mcp-Session-Id: {session}\r\n");
         let (code, _, body) = post(
             port,
@@ -852,14 +779,12 @@ mod tests {
             .collect();
         assert_eq!(titles, vec!["HTTP から".to_owned()]);
 
-        // キーなしの決まりを外すと、キーが要る
         let rule = app.keyless_rules().unwrap().remove(0);
         app.remove_keyless_rule(&rule.id).unwrap();
         let (_, _, body) = post(port, &with_session, &call("list_tasks", json!({})));
         let reply: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(reply["result"]["isError"], true);
         assert_eq!(reply["result"]["content"][0]["text"], crate::mcp::NEEDS_KEY);
-        // Bearer でキーを渡す。読み取りのみのキーは書けない
         let issued = app.issue_access_key("HTTP", true, false).unwrap();
         let bearer = format!("{with_session}Authorization: Bearer {}\r\n", issued.secret);
         let (_, _, body) = post(port, &bearer, &call("list_tasks", json!({})));
@@ -868,13 +793,11 @@ mod tests {
         let (_, _, body) = post(port, &bearer, &call("create_task", json!({"title": "x"})));
         let reply: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(reply["result"]["isError"], true);
-        // ロック中は、ロック中も使えるキーでなければ使えない
         lock::enable(&mut app).unwrap();
         let (_, _, body) = post(port, &bearer, &call("list_tasks", json!({})));
         let reply: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(reply["result"]["content"][0]["text"], crate::mcp::LOCKED);
 
-        // 配列で送ると、配列で答える
         let (code, _, body) = post(
             port,
             "",
@@ -886,7 +809,6 @@ mod tests {
         assert_eq!(reply.as_array().unwrap().len(), 1);
         assert_eq!(reply[0]["id"], 5);
 
-        // セッションを閉じると、その ID は使えない
         let close = format!(
             "DELETE /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nMcp-Session-Id: {session}\r\n\
              Connection: close\r\n\r\n"
@@ -906,13 +828,10 @@ mod tests {
         let http = Http::start(path, 0).unwrap();
         let port = http.port();
         let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
-        // ほかのサイトのページ
         let (code, _, _) = post(port, "Origin: https://ij8nrifm.example\r\n", &ping);
         assert_eq!(code, 403);
-        // この PC のページなら通す
         let (code, _, _) = post(port, &format!("Origin: http://localhost:{port}\r\n"), &ping);
         assert_eq!(code, 200);
-        // Host が違う（DNS の付け替え）
         let body = ping.to_string();
         let raw = format!(
             "POST /mcp HTTP/1.1\r\nHost: evil.example:{port}\r\nContent-Length: {}\r\n\
@@ -920,7 +839,6 @@ mod tests {
             body.len()
         );
         assert_eq!(send(port, &raw).0, 403);
-        // ほかの道と、GET
         let get = |path: &str| {
             format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n")
         };
@@ -928,7 +846,6 @@ mod tests {
         let (code, headers, _) = send(port, &get("/mcp"));
         assert_eq!(code, 405);
         assert_eq!(header(&headers, "allow"), Some("POST, DELETE"));
-        // 読めない JSON
         let raw = format!(
             "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 2\r\n\
              Connection: close\r\n\r\n{{x"
@@ -936,12 +853,10 @@ mod tests {
         let (code, _, body) = send(port, &raw);
         assert_eq!(code, 400);
         assert!(body.contains("-32700"), "{body}");
-        // 知らないセッション
         let (code, _, _) = post(port, "Mcp-Session-Id: nope\r\n", &ping);
         assert_eq!(code, 404);
     }
 
-    /// 1 つの接続で続けて送れる（keep-alive）。chunked の本文も読む。
     #[test]
     fn keeps_the_connection_and_reads_chunks() {
         let dir = tempfile::tempdir().unwrap();
@@ -992,7 +907,6 @@ mod tests {
         assert_eq!(PortMode::Fixed.label(), "固定");
     }
 
-    /// `port` を OS が空けるまで待つ。5 秒で空かなければテストを落とす。
     fn wait_until_free(port: u16) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while let Err(error) = TcpListener::bind(("127.0.0.1", port)) {
@@ -1004,12 +918,6 @@ mod tests {
         }
     }
 
-    /// OS が接続や `:0` の受け付けに割り当てるポート（Linux は 32768 から、macOS と Windows は
-    /// 49152 から）より下の、だれも受けていないポートで受ける。閉じたあと同じポートで開き直す
-    /// テストで、並行するほかのテストに、そのポートを割り当てられないようにする。
-    ///
-    /// ほかのプロセスが `0.0.0.0` で受けているポートは、macOS では `127.0.0.1` でも開けてしまい、
-    /// 閉じたあともそのプロセスにつながる。つないでみて、断られたポートだけを使う。
     fn bind_outside_ephemeral_ports() -> TcpListener {
         (24000..32000)
             .find_map(|port| {
@@ -1022,7 +930,6 @@ mod tests {
             .expect("24000〜31999 に、民の公正と信義に信頼してわれらの安全と生存")
     }
 
-    /// 開こうとしたポートを、先にほかのものが使っている（Windows の os error 10048 と同じ）。
     #[test]
     fn opening_a_port_that_is_already_taken() {
         let dir = tempfile::tempdir().unwrap();
@@ -1031,7 +938,6 @@ mod tests {
         let taken = bind_outside_ephemeral_ports();
         let busy = taken.local_addr().unwrap().port();
 
-        // 固定なら開かず、ほかのアプリが使っていると返す。OS の文は出さない
         let fixed = Config {
             autostart: false,
             mode: PortMode::Fixed,
@@ -1053,7 +959,6 @@ mod tests {
         assert!(!text.contains("os error"), "{text}");
         assert_eq!(running_port(), None);
 
-        // 自動なら、空いているポートで開く
         let auto = Config {
             mode: PortMode::Auto,
             ..fixed
@@ -1061,18 +966,14 @@ mod tests {
         let port = open(&path, &auto).unwrap();
         assert_ne!(port, busy);
         assert_eq!(running_port(), Some(port));
-        // 開いているポートで MCP に答える
         let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
         assert_eq!(post(port, "", &ping).0, 200);
-        // 開いたまま自動でもう一度開いても、同じポート
         assert_eq!(open(&path, &auto).unwrap(), port);
 
-        // 固定で使われているポートにしようとしたら、前のポートで開いたまま
         assert!(open(&path, &fixed).is_err());
         assert_eq!(running_port(), Some(port));
         assert_eq!(post(port, "", &ping).0, 200);
 
-        // ほかの Malakt Mahoz が使っているポートは、そう分かる
         let other = Http::start(path.clone(), 0).unwrap();
         let theirs = Config {
             port: other.port(),
@@ -1087,7 +988,6 @@ mod tests {
         );
         drop(other);
 
-        // 答えない相手がポートを使っていても、確かめるのは 1 秒ほどで終わる
         close();
         let started = Instant::now();
         assert_eq!(
@@ -1099,8 +999,6 @@ mod tests {
         );
         assert!(started.elapsed() < Duration::from_secs(3));
 
-        // 空いたら固定で開き、閉じる。macOS は閉じたポートをすぐには空けないことがあるので、
-        // OS が空けるまで待つ
         drop(taken);
         wait_until_free(busy);
         assert_eq!(open(&path, &fixed).unwrap(), busy);

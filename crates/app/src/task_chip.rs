@@ -1,7 +1,3 @@
-//! AI の返事の中のタスク。`[題](malakt-mahoz://task/ID)` を、アイコンと今の題のチップにする。
-//! 押すと、そのタスクを開く。コメントへのリンク（`malakt-mahoz://comment/ID`）は、所属のタスクの題の
-//! チップにし、押すとそのコメントを開く。
-
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::text::{
     markdown_ast, InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode,
@@ -19,14 +15,10 @@ use crate::state::MainView;
 
 const NAME: &str = "task-chip";
 
-/// チップの幅の上限。長い題は「…」で切る。
 const MAX_WIDTH: f32 = 320.;
 
-/// 返事の Markdown に足す、タスク・issue と PR・アーティファクトのチップ。`main` は開く先の画面
-/// （別ウィンドウのチャットと bots のウィンドウにはなく、メインのウィンドウで開く）。
 pub fn extensions(main: Option<WeakEntity<MainView>>) -> MarkdownExtensions {
     MarkdownExtensions::default()
-        // 読み方はいつも同じなので、描くたびに本文を読み直さない
         .parser_revision(1)
         .plugin(crate::ref_chip::RefChip { main: main.clone() })
         .plugin(TaskChip { main })
@@ -37,16 +29,12 @@ struct TaskChip {
     main: Option<WeakEntity<MainView>>,
 }
 
-/// リンクが指すもの。
 #[derive(Clone)]
 enum Linked {
-    /// タスクの ID。
     Task(String),
-    /// コメントの ID。
     Comment(String),
 }
 
-/// リンクの文（bot が書いた題）。
 pub(crate) fn label(nodes: &[markdown_ast::Node]) -> String {
     let mut out = String::new();
     for node in nodes {
@@ -105,7 +93,6 @@ impl MarkdownPlugin for TaskChip {
         cx: &mut App,
     ) -> Option<InlineElement> {
         let linked = node.data::<Linked>()?;
-        // 消したタスク・コメントはチップにせず、bot が書いた文のまま出す
         let (title, icon, tip) = {
             let store = &crate::db::shared(cx).read(cx).store;
             match linked {
@@ -145,7 +132,6 @@ impl MarkdownPlugin for TaskChip {
                     gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx)
                 })
                 .on_click(move |_, window, cx| {
-                    // 別ウィンドウのチャットと bots のウィンドウでは、メインのウィンドウで開く
                     crate::in_main(
                         main.as_ref(),
                         window,

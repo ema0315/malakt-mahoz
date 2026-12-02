@@ -1,36 +1,21 @@
-//! 時刻どおりに実行できなかった回の通知。
-//!
-//! 定時タスク（[`crate::schedule`]）とルーティン（[`crate::routine`]）は、アプリが動いている間だけ
-//! 回を実行する。スリープやアプリの終了で時刻が過ぎると、次に動いたときにいちばん新しい 1 回だけを
-//! 実行する。そのとき、遅れて実行したことと、実行しなかった回を通知（[`NoticeKind::Missed`]）に残す。
-
 use chrono::NaiveDateTime;
 use rusqlite::{params, Connection};
 
 use crate::notice::{insert_plain, NoticeKind};
 use crate::{now_ms, Result};
 
-/// 回の時刻からこの分数より後に実行したら、遅れたものとして知らせる。
 pub const LATE_MINUTES: i64 = 5;
-/// 通知に並べる、実行しなかった回の数。残りは数だけを出す。
 const LISTED: usize = 5;
 
-/// 遅れて実行した 1 回。
 pub(crate) struct Late<'a> {
-    /// 「定時タスク」か「ルーティン」
     pub what: &'a str,
     pub id: &'a str,
     pub name: &'a str,
-    /// 実行した回の時刻（`YYYY-MM-DD HH:MM`）
     pub at: &'a str,
-    /// 実行しなかった回の時刻。古い順。
     pub skipped: &'a [String],
     pub now: &'a str,
-    /// 「作りました」か「始めました」
     pub done: &'a str,
-    /// 「作っていない回」か「実行していない回」
     pub left: &'a str,
-    /// 通知を押したときに開くタスク。
     pub task_id: Option<&'a str>,
 }
 
@@ -38,12 +23,10 @@ fn parse(at: &str) -> Option<NaiveDateTime> {
     NaiveDateTime::parse_from_str(at, "%Y-%m-%d %H:%M").ok()
 }
 
-/// `12/1 9:00` の形。読めなければそのまま。
 fn label(at: &str) -> String {
     parse(at).map_or_else(|| at.to_owned(), |t| t.format("%-m/%-d %-H:%M").to_string())
 }
 
-/// 遅れたか、実行しなかった回があれば、通知を作る。作ったら `true`。
 pub(crate) fn note(conn: &Connection, late: &Late<'_>) -> Result<bool> {
     let minutes = match (parse(late.at), parse(late.now)) {
         (Some(at), Some(now)) => (now - at).num_minutes(),
@@ -122,7 +105,6 @@ mod tests {
             "2026-11-27 12:00",
         )
         .unwrap();
-        // 回は 11/28 0:00。数分の遅れは知らせない
         assert_eq!(s.sweep_schedules("2026-11-28 00:04").unwrap().len(), 1);
         assert!(missed(&s).is_empty());
     }
@@ -137,7 +119,6 @@ mod tests {
             "2026-11-27 12:00",
         )
         .unwrap();
-        // スリープから戻ったのが 8:40
         let made = s.sweep_schedules("2026-11-28 08:40").unwrap();
         assert_eq!(
             missed(&s),
@@ -147,7 +128,6 @@ mod tests {
                 Some(made[0].clone())
             )]
         );
-        // OS の通知にも出す
         assert_eq!(s.undelivered_notices().unwrap().len(), 1);
     }
 
@@ -162,7 +142,6 @@ mod tests {
                 "2026-11-27 12:00",
             )
             .unwrap();
-        // 3 日閉じていた
         s.sweep_schedules("2026-12-01 08:00").unwrap();
         let notes = missed(&s);
         assert_eq!(notes.len(), 1);
@@ -174,10 +153,8 @@ mod tests {
             notes[0].1,
             "作っていない回（3 回）: 11/28 0:00、11/29 0:00、11/30 0:00"
         );
-        // 次の回は時刻どおりなので、通知は増えない
         s.sweep_schedules("2026-12-02 00:00").unwrap();
         assert_eq!(missed(&s).len(), 1);
-        // 長く閉じていたら、先頭の 5 回と残りの数
         s.sweep_schedules("2026-12-12 09:30").unwrap();
         let notes = missed(&s);
         let long = notes.iter().find(|n| n.0.contains("12/12")).unwrap();
@@ -203,10 +180,8 @@ mod tests {
             ..RoutinePatch::default()
         };
         s.update_routine(&r.id, &patch, "2026-11-30 12:00").unwrap();
-        // 時刻どおり
         assert!(s.claim_routine("2026-11-30 15:00").unwrap().is_some());
         assert!(missed(&s).is_empty());
-        // 12/1 と 12/2 の回の間、止まっていた
         assert!(s.claim_routine("2026-12-03 09:10").unwrap().is_some());
         assert_eq!(
             missed(&s),
@@ -225,7 +200,6 @@ mod tests {
         let r = s
             .create_routine(None, None, "ら", Some(&rule), "2026-11-30 12:00")
             .unwrap();
-        // 指示がなければ、次の時刻だけが進む
         assert!(s.claim_routine("2026-12-05 12:00").unwrap().is_none());
         let patch = RoutinePatch {
             prompt: Some("を維持し".into()),

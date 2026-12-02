@@ -1,5 +1,3 @@
-//! タスクの変更履歴の見た目。作った人・変えた人、変更履歴のダイアログ、コメント欄に挟む出来事。
-
 use std::collections::HashMap;
 
 use crate::press::button;
@@ -18,7 +16,6 @@ use crate::feel;
 use crate::render::{app_icon, avatar, col, row};
 use crate::state::{Detail, MainView, Modal};
 
-/// 名前を引く。消したタスクの題は、変更履歴を出す前にまとめて引いておく。
 struct ViewNames<'a> {
     view: &'a MainView,
     titles: &'a HashMap<String, String>,
@@ -53,7 +50,6 @@ impl Names for ViewNames<'_> {
     }
 }
 
-/// 小さな丸い印（「AI」「完了チケット」など）。
 pub(crate) fn badge(text: String, cx: &App) -> Div {
     let theme = cx.theme();
     div()
@@ -71,7 +67,6 @@ pub(crate) fn badge(text: String, cx: &App) -> Div {
 }
 
 impl MainView {
-    /// 履歴に出てくる親タスクの題を引く。
     fn titles(&self, detail: &Detail, cx: &App) -> HashMap<String, String> {
         let store = &self.db.read(cx).store;
         let mut titles = HashMap::new();
@@ -87,19 +82,15 @@ impl MainView {
         titles
     }
 
-    /// AI bot がしたことなら、その bot（今の名前・アイコン）。消した bot なら `None`。
     pub(crate) fn actor_bot(&self, actor: &Actor) -> Option<&AiBot> {
         let id = actor.bot_id()?;
         self.bots.iter().find(|b| b.id == id)
     }
 
-    /// AI bot がしたことで、その bot がメインの bot か。
     fn by_main_bot(&self, actor: &Actor) -> bool {
         actor.bot_id().is_some() && actor.bot_id() == self.main_bot.as_deref()
     }
 
-    /// AI bot がしたことなら、bot の顔と名前、メインの bot なら星（`{place}-main`）。顔は `size` の大きさ。
-    /// 消した bot は、bot のアイコンと、したときの名前で出す。bot でなければ `None`。
     pub(crate) fn bot_byline(
         &self,
         (place, ix): (&'static str, usize),
@@ -135,14 +126,12 @@ impl MainView {
                 actor.machine_name().unwrap_or_default(),
             ),
         };
-        // 名前は縮めずに出す。とても長い名前だけ、入らない分を「…」にする
         Some(
             row()
                 .gap_1()
                 .flex_none()
                 .child(face)
                 .child(div().max_w(rems(14.)).truncate().child(name))
-                // メインの bot には星を付ける。乗せると「メイン」と出る
                 .when(self.by_main_bot(actor), |d| {
                     d.child(
                         div()
@@ -159,8 +148,6 @@ impl MainView {
         )
     }
 
-    /// 変えた人の名前。人なら担当者の名前、AI などならその名前（AI bot なら今の名前）。
-    /// 分からなければ `None`。
     pub fn actor_name(&self, actor: &Actor) -> Option<String> {
         if let Some(bot) = self.actor_bot(actor) {
             return Some(bot.name.clone());
@@ -176,7 +163,6 @@ impl MainView {
         })
     }
 
-    /// 出来事の文の主語（「かなで さんが」「AI（Claude）が」）。分からなければ空。
     fn actor_lead(&self, actor: &Actor) -> String {
         match self.actor_name(actor) {
             Some(name) if actor.machine_name().is_some() => format!("{name}が"),
@@ -185,7 +171,6 @@ impl MainView {
         }
     }
 
-    /// 変えた人の表示。アイコンと名前、どこから変えたかの印。分からなければ `None`。
     pub(crate) fn actor_label(
         &self,
         id: (&'static str, usize),
@@ -238,7 +223,6 @@ impl MainView {
         )
     }
 
-    /// 詳細の上の「〇〇 が作成 日時」「〇〇 が更新 3 分前」。
     pub(crate) fn render_authorship(&self, task: &malakt_core::Task, now: i64, cx: &App) -> Div {
         let part = |id: &'static str, actor: &Actor, verb: &'static str, when: String| {
             let label = self.actor_label((id, 0), actor, cx);
@@ -269,7 +253,6 @@ impl MainView {
             ))
     }
 
-    /// コメント欄に挟む出来事。古い順。
     pub fn timeline_events(&self, detail: &Detail, cx: &App) -> Vec<Event> {
         let titles = self.titles(detail, cx);
         let names = ViewNames {
@@ -287,7 +270,6 @@ impl MainView {
             .collect()
     }
 
-    /// コメント欄の、変更の出来事の 1 行。
     pub(crate) fn render_event(
         &self,
         ix: usize,
@@ -324,7 +306,6 @@ impl MainView {
                     .gap_y_0p5()
                     .flex_wrap()
                     .child(if self.by_main_bot(&event.actor) {
-                        // メインの bot がしたことは、名前の右に星を付ける
                         row()
                             .min_w_0()
                             .gap_0p5()
@@ -376,7 +357,6 @@ impl MainView {
             )
     }
 
-    /// 変更履歴のダイアログの中身。新しい変更が上。
     pub(crate) fn render_history(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let Some(detail) = self.detail.as_ref() else {
@@ -468,8 +448,6 @@ impl MainView {
     }
 }
 
-/// 1 つの項目の差分。追加・削除・変更の印と項目名、変更前（赤）と変更後（緑）の枠。
-/// `key` は枠の文字を選ぶための名前の頭で、履歴の中で重ならない。
 fn field_card(key: &str, change: &FieldChange, cx: &App) -> Div {
     let theme = cx.theme().clone();
     let (fg, bg) = match change.kind {
@@ -537,7 +515,6 @@ fn field_card(key: &str, change: &FieldChange, cx: &App) -> Div {
     card
 }
 
-/// 行ごとの差分の 1 まとまり。変更前の行と変更後の行を、それぞれ 1 つの枠にする。
 fn hunk_blocks(key: &str, hunk: &Hunk, cx: &App) -> Vec<AnyElement> {
     let before: Vec<&Vec<Part>> = hunk
         .lines
@@ -561,8 +538,6 @@ fn hunk_blocks(key: &str, hunk: &Hunk, cx: &App) -> Vec<AnyElement> {
     out
 }
 
-/// 変更前（赤）か変更後（緑）の枠。消えた・増えたところを濃くする。
-/// 中の文字はドラッグで選んでコピーできる。
 fn block(key: &str, lines: &[&Vec<Part>], after: bool, cx: &App) -> AnyElement {
     let theme = cx.theme().clone();
     let tone = if after { theme.success } else { theme.danger };

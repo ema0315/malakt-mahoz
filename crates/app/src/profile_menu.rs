@@ -1,12 +1,3 @@
-//! ヘッダーのプロファイルのボタンと、その下に開くパネル（プロファイルの一覧・追加・切り替え）。
-//!
-//! - 行を押すと、そのプロファイルを別のウィンドウ（別のプロセス）で開く。開いていれば前に出す
-//! - 「プロファイルを追加」を押すと、その場に名前の欄が出る。Enter（かほかの場所を押す）で足して開く。
-//!   Esc で取り消し
-//! - 行に乗せると出るボタンで、名前の変更・アイコンの変更・削除（はい／いいえの確認）
-//!
-//! どれも今のプロファイルの bot や実行には触らない（[`crate::profiles`]）。
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -24,36 +15,27 @@ use crate::profiles::{self, Profile, Profiles};
 use crate::render::{app_icon, col, px, row};
 use crate::state::{MainView, Modal};
 
-/// パネルの幅。
 const PANEL_WIDTH: f32 = 280.;
 
-/// その場で書いている名前。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Naming {
-    /// 新しいプロファイルの名前
     Add,
-    /// そのプロファイルの名前を変えている
     Rename(String),
 }
 
-/// 開いているパネル。
 pub struct ProfileMenu {
-    /// 開いたとき（と変えたあと）に読んだ一覧。
     pub list: Vec<Profile>,
     pub naming: Option<Naming>,
     pub error: Option<String>,
-    /// ボタンの場所。ボタンを押したときは、パネルの外を押したことにしない。
     anchor: Rc<Cell<Bounds<Pixels>>>,
 }
 
-/// プロファイルの色。選んでいなければ `None`（文字の色のまま）。
 fn tint(profile: &Profile) -> Option<Hsla> {
     profile.color.as_ref()?;
     let (r, g, b) = profiles::color_rgb(profile.color.as_deref());
     Some(rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)).into())
 }
 
-/// プロファイルのアイコン（選んだ色の線画）。
 pub fn glyph(profile: &Profile, cx: &App) -> Icon {
     let icon = app_icon(profile.icon.as_deref().unwrap_or(profiles::DEFAULT_ICON));
     match tint(profile) {
@@ -63,7 +45,6 @@ pub fn glyph(profile: &Profile, cx: &App) -> Icon {
 }
 
 impl MainView {
-    /// 名前の欄の、Enter と欄を離れたときの動き。`new` で 1 度だけ呼ぶ。
     pub(crate) fn subscribe_profile_name(
         input: &Entity<InputState>,
         window: &mut Window,
@@ -91,10 +72,8 @@ impl MainView {
         profiles::global(cx).clone()
     }
 
-    /// パネルを開く・閉じる。
     pub fn toggle_profile_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.profile_menu.take().is_none() {
-            // Esc で閉じられるように、キーを画面で受ける
             self.focus.focus(window, cx);
             let (list, error) = Self::profiles(cx).list();
             self.profile_menu = Some(ProfileMenu {
@@ -107,7 +86,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 一覧を読み直す。
     fn reload_profiles(&mut self, cx: &mut Context<Self>) {
         let (list, error) = Self::profiles(cx).list();
         if let Some(menu) = &mut self.profile_menu {
@@ -128,7 +106,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// プロファイルを開く（別のウィンドウ）。今のプロファイルなら、パネルを閉じるだけ。
     pub fn open_profile(&mut self, id: &str, cx: &mut Context<Self>) {
         let profiles = Self::profiles(cx);
         if id == profiles.current {
@@ -145,7 +122,6 @@ impl MainView {
         }
     }
 
-    /// その場に名前の欄を出す。
     fn name_profile(&mut self, naming: Naming, window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = &mut self.profile_menu else {
             return;
@@ -163,7 +139,6 @@ impl MainView {
         menu.error = None;
         let input = self.inputs.profile_name.clone();
         input.update(cx, |s, cx| s.set_value(current, window, cx));
-        // メニューから始めたときは、メニューが閉じてからフォーカスを移す
         cx.defer_in(window, move |this, window, cx| {
             if this
                 .profile_menu
@@ -180,12 +155,10 @@ impl MainView {
         cx.notify();
     }
 
-    /// 「プロファイルを追加」。名前を書く欄を出す。
     pub fn start_add_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.name_profile(Naming::Add, window, cx);
     }
 
-    /// 「名前を変更」。
     pub fn start_rename_profile(
         &mut self,
         id: String,
@@ -195,8 +168,6 @@ impl MainView {
         self.name_profile(Naming::Rename(id), window, cx);
     }
 
-    /// 書いた名前で、足して開く・名前を変える。Enter か、ほかの場所を押したとき。
-    /// 新しいプロファイルで名前が空なら、取り消す。
     pub fn save_profile_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(naming) = self.profile_menu.as_mut().and_then(|m| m.naming.take()) else {
             return;
@@ -224,7 +195,6 @@ impl MainView {
                     .as_ref()
                     .and_then(|m| m.list.iter().find(|p| p.id == id))
                     .map(|p| p.name.clone());
-                // 名前を空にした・変えていないときは、今の名前のまま（デフォルトは空にすると名前なしに戻る）
                 if before.as_deref() == Some(name.as_str()) || (name.is_empty() && !id.is_empty()) {
                     cx.notify();
                     return;
@@ -237,7 +207,6 @@ impl MainView {
         }
     }
 
-    /// アイコンと色を変える。
     pub fn set_profile_look(
         &mut self,
         id: &str,
@@ -255,13 +224,11 @@ impl MainView {
         }
     }
 
-    /// 削除の確認を出す。
     pub fn ask_remove_profile(&mut self, id: String, cx: &mut Context<Self>) {
         self.modal = Modal::RemoveProfile(id);
         cx.notify();
     }
 
-    /// 「はい」。データを消して、一覧から外す。
     pub fn confirm_remove_profile(&mut self, cx: &mut Context<Self>) {
         let Modal::RemoveProfile(id) = &self.modal else {
             return;
@@ -273,7 +240,6 @@ impl MainView {
             cx.notify();
             return;
         }
-        // スタートアップに登録してあれば外す（もうないプロファイルを起動しない）
         if crate::autostart::available(cx) {
             if let Err(error) = crate::autostart::forget(&id) {
                 self.error = Some(error.into());
@@ -283,7 +249,6 @@ impl MainView {
         self.reload_profiles(cx);
     }
 
-    /// Esc。書きかけの名前を捨てる。なければパネルを閉じる。閉じたら `true`。
     pub(crate) fn dismiss_profile_menu(
         &mut self,
         window: &mut Window,
@@ -300,7 +265,6 @@ impl MainView {
         true
     }
 
-    /// ヘッダーのボタン。押すとパネルが開く。
     pub(crate) fn profile_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let profile = profiles::global(cx).profile.clone();
         let open = self.profile_menu.is_some();
@@ -342,7 +306,6 @@ impl MainView {
             })
     }
 
-    /// プロファイルの一覧のパネル。
     fn profile_panel(
         &self,
         theme: &gpui_kit::component::Theme,
@@ -393,7 +356,6 @@ impl MainView {
             .shadow_lg()
             .on_mouse_down_out(
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    // ボタンを押したときは、ボタンのほうで閉じる
                     if anchor.get().contains(&event.position) {
                         return;
                     }
@@ -427,7 +389,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// その場の名前の欄。文字の大きさも位置も、読むときの行と同じ。
     fn profile_name_field(&self, icon: Icon, theme: &gpui_kit::component::Theme) -> AnyElement {
         row()
             .id("profile-naming")
@@ -469,7 +430,6 @@ impl MainView {
         let here = profile.id == current;
         let id = profile.id.clone();
         let group: SharedString = format!("profile-row-{ix}").into();
-        // 行に乗せたときだけ出るボタン（名前の変更・アイコン・削除）
         let removable = !profile.is_default() && !here;
         let action = |name: &'static str, icon: &'static str, tip: &'static str| {
             button((name, ix))
@@ -543,7 +503,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// プロファイルのアイコンと色を選ぶダイアログの中身。
     pub(crate) fn profile_icon_body(
         &self,
         id: &str,
@@ -651,7 +610,6 @@ impl MainView {
     }
 }
 
-/// 一覧を読み直して、今のプロファイルの名前と見た目を覚え直す。変わっていれば OS のアイコンも変える。
 pub fn refresh(cx: &mut App) {
     let mut profiles = profiles::global(cx).clone();
     let before = profiles.profile.clone();
@@ -662,14 +620,11 @@ pub fn refresh(cx: &mut App) {
     let profile = profiles.profile.clone();
     cx.set_global(profiles);
     if changed {
-        // 画面を描き換えている途中（そのウィンドウを借りている間）はウィンドウに触れないので、あとで付ける
         cx.defer(move |cx| crate::profile_icon::apply_all(&profile, cx));
     }
     cx.refresh_windows();
 }
 
-/// 見張り（2 秒ごと）。ほかのプロセスが一覧を変えたら読み直し、前に出してほしいと頼まれたら前に出る。
-/// ファイルの時刻を見るだけで、何も書かない。
 pub fn tick(cx: &mut App) {
     let profiles = profiles::global(cx).clone();
     let list = profiles::list_mark(&profiles.base);
@@ -685,12 +640,10 @@ pub fn tick(cx: &mut App) {
     }
 }
 
-/// メインのウィンドウ（なければどれか）を前に出す。
 fn come_to_front(cx: &mut App) {
     let window = crate::session::main_window(cx).or_else(|| cx.windows().first().copied());
     cx.activate(true);
     if let Some(window) = window {
-        // もう閉じたウィンドウなら、出すものがない
         let _ = window.update(cx, |_, window, _| window.activate_window());
     }
 }
