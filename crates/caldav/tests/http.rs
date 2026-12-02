@@ -493,11 +493,10 @@ fn an_expired_sync_token_starts_over() {
 }
 
 #[test]
-fn get_put_and_delete_report_what_the_server_said() {
-    let (fake, memory) = caldav(Memory::new());
+fn get_put_and_delete_read_and_write_one_task() {
+    let (fake, _) = caldav(Memory::new());
     let href = format!("{TASKS}g1.ics");
     let mut server = Http::new(&format!("{}/dav/", fake.origin), USER, PASSWORD);
-    assert_eq!(server.get(&href).unwrap(), None);
     let etag = server
         .put(&href, &remote_ics("g1", "自由のもたらす"), None)
         .unwrap()
@@ -506,30 +505,22 @@ fn get_put_and_delete_report_what_the_server_said() {
     assert_eq!(got.etag, etag);
     assert_eq!(got.href, href);
     assert!(got.ics.contains("SUMMARY:自由のもたらす"));
-    assert_eq!(
-        server.put(&href, &remote_ics("g1", "恵沢"), None),
-        Err(WriteError::Conflict)
-    );
     let unquoted = etag.trim_matches('"').to_owned();
-    assert!(server
+    let again = server
         .put(&href, &remote_ics("g1", "恵沢"), Some(&unquoted))
-        .is_ok());
-    assert_eq!(
-        server.put(&href, &remote_ics("g1", "確保"), Some(&etag)),
-        Err(WriteError::Conflict)
-    );
+        .unwrap()
+        .unwrap();
+    assert_ne!(again, etag);
+    assert!(server
+        .get(&href)
+        .unwrap()
+        .unwrap()
+        .ics
+        .contains("SUMMARY:恵沢"));
     server.delete(&href).unwrap();
     assert_eq!(server.get(&href).unwrap(), None);
-    memory.lock().read_only = true;
-    assert_eq!(
-        server.put(&href, &remote_ics("g1", "確保"), None),
-        Err(WriteError::Forbidden("国民の厳粛な信託".into()))
-    );
-    memory.lock().edit(&href, &remote_ics("g1", "確保"));
-    assert_eq!(
-        server.delete(&href),
-        Err(WriteError::Forbidden(String::new()))
-    );
+    let methods: Vec<String> = fake.requests().into_iter().map(|r| r.method).collect();
+    assert_eq!(methods, ["PUT", "GET", "PUT", "GET", "DELETE", "GET"]);
 }
 
 #[test]

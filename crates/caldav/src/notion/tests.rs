@@ -63,7 +63,15 @@ impl Fake {
     fn add_page(&mut self, title: &str, extra: Value) -> String {
         self.next += 1;
         let id = format!("aaaaaaaa-bbbb-cccc-dddd-{:012}", self.next);
-        let mut props = json!({"名前": {"title": [{"type": "text", "text": {"content": title}}]}});
+        let title_name = self.database["properties"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .find(|(_, p)| p["type"] == json!("title"))
+            .map(|(name, _)| name.clone())
+            .unwrap();
+        let mut props = json!({});
+        props[title_name] = json!({"title": [{"type": "text", "text": {"content": title}}]});
         for (k, v) in extra.as_object().unwrap() {
             props[k] = v.clone();
         }
@@ -517,16 +525,19 @@ fn a_page_moved_to_another_workspace_is_archived_and_one_page_can_be_read_alone(
 #[test]
 fn a_select_status_a_start_date_and_tags_are_written_to_the_page() {
     let f = Fake::new(json!({
-        "名前": {"id": "title", "type": "title", "title": {}},
-        "状態": {"id": "s", "type": "select", "select": {"options": [
-            {"name": "未着手"}, {"name": "進行中"}, {"name": "完了"}
+        "q7xk2mvp": {"id": "title", "type": "title", "title": {}},
+        "Status": {"id": "s", "type": "select", "select": {"options": [
+            {"name": "Not started"}, {"name": "In progress"}, {"name": "Done"}
         ]}},
-        "開始日": {"id": "a", "type": "date", "date": {}},
-        "期限": {"id": "d", "type": "date", "date": {}},
-        "タグ": {"id": "t", "type": "multi_select", "multi_select": {"options": []}}
+        "Start date": {"id": "a", "type": "date", "date": {}},
+        "Due": {"id": "d", "type": "date", "date": {}},
+        "Tags": {"id": "t", "type": "multi_select", "multi_select": {"options": []}}
     }));
     let mut server = bridge(f);
-    let id = fake(&mut server).add_page("国政は", json!({"状態": {"select": {"name": "未着手"}}}));
+    let id = fake(&mut server).add_page(
+        "国政は",
+        json!({"Status": {"select": {"name": "Not started"}}}),
+    );
     let mut app = App::at(&format!("{DB}/"));
     app.sync(&mut server);
     assert_eq!(app.task("国政は").1.status, "NEEDS-ACTION");
@@ -540,10 +551,16 @@ fn a_select_status_a_start_date_and_tags_are_written_to_the_page() {
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     let f = fake(&mut server);
-    assert_eq!(f.prop(&id, "状態")["select"]["name"], json!("進行中"));
-    assert_eq!(f.prop(&id, "開始日")["date"]["start"], json!("2026-12-01"));
-    assert_eq!(f.prop(&id, "期限")["date"]["start"], json!("2026-12-08"));
-    let mut tags: Vec<String> = f.prop(&id, "タグ")["multi_select"]
+    assert_eq!(
+        f.prop(&id, "Status")["select"]["name"],
+        json!("In progress")
+    );
+    assert_eq!(
+        f.prop(&id, "Start date")["date"]["start"],
+        json!("2026-12-01")
+    );
+    assert_eq!(f.prop(&id, "Due")["date"]["start"], json!("2026-12-08"));
+    let mut tags: Vec<String> = f.prop(&id, "Tags")["multi_select"]
         .as_array()
         .unwrap()
         .iter()
