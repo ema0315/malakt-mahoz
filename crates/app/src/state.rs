@@ -164,6 +164,7 @@ pub enum CustomizeSection {
     Backdrop,
     Look,
     Display,
+    App,
     Startup,
     Update,
     Window,
@@ -194,12 +195,13 @@ pub enum CustomizeSection {
 }
 
 impl CustomizeSection {
-    pub const ALL: [CustomizeSection; 32] = [
+    pub const ALL: [CustomizeSection; 33] = [
         CustomizeSection::Theme,
         CustomizeSection::Layout,
         CustomizeSection::Backdrop,
         CustomizeSection::Look,
         CustomizeSection::Display,
+        CustomizeSection::App,
         CustomizeSection::Startup,
         CustomizeSection::Update,
         CustomizeSection::Window,
@@ -236,6 +238,7 @@ impl CustomizeSection {
             CustomizeSection::Backdrop => "背景",
             CustomizeSection::Look => "色と書体",
             CustomizeSection::Display => "表示",
+            CustomizeSection::App => "アプリ",
             CustomizeSection::NewTask => "新しいタスク",
             CustomizeSection::TaskDone => "完了",
             CustomizeSection::TaskList => "一覧",
@@ -273,6 +276,7 @@ impl CustomizeSection {
             CustomizeSection::Backdrop => "image",
             CustomizeSection::Look => "type",
             CustomizeSection::Display => "rows-3",
+            CustomizeSection::App => "shapes",
             CustomizeSection::NewTask => "list-plus",
             CustomizeSection::TaskDone => "circle-check",
             CustomizeSection::TaskList => "list-checks",
@@ -321,7 +325,8 @@ impl CustomizeSection {
             | CustomizeSection::Layout
             | CustomizeSection::Backdrop
             | CustomizeSection::Look
-            | CustomizeSection::Display => SettingsPage::Appearance,
+            | CustomizeSection::Display
+            | CustomizeSection::App => SettingsPage::Appearance,
             CustomizeSection::AiBots
             | CustomizeSection::AiModel
             | CustomizeSection::AiBehavior
@@ -367,6 +372,7 @@ pub enum PreviewPick {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubModal {
+    AppIcon,
     Font,
     MonoFont,
     Scene,
@@ -455,6 +461,7 @@ pub struct Inputs {
     pub quick_add: Entity<InputState>,
     pub search: Entity<InputState>,
     pub icon_search: Entity<InputState>,
+    pub app_name: Entity<InputState>,
     pub workspace_name: Entity<InputState>,
     pub bot_name: Entity<InputState>,
     pub font_search: Entity<InputState>,
@@ -687,6 +694,7 @@ pub struct MainView {
     pub appearance_scroll: gpui_kit::ScrollHandle,
     pub own_presets: Vec<crate::theme::Preset>,
     pub preset_naming: Option<usize>,
+    pub app_name_seen: String,
     pub fonts: Vec<String>,
     pub font_scroll: UniformListScrollHandle,
     pub font_drag: Option<FontDrag>,
@@ -749,6 +757,7 @@ impl MainView {
             quick_add: input(window, cx, "タスクを追加…"),
             search: input(window, cx, "キーワード"),
             icon_search: input(window, cx, "アイコンを検索"),
+            app_name: input(window, cx, crate::APP_NAME),
             workspace_name: input(window, cx, "ワークスペース名"),
             bot_name: input(window, cx, "bot の名前"),
             font_search: input(window, cx, "フォントを検索"),
@@ -942,6 +951,23 @@ impl MainView {
                 }
             },
         ));
+        on_enter!(app_name, save_app_name);
+        subs.push(cx.subscribe_in(
+            &inputs.app_name,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Blur) {
+                    this.save_app_name(window, cx);
+                }
+            },
+        ));
+        subs.push(
+            cx.observe_global_in::<crate::app_look::AppLook>(window, |this, window, cx| {
+                this.sync_app_name(false, window, cx);
+                this.size_rows(cx);
+                cx.notify();
+            }),
+        );
         on_enter!(preset_name, save_preset_name);
         on_enter!(pane_preset_name, save_pane_preset_name);
         on_enter!(artifact_title, save_artifact_from_title);
@@ -1344,6 +1370,7 @@ impl MainView {
             appearance_scroll: gpui_kit::ScrollHandle::new(),
             own_presets: Vec::new(),
             preset_naming: None,
+            app_name_seen: String::new(),
             fonts: Vec::new(),
             font_scroll: UniformListScrollHandle::new(),
             font_drag: None,
@@ -1378,6 +1405,7 @@ impl MainView {
             inputs,
             _subscriptions: subs,
         };
+        this.sync_app_name(true, window, cx);
         Self::start_timing_clock(cx);
         this._subscriptions
             .push(cx.on_focus_lost(window, |this, window, cx| {

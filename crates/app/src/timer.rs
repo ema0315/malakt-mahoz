@@ -234,6 +234,8 @@ pub fn open(cx: &mut App) -> Result<AnyWindowHandle> {
     })?;
     shared(cx).update(cx, |this, _| this.window = Some(handle));
     crate::on_top::opened(handle, crate::on_top::Kind::Timer, None, cx);
+    crate::profile_icon::opened(handle, cx);
+    crate::app_look::titled_window(handle, Some("タイマー"), cx);
     clock::mark_open(OPEN_KEY, cx)?;
     Ok(handle)
 }

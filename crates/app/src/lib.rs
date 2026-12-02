@@ -4,6 +4,8 @@ pub mod ai_pick;
 pub mod ai_settings;
 pub mod ai_tools;
 pub mod ai_view;
+pub mod app_look;
+mod app_look_view;
 pub mod artifact;
 mod artifact_chip;
 pub mod artifact_list;
@@ -153,19 +155,26 @@ pub fn database_path() -> PathBuf {
 
 pub fn app_name() -> &'static str {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    NAME.get_or_init(|| {
-        let id = profiles::current_id();
-        if id.is_empty() {
-            return APP_NAME.to_owned();
-        }
-        match profiles::read(&profiles::base_dir())
-            .ok()
-            .and_then(|list| list.into_iter().find(|p| p.id == id))
-        {
-            Some(profile) => format!("{APP_NAME} - {}", profile.label()),
-            None => APP_NAME.to_owned(),
-        }
+    NAME.get_or_init(|| match profile_label() {
+        Some(label) => format!("{APP_NAME} - {label}"),
+        None => APP_NAME.to_owned(),
     })
+}
+
+pub fn profile_label() -> Option<&'static str> {
+    static LABEL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    LABEL
+        .get_or_init(|| {
+            let id = profiles::current_id();
+            if id.is_empty() {
+                return None;
+            }
+            profiles::read(&profiles::base_dir())
+                .ok()
+                .and_then(|list| list.into_iter().find(|p| p.id == id))
+                .map(|profile| profile.label().to_owned())
+        })
+        .as_deref()
 }
 
 pub fn app_id() -> &'static str {
@@ -217,6 +226,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     load_fonts(cx);
     profiles::init(cx);
     db::init(store, cx);
+    app_look::init(cx);
     db::watch_keys(cx);
     autoscroll::init(cx);
     plugins::init(cx);
@@ -411,13 +421,13 @@ fn open_window_at(
         window_bounds: Some(place),
         window_min_size: Some(size(px(360.), px(420.))),
         titlebar: Some(TitlebarOptions {
-            title: Some(app_name().into()),
+            title: Some(app_look::main_title(cx).into()),
             ..gpui_kit::component::TitleBar::title_bar_options()
         }),
         #[cfg(target_os = "linux")]
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some(crate::app_id().into()),
-        icon: window_icon(),
+        icon: window_icon(cx),
         focus,
         ..crate::window_base()
     };
@@ -440,6 +450,7 @@ fn open_window_at(
     let pinned = saved.as_ref().is_some_and(|state| state.on_top);
     on_top::opened(opened.0, on_top::Kind::Task, Some(pinned), cx);
     profile_icon::opened(opened.0, cx);
+    app_look::titled_window(opened.0, None, cx);
     Ok(opened)
 }
 
@@ -914,8 +925,8 @@ pub(crate) fn window_base() -> WindowOptions {
     }
 }
 
-pub fn window_title(name: &str) -> String {
-    format!("{name} - {APP_NAME}")
+pub fn window_title(name: &str, cx: &App) -> String {
+    app_look::window_title(name, cx)
 }
 
 pub fn open_ai_window_anywhere(mode: PaneMode, cx: &mut App) -> Result<Option<ipc::WinRef>> {
@@ -937,10 +948,10 @@ pub fn open_ai_window(mode: PaneMode, cx: &mut App) -> Result<AnyWindowHandle> {
     let px = |value: f32| px(value * UI_SCALE);
     let (title, window_size) = match mode {
         PaneMode::ShellWindow => (
-            window_title(&term::shared(cx).read(cx).active_label(cx)),
+            term::shared(cx).read(cx).active_label(cx),
             size(px(640.), px(480.)),
         ),
-        _ => (window_title("bots"), size(px(860.), px(720.))),
+        _ => ("bots".into(), size(px(860.), px(720.))),
     };
     let offset = px(28.) * (cx.windows().len() % 8) as f32;
     let slot = usize::from(mode == PaneMode::ShellWindow);
@@ -958,13 +969,13 @@ pub fn open_ai_window(mode: PaneMode, cx: &mut App) -> Result<AnyWindowHandle> {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(320.), px(280.))),
         titlebar: Some(TitlebarOptions {
-            title: Some(title.into()),
+            title: Some(window_title(&title, cx).into()),
             ..gpui_kit::component::TitleBar::title_bar_options()
         }),
         #[cfg(target_os = "linux")]
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some(crate::app_id().into()),
-        icon: window_icon(),
+        icon: window_icon(cx),
         ..crate::window_base()
     };
     let (handle, _) = gpui_kit::open_window(options, cx, |window, cx| hosting(mode, window, cx))?;
@@ -974,6 +985,7 @@ pub fn open_ai_window(mode: PaneMode, cx: &mut App) -> Result<AnyWindowHandle> {
     };
     on_top::opened(handle, kind, None, cx);
     profile_icon::opened(handle, cx);
+    app_look::titled_window(handle, Some(&title), cx);
     Ok(handle)
 }
 
@@ -1027,13 +1039,13 @@ pub(crate) fn open_threads_in(chat: &str, elsewhere: bool, cx: &mut App) -> Resu
         })),
         window_min_size: Some(size(px(320.), px(280.))),
         titlebar: Some(TitlebarOptions {
-            title: Some(window_title(ai_view::THREADS_TITLE).into()),
+            title: Some(window_title(ai_view::THREADS_TITLE, cx).into()),
             ..gpui_kit::component::TitleBar::title_bar_options()
         }),
         #[cfg(target_os = "linux")]
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some(crate::app_id().into()),
-        icon: window_icon(),
+        icon: window_icon(cx),
         ..crate::window_base()
     };
     let (handle, _) = gpui_kit::open_window(options, cx, |window, cx| {
@@ -1043,6 +1055,7 @@ pub(crate) fn open_threads_in(chat: &str, elsewhere: bool, cx: &mut App) -> Resu
     session.update(cx, |s, cx| s.set_threads_window(Some(at), cx));
     on_top::opened(handle, on_top::Kind::Chat, None, cx);
     profile_icon::opened(handle, cx);
+    app_look::titled_window(handle, Some(ai_view::THREADS_TITLE), cx);
     Ok(())
 }
 
@@ -1072,26 +1085,8 @@ pub fn initial_window_size(screen: Option<Size<Pixels>>) -> Size<Pixels> {
     size(px(width.round()), px(height.round()))
 }
 
-fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
-    static ICON: std::sync::OnceLock<Option<std::sync::Arc<image::RgbaImage>>> =
-        std::sync::OnceLock::new();
-    ICON.get_or_init(|| {
-        let id = profiles::current_id();
-        let badged = profiles::read(&profiles::base_dir())
-            .ok()
-            .and_then(|list| list.into_iter().find(|p| p.id == id))
-            .and_then(|profile| profiles::icon_image(&profile, 256));
-        if let Some(icon) = badged {
-            return Some(std::sync::Arc::new(icon));
-        }
-        image::load_from_memory_with_format(
-            include_bytes!("../assets/icon/icon.png"),
-            image::ImageFormat::Png,
-        )
-        .ok()
-        .map(|icon| std::sync::Arc::new(icon.into_rgba8()))
-    })
-    .clone()
+fn window_icon(cx: &App) -> Option<std::sync::Arc<image::RgbaImage>> {
+    profile_icon::window_icon(cx)
 }
 
 #[cfg(test)]

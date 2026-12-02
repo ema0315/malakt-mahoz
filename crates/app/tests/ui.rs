@@ -18073,3 +18073,250 @@ fn a_window_restored_in_another_process_opens_behind_the_main_window(
     assert_eq!(saved.len(), 2);
     assert_eq!(saved[1].q, "k3vq9mzt");
 }
+
+fn app_mark(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
+    let mut label = None;
+    ui(cx, window, |window, _| {
+        label = window
+            .try_find("app-mark")
+            .map(|mark| mark.label().unwrap_or_default().to_owned());
+    });
+    label
+}
+
+fn app_look(cx: &mut TestAppContext) -> malakt_mahoz::app_look::AppLook {
+    cx.update(|cx| malakt_mahoz::app_look::current(cx).clone())
+}
+
+#[gpui_kit::test]
+fn the_app_name_is_hidden_and_renamed_in_settings_in_every_window(cx: &mut TestAppContext) {
+    use malakt_mahoz::app_look::AppLook;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let (other, _) = open(cx, wide());
+    assert_eq!(app_mark(cx, window).as_deref(), Some("MALAKT MAHOZ"));
+    assert_eq!(app_mark(cx, other).as_deref(), Some("MALAKT MAHOZ"));
+
+    open_settings_at(
+        cx,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::App,
+    );
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("app-name").is_some());
+        assert!(window.try_find("app-icon-open").is_some());
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("app-name-shown", 1usize), cx)
+    });
+    assert!(app_look(cx).hidden);
+    assert_eq!(app_mark(cx, window), None);
+    assert_eq!(app_mark(cx, other), None);
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("app-name").is_none())
+    });
+
+    ui(cx, window, |window, cx| {
+        window.click(("app-name-shown", 0usize), cx)
+    });
+    assert!(!app_look(cx).hidden);
+    let input = cx.update(|cx| view.read(cx).inputs.app_name.clone());
+    ui(cx, window, |window, cx| {
+        input.update(cx, |s, cx| s.focus(window, cx));
+        window.input("q7xk2mvp", cx);
+    });
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    assert_eq!(app_look(cx).name.as_deref(), Some("q7xk2mvp"));
+    assert_eq!(app_mark(cx, window).as_deref(), Some("q7xk2mvp"));
+    assert_eq!(app_mark(cx, other).as_deref(), Some("q7xk2mvp"));
+    assert_eq!(
+        store(cx, |s| AppLook::read(s).unwrap()).name.as_deref(),
+        Some("q7xk2mvp")
+    );
+
+    ui(cx, window, |window, cx| window.click("app-name-reset", cx));
+    assert_eq!(app_look(cx).name, None);
+    assert_eq!(cx.update(|cx| input.read(cx).value().to_string()), "");
+    assert_eq!(app_mark(cx, other).as_deref(), Some("MALAKT MAHOZ"));
+}
+
+#[gpui_kit::test]
+fn the_app_icon_is_picked_from_icons_colors_and_images(cx: &mut TestAppContext) {
+    use malakt_mahoz::app_look::AppLook;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let (other, _) = open(cx, wide());
+    open_settings_at(
+        cx,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::App,
+    );
+    ui(cx, window, |window, cx| window.click("app-icon-open", cx));
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).sub_modal,
+            Some(malakt_mahoz::state::SubModal::AppIcon)
+        )
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("app-icon", 0usize), cx)
+    });
+    let icon = malakt_mahoz::state::WORKSPACE_ICONS[0];
+    assert_eq!(app_look(cx).icon.as_deref(), Some(icon));
+    assert_eq!(app_look(cx).color, None);
+    ui(cx, window, |window, cx| {
+        window.click(("app-icon-color", 6usize), cx)
+    });
+    assert_eq!(
+        app_look(cx).color.as_deref(),
+        Some(malakt_core::WORKSPACE_COLORS[5])
+    );
+    assert_eq!(app_look(cx).icon.as_deref(), Some(icon));
+    assert_eq!(app_mark(cx, other).as_deref(), Some("MALAKT MAHOZ"));
+    cx.update(|cx| {
+        let image = malakt_mahoz::profile_icon::image(cx, 64).expect("変えたアイコン");
+        assert_eq!(image.dimensions(), (64, 64));
+        assert_eq!(image.get_pixel(32, 2).0, [0x3e, 0x63, 0xdd, 255]);
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q7xk2mvp.png");
+    image::RgbaImage::from_pixel(300, 300, image::Rgba([10, 200, 30, 255]))
+        .save(&path)
+        .unwrap();
+    ui(cx, window, |_, cx| {
+        view.update(cx, |v, cx| v.add_app_icon_file(&path, cx))
+    });
+    let picture = app_look(cx).icon.expect("追加した画像");
+    assert!(malakt_core::icon::is_custom(&picture));
+    assert_eq!(app_look(cx).color, None);
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("app-icon-image", 0usize)).is_some())
+    });
+    let png = store(cx, |s| s.custom_icon(&picture).unwrap()).unwrap();
+    let decoded = image::load_from_memory(&png).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (256, 256));
+
+    ui(cx, window, |window, cx| {
+        window.click("app-icon-standard", cx)
+    });
+    assert_eq!(app_look(cx), AppLook::default());
+    cx.update(|cx| assert!(malakt_mahoz::profile_icon::image(cx, 64).is_none()));
+
+    ui(cx, window, |window, cx| {
+        window.click(("app-icon", 1usize), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("app-icon-color", 1usize), cx)
+    });
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    ui(cx, window, |window, cx| window.click("app-icon-reset", cx));
+    assert_eq!(app_look(cx), AppLook::default());
+    assert_eq!(store(cx, |s| AppLook::read(s).unwrap()), AppLook::default());
+}
+
+#[gpui_kit::test]
+fn opening_the_app_settings_keeps_what_others_wrote(cx: &mut TestAppContext) {
+    use malakt_mahoz::app_look;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| {
+        app_look::set_name(Some("x2mnc7bt"), cx).unwrap();
+        app_look::set_icon(Some("rocket"), Some("teal"), cx).unwrap();
+    });
+    let before = app_look(cx);
+    open_settings_at(
+        cx,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::App,
+    );
+    let input = cx.update(|cx| view.read(cx).inputs.app_name.clone());
+    assert_eq!(
+        cx.update(|cx| input.read(cx).value().to_string()),
+        "x2mnc7bt"
+    );
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.save_app_name(window, cx))
+    });
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    assert_eq!(app_look(cx), before);
+
+    open_settings_at(
+        cx,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::App,
+    );
+    cx.update(|cx| app_look::set_name(Some("m4pq9zct"), cx).unwrap());
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| input.read(cx).value().to_string()),
+        "m4pq9zct"
+    );
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.save_app_name(window, cx))
+    });
+    assert_eq!(app_look(cx).name.as_deref(), Some("m4pq9zct"));
+
+    let (again, _) = open(cx, wide());
+    assert_eq!(app_mark(cx, again).as_deref(), Some("m4pq9zct"));
+}
+
+#[gpui_kit::test]
+fn a_hidden_app_name_leaves_the_window_titles(cx: &mut TestAppContext) {
+    use malakt_mahoz::app_look;
+    start(cx);
+    let (main, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let bots = cx
+        .update(|cx| malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap());
+    cx.run_until_parked();
+    let title = |cx: &mut TestAppContext, window: AnyWindowHandle| {
+        gpui_kit::VisualTestContext::from_window(window, cx).window_title()
+    };
+    cx.update(|cx| {
+        assert_eq!(app_look::main_title(cx), "Malakt Mahoz");
+        assert_eq!(app_look::window_title("bots", cx), "bots - Malakt Mahoz");
+    });
+
+    open_settings_at(cx, main, &view, malakt_mahoz::state::CustomizeSection::App);
+    ui(cx, main, |window, cx| {
+        window.click(("app-name-shown", 1usize), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(title(cx, main).as_deref(), Some(app_look::HIDDEN_TITLE));
+    assert_eq!(title(cx, bots).as_deref(), Some("bots"));
+
+    cx.update(|cx| {
+        app_look::set_hidden(false, cx).unwrap();
+        app_look::set_name(Some("q7xk2mvp"), cx).unwrap();
+    });
+    cx.run_until_parked();
+    assert_eq!(title(cx, main).as_deref(), Some("q7xk2mvp"));
+    assert_eq!(title(cx, bots).as_deref(), Some("bots - q7xk2mvp"));
+}
+
+#[gpui_kit::test]
+fn the_app_look_follows_another_process(a: &mut TestAppContext, b: &mut TestAppContext) {
+    use malakt_mahoz::app_look;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_pair(a, b, &path);
+    let (_main, _) = open(a, wide());
+    let (window, _) = open(b, wide());
+    pump(a, b);
+    a.update(|cx| {
+        app_look::set_name(Some("q7xk2mvp"), cx).unwrap();
+        app_look::set_icon(Some("rocket"), Some("green"), cx).unwrap();
+    });
+    pump(a, b);
+    assert_eq!(app_look(b).name.as_deref(), Some("q7xk2mvp"));
+    assert_eq!(app_look(b).icon.as_deref(), Some("rocket"));
+    assert_eq!(app_mark(b, window).as_deref(), Some("q7xk2mvp"));
+    b.update(|cx| app_look::set_hidden(true, cx).unwrap());
+    pump(a, b);
+    assert!(app_look(a).hidden);
+    assert_eq!(app_mark(b, window).as_deref(), Some("q7xk2mvp"));
+}

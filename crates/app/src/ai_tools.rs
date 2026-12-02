@@ -194,6 +194,7 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
         "find_icons" => format!("アイコンを検索: {}", arg("query")),
         "set_workspace_icon" => "ワークスペースのアイコンを変更".into(),
         "set_bot_icon" => "AI bot のアイコンを変更".into(),
+        "set_app_icon" => "アプリのアイコンを変更".into(),
         "get_customization" => "カスタマイズを取得".into(),
         "list_fonts" => "書体の一覧を取得".into(),
         "apply_theme" => format!("テーマを変更: {}", arg("name")),
@@ -811,6 +812,7 @@ impl MainView {
                 json!({"applied": layout.name})
             }
             "set_appearance" => self.ai_set_appearance(args, window, cx)?,
+            "set_app_icon" => self.ai_set_app_icon(args, cx)?,
             other => return Err(format!("{other} というツールはありません")),
         };
         Ok(value.to_string())
@@ -1545,6 +1547,7 @@ impl MainView {
             .find(|p| p.same_look(&now))
             .map(|p| p.name.clone());
         let chat = self.ai_docked(cx);
+        let app = crate::app_look::current(cx).clone();
         let color = |slot: Slot| look.color(slot).map(|c| c.hex());
         json!({
             "mode": key_of(&MODES, theme::choice(cx)),
@@ -1572,7 +1575,41 @@ impl MainView {
             "densities": names(&DENSITIES),
             "feels": names(&FEELS),
             "due_formats": names(&DUE_FORMATS),
+            "show_app_name": !app.hidden,
+            "app_name": app.name,
+            "app_icon": app.icon,
+            "app_icon_color": app.color,
         })
+    }
+
+    fn ai_set_app_icon(&mut self, args: &Value, cx: &mut Context<Self>) -> Result<Value, String> {
+        let now = crate::app_look::current(cx).clone();
+        let pick = |key: &str, now: Option<String>| -> Result<Option<String>, String> {
+            match args.get(key) {
+                None => Ok(now),
+                Some(Value::Null) => Ok(None),
+                Some(Value::String(s)) if s.trim().is_empty() => Ok(None),
+                Some(Value::String(s)) => Ok(Some(s.trim().to_owned())),
+                Some(other) => Err(format!("{key} が正しくありません: {other}")),
+            }
+        };
+        let mut icon = pick("icon", now.icon)?;
+        let mut color = pick("color", now.color)?;
+        if let Some(path) = str_arg(args, "image_path").filter(|p| !p.trim().is_empty()) {
+            if args.get("icon").is_some() {
+                return Err("icon と image_path は一緒に渡せません".into());
+            }
+            let path = malakt_ai::tools::expand_dir(path.trim());
+            icon = Some(crate::app_look::add_image_file(&path, cx)?);
+            color = None;
+        }
+        if icon.is_none() && args.get("color").is_some_and(|c| !c.is_null()) {
+            icon = Some(crate::state::DEFAULT_WORKSPACE_ICON.to_owned());
+        }
+        crate::app_look::set_icon(icon.as_deref(), color.as_deref(), cx)?;
+        cx.notify();
+        let app = crate::app_look::current(cx);
+        Ok(json!({"app_icon": app.icon, "app_icon_color": app.color}))
     }
 
     fn ai_set_appearance(
@@ -1663,6 +1700,13 @@ impl MainView {
             Some(other) => return Err(format!("font が正しくありません: {other}")),
         }
         let mono_fonts = list("mono_fonts")?;
+        let show_app_name = bool_arg(args, "show_app_name")?;
+        let app_name = match args.get("app_name") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(Value::String(s)) => Some(Some(s.trim().to_owned()).filter(|s| !s.is_empty())),
+            Some(other) => return Err(format!("app_name が正しくありません: {other}")),
+        };
         let mut colors = Vec::new();
         for (key, slot) in [
             ("accent", Slot::Accent),
@@ -1721,6 +1765,12 @@ impl MainView {
         }
         for (slot, color) in colors {
             theme::set_color(slot, color, cx).map_err(core)?;
+        }
+        if let Some(show) = show_app_name {
+            crate::app_look::set_hidden(!show, cx)?;
+        }
+        if let Some(name) = app_name {
+            crate::app_look::set_name(name.as_deref(), cx)?;
         }
         if let Some(error) = theme::take_failure(cx) {
             self.after_look_change(window, cx);

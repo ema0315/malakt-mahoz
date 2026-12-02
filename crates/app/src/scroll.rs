@@ -187,6 +187,7 @@ mod tests {
         ("profile_menu.rs", include_str!("profile_menu.rs")),
         ("artifact_list.rs", include_str!("artifact_list.rs")),
         ("prefs_view.rs", include_str!("prefs_view.rs")),
+        ("app_look_view.rs", include_str!("app_look_view.rs")),
         ("chats_pane.rs", include_str!("chats_pane.rs")),
         ("autoscroll.rs", include_str!("autoscroll.rs")),
     ];

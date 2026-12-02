@@ -475,6 +475,9 @@ pub(crate) enum SettingKey {
     Feel,
     Cards,
     Float,
+    AppNameShown,
+    AppName,
+    AppIcon,
     Ai(crate::ai_settings::AiRow),
     LockOn,
     AutoLock,
@@ -528,6 +531,7 @@ impl SettingKey {
             self,
             SettingKey::Clear
                 | SettingKey::Blur
+                | SettingKey::AppName
                 | SettingKey::AutoLock
                 | SettingKey::LockNow
                 | SettingKey::LockedNotices
@@ -2845,8 +2849,8 @@ impl MainView {
                         .flex_1()
                         .px_4()
                         .when(cfg!(target_os = "macos"), |d| d.pl(px(84.)))
-                        .font_weight(FontWeight::BOLD)
-                        .child(crate::APP_NAME.to_uppercase()),
+                        .flex()
+                        .children(crate::app_look::header_mark(cx)),
                 )
                 .child(
                     row()
@@ -2880,15 +2884,13 @@ impl MainView {
                     wide && crate::session::keeps_sidebar(window.window_handle(), cx),
                     cx,
                 )))
-                .when(wide, |d| {
-                    d.child(
-                        div()
-                            .flex_none()
-                            .font_weight(FontWeight::BOLD)
-                            .child(crate::APP_NAME.to_uppercase()),
-                    )
-                    .child(div().flex_none().w(gpui_kit::px(1.)).h_4().bg(theme.border))
-                })
+                .when_some(
+                    wide.then(|| crate::app_look::header_mark(cx)).flatten(),
+                    |d, mark| {
+                        d.child(mark)
+                            .child(div().flex_none().w(gpui_kit::px(1.)).h_4().bg(theme.border))
+                    },
+                )
                 .when(is_main, |d| {
                     d.child(
                         div()
@@ -7985,6 +7987,7 @@ impl MainView {
             None | Some(SubModal::Rules | SubModal::Routines | SubModal::Schedules) => {
                 return sized("dialog", body, cx)
             }
+            Some(SubModal::AppIcon) => ("アイコン", px(520.), self.app_icon_picker(cx)),
             Some(SubModal::Font) => ("フォント", px(440.), self.font_picker(false, cx)),
             Some(SubModal::MonoFont) => ("等幅フォント", px(440.), self.font_picker(true, cx)),
             Some(SubModal::Scene) => ("背景の画像", px(680.), self.scene_picker(cx)),
@@ -8427,6 +8430,7 @@ impl MainView {
                 list(&["カード", "パネル"]),
             ),
         ]);
+        all.extend(crate::app_look_view::settings(list, cx));
         all.extend(crate::prefs_view::settings(list));
         for row_kind in crate::ai_settings::AiRow::ALL {
             if !row_kind.shown(cx) {
@@ -9152,6 +9156,9 @@ impl MainView {
                 | SettingKey::WorkspaceFirst
                 | SettingKey::WorkspaceAiIcon
                 | SettingKey::WorkspaceSettings => self.pref_control(item.key, cx),
+                SettingKey::AppNameShown | SettingKey::AppName | SettingKey::AppIcon => {
+                    self.app_look_control(item.key, cx)
+                }
                 SettingKey::DueFormat => {
                     row()
                         .gap_1()

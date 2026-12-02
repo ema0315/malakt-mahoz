@@ -233,12 +233,13 @@ pub(crate) fn window_options(
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(min),
         titlebar: Some(TitlebarOptions {
-            title: Some(crate::window_title(name).into()),
+            title: Some(crate::window_title(name, cx).into()),
             ..gpui_kit::component::TitleBar::title_bar_options()
         }),
         #[cfg(target_os = "linux")]
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some(crate::app_id().into()),
+        icon: crate::window_icon(cx),
         ..crate::window_base()
     }
 }
