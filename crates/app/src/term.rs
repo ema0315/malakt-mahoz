@@ -2214,7 +2214,11 @@ impl Render for TermPane {
 
 #[cfg(test)]
 mod tests {
-    use super::{backgrounds, expand_dir, pieces, segments};
+    use super::{
+        backgrounds, expand_dir, fit, opens_links, passes_to_app, pieces, segments, shell_of_id,
+        PAD,
+    };
+    use gpui_kit::{px, size, Keystroke, Modifiers};
 
     #[test]
     fn each_char_gets_the_first_font_that_has_it() {
@@ -2343,5 +2347,81 @@ mod tests {
             ('f', f, b, 0),
         ]);
         assert_eq!(backgrounds(&s, 0), [(1..3, 0x112233), (3..5, SELECTION)]);
+    }
+
+    #[test]
+    fn a_shell_id_names_its_shell() {
+        use malakt_ai::shell::Shell;
+        assert_eq!(shell_of_id("cmd"), Shell::Cmd);
+        assert_eq!(
+            shell_of_id("pwsh"),
+            Shell::PowerShell {
+                program: "pwsh.exe".into(),
+                legacy: false,
+            }
+        );
+        assert_eq!(
+            shell_of_id("powershell"),
+            Shell::PowerShell {
+                program: "powershell.exe".into(),
+                legacy: true,
+            }
+        );
+        assert_eq!(
+            shell_of_id("wsl:q7xk2mvp"),
+            Shell::Wsl {
+                distro: "q7xk2mvp".into(),
+            }
+        );
+        assert_eq!(
+            shell_of_id("/bin/zsh"),
+            Shell::Unix {
+                program: "/bin/zsh".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn the_screen_fits_as_many_cells_as_the_place_holds() {
+        let cell = size(px(10.), px(20.));
+        let place = size(px(400.) + PAD * 2., px(300.) + PAD * 2.);
+        assert_eq!(fit(place, cell), (40, 15));
+        let wider = size(px(415.) + PAD * 2., px(319.) + PAD * 2.);
+        assert_eq!(fit(wider, cell), (41, 15));
+    }
+
+    #[test]
+    fn links_open_with_the_link_key() {
+        let link = if cfg!(target_os = "macos") {
+            Modifiers::command()
+        } else {
+            Modifiers::control()
+        };
+        assert!(opens_links(link));
+        assert!(!opens_links(Modifiers::none()));
+        assert!(!opens_links(Modifiers::shift()));
+    }
+
+    fn key(text: &'static str) -> Keystroke {
+        Keystroke::parse(text).unwrap()
+    }
+
+    #[test]
+    fn tab_switching_keys_go_to_the_app() {
+        assert!(passes_to_app(&key("ctrl-tab")));
+        assert!(passes_to_app(&key("ctrl-shift-tab")));
+        assert!(!passes_to_app(&key("ctrl-c")));
+        assert!(!passes_to_app(&key("a")));
+        assert!(!passes_to_app(&key("tab")));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn full_screen_help_and_tab_number_keys_go_to_the_app() {
+        assert!(passes_to_app(&key("f11")));
+        assert!(passes_to_app(&key("ctrl-shift-/")));
+        assert!(passes_to_app(&key("ctrl-alt-3")));
+        assert!(!passes_to_app(&key("ctrl-3")));
+        assert!(!passes_to_app(&key("ctrl-shift-v")));
     }
 }

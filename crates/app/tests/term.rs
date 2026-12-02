@@ -1570,3 +1570,202 @@ fn the_shell_shows_in_the_terminal_pane_opened_last(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     assert_eq!(place(cx), term_pane_ref(cx, &view, left));
 }
+
+fn tab_text(cx: &mut TestAppContext, at: usize) -> String {
+    terms(cx, |t| t.tabs[at].terminal.snapshot().text())
+}
+
+#[gpui_kit::test]
+fn each_terminal_tab_keeps_its_own_shell_and_output(cx: &mut TestAppContext) {
+    let (window, _view) = start(cx);
+    open_terminal(cx, window);
+    run(cx, window, "echo q7xk2mvp-$((1+1))");
+    wait_text(cx, "q7xk2mvp-2\n");
+    ui(cx, window, |window, cx| window.click("term-new", cx));
+    wait_text(cx, "$");
+    run(cx, window, "echo z3r8wq-$((2+2))");
+    wait_text(cx, "z3r8wq-4\n");
+    let first = tab_text(cx, 0);
+    let second = tab_text(cx, 1);
+    assert!(
+        first.contains("q7xk2mvp-2") && !first.contains("z3r8wq"),
+        "{first}"
+    );
+    assert!(
+        second.contains("z3r8wq-4") && !second.contains("q7xk2mvp"),
+        "{second}"
+    );
+
+    run(cx, window, "exit 4");
+    wait(cx, "2 つめのタブのシェルが終わる", |t| {
+        t.tabs[1].exit == Some(Some(4))
+    });
+    assert_eq!(terms(cx, |t| t.tabs[0].exit), None);
+    ui(cx, window, |window, cx| {
+        show_tab(window, ("term-tab", 1usize), cx);
+        window.click(("term-tab", 1usize), cx)
+    });
+    run(cx, window, "echo k5mz9t");
+    wait_text(cx, "k5mz9t\n");
+    assert!(!tab_text(cx, 1).contains("k5mz9t"));
+}
+
+#[gpui_kit::test]
+fn the_tab_label_follows_the_shell_and_the_open_tab(cx: &mut TestAppContext) {
+    let (window, _view) = start(cx);
+    open_terminal(cx, window);
+    let label = |cx: &mut TestAppContext| {
+        cx.update(|cx| term::shared(cx).read(cx).active_label(cx).to_string())
+    };
+    assert_eq!(terms(cx, |t| t.tabs[0].label().to_string()), "sh");
+    assert_eq!(label(cx), "sh");
+    ui(cx, window, |window, cx| window.click("term-tab-ai", cx));
+    let ai = cx.update(|cx| term::shared(cx).read(cx).ai_label(cx).to_string());
+    assert_eq!(label(cx), ai);
+}
+
+#[gpui_kit::test]
+fn an_agent_conversation_resumes_in_its_folder_and_again_after_a_restart(cx: &mut TestAppContext) {
+    let (window, _view) = start(cx);
+    open_shell(cx, window);
+    let dir = tempfile::tempdir().unwrap();
+    let agent = malakt_core::AgentRun {
+        cli: "claude".into(),
+        id: "q7xk2mvp".into(),
+        shell: "sh".into(),
+        dir: dir.path().display().to_string(),
+        inner: None,
+    };
+    let opened = cx.update(|cx| {
+        term::shared(cx).update(cx, |t, cx| {
+            t.open_agent_run(&agent, Some("echo".into()), cx)
+        })
+    });
+    let id = opened.expect("会話のタブが開く");
+    assert_eq!(terms(cx, |t| t.active), Some(id));
+    wait(cx, "再開の行が動く", |t| {
+        t.active_tab().is_some_and(|tab| {
+            tab.terminal
+                .snapshot()
+                .text()
+                .lines()
+                .any(|l| l == "--resume q7xk2mvp")
+        })
+    });
+    ui(cx, window, |_, _| {});
+    ui(cx, window, |window, cx| {
+        window.click_with_modifiers("term-screen", Modifiers::shift(), cx);
+    });
+    run(cx, window, "pwd");
+    let here = dir.path().canonicalize().unwrap().display().to_string();
+    wait_text(cx, &here);
+    run(cx, window, "exit 5");
+    wait(cx, "シェルが終わる", |t| {
+        t.tab(id).is_some_and(|tab| tab.exit == Some(Some(5)))
+    });
+    ui(cx, window, |window, cx| window.click("term-restart", cx));
+    wait(cx, "もう一度再開の行が動く", |t| {
+        t.tab(id).is_some_and(|tab| {
+            tab.exit.is_none()
+                && tab
+                    .terminal
+                    .snapshot()
+                    .text()
+                    .lines()
+                    .filter(|l| *l == "--resume q7xk2mvp")
+                    .count()
+                    >= 1
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn a_link_in_the_output_opens_with_the_link_key(cx: &mut TestAppContext) {
+    let (window, _view) = start(cx);
+    open_terminal(cx, window);
+    run(cx, window, "clear; echo https://ij8nrifm.example/q7xk2mvp");
+    wait(cx, "リンクが一番上の行に出る", |t| {
+        t.active_tab().is_some_and(|tab| {
+            tab.terminal.snapshot().text().lines().next()
+                == Some("https://ij8nrifm.example/q7xk2mvp")
+        })
+    });
+    ui(cx, window, |_, _| {});
+    let top_left = point(px(12.), px(12.));
+    ui(cx, window, |window, cx| {
+        window.click_at("term-screen", top_left, cx)
+    });
+    assert_eq!(cx.opened_url(), None);
+    let link_key = if cfg!(target_os = "macos") {
+        Modifiers::command()
+    } else {
+        Modifiers::control()
+    };
+    ui(cx, window, |window, cx| {
+        let at = window.find("term-screen").bounds().origin + top_left;
+        window.pointer_move(at, None, cx);
+        window.change_modifiers(link_key, cx);
+    });
+    ui(cx, window, |window, cx| {
+        window.click_with_options(
+            "term-screen",
+            ClickOptions::new()
+                .with_offset(top_left)
+                .with_modifiers(link_key),
+            cx,
+        )
+    });
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://ij8nrifm.example/q7xk2mvp")
+    );
+}
+
+#[gpui_kit::test]
+fn tab_keys_in_another_process_window_switch_the_tabs(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let _main = start(a);
+    let window = start_child(a, b);
+    ui_in(a, b, window, |window, cx| window.click("ai-toggle", cx));
+    ui_in(a, b, window, |window, cx| window.click("ai-menu", cx));
+    ui_in(a, b, window, |window, cx| {
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    });
+    ui_in(a, b, window, |window, cx| window.click("term-new", cx));
+    wait_two(a, b, "1 つめのタブ", |owner, mirror| {
+        owner.tabs.len() == 1 && active_text(mirror).contains('$')
+    });
+    ui_in(a, b, window, |window, cx| window.click("term-new", cx));
+    wait_two(a, b, "2 つめのタブ", |owner, mirror| {
+        owner.tabs.len() == 2 && mirror.active == Some(2) && active_text(mirror).contains('$')
+    });
+    ui_in(a, b, window, |window, cx| {
+        window.click_with_modifiers("term-screen", Modifiers::shift(), cx);
+    });
+    ui_in(a, b, window, |window, cx| {
+        window.press("ctrl-shift-tab", cx)
+    });
+    wait_two(a, b, "前のタブ", |owner, mirror| {
+        owner.active == Some(1) && mirror.active == Some(1)
+    });
+    ui_in(a, b, window, |window, cx| window.press("ctrl-tab", cx));
+    wait_two(a, b, "次のタブ", |owner, mirror| {
+        owner.active == Some(2) && mirror.active == Some(2)
+    });
+    #[cfg(not(target_os = "macos"))]
+    ui_in(a, b, window, |window, cx| window.press("ctrl-alt-2", cx));
+    #[cfg(not(target_os = "macos"))]
+    wait_two(a, b, "番号のタブ", |owner, mirror| {
+        owner.active == Some(1) && mirror.active == Some(1)
+    });
+    #[cfg(not(target_os = "macos"))]
+    ui_in(a, b, window, |window, cx| window.press("ctrl-alt-1", cx));
+    #[cfg(not(target_os = "macos"))]
+    wait_two(a, b, "AI のタブ", |owner, mirror| {
+        owner.active.is_none() && mirror.active.is_none()
+    });
+}
