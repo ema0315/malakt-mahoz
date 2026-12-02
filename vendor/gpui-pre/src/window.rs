@@ -4685,6 +4685,14 @@ impl Window {
         })
     }
 
+    fn pull_from_round_corners(&self, shape: Bounds<Pixels>, blur: Pixels) -> Bounds<Pixels> {
+        let mut shape = shape;
+        for (clip, radii) in &self.rounded_clip_stack {
+            shape = pull_from_round_corners(shape, *clip, *radii, blur);
+        }
+        shape
+    }
+
     fn round_into_clips(&self, mut quad: PaintQuad) -> PaintQuad {
         for (clip, radii) in &self.rounded_clip_stack {
             quad = round_into_clip(quad, *clip, *radii);
@@ -5078,8 +5086,11 @@ impl Window {
             if shadow.inset {
                 continue;
             }
-            let shape_bounds =
-                self.cover_bounds((bounds + shadow.offset).dilate(shadow.spread_radius));
+            let shape = self.pull_from_round_corners(
+                (bounds + shadow.offset).dilate(shadow.spread_radius),
+                shadow.blur_radius,
+            );
+            let shape_bounds = self.cover_bounds(shape);
             if shape_bounds.is_empty() {
                 continue;
             }
@@ -5643,6 +5654,10 @@ impl Window {
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
+        let rounded = self.round_into_clips(
+            crate::fill(bounds, Hsla::transparent_black()).corner_radii(corner_radii),
+        );
+        let (bounds, corner_radii) = (rounded.bounds, rounded.corner_radii);
         let visible_bounds = bounds.intersect(&image_bounds);
         if visible_bounds.size.width <= Pixels::ZERO || visible_bounds.size.height <= Pixels::ZERO {
             return Ok(());
@@ -11339,4 +11354,43 @@ fn round_into_clip(mut quad: PaintQuad, clip: Bounds<Pixels>, radii: Corners<Pix
     let left = if cut.left { b.left().max(clip.left()) } else { b.left() };
     quad.bounds = Bounds::from_corners(point(left, top), point(right, bottom));
     quad
+}
+
+fn pull_from_round_corners(
+    shape: Bounds<Pixels>,
+    clip: Bounds<Pixels>,
+    radii: Corners<Pixels>,
+    blur: Pixels,
+) -> Bounds<Pixels> {
+    let top = shape.top() - blur <= clip.top();
+    let right = shape.right() + blur >= clip.right();
+    let bottom = shape.bottom() + blur >= clip.bottom();
+    let left = shape.left() - blur <= clip.left();
+    let zero = Pixels::ZERO;
+    let pull = Edges {
+        top: top
+            && ((left && radii.top_left > zero) || (right && radii.top_right > zero)),
+        right: right
+            && ((top && radii.top_right > zero) || (bottom && radii.bottom_right > zero)),
+        bottom: bottom
+            && ((left && radii.bottom_left > zero) || (right && radii.bottom_right > zero)),
+        left: left
+            && ((top && radii.top_left > zero) || (bottom && radii.bottom_left > zero)),
+    };
+    let new_top = if pull.top { shape.top().max(clip.top() + blur) } else { shape.top() };
+    let new_right = if pull.right {
+        shape.right().min(clip.right() - blur)
+    } else {
+        shape.right()
+    };
+    let new_bottom = if pull.bottom {
+        shape.bottom().min(clip.bottom() - blur)
+    } else {
+        shape.bottom()
+    };
+    let new_left = if pull.left { shape.left().max(clip.left() + blur) } else { shape.left() };
+    if new_right <= new_left || new_bottom <= new_top {
+        return Bounds::new(shape.origin, Size::default());
+    }
+    Bounds::from_corners(point(new_left, new_top), point(new_right, new_bottom))
 }
