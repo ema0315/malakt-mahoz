@@ -2945,7 +2945,7 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
         assert!(window.try_find("mcp-http-url").is_none())
     });
     ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
-    assert_eq!(mcp_http::running_port(), Some(first));
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(first));
     ui(cx, window, |window, _| {
         assert!(window.find("mcp-http-url").visible());
     });
@@ -2956,13 +2956,13 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
         window.click(("mcp-http-port-mode", 1usize), cx)
     });
     assert_eq!(saved(cx).mode, PortMode::Fixed);
-    assert_eq!(mcp_http::running_port(), Some(first));
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(first));
     ui(cx, window, |window, cx| window.click("mcp-http-port", cx));
     ui(cx, window, |window, cx| {
         window.input(&second.to_string(), cx);
         window.press("enter", cx);
     });
-    assert_eq!(mcp_http::running_port(), Some(second));
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(second));
     assert_eq!(saved(cx).port, second);
     ui(cx, window, |window, cx| window.click("mcp-http-port", cx));
     ui(cx, window, |window, cx| {
@@ -2982,7 +2982,7 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
         assert!(window.find("mcp-http-error").visible())
     });
     ui(cx, window, |window, cx| window.press("escape", cx));
-    assert_eq!(mcp_http::running_port(), Some(second));
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(second));
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.show_appearance_section(CustomizeSection::AccessKeys, window, cx);
@@ -3005,18 +3005,18 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
     });
     assert!(!saved(cx).autostart);
     ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
-    assert_eq!(mcp_http::running_port(), None);
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     ui(cx, window, |window, cx| {
         window.click("mcp-http-autostart", cx)
     });
     assert!(saved(cx).autostart);
-    assert_eq!(mcp_http::running_port(), None);
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     ui(cx, window, |_, cx| {
         view.update(cx, |v, cx| v.start_mcp_http_at_launch(cx))
     });
-    assert_eq!(mcp_http::running_port(), Some(second));
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(second));
     ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
-    assert_eq!(mcp_http::running_port(), None);
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     ui(cx, window, |window, _| {
         assert!(window.try_find("mcp-http-url").is_none());
         assert!(window.try_find("mcp-http-error").is_none());
@@ -3053,7 +3053,7 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
     let saved = |cx: &mut TestAppContext| store(cx, |s| mcp_http::config(s).unwrap());
 
     ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
-    assert_eq!(mcp_http::running_port(), None);
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     cx.update(|cx| {
         let v = view.read(cx);
         let error = v.mcp_http_error.clone().unwrap();
@@ -3074,7 +3074,7 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
         window.click(("mcp-http-port-mode", 0usize), cx)
     });
     ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
-    let port = mcp_http::running_port().unwrap();
+    let port = cx.update(|cx| mcp_http::port(cx)).unwrap();
     assert_ne!(port, busy);
     assert_eq!(
         saved(cx),
@@ -3091,9 +3091,9 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
     });
     for _ in 0..3 {
         ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
-        assert_eq!(mcp_http::running_port(), None);
+        assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
         ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
-        assert_eq!(mcp_http::running_port(), Some(port));
+        assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(port));
     }
     ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
     cx.update(|cx| {
@@ -3112,7 +3112,7 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
     ui(cx, window, |_, cx| {
         view.update(cx, |v, cx| v.start_mcp_http_at_launch(cx))
     });
-    assert_eq!(mcp_http::running_port(), None);
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     cx.update(|cx| {
         let error = view.read(cx).error.clone().unwrap_or_default();
         assert!(error.contains("ほかのアプリが使っています"), "{error}");
@@ -3121,9 +3121,9 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
         window.click(("mcp-http-port-mode", 0usize), cx)
     });
     ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
-    assert!(mcp_http::running_port().is_some());
+    assert!(cx.update(|cx| mcp_http::port(cx)).is_some());
     ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
-    assert_eq!(mcp_http::running_port(), None);
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     drop(taken);
 }
 
@@ -9359,6 +9359,18 @@ fn caldav(
     malakt_caldav::memory::Shared,
     std::sync::Arc<malakt_mahoz::caldav::MemorySecrets>,
 ) {
+    let (caldav, server, secrets) = fake_caldav(refuse);
+    cx.update(|cx| malakt_mahoz::caldav::connect(caldav, cx));
+    (server, secrets)
+}
+
+fn fake_caldav(
+    refuse: Option<&'static str>,
+) -> (
+    malakt_mahoz::caldav::CalDav,
+    malakt_caldav::memory::Shared,
+    std::sync::Arc<malakt_mahoz::caldav::MemorySecrets>,
+) {
     use malakt_caldav::http::{Discovery, Found};
     use malakt_mahoz::caldav::{CalDav, MemorySecrets};
     let server = malakt_caldav::memory::Shared::new(malakt_caldav::memory::Memory::new());
@@ -9387,8 +9399,7 @@ fn caldav(
         }),
         connect: std::sync::Arc::new(move |_, _, _| Box::new(connect_to.clone())),
     };
-    cx.update(|cx| malakt_mahoz::caldav::connect(caldav, cx));
-    (server, secrets)
+    (caldav, server, secrets)
 }
 
 fn pick_sync_provider(
@@ -14000,4 +14011,358 @@ fn the_time_basis_and_stats_period_are_picked_in_the_stats(cx: &mut TestAppConte
             Basis::new(Basis::STANDARD.start, EndBasis::Completed)
         )
     });
+}
+
+fn open_settings_at(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+    section: malakt_mahoz::state::CustomizeSection,
+) {
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_appearance(window, cx);
+            v.show_appearance_section(section, window, cx);
+        })
+    });
+}
+
+fn view_error(cx: &mut TestAppContext, view: &Entity<MainView>) -> Option<String> {
+    cx.update(|cx| view.read(cx).error.as_ref().map(|e| e.to_string()))
+}
+
+#[gpui_kit::test]
+fn caldav_works_from_another_process_window(a: &mut TestAppContext, b: &mut TestAppContext) {
+    use malakt_mahoz::caldav::Secrets;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_pair(a, b, &path);
+    let (server, secrets) = caldav(a, None);
+    let child_synced = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (mut child_dav, _, _) = fake_caldav(None);
+    child_dav.secrets = secrets.clone();
+    child_dav.connect = std::sync::Arc::new({
+        let (synced, server) = (child_synced.clone(), server.clone());
+        move |_, _, _| {
+            synced.store(true, std::sync::atomic::Ordering::SeqCst);
+            Box::new(server.clone())
+        }
+    });
+    b.update(|cx| malakt_mahoz::caldav::connect(child_dav, cx));
+    let (_main, main_view) = open(a, wide());
+    let (window, view) = open(b, wide());
+    pump(a, b);
+
+    add_caldav_account(b, window, &view);
+    pump(a, b);
+    let accounts = store(a, |s| s.caldav_accounts().unwrap());
+    assert_eq!(
+        accounts.len(),
+        1,
+        "子で足したアカウントが親のデータベースにない"
+    );
+    let id = accounts[0].id.clone();
+    assert_eq!(secrets.get(&id).unwrap().as_deref(), Some("pw"));
+    assert!(
+        !server.lock().calls.is_empty(),
+        "子で足したアカウントを親が同期しない"
+    );
+    assert!(
+        !child_synced.load(std::sync::atomic::Ordering::SeqCst),
+        "子のプロセスが同期した"
+    );
+    ui(b, window, |window, _| {
+        assert!(window.find(("caldav-account", 0usize)).visible());
+        assert!(window.try_find("caldav-add-error").is_none());
+    });
+
+    secrets.delete(&id).unwrap();
+    ui(b, window, |window, cx| window.click("caldav-sync", cx));
+    pump(a, b);
+    let state = |cx: &mut TestAppContext| {
+        cx.update(|cx| malakt_mahoz::caldav::shared(cx).read(cx).state(&id))
+    };
+    let failed = state(a);
+    assert!(failed.error.is_some(), "親の同期が失敗していない");
+    assert_eq!(state(b), failed, "親の同期の状態が子に写らない");
+    ui(b, window, |window, _| {
+        assert!(window.find(("caldav-error", 0usize)).visible())
+    });
+    let shown = failed.error.clone().unwrap();
+    for (cx, v) in [(&mut *a, &main_view), (&mut *b, &view)] {
+        let error = view_error(cx, v).unwrap_or_default();
+        assert!(error.contains(&shown), "{error}");
+    }
+    assert!(!child_synced.load(std::sync::atomic::Ordering::SeqCst));
+
+    ui(b, window, |window, cx| {
+        window.click(("caldav-remove", 0usize), cx)
+    });
+    ui(b, window, |window, cx| {
+        window.click("account-remove-yes", cx)
+    });
+    pump(a, b);
+    assert!(store(a, |s| s.caldav_accounts().unwrap()).is_empty());
+    assert_eq!(state(a), malakt_mahoz::caldav::State::default());
+    assert_eq!(state(b), malakt_mahoz::caldav::State::default());
+}
+
+#[gpui_kit::test]
+fn auto_update_works_from_another_process_window(a: &mut TestAppContext, b: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_pair(a, b, &path);
+    let (main, main_view) = open(a, wide());
+    let (window, view) = open(b, wide());
+    pump(a, b);
+    assert!(!has(b, window, "update-now"));
+    b.update(|cx| assert_eq!(malakt_mahoz::update::menu_label(cx), None));
+
+    let root = tempfile::tempdir().unwrap();
+    let staged = staged_update(root.path());
+    let (checked, installed) = updater(a, Ok(Some(staged.clone())), Err("r4kz8wqn"));
+    pump(a, b);
+    assert_eq!(checked.lock().unwrap().len(), 1);
+    assert!(has(b, window, "update-now"), "親が取ってきた版が子に出ない");
+    b.update(|cx| {
+        assert_eq!(
+            malakt_mahoz::update::menu_label(cx),
+            Some("自動アップデートを無効にする")
+        );
+        assert_eq!(
+            malakt_mahoz::update::ready_version(cx).as_deref(),
+            Some("0.2.0")
+        );
+    });
+
+    press_in_settings(
+        b,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::Update,
+        "auto-update-switch",
+    );
+    pump(a, b);
+    assert!(
+        !staged.dir.exists(),
+        "子で無効にしても、親が取ってきた版を消さない"
+    );
+    assert!(!has(a, main, "update-now"));
+    assert!(!has(b, window, "update-now"));
+    b.update(|cx| {
+        assert_eq!(
+            malakt_mahoz::update::menu_label(cx),
+            Some("自動アップデートを有効にする")
+        )
+    });
+    assert_eq!(checked.lock().unwrap().len(), 1);
+
+    let staged = staged_update(root.path());
+    press_in_settings(
+        b,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::Update,
+        "auto-update-switch",
+    );
+    pump(a, b);
+    assert_eq!(
+        checked.lock().unwrap().len(),
+        2,
+        "子で有効にしても、親が確かめない"
+    );
+    assert!(has(a, main, "update-now"));
+    assert!(has(b, window, "update-now"));
+
+    ui(b, window, |window, cx| window.click("update-now", cx));
+    pump(a, b);
+    assert_eq!(
+        *installed.lock().unwrap(),
+        ["0.2.0"],
+        "子の「更新」で親が入れ替えない"
+    );
+    assert!(!staged.dir.exists());
+    for (cx, v) in [(&mut *a, &main_view), (&mut *b, &view)] {
+        assert_eq!(view_error(cx, v).as_deref(), Some("r4kz8wqn"));
+    }
+    assert!(!has(b, window, "update-now"));
+}
+
+#[gpui_kit::test]
+fn reminders_work_from_another_process_window(a: &mut TestAppContext, b: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_pair(a, b, &path);
+    a.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "久の平和を".into(),
+                        due: Some("2099-12-01".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        })
+    });
+    let (_main, main_view) = open(a, wide());
+    let (window, view) = open(b, wide());
+    pump(a, b);
+    b.update(|cx| {
+        assert!(!malakt_mahoz::reminders::is_app(cx));
+        assert_eq!(malakt_mahoz::reminders::menu_label(cx), None);
+    });
+
+    reminders(a, Some("k2vq8xmz"));
+    pump(a, b);
+    b.update(|cx| {
+        assert!(
+            malakt_mahoz::reminders::is_app(cx),
+            "親の連携先が子に写らない"
+        );
+        assert_eq!(
+            malakt_mahoz::reminders::menu_label(cx),
+            Some("リマインダーと連携する")
+        );
+    });
+    for _ in 0..2 {
+        b.update(|cx| view.update(cx, |v, _| v.error = None));
+        pick_sync_provider(b, window, &view, "caldav-pick-reminders");
+        pump(a, b);
+        assert!(!store(a, |s| s.reminders_enabled().unwrap()));
+        assert_eq!(view_error(b, &view).as_deref(), Some("k2vq8xmz"));
+        assert_eq!(view_error(a, &main_view).as_deref(), Some("k2vq8xmz"));
+        wait_sub_closed(b, window);
+        ui(b, window, |window, cx| window.click("dialog-close", cx));
+    }
+
+    let os = reminders(a, None);
+    b.update(|cx| view.update(cx, |v, _| v.error = None));
+    start_reminders_sync(b, window, &view);
+    pump(a, b);
+    assert!(store(a, |s| s.reminders_enabled().unwrap()));
+    assert_eq!(
+        os.lock().unwrap().titles_in("Malakt Mahoz"),
+        ["久の平和を"],
+        "子で連携しても、親がリマインダーに入れない"
+    );
+    assert_eq!(view_error(b, &view), None);
+
+    stop_reminders_sync(b, window, &view);
+    pump(a, b);
+    assert!(!store(a, |s| s.reminders_enabled().unwrap()));
+    assert!(os.lock().unwrap().items.is_empty());
+    assert_eq!(view_error(b, &view), None);
+}
+
+#[gpui_kit::test]
+fn mcp_http_runs_in_the_app_from_another_process_window(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let _one = SECURITY_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    use malakt_mahoz::mcp_http::{self, Config, PortMode};
+    use malakt_mahoz::state::CustomizeSection;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let free = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    mcp_http::save(
+        &mut Store::open(&path).unwrap(),
+        &Config {
+            autostart: false,
+            mode: PortMode::Fixed,
+            port: free,
+        },
+    )
+    .unwrap();
+    start_pair(a, b, &path);
+    let (main, main_view) = open(a, wide());
+    let (window, view) = open(b, wide());
+    pump(a, b);
+    let port = |cx: &mut TestAppContext| cx.update(|cx| mcp_http::port(cx));
+    open_settings_at(b, window, &view, CustomizeSection::McpConnection);
+    open_settings_at(a, main, &main_view, CustomizeSection::McpConnection);
+
+    ui(b, window, |window, cx| window.click("mcp-http-start", cx));
+    pump(a, b);
+    assert_eq!(
+        port(a),
+        Some(free),
+        "子で開始しても、親でサーバーが動かない"
+    );
+    assert_eq!(port(b), Some(free));
+    for (cx, w) in [(&mut *a, main), (&mut *b, window)] {
+        ui(cx, w, |window, _| {
+            assert!(window.find("mcp-http-url").visible());
+            assert!(window.find("mcp-http-stop").visible());
+        });
+    }
+
+    ui(a, main, |window, cx| window.click("mcp-http-stop", cx));
+    pump(a, b);
+    assert_eq!(port(a), None);
+    assert_eq!(port(b), None, "親で止めたのに、子では動いて見える");
+    ui(b, window, |window, _| {
+        assert!(window.try_find("mcp-http-url").is_none());
+        assert!(window.find("mcp-http-start").visible());
+    });
+
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = taken.local_addr().unwrap().port();
+    b.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            mcp_http::save(
+                &mut db.store,
+                &Config {
+                    autostart: false,
+                    mode: PortMode::Fixed,
+                    port: busy,
+                },
+            )
+            .unwrap()
+        })
+    });
+    ui(b, window, |window, cx| window.click("mcp-http-start", cx));
+    pump(a, b);
+    assert_eq!(port(a), None);
+    http_error_contains(
+        b,
+        &view,
+        &format!("ポート {busy} はほかのアプリが使っています"),
+    );
+    ui(b, window, |window, _| {
+        assert!(window.find("mcp-http-error").visible())
+    });
+    drop(taken);
+
+    ui(b, window, |window, cx| {
+        window.click(("mcp-http-port-mode", 0usize), cx)
+    });
+    ui(b, window, |window, cx| window.click("mcp-http-start", cx));
+    pump(a, b);
+    let opened = port(a).expect("自動のポートで、親でサーバーが動く");
+    assert_eq!(port(b), Some(opened));
+    assert_eq!(store(a, |s| mcp_http::config(s).unwrap()).port, opened);
+    http_error_is_clear(b, &view);
+    ui(b, window, |window, cx| window.click("mcp-http-stop", cx));
+    pump(a, b);
+    assert_eq!(port(a), None, "子で止めても、親のサーバーが止まらない");
+    assert_eq!(port(b), None);
+}
+
+fn http_error_contains(cx: &mut TestAppContext, view: &Entity<MainView>, text: &str) {
+    cx.update(|cx| {
+        let error = view.read(cx).mcp_http_error.clone().unwrap_or_default();
+        assert!(error.contains(text), "{error}");
+    });
+}
+
+fn http_error_is_clear(cx: &mut TestAppContext, view: &Entity<MainView>) {
+    cx.update(|cx| assert!(view.read(cx).mcp_http_error.is_none()));
 }

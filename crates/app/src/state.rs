@@ -863,6 +863,8 @@ impl MainView {
                 },
             ),
             cx.observe(&crate::update::shared(cx), |_, _, cx| cx.notify()),
+            cx.observe(&crate::reminders::shared(cx), |_, _, cx| cx.notify()),
+            cx.observe(&crate::mcp_http::shared(cx), |_, _, cx| cx.notify()),
             cx.subscribe(
                 &crate::caldav::shared(cx),
                 |this, _, failed: &crate::caldav::Failed, cx| {
