@@ -3407,6 +3407,120 @@ every_place!(
     copies_markdown_as_written_here
 );
 
+const CODE_REPLY: &str =
+    "吾輩は猫である。\n\n```yaml\nq7xk2mvp: 1\nzr4w: 2\n```\n\n```\nh8tn3c\n```";
+
+fn code_buttons_here(cx: &mut TestAppContext, here: &Here) -> Vec<Bounds<gpui_kit::Pixels>> {
+    let mut found = Vec::new();
+    ui(cx, here.window, |window, _| {
+        found = match here.pane {
+            Some(pane) => window.within(("pane", pane as usize)).find_all("code-copy"),
+            None => window.find_all("code-copy"),
+        }
+        .into_iter()
+        .filter(|button| button.visible())
+        .map(|button| button.bounds())
+        .collect();
+    });
+    found
+}
+
+fn press_at(cx: &mut TestAppContext, window: AnyWindowHandle, bounds: Bounds<gpui_kit::Pixels>) {
+    use gpui_kit::test::TestEventExt;
+    ui(cx, window, |window, cx| {
+        let center = bounds.center();
+        window.pointer_move(center, None, cx);
+        window.pointer_down(center, gpui_kit::MouseButton::Left, cx);
+        window.pointer_up(center, gpui_kit::MouseButton::Left, cx);
+    });
+}
+
+fn clipboard(cx: &mut TestAppContext) -> Option<String> {
+    cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+}
+
+fn copies_each_code_block_from_its_button_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    world.say_back(CODE_REPLY);
+    say_here(cx, &here, "うわり");
+    wait_here(cx, &here, "生れたかと");
+    let buttons = code_buttons_here(cx, &here);
+    assert_eq!(buttons.len(), 2, "{spot:?}");
+    assert!(buttons[0].top() < buttons[1].top(), "{spot:?}");
+
+    press_at(cx, here.window, buttons[1]);
+    assert_eq!(clipboard(cx).as_deref(), Some("h8tn3c"), "{spot:?}");
+    press_at(cx, here.window, buttons[0]);
+    assert_eq!(
+        clipboard(cx).as_deref(),
+        Some("q7xk2mvp: 1\nzr4w: 2"),
+        "{spot:?}"
+    );
+    assert_eq!(code_buttons_here(cx, &here), buttons, "{spot:?}");
+
+    cx.executor().advance_clock(Duration::from_millis(1300));
+    cx.run_until_parked();
+    cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into())));
+    press_at(cx, here.window, buttons[1]);
+    assert_eq!(clipboard(cx).as_deref(), Some("h8tn3c"), "{spot:?}");
+}
+every_place!(
+    every_place_copies_each_code_block_from_its_button,
+    copies_each_code_block_from_its_button_here
+);
+
+fn copies_a_code_block_still_being_written_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    world.say_back("はい");
+    say_here(cx, &here, "はい");
+    wait_here(cx, &here, "生れたかと");
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    let stream = |cx: &mut TestAppContext, text: &str| {
+        let text = text.to_owned();
+        cx.update(|cx| {
+            talk.update(cx, |s, cx| {
+                s.streaming = Some(text);
+                cx.emit(ai::TextChanged);
+            })
+        });
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+        ui(cx, here.window, |_, _| {});
+    };
+
+    stream(cx, "吾輩は猫である。\n\n```yaml\nq7xk2mvp: 1\nzr");
+    let buttons = code_buttons_here(cx, &here);
+    assert_eq!(buttons.len(), 1, "{spot:?}");
+    press_at(cx, here.window, buttons[0]);
+    assert_eq!(
+        clipboard(cx).as_deref(),
+        Some("q7xk2mvp: 1\nzr"),
+        "{spot:?}"
+    );
+
+    stream(
+        cx,
+        "吾輩は猫である。\n\n```yaml\nq7xk2mvp: 1\nzr4w: 2\n```\n\n名前",
+    );
+    assert_eq!(code_buttons_here(cx, &here), buttons, "{spot:?}");
+    press_at(cx, here.window, buttons[0]);
+    assert_eq!(
+        clipboard(cx).as_deref(),
+        Some("q7xk2mvp: 1\nzr4w: 2"),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_copies_a_code_block_still_being_written,
+    copies_a_code_block_still_being_written_here
+);
+
 fn items_here(cx: &mut TestAppContext, here: &Here) -> usize {
     let mut on = here.cx(cx);
     let cx = &mut on;

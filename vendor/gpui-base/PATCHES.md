@@ -1,6 +1,6 @@
 # gpui-base（直したもの）
 
-crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 1 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 2 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -12,9 +12,14 @@ crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 1 か所だけ�
 - スクロールのたびに描き直される view の中で使います。前の絵を使い回す view の中では、スクロールで空きが見えても組み立て直されません。
 - 最後のコマで組み立てたブロックは `TextViewState::built_blocks` で読めます。
 
+コードブロックの右上の操作（`code_block_actions`）を、コードの 1 行目に重ならない位置に置きます（`code-actions.patch`）。
+
+- 元は、操作を付けると上の余白が言語名のないときと同じ 14px になり、操作のボタンがコードの 1 行目に重なっていました。
+- 操作を付けたコードブロックは、上の余白を 36px にし、操作を右上から 6px の所に置きます。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-base` をこのフォルダーに写し直す（`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。
-2. `far-blocks.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
-3. 直した差分で `far-blocks.patch` を作り直す。
+2. `far-blocks.patch` と `code-actions.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
+3. 直した差分でそれぞれのパッチを作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` を消す。

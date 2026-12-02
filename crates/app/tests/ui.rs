@@ -13622,6 +13622,112 @@ every_task_place!(
     attaches_files_into_comments_here
 );
 
+fn code_buttons_in_task_here(cx: &mut TestAppContext, here: &TaskHere) -> Vec<Bounds<Pixels>> {
+    let pane = here.pane;
+    let mut found = Vec::new();
+    ui(cx, here.window, |window, _| {
+        let window = match pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        };
+        found = window
+            .find_all("code-copy")
+            .into_iter()
+            .filter(|button| button.visible())
+            .map(|button| button.bounds())
+            .collect();
+    });
+    found
+}
+
+fn scroll_detail_to(cx: &mut TestAppContext, here: &TaskHere, id: impl Into<gpui_kit::ElementId>) {
+    let id = id.into();
+    let pane = here.pane;
+    let view = here.view.clone();
+    ui(cx, here.window, move |window, cx| {
+        let top = match pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        }
+        .find(id.clone())
+        .bounds()
+        .origin
+        .y;
+        view.update(cx, |v, _| {
+            let viewport = v.detail_scroll.bounds().origin.y;
+            let offset = v.detail_scroll.offset().y;
+            v.detail_scroll
+                .set_offset(gpui_kit::point(px(0.), offset + viewport - top));
+        });
+    });
+}
+
+fn press_code_button(
+    cx: &mut TestAppContext,
+    here: &TaskHere,
+    bounds: Bounds<Pixels>,
+) -> Option<String> {
+    ui(cx, here.window, |window, cx| {
+        let center = bounds.center();
+        window.pointer_move(center, None, cx);
+        window.pointer_down(center, MouseButton::Left, cx);
+        window.pointer_up(center, MouseButton::Left, cx);
+    });
+    cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+}
+
+fn copies_code_blocks_of_the_description_and_comments_here(
+    cx: &mut TestAppContext,
+    spot: TaskSpot,
+) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let task = s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "じめした所でニャーニ".into(),
+                        description: "吾輩は猫である。\n\n```yaml\nq7xk2mvp: 1\nzr4w: 2\n```"
+                            .into(),
+                        ..Default::default()
+                    },
+                )?;
+                s.add_comment(&task.id, None, "名前はまだ無い。\n\n```\nh8tn3c\n```")?;
+                Ok(task)
+            })
+            .unwrap()
+        })
+    });
+    open_detail_here(cx, &here, &task.id);
+
+    scroll_detail_to(cx, &here, "detail-description");
+    let buttons = code_buttons_in_task_here(cx, &here);
+    assert!(!buttons.is_empty(), "{spot:?}");
+    assert_eq!(
+        press_code_button(cx, &here, buttons[0]).as_deref(),
+        Some("q7xk2mvp: 1\nzr4w: 2"),
+        "{spot:?}"
+    );
+    cx.update(|cx| assert_eq!(here.view.read(cx).editing, None, "{spot:?}"));
+
+    scroll_detail_to(cx, &here, ("comment", 0usize));
+    let buttons = code_buttons_in_task_here(cx, &here);
+    let last = *buttons.last().expect("コメントのコピー");
+    assert_eq!(
+        press_code_button(cx, &here, last).as_deref(),
+        Some("h8tn3c"),
+        "{spot:?}"
+    );
+    cx.update(|cx| assert_eq!(here.view.read(cx).editing, None, "{spot:?}"));
+}
+every_task_place!(
+    every_task_place_copies_code_blocks_of_the_description_and_comments,
+    copies_code_blocks_of_the_description_and_comments_here
+);
+
 fn comments_on_a_selected_part_of_the_description_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);
