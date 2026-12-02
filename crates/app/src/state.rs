@@ -694,9 +694,16 @@ pub struct MainView {
     pub blur_slider: Entity<SliderState>,
     pub motion: bool,
     pub viewport_width: Pixels,
-    pub modal_opened: Option<std::time::Instant>,
-    pub modal_closing: Option<(std::time::Instant, Modal, Option<crate::panes::PaneOverlay>)>,
-    pub sub_closing: Option<(std::time::Instant, SubModal)>,
+    pub modal_opened: Option<crate::motion::Shown>,
+    pub modal_closing: Option<(
+        crate::motion::Shown,
+        Modal,
+        Option<crate::panes::PaneOverlay>,
+    )>,
+    pub sub_opened: Option<crate::motion::Shown>,
+    pub sub_closing: Option<(crate::motion::Shown, SubModal)>,
+    pub motion_frame: bool,
+    pub motion_frame_asked: bool,
     pub sub_seen: Option<SubModal>,
     pub motion_now: std::time::Instant,
     pub panel_closing: Option<(std::time::Instant, Detail)>,
@@ -847,6 +854,10 @@ impl MainView {
                 }
             }),
             cx.observe_self(|this, cx| {
+                if std::mem::take(&mut this.motion_frame) {
+                    this.parts.keep();
+                    return;
+                }
                 this.parts.redraw();
                 if this.hosted.is_some() {
                     return;
@@ -1349,6 +1360,9 @@ impl MainView {
             viewport_width: Pixels::MAX,
             modal_opened: None,
             modal_closing: None,
+            sub_opened: None,
+            motion_frame: false,
+            motion_frame_asked: false,
             panel_closing: None,
             sub_closing: None,
             sub_seen: None,
