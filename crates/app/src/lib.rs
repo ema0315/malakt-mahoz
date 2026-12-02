@@ -17,6 +17,7 @@ pub mod caldav;
 mod caldav_settings;
 mod caret;
 mod cell_menu;
+pub mod chat_spot;
 pub mod chats_pane;
 pub mod child;
 pub mod cli;

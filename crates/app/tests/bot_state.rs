@@ -4104,3 +4104,235 @@ every_place!(
     every_place_a_long_chat_draws_only_the_rows_near,
     a_long_chat_draws_only_the_rows_near_here
 );
+
+fn saved_chat(cx: &mut TestAppContext, world: &World, turns: usize) -> String {
+    let shared = session(cx);
+    set_bot(cx, &world.first.id);
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            for i in 0..turns {
+                s.items
+                    .push(Item::User(format!("q7xk{i} 吾輩は猫である").into()));
+                s.items.push(Item::Assistant(
+                    format!("## m2v{i}\n\n名前はまだ無い。\n\n- a1b{i}\n- c2d{i}\n").into(),
+                ));
+            }
+            cx.notify();
+        })
+    });
+    flush(cx);
+    read(cx, |s| s.chat_id().to_owned())
+}
+
+fn saved_spot(cx: &mut TestAppContext, chat: &str) -> Option<String> {
+    cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .setting(&malakt_mahoz::chat_spot::key(chat))
+            .unwrap()
+    })
+}
+
+fn spot_here(cx: &mut TestAppContext, here: &Here) -> Option<malakt_mahoz::chat_spot::Spot> {
+    let on = here.cx(cx);
+    let chat = here.chat.clone();
+    on.update(|cx| chat.read(cx).chat_spot(cx))
+}
+
+fn frames_here(cx: &mut TestAppContext, here: &Here, n: usize) {
+    let on = here.cx(cx);
+    for _ in 0..n {
+        on.executor().advance_clock(Duration::from_millis(33));
+        on.run_until_parked();
+        on.simulate_window_frame(here.window);
+    }
+}
+
+fn rest_here(cx: &mut TestAppContext, here: &Here) {
+    frames_here(cx, here, 2);
+    let on = here.cx(cx);
+    on.executor().advance_clock(Duration::from_secs(2));
+    on.run_until_parked();
+    cx.run_until_parked();
+}
+
+fn scroll_up_here(cx: &mut TestAppContext, here: &Here, by: f32) {
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let mut chat = None;
+    ui(cx, here.window, |window, _| {
+        chat = Some(match here.pane {
+            Some(pane) => window
+                .within(("pane", pane as usize))
+                .find("ai-messages")
+                .bounds(),
+            None => window.find("ai-messages").bounds(),
+        })
+    });
+    let chat = chat.unwrap();
+    cx.update_window(here.window, |_, window, cx| {
+        window.dispatch_event(
+            gpui_kit::PlatformInput::Scroll(gpui_kit::ScrollEvent {
+                position: chat.center(),
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(by))),
+                ..Default::default()
+            }),
+            cx,
+        );
+    })
+    .unwrap();
+}
+
+fn open_listed_here(cx: &mut TestAppContext, here: &Here, chat: &str) {
+    show_chats_here(cx, here);
+    let row = read(cx, |s| s.chats.iter().position(|c| c.id == chat)).expect("一覧にある");
+    click_here(cx, here, ("ai-chat-row", row));
+    frames_here(cx, here, 16);
+    let on = here.cx(cx);
+    let pane = here.chat.clone();
+    assert_eq!(on.update(|cx| pane.read(cx).pane_chat(cx)), chat);
+}
+
+fn a_chat_comes_back_to_where_it_was_scrolled_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::chat_spot::Spot as At;
+    let world = start(cx);
+    let long = saved_chat(cx, &world, 60);
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.clear(cx)));
+    cx.run_until_parked();
+    let short = saved_chat(cx, &world, 1);
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.clear(cx)));
+    cx.run_until_parked();
+    let here = place(cx, &world, spot, &world.first.id.clone());
+
+    open_listed_here(cx, &here, &long);
+    assert_eq!(spot_here(cx, &here), Some(At::Bottom), "{spot:?}");
+    assert!(!found_here(cx, &here, "ai-to-bottom"), "{spot:?}");
+
+    for _ in 0..6 {
+        scroll_up_here(cx, &here, 400.);
+        frames_here(cx, &here, 1);
+    }
+    let left = spot_here(cx, &here);
+    let Some(At::Row { row, below, .. }) = left else {
+        panic!("{spot:?}: {left:?}");
+    };
+    assert!(found_here(cx, &here, "ai-to-bottom"), "{spot:?}");
+    rest_here(cx, &here);
+    let saved = saved_spot(cx, &long).expect("どこで生れたか");
+    assert_eq!(At::read(Some(&saved)), left.unwrap(), "{spot:?}");
+
+    open_listed_here(cx, &here, &short);
+    assert_eq!(spot_here(cx, &here), Some(At::Bottom), "{spot:?}");
+    assert!(!found_here(cx, &here, "ai-to-bottom"), "{spot:?}");
+    open_listed_here(cx, &here, &long);
+    let back = spot_here(cx, &here);
+    let Some(At::Row {
+        row: row_back,
+        below: below_back,
+        ..
+    }) = back
+    else {
+        panic!("{spot:?}: {back:?}");
+    };
+    assert_eq!(row_back, row, "{spot:?}");
+    assert!(
+        (below_back - below).abs() < 1.,
+        "{spot:?}: {below} {below_back}"
+    );
+    assert!(found_here(cx, &here, "ai-to-bottom"), "{spot:?}");
+
+    click_here(cx, &here, "ai-to-bottom");
+    frames_here(cx, &here, 4);
+    assert_eq!(spot_here(cx, &here), Some(At::Bottom), "{spot:?}");
+    assert!(!found_here(cx, &here, "ai-to-bottom"), "{spot:?}");
+    rest_here(cx, &here);
+    assert_eq!(
+        saved_spot(cx, &long).map(|s| At::read(Some(&s))),
+        Some(At::Bottom),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_a_chat_comes_back_to_where_it_was_scrolled,
+    a_chat_comes_back_to_where_it_was_scrolled_here
+);
+
+#[gpui_kit::test]
+fn the_chat_opens_where_it_was_scrolled_after_a_restart(cx: &mut TestAppContext) {
+    use malakt_mahoz::chat_spot::Spot as At;
+    let world = start(cx);
+    let long = saved_chat(cx, &world, 60);
+    let (window, view) = open(cx);
+    let pane = open_chat_pane(cx, window, &view);
+    let here = Here {
+        window,
+        pane: None,
+        chat: pane,
+        app: None,
+    };
+    frames_here(cx, &here, 4);
+    assert_eq!(spot_here(cx, &here), Some(At::Bottom));
+    for _ in 0..6 {
+        scroll_up_here(cx, &here, 400.);
+        frames_here(cx, &here, 1);
+    }
+    rest_here(cx, &here);
+    let left = At::read(saved_spot(cx, &long).as_deref());
+    let At::Row { row, below, top } = left else {
+        panic!("{left:?}");
+    };
+
+    let config = world.config.clone();
+    cx.update(|cx| ai::init(config, cx));
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), long);
+    let (window, view) = open(cx);
+    let pane = open_chat_pane(cx, window, &view);
+    let again = Here {
+        window,
+        pane: None,
+        chat: pane,
+        app: None,
+    };
+    let first = cx.update(|cx| again.chat.read(cx).chat_spot(cx));
+    let Some(At::Row { top: first_top, .. }) = first else {
+        panic!("{first:?}");
+    };
+    assert!((first_top - top).abs() < 1., "{top} {first_top}");
+    frames_here(cx, &again, 4);
+    let Some(At::Row {
+        row: row_again,
+        below: below_again,
+        ..
+    }) = spot_here(cx, &again)
+    else {
+        panic!("{top}");
+    };
+    assert_eq!(row_again, row);
+    assert!((below_again - below).abs() < 1.);
+}
+
+#[gpui_kit::test]
+fn opening_and_closing_a_chat_saves_no_spot(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let long = saved_chat(cx, &world, 60);
+    let (window, view) = open(cx);
+    let pane = open_chat_pane(cx, window, &view);
+    let here = Here {
+        window,
+        pane: None,
+        chat: pane,
+        app: None,
+    };
+    rest_here(cx, &here);
+    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    drop(here);
+    drop(view);
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(saved_spot(cx, &long), None);
+}
