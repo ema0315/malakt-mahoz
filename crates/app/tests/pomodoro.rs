@@ -158,21 +158,21 @@ fn opens_from_the_new_window_menu(cx: &mut TestAppContext) {
 fn measures_work_on_the_chosen_task(cx: &mut TestAppContext) {
     let sent = start(cx);
     let (main, view) = open(cx);
-    let task = add_task(cx, "たわれらは");
+    let task = add_task(cx, "ここで始め");
     let window = cx.update(|cx| pomodoro::open(cx).unwrap());
     cx.run_until_parked();
 
     ui(cx, window, |window, cx| window.click("pomodoro-task", cx));
     ui(cx, window, |window, _| {
         assert!(window.try_find("pomodoro-search").is_some());
-        assert!(window.try_find_by_label("たわれらは").is_some());
+        assert!(window.try_find_by_label("ここで始め").is_some());
     });
     ui(cx, window, |window, cx| {
         window.click(("pomodoro-pick", 0usize), cx)
     });
     assert_eq!(timer(cx).task_id.as_deref(), Some(task.as_str()));
     ui(cx, window, |window, _| {
-        assert!(window.try_find_by_label("たわれらは").is_some());
+        assert!(window.try_find_by_label("ここで始め").is_some());
     });
 
     ui(cx, window, |window, cx| window.click("pomodoro-toggle", cx));
@@ -358,7 +358,7 @@ fn the_window_stays_on_top_after_reopening(cx: &mut TestAppContext) {
         cx.update_window(again, |_, window, cx| on_top::is_on(window, cx))
             .unwrap()
     };
-    assert!(on(cx), "れらの子孫のために諸国民");
+    assert!(on(cx), "当がつかぬ何でも薄暗いじ");
 
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -376,7 +376,7 @@ fn the_window_stays_on_top_after_reopening(cx: &mut TestAppContext) {
             .setting(&format!("{}pomodoro", on_top::ASK_PREFIX))
             .unwrap()
     });
-    assert_eq!(ask, None, "しわれらとわれら");
+    assert_eq!(ask, None, "いじめじめした所");
     assert!(!cx.update(|cx| on_top::saved(Kind::Pomodoro, cx)));
 }
 
@@ -458,14 +458,14 @@ fn shows_the_song_playing_now(cx: &mut TestAppContext) {
     assert_eq!(label(cx, "now-playing-title").as_deref(), Some("Hb4ys6fo"));
     assert_eq!(label(cx, "now-playing-artist"), None);
 
-    *now.lock().unwrap() = Err(Failure::Os("D-Bus たわれらは平".into()));
+    *now.lock().unwrap() = Err(Failure::Os("D-Bus ばかりである".into()));
     cx.executor().advance_clock(now_playing::EVERY);
     cx.run_until_parked();
     assert_eq!(label(cx, "now-playing"), None);
     let error = label(cx, "now-playing-error").unwrap();
     assert!(
         error.contains(
-            "再生中の曲を読めませんでした: OS がメディアの操作を断りました: D-Bus たわれらは平"
+            "再生中の曲を読めませんでした: OS がメディアの操作を断りました: D-Bus ばかりである"
         ),
         "{error}"
     );

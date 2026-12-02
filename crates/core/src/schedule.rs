@@ -1007,7 +1007,7 @@ mod tests {
     #[test]
     fn each_time_makes_a_new_task_from_the_template() {
         let mut s = store();
-        let ws = s.create_workspace(None, "支配").unwrap();
+        let ws = s.create_workspace(None, "に載").unwrap();
         let me = s.create_person("自分", true).unwrap();
         let other = s.create_person("zcqb7stw", false).unwrap();
         s.set_task_defaults(&TaskDefaults {
@@ -1022,7 +1022,7 @@ mod tests {
         let made = s
             .create_schedule(
                 Some(&ws.id),
-                "は平和を維持し",
+                "いた事だけは記",
                 Some(&rule),
                 "2026-11-27 12:00",
             )
@@ -1032,7 +1032,7 @@ mod tests {
             .update_schedule(
                 &made.id,
                 &SchedulePatch {
-                    ai: Some("権威は国民に由来しその権力は国".into()),
+                    ai: Some("族であったそうだこの書生という".into()),
                     assignee_ids: Some(vec![other.id.clone()]),
                     due_days: Some(Some(1)),
                     due_time: Some(Some("17:00".into())),
@@ -1047,7 +1047,7 @@ mod tests {
         let first = s.sweep_schedules("2026-11-30 09:00").unwrap();
         assert_eq!(first.len(), 1);
         let task = s.task(&first[0]).unwrap();
-        assert_eq!(task.title, "は平和を維持し");
+        assert_eq!(task.title, "いた事だけは記");
         assert_eq!(task.workspace_id.as_deref(), Some(ws.id.as_str()));
         assert_eq!(task.assignee_ids, vec![other.id.clone()]);
         assert_eq!(task.categories, vec!["報告".to_owned()]);
@@ -1057,7 +1057,7 @@ mod tests {
         let jobs = s.repeat_ai_jobs().unwrap();
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].task_id, task.id);
-        assert_eq!(jobs[0].prompt, "権威は国民に由来しその権力は国");
+        assert_eq!(jobs[0].prompt, "族であったそうだこの書生という");
         assert_eq!(s.schedule(&made.id).unwrap().next_at, "2026-12-07 09:00");
 
         let second = s.sweep_schedules("2026-12-07 09:00").unwrap();
@@ -1087,7 +1087,7 @@ mod tests {
         s.update_schedule(
             &made.id,
             &SchedulePatch {
-                title: Some("人間相互の".into()),
+                title: Some("かったただ".into()),
                 ..Default::default()
             },
             "2026-12-01 08:00",
@@ -1133,7 +1133,7 @@ mod tests {
             ..Rule::of(Unit::Month, "2026-12-01")
         };
         let made = s
-            .create_schedule(None, "と信義に信", Some(&rule), "2026-11-27 12:00")
+            .create_schedule(None, "た時ばかり", Some(&rule), "2026-11-27 12:00")
             .unwrap();
         let tasks = s.sweep_schedules(&made.next_at).unwrap();
         let task = s.task(&tasks[0]).unwrap();
@@ -1154,7 +1154,7 @@ mod tests {
         .unwrap();
         let rule = Rule::daily("2026-11-27");
         let made = s
-            .create_schedule(Some(&ws.id), "権力", Some(&rule), "2026-11-27 12:00")
+            .create_schedule(Some(&ws.id), "たし", Some(&rule), "2026-11-27 12:00")
             .unwrap();
         let tasks = s.sweep_schedules("2026-11-28 00:00").unwrap();
         assert_eq!(
@@ -1261,7 +1261,7 @@ mod tests {
         use super::{clean, MAX_ASSIGNEES, MAX_TITLE_CHARS};
         let mut st = store();
         let made = st
-            .create_schedule(None, "支配", None, "2026-11-27 10:00")
+            .create_schedule(None, "に載", None, "2026-11-27 10:00")
             .unwrap();
         let with = |f: &dyn Fn(&mut Schedule)| {
             let mut s = made.clone();
@@ -1315,7 +1315,7 @@ mod tests {
         let made = s
             .create_schedule(
                 None,
-                "支配",
+                "に載",
                 Some(&weekly_monday("09:00")),
                 "2026-11-27 12:00",
             )
@@ -1384,7 +1384,7 @@ mod tests {
         let mut s = store();
         let me = s.create_person("自分", true).unwrap();
         let made = s
-            .create_schedule(None, "支配", None, "2026-11-27 12:00")
+            .create_schedule(None, "に載", None, "2026-11-27 12:00")
             .unwrap();
         let patch = |ids: Vec<String>| SchedulePatch {
             assignee_ids: Some(ids),
@@ -1393,7 +1393,7 @@ mod tests {
         assert!(s
             .update_schedule(
                 &made.id,
-                &patch(vec!["制と隷従".into()]),
+                &patch(vec!["という話".into()]),
                 "2026-11-27 12:00"
             )
             .is_err());
@@ -1419,7 +1419,7 @@ mod tests {
     fn 定時タスクを消すと一覧から外れ二度は消せない() {
         let mut s = store();
         let made = s
-            .create_schedule(None, "支配", None, "2026-11-27 12:00")
+            .create_schedule(None, "に載", None, "2026-11-27 12:00")
             .unwrap();
         s.delete_schedule(&made.id).unwrap();
         assert!(s.schedules(None).unwrap().is_empty());
@@ -1432,12 +1432,12 @@ mod tests {
 
     fn template_store() -> (Store, crate::Workspace, crate::Workspace, Schedule) {
         let mut s = store();
-        let ws = s.create_workspace(None, "いや").unwrap();
-        let other = s.create_workspace(None, "民は").unwrap();
+        let ws = s.create_workspace(None, "うと").unwrap();
+        let other = s.create_workspace(None, "れは").unwrap();
         let made = s
             .create_schedule(
                 Some(&ws.id),
-                "信託によるも",
+                "捕えて煮て食",
                 Some(&weekly_monday("09:00")),
                 "2026-11-27 12:00",
             )
@@ -1451,18 +1451,18 @@ mod tests {
         use crate::{Role, Roles, Status, TaskDraft};
         let (mut s, ws, other, made) = template_store();
         let me = s.create_person("自分", true).unwrap();
-        let boss = s.create_person("と偏", false).unwrap();
+        let boss = s.create_person("めて", false).unwrap();
         let parent = s
             .create_task(
                 Some(&ws.id),
                 &TaskDraft {
-                    title: "いや".into(),
+                    title: "うと".into(),
                     ..Default::default()
                 },
             )
             .unwrap();
         let task = Template {
-            description: Some("の憲法を確定する".into()),
+            description: Some("ぬ何でも薄暗いじ".into()),
             status: Status::InProcess,
             priority: Some(1),
             start_days: Some(0),
@@ -1470,12 +1470,12 @@ mod tests {
             percent: 20,
             parent_id: Some(parent.id.clone()),
             roles: vec![Roles::R, Roles::of(&[Role::A, Role::C])],
-            categories: Some(vec!["よる".into(), "惨禍".into()]),
+            categories: Some(vec!["煮て".into(), "かと".into()]),
             urls: vec!["qcfnxa85.example/".into()],
             linked_workspace_ids: Some(vec![other.id.clone()]),
             alerts_timed: None,
             alerts_date: Some(vec![1, 0]),
-            subtasks: vec!["由のもたらす恵".into(), "起る".into()],
+            subtasks: vec!["いどこで生れた".into(), "いる".into()],
             estimate: Some(crate::estimate::Estimate::new(0, 1, 3, 0)),
             time_basis: Some(crate::timing::Basis::new(
                 crate::timing::StartBasis::Created,
@@ -1497,13 +1497,13 @@ mod tests {
         assert_eq!(made.task.urls, ["https://qcfnxa85.example/"]);
         assert_eq!(made.task.alerts_date, Some(vec![0, 1]));
         assert_eq!(made.start_label().as_deref(), Some("当日 10:00"));
-        s.add_schedule_file(&made.id, "の行.txt", b"abc").unwrap();
+        s.add_schedule_file(&made.id, "いう.txt", b"abc").unwrap();
 
         let tasks = s.sweep_schedules("2026-11-30 09:00").unwrap();
         assert_eq!(tasks.len(), 1);
         let t = s.task(&tasks[0]).unwrap();
-        assert_eq!(t.title, "信託によるも");
-        assert_eq!(t.description, "の憲法を確定する");
+        assert_eq!(t.title, "捕えて煮て食");
+        assert_eq!(t.description, "ぬ何でも薄暗いじ");
         assert_eq!(t.status, Status::InProcess);
         assert_eq!(t.priority, 1);
         assert_eq!(t.start.as_deref(), Some("2026-11-30 10:00"));
@@ -1512,7 +1512,7 @@ mod tests {
         assert_eq!(t.parent_id.as_deref(), Some(parent.id.as_str()));
         assert_eq!(t.roles_of(&me.id), Some(Roles::R));
         assert_eq!(t.roles_of(&boss.id), Some(Roles::of(&[Role::A, Role::C])));
-        assert_eq!(t.categories, ["よる", "惨禍"]);
+        assert_eq!(t.categories, ["かと", "煮て"]);
         assert_eq!(t.urls, ["https://qcfnxa85.example/"]);
         assert_eq!(t.linked_workspace_ids, [other.id.clone()]);
         assert_eq!(t.created_by, Actor::Schedule);
@@ -1532,10 +1532,10 @@ mod tests {
             .into_iter()
             .map(|t| t.title)
             .collect();
-        assert_eq!(subs, ["由のもたらす恵", "起る"]);
+        assert_eq!(subs, ["いどこで生れた", "いる"]);
         let files = s.attachments(&t.id).unwrap();
         assert_eq!(files.len(), 1);
-        assert_eq!(files[0].name, "の行.txt");
+        assert_eq!(files[0].name, "いう.txt");
         assert_eq!(s.attachment_data(&files[0].id).unwrap(), b"abc");
     }
 
@@ -1545,18 +1545,18 @@ mod tests {
         let (mut s, ws, other, made) = template_store();
         s.set_task_defaults(&TaskDefaults {
             workspace_id: ws.id.clone(),
-            categories: vec!["諸国".into()],
+            categories: vec!["そう".into()],
             priority: Some(5),
-            description: "諸国民の公".into(),
+            description: "そうだこの".into(),
             link_workspace_ids: vec![other.id.clone()],
             ..Default::default()
         })
         .unwrap();
         let tasks = s.sweep_schedules("2026-11-30 09:00").unwrap();
         let t = s.task(&tasks[0]).unwrap();
-        assert_eq!(t.description, "諸国民の公");
+        assert_eq!(t.description, "そうだこの");
         assert_eq!(t.priority, 5);
-        assert_eq!(t.categories, ["諸国"]);
+        assert_eq!(t.categories, ["そう"]);
         assert_eq!(t.linked_workspace_ids, [other.id.clone()]);
         assert_eq!(t.start, None);
         assert!(s.task_alerts(&t.id).unwrap().is_standard());
@@ -1708,7 +1708,7 @@ mod tests {
         assert!(bad(
             &made.id,
             Template {
-                parent_id: Some("ない".into()),
+                parent_id: Some("に載".into()),
                 ..base.clone()
             },
             &mut s
@@ -1716,7 +1716,7 @@ mod tests {
         assert!(bad(
             &made.id,
             Template {
-                linked_workspace_ids: Some(vec!["ない".into()]),
+                linked_workspace_ids: Some(vec!["に載".into()]),
                 ..base.clone()
             },
             &mut s
@@ -1826,7 +1826,7 @@ mod tests {
         let big = vec![0u8; crate::MAX_ATTACHMENT_BYTES as usize + 1];
         let (mut s, _, _, made) = template_store();
         assert!(s.add_schedule_file(&made.id, "big.bin", &big).is_err());
-        assert!(s.add_schedule_file("ない", "a.txt", b"x").is_err());
+        assert!(s.add_schedule_file("に載", "a.txt", b"x").is_err());
     }
 
     #[test]
@@ -1864,7 +1864,7 @@ mod tests {
                         start_time: Some("08:30".into()),
                         percent: 10,
                         roles: vec![Roles::of(&[Role::A])],
-                        categories: Some(vec!["惨禍".into()]),
+                        categories: Some(vec!["かと".into()]),
                         urls: vec!["https://a.example/".into()],
                         linked_workspace_ids: Some(vec![other.id.clone()]),
                         alerts_timed: Some(vec![30]),
@@ -1877,7 +1877,7 @@ mod tests {
                 "2026-11-27 12:00",
             )
             .unwrap();
-        let file = s.add_schedule_file(&made.id, "当に.txt", b"xyz").unwrap();
+        let file = s.add_schedule_file(&made.id, "感じ.txt", b"xyz").unwrap();
         let mut zip = std::io::Cursor::new(Vec::new());
         crate::archive::export(&s, &mut zip).unwrap();
         let mut other = store();
@@ -1890,6 +1890,6 @@ mod tests {
         let t = other.task(&tasks[0]).unwrap();
         assert_eq!(t.urls, ["https://a.example/"]);
         assert_eq!(t.start.as_deref(), Some("2026-12-01 08:30"));
-        assert_eq!(other.attachments(&t.id).unwrap()[0].name, "当に.txt");
+        assert_eq!(other.attachments(&t.id).unwrap()[0].name, "感じ.txt");
     }
 }

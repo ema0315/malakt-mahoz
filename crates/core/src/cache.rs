@@ -531,7 +531,7 @@ mod tests {
         assert_eq!(
             plain(&store.listed_due("2099-12-31", last).unwrap()),
             store.due_tasks("2099-12-31", last).unwrap(),
-            "安全と生存"
+            "時は何とい"
         );
         for who in [None, Some("nobody")]
             .into_iter()
@@ -654,9 +654,9 @@ mod tests {
         };
         assert_eq!(summary(&s, &t1.id), (0, None));
 
-        let first = s.add_comment(&t1.id, Some(&me.id), "て平和").unwrap();
+        let first = s.add_comment(&t1.id, Some(&me.id), "どこで").unwrap();
         same(&s);
-        assert_eq!(summary(&s, &t1.id), (1, Some("て平和".into())));
+        assert_eq!(summary(&s, &t1.id), (1, Some("どこで".into())));
         let last = s
             .all_tasks()
             .unwrap()
@@ -670,28 +670,28 @@ mod tests {
         assert_eq!(last.author_id.as_deref(), Some(me.id.as_str()));
         assert_eq!(last.created_at, first.created_at);
         assert_eq!(last.id, first.id);
-        let second = s.add_comment(&t1.id, None, "との\n2 行目").unwrap();
+        let second = s.add_comment(&t1.id, None, "のは\n2 行目").unwrap();
         same(&s);
         let newest = if second.created_at == first.created_at && second.id < first.id {
-            "て平和"
+            "どこで"
         } else {
-            "との\n2 行目"
+            "のは\n2 行目"
         };
         assert_eq!(summary(&s, &t1.id), (2, Some(newest.into())));
         assert_eq!(summary(&s, &t2.id), (0, None));
 
-        s.update_comment(&second.id, "再び戦").unwrap();
+        s.update_comment(&second.id, "時は何").unwrap();
         same(&s);
         s.set_comment_pinned(&first.id, true).unwrap();
         same(&s);
         s.delete_comment(&second.id).unwrap();
         same(&s);
-        assert_eq!(summary(&s, &t1.id), (1, Some("て平和".into())));
+        assert_eq!(summary(&s, &t1.id), (1, Some("どこで".into())));
         s.delete_comment(&first.id).unwrap();
         same(&s);
         assert_eq!(summary(&s, &t1.id), (0, None));
 
-        s.add_comment(&t2.id, None, "全と生").unwrap();
+        s.add_comment(&t2.id, None, "のを見").unwrap();
         same(&s);
         s.delete_task(&t2.id).unwrap();
         same(&s);
@@ -762,7 +762,7 @@ mod tests {
         let s = Store::open(&path).unwrap();
         same(&s);
         let mut other = Store::open(&path).unwrap();
-        let task = other.create_task(None, &draft("のであ")).unwrap();
+        let task = other.create_task(None, &draft("浮いた")).unwrap();
         same(&s);
         other.set_task_status(&task.id, Status::Completed).unwrap();
         same(&s);

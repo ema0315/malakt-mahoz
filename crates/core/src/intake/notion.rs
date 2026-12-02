@@ -227,8 +227,8 @@ mod tests {
 
     #[test]
     fn page_body_drops_the_title_and_properties() {
-        let md = "# 買い物\n\nStatus: Done\nDue: May 1, 2024\n\n久の平和を\n\n- て\n";
-        assert_eq!(page_body(md), "久の平和を\n\n- て");
+        let md = "# 買い物\n\nStatus: Done\nDue: May 1, 2024\n\nたそうだこ\n\n- て\n";
+        assert_eq!(page_body(md), "たそうだこ\n\n- て");
         assert_eq!(page_body("# A\n\n本文だけ"), "本文だけ");
     }
 }

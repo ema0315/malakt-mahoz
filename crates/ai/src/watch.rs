@@ -418,21 +418,21 @@ mod tests {
 
     fn pull_json() -> String {
         json!({
-            "title": "うと決意したわ",
+            "title": "当時は何という",
             "state": "OPEN",
             "isDraft": false,
             "reviewDecision": "CHANGES_REQUESTED",
             "mergedAt": null,
             "closedAt": null,
             "comments": [
-                {"author": {"login": "epjomkef"}, "body": "て行動しわ", "createdAt": "2026-11-25T02:00:00Z"},
+                {"author": {"login": "epjomkef"}, "body": "番獰悪な種", "createdAt": "2026-11-25T02:00:00Z"},
             ],
             "reviews": [
-                {"author": {"login": "qm9z4s7s"}, "state": "CHANGES_REQUESTED", "body": "することを決意しここに", "submittedAt": "2026-11-25T01:00:00Z"},
-                {"author": {"login": "qm9z4s7s"}, "state": "PENDING", "body": "によるも", "submittedAt": ""},
+                {"author": {"login": "qm9z4s7s"}, "state": "CHANGES_REQUESTED", "body": "ワフワした感じがあった", "submittedAt": "2026-11-25T01:00:00Z"},
+                {"author": {"login": "qm9z4s7s"}, "state": "PENDING", "body": "た時ばか", "submittedAt": ""},
             ],
             "commits": [
-                {"messageHeadline": "つて平和を愛", "committedDate": "2026-11-25T03:00:00Z", "authors": [{"login": "epjomkef", "name": "Epjomkef"}]},
+                {"messageHeadline": "あったそうだ", "committedDate": "2026-11-25T03:00:00Z", "authors": [{"login": "epjomkef", "name": "Epjomkef"}]},
             ],
         })
         .to_string()
@@ -440,7 +440,7 @@ mod tests {
 
     fn inline_json() -> String {
         json!([
-            {"user": {"login": "qm9z4s7s"}, "body": "意しこ None 国民がこれを享", "created_at": "2026-11-25T01:00:30Z", "path": "src/login.rs", "line": 12},
+            {"user": {"login": "qm9z4s7s"}, "body": "吾輩は None いじめじめした", "created_at": "2026-11-25T01:00:30Z", "path": "src/login.rs", "line": 12},
         ])
         .to_string()
     }
@@ -482,7 +482,7 @@ mod tests {
     #[test]
     fn reviews_comments_and_commits_are_read_in_order() {
         let snap = read(&pull(), &[pull_json(), inline_json()]).unwrap();
-        assert_eq!(snap.title, "うと決意したわ");
+        assert_eq!(snap.title, "当時は何という");
         assert_eq!(snap.state, "オープン・修正の依頼あり");
         let whats: Vec<(&str, &str)> = snap
             .events
@@ -504,7 +504,7 @@ mod tests {
     #[test]
     fn an_outdated_code_comment_shows_its_original_line() {
         let inline = json!([
-            {"user": {"login": "w3nd8rqa"}, "body": "諸国民との協和", "created_at": "2026-11-25T01:00:30Z",
+            {"user": {"login": "w3nd8rqa"}, "body": "我々を捕えて煮", "created_at": "2026-11-25T01:00:30Z",
              "path": "src/k4tz.rs", "line": null, "original_line": 27},
         ])
         .to_string();
@@ -524,7 +524,7 @@ mod tests {
         let progress = snap.since(&mark).unwrap();
         assert_eq!(progress.was, None);
         assert_eq!(progress.events.len(), 2);
-        assert_eq!(progress.events[0].body, "て行動しわ");
+        assert_eq!(progress.events[0].body, "番獰悪な種");
         let merged = json!({"title": "t", "state": "MERGED", "mergedAt": "2026-11-26T00:00:00Z", "closedAt": "2026-11-26T00:00:00Z"});
         let snap = read(&pull(), &[merged.to_string(), "[]".into()]).unwrap();
         assert_eq!(snap.state, "マージ済み");
@@ -555,12 +555,12 @@ mod tests {
         let snap = read(&pull(), &[pull_json(), inline_json()]).unwrap();
         let progress = snap.since(&Mark::default()).unwrap();
         let text = progress.describe(Some("Qm9z4S7s"), |secs| format!("t{secs}"));
-        assert!(text.starts_with("題: うと決意したわ\n状態: オープン・修正の依頼あり"));
-        assert!(text.contains("自分（@qm9z4s7s）のレビュー（修正の依頼）: することを決意しここに"));
+        assert!(text.starts_with("題: 当時は何という\n状態: オープン・修正の依頼あり"));
+        assert!(text.contains("自分（@qm9z4s7s）のレビュー（修正の依頼）: ワフワした感じがあった"));
         assert!(text.contains("自分（@qm9z4s7s）のコードへのコメント（src/login.rs:12）"));
-        assert!(text.contains("@epjomkef のコメント: て行動しわ"));
+        assert!(text.contains("@epjomkef のコメント: 番獰悪な種"));
         assert!(text.contains(&format!("t{}", parse_time("2026-11-25T02:00:00Z").unwrap())));
-        assert!(!text.contains("によるも"));
+        assert!(!text.contains("た時ばか"));
         let text = progress.describe(None, |_| String::new());
         assert!(text.contains("@qm9z4s7s のレビュー") && !text.contains("自分"));
     }
@@ -622,7 +622,7 @@ mod tests {
             "2026-11-25",
             "2026-13-01T00:00:00Z",
             "2026-11-25 10:00:00Z",
-            "本国民",
+            "ある名",
         ] {
             assert_eq!(parse_time(s), None, "{s}");
         }

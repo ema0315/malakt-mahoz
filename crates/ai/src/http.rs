@@ -444,17 +444,17 @@ mod tests {
         let stream = events(&[
             json!({"type": "message_start", "message": {"id": "m", "role": "assistant", "content": [], "stop_reason": null, "usage": {"input_tokens": 3}}}),
             json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
-            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "深く"}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "も薄"}}),
             json!({"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig"}}),
             json!({"type": "content_block_stop", "index": 0}),
             json!({"type": "ping"}),
             json!({"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}}),
-            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "うに"}}),
-            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "を行"}}),
+            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "何と"}}),
+            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "だけ"}}),
             json!({"type": "content_block_stop", "index": 1}),
             json!({"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "t", "name": "list_tasks", "input": {}}}),
             json!({"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "{\"query\": "}}),
-            json!({"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "\"国会\"}"}}),
+            json!({"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "\"だ彼\"}"}}),
             json!({"type": "content_block_stop", "index": 2}),
             json!({"type": "content_block_start", "index": 3, "content_block": {"type": "tool_use", "id": "u", "name": "now", "input": {}}}),
             json!({"type": "content_block_stop", "index": 3}),
@@ -466,13 +466,13 @@ mod tests {
             parts.lock().unwrap().push(text.to_owned())
         })
         .unwrap();
-        assert_eq!(*parts.lock().unwrap(), ["", "うに", "を行"]);
+        assert_eq!(*parts.lock().unwrap(), ["", "何と", "だけ"]);
         assert_eq!(
             message["content"],
             json!([
-                {"type": "thinking", "thinking": "深く", "signature": "sig"},
-                {"type": "text", "text": "うにを行"},
-                {"type": "tool_use", "id": "t", "name": "list_tasks", "input": {"query": "国会"}},
+                {"type": "thinking", "thinking": "も薄", "signature": "sig"},
+                {"type": "text", "text": "何とだけ"},
+                {"type": "tool_use", "id": "t", "name": "list_tasks", "input": {"query": "だ彼"}},
                 {"type": "tool_use", "id": "u", "name": "now", "input": {}},
             ])
         );
@@ -491,16 +491,16 @@ mod tests {
         let stream = events(&[
             json!({"type": "message_start", "message": {"content": []}}),
             json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
-            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "支配する"}}),
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ったそう"}}),
             json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "t", "name": "add_task", "input": {}}}),
-            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"title\": \"そも"}}),
+            json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"title\": \"があ"}}),
             json!({"type": "message_delta", "delta": {"stop_reason": "max_tokens"}}),
             json!({"type": "message_stop"}),
         ]);
         let message = read_events(stream.as_bytes(), &|_| {}).unwrap();
         let reply = crate::wire::parse(crate::wire::Wire::Messages, &message).unwrap();
         assert!(reply.cut);
-        assert_eq!(reply.text, "支配する");
+        assert_eq!(reply.text, "ったそう");
         assert!(reply.calls.is_empty());
     }
 
@@ -535,14 +535,14 @@ mod tests {
         let reply = post_json(
             &url,
             &[("x-api-key", "secret".into())],
-            &serde_json::json!({"model": "m", "text": "つて平和を"}),
+            &serde_json::json!({"model": "m", "text": "泣いていた"}),
         )
         .unwrap();
         assert_eq!(reply["ok"], true);
         let request = server.join().unwrap();
         assert!(request.starts_with("POST /v1/test HTTP/1.1"));
         assert!(request.to_ascii_lowercase().contains("x-api-key: secret"));
-        assert!(request.contains("つて平和を"));
+        assert!(request.contains("泣いていた"));
         assert!(request
             .to_ascii_lowercase()
             .contains("user-agent: malakt-mahoz/"));
@@ -670,8 +670,8 @@ mod tests {
         let (url, server) = serve_as(
             "200 OK",
             "text/event-stream",
-            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"日本\"}\n\n\
-             data: {\"type\":\"response.output_text.delta\",\"delta\":\"国民\"}\n\n\
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"うの\"}\n\n\
+             data: {\"type\":\"response.output_text.delta\",\"delta\":\"てい\"}\n\n\
              data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\"}]}}\n\n",
         );
         let parts = std::sync::Mutex::new(Vec::new());
@@ -680,7 +680,7 @@ mod tests {
         })
         .unwrap();
         server.join().unwrap();
-        assert_eq!(*parts.lock().unwrap(), ["日本", "国民"]);
+        assert_eq!(*parts.lock().unwrap(), ["うの", "てい"]);
         assert_eq!(reply["output"][0]["type"], "message");
     }
 

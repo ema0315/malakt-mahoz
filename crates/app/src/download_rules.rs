@@ -144,7 +144,7 @@ mod tests {
         assert_eq!(
             subfolder("'summer' yyyy", day()).unwrap(),
             PathBuf::from("summer 2026"),
-            "' 持し専制と隷従圧迫と"
+            "' ある名前はまだ無いど"
         );
     }
 

@@ -108,7 +108,7 @@ fn a_branch_that_drops_a_line_main_added_after_it_started_is_stopped() {
     repo.write("a.rs", &["fn a() {", "    ", OLD, "}"]);
     repo.write("b.rs", &["fn b() {}"]);
     repo.commit(2000);
-    let err = repo.check(&[]).expect("main とわが国全土にわたつて自由の");
+    let err = repo.check(&[]).expect("main 中で一番獰悪な種族であったそ");
     assert!(err.contains(ADDED), "{err}");
     assert!(err.contains("a.rs"), "{err}");
     assert!(!err.contains(OLD), "{err}");

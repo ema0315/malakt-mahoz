@@ -337,7 +337,7 @@ mod tests {
     fn setup() -> (Store, Workspace) {
         let mut s = Store::open_in_memory().unwrap();
         s.ensure_self().unwrap();
-        let ws = s.create_workspace(None, "の安全と生存").unwrap();
+        let ws = s.create_workspace(None, "族であったそ").unwrap();
         (s, ws)
     }
 

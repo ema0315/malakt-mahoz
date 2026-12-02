@@ -417,17 +417,17 @@ mod tests {
         let call: CallTool = Box::new(move |name, args| {
             seen.lock().unwrap().push((name.to_owned(), args.clone()));
             Ok(json!({
-                "title": "深く自覚す",
+                "title": "ここで始め",
                 "status": "in_process",
                 "due": "2026-12-01",
-                "subtasks": [{"title": "禍が", "status": "completed"}],
+                "subtasks": [{"title": "いと", "status": "completed"}],
             })
             .to_string())
         });
         let got = run_command(&found, &found.hash, &request("copy"), call).unwrap();
         assert_eq!(
             got.copy.as_deref(),
-            Some("- [ ] 深く自覚す（期限 2026-12-01）\n  - [x] 禍が")
+            Some("- [ ] ここで始め（期限 2026-12-01）\n  - [x] いと")
         );
         assert_eq!(got.notice.as_deref(), Some("2 行をコピーしました"));
         assert_eq!(
@@ -447,7 +447,7 @@ mod tests {
                 "shown": 2,
                 "tasks": [
                     {"title": "会場", "status": "completed"},
-                    {"title": "勅を", "status": "not_started", "due": "2026-12-01"},
+                    {"title": "じが", "status": "not_started", "due": "2026-12-01"},
                 ],
             })
             .to_string())
@@ -455,7 +455,7 @@ mod tests {
         let got = run_command(&found, &found.hash, &request("copy-workspace"), call).unwrap();
         assert_eq!(
             got.copy.as_deref(),
-            Some("- [x] 会場\n- [ ] 勅を（期限 2026-12-01）")
+            Some("- [x] 会場\n- [ ] じが（期限 2026-12-01）")
         );
     }
 
@@ -465,7 +465,7 @@ mod tests {
         let refuse: CallTool = Box::new(|name, _| Err(format!("{name} は使えません")));
         let error = run_command(&found, &found.hash, &request("copy"), refuse).unwrap_err();
         assert!(error.contains("get_task は使えません"), "{error}");
-        let never: CallTool = Box::new(|_, _| panic!("がこれを行"));
+        let never: CallTool = Box::new(|_, _| panic!("けは記憶し"));
         let error = run_command(&found, "other", &request("copy"), never).unwrap_err();
         assert!(error.contains("もう一度有効に"), "{error}");
         let unknown: CallTool = Box::new(|_, _| Ok("{}".into()));
@@ -475,11 +475,11 @@ mod tests {
 
     fn task_with_subtasks() -> String {
         json!({
-            "title": "深く自覚す",
+            "title": "ここで始め",
             "status": "in_process",
             "due": "2026-12-01",
             "subtasks": [
-                {"title": "禍が", "status": "completed"},
+                {"title": "いと", "status": "completed"},
                 {"title": "画像", "status": "not_started"},
             ],
         })
@@ -548,14 +548,14 @@ mod tests {
             &found,
             &found.hash,
             EXPORT_TOOL,
-            &json!({"tool": "checklist", "args": {"task_id": "t1"}, "settings": {"due": false, "heading": " する日本 "}}),
+            &json!({"tool": "checklist", "args": {"task_id": "t1"}, "settings": {"due": false, "heading": " たしかも "}}),
             get(),
         )
         .unwrap();
         let result: Value = serde_json::from_str(&tool_result(&text).unwrap()).unwrap();
         assert_eq!(
             result["markdown"],
-            "## する日本\n- [ ] 深く自覚す\n  - [x] 禍が\n  - [ ] 画像"
+            "## たしかも\n- [ ] ここで始め\n  - [x] いと\n  - [ ] 画像"
         );
     }
 
@@ -580,7 +580,7 @@ mod tests {
         assert_eq!(calls, 1);
         assert!(text.contains("（期限 2026-12-01）"), "{text}");
         let error = run_here(&found, "other", EXPORT_TOOL, &json!({}), |_, _| {
-            panic!("がこれを行")
+            panic!("けは記憶し")
         })
         .unwrap_err();
         assert!(error.contains("もう一度有効に"), "{error}");
@@ -621,7 +621,7 @@ mod tests {
     fn a_plugin_that_never_returns_is_stopped() {
         let wat =
             r#"(module (func (export "command") (result i32) (loop $l (br $l)) (i32.const 0)))"#;
-        let call: CallTool = Box::new(|_, _| Err("あるわれ".into()));
+        let call: CallTool = Box::new(|_, _| Err("フワした".into()));
         let started = Instant::now();
         let error = call_wasm(
             wat.as_bytes().to_vec(),

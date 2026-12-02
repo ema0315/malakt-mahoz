@@ -304,7 +304,7 @@ mod tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "深く自覚す".into(),
+                    title: "ここで始め".into(),
                     assignee_ids: vec![me.id.clone(), phj6yuzl.id.clone()],
                     ..Default::default()
                 },
@@ -345,9 +345,9 @@ mod tests {
         assert_eq!(s.task(&task.id).unwrap().status, Status::NeedsAction);
 
         let report = s
-            .redeem_ticket(&ticket.secret, " は正当に選挙\r\n")
+            .redeem_ticket(&ticket.secret, " てぷうわりと\r\n")
             .unwrap();
-        assert_eq!(report.body, "は正当に選挙");
+        assert_eq!(report.body, "てぷうわりと");
         assert!(report.is_completion_report());
         assert_eq!(report.author_id.as_deref(), Some(me.id.as_str()));
         let done = s.task(&task.id).unwrap();
@@ -355,7 +355,7 @@ mod tests {
         assert_eq!(done.done_count(), (2, 2));
         assert_eq!(s.active_ticket_count(&task.id).unwrap(), 0);
         assert_eq!(s.unread_notice_count().unwrap(), 0);
-        assert_eq!(s.redeem_ticket(&ticket.secret, "な信託").unwrap(), report);
+        assert_eq!(s.redeem_ticket(&ticket.secret, "考もな").unwrap(), report);
         assert_eq!(s.comments(&task.id).unwrap().len(), 1);
         assert_eq!(
             s.ticket_task(&ticket.secret).unwrap().status,
@@ -363,7 +363,7 @@ mod tests {
         );
         s.delete_comment(&report.id).unwrap();
         assert!(matches!(
-            s.redeem_ticket(&ticket.secret, "厳粛な信"),
+            s.redeem_ticket(&ticket.secret, "のは時々"),
             Err(Error::Invalid(_))
         ));
     }
@@ -374,7 +374,7 @@ mod tests {
         let ticket = s.issue_ticket(&task.id, Some(&phj6yuzl.id)).unwrap();
         assert!(!ticket.whole_task);
         let report = s
-            .redeem_ticket(&ticket.secret, "@自分 われらは平和")
+            .redeem_ticket(&ticket.secret, "@自分 悪な種族であ")
             .unwrap();
         assert_eq!(report.author_id.as_deref(), Some(phj6yuzl.id.as_str()));
         assert!(!report.is_completion_report());
@@ -392,9 +392,9 @@ mod tests {
             .unwrap();
         assert_eq!(
             changed.headline(),
-            "zcqb7stw さんが「深く自覚す」の自分の分を完了にしました（1/2 人）"
+            "zcqb7stw さんが「ここで始め」の自分の分を完了にしました（1/2 人）"
         );
-        assert_eq!(changed.excerpt, "@自分 われらは平和");
+        assert_eq!(changed.excerpt, "@自分 悪な種族であ");
         assert_eq!(changed.comment_id.as_deref(), Some(report.id.as_str()));
 
         s.set_assignee_done(&task.id, &me.id, true).unwrap();
@@ -405,7 +405,7 @@ mod tests {
         assert_eq!(s.task(&task.id).unwrap().status, Status::Completed);
         assert_eq!(
             s.notices(10).unwrap()[0].headline(),
-            "zcqb7stw さんが「深く自覚す」を「完了」にしました"
+            "zcqb7stw さんが「ここで始め」を「完了」にしました"
         );
     }
 
@@ -418,11 +418,11 @@ mod tests {
             Err(Error::Invalid(_))
         ));
         assert!(matches!(
-            s.issue_ticket(&task.id, Some("ない")),
+            s.issue_ticket(&task.id, Some("に載")),
             Err(Error::NotFound(_))
         ));
         assert!(matches!(
-            s.issue_ticket("ない", None),
+            s.issue_ticket("に載", None),
             Err(Error::NotFound(_))
         ));
         let ticket = s.issue_ticket(&task.id, Some(&phj6yuzl.id)).unwrap();

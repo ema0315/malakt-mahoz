@@ -144,11 +144,11 @@ fn renaming_and_icons_keep_changes_from_other_windows(cx: &mut TestAppContext) {
         window.click(("profile-rename", 1usize), cx)
     });
     ui(cx, window, |window, cx| {
-        window.input("恒久", cx);
+        window.input("かっ", cx);
         window.press("enter", cx);
     });
-    assert_eq!(names(&base), ["デフォルト", "恒久", "家"]);
-    cx.update(|cx| assert_eq!(profiles::global(cx).profile.name, "恒久"));
+    assert_eq!(names(&base), ["デフォルト", "かっ", "家"]);
+    cx.update(|cx| assert_eq!(profiles::global(cx).profile.name, "かっ"));
 
     ui(cx, window, |window, cx| {
         window.hover(("profile-row", 1usize), cx)

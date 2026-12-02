@@ -735,7 +735,7 @@ mod tests {
     #[test]
     fn typed_bytes_reach_the_owner_unchanged() {
         let out = Out::Write {
-            bytes: "echo 日本国民\r".as_bytes().to_vec(),
+            bytes: "echo ニャーニ\r".as_bytes().to_vec(),
             typed: true,
         };
         assert_eq!(through_json(out.clone()), Some(out));

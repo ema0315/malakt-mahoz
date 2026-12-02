@@ -526,7 +526,7 @@ mod tests {
 
     #[test]
     fn links_are_found_inside_japanese_text() {
-        let text = "孫のため https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456、\
+        let text = "段恐ろし https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456、\
                     あと<https://v45vilpg.slack.com/archives/C0123ABCD/p1700000111000200?thread_ts=1700000000.123456&cid=C0123ABCD|返信>。\
                     同じもの https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456 と https://github.com/o/r";
         assert_eq!(
@@ -679,8 +679,8 @@ mod tests {
 {
   "ok": true,
   "messages": [
-    {"user": "U01", "ts": "1700000000.123456", "text": "関係を支配する\n"},
-    {"user": "U02", "ts": "1700000111.000200", "text": "を宣言しこ", "files": [{"name": "log.txt"}, {"title": "画面"}]},
+    {"user": "U01", "ts": "1700000000.123456", "text": "もなかったから\n"},
+    {"user": "U02", "ts": "1700000111.000200", "text": "も思わなか", "files": [{"name": "log.txt"}, {"title": "画面"}]},
     {"bot_id": "B01", "ts": "1700000222.000300", "text": ""}
   ],
   "has_more": true
@@ -691,8 +691,8 @@ mod tests {
             .unwrap();
         assert_eq!(
             text,
-            "U01 t1700000000:\n関係を支配する\n\n\
-             U02 t1700000111（リンクのメッセージ）:\nを宣言しこ\n添付: log.txt、画面\n\n\
+            "U01 t1700000000:\nもなかったから\n\n\
+             U02 t1700000111（リンクのメッセージ）:\nも思わなか\n添付: log.txt、画面\n\n\
              B01 t1700000222:\n\n\n\
              （最初の 100 件まで）"
         );

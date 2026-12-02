@@ -77,7 +77,7 @@ fn connect(a: &mut TestAppContext, b: &mut TestAppContext) -> (Entity<Counter>, 
     let owner = a.update(|cx| {
         let owner = cx.new(|_| Counter {
             count: 1,
-            name: "て平和".into(),
+            name: "どこで".into(),
             ..Default::default()
         });
         ipc::share("counter", &owner, cx);
@@ -100,7 +100,7 @@ fn connect(a: &mut TestAppContext, b: &mut TestAppContext) -> (Entity<Counter>, 
 fn a_mirror_gets_the_owner_state_and_its_changes(a: &mut TestAppContext, b: &mut TestAppContext) {
     let (owner, copy) = connect(a, b);
     assert_eq!(b.read(|cx| copy.read(cx).count), 1);
-    assert_eq!(b.read(|cx| copy.read(cx).name.clone()), "て平和");
+    assert_eq!(b.read(|cx| copy.read(cx).name.clone()), "どこで");
     a.update(|cx| {
         owner.update(cx, |c, cx| {
             c.count = 5;
@@ -110,7 +110,7 @@ fn a_mirror_gets_the_owner_state_and_its_changes(a: &mut TestAppContext, b: &mut
     a.run_until_parked();
     b.run_until_parked();
     assert_eq!(b.read(|cx| copy.read(cx).count), 5);
-    assert_eq!(b.read(|cx| copy.read(cx).name.clone()), "て平和");
+    assert_eq!(b.read(|cx| copy.read(cx).name.clone()), "どこで");
 }
 
 #[gpui_kit::test]
@@ -172,18 +172,18 @@ fn marked_fields_are_sent_without_the_rest(a: &mut TestAppContext, b: &mut TestA
     let (owner, copy) = connect(a, b);
     a.update(|cx| {
         owner.update(cx, |c, _| {
-            c.name = "によるも".into();
+            c.name = "た時ばか".into();
             c.count = 99;
         });
         ipc::mark_fields("counter", &["name"], cx);
     });
     a.run_until_parked();
     b.run_until_parked();
-    assert_eq!(b.read(|cx| copy.read(cx).name.clone()), "によるも");
+    assert_eq!(b.read(|cx| copy.read(cx).name.clone()), "た時ばか");
     assert_eq!(
         b.read(|cx| copy.read(cx).count),
         1,
-        "反する一切の憲法法令及び詔勅"
+        "かしその当時は何という考もな"
     );
     a.update(|cx| owner.update(cx, |_, cx| cx.notify()));
     a.run_until_parked();
@@ -214,12 +214,12 @@ fn events_arrive_after_the_state_they_follow(a: &mut TestAppContext, b: &mut Tes
             c.count = 2;
             cx.notify();
         });
-        ipc::send_event("counter", "を通".into(), cx);
-        ipc::send_event("counter", "るも".into(), cx);
+        ipc::send_event("counter", "に載".into(), cx);
+        ipc::send_event("counter", "感じ".into(), cx);
     });
     a.run_until_parked();
     b.run_until_parked();
-    assert_eq!(b.read(|cx| copy.read(cx).tail.clone()), "を通るも");
+    assert_eq!(b.read(|cx| copy.read(cx).tail.clone()), "に載感じ");
     assert_eq!(b.read(|cx| copy.read(cx).count), 2);
 }
 
@@ -275,13 +275,13 @@ fn the_child_hears_when_the_parent_is_gone(a: &mut TestAppContext, b: &mut TestA
     b.run_until_parked();
     assert!(
         ready.get(),
-        "であつてその権威は国民、の子孫のために諸国民と"
+        "は書生という人間中で一、人間中で一番獰悪な種族"
     );
     assert!(!gone.get());
     a.update(ipc::close);
     a.run_until_parked();
     b.run_until_parked();
-    assert!(gone.get(), "ものであつてその権、全土にわた");
+    assert!(gone.get(), "がつかぬ何でも薄暗、た感じがあ");
 }
 
 struct Blank;

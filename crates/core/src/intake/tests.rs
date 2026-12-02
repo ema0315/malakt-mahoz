@@ -5,13 +5,13 @@ use super::*;
 fn store_with_workspace() -> (Store, Id) {
     let mut s = Store::open_in_memory().unwrap();
     s.ensure_self().unwrap();
-    let w = s.create_workspace(None, "のもたらす").unwrap();
+    let w = s.create_workspace(None, "でも薄暗い").unwrap();
     (s, w.id)
 }
 
 const REDMINE_JA: &str = "#,トラッカー,ステータス,優先度,題名,担当者,開始日,期日,進捗率,親チケット,説明,最新の注記\n\
-12,るこ,新規,高め,に存することを宣言,qyr028y3 dhg8u3y4,2024/05/01,2024/05/10,30,,\"画面の\n行使\",確認しました\n\
-13,バグ,終了,通常,国民の代表者がこ,,,,100,#12,,\n";
+12,なか,新規,高め,は何という考もなか,qyr028y3 dhg8u3y4,2024/05/01,2024/05/10,30,,\"画面の\nがあ\",確認しました\n\
+13,バグ,終了,通常,じめした所でニャ,,,,100,#12,,\n";
 
 #[test]
 fn redmine_csv_in_shift_jis_is_read() {
@@ -29,15 +29,15 @@ fn redmine_csv_in_shift_jis_is_read() {
     assert_eq!(batch.host.as_deref(), Some("redmine.ij8nrifm.example"));
     let a = &batch.items[0];
     assert_eq!(a.key, "12");
-    assert_eq!(a.title, "に存することを宣言");
+    assert_eq!(a.title, "は何という考もなか");
     assert_eq!(a.status, Status::NeedsAction);
     assert_eq!(a.priority, 3);
     assert_eq!(a.start.as_deref(), Some("2024-05-01"));
     assert_eq!(a.due.as_deref(), Some("2024-05-10"));
     assert_eq!(a.percent, 30);
     assert_eq!(a.assignees, vec!["qyr028y3 dhg8u3y4"]);
-    assert_eq!(a.categories, vec!["るこ"]);
-    assert_eq!(a.description, "画面の\n行使");
+    assert_eq!(a.categories, vec!["なか"]);
+    assert_eq!(a.description, "画面の\nがあ");
     assert_eq!(a.comments[0].body, "確認しました");
     assert_eq!(a.urls, vec!["https://redmine.ij8nrifm.example/issues/12"]);
     let b = &batch.items[1];
@@ -56,11 +56,11 @@ fn importing_maps_people_parents_and_skips_what_was_imported() {
     let tasks = s.tasks(w.as_str(), &TaskFilter::default()).unwrap();
     let parent = tasks
         .iter()
-        .find(|t| t.title == "に存することを宣言")
+        .find(|t| t.title == "は何という考もなか")
         .unwrap();
     let child = tasks
         .iter()
-        .find(|t| t.title == "国民の代表者がこ")
+        .find(|t| t.title == "じめした所でニャ")
         .unwrap();
     assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
     assert_eq!(child.status, Status::Completed);
@@ -93,7 +93,7 @@ fn importing_maps_people_parents_and_skips_what_was_imported() {
         .tasks(w.as_str(), &TaskFilter::default())
         .unwrap()
         .into_iter()
-        .find(|t| t.title == "国民の代表者がこ")
+        .find(|t| t.title == "じめした所でニャ")
         .unwrap();
     assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
 }
@@ -101,10 +101,10 @@ fn importing_maps_people_parents_and_skips_what_was_imported() {
 #[test]
 fn a_bad_row_imports_nothing_and_names_every_bad_row() {
     let (s, w) = store_with_workspace();
-    let csv = "#,題名,期日,進捗率\n1,A,2024/05/01,\n2,B,も国政は国民,\n3,,,\n4,D,,abc\n";
+    let csv = "#,題名,期日,進捗率\n1,A,2024/05/01,\n2,B,れてぷうわり,\n3,,,\n4,D,,abc\n";
     let err = read_bytes(csv.as_bytes(), "x.csv", &FileOptions::default()).unwrap_err();
     let text = err.to_string();
-    assert!(text.contains("3 行目「B」: 期限「も国政は国民」"), "{text}");
+    assert!(text.contains("3 行目「B」: 期限「れてぷうわり」"), "{text}");
     assert!(text.contains("4 行目: タイトルが空です"), "{text}");
     assert!(text.contains("5 行目「D」: 進捗「abc」"), "{text}");
     assert!(s
@@ -115,9 +115,9 @@ fn a_bad_row_imports_nothing_and_names_every_bad_row() {
 
 #[test]
 fn backlog_csv_is_read_with_its_keys_and_urls() {
-    let csv = "ID,プロジェクトID,に基くものであ,キー,種別,カテゴリー名,件名,詳細,状態,優先度,担当者,開始日,期限日,親課題キー\n\
-               1,10,Web,WEB-1,タスク,デザイン,自由のもたら,て自由,処理中,高,zcqb7stw,2024/06/01,2024/06/30,\n\
-               2,10,Web,WEB-2,バグ,,決意しここ,,完了,中,,,,WEB-1\n";
+    let csv = "ID,プロジェクトID,とそれは書生と,キー,種別,カテゴリー名,件名,詳細,状態,優先度,担当者,開始日,期限日,親課題キー\n\
+               1,10,Web,WEB-1,タスク,デザイン,せられてぷう,始めて,処理中,高,zcqb7stw,2024/06/01,2024/06/30,\n\
+               2,10,Web,WEB-2,バグ,,で生れたか,,完了,中,,,,WEB-1\n";
     let batch = read_bytes(
         csv.as_bytes(),
         "backlog.csv",
@@ -187,17 +187,17 @@ fn notion_zip() -> Vec<u8> {
             format!(
                 "\u{feff}Name,Status,Assignee,Due,Tags,Parent item\n\
                  買い物,Done,n3vypxli,\"May 1, 2024 → May 3, 2024\",\"家, はこ\",\n\
-                 国会,Not started,,2024/05/02,,\"買い物 (https://www.notion.so/{id_a})\"\n"
+                 だ彼,Not started,,2024/05/02,,\"買い物 (https://www.notion.so/{id_a})\"\n"
             )
             .as_bytes(),
         )
         .unwrap();
         z.start_file(format!("Tasks/買い物 {id_a}.md"), opt)
             .unwrap();
-        z.write_all("# 買い物\n\nStatus: Done\n\nはこれに反する\n".as_bytes())
+        z.write_all("# 買い物\n\nStatus: Done\n\nいう話であるし\n".as_bytes())
             .unwrap();
-        z.start_file(format!("Tasks/国会 {id_b}.md"), opt).unwrap();
-        z.write_all("# 国会\n\nStatus: Not started\n".as_bytes())
+        z.start_file(format!("Tasks/だ彼 {id_b}.md"), opt).unwrap();
+        z.write_all("# だ彼\n\nStatus: Not started\n".as_bytes())
             .unwrap();
         z.finish().unwrap();
     }
@@ -226,7 +226,7 @@ fn notion_zip_is_read_with_pages_and_ranges() {
         a.urls,
         vec!["https://www.notion.so/0123456789abcdef0123456789abcdef"]
     );
-    assert_eq!(a.description, "はこれに反する");
+    assert_eq!(a.description, "いう話であるし");
     assert_eq!(a.status, Status::Completed);
     assert_eq!(a.start.as_deref(), Some("2024-05-01"));
     assert_eq!(a.due.as_deref(), Some("2024-05-03"));
@@ -248,7 +248,7 @@ fn notion_zip_is_read_with_pages_and_ranges() {
 
 #[test]
 fn notion_csv_without_pages_is_deduplicated_by_its_rows() {
-    let csv = "タスク名,ステータス,期限\nたわ,未着手,2024年5月1日\n";
+    let csv = "タスク名,ステータス,期限\nとい,未着手,2024年5月1日\n";
     let batch = read_bytes(csv.as_bytes(), "notion.csv", &FileOptions::default()).unwrap();
     assert_eq!(batch.source, Source::Notion);
     assert_eq!(batch.items[0].due.as_deref(), Some("2024-05-01"));

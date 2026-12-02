@@ -524,6 +524,8 @@ impl Setting {
 }
 
 pub(crate) const FLOAT_GAP: Pixels = px(8.);
+pub(crate) const FLOAT_CORNER: Pixels = px(16.);
+const CARD_LINE: Pixels = gpui_kit::px(1.);
 
 pub(crate) fn floating_card(fill: Hsla, edges: [Pixels; 4], cx: &App) -> Div {
     let [top, right, bottom, left] = edges;
@@ -533,7 +535,7 @@ pub(crate) fn floating_card(fill: Hsla, edges: [Pixels; 4], cx: &App) -> Div {
         .right(right)
         .bottom(bottom)
         .left(left)
-        .rounded(px(16.))
+        .rounded(FLOAT_CORNER)
         .border_1()
         .border_color(feel::rim(cx))
         .bg(fill)
@@ -541,6 +543,31 @@ pub(crate) fn floating_card(fill: Hsla, edges: [Pixels; 4], cx: &App) -> Div {
             Some(shadow) => d.shadow(shadow),
             None => d.elevate(Elevation::Low, cx),
         })
+}
+
+pub(crate) fn floating_clip(edges: [Pixels; 4], under_bar: bool, content: impl IntoElement) -> Div {
+    let [top, right, bottom, left] = edges;
+    let top = if under_bar { top } else { top + CARD_LINE };
+    let (right, bottom, left) = (right + CARD_LINE, bottom + CARD_LINE, left + CARD_LINE);
+    let corner = FLOAT_CORNER - CARD_LINE;
+    div()
+        .absolute()
+        .top(top)
+        .right(right)
+        .bottom(bottom)
+        .left(left)
+        .overflow_hidden()
+        .rounded_b(corner)
+        .when(!under_bar, |d| d.rounded_t(corner))
+        .child(
+            div()
+                .absolute()
+                .top(-top)
+                .right(-right)
+                .bottom(-bottom)
+                .left(-left)
+                .child(content),
+        )
 }
 
 fn page_bottom(cx: &App) -> Pixels {
@@ -1211,7 +1238,9 @@ fn appear(ms: u64) -> Animation {
     Animation::new(std::time::Duration::from_millis(ms)).with_easing(ease_out_quint())
 }
 
-const DIALOG_CLOSE_MS: u64 = 150;
+const DIALOG_OPEN: std::time::Duration = std::time::Duration::from_millis(200);
+const DIALOG_CLOSE: std::time::Duration = std::time::Duration::from_millis(150);
+const SUB_OPEN: std::time::Duration = std::time::Duration::from_millis(140);
 
 const PANEL_MOTION_MS: u64 = 200;
 
@@ -10123,73 +10152,120 @@ impl MainView {
         self.render_modal_of(&modal, cx)
     }
 
-    fn tick_dialog_motion(&mut self, window: &mut Window, cx: &App) {
-        use std::time::Duration;
-        const OPEN: Duration = Duration::from_millis(200);
-        const CLOSE: Duration = Duration::from_millis(DIALOG_CLOSE_MS);
+    fn tick_dialog_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::motion::Shown;
         let shown = (self.modal != Modal::None || self.pane_overlay.is_some())
             .then(|| (self.modal.clone(), self.pane_overlay));
         let now = cx.background_executor().now();
         self.motion_now = now;
+        for clock in [
+            self.modal_opened.as_mut(),
+            self.modal_closing.as_mut().map(|(c, ..)| c),
+            self.sub_opened.as_mut(),
+            self.sub_closing.as_mut().map(|(c, _)| c),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            clock.tick(now);
+        }
         match (self.modal_seen.take(), &shown) {
             (None, Some(_)) => {
-                self.modal_opened = Some(now);
+                self.modal_opened = Some(Shown::start(now));
                 self.modal_closing = None;
             }
             (Some((modal, overlay)), None) => {
                 self.modal_opened = None;
-                self.modal_closing = Some((now, modal, overlay));
+                self.modal_closing = Some((Shown::start(now), modal, overlay));
             }
             _ => {}
         }
         self.modal_seen = shown;
         match (self.sub_seen.take(), self.sub_modal) {
             (Some(last), None) if self.modal != Modal::None => {
-                self.sub_closing = Some((now, last));
+                self.sub_opened = None;
+                self.sub_closing = Some((Shown::start(now), last));
             }
-            (_, Some(_)) => self.sub_closing = None,
+            (last, Some(sub)) => {
+                self.sub_closing = None;
+                if last != Some(sub) {
+                    self.sub_opened = Some(Shown::start(now));
+                }
+            }
             _ => {}
         }
         self.sub_seen = self.sub_modal;
         if self.modal == Modal::None {
+            self.sub_opened = None;
             self.sub_closing = None;
         }
         self.dialog_t.set(1.);
         if !self.motion {
+            self.modal_opened = None;
             self.modal_closing = None;
+            self.sub_opened = None;
             self.sub_closing = None;
             return;
         }
-        if let Some((at, _)) = self.sub_closing {
-            if now.duration_since(at) >= CLOSE {
-                self.sub_closing = None;
-            } else {
-                window.request_animation_frame();
-            }
+        if self.sub_opened.is_some_and(|c| c.progress(SUB_OPEN) >= 1.) {
+            self.sub_opened = None;
         }
-        if let Some(at) = self.modal_opened {
-            let progress = now.duration_since(at).as_secs_f32() / OPEN.as_secs_f32();
+        if self
+            .sub_closing
+            .is_some_and(|(c, _)| c.progress(DIALOG_CLOSE) >= 1.)
+        {
+            self.sub_closing = None;
+        }
+        if let Some(clock) = self.modal_opened {
+            let progress = clock.progress(DIALOG_OPEN);
             if progress < 1. {
                 self.dialog_t.set(ease_out_quint()(progress));
-                window.request_animation_frame();
-            }
-        }
-        if let Some((at, ..)) = &self.modal_closing {
-            if now.duration_since(*at) >= CLOSE {
-                self.modal_closing = None;
             } else {
-                window.request_animation_frame();
+                self.modal_opened = None;
             }
         }
+        if self
+            .modal_closing
+            .as_ref()
+            .is_some_and(|(c, ..)| c.progress(DIALOG_CLOSE) >= 1.)
+        {
+            self.modal_closing = None;
+        }
+        if self.dialog_moving() {
+            self.ask_motion_frame(window, cx);
+        }
+    }
+
+    pub(crate) fn dialog_moving(&self) -> bool {
+        self.modal_opened.is_some()
+            || self.modal_closing.is_some()
+            || self.sub_opened.is_some()
+            || self.sub_closing.is_some()
+    }
+
+    fn ask_motion_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.motion_frame_asked, true) {
+            return;
+        }
+        let view = cx.entity().downgrade();
+        window.on_next_frame(move |_, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.motion_frame_asked = false;
+                this.motion_frame = true;
+                cx.notify();
+            });
+        });
     }
 
     fn sub_shown(&self) -> Option<(SubModal, f32)> {
         if let Some(sub) = self.sub_modal {
-            return Some((sub, 1.));
+            let fade = self
+                .sub_opened
+                .map_or(1., |c| ease_out_quint()(c.progress(SUB_OPEN)));
+            return Some((sub, fade));
         }
-        let (at, sub) = self.sub_closing?;
-        let elapsed = self.motion_now.saturating_duration_since(at);
-        let progress = elapsed.as_millis() as f32 / DIALOG_CLOSE_MS as f32;
+        let (clock, sub) = self.sub_closing?;
+        let progress = clock.progress(DIALOG_CLOSE);
         (progress < 1.).then(|| (sub, 1. - ease_out_quint()(progress)))
     }
 
@@ -10209,16 +10285,14 @@ impl MainView {
                         .test_support(),
                 )
                 .into_any_element(),
-            _ => over
-                .with_animation("sub-modal-in", appear(140), |d, t| d.opacity(t))
-                .into_any_element(),
+            Some((_, fade)) if fade < 1. => over.opacity(fade).into_any_element(),
+            _ => over.into_any_element(),
         }
     }
 
     fn render_closing_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (at, modal, overlay) = self.modal_closing.clone()?;
-        let elapsed = self.motion_now.saturating_duration_since(at);
-        let progress = (elapsed.as_millis() as f32 / DIALOG_CLOSE_MS as f32).min(1.);
+        let (clock, modal, overlay) = self.modal_closing.clone()?;
+        let progress = clock.progress(DIALOG_CLOSE);
         let open = self.dialog_t.replace(1. - ease_out_quint()(progress));
         let dialog = match overlay {
             Some(overlay) => Some(self.pane_overlay_dialog(overlay, cx)),
@@ -12208,6 +12282,21 @@ impl Render for MainView {
                                                 self.render_task_pane(cx)
                                             }
                                             (None, None) => own,
+                                        };
+                                        let framed = self.bot_pane.is_some()
+                                            || self.chats_pane.is_some()
+                                            || self.task_pane;
+                                        let own = if framed
+                                            && crate::theme::floating(cx)
+                                            && self.layout.panes().len() == 1
+                                        {
+                                            div()
+                                                .size_full()
+                                                .pt(FLOAT_GAP / 2. + CARD_LINE)
+                                                .child(own)
+                                                .into_any_element()
+                                        } else {
+                                            own
                                         };
                                         self.render_panes(own, area, cx)
                                     }),

@@ -375,10 +375,10 @@ mod tests {
     #[test]
     fn refs_open_the_task_that_has_them() {
         let tasks = index(&[
-            ("T1", "ha5ppzohjmvae9xd PR #5937（perf: 子孫のた）", &[][..]),
+            ("T1", "ha5ppzohjmvae9xd PR #5937（perf: めて人間）", &[][..]),
             (
                 "T2",
-                "うと決意したわ",
+                "当時は何という",
                 &["https://github.com/v45vilpg/ha5ppzohjmvae9xd/issues/3851"],
             ),
             (
@@ -444,7 +444,7 @@ mod tests {
         );
         assert!(go("issue #5", &tasks, &talk).is_empty());
         add_talk(
-            "gh で https://github.com/v45vilpg/web/pull/9 く自覚する",
+            "gh で https://github.com/v45vilpg/web/pull/9 ャーニャー",
             &mut talk,
         );
         assert_eq!(

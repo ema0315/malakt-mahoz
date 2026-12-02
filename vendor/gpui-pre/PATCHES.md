@@ -1,6 +1,6 @@
 # gpui-pre（直したもの）
 
-crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 4 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 5 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -30,9 +30,17 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 4 か所だけを
 - `Window::redrawn_for_descendant` で、view が自分では描き直しを頼まれず、中の view の描き直しのためだけに描き直すのかを見られます。`part.rs` の `Parts::begin` が、そのときはほかの部分の前の絵を使います。
 - `crates/app/src/part.rs` の `a_changed_model_redraws_the_parts_that_read_it` が確かめます。
 
+角丸で中身を隠す要素（`.rounded(..)` と `.overflow_hidden()` の両方を付けたもの）が、子の面を角丸で切り抜くようにしました（`rounded-clip.patch`）。
+
+- 元の gpui の切り抜き（content mask）は四角だけで、角丸の枠の中に置いた子が背景を塗ると、角丸の外まで四角くはみ出していました（浮かせたパネルの角に、ターミナル・ペインの選択・タスクの詳細の背景が四角く出ていた）。
+- `Style::rounded_clip` が、枠の内側と、枠の内側に残る角の丸みを返します。`Interactivity::paint` が、それを `Window::with_clip` で積みます。
+- `Window::paint_quad` と `Window::paint_image` は、積んだ角丸の角を埋める面と画像を、その角の丸みで描きます（角の外まで出ていれば、出た辺を枠の内側まで縮めます。隠れる辺に線のある面は変えません）。
+- `Window::paint_drop_shadows` は、ぼかしが角丸の角にかかる影の形を、ぼかしの幅だけ枠の内側へ寄せます（タスクの詳細の影が、浮かせたパネルの角の外と縁の線にかかっていた）。文字とアイコンは変えません。
+- アプリの `crates/app/src/render.rs` の `floating_clip` が使い、`crates/app/tests/ui.rs` の `floating_panes_cut_their_content_to_the_round_card_corner` が確かめます。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-pre` をこのフォルダーに写し直す（`examples`、`tests`、`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。`resources` は必ず入れる（Windows のビルドが `resources/windows/gpui.rc` を読む。`crates/app/tests/vendor.rs` が確かめる）。`Cargo.toml` の `[[example]]` と `[[test]]` の表は消す。
-2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
-3. 直した差分で、4 つの `.patch` を作り直す。
+2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+3. 直した差分で、5 つの `.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。

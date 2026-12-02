@@ -302,7 +302,7 @@ mod tests {
 
     fn setup() -> (Store, Workspace) {
         let mut s = Store::open_in_memory().unwrap();
-        let ws = s.create_workspace(None, "の安全と生存").unwrap();
+        let ws = s.create_workspace(None, "族であったそ").unwrap();
         (s, ws)
     }
 
@@ -312,16 +312,16 @@ mod tests {
         let d = s.task_defaults(&ws.id).unwrap();
         assert!(!d.has_any());
         assert_eq!(d.workspace_id, ws.id);
-        let draft = s.draft_for(Some(&ws.id), "権力は国民").unwrap();
+        let draft = s.draft_for(Some(&ws.id), "たしかもあ").unwrap();
         assert_eq!(
             draft,
             TaskDraft {
-                title: "権力は国民".into(),
+                title: "たしかもあ".into(),
                 ..Default::default()
             }
         );
         assert_eq!(s.draft_for(None, "メモ").unwrap().title, "メモ");
-        assert!(matches!(s.task_defaults("ない"), Err(Error::NotFound(_))));
+        assert!(matches!(s.task_defaults("に載"), Err(Error::NotFound(_))));
     }
 
     #[test]
@@ -337,22 +337,22 @@ mod tests {
                 },
                 due_time: "18:00".into(),
                 priority: Some(1),
-                categories: vec![" 権力 ".into(), "権力".into(), "".into()],
-                description: "\r\n## は正\r\n\r\n## 普遍\r\n".into(),
+                categories: vec![" たし ".into(), "たし".into(), "".into()],
+                description: "\r\n## ニャ\r\n\r\n## いた\r\n".into(),
                 link_workspace_ids: vec![ws.id.clone()],
             })
             .unwrap();
         assert_eq!(saved.assignee_ids, [phj6yuzl.id.clone()]);
-        assert_eq!(saved.categories, ["権力"]);
-        assert_eq!(saved.description, "## は正\n\n## 普遍");
+        assert_eq!(saved.categories, ["たし"]);
+        assert_eq!(saved.description, "## ニャ\n\n## いた");
         assert!(saved.link_workspace_ids.is_empty());
-        let draft = s.draft_for(Some(&ws.id), "権力は国民").unwrap();
+        let draft = s.draft_for(Some(&ws.id), "たしかもあ").unwrap();
         assert_eq!(draft.due.as_deref(), Some("2026-12-20 18:00"));
         assert_eq!(draft.priority, 1);
         let task = s.create_task(Some(&ws.id), &draft).unwrap();
         assert_eq!(task.assignee_ids, [phj6yuzl.id.clone()]);
-        assert_eq!(task.categories, ["権力"]);
-        assert_eq!(task.description, "## は正\n\n## 普遍");
+        assert_eq!(task.categories, ["たし"]);
+        assert_eq!(task.description, "## ニャ\n\n## いた");
         assert_eq!(task.status, Status::NeedsAction);
         s.set_task_defaults(&TaskDefaults {
             workspace_id: ws.id.clone(),
@@ -373,15 +373,15 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        assert_eq!(s.draft_for(Some(&child.id), "子孫").unwrap().due, None);
+        assert_eq!(s.draft_for(Some(&child.id), "えて").unwrap().due, None);
         s.set_workspace_date(&ws.id, Some("2027-01-03")).unwrap();
         assert_eq!(
-            s.draft_for(Some(&child.id), "子孫").unwrap().due.as_deref(),
+            s.draft_for(Some(&child.id), "えて").unwrap().due.as_deref(),
             Some("2026-12-27")
         );
         s.set_workspace_date(&child.id, Some("2026-03-01")).unwrap();
         assert_eq!(
-            s.draft_for(Some(&child.id), "子孫").unwrap().due.as_deref(),
+            s.draft_for(Some(&child.id), "えて").unwrap().due.as_deref(),
             Some("2026-02-22")
         );
         s.set_workspace_date(&child.id, None).unwrap();
@@ -391,7 +391,7 @@ mod tests {
             Err(Error::Invalid(_))
         ));
         assert!(matches!(
-            s.set_workspace_date("ない", None),
+            s.set_workspace_date("に載", None),
             Err(Error::NotFound(_))
         ));
     }
@@ -429,7 +429,7 @@ mod tests {
             );
         }
         assert!(matches!(
-            s.set_task_defaults(&with(&|d| d.assignee_ids = vec!["ない".into()])),
+            s.set_task_defaults(&with(&|d| d.assignee_ids = vec!["に載".into()])),
             Err(Error::NotFound(_))
         ));
         let ok = s
@@ -445,7 +445,7 @@ mod tests {
     #[test]
     fn removed_people_and_workspaces_drop_out() {
         let (mut s, ws) = setup();
-        let other = s.create_workspace(None, "会に").unwrap();
+        let other = s.create_workspace(None, "かも").unwrap();
         let phj6yuzl = s.create_person("zcqb7stw", false).unwrap();
         s.set_task_defaults(&TaskDefaults {
             workspace_id: ws.id.clone(),

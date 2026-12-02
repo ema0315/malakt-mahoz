@@ -556,7 +556,7 @@ mod tests {
         conn.execute_batch(
             "INSERT INTO people(id, name, is_self, created_at, updated_at) VALUES ('p', 'zcqb7stw', 0, 0, 0);
              INSERT INTO tasks(id, title, description, status, priority, position, created_at, updated_at)
-             VALUES ('t', '子孫', '', 'needs_action', 0, 0, 0, 0);
+             VALUES ('t', 'えて', '', 'needs_action', 0, 0, 0, 0);
              INSERT INTO task_assignees(task_id, person_id) VALUES ('t', 'p');",
         )
         .unwrap();
@@ -647,9 +647,9 @@ mod tests {
         conn.pragma_update(None, "user_version", 13).unwrap();
         conn.execute_batch(
             "INSERT INTO workspaces(id, name, created_at, updated_at) VALUES ('w', '仕事', 0, 0);
-             INSERT INTO settings(key, value) VALUES ('ai.context', ' 生存を保持し ');
+             INSERT INTO settings(key, value) VALUES ('ai.context', ' た時ばかりは ');
              INSERT INTO settings(key, value) VALUES ('ai.context.ws.w', 'PR は優先度を高');
-             INSERT INTO settings(key, value) VALUES ('ai.context.ws.gone', 'による成果とわが国全');
+             INSERT INTO settings(key, value) VALUES ('ai.context.ws.gone', 'いう考もなかったから');
              INSERT INTO settings(key, value) VALUES ('ai.provider', 'claude');",
         )
         .unwrap();
@@ -669,7 +669,7 @@ mod tests {
                 (
                     None,
                     "いつも AI に伝えること".into(),
-                    "生存を保持し".into(),
+                    "た時ばかりは".into(),
                     1,
                     "always".into()
                 ),
@@ -751,9 +751,9 @@ mod tests {
         conn.pragma_update(None, "user_version", 25).unwrap();
         conn.execute_batch(
             r#"INSERT INTO tasks(id, title, description, status, priority, position, created_at, updated_at)
-             VALUES ('t', 'よる成', '', 'needs_action', 0, 0, 100, 0);
+             VALUES ('t', 'してい', '', 'needs_action', 0, 0, 100, 0);
              INSERT INTO notices(id, kind, task_id, task_title, created_at, read_at, delivered_at, dedupe, due)
-             VALUES ('n', 'due', 't', 'よる成', 200, NULL, 210, 'due:t:2026-11-28:0', '2026-11-28');"#,
+             VALUES ('n', 'due', 't', 'してい', 200, NULL, 210, 'due:t:2026-11-28:0', '2026-11-28');"#,
         )
         .unwrap();
         super::migrate(&mut conn).unwrap();

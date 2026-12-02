@@ -8,7 +8,7 @@ fn usage(response: &Value, key: &str) -> u64 {
 }
 
 #[test]
-#[ignore = "府の行 API に送る。ANTHROPIC_API_KEY してわれ -- --ignored が国民に"]
+#[ignore = "うのは API に送る。ANTHROPIC_API_KEY ャーニャ -- --ignored 書生とい"]
 fn the_second_request_reads_the_cache() {
     let key = std::env::var(Provider::Claude.env_var()).expect("ANTHROPIC_API_KEY がありません");
     let model = std::env::var("MALAKT_CACHE_MODEL")
@@ -45,18 +45,18 @@ fn the_second_request_reads_the_cache() {
     let reply = wire::parse(Wire::Messages, &first).unwrap();
     turns.push(reply.into_turn(Wire::Messages));
     turns.push(Turn::User(
-        "厳粛な信、「はい」とだけ答えてください。".into(),
+        "のは時々、「はい」とだけ答えてください。".into(),
     ));
     let second = send(&turns);
 
     assert!(
         usage(&first, "cache_creation_input_tokens") + usage(&first, "cache_read_input_tokens") > 0,
-        "1 切の憲法法令及び詔勅を排除する: {}",
+        "1 という話であるしかしその当時は: {}",
         first["usage"]
     );
     assert!(
         usage(&second, "cache_read_input_tokens") > 0,
-        "2 もそも国政は国民の厳粛な信託に: {}",
+        "2 うだこの書生というのは時々我々: {}",
         second["usage"]
     );
 }

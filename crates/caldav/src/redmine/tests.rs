@@ -24,9 +24,9 @@ const STATUSES: &[(u64, &str, bool)] = &[
     (6, "却下", true),
 ];
 const PRIORITIES: &[(u64, &str)] = &[
-    (1, "し人"),
+    (1, "てい"),
     (2, "通常"),
-    (3, "ため"),
+    (3, "て煮"),
     (4, "急いで"),
     (5, "今すぐ"),
 ];
@@ -146,8 +146,8 @@ impl Transport for Fake {
             ("GET", ["projects.json"]) => {
                 let all = vec![
                     json!({"id": 1, "name": "イベント", "identifier": "event", "status": 1}),
-                    json!({"id": 2, "name": "の協", "identifier": "desk", "status": 1, "parent": {"id": 1, "name": "イベント"}}),
-                    json!({"id": 3, "name": "に存", "identifier": "old", "status": 5}),
+                    json!({"id": 2, "name": "こで", "identifier": "desk", "status": 1, "parent": {"id": 1, "name": "イベント"}}),
+                    json!({"id": 3, "name": "獰悪", "identifier": "old", "status": 5}),
                 ];
                 Ok((200, Self::page(path, "projects", all)))
             }
@@ -233,41 +233,41 @@ fn issues_come_in_as_tasks() {
     let mut f = Fake::new();
     let a = f.add(
         1,
-        "ために諸国民と",
+        "て煮て食うとい",
         json!({"status_id": 2, "priority_id": 4, "due_date": "2026-12-01", "start_date": "2026-11-20",
-               "assigned_to_id": 7, "done_ratio": 30, "estimated_hours": 1.5, "description": "わが\r\n100 人\r\n"}),
+               "assigned_to_id": 7, "done_ratio": 30, "estimated_hours": 1.5, "description": "は書\r\n100 人\r\n"}),
     );
     f.add(
         1,
-        "めに諸国民と",
+        "煮て食うとい",
         json!({"status_id": 6, "priority_id": 1, "parent_issue_id": a}),
     );
-    f.add(1, "崇高な理想", json!({"status_id": 5, "priority_id": 3}));
-    f.add(2, "ものであ", json!({}));
+    f.add(1, "かもあとで", json!({"status_id": 5, "priority_id": 3}));
+    f.add(2, "いていた", json!({}));
     let mut server = bridge(f);
     let mut app = app();
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(app.tasks.len(), 3);
-    let (_, venue) = app.task("ために諸国民と");
+    let (_, venue) = app.task("て煮て食うとい");
     assert_eq!(venue.status, "IN-PROCESS");
     assert_eq!(venue.priority, 1);
     assert_eq!(venue.due.as_deref(), Some("2026-12-01"));
     assert_eq!(venue.start.as_deref(), Some("2026-11-20"));
     assert_eq!(venue.percent, 30);
     assert_eq!(venue.estimate.as_deref(), Some("PT1H30M"));
-    assert_eq!(venue.body, "わが\n100 人");
+    assert_eq!(venue.body, "は書\n100 人");
     assert_eq!(venue.attendees[0].uri, "urn:redmine:user:7");
     assert_eq!(venue.attendees[0].name, "zcqb7stw");
     assert_eq!(
         venue.url.as_deref(),
         Some(format!("https://redmine.ij8nrifm.example/issues/{a}").as_str())
     );
-    let (_, flyer) = app.task("めに諸国民と");
+    let (_, flyer) = app.task("煮て食うとい");
     assert_eq!(flyer.status, "CANCELLED");
     assert_eq!(flyer.priority, 9);
     assert_eq!(flyer.parent.as_deref(), Some(a.to_string().as_str()));
-    let (_, list) = app.task("崇高な理想");
+    let (_, list) = app.task("かもあとで");
     assert_eq!(list.status, "COMPLETED");
     assert_eq!(list.priority, 2);
     let item = app.items.iter().find(|i| i.uid == a.to_string()).unwrap();
@@ -277,31 +277,31 @@ fn issues_come_in_as_tasks() {
 #[test]
 fn local_changes_go_to_redmine_and_finer_values_stay() {
     let mut f = Fake::new();
-    let a = f.add(1, "ために諸国民と", json!({"due_date": "2026-12-01"}));
+    let a = f.add(1, "て煮て食うとい", json!({"due_date": "2026-12-01"}));
     let mut server = bridge(f);
     let mut app = app();
     app.sync(&mut server);
     {
-        let (_, t) = app.task("ために諸国民と");
-        t.summary = "信義に信頼して".into();
+        let (_, t) = app.task("て煮て食うとい");
+        t.summary = "食うという話で".into();
         t.status = "COMPLETED".into();
         t.due = Some("2026-12-03 18:00".into());
         t.estimate = Some("P1D".into());
-        t.categories = vec!["権力".into()];
+        t.categories = vec!["たし".into()];
         t.priority = 2;
     }
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     let issue = fake(&mut server).issues[&a].clone();
-    assert_eq!(issue["subject"], json!("信義に信頼して"));
+    assert_eq!(issue["subject"], json!("食うという話で"));
     assert_eq!(issue["status"]["name"], json!("終了"));
     assert_eq!(issue["due_date"], json!("2026-12-03"));
     assert_eq!(issue["estimated_hours"], json!(24.0));
-    assert_eq!(issue["priority"]["name"], json!("ため"));
-    let (_, t) = app.task("信義に信頼して");
+    assert_eq!(issue["priority"]["name"], json!("て煮"));
+    let (_, t) = app.task("食うという話で");
     assert_eq!(t.due.as_deref(), Some("2026-12-03 18:00"));
     assert_eq!(t.estimate.as_deref(), Some("P1D"));
-    assert_eq!(t.categories, vec!["権力"]);
+    assert_eq!(t.categories, vec!["たし"]);
     let put = fake(&mut server)
         .bodies
         .iter()
@@ -333,12 +333,12 @@ fn local_changes_go_to_redmine_and_finer_values_stay() {
 #[test]
 fn new_tasks_become_issues_and_deleted_tasks_stay_in_redmine() {
     let mut f = Fake::new();
-    let old = f.add(1, "ないやうにす", json!({}));
+    let old = f.add(1, "当時は何とい", json!({}));
     let mut server = bridge(f);
     let mut app = app();
     app.sync(&mut server);
-    let parent = app.add("生存を保持しよ");
-    let child = app.add("らす恵沢を確保");
+    let parent = app.add("で生れたかとん");
+    let child = app.add("とで聞くとそれ");
     let parent_uid = format!("uid-{parent}");
     {
         let t = app.tasks.get_mut(&child).unwrap();
@@ -346,7 +346,7 @@ fn new_tasks_become_issues_and_deleted_tasks_stay_in_redmine() {
         t.status = "IN-PROCESS".into();
         t.due = Some("2026-12-05".into());
     }
-    let (old_key, _) = app.task("ないやうにす");
+    let (old_key, _) = app.task("当時は何とい");
     app.tasks.remove(&old_key);
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -354,16 +354,16 @@ fn new_tasks_become_issues_and_deleted_tasks_stay_in_redmine() {
     assert!(issues.contains_key(&old));
     let made = issues
         .values()
-        .find(|i| i["subject"] == json!("生存を保持しよ"))
+        .find(|i| i["subject"] == json!("で生れたかとん"))
         .unwrap();
     let kid = issues
         .values()
-        .find(|i| i["subject"] == json!("らす恵沢を確保"))
+        .find(|i| i["subject"] == json!("とで聞くとそれ"))
         .unwrap();
     assert_eq!(kid["parent"]["id"], made["id"]);
     assert_eq!(kid["status"]["name"], json!("進行中"));
     assert_eq!(kid["due_date"], json!("2026-12-05"));
-    let (_, t) = app.task("生存を保持しよ");
+    let (_, t) = app.task("で生れたかとん");
     assert_eq!(t.priority, 0);
     assert_eq!(
         t.url.as_deref(),
@@ -371,13 +371,13 @@ fn new_tasks_become_issues_and_deleted_tasks_stay_in_redmine() {
     );
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    assert!(!app.tasks.values().any(|t| t.summary == "ないやうにす"));
+    assert!(!app.tasks.values().any(|t| t.summary == "当時は何とい"));
 }
 
 #[test]
 fn one_assignee_goes_to_redmine_and_the_rest_stay_here() {
     let mut f = Fake::new();
-    let a = f.add(1, "ために諸国民と", json!({}));
+    let a = f.add(1, "て煮て食うとい", json!({}));
     let mut server = bridge(f);
     let mut app = app();
     app.sync(&mut server);
@@ -388,18 +388,18 @@ fn one_assignee_goes_to_redmine_and_the_rest_stay_here() {
         done: false,
     };
     {
-        let (_, t) = app.task("ために諸国民と");
+        let (_, t) = app.task("て煮て食うとい");
         t.attendees = vec![
             person("urn:redmine:user:8", "mjqq5dfm"),
             person("urn:redmine:user:7", "zcqb7stw"),
-            person("mailto:guest@ij8nrifm.example", "による"),
+            person("mailto:guest@ij8nrifm.example", "でも薄"),
         ];
         t.settle();
     }
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(fake(&mut server).issues[&a]["assigned_to"]["id"], json!(7));
-    let (_, t) = app.task("ために諸国民と");
+    let (_, t) = app.task("て煮て食うとい");
     let uris: Vec<&str> = t.attendees.iter().map(|a| a.uri.as_str()).collect();
     assert_eq!(
         uris,
@@ -419,7 +419,7 @@ fn one_assignee_goes_to_redmine_and_the_rest_stay_here() {
     fake(&mut server).issues.get_mut(&a).unwrap()["updated_on"] = json!("2026-11-29T00:00:00Z");
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    let (_, t) = app.task("ために諸国民と");
+    let (_, t) = app.task("て煮て食うとい");
     let uris: Vec<&str> = t.attendees.iter().map(|a| a.uri.as_str()).collect();
     assert_eq!(
         uris,
@@ -430,17 +430,17 @@ fn one_assignee_goes_to_redmine_and_the_rest_stay_here() {
 #[test]
 fn redmine_changes_come_in() {
     let mut f = Fake::new();
-    let a = f.add(1, "ために諸国民と", json!({}));
+    let a = f.add(1, "て煮て食うとい", json!({}));
     let mut server = bridge(f);
     let mut app = app();
     app.sync(&mut server);
     let issue = fake(&mut server).issues.get_mut(&a).unwrap();
-    issue["subject"] = json!("信義に信頼して");
+    issue["subject"] = json!("食うという話で");
     issue["status"] = json!({"id": 3, "name": "解決", "is_closed": false});
     issue["updated_on"] = json!("2026-11-29T00:00:00Z");
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    let (_, t) = app.task("信義に信頼して");
+    let (_, t) = app.task("食うという話で");
     assert_eq!(t.status, "IN-PROCESS");
     fake(&mut server).issues.get_mut(&a).unwrap()["project"] = json!({"id": 2});
     app.sync(&mut server);
@@ -450,17 +450,17 @@ fn redmine_changes_come_in() {
 #[test]
 fn refused_writes_say_why() {
     let mut f = Fake::new();
-    f.add(1, "ために諸国民と", json!({}));
+    f.add(1, "て煮て食うとい", json!({}));
     let mut server = bridge(f);
     let mut app = app();
     app.sync(&mut server);
-    app.task("ために諸国民と").1.status = "COMPLETED".into();
-    fake(&mut server).refuse = Some((422, json!({"errors": ["国民に存することを宣言し"]})));
+    app.task("て煮て食うとい").1.status = "COMPLETED".into();
+    fake(&mut server).refuse = Some((422, json!({"errors": ["薄暗いじめじめした所でニ"]})));
     let out = app.sync(&mut server);
     assert!(
         out.errors
             .iter()
-            .any(|e| e.contains("Redmine が受け付けませんでした。国民に存することを宣言し")),
+            .any(|e| e.contains("Redmine が受け付けませんでした。薄暗いじめじめした所でニ")),
         "{:?}",
         out.errors
     );
@@ -485,8 +485,8 @@ fn projects_are_found_with_the_key() {
         names,
         [
             ("1/", "イベント", false),
-            ("2/", "イベント » の協", false),
-            ("3/", "に存", true)
+            ("2/", "イベント » こで", false),
+            ("3/", "獰悪", true)
         ]
     );
 }
@@ -524,8 +524,8 @@ fn durations_and_urls() {
 #[test]
 fn an_issue_moved_to_another_workspace_is_deleted_and_one_issue_can_be_read_alone() {
     let mut f = Fake::new();
-    let a = f.add(1, "国政は", json!({}));
-    let b = f.add(1, "国民の厳粛な信託", json!({}));
+    let a = f.add(1, "のは時", json!({}));
+    let b = f.add(1, "猫である名前はま", json!({}));
     let mut server = bridge(f);
     let mut app = app();
     app.sync(&mut server);
@@ -533,8 +533,8 @@ fn an_issue_moved_to_another_workspace_is_deleted_and_one_issue_can_be_read_alon
         .unwrap()
         .unwrap();
     assert_eq!(got.href, format!("1/{b}"));
-    assert!(got.ics.contains("SUMMARY:国民の厳粛な信託"), "{}", got.ics);
-    let key = app.task("国政は").0;
+    assert!(got.ics.contains("SUMMARY:猫である名前はま"), "{}", got.ics);
+    let key = app.task("のは時").0;
     app.tasks.remove(&key);
     app.moved.insert(key);
     let out = app.sync(&mut server);
@@ -546,12 +546,12 @@ fn an_issue_moved_to_another_workspace_is_deleted_and_one_issue_can_be_read_alon
 #[test]
 fn a_start_date_and_a_cancel_go_to_redmine() {
     let mut f = Fake::new();
-    let a = f.add(1, "国政は", json!({}));
+    let a = f.add(1, "のは時", json!({}));
     let mut server = bridge(f);
     let mut app = app();
     app.sync(&mut server);
     {
-        let (_, t) = app.task("国政は");
+        let (_, t) = app.task("のは時");
         t.status = "CANCELLED".into();
         t.start = Some("2026-12-01".into());
     }
@@ -560,7 +560,7 @@ fn a_start_date_and_a_cancel_go_to_redmine() {
     let issue = &fake(&mut server).issues[&a];
     assert_eq!(issue["status"]["name"], json!("却下"));
     assert_eq!(issue["start_date"], json!("2026-12-01"));
-    let (_, t) = app.task("国政は");
+    let (_, t) = app.task("のは時");
     assert_eq!(t.status, "CANCELLED");
     assert_eq!(t.start.as_deref(), Some("2026-12-01"));
 }

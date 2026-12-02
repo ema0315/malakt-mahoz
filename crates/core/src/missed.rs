@@ -176,7 +176,7 @@ mod tests {
             .create_routine(None, None, "まとめ", Some(&rule), "2026-11-30 12:00")
             .unwrap();
         let patch = RoutinePatch {
-            prompt: Some("信頼してわれらの安全".into()),
+            prompt: Some("がつかぬ何でも薄暗い".into()),
             ..RoutinePatch::default()
         };
         s.update_routine(&r.id, &patch, "2026-11-30 12:00").unwrap();
@@ -202,7 +202,7 @@ mod tests {
             .unwrap();
         assert!(s.claim_routine("2026-12-05 12:00").unwrap().is_none());
         let patch = RoutinePatch {
-            prompt: Some("を維持し".into()),
+            prompt: Some("ある吾輩".into()),
             ..RoutinePatch::default()
         };
         s.update_routine(&r.id, &patch, "2026-12-05 12:00").unwrap();

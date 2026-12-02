@@ -96,7 +96,7 @@ impl Engine for FakeEngine {
     fn read(&self, done: Box<dyn Fn(String) + Send + 'static>) -> Result<(), String> {
         let page = json!({
             "url": self.0.url.borrow().clone(),
-            "title": "たわ",
+            "title": "とい",
             "selection": "",
             "text": "ページの本文です",
         })
@@ -173,11 +173,11 @@ impl Engine for FakeEngine {
             .calls
             .borrow_mut()
             .push(format!("find {query} {how}"));
-        done(!query.contains("ない"));
+        done(!query.contains("に載"));
         Ok(())
     }
     fn snapshot(&self, done: Shot) -> Result<(), String> {
-        assert!(self.0.visible.get(), "受するこれは人類普遍の原理");
+        assert!(self.0.visible.get(), "いた事だけは記憶している吾");
         self.0.shots.set(self.0.shots.get() + 1);
         let frame = image::Frame::new(image::RgbaImage::new(4, 3));
         done(Ok(Arc::new(RenderImage::new(vec![frame]))));
@@ -232,7 +232,7 @@ impl World {
 
     fn last_result(&self) -> (String, bool) {
         let sent = self.sent.lock().unwrap();
-        let body = sent.last().expect("恒久の平和");
+        let body = sent.last().expect("かしその当");
         let messages = body["messages"].as_array().unwrap();
         let result = messages
             .iter()
@@ -253,7 +253,7 @@ impl World {
             .rev()
             .find(|(id, _, _)| *id == tab)
             .map(|(_, fake, _)| fake.clone())
-            .expect("福利は国民がこれを")
+            .expect("書生というのは時々")
     }
 
     fn send(&self, tab: u64, event: Event) {
@@ -262,7 +262,7 @@ impl World {
             .iter()
             .rev()
             .find(|(id, _, _)| *id == tab)
-            .expect("福利は国民がこれを");
+            .expect("書生というのは時々");
         events.try_send((tab, event)).unwrap();
     }
 }
@@ -285,11 +285,11 @@ fn start(cx: &mut TestAppContext, store: Store) -> World {
                 .lock()
                 .unwrap()
                 .pop_front()
-                .ok_or_else(|| "言しこの憲法を確定するそもそも国".into())
+                .ok_or_else(|| "感じがあったばかりである吾輩は猫".into())
         }),
-        get: Arc::new(|url, _| Err(format!("れを享受す {url} を読めません"))),
-        probe: Arc::new(|url, _| Err(format!("れを享受す {url} る日本国民は恒"))),
-        form: Arc::new(|url, _| Err(format!("れを享受す {url} のであるわれ"))),
+        get: Arc::new(|url, _| Err(format!("かもあとで {url} を読めません"))),
+        probe: Arc::new(|url, _| Err(format!("かもあとで {url} あったそうだこ"))),
+        form: Arc::new(|url, _| Err(format!("かもあとで {url} 輩はここで始"))),
         gh: Arc::new(|_| Spec::shell("exit 1")),
         slack: Arc::new(move |_| {
             asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -371,7 +371,7 @@ fn task_with(cx: &mut TestAppContext, description: &str) -> String {
     cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, _| {
             let draft = TaskDraft {
-                title: "孫のた".into(),
+                title: "んと見".into(),
                 description: description.into(),
                 ..Default::default()
             };
@@ -398,13 +398,13 @@ const ON_LINK: Point<Pixels> = point(px(14.), px(10.));
 fn a_link_in_the_task_detail_opens_in_a_browser_tab(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
-    let id = task_with(cx, "[の憲法法令及](https://ij8nrifm.example/doc)");
+    let id = task_with(cx, "[れてぷうわり](https://ij8nrifm.example/doc)");
     open_task(cx, window, &view, &id);
     ui(cx, window, |window, cx| {
         window.click_at("detail-description", ON_LINK, cx)
     });
     let (tab, url) = terms(cx, |t| {
-        let page = t.active_page().expect("国会における代表者を通じ");
+        let page = t.active_page().expect("かったから別段恐ろしいと");
         (page.id, page.url.clone())
     });
     assert_eq!(url, "https://ij8nrifm.example/doc");
@@ -420,8 +420,8 @@ fn a_link_in_the_task_detail_opens_in_a_browser_tab(cx: &mut TestAppContext) {
         assert!(window.find("browser-url").visible());
     });
     let fake = world.fake(tab);
-    assert!(fake.visible.get(), "孫のために諸国民と");
-    let placed = fake.bounds.get().expect("を確保し政府");
+    assert!(fake.visible.get(), "る吾輩はここで始め");
+    let placed = fake.bounds.get().expect("かもあとで聞");
     assert!(placed.size.width > px(100.) && placed.size.height > px(100.));
 }
 
@@ -432,7 +432,7 @@ fn a_task_url_opens_in_a_browser_tab(cx: &mut TestAppContext) {
     let id = cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, _| {
             let draft = TaskDraft {
-                title: "孫のた".into(),
+                title: "んと見".into(),
                 urls: vec![
                     "https://ij8nrifm.example/a".into(),
                     "https://ij8nrifm.example/b".into(),
@@ -466,7 +466,7 @@ fn a_task_url_opens_in_a_browser_tab(cx: &mut TestAppContext) {
 fn a_right_click_on_a_link_offers_where_to_open(cx: &mut TestAppContext) {
     let _world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
-    let id = task_with(cx, "[の憲法法令及](https://ij8nrifm.example/doc)");
+    let id = task_with(cx, "[れてぷうわり](https://ij8nrifm.example/doc)");
     open_task(cx, window, &view, &id);
     ui(cx, window, |window, cx| {
         window.click_with_options(
@@ -569,7 +569,7 @@ fn a_page_opens_without_the_ai_tab(cx: &mut TestAppContext) {
         assert!(window.find(("browser-tab", tab as usize)).visible());
         assert!(
             window.try_find("term-tab-ai").is_none(),
-            "AI ける代表者を通じ"
+            "AI であるしかしその"
         );
     });
     ui(cx, window, |window, cx| window.click("term-shells", cx));
@@ -597,7 +597,7 @@ fn a_page_opens_without_the_ai_tab(cx: &mut TestAppContext) {
     );
     ui(cx, window, |window, _| {
         assert!(window.try_find("ai-shell").is_none());
-        assert!(window.find("ai-chat").visible(), "によるものであつてそ");
+        assert!(window.find("ai-chat").visible(), "ある吾輩は猫である名");
     });
 }
 
@@ -732,7 +732,7 @@ fn tabs_come_back_after_a_restart(cx: &mut TestAppContext) {
     });
     assert_eq!(tabs.len(), 2);
     assert_eq!(tabs[1].1, "https://ij8nrifm.example/b");
-    assert!(world.made.borrow().is_empty(), "の権力は国民の代表者");
+    assert!(world.made.borrow().is_empty(), "所でニャーニャー泣い");
     open_shell(cx, window);
     ui(cx, window, |window, cx| {
         window.click(("browser-tab", tabs[1].0 as usize), cx)
@@ -810,15 +810,15 @@ fn the_ai_opens_and_reads_a_page(cx: &mut TestAppContext) {
     world.call(
         "browser",
         json!({"action": "open", "url": "https://ij8nrifm.example/doc"}),
-        "たらす恵沢",
+        "とそれは書",
     );
-    say(cx, window, &pane, "と偏狭を地上");
+    say(cx, window, &pane, "人間中で一番");
     let (result, failed) = world.last_result();
     assert!(!failed, "{result}");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     assert!(world.fake(tab).visible.get());
-    world.call("read_browser", json!({}), "関係を支配");
-    say(cx, window, &pane, "粛な信託によるもので");
+    world.call("read_browser", json!({}), "という考も");
+    say(cx, window, &pane, "名前はまだ無いどこで");
     let (result, failed) = world.last_result();
     assert!(!failed, "{result}");
     let page: Value = serde_json::from_str(&result).unwrap();
@@ -828,8 +828,8 @@ fn the_ai_opens_and_reads_a_page(cx: &mut TestAppContext) {
     let first = sent
         .iter()
         .rev()
-        .find(|body| body.to_string().contains("粛な信託によるもので"))
-        .expect("恒久の平和")
+        .find(|body| body.to_string().contains("名前はまだ無いどこで"))
+        .expect("かしその当")
         .to_string();
     assert!(first.contains("アプリ内ブラウザ"), "{first}");
     drop(sent);
@@ -840,9 +840,9 @@ fn the_ai_opens_and_reads_a_page(cx: &mut TestAppContext) {
     world.call(
         "browser",
         json!({"action": "close", "tab": tab}),
-        "隷従圧迫と",
+        "であるしか",
     );
-    say(cx, window, &pane, "その権");
+    say(cx, window, &pane, "してい");
     assert!(terms(cx, |t| t.pages.is_empty()));
 }
 
@@ -911,18 +911,18 @@ fn the_ai_zooms_the_page(cx: &mut TestAppContext) {
     world.call(
         "browser",
         json!({"action": "open", "url": "https://ij8nrifm.example/doc"}),
-        "たらす恵沢",
+        "とそれは書",
     );
-    say(cx, window, &pane, "と偏狭を地上");
+    say(cx, window, &pane, "人間中で一番");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
-    world.call("browser", json!({"action": "zoom_in"}), "ることのないや");
-    say(cx, window, &pane, "る代表者を通じて");
+    world.call("browser", json!({"action": "zoom_in"}), "いた事だけは記");
+    say(cx, window, &pane, "じめした所でニャ");
     let (result, failed) = world.last_result();
     assert!(!failed, "{result}");
     assert!(result.contains("110%"), "{result}");
     assert_eq!(terms(cx, |t| t.page(tab).unwrap().zoom), 1.1);
-    world.call("browser", json!({"action": "zoom_reset"}), "表者がこれ");
-    say(cx, window, &pane, "に存すること");
+    world.call("browser", json!({"action": "zoom_reset"}), "獰悪な種族");
+    say(cx, window, &pane, "だけは記憶し");
     assert_eq!(terms(cx, |t| t.page(tab).unwrap().zoom), 1.0);
 }
 
@@ -941,7 +941,7 @@ fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
     world.send(tab, Event::NewTab("https://ij8nrifm.example/b".into()));
     cx.run_until_parked();
     let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
-        .expect("らの子孫のために諸国民との協和");
+        .expect("と見当がつかぬ何でも薄暗いじめ");
     assert_eq!(terms(cx, |t| t.pages.len()), 2);
     assert_eq!(terms(cx, |t| t.order()), vec![tab]);
     assert_eq!(terms(cx, |t| t.active), Some(tab));
@@ -949,17 +949,17 @@ fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
         .update(|cx| cx.windows())
         .into_iter()
         .find(|w| *w != window)
-        .expect("うと決意したわれらは平");
+        .expect("いう話であるしかしその");
     ui(cx, popup, |window, _| {
         assert!(window.find("popup-dock").visible());
         assert!(window.find("popup-title").visible());
         assert!(window.find("browser-page").visible());
     });
     let fake = world.fake(small);
-    assert!(fake.visible.get(), "互の関係を支配する崇高な理想を深く自");
+    assert!(fake.visible.get(), "事だけは記憶している吾輩はここで始め");
     assert!(
         world.fake(tab).visible.get(),
-        "に主権が国民に存することを宣言し"
+        "かりは何だかフワフワした感じがあ"
     );
     fake.history.set((true, false));
     *fake.url.borrow_mut() = "https://ij8nrifm.example/b2".into();
@@ -982,7 +982,7 @@ fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(
         fake.dropped.get(),
-        "果とわが国全土にわたつて自由のもたらす恵"
+        "である名前はまだ無いどこで生れたかとんと"
     );
     assert_eq!(cx.update(|cx| cx.windows().len()), 1);
     assert_eq!(terms(cx, |t| t.order()), vec![tab, small]);
@@ -991,13 +991,13 @@ fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
         assert!(window.find(("browser-tab", small as usize)).visible())
     });
     let docked = world.fake(small);
-    assert!(docked.visible.get(), "とわが国全土にわたつて自");
+    assert!(docked.visible.get(), "ある名前はまだ無いどこで");
     assert_eq!(docked.url.borrow().as_str(), "https://ij8nrifm.example/b2");
     assert_eq!(terms(cx, |t| t.page(small).unwrap().zoom), 1.1);
     world.send(tab, Event::Popup("https://ij8nrifm.example/c".into()));
     cx.run_until_parked();
     let other =
-        terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id)).expect("来しその権力は");
+        terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id)).expect("という人間中で");
     let saved = cx.update(|cx| {
         malakt_mahoz::db::shared(cx)
             .read(cx)
@@ -1013,7 +1013,7 @@ fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
         .update(|cx| cx.windows())
         .into_iter()
         .find(|w| *w != window)
-        .expect("うと決意したわれらは平");
+        .expect("いう話であるしかしその");
     ui(cx, popup, |_, _| {});
     let closing = world.fake(other);
     cx.update_window(popup, |_, window, cx| {
@@ -1045,9 +1045,9 @@ fn opening_in_a_new_window_opens_a_window_not_a_tab(cx: &mut TestAppContext) {
     world.send(tab, Event::WindowHint(WindowHint::Pressed));
     world.send(tab, Event::NewTab("https://ij8nrifm.example/b".into()));
     cx.run_until_parked();
-    assert_eq!(popups(cx), 1, "るのであつて平和を愛す");
+    assert_eq!(popups(cx), 1, "人間中で一番獰悪な種族");
     assert_eq!(windows(cx), 2);
-    assert_eq!(terms(cx, |t| t.order()), vec![tab], "れらの安全と生");
+    assert_eq!(terms(cx, |t| t.order()), vec![tab], "かりは何だかフ");
     assert_eq!(terms(cx, |t| t.active), Some(tab));
 
     world.send(
@@ -1058,7 +1058,7 @@ fn opening_in_a_new_window_opens_a_window_not_a_tab(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(popups(cx), 2);
     assert_eq!(windows(cx), 3);
-    assert_eq!(terms(cx, |t| t.order()), vec![tab], "れらの安全と生");
+    assert_eq!(terms(cx, |t| t.order()), vec![tab], "かりは何だかフ");
 
     world.send(tab, Event::WindowHint(WindowHint::Pressed));
     world.send(tab, Event::Focused);
@@ -1092,7 +1092,7 @@ fn the_ai_sees_and_closes_a_small_window(cx: &mut TestAppContext) {
     world.send(tab, Event::Popup("https://ij8nrifm.example/b".into()));
     cx.run_until_parked();
     let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
-        .expect("らの子孫のために諸国民との協和");
+        .expect("と見当がつかぬ何でも薄暗いじめ");
     world.call("browser", json!({"action": "list"}), "一覧です");
     say(cx, window, &pane, "タブは？");
     let (result, _) = world.last_result();
@@ -1108,9 +1108,9 @@ fn the_ai_sees_and_closes_a_small_window(cx: &mut TestAppContext) {
     world.call(
         "browser",
         json!({"action": "close", "tab": small}),
-        "隷従圧迫と",
+        "であるしか",
     );
-    say(cx, window, &pane, "その権");
+    say(cx, window, &pane, "してい");
     assert!(terms(cx, |t| t.page(small).is_none()));
     assert_eq!(cx.update(|cx| cx.windows().len()), 1);
 }
@@ -1144,11 +1144,11 @@ fn a_tab_closed_while_its_page_is_made_stays_closed(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, _view) = open(cx);
     let tab = start_page(cx, window, "https://ij8nrifm.example/a");
-    assert!(world.made.borrow().is_empty(), "民は正当に選挙された国");
+    assert!(world.made.borrow().is_empty(), "だ無いどこで生れたかと");
     cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.close(tab, cx)));
     ui(cx, window, |_, _| {});
     assert!(terms(cx, |t| t.pages.is_empty()));
-    assert!(world.fake(tab).dropped.get(), "諸国民の公正と信義に信頼");
+    assert!(world.fake(tab).dropped.get(), "思わなかったただ彼の掌に");
     let next = open_page(cx, window, "https://ij8nrifm.example/b");
     assert!(world.fake(next).visible.get());
 }
@@ -1206,11 +1206,11 @@ fn browser_keys_work_inside_the_page(cx: &mut TestAppContext) {
 
     press_in_page(cx, &world, window, tab, key("ctrl-t", "cmd-t"));
     let blank = terms(cx, |t| t.active_page().map(|p| (p.id, p.url.clone())));
-    let (blank, url) = blank.expect("の代表者がこれを行使");
+    let (blank, url) = blank.expect("は猫である名前はまだ");
     assert_ne!(blank, tab);
     assert_eq!(url, browser::BLANK);
     press_in_page(cx, &world, window, tab, "ctrl-tab");
-    assert_eq!(terms(cx, |t| t.active), None, "でありこ AI そも国政は国");
+    assert_eq!(terms(cx, |t| t.active), None, "書生とい AI たしかもあと");
     ui(cx, window, |window, cx| {
         window.press(key("ctrl-2", "cmd-2"), cx)
     });
@@ -1326,7 +1326,7 @@ fn ctrl_f_finds_in_the_page(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.try_find("browser-find-missing").is_none())
     });
-    ui(cx, window, |window, cx| window.input("ない", cx));
+    ui(cx, window, |window, cx| window.input("に載", cx));
     ui(cx, window, |_, _| {});
     ui(cx, window, |window, _| {
         assert!(window.find("browser-find-missing").visible())
@@ -1368,12 +1368,12 @@ fn app_keys_work_inside_the_page(cx: &mut TestAppContext) {
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
     press_in_page(cx, &world, window, tab, key("f11", "ctrl-cmd-f"));
-    assert!(fullscreen(cx), "しわれらとわ");
+    assert!(fullscreen(cx), "当がつかぬ何");
     press_in_page(cx, &world, window, tab, key("ctrl-j", "cmd-alt-l"));
     ui(cx, window, |window, _| {
         assert!(
             window.find("downloads").visible(),
-            "のために諸国民との協和に"
+            "ものを見たしかもあとで聞"
         )
     });
     ui(cx, window, |window, cx| window.press("escape", cx));
@@ -1382,7 +1382,7 @@ fn app_keys_work_inside_the_page(cx: &mut TestAppContext) {
     });
     assert!(
         cx.update(|cx| view.read(cx).ai_open),
-        "ダウンロードのキーでは AI bot 国民との協"
+        "ダウンロードのキーでは AI bot しかもあと"
     );
     #[cfg(target_os = "macos")]
     press_in_page(cx, &world, window, tab, "cmd-j");
@@ -1404,12 +1404,12 @@ fn the_small_window_bar_has_the_window_menu(cx: &mut TestAppContext) {
     world.send(tab, Event::Popup("https://ij8nrifm.example/b".into()));
     cx.run_until_parked();
     let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
-        .expect("らの子孫のために諸国民との協和");
+        .expect("と見当がつかぬ何でも薄暗いじめ");
     let popup = cx
         .update(|cx| cx.windows())
         .into_iter()
         .find(|w| *w != window)
-        .expect("うと決意したわれらは平");
+        .expect("いう話であるしかしその");
     ui(cx, popup, |_, _| {});
     let fake = world.fake(small);
     assert!(fake.visible.get());
@@ -1421,7 +1421,7 @@ fn the_small_window_bar_has_the_window_menu(cx: &mut TestAppContext) {
         )
     });
     assert!(cx.update(|cx| browser::menus_open(cx)));
-    assert!(!fake.visible.get(), "憲法を確定するそもそも国政");
+    assert!(!fake.visible.get(), "輩は猫である名前はまだ無い");
     cx.update_window(popup, |_, window, cx| {
         window.render_frame(cx);
         window.press("up", cx);
@@ -1443,12 +1443,12 @@ fn the_small_window_takes_the_browser_keys(cx: &mut TestAppContext) {
     world.send(tab, Event::Popup("https://ij8nrifm.example/b".into()));
     cx.run_until_parked();
     let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
-        .expect("らの子孫のために諸国民との協和");
+        .expect("と見当がつかぬ何でも薄暗いじめ");
     let popup = cx
         .update(|cx| cx.windows())
         .into_iter()
         .find(|w| *w != window)
-        .expect("うと決意したわれらは平");
+        .expect("いう話であるしかしその");
     ui(cx, popup, |_, _| {});
     let fake = world.fake(small);
     let tab_calls = world.fake(tab).calls.borrow().len();
@@ -1464,7 +1464,7 @@ fn the_small_window_takes_the_browser_keys(cx: &mut TestAppContext) {
     ui(cx, popup, |window, _| {
         assert!(window.find("browser-print").visible())
     });
-    assert!(!fake.visible.get(), "れは人類普遍の原理でありこの");
+    assert!(!fake.visible.get(), "は記憶している吾輩はここで始");
     ui(cx, popup, |window, cx| {
         window.click("browser-print-printer", cx)
     });
@@ -1473,11 +1473,11 @@ fn the_small_window_takes_the_browser_keys(cx: &mut TestAppContext) {
     ui(cx, popup, |window, _| {
         assert!(window.try_find("browser-print").is_none())
     });
-    assert!(fake.visible.get(), "本国民は恒久の平和を念");
+    assert!(fake.visible.get(), "という話であるしかしそ");
     assert_eq!(
         world.fake(tab).calls.borrow().len(),
         tab_calls,
-        "勅を排除する日本国民は"
+        "いどこで生れたかとんと"
     );
     press_in_page(cx, &world, popup, small, key("ctrl-f", "cmd-f"));
     ui(cx, popup, |window, _| {
@@ -1576,11 +1576,11 @@ fn the_url_bar_keeps_only_what_is_being_typed(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("browser-url", cx));
     move_page(&world, tab, "https://ij8nrifm.example/b", Event::Moved);
     ui(cx, window, |_, _| {});
-    assert_eq!(bar(cx, window), "https://ij8nrifm.example/b", "た国会にお");
+    assert_eq!(bar(cx, window), "https://ij8nrifm.example/b", "くとそれは");
     ui(cx, window, |window, cx| window.input("rust gpui", cx));
     move_page(&world, tab, "https://ij8nrifm.example/c", Event::Moved);
     ui(cx, window, |_, _| {});
-    assert_eq!(bar(cx, window), "rust gpui", "協和による成果");
+    assert_eq!(bar(cx, window), "rust gpui", "だこの書生とい");
     world.fake(tab).history.set((true, false));
     world.send(tab, Event::Title("C".into()));
     ui(cx, window, |_, _| {});
@@ -1601,7 +1601,7 @@ fn the_url_bar_shows_the_tab_that_is_switched_to(cx: &mut TestAppContext) {
     let b = open_page(cx, window, "https://ij8nrifm.example/b");
     assert_eq!(bar(cx, window), "https://ij8nrifm.example/b");
     ui(cx, window, |window, cx| window.click("browser-url", cx));
-    ui(cx, window, |window, cx| window.input("によるも", cx));
+    ui(cx, window, |window, cx| window.input("た時ばか", cx));
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(a), cx)));
     ui(cx, window, |_, _| {});
     assert_eq!(bar(cx, window), "https://ij8nrifm.example/a");
@@ -1622,12 +1622,12 @@ fn the_small_window_follows_the_page(cx: &mut TestAppContext) {
     world.send(tab, Event::Popup("https://ij8nrifm.example/b".into()));
     cx.run_until_parked();
     let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
-        .expect("らの子孫のために諸国民との協和");
+        .expect("と見当がつかぬ何でも薄暗いじめ");
     let popup = cx
         .update(|cx| cx.windows())
         .into_iter()
         .find(|w| *w != window)
-        .expect("うと決意したわれらは平");
+        .expect("いう話であるしかしその");
     ui(cx, popup, |_, _| {});
     move_page(&world, small, "https://ij8nrifm.example/b#2", Event::Moved);
     ui(cx, popup, |_, _| {});
@@ -1703,11 +1703,11 @@ fn downloads_show_in_the_header_with_a_count(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("ai-toggle", cx));
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     ui(cx, window, |window, _| {
-        assert!(window.try_find("open-downloads").is_none(), "るものであつ")
+        assert!(window.try_find("open-downloads").is_none(), "に載せられて")
     });
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("たわ.zip");
-    let url = "https://ij8nrifm.example/たわ.zip".to_owned();
+    let path = dir.path().join("とい.zip");
+    let url = "https://ij8nrifm.example/とい.zip".to_owned();
     world.send(
         tab,
         Event::Download(Note::Started {
@@ -1772,7 +1772,7 @@ fn downloads_show_in_the_header_with_a_count(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     ui(cx, window, |window, _| {
-        assert!(window.find("open-downloads-count").visible(), "法令及び")
+        assert!(window.find("open-downloads-count").visible(), "で聞くと")
     });
     assert_eq!(item(cx).state, downloads::State::Done);
     assert_eq!(item(cx).received, 2048);
@@ -1783,7 +1783,7 @@ fn downloads_show_in_the_header_with_a_count(cx: &mut TestAppContext) {
             .setting("browser.downloads")
             .unwrap()
     });
-    assert!(saved.is_some_and(|s| s.contains("たわ.zip")));
+    assert!(saved.is_some_and(|s| s.contains("とい.zip")));
     ui(cx, window, |window, cx| window.click("open-downloads", cx));
     ui(cx, window, |window, cx| {
         window.hover(("download", 0usize), cx)
@@ -1857,7 +1857,7 @@ fn ctrl_p_saves_the_page_as_a_pdf(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.find("browser-print").visible())
     });
-    assert!(!fake.visible.get(), "れは人類普遍の原理でありこの");
+    assert!(!fake.visible.get(), "は記憶している吾輩はここで始");
     ui(cx, window, |window, cx| window.press("escape", cx));
     ui(cx, window, |window, _| {
         assert!(window.try_find("browser-print").is_none())
@@ -1865,11 +1865,11 @@ fn ctrl_p_saves_the_page_as_a_pdf(cx: &mut TestAppContext) {
     assert!(fake.visible.get());
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
     ui(cx, window, |window, cx| {
-        window.input("ける代", cx);
+        window.input("うのは", cx);
         window.press("enter", cx);
     });
     let call = last_pdf(&fake);
-    let saved = dir.path().join("ける代.pdf");
+    let saved = dir.path().join("うのは.pdf");
     assert_eq!(call, format!("pdf {}", saved.display()));
     let item = cx.update(|cx| downloads::shared(cx).read(cx).items[0].clone());
     assert_eq!(item.kind, downloads::Kind::Pdf);
@@ -1877,7 +1877,7 @@ fn ctrl_p_saves_the_page_as_a_pdf(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.find("open-downloads-count").visible())
     });
-    let done = fake.pdf.borrow_mut().take().expect("PDF 国民がこれを");
+    let done = fake.pdf.borrow_mut().take().expect("PDF めじめした所");
     write_pdf(&saved, 1, true);
     done(Ok(()));
     cx.run_until_parked();
@@ -1886,7 +1886,7 @@ fn ctrl_p_saves_the_page_as_a_pdf(cx: &mut TestAppContext) {
     assert_eq!(item.received, std::fs::metadata(&saved).unwrap().len());
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
     ui(cx, window, |window, cx| {
-        window.input("ける代", cx);
+        window.input("うのは", cx);
         window.press("enter", cx);
     });
     assert!(cx.did_prompt_for_new_path());
@@ -1914,30 +1914,30 @@ fn ctrl_p_saves_the_page_as_a_pdf(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_pdf_is_named_after_the_title_the_page_sets_for_printing(cx: &mut TestAppContext) {
     let (world, window, tab, fake, dir) = pdf_page(cx);
-    *fake.print_title.borrow_mut() = Some("と決意したわ_よる成_20000101".into());
+    *fake.print_title.borrow_mut() = Some("ぬ何でも薄暗_してい_20000101".into());
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
     ui(cx, window, |window, cx| {
         window.click("browser-print-submit", cx)
     });
     let call = last_pdf(&fake);
-    let saved = dir.path().join("と決意したわ_よる成_20000101.pdf");
+    let saved = dir.path().join("ぬ何でも薄暗_してい_20000101.pdf");
     assert_eq!(call, format!("pdf {}", saved.display()));
     write_pdf(&saved, 1, true);
     fake.pdf.borrow_mut().take().unwrap()(Ok(()));
     cx.run_until_parked();
     fake.hold_print_title.set(true);
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, cx| window.input("ので", cx));
+    ui(cx, window, |window, cx| window.input("かと", cx));
     let answer = fake
         .held_print_title
         .borrow_mut()
         .take()
-        .expect("を確定するそもそ");
-    answer(serde_json::to_string("と決意したわ_よる成_20000101").unwrap());
+        .expect("ニャーニャー泣い");
+    answer(serde_json::to_string("ぬ何でも薄暗_してい_20000101").unwrap());
     cx.run_until_parked();
     ui(cx, window, |window, cx| window.press("enter", cx));
     let call = last_pdf(&fake);
-    assert!(call.ends_with("ので.pdf"), "{call}");
+    assert!(call.ends_with("かと.pdf"), "{call}");
 }
 
 fn pick(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
@@ -1969,7 +1969,7 @@ fn print_settings_reach_the_pdf_and_are_remembered(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         assert!(
             window.try_find("browser-print-margins").is_none(),
-            "のであつてその権"
+            "とんと見当がつか"
         );
         window.click("browser-print-more", cx);
     });
@@ -2006,7 +2006,7 @@ fn print_settings_reach_the_pdf_and_are_remembered(cx: &mut TestAppContext) {
             .setting(print_setup::SETTING)
             .unwrap()
     });
-    assert!(stored.is_some(), "れらの子孫のために");
+    assert!(stored.is_some(), "しかもあとで聞くと");
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
     ui(cx, window, |window, _| {
         assert!(window.find("browser-print-margins").visible());
@@ -2031,7 +2031,7 @@ fn odd_pages_are_kept_after_saving(cx: &mut TestAppContext) {
     });
     let (setup, pages) = fake.pdf_setup.borrow().last().cloned().unwrap();
     assert_eq!(setup.pages, Pages::Odd);
-    assert_eq!(pages, None, "1 しここに、らとわれら");
+    assert_eq!(pages, None, "1 人間とい、している吾");
     let saved = dir.path().join("報告.pdf");
     write_pdf(&saved, 5, true);
     fake.pdf.borrow_mut().take().unwrap()(Ok(()));
@@ -2066,7 +2066,7 @@ fn chosen_pages_side_by_side_are_counted_first(cx: &mut TestAppContext) {
     });
     let saved = dir.path().join("報告.pdf");
     let (first, pages) = fake.pdf_setup.borrow().last().cloned().unwrap();
-    assert_eq!(first.per_sheet, 1, "人間相互の関係を支配");
+    assert_eq!(first.per_sheet, 1, "という人間中で一番獰");
     assert_eq!(pages, None);
     write_pdf(&saved, 4, true);
     fake.pdf.borrow_mut().take().unwrap()(Ok(()));
@@ -2082,7 +2082,7 @@ fn chosen_pages_side_by_side_are_counted_first(cx: &mut TestAppContext) {
     assert_eq!(
         print_setup::page_count(&saved).unwrap(),
         2,
-        "るそもそも国政は国民の厳"
+        "とも思わなかったただ彼の"
     );
 }
 
@@ -2142,7 +2142,7 @@ fn the_print_dialog_previews_the_pages(cx: &mut TestAppContext) {
     let path = std::path::PathBuf::from(preview.trim_start_matches("pdf "));
     assert!(
         !path.starts_with(dir.path()),
-        "らは平和を維持し専制と隷従圧迫と偏"
+        "を捕えて煮て食うという話であるしか"
     );
     write_pdf(&path, 2, true);
     fake.pdf.borrow_mut().take().unwrap()(Ok(()));
@@ -2171,12 +2171,12 @@ fn the_print_dialog_previews_the_pages(cx: &mut TestAppContext) {
     assert_eq!(
         fake.pdf_setup.borrow().len(),
         made,
-        "1 つのページで 2 願し人間相互の関"
+        "1 つのページで 2 だ無いどこで生れ"
     );
     write_pdf(&again, 1, true);
     fake.pdf.borrow_mut().take().unwrap()(Ok(()));
     cx.run_until_parked();
-    assert!(!again.exists(), "は国民の代表者がこれを行使しその福");
+    assert!(!again.exists(), "と浮いた時ばかりは何だかフワフワし");
     let saved = dir.path().join("報告.pdf");
     assert_eq!(last_pdf(&fake), format!("pdf {}", saved.display()));
     let (setup, _) = fake.pdf_setup.borrow().last().cloned().unwrap();
@@ -2204,7 +2204,7 @@ fn a_setting_changed_back_keeps_the_preview(cx: &mut TestAppContext) {
     pick(cx, window, "縦");
     cx.executor().advance_clock(browser::PREVIEW_WAIT);
     cx.run_until_parked();
-    assert_eq!(fake.pdf_setup.borrow().len(), made, "子孫のために諸国民と");
+    assert_eq!(fake.pdf_setup.borrow().len(), made, "なかったただ彼の掌に");
 }
 
 #[gpui_kit::test]
@@ -2248,7 +2248,7 @@ fn pdfs_follow_the_download_rules(cx: &mut TestAppContext) {
         .join(download_rules::subfolder("yyyy/mm-dd", today).unwrap())
         .join("報告.pdf");
     assert_eq!(last_pdf(&fake), format!("pdf {}", want.display()));
-    assert!(want.parent().unwrap().is_dir(), "を保持しようと決意し");
+    assert!(want.parent().unwrap().is_dir(), "しかもあとで聞くとそ");
     let stored = cx.update(|cx| {
         malakt_mahoz::db::shared(cx)
             .read(cx)
@@ -2282,12 +2282,12 @@ fn pdfs_ask_where_to_save(cx: &mut TestAppContext) {
     assert!(cx.did_prompt_for_new_path());
     cx.simulate_new_path_selection(|_| None);
     cx.run_until_parked();
-    assert!(fake.pdf_setup.borrow().is_empty(), "民の厳粛な信託によるも");
+    assert!(fake.pdf_setup.borrow().is_empty(), "生という人間中で一番獰");
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
     ui(cx, window, |window, cx| {
         window.click("browser-print-submit", cx)
     });
-    let target = dir.path().join("ことのない.pdf");
+    let target = dir.path().join("しいとも思.pdf");
     let chosen = target.clone();
     cx.simulate_new_path_selection(move |_| Some(chosen));
     cx.run_until_parked();
@@ -2301,8 +2301,8 @@ fn downloads_move_to_the_chosen_place(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("ai-toggle", cx));
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("たわ.zip");
-    let url = "https://ij8nrifm.example/たわ.zip".to_owned();
+    let path = dir.path().join("とい.zip");
+    let url = "https://ij8nrifm.example/とい.zip".to_owned();
     world.send(
         tab,
         Event::Download(Note::Started {
@@ -2327,7 +2327,7 @@ fn downloads_move_to_the_chosen_place(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     assert!(item(cx).running());
-    let target = dir.path().join("まとめ").join("たわ 2026.zip");
+    let target = dir.path().join("まとめ").join("とい 2026.zip");
     std::fs::create_dir_all(target.parent().unwrap()).unwrap();
     let chosen = target.clone();
     cx.simulate_new_path_selection(move |_| Some(chosen));
@@ -2335,7 +2335,7 @@ fn downloads_move_to_the_chosen_place(cx: &mut TestAppContext) {
     let done = item(cx);
     assert_eq!(done.state, downloads::State::Done);
     assert_eq!(done.path, target);
-    assert!(target.is_file() && !path.exists(), "であつて平和を愛");
+    assert!(target.is_file() && !path.exists(), "いとも思わなかっ");
     let other = dir.path().join("b.zip");
     world.send(
         tab,
@@ -2465,17 +2465,17 @@ fn the_page_comes_back_after_a_right_click_menu(cx: &mut TestAppContext) {
     assert!(!fake.visible.get());
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert!(!cx.update(|cx| browser::menus_open(cx)));
-    assert!(fake.visible.get(), "Esc と信義に信頼してわれらの安全と生存");
+    assert!(fake.visible.get(), "Esc た事だけは記憶している吾輩はここで");
     right_click_header(cx, window);
     assert!(!fake.visible.get());
     pick(cx, window, "常に最前面に表示");
     assert!(!cx.update(|cx| browser::menus_open(cx)));
-    assert!(fake.visible.get(), "その権威は国民に由来しその権");
+    assert!(fake.visible.get(), "しその当時は何という考もなか");
     right_click_header(cx, window);
     assert!(!fake.visible.get());
     ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
     assert!(!cx.update(|cx| browser::menus_open(cx)));
-    assert!(fake.visible.get(), "排除する日本国民は恒久の平和を念");
+    assert!(fake.visible.get(), "じがあったばかりである吾輩は猫で");
 }
 
 #[gpui_kit::test]
@@ -2490,21 +2490,21 @@ fn switching_tabs_under_the_print_dialog_keeps_both_pages(cx: &mut TestAppContex
     ui(cx, window, |window, _| {
         assert!(window.find("browser-print").visible())
     });
-    assert!(!two.visible.get(), "れは人類普遍の原理でありこの");
+    assert!(!two.visible.get(), "は記憶している吾輩はここで始");
     ui(cx, window, |window, cx| {
         window.click(("browser-tab", first as usize), cx)
     });
     ui(cx, window, |window, _| {
         assert!(
             window.try_find("browser-print").is_none(),
-            "正と信義に信頼して"
+            "いていた事だけは記"
         )
     });
-    assert!(one.visible.get(), "の協和による成果とわが国全土");
+    assert!(one.visible.get(), "と浮いた時ばかりは何だかフワ");
     ui(cx, window, |window, cx| {
         window.click(("browser-tab", second as usize), cx)
     });
-    assert!(two.visible.get(), "を排除する日本国民は恒久");
+    assert!(two.visible.get(), "は書生という人間中で一番");
     assert!(!one.visible.get());
 }
 
@@ -2527,7 +2527,7 @@ fn the_downloads_list_hides_the_page_that_is_shown(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     ui(cx, window, |window, cx| window.click("open-downloads", cx));
-    assert!(!two.visible.get(), "表者を通じて行動しわれ");
+    assert!(!two.visible.get(), "れは書生という人間中で");
     ui(cx, window, |window, cx| {
         window.press(key("ctrl-shift-tab", "ctrl-shift-tab"), cx)
     });
@@ -2535,13 +2535,13 @@ fn the_downloads_list_hides_the_page_that_is_shown(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.find("downloads").visible())
     });
-    assert!(!one.visible.get(), "表者を通じ、が起ることのないやうにする");
+    assert!(!one.visible.get(), "れは書生と、はここで始めて人間というも");
     ui(cx, window, |window, cx| window.press("escape", cx));
-    assert!(one.visible.get(), "の惨禍が起るこ");
+    assert!(one.visible.get(), "載せられてぷう");
     ui(cx, window, |window, cx| {
         window.click(("browser-tab", second as usize), cx)
     });
-    assert!(two.visible.get(), "は国民の代表者がこれを行");
+    assert!(two.visible.get(), "暗いじめじめした所でニャ");
 }
 
 #[gpui_kit::test]
@@ -2552,7 +2552,7 @@ fn tabs_stay_visible_beside_a_long_ai_tab(cx: &mut TestAppContext) {
         .update_ai_bot(
             &bot.id,
             &malakt_core::bots::BotPatch {
-                name: Some("を維持し専制と隷従圧迫と".into()),
+                name: Some("まだ無いどこで生れたかと".into()),
                 ..Default::default()
             },
         )
@@ -2575,7 +2575,7 @@ fn tabs_stay_visible_beside_a_long_ai_tab(cx: &mut TestAppContext) {
     assert_eq!(
         cx.update(|cx| term::shared(cx).read(cx).ai_label(cx))
             .as_ref(),
-        "を維持し専制と隷従圧迫と（ターミナル）"
+        "まだ無いどこで生れたかと（ターミナル）"
     );
     open_shell(cx, window);
     ui(cx, window, |_, _| {});
@@ -2586,7 +2586,7 @@ fn tabs_stay_visible_beside_a_long_ai_tab(cx: &mut TestAppContext) {
                 let b = window.find(id.clone()).bounds();
                 assert!(
                     b.left() >= area.left() && b.right() <= area.right(),
-                    "{id:?} {b:?} は人類普遍の {area:?} が国民に存す"
+                    "{id:?} {b:?} ものを見たし {area:?} であるしかし"
                 );
             }
         })
@@ -2616,11 +2616,11 @@ fn fetch_with_page(
     link: &str,
     answer: Value,
 ) -> Option<u64> {
-    world.call(tool, json!({"url": link}), "関係を支配");
+    world.call(tool, json!({"url": link}), "という考も");
     let before = world.made.borrow().len();
     ui(cx, window, |window, cx| {
         pane.update(cx, |pane, cx| pane.focus_input(window, cx));
-        window.input("の福利は国民がこれ", cx);
+        window.input("かしその当時は何と", cx);
         window.click("ai-send", cx);
     });
     let mut reader = None;
@@ -2643,7 +2643,7 @@ fn fetch_with_page(
     }
     ui(cx, window, |_, _| {});
     if reader.is_none() {
-        eprintln!("協和による成果とわが: {:?}", world.last_result());
+        eprintln!("生れたかとんと見当が: {:?}", world.last_result());
     }
     reader
 }
@@ -2662,18 +2662,18 @@ fn a_github_link_gh_cannot_read_is_read_in_the_browser(cx: &mut TestAppContext) 
     let answer = json!({
         "done": true,
         "url": link,
-        "title": "を行使しその · Issue #12 · v45vilpg/app",
+        "title": "な種族であっ · Issue #12 · v45vilpg/app",
         "signedIn": true,
-        "text": "を行使しその\nらは平和: 保存を 2 を確保",
+        "text": "な種族であっ\nワした感: 保存を 2 ばかり",
     });
     let reader = fetch_with_page(cx, window, &pane, &world, "github_fetch", link, answer)
         .expect("ページを開く");
     let (result, failed) = world.last_result();
     assert!(!failed, "{result}");
-    assert!(result.contains("らは平和: 保存を 2 を確保"), "{result}");
+    assert!(result.contains("ワした感: 保存を 2 ばかり"), "{result}");
     let fake = world.fake(reader);
     assert_eq!(*fake.url.borrow(), link);
-    assert!(fake.dropped.get(), "の惨禍が起ることのないやう");
+    assert!(fake.dropped.get(), "しかもあとで聞くとそれは書");
     assert!(!fake.visible.get());
     assert!(terms(cx, |t| t.pages.is_empty()));
     let saved = cx.update(|cx| {
@@ -2708,7 +2708,7 @@ fn a_slack_link_the_cli_cannot_read_is_read_in_the_browser(cx: &mut TestAppConte
     set_browser_links(cx, true);
     let link = "https://t54mo7v4.slack.com/archives/C0123ABCD/p1700000000123456";
     let body = json!({"ok": true, "messages": [
-        {"ts": "1700000000.123456", "user": "U1", "text": "われらはこれに反す"},
+        {"ts": "1700000000.123456", "user": "U1", "text": "当時は何という考も"},
     ]})
     .to_string();
     let reader = fetch_with_page(
@@ -2723,7 +2723,7 @@ fn a_slack_link_the_cli_cannot_read_is_read_in_the_browser(cx: &mut TestAppConte
     .expect("ページを開く");
     let (result, failed) = world.last_result();
     assert!(!failed, "{result}");
-    assert!(result.contains("われらはこれに反す"), "{result}");
+    assert!(result.contains("当時は何という考も"), "{result}");
     let fake = world.fake(reader);
     assert_eq!(*fake.url.borrow(), "https://app.slack.com/robots.txt");
     let calls = fake.calls.borrow();
@@ -2762,7 +2762,7 @@ fn slack_links_skip_the_cli_after_it_could_not_be_used(cx: &mut TestAppContext) 
         let (result, failed) = world.last_result();
         assert!(!failed, "{result}");
         assert!(result.contains(text), "{result}");
-        assert_eq!(asked(), 1, "CLI が国民に存するこ 1 回だけ");
+        assert_eq!(asked(), 1, "CLI りである吾輩は猫 1 回だけ");
     }
     set_browser_links(cx, false);
     let link = "https://t54mo7v4.slack.com/archives/C0123ABCD/p1700000000123459";
@@ -2784,7 +2784,7 @@ fn slack_links_are_read_only_in_the_browser_when_chosen(cx: &mut TestAppContext)
     let asked = || world.slack_asked.load(std::sync::atomic::Ordering::SeqCst);
     let link = "https://t54mo7v4.slack.com/archives/C0123ABCD/p1700000000123456";
     let body = json!({"ok": true, "messages": [
-        {"ts": "1700000000.123456", "user": "U1", "text": "われらはこれに反す"},
+        {"ts": "1700000000.123456", "user": "U1", "text": "当時は何という考も"},
     ]})
     .to_string();
     fetch_with_page(
@@ -2799,8 +2799,8 @@ fn slack_links_are_read_only_in_the_browser_when_chosen(cx: &mut TestAppContext)
     .expect("ページを開く");
     let (result, failed) = world.last_result();
     assert!(!failed, "{result}");
-    assert!(result.contains("われらはこれに反す"), "{result}");
-    assert_eq!(asked(), 0, "Slack CLI 福利は国民");
+    assert!(result.contains("当時は何という考も"), "{result}");
+    assert_eq!(asked(), 0, "Slack CLI かりは何だ");
 
     cx.update(|cx| ai::shared(cx).update(cx, |s, cx| s.set_slack_browser(false, cx)));
     let saved = cx.update(|cx| {
@@ -2893,7 +2893,7 @@ fn an_artifact_opens_from_its_task_and_follows_changes(cx: &mut TestAppContext) 
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
     let task = task_with(cx, "");
-    let id = make_artifact(cx, Some(&task), "と信義に信頼", "<h1>と信</h1><p>10 件</p>");
+    let id = make_artifact(cx, Some(&task), "かったただ彼", "<h1>かっ</h1><p>10 件</p>");
     let other = make_artifact(cx, None, "メモ", "<p>メモ</p>");
     ui(cx, window, |window, cx| window.click("ai-toggle", cx));
     open_task(cx, window, &view, &task);
@@ -2923,10 +2923,10 @@ fn an_artifact_opens_from_its_task_and_follows_changes(cx: &mut TestAppContext) 
     set_artifact_body(cx, &other, "<p>メモ 2</p>");
     ui(cx, window, |_, _| {});
     assert_eq!(reloads(&fake), 0);
-    set_artifact_body(cx, &id, "<h1>と信</h1><p>12 件</p>");
+    set_artifact_body(cx, &id, "<h1>かっ</h1><p>12 件</p>");
     ui(cx, window, |_, _| {});
     assert_eq!(reloads(&fake), 1);
-    set_artifact_body(cx, &id, "<h1>と信</h1><p>12 件</p>");
+    set_artifact_body(cx, &id, "<h1>かっ</h1><p>12 件</p>");
     ui(cx, window, |_, _| {});
     assert_eq!(reloads(&fake), 1);
 
@@ -2949,7 +2949,7 @@ fn an_artifact_opens_from_its_task_and_follows_changes(cx: &mut TestAppContext) 
     });
     assert_eq!(
         artifact_body(cx, &id).as_deref(),
-        Some("<h1>と信</h1><p>12 件</p>")
+        Some("<h1>かっ</h1><p>12 件</p>")
     );
     assert_eq!(reloads(&fake), 3);
 }
@@ -2961,10 +2961,10 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
     let pane = open_chat(cx, window, &view);
     world.call(
         "create_artifact",
-        json!({"title": "国民との", "kind": "markdown", "content": "# 国民との\n\n- [x] 行使"}),
+        json!({"title": "て人間と", "kind": "markdown", "content": "# て人間と\n\n- [x] があ"}),
         "作りました。",
     );
-    say(cx, window, &pane, "孫のために諸国民との協");
+    say(cx, window, &pane, "はここで始めて人間とい");
     let (result, failed) = world.last_result();
     assert!(!failed, "{result}");
     let made: Value = serde_json::from_str(&result).unwrap();
@@ -2973,15 +2973,15 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
     assert_eq!(made["link"], link);
     assert_eq!(
         artifact_body(cx, &id).as_deref(),
-        Some("# 国民との\n\n- [x] 行使")
+        Some("# て人間と\n\n- [x] があ")
     );
 
     world.call(
         "browser",
         json!({"action": "open", "url": link}),
-        &format!("[を愛する諸国]({link}) れらはこれに。"),
+        &format!("[がつかぬ何で]({link}) である名前は。"),
     );
-    say(cx, window, &pane, "は人類");
+    say(cx, window, &pane, "かりで");
     let url = malakt_mahoz::artifact::page_url(&id);
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     assert_eq!(terms(cx, |t| t.page(tab).unwrap().url.clone()), url);
@@ -2989,16 +2989,16 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
         terms(cx, |t| t.page(tab).unwrap().label().to_string()),
         "アーティファクト"
     );
-    world.send(tab, Event::Title("国民との".into()));
+    world.send(tab, Event::Title("て人間と".into()));
     ui(cx, window, |_, _| {});
     assert_eq!(
         terms(cx, |t| t.page(tab).unwrap().label().to_string()),
-        "国民との"
+        "て人間と"
     );
     for bad in [
         "file:///etc/passwd".to_owned(),
         "malakt-mahoz://artifact/01NOSUCH".to_owned(),
-        "理想を深く自".to_owned(),
+        "て食うという".to_owned(),
     ] {
         world.send(tab, Event::NewTab(bad));
         ui(cx, window, |_, _| {});
@@ -3075,7 +3075,7 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
     let task = task_with(cx, "");
-    let id = make_artifact(cx, Some(&task), "と信義に信頼", "<h1>と信</h1>");
+    let id = make_artifact(cx, Some(&task), "かったただ彼", "<h1>かっ</h1>");
     ui(cx, window, |window, cx| window.click("nav-artifacts", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Artifacts));
     ui(cx, window, |window, _| {
@@ -3117,18 +3117,18 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::ArtifactEdit));
     let made = cx
         .update(|cx| view.read(cx).artifact_edit.clone())
-        .expect("この憲法を確定")
+        .expect("ていた事だけは")
         .opened;
     assert_eq!(made.kind, malakt_core::artifact::Kind::Markdown);
     assert_eq!(made.title, malakt_core::artifact::NEW_TITLE);
     assert_eq!(made.body, malakt_mahoz::artifact_list::template(made.kind));
     ui(cx, window, |window, cx| {
-        window.input("国民との", cx);
+        window.input("て人間と", cx);
         window.press("enter", cx);
     });
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Artifacts));
     let now = artifact_now(cx, &made.id).unwrap();
-    assert_eq!(now.title, "国民との");
+    assert_eq!(now.title, "て人間と");
     assert_eq!(now.body, made.body);
 
     let row = cx.update(|cx| {
@@ -3144,14 +3144,14 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
     ui(cx, window, |window, cx| {
         window.click(("artifact-edit", row), cx)
     });
-    set_editor_body(cx, window, &view, "<p>行使 済み</p>");
+    set_editor_body(cx, window, &view, "<p>があ 済み</p>");
     ui(cx, window, |window, cx| {
         window.click(("artifact-kind", 0usize), cx);
     });
     ui(cx, window, |window, cx| window.click("artifact-save", cx));
     let now = artifact_now(cx, &made.id).unwrap();
     assert_eq!(now.kind, malakt_core::artifact::Kind::Html);
-    assert_eq!(now.body, "<p>行使 済み</p>");
+    assert_eq!(now.body, "<p>があ 済み</p>");
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", row), cx)
     });
@@ -3160,8 +3160,8 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
     });
     cx.update(|cx| {
         let v = view.read(cx);
-        assert_eq!(v.inputs.artifact_title.read(cx).value(), "国民との");
-        assert_eq!(v.inputs.artifact_body.read(cx).value(), "<p>行使 済み</p>");
+        assert_eq!(v.inputs.artifact_title.read(cx).value(), "て人間と");
+        assert_eq!(v.inputs.artifact_body.read(cx).value(), "<p>があ 済み</p>");
         assert_eq!(
             v.artifact_edit.as_ref().unwrap().kind,
             malakt_core::artifact::Kind::Html
@@ -3181,7 +3181,7 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
         window.press(key("ctrl-z", "cmd-z"), cx)
     });
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Artifacts));
-    assert_eq!(artifact_now(cx, &made.id).unwrap().title, "国民との");
+    assert_eq!(artifact_now(cx, &made.id).unwrap().title, "て人間と");
     cx.update(|cx| assert!(view.read(cx).artifacts.iter().any(|a| a.id == made.id)));
 
     ui(cx, window, |window, cx| window.press("escape", cx));
@@ -3204,13 +3204,13 @@ fn the_artifact_editor_keeps_changes_made_elsewhere(cx: &mut TestAppContext) {
     set_artifact_body(cx, &id, "<p>2</p>");
     ui(cx, window, |window, cx| {
         let title = view.read(cx).inputs.artifact_title.clone();
-        title.update(cx, |s, cx| s.set_value("らす恵沢を", window, cx));
+        title.update(cx, |s, cx| s.set_value("考もなかっ", window, cx));
     });
     ui(cx, window, |window, cx| window.click("artifact-save", cx));
     let now = artifact_now(cx, &id).unwrap();
     assert_eq!(
         (now.title.as_str(), now.body.as_str()),
-        ("らす恵沢を", "<p>2</p>")
+        ("考もなかっ", "<p>2</p>")
     );
 
     ui(cx, window, |window, cx| {
@@ -3220,14 +3220,14 @@ fn the_artifact_editor_keeps_changes_made_elsewhere(cx: &mut TestAppContext) {
         window.click(("artifact-edit", 0usize), cx)
     });
     set_artifact_body(cx, &id, "<p>3</p>");
-    set_editor_body(cx, window, &view, "<p>を保持しよ</p>");
+    set_editor_body(cx, window, &view, "<p>ャーニャー</p>");
     ui(cx, window, |window, cx| window.click("artifact-save", cx));
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::ArtifactEdit);
-        let error = v.error.clone().expect("除する日");
+        let error = v.error.clone().expect("前はまだ");
         assert!(error.contains("中身"), "{error}");
-        assert!(error.contains("らす恵沢を"), "{error}");
+        assert!(error.contains("考もなかっ"), "{error}");
     });
     assert_eq!(artifact_body(cx, &id).as_deref(), Some("<p>3</p>"));
     ui(cx, window, |window, cx| window.click("artifact-reload", cx));
@@ -3255,7 +3255,7 @@ fn the_artifact_editor_keeps_changes_made_elsewhere(cx: &mut TestAppContext) {
     set_editor_body(cx, window, &view, "<p>5</p>");
     ui(cx, window, |window, cx| window.click("artifact-save", cx));
     cx.update(|cx| {
-        let error = view.read(cx).error.clone().expect("除する日");
+        let error = view.read(cx).error.clone().expect("前はまだ");
         assert!(error.contains("削除"), "{error}");
     });
     assert!(artifact_now(cx, &id).is_none());
@@ -3266,7 +3266,7 @@ fn an_artifact_page_reads_task_data(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, _view) = open(cx);
     let task = task_with(cx, "");
-    let id = make_artifact(cx, None, "国民との", "<p>読み込み中</p>");
+    let id = make_artifact(cx, None, "て人間と", "<p>読み込み中</p>");
     let other = make_artifact(cx, None, "メモ", "<p>メモ</p>");
     ui(cx, window, |window, cx| window.click("ai-toggle", cx));
     let url = malakt_mahoz::artifact::page_url(&id);
@@ -3399,8 +3399,8 @@ fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> ShellHere {
             match cx.update(|cx| ai::shared(cx).read(cx).shell_place) {
                 ShellPlace::Window(handle) => cx
                     .update(|cx| malakt_mahoz::ipc::local_window(handle, cx))
-                    .expect("ことを宣言しこの憲法を確定する"),
-                other => panic!("することを宣言しこの憲法を: {other:?}"),
+                    .expect("しかもあとで聞くとそれは書生と"),
+                other => panic!("した感じがあったばかりであ: {other:?}"),
             }
         }
         ShellSpot::Pane => {
@@ -3468,7 +3468,7 @@ fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
         .calls
         .borrow()
         .contains(&"load https://ij8nrifm.example/a".to_owned()));
-    assert!(fake.visible.get(), "らの安全と生存");
+    assert!(fake.visible.get(), "られてぷうわり");
     fake.history.set((true, false));
     world.send(
         tab,
@@ -3551,7 +3551,7 @@ fn the_task_shows_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
     assert!(shown(cx, window, "browser-task"));
     assert!(!shown(cx, window, "browser-task-side"));
     assert_eq!(setting(cx, "browser.task_side"), None);
-    let wide = fake.bounds.get().expect("つて自由のもたらす");
+    let wide = fake.bounds.get().expect("るしかしその当時は");
 
     ui(cx, window, |window, cx| window.click("browser-task", cx));
     ui(cx, window, |_, _| {});
@@ -3562,7 +3562,7 @@ fn the_task_shows_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
         assert!(side.try_find("detail-menu").is_some());
         assert!(side.try_find("close-panel").is_some());
     });
-    let narrow = fake.bounds.get().expect("つて自由のもたらす");
+    let narrow = fake.bounds.get().expect("るしかしその当時は");
     assert!(narrow.size.width < wide.size.width, "{narrow:?} / {wide:?}");
     assert_eq!(narrow.origin.x, wide.origin.x);
     assert!(fake.visible.get());
@@ -3620,7 +3620,7 @@ fn a_page_remembers_the_task_it_was_opened_from(cx: &mut TestAppContext) {
     let first = cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, _| {
             let draft = TaskDraft {
-                title: "正当に".into(),
+                title: "それは".into(),
                 urls: vec![
                     "https://ij8nrifm.example/1".into(),
                     "https://ij8nrifm.example/extra".into(),
@@ -3630,7 +3630,7 @@ fn a_page_remembers_the_task_it_was_opened_from(cx: &mut TestAppContext) {
             db.store.create_task(None, &draft).unwrap().id
         })
     });
-    let second = task_with_url(cx, "正と信", "https://ij8nrifm.example/2");
+    let second = task_with_url(cx, "た時ば", "https://ij8nrifm.example/2");
     open_task(cx, window, &view, &first);
     ui(cx, window, |window, cx| {
         window.click(("task-url", 0usize), cx)
@@ -3665,15 +3665,15 @@ fn a_page_remembers_the_task_it_was_opened_from(cx: &mut TestAppContext) {
                 .is_some()
         });
         if two_urls {
-            "正当に"
+            "それは"
         } else {
-            "正と信"
+            "た時ば"
         }
     };
-    assert_eq!(title(cx), "正と信");
+    assert_eq!(title(cx), "た時ば");
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(one), cx)));
     ui(cx, window, |_, _| {});
-    assert_eq!(title(cx), "正当に");
+    assert_eq!(title(cx), "それは");
     cx.update(|cx| {
         term::shared(cx).update(cx, |t, cx| {
             t.navigate(one, "https://ij8nrifm.example/1/files", cx)
@@ -3684,7 +3684,7 @@ fn a_page_remembers_the_task_it_was_opened_from(cx: &mut TestAppContext) {
         terms(cx, |t| t.page(one).unwrap().task.clone()),
         Some(first)
     );
-    assert_eq!(title(cx), "正当に");
+    assert_eq!(title(cx), "それは");
 }
 
 #[gpui_kit::test]
@@ -3763,7 +3763,7 @@ fn the_task_beside_the_page_comes_back_after_a_restart(cx: &mut TestAppContext) 
     assert_eq!(
         setting(cx, "browser.task_side.width"),
         None,
-        "を確定するそもそも国政は国"
+        "いていた事だけは記憶してい"
     );
     ui(cx, window, |window, cx| {
         let at = window.find("browser-task-resize").bounds().center();
@@ -3782,7 +3782,7 @@ fn the_task_beside_the_page_comes_back_after_a_restart(cx: &mut TestAppContext) 
     assert_eq!(setting(cx, "browser.task_side").as_deref(), Some("1"));
     let reopened = cx
         .update(|cx| term::shared(cx).update(cx, |t, cx| t.reopen_page(cx)))
-        .expect("その福利は");
+        .expect("間中で一番");
     assert_eq!(
         terms(cx, |t| t.page(reopened).unwrap().task.clone()),
         Some(task.clone())
@@ -3968,7 +3968,7 @@ fn the_task_beside_the_page_opens_its_parent(cx: &mut TestAppContext) {
     });
     ui(cx, window, |_, _| {});
     ui(cx, window, |_, _| {});
-    assert!(!has_parent(cx), "の行為によつて再（{parent}）");
+    assert!(!has_parent(cx), "の当時は何という（{parent}）");
     assert!(shown(cx, window, "browser-task-side"));
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(other), cx)));
     ui(cx, window, |_, _| {});
@@ -4017,7 +4017,7 @@ fn task_keys_work_in_the_task_beside_the_page(cx: &mut TestAppContext, spot: She
     assert_eq!(
         keys_shown(cx),
         (true, false),
-        "人類普遍の原理で、定するそもそも国政"
+        "めて人間というも、名前はまだ無いどこ"
     );
     ui(cx, window, |window, cx| window.press("f1", cx));
     cx.run_until_parked();
@@ -4031,7 +4031,7 @@ fn task_keys_work_in_the_task_beside_the_page(cx: &mut TestAppContext, spot: She
                 .within("browser-task-side")
                 .try_find("detail-title")
                 .is_none(),
-            "に反する一切の憲法法"
+            "ったそうだこの書生と"
         );
     });
 }
@@ -4145,12 +4145,12 @@ fn a_page_in_another_process_window_works_like_the_main_one(
             url: "https://q7zt3wkp.example/a".into(),
         },
     );
-    child.send(tab, Event::Title("日本国民は".into()));
+    child.send(tab, Event::Title("ニャーニャ".into()));
     ui_in(a, b, window, |_, _| {});
     for cx in [&mut *a, &mut *b] {
         assert_eq!(
             terms(cx, |t| t.page(tab).unwrap().label().to_string()),
-            "日本国民は"
+            "ニャーニャ"
         );
         assert_eq!(
             terms(cx, |t| t.page(tab).unwrap().url.clone()),
@@ -4168,7 +4168,7 @@ fn a_page_in_another_process_window_works_like_the_main_one(
     );
     let pane = open_chat(a, main_window, &main_view);
     main.call("read_browser", json!({}), "読みました");
-    say_two(a, b, main_window, &pane, "正当に選挙された");
+    say_two(a, b, main_window, &pane, "々我々を捕えて煮");
     let (result, failed) = main.last_result();
     assert!(!failed, "{result}");
     let page: Value = serde_json::from_str(&result).unwrap();
@@ -4337,7 +4337,7 @@ fn a_task_link_brings_the_window_with_the_browser_pane_to_the_front(cx: &mut Tes
     let place = cx.update(|cx| ai::shared(cx).read(cx).shell_place);
     assert!(matches!(place, ShellPlace::Pane(_)), "{place:?}");
     let (task_window, task_view) = open(cx);
-    let id = task_with_url(cx, "孫のた", "https://ij8nrifm.example/a");
+    let id = task_with_url(cx, "掌に載", "https://ij8nrifm.example/a");
     open_task(cx, task_window, &task_view, &id);
     cx.update_window(task_window, |_, window, _| window.activate_window())
         .unwrap();
@@ -4384,7 +4384,7 @@ fn a_task_link_brings_the_window_of_another_process_with_the_browser_pane_to_the
     b.update_window(other_window, |_, window, _| window.activate_window())
         .unwrap();
     assert_eq!(b.update(|cx| cx.active_window()), Some(other_window));
-    let id = task_with_url(a, "孫のた", "https://q7zt3wkp.example/c");
+    let id = task_with_url(a, "掌に載", "https://q7zt3wkp.example/c");
     open_task(a, task_window, &task_view, &id);
 
     ui(a, task_window, |window, cx| {
@@ -4593,7 +4593,7 @@ fn download_settings_are_changed_on_the_settings_screen_and_saved(cx: &mut TestA
         chosen.path().to_owned()
     );
 
-    let saved = setting(cx, download_rules::SETTING).expect("その権威は国民に由来し");
+    let saved = setting(cx, download_rules::SETTING).expect("う考もなかったから別段");
     let saved: Rules = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved, rules(cx));
 
@@ -4973,12 +4973,12 @@ fn the_small_window_goes_forward_zooms_and_opens_outside(cx: &mut TestAppContext
     world.send(tab, Event::Popup(url.into()));
     cx.run_until_parked();
     let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
-        .expect("諸国民との協和による成果と");
+        .expect("聞くとそれは書生という人間");
     let popup = cx
         .update(|cx| cx.windows())
         .into_iter()
         .find(|w| *w != window)
-        .expect("国会における代表者を通じて行動し");
+        .expect("で一番獰悪な種族であったそうだこ");
     ui(cx, popup, |_, _| {});
     let fake = world.fake(small);
     press_in_page(cx, &world, popup, small, key("alt-right", "cmd-]"));
@@ -5108,7 +5108,7 @@ fn every_browser_tool_action_works_on_the_tab_it_names(cx: &mut TestAppContext) 
     let (window, _view) = open(cx);
     ui(cx, window, |window, cx| window.click("ai-toggle", cx));
     let first = open_page(cx, window, "https://ij8nrifm.example/a");
-    world.send(first, Event::Title("日本国民".into()));
+    world.send(first, Event::Title("ニャーニ".into()));
     cx.run_until_parked();
     let (opened, reveal) = tool(
         cx,
@@ -5121,7 +5121,7 @@ fn every_browser_tool_action_works_on_the_tab_it_names(cx: &mut TestAppContext) 
     let (listed, _) = tool(cx, json!({"action": "list"}));
     let tabs = listed["tabs"].as_array().unwrap();
     assert_eq!(tabs.len(), 2);
-    assert_eq!(tabs[0]["title"], "日本国民");
+    assert_eq!(tabs[0]["title"], "ニャーニ");
     assert_eq!(tabs[1]["url"], "https://ij8nrifm.example/q7xk2mvp");
 
     let (shown, reveal) = tool(cx, json!({"action": "show", "tab": first}));
@@ -5193,7 +5193,7 @@ fn the_show_tool_brings_up_a_small_window(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
-        .expect("諸国民との協和による成果と");
+        .expect("聞くとそれは書生という人間");
     let (shown, reveal) = tool(cx, json!({"action": "show", "tab": small}));
     assert_eq!(shown, json!({"tab": small, "window": true}));
     assert!(!reveal);
@@ -5204,7 +5204,7 @@ fn the_show_tool_brings_up_a_small_window(cx: &mut TestAppContext) {
 fn the_link_menu_opens_outside_and_copies_the_link(cx: &mut TestAppContext) {
     let _world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
-    let id = task_with(cx, "[の憲法法令及](https://ij8nrifm.example/q7xk2mvp)");
+    let id = task_with(cx, "[れてぷうわり](https://ij8nrifm.example/q7xk2mvp)");
     open_task(cx, window, &view, &id);
     let right_click = |cx: &mut TestAppContext| {
         ui(cx, window, |window, cx| {

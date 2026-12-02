@@ -1566,6 +1566,13 @@ impl MainView {
                 Some((_, pick)) => pick.clone().into_any_element(),
                 None => own,
             };
+            let gap = crate::render::FLOAT_GAP;
+            let own = if crate::theme::floating(cx) {
+                crate::render::floating_clip([gap / 2., gap, gap, gap / 2.], false, own)
+                    .into_any_element()
+            } else {
+                own
+            };
             return div()
                 .absolute()
                 .inset_0()
@@ -2174,7 +2181,9 @@ impl MainView {
                         cx,
                     ))
                     .child(bar)
-                    .child(
+                    .child(crate::render::floating_clip(
+                        [top, right, bottom, half],
+                        true,
                         div()
                             .absolute()
                             .top(top)
@@ -2182,7 +2191,7 @@ impl MainView {
                             .right(inset_right)
                             .bottom(inset_bottom)
                             .child(content),
-                    )
+                    ))
             } else {
                 div()
                     .size_full()

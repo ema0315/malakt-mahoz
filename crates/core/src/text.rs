@@ -50,12 +50,12 @@ mod tests {
 
     #[test]
     fn already_normal_is_unchanged() {
-        assert_eq!(normalize("権力 タスク"), "権力 タスク");
+        assert_eq!(normalize("たし タスク"), "たし タスク");
     }
 
     #[test]
     fn line_is_trimmed_and_single_line() {
-        assert_eq!(normalize_line("  会場\r\n保持  "), "会場 保持");
+        assert_eq!(normalize_line("  会場\r\nでも  "), "会場 でも");
     }
 
     #[test]

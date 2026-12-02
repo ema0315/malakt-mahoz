@@ -1080,14 +1080,14 @@ mod tests {
 
     fn conversation(raw: Option<(Wire, Value)>) -> Vec<Turn> {
         vec![
-            Turn::User("これは人類普".into()),
+            Turn::User("でニャーニャ".into()),
             Turn::Assistant {
-                text: "崇高な理".into(),
+                text: "とんと見".into(),
                 calls: vec![
                     ToolCall {
                         id: "a".into(),
                         name: "list_tasks".into(),
-                        args: json!({"query": "国会"}),
+                        args: json!({"query": "だ彼"}),
                     },
                     ToolCall {
                         id: "b".into(),
@@ -1110,7 +1110,7 @@ mod tests {
                 is_error: true,
             },
             Turn::Assistant {
-                text: "れらの安全".into(),
+                text: "は記憶して".into(),
                 calls: vec![],
                 raw: None,
             },
@@ -1135,9 +1135,9 @@ mod tests {
     fn gemini_gets_contents_tools_and_reads_calls() {
         let tools = tools();
         let turns = vec![
-            Turn::User("これは人類普".into()),
+            Turn::User("でニャーニャ".into()),
             Turn::Assistant {
-                text: "もそも".into(),
+                text: "あった".into(),
                 calls: vec![
                     ToolCall {
                         id: "a".into(),
@@ -1172,7 +1172,7 @@ mod tests {
         assert_eq!(contents.len(), 3);
         assert_eq!(
             contents[0],
-            json!({"role": "user", "parts": [{"text": "これは人類普"}]})
+            json!({"role": "user", "parts": [{"text": "でニャーニャ"}]})
         );
         assert_eq!(contents[1]["role"], "model");
         assert_eq!(
@@ -1192,7 +1192,7 @@ mod tests {
 
         let content = json!({"role": "model", "parts": [
             {"text": "考え中", "thought": true},
-            {"text": "もそも"},
+            {"text": "あった"},
             {"functionCall": {"name": "list_tasks", "args": {"limit": 1}}, "thoughtSignature": "sig"},
         ]});
         let reply = parse(
@@ -1200,7 +1200,7 @@ mod tests {
             &json!({"candidates": [{"content": content, "finishReason": "STOP"}]}),
         )
         .unwrap();
-        assert_eq!(reply.text, "もそも");
+        assert_eq!(reply.text, "あった");
         assert_eq!(reply.calls[0].name, "list_tasks");
         assert_eq!(reply.calls[0].args, json!({"limit": 1}));
         assert!(reply.calls[0].id.starts_with("gemini-"));
@@ -1241,13 +1241,13 @@ mod tests {
         assert_eq!(messages.len(), 4);
         assert_eq!(
             messages[0],
-            json!({"role": "user", "content": [{"type": "text", "text": "これは人類普"}]})
+            json!({"role": "user", "content": [{"type": "text", "text": "でニャーニャ"}]})
         );
         assert_eq!(
             messages[1]["content"],
             json!([
-                {"type": "text", "text": "崇高な理"},
-                {"type": "tool_use", "id": "a", "name": "list_tasks", "input": {"query": "国会"}},
+                {"type": "text", "text": "とんと見"},
+                {"type": "tool_use", "id": "a", "name": "list_tasks", "input": {"query": "だ彼"}},
                 {"type": "tool_use", "id": "b", "name": "list_people", "input": {}},
             ])
         );
@@ -1263,7 +1263,7 @@ mod tests {
 
     #[test]
     fn messages_body_marks_cache_breakpoints() {
-        let mut turns = vec![Turn::User("これは人類普".into())];
+        let mut turns = vec![Turn::User("でニャーニャ".into())];
         let mut tools = tools();
         tools.push(ToolDef {
             name: "list_people".into(),
@@ -1279,10 +1279,10 @@ mod tests {
         assert_eq!(first["system"][0]["cache_control"], hour);
         assert_eq!(
             first["messages"][0]["content"][0]["cache_control"], hour,
-            "通じて行動しわ 1 時間（全土にわたつ、義に信頼してわ）"
+            "何だかフワフワ 1 時間（がつかぬ何で、憶している吾輩）"
         );
         let breakpoints = |body: &Value| body.to_string().matches("cache_control").count();
-        assert_eq!(breakpoints(&first), 3, "行動しわ 4 つまで");
+        assert_eq!(breakpoints(&first), 3, "とそれは 4 つまで");
 
         turns.extend(conversation(None)[1..4].iter().cloned());
         let mut long = request(&turns, &tools, Effort::Default);
@@ -1392,13 +1392,13 @@ mod tests {
             "stop_reason": "tool_use",
             "content": [
                 {"type": "thinking", "thinking": "", "signature": "s"},
-                {"type": "text", "text": "うに"},
-                {"type": "text", "text": "を行"},
+                {"type": "text", "text": "何と"},
+                {"type": "text", "text": "だけ"},
                 {"type": "tool_use", "id": "t1", "name": "get_task", "input": {"id": "x"}},
             ],
         });
         let reply = parse(Wire::Messages, &response).unwrap();
-        assert_eq!(reply.text, "うにを行");
+        assert_eq!(reply.text, "何とだけ");
         assert_eq!(
             reply.calls,
             vec![ToolCall {
@@ -1417,11 +1417,11 @@ mod tests {
         let cut = [
             (
                 Wire::Messages,
-                json!({"stop_reason": "max_tokens", "content": [{"type": "text", "text": "そも"}]}),
+                json!({"stop_reason": "max_tokens", "content": [{"type": "text", "text": "があ"}]}),
             ),
             (
                 Wire::Chat,
-                json!({"choices": [{"finish_reason": "length", "message": {"content": "そも"}}]}),
+                json!({"choices": [{"finish_reason": "length", "message": {"content": "があ"}}]}),
             ),
             (
                 Wire::Responses,
@@ -1429,11 +1429,11 @@ mod tests {
             ),
             (
                 Wire::Ollama,
-                json!({"done_reason": "length", "message": {"content": "そも"}}),
+                json!({"done_reason": "length", "message": {"content": "があ"}}),
             ),
             (
                 Wire::Gemini,
-                json!({"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "そも"}]}}]}),
+                json!({"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "があ"}]}}]}),
             ),
         ];
         for (wire, response) in cut {
@@ -1441,7 +1441,7 @@ mod tests {
             assert!(reply.cut && reply.cut_in_text, "{wire:?}");
         }
         let in_call = json!({"stop_reason": "max_tokens", "content": [
-            {"type": "text", "text": "本国民は。"},
+            {"type": "text", "text": "獰悪な種。"},
             {"type": "tool_use", "id": "t", "name": "create_task", "input": {}},
         ]});
         let reply = parse(Wire::Messages, &in_call).unwrap();
@@ -1481,7 +1481,7 @@ mod tests {
         assert_eq!(smaller_cap(full, 128_000), Some(16_000));
 
         let model = "test-model-with-a-small-limit";
-        let turns = [Turn::User("つて平和を".into())];
+        let turns = [Turn::User("泣いていた".into())];
         let request = request(&turns, &[], Effort::Default);
         let request = Request { model, ..request };
         assert_eq!(body(Wire::Messages, &request)["max_tokens"], 128_000);
@@ -1509,12 +1509,12 @@ mod tests {
         let reply = parse(Wire::Chat, &response).unwrap();
         assert!(reply.notice.unwrap().contains("上限"));
         assert!(reply.calls.is_empty());
-        let response = json!({"choices": [{"message": {"content": null, "refusal": "府の"}}]});
+        let response = json!({"choices": [{"message": {"content": null, "refusal": "とい"}}]});
         assert!(parse(Wire::Chat, &response)
             .unwrap()
             .notice
             .unwrap()
-            .contains("府の"));
+            .contains("とい"));
         let response = json!({"status": "incomplete", "output": [
             {"type": "function_call", "call_id": "c", "name": "x", "arguments": "{}"},
         ]});
@@ -1536,7 +1536,7 @@ mod tests {
         assert_eq!(
             messages[2]["tool_calls"][0],
             json!({"id": "a", "type": "function",
-                   "function": {"name": "list_tasks", "arguments": "{\"query\":\"国会\"}"}})
+                   "function": {"name": "list_tasks", "arguments": "{\"query\":\"だ彼\"}"}})
         );
         assert_eq!(
             messages[3],
@@ -1581,12 +1581,12 @@ mod tests {
         assert_eq!(input.len(), 7);
         assert_eq!(
             input[1],
-            json!({"role": "assistant", "content": "崇高な理"})
+            json!({"role": "assistant", "content": "とんと見"})
         );
         assert_eq!(
             input[2],
             json!({"type": "function_call", "call_id": "a", "name": "list_tasks",
-                   "arguments": "{\"query\":\"国会\"}"})
+                   "arguments": "{\"query\":\"だ彼\"}"})
         );
         assert_eq!(
             input[4],
@@ -1642,13 +1642,13 @@ mod tests {
         let (turns, tools) = (conversation(None), tools());
         let Value::String(prompt) = body(Wire::Cursor, &request(&turns, &tools, Effort::Default))
         else {
-            panic!("偏狭を地上");
+            panic!("じがあった");
         };
         assert!(prompt.starts_with("system"));
         assert!(prompt.contains("- list_tasks: タスクの一覧"));
-        assert!(prompt.contains("## ユーザー\nこれは人類普"));
+        assert!(prompt.contains("## ユーザー\nでニャーニャ"));
         assert!(prompt.contains("```malakt-tool\n{"));
-        assert!(prompt.contains("\"arguments\":{\"query\":\"国会\"}"));
+        assert!(prompt.contains("\"arguments\":{\"query\":\"だ彼\"}"));
         assert!(prompt.contains("\"name\":\"list_tasks\""));
         assert!(prompt.contains("## ツール list_tasks の結果\n[]"));
         assert!(prompt.contains("## ツール list_people のエラー\n失敗"));
@@ -1657,18 +1657,18 @@ mod tests {
 
     #[test]
     fn cursor_reply_is_split_into_text_and_calls() {
-        let result = "を行使しそ。\n```malakt-tool\n{\"name\": \"get_task\", \"arguments\": {\"id\": \"1\"}}\n```\n\
+        let result = "ぷうわりと。\n```malakt-tool\n{\"name\": \"get_task\", \"arguments\": {\"id\": \"1\"}}\n```\n\
                       ```malakt-tool\n{\"name\": \"list_people\"}\n```";
         let reply = parse(Wire::Cursor, &json!({"type": "result", "result": result})).unwrap();
-        assert_eq!(reply.text, "を行使しそ。");
+        assert_eq!(reply.text, "ぷうわりと。");
         assert_eq!(reply.calls.len(), 2);
         assert_eq!(reply.calls[0].name, "get_task");
         assert_eq!(reply.calls[0].args, json!({"id": "1"}));
         assert_eq!(reply.calls[1].args, json!({}));
         assert_ne!(reply.calls[0].id, reply.calls[1].id);
 
-        let plain = parse(Wire::Cursor, &json!({"result": "つて平和を"})).unwrap();
-        assert_eq!((plain.text.as_str(), plain.calls.len()), ("つて平和を", 0));
+        let plain = parse(Wire::Cursor, &json!({"result": "泣いていた"})).unwrap();
+        assert_eq!((plain.text.as_str(), plain.calls.len()), ("泣いていた", 0));
         assert!(parse(Wire::Cursor, &json!({"result": "```malakt-tool\n{"})).is_err());
         assert!(parse(Wire::Cursor, &json!({"result": "```malakt-tool\nx\n```"})).is_err());
         assert!(parse(Wire::Cursor, &json!({})).is_err());
@@ -1676,11 +1676,11 @@ mod tests {
 
     #[test]
     fn error_bodies_are_readable() {
-        let anthropic = json!({"type": "error", "error": {"type": "x", "message": "府の"}});
-        assert_eq!(error_message(&anthropic), Some("府の".into()));
+        let anthropic = json!({"type": "error", "error": {"type": "x", "message": "とい"}});
+        assert_eq!(error_message(&anthropic), Some("とい".into()));
         assert_eq!(
-            error_message(&json!({"error": "選挙"})),
-            Some("選挙".into())
+            error_message(&json!({"error": "彼の"})),
+            Some("彼の".into())
         );
         assert_eq!(error_message(&json!({"ok": true})), None);
     }
@@ -1767,7 +1767,7 @@ mod tests {
         assert_eq!(messages[0], json!({"role": "system", "content": "system"}));
         assert_eq!(
             messages[2]["tool_calls"][0],
-            json!({"type": "function", "function": {"name": "list_tasks", "arguments": {"query": "国会"}}})
+            json!({"type": "function", "function": {"name": "list_tasks", "arguments": {"query": "だ彼"}}})
         );
         assert_eq!(
             messages[3],
@@ -1791,7 +1791,7 @@ mod tests {
         assert!(!reply.calls[0].id.is_empty());
         let cut = parse(
             Wire::Ollama,
-            &json!({"done_reason": "length", "message": {"content": "そも", "tool_calls": [
+            &json!({"done_reason": "length", "message": {"content": "があ", "tool_calls": [
                 {"function": {"name": "x", "arguments": {}}}]}}),
         )
         .unwrap();
@@ -1834,7 +1834,7 @@ mod tests {
             files.clone(),
             files.clone(),
             Turn::Assistant {
-                text: "われらは".into(),
+                text: "であった".into(),
                 calls: vec![],
                 raw: None,
             },
@@ -1861,14 +1861,14 @@ mod tests {
     fn a_user_message_after_tool_results_follows_them() {
         let mut turns = conversation(None);
         turns.truncate(4);
-        turns.push(Turn::User("平和を".into()));
+        turns.push(Turn::User("た所で".into()));
         let tools = tools();
         let body = body(Wire::Messages, &request(&turns, &tools, Effort::Default));
         let messages = body["messages"].as_array().unwrap();
         assert_eq!(messages.len(), 4);
         assert_eq!(messages[2]["content"][0]["type"], "tool_result");
         assert_eq!(messages[2]["content"].as_array().unwrap().len(), 2);
-        assert_eq!(messages[3]["content"][0]["text"], "平和を");
+        assert_eq!(messages[3]["content"][0]["text"], "た所で");
     }
 
     #[test]
@@ -1892,12 +1892,12 @@ mod tests {
         let reply = parse(
             Wire::Gemini,
             &json!({"candidates": [{
-                "content": {"role": "model", "parts": [{"text": "恒久の"}, {"functionCall": {"name": "x", "args": {}}}]},
+                "content": {"role": "model", "parts": [{"text": "輩はこ"}, {"functionCall": {"name": "x", "args": {}}}]},
                 "finishReason": "SAFETY",
             }]}),
         )
         .unwrap();
-        assert_eq!(reply.text, "恒久の");
+        assert_eq!(reply.text, "輩はこ");
         assert_eq!(
             reply.notice.as_deref(),
             Some("モデルがこの依頼への回答を断りました。")
@@ -1910,7 +1910,7 @@ mod tests {
     fn a_turn_left_with_only_thinking_drops_its_raw_blocks() {
         let raw = json!([{"type": "thinking", "thinking": "", "signature": "sig"}]);
         let mut turns = vec![Turn::Assistant {
-            text: "念願し".into(),
+            text: "がつか".into(),
             calls: vec![],
             raw: Some((Wire::Messages, raw)),
         }];
@@ -1918,7 +1918,7 @@ mod tests {
         assert_eq!(
             turns[0],
             Turn::Assistant {
-                text: "念願し".into(),
+                text: "がつか".into(),
                 calls: vec![],
                 raw: None,
             }

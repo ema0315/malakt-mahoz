@@ -1,0 +1,286 @@
+diff --git a/src/elements/div.rs b/src/elements/div.rs
+index 754a975..8731b01 100644
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -2646,8 +2646,9 @@ impl Interactivity {
+                 window.with_element_opacity(style.opacity, |window| {
+                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
+                         window.with_text_style(style.text_style().cloned(), |window| {
+-                            window.with_content_mask(
++                            window.with_clip(
+                                 style.overflow_mask(bounds, window.rem_size()),
++                                style.rounded_clip(bounds, window.rem_size()),
+                                 |window| {
+                                     window.with_tab_group(tab_group, |window| {
+                                         // Register the container's own focus handle *inside* its
+diff --git a/src/style.rs b/src/style.rs
+index 323c79e..b7bd8bf 100644
+--- a/src/style.rs
++++ b/src/style.rs
+@@ -684,6 +684,43 @@ impl Style {
+         }
+     }
+ 
++    /// Returns the rounded area that clips the children of an element styled with this style:
++    /// the inside of its border and the corner radii that remain inside the border. Only an
++    /// element that hides its overflow in both directions and has rounded corners clips them.
++    pub fn rounded_clip(
++        &self,
++        bounds: Bounds<Pixels>,
++        rem_size: Pixels,
++    ) -> Option<(Bounds<Pixels>, Corners<Pixels>)> {
++        if self.overflow.x == Overflow::Visible || self.overflow.y == Overflow::Visible {
++            return None;
++        }
++        let radii = self
++            .corner_radii
++            .to_pixels(rem_size)
++            .clamp_radii_for_quad_size(bounds.size);
++        if radii == Corners::default() {
++            return None;
++        }
++        let mask = self.overflow_mask(bounds, rem_size)?;
++        let inset = Edges {
++            top: mask.bounds.top() - bounds.top(),
++            right: bounds.right() - mask.bounds.right(),
++            bottom: bounds.bottom() - mask.bounds.bottom(),
++            left: mask.bounds.left() - bounds.left(),
++        };
++        let inner = |radius: Pixels, a: Pixels, b: Pixels| (radius - a.max(b)).max(Pixels::ZERO);
++        Some((
++            mask.bounds,
++            Corners {
++                top_left: inner(radii.top_left, inset.top, inset.left),
++                top_right: inner(radii.top_right, inset.top, inset.right),
++                bottom_right: inner(radii.bottom_right, inset.bottom, inset.right),
++                bottom_left: inner(radii.bottom_left, inset.bottom, inset.left),
++            },
++        ))
++    }
++
+     /// Paints the background of an element styled with this style.
+     pub fn paint(
+         &self,
+diff --git a/src/window.rs b/src/window.rs
+index 679dd65..eed6048 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1262,6 +1262,7 @@ pub struct Window {
+     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
+     pub(crate) element_opacity: f32,
+     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
++    rounded_clip_stack: Vec<(Bounds<Pixels>, Corners<Pixels>)>,
+     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
+     /// The [`TextInputConfiguration`] most recently forwarded to the platform
+     /// window, so that only actual changes are forwarded (reconfiguring a live
+@@ -2470,6 +2471,7 @@ impl Window {
+             rendered_entity_stack: Vec::new(),
+             element_offset_stack: Vec::new(),
+             content_mask_stack: Vec::new(),
++            rounded_clip_stack: Vec::new(),
+             element_opacity: 1.0,
+             requested_autoscroll: None,
+             last_text_input_configuration: None,
+@@ -4663,6 +4665,41 @@ impl Window {
+         }
+     }
+ 
++    /// Invoke the given function with the content mask, and with the rounded area that clips the
++    /// quads painted inside it: a quad that fills a rounded corner of the area is painted with that
++    /// corner rounded, so a child's background does not cover the corner of a rounded parent.
++    pub fn with_clip<R>(
++        &mut self,
++        mask: Option<ContentMask<Pixels>>,
++        rounded: Option<(Bounds<Pixels>, Corners<Pixels>)>,
++        f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        self.with_content_mask(mask, |window| match rounded {
++            Some(clip) => {
++                window.rounded_clip_stack.push(clip);
++                let result = f(window);
++                window.rounded_clip_stack.pop();
++                result
++            }
++            None => f(window),
++        })
++    }
++
++    fn pull_from_round_corners(&self, shape: Bounds<Pixels>, blur: Pixels) -> Bounds<Pixels> {
++        let mut shape = shape;
++        for (clip, radii) in &self.rounded_clip_stack {
++            shape = pull_from_round_corners(shape, *clip, *radii, blur);
++        }
++        shape
++    }
++
++    fn round_into_clips(&self, mut quad: PaintQuad) -> PaintQuad {
++        for (clip, radii) in &self.rounded_clip_stack {
++            quad = round_into_clip(quad, *clip, *radii);
++        }
++        quad
++    }
++
+     /// Updates the global element offset relative to the current offset. This is used to implement
+     /// scrolling. This method should only be called during the prepaint phase of element drawing.
+     pub fn with_element_offset<R>(
+@@ -5049,8 +5086,11 @@ impl Window {
+             if shadow.inset {
+                 continue;
+             }
+-            let shape_bounds =
+-                self.cover_bounds((bounds + shadow.offset).dilate(shadow.spread_radius));
++            let shape = self.pull_from_round_corners(
++                (bounds + shadow.offset).dilate(shadow.spread_radius),
++                shadow.blur_radius,
++            );
++            let shape_bounds = self.cover_bounds(shape);
+             if shape_bounds.is_empty() {
+                 continue;
+             }
+@@ -5170,6 +5210,7 @@ impl Window {
+     pub fn paint_quad(&mut self, quad: PaintQuad) {
+         self.invalidator.debug_assert_paint();
+ 
++        let quad = self.round_into_clips(quad);
+         let opacity = self.element_opacity();
+         let snapped_bounds = self.snap_bounds(quad.bounds);
+         let snapped_border_widths = self.snap_border_widths(quad.border_widths);
+@@ -5613,6 +5654,10 @@ impl Window {
+     ) -> Result<()> {
+         self.invalidator.debug_assert_paint();
+ 
++        let rounded = self.round_into_clips(
++            crate::fill(bounds, Hsla::transparent_black()).corner_radii(corner_radii),
++        );
++        let (bounds, corner_radii) = (rounded.bounds, rounded.corner_radii);
+         let visible_bounds = bounds.intersect(&image_bounds);
+         if visible_bounds.size.width <= Pixels::ZERO || visible_bounds.size.height <= Pixels::ZERO {
+             return Ok(());
+@@ -11225,3 +11270,127 @@ mod inspector_tests {
+         .expect("closed inspector has no bookkeeping and no style overrides");
+     }
+ }
++
++fn round_into_clip(mut quad: PaintQuad, clip: Bounds<Pixels>, radii: Corners<Pixels>) -> PaintQuad {
++    let near = px(0.5);
++    let b = quad.bounds;
++    let reaches = Edges {
++        top: b.top() <= clip.top() + near,
++        right: b.right() >= clip.right() - near,
++        bottom: b.bottom() >= clip.bottom() - near,
++        left: b.left() <= clip.left() + near,
++    };
++    let past = Edges {
++        top: b.top() < clip.top() - near,
++        right: b.right() > clip.right() + near,
++        bottom: b.bottom() > clip.bottom() + near,
++        left: b.left() < clip.left() - near,
++    };
++    let bordered = Edges {
++        top: quad.border_widths.top > Pixels::ZERO,
++        right: quad.border_widths.right > Pixels::ZERO,
++        bottom: quad.border_widths.bottom > Pixels::ZERO,
++        left: quad.border_widths.left > Pixels::ZERO,
++    };
++    let mut cut = Edges::<bool>::default();
++    let corners = [
++        (
++            radii.top_left,
++            reaches.top && reaches.left,
++            b.right() >= clip.left() + radii.top_left && b.bottom() >= clip.top() + radii.top_left,
++            (past.top && bordered.top) || (past.left && bordered.left),
++        ),
++        (
++            radii.top_right,
++            reaches.top && reaches.right,
++            b.left() <= clip.right() - radii.top_right
++                && b.bottom() >= clip.top() + radii.top_right,
++            (past.top && bordered.top) || (past.right && bordered.right),
++        ),
++        (
++            radii.bottom_right,
++            reaches.bottom && reaches.right,
++            b.left() <= clip.right() - radii.bottom_right
++                && b.top() <= clip.bottom() - radii.bottom_right,
++            (past.bottom && bordered.bottom) || (past.right && bordered.right),
++        ),
++        (
++            radii.bottom_left,
++            reaches.bottom && reaches.left,
++            b.right() >= clip.left() + radii.bottom_left
++                && b.top() <= clip.bottom() - radii.bottom_left,
++            (past.bottom && bordered.bottom) || (past.left && bordered.left),
++        ),
++    ];
++    let mut rounded = [false; 4];
++    for (ix, (radius, at_corner, covers, hidden_border)) in corners.into_iter().enumerate() {
++        if radius > Pixels::ZERO && at_corner && covers && !hidden_border {
++            rounded[ix] = true;
++        }
++    }
++    if rounded[0] {
++        cut.top = true;
++        cut.left = true;
++        quad.corner_radii.top_left = quad.corner_radii.top_left.max(radii.top_left);
++    }
++    if rounded[1] {
++        cut.top = true;
++        cut.right = true;
++        quad.corner_radii.top_right = quad.corner_radii.top_right.max(radii.top_right);
++    }
++    if rounded[2] {
++        cut.bottom = true;
++        cut.right = true;
++        quad.corner_radii.bottom_right = quad.corner_radii.bottom_right.max(radii.bottom_right);
++    }
++    if rounded[3] {
++        cut.bottom = true;
++        cut.left = true;
++        quad.corner_radii.bottom_left = quad.corner_radii.bottom_left.max(radii.bottom_left);
++    }
++    let top = if cut.top { b.top().max(clip.top()) } else { b.top() };
++    let right = if cut.right { b.right().min(clip.right()) } else { b.right() };
++    let bottom = if cut.bottom { b.bottom().min(clip.bottom()) } else { b.bottom() };
++    let left = if cut.left { b.left().max(clip.left()) } else { b.left() };
++    quad.bounds = Bounds::from_corners(point(left, top), point(right, bottom));
++    quad
++}
++
++fn pull_from_round_corners(
++    shape: Bounds<Pixels>,
++    clip: Bounds<Pixels>,
++    radii: Corners<Pixels>,
++    blur: Pixels,
++) -> Bounds<Pixels> {
++    let top = shape.top() - blur <= clip.top();
++    let right = shape.right() + blur >= clip.right();
++    let bottom = shape.bottom() + blur >= clip.bottom();
++    let left = shape.left() - blur <= clip.left();
++    let zero = Pixels::ZERO;
++    let pull = Edges {
++        top: top
++            && ((left && radii.top_left > zero) || (right && radii.top_right > zero)),
++        right: right
++            && ((top && radii.top_right > zero) || (bottom && radii.bottom_right > zero)),
++        bottom: bottom
++            && ((left && radii.bottom_left > zero) || (right && radii.bottom_right > zero)),
++        left: left
++            && ((top && radii.top_left > zero) || (bottom && radii.bottom_left > zero)),
++    };
++    let new_top = if pull.top { shape.top().max(clip.top() + blur) } else { shape.top() };
++    let new_right = if pull.right {
++        shape.right().min(clip.right() - blur)
++    } else {
++        shape.right()
++    };
++    let new_bottom = if pull.bottom {
++        shape.bottom().min(clip.bottom() - blur)
++    } else {
++        shape.bottom()
++    };
++    let new_left = if pull.left { shape.left().max(clip.left() + blur) } else { shape.left() };
++    if new_right <= new_left || new_bottom <= new_top {
++        return Bounds::new(shape.origin, Size::default());
++    }
++    Bounds::from_corners(point(new_left, new_top), point(new_right, new_bottom))
++}

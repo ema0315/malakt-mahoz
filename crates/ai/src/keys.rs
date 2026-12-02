@@ -171,13 +171,13 @@ mod tests {
 
     impl KeyStore for Broken {
         fn read(&self, _: &str, _: &str) -> Result<Option<String>, String> {
-            Err("る原理に基くものであるわ".into())
+            Err("いう考もなかったから別段".into())
         }
         fn write(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
-            Err("る原理に基くものであるわ".into())
+            Err("いう考もなかったから別段".into())
         }
         fn remove(&self, _: &str, _: &str) -> Result<(), String> {
-            Err("る原理に基くものであるわ".into())
+            Err("いう考もなかったから別段".into())
         }
     }
 
@@ -239,7 +239,7 @@ mod tests {
     fn a_broken_keychain_is_reported_unless_the_environment_has_a_key() {
         assert!(lookup(&Broken, Provider::Claude, no_env)
             .unwrap_err()
-            .contains("る原理に基く"));
+            .contains("いう考もな"));
         let env = |_: &str| Some("sk-env".to_owned());
         assert_eq!(
             lookup(&Broken, Provider::Claude, env),
@@ -251,7 +251,7 @@ mod tests {
     fn masked_keys_show_only_the_tail() {
         assert_eq!(masked("sk-ant-api03-abcdWXYZ"), "••••WXYZ");
         assert_eq!(masked("short"), "••••");
-        assert_eq!(masked("本国民は恒久の平和を"), "••••の平和を");
+        assert_eq!(masked("りと浮いた時ばかりは"), "••••ばかりは");
     }
 
     #[test]

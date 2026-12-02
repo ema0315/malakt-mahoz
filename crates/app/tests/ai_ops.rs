@@ -38,7 +38,7 @@ impl World {
 
     fn last_result(&self) -> (String, bool) {
         let sent = self.sent.lock().unwrap();
-        let body = sent.last().expect("恒久の平和");
+        let body = sent.last().expect("かしその当");
         let messages = body["messages"].as_array().unwrap();
         let result = messages
             .iter()
@@ -71,11 +71,11 @@ fn start(cx: &mut TestAppContext, store: Store) -> World {
                 .lock()
                 .unwrap()
                 .pop_front()
-                .ok_or_else(|| "言しこの憲法を確定するそもそも国".into())
+                .ok_or_else(|| "感じがあったばかりである吾輩は猫".into())
         }),
-        get: Arc::new(|url, _| Err(format!("れを享受す {url} を読めません"))),
-        probe: Arc::new(|url, _| Err(format!("れを享受す {url} る日本国民は恒"))),
-        form: Arc::new(|url, _| Err(format!("れを享受す {url} のであるわれ"))),
+        get: Arc::new(|url, _| Err(format!("かもあとで {url} を読めません"))),
+        probe: Arc::new(|url, _| Err(format!("かもあとで {url} あったそうだこ"))),
+        form: Arc::new(|url, _| Err(format!("かもあとで {url} 輩はここで始"))),
         gh: Arc::new(|_| Spec::shell("exit 1")),
         forge: Arc::new(|_, _| vec![Spec::shell("exit 1")]),
         forge_login: Arc::new(|_| None),
@@ -159,7 +159,7 @@ fn last_tool(cx: &mut TestAppContext) -> (String, ToolState) {
                 Item::Tool { summary, state } => Some((summary.to_string(), state.clone())),
                 _ => None,
             })
-            .expect("を排除する日本国民")
+            .expect("も薄暗いじめじめし")
     })
 }
 
@@ -182,7 +182,7 @@ fn the_ai_changes_the_customization(cx: &mut TestAppContext) {
     world.call(
         "apply_theme",
         json!({"name": "ダークフォレスト"}),
-        "ることを決。",
+        "うだこの書。",
     );
     say(cx, window, &pane, "ダークフォレストにして");
     assert_eq!(
@@ -198,13 +198,13 @@ fn the_ai_changes_the_customization(cx: &mut TestAppContext) {
     world.call(
         "set_appearance",
         json!({"density": "compact", "accent": "#2f8fe0", "mode": "light", "cards": true}),
-        "ることを決。",
+        "うだこの書。",
     );
     say(
         cx,
         window,
         &pane,
-        "ライトにして、この憲法は、しその権力は国民、一覧はカードで",
+        "ライトにして、食うという、は何という考もな、一覧はカードで",
     );
     cx.update(|cx| {
         assert_eq!(theme::choice(cx), Choice::Light);
@@ -218,28 +218,28 @@ fn the_ai_changes_the_customization(cx: &mut TestAppContext) {
 
     world.call(
         "set_appearance",
-        json!({"density": "roomy", "font": "とを宣言しこの XYZ"}),
-        "が国民に存することを宣言し。",
+        json!({"density": "roomy", "font": "この書生という XYZ"}),
+        "かりである吾輩は猫である名。",
     );
     say(cx, window, &pane, "書体を XYZ に");
     let (result, error) = world.last_result();
     assert!(error && result.contains("list_fonts"), "{result}");
     cx.update(|cx| assert_eq!(theme::density(cx), Density::Compact));
 
-    world.call("save_theme", json!({"name": "もので"}), "保存しました。");
-    say(cx, window, &pane, "今の見た目を「もので」で保存して");
+    world.call("save_theme", json!({"name": "だ彼の"}), "保存しました。");
+    say(cx, window, &pane, "今の見た目を「だ彼の」で保存して");
     cx.update(|cx| {
         let own = theme::own_presets(cx).unwrap();
         assert_eq!(own.len(), 1);
-        assert_eq!(own[0].name, "もので");
+        assert_eq!(own[0].name, "だ彼の");
     });
 
-    world.call("apply_layout", json!({"name": "3 カラム"}), "に反する一。");
+    world.call("apply_layout", json!({"name": "3 カラム"}), "だこの書生。");
     say(cx, window, &pane, "3 カラムにして");
-    cx.update(|cx| assert!(view.read(cx).ai_docked(cx), "権が国民に存するこ"));
+    cx.update(|cx| assert!(view.read(cx).ai_docked(cx), "一番獰悪な種族であ"));
 
-    world.call("delete_theme", json!({"name": "もので"}), "削除しました。");
-    say(cx, window, &pane, "ものであつてその権威は");
+    world.call("delete_theme", json!({"name": "だ彼の"}), "削除しました。");
+    say(cx, window, &pane, "だ彼の掌に載せられてぷ");
     let session = session(cx);
     let asked = cx.update(|cx| {
         session
@@ -248,7 +248,7 @@ fn the_ai_changes_the_customization(cx: &mut TestAppContext) {
             .as_ref()
             .map(|p| p.text.to_string())
     });
-    assert!(asked.is_some_and(|t| t.contains("もので")));
+    assert!(asked.is_some_and(|t| t.contains("だ彼の")));
     cx.update(|cx| assert_eq!(theme::own_presets(cx).unwrap().len(), 1));
     ui(cx, window, |window, cx| window.click("ai-allow", cx));
     cx.update(|cx| assert!(theme::own_presets(cx).unwrap().is_empty()));
@@ -257,11 +257,11 @@ fn the_ai_changes_the_customization(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_ai_moves_around_the_screen(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
-    let ws = store.create_workspace(None, "の安全と生存").unwrap();
-    for title in ["b 会場", "a の協", "c 和によ"] {
+    let ws = store.create_workspace(None, "族であったそ").unwrap();
+    for title in ["b 会場", "a こで", "c 輩はこ"] {
         let draft = TaskDraft {
             title: title.into(),
-            categories: if title == "a の協" {
+            categories: if title == "a こで" {
                 vec!["当日".into()]
             } else {
                 Vec::new()
@@ -270,10 +270,10 @@ fn the_ai_moves_around_the_screen(cx: &mut TestAppContext) {
         };
         store.create_task(Some(&ws.id), &draft).unwrap();
     }
-    let other = store.create_workspace(None, "この憲法はか").unwrap();
+    let other = store.create_workspace(None, "猫である名前").unwrap();
     let draft = TaskDraft {
-        title: "子孫".into(),
-        categories: vec!["権力".into()],
+        title: "えて".into(),
+        categories: vec!["たし".into()],
         ..Default::default()
     };
     store.create_task(Some(&other.id), &draft).unwrap();
@@ -281,16 +281,16 @@ fn the_ai_moves_around_the_screen(cx: &mut TestAppContext) {
     let (window, view) = open(cx);
     let pane = open_chat(cx, window, &view);
 
-    world.call("navigate", json!({"to": ws.id}), "たらす恵沢。");
-    say(cx, window, &pane, "の安全と生存を保持し");
+    world.call("navigate", json!({"to": ws.id}), "とそれは書。");
+    say(cx, window, &pane, "族であったそうだこの");
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(ws.id.clone())));
 
     world.call(
         "set_list_view",
         json!({"sort": "title", "descending": true, "query": "会場"}),
-        "権が国民に存す。",
+        "た時ばかりは何。",
     );
-    say(cx, window, &pane, "想を深く自覚する、するそもそも国政");
+    say(cx, window, &pane, "で生れたかとんと、始めて人間という");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.query.sort, Sort::Title);
@@ -299,32 +299,32 @@ fn the_ai_moves_around_the_screen(cx: &mut TestAppContext) {
     });
     cx.update(|cx| {
         let search = view.read(cx).inputs.search.read(cx).value().to_string();
-        assert_eq!(search, "会場", "これは人類普遍");
+        assert_eq!(search, "会場", "した所でニャー");
     });
     world.call(
         "set_list_view",
         json!({"clear_filters": true}),
-        "くものであ。",
+        "かったから。",
     );
-    say(cx, window, &pane, "孫のために諸国民");
+    say(cx, window, &pane, "いた事だけは記憶");
     cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 3));
 
     world.call(
         "set_list_view",
         json!({"category": "当日"}),
-        "権が国民に存す。",
+        "た時ばかりは何。",
     );
-    say(cx, window, &pane, "義に信頼してわれらの安全");
+    say(cx, window, &pane, "とも思わなかったただ彼の");
     cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 1));
     world.call(
         "set_list_view",
-        json!({"category": "権力"}),
+        json!({"category": "たし"}),
         "できませんでした。",
     );
-    say(cx, window, &pane, "挙された国会における代表");
+    say(cx, window, &pane, "の掌に載せられてぷうわり");
     let (text, error) = world.last_result();
     assert!(
-        error && text.contains("権力") && text.contains("当日"),
+        error && text.contains("たし") && text.contains("当日"),
         "{text}"
     );
     cx.update(|cx| {
@@ -335,28 +335,28 @@ fn the_ai_moves_around_the_screen(cx: &mut TestAppContext) {
     world.call(
         "set_list_view",
         json!({"clear_filters": true}),
-        "くものであ。",
+        "かったから。",
     );
-    say(cx, window, &pane, "孫のために諸国民");
+    say(cx, window, &pane, "いた事だけは記憶");
 
-    world.call("set_list_view", json!({"tab": "others"}), "令及び詔勅。");
+    world.call("set_list_view", json!({"tab": "others"}), "のは時々我。");
     say(cx, window, &pane, "担当外のタブにして");
     cx.update(|cx| assert_eq!(view.read(cx).query.tab, malakt_core::view::Tab::Others));
-    world.call("set_list_view", json!({"tab": "open"}), "表者がこれ。");
-    say(cx, window, &pane, "愛する諸国民の");
+    world.call("set_list_view", json!({"tab": "open"}), "獰悪な種族。");
+    say(cx, window, &pane, "というのは時々");
     cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 3));
 
-    let task = tasks(cx).into_iter().find(|t| t.title == "a の協").unwrap();
-    world.call("open_task", json!({"id": task.id}), "たらす恵沢。");
-    say(cx, window, &pane, "の協和による成果とわ");
+    let task = tasks(cx).into_iter().find(|t| t.title == "a こで").unwrap();
+    world.call("open_task", json!({"id": task.id}), "とそれは書。");
+    say(cx, window, &pane, "る吾輩はここで始めて");
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.id.as_str())));
 
     world.call(
         "set_columns",
         json!({"columns": [{"column": "updated", "shown": false}, {"column": "due", "width": 200}], "order": ["due"]}),
-        "ることを決。",
+        "うだこの書。",
     );
-    say(cx, window, &pane, "国民は正当に選挙さ、原理に基くもので");
+    say(cx, window, &pane, "たから別段恐ろしい、生という人間中で");
     cx.update(|cx| {
         let columns = &view.read(cx).columns;
         assert_eq!(columns[0].column, Column::Due);
@@ -369,25 +369,25 @@ fn the_ai_moves_around_the_screen(cx: &mut TestAppContext) {
     world.call(
         "set_panels",
         json!({"sidebar": false, "detail_width": 700}),
-        "ることを決。",
+        "うだこの書。",
     );
-    say(cx, window, &pane, "自由のもたらす恵沢を、宣言しこの");
+    say(cx, window, &pane, "とで聞くとそれは書生、当時は何と");
     cx.update(|cx| {
         let v = view.read(cx);
         assert!(v.sidebar_hidden);
         assert_eq!(v.panel_width, 700.);
     });
 
-    world.call("get_screen", json!({}), "関係を支配。");
-    say(cx, window, &pane, "通じて？");
+    world.call("get_screen", json!({}), "という考も。");
+    say(cx, window, &pane, "々を捕？");
     let (result, _) = world.last_result();
     let screen: Value = serde_json::from_str(&result).unwrap();
     assert_eq!(screen["shown"]["workspace_id"], ws.id.as_str());
     assert_eq!(screen["open_task_id"], task.id.as_str());
     assert_eq!(screen["sidebar"], false);
 
-    world.call("open_dialog", json!({"name": "customize"}), "たらす恵沢。");
-    say(cx, window, &pane, "覚するのであつて平和");
+    world.call("open_dialog", json!({"name": "customize"}), "とそれは書。");
+    say(cx, window, &pane, "たただ彼の掌に載せら");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
 }
 
@@ -400,13 +400,13 @@ fn the_ai_changes_its_own_settings(cx: &mut TestAppContext) {
     world.call(
         "set_ai_settings",
         json!({"track": false, "arrange": false, "watch_minutes": 60, "slack_browser": true}),
-        "ることを決。",
+        "うだこの書。",
     );
     say(
         cx,
         window,
         &pane,
-        "コメントからの更新とタスクの整理を止めて。Slack CLI れは人類普",
+        "コメントからの更新とタスクの整理を止めて。Slack CLI 輩はここで",
     );
     let session = session(cx);
     cx.update(|cx| {
@@ -429,7 +429,7 @@ fn the_ai_changes_its_own_settings(cx: &mut TestAppContext) {
             .pending
             .as_ref()
             .is_some_and(|p| p.text.contains("オート実行")));
-        assert!(!s.auto_run, "意したわれらは平和を維");
+        assert!(!s.auto_run, "捕えて煮て食うという話");
     });
     ui(cx, window, |window, cx| window.click("ai-deny", cx));
     cx.update(|cx| assert!(!session.read(cx).auto_run));
@@ -454,16 +454,16 @@ fn ai_changes_are_undone_one_call_at_a_time(cx: &mut TestAppContext) {
     let (window, view) = open(cx);
     let pane = open_chat(cx, window, &view);
 
-    world.call("create_task", json!({"title": "の行為に"}), "作りました。");
-    say(cx, window, &pane, "頼してわれらの安");
-    world.call("create_task", json!({"title": "よる成"}), "作りました。");
-    say(cx, window, &pane, "よる成果とわが");
+    world.call("create_task", json!({"title": "だかフワ"}), "作りました。");
+    say(cx, window, &pane, "た時ばかりは何だ");
+    world.call("create_task", json!({"title": "してい"}), "作りました。");
+    say(cx, window, &pane, "している吾輩は");
     assert_eq!(tasks(cx).len(), 2);
 
-    world.call("undo", json!({}), "表者がこれ。");
-    say(cx, window, &pane, "る諸国民の公正と");
+    world.call("undo", json!({}), "獰悪な種族。");
+    say(cx, window, &pane, "うだこの書生とい");
     let left: Vec<_> = tasks(cx).into_iter().map(|t| t.title).collect();
-    assert_eq!(left, ["の行為に"]);
+    assert_eq!(left, ["だかフワ"]);
 
     world.call("redo", json!({}), "やり直しました。");
     say(cx, window, &pane, "やっぱりやり直して");
@@ -511,17 +511,17 @@ fn the_ai_writes_its_own_rules(cx: &mut TestAppContext) {
     world.call(
         "update_ai_rule",
         json!({"id": made[0].id, "enabled": false}),
-        "由のもたら。",
+        "ニャー泣い。",
     );
-    say(cx, window, &pane, "に反する一切の憲法");
+    say(cx, window, &pane, "いる吾輩はここで始");
     assert!(!rules(cx, Some(&ws.id))[0].enabled);
 
-    world.call("undo", json!({}), "表者がこれ。");
-    say(cx, window, &pane, "たわれらは平和");
+    world.call("undo", json!({}), "獰悪な種族。");
+    say(cx, window, &pane, "と見当がつかぬ");
     assert!(rules(cx, Some(&ws.id))[0].enabled);
 
-    world.call("delete_ai_rule", json!({"id": made[0].id}), "和による成。");
-    say(cx, window, &pane, "間相互");
+    world.call("delete_ai_rule", json!({"id": made[0].id}), "ある名前は。");
+    say(cx, window, &pane, "を見た");
     assert!(rules(cx, Some(&ws.id)).is_empty());
 }
 
@@ -537,25 +537,25 @@ fn the_ai_edits_workspaces_people_and_exports(cx: &mut TestAppContext) {
     world.call(
         "update_workspace",
         json!({"id": ws.id, "name": "会社"}),
-        "ることを決。",
+        "うだこの書。",
     );
-    say(cx, window, &pane, "託によるものであつて");
+    say(cx, window, &pane, "うのは時々我々を捕え");
     cx.update(|cx| assert_eq!(view.read(cx).workspaces[0].name, "会社"));
 
     world.call(
         "find_icons",
         json!({"query": "briefcase"}),
-        "に反する一切。",
+        "別段恐ろしい。",
     );
-    say(cx, window, &pane, "正当に選挙された国会にお");
+    say(cx, window, &pane, "ぬ何でも薄暗いじめじめし");
     let (found, _) = world.last_result();
     assert!(found.contains("briefcase"), "{found}");
     world.call(
         "set_workspace_icon",
         json!({"id": ws.id, "icon": "briefcase", "color": "blue"}),
-        "ることを決。",
+        "うだこの書。",
     );
-    say(cx, window, &pane, "それにして、想を深");
+    say(cx, window, &pane, "それにして、せられ");
     cx.update(|cx| {
         let w = &view.read(cx).workspaces[0];
         assert_eq!(w.icon.as_deref(), Some("briefcase"));
@@ -564,16 +564,16 @@ fn the_ai_edits_workspaces_people_and_exports(cx: &mut TestAppContext) {
     world.call(
         "set_workspace_icon",
         json!({"id": ws.id, "icon": "no-such-icon-zzz"}),
-        "れらの安全と生存。",
+        "でニャーニャー泣。",
     );
-    say(cx, window, &pane, "原理に基くものである");
+    say(cx, window, &pane, "てぷうわりと浮いた時");
     let (result, error) = world.last_result();
     assert!(error && result.contains("find_icons"), "{result}");
 
     world.call(
         "update_person",
         json!({"id": person.id, "name": "zcqb7stwさん"}),
-        "ることを決。",
+        "うだこの書。",
     );
     say(cx, window, &pane, "zcqb7stwをzcqb7stwさんに");
     cx.update(|cx| {
@@ -589,17 +589,17 @@ fn the_ai_edits_workspaces_people_and_exports(cx: &mut TestAppContext) {
     world.call(
         "export_data",
         json!({"path": path.display().to_string()}),
-        "の権威は国民に。",
+        "かったただ彼の。",
     );
-    say(cx, window, &pane, "国民の代表者がこれを行使");
+    say(cx, window, &pane, "でも薄暗いじめじめした所");
     assert!(path.is_file());
     assert_eq!(last_tool(cx), ("エクスポート".into(), ToolState::Done));
     world.call(
         "export_data",
         json!({"path": path.display().to_string()}),
-        "の権威は国民に。",
+        "かったただ彼の。",
     );
-    say(cx, window, &pane, "厳粛な信");
+    say(cx, window, &pane, "のは時々");
     let session = session(cx);
     cx.update(|cx| {
         assert!(session
@@ -624,7 +624,7 @@ fn the_ai_uses_saved_layouts_and_image_icons(cx: &mut TestAppContext) {
     world.call(
         "pane",
         json!({"action": "load_layout", "name": "左に 1 つ、右に 2 つ"}),
-        "ることを決。",
+        "うだこの書。",
     );
     say(cx, window, &pane, "3 つに分けて");
     assert_eq!(panes(cx), 3);
@@ -641,15 +641,15 @@ fn the_ai_uses_saved_layouts_and_image_icons(cx: &mut TestAppContext) {
     world.call(
         "pane",
         json!({"action": "rename_layout", "name": "配置 1", "new_name": "作業"}),
-        "ることを決。",
+        "うだこの書。",
     );
     say(cx, window, &pane, "名前を作業にして");
     world.call(
         "pane",
         json!({"action": "rename_layout", "name": "作業", "new_name": "配置 1"}),
-        "表者がこれ。",
+        "獰悪な種族。",
     );
-    say(cx, window, &pane, "ものであるわ");
+    say(cx, window, &pane, "はまだ無いど");
     cx.update(|cx| {
         let names: Vec<_> = view
             .read(cx)
@@ -662,14 +662,14 @@ fn the_ai_uses_saved_layouts_and_image_icons(cx: &mut TestAppContext) {
     world.call(
         "pane",
         json!({"action": "load_layout", "name": "1 画面"}),
-        "表者がこれ。",
+        "獰悪な種族。",
     );
-    say(cx, window, &pane, "1 もたらす恵");
+    say(cx, window, &pane, "1 だ無いどこ");
     assert_eq!(panes(cx), 1);
     world.call(
         "pane",
         json!({"action": "load_layout", "name": "配置 1"}),
-        "たらす恵沢。",
+        "とそれは書。",
     );
     say(cx, window, &pane, "保存した配置にして");
     assert_eq!(panes(cx), 3);
@@ -678,14 +678,14 @@ fn the_ai_uses_saved_layouts_and_image_icons(cx: &mut TestAppContext) {
         json!({"action": "delete_layout", "name": "配置 1"}),
         "削除しました。",
     );
-    say(cx, window, &pane, "和を愛する諸国民の公");
+    say(cx, window, &pane, "ャー泣いていた事だけ");
     cx.update(|cx| assert!(view.read(cx).pane_presets.is_empty()));
     world.call(
         "pane",
         json!({"action": "load_layout", "name": "配置 1"}),
-        "れらの安全と生存。",
+        "でニャーニャー泣。",
     );
-    say(cx, window, &pane, "厳粛な信");
+    say(cx, window, &pane, "のは時々");
     let (result, error) = world.last_result();
     assert!(error && result.contains("配置 1"), "{result}");
 
@@ -699,7 +699,7 @@ fn the_ai_uses_saved_layouts_and_image_icons(cx: &mut TestAppContext) {
     world.call(
         "set_workspace_icon",
         json!({"id": ws.id, "image_path": path.display().to_string()}),
-        "ることを決。",
+        "うだこの書。",
     );
     say(cx, window, &pane, "この画像をアイコンにして");
     cx.update(|cx| {
@@ -708,12 +708,12 @@ fn the_ai_uses_saved_layouts_and_image_icons(cx: &mut TestAppContext) {
     });
     world.call(
         "set_workspace_icon",
-        json!({"id": ws.id, "image_path": dir.path().join("ない.png").display().to_string()}),
-        "れらの安全と生存。",
+        json!({"id": ws.id, "image_path": dir.path().join("に載.png").display().to_string()}),
+        "でニャーニャー泣。",
     );
-    say(cx, window, &pane, "諸国民との");
+    say(cx, window, &pane, "たから別段");
     let (result, error) = world.last_result();
-    assert!(error && result.contains("ない.png"), "{result}");
+    assert!(error && result.contains("に載.png"), "{result}");
 }
 
 #[gpui_kit::test]
@@ -721,7 +721,7 @@ fn the_chat_offers_the_app_tools(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
     let pane = open_chat(cx, window, &view);
-    world.call("get_screen", json!({}), "関係を支配。");
+    world.call("get_screen", json!({}), "という考も。");
     say(cx, window, &pane, "今の画面は？");
     let names: Vec<String> = world.sent.lock().unwrap()[0]["tools"]
         .as_array()
@@ -765,7 +765,7 @@ fn the_ai_switches_the_autostart(cx: &mut TestAppContext) {
     world.call(
         "set_app_options",
         json!({"autostart": true}),
-        "とわれらの子。",
+        "当がつかぬ何。",
     );
     say(cx, window, &pane, "スタートアップに追加して");
     assert!(*on.lock().unwrap());
@@ -782,7 +782,7 @@ fn the_ai_switches_the_autostart(cx: &mut TestAppContext) {
         cx,
         window,
         &pane,
-        "意しここに主権が国民に存、リマインダーと連携して",
+        "ー泣いていた事だけは記憶、リマインダーと連携して",
     );
     let (result, error) = world.last_result();
     assert!(error && result.contains("拒否"), "{result}");
@@ -799,7 +799,7 @@ fn the_ai_changes_the_lock_options(cx: &mut TestAppContext) {
     world.call(
         "lock",
         json!({"action": "set_options", "auto_lock_minutes": 30, "locked_notices": "hidden"}),
-        "ることを決。",
+        "うだこの書。",
     );
     say(
         cx,
@@ -835,20 +835,20 @@ fn the_ai_changes_the_lock_options(cx: &mut TestAppContext) {
     world.call(
         "lock",
         json!({"action": "set_options", "auto_lock_minutes": 0}),
-        "由のもたら。",
+        "ニャー泣い。",
     );
     say(cx, window, &pane, "自動でロックしないで");
     cx.update(|cx| assert_eq!(view.read(cx).auto_lock(cx), None));
 
-    world.call("get_screen", json!({}), "関係を支配。");
+    world.call("get_screen", json!({}), "という考も。");
     say(cx, window, &pane, "ロックの設定は？");
     let (result, _) = world.last_result();
     let screen: Value = serde_json::from_str(&result).unwrap();
     assert_eq!(screen["lock"]["auto_lock_minutes"], 0);
     assert_eq!(screen["lock"]["locked_notices"], "hidden");
 
-    world.call("open_dialog", json!({"name": "lock"}), "たらす恵沢。");
-    say(cx, window, &pane, "もそも国政は国民の厳");
+    world.call("open_dialog", json!({"name": "lock"}), "とそれは書。");
+    say(cx, window, &pane, "があったばかりである");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::Appearance);
@@ -870,8 +870,8 @@ fn the_ai_keeps_windows_on_top(cx: &mut TestAppContext) {
             .unwrap()
     };
 
-    world.call("set_on_top", json!({"on": true}), "と隷従圧迫と偏狭。");
-    say(cx, window, &pane, "国民は恒久の平和を念願し");
+    world.call("set_on_top", json!({"on": true}), "という話であるし。");
+    say(cx, window, &pane, "しその当時は何という考も");
     assert!(on(cx));
     ui(cx, window, |window, _| {
         assert!(window.try_find("window-on-top").is_some());
@@ -880,13 +880,13 @@ fn the_ai_keeps_windows_on_top(cx: &mut TestAppContext) {
     world.call(
         "set_on_top",
         json!({"on": true, "window": "pomodoro"}),
-        "決意したわ。",
+        "もなかった。",
     );
-    say(cx, window, &pane, "し専制と隷従圧迫と偏");
+    say(cx, window, &pane, "いていた事だけは記憶");
     assert!(cx.update(|cx| on_top::saved(Kind::Pomodoro, cx)));
 
-    world.call("set_on_top", json!({"on": false}), "表者がこれ。");
-    say(cx, window, &pane, "民の公正と");
+    world.call("set_on_top", json!({"on": false}), "獰悪な種族。");
+    say(cx, window, &pane, "は何だかフ");
     assert!(!on(cx));
     let (text, error) = world.last_result();
     assert!(!error, "{text}");
@@ -1641,4 +1641,58 @@ fn the_ai_opens_a_task_in_the_focused_pane_only(cx: &mut TestAppContext) {
 
     tool(cx, window, &view, "close_task", json!({})).unwrap();
     assert_eq!(cx.update(|cx| child.read(cx).panel.clone()), None);
+}
+
+#[gpui_kit::test]
+fn the_ai_closes_the_bots_and_shell_windows(cx: &mut TestAppContext) {
+    use malakt_mahoz::PaneMode;
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let session = session(cx);
+    let bots = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
+    let shell = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ShellWindow, cx).unwrap());
+    cx.update(|cx| {
+        let (bots, shell) = (
+            malakt_mahoz::ipc::win_ref(bots, cx),
+            malakt_mahoz::ipc::win_ref(shell, cx),
+        );
+        session.update(cx, |s, cx| {
+            s.set_chat_window(Some(bots), cx);
+            s.set_shell_place(ai::ShellPlace::Window(shell), cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 3);
+
+    tool(
+        cx,
+        window,
+        &view,
+        "set_panels",
+        json!({"shell": false, "chat": false}),
+    )
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(session.read(cx).shell_place, ai::ShellPlace::Closed);
+        assert_eq!(session.read(cx).chat_window, None);
+    });
+    assert_eq!(cx.windows(), vec![window]);
+}
+
+#[gpui_kit::test]
+fn the_ai_saves_a_second_theme_beside_the_first(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    tool(cx, window, &view, "save_theme", json!({"name": "p8rt3wzn"})).unwrap();
+    let saved = tool(cx, window, &view, "save_theme", json!({"name": "h6cv2xqa"})).unwrap();
+    assert_eq!(saved, json!({"saved": "h6cv2xqa"}));
+    let names: Vec<String> = cx.update(|cx| {
+        theme::own_presets(cx)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect()
+    });
+    assert_eq!(names, ["p8rt3wzn", "h6cv2xqa"]);
 }

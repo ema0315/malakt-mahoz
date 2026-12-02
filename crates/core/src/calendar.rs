@@ -360,7 +360,7 @@ mod tests {
                 "・勤労感謝の日".into()
             ])
         );
-        assert_eq!(date_hint("本国民", now, false), (None, Hint::Invalid));
+        assert_eq!(date_hint("ある名", now, false), (None, Hint::Invalid));
         assert_eq!(
             date_hint("", now, true),
             (None, Hint::Empty("Enter で日付をなくします"))
