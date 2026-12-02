@@ -267,6 +267,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
         KeyBinding::new("ctrl-l", ClearShell, Some("AiShell > Input")),
         KeyBinding::new("escape", Dismiss, Some("MainView")),
         KeyBinding::new("escape", Dismiss, Some(FRAME_CONTEXT)),
+        KeyBinding::new("escape", Dismiss, Some("AiChat")),
         KeyBinding::new("escape", CloseChats, Some("AiChats")),
         KeyBinding::new("escape", CancelKeyEdit, Some("AiKeyEditor")),
         KeyBinding::new("escape", CancelKeyEdit, Some("CalDavForm")),

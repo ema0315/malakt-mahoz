@@ -501,7 +501,9 @@ impl AiSettings {
     }
 
     pub fn cancel_schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_keys(window, cx);
         let Some(id) = self.schedule_open.take() else {
+            cx.propagate();
             return;
         };
         if let Some(s) = self.schedule(&id, cx) {

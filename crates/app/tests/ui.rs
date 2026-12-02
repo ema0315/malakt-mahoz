@@ -3996,6 +3996,8 @@ fn self_is_always_there_and_workspaces_take_icons(cx: &mut TestAppContext) {
     let saved = store(cx, |s| s.workspace(&ws).unwrap());
     assert_eq!(saved.icon.as_deref(), Some("rocket"));
     assert_eq!(saved.color, None);
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 }
 
 #[gpui_kit::test]

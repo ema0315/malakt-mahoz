@@ -5855,12 +5855,30 @@ impl MainView {
             && self.dismiss_date_pick(window, cx)
     }
 
+    fn shows_ai_settings(&self) -> bool {
+        match self.sub_modal {
+            None => self.modal == Modal::Appearance,
+            Some(sub) => matches!(
+                sub,
+                SubModal::Rules | SubModal::Routines | SubModal::Schedules
+            ),
+        }
+    }
+
     pub fn dismiss_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dismiss_profile_menu(window, cx) || self.dismiss_dialog_pick(window, cx) {
             return;
         }
         if self.pane_pick.take().is_some() {
             cx.notify();
+            return;
+        }
+        if self.shows_ai_settings()
+            && self
+                .ai_settings
+                .update(cx, |s, cx| s.close_open(window, cx))
+        {
+            self.focus.focus(window, cx);
             return;
         }
         let over = self.sub_modal.is_some()
