@@ -5632,7 +5632,11 @@ impl MainView {
     }
 
     pub fn toggle_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(handle) = self.ai_session.read(cx).chat_window {
+        let in_bots = self
+            .hosted
+            .as_ref()
+            .is_some_and(|pane| pane.read(cx).mode == PaneMode::ChatWindow);
+        if let Some(handle) = self.ai_session.read(cx).chat_window.filter(|_| !in_bots) {
             if crate::ipc::window_op(handle, crate::ipc::WinOp::Activate, cx) {
                 return;
             }
@@ -5645,6 +5649,7 @@ impl MainView {
                 let opened = crate::open_ai_window_anywhere(PaneMode::ChatWindow, cx);
                 session.update(cx, |s, cx| match opened {
                     Ok(None) => {}
+                    Ok(Some(_)) if in_bots => {}
                     Ok(Some(handle)) => s.set_chat_window(Some(handle), cx),
                     Err(e) => s.set_error(
                         Some(format!("ウィンドウを開けませんでした: {e}").into()),

@@ -5692,6 +5692,116 @@ impl AiPane {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn render_window(
+        &mut self,
+        base: Div,
+        body: Div,
+        own_drop: Option<AnyElement>,
+        title_bar: Option<AnyElement>,
+        keys_open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let body = match self.panes.clone() {
+            Some(panes) => {
+                let top = if self.hosted {
+                    crate::render::HEADER_HEIGHT
+                } else if title_bar.is_some() {
+                    TITLE_BAR_HEIGHT
+                } else {
+                    px(0.)
+                };
+                let view = window.viewport_size();
+                let area = Bounds::new(
+                    point(px(0.), top),
+                    size(view.width, (view.height - top).max(px(0.))),
+                );
+                let split = panes.read(cx).layout.panes().len() > 1;
+                let own = if split {
+                    crate::render::bot_pane_frame(cx)
+                } else {
+                    div().size_full()
+                };
+                let own = own
+                    .flex()
+                    .flex_col()
+                    .relative()
+                    .child(body)
+                    .children(own_drop)
+                    .into_any_element();
+                panes.read(cx).forget_pane_drops(cx);
+                let (inner, overlay) = panes.update(cx, |p, cx| {
+                    (p.render_panes(own, area, cx), p.render_pane_overlay(cx))
+                });
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .child(inner)
+                    .children(overlay)
+                    .into_any_element()
+            }
+            None => body.into_any_element(),
+        };
+        let (prefix, dragging) = self.panes.as_ref().map_or((false, false), |p| {
+            let p = p.read(cx);
+            (p.pane_prefix || p.pane_resize, p.border_drag.is_some())
+        });
+        base.size_full()
+            .flex_col()
+            .key_context("AiWindow")
+            .on_action(cx.listener(|this, _: &crate::PanePrefix, window, cx| {
+                let panes = this.window_panes(window, cx);
+                panes.update(cx, |p, cx| {
+                    p.pane_prefix = true;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &crate::ClosePane, window, cx| {
+                if let Some(panes) = this.panes.clone() {
+                    panes.update(cx, |p, cx| p.close_pane(p.layout.focus(), window, cx));
+                }
+            }))
+            .when(prefix, |d| {
+                d.capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    let Some(panes) = this.panes.clone() else {
+                        return;
+                    };
+                    if panes.update(cx, |p, cx| p.pane_key(&event.keystroke, window, cx)) {
+                        crate::caret::cancel(cx);
+                        cx.stop_propagation();
+                    }
+                }))
+            })
+            .when(dragging, |d| {
+                d.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                    if let Some(panes) = &this.panes {
+                        panes.update(cx, |p, cx| p.drag_pane_border(event.position, cx));
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        if let Some(panes) = &this.panes {
+                            panes.update(cx, |p, cx| {
+                                p.border_drag = None;
+                                cx.notify();
+                            });
+                        }
+                    }),
+                )
+            })
+            .children(title_bar)
+            .child(body)
+            .children(crate::keys_help::overlay(window, cx))
+            .children(crate::image_view::overlay(window, cx))
+            .when(!self.hosted, |d| {
+                d.child(crate::browser::frame_end(keys_open, window, cx))
+            })
+            .into_any_element()
+    }
+
     fn render_shell(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let session = self.session.read(cx);
@@ -6578,7 +6688,7 @@ impl AiPane {
                 )
             });
         let (chat_drop, own_drop) = if self.mode == PaneMode::ChatWindow && self.panes.is_some() {
-            (None, chat_drop)
+            (None, chat_drop.map(IntoElement::into_any_element))
         } else {
             (chat_drop, None)
         };
@@ -6609,17 +6719,15 @@ impl AiPane {
         let keys_open = !inside_main
             && (crate::keys_help::is_open(window, cx) || crate::image_view::is_open(window, cx));
         match self.mode {
-            PaneMode::ShellWindow => base
-                .size_full()
-                .flex_col()
-                .children(title_bar)
-                .child(self.render_shell(cx))
-                .children(crate::keys_help::overlay(window, cx))
-                .children(crate::image_view::overlay(window, cx))
-                .when(!self.hosted, |d| {
-                    d.child(crate::browser::frame_end(keys_open, window, cx))
-                })
-                .into_any_element(),
+            PaneMode::ShellWindow => {
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_shell(cx));
+                self.render_window(base, body, None, title_bar, keys_open, window, cx)
+            }
             PaneMode::ChatWindow => {
                 let side_by_side = width >= px(640.);
                 let share = if shell_docked && side_by_side {
@@ -6653,125 +6761,19 @@ impl AiPane {
                                 .child(self.render_shell(cx)),
                         )
                     });
-                let body = match self.panes.clone() {
-                    Some(panes) => {
-                        let top = if self.hosted {
-                            crate::render::HEADER_HEIGHT
-                        } else if title_bar.is_some() {
-                            TITLE_BAR_HEIGHT
-                        } else {
-                            px(0.)
-                        };
-                        let view = window.viewport_size();
-                        let area = Bounds::new(
-                            point(px(0.), top),
-                            size(view.width, (view.height - top).max(px(0.))),
-                        );
-                        let split = panes.read(cx).layout.panes().len() > 1;
-                        let own = if split {
-                            crate::render::bot_pane_frame(cx)
-                        } else {
-                            div().size_full()
-                        };
-                        let own = own
-                            .flex()
-                            .flex_col()
-                            .relative()
-                            .child(body)
-                            .children(own_drop)
-                            .into_any_element();
-                        panes.read(cx).forget_pane_drops(cx);
-                        let (inner, overlay) = panes.update(cx, |p, cx| {
-                            (p.render_panes(own, area, cx), p.render_pane_overlay(cx))
-                        });
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .relative()
-                            .child(inner)
-                            .children(overlay)
-                            .into_any_element()
-                    }
-                    None => body.into_any_element(),
-                };
-                let (prefix, dragging) = self.panes.as_ref().map_or((false, false), |p| {
-                    let p = p.read(cx);
-                    (p.pane_prefix || p.pane_resize, p.border_drag.is_some())
-                });
-                base.size_full()
-                    .flex_col()
-                    .key_context("AiWindow")
-                    .on_action(cx.listener(|this, _: &crate::PanePrefix, window, cx| {
-                        let panes = this.window_panes(window, cx);
-                        panes.update(cx, |p, cx| {
-                            p.pane_prefix = true;
-                            cx.notify();
-                        });
-                    }))
-                    .on_action(cx.listener(|this, _: &crate::ClosePane, window, cx| {
-                        if let Some(panes) = this.panes.clone() {
-                            panes.update(cx, |p, cx| p.close_pane(p.layout.focus(), window, cx));
-                        }
-                    }))
-                    .when(prefix, |d| {
-                        d.capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                            let Some(panes) = this.panes.clone() else {
-                                return;
-                            };
-                            if panes.update(cx, |p, cx| p.pane_key(&event.keystroke, window, cx)) {
-                                crate::caret::cancel(cx);
-                                cx.stop_propagation();
-                            }
-                        }))
-                    })
-                    .when(dragging, |d| {
-                        d.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                            if let Some(panes) = &this.panes {
-                                panes.update(cx, |p, cx| p.drag_pane_border(event.position, cx));
-                            }
-                        }))
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                if let Some(panes) = &this.panes {
-                                    panes.update(cx, |p, cx| {
-                                        p.border_drag = None;
-                                        cx.notify();
-                                    });
-                                }
-                            }),
-                        )
-                    })
-                    .children(title_bar)
-                    .child(body)
-                    .children(crate::keys_help::overlay(window, cx))
-                    .children(crate::image_view::overlay(window, cx))
-                    .when(!self.hosted, |d| {
-                        d.child(crate::browser::frame_end(keys_open, window, cx))
-                    })
-                    .into_any_element()
+                self.render_window(base, body, own_drop, title_bar, keys_open, window, cx)
             }
             PaneMode::Threads => {
                 let side_by_side = width >= px(560.);
-                base.size_full()
-                    .flex_col()
-                    .children(title_bar)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_h_0()
-                            .when(side_by_side, |d| d.flex_row())
-                            .when(!side_by_side, |d| d.flex_col())
-                            .child(self.render_threads(side_by_side, cx))
-                            .child(self.render_chat(cx)),
-                    )
-                    .children(crate::keys_help::overlay(window, cx))
-                    .children(crate::image_view::overlay(window, cx))
-                    .when(!self.hosted, |d| {
-                        d.child(crate::browser::frame_end(keys_open, window, cx))
-                    })
-                    .into_any_element()
+                let body = div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .when(side_by_side, |d| d.flex_row())
+                    .when(!side_by_side, |d| d.flex_col())
+                    .child(self.render_threads(side_by_side, cx))
+                    .child(self.render_chat(cx));
+                self.render_window(base, body, None, title_bar, keys_open, window, cx)
             }
             PaneMode::ShellPane => {
                 let here = self.session.read(cx).shell_place

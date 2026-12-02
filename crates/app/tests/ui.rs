@@ -8533,18 +8533,50 @@ fn every_window_has_the_header_and_opens_settings_in_itself(cx: &mut TestAppCont
     cx.run_until_parked();
     ui(cx, tasks, |_, _| {});
 
-    for (handle, splits, opens_bots) in [(bots, true, false), (shell, false, true)] {
+    let order = |cx: &mut TestAppContext, handle: AnyWindowHandle| {
+        let mut ids = Vec::new();
+        ui(cx, handle, |window, _| {
+            let mut at: Vec<(Pixels, &str)> = [
+                "toggle-sidebar",
+                "pane-split",
+                "ai-toggle",
+                "open-notices",
+                "open-settings",
+                "profile-menu",
+            ]
+            .into_iter()
+            .map(|id| (window.find(id).bounds().left(), id))
+            .chain([(window.find(("theme", 0usize)).bounds().left(), "theme")])
+            .collect();
+            at.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            ids = at.into_iter().map(|(_, id)| id).collect();
+        });
+        ids
+    };
+    let in_tasks = order(cx, tasks);
+    for handle in [bots, shell] {
+        assert_eq!(order(cx, handle), in_tasks);
+    }
+
+    let chats = |cx: &mut TestAppContext| {
+        let mut shown = false;
+        ui(cx, bots, |window, _| {
+            shown = window
+                .try_find("ai-chats-search")
+                .is_some_and(|search| search.visible());
+        });
+        shown
+    };
+    let before = chats(cx);
+    ui(cx, bots, |window, cx| window.click("toggle-sidebar", cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(chats(cx), !before);
+
+    for handle in [bots, shell] {
         let view = frame_of(cx, handle);
         assert!(cx.update(|cx| view.read(cx).hosted.is_some()));
-        ui(cx, handle, |window, _| {
-            for id in ["open-settings", "open-notices", "profile-menu"] {
-                assert!(window.find(id).visible(), "{id}");
-            }
-            assert!(window.find(("theme", 0usize)).visible());
-            assert_eq!(window.try_find("pane-split").is_some(), splits);
-            assert_eq!(window.try_find("ai-toggle").is_some(), opens_bots);
-            assert!(window.try_find("toggle-sidebar").is_none());
-        });
 
         ui(cx, handle, |window, cx| window.click("open-settings", cx));
         cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
@@ -8561,8 +8593,33 @@ fn every_window_has_the_header_and_opens_settings_in_itself(cx: &mut TestAppCont
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         ui(cx, handle, |_, _| {});
+
+        ui(cx, handle, |window, cx| window.click("pane-split", cx));
+        let panes = cx
+            .update_window(handle, |_, window, cx| {
+                malakt_mahoz::window_pane(window, cx).and_then(|pane| pane.read(cx).panes())
+            })
+            .unwrap()
+            .expect("横に並べたペイン");
+        let ids = cx.update(|cx| panes.read(cx).layout.panes());
+        assert_eq!(ids.len(), 2);
+        ui(cx, handle, |window, _| {
+            for id in &ids {
+                assert!(window.try_find(("pane", *id as usize)).is_some(), "{id}");
+            }
+        });
     }
     cx.update(|cx| assert_eq!(tasks_view.read(cx).modal, Modal::None));
+
+    let view = frame_of(cx, shell);
+    ui(cx, shell, |window, cx| window.click("toggle-sidebar", cx));
+    pick(cx, shell, "設定");
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
+
+    let count = cx.update(|cx| cx.windows().len());
+    ui(cx, bots, |window, cx| window.click("ai-toggle", cx));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), count + 1);
 }
 
 #[gpui_kit::test]
