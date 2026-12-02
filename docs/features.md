@@ -102,7 +102,7 @@
 | ChatGPT のアカウントでサインイン | #209 | 設定 | `the_chatgpt_account_is_used_instead_of_the_api_key`、`signing_in_registers_once_and_then_reuses_the_issued_client` |
 | 返事が長さの上限で止まらない、ツールの回数で止めない | #309 #299 | どこでも | `a_reply_cut_at_the_length_limit_continues_by_itself`、`many_tool_calls_in_a_row_are_not_cut` |
 | 断られた考えのブロックを外してやり直す | #39 | どこでも | `a_rejected_thinking_block_is_dropped_and_retried` |
-| プロンプトキャッシュ | #184 | どこでも | `cursor_runs_in_ask_mode_and_hides_the_prompt_and_key`、`the_definitions_read` |
+| プロンプトキャッシュ | #184 | どこでも | `cursor_runs_in_ask_mode_and_hides_the_prompt_and_key`、`the_definitions_read`、`a_reopened_chat_sends_the_same_prefix_so_the_prompt_cache_is_read` |
 | 自動の実行は待たずに同時に動く | #300 | 裏 | `automatic_runs_do_not_wait_for_each_other` |
 | エージェントの CLI に並列で頼む・続きを開く | #272 #273 #282 #327 #328 | どこでも | `a_big_request_is_split_into_tasks_and_run_in_parallel`、`stopping_kills_every_parallel_agent`、`an_agent_run_can_be_resumed_in_a_terminal`、`resume_info_is_noted_as_soon_as_an_agent_starts`、`the_shell_refuses_work_for_an_agent_cli`、`the_resume_line_opens_the_same_session` |
 | Slack のリンクを Slack CLI を使わずにブラウザだけで読む | #411 | 設定 | `slack_links_are_read_only_in_the_browser_when_chosen`、`the_ai_changes_its_own_settings` |
@@ -127,7 +127,7 @@
 | 状態はその場のメニュー | #61 | 詳細、一覧 | `status_changes_from_a_menu_without_a_dialog`、`a_value_menu_opens_and_closes_from_its_button` |
 | ラベル（ワークスペースごと、× で外す） | #153 #250 #361 | 詳細 | `categories_are_removed_only_by_their_x`、`labels`、`labels_belong_to_their_workspace` |
 | URL を複数付ける | #152 | 詳細 | `urls_are_added_and_removed_under_the_title`、`github_links_read_like_references`、`urls_read_as_added_and_removed` |
-| 開始日・期限（時刻、カレンダー、書き方） | #44 #86 #178 | 詳細 | `due_picker_takes_days_times_and_spellings`、`dates_in_many_spellings`、`times_with_and_without_a_date` |
+| 開始日・期限（時刻、カレンダー、書き方） | #44 #86 #178 | 詳細 | `due_picker_takes_days_times_and_spellings`、`dates_in_many_spellings`、`times_with_and_without_a_date`、`every_task_place_closes_the_detail_pickers_with_escape` |
 | 期限の見せ方（範囲・相対・開始日だけ） | #127 #128 #159 | 一覧 | `due_format_is_picked_from_the_due_column_and_settings`、`sorting` |
 | コメント（書く・その場で書き直す・メンション・レビュー） | #2 #394 | どこでも | `comments_edit_mention_review_and_report`、`every_task_place_copies_and_edits_a_comment_here` |
 | コメントして完了・中止にしてコメント・再開してコメント（担当者は完了と再開が自分の分だけ。完了で添えたコメントは完了報告。状態のメニューやダイアログでも同じ） | #405 #406 | どこでも | `every_task_place_comments_and_completes_here`、`an_assignee_completes_and_reopens_only_their_share`、`someone_else_changes_the_whole_task` |
@@ -139,7 +139,7 @@
 | 変更履歴 | #133 | 詳細 | `history_shows_who_changed_what`、`groups_by_time_and_actor`、`events_read_like_sentences` |
 | 繰り返し（AI の指示つき） | #164 #165 #166 | 詳細 | `repeat_is_chosen_in_place_and_makes_the_next_copy`、`a_repeat_runs_its_ai_instruction_on_the_new_copy`、`a_repeat_runs_its_ai_instruction_while_locked`、`a_stopped_repeat_keeps_its_instruction_for_a_retry`、`retrying_a_running_repeat_does_not_restart_it_after_a_stop`、`missed_times_make_only_the_latest_copy` |
 | 定時タスク | #168 #177 | ワークスペースの設定 | `a_schedule_makes_a_new_task_and_runs_its_ai_instruction`、`a_schedule_template_takes_every_task_field_from_the_screen`、`each_time_makes_a_new_task_from_the_template` |
-| 予想工数・所要時間・統計 | #190 #191 #197 #383 | 詳細、統計 | `estimate_is_typed_picked_and_counted_in_the_stats`、`the_over_estimate_filter_follows_the_clock`、`pr_times_become_the_elapsed_basis` |
+| 予想工数・所要時間・統計 | #190 #191 #197 #383 | 詳細、統計 | `estimate_is_typed_picked_and_counted_in_the_stats`、`the_over_estimate_filter_follows_the_clock`、`pr_times_become_the_elapsed_basis`、`every_task_place_closes_the_detail_pickers_with_escape` |
 | 完了チケット | #2 | 詳細 | `completion_ticket_issued_here_and_redeemed_by_command`、`my_ticket_completes_the_whole_task_with_a_report` |
 | タスクのリンクをコピー・コメントのカード | #14 | 詳細 | `task_link_is_copied_and_opens_from_a_comment_card` |
 | コメントのリンクをコピー、開くとコメントまで送って強調 | #394 | どこでも | `a_copied_comment_link_is_attached_and_opens_the_comment`、`every_task_place_copies_and_edits_a_comment_here` |
@@ -247,7 +247,7 @@
 | 機能 | PR | 置き場所 | テスト |
 | --- | --- | --- | --- |
 | 配色のボタン・フォントとカラー | #38 #183 | どこでも | `theme_buttons_switch_the_colors`、`font_and_colors_are_chosen_in_settings`、`mono_fonts_are_chosen_in_settings` |
-| テーマ・背景の画像・カード・レイアウト・密度 | #46 #60 #68 #72 #75 | どこでも | `themes_are_chosen_and_saved_in_settings`、`backdrop_and_cards_are_chosen_in_settings`、`layouts_are_chosen_in_settings`、`density_and_editor_themes`、`a_dropped_image_becomes_the_backdrop` |
+| テーマ・背景の画像・カード・レイアウト・密度（どのプロセスのウィンドウで変えても、すべてのウィンドウに出る） | #46 #60 #68 #72 #75 | どこでも | `themes_are_chosen_and_saved_in_settings`、`backdrop_and_cards_are_chosen_in_settings`、`layouts_are_chosen_in_settings`、`density_and_editor_themes`、`a_dropped_image_becomes_the_backdrop`、`the_look_chosen_in_one_process_shows_in_every_process` |
 | ホバーの描き方・ふわっと移す | #82 #85 #358 | どこでも | `hover_feel_follows_the_theme`、`without_snap_fades_in` |
 | ダイアログの出入りの動き・外を押して閉じる | #74 #162 | どこでも | `dialogs_fade_in_and_out`、`sub_dialogs_fade_out`、`clicking_outside_closes_the_top_dialog` |
 | 設定（1 つのウィンドウ・検索・狭い幅） | #124 #136 #214 #234 | 設定 | `the_gear_opens_settings_with_everything_inside`、`settings_search_spans_pages`、`settings_fit_a_narrow_window`、`customize_settings_are_searched` |
@@ -257,7 +257,7 @@
 | 未読の数の丸 | #156 | どこでも | `unread_bubble_is_round` |
 | 画面の下の知らせ | #105 #380 | どこでも | `notice_closes_after_a_minute` |
 | 入力欄の ↑↓ | #123 | どこでも | `up_and_down_go_to_the_ends_in_a_line`、`up_and_down_go_to_the_ends_in_a_textarea`、`up_goes_to_the_start_in_quick_add` |
-| Esc は開いているものを 1 つ閉じる | #51 | どこでも | `escape_after_cancelling_a_name_closes_what_is_open`、`escape_while_naming_a_rule_keeps_the_settings_open` |
+| Esc は開いているものを 1 つ閉じる（詳細の期限・予想工数のピッカーは、どこに置いたタスクの画面でも詳細より先に閉じ、上に開いたダイアログより後に閉じる） | #51 | どこでも | `escape_after_cancelling_a_name_closes_what_is_open`、`escape_while_naming_a_rule_keeps_the_settings_open`、`every_task_place_closes_the_detail_pickers_with_escape` |
 
 ## ロック・同期・データ
 
@@ -281,8 +281,8 @@
 
 | 機能 | PR | 置き場所 | テスト |
 | --- | --- | --- | --- |
-| ポモドーロ（別ウィンドウ・作業時間・曲） | #186 #196 | 別 | `opens_from_the_new_window_menu`、`measures_work_on_the_chosen_task`、`shows_the_song_playing_now`、`the_window_stays_on_top_after_reopening` |
-| タイマー（カウントダウン・ストップウォッチ） | #201 #202 | 別 | `the_countdown_ends_with_a_notice`、`the_length_is_typed_in_place`、`the_stopwatch_and_the_ai_tools` |
+| ポモドーロ（別ウィンドウ・作業時間・曲。別のプロセスのウィンドウから開いても、アプリに 1 つ） | #186 #196 | 別 | `opens_from_the_new_window_menu`、`measures_work_on_the_chosen_task`、`shows_the_song_playing_now`、`the_window_stays_on_top_after_reopening`、`the_pomodoro_and_timer_opened_in_another_process_open_once_in_the_app` |
+| タイマー（カウントダウン・ストップウォッチ） | #201 #202 | 別 | `the_countdown_ends_with_a_notice`、`the_length_is_typed_in_place`、`the_stopwatch_and_the_ai_tools`、`the_pomodoro_and_timer_opened_in_another_process_open_once_in_the_app` |
 | 表示テーマ | #325 #332 #334 | 別 | `the_face_is_picked_from_the_bar_menu` |
 
 ## 開発の決まり

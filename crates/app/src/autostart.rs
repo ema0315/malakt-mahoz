@@ -132,6 +132,10 @@ pub fn init(cx: &mut App) {
     cx.set_global(Launcher::none());
 }
 
+pub fn use_system_here(cx: &mut App) {
+    cx.set_global(Launcher::system());
+}
+
 pub fn connect_system(cx: &mut App) -> Result<(), String> {
     cx.set_global(Launcher::system());
     if cfg!(debug_assertions) || !malakt_autostart::supported() {
