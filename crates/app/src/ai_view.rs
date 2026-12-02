@@ -861,7 +861,9 @@ impl AiPane {
         let picker = cx.new(|cx| AiPicker::new(session.clone(), "ai-pick-row", window, cx));
         term::shared(cx).update(cx, |terms, cx| terms.load_profiles(cx));
 
-        let stream_text = cx.new(|cx| gpui_kit::component::text::TextViewState::markdown("", cx));
+        let stream_text = cx.new(|cx| {
+            gpui_kit::component::text::TextViewState::markdown("", cx).cull_far_blocks(true)
+        });
         let mut subscriptions = vec![
             cx.observe_self(|this, _| this.rows.borrow_mut().redraw()),
             cx.observe(&stream_text, |this, _, cx| this.catch_up(cx)),
@@ -1370,6 +1372,10 @@ impl AiPane {
         self.stream_seen = seen;
         self.catch_up(cx);
         crate::part::quiet_redraw(&self.pulse, cx);
+    }
+
+    pub fn stream_blocks(&self, cx: &App) -> Vec<usize> {
+        self.stream_text.read(cx).built_blocks()
     }
 
     fn feed_stream(&mut self, cx: &mut Context<Self>) -> (bool, bool) {

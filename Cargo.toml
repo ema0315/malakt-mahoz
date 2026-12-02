@@ -50,4 +50,5 @@ debug = false
 
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
+gpui-base = { path = "vendor/gpui-base" }
 gpui-pre = { path = "vendor/gpui-pre" }
