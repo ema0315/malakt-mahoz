@@ -583,7 +583,7 @@ impl Render for Streaming {
 }
 
 pub struct AiPane {
-    panes: Option<Entity<MainView>>,
+    pub(crate) panes: Option<Entity<MainView>>,
     session: Entity<Session>,
     db: Entity<Db>,
     pub mode: PaneMode,
