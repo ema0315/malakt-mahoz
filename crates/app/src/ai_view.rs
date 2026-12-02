@@ -570,12 +570,21 @@ impl ChatSeen {
     }
 }
 
+thread_local! {
+    static STREAM_DRAWN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+pub fn stream_draws() -> u64 {
+    STREAM_DRAWN.with(std::cell::Cell::get)
+}
+
 pub struct Streaming {
     pane: WeakEntity<AiPane>,
 }
 
 impl Render for Streaming {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        STREAM_DRAWN.with(|drawn| drawn.set(drawn.get() + 1));
         self.pane
             .update(cx, |pane, cx| pane.render_streaming(cx))
             .unwrap_or_else(|_| div().into_any_element())
@@ -625,6 +634,8 @@ pub struct AiPane {
     clock: Option<Task<()>>,
     pulse: Entity<Pulse>,
     streaming: Entity<Streaming>,
+    stream_text: Entity<gpui_kit::component::text::TextViewState>,
+    stream_seen: (bool, bool),
     rows: std::cell::RefCell<crate::part::Rows<AiPane>>,
     row_times: std::cell::RefCell<std::collections::HashMap<usize, i64>>,
     row_shown: std::cell::RefCell<std::collections::HashMap<usize, std::time::Instant>>,
@@ -850,8 +861,10 @@ impl AiPane {
         let picker = cx.new(|cx| AiPicker::new(session.clone(), "ai-pick-row", window, cx));
         term::shared(cx).update(cx, |terms, cx| terms.load_profiles(cx));
 
+        let stream_text = cx.new(|cx| gpui_kit::component::text::TextViewState::markdown("", cx));
         let mut subscriptions = vec![
             cx.observe_self(|this, _| this.rows.borrow_mut().redraw()),
+            cx.observe(&stream_text, |this, _, cx| this.catch_up(cx)),
             cx.observe(&session, |this, _, cx| this.sync(cx)),
             cx.subscribe(&session, |this, _, _: &ai::TextChanged, cx| {
                 this.text_changed(cx)
@@ -1052,6 +1065,8 @@ impl AiPane {
                 let pane = cx.entity().downgrade();
                 cx.new(|_| Streaming { pane })
             },
+            stream_text,
+            stream_seen: (false, false),
             rows: Default::default(),
             chat_seen: ChatSeen::default(),
             seen_outside: None,
@@ -1329,6 +1344,7 @@ impl AiPane {
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.stream_seen = self.feed_stream(cx);
         self.catch_up(cx);
         let now = ChatSeen::of(self.session.read(cx), cx);
         let changed = self.chat_seen.changed_from(&now);
@@ -1347,8 +1363,30 @@ impl AiPane {
     }
 
     fn text_changed(&mut self, cx: &mut Context<Self>) {
+        let seen = self.feed_stream(cx);
+        if seen == self.stream_seen {
+            return;
+        }
+        self.stream_seen = seen;
         self.catch_up(cx);
         crate::part::quiet_redraw(&self.pulse, cx);
+    }
+
+    fn feed_stream(&mut self, cx: &mut Context<Self>) -> (bool, bool) {
+        let session = self.session.read(cx);
+        let n = session.shown_items().len();
+        let started = session.streaming.is_some();
+        let text: Option<SharedString> = session
+            .streaming
+            .as_ref()
+            .map(|t| t.trim())
+            .filter(|t| !t.is_empty())
+            .map(|t| t.to_owned().into());
+        let shown = text.is_some();
+        let text = text.map_or(SharedString::default(), |t| self.md_text(n, &t, false, cx));
+        self.stream_text
+            .update(cx, |state, cx| state.set_text(&text, cx));
+        (started, shown)
     }
 
     fn catch_up(&mut self, cx: &mut Context<Self>) {
@@ -4519,17 +4557,9 @@ impl AiPane {
 
     fn render_streaming(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let session = self.session.read(cx);
-        let n = session.shown_items().len();
-        let Some(text) = session
-            .streaming
-            .as_ref()
-            .map(|t| t.trim())
-            .filter(|t| !t.is_empty())
-        else {
+        if !self.stream_seen.1 {
             return div().into_any_element();
-        };
-        let text: SharedString = text.to_owned().into();
+        }
         row()
             .items_start()
             .child(
@@ -4543,10 +4573,12 @@ impl AiPane {
                     .bg(theme.secondary)
                     .text_sm()
                     .child(
-                        crate::md_copy::markdown(("ai-text", n), self.md_text(n, &text, false, cx))
-                            .style(crate::render::md_style())
-                            .markdown_extensions(crate::task_chip::extensions(self.main.clone()))
-                            .on_link_click(crate::browser::on_link),
+                        crate::md_copy::copies_source(gpui_kit::component::text::TextView::new(
+                            &self.stream_text,
+                        ))
+                        .style(crate::render::md_style())
+                        .markdown_extensions(crate::task_chip::extensions(self.main.clone()))
+                        .on_link_click(crate::browser::on_link),
                     )
                     .test_support(),
             )
