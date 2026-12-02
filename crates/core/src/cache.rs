@@ -13,6 +13,7 @@ const TABLES: &[(&str, &str)] = &[
     ("task_urls", "task_id"),
     ("task_links", "task_id"),
     ("comments", "task_id"),
+    ("task_alerts", "task_id"),
 ];
 
 const MAX_PATCH: usize = 200;
