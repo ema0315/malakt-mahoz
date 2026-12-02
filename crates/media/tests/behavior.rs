@@ -54,8 +54,8 @@ fn file_urls_become_paths() {
         Some("/q7xk/r4tn.png".into())
     );
     assert_eq!(
-        file_url_path("file:///q7xk/%E6%86%B2%E6%B3%95.jpg"),
-        Some("/q7xk/憲法.jpg".into())
+        file_url_path("file:///q7xk/%E6%97%A5%E6%9C%AC%E5%9B%BD%E6%B0%91.jpg"),
+        Some("/q7xk/日本国民.jpg".into())
     );
 }
 

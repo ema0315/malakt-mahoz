@@ -999,4 +999,159 @@ mod tests {
             .to_string();
         assert!(matches!(&events[1], Event::Stdout(s) if s.contains(&name)));
     }
+
+    fn every_shell() -> [Shell; 5] {
+        [
+            Shell::PowerShell {
+                program: "pwsh.exe".into(),
+                legacy: false,
+            },
+            Shell::PowerShell {
+                program: "powershell.exe".into(),
+                legacy: true,
+            },
+            Shell::Cmd,
+            Shell::Wsl {
+                distro: "r4kz".into(),
+            },
+            Shell::Unix {
+                program: "/usr/bin/zsh".into(),
+            },
+        ]
+    }
+
+    #[test]
+    fn each_shell_has_its_names_prompt_and_mark() {
+        let rows: Vec<(String, String, String, String, &str, bool)> = every_shell()
+            .iter()
+            .map(|s| {
+                (
+                    s.label(),
+                    s.profile_id(),
+                    s.name(),
+                    s.prompt("w8"),
+                    s.mark(),
+                    s.is_wsl(),
+                )
+            })
+            .collect();
+        let row = |a: &str, b: &str, c: &str, d: &str, e, f| {
+            (a.to_owned(), b.to_owned(), c.to_owned(), d.to_owned(), e, f)
+        };
+        assert_eq!(
+            rows,
+            [
+                row("PowerShell 7", "pwsh", "PowerShell", "PS w8>", "PS>", false),
+                row(
+                    "Windows PowerShell 5.1",
+                    "powershell",
+                    "Windows PowerShell",
+                    "PS w8>",
+                    "PS>",
+                    false
+                ),
+                row(
+                    "コマンドプロンプト（cmd.exe）",
+                    "cmd",
+                    "cmd",
+                    "w8>",
+                    ">",
+                    false
+                ),
+                row("WSL の r4kz", "wsl:r4kz", "r4kz", "w8 $", "$", true),
+                row("zsh", "zsh", "zsh", "w8 $", "$", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn each_shell_tells_the_ai_how_to_write_commands() {
+        assert!(Shell::Cmd
+            .guide()
+            .starts_with("cmd の書き方で書いてください。"));
+        for program in ["bash", "/bin/zsh"] {
+            let name = unix_name(program);
+            assert_eq!(
+                Shell::Unix {
+                    program: program.into()
+                }
+                .guide(),
+                format!(
+                    "{name} の書き方で書いてください。PowerShell や cmd の書き方は使えません。"
+                )
+            );
+        }
+        for program in ["sh", "/usr/bin/dash"] {
+            assert!(Shell::Unix {
+                program: program.into()
+            }
+            .guide()
+            .starts_with("POSIX の sh の書き方で書いてください。"));
+        }
+        assert!(!Shell::PowerShell {
+            program: "pwsh.exe".into(),
+            legacy: false
+        }
+        .guide()
+        .contains("`&&`"));
+    }
+
+    #[test]
+    fn background_commands_in_wsl_lower_their_priority_first() {
+        let spec = Shell::Wsl {
+            distro: "r4kz".into(),
+        }
+        .background_spec("ls");
+        assert!(spec.background);
+        assert!(spec.stdin.as_deref().unwrap().starts_with(WSL_BACKGROUND));
+        let unix = Shell::Unix {
+            program: "sh".into(),
+        }
+        .background_spec("ls");
+        assert!(unix.background);
+        assert_eq!(unix.stdin, None);
+    }
+
+    #[test]
+    fn wsl_is_told_which_variables_to_carry_and_which_are_paths() {
+        let mut spec = Shell::Wsl {
+            distro: "r4kz".into(),
+        }
+        .spec("ls");
+        let absolute = std::env::temp_dir().display().to_string();
+        spec.env.push(("MALAKT_TEST_DIR".into(), absolute));
+        spec.env.push(("MALAKT_TEST_TEXT".into(), "b6pw".into()));
+        let mut want: Vec<String> = std::env::var("WSLENV")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .into_iter()
+            .collect();
+        want.extend([
+            ENV_COMMAND.to_owned(),
+            "MALAKT_TEST_DIR/p".to_owned(),
+            "MALAKT_TEST_TEXT".to_owned(),
+        ]);
+        assert_eq!(wslenv(&spec), Some(want.join(":")));
+    }
+
+    #[test]
+    fn chinese_and_korean_code_pages_are_read() {
+        assert_eq!(decode(&[0xb9, 0xfa, 0xc3, 0xf1], 936), "国民");
+        assert_eq!(decode(b"ok", 949), "ok");
+        assert_eq!(decode(b"ok", 950), "ok");
+        assert_eq!(decode(&[b'o', b'k', 0x80], 866), "okА");
+    }
+
+    #[test]
+    fn running_collects_standard_output_apart_from_everything() {
+        let command = if cfg!(windows) {
+            "echo h3; [Console]::Error.WriteLine('q9')"
+        } else {
+            "echo h3; echo q9 >&2"
+        };
+        let (code, stdout, all) = run(&Spec::shell(command)).unwrap();
+        assert_eq!(code, Some(0));
+        assert_eq!(stdout, "h3\n");
+        assert!(all.contains("h3\n") && all.contains("q9"), "{all}");
+    }
 }

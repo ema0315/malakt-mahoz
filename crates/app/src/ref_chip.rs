@@ -483,4 +483,17 @@ mod tests {
             [("two issue #3".into(), "malakt-mahoz://ref/task/T2".into())]
         );
     }
+
+    #[test]
+    fn a_repo_named_alone_takes_its_owner_from_the_known_repos() {
+        let tasks = index(&[("T1", "a", &["https://github.com/v45vilpg/q3web/issues/1"])]);
+        let talk = Index::default();
+        assert_eq!(
+            go("q3web#7", &tasks, &talk),
+            [(
+                "q3web#7".into(),
+                "malakt-mahoz://ref/web/https://github.com/v45vilpg/q3web/issues/7".into()
+            )]
+        );
+    }
 }

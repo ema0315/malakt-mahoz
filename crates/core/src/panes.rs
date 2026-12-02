@@ -282,18 +282,20 @@ impl Layout {
     }
 
     pub fn swap_dir(&mut self, dir: Dir) {
-        if let Some(other) = self.neighbor(dir) {
-            let focus = self.focus;
-            relabel(&mut self.root, &|id| {
-                if id == focus {
-                    other
-                } else if id == other {
-                    focus
-                } else {
-                    id
-                }
-            });
-        }
+        let Some(other) = self.neighbor(dir) else {
+            return;
+        };
+        let focus = self.focus;
+        let (Some(mine), Some(theirs)) = (
+            slot(&self.root, focus).cloned(),
+            slot(&self.root, other).cloned(),
+        ) else {
+            return;
+        };
+        let parked = Node::Leaf(PaneId::MAX);
+        put(&mut self.root, focus, &parked);
+        put(&mut self.root, other, &mine);
+        put(&mut self.root, PaneId::MAX, &theirs);
     }
 
     pub fn resize(&mut self, dir: Dir, amount: f32) {
@@ -589,6 +591,25 @@ fn replace(node: &mut Node, id: PaneId, with: impl FnOnce(Node) -> Node + Copy) 
     }
 }
 
+fn slot(node: &Node, id: PaneId) -> Option<&Node> {
+    match node {
+        Node::Split { a, b, .. } => slot(a, id).or_else(|| slot(b, id)),
+        _ if contains(node, id) => Some(node),
+        _ => None,
+    }
+}
+
+fn put(node: &mut Node, id: PaneId, with: &Node) -> bool {
+    match node {
+        Node::Split { a, b, .. } => put(a, id, with) || put(b, id, with),
+        _ if contains(node, id) => {
+            *node = with.clone();
+            true
+        }
+        _ => false,
+    }
+}
+
 fn remove(node: &mut Node, id: PaneId) {
     match node {
         Node::Leaf(_) => {}
@@ -737,17 +758,6 @@ fn same_ratios(x: &Node, y: &Node) -> bool {
             },
         ) => (r1 - r2).abs() < 0.001 && same_ratios(a1, a2) && same_ratios(b1, b2),
         _ => true,
-    }
-}
-
-fn relabel(node: &mut Node, f: &impl Fn(PaneId) -> PaneId) {
-    match node {
-        Node::Leaf(id) => *id = f(*id),
-        Node::Tabs { panes, .. } => panes.iter_mut().for_each(|id| *id = f(*id)),
-        Node::Split { a, b, .. } => {
-            relabel(a, f);
-            relabel(b, f);
-        }
     }
 }
 
