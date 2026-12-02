@@ -331,7 +331,7 @@ fn the_parent_closes_a_window_the_child_opened(a: &mut TestAppContext, b: &mut T
     let window = blank_window(b);
     let r = b.update(|cx| ipc::win_ref(window, cx));
     assert_eq!(r.proc, id);
-    b.update(|cx| ipc::tell_parent(serde_json::json!({ "opened": r }), cx));
+    b.update(|cx| ipc::window_opened(window, cx));
     b.run_until_parked();
     a.run_until_parked();
     b.run_until_parked();
@@ -350,8 +350,7 @@ fn the_child_closes_a_window_of_the_parent(a: &mut TestAppContext, b: &mut TestA
     let main = blank_window(a);
     link(a, b);
     let child_window = blank_window(b);
-    let r = b.update(|cx| ipc::win_ref(child_window, cx));
-    b.update(|cx| ipc::tell_parent(serde_json::json!({ "opened": r }), cx));
+    b.update(|cx| ipc::window_opened(child_window, cx));
     b.run_until_parked();
     a.run_until_parked();
     b.run_until_parked();
@@ -366,14 +365,21 @@ fn the_child_closes_a_window_of_the_parent(a: &mut TestAppContext, b: &mut TestA
 #[gpui_kit::test]
 fn a_closed_window_and_a_gone_child_leave_the_list(a: &mut TestAppContext, b: &mut TestAppContext) {
     link(a, b);
+    b.update(ipc::watch_windows);
     let first = blank_window(b);
     let second = blank_window(b);
     let (r1, r2) = b.update(|cx| (ipc::win_ref(first, cx), ipc::win_ref(second, cx)));
     b.update(|cx| {
-        ipc::tell_parent(serde_json::json!({ "opened": r1 }), cx);
-        ipc::tell_parent(serde_json::json!({ "opened": r2 }), cx);
-        ipc::tell_parent(serde_json::json!({ "closed_window": r1 }), cx);
+        ipc::window_opened(first, cx);
+        ipc::window_opened(second, cx);
     });
+    b.run_until_parked();
+    a.run_until_parked();
+    let mut both = a.update(|cx| ipc::remote_windows(cx));
+    both.sort_by_key(|w| w.window);
+    assert_eq!(both, [r1, r2]);
+    b.update(|cx| first.update(cx, |_, window, _| window.remove_window()))
+        .unwrap();
     b.run_until_parked();
     a.run_until_parked();
     assert_eq!(a.update(|cx| ipc::remote_windows(cx)), [r2]);
@@ -382,6 +388,26 @@ fn a_closed_window_and_a_gone_child_leave_the_list(a: &mut TestAppContext, b: &m
     a.run_until_parked();
     assert!(a.update(|cx| ipc::remote_windows(cx)).is_empty());
     assert_eq!(a.update(|cx| ipc::child_count(cx)), 0);
+}
+
+#[gpui_kit::test]
+fn a_window_the_parent_opens_and_closes_reaches_the_child(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    link(a, b);
+    a.update(ipc::watch_windows);
+    let window = blank_window(a);
+    let r = a.update(|cx| ipc::win_ref(window, cx));
+    a.update(|cx| ipc::window_opened(window, cx));
+    a.run_until_parked();
+    b.run_until_parked();
+    assert_eq!(b.update(|cx| ipc::remote_windows(cx)), [r]);
+    a.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
+        .unwrap();
+    a.run_until_parked();
+    b.run_until_parked();
+    assert!(b.update(|cx| ipc::remote_windows(cx)).is_empty());
 }
 
 #[gpui_kit::test]

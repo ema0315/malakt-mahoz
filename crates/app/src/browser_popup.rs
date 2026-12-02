@@ -67,6 +67,7 @@ pub fn open(url: &str, from: Option<WindowId>, cx: &mut App) {
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| PopupView::new(id, window, cx))
     });
+    let shown = opened.as_ref().ok().map(|(handle, _)| *handle);
     terms.update(cx, |terms, cx| match opened {
         Ok((handle, _)) => {
             if let Some(page) = terms.page_mut(id) {
@@ -81,6 +82,9 @@ pub fn open(url: &str, from: Option<WindowId>, cx: &mut App) {
             );
         }
     });
+    if let Some(handle) = shown {
+        crate::ipc::window_opened(handle, cx);
+    }
 }
 
 fn window_menu(
