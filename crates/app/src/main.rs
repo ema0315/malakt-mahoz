@@ -115,9 +115,8 @@ fn main() {
             let (window, view) =
                 malakt_mahoz::open_saved_windows(cx).expect("ウィンドウを開けませんでした");
             window
-                .update(cx, |_, window, cx| {
+                .update(cx, |_, _, cx| {
                     view.update(cx, |view, cx| {
-                        view.request_unlock(window, cx);
                         if let Err(error) = &autostart {
                             view.error = Some(error.clone().into());
                         }
@@ -132,6 +131,6 @@ fn main() {
             }
             malakt_mahoz::pomodoro::reopen(cx);
             malakt_mahoz::timer::reopen(cx);
-            cx.activate(true);
+            malakt_mahoz::front_main_and_unlock(window, view, cx);
         });
 }

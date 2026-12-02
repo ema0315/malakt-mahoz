@@ -12,7 +12,7 @@ pub const ARG: &str = "--window";
 struct Host {
     port: u16,
     token: String,
-    children: Vec<Child>,
+    children: Vec<(u64, Child)>,
 }
 
 impl Global for Host {}
@@ -81,16 +81,34 @@ pub fn spawn(what: &str, cx: &mut App) -> std::io::Result<u64> {
     let id = super::reserve_child_id(cx);
     let exe = std::env::current_exe()?;
     let host = cx.global_mut::<Host>();
-    host.children
-        .retain_mut(|child| matches!(child.try_wait(), Ok(None)));
+    host.children.retain_mut(|(_, child)| running(child));
     let child = Command::new(exe)
         .arg(ARG)
         .arg(what)
         .env(ENV, format!("{}:{}:{id}", host.port, host.token))
         .stdin(Stdio::null())
         .spawn()?;
-    host.children.push(child);
+    host.children.push((id, child));
     Ok(id)
+}
+
+fn running(child: &mut Child) -> bool {
+    matches!(child.try_wait(), Ok(None))
+}
+
+pub fn exited(id: u64, cx: &mut App) -> bool {
+    if !cx.has_global::<Host>() {
+        return false;
+    }
+    match cx
+        .global_mut::<Host>()
+        .children
+        .iter_mut()
+        .find(|(at, _)| *at == id)
+    {
+        Some((_, child)) => !running(child),
+        None => true,
+    }
 }
 
 pub fn connect() -> Option<std::io::Result<(u64, wire::Peer, wire::Inbox)>> {
@@ -125,5 +143,17 @@ mod tests {
         assert!(split_wanted(Some("1")));
         assert!(split_wanted(Some("")));
         assert!(!split_wanted(Some("0")));
+    }
+
+    #[gpui_kit::test]
+    fn a_window_process_that_ends_is_exited(cx: &mut gpui_kit::TestAppContext) {
+        assert!(!cx.update(|cx| super::exited(1, cx)));
+        cx.update(|cx| super::start(cx).unwrap());
+        let id = cx.update(|cx| super::spawn("q7xk2mvp", cx).unwrap());
+        let ended = (0..500).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            cx.update(|cx| super::exited(id, cx))
+        });
+        assert!(ended);
     }
 }

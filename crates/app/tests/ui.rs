@@ -17640,3 +17640,79 @@ fn the_side_menu_and_the_rail_scroll_inside_their_floating_card(cx: &mut TestApp
     let cut = quads_cut_outside_the_side_card(cx, window, "rail");
     assert!(cut.is_empty(), "{cut:?}");
 }
+
+#[gpui_kit::test]
+fn the_main_window_comes_to_the_front_at_launch_and_then_asks_to_unlock(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use malakt_mahoz::session;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    a.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
+    a.update(|cx| {
+        malakt_mahoz::open_main_window(cx).unwrap();
+        malakt_mahoz::open_main_window(cx).unwrap();
+    });
+    a.run_until_parked();
+    a.update(session::quitting);
+    a.run_until_parked();
+    lock::enable(&mut Store::open(&path).unwrap()).unwrap();
+
+    b.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
+    let asked = passkey(b, Ok(()));
+    let (main, view) = b.update(|cx| malakt_mahoz::open_saved_windows(cx).unwrap());
+    b.run_until_parked();
+    let windows = b.update(|cx| cx.windows());
+    assert_eq!(windows.len(), 2);
+    let other = windows.into_iter().find(|w| *w != main).unwrap();
+    b.update_window(other, |_, window, _| window.activate_window())
+        .unwrap();
+    assert_eq!(b.update(|cx| cx.active_window()), Some(other));
+    assert!(asked.lock().unwrap().is_empty());
+    assert!(!unlocked(b));
+
+    b.update(|cx| malakt_mahoz::front_main_and_unlock(main, view, cx));
+    b.run_until_parked();
+    assert_eq!(b.update(|cx| cx.active_window()), Some(main));
+    assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
+    assert!(unlocked(b));
+}
+
+#[gpui_kit::test]
+fn a_window_restored_in_another_process_opens_behind_the_main_window(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use malakt_mahoz::{child, ipc, session};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    lock::enable(&mut Store::open(&path).unwrap()).unwrap();
+    start_pair(a, b, &path);
+    a.update(child::serve);
+    let asked = passkey(a, Ok(()));
+    let (main, view) = a.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let proc = b.update(|cx| ipc::here(cx));
+    a.update(|cx| session::wait_behind(proc, cx));
+    a.update(|cx| malakt_mahoz::front_main_and_unlock(main, view, cx));
+    pump(a, b);
+    assert!(asked.lock().unwrap().is_empty());
+    assert_eq!(a.update(|cx| cx.active_window()), None);
+
+    let state = session::WindowState {
+        nav: "all".into(),
+        q: "k3vq9mzt".into(),
+        ..Default::default()
+    };
+    let open = child::Open::parse(&child::Open::Behind(Box::new(state)).arg()).unwrap();
+    b.update(|cx| child::open_here(&open, cx)).unwrap();
+    pump(a, b);
+    assert_eq!(b.update(|cx| cx.windows()).len(), 1);
+    assert_eq!(b.update(|cx| cx.active_window()), None);
+    assert_eq!(a.update(|cx| cx.active_window()), Some(main));
+    assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
+    assert!(unlocked(a) && unlocked(b));
+    let saved = a.update(|cx| session::saved(cx));
+    assert_eq!(saved.len(), 2);
+    assert_eq!(saved[1].q, "k3vq9mzt");
+}
