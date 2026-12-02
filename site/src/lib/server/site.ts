@@ -10,6 +10,7 @@ export interface Page extends NavPage {
 	kind: Kind;
 	source: string;
 	description: string;
+	intro?: string;
 	html: string;
 	headings: Heading[];
 	sections: Section[];
@@ -211,15 +212,24 @@ async function build(): Promise<Site> {
 				problems.push('README.md: 「## 起動とビルド」の節がありません');
 				continue;
 			}
-			const md = `# ${e.label}\n\n## ソースからビルドする\n\n${section}\n`;
-			const r = await render(md, 'README.md', table, problems);
+			const oneLiner = readmeSection(readmeMd, 'インストール');
+			if (!oneLiner) {
+				problems.push('README.md: 「## インストール」の節がありません');
+				continue;
+			}
+			const lead = `## ワンライナーで入れる\n\n${oneLiner}\n`;
+			const build = `## ソースからビルドする\n\n${section}\n`;
+			const md = `# ${e.label}\n\n${lead}\n${build}`;
+			const l = await render(lead, 'README.md', table, problems);
+			const r = await render(build, 'README.md', table, problems);
 			pages.push({
 				tab: e.tab, group: e.group, slug: e.slug, url: pageUrl, kind: e.kind, source: 'README.md',
 				title: e.label ?? 'インストール', label: e.label ?? 'インストール',
-				description: 'GitHub Releases からダウンロードして使います。ソースからもビルドできます。',
+				description: 'ワンライナーか GitHub Releases からのダウンロードで入れます。ソースからもビルドできます。',
+				intro: l.html,
 				html: r.html,
-				headings: [{ depth: 2, id: 'download', text: 'ダウンロードする' }, ...r.headings],
-				sections: r.sections, updated: lastUpdated('README.md'),
+				headings: [...l.headings, { depth: 2, id: 'download', text: 'ダウンロードする' }, ...r.headings],
+				sections: [...l.sections, ...r.sections.filter((s) => s.id)], updated: lastUpdated('README.md'),
 				markdown: rewriteMarkdown(md, 'README.md', table, url)
 			});
 		} else {

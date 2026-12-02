@@ -58,6 +58,28 @@ AI時代のタスク管理ツール
 - **MCP サーバー**: Claude Code などのエージェントからタスクを読み書き。アクセスキーで、エージェントごとに読み取りのみ・ロック中も使えるかを選べる。キーなしで使える条件（時間帯・ロック中）も決められ、HTTP のポートでも開ける（[docs/mcp.md](docs/mcp.md)）
 - **プラグイン**: WASM のプラグインで、タスクやワークスペースの右クリックにコマンドを足す。有効にするのは、許すことを確かめて承認したものだけ（[docs/plugins.md](docs/plugins.md)）
 
+## インストール
+
+macOS と Linux はターミナルで次を実行します。
+
+```sh
+curl -fsSL https://malakt-mahoz.ema0315.link/install.sh | sh
+```
+
+Windows は PowerShell で次を実行します。
+
+```powershell
+irm https://malakt-mahoz.ema0315.link/install.ps1 | iex
+```
+
+GitHub Releases の最新の版を取得し、同じリリースの `SHA256SUMS` と合うことを確認してから入れます。もう一度実行すると最新の版に入れ替わります。入れたアプリは[自動アップデート](docs/update.md)で新しい版に入れ替わります。
+
+| OS | 入れる場所 |
+| --- | --- |
+| macOS | `/Applications/Malakt Mahoz.app`、書き込めないときは `~/Applications/Malakt Mahoz.app` |
+| Windows | `%LOCALAPPDATA%\Programs\Malakt Mahoz\malakt-mahoz.exe` とスタートメニューのショートカット |
+| Linux | `~/.local/bin/malakt-mahoz` とアプリの一覧の項目 |
+
 ## 起動とビルド
 
 [mise](https://mise.jdx.dev/) を使います。
