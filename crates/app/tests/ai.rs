@@ -13625,6 +13625,16 @@ fn an_added_service_comes_back_after_a_restart(cx: &mut TestAppContext) {
     assert_eq!(compat.base, "https://q7xk2mvp.example/v1");
     assert_eq!(compat.shape, malakt_ai::provider::Shape::Claude);
     assert!(listed.iter().any(|p| p.as_str() == "custom-2"));
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    ui(cx, window, |window, cx| {
+        window.click("ai-pick-provider", cx)
+    });
+    let mut shown = 0;
+    ui(cx, window, |window, _| {
+        shown = window.find_all_by_label("q7xk2mvp").len();
+    });
+    assert!(shown > 0);
 }
 
 #[gpui_kit::test]
@@ -13667,4 +13677,270 @@ fn a_comment_attached_to_the_chat_is_taken_off_from_its_chip(cx: &mut TestAppCon
     ui(cx, window, |window, _| {
         assert!(window.try_find(("ai-attached-comment", 0usize)).is_none());
     });
+}
+
+#[gpui_kit::test]
+fn a_schedules_people_roles_links_and_subtasks_are_changed(cx: &mut TestAppContext) {
+    use malakt_core::Role;
+    start(cx);
+    let (workspace, other, first, second) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let w = db.store.create_workspace(None, "k3vz8qwn").unwrap();
+            let o = db.store.create_workspace(None, "x7rb2mtd").unwrap();
+            let a = db.store.create_person("f5nq9cye", false).unwrap();
+            let b = db.store.create_person("r8tm4pzu", false).unwrap();
+            cx.notify();
+            (w.id, o.id, a.id, b.id)
+        })
+    });
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_workspace_schedules(&workspace, window, cx)
+        })
+    });
+    ui(cx, window, |window, cx| window.click("schedule-add", cx));
+    cx.run_until_parked();
+    let made = |cx: &mut TestAppContext| schedules_in(cx, Some(&workspace)).remove(0);
+
+    for name in ["f5nq9cye", "r8tm4pzu"] {
+        ui(cx, window, |window, cx| {
+            window.click("schedule-assignees", cx)
+        });
+        pick_item(cx, window, name);
+    }
+    assert_eq!(made(cx).assignee_ids, vec![first.clone(), second.clone()]);
+
+    ui(cx, window, |window, cx| {
+        window.click(("schedule-roles", 0usize), cx)
+    });
+    pick_item(
+        cx,
+        window,
+        &format!("{}（{}）", Role::A.code(), Role::A.label()),
+    );
+    let roles = made(cx).roles_of(&first).unwrap();
+    assert!(roles.contains(Role::A), "{roles:?}");
+
+    ui(cx, window, |window, cx| {
+        window.click("schedule-assignees", cx)
+    });
+    pick_item(cx, window, "r8tm4pzu");
+    assert_eq!(made(cx).assignee_ids, vec![first.clone()]);
+
+    ui(cx, window, |window, cx| window.click("schedule-links", cx));
+    pick_item(cx, window, "x7rb2mtd");
+    assert_eq!(
+        made(cx).task.linked_workspace_ids,
+        Some(vec![other.clone()])
+    );
+    ui(cx, window, |window, cx| window.click("schedule-links", cx));
+    pick_item(cx, window, "ワークスペースの設定（なし）");
+    assert_eq!(made(cx).task.linked_workspace_ids, None);
+
+    reveal(cx, window, "appearance-scroll", "schedule-subtask-input");
+    ui(cx, window, |window, cx| {
+        window.click("schedule-subtask-input", cx)
+    });
+    for title in ["吾輩は猫である", "名前はまだ無い"] {
+        ui(cx, window, |window, cx| window.input(title, cx));
+        ui(cx, window, |window, cx| window.press("enter", cx));
+    }
+    assert_eq!(
+        made(cx).task.subtasks,
+        vec!["吾輩は猫である".to_owned(), "名前はまだ無い".to_owned()]
+    );
+    ui(cx, window, |window, cx| {
+        use gpui_kit::test::TestEventExt;
+        let center = window
+            .find(("schedule-sub-remove", 0usize))
+            .bounds()
+            .center();
+        window.pointer_move(center, None, cx);
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("schedule-sub-remove", 0usize), cx)
+    });
+    assert_eq!(made(cx).task.subtasks, vec!["名前はまだ無い".to_owned()]);
+
+    ui(cx, window, |window, cx| window.click("schedule-add", cx));
+    cx.run_until_parked();
+    assert_eq!(schedules_in(cx, Some(&workspace)).len(), 2);
+    ui(cx, window, |window, _| {
+        assert!(window.find(("schedule", 0usize)).visible());
+        assert!(window.find(("schedule", 1usize)).visible());
+    });
+}
+
+#[gpui_kit::test]
+fn the_reply_menu_copies_the_reply_and_the_message_menu_starts_an_edit(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestEventExt;
+    use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
+    let _world = start(cx);
+    let (window, view) = open(cx, wide());
+    let _pane = open_chat(cx, window, &view);
+    let session = session(cx);
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.items.push(Item::User("吾輩は猫である".into()));
+            s.items.push(Item::Assistant("名前はまだ無い".into()));
+            cx.notify();
+        })
+    });
+    ui(cx, window, |_, _| {});
+    let right_click = |cx: &mut TestAppContext, id: (&'static str, usize)| {
+        let mut at = None;
+        ui(cx, window, |window, _| {
+            at = Some(window.find(id).bounds().center())
+        });
+        let mut v = VisualTestContext::from_window(window, cx);
+        v.simulate_mouse_down(at.unwrap(), MouseButton::Right, Modifiers::default());
+        v.simulate_mouse_up(at.unwrap(), MouseButton::Right, Modifiers::default());
+        v.run_until_parked();
+    };
+    let pick = |cx: &mut TestAppContext, label: &str| {
+        ui(cx, window, |window, cx| {
+            let center = window.find_by_label(label).bounds().center();
+            window.pointer_move(center, None, cx);
+            window.pointer_down(center, MouseButton::Left, cx);
+            window.pointer_up(center, MouseButton::Left, cx);
+        });
+    };
+
+    right_click(cx, ("ai-assistant", 1));
+    pick(cx, "回答をコピー");
+    assert_eq!(
+        cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()))
+            .as_deref(),
+        Some("名前はまだ無い")
+    );
+
+    right_click(cx, ("ai-user", 0));
+    pick(cx, "編集");
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("ai-user-edit", 0usize)).is_some());
+    });
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("ai-user-edit", 0usize)).is_none());
+    });
+    assert_eq!(
+        read(cx, |s| s.items.clone()),
+        vec![
+            Item::User("吾輩は猫である".into()),
+            Item::Assistant("名前はまだ無い".into())
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_run_is_run_again_from_the_tray(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let _pane = open_chat(cx, window, &view);
+    world.fail("529 overloaded");
+    new_task(cx, "吾輩は猫である");
+    wait(cx, "名前はまだ無い", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    assert!(read(cx, |s| s.runs[0].error.is_some()));
+    world.reply(text_reply("見当がつかぬ"));
+    ui(cx, window, |window, cx| {
+        window.click(("ai-failed-retry", 0usize), cx)
+    });
+    wait(cx, "どこで生れたか", |s| {
+        !s.busy && s.runs.len() == 2
+    });
+    assert_eq!(read(cx, |s| s.runs[1].error.clone()), None);
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("ai-failed", 0usize)).is_none())
+    });
+}
+
+#[gpui_kit::test]
+fn the_agent_chip_menu_copies_the_resume_command_and_the_talk_menu_copies_the_reply(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::test::TestEventExt;
+    use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
+    let _world = start(cx);
+    let (window, view) = open(cx, wide());
+    let _pane = open_chat(cx, window, &view);
+    let session = session(cx);
+    let run = malakt_core::AgentRun {
+        cli: "claude".into(),
+        id: "q7xk2mvp".into(),
+        shell: "sh".into(),
+        dir: std::env::temp_dir().to_string_lossy().into_owned(),
+        inner: None,
+    };
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.agent_program = Some("claude".into());
+            s.items.push(Item::User("吾輩は猫である".into()));
+            s.items.push(Item::AgentTalk {
+                run: run.clone(),
+                prompt: "名前はまだ無い".into(),
+                reply: "見当がつかぬ".into(),
+            });
+            cx.notify();
+        })
+    });
+    ui(cx, window, |_, _| {});
+    let right_click = |cx: &mut TestAppContext, id: gpui_kit::ElementId| {
+        let mut at = None;
+        ui(cx, window, |window, _| {
+            at = Some(window.find(id).bounds().center())
+        });
+        let mut v = VisualTestContext::from_window(window, cx);
+        v.simulate_mouse_down(at.unwrap(), MouseButton::Right, Modifiers::default());
+        v.simulate_mouse_up(at.unwrap(), MouseButton::Right, Modifiers::default());
+        v.run_until_parked();
+    };
+    let pick = |cx: &mut TestAppContext, label: &str| {
+        ui(cx, window, |window, cx| {
+            let center = window.find_by_label(label).bounds().center();
+            window.pointer_move(center, None, cx);
+            window.pointer_down(center, MouseButton::Left, cx);
+            window.pointer_up(center, MouseButton::Left, cx);
+        });
+    };
+    let clipboard =
+        |cx: &mut TestAppContext| cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
+
+    right_click(cx, ("ai-talk-reply", 1usize).into());
+    pick(cx, "返事をコピー");
+    assert_eq!(clipboard(cx).as_deref(), Some("見当がつかぬ"));
+
+    right_click(cx, ("ai-agent-row", 1usize).into());
+    pick(cx, "再開のコマンドをコピー");
+    assert_eq!(clipboard(cx).as_deref(), Some("claude --resume q7xk2mvp"));
+}
+
+#[gpui_kit::test]
+fn the_model_picker_lists_local_models_with_what_they_can_do(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.ollama();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    choose_local(cx, window, &pane);
+    ui(cx, window, |window, cx| {
+        window.click("ai-settings-toggle", cx)
+    });
+    ui(cx, window, |window, cx| window.click("ai-pick-model", cx));
+    let mut rows = 0;
+    ui(cx, window, |window, _| {
+        rows = (0..20usize)
+            .filter(|ix| window.try_find(("ai-pick-row", *ix)).is_some())
+            .count();
+    });
+    assert!(rows >= 2, "{rows}");
+    ui(cx, window, |window, cx| window.press("down", cx));
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    let model = read(cx, |s| s.model().to_owned());
+    assert!(
+        ["qwen3:8b", "gemma3:4b"].contains(&model.as_str()),
+        "{model}"
+    );
 }
