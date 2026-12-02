@@ -72,7 +72,7 @@ dir = "site"
 run = ["npm ci --no-audit --no-fund", "npm run check", "npm test", "npm run build"]
 
 [tasks.hooks]
-description = "コミットの前に verify を実行するフックを、このリポジトリに入れる"
+description = "コミットと push の前の確認のフックを、このリポジトリに入れる"
 run = "git config core.hooksPath .githooks"
 
 [tasks.fmt]
