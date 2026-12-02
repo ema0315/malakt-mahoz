@@ -44,7 +44,7 @@ pub fn expand_dir(text: &str) -> PathBuf {
     }
 }
 
-const RACI: &str = "R=実行責任者、A=説明責任者（1 つのタスクに 1 人まで）、C=相談先、I=報告先";
+const RACI: &str = "R=実行責任者、A=説明責任者、C=相談先、I=報告先。A は 1 つのタスクに 1 人まで";
 
 pub fn definitions() -> Vec<ToolDef> {
     api::definitions(Group::Data)
@@ -4149,16 +4149,16 @@ mod tests {
             );
             assert_eq!(due["date_days"]["items"]["maximum"], json!(alert::MAX_DAYS));
             let title = p["title"]["description"].as_str().unwrap();
-            assert!(title.contains(&format!("（{} 文字まで）", schedule::MAX_TITLE_CHARS)));
+            assert!(title.contains(&format!("{} 文字まで", schedule::MAX_TITLE_CHARS)));
             let subtasks = p["subtasks"]["description"].as_str().unwrap();
-            assert!(subtasks.contains(&format!("（{} 件まで）", schedule::MAX_SUBTASKS)));
+            assert!(subtasks.contains(&format!("{} 件まで", schedule::MAX_SUBTASKS)));
         }
         for tool in ["create_ai_rule", "update_ai_rule"] {
             let p = props(tool);
             let name = p["name"]["description"].as_str().unwrap();
-            assert!(name.contains(&format!("（{} 文字まで）", rules::MAX_NAME_CHARS)));
+            assert!(name.contains(&format!("{} 文字まで", rules::MAX_NAME_CHARS)));
             let body = p["body"]["description"].as_str().unwrap();
-            assert!(body.contains(&format!("（{} 文字まで）", rules::MAX_RULE_CHARS)));
+            assert!(body.contains(&format!("{} 文字まで", rules::MAX_RULE_CHARS)));
         }
         let timer = props("pomodoro");
         for key in ["work_minutes", "short_break_minutes", "long_break_minutes"] {
@@ -4551,7 +4551,7 @@ mod tests {
             let p = p(tool);
             let content = p["content"]["description"].as_str().unwrap();
             let mb = artifact::MAX_BODY_BYTES / (1024 * 1024);
-            assert!(content.contains(&format!("（{mb} MB まで）")));
+            assert!(content.contains(&format!("{mb} MB まで")));
         }
     }
 
