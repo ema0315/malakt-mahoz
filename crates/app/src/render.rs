@@ -6204,7 +6204,7 @@ impl MainView {
                         .text_sm()
                         .text_color(theme.muted_foreground)
                         .child(Spinner::new().small())
-                        .child("AI が整えています")
+                        .child(crate::shimmer::shimmer("AI が整えています", cx))
                         .test_support()
                         .into_any_element(),
                 )
@@ -6860,7 +6860,10 @@ impl MainView {
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(Spinner::new().small())
-                    .child(format!("{bot} が答えを書いています")),
+                    .child(crate::shimmer::shimmer(
+                        format!("{bot} が答えを書いています"),
+                        cx,
+                    )),
             );
         }
         let report_items: Vec<AnyElement> = detail

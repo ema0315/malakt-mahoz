@@ -475,7 +475,7 @@ impl AiSettings {
                 .px_1()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child("実行中")
+                .child(crate::shimmer::shimmer("実行中", cx))
                 .test_support()
                 .into_any_element()
         } else {
