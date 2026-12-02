@@ -1778,3 +1778,188 @@ fn tab_keys_in_another_process_window_switch_the_tabs(
         |owner, mirror| owner.active.is_none() && mirror.active.is_none(),
     );
 }
+
+fn term_pane(
+    cx: &mut TestAppContext,
+    view: &Entity<MainView>,
+) -> Entity<malakt_mahoz::term::TermPane> {
+    cx.update(|cx| {
+        let pane = view.read(cx).ai_pane.clone().expect("吾輩は猫である");
+        pane.read(cx).term_pane()
+    })
+}
+
+#[gpui_kit::test]
+fn the_ime_text_shows_at_the_input_until_it_is_committed(cx: &mut TestAppContext) {
+    use gpui_kit::EntityInputHandler;
+    let (window, view) = start(cx);
+    open_terminal(cx, window);
+    let pane = term_pane(cx, &view);
+    cx.update_window(window, |_, window, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.replace_and_mark_text_in_range(None, "吾輩は猫", None, window, cx);
+            assert_eq!(pane.marked_text_range(window, cx), Some(0..4));
+            let selected = pane.selected_text_range(false, window, cx).unwrap();
+            assert_eq!((selected.range, selected.reversed), (0..0, false));
+            assert_eq!(pane.text_for_range(0..4, &mut None, window, cx), None);
+            assert_eq!(
+                pane.character_index_for_point(point(px(1.), px(1.)), window, cx),
+                None
+            );
+            let at = pane
+                .bounds_for_range(0..4, Bounds::default(), window, cx)
+                .expect("名前はまだ無い");
+            assert!(at.size.width > px(0.) && at.size.height > px(0.), "{at:?}");
+        });
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    cx.update_window(window, |_, window, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.unmark_text(window, cx);
+            assert_eq!(pane.marked_text_range(window, cx), None);
+            pane.replace_and_mark_text_in_range(None, "吾輩", None, window, cx);
+            pane.replace_text_in_range(None, "echo 吾輩は猫", window, cx);
+            assert_eq!(pane.marked_text_range(window, cx), None);
+        });
+    })
+    .unwrap();
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    wait(
+        cx,
+        "どこで生れたかとんと見当がつかぬ",
+        |t| {
+            t.active_tab().is_some_and(|tab| {
+                tab.terminal
+                    .snapshot()
+                    .text()
+                    .lines()
+                    .any(|line| line == "吾輩は猫")
+            })
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn box_and_powerline_characters_are_drawn_in_their_cells(cx: &mut TestAppContext) {
+    let (window, _view) = start(cx);
+    open_terminal(cx, window);
+    run(
+        cx,
+        window,
+        r"printf '\342\224\214\342\224\200\342\224\220 \356\202\260\356\202\261\356\202\264 e\314\201\n'",
+    );
+    wait(cx, "薄暗いじめじめした所", |t| {
+        t.active_tab().is_some_and(|tab| {
+            tab.terminal
+                .snapshot()
+                .text()
+                .lines()
+                .any(|line| line == "┌─┐ \u{e0b0}\u{e0b1}\u{e0b4} e\u{301}")
+        })
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find("term-screen").visible())
+    });
+}
+
+#[gpui_kit::test]
+fn middle_and_right_clicks_reach_a_program_that_asks_for_the_mouse(cx: &mut TestAppContext) {
+    let (window, _view) = start(cx);
+    open_terminal(cx, window);
+    run(
+        cx,
+        window,
+        r"printf '\033[?1000h\033[?1006h'; stty raw -echo; dd bs=1 count=36 2>/dev/null | od -An -c; stty sane; printf '\033[?1000l'",
+    );
+    wait(cx, "ニャーニャー泣いていた", |t| {
+        t.active_tab().is_some_and(|tab| tab.terminal.mouse_mode())
+    });
+    for button in [MouseButton::Middle, MouseButton::Right] {
+        ui(cx, window, |window, cx| {
+            window.click_with_options(
+                "term-screen",
+                ClickOptions::new()
+                    .with_offset(point(px(12.), px(12.)))
+                    .with_button(button),
+                cx,
+            );
+        });
+    }
+    wait(cx, "記憶している", |t| {
+        t.active_tab().is_some_and(|tab| {
+            let text: String = tab.terminal.snapshot().text().split_whitespace().collect();
+            ["[<1;1;1M", "[<1;1;1m", "[<2;1;1M", "[<2;1;1m"]
+                .iter()
+                .all(|sent| text.contains(sent))
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn the_terminal_keeps_running_after_the_other_process_window_closes(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let _main = start(a);
+    let _child_main = start_child(a, b);
+    b.update(|cx| malakt_mahoz::child::open_here(&malakt_mahoz::child::Open::Shell, cx))
+        .unwrap();
+    pump(a, b);
+    let window = *b.update(|cx| cx.windows()).last().unwrap();
+    ui_in(a, b, window, |window, cx| window.click("term-new", cx));
+    wait_two(
+        a,
+        b,
+        "始めて人間というものを見た",
+        |owner, mirror| {
+            active_text(owner).contains('$') && active_text(mirror) == active_text(owner)
+        },
+    );
+    b.update(malakt_mahoz::ipc::close);
+    pump(a, b);
+    a.update(|cx| {
+        term::shared(cx).update(cx, |terms, _| {
+            terms
+                .active_tab()
+                .expect("書生という人間中で一番獰悪な種族")
+                .terminal
+                .input("echo q7xk2mvp-$((2+2))\r")
+        })
+    });
+    wait(a, "時々我々を捕えて煮て食う", |t| {
+        active_text(t).lines().any(|line| line == "q7xk2mvp-4")
+    });
+    assert_eq!(terms(a, |t| t.tabs.len()), 1);
+}
+
+#[gpui_kit::test]
+fn the_mcp_button_in_another_process_window_types_the_command(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let _main = start(a);
+    let _child_main = start_child(a, b);
+    b.update(|cx| malakt_mahoz::child::open_here(&malakt_mahoz::child::Open::Shell, cx))
+        .unwrap();
+    pump(a, b);
+    let window = *b.update(|cx| cx.windows()).last().unwrap();
+    ui_in(a, b, window, |window, cx| window.click("term-new", cx));
+    wait_two(a, b, "何という考もなかった", |owner, mirror| {
+        active_text(owner).contains('$') && active_text(mirror) == active_text(owner)
+    });
+    ui_in(a, b, window, |window, cx| window.click("term-mcp", cx));
+    ui_in(a, b, window, |window, cx| {
+        window.press("down", cx);
+        window.press("enter", cx);
+    });
+    wait_two(
+        a,
+        b,
+        "別段恐ろしいとも思わなかった",
+        |owner, mirror| {
+            active_text(owner).replace('\n', "").contains("mcp add")
+                && active_text(mirror) == active_text(owner)
+        },
+    );
+}
