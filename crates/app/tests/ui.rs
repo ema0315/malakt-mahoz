@@ -10249,6 +10249,42 @@ fn wait_sub_closed(cx: &mut TestAppContext, window: AnyWindowHandle) {
 }
 
 #[gpui_kit::test]
+fn a_sync_reads_and_saves_through_a_connection_of_its_own(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    cx.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
+    let (server, _secrets) = caldav(cx, None);
+    server.lock().edit(
+        "/dav/cal/r1.ics",
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Other//EN\r\nBEGIN:VTODO\r\nUID:r1\r\n\
+         SUMMARY:である吾輩は猫\r\nSTATUS:NEEDS-ACTION\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
+    );
+    let (window, view) = open(cx, wide());
+    cx.run_until_parked();
+    add_caldav_account(cx, window, &view);
+    let account = store(cx, |s| s.caldav_accounts().unwrap()).remove(0);
+    cx.update(|cx| db::shared(cx).update(cx, |db, _| db.changed_outside()));
+    assert!(!cx.update(|cx| db::shared(cx).update(cx, |db, _| db.changed_outside())));
+
+    let task = tasks_here(cx)
+        .iter()
+        .find(|t| t.title == "である吾輩は猫")
+        .cloned()
+        .expect("サーバーのタスク");
+    server.lock().edit(
+        "/dav/cal/r1.ics",
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Other//EN\r\nBEGIN:VTODO\r\nUID:r1\r\n\
+         SUMMARY:名前はまだ無い\r\nSTATUS:NEEDS-ACTION\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
+    );
+    cx.update(|cx| {
+        malakt_mahoz::caldav::shared(cx).update(cx, |s, cx| s.request(&account.id, true, cx))
+    });
+    cx.run_until_parked();
+    assert_eq!(task_here(cx, &task.id).title, "名前はまだ無い");
+    assert!(cx.update(|cx| db::shared(cx).update(cx, |db, _| db.changed_outside())));
+}
+
+#[gpui_kit::test]
 fn caldav_calendar_syncs_with_a_workspace(cx: &mut TestAppContext) {
     start(cx);
     let (server, secrets) = caldav(cx, None);

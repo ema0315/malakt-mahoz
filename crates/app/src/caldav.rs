@@ -7,7 +7,8 @@ use std::time::Duration;
 use gpui_kit::*;
 use malakt_caldav::http::Discovery;
 use malakt_caldav::{service, Input, Outcome, Server};
-use malakt_core::Id;
+use malakt_core::caldav::Account;
+use malakt_core::{Id, Store};
 
 use crate::db::{self, Db};
 
@@ -148,10 +149,25 @@ pub struct State {
     pub error: Option<String>,
 }
 
+#[derive(Clone)]
+struct Beside {
+    path: std::path::PathBuf,
+    store: Arc<std::sync::Mutex<Option<Store>>>,
+}
+
+#[derive(Default)]
+struct Saved {
+    errors: Vec<String>,
+    notices: Vec<String>,
+    changed: bool,
+    settled: Option<u64>,
+}
+
 pub struct Syncer {
     db: Entity<Db>,
     running: HashSet<Id>,
-    again: HashSet<Id>,
+    again: HashMap<Id, bool>,
+    beside: Option<Beside>,
     states: HashMap<Id, State>,
     settled: HashMap<Id, u64>,
     shown: HashMap<Id, Vec<String>>,
@@ -236,11 +252,16 @@ pub fn connect(caldav: CalDav, cx: &mut App) {
 pub fn init(cx: &mut App) {
     let db = db::shared(cx);
     let remote = crate::ipc::is_child(cx);
+    let beside = db.read(cx).store.path().map(|path| Beside {
+        path: path.to_owned(),
+        store: Arc::default(),
+    });
     let syncer = cx.new(|cx| Syncer {
         _watch: cx.observe(&db, |this: &mut Syncer, _, cx| this.soon(cx)),
         db,
         running: HashSet::new(),
-        again: HashSet::new(),
+        again: HashMap::new(),
+        beside,
         states: HashMap::new(),
         settled: HashMap::new(),
         shown: HashMap::new(),
@@ -315,6 +336,24 @@ impl Syncer {
         }
     }
 
+    fn store<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Store) -> malakt_core::Result<R> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<malakt_core::Result<R>> {
+        let Some(beside) = self.beside.clone() else {
+            return Task::ready(self.db.update(cx, |db, _| f(&mut db.store)));
+        };
+        cx.background_executor().spawn(async move {
+            let mut held = beside.store.lock().unwrap_or_else(|e| e.into_inner());
+            let store = match held.take() {
+                Some(store) => store,
+                None => Store::open(&beside.path)?,
+            };
+            f(held.insert(store))
+        })
+    }
+
     pub fn request(&mut self, account_id: &str, poll: bool, cx: &mut Context<Self>) {
         if self.remote {
             let account = account_id.to_owned();
@@ -324,99 +363,152 @@ impl Syncer {
             return;
         }
         if self.running.contains(account_id) {
-            self.again.insert(account_id.to_owned());
+            *self.again.entry(account_id.to_owned()).or_default() |= poll;
             return;
         }
         if !cx.has_global::<CalDav>() {
             return;
         }
-        let read = self.db.update(cx, |db, _| {
-            let account = db.store.caldav_account(account_id)?;
-            let input = db.store.caldav_input(account_id)?;
-            Ok::<_, malakt_core::Error>((account, input))
-        });
-        let (account, input) = match read {
-            Ok(r) => r,
-            Err(malakt_core::Error::NotFound(_)) => return,
-            Err(e) => {
-                self.fail(
-                    account_id,
-                    vec![format!("同期するタスクを読めませんでした。{e}")],
-                    cx,
-                );
-                return;
-            }
-        };
-        if input.calendars.is_empty() {
-            self.states.remove(account_id);
-            return;
-        }
-        if !poll && self.settled.get(account_id) == Some(&fingerprint(&input)) {
-            return;
-        }
         self.running.insert(account_id.to_owned());
-        self.states
-            .entry(account_id.to_owned())
-            .or_default()
-            .syncing = true;
-        cx.notify();
-        let caldav = cx.global::<CalDav>();
-        let (secrets, connect) = (caldav.secrets.clone(), caldav.connect.clone());
         let id = account_id.to_owned();
-        let task = cx.background_executor().spawn(async move {
-            let password = password_of(&*secrets, &id, &account.url)?;
-            let mut server = connect(&account.url, &account.username, &password);
-            Ok::<Outcome, String>(malakt_caldav::sync(&mut *server, &input))
-        });
-        let id = account_id.to_owned();
+        let read = self.store(
+            {
+                let id = id.clone();
+                move |store| {
+                    let account = store.caldav_account(&id)?;
+                    let input = store.caldav_input(&id)?;
+                    let print = fingerprint(&input);
+                    Ok((account, input, print))
+                }
+            },
+            cx,
+        );
         cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| this.finish(&id, result, cx));
+            let read = read.await;
+            let Ok(Some(sync)) = this.update(cx, |this, cx| this.start(&id, poll, read, cx)) else {
+                return;
+            };
+            let result = sync.await;
+            let Ok(saved) = this.update(cx, |this, cx| this.save(&id, result, cx)) else {
+                return;
+            };
+            let saved = saved.await;
+            this.update(cx, |this, cx| this.finish(&id, saved, cx)).ok();
         })
         .detach();
     }
 
-    fn finish(&mut self, id: &str, result: Result<Outcome, String>, cx: &mut Context<Self>) {
+    fn rest(&mut self, id: &str, cx: &mut Context<Self>) {
         self.running.remove(id);
-        let mut errors = Vec::new();
-        let mut notices = Vec::new();
-        match result {
-            Err(e) => errors.push(e),
-            Ok(out) => {
-                errors.extend(out.errors.iter().cloned());
-                notices.extend(out.notices.iter().cloned());
-                let applied = self.db.update(cx, |db, cx| {
-                    let applied = db.store.apply_caldav(id, &out);
-                    if applied.as_ref().is_ok_and(|a| a.changed) {
-                        cx.notify();
+        if let Some(poll) = self.again.remove(id) {
+            self.request(id, poll, cx);
+        }
+    }
+
+    fn start(
+        &mut self,
+        id: &str,
+        poll: bool,
+        read: malakt_core::Result<(Account, Input, u64)>,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<Result<Outcome, String>>> {
+        let (account, input, print) = match read {
+            Ok(r) => r,
+            Err(malakt_core::Error::NotFound(_)) => {
+                self.rest(id, cx);
+                return None;
+            }
+            Err(e) => {
+                self.fail(
+                    id,
+                    vec![format!("同期するタスクを読めませんでした。{e}")],
+                    cx,
+                );
+                self.rest(id, cx);
+                return None;
+            }
+        };
+        if input.calendars.is_empty() {
+            self.states.remove(id);
+            self.rest(id, cx);
+            return None;
+        }
+        if !poll && self.settled.get(id) == Some(&print) {
+            self.rest(id, cx);
+            return None;
+        }
+        self.states.entry(id.to_owned()).or_default().syncing = true;
+        cx.notify();
+        let caldav = cx.global::<CalDav>();
+        let (secrets, connect) = (caldav.secrets.clone(), caldav.connect.clone());
+        let id = id.to_owned();
+        Some(cx.background_executor().spawn(async move {
+            let password = password_of(&*secrets, &id, &account.url)?;
+            let mut server = connect(&account.url, &account.username, &password);
+            Ok::<Outcome, String>(malakt_caldav::sync(&mut *server, &input))
+        }))
+    }
+
+    fn save(
+        &mut self,
+        id: &str,
+        result: Result<Outcome, String>,
+        cx: &mut Context<Self>,
+    ) -> Task<malakt_core::Result<Saved>> {
+        let id = id.to_owned();
+        self.store(
+            move |store| {
+                let mut saved = Saved::default();
+                match result {
+                    Err(e) => saved.errors.push(e),
+                    Ok(out) => {
+                        saved.errors.extend(out.errors.iter().cloned());
+                        saved.notices.extend(out.notices.iter().cloned());
+                        match store.apply_caldav(&id, &out) {
+                            Ok(a) => {
+                                saved.changed = a.changed;
+                                saved.errors.extend(a.errors);
+                            }
+                            Err(malakt_core::Error::NotFound(_)) => {}
+                            Err(e) => saved
+                                .errors
+                                .push(format!("同期の結果を保存できませんでした。{e}")),
+                        }
                     }
-                    applied
-                });
-                match applied {
-                    Ok(a) => errors.extend(a.errors),
-                    Err(malakt_core::Error::NotFound(_)) => {}
-                    Err(e) => errors.push(format!("同期の結果を保存できませんでした。{e}")),
                 }
+                if saved.errors.is_empty() {
+                    if let Ok(input) = store.caldav_input(&id) {
+                        saved.settled = Some(fingerprint(&input));
+                    }
+                }
+                Ok(saved)
+            },
+            cx,
+        )
+    }
+
+    fn finish(&mut self, id: &str, saved: malakt_core::Result<Saved>, cx: &mut Context<Self>) {
+        self.running.remove(id);
+        let saved = saved.unwrap_or_else(|e| Saved {
+            errors: vec![format!("同期の結果を保存できませんでした。{e}")],
+            ..Saved::default()
+        });
+        if saved.changed {
+            self.db.update(cx, |_, cx| cx.notify());
+        }
+        match saved.settled {
+            Some(print) => {
+                self.settled.insert(id.to_owned(), print);
+            }
+            None => {
+                self.settled.remove(id);
             }
         }
-        if errors.is_empty() {
-            let input = self.db.update(cx, |db, _| db.store.caldav_input(id));
-            match input {
-                Ok(input) => {
-                    self.settled.insert(id.to_owned(), fingerprint(&input));
-                }
-                Err(_) => {
-                    self.settled.remove(id);
-                }
-            }
-        } else {
-            self.settled.remove(id);
-        }
-        for n in notices {
+        for n in saved.notices {
             self.failed(n.into(), cx);
         }
-        self.fail(id, errors, cx);
-        if self.again.remove(id) {
+        self.fail(id, saved.errors, cx);
+        if self.again.remove(id).is_some() {
             self.request(id, false, cx);
         }
     }

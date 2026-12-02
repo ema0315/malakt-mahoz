@@ -366,3 +366,59 @@ fn another_process_write(a: &mut TestAppContext, b: &mut TestAppContext) {
         },
     );
 }
+
+#[test]
+#[ignore = "があった mise run perf という"]
+fn sync_input() {
+    let mut store = Store::open_in_memory().unwrap();
+    let workspaces = fill(&mut store);
+    let found: Vec<malakt_caldav::http::Found> = (0..WORKSPACES)
+        .map(|i| malakt_caldav::http::Found {
+            href: format!("/dav/q7xk2mvp{i}/"),
+            name: format!("q7xk2mvp{i}"),
+            read_only: false,
+        })
+        .collect();
+    let account = store
+        .add_caldav_account(
+            "https://dav.q7xk2mvp.example/",
+            "me",
+            "q7xk2mvp",
+            &[],
+            &found,
+        )
+        .unwrap();
+    for (calendar, workspace) in store
+        .caldav_calendars(&account.id)
+        .unwrap()
+        .iter()
+        .zip(&workspaces)
+    {
+        store
+            .link_caldav_calendar(&calendar.id, Some(workspace))
+            .unwrap();
+    }
+    let mut server = malakt_caldav::memory::Shared::new(malakt_caldav::memory::Memory::new());
+    let started = Instant::now();
+    let input = store.caldav_input(&account.id).unwrap();
+    report("同期に渡すタスクを読む（最初）", started.elapsed());
+    let started = Instant::now();
+    let outcome = malakt_caldav::sync(&mut server, &input);
+    report("同期（最初、別スレッド）", started.elapsed());
+    let started = Instant::now();
+    store.apply_caldav(&account.id, &outcome).unwrap();
+    report("同期の結果を保存する（最初）", started.elapsed());
+    measure("同期に渡すタスクを読む", 9, || {
+        let input = store.caldav_input(&account.id).unwrap();
+        let mut size = 0;
+        for local in &input.locals {
+            size += serde_json::to_string(&local.fields).unwrap().len();
+        }
+        assert!(size > 0);
+    });
+    let input = store.caldav_input(&account.id).unwrap();
+    let outcome = malakt_caldav::sync(&mut server, &input);
+    measure("同期の結果を保存する", 9, || {
+        store.apply_caldav(&account.id, &outcome).unwrap();
+    });
+}
