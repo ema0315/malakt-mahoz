@@ -15,6 +15,7 @@ pub struct Db {
     pub pr_error: Option<(u64, String)>,
     remote: bool,
     input_sent: i64,
+    verifying_in: Option<u64>,
 }
 
 pub const KEY: &str = "db";
@@ -26,6 +27,7 @@ const INPUT_EVERY: i64 = 15;
 pub enum Cmd {
     Lock,
     Unlock,
+    Verifying { on: bool },
     Input { at: i64 },
     Changed,
 }
@@ -40,6 +42,7 @@ impl crate::ipc::Shared for Db {
     ) -> serde_json::Map<String, serde_json::Value> {
         let mut fields = serde_json::Map::new();
         fields.insert("unlocked".into(), self.unlocked.into());
+        fields.insert("verifying".into(), self.verifying.into());
         fields
     }
 
@@ -50,6 +53,12 @@ impl crate::ipc::Shared for Db {
                 if !unlocked {
                     self.clear_opened();
                 }
+                cx.notify();
+            }
+        }
+        if let Some(verifying) = crate::ipc::field::<bool>(&fields, "verifying") {
+            if self.verifying != verifying {
+                self.verifying = verifying;
                 cx.notify();
             }
         }
@@ -74,6 +83,14 @@ impl crate::ipc::Shared for Db {
                     cx.notify();
                 }
             }
+            Cmd::Verifying { on } => {
+                let asker = crate::ipc::caller(cx).unwrap_or(OWN_PROCESS);
+                if on {
+                    self.start_verifying(asker, cx);
+                } else {
+                    self.end_verifying(asker, cx);
+                }
+            }
             Cmd::Input { at } => self.last_input = self.last_input.max(at),
             Cmd::Changed => {
                 if self.changed_outside() {
@@ -91,6 +108,8 @@ impl crate::ipc::Shared for Db {
 }
 
 const OPEN_MARK_EVERY: i64 = 60;
+
+const OWN_PROCESS: u64 = 0;
 
 pub fn unix_now() -> i64 {
     std::time::SystemTime::now()
@@ -134,6 +153,25 @@ impl Db {
             pr_error: None,
             remote: false,
             input_sent: 0,
+            verifying_in: None,
+        }
+    }
+
+    fn start_verifying(&mut self, asker: u64, cx: &mut Context<Self>) -> bool {
+        if self.verifying {
+            return false;
+        }
+        self.verifying = true;
+        self.verifying_in = Some(asker);
+        cx.notify();
+        true
+    }
+
+    fn end_verifying(&mut self, asker: u64, cx: &mut Context<Self>) {
+        if self.verifying_in == Some(asker) {
+            self.verifying = false;
+            self.verifying_in = None;
+            cx.notify();
         }
     }
 
@@ -245,6 +283,15 @@ pub fn init(mut store: Store, cx: &mut App) {
         .detach();
     } else {
         crate::ipc::share(KEY, &db, cx);
+        crate::ipc::on_child_gone(
+            {
+                let db = db.downgrade();
+                move |child, cx| {
+                    db.update(cx, |db, cx| db.end_verifying(child, cx)).ok();
+                }
+            },
+            cx,
+        );
         cx.observe(&db, |_, cx| {
             if crate::ipc::child_count(cx) > 0 {
                 crate::ipc::send_event(KEY, serde_json::json!({ "changed": true }), cx);
@@ -268,6 +315,26 @@ pub fn unlock(cx: &mut App) {
     } else {
         sync_open_mark(cx);
     }
+}
+
+pub fn begin_verifying(cx: &mut App) -> bool {
+    let db = shared(cx);
+    if !db.update(cx, |db, cx| db.start_verifying(OWN_PROCESS, cx)) {
+        return false;
+    }
+    if db.read(cx).remote && !crate::ipc::call(KEY, &Cmd::Verifying { on: true }, cx) {
+        eprintln!("パスキーで確かめていることを、ほかのウィンドウに送れませんでした");
+    }
+    true
+}
+
+pub fn end_verifying(cx: &mut App) {
+    let db = shared(cx);
+    let remote = db.read(cx).remote;
+    if remote && crate::ipc::call(KEY, &Cmd::Verifying { on: false }, cx) {
+        return;
+    }
+    db.update(cx, |db, cx| db.end_verifying(OWN_PROCESS, cx));
 }
 
 pub fn shared(cx: &App) -> Entity<Db> {
