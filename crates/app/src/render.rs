@@ -2762,6 +2762,7 @@ impl MainView {
         };
         let splits = matches!(hosted, None | Some(PaneMode::ChatWindow));
         let toggles_ai = hosted != Some(PaneMode::ChatWindow);
+        let is_main = crate::session::main_window(cx) == Some(window.window_handle());
         let unread = self.unread_notices;
         let update_ready = crate::update::ready_version(cx);
         let controls = window_controls(HEADER_HEIGHT, floating, window, cx);
@@ -2797,6 +2798,19 @@ impl MainView {
                             .child(crate::APP_NAME.to_uppercase()),
                     )
                     .child(div().flex_none().w(gpui_kit::px(1.)).h_4().bg(theme.border))
+                })
+                .when(is_main, |d| {
+                    d.child(
+                        div()
+                            .id("main-window-star")
+                            .flex_none()
+                            .child(crate::bot_look::main_star())
+                            .tooltip(|window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new("メインのウィンドウ")
+                                    .build(window, cx)
+                            })
+                            .test_support(),
+                    )
                 })
                 .when_some(icon, |d, icon| d.child(div().flex_none().child(icon)))
                 .child(

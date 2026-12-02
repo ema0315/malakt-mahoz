@@ -379,14 +379,16 @@ pub(crate) fn open_window_with(
         ..crate::window_base()
     };
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
-        cx.new(|cx| {
+        let view = cx.new(|cx| {
             let mut view = MainView::new(window, cx);
             if let Some(state) = &saved {
                 view.restore_session(state, window, cx);
             }
             view.track_session(window, cx);
             view
-        })
+        });
+        session::set_main(view.entity_id(), window.window_handle(), cx);
+        view
     })?;
     let pinned = saved.as_ref().is_some_and(|state| state.on_top);
     on_top::opened(opened.0, on_top::Kind::Task, Some(pinned), cx);
@@ -394,16 +396,23 @@ pub(crate) fn open_window_with(
     Ok(opened)
 }
 
-pub fn quit_when_last_window_closes(cx: &mut App) {
+pub fn quit_when_main_closes(cx: &mut App) {
     cx.set_quit_mode(QuitMode::Explicit);
     cx.on_window_closed(|cx, _| quit_if_no_windows(cx)).detach();
 }
 
 pub(crate) fn quit_if_no_windows(cx: &mut App) {
-    if session::is_quitting(cx) || !cx.windows().is_empty() || !ipc::remote_windows(cx).is_empty() {
+    if session::is_quitting(cx) {
+        return;
+    }
+    let main_closed = session::main_closed(cx);
+    if !main_closed && (!cx.windows().is_empty() || !ipc::remote_windows(cx).is_empty()) {
         return;
     }
     session::quitting(cx);
+    for window in cx.windows() {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
     update::install_on_quit(cx);
     cx.quit();
 }

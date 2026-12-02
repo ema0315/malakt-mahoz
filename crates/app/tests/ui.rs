@@ -729,7 +729,7 @@ fn a_main_window_in_another_process_is_saved_by_the_parent(
 }
 
 #[gpui_kit::test]
-fn the_app_ends_after_the_last_window_of_every_process(
+fn closing_the_main_window_ends_the_app_with_windows_in_another_process(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
 ) {
@@ -738,23 +738,40 @@ fn the_app_ends_after_the_last_window_of_every_process(
     let path = dir.path().join("data.sqlite3");
     start_pair(a, b, &path);
     a.update(child::serve);
-    a.update(malakt_mahoz::quit_when_last_window_closes);
+    a.update(malakt_mahoz::quit_when_main_closes);
     b.update(ipc::watch_windows);
     let (first, _) = a.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (second, _) = a.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     let (other, _) = b.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    pump(a, b);
+    assert_eq!(a.update(|cx| session::main_window(cx)), Some(first));
+    assert_eq!(b.update(|cx| session::main_window(cx)), None);
+    assert_eq!(a.update(|cx| ipc::remote_windows(cx).len()), 1);
+
+    a.update(|cx| second.update(cx, |_, window, _| window.remove_window()))
+        .unwrap();
+    b.update(|cx| other.update(cx, |_, window, _| window.remove_window()))
+        .unwrap();
+    pump(a, b);
+    assert!(!a.update(session::is_quitting));
+    assert!(a.update(|cx| ipc::remote_windows(cx).is_empty()));
+
+    let (_last, view) = b.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    pump(a, b);
+    view.update(b, |view, cx| view.go(Nav::All, cx));
     pump(a, b);
     assert_eq!(a.update(|cx| ipc::remote_windows(cx).len()), 1);
 
     a.update(|cx| first.update(cx, |_, window, _| window.remove_window()))
         .unwrap();
     pump(a, b);
-    assert!(!a.update(session::is_quitting));
-
-    b.update(|cx| other.update(cx, |_, window, _| window.remove_window()))
-        .unwrap();
-    pump(a, b);
-    assert!(a.update(|cx| ipc::remote_windows(cx).is_empty()));
     assert!(a.update(session::is_quitting));
+    assert!(a.update(|cx| cx.windows().is_empty()));
+    let saved = a.update(|cx| session::saved(cx));
+    assert_eq!(
+        saved.iter().map(|s| s.nav.as_str()).collect::<Vec<_>>(),
+        ["home", "all"]
+    );
 }
 
 #[gpui_kit::test]
@@ -8428,11 +8445,11 @@ fn clicking_outside_closes_the_top_dialog(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_app_ends_when_its_last_window_closes(cx: &mut TestAppContext) {
+fn closing_the_main_window_closes_the_others(cx: &mut TestAppContext) {
     use malakt_mahoz::session;
     start(cx);
-    cx.update(malakt_mahoz::quit_when_last_window_closes);
-    let (first, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    cx.update(malakt_mahoz::quit_when_main_closes);
+    let (main, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     let (second, second_view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     let (third, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     let bots = cx.update(|cx| {
@@ -8441,31 +8458,46 @@ fn the_app_ends_when_its_last_window_closes(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), 4);
+    assert_eq!(cx.update(|cx| session::main_window(cx)), Some(main));
 
-    cx.update_window(first, |_, window, _| window.remove_window())
+    cx.update_window(third, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.update_window(bots, |_, window, _| window.remove_window())
         .unwrap();
     cx.run_until_parked();
-    assert_eq!(cx.update(|cx| cx.windows().len()), 3);
+    assert_eq!(cx.update(|cx| cx.windows().len()), 2);
     assert!(!cx.update(session::is_quitting));
     assert!(cx.update_window(second, |_, _, _| ()).is_ok());
     assert_eq!(cx.update(|cx| session::saved(cx)).len(), 2);
 
-    for window in [third, bots] {
-        cx.update_window(window, |_, window, _| window.remove_window())
-            .unwrap();
-        cx.run_until_parked();
-        assert!(!cx.update(session::is_quitting));
-    }
-    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
-
-    cx.update_window(second, |_, window, _| window.remove_window())
+    cx.update_window(main, |_, window, _| window.remove_window())
         .unwrap();
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), 0);
     assert!(cx.update(session::is_quitting));
     let saved = cx.update(|cx| session::saved(cx));
-    assert_eq!(saved.len(), 1);
-    assert_eq!(saved[0].nav, "all");
+    assert_eq!(
+        saved.iter().map(|s| s.nav.as_str()).collect::<Vec<_>>(),
+        ["home", "all"]
+    );
+}
+
+#[gpui_kit::test]
+fn only_the_main_window_shows_the_star(cx: &mut TestAppContext) {
+    start(cx);
+    let (main, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (second, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let bots = cx
+        .update(|cx| malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap());
+    cx.run_until_parked();
+    ui(cx, main, |window, _| {
+        assert!(window.find("main-window-star").visible());
+    });
+    for handle in [second, bots] {
+        ui(cx, handle, |window, _| {
+            assert!(window.try_find("main-window-star").is_none());
+        });
+    }
 }
 
 fn frame_of(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Entity<MainView> {
