@@ -374,7 +374,7 @@ mod tests {
         let ticket = s.issue_ticket(&task.id, Some(&phj6yuzl.id)).unwrap();
         assert!(!ticket.whole_task);
         let report = s
-            .redeem_ticket(&ticket.secret, "@自分 と決意したわれらは平和")
+            .redeem_ticket(&ticket.secret, "@自分 われらは平和")
             .unwrap();
         assert_eq!(report.author_id.as_deref(), Some(phj6yuzl.id.as_str()));
         assert!(!report.is_completion_report());
@@ -394,7 +394,7 @@ mod tests {
             changed.headline(),
             "zcqb7stw さんが「深く自覚す」の自分の分を完了にしました（1/2 人）"
         );
-        assert_eq!(changed.excerpt, "@自分 と決意したわれらは平和");
+        assert_eq!(changed.excerpt, "@自分 われらは平和");
         assert_eq!(changed.comment_id.as_deref(), Some(report.id.as_str()));
 
         s.set_assignee_done(&task.id, &me.id, true).unwrap();

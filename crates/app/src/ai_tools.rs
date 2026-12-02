@@ -530,23 +530,11 @@ impl MainView {
                     json!({"opened": true})
                 }
                 "pomodoro" => {
-                    cx.defer(|cx| {
-                        if let Err(e) = crate::pomodoro::open(cx) {
-                            crate::pomodoro::shared(cx).update(cx, |p, cx| {
-                                p.fail(format!("ポモドーロのウィンドウを開けませんでした: {e}"), cx)
-                            });
-                        }
-                    });
+                    crate::pomodoro::show(cx);
                     json!({"opened": "pomodoro"})
                 }
                 "timer" => {
-                    cx.defer(|cx| {
-                        if let Err(e) = crate::timer::open(cx) {
-                            crate::timer::shared(cx).update(cx, |t, cx| {
-                                t.fail(format!("タイマーのウィンドウを開けませんでした: {e}"), cx)
-                            });
-                        }
-                    });
+                    crate::timer::show(cx);
                     json!({"opened": "timer"})
                 }
                 other => {
