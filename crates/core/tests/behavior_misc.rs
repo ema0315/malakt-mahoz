@@ -97,15 +97,16 @@ fn search_texts_given_by_the_caller_are_used_to_find_tasks() {
 }
 
 #[test]
-fn swapping_a_tab_trades_places_with_the_neighbouring_pane() {
+fn swapping_a_pane_with_tabs_moves_all_its_tabs_to_the_neighbouring_place() {
     let mut layout = Layout::default();
     let right = layout.split(Dir::Right);
     let tab = layout.add_tab();
     assert_eq!(layout.panes(), [0, right, tab]);
     layout.swap_dir(Dir::Left);
-    assert_eq!(layout.panes(), [tab, right, 0]);
-    assert_eq!(layout.tabs(0), [right, 0]);
+    assert_eq!(layout.panes(), [right, tab, 0]);
+    assert_eq!(layout.tabs(tab), [right, tab]);
     assert_eq!(layout.focus(), tab);
+    assert_eq!(layout.neighbor(Dir::Right), Some(0));
 }
 
 #[test]
