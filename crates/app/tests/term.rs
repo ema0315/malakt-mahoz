@@ -1658,7 +1658,15 @@ fn an_agent_conversation_resumes_in_its_folder_and_again_after_a_restart(cx: &mu
     });
     run(cx, window, "pwd");
     let here = dir.path().canonicalize().unwrap().display().to_string();
-    wait_text(cx, &here);
+    wait(cx, &here, |t| {
+        t.active_tab().is_some_and(|tab| {
+            tab.terminal
+                .snapshot()
+                .text()
+                .replace('\n', "")
+                .contains(&here)
+        })
+    });
     run(cx, window, "exit 5");
     wait(cx, "かったから別段恐ろ", |t| {
         t.tab(id).is_some_and(|tab| tab.exit == Some(Some(5)))

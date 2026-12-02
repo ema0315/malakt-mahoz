@@ -402,25 +402,26 @@ pub(crate) fn open_window_with(
 }
 
 pub(crate) fn is_minimized(window: &Window) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let Ok(handle) = HasWindowHandle::window_handle(window) else {
-            return false;
-        };
-        let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-            return false;
-        };
-        let view = handle.ns_view.as_ptr().cast::<objc2::runtime::AnyObject>();
-        unsafe {
-            let native: *mut objc2::runtime::AnyObject = objc2::msg_send![view, window];
-            !native.is_null() && objc2::msg_send![native, isMiniaturized]
-        }
+    appkit_minimized(window).unwrap_or_else(|| !window.is_visible())
+}
+
+#[cfg(target_os = "macos")]
+fn appkit_minimized(window: &Window) -> Option<bool> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return None;
+    };
+    let view = handle.ns_view.as_ptr().cast::<objc2::runtime::AnyObject>();
+    unsafe {
+        let native: *mut objc2::runtime::AnyObject = objc2::msg_send![view, window];
+        Some(!native.is_null() && objc2::msg_send![native, isMiniaturized])
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        !window.is_visible()
-    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn appkit_minimized(_: &Window) -> Option<bool> {
+    None
 }
 
 fn follow_main(main: &mut Window, cx: &mut App) {
