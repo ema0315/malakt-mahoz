@@ -6804,9 +6804,12 @@ impl Session {
         if !db.unlocked {
             return;
         }
+        // 取り込んだコメントには、この PC の時計より先の時刻のものもある。目印はいまより先へ進めず、
+        // 目印より先のコメントは ID で覚えておく
+        let now = malakt_core::now_ms();
         let Some((mark, seen)) = &self.call_mark else {
             // 今あるコメントと、前にあった取り込みは、もう見たものにする
-            match db.store.latest_comment_written().and_then(|latest| {
+            match db.store.latest_comment_written(now).and_then(|latest| {
                 let seen = db.store.comments_written_since(latest)?;
                 let import = db.store.comments_imported(&[])?;
                 Ok(((latest, seen.into_iter().map(|c| c.id).collect()), import))
@@ -6830,19 +6833,23 @@ impl Session {
                 return;
             }
         };
-        let new: Vec<malakt_core::Comment> = written
-            .into_iter()
-            .filter(|c| c.created_at > mark || !seen.contains(&c.id))
-            .collect();
-        let Some(latest) = new.iter().map(|c| c.created_at).max() else {
+        if written.iter().all(|c| seen.contains(&c.id)) {
             return;
-        };
-        let mut seen = if latest == mark { seen } else { Vec::new() };
-        seen.extend(
-            new.iter()
-                .filter(|c| c.created_at == latest)
-                .map(|c| c.id.clone()),
-        );
+        }
+        let latest = written
+            .iter()
+            .map(|c| c.created_at)
+            .filter(|&at| at <= now)
+            .max()
+            .unwrap_or(mark)
+            .max(mark);
+        let (new, old): (Vec<_>, Vec<_>) = written.into_iter().partition(|c| !seen.contains(&c.id));
+        let seen = old
+            .iter()
+            .chain(&new)
+            .filter(|c| c.created_at >= latest)
+            .map(|c| c.id.clone())
+            .collect();
         self.call_mark = Some((latest, seen));
         let mine: Vec<&malakt_core::Comment> = new
             .iter()

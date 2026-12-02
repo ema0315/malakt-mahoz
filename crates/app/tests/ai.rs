@@ -13481,8 +13481,8 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
     assert_eq!(read(cx, |s| s.parallel.len()), 2);
 }
 
-/// 取り込んだコメントは、画面で書いたものではないので、bot に向けた形でも bot に渡さない。
-/// 取り込んだあとに画面で書いたコメントは渡す。
+/// 取り込んだコメント（エクスポート・ほかのツール）は、画面で書いたものではないので、
+/// bot に向けた形でも bot に渡さない。取り込みの前後に画面で書いたコメントは渡す。
 #[gpui_kit::test]
 fn an_imported_comment_to_a_bot_is_not_its_instruction(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -13541,6 +13541,54 @@ fn an_imported_comment_to_a_bot_is_not_its_instruction(cx: &mut TestAppContext) 
     assert_eq!(world.sent().len(), 1);
     let comments = cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap());
     assert_eq!(comments.len(), 2);
+
+    // 書いたコメントを見る前に、ほかのツールからの取り込みが入っても、書いたコメントは渡し、
+    // 取り込んだコメントだけを外す。取り込んだコメントがこの PC の時計より先の時刻でも、
+    // そのあとに書いたコメントは渡す
+    let tomorrow = malakt_core::now_ms() + 86_400_000;
+    world.reply(text_reply("全世界の国民が、ひとしく恐怖と欠乏から免かれ。"));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .add_comment(&task, None, "@q7xk2mvp 専制と隷従")
+                .unwrap();
+            db.store
+                .import_batch(
+                    None,
+                    &malakt_core::intake::Batch {
+                        source: malakt_core::intake::Source::Notion,
+                        host: None,
+                        items: vec![malakt_core::intake::Item {
+                            key: "q7xk2mvp".into(),
+                            title: "圧迫と偏狭".into(),
+                            comments: vec![malakt_core::intake::ItemComment {
+                                author: String::new(),
+                                body: "@q7xk2mvp 地上から永遠に".into(),
+                                at: Some(tomorrow),
+                            }],
+                            ..Default::default()
+                        }],
+                    },
+                )
+                .unwrap();
+            cx.notify();
+        })
+    });
+    wait(cx, "専制と隷従", |s| {
+        s.parallel.len() == 2 && s.parallel.iter().all(|p| p.done)
+    });
+    cx.run_until_parked();
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let first = sent[1].2["messages"][0]["content"][0]["text"].to_string();
+    assert!(first.contains("専制と隷従"), "{first}");
+
+    world.reply(text_reply("平和のうちに生存する権利を有する。"));
+    comment_on_detail(cx, window, &view, "@q7xk2mvp 恒久の平和を念願し");
+    wait(cx, "恒久の平和", |s| {
+        s.parallel.len() == 3 && s.parallel.iter().all(|p| p.done)
+    });
+    assert_eq!(world.sent().len(), 3);
 }
 
 /// コメント欄に `text` を入れる（書かない）。

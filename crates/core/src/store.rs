@@ -1579,32 +1579,40 @@ impl Store {
     }
 
     /// 最後の取り込み（[`crate::archive::import`]）の印と、そのときに入ったコメント。
-    /// `ids` のうち、その取り込みまでにあったものを返す。取り込んだことがなければ `None`。
+    /// `ids` のうち、その取り込みで新しく入ったものを返す。取り込んだことがなければ `None`。
     /// 印は取り込むたびに変わるので、同じ取り込みを 2 回数えないのに使う。
     pub fn comments_imported(&self, ids: &[Id]) -> Result<Option<(String, Vec<Id>)>> {
         let Some(mark) = self.setting(COMMENTS_IMPORTED)? else {
             return Ok(None);
         };
-        let (token, upto) = mark.split_once(' ').unwrap_or((&mark, "0"));
-        let upto: i64 = upto.parse().unwrap_or(0);
+        let mut parts = mark.split(' ');
+        let token = parts.next().unwrap_or_default();
+        let mut row = || {
+            parts
+                .next()
+                .and_then(|n| n.parse::<i64>().ok())
+                .unwrap_or(0)
+        };
+        let (after, upto) = (row(), row());
         let mut stmt = self
             .conn
             .prepare_cached("SELECT rowid FROM comments WHERE id = ?1")?;
         let mut imported = Vec::new();
         for id in ids {
             let row: Option<i64> = stmt.query_row(params![id], |r| r.get(0)).optional()?;
-            if row.is_some_and(|row| row <= upto) {
+            if row.is_some_and(|row| after < row && row <= upto) {
                 imported.push(id.clone());
             }
         }
         Ok(Some((token.to_owned(), imported)))
     }
 
-    /// いちばん新しく書かれたコメントの時刻（書き直しは数えない）。コメントがなければ 0。
-    pub fn latest_comment_written(&self) -> Result<i64> {
+    /// `until` までに書かれたコメントのうち、いちばん新しいものの時刻（書き直しは数えない）。
+    /// なければ 0。
+    pub fn latest_comment_written(&self, until: i64) -> Result<i64> {
         Ok(self.conn.query_row(
-            "SELECT COALESCE(MAX(created_at), 0) FROM comments",
-            [],
+            "SELECT COALESCE(MAX(created_at), 0) FROM comments WHERE created_at <= ?1",
+            params![until],
             |r| r.get(0),
         )?)
     }
@@ -1794,6 +1802,8 @@ impl Store {
         fetch: &mut dyn FnMut(&str) -> Result<Vec<u8>>,
     ) -> Result<()> {
         let tx = self.conn.transaction()?;
+        // ここより後ろの行番号のコメントが、この取り込みで新しく入ったもの
+        let after = last_comment_row(&tx)?;
         // 親より先に子が来ても入るように、検査をコミットまで遅らせる。
         tx.pragma_update(None, "defer_foreign_keys", "ON")?;
         // 自動で作ったままの「自分」しかいないところへ、自分のいるデータを取り込むなら復元。
@@ -1947,19 +1957,7 @@ impl Store {
         if reachable != total {
             return Err(Error::Cycle);
         }
-        // 取り込んだコメントは、画面で書いたものではない。どこまでが取り込んだ分かを、
-        // コメントと一緒に残す（bot に向けたコメントを探すときに、別のプロセスからも読める）
-        let upto: i64 = tx.query_row("SELECT COALESCE(MAX(rowid), 0) FROM comments", [], |r| {
-            r.get(0)
-        })?;
-        tx.execute(
-            "INSERT INTO settings(key, value) VALUES (?1, ?2) \
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![
-                COMMENTS_IMPORTED,
-                format!("{} {upto}", crate::model::new_id())
-            ],
-        )?;
+        mark_imported_comments(&tx, after)?;
         tx.commit().map_err(|e| match e {
             rusqlite::Error::SqliteFailure(f, _)
                 if f.code == rusqlite::ErrorCode::ConstraintViolation =>
@@ -1969,6 +1967,30 @@ impl Store {
             e => Error::Db(e),
         })
     }
+}
+
+/// コメントの最後の行番号。コメントがなければ 0。取り込みの前に読み、
+/// [`mark_imported_comments`] に渡す。
+pub(crate) fn last_comment_row(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row("SELECT COALESCE(MAX(rowid), 0) FROM comments", [], |r| {
+        r.get(0)
+    })
+}
+
+/// 取り込んだコメントは、画面で書いたものではない。取り込みのトランザクションの終わりに呼び、
+/// この取り込みで新しく入ったコメント（行番号が `after` より後ろ）の範囲を、コメントと一緒に残す。
+/// bot に向けたコメントを探すときに、別のプロセスからも読める（[`Store::comments_imported`]）。
+pub(crate) fn mark_imported_comments(conn: &Connection, after: i64) -> rusqlite::Result<()> {
+    let upto = last_comment_row(conn)?;
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES (?1, ?2) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![
+            COMMENTS_IMPORTED,
+            format!("{} {after} {upto}", crate::model::new_id())
+        ],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn required_line(input: &str, what: &str) -> Result<String> {
