@@ -621,7 +621,7 @@ mod tests {
         assert!(add(base, "  ").is_err());
 
         set_look(base, &work.id, Some("star"), Some("red")).unwrap();
-        rename(base, &home.id, "互の").unwrap();
+        rename(base, &home.id, "見当").unwrap();
         assert!(rename(base, &home.id, " ").is_err());
         set_look(base, "", Some("house"), None).unwrap();
         rename(base, "", " メイン ").unwrap();
@@ -631,13 +631,13 @@ mod tests {
         assert_eq!(ids, ["", work.id.as_str(), home.id.as_str()]);
         assert_eq!(list[1].icon.as_deref(), Some("star"));
         assert_eq!(list[1].color.as_deref(), Some("red"));
-        assert_eq!(list[2].label(), "互の");
+        assert_eq!(list[2].label(), "見当");
         assert_eq!(list[0].icon.as_deref(), Some("house"));
         assert_eq!(list[0].label(), "メイン");
         let before = std::fs::read(base.join(LIST)).unwrap();
         let _ = read(base).unwrap();
         assert_eq!(std::fs::read(base.join(LIST)).unwrap(), before);
-        rename(base, &work.id, "恒久").unwrap();
+        rename(base, &work.id, "かっ").unwrap();
         assert_eq!(read(base).unwrap()[0].label(), "メイン");
         rename(base, "", " ").unwrap();
         assert_eq!(read(base).unwrap()[0].label(), DEFAULT_LABEL);

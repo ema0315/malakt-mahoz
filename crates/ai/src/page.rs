@@ -236,7 +236,7 @@ mod tests {
         let read = forge(&link);
         assert_eq!(read.url, "https://gitlab.com/v45vilpg/app/-/issues/12");
         assert!(read.settle);
-        let page = |url: &str, text: &str| json!({"done": true, "url": url, "title": "を行使しその", "text": text});
+        let page = |url: &str, text: &str| json!({"done": true, "url": url, "title": "な種族であっ", "text": text});
         let ok = forge_text(
             &link,
             &page("https://gitlab.com/v45vilpg/app/-/issues/12", " 本文 "),
@@ -244,7 +244,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             ok,
-            "を行使しその\nhttps://gitlab.com/v45vilpg/app/-/issues/12\n\n本文"
+            "な種族であっ\nhttps://gitlab.com/v45vilpg/app/-/issues/12\n\n本文"
         );
         assert_eq!(
             forge_text(&link, &page("https://gitlab.com/users/sign_in", "ログイン")).unwrap_err(),
@@ -290,14 +290,14 @@ mod tests {
     #[test]
     fn a_slack_thread_reads_like_the_cli() {
         let body = json!({"ok": true, "messages": [
-            {"ts": "1700000000.123456", "user": "U1", "text": "われらはこれに反す"},
+            {"ts": "1700000000.123456", "user": "U1", "text": "当時は何という考も"},
         ]})
         .to_string();
         let text = slack_text(&slack_link(), &json!({"done": true, "body": body}), |_| {
             "11/15".into()
         })
         .unwrap();
-        assert!(text.contains("われらはこれに反す"), "{text}");
+        assert!(text.contains("当時は何という考も"), "{text}");
     }
 
     #[test]
@@ -328,15 +328,15 @@ mod tests {
         let page = json!({
             "done": true,
             "url": "https://github.com/v45vilpg/app/issues/12",
-            "title": "を行使しその · Issue #12 · v45vilpg/app",
+            "title": "な種族であっ · Issue #12 · v45vilpg/app",
             "signedIn": true,
-            "text": "を行使しその\nらは平和…",
+            "text": "な種族であっ\nワした感…",
         });
         let text = github_text(&github_link(), &page).unwrap();
         assert!(text.starts_with(
-            "を行使しその · Issue #12 · v45vilpg/app\nhttps://github.com/v45vilpg/app/issues/12\n\n"
+            "な種族であっ · Issue #12 · v45vilpg/app\nhttps://github.com/v45vilpg/app/issues/12\n\n"
         ));
-        assert!(text.ends_with("らは平和…"));
+        assert!(text.ends_with("ワした感…"));
     }
 
     #[test]

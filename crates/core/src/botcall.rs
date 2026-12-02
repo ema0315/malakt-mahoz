@@ -231,31 +231,31 @@ mod tests {
             thread: thread.map(str::to_owned),
         };
         let mut list = vec![
-            comment("c1", 1, "安全と生存を", Actor::Me, None),
-            comment("c2", 2, "決意した", by("a"), None),
+            comment("c1", 1, "載せられてぷ", Actor::Me, None),
+            comment("c2", 2, "書生とい", by("a"), None),
         ];
-        let after = comment("c3", 3, "平和を維持し", Actor::Me, None);
+        let after = comment("c3", 3, "だ彼の掌に載", Actor::Me, None);
         list.push(after.clone());
         assert_eq!(
             calls_(&after, &list, &bots),
             [call("a", Reach::After, None)]
         );
-        let next = comment("c4", 4, "専制と隷従", Actor::Me, None);
+        let next = comment("c4", 4, "何という考", Actor::Me, None);
         list.push(next.clone());
         assert!(calls_(&next, &list, &bots).is_empty());
-        let named = comment("c5", 5, "@epjomkef 圧迫と偏狭", Actor::Me, None);
+        let named = comment("c5", 5, "@epjomkef 薄暗いじめ", Actor::Me, None);
         assert_eq!(
             calls_(&named, &list, &bots),
             [call("b", Reach::Named, None)]
         );
-        let mut person = comment("c6", 5, "われら", Actor::Me, None);
-        list[3] = comment("c4", 4, "専制", by("b"), None);
+        let mut person = comment("c6", 5, "で一番", Actor::Me, None);
+        list[3] = comment("c4", 4, "何と", by("b"), None);
         person.mentions = vec!["p".into()];
         assert!(calls_(&person, &list, &bots).is_empty());
-        let from_bot = comment("c7", 6, "@q7xk2mvp 国際社会", by("b"), None);
+        let from_bot = comment("c7", 6, "@q7xk2mvp 見たしか", by("b"), None);
         assert!(calls_(&from_bot, &list, &bots).is_empty());
-        list.push(comment("c8", 7, "名誉ある地位", by("z"), None));
-        let gone = comment("c9", 8, "占めたい", Actor::Me, None);
+        list.push(comment("c8", 7, "記憶している", by("z"), None));
+        let gone = comment("c9", 8, "る吾輩は", Actor::Me, None);
         assert!(calls_(&gone, &list, &bots).is_empty());
     }
 
@@ -263,11 +263,11 @@ mod tests {
     fn a_reply_in_a_bot_thread_calls_that_bot() {
         let bots = [bot("a", "q7xk2mvp"), bot("b", "Epjomkef")];
         let list = vec![
-            comment("r1", 1, "全世界の国民が", by("a"), None),
-            comment("c2", 2, "ひとしく恐怖と", Actor::Me, Some("r1")),
-            comment("c3", 3, "欠乏から免かれ", Actor::Me, None),
+            comment("r1", 1, "なかったただ彼", by("a"), None),
+            comment("c2", 2, "かりは何だかフ", Actor::Me, Some("r1")),
+            comment("c3", 3, "いていた事だけ", Actor::Me, None),
         ];
-        let reply = comment("c4", 4, "平和のうちに", Actor::Me, Some("r1"));
+        let reply = comment("c4", 4, "あったばかり", Actor::Me, Some("r1"));
         assert_eq!(
             calls_(&reply, &list, &bots),
             [Call {
@@ -276,8 +276,8 @@ mod tests {
                 thread: Some("r1".into()),
             }]
         );
-        let list = vec![comment("r2", 1, "生存する権利", Actor::Me, None)];
-        let reply = comment("c5", 2, "有することを", Actor::Me, Some("r2"));
+        let list = vec![comment("r2", 1, "我々を捕えて", Actor::Me, None)];
+        let reply = comment("c5", 2, "のを見たしか", Actor::Me, Some("r2"));
         assert!(calls_(&reply, &list, &bots).is_empty());
     }
 
@@ -299,16 +299,16 @@ mod tests {
 
     #[test]
     fn calls_at_the_start() {
-        assert!(called("q7xk2mvp、安全と生存", "q7xk2mvp"));
-        assert!(called("Q7XK2MVP: 安全と生存", "q7xk2mvp"));
-        assert!(called("q7xk2mvpさん 安全と生存", "q7xk2mvp"));
+        assert!(called("q7xk2mvp、時は何とい", "q7xk2mvp"));
+        assert!(called("Q7XK2MVP: 時は何とい", "q7xk2mvp"));
+        assert!(called("q7xk2mvpさん 時は何とい", "q7xk2mvp"));
         assert!(called("q7xk2mvp", "q7xk2mvp"));
-        assert!(called("q7xk2mvp\n安全と生存", "q7xk2mvp"));
-        assert!(!called("q7xk2mvpn 安全と生存", "q7xk2mvp"));
-        assert!(!called("q7xk2mvpに安全と生存", "q7xk2mvp"));
+        assert!(called("q7xk2mvp\n時は何とい", "q7xk2mvp"));
+        assert!(!called("q7xk2mvpn 時は何とい", "q7xk2mvp"));
+        assert!(!called("q7xk2mvpに載せられて", "q7xk2mvp"));
         assert!(!called("q7xk", "q7xk2mvp"));
-        assert!(!called("安全と生存", "q7xk2mvp"));
-        assert!(!called("安全と生存", ""));
+        assert!(!called("時は何とい", "q7xk2mvp"));
+        assert!(!called("時は何とい", ""));
     }
 
     #[test]
@@ -318,20 +318,20 @@ mod tests {
             bot("b", "q7xk2mvp n3vy"),
             bot("c", "Epjomkef"),
         ];
-        assert_eq!(named("@epjomkef 安全と生存を", &bots, &[]), ["c"]);
-        assert_eq!(named("@q7xk2mvpn3vy 安全と生存を", &bots, &[]), ["b"]);
+        assert_eq!(named("@epjomkef 載せられてぷ", &bots, &[]), ["c"]);
+        assert_eq!(named("@q7xk2mvpn3vy 載せられてぷ", &bots, &[]), ["b"]);
         assert_eq!(
             named("Epjomkef、@q7xk2mvp と @Epjomkef で", &bots, &[]),
             ["c", "a"]
         );
-        assert_eq!(named("q7xk2mvp n3vy さん、安全と生存を", &bots, &[]), ["b"]);
-        assert!(named("安全と生存を q7xk2mvp に", &bots, &[]).is_empty());
-        assert!(named("@mjqq5dfm 安全と生存を", &bots, &[]).is_empty());
-        assert!(named("@q7xk2mvpz 安全と生存を", &bots, &[]).is_empty());
-        assert_eq!(named("@q7xk2mvpさん 安全と生存を", &bots, &[]), ["a"]);
+        assert_eq!(named("q7xk2mvp n3vy さん、載せられてぷ", &bots, &[]), ["b"]);
+        assert!(named("載せられてぷ q7xk2mvp に", &bots, &[]).is_empty());
+        assert!(named("@mjqq5dfm 載せられてぷ", &bots, &[]).is_empty());
+        assert!(named("@q7xk2mvpz 載せられてぷ", &bots, &[]).is_empty());
+        assert_eq!(named("@q7xk2mvpさん 載せられてぷ", &bots, &[]), ["a"]);
         let people = [person("p", "q7xk2mvpw8")];
-        assert!(named("@q7xk2mvpw8 安全と生存を", &bots, &people).is_empty());
-        assert!(named("q7xk2mvpw8、安全と生存を", &bots, &people).is_empty());
+        assert!(named("@q7xk2mvpw8 載せられてぷ", &bots, &people).is_empty());
+        assert!(named("q7xk2mvpw8、載せられてぷ", &bots, &people).is_empty());
         assert_eq!(named("@q7xk2mvpw8 と @q7xk2mvp で", &bots, &people), ["a"]);
     }
 }

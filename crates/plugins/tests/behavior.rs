@@ -322,12 +322,12 @@ fn the_example_leaves_out_the_due_date_when_the_setting_is_off() {
 #[test]
 fn the_example_puts_the_heading_above_the_task() {
     let got = copy(
-        json!({"heading": "われらとわれらの子孫のために"}),
+        json!({"heading": "というのは時々我々を捕えて煮"}),
         task("h3zr", "not_started", None, json!([])),
     );
     assert_eq!(
         got.copy.as_deref(),
-        Some("## われらとわれらの子孫のために\n- [ ] h3zr")
+        Some("## というのは時々我々を捕えて煮\n- [ ] h3zr")
     );
     assert_eq!(got.notice.as_deref(), Some("2 行をコピーしました"));
 }

@@ -62,12 +62,12 @@ fn tool_reply(id: &str, name: &str, input: Value) -> Value {
 
 fn three_bots(store: &mut Store) -> (AiBot, AiBot, AiBot) {
     let first = store.ai_bots().unwrap().remove(0);
-    let a = store.create_ai_bot("迫と", "敬語で短く答える").unwrap();
-    let b = store.create_ai_bot("開発", "定するそもそも").unwrap();
+    let a = store.create_ai_bot("たば", "敬語で短く答える").unwrap();
+    let b = store.create_ai_bot("開発", "浮いた時ばかり").unwrap();
     store
-        .remember_ai_bot(&a.id, "勅を排除する日本国民")
+        .remember_ai_bot(&a.id, "うわりと浮いた時ばか")
         .unwrap();
-    store.remember_ai_bot(&b.id, "安全と生存を保持").unwrap();
+    store.remember_ai_bot(&b.id, "吾輩はここで始め").unwrap();
     let (a, b) = (store.ai_bot(&a.id).unwrap(), store.ai_bot(&b.id).unwrap());
     (first, a, b)
 }
@@ -105,19 +105,19 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
                     let answer = routes.lock().unwrap().pop_front();
                     return answer
                         .map(|a| text_reply(&a))
-                        .ok_or_else(|| "るこれは人類普遍の原理でありこの憲法はかか".into());
+                        .ok_or_else(|| "である吾輩は猫である名前はまだ無いどこで生".into());
                 }
                 sent.lock().unwrap().push(body.clone());
                 replies
                     .lock()
                     .unwrap()
                     .pop_front()
-                    .ok_or_else(|| "言しこの憲法を確定するそもそも国".into())
+                    .ok_or_else(|| "感じがあったばかりである吾輩は猫".into())
             }
         }),
-        get: Arc::new(|url, _| Err(format!("れを享受す {url} を読めません"))),
-        probe: Arc::new(|url, _| Err(format!("れを享受す {url} る日本国民は恒"))),
-        form: Arc::new(|url, _| Err(format!("れを享受す {url} のであるわれ"))),
+        get: Arc::new(|url, _| Err(format!("かもあとで {url} を読めません"))),
+        probe: Arc::new(|url, _| Err(format!("かもあとで {url} あったそうだこ"))),
+        form: Arc::new(|url, _| Err(format!("かもあとで {url} 輩はここで始"))),
         gh: Arc::new({
             let gh = gh.clone();
             move |_| Spec::shell(&gh.lock().unwrap())
@@ -199,7 +199,7 @@ fn wait(cx: &mut TestAppContext, what: &str, f: impl Fn(&Session) -> bool) {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    panic!("の代表者がこれを行使しそ: {what}");
+    panic!("輩は猫である名前はまだ無: {what}");
 }
 
 fn bots(cx: &mut TestAppContext) -> Vec<AiBot> {
@@ -269,7 +269,7 @@ fn settings_of(
             .read(cx)
             .ai_pane
             .clone()
-            .expect("人類普遍の原理であり")
+            .expect("間というものを見たし")
             .read(cx)
             .settings
             .clone(),
@@ -412,13 +412,13 @@ fn opening_and_closing_settings_changes_no_bot(cx: &mut TestAppContext) {
     for place in PLACES {
         open_place(cx, window, &view, place);
         close_place(cx, window, &view, place);
-        assert_eq!(bots(cx), before, "{place:?}: び戦争の惨禍");
+        assert_eq!(bots(cx), before, "{place:?}: あるしかしそ");
         open_place(cx, window, &view, place);
         for ix in 0..3 {
             close_open_bot(cx, window, &view, place);
             press_row(cx, window, &view, place, ix);
             press_row(cx, window, &view, place, ix);
-            assert_eq!(bots(cx), before, "{place:?}: bot {ix} に諸国民との協");
+            assert_eq!(bots(cx), before, "{place:?}: bot {ix} かフワフワした");
             press_row(cx, window, &view, place, ix);
             ui(cx, window, |window, cx| window.click("ai-bot-name", cx));
             ui(cx, window, |window, cx| window.click("ai-bot-text", cx));
@@ -433,9 +433,9 @@ fn opening_and_closing_settings_changes_no_bot(cx: &mut TestAppContext) {
             press_row(cx, window, &view, place, (ix + 1) % 3);
             assert_eq!(bots(cx), before, "{place:?}: bot {ix} から次を開く");
             close_place(cx, window, &view, place);
-            assert_eq!(bots(cx), before, "{place:?}: bot の協和による成果と");
+            assert_eq!(bots(cx), before, "{place:?}: bot 名前はまだ無いどこ");
             open_place(cx, window, &view, place);
-            assert_eq!(bots(cx), before, "{place:?}: 定するそ");
+            assert_eq!(bots(cx), before, "{place:?}: たから別");
         }
         close_place(cx, window, &view, place);
     }
@@ -455,7 +455,7 @@ fn an_open_bot_shows_its_own_name_and_instructions(cx: &mut TestAppContext) {
                 assert_eq!(
                     shown(cx, window),
                     (bot.name.clone(), bot.instructions.clone()),
-                    "{place:?} {round} の権: bot {ix}"
+                    "{place:?} {round} かし: bot {ix}"
                 );
             }
         }
@@ -473,7 +473,7 @@ fn what_is_written_in_settings_is_saved_to_that_bot_and_read_back(cx: &mut TestA
     let (window, view) = open(cx);
     for (n, place) in PLACES.into_iter().enumerate() {
         open_place(cx, window, &view, place);
-        let (a_name, a_text) = (format!("迫と {n}"), format!("生存を保持し {n}\n2 行目"));
+        let (a_name, a_text) = (format!("たば {n}"), format!("た時ばかりは {n}\n2 行目"));
         let (b_name, b_text) = (format!("開発 {n}"), format!("コードだけ {n}"));
         let first = bot(cx, &world.first.id);
 
@@ -523,7 +523,7 @@ fn what_is_written_is_saved_when_the_settings_close(cx: &mut TestAppContext) {
         let b_before = bot(cx, &world.b.id);
         open_place(cx, window, &view, place);
         press_row(cx, window, &view, place, 1);
-        let name = format!("とわが国全土に {n}");
+        let name = format!("恐ろしいとも思 {n}");
         retype(cx, window, "ai-bot-name", &name);
         close_place(cx, window, &view, place);
         assert_eq!(bot(cx, &world.a.id).name, name, "{place:?}: 名前");
@@ -532,7 +532,7 @@ fn what_is_written_is_saved_when_the_settings_close(cx: &mut TestAppContext) {
         if open_bot_of(cx, &view, place).is_none() {
             press_row(cx, window, &view, place, 1);
         }
-        let text = format!("を享受するこれ {n}");
+        let text = format!("じめじめした所 {n}");
         retype(cx, window, "ai-bot-text", &text);
         close_place(cx, window, &view, place);
         let a = bot(cx, &world.a.id);
@@ -561,11 +561,11 @@ fn open_settings_do_not_overwrite_a_bot_changed_elsewhere(cx: &mut TestAppContex
         ("ほかの bot を開く", |cx, window, view, place| {
             press_row(cx, window, view, place, 2)
         }),
-        ("bot であり", |cx, window, _, _| {
+        ("bot はここ", |cx, window, _, _| {
             ui(cx, window, |window, cx| window.click("ai-bot-add", cx));
         }),
         (
-            "を決意しここに、沢を確保し政府",
+            "始めて人間とい、吾輩はここで始",
             |cx, window, view, place| {
                 ui(cx, window, |window, cx| window.click("ai-bot-text", cx));
                 ui(cx, window, |window, cx| window.click("ai-bot-name", cx));
@@ -583,8 +583,8 @@ fn open_settings_do_not_overwrite_a_bot_changed_elsewhere(cx: &mut TestAppContex
             close_open_bot(cx, window, &view, place);
             press_row(cx, window, &view, place, 1);
             let (name, text) = (
-                format!("AI 想を深く自覚 {n}"),
-                format!("AI 民の公正と信 {n}"),
+                format!("AI 時ばかりは何 {n}"),
+                format!("AI たそうだこの {n}"),
             );
             let written = write_bot(
                 cx,
@@ -606,7 +606,7 @@ fn open_settings_do_not_overwrite_a_bot_changed_elsewhere(cx: &mut TestAppContex
             assert_eq!(shown(cx, window), (name, text), "{case}");
             press_row(cx, window, &view, place, 1);
             close_place(cx, window, &view, place);
-            assert_eq!(bot(cx, &world.a.id), written, "{case}: よるものであつて");
+            assert_eq!(bot(cx, &world.a.id), written, "{case}: ャーニャー泣いて");
         }
     }
 }
@@ -622,15 +622,15 @@ fn open_settings_neither_restore_nor_empty_instructions(cx: &mut TestAppContext)
             cx,
             &world.first.id,
             BotPatch {
-                instructions: Some(format!("{place:?} 孫のために諸国民との協和に")),
+                instructions: Some(format!("{place:?} 所でニャーニャー泣いていた")),
                 ..Default::default()
             },
         );
         close_place(cx, window, &view, place);
-        assert_eq!(bot(cx, &world.first.id), written, "{place:?}: 人間相互の関");
+        assert_eq!(bot(cx, &world.first.id), written, "{place:?}: かフワフワし");
         open_place(cx, window, &view, place);
         close_place(cx, window, &view, place);
-        assert_eq!(bot(cx, &world.first.id), written, "{place:?}: れらの子");
+        assert_eq!(bot(cx, &world.first.id), written, "{place:?}: わりと浮");
 
         open_place(cx, window, &view, place);
         let emptied = write_bot(
@@ -642,7 +642,7 @@ fn open_settings_neither_restore_nor_empty_instructions(cx: &mut TestAppContext)
             },
         );
         close_place(cx, window, &view, place);
-        assert_eq!(bot(cx, &world.first.id), emptied, "{place:?}: 法法令及び詔");
+        assert_eq!(bot(cx, &world.first.id), emptied, "{place:?}: たただ彼の掌");
         open_place(cx, window, &view, place);
         close_open_bot(cx, window, &view, place);
         close_place(cx, window, &view, place);
@@ -665,12 +665,12 @@ fn two_open_settings_do_not_overwrite_each_other(cx: &mut TestAppContext) {
 
     open_customize(cx, window, &view);
     press_row(cx, window, &view, Place::Customize, 1);
-    retype(cx, window, "ai-bot-name", "し人間相互の関係を支配す");
-    retype(cx, window, "ai-bot-text", "確保し政府の行為によつて");
+    retype(cx, window, "ai-bot-name", "ニャー泣いていた事だけは");
+    retype(cx, window, "ai-bot-text", "ある吾輩は猫である名前は");
     press_row(cx, window, &view, Place::Customize, 1);
     let saved = bot(cx, &world.a.id);
-    assert_eq!(saved.name, "し人間相互の関係を支配す");
-    assert_eq!(saved.instructions, "確保し政府の行為によつて");
+    assert_eq!(saved.name, "ニャー泣いていた事だけは");
+    assert_eq!(saved.instructions, "ある吾輩は猫である名前は");
     close_customize(cx, window, &view);
     assert_eq!(bot(cx, &world.a.id), saved);
 
@@ -693,11 +693,11 @@ fn two_open_settings_do_not_overwrite_each_other(cx: &mut TestAppContext) {
     close_customize(cx, window, &view);
     open_pane_settings(cx, window, &view);
     press_row(cx, window, &view, Place::Pane, 2);
-    retype(cx, window, "ai-bot-text", "願し人間相互の関係を支配す");
+    retype(cx, window, "ai-bot-text", "ーニャー泣いていた事だけは");
     press_row(cx, window, &view, Place::Pane, 2);
     ui(cx, window, |window, cx| window.click("ai-sub-close", cx));
     let saved_b = bot(cx, &world.b.id);
-    assert_eq!(saved_b.instructions, "願し人間相互の関係を支配す");
+    assert_eq!(saved_b.instructions, "ーニャー泣いていた事だけは");
     open_customize(cx, window, &view);
     assert_eq!(
         shown(cx, window),
@@ -721,22 +721,22 @@ fn a_bot_changed_by_the_ai_survives_open_settings(cx: &mut TestAppContext) {
     world.reply(tool_reply(
         "t1",
         "update_ai_bot",
-        json!({"id": world.b.id, "name": "ないやうに", "instructions": "国民は 3 つまで"}),
+        json!({"id": world.b.id, "name": "て煮て食う", "instructions": "ワした 3 つまで"}),
     ));
-    world.say_back("ることを決。");
-    say(cx, window, &pane, "開発の bot のないやうにするこ");
-    wait(cx, "AI とのないやう", |s| {
+    world.say_back("うだこの書。");
+    say(cx, window, &pane, "開発の bot えて煮て食うという");
+    wait(cx, "AI れたかとんと", |s| {
         !s.busy && matches!(s.items.last(), Some(Item::Assistant(_)))
     });
     let changed = bot(cx, &world.b.id);
     assert_eq!(
         (changed.name.as_str(), changed.instructions.as_str()),
-        ("ないやうに", "国民は 3 つまで")
+        ("て煮て食う", "ワした 3 つまで")
     );
 
     open_customize(cx, window, &view);
     close_customize(cx, window, &view);
-    assert_eq!(bot(cx, &world.b.id), changed, "び戦争の惨禍");
+    assert_eq!(bot(cx, &world.b.id), changed, "あるしかしそ");
     open_customize(cx, window, &view);
     if open_bot_of(cx, &view, Place::Customize).is_some() {
         assert_eq!(
@@ -762,7 +762,7 @@ fn listed_bot(cx: &mut TestAppContext, first: &str) -> Option<String> {
 
 fn assert_chat_matches_bot(cx: &mut TestAppContext, world: &World, case: &str) {
     if let Some(owner) = listed_bot(cx, &world.first.id) {
-        assert_eq!(current_bot(cx), owner, "{case}: 会話の bot 想を深く自 bot");
+        assert_eq!(current_bot(cx), owner, "{case}: 会話の bot うだこの書 bot");
     }
 }
 
@@ -772,9 +772,9 @@ fn each_chat_stays_with_the_bot_it_was_held_with(cx: &mut TestAppContext) {
     let (window, view) = open(cx);
     let pane = open_chat_pane(cx, window, &view);
     let talks = [
-        (world.first.clone(), "最初の bot 和を愛"),
-        (world.a.clone(), "て平和を愛"),
-        (world.b.clone(), "と決意した"),
+        (world.first.clone(), "最初の bot した所"),
+        (world.a.clone(), "じめした所"),
+        (world.b.clone(), "いう話であ"),
     ];
     let mut chats: Vec<String> = Vec::new();
     for (ix, (bot, text)) in talks.iter().enumerate() {
@@ -783,7 +783,7 @@ fn each_chat_stays_with_the_bot_it_was_held_with(cx: &mut TestAppContext) {
         assert!(read(cx, |s| s.items.is_empty()), "{}", bot.name);
         world.say_back(&format!("{} です。", bot.name));
         say(cx, window, &pane, text);
-        wait(cx, "憲法を確定", |s| !s.busy && s.items.len() >= 2);
+        wait(cx, "生れたかと", |s| !s.busy && s.items.len() >= 2);
         assert!(
             world
                 .system(ix)
@@ -838,7 +838,7 @@ fn each_chat_stays_with_the_bot_it_was_held_with(cx: &mut TestAppContext) {
         let n = world.sent_count();
         world.say_back("続きです。");
         say(cx, window, &pane, "続き");
-        wait(cx, "憲法を確定", |s| !s.busy && s.items.len() >= 4);
+        wait(cx, "生れたかと", |s| !s.busy && s.items.len() >= 4);
         assert!(
             world
                 .system(n)
@@ -860,13 +860,13 @@ fn the_bot_and_its_chat_come_back_after_a_restart(cx: &mut TestAppContext) {
     let (window, view) = open(cx);
     let pane = open_chat_pane(cx, window, &view);
     world.say_back("はい。");
-    say(cx, window, &pane, "最初の bot 和を愛");
-    wait(cx, "憲法を確定", |s| !s.busy && s.items.len() >= 2);
+    say(cx, window, &pane, "最初の bot した所");
+    wait(cx, "生れたかと", |s| !s.busy && s.items.len() >= 2);
     let first_chat = read(cx, |s| s.chat_id().to_owned());
     set_bot(cx, &world.a.id);
-    world.say_back("とを宣言しこ。");
-    say(cx, window, &pane, "て平和を愛");
-    wait(cx, "憲法を確定", |s| !s.busy && s.items.len() >= 2);
+    world.say_back("浮いた時ばか。");
+    say(cx, window, &pane, "じめした所");
+    wait(cx, "生れたかと", |s| !s.busy && s.items.len() >= 2);
     let a_chat = read(cx, |s| s.chat_id().to_owned());
     let a_items = read(cx, |s| s.items.clone());
     assert_ne!(first_chat, a_chat);
@@ -878,7 +878,7 @@ fn the_bot_and_its_chat_come_back_after_a_restart(cx: &mut TestAppContext) {
     assert_eq!(current_bot(cx), world.a.id);
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), a_chat);
     assert_eq!(read(cx, |s| s.items.clone()), a_items);
-    assert_chat_matches_bot(cx, &world, "れらの子");
+    assert_chat_matches_bot(cx, &world, "わりと浮");
     let listed: Vec<(String, Option<String>)> = read(cx, |s| {
         s.chats
             .iter()
@@ -902,7 +902,7 @@ fn the_bot_and_its_chat_come_back_after_a_restart(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), first_chat);
     assert_eq!(
         read(cx, |s| s.items.first().cloned()),
-        Some(Item::User("最初の bot 和を愛".into()))
+        Some(Item::User("最初の bot した所".into()))
     );
     flush(cx);
     let reopened = Store::open(&path).unwrap();
@@ -943,15 +943,15 @@ fn a_parallel_chat_shows_only_with_the_bot_that_started_it(cx: &mut TestAppConte
             .unwrap()
             .id
     };
-    let one = task(&mut store, "正当に");
+    let one = task(&mut store, "それは");
     let world = start_with(cx, store, bots);
     let (window, view) = open(cx);
     let pane = open_chat_pane(cx, window, &view);
 
     set_bot(cx, &world.a.id);
     world.reply(tool_reply("t1", "delete_task", json!({"id": one})));
-    say(cx, window, &pane, "正当に選挙され");
-    wait(cx, "が国民に存", |s| s.busy && s.pending.is_some());
+    say(cx, window, &pane, "聞くとそれは書");
+    wait(cx, "しその当時", |s| s.busy && s.pending.is_some());
     let a_chat = read(cx, |s| s.chat_id().to_owned());
     *world.gh.lock().unwrap() = if cfg!(windows) {
         "ping -n 120 127.0.0.1"
@@ -964,9 +964,9 @@ fn a_parallel_chat_shows_only_with_the_bot_that_started_it(cx: &mut TestAppConte
         cx,
         window,
         &pane,
-        "https://github.com/example/repo/issues/1 の厳粛な",
+        "https://github.com/example/repo/issues/1 ばかりで",
     );
-    wait(cx, "定するそもそも国", |s| s.parallel.len() == 1);
+    wait(cx, "じがあったばかり", |s| s.parallel.len() == 1);
     let state = {
         let shared = session(cx);
         cx.update(|cx| {
@@ -975,7 +975,7 @@ fn a_parallel_chat_shows_only_with_the_bot_that_started_it(cx: &mut TestAppConte
         })
     };
     assert!(!state.0, "{state:?}");
-    assert_eq!(parallel_rows(cx, window), 1, "とを決 bot 恵沢を確保し政");
+    assert_eq!(parallel_rows(cx, window), 1, "した所 bot 々我々を捕えて");
     let worker_bot = {
         let shared = session(cx);
         cx.update(|cx| {
@@ -984,24 +984,24 @@ fn a_parallel_chat_shows_only_with_the_bot_that_started_it(cx: &mut TestAppConte
             bot
         })
     };
-    assert_eq!(worker_bot, world.a.id, "並列の会話も、同じ bot 従圧迫と");
+    assert_eq!(worker_bot, world.a.id, "並列の会話も、同じ bot 間中で一");
 
     set_bot(cx, &world.b.id);
     assert_eq!(current_bot(cx), world.b.id);
     assert!(read(cx, |s| s.items.is_empty()));
-    assert_eq!(parallel_rows(cx, window), 0, "ほかの bot 平和を愛す");
+    assert_eq!(parallel_rows(cx, window), 0, "ほかの bot はここで始");
     set_bot(cx, &world.first.id);
-    assert_eq!(parallel_rows(cx, window), 0, "最初の bot 除する日本");
+    assert_eq!(parallel_rows(cx, window), 0, "最初の bot る吾輩は猫");
     assert!(read(cx, |s| s.items.is_empty()));
 
     set_bot(cx, &world.a.id);
-    assert_eq!(parallel_rows(cx, window), 1, "この憲 bot 政は国民の厳");
+    assert_eq!(parallel_rows(cx, window), 1, "ワした bot けは記憶して");
     let shared = session(cx);
     cx.update(|cx| shared.update(cx, |s, cx| s.open_chat(&a_chat, cx)));
     cx.run_until_parked();
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), a_chat);
     assert_eq!(current_bot(cx), world.a.id);
-    assert_eq!(parallel_rows(cx, window), 1, "持し専制と");
+    assert_eq!(parallel_rows(cx, window), 1, "うのは時々");
     assert!(read(cx, |s| s.busy && s.pending.is_some()));
     assert!(read(cx, |s| !s.parallel[0].done));
     cx.update(ai::kill_all);
@@ -1028,7 +1028,7 @@ fn what_is_being_typed_survives_a_change_elsewhere(cx: &mut TestAppContext) {
             open_place(cx, window, &view, place);
             close_open_bot(cx, window, &view, place);
             press_row(cx, window, &view, place, 1);
-            let typed = format!("によるも {n}");
+            let typed = format!("た時ばか {n}");
             retype(cx, window, field, &typed);
             let (name, text) = (format!("AI の名前 {n}"), format!("AI の指示 {n}"));
             write_bot(
@@ -1073,7 +1073,7 @@ fn typing_the_old_text_back_does_not_overwrite_a_change_elsewhere(cx: &mut TestA
             } else {
                 before.instructions.clone()
             };
-            retype(cx, window, field, "によるも");
+            retype(cx, window, field, "た時ばか");
             let written = write_bot(
                 cx,
                 &world.a.id,
@@ -1109,7 +1109,7 @@ fn an_emptied_name_keeps_the_name_without_an_error(cx: &mut TestAppContext) {
         assert_eq!(bot_errors(cx, window), 0, "{place:?}");
         close_open_bot(cx, window, &view, place);
         close_place(cx, window, &view, place);
-        assert_eq!(bot(cx, &world.a.id), before, "{place:?}: は国民の代");
+        assert_eq!(bot(cx, &world.a.id), before, "{place:?}: なかったた");
     }
 }
 
@@ -1130,7 +1130,7 @@ fn deleting_a_bot_removes_only_that_bot(cx: &mut TestAppContext) {
     assert_eq!(
         open_bot_of(cx, &view, place),
         Some(world.b.id.clone()),
-        "を確定する bot のであつてそ"
+        "捕えて煮て bot ぷうわりと浮"
     );
     ui(cx, window, |_, cx| {
         settings.update(cx, |s, cx| s.delete_bot(&world.b.id, cx))
@@ -1146,7 +1146,7 @@ fn forgetting_removes_one_memory_of_that_bot(cx: &mut TestAppContext) {
     let world = start(cx);
     let (window, view) = open(cx);
     for id in [&world.a.id, &world.b.id] {
-        for fact in ["これを行", "締め切りは金曜"] {
+        for fact in ["見当がつ", "締め切りは金曜"] {
             cx.update(|cx| {
                 db::shared(cx).update(cx, |db, cx| {
                     db.store.remember_ai_bot(id, fact).unwrap();
@@ -1158,19 +1158,19 @@ fn forgetting_removes_one_memory_of_that_bot(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let b = bot(cx, &world.b.id);
     let before = bot(cx, &world.a.id);
-    let kept: Vec<&str> = before.memories().filter(|m| *m != "これを行").collect();
+    let kept: Vec<&str> = before.memories().filter(|m| *m != "見当がつ").collect();
     assert_eq!(kept.len() + 1, before.memories().count());
     let place = Place::Customize;
     open_place(cx, window, &view, place);
     press_row(cx, window, &view, place, 1);
     let settings = settings_of(cx, &view, place);
     ui(cx, window, |_, cx| {
-        settings.update(cx, |s, cx| s.forget(&world.a.id, "これを行", cx))
+        settings.update(cx, |s, cx| s.forget(&world.a.id, "見当がつ", cx))
     });
     ui(cx, window, |_, _| {});
     let a = bot(cx, &world.a.id);
     assert_eq!(a.memories().collect::<Vec<_>>(), kept);
-    assert_eq!(bot(cx, &world.b.id), b, "ほかの bot 圧迫と偏狭を地上か");
+    assert_eq!(bot(cx, &world.b.id), b, "ほかの bot 書生というのは時々");
 }
 
 fn bots_window_panes(
@@ -1255,13 +1255,13 @@ fn the_panes_of_the_bots_window_come_back(cx: &mut TestAppContext) {
     let spoken = cx.update(|cx| panes.read(cx).layout.tabs(1)[0]);
     let secretary = cx
         .update(|cx| panes.read(cx).children[&spoken].read(cx).bot_pane.clone())
-        .expect("使しその福利");
-    world.say_back("とを宣言しこ。");
+        .expect("感じがあった");
+    world.say_back("浮いた時ばか。");
     cx.update(|cx| panes.update(cx, |p, cx| p.focus_pane(spoken, cx)));
     ui(cx, window, |_, _| {});
     ui(cx, window, |window, cx| {
         secretary.update(cx, |pane, cx| pane.focus_input(window, cx));
-        window.input("て平和を愛", cx);
+        window.input("じめした所", cx);
         secretary.update(cx, |pane, cx| pane.submit(window, cx));
     });
     let talked = cx.update(|cx| secretary.read(cx).pane_chat(cx));
@@ -1278,7 +1278,7 @@ fn the_panes_of_the_bots_window_come_back(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(10));
     }
     drop(secretary);
-    assert_eq!(world.sent.lock().unwrap().len(), 1, "国民は恒久");
+    assert_eq!(world.sent.lock().unwrap().len(), 1, "は猫である");
     let known = |shape: PaneShape| -> PaneShape {
         let panes = shape.1.into_iter();
         let panes =
@@ -1590,7 +1590,7 @@ fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
         .create_task(
             None,
             &TaskDraft {
-                title: "正当に".into(),
+                title: "それは".into(),
                 ..Default::default()
             },
         )
@@ -1607,8 +1607,8 @@ fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
 
     set_bot(cx, &main_bot);
     world.reply(tool_reply("t1", "delete_task", json!({"id": one})));
-    say(cx, main, &pane, "正当に選挙され");
-    wait(cx, "が国民に存", |s| s.busy && s.pending.is_some());
+    say(cx, main, &pane, "聞くとそれは書");
+    wait(cx, "しその当時", |s| s.busy && s.pending.is_some());
     *world.gh.lock().unwrap() = if cfg!(windows) {
         "ping -n 120 127.0.0.1"
     } else {
@@ -1620,9 +1620,9 @@ fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
         cx,
         main,
         &pane,
-        "https://github.com/example/repo/issues/1 の厳粛な",
+        "https://github.com/example/repo/issues/1 ばかりで",
     );
-    wait(cx, "定するそもそも国", |s| s.parallel.len() == 1);
+    wait(cx, "じがあったばかり", |s| s.parallel.len() == 1);
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let draft = TaskDraft {
@@ -1633,17 +1633,17 @@ fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
             cx.notify();
         })
     });
-    wait(cx, "民の公正と信義に信", |s| {
+    wait(cx, "めて人間というもの", |s| {
         s.autos_running().len() == 1
     });
     assert_eq!(
         tray_rows(cx, main, None),
         (1, 1),
-        "メインの bot 恵沢を確保し政"
+        "メインの bot 々我々を捕えて"
     );
 
     set_bot(cx, &other);
-    assert_eq!(tray_rows(cx, main, None), (0, 0), "ほかの bot 平和を愛す");
+    assert_eq!(tray_rows(cx, main, None), (0, 0), "ほかの bot はここで始");
 
     let bots = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
     let shared = session(cx);
@@ -1671,12 +1671,12 @@ fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
     assert_eq!(
         tray_rows(cx, bots, Some(left)),
         (0, 0),
-        "ほかの bot であつて平和を愛す"
+        "ほかの bot いる吾輩はここで始"
     );
     assert_eq!(
         tray_rows(cx, bots, Some(right)),
         (1, 1),
-        "メインの bot 国民の厳粛な信"
+        "メインの bot ばかりである吾"
     );
     assert_eq!(tray_rows(cx, main, None), (0, 0));
 
@@ -1689,12 +1689,12 @@ fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
     assert_eq!(
         tray_rows(cx, bots, Some(left)),
         (1, 1),
-        "メインの bot 国民の厳粛な信"
+        "メインの bot ばかりである吾"
     );
     assert_eq!(
         tray_rows(cx, bots, Some(right)),
         (0, 0),
-        "ほかの bot であつて平和を愛す"
+        "ほかの bot いる吾輩はここで始"
     );
 
     assert!(read(cx, |s| !s.parallel[0].done && s.autos_running().len() == 1));
@@ -1718,7 +1718,7 @@ fn a_pane_offers_no_continue_for_a_parallel_chat(cx: &mut TestAppContext) {
         .create_task(
             None,
             &TaskDraft {
-                title: "正当に".into(),
+                title: "それは".into(),
                 ..Default::default()
             },
         )
@@ -1731,8 +1731,8 @@ fn a_pane_offers_no_continue_for_a_parallel_chat(cx: &mut TestAppContext) {
 
     set_bot(cx, &a);
     world.reply(tool_reply("t1", "delete_task", json!({"id": one})));
-    say(cx, main, &pane, "正当に選挙され");
-    wait(cx, "が国民に存", |s| s.busy && s.pending.is_some());
+    say(cx, main, &pane, "聞くとそれは書");
+    wait(cx, "しその当時", |s| s.busy && s.pending.is_some());
     let bots = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
     let shared = session(cx);
     cx.update(|cx| {
@@ -1763,8 +1763,8 @@ fn a_pane_offers_no_continue_for_a_parallel_chat(cx: &mut TestAppContext) {
     }
     .to_owned();
     world.routes.lock().unwrap().push_back("NEW".into());
-    send(cx, "https://github.com/example/repo/issues/1 の厳粛な");
-    wait(cx, "定するそもそも国", |s| s.parallel.len() == 1);
+    send(cx, "https://github.com/example/repo/issues/1 ばかりで");
+    wait(cx, "じがあったばかり", |s| s.parallel.len() == 1);
     let running = read(cx, |s| s.parallel[0].session.clone());
     assert!(read(cx, |s| s.parallel[0].movable()));
     let continues = |cx: &mut TestAppContext, pane: u32| {
@@ -1778,14 +1778,14 @@ fn a_pane_offers_no_continue_for_a_parallel_chat(cx: &mut TestAppContext) {
         found
     };
     assert_eq!(tray_rows(cx, bots, Some(left)), (0, 1));
-    assert!(continues(cx, left), "もたらす恵沢を確保し政府の行");
+    assert!(continues(cx, left), "ー泣いていた事だけは記憶して");
     assert_eq!(tray_rows(cx, bots, Some(right)), (0, 1));
-    assert!(!continues(cx, right), "し人間相互の関係を");
+    assert!(!continues(cx, right), "てぷうわりと浮いた");
 
     set_bot(cx, &other);
     assert_eq!(tray_rows(cx, bots, Some(left)), (0, 0));
     assert_eq!(tray_rows(cx, bots, Some(right)), (0, 1));
-    assert!(!continues(cx, right), "し人間相互の関係を");
+    assert!(!continues(cx, right), "てぷうわりと浮いた");
     assert!(cx.update(|cx| running.read(cx).busy));
     cx.update(ai::kill_all);
     cx.run_until_parked();
@@ -1991,7 +1991,7 @@ fn show_chats_here(cx: &mut TestAppContext, here: &Here) {
             .advance_clock(std::time::Duration::from_secs(1));
         cx.run_until_parked();
     }
-    assert!(found_here(cx, here, "ai-chats-search"), "言しこの憲法を確");
+    assert!(found_here(cx, here, "ai-chats-search"), "フワした感じがあ");
 }
 
 fn say_here(cx: &mut TestAppContext, here: &Here, text: &str) {
@@ -2028,17 +2028,17 @@ fn wait_here(cx: &mut TestAppContext, here: &Here, what: &str) {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    panic!("の代表者がこれを行使しそ: {what}");
+    panic!("輩は猫である名前はまだ無: {what}");
 }
 
 fn two_saved_chats(cx: &mut TestAppContext, world: &World) -> (String, String) {
     let shared = session(cx);
     let mut ids = Vec::new();
-    for (bot, text) in [(&world.a.id, "その権威は"), (&world.b.id, "開発と話す")] {
+    for (bot, text) in [(&world.a.id, "も思わなか"), (&world.b.id, "開発と話す")] {
         set_bot(cx, bot);
         world.say_back("はい");
         send(cx, text);
-        wait(cx, "憲法を確定", |s| !s.busy);
+        wait(cx, "生れたかと", |s| !s.busy);
         ids.push(read(cx, |s| s.chat_id().to_owned()));
         cx.update(|cx| shared.update(cx, |s, cx| s.clear(cx)));
         cx.run_until_parked();
@@ -2059,7 +2059,7 @@ fn lists_every_chat_and_opens_it_here(cx: &mut TestAppContext, spot: Spot) {
     assert_eq!(
         shown_here(cx, &here),
         (a_chat.clone(), Some(world.a.id.clone())),
-        "{spot:?}: 由来しその権、力は国民の bot われらの安全"
+        "{spot:?}: は何という考、話であるし bot 感じがあった"
     );
     show_chats_here(cx, &here);
     click_here(cx, &here, ("ai-chat-row", 0usize));
@@ -2091,22 +2091,22 @@ fn starts_a_new_chat_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());
     world.say_back("はい");
-    say_here(cx, &here, "その権威は");
-    wait_here(cx, &here, "憲法を確定");
+    say_here(cx, &here, "も思わなか");
+    wait_here(cx, &here, "生れたかと");
     let (old, bot) = shown_here(cx, &here);
     assert_eq!(bot.as_ref(), Some(&world.a.id), "{spot:?}");
     click_here(cx, &here, "ai-new-chat");
     let (now, bot) = shown_here(cx, &here);
-    assert_ne!(now, old, "{spot:?}: らす恵沢を確保し");
-    assert_eq!(bot.as_ref(), Some(&world.a.id), "{spot:?}: 同じ bot 愛する");
+    assert_ne!(now, old, "{spot:?}: 所でニャーニャー");
+    assert_eq!(bot.as_ref(), Some(&world.a.id), "{spot:?}: 同じ bot 種族で");
     assert!(
         here.cx(cx)
             .update(|cx| here.chat.read(cx).session().read(cx).items.is_empty()),
-        "{spot:?}: する諸国"
+        "{spot:?}: 煮て食う"
     );
     assert!(
         read(cx, |s| s.chats.iter().any(|c| c.id == old)),
-        "{spot:?}: くものであるわれらは"
+        "{spot:?}: から別段恐ろしいとも"
     );
 }
 every_place!(every_place_starts_a_new_chat_here, starts_a_new_chat_here);
@@ -2118,8 +2118,8 @@ fn deletes_a_chat_here(cx: &mut TestAppContext, spot: Spot) {
     show_chats_here(cx, &here);
     click_here(cx, &here, ("ai-chat-delete", 1usize));
     let left: Vec<String> = read(cx, |s| s.chats.iter().map(|c| c.id.clone()).collect());
-    assert!(!left.contains(&a_chat), "{spot:?}: 由来しその権力は国");
-    assert!(left.contains(&b_chat), "{spot:?}: 福利は国民がこれ");
+    assert!(!left.contains(&a_chat), "{spot:?}: うだこの書生という");
+    assert!(left.contains(&b_chat), "{spot:?}: しその当時は何と");
 }
 every_place!(every_place_deletes_a_chat_here, deletes_a_chat_here);
 
@@ -2159,10 +2159,10 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
     let here = place(cx, &world, spot, &world.first.id.clone());
     let mut on = here.cx(cx);
     let cx = &mut on;
-    for text in ["はい", "を保持しよう", "と偏狭を地"] {
+    for text in ["はい", "は何という考", "ある名前は"] {
         world.say_back(text);
         say_here(cx, &here, text);
-        wait_here(cx, &here, "憲法を確定");
+        wait_here(cx, &here, "生れたかと");
     }
     let window = here.window;
     let quads = |cx: &mut TestAppContext| {
@@ -2202,7 +2202,7 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
     let still = quads(cx);
     assert!(
         still.len() > 10,
-        "{spot:?}: が国民に存することを宣言 ({})",
+        "{spot:?}: ばかりは何だかフワフワし ({})",
         still.len()
     );
     let near = |at: gpui_kit::Point<gpui_kit::Pixels>| {
@@ -2236,7 +2236,7 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
                     .collect();
                 assert!(
                     gone.is_empty(),
-                    "{spot:?}（{when}）: ({:?}, {:?}) を排除す {} ms 禍が起る、民がこれを享受 {} 理想を深く（これに反）: {:?}",
+                    "{spot:?}（{when}）: ({:?}, {:?}) 何でも薄 {} ms 輩はここ、はここで始めて {} 恐ろしいと（悪な種族）: {:?}",
                     at.x,
                     at.y,
                     step * 50,
@@ -2248,7 +2248,7 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
             last = at;
         }
     };
-    sweep(cx, &still, "相互の関係を");
+    sweep(cx, &still, "うだこの書生");
 
     *world.gh.lock().unwrap() = if cfg!(windows) {
         "ping -n 120 127.0.0.1"
@@ -2259,7 +2259,7 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
     say_here(
         cx,
         &here,
-        "https://github.com/example/repo/issues/1 の厳粛な",
+        "https://github.com/example/repo/issues/1 ばかりで",
     );
     let talk = cx.update(|cx| here.chat.read(cx).session().clone());
     for _ in 0..1500 {
@@ -2271,7 +2271,7 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
     }
     assert!(
         cx.update(|cx| talk.read(cx).busy),
-        "{spot:?}: bot 諸国民の公正"
+        "{spot:?}: bot んと見当がつ"
     );
     let away = gpui_kit::point(px(1.), size.height - px(1.));
     cx.update_window(window, |_, window, cx| window.simulate_mouse_move(away, cx))
@@ -2285,7 +2285,7 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
         frame(cx, Duration::from_millis(100));
     }
     let busy = quads(cx);
-    sweep(cx, &busy, "bot 諸国民の公正と");
+    sweep(cx, &busy, "bot んと見当がつか");
     assert!(checked > 0);
 }
 every_place!(
@@ -2298,10 +2298,10 @@ fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) 
     let here = place(cx, &world, spot, &world.first.id.clone());
     let mut on = here.cx(cx);
     let cx = &mut on;
-    for text in ["はい", "を保持しよう", "と偏狭を地"] {
+    for text in ["はい", "は何という考", "ある名前は"] {
         world.say_back(text);
         say_here(cx, &here, text);
-        wait_here(cx, &here, "憲法を確定");
+        wait_here(cx, &here, "生れたかと");
     }
     let window = here.window;
     cx.update_window(window, |_, window, _| window.activate_window())
@@ -2340,18 +2340,18 @@ fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) 
     for i in 0..6 {
         stream(
             cx,
-            &format!("しその{i}は国民。\n\n行\n\n行\n\n行\n\n行\n\n"),
+            &format!("猫であ{i}話であ。\n\n行\n\n行\n\n行\n\n行\n\n"),
         );
     }
     frame(cx);
     let (_, full) = malakt_mahoz::part::redraw_counts();
     for i in 0..30 {
-        stream(cx, &format!("しその{i}わた。"));
+        stream(cx, &format!("猫であ{i}た事。"));
     }
     assert_eq!(
         malakt_mahoz::part::redraw_counts().1,
         full,
-        "{spot:?}: の福利は国民がこれを享受するこれは"
+        "{spot:?}: という話であるしかしその当時は何と"
     );
     let at = cx
         .update_window(window, |_, window, _| {
@@ -2360,7 +2360,7 @@ fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) 
                 .map(|card| card.bounds().center())
         })
         .unwrap()
-        .expect("することを決意しここ");
+        .expect("フワした感じがあった");
     cx.update_window(window, |_, window, cx| {
         window.dispatch_event(
             gpui_kit::PlatformInput::Scroll(gpui_kit::ScrollEvent {
@@ -2375,20 +2375,20 @@ fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) 
     for _ in 0..5 {
         frame(cx);
     }
-    let first = card(cx).expect("することを決意しここ");
+    let first = card(cx).expect("フワした感じがあった");
     let (rows, full) = malakt_mahoz::part::redraw_counts();
     for i in 0..30 {
-        stream(cx, &format!("続きの{i}わた。"));
+        stream(cx, &format!("続きの{i}た事。"));
     }
     let text = text;
-    let last = card(cx).expect("することを決意しここ");
+    let last = card(cx).expect("フワした感じがあった");
     assert!(
         last > first,
-        "{spot:?}: つて自由のもたらす恵 ({first:?} → {last:?})"
+        "{spot:?}: 記憶している吾輩はこ ({first:?} → {last:?})"
     );
     let (rows_now, full_now) = malakt_mahoz::part::redraw_counts();
-    assert_eq!(full_now, full, "{spot:?}: がこれを享受するこれは");
-    assert_eq!(rows_now, rows, "{spot:?}: 再び戦争の惨禍が起ることの");
+    assert_eq!(full_now, full, "{spot:?}: るしかしその当時は何と");
+    assert_eq!(rows_now, rows, "{spot:?}: 間というものを見たしかもあ");
 
     cx.update(|cx| {
         talk.update(cx, |s, cx| {
@@ -2399,7 +2399,7 @@ fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) 
     });
     frame(cx);
     frame(cx);
-    assert_eq!(card(cx), None, "{spot:?}: 人類普遍の原理でありこの");
+    assert_eq!(card(cx), None, "{spot:?}: 載せられてぷうわりと浮い");
     for _ in 0..20 {
         frame(cx);
     }
@@ -2410,7 +2410,7 @@ fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) 
     assert_eq!(
         malakt_mahoz::part::redraw_counts(),
         settled,
-        "{spot:?}: らの子孫のために諸国民との協和に"
+        "{spot:?}: ぬ何でも薄暗いじめじめした所でニ"
     );
 }
 every_place!(
@@ -2467,7 +2467,7 @@ fn wait_guest(
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    panic!("の代表者がこれを行使しそ: {what}");
+    panic!("輩は猫である名前はまだ無: {what}");
 }
 
 fn say_in(
@@ -2492,7 +2492,7 @@ fn a_pane_bot_sends_a_waiting_follow_up_to_parallel(cx: &mut TestAppContext) {
         .create_task(
             None,
             &TaskDraft {
-                title: "正当に".into(),
+                title: "それは".into(),
                 ..Default::default()
             },
         )
@@ -2504,31 +2504,31 @@ fn a_pane_bot_sends_a_waiting_follow_up_to_parallel(cx: &mut TestAppContext) {
     let (window, right, pane, guest) = bot_in_right_pane(cx, &a);
 
     world.reply(tool_reply("t1", "delete_task", json!({"id": one})));
-    say_in(cx, window, right, &pane, "正当に選挙され");
-    wait_guest(cx, &guest, "が国民に存", |s| {
+    say_in(cx, window, right, &pane, "聞くとそれは書");
+    wait_guest(cx, &guest, "しその当時", |s| {
         s.busy && s.pending.is_some()
     });
 
     world.routes.lock().unwrap().push_back("CONTINUE".into());
-    say_in(cx, window, right, &pane, "て平和を愛す？");
-    wait_guest(cx, &guest, "圧迫と偏狭を地", |s| s.queued.len() == 1);
-    assert!(world.routes.lock().unwrap().is_empty(), "義に信頼してわれ");
+    say_in(cx, window, right, &pane, "吾輩は猫であ？");
+    wait_guest(cx, &guest, "感じがあったば", |s| s.queued.len() == 1);
+    assert!(world.routes.lock().unwrap().is_empty(), "という考もなかっ");
 
-    world.say_back("法はか 200 深く自。");
+    world.say_back("ぷうわ 200 した所。");
     let ix = cx.update(|cx| {
         guest
             .read(cx)
             .items
             .iter()
-            .position(|i| matches!(i, Item::User(t) if t.as_ref() == "て平和を愛す？"))
-            .expect("憲法はかかる原理に基く")
+            .position(|i| matches!(i, Item::User(t) if t.as_ref() == "吾輩は猫であ？"))
+            .expect("の掌に載せられてぷうわ")
     });
     ui(cx, window, |window, cx| {
         window
             .within(("pane", right as usize))
             .click(("ai-waiting-parallel", ix), cx)
     });
-    wait(cx, "行動しわれらとわれ", |s| {
+    wait(cx, "ワした感じがあった", |s| {
         s.parallel.len() == 1 && s.parallel[0].done
     });
     let conv = cx.update(|cx| guest.read(cx).chat_id().to_owned());
@@ -2537,18 +2537,18 @@ fn a_pane_bot_sends_a_waiting_follow_up_to_parallel(cx: &mut TestAppContext) {
         let g = guest.read(cx);
         g.queued.is_empty() && g.busy && g.pending.is_some()
     }));
-    wait_guest(cx, &guest, "こに主権が", |s| {
+    wait_guest(cx, &guest, "れたかとん", |s| {
         s.items
             .iter()
-            .any(|i| matches!(i, Item::Thread(r) if r.reply.as_ref() == "法はか 200 深く自。"))
+            .any(|i| matches!(i, Item::Thread(r) if r.reply.as_ref() == "ぷうわ 200 した所。"))
     });
 
     world.routes.lock().unwrap().push_back("CONTINUE".into());
     say_in(cx, window, right, &pane, "期限は明日にして");
-    wait_guest(cx, &guest, "圧迫と偏狭を地", |s| s.queued.len() == 1);
+    wait_guest(cx, &guest, "感じがあったば", |s| s.queued.len() == 1);
     world.say_back("明日にしました。");
     say_in(cx, window, right, &pane, "↑別スレッドで");
-    wait(cx, "行動しわれらとわれ", |s| {
+    wait(cx, "ワした感じがあった", |s| {
         s.parallel.len() == 2 && s.parallel.iter().all(|p| p.done)
     });
     assert!(cx.update(|cx| guest.read(cx).queued.is_empty()));
@@ -2565,21 +2565,21 @@ fn a_pane_bot_sends_a_waiting_follow_up_to_parallel(cx: &mut TestAppContext) {
         .collect();
     assert!(sent.iter().all(|b| !b.contains("別スレッドで")));
 
-    world.say_back("る諸国民の公正と信。");
+    world.say_back("は時々我々を捕えて。");
     ui(cx, window, |window, cx| {
         window.within(("pane", right as usize)).click("ai-deny", cx)
     });
-    wait_guest(cx, &guest, "憲法を確定", |s| !s.busy);
-    world.say_back("の関係を支。");
-    say_in(cx, window, right, &pane, "2 する一切の");
-    wait_guest(cx, &guest, "憲法を確定", |s| {
+    wait_guest(cx, &guest, "生れたかと", |s| !s.busy);
+    world.say_back("そうだこの。");
+    say_in(cx, window, right, &pane, "2 る吾輩はこ");
+    wait_guest(cx, &guest, "生れたかと", |s| {
         !s.busy
-            && matches!(s.items.last(), Some(Item::Assistant(t)) if t.as_ref() == "の関係を支。")
+            && matches!(s.items.last(), Some(Item::Assistant(t)) if t.as_ref() == "そうだこの。")
     });
     let last = world.sent.lock().unwrap().last().unwrap().to_string();
     assert!(
-        last.contains("並列の別の会話「て平和を愛す？」が終わりました")
-            && last.contains("法はか 200 深く自。")
+        last.contains("並列の別の会話「吾輩は猫であ？」が終わりました")
+            && last.contains("ぷうわ 200 した所。")
             && last.contains("明日にしました。"),
         "{last}"
     );
@@ -2595,7 +2595,7 @@ fn a_pane_bot_takes_its_parallel_chat_back_as_a_follow_up(cx: &mut TestAppContex
         .create_task(
             None,
             &TaskDraft {
-                title: "正当に".into(),
+                title: "それは".into(),
                 ..Default::default()
             },
         )
@@ -2606,8 +2606,8 @@ fn a_pane_bot_takes_its_parallel_chat_back_as_a_follow_up(cx: &mut TestAppContex
     let _main = open(cx);
     let (window, right, pane, guest) = bot_in_right_pane(cx, &a);
     world.reply(tool_reply("t1", "delete_task", json!({"id": one})));
-    say_in(cx, window, right, &pane, "正当に選挙され");
-    wait_guest(cx, &guest, "が国民に存", |s| {
+    say_in(cx, window, right, &pane, "聞くとそれは書");
+    wait_guest(cx, &guest, "しその当時", |s| {
         s.busy && s.pending.is_some()
     });
 
@@ -2623,9 +2623,9 @@ fn a_pane_bot_takes_its_parallel_chat_back_as_a_follow_up(cx: &mut TestAppContex
         window,
         right,
         &pane,
-        "https://github.com/example/repo/issues/1 の厳粛な",
+        "https://github.com/example/repo/issues/1 ばかりで",
     );
-    wait(cx, "定するそもそも国", |s| s.parallel.len() == 1);
+    wait(cx, "じがあったばかり", |s| s.parallel.len() == 1);
     let running = read(cx, |s| s.parallel[0].session.clone());
     assert!(read(cx, |s| s.parallel[0].movable()));
     assert!(cx.update(|cx| guest.read(cx).queued.is_empty()));
@@ -2637,7 +2637,7 @@ fn a_pane_bot_takes_its_parallel_chat_back_as_a_follow_up(cx: &mut TestAppContex
     });
     assert!(
         read(cx, |s| s.parallel.is_empty() && s.queued.is_empty()),
-        "かかる原理に基くもので"
+        "りである吾輩は猫である"
     );
     let queued = cx.update(|cx| {
         guest
@@ -2649,9 +2649,9 @@ fn a_pane_bot_takes_its_parallel_chat_back_as_a_follow_up(cx: &mut TestAppContex
     });
     assert_eq!(
         queued,
-        ["https://github.com/example/repo/issues/1 の厳粛な"]
+        ["https://github.com/example/repo/issues/1 ばかりで"]
     );
-    assert!(cx.update(|cx| !running.read(cx).busy), "て再び戦争の惨禍が");
+    assert!(cx.update(|cx| !running.read(cx).busy), "なかったただ彼の掌");
     cx.update(ai::kill_all);
     cx.run_until_parked();
 }
@@ -2663,7 +2663,7 @@ fn sends_a_waiting_follow_up_to_parallel_here(cx: &mut TestAppContext, spot: Spo
         .create_task(
             None,
             &TaskDraft {
-                title: "正当に".into(),
+                title: "それは".into(),
                 ..Default::default()
             },
         )
@@ -2685,10 +2685,10 @@ fn sends_a_waiting_follow_up_to_parallel_here(cx: &mut TestAppContext, spot: Spo
         false
     };
     world.reply(tool_reply("t1", "delete_task", json!({"id": one})));
-    say_here(cx, &here, "正当に選挙され");
+    say_here(cx, &here, "聞くとそれは書");
     assert!(
         talking(cx, &|s| s.busy && s.pending.is_some()),
-        "{spot:?}: が国民に存"
+        "{spot:?}: しその当時"
     );
 
     let shown = |_: &mut TestAppContext, text: &str| {
@@ -2700,37 +2700,37 @@ fn sends_a_waiting_follow_up_to_parallel_here(cx: &mut TestAppContext, spot: Spo
         })
     };
     world.routes.lock().unwrap().push_back("CONTINUE".into());
-    say_here(cx, &here, "て平和を愛す？");
-    let ix = shown(cx, "て平和を愛す？").expect("憲法はかかる原理に基く");
+    say_here(cx, &here, "吾輩は猫であ？");
+    let ix = shown(cx, "吾輩は猫であ？").expect("の掌に載せられてぷうわ");
     assert!(
         talking(cx, &|s| s.queued.len() == 1),
-        "{spot:?}: 圧迫と偏狭を地"
+        "{spot:?}: 感じがあったば"
     );
     assert!(
         found_here(cx, &here, ("ai-waiting-parallel", ix)),
-        "{spot:?}: 詔勅を排除する日本国民は恒久の平"
+        "{spot:?}: している吾輩はここで始めて人間と"
     );
     assert!(
         !found_here(cx, &here, ("ai-queued", 0usize)),
-        "{spot:?}: な理想を深く自覚するのであつて平"
+        "{spot:?}: は時々我々を捕えて煮て食うという"
     );
-    world.say_back("法はか 200 深く自。");
+    world.say_back("ぷうわ 200 した所。");
     click_here(cx, &here, ("ai-waiting-parallel", ix));
-    wait(cx, "行動しわれらとわれ", |s| {
+    wait(cx, "ワした感じがあった", |s| {
         s.parallel.len() == 1 && s.parallel[0].done
     });
     assert!(
         found_here(cx, &here, ("ai-sent-parallel", ix)),
-        "{spot:?}: の安全と生存を保持しようと決意し"
+        "{spot:?}: 種族であったそうだこの書生という"
     );
     assert!(
         talking(cx, &|s| s.busy
             && s.pending.is_some()
             && s.queued.is_empty()
             && s.items.iter().any(
-                |i| matches!(i, Item::Thread(r) if r.reply.as_ref() == "法はか 200 深く自。")
+                |i| matches!(i, Item::Thread(r) if r.reply.as_ref() == "ぷうわ 200 した所。")
             )),
-        "{spot:?}: 由のもたらす恵沢を、は恒久の平和を念願し人間相"
+        "{spot:?}: もなかったから別段、は何だかフワフワした感じが"
     );
 
     *world.gh.lock().unwrap() = if cfg!(windows) {
@@ -2740,13 +2740,13 @@ fn sends_a_waiting_follow_up_to_parallel_here(cx: &mut TestAppContext, spot: Spo
     }
     .to_owned();
     world.routes.lock().unwrap().push_back("NEW".into());
-    let link = "https://github.com/example/repo/issues/1 の厳粛な";
+    let link = "https://github.com/example/repo/issues/1 ばかりで";
     say_here(cx, &here, link);
-    wait(cx, "定するそもそも国", |s| s.parallel.len() == 2);
-    let ix = shown(cx, link).expect("憲法はかかる原理に基く");
+    wait(cx, "じがあったばかり", |s| s.parallel.len() == 2);
+    let ix = shown(cx, link).expect("の掌に載せられてぷうわ");
     assert!(
         found_here(cx, &here, ("ai-sent-continue", ix)),
-        "{spot:?}: りこの憲法はかかる原理"
+        "{spot:?}: を見たしかもあとで聞く"
     );
     click_here(cx, &here, ("ai-sent-continue", ix));
     assert!(
@@ -2755,9 +2755,9 @@ fn sends_a_waiting_follow_up_to_parallel_here(cx: &mut TestAppContext, spot: Spo
     );
     assert!(
         found_here(cx, &here, ("ai-waiting-cancel", ix)),
-        "{spot:?}: 互の関係を支、崇高な理想を深く自"
+        "{spot:?}: 名前はまだ無、暗いじめじめした所"
     );
-    assert_eq!(shown(cx, link), Some(ix), "{spot:?}: 会話には 1 法令及び詔");
+    assert_eq!(shown(cx, link), Some(ix), "{spot:?}: 会話には 1 悪な種族で");
     assert_eq!(read(cx, |s| s.parallel.len()), 1, "{spot:?}");
     cx.update(ai::kill_all);
     cx.run_until_parked();
@@ -2773,17 +2773,17 @@ fn attaches_a_pasted_comment_link_here(cx: &mut TestAppContext, spot: Spot) {
     cx.update(|cx| shared.update(cx, |s, cx| s.set_arrange(false, cx)));
     let comment = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
-            let task = db.store.add_task_in(None, "信義に信頼して").unwrap();
+            let task = db.store.add_task_in(None, "食うという話で").unwrap();
             db.store
                 .add_comment(&task.id, None, "会場はwybqrlivにした")
                 .unwrap()
         })
     });
     let here = place(cx, &world, spot, &world.a.id.clone());
-    world.say_back("関係を支配");
+    world.say_back("という考も");
     let link = malakt_core::commentlink::url(&comment.id);
     say_here(cx, &here, &format!("{link} これで進めて"));
-    wait_here(cx, &here, "憲法を確定");
+    wait_here(cx, &here, "生れたかと");
     let items = here
         .cx(cx)
         .update(|cx| here.chat.read(cx).session().read(cx).items.clone());
@@ -2793,7 +2793,7 @@ fn attaches_a_pasted_comment_link_here(cx: &mut TestAppContext, spot: Spot) {
             assert_eq!(refs[0].kind, ai::RefKind::Comment, "{spot:?}");
             assert_eq!(refs[0].id, comment.id, "{spot:?}");
         }
-        other => panic!("{spot:?}: 支配する崇高な理想を深く自覚: {other:?}"),
+        other => panic!("{spot:?}: うという話であるしかしその当: {other:?}"),
     }
     assert_eq!(items[1], Item::User("これで進めて".into()), "{spot:?}");
     let sent = world.sent.lock().unwrap().last().unwrap().clone();
@@ -2802,31 +2802,31 @@ fn attaches_a_pasted_comment_link_here(cx: &mut TestAppContext, spot: Spot) {
         message.contains("[添えたコメント「会場はwybqrlivにした」]"),
         "{spot:?}: {message}"
     );
-    assert!(message.contains("信義に信頼して"), "{spot:?}: {message}");
+    assert!(message.contains("食うという話で"), "{spot:?}: {message}");
 }
 every_place!(
     every_place_attaches_a_pasted_comment_link_here,
     attaches_a_pasted_comment_link_here
 );
 
-const MARKDOWN_REPLY: &str = "## (2) ありこの憲法は、は国民がこれを
+const MARKDOWN_REPLY: &str = "## (2) つかぬ何でも薄、た所でニャーニ
 
-**憲法**
+**でも**
 
-- 国民に由来 #5193「v4n8tq2c」われらは平和を維持し。https://github.com/e/x/issues/5193を見てください。
-- 2024-05-29T08:13:37Z つて再び戦争の。";
+- しその当時 #5193「v4n8tq2c」ーニャー泣いていた事。https://github.com/e/x/issues/5193を見てください。
+- 2024-05-29T08:13:37Z に載せられてぷ。";
 
 fn assert_copied_as_written(copied: &str, source: &str, what: &str) {
     let (head, last) = source.rsplit_once('\n').unwrap();
     let rest = copied
         .strip_prefix(head)
-        .unwrap_or_else(|| panic!("{what}: 持し専制と隷従圧迫と偏: {copied:?}"));
+        .unwrap_or_else(|| panic!("{what}: れてぷうわりと浮いた時: {copied:?}"));
     let rest = rest
         .strip_prefix('\n')
         .unwrap_or_else(|| panic!("{what}: {copied:?}"));
     assert!(
         rest.len() > 4 && last.starts_with(rest),
-        "{what}: あるわれらはこれに反す: {copied:?}"
+        "{what}: 猫である名前はまだ無い: {copied:?}"
     );
 }
 
@@ -2838,8 +2838,8 @@ fn copies_markdown_as_written_here(cx: &mut TestAppContext, spot: Spot) {
     let mut on = here.cx(cx);
     let cx = &mut on;
     world.say_back(MARKDOWN_REPLY);
-    say_here(cx, &here, "うにす");
-    wait_here(cx, &here, "憲法を確定");
+    say_here(cx, &here, "うわり");
+    wait_here(cx, &here, "生れたかと");
     let mut bounds = None;
     ui(cx, here.window, |window, _| {
         let id = ("ai-assistant", 1usize);
@@ -2924,8 +2924,8 @@ fn two_panes_with_the_same_bot_keep_their_own_chats(cx: &mut TestAppContext) {
     );
 
     world.say_back("q7xk2mvp");
-    say_here(cx, &left, "その権威は");
-    wait_here(cx, &left, "その権威は");
+    say_here(cx, &left, "も思わなか");
+    wait_here(cx, &left, "も思わなか");
     assert!(items_here(cx, &left) > 0);
     assert_eq!(items_here(cx, &right), 0);
     assert_ne!(shown_here(cx, &left).0, shown_here(cx, &right).0);
@@ -2992,8 +2992,8 @@ fn two_panes_in_the_bots_window_do_not_follow_each_other(cx: &mut TestAppContext
     let right = bot_in_new_pane(cx, window, &panes, &world.a.id);
 
     world.say_back("q7xk2mvp");
-    say_here(cx, &left, "その権威は");
-    wait_here(cx, &left, "その権威は");
+    say_here(cx, &left, "も思わなか");
+    wait_here(cx, &left, "も思わなか");
     assert!(items_here(cx, &left) > 0);
     assert_eq!(items_here(cx, &right), 0);
 
@@ -3013,15 +3013,15 @@ fn chats_of(cx: &mut TestAppContext, world: &World, bot: &str, n: usize) {
     for _ in 0..n {
         set_bot(cx, bot);
         world.say_back("q7xk2mvp");
-        send(cx, "その権威は");
-        wait(cx, "その権威は", |s| !s.busy);
+        send(cx, "も思わなか");
+        wait(cx, "も思わなか", |s| !s.busy);
         cx.update(|cx| shared.update(cx, |s, cx| s.clear(cx)));
         cx.run_until_parked();
     }
 }
 
 fn pick_bot_here(cx: &mut TestAppContext, here: &Here, bot: &str) {
-    let ix = bots(cx).iter().position(|b| b.id == bot).expect("bot の行");
+    let ix = bots(cx).iter().position(|b| b.id == bot).expect("bot いう");
     let mut on = here.cx(cx);
     let cx = &mut on;
     ui(cx, here.window, |window, cx| match here.pane {

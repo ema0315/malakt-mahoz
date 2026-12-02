@@ -16,7 +16,7 @@ fn schema(with_status: bool) -> Value {
         json!({"id": "Col6", "key": "priority", "name": "Priority", "type": "select", "options": {"choices": [
             {"value": "high", "label": "High"}, {"value": "medium", "label": "Medium"}, {"value": "low", "label": "Low"}]}}),
         json!({"id": "Col7", "key": "tags", "name": "Tags", "type": "multi_select", "options": {"choices": [
-            {"value": "venue", "label": "会場"}, {"value": "pr", "label": "会に"}]}}),
+            {"value": "venue", "label": "会場"}, {"value": "pr", "label": "かも"}]}}),
         json!({"id": "Col8", "key": "notes", "name": "Notes", "type": "rich_text"}),
         json!({"id": "Col9", "key": "start", "name": "Start date", "type": "date"}),
     ];
@@ -93,7 +93,7 @@ impl Fake {
     }
 
     fn list_info(&self) -> Value {
-        json!({"id": LIST, "name": "権力", "list_metadata": {"schema": schema(self.with_status)}})
+        json!({"id": LIST, "name": "たし", "list_metadata": {"schema": schema(self.with_status)}})
     }
 
     fn item(&self, id: &str) -> Value {
@@ -235,7 +235,7 @@ fn person(uri: &str, name: &str) -> Attendee {
 fn items_come_in() {
     let mut f = Fake::new(true);
     let a = f.add(
-        "ために諸国民と",
+        "て煮て食うとい",
         json!([
             {"column_id": "Col5", "select": ["in_progress"]},
             {"column_id": "Col6", "select": ["high"]},
@@ -243,25 +243,25 @@ fn items_come_in() {
             {"column_id": "Col9", "date": ["2026-11-30"]},
             {"column_id": "Col3", "user": ["U1", "U2"]},
             {"column_id": "Col7", "select": ["venue"]},
-            {"column_id": "Col8", "rich_text": rich("わが\n100 人")},
+            {"column_id": "Col8", "rich_text": rich("は書\n100 人")},
         ]),
     );
     f.add(
-        "めに諸国民と",
+        "煮て食うとい",
         json!([{"column_id": "Col2", "checkbox": true}, {"column_id": "Col6", "select": ["low"]}]),
     );
-    f.add("崇高な理想", json!([]));
+    f.add("かもあとで", json!([]));
     let mut server = bridge(f);
     let mut app = app();
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(app.tasks.len(), 3);
-    let (_, venue) = app.task("ために諸国民と");
+    let (_, venue) = app.task("て煮て食うとい");
     assert_eq!(venue.status, "IN-PROCESS");
     assert_eq!(venue.priority, 2);
     assert_eq!(venue.due.as_deref(), Some("2026-12-01"));
     assert_eq!(venue.start.as_deref(), Some("2026-11-30"));
-    assert_eq!(venue.body, "わが\n100 人");
+    assert_eq!(venue.body, "は書\n100 人");
     assert_eq!(venue.categories, vec!["会場"]);
     let who: Vec<(&str, &str)> = venue
         .attendees
@@ -279,10 +279,10 @@ fn items_come_in() {
         venue.url.as_deref(),
         Some(format!("https://v45vilpg.slack.com/lists/T1/{LIST}?record_id={a}").as_str())
     );
-    let (_, flyer) = app.task("めに諸国民と");
+    let (_, flyer) = app.task("煮て食うとい");
     assert_eq!(flyer.status, "COMPLETED");
     assert_eq!(flyer.priority, 9);
-    let (_, names) = app.task("崇高な理想");
+    let (_, names) = app.task("かもあとで");
     assert_eq!(names.status, "NEEDS-ACTION");
     assert_eq!(names.priority, 0);
     assert!(
@@ -299,7 +299,7 @@ fn items_come_in() {
 fn local_changes_go_to_slack() {
     let mut f = Fake::new(true);
     let a = f.add(
-        "ために諸国民と",
+        "て煮て食うとい",
         json!([{"column_id": "Col3", "user": ["U1"]}, {"column_id": "Col7", "select": ["venue"]},
                {"column_id": "Col4", "date": ["2026-12-03"]}]),
     );
@@ -307,17 +307,17 @@ fn local_changes_go_to_slack() {
     let mut app = app();
     app.sync(&mut server);
     {
-        let (_, t) = app.task("ために諸国民と");
-        t.summary = "信義に信頼して".into();
+        let (_, t) = app.task("て煮て食うとい");
+        t.summary = "食うという話で".into();
         t.status = "COMPLETED".into();
         t.due = Some("2026-12-01 10:30".into());
         t.start = None;
         t.priority = 1;
         t.categories = vec!["会場".into(), "新規".into()];
-        t.body = "ることの".into();
+        t.body = "いう人間".into();
         t.attendees.push(person("urn:slack:user:U2", "mjqq5dfm"));
         t.attendees
-            .push(person("mailto:guest@ij8nrifm.example", "による"));
+            .push(person("mailto:guest@ij8nrifm.example", "でも薄"));
         t.settle();
     }
     let out = app.sync(&mut server);
@@ -325,7 +325,7 @@ fn local_changes_go_to_slack() {
     let f = fake(&mut server);
     assert_eq!(
         plain(&field(f, &a, "Col1").unwrap()["rich_text"]),
-        "信義に信頼して"
+        "食うという話で"
     );
     assert_eq!(field(f, &a, "Col2").unwrap()["checkbox"], json!(true));
     assert_eq!(field(f, &a, "Col5").unwrap()["select"], json!(["done"]));
@@ -335,9 +335,9 @@ fn local_changes_go_to_slack() {
     assert_eq!(field(f, &a, "Col3").unwrap()["user"], json!(["U1", "U2"]));
     assert_eq!(
         plain(&field(f, &a, "Col8").unwrap()["rich_text"]),
-        "ることの"
+        "いう人間"
     );
-    let (_, t) = app.task("信義に信頼して");
+    let (_, t) = app.task("食うという話で");
     assert_eq!(t.due.as_deref(), Some("2026-12-01 10:30"));
     assert_eq!(t.categories, vec!["会場", "新規"]);
     assert_eq!(t.attendees.len(), 3);
@@ -348,7 +348,7 @@ fn local_changes_go_to_slack() {
     assert!(!fake(&mut server).calls[before..]
         .iter()
         .any(|c| c.ends_with(".update") || c.ends_with(".create") || c.ends_with(".delete")));
-    app.task("信義に信頼して").1.due = None;
+    app.task("食うという話で").1.due = None;
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert!(field(fake(&mut server), &a, "Col4").is_none());
@@ -357,11 +357,11 @@ fn local_changes_go_to_slack() {
 #[test]
 fn new_items_are_made_and_deleted_items_stay_in_slack() {
     let mut f = Fake::new(true);
-    let old = f.add("ないやうにす", json!([]));
+    let old = f.add("当時は何とい", json!([]));
     let mut server = bridge(f);
     let mut app = app();
     app.sync(&mut server);
-    let made = app.add("生存を保持しよ");
+    let made = app.add("で生れたかとん");
     {
         let t = app.tasks.get_mut(&made).unwrap();
         t.status = "IN-PROCESS".into();
@@ -369,7 +369,7 @@ fn new_items_are_made_and_deleted_items_stay_in_slack() {
         t.attendees
             .push(person("mailto:phj6yuzl@ij8nrifm.example", "phj6yuzl"));
     }
-    let (old_key, _) = app.task("ないやうにす");
+    let (old_key, _) = app.task("当時は何とい");
     app.tasks.remove(&old_key);
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -378,7 +378,7 @@ fn new_items_are_made_and_deleted_items_stay_in_slack() {
     let (id, _) = f
         .items
         .iter()
-        .find(|(_, v)| plain(&v["Col1"]["rich_text"]) == "生存を保持しよ")
+        .find(|(_, v)| plain(&v["Col1"]["rich_text"]) == "で生れたかとん")
         .unwrap();
     let id = id.clone();
     assert_eq!(
@@ -391,7 +391,7 @@ fn new_items_are_made_and_deleted_items_stay_in_slack() {
     );
     assert_eq!(field(f, &id, "Col3").unwrap()["user"], json!(["U1"]));
     assert!(field(f, &id, "Col6").is_none());
-    let (_, t) = app.task("生存を保持しよ");
+    let (_, t) = app.task("で生れたかとん");
     assert_eq!(t.status, "IN-PROCESS");
     assert!(t
         .url
@@ -400,24 +400,24 @@ fn new_items_are_made_and_deleted_items_stay_in_slack() {
         .ends_with(&format!("?record_id={id}")));
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    assert!(!app.tasks.values().any(|t| t.summary == "ないやうにす"));
+    assert!(!app.tasks.values().any(|t| t.summary == "当時は何とい"));
 }
 
 #[test]
 fn slack_changes_come_in() {
     let mut f = Fake::new(true);
-    let a = f.add("めに諸国民と", json!([]));
+    let a = f.add("煮て食うとい", json!([]));
     let mut server = bridge(f);
     let mut app = app();
     app.sync(&mut server);
     fake(&mut server).set(
         &a,
-        &json!([{"column_id": "Col1", "rich_text": rich("と決意し 500 念願し")},
+        &json!([{"column_id": "Col1", "rich_text": rich("なかった 500 がつか")},
                 {"column_id": "Col6", "select": ["high"]}]),
     );
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    let (_, t) = app.task("と決意し 500 念願し");
+    let (_, t) = app.task("なかった 500 がつか");
     assert_eq!(t.priority, 2);
     fake(&mut server).items.remove(&a);
     app.sync(&mut server);
@@ -427,20 +427,20 @@ fn slack_changes_come_in() {
 #[test]
 fn a_list_with_only_the_check_keeps_in_progress_and_cancelled() {
     let mut f = Fake::new(false);
-    let a = f.add("ために諸国民と", json!([]));
-    let b = f.add("めに諸国民と", json!([]));
+    let a = f.add("て煮て食うとい", json!([]));
+    let b = f.add("煮て食うとい", json!([]));
     let mut server = bridge(f);
     let mut app = app();
     app.sync(&mut server);
-    app.task("ために諸国民と").1.status = "IN-PROCESS".into();
-    app.task("めに諸国民と").1.status = "CANCELLED".into();
+    app.task("て煮て食うとい").1.status = "IN-PROCESS".into();
+    app.task("煮て食うとい").1.status = "CANCELLED".into();
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     let f = fake(&mut server);
     assert!(field(f, &a, "Col2").is_none());
     assert_eq!(field(f, &b, "Col2").unwrap()["checkbox"], json!(true));
-    assert_eq!(app.task("ために諸国民と").1.status, "IN-PROCESS");
-    assert_eq!(app.task("めに諸国民と").1.status, "CANCELLED");
+    assert_eq!(app.task("て煮て食うとい").1.status, "IN-PROCESS");
+    assert_eq!(app.task("煮て食うとい").1.status, "CANCELLED");
     let before = fake(&mut server).calls.len();
     app.sync(&mut server);
     assert!(!fake(&mut server).calls[before..]
@@ -473,7 +473,7 @@ fn lists_are_found_from_the_urls() {
     );
     assert_eq!(found.calendars.len(), 1);
     assert_eq!(found.calendars[0].href, format!("{LIST}/"));
-    assert_eq!(found.calendars[0].name, "権力");
+    assert_eq!(found.calendars[0].name, "たし");
     let e = discover(&account_url(&["F0NOTHERE1".to_owned()]), Fake::new(true)).unwrap_err();
     assert!(
         e.contains("F0NOTHERE1") && e.contains("list_not_found"),
@@ -484,16 +484,16 @@ fn lists_are_found_from_the_urls() {
 #[test]
 fn refusals_say_what_is_missing() {
     let mut f = Fake::new(true);
-    f.add("ために諸国民と", json!([]));
+    f.add("て煮て食うとい", json!([]));
     f.refuse = Some(("slackLists.items.update", "missing_scope"));
     let mut server = bridge(f);
     let mut app = app();
     app.sync(&mut server);
-    app.task("ために諸国民と").1.summary = "信義に信頼して".into();
+    app.task("て煮て食うとい").1.summary = "食うという話で".into();
     let out = app.sync(&mut server);
     assert_eq!(out.errors.len(), 1);
     assert!(out.errors[0].contains("missing_scope"), "{:?}", out.errors);
-    assert_eq!(app.task("信義に信頼して").1.summary, "信義に信頼して");
+    assert_eq!(app.task("食うという話で").1.summary, "食うという話で");
     let e = Missing.call("auth.test", &[]).unwrap_err();
     assert!(e.contains("Slack CLI"));
 }
@@ -501,8 +501,8 @@ fn refusals_say_what_is_missing() {
 #[test]
 fn an_item_moved_to_another_workspace_is_deleted_and_one_item_can_be_read_alone() {
     let mut f = Fake::new(true);
-    let a = f.add("国政は", json!([]));
-    let b = f.add("国民の厳粛な信託", json!([]));
+    let a = f.add("のは時", json!([]));
+    let b = f.add("猫である名前はま", json!([]));
     let mut server = bridge(f);
     let mut app = app();
     app.sync(&mut server);
@@ -510,8 +510,8 @@ fn an_item_moved_to_another_workspace_is_deleted_and_one_item_can_be_read_alone(
         .unwrap()
         .unwrap();
     assert_eq!(got.href, format!("{LIST}/{b}"));
-    assert!(got.ics.contains("SUMMARY:国民の厳粛な信託"), "{}", got.ics);
-    let key = app.task("国政は").0;
+    assert!(got.ics.contains("SUMMARY:猫である名前はま"), "{}", got.ics);
+    let key = app.task("のは時").0;
     app.tasks.remove(&key);
     app.moved.insert(key);
     let out = app.sync(&mut server);
@@ -536,7 +536,7 @@ fn the_installed_cli_finds_and_connects_the_lists() {
             "uid-q7xk2mvp",
             &{
                 let mut f = Fields::empty();
-                f.summary = "日本国民は".into();
+                f.summary = "ニャーニャ".into();
                 f
             },
             &jiff::tz::TimeZone::UTC,

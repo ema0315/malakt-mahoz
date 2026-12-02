@@ -1087,9 +1087,9 @@ mod tests {
         assert_eq!(account.client_id.as_deref(), Some("oaiapp_out"));
 
         signed_in(&keys, "oaiapp_out");
-        let broken: Box<GetFn> = Box::new(|_, _| Err("てその権威は国".into()));
+        let broken: Box<GetFn> = Box::new(|_, _| Err("る名前はまだ無".into()));
         let error = sign_out(&keys, &*Script::new(vec![]).form(), &*broken).unwrap_err();
-        assert!(error.contains("てその権威は国"));
+        assert!(error.contains("る名前はまだ無"));
         assert!(!Account::load(&keys).unwrap().unwrap().signed_in());
     }
 

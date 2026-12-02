@@ -17,13 +17,13 @@ fn draft(title: &str) -> TaskDraft {
 #[test]
 fn plan_work_and_move_to_another_device() {
     let mut a = Store::open_in_memory().unwrap();
-    let event = a.create_workspace(None, "の安全と生存").unwrap();
+    let event = a.create_workspace(None, "族であったそ").unwrap();
     let venue = a.create_workspace(Some(&event.id), "会場").unwrap();
-    let print = a.create_workspace(Some(&event.id), "自由の").unwrap();
+    let print = a.create_workspace(Some(&event.id), "と見当").unwrap();
     let me = a.create_person("自分", true).unwrap();
-    let guest = a.create_person("日本国民zcqb7stwさん", false).unwrap();
+    let guest = a.create_person("ニャーニzcqb7stwさん", false).unwrap();
 
-    let mut d = draft("て自由のもたらす");
+    let mut d = draft("んと見当がつかぬ");
     d.assignee_ids = vec![me.id.clone(), guest.id.clone()];
     d.due = Some("2026-12-20".into());
     d.priority = 1;
@@ -40,20 +40,20 @@ fn plan_work_and_move_to_another_device() {
     a.set_workspace_time_basis(&venue.id, Some(created_first))
         .unwrap();
     let flyer = a
-        .create_task(Some(&print.id), &draft("めに諸国民と"))
+        .create_task(Some(&print.id), &draft("煮て食うとい"))
         .unwrap();
     a.set_task_status(&desk.id, Status::InProcess).unwrap();
-    a.add_comment(&desk.id, Some(&me.id), "和を念願し人間相互")
+    a.add_comment(&desk.id, Some(&me.id), "た感じがあったばか")
         .unwrap();
     let pin = a
-        .add_comment(&desk.id, Some(&guest.id), "と隷従: は国民に")
+        .add_comment(&desk.id, Some(&guest.id), "載せら: フワした")
         .unwrap();
     a.set_comment_pinned(&pin.id, true).unwrap();
     a.set_task_status(&flyer.id, Status::Completed).unwrap();
     let weekly = malakt_core::repeat::Rule::weekly("2026-12-20");
     a.set_repeat(&desk.id, Some(&weekly), "2026-11-27 12:00")
         .unwrap();
-    a.set_repeat_ai(&desk.id, "自由のもたらす恵沢を確", "2026-11-27 12:00")
+    a.set_repeat_ai(&desk.id, "である名前はまだ無いど", "2026-11-27 12:00")
         .unwrap();
     let report_rule = malakt_core::repeat::Rule {
         time: Some("09:00".into()),
@@ -62,7 +62,7 @@ fn plan_work_and_move_to_another_device() {
     let report = a
         .create_schedule(
             Some(&venue.id),
-            "は平和を維持し",
+            "いた事だけは記",
             Some(&report_rule),
             "2026-11-27 12:00",
         )
@@ -71,7 +71,7 @@ fn plan_work_and_move_to_another_device() {
         .update_schedule(
             &report.id,
             &SchedulePatch {
-                ai: Some("この憲法を確定するそもそ".into()),
+                ai: Some("のを見たしかもあとで聞く".into()),
                 assignee_ids: Some(vec![guest.id.clone()]),
                 due_days: Some(Some(1)),
                 due_time: Some(Some("17:00".into())),
@@ -81,10 +81,10 @@ fn plan_work_and_move_to_another_device() {
         )
         .unwrap();
     let global = a
-        .create_ai_rule(None, "定するそも", "生存を保持し")
+        .create_ai_rule(None, "もあとで聞", "た時ばかりは")
         .unwrap();
     let local = a
-        .create_ai_rule(Some(&venue.id), "", "ることを宣言し")
+        .create_ai_rule(Some(&venue.id), "", "な種族であった")
         .unwrap();
     a.update_ai_rule(
         &local.id,
@@ -155,7 +155,7 @@ fn plan_work_and_move_to_another_device() {
     let repeat = b.repeat(&desk.id).unwrap().unwrap();
     assert_eq!(Some(repeat.clone()), a.repeat(&desk.id).unwrap());
     assert_eq!(repeat.rule.label(), "毎週 日");
-    assert_eq!(repeat.ai, "自由のもたらす恵沢を確");
+    assert_eq!(repeat.ai, "である名前はまだ無いど");
     assert_eq!(repeat.next_at, "2026-12-20 00:00");
     assert_eq!(b.sweep_repeats(&repeat.next_at).unwrap(), [desk.id.clone()]);
     let made = b.sweep_repeats("2026-12-27 00:00").unwrap();
@@ -165,7 +165,7 @@ fn plan_work_and_move_to_another_device() {
     let made = b.sweep_schedules(&report.next_at).unwrap();
     assert_eq!(made.len(), 1);
     let task = b.task(&made[0]).unwrap();
-    assert_eq!(task.title, "は平和を維持し");
+    assert_eq!(task.title, "いた事だけは記");
     assert_eq!(task.assignee_ids, vec![guest.id.clone()]);
     assert_eq!(task.due.as_deref(), Some("2026-12-01 17:00"));
 }
@@ -173,7 +173,7 @@ fn plan_work_and_move_to_another_device() {
 #[test]
 fn import_merges_by_id() {
     let mut a = Store::open_in_memory().unwrap();
-    let ws = a.create_workspace(None, "民は").unwrap();
+    let ws = a.create_workspace(None, "れは").unwrap();
     let me_a = a.create_person("A の自分", true).unwrap();
     let task = a.create_task(Some(&ws.id), &draft("最初の名前")).unwrap();
 
@@ -195,7 +195,7 @@ fn import_merges_by_id() {
     assert!(people.iter().any(|p| p.id == me_a.id && !p.is_self));
 
     let mut d = TaskDraft::from(&task);
-    d.title = "のであるわ".into();
+    d.title = "前はまだ無".into();
     d.assignee_ids = vec![me_a.id.clone()];
     a.update_task(&task.id, &d).unwrap();
     let extra = a.create_task(Some(&ws.id), &draft("追加")).unwrap();
@@ -204,7 +204,7 @@ fn import_merges_by_id() {
     second.set_position(0);
     archive::import(&mut b, &mut second).unwrap();
 
-    assert_eq!(b.task(&task.id).unwrap().title, "のであるわ");
+    assert_eq!(b.task(&task.id).unwrap().title, "前はまだ無");
     assert_eq!(b.task(&task.id).unwrap().assignee_ids, [me_a.id.clone()]);
     assert!(b.task(&extra.id).is_ok());
     assert_eq!(b.task(&own_task.id).unwrap().title, "B のタスク");
@@ -247,10 +247,10 @@ fn import_accepts_other_os_text() {
     let mut manifest = vec![0xEF, 0xBB, 0xBF];
     manifest.extend(manifest_json(FORMAT, FORMAT_VERSION));
     let workspaces = format!(
-        "\u{feff}[{{\"id\":\"{WS}\",\"parent_id\":null,\"name\":\" か\u{3099}に反す \",\"position\":0,\"created_at\":1,\"updated_at\":1}}]"
+        "\u{feff}[{{\"id\":\"{WS}\",\"parent_id\":null,\"name\":\" か\u{3099}る吾輩 \",\"position\":0,\"created_at\":1,\"updated_at\":1}}]"
     );
     let tasks = format!(
-        r#"[{{"id":"01bbbbbbbbbbbbbbbbbbbbbbbb","workspace_id":"{WS}","title":"か{}制と隷","description":"1\r\n2\r3",
+        r#"[{{"id":"01bbbbbbbbbbbbbbbbbbbbbbbb","workspace_id":"{WS}","title":"か{}という","description":"1\r\n2\r3",
             "status":"in_process","priority":2,"due":"2026-12-31","assignee_ids":[],"position":0,
             "created_at":1,"updated_at":1,"completed_at":null}}]"#,
         '\u{3099}'
@@ -265,9 +265,9 @@ fn import_accepts_other_os_text() {
     ]);
     let mut s = Store::open_in_memory().unwrap();
     archive::import(&mut s, &mut zip).unwrap();
-    assert_eq!(s.workspace(WS).unwrap().name, "がに反す");
+    assert_eq!(s.workspace(WS).unwrap().name, "がる吾輩");
     let t = s.task("01bbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
-    assert_eq!(t.title, "が制と隷");
+    assert_eq!(t.title, "がという");
     assert_eq!(t.description, "1\n2\n3");
     assert_eq!(t.status, Status::InProcess);
 }
@@ -275,7 +275,7 @@ fn import_accepts_other_os_text() {
 #[test]
 fn bad_archives_are_rejected_without_changes() {
     let mut s = Store::open_in_memory().unwrap();
-    let keep = s.create_workspace(None, "を愛する").unwrap();
+    let keep = s.create_workspace(None, "というも").unwrap();
     let ok_manifest = manifest_json(FORMAT, FORMAT_VERSION);
     let ws = |parent: &str, id: &str| {
         format!(
@@ -384,8 +384,8 @@ fn bad_archives_are_rejected_without_changes() {
 #[test]
 fn archive_layout_is_portable() {
     let mut s = Store::open_in_memory().unwrap();
-    let w = s.create_workspace(None, "れを行/の\\名前:CON").unwrap();
-    s.create_task(Some(&w.id), &draft("改行\r\nあり")).unwrap();
+    let w = s.create_workspace(None, "憶して/の\\名前:CON").unwrap();
+    s.create_task(Some(&w.id), &draft("改行\r\nャー")).unwrap();
     let mut buf = Cursor::new(Vec::new());
     archive::export(&s, &mut buf).unwrap();
     buf.set_position(0);
@@ -483,12 +483,12 @@ fn lock_survives_restart() {
 #[test]
 fn delete_nested_workspace_keeps_shared_task_and_undo_restores() {
     let mut s = Store::open_in_memory().unwrap();
-    let top = s.create_workspace(None, "確定").unwrap();
-    let mid = s.create_workspace(Some(&top.id), "和を").unwrap();
+    let top = s.create_workspace(None, "くと").unwrap();
+    let mid = s.create_workspace(Some(&top.id), "掌に").unwrap();
     let leaf = s.create_workspace(Some(&mid.id), "4月").unwrap();
-    let other = s.create_workspace(Some(&top.id), "のも").unwrap();
-    let shared = s.create_task(Some(&leaf.id), &draft("代表者を通")).unwrap();
-    let only_leaf = s.create_task(Some(&leaf.id), &draft("その権力は")).unwrap();
+    let other = s.create_workspace(Some(&top.id), "の書").unwrap();
+    let shared = s.create_task(Some(&leaf.id), &draft("れたかとん")).unwrap();
+    let only_leaf = s.create_task(Some(&leaf.id), &draft("した感じが")).unwrap();
     s.link_task(&shared.id, &other.id).unwrap();
     let shared_before = s.task(&shared.id).unwrap();
     let workspaces_before = s.workspaces().unwrap();
@@ -568,12 +568,12 @@ fn bulk_change_on_filtered_list_touches_only_shown_tasks_and_undoes_once() {
     let mut s = Store::open_in_memory().unwrap();
     let ws = s.create_workspace(None, "当日").unwrap();
     let guest = s.create_person("zcqb7stw", false).unwrap();
-    let mut assigned = draft("土にわたつ A");
+    let mut assigned = draft("当がつかぬ A");
     assigned.assignee_ids = vec![guest.id.clone()];
     let a1 = s.create_task(Some(&ws.id), &assigned).unwrap();
-    let a2 = s.create_task(Some(&ws.id), &draft("土にわたつ B")).unwrap();
+    let a2 = s.create_task(Some(&ws.id), &draft("当がつかぬ B")).unwrap();
     let other = s.create_task(Some(&ws.id), &draft("会場の掃除")).unwrap();
-    let finished = s.create_task(Some(&ws.id), &draft("一切の憲法")).unwrap();
+    let finished = s.create_task(Some(&ws.id), &draft("かったただ")).unwrap();
     s.set_task_status(&finished.id, Status::Completed).unwrap();
     let before: Vec<_> = [&a1, &a2, &other, &finished]
         .iter()
@@ -581,7 +581,7 @@ fn bulk_change_on_filtered_list_touches_only_shown_tasks_and_undoes_once() {
         .collect();
 
     let filter = TaskFilter {
-        query: Some("土に".into()),
+        query: Some("当が".into()),
         open_only: true,
         ..Default::default()
     };

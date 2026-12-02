@@ -435,7 +435,7 @@ mod tests {
     fn a_task_can_override_and_go_back_to_the_standard() {
         let mut s = Store::open_in_memory().unwrap();
         let draft = TaskDraft {
-            title: "平和".into(),
+            title: "感じ".into(),
             due: Some("2026-12-24 18:00".into()),
             ..Default::default()
         };
@@ -486,7 +486,7 @@ mod tests {
     fn export_and_import_keep_the_overrides() {
         let mut s = Store::open_in_memory().unwrap();
         let draft = TaskDraft {
-            title: "平和".into(),
+            title: "感じ".into(),
             due: Some("2026-12-24 18:00".into()),
             ..Default::default()
         };
@@ -512,7 +512,7 @@ mod tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "平和".into(),
+                    title: "感じ".into(),
                     ..Default::default()
                 },
             )
@@ -534,41 +534,41 @@ mod tests {
         let ms = |text: &str| at(text) * 1000;
         let timed = "2026-12-24 18:00";
         assert_eq!(
-            headline("平和", timed, ms("2026-12-24 18:00") + 3_000),
-            "「平和」の期限です"
+            headline("感じ", timed, ms("2026-12-24 18:00") + 3_000),
+            "「感じ」の期限です"
         );
         assert_eq!(
-            headline("平和", timed, ms("2026-12-24 17:55")),
-            "「平和」の期限まであと 5 分です"
+            headline("感じ", timed, ms("2026-12-24 17:55")),
+            "「感じ」の期限まであと 5 分です"
         );
         assert_eq!(
-            headline("平和", timed, ms("2026-12-24 16:00")),
-            "「平和」の期限は今日の 18:00 です"
+            headline("感じ", timed, ms("2026-12-24 16:00")),
+            "「感じ」の期限は今日の 18:00 です"
         );
         assert_eq!(
-            headline("平和", timed, ms("2026-12-23 18:00")),
-            "「平和」の期限は明日の 18:00 です"
+            headline("感じ", timed, ms("2026-12-23 18:00")),
+            "「感じ」の期限は明日の 18:00 です"
         );
         assert_eq!(
-            headline("平和", timed, ms("2026-12-17 18:00")),
-            "「平和」の期限は 12月24日 18:00 です"
+            headline("感じ", timed, ms("2026-12-17 18:00")),
+            "「感じ」の期限は 12月24日 18:00 です"
         );
         assert_eq!(
-            headline("平和", timed, ms("2026-12-24 19:00")),
-            "「平和」の期限（18:00）を過ぎました"
+            headline("感じ", timed, ms("2026-12-24 19:00")),
+            "「感じ」の期限（18:00）を過ぎました"
         );
         let date = "2026-12-24";
         assert_eq!(
-            headline("国会", date, ms("2026-12-24 09:00")),
-            "「国会」の期限は今日です"
+            headline("だ彼", date, ms("2026-12-24 09:00")),
+            "「だ彼」の期限は今日です"
         );
         assert_eq!(
-            headline("国会", date, ms("2026-12-23 09:00")),
-            "「国会」の期限は明日です"
+            headline("だ彼", date, ms("2026-12-23 09:00")),
+            "「だ彼」の期限は明日です"
         );
         assert_eq!(
-            headline("国会", date, ms("2026-12-17 09:00")),
-            "「国会」の期限は 12月24日です"
+            headline("だ彼", date, ms("2026-12-17 09:00")),
+            "「だ彼」の期限は 12月24日です"
         );
     }
     #[test]
@@ -613,12 +613,12 @@ mod tests {
     fn 残りがちょうど1時間なら時刻で書く() {
         let ms = |text: &str| at(text) * 1000;
         assert_eq!(
-            headline("平和", "2026-12-24 18:00", ms("2026-12-24 17:01")),
-            "「平和」の期限まであと 59 分です"
+            headline("感じ", "2026-12-24 18:00", ms("2026-12-24 17:01")),
+            "「感じ」の期限まであと 59 分です"
         );
         assert_eq!(
-            headline("平和", "2026-12-24 18:00", ms("2026-12-24 17:00")),
-            "「平和」の期限は今日の 18:00 です"
+            headline("感じ", "2026-12-24 18:00", ms("2026-12-24 17:00")),
+            "「感じ」の期限は今日の 18:00 です"
         );
     }
 

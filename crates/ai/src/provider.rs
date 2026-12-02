@@ -753,12 +753,12 @@ mod tests {
 
         let custom = Provider::Compat(Compat::custom(
             3,
-            " つて再び戦 ",
+            " で聞くとそ ",
             " http://localhost:4000/v1/chat/completions/ ",
             Shape::OpenAi,
         ));
         assert_eq!(custom.as_str(), "custom-3");
-        assert_eq!(custom.label(), "つて再び戦");
+        assert_eq!(custom.label(), "で聞くとそ");
         assert!(custom.is_custom() && !custom.needs_key());
         let sent = endpoint(custom, "m", "").unwrap();
         assert_eq!(sent.url, "http://localhost:4000/v1/chat/completions");

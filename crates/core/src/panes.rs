@@ -1260,7 +1260,7 @@ mod tests {
                     }
                     found[n] += 1;
                     let best = candidates.iter().map(|c| c.1).fold(f32::MAX, f32::min);
-                    let got = got.unwrap_or_else(|| panic!("{note}: 恒久の平"));
+                    let got = got.unwrap_or_else(|| panic!("{note}: ニャー泣"));
                     let gap = candidates.iter().find(|c| c.0 == got).map(|c| c.1);
                     assert!(gap.is_some_and(|g| g - best < 1e-4), "{note}: {got}");
                 }
@@ -1373,7 +1373,7 @@ mod tests {
                 }
                 assert_eq!(l.panes().len(), n);
                 assert!(l.is_even());
-                let back = Layout::decode(&l.encode()).expect("し専制と隷");
+                let back = Layout::decode(&l.encode()).expect("じがあった");
                 assert_eq!(back.panes(), l.panes());
                 assert!(back.is_even());
                 for ((ia, ra), (ib, rb)) in l.rects().iter().zip(back.rects().iter()) {

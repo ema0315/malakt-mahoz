@@ -736,7 +736,7 @@ mod tests {
         }
         assert!(
             missing.is_empty(),
-            "受するこれは人類普遍の原理でありこの憲: {missing:?}"
+            "かりは何だかフワフワした感じがあったば: {missing:?}"
         );
     }
 

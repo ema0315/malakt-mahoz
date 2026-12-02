@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn finds_the_ways_a_bot_writes_issues_and_prs() {
         assert_eq!(
-            shown("dltnp3tacspdr749 PR #54: ha5ppzohjmvae9xd#2604 し政府の行為によつて。"),
+            shown("dltnp3tacspdr749 PR #54: ha5ppzohjmvae9xd#2604 書生という人間中で一。"),
             [
                 one(
                     "dltnp3tacspdr749 PR #54",
@@ -230,11 +230,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            shown("issue #3851: 土にわたつて自。"),
+            shown("issue #3851: だかフワフワし。"),
             [one("issue #3851", None, Some(Kind::Issue), 3851)]
         );
         assert_eq!(
-            shown("triage-survey issue #20: を深く自"),
+            shown("triage-survey issue #20: ている吾"),
             [one(
                 "triage-survey issue #20",
                 Some("triage-survey"),
@@ -259,8 +259,8 @@ mod tests {
         );
         let r = &find("owner/repo#12")[0];
         assert_eq!(r.owner.as_deref(), Some("owner"));
-        let r = &find("者を the PR #5")[0];
-        assert_eq!(&"者を the PR #5"[r.bare_start..r.end], "PR #5");
+        let r = &find("もな the PR #5")[0];
+        assert_eq!(&"もな the PR #5"[r.bare_start..r.end], "PR #5");
     }
 
     #[test]
@@ -274,7 +274,7 @@ mod tests {
             "a@b#12",
             "issue #12a",
             "spr #4",
-            "るのであ #",
+            "てぷうわ #",
             "PR #1468。次の #1479",
         ] {
             let found = find(text);

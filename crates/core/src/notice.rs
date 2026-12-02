@@ -439,7 +439,7 @@ mod tests {
     fn due_alerts_come_at_the_chosen_times_once() {
         let (mut s, me, phj6yuzl) = setup();
         let mine = task(&mut s, "自分の", Some("2026-12-24"), &[&me, &phj6yuzl]);
-        let timed = task(&mut s, "が国全土", Some("2026-12-24 18:00"), &[]);
+        let timed = task(&mut s, "りと浮い", Some("2026-12-24 18:00"), &[]);
         task(&mut s, "ほかの人の", Some("2026-12-24"), &[&phj6yuzl]);
         task(&mut s, "明日", Some("2026-12-25"), &[&me]);
         let done = task(&mut s, "済み", Some("2026-12-24"), &[&me]);
@@ -472,7 +472,7 @@ mod tests {
     #[test]
     fn several_alerts_and_overrides() {
         let (mut s, me, _) = setup();
-        let meeting = task(&mut s, "平和", Some("2026-12-24 18:00"), &[&me]);
+        let meeting = task(&mut s, "感じ", Some("2026-12-24 18:00"), &[&me]);
         s.set_due_alert_timed(&[0, 5, 1440]).unwrap();
         assert_eq!(s.sweep_due_alerts(at("2026-12-23 18:00")).unwrap().made, 1);
         let sweep = s.sweep_due_alerts(at("2026-12-24 17:55")).unwrap();
@@ -480,7 +480,7 @@ mod tests {
         assert_eq!(sweep.next, Some(at("2026-12-24 18:00")));
         assert_eq!(
             s.notices(1).unwrap()[0].headline(),
-            "「平和」の期限まであと 5 分です"
+            "「感じ」の期限まであと 5 分です"
         );
         s.set_task_alerts(&crate::alert::TaskAlerts {
             task_id: meeting.id.clone(),
@@ -495,13 +495,13 @@ mod tests {
     #[test]
     fn opening_late_tells_only_the_latest_alert() {
         let (mut s, me, _) = setup();
-        task(&mut s, "平和", Some("2026-12-24 18:00"), &[&me]);
+        task(&mut s, "感じ", Some("2026-12-24 18:00"), &[&me]);
         s.set_due_alert_timed(&[0, 60, 1440]).unwrap();
         assert_eq!(s.sweep_due_alerts(at("2026-12-24 17:10")).unwrap().made, 1);
         assert_eq!(s.sweep_due_alerts(at("2026-12-24 17:20")).unwrap().made, 0);
         assert_eq!(
             s.notices(1).unwrap()[0].headline(),
-            "「平和」の期限まであと 50 分です"
+            "「感じ」の期限まであと 50 分です"
         );
         assert_eq!(s.sweep_due_alerts(at("2026-12-25 00:00")).unwrap().made, 0);
     }
@@ -566,7 +566,7 @@ mod tests {
             id: "n".into(),
             kind: NoticeKind::Commented,
             task_id: Some("t".into()),
-            task_title: "勅を".into(),
+            task_title: "じが".into(),
             actor: "zcqb7stw".into(),
             comment_id: None,
             excerpt: String::new(),
@@ -584,17 +584,17 @@ mod tests {
             f(&mut n);
             n.headline()
         };
-        assert_eq!(base.headline(), "zcqb7stw さんが「勅を」にコメントしました");
+        assert_eq!(base.headline(), "zcqb7stw さんが「じが」にコメントしました");
         assert_eq!(
             with(&|n| n.kind = NoticeKind::Mentioned),
-            "zcqb7stw さんが「勅を」であなたにメンションしました"
+            "zcqb7stw さんが「じが」であなたにメンションしました"
         );
         assert_eq!(
             with(&|n| {
                 n.kind = NoticeKind::StatusChanged;
                 n.status = Some(Status::Completed);
             }),
-            "zcqb7stw さんが「勅を」を「完了」にしました"
+            "zcqb7stw さんが「じが」を「完了」にしました"
         );
         assert_eq!(
             with(&|n| {
@@ -602,21 +602,21 @@ mod tests {
                 n.done_count = 1;
                 n.total_count = 3;
             }),
-            "zcqb7stw さんが「勅を」の自分の分を完了にしました（1/3 人）"
+            "zcqb7stw さんが「じが」の自分の分を完了にしました（1/3 人）"
         );
         assert_eq!(
             with(&|n| {
                 n.kind = NoticeKind::Assigned;
                 n.actor.clear();
             }),
-            "「勅を」の担当になりました"
+            "「じが」の担当になりました"
         );
         assert_eq!(
             with(&|n| {
                 n.kind = NoticeKind::Commented;
                 n.actor.clear();
             }),
-            "だれかが「勅を」にコメントしました"
+            "だれかが「じが」にコメントしました"
         );
     }
 
@@ -630,8 +630,8 @@ mod tests {
         crate::archive::import(&mut mine, &mut zip).unwrap();
         assert_eq!(mine.unread_notice_count().unwrap(), 0);
 
-        let t = task(&mut theirs, "民の公正と信義", None, &[&me]);
-        task(&mut theirs, "いやうに", None, &[]);
+        let t = task(&mut theirs, "かりである吾輩", None, &[&me]);
+        task(&mut theirs, "だけは記", None, &[]);
         for _ in 0..2 {
             let mut zip = std::io::Cursor::new(Vec::new());
             crate::archive::export(&theirs, &mut zip).unwrap();
@@ -644,7 +644,7 @@ mod tests {
         assert_eq!(notices[0].task_id.as_ref(), Some(&t.id));
         assert_eq!(
             notices[0].headline(),
-            "「民の公正と信義」の担当になりました"
+            "「かりである吾輩」の担当になりました"
         );
     }
 
@@ -662,7 +662,7 @@ mod tests {
         }
         assert_eq!(NoticeKind::parse("commented"), Some(NoticeKind::Commented));
         assert_eq!(NoticeKind::parse("due_today"), Some(NoticeKind::DueToday));
-        assert_eq!(NoticeKind::parse("つて再び"), None);
+        assert_eq!(NoticeKind::parse("いう人間"), None);
     }
 
     #[test]

@@ -19,12 +19,12 @@ fn start(cx: &mut TestAppContext) -> Seed {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let s = &mut db.store;
-            let festival = s.create_workspace(None, "民は恒").unwrap().id;
-            let sports = s.create_workspace(None, "するこ").unwrap().id;
-            for title in ["することを決", "の協和による", "意しここに主"] {
+            let festival = s.create_workspace(None, "のは時").unwrap().id;
+            let sports = s.create_workspace(None, "なかっ").unwrap().id;
+            for title in ["なかったただ", "浮いた時ばか", "ろしいとも思"] {
                 s.add_task_in(Some(&festival), title).unwrap();
             }
-            for title in ["言しこの憲法", "ものであつてそ"] {
+            for title in ["前はまだ無い", "いう話であるし"] {
                 s.add_task_in(Some(&sports), title).unwrap();
             }
             Seed { festival, sports }
@@ -245,7 +245,7 @@ fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
     drag(cx, left, from, across(row), false);
     cx.update(|cx| {
         let d = to_view.read(cx).task_drop.clone().unwrap();
-        assert_eq!(d.title.as_ref(), "することを決");
+        assert_eq!(d.title.as_ref(), "なかったただ");
         assert_eq!(d.at, Some(row));
         assert_eq!(d.over, Some(DropTarget::Row(0)));
         assert!(from_view
@@ -262,14 +262,14 @@ fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
         v.run_until_parked();
     }
     assert_eq!(
-        task(cx, "することを決").workspace_id.as_deref(),
+        task(cx, "なかったただ").workspace_id.as_deref(),
         Some(seed.sports.as_str())
     );
     assert_eq!(
         titles(cx, &to_view),
-        ["することを決", "言しこの憲法", "ものであつてそ"]
+        ["なかったただ", "前はまだ無い", "いう話であるし"]
     );
-    assert_eq!(titles(cx, &from_view), ["の協和による", "意しここに主"]);
+    assert_eq!(titles(cx, &from_view), ["浮いた時ばか", "ろしいとも思"]);
     cx.update(|cx| {
         assert!(from_view.read(cx).task_drag.is_none());
         let to = to_view.read(cx);
@@ -282,10 +282,10 @@ fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
     let blank = blank(cx, right);
     drag(cx, left, from, across(blank), true);
     assert_eq!(
-        task(cx, "の協和による").workspace_id.as_deref(),
+        task(cx, "浮いた時ばか").workspace_id.as_deref(),
         Some(seed.sports.as_str())
     );
-    assert_eq!(titles(cx, &from_view), ["意しここに主"]);
+    assert_eq!(titles(cx, &from_view), ["ろしいとも思"]);
 
     let from = center(cx, right, ("title", 0usize));
     let moving = titles(cx, &to_view)[0].clone();
@@ -354,7 +354,7 @@ fn tasks_are_dragged_to_another_pane(cx: &mut TestAppContext) {
     });
     cx.update(|cx| pane.update(cx, |v, cx| v.go(Nav::Workspace(seed.sports.clone()), cx)));
     ui(cx, window, |_, _| {});
-    assert_eq!(titles(cx, &pane), ["言しこの憲法", "ものであつてそ"]);
+    assert_eq!(titles(cx, &pane), ["前はまだ無い", "いう話であるし"]);
 
     let rows = centers(cx, window, ("title", 1usize));
     assert_eq!(rows.len(), 2);
@@ -371,20 +371,20 @@ fn tasks_are_dragged_to_another_pane(cx: &mut TestAppContext) {
     }
     assert_eq!(
         titles(cx, &pane),
-        ["言しこの憲法", "することを決", "ものであつてそ"]
+        ["前はまだ無い", "なかったただ", "いう話であるし"]
     );
     assert_eq!(
-        task(cx, "することを決").workspace_id.as_deref(),
+        task(cx, "なかったただ").workspace_id.as_deref(),
         Some(seed.sports.as_str())
     );
-    assert_eq!(titles(cx, &view), ["の協和による", "意しここに主"]);
+    assert_eq!(titles(cx, &view), ["浮いた時ばか", "ろしいとも思"]);
 
     let from = centers(cx, window, ("title", 1usize))[1];
     let to = centers(cx, window, ("title", 0usize))[0];
     drag(cx, window, from, to, true);
     assert_eq!(
         titles(cx, &view),
-        ["することを決", "の協和による", "意しここに主"]
+        ["なかったただ", "浮いた時ばか", "ろしいとも思"]
     );
     cx.update(|cx| {
         assert!(pane.read(cx).task_drag.is_none());
@@ -430,14 +430,14 @@ fn the_row_menu_copies_and_pastes(cx: &mut TestAppContext) {
 
     let second = center(cx, left, ("title", 1usize));
     pick(cx, left, second, 2);
-    let copied = task(cx, "の協和による");
+    let copied = task(cx, "浮いた時ばか");
     assert_eq!(clipboard(cx), Some(malakt_core::tasklink::url(&copied.id)));
     cx.update(|cx| assert!(from_view.read(cx).notice.is_some()));
 
     pick(cx, right, empty, 0);
     let made: Vec<Task> = all_tasks(cx)
         .into_iter()
-        .filter(|t| t.title == "の協和による")
+        .filter(|t| t.title == "浮いた時ばか")
         .collect();
     assert_eq!(made.len(), 2);
     assert!(made
@@ -582,7 +582,7 @@ fn pane_tabs_are_dropped_on_another_window(cx: &mut TestAppContext) {
     let over = center(cx, right, ("pane", 1usize));
     drag(cx, left, from, over + far, false);
     cx.update(|cx| {
-        let (name, at, pane) = to_view.read(cx).tab_guest.clone().expect("利は国民がこ");
+        let (name, at, pane) = to_view.read(cx).tab_guest.clone().expect("の掌に載せら");
         assert_eq!(name.as_ref(), "すべてのタスク");
         assert_eq!((at, pane), (over, Some(1)));
     });
@@ -644,7 +644,7 @@ fn pane_tabs_are_dropped_on_another_window(cx: &mut TestAppContext) {
         .update_window(bots, |_, window, cx| {
             let chat: Entity<malakt_mahoz::AiPane> =
                 malakt_mahoz::window_pane(window, cx).expect("bots のウィンドウ");
-            chat.read(cx).panes().expect("一切の憲法法令")
+            chat.read(cx).panes().expect("はまだ無いどこ")
         })
         .unwrap();
     let moved = cx.update(|cx| {
@@ -676,12 +676,12 @@ fn start_pair(a: &mut TestAppContext, b: &mut TestAppContext) -> (Seed, tempfile
     let path = dir.path().join("data.sqlite3");
     let seed = {
         let mut s = Store::open(&path).unwrap();
-        let festival = s.create_workspace(None, "民は恒").unwrap().id;
-        let sports = s.create_workspace(None, "するこ").unwrap().id;
-        for title in ["することを決", "の協和による"] {
+        let festival = s.create_workspace(None, "のは時").unwrap().id;
+        let sports = s.create_workspace(None, "なかっ").unwrap().id;
+        for title in ["なかったただ", "浮いた時ばか"] {
             s.add_task_in(Some(&festival), title).unwrap();
         }
-        s.add_task_in(Some(&sports), "言しこの憲法").unwrap();
+        s.add_task_in(Some(&sports), "前はまだ無い").unwrap();
         Seed { festival, sports }
     };
     let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
@@ -760,8 +760,8 @@ fn tasks_are_dragged_to_a_window_of_another_process(
             .read(cx)
             .task_drop
             .clone()
-            .expect("正当に選挙された国会");
-        assert_eq!(d.title.as_ref(), "することを決");
+            .expect("ている吾輩はここで始");
+        assert_eq!(d.title.as_ref(), "なかったただ");
         assert_eq!(d.over, Some(DropTarget::Row(0)));
     });
     {
@@ -781,11 +781,11 @@ fn tasks_are_dragged_to_a_window_of_another_process(
     ui(b, right, |_, _| {});
     ui(a, left, |_, _| {});
     assert_eq!(
-        task(a, "することを決").workspace_id.as_deref(),
+        task(a, "なかったただ").workspace_id.as_deref(),
         Some(seed.sports.as_str())
     );
-    assert_eq!(titles(b, &to_view), ["することを決", "言しこの憲法"]);
-    assert_eq!(titles(a, &from_view), ["の協和による"]);
+    assert_eq!(titles(b, &to_view), ["なかったただ", "前はまだ無い"]);
+    assert_eq!(titles(a, &from_view), ["浮いた時ばか"]);
     b.update(|cx| assert!(to_view.read(cx).task_drop.is_none()));
     a.update(|cx| assert!(from_view.read(cx).task_drag.is_none()));
 }
@@ -828,7 +828,7 @@ fn pane_tabs_are_dropped_on_a_window_of_another_process(
             .read(cx)
             .tab_guest
             .clone()
-            .expect("代表者を通じて行動し");
+            .expect("ったから別段恐ろしい");
         assert_eq!(name.as_ref(), "すべてのタスク");
         assert_eq!((at, pane), (over, Some(1)));
     });

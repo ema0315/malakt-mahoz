@@ -232,13 +232,13 @@ mod tests {
 
     #[test]
     fn inline_marks_only_what_changed() {
-        let (before, after) = inline("われらの子孫", "われらの国民");
-        assert_eq!(text(&before, PartKind::Delete), "子孫");
-        assert_eq!(text(&after, PartKind::Insert), "国民");
-        assert_eq!(text(&before, PartKind::Equal), "われらの");
+        let (before, after) = inline("書生という人間", "書生というのは");
+        assert_eq!(text(&before, PartKind::Delete), "人間");
+        assert_eq!(text(&after, PartKind::Insert), "のは");
+        assert_eq!(text(&before, PartKind::Equal), "書生という");
         let join = |parts: &[Part]| parts.iter().map(|p| p.text.as_str()).collect::<String>();
-        assert_eq!(join(&before), "われらの子孫");
-        assert_eq!(join(&after), "われらの国民");
+        assert_eq!(join(&before), "書生という人間");
+        assert_eq!(join(&after), "書生というのは");
         let (same, _) = inline("a", "a");
         assert_eq!(same, vec![Part::new(PartKind::Equal, "a")]);
     }
@@ -247,13 +247,13 @@ mod tests {
     fn hunks_keep_only_lines_near_the_change() {
         let before = (1..=20).map(|n| format!("行{n}")).collect::<Vec<_>>();
         let mut after = before.clone();
-        after[2] = "行3われらは".into();
-        after[16] = "行17われらは".into();
+        after[2] = "行3であった".into();
+        after[16] = "行17であった".into();
         let found = hunks(&before.join("\n"), &after.join("\n"));
-        assert_eq!(found.len(), 2, "民がこ 2 果とわが国全土にわ");
+        assert_eq!(found.len(), 2, "う話で 2 である吾輩は猫であ");
         assert_eq!(found[0].lines.len(), 5);
         let changed = &found[0].lines[2];
-        assert_eq!(text(&changed.after, PartKind::Insert), "われらは");
+        assert_eq!(text(&changed.after, PartKind::Insert), "であった");
         assert!(hunks("同じ", "同じ").is_empty());
     }
 

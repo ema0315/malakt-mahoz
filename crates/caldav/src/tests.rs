@@ -38,7 +38,7 @@ impl App {
             calendars: vec![Calendar {
                 id: "c1".into(),
                 href: CAL.into(),
-                name: "民は".into(),
+                name: "れは".into(),
                 token: self.token.clone(),
                 read_only: self.read_only,
             }],
@@ -118,13 +118,13 @@ fn puts(server: &Memory) -> usize {
 fn local_tasks_are_sent_once() {
     let mut server = Memory::new();
     let mut app = App::default();
-    let key = app.add("ために諸国民と");
+    let key = app.add("て煮て食うとい");
     app.sync(&mut server);
     let href = format!("{CAL}uid-{key}.ics");
     assert!(server
         .ics(&href)
         .unwrap()
-        .contains("SUMMARY:ために諸国民と"));
+        .contains("SUMMARY:て煮て食うとい"));
     assert_eq!(app.items.len(), 1);
     server.calls.clear();
     let out = app.sync(&mut server);
@@ -135,19 +135,19 @@ fn local_tasks_are_sent_once() {
 #[test]
 fn remote_tasks_come_in_and_changes_go_both_ways() {
     let mut server = Memory::new();
-    server.edit(&format!("{CAL}a.ics"), &remote_ics("a", "子孫"));
+    server.edit(&format!("{CAL}a.ics"), &remote_ics("a", "えて"));
     let mut app = App::default();
     app.sync(&mut server);
-    let (key, _) = app.task("子孫");
+    let (key, _) = app.task("えて");
     let key = key.clone();
 
     let ics = server
         .ics(&format!("{CAL}a.ics"))
         .unwrap()
-        .replace("SUMMARY:子孫", "SUMMARY:法はかかる");
+        .replace("SUMMARY:えて", "SUMMARY:た所でニャ");
     server.edit(&format!("{CAL}a.ics"), &ics);
     app.sync(&mut server);
-    assert_eq!(app.tasks[&key].summary, "法はかかる");
+    assert_eq!(app.tasks[&key].summary, "た所でニャ");
 
     app.tasks.get_mut(&key).unwrap().priority = 1;
     app.sync(&mut server);
@@ -160,19 +160,19 @@ fn remote_tasks_come_in_and_changes_go_both_ways() {
 #[test]
 fn different_fields_merge_and_the_same_field_takes_the_server() {
     let mut server = Memory::new();
-    server.edit(&format!("{CAL}a.ics"), &remote_ics("a", "子孫"));
+    server.edit(&format!("{CAL}a.ics"), &remote_ics("a", "えて"));
     let mut app = App::default();
     app.sync(&mut server);
-    let key = app.task("子孫").0.clone();
+    let key = app.task("えて").0.clone();
 
     let ics = server
         .ics(&format!("{CAL}a.ics"))
         .unwrap()
-        .replace("SUMMARY:子孫", "SUMMARY:子孫 2");
+        .replace("SUMMARY:えて", "SUMMARY:えて 2");
     server.edit(&format!("{CAL}a.ics"), &ics);
     app.tasks.get_mut(&key).unwrap().priority = 3;
     app.sync(&mut server);
-    assert_eq!(app.tasks[&key].summary, "子孫 2");
+    assert_eq!(app.tasks[&key].summary, "えて 2");
     assert_eq!(app.tasks[&key].priority, 3);
     assert!(server
         .ics(&format!("{CAL}a.ics"))
@@ -183,9 +183,9 @@ fn different_fields_merge_and_the_same_field_takes_the_server() {
     let ics = server
         .ics(&format!("{CAL}a.ics"))
         .unwrap()
-        .replace("SUMMARY:子孫 2", "SUMMARY:サーバー");
+        .replace("SUMMARY:えて 2", "SUMMARY:サーバー");
     server.edit(&format!("{CAL}a.ics"), &ics);
-    app.tasks.get_mut(&key).unwrap().summary = "民との".into();
+    app.tasks.get_mut(&key).unwrap().summary = "のを見".into();
     app.sync(&mut server);
     assert_eq!(app.tasks[&key].summary, "サーバー");
     assert_eq!(app.notices.len(), 1);
@@ -314,7 +314,7 @@ fn read_only_calendars_take_the_server() {
     };
     app.sync(&mut server);
     let key = app.task("A").0.clone();
-    app.tasks.get_mut(&key).unwrap().summary = "国民が".into();
+    app.tasks.get_mut(&key).unwrap().summary = "いとも".into();
     app.add("新しい");
     app.sync(&mut server);
     assert_eq!(app.tasks[&key].summary, "A");
@@ -430,7 +430,7 @@ fn assignees_merge_one_person_at_a_time_and_keep_this_app() {
     ]);
     let local = with(vec![
         who("u:epjomkef", "", "A", false),
-        who("u:hey", "動し", "R", false),
+        who("u:hey", "うと", "R", false),
     ]);
     let remote = with(vec![
         who("u:me", "Qm9z4S7s", "R", false),
@@ -443,7 +443,7 @@ fn assignees_merge_one_person_at_a_time_and_keep_this_app() {
         merged.attendees,
         vec![
             who("u:epjomkef", "Epjomkef", "A", true),
-            who("u:hey", "動し", "R", false),
+            who("u:hey", "うと", "R", false),
             who("u:hiuc3lgt", "Hiuc3lgt", "R", false),
         ]
     );
@@ -453,9 +453,9 @@ fn assignees_merge_one_person_at_a_time_and_keep_this_app() {
 fn a_task_already_on_the_server_under_its_uid_is_matched_instead_of_sent_again() {
     let mut server = Memory::new();
     let mut app = App::default();
-    let key = app.add("日本国民は");
+    let key = app.add("ニャーニャ");
     let href = format!("{CAL}uid-{key}.ics");
-    server.edit(&href, &remote_ics(&format!("uid-{key}"), "日本国民は"));
+    server.edit(&href, &remote_ics(&format!("uid-{key}"), "ニャーニャ"));
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(app.tasks.len(), 1);

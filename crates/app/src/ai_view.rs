@@ -6986,9 +6986,9 @@ mod tests {
             short_path("/private/var/folders/ab/cdefghijk/T/build"),
             "…/T/build"
         );
-        let long = short_path("/a/政は国民の厳粛な信託によるものであつてその権威は国民に由");
+        let long = short_path("/a/考もなかったから別段恐ろしいとも思わなかったただ彼の掌に");
         assert_eq!(long.chars().count(), 23);
-        assert!(long.starts_with('…') && long.ends_with("国民に由"));
+        assert!(long.starts_with('…') && long.ends_with("彼の掌に"));
     }
 
     #[test]

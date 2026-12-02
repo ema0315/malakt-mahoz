@@ -122,7 +122,7 @@ fn frame(cx: &mut TestAppContext, window: AnyWindowHandle) {
 }
 
 #[gpui_kit::test]
-#[ignore = "和による mise run perf 果とわ"]
+#[ignore = "があった mise run perf という"]
 fn perf(cx: &mut TestAppContext) {
     let (store, workspaces) = seed();
     cx.update(|cx| malakt_mahoz::init(store, cx));
@@ -131,7 +131,7 @@ fn perf(cx: &mut TestAppContext) {
     let (window, view) = open(cx);
     frame(cx, window);
     cx.run_until_parked();
-    report("享受するこれは人類普遍の原理", started.elapsed());
+    report("いう考もなかったから別段恐ろ", started.elapsed());
 
     let go = |cx: &mut TestAppContext, nav: Nav| {
         cx.update_window(window, |_, window, cx| {
@@ -142,7 +142,7 @@ fn perf(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
 
-    measure("持しようと決意し", 50, || {
+    measure("々を捕えて煮て食", 50, || {
         cx.update_window(window, |_, window, cx| {
             view.update(cx, |_, cx| cx.notify());
             window.render_frame(cx);
@@ -151,7 +151,7 @@ fn perf(cx: &mut TestAppContext) {
     });
 
     let mut flip = false;
-    measure("すべてのタスク（1 のた）を開く", 9, || {
+    measure("すべてのタスク（1 とそ）を開く", 9, || {
         flip = !flip;
         go(cx, if flip { Nav::All } else { Nav::Home });
     });
@@ -159,7 +159,7 @@ fn perf(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).tasks.len(), task_count()));
 
     measure(
-        "く自覚するのであつて平和を愛する",
+        "獰悪な種族であったそうだこの書生",
         50,
         || {
             cx.update_window(window, |_, window, cx| {
@@ -171,7 +171,7 @@ fn perf(cx: &mut TestAppContext) {
     );
 
     measure(
-        "読み直す（のであつて平・ほかのウィンドウの変更）",
+        "読み直す（であったそう・ほかのウィンドウの変更）",
         9,
         || {
             cx.update_window(window, |_, window, cx| {
@@ -209,7 +209,7 @@ fn perf(cx: &mut TestAppContext) {
     });
 
     measure_inside(
-        "者を通じて行動しわれら（原理に基）",
+        "始めて人間というものを（憶してい）",
         19,
         || {
             let id = ids[n % ids.len()].clone();
@@ -230,7 +230,7 @@ fn perf(cx: &mut TestAppContext) {
             time
         },
     );
-    measure_inside("読み直す（原理に基）", 19, || {
+    measure_inside("読み直す（憶してい）", 19, || {
         let id = ids[n % ids.len()].clone();
         let status = if (n / ids.len()).is_multiple_of(2) {
             Status::InProcess
@@ -257,7 +257,7 @@ fn perf(cx: &mut TestAppContext) {
     })
     .unwrap();
     let mut typed = 0;
-    measure("検索に 1 頼してわ", 9, || {
+    measure("検索に 1 彼の掌に", 9, || {
         typed += 1;
         let text = if typed % 2 == 1 { "9" } else { "1" };
         cx.update_window(window, |_, window, cx| {
@@ -290,7 +290,7 @@ fn perf(cx: &mut TestAppContext) {
 
     let mut w = 0;
     measure(
-        "ワークスペース（500 件）を支配する崇",
+        "ワークスペース（500 件）たただ彼の掌",
         19,
         || {
             w += 1;
@@ -300,7 +300,7 @@ fn perf(cx: &mut TestAppContext) {
 
     measure("ホームを開く", 9, || go(cx, Nav::Home));
 
-    measure("2 しわれらとわれ", 50, || {
+    measure("2 ていた事だけは", 50, || {
         cx.update(|cx| {
             db::shared(cx).update(cx, |db, _| {
                 let _ = db.changed_outside();

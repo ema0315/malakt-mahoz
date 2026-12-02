@@ -441,7 +441,7 @@ on = "task"
     const PARTS: &str = r#"
 [[settings]]
 id = "due"
-title = "らす恵沢を確"
+title = "かとんと見当"
 type = "toggle"
 default = true
 
@@ -453,12 +453,12 @@ options = ["[x]", "✓"]
 
 [[settings]]
 id = "head"
-title = "使しそ"
+title = "生とい"
 type = "text"
 
 [[fields]]
 id = "progress"
-title = "国民との"
+title = "て人間と"
 
 [[columns]]
 id = "subtasks"
@@ -481,7 +481,7 @@ type = "string"
         assert_eq!(m.settings[0].initial(), json!(true));
         assert_eq!(m.settings[1].initial(), json!("[x]"));
         assert_eq!(m.settings[2].initial(), json!(""));
-        assert_eq!(m.fields[0].title, "国民との");
+        assert_eq!(m.fields[0].title, "て人間と");
         assert_eq!(m.columns[0].id, "subtasks");
         assert_eq!(
             m.tools[0].input,

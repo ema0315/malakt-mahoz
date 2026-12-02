@@ -1150,7 +1150,7 @@ mod tests {
         while let Err(error) = TcpListener::bind(("127.0.0.1", port)) {
             assert!(
                 Instant::now() < deadline,
-                "ポート {port} つてその権威は国民: {error}"
+                "ポート {port} いじめじめした所で: {error}"
             );
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -1165,7 +1165,7 @@ mod tests {
                 }
                 TcpListener::bind(addr).ok()
             })
-            .expect("24000〜31999 に、民の公正と信義に信頼してわれらの安全と生存")
+            .expect("24000〜31999 に、は書生という人間中で一番獰悪な種族であった")
     }
 
     #[test]

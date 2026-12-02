@@ -122,18 +122,18 @@ mod tests {
             "model": "q7xk2mvp",
             "tools": [{"name": "list_tasks", "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
             "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
-            "messages": [{"role": "user", "content": "日本国民は"}],
+            "messages": [{"role": "user", "content": "たから別段"}],
         })
     }
 
     #[test]
     fn the_key_follows_the_cached_prefix_and_not_the_messages() {
         let url = "https://q7xk2mvp.example/v1/messages";
-        let first = body("正当に選挙された");
+        let first = body("何だかフワフワし");
         let mut other_messages = first.clone();
-        other_messages["messages"] = json!([{"role": "user", "content": "国会における"}]);
+        other_messages["messages"] = json!([{"role": "user", "content": "いう話である"}]);
         assert_eq!(key(url, &first), key(url, &other_messages));
-        assert_ne!(key(url, &first), key(url, &body("代表者を通じて")));
+        assert_ne!(key(url, &first), key(url, &body("がつかぬ何でも")));
         assert!(key(url, &first).is_some());
         assert_eq!(
             key(url, &json!({"model": "q7xk2mvp", "messages": []})),

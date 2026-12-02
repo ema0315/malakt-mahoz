@@ -138,13 +138,13 @@ mod tests {
 
     fn setup() -> (Store, Workspace, Workspace, Task) {
         let mut s = Store::open_in_memory().unwrap();
-        let a = s.create_workspace(None, "の安全と生存").unwrap();
-        let b = s.create_workspace(None, "会に").unwrap();
+        let a = s.create_workspace(None, "族であったそ").unwrap();
+        let b = s.create_workspace(None, "かも").unwrap();
         let task = s
             .create_task(
                 Some(&a.id),
                 &TaskDraft {
-                    title: "深く自覚す".into(),
+                    title: "ここで始め".into(),
                     ..Default::default()
                 },
             )
@@ -167,8 +167,8 @@ mod tests {
         assert_eq!(linked.workspace_id.as_deref(), Some(a.id.as_str()));
         assert_eq!(linked.linked_workspace_ids, std::slice::from_ref(&b.id));
         assert!(linked.is_in(&a.id) && linked.is_in(&b.id));
-        assert_eq!(titles(&s, &a.id), ["深く自覚す"]);
-        assert_eq!(titles(&s, &b.id), ["深く自覚す"]);
+        assert_eq!(titles(&s, &a.id), ["ここで始め"]);
+        assert_eq!(titles(&s, &b.id), ["ここで始め"]);
         assert_eq!(
             s.tasks(Scope::All, &TaskFilter::default()).unwrap().len(),
             1
@@ -181,7 +181,7 @@ mod tests {
         s.link_task(&task.id, &a.id).unwrap();
         assert_eq!(s.task(&task.id).unwrap().linked_workspace_ids.len(), 1);
         assert!(matches!(
-            s.link_task(&task.id, "ない"),
+            s.link_task(&task.id, "に載"),
             Err(Error::NotFound(_))
         ));
     }
@@ -251,7 +251,7 @@ mod tests {
             .create_task(
                 Some(&child.id),
                 &TaskDraft {
-                    title: "子孫".into(),
+                    title: "えて".into(),
                     ..Default::default()
                 },
             )
@@ -260,7 +260,7 @@ mod tests {
             .create_task(
                 Some(&a.id),
                 &TaskDraft {
-                    title: "和によ".into(),
+                    title: "輩はこ".into(),
                     ..Default::default()
                 },
             )
@@ -273,7 +273,7 @@ mod tests {
         assert!(t.linked_workspace_ids.is_empty());
         assert!(s.task(&inside.id).is_err());
         assert!(s.task(&only_here.id).is_err());
-        let c = s.create_workspace(None, "令及").unwrap();
+        let c = s.create_workspace(None, "いと").unwrap();
         s.link_task(&task.id, &c.id).unwrap();
         s.delete_workspace(&c.id).unwrap();
         assert!(s.task(&task.id).unwrap().linked_workspace_ids.is_empty());
@@ -289,10 +289,10 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        let t = s.add_task_in(Some(&a.id), "めに諸国民と").unwrap();
+        let t = s.add_task_in(Some(&a.id), "煮て食うとい").unwrap();
         assert_eq!(t.linked_workspace_ids, std::slice::from_ref(&b.id));
         assert_eq!(t.priority, 1);
-        assert!(titles(&s, &b.id).contains(&"めに諸国民と".to_owned()));
+        assert!(titles(&s, &b.id).contains(&"煮て食うとい".to_owned()));
         let plain = s.add_task_in(None, "メモ").unwrap();
         assert!(plain.workspace_id.is_none() && plain.linked_workspace_ids.is_empty());
     }
@@ -312,6 +312,6 @@ mod tests {
             other.task(&task.id).unwrap().linked_workspace_ids,
             std::slice::from_ref(&b.id)
         );
-        assert_eq!(titles(&other, &b.id), ["深く自覚す"]);
+        assert_eq!(titles(&other, &b.id), ["ここで始め"]);
     }
 }

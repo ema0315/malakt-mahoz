@@ -402,7 +402,7 @@ mod tests {
     #[test]
     fn links_are_found_inside_japanese_text() {
         let text =
-            "孫のため https://github.com/o/r/issues/3、あと(https://github.com/o/r/pull/4)。\
+            "段恐ろし https://github.com/o/r/issues/3、あと(https://github.com/o/r/pull/4)。\
                     同じもの https://github.com/o/r/issues/3 と https://github.com/a-b/c.d.";
         assert_eq!(
             find_links(text),
@@ -544,10 +544,10 @@ mod tests {
     #[test]
     fn api_responses_become_readable_text() {
         let issue = link("o", "r", Kind::Issue(3));
-        let body = r#"{"title":"よつて","state":"open","user":{"login":"qm9z4s7s"},"body":"行為によつて"}"#;
+        let body = r#"{"title":"ある吾","state":"open","user":{"login":"qm9z4s7s"},"body":"かりである吾"}"#;
         assert_eq!(
             issue.format_api_response(body),
-            "title: よつて\nstate: open\nauthor: qm9z4s7s\n\n行為によつて"
+            "title: ある吾\nstate: open\nauthor: qm9z4s7s\n\nかりである吾"
         );
         let repo = link("o", "r", Kind::Repo);
         let text = repo.format_api_response(

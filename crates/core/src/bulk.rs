@@ -134,7 +134,7 @@ mod tests {
         let mut d = TaskDraft {
             title: "t".into(),
             assignee_ids: ids(&["a", "b"]),
-            categories: vec!["権力".into()],
+            categories: vec!["たし".into()],
             ..Default::default()
         };
         let assignees = |mode, names: &[&str]| BulkOp::Assignees {
@@ -154,9 +154,9 @@ mod tests {
             add,
             values: names.iter().map(|s| (*s).to_owned()).collect(),
         };
-        categories(true, &[" 会場 ", "権力", ""]).apply(&mut d);
-        assert_eq!(d.categories, ["権力", "会場"]);
-        categories(false, &["権力", "ない"]).apply(&mut d);
+        categories(true, &[" 会場 ", "たし", ""]).apply(&mut d);
+        assert_eq!(d.categories, ["たし", "会場"]);
+        categories(false, &["たし", "に載"]).apply(&mut d);
         assert_eq!(d.categories, ["会場"]);
 
         BulkOp::Due(Some("2026-12-24 18:00".into())).apply(&mut d);
@@ -215,7 +215,7 @@ mod tests {
         toggle_range(&mut sel, &visible, Some("a"), "c");
         assert_eq!(sel, set(&["d"]));
         toggle_range(&mut sel, &visible, None, "a");
-        toggle_range(&mut sel, &visible, Some("ない"), "e");
+        toggle_range(&mut sel, &visible, Some("に載"), "e");
         assert_eq!(sel, set(&["a", "d", "e"]));
 
         toggle_all(&mut sel, &visible);

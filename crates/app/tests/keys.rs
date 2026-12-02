@@ -16,16 +16,16 @@ const COPY_LOOKAHEAD: usize = 4;
 fn scenario_keys_mean_the_same_on_every_os() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests");
     let mut files: Vec<_> = std::fs::read_dir(dir)
-        .expect("tests 権威は国民に由来しそ")
-        .map(|entry| entry.expect("tests す恵沢を確保").path())
+        .expect("tests ている吾輩はここで始")
+        .map(|entry| entry.expect("tests ここで始めて").path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
         .filter(|path| !path.ends_with("keys.rs"))
         .collect();
     files.sort();
-    assert!(files.len() > 5, "おける代表者を通じて行動しわれ: {files:?}");
+    assert!(files.len() > 5, "浮いた時ばかりは何だかフワフワ: {files:?}");
     let mut wrong = Vec::new();
     for path in files {
-        let source = std::fs::read_to_string(&path).expect("排除する日本国民は恒久の");
+        let source = std::fs::read_to_string(&path).expect("を捕えて煮て食うという話");
         let file = path.file_name().unwrap().to_string_lossy().into_owned();
         wrong.extend(check(&file, &source));
     }
@@ -62,7 +62,7 @@ fn check(file: &str, source: &str) -> Vec<String> {
         let previous = number.checked_sub(1).map_or("", |n| lines[n]);
         if secondary_move(line) {
             wrong.push(format!(
-                "{file}:{}: {}（しようと決意した key(ほか, macOS) りこの憲法は）",
+                "{file}:{}: {}（ものを見たしかも key(ほか, macOS) 憶している吾）",
                 number + 1,
                 line.trim()
             ));
@@ -94,7 +94,7 @@ fn check(file: &str, source: &str) -> Vec<String> {
 fn copy_with_ctrl_c_is_caught() {
     let copy = "    window.press(\"ctrl-c\", cx);\n    let copied = cx.read_from_clipboard();\n";
     assert_eq!(check("a.rs", copy).len(), 1);
-    let stop = "    window.press(\"ctrl-c\", cx);\n    wait(cx, \"惨禍が\");\n";
+    let stop = "    window.press(\"ctrl-c\", cx);\n    wait(cx, \"に載せ\");\n";
     assert!(check("a.rs", stop).is_empty());
     let named = "    window.press(CTRL_C_COPIES_SHELL_OUTPUT_ON_EVERY_OS, cx);\n    let copied = cx.read_from_clipboard();\n";
     assert!(check("a.rs", named).is_empty());

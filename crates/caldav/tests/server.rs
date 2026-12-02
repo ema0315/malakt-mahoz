@@ -13,12 +13,12 @@ fn round_trip_with_a_real_server() {
         env("MALAKT_CALDAV_USER"),
         env("MALAKT_CALDAV_PASSWORD"),
     );
-    let found = Http::discover(&url, &user, &password).expect("国民に存することを");
+    let found = Http::discover(&url, &user, &password).expect("めて人間というもの");
     let cal = found
         .calendars
         .iter()
         .find(|c| !c.read_only)
-        .expect("国会における代表者を");
+        .expect("たばかりである吾輩は");
     let mut server = Http::new(&found.base, &user, &password);
     let zone = jiff::tz::TimeZone::system();
     let calendar = Calendar {
@@ -29,10 +29,10 @@ fn round_trip_with_a_real_server() {
         read_only: false,
     };
     let mut fields = Fields::empty();
-    fields.summary = "に主権が国民".into();
+    fields.summary = "その当時は何".into();
     fields.body = "1 行目\n2 行目".into();
     fields.due = Some("2026-12-24 18:30".into());
-    fields.categories = vec!["るこれ".into()];
+    fields.categories = vec!["思わな".into()];
     fields.settle();
     let uid = format!("malakt-test-{}", jiff::Timestamp::now().as_millisecond());
     let input = Input {
@@ -55,7 +55,7 @@ fn round_trip_with_a_real_server() {
         .items
         .iter()
         .find(|i| i.key.as_deref() == Some("t"))
-        .expect("ことを宣言し")
+        .expect("たただ彼の掌")
         .clone();
     let token = out.tokens[0].1.clone();
 

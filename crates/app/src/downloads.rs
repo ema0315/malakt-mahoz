@@ -1081,8 +1081,8 @@ mod tests {
     fn pdf_names_drop_characters_files_cannot_have() {
         assert_eq!(pdf_name("a/b: c?"), "a_b_ c_.pdf");
         assert_eq!(pdf_name("  "), "ページ.pdf");
-        assert_eq!(pdf_name("つて再.PDF"), "つて再.PDF");
-        assert_eq!(pdf_name("子孫の. "), "子孫の.pdf");
+        assert_eq!(pdf_name("族であ.PDF"), "族であ.PDF");
+        assert_eq!(pdf_name("時ばか. "), "時ばか.pdf");
         let long = "あ".repeat(300);
         assert_eq!(pdf_name(&long).chars().count(), MAX_NAME_CHARS + 4);
     }
@@ -1174,7 +1174,7 @@ mod tests {
         assert_eq!(
             finished_at(&done, "https://x/a", None),
             None,
-            "2 してわれらの"
+            "2 は書生という"
         );
         let again = vec![
             item(2, "https://x/a", "/d/a (1).zip", State::Running),

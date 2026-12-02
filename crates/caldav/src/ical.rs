@@ -747,15 +747,15 @@ mod tests {
         "2026-11-28T04:00:00Z".parse().unwrap()
     }
 
-    const SAMPLE: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nBEGIN:VTODO\r\nUID:abc@ij8nrifm.example\r\nDTSTAMP:20261101T000000Z\r\nSUMMARY:ために諸国民と\\, 2 日分\r\nDESCRIPTION:もたら\\n\\nhttps://tasks.ij8nrifm.example/t/1\r\nSTATUS:IN-PROCESS\r\nPRIORITY:1\r\nDUE;TZID=Asia/Tokyo:20261201T180000\r\nDTSTART;VALUE=DATE:20261125\r\nCATEGORIES:会場,子孫\r\nRELATED-TO;RELTYPE=PARENT:parent@ij8nrifm.example\r\nATTENDEE;CN=ytpzfk9s;ROLE=CHAIR;PARTSTAT=COMPLETED;X-OTHER=R,A:https://id.ij8nrifm.example/users/1\r\nATTENDEE;CN=\"Hiuc3lgt, Jr\":mailto:hiuc3lgt@ij8nrifm.example\r\nX-EXTRA:keep me\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:alarm\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+    const SAMPLE: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nBEGIN:VTODO\r\nUID:abc@ij8nrifm.example\r\nDTSTAMP:20261101T000000Z\r\nSUMMARY:て煮て食うとい\\, 2 日分\r\nDESCRIPTION:りは何\\n\\nhttps://tasks.ij8nrifm.example/t/1\r\nSTATUS:IN-PROCESS\r\nPRIORITY:1\r\nDUE;TZID=Asia/Tokyo:20261201T180000\r\nDTSTART;VALUE=DATE:20261125\r\nCATEGORIES:会場,えて\r\nRELATED-TO;RELTYPE=PARENT:parent@ij8nrifm.example\r\nATTENDEE;CN=ytpzfk9s;ROLE=CHAIR;PARTSTAT=COMPLETED;X-OTHER=R,A:https://id.ij8nrifm.example/users/1\r\nATTENDEE;CN=\"Hiuc3lgt, Jr\":mailto:hiuc3lgt@ij8nrifm.example\r\nX-EXTRA:keep me\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:alarm\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
 
     #[test]
     fn reads_the_fields() {
         let todo = parse(SAMPLE, &tokyo()).unwrap().unwrap();
         assert_eq!(todo.uid, "abc@ij8nrifm.example");
         let f = todo.fields;
-        assert_eq!(f.summary, "ために諸国民と, 2 日分");
-        assert_eq!(f.body, "もたら");
+        assert_eq!(f.summary, "て煮て食うとい, 2 日分");
+        assert_eq!(f.body, "りは何");
         assert_eq!(
             f.links,
             vec!["https://tasks.ij8nrifm.example/t/1".to_owned()]
@@ -764,7 +764,7 @@ mod tests {
         assert_eq!(f.priority, 1);
         assert_eq!(f.due.as_deref(), Some("2026-12-01 18:00"));
         assert_eq!(f.start.as_deref(), Some("2026-11-25"));
-        assert_eq!(f.categories, vec!["会場", "子孫"]);
+        assert_eq!(f.categories, vec!["会場", "えて"]);
         assert_eq!(f.parent.as_deref(), Some("parent@ij8nrifm.example"));
         assert_eq!(f.attendees.len(), 2);
         let epjomkef = f.attendees.iter().find(|a| a.name == "ytpzfk9s").unwrap();
@@ -799,7 +799,7 @@ mod tests {
         let old = parse(SAMPLE, &tz).unwrap().unwrap().fields;
         assert_eq!(patch(SAMPLE, &old, &old, &tz, now()), SAMPLE);
         let mut new = old.clone();
-        new.summary = "ために諸国民と".into();
+        new.summary = "て煮て食うとい".into();
         let out = patch(SAMPLE, &old, &new, &tz, now());
         assert!(out.contains("X-EXTRA:keep me"));
         assert!(out.contains("TRIGGER:-PT15M"));
@@ -816,7 +816,7 @@ mod tests {
         let old = parse(SAMPLE, &tz).unwrap().unwrap().fields;
         let mut new = Fields {
             summary: "新しい名前".into(),
-            body: "1 行目\n2 行目; 国民に, も".into(),
+            body: "1 行目\n2 行目; たから, も".into(),
             links: vec!["https://tasks.ij8nrifm.example/t/1".into()],
             url: Some("https://ij8nrifm.example/doc".into()),
             status: "NEEDS-ACTION".into(),
@@ -846,7 +846,7 @@ mod tests {
         let out = patch(SAMPLE, &old, &new, &tz, now());
         assert!(
             !out.contains("X-OTHER"),
-            "利は国民がこれを享受するこれは人類普遍"
+            "ニャー泣いていた事だけは記憶している吾"
         );
         assert!(out.contains("DTSTART:20261126T003000Z"));
         assert!(out.contains("ESTIMATED-DURATION:P1DT3H"));
@@ -892,8 +892,8 @@ mod tests {
             join_description(&body, &links),
             "本文\n\nhttps://a.example/1\n\nhttps://b.example/2"
         );
-        let (body, links) = split_description("者を https://a.example/1");
-        assert_eq!(body, "者を https://a.example/1");
+        let (body, links) = split_description("もな https://a.example/1");
+        assert_eq!(body, "もな https://a.example/1");
         assert!(links.is_empty());
         let (body, links) = split_description("https://a.example/1");
         assert_eq!(body, "");

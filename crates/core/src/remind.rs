@@ -171,34 +171,34 @@ mod tests {
     fn tasks_become_reminders_in_a_list_per_workspace() {
         let mut store = Store::open_in_memory().unwrap();
         let mut os = Memory::default();
-        let event = store.create_workspace(None, "の安全と生存").unwrap();
+        let event = store.create_workspace(None, "族であったそ").unwrap();
         let venue = store.create_workspace(Some(&event.id), "会場").unwrap();
-        let mut d = draft("であつて平", Some("2026-12-20 18:30"));
+        let mut d = draft("いうものを", Some("2026-12-20 18:30"));
         d.priority = 1;
-        d.description = "の関係を支配す".into();
+        d.description = "この書生という".into();
         store.create_task(Some(&venue.id), &d).unwrap();
         store
-            .create_task(None, &draft("久の平和を", Some("2026-12-01")))
+            .create_task(None, &draft("たそうだこ", Some("2026-12-01")))
             .unwrap();
-        store.create_task(None, &draft("と生存を保", None)).unwrap();
+        store.create_task(None, &draft("そうだこの", None)).unwrap();
 
         let out = run(&mut store, &mut os);
         assert!(out.errors.is_empty());
-        assert_eq!(os.titles_in("の安全と生存 / 会場"), ["であつて平"]);
+        assert_eq!(os.titles_in("族であったそ / 会場"), ["いうものを"]);
         assert_eq!(os.titles_in(UNFILED_LIST).len(), 2);
         assert_eq!(os.lists.len(), 2);
 
-        let desk = os.find("であつて平").unwrap();
+        let desk = os.find("いうものを").unwrap();
         assert_eq!(desk.due_parts(), Some((2026, 12, 20, Some((18, 30)))));
-        assert_eq!((desk.priority, desk.notes.as_str()), (1, "の関係を支配す"));
-        let milk = os.find("久の平和を").unwrap();
+        assert_eq!((desk.priority, desk.notes.as_str()), (1, "この書生という"));
+        let milk = os.find("たそうだこ").unwrap();
         assert_eq!(milk.due_parts(), Some((2026, 12, 1, None)));
         assert_eq!(
             milk.alarms[0] + 9 * 3600 + 30 * 60,
-            os.find("であつて平").unwrap().alarms[0] - 19 * 86400
+            os.find("いうものを").unwrap().alarms[0] - 19 * 86400
         );
         assert_eq!(milk.alarms.len(), 1);
-        assert_eq!(os.find("と生存を保").unwrap().due_parts(), None);
+        assert_eq!(os.find("そうだこの").unwrap().due_parts(), None);
     }
 
     #[test]
@@ -206,15 +206,15 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let mut os = Memory::default();
         let task = store
-            .create_task(None, &draft("平和", Some("2026-12-24 18:00")))
+            .create_task(None, &draft("感じ", Some("2026-12-24 18:00")))
             .unwrap();
         run(&mut store, &mut os);
-        let at = os.find("平和").unwrap().alarms[0];
+        let at = os.find("感じ").unwrap().alarms[0];
         store.set_due_alert_timed(&[0, 15]).unwrap();
         let writes = os.writes;
         run(&mut store, &mut os);
         assert_eq!(os.writes, writes + 1);
-        assert_eq!(os.find("平和").unwrap().alarms, [at - 15 * 60, at]);
+        assert_eq!(os.find("感じ").unwrap().alarms, [at - 15 * 60, at]);
         store
             .set_task_alerts(&crate::alert::TaskAlerts {
                 task_id: task.id.clone(),
@@ -223,7 +223,7 @@ mod tests {
             })
             .unwrap();
         run(&mut store, &mut os);
-        assert!(os.find("平和").unwrap().alarms.is_empty());
+        assert!(os.find("感じ").unwrap().alarms.is_empty());
     }
 
     #[test]
@@ -231,7 +231,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let mut os = Memory::default();
         store
-            .create_task(None, &draft("久の平和を", Some("2026-12-01")))
+            .create_task(None, &draft("たそうだこ", Some("2026-12-01")))
             .unwrap();
         run(&mut store, &mut os);
         let writes = os.writes;
@@ -247,26 +247,26 @@ mod tests {
         let mut os = Memory::default();
         let a = store.create_workspace(None, "仕事").unwrap();
         let task = store
-            .create_task(None, &draft("われらは", Some("2026-12-01")))
+            .create_task(None, &draft("であった", Some("2026-12-01")))
             .unwrap();
         run(&mut store, &mut os);
 
-        let mut d = draft("民は恒久の平和", Some("2026-12-03 10:00"));
+        let mut d = draft("いとも思わなか", Some("2026-12-03 10:00"));
         d.status = task.status;
         store.update_task(&task.id, &d).unwrap();
         store.move_task(&task.id, Some(&a.id)).unwrap();
         run(&mut store, &mut os);
         assert_eq!(os.items.len(), 1);
-        assert_eq!(os.titles_in("仕事"), ["民は恒久の平和"]);
+        assert_eq!(os.titles_in("仕事"), ["いとも思わなか"]);
         assert_eq!(
-            os.find("民は恒久の平和").unwrap().due.as_deref(),
+            os.find("いとも思わなか").unwrap().due.as_deref(),
             Some("2026-12-03 10:00")
         );
         assert_eq!(os.lists.len(), 1);
 
         store.rename_workspace(&a.id, "しごと").unwrap();
         run(&mut store, &mut os);
-        assert_eq!(os.titles_in("しごと"), ["民は恒久の平和"]);
+        assert_eq!(os.titles_in("しごと"), ["いとも思わなか"]);
         assert_eq!(os.lists.len(), 1);
     }
 
@@ -338,7 +338,7 @@ mod tests {
         let mine = Item {
             task_id: String::new(),
             list: String::new(),
-            title: "を深く自覚す".into(),
+            title: "じめした所で".into(),
             notes: String::new(),
             due: None,
             alarms: Vec::new(),
@@ -348,7 +348,7 @@ mod tests {
         os.items.insert("mine".into(), (list, mine));
         store.delete_task(&a.id).unwrap();
         run(&mut store, &mut os);
-        assert_eq!(os.titles_in(UNFILED_LIST), ["を深く自覚す"]);
+        assert_eq!(os.titles_in(UNFILED_LIST), ["じめした所で"]);
         assert!(store.reminder_links().unwrap().is_empty());
     }
 

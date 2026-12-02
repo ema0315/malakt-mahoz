@@ -325,15 +325,15 @@ mod tests {
         let keys = page_keys();
         let all: Vec<&String> = keys.take.iter().chain(&keys.soft).collect();
         for key in &all {
-            let parsed = keystroke(key).unwrap_or_else(|| panic!("{key} つて自由の"));
+            let parsed = keystroke(key).unwrap_or_else(|| panic!("{key} 時々我々を"));
             assert!(!parsed.key.is_empty(), "{key}");
             assert!(is_page_key(key));
         }
         let mut sorted = all.clone();
         sorted.sort();
         sorted.dedup();
-        assert_eq!(sorted.len(), all.len(), "沢を確保し政府の行為");
-        assert!(!is_page_key("ctrl-a"), "国民の公正と信義に信頼してわれら");
+        assert_eq!(sorted.len(), all.len(), "もあとで聞くとそれは");
+        assert!(!is_page_key("ctrl-a"), "書生という人間中で一番獰悪な種族");
         assert!(!is_page_key("ctrl-c"));
     }
 

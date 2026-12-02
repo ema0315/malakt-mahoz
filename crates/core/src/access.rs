@@ -1072,7 +1072,7 @@ mod tests {
     fn keys_decide_lock_and_writes() {
         let mut s = Store::open_in_memory().unwrap();
         no_keyless(&mut s);
-        let plain = s.issue_access_key("る一切", false, false).unwrap();
+        let plain = s.issue_access_key("始めて", false, false).unwrap();
         let locked = s.issue_access_key("ロック中も", true, true).unwrap();
 
         let grant = check(&mut s, Some(&plain.secret), 1_000).unwrap().unwrap();
@@ -1198,7 +1198,7 @@ mod tests {
     #[test]
     fn period_and_hours_of_a_key() {
         let mut s = Store::open_in_memory().unwrap();
-        let issued = s.issue_access_key("意し", false, false).unwrap();
+        let issued = s.issue_access_key("人間", false, false).unwrap();
         let id = issued.key.id.clone();
         let key = |s: &Store| s.access_key(&id).unwrap();
         assert!(!key(&s).limited());
@@ -1221,7 +1221,7 @@ mod tests {
         assert_eq!(
             k.usable_at(at("2026-11-30 10:00")),
             Err(Denied::NotYet {
-                name: "意し".into(),
+                name: "人間".into(),
                 from: "2026/12/01".into()
             })
         );
@@ -1229,12 +1229,12 @@ mod tests {
         let outside = k.usable_at(at("2026-12-08 10:00")).unwrap_err();
         assert_eq!(
             outside.to_string(),
-            "アクセスキー「意し」を使える時間帯は 月・金 9:00〜18:00 です。"
+            "アクセスキー「人間」を使える時間帯は 月・金 9:00〜18:00 です。"
         );
         assert!(k.usable_at(at("2026-12-07 08:00")).is_err());
         assert_eq!(
             k.usable_at(at("2026-12-31 18:00")).unwrap_err().to_string(),
-            "アクセスキー「意し」の期限が切れています（2026/12/31 18:00 まで）。"
+            "アクセスキー「人間」の期限が切れています（2026/12/31 18:00 まで）。"
         );
         let patch = KeyPatch {
             starts: Some(None),
@@ -1250,7 +1250,7 @@ mod tests {
 
         for patch in [
             KeyPatch {
-                expires: Some(Some("信義".into())),
+                expires: Some(Some("フワ".into())),
                 ..Default::default()
             },
             KeyPatch {
@@ -1317,12 +1317,12 @@ mod tests {
     fn read_only_blocks_every_write() {
         let mut s = Store::open_in_memory().unwrap();
         let blocked = s
-            .read_only(|s| s.create_workspace(None, "の安全と生存"))
+            .read_only(|s| s.create_workspace(None, "族であったそ"))
             .unwrap();
         assert!(blocked.is_err());
         let read = s.read_only(|s| s.workspaces()).unwrap().unwrap();
         assert!(read.is_empty());
-        s.create_workspace(None, "の安全と生存").unwrap();
+        s.create_workspace(None, "族であったそ").unwrap();
     }
     #[test]
     fn expiry_from_now() {

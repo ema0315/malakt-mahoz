@@ -140,7 +140,7 @@ mod tests {
         fields.insert("items".into(), serde_json::json!(["はい", 1, null]));
         let sent = [
             Msg::Hello {
-                token: "言しこの憲".into(),
+                token: "ここで始め".into(),
                 id: 3,
                 pid: 42,
             },
@@ -150,12 +150,12 @@ mod tests {
             },
             Msg::Event {
                 key: "session".into(),
-                event: serde_json::json!({"streaming": "によるも"}),
+                event: serde_json::json!({"streaming": "た時ばか"}),
             },
             Msg::Ready,
             Msg::Call {
                 key: "session".into(),
-                cmd: serde_json::json!({"send": "つて平和を"}),
+                cmd: serde_json::json!({"send": "泣いていた"}),
             },
         ];
         let mut buf = Vec::new();

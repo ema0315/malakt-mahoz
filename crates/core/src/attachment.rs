@@ -203,7 +203,7 @@ mod tests {
             .create_task(
                 None,
                 &TaskDraft {
-                    title: "令及び詔勅を".into(),
+                    title: "だ無いどこで".into(),
                     ..Default::default()
                 },
             )
@@ -225,7 +225,7 @@ mod tests {
 
     #[test]
     fn names_are_reduced_to_a_safe_file_name() {
-        assert_eq!(clean_name("C:\\Users\\me\\の行為に.pdf"), "の行為に.pdf");
+        assert_eq!(clean_name("C:\\Users\\me\\だかフワ.pdf"), "だかフワ.pdf");
         assert_eq!(clean_name("../../etc/passwd"), "passwd");
         assert_eq!(clean_name(" メモ\u{0007}.txt "), "メモ.txt");
         assert_eq!(clean_name(".."), "file");
@@ -243,11 +243,11 @@ mod tests {
     #[test]
     fn add_list_read_and_delete() {
         let (mut s, task) = setup();
-        let text = "ける代。".repeat(1000).into_bytes();
+        let text = "うのは。".repeat(1000).into_bytes();
         let a = s
-            .add_attachment(&task.id, None, "dir/ける代.txt", &text)
+            .add_attachment(&task.id, None, "dir/うのは.txt", &text)
             .unwrap();
-        assert_eq!(a.name, "ける代.txt");
+        assert_eq!(a.name, "うのは.txt");
         assert_eq!(a.size, text.len() as u64);
         assert!(!a.is_image());
         let image = noise(4096);
@@ -270,7 +270,7 @@ mod tests {
     #[test]
     fn compressible_files_take_less_space() {
         let (mut s, task) = setup();
-        let text = "れを享受するこれ\n".repeat(20_000).into_bytes();
+        let text = "別段恐ろしいとも\n".repeat(20_000).into_bytes();
         s.add_attachment(&task.id, None, "log.txt", &text).unwrap();
         let stored = s.blob_bytes().unwrap();
         assert!(stored * 20 < text.len() as u64, "{stored} / {}", text.len());
@@ -353,7 +353,7 @@ mod tests {
             Err(Error::Invalid(_))
         ));
         assert!(matches!(
-            s.add_attachment("ない", None, "a.txt", b"x"),
+            s.add_attachment("に載", None, "a.txt", b"x"),
             Err(Error::NotFound(_))
         ));
     }
@@ -385,15 +385,15 @@ mod tests {
     #[test]
     fn export_and_import_carry_the_files() {
         let (mut s, task) = setup();
-        let text = "ける代。".repeat(500).into_bytes();
+        let text = "うのは。".repeat(500).into_bytes();
         let image = noise(30_000);
         let a = s
-            .add_attachment(&task.id, None, "ける代.txt", &text)
+            .add_attachment(&task.id, None, "うのは.txt", &text)
             .unwrap();
         let b = s
             .add_attachment(&task.id, None, "写真.png", &image)
             .unwrap();
-        s.add_attachment(&task.id, None, "よるもので.png", &image)
+        s.add_attachment(&task.id, None, "とも思わな.png", &image)
             .unwrap();
         let zip = exported(&s);
         let names: Vec<String> = {
@@ -483,7 +483,7 @@ mod tests {
         let mut bytes = half.clone();
         bytes.extend_from_slice(&half);
         let a = s
-            .add_attachment(&task.id, None, "信託.bin", &bytes)
+            .add_attachment(&task.id, None, "捕え.bin", &bytes)
             .unwrap();
         assert!(s.blob_bytes().unwrap() < bytes.len() as u64 * 9 / 10);
         assert_eq!(s.attachment_data(&a.id).unwrap(), bytes);
@@ -492,7 +492,7 @@ mod tests {
     #[test]
     fn 記録より大きく膨らむ中身は壊れているとして読まない() {
         let (mut s, task) = setup();
-        let text = "ける代。".repeat(1000).into_bytes();
+        let text = "うのは。".repeat(1000).into_bytes();
         let a = s.add_attachment(&task.id, None, "a.txt", &text).unwrap();
         s.conn
             .execute("UPDATE blobs SET size = size - 1", [])

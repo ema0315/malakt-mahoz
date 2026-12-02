@@ -37,7 +37,7 @@ fn wait(terminal: &Terminal, what: &str, ready: impl Fn(&malakt_term::Snapshot) 
         }
         assert!(
             started.elapsed() < Duration::from_secs(20),
-            "{what} も国政は国。画面:\n{}",
+            "{what} 捕えて煮て。画面:\n{}",
             snapshot.text()
         );
         std::thread::sleep(Duration::from_millis(20));
@@ -48,7 +48,7 @@ fn wait_exit(rx: &mpsc::Receiver<Event>) -> Option<i32> {
     loop {
         match rx
             .recv_timeout(Duration::from_secs(20))
-            .expect("ることを宣")
+            .expect("ったばかり")
         {
             Event::Exit(code) => return code,
             _ => continue,
@@ -157,13 +157,13 @@ mod unix {
     #[test]
     fn typed_keys_reach_the_program() {
         let (terminal, rx) = start(&shell("read line; echo \"got:$line\"; exit 0"));
-        terminal.input("つて平和を");
+        terminal.input("泣いていた");
         assert!(terminal.key(&Key {
             name: "enter",
             ..Default::default()
         }));
         assert_eq!(wait_exit(&rx), Some(0));
-        wait(&terminal, "got", |s| s.text().contains("got:つて平和を"));
+        wait(&terminal, "got", |s| s.text().contains("got:泣いていた"));
     }
 
     #[test]
@@ -173,10 +173,10 @@ mod unix {
         terminal.write(Vec::new());
         terminal.paste("");
         terminal.input("one\r");
-        wait(&terminal, "1 く自", |s| s.text().contains("got-one"));
+        wait(&terminal, "1 あっ", |s| s.text().contains("got-one"));
         terminal.input("");
         terminal.input("two\r");
-        wait(&terminal, "2 く自", |s| s.text().contains("again-two"));
+        wait(&terminal, "2 あっ", |s| s.text().contains("again-two"));
     }
 
     #[test]
@@ -184,12 +184,12 @@ mod unix {
         let (terminal, _rx) = start(&shell(
             "printf 'ab\\033[?25l'; read a; printf '\\033[?25hshown'; read b",
         ));
-        wait(&terminal, "動しわれらとわ", |s| {
+        wait(&terminal, "いた事だけは記", |s| {
             s.line(0) == "ab" && s.cursor.is_none()
         });
         assert_eq!(terminal.snapshot().input_at, Some((2, 0)));
         terminal.input("\r");
-        wait(&terminal, "る成果とわが", |s| {
+        wait(&terminal, "なかったただ", |s| {
             s.text().contains("shown") && s.cursor.is_some()
         });
         let shown = terminal.snapshot();
@@ -245,7 +245,7 @@ mod unix {
         ));
         let none = Key::default();
         assert!(!terminal.mouse(Button::Left, Action::Press, (2, 3), &none));
-        wait(&terminal, "にわたつて自由のもた", |_| {
+        wait(&terminal, "話であるしかしその当", |_| {
             terminal.mouse_mode()
         });
         assert!(terminal.mouse(Button::Left, Action::Press, (2, 3), &none));
@@ -326,7 +326,7 @@ mod unix {
         options.cols = 120;
         options
             .env
-            .push(("MALAKT_TASK_TITLE".into(), "たわ".into()));
+            .push(("MALAKT_TASK_TITLE".into(), "とい".into()));
         options.cwd = Some(dir.path().to_owned());
         let (terminal, rx) = start(&options);
         let name = dir
@@ -336,7 +336,7 @@ mod unix {
             .to_string_lossy()
             .to_string();
         wait(&terminal, "pwd", |s| s.text().contains(&name));
-        assert_eq!(terminal.snapshot().line(0), "たわ xterm-256color truecolor");
+        assert_eq!(terminal.snapshot().line(0), "とい xterm-256color truecolor");
         let started = Instant::now();
         loop {
             match rx.recv_timeout(Duration::from_secs(20)).unwrap() {
@@ -365,7 +365,7 @@ mod unix {
         while mark.exists() {
             assert!(
                 started.elapsed() < Duration::from_secs(20),
-                "理に基くものである"
+                "かりは何だかフワフ"
             );
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -381,7 +381,7 @@ mod events {
     fn next(rx: &mpsc::Receiver<Event>, wanted: impl Fn(&Event) -> bool) -> Event {
         let started = Instant::now();
         loop {
-            let event = rx.recv_timeout(Duration::from_secs(20)).expect("その権威");
+            let event = rx.recv_timeout(Duration::from_secs(20)).expect("間という");
             if wanted(&event) {
                 return event;
             }
@@ -392,12 +392,12 @@ mod events {
     #[test]
     fn a_bell_a_copy_and_a_restored_title_reach_the_app() {
         let (_terminal, rx) = start(&shell(
-            r"sleep 0.2; printf '\007'; printf '\033]52;c;5Zu95rCR\007'; printf '\033[22;0t\033]0;q7\007\033[23;0t'; sleep 5",
+            r"sleep 0.2; printf '\007'; printf '\033]52;c;44Gm44GE\007'; printf '\033[22;0t\033]0;q7\007\033[23;0t'; sleep 5",
         ));
         assert_eq!(next(&rx, |e| *e == Event::Bell), Event::Bell);
         assert_eq!(
             next(&rx, |e| matches!(e, Event::Copy(_))),
-            Event::Copy("国民".into())
+            Event::Copy("てい".into())
         );
         assert_eq!(
             next(&rx, |e| matches!(e, Event::Title(None))),
@@ -412,7 +412,7 @@ mod events {
         );
         options.cols = 120;
         let (terminal, _rx) = start(&options);
-        wait(&terminal, "権力", |s| {
+        wait(&terminal, "たし", |s| {
             let text: String = s.text().split_whitespace().collect();
             text.contains("]11;rgb:0f0f/1111/1515") && text.contains("[4;160;960t")
         });

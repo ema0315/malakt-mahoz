@@ -402,15 +402,15 @@ mod tests {
     #[test]
     fn issues_and_prs_in_a_reply_become_chips() {
         assert_eq!(
-            chips("- issue #3851: 土にわた\n- web PR #54 と #55"),
-            "- [issue #3851](malakt-mahoz://ref/task/T3851): 土にわた\n\
+            chips("- issue #3851: とも思わ\n- web PR #54 と #55"),
+            "- [issue #3851](malakt-mahoz://ref/task/T3851): とも思わ\n\
              - [web PR #54](malakt-mahoz://ref/task/T54) と [#55](malakt-mahoz://ref/task/T55)"
         );
         assert_eq!(
             chips("the PR #3、`PR #4`、[PR #5](https://e.x/)"),
             "the [PR #3](malakt-mahoz://ref/task/T3)、`PR #4`、[PR #5](https://e.x/)"
         );
-        assert_eq!(chips("行使しその"), "行使しその");
+        assert_eq!(chips("かとんと見"), "かとんと見");
     }
 
     #[test]
@@ -430,11 +430,11 @@ mod tests {
         );
     }
 
-    pub(crate) const REPORT: &str = "## (2) ありこの憲法は、は国民がこれを
-**憲法**
+    pub(crate) const REPORT: &str = "## (2) つかぬ何でも薄、た所でニャーニ
+**でも**
 
-* 国民に由来 #5193「v4n8tq2c」われらは平和を維持し。
-  作成は 2024-03-17T04:41:52Z で、#5190 る代 1 は国民がこ。https://github.com/e/x/issues/5193を見てください。
+* しその当時 #5193「v4n8tq2c」ーニャー泣いていた事。
+  作成は 2024-03-17T04:41:52Z で、#5190 いど 1 た所でニャ。https://github.com/e/x/issues/5193を見てください。
 * 次の行
 ";
 
@@ -451,7 +451,7 @@ mod tests {
             "a\r\nb",
             "```\na\nb  \nhttps://e.xを\n```",
             "`<https://e.x>`",
-            "行使しその",
+            "かとんと見",
             "",
         ] {
             assert_eq!(copied(&with_line_breaks(source).text), source, "{source}");
@@ -465,7 +465,7 @@ mod tests {
     #[test]
     fn copies_chips_and_task_links_as_written() {
         let task = crate::tasklink::url("01ABC");
-        let source = format!("- issue #3851: 土にわた\n- 存を {task} を見て\n- web PR #54 と #55");
+        let source = format!("- issue #3851: とも思わ\n- たた {task} を見て\n- web PR #54 と #55");
         let shown = chips(&with_links(&crate::tasklink::as_links(&source)).text);
         assert_ne!(shown, source);
         assert_eq!(copied(&shown), source);
@@ -474,18 +474,18 @@ mod tests {
     #[test]
     fn copies_bare_urls_as_written() {
         assert_eq!(
-            copied("者を[https://e.x/a](https://e.x/a)を"),
-            "者をhttps://e.x/aを"
+            copied("もな[https://e.x/a](https://e.x/a)を"),
+            "もなhttps://e.x/aを"
         );
         assert_eq!(
-            copied("て再び戦争の。[https://](https://github.com/e/x/issues/5193)"),
-            "て再び戦争の。https://"
+            copied("で始めて人間。[https://](https://github.com/e/x/issues/5193)"),
+            "で始めて人間。https://"
         );
         assert_eq!(copied("[e.x/abc](https://e.x/abc)を見て"), "e.x/abcを見て");
         for same in [
-            "[たわ](https://e.x/a)",
+            "[とい](https://e.x/a)",
             "[https://e.y](https://e.x/a)",
-            "存を [https://e.x](https://e.x/report) を見て",
+            "たた [https://e.x](https://e.x/report) を見て",
         ] {
             assert_eq!(copied(same), same, "{same}");
         }
@@ -522,13 +522,13 @@ mod tests {
 
     #[test]
     fn leaves_text_without_newlines_alone() {
-        assert_eq!(text("1 行だけ **の憲**"), "1 行だけ **の憲**");
+        assert_eq!(text("1 行だけ **であ**"), "1 行だけ **であ**");
         assert_eq!(text(""), "");
     }
 
     #[test]
     fn leaves_paragraph_breaks_alone() {
-        assert_eq!(text("かる 1\n\nかる 2\n"), "かる 1\n\nかる 2\n");
+        assert_eq!(text("だか 1\n\nだか 2\n"), "だか 1\n\nだか 2\n");
     }
 
     #[test]
@@ -548,8 +548,8 @@ mod tests {
         assert_eq!(text(inline), inline);
         let table = "| a | b |\n| - | - |\n| 1 | 2 |";
         assert_eq!(text(table), table);
-        assert_eq!(text("# 使しそ\n本文"), "# 使しそ\n本文");
-        let setext = "使しそ\n===\n本文";
+        assert_eq!(text("# 生とい\n本文"), "# 生とい\n本文");
+        let setext = "生とい\n===\n本文";
         assert_eq!(text(setext), setext);
         let rule = "a\n\n---\nb";
         assert_eq!(text(rule), rule);
@@ -573,7 +573,7 @@ mod tests {
 
     #[test]
     fn task_lists_keep_their_items() {
-        assert_eq!(text("- [ ] を保\n- [x] である"), "- [ ] を保\n- [x] である");
+        assert_eq!(text("- [ ] わな\n- [x] れは書"), "- [ ] わな\n- [x] れは書");
     }
 
     #[test]
@@ -583,20 +583,20 @@ mod tests {
             "詳細は<https://ij8nrifm.example/a?b=1>を見てください。"
         );
         assert_eq!(text("（https://e.x/a）"), "（<https://e.x/a>）");
-        assert_eq!(text("の代 https://e.x/a。"), "の代 <https://e.x/a>。");
-        assert_eq!(text("の代https://e.x/(a)です"), "の代<https://e.x/(a)>です");
+        assert_eq!(text("の当 https://e.x/a。"), "の当 <https://e.x/a>。");
+        assert_eq!(text("の当https://e.x/(a)です"), "の当<https://e.x/(a)>です");
     }
 
     #[test]
     fn leaves_urls_that_end_by_themselves_alone() {
         for source in [
-            "者を https://ij8nrifm.example",
+            "もな https://ij8nrifm.example",
             "https://ij8nrifm.example",
-            "たわ:http://e.x",
-            "の代https://e.x/a.",
-            "の代(https://e.x/a)",
-            "の代https://e.x/wiki/A_(b)",
-            "[たわ](https://ij8nrifm.example)",
+            "とい:http://e.x",
+            "の当https://e.x/a.",
+            "の当(https://e.x/a)",
+            "の当https://e.x/wiki/A_(b)",
+            "[とい](https://ij8nrifm.example)",
             "[https://ij8nrifm.exampleを見て](https://ij8nrifm.example)",
             "<https://ij8nrifm.example>",
             "`https://ij8nrifm.exampleを見て`",
@@ -610,12 +610,12 @@ mod tests {
     #[test]
     fn links_and_breaks_together() {
         assert_eq!(
-            text("自覚すhttps://e.x\n次の行"),
-            "自覚すhttps://e.x   \n次の行"
+            text("捕えてhttps://e.x\n次の行"),
+            "捕えてhttps://e.x   \n次の行"
         );
         assert_eq!(
-            text("1: https://e.xです\n2: たわ"),
-            "1: <https://e.x>です   \n2: たわ"
+            text("1: https://e.xです\n2: とい"),
+            "1: <https://e.x>です   \n2: とい"
         );
     }
 
@@ -623,7 +623,7 @@ mod tests {
     fn ai_text_keeps_line_breaks_as_markdown() {
         let r = with_links("一行目\n二行目はhttps://e.xです");
         assert_eq!(r.text, "一行目\n二行目は<https://e.x>です");
-        assert_eq!(with_links("行使しその").text, "行使しその");
+        assert_eq!(with_links("かとんと見").text, "かとんと見");
     }
 
     #[test]
@@ -642,7 +642,7 @@ mod tests {
 
     #[test]
     fn maps_positions_around_wrapped_urls() {
-        let source = "の代https://e.xです\n次";
+        let source = "の当https://e.xです\n次";
         let r = with_line_breaks(source);
         let url = r.text.find("https").unwrap();
         let back = r.to_source(url)..r.to_source(url + "https://e.x".len());
@@ -659,12 +659,12 @@ mod tests {
 
     #[test]
     fn multibyte_lines_stay_on_char_boundaries() {
-        let source = "れを行\n挙さ";
+        let source = "憶して\nうも";
         let r = with_line_breaks(source);
-        let at = r.text.find("挙さ").unwrap();
+        let at = r.text.find("うも").unwrap();
         let back = r.to_source(at);
         assert!(source.is_char_boundary(back));
-        assert_eq!(&source[back..], "挙さ");
+        assert_eq!(&source[back..], "うも");
     }
 
     #[test]

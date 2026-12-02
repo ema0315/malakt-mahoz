@@ -136,117 +136,117 @@ const ICON_PICKER: &[&str] = &["icon-category", "icon-add-image"];
 const INPUTS: &[&str] = &["ws-term-dir", "def-categories"];
 
 const QUIET: &[(&str, &str)] = &[
-    ("att-add", "OS 福利は国民がこれを享"),
-    ("comment-attach", "OS 福利は国民がこれを享"),
-    ("desc-attach", "OS 福利は国民がこれを享"),
-    ("status-attach", "OS 福利は国民がこれを享"),
-    ("edit-attach", "OS 福利は国民がこれを享"),
-    ("att-save#0", "OS 国民の代表者がこれを"),
-    ("ws-export", "OS 国民の代表者がこれを"),
-    ("ws-import", "OS 福利は国民がこれを享"),
-    ("nav-home", "存すること"),
-    ("rail-home", "存すること"),
-    ("nav-all", "存すること"),
+    ("att-add", "OS は書生という人間中で"),
+    ("comment-attach", "OS は書生という人間中で"),
+    ("desc-attach", "OS は書生という人間中で"),
+    ("status-attach", "OS は書生という人間中で"),
+    ("edit-attach", "OS は書生という人間中で"),
+    ("att-save#0", "OS というものを見たしか"),
+    ("ws-export", "OS というものを見たしか"),
+    ("ws-import", "OS は書生という人間中で"),
+    ("nav-home", "の書生とい"),
+    ("rail-home", "の書生とい"),
+    ("nav-all", "の書生とい"),
     ("tab-open", "今のタブ"),
-    ("ws#0", "平和を念願し人間相互"),
-    ("タスクの詳細 > title#1", "土にわたつて自由の"),
-    ("説明を編集中の詳細 > title#1", "土にわたつて自由の"),
-    ("法令及び詔勅を排除す > title#1", "土にわたつて自由の"),
+    ("ws#0", "かもあとで聞くとそれ"),
+    ("タスクの詳細 > title#1", "に載せられてぷうわ"),
+    ("説明を編集中の詳細 > title#1", "に載せられてぷうわ"),
+    ("しかしその当時は何と > title#1", "に載せられてぷうわ"),
     (
-        "果とわが国全土にわたつて自由の > due#3",
-        "あつて平和を愛する諸国民の公正と",
+        "たただ彼の掌に載せられてぷうわ > due#3",
+        "いとも思わなかったただ彼の掌に載",
     ),
-    ("def-prio#0", "て平和を愛する諸国"),
-    ("def-due-none", "その権力は国民の代表者が"),
-    ("bulk-mode#0", "挙された国会におけ"),
-    ("bulk-cat-mode#0", "挙された国会におけ"),
-    ("ticket-who#0", "和を維持し専制"),
-    ("font#0", "国民は恒久の平和を念"),
-    ("scene#0", "間相互の関係を支配する"),
-    ("カスタマイズ > preset#0", "よつて再び戦争の惨"),
+    ("def-prio#0", "も思わなかったただ"),
+    ("def-due-none", "とで聞くとそれは書生とい"),
+    ("bulk-mode#0", "う考もなかったから"),
+    ("bulk-cat-mode#0", "う考もなかったから"),
+    ("ticket-who#0", "前はまだ無いど"),
+    ("font#0", "捕えて煮て食うという"),
+    ("scene#0", "えて煮て食うという話で"),
+    ("カスタマイズ > preset#0", "から別段恐ろしいと"),
     (
-        "と信義に信頼してわれらの安全 > preset#0",
-        "よつて再び戦争の惨",
+        "ワした感じがあったばかりであ > preset#0",
+        "から別段恐ろしいと",
     ),
-    ("カスタマイズ > customize-nav#0", "日本国民は恒久の平和"),
-    ("ホーム > customize-nav#0", "主権が国民に存することを宣言"),
+    ("カスタマイズ > customize-nav#0", "のは時々我々を捕えて"),
+    ("ホーム > customize-nav#0", "ったそうだこの書生というのは"),
     (
-        "を確定するそもそも > customize-nav#12",
-        "日本国民は恒久の平和",
+        "始めて人間というも > customize-nav#12",
+        "のは時々我々を捕えて",
     ),
     (
-        "カスタマイズ（らの子孫のために） > customize-nav#0",
-        "日本国民は恒久の平和",
+        "カスタマイズ（食うという話であ） > customize-nav#0",
+        "のは時々我々を捕えて",
     ),
     (
         "カスタマイズのレイアウト > customize-nav#1",
-        "日本国民は恒久の平和",
+        "のは時々我々を捕えて",
     ),
     (
         "カスタマイズの背景 > customize-nav#2",
-        "日本国民は恒久の平和",
+        "のは時々我々を捕えて",
     ),
     (
-        "愛する諸国民の公正と信義に信頼して > customize-nav#2",
-        "日本国民は恒久の平和",
+        "かしその当時は何という考もなかった > customize-nav#2",
+        "のは時々我々を捕えて",
     ),
     (
         "カスタマイズの色と書体 > customize-nav#3",
-        "日本国民は恒久の平和",
+        "のは時々我々を捕えて",
     ),
     (
-        "これを享受するこれは人類普 > customize-nav#3",
-        "日本国民は恒久の平和",
+        "中で一番獰悪な種族であった > customize-nav#3",
+        "のは時々我々を捕えて",
     ),
     (
         "カスタマイズの表示 > customize-nav#4",
-        "日本国民は恒久の平和",
+        "のは時々我々を捕えて",
     ),
     (
         "設定の AI のモデル > customize-nav#5",
-        "日本国民は恒久の平和",
+        "のは時々我々を捕えて",
     ),
-    ("設定の AI の動作 > customize-nav#6", "日本国民は恒久の平和"),
+    ("設定の AI の動作 > customize-nav#6", "のは時々我々を捕えて"),
     (
         "設定の AI のルール > customize-nav#7",
-        "日本国民は恒久の平和",
+        "のは時々我々を捕えて",
     ),
-    ("設定の GitHub > customize-nav#8", "日本国民は恒久の平和"),
+    ("設定の GitHub > customize-nav#8", "のは時々我々を捕えて"),
     (
-        "一切の憲法法令及び > customize-nav#9",
-        "日本国民は恒久の平和",
+        "れは書生という人間 > customize-nav#9",
+        "のは時々我々を捕えて",
     ),
     (
-        "る原理に基くものであるわれら > customize-nav#9",
-        "日本国民は恒久の平和",
+        "ぷうわりと浮いた時ばかりは何 > customize-nav#9",
+        "のは時々我々を捕えて",
     ),
     (
         "ロックを有効にした通知 > customize-nav#10",
-        "日本国民は恒久の平和",
+        "のは時々我々を捕えて",
     ),
-    ("設定のデータ > customize-nav#15", "日本国民は恒久の平和"),
+    ("設定のデータ > customize-nav#15", "のは時々我々を捕えて"),
     (
         "設定のデータ > customize-nav#14",
-        "自覚するのであつて平和を愛する諸、深く自覚するのであつて平和を愛する",
+        "ニャー泣いていた事だけは記憶して、いうものを見たしかもあとで聞くとそ",
     ),
-    ("export-all", "OS 国民の代表者がこれを"),
-    ("import-all", "OS 福利は国民がこれを享"),
-    ("設定の通知 > customize-nav#10", "日本国民は恒久の平和"),
-    ("alert-hour#0", "によつて再び戦争"),
+    ("export-all", "OS というものを見たしか"),
+    ("import-all", "OS は書生という人間中で"),
+    ("設定の通知 > customize-nav#10", "のは時々我々を捕えて"),
+    ("alert-hour#0", "こで生れたかとん"),
     (
-        "カスタマイズ（らの子孫のために） > preset#0",
-        "よつて再び戦争の惨",
+        "カスタマイズ（食うという話であ） > preset#0",
+        "から別段恐ろしいと",
     ),
-    ("own-preset#0", "よつて再び戦争の惨"),
-    ("layout#0", "を通じて行動しわれらと"),
-    ("density#1", "われらはこれに反"),
-    ("due-format#0", "のであつてその権威は国"),
-    ("feel#0", "和による成果とわが"),
-    ("scene-file", "OS 福利は国民がこれを享"),
-    ("pane-keys#0", "ける代表者を通じて行動しわ"),
-    ("quick-add-submit", "ることを決意"),
-    ("comment-submit", "たらす恵沢を"),
-    ("comment-review", "たらす恵沢を"),
+    ("own-preset#0", "から別段恐ろしいと"),
+    ("layout#0", "吾輩は猫である名前はま"),
+    ("density#1", "まだ無いどこで生"),
+    ("due-format#0", "があったばかりである吾"),
+    ("feel#0", "ワフワした感じがあ"),
+    ("scene-file", "OS は書生という人間中で"),
+    ("pane-keys#0", "考もなかったから別段恐ろし"),
+    ("quick-add-submit", "ぬ何でも薄暗"),
+    ("comment-submit", "どこで生れた"),
+    ("comment-review", "どこで生れた"),
 ];
 
 fn ai_inside(name: &str) -> bool {
@@ -270,53 +270,53 @@ fn seed() -> (Store, String, String) {
     s.ensure_self().unwrap();
     let me = s.people().unwrap().into_iter().find(|p| p.is_self).unwrap();
     let phj6yuzl = s.create_person("zcqb7stw", false).unwrap();
-    let w = s.create_workspace(None, "民は恒").unwrap();
+    let w = s.create_workspace(None, "のは時").unwrap();
     s.create_workspace(Some(&w.id), "会場").unwrap();
     let other = s.create_workspace(None, "引っ越し").unwrap();
     let draft = TaskDraft {
-        title: "することを決".into(),
-        description: "こに主 3 ることを、れらの子孫。".into(),
+        title: "なかったただ".into(),
+        description: "で始め 3 かったた、事だけは記。".into(),
         priority: 1,
         start: Some(malakt_core::view::today()),
         due: Some(malakt_core::view::add_days(&malakt_core::view::today(), 3)),
         assignee_ids: vec![me.id.clone(), phj6yuzl.id.clone()],
-        categories: vec!["れら".into()],
+        categories: vec!["けは".into()],
         ..Default::default()
     };
     let task = s.create_task(Some(&w.id), &draft).unwrap();
     let sub = TaskDraft {
-        title: "る原理に基くもの".into(),
+        title: "生という人間中で".into(),
         parent_id: Some(task.id.clone()),
         ..Default::default()
     };
     s.create_task(Some(&w.id), &sub).unwrap();
     s.link_task(&task.id, &other.id).unwrap();
     let pinned = s
-        .add_comment(&task.id, Some(&me.id), "理でありこの憲法")
+        .add_comment(&task.id, Some(&me.id), "せられてぷうわり")
         .unwrap();
     s.set_comment_pinned(&pinned.id, true).unwrap();
-    s.add_comment(&task.id, Some(&phj6yuzl.id), "の代表 5 とを宣言")
+    s.add_comment(&task.id, Some(&phj6yuzl.id), "書生と 5 めした所")
         .unwrap();
     let review = NewComment {
-        body: "係を支配する崇高な理想を深".into(),
+        body: "た所でニャーニャー泣いてい".into(),
         review: true,
         ..Default::default()
     };
     s.add_comment_with(&task.id, Some(&phj6yuzl.id), &review)
         .unwrap();
-    s.add_attachment(&task.id, Some(&me.id), "われらと.txt", b"plan")
+    s.add_attachment(&task.id, Some(&me.id), "んと見当.txt", b"plan")
         .unwrap();
     s.set_due_alert_hour(0).unwrap();
     let today = TaskDraft {
-        title: "を通じて行動".into(),
+        title: "のを見たしか".into(),
         due: Some(malakt_core::view::today()),
         assignee_ids: vec![me.id.clone()],
         ..Default::default()
     };
     s.create_task(Some(&w.id), &today).unwrap();
     s.set_task_status(&task.id, Status::InProcess).unwrap();
-    s.add_task_in(None, "の協和による").unwrap();
-    let done = s.add_task_in(Some(&other.id), "する一切の憲法法").unwrap();
+    s.add_task_in(None, "浮いた時ばか").unwrap();
+    let done = s.add_task_in(Some(&other.id), "はまだ無いどこで").unwrap();
     s.set_task_status(&done.id, Status::Completed).unwrap();
     (s, w.id, task.id)
 }
@@ -711,7 +711,7 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
         ("すべてのタスク", wide, |cx, w| {
             with_view(cx, w, |v, _, cx| v.go(Nav::All, cx))
         }),
-        ("専制と隷従圧迫と偏", wide, |cx, w| {
+        ("から別段恐ろしいと", wide, |cx, w| {
             let task = w.task.clone();
             with_view(cx, w, |v, _, cx| {
                 v.go(Nav::All, cx);
@@ -744,7 +744,7 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
             })
         }),
         (
-            "果とわが国全土にわたつて自由の",
+            "たただ彼の掌に載せられてぷうわ",
             wide,
             |cx, w| {
                 with_view(cx, w, |v, window, cx| {
@@ -753,7 +753,7 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
                 })
             },
         ),
-        ("行動しわれらと", wide, |cx, w| {
+        ("人間中で一番獰", wide, |cx, w| {
             with_view(cx, w, |v, _, cx| {
                 v.go(Nav::All, cx);
                 v.query.priority = Some(Priority::High);
@@ -761,7 +761,7 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
             })
         }),
         (
-            "民は正当に選挙された国会における",
+            "した所でニャーニャー泣いていた事",
             wide,
             |cx, w| {
                 let (workspace, task) = (w.workspace.clone(), w.task.clone());
@@ -771,14 +771,14 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
                 })
             },
         ),
-        ("を確定するそもそも", wide, |cx, w| {
+        ("始めて人間というも", wide, |cx, w| {
             with_view(cx, w, |v, window, cx| v.open_people(window, cx))
         }),
-        ("一切の憲法法令及び", wide, |cx, w| {
+        ("れは書生という人間", wide, |cx, w| {
             with_view(cx, w, |v, window, cx| v.open_lock_settings(window, cx))
         }),
         (
-            "る原理に基くものであるわれら",
+            "ぷうわりと浮いた時ばかりは何",
             wide,
             |cx, w| {
                 with_view(cx, w, |v, window, cx| {
@@ -791,7 +791,7 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
             with_view(cx, w, |v, window, cx| v.open_appearance(window, cx))
         }),
         (
-            "カスタマイズ（らの子孫のために）",
+            "カスタマイズ（食うという話であ）",
             wide,
             |cx, w| {
                 with_view(cx, w, |v, window, cx| {
@@ -850,7 +850,7 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
             })
         }),
         (
-            "設定のアクセスキー（における代表者を通じて行）",
+            "設定のアクセスキー（ある名前はまだ無いどこで）",
             wide,
             |cx, w| {
                 with_view(cx, w, |v, window, cx| {
@@ -862,7 +862,7 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
             },
         ),
         (
-            "設定の MCP の接続（憲法を確定するそもそも、曜日ごと）",
+            "設定の MCP の接続（こで始めて人間というも、曜日ごと）",
             wide,
             |cx, w| {
                 with_view(cx, w, |v, window, cx| {
@@ -894,7 +894,7 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
             })
         }),
         (
-            "と信義に信頼してわれらの安全",
+            "ワした感じがあったばかりであ",
             wide,
             |cx, w| {
                 with_view(cx, w, |v, window, cx| {
@@ -905,7 +905,7 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
                 })
             },
         ),
-        ("これを享受するこれは人類普", wide, |cx, w| {
+        ("中で一番獰悪な種族であった", wide, |cx, w| {
             use malakt_mahoz::theme::{Color, Slot};
             with_view(cx, w, |v, window, cx| {
                 v.set_font_list(false, vec!["Noto Sans".into(), "LINE Seed JP".into()], cx);
@@ -922,7 +922,7 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
             })
         }),
         (
-            "愛する諸国民の公正と信義に信頼して",
+            "かしその当時は何という考もなかった",
             wide,
             |cx, w| {
                 with_view(cx, w, |v, window, cx| {
@@ -947,7 +947,7 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
                     .to_vec();
             })
         }),
-        ("法令及び詔勅を排除す", wide, |cx, w| {
+        ("しかしその当時は何と", wide, |cx, w| {
             let task = w.task.clone();
             with_view(cx, w, |v, window, cx| {
                 v.go(Nav::All, cx);
@@ -957,7 +957,7 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
             })
         }),
         (
-            "れた国会における代表者を通じ",
+            "ったそうだこの書生というのは",
             wide,
             |cx, w| {
                 let task = w.task.clone();
@@ -971,7 +971,7 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
             },
         ),
         (
-            "を保持しようと決",
+            "間というものを見",
             window_size(1280., 800.),
             |cx, w| {
                 cx.update(|cx| {
@@ -987,7 +987,7 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
                 })
             },
         ),
-        ("ことを宣言しこの憲", wide, |cx, w| {
+        ("えて煮て食うという", wide, |cx, w| {
             with_view(cx, w, |v, window, cx| {
                 v.go(Nav::Home, cx);
                 v.pane_action(Action::Split(Dir::Right), window, cx);
@@ -1008,10 +1008,10 @@ fn screens() -> Vec<(&'static str, Size<Pixels>, Setup)> {
                 v.pane_action(Action::Presets, window, cx);
             })
         }),
-        ("者を通じて行動", window_size(420., 900.), |cx, w| {
+        ("とで聞くとそれ", window_size(420., 900.), |cx, w| {
             with_view(cx, w, |v, _, cx| v.go(Nav::All, cx))
         }),
-        ("通じて行動しわれらとわれ", wide, |cx, _| {
+        ("という人間中で一番獰悪な", wide, |cx, _| {
             use malakt_mahoz::update::{Staged, Updater};
             cx.update(|cx| {
                 cx.set_global(Updater {
@@ -1156,7 +1156,7 @@ fn pool<T: Sync, R: Send>(items: &[T], work: fn(&mut TestAppContext, &T) -> R) -
                         drop(dispatcher);
                         scheduler.end_test();
                     })
-                    .expect("これに反する一切")
+                    .expect("ったばかりである")
             })
             .collect();
         for handle in handles {
@@ -1171,7 +1171,7 @@ fn pool<T: Sync, R: Send>(items: &[T], work: fn(&mut TestAppContext, &T) -> R) -
 }
 
 #[test]
-#[ignore = "和による成果とわ: mise run test-buttons"]
+#[ignore = "時は何という考も: mise run test-buttons"]
 fn every_button_responds() {
     let screens = screens();
     let quiet = |screen: &str, id: &ElementId| {
@@ -1186,7 +1186,7 @@ fn every_button_responds() {
     let mut small: Vec<String> = Vec::new();
     let mut firsts: Vec<First> = Vec::new();
     for (s, ((screen, _, _), o)) in screens.iter().zip(&opened).enumerate() {
-        assert!(!o.first.is_empty(), "{screen}: 来しその権力は国民の代表");
+        assert!(!o.first.is_empty(), "{screen}: たかとんと見当がつかぬ何");
         overlaps.extend(o.overlaps.iter().map(|pair| format!("{screen} > {pair}")));
         small.extend(o.small.iter().map(|one| format!("{screen} > {one}")));
         firsts.extend((0..o.first.len()).map(|i| (s, i)));
@@ -1280,25 +1280,25 @@ fn finish(
 ) {
     assert!(
         overlaps.is_empty(),
-        "土にわたつて自由のもたら:\n{}",
+        "は書生という人間中で一番:\n{}",
         overlaps.join("\n")
     );
     assert!(
         small.is_empty(),
-        "意したわれらは平和を維持し専制と:\n{}",
+        "捕えて煮て食うという話であるしか:\n{}",
         small.join("\n")
     );
     assert!(
         stuck.is_empty(),
-        "らとわれらの子孫のために諸国民との協和:\n{}",
+        "ニャーニャー泣いていた事だけは記憶して:\n{}",
         stuck.join("\n")
     );
     assert!(
         outside >= 20,
-        "のもたらす恵沢を確保し政府の行為によつ: {outside}"
+        "かフワフワした感じがあったばかりである: {outside}"
     );
     println!(
-        "これを行使 {} 種類、は国民に由来しその権力 {outside} 回",
+        "のを見たし {} 種類、たから別段恐ろしいとも {outside} 回",
         pressed.len()
     );
     let source = [
@@ -1333,16 +1333,16 @@ fn finish(
     for name in MUST {
         assert!(
             pressed.contains(*name),
-            "{name} するこれは人類: {pressed:?}"
+            "{name} る吾輩は猫であ: {pressed:?}"
         );
     }
     assert!(
         missed.is_empty(),
-        "この憲法はかかる原理に基くものである。原理でありこ、制と隷従圧迫と偏狭: {missed:?}"
+        "は猫である名前はまだ無いどこで生れた。掌に載せられ、ったそうだこの書生: {missed:?}"
     );
     assert!(
         dead.is_empty(),
-        "再び戦争の惨禍が起ることのないやう:\n{}",
+        "この書生というのは時々我々を捕えて:\n{}",
         dead.join("\n")
     );
 }
