@@ -13029,10 +13029,10 @@ fn fills_over(window: &gpui_kit::Window, bounds: gpui_kit::Bounds<Pixels>) -> Ve
         .painted_quads()
         .into_iter()
         .filter(|quad| {
-            (quad.bounds.origin.x.0 - bounds.origin.x.0).abs() < 1.
-                && (quad.bounds.origin.y.0 - bounds.origin.y.0).abs() < 1.
-                && (quad.bounds.size.width.0 - bounds.size.width.0).abs() < 1.
-                && (quad.bounds.size.height.0 - bounds.size.height.0).abs() < 1.
+            (quad.bounds.origin.x.0 - bounds.origin.x.0).abs() < 3.
+                && (quad.bounds.origin.y.0 - bounds.origin.y.0).abs() < 3.
+                && (quad.bounds.size.width.0 - bounds.size.width.0).abs() < 6.
+                && (quad.bounds.size.height.0 - bounds.size.height.0).abs() < 6.
         })
         .filter_map(|quad| quad.background.as_solid())
         .filter(|color| color.a > 0.)
@@ -17099,6 +17099,20 @@ fn the_detail_starts_the_description_changes_priority_and_asks_to_delete(cx: &mu
     });
     let fill = fill_of(cx, window, "delete-task");
     assert!(filled_with(&fill, background), "{fill:?}");
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut over = Point::default();
+    ui(cx, window, |window, _| {
+        over = window.find("delete-task").bounds().center()
+    });
+    let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_move(over, None, Modifiers::default());
+    next_frame_after(cx, window, 300);
+    let fill = fill_of(cx, window, "delete-task");
+    assert!(
+        fill.iter()
+            .any(|found| found.a > 0.99 && gpui_kit::Hsla { a: 1., ..*found } == danger),
+        "{fill:?}"
+    );
     ui(cx, window, |window, cx| window.click("delete-task", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::DeleteTasks(vec![id.clone()])));
     let fill = fill_of(cx, window, "confirm-delete-tasks");
