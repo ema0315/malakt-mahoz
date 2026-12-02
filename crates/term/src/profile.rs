@@ -235,4 +235,17 @@ mod tests {
         assert_eq!(start_dir(Some(&dir.path().join("gone"))), None);
         assert_eq!(start_dir(None), None);
     }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn this_system_starts_with_the_login_shell() {
+        let all = detect();
+        let login = std::env::var("SHELL")
+            .ok()
+            .filter(|shell| Path::new(shell).is_file())
+            .unwrap_or_else(|| "/bin/sh".into());
+        assert_eq!(all[0].program, login);
+        assert_eq!(all[0].kind, Kind::Shell);
+        assert!(all.iter().all(|p| Path::new(&p.program).is_file()));
+    }
 }

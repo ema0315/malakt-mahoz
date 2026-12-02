@@ -282,4 +282,101 @@ mod tests {
         assert_eq!(paste("a\r\nb\nc", false), b"a\rb\rc".to_vec());
         assert_eq!(paste("x\x1b[201~y", true), b"\x1b[200~xy\x1b[201~".to_vec());
     }
+
+    #[test]
+    fn every_named_key_has_its_sequence() {
+        let table: [(&str, &[u8]); 24] = [
+            ("tab", b"\t"),
+            ("escape", b"\x1b"),
+            ("up", b"\x1b[A"),
+            ("down", b"\x1b[B"),
+            ("right", b"\x1b[C"),
+            ("left", b"\x1b[D"),
+            ("home", b"\x1b[H"),
+            ("end", b"\x1b[F"),
+            ("insert", b"\x1b[2~"),
+            ("delete", b"\x1b[3~"),
+            ("pageup", b"\x1b[5~"),
+            ("pagedown", b"\x1b[6~"),
+            ("f1", b"\x1bOP"),
+            ("f2", b"\x1bOQ"),
+            ("f3", b"\x1bOR"),
+            ("f4", b"\x1bOS"),
+            ("f5", b"\x1b[15~"),
+            ("f6", b"\x1b[17~"),
+            ("f7", b"\x1b[18~"),
+            ("f8", b"\x1b[19~"),
+            ("f9", b"\x1b[20~"),
+            ("f10", b"\x1b[21~"),
+            ("f11", b"\x1b[23~"),
+            ("f12", b"\x1b[24~"),
+        ];
+        for (name, bytes) in table {
+            assert_eq!(encode(&key(name), false), Some(bytes.to_vec()), "{name}");
+        }
+        let alt = |name| Key {
+            alt: true,
+            ..key(name)
+        };
+        assert_eq!(encode(&alt("tab"), false), Some(b"\x1b\t".to_vec()));
+        assert_eq!(encode(&alt("escape"), false), Some(b"\x1b\x1b".to_vec()));
+        assert_eq!(encode(&alt("enter"), false), Some(b"\x1b\r".to_vec()));
+        assert_eq!(encode(&key("home"), true), Some(b"\x1bOH".to_vec()));
+        assert_eq!(encode(&alt("end"), true), Some(b"\x1b[1;3F".to_vec()));
+    }
+
+    #[test]
+    fn control_with_digits_and_symbols_gives_the_terminal_codes() {
+        let ctrl = |name| Key {
+            ctrl: true,
+            ..key(name)
+        };
+        let table: [(&str, u8); 13] = [
+            ("@", 0),
+            ("2", 0),
+            ("3", 0x1b),
+            ("\\", 0x1c),
+            ("4", 0x1c),
+            ("]", 0x1d),
+            ("5", 0x1d),
+            ("^", 0x1e),
+            ("6", 0x1e),
+            ("_", 0x1f),
+            ("/", 0x1f),
+            ("7", 0x1f),
+            ("8", 0x7f),
+        ];
+        for (name, code) in table {
+            assert_eq!(encode(&ctrl(name), false), Some(vec![code]), "{name}");
+        }
+        assert_eq!(encode(&ctrl("A"), false), Some(vec![1]));
+        let alt_shift = Key {
+            alt: true,
+            shift: true,
+            ..key("x")
+        };
+        assert_eq!(encode(&alt_shift, false), Some(b"\x1bX".to_vec()));
+    }
+
+    #[test]
+    fn every_mouse_button_has_its_code() {
+        let none = Key::default();
+        let code = |button| mouse(button, Action::Press, (0, 0), &none, true).unwrap();
+        assert_eq!(code(Button::Left), b"\x1b[<0;1;1M".to_vec());
+        assert_eq!(code(Button::Middle), b"\x1b[<1;1;1M".to_vec());
+        assert_eq!(code(Button::Right), b"\x1b[<2;1;1M".to_vec());
+        assert_eq!(code(Button::None), b"\x1b[<3;1;1M".to_vec());
+        assert_eq!(code(Button::WheelUp), b"\x1b[<64;1;1M".to_vec());
+        assert_eq!(code(Button::WheelDown), b"\x1b[<65;1;1M".to_vec());
+        let all = Key {
+            shift: true,
+            alt: true,
+            ctrl: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            mouse(Button::Middle, Action::Move, (4, 2), &all, true),
+            Some(b"\x1b[<61;5;3M".to_vec())
+        );
+    }
 }
