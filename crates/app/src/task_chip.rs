@@ -132,15 +132,11 @@ impl MarkdownPlugin for TaskChip {
                     gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx)
                 })
                 .on_click(move |_, window, cx| {
-                    crate::in_main(
-                        main.as_ref(),
-                        window,
-                        cx,
-                        |main, window, cx| match &linked {
-                            Linked::Task(id) => main.open_panel(id, window, cx),
-                            Linked::Comment(id) => main.open_comment(id, window, cx),
-                        },
-                    );
+                    let op = match &linked {
+                        Linked::Task(id) => crate::MainOp::OpenTask(id.clone()),
+                        Linked::Comment(id) => crate::MainOp::OpenComment(id.clone()),
+                    };
+                    crate::in_main(main.as_ref(), op, window, cx);
                 })
                 .test_support(),
         ))

@@ -28,7 +28,7 @@ use crate::render::{app_icon, file_icon, remove_x, workspace_icon};
 use crate::scroll::{self, Menus};
 use crate::shadow::{Elevate, Elevation};
 use crate::shell_keys;
-use crate::state::{DropTarget, MainView, Nav};
+use crate::state::{DropTarget, MainView};
 use crate::term::{self, TermPane};
 use crate::{ClearShell, CloseChats, StopAi};
 use malakt_core::bots::AiBot;
@@ -2028,9 +2028,8 @@ impl AiPane {
     }
 
     fn open_task(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        crate::in_main(self.main.as_ref(), window, cx, |main, window, cx| {
-            main.open_panel(id, window, cx)
-        });
+        let op = crate::MainOp::OpenTask(id.to_owned());
+        crate::in_main(self.main.as_ref(), op, window, cx);
     }
 
     fn run_title(run_kind: ai::RunKind, tasks: &[(String, SharedString)]) -> String {
@@ -3531,11 +3530,12 @@ impl AiPane {
                     let _ = session.update(cx, |s, cx| s.ref_gone(kind, &name, cx));
                     return;
                 }
-                crate::in_main(main.as_ref(), window, cx, |main, window, cx| match kind {
-                    RefKind::Task => main.open_panel(&id, window, cx),
-                    RefKind::Workspace => main.go(Nav::Workspace(id.clone()), cx),
-                    RefKind::Comment => main.open_comment(&id, window, cx),
-                });
+                let op = match kind {
+                    RefKind::Task => crate::MainOp::OpenTask(id.clone()),
+                    RefKind::Workspace => crate::MainOp::OpenWorkspace(id.clone()),
+                    RefKind::Comment => crate::MainOp::OpenComment(id.clone()),
+                };
+                crate::in_main(main.as_ref(), op, window, cx);
             })
             .test_support()
             .into_any_element()
@@ -4050,9 +4050,12 @@ impl AiPane {
                                 session.update(cx, |s, cx| s.ref_gone(RefKind::Task, &name, cx));
                             return;
                         }
-                        crate::in_main(main.as_ref(), window, cx, |main, window, cx| {
-                            main.open_panel(&id, window, cx)
-                        });
+                        crate::in_main(
+                            main.as_ref(),
+                            crate::MainOp::OpenTask(id.clone()),
+                            window,
+                            cx,
+                        );
                     })
                     .test_support()
                     .into_any_element()

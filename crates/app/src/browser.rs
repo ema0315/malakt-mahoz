@@ -2255,19 +2255,15 @@ fn link_pressed(
     }
     if let Some(id) = malakt_core::attachmentlink::id_of(url) {
         if matches!(button, MouseButton::Left | MouseButton::Middle) {
-            let id = id.to_owned();
-            crate::in_main(None, window, cx, |main, window, cx| {
-                main.view_attachment(&id, window, cx)
-            });
+            let op = crate::MainOp::ViewAttachment(id.to_owned());
+            crate::in_main(None, op, window, cx);
         }
         return;
     }
     if let Some(id) = malakt_core::commentlink::id_of(url) {
         if matches!(button, MouseButton::Left | MouseButton::Middle) {
-            let id = id.to_owned();
-            crate::in_main(None, window, cx, |main, window, cx| {
-                main.open_comment(&id, window, cx)
-            });
+            let op = crate::MainOp::OpenComment(id.to_owned());
+            crate::in_main(None, op, window, cx);
         }
         return;
     }
@@ -2339,8 +2335,10 @@ pub fn open(url: &str, window: &mut Window, cx: &mut App) {
 }
 
 pub fn open_for(url: &str, task: Option<&str>, window: &mut Window, cx: &mut App) {
-    let opened = term::shared(cx).update(cx, |terms, cx| terms.open_page_for(url, task, cx));
-    if opened.is_some() {
+    let terms = term::shared(cx);
+    let sent = terms.read(cx).is_mirror() && crate::db::shared(cx).read(cx).unlocked;
+    let opened = terms.update(cx, |terms, cx| terms.open_page_for(url, task, cx));
+    if opened.is_some() || sent {
         crate::ai_tools::reveal_shell(window, cx);
     }
 }
