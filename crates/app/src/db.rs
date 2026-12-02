@@ -396,6 +396,28 @@ mod tests {
     use super::{Db, OPEN_MARK_EVERY};
     use malakt_core::{lock, Store};
 
+    #[gpui_kit::test]
+    fn a_change_from_another_process_is_picked_up_within_two_seconds(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        cx.update(|cx| crate::init(Store::open(&path).unwrap(), cx));
+        cx.update(super::watch);
+        cx.run_until_parked();
+        let notified = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = notified.clone();
+        let _watch =
+            cx.update(|cx| cx.observe(&super::shared(cx), move |_, _| count.set(count.get() + 1)));
+        let mut outside = Store::open(&path).unwrap();
+        crate::on_top::ask(&mut outside, crate::on_top::Kind::Pomodoro, true).unwrap();
+        cx.update(|cx| assert!(!crate::on_top::saved(crate::on_top::Kind::Pomodoro, cx)));
+        cx.executor().advance_clock(super::WATCH_EVERY);
+        cx.run_until_parked();
+        assert!(notified.get() > 0);
+        cx.update(|cx| assert!(crate::on_top::saved(crate::on_top::Kind::Pomodoro, cx)));
+    }
+
     #[test]
     fn the_open_mark_follows_the_lock() {
         let dir = tempfile::tempdir().unwrap();
