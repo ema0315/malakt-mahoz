@@ -2783,14 +2783,11 @@ impl MainView {
                         .children(window_controls(HEADER_HEIGHT, floating, window, cx)),
                 );
         }
-        let hosted = self.hosted.as_ref().map(|pane| pane.read(cx).mode);
         let (title, icon) = match (&self.hosted, self.focused_child()) {
             (Some(pane), _) => (pane.read(cx).window_label(cx).unwrap_or_default(), None),
             (None, Some(child)) => child.read(cx).header_title(cx),
             (None, None) => self.header_title(cx),
         };
-        let splits = matches!(hosted, None | Some(PaneMode::ChatWindow));
-        let toggles_ai = hosted != Some(PaneMode::ChatWindow);
         let is_main = crate::session::main_window(cx) == Some(window.window_handle());
         let unread = self.unread_notices;
         let update_ready = crate::update::ready_version(cx);
@@ -2802,24 +2799,8 @@ impl MainView {
                 .gap_2()
                 .pl_2()
                 .when(cfg!(target_os = "macos"), |d| d.pl(px(84.)))
-                .when(hosted.is_some(), |d| d.pl_3())
-                .when(hosted.is_none(), |d| {
-                    d.child(
-                        div().occlude().child(feel::gloss(
-                            button("toggle-sidebar")
-                                .icon(app_icon("menu"))
-                                .ghost()
-                                .small()
-                                .tooltip("メニュー")
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.toggle_sidebar(wide, cx)
-                                    }),
-                                ),
-                        )),
-                    )
-                })
-                .when(wide && hosted.is_none(), |d| {
+                .child(div().occlude().child(self.sidebar_button(wide, cx)))
+                .when(wide, |d| {
                     d.child(
                         div()
                             .flex_none()
@@ -2858,32 +2839,24 @@ impl MainView {
                 .when(floating || controls.is_none(), |d| d.pr_2())
                 .occlude()
                 .child(self.theme_toggle(cx))
-                .when(splits, |d| {
-                    d.child(feel::gloss(
-                        button("pane-split")
-                            .icon(app_icon("columns-2"))
-                            .tooltip("右に分割（Ctrl+B → v）")
-                            .ghost()
-                            .small()
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.split_right(window, cx)),
-                            ),
-                    ))
-                })
-                .when(toggles_ai, |d| {
-                    d.child(feel::gloss_when(
-                        !(self.ai_session.read(cx).busy),
-                        button("ai-toggle")
-                            .icon(app_icon("bot"))
-                            .loading(self.ai_session.read(cx).busy)
-                            .ghost()
-                            .small()
-                            .tooltip("bots")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.toggle_ai(window, cx)),
-                            ),
-                    ))
-                })
+                .child(feel::gloss(
+                    button("pane-split")
+                        .icon(app_icon("columns-2"))
+                        .tooltip("右に分割（Ctrl+B → v）")
+                        .ghost()
+                        .small()
+                        .on_click(cx.listener(|this, _, window, cx| this.split_right(window, cx))),
+                ))
+                .child(feel::gloss_when(
+                    !(self.ai_session.read(cx).busy),
+                    button("ai-toggle")
+                        .icon(app_icon("bot"))
+                        .loading(self.ai_session.read(cx).busy)
+                        .ghost()
+                        .small()
+                        .tooltip("bots")
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_ai(window, cx))),
+                ))
                 .children(update_ready.map(|version| {
                     feel::gloss(
                         button("update-now")
@@ -11954,6 +11927,37 @@ impl MainView {
         let panes = pane.update(cx, |pane, cx| pane.window_panes(window, cx));
         panes.update(cx, |panes, cx| panes.pane_action(split, window, cx));
         pane.update(cx, |_, cx| cx.notify());
+    }
+
+    fn sidebar_button(&self, wide: bool, cx: &mut Context<Self>) -> AnyElement {
+        let base = button("toggle-sidebar")
+            .icon(app_icon("menu"))
+            .ghost()
+            .small()
+            .tooltip("メニュー");
+        let pane = self.hosted.clone();
+        let lists = pane
+            .as_ref()
+            .is_none_or(|pane| pane.read(cx).mode == PaneMode::ChatWindow);
+        if lists {
+            return feel::gloss(base.on_click(cx.listener(move |this, _, window, cx| {
+                match this.hosted.clone() {
+                    Some(pane) => pane.update(cx, |pane, cx| pane.toggle_chats(window, cx)),
+                    None => this.toggle_sidebar(wide, cx),
+                }
+            })))
+            .into_any_element();
+        }
+        let view = cx.entity().downgrade();
+        let pane = pane.map(|pane| pane.downgrade());
+        base.pop_menu_at(Anchor::TopLeft, move |menu, window, cx| {
+            let panes = pane
+                .as_ref()
+                .and_then(|pane| pane.upgrade())
+                .and_then(|pane| pane.read(cx).panes())
+                .map(|panes| panes.downgrade());
+            window_menu(menu, Some(view.clone()), panes, window, cx)
+        })
     }
 
     fn frame_open(&self) -> bool {

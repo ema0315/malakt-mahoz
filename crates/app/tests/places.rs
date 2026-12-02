@@ -34,8 +34,8 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "render.rs",
-        "render_header_bar",
-        2,
+        "sidebar_button",
+        1,
         "所でニャーニャー泣いていた事",
     ),
     ("ai_view.rs", "detach", 3, "でも薄暗いじめじめ"),
