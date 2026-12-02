@@ -128,6 +128,7 @@ struct SavedUi {
 
 const MODEL_NAMES_SETTING: &str = "ai.model_names";
 const EFFORTS_SETTING: &str = "ai.efforts";
+const CURSOR_PARAMS_SETTING: &str = "ai.cursor_params";
 const LEGACY_EFFORT_SETTING: &str = "ai.effort";
 const MAX_MODEL_NAMES: usize = 300;
 const CHATS_SETTING: &str = "ai.chats";
@@ -1674,6 +1675,7 @@ pub struct Session {
     models: HashMap<Provider, String>,
     pub effort: Effort,
     efforts: HashMap<String, Effort>,
+    cursor_params: HashMap<String, String>,
     bot_ai: HashMap<String, Choice>,
     routine_ai: HashMap<String, Choice>,
     last: Choice,
@@ -2100,6 +2102,7 @@ impl Session {
         let slack_browser;
         let mut migrate_effort = false;
         let mut efforts_error = None;
+        let mut cursor_params: HashMap<String, String> = HashMap::new();
         let mut customs: Vec<Provider> = Vec::new();
         let mut customs_error: Option<SharedString> = None;
         let mut bot_ai = HashMap::new();
@@ -2163,6 +2166,17 @@ impl Session {
                 .get(&effort_key(provider, model))
                 .copied()
                 .unwrap_or(Effort::Default);
+            if let Some(v) = read(CURSOR_PARAMS_SETTING) {
+                match serde_json::from_str::<HashMap<String, String>>(&v) {
+                    Ok(saved) => cursor_params = saved,
+                    Err(e) => {
+                        efforts_error = Some(
+                            format!("Cursor のモデルごとの effort と Fast を読めませんでした: {e}")
+                                .into(),
+                        )
+                    }
+                }
+            }
             let coordinators = all
                 .iter()
                 .copied()
@@ -2327,6 +2341,7 @@ impl Session {
             models,
             effort,
             efforts,
+            cursor_params,
             bot_ai,
             routine_ai,
             key: KeyState::Unknown,
@@ -3222,6 +3237,7 @@ impl Session {
             self.model_names.clone(),
         );
         let local = (self.local_server.clone(), self.local_lacks.clone());
+        let cursor_params = self.cursor_params.clone();
         let choice = bot.as_ref().map(|id| self.bot_choice(id));
         let worker = cx.new(|cx| {
             let mut w = Session::create(db, config, true, cx);
@@ -3238,6 +3254,7 @@ impl Session {
             ) = copy;
             w.local_server = local.0;
             w.local_lacks = local.1;
+            w.cursor_params = cursor_params;
             w.bot = bot;
             w
         });
@@ -3477,7 +3494,11 @@ impl Session {
             ) = copy;
         });
         let customs = self.customs.clone();
-        session.update(cx, |g, _| g.customs = customs);
+        let cursor_params = self.cursor_params.clone();
+        session.update(cx, |g, _| {
+            g.customs = customs;
+            g.cursor_params = cursor_params;
+        });
         if let Some(choice) = self.guest_choice(session, cx) {
             session.update(cx, |g, cx| g.apply(&choice, cx));
         }
@@ -7490,6 +7511,14 @@ impl Session {
             }
             return;
         }
+        if provider == Provider::Cursor {
+            if matches!(self.key, KeyState::Present { .. })
+                && !self.catalog.as_ref().is_some_and(|(p, _)| *p == provider)
+            {
+                self.fetch_models(cx);
+            }
+            return;
+        }
         let Some(url) = provider.catalog_url() else {
             return;
         };
@@ -7556,6 +7585,73 @@ impl Session {
         self.efforts = efforts;
         self.effort = effort;
         self.remember(cx);
+        cx.notify();
+    }
+
+    pub fn cursor_entry(&self, model: &str) -> Option<&malakt_ai::cursor::Entry> {
+        let Some((Provider::Cursor, catalog)) = &self.catalog else {
+            return None;
+        };
+        catalog
+            .iter()
+            .find(|m| m.id == model)
+            .and_then(|m| m.cursor.as_ref())
+    }
+
+    pub fn cursor_controls(&self) -> Vec<malakt_ai::cursor::Control> {
+        if self.provider != Provider::Cursor {
+            return Vec::new();
+        }
+        self.cursor_entry(self.model())
+            .map(malakt_ai::cursor::controls)
+            .unwrap_or_default()
+    }
+
+    pub fn cursor_values(&self, model: &str) -> Vec<malakt_ai::cursor::Param> {
+        let stored = self.cursor_params.get(model).map(String::as_str);
+        match self.cursor_entry(model) {
+            Some(entry) => malakt_ai::cursor::chosen(entry, stored),
+            None => stored
+                .map(malakt_ai::cursor::parse_preset)
+                .unwrap_or_default(),
+        }
+    }
+
+    pub fn cursor_cli_model(&self, model: &str) -> String {
+        match self.cursor_entry(model) {
+            Some(entry) => {
+                let selection =
+                    malakt_ai::cursor::api_selection(entry, &self.cursor_values(model), &[]);
+                malakt_ai::cursor::cli_model(&selection)
+            }
+            None => model.to_owned(),
+        }
+    }
+
+    pub fn set_cursor_param(&mut self, id: &str, value: &str, cx: &mut Context<Self>) {
+        let (id, value) = (id.to_owned(), value.to_owned());
+        if self.ask_owner(cx, || Cmd::SetCursorParam {
+            id: id.clone(),
+            value: value.clone(),
+        }) {
+            return;
+        }
+        let model = self.model().to_owned();
+        let Some(entry) = self.cursor_entry(&model) else {
+            return;
+        };
+        let key = malakt_ai::cursor::choose(entry, &self.cursor_values(&model), &id, &value);
+        if self.cursor_params.get(&model) == Some(&key) {
+            return;
+        }
+        let mut params = self.cursor_params.clone();
+        params.insert(model, key);
+        let saved: std::collections::BTreeMap<&String, &String> = params.iter().collect();
+        let json = serde_json::to_string(&saved).expect("文字列だけの表は JSON にできる");
+        if !self.save_pick(CURSOR_PARAMS_SETTING, &json, cx) {
+            return;
+        }
+        self.cursor_params = params;
         cx.notify();
     }
 
@@ -7918,6 +8014,21 @@ impl Session {
             let result = cx
                 .background_executor()
                 .spawn(async move {
+                    if provider == Provider::Cursor {
+                        let (key, _) = keys::lookup(&*config.keys, provider, |n| (config.env)(n))?
+                            .ok_or("API キーが設定されていません")?;
+                        let entries = malakt_ai::cursor::catalog(&key, &*config.get)?;
+                        let models = entries
+                            .iter()
+                            .map(|e| (e.id.clone(), Some(e.label.clone())))
+                            .collect::<Vec<_>>();
+                        let catalog = entries
+                            .into_iter()
+                            .map(malakt_ai::cursor::catalog_model)
+                            .collect::<Vec<_>>();
+                        return Ok::<_, String>((models, Some(catalog)));
+                    }
+                    let listed = || -> Result<Vec<(String, Option<String>)>, String> {
                     if let Some(url) = provider.catalog_url() {
                         let catalog = fetch_catalog(&config, url)?;
                         return Ok(catalog
@@ -7948,11 +8059,6 @@ impl Session {
                             .map_err(|e| format!("モデルの一覧が JSON として読めません: {e}"))?;
                         return compat.parse_models(&value);
                     }
-                    if provider == Provider::Cursor {
-                        let (key, _) = keys::lookup(&*config.keys, provider, |n| (config.env)(n))?
-                            .ok_or("API キーが設定されていません")?;
-                        return malakt_ai::cursor::models(&key, &*config.get);
-                    }
                     if provider != Provider::Claude {
                         return Err(format!(
                             "{} のモデルの一覧は取得できません。モデルの名前を入力してください",
@@ -7980,6 +8086,8 @@ impl Session {
                             ))
                         })
                         .collect())
+                    };
+                    Ok((listed()?, None))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -7988,8 +8096,11 @@ impl Session {
                     return;
                 }
                 match result {
-                    Ok(models) => {
+                    Ok((models, catalog)) => {
                         this.error = None;
+                        if let Some(catalog) = catalog {
+                            this.catalog = Some((provider, Arc::new(catalog)));
+                        }
                         let mut changed = false;
                         for (id, name) in &models {
                             if let Some(name) = name.as_ref().filter(|name| !name.is_empty()) {
@@ -10346,7 +10457,10 @@ impl Session {
             let Value::String(prompt) = wire::body(Wire::Cursor, &request) else {
                 return Err("Cursor に渡す文章を作れませんでした".into());
             };
-            let output = Self::run_command(this, cursor_spec(model, key, prompt)?, cx)
+            let model = this
+                .update(cx, |s, _| s.cursor_cli_model(model))
+                .map_err(gone)?;
+            let output = Self::run_command(this, cursor_spec(&model, key, prompt)?, cx)
                 .await
                 .map_err(|e| {
                     if e.kind() == std::io::ErrorKind::NotFound {

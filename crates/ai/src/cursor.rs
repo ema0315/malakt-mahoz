@@ -1,12 +1,95 @@
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::chatgpt::GetFn;
 
 pub const MODELS_URL: &str = "https://api.cursor.com/v1/models";
 
-pub fn models(key: &str, get: &GetFn) -> Result<Vec<(String, Option<String>)>, String> {
+const EFFORT: &str = "effort";
+const REASONING: &str = "reasoning";
+const THINKING: &str = "thinking";
+const FAST: &str = "fast";
+const SWITCH_IDS: [&str; 2] = [FAST, THINKING];
+const ID_EFFORT_TOKENS: [&str; 6] = ["xhigh", "medium", "high", "low", "max", "none"];
+const LABEL_TAIL_WORDS: [&str; 9] = [
+    "Extra High",
+    "Standard",
+    "XHigh",
+    "Medium",
+    "Fast",
+    "High",
+    "None",
+    "Low",
+    "Max",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Param {
+    pub id: String,
+    pub value: String,
+}
+
+impl Param {
+    pub fn new(id: &str, value: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            value: value.to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValueDef {
+    pub value: String,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParamDef {
+    pub id: String,
+    pub name: Option<String>,
+    pub values: Vec<ValueDef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Variant {
+    pub params: Vec<Param>,
+    pub label: String,
+    pub default: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Selection {
+    pub id: String,
+    pub params: Vec<Param>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub id: String,
+    pub label: String,
+    pub parameters: Vec<ParamDef>,
+    pub variants: Vec<Variant>,
+    pub api: Vec<(String, Selection)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Control {
+    pub id: String,
+    pub label: String,
+    pub switch: bool,
+    pub choices: Vec<Choice>,
+}
+
+pub fn catalog(key: &str, get: &GetFn) -> Result<Vec<Entry>, String> {
     let text = get(
         MODELS_URL,
         &[
@@ -16,34 +99,743 @@ pub fn models(key: &str, get: &GetFn) -> Result<Vec<(String, Option<String>)>, S
     )?;
     let value: Value = serde_json::from_str(&text)
         .map_err(|e| format!("Cursor のモデルの一覧が JSON として読めません: {e}"))?;
-    parse_models(&value)
+    parse_catalog(&value)
 }
 
 fn basic_auth(key: &str) -> String {
     format!("Basic {}", STANDARD.encode(format!("{key}:")))
 }
 
-fn parse_models(value: &Value) -> Result<Vec<(String, Option<String>)>, String> {
-    let items = value
-        .get("items")
-        .and_then(Value::as_array)
-        .ok_or("Cursor のモデルの一覧に items がありません")?;
-    Ok(items
-        .iter()
-        .filter_map(|m| {
-            let id = m.get("id")?.as_str()?.trim();
-            (!id.is_empty()).then(|| {
-                (
-                    id.to_owned(),
-                    m.get("displayName")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|name| !name.is_empty())
-                        .map(str::to_owned),
-                )
+fn text(value: &Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+pub fn parse_catalog(payload: &Value) -> Result<Vec<Entry>, String> {
+    if let Some(message) = payload.get("message").and_then(Value::as_str) {
+        if !message.is_empty() {
+            return Err(message.to_owned());
+        }
+    }
+    let mut entries = Vec::new();
+    let items = payload.get("items").and_then(Value::as_array);
+    for model in items.into_iter().flatten() {
+        let Some(id) = text(model, "id") else {
+            continue;
+        };
+        let base = text(model, "displayName").unwrap_or_else(|| id.clone());
+        let parameters: Vec<ParamDef> = model
+            .get("parameters")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|p| ParamDef {
+                id: text(p, "id").unwrap_or_default(),
+                name: text(p, "displayName"),
+                values: p
+                    .get("values")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .map(|v| ValueDef {
+                        value: text(v, "value").unwrap_or_default(),
+                        name: text(v, "displayName"),
+                    })
+                    .collect(),
             })
+            .collect();
+        let raw: Vec<&Value> = model
+            .get("variants")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .collect();
+        let variants = if raw.is_empty() {
+            vec![Variant {
+                params: Vec::new(),
+                label: "Default".into(),
+                default: true,
+            }]
+        } else {
+            raw.into_iter()
+                .map(|v| {
+                    let params: Vec<Param> = v
+                        .get("params")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|p| {
+                            Some(Param {
+                                id: text(p, "id")?,
+                                value: text(p, "value")?,
+                            })
+                        })
+                        .collect();
+                    let label = text(v, "displayName")
+                        .unwrap_or_else(|| variant_label(&base, &params, &parameters));
+                    Variant {
+                        params,
+                        label,
+                        default: v.get("isDefault").and_then(Value::as_bool) == Some(true),
+                    }
+                })
+                .collect()
+        };
+        entries.push(Entry {
+            id,
+            label: base,
+            parameters,
+            variants,
+            api: Vec::new(),
+        });
+    }
+    let mut grouped = group_families(entries);
+    grouped.sort_by(|a, b| {
+        a.label
+            .to_lowercase()
+            .cmp(&b.label.to_lowercase())
+            .then_with(|| a.label.cmp(&b.label))
+    });
+    Ok(grouped)
+}
+
+pub fn catalog_model(entry: Entry) -> crate::provider::CatalogModel {
+    crate::provider::CatalogModel {
+        id: entry.id.clone(),
+        name: Some(entry.label.clone()),
+        api: None,
+        efforts: Vec::new(),
+        tools: None,
+        vision: None,
+        context: None,
+        cursor: Some(entry),
+    }
+}
+
+pub fn preset_key(params: &[Param]) -> String {
+    let mut sorted = params.to_vec();
+    sorted.sort_by(|a, b| a.id.cmp(&b.id));
+    sorted
+        .iter()
+        .map(|p| format!("{}={}", p.id, p.value))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+pub fn parse_preset(key: &str) -> Vec<Param> {
+    key.trim()
+        .split(',')
+        .filter_map(|part| {
+            let (id, value) = part.split_once('=')?;
+            let (id, value) = (id.trim(), value.trim());
+            (!id.is_empty() && !value.is_empty()).then(|| Param::new(id, value))
         })
-        .collect())
+        .collect()
+}
+
+fn param_label(parameters: &[ParamDef], param: &Param) -> String {
+    let def = parameters.iter().find(|d| d.id == param.id);
+    if let Some(name) = def
+        .and_then(|d| d.values.iter().find(|v| v.value == param.value))
+        .and_then(|v| v.name.clone())
+    {
+        return name;
+    }
+    if let Some(name) = def.and_then(|d| d.name.clone()) {
+        return format!("{name}: {}", param.value);
+    }
+    format!("{}={}", param.id, param.value)
+}
+
+fn param_for_ui(param: &Param) -> String {
+    match (param.id.as_str(), param.value.as_str()) {
+        (FAST, "true") => "Fast".into(),
+        (FAST, "false") => "Standard".into(),
+        (_, "xhigh" | "extra-high") => "Extra High".into(),
+        (_, "high") => "High".into(),
+        (id, "true") => id.to_owned(),
+        (id, "false") => format!("{id}: off"),
+        (_, value) => value.to_owned(),
+    }
+}
+
+fn option_title(label: &str, params: &[Param]) -> String {
+    if params.is_empty() {
+        return label.to_owned();
+    }
+    let suffix = params
+        .iter()
+        .map(param_for_ui)
+        .collect::<Vec<_>>()
+        .join(" · ");
+    if label.contains(&suffix) {
+        return label.to_owned();
+    }
+    format!("{label} · {suffix}")
+}
+
+fn variant_label(base: &str, params: &[Param], parameters: &[ParamDef]) -> String {
+    if params.is_empty() {
+        return "Default".into();
+    }
+    let shown: Vec<Param> = params
+        .iter()
+        .map(|p| Param {
+            id: p.id.clone(),
+            value: param_label(parameters, p),
+        })
+        .collect();
+    option_title(base, &shown)
+}
+
+fn presets(entry: &Entry) -> Vec<(String, Vec<Param>)> {
+    let mut out: Vec<(String, Vec<Param>)> = Vec::new();
+    for variant in &entry.variants {
+        let key = preset_key(&variant.params);
+        if out.iter().all(|(k, _)| *k != key) {
+            out.push((key, variant.params.clone()));
+        }
+    }
+    if out.is_empty() {
+        out.push((String::new(), Vec::new()));
+    }
+    out
+}
+
+fn preset_params(entry: &Entry, key: &str) -> Vec<Param> {
+    presets(entry)
+        .into_iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, params)| params)
+        .unwrap_or_else(|| parse_preset(key))
+}
+
+fn effort_rank(value: &str) -> u8 {
+    match value {
+        "minimal" => 1,
+        "low" => 2,
+        "medium" => 3,
+        "high" => 4,
+        "extra-high" | "xhigh" => 5,
+        "max" => 6,
+        _ => 0,
+    }
+}
+
+struct IdSuffix {
+    base: String,
+    effort: Option<String>,
+    fast: bool,
+}
+
+fn parse_id_suffix(id: &str) -> IdSuffix {
+    let mut parts: Vec<&str> = id.split('-').filter(|p| !p.is_empty()).collect();
+    let fast = parts.last() == Some(&FAST);
+    if fast {
+        parts.pop();
+    }
+    let effort = parts
+        .last()
+        .and_then(|last| ID_EFFORT_TOKENS.iter().find(|t| *t == last))
+        .map(|t| t.to_string());
+    if effort.is_some() {
+        parts.pop();
+    }
+    IdSuffix {
+        base: parts.join("-"),
+        effort,
+        fast,
+    }
+}
+
+fn strip_label_tail(label: &str) -> String {
+    let mut rest = label.to_owned();
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let mut cut = None;
+        for word in LABEL_TAIL_WORDS {
+            let word = word.to_ascii_lowercase();
+            let paren = format!("({word})");
+            if let Some(head) = lower.strip_suffix(&paren) {
+                cut = Some(head.trim_end().len());
+                break;
+            }
+            if let Some(head) = lower.strip_suffix(&word) {
+                if head.ends_with(char::is_whitespace) {
+                    cut = Some(head.trim_end().len());
+                    break;
+                }
+            }
+        }
+        match cut {
+            Some(at) if rest.is_char_boundary(at) => rest.truncate(at),
+            _ => return rest.trim().to_owned(),
+        }
+    }
+}
+
+fn family_label(members: &[Entry]) -> String {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for member in members {
+        let cleaned = strip_label_tail(&member.label);
+        if cleaned.is_empty() {
+            continue;
+        }
+        match counts.iter_mut().find(|(l, _)| *l == cleaned) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((cleaned, 1)),
+        }
+    }
+    let mut best = members.first().map(|m| m.label.clone()).unwrap_or_default();
+    let mut best_count = 0;
+    for (label, count) in counts {
+        if count > best_count
+            || (count == best_count && label.chars().count() < best.chars().count())
+        {
+            best = label;
+            best_count = count;
+        }
+    }
+    best
+}
+
+fn group_families(entries: Vec<Entry>) -> Vec<Entry> {
+    let mut groups: Vec<(String, Vec<Entry>)> = Vec::new();
+    for entry in entries {
+        let base = Some(parse_id_suffix(&entry.id).base)
+            .filter(|b| !b.is_empty())
+            .unwrap_or_else(|| entry.id.clone());
+        match groups.iter_mut().find(|(b, _)| *b == base) {
+            Some((_, members)) => members.push(entry),
+            None => groups.push((base, vec![entry])),
+        }
+    }
+    let mut grouped = Vec::new();
+    for (base, members) in groups {
+        match family_entry(&base, &members) {
+            Some(family) => grouped.push(family),
+            None => grouped.extend(members),
+        }
+    }
+    grouped
+}
+
+fn params_from_controls(effort_id: Option<&str>, effort: &str, fast: &str) -> Vec<Param> {
+    let mut params = Vec::new();
+    if !effort.is_empty() {
+        params.push(Param::new(effort_id.unwrap_or(EFFORT), effort));
+    }
+    if !fast.is_empty() {
+        params.push(Param::new(FAST, fast));
+    }
+    params
+}
+
+fn family_entry(base: &str, members: &[Entry]) -> Option<Entry> {
+    if members.len() < 2 {
+        return None;
+    }
+    let sendable: Vec<(&Entry, IdSuffix)> = members
+        .iter()
+        .map(|e| (e, parse_id_suffix(&e.id)))
+        .filter(|(_, s)| s.effort.is_some())
+        .collect();
+    if sendable.is_empty() {
+        return None;
+    }
+    let any_fast_suffix = sendable.iter().any(|(_, s)| s.fast);
+    let mut api: Vec<(String, Selection)> = Vec::new();
+    let mut variants: Vec<Variant> = Vec::new();
+    let mut register = |ui: Vec<Param>, id: &str, params: Vec<Param>, label: &str| {
+        let key = preset_key(&ui);
+        if key.is_empty() || api.iter().any(|(k, _)| *k == key) {
+            return;
+        }
+        api.push((
+            key,
+            Selection {
+                id: id.to_owned(),
+                params,
+            },
+        ));
+        variants.push(Variant {
+            params: ui,
+            label: label.to_owned(),
+            default: false,
+        });
+    };
+    let has_fast_param = |e: &Entry| !param_choices(e, FAST).is_empty();
+    for (entry, suffix) in sendable.iter().filter(|(_, s)| !s.fast) {
+        let effort = suffix.effort.as_deref().unwrap_or_default();
+        if has_fast_param(entry) {
+            continue;
+        }
+        register(
+            params_from_controls(None, effort, if any_fast_suffix { "false" } else { "" }),
+            &entry.id,
+            Vec::new(),
+            &entry.label,
+        );
+    }
+    for (entry, suffix) in sendable.iter().filter(|(_, s)| s.fast) {
+        let effort = suffix.effort.as_deref().unwrap_or_default();
+        register(
+            params_from_controls(None, effort, "true"),
+            &entry.id,
+            Vec::new(),
+            &entry.label,
+        );
+    }
+    for (entry, suffix) in sendable.iter().filter(|(_, s)| !s.fast) {
+        let effort = suffix.effort.as_deref().unwrap_or_default();
+        if !has_fast_param(entry) {
+            continue;
+        }
+        for fast in ["false", "true"] {
+            register(
+                params_from_controls(None, effort, fast),
+                &entry.id,
+                vec![Param::new(FAST, fast)],
+                &entry.label,
+            );
+        }
+    }
+    if api.is_empty() {
+        return None;
+    }
+    let mut efforts: Vec<String> = Vec::new();
+    for (_, suffix) in &sendable {
+        if let Some(e) = &suffix.effort {
+            if !efforts.contains(e) {
+                efforts.push(e.clone());
+            }
+        }
+    }
+    efforts.sort_by_key(|e| effort_rank(e));
+    let has_fast = any_fast_suffix || sendable.iter().any(|(e, _)| has_fast_param(e));
+    let mut parameters = Vec::new();
+    if !efforts.is_empty() {
+        parameters.push(ParamDef {
+            id: EFFORT.into(),
+            name: Some("Effort".into()),
+            values: efforts
+                .into_iter()
+                .map(|value| ValueDef { value, name: None })
+                .collect(),
+        });
+    }
+    if has_fast {
+        parameters.push(ParamDef {
+            id: FAST.into(),
+            name: Some("Fast".into()),
+            values: vec![
+                ValueDef {
+                    value: "false".into(),
+                    name: None,
+                },
+                ValueDef {
+                    value: "true".into(),
+                    name: Some("Fast".into()),
+                },
+            ],
+        });
+    }
+    Some(Entry {
+        id: base.to_owned(),
+        label: family_label(members),
+        parameters,
+        variants,
+        api,
+    })
+}
+
+fn param_choices(entry: &Entry, id: &str) -> Vec<Choice> {
+    let mut choices: Vec<Choice> = Vec::new();
+    if let Some(def) = entry.parameters.iter().find(|d| d.id == id) {
+        for v in &def.values {
+            if v.value.is_empty() || choices.iter().any(|c| c.value == v.value) {
+                continue;
+            }
+            choices.push(Choice {
+                value: v.value.clone(),
+                label: v.name.clone().unwrap_or_else(|| v.value.clone()),
+            });
+        }
+    }
+    if !choices.is_empty() {
+        return choices;
+    }
+    for variant in &entry.variants {
+        let Some(param) = variant.params.iter().find(|p| p.id == id) else {
+            continue;
+        };
+        if choices.iter().any(|c| c.value == param.value) {
+            continue;
+        }
+        choices.push(Choice {
+            value: param.value.clone(),
+            label: param_label(&entry.parameters, param),
+        });
+    }
+    choices
+}
+
+fn is_intensity(id: &str) -> bool {
+    id == EFFORT || id == REASONING || id.to_lowercase().contains("effort")
+}
+
+pub fn controls(entry: &Entry) -> Vec<Control> {
+    let mut controls = Vec::new();
+    for parameter in &entry.parameters {
+        if parameter.id.is_empty() {
+            continue;
+        }
+        let choices = param_choices(entry, &parameter.id);
+        if choices.is_empty() {
+            continue;
+        }
+        let boolean = choices
+            .iter()
+            .all(|c| c.value == "true" || c.value == "false");
+        controls.push(Control {
+            id: parameter.id.clone(),
+            label: parameter
+                .name
+                .clone()
+                .unwrap_or_else(|| parameter.id.clone()),
+            switch: (SWITCH_IDS.contains(&parameter.id.as_str()) || boolean) && choices.len() <= 2,
+            choices,
+        });
+    }
+    controls
+}
+
+pub fn value_label(control: &Control, value: &str) -> String {
+    if value.is_empty() {
+        return String::new();
+    }
+    if control.switch {
+        if value == "true" {
+            return control.label.clone();
+        }
+        if control.id == FAST {
+            return "Standard".into();
+        }
+        return String::new();
+    }
+    control
+        .choices
+        .iter()
+        .find(|c| c.value == value)
+        .map(|c| c.label.clone())
+        .unwrap_or_else(|| param_for_ui(&Param::new(&control.id, value)))
+}
+
+fn highest_effort(values: &[&str]) -> String {
+    let Some(first) = values.first() else {
+        return String::new();
+    };
+    let (mut highest, mut rank) = (*first, effort_rank(first));
+    for value in values {
+        if effort_rank(value) > rank {
+            highest = value;
+            rank = effort_rank(value);
+        }
+    }
+    if rank == 0 {
+        return values.last().map(|v| v.to_string()).unwrap_or_default();
+    }
+    highest.to_owned()
+}
+
+fn fast_value(choices: &[Choice]) -> String {
+    if choices.iter().any(|c| c.value == "false") {
+        return "false".into();
+    }
+    choices.first().map(|c| c.value.clone()).unwrap_or_default()
+}
+
+pub fn param_value<'a>(params: &'a [Param], id: &str) -> Option<&'a str> {
+    params.iter().find(|p| p.id == id).map(|p| p.value.as_str())
+}
+
+fn has(variant: &Variant, want: &Param) -> bool {
+    variant.params.iter().any(|p| p == want)
+}
+
+fn matching_variant_params(entry: &Entry, requested: &[Param], locked: &[&str]) -> Vec<Param> {
+    let variants = &entry.variants;
+    if variants.iter().all(|v| v.params.is_empty()) {
+        return requested.to_vec();
+    }
+    let held: Vec<&Param> = requested
+        .iter()
+        .filter(|p| locked.contains(&p.id.as_str()))
+        .collect();
+    let mut pool: Vec<&Variant> = variants.iter().collect();
+    if !held.is_empty() {
+        let narrowed: Vec<&Variant> = variants
+            .iter()
+            .filter(|v| held.iter().all(|want| has(v, want)))
+            .collect();
+        if !narrowed.is_empty() {
+            pool = narrowed;
+        }
+    }
+    let exact: Vec<&Variant> = pool
+        .iter()
+        .copied()
+        .filter(|v| requested.iter().all(|want| has(v, want)))
+        .collect();
+    let candidates = if exact.is_empty() { pool } else { exact };
+    let count = |v: &Variant| requested.iter().filter(|want| has(v, want)).count();
+    let mut best = candidates.first().copied().or(variants.first());
+    let mut best_count = best.map_or(0, count);
+    for variant in &candidates {
+        let n = count(variant);
+        if n > best_count {
+            best = Some(variant);
+            best_count = n;
+            continue;
+        }
+        if n == best_count && variant.default && !best.is_some_and(|b| b.default) {
+            best = Some(variant);
+        }
+    }
+    let others: Vec<&Param> = variants
+        .iter()
+        .find(|v| v.default)
+        .map(|v| v.params.iter().collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p: &&Param| {
+            !locked.contains(&p.id.as_str()) && !requested.iter().any(|r| r.id == p.id)
+        })
+        .collect();
+    let with_others = candidates
+        .iter()
+        .copied()
+        .find(|v| count(v) == best_count && others.iter().all(|o| has(v, o)));
+    with_others
+        .or(best)
+        .map(|v| v.params.clone())
+        .unwrap_or_default()
+}
+
+fn ui_values(entry: &Entry, preferred: Option<&str>) -> Vec<Param> {
+    let stored = preferred.map(parse_preset).unwrap_or_default();
+    let default = entry
+        .variants
+        .iter()
+        .find(|v| v.default)
+        .or(entry.variants.first());
+    let mut requested = Vec::new();
+    for control in controls(entry) {
+        let stored_value = param_value(&stored, &control.id).or_else(|| {
+            (control.id == REASONING)
+                .then(|| param_value(&stored, EFFORT))
+                .flatten()
+        });
+        if let Some(value) = stored_value.filter(|v| control.choices.iter().any(|c| c.value == *v))
+        {
+            requested.push(Param::new(&control.id, value));
+            continue;
+        }
+        if is_intensity(&control.id) {
+            let values: Vec<&str> = control.choices.iter().map(|c| c.value.as_str()).collect();
+            requested.push(Param::new(&control.id, &highest_effort(&values)));
+            continue;
+        }
+        if control.id == FAST {
+            requested.push(Param::new(&control.id, &fast_value(&control.choices)));
+            continue;
+        }
+        if let Some(value) = default
+            .and_then(|v| param_value(&v.params, &control.id))
+            .filter(|v| control.choices.iter().any(|c| c.value == *v))
+        {
+            requested.push(Param::new(&control.id, value));
+            continue;
+        }
+        if let Some(first) = control.choices.first() {
+            requested.push(Param::new(&control.id, &first.value));
+        }
+    }
+    requested
+}
+
+pub fn resolve_preset_key(entry: &Entry, preferred: Option<&str>, locked: &[&str]) -> String {
+    let requested = ui_values(entry, preferred);
+    if !entry.api.is_empty() {
+        return preset_key(&requested);
+    }
+    preset_key(&matching_variant_params(entry, &requested, locked))
+}
+
+pub fn api_selection(entry: &Entry, params: &[Param], locked: &[&str]) -> Selection {
+    if !entry.api.is_empty() {
+        let requested = preset_key(params);
+        let resolved = resolve_preset_key(entry, Some(&requested), locked);
+        let fallback = resolve_preset_key(entry, None, &[]);
+        let find = |key: &str| entry.api.iter().find(|(k, _)| k == key).map(|(_, s)| s);
+        if let Some(selected) = find(&requested)
+            .or_else(|| find(&resolved))
+            .or_else(|| find(&fallback))
+        {
+            return selected.clone();
+        }
+        if let Some((_, first)) = entry.api.first() {
+            return first.clone();
+        }
+    }
+    let complete = resolve_preset_key(entry, Some(&preset_key(params)), locked);
+    Selection {
+        id: entry.id.clone(),
+        params: preset_params(entry, &complete),
+    }
+}
+
+pub fn chosen(entry: &Entry, stored: Option<&str>) -> Vec<Param> {
+    parse_preset(&resolve_preset_key(entry, stored, &[]))
+}
+
+pub fn choose(entry: &Entry, current: &[Param], id: &str, value: &str) -> String {
+    let mut next: Vec<Param> = current.iter().filter(|p| p.id != id).cloned().collect();
+    next.push(Param::new(id, value));
+    let selection = api_selection(entry, &next, &[id]);
+    if entry.api.is_empty() {
+        preset_key(&selection.params)
+    } else {
+        resolve_preset_key(entry, Some(&preset_key(&next)), &[id])
+    }
+}
+
+pub fn cli_model(selection: &Selection) -> String {
+    let mut slug = selection.id.clone();
+    if param_value(&selection.params, THINKING) == Some("true") {
+        slug.push_str("-thinking");
+    }
+    if let Some(effort) = selection
+        .params
+        .iter()
+        .find(|p| is_intensity(&p.id))
+        .map(|p| p.value.as_str())
+    {
+        slug.push('-');
+        slug.push_str(if effort == "extra-high" {
+            "xhigh"
+        } else {
+            effort
+        });
+    }
+    if param_value(&selection.params, FAST) == Some("true") {
+        slug.push_str("-fast");
+    }
+    slug
 }
 
 #[cfg(test)]
@@ -52,33 +844,141 @@ mod tests {
     use serde_json::json;
     use std::sync::{Arc, Mutex};
 
+    fn api_payload() -> Value {
+        json!({"items": [
+            {"id": "q7xk2mvp", "displayName": "Q7xk 2mvp",
+             "parameters": [
+                {"id": "effort", "displayName": "Effort",
+                 "values": [{"value": "low"}, {"value": "xhigh", "displayName": "Extra High"}]},
+                {"id": "fast", "displayName": "Fast", "values": [{"value": "true"}, {"value": "false"}]}],
+             "variants": [
+                {"params": [{"id": "effort", "value": "low"}, {"id": "fast", "value": "false"}]},
+                {"params": [{"id": "effort", "value": "low"}, {"id": "fast", "value": "true"}]},
+                {"params": [{"id": "effort", "value": "xhigh"}, {"id": "fast", "value": "false"}],
+                 "isDefault": true},
+                {"params": [{"id": "effort", "value": "xhigh"}, {"id": "fast", "value": "true"}]}]},
+            {"id": "h3nd8wzr-high", "displayName": "H3nd 8wzr High"},
+            {"id": "h3nd8wzr-xhigh-fast", "displayName": "H3nd 8wzr Extra High Fast"},
+            {"id": "h3nd8wzr-low", "displayName": "H3nd 8wzr (Low)"},
+            {"id": "b5tc", "displayName": "B5tc"},
+        ]})
+    }
+
     #[test]
-    fn models_are_listed_with_the_key_as_basic_auth() {
+    fn the_catalog_is_read_with_the_key_as_basic_auth() {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let seen = asked.clone();
         let get = move |url: &str, headers: &[(&'static str, String)]| {
             seen.lock()
                 .unwrap()
                 .push((url.to_owned(), headers.to_vec()));
-            Ok(json!({"items": [
-                {"id": "q7xk2mvp", "displayName": "Q7xk 2mvp", "variants": []},
-                {"id": "h3nd8wzr"},
-            ]})
-            .to_string())
+            Ok(api_payload().to_string())
         };
-        let models = models("k9vt4bqe", &get).unwrap();
+        let entries = catalog("k9vt4bqe", &get).unwrap();
         assert_eq!(
-            models,
+            entries
+                .iter()
+                .map(|e| (e.id.as_str(), e.label.as_str()))
+                .collect::<Vec<_>>(),
             [
-                ("q7xk2mvp".to_owned(), Some("Q7xk 2mvp".to_owned())),
-                ("h3nd8wzr".to_owned(), None)
+                ("b5tc", "B5tc"),
+                ("h3nd8wzr", "H3nd 8wzr"),
+                ("q7xk2mvp", "Q7xk 2mvp")
             ]
         );
+        let model = catalog_model(entries[2].clone());
+        assert_eq!(
+            (model.id.as_str(), model.name.as_deref()),
+            ("q7xk2mvp", Some("Q7xk 2mvp"))
+        );
+        assert_eq!(model.cursor.as_ref(), Some(&entries[2]));
         let asked = asked.lock().unwrap();
-        assert_eq!(asked.len(), 1);
         assert_eq!(asked[0].0, "https://api.cursor.com/v1/models");
         assert!(asked[0]
             .1
             .contains(&("authorization", "Basic azl2dDRicWU6".to_owned())));
+    }
+
+    #[test]
+    fn a_model_with_parameters_offers_effort_and_fast() {
+        let entries = parse_catalog(&api_payload()).unwrap();
+        let entry = entries.iter().find(|e| e.id == "q7xk2mvp").unwrap();
+        let controls = controls(entry);
+        assert_eq!(
+            controls
+                .iter()
+                .map(|c| (c.id.as_str(), c.label.as_str(), c.switch))
+                .collect::<Vec<_>>(),
+            [("effort", "Effort", false), ("fast", "Fast", true)]
+        );
+        assert_eq!(
+            controls[0]
+                .choices
+                .iter()
+                .map(|c| value_label(&controls[0], &c.value))
+                .collect::<Vec<_>>(),
+            ["low", "Extra High"]
+        );
+        assert_eq!(value_label(&controls[1], "true"), "Fast");
+        assert_eq!(value_label(&controls[1], "false"), "Standard");
+        assert_eq!(
+            entry.variants[0].label,
+            "Q7xk 2mvp · Effort: low · Fast: false"
+        );
+
+        let first = chosen(entry, None);
+        assert_eq!(preset_key(&first), "effort=xhigh,fast=false");
+        let fast = choose(entry, &first, "fast", "true");
+        assert_eq!(fast, "effort=xhigh,fast=true");
+        let low = choose(entry, &parse_preset(&fast), "effort", "low");
+        assert_eq!(low, "effort=low,fast=true");
+        let selection = api_selection(entry, &chosen(entry, Some(&low)), &[]);
+        assert_eq!(selection.id, "q7xk2mvp");
+        assert_eq!(cli_model(&selection), "q7xk2mvp-low-fast");
+        assert_eq!(
+            cli_model(&api_selection(entry, &first, &[])),
+            "q7xk2mvp-xhigh"
+        );
+    }
+
+    #[test]
+    fn models_named_with_effort_and_fast_become_one_family() {
+        let entries = parse_catalog(&api_payload()).unwrap();
+        let family = entries.iter().find(|e| e.id == "h3nd8wzr").unwrap();
+        let controls = controls(family);
+        assert_eq!(
+            controls
+                .iter()
+                .map(|c| (
+                    c.id.as_str(),
+                    c.choices
+                        .iter()
+                        .map(|x| x.value.as_str())
+                        .collect::<Vec<_>>()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                ("effort", vec!["low", "high", "xhigh"]),
+                ("fast", vec!["false", "true"])
+            ]
+        );
+        let first = chosen(family, None);
+        assert_eq!(preset_key(&first), "effort=xhigh,fast=false");
+        assert_eq!(
+            cli_model(&api_selection(family, &first, &[])),
+            "h3nd8wzr-high"
+        );
+        let high = choose(family, &first, "effort", "high");
+        assert_eq!(high, "effort=high,fast=false");
+        assert_eq!(
+            cli_model(&api_selection(family, &parse_preset(&high), &[])),
+            "h3nd8wzr-high"
+        );
+        let plain = entries.iter().find(|e| e.id == "b5tc").unwrap();
+        assert!(super::controls(plain).is_empty());
+        assert_eq!(
+            cli_model(&api_selection(plain, &chosen(plain, None), &[])),
+            "b5tc"
+        );
     }
 }

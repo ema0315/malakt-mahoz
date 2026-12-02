@@ -243,8 +243,20 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
                     return Err("401 Unauthorized".into());
                 }
                 return Ok(json!({"items": [
-                    {"id": "q7xk2mvp", "displayName": "Q7xk 2mvp"},
-                    {"id": "h3nd8wzr"},
+                    {"id": "q7xk2mvp", "displayName": "Q7xk 2mvp",
+                     "parameters": [
+                        {"id": "effort", "displayName": "Effort",
+                         "values": [{"value": "low"}, {"value": "xhigh", "displayName": "Extra High"}]},
+                        {"id": "fast", "displayName": "Fast",
+                         "values": [{"value": "true"}, {"value": "false"}]}],
+                     "variants": [
+                        {"params": [{"id": "effort", "value": "low"}, {"id": "fast", "value": "false"}]},
+                        {"params": [{"id": "effort", "value": "low"}, {"id": "fast", "value": "true"}]},
+                        {"params": [{"id": "effort", "value": "xhigh"}, {"id": "fast", "value": "false"}],
+                         "isDefault": true},
+                        {"params": [{"id": "effort", "value": "xhigh"}, {"id": "fast", "value": "true"}]}]},
+                    {"id": "h3nd8wzr-high", "displayName": "H3nd 8wzr High"},
+                    {"id": "h3nd8wzr-xhigh-fast", "displayName": "H3nd 8wzr Extra High Fast"},
                 ]})
                 .to_string());
             }
@@ -13643,15 +13655,128 @@ fn cursor_models_are_listed_from_its_api(cx: &mut TestAppContext) {
             .iter()
             .map(|m| m.to_string())
             .collect::<Vec<_>>()),
-        ["q7xk2mvp", "h3nd8wzr"]
+        ["h3nd8wzr", "q7xk2mvp"]
     );
     assert_eq!(read(cx, |s| s.error.clone()), None);
     assert_eq!(read(cx, |s| s.model_label("q7xk2mvp")), "Q7xk 2mvp");
+    assert_eq!(read(cx, |s| s.model_label("h3nd8wzr")), "H3nd 8wzr");
     assert!(world
         .fetched
         .lock()
         .unwrap()
         .contains(&"https://api.cursor.com/v1/models".to_owned()));
+}
+
+fn cursor_chat(cx: &mut TestAppContext, store: Store) -> (World, AnyWindowHandle, Entity<AiPane>) {
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Cursor, "cur-1").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    open_settings(cx, window, &pane);
+    pick_service(cx, window, Provider::Cursor);
+    wait(cx, "Cursor のモデルの一覧", |s| !s.listed.is_empty());
+    (world, window, pane)
+}
+
+fn cursor_choice(cx: &mut TestAppContext, model: &str) -> (String, String) {
+    read(cx, |s| {
+        (
+            malakt_ai::cursor::preset_key(&s.cursor_values(model)),
+            s.cursor_cli_model(model),
+        )
+    })
+}
+
+#[gpui_kit::test]
+fn cursor_effort_and_fast_are_picked_beside_the_model(cx: &mut TestAppContext) {
+    let (_world, window, _pane) = cursor_chat(cx, Store::open_in_memory().unwrap());
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_model("q7xk2mvp", cx)));
+    assert_eq!(
+        cursor_choice(cx, "q7xk2mvp"),
+        ("effort=xhigh,fast=false".into(), "q7xk2mvp-xhigh".into())
+    );
+    assert_eq!(
+        read(cx, |s| s
+            .cursor_controls()
+            .iter()
+            .map(|c| c.label.clone())
+            .collect::<Vec<_>>()),
+        ["Effort", "Fast"]
+    );
+
+    ui(cx, window, |window, cx| {
+        window.click(("ai-cursor-param", 16usize), cx)
+    });
+    assert_eq!(
+        cursor_choice(cx, "q7xk2mvp"),
+        (
+            "effort=xhigh,fast=true".into(),
+            "q7xk2mvp-xhigh-fast".into()
+        )
+    );
+    ui(cx, window, |window, cx| {
+        window.click("ai-settings-toggle", cx)
+    });
+    ui(cx, window, |window, cx| {
+        assert!(window.find(("ai-pick-cursor-param", 0usize)).visible());
+        assert!(window.find(("ai-pick-cursor-param", 1usize)).visible());
+        window.click(("ai-pick-cursor-param", 0usize), cx);
+    });
+    ui(cx, window, |window, cx| {
+        window.press("down", cx);
+        window.press("enter", cx);
+    });
+    assert_eq!(
+        cursor_choice(cx, "q7xk2mvp"),
+        ("effort=low,fast=true".into(), "q7xk2mvp-low-fast".into())
+    );
+    let saved = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .setting("ai.cursor_params")
+            .unwrap()
+    });
+    assert_eq!(saved, Some(r#"{"q7xk2mvp":"effort=low,fast=true"}"#.into()));
+
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_model("h3nd8wzr", cx)));
+    assert_eq!(
+        cursor_choice(cx, "h3nd8wzr"),
+        ("effort=xhigh,fast=false".into(), "h3nd8wzr-high".into())
+    );
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_cursor_param("fast", "true", cx)));
+    assert_eq!(
+        cursor_choice(cx, "h3nd8wzr"),
+        (
+            "effort=xhigh,fast=true".into(),
+            "h3nd8wzr-xhigh-fast".into()
+        )
+    );
+    assert_eq!(
+        cursor_choice(cx, "q7xk2mvp"),
+        ("effort=low,fast=true".into(), "q7xk2mvp-low-fast".into())
+    );
+}
+
+#[gpui_kit::test]
+fn saved_cursor_effort_and_fast_are_read_at_startup(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .set_setting(
+            "ai.cursor_params",
+            Some(r#"{"q7xk2mvp":"effort=low,fast=true"}"#),
+        )
+        .unwrap();
+    store
+        .set_setting("ai.model.cursor", Some("q7xk2mvp"))
+        .unwrap();
+    cursor_chat(cx, store);
+    assert_eq!(read(cx, |s| s.model().to_owned()), "q7xk2mvp");
+    assert_eq!(
+        cursor_choice(cx, "q7xk2mvp"),
+        ("effort=low,fast=true".into(), "q7xk2mvp-low-fast".into())
+    );
 }
 
 #[gpui_kit::test]

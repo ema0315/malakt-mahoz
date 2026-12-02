@@ -255,7 +255,9 @@ impl AiRow {
         match self {
             AiRow::Custom => session.provider.is_custom(),
             AiRow::Server => session.provider == Provider::Local,
-            AiRow::Effort => session.provider.supports_effort(),
+            AiRow::Effort => {
+                session.provider.supports_effort() || !session.cursor_controls().is_empty()
+            }
             AiRow::Coordinator => session.provider != Provider::Cursor,
             AiRow::ChatGpt => session.provider == Provider::OpenAi,
             AiRow::Key => !session.on_chatgpt_plan(),
@@ -1046,6 +1048,36 @@ impl AiSettings {
                         },
                     ))
                     .into_any_element()
+            }
+            AiRow::Effort if session.provider == Provider::Cursor => {
+                let values = session.cursor_values(session.model());
+                let mut rows = col().gap_2();
+                for (ix, control) in session.cursor_controls().into_iter().enumerate() {
+                    let current =
+                        malakt_ai::cursor::param_value(&values, &control.id).unwrap_or_default();
+                    let mut chips = row().gap_1().flex_wrap();
+                    for (cix, choice) in control.choices.iter().enumerate() {
+                        let label = Some(malakt_ai::cursor::value_label(&control, &choice.value))
+                            .filter(|l| !l.is_empty())
+                            .unwrap_or_else(|| choice.label.clone());
+                        let (id, value) = (control.id.clone(), choice.value.clone());
+                        chips = chips.child(
+                            chip(
+                                ("ai-cursor-param", ix * 16 + cix),
+                                label,
+                                choice.value == current,
+                                cx,
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.session
+                                    .update(cx, |s, cx| s.set_cursor_param(&id, &value, cx));
+                            }))
+                            .test_support(),
+                        );
+                    }
+                    rows = rows.child(chips);
+                }
+                rows.into_any_element()
             }
             AiRow::Effort => {
                 let mut efforts = row().gap_1().flex_wrap();

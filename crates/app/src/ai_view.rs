@@ -4641,6 +4641,7 @@ impl AiPane {
         });
         if provider.supports_effort() {
             let allowed = Effort::ALL.map(|e| session.effort_allowed(e));
+            let pane = pane.clone();
             pills.push(
                 pill("ai-pick-effort", effort.label().into(), "考える深さ".into())
                     .pop_menu_at(Anchor::BottomLeft, move |mut menu, _, _| {
@@ -4663,6 +4664,50 @@ impl AiPane {
                                         this.session.update(cx, |s, cx| s.set_effort(e, cx));
                                     });
                                 }),
+                            );
+                        }
+                        menu
+                    })
+                    .into_any_element(),
+            );
+        }
+        let values = session.cursor_values(&model);
+        for (ix, control) in session.cursor_controls().into_iter().enumerate() {
+            let current = malakt_ai::cursor::param_value(&values, &control.id)
+                .unwrap_or_default()
+                .to_owned();
+            let shown = Some(malakt_ai::cursor::value_label(&control, &current))
+                .filter(|l| !l.is_empty())
+                .unwrap_or_else(|| control.label.clone());
+            let pane = pane.clone();
+            pills.push(
+                button(("ai-pick-cursor-param", ix))
+                    .ghost()
+                    .small()
+                    .h(px(28.))
+                    .px_2p5()
+                    .label(SharedString::from(shown))
+                    .dropdown_caret(true)
+                    .tooltip(SharedString::from(control.label.clone()))
+                    .tooltip_placement(Placement::Right)
+                    .pop_menu_at(Anchor::BottomLeft, move |mut menu, _, _| {
+                        for choice in &control.choices {
+                            let label =
+                                Some(malakt_ai::cursor::value_label(&control, &choice.value))
+                                    .filter(|l| !l.is_empty())
+                                    .unwrap_or_else(|| choice.label.clone());
+                            let (pane, id, value) =
+                                (pane.clone(), control.id.clone(), choice.value.clone());
+                            menu = menu.item(
+                                PopupMenuItem::new(label)
+                                    .checked(choice.value == current)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = pane.update(cx, |this, cx| {
+                                            this.session.update(cx, |s, cx| {
+                                                s.set_cursor_param(&id, &value, cx)
+                                            });
+                                        });
+                                    }),
                             );
                         }
                         menu

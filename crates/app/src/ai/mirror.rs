@@ -168,6 +168,10 @@ pub enum Cmd {
     SetEffort {
         effort: Effort,
     },
+    SetCursorParam {
+        id: String,
+        value: String,
+    },
     SetLocalUrl {
         url: String,
     },
@@ -361,6 +365,7 @@ macro_rules! plain_fields {
             provider,
             effort,
             efforts,
+            cursor_params,
             bot_ai,
             routine_ai,
             last,
@@ -931,6 +936,7 @@ impl ipc::Shared for Session {
             Cmd::SetChatsShown { shown } => self.set_chats_shown(shown, cx),
             Cmd::SetCoordinator { model } => self.set_coordinator(model.as_deref(), cx),
             Cmd::SetEffort { effort } => self.set_effort(effort, cx),
+            Cmd::SetCursorParam { id, value } => self.set_cursor_param(&id, &value, cx),
             Cmd::SetLocalUrl { url } => self.set_local_url(&url, cx),
             Cmd::SetModel { model } => self.set_model(&model, cx),
             Cmd::SetOpen { open } => self.set_open(open, cx),
