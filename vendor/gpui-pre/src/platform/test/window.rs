@@ -48,6 +48,8 @@ pub(crate) struct TestWindowState {
     insets: WindowInsets,
     insets_callback: Option<Box<dyn FnMut(WindowInsets)>>,
     virtual_keyboard_requests: usize,
+    maximized: bool,
+    moves_started: usize,
     virtual_keyboard_dismissals: usize,
     moved_callback: Option<Box<dyn FnMut()>>,
     display_changed_callback: Option<Box<dyn FnMut()>>,
@@ -124,6 +126,8 @@ impl TestWindow {
             insets: WindowInsets::default(),
             insets_callback: None,
             virtual_keyboard_requests: 0,
+            maximized: false,
+            moves_started: 0,
             virtual_keyboard_dismissals: 0,
             moved_callback: None,
             display_changed_callback: None,
@@ -243,6 +247,11 @@ impl TestWindow {
 
     pub fn text_input_state_changes(&self) -> Vec<TextInputStateChange> {
         self.0.lock().text_input_state_changes.clone()
+    }
+
+    /// How many times the window asked the platform to let the user drag it.
+    pub fn moves_started(&self) -> usize {
+        self.0.lock().moves_started
     }
 
     /// Moves the window to `origin` on the screen, keeping its size.
@@ -428,7 +437,7 @@ impl PlatformWindow for TestWindow {
     }
 
     fn is_maximized(&self) -> bool {
-        false
+        self.0.lock().maximized
     }
 
     fn content_size(&self) -> Size<Pixels> {
@@ -551,7 +560,8 @@ impl PlatformWindow for TestWindow {
     }
 
     fn zoom(&self) {
-        unimplemented!()
+        let mut state = self.0.lock();
+        state.maximized = !state.maximized;
     }
 
     fn toggle_fullscreen(&self) {
@@ -726,7 +736,7 @@ impl PlatformWindow for TestWindow {
     }
 
     fn start_window_move(&self) {
-        unimplemented!()
+        self.0.lock().moves_started += 1;
     }
 
     fn can_start_external_drag(&self) -> bool {
