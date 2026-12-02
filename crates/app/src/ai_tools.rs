@@ -304,6 +304,7 @@ pub fn register(window: AnyWindowHandle, view: WeakEntity<MainView>, cx: &mut Ap
 }
 
 pub fn init(cx: &mut App) {
+    crate::ipc::on_note(REVEAL_SHELL, |_, _, cx| reveal_shell_in_target(cx), cx);
     crate::ipc::on_note(
         "ai.view_used",
         |_, from, cx| {
@@ -439,13 +440,30 @@ pub fn reveal_shell(window: &mut Window, cx: &mut App) {
     match own {
         Some(view) => view.update(cx, |view, cx| view.reveal_shell(window, cx)),
         None => {
-            if let Some((other, view)) = target(cx) {
-                let _ = other.update(cx, |_, window, cx| {
-                    view.update(cx, |view, cx| view.reveal_shell(window, cx))
-                });
+            if crate::ipc::is_child(cx) {
+                crate::ipc::allow_foreground();
+                if crate::ipc::send_note(Some(0), REVEAL_SHELL, json!({}), cx) {
+                    return;
+                }
             }
+            reveal_shell_in_target(cx);
         }
     }
+}
+
+const REVEAL_SHELL: &str = "ai.reveal_shell";
+
+fn reveal_shell_in_target(cx: &mut App) {
+    let Some((other, view)) = target(cx) else {
+        return;
+    };
+    let _ = other.update(cx, |_, window, cx| {
+        view.update(cx, |view, cx| view.reveal_shell(window, cx));
+        let place = crate::ai::shared(cx).read(cx).shell_place;
+        if !matches!(place, crate::ai::ShellPlace::Window(_)) {
+            window.activate_window();
+        }
+    });
 }
 
 pub fn run_view_tool(name: &str, args: &Value, cx: &mut App) -> Result<String, String> {
