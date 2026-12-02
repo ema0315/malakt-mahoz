@@ -13398,3 +13398,210 @@ fn a_found_local_server_is_picked_from_its_chip_and_searched_again(cx: &mut Test
         Some("http://127.0.0.1:11434".to_owned())
     );
 }
+
+#[gpui_kit::test]
+fn the_chats_pane_finds_by_bot_name_adds_a_bot_and_deletes_a_chat(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("p3wk7dnx", "").unwrap();
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(text_reply("名前はまだ無い"));
+    say(cx, window, &pane, "吾輩は猫である");
+    wait(cx, "吾輩は猫である", |s| {
+        !s.busy && s.chats.len() == 1
+    });
+    let older = read(cx, |s| s.chat_id().to_owned());
+    session(cx).update(cx, |s, cx| s.set_bot(&helper.id, cx));
+    world.reply(text_reply("見当がつかぬ"));
+    say(cx, window, &pane, "どこで生れたか");
+    wait(cx, "どこで生れたか", |s| {
+        !s.busy && s.chats.len() == 2
+    });
+    let newer = read(cx, |s| s.chat_id().to_owned());
+
+    let id = cx
+        .update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                let id = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+                v.put_chats_in_pane(id, window, cx);
+                v.pane_pick = None;
+                id
+            })
+        })
+        .unwrap();
+    ui(cx, window, |_, _| {});
+    let list = cx.update(|cx| {
+        view.read(cx).children[&id]
+            .read(cx)
+            .chats_pane
+            .clone()
+            .expect("薄暗いじめじめした所")
+    });
+
+    ui(cx, window, |window, cx| {
+        window
+            .within(("pane", id as usize))
+            .click("chats-pane-search", cx);
+        window.input("P3WK7", cx);
+    });
+    assert_eq!(
+        cx.update(|cx| list.read(cx).shown_chats(cx)),
+        std::slice::from_ref(&newer)
+    );
+    ui(cx, window, |window, cx| {
+        window.press("secondary-a", cx);
+        window.press("backspace", cx);
+    });
+    assert_eq!(
+        cx.update(|cx| list.read(cx).shown_chats(cx)),
+        [newer.clone(), older.clone()]
+    );
+
+    let bots_before = cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap().len());
+    ui(cx, window, |window, cx| {
+        window
+            .within(("pane", id as usize))
+            .click("chats-pane-add-bot", cx)
+    });
+    let bots_now = cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap().len());
+    assert_eq!(bots_now, bots_before + 1);
+
+    ui(cx, window, |window, cx| {
+        use gpui_kit::test::TestEventExt;
+        let center = window
+            .within(("pane", id as usize))
+            .find(("chats-pane-row", 1usize))
+            .bounds()
+            .center();
+        window.pointer_move(center, None, cx);
+    });
+    ui(cx, window, |window, cx| {
+        window
+            .within(("pane", id as usize))
+            .click(("chats-pane-delete", 1usize), cx)
+    });
+    let left: Vec<String> = read(cx, |s| s.chats.iter().map(|c| c.id.clone()).collect());
+    assert!(!left.contains(&older), "{left:?}");
+    assert_eq!(
+        cx.update(|cx| list.read(cx).shown_chats(cx)),
+        std::slice::from_ref(&newer)
+    );
+}
+
+#[gpui_kit::test]
+fn a_running_parallel_chat_is_stopped_from_its_row(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("CONTINUE");
+    say(cx, window, &pane, "書生という人間");
+    wait(cx, "ニャーニャー泣いていた", |s| {
+        s.queued.len() == 1
+    });
+    let ix = user_at(cx, "書生という人間").unwrap();
+    let shared = session(cx);
+    cx.update_window(window, |_, window, cx| {
+        let rows =
+            |window: &mut gpui_kit::Window| window.find_all(("ai-parallel-dismiss", 0usize)).len();
+        window.render_frame(cx);
+        window.click(("ai-waiting-parallel", ix), cx);
+        window.render_frame(cx);
+        assert_eq!(shared.read(cx).running_parallel(), 1);
+        assert!(shared.read(cx).queued.is_empty());
+        assert_eq!(rows(window), 1);
+        window.click(("ai-parallel-dismiss", 0usize), cx);
+        window.render_frame(cx);
+        assert!(shared.read(cx).parallel.is_empty());
+        assert_eq!(rows(window), 0);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(read(cx, |s| s.parallel.is_empty()));
+}
+
+#[gpui_kit::test]
+fn the_whole_shell_is_copied_from_its_button(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    open_chat(cx, window, &view);
+    open_shell(cx, window);
+    type_line(cx, window, "echo q7xk2mvp");
+    ui(cx, window, |window, cx| window.click("ai-shell-copy", cx));
+    let copied = cx
+        .update(|cx| cx.read_from_clipboard().and_then(|c| c.text()))
+        .unwrap();
+    assert_eq!(copied, shell_texts(cx).join("\n"));
+    assert!(copied.ends_with("q7xk2mvp"), "{copied}");
+    cx.executor().advance_clock(Duration::from_millis(1300));
+    cx.run_until_parked();
+    ui(cx, window, |window, cx| window.click("ai-shell-copy", cx));
+    let again = cx
+        .update(|cx| cx.read_from_clipboard().and_then(|c| c.text()))
+        .unwrap();
+    assert_eq!(again, copied);
+}
+
+#[gpui_kit::test]
+fn an_added_service_comes_back_after_a_restart(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .set_setting(
+            "ai.custom",
+            Some(
+                &json!([{"n": 2, "name": "q7xk2mvp", "url": "https://q7xk2mvp.example/v1/", "api": "claude"}])
+                    .to_string(),
+            ),
+        )
+        .unwrap();
+    store.set_setting("ai.provider", Some("custom-2")).unwrap();
+    start_with(cx, store);
+    let (provider, listed) = read(cx, |s| (s.provider, s.providers()));
+    assert_eq!(provider.as_str(), "custom-2");
+    assert_eq!(provider.label(), "q7xk2mvp");
+    let compat = provider.compat().unwrap();
+    assert_eq!(compat.base, "https://q7xk2mvp.example/v1");
+    assert_eq!(compat.shape, malakt_ai::provider::Shape::Claude);
+    assert!(listed.iter().any(|p| p.as_str() == "custom-2"));
+}
+
+#[gpui_kit::test]
+fn a_comment_attached_to_the_chat_is_taken_off_from_its_chip(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let task = store
+        .create_task(
+            None,
+            &TaskDraft {
+                title: "吾輩は猫である".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let comment = store.add_comment(&task.id, None, "名前はまだ無い").unwrap();
+    start_with(cx, store);
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    ui(cx, window, |_, cx| {
+        pane.update(cx, |p, cx| {
+            p.attach_comment(&comment.id, "名前はまだ無い".into(), cx)
+        })
+    });
+    assert_eq!(
+        read(cx, |s| s.attached_comments.clone()),
+        vec![(comment.id.clone(), "名前はまだ無い".into())]
+    );
+    ui(cx, window, |window, cx| {
+        use gpui_kit::test::TestEventExt;
+        let center = window
+            .find(("ai-attached-comment", 0usize))
+            .bounds()
+            .center();
+        window.pointer_move(center, None, cx);
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("ai-attached-comment-remove", 0usize), cx)
+    });
+    assert!(read(cx, |s| s.attached_comments.is_empty()));
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("ai-attached-comment", 0usize)).is_none());
+    });
+}

@@ -3259,3 +3259,185 @@ fn a_bot_row_is_closed_by_escape_and_edited_by_its_buttons(cx: &mut TestAppConte
     let left: Vec<String> = bots(cx).into_iter().map(|b| b.id).collect();
     assert_eq!(left, vec![world.first.id.clone(), world.a.id.clone()]);
 }
+
+#[gpui_kit::test]
+fn the_same_bot_in_a_task_screen_pane_and_another_process_window_keeps_apart(
+    cx: &mut TestAppContext,
+) {
+    let world = start(cx);
+    let (window, view) = open(cx);
+    let here = bot_in_new_pane(cx, window, &view, &world.a.id);
+
+    let mut child = start_child(cx, &world);
+    let far_window = child.update(|cx| {
+        malakt_mahoz::child::open_here(&malakt_mahoz::child::Open::Bots, cx).unwrap();
+        cx.windows()[0]
+    });
+    cx.run_until_parked();
+    let (far_chat, _) = bots_window_panes(&mut child, far_window);
+    let panes = child
+        .update_window(far_window, |_, window, cx| {
+            far_chat.update(cx, |c, cx| c.window_panes(window, cx))
+        })
+        .unwrap();
+    let mut far = bot_in_new_pane(&mut child, far_window, &panes, &world.a.id);
+    far.app = Some(child.clone());
+    child.run_until_parked();
+    assert_eq!(
+        shown_here(cx, &here).1.as_deref(),
+        Some(world.a.id.as_str())
+    );
+    assert_eq!(shown_here(cx, &far).1.as_deref(), Some(world.a.id.as_str()));
+
+    world.say_back("q7xk2mvp");
+    say_here(cx, &here, "吾輩は猫である");
+    wait_here(cx, &here, "吾輩は猫である");
+    child.run_until_parked();
+    assert!(items_here(cx, &here) > 0);
+    assert_eq!(items_here(cx, &far), 0);
+    assert_ne!(shown_here(cx, &here).0, shown_here(cx, &far).0);
+
+    show_bot_here(cx, &far, &world.b.id);
+    child.run_until_parked();
+    assert_eq!(shown_here(cx, &far).1.as_deref(), Some(world.b.id.as_str()));
+    assert_eq!(
+        shown_here(cx, &here).1.as_deref(),
+        Some(world.a.id.as_str())
+    );
+}
+
+#[gpui_kit::test]
+fn another_process_sees_the_chosen_model_and_hands_back_its_window_state(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let owner = session(cx);
+    cx.update(|cx| owner.update(cx, |s, cx| s.set_model("q7xk2mvp", cx)));
+    let child = start_child(cx, &world);
+    let far = child.update(|cx| ai::shared(cx));
+    assert_eq!(
+        child.update(|cx| far.read(cx).model().to_owned()),
+        "q7xk2mvp"
+    );
+
+    child.update(|cx| {
+        far.update(cx, |s, cx| {
+            s.set_threads_show(Some("x4mq9tbn".into()), cx);
+            s.set_threads_open(Some("w8cz3kfe".into()), cx);
+            s.set_resizing(true, cx);
+        })
+    });
+    child.run_until_parked();
+    cx.run_until_parked();
+    let (show, open, resizing) = read(cx, |s| {
+        (s.threads_show.clone(), s.threads_open.clone(), s.resizing)
+    });
+    assert_eq!(show.as_deref(), Some("x4mq9tbn"));
+    assert_eq!(open.as_deref(), Some("w8cz3kfe"));
+    assert!(resizing);
+
+    child.update(|cx| {
+        far.update(cx, |s, cx| {
+            s.set_threads(None, Some("j6rp2dvs".into()), None, cx);
+            s.set_resizing(false, cx);
+        })
+    });
+    child.run_until_parked();
+    cx.run_until_parked();
+    let (show, open, resizing) = read(cx, |s| {
+        (s.threads_show.clone(), s.threads_open.clone(), s.resizing)
+    });
+    assert_eq!(show.as_deref(), Some("j6rp2dvs"));
+    assert_eq!(open, None);
+    assert!(!resizing);
+}
+
+#[gpui_kit::test]
+fn switches_and_attachments_changed_in_another_process_reach_the_owner(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let child = start_child(cx, &world);
+    let far = child.update(|cx| ai::shared(cx));
+    let before = read(cx, |s| {
+        (
+            s.arrange,
+            s.track,
+            s.browser_links,
+            s.slack_browser,
+            s.auto_run,
+            s.chats_shown,
+            s.effort,
+        )
+    });
+    let effort = malakt_ai::Effort::ALL
+        .into_iter()
+        .find(|e| *e != before.6)
+        .unwrap();
+    child.update(|cx| {
+        far.update(cx, |s, cx| {
+            s.set_arrange(!before.0, cx);
+            s.set_track(!before.1, cx);
+            s.set_browser_links(!before.2, cx);
+            s.set_slack_browser(!before.3, cx);
+            s.set_auto_run(!before.4, cx);
+            s.set_chats_shown(!before.5, cx);
+            s.set_effort(effort, cx);
+            s.attach_task("q7xk2mvp", "吾輩は猫である".into(), cx);
+            s.attach_workspace("x4mq9tbn", "名前はまだ無い".into(), cx);
+            s.attach_comment("w8cz3kfe", "見当がつかぬ".into(), cx);
+        })
+    });
+    child.run_until_parked();
+    cx.run_until_parked();
+    let after = read(cx, |s| {
+        (
+            s.arrange,
+            s.track,
+            s.browser_links,
+            s.slack_browser,
+            s.auto_run,
+            s.chats_shown,
+            s.effort,
+        )
+    });
+    assert_eq!(
+        after,
+        (!before.0, !before.1, !before.2, !before.3, !before.4, !before.5, effort)
+    );
+    let attached = read(cx, |s| {
+        (
+            s.attached.clone(),
+            s.attached_workspaces.clone(),
+            s.attached_comments.clone(),
+        )
+    });
+    assert_eq!(
+        attached.0,
+        vec![("q7xk2mvp".to_owned(), "吾輩は猫である".into())]
+    );
+    assert_eq!(
+        attached.1,
+        vec![("x4mq9tbn".to_owned(), "名前はまだ無い".into())]
+    );
+    assert_eq!(
+        attached.2,
+        vec![("w8cz3kfe".to_owned(), "見当がつかぬ".into())]
+    );
+
+    child.update(|cx| {
+        far.update(cx, |s, cx| {
+            s.detach_task("q7xk2mvp", cx);
+            s.detach_workspace("x4mq9tbn", cx);
+            s.detach_comment("w8cz3kfe", cx);
+            s.set_provider(malakt_ai::Provider::OpenAi, cx);
+        })
+    });
+    child.run_until_parked();
+    cx.run_until_parked();
+    let attached = read(cx, |s| {
+        (
+            s.attached.is_empty(),
+            s.attached_workspaces.is_empty(),
+            s.attached_comments.is_empty(),
+            s.provider,
+        )
+    });
+    assert_eq!(attached, (true, true, true, malakt_ai::Provider::OpenAi));
+}
