@@ -14223,3 +14223,33 @@ fn the_bots_window_splits_clears_its_notice_and_opens_settings_and_bots_by_key(
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), before + 1);
 }
+
+#[gpui_kit::test]
+fn a_parallel_chat_whose_chat_was_deleted_opens_from_its_row(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("CONTINUE");
+    say(cx, window, &pane, "吾輩は猫である");
+    wait(cx, "名前はまだ無い", |s| s.queued.len() == 1);
+    let ix = user_at(cx, "吾輩は猫である").unwrap();
+    let origin = read(cx, |s| s.chat_id().to_owned());
+    world.reply(text_reply("どこで生れたか"));
+    let shared = session(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("ai-waiting-parallel", ix), cx);
+        shared.update(cx, |s, cx| s.delete_chat(&origin, cx));
+    })
+    .unwrap();
+    wait(cx, "とんと見当がつかぬ", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    let worker = read(cx, |s| s.parallel[0].session.clone());
+    let chat = cx.update(|cx| worker.read(cx).chat_id().to_owned());
+    assert!(!read(cx, |s| s.parallel[0].delivered));
+    assert!(!read(cx, |s| s.chats.iter().any(|c| c.id == origin)));
+    ui(cx, window, |window, cx| {
+        window.click(("ai-parallel", 0usize), cx)
+    });
+    assert!(read(cx, |s| s.parallel.is_empty()));
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
+}
