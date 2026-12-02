@@ -110,7 +110,7 @@ fn main() {
             malakt_mahoz::db::watch(cx);
             malakt_mahoz::pomodoro::run(cx);
             malakt_mahoz::timer::run(cx);
-            malakt_mahoz::quit_when_last_window_closes(cx);
+            malakt_mahoz::quit_when_main_closes(cx);
             malakt_guard::start();
             let (window, view) =
                 malakt_mahoz::open_saved_windows(cx).expect("ウィンドウを開けませんでした");
