@@ -239,6 +239,7 @@ pub(crate) fn window_options(
         #[cfg(target_os = "linux")]
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some(crate::app_id().into()),
+        icon: crate::window_icon(cx),
         ..crate::window_base()
     }
 }

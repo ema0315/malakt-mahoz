@@ -62,6 +62,7 @@ pub fn open(url: &str, from: Option<WindowId>, cx: &mut App) {
         #[cfg(target_os = "linux")]
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some(crate::app_id().into()),
+        icon: crate::window_icon(cx),
         ..crate::window_base()
     };
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
@@ -83,6 +84,7 @@ pub fn open(url: &str, from: Option<WindowId>, cx: &mut App) {
         }
     });
     if let Some(handle) = shown {
+        crate::profile_icon::opened(handle, cx);
         crate::ipc::window_opened(handle, cx);
     }
 }
