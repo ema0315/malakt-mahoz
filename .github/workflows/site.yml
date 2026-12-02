@@ -13,43 +13,64 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: site
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: 書き出す
+  deploy:
+    name: 書き出して Cloudflare に公開する
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment:
+      name: site
+      url: https://${{ vars.SITE_DOMAIN }}
+    env:
+      SITE_DOMAIN: ${{ vars.SITE_DOMAIN }}
     steps:
+      - name: 公開先の設定を確かめる
+        shell: bash
+        env:
+          CF_ID: ${{ secrets.CF_ID }}
+          CF_TOKEN: ${{ secrets.CF_TOKEN }}
+        run: |
+          missing=()
+          [ -n "$SITE_DOMAIN" ] || missing+=("変数 SITE_DOMAIN")
+          [ -n "$CF_ID" ] || missing+=("シークレット CF_ID")
+          [ -n "$CF_TOKEN" ] || missing+=("シークレット CF_TOKEN")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::リポジトリの Settings → Secrets and variables → Actions に次がありません: ${missing[*]}"
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: jdx/mise-action@v2
         with:
           install_args: node
-      - id: pages
-        uses: actions/configure-pages@v5
       - run: mise run site-build
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          SITE_URL: ${{ steps.pages.outputs.base_url }}
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site/build
-
-  deploy:
-    name: 公開する
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          SITE_URL: https://${{ vars.SITE_DOMAIN }}
+      - name: Cloudflare に公開する
+        working-directory: site
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_TOKEN }}
+          WRANGLER_SEND_METRICS: "false"
+        run: npx --yes wrangler@4.169.1 deploy --domain "$SITE_DOMAIN"
+      - name: 公開したページを開けるか確かめる
+        shell: bash
+        run: |
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://$SITE_DOMAIN/" || true)
+            if [ "$code" = "200" ]; then
+              echo "https://$SITE_DOMAIN/ を開けました"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::https://$SITE_DOMAIN/ を開けません（最後の応答 $code）"
+          exit 1
