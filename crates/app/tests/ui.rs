@@ -16731,3 +16731,40 @@ fn the_history_names_a_deleted_parent_as_deleted(cx: &mut TestAppContext) {
         assert!(!texts.iter().any(|t| t.contains(&gone.title)), "{texts:?}");
     });
 }
+
+#[gpui_kit::test]
+fn resizing_the_window_saves_its_size_in_the_session(cx: &mut TestAppContext) {
+    use malakt_mahoz::session;
+    start(cx);
+    let (window, _view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    cx.run_until_parked();
+    let size = |cx: &mut TestAppContext| {
+        cx.update(|cx| session::saved(cx))[0]
+            .bounds
+            .map(|b| (b[2], b[3]))
+    };
+    assert_ne!(size(cx), Some((1234., 789.)));
+    let v = gpui_kit::VisualTestContext::from_window(window, cx);
+    v.simulate_resize(gpui_kit::size(px(1234.), px(789.)));
+    cx.run_until_parked();
+    assert_eq!(size(cx), Some((1234., 789.)));
+}
+
+#[gpui_kit::test]
+fn the_estimate_picker_closes_when_clicking_outside(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| Ok(s.add_task_in(None, "フワフワした感じ")?.id))
+                .unwrap()
+        })
+    });
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    ui(cx, window, |window, cx| window.click("estimate-value", cx));
+    cx.update(|cx| assert!(view.read(cx).estimate_pick.is_some()));
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    cx.update(|cx| assert!(view.read(cx).estimate_pick.is_none()));
+    assert_eq!(all_tasks(cx)[0].estimate, None);
+}

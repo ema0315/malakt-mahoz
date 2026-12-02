@@ -188,3 +188,44 @@ fn dragging_into_itself_or_cancelled_changes_nothing(cx: &mut TestAppContext) {
     v.run_until_parked();
     assert_eq!(sidebar(cx, &view), before);
 }
+
+#[gpui_kit::test]
+fn holding_a_workspace_over_a_folded_one_opens_it(cx: &mut TestAppContext) {
+    let (window, view) = start(cx);
+    let folded = cx.update(|cx| {
+        view.read(cx)
+            .workspaces
+            .iter()
+            .find(|w| w.name == "民は恒")
+            .unwrap()
+            .id
+            .clone()
+    });
+    let id = folded.clone();
+    cx.update(|cx| view.update(cx, |v, cx| v.toggle_collapsed(&id, cx)));
+    frame(cx, window);
+    assert_eq!(
+        sidebar(cx, &view),
+        names(&[("民は恒", 0), ("するこ", 0), ("意した", 0)])
+    );
+
+    let from = row(cx, window, &view, "意した").center();
+    let to = row(cx, window, &view, "民は恒").center();
+    let mut v = press_and_move(cx, window, from, to);
+    let over = cx.update(|cx| view.read(cx).ws_drag.clone().unwrap().over);
+    assert_eq!(over, Some(Spot::Row(folded.clone(), Zone::Into)));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(5));
+    cx.run_until_parked();
+    frame(cx, window);
+    assert_eq!(
+        sidebar(cx, &view),
+        names(&[("民は恒", 0), ("の協", 1), ("するこ", 0), ("意した", 0)])
+    );
+    v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    assert_eq!(
+        sidebar(cx, &view),
+        names(&[("民は恒", 0), ("の協", 1), ("意した", 1), ("するこ", 0)])
+    );
+}
