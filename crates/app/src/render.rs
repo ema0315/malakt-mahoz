@@ -3349,11 +3349,11 @@ impl MainView {
             );
         for (i, s) in Status::ALL.into_iter().enumerate() {
             bar = bar.child(
-                chip(("bulk-status", i), s.label(), false, cx).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
+                chip(("bulk-status", i), s.label(), false, cx)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.bulk_apply(&BulkOp::Status(s), cx);
-                    },
-                )),
+                    }))
+                    .test_support(),
             );
         }
         bar = bar.child(
@@ -3364,11 +3364,11 @@ impl MainView {
         );
         for (i, p) in Prio::ALL.into_iter().enumerate() {
             bar = bar.child(
-                chip(("bulk-prio", i), p.label(), false, cx).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
+                chip(("bulk-prio", i), p.label(), false, cx)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.bulk_apply(&BulkOp::Priority(p.value()), cx);
-                    },
-                )),
+                    }))
+                    .test_support(),
             );
         }
         for (id, label, modal) in [
