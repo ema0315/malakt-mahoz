@@ -52,6 +52,12 @@ pub fn smooth_move(hwnd: Hwnd) {
     let _ = hwnd;
 }
 
+pub const CAPTION: isize = 0x00C0_0000;
+
+pub fn captioned(style: isize) -> Option<isize> {
+    (style & CAPTION != CAPTION).then_some(style | CAPTION)
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Moving {
     dragging: bool,
@@ -168,6 +174,13 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn window_without_a_caption_gets_one_so_the_system_can_move_it_while_it_hangs() {
+        let borderless = 0x0008_0000 | 0x0004_0000;
+        assert_eq!(captioned(borderless), Some(borderless | CAPTION));
+        assert_eq!(captioned(borderless | CAPTION), None);
+    }
 
     #[test]
     fn blocked_window_is_enabled_again_after_the_wait() {
