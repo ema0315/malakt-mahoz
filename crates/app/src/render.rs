@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::fonts::MonoFont;
 use crate::press::{button, Unpressed};
-use gpui_kit::base::{Disableable, TestSupportExt};
+use gpui_kit::base::{Disableable, ElementExt as _, TestSupportExt};
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::color_picker::ColorPicker;
@@ -6389,6 +6389,7 @@ impl MainView {
                 )
                 .child(
                     row()
+                        .relative()
                         .gap_1()
                         .child(feel::gloss(
                             button("desc-edit").label("編集").ghost().xsmall().on_click(
@@ -6405,7 +6406,8 @@ impl MainView {
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.quote_selection(window, cx)
                                 })),
-                        )),
+                        ))
+                        .keep_text_selection("desc-actions-keep-selection"),
                 )
         };
 
