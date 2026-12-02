@@ -84,6 +84,7 @@ pub mod theme;
 pub mod timer;
 pub mod timing_view;
 pub mod update;
+pub mod warm;
 mod webview;
 pub mod ws_drag;
 
