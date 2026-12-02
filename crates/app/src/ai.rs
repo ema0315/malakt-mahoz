@@ -7948,6 +7948,11 @@ impl Session {
                             .map_err(|e| format!("モデルの一覧が JSON として読めません: {e}"))?;
                         return compat.parse_models(&value);
                     }
+                    if provider == Provider::Cursor {
+                        let (key, _) = keys::lookup(&*config.keys, provider, |n| (config.env)(n))?
+                            .ok_or("API キーが設定されていません")?;
+                        return malakt_ai::cursor::models(&key, &*config.get);
+                    }
                     if provider != Provider::Claude {
                         return Err(format!(
                             "{} のモデルの一覧は取得できません。モデルの名前を入力してください",
