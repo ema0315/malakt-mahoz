@@ -4140,6 +4140,97 @@ fn a_page_in_another_process_window_works_like_the_main_one(
     assert_eq!(*mine.url.borrow(), "https://q7zt3wkp.example/a");
 }
 
+fn attach_child(a: &mut TestAppContext, b: &mut TestAppContext) -> World {
+    let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
+    let me = a.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
+    b.update(|cx| malakt_mahoz::ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
+    let world = start(b, Store::open_in_memory().unwrap());
+    pump(a, b);
+    world
+}
+
+fn bots_window(a: &mut TestAppContext, b: &mut TestAppContext) -> AnyWindowHandle {
+    let window = b
+        .update(|cx| malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap());
+    pump(a, b);
+    window
+}
+
+#[gpui_kit::test]
+fn a_link_opens_in_the_shell_window_already_open_in_another_process(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let _main = start(a, Store::open_in_memory().unwrap());
+    let (main_window, _main_view) = open(a);
+    let _child = attach_child(a, b);
+    b.update(|cx| malakt_mahoz::child::open_here(&malakt_mahoz::child::Open::Shell, cx))
+        .unwrap();
+    pump(a, b);
+    let shell = b.update(|cx| *cx.windows().last().unwrap());
+    let bots = bots_window(a, b);
+    b.update_window(bots, |_, window, _| window.activate_window())
+        .unwrap();
+    assert_eq!(b.update(|cx| cx.active_window()), Some(bots));
+    let place = a.update(|cx| ai::shared(cx).read(cx).shell_place);
+
+    a.update_window(main_window, |_, window, cx| {
+        browser::open("https://q7zt3wkp.example/a", window, cx)
+    })
+    .unwrap();
+    pump(a, b);
+    ui(a, main_window, |_, _| {});
+    ui_in(a, b, shell, |_, _| {});
+
+    let tab = terms(a, |t| t.active_page().map(|p| p.id)).expect("x8rd2wnf");
+    assert_eq!(
+        terms(a, |t| t.page(tab).unwrap().url.clone()),
+        "https://q7zt3wkp.example/a"
+    );
+    assert_eq!(a.update(|cx| ai::shared(cx).read(cx).shell_place), place);
+    assert!(matches!(place, ShellPlace::Window(_)), "{place:?}");
+    ui(b, shell, |window, _| {
+        assert!(window.find(("browser-tab", tab as usize)).visible());
+    });
+    ui(a, main_window, |window, _| {
+        assert!(window.try_find(("browser-tab", tab as usize)).is_none());
+    });
+    assert_eq!(b.update(|cx| cx.active_window()), Some(shell));
+}
+
+#[gpui_kit::test]
+fn a_link_in_a_bots_window_of_another_process_opens_in_the_main_window(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let _main = start(a, Store::open_in_memory().unwrap());
+    let (main_window, main_view) = open(a);
+    let _child = attach_child(a, b);
+    let bots = bots_window(a, b);
+
+    b.update_window(bots, |_, window, cx| {
+        browser::open("https://q7zt3wkp.example/b", window, cx)
+    })
+    .unwrap();
+    pump(a, b);
+    ui(a, main_window, |_, _| {});
+
+    let tab = terms(a, |t| t.active_page().map(|p| p.id)).expect("k3vq9mzt");
+    assert_eq!(
+        terms(a, |t| t.page(tab).unwrap().url.clone()),
+        "https://q7zt3wkp.example/b"
+    );
+    assert_eq!(
+        a.update(|cx| ai::shared(cx).read(cx).shell_place),
+        ShellPlace::Docked
+    );
+    assert!(a.update(|cx| main_view.read(cx).ai_open));
+    ui(a, main_window, |window, _| {
+        assert!(window.find(("browser-tab", tab as usize)).visible());
+    });
+    assert_eq!(a.update(|cx| cx.active_window()), Some(main_window));
+}
+
 #[gpui_kit::test]
 fn downloads_in_another_process_window_join_the_same_list(
     a: &mut TestAppContext,

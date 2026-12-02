@@ -333,7 +333,7 @@ fn front_file(base: &Path, id: &str) -> PathBuf {
 }
 
 pub fn ask_front(base: &Path, id: &str) -> Result<(), String> {
-    allow_foreground();
+    crate::ipc::allow_foreground();
     let path = front_file(base, id);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -356,14 +356,6 @@ pub fn list_mark(base: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(list_path(base))
         .and_then(|m| m.modified())
         .ok()
-}
-
-fn allow_foreground() {
-    #[cfg(windows)]
-    unsafe {
-        use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
-    }
 }
 
 pub fn launch(base: &Path, id: &str) -> Result<(), String> {
@@ -394,7 +386,7 @@ pub fn launch(base: &Path, id: &str) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0000_0200);
     }
-    allow_foreground();
+    crate::ipc::allow_foreground();
     let mut child = command
         .spawn()
         .map_err(|e| format!("プロファイルを開けませんでした（{}）: {e}", exe.display()))?;
