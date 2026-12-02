@@ -4243,6 +4243,40 @@ fn bots_window(a: &mut TestAppContext, b: &mut TestAppContext) -> AnyWindowHandl
 }
 
 #[gpui_kit::test]
+fn a_small_window_of_a_link_is_known_to_another_process_until_it_closes(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let main = start(a, Store::open_in_memory().unwrap());
+    let (window, _view) = open(a);
+    let _child = attach_child(a, b);
+    ui(a, window, |window, cx| window.click("ai-toggle", cx));
+    a.update_window(window, |_, window, cx| {
+        browser::open("https://q7zt3wkp.example/a", window, cx)
+    })
+    .unwrap();
+    ui(a, window, |_, _| {});
+    let tab = terms(a, |t| t.active_page().map(|p| p.id)).expect("x8rd2wnf");
+    main.send(tab, Event::Popup("https://q7zt3wkp.example/b".into()));
+    pump(a, b);
+    let popup = a
+        .update(|cx| cx.windows())
+        .into_iter()
+        .find(|w| *w != window)
+        .expect("m4kq9zvt");
+    let r = a.update(|cx| malakt_mahoz::ipc::win_ref(popup, cx));
+    assert!(b
+        .update(|cx| malakt_mahoz::ipc::remote_windows(cx))
+        .contains(&r));
+    assert!(b.update(|cx| malakt_mahoz::ipc::window_op(r, malakt_mahoz::ipc::WinOp::Close, cx)));
+    pump(a, b);
+    assert_eq!(a.update(|cx| cx.windows()), [window]);
+    assert!(!b
+        .update(|cx| malakt_mahoz::ipc::remote_windows(cx))
+        .contains(&r));
+}
+
+#[gpui_kit::test]
 fn a_link_opens_in_the_shell_window_already_open_in_another_process(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
