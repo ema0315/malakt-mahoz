@@ -2128,8 +2128,7 @@ fn opening_a_chat_here_reads_its_notices(cx: &mut TestAppContext, spot: Spot) {
     );
 
     if spot == Spot::Right {
-        let shared = session(cx);
-        cx.update(|cx| shared.update(cx, |s, cx| s.set_open(false, cx)));
+        click_here(cx, &here, "ai-toggle");
         cx.run_until_parked();
         cx.update(|cx| {
             db::shared(cx).update(cx, |db, cx| {
@@ -2141,8 +2140,9 @@ fn opening_a_chat_here_reads_its_notices(cx: &mut TestAppContext, spot: Spot) {
         });
         cx.run_until_parked();
         assert_eq!(unread_chat_notices(cx).len(), 2);
-        cx.update(|cx| shared.update(cx, |s, cx| s.set_open(true, cx)));
+        click_here(cx, &here, "ai-toggle");
         cx.run_until_parked();
+        assert_eq!(shown_here(cx, &here).0, a_chat);
         assert_eq!(unread_chat_notices(cx), [b_chat]);
     }
 }
