@@ -7271,7 +7271,7 @@ impl AiPane {
         if self.mode == PaneMode::ShellWindow {
             let title = term::shared(cx).read(cx).active_label(cx);
             if title != self.window_title {
-                window.set_window_title(&crate::window_title(&title));
+                crate::app_look::set_title(window, &title, cx);
                 self.window_title = title;
             }
         }

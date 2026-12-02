@@ -56,7 +56,7 @@ pub fn open(url: &str, from: Option<WindowId>, cx: &mut App) {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(280.), px(200.))),
         titlebar: Some(TitlebarOptions {
-            title: label.map(|label| crate::window_title(&label).into()),
+            title: label.map(|label| crate::window_title(&label, cx).into()),
             ..gpui_kit::component::TitleBar::title_bar_options()
         }),
         #[cfg(target_os = "linux")]
@@ -368,7 +368,7 @@ impl Render for PopupView {
             .map(|p| p.0.clone())
             .unwrap_or_else(|| "ブラウザ".into());
         if title != self.window_title {
-            window.set_window_title(&crate::window_title(&title));
+            crate::app_look::set_title(window, &title, cx);
             self.window_title = title.clone();
         }
         let base = div()

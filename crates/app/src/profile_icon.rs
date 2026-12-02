@@ -1,33 +1,75 @@
 use gpui_kit::*;
 
-#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-use crate::profiles;
-use crate::profiles::Profile;
+use std::sync::{Arc, Mutex};
 
-pub fn apply_all(profile: &Profile, cx: &mut App) {
+use crate::profiles;
+
+pub fn image(cx: &App, size: u32) -> Option<image::RgbaImage> {
+    let profile = &profiles::global(cx).profile;
+    let look = crate::app_look::current(cx);
+    if !look.changed_icon() && !profile.badged() {
+        return None;
+    }
+    let base = crate::app_look::base_image(look, &crate::db::shared(cx).read(cx).store, size)
+        .or_else(|| profiles::standard_icon(size))?;
+    Some(if profile.badged() {
+        profiles::badge(base, profile)
+    } else {
+        base
+    })
+}
+
+fn key(cx: &App) -> String {
+    let profile = &profiles::global(cx).profile;
+    let look = crate::app_look::current(cx);
+    format!(
+        "{:?}|{:?}|{:?}|{:?}",
+        profile.icon, profile.color, look.icon, look.color
+    )
+}
+
+static WINDOW: Mutex<Option<(String, Option<Arc<image::RgbaImage>>)>> = Mutex::new(None);
+
+pub fn window_icon(cx: &App) -> Option<Arc<image::RgbaImage>> {
+    let key = key(cx);
+    let mut held = WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((made, icon)) = held.as_ref() {
+        if *made == key {
+            return icon.clone();
+        }
+    }
+    let icon = image(cx, 256)
+        .or_else(|| profiles::standard_icon(256))
+        .map(Arc::new);
+    *held = Some((key, icon.clone()));
+    icon
+}
+
+pub fn changed(cx: &App) -> bool {
+    crate::app_look::current(cx).changed_icon() || profiles::global(cx).profile.badged()
+}
+
+pub fn apply_all(cx: &mut App) {
     #[cfg(target_os = "macos")]
-    mac::set_dock(profiles::icon_image(profile, 256).as_ref());
+    mac::set_dock(image(cx, 256).as_ref());
     #[cfg(windows)]
     {
-        let icon = win::remember(profile);
+        let icon = win::remember(key(cx), image(cx, 256));
         for window in cx.windows() {
-            let _ = window.update(cx, |_, window, _| win::set(window, icon));
+            if let Err(error) = window.update(cx, |_, window, _| win::set(window, icon)) {
+                eprintln!("ウィンドウのアイコンを変えられませんでした: {error}");
+            }
         }
     }
     #[cfg(target_os = "linux")]
     {
-        let image = profiles::icon_image(profile, 64).or_else(|| {
-            image::load_from_memory_with_format(
-                include_bytes!("../assets/icon/icon.png"),
-                image::ImageFormat::Png,
-            )
-            .ok()
-            .map(|icon| {
-                icon.resize_exact(64, 64, image::imageops::FilterType::Lanczos3)
-                    .into_rgba8()
-            })
-        });
-        if let Some(image) = image {
+        if let Some(image) = window_icon(cx) {
+            let small = image::imageops::resize(
+                image.as_ref(),
+                64,
+                64,
+                image::imageops::FilterType::Lanczos3,
+            );
             let ids: Vec<u32> = cx
                 .windows()
                 .into_iter()
@@ -38,23 +80,24 @@ pub fn apply_all(profile: &Profile, cx: &mut App) {
                         .flatten()
                 })
                 .collect();
-            if let Err(error) = x11::set(&ids, &image) {
+            if let Err(error) = x11::set(&ids, &small) {
                 eprintln!("{error}");
             }
         }
     }
-    let _ = (profile, &cx);
+    let _ = &cx;
 }
 
 pub fn opened(window: AnyWindowHandle, cx: &mut App) {
     #[cfg(windows)]
     {
-        let profile = profiles::global(cx).profile.clone();
-        if !profile.badged() {
+        if !changed(cx) {
             return;
         }
-        let icon = win::remember(&profile);
-        let _ = window.update(cx, |_, window, _| win::set(window, icon));
+        let icon = win::remember(key(cx), image(cx, 256));
+        if let Err(error) = window.update(cx, |_, window, _| win::set(window, icon)) {
+            eprintln!("ウィンドウのアイコンを変えられませんでした: {error}");
+        }
     }
     let _ = (window, cx);
 }
@@ -116,15 +159,12 @@ mod win {
         CreateIconIndirect, SendMessageW, HICON, ICONINFO, ICON_BIG, ICON_SMALL, WM_SETICON,
     };
 
-    use crate::profiles::{self, Profile};
-
     static ICON: Mutex<Option<(String, isize)>> = Mutex::new(None);
 
-    pub fn remember(profile: &Profile) -> isize {
-        let Some(image) = profiles::icon_image(profile, 256) else {
+    pub fn remember(key: String, image: Option<image::RgbaImage>) -> isize {
+        let Some(image) = image else {
             return 0;
         };
-        let key = format!("{:?}|{:?}", profile.icon, profile.color);
         let mut held = ICON.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((made, icon)) = held.as_ref() {
             if *made == key {

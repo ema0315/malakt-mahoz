@@ -1696,3 +1696,101 @@ fn the_ai_saves_a_second_theme_beside_the_first(cx: &mut TestAppContext) {
     });
     assert_eq!(names, ["p8rt3wzn", "h6cv2xqa"]);
 }
+
+#[gpui_kit::test]
+fn the_ai_hides_the_app_name_and_changes_the_icon(cx: &mut TestAppContext) {
+    use malakt_mahoz::app_look;
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
+
+    world.call(
+        "set_appearance",
+        json!({"show_app_name": false}),
+        "うだこの書。",
+    );
+    say(cx, window, &pane, "吾輩は猫である。");
+    assert_eq!(last_tool(cx), ("見た目を変更".into(), ToolState::Done));
+    cx.update(|cx| assert!(app_look::current(cx).hidden));
+    let (result, error) = world.last_result();
+    assert!(!error, "{result}");
+    assert!(result.contains("\"show_app_name\":false"), "{result}");
+
+    world.call(
+        "set_app_icon",
+        json!({"icon": "rocket", "color": "purple"}),
+        "うだこの書。",
+    );
+    say(cx, window, &pane, "名前はまだ無い。");
+    assert_eq!(
+        last_tool(cx),
+        ("アプリのアイコンを変更".into(), ToolState::Done)
+    );
+    cx.update(|cx| {
+        let look = app_look::current(cx);
+        assert_eq!(look.icon.as_deref(), Some("rocket"));
+        assert_eq!(look.color.as_deref(), Some("purple"));
+    });
+
+    let look = tool(
+        cx,
+        window,
+        &view,
+        "set_appearance",
+        json!({"show_app_name": true, "app_name": "q7xk2mvp"}),
+    )
+    .unwrap();
+    assert_eq!(look["show_app_name"], true);
+    assert_eq!(look["app_name"], "q7xk2mvp");
+    assert_eq!(look["app_icon"], "rocket");
+    assert_eq!(look["app_icon_color"], "purple");
+
+    let missing = tool(
+        cx,
+        window,
+        &view,
+        "set_app_icon",
+        json!({"icon": "no-such-icon"}),
+    );
+    assert!(missing.unwrap_err().contains("find_icons"));
+    let wrong = tool(
+        cx,
+        window,
+        &view,
+        "set_app_icon",
+        json!({"color": "x2mnc7bt"}),
+    );
+    assert!(wrong.is_err());
+    cx.update(|cx| assert_eq!(app_look::current(cx).color.as_deref(), Some("purple")));
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q7xk2mvp.png");
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([10, 200, 30, 255]))
+        .save(&path)
+        .unwrap();
+    let icon = tool(
+        cx,
+        window,
+        &view,
+        "set_app_icon",
+        json!({"image_path": path.display().to_string()}),
+    )
+    .unwrap();
+    assert!(malakt_core::icon::is_custom(
+        icon["app_icon"].as_str().unwrap()
+    ));
+    assert_eq!(icon["app_icon_color"], Value::Null);
+
+    let plain = tool(cx, window, &view, "set_app_icon", json!({"icon": null})).unwrap();
+    assert_eq!(plain["app_icon"], Value::Null);
+    let named = tool(
+        cx,
+        window,
+        &view,
+        "set_appearance",
+        json!({"app_name": null}),
+    )
+    .unwrap();
+    assert_eq!(named["app_name"], Value::Null);
+    cx.update(|cx| assert_eq!(*app_look::current(cx), app_look::AppLook::default()));
+}

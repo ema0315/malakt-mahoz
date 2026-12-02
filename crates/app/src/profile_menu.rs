@@ -617,10 +617,9 @@ pub fn refresh(cx: &mut App) {
     profiles.seen.0 = profiles::list_mark(&profiles.base);
     let changed =
         (before.icon != profiles.profile.icon) || (before.color != profiles.profile.color);
-    let profile = profiles.profile.clone();
     cx.set_global(profiles);
     if changed {
-        cx.defer(move |cx| crate::profile_icon::apply_all(&profile, cx));
+        cx.defer(crate::profile_icon::apply_all);
     }
     cx.refresh_windows();
 }
