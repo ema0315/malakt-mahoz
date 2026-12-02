@@ -493,6 +493,11 @@ impl TestAppContext {
             .simulate_frame_request(crate::RequestFrameOptions::default());
     }
 
+    /// Returns whether the platform is presenting the window, including minimize and activate.
+    pub fn window_visibility(&self, window_handle: AnyWindowHandle) -> WindowVisibility {
+        crate::PlatformWindow::visibility(&self.test_window(window_handle))
+    }
+
     /// Simulates a change in whether the platform is presenting the window.
     pub fn simulate_window_visibility_change(
         &self,

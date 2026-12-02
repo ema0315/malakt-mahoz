@@ -498,12 +498,12 @@ impl PlatformWindow for TestWindow {
     }
 
     fn activate(&self) {
-        self.0
-            .lock()
-            .platform
-            .upgrade()
-            .unwrap()
-            .set_active_window(Some(self.clone()))
+        let platform = {
+            let mut state = self.0.lock();
+            state.visibility = WindowVisibility::Visible;
+            state.platform.upgrade().unwrap()
+        };
+        platform.set_active_window(Some(self.clone()))
     }
 
     fn is_active(&self) -> bool {
@@ -547,7 +547,7 @@ impl PlatformWindow for TestWindow {
     }
 
     fn minimize(&self) {
-        unimplemented!()
+        self.0.lock().visibility = WindowVisibility::Hidden;
     }
 
     fn zoom(&self) {
