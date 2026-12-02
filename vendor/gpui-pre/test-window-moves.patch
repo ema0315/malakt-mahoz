@@ -1,11 +1,20 @@
 diff --git a/src/app/test_context.rs b/src/app/test_context.rs
-index 9d684ed..ae7202c 100644
+index 9d684ed..60c94c2 100644
 --- a/src/app/test_context.rs
 +++ b/src/app/test_context.rs
-@@ -486,6 +486,12 @@ impl TestAppContext {
+@@ -486,6 +486,21 @@ impl TestAppContext {
          self.test_window(window_handle).simulate_move(origin);
      }
  
++    /// The window control area under the mouse, as the platform asks before it handles a
++    /// press (`WM_NCHITTEST` on Windows).
++    pub fn window_control_under_mouse(
++        &self,
++        window_handle: AnyWindowHandle,
++    ) -> Option<crate::WindowControlArea> {
++        self.test_window(window_handle).hit_test_window_control()
++    }
++
 +    /// How many times the window asked the platform to let the user drag it
 +    /// (`Window::start_window_move`).
 +    pub fn window_moves_started(&self, window_handle: AnyWindowHandle) -> usize {
@@ -16,7 +25,7 @@ index 9d684ed..ae7202c 100644
      /// window draws only what changed since the last frame.
      pub fn simulate_window_frame(&self, window_handle: AnyWindowHandle) {
 diff --git a/src/platform/test/window.rs b/src/platform/test/window.rs
-index 338ec81..d286c68 100644
+index 338ec81..d419b70 100644
 --- a/src/platform/test/window.rs
 +++ b/src/platform/test/window.rs
 @@ -48,6 +48,8 @@ pub(crate) struct TestWindowState {
@@ -37,10 +46,19 @@ index 338ec81..d286c68 100644
              virtual_keyboard_dismissals: 0,
              moved_callback: None,
              display_changed_callback: None,
-@@ -245,6 +249,11 @@ impl TestWindow {
+@@ -245,6 +249,20 @@ impl TestWindow {
          self.0.lock().text_input_state_changes.clone()
      }
  
++    /// Asks the window which control area is under the mouse, as the platform does before
++    /// it handles a press (`WM_NCHITTEST` on Windows).
++    pub fn hit_test_window_control(&self) -> Option<WindowControlArea> {
++        let mut callback = self.0.lock().hit_test_window_control_callback.take()?;
++        let area = callback();
++        self.0.lock().hit_test_window_control_callback = Some(callback);
++        area
++    }
++
 +    /// How many times the window asked the platform to let the user drag it.
 +    pub fn moves_started(&self) -> usize {
 +        self.0.lock().moves_started
@@ -49,7 +67,7 @@ index 338ec81..d286c68 100644
      /// Moves the window to `origin` on the screen, keeping its size.
      pub fn simulate_move(&self, origin: Point<Pixels>) {
          let callback = {
-@@ -428,7 +437,7 @@ impl PlatformWindow for TestWindow {
+@@ -428,7 +446,7 @@ impl PlatformWindow for TestWindow {
      }
  
      fn is_maximized(&self) -> bool {
@@ -58,17 +76,23 @@ index 338ec81..d286c68 100644
      }
  
      fn content_size(&self) -> Size<Pixels> {
-@@ -551,7 +560,8 @@ impl PlatformWindow for TestWindow {
+@@ -551,7 +569,14 @@ impl PlatformWindow for TestWindow {
      }
  
      fn zoom(&self) {
 -        unimplemented!()
 +        let mut state = self.0.lock();
 +        state.maximized = !state.maximized;
++    }
++
++    fn titlebar_double_click(&self, is_resizable: bool, _is_minimizable: bool) {
++        if is_resizable {
++            self.zoom();
++        }
      }
  
      fn toggle_fullscreen(&self) {
-@@ -726,7 +736,7 @@ impl PlatformWindow for TestWindow {
+@@ -726,7 +751,7 @@ impl PlatformWindow for TestWindow {
      }
  
      fn start_window_move(&self) {

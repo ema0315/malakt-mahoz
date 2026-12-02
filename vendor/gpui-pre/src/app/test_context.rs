@@ -486,6 +486,15 @@ impl TestAppContext {
         self.test_window(window_handle).simulate_move(origin);
     }
 
+    /// The window control area under the mouse, as the platform asks before it handles a
+    /// press (`WM_NCHITTEST` on Windows).
+    pub fn window_control_under_mouse(
+        &self,
+        window_handle: AnyWindowHandle,
+    ) -> Option<crate::WindowControlArea> {
+        self.test_window(window_handle).hit_test_window_control()
+    }
+
     /// How many times the window asked the platform to let the user drag it
     /// (`Window::start_window_move`).
     pub fn window_moves_started(&self, window_handle: AnyWindowHandle) -> usize {

@@ -1,0 +1,33 @@
+diff --git a/src/window.rs b/src/window.rs
+index 1cff827..8b981bc 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1099,6 +1099,7 @@ pub(crate) struct PaintIndex {
+     #[cfg(any(test, feature = "test-support"))]
+     text_shimmers_index: usize,
+     mouse_listeners_index: usize,
++    window_control_hitboxes_index: usize,
+     input_handlers_index: usize,
+     cursor_styles_index: usize,
+     accessed_element_states_index: usize,
+@@ -4571,6 +4572,7 @@ impl Window {
+             #[cfg(any(test, feature = "test-support"))]
+             text_shimmers_index: self.next_frame.text_shimmers.len(),
+             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
++            window_control_hitboxes_index: self.next_frame.window_control_hitboxes.len(),
+             input_handlers_index: self.next_frame.input_handlers.len(),
+             cursor_styles_index: self.next_frame.cursor_styles.len(),
+             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
+@@ -4611,6 +4613,12 @@ impl Window {
+                 .iter_mut()
+                 .map(|listener| listener.take()),
+         );
++        self.next_frame.window_control_hitboxes.extend(
++            self.rendered_frame.window_control_hitboxes[range.start.window_control_hitboxes_index
++                ..range.end.window_control_hitboxes_index]
++                .iter()
++                .cloned(),
++        );
+         self.next_frame.accessed_element_states.extend(
+             self.rendered_frame.accessed_element_states[range.start.accessed_element_states_index
+                 ..range.end.accessed_element_states_index]

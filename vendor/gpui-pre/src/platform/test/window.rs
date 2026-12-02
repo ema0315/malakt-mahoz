@@ -249,6 +249,15 @@ impl TestWindow {
         self.0.lock().text_input_state_changes.clone()
     }
 
+    /// Asks the window which control area is under the mouse, as the platform does before
+    /// it handles a press (`WM_NCHITTEST` on Windows).
+    pub fn hit_test_window_control(&self) -> Option<WindowControlArea> {
+        let mut callback = self.0.lock().hit_test_window_control_callback.take()?;
+        let area = callback();
+        self.0.lock().hit_test_window_control_callback = Some(callback);
+        area
+    }
+
     /// How many times the window asked the platform to let the user drag it.
     pub fn moves_started(&self) -> usize {
         self.0.lock().moves_started
@@ -562,6 +571,12 @@ impl PlatformWindow for TestWindow {
     fn zoom(&self) {
         let mut state = self.0.lock();
         state.maximized = !state.maximized;
+    }
+
+    fn titlebar_double_click(&self, is_resizable: bool, _is_minimizable: bool) {
+        if is_resizable {
+            self.zoom();
+        }
     }
 
     fn toggle_fullscreen(&self) {

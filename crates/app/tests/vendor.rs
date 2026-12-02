@@ -73,3 +73,76 @@ fn gpui_has_its_windows_resources() {
     let rc = std::fs::read_to_string(dir.join("gpui.rc")).unwrap();
     assert!(rc.contains("gpui.manifest.xml"));
 }
+
+struct Grip;
+
+impl gpui_kit::Render for Grip {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{InteractiveElement, Styled};
+        gpui_kit::div()
+            .id("grip")
+            .size_full()
+            .window_control_area(gpui_kit::WindowControlArea::Drag)
+    }
+}
+
+struct Holder {
+    grip: gpui_kit::Entity<Grip>,
+    turn: usize,
+}
+
+impl gpui_kit::Render for Holder {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{ParentElement, Styled};
+        let mut style = gpui_kit::StyleRefinement::default();
+        style.size.width = Some(gpui_kit::relative(1.).into());
+        style.size.height = Some(gpui_kit::relative(1.).into());
+        gpui_kit::div()
+            .size_full()
+            .child(self.turn.to_string())
+            .child(gpui_kit::AnyView::from(self.grip.clone()).cached(style))
+    }
+}
+
+#[gpui_kit::test]
+fn a_reused_view_keeps_its_window_drag_area(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{AppContext, Modifiers, VisualTestContext, WindowControlArea};
+    let (window, holder) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |_, cx| {
+            let grip = cx.new(|_| Grip);
+            cx.new(|_| Holder { grip, turn: 0 })
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    let at = gpui_kit::point(gpui_kit::px(200.), gpui_kit::px(200.));
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_move(at, None, Modifiers::default());
+    v.update(|window, cx| window.render_frame(cx));
+    assert_eq!(
+        cx.window_control_under_mouse(window),
+        Some(WindowControlArea::Drag)
+    );
+    for turn in 1..=2 {
+        cx.update(|cx| {
+            holder.update(cx, |holder, cx| {
+                holder.turn = turn;
+                cx.notify();
+            })
+        });
+        cx.simulate_window_frame(window);
+        assert_eq!(
+            cx.window_control_under_mouse(window),
+            Some(WindowControlArea::Drag)
+        );
+    }
+}

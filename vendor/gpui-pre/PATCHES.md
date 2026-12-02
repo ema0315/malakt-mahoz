@@ -1,6 +1,6 @@
 # gpui-pre（直したもの）
 
-crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 7 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 8 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -50,12 +50,19 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 7 か所だけを
 テストのウィンドウで、ウィンドウを動かす頼みと最大化を確かめられるようにしました（`test-window-moves.patch`）。
 
 - 元のテストのウィンドウは、`Window::start_window_move` と `Window::zoom_window` で止まっていました（`unimplemented!`）。
-- `start_window_move` は頼まれた回数を数え、`TestAppContext::window_moves_started` で読めます。`zoom_window` は最大化と元に戻すを切り替え、`Window::is_maximized` が返します。
+- `start_window_move` は頼まれた回数を数え、`TestAppContext::window_moves_started` で読めます。`zoom_window` と、macOS のタイトルバーのダブルクリックと同じ `titlebar_double_click`（大きさを変えられるウィンドウだけ）は最大化と元に戻すを切り替え、`Window::is_maximized` が返します。
+- ウィンドウのどこがつかむ場所かを OS が聞くときと同じ問い合わせを、`TestAppContext::window_control_under_mouse` で送れます。
 - `crates/app/tests/term.rs` の `every_shell_place_grips_the_tab_strip_only_in_its_own_window` が使います。
+
+前の絵を使う回にも、ウィンドウをつかむ場所（`window_control_area`）を残すようにしました（`reuse-window-controls.patch`）。
+
+- 元の `Window::reuse_paint` は、`cached` の view の前の絵を使うときに、マウスの受け手は引き継ぎ、ウィンドウをつかむ場所（`Frame::window_control_hitboxes`）は引き継いでいませんでした。Windows では、その view が描き直されないコマのあとはつかむ場所が消え、ドラッグしてもウィンドウが動きませんでした。
+- `PaintIndex` に `window_control_hitboxes_index` を足し、前の絵の範囲のつかむ場所を写します。
+- `crates/app/tests/vendor.rs` の `a_reused_view_keeps_its_window_drag_area` が確かめます。
 
 ## 版を上げるとき
 
 1. 新しい版の `gpui-pre` をこのフォルダーに写し直す（`examples`、`tests`、`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。`resources` は必ず入れる（Windows のビルドが `resources/windows/gpui.rc` を読む。`crates/app/tests/vendor.rs` が確かめる）。`Cargo.toml` の `[[example]]` と `[[test]]` の表は消す。
-2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`text-shimmer.patch`、`test-window-moves.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
-3. 直した差分で、7 つの `.patch` を作り直す。
+2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+3. 直した差分で、8 つの `.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。
