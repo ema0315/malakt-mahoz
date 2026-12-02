@@ -5,8 +5,6 @@ use crate::{Error, Result, Store};
 
 pub const CUSTOM_PREFIX: &str = "custom-";
 pub const MAX_CUSTOM_ICON_BYTES: usize = 256 * 1024;
-pub const MAX_CUSTOM_ICONS: i64 = 200;
-const KEEP_UNUSED_MS: i64 = 24 * 60 * 60 * 1000;
 
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 const HASH_CHARS: usize = 24;
@@ -56,27 +54,11 @@ pub(crate) fn get(conn: &Connection, name: &str) -> Result<Option<Vec<u8>>> {
         .optional()?)
 }
 
-pub(crate) fn purge(conn: &Connection, older_than: i64) -> Result<usize> {
-    Ok(conn.execute(
-        "DELETE FROM custom_icons WHERE created_at <= ?1 \
-         AND name NOT IN (SELECT icon FROM workspaces WHERE icon IS NOT NULL)",
-        params![older_than],
-    )?)
-}
-
 impl Store {
     pub fn add_custom_icon(&mut self, png: &[u8]) -> Result<String> {
         check(png)?;
         let name = name_of(png);
         if get(&self.conn, &name)?.is_none() {
-            let count: i64 = self
-                .conn
-                .query_row("SELECT COUNT(*) FROM custom_icons", [], |r| r.get(0))?;
-            if count >= MAX_CUSTOM_ICONS {
-                return Err(Error::Invalid(format!(
-                    "アイコンの画像は {MAX_CUSTOM_ICONS} 個までです"
-                )));
-            }
             put(&self.conn, &name, png)?;
         }
         Ok(name)
@@ -92,10 +74,6 @@ impl Store {
             .prepare_cached("SELECT name FROM custom_icons ORDER BY created_at DESC, name")?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    pub fn purge_custom_icons(&mut self) -> Result<usize> {
-        purge(&self.conn, now_ms() - KEEP_UNUSED_MS)
     }
 }
 
@@ -139,21 +117,139 @@ mod tests {
         assert!(store.custom_icons().unwrap().is_empty());
     }
 
-    #[test]
-    fn unused_images_are_removed_once_they_are_old() {
-        let mut store = Store::open_in_memory().unwrap();
-        let ws = store.create_workspace(None, "Lorem").unwrap();
-        let used = store.add_custom_icon(&png(1)).unwrap();
-        let unused = store.add_custom_icon(&png(2)).unwrap();
-        store.set_workspace_icon(&ws.id, Some(&used), None).unwrap();
-        assert_eq!(store.purge_custom_icons().unwrap(), 0);
-        assert_eq!(purge(&store.conn, now_ms()).unwrap(), 1);
-        assert_eq!(store.custom_icons().unwrap(), [used.clone()]);
-        assert_eq!(store.custom_icon(&unused).unwrap(), None);
+    const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
-        store.delete_workspace(&ws.id).unwrap();
-        assert_eq!(purge(&store.conn, now_ms()).unwrap(), 1);
-        assert!(store.custom_icons().unwrap().is_empty());
+    fn age(store: &Store, name: &str, ms: i64) {
+        store
+            .conn
+            .execute(
+                "UPDATE custom_icons SET created_at = ?2 WHERE name = ?1",
+                params![name, now_ms() - ms],
+            )
+            .unwrap();
+    }
+
+    fn set_bot_icon(store: &mut Store, id: &str, icon: Option<String>) {
+        store
+            .update_ai_bot(
+                id,
+                &crate::bots::BotPatch {
+                    icon: Some(icon),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn images_are_not_removed_even_when_nothing_uses_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("k3wz7pqd.sqlite3");
+        let (used, unused) = {
+            let mut store = Store::open(&path).unwrap();
+            let ws = store.create_workspace(None, "Lorem").unwrap();
+            let used = store.add_custom_icon(&png(1)).unwrap();
+            let unused = store.add_custom_icon(&png(2)).unwrap();
+            store.set_workspace_icon(&ws.id, Some(&used), None).unwrap();
+            age(&store, &used, 365 * DAY_MS);
+            age(&store, &unused, 365 * DAY_MS);
+            store.delete_workspace(&ws.id).unwrap();
+            (used, unused)
+        };
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.custom_icon(&used).unwrap(), Some(png(1)));
+        assert_eq!(store.custom_icon(&unused).unwrap(), Some(png(2)));
+    }
+
+    #[test]
+    fn a_bot_image_stays_after_a_day_and_after_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q7xk2mvp.sqlite3");
+        let (bot_id, name) = {
+            let mut store = Store::open(&path).unwrap();
+            let bot = store.create_ai_bot("r4nd0mzq", "").unwrap();
+            let name = store.add_custom_icon(&png(5)).unwrap();
+            set_bot_icon(&mut store, &bot.id, Some(name.clone()));
+            age(&store, &name, 365 * DAY_MS);
+            (bot.id, name)
+        };
+        let store = Store::open(&path).unwrap();
+        assert_eq!(
+            store.ai_bot(&bot_id).unwrap().icon.as_deref(),
+            Some(name.as_str())
+        );
+        assert_eq!(store.custom_icon(&name).unwrap(), Some(png(5)));
+        assert_eq!(store.custom_icons().unwrap(), [name]);
+    }
+
+    #[test]
+    fn an_image_a_bot_stopped_using_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v8pk3tnw.sqlite3");
+        let name = {
+            let mut store = Store::open(&path).unwrap();
+            let bot = store.create_ai_bot("v8pk3tnw", "").unwrap();
+            let name = store.add_custom_icon(&png(6)).unwrap();
+            set_bot_icon(&mut store, &bot.id, Some(name.clone()));
+            set_bot_icon(&mut store, &bot.id, None);
+            age(&store, &name, 365 * DAY_MS);
+            name
+        };
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.custom_icon(&name).unwrap(), Some(png(6)));
+    }
+
+    #[test]
+    fn images_can_be_added_past_two_hundred() {
+        let mut store = Store::open_in_memory().unwrap();
+        for n in 0..=200u32 {
+            let mut image = PNG_MAGIC.to_vec();
+            image.extend(n.to_le_bytes());
+            store.add_custom_icon(&image).unwrap();
+        }
+        assert_eq!(store.custom_icons().unwrap().len(), 201);
+    }
+
+    #[test]
+    fn export_and_import_carry_bot_images() {
+        let mut from = Store::open_in_memory().unwrap();
+        let bot = from.create_ai_bot("h2jw9cxe", "").unwrap();
+        let name = from.add_custom_icon(&png(7)).unwrap();
+        set_bot_icon(&mut from, &bot.id, Some(name.clone()));
+        let mut zip = std::io::Cursor::new(Vec::new());
+        crate::archive::export(&from, &mut zip).unwrap();
+
+        let mut to = Store::open_in_memory().unwrap();
+        zip.set_position(0);
+        crate::archive::import(&mut to, &mut zip).unwrap();
+        assert_eq!(
+            to.ai_bot(&bot.id).unwrap().icon.as_deref(),
+            Some(name.as_str())
+        );
+        assert_eq!(to.custom_icon(&name).unwrap(), Some(png(7)));
+    }
+
+    #[test]
+    fn an_export_without_a_bot_image_still_imports_the_bot() {
+        let mut from = Store::open_in_memory().unwrap();
+        let bot = from.create_ai_bot("m5tq8ybd", "").unwrap();
+        let name = from.add_custom_icon(&png(8)).unwrap();
+        set_bot_icon(&mut from, &bot.id, Some(name.clone()));
+        from.conn.execute("DELETE FROM custom_icons", []).unwrap();
+        let mut zip = std::io::Cursor::new(Vec::new());
+        crate::archive::export(&from, &mut zip).unwrap();
+
+        let mut to = Store::open_in_memory().unwrap();
+        zip.set_position(0);
+        crate::archive::import(&mut to, &mut zip).unwrap();
+        assert_eq!(
+            to.ai_bot(&bot.id).unwrap().icon.as_deref(),
+            Some(name.as_str())
+        );
+        assert_eq!(to.custom_icon(&name).unwrap(), None);
+
+        to.add_custom_icon(&png(8)).unwrap();
+        assert_eq!(to.custom_icon(&name).unwrap(), Some(png(8)));
     }
 
     #[test]
@@ -192,9 +288,8 @@ mod tests {
     }
 
     #[test]
-    fn 画像の上限と残す時間の定数() {
+    fn 画像の上限の定数() {
         assert_eq!(MAX_CUSTOM_ICON_BYTES, 262_144);
-        assert_eq!(KEEP_UNUSED_MS, 86_400_000);
     }
 
     #[test]
@@ -217,25 +312,5 @@ mod tests {
         exact.resize(MAX_CUSTOM_ICON_BYTES, 0);
         let name = store.add_custom_icon(&exact).unwrap();
         assert_eq!(store.custom_icon(&name).unwrap(), Some(exact));
-    }
-
-    #[test]
-    fn 足して1日より前の使っていない画像だけ消える() {
-        let mut store = Store::open_in_memory().unwrap();
-        let old = store.add_custom_icon(&png(1)).unwrap();
-        let recent = store.add_custom_icon(&png(2)).unwrap();
-        let back = |name: &str, ms: i64| {
-            store
-                .conn
-                .execute(
-                    "UPDATE custom_icons SET created_at = ?2 WHERE name = ?1",
-                    params![name, now_ms() - ms],
-                )
-                .unwrap();
-        };
-        back(&old, 2 * KEEP_UNUSED_MS);
-        back(&recent, KEEP_UNUSED_MS - 60 * 60 * 1000);
-        assert_eq!(store.purge_custom_icons().unwrap(), 1);
-        assert_eq!(store.custom_icons().unwrap(), [recent]);
     }
 }

@@ -87,11 +87,15 @@ pub fn look(
     moving: bool,
     cx: &App,
 ) -> AnyElement {
-    let custom = malakt_core::icon::is_custom(icon)
+    let is_custom = malakt_core::icon::is_custom(icon);
+    let custom = is_custom
         .then(|| crate::icons::custom_image(icon, cx))
         .flatten();
     let image = match custom {
         Some(image) => return hold(id.into(), round_image(image, size), size, moving),
+        None if is_custom => {
+            crate::state::workspace_icon_path(Some(malakt_core::bots::DEFAULT_BOT_ICON))
+        }
         None => crate::state::workspace_icon_path(Some(icon)),
     };
     let color = crate::render::workspace_color(color);
