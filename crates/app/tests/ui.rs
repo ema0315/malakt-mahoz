@@ -6801,6 +6801,88 @@ fn the_pane_picker_stays_inside_the_floating_card_and_opens_from_the_window_menu
     });
 }
 
+#[gpui_kit::test]
+fn a_pane_popped_out_while_choosing_opens_still_choosing(cx: &mut TestAppContext) {
+    use malakt_core::panes::{Action, Dir};
+    start(cx);
+    let (window, view) = open(cx, win(1600., 1000.));
+    cx.update(|cx| view.update(cx, |v, cx| v.reload(cx)));
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.pane_action(Action::Split(Dir::Right), window, cx)
+        })
+    });
+    ui(cx, window, |_, _| {});
+    let before = cx.update(|cx| cx.windows().len());
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.pane_action(Action::PopOut, window, cx))
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), before + 1);
+    assert_eq!(cx.update(|cx| view.read(cx).layout.panes().len()), 1);
+    let (moved, opened) = cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .filter_map(|w| {
+                let root = w.downcast::<gpui_kit::base::Root>()?;
+                let main: Entity<MainView> = root.read(cx).ok()?.view().clone().downcast().ok()?;
+                Some((w, main))
+            })
+            .next_back()
+            .unwrap()
+    });
+    ui(cx, moved, |_, _| {});
+    cx.update(|cx| {
+        let m = opened.read(cx);
+        assert_eq!(m.pane_pick.as_ref().map(|(at, _)| *at), Some(m.primary));
+        assert_eq!(m.nav, Nav::Home);
+    });
+    ui(cx, moved, |window, _| {
+        assert!(window.find("pane-pick").visible())
+    });
+    for key in ["right", "enter"] {
+        ui(cx, moved, |window, cx| window.press(key, cx));
+    }
+    cx.update(|cx| {
+        let m = opened.read(cx);
+        assert!(m.pane_pick.is_none());
+        assert_eq!(m.nav, Nav::All);
+        assert!(!m.session_state(cx).picking);
+    });
+
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.pane_action(Action::Split(Dir::Right), window, cx)
+        })
+    });
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    let kept = cx.update(|cx| view.read(cx).layout.focus());
+    let state = cx.update(|cx| view.read(cx).children[&kept].read(cx).own_state(cx));
+    assert!(!state.picking);
+    let tab = cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            let at = window.viewport_size();
+            let state = malakt_mahoz::session::WindowState {
+                picking: true,
+                ..state.clone()
+            };
+            v.adopt_tab(
+                &state,
+                gpui_kit::point(at.width / 2., at.height / 2.),
+                window,
+                cx,
+            )
+        })
+    });
+    let tab = tab.unwrap();
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).pane_pick.as_ref().map(|(at, _)| *at),
+            Some(tab)
+        );
+    });
+}
+
 fn reminders(
     cx: &mut TestAppContext,
     refuse: Option<&'static str>,

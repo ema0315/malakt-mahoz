@@ -46,6 +46,8 @@ pub struct WindowState {
     pub term: bool,
     pub chats: bool,
     pub task: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub picking: bool,
 }
 
 impl WindowState {
@@ -296,6 +298,12 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.restore_own(state, window, cx);
+        if state.picking {
+            cx.defer_in(window, |this, window, cx| {
+                let own = this.primary;
+                this.pick_pane_content(own, window, cx)
+            });
+        }
         let layout = state
             .layout
             .as_deref()

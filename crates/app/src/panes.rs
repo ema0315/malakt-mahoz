@@ -1038,6 +1038,7 @@ impl MainView {
         state.bounds = None;
         state.layout = None;
         state.panes.clear();
+        state.picking = self.pane_pick.as_ref().is_some_and(|(at, _)| *at == id);
         let keep = match self.children.get(&id) {
             Some(child) => child.read(cx).bot_pane.clone(),
             None => self.bot_pane.clone(),
@@ -1274,6 +1275,9 @@ impl MainView {
             c.reload(cx);
             c.restore_own(state, window, cx)
         });
+        if state.picking {
+            self.pick_pane_content(id, window, cx);
+        }
         crate::session::save_soon(cx);
         cx.notify();
         id
