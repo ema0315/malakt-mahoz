@@ -13023,6 +13023,31 @@ fn write_comment_here(cx: &mut TestAppContext, here: &TaskHere, text: &str) {
     });
 }
 
+fn fill_here(cx: &mut TestAppContext, here: &TaskHere, id: &'static str) -> Vec<gpui_kit::Hsla> {
+    let pane = here.pane;
+    cx.update_window(here.window, |_, window, _| {
+        let scale = window.scale_factor();
+        let bounds = match pane {
+            Some(pane) => window.within(("pane", pane as usize)).find(id).bounds(),
+            None => window.find(id).bounds(),
+        }
+        .scale(scale);
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| {
+                (quad.bounds.origin.x.0 - bounds.origin.x.0).abs() < 1.
+                    && (quad.bounds.origin.y.0 - bounds.origin.y.0).abs() < 1.
+                    && (quad.bounds.size.width.0 - bounds.size.width.0).abs() < 1.
+                    && (quad.bounds.size.height.0 - bounds.size.height.0).abs() < 1.
+            })
+            .filter_map(|quad| quad.background.as_solid())
+            .filter(|color| color.a > 0.)
+            .collect()
+    })
+    .unwrap()
+}
+
 fn task_and_comments(
     cx: &mut TestAppContext,
     id: &str,
@@ -13094,6 +13119,15 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
         "{spot:?}"
     );
     reveal_composer_here(cx, &here);
+    let success = cx.update(|cx| gpui_kit::component::ActiveTheme::theme(cx).success);
+    let fill = fill_here(cx, &here, "comment-complete");
+    assert!(
+        !fill.is_empty()
+            && fill
+                .iter()
+                .all(|color| color.a > 0.99 && gpui_kit::Hsla { a: 1., ..*color } == success),
+        "{spot:?} {fill:?}"
+    );
     click_task_here(cx, &here, "comment-complete");
     let (t, comments) = task_and_comments(cx, &task.id);
     assert_eq!(
