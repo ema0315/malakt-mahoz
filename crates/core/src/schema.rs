@@ -528,6 +528,16 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE ai_bots ADD COLUMN background TEXT;
     "#,
+    r#"
+    CREATE TABLE task_log (
+        slot INTEGER PRIMARY KEY NOT NULL,
+        n INTEGER NOT NULL,
+        id TEXT,
+        who INTEGER
+    ) STRICT;
+    WITH RECURSIVE slots(slot) AS (SELECT -1 UNION ALL SELECT slot + 1 FROM slots WHERE slot < 63)
+    INSERT INTO task_log SELECT slot, 0, NULL, NULL FROM slots;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

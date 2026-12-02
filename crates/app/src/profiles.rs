@@ -479,15 +479,27 @@ pub fn icon_image(profile: &Profile, size: u32) -> Option<image::RgbaImage> {
     if !profile.badged() {
         return None;
     }
-    use resvg::{tiny_skia, usvg};
-    let base = image::load_from_memory_with_format(
-        include_bytes!("../assets/icon/icon.png"),
-        image::ImageFormat::Png,
+    standard_icon(size).map(|base| badge(base, profile))
+}
+
+pub fn standard_icon(size: u32) -> Option<image::RgbaImage> {
+    Some(
+        image::load_from_memory_with_format(
+            include_bytes!("../assets/icon/icon.png"),
+            image::ImageFormat::Png,
+        )
+        .ok()?
+        .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
+        .into_rgba8(),
     )
-    .ok()?
-    .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
-    .into_rgba8();
-    let mut pixmap = tiny_skia::Pixmap::new(size, size)?;
+}
+
+pub fn badge(base: image::RgbaImage, profile: &Profile) -> image::RgbaImage {
+    use resvg::{tiny_skia, usvg};
+    let size = base.width();
+    let Some(mut pixmap) = tiny_skia::Pixmap::new(size, base.height()) else {
+        return base;
+    };
     for (dst, src) in pixmap.pixels_mut().iter_mut().zip(base.pixels()) {
         let [r, g, b, a] = src.0;
         let color = tiny_skia::ColorU8::from_rgba(r, g, b, a);
@@ -502,23 +514,25 @@ pub fn icon_image(profile: &Profile, size: u32) -> Option<image::RgbaImage> {
         ..Default::default()
     };
     paint.set_color_rgba8(255, 255, 255, 255);
-    let ring = tiny_skia::PathBuilder::from_circle(cx, cy, radius + s * 0.025)?;
-    pixmap.fill_path(
-        &ring,
-        &paint,
-        tiny_skia::FillRule::Winding,
-        tiny_skia::Transform::identity(),
-        None,
-    );
+    if let Some(ring) = tiny_skia::PathBuilder::from_circle(cx, cy, radius + s * 0.025) {
+        pixmap.fill_path(
+            &ring,
+            &paint,
+            tiny_skia::FillRule::Winding,
+            tiny_skia::Transform::identity(),
+            None,
+        );
+    }
     paint.set_color_rgba8(r, g, b, 255);
-    let circle = tiny_skia::PathBuilder::from_circle(cx, cy, radius)?;
-    pixmap.fill_path(
-        &circle,
-        &paint,
-        tiny_skia::FillRule::Winding,
-        tiny_skia::Transform::identity(),
-        None,
-    );
+    if let Some(circle) = tiny_skia::PathBuilder::from_circle(cx, cy, radius) {
+        pixmap.fill_path(
+            &circle,
+            &paint,
+            tiny_skia::FillRule::Winding,
+            tiny_skia::Transform::identity(),
+            None,
+        );
+    }
     let icon = profile.icon.as_deref().unwrap_or(DEFAULT_ICON);
     if let Some(svg) = crate::state::icon_svg(icon) {
         let svg = String::from_utf8_lossy(svg)
@@ -535,12 +549,12 @@ pub fn icon_image(profile: &Profile, size: u32) -> Option<image::RgbaImage> {
             );
         }
     }
-    let mut out = image::RgbaImage::new(size, size);
+    let mut out = image::RgbaImage::new(size, base.height());
     for (dst, src) in out.pixels_mut().zip(pixmap.pixels()) {
         let c = src.demultiply();
         dst.0 = [c.red(), c.green(), c.blue(), c.alpha()];
     }
-    Some(out)
+    out
 }
 
 pub fn color_rgb(color: Option<&str>) -> (u8, u8, u8) {

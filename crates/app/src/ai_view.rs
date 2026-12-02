@@ -613,6 +613,7 @@ pub struct AiPane {
     window_title: SharedString,
     asking: SharedString,
     reacting: Option<usize>,
+    react_query: Entity<InputState>,
     editing: Option<usize>,
     edit_input: Entity<TextareaState>,
     input: Entity<TextareaState>,
@@ -866,6 +867,7 @@ impl AiPane {
         let bot_name = cx.new(|cx| InputState::new(window, cx));
         let shell_input = cx.new(|cx| InputState::new(window, cx));
         let chats_search = cx.new(|cx| InputState::new(window, cx).placeholder("検索"));
+        let react_query = cx.new(|cx| InputState::new(window, cx).placeholder("検索"));
         let picker = cx.new(|cx| AiPicker::new(session.clone(), "ai-pick-row", window, cx));
         term::shared(cx).update(cx, |terms, cx| terms.load_profiles(cx));
 
@@ -923,6 +925,14 @@ impl AiPane {
                     cx.notify();
                 }
             }),
+            cx.subscribe(
+                &react_query,
+                |this, _, event: &InputEvent, cx| match event {
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::PressEnter { .. } => this.react_with_first_found(cx),
+                    _ => {}
+                },
+            ),
             cx.subscribe_in(
                 &bot_name,
                 window,
@@ -1076,6 +1086,7 @@ impl AiPane {
             window_title: SharedString::default(),
             asking: SharedString::default(),
             reacting: None,
+            react_query,
             editing: None,
             edit_input,
             open_tools: std::collections::HashSet::new(),
@@ -2315,6 +2326,30 @@ impl AiPane {
         }
     }
 
+    fn open_reactions(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.reacting = Some(ix);
+        self.react_query
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        cx.notify();
+    }
+
+    fn react_with_first_found(&mut self, cx: &mut Context<Self>) {
+        let Some(ix) = self.reacting else {
+            return;
+        };
+        let query = self.react_query.read(cx).value().to_string();
+        if query.trim().is_empty() {
+            return;
+        }
+        let Some(emoji) = crate::reactions::search(&query).into_iter().next() else {
+            return;
+        };
+        self.session
+            .update(cx, |s, cx| s.toggle_reaction(ix, emoji, cx));
+        self.reacting = None;
+        cx.notify();
+    }
+
     fn start_edit(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
         if session.asked.contains_key(&ix) {
@@ -3478,16 +3513,22 @@ impl AiPane {
         });
         let open = self.reacting == Some(ix);
         let session = self.session.downgrade();
+        let query_input = self.react_query.clone();
         let picker = gpui_kit::component::popover::Popover::new(("ai-react-picker", ix))
             .anchor(Anchor::BottomRight)
             .open(open)
+            .track_focus(&self.react_query.read(cx).focus_handle(cx))
             .on_open_change({
                 let pane = pane.clone();
-                move |open, _, cx| {
+                move |open, window, cx| {
                     let open = *open;
                     let _ = pane.update(cx, |this, cx| {
-                        this.reacting = open.then_some(ix);
-                        cx.notify();
+                        if open {
+                            this.open_reactions(ix, window, cx);
+                        } else {
+                            this.reacting = None;
+                            cx.notify();
+                        }
                     });
                 }
             })
@@ -3503,24 +3544,41 @@ impl AiPane {
                     .tooltip("リアクションを付ける")
                     .on_click({
                         let pane = pane.clone();
-                        move |_, _, cx| {
-                            let _ = pane.update(cx, |this, cx| {
-                                this.reacting = Some(ix);
-                                cx.notify();
-                            });
+                        move |_, window, cx| {
+                            let _ = pane.update(cx, |this, cx| this.open_reactions(ix, window, cx));
                         }
                     }),
             )
             .content(move |_, _, cx| {
                 let theme = cx.theme().clone();
-                let (pane, session) = (pane.clone(), session.clone());
-                div()
-                    .id(("ai-react-menu", ix))
-                    .w(px(318.))
-                    .max_h(px(300.))
-                    .overflow_y_scrollbar()
-                    .child(col().gap_2().children(crate::reactions::GROUPS.iter().map(
-                        |(name, list)| {
+                let query = query_input.read(cx).value().to_string();
+                let cell = |emoji: &'static str, lit: bool| {
+                    let (pane, session) = (pane.clone(), session.clone());
+                    crate::reactions::emoji_font(div())
+                        .id(SharedString::from(format!("ai-react-pick-{emoji}")))
+                        .size(px(31.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(feel::md())
+                        .text_lg()
+                        .cursor_pointer()
+                        .when(lit, |d| d.bg(theme.secondary_hover))
+                        .hover(|s| s.bg(theme.secondary_hover))
+                        .child(emoji)
+                        .on_click(move |_, _, cx| {
+                            let _ = session.update(cx, |s, cx| s.toggle_reaction(ix, emoji, cx));
+                            let _ = pane.update(cx, |this, cx| {
+                                this.reacting = None;
+                                cx.notify();
+                            });
+                        })
+                        .test_support()
+                };
+                let body = if query.trim().is_empty() {
+                    col()
+                        .gap_2()
+                        .children(crate::reactions::GROUPS.iter().map(|(name, list)| {
                             col()
                                 .gap_1()
                                 .child(
@@ -3529,33 +3587,59 @@ impl AiPane {
                                         .text_color(theme.muted_foreground)
                                         .child(*name),
                                 )
-                                .child(row().flex_wrap().children(list.iter().map(|emoji| {
-                                    let (pane, session) = (pane.clone(), session.clone());
-                                    let emoji: &'static str = emoji;
-                                    crate::reactions::emoji_font(div())
-                                        .id(SharedString::from(format!("ai-react-pick-{emoji}")))
-                                        .size(px(31.))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(feel::md())
-                                        .text_lg()
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(theme.secondary_hover))
-                                        .child(emoji)
-                                        .on_click(move |_, _, cx| {
-                                            let _ = session.update(cx, |s, cx| {
-                                                s.toggle_reaction(ix, emoji, cx)
-                                            });
-                                            let _ = pane.update(cx, |this, cx| {
-                                                this.reacting = None;
-                                                cx.notify();
-                                            });
-                                        })
-                                        .test_support()
-                                })))
-                        },
-                    )))
+                                .child(
+                                    row()
+                                        .flex_wrap()
+                                        .children(list.iter().map(|emoji| cell(emoji, false))),
+                                )
+                        }))
+                        .into_any_element()
+                } else {
+                    let found = crate::reactions::search(&query);
+                    if found.is_empty() {
+                        div()
+                            .py_2()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child("見つかりません")
+                            .into_any_element()
+                    } else {
+                        row()
+                            .flex_wrap()
+                            .children(
+                                found
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(at, emoji)| cell(emoji, at == 0)),
+                            )
+                            .into_any_element()
+                    }
+                };
+                col()
+                    .id(("ai-react-menu", ix))
+                    .w(px(318.))
+                    .gap_2()
+                    .child(
+                        div().rounded(feel::md()).bg(theme.secondary).child(
+                            Input::new(&query_input)
+                                .id("ai-react-search")
+                                .aria_label("絵文字を検索")
+                                .small()
+                                .appearance(false)
+                                .prefix(
+                                    app_icon("search")
+                                        .size_3p5()
+                                        .text_color(theme.muted_foreground),
+                                ),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .id(("ai-react-list", ix))
+                            .h(px(260.))
+                            .overflow_y_scrollbar()
+                            .child(body),
+                    )
             });
         div()
             .relative()
@@ -7271,7 +7355,7 @@ impl AiPane {
         if self.mode == PaneMode::ShellWindow {
             let title = term::shared(cx).read(cx).active_label(cx);
             if title != self.window_title {
-                window.set_window_title(&crate::window_title(&title));
+                crate::app_look::set_title(window, &title, cx);
                 self.window_title = title;
             }
         }

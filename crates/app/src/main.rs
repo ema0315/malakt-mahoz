@@ -125,9 +125,8 @@ fn main() {
                     })
                 })
                 .expect("開いたばかりのウィンドウがありません");
-            let profile = malakt_mahoz::profiles::global(cx).profile.clone();
-            if profile.badged() {
-                malakt_mahoz::profile_icon::apply_all(&profile, cx);
+            if malakt_mahoz::profile_icon::changed(cx) {
+                malakt_mahoz::profile_icon::apply_all(cx);
             }
             malakt_mahoz::pomodoro::reopen(cx);
             malakt_mahoz::timer::reopen(cx);

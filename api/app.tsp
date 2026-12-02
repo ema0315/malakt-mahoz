@@ -298,7 +298,15 @@ op set_bot_icon(
   color?: string | null,
 ): void;
 
-@doc("見た目のカスタマイズの今の値と、選べるテーマ・レイアウト・値を返す。")
+@doc("アプリのアイコンを変える。ヘッダー、ウィンドウ、タスクバー、Dock のアイコンが、すべてのウィンドウで変わる。icon は find_icons で見つけた名前で、null で標準のアイコンに戻す。image_path は icon の代わりに使う PNG・JPEG・SVG の画像ファイルの絶対パスで、先頭の ~ はホーム。color はアイコンの下に敷く色で、red / orange / yellow / green / teal / blue / purple / pink、null で紺。渡した項目だけが変わる。")
+@view
+op set_app_icon(
+  icon?: string | null,
+  image_path?: string,
+  color?: string | null,
+): void;
+
+@doc("見た目のカスタマイズの今の値と、選べるテーマ・レイアウト・値を返す。show_app_name・app_name・app_icon・app_icon_color はアプリ名とアイコン。")
 @view
 op get_customization(): void;
 
@@ -327,7 +335,7 @@ op delete_theme(name: string): void;
 @view
 op apply_layout(name: string): void;
 
-@doc("見た目を 1 つずつ変える。渡した項目だけが変わる。mode はライト・ダーク。scene は背景の画像で、none / sky / forest / dusk か、画像ファイルの絶対パス。clear は面の透明度 0〜70。blur は背景のぼかし 0〜100。cards は一覧をカードで出す。floating はパネルを浮かせる。overlay は詳細を一覧の上に重ねる。density は行の詰め方。feel はホバーと押したときの描き方。due_format は一覧の期限の出し方で、date は「11/24～11/27」、relative は「明日」「あと 3 日」「2 日前」。fonts は画面の書体の優先順で、名前の配列。文字ごとに上から順に、その文字を持つ書体で描く。null で標準の LINE Seed JP。mono_fonts はターミナルとコードの等幅の書体の優先順で、null で標準。font は書体を 1 つだけにする。accent / light_background / dark_background は #rrggbb の色で、null で標準の色。")
+@doc("見た目を 1 つずつ変える。渡した項目だけが変わる。mode はライト・ダーク。scene は背景の画像で、none / sky / forest / dusk か、画像ファイルの絶対パス。clear は面の透明度 0〜70。blur は背景のぼかし 0〜100。cards は一覧をカードで出す。floating はパネルを浮かせる。overlay は詳細を一覧の上に重ねる。density は行の詰め方。feel はホバーと押したときの描き方。due_format は一覧の期限の出し方で、date は「11/24～11/27」、relative は「明日」「あと 3 日」「2 日前」。fonts は画面の書体の優先順で、名前の配列。文字ごとに上から順に、その文字を持つ書体で描く。null で標準の LINE Seed JP。mono_fonts はターミナルとコードの等幅の書体の優先順で、null で標準。font は書体を 1 つだけにする。accent / light_background / dark_background は #rrggbb の色で、null で標準の色。show_app_name はヘッダーとウィンドウの名前にアプリ名を出すかどうかで、false で隠す。app_name はアプリ名の代わりに出す名前で、null で標準。")
 @view
 op set_appearance(
   mode?: Mode,
@@ -353,6 +361,8 @@ op set_appearance(
   accent?: string | null,
   light_background?: string | null,
   dark_background?: string | null,
+  show_app_name?: boolean,
+  app_name?: string | null,
 ): void;
 
 @doc("AI bot の設定を返す。サービス、モデル、effort、振り分けのモデル、新しいタスクを整える設定、コメントから進捗を更新する設定、定期チェック、オート実行。AI のルールは list_ai_rules で読む。")

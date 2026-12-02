@@ -2236,6 +2236,67 @@ fn deletes_a_chat_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_deletes_a_chat_here, deletes_a_chat_here);
 
+fn keys_here(cx: &mut TestAppContext, here: &Here, text: Option<&str>, key: Option<&str>) {
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    ui(cx, here.window, |window, cx| {
+        if let Some(text) = text {
+            window.input(text, cx);
+        }
+        if let Some(key) = key {
+            window.press(key, cx);
+        }
+    });
+    cx.run_until_parked();
+}
+
+fn searches_reactions_by_name_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.say_back("はい");
+    say_here(cx, &here, "吾輩は猫");
+    wait_here(cx, &here, "名前はまだ");
+    click_here(cx, &here, ("ai-react-add", 1usize));
+    assert!(found_here(cx, &here, "ai-react-pick-👍"), "{spot:?}");
+    keys_here(cx, &here, Some("q7xk2mvp"), None);
+    assert!(found_here(cx, &here, "ai-react-search"), "{spot:?}");
+    assert!(!found_here(cx, &here, "ai-react-pick-👍"), "{spot:?}");
+    assert!(!found_here(cx, &here, "ai-react-pick-🐱"), "{spot:?}");
+    keys_here(cx, &here, None, Some("escape"));
+    assert!(!found_here(cx, &here, "ai-react-search"), "{spot:?}");
+
+    click_here(cx, &here, ("ai-react-add", 1usize));
+    assert!(found_here(cx, &here, "ai-react-pick-👍"), "{spot:?}");
+    keys_here(cx, &here, Some("猫"), None);
+    assert!(found_here(cx, &here, "ai-react-pick-🐱"), "{spot:?}");
+    assert!(found_here(cx, &here, "ai-react-pick-😺"), "{spot:?}");
+    assert!(!found_here(cx, &here, "ai-react-pick-👍"), "{spot:?}");
+    keys_here(cx, &here, None, Some("enter"));
+    assert!(!found_here(cx, &here, "ai-react-search"), "{spot:?}");
+    let reactions = here.cx(cx).update(|cx| {
+        here.chat
+            .read(cx)
+            .session()
+            .read(cx)
+            .reactions
+            .get(&1)
+            .cloned()
+            .unwrap_or_default()
+    });
+    assert_eq!(
+        reactions
+            .iter()
+            .map(|r| r.emoji.to_string())
+            .collect::<Vec<_>>(),
+        ["😺"],
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_searches_reactions_by_name_here,
+    searches_reactions_by_name_here
+);
+
 fn picks_cursor_effort_and_fast_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     world.config.keys.set(Provider::Cursor, "cur-1").unwrap();
