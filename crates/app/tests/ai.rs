@@ -30,6 +30,7 @@ type Sent = Arc<Mutex<Vec<Request>>>;
 
 struct World {
     keys: Arc<MemoryKeys>,
+    warming: Arc<malakt_mahoz::warm::Warming>,
     sent: Sent,
     github: Arc<Mutex<String>>,
     progress: Arc<Mutex<Value>>,
@@ -113,6 +114,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
     cx.executor().allow_parking();
     let world = World {
         keys: Arc::new(MemoryKeys::default()),
+        warming: Arc::default(),
         sent: Sent::default(),
         github: Arc::default(),
         progress: Arc::default(),
@@ -344,6 +346,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
             }
         }),
         files: world.files.path().to_path_buf(),
+        warming: world.warming.clone(),
     };
     cx.update(|cx| malakt_mahoz::init_with(store, config, cx));
     world
@@ -3171,6 +3174,17 @@ fn a_task_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
     assert_eq!(
         read(cx, |s| s.error.clone()),
         Some("タスク「意したわれらは」は削除されています".into())
+    );
+}
+
+#[gpui_kit::test]
+fn a_missing_sent_file_says_it_is_not_found(cx: &mut TestAppContext) {
+    let _world = start(cx);
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.file_gone("q7xk2mvp.txt", cx)));
+    assert_eq!(
+        read(cx, |s| s.error.clone()),
+        Some("「q7xk2mvp.txt」のファイルが見つかりません".into())
     );
 }
 
@@ -10469,6 +10483,55 @@ fn without_cache_marks(mut value: Value) -> Value {
     }
     strip(&mut value);
     value
+}
+
+#[gpui_kit::test]
+fn a_request_waits_while_the_same_prefix_is_being_written_and_then_reads_it(
+    cx: &mut TestAppContext,
+) {
+    use malakt_mahoz::warm::{self, Entry, FRESH, WAIT};
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let session = session(cx);
+    world.reply(text_reply("国会における"));
+    cx.update(|cx| session.update(cx, |s, cx| s.send("日本国民は", String::new(), cx)));
+    wait(cx, "正当に選挙された", |s| !s.busy);
+    let (url, _, body) = world.sent()[0].clone();
+    let key = warm::key(&url, &body).unwrap();
+    let hold = |world: &World| match world
+        .warming
+        .enter_at(key, std::time::Instant::now() + FRESH * 3)
+    {
+        Entry::Write(ticket) => ticket,
+        _ => unreachable!(),
+    };
+
+    let ticket = hold(&world);
+    world.reply(text_reply("代表者を通じて"));
+    cx.update(|cx| session.update(cx, |s, cx| s.send("行動し", String::new(), cx)));
+    for _ in 0..5 {
+        cx.run_until_parked();
+    }
+    assert_eq!(world.sent().len(), 1);
+    assert!(read(cx, |s| s.busy));
+    ticket.started();
+    wait(cx, "われらとわれらの子孫のために", |s| {
+        !s.busy
+    });
+    assert_eq!(world.sent().len(), 2);
+    assert_eq!(warm::key(&url, &world.sent()[1].2), Some(key));
+
+    let ticket = hold(&world);
+    world.reply(text_reply("諸国民との協和"));
+    cx.update(|cx| session.update(cx, |s, cx| s.send("による成果と", String::new(), cx)));
+    for _ in 0..5 {
+        cx.run_until_parked();
+    }
+    assert_eq!(world.sent().len(), 2);
+    cx.executor().advance_clock(WAIT);
+    wait(cx, "わが国全土にわたつて", |s| !s.busy);
+    assert_eq!(world.sent().len(), 3);
+    drop(ticket);
 }
 
 #[gpui_kit::test]

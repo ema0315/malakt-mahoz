@@ -271,6 +271,19 @@ mod tests {
         assert_eq!(chain.families.len(), 4);
     }
 
+    #[gpui_kit::test]
+    fn before_the_fonts_are_read_the_chains_follow_the_theme(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let stock = gpui_kit::component::Theme::global(cx)
+                .mono_font_family
+                .clone();
+            assert_eq!(super::ui(cx).primary, super::DEFAULT_FONT);
+            assert_eq!(super::mono(cx).primary, stock);
+            assert_eq!(super::default_mono(cx)[0], stock.to_string());
+        });
+    }
+
     #[test]
     fn nothing_installed_keeps_the_first_font() {
         let chain = Chain::new(&names(&["A", "B"]), |_| false);

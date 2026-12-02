@@ -461,3 +461,135 @@ fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
     assert_eq!(face(cx), Face::Roman);
     assert_eq!(state(cx).length, 300);
 }
+
+fn rewind_quietly(cx: &mut TestAppContext, ms: i64) {
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let mut t = db.store.timer_state().unwrap();
+            t.since = t.since.map(|since| since - ms);
+            let text = serde_json::to_string(&t).unwrap();
+            db.store
+                .set_setting(malakt_core::timer::STATE_KEY, Some(&text))
+                .unwrap();
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn a_running_timer_moves_on_every_second(cx: &mut TestAppContext) {
+    start(cx);
+    open(cx);
+    cx.update(timer::run);
+    cx.update(|cx| {
+        timer::shared(cx).update(cx, |s, cx| {
+            s.act(Op::SetLength(60), cx);
+            s.act(Op::Start, cx)
+        })
+    });
+    rewind_quietly(cx, 61_000);
+    assert_eq!(state(cx).run(), Run::Running);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(state(cx).run(), Run::Done);
+}
+
+#[gpui_kit::test]
+fn the_window_comes_back_where_it_was_only_if_it_was_open_at_quit(cx: &mut TestAppContext) {
+    start(cx);
+    open(cx);
+    let window = cx.update(|cx| timer::open(cx).unwrap());
+    cx.run_until_parked();
+    cx.simulate_window_move(window, gpui_kit::point(px(140.), px(90.)));
+    cx.run_until_parked();
+    let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| timer::window(cx)), None);
+    cx.update(timer::reopen);
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| timer::window(cx)), None);
+
+    let window = cx.update(|cx| timer::open(cx).unwrap());
+    cx.run_until_parked();
+    let origin = cx
+        .update_window(window, |_, window, _| window.bounds().origin)
+        .unwrap();
+    assert_eq!(origin, gpui_kit::point(px(140.), px(90.)));
+    cx.update(malakt_mahoz::session::quitting);
+    let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| timer::window(cx)), None);
+    cx.update(timer::reopen);
+    cx.run_until_parked();
+    assert!(cx.update(|cx| timer::window(cx)).is_some());
+}
+
+#[gpui_kit::test]
+fn clicking_outside_the_length_saves_it(cx: &mut TestAppContext) {
+    start(cx);
+    open(cx);
+    let window = cx.update(|cx| timer::open(cx).unwrap());
+    cx.run_until_parked();
+    ui(cx, window, |window, cx| window.click("timer-time", cx));
+    ui(cx, window, |window, cx| window.input("3", cx));
+    ui(cx, window, |window, cx| {
+        let away = window.find("timer-status").bounds().center();
+        window.pointer_move(away, None, cx);
+        window.pointer_down(away, MouseButton::Left, cx);
+        window.pointer_up(away, MouseButton::Left, cx);
+    });
+    assert_eq!(state(cx).length, 180);
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("timer-input").is_none())
+    });
+}
+
+#[gpui_kit::test]
+fn the_bar_menu_and_the_full_screen_key_work_in_the_timer_window(cx: &mut TestAppContext) {
+    start(cx);
+    open(cx);
+    let window = cx.update(|cx| timer::open(cx).unwrap());
+    cx.run_until_parked();
+    let mut at = None;
+    ui(cx, window, |window, _| {
+        let left = window.find("timer-countdown").bounds();
+        at = Some(gpui_kit::point(left.left() - px(40.), left.center().y));
+    });
+    let at = at.unwrap();
+    let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    v.run_until_parked();
+    ui(cx, window, |window, _| {
+        assert!(window.try_find_by_label("新しいウィンドウ").is_some())
+    });
+    ui(cx, window, |window, cx| window.press("escape", cx));
+
+    let full = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, _| window.is_fullscreen())
+            .unwrap()
+    };
+    assert!(!full(cx));
+    cx.dispatch_action(window, malakt_mahoz::shortcuts::ToggleFullscreen);
+    cx.run_until_parked();
+    assert!(full(cx));
+}
+
+#[gpui_kit::test]
+fn an_error_closes_with_its_button(cx: &mut TestAppContext) {
+    start(cx);
+    open(cx);
+    let window = cx.update(|cx| timer::open(cx).unwrap());
+    cx.run_until_parked();
+    cx.update(|cx| timer::shared(cx).update(cx, |s, cx| s.fail("s6ph2xwa".into(), cx)));
+    ui(cx, window, |window, _| {
+        assert_eq!(window.find("timer-error").label(), Some("s6ph2xwa"))
+    });
+    ui(cx, window, |window, cx| {
+        window.click("timer-error-close", cx)
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("timer-error").is_none())
+    });
+    cx.update(|cx| assert!(timer::shared(cx).read(cx).error.is_none()));
+}

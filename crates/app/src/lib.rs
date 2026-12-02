@@ -84,6 +84,7 @@ pub mod theme;
 pub mod timer;
 pub mod timing_view;
 pub mod update;
+pub mod warm;
 mod webview;
 pub mod ws_drag;
 
@@ -809,7 +810,46 @@ fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
 #[cfg(test)]
 mod tests {
     use super::initial_window_size;
-    use gpui_kit::{px, size};
+    use gpui_kit::{px, size, AnyWindowHandle, Entity, TestAppContext};
+
+    use crate::state::{CustomizeSection, MainView, Modal};
+
+    fn start(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
+        cx.update(|cx| crate::init(malakt_core::Store::open_in_memory().unwrap(), cx));
+        let opened = cx.update(crate::open_main_window).unwrap();
+        cx.run_until_parked();
+        opened
+    }
+
+    #[gpui_kit::test]
+    fn quit_from_the_menu_marks_the_app_as_quitting(cx: &mut TestAppContext) {
+        let (window, _) = start(cx);
+        cx.update(|cx| assert!(!crate::session::is_quitting(cx)));
+        cx.dispatch_action(window, crate::Quit);
+        cx.run_until_parked();
+        cx.update(|cx| assert!(crate::session::is_quitting(cx)));
+    }
+
+    #[gpui_kit::test]
+    fn the_downloads_key_shows_the_downloads(cx: &mut TestAppContext) {
+        let (window, _) = start(cx);
+        cx.update(|cx| assert!(!crate::term::shared(cx).read(cx).show_downloads));
+        cx.dispatch_action(window, crate::shell_keys::ShowDownloads);
+        cx.run_until_parked();
+        cx.update(|cx| assert!(crate::term::shared(cx).read(cx).show_downloads));
+    }
+
+    #[gpui_kit::test]
+    fn lock_now_without_a_lock_opens_the_lock_settings(cx: &mut TestAppContext) {
+        let (window, view) = start(cx);
+        cx.dispatch_action(window, crate::LockNow);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let view = view.read(cx);
+            assert_eq!(view.modal, Modal::Appearance);
+            assert_eq!(view.appearance_section, CustomizeSection::Lock);
+        });
+    }
 
     #[test]
     fn database_moves_to_the_new_place_once() {

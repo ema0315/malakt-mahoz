@@ -2,11 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { load } from './vite.mjs';
 
-const { norm, clip, find } = await load('/src/lib/search.ts');
+const { norm, terms, clip, find, group, marks } = await load('/src/lib/search.ts');
 const { search } = await load('/src/lib/search.svelte.ts');
 const { cn } = await load('/src/lib/utils.ts');
 
-const entry = (page, heading, text) => ({ url: `/docs/${page}`, page, where: 'q7xk2mvp', heading, text });
+const entry = (page, heading, text, grp = 'q7xk2mvp') => ({ url: `/docs/${page}#${heading}`, page, group: grp, heading, text });
 
 test('norm folds full width letters and upper case', () => {
 	assert.equal(norm('Ｑ７ＸＫ２mvp'), 'q7xk2mvp');
@@ -18,16 +18,61 @@ test('clip cuts by characters and appends an ellipsis', () => {
 	assert.equal(clip('日本国民は', 5), '日本国民は');
 });
 
-test('an empty query lists the pages themselves without sections', () => {
+test('an empty query lists every page without sections in index order', () => {
 	const index = [
 		entry('q7xk2mvp', '', 'r9tn4hce'),
 		entry('q7xk2mvp', 'k3vb8wza', 'x8hc5ljn'),
 		...Array.from({ length: 15 }, (_, i) => entry(`m2pd${i}`, '', 't4wz'))
 	];
 	const hits = find(index, '  ');
-	assert.equal(hits.length, 12);
+	assert.equal(hits.length, 16);
 	assert.deepEqual(hits[0], { entry: index[0], snippet: '' });
-	assert.ok(hits.every((h) => h.entry.heading === ''));
+	assert.deepEqual(hits.map((h) => h.entry), index.filter((e) => !e.heading));
+});
+
+test('terms folds the query and splits it on spaces', () => {
+	assert.deepEqual(terms(' Ｑ７xk  R9TN '), ['q7xk', 'r9tn']);
+	assert.deepEqual(terms('   '), []);
+});
+
+test('a page whose name equals the query ranks above everything else', () => {
+	const heading = entry('k3vb', 'q7xk', 'q7xk');
+	const longer = entry('q7xk2mvp', '', 'q7xk');
+	const page = entry('q7xk', '', 'r9tn');
+	assert.deepEqual(
+		find([heading, longer, page], 'q7xk').map((h) => h.entry),
+		[page, heading, longer]
+	);
+});
+
+test('the snippet is empty when every term is in the title', () => {
+	const [hit] = find([entry('q7xk', '', '日本国民は q7xk')], 'q7xk');
+	assert.equal(hit.snippet, '');
+});
+
+test('group keeps the order of the first hit of each group', () => {
+	const a1 = { entry: entry('q7xk', '', '', 'k3vb'), snippet: '' };
+	const b1 = { entry: entry('r9tn', '', '', 'x8hc'), snippet: '' };
+	const a2 = { entry: entry('m2pd', '', '', 'k3vb'), snippet: '' };
+	assert.deepEqual(group([a1, b1, a2]), [
+		{ title: 'k3vb', hits: [a1, a2] },
+		{ title: 'x8hc', hits: [b1] }
+	]);
+});
+
+test('marks lights every occurrence of every term in the original characters', () => {
+	assert.deepEqual(marks('日本国民は日本国', ['日本']), [
+		{ text: '日本', hit: true },
+		{ text: '国民は', hit: false },
+		{ text: '日本', hit: true },
+		{ text: '国', hit: false }
+	]);
+	assert.deepEqual(marks('Ｑ７XK r9tn', terms('q7xk R9TN')), [
+		{ text: 'Ｑ７XK', hit: true },
+		{ text: ' ', hit: false },
+		{ text: 'r9tn', hit: true }
+	]);
+	assert.deepEqual(marks('q7xk', []), [{ text: 'q7xk', hit: false }]);
 });
 
 test('a hit in the heading ranks above the page name and the page name above the text', () => {

@@ -375,6 +375,33 @@ mod tests {
     }
 
     #[test]
+    fn any_argument_makes_it_a_command() {
+        assert!(super::is_command(&["tasks".to_owned()]));
+        assert!(!super::is_command(&[]));
+    }
+
+    #[test]
+    fn people_lists_the_people() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        Store::open(&path)
+            .unwrap()
+            .create_person("w2kq8zrn", false)
+            .unwrap();
+        let (code, out, err) = call(&path, &["people"]);
+        assert_eq!((code, err.as_str()), (0, ""));
+        let people: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!(
+            people
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "w2kq8zrn"),
+            "{out}"
+        );
+    }
+
+    #[test]
     fn redeem_and_read_through_the_command() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("data.sqlite3");
