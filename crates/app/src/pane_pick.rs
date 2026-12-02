@@ -335,7 +335,7 @@ impl Render for PanePick {
             .flex_col()
             .gap_2()
             .p_3()
-            .bg(theme.background)
+            .bg(crate::render::page_fill(&theme, cx))
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 let by = match e.keystroke.key.as_str() {
                     "tab" if e.keystroke.modifiers.shift => -1,

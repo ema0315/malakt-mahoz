@@ -1563,7 +1563,9 @@ impl MainView {
         let picking = self.pane_pick.clone();
         if self.layout.panes().len() == 1 {
             let own = match &picking {
-                Some((_, pick)) => pick.clone().into_any_element(),
+                Some((_, pick)) => crate::render::lone_pane_frame(cx)
+                    .child(pick.clone())
+                    .into_any_element(),
                 None => own,
             };
             let gap = crate::render::FLOAT_GAP;
@@ -1667,7 +1669,9 @@ impl MainView {
                 None => own.take().unwrap_or_else(|| div().into_any_element()),
             };
             let content = match &picking {
-                Some((at, pick)) if *at == id => pick.clone().into_any_element(),
+                Some((at, pick)) if *at == id => crate::render::bot_pane_frame(cx)
+                    .child(pick.clone())
+                    .into_any_element(),
                 _ => content,
             };
             let on = id == focus;

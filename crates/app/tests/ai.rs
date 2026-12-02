@@ -11690,6 +11690,40 @@ fn the_bot_window_splits_into_panes_with_ctrl_b(cx: &mut TestAppContext) {
     assert_eq!(bot_of(cx, ids[1]), Some(first.id.clone()));
     assert_eq!(read(cx, |s| s.guests.len()), 1);
     assert!(cx.update(|cx| panes.read(cx).pane_pick.is_none()));
+    let mut at = None;
+    ui(cx, window, |window, _| {
+        at = Some(
+            window.find("open-settings").bounds().center()
+                - gpui_kit::point(gpui_kit::px(300.), gpui_kit::px(0.)),
+        );
+    });
+    let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_down(
+        at.unwrap(),
+        gpui_kit::MouseButton::Right,
+        gpui_kit::Modifiers::default(),
+    );
+    v.simulate_mouse_up(
+        at.unwrap(),
+        gpui_kit::MouseButton::Right,
+        gpui_kit::Modifiers::default(),
+    );
+    v.run_until_parked();
+    ui(cx, window, |window, cx| {
+        use gpui_kit::test::TestEventExt;
+        let center = window.find_by_label("中身を変える…").bounds().center();
+        window.pointer_move(center, None, cx);
+        window.pointer_down(center, gpui_kit::MouseButton::Left, cx);
+        window.pointer_up(center, gpui_kit::MouseButton::Left, cx);
+    });
+    let focus = cx.update(|cx| panes.read(cx).layout.focus());
+    assert_eq!(
+        cx.update(|cx| panes.read(cx).pane_pick.as_ref().map(|(at, _)| *at)),
+        Some(focus)
+    );
+    cx.simulate_keystrokes(window, "escape");
+    ui(cx, window, |_, _| {});
+    assert!(cx.update(|cx| panes.read(cx).pane_pick.is_none()));
     ui(cx, window, |window, _| {
         for id in &ids {
             assert!(window.find(("pane-close", *id as usize)).visible());

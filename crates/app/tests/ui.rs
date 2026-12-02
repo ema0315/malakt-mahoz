@@ -6706,6 +6706,97 @@ fn pane_content_stays_in_card_and_title_menu_switches(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui_kit::test]
+fn the_pane_picker_stays_inside_the_floating_card_and_opens_from_the_window_menu(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{Modifiers, MouseButton};
+    use malakt_core::panes::{Action, Dir};
+    start(cx);
+    cx.update(|cx| malakt_mahoz::theme::set_floating(true, cx).unwrap());
+    let (window, view) = open(cx, win(1600., 1000.));
+    cx.update(|cx| view.update(cx, |v, cx| v.reload(cx)));
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.pane_action(Action::Split(Dir::Right), window, cx)
+        })
+    });
+    ui(cx, window, |_, _| {});
+    let added = cx.update(|cx| view.read(cx).layout.focus());
+    let gap = px(8.);
+    ui(cx, window, |window, _| {
+        let pick = window.find("pane-pick").bounds();
+        let pane = window.find(("pane", added as usize)).bounds();
+        assert!(pick.left() >= pane.left(), "{pick:?} {pane:?}");
+        assert!(pick.top() >= pane.top(), "{pick:?} {pane:?}");
+        assert!(pick.right() <= pane.right() - gap, "{pick:?} {pane:?}");
+        assert!(pick.bottom() <= pane.bottom() - gap, "{pick:?} {pane:?}");
+    });
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("pane-pick").is_none());
+    });
+
+    let open_menu = |cx: &mut TestAppContext| {
+        let mut at = None;
+        ui(cx, window, |window, _| {
+            at = Some(
+                window.find("open-settings").bounds().center() - gpui_kit::point(px(400.), px(0.)),
+            );
+        });
+        let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+        v.simulate_mouse_down(at.unwrap(), MouseButton::Right, Modifiers::default());
+        v.simulate_mouse_up(at.unwrap(), MouseButton::Right, Modifiers::default());
+        v.run_until_parked();
+    };
+    open_menu(cx);
+    pick(cx, window, "中身を変える…");
+    ui(cx, window, |_, _| {});
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.pane_pick.as_ref().map(|(at, _)| *at), Some(added));
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find("pane-pick").visible())
+    });
+    for key in ["right", "enter"] {
+        ui(cx, window, |window, cx| window.press(key, cx));
+    }
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert!(v.pane_pick.is_none());
+        assert_eq!(v.children[&added].read(cx).nav, Nav::All);
+    });
+
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.close_pane(added, window, cx))
+    });
+    ui(cx, window, |_, _| {});
+    assert_eq!(cx.update(|cx| view.read(cx).layout.panes().len()), 1);
+    open_menu(cx);
+    pick(cx, window, "中身を変える…");
+    ui(cx, window, |_, _| {});
+    let own = cx.update(|cx| view.read(cx).primary);
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.pane_pick.as_ref().map(|(at, _)| *at), Some(own));
+    });
+    ui(cx, window, |window, _| {
+        let pick = window.find("pane-pick").bounds();
+        let size = window.viewport_size();
+        assert!(pick.right() <= size.width - gap, "{pick:?} {size:?}");
+        assert!(pick.bottom() <= size.height - gap, "{pick:?} {size:?}");
+    });
+    for key in ["right", "enter"] {
+        ui(cx, window, |window, cx| window.press(key, cx));
+    }
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert!(v.pane_pick.is_none());
+        assert_eq!(v.nav, Nav::All);
+    });
+}
+
 fn reminders(
     cx: &mut TestAppContext,
     refuse: Option<&'static str>,
