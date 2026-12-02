@@ -159,8 +159,7 @@ fn changed_on(bot: &malakt_core::bots::AiBot, day: &str) -> bool {
 
 const ROUTE_PROMPT: &str = "あなたは、タスク管理アプリの AI bot の振り分け役です。\n\
 ユーザーは AI と話している途中で、AI が答え終わる前に次のメッセージを送りました。\n\
-次のメッセージが、AI が今していることを止めさせるもの（止めて、待って、それは違う、やり直して、取り消して）なら STOP、\n\
-今の会話の続き（今の話題への追加、補足、質問）なら CONTINUE、\n\
+今の会話の続き（今の話題への追加、補足、質問、訂正、やり直しの指示）なら CONTINUE、\n\
 今の会話と関係のない別の依頼なら NEW とだけ答えてください。\n\
 ただし、次のメッセージが新しい依頼ではなく、直前に送って待っている発言の扱いを変える指示なら、\n\
 別の会話（別スレッド、並列）でしてほしいという指示（「↑別スレッドがいいな」「さっきのは別でやって」）には MOVE_NEW、\n\
@@ -180,7 +179,6 @@ fn route_target(answer: &str) -> Option<u64> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Route {
-    Stop,
     Continue,
     New,
     Move(Moved, Option<u64>),
@@ -2838,12 +2836,6 @@ impl Session {
                     Ok(Route::New) => {
                         this.start_parallel(queued, cx);
                     }
-                    Ok(Route::Stop) => {
-                        if this.busy {
-                            this.stop(cx);
-                        }
-                        this.queued.push(queued);
-                    }
                     Ok(Route::Move(to, target)) => {
                         if !this.move_last(to, target, cx) {
                             this.queued.push(queued);
@@ -2918,8 +2910,6 @@ impl Session {
                 },
                 route_target(&answer),
             )
-        } else if answer.contains("STOP") {
-            Route::Stop
         } else if answer.contains("NEW") {
             Route::New
         } else {

@@ -6037,25 +6037,45 @@ fn a_stop_message_while_thinking_stops_at_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_message_that_stops_the_work_cuts_in_at_once(cx: &mut TestAppContext) {
+fn a_correction_while_thinking_is_steered_without_stopping(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
     world.route("STOP");
-    world.reply(text_reply("書生という人間中で。"));
     say(cx, window, &pane, "待って、それは違う。ただ彼");
-    wait(cx, "何でも薄暗いじめじめした所", |s| {
-        !s.busy && s.queued.is_empty() && s.routing.is_empty()
+    wait(cx, "感じがあったば", |s| {
+        s.queued.len() == 1 && s.routing.is_empty()
     });
+    let (busy, pending, items) = read(cx, |s| (s.busy, s.pending.is_some(), s.items.clone()));
+    assert!(busy && pending, "こで生れた");
+    assert!(!items
+        .iter()
+        .any(|i| matches!(i, Item::Notice(n) if n.starts_with("中止しました"))));
+    assert!(read(cx, |s| s.parallel.is_empty()));
+
+    world.reply(text_reply("書生という人間中で。"));
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    wait(cx, "生れたかと", |s| !s.busy && s.queued.is_empty());
     let items = read(cx, |s| s.items.clone());
+    assert!(!items
+        .iter()
+        .any(|i| matches!(i, Item::Notice(n) if n.starts_with("中止しました"))));
+    assert!(!items.iter().any(|i| matches!(
+        i,
+        Item::Tool { state: ToolState::Failed(why), .. } if why == "中止しました"
+    )));
     let at = |i: &Item| items.iter().position(|x| x == i).unwrap();
     assert!(
         at(&Item::User("待って、それは違う。ただ彼".into()))
-            < at(&Item::Notice("中止しました。".into()))
-    );
-    assert!(
-        at(&Item::Notice("中止しました。".into()))
             < at(&Item::Assistant("書生という人間中で。".into()))
     );
-    assert!(read(cx, |s| s.parallel.is_empty()));
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let messages = sent[1].2["messages"].as_array().unwrap();
+    let n = messages.len();
+    assert_eq!(
+        messages[n - 1]["content"][0]["text"],
+        "待って、それは違う。ただ彼"
+    );
+    assert!(!sent[1].2.to_string().contains("途中で止めました"));
     assert_eq!(task_count(cx), 1);
 }
 
