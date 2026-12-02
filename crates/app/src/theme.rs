@@ -1,8 +1,3 @@
-//! 配色。ライトとダークを持ち、システムに合わせるか、手で選ぶ。
-//!
-//! ライトは白の地に黒のインクとハニーゴールド、ダークは黒の地にハニーゴールド。
-//! フォーカスの輪はどちらもアイスブルー。文字と背景のコントラストは 4.5:1 以上。
-
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -13,15 +8,10 @@ use gpui_kit::{App, Global, Hsla, RenderImage, Rgba, Window, WindowAppearance};
 use crate::db;
 
 const SETTING: &str = "theme";
-/// 前の形の書体の設定（1 つだけ）。読むだけで、書くときは消す。
 const FONT: &str = "font.family";
-/// 書体の優先順（JSON の文字列の配列）。文字ごとに、上から順にその文字を持つ書体で描く。
 const FONTS: &str = "font.families";
-/// 等幅の書体の優先順（ターミナル・コード）。形は `FONTS` と同じ。
 const MONO: &str = "font.mono";
-/// 同梱している書体。何も選んでいないときに使う。
 pub const DEFAULT_FONT: &str = "LINE Seed JP";
-/// 同梱している、Nerd Font のアイコンを持つ等幅の書体。ターミナルがプロンプトの記号を描くのに使う。
 pub const SYMBOL_FONT: &str = "JetBrainsMono Nerd Font Mono";
 
 const SCENE: &str = "scene";
@@ -34,24 +24,17 @@ const OVERLAY: &str = "panel.overlay";
 const DENSITY: &str = "density";
 const FEEL: &str = "feel";
 const DUE_FORMAT: &str = "due.format";
-/// 背景の画像を出したときの、面の透明度とぼかしの最初の値（0〜100）。
 pub const DEFAULT_CLEAR: u8 = 40;
 pub const DEFAULT_BLUR: u8 = 30;
-/// 面をこれより透かすと文字が読めなくなる。
 pub const MAX_CLEAR: u8 = 70;
 
-/// 画面の後ろに敷く画像。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Scene {
     #[default]
     None,
-    /// 青い空（ダークでは夜空）
     Sky,
-    /// 森（ダークでは夜の森）
     Forest,
-    /// 夕暮れ（ダークでは宵の空）
     Dusk,
-    /// 自分で選んだ画像
     File(PathBuf),
 }
 
@@ -92,7 +75,6 @@ impl Scene {
         }
     }
 
-    /// 同梱の画像（JPEG）。
     pub fn bundled(&self, dark: bool) -> Option<&'static [u8]> {
         Some(match (self, dark) {
             (Scene::Sky, false) => include_bytes!("../assets/scenes/sky-light.jpg"),
@@ -105,7 +87,6 @@ impl Scene {
         })
     }
 
-    /// この画像に合う色（アクセント、ライトの地、ダークの地）。自分で選んだ色があれば、そちらを使う。
     pub fn colors(&self) -> Option<[Color; 3]> {
         let hex = match self {
             Scene::Sky => ["#1f6fd0", "#eaf3fc", "#0c1830"],
@@ -117,12 +98,9 @@ impl Scene {
     }
 }
 
-/// 今、画面の後ろに敷いている画像。
 pub struct Backdrop {
     pub image: Arc<RenderImage>,
-    /// 同じ画像を強くぼかしたもの。一覧の上に重ねるパネルの後ろに敷き、すりガラスに見せる。
     pub frosted: Arc<RenderImage>,
-    /// 画像の上に重ねる面の濃さ（0〜1）。
     pub alpha: f32,
     made_from: (Scene, bool, u8),
 }
@@ -130,20 +108,15 @@ pub struct Backdrop {
 #[derive(Default)]
 struct Shown {
     backdrop: Option<Backdrop>,
-    /// 起動のときに画像を読めなかった理由。最初のウィンドウが画面に出す。
     failed: Option<String>,
 }
 
 impl Global for Shown {}
 
-/// 自分で変えられる色。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
-    /// ボタンや選択の色
     Accent,
-    /// ライトの地の色
     Light,
-    /// ダークの地の色
     Dark,
 }
 
@@ -167,10 +140,8 @@ impl Slot {
     }
 }
 
-/// 自分で選んだ書体と色。選んでいないものは `None`（同梱の配色のまま）。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Look {
-    /// 書体の優先順。空は同梱の書体だけ。
     pub fonts: Vec<String>,
     pub accent: Option<Color>,
     pub light: Option<Color>,
@@ -187,7 +158,6 @@ impl Look {
     }
 }
 
-/// 一覧の行の詰め方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Density {
     Roomy,
@@ -223,7 +193,6 @@ impl Density {
         }
     }
 
-    /// 1 行の表の行と見出しの行の高さに掛ける倍率。
     pub fn rows(self) -> f32 {
         match self {
             Density::Roomy => 1.2,
@@ -232,7 +201,6 @@ impl Density {
         }
     }
 
-    /// 2 段のカードの行の高さに掛ける倍率（詰めても 2 段が入る高さを残す）。
     pub fn cards(self) -> f32 {
         match self {
             Density::Roomy => 1.15,
@@ -242,17 +210,12 @@ impl Density {
     }
 }
 
-/// 乗せたとき・押したとき・選んでいるときの描き方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Feel {
-    /// 配色の色で塗る
     #[default]
     Standard,
-    /// 白い反射と縁の光。押すと沈む
     Glass,
-    /// 文字の色を薄く重ねるだけ
     Crisp,
-    /// アクセントの色を薄く重ねる
     Tint,
 }
 
@@ -288,22 +251,17 @@ impl Feel {
 }
 
 thread_local! {
-    /// 今の描き方。描くたびに読むので、DB ではなくここから読む（画面を描くスレッドは 1 つ）。
     static FEEL_NOW: std::cell::Cell<Feel> = const { std::cell::Cell::new(Feel::Standard) };
 }
 
 thread_local! {
-    /// パネルを浮かせているか。角の丸みを決めるたびに読むので、ここに持っておく。
     static FLOAT_NOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// パネルを浮かせているか。`cx` を持たない所から読む。
 pub(crate) fn floating_now() -> bool {
     FLOAT_NOW.get()
 }
 
-/// 浮かせたパネル（角の丸みが大きい）の中では、部品の丸みも大きくする。
-/// 内側の丸みが小さいままだと、外の角と並んだときにそろって見えない。
 fn sync_corners(cx: &mut App) {
     let on = floating(cx);
     FLOAT_NOW.set(on);
@@ -315,16 +273,13 @@ fn sync_corners(cx: &mut App) {
     }
 }
 
-/// 浮かせたパネルの中の、部品とカードの角の丸み。
 pub(crate) const FLOAT_RADIUS: f32 = 12.;
 pub(crate) const FLOAT_RADIUS_LG: f32 = 14.;
 
-/// 今の、乗せたとき・押したときの描き方。
 pub fn feel(_cx: &App) -> Feel {
     feel_now()
 }
 
-/// 今の描き方。`cx` を持たない所から読む。
 pub(crate) fn feel_now() -> Feel {
     FEEL_NOW.get()
 }
@@ -334,7 +289,6 @@ fn saved_feel(cx: &App) -> Feel {
     Feel::from_key(store.setting(FEEL).ok().flatten().as_deref())
 }
 
-/// 乗せたとき・押したときの描き方を変える。
 pub fn set_feel(feel: Feel, cx: &mut App) -> malakt_core::Result<()> {
     db::shared(cx).update(cx, |db, _| db.store.set_setting(FEEL, feel.key()))?;
     FEEL_NOW.set(feel);
@@ -342,38 +296,32 @@ pub fn set_feel(feel: Feel, cx: &mut App) -> malakt_core::Result<()> {
     Ok(())
 }
 
-/// 保存してある、一覧の行の詰め方。
 pub fn density(cx: &App) -> Density {
     let store = &db::shared(cx).read(cx).store;
     Density::from_key(store.setting(DENSITY).ok().flatten().as_deref())
 }
 
-/// 一覧の行の詰め方を変える。
 pub fn set_density(density: Density, cx: &mut App) -> malakt_core::Result<()> {
     db::shared(cx).update(cx, |db, _| db.store.set_setting(DENSITY, density.key()))?;
     cx.refresh_windows();
     Ok(())
 }
 
-/// 保存してある、一覧での期限の見せ方。
 pub fn due_format(cx: &App) -> malakt_core::view::DueFormat {
     let store = &db::shared(cx).read(cx).store;
     malakt_core::view::DueFormat::from_key(store.setting(DUE_FORMAT).ok().flatten().as_deref())
 }
 
-/// 一覧での期限の見せ方を変える。すべてのウィンドウの一覧が変わる。
 pub fn set_due_format(
     format: malakt_core::view::DueFormat,
     cx: &mut App,
 ) -> malakt_core::Result<()> {
-    // 標準（日付）は消しておく
     let saved = (format != malakt_core::view::DueFormat::default()).then(|| format.key());
     db::shared(cx).update(cx, |db, _| db.store.set_setting(DUE_FORMAT, saved))?;
     cx.refresh_windows();
     Ok(())
 }
 
-/// 等幅の書体の候補。この PC に入っている最初のものを、エディタ風のテーマが使う。
 const MONO_FONTS: [&str; 10] = [
     "JetBrains Mono",
     "Cascadia Code",
@@ -387,11 +335,9 @@ const MONO_FONTS: [&str; 10] = [
     "DejaVu Sans Mono",
 ];
 
-/// 見た目のまとまり（テーマ）。背景の画像・色・透明度・ぼかし・カード・書体を 1 回で切り替える。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preset {
     pub name: String,
-    /// ライトかダークか。`None` は今のまま。
     pub mode: Option<Choice>,
     pub scene: Scene,
     pub look: Look,
@@ -419,7 +365,6 @@ impl Preset {
         }
     }
 
-    /// 背景の画像の上に、透かしたカードを浮かせるテーマ。
     fn glass(name: &str, scene: Scene, mode: Choice, clear: u8, blur: u8) -> Self {
         Preset {
             mode: Some(mode),
@@ -432,7 +377,6 @@ impl Preset {
         }
     }
 
-    /// 画像を使わず、色だけのテーマ。
     fn tinted(name: &str, mode: Choice, accent: &str, page: &str) -> Self {
         let (accent, page) = (Color::parse(accent), Color::parse(page));
         let dark = mode == Choice::Dark;
@@ -449,13 +393,10 @@ impl Preset {
         }
     }
 
-    /// おすすめのテーマ。先頭は、何も変えていないときの見た目。
     pub fn recommended() -> Vec<Preset> {
         Preset::recommended_with(&[])
     }
 
-    /// おすすめのテーマ。エディタ風は、`installed`（この PC の書体）に等幅の書体があればそれを使い、
-    /// なければ標準の書体のままにする。
     pub fn recommended_with(installed: &[String]) -> Vec<Preset> {
         use Choice::{Dark, Light};
         let mono = MONO_FONTS
@@ -479,8 +420,6 @@ impl Preset {
             Preset::tinted("さくら", Light, "#c2477a", "#fdf1f5"),
             Preset::tinted("紙とインク", Light, "#7a4a1e", "#f6f0e2"),
             Preset::tinted("ミッドナイト", Dark, "#6aa7ff", "#0d1424"),
-            // ノートアプリやコードエディタでよく見る、灰色の地に 1 色だけを置く配色
-            // 行を詰める。エディタ風は等幅の書体も使う
             dense(Preset::tinted("ノート風", Dark, "#8f7bf0", "#1e1e1e"), None),
             dense(
                 Preset::tinted("エディタ風", Dark, "#2f8fe0", "#1f1f1f"),
@@ -493,10 +432,8 @@ impl Preset {
         ]
     }
 
-    /// 名前のほかが同じ見た目か。ライトとダークを決めていないテーマは、どちらでも同じとみなす。
     pub fn same_look(&self, other: &Preset) -> bool {
         let mode = self.mode.is_none() || other.mode.is_none() || self.mode == other.mode;
-        // 画像を出していないときは、透明度とぼかしは見た目に出ない
         let glass =
             self.scene == Scene::None || (self.clear, self.blur) == (other.clear, other.blur);
         mode && glass
@@ -508,7 +445,6 @@ impl Preset {
             && self.feel == other.feel
     }
 
-    /// このテーマで画面がダークになるか。決めていないテーマは `fallback`。
     pub fn dark(&self, fallback: bool) -> bool {
         match self.mode {
             Some(Choice::Dark) => true,
@@ -517,7 +453,6 @@ impl Preset {
         }
     }
 
-    /// 小さい見本に使う色（アクセント、地）。
     pub fn swatch(&self, dark: bool) -> (Color, Color) {
         let look = with_scene(self.look.clone(), &self.scene);
         let accent = look
@@ -557,7 +492,6 @@ impl Preset {
             mode: text("mode").map(Choice::from_key),
             scene: text("scene").map_or(Scene::None, Scene::from_key),
             look: Look {
-                // 前の形は書体を 1 つだけ "font" に持っていた
                 fonts: match value["fonts"].as_array() {
                     Some(list) => list
                         .iter()
@@ -579,23 +513,16 @@ impl Preset {
     }
 }
 
-/// 画面の並べ方（レイアウト）。詳細の出し方、一覧の形、パネルの形をまとめて切り替える。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {
     pub name: &'static str,
-    /// 詳細を一覧の上に重ねる。`false` は一覧の右のカラム。
     pub overlay: bool,
     pub cards: bool,
     pub floating: bool,
-    /// AI bot を右に並べるか。`None` は今のまま。
     pub chat: Option<bool>,
 }
 
 impl Layout {
-    /// 選べるレイアウト。先頭は、何も変えていないときの並べ方。
-    ///
-    /// 詳細は一覧の上に重ね、一覧の幅は変えない。一覧を詳細の分だけ狭めるのは
-    /// 「一覧と詳細」と「3 カラム」を選んだときだけ。
     pub const PATTERNS: [Layout; 5] = [
         Layout::new("重ねる詳細", true, false, false, None),
         Layout::new("一覧と詳細", false, false, false, Some(false)),
@@ -620,33 +547,27 @@ impl Layout {
         }
     }
 
-    /// 今の画面がこのレイアウトか。`chat` は、今 AI bot を右に並べているか。
     pub fn shown(&self, chat: bool, cx: &App) -> bool {
         (self.overlay, self.cards, self.floating) == (overlay(cx), cards(cx), floating(cx))
             && self.chat.is_none_or(|wanted| wanted == chat)
     }
 }
 
-/// 詳細を一覧の上に重ねる。何も選んでいないときは重ねる。一覧の右のカラムにするのは、
-/// `"0"` を保存したときだけ（前の版が重ねるときに保存した `"1"` も、そのまま重ねる）。
 pub fn overlay(cx: &App) -> bool {
     let store = &db::shared(cx).read(cx).store;
     store.setting(OVERLAY).ok().flatten().as_deref() != Some("0")
 }
 
-/// 保存する値。重ねるのは何も保存しない。
 fn overlay_value(on: bool) -> Option<&'static str> {
     (!on).then_some("0")
 }
 
-/// 詳細を一覧の上に重ねるかを変える。
 pub fn set_overlay(on: bool, cx: &mut App) -> malakt_core::Result<()> {
     db::shared(cx).update(cx, |db, _| db.store.set_setting(OVERLAY, overlay_value(on)))?;
     cx.refresh_windows();
     Ok(())
 }
 
-/// レイアウトを使う（AI bot の開け閉めは、呼んだ側がする）。
 pub fn apply_layout(layout: &Layout, cx: &mut App) -> malakt_core::Result<()> {
     let flag = |on: bool| on.then_some("1");
     let values = [
@@ -663,7 +584,6 @@ pub fn apply_layout(layout: &Layout, cx: &mut App) -> malakt_core::Result<()> {
     saved
 }
 
-/// 透けていない色（sRGB、0〜1）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color([f32; 3]);
 
@@ -671,7 +591,6 @@ impl Color {
     const WHITE: Color = Color([1., 1., 1.]);
     const BLACK: Color = Color([0., 0., 0.]);
 
-    /// `#rrggbb` を読む。
     pub fn parse(hex: &str) -> Option<Self> {
         let hex = hex.trim().strip_prefix('#')?;
         if hex.len() < 6 || !hex.is_ascii() {
@@ -698,7 +617,6 @@ impl Color {
         Color(out)
     }
 
-    /// 明るさ（WCAG の相対輝度）。
     fn luminance(self) -> f32 {
         let [r, g, b] = self.0.map(|v| {
             if v <= 0.03928 {
@@ -715,7 +633,6 @@ impl Color {
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
-    /// `on` の上で `ratio` 以上のコントラストになるまで、`toward` に寄せる。
     fn readable(self, on: Color, toward: Color, ratio: f32) -> Color {
         (0..=20)
             .map(|step| self.mix(toward, step as f32 / 20.))
@@ -723,7 +640,6 @@ impl Color {
             .unwrap_or(toward)
     }
 
-    /// 白と黒のうち、この色の上で読みやすいほう。
     fn ink(self) -> Color {
         let dark = Color([0.09, 0.08, 0.07]);
         if self.contrast(Color::WHITE) >= self.contrast(dark) {
@@ -748,10 +664,8 @@ impl From<Color> for Hsla {
     }
 }
 
-/// どの配色にするか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Choice {
-    /// OS の設定に合わせる
     #[default]
     System,
     Light,
@@ -959,7 +873,6 @@ const THEMES: &str = r##"{
   ]
 }"##;
 
-/// 保存してある選択。
 pub fn choice(cx: &App) -> Choice {
     db::shared(cx)
         .read(cx)
@@ -971,12 +884,10 @@ pub fn choice(cx: &App) -> Choice {
         .unwrap_or_default()
 }
 
-/// 保存してある書体と色。
 pub fn look(cx: &App) -> Look {
     let store = &db::shared(cx).read(cx).store;
     let read = |key: &str| store.setting(key).ok().flatten();
     let color = |slot: Slot| read(slot.key()).and_then(|hex| Color::parse(&hex));
-    // 前の形（書体 1 つ）しかなければ、それを 1 つだけの優先順として読む
     let fonts = match read(FONTS) {
         Some(saved) => parse_fonts(&saved),
         None => read(FONT)
@@ -1003,45 +914,37 @@ fn number(cx: &App, key: &str, default: u8, max: u8) -> u8 {
         .map_or(default, |value| value.min(max))
 }
 
-/// 保存してある背景の画像。
 pub fn scene(cx: &App) -> Scene {
     let key = db::shared(cx).read(cx).store.setting(SCENE).ok().flatten();
     key.map_or(Scene::None, |key| Scene::from_key(&key))
 }
 
-/// 面の透明度（0〜`MAX_CLEAR`）。
 pub fn clear(cx: &App) -> u8 {
     number(cx, SCENE_CLEAR, DEFAULT_CLEAR, MAX_CLEAR)
 }
 
-/// 画像のぼかし（0〜100）。
 pub fn blur(cx: &App) -> u8 {
     number(cx, SCENE_BLUR, DEFAULT_BLUR, 100)
 }
 
-/// タスクの一覧を、広い画面でもカードで出す。
 pub fn cards(cx: &App) -> bool {
     let store = &db::shared(cx).read(cx).store;
     store.setting(CARDS).ok().flatten().as_deref() == Some("1")
 }
 
-/// 左のメニュー・上のバー・中身を、角丸のカードとして浮かせる。
 pub fn floating(cx: &App) -> bool {
     let store = &db::shared(cx).read(cx).store;
     store.setting(FLOAT).ok().flatten().as_deref() == Some("1")
 }
 
-/// パネルを浮かせるかどうかを変える。
 pub fn set_floating(on: bool, cx: &mut App) -> malakt_core::Result<()> {
     db::shared(cx).update(cx, |db, _| db.store.set_setting(FLOAT, on.then_some("1")))?;
-    // 配色を読み直して、角の丸みを合わせる
     let mode = Theme::global(cx).mode;
     repaint(mode, cx);
     cx.refresh_windows();
     Ok(())
 }
 
-/// 今の見た目を、テーマとしてまとめたもの。
 pub fn current(name: &str, cx: &App) -> Preset {
     Preset {
         name: name.into(),
@@ -1057,7 +960,6 @@ pub fn current(name: &str, cx: &App) -> Preset {
     }
 }
 
-/// 自分で保存したテーマ。
 pub fn own_presets(cx: &App) -> Result<Vec<Preset>, String> {
     let store = &db::shared(cx).read(cx).store;
     let saved = store
@@ -1073,7 +975,6 @@ pub fn own_presets(cx: &App) -> Result<Vec<Preset>, String> {
         .collect()
 }
 
-/// 自分のテーマの一覧を保存する。
 pub fn set_own_presets(presets: &[Preset], cx: &mut App) -> Result<(), String> {
     let list: Vec<_> = presets.iter().map(Preset::to_json).collect();
     let text = (!list.is_empty()).then(|| serde_json::Value::from(list).to_string());
@@ -1082,10 +983,8 @@ pub fn set_own_presets(presets: &[Preset], cx: &mut App) -> Result<(), String> {
         .map_err(|error| format!("テーマを保存できませんでした。{error}"))
 }
 
-/// テーマを使う。背景の画像を読めないときは、何も変えずに理由を返す。
 pub fn apply_preset(preset: &Preset, window: &mut Window, cx: &mut App) -> Result<(), String> {
     let mode = preset.mode.unwrap_or_else(|| choice(cx));
-    // 先に読んで確かめる。読めなければ保存もしない
     render(&preset.scene, false, 0)
         .map_err(|error| format!("テーマ「{}」を使えませんでした。{error}", preset.name))?;
     let hex = |color: Option<Color>| color.map(Color::hex);
@@ -1111,7 +1010,6 @@ pub fn apply_preset(preset: &Preset, window: &mut Window, cx: &mut App) -> Resul
             .iter()
             .try_for_each(|(key, value)| db.store.set_setting(key, value.as_deref()))
     });
-    // 途中まで保存されたときも、画面は保存されている中身に合わせる
     install(&with_scene(self::look(cx), &scene(cx)), cx);
     apply(choice(cx), Some(window), cx);
     FEEL_NOW.set(saved_feel(cx));
@@ -1127,21 +1025,17 @@ pub fn apply_preset(preset: &Preset, window: &mut Window, cx: &mut App) -> Resul
     }
 }
 
-/// 今、画面の後ろに敷いている画像。
 pub fn backdrop(cx: &App) -> Option<&Backdrop> {
     cx.try_global::<Shown>()?.backdrop.as_ref()
 }
 
-/// 起動のときに画像を読めなかった理由を、1 回だけ受け取る。
 pub fn take_failure(cx: &mut App) -> Option<String> {
     cx.try_global::<Shown>()?;
     cx.global_mut::<Shown>().failed.take()
 }
 
-/// 背景の画像を変える。読めない画像のときは、何も変えずに理由を返す。
 pub fn set_scene(scene: Scene, cx: &mut App) -> Result<(), String> {
     let dark = Theme::global(cx).mode.is_dark();
-    // 先に読んで確かめる。読めなければ保存もしない
     let alpha = 1. - f32::from(clear(cx)) / 100.;
     let made = make((scene.clone(), dark, blur(cx)), alpha)?;
     let key = scene.key();
@@ -1153,7 +1047,6 @@ pub fn set_scene(scene: Scene, cx: &mut App) -> Result<(), String> {
     Ok(())
 }
 
-/// 面の透明度を変える。
 pub fn set_clear(value: u8, cx: &mut App) -> malakt_core::Result<()> {
     let value = value.min(MAX_CLEAR);
     db::shared(cx).update(cx, |db, _| {
@@ -1166,7 +1059,6 @@ pub fn set_clear(value: u8, cx: &mut App) -> malakt_core::Result<()> {
     Ok(())
 }
 
-/// 画像のぼかしを変える。
 pub fn set_blur(value: u8, cx: &mut App) -> Result<(), String> {
     let value = value.min(100);
     db::shared(cx)
@@ -1179,14 +1071,12 @@ pub fn set_blur(value: u8, cx: &mut App) -> Result<(), String> {
     Ok(())
 }
 
-/// タスクの一覧をカードで出すかどうかを変える。
 pub fn set_cards(on: bool, cx: &mut App) -> malakt_core::Result<()> {
     db::shared(cx).update(cx, |db, _| db.store.set_setting(CARDS, on.then_some("1")))?;
     cx.refresh_windows();
     Ok(())
 }
 
-/// 保存してある画像・ぼかしと、今のライト/ダークに合わせて、敷く画像を作り直す。
 fn sync_backdrop(cx: &mut App) -> Result<(), String> {
     let wanted = (scene(cx), Theme::global(cx).mode.is_dark(), blur(cx));
     if backdrop(cx).is_some_and(|b| b.made_from == wanted) {
@@ -1207,10 +1097,8 @@ fn sync_backdrop(cx: &mut App) -> Result<(), String> {
     }
 }
 
-/// すりガラスの画像のぼかしの強さ（`blur` と同じ 0〜100）。画像のぼかしがこれより強ければ、そちらに合わせる。
 const FROST_BLUR: u8 = 70;
 
-/// 敷く画像と、すりガラスに使う強くぼかした画像を作る。
 fn make(made_from: (Scene, bool, u8), alpha: f32) -> Result<Option<Backdrop>, String> {
     let (scene, dark, blur) = &made_from;
     let Some(image) = render(scene, *dark, *blur)? else {
@@ -1225,7 +1113,6 @@ fn make(made_from: (Scene, bool, u8), alpha: f32) -> Result<Option<Backdrop>, St
     }))
 }
 
-/// 敷く画像を作る。ぼかすときは小さくしてからぼかす（引き伸ばして描くので、粗さは見えない）。
 fn render(scene: &Scene, dark: bool, blur: u8) -> Result<Option<Arc<RenderImage>>, String> {
     let decoded = match scene {
         Scene::None => return Ok(None),
@@ -1253,7 +1140,6 @@ fn render(scene: &Scene, dark: bool, blur: u8) -> Result<Option<Arc<RenderImage>
         let sigma = f32::from(blur) * 0.12 * pixels.width() as f32 / 480.;
         pixels = image::imageops::blur(&pixels, sigma);
     }
-    // 描く側は BGRA で持つ
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);
     }
@@ -1262,7 +1148,6 @@ fn render(scene: &Scene, dark: bool, blur: u8) -> Result<Option<Arc<RenderImage>
     )]))))
 }
 
-/// 自分で選んだ色がないところに、背景の画像に合う色を入れる。
 fn with_scene(mut look: Look, scene: &Scene) -> Look {
     if let Some([accent, light, dark]) = scene.colors() {
         look.accent.get_or_insert(accent);
@@ -1272,7 +1157,6 @@ fn with_scene(mut look: Look, scene: &Scene) -> Look {
     look
 }
 
-/// 今の画面の色。選んでいないものは、背景の画像に合う色か、同梱の配色の色。
 pub fn shown(slot: Slot, cx: &App) -> Color {
     if let Some(color) = with_scene(look(cx), &scene(cx)).color(slot) {
         return color;
@@ -1290,10 +1174,8 @@ pub fn shown(slot: Slot, cx: &App) -> Color {
     stock_color(config.mode.is_dark(), key)
 }
 
-/// この PC に入っている書体の名前。同梱の書体が先頭。
 pub fn fonts(cx: &App) -> Vec<String> {
     let mut names = cx.text_system().all_font_names();
-    // 名前が「.」で始まるものは OS の内部用
     names.retain(|name| !name.starts_with('.') && name != DEFAULT_FONT);
     names.sort_by_key(|name| name.to_lowercase());
     names.dedup();
@@ -1301,7 +1183,6 @@ pub fn fonts(cx: &App) -> Vec<String> {
     names
 }
 
-/// 配色を読み込んで、保存してある選択で塗る。`gpui_kit::init` のあとに 1 回呼ぶ。
 pub fn init(cx: &mut App) {
     crate::fonts::init(cx);
     cx.set_global(Shown::default());
@@ -1311,16 +1192,12 @@ pub fn init(cx: &mut App) {
     Theme::update(cx, |theme| theme.cursor_blink = cursor_blink());
 }
 
-/// 入力欄のカーソルは、打つ・動かすのをやめて [`BLINK_IDLE`] たったら点滅をやめ、出したままにする
-/// （GTK と同じ）。点滅のたびに、入力欄のある画面を描き直すため（AI bot の返事を待っている間、
-/// 1 秒に 2 回画面全体を作り直していた）。
 pub const BLINK_IDLE: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub fn cursor_blink() -> gpui_kit::component::input::CursorBlink {
     gpui_kit::component::input::CursorBlink::default().with_idle_timeout(BLINK_IDLE)
 }
 
-/// すべてのウィンドウを塗り直して、選択を保存する。保存に失敗しても画面の色は変える。
 pub fn set(choice: Choice, window: &mut Window, cx: &mut App) -> malakt_core::Result<()> {
     apply(choice, Some(window), cx);
     db::shared(cx).update(cx, |db, _| {
@@ -1328,7 +1205,6 @@ pub fn set(choice: Choice, window: &mut Window, cx: &mut App) -> malakt_core::Re
     })
 }
 
-/// 書体の優先順を保存して、すべてのウィンドウに使う。空は同梱の書体。
 pub fn set_fonts(fonts: &[String], cx: &mut App) -> malakt_core::Result<()> {
     let text = fonts_text(fonts);
     db::shared(cx).update(cx, |db, _| {
@@ -1339,13 +1215,11 @@ pub fn set_fonts(fonts: &[String], cx: &mut App) -> malakt_core::Result<()> {
     Ok(())
 }
 
-/// 保存してある等幅の書体の優先順。`None` は標準（`crate::fonts::default_mono`）。
 pub fn mono_fonts(cx: &App) -> Option<Vec<String>> {
     let saved = db::shared(cx).read(cx).store.setting(MONO).ok().flatten()?;
     Some(parse_fonts(&saved)).filter(|fonts| !fonts.is_empty())
 }
 
-/// 等幅の書体の優先順を保存して、ターミナルとコードに使う。`None` は標準に戻す。
 pub fn set_mono_fonts(fonts: Option<&[String]>, cx: &mut App) -> malakt_core::Result<()> {
     let fonts = fonts.map(tidy_fonts).filter(|fonts| !fonts.is_empty());
     let text = fonts.map(|fonts| serde_json::Value::from(fonts).to_string());
@@ -1354,7 +1228,6 @@ pub fn set_mono_fonts(fonts: Option<&[String]>, cx: &mut App) -> malakt_core::Re
     Ok(())
 }
 
-/// 空白だけの名前と、2 度目に出てきた名前を除く。順番はそのまま。
 pub fn tidy_fonts(fonts: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for name in fonts {
@@ -1366,7 +1239,6 @@ pub fn tidy_fonts(fonts: &[String]) -> Vec<String> {
     out
 }
 
-/// 書体の優先順を保存する形。同梱の書体だけなら `None`（何も選んでいない）。
 fn fonts_text(fonts: &[String]) -> Option<String> {
     let fonts = tidy_fonts(fonts);
     if fonts.is_empty() || fonts == [DEFAULT_FONT] {
@@ -1375,13 +1247,11 @@ fn fonts_text(fonts: &[String]) -> Option<String> {
     Some(serde_json::Value::from(fonts).to_string())
 }
 
-/// 保存した優先順を読む。読めない中身は、何も選んでいないのと同じに扱う。
 fn parse_fonts(saved: &str) -> Vec<String> {
     let list: Vec<String> = serde_json::from_str(saved).unwrap_or_default();
     tidy_fonts(&list)
 }
 
-/// 色を保存して、すべてのウィンドウを塗り直す。`None` は同梱の配色の色。
 pub fn set_color(slot: Slot, color: Option<Color>, cx: &mut App) -> malakt_core::Result<()> {
     let hex = color.map(Color::hex);
     db::shared(cx).update(cx, |db, _| db.store.set_setting(slot.key(), hex.as_deref()))?;
@@ -1395,7 +1265,6 @@ fn reload(cx: &mut App) {
     repaint(mode, cx);
 }
 
-/// システムの外観が変わったとき。「システムに合わせる」のときだけ塗り直す。
 pub fn system_changed(window: &mut Window, cx: &mut App) {
     if choice(cx) == Choice::System {
         apply(Choice::System, Some(window), cx);
@@ -1413,7 +1282,6 @@ fn stock_color(dark: bool, key: &str) -> Color {
         .expect("同梱の配色にある色")
 }
 
-/// 同梱の配色に、自分で選んだ書体と色を重ねたもの。
 fn themes(look: &Look) -> ThemeSet {
     serde_json::from_value(overlaid(look)).expect("重ねたあとも正しい配色")
 }
@@ -1421,7 +1289,6 @@ fn themes(look: &Look) -> ThemeSet {
 fn overlaid(look: &Look) -> serde_json::Value {
     let mut set = stock();
     for theme in set["themes"].as_array_mut().into_iter().flatten() {
-        // 先頭の書体を主の書体にする。2 つ目からは `crate::fonts` が文字ごとに使う
         if let Some(font) = look.fonts.first() {
             theme["font.family"] = font.as_str().into();
         }
@@ -1438,7 +1305,6 @@ fn overlaid(look: &Look) -> serde_json::Value {
             read("foreground"),
         );
         if let Some(chosen) = background {
-            // 地の色から、文字・枠・面の色を作る。文字は地の明るさで白か黒に寄せる
             page = chosen;
             ink = [
                 stock_color(false, "foreground"),
@@ -1457,7 +1323,6 @@ fn overlaid(look: &Look) -> serde_json::Value {
             );
             let deep = ink.luminance() > page.luminance();
             card = page.mix(Color::WHITE, if deep { 0.07 } else { 0.6 });
-            // 中くらいの明るさの地では、面を明るくすると文字が読めなくなる
             if ink.contrast(card) < 4.5 {
                 card = page;
             }
@@ -1533,7 +1398,6 @@ fn overlaid(look: &Look) -> serde_json::Value {
         if look.accent.is_none() && background.is_none() {
             continue;
         }
-        // アクセントは、面の上で形が分かり、リンクは地の上で読めるところまで文字の色に寄せる
         let accent = look.accent.unwrap_or_else(|| read("primary.background"));
         let deep = ink.luminance() > page.luminance();
         let main = accent.readable(card, ink, 3.);
@@ -1603,20 +1467,14 @@ fn apply(choice: Choice, window: Option<&mut Window>, cx: &mut App) {
 
 fn repaint(mode: ThemeMode, cx: &mut App) {
     Theme::change(mode, None, cx);
-    // ライトとダークで、敷く画像が変わる
     if let Err(error) = sync_backdrop(cx) {
         cx.global_mut::<Shown>().failed = Some(error);
     }
-    // 配色を読み込むと文字の大きさが配色の値に戻るので、そのたびに拡大率を掛け直す
     Theme::update(cx, |theme| {
         theme.font_size *= crate::TEXT_SCALE;
-        // スクロールできる場所が分かるように、スクロールバーはいつも出す
         theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Always;
-        // フォーカスの印は枠の外に足す輪ではなく、入力欄の枠の色にする。
-        // 輪は角の丸みが枠とずれて二重に見え、スクロールする所では端が切れる
         theme.focus_ring = false;
     });
-    // 書体の優先順を読み直して、主の書体を配色に入れる
     crate::fonts::refresh(cx);
     sync_corners(cx);
 }
@@ -1625,8 +1483,6 @@ fn repaint(mode: ThemeMode, cx: &mut App) {
 mod tests {
     use super::{make, overlaid, themes, Color, Look, Scene, BLINK_IDLE, THEMES};
 
-    /// 入力欄のカーソルは点滅するが、打つのをやめてしばらくたつと点滅をやめる
-    /// （点滅のたびに画面を描き直すので、返事を待っている間ずっと描き直さない）。
     #[test]
     fn the_caret_stops_blinking_when_idle() {
         let blink = super::cursor_blink();
@@ -1634,7 +1490,6 @@ mod tests {
         assert_eq!(blink.idle_timeout(), Some(BLINK_IDLE));
     }
 
-    /// 横に隣り合う画素の差の平均。ぼけているほど小さい。
     fn roughness(image: &gpui_kit::RenderImage) -> f64 {
         let width = image.size(0).width.0 as usize * 4;
         let bytes = image.as_bytes(0).unwrap();
@@ -1651,7 +1506,6 @@ mod tests {
 
     #[test]
     fn panels_over_the_list_get_a_more_blurred_backdrop() {
-        // 一覧の上に重ねるパネルの後ろには、敷いた画像より強くぼかした画像を使う
         let backdrop = make((Scene::Sky, true, 10), 0.5).unwrap().unwrap();
         assert!(roughness(&backdrop.frosted) < roughness(&backdrop.image));
         assert!(make((Scene::None, true, 10), 0.5).unwrap().is_none());
@@ -1665,7 +1519,6 @@ mod tests {
 
     #[test]
     fn chosen_colors_stay_readable() {
-        // 地と同じような色をアクセントに選んでも、ボタンとリンクが地に沈まない
         for (accent, light, dark) in [
             ("#ffffff", "#ffffff", "#000000"),
             ("#000000", "#fdf6e3", "#002b36"),
@@ -1678,7 +1531,6 @@ mod tests {
                 light: Color::parse(light),
                 dark: Color::parse(dark),
             };
-            // 重ねたものが、配色として読める
             assert_eq!(themes(&look).themes.len(), 2);
             let set = overlaid(&look);
             for theme in set["themes"].as_array().unwrap() {
@@ -1715,11 +1567,9 @@ mod tests {
                 "{} が 2 つある",
                 preset.name
             );
-            // 配色として読めて、保存した形から同じものが戻る
             themes(&super::with_scene(preset.look.clone(), &preset.scene));
             preset.look.fonts = vec!["Noto Serif".into(), "Noto Sans SC".into()];
             assert_eq!(Preset::from_json(&preset.to_json()), Some(preset.clone()));
-            // 同梱の画像は、ライトとダークの両方がある
             if preset.scene != Scene::None {
                 assert!(
                     preset.scene.bundled(false).is_some() && preset.scene.bundled(true).is_some()
@@ -1742,7 +1592,6 @@ mod tests {
             tidy_fonts(&list(&[" Inter ", "", "Inter", "LINE Seed JP"])),
             list(&["Inter", "LINE Seed JP"])
         );
-        // 同梱の書体だけなら、何も選んでいない形
         assert_eq!(fonts_text(&list(&["LINE Seed JP"])), None);
         assert_eq!(fonts_text(&[]), None);
         let saved = fonts_text(&list(&["言しこの憲法を", "LINE Seed JP"])).unwrap();
@@ -1751,7 +1600,6 @@ mod tests {
             list(&["言しこの憲法を", "LINE Seed JP"])
         );
         assert!(parse_fonts("し人間").is_empty());
-        // 前の形のテーマは、書体を 1 つだけ "font" に持っていた
         let mut old = Preset::recommended().remove(0).to_json();
         old.as_object_mut().unwrap().remove("fonts");
         old["font"] = "Noto Serif".into();

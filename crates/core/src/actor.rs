@@ -1,45 +1,27 @@
-//! 誰が変えたか。タスクの作成者・最終更新者、変更履歴の 1 件、コメントに付ける。
-//!
-//! データベースには 1 つの文字列で置く（[`Actor::as_string`]）。空は「記録する前の変更」で、
-//! 誰がしたか分からない。
-
 use serde::{Deserialize, Serialize};
 
 use crate::caldav::Kind;
 use crate::model::Id;
 
-/// 名前として残す文字数の上限。外から来る名前（MCP の相手の名前など）を切り詰める。
 const MAX_NAME_CHARS: usize = 60;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub enum Actor {
-    /// 記録する前の変更。
     Unknown,
-    /// アプリの画面を使っている自分。
     #[default]
     Me,
-    /// 完了チケットで報告した人。`None` は担当者を決めずに発行したチケット。
     Ticket(Option<Id>),
-    /// アプリの中の AI。`name` は AI の名前（Claude など）、`run` は自動で始めた実行の種類
-    /// （GitHub の定期チェックなど）。チャットで頼んだときは `None`。
-    Ai { name: String, run: Option<String> },
-    /// MCP でつないだ外のエージェント。名前は相手が名乗ったもの。
+    Ai {
+        name: String,
+        run: Option<String>,
+    },
     Agent(String),
-    /// `malakt-mahoz call` などのコマンド。
     Command,
-    /// OS のリマインダーで完了にした・戻した自分。
     Reminders,
-    /// 繰り返しで、アプリが次の回を作った。
     Repeat,
-    /// 定時タスクで、アプリがタスクを作った。
     Schedule,
-    /// CalDAV のサーバーから受け取った変更。名前はサーバー（`ホスト名`）。
     Sync(String),
-    /// プラグイン。名前はマニフェストの `name`。
     Plugin(String),
-    /// AI bot がしたこと。bot 自身の会話（`via` は [`Actor::Ai`]）のほか、bot が起こした
-    /// エージェントの CLI が MCP（[`Actor::Agent`]）やコマンド（[`Actor::Command`]）でしたことも、
-    /// その bot のものにする。`name` は、したときの bot の名前（bot を消したあとに出す）。
     Bot {
         id: Id,
         name: String,
@@ -47,15 +29,12 @@ pub enum Actor {
     },
 }
 
-/// 同期の名前のうち、CalDAV でないサービスのもの（`notion:チーム` など）の、サービスと名前。
-/// `host:8080` のようなポート付きのホスト名は CalDAV のまま。
 fn service_of(name: &str) -> Option<(Kind, &str)> {
     let (tag, rest) = name.split_once(':')?;
     let kind = Kind::from_tag(tag)?;
     (rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit())).then_some((kind, rest))
 }
 
-/// 名前から、改行などの制御文字を除き、長すぎる分を切る。
 fn clean(name: &str) -> String {
     name.chars()
         .filter(|c| !c.is_control() && *c != '|')
@@ -73,28 +52,22 @@ impl Actor {
         }
     }
 
-    /// CalDAV のサーバー。
     pub fn sync(name: &str) -> Self {
         Actor::Sync(clean(name))
     }
 
-    /// CalDAV でないサービス。`name` は Notion ならワークスペース、Redmine ならサーバーのホスト名。
     pub fn service(kind: Kind, name: &str) -> Self {
         Actor::Sync(clean(&format!("{}:{name}", kind.tag())))
     }
 
-    /// プラグイン。
     pub fn plugin(name: &str) -> Self {
         Actor::Plugin(clean(name))
     }
 
-    /// 外のエージェント。名乗らなかったら「外部エージェント」と出す。
     pub fn agent(name: &str) -> Self {
         Actor::Agent(clean(name))
     }
 
-    /// AI bot `id`（名前は `name`）がしたこと。`self` は実際に動いたもの（AI、MCP、コマンド）。
-    /// もう bot のものなら、bot を付け替える。ID が空なら、そのまま返す。
     pub fn by_bot(self, id: &str, name: &str) -> Self {
         let id = clean(id);
         if id.is_empty() {
@@ -111,7 +84,6 @@ impl Actor {
         }
     }
 
-    /// AI bot がしたことなら、その bot の ID。
     pub fn bot_id(&self) -> Option<&str> {
         match self {
             Actor::Bot { id, .. } => Some(id),
@@ -119,7 +91,6 @@ impl Actor {
         }
     }
 
-    /// AI bot がしたことなら、実際に動いたもの。ほかは自分。
     pub fn via(&self) -> &Actor {
         match self {
             Actor::Bot { via, .. } => via,
@@ -148,7 +119,6 @@ impl Actor {
         }
     }
 
-    /// 知らない形は、誰がしたか分からないものとして読む。
     pub fn parse(s: &str) -> Self {
         match s.split_once(':') {
             None => match s {
@@ -185,12 +155,10 @@ impl Actor {
         *self == Actor::Unknown
     }
 
-    /// 自分の操作か（画面、リマインダー）。
     pub fn is_me(&self) -> bool {
         matches!(self, Actor::Me | Actor::Reminders)
     }
 
-    /// 人ではなく、AI や外のエージェント、コマンドか。
     pub fn is_machine(&self) -> bool {
         matches!(
             self,
@@ -205,7 +173,6 @@ impl Actor {
         )
     }
 
-    /// 人として名前を出すときの担当者。自分なら `self_id`、完了チケットならその人。
     pub fn person<'a>(&'a self, self_id: Option<&'a str>) -> Option<&'a str> {
         match self {
             Actor::Me | Actor::Reminders => self_id,
@@ -214,7 +181,6 @@ impl Actor {
         }
     }
 
-    /// 人でないときに出す名前。
     pub fn machine_name(&self) -> Option<String> {
         match self {
             Actor::Ai { name, .. } if name.is_empty() => Some("AI".into()),
@@ -238,7 +204,6 @@ impl Actor {
         }
     }
 
-    /// 名前の横に付ける小さな印。どこから変えたか。
     pub fn badge(&self) -> Option<String> {
         match self {
             Actor::Ticket(_) => Some("完了チケット".into()),
@@ -253,8 +218,6 @@ impl Actor {
                     .into(),
             ),
             Actor::Plugin(_) => Some("プラグイン".into()),
-            // bot は名前で分かるので、bot の会話からなら付けない。自動の実行や、bot が起こした
-            // エージェントの CLI・コマンドからなら、それを付ける
             Actor::Bot { via, .. } => match via.as_ref() {
                 Actor::Ai { run, .. } => run.clone(),
                 Actor::Agent(name) if !name.is_empty() => Some(name.clone()),
@@ -264,7 +227,6 @@ impl Actor {
         }
     }
 
-    /// 人でないときのアイコン。
     pub fn machine_icon(&self) -> &'static str {
         match self {
             Actor::Ai { .. } | Actor::Bot { .. } => "bot",
@@ -290,7 +252,6 @@ impl<'de> Deserialize<'de> for Actor {
     }
 }
 
-/// 読み込むときの既定。前の版のデータには誰がしたかの記録がない。
 pub fn unknown() -> Actor {
     Actor::Unknown
 }
@@ -354,19 +315,16 @@ mod tests {
         let long = "a".repeat(200);
         assert_eq!(Actor::agent(&long).as_string().len(), "mcp:".len() + 60);
         assert_eq!(Actor::agent("bad\nname|x"), Actor::Agent("badnamex".into()));
-        // 区切りの | を名前に入れられない
         let ai = Actor::ai("A|B", Some("C"));
         assert_eq!(Actor::parse(&ai.as_string()), ai);
     }
 
-    /// bot がしたことは、bot の ID と名前、実際に動いたものを持つ。
     #[test]
     fn bot_actors_keep_the_bot_and_what_ran() {
         let ai = Actor::ai("q7xk2mvp", None).by_bot("b8w3nz5r", "t4hd9cle");
         assert_eq!(ai.bot_id(), Some("b8w3nz5r"));
         assert_eq!(ai.via(), &Actor::ai("q7xk2mvp", None));
         assert_eq!(ai.machine_name().as_deref(), Some("t4hd9cle"));
-        // bot の会話からなら印は付けない。自動の実行・エージェント・コマンドからなら付ける
         assert_eq!(ai.badge(), None);
         let run = Actor::ai("q7xk2mvp", Some("v2mf8sja")).by_bot("b8w3nz5r", "t4hd9cle");
         assert_eq!(run.badge().as_deref(), Some("v2mf8sja"));
@@ -378,17 +336,14 @@ mod tests {
         assert_eq!(command.badge().as_deref(), Some("コマンド"));
         assert!(command.is_machine());
         assert_eq!(command.machine_icon(), "bot");
-        // 名前のない bot
         let blank = Actor::Command.by_bot("b8w3nz5r", "");
         assert_eq!(blank.machine_name().as_deref(), Some("AI bot"));
-        // bot を付け替えても入れ子にしない。ID が空なら付けない
         let moved = ai.clone().by_bot("k5jq0yhd", "m1zr7wep");
         assert_eq!(moved.via(), &Actor::ai("q7xk2mvp", None));
         assert_eq!(moved.bot_id(), Some("k5jq0yhd"));
         assert_eq!(Actor::Command.by_bot("", "t4hd9cle"), Actor::Command);
         assert_eq!(Actor::Me.bot_id(), None);
         assert_eq!(Actor::Me.via(), &Actor::Me);
-        // 名前の区切りの | は名前に入れられない
         let piped = Actor::Command.by_bot("b8w3nz5r", "t4|hd");
         assert_eq!(Actor::parse(&piped.as_string()), piped);
         assert_eq!(Actor::parse("bot:b8w3nz5r"), Actor::Unknown);
@@ -411,7 +366,6 @@ mod tests {
             Some("dav.ij8nrifm.example")
         );
         assert_eq!(caldav.badge().as_deref(), Some("CalDAV"));
-        // ポート付きのホスト名は CalDAV のまま
         let port = Actor::sync("notion:8443");
         assert_eq!(port.machine_name().as_deref(), Some("notion:8443"));
         assert_eq!(port.badge().as_deref(), Some("CalDAV"));

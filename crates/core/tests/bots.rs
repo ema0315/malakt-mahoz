@@ -1,8 +1,3 @@
-//! bot の保存と読み直し。bot ごとの設定が、ほかの bot と混ざらないことを確かめる。
-//!
-//! 項目は JSON にして 1 つずつ比べるので、bot に項目を足したときも、その項目が保存されて
-//! 読み直せるか、ほかの bot に移らないかがここで確かめられる。
-
 use std::collections::BTreeMap;
 
 use malakt_core::bots::{
@@ -11,7 +6,6 @@ use malakt_core::bots::{
 use malakt_core::Store;
 use serde_json::Value;
 
-/// bot の項目と値。
 fn fields(bot: &AiBot) -> BTreeMap<String, Value> {
     match serde_json::to_value(bot).unwrap() {
         Value::Object(map) => map.into_iter().collect(),
@@ -19,7 +13,6 @@ fn fields(bot: &AiBot) -> BTreeMap<String, Value> {
     }
 }
 
-/// 値が変わった項目の名前。
 fn changed(before: &AiBot, after: &AiBot) -> Vec<String> {
     let (before, after) = (fields(before), fields(after));
     assert_eq!(
@@ -33,7 +26,6 @@ fn changed(before: &AiBot, after: &AiBot) -> Vec<String> {
         .collect()
 }
 
-/// 項目を 1 つだけ変える書き換えと、変わる項目の名前。
 fn single_patches() -> Vec<(&'static str, BotPatch)> {
     vec![
         (
@@ -88,7 +80,6 @@ fn single_patches() -> Vec<(&'static str, BotPatch)> {
     ]
 }
 
-/// 全部の項目に値を入れた bot を 2 つ作る。
 fn two_full_bots(store: &mut Store) -> (AiBot, AiBot) {
     let a = store.create_ai_bot("迫と", "意しここに").unwrap();
     let b = store.create_ai_bot("開発", "定するそもそも").unwrap();
@@ -121,7 +112,6 @@ fn two_full_bots(store: &mut Store) -> (AiBot, AiBot) {
     (a, b)
 }
 
-/// 項目を 1 つ変えると、その bot のその項目だけが変わる。ほかの項目も、ほかの bot も変わらない。
 #[test]
 fn a_patch_changes_only_its_field_of_its_bot() {
     for (field, patch) in single_patches() {
@@ -141,7 +131,6 @@ fn a_patch_changes_only_its_field_of_its_bot() {
             first,
             "{field}: 最初の bot"
         );
-        // 一覧も同じ中身を返す
         assert_eq!(
             store.ai_bots().unwrap(),
             vec![first.clone(), after, b.clone()],
@@ -150,7 +139,6 @@ fn a_patch_changes_only_its_field_of_its_bot() {
     }
 }
 
-/// 何も変えない書き換え（空、今と同じ値）では、更新の時刻も変わらない。
 #[test]
 fn a_patch_with_nothing_new_writes_nothing() {
     let mut store = Store::open_in_memory().unwrap();
@@ -164,13 +152,11 @@ fn a_patch_with_nothing_new_writes_nothing() {
         memory: Some(a.memory.clone()),
         check_in: Some(a.check_in.clone()),
     };
-    // 時刻が進んでも、書かなければ更新の時刻はそのまま
     std::thread::sleep(std::time::Duration::from_millis(3));
     assert_eq!(store.update_ai_bot(&a.id, &BotPatch::default()).unwrap(), a);
     assert_eq!(store.update_ai_bot(&a.id, &same).unwrap(), a);
     assert_eq!(store.ai_bot(&a.id).unwrap(), a);
     assert_eq!(store.ai_bot(&b.id).unwrap(), b);
-    // 変えたときは進む
     let renamed = store
         .update_ai_bot(
             &a.id,
@@ -184,7 +170,6 @@ fn a_patch_with_nothing_new_writes_nothing() {
     assert_eq!(renamed.created_at, a.created_at);
 }
 
-/// 書き換えが通らないときは、その bot の何も変わらない（通る項目だけ先に保存しない）。
 #[test]
 fn a_rejected_patch_changes_nothing() {
     let mut store = Store::open_in_memory().unwrap();
@@ -225,7 +210,6 @@ fn a_rejected_patch_changes_nothing() {
         assert_eq!(store.ai_bot(&b.id).unwrap(), b, "{ix}");
     }
     assert!(store.update_ai_bot("ない", &good()).is_err());
-    // 上限ちょうどは通る
     let edge = store
         .update_ai_bot(
             &a.id,
@@ -240,8 +224,6 @@ fn a_rejected_patch_changes_nothing() {
     assert_eq!(edge.instructions.chars().count(), MAX_INSTRUCTIONS_CHARS);
 }
 
-/// 項目を外す書き換え（アイコン・色・声かけを最初に戻す、指示と覚えたことを空にする）も、
-/// その bot だけに届く。
 #[test]
 fn clearing_a_field_clears_it_only_for_its_bot() {
     let mut store = Store::open_in_memory().unwrap();
@@ -267,7 +249,6 @@ fn clearing_a_field_clears_it_only_for_its_bot() {
     assert_eq!(cleared.motion, a.motion);
     assert_eq!(store.ai_bot(&a.id).unwrap(), cleared);
     assert_eq!(store.ai_bot(&b.id).unwrap(), b);
-    // 空白だけのアイコンは、アイコンなし
     let blank = store
         .update_ai_bot(
             &b.id,
@@ -278,7 +259,6 @@ fn clearing_a_field_clears_it_only_for_its_bot() {
         )
         .unwrap();
     assert_eq!(blank.icon, None);
-    // 前後の空白は取って保存する
     let trimmed = store
         .update_ai_bot(
             &b.id,
@@ -295,7 +275,6 @@ fn clearing_a_field_clears_it_only_for_its_bot() {
     );
 }
 
-/// 覚えたことは bot ごと。足しても消しても、ほかの bot の覚えたことは変わらない。
 #[test]
 fn memories_belong_to_one_bot() {
     let mut store = Store::open_in_memory().unwrap();
@@ -306,10 +285,8 @@ fn memories_belong_to_one_bot() {
         ["勅を排除する日本国民", "これに反する一"]
     );
     assert_eq!(store.ai_bot(&b.id).unwrap(), b);
-    // b が覚えていないことは、a が覚えていても b からは消せない
     assert!(store.forget_ai_bot(&b.id, "これに反する一").is_err());
     assert_eq!(store.ai_bot(&a.id).unwrap(), a2);
-    // 同じことを b にも覚えさせ、a から消しても b には残る
     let b2 = store.remember_ai_bot(&b.id, "これに反する一").unwrap();
     let a3 = store.forget_ai_bot(&a.id, " これに反する一 ").unwrap();
     assert_eq!(a3.memory, "勅を排除する日本国民");
@@ -318,14 +295,12 @@ fn memories_belong_to_one_bot() {
         b2.memories().collect::<Vec<_>>(),
         ["安全と生存を保持", "これに反する一"]
     );
-    // もう覚えていることを覚えさせても、何も書かない
     assert_eq!(
         store.remember_ai_bot(&b.id, "安全と生存を保持").unwrap(),
         b2
     );
     assert!(store.remember_ai_bot(&b.id, "  ").is_err());
     assert!(store.remember_ai_bot("ない", "原理").is_err());
-    // 空の bot に覚えさせると、その 1 行だけになる
     let c = store.create_ai_bot("は国", "").unwrap();
     assert_eq!(
         store.remember_ai_bot(&c.id, "て平和を").unwrap().memory,
@@ -333,12 +308,10 @@ fn memories_belong_to_one_bot() {
     );
 }
 
-/// 覚えたことは上限ちょうどまで残り、超えた分は古い行から消える。
 #[test]
 fn memories_are_kept_up_to_the_limit() {
     let mut store = Store::open_in_memory().unwrap();
     let bot = store.create_ai_bot("迫と", "").unwrap();
-    // 1 行は改行を入れて 1000 文字。4 行でちょうど上限
     let line = |n: usize| format!("{n}{}", "あ".repeat(998));
     assert_eq!(MAX_MEMORY_CHARS, 4000);
     let four: Vec<String> = (1..=4).map(line).collect();
@@ -356,16 +329,13 @@ fn memories_are_kept_up_to_the_limit() {
     let kept = set(&mut store, &four);
     assert_eq!(kept.memories().count(), 4);
     assert_eq!(kept.memory, four.join("\n"));
-    // 5 行目を足すと、いちばん古い 1 行だけが消える
     let five: Vec<String> = (1..=5).map(line).collect();
     let kept = set(&mut store, &five);
     assert_eq!(kept.memory, five[1..].join("\n"));
-    // 1 文字長いと、もう 1 行消える
     let mut longer = five.clone();
     longer[4].push('あ');
     let kept = set(&mut store, &longer);
     assert_eq!(kept.memory, longer[2..].join("\n"));
-    // 空の行と前後の空白は取る
     let kept = set(
         &mut store,
         &["  正当に  ".into(), "".into(), " ".into(), "正と信".into()],
@@ -373,7 +343,6 @@ fn memories_are_kept_up_to_the_limit() {
     assert_eq!(kept.memory, "正当に\n正と信");
 }
 
-/// データベースを閉じて開き直しても、bot は全部の項目と並びがそのまま戻る。
 #[test]
 fn bots_come_back_after_the_database_is_reopened() {
     let dir = tempfile::tempdir().unwrap();
@@ -390,10 +359,8 @@ fn bots_come_back_after_the_database_is_reopened() {
     assert_eq!(saved.len(), 3);
     let mut store = Store::open(&path).unwrap();
     assert_eq!(store.ai_bots().unwrap(), saved);
-    // 並びを変えても、中身は変わらない（位置だけが変わる）
     assert_eq!(changed(&a, &store.ai_bot(&a.id).unwrap()), ["position"]);
     assert_eq!(changed(&b, &store.ai_bot(&b.id).unwrap()), ["position"]);
-    // 開き直したあとの書き換えも、その bot にだけ届く
     for (field, patch) in single_patches() {
         let before = store.ai_bots().unwrap();
         store.update_ai_bot(&a.id, &patch).unwrap();
@@ -412,7 +379,6 @@ fn bots_come_back_after_the_database_is_reopened() {
     }
 }
 
-/// 元に戻す・やり直すでも、変えた bot だけが戻る。
 #[test]
 fn undo_and_redo_touch_only_the_changed_bot() {
     let mut store = Store::open_in_memory().unwrap();
@@ -446,7 +412,6 @@ fn undo_and_redo_touch_only_the_changed_bot() {
     assert_eq!(store.ai_bot(&b.id).unwrap(), renamed);
 }
 
-/// 消すのはその bot だけ。残りの bot と並びは変わらない。消した bot を指す ID はメインの bot（選んでいなければ最初の bot）になる。
 #[test]
 fn deleting_a_bot_leaves_the_others() {
     let mut store = Store::open_in_memory().unwrap();
@@ -462,12 +427,10 @@ fn deleting_a_bot_leaves_the_others() {
     store.delete_ai_bot(&first.id).unwrap();
     assert_eq!(store.ai_bots().unwrap(), vec![b.clone()]);
     assert_eq!(store.ai_bot_or_main(None).unwrap(), b);
-    // 最後の 1 つは消せず、そのまま残る
     assert!(store.delete_ai_bot(&b.id).is_err());
     assert_eq!(store.ai_bots().unwrap(), vec![b]);
 }
 
-/// 足した bot は、いつも一覧の最後に並ぶ。数では断らない。
 #[test]
 fn new_bots_go_last_without_a_limit() {
     const MANY: usize = 40;
@@ -482,11 +445,9 @@ fn new_bots_go_last_without_a_limit() {
     let listed: Vec<String> = store.ai_bots().unwrap().into_iter().map(|b| b.id).collect();
     assert_eq!(listed, ids);
     assert_eq!(store.ai_bots().unwrap().len(), MANY);
-    // 途中を消してから足しても、最後に並ぶ
     store.delete_ai_bot(&ids[3]).unwrap();
     let added = store.create_ai_bot("あとから", "").unwrap();
     assert_eq!(store.ai_bots().unwrap().last().unwrap().id, added.id);
-    // 通らない名前と指示では足せない
     store.delete_ai_bot(&ids[4]).unwrap();
     assert!(store
         .create_ai_bot(&"あ".repeat(MAX_NAME_CHARS + 1), "")
@@ -497,7 +458,6 @@ fn new_bots_go_last_without_a_limit() {
     assert_eq!(store.ai_bots().unwrap().len(), MANY - 1);
 }
 
-/// 並びを変えるとき、同じ ID を 2 回渡しても 1 回として扱い、渡さなかった bot は後ろに残る。
 #[test]
 fn reordering_keeps_every_bot_once() {
     let mut store = Store::open_in_memory().unwrap();
@@ -521,14 +481,12 @@ fn reordering_keeps_every_bot_once() {
         .map(|b| b.position)
         .collect();
     assert_eq!(positions, [0, 1, 2, 3]);
-    // ない ID が混ざっていたら、並びは変えない
     assert!(store
         .reorder_ai_bots(&[b.id.clone(), "ない".into()])
         .is_err());
     assert_eq!(order(&store), [c.id, a.id, first.id, b.id]);
 }
 
-/// 書き出したファイルの bot を `edit` で書き換えた、取り込み用のファイルを作る。
 fn export_with(store: &Store, edit: impl Fn(&mut Vec<Value>)) -> std::io::Cursor<Vec<u8>> {
     use std::io::{Read, Write};
     let mut out = std::io::Cursor::new(Vec::new());
@@ -559,8 +517,6 @@ fn export_with(store: &Store, edit: impl Fn(&mut Vec<Value>)) -> std::io::Cursor
     cursor
 }
 
-/// 取り込みでも、bot の項目は画面から書いたときと同じに整える。整えられない bot が 1 つでもあれば、
-/// 何も取り込まない。
 #[test]
 fn imported_bots_are_cleaned_field_by_field() {
     let mut source = Store::open_in_memory().unwrap();
@@ -597,10 +553,8 @@ fn imported_bots_are_cleaned_field_by_field() {
         (2..=5).map(long_line).collect::<Vec<_>>().join("\n")
     );
     assert_eq!(got.motion, a.motion);
-    // 一緒に取り込んだ、整える所のない bot はそのまま
     assert_eq!(target.ai_bot(&b.id).unwrap(), b);
 
-    // 通らない項目が 1 つでもあれば、取り込み全体が失敗して何も入らない
     type Break = fn(&mut Value);
     let breaks: [(&str, Break); 5] = [
         ("たわれら", |bot| bot["name"] = " ".into()),
@@ -627,7 +581,6 @@ fn imported_bots_are_cleaned_field_by_field() {
     }
 }
 
-/// 動きは、保存する名前から同じ動きに戻る。画面に出す名前は、動きごとに違う。
 #[test]
 fn motions_are_saved_by_name_and_labelled_apart() {
     let mut store = Store::open_in_memory().unwrap();
@@ -656,8 +609,6 @@ fn motions_are_saved_by_name_and_labelled_apart() {
     assert_eq!(Motion::default(), Motion::Float);
 }
 
-/// メインの bot は選んだ 1 つだけ。選ぶこと自体は、どの bot の中身も変えない。
-/// 選んだ bot を消すと最初の bot に戻り、データベースを開き直しても選んだ bot のまま。
 #[test]
 fn the_main_bot_is_one_choice_that_changes_no_bot() {
     let dir = tempfile::tempdir().unwrap();
@@ -671,17 +622,14 @@ fn the_main_bot_is_one_choice_that_changes_no_bot() {
     assert_eq!(store.main_ai_bot().unwrap(), b);
     assert_eq!(store.ai_bot_or_main(None).unwrap(), b);
     assert_eq!(store.ai_bot_or_main(Some("民は正")).unwrap(), b);
-    // bot を名指ししたときは、メインではなくその bot
     assert_eq!(store.ai_bot_or_main(Some(&a.id)).unwrap(), a);
     assert_eq!(store.ai_bots().unwrap(), all);
-    // ない bot はメインにできず、選んだものはそのまま
     assert!(store.set_main_ai_bot("ない").is_err());
     assert_eq!(store.main_ai_bot().unwrap(), b);
     drop(store);
     let mut store = Store::open(&path).unwrap();
     assert_eq!(store.main_ai_bot().unwrap(), b);
     assert_eq!(store.ai_bots().unwrap(), all);
-    // メインの bot を書き換えても、メインのまま。ほかの bot は変わらない
     let renamed = store
         .update_ai_bot(
             &b.id,
@@ -693,7 +641,6 @@ fn the_main_bot_is_one_choice_that_changes_no_bot() {
         .unwrap();
     assert_eq!(store.main_ai_bot().unwrap(), renamed);
     assert_eq!(store.ai_bot(&a.id).unwrap(), a);
-    // 消すと、最初の bot がメインになる
     store.delete_ai_bot(&b.id).unwrap();
     assert_eq!(store.main_ai_bot().unwrap(), first);
     assert_eq!(store.ai_bot_or_main(Some(&b.id)).unwrap(), first);

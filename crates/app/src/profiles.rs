@@ -1,48 +1,26 @@
-//! プロファイル。Chrome のプロファイルのように、プロファイルごとに別のデータベース（タスク・bot・
-//! 設定・見た目のすべて）、キーチェーンの置き場、ブラウザのログイン、スタートアップの登録を持ち、
-//! 別のプロセス（別のウィンドウ）で動く。プロファイルどうしで共有するのは、プロファイルの一覧だけ。
-//!
-//! - 最初のプロファイル（デフォルト）は名前がなく、今までどおりの場所（`…/malakt-mahoz/data.sqlite3`）を使う
-//! - ほかのプロファイルは `…/malakt-mahoz/profiles/<ID>/` に、データベースとその隣のものを置く
-//! - 一覧は `…/malakt-mahoz/profiles.json`。どのプロセスも、ロックしてから読み直して書く
-//!   （ほかのプロセスが書いたものを、開いたときの古い一覧で上書きしない）
-//! - プロセスは `--profile <ID>` で起動する。起動したら環境変数 [`ENV`] に入れ、アプリの中から開く
-//!   シェルや MCP サーバーにも同じプロファイルを渡す
-//! - 同じプロファイルがもう動いていれば、新しく起動せず、動いているほうのウィンドウを前に出す
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-/// このプロセスのプロファイルの ID。空か、ないならデフォルト。
 pub const ENV: &str = "MALAKT_MAHOZ_PROFILE";
-/// データの置き場（すべてのプロファイルの親）を変える環境変数。
 pub const ENV_DATA: &str = "MALAKT_MAHOZ_DATA";
-/// プロファイルを選んで起動する引数。
 pub const ARG: &str = "--profile";
-/// 名前のないプロファイル（デフォルト）の呼び名。
 pub const DEFAULT_LABEL: &str = "デフォルト";
 
 const DATA_DIR: &str = "malakt-mahoz";
 const LIST: &str = "profiles.json";
 const DIR: &str = "profiles";
-/// 動いているプロファイルに、ウィンドウを前に出してほしいと伝えるファイル。
 const FRONT: &str = "front";
 
-/// 1 つのプロファイル。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Profile {
-    /// 空ならデフォルト。
     #[serde(default)]
     pub id: String,
-    /// 空なら名前なし（デフォルトだけ）。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
-    /// 同梱の線画アイコンの名前。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
-    /// ワークスペースと同じ色の名前（`red` など）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
 }
@@ -52,7 +30,6 @@ impl Profile {
         self.id.is_empty()
     }
 
-    /// 画面に出す名前。
     pub fn label(&self) -> &str {
         if self.name.trim().is_empty() {
             DEFAULT_LABEL
@@ -61,20 +38,17 @@ impl Profile {
         }
     }
 
-    /// アプリのアイコンに印（バッジ）を付けるか。
     pub fn badged(&self) -> bool {
         self.icon.is_some() || self.color.is_some()
     }
 }
 
-/// 一覧に書く形。
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct File {
     #[serde(default)]
     profiles: Vec<Profile>,
 }
 
-/// プロファイルの ID として使える文字列か（フォルダーの名前にするので、英小文字と数字だけ）。
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
@@ -83,7 +57,6 @@ pub fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
-/// このプロセスのプロファイルの ID。デフォルトなら空。
 pub fn current_id() -> String {
     std::env::var(ENV)
         .ok()
@@ -91,8 +64,6 @@ pub fn current_id() -> String {
         .unwrap_or_default()
 }
 
-/// 外のクライアント（MCP の設定など）に渡す、今のプロファイルを選ぶ環境変数。
-/// デフォルトのプロファイルで、置き場も標準なら空。
 pub fn export_env() -> Vec<(String, String)> {
     let mut env = Vec::new();
     if std::env::var_os(ENV_DATA).is_some_and(|d| !d.is_empty()) {
@@ -108,7 +79,6 @@ pub fn export_env() -> Vec<(String, String)> {
     env
 }
 
-/// 引数から [`ARG`] とその値を取り除いて返す。値が正しくなければエラー。
 pub fn take_arg(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let Some(at) = args.iter().position(|a| a == ARG) else {
         return Ok(None);
@@ -124,9 +94,6 @@ pub fn take_arg(args: &mut Vec<String>) -> Result<Option<String>, String> {
     Ok(Some(id))
 }
 
-/// データの置き場（すべてのプロファイルの親）。
-/// [`ENV_DATA`]、データベースの場所の環境変数（`MALAKT_MAHOZ_DB`）の親、OS のこの PC だけのデータの
-/// 置き場の順に見る。
 pub fn base_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os(ENV_DATA).filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);
@@ -141,7 +108,6 @@ pub fn base_dir() -> PathBuf {
         .join(DATA_DIR)
 }
 
-/// プロファイルのデータ（データベースと、その隣のもの）を置くフォルダー。
 pub fn dir_in(base: &Path, id: &str) -> PathBuf {
     if id.is_empty() {
         base.to_owned()
@@ -150,12 +116,10 @@ pub fn dir_in(base: &Path, id: &str) -> PathBuf {
     }
 }
 
-/// プロファイルのデータベース。
 pub fn database_in(base: &Path, id: &str) -> PathBuf {
     dir_in(base, id).join(crate::DATA_FILE)
 }
 
-/// OS がウィンドウや通知をこのプロファイルのものと見分ける名前。デフォルトは今までどおり。
 pub fn app_id_of(id: &str) -> String {
     if id.is_empty() {
         crate::APP_ID.to_owned()
@@ -164,7 +128,6 @@ pub fn app_id_of(id: &str) -> String {
     }
 }
 
-/// OS のキーチェーンで使う名前。デフォルトは今までどおり。
 pub fn key_service_of(id: &str) -> String {
     if id.is_empty() {
         "malakt-mahoz".to_owned()
@@ -173,7 +136,6 @@ pub fn key_service_of(id: &str) -> String {
     }
 }
 
-/// 一時ファイルを置くフォルダーの名前に付ける印。デフォルトは今までどおり（空）。
 pub fn suffix_of(id: &str) -> String {
     if id.is_empty() {
         String::new()
@@ -182,14 +144,12 @@ pub fn suffix_of(id: &str) -> String {
     }
 }
 
-/// macOS のブラウザ（WKWebView）のデータの置き場の ID。プロファイルごとに決まった 16 バイト。
 pub fn data_store_of(id: &str) -> [u8; 16] {
     let mut out = [0u8; 16];
     for (i, b) in format!("malakt-mahoz-profile-{id}").bytes().enumerate() {
         let slot = &mut out[i % 16];
         *slot = slot.wrapping_mul(31).wrapping_add(b);
     }
-    // UUID の版（4）と種類の印を付ける
     out[6] = (out[6] & 0x0f) | 0x40;
     out[8] = (out[8] & 0x3f) | 0x80;
     out
@@ -205,7 +165,6 @@ fn parse(text: &str) -> Result<Vec<Profile>, String> {
     Ok(file.profiles)
 }
 
-/// デフォルトをいちばん上に 1 つだけ置き、正しくない ID と重なりを除く。
 fn tidy(mut profiles: Vec<Profile>) -> Vec<Profile> {
     let default = profiles
         .iter()
@@ -218,7 +177,6 @@ fn tidy(mut profiles: Vec<Profile>) -> Vec<Profile> {
     profiles
 }
 
-/// プロファイルの一覧。いつもデフォルトが先頭にある。一覧のファイルがなければデフォルトだけ。
 pub fn read(base: &Path) -> Result<Vec<Profile>, String> {
     match std::fs::read_to_string(list_path(base)) {
         Ok(text) => parse(&text).map(tidy),
@@ -230,8 +188,6 @@ pub fn read(base: &Path) -> Result<Vec<Profile>, String> {
     }
 }
 
-/// 一覧をロックして読み直し、`change` で変えて書く。ほかのプロセスが同時に書いても、どちらの変更も残る。
-/// `change` がエラーを返したら書かない。
 fn update<R>(
     base: &Path,
     change: impl FnOnce(&mut Vec<Profile>) -> Result<R, String>,
@@ -259,7 +215,6 @@ fn update<R>(
     std::fs::write(&temporary, text)
         .and_then(|()| std::fs::rename(&temporary, &path))
         .map_err(|e| {
-            // 書きかけは残さない。消せなくても、次に書くときに上書きする
             let _ = std::fs::remove_file(&temporary);
             format!(
                 "プロファイルの一覧（{}）を保存できませんでした: {e}",
@@ -269,14 +224,11 @@ fn update<R>(
     Ok(result)
 }
 
-/// 色を選んでいない新しいプロファイルに付ける色。並んだプロファイルが見分けられるように順に回す。
 const COLORS: [&str; 8] = [
     "blue", "green", "orange", "purple", "teal", "pink", "red", "yellow",
 ];
-/// 新しいプロファイルのアイコン。
 pub const DEFAULT_ICON: &str = "user";
 
-/// 名前を付けて、新しいプロファイルを足す。データのフォルダーは、起動したときに作られる。
 pub fn add(base: &Path, name: &str) -> Result<Profile, String> {
     let name = name.trim();
     if name.is_empty() {
@@ -285,7 +237,6 @@ pub fn add(base: &Path, name: &str) -> Result<Profile, String> {
     update(base, |profiles| {
         let id = loop {
             let id = malakt_core::new_id().to_ascii_lowercase();
-            // フォルダーが残っている ID（消しきれなかったもの）は使わない
             if !profiles.iter().any(|p| p.id == id) && !dir_in(base, &id).exists() {
                 break id;
             }
@@ -308,7 +259,6 @@ fn find<'a>(profiles: &'a mut [Profile], id: &str) -> Result<&'a mut Profile, St
         .ok_or_else(|| "プロファイルが見つかりません（ほかのウィンドウで削除されました）".into())
 }
 
-/// 名前を変える。デフォルトは空にもできる（名前なしに戻る）。
 pub fn rename(base: &Path, id: &str, name: &str) -> Result<(), String> {
     let name = name.trim();
     if name.is_empty() && !id.is_empty() {
@@ -320,7 +270,6 @@ pub fn rename(base: &Path, id: &str, name: &str) -> Result<(), String> {
     })
 }
 
-/// アイコンと色を変える。
 pub fn set_look(
     base: &Path,
     id: &str,
@@ -335,13 +284,10 @@ pub fn set_look(
     })
 }
 
-/// このプロファイルのアプリが動いているか。ロックを確かめられないときは、動いていないものとして扱う
-/// （起動できなくなるより、二重に開くほうがよい）。
 pub fn running(base: &Path, id: &str) -> bool {
     held(&database_in(base, id))
 }
 
-/// データベース `db` を使うアプリが動いているか（[`running`] と同じ確かめ方）。
 pub fn held(db: &Path) -> bool {
     let Ok(file) = std::fs::File::open(crate::mcp::running_file(db)) else {
         return false;
@@ -352,8 +298,6 @@ pub fn held(db: &Path) -> bool {
     )
 }
 
-/// プロファイルを一覧から外し、データ（データベース、添付、ブラウザのログインなど）を消す。
-/// デフォルトと、動いているプロファイルは消せない。
 pub fn remove(base: &Path, id: &str) -> Result<(), String> {
     if id.is_empty() {
         return Err("デフォルトのプロファイルは削除できません".into());
@@ -388,7 +332,6 @@ fn front_file(base: &Path, id: &str) -> PathBuf {
     dir_in(base, id).join(FRONT)
 }
 
-/// 動いているプロファイルに、ウィンドウを前に出してほしいと伝える。
 pub fn ask_front(base: &Path, id: &str) -> Result<(), String> {
     allow_foreground();
     let path = front_file(base, id);
@@ -403,34 +346,26 @@ pub fn ask_front(base: &Path, id: &str) -> Result<(), String> {
     })
 }
 
-/// [`ask_front`] で書かれた時刻。見張る側は、変わったら前に出る。
 pub fn front_mark(base: &Path, id: &str) -> Option<std::time::SystemTime> {
     std::fs::metadata(front_file(base, id))
         .and_then(|m| m.modified())
         .ok()
 }
 
-/// 一覧のファイルが変わった時刻。ほかのプロセスが変えたら、名前やアイコンを読み直す。
 pub fn list_mark(base: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(list_path(base))
         .and_then(|m| m.modified())
         .ok()
 }
 
-/// Windows では、前にいるプロセスだけがほかのプロセスのウィンドウを前に出させられる。
-/// 起動する・伝える側（前にいる）から、許しておく。
 fn allow_foreground() {
     #[cfg(windows)]
-    // SAFETY: 引数のない許可を出すだけで、失敗しても前に出ないだけ
     unsafe {
         use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
-        // 失敗しても、ウィンドウが前に出ないだけ（タスクバーで光る）
         let _ = AllowSetForegroundWindow(ASFW_ANY);
     }
 }
 
-/// プロファイルを開く。動いていればそのウィンドウを前に出し、動いていなければ別のプロセスで起動する。
-/// 今のプロセスや、ほかのプロファイルの bot と実行は止めない。
 pub fn launch(base: &Path, id: &str) -> Result<(), String> {
     if running(base, id) {
         return ask_front(base, id);
@@ -452,28 +387,23 @@ pub fn launch(base: &Path, id: &str) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        // このプロセスのターミナルの Ctrl+C や終了で、一緒に止まらないようにする
         command.process_group(0);
     }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // CREATE_NEW_PROCESS_GROUP: このプロセスの Ctrl+C で一緒に止まらないようにする
         command.creation_flags(0x0000_0200);
     }
     allow_foreground();
     let mut child = command
         .spawn()
         .map_err(|e| format!("プロファイルを開けませんでした（{}）: {e}", exe.display()))?;
-    // 終わったプロセスを片付ける（待たないと、Unix では終わったあとも残る）
     std::thread::spawn(move || {
-        // 終わり方は、開いたプロファイルの側の問題なので、ここでは見ない
         let _ = child.wait();
     });
     Ok(())
 }
 
-/// プロファイルを起動する引数。
 pub fn launch_args(id: &str) -> Vec<String> {
     if id.is_empty() {
         Vec::new()
@@ -482,34 +412,26 @@ pub fn launch_args(id: &str) -> Vec<String> {
     }
 }
 
-/// プロファイルを開く関数。テストでは差し替える。
 pub type Launch = Arc<dyn Fn(&Path, &str) -> Result<(), String> + Send + Sync>;
 
-/// 画面から使うプロファイルの情報。
 #[derive(Clone)]
 pub struct Profiles {
-    /// データの置き場（すべてのプロファイルの親）。
     pub base: PathBuf,
-    /// このプロセスのプロファイル。
     pub current: String,
     pub launch: Launch,
-    /// このプロセスのプロファイル（名前と見た目）。一覧が変わったら読み直す。
     pub profile: Profile,
-    /// 最後に見た一覧の時刻と、前に出す印の時刻。
     pub seen: (Option<std::time::SystemTime>, Option<std::time::SystemTime>),
 }
 
 impl gpui_kit::Global for Profiles {}
 
 impl Profiles {
-    /// このプロセスのプロファイル。
     pub fn system() -> Self {
         let base = base_dir();
         let current = current_id();
         Self::at(base, current, Arc::new(launch))
     }
 
-    /// `base` の、プロファイル `current` として使う。
     pub fn at(base: PathBuf, current: String, launch: Launch) -> Self {
         let seen = (list_mark(&base), front_mark(&base, &current));
         let mut profiles = Self {
@@ -523,7 +445,6 @@ impl Profiles {
         profiles
     }
 
-    /// 一覧。読めなければ、デフォルトと今のプロファイルだけ（理由は 2 つ目）。
     pub fn list(&self) -> (Vec<Profile>, Option<String>) {
         match read(&self.base) {
             Ok(list) => (list, None),
@@ -540,7 +461,6 @@ impl Profiles {
         }
     }
 
-    /// 今のプロファイル。一覧が読めない・見つからなければ、名前のないもの。
     pub fn current_profile(&self) -> Profile {
         self.list()
             .0
@@ -559,15 +479,10 @@ pub fn init(cx: &mut gpui_kit::App) {
     }
 }
 
-/// 画面のプロファイルの情報。
 pub fn global(cx: &gpui_kit::App) -> &Profiles {
     cx.global::<Profiles>()
 }
 
-// ---- アイコン ----
-
-/// アプリのアイコンに、プロファイルの色とアイコンの印（右下の丸）を重ねた画像。
-/// 印がないプロファイル（何も選んでいないデフォルト）は `None`（アプリのアイコンのまま）。
 pub fn icon_image(profile: &Profile, size: u32) -> Option<image::RgbaImage> {
     if !profile.badged() {
         return None;
@@ -581,7 +496,6 @@ pub fn icon_image(profile: &Profile, size: u32) -> Option<image::RgbaImage> {
     .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
     .into_rgba8();
     let mut pixmap = tiny_skia::Pixmap::new(size, size)?;
-    // 画像（RGBA）を、色を透明度で掛けた形にして写す
     for (dst, src) in pixmap.pixels_mut().iter_mut().zip(base.pixels()) {
         let [r, g, b, a] = src.0;
         let color = tiny_skia::ColorU8::from_rgba(r, g, b, a);
@@ -595,7 +509,6 @@ pub fn icon_image(profile: &Profile, size: u32) -> Option<image::RgbaImage> {
         anti_alias: true,
         ..Default::default()
     };
-    // 縁取り（どの背景でも丸が見えるように）
     paint.set_color_rgba8(255, 255, 255, 255);
     let ring = tiny_skia::PathBuilder::from_circle(cx, cy, radius + s * 0.025)?;
     pixmap.fill_path(
@@ -638,7 +551,6 @@ pub fn icon_image(profile: &Profile, size: u32) -> Option<image::RgbaImage> {
     Some(out)
 }
 
-/// 色の名前の RGB。選んでいなければ灰色。
 pub fn color_rgb(color: Option<&str>) -> (u8, u8, u8) {
     let hex: u32 = match color {
         Some("red") => 0xe5484d,
@@ -703,7 +615,6 @@ mod tests {
     fn profiles_round_trip_and_the_default_stays_first() {
         let root = tempfile::tempdir().unwrap();
         let base = root.path();
-        // 一覧がなければデフォルトだけ
         let list = read(base).unwrap();
         assert_eq!(list.len(), 1);
         assert!(list[0].is_default());
@@ -714,14 +625,12 @@ mod tests {
         assert_eq!(work.name, "仕事");
         assert!(valid_id(&work.id));
         assert_ne!(work.id, home.id);
-        // 色は順に変わる
         assert_ne!(work.color, home.color);
         assert!(add(base, "  ").is_err());
 
         set_look(base, &work.id, Some("star"), Some("red")).unwrap();
         rename(base, &home.id, "互の").unwrap();
         assert!(rename(base, &home.id, " ").is_err());
-        // デフォルトにも名前と見た目を付けられる
         set_look(base, "", Some("house"), None).unwrap();
         rename(base, "", " メイン ").unwrap();
 
@@ -733,14 +642,11 @@ mod tests {
         assert_eq!(list[2].label(), "互の");
         assert_eq!(list[0].icon.as_deref(), Some("house"));
         assert_eq!(list[0].label(), "メイン");
-        // 読むだけでは何も変わらない
         let before = std::fs::read(base.join(LIST)).unwrap();
         let _ = read(base).unwrap();
         assert_eq!(std::fs::read(base.join(LIST)).unwrap(), before);
-        // ほかのプロファイルを変えても、デフォルトの名前は残る
         rename(base, &work.id, "恒久").unwrap();
         assert_eq!(read(base).unwrap()[0].label(), "メイン");
-        // 空にすると、名前なしに戻る
         rename(base, "", " ").unwrap();
         assert_eq!(read(base).unwrap()[0].label(), DEFAULT_LABEL);
     }
@@ -750,12 +656,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let base = root.path();
         let a = add(base, "A").unwrap();
-        // 画面が開いたときに読んだ一覧（古い）
         let stale = read(base).unwrap();
-        // ほかのプロセスが足して、名前を変える
         let b = add(base, "B").unwrap();
         rename(base, &a.id, "A2").unwrap();
-        // 古い一覧を持っている側が、アイコンを変える
         assert_eq!(stale.len(), 2);
         set_look(base, &a.id, Some("star"), None).unwrap();
         let list = read(base).unwrap();
@@ -791,7 +694,6 @@ mod tests {
         assert!(remove(base, "").is_err());
         remove(base, &a.id).unwrap();
         assert!(!dir_in(base, &a.id).exists());
-        // ほかのプロファイルのデータは残る
         assert_eq!(std::fs::read_to_string(database_in(base, "")).unwrap(), "");
         assert_eq!(
             std::fs::read_to_string(database_in(base, &b.id)).unwrap(),
@@ -799,7 +701,6 @@ mod tests {
         );
         let ids: Vec<String> = read(base).unwrap().into_iter().map(|p| p.id).collect();
         assert_eq!(ids, ["".to_owned(), b.id.clone()]);
-        // もうないものは、見つからないと出る
         assert!(remove(base, &a.id).is_err());
     }
 
@@ -812,7 +713,6 @@ mod tests {
         assert!(!running(base, &a.id));
         let held = crate::mcp::mark_running(&database_in(base, &a.id)).unwrap();
         assert!(running(base, &a.id));
-        // ほかのプロファイルは動いていない
         assert!(!running(base, ""));
         let error = remove(base, &a.id).unwrap_err();
         assert!(error.contains("「A」"), "{error}");
@@ -829,7 +729,6 @@ mod tests {
         assert_eq!(front_mark(base, ""), None);
         ask_front(base, "").unwrap();
         assert!(front_mark(base, "").is_some());
-        // ほかのプロファイルの印は動かない
         std::fs::create_dir_all(dir_in(base, "abc")).unwrap();
         assert_eq!(front_mark(base, "abc"), None);
     }
@@ -845,7 +744,6 @@ mod tests {
         };
         let image = icon_image(&profile, 64).unwrap();
         assert_eq!(image.dimensions(), (64, 64));
-        // 右下の丸の縁は、選んだ色（赤）
         let edge = image.get_pixel(64 - 6, 64 - 20).0;
         assert_eq!(&edge[..3], &[0xe5, 0x48, 0x4d], "{edge:?}");
     }

@@ -1,37 +1,19 @@
-//! アプリロック。
-//!
-//! ここが持つのは、ロックが有効かどうかだけ。本人確認は OS のパスキー（Windows Hello、
-//! Touch ID など）で行い、秘密は何も保存しない。有効・無効を変える前の本人確認は、呼ぶ側が行う。
-//!
-//! アプリの外のコマンド（MCP サーバーなど）は、アプリがロックを解除している間だけデータを読める。
-//! アプリは解除している間、その時刻を 1 分ごとに書き直し、ロックしたときと閉じたときに消す。
-//!
-//! 操作がないまま決めた時間が過ぎたら、アプリは自分でロックする（[`auto_after`]）。
-//! ロック中も OS の通知は出し、中身をどこまで出すかを選べる（[`locked_notices`]）。
-
 use crate::{Result, Store};
 
 const KEY: &str = "lock.enabled";
-/// パスキーにする前の版が保存していた設定。残っていたら、ロックは有効として扱う。
 const OLD_KEY: &str = "lock.passphrase_hash";
 
-/// アプリがロックを解除している時刻（UNIX 秒）を置く設定。
 const OPEN_KEY: &str = "lock.open_at";
-/// 解除の印が有効な秒数。アプリが落ちて印が残っても、これを過ぎると読めなくなる。
 pub const OPEN_FOR: i64 = 150;
 
-/// アプリがロックを解除していることを記録する。解除している間、繰り返し呼ぶ。
 pub fn mark_open(store: &mut Store, now: i64) -> Result<()> {
     store.set_setting(OPEN_KEY, Some(&now.to_string()))
 }
 
-/// 解除の印を消す。ロックしたときと、アプリを閉じるときに呼ぶ。
 pub fn mark_closed(store: &mut Store) -> Result<()> {
     store.set_setting(OPEN_KEY, None)
 }
 
-/// アプリの外のコマンドが、今データを読み書きしてよいか。
-/// ロックが無効ならいつでもよい。有効なら、アプリが解除している間だけ。
 pub fn allows_outside(store: &Store, now: i64) -> Result<bool> {
     if !is_enabled(store)? {
         return Ok(true);
@@ -40,14 +22,10 @@ pub fn allows_outside(store: &Store, now: i64) -> Result<bool> {
     Ok(open_at.is_some_and(|at| (now - at).abs() <= OPEN_FOR))
 }
 
-/// 操作がないまま自動でロックするまでの分数を置く設定。ないときは自動でロックしない。
 const AUTO_KEY: &str = "lock.auto_minutes";
 
-/// 自動でロックするまでの時間として選べる分数。
 pub const AUTO_CHOICES: [u32; 7] = [1, 5, 10, 15, 30, 60, 120];
 
-/// 操作がないまま自動でロックするまでの分数。自動でロックしないなら `None`。
-/// 選べない値が入っていたら（手で書き換えたなど）、自動でロックしない。
 pub fn auto_after(store: &Store) -> Result<Option<u32>> {
     Ok(store
         .setting(AUTO_KEY)?
@@ -55,8 +33,6 @@ pub fn auto_after(store: &Store) -> Result<Option<u32>> {
         .filter(|m| AUTO_CHOICES.contains(m)))
 }
 
-/// 自動でロックするまでの分数を変える。`None` で自動でロックしない。
-/// 選べる分数（[`AUTO_CHOICES`]）でなければ、何も変えずにエラーにする。
 pub fn set_auto_after(store: &mut Store, minutes: Option<u32>) -> Result<()> {
     match minutes {
         None => store.set_setting(AUTO_KEY, None),
@@ -68,19 +44,14 @@ pub fn set_auto_after(store: &mut Store, minutes: Option<u32>) -> Result<()> {
     }
 }
 
-/// 最後の操作が `last_input`（UNIX 秒）のとき、`now` に自動でロックする時間か。
-/// 時計が戻ったとき（`now` が `last_input` より前）はロックしない。
 pub fn idle_long_enough(last_input: i64, now: i64, minutes: u32) -> bool {
     now - last_input >= i64::from(minutes) * 60
 }
 
-/// ロック中の OS の通知に、何を出すか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LockedNotices {
-    /// 通知の 1 行（タスクのタイトルを含む）を出す。コメントの本文は出さない
     #[default]
     Title,
-    /// 「新しい通知があります」だけを出す
     Hidden,
 }
 
@@ -106,7 +77,6 @@ impl LockedNotices {
     }
 }
 
-/// ロック中の通知に何を出すかを置く設定。ないときは [`LockedNotices::Title`]。
 const NOTICES_KEY: &str = "lock.notices";
 
 pub fn locked_notices(store: &Store) -> Result<LockedNotices> {
@@ -156,21 +126,17 @@ mod tests {
     #[test]
     fn outside_commands_read_only_while_the_app_is_unlocked() {
         let mut s = Store::open_in_memory().unwrap();
-        // ロックが無効なら、アプリを開いていなくても読める
         assert!(allows_outside(&s, 1_000).unwrap());
         enable(&mut s).unwrap();
         assert!(!allows_outside(&s, 1_000).unwrap());
         mark_open(&mut s, 1_000).unwrap();
         assert!(allows_outside(&s, 1_000).unwrap());
         assert!(allows_outside(&s, 1_000 + OPEN_FOR).unwrap());
-        // 印が古くなったら（アプリが落ちたあとなど）読めない
         assert!(!allows_outside(&s, 1_001 + OPEN_FOR).unwrap());
-        // 時計が大きく戻っていても読めない
         assert!(!allows_outside(&s, 999 - OPEN_FOR).unwrap());
         mark_open(&mut s, 2_000).unwrap();
         mark_closed(&mut s).unwrap();
         assert!(!allows_outside(&s, 2_000).unwrap());
-        // 読めない値は、印がないのと同じ
         s.set_setting(OPEN_KEY, Some("soon")).unwrap();
         assert!(!allows_outside(&s, 2_000).unwrap());
         disable(&mut s).unwrap();
@@ -180,17 +146,14 @@ mod tests {
     #[test]
     fn auto_lock_minutes() {
         let mut s = Store::open_in_memory().unwrap();
-        // 最初は自動でロックしない
         assert_eq!(auto_after(&s).unwrap(), None);
         set_auto_after(&mut s, Some(15)).unwrap();
         assert_eq!(auto_after(&s).unwrap(), Some(15));
-        // 選べない分数は、保存せずにエラーにする
         assert!(set_auto_after(&mut s, Some(7)).is_err());
         assert!(set_auto_after(&mut s, Some(0)).is_err());
         assert_eq!(auto_after(&s).unwrap(), Some(15));
         set_auto_after(&mut s, None).unwrap();
         assert_eq!(auto_after(&s).unwrap(), None);
-        // 手で書き換えた値は、自動でロックしないのと同じ
         s.set_setting(AUTO_KEY, Some("7")).unwrap();
         assert_eq!(auto_after(&s).unwrap(), None);
         s.set_setting(AUTO_KEY, Some("soon")).unwrap();
@@ -204,7 +167,6 @@ mod tests {
         assert!(idle_long_enough(1_000, 1_060, 1));
         assert!(!idle_long_enough(1_000, 1_000 + 30 * 60 - 1, 30));
         assert!(idle_long_enough(1_000, 1_000 + 30 * 60, 30));
-        // 時計が戻ったらロックしない
         assert!(!idle_long_enough(1_000, 0, 1));
     }
 

@@ -1,18 +1,11 @@
-//! 印刷のプレビュー。今の設定のとおりに作った PDF を、ページごとの画像にする。
-//! PDF は保存するときと同じ作り方（[`crate::browser`] の PDF の作り方と [`crate::print_setup::finish`]）で作るので、
-//! 見えるものがそのまま保存される。
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::RenderImage;
 
-/// 全部のページの画素の合計。ページが多いときは 1 枚を小さく描いて、メモリーを使いすぎない。
 const PIXELS: f32 = 16_000_000.;
-/// 1 枚の幅の上限（画素）。
 const MAX_WIDTH: f32 = 1240.;
 
-/// プレビューの PDF を一時的に置く場所。描いたら消す。作るたびに違う名前にする。
 pub fn temp_path() -> PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -22,11 +15,9 @@ pub fn temp_path() -> PathBuf {
     ))
 }
 
-/// PDF のページを画像（gpui が描く B, G, R, A の順）にする。
 pub fn render(path: &Path) -> Result<Vec<Arc<RenderImage>>, String> {
     let bytes =
         std::fs::read(path).map_err(|e| format!("プレビューの PDF を読めませんでした: {e}"))?;
-    // 描く部品が壊れた PDF で止まっても、アプリは落とさずに失敗として出す
     std::panic::catch_unwind(move || render_bytes(bytes))
         .unwrap_or_else(|_| Err("プレビューを描けませんでした".to_owned()))
 }
@@ -68,7 +59,6 @@ fn render_bytes(bytes: Vec<u8>) -> Result<Vec<Arc<RenderImage>>, String> {
         let drawn = hayro::render(page, &cache, &interpreter, &settings, &pixmap);
         let (width, height) = (u32::from(drawn.width()), u32::from(drawn.height()));
         let mut pixels = drawn.take_rgba8(ImageAlphaType::Alpha);
-        // 紙は白で塗ってから描くので透けない
         for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
             pixel[3] = 255;
@@ -84,7 +74,6 @@ fn render_bytes(bytes: Vec<u8>) -> Result<Vec<Arc<RenderImage>>, String> {
 mod tests {
     use super::*;
 
-    /// 幅と高さ（ポイント）の違うページの PDF を書く。
     fn write_pdf(path: &Path, sizes: &[(i64, i64)]) {
         use lopdf::{dictionary, Document, Object, Stream};
         let mut doc = Document::with_version("1.7");
@@ -92,7 +81,6 @@ mod tests {
         let kids: Vec<Object> = sizes
             .iter()
             .map(|&(width, height)| {
-                // 左上に黒い四角
                 let content = doc.add_object(Stream::new(
                     dictionary! {},
                     format!("0 0 0 rg 0 {} 100 100 re f", height - 100).into_bytes(),
@@ -123,7 +111,6 @@ mod tests {
     fn every_page_becomes_an_image() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.pdf");
-        // A4 の縦と横
         write_pdf(&path, &[(595, 842), (842, 595)]);
         let images = render(&path).unwrap();
         assert_eq!(images.len(), 2);
@@ -132,7 +119,6 @@ mod tests {
         assert!(first.height > first.width, "縦");
         assert!(second.width > second.height, "横");
         assert!(first.width.0 as f32 <= MAX_WIDTH + 1.);
-        // 左上は黒、真ん中は紙の白（B, G, R, A）
         let bytes = images[0].as_bytes(0).unwrap();
         let at = |x: usize, y: usize| {
             let i = (y * first.width.0 as usize + x) * 4;

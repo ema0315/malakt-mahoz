@@ -1,11 +1,3 @@
-//! ほかのプロセスのウィンドウへのドラッグ（タスク、ペインのタブ）。
-//!
-//! マウスのボタンを押している間、マウスの動きは押し始めたウィンドウにだけ届く。ほかのプロセスの
-//! ウィンドウの位置はこのプロセスからは見えないので、ドラッグを始めたら全部のプロセスにウィンドウの
-//! 位置を聞く（[`begin`]）。マウスの下にあるのがほかのプロセスのウィンドウなら（[`remote_at`]）、
-//! そのプロセスに、ドラッグしているものを見せる・落とすのを頼む（[`over`]、[`drop`]）。
-//! ウィンドウが重なっていれば、最後に手前に出したウィンドウを選ぶ。
-
 use std::collections::HashMap;
 
 use gpui_kit::*;
@@ -16,16 +8,12 @@ use crate::ipc::{self, WinRef};
 use crate::session::WindowState;
 use crate::state::{MainView, TaskDrop};
 
-/// ドラッグしているもの。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Carried {
-    /// タスク
     Task { id: String, title: String },
-    /// ペインのタブ。タブの名前
     Tab { name: String },
 }
 
-/// ほかのプロセスのウィンドウの、画面の上の位置と大きさ（x, y, 幅, 高さ）と、最後に手前に出した時刻。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct Place {
     window: WinRef,
@@ -41,37 +29,26 @@ impl Place {
     }
 }
 
-/// ドラッグを見せているもの（落とされる側）。
 #[derive(Default)]
 struct Shown {
-    /// タスクの名前と落とし先を見せている画面。
     views: Vec<WeakEntity<MainView>>,
-    /// 落とし先の色を付けている bot の画面。
     chat: Option<WeakEntity<crate::AiPane>>,
-    /// タブの名前を見せている画面。
     tab: Option<WeakEntity<MainView>>,
 }
 
 #[derive(Default)]
 struct Far {
-    /// ほかのプロセスのウィンドウ（ドラッグを始めたときに聞いたもの）。
     remote: Vec<Place>,
-    /// このプロセスのウィンドウを最後に手前に出した時刻。
     active: HashMap<u64, u64>,
-    /// 手前に出したことを見張っているもの。ウィンドウを閉じたら外す。
     watchers: HashMap<u64, Entity<Watcher>>,
-    /// 見せてもらっている、ほかのプロセスのウィンドウと、見せているもの（ドラッグしている側）。
     showing: Option<(WinRef, Carried)>,
-    /// ほかのプロセスから頼まれて見せているもの（落とされる側）。
     shown: Shown,
 }
 
 impl Global for Far {}
 
-/// ウィンドウを手前に出したことを見張る。
 struct Watcher;
 
-/// 時刻（ミリ秒）。プロセスをまたいで比べるので、同じ PC の時計を使う。
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -82,7 +59,6 @@ fn far(cx: &mut App) -> &mut Far {
     cx.default_global::<Far>()
 }
 
-/// ほかのプロセスからの頼みを受け取るようにする。アプリを起動したときに 1 回呼ぶ。
 pub fn init(cx: &mut App) {
     ipc::on_note("far.ask", |_, from, cx| answer(from, cx), cx);
     ipc::on_note("far.places", take_places, cx);
@@ -95,7 +71,6 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-/// ウィンドウを開いた。手前に出した時刻を覚えていく（重なりの順を決めるのに使う）。
 pub fn opened(handle: AnyWindowHandle, cx: &mut App) {
     let id = handle.window_id().as_u64();
     let watcher = cx.new(|_| Watcher);
@@ -112,18 +87,15 @@ pub fn opened(handle: AnyWindowHandle, cx: &mut App) {
             .detach();
         });
     });
-    // 開いてすぐ閉じたウィンドウは、見張らなくてよい
     if watched.is_ok() {
         far(cx).watchers.insert(id, watcher);
     }
 }
 
-/// ほかのプロセスがあるか。
 fn has_others(cx: &App) -> bool {
     ipc::is_child(cx) || ipc::child_count(cx) > 0
 }
 
-/// ドラッグを始めた。ほかのプロセスに、ウィンドウの位置を聞く。
 pub fn begin(cx: &mut App) {
     far(cx).remote.clear();
     if has_others(cx) {
@@ -131,13 +103,11 @@ pub fn begin(cx: &mut App) {
     }
 }
 
-/// このプロセスのウィンドウの位置を、聞いたプロセスに答える。
 fn answer(to: u64, cx: &mut App) {
     let me = ipc::here(cx);
     let mut places = Vec::new();
     for handle in cx.windows() {
         let id = handle.window_id().as_u64();
-        // 閉じている途中のウィンドウには落とせない
         let Ok(bounds) = handle.update(cx, |_, window, _| window.bounds()) else {
             continue;
         };
@@ -170,9 +140,6 @@ fn take_places(body: Value, from: u64, cx: &mut App) {
     }
 }
 
-/// 画面の上の位置 `screen` にあるのが、ほかのプロセスのウィンドウなら、そのウィンドウ。
-/// ドラッグを始めたウィンドウ `own` の上なら `None`（押しているウィンドウはいちばん手前にある）。
-/// このプロセスのほかのウィンドウとも重なっていれば、最後に手前に出したほうを選ぶ。
 pub fn remote_at(screen: Point<Pixels>, own: AnyWindowHandle, cx: &mut App) -> Option<WinRef> {
     if far(cx).remote.is_empty() {
         return None;
@@ -201,15 +168,12 @@ pub fn remote_at(screen: Point<Pixels>, own: AnyWindowHandle, cx: &mut App) -> O
         .filter(|p| p.contains(screen))
         .max_by_key(|p| p.active_at)
         .copied()?;
-    // 同じ時刻なら、このプロセスのウィンドウを選ぶ
     match local {
         Some(local) if local >= remote.active_at => None,
         _ => Some(remote.window),
     }
 }
 
-/// ほかのプロセスのウィンドウ `to` に、ドラッグしているものを見せる。`to` が `None` なら、
-/// 見せてもらっていたウィンドウに、見せるのをやめてもらう。
 pub fn over(to: Option<WinRef>, screen: Point<Pixels>, carried: &Carried, cx: &mut App) {
     let was = std::mem::replace(&mut far(cx).showing, to.map(|to| (to, carried.clone())));
     if let Some((was, shown)) = was.filter(|(was, _)| Some(*was) != to) {
@@ -220,8 +184,6 @@ pub fn over(to: Option<WinRef>, screen: Point<Pixels>, carried: &Carried, cx: &m
     }
 }
 
-/// ほかのプロセスのウィンドウ `to` に、ドラッグしているものを落とす。タブなら、外したペインの中身
-/// `state` を渡す。送れなければ `false`。
 pub fn drop(
     to: WinRef,
     screen: Point<Pixels>,
@@ -233,7 +195,6 @@ pub fn drop(
     send(to, "drop", screen, carried, state, cx)
 }
 
-/// ドラッグをやめた。見せてもらっていたウィンドウに、見せるのをやめてもらう。
 pub fn end(cx: &mut App) {
     if let Some((was, shown)) = far(cx).showing.take() {
         send(was, "leave", Point::default(), &shown, None, cx);
@@ -259,7 +220,6 @@ fn send(
     ipc::send_note(Some(to.proc), "far.drag", body, cx)
 }
 
-/// ほかのプロセスから頼まれたドラッグ（落とされる側）。
 fn take_drag(body: Value, cx: &mut App) {
     let window = ipc::field::<WinRef>(body.as_object().unwrap_or(&Default::default()), "window");
     let carried = serde_json::from_value::<Carried>(body["carried"].clone());
@@ -286,14 +246,12 @@ fn take_drag(body: Value, cx: &mut App) {
     }
 }
 
-/// ウィンドウの中での位置。
 fn inside(handle: AnyWindowHandle, screen: Point<Pixels>, cx: &mut App) -> Option<Point<Pixels>> {
     handle
         .update(cx, |_, window, _| screen - window.bounds().origin)
         .ok()
 }
 
-/// タスクのドラッグを、このプロセスのウィンドウで見せる・落とす。
 fn task(
     handle: Option<AnyWindowHandle>,
     phase: &str,
@@ -354,16 +312,13 @@ fn task(
     let Some((owner, target)) = dropped else {
         return;
     };
-    // 落とす前に閉じた画面には、落とせない
     let _ = owner.update(cx, |view, cx| view.drop_task(&id, title, target, cx));
     if let Some(handle) = handle {
-        // 閉じたウィンドウは、手前に出さなくてよい
         let _ = handle.update(cx, |_, window, _| window.activate_window());
     }
 }
 
 fn show_drop(view: &WeakEntity<MainView>, drop: Option<TaskDrop>, cx: &mut App) {
-    // 閉じた画面には、見せる先がない
     let _ = view.update(cx, |view, cx| {
         if view.task_drop != drop {
             view.task_drop = drop;
@@ -372,8 +327,6 @@ fn show_drop(view: &WeakEntity<MainView>, drop: Option<TaskDrop>, cx: &mut App) 
     });
 }
 
-/// ペインのタブのドラッグを、このプロセスのウィンドウで見せる・落とす。ペインを置けない
-/// ウィンドウ（閉じた、ペインを持たない）に落としたタブは、新しいウィンドウに出す。
 fn tab(
     handle: Option<AnyWindowHandle>,
     phase: &str,
@@ -392,7 +345,6 @@ fn tab(
         .map(|(_, host, _)| host.downgrade());
     if let Some(old) = std::mem::replace(&mut far(cx).shown.tab, next.clone()) {
         if Some(&old) != next.as_ref() {
-            // 閉じた画面には、消すものがない
             let _ = old.update(cx, |host, cx| host.clear_tab_guest(cx));
         }
     }
@@ -421,7 +373,6 @@ fn tab(
     }
 }
 
-/// 落とせる先のないタブを、新しいウィンドウに出す。
 fn open_new(state: WindowState, cx: &mut App) {
     if let Err(error) = crate::open_main_window_anywhere(Some(state), cx) {
         crate::ai::shared(cx).update(cx, |s, cx| {

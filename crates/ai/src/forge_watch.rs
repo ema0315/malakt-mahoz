@@ -1,13 +1,3 @@
-//! GitHub 以外の Git ホスティング（GitLab・Bitbucket・Gitea / Forgejo・Azure DevOps）の定期チェック。
-//!
-//! GitHub の定期チェック（[`crate::watch`]）と同じく、issue・プルリクエスト（マージリクエスト）・
-//! Azure DevOps の作業項目の今の様子を読み、コメントや状態を [`Snapshot`] にする。
-//! どこまで見たかの覚え方と、前回からの進展の取り出し方は GitHub と同じ（[`Snapshot::since`]）。
-//!
-//! 読み方はリンクの取得（[`crate::forge`]）と同じで、CLI のログインを使う。時刻を比べるので、
-//! どのサービスも JSON を返す読み方にする（GitLab は `glab api`、Gitea / Forgejo は `tea api`、
-//! Azure DevOps は `az … --output json`、Bitbucket は REST API）。
-
 use serde_json::Value;
 
 use crate::forge::{direct, encode, Kind, Link, Service};
@@ -15,8 +5,6 @@ use crate::shell::Spec;
 use crate::watch::{format_time, parse_time, Activity, Snapshot};
 
 impl Link {
-    /// 定期チェックで見るリンクか。issue・プルリクエスト（マージリクエスト）・作業項目だけを見る。
-    /// Bitbucket Data Center には issue がなく、Subversion には issue もプルリクエストもない。
     pub fn watchable(&self) -> bool {
         match (self.service, &self.kind) {
             (Service::Svn, _) | (Service::BitbucketServer, Kind::Issue(_)) => false,
@@ -25,7 +13,6 @@ impl Link {
         }
     }
 
-    /// GitLab と Gitea / Forgejo の、API のパス（ホストの API の根からの）。本体とコメントの順。
     fn watch_paths(&self) -> Vec<String> {
         match (self.service, &self.kind) {
             (Service::GitLab, Kind::Issue(n) | Kind::Pull(n)) => {
@@ -54,9 +41,6 @@ impl Link {
         }
     }
 
-    /// 定期チェックで、今の様子を CLI で読むコマンド。出力はどれも JSON。
-    /// Gitea / Forgejo は `login`（tea のログインの名前）がないと空。Bitbucket はいつも空
-    /// （[`Link::watch_requests`] で読む）。
     pub fn watch_commands(&self, login: Option<&str>) -> Vec<Spec> {
         if !self.watchable() {
             return Vec::new();
@@ -78,15 +62,11 @@ impl Link {
                     .collect(),
                 None => Vec::new(),
             },
-            // 作業項目は `boards work-item show`、プルリクエストは `repos pr show` とコメントのスレッド
             Service::Azure => self.commands(None),
             Service::Bitbucket | Service::BitbucketServer | Service::Svn => Vec::new(),
         }
     }
 
-    /// 定期チェックで API を直接読む URL。Bitbucket はいつもこちら（git の認証情報で読む）。
-    /// GitLab と Gitea / Forgejo は CLI がないとき（ログインがないとき）の予備で、公開のリポジトリだけ読める。
-    /// 返事は [`Link::watch_commands`] の出力と同じ形。
     pub fn watch_requests(&self) -> Vec<String> {
         if !self.watchable() {
             return Vec::new();
@@ -107,7 +87,6 @@ impl Link {
         }
     }
 
-    /// [`Link::watch_commands`] か [`Link::watch_requests`] の出力（本体、コメントの順）から、今の様子を読む。
     pub fn watch_snapshot(&self, outputs: &[String]) -> Result<Snapshot, String> {
         let mut values = Vec::new();
         for output in outputs {
@@ -144,7 +123,6 @@ impl Link {
     }
 }
 
-/// JSON の中の文字列を、キーをたどって読む。なければ空。
 fn text(v: &Value, keys: &[&str]) -> String {
     let mut v = v;
     for key in keys {
@@ -160,19 +138,16 @@ fn flag(v: &Value, key: &str) -> bool {
     v.get(key).and_then(Value::as_bool) == Some(true)
 }
 
-/// 時刻を、比べられる形（`2026-11-25T10:00:00Z`）にそろえる。読めなければ空。
 fn at(raw: &str) -> String {
     parse_time(raw).map(format_time).unwrap_or_default()
 }
 
-/// ミリ秒の UNIX 時刻（Bitbucket Data Center）を、比べられる形にする。
 fn at_millis(v: &Value) -> String {
     v.as_i64()
         .map(|ms| format_time(ms.div_euclid(1000)))
         .unwrap_or_default()
 }
 
-/// 一覧の返事。配列そのものか、`values`（Bitbucket）・`value`（Azure DevOps）の中。
 fn items(v: &Value) -> Vec<Value> {
     match v {
         Value::Array(items) => items.clone(),
@@ -194,7 +169,6 @@ fn event(at: String, who: String, what: impl Into<String>, body: String) -> Acti
     }
 }
 
-/// オープンの状態に、下書きを付ける。
 fn open_label(draft: bool) -> String {
     if draft {
         "オープン・下書き".into()
@@ -203,7 +177,6 @@ fn open_label(draft: bool) -> String {
     }
 }
 
-/// コードの場所（`src/a.rs:12`）。行がなければパスだけ。
 fn place(path: &str, line: Option<u64>) -> String {
     match line {
         Some(line) => format!("{path}:{line}"),
@@ -211,7 +184,6 @@ fn place(path: &str, line: Option<u64>) -> String {
     }
 }
 
-/// マージした・閉じた時刻を、動きとして足す。マージしたものは閉じた時刻を足さない。
 fn closing(events: &mut Vec<Activity>, merged_at: &str, closed_at: &str) {
     if !merged_at.is_empty() {
         events.push(event(at(merged_at), String::new(), "マージ", String::new()));
@@ -225,7 +197,6 @@ fn closing(events: &mut Vec<Activity>, merged_at: &str, closed_at: &str) {
     }
 }
 
-/// GitLab の issue / マージリクエストと、そのノート（コメントとシステムの記録）。
 fn gitlab(main: &Value, notes: &Value, pull: bool) -> (String, String, Vec<Activity>) {
     let state = match text(main, &["state"]).as_str() {
         "merged" => "マージ済み".to_owned(),
@@ -237,7 +208,6 @@ fn gitlab(main: &Value, notes: &Value, pull: bool) -> (String, String, Vec<Activ
         .iter()
         .map(|n| {
             let what = if flag(n, "system") {
-                // 「approved this merge request」「added 2 commits」「merged」のような記録
                 "記録".to_owned()
             } else if text(n, &["type"]) == "DiffNote" {
                 let path = text(n, &["position", "new_path"]);
@@ -260,7 +230,6 @@ fn gitlab(main: &Value, notes: &Value, pull: bool) -> (String, String, Vec<Activ
     (text(main, &["title"]), state, events)
 }
 
-/// Gitea / Forgejo の issue / プルリクエストと、そのコメント。
 fn gitea(main: &Value, comments: &Value, pull: bool) -> (String, String, Vec<Activity>) {
     let merged = pull && flag(main, "merged");
     let state = if merged {
@@ -290,7 +259,6 @@ fn gitea(main: &Value, comments: &Value, pull: bool) -> (String, String, Vec<Act
     (text(main, &["title"]), state, events)
 }
 
-/// bitbucket.org の issue / プルリクエストと、そのコメント。
 fn bitbucket(main: &Value, comments: &Value, pull: bool) -> (String, String, Vec<Activity>) {
     let raw = text(main, &["state"]);
     let state = if pull {
@@ -342,7 +310,6 @@ fn bitbucket(main: &Value, comments: &Value, pull: bool) -> (String, String, Vec
     (text(main, &["title"]), state, events)
 }
 
-/// Bitbucket Data Center のプルリクエストと、その動き（activities）。
 fn bitbucket_server(main: &Value, activities: &Value) -> (String, String, Vec<Activity>) {
     let state = match text(main, &["state"]).as_str() {
         "MERGED" => "マージ済み".to_owned(),
@@ -370,7 +337,6 @@ fn bitbucket_server(main: &Value, activities: &Value) -> (String, String, Vec<Ac
                 "MERGED" => "マージ".to_owned(),
                 "DECLINED" => "却下".to_owned(),
                 "REOPENED" => "再オープン".to_owned(),
-                // 作った・説明を変えた・レビュアーを変えたなどは、進展として渡さない
                 _ => return None,
             };
             Some(event(
@@ -384,7 +350,6 @@ fn bitbucket_server(main: &Value, activities: &Value) -> (String, String, Vec<Ac
     (text(main, &["title"]), state, events)
 }
 
-/// Azure DevOps のプルリクエスト（`az repos pr show`）と、コメントのスレッド。
 fn azure_pull(main: &Value, threads: &Value) -> (String, String, Vec<Activity>) {
     let status = text(main, &["status"]);
     let state = match status.as_str() {
@@ -413,7 +378,6 @@ fn azure_pull(main: &Value, threads: &Value) -> (String, String, Vec<Activity>) 
             .unwrap_or_default();
         for c in comments.iter().filter(|c| !flag(c, "isDeleted")) {
             let what = if text(c, &["commentType"]) == "system" {
-                // 「voted 10」「updated the pull request」のような記録
                 "記録".to_owned()
             } else {
                 match &file {
@@ -438,7 +402,6 @@ fn azure_pull(main: &Value, threads: &Value) -> (String, String, Vec<Activity>) 
     (text(main, &["title"]), state, events)
 }
 
-/// Azure DevOps の作業項目（`az boards work-item show`）。最後に変えた時刻と人を、動きにする。
 fn azure_work_item(main: &Value) -> (String, String, Vec<Activity>) {
     let fields = main.get("fields").unwrap_or(&Value::Null);
     let field = |key: &str| text(fields, &[key]);
@@ -456,7 +419,6 @@ fn azure_work_item(main: &Value) -> (String, String, Vec<Activity>) {
     (field("System.Title"), field("System.State"), events)
 }
 
-/// HTML（作業項目の履歴）から、タグを除いた文字にする。
 fn strip_tags(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut inside = false;
@@ -558,7 +520,6 @@ mod tests {
                 "tea api --login cb repos/o/r/issues/6/comments",
             ]
         );
-        // tea のログインがなければ、公開の API を読む
         assert!(displays("https://codeberg.org/o/r/pulls/6", None).is_empty());
         assert_eq!(
             link("https://codeberg.org/o/r/pulls/6").watch_requests(),

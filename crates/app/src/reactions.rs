@@ -1,9 +1,3 @@
-//! チャットの発言と返事に付ける、絵文字のリアクション。
-//!
-//! 選べる絵文字はここに並べたものだけ（ユーザーのメニューも、AI の `react_to_message` も同じ）。
-//! どの OS の絵文字の書体にもある、古くからある絵文字だけを選んでいる。
-
-/// メニューの段。名前と、その段の絵文字。
 pub const GROUPS: &[(&str, &[&str])] = &[
     (
         "よく使う",
@@ -60,7 +54,6 @@ pub const GROUPS: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// 絵文字を描く書体。ほかの書体の白黒の絵文字ではなく、OS のカラーの絵文字で描く。
 pub const FONT: &str = if cfg!(target_os = "macos") {
     "Apple Color Emoji"
 } else if cfg!(target_os = "windows") {
@@ -69,7 +62,6 @@ pub const FONT: &str = if cfg!(target_os = "macos") {
     "Noto Color Emoji"
 };
 
-/// 絵文字の書体だけで描く。画面の書体の代わりの書体（白黒の絵文字を持つものがある）は使わない。
 pub fn emoji_font<E: gpui_kit::Styled>(mut element: E) -> E {
     let style = element.text_style();
     style.font_family = Some(FONT.into());
@@ -77,17 +69,14 @@ pub fn emoji_font<E: gpui_kit::Styled>(mut element: E) -> E {
     element
 }
 
-/// 選べる絵文字の数。
 pub fn count() -> usize {
     GROUPS.iter().map(|(_, list)| list.len()).sum()
 }
 
-/// 選べる絵文字か。
 pub fn is_reaction(emoji: &str) -> bool {
     GROUPS.iter().any(|(_, list)| list.contains(&emoji))
 }
 
-/// 選べる絵文字を、メニューの順に並べる（同じものは 1 回だけ）。
 pub fn all() -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
     for (_, list) in GROUPS {

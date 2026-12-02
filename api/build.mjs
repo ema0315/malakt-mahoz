@@ -1,10 +1,3 @@
-// API の定義（main.tsp）から、ツールの一覧 generated/tools.json を作る。
-//
-//   node build.mjs          作り直す
-//   node build.mjs --check  作り直したものとコミットしてあるものが同じかを確かめる（違えば終了コード 1）
-//
-// アプリ（Rust）は tools.json を実行ファイルに埋め込んで読む。ビルドに Node は要らない。
-
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -21,13 +14,9 @@ import { has } from "./lib.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const out = join(here, "generated", "tools.json");
 
-/** ツールの組。アプリの中の AI・MCP・コマンドのどれに出すかが組で決まる。 */
 const GROUPS = [
-  // データベースの操作。アプリの中の AI、MCP、コマンドのすべてに出す
   ["Data", "data"],
-  // 画面と設定の操作。アプリの中の AI にだけ出す
   ["App", "app"],
-  // MCP のサーバーだけが持つ操作
   ["Mcp", "mcp"],
 ];
 
@@ -40,7 +29,6 @@ if (program.diagnostics.length > 0) {
 const failures = [];
 const fail = (where, text) => failures.push(`${where}: ${text}`);
 
-/** スカラーの元をたどって、JSON Schema の型を決める。 */
 function scalarType(scalar, where) {
   for (let s = scalar; s; s = s.baseScalar) {
     switch (s.name) {
@@ -71,7 +59,6 @@ function scalarType(scalar, where) {
   return "string";
 }
 
-/** スカラーとその元に付けた最小値・最大値。 */
 function scalarLimits(scalar) {
   const limits = {};
   for (let s = scalar; s; s = s.baseScalar) {
@@ -83,12 +70,10 @@ function scalarLimits(scalar) {
   return limits;
 }
 
-// 説明（/** */）は行を区切りなしでつなぐ。日本語の文を、文の終わりで折り返して書けるようにするため
 const docOf = (type) => getDoc(program, type)?.replace(/\n/g, "");
 
 const isNull = (t) => t.kind === "Intrinsic" && t.name === "null";
 
-/** null を足す。`type` を配列にし、`enum` があれば null も入れる。 */
 function withNull(schema) {
   const type = Array.isArray(schema.type) ? schema.type : [schema.type];
   const result = { ...schema, type: [...type, "null"] };
@@ -144,7 +129,6 @@ function unionSchema(type, where) {
   return nullable ? withNull(schema) : schema;
 }
 
-/** 項目の並び（`properties` と `required`）。 */
 function propertiesOf(props, where) {
   const properties = {};
   const required = [];
@@ -187,7 +171,6 @@ for (const [namespace, group] of GROUPS) {
     const where = `${namespace}.${name}`;
     const description = docOf(op);
     if (!description) fail(where, "説明（/** */）がありません");
-    // ツールの引数は、どれも書いていない項目を受け付けない
     const { properties, required } = propertiesOf(op.parameters.properties, where);
     const tool = {
       name,
@@ -202,7 +185,6 @@ for (const [namespace, group] of GROUPS) {
   }
 }
 
-// 一緒に渡す組の中で、名前が重ならないこと（アプリの AI は data と app、MCP は data と mcp）
 for (const together of [
   ["data", "app"],
   ["data", "mcp"],

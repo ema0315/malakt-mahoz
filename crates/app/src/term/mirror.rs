@@ -1,14 +1,3 @@
-//! ターミナルの一覧（[`Terms`]）を、別のプロセスのウィンドウと共有する。
-//!
-//! シェルは、持ち主（bot を動かしているプロセス）でだけ動かす。写しのプロセスはタブの一覧と様子を
-//! 受け取り、タブごとに端末の写し（[`Terminal::replica`]）を持つ。写しはタブを受け取るとすぐに
-//! 持ち主に [`Cmd::Watch`] を送り、持ち主は今の中身と、そのあとのシェルの出力をそのまま送る。
-//! 出力を読むスレッドから直接送るので、持ち主の画面のスレッドは待たない。
-//! 出力が落ち着いたら、持ち主は中身を比べる値を送り、写しは違っていれば中身を送り直してもらう。
-//!
-//! 写しで打ったものと画面の大きさは、写しから持ち主へ直接送る（[`Cmd::Input`]）。
-//! タブを開く・閉じる・選ぶなどの操作は、ほかの共有と同じく [`Cmd`] で持ち主に頼む。
-
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,13 +11,10 @@ use serde_json::{json, Map, Value};
 use super::{TaskContext, Terms};
 use crate::ipc::{self, Msg};
 
-/// 共有する名前。
 pub const KEY: &str = "terms";
 
-/// 出力が止まってから、写しと中身を比べるまで待つ長さ。
 const SETTLE: Duration = Duration::from_millis(300);
 
-/// 写しから持ち主への操作。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Cmd {
@@ -82,12 +68,10 @@ pub enum Cmd {
         ai: bool,
     },
     ClearLine,
-    /// タブ `tab` の `run` 回目のシェルの中身と出力を、この写しにも送ってほしい。
     Watch {
         tab: u64,
         run: u64,
     },
-    /// タブ `tab` の `run` 回目のシェルへの入力か、大きさ。
     Input {
         tab: u64,
         run: u64,
@@ -127,41 +111,33 @@ pub enum Cmd {
     OpenPopupPage {
         url: String,
     },
-    /// 写しのウィンドウが、ページ `page` の部品を作って見せている。
     Hosted {
         page: u64,
         gen: u64,
     },
-    /// 写しのウィンドウが、部品を置いたページ `page` を描いている（`shown`）か、描かなくなった。
     HostShown {
         page: u64,
         shown: bool,
     },
-    /// 写しのウィンドウが、ページ `page` の部品を捨てた。
     Released {
         page: u64,
     },
-    /// 写しのウィンドウで、ページ `page` の部品を作れなかった。
     PageError {
         page: u64,
         error: String,
     },
-    /// 写しのウィンドウのページからの知らせ。`url` と `history` は、そのときの部品の場所と、
-    /// 戻れるか・進めるか。
     PageNote {
         page: u64,
         note: crate::browser::remote::Note,
         url: Option<String>,
         history: (bool, bool),
     },
-    /// 持ち主が頼んだページの操作（[`crate::browser::remote::Op`]）の答え。
     EngineDone {
         req: u64,
         value: Value,
     },
 }
 
-/// [`Out`] の、送れる形。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum OutShown {
@@ -212,7 +188,6 @@ fn decode(text: &str) -> Option<Vec<u8>> {
     }
 }
 
-/// タブの、写しが読む項目。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct TabShown {
     id: u64,
@@ -226,7 +201,6 @@ struct TabShown {
     retrying: bool,
 }
 
-/// 写しに送る、項目のままの値。
 macro_rules! plain_fields {
     ($m:ident) => {
         $m!(
@@ -490,7 +464,6 @@ impl ipc::Shared for Terms {
             tab.terminal.restart(&Dump { cols, rows, bytes });
         } else if let Some(check) = event.get("check").and_then(Value::as_u64) {
             if tab.terminal.check() != check {
-                // ずれている（受け取り始めた切れ目、大きさを変えた切れ目など）。中身を送り直してもらう
                 ipc::call(KEY, &Cmd::Watch { tab: id, run }, cx);
             }
             return;
@@ -500,7 +473,6 @@ impl ipc::Shared for Terms {
 }
 
 impl Terms {
-    /// 写しなら、`cmd` を持ち主に送って `true`。持ち主なら `false`（そのまま自分で動かす）。
     pub(crate) fn ask_owner(&self, cx: &mut App, cmd: impl FnOnce() -> Cmd) -> bool {
         if !self.remote {
             return false;
@@ -511,13 +483,10 @@ impl Terms {
         true
     }
 
-    /// 別のプロセスのウィンドウに出している写しか。
     pub fn is_mirror(&self) -> bool {
         self.remote
     }
 
-    /// 写しで、届いたタブの一覧に合わせる。新しいタブ（起こし直したシェルも）には端末の写しを作り、
-    /// 持ち主に中身を送ってもらう。
     fn take_tabs(&mut self, tabs: Vec<TabShown>, cx: &mut Context<Self>) {
         let mut old = std::mem::take(&mut self.tabs);
         for shown in tabs {
@@ -553,7 +522,6 @@ impl Terms {
         }
     }
 
-    /// 写しで、持ち主のタブ `id` の `run` 回目のシェルを写す端末。中身は持ち主から届く。
     fn replica(&self, id: u64, run: u64, cx: &mut Context<Self>) -> Arc<Terminal> {
         let parent = ipc::parent_peer(cx);
         let (cols, rows) = self.place.unwrap_or((80, 24));
@@ -584,13 +552,11 @@ impl Terms {
                     }
                 }
             },
-            // 届いた出力は画面のスレッドで入れて、そこで描き直すので、ここで知らせなくてよい
             |_| {},
         ));
         terminal
     }
 
-    /// 持ち主で、子 `child` の写しに、タブ `tab` の `run` 回目のシェルの中身と、そのあとの出力を送る。
     fn watch_for(&mut self, child: u64, tab: u64, run: u64, cx: &mut Context<Self>) {
         let Some(peer) = ipc::child_peer(child, cx) else {
             return;
@@ -598,7 +564,6 @@ impl Terms {
         let Some(at) = self.tabs.iter().position(|t| t.id == tab && t.run == run) else {
             return;
         };
-        // 先に、たまっている項目（タブの一覧など）を送る。中身がタブより先に着かないように
         ipc::flush(cx);
         let entry = &mut self.tabs[at];
         if !entry.watchers.contains(&child) {
@@ -636,7 +601,6 @@ impl Terms {
         );
     }
 
-    /// 持ち主で、シェルの出力が届いた。写しているウィンドウがあれば、落ち着いてから中身を比べる値を送る。
     pub(super) fn settle_replicas(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(tab) = self.tab(id) else {
             return;
@@ -647,7 +611,6 @@ impl Terms {
         let run = tab.run;
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SETTLE).await;
-            // アプリが終わっていれば、送る先もない
             let _ = this.update(cx, |this, cx| {
                 let Some(tab) = this.tab(id).filter(|t| t.run == run) else {
                     return;
@@ -668,12 +631,9 @@ impl Terms {
         }
     }
 
-    /// 写しで、持ち主から届いたページ `page` への頼み。
     fn take_page_event(&mut self, page: u64, event: &Value, cx: &mut Context<Self>) {
         if let Some(gen) = event.get("release").and_then(Value::as_u64) {
-            // 持ち主のウィンドウがこのページを見せる。こちらの部品は捨てる（そのあとに作り直したものは残す）
             if let Some(p) = self.page_mut(page).filter(|p| p.host_gen == gen) {
-                // ほかのウィンドウが見せるために取った。一覧が届くまで、取り返さない
                 p.held = Some((0, true));
                 p.engine = None;
                 p.window = None;
@@ -695,7 +655,6 @@ impl Terms {
             }
         };
         let Some(engine) = self.page(page).and_then(|p| p.engine.clone()) else {
-            // もう捨てた部品への頼み。持ち主は次に見せるときに作り直す
             return;
         };
         if let Err(error) = crate::browser::remote::run(&engine, op, ipc::parent_peer(cx)) {
@@ -703,8 +662,6 @@ impl Terms {
         }
     }
 
-    /// 持ち主で、子 `child` のウィンドウがページ `page` の部品を作って見せている。
-    /// このページの部品は、子の部品を動かす口にする。
     fn hosted(&mut self, child: u64, page: u64, gen: u64, cx: &mut Context<Self>) {
         let Some(peer) = ipc::child_peer(child, cx) else {
             return;
@@ -715,7 +672,6 @@ impl Terms {
         };
         if let Some(engine) = p.engine.take() {
             if p.shown {
-                // 隠せなくても、捨てれば消える
                 let _ = engine.show(false);
             }
         }
@@ -723,7 +679,6 @@ impl Terms {
         p.seen = Some(engine.seen.clone());
         p.engine = Some(std::rc::Rc::new(engine));
         p.host = Some(child);
-        // 描いたから作った
         p.host_shown = true;
         p.window = None;
         p.shown = false;
@@ -733,7 +688,6 @@ impl Terms {
         cx.notify();
     }
 
-    /// 持ち主で、終わった子の写しに出力を送るのをやめる。
     fn forget_child(&mut self, child: u64) {
         self.calls.forget_child(child);
         for page in &mut self.pages {
@@ -752,20 +706,17 @@ impl Terms {
     }
 }
 
-/// 持ち主で、ターミナルの一覧を共有し始める。
 pub(super) fn share(terms: &Entity<Terms>, cx: &mut App) {
     ipc::share(KEY, terms, cx);
     let weak = terms.downgrade();
     ipc::on_child_gone(
         move |child, cx| {
-            // アプリが終わっていれば、片付けるものもない
             let _ = weak.update(cx, |terms, _| terms.forget_child(child));
         },
         cx,
     );
 }
 
-/// 子のプロセスで、持ち主のターミナルの一覧の写しを作る。
 pub(super) fn mirror(terms: &Entity<Terms>, cx: &mut App) {
     terms.update(cx, |terms, _| terms.remote = true);
     ipc::mirror(KEY, terms, cx);

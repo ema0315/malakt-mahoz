@@ -1,16 +1,11 @@
-//! JSON の REST API を呼ぶ入口（Notion・Redmine・Backlog など）。テストでは [`Transport`] を差し替える。
-
 use std::time::Duration;
 
 use serde_json::Value;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
-/// 429（混んでいる）のときに待ってやり直す回数。
 const RETRIES: usize = 4;
 
-/// API を呼ぶ。
 pub trait Transport {
-    /// `path` は API の基準の URL から先（`pages/…`、`issues.json?…` など）。返事の状態と JSON。
     fn call(
         &mut self,
         method: &str,
@@ -19,21 +14,15 @@ pub trait Transport {
     ) -> Result<(u16, Value), String>;
 }
 
-/// 本物の API。呼んだスレッドを止める。
 pub struct Api {
     agent: ureq::Agent,
-    /// サービスの名前（失敗の文に使う）。
     name: &'static str,
-    /// 基準の URL。`/` で終わる。
     base: String,
     headers: Vec<(&'static str, String)>,
-    /// URL に付ける鍵（Backlog の `apiKey` など）。
     query: Option<(&'static str, String)>,
-    /// 送る中身をフォームの形（`a=1&b[]=2`）にするか。
     form: bool,
 }
 
-/// URL の中の値に使えない文字を、`%XX` にする。
 pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for b in text.bytes() {
@@ -47,7 +36,6 @@ pub fn escape(text: &str) -> String {
     out
 }
 
-/// JSON のオブジェクトを、フォームの形にする。配列は同じ名前で並べ、`null` は空にする。
 pub fn form(body: &Value) -> String {
     let mut parts = Vec::new();
     let text = |v: &Value| match v {
@@ -57,7 +45,6 @@ pub fn form(body: &Value) -> String {
     };
     for (k, v) in body.as_object().into_iter().flatten() {
         match v {
-            // 空の配列は、空の値 1 つ（全部外す）
             Value::Array(items) if items.is_empty() => parts.push(format!("{}=", escape(k))),
             Value::Array(items) => {
                 for item in items {
@@ -97,13 +84,11 @@ impl Api {
         }
     }
 
-    /// URL に鍵を付けて呼ぶ。
     pub fn with_query(mut self, name: &'static str, value: &str) -> Self {
         self.query = Some((name, value.trim().to_owned()));
         self
     }
 
-    /// 中身をフォームの形で送る。
     pub fn with_form(mut self) -> Self {
         self.form = true;
         self
@@ -147,7 +132,6 @@ impl Transport for Api {
                 }
                 None => self.agent.run(builder.body(()).map_err(|e| e.to_string())?),
             };
-            // 失敗の文に鍵を出さない（鍵が URL に入っていることがある）
             let mut response = result.map_err(|e| {
                 let text = e.to_string();
                 let text = match &self.query {
@@ -179,7 +163,6 @@ impl Transport for Api {
             } else {
                 match serde_json::from_str(&text) {
                     Ok(v) => v,
-                    // 失敗の返事は JSON でないことがある（HTML のエラーページなど）。状態で知らせる
                     Err(_) if !(200..300).contains(&status) => Value::Null,
                     Err(e) => return Err(format!("{name} の返事を読めませんでした（{e}）")),
                 }

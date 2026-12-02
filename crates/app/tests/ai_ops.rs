@@ -1,6 +1,3 @@
-//! AI bot から、アプリの操作（画面、カスタマイズ、設定、データ）を頼むシナリオテスト。
-//! AI の返事だけを差し替え、ツールは本物の画面とデータベースで動かす。
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -28,7 +25,6 @@ struct World {
 }
 
 impl World {
-    /// AI がツールを 1 つ呼び、その結果を受けて `done` と答える。
     fn call(&self, name: &str, input: Value, done: &str) {
         let mut replies = self.replies.lock().unwrap();
         let id = format!("toolu_{}", replies.len());
@@ -40,7 +36,6 @@ impl World {
         );
     }
 
-    /// 最後に送ったリクエストの、最後のツールの結果。
     fn last_result(&self) -> (String, bool) {
         let sent = self.sent.lock().unwrap();
         let body = sent.last().expect("恒久の平和");
@@ -151,7 +146,6 @@ fn session(cx: &mut TestAppContext) -> Entity<Session> {
     cx.update(|cx| ai::shared(cx))
 }
 
-/// 最後のツールの呼び出しの表示。
 fn last_tool(cx: &mut TestAppContext) -> (String, ToolState) {
     let session = session(cx);
     cx.update(|cx| {
@@ -178,8 +172,6 @@ fn tasks(cx: &mut TestAppContext) -> Vec<malakt_core::Task> {
     })
 }
 
-/// 「ダークフォレストにして」「行を詰めて、アクセントを青に」のように頼むと、AI がその場で見た目を変える。
-/// 今の見た目を自分のテーマとして保存でき、削除だけは確認が出る。
 #[gpui_kit::test]
 fn the_ai_changes_the_customization(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -223,7 +215,6 @@ fn the_ai_changes_the_customization(cx: &mut TestAppContext) {
     assert!(!error, "{result}");
     assert!(result.contains("\"density\":\"compact\""), "{result}");
 
-    // 正しくない値が 1 つでもあれば、何も変えずに理由を返す
     world.call(
         "set_appearance",
         json!({"density": "roomy", "font": "とを宣言しこの XYZ"}),
@@ -246,7 +237,6 @@ fn the_ai_changes_the_customization(cx: &mut TestAppContext) {
     say(cx, window, &pane, "3 カラムにして");
     cx.update(|cx| assert!(view.read(cx).ai_docked(cx), "権が国民に存するこ"));
 
-    // 削除は確認が出て、許可するまで消えない
     world.call("delete_theme", json!({"name": "もので"}), "削除しました。");
     say(cx, window, &pane, "ものであつてその権威は");
     let session = session(cx);
@@ -263,7 +253,6 @@ fn the_ai_changes_the_customization(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(theme::own_presets(cx).unwrap().is_empty()));
 }
 
-/// 画面の移動、タスクを開く、一覧の絞り込みと並び順、表の列、左のメニューも AI に頼める。
 #[gpui_kit::test]
 fn the_ai_moves_around_the_screen(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -280,7 +269,6 @@ fn the_ai_moves_around_the_screen(cx: &mut TestAppContext) {
         };
         store.create_task(Some(&ws.id), &draft).unwrap();
     }
-    // ほかのワークスペースのラベル
     let other = store.create_workspace(None, "この憲法はか").unwrap();
     let draft = TaskDraft {
         title: "子孫".into(),
@@ -320,7 +308,6 @@ fn the_ai_moves_around_the_screen(cx: &mut TestAppContext) {
     say(cx, window, &pane, "孫のために諸国民");
     cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 3));
 
-    // ラベルはワークスペースごと。ほかのワークスペースのラベルでは絞り込まない
     world.call(
         "set_list_view",
         json!({"category": "当日"}),
@@ -390,7 +377,6 @@ fn the_ai_moves_around_the_screen(cx: &mut TestAppContext) {
         assert_eq!(v.panel_width, 700.);
     });
 
-    // 今の画面を読める
     world.call("get_screen", json!({}), "関係を支配。");
     say(cx, window, &pane, "通じて？");
     let (result, _) = world.last_result();
@@ -404,7 +390,6 @@ fn the_ai_moves_around_the_screen(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
 }
 
-/// AI の設定（モデル、自動の処理）も頼んで変えられる。オート実行をオンにするときだけ確認が出る。
 #[gpui_kit::test]
 fn the_ai_changes_its_own_settings(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -462,7 +447,6 @@ fn the_ai_changes_its_own_settings(cx: &mut TestAppContext) {
     );
 }
 
-/// AI の変更は、ツールの呼び出し 1 回ずつ元に戻せる（AI に頼んでも、Ctrl+Z でも）。
 #[gpui_kit::test]
 fn ai_changes_are_undone_one_call_at_a_time(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -485,7 +469,6 @@ fn ai_changes_are_undone_one_call_at_a_time(cx: &mut TestAppContext) {
     assert_eq!(tasks(cx).len(), 2);
 }
 
-/// 「これからは〜して」のような頼みは、AI がルールにする。ルールの変更も 1 回ずつ元に戻せる。
 #[gpui_kit::test]
 fn the_ai_writes_its_own_rules(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -517,7 +500,6 @@ fn the_ai_writes_its_own_rules(cx: &mut TestAppContext) {
     let made = rules(cx, Some(&ws.id));
     assert_eq!(made.len(), 1);
     assert_eq!(made[0].body, "PR のタスクは優先度を高にする");
-    // 一覧の画面にもすぐ出る
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.ai_settings
@@ -542,7 +524,6 @@ fn the_ai_writes_its_own_rules(cx: &mut TestAppContext) {
     assert!(rules(cx, Some(&ws.id)).is_empty());
 }
 
-/// ワークスペースの名前・アイコン・設定、担当者、エクスポートも AI に頼める。
 #[gpui_kit::test]
 fn the_ai_edits_workspaces_people_and_exports(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -612,7 +593,6 @@ fn the_ai_edits_workspaces_people_and_exports(cx: &mut TestAppContext) {
     say(cx, window, &pane, "国民の代表者がこれを行使");
     assert!(path.is_file());
     assert_eq!(last_tool(cx), ("エクスポート".into(), ToolState::Done));
-    // 同じ場所にもう一度書き出すときは、上書きの確認が出る
     world.call(
         "export_data",
         json!({"path": path.display().to_string()}),
@@ -631,7 +611,6 @@ fn the_ai_edits_workspaces_people_and_exports(cx: &mut TestAppContext) {
     assert_eq!(last_tool(cx).1, ToolState::Done);
 }
 
-/// 保存した配置を名前で呼び出し・削除でき、ワークスペースのアイコンに画像ファイルを使える。
 #[gpui_kit::test]
 fn the_ai_uses_saved_layouts_and_image_icons(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
@@ -650,7 +629,6 @@ fn the_ai_uses_saved_layouts_and_image_icons(cx: &mut TestAppContext) {
     assert_eq!(panes(cx), 3);
     world.call("pane", json!({"action": "save_layout"}), "保存しました。");
     say(cx, window, &pane, "この配置を保存して");
-    // 名前を変えられる。最初からある配置と同じ名前にはしない
     world.call(
         "pane",
         json!({"action": "rename_layout", "name": "配置 1", "new_name": "1 画面"}),
@@ -737,7 +715,6 @@ fn the_ai_uses_saved_layouts_and_image_icons(cx: &mut TestAppContext) {
     assert!(error && result.contains("ない.png"), "{result}");
 }
 
-/// ユーザーが始めた会話では、画面と設定のツールも AI に渡す（自動の実行には渡さない）。
 #[gpui_kit::test]
 fn the_chat_offers_the_app_tools(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -762,8 +739,6 @@ fn the_chat_offers_the_app_tools(cx: &mut TestAppContext) {
     }
 }
 
-/// 自動でロックするまでの時間と、ロック中の通知も、AI に頼んで変えられる。
-/// AI に頼むと、スタートアップに登録する・外す。登録できなければ、ほかの項目も変えずに失敗する。
 #[gpui_kit::test]
 fn the_ai_switches_the_autostart(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
@@ -840,7 +815,6 @@ fn the_ai_changes_the_lock_options(cx: &mut TestAppContext) {
         );
     });
 
-    // 選べない時間は、何も変えずに失敗する
     world.call(
         "lock",
         json!({"action": "set_options", "auto_lock_minutes": 7, "locked_notices": "title"}),
@@ -884,7 +858,6 @@ fn the_ai_changes_the_lock_options(cx: &mut TestAppContext) {
     });
 }
 
-/// AI がウィンドウを常に最前面に表示し、元に戻す。開いていないウィンドウは、次に開いたときのために覚える。
 #[gpui_kit::test]
 fn the_ai_keeps_windows_on_top(cx: &mut TestAppContext) {
     use malakt_mahoz::on_top::{self, Kind};

@@ -1,4 +1,3 @@
-// 検索の索引。見出し（H2・H3）ごとに、ページ・見出し・本文を並べる。
 import { json } from '@sveltejs/kit';
 import { getSite } from '#lib/server/site.js';
 import type { RequestHandler } from './$types';

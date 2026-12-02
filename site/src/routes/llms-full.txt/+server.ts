@@ -1,4 +1,3 @@
-// 全部のページの Markdown を、サイトの並びの順につないだもの。
 import { getSite, siteUrl } from '#lib/server/site.js';
 import type { RequestHandler } from './$types';
 

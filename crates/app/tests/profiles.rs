@@ -1,5 +1,3 @@
-//! ヘッダーのプロファイルのパネルを、画面を通して操作するテスト。
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -12,7 +10,6 @@ use malakt_core::Store;
 use malakt_mahoz::profiles::{self, Profiles};
 use malakt_mahoz::{MainView, Modal};
 
-/// 開いたプロファイルの記録。
 type Opened = Arc<Mutex<Vec<String>>>;
 
 fn start(cx: &mut TestAppContext, base: &Path, current: &str) -> Opened {
@@ -77,14 +74,12 @@ fn tmp() -> (tempfile::TempDir, PathBuf) {
     (dir, base)
 }
 
-/// 名前を聞いてからプロファイルを足し、別のプロセスで開く。今のプロファイルのデータには触らない。
 #[gpui_kit::test]
 fn a_new_profile_asks_for_a_name_and_opens_apart(cx: &mut TestAppContext) {
     let (_dir, base) = tmp();
     let opened = start(cx, &base, "");
     let (window, view) = open(cx);
 
-    // 開いて閉じるだけでは、一覧のファイルは作られない
     ui(cx, window, |window, cx| window.click("profile-menu", cx));
     ui(cx, window, |window, _| {
         assert!(window.find(("profile-row", 0usize)).visible());
@@ -94,7 +89,6 @@ fn a_new_profile_asks_for_a_name_and_opens_apart(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(view.read(cx).profile_menu.is_none()));
     assert!(!base.join("profiles.json").exists());
 
-    // 追加を押すと、その場に名前の欄が出る。Esc で取り消すと、何も足さない
     ui(cx, window, |window, cx| window.click("profile-menu", cx));
     ui(cx, window, |window, cx| window.click("profile-add", cx));
     ui(cx, window, |window, cx| {
@@ -104,15 +98,12 @@ fn a_new_profile_asks_for_a_name_and_opens_apart(cx: &mut TestAppContext) {
     });
     assert_eq!(names(&base), ["デフォルト"]);
     assert!(opened.lock().unwrap().is_empty());
-    // パネルは開いたまま（Esc は 1 つだけ閉じる）
     cx.update(|cx| assert!(view.read(cx).profile_menu.is_some()));
 
-    // 空のまま Enter では足さない
     ui(cx, window, |window, cx| window.click("profile-add", cx));
     ui(cx, window, |window, cx| window.press("enter", cx));
     assert_eq!(names(&base), ["デフォルト"]);
 
-    // 名前を書いて Enter で足し、そのプロファイルを開く
     ui(cx, window, |window, cx| window.click("profile-add", cx));
     ui(cx, window, |window, cx| {
         window.input("仕事", cx);
@@ -123,7 +114,6 @@ fn a_new_profile_asks_for_a_name_and_opens_apart(cx: &mut TestAppContext) {
     assert_eq!(*opened.lock().unwrap(), [list[1].id.clone()]);
     cx.update(|cx| assert!(view.read(cx).profile_menu.is_none()));
 
-    // 一覧から選ぶと開く。今のプロファイルを選んでも、何も開かない
     ui(cx, window, |window, cx| window.click("profile-menu", cx));
     ui(cx, window, |window, cx| {
         window.click(("profile-row", 0usize), cx)
@@ -137,7 +127,6 @@ fn a_new_profile_asks_for_a_name_and_opens_apart(cx: &mut TestAppContext) {
     assert_eq!(opened.lock().unwrap()[1], list[1].id);
 }
 
-/// 名前の変更とアイコンの変更は一覧に残り、ほかのプロセスが足したものを消さない。
 #[gpui_kit::test]
 fn renaming_and_icons_keep_changes_from_other_windows(cx: &mut TestAppContext) {
     let (_dir, base) = tmp();
@@ -145,11 +134,9 @@ fn renaming_and_icons_keep_changes_from_other_windows(cx: &mut TestAppContext) {
     start(cx, &base, &work.id);
     let (window, view) = open(cx);
 
-    // パネルを開いたあとで、ほかのプロセスがプロファイルを足す
     ui(cx, window, |window, cx| window.click("profile-menu", cx));
     profiles::add(&base, "家").unwrap();
 
-    // 名前を変える（パネルの古い一覧で、足されたものを消さない）
     ui(cx, window, |window, cx| {
         window.hover(("profile-row", 1usize), cx)
     });
@@ -161,11 +148,8 @@ fn renaming_and_icons_keep_changes_from_other_windows(cx: &mut TestAppContext) {
         window.press("enter", cx);
     });
     assert_eq!(names(&base), ["デフォルト", "恒久", "家"]);
-    // ヘッダーのボタンの名前も変わる
     cx.update(|cx| assert_eq!(profiles::global(cx).profile.name, "恒久"));
 
-    // アイコンと色を変える
-    // パネルは開いたまま
     ui(cx, window, |window, cx| {
         window.hover(("profile-row", 1usize), cx)
     });
@@ -193,7 +177,6 @@ fn renaming_and_icons_keep_changes_from_other_windows(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(profiles::global(cx).profile.icon.as_deref(), Some("star")));
 }
 
-/// 削除は「はい」を押したときだけ。今のプロファイルとデフォルトには削除のボタンがない。
 #[gpui_kit::test]
 fn removing_asks_first_and_keeps_other_profiles(cx: &mut TestAppContext) {
     let (_dir, base) = tmp();
@@ -218,7 +201,6 @@ fn removing_asks_first_and_keeps_other_profiles(cx: &mut TestAppContext) {
         window.click(("profile-remove", 2usize), cx)
     });
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::RemoveProfile(home.id.clone())));
-    // 「いいえ」では消さない
     ui(cx, window, |window, cx| {
         window.click("remove-profile-no", cx)
     });
@@ -238,7 +220,6 @@ fn removing_asks_first_and_keeps_other_profiles(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     assert_eq!(names(&base), ["デフォルト", "仕事"]);
     assert!(!profiles::dir_in(&base, &home.id).exists());
-    // ほかのプロファイルのデータは残る
     assert_eq!(
         std::fs::read_to_string(profiles::database_in(&base, &work.id)).unwrap(),
         work.id

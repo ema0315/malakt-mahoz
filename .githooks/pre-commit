@@ -1,10 +1,6 @@
 #!/bin/sh
-# コミットの前に、書式・clippy・テストを確かめる。通らなければコミットしない。
-# 入れ方: アプリを 1 回ビルドする（crates/app/build.rs）か、mise run hooks
 set -e
 cd "$(git rev-parse --show-toplevel)"
-# 確かめた中身を控えておく。push の前に、同じ中身なら確かめ直さない（pre-push）
-# 控えるのは、手元のファイルがコミットする中身と同じときだけ（確かめるのは手元のファイルなので）
 tree=$(git write-tree)
 same=no
 if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard)" ]; then

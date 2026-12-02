@@ -1,9 +1,3 @@
-//! 自動アップデート。
-//!
-//! 起動したときと、そのあと 6 時間ごとに、GitHub Releases の最新のリリースを見に行く。
-//! 新しい版があれば裏で取ってきて確かめ、最後のウィンドウを閉じたとき（終了のとき）に
-//! 入れ替える。設定のメニューで無効にできる。
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,16 +7,10 @@ pub use malakt_update::{Error, Source, Staged};
 
 use crate::db;
 
-/// 新しい版を探し、あれば取ってきて置く関数。引数は、入れ替えに失敗して見送っている版。
-/// 答えが出るまで戻らないので、裏のスレッドで呼ぶ。
 pub type Check = Arc<dyn Fn(Option<String>) -> Result<Option<Staged>, Error> + Send + Sync>;
-/// 置いてある版を、動いている実行ファイルと入れ替える関数。
 pub type Install = Arc<dyn Fn(&Staged) -> Result<(), String> + Send + Sync>;
 
-/// 外への入口。テストでは差し替える。
 pub struct Updater {
-    /// ここでは自動で入れ替えられる（配ったものを、書き換えられる場所で動かしている）。
-    /// そうでなければ、設定のメニューにも出さず、どこにも見に行かない。
     pub available: bool,
     pub check: Check,
     pub install: Install,
@@ -30,14 +18,11 @@ pub struct Updater {
 
 impl Global for Updater {}
 
-/// 進み具合。すべてのウィンドウで共有する。
 pub struct Progress {
-    /// 取ってきて置いてある版。閉じるときに入れ替える。
     ready: Option<Staged>,
     running: bool,
 }
 
-/// 新しい版を取ってくる途中で失敗したこと。画面に出す。
 pub struct Failed(pub SharedString);
 
 impl EventEmitter<Failed> for Progress {}
@@ -50,11 +35,8 @@ pub fn shared(cx: &App) -> Entity<Progress> {
     cx.global::<Shared>().0.clone()
 }
 
-/// 「off」なら見に行かない。なければ有効。
 const SETTING: &str = "update.auto";
-/// 閉じるときの入れ替えで失敗したこと。次に起動したときに画面に出す。
 const FAILURE: &str = "update.failure";
-/// 入れ替えに失敗した版。同じ版をもう一度取ってこない。
 const SKIPPED: &str = "update.skipped";
 const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -76,7 +58,6 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-/// `source` のリリースを見に行き、`exe` を入れ替えるようにつなぐ。取ってきたものは `dir` に置く。
 pub fn connect(source: Source, platform: &'static str, exe: PathBuf, dir: PathBuf, cx: &mut App) {
     let current = env!("CARGO_PKG_VERSION");
     cx.set_global(Updater {
@@ -89,9 +70,6 @@ pub fn connect(source: Source, platform: &'static str, exe: PathBuf, dir: PathBu
     check_now(cx);
 }
 
-/// GitHub Releases につなぐ。アプリの起動のときに 1 回呼ぶ。
-///
-/// 開発用のビルド、ソースからビルドしたもの、配っていない OS では、つながない。
 pub fn connect_system(cx: &mut App) {
     if cfg!(debug_assertions) {
         return;
@@ -106,13 +84,11 @@ pub fn connect_system(cx: &mut App) {
         return;
     }
     malakt_update::clear_leftovers(&exe);
-    // 実行ファイルはどのプロファイルも同じなので、新しい版の置き場も 1 つにする
     let dir = crate::profiles::base_dir().join("update");
     connect(Source::github(), platform, exe, dir, cx);
 }
 
 fn setting(key: &str, cx: &App) -> Option<String> {
-    // 読めなければ、ないものとして扱う（有効のまま、見送りなし）
     db::shared(cx).read(cx).store.setting(key).ok().flatten()
 }
 
@@ -124,7 +100,6 @@ pub fn enabled(cx: &App) -> bool {
     setting(SETTING, cx).as_deref() != Some("off")
 }
 
-/// 設定のメニューに出す文。ここで自動の更新ができなければ `None`。
 pub fn menu_label(cx: &App) -> Option<&'static str> {
     if !cx.global::<Updater>().available {
         return None;
@@ -136,13 +111,11 @@ pub fn menu_label(cx: &App) -> Option<&'static str> {
     })
 }
 
-/// 取ってきて置いてある版。閉じると、この版になる。
 pub fn ready_version(cx: &App) -> Option<SharedString> {
     let ready = shared(cx).read(cx).ready.as_ref()?;
     Some(ready.version.clone().into())
 }
 
-/// 自動アップデートを有効にする・無効にする。無効にすると、置いてある版を消す。
 pub fn set_enabled(on: bool, cx: &mut App) -> Result<(), String> {
     set_setting(SETTING, (!on).then_some("off"), cx)
         .map_err(|e| format!("設定を保存できませんでした。{e}"))?;
@@ -166,7 +139,6 @@ pub fn set_enabled(on: bool, cx: &mut App) -> Result<(), String> {
     }
 }
 
-/// 新しい版を探す。もう置いてある、探している途中、無効にしてある、なら何もしない。
 pub fn check_now(cx: &mut App) {
     let updater = cx.global::<Updater>();
     if !updater.available || !enabled(cx) {
@@ -189,7 +161,6 @@ pub fn check_now(cx: &mut App) {
             .spawn(async move { check(skipped) })
             .await;
         cx.update(|cx| {
-            // 待っている間に無効にされたら、置かない
             let keep = enabled(cx);
             progress.update(cx, |progress, cx| {
                 progress.running = false;
@@ -217,7 +188,6 @@ pub fn check_now(cx: &mut App) {
     .detach();
 }
 
-/// 置いてある版があれば、入れ替える。なければ `None`。
 fn install(cx: &mut App) -> Option<Result<(), String>> {
     if !enabled(cx) {
         return None;
@@ -227,7 +197,6 @@ fn install(cx: &mut App) -> Option<Result<(), String>> {
         progress.ready.take()
     })?;
     let install = cx.global::<Updater>().install.clone();
-    // MCP サーバーが実行ファイルをつかんでいると入れ替えられないので、先に終わらせる
     let released = crate::mcp::release_for_install();
     let result = install(&staged);
     if result.is_err() {
@@ -236,8 +205,6 @@ fn install(cx: &mut App) -> Option<Result<(), String>> {
                 eprintln!("アプリが動いている印を付け直せませんでした: {error}");
             }
         }
-        // 書き込めない場所に置いてあるときなどは、何度やっても同じなので、この版は見送る。
-        // 残したものは次の起動で消えるので、ここで消せなくても続ける
         let _ = malakt_update::discard(&staged);
         if let Err(error) = set_setting(SKIPPED, Some(&staged.version), cx) {
             eprintln!("見送る版を保存できませんでした: {error}");
@@ -246,7 +213,6 @@ fn install(cx: &mut App) -> Option<Result<(), String>> {
     Some(result)
 }
 
-/// 終了のときに呼ぶ。置いてある版があれば入れ替える。失敗は、次に起動したときに画面に出す。
 pub fn install_on_quit(cx: &mut App) {
     if let Some(Err(text)) = install(cx) {
         if let Err(error) = set_setting(FAILURE, Some(&text), cx) {
@@ -255,7 +221,6 @@ pub fn install_on_quit(cx: &mut App) {
     }
 }
 
-/// 今すぐ入れ替えて、起動し直す。
 pub fn install_and_restart(cx: &mut App) -> Result<(), String> {
     match install(cx) {
         Some(Err(text)) => Err(text),
@@ -268,7 +233,6 @@ pub fn install_and_restart(cx: &mut App) -> Result<(), String> {
     }
 }
 
-/// 前に閉じたときの入れ替えで失敗していれば、その文を 1 回だけ返す。
 pub fn take_failure(cx: &mut App) -> Option<SharedString> {
     let text = setting(FAILURE, cx)?;
     if let Err(error) = set_setting(FAILURE, None, cx) {

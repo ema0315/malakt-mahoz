@@ -1,31 +1,18 @@
-//! コーディングエージェントの CLI（Claude Code・Antigravity・pi・Codex・Cursor・opencode）に作業を頼む。
-//!
-//! 結果を受け取るために、どれも対話なしのモード（`claude -p`、`codex exec` など）で動かす。
-//! 会話の ID を控えておき、同じ ID で対話モード（`claude --resume <ID>` など）を開くと、
-//! その会話をユーザーが続けられる。
-
 use serde_json::Value;
 
 use crate::shell::{Shell, Spec};
 
-/// エージェントの CLI に作業を頼むツール。実行は画面の側（毎回、確認を出す）。
 pub const RUN_AGENT: &str = "run_agent";
 
-/// いくつもの作業を、エージェントの CLI に並列で頼むツール。実行は画面の側（最初に 1 回、確認を出す）。
 pub const RUN_AGENTS: &str = "run_agents";
 
-/// ほかの AI bot に指示や質問を送るツール。実行は画面の側（毎回、確認を出す）。
 pub const ASK_BOT: &str = "ask_bot";
 
-/// コマンドを 1 つ実行するツール（[`crate::tools::RUN_SHELL`]）。
 const RUN_SHELL_NAME: &str = crate::tools::RUN_SHELL;
 
-/// 頼む文を入れる環境変数。そのまま引数に書くと、シェルごとに引用符の書き方が違う。
 pub const ENV_PROMPT: &str = "MALAKT_MAHOZ_PROMPT";
-/// WSL の中で動かすフォルダーを入れる環境変数。
 const ENV_DIR: &str = "MALAKT_MAHOZ_DIR";
 
-/// 頼める CLI。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Cli {
     Claude,
@@ -46,7 +33,6 @@ impl Cli {
         Cli::OpenCode,
     ];
 
-    /// ツールの引数と、保存に使う名前。
     pub fn key(self) -> &'static str {
         match self {
             Cli::Claude => "claude",
@@ -62,7 +48,6 @@ impl Cli {
         Self::ALL.into_iter().find(|cli| cli.key() == key)
     }
 
-    /// 画面に出す名前。
     pub fn label(self) -> &'static str {
         match self {
             Cli::Claude => "Claude Code",
@@ -74,7 +59,6 @@ impl Cli {
         }
     }
 
-    /// コマンドの名前。
     pub fn program(self) -> &'static str {
         match self {
             Cli::Claude => "claude",
@@ -86,51 +70,38 @@ impl Cli {
         }
     }
 
-    /// 会話の ID を、動かす前にアプリが決められるか。ほかは、CLI の出力から読む。
     pub fn names_session(self) -> bool {
         matches!(self, Cli::Claude | Cli::Pi)
     }
 
-    /// 頼む文を標準入力から読むか。ほかは、引数で渡す。
     fn reads_stdin(self) -> bool {
         matches!(self, Cli::Claude | Cli::Pi | Cli::Codex)
     }
 }
 
-/// CLI に頼む 1 回分。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub cli: Cli,
-    /// コマンドの名前か場所。
     pub program: String,
-    /// 会話の ID。新しい会話で、ID を CLI が決めるものは `None`。
     pub session: Option<String>,
-    /// 前の会話の続きか。
     pub resume: bool,
     pub prompt: String,
-    /// CLI に渡すほかのオプション（`--model sonnet` など）。
     pub options: String,
-    /// WSL の中で動かすフォルダー（Linux から見た場所）。ほかのシェルでは、起こす場所で決める。
     pub inner_dir: Option<String>,
 }
 
-/// `run_agents` で頼む作業 1 つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Job {
     pub cli: Cli,
-    /// 画面に出す名前。タスクを作るときは、そのタイトル。
     pub title: String,
     pub prompt: String,
-    /// 結果を書くタスク。なければ、`title` で新しく作る。
     pub task_id: Option<String>,
     pub dir: Option<String>,
     pub options: Option<String>,
-    /// 前の会話の続きを頼むときの、その会話の ID。
     pub session_id: Option<String>,
 }
 
 impl Job {
-    /// 1 つの作業を、`run_agent` と同じ形の引数にする。
     pub fn args(&self) -> Value {
         let mut args = serde_json::json!({"agent": self.cli.key(), "prompt": self.prompt});
         if let Some(dir) = &self.dir {
@@ -146,8 +117,6 @@ impl Job {
     }
 }
 
-/// `run_agents` の引数から、頼む作業を読む。1 つでも読めなければ、どれも始めない。
-/// agent・dir・options は、作業に書いてあればそれを、なければ全体のものを使う。
 pub fn jobs(args: &Value) -> Result<Vec<Job>, String> {
     fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
         v.get(key)
@@ -206,10 +175,6 @@ pub fn jobs(args: &Value) -> Result<Vec<Job>, String> {
     }
 }
 
-/// `run_shell` のコマンドが、エージェントの CLI を対話なしのモード（`claude -p`、`codex exec` など）で
-/// 動かすものなら、その CLI。シェルから動かすと、進み具合の一覧にも、会話の続きを開くボタンにも
-/// ならないので、画面の側が断って `run_agents` に回させる。`claude --version` のような、作業を
-/// 頼まない呼び出しは当てはまらない。
 pub fn shell_work(command: &str) -> Option<Cli> {
     command
         .split(['\n', ';', '|', '&', '(', ')', '{', '}'])
@@ -235,7 +200,6 @@ pub fn shell_work(command: &str) -> Option<Cli> {
         })
 }
 
-/// [`shell_work`] に当てはまるコマンドを断るときに、bot に返す文。
 pub fn shell_work_refusal(cli: Cli) -> String {
     format!(
         "{} には {RUN_SHELL_NAME} から頼めません。対象ごとの作業に分けて、{RUN_AGENTS} の jobs にまとめて頼んでください（agent は {}、モデルや effort の指定は options）。分けられない 1 つの作業は {RUN_AGENT} で頼んでください。",
@@ -244,9 +208,6 @@ pub fn shell_work_refusal(cli: Cli) -> String {
     )
 }
 
-/// 頼む文の最後に添える、作業を任せた bot のインストラクションと、ユーザーが決めたルール。
-/// CLI は別のプロセスで動き、bot の最初の指示を読まないので、頼む文に書いて渡す。
-/// どちらもなければ空（頼む文はそのまま）。
 pub fn brief(bot: &str, instructions: &str, rules: &str) -> String {
     let (instructions, rules) = (instructions.trim(), rules.trim());
     if instructions.is_empty() && rules.is_empty() {
@@ -267,10 +228,8 @@ pub fn brief(bot: &str, instructions: &str, rules: &str) -> String {
     text
 }
 
-/// 新しい会話の ID（UUID の版 4）。
 pub fn new_session() -> String {
     let mut b = [0u8; 16];
-    // OS の乱数が使えない PC では、そもそもアプリが動かない（TLS も使えない）
     getrandom::fill(&mut b).expect("OS の乱数を読めません");
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
@@ -285,7 +244,6 @@ pub fn new_session() -> String {
     )
 }
 
-/// 会話の ID として使える形か。ターミナルに打ち込むので、英数字と `-` `_` だけを通す。
 pub fn is_session(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
@@ -294,22 +252,17 @@ pub fn is_session(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// sh の 1 つの語にする。
 fn sh_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-/// pi の会話のファイル。pi は会話をファイルの場所で指す。
 fn pi_file(shell: &Shell, session: &str) -> String {
     match shell {
         Shell::Cmd => format!("\"%USERPROFILE%\\.malakt-mahoz\\pi\\{session}.jsonl\""),
-        // PowerShell でも sh でも、二重引用符の中の `$HOME` はホームになる
         _ => format!("\"$HOME/.malakt-mahoz/pi/{session}.jsonl\""),
     }
 }
 
-/// 対話なしで動かすコマンド。`prompt` は、頼む文を引数で渡す CLI のための書き方
-/// （画面に出すときは `None`）。
 fn line(shell: &Shell, run: &Run, prompt: Option<&str>) -> String {
     let p = &run.program;
     let session = run.session.as_deref().unwrap_or_default();
@@ -341,7 +294,6 @@ fn line(shell: &Shell, run: &Run, prompt: Option<&str>) -> String {
             if run.resume {
                 push(session);
             }
-            // `-` で、頼む文を標準入力から読む
             push("-");
         }
         Cli::Cursor => {
@@ -376,27 +328,21 @@ fn line(shell: &Shell, run: &Run, prompt: Option<&str>) -> String {
     words.join(" ")
 }
 
-/// Claude Code を対話なしで動かすときに付ける環境変数。並べて動かすと、1 つずつが更新の確認と
-/// ダウンロード（新しい版があれば数百 MB）、テレメトリとエラーの報告を始める。会話の記録は
-/// 続きを開くのに使うので、残す。
 pub const CLAUDE_QUIET: [(&str, &str); 2] = [
     ("DISABLE_AUTOUPDATER", "1"),
     ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
 ];
 
-/// 画面と確認に出すコマンド。頼む文は別に出す。
 pub fn display(shell: &Shell, run: &Run) -> String {
     line(shell, run, None)
 }
 
-/// 対話なしのコマンドを `shell` で動かす形にする。
 pub fn spec(shell: &Shell, run: &Run) -> Spec {
     let stdin = run.cli.reads_stdin();
     let mut env = vec![(ENV_PROMPT.to_owned(), run.prompt.clone())];
     let mut spec = match shell {
         Shell::PowerShell { .. } => {
             let var = format!("$env:{ENV_PROMPT}");
-            // PowerShell は、自分の標準入力を子のプログラムに渡さない。環境変数からパイプで渡す
             let command = if stdin {
                 format!("{var} | {}", line(shell, run, None))
             } else {
@@ -406,7 +352,6 @@ pub fn spec(shell: &Shell, run: &Run) -> Spec {
         }
         Shell::Wsl { .. } => {
             let var = format!("\"${ENV_PROMPT}\"");
-            // WSL は、標準入力をログインシェルを起こすのに使っている
             let command = if stdin {
                 format!("printf '%s' {var} | {}", line(shell, run, None))
             } else {
@@ -446,7 +391,6 @@ pub fn spec(shell: &Shell, run: &Run) -> Spec {
     spec
 }
 
-/// ターミナルに打ち込む、会話を対話モードで続けるコマンド。
 pub fn resume_line(
     shell: &Shell,
     cli: Cli,
@@ -467,8 +411,6 @@ pub fn resume_line(
     }
 }
 
-/// CLI が 0 以外で終わった理由を、画面と bot に出す文にする。`None` は終了コードがない終わり方。
-/// 128 より大きい終了コードは、CLI がシグナルを受けて終わったときのもの（128 + シグナルの番号）。
 pub fn exit_text(code: Option<i32>) -> String {
     let Some(code) = code else {
         return "強制終了".to_owned();
@@ -485,16 +427,12 @@ pub fn exit_text(code: Option<i32>) -> String {
     format!("終了コード {code}: {why}")
 }
 
-/// CLI の出力から読んだもの。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
-    /// CLI が決めた会話の ID。
     pub session: Option<String>,
-    /// bot に返す文。
     pub text: String,
 }
 
-/// JSON の行だけを順に読む。
 fn json_lines(stdout: &str) -> impl Iterator<Item = Value> + '_ {
     stdout
         .lines()
@@ -502,13 +440,10 @@ fn json_lines(stdout: &str) -> impl Iterator<Item = Value> + '_ {
         .filter(Value::is_object)
 }
 
-/// CLI の出力から、会話の ID と返事を取り出す。`stdout` は標準出力、`all` は標準エラーも
-/// 出た順に並べたもの。返事を取り出せなければ、出力をそのまま返す。
 pub fn outcome(cli: Cli, stdout: &str, all: &str) -> Outcome {
     let text_of = |v: &Value| v.as_str().map(str::to_owned);
     let (session, text) = match cli {
         Cli::Claude | Cli::Pi => (None, None),
-        // 最初に `session id: <ID>` の行が出る
         Cli::Codex => (
             all.lines().find_map(|line| {
                 let rest = line.trim().strip_prefix("session id:")?;
@@ -686,7 +621,6 @@ mod tests {
             bad.contains("2 件目: agent") && bad.contains("3 件目: agent"),
             "{bad}"
         );
-        // 件数に上限はない
         let many: Vec<Value> = (0..50)
             .map(|n| serde_json::json!({"title": n.to_string(), "prompt": "x", "agent": "pi"}))
             .collect();
@@ -747,8 +681,6 @@ mod tests {
             .collect()
     }
 
-    /// エージェントは裏で動かす。どのシェルでも優先度を下げ、Claude Code には更新の確認と
-    /// テレメトリを止める環境変数を付ける。会話の記録を止めるものは付けない（続きを開けなくなる）。
     #[test]
     fn agents_run_in_the_background_and_claude_stays_quiet() {
         let shells = [
@@ -774,7 +706,6 @@ mod tests {
                 assert!(!spec.display.contains("--no-session-persistence"));
             }
         }
-        // WSL の中のプロセスには Windows の優先度が届かないので、中で下げてからログインシェルを起こす
         let wsl = spec(&shells[3], &run(Cli::Claude, false));
         let script = wsl.stdin.unwrap();
         assert!(script.starts_with("renice -n 10 -p $$"), "{script}");
@@ -789,7 +720,6 @@ mod tests {
 
     #[test]
     fn the_prompt_goes_through_stdin_or_the_environment() {
-        // 標準入力から読む CLI
         for shell in [bash(), Shell::Cmd] {
             let spec = spec(&shell, &run(Cli::Claude, false));
             let line = format!("claude -p --session-id {ID} --model sonnet");
@@ -798,7 +728,6 @@ mod tests {
             assert_eq!(spec.stdin.as_deref(), Some("PR #12 を「レビュー」して"));
             assert_eq!(spec.env, quiet());
         }
-        // 引数で受け取る CLI には、環境変数から渡す
         let agy = spec(&bash(), &run(Cli::Agy, false));
         assert_eq!(
             agy.args.last().map(String::as_str),
@@ -848,7 +777,6 @@ mod tests {
         assert!(spec
             .env
             .contains(&(ENV_DIR.to_owned(), "/home/me/repo".to_owned())));
-        // 画面には、頼む文を渡す仕組みを出さない
         assert_eq!(
             spec.display,
             format!("claude -p --session-id {ID} --model sonnet")
@@ -943,7 +871,6 @@ mod tests {
         assert_eq!(opencode.session.as_deref(), Some("ses_dd58"));
         assert_eq!(opencode.text, "つて平和を");
 
-        // 読めない出力は、そのまま返す。打ち込めない ID は使わない
         let odd = outcome(Cli::Cursor, "boom\n", "boom\n");
         assert_eq!((odd.session, odd.text.as_str()), (None, "boom\n"));
         let bad = outcome(Cli::Codex, "", "session id: a;b\n");

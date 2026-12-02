@@ -1,5 +1,3 @@
-//! プロセスの間の共有（ipc）。親と子を 1 つのテストの 2 つのアプリで動かし、メモリの中の口でつなぐ。
-
 use std::collections::HashSet;
 
 use gpui_kit::{App, AppContext, Context, Entity, TestAppContext};
@@ -7,18 +5,13 @@ use malakt_mahoz::ipc::{self, Shared};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// 写しにするもの（数と名前）。
 #[derive(Default)]
 struct Counter {
     count: u32,
     name: String,
-    /// 書きかけ（知らせで届く）
     tail: String,
-    /// 後ろに足していく一覧
     items: Vec<String>,
-    /// 写しに最後に届いた一覧の中身（全部か、変わったところから後ろか）
     items_sent: Option<Value>,
-    /// 写しで、項目が届いた回数
     taken: u32,
 }
 
@@ -80,7 +73,6 @@ impl Shared for Counter {
     }
 }
 
-/// 親（a）に `counter` を共有し、子（b）をつなぐ。子の写しを返す。
 fn connect(a: &mut TestAppContext, b: &mut TestAppContext) -> (Entity<Counter>, Entity<Counter>) {
     let owner = a.update(|cx| {
         let owner = cx.new(|_| Counter {
@@ -109,7 +101,6 @@ fn a_mirror_gets_the_owner_state_and_its_changes(a: &mut TestAppContext, b: &mut
     let (owner, copy) = connect(a, b);
     assert_eq!(b.read(|cx| copy.read(cx).count), 1);
     assert_eq!(b.read(|cx| copy.read(cx).name.clone()), "て平和");
-    // 持ち主が変わると、変わった項目だけが届く
     a.update(|cx| {
         owner.update(cx, |c, cx| {
             c.count = 5;
@@ -126,7 +117,6 @@ fn a_mirror_gets_the_owner_state_and_its_changes(a: &mut TestAppContext, b: &mut
 fn the_same_state_is_not_sent_again(a: &mut TestAppContext, b: &mut TestAppContext) {
     let (owner, copy) = connect(a, b);
     let before = b.read(|cx| copy.read(cx).taken);
-    // 中身が変わらない notify では送らない。同じ回の変更はまとめて 1 回
     a.update(|cx| owner.update(cx, |_, cx| cx.notify()));
     a.update(|cx| {
         owner.update(cx, |c, cx| {
@@ -159,13 +149,11 @@ fn a_list_sends_only_what_changed_from_its_head(a: &mut TestAppContext, b: &mut 
     push(a, |items| items.push("三".into()));
     a.run_until_parked();
     b.run_until_parked();
-    // 前と同じ先頭（一、二）は送らず、足した「三」だけを送る
     assert_eq!(
         b.read(|cx| copy.read(cx).items_sent.clone()),
         Some(serde_json::json!({ "at": 2, "tail": ["三"] }))
     );
     assert_eq!(b.read(|cx| copy.read(cx).items.clone()), ["一", "二", "三"]);
-    // 途中が変わったら、そこから後ろを送る。短くなっても合う
     push(a, |items| {
         items[1] = "に".into();
         items.pop();
@@ -182,7 +170,6 @@ fn a_list_sends_only_what_changed_from_its_head(a: &mut TestAppContext, b: &mut 
 #[gpui_kit::test]
 fn marked_fields_are_sent_without_the_rest(a: &mut TestAppContext, b: &mut TestAppContext) {
     let (owner, copy) = connect(a, b);
-    // notify しない変化。知らせた項目だけを作り直して送る
     a.update(|cx| {
         owner.update(cx, |c, _| {
             c.name = "によるも".into();
@@ -198,7 +185,6 @@ fn marked_fields_are_sent_without_the_rest(a: &mut TestAppContext, b: &mut TestA
         1,
         "反する一切の憲法法令及び詔勅"
     );
-    // 次の notify で、残りも届く
     a.update(|cx| owner.update(cx, |_, cx| cx.notify()));
     a.run_until_parked();
     b.run_until_parked();
@@ -216,7 +202,6 @@ fn a_mirror_operation_runs_on_the_owner(a: &mut TestAppContext, b: &mut TestAppC
     a.run_until_parked();
     b.run_until_parked();
     assert_eq!(a.read(|cx| owner.read(cx).count), 11);
-    // 持ち主で動いた結果が、写しに戻る
     assert_eq!(b.read(|cx| copy.read(cx).count), 11);
     assert_eq!(b.read(|cx| copy.read(cx).name.clone()), "あと");
 }
@@ -246,7 +231,6 @@ fn a_mirror_made_later_gets_what_already_arrived(a: &mut TestAppContext, b: &mut
             ..Default::default()
         });
         ipc::share("thread:abc", &owner, cx);
-        // 共有している間は残す
         std::mem::forget(owner);
     });
     let ((to_child, parent_in), (to_parent, child_in)) = ipc::wire::pair();
@@ -294,7 +278,6 @@ fn the_child_hears_when_the_parent_is_gone(a: &mut TestAppContext, b: &mut TestA
         "であつてその権威は国民、の子孫のために諸国民と"
     );
     assert!(!gone.get());
-    // 親がつながりを切ると（アプリを閉じる）、子は親がいなくなったと受け取る
     a.update(ipc::close);
     a.run_until_parked();
     b.run_until_parked();

@@ -1,9 +1,3 @@
-//! 添付ファイル。
-//!
-//! 中身はデータベースの中に、内容のハッシュごとに 1 つだけ置く（同じファイルを
-//! 何度添付しても増えない）。圧縮が効くものは圧縮して置く。どの添付からも
-//! 指されなくなった中身は、その場で消える。
-
 use std::io::{Read, Write};
 
 use flate2::read::DeflateDecoder;
@@ -18,7 +12,6 @@ use crate::{Error, Result, Store};
 
 const COLUMNS: &str = "id, task_id, author_id, name, size, hash, created_at";
 
-/// 内容の SHA-256 を 16 進で返す。
 pub fn hash_of(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -26,7 +19,6 @@ pub fn hash_of(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// パスや制御文字を落として、ファイル名だけにする。
 pub fn clean_name(name: &str) -> String {
     let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let name: String = normalize_line(name)
@@ -53,7 +45,6 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Attachment> {
     })
 }
 
-/// 中身を置く。すでに同じ中身があれば何もしない。
 pub(crate) fn put_blob(conn: &Connection, hash: &str, bytes: &[u8]) -> Result<()> {
     let exists: bool = conn
         .prepare_cached("SELECT EXISTS(SELECT 1 FROM blobs WHERE hash = ?1)")?
@@ -61,7 +52,6 @@ pub(crate) fn put_blob(conn: &Connection, hash: &str, bytes: &[u8]) -> Result<()
     if exists {
         return Ok(());
     }
-    // 画像や zip のように縮まないものは、そのまま置く
     let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(bytes)?;
     let packed = encoder.finish()?;
@@ -93,7 +83,6 @@ pub(crate) fn insert(conn: &Connection, a: &Attachment) -> rusqlite::Result<usiz
 }
 
 impl Store {
-    /// ファイルを添付する。1 ファイル 10 MiB、1 つのタスクに 500 件まで。
     pub fn add_attachment(
         &mut self,
         task_id: &str,
@@ -134,7 +123,6 @@ impl Store {
         Ok(attachment)
     }
 
-    /// 古い順。
     pub fn attachments(&self, task_id: &str) -> Result<Vec<Attachment>> {
         let sql =
             format!("SELECT {COLUMNS} FROM attachments WHERE task_id = ?1 ORDER BY created_at, id");
@@ -152,13 +140,11 @@ impl Store {
             .ok_or_else(|| Error::NotFound(format!("添付 {id}")))
     }
 
-    /// 添付の中身。
     pub fn attachment_data(&self, id: &str) -> Result<Vec<u8>> {
         let attachment = self.attachment(id)?;
         self.blob(&attachment.hash)
     }
 
-    /// ハッシュで中身を読む。
     pub(crate) fn blob(&self, hash: &str) -> Result<Vec<u8>> {
         let (size, compressed, data): (i64, bool, Vec<u8>) = self
             .conn
@@ -170,7 +156,6 @@ impl Store {
             return Ok(data);
         }
         let mut out = Vec::with_capacity(size as usize);
-        // 記録より大きく膨らむデータは読まない
         DeflateDecoder::new(data.as_slice())
             .take(size as u64 + 1)
             .read_to_end(&mut out)?;
@@ -180,7 +165,6 @@ impl Store {
         Ok(out)
     }
 
-    /// 添付を消す。ほかに同じ中身の添付がなければ、中身も消える。
     pub fn delete_attachment(&mut self, id: &str) -> Result<()> {
         let n = self
             .conn
@@ -191,7 +175,6 @@ impl Store {
         Ok(())
     }
 
-    /// すべての添付（書き出し用）。
     pub(crate) fn all_attachments(&self) -> Result<Vec<Attachment>> {
         let sql = format!("SELECT {COLUMNS} FROM attachments ORDER BY id");
         let mut stmt = self.conn.prepare(&sql)?;
@@ -199,7 +182,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// 添付の中身がディスクで使っている大きさ（圧縮後、重複なし）。
     pub(crate) fn blob_bytes(&self) -> Result<u64> {
         Ok(self.conn.query_row(
             "SELECT COALESCE(SUM(LENGTH(data)), 0) FROM blobs",
@@ -229,7 +211,6 @@ mod tests {
         (s, task)
     }
 
-    /// 縮まないデータ（決まった擬似乱数）。
     fn noise(len: usize) -> Vec<u8> {
         let mut x: u32 = 0x1234_5678;
         (0..len)
@@ -275,7 +256,6 @@ mod tests {
             .unwrap();
         assert!(b.is_image());
         assert_eq!(s.attachments(&task.id).unwrap(), [a.clone(), b.clone()]);
-        // 圧縮したものも、そのまま置いたものも、同じ中身が返る
         assert_eq!(s.attachment_data(&a.id).unwrap(), text);
         assert_eq!(s.attachment_data(&b.id).unwrap(), image);
         s.delete_attachment(&a.id).unwrap();
@@ -294,7 +274,6 @@ mod tests {
         s.add_attachment(&task.id, None, "log.txt", &text).unwrap();
         let stored = s.blob_bytes().unwrap();
         assert!(stored * 20 < text.len() as u64, "{stored} / {}", text.len());
-        // 縮まないものは、そのままの大きさで置く
         let image = noise(100_000);
         s.add_attachment(&task.id, None, "photo.jpg", &image)
             .unwrap();
@@ -320,7 +299,6 @@ mod tests {
         let c = s.add_attachment(&other.id, None, "c.bin", &bytes).unwrap();
         assert_eq!(a.hash, c.hash);
         assert_eq!(s.blob_bytes().unwrap(), once);
-        // 最後の 1 つを消すまで、中身は残る
         s.delete_attachment(&a.id).unwrap();
         s.delete_attachment(&b.id).unwrap();
         assert_eq!(s.blob_bytes().unwrap(), once);
@@ -364,7 +342,6 @@ mod tests {
         ));
         s.add_attachment(&task.id, None, "ok.bin", &big[..limit])
             .unwrap();
-        // 空のファイルも添付できる
         let empty = s.add_attachment(&task.id, None, "empty.txt", b"").unwrap();
         assert_eq!(s.attachment_data(&empty.id).unwrap(), b"");
         for i in 2..MAX_ATTACHMENTS_PER_TASK {
@@ -381,7 +358,6 @@ mod tests {
         ));
     }
 
-    /// zip の中身を書き換えた zip を作る。`None` を返したファイルは落とす。
     fn rewrite(zip: &[u8], f: impl Fn(&str, Vec<u8>) -> Option<Vec<u8>>) -> Vec<u8> {
         use std::io::{Cursor, Read, Write};
         let mut input = zip::ZipArchive::new(Cursor::new(zip)).unwrap();
@@ -420,7 +396,6 @@ mod tests {
         s.add_attachment(&task.id, None, "よるもので.png", &image)
             .unwrap();
         let zip = exported(&s);
-        // 同じ中身は zip にも 1 回だけ入る
         let names: Vec<String> = {
             let z = zip::ZipArchive::new(std::io::Cursor::new(&zip)).unwrap();
             z.file_names()
@@ -440,7 +415,6 @@ mod tests {
         );
         assert_eq!(other.attachment_data(&a.id).unwrap(), text);
         assert_eq!(other.attachment_data(&b.id).unwrap(), image);
-        // もう一度取り込んでも増えない
         crate::archive::import(&mut other, std::io::Cursor::new(&zip)).unwrap();
         assert_eq!(other.attachments(&task.id).unwrap().len(), 3);
         assert_eq!(other.blob_bytes().unwrap(), s.blob_bytes().unwrap());
@@ -468,7 +442,6 @@ mod tests {
             assert!(other.task(&task.id).is_err());
             assert_eq!(other.blob_bytes().unwrap(), 0);
         }
-        // ハッシュをパスのように書き換えたものは通さない
         let hash = s.attachments(&task.id).unwrap()[0].hash.clone();
         let evil = rewrite(&zip, |name, bytes| {
             if name == "data/attachments.json" {
@@ -506,7 +479,6 @@ mod tests {
     #[test]
     fn 一割以上縮むときだけ圧縮して置く() {
         let (mut s, task) = setup();
-        // 半分は縮まない乱数、半分はその繰り返し。約半分に縮む
         let half = noise(3000);
         let mut bytes = half.clone();
         bytes.extend_from_slice(&half);
@@ -522,7 +494,6 @@ mod tests {
         let (mut s, task) = setup();
         let text = "ける代。".repeat(1000).into_bytes();
         let a = s.add_attachment(&task.id, None, "a.txt", &text).unwrap();
-        // 記録の大きさを 1 つ小さくする
         s.conn
             .execute("UPDATE blobs SET size = size - 1", [])
             .unwrap();

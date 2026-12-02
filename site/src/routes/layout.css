@@ -7,7 +7,6 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* 色はアプリのアイコン（紺・生成り・橙）から取る */
 :root {
 	--background: #ffffff;
 	--foreground: #17223b;
@@ -148,7 +147,6 @@
 	}
 }
 
-/* ライトとダークで切り替える画像 */
 .only-dark {
 	display: none;
 }
@@ -159,7 +157,6 @@
 	display: inline-block;
 }
 
-/* 文書の本文。docs/ の Markdown から作った HTML に当てる */
 .doc {
 	font-size: 0.97rem;
 	line-height: 1.9;

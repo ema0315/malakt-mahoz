@@ -1,16 +1,3 @@
-//! MCP サーバー。ターミナルの Claude Code などから、タスクを読み書きできるようにする。
-//!
-//! ```text
-//! malakt-mahoz mcp
-//! ```
-//!
-//! 標準入出力で JSON-RPC を 1 行ずつやり取りする（MCP の stdio）。ネットワークは使わない。
-//! ツールは AI bot と同じもの（[`malakt_ai::tools`]）に、`undo` と `redo` を足したもの。
-//! ロックが有効なときは、アプリがロックを解除している間だけ動く（[`malakt_core::lock::allows_outside`]）。
-//! 環境変数 [`ENV_KEY`] でアクセスキーを渡すと、キーごとに読み取りのみ・ロック中も使えるかが決まる
-//! （[`malakt_core::access`]）。キーなしの接続をどう扱うかは、アプリの設定の決まりで選ぶ。
-//! アプリが動いている間は、同じものを HTTP のポートでも開ける（[`crate::mcp_http`]）。
-
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
@@ -19,31 +6,19 @@ use malakt_core::access::{self, Denied};
 use malakt_core::Store;
 use serde_json::{json, Value};
 
-/// Claude Code などに登録するときの名前。
 pub const NAME: &str = "malakt-mahoz";
-/// アプリの中のターミナルやシェルに渡す、この実行ファイルの場所。
 pub const ENV_BIN: &str = "MALAKT_MAHOZ_BIN";
-/// データベースの場所。
 pub const ENV_DB: &str = "MALAKT_MAHOZ_DB";
-/// アクセスキー。MCP サーバーとコマンドは、ここに入っているキーでつなぐ。
 pub const ENV_KEY: &str = "MALAKT_MAHOZ_KEY";
-/// AI bot の ID。アプリの bot が起こしたコマンドやエージェントの CLI に渡す。そこから MCP サーバーや
-/// コマンドでしたことを、その bot のもの（[`malakt_core::Actor::Bot`]）にする。
 pub const ENV_BOT: &str = "MALAKT_MAHOZ_BOT";
-/// [`config_json`] の中身を書いたファイルの場所。`claude --mcp-config "$MALAKT_MAHOZ_MCP_CONFIG"` で使う。
 pub const ENV_CONFIG: &str = "MALAKT_MAHOZ_MCP_CONFIG";
 
-/// スタートアップ（OS にログインしたときにアプリを起動するか）を読むツール。
 pub const GET_AUTOSTART: &str = "get_autostart";
-/// スタートアップに登録する・外すツール。
 pub const SET_AUTOSTART: &str = "set_autostart";
 
-/// ウィンドウを最前面に表示しているかを読むツール。
 pub const GET_ON_TOP: &str = "get_on_top";
-/// ウィンドウを最前面に表示する・戻すツール。アプリが外からの変更として読んで当てる。
 pub const SET_ON_TOP: &str = "set_on_top";
 
-/// 対応している MCP の版。新しい順。
 const PROTOCOLS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
 pub const LOCKED: &str =
@@ -52,17 +27,13 @@ pub const NEEDS_KEY: &str = "malakt-mahoz にはアクセスキーが必要で�
 pub const BAD_KEY: &str =
     "アクセスキーが違うか、失効しています。アプリの設定の「アクセスキー」でキーを発行し直してください。";
 
-/// 使えない理由の文。
 pub fn denied_text(denied: &Denied) -> String {
     denied.to_string()
 }
 
-/// ツールを実行できなかった理由。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
-    /// ロック・アクセスキー（期限・時間帯・読み取りのみ）で使えない。コマンドの終了コードは 3
     Denied(String),
-    /// ツールが失敗した。コマンドの終了コードは 1
     Failed(String),
 }
 
@@ -74,8 +45,6 @@ impl Refused {
     }
 }
 
-/// 読み取りのみのキーで使えるツールか。読むだけのツールは名前が list_ か get_ で始まる。
-/// 読み取りのみのときは、ほかに SQLite の `query_only` でも書き込みを止める。
 pub fn reads(name: &str) -> bool {
     name.starts_with("list_") || name.starts_with("get_")
 }
@@ -88,7 +57,6 @@ ID は list_workspaces、list_people、list_tasks で調べてから使ってく
 ユーザーが決めた AI のルールは list_ai_rules で読めます。apply が always か chat の有効なルールに従ってください。\
 ワークスペースのルールは、そのワークスペースとサブワークスペースのタスクを扱うときに従ってください。";
 
-/// サーバーの説明。コメントの決まりは、アプリの中の AI と同じ文を渡す。
 fn instructions() -> String {
     format!("{INSTRUCTIONS_HEAD}{}", tools::COMMENT_RULE)
 }
@@ -100,15 +68,12 @@ fn unix_now() -> i64 {
         .unwrap_or(0)
 }
 
-/// 外に見せるツールの一覧（`tools/list` の形）。定義は api/data.tsp と api/mcp.tsp。
 pub fn tool_list() -> Vec<Value> {
     use malakt_ai::api::{self, Group};
     let data = api::tools()
         .iter()
-        // GitHub とシェルは、呼ぶ側（Claude Code）が自分で持っている
         .filter(|t| t.group == Group::Data && !t.in_app_only)
         .map(|t| {
-            // 外のエージェントには確認を出さない。代わりに undo で戻せる
             let description = t.description.replace(
                 "元に戻せないので、実行の前にユーザーに確認が出る。",
                 "undo で元に戻せる。",
@@ -122,10 +87,6 @@ pub fn tool_list() -> Vec<Value> {
     data.chain(own).collect()
 }
 
-/// アクセスキーとロックを確かめてから、ツールを 1 つ実行する。コマンド（`malakt-mahoz call`）と共通。
-/// `key` は、つないできたものが渡したアクセスキー。キーは呼び出しのたびに確かめるので、
-/// 失効させたり、できることを変えたりすると、動いているサーバーにもすぐ効く。
-/// 変更は 1 回の呼び出しが 1 つの段になり、`undo` で戻せる。
 pub fn call_tool(
     store: &mut Store,
     now: i64,
@@ -136,7 +97,6 @@ pub fn call_tool(
     call_tool_checked(store, now, key, name, args).map_err(Refused::text)
 }
 
-/// [`call_tool`] と同じ。使えなかったのか、ツールが失敗したのかを分けて返す。
 pub fn call_tool_checked(
     store: &mut Store,
     now: i64,
@@ -196,7 +156,6 @@ fn run_tool(store: &mut Store, name: &str, args: &Value) -> Result<String, Strin
         GET_AUTOSTART | SET_AUTOSTART => autostart(&crate::autostart::process(), name, args),
         GET_ON_TOP | SET_ON_TOP => on_top(store, name, args),
         _ => {
-            // 自分が登録されていれば、コメントの書き手にする（AI bot と同じ）
             let author = store
                 .people()
                 .map_err(core)?
@@ -216,7 +175,6 @@ fn run_tool(store: &mut Store, name: &str, args: &Value) -> Result<String, Strin
     }
 }
 
-/// 最前面の表示のツール。切り替えはデータベースに頼みを書き、動いているアプリが当てる。
 fn on_top(store: &mut Store, name: &str, args: &Value) -> Result<String, String> {
     use crate::on_top::{self, Kind};
     if name == SET_ON_TOP {
@@ -233,7 +191,6 @@ fn on_top(store: &mut Store, name: &str, args: &Value) -> Result<String, String>
     Ok(Value::Object(on_top::stored(store)?).to_string())
 }
 
-/// スタートアップのツール。データベースではなく OS の登録を読み書きする。
 fn autostart(
     launcher: &crate::autostart::Launcher,
     name: &str,
@@ -253,8 +210,6 @@ fn autostart(
     Ok(json!({"autostart": on, "available": launcher.available}).to_string())
 }
 
-/// Claude Code の `.mcp.json` や `--mcp-config` に渡す設定。
-/// `db` は、標準でない場所のデータベースを使うときだけ渡す。`key` はアクセスキー。
 pub fn config_json(exe: &Path, db: Option<&Path>, key: Option<&str>) -> Value {
     let mut server = json!({
         "type": "stdio",
@@ -274,13 +229,10 @@ pub fn config_json(exe: &Path, db: Option<&Path>, key: Option<&str>) -> Value {
     json!({"mcpServers": {NAME: server}})
 }
 
-/// [`config_json`] に、今のプロファイルを選ぶ環境変数（[`crate::profiles::export_env`]）を足したもの。
-/// アプリの外のクライアントに渡す設定は、これを使う（でないと、デフォルトのプロファイルにつながる）。
 pub fn profile_config_json(exe: &Path, db: Option<&Path>, key: Option<&str>) -> Value {
     with_env(config_json(exe, db, key), &crate::profiles::export_env())
 }
 
-/// MCP の設定のサーバーに、環境変数を足す。
 fn with_env(mut config: Value, env: &[(String, String)]) -> Value {
     let server = &mut config["mcpServers"][NAME];
     for (name, value) in env {
@@ -292,10 +244,7 @@ fn with_env(mut config: Value, env: &[(String, String)]) -> Value {
     config
 }
 
-/// アクセスキーを付けて Claude Code に登録するコマンド（どのフォルダーの claude からも使える）。
-/// `env` は、ほかに渡す環境変数（今のプロファイルを選ぶもの。[`crate::profiles::export_env`]）。
 pub fn claude_add_command(exe: &Path, key: &str, env: &[(String, String)]) -> String {
-    // 空白を含むものは、どのシェルでも通るように二重引用符で囲む
     let quote = |text: &str| {
         if text.contains(' ') {
             format!("\"{text}\"")
@@ -311,9 +260,6 @@ pub fn claude_add_command(exe: &Path, key: &str, env: &[(String, String)]) -> St
     command + &format!(" -- {exe} mcp")
 }
 
-/// アプリの中から開くシェルやターミナルに渡す環境変数。
-/// そこで動く Claude Code などが、このアプリのコマンドとデータベースを見つけられる。
-/// `config` は、[`write_config`] が書いたファイル。
 pub fn terminal_env(exe: &Path, db: &Path, config: Option<&Path>) -> Vec<(String, String)> {
     let mut env = vec![
         (ENV_BIN.to_owned(), exe.to_string_lossy().into_owned()),
@@ -325,8 +271,6 @@ pub fn terminal_env(exe: &Path, db: &Path, config: Option<&Path>) -> Vec<(String
     env
 }
 
-/// このアプリが開くシェルに渡す環境変数。実行ファイルの場所が分からなければ、何も渡さない。
-/// プロファイル（[`crate::profiles`]）も渡すので、そこからアプリを開くと同じプロファイルが開く。
 pub fn shell_env() -> Vec<(String, String)> {
     let Ok(exe) = std::env::current_exe() else {
         return Vec::new();
@@ -343,7 +287,6 @@ pub fn shell_env() -> Vec<(String, String)> {
     env
 }
 
-/// [`config_json`] をファイルに書く。中身が同じなら書かない。
 pub fn write_config(path: &Path, exe: &Path, db: Option<&Path>) -> std::io::Result<()> {
     let text = serde_json::to_string_pretty(&config_json(exe, db, None))? + "\n";
     if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
@@ -355,18 +298,14 @@ pub fn write_config(path: &Path, exe: &Path, db: Option<&Path>) -> std::io::Resu
     std::fs::write(path, text)
 }
 
-/// アプリが動いている間、ロックしておくファイル。
 pub fn running_file(db: &Path) -> PathBuf {
     let mut name = db.file_name().unwrap_or_default().to_os_string();
     name.push(".running");
     db.with_file_name(name)
 }
 
-/// アプリが動いている印。持っている間、[`running_file`] をロックする。
-/// 捨てるか、アプリのプロセスが終わる（落ちたときも）と、ロックが外れる。
 pub struct Running(#[allow(dead_code)] std::fs::File);
 
-/// アプリが動いている印を付ける。MCP サーバーが確かめている一瞬とぶつかったら、少し待ってやり直す。
 pub fn mark_running(db: &Path) -> std::io::Result<Running> {
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -385,37 +324,29 @@ pub fn mark_running(db: &Path) -> std::io::Result<Running> {
     Err(std::io::Error::other("ほかのアプリがロックしています"))
 }
 
-/// このデータベースを使うアプリが動いているか。
 pub fn app_running(db: &Path) -> bool {
     let Ok(file) = std::fs::OpenOptions::new()
         .read(true)
         .open(running_file(db))
     else {
-        // 印のファイルがなければ、アプリを起動したことがない
         return false;
     };
     match file.try_lock_shared() {
-        // ロックできたなら、アプリは持っていない
         Ok(()) => false,
         Err(std::fs::TryLockError::WouldBlock) => true,
-        // ロックを確かめられない場所では、動いているものとして扱う（サーバーを勝手に終わらせない）
         Err(std::fs::TryLockError::Error(_)) => true,
     }
 }
 
-/// MCP サーバーのプロセスの番号を書くファイルの場所。WSL の中の見張りのスクリプトが渡す
-/// （[`crate::mcp_register::WSL_COMMAND`]）。入力が閉じたら、見張りがこの番号のプロセスを止める。
 pub const ENV_PID_FILE: &str = "MALAKT_MAHOZ_PID_FILE";
 
 static PID_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// 見張りが頼んでいれば、このプロセスの番号を書く。
 pub fn note_pid() {
     let Some(file) = std::env::var_os(ENV_PID_FILE).map(PathBuf::from) else {
         return;
     };
     if let Err(error) = std::fs::write(&file, std::process::id().to_string()) {
-        // 書けなくても、サーバーは動く。見張りは止める番号がないまま、入力が閉じると終わる
         eprintln!(
             "MCP サーバーの番号を {} に書けませんでした: {error}",
             file.display()
@@ -425,12 +356,10 @@ pub fn note_pid() {
     let _ = PID_FILE.set(file);
 }
 
-/// 自分で終わるときに、書いた番号を消す。見張りが、あとで同じ番号を使い回した別のプロセスを止めないように。
 pub fn forget_pid() {
     let Some(file) = PID_FILE.get() else {
         return;
     };
-    // 見張りがもう消していれば、作り直さない
     if let Ok(open) = std::fs::OpenOptions::new()
         .write(true)
         .truncate(true)
@@ -440,8 +369,6 @@ pub fn forget_pid() {
     }
 }
 
-/// アプリが閉じられたら、この MCP サーバーのプロセスを終わらせる。入力を待っている間も見張る。
-/// 動いたままだと、実行ファイルをつかんだままになり、アプリを新しい版に入れ替えられない。
 pub fn exit_when_app_closes(db: PathBuf) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -455,16 +382,13 @@ pub fn exit_when_app_closes(db: PathBuf) {
 static RUNNING: std::sync::Mutex<Option<Running>> = std::sync::Mutex::new(None);
 static RUNNING_DB: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// アプリが動いている印を付けて、アプリを閉じるまで持っておく。
 pub fn hold_running(db: &Path) -> std::io::Result<()> {
     let running = mark_running(db)?;
     *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = Some(running);
-    // 2 回目からは同じ場所なので、そのままでよい
     let _ = RUNNING_DB.set(db.to_owned());
     Ok(())
 }
 
-/// アプリを閉じるときに呼ぶ。印を外すので、動いている MCP サーバーが終わる。印を持っていたら true。
 pub fn quitting() -> bool {
     RUNNING
         .lock()
@@ -473,18 +397,14 @@ pub fn quitting() -> bool {
         .is_some()
 }
 
-/// 新しい版に入れ替える前に呼ぶ。印を外し、MCP サーバーが終わって実行ファイルを放すまで待つ。
-/// 印を持っていたら true。入れ替えに失敗したら [`resume`] で付け直す。
 pub fn release_for_install() -> bool {
     let held = quitting();
     if held {
-        // サーバーは 0.3 秒ごとに印を見る
         std::thread::sleep(std::time::Duration::from_millis(800));
     }
     held
 }
 
-/// 外した印を付け直す。アプリを閉じずに続けるときに呼ぶ。
 pub fn resume() -> std::io::Result<()> {
     match RUNNING_DB.get() {
         Some(db) => hold_running(db),
@@ -492,8 +412,6 @@ pub fn resume() -> std::io::Result<()> {
     }
 }
 
-/// `actor` がしたことを、[`ENV_BOT`] で渡された bot のものにする。その bot がもうなければ、
-/// `actor` のまま（消した bot の名前は分からない）。
 pub fn by_bot(store: &Store, actor: malakt_core::Actor, bot: Option<&str>) -> malakt_core::Actor {
     let Some(id) = bot.map(str::trim).filter(|id| !id.is_empty()) else {
         return actor;
@@ -507,17 +425,13 @@ pub fn by_bot(store: &Store, actor: malakt_core::Actor, bot: Option<&str>) -> ma
 pub struct Server<F> {
     open: Option<F>,
     store: Option<Store>,
-    /// 起動したときに渡されたアクセスキー（[`ENV_KEY`]）。
     key: Option<String>,
     now: fn() -> i64,
-    /// つないできた相手。`initialize` で名乗った名前で、変更履歴に残す。
     actor: malakt_core::Actor,
-    /// 起動したときに渡された bot の ID（[`ENV_BOT`]）。
     bot: Option<String>,
 }
 
 impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
-    /// データベースは、最初のツールの呼び出しで開く。
     pub fn new(open: F) -> Self {
         Self {
             open: Some(open),
@@ -529,24 +443,20 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
         }
     }
 
-    /// したことを、この bot のものにする（[`ENV_BOT`]）。
     pub fn with_bot(mut self, bot: Option<String>) -> Self {
         self.bot = bot;
         self
     }
 
-    /// つなぐのに使うアクセスキー。
     pub fn with_key(mut self, key: Option<String>) -> Self {
         self.key = key;
         self
     }
 
-    /// 次の呼び出しから使うアクセスキー。HTTP では、リクエストごとに渡される。
     pub fn set_key(&mut self, key: Option<String>) {
         self.key = key;
     }
 
-    /// 時計を差し替える（テスト用）。
     pub fn with_clock(mut self, now: fn() -> i64) -> Self {
         self.now = now;
         self
@@ -581,7 +491,6 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
         call_tool(store, now, key.as_deref(), name, args)
     }
 
-    /// 受け取った 1 行に答える。通知には何も返さない。
     pub fn handle(&mut self, line: &str) -> Option<String> {
         let message: Value = match serde_json::from_str(line) {
             Ok(message) => message,
@@ -593,7 +502,6 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
                 )
             }
         };
-        // id のないものは通知（notifications/initialized など）。返事をしない
         let id = message.get("id").filter(|id| !id.is_null())?.clone();
         let method = message
             .get("method")
@@ -606,7 +514,6 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
                 if let Some(name) = params.pointer("/clientInfo/name").and_then(Value::as_str) {
                     self.actor = malakt_core::Actor::agent(name);
                 }
-                // 相手の版に対応していればその版で、していなければこちらの最新で答える
                 let asked = params.get("protocolVersion").and_then(Value::as_str);
                 let version = asked
                     .filter(|v| PROTOCOLS.contains(v))
@@ -621,7 +528,6 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
             "ping" => Ok(json!({})),
             "tools/list" => {
                 let mut list = tool_list();
-                // 有効なプラグインが足したツール。データベースを開けないときは、ツールを呼んだときに知らせる
                 if let Ok(store) = self.store() {
                     list.extend(crate::plugins::mcp_tools(store));
                 }
@@ -646,7 +552,6 @@ impl<F: FnOnce() -> malakt_core::Result<Store>> Server<F> {
         Some(reply.to_string())
     }
 
-    /// 入力が閉じるまで、1 行ずつ答える。
     pub fn serve(&mut self, input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
         let mut line = String::new();
         loop {
@@ -687,7 +592,6 @@ mod tests {
         reply
     }
 
-    /// ツールを呼んで、成功した結果の JSON を返す。
     fn tool<F: FnOnce() -> malakt_core::Result<Store>>(
         server: &mut Server<F>,
         name: &str,
@@ -724,7 +628,6 @@ mod tests {
     #[test]
     fn handshake_and_tool_list() {
         let dir = tempfile::tempdir().unwrap();
-        // 始めのやり取りでは、データベースを開かない
         let missing = dir.path().join("none").join("data.sqlite3");
         let mut s = server(&missing);
         let reply = ask(
@@ -736,14 +639,12 @@ mod tests {
         assert_eq!(reply["result"]["protocolVersion"], "2025-03-26");
         assert_eq!(reply["result"]["serverInfo"]["name"], NAME);
         assert!(reply["result"]["capabilities"]["tools"].is_object());
-        // 知らない版には、こちらの最新で答える
         let reply = ask(
             &mut s,
             "initialize",
             json!({"protocolVersion": "2099-01-01"}),
         );
         assert_eq!(reply["result"]["protocolVersion"], PROTOCOLS[0]);
-        // 通知には返事をしない
         assert_eq!(
             s.handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
             None
@@ -763,7 +664,6 @@ mod tests {
         ] {
             assert!(names.contains(&name), "{name}");
         }
-        // シェルと、リンクを取りに行くツールは出さない
         assert!(!names.contains(&tools::RUN_SHELL));
         assert!(!names.contains(&tools::GITHUB_FETCH));
         assert!(!names.contains(&tools::REPO_FETCH));
@@ -771,16 +671,13 @@ mod tests {
         for t in tools {
             assert_eq!(t["inputSchema"]["type"], "object", "{t}");
             assert!(!t["description"].as_str().unwrap().is_empty());
-            // 削除は undo で戻せるので、「元に戻せない」とは書かない
             assert!(!t["description"].as_str().unwrap().contains("元に戻せない"));
             if t["name"] == "add_comment" {
-                // 外のエージェントにも、中身のないコメントを書かせない
                 assert!(t["description"].as_str().unwrap().contains("事実だけ"));
                 assert!(instructions().contains("していないこと"));
                 assert!(instructions().contains("list_ai_rules"));
             }
         }
-        // 書き込みとして扱うツールは、どれも一覧にある
         let writes = malakt_ai::api::tools()
             .iter()
             .filter(|t| t.group == malakt_ai::api::Group::Data && t.writes);
@@ -795,8 +692,6 @@ mod tests {
         assert_eq!(broken["error"]["code"], -32700);
     }
 
-    /// AI bot が起こしたエージェントの CLI から（[`ENV_BOT`]）つないでしたことは、その bot のものになる。
-    /// どのエージェントがしたかも残る。その bot がもうなければ、エージェントのものにする。
     #[test]
     fn changes_from_a_bot_agent_are_by_the_bot() {
         let dir = tempfile::tempdir().unwrap();
@@ -834,7 +729,6 @@ mod tests {
         assert_eq!(comment.actor.badge().as_deref(), Some("h7rq2ytp"));
         drop(store);
 
-        // 空の ID と、消した bot の ID は、エージェントのものにする
         for id in ["", "zz0bq1ny"] {
             let mut s = connect(Some(id));
             tool(
@@ -849,7 +743,6 @@ mod tests {
         }
     }
 
-    /// つないできた相手の名前が、作った人・変えた人として残る。名乗らなければ「外部エージェント」。
     #[test]
     fn changes_are_by_the_connected_agent() {
         let dir = tempfile::tempdir().unwrap();
@@ -907,7 +800,6 @@ mod tests {
         assert_eq!(listed["total"], 1);
         let first = listed["tasks"][0]["id"].as_str().unwrap().to_owned();
 
-        // 作る、書き換える、コメントを書く
         let made = tool(
             &mut s,
             "create_task",
@@ -927,14 +819,11 @@ mod tests {
         let got = tool(&mut s, "get_task", json!({"id": id}));
         assert_eq!(got["status"], "in_process");
         assert_eq!(got["comments"][0]["body"], "らは平和を維持");
-        // コメントの書き手は自分
         assert!(got["comments"][0]["author_id"].is_string());
 
-        // 別の接続（アプリ）からも、すぐ見える
         let app = Store::open(&path).unwrap();
         assert_eq!(app.task(&id).unwrap().status, Status::InProcess);
 
-        // 1 回の呼び出しが 1 つの段。新しい順に戻る
         assert_eq!(tool(&mut s, "undo", json!({}))["undone"], true);
         assert!(app.comments(&id).unwrap().is_empty());
         assert_eq!(tool(&mut s, "undo", json!({}))["undone"], true);
@@ -942,13 +831,11 @@ mod tests {
         assert_eq!(tool(&mut s, "redo", json!({}))["redone"], true);
         assert_eq!(app.task(&id).unwrap().status, Status::InProcess);
 
-        // 削除も戻せる
         tool(&mut s, "delete_task", json!({"id": first}));
         assert!(app.task(&first).is_err());
         assert_eq!(tool(&mut s, "undo", json!({}))["undone"], true);
         assert_eq!(app.task(&first).unwrap().title, "信義に信頼して");
 
-        // 読むだけの呼び出しは、段を作らない
         tool(&mut s, "list_tasks", json!({}));
         for _ in 0..2 {
             assert_eq!(tool(&mut s, "undo", json!({}))["undone"], true);
@@ -956,7 +843,6 @@ mod tests {
         assert!(app.task(&id).is_err());
         assert_eq!(tool(&mut s, "undo", json!({}))["undone"], false);
 
-        // 失敗は isError で返し、サーバーは動き続ける
         let text = failure(&mut s, "get_task", json!({"id": "nope"}));
         assert!(text.contains("見つかりません"), "{text}");
         let text = failure(&mut s, "run_shell", json!({"command": "echo"}));
@@ -979,7 +865,6 @@ mod tests {
         lock::enable(&mut app).unwrap();
 
         let mut s = server(&path);
-        // アプリを開いていない、またはロックしている
         for (name, args) in [
             ("list_tasks", json!({})),
             ("list_workspaces", json!({})),
@@ -997,18 +882,14 @@ mod tests {
             1
         );
 
-        // アプリが解除すると、同じサーバーのまま読める
         lock::mark_open(&mut app, 1_000).unwrap();
         assert_eq!(tool(&mut s, "list_tasks", json!({}))["total"], 1);
-        // ロックすると、すぐ読めなくなる
         lock::mark_closed(&mut app).unwrap();
         assert_eq!(failure(&mut s, "list_tasks", json!({})), LOCKED);
-        // アプリが落ちて印が残っても、古い印では読めない
         lock::mark_open(&mut app, 1_000 - lock::OPEN_FOR - 1).unwrap();
         assert_eq!(failure(&mut s, "list_tasks", json!({})), LOCKED);
     }
 
-    /// 最前面の表示は、読むとデータベースに残した状態、変えると頼みを書く（動いているアプリが当てる）。
     #[test]
     fn on_top_is_read_and_asked() {
         let mut store = Store::open_in_memory().unwrap();
@@ -1038,7 +919,6 @@ mod tests {
         assert!(on_top(&mut store, SET_ON_TOP, &json!({"on": true, "window": "x"})).is_err());
     }
 
-    /// スタートアップのツールは、OS の登録を読み書きし、変えたあとの状態を返す。
     #[test]
     fn autostart_is_read_and_switched() {
         use std::sync::{Arc, Mutex};
@@ -1068,7 +948,6 @@ mod tests {
         );
         assert!(autostart(&launcher, SET_AUTOSTART, &json!({})).is_err());
 
-        // 登録できない OS では、読むと available が false、変えようとすると理由が返る
         let none = crate::autostart::Launcher::none();
         let text = autostart(&none, GET_AUTOSTART, &json!({})).unwrap();
         assert_eq!(
@@ -1079,7 +958,6 @@ mod tests {
             autostart(&none, SET_AUTOSTART, &json!({"enabled": true})),
             Err("この OS ではスタートアップに登録できません".into())
         );
-        // 失敗は、そのまま返す
         let broken = crate::autostart::Launcher {
             available: true,
             read: Arc::new(|| Ok(false)),
@@ -1098,7 +976,6 @@ mod tests {
         server(path).with_key(Some(key.to_owned()))
     }
 
-    /// 読み取りのみのキーでは、読むツールはどれも動き、書くツールと undo は使えない。
     #[test]
     fn a_read_only_key_reads_everything_and_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -1147,7 +1024,6 @@ mod tests {
             }
         }
         assert!(read >= 10, "{read}");
-        // 書くツールは、どれも読み取りのみで止まる
         let writes = malakt_ai::api::tools()
             .iter()
             .filter(|t| t.group == malakt_ai::api::Group::Data && t.writes);
@@ -1160,19 +1036,16 @@ mod tests {
                 .len(),
             1
         );
-        // 読み取りのみをやめると、同じサーバーのまま書ける
         let patch = malakt_core::access::KeyPatch {
             read_only: Some(false),
             ..Default::default()
         };
         app.update_access_key(&key.key.id, &patch).unwrap();
         tool(&mut s, "create_task", json!({"title": "深く自覚す"}));
-        // 失効させると、すぐ使えなくなる
         app.revoke_access_key(&key.key.id).unwrap();
         assert_eq!(failure(&mut s, "list_tasks", json!({})), BAD_KEY);
     }
 
-    /// 見本のプラグインを `root` に写す。`write` なら、書き込みの権限もある別の ID のものにする。
     fn copy_example_plugin(root: &Path, write: bool) {
         let example =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/task-markdown");
@@ -1196,8 +1069,6 @@ mod tests {
         std::fs::write(dir.join("plugin.toml"), toml).unwrap();
     }
 
-    /// 有効なプラグインが足したツールは、MCP の一覧に出て、呼ぶとプラグインが動く。
-    /// 読み取りのみの接続では、書き込みの権限がないプラグインのツールだけが使える。
     #[test]
     fn plugin_tools_are_listed_and_called() {
         use crate::plugins::{SETTING_APPROVED, SETTING_DEFAULT, SETTING_DIRS};
@@ -1234,7 +1105,6 @@ mod tests {
         }
         let key = app.issue_access_key("の公正と", true, false).unwrap();
         let mut s = keyed(&path, &key.secret);
-        // 有効にしていなければ出ない。呼ぶと無効だと知らせる
         assert!(!names(&mut s).iter().any(|n| n.contains("__")));
         let off = failure(
             &mut s,
@@ -1272,7 +1142,6 @@ mod tests {
             json!({"task_id": task.id}),
         );
         assert_eq!(result["markdown"], "## する日本\n- [ ] 深く自覚す");
-        // 設定の値はプラグインごと。もう 1 つのほうは見出しなし
         let denied = failure(
             &mut s,
             "task-markdown-w__checklist",
@@ -1287,10 +1156,8 @@ mod tests {
             json!({"task_id": task.id}),
         );
         assert_eq!(result["markdown"], "- [ ] 深く自覚す");
-        // プラグインの失敗は、そのまま返す
         let error = failure(&mut full, "task-markdown__checklist", json!({}));
         assert!(error.contains("task_id が必要です"), "{error}");
-        // ファイルが変わったら、もう一度有効にするまで動かさない
         std::fs::write(
             plugins.path().join("task-markdown/plugin.wasm"),
             b"\0asm\x01\0\0\0",
@@ -1321,7 +1188,6 @@ mod tests {
         let plain = app.issue_access_key("る一切", false, false).unwrap();
         let always = app.issue_access_key("いつでも", false, true).unwrap();
 
-        // ロック中は、ロック中も使えるキーだけが読み書きできる
         let mut s = keyed(&path, &plain.secret);
         assert_eq!(failure(&mut s, "list_tasks", json!({})), LOCKED);
         let mut s = keyed(&path, &always.secret);
@@ -1330,7 +1196,6 @@ mod tests {
         let mut s = server(&path);
         assert_eq!(failure(&mut s, "list_tasks", json!({})), LOCKED);
 
-        // キーなしの接続を使えなくすると、解除していてもキーが要る
         lock::mark_open(&mut app, 1_000).unwrap();
         tool(&mut s, "list_tasks", json!({}));
         let rule = app.keyless_rules().unwrap().remove(0);
@@ -1338,7 +1203,6 @@ mod tests {
         assert_eq!(failure(&mut s, "list_tasks", json!({})), NEEDS_KEY);
         let mut s = keyed(&path, &plain.secret);
         tool(&mut s, "list_tasks", json!({}));
-        // キーなしを読み取りのみにすると、読むだけできる
         app.add_keyless_rule(true).unwrap();
         let mut s = server(&path);
         tool(&mut s, "list_tasks", json!({}));
@@ -1347,7 +1211,6 @@ mod tests {
             text.contains("アクセスキーなしの接続は読み取りのみ"),
             "{text}"
         );
-        // 違うキーは、キーなしの扱いにかかわらず使えない
         let mut s = keyed(&path, "mmak_nope");
         assert_eq!(failure(&mut s, "list_tasks", json!({})), BAD_KEY);
     }
@@ -1355,7 +1218,6 @@ mod tests {
     #[test]
     fn serve_answers_line_by_line_and_reports_a_database_that_cannot_open() {
         let dir = tempfile::tempdir().unwrap();
-        // フォルダーはデータベースとして開けない
         let mut s = server(dir.path());
         let input = [
             r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
@@ -1382,10 +1244,6 @@ mod tests {
         }
     }
 
-    /// 印を捨てたあと、ロックが外れたと見えるまで待つ（2 秒まで）。
-    /// ほかのテストのスレッドがプロセスを起動していると、起動の途中の子プロセスがファイルを
-    /// 一瞬だけ持つ（fork から exec まで）。その間はロックが外れないので、すぐには見えないことがある。
-    /// MCP サーバーは 300 ミリ秒ごとに確かめるので、アプリでも同じように少しあとで見える。
     fn lets_go(db: &Path) -> bool {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while app_running(db) {
@@ -1402,17 +1260,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("data.sqlite3");
         assert_eq!(running_file(&db), dir.path().join("data.sqlite3.running"));
-        // アプリを起動したことがなければ、動いていない
         assert!(!app_running(&db));
         let running = mark_running(&db).unwrap();
         assert!(app_running(&db));
-        // 何度確かめても、印は付いたまま
         assert!(app_running(&db));
-        // もう 1 つのアプリは、印を付けられない
         assert!(mark_running(&db).is_err());
         drop(running);
         assert!(lets_go(&db), "そもそも国政は国民の厳粛な");
-        // 次に起動したアプリが、また印を付けられる
         let again = mark_running(&db).unwrap();
         assert!(app_running(&db));
         drop(again);
@@ -1441,7 +1295,6 @@ mod tests {
         assert_eq!(written, config);
         write_config(&file, exe, Some(db)).unwrap();
 
-        // アクセスキーは、環境変数で渡す
         let config = config_json(exe, Some(db), Some("mmak_abc"));
         let env = &config["mcpServers"][NAME]["env"];
         assert_eq!(env[ENV_DB], "/data/タスク.sqlite3");
@@ -1454,7 +1307,6 @@ mod tests {
             claude_add_command(exe, "mmak_abc", &[]),
             "claude mcp add --scope user malakt-mahoz -e MALAKT_MAHOZ_KEY=mmak_abc -- /opt/malakt-mahoz/malakt-mahoz mcp"
         );
-        // デフォルトでないプロファイルは、そのプロファイルを選ぶ環境変数も渡す
         let profile = [
             ("MALAKT_MAHOZ_DATA".to_owned(), "/home/a b/mm".to_owned()),
             ("MALAKT_MAHOZ_PROFILE".to_owned(), "01abc".to_owned()),

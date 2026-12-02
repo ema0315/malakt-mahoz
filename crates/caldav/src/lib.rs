@@ -1,17 +1,3 @@
-//! CalDAV（RFC 4791）のタスク（VTODO）との同期。
-//!
-//! サーバーのカレンダー 1 つを、アプリのワークスペース 1 つと同期する。サーバーとのやり取りは
-//! [`Server`] の向こうにあり（本物は [`http::Http`]、テストは [`memory::Memory`]）、
-//! 何を送り・受け取るかの判断（[`sync`]）はサーバーによらない。
-//!
-//! - 書き込みはまずアプリのデータベースに入り、同期のときにサーバーへ送る。つながらない間は
-//!   何も送らず、つながったときに、たまっていた変更をまとめて送る
-//! - 前の同期のときの項目（[`Item::base`]）と、アプリの今の項目、サーバーの今の項目を比べ、
-//!   変わった側の値を使う。同じ項目が両方で変わっていたら、サーバーの値にして知らせる
-//! - サーバーの ics はそのまま持ち、変えた項目の行だけを書き換えて送る（[`ical::patch`]）
-//! - アプリで消したタスクは、サーバーでは消さない。つながりを残し、サーバーから読み直しても
-//!   新しいタスクとして取り込まない
-
 pub mod backlog;
 pub mod bridge;
 pub mod clickup;
@@ -32,7 +18,6 @@ pub use ical::{Attendee, Fields};
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 
-/// サーバーにあるタスク 1 件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Object {
     pub href: String,
@@ -40,33 +25,26 @@ pub struct Object {
     pub ics: String,
 }
 
-/// 前の同期からの、カレンダーの変化。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Changes {
-    /// 変わったもの（href と ETag）と、消えたものの href。次に渡す印つき（RFC 6578）。
     Delta {
         token: String,
         changed: Vec<(String, String)>,
         removed: Vec<String>,
     },
-    /// 差分を出せないサーバーの、今あるもの全部（href と ETag）。
-    Full { all: Vec<(String, String)> },
-    /// 印なしで読み直した、今あるもの全部と次の印（初めての同期と、印が古くなったとき）。
-    /// ここにないものは、サーバーで消えたものとして扱う。
+    Full {
+        all: Vec<(String, String)>,
+    },
     Reset {
         token: String,
         all: Vec<(String, String)>,
     },
 }
 
-/// 書き込みの失敗。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteError {
-    /// ほかで先に変えられていた（412）。
     Conflict,
-    /// 書き込む権限がない（403）。
     Forbidden(String),
-    /// もうない（404）。
     Gone,
     Other(String),
 }
@@ -83,28 +61,18 @@ impl std::fmt::Display for WriteError {
     }
 }
 
-/// 新しく作ったタスクの場所。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Created {
     pub href: String,
-    /// 書いた中身の ETag。返らなければ読み直す。
     pub etag: Option<String>,
-    /// サーバーが決めた UID。`None` なら送ったまま。
     pub uid: Option<String>,
-    /// サーバーが整えた中身。`None` なら送ったまま。
     pub ics: Option<String>,
 }
 
-/// サーバー。href はサーバーが返したまま（`/dav/…` のようなパス）。
 pub trait Server {
-    /// `token` からの変化。`None` は最初から。
     fn changes(&mut self, calendar: &str, token: Option<&str>) -> Result<Changes, String>;
-    /// 中身をまとめて読む。
     fn fetch(&mut self, calendar: &str, hrefs: &[String]) -> Result<Vec<Object>, String>;
-    /// 1 件読む。なければ `None`。
     fn get(&mut self, href: &str) -> Result<Option<Object>, String>;
-    /// 書く。`etag` が `None` なら新しく作る（すでにあれば [`WriteError::Conflict`]）。
-    /// 書いた中身の ETag を返す。サーバーが中身を整え直したときは返らないことがある。
     fn put(
         &mut self,
         href: &str,
@@ -112,8 +80,6 @@ pub trait Server {
         etag: Option<&str>,
     ) -> Result<Option<String>, WriteError>;
     fn delete(&mut self, href: &str) -> Result<(), WriteError>;
-    /// 新しく作る。`href` はこのアプリが決めた場所。場所と UID をサーバーが決めるサーバー
-    /// （Notion など）は、決まったものを返す。
     fn create(&mut self, href: &str, ics: &str) -> Result<Created, WriteError> {
         Ok(Created {
             href: href.to_owned(),
@@ -122,45 +88,33 @@ pub trait Server {
             ics: None,
         })
     }
-    /// サーバーが持てない項目（Notion のデータベースにないプロパティなど）に、前の同期の値
-    /// `known` を入れる。入れないと、持てない項目をサーバーで消されたと数えてしまう。
     fn carry(&self, _href: &str, _fresh: &mut Fields, _known: &Fields) {}
 }
 
-/// 同期するカレンダー。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Calendar {
-    /// アプリが付けた id。
     pub id: String,
-    /// サーバーのコレクションの href（`/` で終わる）。
     pub href: String,
     pub name: String,
-    /// 前の同期の印。
     pub token: Option<String>,
     pub read_only: bool,
 }
 
-/// サーバーのタスクと、アプリのタスクのつながり。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub calendar: String,
     pub href: String,
-    /// アプリのタスクの id。サーバーで新しく見つけて、まだタスクを作っていないものは `None`。
     pub key: Option<String>,
     pub uid: String,
     pub etag: String,
-    /// サーバーの中身（最後に読んだ・書いたもの）。
     pub ics: String,
-    /// 前の同期で、アプリとサーバーがそろっていた項目。
     pub base: Fields,
 }
 
-/// アプリのタスク。同期するカレンダーにつないだワークスペースにあるもの。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Local {
     pub key: String,
     pub calendar: String,
-    /// サーバーで使う UID。まだ送っていないタスクは、アプリが決める。
     pub uid: String,
     pub fields: Fields,
 }
@@ -169,66 +123,46 @@ pub struct Input {
     pub calendars: Vec<Calendar>,
     pub items: Vec<Item>,
     pub locals: Vec<Local>,
-    /// つながりのあるタスクのうち、アプリにあって、つないだワークスペースの外へ移したもの。
-    /// サーバーでも消す。ここにも [`Input::locals`] にもないタスクは、アプリで消したものとして扱い、
-    /// サーバーでは消さない。
     pub moved: HashSet<String>,
-    /// 時刻を読み書きする時刻帯（この PC の時刻帯）。
     pub zone: TimeZone,
     pub now: Timestamp,
-    /// サーバーから読んだ項目を、アプリが保存する形にそろえる（文字の正規化など）。
-    /// そろえないと、保存したときの違いを変更と数えてしまう。
     pub normalize: fn(&mut Fields),
 }
 
-/// アプリのタスクに入れる、サーバーからの変更。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Update {
     pub key: String,
     pub fields: Fields,
-    /// 前の同期の項目（アプリだけの URL を残すのに使う）。
     pub base: Fields,
-    /// 同期を始めたときのアプリの項目。今と違えば、その間に変えられたので入れない。
     pub expected: Fields,
 }
 
-/// サーバーで消えたので、アプリでも消すタスク。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delete {
-    /// つながっていたカレンダー。
     pub calendar: String,
     pub key: String,
-    /// 前の同期の項目。
     pub base: Fields,
     pub expected: Fields,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Outcome {
-    /// 同期したカレンダー（失敗したものも含む）。つながりはこのカレンダーの分だけを入れ替える。
     pub calendars: Vec<String>,
-    /// 同期できたカレンダーの、次の印。
     pub tokens: Vec<(String, Option<String>)>,
-    /// つながりの全部。`key` が `None` のものは、アプリでタスクを作る。
     pub items: Vec<Item>,
     pub updates: Vec<Update>,
     pub deletes: Vec<Delete>,
-    /// 知らせること（両方で変わっていた、書き込めないので戻した、など）。
     pub notices: Vec<String>,
-    /// 失敗したこと。次の同期でやり直す。
     pub errors: Vec<String>,
 }
 
-/// 項目の名前。両方で変わっていたことを知らせるときに使う。
 fn changed_labels(base: &Fields, local: &Fields, remote: &Fields) -> (Fields, Vec<&'static str>) {
     let mut merged = remote.clone();
     let mut conflicts = Vec::new();
     macro_rules! field {
         ($name:ident, $label:expr) => {
             if local.$name == remote.$name {
-                // 同じなら、どちらでもよい
             } else if local.$name == base.$name {
-                // アプリでは変えていない。サーバーの値
             } else if remote.$name == base.$name {
                 merged.$name = local.$name.clone();
             } else {
@@ -255,9 +189,6 @@ fn changed_labels(base: &Fields, local: &Fields, remote: &Fields) -> (Fields, Ve
     (merged, conflicts)
 }
 
-/// 担当者を 1 人ずつ合わせる。足す・外すは変えた側に従い、表示名・役・完了は項目ごとに変えた側の値にする。
-/// 両方で同じ人の同じ項目を変えていたら、このアプリの値にする（担当はこのアプリで決めたものを優先する）。
-/// 一覧ごと比べると、サーバーでほかの人の表示名や完了が変わっただけで、このアプリで変えた担当が消えるため。
 fn merge_attendees(base: &[Attendee], local: &[Attendee], remote: &[Attendee]) -> Vec<Attendee> {
     let find = |list: &[Attendee], uri: &str| list.iter().find(|a| a.uri == uri).cloned();
     let mut uris: Vec<&str> = Vec::new();
@@ -269,7 +200,6 @@ fn merge_attendees(base: &[Attendee], local: &[Attendee], remote: &[Attendee]) -
     let mut out = Vec::new();
     for uri in uris {
         let (b, l, r) = (find(base, uri), find(local, uri), find(remote, uri));
-        // このアプリで足した・外した人はそのまま。変えていなければサーバーに従う
         let pick = if l.is_some() != b.is_some() {
             l.clone()
         } else {
@@ -299,13 +229,10 @@ fn merge_attendees(base: &[Attendee], local: &[Attendee], remote: &[Attendee]) -
     out
 }
 
-/// 前の同期の項目 `base` からの、アプリ `local` とサーバー `remote` の変更を合わせる。
-/// 両方で変わった項目はサーバーの値にし、その名前を返す（担当は 1 人ずつ合わせ、このアプリを優先する）。
 pub fn merge(base: &Fields, local: &Fields, remote: &Fields) -> (Fields, Vec<&'static str>) {
     changed_labels(base, local, remote)
 }
 
-/// href に使える形の UID。
 fn href_segment(uid: &str) -> String {
     let mut out = String::new();
     for b in uid.bytes() {
@@ -342,7 +269,6 @@ impl<S: Server + ?Sized> Run<'_, S> {
         }))
     }
 
-    /// 前の同期の値 `known` があるタスクを読む。サーバーが持てない項目は `known` のまま。
     fn read_known(
         &self,
         href: &str,
@@ -356,7 +282,6 @@ impl<S: Server + ?Sized> Run<'_, S> {
         }))
     }
 
-    /// 書いたあとのサーバーの中身を `item` に入れる。ETag が返らなかったら読み直す。
     fn after_write(
         &mut self,
         item: &mut Item,
@@ -380,7 +305,6 @@ impl<S: Server + ?Sized> Run<'_, S> {
         }
     }
 
-    /// 書いたあとサーバーが中身を整え直していたら（既定値を入れたなど）、それをアプリにも入れる。
     fn take_server_form(&mut self, item: &mut Item, local: &Local, sent: Fields) {
         let after = match self.read_known(&item.href, &item.ics, &sent) {
             Ok(Some((_, f))) => f,
@@ -397,7 +321,6 @@ impl<S: Server + ?Sized> Run<'_, S> {
         item.base = after;
     }
 
-    /// まだサーバーにないタスクを送る。
     fn push_new(&mut self, cal: &Calendar, local: &Local, href: Option<String>) -> Option<Item> {
         let href = href.unwrap_or_else(|| {
             let base = if cal.href.ends_with('/') {
@@ -435,8 +358,6 @@ impl<S: Server + ?Sized> Run<'_, S> {
                     }
                 }
             }
-            // 同じ名前のものがもうある（前の同期が途中で止まったなど）。サーバーのものにつなぎ、
-            // 次の同期でアプリの内容を送る
             Err(WriteError::Conflict) => match self.server.get(&href) {
                 Ok(Some(obj)) => match self.read(&obj.ics) {
                     Ok(Some((uid, remote))) => Some(Item {
@@ -474,8 +395,6 @@ impl<S: Server + ?Sized> Run<'_, S> {
         ));
     }
 
-    /// アプリとサーバーの両方にあるタスクを合わせる。サーバーに送れなかったら `false`
-    /// （つながりは前のまま残し、次の同期でやり直す）。
     fn reconcile(
         &mut self,
         cal: &Calendar,
@@ -519,7 +438,6 @@ impl<S: Server + ?Sized> Run<'_, S> {
                             break;
                         }
                         Err(WriteError::Conflict) if !retried => {
-                            // その間にサーバーで変わった。読み直して、もう一度合わせる
                             retried = true;
                             let fresh = match self.server.get(&item.href) {
                                 Ok(Some(obj)) => obj,
@@ -608,7 +526,6 @@ impl<S: Server + ?Sized> Run<'_, S> {
         };
         let (token, changed, removed): (Option<String>, Vec<(String, String)>, HashSet<String>) =
             match changes {
-                // 印なしで頼んだ差分は、今あるもの全部
                 Changes::Delta { token, changed, .. } if cal.token.is_none() => {
                     let removed = absent(&items, &changed);
                     (Some(token), changed, removed)
@@ -664,8 +581,6 @@ impl<S: Server + ?Sized> Run<'_, S> {
                         it.ics = obj.ics;
                         fresh.insert(obj.href, fields);
                     } else if !items.iter().any(|i| i.uid == uid) {
-                        // このアプリが前に送ったタスク（つなぎ直したときなど）は、そのタスクにつなぐ。
-                        // 項目はサーバーのものを前の同期の値にし、違いはこのアプリの変更として送る
                         let key = input
                             .locals
                             .iter()
@@ -683,7 +598,6 @@ impl<S: Server + ?Sized> Run<'_, S> {
                         });
                     }
                 }
-                // 予定など、タスクでないもの
                 Ok(None) => {}
                 Err(e) => self.out.errors.push(format!(
                     "「{}」のタスク {} を読めませんでした。{e}",
@@ -695,7 +609,6 @@ impl<S: Server + ?Sized> Run<'_, S> {
         let locals: HashMap<&str, &Local> =
             input.locals.iter().map(|l| (l.key.as_str(), l)).collect();
         let mut kept: Vec<Item> = Vec::new();
-        // つながりのあったタスク。サーバーで消えたものも、新しいタスクとして送り直さない
         let mut handled: HashSet<String> = HashSet::new();
         for mut item in items {
             let Some(key) = item.key.clone() else {
@@ -729,12 +642,10 @@ impl<S: Server + ?Sized> Run<'_, S> {
                 continue;
             }
             let Some(local) = here else {
-                // アプリで消した。サーバーでは消さず、つながりを残す（読み直しても取り込まない）
                 if !input.moved.contains(&key) {
                     kept.push(item);
                     continue;
                 }
-                // ほかのワークスペースへ移した
                 if cal.read_only {
                     continue;
                 }
@@ -786,7 +697,6 @@ impl<S: Server + ?Sized> Run<'_, S> {
     }
 }
 
-/// 今あるもの全部（href と ETag）にない、つながりの href。
 fn absent(items: &[Item], all: &[(String, String)]) -> HashSet<String> {
     let present: HashSet<&str> = all.iter().map(|(h, _)| h.as_str()).collect();
     items
@@ -796,7 +706,6 @@ fn absent(items: &[Item], all: &[(String, String)]) -> HashSet<String> {
         .collect()
 }
 
-/// サーバーとアプリを合わせる。サーバーへの書き込みはここで行い、アプリに入れる変更を返す。
 pub fn sync<S: Server + ?Sized>(server: &mut S, input: &Input) -> Outcome {
     let mut run = Run {
         server,
@@ -807,7 +716,6 @@ pub fn sync<S: Server + ?Sized>(server: &mut S, input: &Input) -> Outcome {
     for cal in &input.calendars {
         run.calendar(cal);
     }
-    // つないでいないカレンダーのつながりは捨てる
     run.out
 }
 

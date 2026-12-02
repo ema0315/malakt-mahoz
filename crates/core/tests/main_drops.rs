@@ -1,6 +1,3 @@
-//! push の前の確認（`.githooks/main-drops`）が、main に載せ直したときの衝突の解き方で
-//! 先にマージされた行を消したブランチを止め、ふつうの変更は止めないことを確かめる。
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -8,13 +5,10 @@ fn script() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.githooks/main-drops")
 }
 
-/// テストのためのリポジトリ。コミットの時刻を決めて作る。
 struct Repo {
     dir: tempfile::TempDir,
 }
 
-/// フックから走らせたときに git が渡す、今のリポジトリを指す環境変数。残すと、テストの git が
-/// テストのリポジトリでなく、フックを走らせたリポジトリ（ワークツリーなら共有の設定まで）を書き換える。
 const HOOK_GIT_ENV: [&str; 7] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -25,7 +19,6 @@ const HOOK_GIT_ENV: [&str; 7] = [
     "GIT_PREFIX",
 ];
 
-/// フックの中の git の環境変数を外したコマンド。
 fn clean(program: &str) -> Command {
     let mut command = Command::new(program);
     for key in HOOK_GIT_ENV {
@@ -78,7 +71,6 @@ impl Repo {
         self.git(&["commit", "-q", "-m", "c"], at);
     }
 
-    /// 確かめる。止めたら、止めた文を返す。
     fn check(&self, envs: &[(&str, &str)]) -> Option<String> {
         let out = clean("sh")
             .arg(script())
@@ -100,8 +92,6 @@ impl Repo {
 const OLD: &str = "let old_line = from_the_start();";
 const ADDED: &str = "let added_on_main = important_feature();";
 
-/// main の最初のコミット（時刻 1000）から、ブランチを書き始める（時刻 2000）。
-/// その間に、main に `ADDED` の行が入る（時刻 3000）。ブランチを main に載せ直した形を返す。
 fn branch_after_main_moved() -> Repo {
     let repo = Repo::new();
     repo.write("a.rs", &["fn a() {", "    ", OLD, "}"]);
@@ -115,7 +105,6 @@ fn branch_after_main_moved() -> Repo {
 #[test]
 fn a_branch_that_drops_a_line_main_added_after_it_started_is_stopped() {
     let repo = branch_after_main_moved();
-    // 衝突を解くときに、自分の古い形（ADDED のない形）で上書きした
     repo.write("a.rs", &["fn a() {", "    ", OLD, "}"]);
     repo.write("b.rs", &["fn b() {}"]);
     repo.commit(2000);
@@ -123,14 +112,12 @@ fn a_branch_that_drops_a_line_main_added_after_it_started_is_stopped() {
     assert!(err.contains(ADDED), "{err}");
     assert!(err.contains("a.rs"), "{err}");
     assert!(!err.contains(OLD), "{err}");
-    // わざと消したときは、印を付けて通せる
     assert_eq!(repo.check(&[("MALAKT_MAIN_DROPS", "ok")]), None);
 }
 
 #[test]
 fn dropping_lines_main_had_before_the_branch_started_is_allowed() {
     let repo = branch_after_main_moved();
-    // ブランチを書き始める前からあった行を消すのは、ふつうの変更
     repo.write("a.rs", &["fn a() {", "    ", ADDED, "}"]);
     repo.commit(2000);
     assert_eq!(repo.check(&[]), None);
@@ -139,7 +126,6 @@ fn dropping_lines_main_had_before_the_branch_started_is_allowed() {
 #[test]
 fn moving_a_line_main_added_is_allowed() {
     let repo = branch_after_main_moved();
-    // 新しい行を、同じファイルのほかの場所へ動かした（字下げも変えた）
     repo.write("a.rs", &[ADDED, "fn a() {", "    ", OLD, "}"]);
     repo.commit(2000);
     assert_eq!(repo.check(&[]), None);
@@ -148,7 +134,6 @@ fn moving_a_line_main_added_is_allowed() {
 #[test]
 fn changing_lines_added_by_main_after_the_branch_is_up_to_date_is_allowed() {
     let repo = branch_after_main_moved();
-    // main に入ったあとで書き始めたブランチなら、その行を変えるのはふつうの変更
     repo.write("a.rs", &["fn a() {", "    ", OLD, "}"]);
     repo.commit(4000);
     assert_eq!(repo.check(&[]), None);

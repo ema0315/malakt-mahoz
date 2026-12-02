@@ -1,35 +1,19 @@
-//! 印刷のダイアログの設定（Chrome の印刷と同じ項目）。設定は覚えて、次に開いたときも同じにする。
-//!
-//! - ページ: すべて・奇数ページのみ・偶数ページのみ・カスタム（`1-5, 8, 11-13`）
-//! - レイアウト: 縦・横
-//! - 用紙サイズ、1 枚あたりのページ数、余白（標準・なし・最小・カスタム）、倍率（標準・カスタム）
-//! - オプション: ヘッダーとフッター、背景のグラフィック
-//!
-//! PDF のフォントは必ず埋め込む。保存した PDF を読み直して、埋め込んでいないフォントがあれば失敗にする。
-
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-/// 設定を覚えておく場所（設定の表のキー）。
 pub const SETTING: &str = "browser.print";
 
-/// 1 枚あたりのページ数に選べる数（Chrome と同じ）。
 pub const PER_SHEET: [u8; 6] = [1, 2, 4, 6, 9, 16];
 
-/// 1 枚に何ページも並べられるか（macOS の WKWebView はできない）。
 pub const N_UP: bool = cfg!(not(target_os = "macos"));
 
-/// ヘッダーとフッター（日付・題名・URL・ページ番号）を付けられるか（WebKitGTK はできない）。
 pub const HEADER_FOOTER: bool = cfg!(not(target_os = "linux"));
 
-/// 倍率に書ける範囲（%）。
 pub const SCALE: std::ops::RangeInclusive<u16> = 10..=200;
 
-/// カスタムの余白に書ける上限（mm）。
 pub const MAX_MARGIN_MM: f32 = 100.;
 
-/// 用紙サイズ。B4・B5 は日本で使う JIS の大きさ。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Paper {
     A3,
@@ -68,7 +52,6 @@ impl Paper {
         }
     }
 
-    /// 縦に置いたときの幅と高さ（mm）。
     pub fn mm(self) -> (f32, f32) {
         match self {
             Paper::A3 => (297., 420.),
@@ -82,7 +65,6 @@ impl Paper {
         }
     }
 
-    /// GTK（PWG 5101.1）の用紙の名前。
     pub fn pwg(self) -> &'static str {
         match self {
             Paper::A3 => "iso_a3",
@@ -97,7 +79,6 @@ impl Paper {
     }
 }
 
-/// 余白の選び方。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Margins {
     #[default]
@@ -125,7 +106,6 @@ impl Margins {
     }
 }
 
-/// 上・右・下・左の余白（mm）。
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Edges {
     pub top: f32,
@@ -163,7 +143,6 @@ impl Edges {
     }
 }
 
-/// 余白の辺。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Top,
@@ -175,7 +154,6 @@ pub enum Side {
 impl Side {
     pub const ALL: [Side; 4] = [Side::Top, Side::Right, Side::Bottom, Side::Left];
 
-    /// テストで探す名前。
     pub fn key(self) -> &'static str {
         match self {
             Side::Top => "top",
@@ -195,12 +173,9 @@ impl Side {
     }
 }
 
-/// 標準の余白（Chrome の標準と同じ 約 1 cm）。
 pub const DEFAULT_MARGIN_MM: f32 = 10.;
-/// 最小の余白。
 pub const MINIMUM_MARGIN_MM: f32 = 4.;
 
-/// 印刷するページの選び方。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Pages {
     #[default]
@@ -223,25 +198,19 @@ impl Pages {
     }
 }
 
-/// 印刷の設定。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PrintSetup {
     pub paper: Paper,
     pub landscape: bool,
     pub margins: Margins,
-    /// 余白がカスタムのときの値。
     pub custom_margins: Edges,
-    /// 倍率（%）。`None` は標準（100%）。
     pub scale: Option<u16>,
     pub pages: Pages,
-    /// ページがカスタムのときの範囲（`1-5, 8, 11-13`）。
     pub ranges: String,
-    /// 1 枚あたりのページ数。
     pub per_sheet: u8,
     pub header_footer: bool,
     pub backgrounds: bool,
-    /// 詳細設定を開いている。
     pub more: bool,
 }
 
@@ -264,7 +233,6 @@ impl Default for PrintSetup {
 }
 
 impl PrintSetup {
-    /// 用紙の幅と高さ（mm）。横なら入れ替える。
     pub fn paper_mm(&self) -> (f32, f32) {
         let (w, h) = self.paper.mm();
         if self.landscape {
@@ -274,7 +242,6 @@ impl PrintSetup {
         }
     }
 
-    /// 余白（mm）。
     pub fn margins_mm(&self) -> Edges {
         match self.margins {
             Margins::Default => Edges::all(DEFAULT_MARGIN_MM),
@@ -284,12 +251,10 @@ impl PrintSetup {
         }
     }
 
-    /// 倍率（1.0 が 100%）。
     pub fn scale_factor(&self) -> f64 {
         f64::from(self.scale.unwrap_or(100)) / 100.
     }
 
-    /// 1 枚あたりのページ数。選べない数なら 1。macOS の部品は並べられないので、いつも 1。
     pub fn per_sheet(&self) -> u8 {
         if N_UP && PER_SHEET.contains(&self.per_sheet) {
             self.per_sheet
@@ -298,7 +263,6 @@ impl PrintSetup {
         }
     }
 
-    /// 保存できる設定か。できなければ、何がおかしいかを返す。
     pub fn check(&self) -> Result<(), String> {
         if self.pages == Pages::Custom {
             parse_ranges(&self.ranges)?;
@@ -329,8 +293,6 @@ impl PrintSetup {
         Ok(())
     }
 
-    /// 印刷するページ（1 から数える）。`count` はページの数。
-    /// 範囲がページの数を超えたら、何ページまであるかを書いて失敗にする。
     pub fn selected(&self, count: u32) -> Result<Vec<u32>, String> {
         let pages: Vec<u32> = match self.pages {
             Pages::All => (1..=count).collect(),
@@ -357,14 +319,11 @@ impl PrintSetup {
         Ok(pages)
     }
 
-    /// すべてのページを印刷するか。
     pub fn every_page(&self) -> bool {
         self.pages == Pages::All
     }
 }
 
-/// `1-5, 8, 11-13` のようなページの範囲を読む。`3-` は 3 ページから最後まで。
-/// 区切りは `,`・`、`・空白のどれでもよい。
 pub fn parse_ranges(text: &str) -> Result<Vec<(u32, Option<u32>)>, String> {
     if text.trim().is_empty() {
         return Err("ページの範囲を書いてください（例: 1-5, 8, 11-13）".to_owned());
@@ -378,7 +337,6 @@ pub fn parse_ranges(text: &str) -> Result<Vec<(u32, Option<u32>)>, String> {
     let normalized: String = text
         .chars()
         .map(|c| match c {
-            // 全角の数字と記号も読む
             '０'..='９' => char::from_u32(c as u32 - '０' as u32 + '0' as u32).unwrap_or(c),
             '－' | 'ー' | '〜' | '~' | '–' | '—' => '-',
             '、' | '，' => ',',
@@ -416,7 +374,6 @@ pub fn parse_ranges(text: &str) -> Result<Vec<(u32, Option<u32>)>, String> {
     Ok(ranges)
 }
 
-/// ページの番号の並びを、`1-3,5` の形にする（WebView2 の PageRanges）。
 pub fn ranges_text(pages: &[u32]) -> String {
     let mut parts = Vec::new();
     let mut i = 0;
@@ -437,16 +394,12 @@ pub fn ranges_text(pages: &[u32]) -> String {
     parts.join(",")
 }
 
-/// PDF のページの数。
 pub fn page_count(path: &Path) -> Result<u32, String> {
     let doc =
         lopdf::Document::load(path).map_err(|e| format!("{} を読めません: {e}", path.display()))?;
     Ok(doc.get_pages().len() as u32)
 }
 
-/// 保存した PDF を、設定に合わせて仕上げる。
-/// - `select` なら、選んだページだけを残す（OS の部品がページを選べないとき）
-/// - フォントを埋め込んでいるかを確かめる。埋め込んでいないフォントがあれば、ファイルを消して失敗にする
 pub fn finish(path: &Path, setup: &PrintSetup, select: bool) -> Result<(), String> {
     let result = (|| {
         let mut doc =
@@ -472,7 +425,6 @@ pub fn finish(path: &Path, setup: &PrintSetup, select: bool) -> Result<(), Strin
         Ok(())
     })();
     if let Err(failed) = &result {
-        // 中途半端な PDF は残さない
         if let Err(e) = std::fs::remove_file(path) {
             return Err(format!(
                 "{failed}（{} を消せませんでした: {e}）",
@@ -483,13 +435,10 @@ pub fn finish(path: &Path, setup: &PrintSetup, select: bool) -> Result<(), Strin
     result
 }
 
-/// ページを数えるためだけに作った PDF を消す。
-/// すぐあとで同じ場所に作り直すか、失敗にするので、消せなくても困らない
 pub fn discard(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
-/// 埋め込んでいないフォントの名前。Type3 は形を PDF の中に持つので、埋め込みと同じ。
 pub fn unembedded_fonts(doc: &lopdf::Document) -> Vec<String> {
     use lopdf::Object;
 
@@ -524,7 +473,6 @@ pub fn unembedded_fonts(doc: &lopdf::Document) -> Vec<String> {
             .unwrap_or(b"");
         let ok = match subtype {
             b"Type3" => true,
-            // CID フォントは、下にあるフォント（DescendantFonts）を見る
             b"Type0" => font
                 .get(b"DescendantFonts")
                 .ok()
@@ -536,7 +484,6 @@ pub fn unembedded_fonts(doc: &lopdf::Document) -> Vec<String> {
                             .iter()
                             .all(|f| dict_of(f).is_some_and(|d| embedded(&d)))
                 }),
-            // CIDFontType0/2 は Type0 から見る
             b"CIDFontType0" | b"CIDFontType2" => true,
             _ => embedded(font),
         };
@@ -558,7 +505,6 @@ pub fn unembedded_fonts(doc: &lopdf::Document) -> Vec<String> {
 mod tests {
     use super::*;
 
-    /// `pages` ページの PDF を書く。`embedded` でなければ、埋め込んでいない Helvetica を使う。
     fn write_pdf(path: &std::path::Path, pages: usize, embedded: bool) {
         use lopdf::{dictionary, Document, Object, Stream};
         let mut doc = Document::with_version("1.7");
@@ -632,7 +578,6 @@ mod tests {
         };
         finish(&path, &setup, true).unwrap();
         assert_eq!(page_count(&path).unwrap(), 2);
-        // ページの数を超えた範囲は失敗にして、ファイルを残さない
         write_pdf(&path, 2, true);
         let setup = PrintSetup {
             pages: Pages::Custom,

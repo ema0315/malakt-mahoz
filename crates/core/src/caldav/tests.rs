@@ -65,14 +65,12 @@ fn tasks_go_out_and_come_in() {
         "{out:?} {applied:?}"
     );
 
-    // アプリのタスクはサーバーへ
     assert_eq!(server.objects.len(), 2);
     assert!(server
         .objects
         .values()
         .any(|(_, ics)| ics.contains("SUMMARY:ために諸国民と")));
 
-    // サーバーのタスクはワークスペースへ。説明の末尾の URL は URL 欄に出る
     let t = find(&s, &w, "使しその福利は");
     assert_eq!(t.description, "れらとわれら");
     assert_eq!(
@@ -84,7 +82,6 @@ fn tasks_go_out_and_come_in() {
     );
     assert_eq!(t.due.as_deref(), Some("2026-12-05"));
     assert!(matches!(t.created_by, Actor::Sync(ref h) if h == "dav.ij8nrifm.example"));
-    // 自分の URI は自分、知らない人はこのワークスペースの担当者になる
     let people = s.people().unwrap();
     let me = people.iter().find(|p| p.is_self).unwrap();
     let epjomkef = people.iter().find(|p| p.name == "ytpzfk9s").unwrap();
@@ -93,7 +90,6 @@ fn tasks_go_out_and_come_in() {
     assert_eq!(epjomkef.workspace_ids, vec![w.id.clone()]);
     assert_eq!(t.roles_of(&epjomkef.id), Some(Roles::of(&[Role::A])));
 
-    // 何も変えなければ、何も送らない
     server.calls.clear();
     let (out, _) = sync(&mut s, &account, &mut server);
     assert!(
@@ -103,7 +99,6 @@ fn tasks_go_out_and_come_in() {
     );
     assert!(out.updates.is_empty());
 
-    // サーバーからの変更は、元に戻す相手にしない（戻るのは自分で作ったタスクだけ）
     assert!(s.undo().unwrap());
     find(&s, &w, "使しその福利は");
     let titles: Vec<String> = s
@@ -133,7 +128,6 @@ fn editing_the_description_keeps_the_server_link() {
         ics.contains("DESCRIPTION:その権威は国\\n\\nhttps://tasks.ij8nrifm.example/t/r1"),
         "{ics}"
     );
-    // このアプリだけの URL は、サーバーの URL を変えない
     assert!(ics.contains("URL:https://blog.ij8nrifm.example/p/1"));
     let t = s.task(&t.id).unwrap();
     assert_eq!(t.urls.len(), 3);
@@ -156,7 +150,6 @@ fn server_changes_and_deletes_come_in() {
     let t = s.task(&t.id).unwrap();
     assert_eq!(t.title, "使しその福利は（済）");
     assert_eq!(t.status, Status::Completed);
-    // 完了で全員の分が完了になっても、サーバーには送り返さない
     server.calls.clear();
     sync(&mut s, &account, &mut server);
     assert!(
@@ -222,7 +215,6 @@ fn deleting_a_task_leaves_the_server_alone_and_it_does_not_come_back() {
         "{:?}",
         server.calls
     );
-    // サーバーで変えられても、全部を読み直しても、つなぎ直しても、取り込まない
     server.edit(
         &format!("{CAL}r1.ics"),
         &REMOTE.replace("SUMMARY:使しその福利は", "SUMMARY:使しその福利は（沢）"),
@@ -240,7 +232,6 @@ fn deleting_a_task_leaves_the_server_alone_and_it_does_not_come_back() {
         .is_empty());
     assert_eq!(server.objects.len(), 2);
 
-    // 元に戻すと、同じサーバーのタスクのまま続く（作り直さない）
     assert!(s.undo().unwrap());
     let (out, applied) = sync(&mut s, &account, &mut server);
     assert!(
@@ -249,7 +240,6 @@ fn deleting_a_task_leaves_the_server_alone_and_it_does_not_come_back() {
     );
     assert_eq!(server.objects.len(), 2);
     s.task(&mine.id).unwrap();
-    // 戻したタスクで変えると、サーバーで変わった項目と合わせて送る
     let mut d = TaskDraft::from(&s.task(&theirs.id).unwrap());
     d.priority = 2;
     s.update_task(&theirs.id, &d).unwrap();
@@ -271,7 +261,6 @@ fn deleting_a_parent_keeps_the_child_under_it_on_the_server() {
     d.parent_id = Some(parent.id.clone());
     let child = s.create_task(Some(&w.id), &d).unwrap();
     let mut server = Memory::new();
-    // 親子は、両方を送った次の同期でつながる
     sync(&mut s, &account, &mut server);
     sync(&mut s, &account, &mut server);
     let child_ics = |server: &Memory| {
@@ -327,13 +316,11 @@ fn edits_made_during_a_sync_are_not_overwritten() {
     );
     let input = s.caldav_input(&account.id).unwrap();
     let out = malakt_caldav::sync(&mut server, &input);
-    // 同期の間に、このアプリで優先度を変えた
     let mut d = TaskDraft::from(&s.task(&t.id).unwrap());
     d.priority = 2;
     s.update_task(&t.id, &d).unwrap();
     s.apply_caldav(&account.id, &out).unwrap();
     assert_eq!(s.task(&t.id).unwrap().title, "使しその福利は");
-    // 次の同期で、両方の変更がそろう
     sync(&mut s, &account, &mut server);
     let t = s.task(&t.id).unwrap();
     assert_eq!((t.title.as_str(), t.priority), ("サーバー", 2));
@@ -378,7 +365,6 @@ fn local_people_get_stable_uris() {
         name_from_uri("mailto:hiuc3lgt@ij8nrifm.example"),
         "hiuc3lgt"
     );
-    // ID の入った URI は名前にしない
     assert_eq!(
         name_from_uri("https://id.ij8nrifm.example/users/42"),
         "名前のない担当者"
@@ -417,7 +403,6 @@ fn unlinked_calendars_keep_their_links() {
     let t = find(&s, &w2, "使しその福利は");
     assert!(!s.caldav_links(&t.id).unwrap().is_empty());
 
-    // 片方だけで同期しても、つないでいないカレンダーのつながりは残る
     s.link_caldav_calendar(&cal2.id, None).unwrap();
     sync(&mut s, &account, &mut server);
     assert!(!s.caldav_links(&t.id).unwrap().is_empty());
@@ -434,7 +419,6 @@ fn tasks_moved_away_during_a_sync_are_not_deleted() {
     let input = s.caldav_input(&account.id).unwrap();
     let out = malakt_caldav::sync(&mut server, &input);
     assert_eq!(out.deletes.len(), 1);
-    // 同期の間に、ほかのワークスペースへ移した
     let w2 = s.create_workspace(None, "ほか").unwrap();
     s.move_task(&t.id, Some(&w2.id)).unwrap();
     s.apply_caldav(&account.id, &out).unwrap();
@@ -488,7 +472,6 @@ fn assignees_changed_here_survive_other_changes_on_the_server() {
         .unwrap()
         .clone();
 
-    // このアプリで自分を外してヘイを足す。その間にサーバーでは、自分とytpzfk9sの表示名と、ytpzfk9sの分の完了が変わった
     let hey = s.create_person("動し", false).unwrap();
     let mut d = TaskDraft::from(&t);
     d.assignee_ids = vec![epjomkef.clone(), hey.id.clone()];
@@ -516,7 +499,6 @@ fn assignees_changed_here_survive_other_changes_on_the_server() {
     );
     let sent = server.ics(&href).unwrap().replace("\r\n ", "");
     assert!(!sent.contains("users/me"), "{sent}");
-    // サーバーの人の名前はサーバーのまま。このアプリだけの人は、このアプリの名前
     assert!(sent.contains("CN=Epjomkef;"), "{sent}");
     assert!(sent.contains("CN=動し"), "{sent}");
     assert!(
@@ -524,7 +506,6 @@ fn assignees_changed_here_survive_other_changes_on_the_server() {
         "{sent}"
     );
 
-    // 落ち着いたら、もう送らない
     server.calls.clear();
     sync(&mut s, &account, &mut server);
     assert!(
@@ -533,7 +514,6 @@ fn assignees_changed_here_survive_other_changes_on_the_server() {
         server.calls
     );
 
-    // サーバーで外した人は、このアプリでも外れる
     let now = server.ics(&href).unwrap().replace("\r\n ", "");
     let without_other: String = now
         .split("\r\n")
@@ -564,9 +544,7 @@ fn people_without_names_get_their_server_names() {
         v.sort();
         v
     };
-    // ID を名前にしない
     assert_eq!(names(&s, &t), vec!["名前のない担当者"; 3]);
-    // 名前のないままなら、サーバーに送り返さない
     server.calls.clear();
     sync(&mut s, &account, &mut server);
     assert!(
@@ -575,7 +553,6 @@ fn people_without_names_get_their_server_names() {
         server.calls
     );
 
-    // 開いたときは、名前のない担当者がいるタスクを次の同期で読み直す（サーバーが ETag を変えずに名前を付けることがある）
     s.fix_caldav_names(true).unwrap();
     let (etag, token): (String, Option<String>) = s
         .conn
@@ -593,7 +570,6 @@ fn people_without_names_get_their_server_names() {
         .unwrap();
     assert!(!etag.is_empty());
 
-    // 前の版が ID を名前にした人と、名前を付け直した人
     let people = s.people().unwrap();
     let id_of = |tail: &str| -> String {
         s.conn
@@ -616,7 +592,6 @@ fn people_without_names_get_their_server_names() {
     s.update_person(&qmr, "QMRTe48ZPLA", "").unwrap();
     s.update_person(&wor, "WorBefkxtz", "").unwrap();
     s.update_person(&jks, "しその権", "").unwrap();
-    // 開いたとき・同期の前に、ID の名前を決まった名前に直す（元に戻す相手にしない）
     s.fix_caldav_people_names().unwrap();
     let t = s.task(&t.id).unwrap();
     assert_eq!(
@@ -624,7 +599,6 @@ fn people_without_names_get_their_server_names() {
         vec!["しその権", "名前のない担当者", "名前のない担当者"]
     );
 
-    // サーバーから名前が届いた人はその名前に、届かない人は決まった名前に。付け直した名前は変えない
     server.edit(
         &href,
         &ics.replace(
@@ -669,7 +643,6 @@ fn synced_workspaces_and_tasks_show_where_they_sync() {
     let local = s.create_task(Some(&other.id), &draft("買い物")).unwrap();
     assert_eq!(s.sync_label_of_task(&local.id).unwrap(), None);
 
-    // 同期しているワークスペースのタスクは、まだ送っていなくても同期しているタスク
     assert!(s.synced_with(&task).unwrap().is_some());
     let fresh = s.create_task(Some(&w.id), &draft("の協")).unwrap();
     assert!(s.synced_with(&fresh).unwrap().as_deref() == Some(label));

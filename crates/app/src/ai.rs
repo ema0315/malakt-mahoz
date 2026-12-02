@@ -1,7 +1,3 @@
-//! AI bot の状態と進行。すべてのウィンドウで 1 つを共有する。描画は `ai_view` にある。
-//!
-//! API キーを保存して送信するまで、通信はしない。
-
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -29,36 +25,24 @@ use crate::db::{self, Db};
 pub mod mirror;
 pub use mirror::Cmd;
 
-/// シェルの表示に残す行数。超えたら、少したまってからまとめて前を捨てる（[`Session::push_shell`]）。
 const MAX_SHELL_LINES: usize = 4000;
-/// 自分で入力したコマンドの履歴の数。
 const MAX_HISTORY: usize = 200;
-/// 定期チェックで 1 回に見に行くリンクの数。
 const MAX_WATCH_LINKS: usize = 50;
-/// AI に渡す、リンク 1 つあたりの中身の文字数（タスクを整えるとき）。
 const MAX_WATCH_CHARS: usize = 4000;
-/// 定期チェックの間隔として選べる分数。
 pub const WATCH_MINUTES: [u32; 5] = [60, 180, 360, 720, 1440];
-/// 定期チェックの時刻になったかを見る間隔。眠っていた PC が起きたときも、すぐに気づく。
 const WATCH_TICK: std::time::Duration = std::time::Duration::from_secs(60);
-/// 最後に定期チェックを始めた時刻（UNIX 秒）を保存する設定の名前。起動し直しても間隔を数え続ける。
 const WATCH_LAST_SETTING: &str = "ai.watch.last";
 
-/// `gh` や Slack CLI で読めなかったリンクを、アプリ内ブラウザで読むか（"1" がオン）。
 const BROWSER_LINKS_SETTING: &str = "ai.links.browser";
 const SLACK_BROWSER_SETTING: &str = "ai.links.slack_browser";
-/// 定期チェックで進展を見つけたときに AI に渡す、最初の指示。
 pub const DEFAULT_WATCH_INSTRUCTION: &str = "issue とプルリクエストの進展を、関連するタスクにコメントで要約してください。\
 誰が何をしたか（自分のレビューやコメントと、ほかの人の返信・レビュー・コミット）、決まったこと、次にすることを短く書いてください。\
 未完了のタスクで、issue がクローズされていたりプルリクエストがマージされていたりしたら、タスクを完了にしてください。";
 
-/// 定期チェック（GitHub・GitLab・Bitbucket・Gitea / Forgejo・Azure DevOps の issue とプルリクエスト）の設定。
-/// 標準はオンで 24 時間ごと（API キーがなければ動かない）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Watch {
     pub enabled: bool,
     pub minutes: u32,
-    /// 変化を見つけたときに AI に渡す指示。
     pub instruction: String,
 }
 
@@ -72,11 +56,9 @@ impl Default for Watch {
     }
 }
 
-/// 定期チェックで見に行くリンク。
 #[derive(Debug, Clone, PartialEq)]
 enum Watched {
     GitHub(Link),
-    /// GitLab・Bitbucket・Gitea / Forgejo・Azure DevOps の issue・プルリクエスト・作業項目
     Forge(forge::Link),
 }
 
@@ -89,11 +71,8 @@ impl Watched {
     }
 }
 
-/// 定期チェックで見に行くリンクと、それが書かれているタスク（ID とタイトル）。
 type WatchTarget = (Watched, Vec<(String, String)>);
 
-/// 未完了のタスクに書かれている issue とプルリクエストのリンク（GitHub と、ほかの Git ホスティング）を集める
-/// （[`MAX_WATCH_LINKS`] 個まで）。数が多いときは、最近書き換えたタスクのリンクを先に見る。
 fn watch_targets(store: &malakt_core::Store) -> Result<Vec<WatchTarget>, String> {
     let filter = malakt_core::TaskFilter {
         open_only: true,
@@ -132,13 +111,9 @@ fn watch_targets(store: &malakt_core::Store) -> Result<Vec<WatchTarget>, String>
     Ok(targets)
 }
 
-/// 表示の状態（開いているか、別ウィンドウか、シェルの場所）を保存する設定の名前。
 const UI_SETTING: &str = "ai.ui";
-/// 表示の状態の形の版。
 const UI_VERSION: u64 = 2;
-/// 会話を保存する設定の名前。
 const CHAT_SETTING: &str = "ai.chat";
-/// 保存する会話の大きさ（AI に送る分）と、画面に出す行の数。
 const MAX_SAVED_CHAT_BYTES: usize = 200_000;
 const MAX_SAVED_ITEMS: usize = 200;
 
@@ -154,46 +129,31 @@ struct SavedUi {
     panes: Option<String>,
 }
 
-/// 右に置くチャットとシェルの、最初の幅と選べる範囲（拡大率を掛ける前の値）。
-/// 会話の一覧。今の会話の ID も入れる。
-/// サービスの一覧にあった、モデルの表示名（ID ごと）。
 const MODEL_NAMES_SETTING: &str = "ai.model_names";
-/// モデルごとに選んだ考える深さ。`{"claude:claude-fable-5-2": "low"}` の形。「標準」は入れない
 const EFFORTS_SETTING: &str = "ai.efforts";
-/// 前の版の、すべてのモデルで共通の考える深さ。読んだら今のモデルのものとして移す
 const LEGACY_EFFORT_SETTING: &str = "ai.effort";
 const MAX_MODEL_NAMES: usize = 300;
 const CHATS_SETTING: &str = "ai.chats";
-/// 最後に選んだ AI bot の ID。新しい会話は、この bot と話す。
 const BOT_SETTING: &str = "ai.bot";
-/// bot ごとに使う AI。`{"<bot の ID>": {"provider": "claude", "model": "…", "effort": "low"}}`。
 const BOT_AI_SETTING: &str = "ai.bot.ai";
-/// ルーティンごとに使う AI。選んでいないルーティンは入れない（その bot の AI で動く）。
 const ROUTINE_AI_SETTING: &str = "ai.routine.ai";
-/// アプリが自動で始めた AI の実行の記録。
 const RUNS_SETTING: &str = "ai.runs";
-/// 残しておく会話の数。超えたら、古いものから消す。
 pub const MAX_CHATS: usize = 30;
-/// 残しておく実行の記録の数。
 pub const MAX_RUNS: usize = 50;
 const MAX_RUN_ITEMS: usize = 30;
 const MAX_RUN_CHARS: usize = 2000;
 const MAX_TITLE_CHARS: usize = 40;
 
-/// bot の毎日の声かけで、bot に送るメッセージ。
 pub const CHECK_IN_PROMPT: &str = "毎日の声かけの時間です。今日と明日が期限のタスク、期限を過ぎたタスク、\
 進んでいないタスクをツールで読み、ユーザーに今日伝えたいことを 3 文までで書いてください。\
 タスクは変えず、したほうがよいことは「〜しましょうか」と提案してください。ユーザーが答えたら、この会話で実行します。";
 
-/// bot の毎日の声かけの会話の題。会話の中にも、送った指示の代わりにこれを出す。
 pub const CHECK_IN_TITLE: &str = "毎日の声かけ";
 
-/// bot の声かけを最後にした日（`YYYY-MM-DD`）を覚える設定の鍵。
 fn check_in_key(bot: &str) -> String {
     format!("ai.bot.check_in.{bot}")
 }
 
-/// bot を `day`（手元の日付）に変えたか。
 fn changed_on(bot: &malakt_core::bots::AiBot, day: &str) -> bool {
     chrono::DateTime::from_timestamp_millis(bot.updated_at)
         .map(|t| {
@@ -204,7 +164,6 @@ fn changed_on(bot: &malakt_core::bots::AiBot, day: &str) -> bool {
         .is_some_and(|d| d == day)
 }
 
-/// 振り分け役への指示。
 const ROUTE_PROMPT: &str = "あなたは、タスク管理アプリの AI bot の振り分け役です。\n\
 ユーザーは AI と話している途中で、AI が答え終わる前に次のメッセージを送りました。\n\
 次のメッセージが、AI が今していることを止めさせるもの（止めて、待って、それは違う、やり直して、取り消して）なら STOP、\n\
@@ -216,7 +175,6 @@ const ROUTE_PROMPT: &str = "あなたは、タスク管理アプリの AI bot �
 移す発言が直前のものでないとき（「さっき貼ったリンクは別で」）は、待っている発言の [ ] の番号を MOVE_NEW 2 のように続けて書いてください。\n\
 ほかのことは書かないでください。";
 
-/// 振り分け役の MOVE_NEW / MOVE_CONTINUE に続けて書いた、移す発言の番号。
 fn route_target(answer: &str) -> Option<u64> {
     let at = answer.find("MOVE")?;
     let digits: String = answer[at..]
@@ -227,30 +185,20 @@ fn route_target(answer: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
-/// 考え中に送られたメッセージの振り分け先。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Route {
-    /// 今していることをすぐ止めて、このメッセージを送る。
     Stop,
-    /// 答え終わってから、今の会話に送る。
     Continue,
-    /// 並列の別の会話にする。
     New,
-    /// このメッセージは送らずに、待っている発言の振り分けを直す。番号（送った順）がなければ、直前に送った発言。
     Move(Moved, Option<u64>),
 }
 
-/// 振り分けを直すときの、発言の移し先。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Moved {
-    /// 並列の別の会話。
     Parallel,
-    /// 今の会話の続き。
     Continue,
 }
 
-/// 「↑別スレッドがいいな」「さっきのは続きで」のように、直前に送った発言の振り分けを直すだけの発言なら、移し先を返す。
-/// これは振り分け役に聞かずに、すぐ移す。
 pub fn reroute(text: &str) -> Option<Moved> {
     const POINTERS: [&str; 11] = [
         "↑",
@@ -288,17 +236,14 @@ pub fn reroute(text: &str) -> Option<Moved> {
     ];
     const NOT: [&str; 6] = ["じゃな", "ではな", "でな", "はやめ", "はなし", "は無し"];
     let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    // 長い発言は、別スレッドの話が出てくる依頼かもしれないので、振り分け役に任せる
     if cleaned.chars().count() > 30 {
         return None;
     }
-    // 先の言葉のうしろ（「別スレッド」の「ッド」は飛ばす）
     let after = |at: usize, word: &str| {
         let after = &cleaned[at + word.len()..];
         after.strip_prefix("ッド").unwrap_or(after)
     };
     let denied = |at: usize, word: &str| NOT.iter().any(|not| after(at, word).starts_with(not));
-    // 「続きを書いて」は依頼なので、「続き」は「続きで」「続きにして」のように先として書いたものだけを数える
     let named = |at: usize, word: &str| {
         let after = after(at, word);
         word != "続き"
@@ -317,7 +262,6 @@ pub fn reroute(text: &str) -> Option<Moved> {
             .collect()
     };
     let (parallels, follows) = (found(&PARALLEL), found(&CONTINUE));
-    // 「続きじゃなくて別スレッドで」の「続き」のように、打ち消した先は数えない。最後に書いた先にする
     let last = |all: &[(usize, bool)]| all.iter().filter(|(_, no)| !no).map(|(at, _)| *at).max();
     let (parallel, follow) = (last(&parallels), last(&follows));
     let corrected = parallels.iter().chain(&follows).any(|(_, no)| *no);
@@ -327,14 +271,10 @@ pub fn reroute(text: &str) -> Option<Moved> {
         (None, Some(_)) => Moved::Continue,
         (None, None) => return None,
     };
-    // 「今の会話」は移し先の言葉なので、指している言葉には数えない
     let pointing = cleaned.replace("今の会話", "").replace("いまの会話", "");
-    // 前の発言を指しているか、「〜じゃなくて」と直しているものだけ
     if !(corrected || POINTERS.iter().any(|word| pointing.contains(word))) {
         return None;
     }
-    // 「さっきの別スレッドの内容を要約して」のような依頼は、振り分け役と AI に渡す。
-    // 指す言葉・先の言葉・つなぎの言葉を除いて、何も残らない発言だけを、振り分けの直しにする
     const FILLERS: [&str; 62] = [
         "じゃなくて",
         "ではなくて",
@@ -403,7 +343,6 @@ pub fn reroute(text: &str) -> Option<Moved> {
         .chars()
         .filter(|c| !"、。，．,.!！?？…〜~・「」".contains(*c))
         .collect();
-    // 長い言葉から先に除く（「別のスレ」より先に「の」を除かない）
     let mut words: Vec<&str> = PARALLEL
         .iter()
         .chain(&CONTINUE)
@@ -418,8 +357,6 @@ pub fn reroute(text: &str) -> Option<Moved> {
     rest.trim().is_empty().then_some(to)
 }
 
-/// 「ストップ」「止めて」のように、止めることだけを頼む発言か。
-/// これは振り分け役に聞かずに、すぐ止める。
 pub fn is_stop(text: &str) -> bool {
     const WORDS: [&str; 30] = [
         "ストップ",
@@ -461,14 +398,12 @@ pub fn is_stop(text: &str) -> bool {
         .filter(|c| !c.is_whitespace() && !"!！。.、,〜~…・".contains(*c))
         .collect();
     let mut rest = cleaned.trim_end_matches('ー');
-    // 「ちょっと待って」「ストップ！ストップ！」「止めてください」のように、止める言葉だけでできているか
     let mut found = false;
     while !rest.is_empty() {
         if let Some(cut) = BEFORE.iter().find_map(|head| rest.strip_prefix(head)) {
             rest = cut;
             continue;
         }
-        // 長い言葉から先に合わせる（「やめ」より「やめて」）
         let word = WORDS
             .iter()
             .filter(|word| rest.starts_with(**word))
@@ -489,10 +424,8 @@ fn coordinator_key(provider: Provider) -> String {
     format!("ai.coordinator.{}", provider.as_str())
 }
 
-/// 考え中に送られて、今の会話の続きとして待っているメッセージ。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Queued {
-    /// 送った順の番号。「↑」が指す、いちばん新しい発言を決める。
     seq: u64,
     pub text: String,
     place: String,
@@ -500,34 +433,24 @@ pub struct Queued {
     attached_workspaces: Vec<(String, SharedString)>,
     attached_comments: Vec<(String, SharedString)>,
     files: Vec<AttachedFile>,
-    /// 送ったときに会話へ出した発言の、最初の行と最後の行（`items` の位置）。添えたもの・ファイル・発言の順に出す。
-    /// bot に渡すときは、もう出さない。自動の実行の間に送った発言は会話に出さず、入力欄の上で待つので `None`。
     shown: Option<(usize, usize)>,
 }
 
 impl Queued {
-    /// 送った順の番号。順番を入れ替えるときに、どの発言かを決める。
     pub fn seq(&self) -> u64 {
         self.seq
     }
 
-    /// 送ったときに会話へ出したか。出していない発言（自動の実行の間に送ったもの）は、入力欄の上で待つ。
     pub fn in_chat(&self) -> bool {
         self.shown.is_some()
     }
 }
 
-/// 考え中に送って会話に出した発言の、bot に渡すまでの様子（[`Session::waiting_at`]）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Waiting {
-    /// 今の会話の続きか、並列の別の会話かを決めている。
     Routing,
-    /// 今の会話の続きとして、ツールの実行の合間か答え終わるのを待っている（`queued` の位置）。
     Queued(usize),
-    /// bot に渡す前に止めたので、送っていない。次のメッセージで、読んでいないことを bot に知らせる。
     Unread,
-    /// 並列の別の会話に回した。`at` はその会話（並列の会話を持つ会話の `parallel` の位置）、
-    /// `chat` は押すと開く会話の ID。`movable` なら、まだ止めて続きに戻せる。
     Parallel {
         at: usize,
         chat: String,
@@ -537,18 +460,14 @@ pub enum Waiting {
     },
 }
 
-/// 書き直して、まだ bot に送っていない発言。
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Edit {
-    /// 書き直した発言（`items` の位置）。
     ix: usize,
-    /// bot が最後に読んだ文。
     old: String,
     new: String,
 }
 
 impl Edit {
-    /// 書き直した発言のあとに添えて、bot に読み直してもらう文（チャットには出さない）。
     fn note(&self) -> String {
         format!(
             "\n\n（上は、ユーザーが前に送った発言を書き直したものです。書き直した発言を読み直して、答え直してください。前の発言をもとにした操作が、書き直した発言と合わないときは直してください。前の発言: 「{}」）",
@@ -557,22 +476,17 @@ impl Edit {
     }
 }
 
-/// 入力欄に添えたファイル。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachedFile {
-    /// 添えた順の番号。読み込みの結果を、同じものに戻すために使う。
     pub id: u64,
     pub name: SharedString,
-    /// 読み込んだ中身。読み込み中は `None`。
     pub part: Option<FilePart>,
 }
 
-/// 会話に出す、添えて送ったタスク・ワークスペース・コメント。押すと開く。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShownRef {
     pub kind: RefKind,
     pub id: String,
-    /// 送ったときのタスクの題、ワークスペースの名前、コメントの本文の頭。
     pub name: SharedString,
 }
 
@@ -601,7 +515,6 @@ impl RefKind {
     }
 }
 
-/// 会話に出す、送ったファイル。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShownFile {
     pub name: SharedString,
@@ -609,7 +522,6 @@ pub struct ShownFile {
     pub image: bool,
 }
 
-/// 送った発言の中身を、bot に知らせる言葉にする。文のない発言はファイルの名前。
 fn sent_words(item: &Item) -> Option<String> {
     match item {
         Item::User(text) => Some(text.to_string()),
@@ -624,7 +536,6 @@ fn sent_words(item: &Item) -> Option<String> {
     }
 }
 
-/// 送ったファイルを、会話に出す形にする。
 fn shown_file(part: &FilePart) -> ShownFile {
     ShownFile {
         name: part.name.clone().into(),
@@ -633,54 +544,34 @@ fn shown_file(part: &FilePart) -> ShownFile {
     }
 }
 
-/// 発言か返事に付いた、絵文字のリアクション。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reaction {
     pub emoji: SharedString,
-    /// bot が付けた（`react_to_message`）。偽ならユーザーが付けた。
     pub by_bot: bool,
 }
 
-/// bot がユーザーの発言にリアクションを付けるツール。
 const REACT_TOOL: &str = "react_to_message";
-/// 選択肢を出すツール。選択肢は返事の下にボタンで出すので、ツールの行は出さない。
 const CHOICE_TOOL: &str = "ask_choice";
-/// 選択肢を、返事の本文のすぐ後ろでないところに出そうとしたときに返す失敗。ほかのツールと同じ返事で
-/// 呼んだとき（ツールの結果と返事より先に出る）と、本文のない返事で呼んだとき（発言に答えないまま
-/// 選択肢だけが出る）。
 const CHOICE_NOT_AFTER_REPLY: &str = "ask_choice は、ユーザーの最後の発言に答える返事の本文のすぐ後ろにだけ出せます。選択肢は出していません。ほかのツールと同じ返事では呼ばず、ツールの結果を読んでから、ユーザーの発言に文で答える返事（質問には答え、作業には結果）を書き、その返事の最後に ask_choice だけを呼んでください。";
 
-/// `ix` に置く選択肢を出せるか。選択肢は、本文のある bot の返事のすぐ後ろにだけ出せる。
-/// ツールの行、ユーザーの発言、知らせのすぐ後ろには出せない（ツールの結果を読んだ返事や、
-/// 発言への答えがないまま、選択肢だけが出る）。足すときも、画面に出すときも、押せるかを決める
-/// ときも、これで確かめる。
 pub fn choices_follow_reply(items: &[Item], ix: usize) -> bool {
     ix.checked_sub(1)
         .and_then(|before| items.get(before))
         .is_some_and(|item| matches!(item, Item::Assistant(text) if !text.trim().is_empty()))
 }
 
-/// 1 回に出せる選択肢の数と、1 つの長さ。
 pub const MAX_CHOICES: usize = 4;
 const MAX_CHOICE_CHARS: usize = 40;
 
-/// リアクションを付けてから bot に知らせるまで。続けて付け外しする間は知らせない。
 const REACTION_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
-/// リアクションを知らせるときに送る文（チャットには出さない）。
 const REACTION_TURN: &str = "（ユーザーの発言ではなく、リアクションの知らせです。リアクションから、返事が足りない・違っている・分かりにくいと読めるとき（👎 🤔 ❓ 😢 など）だけ、短く答えてください。喜び・お礼・了解のリアクション（👍 ❤️ 😁 🙏 など）には、文章もリアクションも返さず、何も書かずに終えてください。）";
-/// 書き直した発言を bot に送るときに、前の発言を何文字まで添えるか。
 const MAX_EDIT_OLD_CHARS: usize = 400;
-/// 1 つの発言に、ユーザーと bot がそれぞれ付けられるリアクションの数。
 const MAX_REACTIONS: usize = 20;
-/// エージェントの出力から会話の ID を探す行数。ID は最初のほうに出る。
 const AGENT_ID_LINES: usize = 200;
 
-/// 止めたときに、会話に出す文。
 const STOPPED: &str = "中止しました。";
-/// 実行時間を付けた「中止しました・3分12秒」の、時間の前まで。
 const STOPPED_AFTER: &str = "中止しました・";
 
-/// ユーザーが止めたときに会話に出す知らせ。1 秒以上動いていたら、実行時間を付ける。
 fn stopped_notice(ms: Option<i64>) -> String {
     match ms.and_then(malakt_core::view::chat_elapsed_label) {
         Some(elapsed) => format!("{STOPPED_AFTER}{elapsed}"),
@@ -688,7 +579,6 @@ fn stopped_notice(ms: Option<i64>) -> String {
     }
 }
 
-/// 「中止しました」の知らせを、文と実行時間に分ける。ほかの知らせは `None`。
 pub fn stopped_parts(text: &str) -> Option<(&'static str, Option<&str>)> {
     if text == STOPPED {
         return Some((STOPPED, None));
@@ -696,84 +586,56 @@ pub fn stopped_parts(text: &str) -> Option<(&'static str, Option<&str>)> {
     let elapsed = text.strip_prefix(STOPPED_AFTER)?;
     Some(("中止しました", Some(elapsed)))
 }
-/// ユーザーが実行を止めたあと、次のメッセージに添えて AI に知らせる文。
 const STOPPED_NOTE: &str =
     "ユーザーが、この前の依頼の実行を途中で止めました（会話には「中止しました。」と出ています）。\
      その依頼の発言と、止めるまでに読んだ中身やツールの結果は、この会話に残っています。\
      「さっきの」「読めてた？」のように前の依頼を指す発言には、それを読んで答えてください。";
 
-/// 並列で動かしている、別の会話。
 pub struct Parallel {
     pub session: Entity<Session>,
     pub title: SharedString,
     pub done: bool,
     pub error: Option<SharedString>,
-    /// 頼んだときに開いていた会話。結果はこの会話に出す。
     origin: String,
-    /// 結果を元の会話に出した。出したものは、入力欄の上には出さない。
     pub delivered: bool,
-    /// 動かし始めた時刻と、終わった時刻。
     pub started: i64,
     pub ended: Option<i64>,
-    /// アプリが始めた会話（声かけ・ルーティン）なら、終わったときに出す通知。
     after: Option<After>,
-    /// ユーザーが送ったメッセージ。続きに移すときに使う。
     queued: Option<Queued>,
-    /// この会話に指示を送って、返事を待っている bot（`ask_bot`）。答え終わったら、ここに返事を送る。
     asking: Vec<async_channel::Sender<Asked>>,
-    /// 返事を待っている側がいなくなった（ユーザーが止めた）のを見張る。
     asking_watch: Vec<Task<()>>,
-    /// 指示を送った bot の ID（`ask_bot`）。入力欄の上の行は、この bot と話している間に出す。
     asked_by: Option<String>,
     _watch: Subscription,
 }
 
-/// ペインに置いた bot の会話。ペインごとに別の会話を持ち、同時に動く。ペインを閉じても、
-/// 答えている途中の会話は終わるまで続け、保存してから手放す。
 pub struct Guest {
     pub session: Entity<Session>,
-    /// この会話を出しているペインの数。
     views: usize,
-    /// 保存してある会話。同じなら書き込まない。
     saved: (usize, usize, String),
-    /// 写しで、同じ会話を指すほかの写し（写しが頼んだときに付けた名前のもの）。
     aliases: Vec<EntityId>,
     _watch: Subscription,
 }
 
-/// ほかの bot に送られた会話の確認を、頼んだ元の会話に出した結果。
 enum Relayed {
-    /// 元の会話で、もう許可されている（オート実行、「このチャットでは常に許可」）。
     Allowed,
-    /// 元の会話に確認を出した。
     Asked,
-    /// 元の会話は動いていない。頼まれた会話に出す。
     Here,
-    /// 元の会話が、ほかの確認を出している。
     Busy,
 }
 
-/// ほかの bot に送った指示の返事。相手の会話をユーザーが止めたら `Err`。
 type Asked = Result<ThreadResult, String>;
 
-/// 並列の会話の結果。頼んだ元の会話に出す。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadResult {
-    /// 並列の会話の ID。押すと、この会話を別ウィンドウで開く。
     pub chat: String,
     pub title: SharedString,
-    /// 並列の会話の最後の返事。
     pub reply: SharedString,
-    /// 失敗した理由。
     pub error: Option<SharedString>,
-    /// かかった時間（ミリ秒）。
     pub ms: i64,
-    /// 今の会話の bot に、もう知らせた。
     pub told: bool,
 }
 
 impl ThreadResult {
-    /// 今の会話の bot に知らせる文。
     fn note(&self) -> String {
         match &self.error {
             Some(error) => format!(
@@ -790,61 +652,45 @@ impl ThreadResult {
     }
 }
 
-/// bot に知らせる、並列の会話の結果の長さの上限。
 const MAX_RESULT_NOTE_CHARS: usize = 2000;
-/// 結果を元の会話に出したあとも、別ウィンドウで続けられるように残しておく並列の会話の数。
 const MAX_KEPT_PARALLEL: usize = 12;
 
 impl Parallel {
-    /// 動いている時間、または終わるまでにかかった時間（ミリ秒）。
     pub fn elapsed(&self, now: i64) -> i64 {
         (self.ended.unwrap_or(now) - self.started).max(0)
     }
 
-    /// 今の会話の続きに移せるか（ユーザーが送って、まだ動いているもの）。
     pub fn movable(&self) -> bool {
         !self.done && self.queued.is_some()
     }
 
-    /// 頼んだ元の会話の ID。続きに移すと、この会話の続きになる。
     pub fn origin(&self) -> &str {
         &self.origin
     }
 }
 
-/// アプリが始めた並列の会話。終わったら通知を出す。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum After {
-    /// bot の毎日の声かけ。持つのは bot の名前。読むだけのツールを使う。
     CheckIn(String),
-    /// bot のルーティン。
     Routine {
         bot: String,
         name: String,
-        /// 実行するワークスペース。
         workspace: Option<String>,
     },
-    /// bot に向けて書いたタスクのコメント。bot はコメントで答える。
     Comment(CommentCall),
 }
 
-/// bot に渡したタスクのコメント（[`malakt_core::botcall`]）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CommentCall {
-    /// bot の名前。
     pub bot: String,
     pub task: String,
-    /// タスクの題。
     pub title: String,
     pub comment: String,
-    /// 名前で呼んだか。偽なら bot のコメントのすぐあとに書いたコメントで、bot が自分あてかを決める。
     pub named: bool,
-    /// タスクのワークスペース。
     pub workspace: Option<String>,
 }
 
 impl After {
-    /// 会話の題と、会話の中で送った指示の代わりに出す文。
     fn title(&self) -> String {
         match self {
             After::CheckIn(_) => CHECK_IN_TITLE.to_owned(),
@@ -853,7 +699,6 @@ impl After {
         }
     }
 
-    /// 通知の 1 行目。`failed` は失敗したとき。
     fn notice(&self, failed: bool) -> String {
         match (self, failed) {
             (After::CheckIn(bot), false) => format!("{bot} から"),
@@ -875,10 +720,8 @@ impl After {
     }
 }
 
-/// bot のコメントのすぐあとに書かれたコメントが、その bot に向けたものでなかったときの bot の答え。
 const NOT_FOR_ME: &str = "NONE";
 
-/// bot に向けて書いたタスクのコメントを、bot に送るメッセージ。コメントとタスクは添えて渡す。
 fn comment_prompt(task: &str, thread: Option<&str>, named: bool) -> String {
     let reply = thread
         .map(|root| format!("、reply_to: {root}"))
@@ -898,7 +741,6 @@ fn comment_prompt(task: &str, thread: Option<&str>, named: bool) -> String {
     text
 }
 
-/// bot が、渡したコメントを自分あてではないと答えたか。
 fn not_for_me(reply: &str) -> bool {
     reply
         .trim()
@@ -906,7 +748,6 @@ fn not_for_me(reply: &str) -> bool {
         .eq_ignore_ascii_case(NOT_FOR_ME)
 }
 
-/// ルーティンで bot に送るメッセージ。
 fn routine_prompt(name: &str, prompt: &str) -> String {
     format!(
         "ルーティン「{name}」の時間です（アプリが時刻どおりに始めました）。ユーザーは見ていないので、\
@@ -919,21 +760,16 @@ fn chat_key(id: &str) -> String {
     format!("ai.chat.{id}")
 }
 
-/// 一覧に出す会話。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatInfo {
     pub id: String,
     pub title: SharedString,
-    /// この会話を始めたタスク。
     pub task: Option<String>,
-    /// この会話の AI bot。前の版の会話にはない（メインの bot と話したものにする）。
     pub bot: Option<String>,
     pub updated: i64,
-    /// 最後の発言の 1 行目。一覧の題の下に出す。前の版の会話にはない。
     pub preview: SharedString,
 }
 
-/// 一覧に出す、最後の発言（ユーザーか bot）の 1 行目。
 const MAX_PREVIEW_CHARS: usize = 80;
 fn chat_preview(items: &[Item]) -> SharedString {
     items
@@ -956,7 +792,6 @@ pub enum RunKind {
     Arrange,
     Track,
     Watch,
-    /// 繰り返しのタスクの回を作ったときに、AI に頼んだこと。
     Repeat,
 }
 
@@ -980,17 +815,13 @@ impl RunKind {
     }
 }
 
-/// アプリが自動で始めた AI の実行 1 回分。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
     pub id: String,
     pub kind: RunKind,
-    /// 対象のタスク（ID と題）。
     pub tasks: Vec<(String, SharedString)>,
     pub at: i64,
-    /// 失敗した理由。
     pub error: Option<SharedString>,
-    /// 失敗をもう見た。チャットの上には出さない。
     pub seen: bool,
     pub items: Vec<Item>,
 }
@@ -1124,7 +955,6 @@ pub fn item_from(v: &Value) -> Item {
                         },
                         started: job["span"][0].as_i64(),
                         ended: job["span"][1].as_i64(),
-                        // 読めない会話は、ボタンを出さない
                         run: serde_json::from_value(job["run"].clone()).ok(),
                     }
                 })
@@ -1143,7 +973,6 @@ pub fn item_from(v: &Value) -> Item {
     }
 }
 
-/// 保存した会話の中の、添えたファイルのハッシュ。会話を全部読み解かず、印だけを探す。
 fn hashes_in(text: &str) -> Vec<String> {
     const MARK: &str = "\"hash\":\"";
     text.match_indices(MARK)
@@ -1181,7 +1010,6 @@ fn saved_bounds(v: &Value) -> Option<[f32; 4]> {
     (list.len() == 4 && out[2] >= 200. && out[3] >= 200.).then_some(out)
 }
 
-/// 整えられなかった理由を、タスクの画面に出す短い言葉にする。くわしい理由はホバーで出す。
 pub fn arrange_note_label(note: &str) -> &'static str {
     if note.contains("API キー") {
         "API キーがありません"
@@ -1192,20 +1020,14 @@ pub fn arrange_note_label(note: &str) -> &'static str {
     }
 }
 
-/// 新しいタスクを AI が整えるとき、1 回で扱うタスクの数。
 const MAX_ARRANGE_TASKS: usize = 5;
-/// 新しいタスクを整えるとき、タスク 1 つで読みに行くリンクの数。
 const MAX_ARRANGE_LINKS: usize = 3;
 
-/// AI が整える前のタスク。タイトル・説明・URL の欄は、タスクそのものを読む。
 #[derive(Clone)]
 struct NewTask {
     task: std::sync::Arc<malakt_core::Task>,
     links: Vec<Fetch>,
-    /// 繰り返しの回と定時タスクで作ったもの。前の回や雛形を写しただけなので、作ったときは整えない。
     copied: bool,
-    /// 同期で入ってきたもの。ほかのサービスのものなので整えない（整えるとそのサービスにも送られ、
-    /// ルールで担当などを書き換えてしまう）。あとで同期で URL が増えても整えない。
     synced: bool,
 }
 
@@ -1217,11 +1039,9 @@ impl std::ops::Deref for NewTask {
     }
 }
 
-/// AI が中身を取りに行くリンク。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Fetch {
     GitHub(Link),
-    /// GitHub 以外の Git ホスティングと Subversion
     Forge(forge::Link),
     Slack(slack::Link),
 }
@@ -1236,7 +1056,6 @@ impl Fetch {
     }
 }
 
-/// タスクの中でリンクを探す文。タイトル、URL の欄、説明の順。
 fn link_text(task: &malakt_core::Task) -> String {
     let mut text = task.title.clone();
     for url in &task.urls {
@@ -1248,7 +1067,6 @@ fn link_text(task: &malakt_core::Task) -> String {
     text
 }
 
-/// 文章の中の、GitHub・ほかの Git ホスティング・Subversion・Slack のリンク。
 fn find_sources(text: &str) -> Vec<Fetch> {
     github::find_links(text)
         .into_iter()
@@ -1258,14 +1076,10 @@ fn find_sources(text: &str) -> Vec<Fetch> {
         .collect()
 }
 
-/// タスクごとの、書かれている GitHub と Slack のリンク。新しいタスクとリンクを見分ける元にする。
 fn task_links(store: &malakt_core::Store) -> Result<Vec<(NewTask, bool)>, String> {
-    // 変わったタスクだけを読み直した写し
     let tasks = store
         .all_tasks()
         .map_err(|e| format!("タスクを読めませんでした: {e}"))?;
-    // リンクを探すのは、変わったタスクだけ。変わっていないタスクは写しの中で同じ `Arc` のままなので、
-    // 前に見つけたものを使う
     let all = FOUND_LINKS.with_borrow_mut(|found| {
         found.round += 1;
         let round = found.round;
@@ -1280,7 +1094,6 @@ fn task_links(store: &malakt_core::Store) -> Result<Vec<(NewTask, bool)>, String
                 new_task(task.clone(), seen.1.clone())
             })
             .collect();
-        // 変わる前のタスクと消えたタスクの分は忘れる
         if found.links.len() > tasks.len() {
             found.links.retain(|_, seen| seen.2 == round);
         }
@@ -1289,7 +1102,6 @@ fn task_links(store: &malakt_core::Store) -> Result<Vec<(NewTask, bool)>, String
     Ok(all)
 }
 
-/// 整える前のタスクと、未完了かどうか。
 fn new_task(task: std::sync::Arc<malakt_core::Task>, links: Vec<Fetch>) -> (NewTask, bool) {
     let open = task.status.is_open();
     let copied = matches!(
@@ -1308,20 +1120,15 @@ fn new_task(task: std::sync::Arc<malakt_core::Task>, links: Vec<Fetch>) -> (NewT
     )
 }
 
-/// そのタスクに、まだ見ていないリンクがあるか（見たことのないタスクも）。
 fn unseen(known: &HashMap<String, Vec<String>>, task: &NewTask) -> bool {
     known
         .get(&task.id)
         .is_none_or(|seen| task.links.iter().any(|link| !seen.contains(&link.url())))
 }
 
-/// タスクごとの、見つけたリンク（[`task_links`]）。
 #[derive(Default)]
 struct FoundLinks {
-    /// 何回目の読み出しか。
     round: u64,
-    /// タスクの `Arc` の場所から、そのタスクと、見つけたリンクと、最後に使った回。タスクを持ち続けるので、
-    /// 同じ場所がほかのタスクに使い回されることはない。
     links: HashMap<usize, (std::sync::Arc<malakt_core::Task>, Vec<Fetch>, u64)>,
 }
 
@@ -1329,34 +1136,25 @@ thread_local! {
     static FOUND_LINKS: std::cell::RefCell<FoundLinks> = Default::default();
 }
 
-/// コメントが書かれてから、AI がタスクを更新し始めるまでの待ち時間。続けて書いた分をまとめる。
 pub const TRACK_DELAY: std::time::Duration = std::time::Duration::from_secs(3);
-/// コメントからタスクを更新するとき、1 回で扱うタスクの数。
 const MAX_TRACK_TASKS: usize = 5;
-/// コメントからタスクを更新するとき、タスク 1 つで AI に渡すコメントの数と文字数。
 const MAX_TRACK_COMMENTS: usize = 12;
 const MAX_TRACK_CHARS: usize = 4000;
-/// 元に戻せるように覚えておくタスクの数。
 const MAX_TRACK_UNDO: usize = 50;
 
-/// 今あるコメントをすべて「もう見た」とする目印。いちばん新しい時刻と、その時刻のコメントの ID。
 fn comment_mark(store: &malakt_core::Store) -> Option<(i64, Vec<String>)> {
     let latest = store.latest_comment_time().ok()?;
     let seen = store.comments_changed_since(latest).ok()?;
     Some((latest, seen.into_iter().map(|(id, _, _)| id).collect()))
 }
 
-/// AI がコメントから更新したタスクの、前と後。元に戻すときに使う。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tracked {
     before: malakt_core::Task,
     after: malakt_core::Task,
-    /// 何を変えたか（「25% → 60%」など）。
     pub label: SharedString,
 }
 
-/// AI が変えたところを短い言葉にする。`now` があれば、今も AI が変えた値のままの項目だけを数える。
-/// 1 つもなければ `None`。
 fn tracked_label(
     before: &malakt_core::Task,
     after: &malakt_core::Task,
@@ -1391,10 +1189,8 @@ fn tracked_label(
     (!parts.is_empty()).then(|| parts.join("・"))
 }
 
-/// コメントからの更新で、AI が `update_task` に渡せる項目。
 const TRACK_FIELDS: [&str; 6] = ["id", "percent", "status", "due", "start", "priority"];
 
-/// コメントからの更新で AI が呼べるツールか。タスクを読むことと、対象のタスクの更新だけができる。
 fn track_allows(name: &str, args: &Value, tracking: &[String]) -> bool {
     match name {
         "update_task" => args
@@ -1407,23 +1203,15 @@ fn track_allows(name: &str, args: &Value, tracking: &[String]) -> bool {
 }
 
 type Headers = [(&'static str, String)];
-/// 環境変数を読む。
 pub type EnvFn = dyn Fn(&str) -> Option<String> + Send + Sync;
-/// JSON を POST して、JSON を受け取る。返事がストリームなら、届いた返事の文を届いた分ずつ
-/// 最後の引数に渡す（[`malakt_ai::http::post_json_with`]）。
 pub type PostFn =
     dyn Fn(&str, &Headers, &Value, &dyn Fn(&str)) -> Result<Value, String> + Send + Sync;
-/// GET して、本文を受け取る。
 pub type GetFn = dyn Fn(&str, &Headers) -> Result<String, String> + Send + Sync;
-/// 手元のサーバーに GET して、状態コードと本文を受け取る。つながらなければ `Err`。短く待つ。
 pub type ProbeFn = dyn Fn(&str, &[(&str, String)]) -> Result<(u16, String), String> + Send + Sync;
 
-/// ローカル AI のサーバーの URL を保存する設定の名前。空なら手元のポートを探す。
 const LOCAL_URL_SETTING: &str = "ai.local.url";
-/// ユーザーが足した接続先（OpenAI の API と同じ形のサービス）。`[{"n":1,"name":"…","url":"…"}]`
 const CUSTOM_SETTING: &str = "ai.custom";
 
-/// 設定から、ユーザーが足した接続先を読む。
 fn customs_from(json: &str) -> Result<Vec<Provider>, String> {
     let list: Vec<Value> = serde_json::from_str(json).map_err(|e| e.to_string())?;
     Ok(list
@@ -1434,7 +1222,6 @@ fn customs_from(json: &str) -> Result<Vec<Provider>, String> {
                 number,
                 v["name"].as_str().unwrap_or_default(),
                 v["url"].as_str().unwrap_or_default(),
-                // 形を選べなかった版で足したものは、OpenAI の形
                 v["api"]
                     .as_str()
                     .and_then(Shape::parse)
@@ -1454,61 +1241,39 @@ fn customs_json(customs: &[Provider]) -> String {
         .collect();
     Value::Array(list).to_string()
 }
-/// ツールを使えないモデルに、最初の指示に添えること。
 const NO_TOOLS_NOTE: &str = "\n\nこのモデルではツールを使えません。アプリの操作を頼まれたら、ユーザーが画面で操作する手順を短く伝えてください。";
 
-/// ワークスペースのアイコンを選ぶときの、AI への指示。
 const ICON_PROMPT: &str = "ワークスペース（タスクをまとめるフォルダ）の名前を受け取り、その名前に合うアイコンを探すための英単語を答えます。\n\
 - 具体的な物や生き物を表す、小文字の英語の名詞を 5 つまで、合う順にコンマで区切って書く（例: cat, plane, book, wrench, house）。\n\
 - 英単語のほかには何も書かない。";
 
-/// 定期チェックで、GitHub のリンクから進展を読むコマンドを作る。
 pub type ProgressFn = dyn Fn(&Link) -> Vec<Spec> + Send + Sync;
 
-/// GitHub 以外の Git ホスティングと Subversion のリンクから、取りに行くコマンドを作る
-/// （[`forge::Link::commands`]。2 つめの引数は tea のログインの名前）。
 pub type ForgeFn = dyn Fn(&forge::Link, Option<&str>) -> Vec<Spec> + Send + Sync;
 
-/// 読む前に要るログインを調べるコマンドを作る（[`forge::Link::login_command`]）。
 pub type ForgeLoginFn = dyn Fn(&forge::Link) -> Option<Spec> + Send + Sync;
 
-/// Slack のリンクから、取りに行くコマンドを作る。
 pub type SlackFn = dyn Fn(&slack::Link) -> Vec<Spec> + Send + Sync;
 
-/// 外とのやり取り。テストでは差し替える。
 #[derive(Clone)]
 pub struct AiConfig {
     pub keys: Arc<dyn KeyStore>,
     pub env: Arc<EnvFn>,
     pub post: Arc<PostFn>,
     pub get: Arc<GetFn>,
-    /// ローカル AI のサーバーを探す・モデルの一覧を読む。
     pub probe: Arc<ProbeFn>,
-    /// フォームの POST（ChatGPT のサインインのトークン）。
     pub form: Arc<chatgpt::FormFn>,
-    /// GitHub のリンクを取りに行くコマンド。
     pub gh: Arc<dyn Fn(&Link) -> Spec + Send + Sync>,
-    /// GitHub 以外の Git ホスティングと Subversion のリンクを取りに行くコマンド。
     pub forge: Arc<ForgeFn>,
-    /// [`AiConfig::forge`] の前に、要るログイン（tea のログイン、git の認証情報）を調べるコマンド。
-    /// 出力はシェルの画面に出さない。
     pub forge_login: Arc<ForgeLoginFn>,
-    /// Slack のリンクを取りに行くコマンド。前のものが起動できなければ、次のものを試す。
     pub slack: Arc<SlackFn>,
-    /// Slack CLI がリンク 1 つを読むのを待つ長さ。過ぎたら止めて、読めなかったものにする。
     pub slack_wait: std::time::Duration,
-    /// `gh` にログインしているアカウントを調べるコマンド（引数は、GitHub に通信してよいか）。
     pub whoami: Arc<dyn Fn(bool) -> Vec<Spec> + Send + Sync>,
-    /// 定期チェックで、issue とプルリクエストの進展を読むコマンド（[`malakt_ai::watch::commands`]）。
     pub gh_progress: Arc<ProgressFn>,
-    /// 定期チェックで、GitHub 以外の Git ホスティングの issue とプルリクエストの今の様子を読むコマンド
-    /// （[`forge::Link::watch_commands`]。2 つめの引数は tea のログインの名前）。
     pub forge_progress: Arc<ForgeFn>,
-    /// チャットに添えたファイルの中身を置く場所。
     pub files: PathBuf,
 }
 
-/// チャットに添えたファイルを置く場所。データベースの隣。
 pub fn files_dir() -> PathBuf {
     let db = crate::database_path();
     db.parent()
@@ -1538,26 +1303,19 @@ impl Default for AiConfig {
     }
 }
 
-/// `gh` にログインしている、ユーザーの GitHub のアカウント。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GithubAccount {
-    /// まだ調べていない
     Unknown,
     Login(SharedString),
-    /// `gh` がないか、ログインしていない
     Missing,
 }
 
-/// `gh` の返事を待つ長さ。過ぎたら止める。
 const WHOAMI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// Slack CLI がリンク 1 つを読むのを待つ長さ（[`AiConfig::slack_wait`]）。
 const SLACK_CLI_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// Slack CLI を使えなかったあと、もう一度 CLI から試すまでの長さ。
 const SLACK_CLI_RETRY: std::time::Duration = std::time::Duration::from_secs(600);
 
-/// Slack が返す理由のうち、CLI のログインがないもの。リンクを変えても同じ理由で読めない。
 const SLACK_AUTH_ERRORS: &[&str] = &[
     "not_authed",
     "invalid_auth",
@@ -1566,19 +1324,15 @@ const SLACK_AUTH_ERRORS: &[&str] = &[
     "account_inactive",
 ];
 
-/// コマンドを順に試して、最初に読めたアカウントの名前を返す。シェルの画面には出さない。
 fn read_login(specs: &[Spec]) -> Option<String> {
     specs
         .iter()
         .find_map(|spec| quiet_stdout(spec).and_then(|out| github::parse_login(&out)))
 }
 
-/// コマンドを 1 つ実行し、終了コード 0 で終わったら標準出力を返す。シェルの画面には出さない
-/// （認証情報を読むコマンドにも使う）。起動できない・失敗した・[`WHOAMI_TIMEOUT`] で終わらないときは `None`。
 fn quiet_stdout(spec: &Spec) -> Option<String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = shell::spawn(spec, move |event| {
-        // 待つのをやめたあとの出力は、送れなくてよい
         let _ = tx.send(event);
     })
     .ok()?;
@@ -1594,7 +1348,6 @@ fn quiet_stdout(spec: &Spec) -> Option<String> {
             Ok(shell::Event::Exit(Some(0))) => return Some(stdout),
             Ok(shell::Event::Exit(_)) => return None,
             Err(_) => {
-                // 止められなくても、このコマンドの結果は使わない
                 let _ = handle.kill();
                 return None;
             }
@@ -1602,7 +1355,6 @@ fn quiet_stdout(spec: &Spec) -> Option<String> {
     }
 }
 
-/// チャットの外の画面が会話から読むもの（[`Session::outside`]）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outside {
     busy: bool,
@@ -1619,10 +1371,8 @@ pub struct Outside {
     widths: (f32, f32),
 }
 
-/// 選んでいるサービスの API キーの状態。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeyState {
-    /// まだ調べていない
     Unknown,
     Missing,
     Present {
@@ -1632,14 +1382,11 @@ pub enum KeyState {
     Failed(SharedString),
 }
 
-/// ChatGPT のアカウントでのサインインの途中か。
 #[derive(Debug, Clone, Default)]
 pub enum ChatGptSignIn {
     #[default]
     Idle,
-    /// ブラウザでのサインインを待っている。立てると待つのをやめる
     Waiting(Arc<std::sync::atomic::AtomicBool>),
-    /// サインアウトしている（ChatGPT の側でトークンを無効にしている）
     SigningOut,
 }
 
@@ -1648,37 +1395,27 @@ pub enum ToolState {
     Running,
     Done,
     Failed(SharedString),
-    /// ユーザーが許可しなかった
     Denied,
 }
 
-/// チャットに出す 1 つ分。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Item {
     User(SharedString),
-    /// ユーザーが添えたタスクとワークスペース。すぐ後ろの発言と一緒に送った。
     Refs(Vec<ShownRef>),
-    /// ユーザーが送ったファイル。すぐ後ろの発言と一緒に送った。
     Files(Vec<ShownFile>),
     Assistant(SharedString),
-    /// bot が出した選択肢（`ask_choice`）。押すと、その文を送る。
     Choices(Vec<SharedString>),
     Tool {
         summary: SharedString,
         state: ToolState,
     },
-    /// bot がエージェントの CLI に頼んだ会話（`run_agent`）。押すと、ターミナルで対話モードの続きを開く。
     Agent(AgentRun),
-    /// bot とエージェントの CLI のやりとり 1 往復（`run_agent`）。返事を引用で出し、押すと
-    /// そのエージェントとのやりとりだけを開く。会話の続きを開くチップも付く。
     AgentTalk {
         run: AgentRun,
         prompt: SharedString,
         reply: SharedString,
     },
-    /// bot が並列で頼んだ作業（`run_agents`）。作業ごとの進み具合と、終わった会話の続きを開くボタンを出す。
     Agents(AgentBatch),
-    /// 並列の別の会話の結果。押すと、その会話を別ウィンドウで開く。
     Thread(ThreadResult),
     Notice(SharedString),
     Error(SharedString),
@@ -1686,16 +1423,13 @@ pub enum Item {
 
 pub use malakt_core::AgentRun;
 
-/// bot が並列で頼んだ作業のまとまり。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentBatch {
-    /// このまとまりを探す名前。
     pub id: String,
     pub jobs: Vec<AgentJob>,
 }
 
 impl AgentBatch {
-    /// 終わった（失敗も含む）作業の数。
     pub fn settled(&self) -> usize {
         self.jobs
             .iter()
@@ -1704,34 +1438,26 @@ impl AgentBatch {
     }
 }
 
-/// 並列で頼んだ作業 1 つ。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentJob {
     pub title: SharedString,
-    /// 頼んだ CLI（`agent::Cli::key`）。
     pub cli: String,
-    /// 結果をコメントに書くタスク。
     pub task: String,
     pub state: JobState,
-    /// 動かし始めた時刻と、終わった時刻。
     pub started: Option<i64>,
     pub ended: Option<i64>,
-    /// 終わった会話。続きを開くボタンになる。
     pub run: Option<AgentRun>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum JobState {
-    /// まだ始まっていない。
     Waiting,
     Running,
     Done,
     Failed(SharedString),
 }
 
-/// エージェントの CLI に頼む 1 回分の、動かす前に決まること。
 struct AgentPlan {
-    /// 頼んだ文。チャットにはこれを出す（CLI には、インストラクションとルールを添えて渡す）。
     asked: String,
     cli: malakt_ai::agent::Cli,
     run: malakt_ai::agent::Run,
@@ -1742,7 +1468,6 @@ struct AgentPlan {
 }
 
 impl AgentPlan {
-    /// `session` の会話の続きを開くための情報。
     fn agent_run(&self, session: &str) -> AgentRun {
         AgentRun {
             cli: self.cli.key().to_owned(),
@@ -1754,43 +1479,28 @@ impl AgentPlan {
     }
 }
 
-/// 並列の作業 1 つの結果。
 struct JobResult {
-    /// bot に返す文（CLI の返事か、失敗の出力）。
     text: String,
     session: Option<String>,
-    /// 失敗した理由。
     failed: Option<String>,
 }
 
-/// タスクのコメントに書く結果の長さの上限。
 const MAX_RESULT_COMMENT_CHARS: usize = 8000;
 
-/// 並列で頼んだ作業の待ち合わせに届く知らせ。
 enum AgentEvent {
-    /// 作業が 1 つ終わった。
     Done {
         batch: String,
         ix: usize,
         result: Result<JobResult, String>,
     },
-    /// ユーザーが続きを送った。作業の結果を待っている間でも、bot にすぐ渡す。
     Poke,
 }
 
-/// bot が並列で頼んで、まだ結果を bot に渡していない作業。会話ごとに持つ。
-///
-/// 全部が終わるのを待たない。終わった作業から順に `rx` に届き、bot はその都度受け取って
-/// 処理し、ユーザーに伝える。残りの作業は裏で動き続ける。
 struct AgentWait {
     tx: async_channel::Sender<AgentEvent>,
     rx: async_channel::Receiver<AgentEvent>,
-    /// 結果をまだ bot に渡していない作業の数。
     left: usize,
-    /// bot は答え終わり、残りの作業の結果だけを待っている。その間は選択肢を押せ、送った発言は
-    /// 振り分けずに続きとしてすぐ bot に渡す。
     waiting: bool,
-    /// 動いている作業。捨てると、待っているところで止まる（ユーザーが止めたとき）。
     tasks: Vec<Task<()>>,
 }
 
@@ -1806,22 +1516,17 @@ impl AgentWait {
         }
     }
 
-    /// 結果を待っている作業があれば、待っているところを起こす。
     fn poke(&self) {
         if self.left > 0 {
-            // 受け取る側はこの構造体が持っているので、閉じていることはない
             let _ = self.tx.try_send(AgentEvent::Poke);
         }
     }
 
-    /// 作業を捨てて、待っている結果も捨てる。
     fn clear(&mut self) {
         *self = Self::new();
     }
 }
 
-/// 並列の作業の、終わった分の結果を bot に渡す文にする。`left` はまだ動いている作業の数。
-/// 結果は `(作業の名前, task_id, 結果)`。
 fn agents_report(done: &[(String, String, Result<JobResult, String>)], left: usize) -> String {
     let count = done.len();
     let failed = done
@@ -1852,7 +1557,6 @@ fn agents_report(done: &[(String, String, Result<JobResult, String>)], left: usi
             "失敗した作業の続きは、その作業の session_id を渡して頼み直すと、止まったところから始まります。\n",
         );
     }
-    // 結果は、全部で 1 回のツールの出力に入る長さにそろえる
     let each = (MAX_TOOL_OUTPUT_CHARS / count.max(1))
         .saturating_sub(200)
         .max(300);
@@ -1888,80 +1592,58 @@ pub enum LineKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShellLine {
     pub kind: LineKind,
-    /// エスケープを除いた文字。
     pub text: SharedString,
-    /// 色の付いた範囲。
     pub spans: Vec<ansi::Span>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Decision {
     Allow,
-    /// このチャットの間、同じ種類の操作（ツール）を確認なしで実行する
     AllowAlways,
     Deny,
 }
 
-/// 実行の前の確認。
 pub struct Pending {
     pub text: SharedString,
     pub shell: bool,
-    /// 確認しているツールの名前。「このチャットでは常に許可」で、この名前を覚える。
     pub tool: String,
     answer: async_channel::Sender<Decision>,
-    /// ユーザーが並列で送った会話の確認。出している会話が答え終わっても、答えを待つ間は残す。
     from_parallel: bool,
-    /// 写しで、持ち主が答えを待っている間だけ持つ受け口（[`Pending::waited`] が `true` になる）。
     _keep: Option<async_channel::Receiver<Decision>>,
 }
 
 impl Pending {
-    /// 答えを待っている側が、まだいるか。
     fn waited(&self) -> bool {
         !self.answer.is_closed()
     }
 }
 
-/// シェルの表示の場所。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ShellPlace {
     Closed,
-    /// チャットの右
     Docked,
-    /// シェルだけのウィンドウ。別のプロセスのウィンドウのこともある
     Window(crate::ipc::WinRef),
-    /// タスクの画面や AI bot のウィンドウのペイン。そのペインの中身（`AiPane`）を指す
     Pane(crate::ipc::ViewRef),
 }
 
 #[derive(Default)]
 struct Output {
     stdout: String,
-    /// 標準出力と標準エラーを、出た順に
     all: String,
     code: Option<i32>,
-    /// 長くなりすぎて捨てた途中の部分（`stdout` と `all`）。
     cut: (Cut, Cut),
 }
 
-/// 長くなりすぎた出力から捨てた、途中の部分。
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 struct Cut {
-    /// 残した先頭の終わり（バイト）。ここから後ろを捨てていく。まだ捨てていなければ `None`。
     at: Option<usize>,
-    /// 捨てた文字の数。
     chars: usize,
 }
 
-/// コマンドの出力（[`Output`] の `stdout` と `all`）を持っておく長さ（バイト）。止まらない出力でも、
-/// これを超えたら、先頭（[`OUTPUT_HEAD_BYTES`]）を残して途中を捨てる。AI に渡す結果は、どれも
-/// 後ろの一部（[`clip_tail`]）だけ。
 const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
-/// 長い出力でも残す先頭の長さ（バイト）。エージェントの CLI は、会話の ID を最初の行に出す。
 const OUTPUT_HEAD_BYTES: usize = 64 * 1024;
 
 impl Output {
-    /// 出力の 1 行を足す。標準出力なら `stdout` にも足す。
     fn push(&mut self, line: &str, stdout: bool) {
         if stdout {
             push_capped(&mut self.stdout, &mut self.cut.0, line);
@@ -1969,7 +1651,6 @@ impl Output {
         push_capped(&mut self.all, &mut self.cut.1, line);
     }
 
-    /// 途中を捨てていれば、捨てた所に、どれだけ捨てたかを書く。
     fn finish(mut self) -> Self {
         for (text, cut) in [(&mut self.stdout, self.cut.0), (&mut self.all, self.cut.1)] {
             if let (Some(at), true) = (cut.at, cut.chars > 0) {
@@ -1983,8 +1664,6 @@ impl Output {
     }
 }
 
-/// `text` に 1 行足す。[`MAX_OUTPUT_BYTES`] を超えたら、先頭の行（[`OUTPUT_HEAD_BYTES`] まで）を残して、
-/// 全体が半分になるまで途中を捨て、捨てた文字の数を `cut` に足す。
 fn push_capped(text: &mut String, cut: &mut Cut, line: &str) {
     text.push_str(line);
     text.push('\n');
@@ -2003,9 +1682,6 @@ fn push_capped(text: &mut String, cut: &mut Cut, line: &str) {
     text.drain(at..to);
 }
 
-/// 会話に出している文だけが変わった（書きかけの返事、コマンドの出力）。会話を出している画面
-/// （[`crate::ai_view::AiPane`]）だけが描き直す。`cx.notify()` と違い、ほかの画面（タスクの画面、
-/// 会話の一覧）は描き直さない。届くたびに画面全体を作り直すと重いので、分けている。
 pub struct TextChanged;
 
 impl EventEmitter<TextChanged> for Session {}
@@ -2015,282 +1691,150 @@ pub struct Session {
     config: AiConfig,
     pub provider: Provider,
     models: HashMap<Provider, String>,
-    /// 今のモデルの考える深さ。モデルを変えると、そのモデルで最後に選んだものになる
     pub effort: Effort,
-    /// モデルごとに選んだ考える深さ。キーは `effort_key`
     efforts: HashMap<String, Effort>,
-    /// bot ごとに使う AI。選んだことのない bot は入っていない。
     bot_ai: HashMap<String, Choice>,
-    /// ルーティンごとに使う AI。入っていないルーティンは、その bot の AI で動く。
     routine_ai: HashMap<String, Choice>,
-    /// 最後にチャットや設定で選んだ AI。まだ AI を選んだことのない bot は、これを使う。
     last: Choice,
     pub key: KeyState,
-    /// ChatGPT のアカウントでのサインインの途中か。
     pub chatgpt: ChatGptSignIn,
-    /// ChatGPT のサインインとサインアウトの失敗。「ChatGPT アカウント」の行に出す。
     pub chatgpt_error: Option<SharedString>,
     github: GithubAccount,
-    /// アカウントを読みに行った回数。古い結果を使わないために数える。
     github_read: u64,
-    /// サービスから取ってきたモデルの一覧。
     pub listed: Vec<SharedString>,
-    /// サービスの一覧にあった、モデルの表示名。
     model_names: HashMap<String, String>,
     catalog: Option<(Provider, Arc<Vec<CatalogModel>>)>,
-    /// ローカル AI のサーバーの URL。空なら手元のポートを探して、最初に見つけたものを使う。
     pub local_url: String,
-    /// 手元で見つけたサーバー。
     pub local_found: Vec<Server>,
-    /// 今使っているサーバー。
     pub local_server: Option<Server>,
-    /// サーバーを探している、モデルの一覧を読んでいる。
     pub local_searching: bool,
-    /// サーバーが見つからなかった、モデルの一覧を読めなかった理由。
     pub local_error: Option<SharedString>,
-    /// 探した回数。古い結果を使わないために数える。
     local_search: u64,
-    /// 送ってみて、モデルが受け付けなかったもの。モデルの ID ごと。
     local_lacks: HashMap<String, HashSet<Lack>>,
-    /// この会話で、モデルが受け付けないものを知らせた。
     lack_noticed: HashSet<Lack>,
     turns: Vec<Turn>,
     pub items: Vec<Item>,
     pub busy: bool,
     pub pending: Option<Pending>,
     pub shell: Vec<ShellLine>,
-    /// シェルの中身が変わるたびに増える。表示の折り返しを作り直す目印。
     pub shell_rev: u64,
-    /// 古くなって消したシェルの行の数。行を `shell_dropped + 番号` で数えると、消しても変わらない。
     pub shell_dropped: usize,
-    /// 別のプロセスのウィンドウに送るために JSON にしたシェルの行（持ち主）。`.0` は最初の行の番号
-    /// （[`Session::shell_dropped`] と同じ数え方）。送るたびに全部の行を JSON にし直さない。
     pub(crate) shell_json: std::cell::RefCell<(usize, Vec<Value>)>,
-    /// 別のプロセスのウィンドウに、足した行として送ったシェルの行の終わりの番号（持ち主）。
     pub(crate) shell_sent: std::cell::Cell<usize>,
     ansi: ansi::State,
-    /// シェルの今の場所。`cd` で変わる。
     pub cwd: std::path::PathBuf,
-    /// 自分で入力したコマンドの履歴。新しいものが後ろ。
     pub history: Vec<SharedString>,
     running: Option<shell::Handle>,
-    /// 並列で頼んだエージェントのコマンド。止めるときに、まとめて強制終了する。
     agent_handles: Vec<shell::Handle>,
-    /// 並列で頼んで、まだ結果を bot に渡していない作業。
     agent_wait: AgentWait,
-    /// 今動いているのは、シェルに自分で打ったコマンド。
     pub own_command: bool,
-    /// このチャットの間、確認なしで実行するツールの名前（「このチャットでは常に許可」を選んだもの）。
     pub allowed: Vec<String>,
-    /// AI のコマンドが動くシェル。メッセージを送るたびに、開いているタブから決めて AI に伝える。
     pub turn_shell: Shell,
-    /// エージェントの CLI の代わりに動かすプログラム。テストで使う。
     pub agent_program: Option<String>,
-    /// オート実行。オンの間、コマンドの実行とタスクの削除を確認なしで行う。標準はオフ。
     pub auto_run: bool,
-    /// 別ウィンドウに出したチャット。別のプロセスのウィンドウのこともある。
     pub chat_window: Option<crate::ipc::WinRef>,
     pub shell_place: ShellPlace,
-    /// 会話ごとの ID（OpenCode に送る）。
     conversation: String,
     task: Option<Task<()>>,
-    /// 設定の変更などの失敗。チャットの上に出す。
     pub error: Option<SharedString>,
     pub watch: Watch,
-    /// 定期チェックの、いちばん新しい結果。
     pub watch_status: Option<SharedString>,
     watch_timer: Option<Task<()>>,
-    /// 定期チェックの時計の起点（UNIX 秒と、そのときのアプリの時計）。
     watch_epoch: (i64, std::time::Instant),
-    /// 今の進行が、定期チェックなどアプリから始まったものか。削除と取り込みは実行しない。
     auto: bool,
-    /// 新しいタスクを AI が整える。標準はオン（API キーがなければ動かない）。
     pub arrange: bool,
-    /// 今の会話の実行で、AI が整えているタスクの ID。全部の実行の分は [`Session::is_arranging`]。
     pub arranging: Vec<String>,
-    /// タスクを整えられなかった理由。タスクの ID ごと。
     pub arrange_notes: HashMap<String, SharedString>,
-    /// コメントが書かれたら、AI が進捗などを更新する。標準はオン（API キーがなければ動かない）。
     pub track: bool,
-    /// `gh` や Slack CLI で読めなかったリンクを、アプリ内ブラウザのログインで読む。標準はオフ。
     pub browser_links: bool,
-    /// Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザのログインだけで読む。標準はオフ。
     pub slack_browser: bool,
-    /// Slack CLI を使えなかった時刻と理由。しばらくの間、Slack のリンクは CLI を待たずにブラウザで読む。
     slack_cli_down: Option<(std::time::Instant, String)>,
-    /// 今の会話の実行で、AI がコメントから更新しているタスクの ID。全部の実行の分は [`Session::is_tracking`]。
     pub tracking: Vec<String>,
-    /// コメントから更新できなかった理由。タスクの ID ごと。
     pub track_notes: HashMap<String, SharedString>,
-    /// AI がコメントから更新したタスクの、前と後。タスクの ID ごと。
     pub tracked: HashMap<String, Tracked>,
-    /// コメントが書かれて、更新を待っているタスクの ID。
     track_waiting: Vec<String>,
-    /// この時刻までのコメントは、もう見た。同じ時刻のコメントは ID で見分ける。
     comment_mark: Option<(i64, Vec<String>)>,
-    /// bot に向けたコメントを探すときの目印。この時刻までに書かれたコメントは、もう見た。
-    /// 同じ時刻のコメントは ID で見分ける。
     call_mark: Option<(i64, Vec<String>)>,
-    /// もう見た取り込みの印。取り込んだコメントは、画面で書いたものでないので bot に渡さない。
     import_seen: Option<String>,
     track_timer: Option<Task<()>>,
-    /// 手が空いたら、待っているタスクを更新する。
     track_retry: bool,
-    /// アプリが始めた実行で使うサービス（メインの bot の AI）の API キー。今のサービスと違うときに調べる。
     auto_key: Option<(Provider, KeyState)>,
-    /// そのキーを調べている途中のサービス。
     auto_key_reading: Option<Provider>,
-    /// もう見たタスクと、そのリンク。ここにないタスクやリンクが新しいもの。
     known: Option<HashMap<String, Vec<String>>>,
-    /// `known` から見てまだ見ていないタスク（完了のもの・書いている途中のものも入る。一覧の並び）と、
-    /// タスクの写しのどの回まで見たか。あれば、次はそのあと変わったタスクだけを見る。`known` を
-    /// ここ以外で書き換えたら `None` に戻して、全部を見直させる。
     fresh: Option<(u64, Vec<(NewTask, bool)>)>,
-    /// ユーザーが最初のタイトルを書いている途中のタスク。書き終えるまで整えない。
     holding: Vec<String>,
-    /// 手が空いたら、新しいタスクを探し直す。
     arrange_retry: bool,
-    /// チャットを出している（メインのウィンドウの右か、別ウィンドウ）。次の起動で戻す。
     pub open: bool,
-    /// 起動したときに開き直す別ウィンドウ（チャット、シェル）。最初のウィンドウが受け取る。
     pub restore: Option<(bool, bool)>,
-    /// 保存してある表示の状態と会話。同じなら書き込まない。
     saved_ui: String,
     saved_chat: (usize, usize, String),
-    /// 右に置くチャットとシェルの幅（拡大率を掛ける前の値）。境界をドラッグして変える。
     pub chat_width: f32,
     pub shell_width: f32,
-    /// 広いチャットで、会話の一覧を左に並べるか。しまうまでは、広くなると出る。
     pub chats_shown: bool,
-    /// 境界をドラッグしている間。終わるまで保存しない。
     pub resizing: bool,
-    /// 別ウィンドウ（チャット、シェル）の位置と大きさ。x, y, 幅, 高さ。
     pub window_bounds: [Option<[f32; 4]>; 2],
-    /// bots のウィンドウのペインの配置と中身（[`crate::session::WindowState`] の JSON）。
-    /// 分けていなければ `None`。ウィンドウを閉じても覚えておき、開き直したときに戻す。
     pub window_panes: Option<String>,
-    /// ユーザーが今見ている場所（ワークスペースや開いているタスク）。画面が書き込む。
     pub place: String,
-    /// 入力欄に添えたタスク（ID と題）。送るときに、中身を AI に渡す。
     pub attached: Vec<(String, SharedString)>,
-    /// 入力欄に添えたワークスペース（ID と名前）。送るときに、サブワークスペースとタスクを AI に渡す。
     pub attached_workspaces: Vec<(String, SharedString)>,
-    /// 入力欄に添えたコメント（ID と、チップに出す本文の頭）。送るときに、本文・書いた人・時刻・所属のタスクを AI に渡す。
     pub attached_comments: Vec<(String, SharedString)>,
-    /// 入力欄に添えたファイル。
     pub files: Vec<AttachedFile>,
-    /// 次に添えるファイルの番号。
     next_file: u64,
-    /// 送っている途中で、まだ会話に入っていないファイルのハッシュ。整理で消さない。
     sending_files: Vec<String>,
-    /// ユーザーが今開いているワークスペース。画面が書き込む。
     pub workspace: Option<String>,
-    /// 今の会話の AI bot の ID。`None` や消えた bot なら、メインの bot と話す。
     pub bot: Option<String>,
-    /// 並列の会話を動かすための、裏の会話。保存も自動の処理もしない。
     pub(crate) worker: bool,
-    /// ペインに置いた bot の会話。裏の会話と同じ作りだが、ユーザーと話すので、bot のキャラで答え、
-    /// 確認が要る操作はペインで確認する。保存は、共有の会話（[`Session::guests`]）が行う。
     pub(crate) guest: bool,
-    /// 裏の会話・ペインの会話で、発言の数が変わらない変更（リアクション、発言の書き直し）をまだ保存していない。
     unsaved: bool,
-    /// ペインの会話で AI を選び直した。チャットが、その bot の AI として覚える。
     picked: bool,
-    /// 読むだけのツールしか使わない（bot の毎日の声かけ）。
     read_only: bool,
-    /// bot のルーティンの会話。裏で動くが、選ばれた bot のキャラで実行する。
     routine: bool,
-    /// ほかの bot が送った発言（`items` の位置）と、送った bot の名前（`ask_bot`）。
     pub asked: HashMap<usize, SharedString>,
-    /// ほかの bot が送った指示に 1 度だけ添える、送り主の説明。
     ask_note: Option<String>,
-    /// ほかの bot が送った指示が、定期実行やルーティンから来た（確認に答える人がいない）。
     ask_unattended: bool,
-    /// 会話の発言（`items` の位置）を送った時刻（ミリ秒）。会話の中の日時の区切りに出す。
     pub item_times: HashMap<usize, i64>,
-    /// ツールの行（`items` の位置）を始めた時刻と終えた時刻（ミリ秒）。かかった時間を出す。
     pub tool_spans: HashMap<usize, (i64, Option<i64>)>,
-    /// 今の進行を始めた時刻（ミリ秒）。「考え中」の横に経過時間を出す。
     pub busy_since: Option<i64>,
-    /// AI が今書いている返事の、届いたところまで。答え終わると `items` の返事になる。
-    /// 画面に出すためだけのもので、保存しない。
     pub streaming: Option<String>,
-    /// 発言と返事（`items` の位置）に付いた絵文字のリアクション。付けた順。
     pub reactions: HashMap<usize, Vec<Reaction>>,
-    /// ユーザーが bot の返事に付けたリアクション。少し待ってから bot に知らせる（考え中なら次のメッセージに添える）。
-    /// 止めたときにまだ送っていなかった発言の書き直しも、ここに入れて次のメッセージに添える。
     reaction_notes: Vec<(usize, String)>,
-    /// ユーザーが送ったあとで書き直した発言（`items` の位置）。「（編集済み）」を出す。
     pub edited: HashSet<usize>,
-    /// 会話に出したけれど、bot に渡す前に止めた発言（`items` の位置）。「未送信」を出し、次のメッセージで
-    /// 読んでいないことを bot に知らせる。保存して読み直しても残る。
     unread: HashSet<usize>,
-    /// 書き直して、まだ bot に送っていない発言。
     edits: Vec<Edit>,
-    /// リアクションを付けてから bot に知らせるまで待つ。続けて付け外ししたら待ち直す。
     reaction_wait: Option<Task<()>>,
-    /// bot の毎日の声かけの時刻を見る。
     check_in_timer: Option<Task<()>>,
-    /// 振り分けに使うモデル（サービスごと）。なければ今のモデル。
     coordinators: HashMap<Provider, String>,
-    /// ユーザーが足した接続先。
     customs: Vec<Provider>,
-    /// 振り分けを待っているメッセージ。
     pub routing: Vec<SharedString>,
-    /// 振り分けを待っている間に、ユーザーが移し先を決めたメッセージ。
     rerouted: Vec<(SharedString, Moved)>,
-    /// 振り分けを待っているメッセージの、送った順の番号（`routing` と同じ並び）。
     routing_seq: Vec<u64>,
-    /// 振り分けを待っているメッセージを出した、会話の位置（`routing` と同じ並び）。
     routing_items: Vec<Option<usize>>,
-    /// 考え中に送ったメッセージに付けた、最後の番号。
     sent_seq: u64,
-    /// 今の会話の続きとして、答え終わるのを待っているメッセージ。
     pub queued: Vec<Queued>,
-    /// 並列で動かしている会話。
     pub parallel: Vec<Parallel>,
-    /// ペインに置いた bot の会話。
     pub guests: Vec<Guest>,
-    /// 開いていない間も裏で動いている会話。
     background: Vec<Conv>,
-    /// 裏の会話を一時的に入れ替えて動かしている間の、開いている会話の ID。
     front: Option<String>,
-    /// 元の会話に出すのを待っている、並列の会話の結果（元の会話の ID と結果）。
     results: Vec<(String, ThreadResult)>,
-    /// 並列の会話を見るウィンドウ。
     pub threads_window: Option<crate::ipc::WinRef>,
-    /// 並列の会話を見るウィンドウで、次に開く会話。
     pub threads_show: Option<String>,
-    /// 並列の会話を見るウィンドウで、今見ている会話。見ている間は手放さない。
     pub threads_open: Option<String>,
-    /// 保存してある会話。新しいものが前。
     pub chats: Vec<ChatInfo>,
-    /// 今の会話を始めたタスク（ID と題）。
     pub chat_task: Option<(String, SharedString)>,
-    /// 古い形で保存してある会話を、まだ新しい形に移していない。
     legacy_chat: bool,
-    /// アプリが自動で始めた実行の、始まる前の会話の長さ。終わったら、ここまで戻す。
     auto_mark: Option<usize>,
-    /// 自動の実行の間、よけておく会話。AI には、その実行の分だけを送る。
     held_turns: Vec<Turn>,
     auto_kind: RunKind,
     auto_tasks: Vec<(String, SharedString)>,
     auto_error: Option<SharedString>,
-    /// アプリが自動で始めた実行の記録。新しいものが後ろ。
     pub runs: Vec<Run>,
     runs_dirty: bool,
-    /// 別のプロセスのウィンドウに出す写しなら、持ち主の会話の名前（[`mirror`]）。写しは自分では
-    /// 何も変えず、操作を持ち主に送る。
     remote: Option<String>,
-    /// この会話を共有している名前（持ち主）。
     share_keys: Vec<String>,
-    /// 写しで、持ち主の実行中のものから決まる値。
     copied: mirror::Copied,
     _subscriptions: Vec<Subscription>,
 }
 
-/// 開いていない間も裏で動き続ける会話。会話を切り替えても、新しい会話にしても、bot を変えても、
-/// 実行は止めない。止めるのは、ユーザーが止めたとき、AI が止めると決めたとき、アプリを閉じたときだけ。
 struct Conv {
     turns: Vec<Turn>,
     items: Vec<Item>,
@@ -2331,12 +1875,10 @@ struct Conv {
     routing_items: Vec<Option<usize>>,
     sending_files: Vec<String>,
     saved_chat: (usize, usize, String),
-    /// この会話の AI のコマンドが動くシェル。
     turn_shell: Shell,
 }
 
 impl Conv {
-    /// 空の新しい会話。
     fn new(bot: Option<String>, turn_shell: Shell) -> Self {
         Self {
             turns: Vec::new(),
@@ -2383,16 +1925,12 @@ impl Conv {
     }
 }
 
-/// 会話がもうない（消した、アプリを閉じた）。
 #[derive(Debug)]
 struct Gone;
 
-/// 実行が読み書きする先の会話。実行を始めた会話を ID で覚えていて、その会話が開いていても
-/// 裏に回っていても、同じ会話に書く。
 #[derive(Clone)]
 struct Live {
     session: WeakEntity<Session>,
-    /// `None` なら、今開いている会話（会話に結び付かない処理）。
     conv: Option<String>,
 }
 
@@ -2444,7 +1982,6 @@ impl Live {
     }
 }
 
-/// すべてのウィンドウで共有するチャット。
 pub struct SharedSession(pub Entity<Session>);
 
 impl Global for SharedSession {}
@@ -2461,8 +1998,6 @@ pub fn shared(cx: &App) -> Entity<Session> {
     cx.global::<SharedSession>().0.clone()
 }
 
-/// アプリを閉じるときに、動いているコマンドとエージェントをすべて強制終了する。
-/// 開いている会話、裏で動いている会話、並列の会話のどれも残さない。
 pub fn kill_all(cx: &mut App) {
     if let Some(shared) = cx.try_global::<SharedSession>() {
         shared.0.clone().update(cx, |session, cx| {
@@ -2503,7 +2038,6 @@ pub fn kill_all(cx: &mut App) {
     }
 }
 
-/// 終了を始めるときに、まだ保存していない別ウィンドウの位置と大きさを保存する。
 pub fn flush(cx: &mut App) {
     if let Some(shared) = cx.try_global::<SharedSession>() {
         shared
@@ -2513,7 +2047,6 @@ pub fn flush(cx: &mut App) {
     }
 }
 
-/// bot やルーティンが使う AI。サービスは設定の名前（`claude` など）で持つ。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
     pub provider: String,
@@ -2558,7 +2091,6 @@ fn setting_key(provider: Provider) -> String {
     format!("ai.model.{}", provider.as_str())
 }
 
-/// モデルごとの考える深さのキー。同じ ID のモデルでも、サービスが違えば別に覚える。
 fn effort_key(provider: Provider, model: &str) -> String {
     format!("{}:{model}", provider.as_str())
 }
@@ -2636,7 +2168,6 @@ impl Session {
                             Some(format!("モデルごとの考える深さを読めませんでした: {e}").into())
                     }
                 },
-                // 前の版で選んでいた深さは、今のモデルのものにする
                 None => {
                     if let Some(e) = read(LEGACY_EFFORT_SETTING).and_then(|v| Effort::parse(&v)) {
                         if e != Effort::Default && provider.supports_effort() {
@@ -2664,8 +2195,6 @@ impl Session {
                 .map(|v| SavedUi {
                     open: v["open"].as_bool().unwrap_or(false),
                     chat_window: v["chat"] == "window",
-                    // 前の版はシェルの場所を最初から開いていて、閉じていなければ "docked" が残っている。
-                    // 版の印のないものは、開いた場所に関わらずチャットの横には出さない（別ウィンドウはそのまま）
                     shell: match (v["v"].as_u64(), v["shell"].as_str()) {
                         (None, Some("window")) => "window".to_owned(),
                         (None, _) => "closed".to_owned(),
@@ -2721,7 +2250,6 @@ impl Session {
             let saved = match &current {
                 Some(id) => read(&chat_key(id)),
                 None => {
-                    // 会話を 1 つだけ保存していたころの形
                     let old = read(CHAT_SETTING);
                     legacy_chat = old.is_some();
                     old
@@ -2858,7 +2386,6 @@ impl Session {
             agent_program: None,
             auto_run,
             chat_window: None,
-            // シェルの場所は、ユーザーが開いたときだけ出す。保存したものがなければ閉じておく
             shell_place: if ui.shell == "docked" {
                 ShellPlace::Docked
             } else {
@@ -2979,7 +2506,6 @@ impl Session {
         }
         this._subscriptions = vec![
             cx.observe(&this.db.clone(), |this, _, cx| {
-                // bot を選んでいない会話は、メインの bot を変えたら、その bot の AI で答える
                 if this.bot.is_none() && !this.busy {
                     this.follow_bot(cx);
                 }
@@ -2996,13 +2522,10 @@ impl Session {
                 }
             }),
             cx.observe_self(|this, cx| {
-                // 答え終わったら、書き直した発言と、続きとして待っているメッセージを送る
                 this.answer_edits(cx);
                 this.send_next_queued(cx);
             }),
-            // 自動の処理の間に終わった並列の会話の結果は、終わってから会話に出す
             cx.observe_self(|this, cx| this.deliver_results(cx)),
-            // サービス・モデル・キーを変えたら、ペインの会話にも写す
             cx.observe_self(|this, cx| this.sync_guests(cx)),
             cx.observe_self(|this, cx| {
                 if this.track_retry {
@@ -3024,16 +2547,12 @@ impl Session {
         this.saved_chat = this.chat_mark();
         this.restart_watch(cx);
         this.start_check_ins(cx);
-        // 今あるタスクは、もう見たものにする
         this.tasks_changed(cx);
         this.comments_changed(cx);
         this.comment_calls(cx);
-        // 前の起動で使われなくなった、添えたファイルの中身を消す
         this.sweep_files(cx);
         this
     }
-
-    // ---- 次の起動で戻すもの ----
 
     pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetOpen { open }) {
@@ -3045,7 +2564,6 @@ impl Session {
         }
     }
 
-    /// ドラッグ中の幅。範囲に収める。
     pub fn set_widths(&mut self, chat: f32, shell: f32, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetWidths { chat, shell }) {
             return;
@@ -3059,7 +2577,6 @@ impl Session {
         }
     }
 
-    /// 広いチャットで、会話の一覧を左に並べる・しまう。
     pub fn set_chats_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetChatsShown { shown }) {
             return;
@@ -3072,12 +2589,10 @@ impl Session {
 
     fn ui_json(&self) -> String {
         serde_json::json!({
-            // 2: シェルの場所を最初は閉じるようにした版。印のない前の版の "docked" は閉じて読む
             "v": UI_VERSION,
             "open": self.open || self.chat_window.is_some(),
             "chat": if self.chat_window.is_some() { "window" } else { "docked" },
             "shell": match self.shell_place {
-                // ペインに置いたターミナルは、ペインの側が覚えて戻す
                 ShellPlace::Closed | ShellPlace::Pane(_) => "closed",
                 ShellPlace::Docked => "docked",
                 ShellPlace::Window(_) => "window",
@@ -3100,15 +2615,10 @@ impl Session {
         )
     }
 
-    /// 表示の状態と会話を保存する。変わっていなければ書き込まない。
     fn persist(&mut self, cx: &mut Context<Self>) {
-        // 表示の状態は、ロックしている間は保存しない。会話と実行の記録は、ロックしている間に
-        // 終わった実行の結果も残す
         let unlocked = self.db.read(cx).unlocked;
-        // 起動してすぐ、別ウィンドウを開き直す前の状態では上書きしない
         if unlocked && self.restore.is_none() && !self.resizing {
             let ui = self.ui_json();
-            // 表示の状態を保存しても、出しているエラーは消さない
             let error = self.error.clone();
             if ui != self.saved_ui && self.save_setting(UI_SETTING, &ui, cx) {
                 self.saved_ui = ui;
@@ -3143,7 +2653,6 @@ impl Session {
         }
     }
 
-    /// 今の会話を始めたタスク。一覧に書いてあるものから。
     fn linked_task(&self) -> Option<(String, SharedString)> {
         let info = self.chats.iter().find(|c| c.id == self.conversation)?;
         Some((info.task.clone()?, info.title.clone()))
@@ -3162,8 +2671,6 @@ impl Session {
     }
 
     fn save_index(&mut self, cx: &mut Context<Self>) -> bool {
-        // 会話の一覧は、共有の会話が持っている。裏の会話とペインの会話は、起動したときの写ししか
-        // 持たないので、ここから書くと一覧が古い中身で上書きされる
         if self.worker {
             return true;
         }
@@ -3182,7 +2689,6 @@ impl Session {
         self.save_setting(CHATS_SETTING, &index, cx)
     }
 
-    /// 会話の一覧に出す、今の会話の題。
     fn chat_title(&self) -> SharedString {
         match &self.chat_task {
             Some((_, title)) => title.clone(),
@@ -3196,7 +2702,6 @@ impl Session {
                     )),
                     _ => None,
                 })
-                // ファイルだけを送った会話は、そのファイルの名前
                 .or_else(|| {
                     self.items.iter().find_map(|item| match item {
                         Item::Files(files) => {
@@ -3210,9 +2715,7 @@ impl Session {
         }
     }
 
-    /// 今の会話を保存し、一覧のいちばん前に置く。空の会話は一覧に出さない。
     fn save_chat(&mut self, cx: &mut Context<Self>) -> bool {
-        // ペインの会話は、共有の会話が保存する（[`Session::guest_changed`]）。変わったことだけ覚える
         if self.worker {
             self.unsaved = true;
             return true;
@@ -3247,7 +2750,6 @@ impl Session {
         self.save_index(cx)
     }
 
-    /// 古い会話から消すので、増え続けない。
     fn trim_chats(&mut self, cx: &mut Context<Self>) -> bool {
         let mut trimmed = false;
         while self.chats.len() > MAX_CHATS {
@@ -3264,12 +2766,10 @@ impl Session {
         true
     }
 
-    /// 振り分けのモデルを設定してあるか。
     pub fn coordinator_set(&self) -> bool {
         self.coordinators.contains_key(&self.provider)
     }
 
-    /// 振り分けに使うモデル。設定していなければ、今のモデル。
     pub fn coordinator_model(&self) -> String {
         self.coordinators
             .get(&self.provider)
@@ -3277,7 +2777,6 @@ impl Session {
             .unwrap_or_else(|| self.model().to_owned())
     }
 
-    /// 振り分けに使うモデルを設定する。`None` なら、今のモデルを使う。
     pub fn set_coordinator(&mut self, model: Option<&str>, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetCoordinator {
             model: model.map(str::to_owned),
@@ -3295,14 +2794,11 @@ impl Session {
         cx.notify();
     }
 
-    /// 考え中に送られたメッセージを、今の会話の続きにするか、並列の別の会話にするか、AI に決めさせる。
     fn route(&mut self, mut queued: Queued, cx: &mut Context<Self>) {
         let text: SharedString = queued.text.clone().into();
         self.routing.push(text.clone());
         self.routing_seq.push(queued.seq);
         self.routing_items.push(queued.shown.map(|(_, last)| last));
-        // 今の会話の終わりのほうを、振り分けの手がかりに渡す。会話に出してある、まだ bot に渡していない発言は、
-        // 下の待っている発言と次のメッセージで渡す
         let mut waiting = self.waiting_lasts();
         waiting.extend(queued.shown.map(|(_, last)| last));
         waiting.extend(self.unread.iter().copied());
@@ -3320,8 +2816,6 @@ impl Session {
             .take(6)
             .collect();
         recent.reverse();
-        // 待っている発言も、送った順の番号を付けて渡す。「↑別スレッドがいいな」「さっき貼ったリンクは別で」が、
-        // どの発言のことかが分かる
         let mut waiting: Vec<String> = Vec::new();
         for (text, seq) in self.routing.iter().zip(&self.routing_seq) {
             if *seq != queued.seq {
@@ -3354,20 +2848,17 @@ impl Session {
         cx.spawn(async move |this, cx| {
             let this = Live::at(this, conv);
             let result = Self::route_run(&this, &config, provider, &model, asked, cx).await;
-            // チャットがもうなければ、送る先もない
             let _ = this.update(cx, |this, cx| {
                 if let Some(at) = this.routing.iter().position(|t| *t == text) {
                     this.routing.remove(at);
                     this.routing_seq.remove(at);
                     this.routing_items.remove(at);
                 }
-                // 振り分けている間に書き直した発言は、書き直したほうを送る
                 if let Some(Item::User(text)) =
                     queued.shown.and_then(|(_, last)| this.items.get(last))
                 {
                     queued.text = text.to_string();
                 }
-                // 待っている間にユーザーが移し先を決めていたら、それに従う
                 let chosen = this
                     .rerouted
                     .iter()
@@ -3383,14 +2874,12 @@ impl Session {
                         this.start_parallel(queued, cx);
                     }
                     Ok(Route::Stop) => {
-                        // 今していることを止めて、すぐこのメッセージを送る。止めると待っている続きも消える
                         if this.busy {
                             this.stop(cx);
                         }
                         this.queued.push(queued);
                     }
                     Ok(Route::Move(to, target)) => {
-                        // 移す発言がなければ、続きとして AI に送る
                         if !this.move_last(to, target, cx) {
                             this.queued.push(queued);
                         }
@@ -3403,7 +2892,6 @@ impl Session {
                         this.queued.push(queued);
                     }
                 }
-                // 並列の作業の結果を待っている間に送った続きも、すぐ bot に渡す
                 this.agent_wait.poke();
                 cx.notify();
             });
@@ -3411,7 +2899,6 @@ impl Session {
         .detach();
     }
 
-    /// 振り分け役に聞く。
     async fn route_run(
         this: &Live,
         config: &AiConfig,
@@ -3475,13 +2962,11 @@ impl Session {
         })
     }
 
-    /// 答え終わっていれば、続きとして待っているメッセージを 1 つ送る。送ったら `true`。
     fn send_next_queued(&mut self, cx: &mut Context<Self>) -> bool {
         if self.busy || self.queued.is_empty() {
             return false;
         }
         let next = self.queued.remove(0);
-        // 入力欄に添えてあるもの（まだ送っていないもの）は、送ったあとで入力欄に戻す
         let composer = (
             std::mem::replace(&mut self.attached, next.attached),
             std::mem::replace(&mut self.attached_workspaces, next.attached_workspaces),
@@ -3503,8 +2988,6 @@ impl Session {
         sent
     }
 
-    /// 動いている会話の bot。開いている会話、裏で動いている会話、並列の会話（声かけ・ルーティンを含む）を
-    /// 見る。`None` は bot を決めていない会話と、アプリが始めた実行（メインの bot がする）。
     pub fn working_bots(&self, cx: &App) -> Vec<Option<String>> {
         let front = self.busy.then(|| self.bot.clone().filter(|_| !self.auto));
         let behind = self.background.iter().map(|conv| conv.bot.clone());
@@ -3513,7 +2996,6 @@ impl Session {
             .iter()
             .filter(|p| !p.done)
             .map(|p| p.session.read(cx).bot.clone());
-        // ペインに置いた bot の会話
         let panes = self
             .guests
             .iter()
@@ -3528,13 +3010,10 @@ impl Session {
             .collect()
     }
 
-    /// 動いている並列の会話の数。
     pub fn running_parallel(&self) -> usize {
         self.parallel.iter().filter(|p| !p.done).count()
     }
 
-    /// 別の会話を裏で始める。終わったら、会話の一覧に足す。
-    /// ペインに置いた bot の会話は、共有の会話に頼む。結果はこのペインの会話に出す。
     fn start_parallel(&mut self, queued: Queued, cx: &mut Context<Self>) -> bool {
         let bot = self.bot.clone();
         if !self.guest {
@@ -3557,8 +3036,6 @@ impl Session {
         started
     }
 
-    /// 続きに移せる並列の会話（この会話から送って、まだ動いているもの）の、`parallel` の位置と送った順の番号。
-    /// ペインに置いた bot の会話は、共有の会話が持っている並列の会話から探す。
     fn movable_parallels(&self, cx: &App) -> Vec<(usize, u64, SharedString)> {
         let find = |list: &[Parallel]| -> Vec<(usize, u64, SharedString)> {
             list.iter()
@@ -3574,7 +3051,6 @@ impl Session {
         }
     }
 
-    /// 並列の会話 `ix` を止めて、送ったメッセージを返す。動いていないか、ユーザーが送ったものでなければ `None`。
     fn reclaim_parallel(&mut self, ix: usize, cx: &mut Context<Self>) -> Option<Queued> {
         if !self.parallel.get(ix).is_some_and(Parallel::movable) {
             return None;
@@ -3585,18 +3061,14 @@ impl Session {
         p.queued
     }
 
-    /// 並列の会話に移せるか。Cursor は CLI をシェルで動かすので、並列では動かさない。
-    /// 並列の会話の中からは、さらに並列にしない。ペインに置いた bot の会話は、共有の会話に頼んで並列にする。
     pub fn can_parallel(&self) -> bool {
         self.provider != Provider::Cursor && (!self.worker || self.guest)
     }
 
-    /// 考え中に送った発言を、止める・続き・並列に振り分ける会話か。ウィンドウのチャットと、ペインに置いた bot。
     fn routes_sends(&self) -> bool {
         !self.worker || self.guest
     }
 
-    /// 続きとして待っているメッセージを、並列の別の会話に移す。
     pub fn queued_to_parallel(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::QueuedToParallel { ix }) {
             return;
@@ -3605,15 +3077,12 @@ impl Session {
             return;
         }
         let queued = self.queued.remove(ix);
-        // 始められなかったら、続きに戻す
         if !self.start_parallel(queued.clone(), cx) {
             self.queued.insert(ix, queued);
         }
         cx.notify();
     }
 
-    /// 並列で動いている会話を止めて、送ったメッセージを頼んだ元の会話の続きに移す。
-    /// ペインに置いた bot が頼んだものは、そのペインの会話の続きにする。
     pub fn parallel_to_queued(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::ParallelToQueued { ix }) {
             return;
@@ -3632,7 +3101,6 @@ impl Session {
                     g.agent_wait.poke();
                     cx.notify();
                 });
-                // 答え終わっていれば、すぐ送る。送ると共有の会話も読むので、この更新が終わってから
                 cx.defer(move |cx| {
                     guest.update(cx, |g, cx| {
                         g.send_next_queued(cx);
@@ -3647,7 +3115,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 並列の会話 `ix`（[`Self::movable_parallels`] の位置）を止めて、この会話の続きに移す。
     fn parallel_back(&mut self, ix: usize, cx: &mut Context<Self>) {
         if !self.guest {
             self.parallel_to_queued(ix, cx);
@@ -3661,9 +3128,6 @@ impl Session {
         }
     }
 
-    /// 待っている発言の振り分けを直す。`target`（送った順の番号）があればその発言、なければ
-    /// 直前に送った発言（送った順でいちばん新しい、待っている発言）を移す。
-    /// 待っている発言がなければ `false`。もう `to` にあれば、何も変えない。
     fn move_last(&mut self, to: Moved, target: Option<u64>, cx: &mut Context<Self>) -> bool {
         if !self.can_parallel() {
             return false;
@@ -3683,7 +3147,6 @@ impl Session {
             return false;
         };
         if let Some(at) = self.routing_seq.iter().position(|seq| *seq == last) {
-            // まだ振り分け中なら、振り分けが終わったときに移す
             let text = self.routing[at].clone();
             self.rerouted.retain(|(t, _)| *t != text);
             self.rerouted.push((text, to));
@@ -3699,9 +3162,6 @@ impl Session {
         true
     }
 
-    /// 並列の会話を `bot` で始める。`label` があれば、入力欄の上の題の前に出す（声かけをする bot の名前）。
-    /// `after` があれば、アプリが始めた会話（声かけ・ルーティン）で、終わったら通知を出す。
-    /// 声かけは読むだけのツールを使う。始められたら `true`。
     fn start_parallel_as(
         &mut self,
         queued: Queued,
@@ -3716,20 +3176,17 @@ impl Session {
             Some(After::Routine { workspace, .. }) => Some(workspace.clone()),
             _ => None,
         };
-        // コメントに答える bot は、そのタスクのワークスペースのルールで動く
         let comment_space = match &after {
             Some(After::Comment(call)) => Some(call.workspace.clone()),
             _ => None,
         };
         let worker = self.new_worker(bot, cx);
-        // AI を選んだルーティンは、その AI で動く
         if let Some(choice) = choice {
             worker.update(cx, |w, cx| w.apply(&choice, cx));
         }
         worker.update(cx, |w, _| {
             w.read_only = check_in;
             if let Some(workspace) = routine {
-                // ルーティンは、決めたワークスペースのルールで動く
                 w.routine = true;
                 w.workspace = workspace;
             }
@@ -3755,7 +3212,6 @@ impl Session {
             return false;
         }
         if let Some(after) = &after {
-            // アプリが送った指示は、ユーザーが書いたものではないので、会話には題だけを出す
             let shown: SharedString = after.title().into();
             worker.update(cx, |w, _| {
                 for item in &mut w.items {
@@ -3797,7 +3253,6 @@ impl Session {
         true
     }
 
-    /// 並列の会話を動かす、裏の会話を作る。キーなどは今のものを写し、AI は `bot` のものにする。
     fn new_worker(&mut self, bot: Option<String>, cx: &mut Context<Self>) -> Entity<Session> {
         let (db, config) = (self.db.clone(), self.config.clone());
         let copy = (
@@ -3812,7 +3267,6 @@ impl Session {
             self.model_names.clone(),
         );
         let local = (self.local_server.clone(), self.local_lacks.clone());
-        // ほかの bot の会話（声かけ・ルーティン・bot からの指示）は、その bot の AI で動く
         let choice = bot.as_ref().map(|id| self.bot_choice(id));
         let worker = cx.new(|cx| {
             let mut w = Session::create(db, config, true, cx);
@@ -3839,26 +3293,21 @@ impl Session {
         worker
     }
 
-    // ---- ペインに置いた bot ----
-
     fn guest_at(&self, chat: &str, cx: &App) -> Option<usize> {
         self.guests
             .iter()
             .position(|g| g.session.read(cx).conversation == chat)
     }
 
-    /// ペインで開いている会話か。
     pub fn chat_in_pane(&self, chat: &str, cx: &App) -> bool {
         self.guest_at(chat, cx).is_some()
     }
 
-    /// ペインで開いている会話が、答えている途中か。
     pub fn pane_chat_busy(&self, chat: &str, cx: &App) -> bool {
         self.guest_at(chat, cx)
             .is_some_and(|at| self.guests[at].session.read(cx).busy)
     }
 
-    /// ペインの会話として、まだ持っているか。消した会話のペインは、新しい会話に替える。
     pub fn holds_guest(&self, session: &Entity<Session>) -> bool {
         self.guests
             .iter()
@@ -3882,7 +3331,6 @@ impl Session {
         session
     }
 
-    /// bot `bot` と話す新しい会話を、ペイン用に作る。
     pub fn new_guest(&mut self, bot: &str, cx: &mut Context<Self>) -> Entity<Session> {
         if self.is_mirror() {
             let bot = bot.to_owned();
@@ -3892,14 +3340,10 @@ impl Session {
         self.add_guest(guest, cx)
     }
 
-    /// 会話 `chat` が、ペインで開いているか、保存してあるか。まだ話していなくて
-    /// どのペインにも出ていない会話は `false`（保存していないので、開き直せない）。
     pub fn chat_known(&self, chat: &str, cx: &App) -> bool {
         self.guest_at(chat, cx).is_some() || self.chats.iter().any(|c| c.id == chat)
     }
 
-    /// 保存してある会話 `chat` を、ペインで開く。ほかのペインで開いていれば、同じ会話を見る。
-    /// チャットで開いている会話、裏や並列で動いている会話は開けない（2 か所から書き換わる）。
     pub fn guest_chat(
         &mut self,
         chat: &str,
@@ -3946,18 +3390,15 @@ impl Session {
         }
         .map_err(|why| format!("会話「{title}」を開けませんでした: {why}"))?;
         if self.is_mirror() {
-            // 読めることだけを確かめた。中身は持ち主が読み直す
             drop(saved);
             let chat = chat.to_owned();
             return Ok(self.mirror_guest(None, |key| Cmd::GuestChat { chat, key }, cx));
         }
-        // 終わって残っている並列の会話は手放して、ペインで続ける
         self.parallel
             .retain(|p| p.session.read(cx).conversation != chat);
         let guest = self.new_worker(info.bot.clone(), cx);
         guest.update(cx, |g, _| {
             g.load_chat(&saved);
-            // 途中で保存した会話に結果のないツールの呼び出しが残っていても、続きを送れるようにする
             g.settle();
             g.conversation = info.id.clone();
             g.chat_task = info.task.clone().map(|task| (task, info.title.clone()));
@@ -3965,8 +3406,6 @@ impl Session {
         Ok(self.add_guest(guest, cx))
     }
 
-    /// bot `bot` のペインを開く。その bot のいちばん新しい会話（ほかで開いていないもの）を開き、
-    /// なければ新しい会話にする。
     pub fn bot_guest(&mut self, bot: &str, cx: &mut Context<Self>) -> Entity<Session> {
         let first = self
             .db
@@ -3975,7 +3414,6 @@ impl Session {
             .ai_bot_or_main(None)
             .map(|b| b.id)
             .ok();
-        // ペインを閉じたあとも答えている途中の会話があれば、その会話に戻る
         let left = self.guests.iter_mut().find(|g| {
             g.views == 0 && g.session.read(cx).bot.as_deref().or(first.as_deref()) == Some(bot)
         });
@@ -4003,8 +3441,6 @@ impl Session {
         self.new_guest(bot, cx)
     }
 
-    /// ペインがこの会話を出さなくなった。どのペインにも出ていない会話は、答え終わっていれば
-    /// 保存して手放す。答えている途中なら、止めずに終わるまで続ける。
     pub fn release_guest(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
         if self.is_mirror() {
             if !self.holds_guest(session) {
@@ -4023,7 +3459,6 @@ impl Session {
         self.guest_changed(session, cx);
     }
 
-    /// ペインの会話が今のサービス・モデル・キーで答えるように、送る前に写す。
     pub fn refresh_guest(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
         if self.is_mirror() {
             if !self.holds_guest(session) {
@@ -4068,22 +3503,18 @@ impl Session {
                 g.auto_run,
             ) = copy;
         });
-        // 足したサービスの一覧も、今のものにする
         let customs = self.customs.clone();
         session.update(cx, |g, _| g.customs = customs);
-        // ペインの会話は、その bot の AI で答える
         if let Some(choice) = self.guest_choice(session, cx) {
             session.update(cx, |g, cx| g.apply(&choice, cx));
         }
     }
 
-    /// ペインの会話の bot が使う AI。
     fn guest_choice(&self, session: &Entity<Session>, cx: &App) -> Option<Choice> {
         let bot = session.read(cx).current_bot(cx).ok()?;
         Some(self.bot_choice(&bot.id))
     }
 
-    /// サービス・モデル・キー・見つけたサーバーが変わっていたら、答えていないペインの会話に写す。
     fn sync_guests(&mut self, cx: &mut Context<Self>) {
         let stale: Vec<Entity<Session>> = self
             .guests
@@ -4094,7 +3525,6 @@ impl Session {
                 let g = g.read(cx);
                 !g.busy
                     && (want.is_some_and(|want| g.choice() != want)
-                        // キーは、同じサービスのときだけ写せる
                         || (g.provider == self.provider && g.key != self.key)
                         || g.customs != self.customs
                         || g.local_server != self.local_server
@@ -4107,12 +3537,10 @@ impl Session {
         }
     }
 
-    /// ペインの会話が変わった。答え終わったら、待っている発言を送り、会話を保存する。
     fn guest_changed(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
         let Some(at) = self.guests.iter().position(|g| g.session == *session) else {
             return;
         };
-        // ペインで選び直した AI を、その bot の AI として覚える
         if session.read(cx).picked {
             let choice = session.update(cx, |g, _| {
                 g.picked = false;
@@ -4123,15 +3551,12 @@ impl Session {
             }
         }
         if session.read(cx).busy {
-            // どのペインにも出ていない会話は、確認を出す場所がないので、確認が要る操作を断って先へ進める
             if self.guests[at].views == 0 && session.read(cx).pending.is_some() {
                 session.update(cx, |g, cx| g.answer(Decision::Deny, cx));
             }
-            // 会話の一覧の、動いている印を描き直す
             cx.notify();
             return;
         }
-        // 答えている間に書き直した発言を読み直させ、待っている発言を送る
         if session.update(cx, |g, cx| g.answer_edits(cx) || g.send_next_queued(cx)) {
             return;
         }
@@ -4162,19 +3587,15 @@ impl Session {
             }
             if saved {
                 self.guests[at].saved = mark;
-                // 描き直しは頼まない（頼むと、また自分が呼ばれる）
                 session.update(cx, |g, _| g.unsaved = false);
             }
         }
-        // 保存できなかった会話は、手放さずに次に保存する
         if saved && self.guests[at].views == 0 {
             self.guests.remove(at);
         }
         cx.notify();
     }
 
-    /// 並列の会話 `chat` を、別ウィンドウで見られるようにする。動いているか、終わって残っている
-    /// 会話はそのまま使い、もう残っていなければ保存した会話から開き直す。
     pub fn thread_session(
         &mut self,
         chat: &str,
@@ -4242,7 +3663,6 @@ impl Session {
         Some(worker)
     }
 
-    /// 結果を出し終えた並列の会話を、古いものから手放す。別ウィンドウで見ている会話は残す。
     fn trim_parallel(&mut self, cx: &mut Context<Self>) {
         let shown = [self.threads_show.clone(), self.threads_open.clone()];
         let kept = |p: &Parallel| p.done && p.delivered;
@@ -4262,8 +3682,6 @@ impl Session {
         });
     }
 
-    /// 並列の会話が答え終わったら、会話の一覧に足し、結果を頼んだ元の会話に出す。
-    /// 終わった会話に別ウィンドウから続きを頼んだら、また動いている会話として扱う。
     fn parallel_changed(&mut self, worker: &Entity<Session>, cx: &mut Context<Self>) {
         let Some(ix) = self.parallel.iter().position(|p| p.session == *worker) else {
             return;
@@ -4278,31 +3696,26 @@ impl Session {
                 p.ended = None;
                 p.queued = None;
             }
-            // 進み具合（ツールの行）を、入力欄の上にも出す
             cx.notify();
             return;
         }
         if self.parallel[ix].done {
-            // 終わった会話に付けたリアクションと発言の書き直しは、ここで保存する
             if worker.read(cx).unsaved {
                 let (id, json) = {
                     let w = worker.read(cx);
                     (w.conversation.clone(), w.chat_json())
                 };
                 if self.save_setting(&chat_key(&id), &json, cx) {
-                    // 描き直しは頼まない（頼むと、また自分が呼ばれる）
                     worker.update(cx, |w, _| w.unsaved = false);
                 }
             }
             return;
         }
-        // 別ウィンドウから送って待っている指示があれば、続けて送る
         if worker.update(cx, |w, cx| w.answer_edits(cx) || w.send_next_queued(cx)) {
             return;
         }
         let w = worker.read(cx);
         let (id, json, bot) = (w.conversation.clone(), w.chat_json(), w.bot.clone());
-        // 最後に送った指示より後ろが、今回の結果
         let turn = w
             .items
             .iter()
@@ -4310,8 +3723,6 @@ impl Session {
             .map_or(0, |at| at + 1);
         let made = &w.items[turn..];
         let preview = chat_preview(made);
-        // 失敗は、会話が失敗で終わったときだけ。途中の失敗（読めなかったリンクなど）のあとに
-        // bot が答え終えていれば、その返事が結果
         let error = made
             .iter()
             .rev()
@@ -4324,10 +3735,8 @@ impl Session {
             Item::Assistant(text) => Some(text.clone()),
             _ => None,
         });
-        // ユーザーが止めた会話は、結果を出さない
         let stopped =
             matches!(made.last(), Some(Item::Notice(text)) if stopped_parts(text).is_some());
-        // bot のコメントのすぐあとのコメントが、その bot に向けたものでなかった。会話も通知も残さない
         let passed = matches!(&self.parallel[ix].after, Some(After::Comment(call)) if !call.named)
             && error.is_none()
             && reply.as_deref().is_some_and(not_for_me);
@@ -4363,20 +3772,16 @@ impl Session {
         p.done = true;
         p.ended = Some(now);
         p.error = error.clone();
-        // コメントへの答えはタスクのコメントに出ているので、入力欄の上には残さない（通知から開ける）
         let answered = matches!(p.after, Some(After::Comment(_)));
         if answered {
             p.delivered = true;
         }
-        // 返事を待っている bot がいれば、結果はその bot に返す（その bot が自分の会話に出す）
         let asking = std::mem::take(&mut p.asking);
         p.asking_watch.clear();
-        // アプリが始めた会話（声かけ・ルーティン）は、元の会話に確認を出さない
         let asked_from = p.after.is_none().then(|| p.origin.clone());
         if stopped {
             p.delivered = true;
             for tx in asking {
-                // 待っている側がもういなければ、返す先がない
                 let _ = tx.try_send(Err("ユーザーが、相手の bot の会話を止めました".to_owned()));
             }
         } else if after.is_none() {
@@ -4398,7 +3803,6 @@ impl Session {
             } else {
                 p.delivered = true;
                 for tx in asking {
-                    // 待っている側がもういなければ、返す先がない
                     let _ = tx.try_send(Ok(ThreadResult {
                         told: true,
                         ..result.clone()
@@ -4407,7 +3811,6 @@ impl Session {
                 self.trim_parallel(cx);
             }
         }
-        // 止まった会話が頼んだ元の会話に出していた確認は、答えを待つ側がいないので消す
         if let Some(origin) = asked_from {
             let clear = |s: &mut Self, cx: &mut Context<Self>| {
                 if s.pending.as_ref().is_some_and(|p| !p.waited()) {
@@ -4418,7 +3821,6 @@ impl Session {
             match self.guest_at(&origin, cx) {
                 Some(at) => self.guests[at].session.clone().update(cx, clear),
                 None => {
-                    // 元の会話がもう開いていなければ、確認は今開いている会話に出ている
                     if self.in_conv(&origin, false, cx, clear).is_none() {
                         clear(self, cx);
                     }
@@ -4431,23 +3833,16 @@ impl Session {
         cx.notify();
     }
 
-    // ---- ほかの bot に送る（ask_bot） ----
-
-    /// ほかの bot に指示を送られた会話か。送られた bot のキャラで、裏で実行する。
     fn bot_talk(&self) -> bool {
         self.worker && !self.guest && !self.asked.is_empty()
     }
 
-    /// 確認に答える人がいない実行か（ルーティン、定期実行、そこからほかの bot に送られた指示）。
-    /// コマンドとエージェントへの依頼を、確認を出さずに実行する。
     fn unattended(&self) -> bool {
         self.routine
             || (self.bot_talk() && self.ask_unattended)
             || (self.auto && self.auto_kind == RunKind::Repeat)
     }
 
-    /// 並列の会話 `conv`（ほかの bot に送られた会話、ユーザーが並列で送った会話）の確認を、頼んだ元の
-    /// 会話に出す。bot がさらにほかの bot に送っていれば、いちばん元の会話までたどる。
     fn confirm_for(
         &mut self,
         conv: &str,
@@ -4457,9 +3852,7 @@ impl Session {
         cx: &mut Context<Self>,
     ) -> Relayed {
         let mut id = conv.to_owned();
-        // ユーザーが並列で送った会話までたどり着いた。元の会話は、答えている途中でなくてもよい
         let mut by_user = false;
-        // 送り合って輪になっていても、止まるようにする
         for _ in 0..=self.parallel.len() {
             let from = self
                 .parallel
@@ -4477,14 +3870,12 @@ impl Session {
             return Relayed::Here;
         }
         let ask = move |s: &mut Self, cx: &mut Context<Self>| {
-            // bot が頼んだ元の会話がもう答え終わっていれば、そこで確認を待つ人はいない
             if !s.busy && !by_user {
                 return Relayed::Here;
             }
             if s.auto_run || s.allowed.iter().any(|t| t == tool) {
                 return Relayed::Allowed;
             }
-            // 答えを待つ bot がもういない確認（止めた bot のもの）は、入れ替える
             if s.pending.as_ref().is_some_and(Pending::waited) {
                 return Relayed::Busy;
             }
@@ -4499,7 +3890,6 @@ impl Session {
             cx.notify();
             Relayed::Asked
         };
-        // ペインに置いた bot が頼んだものは、そのペインに出す
         if let Some(at) = self.guest_at(&id, cx) {
             let guest = self.guests[at].session.clone();
             return guest.update(cx, ask);
@@ -4508,14 +3898,12 @@ impl Session {
         if open {
             self.in_conv(&id, false, cx, ask).unwrap_or(Relayed::Here)
         } else if by_user {
-            // 元の会話がもう開いていなければ、今開いている会話に出す
             ask(self, cx)
         } else {
             Relayed::Here
         }
     }
 
-    /// `ask_bot` のツールの行に出す文。相手の bot の名前を出す。
     fn ask_summary(&self, name: &str, args: &Value, cx: &App) -> Option<String> {
         if name != tools::ASK_BOT {
             return None;
@@ -4532,10 +3920,6 @@ impl Session {
         ))
     }
 
-    /// bot `from`（会話 `origin`）の指示 `message` を、bot `bot_id` に送る。相手は並列の別の会話で
-    /// 実行し、答え終わると返事が受け口に届く。`chat` があれば、その会話の続きとして送る。
-    /// その会話が答えている途中なら `Ok(None)`（終わるのを待って、もう一度呼ぶ）。
-    /// `unattended` は、頼んだ側が定期実行やルーティン（確認に答える人がいない実行）のとき。
     #[allow(clippy::too_many_arguments)]
     fn ask_start(
         &mut self,
@@ -4556,7 +3940,6 @@ impl Session {
                 if chat == origin {
                     return Err("chat_id が、今の自分の会話です。相手の bot との会話の chat_id を渡してください".into());
                 }
-                // 開けなかった理由は、頼んだ bot に返す。画面の上には出さない
                 let before = self.error.take();
                 let found = self.thread_session(chat, cx);
                 let why = std::mem::replace(&mut self.error, before);
@@ -4590,7 +3973,6 @@ impl Session {
             w.ask_unattended = unattended;
             let sent = w.send(message, place.to_owned(), cx);
             if sent {
-                // 送った発言に、送り主の bot の名前を付ける
                 let ix = w
                     .items
                     .iter()
@@ -4613,13 +3995,11 @@ impl Session {
             ));
         }
         let (tx, rx) = async_channel::bounded(1);
-        // 頼んだ側をユーザーが止めると、受け口がなくなる。そのときは、頼まれた側も止める
         let watch = {
             let (tx, worker) = (tx.clone(), worker.downgrade());
             cx.spawn(async move |this, cx| {
                 tx.closed().await;
                 drop(tx);
-                // アプリを閉じたあとなら、止める相手もない
                 let _ = this.update(cx, |s, cx| s.asker_gone(&worker, cx));
             })
         };
@@ -4657,8 +4037,6 @@ impl Session {
         Ok(Some(rx))
     }
 
-    /// 返事を待っていた bot がいなくなった（ユーザーが止めた）。待っている bot がもういなければ、
-    /// 頼まれた側の会話も止める。
     fn asker_gone(&mut self, worker: &WeakEntity<Session>, cx: &mut Context<Self>) {
         let Some(worker) = worker.upgrade() else {
             return;
@@ -4673,7 +4051,6 @@ impl Session {
         }
     }
 
-    /// ほかの bot に指示を送り、その bot が答え終わるまで待って、返事を返す。
     async fn ask_bot(
         this: &Live,
         args: &Value,
@@ -4698,7 +4075,6 @@ impl Session {
                 Ok::<_, String>((s.current_bot(cx)?, s.conversation.clone(), s.place.clone()))
             })
             .map_err(gone)??;
-        // bot_id がなければ、自分と同じ bot が別の会話で実行する（作業を分けて同時に進める）
         let bot_id = if bot_id.is_empty() {
             from.id.clone()
         } else {
@@ -4720,7 +4096,6 @@ impl Session {
             })?;
             match started {
                 Some(answer) => break answer,
-                // 相手の会話が答えている途中なら、終わるのを待ってから送る
                 None => {
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(300))
@@ -4732,7 +4107,6 @@ impl Session {
             .recv()
             .await
             .map_err(|_| "ユーザーが、相手の bot の会話を閉じました".to_owned())??;
-        // 相手の返事は、頼んだ会話にも出す。押すと、相手との会話を別ウィンドウで開く
         this.update(cx, |s, cx| {
             s.item_times.insert(s.items.len(), malakt_core::now_ms());
             s.items.push(Item::Thread(result.clone()));
@@ -4748,17 +4122,13 @@ impl Session {
         }
     }
 
-    /// 並列の会話の結果を、頼んだ元の会話に出す。元の会話を今開いていればチャットに足し、
-    /// ほかの会話を開いていれば、保存してある元の会話に書き足す。
     fn deliver_results(&mut self, cx: &mut Context<Self>) {
         if self.results.is_empty() {
             return;
         }
-        // 自動の処理の間に足した行は、終わると実行履歴に移るので、終わるまで持っておく
         let mut waiting = Vec::new();
         let mut changed = false;
         for (origin, result) in std::mem::take(&mut self.results) {
-            // 元の会話が自動の処理の間は、何も触らずに待つ（描き直しを頼むと、また自分が呼ばれる）
             let held = if origin == self.conversation {
                 self.auto_mark.is_some()
             } else {
@@ -4773,7 +4143,6 @@ impl Session {
             changed = true;
             let chat = result.chat.clone();
             let item = Item::Thread(result.clone());
-            // 元の会話が開いているか、裏で動いているか、ペインに出ていれば、その会話に足す
             let push = |s: &mut Self, _: &mut Context<Self>| {
                 if s.auto_mark.is_some() {
                     return false;
@@ -4825,7 +4194,6 @@ impl Session {
         }
     }
 
-    /// 保存してある会話 `chat` の最後に、行を 1 つ書き足す。その会話がもうなければ `false`。
     fn append_saved(
         &mut self,
         chat: &str,
@@ -4860,7 +4228,6 @@ impl Session {
         Ok(true)
     }
 
-    /// アプリが始めた会話（声かけ・ルーティン）が終わったら、bot が書いたことを通知（ベルと OS）に出す。
     fn after_notice(
         &mut self,
         after: &After,
@@ -4897,7 +4264,6 @@ impl Session {
         }
     }
 
-    /// 終わった並列の会話を開く。
     pub fn open_parallel(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::OpenParallel { ix }) {
             return;
@@ -4910,15 +4276,11 @@ impl Session {
         self.open_chat(&id, cx);
     }
 
-    /// 並列の会話が、入力欄の上に出ているか。結果を元の会話に出し終えたものは出さない。
     pub fn parallel_listed(p: &Parallel) -> bool {
         !(p.done && p.delivered)
     }
 
-    /// 会話や並列の会話を持つ bot の ID を返す関数。bot が決まっていない会話と、消した bot の会話は
-    /// メインの bot のものにする。
     fn bot_owner(&self, cx: &App) -> impl Fn(Option<&str>) -> Option<String> {
-        // 読めなければ、どの会話もメインの bot のものとして扱う（失敗は bot を使う所で出る）
         let store = &self.db.read(cx).store;
         let ids: Vec<String> = match store.ai_bots() {
             Ok(bots) => bots.into_iter().map(|b| b.id).collect(),
@@ -4932,14 +4294,10 @@ impl Session {
         }
     }
 
-    /// 入力欄の上に出す並列の会話。今話している bot が頼んだものだけを、`parallel` の位置と一緒に返す。
-    /// ほかの bot の会話は裏で動き続け、その bot に戻ると出る。
     pub fn parallel_shown(&self, cx: &App) -> Vec<(usize, &Parallel)> {
         self.parallel_shown_for(self.bot.as_deref(), cx)
     }
 
-    /// bot `bot` の会話の入力欄の上に出す並列の会話。`bot` が頼んだものだけを、`parallel` の位置と
-    /// 一緒に返す。ペインに置いた bot の会話は、その bot を渡して共有の会話から読む。
     pub fn parallel_shown_for(&self, bot: Option<&str>, cx: &App) -> Vec<(usize, &Parallel)> {
         let owner = self.bot_owner(cx);
         let now = owner(bot);
@@ -4947,7 +4305,6 @@ impl Session {
             .iter()
             .enumerate()
             .filter(|(_, p)| Self::parallel_listed(p))
-            // ほかの bot に送った指示は、送った bot の会話に出す
             .filter(|(_, p)| {
                 let bot = p.asked_by.as_deref();
                 owner(bot.or(p.session.read(cx).bot.as_deref())) == now
@@ -4955,8 +4312,6 @@ impl Session {
             .collect()
     }
 
-    /// 入力欄の上に出す行（自動の実行・その失敗・並列の会話）が変わったかを見分ける印。
-    /// ペインに置いた bot は、共有の会話が変わるたびに描き直すと重いので、この印が変わったときだけ描き直す。
     pub fn tray_mark(&self, cx: &App) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -4983,14 +4338,11 @@ impl Session {
         h.finish()
     }
 
-    /// アプリが始めた実行（タスクの整理など）を、bot `bot` の会話の入力欄の上に出すか。
-    /// 自動の実行はメインの bot がするので、メインの bot の会話にだけ出す。
     pub fn shows_autos(&self, bot: Option<&str>, cx: &App) -> bool {
         let owner = self.bot_owner(cx);
         owner(bot) == owner(None)
     }
 
-    /// 開いた会話の bot を、話す bot にする。会話は、その会話を始めた bot が続ける。
     fn follow_chat_bot(&mut self, bot: Option<String>, cx: &mut Context<Self>) {
         let owner = self.bot_owner(cx);
         let (was, bot) = (owner(self.bot.as_deref()), owner(bot.as_deref()));
@@ -5003,7 +4355,6 @@ impl Session {
         }
     }
 
-    /// 並列の会話が今していること（実行中のツール）。
     pub fn doing(&self) -> Option<SharedString> {
         self.items.iter().rev().find_map(|item| match item {
             Item::Tool {
@@ -5014,7 +4365,6 @@ impl Session {
         })
     }
 
-    /// bot の声かけの通知から、その会話を開く。並列の会話の表示に残っていれば消す。
     pub fn open_check_in(&mut self, chat: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::OpenCheckIn {
             chat: chat.to_owned(),
@@ -5032,7 +4382,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 並列の会話の表示を消す。動いている途中なら止める。
     pub fn dismiss_parallel(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::DismissParallel { ix }) {
             return;
@@ -5046,7 +4395,6 @@ impl Session {
         }
     }
 
-    /// 続きとして待っているメッセージを取り消す。会話に出してあれば、出した所に取り消したことを出す。
     pub fn unqueue(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::Unqueue { ix }) {
             return;
@@ -5056,12 +4404,10 @@ impl Session {
         }
         let queued = self.queued.remove(ix);
         if let Some((first, last)) = queued.shown {
-            // 位置で覚えているもの（リアクション・時刻など）がずれないように、行は消さずに置き換える
             for at in first..=last {
                 let Some(item) = self.items.get_mut(at) else {
                     continue;
                 };
-                // 最後の行（発言、文のない発言はファイルの行）に、取り消したことを出す
                 *item = if at < last {
                     match item {
                         Item::Files(_) => Item::Files(Vec::new()),
@@ -5089,7 +4435,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 会話に出してある、bot にまだ渡していない発言（振り分け中と送信待ち）の最後の行（`items` の位置）。
     fn waiting_lasts(&self) -> HashSet<usize> {
         self.routing_items
             .iter()
@@ -5103,8 +4448,6 @@ impl Session {
             .collect()
     }
 
-    /// bot がリアクションを付ける、bot が読んだいちばん新しいユーザーの発言。考え中に送って
-    /// まだ渡していない発言と、並列の会話に回した発言は除く。
     pub fn last_read_user(&self, cx: &App) -> Option<usize> {
         self.items
             .iter()
@@ -5115,7 +4458,6 @@ impl Session {
             .find(|ix| self.waiting_at(*ix, cx).is_none())
     }
 
-    /// 振り分けを待っている、会話に出していない発言。
     pub fn routing_off_chat(&self) -> Vec<SharedString> {
         self.routing
             .iter()
@@ -5125,8 +4467,6 @@ impl Session {
             .collect()
     }
 
-    /// 会話の `ix` 番目の発言が、考え中に送って、まだ bot に渡していないものなら、その様子。
-    /// 並列の会話に回した発言は、その会話を返す。
     pub fn waiting_at(&self, ix: usize, cx: &App) -> Option<Waiting> {
         if self.unread.contains(&ix) {
             return Some(Waiting::Unread);
@@ -5164,7 +4504,6 @@ impl Session {
             })
     }
 
-    /// 会話の `ix` 番目の、まだ bot に渡していない発言を並列の会話に回す。
     pub fn waiting_to_parallel(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::WaitingToParallel { ix }) {
             return;
@@ -5174,7 +4513,6 @@ impl Session {
         }
     }
 
-    /// 会話の `ix` 番目の、まだ bot に渡していない発言を取り消す。
     pub fn cancel_waiting(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::CancelWaiting { ix }) {
             return;
@@ -5184,7 +4522,6 @@ impl Session {
         }
     }
 
-    /// 会話の `ix` 番目の、並列の会話に回した発言を、その会話を止めてこの会話の続きに戻す。
     pub fn waiting_back(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::WaitingBack { ix }) {
             return;
@@ -5198,12 +4535,10 @@ impl Session {
         self.parallel_back(at, cx);
     }
 
-    /// 今の会話の ID。
     pub fn chat_id(&self) -> &str {
         &self.conversation
     }
 
-    /// 会話に出すもの。アプリが自動で始めた実行は、会話に混ぜない。
     pub fn shown_items(&self) -> &[Item] {
         let end = self
             .auto_mark
@@ -5211,13 +4546,11 @@ impl Session {
         &self.items[..end]
     }
 
-    /// 今の会話で動いている、アプリが自動で始めた実行。
     pub fn auto_running(&self) -> Option<(RunKind, &[(String, SharedString)])> {
         self.auto_mark
             .map(|_| (self.auto_kind, self.auto_tasks.as_slice()))
     }
 
-    /// 動いている自動の実行の全部（今の会話のものと、裏で動いているもの）。
     pub fn autos_running(&self) -> Vec<(RunKind, &[(String, SharedString)])> {
         let behind = self
             .background
@@ -5227,9 +4560,6 @@ impl Session {
         self.auto_running().into_iter().chain(behind).collect()
     }
 
-    /// チャットの外の画面（タスクの画面・左のメニュー・上のバー）が、会話から読むもの。
-    /// 外の画面は、これが変わったときだけ描き直す。書いている途中の返事やツールの行が増えるのは
-    /// チャットの中だけの変化で、チャットが自分で描き直す。
     pub fn outside(&self, cx: &App) -> Outside {
         let ids = |pick: fn(&Self) -> &Vec<String>, convs: fn(&Conv) -> &Vec<String>| {
             let mut ids: Vec<String> = pick(self).clone();
@@ -5271,19 +4601,16 @@ impl Session {
         }
     }
 
-    /// AI が今このタスクを整えているか。
     pub fn is_arranging(&self, task: &str) -> bool {
         let has = |ids: &[String]| ids.iter().any(|id| id == task);
         has(&self.arranging) || self.background.iter().any(|conv| has(&conv.arranging))
     }
 
-    /// AI が今このタスクをコメントから更新しているか。
     pub fn is_tracking(&self, task: &str) -> bool {
         let has = |ids: &[String]| ids.iter().any(|id| id == task);
         has(&self.tracking) || self.background.iter().any(|conv| has(&conv.tracking))
     }
 
-    /// 自動の実行を始める。今の会話が動いていれば待たずに、裏の新しい会話で始める。
     fn behind(
         &mut self,
         cx: &mut Context<Self>,
@@ -5293,11 +4620,9 @@ impl Session {
             start(self, cx);
             return;
         }
-        // アプリが始めた実行は bot を決めていない仕事なので、メインの bot がする
         let mut conv = Conv::new(None, self.turn_shell.clone());
         self.swap_conv(&mut conv);
         self.front = Some(conv.conversation.clone());
-        // 入力欄に添えてあるものは、開いている会話のもの
         let composer = (
             std::mem::take(&mut self.attached),
             std::mem::take(&mut self.attached_workspaces),
@@ -5313,19 +4638,16 @@ impl Session {
         ) = composer;
         self.swap_conv(&mut conv);
         self.front = None;
-        // 始める前に終わった実行（API キーがないなど）は、裏に残さない
         if conv.busy {
             self.background.push(conv);
         }
         cx.notify();
     }
 
-    /// 同じ種類の自動の実行が、今の会話か裏で動いているか。
     fn auto_kind_running(&self, kind: RunKind) -> bool {
         self.autos_running().iter().any(|(k, _)| *k == kind)
     }
 
-    /// あるタスクについての実行の記録。新しいものが前。
     pub fn runs_for(&self, task: &str) -> Vec<&Run> {
         self.runs
             .iter()
@@ -5334,7 +4656,6 @@ impl Session {
             .collect()
     }
 
-    /// 失敗を見たことにして、チャットの上から外す。
     pub fn dismiss_run(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::DismissRun { id: id.to_owned() }) {
             return;
@@ -5348,7 +4669,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 失敗した実行を、もう一度行う。
     pub fn retry_run(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::RetryRun { id: id.to_owned() }) {
             return;
@@ -5373,7 +4693,6 @@ impl Session {
             }
             RunKind::Repeat => {
                 for (task, title) in &run.tasks {
-                    // 今まさに実行している指示は、そのまま。止めたあとに勝手に動き出さない
                     let running = self.autos_running().iter().any(|(kind, tasks)| {
                         *kind == RunKind::Repeat && tasks.iter().any(|(id, _)| id == task)
                     });
@@ -5410,7 +4729,6 @@ impl Session {
         self.auto_error = None;
     }
 
-    /// 自動の実行で増えた分を会話から外し、記録に移す。
     fn end_auto(&mut self) {
         let Some(items) = self.auto_mark.take() else {
             return;
@@ -5437,7 +4755,6 @@ impl Session {
                 other => other,
             })
             .collect();
-        // 何も起きなかった定期チェックは、記録しない
         if items.is_empty() && error.is_none() && tasks.is_empty() {
             return;
         }
@@ -5456,11 +4773,9 @@ impl Session {
         self.runs_dirty = true;
     }
 
-    /// 会話の終わりのほうを、決めた大きさまで。古いものから落とすので、増え続けない。
     fn chat_json(&self) -> String {
         let mut turns: Vec<Value> = Vec::new();
         let mut size = 0;
-        // AI に送る会話は、ユーザーの発言から始まる形で切る
         let mut start = self.turns.len();
         for (ix, turn) in self.turns.iter().enumerate().rev() {
             let value = match turn {
@@ -5512,7 +4827,6 @@ impl Session {
                 if self.edited.contains(&(skip + ix)) {
                     value["ed"] = true.into();
                 }
-                // まだ bot に渡していない発言は、読み直したときに未送信にする
                 if self.unread.contains(&(skip + ix)) || waiting.contains(&(skip + ix)) {
                     value["un"] = true.into();
                 }
@@ -5610,9 +4924,6 @@ impl Session {
         }
     }
 
-    // ---- リアクション ----
-
-    /// ユーザーが `ix` の発言か返事に `emoji` を付ける。もう付けていれば外す。
     pub fn toggle_reaction(&mut self, ix: usize, emoji: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::ToggleReaction {
             ix,
@@ -5654,7 +4965,6 @@ impl Session {
                 emoji: emoji.to_owned().into(),
                 by_bot: false,
             });
-            // bot の返事に付けたら、次のメッセージで bot に知らせる
             if let Some(reply) = reply {
                 self.reaction_notes.push((
                     ix,
@@ -5668,7 +4978,6 @@ impl Session {
         if !self.reaction_notes.is_empty() {
             self.reaction_wait = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(REACTION_DELAY).await;
-                // もう閉じたチャットなら、知らせる相手がいない
                 let _ = this.update(cx, |this, cx| this.answer_reactions(cx));
             }));
         }
@@ -5676,8 +4985,6 @@ impl Session {
         cx.notify();
     }
 
-    /// ユーザーが返事に付けたリアクションを bot に知らせ、返事が要るときだけ答えてもらう。
-    /// 考え中なら、知らせは次のメッセージに添える。
     fn answer_reactions(&mut self, cx: &mut Context<Self>) {
         self.reaction_wait = None;
         if self.reaction_notes.is_empty()
@@ -5711,11 +5018,6 @@ impl Session {
         cx.notify();
     }
 
-    // ---- 発言の編集 ----
-
-    /// ユーザーが、送ったあとの発言 `ix` を `text` に書き直す。bot は書き直した発言を読み直して
-    /// 答え直す。考え中なら、ツールの実行の合間に差し込む（差し込めなければ、答え終わってから送る）。
-    /// 中身が変わったときだけ `true`。
     pub fn edit_message(&mut self, ix: usize, text: &str, cx: &mut Context<Self>) -> bool {
         let text = text.trim();
         let Some(Item::User(old)) = self.items.get(ix) else {
@@ -5734,8 +5036,6 @@ impl Session {
             });
         }
         let old = old.to_string();
-        // bot にまだ渡していない発言は、渡すときに書き直したほうを送る。並列の会話に回した発言は、
-        // もうその会話が読んでいるので書き直せない
         let waiting = self.waiting_at(ix, cx);
         if matches!(waiting, Some(Waiting::Parallel { .. })) {
             return false;
@@ -5752,7 +5052,6 @@ impl Session {
             cx.notify();
             return true;
         }
-        // 送る前にもう一度書き直したら、bot が最後に読んだ文と比べ直す
         let read = match self.edits.iter().position(|e| e.ix == ix) {
             Some(at) => self.edits.remove(at).old,
             None => old,
@@ -5766,7 +5065,6 @@ impl Session {
             self.agent_wait.poke();
         }
         self.error = None;
-        // 自動の実行の間は、会話の中身は始まる前のまま保存してある。終わってから保存する
         if !self.auto {
             self.save_chat(cx);
         }
@@ -5775,7 +5073,6 @@ impl Session {
         true
     }
 
-    /// 書き直した発言を bot に送って、答え直してもらう。考え中なら送らない。
     fn answer_edits(&mut self, cx: &mut Context<Self>) -> bool {
         if self.busy || self.edits.is_empty() || !self.db.read(cx).unlocked {
             return false;
@@ -5794,7 +5091,6 @@ impl Session {
             let this = Live::at(this, conv);
             let note = edit.note();
             let result = Self::run(&this, edit.new, note, Vec::new(), place, cx).await;
-            // 会話がもうなければ、結果を出す先がない
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = result {
                     this.items.push(Item::Error(error.into()));
@@ -5807,7 +5103,6 @@ impl Session {
         true
     }
 
-    /// bot が、ユーザーの最後の発言にリアクションを付ける（`react_to_message`）。
     pub(crate) fn bot_react(
         &mut self,
         emoji: &str,
@@ -5839,7 +5134,6 @@ impl Session {
         Ok(serde_json::json!({"reacted": emoji}).to_string())
     }
 
-    /// bot が、ユーザーに選んでもらう選択肢を出す（`ask_choice`）。
     pub(crate) fn offer_choices(
         &mut self,
         options: Vec<String>,
@@ -5861,7 +5155,6 @@ impl Session {
                 "選択肢は 1 つ {MAX_CHOICE_CHARS} 文字までにしてください: {long}"
             ));
         }
-        // 返事の本文のすぐ後ろでなければ、選択肢は足せない
         if !choices_follow_reply(&self.items, self.items.len()) {
             return Err(CHOICE_NOT_AFTER_REPLY.into());
         }
@@ -5872,9 +5165,7 @@ impl Session {
         Ok(serde_json::json!({"shown": options, "next": "ユーザーが選ぶのを待ってください。ほかのツールは使わず、返事を終えてください。"}).to_string())
     }
 
-    /// 押せる選択肢。会話の最後の選択肢で、そのあとにユーザーが何も送っていないときだけ。
     pub fn open_choices(&self) -> Option<usize> {
-        // 残りの並列の作業を待っているだけなら、bot は答え終わっているので押せる
         let waiting = if self.is_mirror() {
             self.copied.agent_waiting
         } else {
@@ -5894,9 +5185,6 @@ impl Session {
         (!answered).then_some(ix)
     }
 
-    // ---- AI bot ----
-
-    /// 今の会話の AI bot。bot を選んでいない会話は、メインの bot。
     pub fn current_bot(&self, cx: &App) -> Result<AiBot, String> {
         self.db
             .read(cx)
@@ -5905,8 +5193,6 @@ impl Session {
             .map_err(|e| format!("AI bot を読めませんでした: {e}"))
     }
 
-    /// この会話をする bot。アプリが始めた実行（タスクの整理、コメントからの更新、定期チェック、
-    /// 定期実行）は bot を決めていない仕事なので、メインの bot がする。ほかは、その会話の bot。
     fn speaking_bot(&self, cx: &App) -> Result<AiBot, String> {
         if self.auto {
             self.main_bot(cx)
@@ -5915,8 +5201,6 @@ impl Session {
         }
     }
 
-    /// この会話で `via`（AI など）がしたことを、この会話の bot のものにする。bot を読めなければ
-    /// `via` のまま（bot の名前を付けられないだけで、変更そのものは止めない）。
     fn bot_actor(&self, via: malakt_core::Actor, cx: &App) -> malakt_core::Actor {
         match self.speaking_bot(cx) {
             Ok(bot) => via.by_bot(&bot.id, &bot.name),
@@ -5924,15 +5208,11 @@ impl Session {
         }
     }
 
-    /// この会話から起こすコマンドやエージェントの CLI に渡す、この会話の bot の環境変数。
-    /// そこから MCP やコマンドでこのアプリを変えたことが、この bot のものになる。
     fn bot_env(&self, cx: &App) -> Option<(String, String)> {
         let bot = self.speaking_bot(cx).ok()?;
         Some((crate::mcp::ENV_BOT.to_owned(), bot.id))
     }
 
-    /// エージェントの CLI に頼む文の最後に添える、この会話の bot のインストラクションと、
-    /// この会話で使うルール（[`malakt_ai::agent::brief`]）。
     fn agent_brief(&self, cx: &App) -> Result<String, String> {
         let bot = self.speaking_bot(cx)?;
         let (global, workspace) = self.rules(cx)?;
@@ -5947,7 +5227,6 @@ impl Session {
         ))
     }
 
-    /// メインの bot。bot を決めていない仕事（アプリが始めた実行）をする。
     pub fn main_bot(&self, cx: &App) -> Result<AiBot, String> {
         self.db
             .read(cx)
@@ -5956,8 +5235,6 @@ impl Session {
             .map_err(|e| format!("メインの bot を読めませんでした: {e}"))
     }
 
-    /// 話す AI bot を変える。今の会話が空ならそのまま、話していたら、その bot のいちばん新しい会話を
-    /// 開く（なければ新しい会話にする）。今の会話は一覧に残る。
     pub fn set_bot(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetBot { id: id.to_owned() }) {
             return;
@@ -5980,9 +5257,7 @@ impl Session {
             return;
         }
         if !self.items.is_empty() || self.busy {
-            // bot を選んでいない会話は、メインの bot の会話
             let of_bot = |c: &ChatInfo| c.bot.as_deref().or(main.as_deref()) == Some(id);
-            // ペインで開いている会話は、そのペインで続ける。ここでは、ほかの会話を開く
             let free = self
                 .chats
                 .iter()
@@ -5999,9 +5274,6 @@ impl Session {
         cx.notify();
     }
 
-    // ---- bot とルーティンごとの AI ----
-
-    /// 今選んでいるサービス・モデル・考える深さ。
     pub fn choice(&self) -> Choice {
         Choice {
             provider: self.provider.as_str().to_owned(),
@@ -6010,12 +5282,10 @@ impl Session {
         }
     }
 
-    /// 設定の名前からサービスを探す。消したサービスなら `None`。
     pub fn provider_named(&self, name: &str) -> Option<Provider> {
         self.providers().into_iter().find(|p| p.as_str() == name)
     }
 
-    /// bot `id` が使う AI。選んだサービスがもうなければ、最後に選んだものに戻る。
     pub fn bot_choice(&self, id: &str) -> Choice {
         self.bot_ai
             .get(id)
@@ -6024,7 +5294,6 @@ impl Session {
             .unwrap_or_else(|| self.last.clone())
     }
 
-    /// ルーティン `id` に選んだ AI。選んでいなければ `None`（その bot の AI で動く）。
     pub fn routine_choice(&self, id: &str) -> Option<Choice> {
         self.routine_ai
             .get(id)
@@ -6032,8 +5301,6 @@ impl Session {
             .cloned()
     }
 
-    /// サービス `provider` とモデルの組。モデルを決めなければ、そのサービスで最後に選んだモデル。
-    /// 考える深さは、そのモデルで最後に選んだもの。
     pub fn choice_of(&self, provider: Provider, model: Option<&str>) -> Choice {
         let model = match model {
             Some(model) => model.to_owned(),
@@ -6058,7 +5325,6 @@ impl Session {
         }
     }
 
-    /// サービスに合わない考える深さを「標準」にする。
     fn fit(&self, mut choice: Choice) -> Option<Choice> {
         let provider = self.provider_named(&choice.provider)?;
         choice.model = choice.model.trim().to_owned();
@@ -6075,7 +5341,6 @@ impl Session {
         Some(choice)
     }
 
-    /// bot `id` が使う AI を決める。今話している bot なら、チャットの選択も変わる。
     pub fn set_bot_choice(&mut self, id: &str, choice: Choice, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetBotChoice {
             id: id.to_owned(),
@@ -6106,7 +5371,6 @@ impl Session {
         cx.notify();
     }
 
-    /// ルーティン `id` が使う AI を決める。`None` なら、その bot の AI で動く。
     pub fn set_routine_choice(&mut self, id: &str, choice: Option<Choice>, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetRoutineChoice {
             id: id.to_owned(),
@@ -6140,7 +5404,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 今話している bot の AI に切り替える。
     fn follow_bot(&mut self, cx: &mut Context<Self>) {
         if self.worker {
             return;
@@ -6152,7 +5415,6 @@ impl Session {
         self.apply(&choice, cx);
     }
 
-    /// サービス・モデル・考える深さを `choice` にする。保存はしない。
     fn apply(&mut self, choice: &Choice, cx: &mut Context<Self>) {
         let Some(provider) = self.provider_named(&choice.provider) else {
             return;
@@ -6175,8 +5437,6 @@ impl Session {
         cx.notify();
     }
 
-    /// bot ごとの AI に、まだ AI を選んだことのない bot を、今の「最後に選んだ AI」で足したもの。
-    /// どれかの bot の AI を変える前に呼ぶ（bot A で選んだものが、bot B に出ない）。
     fn pinned(&mut self, cx: &App) -> Option<HashMap<String, Choice>> {
         let bots = match self.db.read(cx).store.ai_bots() {
             Ok(bots) => bots,
@@ -6192,10 +5452,8 @@ impl Session {
         Some(all)
     }
 
-    /// チャットや設定で選んだ AI を、今話している bot のものとして覚える。
     fn remember(&mut self, cx: &mut Context<Self>) {
         if self.worker {
-            // ペインの会話で選んだものは、チャットが覚える
             self.picked = self.guest;
             return;
         }
@@ -6213,15 +5471,12 @@ impl Session {
         }
     }
 
-    /// この実行で使うルール。グローバルのものは最初の指示に、ワークスペースのものはメッセージに添える。
-    /// チャットでは今開いているワークスペース、自動の処理では扱うタスクのワークスペースのルールを使う。
     fn rules(&self, cx: &App) -> Result<(String, String), String> {
         let store = &self.db.read(cx).store;
         let fail = |e: malakt_core::Error| format!("AI のルールを読めませんでした: {e}");
         let mut workspaces: Vec<String> = Vec::new();
         if self.auto {
             for (id, _) in &self.auto_tasks {
-                // 消えたタスクは扱わないので、そのワークスペースのルールも要らない
                 if let Ok(task) = store.task(id) {
                     workspaces.extend(task.workspace_id);
                 }
@@ -6230,15 +5485,12 @@ impl Session {
             workspaces.extend(self.workspace.clone());
         }
         let ids: Vec<&str> = workspaces.iter().map(String::as_str).collect();
-        // ルーティンは時刻で始まるので、自動の処理のルールを使う
         let auto = self.auto || self.routine;
         Ok((
             tools::global_rules(store, auto).map_err(fail)?,
             tools::workspace_rules(store, &ids, auto).map_err(fail)?,
         ))
     }
-
-    // ---- 新しいタスクを整える ----
 
     pub fn set_arrange(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetArrange { on }) {
@@ -6248,7 +5500,6 @@ impl Session {
             return;
         }
         self.arrange = on;
-        // オンにしたときは、今あるタスクをもう見たものにして、次に作られたものから始める
         self.known = None;
         self.fresh = None;
         self.arrange_notes.clear();
@@ -6256,13 +5507,11 @@ impl Session {
         cx.notify();
     }
 
-    /// 整えられなかったタスクを、もう一度整える。
     pub fn retry_arrange(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::RetryArrange { id: id.to_owned() }) {
             return;
         }
         self.arrange_notes.remove(id);
-        // まだ見ていないタスクに戻すと、次の確認で整える
         if let Some(known) = &mut self.known {
             known.remove(id);
         }
@@ -6271,7 +5520,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 追加したばかりのタスクを、ユーザーがタイトルを書き終えるまで整えずに待つ。
     pub fn hold(&mut self, id: String, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::Hold { id: id.clone() }) {
             return;
@@ -6281,7 +5529,6 @@ impl Session {
         }
     }
 
-    /// タイトルを書き終えたタスクを、整える対象に戻す。
     pub fn release(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::Release { id: id.to_owned() }) {
             return;
@@ -6293,7 +5540,6 @@ impl Session {
         }
     }
 
-    /// まだ見ていないタスクと、新しくリンクが書かれたタスク。
     fn new_tasks(&self, all: Vec<(NewTask, bool)>) -> Vec<NewTask> {
         let Some(known) = &self.known else {
             return Vec::new();
@@ -6304,8 +5550,6 @@ impl Session {
             .collect()
     }
 
-    /// AI がツールで書き換えた分を、もう見たものにする。ユーザーが作ってまだ
-    /// 整えていないタスクは、そのまま残す。
     fn absorb(&mut self, waiting: &[String], cx: &App) {
         let Some(known) = &mut self.known else {
             return;
@@ -6315,15 +5559,12 @@ impl Session {
         };
         self.fresh = None;
         for (task, _) in all {
-            // タイトルを書いている途中のタスクは、書き終わってから整える
             if !waiting.contains(&task.id) && !self.holding.contains(&task.id) {
                 known.insert(task.id.clone(), task.links.iter().map(Fetch::url).collect());
             }
         }
     }
 
-    /// `known` から見てまだ見ていないタスク（[`Session::new_tasks`] に渡す）。`known` も今のタスクに合わせる。
-    /// 前に全部を見ていれば、そのあと変わったタスクだけを読む。何もすることがなければ `None`。
     fn unseen_tasks(&mut self, cx: &App) -> Option<Vec<(NewTask, bool)>> {
         let db = self.db.clone();
         let store = &db.read(cx).store;
@@ -6344,29 +5585,24 @@ impl Session {
             for id in &ids {
                 let task = match store.task(id) {
                     Ok(task) => std::sync::Arc::new(task),
-                    // 消えたタスクの分は忘れるので、増え続けない
                     Err(malakt_core::Error::NotFound(_)) => {
                         known.remove(id);
                         continue;
                     }
-                    // 次は全部を見直す
                     Err(_) => return None,
                 };
                 let links = find_sources(&link_text(&task));
                 let entry = new_task(task, links);
                 let urls = || entry.0.links.iter().map(Fetch::url).collect();
                 if entry.0.synced {
-                    // 同期で入ってきたタスクは、いつも見たものにする
                     known.insert(id.clone(), urls());
                 } else if entry.0.copied {
-                    // 繰り返しで作った回は、前の回のリンクを写しただけなので、もう見たものにする
                     known.entry(id.clone()).or_insert_with(urls);
                 }
                 if unseen(known, &entry.0) {
                     fresh.push(entry);
                 }
             }
-            // 一覧の並び（ワークスペース、位置、ID）
             fresh.sort_by(|(a, _), (b, _)| {
                 (a.workspace_id.as_deref(), a.position, a.id.as_str()).cmp(&(
                     b.workspace_id.as_deref(),
@@ -6392,18 +5628,15 @@ impl Session {
             self.fresh = Some((version, Vec::new()));
             return None;
         };
-        // 消えたタスクの分は忘れるので、増え続けない
         {
             let alive: HashSet<&str> = all.iter().map(|(task, _)| task.id.as_str()).collect();
             known.retain(|id, _| alive.contains(id.as_str()));
         }
-        // 繰り返しで作った回は、前の回のリンクを写しただけなので、もう見たものにする
         for (task, _) in all.iter().filter(|(task, _)| task.copied) {
             known
                 .entry(task.id.clone())
                 .or_insert_with(|| task.links.iter().map(Fetch::url).collect());
         }
-        // 同期で入ってきたタスクは、いつも見たものにする
         for (task, _) in all.iter().filter(|(task, _)| task.synced) {
             known.insert(task.id.clone(), task.links.iter().map(Fetch::url).collect());
         }
@@ -6415,7 +5648,6 @@ impl Session {
         Some(fresh)
     }
 
-    /// 新しいタスクを見つけたら、AI に整えさせる。API キーがなければ通信しない。
     fn tasks_changed(&mut self, cx: &mut Context<Self>) {
         if !self.arrange {
             self.known = None;
@@ -6440,11 +5672,9 @@ impl Session {
             }
             return;
         }
-        // 整えるのはメインの bot なので、その bot の AI のキーを見る
         let (provider, key) = self.auto_key(cx);
         match &key {
             KeyState::Unknown => {
-                // 調べ終わったら、もう一度ここに来る
                 self.refresh_auto_key(cx);
             }
             KeyState::Missing | KeyState::Failed(_) => {
@@ -6457,7 +5687,6 @@ impl Session {
                     .into(),
                 };
                 let mut changed = before != self.arrange_notes.len();
-                // リンクのないタスクには、何も出さない
                 for task in tasks.iter().filter(|task| !task.links.is_empty()) {
                     changed |= self.arrange_notes.insert(task.id.clone(), note.clone())
                         != Some(note.clone());
@@ -6492,7 +5721,6 @@ impl Session {
         self.task = Some(cx.spawn(async move |this, cx| {
             let this = Live::at(this, conv);
             let result = Self::arrange_run(&this, tasks, cx).await;
-            // チャットがなくなっていれば、知らせる先もない
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(notes) => {
@@ -6520,7 +5748,6 @@ impl Session {
         cx.notify();
     }
 
-    /// リンクの中身を読み、AI にタスクを整えさせる。返すのは、読めなかったリンクの知らせ。
     async fn arrange_run(
         this: &Live,
         tasks: Vec<NewTask>,
@@ -6585,7 +5812,6 @@ impl Session {
                     }
                 }
             }
-            // リンクを 1 つも読めなかったタスクは、AI に渡さず元のまま残す
             if read > 0 || task.links.is_empty() {
                 message.push_str(&section);
                 any = true;
@@ -6609,8 +5835,6 @@ impl Session {
         Ok(notes)
     }
 
-    // ---- コメントからタスクを更新する ----
-
     pub fn set_track(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetTrack { on }) {
             return;
@@ -6619,7 +5843,6 @@ impl Session {
             return;
         }
         self.track = on;
-        // オンにしたときは、今あるコメントをもう見たものにして、次に書かれたものから始める
         self.comment_mark = None;
         self.track_waiting.clear();
         self.track_timer = None;
@@ -6628,7 +5851,6 @@ impl Session {
         cx.notify();
     }
 
-    /// `gh` や Slack CLI で読めなかったリンクを、アプリ内ブラウザで読むかを変える。
     pub fn set_browser_links(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetBrowserLinks { on }) {
             return;
@@ -6642,7 +5864,6 @@ impl Session {
         cx.notify();
     }
 
-    /// Slack のリンクを、Slack CLI を使わずにアプリ内ブラウザだけで読むかを変える。
     pub fn set_slack_browser(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetSlackBrowser { on }) {
             return;
@@ -6656,19 +5877,15 @@ impl Session {
         cx.notify();
     }
 
-    /// AI がコメントから変えて、今もその値のままの項目（「0% → 60%・進行中」など）。
-    /// 元に戻せるものがなければ `None`。
     pub fn tracked_for(&self, task: &malakt_core::Task) -> Option<String> {
         let tracked = self.tracked.get(&task.id)?;
         tracked_label(&tracked.before, &tracked.after, Some(task))
     }
 
-    /// AI が `update_task` で変えた直後に、変える前の値を控える。
     fn record_tracked(&mut self, before: malakt_core::Task, cx: &App) {
         let Ok(after) = self.db.read(cx).store.task(&before.id) else {
             return;
         };
-        // 続けて更新したときは、最初の値まで戻せるようにする
         let before = match self.tracked.remove(&before.id) {
             Some(old) if old.after.updated_at == before.updated_at => old.before,
             _ => before,
@@ -6684,7 +5901,6 @@ impl Session {
                 },
             );
         }
-        // 覚えておく数には上限を付け、古い更新から忘れる
         while self.tracked.len() > MAX_TRACK_UNDO {
             let oldest = self
                 .tracked
@@ -6698,7 +5914,6 @@ impl Session {
         }
     }
 
-    /// 更新できなかったタスクを、もう一度コメントから更新する。
     pub fn retry_track(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::RetryTrack { id: id.to_owned() }) {
             return;
@@ -6712,7 +5927,6 @@ impl Session {
         cx.notify();
     }
 
-    /// AI がコメントから変えたところを、前の値に戻す。そのあとにユーザーが変えたところは残す。
     pub fn undo_track(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::UndoTrack { id: id.to_owned() }) {
             return;
@@ -6750,7 +5964,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 新しく書かれた・書き直されたコメントを見つけたら、少し待ってから AI にタスクを更新させる。
     fn comments_changed(&mut self, cx: &mut Context<Self>) {
         if !self.track {
             self.comment_mark = None;
@@ -6761,7 +5974,6 @@ impl Session {
             return;
         }
         let Some((mark, seen)) = &self.comment_mark else {
-            // 今あるコメントは、もう見たものにする
             self.comment_mark = comment_mark(&db.store);
             return;
         };
@@ -6786,16 +5998,12 @@ impl Session {
             }
         }
         self.comment_mark = Some((latest, seen));
-        // 続けて書いている間は待ち、手が止まってから 1 回だけ送る
         self.track_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TRACK_DELAY).await;
-            // チャットがなくなっていれば、更新する先もない
             let _ = this.update(cx, |this, cx| this.track_flush(cx));
         }));
     }
 
-    /// 新しく書かれたコメントのうち、bot に向けたものを、その bot への指示として並列の会話で渡す。
-    /// bot はタスクにコメントで答える。ロックしている間は書けないので見ない。
     fn comment_calls(&mut self, cx: &mut Context<Self>) {
         if self.worker {
             return;
@@ -6805,7 +6013,6 @@ impl Session {
             return;
         }
         let Some((mark, seen)) = &self.call_mark else {
-            // 今あるコメントと、前にあった取り込みは、もう見たものにする
             match db.store.latest_comment_written().and_then(|latest| {
                 let seen = db.store.comments_written_since(latest)?;
                 let import = db.store.comments_imported(&[])?;
@@ -6851,7 +6058,6 @@ impl Session {
         if mine.is_empty() {
             return;
         }
-        // 取り込んだコメントは、時刻も書き手もそのままなので、行番号で見分ける
         let ids: Vec<String> = mine.iter().map(|c| c.id.clone()).collect();
         let imported = match db.store.comments_imported(&ids) {
             Ok(Some((token, imported))) if self.import_seen.as_ref() != Some(&token) => {
@@ -6869,7 +6075,6 @@ impl Session {
         }
     }
 
-    /// `comment` を、向けた bot に渡す。渡せなかったら、通知とこの画面のエラーに出す。
     fn call_bots(&mut self, comment: &malakt_core::Comment, cx: &mut Context<Self>) {
         let read = {
             let store = &self.db.read(cx).store;
@@ -6931,7 +6136,6 @@ impl Session {
         cx.notify();
     }
 
-    /// bot に渡せなかったコメントを、通知とこの画面のエラーに出す。
     fn call_failed(&mut self, comment: &malakt_core::Comment, why: &str, cx: &mut Context<Self>) {
         let text = format!(
             "コメント「{}」を bot に渡せませんでした",
@@ -6950,7 +6154,6 @@ impl Session {
         cx.notify();
     }
 
-    /// タスク `task` のコメントに答えている bot の名前。
     pub fn answering(&self, task: &str) -> Vec<&str> {
         self.parallel
             .iter()
@@ -6962,19 +6165,15 @@ impl Session {
             .collect()
     }
 
-    /// 待っているタスクを AI に渡す。API キーがなければ通信しない。
     fn track_flush(&mut self, cx: &mut Context<Self>) {
         if self.track_waiting.is_empty() {
             return;
         }
-        // コメントから更新するのはメインの bot なので、その bot の AI のキーを見る
         let (_, key) = self.auto_key(cx);
         match &key {
-            // 調べ終わったら、もう一度ここに来る
             KeyState::Unknown => self.refresh_auto_key(cx),
             KeyState::Missing | KeyState::Failed(_) => self.track_waiting.clear(),
             KeyState::Present { .. } => {
-                // 今コメントから更新しているタスクは、その実行が終わってから見る（同じタスクを 2 つの実行で書き換えない）
                 let (held, ready): (Vec<String>, Vec<String>) =
                     std::mem::take(&mut self.track_waiting)
                         .into_iter()
@@ -6993,7 +6192,6 @@ impl Session {
     }
 
     fn track_tasks(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
-        // 未完了のタスクだけを見る。消えたタスクは飛ばす
         let tasks: Vec<(malakt_core::Task, Vec<malakt_core::Comment>)> = {
             let store = &self.db.read(cx).store;
             ids.iter()
@@ -7023,7 +6221,6 @@ impl Session {
         self.task = Some(cx.spawn(async move |this, cx| {
             let this = Live::at(this, conv);
             let result = Self::track_run(&this, tasks, cx).await;
-            // チャットがなくなっていれば、知らせる先もない
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = result {
                     let note: SharedString =
@@ -7041,7 +6238,6 @@ impl Session {
         cx.notify();
     }
 
-    /// コメントを AI に渡し、進捗などを更新させる。
     async fn track_run(
         this: &Live,
         tasks: Vec<(malakt_core::Task, Vec<malakt_core::Comment>)>,
@@ -7112,10 +6308,6 @@ impl Session {
         .await
     }
 
-    // ---- ワークスペースのアイコンを選ぶ ----
-
-    /// 名前を付けたばかりのワークスペースのアイコンを、AI に選ばせる。チャットには出さない。
-    /// API キーがなければ通信せず、アイコンは最初のままにする。
     pub fn suggest_icon(&mut self, workspace: String, name: String, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SuggestIcon {
             workspace: workspace.clone(),
@@ -7123,7 +6315,6 @@ impl Session {
         }) {
             return;
         }
-        // Cursor は CLI をシェルで動かすので、チャットの外からは使わない
         if !self.db.read(cx).unlocked || self.provider == Provider::Cursor {
             return;
         }
@@ -7131,7 +6322,6 @@ impl Session {
         cx.spawn(async move |this, cx| {
             let this = Live::front(this);
             let result = Self::icon_run(&this, &config, &workspace, &name, cx).await;
-            // チャットがなくなっていれば、知らせる先もない
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = result {
                     this.items.push(Item::Error(
@@ -7204,7 +6394,6 @@ impl Session {
         };
         this.update(cx, |s, cx| {
             s.db.update(cx, |db, cx| {
-                // 待っている間に消えた、名前が変わった、ユーザーがアイコンを選んだ、のどれかなら変えない
                 let Ok(current) = db.store.workspace(workspace) else {
                     return Ok(());
                 };
@@ -7221,7 +6410,6 @@ impl Session {
         .map_err(gone)?
     }
 
-    /// オート実行を切り替える。待っている確認があれば、オンにしたときに実行へ進める。
     pub fn set_auto_run(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetAutoRun { on }) {
             return;
@@ -7237,10 +6425,6 @@ impl Session {
         cx.notify();
     }
 
-    // ---- 繰り返しのタスクの、AI への指示 ----
-
-    /// 繰り返しで作った回に AI への指示があれば、待たずに全部を同時に実行する。
-    /// ロック中も動く。API キーがなければ通信せず、失敗として記録に残す（やり直せる）。
     fn repeat_jobs(&mut self, cx: &mut Context<Self>) {
         let waiting = match self.db.read(cx).store.repeat_ai_jobs() {
             Ok(jobs) => jobs.iter().any(|job| !job.failed),
@@ -7256,9 +6440,7 @@ impl Session {
         if !waiting {
             return;
         }
-        // AI への指示を実行するのはメインの bot なので、その bot の AI のキーを見る
         if self.auto_key(cx).1 == KeyState::Unknown {
-            // 調べ終わったら、もう一度ここに来る
             self.refresh_auto_key(cx);
             return;
         }
@@ -7298,7 +6480,6 @@ impl Session {
         self.task = Some(cx.spawn(async move |this, cx| {
             let this = Live::at(this, conv);
             let result = Self::repeat_run(&this, &job, cx).await;
-            // チャットがなくなっていれば、知らせる先もない
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Err(error) => this.repeat_failed(&job, error, cx),
@@ -7324,7 +6505,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 実行できなかった指示を記録に残し、やり直せるように待ち行列に戻す。
     fn repeat_failed(
         &mut self,
         job: &malakt_core::repeat::AiJob,
@@ -7381,9 +6561,6 @@ impl Session {
         .await
     }
 
-    // ---- 定期チェック（GitHub とほかの Git ホスティングの issue・プルリクエスト） ----
-
-    /// 定期チェックの設定を保存し、間隔を数え直す。
     pub fn set_watch(&mut self, watch: Watch, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetWatch {
             watch: watch.clone(),
@@ -7415,7 +6592,6 @@ impl Session {
         cx.notify();
     }
 
-    /// bot の毎日の声かけの時刻を、1 分ごとに見る（起動したときにも見る）。
     fn start_check_ins(&mut self, cx: &mut Context<Self>) {
         self.check_in_timer = Some(cx.spawn(async move |this, cx| loop {
             let alive = this.update(cx, |s, cx| {
@@ -7434,9 +6610,6 @@ impl Session {
         }));
     }
 
-    /// `day` の `time`（HH:MM）になった bot の声かけを、並列の会話で始める。始めた数を返す。
-    /// 1 日に 1 回。時刻を過ぎてから起動した日も、その日のうちに 1 回声をかける。
-    /// 声かけの時刻を初めて決めた日は、時刻を過ぎていれば次の日から。
     pub fn check_in_at(&mut self, day: &str, time: &str, cx: &mut Context<Self>) -> usize {
         if self.worker {
             return 0;
@@ -7468,12 +6641,10 @@ impl Session {
                     continue;
                 }
             };
-            // 今日か、それより後の日（PC の時計を戻したとき）にしていれば、しない
             if last.as_deref().is_some_and(|last| last >= day) {
                 continue;
             }
             if last.is_none() && at < time && changed_on(&bot, day) {
-                // 今日決めた時刻がもう過ぎていれば、次の日から
                 self.save_setting(&key, day, cx);
                 continue;
             }
@@ -7508,8 +6679,6 @@ impl Session {
         started
     }
 
-    /// 始めるルーティン（`now` = `YYYY-MM-DD HH:MM` に時刻が来たもの、「今すぐ実行」を頼まれたもの）を、
-    /// 並列の会話で始める。始めた数を返す。ロックしている間も始める（繰り返しの定期実行と同じ）。
     pub fn run_routines(&mut self, now: &str, cx: &mut Context<Self>) -> usize {
         if self.worker {
             return 0;
@@ -7550,7 +6719,6 @@ impl Session {
         started
     }
 
-    /// ルーティンを 1 つ、その bot の並列の会話で始める。始められなかったら、理由を通知に出す。
     fn start_routine(
         &mut self,
         routine: &malakt_core::routine::Routine,
@@ -7617,7 +6785,6 @@ impl Session {
         false
     }
 
-    /// 始められなかったルーティンを、通知とこの画面のエラーに出す。
     fn routine_failed(&mut self, name: &str, why: &str, cx: &mut Context<Self>) {
         let text = format!("ルーティン「{name}」を始められませんでした");
         let dedupe = format!("routine:{}", malakt_core::new_id());
@@ -7633,7 +6800,6 @@ impl Session {
         cx.notify();
     }
 
-    /// ルーティンを、時刻を待たずに 1 回実行する。次の時刻は変わらない。
     pub fn run_routine_now(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         if self.ask_owner(cx, || Cmd::RunRoutineNow { id: id.to_owned() }) {
             return Ok(());
@@ -7648,7 +6814,6 @@ impl Session {
         Ok(())
     }
 
-    /// 動いているルーティンの名前。設定の一覧で「実行中」を出すのに使う。
     pub fn running_routines(&self) -> Vec<&str> {
         self.parallel
             .iter()
@@ -7665,8 +6830,6 @@ impl Session {
         if !self.watch.enabled {
             return;
         }
-        // 時刻になったかを短い間隔で見る。間隔ぶん待つタイマーにすると、起動し直すたびに数え直しになり、
-        // PC が眠っていた間も進まない
         self.watch_timer = Some(cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(WATCH_TICK).await;
             let alive = this.update(cx, |s, cx| {
@@ -7680,16 +6843,13 @@ impl Session {
         }));
     }
 
-    /// 今の時刻（UNIX 秒）。テストではアプリの時計を進めると進む。
     fn watch_now(&self, cx: &App) -> i64 {
         let (wall, at) = self.watch_epoch;
         let passed = cx.background_executor().now().saturating_duration_since(at);
         unix_now().max(wall + passed.as_secs() as i64)
     }
 
-    /// 最後に定期チェックを始めた時刻（UNIX 秒）。
     fn watch_last(&self, cx: &App) -> Option<i64> {
-        // 読めなければ、まだ一度もチェックしていないものとして扱う（次のチェックで書き直す）
         self.db
             .read(cx)
             .store
@@ -7699,7 +6859,6 @@ impl Session {
             .and_then(|v| v.parse().ok())
     }
 
-    /// 定期チェックの時刻になったか。
     fn watch_due(&self, cx: &App) -> bool {
         if !self.watch.enabled {
             return false;
@@ -7709,10 +6868,6 @@ impl Session {
             .is_none_or(|last| self.watch_now(cx) - last >= interval)
     }
 
-    /// タスクに書かれている issue とプルリクエストのリンク（GitHub・GitLab・Bitbucket・Gitea / Forgejo・
-    /// Azure DevOps）を見に行き、前回から進展があれば AI がタスクにコメントする。
-    /// ロック中も動く（画面を見ていない間の進展も、タスクに残す）。
-    /// チャットやほかの自動の実行が動いていても待たずに、裏で始める。前のチェックがまだ動いている間は、重ねて始めない。
     pub fn check_github(&mut self, cx: &mut Context<Self>) -> bool {
         if self.auto_kind_running(RunKind::Watch) {
             return false;
@@ -7736,7 +6891,6 @@ impl Session {
         self.task = Some(cx.spawn(async move |this, cx| {
             let this = Live::at(this, conv);
             let result = Self::watch_run(&this, last, cx).await;
-            // チャットがなくなっていれば、知らせる先もない
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(status) => this.watch_status = Some(status.into()),
@@ -7757,8 +6911,6 @@ impl Session {
         true
     }
 
-    /// AI が書きかけた返事を、届いたところまで返事として残す（止めたときと、途中で失敗したとき）。
-    /// AI も次の返事でそれを読む。
     fn keep_written(&mut self) {
         let Some(text) = self.streaming.take() else {
             return;
@@ -7775,7 +6927,6 @@ impl Session {
         });
     }
 
-    /// 進行の後始末。
     fn finish(&mut self) {
         self.sending_files.clear();
         self.end_auto();
@@ -7784,18 +6935,15 @@ impl Session {
         self.busy_since = None;
         self.streaming = None;
         self.own_command = false;
-        // 整えているタスクとコメントから更新しているタスクは、この会話の自動の実行のもの
         self.arranging.clear();
         self.tracking.clear();
         self.auto = false;
-        // ユーザーが並列で送った会話の確認は、その会話がまだ答えを待っているので残す
         let kept = |p: &Pending| p.from_parallel && p.waited();
         if !self.pending.as_ref().is_some_and(kept) {
             self.pending = None;
         }
     }
 
-    /// 1 つのリンクの今の様子を、`gh` で読む。
     async fn watch_read(
         this: &Live,
         config: &AiConfig,
@@ -7827,9 +6975,6 @@ impl Session {
         watch::read(link, &outputs).map_err(WatchError::Link)
     }
 
-    /// GitHub 以外の Git ホスティングのリンク 1 つの今の様子を、CLI（glab・tea・az）か API で読む。
-    /// GitLab は glab がなければ、Gitea / Forgejo は tea にそのホストのログインがなければ、公開の API を読む。
-    /// Bitbucket は git の認証情報で API を読む。
     async fn watch_read_forge(
         this: &Live,
         config: &AiConfig,
@@ -7837,7 +6982,6 @@ impl Session {
         cx: &mut AsyncApp,
     ) -> Result<watch::Snapshot, String> {
         let cli = link.service.cli();
-        // 読む前に要るログイン（tea のログインの一覧、git の認証情報）。認証情報が出るので画面には出さない
         let login = match (config.forge_login)(link) {
             Some(spec) => {
                 cx.background_executor()
@@ -7911,14 +7055,12 @@ impl Session {
                 };
                 (
                     s.config.clone(),
-                    // 定期チェックはメインの bot がするので、その bot の AI のキーを見る
                     s.auto_provider(cx),
                     s.watch.instruction.clone(),
                     me,
                 )
             })
             .map_err(gone)?;
-        // キーがなければ、GitHub にも AI にも通信しない
         let has_key = {
             let config = config.clone();
             cx.background_executor()
@@ -7955,7 +7097,6 @@ impl Session {
         for (watched, tasks) in &targets {
             let url = watched.url();
             let read = match watched {
-                // gh がないと分かったら、ほかの GitHub のリンクでは起動しない
                 Watched::GitHub(_) if no_gh => Err(WatchError::NoGh),
                 Watched::GitHub(link) => Self::watch_read(this, &config, link, cx).await,
                 Watched::Forge(link) => Self::watch_read_forge(this, &config, link, cx)
@@ -7966,7 +7107,6 @@ impl Session {
                 Ok(snapshot) => {
                     let progress = match seen.get(&url).and_then(watch::Mark::from_json) {
                         Some(mark) => snapshot.since(&mark),
-                        // 初めて見るリンクは、前回のチェックより新しい動きだけ
                         None => snapshot.after(last),
                     };
                     if let Some(progress) = progress {
@@ -7975,7 +7115,6 @@ impl Session {
                     }
                     now.insert(url, snapshot.mark().to_json());
                 }
-                // GitHub のリンクしかなければ、どれも読めないので、チェックの失敗にする
                 Err(WatchError::NoGh) if only_github => return Err(NO_GH.into()),
                 Err(error) => {
                     let error = match error {
@@ -7985,7 +7124,6 @@ impl Session {
                         }
                         WatchError::Link(error) => error,
                     };
-                    // 取れなかったものは、前の値のまま次に比べる
                     if let Some(old) = seen.remove(&url) {
                         now.insert(url.clone(), old);
                     }
@@ -7993,7 +7131,6 @@ impl Session {
                 }
             }
         }
-        // 今あるリンクの分だけを残すので、増え続けない
         let json = serde_json::to_string(&now).map_err(|e| e.to_string())?;
         this.update(cx, |s, cx| {
             s.db.update(cx, |db, _| {
@@ -8029,7 +7166,6 @@ impl Session {
             for (id, title) in tasks {
                 message.push_str(&format!("- {title}（id: {id}）\n"));
             }
-            // gh のアカウントで「自分」を見分けられるのは GitHub だけ
             let me = me.as_deref().filter(|_| *github);
             message.push_str(&progress.describe(me, |secs| {
                 malakt_core::view::format_datetime(secs.saturating_mul(1000))
@@ -8064,7 +7200,6 @@ impl Session {
         Ok(status)
     }
 
-    /// モデルの、画面に出す名前。サービスの一覧にあればその名前、なければ ID から作る。
     pub fn model_label(&self, id: &str) -> SharedString {
         match self.model_names.get(id) {
             Some(name) => name.clone().into(),
@@ -8072,7 +7207,6 @@ impl Session {
         }
     }
 
-    /// ローカル AI のモデルで使えるもの（印のアイコンと名前）。分からないものは出さない。
     pub fn model_abilities(&self, id: &str) -> Vec<(&'static str, &'static str)> {
         let Some((Provider::Local, catalog)) = &self.catalog else {
             return Vec::new();
@@ -8106,14 +7240,11 @@ impl Session {
         self.running.is_some() || self.own_behind().is_some()
     }
 
-    /// 裏の会話と一緒に動いている、シェルに自分で打ったコマンド。
     fn own_behind(&self) -> Option<usize> {
         self.background
             .iter()
             .position(|conv| conv.own_command && conv.running.is_some())
     }
-
-    // ---- 設定 ----
 
     fn save_setting(&mut self, key: &str, value: &str, cx: &mut Context<Self>) -> bool {
         let result = self
@@ -8132,7 +7263,6 @@ impl Session {
         }
     }
 
-    /// 選べるサービス。はじめからあるものの後ろに、ユーザーが足した接続先が並ぶ。
     pub fn providers(&self) -> Vec<Provider> {
         Provider::ALL
             .into_iter()
@@ -8140,18 +7270,14 @@ impl Session {
             .collect()
     }
 
-    /// 選んだ AI を保存する。ペインの会話で選んだものは、その bot の AI としてチャットが覚えるので、
-    /// 右のチャットの設定には書かない。
     fn save_pick(&mut self, key: &str, value: &str, cx: &mut Context<Self>) -> bool {
         self.guest || self.save_setting(key, value, cx)
     }
 
-    /// 足した接続先を保存する。保存できなければ `false`（エラーは画面に出る）。
     fn save_customs(&mut self, customs: &[Provider], cx: &mut Context<Self>) -> bool {
         self.save_setting(CUSTOM_SETTING, &customs_json(customs), cx)
     }
 
-    /// 接続先を 1 つ足して、それを選ぶ。名前は「サービス 1」のように付き、URL はあとで入れる。
     pub fn add_custom(&mut self, cx: &mut Context<Self>) -> Option<Provider> {
         if self.ask_owner(cx, || Cmd::AddCustom) {
             return None;
@@ -8179,7 +7305,6 @@ impl Session {
         Some(added)
     }
 
-    /// 足した接続先の名前と URL を変える。名前が空なら、前の名前のまま。
     pub fn edit_custom(
         &mut self,
         provider: Provider,
@@ -8223,7 +7348,6 @@ impl Session {
         if self.provider == edited {
             self.provider = edited;
             if url != old.base || shape != old.shape {
-                // 送り先が変わったので、モデルの一覧を読み直す
                 self.listed.clear();
                 self.effort = self.saved_effort();
                 self.load_catalog(cx);
@@ -8232,7 +7356,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 足した接続先を消す。保存したキーとモデルの選択も消す。選んでいたら Claude に戻す。
     pub fn remove_custom(&mut self, provider: Provider, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::RemoveCustom { provider }) {
             return;
@@ -8294,7 +7417,6 @@ impl Session {
         cx.notify();
     }
 
-    /// サービスとモデルを続けて選ぶ（検索の一覧で、ほかのサービスのモデルを選んだとき）。
     pub fn set_provider_model(&mut self, provider: Provider, model: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetProviderModel {
             provider,
@@ -8339,7 +7461,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 前の版の共通の考える深さを、モデルごとの形で保存し直す。
     fn migrate_effort(&mut self, cx: &mut Context<Self>) {
         let efforts = self.efforts.clone();
         let error = self.error.clone();
@@ -8353,7 +7474,6 @@ impl Session {
         }
     }
 
-    /// 今のモデルで最後に選んだ考える深さ。選んでいなければ「標準」。
     fn saved_effort(&self) -> Effort {
         if !self.provider.supports_effort() {
             return Effort::Default;
@@ -8364,7 +7484,6 @@ impl Session {
             .unwrap_or(Effort::Default)
     }
 
-    /// モデルごとの考える深さを保存する。保存できなければ `false`（エラーは画面に出る）。
     fn save_efforts(&mut self, efforts: &HashMap<String, Effort>, cx: &mut Context<Self>) -> bool {
         let saved: std::collections::BTreeMap<&str, &str> = efforts
             .iter()
@@ -8374,8 +7493,6 @@ impl Session {
         self.save_pick(EFFORTS_SETTING, &json, cx)
     }
 
-    /// OpenCode のモデルの一覧を読んでおく。モデルごとに選べる effort を、選ぶ前に出すため。
-    /// API キーがなければ通信しない。
     fn load_catalog(&mut self, cx: &mut Context<Self>) {
         let provider = self.provider;
         if provider == Provider::Local {
@@ -8387,7 +7504,6 @@ impl Session {
             return;
         }
         if let Some(compat) = provider.compat() {
-            // 互換のサービスは、モデルの一覧を聞かないと選べるモデルが分からない
             if self.listed.is_empty()
                 && !compat.base.is_empty()
                 && matches!(self.key, KeyState::Present { .. })
@@ -8410,7 +7526,6 @@ impl Session {
                 .background_executor()
                 .spawn(async move { fetch_catalog(&config, url) })
                 .await;
-            // チャットがもうなければ、知らせる先もない
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(catalog) => this.catalog = Some((provider, Arc::new(catalog))),
@@ -8424,7 +7539,6 @@ impl Session {
         .detach();
     }
 
-    /// 今のモデルで、その effort を選べるか。モデルの一覧をまだ読んでいなければ、選べるものとして扱う。
     pub fn effort_allowed(&self, effort: Effort) -> bool {
         let Some(wire) = effort.wire() else {
             return true;
@@ -8444,7 +7558,6 @@ impl Session {
         }
     }
 
-    /// 今のモデルの考える深さを選ぶ。モデルごとに覚え、そのモデルに戻すとこの深さになる。
     pub fn set_effort(&mut self, effort: Effort, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetEffort { effort }) {
             return;
@@ -8468,8 +7581,6 @@ impl Session {
         cx.notify();
     }
 
-    /// ローカル AI のサーバーを探し、使うサーバーのモデルの一覧を読む。手元のポートと、
-    /// 入力された URL にだけ通信する。
     pub fn search_local(&mut self, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SearchLocal) {
             return;
@@ -8484,9 +7595,7 @@ impl Session {
                 .background_executor()
                 .spawn(async move { find_local(&config, &url) })
                 .await;
-            // チャットがもうなければ、知らせる先もない
             let _ = this.update(cx, |this, cx| {
-                // あとから探し直していたら、そちらの結果を使う
                 if this.local_search != search {
                     return;
                 }
@@ -8518,7 +7627,6 @@ impl Session {
         .detach();
     }
 
-    /// 見つけたサーバーとモデルの一覧を使う。モデルを選んでいなければ、一覧の最初のモデルにする。
     fn use_local(&mut self, server: Server, catalog: Vec<CatalogModel>, cx: &mut Context<Self>) {
         for m in &catalog {
             if let Some(name) = m.name.as_ref().filter(|n| !n.is_empty()) {
@@ -8540,7 +7648,6 @@ impl Session {
         }
     }
 
-    /// ローカル AI のサーバーの URL を変える。空にすると、手元のポートを探す。
     pub fn set_local_url(&mut self, url: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetLocalUrl {
             url: url.to_owned(),
@@ -8565,8 +7672,6 @@ impl Session {
         self.search_local(cx);
     }
 
-    /// 選んでいるサービスのキーがあるかを調べ直す。
-    /// アプリが始めた実行で使うサービス。メインの bot に選んだ AI のもの。
     fn auto_provider(&self, cx: &App) -> Provider {
         self.main_bot(cx)
             .ok()
@@ -8575,7 +7680,6 @@ impl Session {
             .unwrap_or(self.provider)
     }
 
-    /// アプリが始めた実行で使うサービスと、その API キーがあるか。
     fn auto_key(&self, cx: &App) -> (Provider, KeyState) {
         let provider = self.auto_provider(cx);
         if provider == self.provider {
@@ -8587,7 +7691,6 @@ impl Session {
         }
     }
 
-    /// アプリが始めた実行で使うサービスの API キーを調べる。終わったら、待っている実行を始め直す。
     fn refresh_auto_key(&mut self, cx: &mut Context<Self>) {
         let provider = self.auto_provider(cx);
         if provider == self.provider {
@@ -8600,12 +7703,10 @@ impl Session {
         self.auto_key_reading = Some(provider);
         let config = self.config.clone();
         cx.spawn(async move |this, cx| {
-            // キーチェーンは OS の確認を待つことがあるので、画面のスレッドでは読まない
             let found = cx
                 .background_executor()
                 .spawn(async move { keys::lookup(&*config.keys, provider, |n| (config.env)(n)) })
                 .await;
-            // チャットがもうなければ、知らせる先もない
             let _ = this.update(cx, |this, cx| {
                 if this.auto_key_reading != Some(provider) {
                     return;
@@ -8634,16 +7735,13 @@ impl Session {
         }
         let (config, provider) = (self.config.clone(), self.provider);
         self.key = KeyState::Unknown;
-        // キーを保存した・消したあとは、アプリが始めた実行で使うキーも調べ直す
         self.auto_key = None;
         self.auto_key_reading = None;
         cx.spawn(async move |this, cx| {
-            // キーチェーンは OS の確認を待つことがあるので、画面のスレッドでは読まない
             let found = cx
                 .background_executor()
                 .spawn(async move { keys::lookup(&*config.keys, provider, |n| (config.env)(n)) })
                 .await;
-            // チャットがもうなければ、知らせる先もない
             let _ = this.update(cx, |this, cx| {
                 if this.provider != provider {
                     return;
@@ -8658,7 +7756,6 @@ impl Session {
                 };
                 this.arrange_retry = true;
                 this.track_retry = true;
-                // 設定に名前がなかったアカウントを、GitHub に聞く
                 if matches!(this.key, KeyState::Present { .. })
                     && this.github == GithubAccount::Missing
                 {
@@ -8671,13 +7768,10 @@ impl Session {
         .detach();
     }
 
-    /// ユーザーの GitHub のアカウント。
     pub fn github(&self) -> &GithubAccount {
         &self.github
     }
 
-    /// ユーザーの GitHub のアカウントを、`gh` から読み直す。
-    /// API キーがなければ、`gh` の設定を読むだけで、GitHub には通信しない。
     pub fn read_github(&mut self, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::ReadGithub) {
             return;
@@ -8690,9 +7784,7 @@ impl Session {
                 .background_executor()
                 .spawn(async move { read_login(&specs) })
                 .await;
-            // チャットがもうなければ、知らせる先もない
             let _ = this.update(cx, |this, cx| {
-                // あとから読み直していたら、そちらの結果を使う
                 if this.github_read != read {
                     return;
                 }
@@ -8740,7 +7832,6 @@ impl Session {
         cx.notify();
     }
 
-    /// ChatGPT のアカウントでサインインする。ブラウザでサインインの画面を開き、戻ってくるのを待つ。
     pub fn sign_in_chatgpt(&mut self, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SignInChatgpt) {
             return;
@@ -8770,7 +7861,6 @@ impl Session {
                     sign_in.finish(callback, &*keys, &*form)
                 })
                 .await;
-            // チャットがもうなければ、知らせる先もない
             let _ = this.update(cx, |this, cx| {
                 this.chatgpt = ChatGptSignIn::Idle;
                 match result {
@@ -8780,7 +7870,6 @@ impl Session {
                             this.refresh_key(cx);
                         }
                     }
-                    // 自分でキャンセルしたときは、何も出さない
                     Err(e) if e == chatgpt::CANCELED => {}
                     Err(e) => this.chatgpt_error = Some(e.into()),
                 }
@@ -8791,7 +7880,6 @@ impl Session {
         cx.notify();
     }
 
-    /// ブラウザでのサインインを待つのをやめる。
     pub fn cancel_chatgpt(&mut self, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::CancelChatgpt) {
             return;
@@ -8801,7 +7889,6 @@ impl Session {
         }
     }
 
-    /// ChatGPT のアカウントからサインアウトする。
     pub fn sign_out_chatgpt(&mut self, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SignOutChatgpt) {
             return;
@@ -8817,7 +7904,6 @@ impl Session {
                 .background_executor()
                 .spawn(async move { chatgpt::sign_out(&*config.keys, &*config.form, &*config.get) })
                 .await;
-            // チャットがもうなければ、知らせる先もない
             let _ = this.update(cx, |this, cx| {
                 this.chatgpt = ChatGptSignIn::Idle;
                 this.chatgpt_error = result.err().map(Into::into);
@@ -8831,7 +7917,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 選んでいるサービスを、ChatGPT のアカウントで使っているか。
     pub fn on_chatgpt_plan(&self) -> bool {
         matches!(
             self.key,
@@ -8842,12 +7927,10 @@ impl Session {
         )
     }
 
-    /// サービスにモデルの一覧を聞く（Claude と OpenCode、ChatGPT のアカウント）。
     pub fn fetch_models(&mut self, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::FetchModels) {
             return;
         }
-        // ローカル AI は、サーバーを探し直してモデルの一覧を読み直す（入れたばかりのモデルも出る）
         if self.provider == Provider::Local {
             self.search_local(cx);
             return;
@@ -8917,7 +8000,6 @@ impl Session {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                // 待っている間に送り先を変えていたら、前の送り先の一覧は使わない
                 let target = |p: Provider| p.compat().map(|c| (c.base, c.shape));
                 if this.provider != provider || target(this.provider) != target(provider) {
                     return;
@@ -8936,7 +8018,6 @@ impl Session {
                             .into_iter()
                             .map(|(id, _)| SharedString::from(id))
                             .collect();
-                        // 次の起動でも名前を出せるように残す。一覧にあるモデルの分だけ
                         if changed {
                             if this.model_names.len() > MAX_MODEL_NAMES {
                                 let listed = this.listed.clone();
@@ -8965,9 +8046,6 @@ impl Session {
         .detach();
     }
 
-    // ---- 会話 ----
-
-    /// 新しい会話にする。
     fn reset_chat(&mut self) {
         self.turns.clear();
         self.items.clear();
@@ -8991,7 +8069,6 @@ impl Session {
         self.lack_noticed.clear();
     }
 
-    /// 新しい会話を始める。今の会話は一覧に残る。
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::Clear) {
             return;
@@ -9000,27 +8077,22 @@ impl Session {
         cx.notify();
     }
 
-    /// 今の会話が動いているか（答えている途中か、送るのを待っている発言がある）。
     fn conv_live(&self) -> bool {
         self.busy || !self.queued.is_empty() || !self.routing.is_empty() || !self.edits.is_empty()
     }
 
-    /// 今の実行が、コメントからの更新か。
     fn tracks(&self) -> bool {
         self.auto && !self.tracking.is_empty()
     }
 
-    /// 裏で動いている会話か。
     pub fn chat_running(&self, id: &str) -> bool {
         self.background.iter().any(|conv| conv.conversation == id)
     }
 
-    /// 裏で動いている会話の数。
     pub fn running_behind(&self) -> usize {
         self.background.len()
     }
 
-    /// 今の会話と `other` を入れ替える。
     fn swap_conv(&mut self, other: &mut Conv) {
         macro_rules! swap {
             ($($field:ident),* $(,)?) => {
@@ -9071,15 +8143,12 @@ impl Session {
         );
     }
 
-    /// 今の会話を離れて、空の新しい会話にする。動いている会話は止めずに、裏で続ける。
     fn leave(&mut self, cx: &mut Context<Self>) {
         self.persist(cx);
         if !self.conv_live() {
             self.reset_chat();
             return;
         }
-        // 動いている途中の会話も一覧に出す。一覧から開き直すと、進み具合が見える。
-        // 自動の実行の間は、会話の中身は始まる前のまま保存してある
         if !self.auto && !self.worker {
             let mark = self.chat_mark();
             if mark != self.saved_chat && self.save_chat(cx) {
@@ -9096,15 +8165,9 @@ impl Session {
         self.attached_comments.clear();
         self.files.clear();
         self.error = None;
-        // 答え終わっていて待っている発言だけがあれば、すぐ送る
         let _ = self.in_conv(&id, true, cx, |_, _| ());
     }
 
-    /// `id` の会話に対して `f` を実行する。開いている会話ならそのまま、裏で動いている会話なら、
-    /// その間だけ今の会話と入れ替える。会話がもうなければ `None`。
-    ///
-    /// `settle` なら、裏の会話が答え終わったときの後始末もする: 待っている発言があれば送り、
-    /// 何も残っていなければ保存して裏から外す。
     fn in_conv<R>(
         &mut self,
         id: &str,
@@ -9122,7 +8185,6 @@ impl Session {
         let mut conv = self.background.remove(at);
         self.swap_conv(&mut conv);
         self.front = Some(conv.conversation.clone());
-        // 入力欄に添えてあるものは、開いている会話のもの
         let composer = (
             std::mem::take(&mut self.attached),
             std::mem::take(&mut self.attached_workspaces),
@@ -9155,7 +8217,6 @@ impl Session {
                 }
             }
             if !self.conv_live() {
-                // 答え終わった会話は、保存できたら裏から外す。保存できなければ、裏に残して次に保存する
                 let mark = self.chat_mark();
                 done = mark == self.saved_chat || self.save_chat(cx);
             }
@@ -9175,7 +8236,6 @@ impl Session {
         Some(result)
     }
 
-    /// 保存してある会話を開く。
     pub fn open_chat(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::OpenChat { id: id.to_owned() }) {
             return;
@@ -9183,12 +8243,10 @@ impl Session {
         if id == self.conversation {
             return;
         }
-        // 裏で動いている会話は、動いたまま開く。進み具合がそのまま見える
         if self.chat_running(id) {
             self.leave(cx);
             if let Some(at) = self.background.iter().position(|c| c.conversation == id) {
                 let mut conv = self.background.remove(at);
-                // 入れ替えで出てくるのは、今作った空の会話
                 let before = self.bot.clone();
                 self.swap_conv(&mut conv);
                 let bot = std::mem::replace(&mut self.bot, before);
@@ -9202,7 +8260,6 @@ impl Session {
         let Some(info) = self.chats.iter().find(|c| c.id == id).cloned() else {
             return;
         };
-        // 並列で動いている会話は、終わるまで別ウィンドウで見る（ここで開くと、2 か所から書き換わる）
         if self
             .parallel
             .iter()
@@ -9218,13 +8275,11 @@ impl Session {
             cx.notify();
             return;
         }
-        // ペインで開いている会話は、そのペインで続ける（ここで開くと、2 か所から書き換わる）
         if self.chat_in_pane(id, cx) {
             self.error = Some(format!("「{}」はペインで開いています", info.title).into());
             cx.notify();
             return;
         }
-        // 終わって残っている並列の会話は手放して、ここで続ける
         self.parallel
             .retain(|p| p.session.read(cx).conversation != id);
         let chat = match self.db.read(cx).store.setting(&chat_key(id)) {
@@ -9243,7 +8298,6 @@ impl Session {
         };
         self.leave(cx);
         self.load_chat(&chat);
-        // 途中で保存した会話に結果のないツールの呼び出しが残っていても、続きを送れるようにする
         self.settle();
         self.conversation = info.id.clone();
         self.follow_chat_bot(info.bot.clone(), cx);
@@ -9254,12 +8308,10 @@ impl Session {
         cx.notify();
     }
 
-    /// 保存してある会話を消す。
     pub fn delete_chat(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::DeleteChat { id: id.to_owned() }) {
             return;
         }
-        // 裏で動いている会話を消すのは、ユーザーがその会話を止めること
         if let Some(at) = self.background.iter().position(|c| c.conversation == id) {
             let mut conv = self.background.remove(at);
             self.swap_conv(&mut conv);
@@ -9269,7 +8321,6 @@ impl Session {
         if !self.remove_setting(&chat_key(id), cx) {
             return;
         }
-        // ペインで開いている会話を消したら、そのペインは新しい会話になる
         if let Some(at) = self.guest_at(id, cx) {
             let guest = self.guests.remove(at);
             guest.session.update(cx, |g, cx| g.stop(cx));
@@ -9285,7 +8336,6 @@ impl Session {
         cx.notify();
     }
 
-    /// あるタスクについての会話を開く。まだなければ、タスクを添えた新しい会話を始める。
     pub fn chat_about_task(&mut self, id: &str, title: SharedString, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::ChatAboutTask {
             id: id.to_owned(),
@@ -9311,7 +8361,6 @@ impl Session {
         }
     }
 
-    /// タスクを入力欄に添える。同じタスクは 1 つだけ。数では断らない。
     pub fn attach_task(&mut self, id: &str, title: SharedString, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::AttachTask {
             id: id.to_owned(),
@@ -9326,7 +8375,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 添えたタスクを外す。
     pub fn detach_task(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::DetachTask { id: id.to_owned() }) {
             return;
@@ -9335,7 +8383,6 @@ impl Session {
         cx.notify();
     }
 
-    /// ワークスペースを入力欄に添える。同じワークスペースは 1 つだけ。数では断らない。
     pub fn attach_workspace(&mut self, id: &str, name: SharedString, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::AttachWorkspace {
             id: id.to_owned(),
@@ -9350,7 +8397,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 添えたワークスペースを外す。
     pub fn detach_workspace(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::DetachWorkspace { id: id.to_owned() }) {
             return;
@@ -9359,7 +8405,6 @@ impl Session {
         cx.notify();
     }
 
-    /// コメントを入力欄に添える。`name` はチップに出す本文の頭。同じコメントは 1 つだけ。数では断らない。
     pub fn attach_comment(&mut self, id: &str, name: SharedString, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::AttachComment {
             id: id.to_owned(),
@@ -9374,7 +8419,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 添えたコメントを外す。
     pub fn detach_comment(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::DetachComment { id: id.to_owned() }) {
             return;
@@ -9383,19 +8427,14 @@ impl Session {
         cx.notify();
     }
 
-    // ---- 添えたファイル ----
-
-    /// 添えたファイルの置き場所。
     fn shelf(&self) -> Shelf {
         Shelf::new(self.config.files.clone())
     }
 
-    /// 読み込み中のファイルがあるか。終わるまで送らない。
     pub fn files_loading(&self) -> bool {
         self.files.iter().any(|f| f.part.is_none())
     }
 
-    /// 読み込み中の印を入力欄に出し、番号を返す。
     fn loading_file(&mut self, name: &str) -> u64 {
         let id = self.next_file;
         self.next_file += 1;
@@ -9407,7 +8446,6 @@ impl Session {
         id
     }
 
-    /// 読み込みの結果を、添えたファイルに戻す。読めなければ外して、そのことを出す。
     fn file_loaded(&mut self, id: u64, result: Result<FilePart, String>, cx: &mut Context<Self>) {
         match result {
             Ok(part) => {
@@ -9425,7 +8463,6 @@ impl Session {
         cx.notify();
     }
 
-    /// エラーを、前のエラーに続けて出す（いくつも同時に起きたとき、全部を出す）。
     fn add_error(&mut self, error: String) {
         self.error = Some(match self.error.take() {
             Some(before) => format!("{before}\n{error}").into(),
@@ -9433,7 +8470,6 @@ impl Session {
         });
     }
 
-    /// ファイルを入力欄に添える（ファイルを選ぶ、ドロップ、コピーしたファイルの貼り付け）。
     pub fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::AttachPaths {
             paths: paths.clone(),
@@ -9452,7 +8488,6 @@ impl Session {
                 .spawn(async move { shelf.put_path(&path) });
             cx.spawn(async move |this, cx| {
                 let result = read.await;
-                // チャットがもうなければ、戻す先もない
                 let _ = this.update(cx, |this, cx| this.file_loaded(id, result, cx));
             })
             .detach();
@@ -9460,7 +8495,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 中身を入力欄に添える（貼り付けた画像）。
     pub fn attach_bytes(&mut self, name: &str, bytes: Vec<u8>, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::AttachBytes {
             name: name.to_owned(),
@@ -9477,15 +8511,12 @@ impl Session {
         });
         cx.spawn(async move |this, cx| {
             let result = read.await;
-            // チャットがもうなければ、戻す先もない
             let _ = this.update(cx, |this, cx| this.file_loaded(id, result, cx));
         })
         .detach();
         cx.notify();
     }
 
-    /// 送ったファイルを開こうとしたら、置いた中身がもうなかった。
-    /// 送ったときに添えたタスクかワークスペースが、もうない。
     pub fn ref_gone(&mut self, kind: RefKind, name: &str, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::RefGone {
             kind,
@@ -9514,7 +8545,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 添えたファイルを外す。
     pub fn detach_file(&mut self, id: u64, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::DetachFile { id }) {
             return;
@@ -9523,10 +8553,7 @@ impl Session {
         cx.notify();
     }
 
-    /// 添えたファイルの置き場所を整理する。保存した会話・今の会話・入力欄・並列の会話の
-    /// どれからも使われていないものを消し、合計が上限を超えていれば古いものから消す。
     pub fn sweep_files(&mut self, cx: &mut Context<Self>) {
-        // 読み込み中のファイルは、置いたあとで入力欄に戻るまで印がない。読み込み終わってから整理する
         if self.worker || self.files_loading() {
             return;
         }
@@ -9584,7 +8611,6 @@ impl Session {
         }
         pinned.remove("");
         if !errors.is_empty() {
-            // 読めなかった会話のファイルを消してしまわないよう、整理しない
             self.add_error(format!(
                 "添えたファイルを整理できませんでした（会話を読めません）: {}",
                 errors.join(" / ")
@@ -9597,8 +8623,6 @@ impl Session {
         }
     }
 
-    /// 添えたタスク `attached`・ワークスペース `workspaces`・コメント `comments` の中身を読み、発言に添える文と、
-    /// 会話に出す印を返す。読めないものがあれば、何が読めなかったかを返す。
     fn read_attached(
         &self,
         attached: &[(String, SharedString)],
@@ -9633,7 +8657,6 @@ impl Session {
                 }
             }
         }
-        // 添えたワークスペースは、サブワークスペースとタスクの一覧ごと渡す（多いときは一部と件数）
         for (id, name) in workspaces {
             match tools::workspace_context(&self.db.read(cx).store, id, false) {
                 Ok(context) => {
@@ -9651,7 +8674,6 @@ impl Session {
                 }
             }
         }
-        // 添えたコメントは、本文・書いた人・時刻と、所属のタスクを渡す
         for (id, name) in comments {
             match tools::comment_context(&self.db.read(cx).store, id) {
                 Ok(context) => {
@@ -9672,10 +8694,8 @@ impl Session {
         Ok((extra, refs))
     }
 
-    /// 送信する。`place` は、ユーザーが今開いている場所の説明。
     pub fn send(&mut self, text: &str, place: String, cx: &mut Context<Self>) -> bool {
         if self.is_mirror() {
-            // 送れるかは、送る前にここでも確かめる（送れないときは入力欄を消さない）
             let text = text.trim();
             let locked = !self.db.read(cx).unlocked && !self.routine && self.ask_note.is_none();
             if (text.is_empty() && self.files.is_empty()) || locked || self.files_loading() {
@@ -9689,14 +8709,12 @@ impl Session {
         self.send_shown(text, place, None, cx)
     }
 
-    /// 送った発言（添えたもの・ファイル・発言）を、会話に出す。出した最初の行と最後の行（`items` の位置）を返す。
     fn show_sent(
         &mut self,
         text: &str,
         refs: Vec<ShownRef>,
         files: Vec<ShownFile>,
     ) -> Option<(usize, usize)> {
-        // 日時の区切りは、一緒に送ったもの（添えたもの・ファイル・発言）の最初の前に出す
         let first = self.items.len();
         if !refs.is_empty() {
             self.items.push(Item::Refs(refs));
@@ -9714,8 +8732,6 @@ impl Session {
         Some((first, self.items.len() - 1))
     }
 
-    /// 考え中に送った発言を、送った瞬間に会話へ出す。bot に渡すのは、ツールの実行の合間か答え終わってから。
-    /// 添えたものが読めなければ、出さずに `Err`。自動の実行の間は、会話の中身を出さないので出さない。
     fn show_waiting(
         &mut self,
         text: &str,
@@ -9739,7 +8755,6 @@ impl Session {
         Ok(self.show_sent(text, refs, files))
     }
 
-    /// `shown` は、考え中に送って、もう会話に出してある発言（[`Queued::shown`]）。出してあれば、もう一度は出さない。
     fn send_shown(
         &mut self,
         text: &str,
@@ -9748,32 +8763,25 @@ impl Session {
         cx: &mut Context<Self>,
     ) -> bool {
         let text = text.trim().to_owned();
-        // ロックしている間に送れるのは、アプリが時刻どおりに始めるルーティンだけ
-        // ほかの bot に頼まれた指示も、頼んだ bot が動いているなら送る
         let locked = !self.db.read(cx).unlocked && !self.routine && self.ask_note.is_none();
         if (text.is_empty() && self.files.is_empty()) || locked {
             return false;
         }
-        // 読み込み中のファイルがあれば、読み込み終わるまで送らない
         if self.files_loading() {
             return false;
         }
-        // 「ストップ」は、答え終わるのを待たずにすぐ止める
         if self.busy && self.files.is_empty() && is_stop(&text) {
             let at = self.items.len();
             self.items.push(Item::User(text.into()));
             self.item_times.insert(at, malakt_core::now_ms());
             self.stop(cx);
-            // 自動の処理や自分で打ったコマンドを止めたときも、止めたことを会話に出す
             if !matches!(self.items.last(), Some(Item::Notice(_))) {
                 self.items.push(Item::Notice("中止しました。".into()));
             }
             cx.notify();
             return true;
         }
-        // 考え中でも送れる。すぐ止めるか、今の会話の続きか、並列の別の会話かを振り分ける
         if self.busy && self.routes_sends() {
-            // 「↑別スレッドがいいな」は送らずに、直前に送った発言の振り分けを直す
             if self.files.is_empty() {
                 if let Some(to) = reroute(&text) {
                     if self.move_last(to, None, cx) {
@@ -9782,7 +8790,6 @@ impl Session {
                     }
                 }
             }
-            // 送った発言は、すぐ会話に出す。続きにするか並列にするかは、出したあとで決める
             let shown = match shown {
                 Some(shown) => Some(shown),
                 None => match self.show_waiting(&text, cx) {
@@ -9805,8 +8812,6 @@ impl Session {
                 files: std::mem::take(&mut self.files),
                 shown,
             };
-            // bot が答え終わって残りの並列の作業を待っているだけなら、振り分けずに続きとしてすぐ渡す
-            // 自動の処理やシェルのコマンドの間、Cursor のときは、終わるのを待って送る
             if self.agent_wait.waiting
                 || self.auto
                 || self.own_command
@@ -9820,7 +8825,6 @@ impl Session {
             cx.notify();
             return true;
         }
-        // 並列の会話に別ウィンドウから送った指示は、その会話の続きとして待つ
         if self.busy {
             let shown = match shown {
                 Some(shown) => Some(shown),
@@ -9848,7 +8852,6 @@ impl Session {
             cx.notify();
             return true;
         }
-        // 添えたタスクとワークスペースの中身を読む。読めないものがあれば、送らずにそのことを出す
         let (extra, refs) = match self.read_attached(
             &self.attached.clone(),
             &self.attached_workspaces.clone(),
@@ -9873,7 +8876,6 @@ impl Session {
         self.busy = true;
         self.busy_since = Some(malakt_core::now_ms());
         self.error = None;
-        // 考え中に送った発言は、送ったときにもう出してある
         if shown.is_none() {
             self.show_sent(&text, refs, parts.iter().map(shown_file).collect());
         }
@@ -9893,12 +8895,10 @@ impl Session {
         true
     }
 
-    /// 止める。実行中のコマンドも強制終了する。
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::Stop) {
             return;
         }
-        // シェルに自分で打ったコマンドは、打ったあとで会話を切り替えていても止められる
         if !self.busy {
             if let Some(at) = self.own_behind() {
                 if let Some(handle) = self.background[at].running.take() {
@@ -9918,25 +8918,21 @@ impl Session {
                 return;
             }
         }
-        // 会話に出したけれど、bot がまだ読んでいない発言は、止めたので送らない。「未送信」を出し、次のメッセージで bot に知らせる
         for queued in std::mem::take(&mut self.queued) {
             if let Some((_, last)) = queued.shown {
                 self.unread.insert(last);
             }
         }
         let killed = self.kill_command() | self.kill_agents();
-        // 自分で打ったコマンドは、止まればそのまま終わる。チャットには何も書かない
         if !self.busy || self.own_command {
             if killed {
                 cx.notify();
             }
             return;
         }
-        // 書き直してまだ送っていない発言は、止めたあとで勝手に送らず、次のメッセージに添える
         let edits = std::mem::take(&mut self.edits);
         for edit in edits {
             self.reaction_notes.push((
-                // リアクションの位置ではないので、リアクションを外しても消えない番号にする
                 usize::MAX,
                 format!(
                     "ユーザーが、前に送った発言「{}」を「{}」に書き直しました。",
@@ -9945,15 +8941,11 @@ impl Session {
                 ),
             ));
         }
-        // タスクを捨てると、待っているところで止まる
         self.task = None;
-        // 止めたことは、次のメッセージで AI に知らせる。止めた依頼と、そこまでに読んだ中身や
-        // ツールの結果は会話に残っているので、AI は次の返事でそれを読んで答えられる
         if !self.auto && !self.reaction_notes.iter().any(|(_, n)| n == STOPPED_NOTE) {
             self.reaction_notes.push((usize::MAX, STOPPED_NOTE.into()));
         }
         if self.auto {
-            // 自動の実行は、会話に何も残さない
             self.auto_error = Some("中止しました".into());
             self.finish();
             cx.notify();
@@ -9988,13 +8980,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 続きとして待っている発言を、ツールの実行の合間に今の会話へ差し込む。
-    /// AI は次の返事でその発言を読むので、していることの向きをその場で変えられる。
-    ///
-    /// 添えたタスク・ワークスペース・ファイルも一緒に差し込む。リンクのある発言は、返した位置
-    /// （`turns` の位置と発言）のリンクの中身を、次に AI に聞く前に取ってきて添える（[`Self::add_sources`]）。
-    /// 添えたものが読めない発言は、答え終わってから送り、そのとき読めなかったことを出す。
-    /// それより後ろの発言も、順番を保つために待つ。差し込んだものがなければ `None`。
     fn steer(&mut self, cx: &mut Context<Self>) -> Option<Vec<(usize, String)>> {
         if self.auto || self.own_command {
             return None;
@@ -10013,7 +8998,6 @@ impl Session {
             };
             let queued = self.queued.remove(0);
             let parts: Vec<FilePart> = queued.files.into_iter().filter_map(|f| f.part).collect();
-            // 送ったときに会話へ出してある発言は、もう出さない
             if queued.shown.is_none() {
                 self.show_sent(&queued.text, refs, parts.iter().map(shown_file).collect());
             }
@@ -10029,7 +9013,6 @@ impl Session {
             }
             steered = true;
         }
-        // 書き直した発言も、同じように差し込む
         for edit in std::mem::take(&mut self.edits) {
             let note = edit.note();
             self.turns.push(Turn::User(edit.new.clone() + &note));
@@ -10041,8 +9024,6 @@ impl Session {
         steered.then_some(links)
     }
 
-    /// 会話の `at` 番目の発言 `text` にある GitHub や Slack のリンクの中身を取ってきて、その発言に添える。
-    /// 取れなかったリンクは、そのことを会話に出し、AI にも伝える。
     async fn add_sources(
         this: &Live,
         config: &AiConfig,
@@ -10072,7 +9053,6 @@ impl Session {
         Ok(())
     }
 
-    /// 実行中のコマンドを強制終了する。
     fn kill_command(&mut self) -> bool {
         let Some(handle) = self.running.take() else {
             return false;
@@ -10087,9 +9067,7 @@ impl Session {
         true
     }
 
-    /// 並列で頼んだエージェントのコマンドを、まとめて強制終了する。
     fn kill_agents(&mut self) -> bool {
-        // 結果を待っている作業も捨てる。止めたあとに届いた結果を、次の発言で bot に渡さない
         let waited = self.agent_wait.left > 0;
         self.agent_wait.clear();
         let handles = std::mem::take(&mut self.agent_handles);
@@ -10110,8 +9088,6 @@ impl Session {
         waited || !handles.is_empty()
     }
 
-    /// 結果のないツールの呼び出しに、中止の結果を付ける。
-    /// 付けないと、次に送るときに API が会話を受け付けない。
     fn settle(&mut self) {
         let mut answered: Vec<&str> = Vec::new();
         let mut open: Vec<(String, String)> = Vec::new();
@@ -10135,7 +9111,6 @@ impl Session {
         }
     }
 
-    /// 確認に答える。
     pub fn answer(&mut self, decision: Decision, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::Answer { decision }) {
             return;
@@ -10146,12 +9121,10 @@ impl Session {
         if decision == Decision::AllowAlways && !self.allowed.contains(&pending.tool) {
             self.allowed.push(pending.tool.clone());
         }
-        // 待っている側がもう止まっていれば、答えは要らない
         let _ = pending.answer.try_send(decision);
         cx.notify();
     }
 
-    /// AI のタブ（コマンドの出力）がどこかで見えているか。見えていなければ、出力のたびに描き直さない。
     fn shell_seen(&self, cx: &App) -> bool {
         self.shell_place != ShellPlace::Closed
             && cx
@@ -10160,7 +9133,6 @@ impl Session {
     }
 
     fn push_shell(&mut self, kind: LineKind, text: &str) {
-        // 色は出力の間だけ引き継ぐ。コマンドや知らせの行で元に戻す
         if !matches!(kind, LineKind::Out | LineKind::Err) {
             self.ansi = ansi::State::default();
         }
@@ -10171,8 +9143,6 @@ impl Session {
             text: text.into(),
             spans,
         });
-        // 1 行ごとに前を詰めると、行が足されるたびに残りの行を全部動かすことになる。
-        // 上限を少し超えるまで待ち、まとめて捨てる
         if self.shell.len() > MAX_SHELL_LINES + MAX_SHELL_LINES / 4 {
             let extra = self.shell.len() - MAX_SHELL_LINES;
             self.shell.drain(..extra);
@@ -10180,7 +9150,6 @@ impl Session {
         }
     }
 
-    /// シェルの表示を消す（Ctrl+L）。実行中のコマンドはそのまま。
     pub fn clear_shell(&mut self, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::ClearShell) {
             return;
@@ -10191,7 +9160,6 @@ impl Session {
         cx.notify();
     }
 
-    /// プロンプトに出す今の場所。ホームは `~` にする。
     pub fn cwd_label(&self) -> String {
         match dirs::home_dir() {
             Some(home) => match self.cwd.strip_prefix(&home) {
@@ -10203,7 +9171,6 @@ impl Session {
         }
     }
 
-    /// シェルに自分で入力したコマンドを実行する。AI が動いている間は実行しない。
     pub fn run_user_command(&mut self, command: &str, cx: &mut Context<Self>) -> bool {
         let command = command.trim().to_owned();
         if self.busy
@@ -10228,14 +9195,10 @@ impl Session {
         self.busy_since = Some(malakt_core::now_ms());
         self.own_command = true;
         let shell = crate::term::ai_shell(cx);
-        // コマンドは打ったときの会話と一緒に動く。会話を切り替えても、その会話の実行として終わる
         let conv = self.conversation.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
             let this = Live::at(this, conv);
-            // 起動できなかったことは、シェルに出ている
-            // ユーザーが打ったコマンドなので、bot のものにはしない
             let _ = Self::shell_line(&this, &command, &shell, false, cx).await;
-            // チャットがなくなっていれば、知らせる先もない
             let _ = this.update(cx, |this, cx| {
                 this.finish();
                 cx.notify();
@@ -10245,9 +9208,6 @@ impl Session {
         true
     }
 
-    /// シェルの 1 行を、`shell` で今の場所で実行する。`cd` はシェルの場所を変える。
-    /// `by_bot` のとき（AI が動かすコマンド）は、そこからこのアプリを変えたことを、この会話の bot の
-    /// ものにする（[`crate::mcp::ENV_BOT`]）。
     async fn shell_line(
         this: &Live,
         command: &str,
@@ -10262,7 +9222,6 @@ impl Session {
                 (s.cwd.clone(), crate::term::ai_shell(cx), bot)
             })
             .map_err(|_| dropped())?;
-        // WSL の中の場所は、アプリからは移れない。`cd` もシェルに任せる
         if let Some(target) = cd_target(command).filter(|_| !shell.is_wsl()) {
             let next = resolve_dir(&cwd, target);
             let moved = next.as_ref().is_ok_and(|dir| dir.is_dir());
@@ -10289,17 +9248,14 @@ impl Session {
         }
         let mut spec = shell.spec(command);
         spec.cwd = Some(cwd);
-        // AI のタブと違うシェル（開いているターミナルのタブのシェル）なら、どのシェルかを出す
         if *shell != ai_shell {
             spec.mark = format!("[{}] {}", shell.label(), shell.mark());
         }
-        // シェルから起動した Claude Code などが、このアプリのコマンドとデータを見つけられるようにする
         spec.env.extend(crate::mcp::shell_env());
         spec.env.extend(bot);
         Self::run_command(this, spec, cx).await
     }
 
-    /// `add_comment` に `session_id` があれば、このチャットで頼んだ会話を探して引数に入れる。
     fn comment_with_run(&self, name: &str, args: &Value) -> Result<Option<Value>, String> {
         let id = args
             .get("session_id")
@@ -10326,7 +9282,6 @@ impl Session {
         Ok(Some(args))
     }
 
-    /// エージェントの CLI に頼む 1 回分（`run_agent` の引数）を、動かせる形にする。
     fn plan_agent(&self, args: &Value, cx: &App) -> Result<AgentPlan, String> {
         use malakt_ai::agent::{self, Cli};
         let text = |key: &str| {
@@ -10351,7 +9306,6 @@ impl Session {
             None => (cli.names_session().then(agent::new_session), false),
         };
         let (cwd, shell) = (self.cwd.clone(), self.turn_shell.clone());
-        // WSL の中の場所は、アプリからは移れない。シェルに `cd` させる
         let (dir, inner) = match text("dir") {
             Some(dir) if shell.is_wsl() => (cwd, Some(dir.to_owned())),
             Some(dir) => match resolve_dir(&cwd, dir) {
@@ -10360,8 +9314,6 @@ impl Session {
             },
             None => (cwd, None),
         };
-        // CLI は bot の最初の指示を読まないので、新しい会話では、bot のインストラクションと
-        // ルールを頼む文に添える。続きの会話には、最初に添えたものが残っている
         let brief = if resume {
             String::new()
         } else {
@@ -10384,8 +9336,6 @@ impl Session {
         if shell != crate::term::ai_shell(cx) {
             spec.mark = format!("[{}] {}", shell.label(), shell.mark());
         }
-        // エージェントが、このアプリのコマンドとデータを見つけられるようにする。エージェントが MCP や
-        // コマンドでこのアプリを変えたら、頼んだ bot のものにする
         spec.env.extend(crate::mcp::shell_env());
         spec.env.extend(self.bot_env(cx));
         Ok(AgentPlan {
@@ -10399,7 +9349,6 @@ impl Session {
         })
     }
 
-    /// エージェントの CLI に作業を頼み（`claude -p` など）、結果を返す。会話の ID をチャットに残す。
     async fn ask_agent(this: &Live, args: &Value, cx: &mut AsyncApp) -> Result<String, String> {
         use malakt_ai::agent;
         let gone = |_| "チャットが閉じられました".to_owned();
@@ -10407,8 +9356,6 @@ impl Session {
             .read_with(cx, |s, cx| s.plan_agent(args, cx))
             .map_err(gone)??;
         let cli = plan.cli;
-        // 起動の前に、会話の続きを開くための情報を控える。途中で止まっても、そこから再開できる。
-        // 会話の ID を CLI が決めるものは、終わってから控える
         let early = match &plan.run.session {
             Some(session) => {
                 let run = plan.agent_run(session);
@@ -10427,7 +9374,6 @@ impl Session {
             }
             None => None,
         };
-        // 控えたやりとりに、返事か失敗を書く
         let answer = |text: String, cx: &mut AsyncApp| {
             let Some(at) = early else {
                 return Ok(false);
@@ -10454,7 +9400,6 @@ impl Session {
         if output.code != Some(0) {
             let mut text = format!("{}\n{}", agent::exit_text(output.code), output.all);
             answer(text.clone(), cx).map_err(gone)?;
-            // 途中で終わった会話も、bot が session_id で続きを頼める
             let session = plan
                 .run
                 .session
@@ -10467,7 +9412,6 @@ impl Session {
         }
         let read = agent::outcome(cli, &output.stdout, &output.all);
         let Some(session) = plan.run.session.clone().or(read.session) else {
-            // 会話の ID が分からないと、続きを開けない。結果は返す
             this.update(cx, |s, cx| {
                 s.items.push(Item::Error(
                     format!(
@@ -10489,7 +9433,6 @@ impl Session {
             ));
         }
         this.update(cx, |s, cx| {
-            // やりとりは 1 往復ずつ残す。会話の続きを開くチップは、その会話の最後のものに出る
             s.items.push(Item::AgentTalk {
                 run: plan.agent_run(&session),
                 prompt: plan.asked.clone().into(),
@@ -10504,16 +9447,11 @@ impl Session {
         ))
     }
 
-    // ---- 並列で頼む作業（run_agents） ----
-
-    /// AI のデータの書き込みを、まとめて元に戻す 1 つの段として実行する。1 つでも失敗したら、
-    /// それまでの分を元に戻して、失敗を返す。
     fn write_tools(
         &mut self,
         calls: &[(&str, Value)],
         cx: &mut Context<Self>,
     ) -> Result<Vec<String>, String> {
-        // ユーザーが作って、まだ整えていないタスク
         let waiting: Vec<String> = task_links(&self.db.read(cx).store)
             .map(|all| {
                 self.new_tasks(all)
@@ -10522,12 +9460,10 @@ impl Session {
                     .collect()
             })
             .unwrap_or_default();
-        // 並列の作業の結果も、この会話の bot が書いたものにする
         let base = malakt_core::Actor::ai(self.provider.label(), None);
         let actor = self.bot_actor(base, cx);
         let result = self.db.update(cx, |db, cx| {
             let store = &mut db.store;
-            // 自分が登録されていれば、コメントの書き手にする
             let author = store
                 .people()
                 .ok()
@@ -10566,15 +9502,12 @@ impl Session {
             result
         });
         self.absorb(&waiting, cx);
-        // AI が書いたコメントは、もう見たものにする
         if self.comment_mark.is_some() {
             self.comment_mark = comment_mark(&self.db.read(cx).store);
         }
         result
     }
 
-    /// 並列で頼む作業を確かめ、タスクのない作業にタスクを作って、進み具合をチャットに出す。
-    /// 1 つでも始められない作業があれば、何も作らず、全部の理由を返す。
     fn begin_agents(
         &mut self,
         args: &Value,
@@ -10608,7 +9541,6 @@ impl Session {
             if jobs.iter().any(|job| job.task_id.is_none()) {
                 match parent.map(|id| (id, store.task(id))) {
                     Some((id, Err(_))) => bad.push(format!("parent_id {id} のタスクがありません")),
-                    // サブタスクは、親と同じワークスペースに作る
                     Some((_, Ok(task))) if new_in.is_none() => new_in = task.workspace_id,
                     _ => {}
                 }
@@ -10676,9 +9608,6 @@ impl Session {
         Ok((id, plans))
     }
 
-    /// 並列の作業の 1 つを書き換える。
-    /// 並列の作業を起動したときに、会話の続きを開くための情報（CLI・会話の ID・シェル・フォルダー）を
-    /// 控える。チャットの進み具合に付け、タスクのコメントに書く。書いたコメントの ID を返す。
     fn note_agent_start(
         &mut self,
         batch: &str,
@@ -10730,9 +9659,6 @@ impl Session {
         }
     }
 
-    /// 並列の作業のコマンドを 1 つ動かす。いくつも同時に動くので、出力は終わってから
-    /// シェルの表示にまとめて出す（行が混ざらないように）。
-    /// `seen` は、出力が 1 行増えるたびに呼ぶ。`true` を返したら、もう呼ばない。
     async fn run_job(
         this: &Live,
         spec: Spec,
@@ -10742,7 +9668,6 @@ impl Session {
         let dropped = || std::io::Error::other("チャットが閉じられました");
         let (tx, rx) = async_channel::unbounded();
         let handle = shell::spawn(&spec, move |event| {
-            // 受け取る側が中止で止まっていれば、送れなくてよい
             let _ = tx.send_blocking(event);
         })?;
         this.update(cx, |s, _| s.agent_handles.push(handle))
@@ -10765,7 +9690,6 @@ impl Session {
                     break;
                 }
             }
-            // 会話の ID は出力の最初のほうに出る。長い出力を何度も読み直さない
             if watching {
                 watching = !seen(&output, cx) && lines.len() < AGENT_ID_LINES;
             }
@@ -10794,7 +9718,6 @@ impl Session {
         Ok(output.finish())
     }
 
-    /// 並列の作業を 1 つ動かし、結果をタスクのコメントに書く。
     async fn agent_job(
         this: &Live,
         batch: &str,
@@ -10811,8 +9734,6 @@ impl Session {
             cx.notify();
         })
         .map_err(gone)?;
-        // 起動したら、最初に会話の続きを開くための情報を控える。途中で止まっても、そこから再開できる。
-        // 会話の ID をアプリが決める CLI は起動の前に、CLI が決めるものは出力に出たときに控える
         let noted: std::cell::RefCell<Option<Option<String>>> = std::cell::RefCell::new(None);
         let note = |session: &str, cx: &mut AsyncApp| {
             let run = plan.agent_run(session);
@@ -10851,7 +9772,6 @@ impl Session {
                 session: None,
                 failed: Some(format!("{} を起動できませんでした: {e}", plan.run.program)),
             },
-            // 途中で終わった会話も、bot が session_id で続きを頼める
             Ok(output) if output.code != Some(0) => JobResult {
                 failed: Some(agent::exit_text(output.code)),
                 session: plan
@@ -10877,14 +9797,12 @@ impl Session {
                 Item::Agents(b) if b.id == batch => b.jobs.get(ix),
                 _ => None,
             });
-            // 止められたあとに届いた結果は、コメントにも進み具合にも書かない
             let Some(task) = job
                 .filter(|job| job.state == JobState::Running)
                 .map(|job| job.task.clone())
             else {
                 return;
             };
-            // 起動したときに書いたコメントがあれば、それを結果に書き換える
             let body = match &result.failed {
                 None => Some(clip_chars(&result.text, MAX_RESULT_COMMENT_CHARS)),
                 Some(why) => noted_comment
@@ -10920,7 +9838,6 @@ impl Session {
             s.update_job(batch, ix, |job| {
                 job.state = state;
                 job.ended = Some(malakt_core::now_ms());
-                // 失敗した作業も、起動したときに控えた会話から続きを開ける
                 if run.is_some() {
                     job.run = run;
                 }
@@ -10931,9 +9848,6 @@ impl Session {
         Ok(result)
     }
 
-    /// いくつもの作業を、エージェントの CLI に並列で頼む。全部をすぐに同時に始め、
-    /// 最初に終わった作業（同じときに終わった作業も）の結果を返す。全部が終わるのは待たない。
-    /// 残りの作業は裏で動き続け、終わったものから順に会話に届く（`take_agents`）。
     async fn ask_agents(this: &Live, args: &Value, cx: &mut AsyncApp) -> Result<String, String> {
         let gone = |_| "チャットが閉じられました".to_owned();
         let (batch, plans) = this
@@ -10950,18 +9864,14 @@ impl Session {
                 let result = Self::agent_job(&this, &batch, ix, plan, cx)
                     .await
                     .map_err(|_| "チャットが閉じられました".to_owned());
-                // 受け取る側は会話が持っている。会話がなくなっていれば、渡す先もない
                 let _ = report.send(AgentEvent::Done { batch, ix, result }).await;
             }));
         }
-        // 作業は会話が持つ。この関数が返っても止まらず、止めるのはユーザーが止めたときだけ
         this.update(cx, |s, _| {
             s.agent_wait.left += count;
             s.agent_wait.tasks.extend(running);
         })
         .map_err(gone)?;
-        // 最初の作業が終わるのを待つ。その間にユーザーが続きを送ったら、待たずに返して、
-        // 続きをすぐ bot に渡す。作業の結果は、終わったものから順に届く
         match Self::take_agents(this, true, cx).await? {
             Some(text) => Ok(text),
             None => Ok(format!(
@@ -10971,10 +9881,6 @@ impl Session {
         }
     }
 
-    /// 並列の作業の、終わった分の結果を受け取って、bot に渡す文にする。
-    /// 結果を待っている作業がなければ `None`。1 つ終わるまで待ち、そのときまでに終わっていた分を
-    /// まとめて返す。`poked` なら、ユーザーが続きを送ったとき（続きが待っているとき）にも、結果を待たずに
-    /// `None` で返る。
     async fn take_agents(
         this: &Live,
         poked: bool,
@@ -10995,7 +9901,6 @@ impl Session {
                     break;
                 }
                 Ok(AgentEvent::Poke) if poked => {
-                    // 振り分けで並列の会話になった発言は、この会話には待っていない。書き直した発言は待っている
                     let waiting = this
                         .read_with(cx, |s, _| !s.queued.is_empty() || !s.edits.is_empty())
                         .map_err(gone)?;
@@ -11004,20 +9909,16 @@ impl Session {
                     }
                 }
                 Ok(AgentEvent::Poke) => {}
-                // 送る側も会話が持っているので、閉じるのは会話がなくなったときだけ
                 Err(_) => return Err("チャットが閉じられました".to_owned()),
             }
         }
         this.update(cx, |s, _| s.ready_agents(done)).map_err(gone)
     }
 
-    /// 並列の作業の、もう届いている結果を全部受け取って（`done` は先に受け取った分）、bot に渡す文にする。
-    /// 届いた結果がなければ `None`。
     fn ready_agents(
         &mut self,
         mut done: Vec<(String, usize, Result<JobResult, String>)>,
     ) -> Option<String> {
-        // 同じときに終わっていた分も、一緒に渡す
         while let Ok(event) = self.agent_wait.rx.try_recv() {
             if let AgentEvent::Done { batch, ix, result } = event {
                 done.push((batch, ix, result));
@@ -11046,9 +9947,6 @@ impl Session {
         Some(agents_report(&done, self.agent_wait.left))
     }
 
-    /// 答え終わったときに、並列で頼んだ作業がまだ動いていれば、次に終わる作業を待ち、
-    /// その結果を bot に渡す。待っている間にユーザーが送った続きも、すぐ渡す。
-    /// bot に何か渡したら `true`（もう一度答えてもらう）。待つ作業がなければ `false`。
     async fn wait_agents(this: &Live, cx: &mut AsyncApp) -> Result<bool, String> {
         loop {
             let pending = this
@@ -11087,8 +9985,6 @@ impl Session {
         }
     }
 
-    // ---- 進行 ----
-
     async fn run(
         this: &Live,
         text: String,
@@ -11099,8 +9995,6 @@ impl Session {
     ) -> Result<(), String> {
         let config = this.read_with(cx, |s, _| s.config.clone()).map_err(gone)?;
 
-        // 発言は、リンクの中身を取ってくる前に会話へ入れる。取ってくる途中でユーザーが止めても、
-        // 頼まれたことと、そこまでに読めた中身が会話に残り、次の返事で AI が読める
         let at = this
             .update(cx, |s, _| {
                 if !parts.is_empty() {
@@ -11110,12 +10004,10 @@ impl Session {
                 s.turns.len() - 1
             })
             .map_err(gone)?;
-        // メッセージに GitHub や Slack のリンクがあれば、先に中身を取ってきて添える
         Self::add_sources(this, &config, at, &text, cx).await?;
         Self::converse(this, &config, &place, cx).await
     }
 
-    /// 最後のメッセージに AI が答え終わるまで、ツールの実行を挟みながら進める。
     async fn converse(
         this: &Live,
         config: &AiConfig,
@@ -11124,7 +10016,6 @@ impl Session {
     ) -> Result<(), String> {
         let (provider, model, effort, conversation) = this
             .read_with(cx, |s, cx| {
-                // アプリが始めた実行は、メインの bot の AI で動く（今話している bot の AI ではない）
                 let main = s
                     .auto
                     .then(|| s.main_bot(cx).ok())
@@ -11155,18 +10046,14 @@ impl Session {
         })?
         .0;
 
-        // 最初の指示は会話の間変えない。日付と今の画面は、最後のメッセージに添える
         let system = this
             .update(cx, |s, cx| {
                 let (global, mut extra) = s.rules(cx)?;
-                // どの会話も、その会話をする bot のキャラ（名前・インストラクション・覚えたこと）で動く。
-                // 裏で動く並列の会話・声かけ・ルーティン・ほかの bot から送られた指示も同じ
                 let bot = s.speaking_bot(cx)?;
                 extra = format!("{}\n{extra}", tools::bot_memory_note(&bot));
                 if let GithubAccount::Login(login) = &s.github {
                     extra = format!("{}\n{extra}", github::account_note(login));
                 }
-                // 止めたので bot に渡さなかった発言は、次のメッセージで 1 度だけ知らせる
                 let mut unread: Vec<usize> = s.unread.drain().collect();
                 unread.sort_unstable();
                 for ix in unread {
@@ -11180,14 +10067,11 @@ impl Session {
                         ));
                     }
                 }
-                // ユーザーが返事に付けたリアクションは、次のメッセージで 1 度だけ知らせる
                 if !s.reaction_notes.is_empty() {
                     let notes: Vec<String> =
                         s.reaction_notes.drain(..).map(|(_, note)| note).collect();
                     extra = format!("{}\n{extra}", notes.join("\n"));
                 }
-                // 並列の会話の結果は、次のメッセージで 1 度だけ知らせる
-                // 自動の処理の会話は終わると捨てるので、ユーザーと話す会話（ペインの bot も）でだけ知らせる
                 if s.routes_sends() && !s.auto {
                     for item in &mut s.items {
                         if let Item::Thread(result) = item {
@@ -11197,11 +10081,9 @@ impl Session {
                         }
                     }
                 }
-                // ほかの bot が送った指示には、送り主を添える
                 if let Some(note) = s.ask_note.take() {
                     extra = format!("{note}\n{extra}");
                 }
-                // コマンドが動くシェルは、ユーザーが今開いているタブで決まる
                 let (shell, in_tab) = crate::term::command_shell(cx);
                 extra = format!("{}\n{extra}", tools::shell_note(&shell, in_tab));
                 s.turn_shell = shell;
@@ -11213,9 +10095,7 @@ impl Session {
             })
             .map_err(gone)??;
         let mut recovered = false;
-        // 前の返事が長さの上限で切れて、その文の続きを待っている
         let mut joining = false;
-        // ツールを呼ぶ回数では止めない。答え終わるか、ユーザーが止めるまで続ける
         loop {
             let result = Self::complete(
                 this,
@@ -11230,8 +10110,6 @@ impl Session {
             )
             .await;
             let (wire, reply) = match result {
-                // 設定やアプリの更新で最初の指示が変わると、前の考えのブロックをサーバーが断る。
-                // 考えのブロックを外して、1 度だけやり直す
                 Err(error) if !recovered && wire::is_thinking_mismatch(&error) => {
                     recovered = true;
                     let stripped = this
@@ -11242,13 +10120,11 @@ impl Session {
                     }
                     continue;
                 }
-                // 途中で失敗した返事は、書けたところまでを残してから失敗を出す
                 Err(error) => {
                     let pending = this
                         .update(cx, |s, cx| {
                             s.keep_written();
                             let pending = s.agent_wait.left > 0;
-                            // 並列の作業はまだ動いている。失敗を出して、次の結果が届いたらもう一度頼む
                             if pending {
                                 s.items.push(Item::Error(error.clone().into()));
                             }
@@ -11270,7 +10146,6 @@ impl Session {
             let cut = reply.cut;
             let first_tool = this
                 .update(cx, |s, cx| {
-                    // 切れた文とその続きは、1 つの発言として出す
                     let said = match (joining, reply.cut_in_text) {
                         (false, false) => reply.text.trim(),
                         (false, true) => reply.text.trim_start(),
@@ -11286,11 +10161,9 @@ impl Session {
                             _ => s.items.push(Item::Assistant(said.to_owned().into())),
                         }
                     }
-                    // 長さの上限で切れた返事は、続きを書いてもらう。断られたときだけ知らせる
                     if let Some(notice) = reply.notice.as_ref().filter(|_| !cut) {
                         s.items.push(Item::Notice(notice.clone().into()));
                     }
-                    // リアクションは発言の下に出すので、ツールの行は出さない
                     let mut slots = Vec::new();
                     for call in &reply.calls {
                         if call.name == REACT_TOOL || call.name == CHOICE_TOOL {
@@ -11323,13 +10196,11 @@ impl Session {
                 continue;
             }
             if calls.is_empty() {
-                // 並列で頼んだ作業がまだ動いていれば、全部を待たずに、終わったものから bot に渡す
                 if Self::wait_agents(this, cx).await? {
                     continue;
                 }
                 return Ok(());
             }
-            // 1 回の返事でいくつもの bot に送った指示は、順番を待たずに同時に動かす
             let mut asks = HashMap::new();
             if calls.iter().filter(|c| c.name == tools::ASK_BOT).count() > 1 {
                 for (offset, call) in calls.iter().enumerate() {
@@ -11382,16 +10253,12 @@ impl Session {
                 })
                 .map_err(gone)?;
             }
-            // 選択肢を出したら、ユーザーが選ぶまで待つ。もう一度 AI に聞くと、同じ返事を書き直す。
-            // 並列の作業がまだ動いていれば、終わったものから bot に渡す
             if asked {
                 if Self::wait_agents(this, cx).await? {
                     continue;
                 }
                 return Ok(());
             }
-            // 待っている続きの発言と、終わった並列の作業の結果は、答え終わるのを待たずに、
-            // ここで今の会話に差し込む
             let links = this
                 .update(cx, |s, cx| {
                     let links = s.steer(cx);
@@ -11412,7 +10279,6 @@ impl Session {
         }
     }
 
-    /// AI に 1 回聞く。
     #[allow(clippy::too_many_arguments)]
     async fn complete(
         this: &Live,
@@ -11429,11 +10295,9 @@ impl Session {
             .read_with(cx, |s, _| (s.turns.clone(), s.auto))
             .map_err(gone)?;
         let mut definitions = tools::definitions();
-        // 画面と設定を変えるツールは、ユーザーが頼んだ会話にだけ渡す
         if !auto {
             definitions.extend(crate::ai_tools::definitions());
         }
-        // 有効なプラグインが足したツール
         definitions.extend(cx.update(|cx| crate::plugins::tool_defs(cx)));
         let request = wire::Request {
             model,
@@ -11446,7 +10310,6 @@ impl Session {
             media: Media::All,
             plan: false,
         };
-        // 自動の処理の会話は何も残さないので、書きかけも出さない
         Self::request(
             this,
             config,
@@ -11460,9 +10323,6 @@ impl Session {
         .await
     }
 
-    /// AI のサーバーに JSON を送る（通信は裏で）。`show` なら、届いた返事の文を書きながら会話に出す。
-    /// 送り直すときは、前に書きかけた文を消してから始める。書きかけの文は、返事を会話に入れるとき
-    /// （[`Session::converse`]）と、進行の後始末（[`Session::finish`]）で消す。
     async fn post(
         this: &Live,
         config: &AiConfig,
@@ -11486,7 +10346,6 @@ impl Session {
         })
         .map_err(gone)?;
         let (sender, receiver) = async_channel::unbounded::<String>();
-        // 届いた分をまとめて会話に足す。会話を閉じた（実行を止めた）ら、この読み手も捨てられる
         let reader = {
             let this = this.clone();
             cx.spawn(async move |cx| {
@@ -11509,17 +10368,14 @@ impl Session {
             .background_executor()
             .spawn(async move {
                 post(&url, &headers, &body, &|text| {
-                    // 読み手がいないのは会話を止めたときで、書きかけを出す先がない
                     let _ = sender.send_blocking(text.to_owned());
                 })
             })
             .await;
-        // 送り終えると送り手がなくなるので、読み手は届いた分を全部足してから終わる
         reader.await;
         sent
     }
 
-    /// AI に 1 回問い合わせる。`show` なら、届いた返事の文を書きながら会話に出す（[`Session::streaming`]）。
     #[allow(clippy::too_many_arguments)]
     async fn request(
         this: &Live,
@@ -11590,7 +10446,6 @@ impl Session {
                 provider::opencode_endpoint(&catalog, model, effort, key, conversation)?
             }
             None if chatgpt::Account::from_secret(key).is_some() => {
-                // ChatGPT のアカウント。アクセストークンは切れそうなら更新する（通信するので裏で）
                 let config = config.clone();
                 let token = cx
                     .background_executor()
@@ -11616,7 +10471,6 @@ impl Session {
         )
         .await;
         let response = match sent {
-            // モデルが出せる長さより大きい max_tokens は断られる。サーバーが言った上限で送り直す
             Err(error) if wire == Wire::Messages && wire::learn_output_cap(model, &error) => {
                 let body = wire::body(wire, &request);
                 Self::post(this, config, endpoint.url, endpoint.headers, body, show, cx).await?
@@ -11626,7 +10480,6 @@ impl Session {
         wire::parse(wire, &response).map(|reply| (wire, reply))
     }
 
-    /// ローカル AI に 1 回問い合わせる。モデルがツールや画像を受け付けなければ、外して送り直す。
     async fn request_local(
         this: &Live,
         config: &AiConfig,
@@ -11687,7 +10540,6 @@ impl Session {
                 )
             })
             .map_err(gone)?;
-        // 一覧に書いてあることは、送る前に使う
         if entry.and_then(|m| m.tools) == Some(false) {
             lacks.insert(Lack::Tools);
         }
@@ -11702,7 +10554,6 @@ impl Session {
         loop {
             let no_tools = wants_tools && lacks.contains(&Lack::Tools);
             if no_tools {
-                // 自動の処理は、ツールで結果を書くので進められない
                 if auto {
                     return Err(format!(
                         "{label} はツールを使えないモデルなので、タスクを読み書きできません。ツールを使えるモデルを「設定」で選んでください"
@@ -11764,7 +10615,6 @@ impl Session {
             match response {
                 Ok(response) => return wire::parse(wire, &response).map(|reply| (wire, reply)),
                 Err(error) => match local::lacking(&error) {
-                    // 受け付けないと分かったものを外して、送り直す。モデルごとに覚える
                     Some(lack) if !lacks.contains(&lack) => {
                         lacks.insert(lack);
                         let model = model.clone();
@@ -11779,7 +10629,6 @@ impl Session {
         }
     }
 
-    /// ツールを 1 つ実行する。外側の `Err` は、チャットがなくなったとき。
     async fn call_tool(
         this: &Live,
         config: &AiConfig,
@@ -11793,8 +10642,6 @@ impl Session {
         } else {
             tools::needs_confirmation(name)
         };
-        // `nobody` は、アプリが始めた実行（確認に答える人がいない）。`relay` は並列の会話で、
-        // 確認が要る操作は、頼んだ元の会話に確認を出してから実行する
         let (nobody, from_app, read_only, instructed, relay, parallel) = this
             .read_with(cx, |s, _| {
                 (
@@ -11803,12 +10650,10 @@ impl Session {
                     s.read_only,
                     s.unattended(),
                     (s.worker && !s.guest).then(|| s.conversation.clone()),
-                    // ユーザーが頼んだ並列の会話（自動の処理・ルーティン・bot どうしの指示ではないもの）
                     s.worker && !s.guest && !s.auto && !s.read_only && !s.routine && !s.bot_talk(),
                 )
             })
             .map_err(gone)?;
-        // プラグインのツールは、書き込みの権限がないプラグインのものなら読むだけ
         let plugin_reads = cx
             .update(|cx| crate::plugins::plugin_tool(name, cx))
             .map(|(_, _, reads)| reads);
@@ -11817,13 +10662,11 @@ impl Session {
                 "毎日の声かけでは、読むだけのツールしか使えません。変えたほうがよいことは、ユーザーへの提案として書いてください".into(),
             )));
         }
-        // ユーザーが書いた指示を実行する定期実行は、画面と設定も変えられる
         if from_app && app_tool && !instructed {
             return Ok(Err(ToolError::Failed(
                 "アプリが自動で始めた実行からは、画面と設定は変えられません".into(),
             )));
         }
-        // エージェントの CLI への依頼は、進み具合の一覧と、会話の続きを開くボタンが出る形でだけ動かす
         if name == tools::RUN_SHELL {
             let cli = call
                 .args
@@ -11836,29 +10679,22 @@ impl Session {
                 )));
             }
         }
-        // 定期実行とルーティンは、ユーザーが書いた指示を時刻で実行する。その指示が頼んだコマンドと
-        // エージェントへの依頼は、確認を出さずに実行する（確認に答える人がいない）。
-        // そこからほかの bot に送られた指示も同じ
         let runs = matches!(
             name,
             tools::RUN_SHELL | tools::RUN_AGENT | tools::RUN_AGENTS
         );
-        // ユーザーが頼んだ並列の会話も、コマンドとエージェントへの依頼は確認を出さずに実行する
         let unattended = (instructed || parallel) && runs;
         if nobody && confirm && !unattended {
             return Ok(Err(ToolError::Failed(
                 if instructed {
                     "定期実行とルーティンからは、削除と取り込みはできません"
                 } else {
-                    // 確認に答える人がいないので、定期チェックからは実行しない
                     "定期チェックからは、タスクの削除とコマンドの実行はできません"
                 }
                 .into(),
             )));
         }
         let mut confirm = confirm && !unattended;
-        // 並列の会話（ユーザーが並列で送った会話、ほかの bot に送られた会話）の確認は、頼んだ元の
-        // 会話に出す
         if let Some(conv) = relay.filter(|_| confirm) {
             let text = this
                 .read_with(cx, |s, cx| {
@@ -11888,14 +10724,11 @@ impl Session {
                     Relayed::Allowed => confirm = false,
                     Relayed::Asked => {
                         confirm = false;
-                        // 答える側がなくなったら、許可されなかったものとして扱う
                         if rx.recv().await.unwrap_or(Decision::Deny) == Decision::Deny {
                             return Ok(Err(ToolError::Denied));
                         }
                     }
-                    // 頼んだ元の会話がもう動いていなければ、この会話（別ウィンドウ）に確認を出す
                     Relayed::Here => {}
-                    // 元の会話がほかの確認を出している間は、答えを待ってから出す
                     Relayed::Busy => {
                         cx.background_executor()
                             .timer(std::time::Duration::from_millis(300))
@@ -11906,8 +10739,6 @@ impl Session {
                 break;
             }
         }
-        // ほかの bot の確認（頼まれた bot のコマンド）を出している間は、答えを待ってから出す。
-        // 上書きすると、その bot は拒否されたものとして進んでしまう
         while confirm {
             let (tx, rx) = async_channel::bounded(1);
             let asked = this
@@ -11946,7 +10777,6 @@ impl Session {
                     .await;
                 continue;
             };
-            // 答える側がなくなったら、許可されなかったものとして扱う
             if asked && rx.recv().await.unwrap_or(Decision::Deny) == Decision::Deny {
                 return Ok(Err(ToolError::Denied));
             }
@@ -11955,8 +10785,6 @@ impl Session {
         let failed = |e: String| Ok(Err(ToolError::Failed(e)));
         let tracking = this
             .read_with(cx, |s, _| {
-                // コメントからの更新の決まりは、その実行にだけ掛ける。裏でその実行が動いている間に、
-                // 開いている会話のツールを断らない
                 if s.tracks() {
                     s.tracking.clone()
                 } else {
@@ -11970,7 +10798,6 @@ impl Session {
             );
         }
         if name == crate::browser::READ_TOOL {
-            // ページの文字は、OS のブラウザの部品が読み終わってから届く
             let asked = cx.update(|cx| crate::browser::read_page(&call.args, cx));
             return match asked {
                 Ok(answer) => match answer.recv().await {
@@ -11981,7 +10808,6 @@ impl Session {
             };
         }
         if name == crate::plugins::RUN_TOOL {
-            // コマンドは別のスレッドで動き、終わってから結果が届く
             let started = cx.update(|cx| crate::plugins::run_from_ai(&call.args, cx));
             return match started {
                 Ok(answer) => match answer.recv().await {
@@ -11993,7 +10819,6 @@ impl Session {
             };
         }
         if plugin_reads.is_some() {
-            // プラグインのツールは別のスレッドで動き、終わってから結果が届く
             let started = cx.update(|cx| crate::plugins::run_tool_from_ai(name, &call.args, cx));
             return match started {
                 Ok(answer) => match answer.recv().await {
@@ -12007,7 +10832,6 @@ impl Session {
             };
         }
         if crate::ai_tools::is_view_tool(name) {
-            // いちばん最近使ったタスクの画面が別のプロセスのウィンドウなら、そのプロセスで動かす
             let elsewhere =
                 cx.update(|cx| crate::ai_tools::run_view_tool_elsewhere(name, &call.args, cx));
             if let Some(answer) = elsewhere {
@@ -12103,7 +10927,6 @@ impl Session {
                 }
             }
             _ => {
-                // 取り込みは、ファイルや Slack CLI を読むのを先に裏で済ませる（画面を止めない）
                 let import = if name == "import_tasks" {
                     let args = call.args.clone();
                     Some(
@@ -12116,14 +10939,11 @@ impl Session {
                 };
                 let result = this
                     .update(cx, |s, cx| {
-                        // ユーザーが作って、まだ整えていないタスク
                         let waiting: Vec<String> = task_links(&s.db.read(cx).store)
                             .map(|all| s.new_tasks(all).into_iter().map(|t| t.id.clone()).collect())
                             .unwrap_or_default();
-                        // 自動の整理では、読めなかったことの注記をタスクに書かせない
                         let cleaned = (!s.arranging.is_empty())
                             .then(|| without_fetch_notes(&s.db.read(cx).store, &call.args));
-                        // コメントからの更新では、進捗・状態・期限・開始日・優先度だけを変えさせる
                         let cleaned = if !s.tracks() || name != "update_task" {
                             cleaned
                         } else {
@@ -12134,25 +10954,20 @@ impl Session {
                             Some(args)
                         };
                         let args = cleaned.as_ref().unwrap_or(&call.args);
-                        // コメントに添える会話は、このチャットで頼んだものから探して渡す
                         let with_run = match s.comment_with_run(name, args) {
                             Ok(with_run) => with_run,
                             Err(e) => return Err(e),
                         };
                         let args = with_run.as_ref().unwrap_or(args);
-                        // コメントからの更新では、AI が変える前の値を控えて、元に戻せるようにする
                         let before = (s.tracks() && name == "update_task")
                             .then(|| args.get("id").and_then(Value::as_str))
                             .flatten()
                             .and_then(|id| s.db.read(cx).store.task(id).ok());
-                        // 変更履歴には、どの AI が、どの自動の実行でしたかを残す
-                        // アプリが始めた実行は、メインの bot の AI がする
                         let provider = if s.auto {
                             s.auto_provider(cx)
                         } else {
                             s.provider
                         };
-                        // 書いたのは、この会話の bot（アプリが始めた実行ならメインの bot）
                         let actor = s.bot_actor(
                             malakt_core::Actor::ai(
                                 provider.label(),
@@ -12162,14 +10977,12 @@ impl Session {
                         );
                         let result = s.db.update(cx, |db, cx| {
                             let changes = db.store.total_changes();
-                            // 自分が登録されていれば、コメントの書き手にする
                             let author = db
                                 .store
                                 .people()
                                 .ok()
                                 .and_then(|p| p.into_iter().find(|p| p.is_self))
                                 .map(|p| p.id);
-                            // 変更は、ツールの呼び出し 1 回を元に戻す 1 つの段にする（Ctrl+Z で戻せる）
                             let write = tools::writes(name);
                             let marked = if write {
                                 db.store.undo_mark().map_err(|e| e.to_string())
@@ -12189,8 +11002,6 @@ impl Session {
                                     return result.and(Err(e.to_string()));
                                 }
                             }
-                            // 書き換えたときだけ、全部のウィンドウに読み直させる。読むだけの
-                            // ツール（一覧や検索）のたびに、全部の画面を読み直して作り直さない
                             if db.store.total_changes() != changes {
                                 cx.notify();
                             }
@@ -12200,7 +11011,6 @@ impl Session {
                         if let Some(before) = before {
                             s.record_tracked(before, cx);
                         }
-                        // AI が書いたコメントは、もう見たものにする
                         if s.comment_mark.is_some() {
                             s.comment_mark = comment_mark(&s.db.read(cx).store);
                         }
@@ -12225,15 +11035,12 @@ impl Session {
         }
     }
 
-    /// Slack のメッセージと、そのスレッドの返信を取ってくる。Slack CLI で読めなければ、
-    /// 設定がオンのときだけ、アプリ内ブラウザのログインで読む。
     async fn fetch_slack(
         this: &Live,
         config: &AiConfig,
         link: &slack::Link,
         cx: &mut AsyncApp,
     ) -> Result<String, String> {
-        // ブラウザだけで読む設定なら、Slack CLI は呼ばない
         let (only_browser, down) = this
             .read_with(cx, |s, _| {
                 let down = s
@@ -12253,7 +11060,6 @@ impl Session {
                 })
                 .map_err(|e| format!("アプリ内ブラウザで読めませんでした: {e}"));
         }
-        // CLI を使えないと分かっていて、ブラウザで読む設定なら、CLI を待たずにブラウザで読む
         let failed = match down {
             Some((_, why)) => why,
             None => match Self::fetch_slack_cli(this, config, link, cx).await {
@@ -12278,8 +11084,6 @@ impl Session {
         .map_err(|e| format!("{failed}\nアプリ内ブラウザでも読めませんでした: {e}"))
     }
 
-    /// GitHub のリンクの中身を取ってくる。`gh` でも公開の API でも読めなければ、
-    /// 設定がオンのときだけ、アプリ内ブラウザのログインで読む。
     async fn fetch_github(
         this: &Live,
         config: &AiConfig,
@@ -12298,9 +11102,6 @@ impl Session {
             .map_err(|e| format!("{failed}\nアプリ内ブラウザでも読めませんでした: {e}"))
     }
 
-    /// GitHub 以外の Git ホスティングと Subversion のリンクの中身を、CLI（glab・tea・az・svn）か
-    /// git の認証情報（Bitbucket）で取ってくる。読めなければ、設定がオンのときだけ、アプリ内ブラウザの
-    /// ログインで読む。
     async fn fetch_forge(
         this: &Live,
         config: &AiConfig,
@@ -12311,7 +11112,6 @@ impl Session {
             Ok(content) => return Ok(content),
             Err(e) => e,
         };
-        // svn:// と svn+ssh:// はブラウザで開けない
         if !link.origin.starts_with("http")
             || !Self::reads_in_browser(this, link.service.cli(), cx)?
         {
@@ -12329,7 +11129,6 @@ impl Session {
         cx: &mut AsyncApp,
     ) -> Result<String, String> {
         let cli = link.service.cli();
-        // 読む前に要るログイン（tea のログインの一覧、git の認証情報）。認証情報が出るので画面には出さない
         let login = match (config.forge_login)(link) {
             Some(spec) => {
                 cx.background_executor()
@@ -12400,7 +11199,6 @@ impl Session {
         }
     }
 
-    /// コマンドを順に実行し（シェルの画面に出す）、出力をつなげる。最初のコマンドがなければ `Err(None)`。
     async fn run_forge_commands(
         this: &Live,
         specs: Vec<Spec>,
@@ -12439,8 +11237,6 @@ impl Session {
         Ok(out)
     }
 
-    /// API を直接読む。`credential`（git の認証情報）があれば、通るヘッダーを順に試し、通ったものを使い続ける。
-    /// どれも通らなければ、ログインなしでも試す（公開のリポジトリ）。
     async fn fetch_forge_api(
         config: &AiConfig,
         link: &forge::Link,
@@ -12452,8 +11248,6 @@ impl Session {
         Ok(link.format_responses(&bodies))
     }
 
-    /// API を順に読み、返事の本文を返す。`credential`（git の認証情報）があれば、通るヘッダーを順に試し、
-    /// 通ったものを使い続ける。どれも通らなければ、ログインなしでも試す（公開のリポジトリ）。
     async fn forge_api_bodies(
         config: &AiConfig,
         link: &forge::Link,
@@ -12510,7 +11304,6 @@ impl Session {
             .await
     }
 
-    /// CLI で読めなかったリンクを、アプリ内ブラウザで読む設定か。読むときは、シェルに知らせる。
     fn reads_in_browser(this: &Live, cli: &str, cx: &mut AsyncApp) -> Result<bool, String> {
         this.update(cx, |s, cx| {
             if s.browser_links {
@@ -12525,8 +11318,6 @@ impl Session {
         .map_err(gone)
     }
 
-    /// Slack のメッセージと、そのスレッドの返信を Slack CLI で取ってくる。
-    /// 読めなかったときは、理由と、CLI そのものを使えなかったか（リンクを変えても同じか）を返す。
     async fn fetch_slack_cli(
         this: &Live,
         config: &AiConfig,
@@ -12537,7 +11328,6 @@ impl Session {
             let output =
                 match Self::run_command_within(this, spec, Some(config.slack_wait), cx).await {
                     Ok(output) => output,
-                    // このコマンドがなければ、次の呼び方を試す
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                     Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
                         return Err((
@@ -12572,7 +11362,6 @@ impl Session {
         Err(("Slack CLI（slack-cli）が見つかりませんでした".into(), true))
     }
 
-    /// GitHub のリンクの中身を `gh` で取ってくる。`gh` がなければ、公開の API を読む。
     async fn fetch_github_cli(
         this: &Live,
         config: &AiConfig,
@@ -12611,13 +11400,10 @@ impl Session {
         }
     }
 
-    /// コマンドを実行し、出力をシェルに出しながら終わるまで待つ。
     async fn run_command(this: &Live, spec: Spec, cx: &mut AsyncApp) -> std::io::Result<Output> {
         Self::run_command_within(this, spec, None, cx).await
     }
 
-    /// [`Session::run_command`] と同じ。`limit` を過ぎても終わらなければ、コマンドを止めて
-    /// `TimedOut` のエラーを返す。
     async fn run_command_within(
         this: &Live,
         spec: Spec,
@@ -12625,7 +11411,6 @@ impl Session {
         cx: &mut AsyncApp,
     ) -> std::io::Result<Output> {
         let dropped = || std::io::Error::other("チャットが閉じられました");
-        // 1 つだけ持てる。画面が受け取るまで、次の出力は読まない（止まらない出力でもたまらない）
         let (tx, rx) = async_channel::bounded::<Vec<shell::Event>>(1);
         this.update(cx, |s, cx| {
             let mark = if spec.mark.is_empty() {
@@ -12637,11 +11422,7 @@ impl Session {
             cx.notify();
         })
         .map_err(|_| dropped())?;
-        // 出力はまとめて間をあけて届く。画面はその間に描ける
-        let handle = match shell::spawn_paced(&spec, move |batch| {
-            // 受け取る側が中止で止まっていれば、送れなくてよい
-            tx.send_blocking(batch).is_ok()
-        }) {
+        let handle = match shell::spawn_paced(&spec, move |batch| tx.send_blocking(batch).is_ok()) {
             Ok(handle) => handle,
             Err(e) => {
                 this.update(cx, |s, cx| {
@@ -12655,7 +11436,6 @@ impl Session {
         let late = Arc::new(std::sync::atomic::AtomicBool::new(false));
         if let Some(limit) = limit {
             let (handle, late) = (handle.clone(), late.clone());
-            // 実際の時間で測る。止めると、下のループに終了が届く
             std::thread::spawn(move || {
                 let until = std::time::Instant::now() + limit;
                 while std::time::Instant::now() < until {
@@ -12668,7 +11448,6 @@ impl Session {
                     return;
                 }
                 late.store(true, std::sync::atomic::Ordering::SeqCst);
-                // 止められなかったコマンドは、自分で終わるまで待つことになる（ユーザーは停止で止められる）
                 let _ = handle.kill();
             });
         }
@@ -12681,7 +11460,6 @@ impl Session {
         let mut output = Output::default();
         let mut finished = false;
         while !finished {
-            // 届いたまとまりを、1 回で画面に出す
             let Ok(events) = rx.recv().await else { break };
             this.update(cx, |s, cx| {
                 for event in events {
@@ -12708,11 +11486,9 @@ impl Session {
                         }
                     }
                 }
-                // 見えていない AI のタブのためには描き直さない。開いたときに、たまった出力を描く
                 if finished {
                     cx.notify();
                 } else if s.shell_seen(cx) {
-                    // 届いた出力だけ。シェルを出している画面だけが描き直す
                     cx.emit(TextChanged);
                 }
             })
@@ -12733,14 +11509,11 @@ enum ToolError {
     Failed(String),
 }
 
-/// チャットがなくなった（アプリの終了）。出す先がないので、文は空でよい。
-/// `cd` だけのコマンドなら、移る先（引数がなければホーム）。
 fn cd_target(command: &str) -> Option<&str> {
     let rest = command.trim().strip_prefix("cd")?;
     if rest.is_empty() {
         return Some("~");
     }
-    // `cd x && make` のように続きがあるものは、シェルに任せる
     if !rest.starts_with(char::is_whitespace) || rest.contains(['&', ';', '|', '>', '<', '`', '$'])
     {
         return None;
@@ -12763,29 +11536,23 @@ fn resolve_dir(cwd: &std::path::Path, target: &str) -> std::io::Result<std::path
     } else {
         cwd.join(target)
     };
-    // `..` をたどって、実際の場所にする
     path.canonicalize()
 }
 
-/// 今の UNIX 秒。
 fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-/// 定期チェックで、1 つのリンクを読めなかった理由。
 enum WatchError {
-    /// `gh` が入っていない。ほかの GitHub のリンクも読めない
     NoGh,
     Link(String),
 }
 
-/// 定期チェックで、`gh` がなかったときの知らせ。
 const NO_GH: &str =
     "gh コマンドが見つかりませんでした。GitHub CLI を入れて、gh auth login でログインしてください";
 
-/// 「11/24 13:05」のような、今の時刻。
 fn now_label() -> String {
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -12796,7 +11563,6 @@ fn now_label() -> String {
         .collect()
 }
 
-/// 読めなかった・確かめられなかったことを書いた文の目印。
 const FETCH_NOTE_MARKS: &[&str] = &[
     "取得でき",
     "取得に失敗",
@@ -12815,8 +11581,6 @@ fn is_fetch_note(text: &str) -> bool {
     FETCH_NOTE_MARKS.iter().any(|mark| text.contains(mark))
 }
 
-/// AI がタスクに書こうとしたタイトルと説明から、読めなかったことの注記を除く。
-/// 元のタスクにあった文は残す。
 fn without_fetch_notes(store: &malakt_core::Store, args: &Value) -> Value {
     let mut args = args.clone();
     let before = args
@@ -12849,11 +11613,8 @@ fn gone<E>(_: E) -> String {
     String::new()
 }
 
-/// 手元で見つけたサーバーと、使うサーバーとそのモデルの一覧。
 type LocalFound = (Vec<Server>, Result<(Server, Vec<CatalogModel>), String>);
 
-/// ローカル AI のサーバーを探し、使うサーバーとそのモデルの一覧を返す。見つけたサーバーも返す。
-/// `url` が空なら、手元で最初に見つけたサーバーを使う。
 fn find_local(config: &AiConfig, url: &str) -> LocalFound {
     let key = match keys::lookup(&*config.keys, Provider::Local, |n| (config.env)(n)) {
         Ok(found) => found.map(|(key, _)| key).unwrap_or_default(),
@@ -12906,9 +11667,7 @@ fn fetch_catalog(config: &AiConfig, url: &str) -> Result<Vec<CatalogModel>, Stri
     provider::parse_catalog(&value)
 }
 
-/// Cursor の CLI を、質問に答えるだけのモードで呼ぶ。
 fn cursor_spec(model: &str, key: &str, prompt: String) -> Result<Spec, String> {
-    // CLI が自分でファイルを触っても困らないように、空のフォルダで動かす
     let dir = std::env::temp_dir().join("malakt-mahoz-cursor");
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("{} を作れませんでした: {e}", dir.display()))?;
@@ -12938,8 +11697,6 @@ mod tests {
         MAX_OUTPUT_BYTES, OUTPUT_HEAD_BYTES,
     };
 
-    /// 止まらない出力でも、持っておく出力は上限の長さまで。先頭の行と後ろを残し、途中を捨てたら、
-    /// 捨てた所に捨てた文字の数を書く。
     #[test]
     fn endless_output_keeps_the_head_and_the_tail() {
         let mut output = Output::default();
@@ -12954,14 +11711,12 @@ mod tests {
         output.push("k3vn8rtc", true);
         let (cut_out, cut_all) = (output.cut.0.chars, output.cut.1.chars);
         assert!(cut_out > 0 && cut_all > 0);
-        // 捨てたのは途中だけ。残りと捨てた分で、足した文字の数になる
         let all_chars = "session id: q7xk2mvp\n".chars().count()
             + (line.chars().count() + 1) * lines
             + "k3vn8rtc\n".chars().count();
         assert_eq!(cut_all + output.all.chars().count(), all_chars);
         let output = output.finish();
         for (text, cut) in [(&output.all, cut_all), (&output.stdout, cut_out)] {
-            // 先頭の行から、残した先頭の長さまでの行は残り、その後ろに捨てた文字の数を書く
             assert!(text.starts_with("session id: q7xk2mvp\n"));
             let note = format!("\n（長いので途中の {cut} 文字を省略）\n");
             let at = text.find(&note).expect("捨てた所に書く");
@@ -12969,7 +11724,6 @@ mod tests {
             assert!(text.ends_with("k3vn8rtc\n"));
         }
 
-        // 短い出力は、そのまま
         let mut short = Output::default();
         short.push("q7xk2mvp", true);
         short.push("y9fz3wqd", false);
@@ -12978,8 +11732,6 @@ mod tests {
         assert_eq!(short.all, "q7xk2mvp\ny9fz3wqd\n");
     }
 
-    /// 選択肢は、本文のある bot の返事のすぐ後ろにだけ出せる。ツールの行、発言、知らせ、
-    /// 本文のない返事、ほかの選択肢のすぐ後ろには出せない。
     #[test]
     fn choices_only_follow_a_reply() {
         let tool = || Item::Tool {
@@ -12994,13 +11746,11 @@ mod tests {
             reply("どちらにしますか。")
         ]));
         assert!(after(vec![tool(), reply("結果です。どちらにしますか。")]));
-        // 発言のあと、ツールを動かしただけで、返事がない
         assert!(!after(vec![
             Item::User("粛な信託によるも？".into()),
             tool()
         ]));
         assert!(!after(vec![Item::User("粛な信託によるも？".into())]));
-        // 返事のあとに、同じ返事のツールが動いた
         assert!(!after(vec![reply("ここに主権。"), tool()]));
         assert!(!after(vec![reply("  \n")]));
         assert!(!after(vec![reply("どちらにしますか。"), choices()]));
@@ -13009,7 +11759,6 @@ mod tests {
             Item::Notice("由のもたら".into())
         ]));
         assert!(!after(Vec::new()));
-        // 並んでいる途中の選択肢も、すぐ前で決まる
         let items = vec![reply("どちらにしますか。"), choices(), tool(), choices()];
         assert!(choices_follow_reply(&items, 1));
         assert!(!choices_follow_reply(&items, 3));
@@ -13114,7 +11863,6 @@ mod tests {
             .env
             .contains(&("CURSOR_API_KEY".into(), "secret-key".into())));
         assert!(spec.cwd.unwrap().ends_with("malakt-mahoz-cursor"));
-        // モデルが空なら、Cursor の標準のモデルに任せる
         let spec = cursor_spec("", "k", "p".into()).unwrap();
         assert!(!spec.args.contains(&"--model".to_owned()));
     }

@@ -1,10 +1,5 @@
-//! ペインの配置。画面を縦横に何度でも分け、キーで移動・入れ替え・幅の変更・拡大ができる。
-//! 画面には依存せず、割合だけで持つ。
-
-/// ペインの番号。配置の中で重ならない。
 pub type PaneId = u32;
 
-/// 向き。分ける側、移る先、広げる側に使う。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dir {
     Left,
@@ -19,7 +14,6 @@ impl Dir {
     }
 }
 
-/// ペインの場所。全体を 1 とした割合。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
     pub x: f32,
@@ -31,24 +25,20 @@ pub struct Rect {
 #[derive(Debug, Clone, PartialEq)]
 enum Node {
     Leaf(PaneId),
-    /// `horizontal` なら左右、そうでなければ上下に分ける。`ratio` は 1 つ目の取り分。
     Split {
         horizontal: bool,
         ratio: f32,
         a: Box<Node>,
         b: Box<Node>,
     },
-    /// 同じ場所に重ねたペイン（タブ）。出すのは `shown` 番目だけ。2 つ以上を持つ。
     Tabs {
         panes: Vec<PaneId>,
         shown: usize,
     },
 }
 
-/// 1 つ目の取り分の範囲。どのペインも見えなくならない幅を残す。
 const MIN_RATIO: f32 = 0.1;
 
-/// ペインの配置と、今のペイン。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
     root: Node,
@@ -77,14 +67,12 @@ impl Layout {
         self.zoomed
     }
 
-    /// 置いてあるペイン。左上から順。
     pub fn panes(&self) -> Vec<PaneId> {
         let mut out = Vec::new();
         leaves(&self.root, &mut out);
         out
     }
 
-    /// 今のペインにする。ないペインなら何もしない。
     pub fn set_focus(&mut self, id: PaneId) {
         if self.panes().contains(&id) {
             self.focus = id;
@@ -92,7 +80,6 @@ impl Layout {
         }
     }
 
-    /// 今のペインと同じ場所に、新しいペインをタブとして重ね、そこへ移る。
     pub fn add_tab(&mut self) -> PaneId {
         let new = self.next;
         self.next += 1;
@@ -114,8 +101,6 @@ impl Layout {
         new
     }
 
-    /// ペイン `id` を、`target` のタブの前（`after` ならうしろ）へ移し、そこへ移る。
-    /// `target` がタブを重ねていなければ、そこにタブを作る。動かしたら `true`。
     pub fn move_tab(&mut self, id: PaneId, target: PaneId, after: bool) -> bool {
         let panes = self.panes();
         if id == target || !panes.contains(&id) || !panes.contains(&target) {
@@ -137,7 +122,6 @@ impl Layout {
         true
     }
 
-    /// `id` と同じ場所に重ねてあるペイン（`id` を含む、タブの順）。重ねていなければ空。
     pub fn tabs(&self, id: PaneId) -> Vec<PaneId> {
         fn find(node: &Node, id: PaneId) -> Vec<PaneId> {
             match node {
@@ -157,7 +141,6 @@ impl Layout {
         find(&self.root, id)
     }
 
-    /// 今のペインのタブの、次（`step` が負なら前）へ移る。重ねていなければそのまま。
     pub fn tab_step(&mut self, step: i32) {
         let tabs = self.tabs(self.focus);
         if let Some(at) = tabs.iter().position(|p| *p == self.focus) {
@@ -166,7 +149,6 @@ impl Layout {
         }
     }
 
-    /// 今のペインを分け、新しいペインを右（または下）に置いて、そこへ移る。
     pub fn split(&mut self, dir: Dir) -> PaneId {
         let new = self.next;
         self.next += 1;
@@ -183,7 +165,6 @@ impl Layout {
                 b: Box::new(b),
             }
         });
-        // 同じ向きに並んでいるペインは、新しいペインも入れて同じ幅（高さ）に分け直す
         if let Some(path) = path_to(&self.root, new) {
             self.even_run(&path[..path.len() - 1]);
         }
@@ -192,25 +173,20 @@ impl Layout {
         new
     }
 
-    /// `path` の境界と、同じ向きに続けて並んでいるペインを、同じ幅（上下なら高さ）にする。
-    /// `path` は `borders` が返した境界の道順。
     pub fn even_out(&mut self, path: &[bool]) {
         self.even_run(path);
     }
 
-    /// すべての境界を、同じ向きに並ぶペインが同じ幅（高さ）になるように置き直す。
     pub fn even_all(&mut self) {
         even_everywhere(&mut self.root);
     }
 
-    /// どの境界も、同じ向きに並ぶペインを同じ幅（高さ）に分けているか。
     pub fn is_even(&self) -> bool {
         let mut copy = self.root.clone();
         even_everywhere(&mut copy);
         same_ratios(&copy, &self.root)
     }
 
-    /// `path` の分割を含む、同じ向きの分割の続き（いちばん上から）を同じ幅に分ける。
     fn even_run(&mut self, path: &[bool]) {
         let top = run_top(&self.root, path);
         if let Some(node) = node_at_mut(&mut self.root, &path[..top]) {
@@ -221,7 +197,6 @@ impl Layout {
         }
     }
 
-    /// ペインを閉じる。最後の 1 つは閉じない。閉じたら `true`。
     pub fn close(&mut self, id: PaneId) -> bool {
         let panes = self.panes();
         let Some(at) = panes.iter().position(|p| *p == id) else {
@@ -230,7 +205,6 @@ impl Layout {
         if panes.len() == 1 {
             return false;
         }
-        // 同じ幅に並んでいたら、閉じたあとも残りを同じ幅にする。手で動かした幅はそのまま
         let run = path_to(&self.root, id).and_then(|path| {
             let parent = path.get(..path.len().checked_sub(1)?)?.to_vec();
             let top = run_top(&self.root, &parent);
@@ -256,12 +230,10 @@ impl Layout {
         true
     }
 
-    /// 今のペインを画面いっぱいに出す / 戻す。
     pub fn toggle_zoom(&mut self) {
         self.zoomed = !self.zoomed && self.panes().len() > 1;
     }
 
-    /// 次（`step` が負なら前）のペインへ移る。
     pub fn focus_step(&mut self, step: i32) {
         let panes = self.panes();
         let at = panes.iter().position(|p| *p == self.focus).unwrap_or(0) as i32;
@@ -269,7 +241,6 @@ impl Layout {
         show(&mut self.root, self.focus);
     }
 
-    /// その向きの隣のペイン。
     pub fn neighbor(&self, dir: Dir) -> Option<PaneId> {
         let rects = self.rects();
         let from = rects.iter().find(|(id, _)| *id == self.focus)?.1;
@@ -291,7 +262,6 @@ impl Layout {
                         r.x < from.x + from.w - eps && r.x + r.w > from.x + eps
                     }
             })
-            // いくつも接しているときは、今のペインの真ん中にいちばん近いもの
             .min_by(|(_, a), (_, b)| {
                 let distance = |r: &Rect| {
                     if dir.horizontal() {
@@ -305,14 +275,12 @@ impl Layout {
             .map(|(id, _)| *id)
     }
 
-    /// その向きの隣へ移る。隣がなければそのまま。
     pub fn focus_dir(&mut self, dir: Dir) {
         if let Some(id) = self.neighbor(dir) {
             self.focus = id;
         }
     }
 
-    /// その向きの隣と場所を入れ替える。今のペインは同じものを指したまま動く。
     pub fn swap_dir(&mut self, dir: Dir) {
         if let Some(other) = self.neighbor(dir) {
             let focus = self.focus;
@@ -328,13 +296,11 @@ impl Layout {
         }
     }
 
-    /// 今のペインの、その向きの境界を `amount`（全体を 1 とした割合）だけ動かす。
     pub fn resize(&mut self, dir: Dir, amount: f32) {
         let focus = self.focus;
         resize(&mut self.root, focus, dir, amount);
     }
 
-    /// 今のペインを広げる（`amount` が負なら縮める）。右か下の境界を動かし、なければ左か上の境界を動かす。
     pub fn grow(&mut self, horizontal: bool, amount: f32) {
         let (near, far) = if horizontal {
             (Dir::Right, Dir::Left)
@@ -348,7 +314,6 @@ impl Layout {
         }
     }
 
-    /// 境界をドラッグした。`path` は `borders` が返した境界の道順。
     pub fn set_ratio(&mut self, path: &[bool], ratio: f32) {
         let mut node = &mut self.root;
         for second in path {
@@ -362,7 +327,6 @@ impl Layout {
         }
     }
 
-    /// それぞれのペインの場所。拡大しているときは、今のペインだけが全体を占める。
     pub fn rects(&self) -> Vec<(PaneId, Rect)> {
         let all = Rect {
             x: 0.,
@@ -375,7 +339,6 @@ impl Layout {
         out
     }
 
-    /// 画面に出すペインと場所。
     pub fn visible(&self) -> Vec<(PaneId, Rect)> {
         if self.zoomed {
             vec![(
@@ -392,7 +355,6 @@ impl Layout {
         }
     }
 
-    /// 境界の一覧。道順、左右に分ける境界か、分けている範囲、1 つ目の取り分。
     pub fn borders(&self) -> Vec<(Vec<bool>, bool, Rect, f32)> {
         let mut out = Vec::new();
         if !self.zoomed {
@@ -407,14 +369,12 @@ impl Layout {
         out
     }
 
-    /// 保存する形。`h(0.5,0,v(0.3,1,2))@1` のように書く。
     pub fn encode(&self) -> String {
         let mut out = String::new();
         encode(&self.root, &mut out);
         format!("{out}@{}", self.focus)
     }
 
-    /// 保存した形から戻す。読めないときや、同じ番号が 2 度出るときは `None`。
     pub fn decode(text: &str) -> Option<Self> {
         let (tree, focus) = text.rsplit_once('@')?;
         let mut rest = tree;
@@ -442,7 +402,6 @@ impl Layout {
     }
 }
 
-/// ペインのキー（Ctrl+B のあとに押すキー）でできること。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Split(Dir),
@@ -453,19 +412,16 @@ pub enum Action {
     Zoom,
     Close,
     Duplicate,
-    /// 今のペインにタブを足す。
     Tab,
     TabNext,
     TabPrev,
     ResizeMode,
-    /// すべてのペインを、同じ向きに並ぶものどうし同じ幅（高さ）にする。
     Even,
     Presets,
     PopOut,
     Help,
 }
 
-/// キーの割り当て。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Keys {
     #[default]
@@ -498,7 +454,6 @@ impl Keys {
         }
     }
 
-    /// キー、できること、一覧に出す説明。一覧に出す順。
     pub fn bindings(self) -> Vec<(&'static str, Action, &'static str)> {
         use Action::*;
         let mut keys = match self {
@@ -564,7 +519,6 @@ impl Keys {
         keys
     }
 
-    /// Ctrl+B のあとに押したキーでできること。`key` は打った文字か、`Tab`・`←` などのキーの名前。
     pub fn action(self, key: &str, shift: bool) -> Option<Action> {
         let key = if key == "Tab" && shift {
             "Shift+Tab"
@@ -577,7 +531,6 @@ impl Keys {
             .map(|(_, action, _)| action)
     }
 
-    /// 一覧に出す行。同じことをするキーは 1 行にまとめる（`h / ←`）。
     pub fn help(self) -> Vec<(String, &'static str)> {
         let mut out: Vec<(String, Action, &'static str)> = Vec::new();
         for (key, action, about) in self.bindings() {
@@ -595,7 +548,6 @@ impl Keys {
     }
 }
 
-/// リサイズモードのキー。広げる向き（右か下）と、動かす量（px）。Shift で大きく動く。
 pub fn resize_step(key: &str, shift: bool) -> Option<(bool, f32)> {
     let step = if shift { 80. } else { 20. };
     match key {
@@ -607,7 +559,6 @@ pub fn resize_step(key: &str, shift: bool) -> Option<(bool, f32)> {
     }
 }
 
-/// 最初から入っている配置。名前と、保存する形。
 pub const PRESETS: [(&str, &str); 5] = [
     ("1 画面", "0@0"),
     ("左右に 2 つ", "h(0.5000,0,1)@0"),
@@ -627,7 +578,6 @@ fn leaves(node: &Node, out: &mut Vec<PaneId>) {
     }
 }
 
-/// `id` のある場所（1 つのペインか、重ねたタブの全体）を置き換える。
 fn replace(node: &mut Node, id: PaneId, with: impl FnOnce(Node) -> Node + Copy) -> bool {
     match node {
         Node::Split { a, b, .. } => replace(a, id, with) || replace(b, id, with),
@@ -648,7 +598,6 @@ fn remove(node: &mut Node, id: PaneId) {
                 if *shown > at || *shown >= panes.len() {
                     *shown = shown.saturating_sub(1);
                 }
-                // 1 つだけ残ったら、ふつうのペインに戻す
                 if let [last] = panes[..] {
                     *node = Node::Leaf(last);
                 }
@@ -667,7 +616,6 @@ fn remove(node: &mut Node, id: PaneId) {
     }
 }
 
-/// `id` のある場所（1 つのペインか、重ねたタブの全体）までの道順。`false` は 1 つ目、`true` は 2 つ目。
 fn path_to(node: &Node, id: PaneId) -> Option<Vec<bool>> {
     match node {
         Node::Split { a, b, .. } => {
@@ -703,7 +651,6 @@ fn node_at_mut<'a>(mut node: &'a mut Node, path: &[bool]) -> Option<&'a mut Node
     Some(node)
 }
 
-/// `path` の分割から上へ、同じ向きの分割が続くいちばん上の深さ。
 fn run_top(root: &Node, path: &[bool]) -> usize {
     let Some(Node::Split { horizontal, .. }) = node_at(root, path) else {
         return path.len();
@@ -718,7 +665,6 @@ fn run_top(root: &Node, path: &[bool]) -> usize {
     top
 }
 
-/// 同じ向きの分割をたどって並ぶ、ペイン（または違う向きのまとまり）の数。
 fn units(node: &Node, horizontal: bool) -> usize {
     match node {
         Node::Split {
@@ -731,7 +677,6 @@ fn units(node: &Node, horizontal: bool) -> usize {
     }
 }
 
-/// 同じ向きの分割の続きを、並ぶものが同じ幅になる割合にする。違う向きの分割の中は変えない。
 fn even(node: &mut Node, horizontal: bool) {
     if let Node::Split {
         horizontal: h,
@@ -750,7 +695,6 @@ fn even(node: &mut Node, horizontal: bool) {
     }
 }
 
-/// どの分割も、同じ向きの続きを同じ幅にする。
 fn even_everywhere(node: &mut Node) {
     if let Node::Split { horizontal, .. } = node {
         let horizontal = *horizontal;
@@ -759,7 +703,6 @@ fn even_everywhere(node: &mut Node) {
     walk_runs(node);
 }
 
-/// 同じ向きの続きの中にある、違う向きのまとまりを同じ幅にする。
 fn walk_runs(node: &mut Node) {
     let Node::Split {
         horizontal, a, b, ..
@@ -777,7 +720,6 @@ fn walk_runs(node: &mut Node) {
     }
 }
 
-/// 2 つの配置の割合が同じか（保存の桁で丸めた差は同じと見る）。
 fn same_ratios(x: &Node, y: &Node) -> bool {
     match (x, y) {
         (
@@ -817,7 +759,6 @@ fn contains(node: &Node, id: PaneId) -> bool {
     }
 }
 
-/// 重ねたタブの中に `id` があれば、それを出す。
 fn show(node: &mut Node, id: PaneId) {
     match node {
         Node::Leaf(_) => {}
@@ -833,7 +774,6 @@ fn show(node: &mut Node, id: PaneId) {
     }
 }
 
-/// `id` にいちばん近い、その向きに境界を持つ分割の割合を動かす。動かせたら `true`。
 fn resize(node: &mut Node, id: PaneId, dir: Dir, amount: f32) -> bool {
     let Node::Split {
         horizontal,
@@ -851,7 +791,6 @@ fn resize(node: &mut Node, id: PaneId, dir: Dir, amount: f32) -> bool {
     if resize(if in_a { a } else { b }, id, dir, amount) {
         return true;
     }
-    // 右・下の境界は 1 つ目の側、左・上の境界は 2 つ目の側にいるときに持っている
     let owns = *horizontal == dir.horizontal() && in_a == matches!(dir, Dir::Right | Dir::Down);
     if owns {
         let sign = if matches!(dir, Dir::Right | Dir::Down) {
@@ -932,7 +871,6 @@ fn borders(
 fn encode(node: &Node, out: &mut String) {
     match node {
         Node::Leaf(id) => out.push_str(&id.to_string()),
-        // `t(1,0,3,4)` は、0・3・4 を重ねて 2 つ目（3）を出している
         Node::Tabs { panes, shown } => {
             out.push_str(&format!("t({shown}"));
             for id in panes {
@@ -986,7 +924,6 @@ fn decode(rest: &mut &str) -> Option<Node> {
     *rest = rest[1..].strip_prefix('(')?;
     let comma = rest.find(',')?;
     let ratio: f32 = rest[..comma].parse().ok()?;
-    // 均等にすると 11 個以上並んだ所は MIN_RATIO より小さくなるので、0 と 1 の間ならどれも読む。
     if !(ratio > 0. && ratio < 1.) {
         return None;
     }
@@ -1007,7 +944,6 @@ fn decode(rest: &mut &str) -> Option<Node> {
 mod tests {
     use super::*;
 
-    /// 0 | (1 / 2) の配置。
     fn three() -> Layout {
         let mut l = Layout::default();
         assert_eq!(l.split(Dir::Right), 1);
@@ -1048,7 +984,6 @@ mod tests {
                 h: 0.5
             }
         );
-        // 左や上にも分けられる
         let mut l = Layout::default();
         l.split(Dir::Left);
         assert_eq!(l.panes(), [1, 0]);
@@ -1061,10 +996,8 @@ mod tests {
         assert_eq!(l.focus(), 1);
         l.focus_dir(Dir::Left);
         assert_eq!(l.focus(), 0);
-        // 隣がなければ動かない
         l.focus_dir(Dir::Left);
         assert_eq!(l.focus(), 0);
-        // 右に 2 つ接しているときは、真ん中に近いほう（同じなら上）
         l.focus_dir(Dir::Right);
         assert_eq!(l.focus(), 1);
         l.focus_step(1);
@@ -1107,14 +1040,12 @@ mod tests {
         assert!(l.close(0));
         assert_eq!((l.panes(), l.focus()), (vec![1], 1));
         assert!(!l.close(1));
-        // 閉じたあとに分けても、番号は重ならない
         assert_eq!(l.split(Dir::Right), 3);
     }
 
     #[test]
     fn resize_moves_the_nearest_border_within_limits() {
         let mut l = three();
-        // 2 の上の境界を上げる
         l.resize(Dir::Up, 0.2);
         assert_eq!(
             l.rects()[2].1,
@@ -1125,18 +1056,14 @@ mod tests {
                 h: 0.7
             }
         );
-        // 2 の左の境界は、0 との境界
         l.resize(Dir::Left, 0.1);
         assert!((l.rects()[0].1.w - 0.4).abs() < 1e-6);
-        // その向きに境界がなければ動かない
         let before = l.clone();
         l.resize(Dir::Right, 0.1);
         l.resize(Dir::Down, 0.1);
         assert_eq!(l, before);
-        // 見えなくなるほどは縮まない
         l.resize(Dir::Left, 5.);
         assert!((l.rects()[0].1.w - 0.1).abs() < 1e-6);
-        // 境界のドラッグでも同じ範囲に収まる
         let borders = l.borders();
         assert_eq!(borders.len(), 2);
         assert!(borders[0].1 && !borders[1].1);
@@ -1163,11 +1090,9 @@ mod tests {
         assert!(l.borders().is_empty());
         l.toggle_zoom();
         assert_eq!(l.visible().len(), 3);
-        // 分けたり閉じたりすると、拡大は解ける
         l.toggle_zoom();
         l.split(Dir::Right);
         assert!(!l.zoomed());
-        // 1 つだけのときは拡大しない
         let mut one = Layout::default();
         one.toggle_zoom();
         assert!(!one.zoomed());
@@ -1192,17 +1117,14 @@ mod tests {
         assert_eq!(t.action("o", false), Some(FocusNext));
         assert_eq!(t.action("!", true), Some(PopOut));
         assert_eq!(t.action("v", false), None);
-        // 一覧は、同じことをするキーを 1 行にまとめる
         let help = h.help();
         assert_eq!(help[2], ("h / ←".to_owned(), "左のペインへ"));
         assert_eq!(help.len(), h.bindings().len() - 4);
         assert_eq!(Keys::from_code(Keys::Tmux.code()), Keys::Tmux);
         assert_eq!(Keys::from_code("?"), Keys::Herdr);
-        // リサイズモード
         assert_eq!(resize_step("j", false), Some((false, 20.)));
         assert_eq!(resize_step("←", true), Some((true, -80.)));
         assert_eq!(resize_step("x", false), None);
-        // プリセットはどれも読める
         for (name, text) in PRESETS {
             assert!(Layout::decode(text).is_some(), "{name}");
         }
@@ -1211,12 +1133,10 @@ mod tests {
     #[test]
     fn grow_uses_the_border_the_pane_has() {
         let mut l = three();
-        // 2 は右にも下にも境界がないので、左と上の境界が動く
         l.grow(true, 0.1);
         assert!((l.rects()[2].1.w - 0.6).abs() < 1e-6);
         l.grow(false, -0.1);
         assert!((l.rects()[2].1.h - 0.4).abs() < 1e-6);
-        // 0 は右の境界が動く
         l.set_focus(0);
         l.grow(true, 0.1);
         assert!((l.rects()[0].1.w - 0.5).abs() < 1e-6);
@@ -1249,7 +1169,6 @@ mod tests {
         assert_eq!(Layout::decode("0@0"), Some(Layout::default()));
     }
 
-    /// 決まった手順で作る、いろいろな形の配置。
     fn 乱数の配置(seed: u32) -> Layout {
         let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(12_345);
         let mut next = move |n: u32| {
@@ -1277,7 +1196,6 @@ mod tests {
         l
     }
 
-    /// 隣になれるペインと、今のペインの真ん中からの遠さ（別の書き方で確かめる）。
     fn 隣の候補(l: &Layout, dir: Dir) -> Vec<(PaneId, f32)> {
         let rects = l.rects();
         let Some((_, me)) = rects.iter().find(|(id, _)| *id == l.focus()) else {
@@ -1334,7 +1252,6 @@ mod tests {
                     let best = candidates.iter().map(|c| c.1).fold(f32::MAX, f32::min);
                     let got = got.unwrap_or_else(|| panic!("{note}: 恒久の平"));
                     let gap = candidates.iter().find(|c| c.0 == got).map(|c| c.1);
-                    // 同じ遠さのペインが並ぶときは、どちらでもよい
                     assert!(gap.is_some_and(|g| g - best < 1e-4), "{note}: {got}");
                 }
             }
@@ -1344,15 +1261,11 @@ mod tests {
 
     #[test]
     fn 角だけが接しているペインは隣にならない() {
-        // 右の列は上半分（1）と下半分を細かく分けたもの。左の列は上半分の中に細かく積む。
-        // 分けると同じ高さに並び直すので、割合を書いた形から作る
         let l = Layout::decode(
             "h(0.5000,v(0.5000,v(0.5000,0,v(0.5000,5,v(0.5000,6,7))),4),v(0.5000,1,v(0.5000,2,3)))@7",
         )
         .unwrap();
-        // 7 は、左の列の、上半分の底にある細いペイン
         assert_eq!(l.focus(), 7);
-        // 右には、同じ高さの 1 がある。角だけが接している 2 は選ばない
         assert_eq!(l.neighbor(Dir::Right), Some(1));
         assert_eq!(l.neighbor(Dir::Left), None);
     }
@@ -1465,7 +1378,6 @@ mod tests {
     #[test]
     fn tabs_stack_panes_in_one_place() {
         let mut l = three();
-        // 2 にタブを足すと、同じ場所に 3 が重なり、3 が出る
         assert_eq!(l.add_tab(), 3);
         assert_eq!(l.focus(), 3);
         assert_eq!(l.panes(), [0, 1, 2, 3]);
@@ -1474,11 +1386,9 @@ mod tests {
         assert!(l.tabs(0).is_empty());
         let shown: Vec<PaneId> = l.rects().iter().map(|(id, _)| *id).collect();
         assert_eq!(shown, [0, 1, 3]);
-        // 出しているタブのとなりに足す
         l.set_focus(2);
         assert_eq!(l.add_tab(), 4);
         assert_eq!(l.tabs(4), [2, 4, 3]);
-        // タブを順に移ると、出すペインも替わる
         l.tab_step(1);
         assert_eq!(l.focus(), 3);
         l.tab_step(1);
@@ -1486,15 +1396,12 @@ mod tests {
         l.tab_step(-1);
         assert_eq!(l.focus(), 3);
         assert_eq!(l.rects().last().map(|(id, _)| *id), Some(3));
-        // 隠れているタブへ移ると、それが出る
         l.set_focus(4);
         assert_eq!(l.rects().last().map(|(id, _)| *id), Some(4));
-        // ペインを順に移るときも、隠れているタブが出る
         l.set_focus(1);
         l.focus_step(1);
         assert_eq!(l.focus(), 2);
         assert_eq!(l.rects().last().map(|(id, _)| *id), Some(2));
-        // 重ねた場所ごと分けられる
         let rect = l.rects().last().unwrap().1;
         assert_eq!(l.split(Dir::Right), 5);
         assert_eq!(l.tabs(2), [2, 4, 3]);
@@ -1509,11 +1416,9 @@ mod tests {
         l.add_tab();
         l.add_tab();
         assert_eq!(l.tabs(2), [2, 3, 4]);
-        // 出しているタブを閉じると、前のタブが出る
         assert!(l.close(4));
         assert_eq!(l.focus(), 3);
         assert_eq!(l.rects().last().map(|(id, _)| *id), Some(3));
-        // 隠れているタブを閉じても、出しているタブはそのまま
         assert!(l.close(2));
         assert_eq!(l.focus(), 3);
         assert!(l.tabs(3).is_empty());
@@ -1533,13 +1438,10 @@ mod tests {
         assert_eq!(back.encode(), text);
         assert_eq!(back.tabs(2), [2, 3, 4]);
         assert_eq!(back.rects(), l.rects());
-        // 読んだあとに足すペインは、番号が重ならない
         let mut more = back.clone();
         assert_eq!(more.add_tab(), 5);
-        // 今のペインが隠れているタブなら、それを出して読む
         let hidden = Layout::decode("t(0,0,1)@1").unwrap();
         assert_eq!(hidden.rects()[0].0, 1);
-        // 1 つだけのタブ、出すタブがない、同じ番号が 2 度、は読まない
         for bad in [
             "t(0,1)@1",
             "t(2,0,1)@0",
@@ -1557,34 +1459,28 @@ mod tests {
         l.add_tab();
         l.add_tab();
         assert_eq!(l.tabs(2), [2, 3, 4]);
-        // 同じ場所の中で並べ替える
         assert!(l.move_tab(4, 2, false));
         assert_eq!(l.tabs(2), [4, 2, 3]);
         assert_eq!(l.focus(), 4);
         assert_eq!(l.rects().last().map(|(id, _)| *id), Some(4));
         assert!(l.move_tab(4, 3, true));
         assert_eq!(l.tabs(2), [2, 3, 4]);
-        // 別のペインへ移すと、そこにタブができる
         assert!(l.move_tab(3, 0, true));
         assert_eq!(l.tabs(0), [0, 3]);
         assert_eq!(l.tabs(2), [2, 4]);
         assert_eq!(l.focus(), 3);
         assert_eq!(l.rects()[0].0, 3);
-        // 重ねていないペインを移すと、その場所はなくなる
         assert!(l.move_tab(1, 2, false));
         assert_eq!(l.tabs(2), [1, 2, 4]);
         assert_eq!(l.rects().len(), 2);
         assert_eq!(l.panes(), [0, 3, 1, 2, 4]);
-        // タブが 1 つ残った場所は、ふつうのペインに戻る
         assert!(l.move_tab(3, 4, true));
         assert!(l.tabs(0).is_empty());
-        // 自分自身や、ないペインへは動かさない
         let before = l.clone();
         assert!(!l.move_tab(2, 2, true));
         assert!(!l.move_tab(2, 99, true));
         assert!(!l.move_tab(99, 2, true));
         assert_eq!(l, before);
-        // 保存して読み直しても同じ
         assert_eq!(Layout::decode(&l.encode()).unwrap().encode(), l.encode());
     }
 
@@ -1601,15 +1497,12 @@ mod tests {
         let mut l = Layout::default();
         l.split(Dir::Right);
         assert!(close_to(&widths(&l), &[0.5, 0.5]));
-        // 右のペインをさらに右に分けても、3 つとも同じ幅
         l.split(Dir::Right);
         assert!(close_to(&widths(&l), &[1. / 3., 1. / 3., 1. / 3.]));
-        // 真ん中を分けても、左に分けても同じ
         l.set_focus(1);
         l.split(Dir::Left);
         assert!(close_to(&widths(&l), &[0.25; 4]));
         assert!(l.is_even());
-        // 上下に分けたペインの幅は変えず、上下は同じ高さ
         l.set_focus(0);
         l.split(Dir::Down);
         assert!(close_to(&widths(&l), &[0.25; 5]));
@@ -1625,7 +1518,6 @@ mod tests {
         l.split(Dir::Right);
         assert!(l.close(1));
         assert!(close_to(&widths(&l), &[1. / 3., 1. / 3., 1. / 3.]));
-        // 境界を手で動かしたあとは、閉じても残りの割合を変えない
         let (path, ..) = l.borders()[0].clone();
         l.set_ratio(&path, 0.6);
         assert!(!l.is_even());
@@ -1636,7 +1528,6 @@ mod tests {
 
     #[test]
     fn 境界から同じ向きの並びを均等に戻す() {
-        // 左 | (真ん中 | 右) を手で動かしてから、真ん中の境界で戻す
         let mut l = Layout::default();
         l.split(Dir::Right);
         l.split(Dir::Right);
@@ -1652,15 +1543,12 @@ mod tests {
             .0;
         l.even_out(&inner);
         assert!(close_to(&widths(&l), &[1. / 3., 1. / 3., 1. / 3., 1. / 3.]));
-        // 上下の分割は、左右の並びに入らないので変わらない
         let heights: Vec<f32> = l.rects().iter().map(|(_, r)| r.h).collect();
         assert!(close_to(&heights, &[1., 1., 0.7, 0.3]));
-        // 全部をそろえると、上下も同じ高さになる
         l.even_all();
         assert!(l.is_even());
         let heights: Vec<f32> = l.rects().iter().map(|(_, r)| r.h).collect();
         assert!(close_to(&heights, &[1., 1., 0.5, 0.5]));
-        // 保存して読み直しても同じ幅
         let back = Layout::decode(&l.encode()).unwrap();
         assert!(close_to(&widths(&back), &widths(&l)));
         assert!(back.is_even());
@@ -1682,7 +1570,6 @@ mod tests {
             assert_eq!(l.panes(), panes);
             assert_eq!(l.focus(), focus);
             assert!(l.is_even());
-            // 面積の合計は 1 のまま
             let area: f32 = l.rects().iter().map(|(_, r)| r.w * r.h).sum();
             assert!((area - 1.).abs() < 0.001, "{seed}: {area}");
         }

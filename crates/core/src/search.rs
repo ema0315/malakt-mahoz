@@ -1,11 +1,3 @@
-//! タスクの検索。タイトル・説明・ラベル・担当者・URL・コメント・添付のファイル名・
-//! アーティファクトの題の中から、検索の言葉を探す。
-//!
-//! 入力のたびに全部のタスクを小文字にし直さないように、タスクごとの探す文字（[`text`]）を
-//! [`Index`] に持ち、変わったタスクの分だけ作り直す。コメントなどは表を開くたびに読まず、
-//! [`Store::inner_texts`] がメモリに持つ（変わったタスクだけを読み直す。一時表は
-//! メモリに置くので、ディスクには書かない）。
-
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -14,7 +6,6 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::{Id, Person, Result, Store, Task};
 
-/// 比べる形にする。NFKC で全角の英数字を半角に、半角のカナを全角にそろえ、小文字にする。
 pub fn fold(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
@@ -22,7 +13,6 @@ pub fn fold(s: &str) -> String {
     s.nfkc().flat_map(char::to_lowercase).collect()
 }
 
-/// 検索の言葉。空白で区切った語が、全部どこかに入っているタスクに当たる。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Needle {
     terms: Vec<String>,
@@ -39,19 +29,15 @@ impl Needle {
         Needle { terms }
     }
 
-    /// 語がない（何も絞らない）。
     pub fn is_empty(&self) -> bool {
         self.terms.is_empty()
     }
 
-    /// 比べる形にした文字（[`text`]）に、語が全部入っているか。
     pub fn matches(&self, text: &str) -> bool {
         self.terms.iter().all(|t| text.contains(t.as_str()))
     }
 }
 
-/// タスクの探す文字。タイトル・説明・ラベル・担当者の名前・URL と、コメント・添付のファイル名・
-/// アーティファクトの題（`comments`、[`Store::inner_texts`] の中身）を、比べる形にして改行でつなぐ。
 pub fn text(task: &Task, name: &dyn Fn(&str) -> String, comments: Option<&str>) -> String {
     let mut out = String::with_capacity(task.title.len() + task.description.len() + 64);
     let mut push = |s: &str| {
@@ -72,18 +58,13 @@ pub fn text(task: &Task, name: &dyn Fn(&str) -> String, comments: Option<&str>) 
         push(url);
     }
     if let Some(comments) = comments {
-        // もう比べる形になっている
         out.push_str(comments);
     }
     out
 }
 
-/// タスクごとの中身（コメントの本文、添付のファイル名、アーティファクトの題を、比べる形にして
-/// 書いた順に改行でつないだもの）。どれもないタスクは入らない。変わっていないタスクは、前と同じ
-/// `Arc` を指す。
 pub type InnerTexts = Arc<HashMap<Id, Arc<str>>>;
 
-/// 担当者の名前が変わったかを見る値。
 pub fn people_key(people: &[Person]) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for p in people {
@@ -93,11 +74,9 @@ pub fn people_key(people: &[Person]) -> u64 {
     h.finish()
 }
 
-/// タスクごとの探す文字を持ち、変わったタスクの分だけ作り直す。
 #[derive(Default)]
 pub struct Index {
     entries: HashMap<Id, Entry>,
-    /// 前に返したもの。タスクの並び・コメント・担当者の名前が同じなら、そのまま返す。
     last: Option<Last>,
 }
 
@@ -116,7 +95,6 @@ struct Last {
 }
 
 impl Index {
-    /// `tasks` と同じ並びの探す文字。変わっていないタスクは、前と同じ `Arc` を指す。
     pub fn texts(
         &mut self,
         tasks: &crate::Tasks,
@@ -169,28 +147,21 @@ impl Index {
     }
 }
 
-/// これより多くのタスクの中身が変わっていたら、全部を読み直す。
 const MAX_PATCH: usize = 200;
 
-/// タスクの中身の表と、探す文字の列。この順でつなぐ（コメント、添付のファイル名、アーティファクトの題）。
 const SOURCES: &[(&str, &str)] = &[
     ("comments", "body"),
     ("attachments", "name"),
     ("artifacts", "title"),
 ];
 
-/// [`Store::inner_texts`] が持つもの。
 #[derive(Default)]
 pub(crate) struct InnerCache {
-    /// 一時表とトリガーを作ったか。
     installed: bool,
-    /// 読んだときの `PRAGMA data_version`。`None` はまだ読んでいない。
     data_version: Option<i64>,
     texts: InnerTexts,
 }
 
-/// タスクごとの中身（[`InnerTexts`] と同じ中身）を、データベースから全部読む。
-/// 何も書かないので、書き込みを止めた接続（[`Store::read_only`]）でも使える。
 pub(crate) fn read_inner_texts(store: &Store) -> Result<HashMap<Id, String>> {
     let mut by_task: HashMap<Id, String> = HashMap::new();
     for (table, column) in SOURCES {
@@ -210,7 +181,6 @@ pub(crate) fn read_inner_texts(store: &Store) -> Result<HashMap<Id, String>> {
     Ok(by_task)
 }
 
-/// 1 つのタスクの中身。なければ空。
 fn read_inner_text(store: &Store, task_id: &str) -> Result<String> {
     let mut text = String::new();
     for (table, column) in SOURCES {
@@ -228,15 +198,10 @@ fn read_inner_text(store: &Store, task_id: &str) -> Result<String> {
 }
 
 impl Store {
-    /// タスクごとの中身（[`InnerTexts`]）。初めては全部を読み、そのあとは中身が変わった
-    /// タスクの分だけ読み直す。ほかのプロセスが書いたら全部を読み直す。
     pub fn inner_texts(&self) -> Result<InnerTexts> {
         let mut cache = self.cache.borrow_mut();
         let cache = &mut cache.inner;
         if !cache.installed {
-            // タスクごとに 1 行だけ持つ（検索をやめて読まなくなっても、タスクの数より増えない）。
-            // `INSERT OR IGNORE` は外の文の ON CONFLICT（アーティファクトの保存の UPSERT）に
-            // 置き換えられて失敗するので、すでにあるかを見てから足す
             let mut sql = String::from(
                 "CREATE TEMP TABLE inner_touched(task_id TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;",
             );
@@ -267,7 +232,6 @@ impl Store {
             cache.installed = true;
         }
         let data_version = self.data_version()?;
-        // 途中で失敗したら、次は全部を読み直す
         let known = cache.data_version.take();
         let ids: Option<Vec<Id>> = if known == Some(data_version) {
             let ids: Vec<Id> = self
@@ -279,7 +243,6 @@ impl Store {
         } else {
             None
         };
-        // 読む前に消す（この接続で読んでいる間に、ほかの書き込みは入らない）
         self.conn.execute("DELETE FROM inner_touched", [])?;
         match ids {
             Some(ids) if ids.is_empty() => {}
@@ -296,7 +259,6 @@ impl Store {
             }
             None => {
                 let by_task = read_inner_texts(self)?;
-                // 中身が変わっていないタスクは、前の `Arc` を使い続ける
                 let old = &cache.texts;
                 let fresh: HashMap<Id, Arc<str>> = by_task
                     .into_iter()
@@ -328,7 +290,6 @@ mod tests {
         }
     }
 
-    /// 全部を読み直したものと同じ。
     fn fresh(store: &Store) -> HashMap<Id, String> {
         let mut out: HashMap<Id, String> = HashMap::new();
         for task in store.tasks(Scope::All, &TaskFilter::default()).unwrap() {
@@ -385,7 +346,6 @@ mod tests {
         assert!(needle.matches("会場の地図\npdf が起る\n"));
         assert!(!needle.matches("会場の地図\n"));
         assert!(Needle::new(" 　").is_empty());
-        // 空の言葉は何にでも当たる
         assert!(Needle::new("").matches(""));
     }
 
@@ -414,7 +374,6 @@ mod tests {
         ] {
             assert!(Needle::new(part).matches(&text), "{part}");
         }
-        // 語は、項目をまたいでつながらない
         assert!(!Needle::new("し人間相互").matches(&text));
     }
 
@@ -428,9 +387,7 @@ mod tests {
         same(&s);
         let before = s.inner_texts().unwrap();
         assert_eq!(&*before[&a.id], "meeting のメモ\n");
-        // 何も変わっていなければ、同じものを返す
         assert!(Arc::ptr_eq(&before, &s.inner_texts().unwrap()));
-        // ほかのタスクのコメントが変わっても、そのタスクの本文は同じ `Arc` のまま
         s.add_comment(&b.id, None, "の福利は国").unwrap();
         let after = s.inner_texts().unwrap();
         assert!(!Arc::ptr_eq(&before, &after));
@@ -442,7 +399,6 @@ mod tests {
         same(&s);
         s.delete_comment(&first.id).unwrap();
         same(&s);
-        // 添付のファイル名とアーティファクトの題も入り、直す・付け替える・消すと読み直す
         let file = s
             .add_attachment(&b.id, None, "Ｑ３の行為に.pdf", b"x")
             .unwrap();
@@ -481,11 +437,9 @@ mod tests {
         same(&s);
         s.delete_attachment(&file.id).unwrap();
         same(&s);
-        // タスクを消すと、コメントも消える
         s.delete_task(&b.id).unwrap();
         same(&s);
         assert!(!s.inner_texts().unwrap().contains_key(&b.id));
-        // 読まない間に同じタスクのコメントを何度直しても、一時表はタスクごとに 1 行だけ
         let note = s.add_comment(&a.id, None, "の安全と生").unwrap();
         for n in 0..50 {
             s.update_comment(&note.id, &format!("{n} 切の")).unwrap();
@@ -496,7 +450,6 @@ mod tests {
             .unwrap();
         assert_eq!(rows, 1);
         same(&s);
-        // 一時表は読むたびに空になる
         let rows: i64 = s
             .conn
             .query_row("SELECT COUNT(*) FROM inner_touched", [], |r| r.get(0))
@@ -582,16 +535,13 @@ mod tests {
         assert_eq!(find(&s, "floor-plan"), [venue.id.clone()]);
         assert!(find(&s, "会場 マイク").is_empty());
         assert_eq!(find(&s, " ").len(), 2);
-        // 担当者の名前を変えると、新しい名前で見つかる
         s.update_person(&jl1czvlt.id, "Og6x92br", "").unwrap();
         assert_eq!(find(&s, "og6x92br"), [venue.id.clone()]);
         assert!(find(&s, "jl1czvlt").is_empty());
-        // 読み取りのみのキー（書き込みを止めた接続）でも、コメントの中まで探せる
         let found = s
             .read_only(|s| (find(s, "マイク"), find(s, "og6x92br")))
             .unwrap();
         assert_eq!(found, (vec![other.id.clone()], vec![venue.id.clone()]));
-        // 画面の写しを読んだあとでも同じ
         s.inner_texts().unwrap();
         s.add_comment(&venue.id, None, "が起ること").unwrap();
         assert_eq!(
@@ -628,10 +578,8 @@ mod tests {
         };
         let (tasks, first) = read(&s, &mut index);
         let at = |tasks: &crate::Tasks, id: &str| tasks.iter().position(|t| t.id == id).unwrap();
-        // 何も変わっていなければ、同じものを返す
         let (_, again) = read(&s, &mut index);
         assert!(Arc::ptr_eq(&first, &again));
-        // コメントを書いたタスクだけが変わる
         s.add_comment(&a.id, None, "メモ").unwrap();
         let (tasks2, second) = read(&s, &mut index);
         assert!(second[at(&tasks2, &a.id)].contains("メモ"));
@@ -639,7 +587,6 @@ mod tests {
             &first[at(&tasks, &b.id)],
             &second[at(&tasks2, &b.id)]
         ));
-        // 担当者の名前を変えると、作り直す
         s.update_person(&jl1czvlt.id, "Og6x92br", "").unwrap();
         let (tasks3, third) = read(&s, &mut index);
         assert!(third[at(&tasks3, &b.id)].contains("og6x92br"));

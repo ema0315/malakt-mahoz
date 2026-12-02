@@ -1,13 +1,3 @@
-//! 開始日と期限を選ぶカレンダー。値を押すとその場にパネルが開く。
-//!
-//! 上から、日付と時刻の自由入力（打つと下に解釈を出す）、よく使う日のチップ、月のカレンダー、
-//! 時刻のチップの順に並ぶ。どれを使っても同じ値を書き換え、カレンダーの日やチップは押すとすぐ保存する
-//! （開いたまま、続けて時刻を選べる）。選んでいる日・時刻をもう 1 度押すと閉じる。
-//! 打った文字は Enter と、欄を離れたときに保存する。Esc と外を押すと閉じる。
-//!
-//! カレンダーには、祝日（日曜と同じ赤）・土曜（青）・今日（輪）・選んでいる日（塗り）・前後の月（薄く）を出し、
-//! ワークスペースの基準日に下線、開始日〜期限の間に帯を引く。
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -44,7 +34,6 @@ actions!(
     ]
 );
 
-/// カレンダーの中のキー。一覧の ↑↓ などより先に受ける。
 pub fn bind(cx: &mut App) {
     let at = Some("DateGrid");
     cx.bind_keys([
@@ -63,7 +52,6 @@ pub fn bind(cx: &mut App) {
     ]);
 }
 
-/// キーの一覧に出す、カレンダーのキー。
 pub fn help() -> Vec<(&'static str, &'static str)> {
     vec![
         ("← → ↑ ↓", "日を選ぶ"),
@@ -74,10 +62,8 @@ pub fn help() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
-/// パネルの幅（ベースの日付のポップオーバーと同じ）。
 const PANEL_WIDTH: f32 = 340.;
 
-/// 日曜・祝日と土曜の文字の色（ベースの `--calendar-sunday` / `--calendar-saturday`）。
 fn sunday_color(cx: &App) -> Hsla {
     if cx.theme().mode.is_dark() {
         rgb(0xf58f9c).into()
@@ -94,37 +80,26 @@ fn saturday_color(cx: &App) -> Hsla {
     }
 }
 
-/// どの日付を選んでいるか。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DateTarget {
-    /// タスクの開始日か期限。`list` なら一覧のセル、そうでなければ詳細
     Task { id: Id, which: When, list: bool },
-    /// 一覧の追加行の期限
     Quick,
-    /// まとめて変える期限（ダイアログの中にそのまま出す）
     Bulk,
-    /// ワークスペースの設定の、日付を指定した期限
     DefaultDue,
-    /// ワークスペースの基準日（時刻はない）
     BaseDate,
-    /// アクセスキー（キーなしの接続の決まり）の開始
     KeyStarts(Id),
-    /// アクセスキー（キーなしの接続の決まり）の期限
     KeyExpires(Id),
 }
 
 impl DateTarget {
-    /// その場に開くパネルか（まとめて変えるダイアログの中のものは、ダイアログと一緒に閉じる）。
     pub fn popover(&self) -> bool {
         *self != DateTarget::Bulk
     }
 
-    /// 時刻も選べるか。
     fn timed(&self) -> bool {
         *self != DateTarget::BaseDate
     }
 
-    /// 要素の名前（テストで押す所）。
     fn key(&self) -> &'static str {
         match self {
             DateTarget::Task {
@@ -150,27 +125,18 @@ impl DateTarget {
     }
 }
 
-/// 開いているカレンダー。
 pub struct DatePick {
     pub target: DateTarget,
-    /// 出している月
     pub month: (i32, u32),
-    /// キーで動かす日
     pub focused: NaiveDate,
-    /// 月を選ぶ一覧を開いている
     pub months: bool,
-    /// 値のボタンの場所。外を押したかを見るときに、値のボタンは外に入れない（押すと閉じる）
     pub anchor: Rc<Cell<Bounds<Pixels>>>,
-    /// 開いた回数。出てくる動きを毎回はじめから描く
     pub opens: usize,
-    /// キーで日を動かしている（動かしている日に輪を出す）
     pub keyed: bool,
-    /// 入力欄に入れた値。欄の文字がこれと違えば書きかけ
     filled: Option<String>,
 }
 
 impl MainView {
-    /// カレンダーの入力欄（日付と時刻）の、Enter と欄を離れたときの動き。`new` で 1 度だけ呼ぶ。
     pub(crate) fn subscribe_date_pick(
         inputs: [(&Entity<InputState>, bool); 2],
         window: &mut Window,
@@ -202,7 +168,6 @@ impl MainView {
             .collect()
     }
 
-    /// いまの値（`YYYY-MM-DD` か `YYYY-MM-DD HH:MM`）。
     pub(crate) fn date_value(&self, target: &DateTarget, cx: &App) -> Option<String> {
         match target {
             DateTarget::Task { id, which, .. } => {
@@ -241,7 +206,6 @@ impl MainView {
         }
     }
 
-    /// 値を変える。タスクならすぐ保存する。保存できなかったときは `false`（エラーは画面に出る）。
     fn set_date_value(
         &mut self,
         target: &DateTarget,
@@ -311,7 +275,6 @@ impl MainView {
         true
     }
 
-    /// 日付の入力欄に出す形（2026/11/30）。
     fn date_text_of(value: Option<&str>) -> String {
         value
             .and_then(calendar::parse_date)
@@ -319,7 +282,6 @@ impl MainView {
             .unwrap_or_default()
     }
 
-    /// 入力欄を、いまの値に合わせる。
     fn fill_date_texts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pick) = &self.date_pick else { return };
         let value = self.date_value(&pick.target, cx);
@@ -340,7 +302,6 @@ impl MainView {
             .update(cx, |s, cx| s.set_value(time, window, cx));
     }
 
-    /// AI やほかのウィンドウが値を変えたら、書きかけでない欄を合わせる。
     pub(crate) fn sync_date_texts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pick) = &self.date_pick else { return };
         if self.date_value(&pick.target, cx) == pick.filled
@@ -352,7 +313,6 @@ impl MainView {
         self.fill_date_texts(window, cx);
     }
 
-    /// 値を押した。開いていれば閉じ、閉じていれば開く。
     pub(crate) fn toggle_date_pick(
         &mut self,
         target: DateTarget,
@@ -366,7 +326,6 @@ impl MainView {
         self.open_date_pick(target, window, cx);
     }
 
-    /// カレンダーを開く。ほかのカレンダーが開いていれば、書きかけを保存して閉じてから。
     pub(crate) fn open_date_pick(
         &mut self,
         target: DateTarget,
@@ -396,7 +355,6 @@ impl MainView {
         });
         self.fill_date_texts(window, cx);
         if popover {
-            // 開いた直後は日付の欄に書ける。値のボタンからフォーカスが戻るのに負けないよう、後で移す
             let input = self.inputs.pick_date.clone();
             cx.defer_in(window, move |_, window, cx| {
                 input.update(cx, |s, cx| s.focus(window, cx));
@@ -405,7 +363,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 書きかけの文字を保存して閉じる。
     pub(crate) fn close_date_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.date_pick.is_none() {
             return;
@@ -417,7 +374,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 閉じる（Esc）。選んだものはもう保存してあるので、書きかけの文字だけを捨てる。
     pub(crate) fn dismiss_date_pick(
         &mut self,
         window: &mut Window,
@@ -426,7 +382,6 @@ impl MainView {
         let Some(target) = self.date_pick.as_ref().map(|p| p.target.clone()) else {
             return false;
         };
-        // 置いてあった画面（ダイアログ・詳細）がもうないなら、閉じたことにして Esc を次へ回す
         let shown = match &target {
             DateTarget::Task {
                 id, list: false, ..
@@ -449,7 +404,6 @@ impl MainView {
         true
     }
 
-    /// 入力欄の文字が、いまの値と違う（書きかけ）か。
     fn date_text_dirty(&self, time: bool, cx: &App) -> bool {
         let Some(pick) = &self.date_pick else {
             return false;
@@ -467,8 +421,6 @@ impl MainView {
         }
     }
 
-    /// 入力欄の文字を値にする。読めなければ `false`（値は変えない）。
-    /// `revert` なら、読めなかった文字を捨てていまの値に戻す（欄を離れたとき）。
     fn apply_date_text(
         &mut self,
         time: bool,
@@ -529,7 +481,6 @@ impl MainView {
         ok
     }
 
-    /// 入力欄で Enter。読めたら閉じる（まとめて変えるダイアログでは、変更する）。
     fn date_text_enter(&mut self, time: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.date_pick.as_ref().map(|p| p.target.clone()) else {
             return;
@@ -545,7 +496,6 @@ impl MainView {
         }
     }
 
-    /// 打っている日付のある月をカレンダーに出す。
     fn follow_date_text(&mut self, cx: &mut Context<Self>) {
         let text = self.inputs.pick_date.read(cx).value().to_string();
         if let (Some(value), _) = calendar::date_hint(&text, &view::now(), false) {
@@ -555,7 +505,6 @@ impl MainView {
         }
     }
 
-    /// カレンダーの日かチップを押した。選んでいる日をもう 1 度押したら閉じる。
     pub(crate) fn pick_day(
         &mut self,
         date: NaiveDate,
@@ -584,7 +533,6 @@ impl MainView {
         self.fill_date_texts(window, cx);
     }
 
-    /// 時刻のチップを押した。`None` は終日。選んでいる時刻をもう 1 度押したら閉じる。
     fn pick_time(&mut self, time: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.date_pick.as_ref().map(|p| p.target.clone()) else {
             return;
@@ -605,7 +553,6 @@ impl MainView {
         self.fill_date_texts(window, cx);
     }
 
-    /// 「クリア」。日付をなくして閉じる。
     fn clear_date_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.date_pick.as_ref().map(|p| p.target.clone()) else {
             return;
@@ -617,7 +564,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 出す月を動かす。
     fn move_month(&mut self, step: i32, cx: &mut Context<Self>) {
         if let Some(pick) = &mut self.date_pick {
             pick.month = calendar::shift_month(pick.month.0, pick.month.1, step);
@@ -626,7 +572,6 @@ impl MainView {
         }
     }
 
-    /// キーで日を動かす。見えていない月なら、その月を出す。
     fn move_focus(&mut self, f: impl FnOnce(NaiveDate) -> NaiveDate, cx: &mut Context<Self>) {
         if let Some(pick) = &mut self.date_pick {
             let date = f(pick.focused);
@@ -637,7 +582,6 @@ impl MainView {
         }
     }
 
-    /// 基準日（ワークスペースの日付）。チップと下線に使う。
     fn date_base(&self, target: &DateTarget, cx: &App) -> Option<NaiveDate> {
         let workspace = match target {
             DateTarget::Task { id, .. } => self
@@ -666,9 +610,7 @@ impl MainView {
             .and_then(calendar::parse_date)
     }
 
-    /// 期間のもう一方の端（期限なら開始日、開始日なら期限）と、どちらの端か（`true` は始まり）。
     fn date_other_end(&self, target: &DateTarget, cx: &App) -> Option<(NaiveDate, bool)> {
-        // キーの開始と期限も、同じ帯で見せる
         match target {
             DateTarget::KeyStarts(id) => {
                 let end = self.access_entry(id, cx)?.expires?;
@@ -698,7 +640,6 @@ impl MainView {
         Some((calendar::parse_date(&value)?, other == When::Start))
     }
 
-    /// 値のボタンに出す文字（2026/11/30 14:00。なければ「未設定」）。
     pub(crate) fn date_shown(&self, target: &DateTarget, cx: &App) -> Div {
         match self.date_value(target, cx) {
             Some(value) => div()
@@ -711,7 +652,6 @@ impl MainView {
         }
     }
 
-    /// 値のボタン。押すとその場にカレンダーが開く。開いている間は、ボタンの下にパネルを出す。
     pub(crate) fn date_trigger(
         &self,
         id: impl Into<ElementId>,
@@ -769,7 +709,6 @@ impl MainView {
             })
     }
 
-    /// その場に開くパネル。外を押すと、書きかけを保存して閉じる。
     fn date_popover(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(pick) = &self.date_pick else {
             return div().into_any_element();
@@ -791,7 +730,6 @@ impl MainView {
             .shadow_lg()
             .on_mouse_down_out(
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    // 値のボタンを押したときは、ボタンのほうで閉じる
                     if anchor.get().contains(&event.position) {
                         return;
                     }
@@ -819,7 +757,6 @@ impl MainView {
         if !motion {
             return panel.into_any_element();
         }
-        // すっと下りて出る
         panel
             .with_animation(
                 ("date-pick-in", opens),
@@ -829,7 +766,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// まとめて変えるダイアログに、そのまま置くカレンダー。
     pub(crate) fn date_inline(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.date_pick.is_none() {
             return div().into_any_element();
@@ -837,7 +773,6 @@ impl MainView {
         self.date_panel(cx)
     }
 
-    /// パネルの中身。入力欄・よく使う日・カレンダー・時刻のチップ。
     fn date_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(pick) = &self.date_pick else {
             return div().into_any_element();
@@ -937,7 +872,6 @@ impl MainView {
         content.into_any_element()
     }
 
-    /// 月のカレンダー（見出し・曜日・6 週・祝日・凡例）。
     fn date_calendar(
         &self,
         pick: &DatePick,
@@ -952,7 +886,6 @@ impl MainView {
         let today = calendar::parse_date(&self.today).unwrap_or_default();
         let (year, month) = pick.month;
         let grid_focused = pick.keyed;
-        // 帯の両端。もう一方の端と、いま選んでいる日
         let band = match (other, selected) {
             (Some((end, true)), Some(sel)) if end < sel => Some((end, sel)),
             (Some((end, false)), Some(sel)) if sel < end => Some((sel, end)),
@@ -1267,7 +1200,6 @@ impl MainView {
             .when(pick.months, |d| d.child(self.month_list(pick, cx)))
     }
 
-    /// 月の見出しを押すと出る、月の一覧。
     fn month_list(&self, pick: &DatePick, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let today = calendar::parse_date(&self.today).unwrap_or_default();
@@ -1323,7 +1255,6 @@ impl MainView {
             .vertical_scrollbar(&self.month_scroll)
     }
 
-    /// 時刻のチップ（9:00・12:00・18:00・23:59・終日）。日付がまだなければ押せない。
     fn time_chips(&self, value: Option<&str>, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let has_date = value.is_some();
@@ -1363,7 +1294,6 @@ impl MainView {
     }
 }
 
-/// 入力欄の下の、解釈の一行。
 fn hint_line(hint: &Hint, theme: &gpui_kit::component::Theme) -> Div {
     let line = row().flex_wrap().gap_x_1().min_h_4().text_xs();
     match hint {
@@ -1378,7 +1308,6 @@ fn hint_line(hint: &Hint, theme: &gpui_kit::component::Theme) -> Div {
     }
 }
 
-/// 丸いチップ。選んでいるものは金の縁と淡い面、太字。
 pub(crate) fn pill(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,

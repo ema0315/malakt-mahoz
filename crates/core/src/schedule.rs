@@ -1,16 +1,3 @@
-//! 定時タスク。決まった時刻が来るたびに、雛形から新しいタスクを 1 件作る。
-//!
-//! 繰り返し（`repeat`）が 1 つのタスクを写して次の回を作るのに対して、定時タスクはワークスペース
-//! （またはどのワークスペースにも入れない場所）の設定で、雛形を持つ。雛形にはタスクで決められる
-//! 項目がすべてある（タイトル・URL・説明・状態・優先度・担当と役・開始日・期限・通知・進捗・
-//! ラベル・親タスク・ほかのワークスペース・サブタスク・添付）。開始日と期限は、回の日から何日後か
-//! で持つ。決めていない項目には、ワークスペースの既定値が入る。AI への指示があれば、作ったタスクを
-//! AI の待ち行列（繰り返しと同じ `repeat_ai`）に入れる。
-//!
-//! アプリが動いていなかった間の回は、いちばん新しい 1 回だけを作る（溜めない）。
-//! 設定（`schedules`）は元に戻せる。最後に作った回（`schedule_last`）は元に戻す相手にしない。
-//! 元に戻しても、同じ回をもう一度作らない。
-
 use chrono::Duration;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -23,90 +10,56 @@ use crate::store::{clean_draft, insert_task, record_created};
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
-/// タイトルの長さの上限。
 pub const MAX_TITLE_CHARS: usize = 200;
-/// 担当の数の上限。
 pub const MAX_ASSIGNEES: usize = 20;
-/// 期限を回の日から何日後にできるか。
 pub const MAX_DUE_DAYS: i64 = 36_500;
-/// サブタスクの数の上限。
 pub const MAX_SUBTASKS: usize = 10_000;
-/// 添付の数の上限。
 pub const MAX_FILES: usize = 50;
-/// 名前を付けずに足した定時タスクのタイトル。
 pub const NEW_TITLE: &str = "新規定時タスク";
-/// 新しく足したときの時刻。
 pub const NEW_TIME: &str = "09:00";
-/// `schedule_last` に残す行の数。消した定時タスクの分は、これを超えたら古いものから消す。
 const MAX_LAST_ROWS: i64 = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Schedule {
     pub id: Id,
-    /// タスクを作るワークスペース。なければワークスペースの外（未所属）に作る。
     pub workspace_id: Option<Id>,
-    /// 作るタスクのタイトル。
     pub title: String,
     pub rule: Rule,
-    /// 作ったタスクで AI に頼むこと。空なら頼まない。
     #[serde(default)]
     pub ai: String,
-    /// 作るタスクの担当。空ならワークスペースの既定値。
     #[serde(default)]
     pub assignee_ids: Vec<Id>,
-    /// 期限を回の日の何日後にするか。`None` ならワークスペースの既定値。
     #[serde(default)]
     pub due_days: Option<i64>,
-    /// 期限の時刻（`HH:MM`）。`None` なら日付だけ。
     #[serde(default)]
     pub due_time: Option<String>,
     pub enabled: bool,
-    /// 次にタスクを作る時刻（`YYYY-MM-DD HH:MM`）。
     pub next_at: String,
     pub position: i64,
     pub created_at: i64,
     pub updated_at: i64,
-    /// タイトル・担当・期限のほかの、作るタスクの項目。
     #[serde(default)]
     pub task: Template,
 }
 
-/// 雛形の、タイトル・担当・期限のほかの項目。タスクで決められるものはすべてここにある。
-/// `None` の項目は、ワークスペースの既定値を使う。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Template {
-    /// 説明。`None` ならワークスペースの既定値。
     pub description: Option<String>,
-    /// 作ったときの状態。
     pub status: Status,
-    /// 優先度（0 = なし、1 = 最高 … 9 = 最低）。`None` ならワークスペースの既定値。
     pub priority: Option<u8>,
-    /// 開始日を回の日の何日後にするか。`None` なら開始日なし。
     pub start_days: Option<i64>,
-    /// 開始日の時刻（`HH:MM`）。`None` なら日付だけ。
     pub start_time: Option<String>,
-    /// 進捗（0〜100）。
     pub percent: u8,
-    /// 親タスク。作ったタスクをそのサブタスクにする。親がもうなければ、親なしで作る。
     pub parent_id: Option<Id>,
-    /// 担当者ごとの役。`Schedule::assignee_ids` と同じ並び。足りない分は R。
     pub roles: Vec<Roles>,
-    /// ラベル。`None` ならワークスペースの既定値。
     pub categories: Option<Vec<String>>,
-    /// URL。足した順。
     pub urls: Vec<String>,
-    /// ほかに表示するワークスペース。`None` ならワークスペースの既定値。
     pub linked_workspace_ids: Option<Vec<Id>>,
-    /// 時刻つきの期限の通知（何分前）。`None` なら全体の標準。
     pub alerts_timed: Option<Vec<u32>>,
-    /// 日付だけの期限の通知（何日前）。`None` なら全体の標準。
     pub alerts_date: Option<Vec<u32>>,
-    /// サブタスクのタイトル。並びのとおりに作る。
     pub subtasks: Vec<String>,
-    /// 予想工数。
     pub estimate: Option<crate::estimate::Estimate>,
-    /// 所要時間の基準。`None` ならワークスペースか全体の標準。
     pub time_basis: Option<crate::timing::Basis>,
 }
 
@@ -133,7 +86,6 @@ impl Default for Template {
     }
 }
 
-/// 雛形に付けた添付。中身は添付と同じ `blobs` に、ハッシュごとに 1 つだけ置く。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduleFile {
     pub id: Id,
@@ -144,7 +96,6 @@ pub struct ScheduleFile {
     pub created_at: i64,
 }
 
-/// 回の日 `day` の `days` 日後（`time` があれば時刻つき）。
 fn day_after(day: &str, days: Option<i64>, time: Option<&str>) -> Option<String> {
     let d = date(day)? + Duration::days(days?);
     Some(match time {
@@ -153,7 +104,6 @@ fn day_after(day: &str, days: Option<i64>, time: Option<&str>) -> Option<String>
     })
 }
 
-/// 「当日」「翌日 17:00」「3 日後」。`days` が `None` なら `None`。
 fn offset_label(days: Option<i64>, time: Option<&str>) -> Option<String> {
     let mut text = due_days_label(days?);
     if let Some(time) = time {
@@ -164,34 +114,28 @@ fn offset_label(days: Option<i64>, time: Option<&str>) -> Option<String> {
 }
 
 impl Schedule {
-    /// 回の日に作るタスクの期限。期限を決めていなければ `None`。
     pub fn due_on(&self, day: &str) -> Option<String> {
         day_after(day, self.due_days, self.due_time.as_deref())
     }
 
-    /// 期限の短い表示（「当日」「翌日 17:00」「3 日後」）。決めていなければ `None`。
     pub fn due_label(&self) -> Option<String> {
         offset_label(self.due_days, self.due_time.as_deref())
     }
 
-    /// 回の日に作るタスクの開始日。決めていなければ `None`。
     pub fn start_on(&self, day: &str) -> Option<String> {
         day_after(day, self.task.start_days, self.task.start_time.as_deref())
     }
 
-    /// 開始日の短い表示。決めていなければ `None`。
     pub fn start_label(&self) -> Option<String> {
         offset_label(self.task.start_days, self.task.start_time.as_deref())
     }
 
-    /// 担当者の役。担当でなければ `None`。
     pub fn roles_of(&self, person_id: &str) -> Option<Roles> {
         let ix = self.assignee_ids.iter().position(|p| p == person_id)?;
         Some(self.task.roles.get(ix).copied().unwrap_or_default())
     }
 }
 
-/// 「当日」「翌日」「3 日後」「1 週間後」。
 pub fn due_days_label(days: i64) -> String {
     match days {
         0 => "当日".into(),
@@ -201,20 +145,15 @@ pub fn due_days_label(days: i64) -> String {
     }
 }
 
-/// 書き換え。`None` の項目は変えない。
 #[derive(Debug, Clone, Default)]
 pub struct SchedulePatch {
     pub title: Option<String>,
     pub rule: Option<Rule>,
     pub ai: Option<String>,
     pub assignee_ids: Option<Vec<Id>>,
-    /// `Some(None)` で期限を決めない。
     pub due_days: Option<Option<i64>>,
-    /// `Some(None)` で時刻を決めない。
     pub due_time: Option<Option<String>>,
     pub enabled: Option<bool>,
-    /// タイトル・担当・期限のほかの項目。渡すと全部をこれにする。
-    /// 渡さずに担当を変えたときは、残った人の役はそのまま、足した人は R。
     pub task: Option<Template>,
 }
 
@@ -247,7 +186,6 @@ fn from_row(r: &Row) -> rusqlite::Result<Schedule> {
     })
 }
 
-/// ID が同じものは上書きし、なければ足す。上書きは UPDATE にして、元に戻すで前の中身に戻るようにする。
 pub(crate) fn save(conn: &Connection, s: &Schedule) -> Result<()> {
     conn.prepare_cached(&format!(
         "INSERT INTO schedules({COLUMNS}) \
@@ -311,7 +249,6 @@ fn clean_due(days: Option<i64>, time: Option<&str>) -> Result<(Option<i64>, Opti
     clean_offset(days, time, "期限")
 }
 
-/// 回の日から何日後か（期限・開始日）と、その時刻を確かめる。
 fn clean_offset(
     days: Option<i64>,
     time: Option<&str>,
@@ -337,7 +274,6 @@ fn clean_offset(
     Ok((Some(days), time))
 }
 
-/// 役を担当の数にそろえる。足りない分と空の役は R。A（説明責任者）は最初の 1 人だけ。
 fn clean_roles(roles: &[Roles], count: usize) -> Vec<Roles> {
     let mut out: Vec<Roles> = (0..count)
         .map(|i| {
@@ -361,8 +297,6 @@ fn clean_roles(roles: &[Roles], count: usize) -> Vec<Roles> {
     out
 }
 
-/// 雛形の、タイトル・担当・期限のほかの項目を整えて確かめる。`assignees` は担当の数。
-/// ほかのデータ（親タスクやワークスペース）があるかどうかは見ない。
 pub fn clean_template(t: &Template, assignees: usize) -> Result<Template> {
     if t.priority.is_some_and(|p| p > 9) {
         return Err(Error::Invalid("優先度は 0 から 9 です".into()));
@@ -416,7 +350,6 @@ pub fn clean_template(t: &Template, assignees: usize) -> Result<Template> {
         priority: t.priority,
         start_days,
         start_time,
-        // 完了にすると進捗は 100% になる
         percent: if t.status == Status::Completed {
             100
         } else {
@@ -443,7 +376,6 @@ pub fn clean_template(t: &Template, assignees: usize) -> Result<Template> {
     })
 }
 
-/// 取り込む定時タスクを整えて確かめる。
 pub fn clean(s: &Schedule) -> Result<Schedule> {
     if s.id.is_empty() || !is_valid_when(&s.next_at) {
         return Err(Error::Invalid(format!(
@@ -453,7 +385,6 @@ pub fn clean(s: &Schedule) -> Result<Schedule> {
     }
     let (due_days, due_time) = clean_due(s.due_days, s.due_time.as_deref())?;
     let assignee_ids = clean_assignees(&s.assignee_ids)?;
-    // 重なりを外す前の並びで役を引き、外したあとの並びにそろえる
     let roles: Vec<Roles> = assignee_ids
         .iter()
         .map(|id| s.roles_of(id).unwrap_or_default())
@@ -477,7 +408,6 @@ pub fn clean(s: &Schedule) -> Result<Schedule> {
     })
 }
 
-/// 次にタスクを作る時刻。作る時刻が `now` より後の、最初の回。
 fn next_at(rule: &Rule, now: &str) -> Result<String> {
     let today = date(date_of(now))
         .ok_or_else(|| Error::Invalid(format!("日時が正しくありません: {now}")))?;
@@ -488,7 +418,6 @@ fn next_at(rule: &Rule, now: &str) -> Result<String> {
 }
 
 impl Store {
-    /// その場所の定時タスク。`None` ならワークスペースの外。並びは足した順。
     pub fn schedules(&self, workspace: Option<&str>) -> Result<Vec<Schedule>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {COLUMNS} FROM schedules WHERE workspace_id IS ?1 ORDER BY position, id"
@@ -497,7 +426,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// すべての定時タスク。
     pub fn all_schedules(&self) -> Result<Vec<Schedule>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {COLUMNS} FROM schedules ORDER BY position, id"
@@ -514,8 +442,6 @@ impl Store {
             .ok_or_else(|| Error::NotFound(format!("定時タスク {id}")))
     }
 
-    /// 定時タスクを足す。タイトルが空なら「新規定時タスク」、決まりがなければ今日の曜日の毎週 9:00。
-    /// `now` は今の日時（`YYYY-MM-DD HH:MM`）。足したとたんにタスクは作らない。
     pub fn create_schedule(
         &mut self,
         workspace: Option<&str>,
@@ -566,7 +492,6 @@ impl Store {
         Ok(schedule)
     }
 
-    /// 書き換える。決まりを変えたときと、有効にしたときは、次の時刻を `now` から決め直す。
     pub fn update_schedule(
         &mut self,
         id: &str,
@@ -593,7 +518,6 @@ impl Store {
             if let Some(id) = ids.iter().find(|id| !people.iter().any(|p| p.id == **id)) {
                 return Err(Error::NotFound(format!("担当者 {id}")));
             }
-            // 役を渡していなければ、残った人の役はそのまま、足した人は R
             if patch.task.is_none() {
                 s.task.roles = ids
                     .iter()
@@ -629,7 +553,6 @@ impl Store {
         Ok(s)
     }
 
-    /// 雛形が指す親タスクとワークスペースがあるかを確かめる。
     fn check_template(&self, s: &Schedule) -> Result<()> {
         if let Some(parent) = &s.task.parent_id {
             self.task(parent)?;
@@ -657,9 +580,6 @@ impl Store {
         Ok(())
     }
 
-    /// 時刻が来た定時タスクの、タスクを作る。作ったタスクの ID を返す。
-    /// 1 つの定時タスクにつき、作るのは 1 回分だけ（時刻が過ぎた回がいくつもあれば、いちばん新しいもの）。
-    /// 作ったタスクは元に戻す相手にしない。
     pub fn sweep_schedules(&mut self, now: &str) -> Result<Vec<Id>> {
         let due: Vec<Schedule> = self
             .conn
@@ -672,7 +592,6 @@ impl Store {
         if due.is_empty() {
             return Ok(Vec::new());
         }
-        // 前の変更は、その前の段にする
         self.undo_mark()?;
         let mut made = Vec::new();
         let mut errors = Vec::new();
@@ -691,7 +610,6 @@ impl Store {
         Ok(made)
     }
 
-    /// 1 つの定時タスクの、タスクを作る。同じ回をもう作っていれば、次の時刻だけを進める。
     fn run_schedule(&mut self, mut s: Schedule, now: &str) -> Result<Option<Id>> {
         let rule = &s.rule;
         let Some(mut day) = date(date_of(&s.next_at)) else {
@@ -700,7 +618,6 @@ impl Store {
                 s.next_at
             )));
         };
-        // 時刻が過ぎた回のうち、いちばん新しいもの。その前の回は作らない
         let mut skipped = Vec::new();
         while let Some(next) = rule
             .next_after(day)
@@ -722,7 +639,6 @@ impl Store {
         } else {
             Some(self.scheduled_task(&s, &at)?)
         };
-        // 前に作った回（元に戻したものを含む）は、作らなかった回に数えない
         let skipped: Vec<String> = skipped
             .into_iter()
             .filter(|d| last.as_deref().is_none_or(|last| last < ymd(*d).as_str()))
@@ -785,7 +701,6 @@ impl Store {
                 s.updated_at = now_ms;
                 save(&tx, &s)?;
             }
-            // 次の回がない（ずっと先）なら、止める
             None => {
                 tx.execute(
                     "UPDATE schedules SET enabled = 0, updated_at = ?2 WHERE id = ?1",
@@ -797,13 +712,11 @@ impl Store {
         Ok(made.map(|m| m.task.id))
     }
 
-    /// 回の日 `at` に作るタスク。ワークスペースの既定値に、雛形の項目を重ねる。
     fn scheduled_task(&self, s: &Schedule, at: &str) -> Result<Made> {
         let workspace = s.workspace_id.as_deref();
         let t = &s.task;
         let mut draft = self.draft_for(workspace, &s.title)?;
         let people = self.people()?;
-        // 担当は、登録している人だけ
         let assignees: Vec<Id> = s
             .assignee_ids
             .iter()
@@ -831,19 +744,16 @@ impl Store {
         draft.urls = t.urls.clone();
         draft.estimate = t.estimate;
         draft.time_basis = t.time_basis;
-        // 親タスクを消したあとなら、親なしで作る
         draft.parent_id = match &t.parent_id {
             Some(parent) if self.task(parent).is_ok() => Some(parent.clone()),
             _ => None,
         };
         let draft = clean_draft(&draft)?;
-        // 雛形の担当なら雛形の役、ワークスペースの既定値の担当なら R
         let roles: Vec<Roles> = draft
             .assignee_ids
             .iter()
             .map(|id| s.roles_of(id).unwrap_or_default())
             .collect();
-        // ほかに表示するワークスペース。消したものと、入れる先そのものは外す
         let linked: Vec<Id> = match (workspace, &t.linked_workspace_ids) {
             (None, _) => Vec::new(),
             (Some(_), Some(ids)) => ids.clone(),
@@ -860,7 +770,6 @@ impl Store {
             |r| r.get(0),
         )?;
         let now = now_ms();
-        // タスクの項目を足したら、ここで止まる。雛形にも同じ項目を足すこと
         let TaskDraft {
             title,
             description,
@@ -908,7 +817,6 @@ impl Store {
             pr: None,
             comments: Default::default(),
         };
-        // サブタスクは、画面で足したときと同じく、タイトルだけで作る
         let subtasks: Vec<Task> = t
             .subtasks
             .iter()
@@ -949,7 +857,6 @@ impl Store {
             timed: t.alerts_timed.clone(),
             date: t.alerts_date.clone(),
         };
-        // 添付は中身を写さず、同じ中身を指す
         let files = self
             .schedule_files(&s.id)?
             .into_iter()
@@ -971,7 +878,6 @@ impl Store {
         })
     }
 
-    /// 雛形の添付。足した順。
     pub fn schedule_files(&self, schedule_id: &str) -> Result<Vec<ScheduleFile>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {FILE_COLUMNS} FROM schedule_files WHERE schedule_id = ?1 \
@@ -981,7 +887,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// すべての雛形の添付（書き出し用）。
     pub(crate) fn all_schedule_files(&self) -> Result<Vec<ScheduleFile>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {FILE_COLUMNS} FROM schedule_files ORDER BY id"
@@ -990,7 +895,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// 雛形にファイルを添付する。大きさの上限は、タスクの添付と同じ。
     pub fn add_schedule_file(
         &mut self,
         schedule_id: &str,
@@ -1029,7 +933,6 @@ impl Store {
         Ok(file)
     }
 
-    /// 雛形の添付を外す。ほかに同じ中身を指すものがなければ、中身も消える。
     pub fn delete_schedule_file(&mut self, id: &str) -> Result<()> {
         let n = self
             .conn
@@ -1041,7 +944,6 @@ impl Store {
     }
 }
 
-/// 1 回分で作るもの。
 struct Made {
     task: Task,
     subtasks: Vec<Task>,
@@ -1090,7 +992,6 @@ mod tests {
     }
 
     fn weekly_monday(time: &str) -> Rule {
-        // 2026-11-30 は月曜
         Rule {
             time: Some(time.into()),
             ..Rule::weekly("2026-11-30")
@@ -1100,14 +1001,12 @@ mod tests {
     #[test]
     fn a_new_schedule_starts_weekly_at_nine_and_waits() {
         let mut s = store();
-        // 2026-11-27 は金曜
         let made = s
             .create_schedule(None, "", None, "2026-11-27 10:00")
             .unwrap();
         assert_eq!(made.title, NEW_TITLE);
         assert_eq!(made.rule.label(), "毎週 金 9:00");
         assert!(made.enabled);
-        // 今日の 9:00 はもう過ぎているので、来週
         assert_eq!(made.next_at, "2026-12-04 09:00");
         assert!(s.sweep_schedules("2026-11-27 10:00").unwrap().is_empty());
         assert_eq!(s.schedules(None).unwrap(), vec![made]);
@@ -1169,7 +1068,6 @@ mod tests {
         assert_eq!(jobs[0].prompt, "権威は国民に由来しその権力は国");
         assert_eq!(s.schedule(&made.id).unwrap().next_at, "2026-12-07 09:00");
 
-        // 次の週は、前のタスクを変えずに、もう 1 件作る
         let second = s.sweep_schedules("2026-12-07 09:00").unwrap();
         assert_eq!(second.len(), 1);
         assert_ne!(second[0], first[0]);
@@ -1189,13 +1087,11 @@ mod tests {
             .unwrap();
         assert_eq!(made.next_at, "2026-11-28 00:00");
         s.undo_mark().unwrap();
-        // 3 日閉じていた
         let tasks = s.sweep_schedules("2026-12-01 08:00").unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(s.task(&tasks[0]).unwrap().title, "人間");
         assert_eq!(s.schedule(&made.id).unwrap().next_at, "2026-12-02 00:00");
 
-        // 前の操作（定時タスクの追加より後の変更）を元に戻しても、作ったタスクは残り、同じ回は作らない
         s.update_schedule(
             &made.id,
             &SchedulePatch {
@@ -1293,7 +1189,6 @@ mod tests {
     fn limits_and_bad_input_are_refused() {
         let mut s = store();
         let now = "2026-11-27 12:00";
-        // 定時タスクの数では断らない
         for _ in 0..60 {
             s.create_schedule(None, "", None, now).unwrap();
         }
@@ -1434,7 +1329,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(made.next_at, "2026-11-30 09:00");
-        // 題だけ変えるなら、あとの時刻で更新しても次の時刻は動かない
         let renamed = s
             .update_schedule(
                 &made.id,
@@ -1447,7 +1341,6 @@ mod tests {
             .unwrap();
         assert_eq!(renamed.title, "であ");
         assert_eq!(renamed.next_at, "2026-11-30 09:00");
-        // 決まりを変えたら、更新した時刻から決め直す
         let moved = s
             .update_schedule(
                 &made.id,
@@ -1459,7 +1352,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(moved.next_at, "2026-12-21 10:00");
-        // 止めている間は動かさず、有効にしたときに決め直す
         let off = s
             .update_schedule(
                 &made.id,
@@ -1482,7 +1374,6 @@ mod tests {
             )
             .unwrap();
         assert_eq!(on.next_at, "2026-12-28 10:00");
-        // すでに有効で、決まりも同じなら、そのまま
         let same = s
             .update_schedule(
                 &made.id,
@@ -1518,7 +1409,6 @@ mod tests {
             .update_schedule(&made.id, &patch(vec![me.id.clone()]), "2026-11-27 12:00")
             .unwrap();
         assert_eq!(ok.assignee_ids, [me.id.clone()]);
-        // 作るタスクの担当は、登録している人
         let rule = weekly_monday("09:00");
         s.update_schedule(
             &made.id,
@@ -1639,7 +1529,6 @@ mod tests {
             t.time_basis.map(|b| b.code()).as_deref(),
             Some("created>self_done")
         );
-        // 進行中で作ったので、作った時刻から進行中
         assert_eq!(t.started_at, Some(t.created_at));
         assert_eq!(t.assigned_at, Some(t.created_at));
         let alerts = s.task_alerts(&t.id).unwrap();
@@ -1679,7 +1568,6 @@ mod tests {
         assert_eq!(t.linked_workspace_ids, [other.id.clone()]);
         assert_eq!(t.start, None);
         assert!(s.task_alerts(&t.id).unwrap().is_standard());
-        // 空にした項目は、既定値ではなく空
         s.update_schedule(
             &made.id,
             &SchedulePatch {
@@ -1739,7 +1627,6 @@ mod tests {
         assert_eq!(changed.roles_of(&b.id), Some(Roles::of(&[Role::A])));
         assert_eq!(changed.roles_of(&c.id), Some(Roles::R));
         assert_eq!(changed.roles_of(&a.id), None);
-        // A は 1 人まで。あとの人の A は外れる
         let two_a = s
             .update_schedule(
                 &made.id,
@@ -1858,9 +1745,7 @@ mod tests {
             },
             &mut s
         ));
-        // 断ったときは、何も変わらない
         assert_eq!(s.schedule(&made.id).unwrap(), made);
-        // 完了で作るなら、進捗は 100
         let done = s
             .update_schedule(
                 &made.id,
@@ -1917,21 +1802,17 @@ mod tests {
         let file = s.add_schedule_file(&made.id, "a.txt", b"hello").unwrap();
         let tasks = s.sweep_schedules("2026-11-30 09:00").unwrap();
         let attached = s.attachments(&tasks[0]).unwrap();
-        // タスクの添付を消しても、雛形が指しているので中身は残る
         s.delete_attachment(&attached[0].id).unwrap();
         assert_eq!(s.blob(&file.hash).unwrap(), b"hello");
         let tasks = s.sweep_schedules("2026-12-07 09:00").unwrap();
         let attached = s.attachments(&tasks[0]).unwrap();
-        // 雛形から外しても、作ったタスクが指しているので残る
         s.undo_mark().unwrap();
         s.delete_schedule_file(&file.id).unwrap();
         s.undo_mark().unwrap();
         assert!(s.schedule_files(&made.id).unwrap().is_empty());
         assert_eq!(s.attachment_data(&attached[0].id).unwrap(), b"hello");
-        // 元に戻すと、雛形の添付も戻る
         assert!(s.undo().unwrap());
         assert_eq!(s.schedule_files(&made.id).unwrap(), vec![file.clone()]);
-        // どこからも指されなくなったら、中身も消える
         s.delete_attachment(&attached[0].id).unwrap();
         s.delete_schedule(&made.id).unwrap();
         assert!(s.blob(&file.hash).is_err());
@@ -2013,7 +1894,6 @@ mod tests {
         assert_eq!(other.schedule(&made.id).unwrap(), made);
         assert_eq!(other.schedule_files(&made.id).unwrap(), vec![file.clone()]);
         assert_eq!(other.blob(&file.hash).unwrap(), b"xyz");
-        // 読み込んだ先でも、同じタスクを作る
         let tasks = other.sweep_schedules("2026-11-30 09:00").unwrap();
         let t = other.task(&tasks[0]).unwrap();
         assert_eq!(t.urls, ["https://a.example/"]);

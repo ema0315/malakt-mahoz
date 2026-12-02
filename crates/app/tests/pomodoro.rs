@@ -1,5 +1,3 @@
-//! ポモドーロタイマーのシナリオテスト。メインのウィンドウのメニューから開き、タスクを選んで測る。
-
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
@@ -16,7 +14,6 @@ use malakt_media::{Command, Failure, NowPlaying};
 
 fn start(cx: &mut TestAppContext) -> Arc<Mutex<Vec<Command>>> {
     let store = Store::open_in_memory().unwrap();
-    // 音楽の操作は、送ったものを覚えるだけにする
     let sent = Arc::new(Mutex::new(Vec::new()));
     let log = sent.clone();
     cx.update(|cx| {
@@ -24,7 +21,6 @@ fn start(cx: &mut TestAppContext) -> Arc<Mutex<Vec<Command>>> {
             log.lock().unwrap().push(command);
             Ok(())
         })));
-        // OS の再生中の曲は読まない（何も開いていないことにする）
         cx.set_global(NowPlayingReader(Arc::new(|| Ok(None))));
         malakt_mahoz::init(store, cx)
     });
@@ -97,7 +93,6 @@ fn timer(cx: &mut TestAppContext) -> malakt_core::pomodoro::Timer {
     cx.update(|cx| pomodoro::shared(cx).read(cx).timer.clone())
 }
 
-/// 時刻を進める代わりに、動いている段の始まりを `ms` だけ前にずらす。
 fn rewind(cx: &mut TestAppContext, ms: i64) {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
@@ -114,8 +109,6 @@ fn rewind(cx: &mut TestAppContext, ms: i64) {
     cx.run_until_parked();
 }
 
-/// 最初の画面にはポモドーロは出ない。上のバーの右クリックの「新しいウィンドウ」から開き、
-/// もう一度開いても 2 枚にはならない。
 #[gpui_kit::test]
 fn opens_from_the_new_window_menu(cx: &mut TestAppContext) {
     start(cx);
@@ -148,11 +141,9 @@ fn opens_from_the_new_window_menu(cx: &mut TestAppContext) {
     ui(cx, opened, |window, _| {
         assert_eq!(window.find("pomodoro-time").label(), Some("25:00"));
     });
-    // 2 回目は、開いているウィンドウを手前に出す
     cx.update(|cx| pomodoro::open(cx).unwrap());
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), count);
-    // 設定の「ポモドーロ」からも開ける
     cx.update(|cx| {
         assert!(db::shared(cx)
             .read(cx)
@@ -163,8 +154,6 @@ fn opens_from_the_new_window_menu(cx: &mut TestAppContext) {
     });
 }
 
-/// タスクを選んで始め、時刻が来ると作業時間がタスクに残り、休憩が止まったまま待つ。
-/// 一時停止・停止もボタンでできる。
 #[gpui_kit::test]
 fn measures_work_on_the_chosen_task(cx: &mut TestAppContext) {
     let sent = start(cx);
@@ -188,13 +177,11 @@ fn measures_work_on_the_chosen_task(cx: &mut TestAppContext) {
 
     ui(cx, window, |window, cx| window.click("pomodoro-toggle", cx));
     assert_eq!(timer(cx).run(), Run::Running);
-    // 一時停止して、続きから
     ui(cx, window, |window, cx| window.click("pomodoro-toggle", cx));
     assert_eq!(timer(cx).run(), Run::Paused);
     ui(cx, window, |window, cx| window.click("pomodoro-toggle", cx));
     assert_eq!(timer(cx).run(), Run::Running);
 
-    // 25 分たった
     rewind(cx, 25 * 60_000);
     let t = timer(cx);
     assert_eq!(t.phase, Phase::ShortBreak);
@@ -207,9 +194,7 @@ fn measures_work_on_the_chosen_task(cx: &mut TestAppContext) {
         assert_eq!(window.find("pomodoro-phase").label(), Some("休憩"));
         assert_eq!(window.find("pomodoro-time").label(), Some("05:00"));
     });
-    // 音楽は選んでいないので、何も送らない
     assert!(sent.lock().unwrap().is_empty());
-    // 期限の通知と同じく、アプリの通知（ベル）と OS の通知に 1 回だけ出る
     let shown = cx.shown_system_notifications();
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].title.as_ref(), "作業が終わりました");
@@ -217,7 +202,6 @@ fn measures_work_on_the_chosen_task(cx: &mut TestAppContext) {
     rewind(cx, 0);
     assert_eq!(cx.shown_system_notifications().len(), 1);
 
-    // タスクの詳細に作業時間が出る
     cx.update_window(main, |_, window, cx| {
         view.update(cx, |v, cx| v.open_panel(&task, window, cx))
     })
@@ -226,13 +210,11 @@ fn measures_work_on_the_chosen_task(cx: &mut TestAppContext) {
         assert_eq!(window.find("work-total").label(), Some("25 分（1 回）"));
     });
 
-    // 停止すると、最初の作業に戻る
     ui(cx, window, |window, cx| window.click("pomodoro-stop", cx));
     let t = timer(cx);
     assert_eq!((t.phase, t.run(), t.done), (Phase::Work, Run::Ready, 0));
 }
 
-/// 選んだときだけ、作業を始めたら再生、休憩に入ったら一時停止を OS の音楽に送る。
 #[gpui_kit::test]
 fn controls_the_music_only_when_chosen(cx: &mut TestAppContext) {
     let sent = start(cx);
@@ -248,7 +230,6 @@ fn controls_the_music_only_when_chosen(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click(("pomodoro-break-media", Media::Pause as usize), cx)
     });
-    // 作業の長さを 25 分から 20 分に
     ui(cx, window, |window, cx| {
         window.click("pomodoro-work-down", cx)
     });
@@ -257,7 +238,6 @@ fn controls_the_music_only_when_chosen(cx: &mut TestAppContext) {
         (settings.work, settings.work_media, settings.break_media),
         (20, Media::Play, Media::Pause)
     );
-    // Esc で設定を閉じる
     ui(cx, window, |window, cx| window.press("escape", cx));
     ui(cx, window, |window, _| {
         assert_eq!(window.find("pomodoro-time").label(), Some("20:00"));
@@ -268,12 +248,10 @@ fn controls_the_music_only_when_chosen(cx: &mut TestAppContext) {
     rewind(cx, 20 * 60_000);
     assert_eq!(timer(cx).phase, Phase::ShortBreak);
     assert_eq!(*sent.lock().unwrap(), [Command::Play, Command::Pause]);
-    // 手で送るボタン
     ui(cx, window, |window, cx| window.click("media-next", cx));
     assert_eq!(sent.lock().unwrap().last(), Some(&Command::Next));
 }
 
-/// 音楽の操作が失敗したら、ウィンドウにエラーを出す。Esc で閉じる。
 #[gpui_kit::test]
 fn shows_when_the_music_fails(cx: &mut TestAppContext) {
     start(cx);
@@ -303,7 +281,6 @@ fn shows_when_the_music_fails(cx: &mut TestAppContext) {
     });
 }
 
-/// AI や MCP（データベースのツール）がタイマーを動かすと、画面もそのまま追いかける。
 #[gpui_kit::test]
 fn follows_the_ai_tools(cx: &mut TestAppContext) {
     start(cx);
@@ -338,7 +315,6 @@ fn follows_the_ai_tools(cx: &mut TestAppContext) {
         assert!(window.try_find_by_label("レビュー").is_some());
         assert_eq!(window.find("pomodoro-toggle").label(), Some("一時停止"));
     });
-    // Space で止める
     ui(cx, window, |window, cx| window.press("space", cx));
     assert_eq!(timer(cx).run(), Run::Paused);
     let got = cx.update(|cx| {
@@ -350,7 +326,6 @@ fn follows_the_ai_tools(cx: &mut TestAppContext) {
     let got: serde_json::Value = serde_json::from_str(&got).unwrap();
     assert_eq!(got["run"], "paused");
     assert_eq!(got["task"]["title"], "レビュー");
-    // 止まったタイマーへの操作
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             db.store.pomodoro(Op::Stop, malakt_core::now_ms()).unwrap();
@@ -362,8 +337,6 @@ fn follows_the_ai_tools(cx: &mut TestAppContext) {
     let _ = Settings::default();
 }
 
-/// ポモドーロのウィンドウも最前面に出せる。閉じて開き直しても最前面のまま。
-/// MCP のサーバーからの頼み（データベースに書く）でも切り替わる。
 #[gpui_kit::test]
 fn the_window_stays_on_top_after_reopening(cx: &mut TestAppContext) {
     use malakt_mahoz::on_top::{self, Kind};
@@ -407,15 +380,12 @@ fn the_window_stays_on_top_after_reopening(cx: &mut TestAppContext) {
     assert!(!cx.update(|cx| on_top::saved(Kind::Pomodoro, cx)));
 }
 
-/// 1×1 の PNG。
 const PNG: [u8; 69] = [
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0,
     0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 56, 224, 160, 0, 0, 2, 228,
     1, 33, 129, 37, 200, 200, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
 ];
 
-/// OS で再生中の曲を、ジャケット・曲名・アーティストと一緒に出す。曲が変わったら追いかけ、
-/// 読めなくなったら何が失敗したかを出し、何も開いていなければ出さない。
 #[gpui_kit::test]
 fn shows_the_song_playing_now(cx: &mut TestAppContext) {
     let sent = start(cx);
@@ -462,7 +432,6 @@ fn shows_the_song_playing_now(cx: &mut TestAppContext) {
         .artwork
         .is_some()));
 
-    // 止めると、送ったあとで読み直して「再生」のボタンになる
     now.lock()
         .unwrap()
         .as_mut()
@@ -480,7 +449,6 @@ fn shows_the_song_playing_now(cx: &mut TestAppContext) {
         Some("再生中の音楽を再生")
     );
 
-    // 曲が変わると、2 秒ごとに読み直して追いかける
     *now.lock().unwrap() = Ok(Some(NowPlaying {
         title: "Hb4ys6fo".into(),
         ..Default::default()
@@ -490,7 +458,6 @@ fn shows_the_song_playing_now(cx: &mut TestAppContext) {
     assert_eq!(label(cx, "now-playing-title").as_deref(), Some("Hb4ys6fo"));
     assert_eq!(label(cx, "now-playing-artist"), None);
 
-    // 読めなくなったら、失敗を出す
     *now.lock().unwrap() = Err(Failure::Os("D-Bus たわれらは平".into()));
     cx.executor().advance_clock(now_playing::EVERY);
     cx.run_until_parked();
@@ -503,7 +470,6 @@ fn shows_the_song_playing_now(cx: &mut TestAppContext) {
         "{error}"
     );
 
-    // 何も開いていなければ、曲も失敗も出さない
     *now.lock().unwrap() = Ok(None);
     cx.executor().advance_clock(now_playing::EVERY);
     cx.run_until_parked();
@@ -511,8 +477,6 @@ fn shows_the_song_playing_now(cx: &mut TestAppContext) {
     assert_eq!(label(cx, "now-playing-error"), None);
 }
 
-/// 表示テーマはバーのボタンのメニューで選ぶ。どの表示テーマでも、残り時間・段・済んだ作業の点が出る。
-/// ジャケットは、再生中の曲のジャケットを後ろに敷く。
 #[gpui_kit::test]
 fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
     use malakt_core::face::{Face, Owner};
@@ -571,7 +535,6 @@ fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
                 "{f:?}"
             );
         });
-        // 動かしても描ける
         ui(cx, window, |window, cx| window.click("pomodoro-toggle", cx));
         rewind(cx, 61_000);
         ui(cx, window, |window, _| {
@@ -580,7 +543,6 @@ fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
         ui(cx, window, |window, cx| window.click("pomodoro-stop", cx));
     }
 
-    // AI のツールからも変えられる
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let out = malakt_ai::tools::execute(

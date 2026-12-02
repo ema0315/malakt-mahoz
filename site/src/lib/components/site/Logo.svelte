@@ -1,5 +1,4 @@
 <script lang="ts">
-	// アプリのアイコン（crates/app/assets/icon/icon.svg と同じ形）
 	let { class: className = 'size-7' }: { class?: string } = $props();
 </script>
 

@@ -1,16 +1,3 @@
-//! CalDAV のサーバーとの同期のうち、データベースに関わる部分。
-//!
-//! サーバーのカレンダー 1 つを、ワークスペース 1 つにつなぐ。つないだワークスペースに直接入っている
-//! タスクが、そのカレンダーのタスクになる。サーバーとのやり取りと、何を送り・受け取るかの判断は
-//! `malakt-caldav` にあり、ここはタスクと項目（[`Fields`]）の読み替えと、結果の保存をする。
-//!
-//! - アカウントのパスワードは OS のキーチェーンに置き、データベースには入れない（アプリが持つ）
-//! - ワークスペースを消しても、サーバーのタスクは消さない（カレンダーとのつなぎが外れる）
-//! - 担当者は、サーバーの URI（ATTENDEE）とアプリの担当者を `caldav_people` で結ぶ。知らない人は、
-//!   そのワークスペースだけの担当者として作る。アカウントの自分の URI は「自分」
-//! - 説明の末尾の URL だけの行（サーバーが足すタスクの画面の URL など）は、タスクの URL 欄に出し、
-//!   送るときに説明の末尾へ戻す
-
 use std::collections::{HashMap, HashSet};
 
 pub use malakt_caldav::http::Found;
@@ -23,25 +10,19 @@ use crate::model::*;
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
-/// サーバーの担当者（人、役、自分の分が完了か）。
 type Assigned = (Id, Role, bool);
 
-/// アカウント。パスワードは持たない。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
     pub id: Id,
-    /// 調べた結果たどり着いたサーバーの URL。
     pub url: String,
     pub username: String,
-    /// 自分を表す URI。
     pub addresses: Vec<String>,
     pub created_at: i64,
-    /// 付けた名前（「説明」）。空なら `label` は `ユーザー名@ホスト名`。
     pub name: String,
 }
 
 impl Account {
-    /// 画面に出す名前。付けた名前がなければ `ユーザー名@ホスト名`。
     pub fn label(&self) -> String {
         if self.name.trim().is_empty()
             && matches!(self.kind(), Kind::Notion | Kind::ClickUp | Kind::Slack)
@@ -54,12 +35,10 @@ impl Account {
         }
     }
 
-    /// CalDAV のサーバーか、ほかのサービス（Notion・Redmine）か。
     pub fn kind(&self) -> Kind {
         Kind::of(&self.url)
     }
 
-    /// サーバーのホスト名。
     pub fn host(&self) -> &str {
         let after = self.url.find("://").map_or(0, |i| i + 3);
         let rest = &self.url[after..];
@@ -67,7 +46,6 @@ impl Account {
     }
 }
 
-/// サーバーのカレンダー。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Calendar {
     pub id: Id,
@@ -75,22 +53,16 @@ pub struct Calendar {
     pub href: String,
     pub name: String,
     pub read_only: bool,
-    /// つないだワークスペース。
     pub workspace_id: Option<Id>,
-    /// 最後に同期できた時刻。
     pub synced_at: Option<i64>,
 }
 
-/// 同期の結果をアプリに入れたときのこと。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Applied {
-    /// タスクを変えた。
     pub changed: bool,
-    /// 入れられなかったこと。
     pub errors: Vec<String>,
 }
 
-/// ULID の id を UUID の形にする（担当者の URI `urn:uuid:…` に使う）。
 fn uuid_of(id: &str) -> Option<String> {
     let n = ulid::Ulid::from_string(id).ok()?.0;
     let h = format!("{n:032x}");
@@ -113,8 +85,6 @@ fn id_of_uuid(uuid: &str) -> Option<String> {
     Some(ulid::Ulid(n).to_string().to_lowercase())
 }
 
-/// 名前（CN）のない担当者の名前。メールアドレスならその前半、ほかの URI は ID が入っていることが多いので
-/// 使わず、決まった名前にする（ID を名前として画面に出さない）。
 fn name_from_uri(uri: &str) -> String {
     let name = uri
         .strip_prefix("mailto:")
@@ -127,10 +97,8 @@ fn name_from_uri(uri: &str) -> String {
     }
 }
 
-/// 名前（CN）のない担当者に付ける名前。
 const NAMELESS: &str = "名前のない担当者";
 
-/// 同期が名前のない担当者に付けた名前か。前の版は URI の末尾（ID）を名前にしていたので、それも含める。
 fn is_name_from_uri(name: &str, uri: &str) -> bool {
     let tail = uri
         .strip_prefix("mailto:")
@@ -144,7 +112,6 @@ fn is_name_from_uri(name: &str, uri: &str) -> bool {
     name == NAMELESS || name == "担当者" || name == normalize_line(tail)
 }
 
-/// サーバーから読んだ項目を、アプリが保存する形にそろえる。
 pub fn normalize_fields(f: &mut Fields) {
     f.summary = normalize_line(&f.summary);
     f.body = normalize(&f.body);
@@ -190,25 +157,17 @@ fn status_text(s: Status) -> &'static str {
     }
 }
 
-/// 役の集まりのうち、サーバーに出す 1 つ（R・A・C・I の順で先のもの）。
 fn primary_role(roles: Roles) -> &'static str {
     roles.iter().next().map_or("R", Role::code)
 }
 
-/// 同期を組み立てるときに使う、アカウントの中の対応。
 struct Maps {
-    /// タスクの id → UID（このアカウントでつながっているもの）。
     uid_of: HashMap<Id, String>,
-    /// UID → タスクの id。
     task_of: HashMap<String, Id>,
-    /// 担当者の id → URI。
     uri_of: HashMap<Id, String>,
-    /// URI → 担当者の id。
     person_of: HashMap<String, Id>,
-    /// 担当者の id → 名前。
     names: HashMap<Id, String>,
     self_id: Option<Id>,
-    /// 自分を表す URI のうち、送るときに使うもの。
     self_uri: Option<String>,
     self_uris: HashSet<String>,
 }
@@ -226,8 +185,6 @@ impl Maps {
         uuid_of(person_id).map(|u| format!("urn:uuid:{u}"))
     }
 
-    /// 送る担当者の名前（CN）。サーバーの人（このアプリだけの人と違う URI の人）の名前はサーバーが決めるので、
-    /// サーバーにある名前のままにする。初めて送る人は、このアプリの名前（同期が付けた仮の名前と「自分」は送らない）。
     fn attendee_name(&self, person: &str, uri: &str, base: Option<&Fields>) -> String {
         let name = self.names.get(person).cloned().unwrap_or_default();
         if uri.starts_with("urn:uuid:") {
@@ -243,7 +200,6 @@ impl Maps {
         }
     }
 
-    /// タスクを、サーバーに送る項目にする。`base` は前の同期の項目（URL と親の読み替えに使う）。
     fn fields_of(&self, task: &Task, base: Option<&Fields>) -> Fields {
         let base_links: &[String] = base.map_or(&[], |b| &b.links);
         let links: Vec<String> = base_links
@@ -257,7 +213,6 @@ impl Maps {
             None => None,
         }
         .or_else(|| {
-            // 親がこのアプリにないタスク（ほかのカレンダーのものなど）は、サーバーの親のまま
             base.and_then(|b| b.parent.clone())
                 .filter(|u| !self.task_of.contains_key(u))
                 .filter(|_| task.parent_id.is_none())
@@ -324,8 +279,6 @@ fn calendar_row(r: &rusqlite::Row) -> rusqlite::Result<Calendar> {
 const CALENDAR_COLUMNS: &str = "id, account_id, href, name, read_only, workspace_id, synced_at";
 
 impl Store {
-    // ---- アカウントとカレンダー ----
-
     pub fn caldav_accounts(&self) -> Result<Vec<Account>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, url, username, addresses, created_at, name FROM caldav_accounts \
@@ -348,7 +301,6 @@ impl Store {
             })
     }
 
-    /// アカウントを足す。見つけたカレンダーは、どこにもつながないで入れる。
     pub fn add_caldav_account(
         &mut self,
         url: &str,
@@ -383,8 +335,6 @@ impl Store {
         Ok(account)
     }
 
-    /// サーバーのカレンダーの一覧を新しくする。名前と書き込めるかを直し、新しいものを足す。
-    /// サーバーからなくなったカレンダーは、つないでいなければ消す。
     pub fn refresh_caldav_calendars(
         &mut self,
         account_id: &str,
@@ -423,7 +373,6 @@ impl Store {
         Ok(())
     }
 
-    /// アカウントを外す。タスクはこのアプリにもサーバーにも残る。
     pub fn remove_caldav_account(&mut self, id: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM caldav_accounts WHERE id = ?1", [id])?;
@@ -439,7 +388,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// ワークスペースにつないだカレンダー。
     pub fn caldav_calendar_of(&self, workspace_id: &str) -> Result<Option<Calendar>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {CALENDAR_COLUMNS} FROM caldav_calendars WHERE workspace_id = ?1"
@@ -448,8 +396,6 @@ impl Store {
         Ok(rows.next().transpose()?)
     }
 
-    /// ワークスペースを同期している先（つないだカレンダー）の名前。つないでいなければ `None`。
-    /// 画面と AI に「どこと同期しているか」を出すのに使う。
     pub fn sync_label_of_workspace(&self, workspace_id: &str) -> Result<Option<String>> {
         match self.caldav_calendar_of(workspace_id)? {
             Some(calendar) => self.sync_label(&calendar).map(Some),
@@ -457,8 +403,6 @@ impl Store {
         }
     }
 
-    /// タスクを同期している先の名前。同期しているワークスペースにあって、まだ送っていないタスクも含める。
-    /// 同期しているタスクでは、担当者の役（R・A・C・I）を出さず、変えない。
     pub fn synced_with(&self, task: &Task) -> Result<Option<String>> {
         if let Some(label) = self.sync_label_of_task(&task.id)? {
             return Ok(Some(label));
@@ -469,7 +413,6 @@ impl Store {
         }
     }
 
-    /// 同期しているワークスペースと、同期している先の名前。左のメニューに印を付けるのに使う。
     pub fn sync_labels_of_workspaces(&self) -> Result<HashMap<Id, String>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {CALENDAR_COLUMNS} FROM caldav_calendars WHERE workspace_id IS NOT NULL"
@@ -486,7 +429,6 @@ impl Store {
         Ok(out)
     }
 
-    /// タスクを同期している先の名前。サーバーのタスクとつながっていなければ `None`。
     pub fn sync_label_of_task(&self, task_id: &str) -> Result<Option<String>> {
         let calendar: Option<String> = self
             .conn
@@ -507,7 +449,6 @@ impl Store {
         self.sync_label(&calendar).map(Some)
     }
 
-    /// 「CalDAV（user@host）「仕事」」のような、サービス・アカウント・カレンダーの名前。
     fn sync_label(&self, calendar: &Calendar) -> Result<String> {
         let account = self.caldav_account(&calendar.account_id)?;
         let (service, label) = (account.kind().name(), account.label());
@@ -519,8 +460,6 @@ impl Store {
         Ok(format!("{who}「{}」", calendar.name))
     }
 
-    /// カレンダーをワークスペースにつなぐ（`None` で外す）。つなぐと、次の同期でサーバーと
-    /// ワークスペースのタスクを合わせ直す。
     pub fn link_caldav_calendar(
         &mut self,
         calendar_id: &str,
@@ -543,9 +482,6 @@ impl Store {
             }
         }
         let tx = self.conn.transaction()?;
-        // 外すときはつながりを残す（同じワークスペースにつなぎ直したとき、同じタスクのまま続ける）。
-        // つなぐときは、ほかのワークスペースにあるタスクのつながりを捨てる（サーバーのものは消さない）。
-        // このアプリで消したタスクのつながりは残し、つなぎ直しても取り込まない
         if let Some(w) = workspace_id {
             tx.execute(
                 "DELETE FROM caldav_items WHERE calendar_id = ?1 AND task_id IN \
@@ -565,7 +501,6 @@ impl Store {
         Ok(())
     }
 
-    /// タスクがサーバーのカレンダーとつながっているか（URL 欄でサーバーの URL を見分けるのに使う）。
     pub fn caldav_links(&self, task_id: &str) -> Result<Vec<String>> {
         let base: Option<String> = self
             .conn
@@ -581,14 +516,11 @@ impl Store {
             .unwrap_or_default())
     }
 
-    // ---- 同期 ----
-
     fn caldav_maps(&self, account: &Account) -> Result<Maps> {
         let mut uid_of = HashMap::new();
         let mut task_of = HashMap::new();
         {
             let mut stmt = self.conn.prepare_cached(
-                // このアプリで消したタスクのつながり（サーバーには残る）は、親子の読み替えに使わない
                 "SELECT i.task_id, i.uid FROM caldav_items i \
                  JOIN caldav_calendars c ON c.id = i.calendar_id \
                  JOIN tasks t ON t.id = i.task_id WHERE c.account_id = ?1",
@@ -628,7 +560,6 @@ impl Store {
             person_of,
             names,
             self_id,
-            // calendar-user-address-set の最初のもの。なければプリンシパルの URL
             self_uri: account.addresses.first().cloned(),
             self_uris,
         })
@@ -642,16 +573,10 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// 同期が作った担当者のうち、名前の代わりに URI の ID が入っている人を直す（前の版が作ったもの）。
-    /// 前の同期で届いた名前（CN）があればその名前、なければ決まった名前にする。開いたときと、同期の前にする。
-    /// アプリが自動でする直しなので、元に戻す相手にしない。
     pub fn fix_caldav_people_names(&mut self) -> Result<()> {
         self.fix_caldav_names(false)
     }
 
-    /// [`Store::fix_caldav_people_names`] と同じ。`refetch` なら、名前のない担当者が入っているタスクを、次の同期で
-    /// サーバーから読み直す（サーバーがあとから名前を付けても、タスクが変わるまで ETag が変わらないことがあるため）。
-    /// 開いたときに 1 回だけする。
     pub(crate) fn fix_caldav_names(&mut self, refetch: bool) -> Result<()> {
         let mut people: Vec<(String, Id, String)> = Vec::new();
         {
@@ -673,7 +598,6 @@ impl Store {
         if people.is_empty() {
             return Ok(());
         }
-        // サーバーから届いた名前（前の同期の項目にある CN）
         let mut cn: HashMap<String, String> = HashMap::new();
         {
             let mut stmt = self.conn.prepare_cached("SELECT base FROM caldav_items")?;
@@ -703,7 +627,6 @@ impl Store {
         self.undo_skip()
     }
 
-    /// 名前のない担当者（同期が仮の名前を付けた人）が入っているタスクを、次の同期で読み直す印を付ける。
     fn caldav_refetch_nameless(&mut self) -> Result<()> {
         let mut nameless: HashSet<String> = HashSet::new();
         {
@@ -745,7 +668,6 @@ impl Store {
                 }
             }
         }
-        // ETag を空にすると、次の同期で読み直す。印も外して、変わっていないものも含めて一覧を取り直す
         for (calendar, href) in &stale {
             self.conn.execute(
                 "UPDATE caldav_items SET etag = '' WHERE calendar_id = ?1 AND href = ?2",
@@ -759,7 +681,6 @@ impl Store {
         Ok(())
     }
 
-    /// 同期に渡すもの。つないだワークスペースがなくなったカレンダーは、ここでつなぎを外す。
     pub fn caldav_input(&mut self, account_id: &str) -> Result<Input> {
         self.fix_caldav_people_names()?;
         let account = self.caldav_account(account_id)?;
@@ -816,8 +737,6 @@ impl Store {
                 });
             }
         }
-        // つながりがあって、つないだワークスペースの外へ移したタスク（サーバーでも消す）。
-        // アプリで消したタスクはここにも locals にもなく、サーバーでは消さない
         let here: HashSet<(&str, &str)> = locals
             .iter()
             .map(|l| (l.key.as_str(), l.calendar.as_str()))
@@ -868,7 +787,6 @@ impl Store {
         })
     }
 
-    /// サーバーの URI の担当者。いなければ作る（自分の URI なら自分）。
     fn caldav_person(
         &mut self,
         account: &Account,
@@ -927,8 +845,6 @@ impl Store {
         Ok(person)
     }
 
-    /// 同期が名前のない担当者として作った人に、サーバーから名前（CN）が届いたら、その名前にする。
-    /// 前の版が ID を名前にした人は、名前が届くまで決まった名前にする。自分と、名前を付け直した人は変えない。
     fn caldav_rename(
         &mut self,
         maps: &mut Maps,
@@ -962,7 +878,6 @@ impl Store {
         Ok(())
     }
 
-    /// サーバーの項目を、タスクの下書きと担当者の役・完了にする。
     fn caldav_draft(
         &mut self,
         account: &Account,
@@ -977,7 +892,6 @@ impl Store {
             let role = Role::parse(&a.role).unwrap_or(Role::R);
             people.push((person, role, a.done));
         }
-        // サーバーの URL と説明の末尾の URL のあとに、このアプリだけの URL を残す
         let mut urls: Vec<String> = fields.url.iter().chain(&fields.links).cloned().collect();
         if let Some((task, base)) = current {
             let synced: HashSet<&String> = base.url.iter().chain(&base.links).collect();
@@ -992,14 +906,12 @@ impl Store {
             None => None,
         }
         .or_else(|| {
-            // 親がこのアプリのほかのタスク（同期していないもの）なら、そのまま残す
             current
                 .and_then(|(t, _)| t.parent_id.clone())
                 .filter(|p| !maps.uid_of.contains_key(p) && fields.parent.is_none())
         });
         let mut ids: Vec<Id> = people.iter().map(|(p, _, _)| p.clone()).collect();
         ids.dedup();
-        // DURATION には月がない（1 か月は 30 日で送る）。サーバーの値が今の予想工数と同じなら、今のまま
         let estimate = match (current, fields.estimate.as_deref()) {
             (Some((task, _)), Some(d))
                 if task.estimate.map(|e| e.to_ical_duration()).as_deref() == Some(d) =>
@@ -1027,13 +939,11 @@ impl Store {
             categories: fields.categories.clone(),
             urls,
             estimate,
-            // 所要時間の基準はこのアプリだけのもの
             time_basis: current.and_then(|(t, _)| t.time_basis),
         };
         Ok((draft, people))
     }
 
-    /// 役と、担当者ごとの完了をサーバーに合わせる。
     fn caldav_people_state(&mut self, task_id: &str, people: &[Assigned]) -> Result<()> {
         for (person, role, done) in people {
             let task = self.task(task_id)?;
@@ -1041,7 +951,6 @@ impl Store {
                 continue;
             };
             let roles = task.assignee_roles.get(i).copied().unwrap_or_default();
-            // サーバーには 1 つ目の役しかないので、それが同じなら、このアプリの役のまま
             if primary_role(roles) != role.code() {
                 self.set_assignee_roles(task_id, person, Roles::of(&[*role]))?;
             }
@@ -1056,13 +965,11 @@ impl Store {
         Ok(())
     }
 
-    /// 同期の結果を入れる。サーバーからの変更は `Actor::Sync` がしたものとして残し、元に戻す相手にしない。
     pub fn apply_caldav(&mut self, account_id: &str, outcome: &Outcome) -> Result<Applied> {
         let account = self.caldav_account(account_id)?;
         self.undo_mark()?;
         let actor = match account.kind() {
             Kind::CalDav => Actor::sync(account.host()),
-            // Notion はワークスペース、ClickUp と Slack はユーザーの名前（サーバーは 1 つ）
             Kind::Notion | Kind::ClickUp | Kind::Slack => {
                 Actor::service(account.kind(), &account.username)
             }
@@ -1083,7 +990,6 @@ impl Store {
             .collect();
         let mut items: Vec<Item> = outcome.items.clone();
 
-        // サーバーで新しく見つけたタスクを作る（親は、全部作ってからつなぐ）
         for (uid, task_id) in items
             .iter()
             .filter_map(|i| Some((i.uid.clone(), i.key.clone()?)))
@@ -1136,7 +1042,6 @@ impl Store {
             }
         }
 
-        // サーバーで変わったものを入れる。同期の間にこのアプリで変えられていたら入れない
         let mut stale: HashMap<Id, Fields> = HashMap::new();
         for u in &outcome.updates {
             let task = match self.task(&u.key) {
@@ -1173,8 +1078,6 @@ impl Store {
             }
         }
 
-        // サーバーで消えたものを消す。同期の間にこのアプリで変えられていたり、ほかのワークスペースへ
-        // 移していたりしたら残す（次の同期で送り直す・つながりを外す）
         for d in &outcome.deletes {
             let Ok(task) = self.task(&d.key) else {
                 continue;
@@ -1195,7 +1098,6 @@ impl Store {
             }
         }
 
-        // つながりと印を保存する。入れ替えるのは、この同期で扱ったカレンダーの分だけ
         let ids: Vec<&Id> = outcome
             .calendars
             .iter()

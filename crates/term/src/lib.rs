@@ -1,6 +1,3 @@
-//! ターミナル。シェルを PTY（Windows は ConPTY）で起こし、画面の中身を端末として解釈する。
-//! 画面には依存しない。描く側は [`Terminal::snapshot`] でマスの並びを受け取る。
-
 pub mod console;
 pub mod drop;
 pub mod env_path;
@@ -32,22 +29,18 @@ pub use links::Link;
 pub use profile::Profile;
 pub use replica::{Dump, Feed, Out};
 
-/// さかのぼれる行数。メモリの中だけに置き、これより古い行は捨てる。
 pub const SCROLLBACK: usize = 5000;
 
-/// 文字の色（前景）と背景の色、カーソルの色。
 pub const FOREGROUND: u32 = 0xd4d7dd;
 pub const BACKGROUND: u32 = 0x0f1115;
 pub const CURSOR: u32 = 0xd4d7dd;
 pub const SELECTION: u32 = 0x2f4a73;
 
-/// 16 色（ふつうの 8 色と、明るい 8 色）。
 const ANSI: [u32; 16] = [
     0x1c2028, 0xff7b72, 0x7ee787, 0xe3b341, 0x79c0ff, 0xd2a8ff, 0x56d4dd, 0xc9d1d9, 0x6e7681,
     0xffa198, 0xa5f0ad, 0xf2cc60, 0xa5d6ff, 0xe2c5ff, 0x76e3ea, 0xf0f6fc,
 ];
 
-/// 256 色の番号を RGB にする。
 pub fn indexed(index: u8) -> u32 {
     match index {
         0..=15 => ANSI[index as usize],
@@ -91,7 +84,6 @@ fn named(color: NamedColor) -> u32 {
     }
 }
 
-/// 色を RGB にする。端末のプログラムが色を変えていれば（OSC 4 など）、その色。
 fn resolve(color: Color, colors: &term::color::Colors) -> u32 {
     match color {
         Color::Spec(rgb) => rgb_of(rgb),
@@ -102,7 +94,6 @@ fn resolve(color: Color, colors: &term::color::Colors) -> u32 {
     }
 }
 
-/// 番号（0〜268）の色。色を問い合わせる端末のプログラムに答える。
 fn color_at(index: usize) -> u32 {
     match index {
         0..=255 => indexed(index as u8),
@@ -113,20 +104,16 @@ fn color_at(index: usize) -> u32 {
     }
 }
 
-/// マスの飾り。
 pub mod style {
     pub const BOLD: u8 = 1;
     pub const ITALIC: u8 = 1 << 1;
     pub const UNDERLINE: u8 = 1 << 2;
     pub const STRIKE: u8 = 1 << 3;
-    /// 全角（2 マス分）の文字。右どなりは [`SPACER`]。
     pub const WIDE: u8 = 1 << 4;
-    /// 全角の文字の右半分。何も描かない。
     pub const SPACER: u8 = 1 << 5;
     pub const SELECTED: u8 = 1 << 6;
 }
 
-/// 画面の 1 マス。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cell {
     pub c: char,
@@ -135,7 +122,6 @@ pub struct Cell {
     pub style: u8,
 }
 
-/// カーソルの形。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Caret {
     Block,
@@ -143,27 +129,19 @@ pub enum Caret {
     Beam,
 }
 
-/// 画面の中身。`cells` は上の行から順に `cols` マスずつ。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Snapshot {
     pub cols: usize,
     pub rows: usize,
     pub cells: Vec<Cell>,
-    /// マスに重ねる文字（濁点などの結合文字）。`cells` の位置と文字。
     pub combining: Vec<(usize, String)>,
-    /// カーソルの場所（桁、行）と形。さかのぼっている間や、隠されている間は `None`。
     pub cursor: Option<(usize, usize, Caret)>,
-    /// 入力の場所（桁、行）。カーソルを隠すプログラム（Claude Code など）でも分かる。
-    /// IME の変換中の文字と候補を出す場所に使う。さかのぼっている間は `None`。
     pub input_at: Option<(usize, usize)>,
-    /// さかのぼっている行数。
     pub offset: usize,
-    /// さかのぼれる行数。
     pub history: usize,
 }
 
 impl Snapshot {
-    /// 1 行の文字。右の空白は除く。
     pub fn line(&self, row: usize) -> String {
         let start = row * self.cols;
         let mut out = String::new();
@@ -183,7 +161,6 @@ impl Snapshot {
         out
     }
 
-    /// 画面の文字。下の空の行は除く。
     pub fn text(&self) -> String {
         let mut lines: Vec<String> = (0..self.rows).map(|row| self.line(row)).collect();
         while lines.last().is_some_and(String::is_empty) {
@@ -193,21 +170,15 @@ impl Snapshot {
     }
 }
 
-/// ターミナルから届く知らせ。別のスレッドから届く。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// 画面が変わった。
     Wakeup,
-    /// タイトルが変わった。`None` なら元に戻す。
     Title(Option<String>),
-    /// プログラムがクリップボードに入れた（OSC 52）。
     Copy(String),
     Bell,
-    /// シェルが終わった。シグナルで止まったときは `None`。
     Exit(Option<i32>),
 }
 
-/// 起こすシェル。
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     pub program: String,
@@ -219,7 +190,6 @@ pub struct Options {
 }
 
 impl Options {
-    /// 一覧のシェルを、`cwd` で始める。
     pub fn of(profile: &Profile, cwd: Option<PathBuf>) -> Self {
         let cwd = profile::start_dir(cwd.as_deref());
         Self {
@@ -253,21 +223,16 @@ impl Dimensions for Size {
 
 struct Shared {
     sender: Mutex<Option<EventLoopSender>>,
-    /// 写し（[`Terminal::replica`]）なら、持ち主へ送る口。打ったものも大きさも、ここから送る。
     remote: Option<Box<dyn Fn(Out) + Send + Sync>>,
-    /// 持ち主のシェルの出力を受け取る写し（[`Terminal::watch`]）。
     taps: Arc<settle::Taps>,
     size: Mutex<WindowSize>,
     exited: AtomicBool,
-    /// 人が打った（入力・キー・貼り付け）か。シェルが自分で返す答えは数えない。
     typed: AtomicBool,
     on_event: Box<dyn Fn(Event) + Send + Sync>,
 }
 
 impl Shared {
     fn write(&self, bytes: Vec<u8>) {
-        // 空の書き込みを送ると、PTY への書き込みの列の先頭に残り続けて、あとの入力がすべて届かなくなる
-        // （IME は、変換を取り消したときなどに空の文字を確定してくる）
         if bytes.is_empty() {
             return;
         }
@@ -279,7 +244,6 @@ impl Shared {
             return;
         }
         if let Some(sender) = self.sender.lock().unwrap().as_ref() {
-            // シェルが終わったあとは送れない。終わったことは Exit で伝えてある
             let _ = sender.send(Msg::Input(bytes.into()));
         }
     }
@@ -297,8 +261,6 @@ struct Listener(Arc<Shared>);
 impl EventListener for Listener {
     fn send_event(&self, event: AlacEvent) {
         let shared = &self.0;
-        // 写しは、プログラムへの答え（カーソルの場所など）もタイトルも鳴らす音も持ち主に任せる。
-        // 持ち主も同じ出力を解釈して、同じことをしている
         if shared.remote.is_some() {
             return;
         }
@@ -324,7 +286,6 @@ impl EventListener for Listener {
             }
             AlacEvent::ChildExit(status) => shared.exit(status.code()),
             AlacEvent::Exit => shared.exit(None),
-            // クリップボードの中身は、プログラムには渡さない
             AlacEvent::ClipboardLoad(..)
             | AlacEvent::MouseCursorDirty
             | AlacEvent::CursorBlinkingChange => {}
@@ -332,14 +293,10 @@ impl EventListener for Listener {
     }
 }
 
-/// 選ぶ単位。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Select {
-    /// 文字ごと。
     Chars,
-    /// 単語ごと（ダブルクリック）。
     Words,
-    /// 行ごと（トリプルクリック）。
     Lines,
 }
 
@@ -350,11 +307,9 @@ fn replica_config() -> Config {
     }
 }
 
-/// 動いているターミナル。捨てるとシェルも終わる。
 pub struct Terminal {
     term: Arc<FairMutex<Term<Listener>>>,
     shared: Arc<Shared>,
-    /// 写しで、持ち主から届いた出力を解釈するもの。
     parser: Option<Mutex<alacritty_terminal::vte::ansi::Processor>>,
 }
 
@@ -368,7 +323,6 @@ fn window_size(cols: usize, rows: usize, cell: (u16, u16)) -> WindowSize {
 }
 
 impl Terminal {
-    /// シェルを起こす。知らせは別のスレッドから `on_event` に届き、終わると [`Event::Exit`] が 1 回届く。
     pub fn spawn(
         options: &Options,
         on_event: impl Fn(Event) + Send + Sync + 'static,
@@ -380,7 +334,6 @@ impl Terminal {
         env.insert("TERM".into(), "xterm-256color".into());
         env.insert("COLORTERM".into(), "truecolor".into());
         env.insert("TERM_PROGRAM".into(), "malakt-mahoz".into());
-        // アプリを起動したあとに入れたコマンドも見つかるように、PATH を読み直して渡す
         if let Some(path) = env_path::fresh() {
             env.entry("PATH".into())
                 .or_insert_with(|| path.to_string_lossy().into_owned());
@@ -435,9 +388,6 @@ impl Terminal {
         })
     }
 
-    /// 別のプロセスのシェルの写し。中身は持ち主から届いた [`Dump`] で始め、[`Terminal::feed`] で
-    /// 続きを受け取る。打ったものと大きさは `out` で持ち主へ送る。描き直しが要ると、`on_event` に
-    /// [`Event::Wakeup`] が届く（[`Terminal::feed`] を呼んだスレッドから）。
     pub fn replica(
         dump: &Dump,
         out: impl Fn(Out) + Send + Sync + 'static,
@@ -467,7 +417,6 @@ impl Terminal {
         this
     }
 
-    /// 写しの中身を、持ち主から届いた [`Dump`] で始め直す（ずれていたとき）。
     pub fn restart(&self, dump: &Dump) {
         let Some(parser) = &self.parser else {
             return;
@@ -492,7 +441,6 @@ impl Terminal {
         (self.shared.on_event)(Event::Wakeup);
     }
 
-    /// 写しに、持ち主のシェルの続き（出力、大きさの変化）を入れる。
     pub fn feed(&self, feed: Feed<'_>) {
         let Some(parser) = &self.parser else {
             return;
@@ -509,48 +457,38 @@ impl Terminal {
         (self.shared.on_event)(Event::Wakeup);
     }
 
-    /// 写しか。
     pub fn is_replica(&self) -> bool {
         self.shared.remote.is_some()
     }
 
-    /// 写しで、持ち主のシェルが終わったことを入れる。
     pub fn set_exited(&self) {
         self.shared.exited.store(true, Ordering::SeqCst);
     }
 
-    /// 持ち主で、シェルの出力を写し `id` にも渡し始める。今の中身を `begin` に渡してから、続きを
-    /// `tap` に渡す（`begin` で送ったものが、続きより先に着く）。写しは中身で始め、続きを
-    /// [`Terminal::feed`] で入れる。同じ `id` で呼び直すと入れ替える。
     pub fn watch(
         &self,
         id: u64,
         begin: impl FnOnce(Dump),
         tap: impl Fn(Feed<'_>) + Send + Sync + 'static,
     ) {
-        // 画面を読む間はシェルの出力を解釈させない（読んだ中身と、そのあとの続きをずらさない）
         let term = self.term.lock();
         self.shared.taps.remove(id);
         begin(replica::dump(&term));
         self.shared.taps.add(id, Box::new(tap));
     }
 
-    /// 今の中身（[`Terminal::watch`] で渡すもの）。
     pub fn dump(&self) -> Dump {
         replica::dump(&self.term.lock())
     }
 
-    /// 持ち主で、写し `id` に出力を渡すのをやめる。
     pub fn unwatch(&self, id: u64) {
         self.shared.taps.remove(id);
     }
 
-    /// 写しが持ち主と同じ中身かを比べる値（画面、カーソル、さかのぼれる行数、モード）。
     pub fn check(&self) -> u64 {
         replica::check(&self.term.lock())
     }
 
-    /// 持ち主で、写しから届いた [`Out`] を入れる。
     pub fn take_out(&self, out: Out) {
         match out {
             Out::Write { bytes, typed } => {
@@ -563,12 +501,10 @@ impl Terminal {
         }
     }
 
-    /// シェルが終わったか。
     pub fn exited(&self) -> bool {
         self.shared.exited.load(Ordering::SeqCst)
     }
 
-    /// 起こしてから、人が何か打ったか（[`Terminal::input`]・[`Terminal::key`]・[`Terminal::paste`]）。
     pub fn typed(&self) -> bool {
         self.shared.typed.load(Ordering::SeqCst)
     }
@@ -577,19 +513,16 @@ impl Terminal {
         self.shared.typed.store(true, Ordering::SeqCst);
     }
 
-    /// バイト列をそのまま送る。
     pub fn write(&self, bytes: impl Into<Vec<u8>>) {
         self.shared.write(bytes.into());
     }
 
-    /// 入力した文字を送る。さかのぼっていたら、いちばん下に戻す。
     pub fn input(&self, text: &str) {
         self.to_bottom();
         self.mark_typed();
         self.write(text.as_bytes());
     }
 
-    /// キーを送る。文字として入力するキーなら `false`（何も送らない）。
     pub fn key(&self, key: &Key) -> bool {
         let app_cursor = self.mode().contains(TermMode::APP_CURSOR);
         match keys::encode(key, app_cursor) {
@@ -603,7 +536,6 @@ impl Terminal {
         }
     }
 
-    /// 貼り付ける。
     pub fn paste(&self, text: &str) {
         let bracketed = self.mode().contains(TermMode::BRACKETED_PASTE);
         self.to_bottom();
@@ -615,17 +547,14 @@ impl Terminal {
         *self.term.lock().mode()
     }
 
-    /// 動いているプログラムが、マウスを受け取るか。
     pub fn mouse_mode(&self) -> bool {
         self.mode().intersects(TermMode::MOUSE_MODE)
     }
 
-    /// 画面全体を使うプログラム（代替画面）が動いているか。
     pub fn alt_screen(&self) -> bool {
         self.mode().contains(TermMode::ALT_SCREEN)
     }
 
-    /// マウスの出来事を、動いているプログラムに送る。プログラムが受け取らないなら `false`。
     pub fn mouse(&self, button: Button, action: Action, at: (usize, usize), key: &Key) -> bool {
         let mode = self.mode();
         if !mode.intersects(TermMode::MOUSE_MODE) {
@@ -646,8 +575,6 @@ impl Terminal {
         true
     }
 
-    /// ホイール。`lines` が正なら上（古い方）へ。プログラムがマウスを受け取るならそこへ送り、
-    /// 画面全体を使うプログラムには ↑↓ として送り、どちらでもなければ出力をさかのぼる。
     pub fn wheel(&self, lines: i32, at: (usize, usize), key: &Key) {
         if lines == 0 {
             return;
@@ -677,20 +604,17 @@ impl Terminal {
         }
     }
 
-    /// ページ単位でさかのぼる・戻る。
     pub fn page(&self, up: bool) {
         self.term
             .lock()
             .scroll_display(if up { Scroll::PageUp } else { Scroll::PageDown });
     }
 
-    /// さかのぼっている行数と、さかのぼれる行数。
     pub fn scroll_lines(&self) -> (usize, usize) {
         let term = self.term.lock();
         (term.grid().display_offset(), term.grid().history_size())
     }
 
-    /// `back` 行さかのぼった所を出す（0 は今の出力）。
     pub fn scroll_to(&self, back: usize) {
         let mut term = self.term.lock();
         let now = term.grid().display_offset() as i32;
@@ -700,12 +624,10 @@ impl Terminal {
         }
     }
 
-    /// いちばん下（今の出力）に戻す。
     pub fn to_bottom(&self) {
         self.term.lock().scroll_display(Scroll::Bottom);
     }
 
-    /// 画面の大きさを変える。`cell` は 1 マスの幅と高さ（ピクセル）。
     pub fn resize(&self, cols: usize, rows: usize, cell: (u16, u16)) {
         let (cols, rows) = (cols.max(2), rows.max(1));
         let size = window_size(cols, rows, cell);
@@ -717,14 +639,11 @@ impl Terminal {
             }
             *current = size;
         }
-        // 写しは、持ち主が大きさを変えて、その知らせ（Feed::Resize）が届いてから変える。
-        // 持ち主と同じ出力の切れ目で変えないと、折り返しがずれる
         if let Some(remote) = &self.shared.remote {
             remote(Out::Resize { cols, rows, cell });
             return;
         }
         if let Some(sender) = self.shared.sender.lock().unwrap().as_ref() {
-            // シェルが終わったあとは送れない。画面の側の大きさだけ変える
             let _ = sender.send(Msg::Resize(size));
         }
         let mut term = self.term.lock();
@@ -732,7 +651,6 @@ impl Terminal {
         self.shared.taps.send(Feed::Resize { cols, rows });
     }
 
-    /// 今の大きさ（桁、行）。
     pub fn size(&self) -> (usize, usize) {
         let size = self.shared.size.lock().unwrap();
         (size.num_cols as usize, size.num_lines as usize)
@@ -744,7 +662,6 @@ impl Terminal {
         term::viewport_to_point(term.grid().display_offset(), Point::new(row, Column(col)))
     }
 
-    /// 選び始める。`right` は、マスの右半分を押したか。
     pub fn select(&self, unit: Select, at: (usize, usize), right: bool) {
         let mut term = self.term.lock();
         let point = Self::point(&term, at);
@@ -757,7 +674,6 @@ impl Terminal {
         term.selection = Some(Selection::new(ty, point, side));
     }
 
-    /// 選ぶ範囲を、ここまで広げる。
     pub fn select_to(&self, at: (usize, usize), right: bool) {
         let mut term = self.term.lock();
         let point = Self::point(&term, at);
@@ -767,7 +683,6 @@ impl Terminal {
         }
     }
 
-    /// さかのぼれる分も含めて、すべて選ぶ。
     pub fn select_all(&self) {
         let mut term = self.term.lock();
         let start = Point::new(term.topmost_line(), Column(0));
@@ -781,7 +696,6 @@ impl Terminal {
         self.term.lock().selection = None;
     }
 
-    /// 選んでいる文字。選んでいなければ `None`。
     pub fn selected_text(&self) -> Option<String> {
         self.term
             .lock()
@@ -789,8 +703,6 @@ impl Terminal {
             .filter(|text| !text.is_empty())
     }
 
-    /// マス（桁、行）にあるリンク。OSC 8 のハイパーリンクを先に見て、なければ文字の中の URL を探す。
-    /// URL が折り返して次の行に続いていれば、続きも 1 つのリンクにする。
     pub fn link_at(&self, at: (usize, usize)) -> Option<Link> {
         let term = self.term.lock();
         let point = Self::point(&term, at);
@@ -816,7 +728,6 @@ impl Terminal {
             }
             return Some(Link { url, cells });
         }
-        // 折り返しでつながった 1 行の文字と、それぞれのマス
         let start = term.line_search_left(point);
         let end = term.line_search_right(point);
         let mut chars = Vec::new();
@@ -850,7 +761,6 @@ impl Terminal {
         })
     }
 
-    /// 画面の中身を写し取る。
     pub fn snapshot(&self) -> Snapshot {
         let term = self.term.lock();
         let (cols, rows) = (term.columns(), term.screen_lines());
@@ -941,10 +851,8 @@ impl Terminal {
         }
     }
 
-    /// シェルを終わらせる。
     pub fn kill(&self) {
         if let Some(sender) = self.shared.sender.lock().unwrap().take() {
-            // もう終わっていれば送れない
             let _ = sender.send(Msg::Shutdown);
         }
     }
@@ -956,8 +864,6 @@ impl Drop for Terminal {
     }
 }
 
-/// 罫線の文字（U+2500〜U+257F）の、左・右・上・下に伸びる線の太さ（0 = なし、1 = 細い、2 = 太い）。
-/// 2 ビットずつ、下の桁から左・右・上・下。書体の字形に頼らず、マスいっぱいに線を引くために使う。
 const BOX: [u8; 128] = [
     0x05, 0x0a, 0x50, 0xa0, 0x05, 0x0a, 0x50, 0xa0, 0x05, 0x0a, 0x50, 0xa0, 0x44, 0x48, 0x84, 0x88,
     0x41, 0x42, 0x81, 0x82, 0x14, 0x18, 0x24, 0x28, 0x11, 0x12, 0x21, 0x22, 0x54, 0x58, 0x64, 0x94,
@@ -969,18 +875,12 @@ const BOX: [u8; 128] = [
     0x14, 0x00, 0x00, 0x00, 0x01, 0x10, 0x04, 0x40, 0x02, 0x20, 0x08, 0x80, 0x09, 0x90, 0x06, 0x60,
 ];
 
-/// Powerline の三角の文字（U+E0B0〜U+E0B3、U+E0B8〜U+E0BF の塗った三角）なら、
-/// マスを 1 とした頂点と、塗るか（`true`）線を引くか（`false`）。
-/// 書体の字形はマスの高さとずれて上下にすき間が出るので、マスいっぱいに描く。
 pub fn powerline_shape(c: char) -> Option<([[f32; 2]; 3], bool)> {
     Some(match c as u32 {
-        // 右向きの三角と、その線
         0xe0b0 => ([[0., 0.], [1., 0.5], [0., 1.]], true),
         0xe0b1 => ([[0., 0.], [1., 0.5], [0., 1.]], false),
-        // 左向きの三角と、その線
         0xe0b2 => ([[1., 0.], [0., 0.5], [1., 1.]], true),
         0xe0b3 => ([[1., 0.], [0., 0.5], [1., 1.]], false),
-        // 左下・右下・左上・右上の三角
         0xe0b8 => ([[0., 0.], [1., 1.], [0., 1.]], true),
         0xe0ba => ([[1., 0.], [1., 1.], [0., 1.]], true),
         0xe0bc => ([[0., 0.], [1., 0.], [0., 1.]], true),
@@ -989,7 +889,6 @@ pub fn powerline_shape(c: char) -> Option<([[f32; 2]; 3], bool)> {
     })
 }
 
-/// Powerline の塗った半円（U+E0B4 は右へふくらむ、U+E0B6 は左へふくらむ）なら、右へふくらむか。
 pub fn powerline_round(c: char) -> Option<bool> {
     match c as u32 {
         0xe0b4 => Some(true),
@@ -998,14 +897,12 @@ pub fn powerline_round(c: char) -> Option<bool> {
     }
 }
 
-/// 罫線の文字なら、左・右・上・下の線の太さ。斜めの線は `None`（書体の字形で描く）。
 pub fn box_arms(c: char) -> Option<[u8; 4]> {
     let at = (c as u32).checked_sub(0x2500)?;
     let bits = *BOX.get(at as usize)?;
     (bits != 0).then_some([bits & 3, bits >> 2 & 3, bits >> 4 & 3, bits >> 6 & 3])
 }
 
-/// ブロックの文字（U+2580〜U+259F）なら、塗る四角（マスを 1 とした x・y・幅・高さ）と濃さ。
 pub fn block_rects(c: char) -> Option<(Vec<[f32; 4]>, f32)> {
     let at = (c as u32).checked_sub(0x2580).filter(|at| *at < 0x20)?;
     let eighth = |n: u32| n as f32 / 8.;
@@ -1021,9 +918,7 @@ pub fn block_rects(c: char) -> Option<(Vec<[f32; 4]>, f32)> {
     let full = vec![[0., 0., 1., 1.]];
     Some(match at {
         0x00 => (vec![[0., 0., 1., 0.5]], 1.),
-        // 下から n/8
         0x01..=0x08 => (vec![[0., 1. - eighth(at), 1., eighth(at)]], 1.),
-        // 左から n/8
         0x09..=0x0f => (vec![[0., 0., eighth(0x10 - at), 1.]], 1.),
         0x10 => (vec![[0.5, 0., 0.5, 1.]], 1.),
         0x11 => (full, 0.25),
@@ -1031,7 +926,6 @@ pub fn block_rects(c: char) -> Option<(Vec<[f32; 4]>, f32)> {
         0x13 => (full, 0.75),
         0x14 => (vec![[0., 0., 1., eighth(1)]], 1.),
         0x15 => (vec![[1. - eighth(1), 0., eighth(1), 1.]], 1.),
-        // 4 つに分けたマス。1 = 左上、2 = 右上、4 = 左下、8 = 右下
         0x16 => (quad(4), 1.),
         0x17 => (quad(8), 1.),
         0x18 => (quad(1), 1.),
@@ -1064,7 +958,6 @@ mod tests {
         assert_eq!(powerline_round('\u{e0b4}'), Some(true));
         assert_eq!(powerline_round('\u{e0b6}'), Some(false));
         assert_eq!(powerline_round('\u{e0b5}'), None);
-        // 細い半円や斜めの線は書体の字形で描く
         assert_eq!(powerline_shape('\u{e0b4}'), None);
         assert_eq!(powerline_shape('\u{e0b9}'), None);
         assert_eq!(powerline_shape('a'), None);
@@ -1072,11 +965,9 @@ mod tests {
 
     #[test]
     fn box_drawing_characters_know_their_lines() {
-        // 左・右・上・下
         assert_eq!(box_arms('─'), Some([1, 1, 0, 0]));
         assert_eq!(box_arms('│'), Some([0, 0, 1, 1]));
         assert_eq!(box_arms('┌'), Some([0, 1, 0, 1]));
-        // 丸い角も、同じ向きの線として引く
         assert_eq!(box_arms('╭'), Some([0, 1, 0, 1]));
         assert_eq!(box_arms('╯'), Some([1, 0, 1, 0]));
         assert_eq!(box_arms('┼'), Some([1, 1, 1, 1]));

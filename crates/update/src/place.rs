@@ -1,14 +1,10 @@
-//! 置いてある新しい版を、動いている実行ファイル（macOS は `.app`）と入れ替える。
-
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::{lock, still_staged, Staged};
 
-/// `.app` の中の実行ファイルの場所。
 const BUNDLE_BINARY: &str = "Contents/MacOS/malakt-mahoz";
 
-/// `exe` が `.app` の中の実行ファイルなら、その `.app`。
 fn bundle_of(exe: &Path) -> Option<&Path> {
     let bundle = exe.parent()?.parent()?.parent()?;
     let inside = exe.strip_prefix(bundle).ok()?;
@@ -16,14 +12,12 @@ fn bundle_of(exe: &Path) -> Option<&Path> {
         .then_some(bundle)
 }
 
-/// 入れ替えるもの（新しいもの、今のもの）。
 fn pair(staged: &Staged, exe: &Path) -> (PathBuf, PathBuf) {
     if !staged.payload.is_dir() {
         return (staged.payload.clone(), exe.to_owned());
     }
     match bundle_of(exe) {
         Some(bundle) => (staged.payload.clone(), bundle.to_owned()),
-        // `.app` の外に実行ファイルだけを置いて使っているときは、実行ファイルだけを入れ替える
         None => (staged.payload.join(BUNDLE_BINARY), exe.to_owned()),
     }
 }
@@ -66,19 +60,10 @@ fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::copy(from, to).map(|_| ())
 }
 
-/// 別のドライブへは名前の付け替えができないので、そのときは写す。
 fn bring(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to).or_else(|_| copy_all(from, to))
 }
 
-/// 新しい版を、今の実行ファイル `exe` と入れ替える。
-///
-/// 動いている実行ファイルは上書きできない OS があるので、今のものを隣に退けてから、新しい
-/// ものを同じ名前で置く。置けなかったら、退けたものを戻す。退けたものは消すが、Windows では
-/// 動いている間は消せないので、次の起動で消す（[`clear_leftovers`]）。
-///
-/// 同じ置き場を使うほかのプロセスが、もう入れ替えた・今入れ替えている・取り直しているなら、
-/// 何もせずに `Ok` を返す（入れ替えは 1 回で足りる）。
 pub fn install(staged: &Staged, exe: &Path) -> Result<(), String> {
     let (new, current) = pair(staged, exe);
     let lock = lock(&staged.dir).map_err(|e| {
@@ -106,7 +91,6 @@ pub fn install(staged: &Staged, exe: &Path) -> Result<(), String> {
     remove(&incoming).map_err(|e| fail(" の隣の古い一時ファイルを消せませんでした", e))?;
     remove(&outgoing).map_err(|e| fail(" の隣の前の版を消せませんでした", e))?;
     if let Err(error) = bring(&new, &incoming) {
-        // 写しかけを残さない。消せなければ次の起動で消す
         let _ = remove(&incoming);
         return Err(fail(" の隣に新しい版を置けませんでした", error));
     }
@@ -115,23 +99,18 @@ pub fn install(staged: &Staged, exe: &Path) -> Result<(), String> {
         return Err(fail(" を退けられませんでした", error));
     }
     if let Err(error) = std::fs::rename(&incoming, &current) {
-        // 元に戻す。戻せなければ、退けた名前（.old）のまま残る
         let _ = std::fs::rename(&outgoing, &current);
         let _ = remove(&incoming);
         return Err(fail(" に新しい版を置けませんでした", error));
     }
-    // 動いている間は消せない OS では、次の起動で消す
     let _ = remove(&outgoing);
-    // 置いてあったフォルダー。消せなければ、次の起動で（版が新しくないので）消える
     let _ = std::fs::remove_dir_all(&staged.dir);
     Ok(())
 }
 
-/// 前の入れ替えで隣に残ったもの（退けた前の版、写しかけ）を消す。起動のときに呼ぶ。
 pub fn clear_leftovers(exe: &Path) {
     for path in [Some(exe), bundle_of(exe)].into_iter().flatten() {
         for suffix in [".old", ".new"] {
-            // 消せなければ、次の起動か、次の入れ替えでもう一度消す
             let _ = remove(&beside(path, suffix));
         }
     }
@@ -164,7 +143,6 @@ mod tests {
 
         install(&staged, &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
-        // 置いてあったものも、退けた前の版も残さない
         assert!(!staged.dir.exists());
         let names: Vec<_> = std::fs::read_dir(&bin)
             .unwrap()
@@ -236,12 +214,10 @@ mod tests {
         std::fs::write(&exe, b"old").unwrap();
         let staged = staged(root.path(), "malakt-mahoz");
         std::fs::write(&staged.payload, b"new").unwrap();
-        // 隣に、消せない形で前の版が残っている（中身のあるフォルダーは、ファイルとしては置き換えられない）
         let moved = root.path().join("elsewhere");
         std::fs::rename(&exe, &moved).unwrap();
         let error = install(&staged, &exe).unwrap_err();
         assert!(error.contains("v0.2.0") && error.contains("malakt-mahoz"));
-        // 写しかけは残さない
         assert!(!root.path().join(".malakt-mahoz.new").exists());
         assert!(!exe.exists());
         assert_eq!(std::fs::read(&moved).unwrap(), b"old");
@@ -253,7 +229,6 @@ mod tests {
         let exe = root.path().join("malakt-mahoz");
         std::fs::write(&exe, b"new").unwrap();
         let staged = staged(root.path(), "malakt-mahoz");
-        // もう 1 つのアプリが入れ替えて、置き場を消したあと
         std::fs::remove_dir_all(&staged.dir).unwrap();
         install(&staged, &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
@@ -273,7 +248,6 @@ mod tests {
         std::fs::write(&exe, b"old").unwrap();
         let staged = staged(root.path(), "malakt-mahoz");
         std::fs::write(&staged.payload, b"new").unwrap();
-        // もう 1 つのアプリが置き場を使っている間は、触らない
         let held = lock(&staged.dir).unwrap().unwrap();
         install(&staged, &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");

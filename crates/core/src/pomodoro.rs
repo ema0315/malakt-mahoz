@@ -1,39 +1,19 @@
-//! ポモドーロタイマー（作業と休憩を交互に測る）と、タスクごとの作業の記録。
-//!
-//! タイマーの状態は設定（[`TIMER_KEY`]）に JSON で置く。アプリの画面、AI bot、MCP の
-//! どこから動かしても同じ状態を読み書きし、アプリを閉じても続きから戻る。
-//! 時刻が来た段は、次に読んだときに進める（[`Timer::advance`]）。作業の段が終わると、
-//! 測った時間をタスクの作業の記録（`work_logs`）に残す。
-//!
-//! 段が終わったら、次の段は止まったまま待つ。「休憩を自動で始める」を選んだときだけ、
-//! 作業のあとの休憩をそのまま始める。休憩のあとの作業は、いつもユーザーが始める。
-//!
-//! 作業の記録は元に戻す相手にしない（タスクを消して元に戻すと、記録も一緒に戻る）。
-
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{new_id, Id};
 use crate::{Error, Result, Store};
 
-/// タイマーの状態を置く設定の名前。
 pub const TIMER_KEY: &str = "pomodoro.timer";
-/// 長さなどの設定を置く設定の名前。
 pub const SETTINGS_KEY: &str = "pomodoro.settings";
-/// 段の長さ（分）の範囲。
 pub const MIN_MINUTES: u32 = 1;
 pub const MAX_MINUTES: u32 = 180;
-/// 長い休憩までの作業の回数の範囲。
 pub const MIN_ROUNDS: u32 = 1;
 pub const MAX_ROUNDS: u32 = 12;
-/// これより短い作業は記録しない（秒）。
 pub const MIN_LOG_SECS: i64 = 60;
-/// 残す作業の記録の数。超えたら古いものから消す。
 pub const MAX_LOGS: i64 = 50_000;
-/// 1 回に進める段の数。アプリを長く閉じていても、溜めて記録しない。
 const MAX_STEPS: usize = 3;
 
-/// 段の種類。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
@@ -58,7 +38,6 @@ impl Phase {
         Phase::ALL.into_iter().find(|p| p.as_str() == text)
     }
 
-    /// 画面に出す名前。
     pub fn label(self) -> &'static str {
         match self {
             Phase::Work => "作業",
@@ -72,16 +51,12 @@ impl Phase {
     }
 }
 
-/// 段を始めたときに、OS で再生中のメディア（音楽や動画）をどうするか。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Media {
-    /// 何もしない。
     #[default]
     None,
-    /// 再生する。
     Play,
-    /// 一時停止する。
     Pause,
 }
 
@@ -109,20 +84,15 @@ impl Media {
     }
 }
 
-/// タイマーの設定。長さは分。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub work: u32,
     pub short_break: u32,
     pub long_break: u32,
-    /// 長い休憩までの作業の回数。
     pub rounds: u32,
-    /// 作業が終わったら、休憩をそのまま始める。
     pub auto_break: bool,
-    /// 作業を始めたとき（一時停止から戻したときも）のメディア。
     pub work_media: Media,
-    /// 休憩を始めたときのメディア。
     pub break_media: Media,
 }
 
@@ -141,7 +111,6 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// 段の長さ（秒）。
     pub fn seconds(&self, phase: Phase) -> i64 {
         let minutes = match phase {
             Phase::Work => self.work,
@@ -167,7 +136,6 @@ impl Settings {
         }
     }
 
-    /// 範囲の外の値があれば、その項目を挙げて断る。
     pub fn validate(&self) -> Result<()> {
         let mut bad = Vec::new();
         for phase in Phase::ALL {
@@ -193,20 +161,15 @@ impl Settings {
     }
 }
 
-/// 作業の記録 1 件。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkLog {
     pub id: Id,
-    /// 作業したタスク。タスクを選ばずに測ったときは `None`。
     pub task_id: Option<Id>,
-    /// 測り始めた時刻と、終えた時刻（UNIX ミリ秒）。
     pub started_at: i64,
     pub ended_at: i64,
-    /// 測った長さ（一時停止していた間は数えない）。
     pub seconds: i64,
 }
 
-/// まだデータベースに書いていない記録。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pending {
     pub task_id: Option<Id>,
@@ -215,28 +178,18 @@ pub struct Pending {
     pub seconds: i64,
 }
 
-/// タイマーの状態。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Timer {
     pub phase: Phase,
-    /// 作業しているタスク。
     pub task_id: Option<Id>,
-    /// 長い休憩のあとから数えた、済んだ作業の数。
     pub done: u32,
-    /// この段の長さ（秒）。
     pub length: i64,
-    /// 動いているなら、動かし始めた時刻（UNIX ミリ秒）。止まっていれば `None`。
     pub since: Option<i64>,
-    /// `since` より前に進んだ分（ミリ秒）。
     pub elapsed: i64,
-    /// この段の作業のうち、もう記録した分（ミリ秒）。
     pub logged: i64,
-    /// まだ記録していない作業を測り始めた時刻（UNIX ミリ秒）。
     pub from: Option<i64>,
-    /// 時刻が来て終わった段の数。画面はこれが増えたら知らせる。
     pub ended: u64,
-    /// 最後に時刻が来て終わった段と、その時刻。
     pub last_ended: Option<Phase>,
     pub ended_at: Option<i64>,
 }
@@ -247,10 +200,8 @@ impl Default for Timer {
     }
 }
 
-/// 今どうなっているか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Run {
-    /// 始める前（段の長さのまま）。
     Ready,
     Running,
     Paused,
@@ -297,18 +248,15 @@ impl Timer {
         self.since.is_some()
     }
 
-    /// この段で進んだ時間（ミリ秒）。段の長さを超えない。
     pub fn elapsed_ms(&self, now: i64) -> i64 {
         let running = self.since.map_or(0, |since| (now - since).max(0));
         (self.elapsed + running).min(self.length * 1000)
     }
 
-    /// 残り時間（ミリ秒）。
     pub fn remaining_ms(&self, now: i64) -> i64 {
         (self.length * 1000 - self.elapsed_ms(now)).max(0)
     }
 
-    /// 進んだ割合（0〜1）。
     pub fn progress(&self, now: i64) -> f32 {
         if self.length <= 0 {
             return 0.;
@@ -316,7 +264,6 @@ impl Timer {
         (self.elapsed_ms(now) as f64 / (self.length * 1000) as f64).clamp(0., 1.) as f32
     }
 
-    /// 時刻が来た段を終わらせて、次の段へ進める。記録する作業を返す。
     pub fn advance(&mut self, settings: &Settings, now: i64) -> Vec<Pending> {
         let mut logs = Vec::new();
         for _ in 0..MAX_STEPS {
@@ -330,7 +277,6 @@ impl Timer {
         logs
     }
 
-    /// 始める。一時停止していたら続きから。
     pub fn start(&mut self, now: i64) {
         if self.since.is_none() {
             self.since = Some(now);
@@ -346,7 +292,6 @@ impl Timer {
         }
     }
 
-    /// 止めて、最初の作業に戻す。測った作業は記録する。
     pub fn stop(&mut self, settings: &Settings, now: i64) -> Vec<Pending> {
         self.pause(now);
         let log = self.take_log(now);
@@ -356,13 +301,11 @@ impl Timer {
         log.into_iter().collect()
     }
 
-    /// 今の段を飛ばして、次の段へ進める。測った作業は記録する。
     pub fn skip(&mut self, settings: &Settings, now: i64) -> Vec<Pending> {
         self.pause(now);
         self.finish(settings, now, false)
     }
 
-    /// 作業するタスクを変える。作業の途中なら、それまでの分を前のタスクに記録する。
     pub fn set_task(&mut self, task_id: Option<Id>, now: i64) -> Vec<Pending> {
         if self.task_id == task_id {
             return Vec::new();
@@ -372,14 +315,12 @@ impl Timer {
         log.into_iter().collect()
     }
 
-    /// 設定が変わったとき。始める前の段は、新しい長さにする。
     pub fn follow(&mut self, settings: &Settings) {
         if self.run() == Run::Ready {
             self.length = settings.seconds(self.phase);
         }
     }
 
-    /// 作業の段の、まだ記録していない分を記録にする。短すぎる分は次へ持ち越す。
     fn take_log(&mut self, now: i64) -> Option<Pending> {
         if self.phase != Phase::Work {
             return None;
@@ -400,11 +341,9 @@ impl Timer {
         })
     }
 
-    /// 今の段を `at` で終わらせて、次の段にする。`timed` は時刻が来て終わったか。
     fn finish(&mut self, settings: &Settings, at: i64, timed: bool) -> Vec<Pending> {
         let mut logs = Vec::new();
         let ended = self.phase;
-        // 終わった時刻までの分で数える
         if let Some(since) = self.since.take() {
             self.elapsed = (self.elapsed + (at - since).max(0)).min(self.length * 1000);
         }
@@ -446,21 +385,15 @@ impl Timer {
     }
 }
 
-/// タイマーへの操作。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
-    /// 始める（一時停止していれば続きから）。`task` があれば、先にタスクを変える
-    /// （`Some(None)` はタスクを選ばない）。
-    Start {
-        task: Option<Option<Id>>,
-    },
+    Start { task: Option<Option<Id>> },
     Pause,
     Stop,
     Skip,
     SetTask(Option<Id>),
 }
 
-/// 何分何秒を「1 時間 5 分」のように書く。1 分に満たなければ「1 分未満」。
 pub fn duration_label(seconds: i64) -> String {
     let minutes = seconds / 60;
     match (minutes / 60, minutes % 60) {
@@ -471,7 +404,6 @@ pub fn duration_label(seconds: i64) -> String {
     }
 }
 
-/// 残り時間を「24:59」（1 時間以上は「1:05:00」）の形で書く。秒は切り上げる。
 pub fn clock_label(ms: i64) -> String {
     let total = (ms.max(0) + 999) / 1000;
     let (h, m, s) = (total / 3600, total / 60 % 60, total % 60);
@@ -482,7 +414,6 @@ pub fn clock_label(ms: i64) -> String {
     }
 }
 
-/// その日（`YYYY-MM-DD`、この PC の時刻）の始まりの UNIX ミリ秒。
 pub fn day_start(date: &str) -> Option<i64> {
     use chrono::{Local, NaiveDate, TimeZone};
     let day = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
@@ -517,7 +448,6 @@ pub(crate) fn insert_log(conn: &rusqlite::Connection, log: &WorkLog) -> Result<(
     Ok(())
 }
 
-/// 取り込む記録を確かめる。
 pub fn clean_log(log: &WorkLog) -> Result<WorkLog> {
     if log.id.is_empty() || log.seconds < 0 || log.ended_at < log.started_at {
         return Err(Error::Invalid("作業の記録が正しくありません".into()));
@@ -526,7 +456,6 @@ pub fn clean_log(log: &WorkLog) -> Result<WorkLog> {
 }
 
 impl Store {
-    /// タイマーの設定。
     pub fn pomodoro_settings(&self) -> Result<Settings> {
         match self.setting(SETTINGS_KEY)? {
             Some(text) => Ok(serde_json::from_str(&text)?),
@@ -534,7 +463,6 @@ impl Store {
         }
     }
 
-    /// タイマーの設定を変える。始める前の段の長さも合わせる。
     pub fn set_pomodoro_settings(&mut self, settings: &Settings) -> Result<Timer> {
         settings.validate()?;
         let mut timer = self.pomodoro_timer()?;
@@ -546,7 +474,6 @@ impl Store {
         Ok(timer)
     }
 
-    /// 保存してあるタイマー（時刻が来た段は進めていない）。
     pub fn pomodoro_timer(&self) -> Result<Timer> {
         match self.setting(TIMER_KEY)? {
             Some(text) => Ok(serde_json::from_str(&text)?),
@@ -554,12 +481,10 @@ impl Store {
         }
     }
 
-    /// 今のタイマー。時刻が来た段を進め、終わった作業を記録する。
     pub fn pomodoro_now(&mut self, now: i64) -> Result<Timer> {
         self.pomodoro_apply(None, now)
     }
 
-    /// タイマーを操作する。先に時刻が来た段を進める。
     pub fn pomodoro(&mut self, op: Op, now: i64) -> Result<Timer> {
         self.pomodoro_apply(Some(op), now)
     }
@@ -568,7 +493,6 @@ impl Store {
         let settings = self.pomodoro_settings()?;
         let before = self.pomodoro_timer()?;
         let mut timer = before.clone();
-        // 消したタスクは選んでいないことにする
         if let Some(id) = timer.task_id.clone() {
             if !self.task_exists(&id)? {
                 timer.task_id = None;
@@ -595,11 +519,9 @@ impl Store {
         if timer == before && logs.is_empty() {
             return Ok(timer);
         }
-        // ここまでの変更は区切り、記録は元に戻す相手にしない
         self.undo_mark()?;
         let tx = self.conn.transaction()?;
         for log in logs {
-            // 測っている間に消したタスクの分は、タスクなしで残す
             let task_id = match log.task_id {
                 Some(id) => {
                     let known: bool = tx.query_row(
@@ -627,7 +549,6 @@ impl Store {
              ORDER BY ended_at DESC, id DESC LIMIT -1 OFFSET ?1)",
             params![MAX_LOGS],
         )?;
-        // 時刻が来て段が終わったら、通知を 1 回作る（どのプロセスが進めても同じ）
         if timer.ended > before.ended {
             let at = timer.ended_at.unwrap_or(now);
             let ended = timer.last_ended.unwrap_or(Phase::Work);
@@ -668,7 +589,6 @@ impl Store {
         }
     }
 
-    /// 作業の記録。新しい順。`task_id` を渡すとそのタスクだけ、`since` 以降（UNIX ミリ秒）に終えたものだけ。
     pub fn work_logs(
         &self,
         task_id: Option<&str>,
@@ -684,7 +604,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// タスクの作業の回数と、合計の秒数。
     pub fn work_total(&self, task_id: &str) -> Result<(usize, i64)> {
         let (count, seconds): (i64, i64) = self.conn.query_row(
             "SELECT COUNT(*), COALESCE(SUM(seconds), 0) FROM work_logs WHERE task_id = ?1",
@@ -694,7 +613,6 @@ impl Store {
         Ok((count as usize, seconds))
     }
 
-    /// `since` 以降（UNIX ミリ秒）に終えた作業の回数と、合計の秒数（タスクなしも含む）。
     pub fn work_total_since(&self, since: i64) -> Result<(usize, i64)> {
         let (count, seconds): (i64, i64) = self.conn.query_row(
             "SELECT COUNT(*), COALESCE(SUM(seconds), 0) FROM work_logs WHERE ended_at >= ?1",
@@ -712,7 +630,6 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// 1 件の記録（テスト用）。
     pub fn work_log(&self, id: &str) -> Result<Option<WorkLog>> {
         Ok(self
             .conn
@@ -785,14 +702,12 @@ mod tests {
         };
         let mut t = Timer::new(&s);
         t.start(0);
-        // 作業 25 分のあと休憩 5 分も過ぎていたら、作業で止まって待つ（作業は自動で始めない）
         let logs = t.advance(&s, 40 * MIN);
         assert_eq!(logs.len(), 1);
         assert_eq!(t.phase, Phase::Work);
         assert_eq!(t.run(), Run::Ready);
         assert_eq!(t.ended, 2);
         assert_eq!(t.done, 1);
-        // 休憩の途中なら、休憩が動いている
         let mut t = Timer::new(&s);
         t.start(0);
         t.advance(&s, 27 * MIN);
@@ -835,7 +750,6 @@ mod tests {
         assert_eq!(logs[0].started_at, 0);
         assert_eq!(t.run(), Run::Ready);
         assert_eq!(t.phase, Phase::Work);
-        // 1 分に満たない作業は記録しない
         t.start(0);
         assert!(t.stop(&s, 30_000).is_empty());
     }
@@ -919,11 +833,9 @@ mod tests {
         assert_eq!(store.work_total(&task.id).unwrap(), (1, 25 * 60));
         let logs = store.work_logs(Some(&task.id), None, 10).unwrap();
         assert_eq!(logs[0].ended_at, 25 * MIN);
-        // ないタスクは選べない
         assert!(store.pomodoro(Op::SetTask(Some("ない".into())), 0).is_err());
         assert_eq!(store.work_total_since(0).unwrap(), (1, 25 * 60));
         assert_eq!(store.work_total_since(26 * MIN).unwrap(), (0, 0));
-        // 測ったことは元に戻す段にならない（戻すのはタスクの作成だけ）
         assert!(store.undo().unwrap());
         assert!(store.task(&task.id).is_err());
         assert!(!store.can_undo());
@@ -945,10 +857,8 @@ mod tests {
         assert_eq!(notices[0].headline(), "作業が終わりました");
         assert_eq!(notices[0].excerpt, "次は休憩 5 分");
         assert_eq!(notices[0].created_at, 25 * MIN);
-        // 飛ばしたときは知らせない
         store.pomodoro(Op::Skip, 28 * MIN).unwrap();
         assert_eq!(store.notices(10).unwrap().len(), 1);
-        // 休憩を自動で始めるなら、始めたことを書く
         let s = Settings {
             auto_break: true,
             ..Settings::default()
@@ -959,7 +869,6 @@ mod tests {
         let notices = store.notices(10).unwrap();
         assert_eq!(notices.len(), 2);
         assert_eq!(notices[0].excerpt, "休憩 5 分を始めました");
-        // まだ OS に出していない
         assert_eq!(store.undelivered_notices().unwrap().len(), 2);
     }
 

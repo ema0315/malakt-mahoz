@@ -1,22 +1,15 @@
-//! ターミナルにドロップしたファイルを、入力の行に入れる文字にする。
-
 use std::path::PathBuf;
 
 use crate::profile::{Kind, Profile};
 
-/// シェルに渡すときの、ファイルの場所の書き方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PathStyle {
-    /// sh・bash・zsh など。空白や記号があれば `'...'` で囲む。
     Posix,
-    /// PowerShell とコマンドプロンプト。空白や記号があれば `"..."` で囲む。
     Windows,
-    /// WSL。Windows の場所を `/mnt/c/...` に読み替えてから、[`PathStyle::Posix`] と同じに囲む。
     Wsl,
 }
 
 impl Profile {
-    /// このシェルでの、ファイルの場所の書き方。`windows` は、アプリが Windows で動いているか。
     pub fn path_style(&self, windows: bool) -> PathStyle {
         match self.kind {
             Kind::Wsl => PathStyle::Wsl,
@@ -26,13 +19,10 @@ impl Profile {
     }
 }
 
-/// Windows の場所を、WSL の中から見た場所に読み替える。
-/// `C:\a\b` は `/mnt/c/a/b`、`\\wsl$\Ubuntu\home\me` は `/home/me`。
 pub fn wsl_path(path: &str) -> String {
     for prefix in [r"\\wsl$\", r"\\wsl.localhost\"] {
         let head = path.get(..prefix.len()).unwrap_or_default();
         if head.eq_ignore_ascii_case(prefix) {
-            // 先頭はディストリビューションの名前
             let inside = path[prefix.len()..]
                 .split_once('\\')
                 .map_or("", |(_, inside)| inside);
@@ -67,8 +57,6 @@ fn windows_quote(path: &str) -> String {
     }
 }
 
-/// ドロップしたファイルを、入力の行に入れる文字にする。
-/// 空白で区切り、続けて打てるように最後にも空白を置く。
 pub fn drop_text(paths: &[PathBuf], style: PathStyle) -> String {
     let mut out = String::new();
     for path in paths {

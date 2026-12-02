@@ -1,11 +1,3 @@
-//! 定時タスクの一覧。未所属（どのワークスペースにも入れない）と、ワークスペースごと。
-//!
-//! 「＋」で「新規定時タスク」を足し、その場でタイトルを書く。行を押すと開き、いつ・AI への指示と、
-//! 作るタスクの項目（タスクの詳細と同じもの: URL・状態・優先度・担当と役・開始日・期限・通知・進捗・
-//! 予想工数・所要時間の基準・ラベル・親タスク・ほかのワークスペース・説明・サブタスク・添付）を
-//! その場で変えられる。タイトル・説明・予想工数・AI への指示は Enter かほかの場所を押すと保存し
-//! （説明と AI への指示は Shift+Enter で改行）、URL・ラベル・サブタスクは Enter で足す。Esc で書きかけを捨てて閉じる。
-
 use crate::press::button;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
@@ -27,18 +19,12 @@ use crate::feel::{self, Lit};
 use crate::render::{app_icon, remove_x};
 use crate::repeat_view::{repeat_menu, Pick};
 
-/// 進捗のメニューに出す値。タスクの詳細と同じ。
 const PERCENTS: [u8; 5] = [0, 25, 50, 75, 100];
-/// 親タスクのメニューに出すタスクの数。
 const MAX_PARENTS: usize = 50;
-/// 期限のメニューに出す、作った日から何日後か。
 const DUE_DAYS: [i64; 6] = [0, 1, 2, 3, 7, 14];
-/// 期限の時刻のメニューに出す時。
 const DUE_HOURS: [u32; 7] = [9, 10, 12, 13, 15, 17, 18];
-/// 開いた行の、項目名の幅。
 const LABEL_WIDTH: Pixels = px(88.);
 
-/// 読めたら値、読めなかったら `problems` に理由を足して `None`。
 fn take<T>(problems: &mut Vec<String>, what: &str, r: malakt_core::Result<T>) -> Option<T> {
     match r {
         Ok(v) => Some(v),
@@ -49,14 +35,12 @@ fn take<T>(problems: &mut Vec<String>, what: &str, r: malakt_core::Result<T>) ->
     }
 }
 
-/// 回の日から何日後かで決める日。
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Offset {
     Start,
     Due,
 }
 
-/// 項目名と値の 1 行。
 fn field(label: &'static str, value: impl IntoElement, cx: &App) -> Div {
     row()
         .gap_2()
@@ -73,7 +57,6 @@ fn field(label: &'static str, value: impl IntoElement, cx: &App) -> Div {
         .child(div().flex_1().min_w_0().flex().child(value))
 }
 
-/// メニューを開く、値を出したボタンの中身。
 fn menu_face(icon: &'static str, text: SharedString, cx: &App) -> Div {
     let muted = cx.theme().muted_foreground;
     row()
@@ -84,7 +67,6 @@ fn menu_face(icon: &'static str, text: SharedString, cx: &App) -> Div {
         .child(app_icon("chevron-down").small().text_color(muted))
 }
 
-/// メニューの 1 行を押したときに、定時タスクを `patch` で変える。
 fn on_patch(
     settings: WeakEntity<AiSettings>,
     id: String,
@@ -92,12 +74,10 @@ fn on_patch(
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     move |_, _, cx| {
         let patch = patch.clone();
-        // 設定を閉じたあとなら、反映する先がない
         let _ = settings.update(cx, |this, cx| this.patch_schedule(&id, patch, cx));
     }
 }
 
-/// 開いた定時タスクの、雛形の説明・URL・ラベル・サブタスクを書く欄。
 pub struct TemplateInputs {
     description: Entity<TextareaState>,
     estimate: Entity<InputState>,
@@ -122,7 +102,6 @@ impl TemplateInputs {
         }
     }
 
-    /// 書いたものを保存する・足すきっかけ。
     pub fn subscribe(
         &self,
         window: &mut Window,
@@ -180,7 +159,6 @@ impl TemplateInputs {
         ]
     }
 
-    /// 開いた定時タスクの値を入れる。足す欄は空にする。
     fn load(&self, s: &Schedule, window: &mut Window, cx: &mut App) {
         let description = s.task.description.clone().unwrap_or_default();
         self.description
@@ -194,7 +172,6 @@ impl TemplateInputs {
     }
 }
 
-/// 雛形の項目を `f` で変えた書き換え。
 fn task_patch(s: &Schedule, f: impl FnOnce(&mut Template)) -> SchedulePatch {
     let mut task = s.task.clone();
     f(&mut task);
@@ -205,7 +182,6 @@ fn task_patch(s: &Schedule, f: impl FnOnce(&mut Template)) -> SchedulePatch {
 }
 
 impl AiSettings {
-    /// 定時タスクの一覧で見る場所を変える。`None` は未所属。
     pub fn show_schedules(&mut self, scope: Option<String>, cx: &mut Context<Self>) {
         if self.schedules_scope != scope {
             self.schedules_scope = scope;
@@ -215,7 +191,6 @@ impl AiSettings {
         cx.notify();
     }
 
-    /// データベースを変える。1 回の操作を、元に戻す 1 つの段にする。失敗は呼んだ側に返す。
     fn try_write_schedules<R>(
         &mut self,
         cx: &mut Context<Self>,
@@ -229,7 +204,6 @@ impl AiSettings {
         })
     }
 
-    /// データベースを変える。失敗したら、一覧の下に理由を出す。
     fn write_schedules<R>(
         &mut self,
         cx: &mut Context<Self>,
@@ -254,7 +228,6 @@ impl AiSettings {
         crate::db::shared(cx).read(cx).store.schedule(id).ok()
     }
 
-    /// 「新規定時タスク」を足して開き、タイトルを全部選んで書けるようにする。
     pub fn add_schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_open_schedule(cx);
         let scope = self.schedules_scope.clone();
@@ -266,7 +239,6 @@ impl AiSettings {
         };
         self.open_schedule_now(&made, window, cx);
         let input = self.schedule_title.clone();
-        // メニューやボタンからフォーカスが戻ったあとに移す
         cx.defer_in(window, move |this, window, cx| {
             if this.schedule_open.is_none() {
                 return;
@@ -289,14 +261,12 @@ impl AiSettings {
         cx.notify();
     }
 
-    /// 開いている定時タスク。
     fn open_schedule(&self, cx: &App) -> Option<Schedule> {
         self.schedule_open
             .as_deref()
             .and_then(|id| self.schedule(id, cx))
     }
 
-    /// 開いている定時タスクの雛形を `f` で変える。保存できたら true。
     fn edit_open_template(
         &mut self,
         cx: &mut Context<Self>,
@@ -311,7 +281,6 @@ impl AiSettings {
             .is_some()
     }
 
-    /// 書いた説明を保存する。空にすると、ワークスペースの設定を使う。
     pub(super) fn save_schedule_description(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.open_schedule(cx) else {
             return;
@@ -330,7 +299,6 @@ impl AiSettings {
         self.edit_open_template(cx, |t| t.description = next);
     }
 
-    /// 書いた URL を足す。空白や改行で区切って、いくつも貼れる。足せなかったときは、書いたまま残す。
     fn add_schedule_urls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.schedule_inputs.url.clone();
         let text = input.read(cx).value().to_string();
@@ -346,7 +314,6 @@ impl AiSettings {
         }
     }
 
-    /// 書いたラベルを足す。ワークスペースの設定を使っていたときは、その中身に足す。
     fn add_schedule_category(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.schedule_inputs.category.clone();
         let text = input.read(cx).value().trim().to_owned();
@@ -376,7 +343,6 @@ impl AiSettings {
         }
     }
 
-    /// 書いたサブタスクを足す。
     fn add_schedule_subtask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.schedule_inputs.subtask.clone();
         let text = input.read(cx).value().trim().to_owned();
@@ -388,7 +354,6 @@ impl AiSettings {
         }
     }
 
-    /// ファイルを選んで、開いている定時タスクに添付する。
     fn attach_schedule_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.schedule_open.clone() else {
             return;
@@ -403,13 +368,11 @@ impl AiSettings {
             let Ok(Ok(Some(paths))) = chosen.await else {
                 return;
             };
-            // 設定を閉じたあとなら、反映する先がない
             let _ = this.update(cx, |this, cx| this.attach_schedule_paths(&id, &paths, cx));
         })
         .detach();
     }
 
-    /// ファイルを定時タスクに添付する。添付できなかったものは、名前を並べて知らせる。
     pub fn attach_schedule_paths(
         &mut self,
         id: &str,
@@ -422,7 +385,6 @@ impl AiSettings {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            // 大きすぎるファイルは、読む前に断る
             let bytes = std::fs::metadata(path)
                 .map_err(malakt_core::Error::from)
                 .and_then(|meta| {
@@ -446,7 +408,6 @@ impl AiSettings {
         cx.notify();
     }
 
-    /// 行を押した。閉じているなら開き、開いているなら保存して閉じる。
     pub fn toggle_schedule(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let same = self.schedule_open.as_deref() == Some(id);
         self.save_open_schedule(cx);
@@ -466,7 +427,6 @@ impl AiSettings {
         self.save_schedule_description(cx);
     }
 
-    /// 書いたタイトルを保存する。空にしたときと変えていないときは、今のタイトルのまま。
     pub(super) fn save_schedule_title(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self
             .schedule_open
@@ -489,7 +449,6 @@ impl AiSettings {
         );
     }
 
-    /// 書いた予想工数を保存する。空にしたら外す。読めないときは、書いたまま理由を出す。
     fn save_schedule_estimate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self
             .schedule_open
@@ -541,7 +500,6 @@ impl AiSettings {
         );
     }
 
-    /// Esc。書きかけのタイトルと AI への指示を捨てて、閉じる。
     pub fn cancel_schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.schedule_open.take() else {
             return;
@@ -571,7 +529,6 @@ impl AiSettings {
         self.write_schedules(cx, |s| s.delete_schedule(&id));
     }
 
-    /// 定時タスクの一覧。`picker` のときは、上に場所（未所属かワークスペース）を選ぶボタンを出す。
     pub fn schedules_editor(&self, picker: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let store = &crate::db::shared(cx).read(cx).store;
@@ -579,7 +536,6 @@ impl AiSettings {
         let loaded = store.workspaces().and_then(|all| {
             let scope = scope.filter(|id| all.iter().any(|w| &w.id == id));
             let list = store.schedules(scope.as_deref())?;
-            // ワークスペースの既定値（担当と期限）。選んでいないときに、何が入るかを出す
             let defaults = store.draft_for(scope.as_deref(), "")?;
             Ok((all, scope, list, store.people()?, defaults))
         });
@@ -629,11 +585,9 @@ impl AiSettings {
                     for (id, name, depth) in choices {
                         let settings = settings.clone();
                         let checked = id == scope;
-                        // サブワークスペースは、深さの分だけ下げて出す
                         let label = format!("{}{name}", "　".repeat(depth));
                         menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
                             move |_, _, cx| {
-                                // 設定を閉じたあとなら、反映する先がない
                                 let _ = settings.update(cx, |this, cx| {
                                     this.save_open_schedule(cx);
                                     this.show_schedules(id.clone(), cx)
@@ -697,13 +651,11 @@ impl AiSettings {
         let open = self.schedule_open.as_deref() == Some(s.id.as_str());
         let id = s.id.clone();
         let group = SharedString::from(format!("schedule-{ix}"));
-        // タイトルのところ。開いているときは、同じ大きさ・位置のまま入力欄になる
         let title = if open {
             div()
                 .flex_1()
                 .min_w_0()
                 .ml(px(-8.))
-                // 右は、隣の選択やボタンとの間を空ける
                 .mr_1()
                 .child(
                     Input::new(&self.schedule_title)
@@ -760,7 +712,6 @@ impl AiSettings {
             .on_click(cx.listener({
                 let id = id.clone();
                 move |this, _: &ClickEvent, window, cx| {
-                    // 開いている間にタイトルの欄を押したときは、書き続ける
                     if this.schedule_open.as_deref() == Some(id.as_str())
                         && this
                             .schedule_title
@@ -774,7 +725,6 @@ impl AiSettings {
                 }
             }))
             .test_support();
-        // 動いているかを文字で出し、メニューで選び直す。スイッチだけでは、色でしか分からない
         let settings = cx.entity().downgrade();
         let enabled = s.enabled;
         let state = button(("schedule-state", ix))
@@ -793,7 +743,6 @@ impl AiSettings {
                         menu =
                             menu.item(PopupMenuItem::new(label).checked(on == enabled).on_click(
                                 move |_, _, cx| {
-                                    // 設定を閉じたあとなら、反映する先がない
                                     let _ = settings.update(cx, |this, cx| {
                                         this.patch_schedule(
                                             &id,
@@ -815,7 +764,6 @@ impl AiSettings {
             .tooltip("削除")
             .ghost()
             .xsmall()
-            // 乗せたときと、開いているときだけ見せる
             .when(!open, |b| {
                 b.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
             })
@@ -839,7 +787,6 @@ impl AiSettings {
             .when(open, |d| {
                 d.child(self.schedule_fields(s, people, defaults, cx))
             })
-            // Esc は、書きかけを捨てて閉じる。設定のウィンドウは閉じない
             .on_action(
                 cx.listener(|this, _: &crate::Dismiss, window, cx| {
                     this.cancel_schedule(window, cx)
@@ -853,7 +800,6 @@ impl AiSettings {
             .into_any_element()
     }
 
-    /// 開いた定時タスクの、いつ・AI への指示と、作るタスクの項目。並びはタスクの詳細と同じ。
     fn schedule_fields(
         &self,
         s: &Schedule,
@@ -866,7 +812,6 @@ impl AiSettings {
         let id = s.id.clone();
         let store = &crate::db::shared(cx).read(cx).store;
         let workspace = s.workspace_id.as_deref();
-        // 読めなかったものは、一覧の下に理由を出し、その欄は空にする
         let mut problems: Vec<String> = Vec::new();
         let workspaces: Vec<Workspace> =
             take(&mut problems, "ワークスペース", store.workspaces()).unwrap_or_default();
@@ -889,7 +834,6 @@ impl AiSettings {
             store.time_basis_standard(),
         )
         .unwrap_or_default();
-        // 親にできるタスク: 同じ場所の、終わっていないタスク
         let scope = match workspace {
             Some(w) => malakt_core::Scope::Workspace(w),
             None => malakt_core::Scope::Unfiled,
@@ -906,14 +850,12 @@ impl AiSettings {
         let parent: Option<Task> = s.task.parent_id.as_deref().and_then(|p| store.task(p).ok());
         let t = s.task.clone();
 
-        // いつ
         let pick: Pick = std::rc::Rc::new({
             let (settings, id) = (settings.clone(), id.clone());
             move |rule: Option<Rule>, cx: &mut App| {
                 let Some(rule) = rule else {
                     return;
                 };
-                // 設定を閉じたあとなら、反映する先がない
                 let _ = settings.update(cx, |this, cx| {
                     this.patch_schedule(
                         &id,
@@ -956,7 +898,6 @@ impl AiSettings {
                 )
             });
 
-        // URL。タスクの詳細と同じチップ
         let mut urls = row().w_full().gap_1p5().flex_wrap().items_center();
         for (ix, url) in t.urls.iter().enumerate() {
             let shown = crate::task_urls::shown(url);
@@ -1013,7 +954,6 @@ impl AiSettings {
             ),
         );
 
-        // 状態
         let status = button("schedule-status")
             .accessibility_label(format!("状態: {}", t.status.label()))
             .outline()
@@ -1041,7 +981,6 @@ impl AiSettings {
                 }
             });
 
-        // 優先度。決めていなければ、ワークスペースの設定
         let ws_priority = Priority::of(defaults.priority).label();
         let shown_priority: SharedString = match t.priority {
             Some(p) => Priority::of(p).label().into(),
@@ -1080,7 +1019,6 @@ impl AiSettings {
                 }
             });
 
-        // 担当。選んでいなければ、ワークスペースの既定値
         let name_of = |pid: &str| people.iter().find(|p| p.id == pid).map(|p| p.name.clone());
         let names = |ids: &[String]| {
             ids.iter()
@@ -1130,7 +1068,6 @@ impl AiSettings {
                     menu
                 }
             });
-        // 担当ごとの役（RACI）。タスクの詳細と同じく、名前の横に出す
         let mut assignees = col().gap_1().child(div().flex().child(assignee_menu));
         for (ix, pid) in s.assignee_ids.iter().enumerate() {
             let Some(name) = name_of(pid) else {
@@ -1153,7 +1090,6 @@ impl AiSettings {
                             } else {
                                 roles.with(role)
                             };
-                            // 役は 1 つ以上
                             let next = if next.is_empty() { roles } else { next };
                             let patch = task_patch(&s, |t| {
                                 t.roles = s
@@ -1165,7 +1101,6 @@ impl AiSettings {
                                         if i == ix {
                                             next
                                         } else if next.contains(Role::A) && !on {
-                                            // A は 1 人だけ。ほかの人の A は外す
                                             let rest = mine.without(Role::A);
                                             if rest.is_empty() {
                                                 Roles::R
@@ -1196,11 +1131,9 @@ impl AiSettings {
             );
         }
 
-        // 開始日・期限。回の日から何日後か
         let start = self.offset_menu(s, Offset::Start, cx);
         let due = self.offset_menu(s, Offset::Due, cx);
 
-        // 通知。期限があるときだけ（タスクの詳細と同じ）
         let has_due = s.due_days.is_some() || defaults.due.is_some();
         let timed = match s.due_days {
             Some(_) => s.due_time.is_some(),
@@ -1273,7 +1206,6 @@ impl AiSettings {
                 })
         });
 
-        // 進捗
         let percent = button("schedule-percent")
             .accessibility_label(format!("進捗: {}%", t.percent))
             .outline()
@@ -1297,7 +1229,6 @@ impl AiSettings {
                 }
             });
 
-        // 予想工数。書いて Enter かほかの場所を押すと保存する
         let estimate_input = div()
             .id("schedule-estimate")
             .w(CONTROL_WIDTH)
@@ -1308,7 +1239,6 @@ impl AiSettings {
             )
             .test_support();
 
-        // 所要時間の基準。決めていなければ、ワークスペース（なければ全体の標準）
         let inherited = workspace
             .and_then(|w| timing::workspace_basis(&workspaces, w))
             .unwrap_or(time_standard);
@@ -1362,7 +1292,6 @@ impl AiSettings {
                 }
             });
 
-        // ラベル。決めていなければ、ワークスペースの設定
         let mut categories = row().w_full().gap_1p5().flex_wrap().items_center();
         match &t.categories {
             None => {
@@ -1441,7 +1370,6 @@ impl AiSettings {
             ),
         );
 
-        // 親タスク
         let shown_parent: SharedString = match (&t.parent_id, &parent) {
             (None, _) => "なし".into(),
             (Some(_), Some(p)) => p.title.clone().into(),
@@ -1483,7 +1411,6 @@ impl AiSettings {
                 }
             });
 
-        // ほかのワークスペース。決めていなければ、ワークスペースの設定
         let ws_name = |wid: &str| {
             workspaces
                 .iter()
@@ -1554,7 +1481,6 @@ impl AiSettings {
                 })
         });
 
-        // 説明。空ならワークスペースの設定
         let description = div()
             .id("schedule-description")
             .flex_1()
@@ -1567,7 +1493,6 @@ impl AiSettings {
             )
             .test_support();
 
-        // サブタスク
         let mut subtasks = col().w_full().gap_1();
         for (ix, title) in t.subtasks.iter().enumerate() {
             let (settings, id) = (settings.clone(), id.clone());
@@ -1615,7 +1540,6 @@ impl AiSettings {
                 .bg(theme.background),
         );
 
-        // 添付
         let mut attachments = col().w_full().gap_1();
         for (ix, f) in files.iter().enumerate() {
             let file_id = f.id.clone();
@@ -1677,7 +1601,6 @@ impl AiSettings {
             .id("schedule-fields")
             .gap_2()
             .rounded(feel::md())
-            // ファイルは、開いている定時タスクのどこに落としても添付になる
             .drag_over::<ExternalPaths>(crate::render::drop_tint)
             .on_drop(cx.listener({
                 let id = s.id.clone();
@@ -1717,11 +1640,9 @@ impl AiSettings {
             .test_support()
     }
 
-    /// 開始日か期限の、回の日から何日後かを選ぶメニュー。
     fn offset_menu(&self, s: &Schedule, which: Offset, cx: &mut Context<Self>) -> AnyElement {
         let settings = cx.entity().downgrade();
         let store = &crate::db::shared(cx).read(cx).store;
-        // 期限は、決めていなければワークスペースの設定
         let ws_due = which == Offset::Due
             && store
                 .draft_for(s.workspace_id.as_deref(), "")
@@ -1825,7 +1746,6 @@ impl AiSettings {
             .into_any_element()
     }
 
-    /// 定時タスク `id` の雛形を `f` で変える。
     fn patch_template(&mut self, id: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Template)) {
         let Some(s) = self.schedule(id, cx) else {
             return;

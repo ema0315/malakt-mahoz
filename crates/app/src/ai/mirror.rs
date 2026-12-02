@@ -1,12 +1,3 @@
-//! bot の会話（[`Session`]）を、別のプロセスのウィンドウに写す。
-//!
-//! 親のプロセスの会話が持ち主で、bot を動かし、シェルのコマンドを走らせる。子のプロセスの会話は
-//! 写しで、届いた項目を画面に出すだけ。写しで呼んだ操作（送る、止める、設定を変える）は、
-//! [`Cmd`] にして持ち主に送り、持ち主の会話で動かす。写しは自分では何も変えない（持ち主から
-//! 届いた中身だけを出す）。
-//!
-//! 会話は名前で指す。いつも開いている会話は [`ROOT`]、ペイン・並列の会話は `ai:<番号>`。
-
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,21 +8,15 @@ use serde_json::Map;
 use super::*;
 use crate::ipc;
 
-/// いつも開いている会話（[`super::shared`]）の名前。
 pub const ROOT: &str = "ai";
-/// ペインや並列の会話の名前の頭。
 const SUB: &str = "ai:";
 
-/// 写しで、持ち主の実行中のものから決まる値。写しは実行を持たないので、持ち主が数えて送る。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Copied {
-    /// シェルでコマンドが動いている（[`Session::command_running`]）。
     pub command_running: bool,
-    /// bot は答え終わり、残りの並列の作業だけを待っている。
     pub agent_waiting: bool,
 }
 
-/// 写しから持ち主に送る操作。名前と引数は [`Session`] の同じ名前の関数のもの。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Cmd {
@@ -239,7 +224,6 @@ pub enum Cmd {
     WaitingToParallel {
         ix: usize,
     },
-    // ---- 画面が書き換える項目 ----
     SetError {
         error: Option<SharedString>,
     },
@@ -277,23 +261,18 @@ pub enum Cmd {
         place: String,
         workspace: Option<String>,
     },
-    // ---- ペインと並列の会話 ----
-    /// `bot` のペインを開く。結果の会話を `key` の名前でも共有する。
     BotGuest {
         bot: String,
         key: String,
     },
-    /// `bot` と話す新しいペインの会話を、`key` の名前で作る。
     NewGuest {
         bot: String,
         key: String,
     },
-    /// 保存してある会話 `chat` をペインで開き、`key` の名前でも共有する。
     GuestChat {
         chat: String,
         key: String,
     },
-    /// 並列の会話 `chat` を別ウィンドウで見られるようにし、`key` の名前でも共有する。
     ThreadSession {
         chat: String,
         key: String,
@@ -306,15 +285,12 @@ pub enum Cmd {
     },
 }
 
-/// ペインの会話の、写しに送る形。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct GuestShown {
-    /// 会話を共有している名前。最初のものが写しの会話を指す。
     keys: Vec<String>,
     views: usize,
 }
 
-/// 並列の会話の、写しに送る形。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct ParallelShown {
     keys: Vec<String>,
@@ -325,18 +301,14 @@ struct ParallelShown {
     delivered: bool,
     started: i64,
     ended: Option<i64>,
-    /// ルーティンの名前（[`Session::running_routines`]）。
     routine: Option<(String, String, Option<String>)>,
     check_in: Option<String>,
-    /// bot に渡したタスクのコメント（タスクの詳細の「答えています」の印に使う）。
     #[serde(default)]
     comment: Option<CommentCall>,
     asked_by: Option<String>,
-    /// 並列の会話に回した、送信待ちだった発言（会話のどの行に出したか。写しの「並列:」の印に使う）。
     queued: Option<Queued>,
 }
 
-/// 裏で動いている会話の、写しに送る形（写しの画面が読むところだけ）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct ConvShown {
     conversation: String,
@@ -350,15 +322,12 @@ struct ConvShown {
     tracking: Vec<String>,
 }
 
-/// シェルの行の全部と、それより前に消した行の数。
 #[derive(Deserialize)]
 struct ShellShown {
     dropped: usize,
     lines: Vec<ShellLine>,
 }
 
-/// シェルに足した行（知らせで送る）。`from` は最初の行の番号、`dropped` は持ち主が消した行の数
-/// （どちらも [`Session::shell_dropped`] と同じ数え方）。
 #[derive(Serialize, Deserialize)]
 struct ShellAdded {
     dropped: usize,
@@ -366,7 +335,6 @@ struct ShellAdded {
     lines: Vec<Value>,
 }
 
-/// 確認の、写しに送る形。答えは持ち主に送る（[`Cmd::Answer`]）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct PendingShown {
     text: SharedString,
@@ -376,7 +344,6 @@ struct PendingShown {
     waited: bool,
 }
 
-/// ChatGPT のサインインの、写しに送る形。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum ChatGptShown {
     Idle,
@@ -384,15 +351,10 @@ enum ChatGptShown {
     SigningOut,
 }
 
-/// 書きかけの返事とシェルの出力。これだけが変わったときは、会話を出している画面だけが描き直す
-/// （[`TextChanged`]）。
 const TEXT_FIELDS: [&str; 2] = ["streaming", "shell"];
 
-/// シェルの出力が伸びたときに送り直す項目。シェルの行は、足した行だけを知らせで送る
-/// （[`send_new_shell`]）。行が多いと、送るたびに全部の行を比べて送り直す重さで画面のスレッドが止まる。
 const GROWING_FIELDS: [&str; 1] = ["streaming"];
 
-/// 項目をそのまま写すもの。
 macro_rules! plain_fields {
     ($m:ident) => {
         $m!(
@@ -488,7 +450,6 @@ macro_rules! plain_fields {
     };
 }
 
-/// 後ろに足していく一覧。変わったところから後ろだけを送る。
 macro_rules! list_fields {
     ($m:ident) => {
         $m!(items, chats, runs)
@@ -503,7 +464,6 @@ macro_rules! names {
 
 const LISTS: &[&str] = list_fields!(names);
 
-/// 項目を JSON にする。できなければ知らせて飛ばす（写しはその項目だけ古いまま）。
 fn put<V: Serialize>(map: &mut Map<String, Value>, name: &str, value: &V) {
     match serde_json::to_value(value) {
         Ok(v) => {
@@ -516,7 +476,6 @@ fn put<V: Serialize>(map: &mut Map<String, Value>, name: &str, value: &V) {
 }
 
 impl Session {
-    /// 写しなら、`cmd` を持ち主に送って `true`。持ち主なら `false`（そのまま自分で動かす）。
     pub(crate) fn ask_owner(&self, cx: &mut App, cmd: impl FnOnce() -> Cmd) -> bool {
         let Some(key) = &self.remote else {
             return false;
@@ -527,25 +486,19 @@ impl Session {
         true
     }
 
-    /// 別のプロセスのウィンドウに出している写しか。
     pub fn is_mirror(&self) -> bool {
         self.remote.is_some()
     }
 
-    /// この会話を共有している名前（持ち主）か、写している名前（写し）。
     pub(crate) fn mirror_key(&self) -> Option<&str> {
         self.remote
             .as_deref()
             .or(self.share_keys.first().map(String::as_str))
     }
 
-    /// シェルの行を JSON にしたもの。前に JSON にした行はそのまま使い、足した行だけを JSON にする
-    /// （出力が続く間、送るたびに全部の行を作り直すと、画面のスレッドが止まる）。できなければ知らせて
-    /// `None`（写しはシェルだけ古いまま）。
     fn shell_values(&self) -> Option<Value> {
         let mut cache = self.shell_json.borrow_mut();
         let (start, lines) = &mut *cache;
-        // 前に JSON にした行のうち、もう消した先頭の行を捨てる
         match self.shell_dropped.checked_sub(*start) {
             Some(gone) if gone <= lines.len() => {
                 lines.drain(..gone);
@@ -569,8 +522,6 @@ impl Session {
         Some(Value::Array(lines.clone()))
     }
 
-    /// 持ち主から届いた、シェルに足した行を入れる（写し）。持ち主が消した行は消し、もうある行は
-    /// 入れない。変われば `true`。
     fn add_shell(&mut self, added: ShellAdded) -> bool {
         let end = self.shell_dropped + self.shell.len();
         if added.from > end {
@@ -609,11 +560,9 @@ impl Session {
         }
     }
 
-    /// ペインの会話・並列の会話を、写しで持つ会話にする。なければ作る。
     fn resolve(keys: &[String], cx: &mut App) -> Option<(Entity<Session>, Vec<EntityId>)> {
         let first = keys.first()?;
         let session = ipc::held::<Session>(first, cx)?;
-        // ほかの名前（写しが頼んだときに付けた名前）で持っている写しも、同じ会話を指す
         let aliases = keys[1..]
             .iter()
             .filter_map(|k| ipc::held::<Session>(k, cx))
@@ -644,8 +593,6 @@ impl ipc::Shared for Session {
         }
         plain_fields!(put_all);
         list_fields!(put_all);
-        // シェルの行は、消した行の数と一緒に全部を送る（写しは入れ替える）。伸びていく間は、足した行
-        // だけを知らせで送る
         if wanted("shell") {
             if let Some(lines) = self.shell_values() {
                 map.insert(
@@ -657,7 +604,6 @@ impl ipc::Shared for Session {
         if only.is_some() {
             return map;
         }
-        // HashMap<Provider, _> は JSON の名前にできないので、組の一覧にする
         let mut models: Vec<(Provider, String)> =
             self.models.iter().map(|(p, m)| (*p, m.clone())).collect();
         models.sort_by_key(|(p, _)| p.as_str().to_owned());
@@ -810,7 +756,6 @@ impl ipc::Shared for Session {
                     tool: p.tool,
                     answer,
                     from_parallel: p.from_parallel,
-                    // 持ち主が答えを待っている間は、待っている印（受け口）を残す
                     _keep: p.waited.then_some(keep),
                 }
             });
@@ -1048,8 +993,6 @@ impl ipc::Shared for Session {
     }
 }
 
-/// 会話を `key` の名前で共有する（持ち主）。書きかけの返事とシェルの出力は notify せずに
-/// 変わるので、その知らせ（[`TextChanged`]）でも送る。
 pub(crate) fn share(session: &Entity<Session>, key: String, cx: &mut App) {
     session.update(cx, |s, _| {
         if !s.share_keys.contains(&key) {
@@ -1064,12 +1007,10 @@ pub(crate) fn share(session: &Entity<Session>, key: String, cx: &mut App) {
     .detach();
 }
 
-/// 前に送ったあとでシェルに足した行を、写しに知らせで送る（持ち主）。JSON にするのも、足した行だけ。
 fn send_new_shell(key: &str, session: &Entity<Session>, cx: &mut App) {
     let s = session.read(cx);
     let end = s.shell_dropped + s.shell.len();
     let from = s.shell_sent.get().clamp(s.shell_dropped, end);
-    // 子がいなければ送らない。あとでつながった子には、全部の行が届く
     if from == end || ipc::child_count(cx) == 0 {
         s.shell_sent.set(end);
         return;
@@ -1098,12 +1039,10 @@ fn send_new_shell(key: &str, session: &Entity<Session>, cx: &mut App) {
     }
 }
 
-/// 子のプロセスが終わったら、そのプロセスのウィンドウとペインを指していたものを外す（持ち主）。
 pub(crate) fn forget_child_windows(session: &Entity<Session>, cx: &mut App) {
     let session = session.downgrade();
     ipc::on_child_gone(
         move |proc, cx| {
-            // アプリを閉じている途中なら、会話はもうない
             let _ = session.update(cx, |s, cx| {
                 if s.chat_window.is_some_and(|w| w.proc == proc) {
                     s.set_chat_window(None, cx);
@@ -1126,21 +1065,17 @@ pub(crate) fn forget_child_windows(session: &Entity<Session>, cx: &mut App) {
     );
 }
 
-/// 写しが付けた名前 `key` でも共有する。もうその名前で共有していれば何もしない。
 fn share_as(session: &Entity<Session>, key: String, cx: &mut App) {
     if !session.read(cx).share_keys.contains(&key) {
         share(session, key, cx);
     }
 }
 
-/// ペインや並列の会話を、作ったときに共有する（持ち主）。
 pub(crate) fn share_sub(session: &Entity<Session>, cx: &mut App) {
     let key = format!("{SUB}{}", session.entity_id().as_u64());
     share(session, key, cx);
 }
 
-/// 子のプロセスで、会話を写しにする。いつも開いている会話は [`ROOT`] の写しになり、ペインや並列の
-/// 会話は届いたときに写しを作る。
 pub fn init_mirror(config: AiConfig, cx: &mut App) {
     let db = crate::db::shared(cx);
     let session = cx.new(|cx| mirror_session(db.clone(), config.clone(), ROOT, cx));
@@ -1168,7 +1103,6 @@ fn mirror_session(
     s
 }
 
-/// 写しで、新しい名前の会話を作る（持ち主に作ってもらう前に、画面に出す）。
 fn new_mirror(cx: &mut App) -> (String, Entity<Session>) {
     let me = ipc::here(cx);
     let n = cx.default_global::<NextMirror>();
@@ -1184,8 +1118,6 @@ struct NextMirror(u64);
 impl Global for NextMirror {}
 
 impl Session {
-    /// 写しで、ペインの会話を開く。持ち主と同じ決め方で、今あるペインの会話か、新しく作る会話の
-    /// 写しを返し、持ち主に同じことを頼む。
     pub(crate) fn mirror_guest(
         &mut self,
         existing: Option<Entity<Session>>,
@@ -1209,8 +1141,6 @@ impl Session {
     }
 }
 
-/// 画面が書き換える項目。写しなら持ち主に送る。同じ値なら何もしない（描くたびに呼ばれても、
-/// 描き直しを繰り返さない）。
 impl Session {
     pub fn set_error(&mut self, error: Option<SharedString>, cx: &mut Context<Self>) {
         if self.error == error {
@@ -1251,7 +1181,6 @@ impl Session {
         }
     }
 
-    /// 並列の会話のウィンドウと、そこで出している会話・開いている会話。
     pub fn set_threads(
         &mut self,
         window: Option<ipc::WinRef>,
@@ -1286,7 +1215,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 並列の会話のウィンドウに出す会話。
     pub fn set_threads_show(&mut self, show: Option<String>, cx: &mut Context<Self>) {
         if self.threads_show == show {
             return;
@@ -1298,7 +1226,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 並列の会話のウィンドウで見ている会話。結果を出し終えても手放さない。
     pub fn set_threads_open(&mut self, open: Option<String>, cx: &mut Context<Self>) {
         if self.threads_open == open {
             return;
@@ -1310,7 +1237,6 @@ impl Session {
         cx.notify();
     }
 
-    /// 別ウィンドウ（`slot`: 0 はチャット、1 はシェル）の位置と大きさ。変わったら `true`。
     pub fn set_window_bounds(
         &mut self,
         slot: usize,
@@ -1356,8 +1282,6 @@ impl Session {
         }
     }
 
-    /// 前に閉じたときに別ウィンドウだったもの（チャット、シェル）。最初のウィンドウで 1 回だけ戻す。
-    /// 戻すのは bot を動かしているプロセスのウィンドウだけ。
     pub fn take_restore(&mut self, _cx: &mut Context<Self>) -> Option<(bool, bool)> {
         if self.is_mirror() {
             return None;
@@ -1365,7 +1289,6 @@ impl Session {
         self.restore.take()
     }
 
-    /// 今いる画面と、そのワークスペース。bot に渡す。
     pub fn set_place(&mut self, place: String, workspace: Option<String>, cx: &mut Context<Self>) {
         if self.place == place && self.workspace == workspace {
             return;

@@ -1,6 +1,3 @@
-//! キーとマウスを、端末に送るバイト列に変える（xterm の形）。
-
-/// 押したキー。`name` は小文字の名前（`enter`、`up`、`f5`、`a` など）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Key<'a> {
     pub name: &'a str,
@@ -9,13 +6,11 @@ pub struct Key<'a> {
     pub shift: bool,
 }
 
-/// 修飾キーの番号（xterm）。何も押していなければ `None`。
 fn modifier(key: &Key) -> Option<u8> {
     let bits = u8::from(key.shift) | u8::from(key.alt) << 1 | u8::from(key.ctrl) << 2;
     (bits != 0).then_some(bits + 1)
 }
 
-/// `ESC [ 1 ; m X` か、修飾なしなら `ESC [ X`（アプリケーションモードなら `ESC O X`）。
 fn letter(key: &Key, last: char, app: bool) -> Vec<u8> {
     match modifier(key) {
         Some(m) => format!("\x1b[1;{m}{last}"),
@@ -25,7 +20,6 @@ fn letter(key: &Key, last: char, app: bool) -> Vec<u8> {
     .into_bytes()
 }
 
-/// `ESC [ n ~` か `ESC [ n ; m ~`。
 fn tilde(key: &Key, number: u8) -> Vec<u8> {
     match modifier(key) {
         Some(m) => format!("\x1b[{number};{m}~"),
@@ -41,11 +35,8 @@ fn with_alt(key: &Key, mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
-/// キーを端末に送るバイト列にする。文字として入力するキー（修飾なしの `a` など）は `None`。
-/// `app_cursor` は、矢印キーをアプリケーションモードで送るかどうか。
 pub fn encode(key: &Key, app_cursor: bool) -> Option<Vec<u8>> {
     let bytes = match key.name {
-        // Shift+Enter は改行として送る（Claude Code などが、送信と区別できる）
         "enter" if key.shift => b"\x1b\r".to_vec(),
         "enter" => with_alt(key, b"\r".to_vec()),
         "tab" if key.shift => b"\x1b[Z".to_vec(),
@@ -105,28 +96,23 @@ pub fn encode(key: &Key, app_cursor: bool) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// マウスのボタン。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
     Left,
     Middle,
     Right,
-    /// ボタンを押さずに動かした。
     None,
     WheelUp,
     WheelDown,
 }
 
-/// マウスの出来事。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Press,
     Release,
-    /// 動かした（ボタンを押したままなら、そのボタン）。
     Move,
 }
 
-/// マウスの報告を作る。`col` と `row` は 0 から。`sgr` でなければ古い形（223 桁まで）。
 pub fn mouse(
     button: Button,
     action: Action,
@@ -166,11 +152,9 @@ pub fn mouse(
     ])
 }
 
-/// 貼り付ける文字列。改行は Enter にそろえ、`bracketed` なら貼り付けの印で囲む。
 pub fn paste(text: &str, bracketed: bool) -> Vec<u8> {
     let text = text.replace("\r\n", "\r").replace('\n', "\r");
     if bracketed {
-        // 貼り付けの終わりの印を、貼る文字列の中から取り除く
         let text = text.replace("\x1b[201~", "").replace('\x1b', "");
         format!("\x1b[200~{text}\x1b[201~").into_bytes()
     } else {
@@ -279,7 +263,6 @@ mod tests {
             mouse(Button::WheelDown, Action::Press, (0, 0), &ctrl, true),
             Some(b"\x1b[<81;1;1M".to_vec())
         );
-        // 古い形
         assert_eq!(
             mouse(Button::Left, Action::Press, (0, 0), &none, false),
             Some(vec![0x1b, b'[', b'M', 32, 33, 33])

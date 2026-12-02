@@ -26,7 +26,7 @@
 ## 書き方
 
 - 主体の操作は 1 か所に書き、どの置き場所もそれを呼ぶ。置き場所ごとに同じ操作を書き直さない
-- bot の会話の画面（`AiPane`）の操作は「置き場所によらない bot の会話の操作」（`crates/app/src/ai_view.rs`）に書く。会話の入れ物が 2 つあること（共有の会話と、ペイン用の会話 `ai::Guest`）はここで吸収し、ほかの関数では区別しない
+- bot の会話の画面（`AiPane`）の操作は `crates/app/src/ai_view.rs` の `AiPane` のメソッドに書く。会話の入れ物が 2 つあること（共有の会話と、ペイン用の会話 `ai::Guest`）は `holds_own_chat` で見分け、ほかの関数では区別しない
 - 置き場所（`PaneMode`）を見てよいのは、`crates/app/tests/places.rs` の `ALLOWED` に理由と一緒に書いた関数だけ。機能の中で `PaneMode` を見る分岐を足すと、そのテストで止まる
 - 新しい置き場所を足したら、置き場所ごとにテストを作るマクロが、その置き場所でも同じ操作を確かめる形にする。別のプロセスのウィンドウ（会話は親の写し）も置き場所の 1 つとして確かめる。bot は `crates/app/tests/bot_state.rs` の `every_place!`、タスクとワークスペースは `crates/app/tests/ui.rs` の `every_task_place!`、ターミナルとブラウザは `crates/app/tests/term.rs`・`browser.rs` の `every_shell_place!`
 - 新しい主体の操作を足したら、そのマクロでテストを書き、[機能台帳](features.md) に書く

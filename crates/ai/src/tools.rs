@@ -1,5 +1,3 @@
-//! AI がタスクを読み書きするためのツール。
-
 use std::path::PathBuf;
 
 use malakt_core::bots::{AiBot, BotPatch};
@@ -15,38 +13,26 @@ use crate::api::{self, Group};
 use crate::shell::Shell;
 use crate::wire::ToolDef;
 
-/// GitHub のリンクの中身を取りに行くツール。実行は画面の側（シェルに出す）。
 pub const GITHUB_FETCH: &str = "github_fetch";
-/// GitHub 以外の Git ホスティングと Subversion のリンクの中身を取りに行くツール。実行は画面の側（シェルに出す）。
 pub const REPO_FETCH: &str = "repo_fetch";
-/// Slack のリンクの中身を取りに行くツール。実行は画面の側（シェルに出す）。
 pub const SLACK_FETCH: &str = "slack_fetch";
-/// シェルでコマンドを実行するツール。実行は画面の側（毎回、確認を出す）。
 pub const RUN_SHELL: &str = "run_shell";
 pub use crate::agent::{ASK_BOT, RUN_AGENT, RUN_AGENTS};
-/// `add_comment` の `session_id` から、アプリが調べた会話を入れる引数。
 pub const AGENT_RUN_ARG: &str = "agent_run";
 
 const LIST_LIMIT: usize = 200;
-/// `get_task` で返す変更履歴の数。
 const CHANGES_LIMIT: usize = 30;
-/// `list_workspaces` で、ワークスペースごとに添える新しいタスク名の数（入れ先を決めるため）。
 const RECENT_TITLES: usize = 8;
 
-/// `get_workspace` で返すタスクとサブワークスペースの数。
 const WORKSPACE_TASKS: usize = 150;
 const WORKSPACE_SUBS: usize = 100;
-/// `get_workspace` の結果の文字数の上限。超える分のタスクは載せず、件数だけを返す。
 pub const WORKSPACE_CHARS: usize = 40_000;
-/// `get_workspace` の一覧に載せる、タスクの説明の文字数。
 const WORKSPACE_DESCRIPTION: usize = 200;
 
-/// ワークスペースごとの、ターミナルを始めるフォルダーの保存先。
 pub fn workspace_dir_key(workspace: &str) -> String {
     format!("term.dir.{workspace}")
 }
 
-/// 設定に書いたフォルダーやファイル。先頭の `~` はホームに読み替える。
 pub fn expand_dir(text: &str) -> PathBuf {
     let text = text.trim();
     let rest = text
@@ -58,10 +44,8 @@ pub fn expand_dir(text: &str) -> PathBuf {
     }
 }
 
-/// RACI の説明。ツールの説明（api/data.tsp）とシステムの指示で同じ文を使う。
 const RACI: &str = "R=実行責任者、A=説明責任者（1 つのタスクに 1 人まで）、C=相談先、I=報告先";
 
-/// AI に見せるツールの一覧。定義は api/data.tsp。
 pub fn definitions() -> Vec<ToolDef> {
     api::definitions(Group::Data)
 }
@@ -70,23 +54,18 @@ fn mark(name: &str, pick: fn(&api::Tool) -> bool) -> bool {
     api::tool(Group::Data, name).is_some_and(pick)
 }
 
-/// 実行の前にユーザーの確認が要るツールか（api/data.tsp の `@confirm`）。
 pub fn needs_confirmation(name: &str) -> bool {
     mark(name, |t| t.confirm)
 }
 
-/// データベースを書き換えるツールか（api/data.tsp の `@writes`）。1 回の呼び出しを、元に戻す 1 つの段にする。
 pub fn writes(name: &str) -> bool {
     mark(name, |t| t.writes)
 }
 
-/// アプリの中の AI にだけ渡すツールか（api/data.tsp の `@inAppOnly`）。MCP とコマンドには出さない。
 pub fn in_app_only(name: &str) -> bool {
     mark(name, |t| t.in_app_only)
 }
 
-/// `add_comment` に添える、エージェントの CLI の会話。`session_id` から、アプリが `agent_run` に
-/// 会話の中身（CLI・シェル・フォルダー）を入れて渡す。
 fn agent_run_arg(args: &Value) -> Result<Option<malakt_core::AgentRun>, String> {
     match args.get(AGENT_RUN_ARG) {
         Some(run) => serde_json::from_value(run.clone())
@@ -99,7 +78,6 @@ fn agent_run_arg(args: &Value) -> Result<Option<malakt_core::AgentRun>, String> 
     }
 }
 
-/// 予想工数の引数。null か空で `Some(None)`、なければ `None`。
 fn estimate_arg(
     args: &Value,
     key: &str,
@@ -117,7 +95,6 @@ fn estimate_arg(
     }
 }
 
-/// 所要時間の基準の引数。null で `Some(None)`、なければ `None`。
 fn basis_arg(
     args: &Value,
     key: &str,
@@ -144,7 +121,6 @@ fn basis_json(basis: Option<malakt_core::timing::Basis>) -> Value {
     }
 }
 
-/// タスクの所要時間（基準と、数えた区間）。
 fn time_json(store: &Store, task: &Task) -> Result<Value, String> {
     use malakt_core::timing;
     let core = |e: malakt_core::Error| e.to_string();
@@ -184,7 +160,6 @@ fn time_json(store: &Store, task: &Task) -> Result<Value, String> {
     }))
 }
 
-/// 統計（`get_time_stats`）。
 fn stats_json(stats: &malakt_core::timing::Stats) -> Value {
     let text = |ms: Option<i64>| ms.map(malakt_core::estimate::elapsed_label);
     json!({
@@ -205,7 +180,6 @@ fn stats_json(stats: &malakt_core::timing::Stats) -> Value {
     })
 }
 
-/// 確認に出す文。`shell` は、[`RUN_SHELL`] のコマンドが動くシェル。
 pub fn confirmation_text(store: &Store, name: &str, args: &Value, shell: &Shell) -> String {
     match name {
         "delete_task" => {
@@ -302,15 +276,12 @@ pub fn confirmation_text(store: &Store, name: &str, args: &Value, shell: &Shell)
                 lines.push_str("\n結果は、それぞれのタスクのコメントに書きます。");
                 lines
             }
-            // 読めない引数は、実行で同じ理由の失敗になる
             Err(_) => "いくつかの作業を、エージェントに並列で頼みます。".to_owned(),
         },
         other => format!("{other} を実行します。"),
     }
 }
 
-/// `import_tasks` の取り込む中身を読む（ファイルか、Slack CLI）。Slack は待つので、
-/// 画面のスレッドでは呼ばずに、先に読んで [`import_json`] に渡す。
 pub fn read_import(args: &Value) -> Result<malakt_core::intake::Batch, String> {
     match required(args, "source")? {
         "file" => {
@@ -327,8 +298,6 @@ pub fn read_import(args: &Value) -> Result<malakt_core::intake::Batch, String> {
     }
 }
 
-/// 読んだ中身を取り込む。`workspace_id` がなければ、取り込み元の名前で新しいワークスペースを作る。
-/// 取り込めなければ、作ったワークスペースも消す。
 pub fn import_json(
     store: &mut Store,
     args: &Value,
@@ -389,14 +358,12 @@ fn parse_priority(v: &str) -> Result<u8, String> {
     .value())
 }
 
-/// 文字列の配列。
 fn strings(v: &Value, key: &str) -> Result<Vec<String>, String> {
     v.as_array()
         .and_then(|a| a.iter().map(|s| s.as_str().map(str::to_owned)).collect())
         .ok_or_else(|| format!("{key} が正しくありません: {v}"))
 }
 
-/// 先頭の `max` 文字。長ければ「…」を付ける。
 fn short(text: &str, max: usize) -> String {
     let line = text.lines().next().unwrap_or_default();
     let cut: String = line.chars().take(max).collect();
@@ -466,7 +433,6 @@ fn artifact_kind(args: &Value) -> Result<Option<malakt_core::artifact::Kind>, St
     }
 }
 
-/// `edits` を上から順に当てた中身。当てはまらないものがあれば、どれかを書いたエラー。
 fn edited_artifact(body: &str, edits: &Value) -> Result<String, String> {
     let edits = edits
         .as_array()
@@ -513,13 +479,11 @@ fn bot_json(b: &AiBot, main: &str) -> Value {
     })
 }
 
-/// bot を、メインの bot かどうかを付けて返す。
 fn shown_bot(store: &Store, bot: &AiBot) -> Result<Value, String> {
     let main = store.main_ai_bot().map_err(|e| e.to_string())?.id;
     Ok(bot_json(bot, &main))
 }
 
-/// bot の書き換え。渡された項目だけを持つ。
 fn bot_patch(args: &Value) -> BotPatch {
     BotPatch {
         name: optional(args, "name").map(str::to_owned),
@@ -530,7 +494,6 @@ fn bot_patch(args: &Value) -> BotPatch {
     }
 }
 
-/// ルールの書き換え。渡された項目だけを持つ。
 fn rule_patch(args: &Value) -> Result<RulePatch, String> {
     let apply = match optional(args, "apply") {
         None => None,
@@ -565,7 +528,6 @@ fn comment_json(c: &Comment) -> Value {
     })
 }
 
-/// 渡された項目だけを下書きに書き込む。
 fn apply_fields(draft: &mut TaskDraft, args: &Value) -> Result<(), String> {
     if let Some(v) = optional(args, "title") {
         draft.title = v.to_owned();
@@ -579,8 +541,6 @@ fn apply_fields(draft: &mut TaskDraft, args: &Value) -> Result<(), String> {
     if let Some(v) = optional(args, "priority") {
         draft.priority = parse_priority(v)?;
     }
-    // 日付と親は、null か空の文字列で「なし」にできる
-    // 日付は「2026-12-01T18:00」や「明日 14時」のような書き方も読む
     let now = malakt_core::view::now();
     for (key, slot) in [
         ("start", &mut draft.start),
@@ -622,12 +582,10 @@ fn apply_fields(draft: &mut TaskDraft, args: &Value) -> Result<(), String> {
     edit_urls(&mut draft.urls, args)
 }
 
-/// `urls`（置き換え）・`add_urls`・`remove_urls` を URL の並びに当てる。
 fn edit_urls(urls: &mut Vec<String>, args: &Value) -> Result<(), String> {
     if let Some(v) = args.get("urls") {
         *urls = strings(v, "urls")?;
     }
-    // URL は書いた形（https:// を省いたものなど）でも、保存した形と同じものとして扱う
     let same = |a: &str, b: &str| {
         let clean = |u: &str| malakt_core::weblink::clean(u).unwrap_or_else(|| u.trim().to_owned());
         clean(a) == clean(b)
@@ -654,21 +612,16 @@ fn edit_urls(urls: &mut Vec<String>, args: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// 担当者を ID か名前で探した結果。
 enum Who {
-    /// 登録されている担当者。`share` なら、このワークスペースでも選べるようにする。
     Known { id: String, share: bool },
-    /// 登録されていない名前。
     New(String),
 }
 
-/// そのワークスペース（いちばん上の親）で選べる担当者か。どこにも入っていないタスクでは、誰でも選べる。
 fn usable(person: &Person, root: Option<&str>) -> bool {
     person.workspace_ids.is_empty()
         || root.is_none_or(|r| person.workspace_ids.iter().any(|w| w == r))
 }
 
-/// 担当者を ID か名前で探す。同じ名前の人が何人もいて決められなければ、失敗にする。
 fn find_person(people: &[Person], key: &str, root: Option<&str>) -> Result<Who, String> {
     let key = key.trim();
     if key.is_empty() {
@@ -700,7 +653,6 @@ fn find_person(people: &[Person], key: &str, root: Option<&str>) -> Result<Who, 
     }
 }
 
-/// 探した担当者を使える形にする。登録されていない名前はここで登録する。
 fn settle_person(store: &mut Store, who: Who, workspace: Option<&str>) -> Result<String, String> {
     let core = |e: malakt_core::Error| e.to_string();
     match (who, workspace) {
@@ -714,7 +666,6 @@ fn settle_person(store: &mut Store, who: Who, workspace: Option<&str>) -> Result
     }
 }
 
-/// `["R", "C"]` の形を読む。
 fn parse_roles(v: &Value) -> Result<Roles, String> {
     let bad = || format!("roles が正しくありません: {v}");
     let list = v.as_array().ok_or_else(bad)?;
@@ -733,10 +684,8 @@ fn role_codes(roles: Roles) -> Vec<&'static str> {
     roles.iter().map(Role::code).collect()
 }
 
-/// 担当者と役の並び。役が `None` の人は、もう担当なら今の役のまま、新しい人は R。
 type Plan = Vec<(Who, Option<Roles>)>;
 
-/// `assignees` を読んで、確かめる。何も書き込まない。
 fn plan_assignees(store: &Store, args: &Value, root: Option<&str>) -> Result<Option<Plan>, String> {
     let Some(v) = args.get("assignees") else {
         return Ok(None);
@@ -783,7 +732,6 @@ fn plan_assignees(store: &Store, args: &Value, root: Option<&str>) -> Result<Opt
     Ok(Some(plan))
 }
 
-/// 確かめた `assignees` を書き込む。担当者の並びを決めてから、役を付ける。
 fn apply_assignees(store: &mut Store, task: Task, plan: Plan) -> Result<Task, String> {
     let core = |e: malakt_core::Error| e.to_string();
     let workspace = task.workspace_id.clone();
@@ -794,11 +742,9 @@ fn apply_assignees(store: &mut Store, task: Task, plan: Plan) -> Result<Task, St
     let mut draft = TaskDraft::from(&task);
     draft.assignee_ids = people.iter().map(|(id, _)| id.clone()).collect();
     let mut task = store.update_task(&task.id, &draft).map_err(core)?;
-    // 同期しているタスクでは、役を変えずに担当だけを決める
     if store.synced_with(&task).map_err(core)?.is_some() {
         return Ok(task);
     }
-    // A を付ける人を最後にする（ほかの人に付け直した役で A が外れないように）
     people.sort_by_key(|(_, r)| r.is_some_and(|r| r.contains(Role::A)));
     for (id, roles) in people {
         if let Some(roles) = roles.filter(|r| task.roles_of(&id) != Some(*r)) {
@@ -819,7 +765,6 @@ fn priority_name(value: u8) -> &'static str {
     }
 }
 
-/// 作った人・変えた人の名前。同期で入ってきたものは「CalDAV（ホスト名）」のようにサービスを付ける。
 fn actor_label(actor: &malakt_core::Actor) -> String {
     use malakt_core::Actor;
     match actor {
@@ -863,7 +808,6 @@ fn task_json(task: &Task) -> Value {
     })
 }
 
-/// 文字数で切る。切ったときは末尾に … を付ける。
 fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         text.to_owned()
@@ -874,8 +818,6 @@ fn clip(text: &str, max: usize) -> String {
     }
 }
 
-/// コメント 1 つと、その所属のタスク（題・状態・ワークスペース）と書いた人。AI bot に添えたコメントに使う。
-/// 返信なら、スレッドの最初のコメントも付ける。
 pub fn comment_context(store: &Store, id: &str) -> Result<Value, String> {
     let core = |e: malakt_core::Error| e.to_string();
     let comment = store.comment(id).map_err(core)?;
@@ -902,7 +844,6 @@ pub fn comment_context(store: &Store, id: &str) -> Result<Value, String> {
         "workspace": workspace,
     });
     if let Some(root) = comment.reply_to.as_deref() {
-        // スレッドの最初のコメントが消えていても、添えたコメントは読める
         if let Ok(root) = store.comment(root) {
             let mut root_json = comment_json(&root);
             root_json["author"] = json!(name_of(&root));
@@ -912,13 +853,10 @@ pub fn comment_context(store: &Store, id: &str) -> Result<Value, String> {
     Ok(out)
 }
 
-/// ワークスペース 1 つの中身（`get_workspace`）。AI bot に添えたワークスペースにも使う。
-/// タスクは `WORKSPACE_TASKS` 件と `WORKSPACE_CHARS` 文字までにして、残りは件数だけを返す。
 pub fn workspace_context(store: &Store, id: &str, include_done: bool) -> Result<Value, String> {
     let core = |e: malakt_core::Error| e.to_string();
     let path = store.workspace_path(id).map_err(core)?;
     let all = store.workspaces().map_err(core)?;
-    // サブワークスペースは、左のメニューと同じ並び（親のすぐ後ろに子）
     let mut children: std::collections::HashMap<&str, Vec<&Workspace>> = Default::default();
     for w in &all {
         if let Some(parent) = w.parent_id.as_deref() {
@@ -938,7 +876,6 @@ pub fn workspace_context(store: &Store, id: &str, include_done: bool) -> Result<
         .copied()
         .collect();
     while let Some(w) = stack.pop() {
-        // 壊れたデータで輪になっていても止まる
         if !seen.insert(&w.id) {
             continue;
         }
@@ -999,7 +936,6 @@ pub fn workspace_context(store: &Store, id: &str, include_done: bool) -> Result<
         "tasks_shown": 0,
         "tasks": [],
     });
-    // 文字数に収まるだけのタスクを載せる
     let mut budget = WORKSPACE_CHARS.saturating_sub(out.to_string().chars().count() + 200);
     let mut rows = Vec::new();
     for task in picked.iter().take(WORKSPACE_TASKS) {
@@ -1024,8 +960,6 @@ pub fn workspace_context(store: &Store, id: &str, include_done: bool) -> Result<
     Ok(out)
 }
 
-/// 一覧では、説明を省いて短くする。
-/// ほかの人の完了を知らせるかの設定。担当者とワークスペースは名前も添える。
 fn done_notices_json(store: &Store) -> Result<Value, String> {
     let core = |e: malakt_core::Error| e.to_string();
     let notices = store.done_notices().map_err(core)?;
@@ -1047,7 +981,6 @@ fn done_notices_json(store: &Store) -> Result<Value, String> {
     Ok(out)
 }
 
-/// 設定の「タスク」「ワークスペース」のページの値（get_task_preferences）。
 fn task_prefs_json(store: &Store) -> Result<Value, String> {
     let core = |e: malakt_core::Error| e.to_string();
     let task = store.task_prefs().map_err(core)?;
@@ -1068,7 +1001,6 @@ fn task_prefs_json(store: &Store) -> Result<Value, String> {
     }))
 }
 
-/// 期限をいつ知らせるか。`task_id` があれば、そのタスクの上書きも。
 fn due_alerts_json(store: &Store, task_id: Option<&str>) -> Result<Value, String> {
     use malakt_core::alert;
     let core = |e: malakt_core::Error| e.to_string();
@@ -1107,8 +1039,6 @@ fn due_alerts_json(store: &Store, task_id: Option<&str>) -> Result<Value, String
     Ok(out)
 }
 
-/// タスクの繰り返し。なければ null。
-/// 繰り返しの決まり（`set_repeat` の repeat、定時タスクの schedule）を読む。`from` を省いたら `default_from`。
 fn parse_rule(
     v: &Value,
     key: &str,
@@ -1187,7 +1117,6 @@ fn routine_json(store: &Store, r: &malakt_core::routine::Routine) -> Result<Valu
     }))
 }
 
-/// `create_routine` / `update_routine` の引数を読む。`from` は schedule.from を省いたときの起点。
 fn routine_patch(args: &Value, from: &str) -> Result<malakt_core::routine::RoutinePatch, String> {
     let rule = match args.get("schedule") {
         None | Some(Value::Null) => None,
@@ -1257,7 +1186,6 @@ fn schedule_json(store: &Store, s: &malakt_core::schedule::Schedule) -> Result<V
     }))
 }
 
-/// null なら `Some(None)`、文字列なら `Some(Some(…))`、なければ `None`。
 fn nullable_string(args: &Value, key: &str) -> Result<Option<Option<String>>, String> {
     match args.get(key) {
         None => Ok(None),
@@ -1267,7 +1195,6 @@ fn nullable_string(args: &Value, key: &str) -> Result<Option<Option<String>>, St
     }
 }
 
-/// null なら `Some(None)`、整数なら `Some(Some(…))`、なければ `None`。
 fn nullable_days(args: &Value, key: &str) -> Result<Option<Option<i64>>, String> {
     match args.get(key) {
         None => Ok(None),
@@ -1280,13 +1207,11 @@ fn nullable_days(args: &Value, key: &str) -> Result<Option<Option<i64>>, String>
     }
 }
 
-/// 時刻（HH:MM）。null か空で「なし」。
 fn nullable_time(args: &Value, key: &str) -> Result<Option<Option<String>>, String> {
     Ok(nullable_string(args, key)?
         .map(|t| t.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty())))
 }
 
-/// 雛形の、作るタスクの項目のうち、渡されたものだけを `t` に重ねる。何か渡されていれば true。
 fn apply_template(t: &mut malakt_core::schedule::Template, args: &Value) -> Result<bool, String> {
     const KEYS: &[&str] = &[
         "description",
@@ -1391,9 +1316,6 @@ fn apply_template(t: &mut malakt_core::schedule::Template, args: &Value) -> Resu
     Ok(true)
 }
 
-/// 定時タスクの書き換え。渡された項目だけを持つ。`from` は決まりの起点を省いたときの日。
-/// `old` は今の定時タスク（足すときは `None`）、`root` は入れるワークスペースのいちばん上。
-/// 担当者の登録はしない（名前だけの人は `Plan` に残す）。
 fn schedule_patch(
     store: &Store,
     args: &Value,
@@ -1432,7 +1354,6 @@ fn schedule_patch(
     ))
 }
 
-/// `assignees` で決めた担当者を登録し、担当と役を `patch` に入れる。
 fn settle_schedule_assignees(
     store: &mut Store,
     patch: &mut malakt_core::schedule::SchedulePatch,
@@ -1477,7 +1398,6 @@ fn repeat_json(store: &Store, task_id: &str) -> Result<Value, String> {
     }))
 }
 
-/// ポモドーロの状態と設定。時刻が来た段は進めてから返す。
 fn pomodoro_json(store: &mut Store) -> Result<Value, String> {
     use malakt_core::pomodoro;
     let core = |e: malakt_core::Error| e.to_string();
@@ -1514,8 +1434,6 @@ fn pomodoro_json(store: &mut Store) -> Result<Value, String> {
     }))
 }
 
-/// タイマーの状態。時刻が来たカウントダウンは止めてから返す。
-/// 引数の表示テーマ（face）。渡していなければ `None`、そのウィンドウで選べない名前はエラー。
 fn face_arg(
     args: &Value,
     owner: malakt_core::face::Owner,
@@ -1563,7 +1481,6 @@ fn task_row(task: &Task) -> Value {
     row
 }
 
-/// 添付するファイルを読む。名前と中身。
 fn read_upload(path: &str) -> Result<(String, Vec<u8>), String> {
     let path = expand_dir(path);
     let meta = std::fs::metadata(&path)
@@ -1588,9 +1505,6 @@ fn read_upload(path: &str) -> Result<(String, Vec<u8>), String> {
     Ok((name, bytes))
 }
 
-/// データベースに対するツールを実行する。返すのは AI に渡す文字列。
-///
-/// `author_id` は、コメントの書き手にする担当者（自分）。
 pub fn execute(
     store: &mut Store,
     author_id: Option<&str>,
@@ -1663,7 +1577,6 @@ pub fn execute(
                 .iter()
                 .map(|a| json!({"id": a.id, "name": a.name, "size": a.size}))
                 .collect();
-            // 変更履歴は新しいものから
             let changes = store.changes(id).map_err(core)?;
             task["changes"] = changes
                 .iter()
@@ -1734,7 +1647,6 @@ pub fn execute(
             let people = store.people().map_err(core)?;
             let who = find_person(&people, required(args, "person")?, root.as_deref())?;
             if roles.is_empty() {
-                // 担当から外す。登録されていない人や担当でない人は、もう外れている
                 if let Who::Known { id, .. } = who {
                     if task.roles_of(&id).is_some() {
                         let mut draft = TaskDraft::from(&task);
@@ -1754,7 +1666,6 @@ pub fn execute(
                     draft.assignee_ids.push(id.clone());
                     task = store.update_task(&task.id, &draft).map_err(core)?;
                 }
-                // 同期しているタスクでは、役を変えずに担当に加えるだけにする
                 if store.synced_with(&task).map_err(core)?.is_some() {
                     let mut out = task_json(&task);
                     out["synced_with"] = json!(store.synced_with(&task).map_err(core)?);
@@ -1779,7 +1690,6 @@ pub fn execute(
                 }
             };
             let key = required(args, "person")?;
-            // 探すのはこのタスクの担当者だけ（担当でない人は、完了にできない）
             let assignees: Vec<Person> = store
                 .people()
                 .map_err(core)?
@@ -1844,7 +1754,6 @@ pub fn execute(
             if name == Some("") {
                 return Err("name が空です".into());
             }
-            // 移す先を先に確かめて、名前だけ変わることがないようにする
             let parent = match args.get("parent_id") {
                 None => None,
                 Some(Value::Null) => Some(None),
@@ -1897,7 +1806,6 @@ pub fn execute(
                 None => None,
                 Some(v) => Some(strings(v, "workspace_ids")?),
             };
-            // 先に確かめて、名前だけ変わることがないようにする
             if let Some(ids) = &workspaces {
                 if person.is_self && !ids.is_empty() {
                     return Err("「自分」は、すべてのワークスペースで使います".into());
@@ -1935,7 +1843,6 @@ pub fn execute(
                 }
             };
             let (pinned, resolved) = (flag("pinned")?, flag("resolved")?);
-            // 先に確かめて、一部だけ変わることがないようにする
             if body.is_some_and(|b| b.trim().is_empty()) {
                 return Err("body が空です".into());
             }
@@ -2012,7 +1919,6 @@ pub fn execute(
         "list_categories" => match optional(args, "workspace_id") {
             Some("unfiled") => json!(store.categories(Scope::Unfiled).map_err(core)?),
             Some(id) if !id.is_empty() => json!(store.categories(id).map_err(core)?),
-            // ラベルはワークスペースごとなので、まとめずにワークスペースごとに返す
             _ => {
                 let mut rows = Vec::new();
                 for ws in store.workspaces().map_err(core)? {
@@ -2208,7 +2114,6 @@ pub fn execute(
                 }
                 _ => None,
             };
-            // 長さを渡したら、ストップウォッチのままでもカウントダウンにする（mode を渡したらそれに従う）
             let mode = mode.or(seconds.map(|_| Mode::Countdown));
             let face = face_arg(args, malakt_core::face::Owner::Timer)?;
             let mut ops = Vec::new();
@@ -2278,12 +2183,10 @@ pub fn execute(
             let task = store.task(id).map_err(core)?;
             let old = store.repeat(id).map_err(core)?;
             let now = malakt_core::view::now();
-            // 先に全部の値を確かめ、1 つでも正しくなければ何も変えない
             let rule = match args.get("repeat") {
                 None => None,
                 Some(Value::Null) => Some(None),
                 Some(v) => {
-                    // 変えるときは、今の起点のまま
                     let from = old
                         .as_ref()
                         .map_or_else(|| repeat::anchor(&task, &now), |r| r.rule.from.clone());
@@ -2354,7 +2257,6 @@ pub fn execute(
                 Some(w) => Some(store.workspace_root(w).map_err(core)?),
                 None => None,
             };
-            // 先に全部の値を確かめ、1 つでも正しくなければ何も作らない
             let (mut patch, plan) = schedule_patch(
                 store,
                 args,
@@ -2424,7 +2326,6 @@ pub fn execute(
             match result {
                 Ok(s) => schedule_json(store, &s)?,
                 Err(e) => {
-                    // 半分だけの定時タスクを残さない
                     store.delete_schedule(&made.id).map_err(core)?;
                     return Err(e);
                 }
@@ -2445,7 +2346,6 @@ pub fn execute(
                     .assignee_ids
                     .as_ref()
                     .map_or(old.assignee_ids.len(), Vec::len);
-                // 担当者を登録する前に、ほかの項目を確かめる
                 malakt_core::schedule::clean_template(task, count).map_err(core)?;
                 if let Some(parent) = &task.parent_id {
                     store.task(parent).map_err(core)?;
@@ -2520,7 +2420,6 @@ pub fn execute(
             let made = store
                 .create_routine(workspace, bot, name, patch.rule.as_ref(), &now)
                 .map_err(core)?;
-            // 残りの項目が正しくなければ、足したものを消して何も残さない
             let rest = malakt_core::routine::RoutinePatch {
                 name: None,
                 bot_id: None,
@@ -2569,7 +2468,6 @@ pub fn execute(
                     Some(v) => Err(format!("{key} は true か false です: {v}")),
                 }
             };
-            // 先に全部の値を読んで確かめ、1 つでも正しくなければ何も変えない
             let mut task: Vec<TaskPref> = Vec::new();
             if let Some(v) = text("status")? {
                 let status = Status::parse(v)
@@ -2741,7 +2639,6 @@ pub fn execute(
             if timed.is_none() && date.is_none() && hour.is_none() {
                 return Err("timed_minutes・date_days・hour のどれかを渡してください".into());
             }
-            // 先に全部の値を確かめ、1 つでも正しくなければ何も変えない
             for values in [&timed, &date].into_iter().flatten().flatten() {
                 if values.len() > malakt_core::alert::MAX_ALERTS {
                     return Err(format!(
@@ -2857,7 +2754,6 @@ pub fn execute(
                     patch.body.as_deref().unwrap_or_default(),
                 )
                 .map_err(core)?;
-            // 有効・無効と使う場面は、足したあとに変える
             let rule = store
                 .update_ai_rule(
                     &rule.id,
@@ -3018,22 +2914,19 @@ pub fn execute(
             });
             let date_of = |key: &str| optional(args, key).map(|d| when::resolve(d, &now, None));
             match optional(args, "due") {
-                None => {
-                    // 決め方はそのままで、日数か日付だけを変える
-                    match &mut defaults.due {
-                        DueRule::Relative { days: d } => {
-                            if let Some(days) = days {
-                                *d = days?;
-                            }
+                None => match &mut defaults.due {
+                    DueRule::Relative { days: d } => {
+                        if let Some(days) = days {
+                            *d = days?;
                         }
-                        DueRule::Fixed { date } => {
-                            if let Some(d) = date_of("due_date") {
-                                *date = d;
-                            }
-                        }
-                        DueRule::None => {}
                     }
-                }
+                    DueRule::Fixed { date } => {
+                        if let Some(d) = date_of("due_date") {
+                            *date = d;
+                        }
+                    }
+                    DueRule::None => {}
+                },
                 Some("none") => defaults.due = DueRule::None,
                 Some("relative") => {
                     defaults.due = DueRule::Relative {
@@ -3061,7 +2954,6 @@ pub fn execute(
                     return Err(format!("フォルダーが見つかりません: {dir}"));
                 }
             }
-            // 先に全部を確かめて、一部だけ保存されることがないようにする
             malakt_core::defaults::clean(&defaults).map_err(core)?;
             if let Some(Some(d)) = &date {
                 if !malakt_core::is_valid_date(d) {
@@ -3091,7 +2983,6 @@ pub fn execute(
     Ok(value.to_string())
 }
 
-/// 長い文の、最初の行の頭。ツールの行に出す。
 pub fn head_line(text: &str) -> String {
     let line = text.lines().next().unwrap_or_default();
     let head: String = line.chars().take(60).collect();
@@ -3103,7 +2994,6 @@ pub fn head_line(text: &str) -> String {
     format!("{head}{more}")
 }
 
-/// 画面に出す、ツールの呼び出しの短い説明。
 pub fn summary(name: &str, args: &Value) -> String {
     let arg = |key: &str| optional(args, key).unwrap_or_default().to_owned();
     match name {
@@ -3239,7 +3129,6 @@ pub fn summary(name: &str, args: &Value) -> String {
         RUN_AGENT => {
             let agent = arg("agent");
             let name = crate::agent::Cli::from_key(&agent).map_or(agent.as_str(), |c| c.label());
-            // 頼む文は長いので、最初の行の頭だけを出す
             format!("{name} に頼む: {}", head_line(&arg("prompt")))
         }
         ASK_BOT => format!("ほかの bot に送る: {}", head_line(&arg("message"))),
@@ -3254,8 +3143,6 @@ pub fn summary(name: &str, args: &Value) -> String {
     }
 }
 
-/// [`summary`] の説明が、出力を AI のタブ（シェル）に出すツール（コマンド、エージェントへの依頼）のものか。
-/// チャットのツールの行から、AI のタブを開けるようにするのに使う。
 pub fn shows_in_shell(summary: &str) -> bool {
     let shell = self::summary(RUN_SHELL, &Value::Null);
     let agents = self::summary(RUN_AGENTS, &Value::Null);
@@ -3270,8 +3157,6 @@ pub fn shows_in_shell(summary: &str) -> bool {
             .any(|cli| summary.starts_with(&format!("{} に頼む: ", cli.label())))
 }
 
-/// ユーザーのメッセージの最後に添える、今日の日付と今の画面。
-/// `extra` は、今のワークスペースのルールなど、この実行についての補足。
 pub fn turn_note(today: &str, place: &str, extra: &str) -> String {
     let mut note = format!("\n\n（アプリからの補足）\n今は {today} です。");
     for part in [place, extra] {
@@ -3283,8 +3168,6 @@ pub fn turn_note(today: &str, place: &str, extra: &str) -> String {
     note
 }
 
-/// [`turn_note`] に添える、[`RUN_SHELL`] のコマンドが動くシェルの説明。
-/// `in_tab` は、ユーザーが今開いているターミナルのタブのシェルか。
 pub fn shell_note(shell: &Shell, in_tab: bool) -> String {
     let place = if in_tab {
         "（ユーザーが今開いているターミナルのタブと同じシェル）"
@@ -3298,8 +3181,6 @@ pub fn shell_note(shell: &Shell, in_tab: bool) -> String {
     )
 }
 
-/// [`system_prompt_as`] で足す、話している bot の名前とインストラクション。
-/// 会話の間は変わらないものだけを入れる（覚えたことは [`bot_memory_note`] でメッセージに添える）。
 pub fn bot_prompt(bot: &AiBot) -> String {
     let mut text = format!(
         "\n\nあなたは「{}」という名前の AI bot です（bot の ID: {}）。\
@@ -3317,7 +3198,6 @@ pub fn bot_prompt(bot: &AiBot) -> String {
     text
 }
 
-/// [`turn_note`] に添える、bot が覚えたこと。何も覚えていなければ空。
 pub fn bot_memory_note(bot: &AiBot) -> String {
     let lines: Vec<String> = bot.memories().map(|m| format!("- {m}")).collect();
     if lines.is_empty() {
@@ -3326,7 +3206,6 @@ pub fn bot_memory_note(bot: &AiBot) -> String {
     format!("この bot が前の会話で覚えたこと:\n{}", lines.join("\n"))
 }
 
-/// ルールを AI に渡す文にする。1 つずつ名前を見出しにする。
 fn rules_text<'a>(rules: impl IntoIterator<Item = &'a AiRule>) -> String {
     rules
         .into_iter()
@@ -3335,8 +3214,6 @@ fn rules_text<'a>(rules: impl IntoIterator<Item = &'a AiRule>) -> String {
         .join("\n\n")
 }
 
-/// グローバルのルールのうち、今の実行で使うもの（[`system_prompt`] に渡す）。
-/// `auto` は、アプリが始めた実行（新しいタスクを整える、コメントから更新、定期チェック）。
 pub fn global_rules(store: &Store, auto: bool) -> malakt_core::Result<String> {
     let rules = store.ai_rules(None)?;
     Ok(rules_text(rules.iter().filter(|r| {
@@ -3344,8 +3221,6 @@ pub fn global_rules(store: &Store, auto: bool) -> malakt_core::Result<String> {
     })))
 }
 
-/// ワークスペースのルールのうち、今の実行で使うもの（メッセージに添える）。
-/// 親のワークスペースのルールも使う。同じルールは 1 回だけ入れる。
 pub fn workspace_rules(
     store: &Store,
     workspaces: &[&str],
@@ -3376,18 +3251,12 @@ pub fn workspace_rules(
         .join("\n\n"))
 }
 
-/// AI への最初の指示。`rules` は、ユーザーが決めたグローバルのルール（[`global_rules`]）。
-/// 会話の途中で変わると、それまでの考えのブロックを送り返せなくなるので、
-/// 日付や今の画面のように変わるものは入れない（[`turn_note`] でメッセージに添える）。
-/// コメントに書いてよいこと。アプリの中の AI にも、MCP でつなぐ外のエージェントにも同じ文を渡す。
 pub const COMMENT_RULE: &str = "コメントは、あとでタスクを読む人に要る事実だけを書いてください（決まったこと、分かったこと、変わった状態、次にすること）。「確認しました」「レビューしました」「対応しました」のように、作業をしたことだけを伝える文は書かないでください。「まだ〜していません」「〜は未確認です」のように、していないことも書かないでください。書く事実がなければ、コメントを書かないでください。";
 
 pub fn system_prompt(rules: &str) -> String {
     system_prompt_as(None, rules)
 }
 
-/// bot として話すときの最初の指示。bot の名前とインストラクション（[`bot_prompt`]）を、
-/// ユーザーが決めたグローバルのルールの前に入れる（ルールはいつも最後）。
 pub fn system_prompt_as(bot: Option<&AiBot>, rules: &str) -> String {
     let persona = bot.map(bot_prompt).unwrap_or_default();
     let rules = if rules.trim().is_empty() {
@@ -3492,7 +3361,6 @@ mod tests {
             store.task(id).unwrap().urls,
             vec!["https://redmine.ij8nrifm.example/issues/7"]
         );
-        // 同じワークスペースにもう一度取り込んでも増えない
         let mut again = args.clone();
         again["workspace_id"] = json!(ws);
         let again = run(&mut store, "import_tasks", again);
@@ -3500,7 +3368,6 @@ mod tests {
             (again["added"].as_u64(), again["already_imported"].as_u64()),
             (Some(0), Some(1))
         );
-        // 読めないファイルなら、作ったワークスペースも残さない
         std::fs::write(&file, "foo,bar\n1,2\n").unwrap();
         let before = store.workspaces().unwrap().len();
         assert!(execute(&mut store, None, "import_tasks", &args).is_err());
@@ -3513,11 +3380,9 @@ mod tests {
         let task = run(
             &mut store,
             "create_task",
-            // 2099-11-30 は月曜
             json!({"title": "は平和を維持し", "due": "2099-11-30 10:00"}),
         );
         let id = task["id"].as_str().unwrap();
-        // 繰り返しのないタスクには、AI への指示だけを付けられない
         let err = execute(
             &mut store,
             None,
@@ -3538,13 +3403,11 @@ mod tests {
         let repeat = &set["repeat"];
         assert_eq!(repeat["text"], "毎週 月 9:00");
         assert_eq!(repeat["from"], "2099-11-30");
-        // 今のタスクが 11/30 の回なので、その日の 9:00 に今のタスクで AI が実行する
         assert_eq!(repeat["next_at"], "2099-11-30 09:00");
         assert_eq!(
             repeat["ai_instruction"],
             "安全と生存を保持しようと決意したわれ"
         );
-        // 渡した項目だけが変わる
         let changed = run(
             &mut store,
             "set_repeat",
@@ -3559,7 +3422,6 @@ mod tests {
             run(&mut store, "get_task", json!({"id": id}))["repeat"]["text"],
             "2 週間ごと 月・木"
         );
-        // 正しくない値は、何も変えない
         for bad in [
             json!({"task_id": id, "repeat": {"unit": "hour"}}),
             json!({"task_id": id, "repeat": {"unit": "day", "every": 0}}),
@@ -3601,7 +3463,6 @@ mod tests {
             json!({
                 "workspace_id": ws_id,
                 "title": "は平和を維持し",
-                // 2099-11-30 は月曜
                 "schedule": {"unit": "week", "from": "2099-11-30", "time": "09:00"},
                 "ai_instruction": "この憲法を確定するそもそ",
                 "assignee_ids": [person_id],
@@ -3615,7 +3476,6 @@ mod tests {
         assert_eq!(made["assignee_ids"], json!([person_id]));
         assert_eq!(made["due_days"], 1);
         let id = made["id"].as_str().unwrap();
-        // 渡した項目だけが変わる
         let changed = run(
             &mut store,
             "update_schedule",
@@ -3628,7 +3488,6 @@ mod tests {
         let list = run(&mut store, "list_schedules", json!({}));
         assert_eq!(list["outside"], json!([]));
         assert_eq!(list["workspaces"][0]["schedules"][0]["id"], id);
-        // 正しくない値は、何も作らない
         for bad in [
             json!({"title": "x", "schedule": {"unit": "hour"}}),
             json!({"title": "x", "due_days": -1}),
@@ -3674,7 +3533,6 @@ mod tests {
         assert_eq!(made["instruction"], "今週のタスクのまとめを書く");
         assert_eq!(made["enabled"], true);
         assert_eq!(made["next_at"], "2099-11-30 15:00");
-        // 渡した項目だけが変わる。起点はそのまま
         let changed = run(
             &mut store,
             "update_routine",
@@ -3689,12 +3547,10 @@ mod tests {
         assert_eq!(list["workspaces"][0]["routines"][0]["id"], id);
         let own = run(&mut store, "list_routines", json!({"workspace_id": ws_id}));
         assert_eq!(own[0]["id"], id);
-        // 今すぐ実行は、アプリが取りに来るまで待ちに入る
         let queued = run(&mut store, "run_routine", json!({"id": id}));
         assert_eq!(queued["queued"], true);
         let claimed = store.claim_routine("2000-01-01 00:00").unwrap().unwrap();
         assert_eq!(claimed.id, id);
-        // 正しくない値では、何も足さない・変えない
         for bad in [
             json!({"name": "x", "schedule": {"unit": "hour"}}),
             json!({"name": "x", "bot_id": "ない"}),
@@ -3744,7 +3600,6 @@ mod tests {
             json!({
                 "workspace_id": ws_id,
                 "title": "ktc 信託によるも",
-                // 2099-11-28 は土曜
                 "schedule": {"unit": "month", "from": "2099-11-28", "time": "09:00"},
                 "urls": ["https://qcfnxa85.example/"],
                 "description": "の憲法",
@@ -3778,7 +3633,6 @@ mod tests {
         assert_eq!(made["categories"], json!(["よる"]));
         assert_eq!(made["linked_workspace_ids"], json!([other_id]));
         assert_eq!(made["subtasks"], json!(["由のもたらす恵"]));
-        // 名前だけの担当者は、そのワークスペースの担当者として登録する
         let people = run(&mut store, "list_people", json!({}));
         assert!(people
             .as_array()
@@ -3787,7 +3641,6 @@ mod tests {
             .any(|p| p["name"] == "ここに主"));
         let id = made["id"].as_str().unwrap();
 
-        // 渡した項目だけが変わる。URL は足すことも外すこともできる
         let changed = run(
             &mut store,
             "update_schedule",
@@ -3798,7 +3651,6 @@ mod tests {
         assert_eq!(changed["description"], "の憲法");
         assert_eq!(changed["assignees"][0]["roles"], json!(["R", "A"]));
 
-        // 添付も付けられ、作るタスクに入る
         let dir = std::env::temp_dir().join(format!("malakt-schedule-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("の行.txt");
@@ -3830,7 +3682,6 @@ mod tests {
         assert!(writes("add_schedule_attachment"));
         assert!(writes("delete_schedule_attachment"));
 
-        // 正しくない値は何も変えない
         for bad in [
             json!({"id": id, "status": "done"}),
             json!({"id": id, "priority": "urgent"}),
@@ -3850,7 +3701,6 @@ mod tests {
             );
             assert_eq!(store.schedule(id).unwrap(), before, "{bad}");
         }
-        // 足すときも、正しくない値なら何も作らない
         let count = store.all_schedules().unwrap().len();
         assert!(execute(
             &mut store,
@@ -3913,7 +3763,6 @@ mod tests {
         let got = run(&mut store, "get_workspace", json!({"id": event["id"]}));
         assert_eq!(got["workspace"]["name"], "イベント");
         assert_eq!(got["path"], "イベント");
-        // 入れ子の全部を、親のすぐ後ろに子の並びで
         let subs: Vec<&str> = got["sub_workspaces"]
             .as_array()
             .unwrap()
@@ -3924,7 +3773,6 @@ mod tests {
         assert_eq!(got["sub_workspaces"][1]["open_tasks"], 1);
         assert_eq!(got["open_tasks"], 2);
         assert_eq!(got["done_tasks"], 1);
-        // 標準では、完了したタスクとほかのワークスペースのタスクは一覧にない
         let titles: Vec<&str> = got["tasks"]
             .as_array()
             .unwrap()
@@ -3975,7 +3823,6 @@ mod tests {
         assert!(shown > 0 && shown <= WORKSPACE_TASKS, "{shown}");
         assert_eq!(got["tasks"].as_array().unwrap().len(), shown);
         assert!(got["note"].is_string());
-        // 説明は短くしてある
         let description = got["tasks"][0]["description"].as_str().unwrap();
         assert_eq!(description.chars().count(), WORKSPACE_DESCRIPTION + 1);
     }
@@ -3995,7 +3842,6 @@ mod tests {
                 "https://github.com/o/r/issues/2"
             ])
         );
-        // 足すときは後ろに。https:// を省いて書いても同じものは足さない
         let added = run(
             &mut store,
             "update_task",
@@ -4020,7 +3866,6 @@ mod tests {
         );
         let got = run(&mut store, "get_task", json!({"id": task["id"]}));
         assert_eq!(got["urls"], removed["urls"]);
-        // 付いていない URL を外す・URL でないものを足すと失敗し、何も変わらない
         for (args, text) in [
             (
                 json!({"remove_urls": ["https://i14ookg7.example/"]}),
@@ -4039,7 +3884,6 @@ mod tests {
             store.task(id).unwrap().urls,
             ["https://yhddt7os.example/", "https://l560ss7h.example/x"]
         );
-        // 全部を置き換える
         let set = run(&mut store, "update_task", json!({"id": id, "urls": []}));
         assert_eq!(set["urls"], json!([]));
     }
@@ -4090,11 +3934,9 @@ mod tests {
             })
         );
         assert_eq!(run(&mut store, "get_task_preferences", json!({})), set);
-        // 統計の期間を省くと、設定の期間で数える
         let stats = run(&mut store, "get_time_stats", json!({}));
         assert_eq!(stats["period"], "quarter");
 
-        // 1 つでも正しくなければ、何も変えない
         for bad in [
             json!({}),
             json!({"status": "completed"}),
@@ -4110,7 +3952,6 @@ mod tests {
             );
         }
         assert_eq!(run(&mut store, "get_task_preferences", json!({})), set);
-        // null か空で未所属に戻す
         let back = run(
             &mut store,
             "set_task_preferences",
@@ -4138,7 +3979,6 @@ mod tests {
         assert_eq!(set["standard"]["timed_minutes"], json!([0, 5]));
         assert_eq!(set["standard"]["hour"], 8);
         assert_eq!(set["standard"]["text"]["timed"], "期限ちょうど、5 分前");
-        // タスクだけの上書きと、標準に戻す
         let own = run(
             &mut store,
             "set_due_alerts",
@@ -4154,7 +3994,6 @@ mod tests {
             json!({"task_id": task["id"], "timed_minutes": null}),
         );
         assert_eq!(back["own"], Value::Null);
-        // 正しくない値では何も変えない
         for bad in [
             json!({}),
             json!({"timed_minutes": [0], "date_days": [99]}),
@@ -4176,7 +4015,6 @@ mod tests {
     #[test]
     fn naming_an_agent_cli_means_parallel_jobs_and_never_the_shell() {
         let prompt = system_prompt("");
-        // CLI の名前・モデル・effort を挙げた依頼は、言い直しを待たずに並列の依頼にする
         let rule = prompt
             .lines()
             .find(|l| l.contains("「claude で」"))
@@ -4187,12 +4025,10 @@ mod tests {
         assert!(rule.contains("最初から run_agents で並列に"), "{rule}");
         assert!(rule.contains("対象 1 つを 1 つの作業に分けて"), "{rule}");
         assert!(rule.contains("言い直されるのを待たないで"), "{rule}");
-        // シェルからは動かさず、モデルと effort は options に書く
         assert!(prompt.contains("エージェントの CLI は run_shell で動かさないでください"));
         assert!(prompt.contains("--model sonnet --effort xhigh"), "{prompt}");
         assert!(prompt.contains("model_reasoning_effort"), "{prompt}");
         assert!(prompt.contains("--help や --version を実行することも"));
-        // 件数や同時に動かす数の上限を、指示にもツールの説明にも書かない
         let tools = definitions();
         let tool = |name: &str| {
             tools
@@ -4205,7 +4041,6 @@ mod tests {
         assert!(tool("run_agents").contains("上限はない"));
         assert!(tool("run_agents").contains("--model sonnet --effort xhigh"));
         assert!(tool("run_agents").contains("CLI の名前"));
-        // 同じフォルダーで、同じビルドやインストールを作業ごとに走らせない
         assert!(tool("run_agents").contains("どの作業で走らせるかを決めて"));
         assert!(tool("run_shell").contains("run_agents"));
         assert!(tool("run_agent").contains("run_agents"));
@@ -4250,12 +4085,10 @@ mod tests {
                     tool.name
                 );
             }
-            // 画面に出す説明がある
             assert_ne!(summary(&tool.name, &json!({})), tool.name);
         }
     }
 
-    /// api/data.tsp に書いたツールには、どれも実装がある（アプリの側で動くものは除く）
     #[test]
     fn every_defined_tool_is_implemented() {
         for tool in definitions() {
@@ -4273,7 +4106,6 @@ mod tests {
         }
     }
 
-    /// 上限の数は api/data.tsp に書き、core の値と同じであることをここで確かめる
     #[test]
     fn limits_in_the_api_match_the_code() {
         use malakt_core::{alert, pomodoro, repeat, rules, schedule};
@@ -4344,7 +4176,6 @@ mod tests {
             countdown["seconds"]["maximum"],
             json!(malakt_core::timer::MAX_SECS)
         );
-        // RACI の説明は、システムの指示と同じ文
         let roles = &props("set_assignee")["roles"]["description"];
         assert!(roles.as_str().unwrap().contains(RACI), "{roles}");
     }
@@ -4370,11 +4201,8 @@ mod tests {
                 "run_agents"
             ]
         );
-        // 読むだけのツールは名前が list_ か get_ で始まり（読み取りのみのアクセスキーはこれで分ける）、
-        // ほかはどれも書き込みとして元に戻す段になる。アプリの側で動くもの（@inAppOnly）は除く
         for tool in definitions() {
             let reads = tool.name.starts_with("list_") || tool.name.starts_with("get_");
-            // ポモドーロの状態と設定は設定の表にあり、元に戻す相手にしない
             if !in_app_only(&tool.name) && !["pomodoro", "timer"].contains(&&*tool.name) {
                 assert_eq!(writes(&tool.name), !reads, "{}", tool.name);
             }
@@ -4386,7 +4214,6 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         let home = run(&mut store, "create_workspace", json!({"name": "家"}));
         let work = run(&mut store, "create_workspace", json!({"name": "仕事"}));
-        // 名前を変えて、別のワークスペースの中へ移す
         let moved = run(
             &mut store,
             "update_workspace",
@@ -4394,7 +4221,6 @@ mod tests {
         );
         assert_eq!(moved["name"], "会社");
         assert_eq!(moved["parent_id"], home["id"]);
-        // 自分の中へは移せず、名前も変わらない
         let err = execute(
             &mut store,
             None,
@@ -4414,7 +4240,6 @@ mod tests {
         );
         assert_eq!(top["parent_id"], Value::Null);
 
-        // 担当者: そのワークスペースだけの人を作り、名前・メモ・使う場所を変える
         let local = run(
             &mut store,
             "create_person",
@@ -4451,7 +4276,6 @@ mod tests {
         run(&mut store, "delete_person", json!({"id": local["id"]}));
         assert_eq!(store.people().unwrap().len(), 1);
 
-        // コメント: 返信、書き直し、ピン留め、解決、削除
         let task = run(
             &mut store,
             "create_task",
@@ -4487,7 +4311,6 @@ mod tests {
             1
         );
 
-        // 同期: ほかのワークスペースにも出し、外す
         let linked = run(
             &mut store,
             "link_task",
@@ -4501,7 +4324,6 @@ mod tests {
         );
         assert_eq!(unlinked["linked_workspace_ids"], json!([]));
 
-        // ワークスペースを消すと、中のタスクも消える
         assert!(confirmation_text(
             &store,
             "delete_workspace",
@@ -4541,7 +4363,6 @@ mod tests {
         assert_eq!(saved["due"], "relative");
         assert_eq!(saved["due_days"], -7);
         assert_eq!(saved["priority"], "high");
-        // 決め方を変えずに日数だけ変える
         let days = run(
             &mut store,
             "update_workspace_settings",
@@ -4549,7 +4370,6 @@ mod tests {
         );
         assert_eq!(days["due_days"], -3);
         assert_eq!(days["due_time"], "18:00");
-        // 既定値が新しいタスクに入る
         let draft = store.draft_for(ws["id"].as_str(), "の協").unwrap();
         assert_eq!(draft.due.as_deref(), Some("2026-12-17 18:00"));
         assert_eq!(
@@ -4557,7 +4377,6 @@ mod tests {
             vec![p["id"].as_str().unwrap().to_owned()]
         );
 
-        // 1 つでも正しくなければ、何も変えない
         for bad in [
             json!({"id": ws["id"], "date": "圧迫と偏狭を", "categories": ["x"]}),
             json!({"id": ws["id"], "categories": ["x"], "terminal_dir": "/no/such/folder/here"}),
@@ -4620,7 +4439,6 @@ mod tests {
         );
         assert_eq!(own, json!([]));
 
-        // チャットではグローバルのルールだけ、自動の処理では親のワークスペースのルールも使う
         let team_id = team["id"].as_str().unwrap();
         assert_eq!(
             global_rules(&store, false).unwrap(),
@@ -4648,7 +4466,6 @@ mod tests {
                 "{bad}"
             );
         }
-        // 消したルールは元に戻せるので、確認は出さない
         assert!(!needs_confirmation("delete_ai_rule"));
         run(&mut store, "delete_ai_rule", json!({"id": global["id"]}));
         assert_eq!(
@@ -4671,7 +4488,6 @@ mod tests {
         assert_eq!(made["kind"], "html");
         assert_eq!(made["link"], artifact::url(id));
         assert_eq!(made["task_id"], task["id"]);
-        // 一覧と作った結果には、中身を入れない
         assert_eq!(made.get("content"), None);
         let note = run(
             &mut store,
@@ -4695,7 +4511,6 @@ mod tests {
         assert_eq!(edited["title"], "と信（11 月）");
         let read = run(&mut store, "get_artifact", json!({"id": id}));
         assert_eq!(read["content"], "<h1>と信 11 月</h1><p>12 件</p>");
-        // 当てはまらない書き換えがあれば、何も変えない
         for bad in [
             json!({"id": id, "edits": [{"old": "12 件", "new": "13 件"}, {"old": "ない", "new": "x"}]}),
             json!({"id": id, "edits": [{"old": "<", "new": "x"}]}),
@@ -4722,7 +4537,6 @@ mod tests {
         assert_eq!(whole["kind"], "markdown");
         assert_eq!(whole["task_id"], Value::Null);
 
-        // 書き換えと削除は元に戻せるので、確認は出さない
         for tool in ["create_artifact", "update_artifact", "delete_artifact"] {
             assert!(writes(tool), "{tool}");
             assert!(!needs_confirmation(tool), "{tool}");
@@ -4755,7 +4569,6 @@ mod tests {
         store.set_actor(malakt_core::Actor::Me);
         let got = run(&mut store, "get_task", json!({"id": synced.id}));
         assert_eq!(got["created_by"], "同期: CalDAV（dav.ij8nrifm.example）");
-        // サーバーのタスクとつながっていなければ、同期している先はない
         assert_eq!(got["synced_with"], Value::Null);
         let ws = run(&mut store, "create_workspace", json!({"name": "家"}));
         let list = run(&mut store, "list_workspaces", json!({}));
@@ -4800,7 +4613,6 @@ mod tests {
                 .unwrap()
                 .clone()
         };
-        // 新しい順に 8 件まで
         let recent: Vec<String> = (3..=10).rev().map(|n| format!("専制 {n}")).collect();
         assert_eq!(row(&home["id"])["recent_tasks"], json!(recent));
         assert_eq!(row(&work["id"])["recent_tasks"], json!(["くものであるわ"]));
@@ -4813,7 +4625,6 @@ mod tests {
             .find(|w| w["id"] == empty["id"])
             .unwrap();
         assert_eq!(row["recent_tasks"], json!([]));
-        // 入れ先の決め方と、午前・午後のない時刻の扱いを最初の指示に書く
         let prompt = system_prompt("");
         assert!(prompt.contains("タスクの入れ先"), "{prompt}");
         assert!(prompt.contains("11時なら 23:00"), "{prompt}");
@@ -4852,7 +4663,6 @@ mod tests {
             json!({"id": id, "check_in": ""}),
         );
         assert_eq!(off["check_in"], Value::Null);
-        // メインの bot は最初の bot。main: true で入れ替わる
         assert_eq!(first["main"], true);
         assert_eq!(off["main"], false);
         let main = run(&mut store, "update_ai_bot", json!({"id": id, "main": true}));
@@ -4864,7 +4674,6 @@ mod tests {
             .map(|b| b["main"] == true)
             .collect();
         assert_eq!(mains, [false, true]);
-        // メインの bot をなくすことはできない。名前も変えずにエラーにする
         assert!(execute(
             &mut store,
             None,
@@ -4892,7 +4701,6 @@ mod tests {
         let saved = store.ai_bot(id).unwrap();
         assert!(bot_prompt(&saved).contains("「地上」"));
         assert!(bot_prompt(&saved).contains("敬語で短く答える"));
-        // 覚えたことは最初の指示に入れず、メッセージに添える
         assert!(!bot_prompt(&saved).contains("高な理想を深く"));
         assert!(bot_memory_note(&saved).contains("- 高な理想を深く"));
         run(
@@ -4968,7 +4776,6 @@ mod tests {
             1
         );
 
-        // 手動の順に並べる
         run(
             &mut store,
             "reorder_tasks",
@@ -4985,7 +4792,6 @@ mod tests {
             "update_task",
             json!({"id": a["id"], "categories": ["買い物", "家"]}),
         );
-        // ラベルはワークスペースごと。workspace_id を省くと、ワークスペースごとに分けて返す
         let w1 = run(&mut store, "create_workspace", json!({"name": "W1"}));
         let w1a = run(
             &mut store,
@@ -5077,7 +4883,6 @@ mod tests {
         assert_eq!(task["status"], "needs_action");
         assert_eq!(task["priority"], "high");
         assert_eq!(task["due"], "2026-12-01");
-        // 時刻つきの期限。ISO の書き方で渡されても読む
         let timed = run(
             &mut store,
             "update_task",
@@ -5094,7 +4899,6 @@ mod tests {
         assert_eq!(task["workspace_id"], inner["id"]);
         let id = task["id"].as_str().unwrap().to_owned();
 
-        // 渡した項目だけが変わる。null で期限がなくなる
         let changed = run(
             &mut store,
             "update_task",
@@ -5121,7 +4925,6 @@ mod tests {
         assert_eq!(read["comments"][0]["body"], "宣言しこ");
         assert_eq!(read["subtasks"][0]["id"], sub["id"]);
 
-        // 親のワークスペースで探すと、子のワークスペースのタスクも出る
         let found = run(&mut store, "list_tasks", json!({"workspace_id": ws["id"]}));
         assert_eq!(found["total"], 1);
         assert!(found["tasks"][0].get("description").is_none());
@@ -5137,7 +4940,6 @@ mod tests {
         );
         assert_eq!(moved["workspace_id"], Value::Null);
 
-        // 完了にすると、標準の一覧から消える
         run(
             &mut store,
             "update_task",
@@ -5192,9 +4994,7 @@ mod tests {
             .find(|p| p["name"] == "zcqb7stw")
             .unwrap()
             .clone();
-        // 登録されていない名前は、いちばん上の親のワークスペースの担当者になる
         assert_eq!(phj6yuzl["workspace_ids"], json!([ws["id"]]));
-        // 返す内容に、担当者ごとの役が入る
         let mine = task["assignees"]
             .as_array()
             .unwrap()
@@ -5215,7 +5015,6 @@ mod tests {
         assert_eq!(roles(&store, &me.id), ["R", "A"]);
         assert_eq!(roles(&store, phj6yuzl["id"].as_str().unwrap()), ["R"]);
 
-        // C（相談先）を名前で付ける。登録されていない人は、その場で登録して担当に加える
         let t = run(
             &mut store,
             "set_assignee",
@@ -5230,7 +5029,6 @@ mod tests {
             .unwrap();
         assert_eq!(si8s3cou.workspace_ids, [ws["id"].as_str().unwrap()]);
         assert_eq!(roles(&store, &si8s3cou.id), ["C"]);
-        // 同じ名前は、登録し直さずに同じ人を使う
         run(
             &mut store,
             "set_assignee",
@@ -5239,7 +5037,6 @@ mod tests {
         assert_eq!(store.people().unwrap().len(), 3);
         assert_eq!(roles(&store, &si8s3cou.id), ["C", "I"]);
 
-        // A を付けると、ほかの人の A は外れる
         run(
             &mut store,
             "set_assignee",
@@ -5248,7 +5045,6 @@ mod tests {
         assert_eq!(roles(&store, phj6yuzl["id"].as_str().unwrap()), ["A"]);
         assert_eq!(roles(&store, &me.id), ["R"]);
 
-        // update_task の assignees は並びを置き換え、役を省いた人は今の役のまま
         let t = run(
             &mut store,
             "update_task",
@@ -5258,7 +5054,6 @@ mod tests {
         assert_eq!(roles(&store, &me.id), ["A"]);
         assert_eq!(roles(&store, phj6yuzl["id"].as_str().unwrap()), ["R"]);
 
-        // 役を空にすると担当から外す
         run(
             &mut store,
             "set_assignee",
@@ -5269,7 +5064,6 @@ mod tests {
             std::slice::from_ref(&me.id)
         );
 
-        // 別のワークスペースのローカル担当者は、名前で選ぶとこちらでも使えるようにする
         let other = run(&mut store, "create_workspace", json!({"name": "家"}));
         let home = run(
             &mut store,
@@ -5290,7 +5084,6 @@ mod tests {
         assert_eq!(si8s3cou.workspace_ids.len(), 2);
         assert_eq!(store.people().unwrap().len(), 3);
 
-        // どこにも入っていないタスクでは、すべてのワークスペースの担当者として登録する
         let loose = run(&mut store, "create_task", json!({"title": "メモ"}));
         run(
             &mut store,
@@ -5305,7 +5098,6 @@ mod tests {
             .unwrap();
         assert!(df7u7mvg.workspace_ids.is_empty());
 
-        // create_person に workspace_id を渡すと、そのワークスペースの担当者になる
         let local = run(
             &mut store,
             "create_person",
@@ -5410,7 +5202,6 @@ mod tests {
         );
         let id = task["id"].as_str().unwrap().to_owned();
         assert_eq!(task["assignees"][1]["done"], json!(false));
-        // ほかの人の分を名前で完了にする
         let done = run(
             &mut store,
             "set_assignee_done",
@@ -5418,14 +5209,12 @@ mod tests {
         );
         assert_eq!(done["assignees"][1]["done"], json!(true));
         assert_eq!(done["status"], json!("needs_action"));
-        // 最後の 1 人でタスクが完了になる
         let all = run(
             &mut store,
             "set_assignee_done",
             json!({"task_id": id, "person": me.id, "done": true}),
         );
         assert_eq!(all["status"], json!("completed"));
-        // 再レビューで指摘したら、相手の完了を外す。タスクは進行中に戻り、自分の分は残る
         let back = run(
             &mut store,
             "set_assignee_done",
@@ -5435,7 +5224,6 @@ mod tests {
         assert_eq!(back["assignees"][0]["done"], json!(true));
         assert_eq!(back["assignees"][1]["done"], json!(false));
         assert!(store.task(&id).unwrap().is_done_by(&me.id));
-        // 担当でない人・知らない人・正しくない値は、何も変えずに失敗する
         for bad in [
             json!({"task_id": id, "person": stranger.id, "done": true}),
             json!({"task_id": id, "person": "mjqq5dfm", "done": true}),
@@ -5483,11 +5271,9 @@ mod tests {
             set["muted_workspaces"],
             json!([{"id": event.id, "name": "イベント"}])
         );
-        // 渡さない項目は変わらない
         let off = run(&mut store, "set_done_notices", json!({"enabled": false}));
         assert_eq!(off["enabled"], json!(false));
         assert_eq!(off["when"], json!("finished"));
-        // 正しくない値では何も変えない
         for bad in [
             json!({"roles": []}),
             json!({"roles": ["X"]}),
@@ -5503,7 +5289,6 @@ mod tests {
         }
         let after = store.done_notices().unwrap();
         assert!(!after.enabled && after.muted_people == [phj6yuzl.id.clone()]);
-        // [] で全員・全部に戻す
         let all = run(
             &mut store,
             "set_done_notices",
@@ -5535,7 +5320,6 @@ mod tests {
             json!({"id": c.id, "index": 0}),
         );
         assert_eq!(names(&store, None), ["C", "A", "B"]);
-        // 親と並び順を一緒に変える
         run(
             &mut store,
             "update_workspace",
@@ -5623,14 +5407,11 @@ mod tests {
         let prompt = system_prompt("");
         assert!(prompt.contains("github_fetch"));
         assert!(prompt.contains("repo_fetch"));
-        // シェルはメッセージごとに書くので、最初の指示には入れない。聞き返さない・言い訳しない決まり
         assert!(prompt.contains("メッセージの最後にアプリが書きます"));
         assert!(!prompt.contains("PowerShell"));
         assert!(prompt.contains("聞き返さずに実行"));
-        // アプリの操作は、言い訳せずにツールで行う
         assert!(prompt.contains("どれもツールで実行"));
         assert!(prompt.contains("get_customization"));
-        // ない制限を作って話さない
         assert!(prompt.contains("アプリやツールにない制限"));
         assert!(prompt.contains("途中の失敗"));
         assert!(!prompt.contains("前提と指示"));
@@ -5638,7 +5419,6 @@ mod tests {
         assert!(prompt.ends_with("いつも従ってください。\nPR 成果とわが国全土に"));
         assert!(prompt.contains("create_ai_rule"));
 
-        // 日付と今の画面は、メッセージに添える
         let note = turn_note("2026-11-24", "ユーザーは「家」を開いています。", "");
         assert!(note.contains("2026-11-24") && note.ends_with("「家」を開いています。"));
         assert!(turn_note("2026-11-24", "", "生存を").ends_with("です。\n生存を"));
@@ -5659,7 +5439,6 @@ mod tests {
         assert_eq!(task["estimate"], "1日3時間");
         assert_eq!(task["time_basis"]["start"], "created");
         let id = task["id"].as_str().unwrap().to_owned();
-        // 読めない予想工数は何も変えない
         assert!(execute(
             &mut store,
             None,
@@ -5684,7 +5463,6 @@ mod tests {
         assert_eq!(got["time"]["elapsed"]["running"], false);
         assert_eq!(got["time"]["basis_is_own"], true);
         assert_eq!(got["time"]["elapsed"]["over_estimate"], false);
-        // 基準を null にすると、ワークスペースか全体の標準に合わせる
         let task = run(
             &mut store,
             "update_task",
@@ -5750,7 +5528,6 @@ mod tests {
         );
         let id = task["id"].as_str().unwrap().to_owned();
 
-        // 役を渡しても担当に加えるだけ。役は標準の R のまま
         let t = run(
             &mut store,
             "set_assignee",
@@ -5776,7 +5553,6 @@ mod tests {
         assert_eq!(t.assignee_ids.len(), 2);
         assert_eq!(t.roles_of(&phj6yuzl.id), Some(Roles::R));
 
-        // 同期していないタスクでは役を決められる
         let local = run(&mut store, "create_task", json!({"title": "メモ"}));
         let local = local["id"].as_str().unwrap().to_owned();
         run(

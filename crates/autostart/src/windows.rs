@@ -1,9 +1,3 @@
-//! Windows のスタートアップ（`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`）。
-//!
-//! タスク マネージャーや「設定 > アプリ > スタートアップ」で無効にすると、Windows は
-//! `StartupApproved\Run` の同じ名前の値に、先頭のバイトが奇数の値を書く。これがあれば、
-//! 登録されていても起動しないので、登録されていないものとして扱う。登録するときは消して、有効に戻す。
-
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -13,7 +7,6 @@ use crate::App;
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-/// `HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)`。キーや値がない。
 const NOT_FOUND: i32 = 0x8007_0002_u32 as i32;
 
 fn missing(error: &windows_result::Error) -> bool {
@@ -24,7 +17,6 @@ fn os(error: windows_result::Error) -> io::Error {
     io::Error::other(error.message())
 }
 
-/// 値を消す。キーも値もなければ何もしない。
 fn remove(key: &str, name: &str) -> io::Result<()> {
     let key = match CURRENT_USER.options().read().write().open(key) {
         Ok(key) => key,
@@ -37,7 +29,6 @@ fn remove(key: &str, name: &str) -> io::Result<()> {
     }
 }
 
-/// `"C:\…\malakt-mahoz.exe" --引数` の最初の引数。
 fn program(command: &str) -> Option<PathBuf> {
     let command = command.trim();
     let program = match command.strip_prefix('"') {
@@ -79,7 +70,6 @@ pub fn enable(app: App, target: &Path) -> io::Result<()> {
         .create(RUN)
         .and_then(|key| key.set_string(app.name, &command))
         .map_err(os)?;
-    // 前に Windows の側で無効にしてあっても、ここで選んだので有効に戻す
     remove(APPROVED, app.name)
 }
 

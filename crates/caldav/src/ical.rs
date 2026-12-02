@@ -1,80 +1,52 @@
-//! iCalendar（RFC 5545）の VTODO の読み書き。
-//!
-//! サーバーから受け取った ics は、そのまま持っておき、変えた項目の行だけを書き換えて送り返す
-//! （[`patch`]）。このアプリが読まない項目（VALARM、RRULE、X- で始まる項目、ATTENDEE の知らない
-//! パラメーターなど）は、そのまま残る。
-
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-/// 新しく作る ics の PRODID。
 pub const PRODID: &str = "-//Malakt Mahoz//Malakt Mahoz//JA";
 
-/// 1 行の長さ（オクテット）。これより長い行は折り返す。
 const FOLD_OCTETS: usize = 75;
 
-/// 説明の末尾の URL の行の区切り。
 const LINK_SEPARATOR: &str = "\n\n";
 
-/// タスクの項目のうち、サーバーと同期するもの。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Fields {
     pub summary: String,
-    /// 説明。末尾の URL だけの行（[`Fields::links`]）は除いたもの。
     pub body: String,
-    /// 説明の末尾にあった、URL だけの行。サーバーがタスクの画面の URL を足すのに使う。
     #[serde(default)]
     pub links: Vec<String>,
-    /// URL の項目。
     #[serde(default)]
     pub url: Option<String>,
-    /// `NEEDS-ACTION`・`IN-PROCESS`・`COMPLETED`・`CANCELLED`。
     pub status: String,
-    /// 0 = なし、1 = 最高 … 9 = 最低。
     pub priority: u8,
-    /// 進捗（0〜100）。
     pub percent: u8,
-    /// 開始。`YYYY-MM-DD` か `YYYY-MM-DD HH:MM`（この PC の時刻）。
     #[serde(default)]
     pub start: Option<String>,
-    /// 期限。形は `start` と同じ。
     #[serde(default)]
     pub due: Option<String>,
     #[serde(default)]
     pub categories: Vec<String>,
-    /// 親タスクの UID。
     #[serde(default)]
     pub parent: Option<String>,
-    /// 担当者。URI の順。
     #[serde(default)]
     pub attendees: Vec<Attendee>,
-    /// 予想工数（ESTIMATED-DURATION の行）。`P1DT3H` のような DURATION の形。
     #[serde(default)]
     pub estimate: Option<String>,
 }
 
-/// 担当者 1 人（ATTENDEE）。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Attendee {
-    /// `mailto:` や `https:` などの URI。
     pub uri: String,
-    /// 表示名（CN）。
     #[serde(default)]
     pub name: String,
-    /// 役。`R`・`A`・`C`・`I` のどれか 1 つ（ROLE）。
     pub role: String,
-    /// その人の分を完了にしたか（PARTSTAT=COMPLETED）。タスクが完了のときは `false` にそろえる。
     #[serde(default)]
     pub done: bool,
 }
 
-/// VTODO の STATUS。
 pub const STATUSES: [&str; 4] = ["NEEDS-ACTION", "IN-PROCESS", "COMPLETED", "CANCELLED"];
 
 impl Fields {
-    /// 空のタスク（新しく作るときの元）。
     pub fn empty() -> Self {
         Fields {
             status: "NEEDS-ACTION".into(),
@@ -82,13 +54,10 @@ impl Fields {
         }
     }
 
-    /// 説明の全文（本文と、末尾の URL の行）。
     pub fn description(&self) -> String {
         join_description(&self.body, &self.links)
     }
 
-    /// 項目の比べ方をそろえる。完了のタスクは、進捗を 100、担当者ごとの完了をなしにする
-    /// （完了にするとアプリが全員の分を完了にするので、それを変更と数えないため）。
     pub fn settle(&mut self) {
         if self.status == "COMPLETED" {
             self.percent = 100;
@@ -101,7 +70,6 @@ impl Fields {
     }
 }
 
-/// 役の ROLE の値。
 fn role_param(role: &str) -> &'static str {
     match role {
         "A" => "CHAIR",
@@ -120,8 +88,6 @@ fn role_of(param: Option<&str>) -> &'static str {
     }
 }
 
-// ---- 説明の末尾の URL ----
-
 fn is_link_line(line: &str) -> bool {
     let line = line.trim();
     (line.starts_with("https://") || line.starts_with("http://"))
@@ -129,7 +95,6 @@ fn is_link_line(line: &str) -> bool {
         && !line.chars().any(char::is_whitespace)
 }
 
-/// 説明を、本文と末尾の URL だけの行に分ける。URL は空行で区切られた段落 1 つに 1 つ。
 pub fn split_description(text: &str) -> (String, Vec<String>) {
     let text = text.replace("\r\n", "\n");
     let mut paragraphs: Vec<&str> = text.trim_end().split(LINK_SEPARATOR).collect();
@@ -157,12 +122,8 @@ pub fn join_description(body: &str, links: &[String]) -> String {
     parts.join(LINK_SEPARATOR)
 }
 
-// ---- 行 ----
-
-/// 1 行（折り返しを戻したもの）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Line {
-    /// 大文字にした名前。
     name: String,
     params: Vec<(String, String)>,
     value: String,
@@ -205,7 +166,6 @@ impl Line {
     }
 
     fn parse(raw: &str) -> Option<Line> {
-        // 名前とパラメーターは、引用符の外の最初の : まで
         let mut in_quote = false;
         let mut colon = None;
         for (i, c) in raw.char_indices() {
@@ -275,7 +235,6 @@ fn unquote(v: &str) -> &str {
         .unwrap_or(v)
 }
 
-/// パラメーターの値。`:` `;` `,` を含むときは引用符で囲む。引用符と改行は使えないので除く。
 fn param_value(v: &str) -> String {
     let v: String = v.chars().filter(|c| *c != '"' && !c.is_control()).collect();
     if v.contains([':', ';', ',']) {
@@ -285,7 +244,6 @@ fn param_value(v: &str) -> String {
     }
 }
 
-/// 折り返しを戻した行の一覧。
 fn unfold(text: &str) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for raw in text.split('\n') {
@@ -303,7 +261,6 @@ fn unfold(text: &str) -> Vec<String> {
     lines
 }
 
-/// 75 オクテットで折り返し、CRLF でつなぐ。文字の途中では切らない。
 fn fold(lines: &[String]) -> String {
     let mut out = String::new();
     for line in lines {
@@ -322,7 +279,6 @@ fn fold(lines: &[String]) -> String {
     out
 }
 
-/// TEXT の値を読む（RFC 5545 3.3.11）。
 fn unescape(v: &str) -> String {
     let mut out = String::with_capacity(v.len());
     let mut chars = v.chars();
@@ -355,7 +311,6 @@ fn escape(v: &str) -> String {
     out
 }
 
-/// TEXT のリスト（CATEGORIES）を、エスケープしていない `,` で分ける。
 fn split_list(v: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -379,9 +334,6 @@ fn split_list(v: &str) -> Vec<String> {
         .collect()
 }
 
-// ---- 日時 ----
-
-/// DUE・DTSTART の値を、`YYYY-MM-DD` か `YYYY-MM-DD HH:MM`（`local` の時刻）にする。
 fn read_when(line: &Line, local: &TimeZone) -> Option<String> {
     let v = line.value.trim();
     let date_only = line
@@ -417,13 +369,11 @@ fn read_when(line: &Line, local: &TimeZone) -> Option<String> {
             .with_time_zone(local.clone())
             .datetime()
     } else {
-        // 時刻帯のない時刻と、この PC が知らない時刻帯は、そのままの時刻として読む
         dt
     };
     Some(civil.strftime("%Y-%m-%d %H:%M").to_string())
 }
 
-/// `YYYY-MM-DD` は日付、`YYYY-MM-DD HH:MM` は UTC の時刻にして書く。
 fn when_line(name: &str, when: &str, local: &TimeZone) -> Option<Line> {
     match when.split_once(' ') {
         None => {
@@ -443,17 +393,12 @@ fn stamp(t: Timestamp) -> String {
     t.strftime("%Y%m%dT%H%M%SZ").to_string()
 }
 
-// ---- 読む ----
-
-/// 読んだ VTODO。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Todo {
     pub uid: String,
     pub fields: Fields,
 }
 
-/// 主な VTODO の範囲（BEGIN の行と END の行の位置）。繰り返しの 1 回分だけを直したもの
-/// （RECURRENCE-ID のあるもの）より、元のものを選ぶ。
 fn main_todo(lines: &[String]) -> Option<(usize, usize)> {
     let mut depth = 0usize;
     let mut begin = None;
@@ -484,7 +429,6 @@ fn main_todo(lines: &[String]) -> Option<(usize, usize)> {
     first
 }
 
-/// VTODO の直下の行（中の VALARM などの行は除く）の位置。
 fn top_lines(lines: &[String], begin: usize, end: usize) -> Vec<usize> {
     let mut depth = 0usize;
     let mut out = Vec::new();
@@ -501,7 +445,6 @@ fn top_lines(lines: &[String], begin: usize, end: usize) -> Vec<usize> {
     out
 }
 
-/// ics を読む。VTODO がなければ（予定など）`Ok(None)`。
 pub fn parse(ics: &str, local: &TimeZone) -> Result<Option<Todo>, String> {
     let lines = unfold(ics);
     if !lines
@@ -571,7 +514,6 @@ pub fn parse(ics: &str, local: &TimeZone) -> Result<Option<Todo>, String> {
     if uid.is_empty() {
         return Err("UID がありません".into());
     }
-    // STATUS がなくても COMPLETED があれば完了
     if completed && f.status == "NEEDS-ACTION" {
         f.status = "COMPLETED".into();
     }
@@ -582,9 +524,6 @@ pub fn parse(ics: &str, local: &TimeZone) -> Result<Option<Todo>, String> {
     Ok(Some(Todo { uid, fields: f }))
 }
 
-// ---- 書く ----
-
-/// 新しい ics を作る。
 pub fn build(uid: &str, fields: &Fields, local: &TimeZone, now: Timestamp) -> String {
     let skeleton = [
         "BEGIN:VCALENDAR".to_owned(),
@@ -598,15 +537,12 @@ pub fn build(uid: &str, fields: &Fields, local: &TimeZone, now: Timestamp) -> St
     ]
     .join("\r\n");
     let blank = Fields {
-        // 状態は必ず書く
         status: String::new(),
         ..Fields::empty()
     };
     patch_lines(&skeleton, &blank, fields, local, now, false)
 }
 
-/// `ics` の項目のうち、`old` から `new` で変わったものの行だけを書き換える。
-/// `old` は `ics` を読んだときの項目。変わったものがなければ `ics` のまま。
 pub fn patch(ics: &str, old: &Fields, new: &Fields, local: &TimeZone, now: Timestamp) -> String {
     if old == new {
         return ics.to_owned();
@@ -694,7 +630,6 @@ fn patch_lines(
         }
     }
     if old.due != new.due {
-        // DUE と DURATION は同時に持てない
         drop_named(&["DUE", "DURATION"], &mut remove);
         if let Some(line) = new.due.as_deref().and_then(|w| when_line("DUE", w, local)) {
             add.push(line);
@@ -721,7 +656,6 @@ fn patch_lines(
         }
     }
     if old.attendees != new.attendees {
-        // 変わらない人の行はそのまま残し、変わった人の行だけを書き直す
         for (i, l) in &parsed {
             if l.name != "ATTENDEE" {
                 continue;
@@ -742,7 +676,6 @@ fn patch_lines(
             {
                 continue;
             }
-            // 元の行のパラメーター（RSVP など）を残し、名前・役・完了だけを変える
             let mut line = parsed
                 .iter()
                 .find(|(_, l)| l.name == "ATTENDEE" && l.value.trim() == a.uri)
@@ -750,7 +683,6 @@ fn patch_lines(
                 .unwrap_or_else(|| Line::new("ATTENDEE", a.uri.clone()));
             let role_changed = before.is_none_or(|b| b.role != a.role);
             if role_changed {
-                // 役が変わった人は、ROLE のほかの役の書き方（X- のパラメーター）を残さない
                 line.params.retain(|(n, _)| !n.starts_with("X-"));
                 line.set_param("ROLE", Some(role_param(&a.role).into()));
             }
@@ -773,7 +705,6 @@ fn patch_lines(
     if bump && (add.is_empty() && remove.is_empty()) {
         return ics.to_owned();
     }
-    // 書いた時刻と版
     drop_named(&["DTSTAMP", "LAST-MODIFIED"], &mut remove);
     add.push(Line::new("DTSTAMP", stamp(now)));
     add.push(Line::new("LAST-MODIFIED", stamp(now)));
@@ -870,7 +801,6 @@ mod tests {
         let mut new = old.clone();
         new.summary = "ために諸国民と".into();
         let out = patch(SAMPLE, &old, &new, &tz, now());
-        // 読まない項目と、変えていない項目の書き方はそのまま
         assert!(out.contains("X-EXTRA:keep me"));
         assert!(out.contains("TRIGGER:-PT15M"));
         assert!(out.contains("DUE;TZID=Asia/Tokyo:20261201T180000"));
@@ -922,7 +852,6 @@ mod tests {
         assert!(out.contains("ESTIMATED-DURATION:P1DT3H"));
         let back = parse(&out, &tz).unwrap().unwrap().fields;
         assert_eq!(back, new);
-        // 新しく作ったものも同じに読める
         let built = build("new-1", &new, &tz, now());
         let read = parse(&built, &tz).unwrap().unwrap();
         assert_eq!(read.uid, "new-1");
@@ -963,7 +892,6 @@ mod tests {
             join_description(&body, &links),
             "本文\n\nhttps://a.example/1\n\nhttps://b.example/2"
         );
-        // 文の中の URL は本文のまま
         let (body, links) = split_description("者を https://a.example/1");
         assert_eq!(body, "者を https://a.example/1");
         assert!(links.is_empty());

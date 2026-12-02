@@ -1,5 +1,3 @@
-//! CSV の列を、タスクの項目に対応付ける。列の名前は、各サービスの英語と日本語の画面の名前。
-
 use super::{
     date_of, percent_of, priority_of, problems_error, range_end, split_names, split_tags,
     status_of, Batch, Item, ItemComment, Source,
@@ -7,7 +5,6 @@ use super::{
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result};
 
-/// 列の名前をそろえる（大文字小文字・前後の空白・BOM を無視）。
 fn key(name: &str) -> String {
     normalize_line(name).trim_matches('\u{feff}').to_lowercase()
 }
@@ -27,7 +24,6 @@ const BACKLOG_MARK: &[&str] = &[
     "project id",
 ];
 
-/// 1 行目（列の名前）から、どのサービスの CSV かを見分ける。どれでもなければ `None`。
 pub fn detect(header: &[String]) -> Option<Source> {
     if has(header, &["task id"]) && has(header, &["task name"]) {
         return Some(Source::ClickUp);
@@ -42,8 +38,6 @@ pub fn detect(header: &[String]) -> Option<Source> {
     {
         return Some(Source::Backlog);
     }
-    // Notion のデータベースの CSV は、1 列目がタイトルで、列の名前は人が付けたもの。
-    // 決まった印がないので、タイトルらしい列か、状態・期限らしい列があれば Notion とみなす
     if has(header, NOTION_TITLE) || has(header, NOTION_STATUS) || has(header, NOTION_DUE) {
         return Some(Source::Notion);
     }
@@ -121,7 +115,6 @@ const NOTION_PARENT: &[&str] = &[
 ];
 const NOTION_PERCENT: &[&str] = &["progress", "進捗率", "% done", "percent"];
 
-/// 1 つのサービスの、項目ごとの列の名前。
 struct Columns {
     key: &'static [&'static str],
     title: &'static [&'static str],
@@ -221,9 +214,7 @@ fn columns(source: Source) -> Columns {
     }
 }
 
-/// 列の位置。
 fn find(header: &[String], names: &[&str]) -> Option<usize> {
-    // 名前の並び順を優先する（ClickUp の `Due Date Text` を `Due Date` より先に読む）
     names
         .iter()
         .find_map(|n| header.iter().position(|h| key(h) == *n))
@@ -238,14 +229,12 @@ fn find_all(header: &[String], names: &[&str]) -> Vec<usize> {
         .collect()
 }
 
-/// Notion の CSV の 1 行目に付く、ページへの印。
 pub(super) struct NotionPage {
     pub key: String,
     pub url: String,
     pub body: String,
 }
 
-/// 表を取り込む中身にする。`base` は Redmine・Backlog のサーバーの URL。
 pub fn read_table(
     source: Source,
     table: &[Vec<String>],
@@ -255,7 +244,6 @@ pub fn read_table(
     read_table_with(source, table, base, name, &mut |_, _| None)
 }
 
-/// `page` は、Notion の zip の中のページ（タイトルと行から探す）。
 pub(super) fn read_table_with(
     source: Source,
     table: &[Vec<String>],
@@ -268,7 +256,6 @@ pub(super) fn read_table_with(
     };
     let cols = columns(source);
     let title_col = find(header, cols.title).or(match source {
-        // Notion はタイトルの列の名前を人が変えられる。1 列目がタイトル
         Source::Notion => Some(0),
         _ => None,
     });
@@ -303,7 +290,6 @@ pub(super) fn read_table_with(
     let mut items = Vec::new();
     let mut problems = Vec::new();
     for (i, row) in rows.iter().enumerate() {
-        // 1 行目は列の名前なので、データは 2 行目から
         let line = i + 2;
         let cell = |c: Option<usize>| {
             c.and_then(|c| row.get(c))
@@ -328,7 +314,6 @@ pub(super) fn read_table_with(
         };
         let start_value = date("開始", start);
         let mut due_value = date("期限", due);
-        // Notion の日付が範囲なら、始まりを開始、終わりを期限にする
         let mut start_value = start_value;
         if source == Source::Notion && start.is_none() {
             if let Ok(Some(end)) = range_end(cell(due)) {
@@ -374,7 +359,6 @@ pub(super) fn read_table_with(
                     description = p.body;
                 }
             } else {
-                // ページの ID がない CSV だけのときは、行の中身から ID を作る（同じ行なら同じ ID）
                 key = format!(
                     "row:{}",
                     crate::attachment::hash_of(row.join("\u{1f}").as_bytes())
@@ -434,8 +418,6 @@ pub(super) fn read_table_with(
     })
 }
 
-/// 親の欄を、親の ID にする。Redmine は `#12` や `機能 #12: 題名`、Notion は
-/// `題名 (https://www.notion.so/題名-<32 桁>)`。
 fn parent_key(source: Source, raw: &str) -> Option<String> {
     let s = normalize_line(raw);
     if s.is_empty() {
@@ -452,7 +434,6 @@ fn parent_key(source: Source, raw: &str) -> Option<String> {
     }
 }
 
-/// URL の欄。空白か改行かカンマで区切ったいくつか。
 fn split_urls(raw: &str) -> Vec<String> {
     raw.split(|c: char| c.is_whitespace() || c == ',')
         .map(str::trim)
@@ -461,7 +442,6 @@ fn split_urls(raw: &str) -> Vec<String> {
         .collect()
 }
 
-/// コメントの欄。ClickUp は JSON の配列（`[{"text": …, "by": …, "date": …}]`）のことがある。
 fn comments_of(raw: &str) -> Vec<ItemComment> {
     let s = raw.trim();
     if s.is_empty() || s == "[]" {

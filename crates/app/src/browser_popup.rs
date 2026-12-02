@@ -1,9 +1,3 @@
-//! アプリ内ブラウザの小さなウィンドウ。ページの中のリンクをホイールで押すと、ここで開く。
-//!
-//! ウィンドウはメインのウィンドウとは別に、自由に動かせる。上は別ウィンドウと同じ低い 1 行のバーで、
-//! ページの題名、戻る、拡大率、タブで開く、ブラウザで開くを並べる。ページはタブと同じ一覧
-//! （[`Terms::pages`]）に入るので、ログインの情報もタブと同じものを使う。タブの並びには出さない。
-
 use crate::press::button;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
@@ -19,22 +13,17 @@ use crate::scroll::Menus;
 use crate::term::{self, Terms};
 use crate::UI_SCALE;
 
-/// 参照する寸法を、画面全体の拡大率に合わせる。
 const fn px(value: f32) -> Pixels {
     gpui_kit::px(value * UI_SCALE)
 }
 
-/// 上のバーの高さ。別ウィンドウのバーと同じ。
 const BAR_HEIGHT: Pixels = px(30.);
-/// 開いたときの大きさ。
 const SIZE: Size<Pixels> = Size {
     width: px(640.),
     height: px(480.),
 };
-/// 2 つめからは、少しずつずらして開く。
 const CASCADE: Pixels = px(28.);
 
-/// `url` を小さなウィンドウで開く。`from` はリンクを押したページのウィンドウで、その真ん中あたりに開く。
 pub fn open(url: &str, from: Option<WindowId>, cx: &mut App) {
     let terms = term::shared(cx);
     let Some(id) = terms.update(cx, |terms, cx| terms.open_popup_page(url, cx)) else {
@@ -48,7 +37,6 @@ pub fn open(url: &str, from: Option<WindowId>, cx: &mut App) {
         .count();
     let parent = from
         .and_then(|from| cx.windows().into_iter().find(|w| w.window_id() == from))
-        // 閉じたウィンドウなら、画面の真ん中に開く
         .and_then(|w| w.update(cx, |_, window, _| window.bounds()).ok());
     let shift = CASCADE * (others % 8) as f32;
     let bounds = match parent {
@@ -67,7 +55,6 @@ pub fn open(url: &str, from: Option<WindowId>, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(280.), px(200.))),
-        // ほかの別ウィンドウと同じく、OS のタイトルバーは出さず、中の細いバーで代える
         titlebar: Some(TitlebarOptions {
             title: label.map(|label| crate::window_title(&label).into()),
             ..gpui_kit::component::TitleBar::title_bar_options()
@@ -96,7 +83,6 @@ pub fn open(url: &str, from: Option<WindowId>, cx: &mut App) {
     });
 }
 
-/// バーを右クリックしたときの、ほかのウィンドウと同じメニュー。設定はメインのウィンドウで開く。
 fn window_menu(
     menu: gpui_kit::component::menu::PopupMenu,
     window: &mut Window,
@@ -105,19 +91,13 @@ fn window_menu(
     crate::render::window_menu(menu, None, None, window, cx)
 }
 
-/// 小さなウィンドウの中身。
 pub struct PopupView {
     id: u64,
     terms: Entity<Terms>,
-    /// バーの空いているところを押している。動かし始めたらウィンドウを動かす。
     bar_pressed: bool,
-    /// ウィンドウの名前に出している題名。
     window_title: SharedString,
-    /// ブラウザのキーの入力先。ページの中で押したキーも、ここで受ける。
     focus: FocusHandle,
-    /// ページの中を探す欄。
     find: Entity<FindBar>,
-    /// 印刷のダイアログ。
     print: Entity<PrintDialog>,
     _subscriptions: Vec<Subscription>,
 }
@@ -130,7 +110,6 @@ impl PopupView {
         terms.update(cx, |terms, _| terms.note_browser_focus(here, &focus));
         let find = cx.new(|cx| FindBar::new(move |_| Some(id), window, cx));
         let print = cx.new(|cx| PrintDialog::new(move |_| Some(id), window, cx));
-        // OS のボタンや Alt+F4 で閉じるときも、ウィンドウより先にページの部品を捨てる
         window.on_window_should_close(cx, |window, cx| {
             browser::window_closing(window, cx);
             true
@@ -138,7 +117,6 @@ impl PopupView {
         let subscriptions = vec![
             cx.observe(&terms, |_, _, cx| cx.notify()),
             cx.observe(&db::shared(cx), |_, _, cx| cx.notify()),
-            // ウィンドウを閉じたら、ページも閉じる。タブに移したページは、そのまま残す
             cx.on_release(move |_, cx| {
                 cx.defer(move |cx| {
                     term::shared(cx).update(cx, |terms, cx| {
@@ -161,11 +139,9 @@ impl PopupView {
         }
     }
 
-    /// ブラウザのタブに移して、このウィンドウを閉じる。
     fn dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.id;
         self.terms.update(cx, |terms, cx| terms.dock_popup(id, cx));
-        // 捨てたページの後片付けを、ウィンドウを閉じる前に済ませる
         crate::webview::settle();
         crate::ai_tools::reveal_shell(window, cx);
         window.remove_window();
@@ -183,7 +159,6 @@ impl PopupView {
             .update(cx, |terms, cx| terms.zoom_page(id, zoom, cx));
     }
 
-    /// ブラウザのタブと同じキー（[`crate::shell_keys`]）を受ける。タブを閉じるキーでは、このウィンドウを閉じる。
     fn with_keys(&self, d: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         use crate::shell_keys::*;
         d.key_context(BROWSER)
@@ -213,7 +188,6 @@ impl PopupView {
             .on_action(cx.listener(|this, _: &BrowserZoomOut, _, cx| this.zoom(Zoom::Out, cx)))
             .on_action(cx.listener(|this, _: &BrowserZoomReset, _, cx| this.zoom(Zoom::Reset, cx)))
             .on_action(|_: &CloseTab, window, cx| {
-                // ページの部品は、ウィンドウより先に捨てる
                 browser::window_closing(window, cx);
                 window.remove_window();
             })
@@ -222,7 +196,6 @@ impl PopupView {
             })
     }
 
-    /// 上の低い 1 行のバー。空いているところを掴むと、ウィンドウを動かせる。
     fn render_bar(
         &self,
         title: SharedString,
@@ -231,12 +204,10 @@ impl PopupView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = cx.theme().clone();
-        // OS がタイトルバーを描いているときは、動かすのはそちらに任せる
         #[cfg(target_os = "linux")]
         let own_bar = matches!(window.window_decorations(), Decorations::Client { .. });
         #[cfg(not(target_os = "linux"))]
         let own_bar = true;
-        // ページは下に重なるので、名前はボタンの横に出す
         let tool = |id: &'static str, icon: &str, tip: &'static str, placement: Placement| {
             button(id)
                 .icon(app_icon(icon))
@@ -253,7 +224,6 @@ impl PopupView {
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.background)
-            // 空いているところに乗せるとうっすら、つまんでいる間は少し濃くなる
             .grip(cx)
             .when(own_bar && cfg!(target_os = "windows"), |d| {
                 d.window_control_area(WindowControlArea::Drag)
@@ -262,7 +232,6 @@ impl PopupView {
                 d.on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                        // ボタンが受けた押下では動かさない
                         if window.default_prevented() {
                             return;
                         }
@@ -295,7 +264,6 @@ impl PopupView {
                 ))
             })
             .pl_1()
-            // macOS は左に信号機ボタンが乗るので、その分を空ける
             .when(cfg!(target_os = "macos"), |d| d.pl(px(80.)));
         let Some((can_back, loading, url, zoom)) = page else {
             return bar
@@ -313,7 +281,6 @@ impl PopupView {
         };
         let id = self.id;
         bar.child(
-            // バーの判定に取られないよう、ボタンのある場所はマウスを受け止める
             row().occlude().child(feel::gloss_when(
                 can_back,
                 tool("popup-back", "arrow-left", "戻る", Placement::Right)
@@ -396,7 +363,6 @@ impl Render for PopupView {
             .as_ref()
             .map(|p| p.0.clone())
             .unwrap_or_else(|| "ブラウザ".into());
-        // タスクバーや Alt+Tab に出る名前も、ページの題名に合わせる
         if title != self.window_title {
             window.set_window_title(&crate::window_title(&title));
             self.window_title = title.clone();
@@ -411,9 +377,7 @@ impl Render for PopupView {
             .on_action(|_: &crate::shortcuts::ShowKeys, window, cx| {
                 crate::keys_help::toggle(window, cx)
             })
-            // ホイールクリックの自動スクロール
             .child(crate::autoscroll::layer(window, cx))
-            // ここでもマウスの操作を見張る（自動でロックするまでの時間）
             .child(db::input_watcher());
         let Some((_, can_back, loading, url, zoom, error, shot, page_focused)) =
             page.filter(|_| unlocked)
@@ -437,7 +401,6 @@ impl Render for PopupView {
                 .child(browser::frame_end(true, window, cx))
                 .test_support();
         };
-        // ページの中にキーの入力先があるときも、アプリではこのウィンドウのブラウザにいることにする
         if page_focused && !self.focus.contains_focused(window, cx) {
             window.focus(&self.focus, cx);
         }
@@ -488,7 +451,6 @@ impl Render for PopupView {
             )
             .child(body)
             .children(crate::keys_help::overlay(window, cx))
-            // ブラウザのページを見せるかは、いちばん最後に決める
             .child(browser::frame_end(
                 crate::keys_help::is_open(window, cx),
                 window,

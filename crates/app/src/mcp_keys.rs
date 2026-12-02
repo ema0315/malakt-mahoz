@@ -1,17 +1,3 @@
-//! 設定の「アクセスキー」と「MCP の接続」。
-//!
-//! キーとキーなしの接続の決まりは、一覧に名前・できること・使える時間・今使えるかを文字で並べ、
-//! 押すと詳細を開いて変える（Esc か「←」で一覧に戻る）。詳細では、できること（読み書き /
-//! 読み取りのみ）、ロック中も使うか、開始と期限（タスクと同じカレンダー）、使える時間
-//! （いつでも / 毎日 / 平日 / 曜日ごと、時刻はメニュー）を選ぶ。
-//!
-//! キーは「アクセスキーを発行」で「新規アクセスキー」の名前のまま発行し、詳細でそのまま名前を書ける。
-//! 発行したキーの文字列は、設定を閉じるまで詳細に出す（あとからは出せない）。
-//! 「ロック中も使う」をオンにするときは、ロックが有効ならパスキーで本人確認をする。
-//!
-//! 「HTTP 接続」は、ポートを自動（空いているポートを選んで覚える）か固定で選ぶ。
-//! 開けなかった理由は、その欄の中にだけ出す。
-
 use gpui_kit::base::{Disableable, TestSupportExt};
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::Input;
@@ -34,9 +20,7 @@ use crate::press::button;
 use crate::render::{app_icon, col, px, row, Framed};
 use crate::state::{CustomizeSection, LimitField, MainView};
 
-/// 一覧の 1 行の高さ。
 const ENTRY_ROW_HEIGHT: Pixels = px(52.);
-/// 詳細の左の見出しの幅。
 const LABEL_WIDTH: Pixels = px(96.);
 
 impl MainView {
@@ -44,27 +28,22 @@ impl MainView {
         match self.db.read(cx).store.access_keys() {
             Ok(keys) => keys,
             Err(error) => {
-                // 描くたびに呼ぶので、ここでは画面のエラーに書かず、空の一覧を出す。
-                // 書き換えのときに、同じエラーが画面に出る
                 eprintln!("アクセスキーを読めませんでした: {error}");
                 Vec::new()
             }
         }
     }
 
-    /// キーなしの接続の決まり。
     pub fn keyless_rules(&self, cx: &App) -> Vec<AccessKey> {
         match self.db.read(cx).store.keyless_rules() {
             Ok(rules) => rules,
             Err(error) => {
-                // 描くたびに呼ぶので、ここでは画面のエラーに書かない。書き換えのときに、同じエラーが出る
                 eprintln!("キーなしの接続の決まりを読めませんでした: {error}");
                 Vec::new()
             }
         }
     }
 
-    /// キーなしの接続の決まりを足す（読み書き・いつでも）。足したら、その詳細を開く。
     pub fn add_keyless_rule(&mut self, cx: &mut Context<Self>) {
         if let Some(rule) = self.write(cx, |s| s.add_keyless_rule(false)) {
             self.open_access_entry(&rule.id, cx);
@@ -79,7 +58,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// キーか、キーなしの接続の決まり。
     pub(crate) fn access_entry(&self, id: &str, cx: &App) -> Option<AccessKey> {
         self.db.read(cx).store.access_key(id).ok()
     }
@@ -88,9 +66,7 @@ impl MainView {
         self.keyless_rules(cx).iter().any(|r| r.id == id)
     }
 
-    /// キー（決まり）の詳細を開く。
     pub fn open_access_entry(&mut self, id: &str, cx: &mut Context<Self>) {
-        // 詳細を見出しの下から出す
         let section = if self.is_keyless_rule(id, cx) {
             CustomizeSection::McpConnection
         } else {
@@ -103,7 +79,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 詳細を閉じて一覧に戻る。開いていたら `true`。
     pub fn close_access_entry(&mut self) -> bool {
         self.key_hours_per_day = None;
         if self.key_limits_open.take().is_none() {
@@ -120,7 +95,6 @@ impl MainView {
         true
     }
 
-    /// 消したキー（決まり）の詳細を開いていたら閉じる。
     fn forget_access_entry(&mut self, id: &str) {
         if self.key_limits_open.as_deref() == Some(id) {
             self.close_access_entry();
@@ -130,12 +104,10 @@ impl MainView {
         }
     }
 
-    /// 保存してある MCP の HTTP の設定。
     pub fn mcp_http(&self, cx: &App) -> mcp_http::Config {
         mcp_http::config(&self.db.read(cx).store).unwrap_or_default()
     }
 
-    /// 「起動時に自動起動」を変える。今開いているかどうかは変えない。
     pub fn set_mcp_http_autostart(&mut self, autostart: bool, cx: &mut Context<Self>) {
         let next = mcp_http::Config {
             autostart,
@@ -145,7 +117,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// ポートを自動にするか、固定にするか。固定にするときは、今のポートのまま。
     pub fn set_mcp_port_mode(&mut self, mode: PortMode, cx: &mut Context<Self>) {
         let now = self.mcp_http(cx);
         let next = mcp_http::Config {
@@ -156,8 +127,6 @@ impl MainView {
         self.change_mcp_http(next, cx);
     }
 
-    /// ポートの決め方を変える。開いていれば、新しい決め方で開き直してから保存する
-    /// （開けなければ理由を欄に出し、設定も前のまま）。
     fn change_mcp_http(&mut self, next: mcp_http::Config, cx: &mut Context<Self>) {
         if mcp_http::running_port().is_some() {
             self.start_mcp_http(next, false, cx);
@@ -167,13 +136,11 @@ impl MainView {
         }
     }
 
-    /// 「起動する」。保存してある設定で開く。
     pub fn start_saved_mcp_http(&mut self, cx: &mut Context<Self>) {
         let config = self.mcp_http(cx);
         self.start_mcp_http(config, false, cx);
     }
 
-    /// アプリを起動したとき。「起動時に自動起動」なら開く。開けなければ、画面の上にエラーを出す。
     pub fn start_mcp_http_at_launch(&mut self, cx: &mut Context<Self>) {
         let config = self.mcp_http(cx);
         if config.autostart {
@@ -181,8 +148,6 @@ impl MainView {
         }
     }
 
-    /// `config` で開き、開けたら（自動で選んだポートも）保存する。ポートの確保や、使っている相手への
-    /// 問い合わせ、前のサーバーの終わりを待つので、裏で動かして画面は止めない。動いている間はボタンを押せない。
     fn start_mcp_http(
         &mut self,
         config: mcp_http::Config,
@@ -205,14 +170,12 @@ impl MainView {
                 .background_executor()
                 .spawn(async move { mcp_http::open(&db, &config) })
                 .await;
-            // 画面を閉じたあとなら、知らせる先がない
             let _ = this.update(cx, |this, cx| {
                 this.mcp_http_busy = false;
                 match opened {
                     Ok(port) => {
                         let saved = mcp_http::Config { port, ..config };
                         if saved != this.mcp_http(cx) {
-                            // 保存できなかったことは画面に出る。開いたポートはそのまま使える
                             this.write(cx, |s| mcp_http::save(s, &saved));
                         }
                         this.mcp_http_error = None;
@@ -229,7 +192,6 @@ impl MainView {
         .detach();
     }
 
-    /// 「停止する」。前のサーバーが受け付けを終えるのを裏で待つ。
     pub fn stop_mcp_http(&mut self, cx: &mut Context<Self>) {
         if self.mcp_http_busy {
             return;
@@ -241,7 +203,6 @@ impl MainView {
             cx.background_executor()
                 .spawn(async move { mcp_http::close() })
                 .await;
-            // 画面を閉じたあとなら、知らせる先がない
             let _ = this.update(cx, |this, cx| {
                 this.mcp_http_busy = false;
                 cx.notify();
@@ -250,7 +211,6 @@ impl MainView {
         .detach();
     }
 
-    /// MCP の URL をコピーする。
     pub fn copy_mcp_url(&mut self, cx: &mut Context<Self>) {
         let port = mcp_http::running_port().unwrap_or(self.mcp_http(cx).port);
         cx.write_to_clipboard(ClipboardItem::new_string(mcp_http::url(port)));
@@ -258,7 +218,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 「新規アクセスキー」の名前で発行して、その詳細を開き、そのまま名前を書けるようにする。
     pub fn issue_access_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(issued) = self.write(cx, |s| s.issue_access_key(NEW_KEY_NAME, false, false)) {
             let id = issued.key.id.clone();
@@ -281,14 +240,12 @@ impl MainView {
         cx.notify();
     }
 
-    /// 書いたキーの名前を保存する。Enter か、ほかの場所を押したとき。
     pub fn save_access_key_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.key_naming.clone() else {
             return;
         };
         let name = self.inputs.key_name.read(cx).value().trim().to_owned();
         let current = self.access_keys(cx).into_iter().find(|k| k.id == id);
-        // 空にしたときと変えていないときは、今の名前のままにする
         if current.is_some_and(|k| !name.is_empty() && k.name != name) {
             let patch = KeyPatch {
                 name: Some(name.clone()),
@@ -309,7 +266,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 読み取りのみにするか、読み書きにするか。
     pub fn set_key_read_only(&mut self, id: &str, read_only: bool, cx: &mut Context<Self>) {
         self.update_key(
             id,
@@ -321,8 +277,6 @@ impl MainView {
         );
     }
 
-    /// ロック中のアクセスを許可するか。許可するときは、ロックが有効ならパスキーで確かめる
-    /// （ロックを解除したまま離れた間に、ほかの人が許可にできないように）。
     pub fn set_key_access_while_locked(
         &mut self,
         id: Id,
@@ -364,9 +318,6 @@ impl MainView {
         );
     }
 
-    /// 同じ設定のまま新しいキーにする。新しいキーの文字列は、発行したときと同じ箱に 1 回だけ出す。
-    /// ロック中も使えるキーは、ロックが有効ならパスキーで確かめる
-    /// （ロックを解除したまま離れた間に、ほかの人がロック中も使えるキーを手に入れられないように）。
     pub fn rotate_access_key(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.access_entry(&id, cx) else {
             return;
@@ -428,7 +379,6 @@ impl MainView {
         saved
     }
 
-    /// 期限を、今からの長さで決める。`None` は期限なし。
     pub fn set_key_expiry_in(&mut self, id: &str, preset: Option<Expiry>, cx: &mut Context<Self>) {
         let expires = preset.map(|p| p.until(access::now_local()));
         self.update_key(
@@ -469,7 +419,6 @@ impl MainView {
             .unwrap_or_default()
     }
 
-    /// 使える時間の決め方（いつでも・毎日・平日・曜日ごと）。
     fn hours_mode_of(&self, key: &AccessKey) -> HoursMode {
         if self.key_hours_per_day.as_deref() == Some(key.id.as_str()) && !key.windows.is_empty() {
             HoursMode::PerDay
@@ -478,7 +427,6 @@ impl MainView {
         }
     }
 
-    /// 使える時間の決め方を変える。今の時刻は引き継ぐ。
     pub fn set_key_hours_mode(&mut self, id: &str, mode: HoursMode, cx: &mut Context<Self>) {
         let windows = self.key_windows(id, cx);
         self.key_hours_per_day = (mode == HoursMode::PerDay).then(|| id.to_owned());
@@ -489,7 +437,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 時刻を変える。`day` が `None` なら毎日・平日の時刻、`Some` ならその曜日の `ix` 番目の時刻。
     pub fn set_key_hours_time(
         &mut self,
         id: &str,
@@ -529,8 +476,6 @@ impl MainView {
         self.set_key_windows(id, next, cx);
     }
 
-    /// 曜日ごとのときに、その曜日を使う・使わない。最後の 1 つは外さない
-    /// （どの曜日も使わないなら「いつでも」と区別できない）。
     pub fn toggle_key_day(&mut self, id: &str, day: u8, cx: &mut Context<Self>) {
         let windows = self.key_windows(id, cx);
         let mut days = access::day_hours(&windows);
@@ -539,7 +484,6 @@ impl MainView {
             return;
         };
         if hours.is_empty() {
-            // ほかの曜日と同じ時刻で足す
             let range = days
                 .iter()
                 .find_map(|d| d.first().copied())
@@ -554,7 +498,6 @@ impl MainView {
         self.set_key_windows(id, access::windows_of(&days), cx);
     }
 
-    /// 名前・ポートを、その場の入力欄で書き直す。
     pub fn edit_key_limit(
         &mut self,
         id: Id,
@@ -574,8 +517,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 書いたポートを保存する。Enter か、ほかの場所を押したとき。
-    /// 読めない書き方なら、何も変えずに理由を欄に出して、入力欄はそのまま。
     pub fn save_key_limit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, field)) = self.key_limit_editing.clone() else {
             return;
@@ -604,7 +545,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 発行したばかりのキーを、選んだ形でコピーする。
     fn copy_issued_key(&mut self, what: Copy, cx: &mut Context<Self>) {
         let Some(issued) = &self.issued_access_key else {
             return;
@@ -630,7 +570,6 @@ impl MainView {
                 if what == Copy::Claude {
                     crate::mcp::claude_add_command(&exe, &secret, &crate::profiles::export_env())
                 } else {
-                    // 標準でない場所のデータベースを使っているときは、その場所も渡す
                     let db = std::env::var_os(crate::mcp::ENV_DB).map(std::path::PathBuf::from);
                     let config =
                         crate::mcp::profile_config_json(&exe, db.as_deref(), Some(&secret));
@@ -651,7 +590,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 設定の「アクセスキー」。キーの一覧と発行のボタン。キーを開いていれば、その詳細。
     pub(crate) fn access_keys_editor(&self, cx: &mut Context<Self>) -> AnyElement {
         let keys = self.access_keys(cx);
         if let Some(key) = self
@@ -686,7 +624,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// 設定の「キーなしの接続」。決まりの一覧と足すボタン。決まりを開いていれば、その詳細。
     pub(crate) fn keyless_editor(&self, cx: &mut Context<Self>) -> AnyElement {
         let rules = self.keyless_rules(cx);
         if let Some(rule) = self
@@ -723,7 +660,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// 一覧の 1 行。名前（決まりなら使える時間）、できることとロック中、今使えるか。押すと詳細。
     fn entry_row(
         &self,
         id: impl Into<ElementId>,
@@ -798,7 +734,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// キー（決まり）の詳細。上に一覧へ戻るボタン、下に失効（外す）のボタン。
     fn entry_detail(&self, key: AccessKey, rule: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let id = key.id.clone();
@@ -844,7 +779,6 @@ impl MainView {
                 .test_support()
                 .into_any_element(),
         ));
-        // できること
         let (write_id, read_id) = (id.clone(), id.clone());
         lines.push((
             "権限",
@@ -873,7 +807,6 @@ impl MainView {
                 )
                 .into_any_element(),
         ));
-        // ロック中
         let mut lock_choices = row().gap_1p5().flex_wrap();
         for (ix, on) in [true, false].into_iter().enumerate() {
             let lock_id = id.clone();
@@ -892,7 +825,6 @@ impl MainView {
             );
         }
         lines.push(("ロック中", lock_choices.into_any_element()));
-        // 開始
         let starts_text = match &key.starts {
             Some(at) => div().text_sm().child(access::moment_label(at)),
             None => div()
@@ -925,7 +857,6 @@ impl MainView {
                 })
                 .into_any_element(),
         ));
-        // 期限。今からの長さでも選べる
         let expires_text = match &key.expires {
             Some(at) => div().text_sm().child(access::moment_label(at)),
             None => div()
@@ -958,7 +889,6 @@ impl MainView {
                                 let name = preset.map_or("期限なし", Expiry::label);
                                 menu = menu.item(PopupMenuItem::new(name).on_click(
                                     move |_, _, cx| {
-                                        // 設定を閉じたあとなら、反映する先がない
                                         let _ = view.update(cx, |this, cx| {
                                             this.set_key_expiry_in(&id, preset, cx)
                                         });
@@ -1023,7 +953,6 @@ impl MainView {
                                     "新しいキーを発行する（今のキーは使えなくなります）",
                                 )
                                 .on_click(move |_, window, cx| {
-                                    // 設定を閉じたあとなら、反映する先がない
                                     let _ = view.update(cx, |this, cx| {
                                         this.rotate_access_key(id.clone(), window, cx)
                                     });
@@ -1042,7 +971,6 @@ impl MainView {
                             menu.item(
                                 PopupMenuItem::new("このキーを失効させる（元に戻せません）")
                                     .on_click(move |_, _, cx| {
-                                        // 設定を閉じたあとなら、反映する先がない
                                         let _ = view
                                             .update(cx, |this, cx| this.revoke_access_key(&id, cx));
                                     }),
@@ -1075,11 +1003,9 @@ impl MainView {
             .into_any_element()
     }
 
-    /// 詳細の名前。押すとその場で書ける。
     fn key_name_control(&self, key: &AccessKey, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         if self.key_naming.as_ref() == Some(&key.id) {
-            // Enter かほかの場所を押すと保存、Esc で取り消し
             return div()
                 .flex_1()
                 .min_w_0()
@@ -1121,7 +1047,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// 使える時間。いつでも・毎日・平日・曜日ごとと、その時刻。
     fn hours_editor(&self, key: &AccessKey, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let mode = self.hours_mode_of(key);
@@ -1178,7 +1103,6 @@ impl MainView {
                                     .child(
                                         Switch::new(("access-entry-day", d))
                                             .checked(on)
-                                            // 最後の 1 つは外せない
                                             .disabled(on && used == 1)
                                             .on_click(cx.listener(move |this, _: &bool, _, cx| {
                                                 this.toggle_key_day(&id, d as u8, cx)
@@ -1195,7 +1119,6 @@ impl MainView {
         col().gap_2().child(modes).children(editor)
     }
 
-    /// 「9:00 〜 18:00」の 1 行。時刻はメニューで選ぶ。日をまたぐときは「翌日」と出す。
     fn range_line(
         &self,
         key: &str,
@@ -1221,7 +1144,6 @@ impl MainView {
             .child(self.time_choice(("access-entry-to", slot), key, day, ix, false, to, cx))
     }
 
-    /// 時刻のボタン。押すと 30 分ごとの時刻のメニューが開く。
     #[allow(clippy::too_many_arguments)]
     fn time_choice(
         &self,
@@ -1253,7 +1175,6 @@ impl MainView {
                         PopupMenuItem::new(access::clock(choice))
                             .checked(choice == minutes)
                             .on_click(move |_, _, cx| {
-                                // 設定を閉じたあとなら、反映する先がない
                                 let _ = view.update(cx, |this, cx| {
                                     this.set_key_hours_time(&key, day, ix, from, choice, cx)
                                 });
@@ -1264,8 +1185,6 @@ impl MainView {
             })
     }
 
-    /// 設定の「HTTP 接続」。起動・停止のボタン、状態と URL、起動時に自動起動、ポートの決め方、
-    /// 開けなかった理由。
     pub(crate) fn mcp_http_editor(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let config = self.mcp_http(cx);
@@ -1433,7 +1352,6 @@ impl MainView {
             })
     }
 
-    /// その場で書き直す値。書いている最中なら入力欄、そうでなければ押せる文字。
     fn limit_value(
         &self,
         owner: &str,
@@ -1490,7 +1408,6 @@ impl MainView {
             .into_any_element()
     }
 
-    /// 発行したばかりのキーの文字列と、コピーのボタン。
     fn issued_key_box(&self, secret: &str, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let copy = |id: &'static str, icon: &str, what: Copy, cx: &mut Context<Self>| {
@@ -1553,7 +1470,6 @@ impl MainView {
     }
 }
 
-/// 発行したばかりのキーを、どの形でコピーするか。
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Copy {
     Key,
@@ -1563,7 +1479,6 @@ enum Copy {
 }
 
 impl Copy {
-    /// ボタンの名前。
     fn label(self) -> &'static str {
         match self {
             Copy::Key => "キーをコピー",
@@ -1592,7 +1507,6 @@ impl Copy {
     }
 }
 
-/// できること。
 fn ability_label(key: &AccessKey) -> &'static str {
     if key.read_only {
         "読み取りのみ"
@@ -1601,7 +1515,6 @@ fn ability_label(key: &AccessKey) -> &'static str {
     }
 }
 
-/// ロック中のアクセス。詳細の選択肢の文字。
 fn lock_access_label(on: bool) -> &'static str {
     if on {
         "アクセスを許可する"
@@ -1610,7 +1523,6 @@ fn lock_access_label(on: bool) -> &'static str {
     }
 }
 
-/// 一覧に出す、ロック中のアクセス。
 fn lock_label(key: &AccessKey) -> &'static str {
     if key.while_locked {
         "ロック中アクセス許可"
@@ -1619,7 +1531,6 @@ fn lock_label(key: &AccessKey) -> &'static str {
     }
 }
 
-/// 最後に使った日時。
 fn used_label(key: &AccessKey) -> String {
     match key.used_at {
         Some(at) => format!("最終使用 {}", view::format_datetime(at)),
@@ -1627,7 +1538,6 @@ fn used_label(key: &AccessKey) -> String {
     }
 }
 
-/// 一覧の右の、今使えるか。
 fn status_badge(key: &AccessKey, theme: &gpui_kit::component::Theme) -> Div {
     let (text, color) = match key.usable_at(access::now_local()) {
         Ok(()) => ("有効".into(), theme.foreground),
@@ -1645,7 +1555,6 @@ fn status_badge(key: &AccessKey, theme: &gpui_kit::component::Theme) -> Div {
         .child(text)
 }
 
-/// 一覧が空のときの 1 行。
 fn empty_line(
     id: &'static str,
     text: &'static str,
@@ -1661,7 +1570,6 @@ fn empty_line(
         .test_support()
 }
 
-/// 詳細の 1 行。左に見出し、右に中身。
 fn detail_line(
     label: &'static str,
     content: AnyElement,
@@ -1687,8 +1595,6 @@ fn detail_line(
         .child(div().flex_1().min_w_0().child(content))
 }
 
-/// 時刻のメニューに出す時刻。30 分ごと（始まりは 0:00〜23:30、終わりは 0:30〜24:00）。
-/// 今の時刻が 30 分ごとでなければ、それも入れる。
 fn time_choices(current: u32, from: bool) -> Vec<u32> {
     let mut times: Vec<u32> = if from {
         (0..48).map(|i| i * 30).collect()
@@ -1715,7 +1621,6 @@ mod tests {
         let to = time_choices(18 * 60, false);
         assert_eq!(to.first(), Some(&30));
         assert_eq!(to.last(), Some(&(24 * 60)));
-        // 30 分ごとでない時刻も、選んだまま出す
         let odd = time_choices(9 * 60 + 5, true);
         assert_eq!(odd.len(), 49);
         assert!(odd.windows(2).all(|w| w[0] < w[1]));

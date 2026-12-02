@@ -1,6 +1,3 @@
-// サイト全体の中身を、リポジトリの docs/・README.md・api/generated/tools.json から作る。
-// 行き先のないリンク、ない画像、nav.ts にない文書・二重の文書は、全部並べてビルドを止める
-// （一部だけのサイトを出さない）。
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -11,15 +8,12 @@ import { loadTools, toolSections, type ToolGroup } from './tools';
 
 export interface Page extends NavPage {
 	kind: Kind;
-	/** リポジトリの中の元のファイル（GitHub で編集のリンクと、最終更新に使う） */
 	source: string;
 	description: string;
 	html: string;
 	headings: Heading[];
 	sections: Section[];
-	/** git の最後のコミットの日付（YYYY-MM-DD）。まだコミットしていなければ null */
 	updated: string | null;
-	/** .md の URL で返す Markdown（リンクはサイトの URL に書き換えたもの） */
 	markdown: string;
 	tools?: ToolGroup[];
 }
@@ -59,7 +53,6 @@ function lastUpdated(rel: string): string | null {
 	return out || null;
 }
 
-/** README の「## 名前」の節の Markdown（見出しは含めない） */
 export function readmeSection(md: string, name: string): string | null {
 	const lines = md.split('\n');
 	const start = lines.findIndex((l) => l.trim() === `## ${name}`);
@@ -69,7 +62,6 @@ export function readmeSection(md: string, name: string): string | null {
 	return lines.slice(start + 1, end).join('\n').trim();
 }
 
-/** Markdown の中のリンクと画像のパスを、サイトの URL に書き換える（.md で返すときに使う） */
 function rewriteMarkdown(md: string, from: string, table: LinkTable, siteUrl: string): string {
 	return md.replace(/(!?)\[([^\]]*)\]\(([^)\s]+)(\s+"[^"]*")?\)/g, (all, bang: string, text: string, href: string, title = '') => {
 		const r = resolveHref(href, from, table, 'markdown');
@@ -115,7 +107,6 @@ function parseReadme(md: string, table: LinkTable, problems: string[]): Readme {
 			if ('error' in r) problems.push(`README.md: ${r.error}`);
 			else url = r.url;
 		}
-		// 説明は、リンクの括弧と Markdown の印を外した文にする
 		const text = rest
 			.replace(/[（(][^（()）]*\[[^\]]*\]\([^)]*\)[^（()）]*[)）]/g, '')
 			.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -144,7 +135,6 @@ function signature(): string {
 
 let cache: { sig: string; site: Promise<Site> } | null = null;
 
-/** サイトの中身。ビルドの間は 1 回だけ作り、開発中は元のファイルが変わったら作り直す */
 export function getSite(): Promise<Site> {
 	const sig = signature();
 	if (!cache || cache.sig !== sig) {
@@ -156,7 +146,6 @@ export function getSite(): Promise<Site> {
 	return cache.site;
 }
 
-/** .md と llms.txt に書く URL の頭。GitHub Pages のビルドでは configure-pages の base_url が入る */
 export function siteUrl(): string {
 	return (process.env.SITE_URL ?? '').replace(/\/$/, '');
 }
@@ -165,7 +154,6 @@ async function build(): Promise<Site> {
 	const problems: string[] = [];
 	if (!fs.existsSync(path.join(ROOT, 'docs'))) throw new SiteError([`docs/ が見つかりません（${ROOT}）。site/ の中で実行してください`]);
 
-	// 1. 並び（nav.ts）と docs/ を突き合わせる
 	const docFiles = fs
 		.readdirSync(path.join(ROOT, 'docs'))
 		.filter((f) => f.endsWith('.md'))
@@ -190,7 +178,6 @@ async function build(): Promise<Site> {
 		}
 	}
 
-	// 2. リンクの表
 	const readmeMd = read('README.md');
 	const table: LinkTable = { pages: new Map(), anchors: new Map() };
 	table.pages.set('README.md', '/');
@@ -202,7 +189,6 @@ async function build(): Promise<Site> {
 		}
 	}
 
-	// 3. 各ページ
 	const url = siteUrl();
 	const tools = loadTools(problems);
 	const pages: Page[] = [];

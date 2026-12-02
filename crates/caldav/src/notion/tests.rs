@@ -1,5 +1,3 @@
-//! Notion との同期のテスト。Notion の代わりに、メモリの中のデータベースを使う。
-
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
@@ -10,7 +8,6 @@ use crate::testkit::{zone, App};
 
 const DB: &str = "11111111-2222-3333-4444-555555555555";
 
-/// メモリの中の Notion。
 struct Fake {
     database: Value,
     pages: BTreeMap<String, Value>,
@@ -40,7 +37,6 @@ impl Fake {
         format!("2026-11-28T00:{:02}:00.000Z", self.clock)
     }
 
-    /// 送られたプロパティの値を、Notion が返す形にする。
     fn stored(&self, name: &str, input: &Value) -> Value {
         let kind = self.database["properties"][name]["type"]
             .as_str()
@@ -165,7 +161,6 @@ impl Transport for Fake {
     }
 }
 
-/// よくあるタスクのデータベース。説明のプロパティはない。
 fn tasks_db() -> Fake {
     Fake::new(json!({
         "名前": {"id": "title", "type": "title", "title": {}},
@@ -241,7 +236,6 @@ fn pages_come_in_as_tasks() {
     let item = app.items.iter().find(|i| i.uid == b).unwrap();
     assert_eq!(item.href, format!("{DB}/{b}"));
 
-    // 何も変わらなければ、何も送らない
     fake(&mut server).calls.clear();
     let out = app.sync(&mut server);
     assert!(out.updates.is_empty() && out.errors.is_empty());
@@ -262,7 +256,6 @@ fn local_changes_go_to_notion_and_unheld_fields_stay() {
         let (_, t) = app.task("ために諸国民と");
         t.status = "COMPLETED".into();
         t.due = Some("2026-12-24 18:00".into());
-        // データベースにないプロパティ
         t.body = "利は国民がこれを享".into();
         t.estimate = Some("PT2H".into());
     }
@@ -277,7 +270,6 @@ fn local_changes_go_to_notion_and_unheld_fields_stay() {
         notion.prop(&a, "期限")["date"]["start"],
         json!("2026-12-24T18:00:00+09:00")
     );
-    // Notion で変わっても、説明と予想工数はアプリのまま
     notion.edit(
         &a,
         json!({"名前": {"title": [{"type": "text", "text": {"content": "信義に信頼して"}}]}}),
@@ -312,7 +304,6 @@ fn new_tasks_become_pages_and_deleted_tasks_stay_in_notion() {
         .unwrap();
     assert_eq!(item.href, format!("{DB}/{id}"));
     assert_eq!(item.uid, id);
-    // 次の同期で、作ったページを別のタスクとして取り込まない
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(app.tasks.len(), 1);
@@ -320,7 +311,6 @@ fn new_tasks_become_pages_and_deleted_tasks_stay_in_notion() {
         app.tasks[&key].url.as_deref(),
         Some(format!("https://www.notion.so/{}", id.replace('-', "")).as_str())
     );
-    // アプリで消しても、Notion には残り、次の同期でも取り込まない
     app.tasks.remove(&key);
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -328,7 +318,6 @@ fn new_tasks_become_pages_and_deleted_tasks_stay_in_notion() {
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert!(app.tasks.is_empty());
-    // Notion で消したものは、アプリでも消える
     let b = fake(&mut server).add_page("子孫", json!({}));
     app.sync(&mut server);
     assert!(app.tasks.values().any(|t| t.summary == "子孫"));
@@ -357,7 +346,6 @@ fn both_sides_changed_takes_notion_and_unknown_people_stay_here() {
         out.notices
     );
     assert!(app.tasks.values().any(|t| t.summary == "会場A"));
-    // Notion にいない人は送らず、アプリだけの担当に残る
     let local_only = Attendee {
         uri: "urn:uuid:0000".into(),
         name: "自分".into(),
@@ -374,7 +362,6 @@ fn both_sides_changed_takes_notion_and_unknown_people_stay_here() {
     );
     app.sync(&mut server);
     assert_eq!(app.task("会場C").1.attendees, vec![local_only]);
-    // いる人は送れる
     app.task("会場C").1.attendees = vec![Attendee {
         uri: "mailto:phj6yuzl@ij8nrifm.example".into(),
         name: "zcqb7stw".into(),
@@ -483,7 +470,6 @@ fn children_made_in_the_same_sync_point_to_their_parent() {
         fake(&mut server).prop(&child_id, "親アイテム")["relation"][0]["id"],
         json!(parent_id)
     );
-    // アプリの親も、Notion のページの ID で指す
     assert_eq!(
         app.tasks[&child].parent.as_deref(),
         Some(parent_id.as_str())
@@ -497,7 +483,6 @@ fn high_priority_from_the_app_picks_the_high_option() {
     let mut server = bridge(f);
     let mut app = App::at(&format!("{DB}/"));
     app.sync(&mut server);
-    // アプリの「高」は 1
     app.task("ために諸国民と").1.priority = 1;
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);

@@ -1,26 +1,15 @@
-//! GitHub の定期チェック: issue とプルリクエストの、前回のチェックからの進展を読む。
-//!
-//! `gh` の JSON から、コメント・レビュー・コードへのコメント・コミットと状態を読み、
-//! リンクごとに「どこまで見たか」（[`Mark`]）を覚えておく。次のチェックでは、それより新しい動きと、
-//! 状態の変化だけを [`Progress`] として返す。覚えるのは時刻と状態の短い値だけ。
-
 use serde_json::Value;
 
 use crate::github::{quiet_env, Kind, Link};
 use crate::shell::Spec;
 
-/// 動き 1 つの本文として AI に渡す文字数。
 const MAX_BODY_CHARS: usize = 800;
-/// リンク 1 つの動きとして AI に渡す文字数。超えたら古いものから落とす。
 pub const MAX_EVENTS_CHARS: usize = 6000;
 
-/// `gh issue view --json` で受け取る項目（定期チェック用）。
 const ISSUE_FIELDS: &str = "title,state,closedAt,comments,url";
-/// `gh pr view --json` で受け取る項目（定期チェック用）。
 const PULL_FIELDS: &str =
     "title,state,isDraft,reviewDecision,mergedAt,closedAt,comments,reviews,commits,url";
 
-/// 進展を読むコマンド。プルリクエストは、コードへのコメントも別に読む。issue とプルリクエスト以外は空。
 pub fn commands(link: &Link) -> Vec<Spec> {
     let slug = format!("{}/{}", link.owner, link.repo);
     let (view, fields, number) = match &link.kind {
@@ -43,7 +32,6 @@ pub fn commands(link: &Link) -> Vec<Spec> {
         fields.into(),
     ])];
     if matches!(link.kind, Kind::Pull(_)) {
-        // 新しいものから 100 件
         specs.push(spec(vec![
             "api".into(),
             format!(
@@ -54,10 +42,8 @@ pub fn commands(link: &Link) -> Vec<Spec> {
     specs
 }
 
-/// リンクごとに覚えておく値。どこまでの動きを見たか（GitHub の時刻）と、そのときの状態。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Mark {
-    /// いちばん新しい動きの時刻（`2026-11-25T10:00:00Z` の形）。動きがなければ空。
     pub at: String,
     pub state: String,
 }
@@ -67,7 +53,6 @@ impl Mark {
         serde_json::json!({"at": self.at, "state": self.state})
     }
 
-    /// 保存した値を読む。前の版の値（中身の指紋の文字列）は `None` になり、初めて見るリンクとして扱う。
     pub fn from_json(value: &Value) -> Option<Self> {
         Some(Self {
             at: value.get("at")?.as_str()?.to_owned(),
@@ -76,36 +61,26 @@ impl Mark {
     }
 }
 
-/// 動き 1 つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Activity {
-    /// GitHub の時刻（`2026-11-25T10:00:00Z` の形）。
     pub at: String,
-    /// GitHub のアカウント。分からなければ空。
     pub who: String,
-    /// 「コメント」「レビュー（承認）」のような、動きの種類。
     pub what: String,
     pub body: String,
 }
 
-/// 今の GitHub の様子。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub title: String,
-    /// 「オープン」「マージ済み」のような、今の状態。
     pub state: String,
-    /// 古い順。
     pub events: Vec<Activity>,
 }
 
-/// 前回のチェックからの進展。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Progress {
     pub title: String,
     pub state: String,
-    /// 状態が変わったときの、前の状態。
     pub was: Option<String>,
-    /// 前回より新しい動き。古い順。
     pub events: Vec<Activity>,
 }
 
@@ -126,7 +101,6 @@ fn review_label(state: &str) -> Option<&'static str> {
         "CHANGES_REQUESTED" => "レビュー（修正の依頼）",
         "COMMENTED" => "レビュー（コメント）",
         "DISMISSED" => "レビュー（取り下げ）",
-        // 書きかけのレビューは、まだほかの人には見えていない
         _ => return None,
     })
 }
@@ -160,7 +134,6 @@ fn state_label(kind: &Kind, v: &Value) -> String {
     }
 }
 
-/// [`commands`] の出力（1 つめは `gh … view --json`、2 つめはコードへのコメント）から、今の様子を読む。
 pub fn read(link: &Link, outputs: &[String]) -> Result<Snapshot, String> {
     let view = outputs
         .first()
@@ -244,7 +217,6 @@ pub fn read(link: &Link, outputs: &[String]) -> Result<Snapshot, String> {
     }
     for (key, what) in [("mergedAt", "マージ"), ("closedAt", "クローズ")] {
         let at = text(&v, key);
-        // マージしたプルリクエストは、閉じた時刻も入る
         if at.is_empty() || (key == "closedAt" && !text(&v, "mergedAt").is_empty()) {
             continue;
         }
@@ -265,7 +237,6 @@ pub fn read(link: &Link, outputs: &[String]) -> Result<Snapshot, String> {
 }
 
 impl Snapshot {
-    /// 次のチェックで比べるための値。
     pub fn mark(&self) -> Mark {
         Mark {
             at: self.events.last().map(|e| e.at.clone()).unwrap_or_default(),
@@ -273,7 +244,6 @@ impl Snapshot {
         }
     }
 
-    /// `mark` より新しい動きと、状態の変化。何もなければ `None`。
     pub fn since(&self, mark: &Mark) -> Option<Progress> {
         let events: Vec<Activity> = self
             .events
@@ -293,8 +263,6 @@ impl Snapshot {
         })
     }
 
-    /// 初めて見るリンクで、`after`（前回のチェックの時刻）より新しい動き。
-    /// 前回のチェックがなければ `None`（比べる元を覚えるだけ）。
     pub fn after(&self, after: Option<i64>) -> Option<Progress> {
         let after = after?;
         self.since(&Mark {
@@ -314,7 +282,6 @@ fn clip(text: &str, max: usize) -> String {
 }
 
 impl Progress {
-    /// AI に渡す文。`me` はユーザーの GitHub のアカウント。`time` は時刻（UNIX 秒）を画面の形にする。
     pub fn describe(&self, me: Option<&str>, time: impl Fn(i64) -> String) -> String {
         let mut out = format!("題: {}\n状態: {}", self.title, self.state);
         if let Some(was) = &self.was {
@@ -342,7 +309,6 @@ impl Progress {
                 line
             })
             .collect();
-        // 長すぎるときは、古いものから落とす
         let mut size = 0;
         let mut keep = lines.len();
         for line in lines.iter().rev() {
@@ -365,7 +331,6 @@ impl Progress {
     }
 }
 
-/// `2026-11-25T10:00:00Z`（秒の小数や `+09:00` もあり）を UNIX 秒にする。
 pub fn parse_time(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' {
@@ -396,7 +361,6 @@ pub fn parse_time(s: &str) -> Option<i64> {
     Some(days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + sec - offset)
 }
 
-/// UNIX 秒を `2026-11-25T10:00:00Z` の形にする。
 pub fn format_time(secs: i64) -> String {
     let days = secs.div_euclid(86400);
     let rem = secs.rem_euclid(86400);
@@ -409,7 +373,6 @@ pub fn format_time(secs: i64) -> String {
     )
 }
 
-// 日付と日数の変換（http://howardhinnant.github.io/date_algorithms.html）
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -541,9 +504,7 @@ mod tests {
     #[test]
     fn only_new_activity_and_state_changes_are_progress() {
         let snap = read(&pull(), &[pull_json(), inline_json()]).unwrap();
-        // 前回と同じなら、進展はない
         assert_eq!(snap.since(&snap.mark()), None);
-        // 前回より新しい動きだけ
         let mark = Mark {
             at: "2026-11-25T01:30:00Z".into(),
             state: snap.state.clone(),
@@ -552,7 +513,6 @@ mod tests {
         assert_eq!(progress.was, None);
         assert_eq!(progress.events.len(), 2);
         assert_eq!(progress.events[0].body, "て行動しわ");
-        // 動きがなくても、状態が変われば進展
         let merged = json!({"title": "t", "state": "MERGED", "mergedAt": "2026-11-26T00:00:00Z", "closedAt": "2026-11-26T00:00:00Z"});
         let snap = read(&pull(), &[merged.to_string(), "[]".into()]).unwrap();
         assert_eq!(snap.state, "マージ済み");
@@ -564,7 +524,6 @@ mod tests {
             .unwrap();
         assert_eq!(progress.was.as_deref(), Some("オープン"));
         assert!(progress.events.is_empty());
-        // マージの時刻は 1 つだけ（閉じた時刻を重ねない）
         assert_eq!(snap.events.len(), 1);
         assert_eq!(snap.events[0].what, "マージ");
     }
@@ -572,7 +531,6 @@ mod tests {
     #[test]
     fn a_new_link_reports_activity_after_the_last_check() {
         let snap = read(&pull(), &[pull_json(), inline_json()]).unwrap();
-        // 前回のチェックがなければ、比べる元を覚えるだけ
         assert_eq!(snap.after(None), None);
         let after = parse_time("2026-11-25T02:30:00Z").unwrap();
         let progress = snap.after(Some(after)).unwrap();
@@ -590,9 +548,7 @@ mod tests {
         assert!(text.contains("自分（@qm9z4s7s）のコードへのコメント（src/login.rs:12）"));
         assert!(text.contains("@epjomkef のコメント: て行動しわ"));
         assert!(text.contains(&format!("t{}", parse_time("2026-11-25T02:00:00Z").unwrap())));
-        // 書きかけのレビューは渡さない
         assert!(!text.contains("によるも"));
-        // アカウントが分からなければ、名前だけ
         let text = progress.describe(None, |_| String::new());
         assert!(text.contains("@qm9z4s7s のレビュー") && !text.contains("自分"));
     }
@@ -614,7 +570,6 @@ mod tests {
         assert!(text.chars().count() < MAX_EVENTS_CHARS + 200);
         assert!(text.contains("件は省略"));
         assert!(text.contains("39あ") && !text.contains("- @a のコメント: 00"));
-        // 1 つの本文も長すぎれば切る
         assert!(!text.contains(&"あ".repeat(MAX_BODY_CHARS + 1)));
     }
 
@@ -636,7 +591,6 @@ mod tests {
             state: "オープン".into(),
         };
         assert_eq!(Mark::from_json(&mark.to_json()), Some(mark));
-        // 前の版は、中身の指紋を文字列で覚えていた
         assert_eq!(Mark::from_json(&json!("0123456789abcdef")), None);
     }
 

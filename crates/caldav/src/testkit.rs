@@ -1,5 +1,3 @@
-//! 同期のテストで使う、アプリの代わり。
-
 use std::collections::BTreeMap;
 
 use jiff::tz::TimeZone;
@@ -12,10 +10,8 @@ pub fn zone() -> TimeZone {
 
 fn no_normalize(_: &mut Fields) {}
 
-/// アプリの代わり。
 #[derive(Default)]
 pub struct App {
-    /// つないだカレンダー（コレクション）の場所。
     pub href: String,
     pub tasks: BTreeMap<String, Fields>,
     pub items: Vec<Item>,

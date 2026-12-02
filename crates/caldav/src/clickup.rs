@@ -1,11 +1,3 @@
-//! ClickUp のリストとの同期（[`Service`]）。
-//!
-//! リスト 1 つを、ワークスペース 1 つにつなぐ。タスク 1 件が 1 つのタスク（サブタスクも同じリストに入る）。
-//! トークンは ClickUp の「設定」→「アプリ」の個人用 API トークン（`pk_…`）。
-//!
-//! - 名前・説明・ステータス・優先度・開始日・期日・予想時間・親タスク・担当者・タグを同期する
-//! - 担当者は、リストのメンバーだけを送る。いない人はアプリだけの担当に残る
-
 use std::collections::HashMap;
 
 use jiff::civil::{Date, DateTime};
@@ -19,17 +11,13 @@ use crate::notion::{cancelled, priority_band, status_label, status_of_name};
 pub use crate::rest::{escape, Api, Transport};
 use crate::{Attendee, Fields, WriteError};
 
-/// ClickUp の API。アカウントの URL にもする。
 pub const BASE: &str = "https://api.clickup.com/api/v2/";
-/// 担当者の URI の前に付ける印（メールアドレスが分からない人）。
 const USER: &str = "urn:clickup:user:";
 
-/// アカウントの URL が ClickUp か。
 pub fn is_clickup(url: &str) -> bool {
     url.trim_end_matches('/') == BASE.trim_end_matches('/')
 }
 
-/// トークンで ClickUp の API を呼ぶ入口。
 pub fn api(token: &str) -> Api {
     Api::new(
         "ClickUp",
@@ -38,7 +26,6 @@ pub fn api(token: &str) -> Api {
     )
 }
 
-/// 失敗の返事の文。
 fn message(status: u16, body: &Value) -> String {
     let text = body["err"].as_str().unwrap_or("");
     match status {
@@ -80,7 +67,6 @@ fn list(v: &Value) -> Vec<Value> {
     v.as_array().cloned().unwrap_or_default()
 }
 
-/// 担当者の URI。メールアドレスが分かれば `mailto:`、分からなければ ClickUp のユーザーの ID。
 fn user_uri(user: &Value) -> Option<(String, String)> {
     let id = user["id"].as_u64()?;
     let name = user["username"].as_str().unwrap_or("").to_owned();
@@ -91,7 +77,6 @@ fn user_uri(user: &Value) -> Option<(String, String)> {
     Some((uri, name))
 }
 
-/// 優先度（1 Urgent・2 High・3 Normal・4 Low）から、1・2・5・9。なしは 0。
 fn priority_of(p: &Value) -> u8 {
     let id = p["id"]
         .as_str()
@@ -111,24 +96,20 @@ fn priority_value(p: u8) -> Value {
         0 => Value::Null,
         5 => json!(3),
         9 => json!(4),
-        // 高は High（Urgent は ClickUp でだけ選ぶ）
         _ => json!(2),
     }
 }
 
-/// リストのステータス（並び順）。種類は `open`・`custom`・`done`・`closed`。
 #[derive(Debug, Clone)]
 struct Status {
     name: String,
     kind: String,
 }
 
-/// ClickUp のリストとの同期。
 pub struct ClickUp<T> {
     t: T,
     zone: TimeZone,
     statuses: HashMap<String, Vec<Status>>,
-    /// リストのメンバー（URI から ID）。
     members: HashMap<String, HashMap<String, u64>>,
 }
 
@@ -146,7 +127,6 @@ impl<T: Transport> ClickUp<T> {
         &mut self.t
     }
 
-    /// リストのステータスとメンバーを読む。`fresh` なら読み直す。
     fn load(&mut self, collection: &str, fresh: bool) -> Result<(), String> {
         if !fresh && self.statuses.contains_key(collection) {
             return Ok(());
@@ -178,7 +158,6 @@ impl<T: Transport> ClickUp<T> {
         Ok(())
     }
 
-    /// ステータスを、タスクの状態にする。
     fn status_of(status: &Value) -> &'static str {
         let name = status["status"].as_str().unwrap_or("");
         match status["type"].as_str().unwrap_or("") {
@@ -190,7 +169,6 @@ impl<T: Transport> ClickUp<T> {
         }
     }
 
-    /// タスクの状態に当たるステータスの名前。
     fn status_name(&self, collection: &str, status: &str) -> Result<String, WriteError> {
         let all = self
             .statuses
@@ -236,7 +214,6 @@ impl<T: Transport> ClickUp<T> {
         })
     }
 
-    /// ミリ秒の時刻を、`YYYY-MM-DD` か `YYYY-MM-DD HH:MM`（`zone` の時刻）にする。
     fn read_date(&self, ms: &Value, with_time: &Value) -> Option<String> {
         let ms = ms
             .as_str()
@@ -252,7 +229,6 @@ impl<T: Transport> ClickUp<T> {
         Some(z.strftime(format).to_string())
     }
 
-    /// `YYYY-MM-DD` か `YYYY-MM-DD HH:MM` を、ミリ秒の時刻と、時刻があるかにする。
     fn write_date(&self, v: &str) -> Option<(i64, bool)> {
         let (dt, time) = match v.split_once(' ') {
             Some(_) => (DateTime::strptime("%Y-%m-%d %H:%M", v).ok()?, true),
@@ -262,7 +238,6 @@ impl<T: Transport> ClickUp<T> {
         Some((z.timestamp().as_millisecond(), time))
     }
 
-    /// タスクを、アプリのタスクにする。
     fn remote(&self, task: &Value) -> Option<Remote> {
         let id = task["id"].as_str()?.to_owned();
         let mut f = Fields::empty();
@@ -312,7 +287,6 @@ impl<T: Transport> ClickUp<T> {
         })
     }
 
-    /// リストのメンバーにいる担当者の ID。
     fn assignees(&self, collection: &str, f: &Fields) -> Vec<u64> {
         let Some(members) = self.members.get(collection) else {
             return Vec::new();
@@ -332,7 +306,6 @@ impl<T: Transport> ClickUp<T> {
         ids
     }
 
-    /// `old` から `new` で変わった項目（タグを除く）。`old` が `None`（新しく作る）なら、値のあるもの全部。
     fn changes(
         &self,
         collection: &str,
@@ -401,7 +374,6 @@ impl<T: Transport> ClickUp<T> {
             );
         }
         if changed(&|f| f.parent.clone().unwrap_or_default()) {
-            // ClickUp のサブタスクは、ふつうのタスクに戻せない。親を付け替えるときだけ送る
             if let Some(p) = new.parent.as_deref() {
                 out.insert("parent".into(), json!(p));
             }
@@ -441,7 +413,6 @@ impl<T: Transport> ClickUp<T> {
         }
     }
 
-    /// タスクが、このリストのものか（ほかへ移したら、ここにはない）。
     fn in_list(task: &Value, collection: &str) -> bool {
         task["list"]["id"].as_str() == Some(collection)
     }
@@ -449,7 +420,6 @@ impl<T: Transport> ClickUp<T> {
 
 impl<T: Transport> Service for ClickUp<T> {
     fn list(&mut self, collection: &str) -> Result<Vec<Remote>, String> {
-        // ステータスとメンバーは、同期のたびに読み直す（足したときなど）
         self.load(collection, true)?;
         let mut tasks = Vec::new();
         for page in 0.. {
@@ -594,13 +564,11 @@ impl<T: Transport> Service for ClickUp<T> {
     }
 
     fn settle(&self, _collection: &str, fresh: &mut Fields, known: &Fields) {
-        // 予想時間は分で持つ。同じ長さなら、アプリの単位（日など）のまま
         if fresh.estimate.as_deref().and_then(minutes_of)
             == known.estimate.as_deref().and_then(minutes_of)
         {
             fresh.estimate = known.estimate.clone();
         }
-        // タグは小文字になることがある。同じタグなら、アプリの書き方のまま
         for c in &mut fresh.categories {
             if let Some(k) = known
                 .categories
@@ -613,13 +581,11 @@ impl<T: Transport> Service for ClickUp<T> {
     }
 }
 
-/// トークンで ClickUp につなぐ。時刻はこの PC の時刻帯で読み書きする。
 pub fn connect(token: &str) -> Bridge<ClickUp<Api>> {
     let zone = TimeZone::system();
     Bridge::new(ClickUp::new(api(token), zone.clone()), zone)
 }
 
-/// トークンで ClickUp を調べ、見えるリストを「スペース / フォルダー / リスト」の名前で並べる。
 pub fn discover<T: Transport>(t: &mut T) -> Result<Discovery, String> {
     let me = ok(t, "user")?;
     let me = &me["user"];

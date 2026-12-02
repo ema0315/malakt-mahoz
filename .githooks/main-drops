@@ -1,21 +1,10 @@
 #!/bin/sh
-# main に載せ直したときの衝突の解き方で、main の行を消していないかを確かめる。pre-push が呼ぶ。
-#
-# いくつもの PR を並べて進めると、先にマージされた PR が足した行を、あとの PR が衝突を解くときに
-# 自分の古い形で上書きして消すことがある。テストのない所だと、そのまま main に入って機能が壊れる。
-#
-# このブランチの最初のコミットを書いたあとで main に入った行を、このブランチが消していたら止める。
-# 同じファイルのほかの場所に同じ行があるもの（動かしただけ）と、括弧だけの短い行は数えない。
-# わざと消したときは、消した行を確かめてから MALAKT_MAIN_DROPS=ok を付けて push する。
-#
-# 比べる main は MALAKT_MAIN（標準は origin/main）。手元に無いときは何もしない。
 set -e
 cd "$(git rev-parse --show-toplevel)"
 [ "$MALAKT_MAIN_DROPS" = ok ] && exit 0
 main=${MALAKT_MAIN:-origin/main}
 git rev-parse --verify -q "$main^{commit}" >/dev/null || exit 0
 base=$(git merge-base "$main" HEAD) || exit 0
-# このブランチのコミットを書き始めた時刻。載せ直してもコミットを書いた時刻は変わらない
 start=$(git log --no-merges --format=%at "$main..HEAD" | sort -n | head -n 1)
 [ -n "$start" ] || exit 0
 
@@ -23,7 +12,6 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 git -c core.quotePath=false diff -M -U0 --no-color --no-ext-diff "$base" HEAD -- . ':(exclude)Cargo.lock' >"$tmp/diff"
 
-# 消した行の範囲を「ファイル（元） ファイル（今） 始まり 行数」で並べる
 awk '
   /^diff --git / { old = ""; new = "" }
   /^--- / { old = substr($0, 5); sub(/^a\//, "", old); next }

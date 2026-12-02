@@ -1,11 +1,3 @@
-//! アプリ内ブラウザでダウンロードしたファイルと、ページを PDF に保存したファイルの一覧。
-//!
-//! 上のバーのアイコンに、まだ見ていない数を出す。押すと一覧を出し、項目を押すと OS のファイルマネージャー
-//! （エクスプローラー・Finder）で、そのファイルを選んだ状態で開く。
-//!
-//! 一覧はデータベースの設定に残す。残すのは [`MAX_ITEMS`] 件まで（古いものから消す）。
-//! 進み具合は残さない（書き込みを増やさない）。一覧から消しても、ファイルそのものは消さない。
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -16,26 +8,18 @@ use serde::{Deserialize, Serialize};
 use crate::db::{self, Db};
 use crate::download_rules::{self, Rules};
 
-/// 一覧に残す数。超えたら古いものから消す。
 pub const MAX_ITEMS: usize = 50;
-/// 一覧を残す設定。
 const SETTING: &str = "browser.downloads";
-/// ダウンロード中のファイルの大きさを見る間隔（進み具合を知らせない OS の分）。
 const POLL: Duration = Duration::from_millis(400);
-/// PDF のファイル名に使う文字の数の上限。
 const MAX_NAME_CHARS: usize = 120;
 
-/// 何で作ったファイルか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
-    /// ページからのダウンロード
     File,
-    /// ページを PDF に保存した
     Pdf,
 }
 
-/// 今どうなっているか。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum State {
@@ -44,38 +28,28 @@ pub enum State {
     Failed { reason: String },
 }
 
-/// 一覧の 1 件。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub id: u64,
-    /// ダウンロードした URL。PDF なら、そのページの URL。
     pub url: String,
-    /// 保存した場所。
     pub path: PathBuf,
     pub kind: Kind,
     #[serde(flatten)]
     pub state: State,
-    /// 受け取った大きさ（バイト）。
     #[serde(default)]
     pub received: u64,
-    /// 全体の大きさ。分からなければ `None`。
     #[serde(default)]
     pub total: Option<u64>,
-    /// 始めた時刻（UNIX ミリ秒）。
     pub started_at: i64,
-    /// 一覧を開いて見たか。見ていないものの数を、上のバーのアイコンに出す。
     #[serde(default)]
     pub seen: bool,
-    /// ファイルが見つからない（一覧を開いたときに調べる）。
     #[serde(skip)]
     pub missing: bool,
-    /// 保存先を聞いていて、まだ選ばれていない。
     #[serde(skip)]
     pub waiting: bool,
 }
 
 impl Item {
-    /// ファイルの名前。
     pub fn name(&self) -> String {
         self.path
             .file_name()
@@ -87,13 +61,11 @@ impl Item {
         self.state == State::Running
     }
 
-    /// 進み具合（0〜1）。全体の大きさが分からなければ `None`。
     pub fn ratio(&self) -> Option<f32> {
         let total = self.total.filter(|total| *total > 0)?;
         Some((self.received as f64 / total as f64).clamp(0., 1.) as f32)
     }
 
-    /// 名前の下に出す 1 行。
     pub fn detail(&self, now_ms: i64) -> String {
         use malakt_core::view::{format_bytes, format_relative};
         match &self.state {
@@ -116,22 +88,18 @@ impl Item {
     }
 }
 
-/// ページから届いた、ダウンロードの知らせ。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Note {
-    /// 始まった。`path` に保存する。`ask` なら、保存先を聞いて、終わったらそこへ移す。
     Started {
         url: String,
         path: PathBuf,
         ask: bool,
     },
-    /// 進んだ。進み具合を知らせる OS（Windows・Linux）だけが送る。
     Progress {
         url: String,
         received: u64,
         total: Option<u64>,
     },
-    /// 終わった。`path` は分かる OS だけ（macOS は `None`）。
     Finished {
         url: String,
         path: Option<PathBuf>,
@@ -141,28 +109,19 @@ pub enum Note {
 
 pub struct Downloads {
     db: Entity<Db>,
-    /// 新しいものが前。
     pub items: Vec<Item>,
     next: u64,
-    /// 一覧を保存できなかった、ファイルを開けなかった。一覧の上に出す。
     pub error: Option<SharedString>,
-    /// ダウンロード中のファイルの大きさを見ている。
     polling: Option<Task<()>>,
-    /// 保存先の決まり（設定の「ダウンロード」）。
     pub rules: Rules,
-    /// 保存先を聞いているダウンロード。一覧の番号ごと。
     asking: HashMap<u64, Ask>,
-    /// 別のプロセスのウィンドウの写し。一覧は親から届き、操作は親に送る。
     remote: bool,
 }
 
-/// 別のプロセスと分け合うときの名前（[`crate::ipc`]）。
 pub const KEY: &str = "downloads";
 
-/// 写しが付ける番号の始まり。子のプロセスの番号をこれに掛けて、親の番号と重ならないようにする。
 const CHILD_IDS: u64 = 1 << 48;
 
-/// 写しに送る、一覧の 1 行。保存しない項目（見つからない、保存先の確認待ち）も送る。
 #[derive(Serialize, Deserialize)]
 struct ItemShown {
     #[serde(flatten)]
@@ -171,34 +130,17 @@ struct ItemShown {
     waiting: bool,
 }
 
-/// 写しから持ち主へ送る操作。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Cmd {
     Opened,
-    Remove {
-        id: u64,
-    },
+    Remove { id: u64 },
     Clear,
-    Reveal {
-        id: u64,
-    },
-    OpenFile {
-        id: u64,
-    },
-    SetRules {
-        rules: Rules,
-    },
-    /// 写しのウィンドウのページを PDF にし始めた。番号は写しが付ける。
-    PdfStarted {
-        id: u64,
-        url: String,
-        path: PathBuf,
-    },
-    PdfDone {
-        id: u64,
-        result: Result<(), String>,
-    },
+    Reveal { id: u64 },
+    OpenFile { id: u64 },
+    SetRules { rules: Rules },
+    PdfStarted { id: u64, url: String, path: PathBuf },
+    PdfDone { id: u64, result: Result<(), String> },
 }
 
 impl crate::ipc::Shared for Downloads {
@@ -250,7 +192,6 @@ impl crate::ipc::Shared for Downloads {
             self.error = error.map(Into::into);
         }
         if let Some(rules) = crate::ipc::field::<Rules>(&fields, "rules") {
-            // このプロセスに置いたページのダウンロードも、同じ決まりの場所に置く
             download_rules::set_current(&rules);
             self.rules = rules;
         }
@@ -278,12 +219,9 @@ impl crate::ipc::Shared for Downloads {
     }
 }
 
-/// 保存先を聞いているダウンロードの様子。選ばれて、ダウンロードも終わったら、選ばれた場所へ移す。
 #[derive(Default)]
 struct Ask {
-    /// 選ばれた場所。`Some(None)` はキャンセル。
     choice: Option<Option<PathBuf>>,
-    /// ダウンロードが終わった。
     finished: bool,
 }
 
@@ -295,7 +233,6 @@ pub fn init(cx: &mut App) {
     let db = db::shared(cx);
     let downloads = cx.new(|cx| Downloads::new(db, cx));
     cx.set_global(SharedDownloads(downloads.clone()));
-    // 一覧は親のプロセスが持つ。別のプロセスのウィンドウのツールバーにも同じ一覧を出す
     if crate::ipc::is_child(cx) {
         crate::ipc::hold(KEY, &downloads, cx);
     } else {
@@ -324,7 +261,6 @@ impl Downloads {
         this
     }
 
-    /// 保存先の決まりを読む。読めなければ標準の決まりで始めて、読めなかったことを出す。
     fn restore_rules(&mut self, cx: &mut Context<Self>) {
         let saved = self
             .db
@@ -346,7 +282,6 @@ impl Downloads {
         download_rules::set_current(&self.rules);
     }
 
-    /// 保存先の決まりを変えて覚える。保存できなければ、前の決まりのままにする。
     pub fn set_rules(&mut self, rules: Rules, cx: &mut Context<Self>) -> Result<(), String> {
         if self.rules == rules {
             return Ok(());
@@ -368,7 +303,6 @@ impl Downloads {
         Ok(())
     }
 
-    /// 前に残した一覧を読む。途中で終わったもの（アプリを閉じた）は、失敗にする。
     fn restore(&mut self, cx: &mut Context<Self>) {
         let saved = match self.db.read(cx).store.setting(SETTING) {
             Ok(saved) => saved,
@@ -383,7 +317,6 @@ impl Downloads {
         match serde_json::from_str::<Vec<Item>>(&saved) {
             Ok(items) => {
                 self.items = restored(items);
-                // 写しが付けた番号（[`CHILD_IDS`] から上）は数えない
                 self.next = self
                     .items
                     .iter()
@@ -399,7 +332,6 @@ impl Downloads {
         }
     }
 
-    /// 写しなら、操作を持ち主に送る。送れなければ、何が送れなかったかを返す。
     fn send(&self, cmd: Cmd, cx: &mut App) -> Result<(), String> {
         if crate::ipc::call(KEY, &cmd, cx) {
             Ok(())
@@ -408,7 +340,6 @@ impl Downloads {
         }
     }
 
-    /// 写しなら、操作を持ち主に送って `true` を返す。送れなければ、画面に出す。
     fn ask_owner(&mut self, cmd: Cmd, cx: &mut Context<Self>) -> bool {
         if !self.remote {
             return false;
@@ -437,13 +368,10 @@ impl Downloads {
         }
     }
 
-    /// まだ見ていない数。上のバーのアイコンに出す。
     pub fn unseen(&self) -> u32 {
         self.items.iter().filter(|i| !i.seen).count() as u32
     }
 
-    /// ダウンロード中のものの、まとめた進み具合。何も動いていなければ `None`。
-    /// 全体の大きさが分からないものがあれば `Some(None)`。
     pub fn activity(&self) -> Option<Option<f32>> {
         let running: Vec<&Item> = self.items.iter().filter(|i| i.running()).collect();
         if running.is_empty() {
@@ -493,7 +421,6 @@ impl Downloads {
         cx.notify();
     }
 
-    /// ページからの知らせ。
     pub fn on_note(&mut self, note: Note, cx: &mut Context<Self>) {
         match note {
             Note::Started { url, path, ask } => {
@@ -531,7 +458,6 @@ impl Downloads {
                 item.seen = false;
                 if let Some(ask) = asked {
                     if ok {
-                        // 保存先が選ばれていれば移す。まだなら、選ばれたときに移す
                         if let Ok(meta) = std::fs::metadata(&item.path) {
                             item.received = meta.len();
                             item.total = Some(meta.len());
@@ -545,7 +471,6 @@ impl Downloads {
                 }
                 if ok {
                     item.state = State::Done;
-                    // 終わったら、大きさはファイルから読む
                     if let Ok(meta) = std::fs::metadata(&item.path) {
                         item.received = meta.len();
                         item.total = Some(meta.len());
@@ -561,8 +486,6 @@ impl Downloads {
         }
     }
 
-    /// 保存先を聞く（設定の「保存先を毎回確認する」）。ダウンロードは決まりの場所に続けて置き、
-    /// 選ばれて終わったら、選ばれた場所へ移す。キャンセルなら、ファイルを消して一覧からも消す。
     fn ask_where(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(item) = self.items.iter_mut().find(|i| i.id == id) else {
             return;
@@ -581,13 +504,11 @@ impl Downloads {
                 Ok(Err(e)) => Err(format!("保存先を選べませんでした: {e}")),
                 Err(_) => Err("保存先を選ぶ画面が閉じられました".to_owned()),
             };
-            // アプリを閉じている途中なら、反映する先がない
             let _ = this.update(cx, |this, cx| this.chose(id, choice, cx));
         })
         .detach();
     }
 
-    /// 保存先が選ばれた（`None` はキャンセル）。選べなかったときは、決まりの場所に残して失敗を出す。
     fn chose(&mut self, id: u64, choice: Result<Option<PathBuf>, String>, cx: &mut Context<Self>) {
         let Some(ask) = self.asking.get_mut(&id) else {
             return;
@@ -609,7 +530,6 @@ impl Downloads {
         }
     }
 
-    /// 選ばれていて、ダウンロードも終わっていたら、選ばれた場所へ移す（キャンセルなら消す）。
     fn settle(&mut self, id: u64, cx: &mut Context<Self>) {
         let ready = self
             .asking
@@ -631,7 +551,6 @@ impl Downloads {
         };
         let from = self.items[at].path.clone();
         let Some(to) = choice else {
-            // キャンセル: 決まりの場所に置いたファイルを消して、一覧からも消す
             self.items.remove(at);
             if let Err(e) = std::fs::remove_file(&from) {
                 self.error = Some(
@@ -652,7 +571,6 @@ impl Downloads {
         });
         cx.spawn(async move |this, cx| {
             let moved = moved.await;
-            // アプリを閉じている途中なら、反映する先がない
             let _ = this.update(cx, |this, cx| {
                 let Some(item) = this.items.iter_mut().find(|i| i.id == id) else {
                     return;
@@ -672,10 +590,8 @@ impl Downloads {
         .detach();
     }
 
-    /// PDF に保存し始めた。保存し終わったら [`Downloads::pdf_done`] を呼ぶ。
     pub fn pdf_started(&mut self, url: String, path: PathBuf, cx: &mut Context<Self>) -> u64 {
         if self.remote {
-            // 番号は写しが付ける。子のプロセスごとに別の範囲にして、親の番号と重ねない
             let id = crate::ipc::here(cx) * CHILD_IDS + self.next;
             self.next += 1;
             self.ask_owner(Cmd::PdfStarted { id, url, path }, cx);
@@ -716,7 +632,6 @@ impl Downloads {
         cx.notify();
     }
 
-    /// 一覧を開いた。今あるものを見たことにし、消えたファイルを調べる。
     pub fn opened(&mut self, cx: &mut Context<Self>) {
         if self.ask_owner(Cmd::Opened, cx) {
             return;
@@ -733,7 +648,6 @@ impl Downloads {
         cx.notify();
     }
 
-    /// 一覧から消す。ファイルは消さない。
     pub fn remove(&mut self, id: u64, cx: &mut Context<Self>) {
         if self.ask_owner(Cmd::Remove { id }, cx) {
             return;
@@ -746,7 +660,6 @@ impl Downloads {
         }
     }
 
-    /// 終わったものを一覧からすべて消す。ダウンロード中のものは残す。
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         if self.ask_owner(Cmd::Clear, cx) {
             return;
@@ -763,7 +676,6 @@ impl Downloads {
         self.items.iter().find(|i| i.id == id)
     }
 
-    /// OS のファイルマネージャーで、ファイルを選んだ状態で開く。
     pub fn reveal(&mut self, id: u64, cx: &mut Context<Self>) {
         if self.ask_owner(Cmd::Reveal { id }, cx) {
             return;
@@ -783,7 +695,6 @@ impl Downloads {
         let shown = cx.background_spawn(async move { reveal(&path) });
         cx.spawn(async move |this, cx| {
             if let Err(e) = shown.await {
-                // アプリを閉じていれば、出す先がない
                 let _ = this.update(cx, |this, cx| {
                     this.error = Some(e.into());
                     cx.notify();
@@ -794,7 +705,6 @@ impl Downloads {
         cx.notify();
     }
 
-    /// ファイルを OS の標準のアプリで開く。
     pub fn open_file(&mut self, id: u64, cx: &mut Context<Self>) {
         if self.ask_owner(Cmd::OpenFile { id }, cx) {
             return;
@@ -812,7 +722,6 @@ impl Downloads {
         cx.open_with_system(&item.path.clone());
     }
 
-    /// 進み具合を知らせない OS（macOS）のために、ダウンロード中のファイルの大きさを見る。
     fn poll(&mut self, cx: &mut Context<Self>) {
         if self.polling.is_some() {
             return;
@@ -848,7 +757,6 @@ impl Downloads {
     }
 }
 
-/// 残した一覧を読み直したもの。途中で終わったものは失敗にする。
 fn restored(items: Vec<Item>) -> Vec<Item> {
     items
         .into_iter()
@@ -864,9 +772,6 @@ fn restored(items: Vec<Item>) -> Vec<Item> {
         .collect()
 }
 
-/// 終わった知らせが、どのダウンロードのものか。場所が分かれば場所で、分からなければ URL で探す。
-/// 同じ URL のものが並んでいるときは、先に始めたもの。場所が分かっていて合うものがなければ、
-/// もう終わったものの知らせ（部品が同じ知らせを何度か送ることがある）なので、ほかのものには当てない。
 fn finished_at(items: &[Item], url: &str, path: Option<&Path>) -> Option<usize> {
     let running = |i: &Item| i.running() && i.kind == Kind::File;
     if let Some(path) = path {
@@ -885,7 +790,6 @@ fn finished_at(items: &[Item], url: &str, path: Option<&Path>) -> Option<usize> 
         .map(|(at, _)| at)
 }
 
-/// ダウンロード中のファイルの大きさ。部品によっては、終わるまで別の名前で書く。
 fn partial_size(path: &Path) -> Option<u64> {
     let mut candidates = vec![path.to_path_buf()];
     for ext in ["crdownload", "download", "wkdownload"] {
@@ -901,18 +805,15 @@ fn partial_size(path: &Path) -> Option<u64> {
         .max()
 }
 
-/// PDF を保存するフォルダを変える。テストで使う。
 pub struct DownloadDir(pub PathBuf);
 
 impl Global for DownloadDir {}
 
-/// 保存先のフォルダ（設定で選んだフォルダ、なければ OS のダウンロードのフォルダ）。日付のフォルダの外。
 pub fn root_dir(cx: &App) -> PathBuf {
     let rules = &shared(cx).read(cx).rules;
     rules.folder.clone().unwrap_or_else(|| base_dir(cx))
 }
 
-/// 保存先を選んでいないときのフォルダ。テストでは [`DownloadDir`] に変える。
 fn base_dir(cx: &App) -> PathBuf {
     match cx.try_global::<DownloadDir>() {
         Some(dir) => dir.0.clone(),
@@ -920,7 +821,6 @@ fn base_dir(cx: &App) -> PathBuf {
     }
 }
 
-/// 今日保存するフォルダ（日付のフォルダがあれば、その中）。
 pub fn download_dir(cx: &App) -> Result<PathBuf, String> {
     shared(cx)
         .read(cx)
@@ -928,18 +828,14 @@ pub fn download_dir(cx: &App) -> Result<PathBuf, String> {
         .dir(&base_dir(cx), download_rules::today())
 }
 
-/// OS のダウンロードのフォルダ。決まっていなければ（Linux で XDG の設定がないなど）ホームの `Downloads`。
 pub fn default_download_dir() -> PathBuf {
     dirs::download_dir()
         .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// ページからのダウンロードを置く場所。部品が選んだ名前を、設定の決まりのフォルダに置く
-/// （Linux で XDG の設定がないと、部品はアプリを起動したフォルダを選ぶ）。
 pub fn download_target(suggested: &Path) -> PathBuf {
     let base = default_download_dir();
-    // 決まりは読んだときと変えたときに確かめているので、ここで失敗することはない
     let dir = download_rules::current()
         .dir(&base, download_rules::today())
         .unwrap_or(base);
@@ -952,7 +848,6 @@ pub fn download_target(suggested: &Path) -> PathBuf {
     }
 }
 
-/// ページの題名から、PDF のファイル名を作る。ファイル名に使えない文字は `_` にする。
 pub fn pdf_name(title: &str) -> String {
     let mut name: String = title
         .chars()
@@ -963,7 +858,6 @@ pub fn pdf_name(title: &str) -> String {
         })
         .take(MAX_NAME_CHARS)
         .collect();
-    // Windows は末尾の点と空白を消すので、先に消しておく
     name = name.trim().trim_end_matches(['.', ' ']).trim().to_owned();
     if name.is_empty() {
         name = "ページ".to_owned();
@@ -974,7 +868,6 @@ pub fn pdf_name(title: &str) -> String {
     name
 }
 
-/// ファイルを移す。ドライブをまたぐときは、写してから元を消す。
 fn move_file(from: &Path, to: &Path) -> Result<(), String> {
     let failed = |e: std::io::Error| {
         format!(
@@ -990,7 +883,6 @@ fn move_file(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::remove_file(from).map_err(failed)
 }
 
-/// `dir` の中で、まだない名前にする（`a.pdf` があれば `a (1).pdf`）。
 pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
     let path = dir.join(name);
     if !path.exists() {
@@ -1006,14 +898,12 @@ pub fn unique_path(dir: &Path, name: &str) -> PathBuf {
         .unwrap_or(path)
 }
 
-/// OS のファイルマネージャーで、`path` を選んだ状態で開く。
 pub fn reveal(path: &Path) -> Result<(), String> {
     let failed =
         |e: std::io::Error| format!("{} をフォルダで表示できませんでした: {e}", path.display());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // explorer は引数の書き方にうるさいので、そのまま渡す。うまく開いても 1 で終わるので、終わり方は見ない
         std::process::Command::new("explorer")
             .raw_arg(format!("/select,\"{}\"", path.display()))
             .spawn()
@@ -1039,7 +929,6 @@ pub fn reveal(path: &Path) -> Result<(), String> {
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        // ファイルを選んで開ける（FileManager1）ファイルマネージャーがなければ、入っているフォルダを開く
         let uri = file_uri(path);
         let selected = std::process::Command::new("dbus-send")
             .args([
@@ -1075,7 +964,6 @@ pub fn reveal(path: &Path) -> Result<(), String> {
     }
 }
 
-/// `file://` の URL。使えない文字は % で書く。
 #[cfg(not(any(windows, target_os = "macos")))]
 fn file_uri(path: &Path) -> String {
     let mut uri = String::from("file://");
@@ -1116,7 +1004,6 @@ mod tests {
         assert_eq!(pdf_name("  "), "ページ.pdf");
         assert_eq!(pdf_name("つて再.PDF"), "つて再.PDF");
         assert_eq!(pdf_name("子孫の. "), "子孫の.pdf");
-        // 文字の数で切る（バイトで切らない）
         let long = "あ".repeat(300);
         assert_eq!(pdf_name(&long).chars().count(), MAX_NAME_CHARS + 4);
     }
@@ -1139,7 +1026,6 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn the_finish_finds_the_download_by_path_then_by_the_oldest_url() {
-        // 新しいものが前
         let items = vec![
             item(3, "https://x/a", "/d/a (1).zip", State::Running),
             item(2, "https://x/b", "/d/b.zip", State::Running),
@@ -1158,7 +1044,6 @@ mod tests {
             None,
             "2 してわれらの"
         );
-        // 終わったものと同じ場所の知らせは、同じ URL のほかのダウンロードに当てない
         let again = vec![
             item(2, "https://x/a", "/d/a (1).zip", State::Running),
             item(1, "https://x/a", "/d/a.zip", State::Done),
@@ -1167,7 +1052,6 @@ mod tests {
             finished_at(&again, "https://x/a", Some(Path::new("/d/a.zip"))),
             None
         );
-        // 部品が別の名前を付けたときは、URL で探す
         assert_eq!(
             finished_at(&again, "https://x/a", Some(Path::new("/d/other.zip"))),
             Some(0)

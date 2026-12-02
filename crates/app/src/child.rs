@@ -1,12 +1,5 @@
-//! 別のプロセスで開くウィンドウ（子のプロセス）。
-//!
-//! 親のプロセス（最初に起動したアプリ）が bot・ターミナル・同期を動かし、bots のウィンドウや並列の
-//! 会話のウィンドウは、それぞれ別のプロセスで開く。どのプロセスも自分の UI スレッドで描くので、
-//! 重いウィンドウがほかのウィンドウを待たせない。子は親の中身の写しを出し、操作は親に送る（[`crate::ipc`]）。
-
 use gpui_kit::*;
 
-/// 失敗の理由。
 fn fail(why: String) -> std::io::Error {
     std::io::Error::other(why)
 }
@@ -15,16 +8,11 @@ use crate::ipc::{self, host};
 use crate::session::WindowState;
 use crate::PaneMode;
 
-/// 子のプロセスで開くもの。起動の引数（`--window` の次）にする。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Open {
-    /// bots のウィンドウ
     Bots,
-    /// 並列の会話のウィンドウ。開く会話
     Threads(String),
-    /// シェルの場所（ターミナルとブラウザのタブ）だけのウィンドウ
     Shell,
-    /// タスクの画面のウィンドウ（メインのウィンドウのほかに開くもの）。開く画面と、ペインの配置
     Main(Option<Box<WindowState>>),
 }
 
@@ -67,8 +55,6 @@ impl Open {
     }
 }
 
-/// `what` を別のプロセスで開く。親なら子のプロセスを起動し、子なら親に頼む。別のプロセスで開か
-/// ない（1 つのプロセスで動かしている）なら `Ok(false)` で、呼んだ側がこのプロセスで開く。
 pub fn open_elsewhere(what: &Open, cx: &mut App) -> Result<bool> {
     if ipc::is_child(cx) {
         return Ok(ipc::tell_parent(
@@ -84,7 +70,6 @@ pub fn open_elsewhere(what: &Open, cx: &mut App) -> Result<bool> {
     Ok(true)
 }
 
-/// 子から頼まれたウィンドウを、子のプロセスで開く（親）。
 pub fn serve(cx: &mut App) {
     crate::session::serve_children(cx);
     ipc::on_window(
@@ -94,7 +79,6 @@ pub fn serve(cx: &mut App) {
                     return;
                 }
             }
-            // 子のウィンドウで「終了」した。アプリ全体を終わらせる
             if note.get("quit").is_some() {
                 crate::quit_app(cx);
                 return;
@@ -115,8 +99,6 @@ pub fn serve(cx: &mut App) {
     );
 }
 
-/// 子のプロセスとして動く。`what` を開き、そのウィンドウを閉じるか親が終わったら終わる。
-/// 親から起動されていなければ、理由を返す。
 pub fn run(what: &str, store: malakt_core::Store) -> Result<()> {
     let open = Open::parse(what).ok_or_else(|| fail(format!("開くものが分かりません: {what}")))?;
     let (id, peer, inbox) = host::connect()
@@ -132,7 +114,6 @@ pub fn run(what: &str, store: malakt_core::Store) -> Result<()> {
         .run(move |cx| {
             #[cfg(feature = "hangs")]
             crate::hangs::start(cx);
-            // 親がいなくなったら、このウィンドウも閉じる
             ipc::attach_parent(peer, inbox, id, |cx| cx.quit(), cx);
             crate::init(store, cx);
             crate::browser::use_system_browser(cx);
@@ -162,7 +143,6 @@ pub fn run(what: &str, store: malakt_core::Store) -> Result<()> {
     Ok(())
 }
 
-/// このプロセスで開く。開いたウィンドウは、bot の会話に知らせる（親がそこを指せるように）。
 pub fn open_here(open: &Open, cx: &mut App) -> Result<()> {
     match open {
         Open::Bots => {

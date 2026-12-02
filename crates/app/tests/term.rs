@@ -1,5 +1,3 @@
-//! ターミナルの、画面を通したシナリオテスト。本物のシェル（`/bin/sh`）を PTY で起こし、
-//! キーとマウスで操作して確かめる。
 #![cfg(unix)]
 
 use std::time::Duration;
@@ -27,11 +25,8 @@ fn profile(id: &str, program: &str) -> Profile {
     }
 }
 
-/// アプリを用意して、ウィンドウを開く。シェルは `sh`（標準）と `bash` の 2 つにする。
 fn start(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
-    // ターミナルの出力は、別のスレッドから届く
     cx.executor().allow_parking();
-    // プロンプトを決めておく
     std::env::set_var("PS1", "$ ");
     std::env::set_var("ENV", "");
     cx.update(|cx| {
@@ -54,7 +49,6 @@ fn start(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
         gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| {
                 let mut view = MainView::new(window, cx);
-                // 出入りの動きを待たずに、すぐ最後の位置で確かめる
                 view.motion = false;
                 view
             })
@@ -65,7 +59,6 @@ fn start(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
     opened
 }
 
-/// 並びきらずに隠れているタブを、タブの並びを横にスクロールして見せる。
 fn show_tab(window: &mut gpui_kit::Window, id: (&'static str, usize), cx: &mut gpui_kit::App) {
     let strip = window.find("term-tabs").bounds();
     let tab = window.find(id).bounds();
@@ -101,7 +94,6 @@ fn terms<R>(cx: &mut TestAppContext, f: impl FnOnce(&Terms) -> R) -> R {
     cx.update(|cx| f(term::shared(cx).read(cx)))
 }
 
-/// 見ているターミナルの画面。
 fn screen(cx: &mut TestAppContext) -> Snapshot {
     terms(cx, |t| {
         t.active_tab()
@@ -111,7 +103,6 @@ fn screen(cx: &mut TestAppContext) -> Snapshot {
     })
 }
 
-/// シェルは別のプロセスなので、条件がそろうまで待つ。
 fn wait(cx: &mut TestAppContext, what: &str, f: impl Fn(&Terms) -> bool) {
     let mirror = terms(cx, |t| t.is_mirror());
     for _ in 0..1500 {
@@ -130,7 +121,6 @@ fn wait(cx: &mut TestAppContext, what: &str, f: impl Fn(&Terms) -> bool) {
     panic!("の代表者がこれを行使しそ: {what}\n画面:\n{shown:?}");
 }
 
-/// ターミナルのコピーと貼り付け。macOS は Cmd、ほかは Ctrl+Shift（Ctrl+C はプログラムに届ける）
 #[cfg(target_os = "macos")]
 const COPY: &str = "cmd-c";
 #[cfg(not(target_os = "macos"))]
@@ -140,7 +130,6 @@ const PASTE: &str = "cmd-v";
 #[cfg(not(target_os = "macos"))]
 const PASTE: &str = "ctrl-shift-v";
 
-/// 見ているターミナルに、ちょうどその中身の行があるか（打ったコマンドの行とは区別する）。
 fn has_line(cx: &mut TestAppContext, line: &str) -> bool {
     screen(cx).text().lines().any(|shown| shown == line)
 }
@@ -152,7 +141,6 @@ fn wait_text(cx: &mut TestAppContext, text: &str) {
     });
 }
 
-/// チャットを開いて、チャットのメニューの「シェルを開く」でシェルの場所を開く。最初は閉じている。
 fn open_shell(cx: &mut TestAppContext, window: AnyWindowHandle) {
     ui(cx, window, |window, cx| window.click("ai-toggle", cx));
     ui(cx, window, |window, cx| window.click("ai-menu", cx));
@@ -163,16 +151,13 @@ fn open_shell(cx: &mut TestAppContext, window: AnyWindowHandle) {
     });
 }
 
-/// チャットとシェルの場所を開いて、「＋」でターミナルを開く。プロンプトが出るまで待つ。
 fn open_terminal(cx: &mut TestAppContext, window: AnyWindowHandle) {
     open_shell(cx, window);
     ui(cx, window, |window, cx| window.click("term-new", cx));
     wait_text(cx, "$");
-    // 画面を描いて、場所の大きさをターミナルに伝える
     ui(cx, window, |_, _| {});
 }
 
-/// 1 行打って Enter を押す。
 fn run(cx: &mut TestAppContext, window: AnyWindowHandle, line: &str) {
     ui(cx, window, |window, cx| {
         window.input(line, cx);
@@ -180,7 +165,6 @@ fn run(cx: &mut TestAppContext, window: AnyWindowHandle, line: &str) {
     });
 }
 
-/// 「＋」でターミナルが開き、打ったコマンドが動く。全角の文字も、空白も、そのまま届く。
 #[gpui_kit::test]
 fn a_terminal_opens_and_runs_what_is_typed(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
@@ -198,47 +182,37 @@ fn a_terminal_opens_and_runs_what_is_typed(cx: &mut TestAppContext) {
         assert!(window.try_find("ai-shell-prompt").is_none());
     });
     wait_text(cx, "$");
-    // 開いたら、そのまま打てる
     run(cx, window, "echo sum-$((40+2)) れを行 ok");
     wait_text(cx, "sum-42 れを行 ok");
 }
 
-/// ターミナルにいる間のキーは、アプリのショートカットではなく、動いているプログラムに届く。
 #[gpui_kit::test]
 fn keys_go_to_the_program_not_to_the_app(cx: &mut TestAppContext) {
     let (window, view) = start(cx);
     open_terminal(cx, window);
-    // Ctrl+C はプログラムを止める（AI の中止や、コピーにはならない）
-    // `;` だと、止められたあとに続きを動かすシェルがある（macOS の sh）ので、`&&` でつなぐ
     run(cx, window, "sleep 60 && echo not-reached");
     ui(cx, window, |window, cx| window.press("ctrl-c", cx));
     run(cx, window, "echo after-$((1+1))");
     wait_text(cx, "after-2");
     assert!(!has_line(cx, "not-reached"));
-    // Esc も、↑ も、プログラムに届く。チャットは閉じず、一覧のカーソルも動かない
-    // シェルの行の編集（macOS の sh は Esc を自分で使う）に左右されないよう、`cat -v` に届いたバイトを出させる
     run(cx, window, "echo first; cat -v");
     wait_text(cx, "cat -v\nfirst");
     ui(cx, window, |window, cx| {
         window.press("escape", cx);
         window.press("up", cx);
-        // Ctrl+J は、端末では改行
         window.press("ctrl-j", cx);
     });
     cx.update(|cx| assert!(view.read(cx).ai_open, "Ctrl+J のために諸国民との協"));
     ui(cx, window, |window, _| {
         assert!(window.find("term-screen").visible());
     });
-    // Esc（^[）と ↑（^[[A）が、そのままプログラムに届いている
     wait(cx, "cat が ^[^[[A を出す", |t| {
         t.active_tab().is_some_and(|tab| {
             let text = tab.terminal.snapshot().text();
             text.matches("^[^[[A").count() >= 2
         })
     });
-    // Ctrl+D で cat が終わり、シェルに戻る
     ui(cx, window, |window, cx| window.press("ctrl-d", cx));
-    // Ctrl+D でシェルが終わり、タブが閉じて AI のタブに戻る
     run(cx, window, "echo ok-$((5+5))");
     wait_text(cx, "ok-10");
     ui(cx, window, |window, cx| window.press("ctrl-d", cx));
@@ -248,7 +222,6 @@ fn keys_go_to_the_program_not_to_the_app(cx: &mut TestAppContext) {
     });
 }
 
-/// 画面全体を使うプログラム（代替画面）が動き、終わると元の出力に戻る。
 #[gpui_kit::test]
 fn a_full_screen_program_takes_the_screen_and_gives_it_back(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
@@ -274,7 +247,6 @@ fn a_full_screen_program_takes_the_screen_and_gives_it_back(cx: &mut TestAppCont
     assert!(screen(cx).text().contains("before"));
 }
 
-/// アプリを閉じると、ターミナルで動いているプログラムも終わる。
 #[cfg(target_os = "linux")]
 #[gpui_kit::test]
 fn quitting_ends_what_runs_in_the_terminals(cx: &mut TestAppContext) {
@@ -297,7 +269,6 @@ fn quitting_ends_what_runs_in_the_terminals(cx: &mut TestAppContext) {
         assert!(started.elapsed().as_secs() < 10, "代表者を通じて行動しわ");
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
-    // 終わったあと、親が引き取るまでの間は Z（ゾンビ）で残る
     let alive = || {
         std::fs::read_to_string(format!("/proc/{pid}/stat"))
             .is_ok_and(|stat| !stat.contains(") Z "))
@@ -313,14 +284,12 @@ fn quitting_ends_what_runs_in_the_terminals(cx: &mut TestAppContext) {
     }
 }
 
-/// シェルを選んで開くと、次の「＋」でも同じシェルが開く。タブで切り替え、× で閉じる。
 #[gpui_kit::test]
 fn shells_are_chosen_and_tabs_switch_and_close(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
     open_terminal(cx, window);
     run(cx, window, "echo one");
     wait_text(cx, "one\n");
-    // 一覧の 2 つ目を選ぶ
     ui(cx, window, |window, cx| window.click("term-shells", cx));
     ui(cx, window, |window, cx| {
         window.press("down", cx);
@@ -339,11 +308,8 @@ fn shells_are_chosen_and_tabs_switch_and_close(cx: &mut TestAppContext) {
             .as_deref(),
         Some("other")
     );
-    // 「＋」は、選んだシェルを開く
     ui(cx, window, |window, cx| window.click("term-new", cx));
     assert_eq!(terms(cx, |t| t.tabs[2].shell.to_string()), "other");
-    // タブで切り替える。前のターミナルは動いたまま。並びきらないタブは、
-    // ホイールで横にスクロールして出す
     ui(cx, window, |window, cx| {
         window.scroll(
             "term-tabs",
@@ -354,14 +320,12 @@ fn shells_are_chosen_and_tabs_switch_and_close(cx: &mut TestAppContext) {
     });
     assert_eq!(terms(cx, |t| t.active), Some(1));
     assert!(screen(cx).text().contains("one\n"));
-    // AI のタブにも戻れる
     ui(cx, window, |window, cx| window.click("term-tab-ai", cx));
     assert_eq!(terms(cx, |t| t.active), None);
     ui(cx, window, |window, _| {
         assert!(window.find("ai-shell-prompt").visible());
         assert!(window.try_find("term-screen").is_none());
     });
-    // × で閉じる。見ているタブを閉じたら、となりのタブを見せる
     ui(cx, window, |window, cx| {
         show_tab(window, ("term-tab", 2usize), cx);
         window.click(("term-tab", 2usize), cx)
@@ -374,7 +338,6 @@ fn shells_are_chosen_and_tabs_switch_and_close(cx: &mut TestAppContext) {
         [1, 3]
     );
     assert_eq!(terms(cx, |t| t.active), Some(3));
-    // 狭いと、見ていないタブはアイコンだけになる（× はない）。ホイールクリックで閉じる
     ui(cx, window, |window, cx| {
         assert!(window.try_find(("term-close", 1usize)).is_none());
         show_tab(window, ("term-tab", 1usize), cx);
@@ -387,7 +350,6 @@ fn shells_are_chosen_and_tabs_switch_and_close(cx: &mut TestAppContext) {
     assert_eq!(terms(cx, |t| t.active), Some(3), "に諸国民との協和による");
 }
 
-/// `exit` で終わったターミナルは閉じ、失敗で終わったものは出力を読めるように残る。
 #[gpui_kit::test]
 fn a_failed_shell_stays_and_a_finished_one_closes(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
@@ -399,7 +361,6 @@ fn a_failed_shell_stays_and_a_finished_one_closes(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.find("term-exit").visible());
     });
-    // 終わる前の出力は、終了の知らせより後に届くことがある
     for _ in 0..500 {
         if has_line(cx, "last-words") {
             break;
@@ -417,7 +378,6 @@ fn a_failed_shell_stays_and_a_finished_one_closes(cx: &mut TestAppContext) {
     wait(cx, "タブが閉じる", |t| t.tabs.is_empty());
 }
 
-/// ターミナルは、数で断らずに開ける。
 #[gpui_kit::test]
 fn terminals_open_without_a_limit(cx: &mut TestAppContext) {
     const MANY: usize = 10;
@@ -433,7 +393,6 @@ fn terminals_open_without_a_limit(cx: &mut TestAppContext) {
     });
 }
 
-/// 起動できないシェルは、タブを作らずに、何を起動できなかったかを出す。
 #[gpui_kit::test]
 fn a_shell_that_cannot_start_is_reported(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
@@ -444,7 +403,6 @@ fn a_shell_that_cannot_start_is_reported(cx: &mut TestAppContext) {
     });
     open_shell(cx, window);
     ui(cx, window, |window, cx| window.click("term-new", cx));
-    // Unix では子プロセスの中で失敗し、終了として届く
     wait(cx, "権が国民に", |t| {
         t.error.is_some() || t.tabs.first().is_some_and(|tab| tab.exit.is_some())
     });
@@ -455,7 +413,6 @@ fn a_shell_that_cannot_start_is_reported(cx: &mut TestAppContext) {
     });
 }
 
-/// タスクからターミナルを開くと、ワークスペースに決めたフォルダーで始まり、タスクの情報が渡る。
 #[gpui_kit::test]
 fn a_task_opens_a_terminal_with_its_folder_and_context(cx: &mut TestAppContext) {
     let (window, view) = start(cx);
@@ -473,7 +430,6 @@ fn a_task_opens_a_terminal_with_its_folder_and_context(cx: &mut TestAppContext) 
             (workspace.id, task.id)
         })
     });
-    // ワークスペースの設定で、フォルダーを決める
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.open_workspace_settings(&workspace, window, cx)
@@ -508,7 +464,6 @@ fn a_task_opens_a_terminal_with_its_folder_and_context(cx: &mut TestAppContext) 
     });
     assert_eq!(saved(cx).as_deref(), Some(dir_text.as_str()));
 
-    // タスクの詳細のボタンで開く。チャットとシェルを閉じていても、見える所に出る
     cx.update(|cx| {
         ai::shared(cx).update(cx, |s, _| s.shell_place = ShellPlace::Closed);
         assert!(!view.read(cx).ai_open);
@@ -526,7 +481,6 @@ fn a_task_opens_a_terminal_with_its_folder_and_context(cx: &mut TestAppContext) 
     ui(cx, window, |window, _| {
         assert!(window.find("term-screen").visible());
     });
-    // そのまま打てる（キーの入力先がターミナルに移っている）
     run(
         cx,
         window,
@@ -542,7 +496,6 @@ fn a_task_opens_a_terminal_with_its_folder_and_context(cx: &mut TestAppContext) 
     assert!(screen(cx).text().contains(&name));
 }
 
-/// シェルの場所を広げると、ターミナルの桁と行が増え、動いているプログラムにも伝わる。
 #[gpui_kit::test]
 fn the_terminal_follows_the_size_of_its_place(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
@@ -570,7 +523,6 @@ fn the_terminal_follows_the_size_of_its_place(cx: &mut TestAppContext) {
     assert!(after.cols > before.cols || after.rows > before.rows);
     run(cx, window, "stty size");
     wait_text(cx, &format!("{} {}", after.rows, after.cols));
-    // 元に戻すと、チャットが戻る
     ui(cx, window, |window, cx| window.click("ai-shell-wide", cx));
     ui(cx, window, |window, _| {
         assert!(window.find("ai-chat").visible());
@@ -579,7 +531,6 @@ fn the_terminal_follows_the_size_of_its_place(cx: &mut TestAppContext) {
     assert_eq!((back.cols, back.rows), (before.cols, before.rows));
 }
 
-/// マウスで選んでコピーし、貼り付けられる。ホイールで出力をさかのぼれる。
 #[gpui_kit::test]
 fn text_is_selected_copied_pasted_and_scrolled(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
@@ -589,7 +540,6 @@ fn text_is_selected_copied_pasted_and_scrolled(cx: &mut TestAppContext) {
         t.active_tab()
             .is_some_and(|tab| tab.terminal.snapshot().line(0) == "copy-me-please")
     });
-    // 出力の行をダブルクリックして、単語を選ぶ
     let area = cx
         .update_window(window, |_, window, _| window.find("term-screen").bounds())
         .unwrap();
@@ -612,7 +562,6 @@ fn text_is_selected_copied_pasted_and_scrolled(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.press(COPY, cx));
     let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(copied.as_deref(), Some("copy-me-please"));
-    // 貼り付ける
     cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("echo pasted-$((2*3))".into())));
     ui(cx, window, |window, cx| {
         window.press(PASTE, cx);
@@ -620,7 +569,6 @@ fn text_is_selected_copied_pasted_and_scrolled(cx: &mut TestAppContext) {
     });
     wait_text(cx, "pasted-6");
 
-    // 画面より長い出力を、ホイールでさかのぼる
     run(
         cx,
         window,
@@ -634,12 +582,10 @@ fn text_is_selected_copied_pasted_and_scrolled(cx: &mut TestAppContext) {
     let scrolled = screen(cx);
     assert_eq!(scrolled.offset, 5);
     assert!(!scrolled.text().contains("row199"));
-    // 打つと、今の出力に戻る
     ui(cx, window, |window, cx| window.input("x", cx));
     assert_eq!(screen(cx).offset, 0);
 }
 
-/// さかのぼれる出力があれば、右にスクロールバーが出る。つまみをドラッグして、いちばん古い行まで戻れる。
 #[gpui_kit::test]
 fn the_scrollbar_moves_through_the_output(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
@@ -662,7 +608,6 @@ fn the_scrollbar_moves_through_the_output(cx: &mut TestAppContext) {
         .unwrap();
     assert!(area.contains(&bar.center()), "憲法法令及び詔勅を排除する日");
     let x = bar.right() - px(6.);
-    // 今の出力にいるので、つまみは下の端にある。上の端までドラッグする
     ui(cx, window, |window, cx| {
         window.drag(
             point(x, bar.bottom() - px(12.)),
@@ -673,7 +618,6 @@ fn the_scrollbar_moves_through_the_output(cx: &mut TestAppContext) {
     let top = screen(cx);
     assert_eq!(top.offset, top.history, "つてその権威は国民に由");
     assert!(top.text().contains("row0"));
-    // 下の端まで戻すと、今の出力に戻る
     ui(cx, window, |window, cx| {
         window.drag(
             point(x, bar.top() + px(12.)),
@@ -685,12 +629,9 @@ fn the_scrollbar_moves_through_the_output(cx: &mut TestAppContext) {
     assert!(screen(cx).text().contains("row199"));
 }
 
-/// 新しいシェルは、初めから画面に出す場所の大きさで起きる。起きてから大きさを変えると、
-/// シェルが知らせを受け取る用意をする前に届いて、80 桁のままと思い込むことがある。
 #[gpui_kit::test]
 fn a_new_shell_starts_at_the_size_of_its_place(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
-    // 起きたときの大きさ（行と桁）を書くシェル
     let mut size = profile("size", "/bin/sh");
     size.args = vec![
         "-c".into(),
@@ -701,7 +642,6 @@ fn a_new_shell_starts_at_the_size_of_its_place(cx: &mut TestAppContext) {
             terms.set_profiles(vec![profile("sh", "/bin/sh"), size], cx)
         })
     });
-    // AI のタブを見ている間も、ターミナルを出す場所を測っておく
     open_shell(cx, window);
     let (cols, rows) = terms(cx, |t| t.place).expect("切の憲法法令及び");
     assert_ne!(
@@ -709,7 +649,6 @@ fn a_new_shell_starts_at_the_size_of_its_place(cx: &mut TestAppContext) {
         (80, 24),
         "る一切の憲法法令及び詔勅を、標準の 80x24 てその権威は国民に"
     );
-    // チャットを閉じて、ターミナルを描かないまま開く（描いて大きさを伝える前に、シェルが大きさを書く）
     ui(cx, window, |window, cx| window.click("ai-toggle", cx));
     cx.update(|cx| {
         term::shared(cx).update(cx, |terms, cx| {
@@ -719,7 +658,6 @@ fn a_new_shell_starts_at_the_size_of_its_place(cx: &mut TestAppContext) {
     wait_text(cx, &format!("size={rows} {cols}"));
 }
 
-/// ファイルをドロップすると、その場所が入力の行に入る。空白のある場所は 1 つの引数として届く。
 #[gpui_kit::test]
 fn dropped_files_are_typed_as_paths(cx: &mut TestAppContext) {
     let (window, view) = start(cx);
@@ -740,19 +678,14 @@ fn dropped_files_are_typed_as_paths(cx: &mut TestAppContext) {
             pane.drop_paths(&[image.clone(), note.clone()], window, cx)
         });
     });
-    // 入力の行に、囲んだ場所が入る
     wait_text(cx, "my photo.png' ");
-    // ドロップのあとは、そのまま打てる
     ui(cx, window, |window, cx| window.press("enter", cx));
     wait_text(cx, "PNG-OK\nTXT-OK\n");
 }
 
-/// MCP のボタンは、見ているシェルで有効な登録コマンドを入力の行に入れる。実行はしない。
-/// Cursor は、設定のファイルにその場で書き足す。
 #[gpui_kit::test]
 fn the_mcp_button_types_the_command_and_registers_cursor(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
-    // AI のタブを見ている間は、ボタンを出さない
     open_shell(cx, window);
     ui(cx, window, |window, _| {
         assert!(window.try_find("term-mcp").is_none());
@@ -761,13 +694,11 @@ fn the_mcp_button_types_the_command_and_registers_cursor(cx: &mut TestAppContext
     wait_text(cx, "$");
     ui(cx, window, |_, _| {});
 
-    // 1 つ目は Claude Code
     ui(cx, window, |window, cx| window.click("term-mcp", cx));
     ui(cx, window, |window, cx| {
         window.press("down", cx);
         window.press("enter", cx);
     });
-    // 長いコマンドは、画面の幅で折り返される
     wait(cx, "た国会における", |t| {
         t.active_tab().is_some_and(|tab| {
             tab.terminal
@@ -777,10 +708,8 @@ fn the_mcp_button_types_the_command_and_registers_cursor(cx: &mut TestAppContext
                 .contains("$ claude mcp add --scope user malakt-mahoz -- \"$MALAKT_MAHOZ_BIN\" mcp")
         })
     });
-    // 入れただけで、実行していない。そのまま消せる
     ui(cx, window, |window, cx| window.press("ctrl-u", cx));
 
-    // 3 つ目は Cursor。フォルダーがなければ、そう伝える
     let home = tempfile::tempdir().unwrap();
     cx.update(|cx| {
         term::shared(cx).update(cx, |terms, _| {
@@ -813,13 +742,11 @@ fn the_mcp_button_types_the_command_and_registers_cursor(cx: &mut TestAppContext
     let saved = std::fs::read_to_string(home.path().join(".cursor/mcp.json")).unwrap();
     let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved["mcpServers"]["malakt-mahoz"]["args"][0], "mcp");
-    // 知らせは閉じられる
     ui(cx, window, |window, cx| {
         window.click("term-error-close", cx)
     });
     assert!(terms(cx, |t| t.notice.is_none() && t.error.is_none()));
 
-    // 閉じなくても、1 分たつと薄くなって消える
     pick_cursor(cx);
     wait(cx, "することを宣言し", |t| t.notice.is_some());
     cx.executor().advance_clock(malakt_mahoz::NOTICE_LIFE);
@@ -829,7 +756,6 @@ fn the_mcp_button_types_the_command_and_registers_cursor(cx: &mut TestAppContext
     cx.run_until_parked();
     assert!(terms(cx, |t| t.notice.is_none()));
 
-    // 失敗も、1 分たつと薄くなって消える
     std::fs::remove_dir_all(home.path().join(".cursor")).unwrap();
     pick_cursor(cx);
     wait(cx, "Cursor 信義に信頼し", |t| t.error.is_some());
@@ -846,7 +772,6 @@ fn the_mcp_button_types_the_command_and_registers_cursor(cx: &mut TestAppContext
     assert!(terms(cx, |t| t.error.is_none()));
 }
 
-/// マウスを受け取るプログラムには、クリックがそのまま届く。
 #[gpui_kit::test]
 fn clicks_reach_a_program_that_asks_for_the_mouse(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
@@ -862,7 +787,6 @@ fn clicks_reach_a_program_that_asks_for_the_mouse(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click_at("term-screen", point(px(12.), px(12.)), cx);
     });
-    // 左上のマス（1 桁目、1 行目）を押した報告
     wait(cx, "報告", |t| {
         t.active_tab().is_some_and(|tab| {
             let text: String = tab.terminal.snapshot().text().split_whitespace().collect();
@@ -876,7 +800,6 @@ fn clicks_reach_a_program_that_asks_for_the_mouse(cx: &mut TestAppContext) {
     );
 }
 
-/// シェルを別ウィンドウに出しても、ターミナルは動いたままで、そのウィンドウで打てる。
 #[gpui_kit::test]
 fn the_terminal_keeps_running_in_its_own_window(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
@@ -892,20 +815,17 @@ fn the_terminal_keeps_running_in_its_own_window(cx: &mut TestAppContext) {
     };
     ui(cx, shell_window, |window, cx| {
         assert!(window.find("term-screen").visible());
-        // ターミナルを押して、キーの入力先にする
         window.click_with_modifiers("term-screen", Modifiers::shift(), cx);
     });
     assert!(screen(cx).text().contains("docked\n"));
     run(cx, shell_window, "echo window-$((3+4))");
     wait_text(cx, "window-7");
-    // 別ウィンドウでも、タブを足して閉じられる
     ui(cx, shell_window, |window, cx| window.click("term-new", cx));
     assert_eq!(terms(cx, |t| t.tabs.len()), 2);
     ui(cx, shell_window, |window, cx| {
         window.click(("term-close", 2usize), cx)
     });
     assert_eq!(terms(cx, |t| t.active), Some(1));
-    // 元の場所に戻しても、続きから使える
     ui(cx, shell_window, |window, cx| {
         window.click("ai-shell-attach", cx)
     });
@@ -915,8 +835,6 @@ fn the_terminal_keeps_running_in_its_own_window(cx: &mut TestAppContext) {
     assert!(screen(cx).text().contains("window-7"));
 }
 
-/// シェルの場所を別ウィンドウにすると、ウィンドウの名前は見ているタブの名前になる。
-/// タブはホイールクリックで閉じられる。AI のタブは閉じない。
 #[gpui_kit::test]
 fn the_shell_window_is_named_after_its_tab_and_tabs_close_on_middle_click(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
@@ -934,14 +852,12 @@ fn the_shell_window_is_named_after_its_tab_and_tabs_close_on_middle_click(cx: &m
     };
     ui(cx, shell_window, |_, _| {});
     assert_eq!(title(cx).as_deref(), Some("sh - Malakt Mahoz"));
-    // AI のタブを見ると、AI のタブの名前
     ui(cx, shell_window, |window, cx| {
         window.click("term-tab-ai", cx)
     });
     let ai_label = cx.update(|cx| term::shared(cx).read(cx).ai_label(cx).to_string());
     assert!(ai_label.ends_with("（ターミナル）"), "{ai_label}");
     assert_eq!(title(cx), Some(format!("{ai_label} - Malakt Mahoz")));
-    // ホイールクリックでターミナルのタブを閉じる。見ているタブは変わらない
     ui(cx, shell_window, |window, cx| {
         window.click_with_options(
             ("term-tab", 1usize),
@@ -951,7 +867,6 @@ fn the_shell_window_is_named_after_its_tab_and_tabs_close_on_middle_click(cx: &m
     });
     wait(cx, "タブが閉じる", |t| t.tabs.is_empty());
     assert_eq!(terms(cx, |t| t.active), None);
-    // AI のタブは、ホイールクリックでも閉じない
     ui(cx, shell_window, |window, cx| {
         window.click_with_options(
             "term-tab-ai",
@@ -965,7 +880,6 @@ fn the_shell_window_is_named_after_its_tab_and_tabs_close_on_middle_click(cx: &m
     });
 }
 
-/// ロックしている間は、ターミナルを開けない。
 #[gpui_kit::test]
 fn no_terminal_opens_while_locked(cx: &mut TestAppContext) {
     let (_window, _view) = start(cx);
@@ -980,8 +894,6 @@ fn no_terminal_opens_while_locked(cx: &mut TestAppContext) {
     assert!(terms(cx, |t| t.tabs.is_empty()));
 }
 
-/// ターミナルで作業している間は、知らせが出ても、タブやメニューを使っても、場所の大きさが変わっても、
-/// キーの入力先はターミナルのまま。
 #[gpui_kit::test]
 fn the_terminal_keeps_the_keys_while_the_screen_changes(cx: &mut TestAppContext) {
     let (window, view) = start(cx);
@@ -1013,13 +925,11 @@ fn the_terminal_keeps_the_keys_while_the_screen_changes(cx: &mut TestAppContext)
         })
     });
     focused(cx, "error bar gone");
-    // 別のタブを開いて終わらせる
     ui(cx, window, |window, cx| window.click("term-new", cx));
     focused(cx, "second tab");
     run(cx, window, "exit");
     wait(cx, "閉じる", |t| t.tabs.len() == 1);
     focused(cx, "after exit of second");
-    // データベースの変更
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let ws = db.store.create_workspace(None, "w").unwrap();
@@ -1045,7 +955,6 @@ fn the_terminal_keeps_the_keys_while_the_screen_changes(cx: &mut TestAppContext)
         window.press("enter", cx);
     });
     focused(cx, "mcp typed");
-    // 入った登録のコマンドは、実行せずに消す
     ui(cx, window, |window, cx| window.press("ctrl-u", cx));
     ui(cx, window, |window, cx| window.click("ai-shell-wide", cx));
     focused(cx, "wide");
@@ -1063,8 +972,6 @@ fn the_terminal_keeps_the_keys_while_the_screen_changes(cx: &mut TestAppContext)
     wait_text(cx, "still-2");
 }
 
-/// ターミナルのタブのキー（Windows Terminal、macOS のターミナルと同じ）。新しいタブ・タブを閉じる・
-/// Ctrl+Tab での切り替え・全画面は、動いているプログラムに渡さずにアプリが受ける。
 #[gpui_kit::test]
 fn terminal_tab_keys_work_like_a_terminal_app(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
@@ -1077,24 +984,20 @@ fn terminal_tab_keys_work_like_a_terminal_app(cx: &mut TestAppContext) {
     assert_eq!(terms(cx, |t| t.tabs.len()), 2);
     assert_eq!(terms(cx, |t| t.active), Some(2));
     wait_text(cx, "$");
-    // 開いたターミナルにそのまま書ける
     run(cx, window, "echo two");
     wait_text(cx, "two\n");
-    // Ctrl+Tab で AI のタブへ回り、Ctrl+Shift+Tab で戻る
     ui(cx, window, |window, cx| window.press("ctrl-tab", cx));
     assert_eq!(terms(cx, |t| t.active), None);
     ui(cx, window, |window, cx| window.press("ctrl-shift-tab", cx));
     assert_eq!(terms(cx, |t| t.active), Some(2));
     ui(cx, window, |window, cx| window.press("ctrl-shift-tab", cx));
     assert_eq!(terms(cx, |t| t.active), Some(1));
-    // 閉じる。となりのタブを見せる
     ui(cx, window, |window, cx| window.press(close_tab, cx));
     assert_eq!(
         terms(cx, |t| t.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>()),
         [2]
     );
     assert_eq!(terms(cx, |t| t.active), Some(2));
-    // 全画面
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
     #[cfg(target_os = "macos")]
@@ -1107,7 +1010,6 @@ fn terminal_tab_keys_work_like_a_terminal_app(cx: &mut TestAppContext) {
         .unwrap());
 }
 
-/// 右クリックしてから、出たメニューの `label` を押す。
 fn pick_from_menu(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -1130,8 +1032,6 @@ fn pick_from_menu(
     });
 }
 
-/// 終わったシェルは、同じタブで起こし直せる。Enter、「再起動」のボタン、タブの右クリックの「再起動」のどれでも。
-/// 同じシェルを、同じフォルダーで起こす。終わったシェルに打った文字は、どこにも残らない。
 #[gpui_kit::test]
 fn a_finished_shell_restarts_in_the_same_tab(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
@@ -1145,7 +1045,6 @@ fn a_finished_shell_restarts_in_the_same_tab(cx: &mut TestAppContext) {
         .unwrap()
         .to_owned();
 
-    // 打ったあとに終わったシェルは、自動では起こし直さない
     run(cx, window, "exit 3");
     wait(cx, "確定するそもそも", |t| {
         t.tabs[0].exit == Some(Some(3))
@@ -1154,7 +1053,6 @@ fn a_finished_shell_restarts_in_the_same_tab(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         assert!(window.find("term-exit").visible());
         assert!(window.find("term-restart").visible());
-        // 終わったシェルに打った文字は届かず、変換中の文字も残らない
         window.input("す", cx);
     });
     ui(cx, window, |window, cx| window.press("enter", cx));
@@ -1178,7 +1076,6 @@ fn a_finished_shell_restarts_in_the_same_tab(cx: &mut TestAppContext) {
     });
     assert!(!screen(cx).text().contains('シ'));
 
-    // 「再起動」のボタン
     run(cx, window, "exit 4");
     wait(cx, "確定するそもそも", |t| {
         t.tabs[0].exit == Some(Some(4))
@@ -1191,7 +1088,6 @@ fn a_finished_shell_restarts_in_the_same_tab(cx: &mut TestAppContext) {
     run(cx, window, "echo after-$((2+3))");
     wait_text(cx, "after-5");
 
-    // タブの右クリックの「再起動」は、動いているシェルも起こし直す
     pick_from_menu(cx, window, ("term-tab", 1usize), "再起動");
     wait(cx, "も国政は国民の厳粛な信", |t| {
         !t.tabs[0].terminal.snapshot().text().contains("after-5")
@@ -1201,20 +1097,16 @@ fn a_finished_shell_restarts_in_the_same_tab(cx: &mut TestAppContext) {
     wait_text(cx, "again-7");
     assert_eq!(terms(cx, |t| t.tabs.len()), 1);
 
-    // タブの右クリックの「タブを閉じる」
     pick_from_menu(cx, window, ("term-tab", 1usize), "タブを閉じる");
     wait(cx, "タブが閉じる", |t| t.tabs.is_empty());
 }
 
-/// 何も打たないうちに失敗したシェル（WSL の起動の失敗など）は、待ってから自動で起こし直す。
-/// 続けて失敗したら待つ時間を倍にし、決めた回数だけ起こしたら、Enter か「再起動」を待つ。
 #[gpui_kit::test]
 fn a_shell_that_fails_to_start_is_started_again(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("runs");
     let ok = dir.path().join("ok");
-    // `ok` のファイルができるまでは、起きるたびに 1 行書いて、終了コード 7 で終わる
     let script = format!(
         "echo run >> '{}'; [ -e '{}' ] && exec /bin/sh; exit 7",
         log.display(),
@@ -1242,7 +1134,6 @@ fn a_shell_that_fails_to_start_is_started_again(cx: &mut TestAppContext) {
             assert!(window.try_find("term-restart").is_none());
         });
         assert_eq!(runs(), n);
-        // 待つ時間の前には起こさない
         cx.executor()
             .advance_clock(wait_for - Duration::from_millis(100));
         cx.run_until_parked();
@@ -1251,7 +1142,6 @@ fn a_shell_that_fails_to_start_is_started_again(cx: &mut TestAppContext) {
         wait(cx, "の厳粛な信", |_| runs() == n + 1);
         wait_for *= 2;
     }
-    // 決めた回数を過ぎたら、待つのをやめて「再起動」を出す
     wait(cx, "がこれを享", |t| t.tabs[0].exit == Some(Some(7)));
     assert!(!terms(cx, |t| t.tabs[0].retrying));
     ui(cx, window, |window, _| {
@@ -1263,7 +1153,6 @@ fn a_shell_that_fails_to_start_is_started_again(cx: &mut TestAppContext) {
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(runs(), term::RETRIES + 1);
 
-    // 起きられるようになったあとに「再起動」を押すと、起きて、そのまま使える
     std::fs::write(&ok, "").unwrap();
     ui(cx, window, |window, cx| window.click("term-restart", cx));
     wait_text(cx, "$");
@@ -1272,7 +1161,6 @@ fn a_shell_that_fails_to_start_is_started_again(cx: &mut TestAppContext) {
     wait_text(cx, "up-2");
 }
 
-/// 待っている間にタブを閉じたら、起こし直さない。
 #[gpui_kit::test]
 fn a_closed_tab_is_not_started_again(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
@@ -1299,19 +1187,14 @@ fn a_closed_tab_is_not_started_again(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
 }
 
-// ---- どこに置いたターミナルでも、同じ操作ができる ----
-
-/// ターミナルを置く場所。チャットの横、別のウィンドウ、タスクの画面のペイン、別のプロセスのウィンドウ。
 #[derive(Clone, Copy, Debug)]
 enum ShellSpot {
     Docked,
     Window,
     Pane,
-    /// 別のプロセスのシェルだけのウィンドウ。シェルは親のプロセスで動き、ウィンドウは写し。
     Child,
 }
 
-/// `spot` にシェルの場所を置いて、そのウィンドウと、ウィンドウがあるアプリを返す。
 fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> (AnyWindowHandle, TestAppContext) {
     let (window, view) = start(cx);
     let window = match spot {
@@ -1321,7 +1204,6 @@ fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> (AnyWindowHandle, Te
         }
         ShellSpot::Child => {
             let mut child = cx.new_app();
-            // 本物の子のプロセスは親より先に終わらない。テストが終わるまで、この代わりのアプリも残す
             std::mem::forget(child.clone());
             start_child(cx, &mut child);
             child
@@ -1385,8 +1267,6 @@ macro_rules! every_shell_place {
     };
 }
 
-/// どこに置いたターミナルでも、「＋」でタブを開いて打て、終わったシェルは「再起動」で
-/// 同じタブに起こし直し、× でタブを閉じられる。
 fn a_shell_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let (window, mut on) = shell_place(cx, spot);
     let cx = &mut on;
@@ -1420,9 +1300,6 @@ every_shell_place!(
     a_shell_works_here
 );
 
-// ---- 別のプロセスのウィンドウ（写し） ----
-
-/// `b` を、`a` の子のプロセスの代わりにつなぐ。`b` のターミナルの一覧は `a` の一覧の写しになる。
 fn start_child(a: &mut TestAppContext, b: &mut TestAppContext) -> AnyWindowHandle {
     let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
     let me = a.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
@@ -1432,7 +1309,6 @@ fn start_child(a: &mut TestAppContext, b: &mut TestAppContext) -> AnyWindowHandl
     window
 }
 
-/// 親と子の間のやりとりが落ち着くまで回す。
 fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
     for _ in 0..4 {
         a.run_until_parked();
@@ -1440,7 +1316,6 @@ fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
     }
 }
 
-/// 子のウィンドウで操作する。操作のあと、親とのやりとりを落ち着かせる。
 fn ui_in(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
@@ -1452,13 +1327,10 @@ fn ui_in(
     ui(b, window, |_, _| {});
 }
 
-/// 待っている間に、テストの時計も本当の時間と同じだけ進める。写しが持ち主と中身を比べるのは、
-/// 出力が落ち着いてからの時計の待ち（出力を受け取り始めた切れ目のずれは、これで直す）。
 fn pass_time(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_millis(10));
 }
 
-/// 親（`a`）と子（`b`）のターミナルの一覧が `f` を満たすまで待つ。シェルは別のプロセス。
 fn wait_two(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
@@ -1488,8 +1360,6 @@ fn wait_two(
     );
 }
 
-/// シェルだけのウィンドウを、別のプロセスで開ける。持ち主のシェルの場所はそのウィンドウを指し、
-/// そのウィンドウでタブを開いて使える。
 #[gpui_kit::test]
 fn a_shell_window_opens_in_another_process(a: &mut TestAppContext, b: &mut TestAppContext) {
     let _main = start(a);
@@ -1521,8 +1391,6 @@ fn active_text(t: &Terms) -> String {
         .unwrap_or_default()
 }
 
-/// 写しが持ち主の出力を受け取りそこねても（受け取り始めた切れ目で、持ち主が読んだまま
-/// 解釈を待っていた分など）、出力が落ち着いたあとで中身を比べて送り直してもらい、同じ画面になる。
 #[gpui_kit::test]
 fn a_mirror_that_missed_output_catches_up_after_it_settles(
     a: &mut TestAppContext,
@@ -1541,7 +1409,6 @@ fn a_mirror_that_missed_output_catches_up_after_it_settles(
     wait_two(a, b, "国民に由来し", |owner, mirror| {
         active_text(owner).contains('$') && active_text(mirror) == active_text(owner)
     });
-    // 写しだけ画面を消す。持ち主の画面にはプロンプトが残る（受け取りそこねたのと同じ）
     b.update(|cx| {
         let terms = term::shared(cx);
         let tab = terms.read(cx).active_tab().unwrap().terminal.clone();
@@ -1552,7 +1419,6 @@ fn a_mirror_that_missed_output_catches_up_after_it_settles(
         terms(a, active_text),
         "写しの画面が消えていない"
     );
-    // 次の出力のあと、落ち着いてから比べ、ずれた写しに中身を送り直す
     ui_in(a, b, window, |window, cx| {
         window.click_with_modifiers("term-screen", Modifiers::shift(), cx);
     });
@@ -1567,9 +1433,6 @@ fn a_mirror_that_missed_output_catches_up_after_it_settles(
     );
 }
 
-/// 別のプロセスのウィンドウのターミナルも、メインと同じように使える。シェルは持ち主の
-/// プロセスで動き、写しのウィンドウでタブを開き、打ち、起こし直し、閉じられる。
-/// 写しの画面は持ち主と同じになり、写しの場所の大きさがシェルの大きさになる。
 #[gpui_kit::test]
 fn a_shell_in_another_process_window_works_like_the_main_one(
     a: &mut TestAppContext,
@@ -1579,7 +1442,6 @@ fn a_shell_in_another_process_window_works_like_the_main_one(
     let window = start_child(a, b);
     assert!(terms(b, |t| t.is_mirror()));
     assert!(!terms(a, |t| t.is_mirror()));
-    // チャットのメニューの「シェルを開く」
     ui_in(a, b, window, |window, cx| window.click("ai-toggle", cx));
     ui_in(a, b, window, |window, cx| window.click("ai-menu", cx));
     ui_in(a, b, window, |window, cx| {
@@ -1612,7 +1474,6 @@ fn a_shell_in_another_process_window_works_like_the_main_one(
                 && active_text(mirror).contains("here-5 れを行")
         },
     );
-    // 写しの場所の大きさが、持ち主のシェルの大きさになる
     let place = terms(b, |t| t.place).expect("人間相互の関係を支配する");
     wait_two(a, b, "表者を通じて行", |owner, mirror| {
         owner.tabs[0].terminal.size() == place && mirror.tabs[0].terminal.snapshot().cols == place.0
@@ -1625,7 +1486,6 @@ fn a_shell_in_another_process_window_works_like_the_main_one(
         "憲法法令及び詔勅を排除する",
         |_, mirror| active_text(mirror).contains(&size),
     );
-    // 落ち着いたら、写しの画面は持ち主と同じ
     wait_two(a, b, "諸国民との協", |owner, mirror| {
         owner.tabs[0].terminal.snapshot() == mirror.tabs[0].terminal.snapshot()
     });

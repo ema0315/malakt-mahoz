@@ -1,8 +1,3 @@
-//! サービスとモデルを、検索して選ぶ一覧。
-//!
-//! チャットの入力欄の下のボタンからはポップオーバーで、設定の「サービス」の行からはその場に出す。
-//! どちらも同じ中身（上に検索欄、見出しで分けた一覧）で、↑↓ と Enter でも選べる。
-
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Sizable};
@@ -14,33 +9,25 @@ use crate::ai::{KeyState, Session};
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
 
-/// 参照する寸法を、画面全体の拡大率に合わせる。
 const fn px(value: f32) -> Pixels {
     gpui_kit::px(value * crate::UI_SCALE)
 }
 
-/// 何を選ぶ一覧か。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// サービス。検索すると、サービスごとのモデルも出る。
     Service,
-    /// 今のサービスのモデル。
     Model,
 }
 
-/// 一覧の 1 行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
-    /// 見出し。選べない。
     Head(SharedString),
     Service(Provider),
     Model {
         provider: Provider,
         id: SharedString,
     },
-    /// 一覧にないモデルの ID を、入力したまま使う。
     Typed(SharedString),
-    /// サービスを足す。
     Add,
 }
 
@@ -50,25 +37,18 @@ impl Entry {
     }
 }
 
-/// 一覧から起きたこと。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickerEvent {
-    /// サービスを足した。名前と URL を入れる所を開く。
     Added,
 }
 
-/// はじめからあるサービスの見出し。
 const HEAD_SERVICES: &str = "サービス";
-/// OpenAI の API と同じ形で呼ぶサービスの見出し。
 const HEAD_COMPAT: &str = "OpenAI 互換";
-/// ユーザーが足したサービスの見出し。
 const HEAD_CUSTOM: &str = "追加したサービス";
 const HEAD_PRESETS: &str = "おすすめ";
 
-/// 検索の言葉に合う、今のサービスのモデル。おすすめを先に、残りは名前の頭でまとめる。
 pub fn model_groups(session: &Session, query: &str) -> Vec<(SharedString, Vec<SharedString>)> {
     let query = query.trim().to_lowercase();
-    // ID でも、画面に出す名前（「haiku 5.5」など）でも探せる
     let matches = |m: &str| {
         query.is_empty()
             || m.to_lowercase().contains(&query)
@@ -94,7 +74,6 @@ pub fn model_groups(session: &Session, query: &str) -> Vec<(SharedString, Vec<Sh
         groups.push((HEAD_PRESETS.into(), presets));
     }
     for m in rest {
-        // 「glm-5.3」なら「glm」。同じ頭のモデルを 1 つにまとめる
         let family: SharedString = m
             .chars()
             .take_while(|c| c.is_ascii_alphabetic())
@@ -112,7 +91,6 @@ pub fn model_groups(session: &Session, query: &str) -> Vec<(SharedString, Vec<Sh
     groups
 }
 
-/// 一覧に出す行。
 pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
     let typed = query.trim();
     let query = typed.to_lowercase();
@@ -136,7 +114,6 @@ pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
         }
         Kind::Service => {
             let providers = session.providers();
-            // 名前でも、設定の名前（openrouter）でも、URL でも探せる
             let hit = |p: &Provider| {
                 query.is_empty()
                     || p.label().to_lowercase().contains(&query)
@@ -160,7 +137,6 @@ pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
                     out.extend(group.into_iter().map(Entry::Service));
                 }
             }
-            // 検索したときは、サービスをまたいでモデルも探す
             if !query.is_empty() {
                 for p in providers {
                     let known = p.models().iter().map(|m| SharedString::from(*m));
@@ -187,7 +163,6 @@ pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
                     }
                 }
             }
-            // サービスを足すのは、設定を持つ右のチャットと設定の画面でだけ
             if !session.guest {
                 out.push(Entry::Add);
             }
@@ -196,16 +171,12 @@ pub fn entries(kind: Kind, query: &str, session: &Session) -> Vec<Entry> {
     out
 }
 
-/// サービスとモデルを選ぶ一覧。
 pub struct AiPicker {
     session: Entity<Session>,
     input: Entity<InputState>,
-    /// 開いている一覧。
     open: Option<Kind>,
-    /// ↑↓ で選んでいる行（`entries` の位置）。
     cursor: usize,
     scroll: ScrollHandle,
-    /// 行の ID の頭。同じ画面に 2 つ出しても重ならないようにする。
     name: &'static str,
     _subscriptions: Vec<Subscription>,
 }
@@ -233,7 +204,6 @@ impl AiPicker {
                         _ => {}
                     }
                 }),
-                // モデルの一覧が届いたら、出し直す
                 cx.observe(&session, |_, _, cx| cx.notify()),
             ];
         Self {
@@ -251,12 +221,10 @@ impl AiPicker {
         self.open
     }
 
-    /// 選ぶ先の会話を替える（ペインに出す会話を替えたとき）。開いていた一覧は閉じる。
     pub fn set_session(&mut self, session: Entity<Session>, cx: &mut Context<Self>) {
         if self.session == session {
             return;
         }
-        // 前の会話の見張りを外して、新しい会話のモデルの一覧が届いたら出し直す
         self._subscriptions.truncate(1);
         self._subscriptions
             .push(cx.observe(&session, |_, _, cx| cx.notify()));
@@ -266,7 +234,6 @@ impl AiPicker {
         cx.notify();
     }
 
-    /// 検索欄。ポップオーバーが開くときに、ここにフォーカスを移す。
     pub fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.input.read(cx).focus_handle(cx)
     }
@@ -279,7 +246,6 @@ impl AiPicker {
         entries(kind, &query, self.session.read(cx))
     }
 
-    /// 開いたときと検索したときに選んでおく行。検索していなければ今の値、していれば先頭。
     fn first_row(&self, cx: &App) -> usize {
         let rows = self.rows(cx);
         let session = self.session.read(cx);
@@ -297,7 +263,6 @@ impl AiPicker {
             .unwrap_or(0)
     }
 
-    /// 一覧を開く。検索欄を空にして、そこに書けるようにする。
     pub fn show(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
         self.open = Some(kind);
         self.input.update(cx, |s, cx| {
@@ -306,7 +271,6 @@ impl AiPicker {
         });
         if kind == Kind::Model {
             self.session.update(cx, |s, cx| {
-                // ローカル AI は、開くたびに読み直す（入れたばかりのモデルも出す）
                 let local = s.provider == Provider::Local && !s.local_searching;
                 if local || (s.listed.is_empty() && matches!(s.key, KeyState::Present { .. })) {
                     s.fetch_models(cx);
@@ -318,7 +282,6 @@ impl AiPicker {
         cx.notify();
     }
 
-    /// `kind` の一覧を閉じる。ほかの一覧に開き直したあとなら、何もしない。
     pub fn hide(&mut self, kind: Kind, cx: &mut Context<Self>) {
         if self.open == Some(kind) {
             self.close(cx);
@@ -339,7 +302,6 @@ impl AiPicker {
         }
     }
 
-    /// ↑↓ で、選べる行を 1 つ動く。端では反対の端へ回る。
     fn step(&mut self, down: bool, cx: &mut Context<Self>) {
         let rows = self.rows(cx);
         let count = rows.len();
@@ -362,7 +324,6 @@ impl AiPicker {
         cx.notify();
     }
 
-    /// Enter で、選んでいる行を選ぶ。
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rows = self.rows(cx);
         if let Some(row) = rows.get(self.cursor).filter(|row| row.selectable()) {
@@ -415,7 +376,6 @@ impl AiPicker {
                     .into_any_element()
             }
             Entry::Service(p) => {
-                // 足したサービスは、どこへ送るかを横に出す
                 let host = p.compat().filter(|c| c.is_custom()).map(|c| {
                     let rest = c.base.split_once("://").map_or(c.base, |(_, rest)| rest);
                     SharedString::from(rest.split('/').next().unwrap_or_default().to_owned())
@@ -448,7 +408,6 @@ impl AiPicker {
         };
         let active = self.cursor == ix;
         let chosen = entry.clone();
-        // ローカル AI のモデルは、ツールと画像を使えるかを印で出す
         let abilities = match entry {
             Entry::Model { provider, id } if *provider == session.provider => {
                 session.model_abilities(id)
@@ -508,7 +467,6 @@ impl AiPicker {
                     gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                 })
             })
-            // マウスを乗せた行を、↑↓ の続きの場所にする
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.cursor != ix {
                     this.cursor = ix;
@@ -535,7 +493,6 @@ impl Render for AiPicker {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .p_1();
-        // 「サービスを追加」は、一覧をスクロールしても下に出したままにする
         let mut foot = None;
         for (ix, entry) in rows.iter().enumerate() {
             let row = self.row(ix, entry, cx);
@@ -549,12 +506,10 @@ impl Render for AiPicker {
             .flex()
             .flex_col()
             .w_full()
-            // ↑↓ は一覧を動く。検索欄の先頭・末尾へは動かさない
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 let down = match e.keystroke.key.as_str() {
                     "down" => true,
                     "up" => false,
-                    // Esc は、この一覧だけを閉じる
                     "escape" => {
                         this.close(cx);
                         cx.stop_propagation();

@@ -1,10 +1,7 @@
-//! ターミナルの出力（ANSI のエスケープ）を、文字と色に分ける。
-
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::ops::Range;
 
-/// ターミナルの 16 色。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Color {
     Black,
@@ -46,21 +43,14 @@ impl Color {
     ];
 }
 
-/// 色の付いた範囲（`text` のバイト位置）。
 pub type Span = (Range<usize>, Color);
 
-/// 行の途中で変わる色の状態。次の行に引き継ぐ。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct State {
     color: Option<Color>,
     bright: bool,
 }
 
-/// 1 行を、エスケープを除いた文字と、色の範囲に分ける。
-///
-/// - 色（SGR）の 30〜37・90〜97・39・0・1 を読む。256 色と RGB は標準の色で出す
-/// - `\r` は行の頭に戻る。進み具合の表示のように上書きされた行は、最後の内容だけを残す
-/// - カーソルの移動や画面の消去など、ほかのエスケープは捨てる
 pub fn parse(line: &str, state: &mut State) -> (String, Vec<Span>) {
     let mut text = String::new();
     let mut spans: Vec<Span> = Vec::new();
@@ -85,7 +75,6 @@ pub fn parse(line: &str, state: &mut State) -> (String, Vec<Span>) {
     while let Some(c) = chars.next() {
         match c {
             '\r' => {
-                // 行末の \r（CRLF）は何もしない。途中の \r は上書き
                 if chars.peek().is_some() {
                     text.clear();
                     spans.clear();
@@ -107,7 +96,6 @@ pub fn parse(line: &str, state: &mut State) -> (String, Vec<Span>) {
                     }
                 }
                 Some(']') => {
-                    // OSC（タイトルの変更など）。BEL か ST まで捨てる
                     while let Some(c) = chars.next() {
                         if c == '\u{7}' {
                             break;
@@ -118,11 +106,9 @@ pub fn parse(line: &str, state: &mut State) -> (String, Vec<Span>) {
                         }
                     }
                 }
-                // 2 文字のエスケープ
                 Some(_) | None => {}
             },
             '\t' => {
-                // タブは 8 桁ごと
                 let width = 8 - text.chars().count() % 8;
                 for _ in 0..width {
                     push(&mut text, &mut spans, ' ', state);
@@ -145,27 +131,23 @@ fn apply_sgr(params: &str, state: &mut State) {
             30..=37 => state.color = Some(Color::ALL[usize::from(code - 30)]),
             39 => state.color = None,
             90..=97 => state.color = Some(Color::ALL[usize::from(code - 90) + 8]),
-            38 | 48 => {
-                // 256 色（5;n）と RGB（2;r;g;b）の引数を読み飛ばす
-                match codes.next() {
-                    Some(5) => {
-                        let n = codes.next().unwrap_or(0);
-                        if code == 38 && n < 16 {
-                            state.color = Some(Color::ALL[usize::from(n)]);
-                        }
+            38 | 48 => match codes.next() {
+                Some(5) => {
+                    let n = codes.next().unwrap_or(0);
+                    if code == 38 && n < 16 {
+                        state.color = Some(Color::ALL[usize::from(n)]);
                     }
-                    Some(2) => {
-                        codes.nth(2);
-                    }
-                    _ => {}
                 }
-            }
+                Some(2) => {
+                    codes.nth(2);
+                }
+                _ => {}
+            },
             _ => {}
         }
     }
 }
 
-/// ターミナルでの幅（桁）。全角は 2 桁。
 pub fn width(c: char) -> usize {
     let c = c as u32;
     let wide = matches!(c,
@@ -180,7 +162,6 @@ pub fn width(c: char) -> usize {
     }
 }
 
-/// `text` を `columns` 桁で折り返したときの、各行のバイト範囲。空の行も 1 行になる。
 pub fn wrap(text: &str, columns: usize) -> Vec<Range<usize>> {
     let columns = columns.max(2);
     let mut rows = Vec::new();
@@ -198,32 +179,21 @@ pub fn wrap(text: &str, columns: usize) -> Vec<Range<usize>> {
     rows
 }
 
-/// 行を折り返した一覧。後ろに行が足され、前から古い行が消えていく出力（シェル）を、
-/// 足された行だけ折り返して合わせる。出力が止まらなくても、1 回に折り返すのは増えた分だけ。
 #[derive(Debug, Default)]
 pub struct Rows {
-    /// 行の番号（消した行も数えた番号）と、その行の中のバイト範囲。
     rows: VecDeque<(usize, Range<usize>)>,
     columns: usize,
-    /// 残っている最初の行の番号。
     first: usize,
-    /// まだ折り返していない最初の行の番号。
     end: usize,
 }
 
-/// [`Rows::sync`] で変わったこと。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Synced {
-    /// 何か変わった。
     pub changed: bool,
-    /// 前から消えた折り返しの行の数。全部を折り返し直したときは 0。
     pub dropped: usize,
 }
 
 impl Rows {
-    /// 番号 `first` から始まる行 `lines` に合わせる。前に合わせたときから、前の行が消え、
-    /// 後ろに行が足されただけなら、消えた分を外し、足された分だけを折り返す。桁数が変わった、
-    /// 行が減った（クリアしたあとの会話の入れ替えなど）ときは、全部を折り返し直す。
     pub fn sync<T>(
         &mut self,
         first: usize,
@@ -260,12 +230,10 @@ impl Rows {
         synced
     }
 
-    /// 全部を忘れる。次の [`Rows::sync`] で全部を折り返す（見せる行が別のものになったとき）。
     pub fn reset(&mut self) {
         *self = Self::default();
     }
 
-    /// 折り返した行の数。
     pub fn len(&self) -> usize {
         self.rows.len()
     }
@@ -274,7 +242,6 @@ impl Rows {
         self.rows.is_empty()
     }
 
-    /// `ix` 番目の折り返した行の、行の番号（消した行も数えた番号）とバイト範囲。
     pub fn get(&self, ix: usize) -> Option<(usize, Range<usize>)> {
         self.rows.get(ix).cloned()
     }
@@ -292,7 +259,6 @@ mod tests {
         assert_eq!(spans, vec![(3..12, Color::Red)]);
         assert_eq!(state, State::default());
 
-        // 太字は明るい色にし、色は次の行に続く
         let (text, spans) = parse("\u{1b}[1;32mPASS", &mut state);
         assert_eq!(
             (text.as_str(), spans),
@@ -307,12 +273,10 @@ mod tests {
     #[test]
     fn other_escapes_are_dropped() {
         let mut state = State::default();
-        // カーソルの移動、行の消去、タイトルの変更、256 色、RGB
         let line = "\u{1b}[2K\u{1b}[1Ga\u{1b}]0;title\u{7}b\u{1b}[38;5;200mc\u{1b}[38;2;1;2;3md\u{1b}[48;5;1me";
         let (text, spans) = parse(line, &mut state);
         assert_eq!(text, "abcde");
         assert!(spans.is_empty());
-        // 256 色のうち最初の 16 色は、そのまま使う
         let (_, spans) = parse("\u{1b}[38;5;3my", &mut state);
         assert_eq!(spans, vec![(0..1, Color::Yellow)]);
     }
@@ -330,7 +294,6 @@ mod tests {
     fn long_lines_wrap_by_columns() {
         assert_eq!(wrap("", 10), vec![0..0]);
         assert_eq!(wrap("abcdef", 4), vec![0..4, 4..6]);
-        // 全角は 2 桁。行末に 1 桁しか残っていなければ、次の行へ送る
         let text = "a本国民";
         assert_eq!(wrap(text, 4), vec![0..4, 4..10]);
         assert_eq!(wrap("abcd", 4), vec![0..4]);
@@ -354,10 +317,8 @@ mod tests {
             }
         );
         assert_eq!(rows_of(&rows), vec![(0, 0..4), (0, 4..6), (1, 0..1)]);
-        // 何も変わらなければ、何もしない
         assert!(!rows.sync(0, &lines, text, 4).changed);
 
-        // 後ろに足した行だけを折り返す。前の行を書き換えても、折り返し直さない
         lines[0] = "x".to_owned();
         lines.push("hijklm".to_owned());
         assert!(rows.sync(0, &lines, text, 4).changed);
@@ -366,7 +327,6 @@ mod tests {
             vec![(0, 0..4), (0, 4..6), (1, 0..1), (2, 0..4), (2, 4..6)]
         );
 
-        // 前の 2 行が消えた（番号は消した行も数える）。消えた行の折り返しだけを外す
         let kept = lines.split_off(2);
         let synced = rows.sync(2, &kept, text, 4);
         assert_eq!(
@@ -378,13 +338,11 @@ mod tests {
         );
         assert_eq!(rows_of(&rows), vec![(2, 0..4), (2, 4..6)]);
 
-        // 全部消して（クリア）、そのあとに足された行
         let after = vec!["n".to_owned()];
         let synced = rows.sync(5, &after, text, 4);
         assert_eq!(synced.dropped, 2);
         assert_eq!(rows_of(&rows), vec![(5, 0..1)]);
 
-        // 桁数が変わったら、全部を折り返し直す
         let synced = rows.sync(5, &after, text, 2);
         assert_eq!(
             synced,
@@ -395,7 +353,6 @@ mod tests {
         );
         assert_eq!(rows_of(&rows), vec![(5, 0..1)]);
 
-        // 行が減った（別の出力に替わった）ときも、全部を折り返し直す
         let other = vec!["abc".to_owned()];
         assert!(rows.sync(0, &other, text, 2).changed);
         assert_eq!(rows_of(&rows), vec![(0, 0..2), (0, 2..3)]);
@@ -405,7 +362,6 @@ mod tests {
         assert_eq!(rows.len(), 2);
     }
 
-    /// 止まらない出力で、1 回に折り返すのは増えた分だけ。全部の行を何度も読まない。
     #[test]
     fn rows_read_each_line_once_while_output_keeps_coming() {
         use std::cell::Cell;

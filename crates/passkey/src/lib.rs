@@ -1,8 +1,3 @@
-//! OS の本人確認。
-//!
-//! Windows は Windows Hello（顔・指紋・PIN）、macOS は Touch ID かログインのパスワード、
-//! Linux は fprintd の指紋で確かめる。秘密はこのアプリに保存しない。
-
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -17,14 +12,10 @@ use macos as os;
 #[cfg(windows)]
 use windows as os;
 
-/// 本人確認が通らなかった理由。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
-    /// この端末にパスキーがない。
     Unavailable,
-    /// 本人がキャンセルしたか、確認が通らなかった。
     Denied,
-    /// OS のエラー。
     Os(String),
 }
 
@@ -40,18 +31,13 @@ impl std::fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
-/// 何のための確認かと、OS のダイアログを重ねるウィンドウ。
 #[derive(Debug, Clone)]
 pub struct Request {
-    /// アプリの名前。
     pub app: String,
-    /// 確認の目的（「ロックを解除」など）。OS のダイアログに出る。
     pub action: String,
-    /// Windows のウィンドウ（HWND）。ほかの OS では使わない。
     pub window: Option<isize>,
 }
 
-/// OS のダイアログで本人確認をする。答えが出るまで戻らないので、画面のスレッドでは呼ばない。
 pub fn verify(request: &Request) -> Result<(), Failure> {
     os::verify(request)
 }

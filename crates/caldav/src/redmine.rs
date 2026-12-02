@@ -1,14 +1,3 @@
-//! Redmine のプロジェクトとの同期（[`Service`]）。
-//!
-//! プロジェクト 1 つを、ワークスペース 1 つにつなぐ。チケット 1 件が 1 つのタスク（サブプロジェクトの
-//! チケットは、サブプロジェクトの側に入る）。キーは個人設定の「API アクセスキー」で、管理の設定で
-//! REST API を有効にしておく。
-//!
-//! - 題名・説明・ステータス・優先度・開始日・期日・進捗率・予定工数・親チケット・担当者を同期する
-//! - Redmine の担当者は 1 人なので、2 人目からと、プロジェクトのメンバーでない人はアプリだけの担当に残る
-//! - タグ（ラベル）は同期せず、アプリだけの値として残る
-//! - 日付は日だけ、工数は時間で持つ。同じ日・同じ長さなら、アプリの書き方（時刻や日の単位）のまま
-
 use std::collections::HashMap;
 
 use jiff::tz::TimeZone;
@@ -22,17 +11,13 @@ use crate::notion::{cancelled, priority_band, status_label, status_of_name};
 pub use crate::rest::{Api, Transport};
 use crate::{Attendee, Fields, WriteError};
 
-/// アカウントの URL の前に付ける印。
 pub const PREFIX: &str = "redmine+";
-/// 担当者の URI の前に付ける印。
 const USER: &str = "urn:redmine:user:";
 
-/// アカウントの URL が Redmine か。
 pub fn is_redmine(url: &str) -> bool {
     url.starts_with(PREFIX)
 }
 
-/// サーバーの URL（`https://redmine.example.com/`）から、アカウントの URL。
 pub fn account_url(server: &str) -> String {
     let mut s = server.trim().to_owned();
     if !s.ends_with('/') {
@@ -41,12 +26,10 @@ pub fn account_url(server: &str) -> String {
     format!("{PREFIX}{s}")
 }
 
-/// アカウントの URL から、サーバーの URL。
 fn server(url: &str) -> &str {
     url.strip_prefix(PREFIX).unwrap_or(url)
 }
 
-/// API キーで Redmine の API を呼ぶ入口。
 pub fn api(url: &str, key: &str) -> Api {
     Api::new(
         "Redmine",
@@ -67,7 +50,6 @@ fn errors_of(body: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// 失敗の返事の文。
 fn message(status: u16, body: &Value) -> String {
     let errors = errors_of(body);
     match status {
@@ -98,7 +80,6 @@ fn write_error(status: u16, body: &Value) -> WriteError {
     }
 }
 
-/// 一覧を、`offset` をたどって全部読む。`key` は返事の中の一覧の名前。
 fn paged<T: Transport>(t: &mut T, path: &str, key: &str) -> Result<Vec<Value>, String> {
     let sep = if path.contains('?') { '&' } else { '?' };
     let mut out = Vec::new();
@@ -129,7 +110,6 @@ struct Status {
     closed: bool,
 }
 
-/// 優先度（位置の順、低い方から）と、標準の位置。
 #[derive(Debug, Clone, Default)]
 struct Priorities {
     all: Vec<(u64, String)>,
@@ -137,7 +117,6 @@ struct Priorities {
 }
 
 impl Priorities {
-    /// 位置から、1（最高）・2（高）・5（中）・9（低）。
     fn band_at(&self, i: usize) -> u8 {
         let d = self.default;
         if i < d {
@@ -161,33 +140,27 @@ impl Priorities {
         }
     }
 
-    /// 優先度の数（1〜9）に近いものの ID。
     fn id_for(&self, p: u8) -> Option<u64> {
         let last = self.all.len().checked_sub(1)?;
         let d = self.default.min(last);
         let i = match priority_band(p) {
             9 => d.saturating_sub(1),
             5 => d,
-            // 高は、標準の 1 つ上
             _ => (d + 1).min(last),
         };
         Some(self.all[i].0)
     }
 }
 
-/// Redmine のプロジェクトとの同期。
 pub struct Redmine<T> {
     t: T,
-    /// サーバーの URL（`/` で終わる）。チケットの画面の URL に使う。
     base: String,
     statuses: Option<Vec<Status>>,
     priorities: Option<Priorities>,
-    /// プロジェクトごとの、担当にできるメンバーの ID。
     members: HashMap<String, Vec<u64>>,
 }
 
 impl<T: Transport> Redmine<T> {
-    /// `server` はサーバーの URL（`https://redmine.example.com/`）。
     pub fn new(t: T, server: &str) -> Self {
         let mut base = server.trim().to_owned();
         if !base.ends_with('/') {
@@ -206,7 +179,6 @@ impl<T: Transport> Redmine<T> {
         &mut self.t
     }
 
-    /// ステータスと優先度を読む。`fresh` なら読み直す。
     fn load(&mut self, fresh: bool) -> Result<(), String> {
         if fresh || self.statuses.is_none() {
             let v = ok(&mut self.t, "issue_statuses.json")?;
@@ -267,7 +239,6 @@ impl<T: Transport> Redmine<T> {
         Ok(())
     }
 
-    /// チケットの状態を、タスクの状態にする。未完了のステータスのうち、いちばん前のものが未着手。
     fn status_of(&self, status: &Value) -> &'static str {
         let id = status["id"].as_u64().unwrap_or(0);
         let name = status["name"].as_str().unwrap_or("");
@@ -292,7 +263,6 @@ impl<T: Transport> Redmine<T> {
         }
     }
 
-    /// タスクの状態に当たるステータスの ID。
     fn status_id(&self, status: &str) -> Result<u64, WriteError> {
         let all = self.statuses.as_deref().unwrap_or_default();
         let open: Vec<&Status> = all.iter().filter(|s| !s.closed).collect();
@@ -322,7 +292,6 @@ impl<T: Transport> Redmine<T> {
         })
     }
 
-    /// チケットを、タスクにする。
     fn remote(&self, issue: &Value) -> Option<Remote> {
         let id = issue["id"].as_u64()?.to_string();
         let mut f = Fields::empty();
@@ -373,7 +342,6 @@ impl<T: Transport> Redmine<T> {
         })
     }
 
-    /// プロジェクトのメンバーで、担当にできる人の ID。
     fn assignee(&self, collection: &str, f: &Fields) -> Option<u64> {
         let members = self.members.get(collection)?;
         f.attendees
@@ -382,7 +350,6 @@ impl<T: Transport> Redmine<T> {
             .find(|id| members.contains(id))
     }
 
-    /// `old` から `new` で変わった項目。`old` が `None`（新しく作る）なら、値のあるもの全部。
     fn changes(
         &self,
         collection: &str,
@@ -457,7 +424,6 @@ impl<T: Transport> Redmine<T> {
                     out.insert("parent_issue_id".into(), json!(""));
                 }
                 Some(p) => {
-                    // まだ Redmine にない親（このアプリで作ったばかり）は、次の同期でつなぐ
                     if let Ok(id) = p.parse::<u64>() {
                         out.insert("parent_issue_id".into(), json!(id));
                     }
@@ -484,7 +450,6 @@ impl<T: Transport> Redmine<T> {
         }
     }
 
-    /// チケットが、このプロジェクトのものか（ほかへ移したら、ここにはない）。
     fn in_project(issue: &Value, collection: &str) -> bool {
         issue["project"]["id"]
             .as_u64()
@@ -494,7 +459,6 @@ impl<T: Transport> Redmine<T> {
 
 impl<T: Transport> Service for Redmine<T> {
     fn list(&mut self, collection: &str) -> Result<Vec<Remote>, String> {
-        // ステータス・優先度・メンバーは、同期のたびに読み直す（足したときなど）
         self.load(true)?;
         self.load_members(collection, true)?;
         let issues = paged(
@@ -618,7 +582,6 @@ impl<T: Transport> Service for Redmine<T> {
 
     fn settle(&self, collection: &str, fresh: &mut Fields, known: &Fields) {
         keep_finer(fresh, known);
-        // 担当者は 1 人。2 人目からは、アプリだけの担当に残す
         let first = self.assignee(collection, known);
         for a in &known.attendees {
             let held = user_id(a).is_some_and(|id| {
@@ -633,12 +596,10 @@ impl<T: Transport> Service for Redmine<T> {
     }
 }
 
-/// API キーで Redmine につなぐ。`url` はアカウントの URL（`redmine+https://…`）。
 pub fn connect(url: &str, key: &str) -> Bridge<Redmine<Api>> {
     Bridge::new(Redmine::new(api(url, key), server(url)), TimeZone::system())
 }
 
-/// API キーで Redmine を調べ、見えるプロジェクトを並べる。`url` はアカウントの URL。
 pub fn discover<T: Transport>(url: &str, t: &mut T) -> Result<Discovery, String> {
     let me = ok(t, "users/current.json")?;
     let me = &me["user"];
@@ -675,7 +636,6 @@ pub fn discover<T: Transport>(url: &str, t: &mut T) -> Result<Discovery, String>
                 break;
             };
             parts.push(name.clone());
-            // 親をたどる（壊れたデータで回り続けないよう、数で止める）
             at = parent.filter(|_| parts.len() < 16);
         }
         parts.reverse();
@@ -688,7 +648,6 @@ pub fn discover<T: Transport>(url: &str, t: &mut T) -> Result<Discovery, String>
             Some(Found {
                 href: format!("{id}/"),
                 name: full_name(id),
-                // 終了したプロジェクトは読むだけ
                 read_only: p["status"].as_u64() == Some(5),
             })
         })

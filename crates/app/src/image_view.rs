@@ -1,12 +1,3 @@
-//! 画像を大きく見るビューア。チャットに添えた画像、送った画像、タスクの添付の画像を押すと、
-//! 押したウィンドウの上に重ねて出す。
-//!
-//! 最初はウィンドウに収まる大きさ（小さい画像は元の大きさ）で出す。ホイール・＋ / −・下のボタンで
-//! 拡大と縮小、ドラッグで見る場所を動かし、ダブルクリックと 0 で元の大きさと「収める」を切り替える。
-//! Esc・画像の外のクリック・× で閉じる。
-//!
-//! どのウィンドウでも [`open`] で開き、ウィンドウの根で [`overlay`] を重ねる。
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -23,19 +14,13 @@ use crate::shadow::{Elevate, Elevation};
 
 actions!(malakt, [CloseImage]);
 
-/// ビューアの中の場所の名前。Esc でビューアだけを閉じる。
 pub const CONTEXT: &str = "ImageView";
 
-/// ウィンドウに収めるときに、画像のまわりに空ける幅。
 const MARGIN: f32 = 56.;
-/// ボタンとキーの 1 回で変わる倍率。
 const STEP: f32 = 1.25;
-/// 倍率の端。
 const MIN_SCALE: f32 = 0.02;
 const MAX_SCALE: f32 = 64.;
-/// これより動かしたら、クリックではなくドラッグ。
 const DRAG_FROM: f32 = 3.;
-/// 大きさを読めない画像（SVG など）を出す枠。
 const UNKNOWN: Size<f32> = Size {
     width: 1024.,
     height: 1024.,
@@ -45,7 +30,6 @@ pub fn bind(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", CloseImage, Some(CONTEXT))]);
 }
 
-/// ウィンドウに収まる倍率。小さい画像は広げない。
 pub fn fit_scale(natural: Size<f32>, viewport: Size<f32>) -> f32 {
     let room = |side: f32| (side - MARGIN * 2. * crate::UI_SCALE).max(1.);
     (room(viewport.width) / natural.width.max(1.))
@@ -53,8 +37,6 @@ pub fn fit_scale(natural: Size<f32>, viewport: Size<f32>) -> f32 {
         .min(1.)
 }
 
-/// 見る場所のずれを、画像の端がウィンドウの端より内側に入らない所までにする。
-/// ウィンドウに収まっている向きには動かさない。
 pub fn clamp_offset(offset: Point<f32>, shown: Size<f32>, viewport: Size<f32>) -> Point<f32> {
     let limit = |shown: f32, view: f32| ((shown - view) / 2.).max(0.);
     let (x, y) = (
@@ -64,7 +46,6 @@ pub fn clamp_offset(offset: Point<f32>, shown: Size<f32>, viewport: Size<f32>) -
     point(offset.x.clamp(-x, x), offset.y.clamp(-y, y))
 }
 
-/// `at`（ウィンドウの真ん中からの位置）にある絵が動かないように、倍率を `from` から `to` に変えたときのずれ。
 pub fn zoom_offset(offset: Point<f32>, at: Point<f32>, from: f32, to: f32) -> Point<f32> {
     let ratio = to / from;
     point(
@@ -73,7 +54,6 @@ pub fn zoom_offset(offset: Point<f32>, at: Point<f32>, from: f32, to: f32) -> Po
     )
 }
 
-/// 押してから離すまでのドラッグ。
 #[derive(Clone, Copy)]
 struct Drag {
     start: Point<Pixels>,
@@ -84,15 +64,11 @@ struct Drag {
 pub struct ImageView {
     path: PathBuf,
     name: SharedString,
-    /// 画像の元の大きさ（ピクセル）。読めなければ `None`。
     natural: Option<Size<f32>>,
-    /// 選んだ倍率。`None` はウィンドウに収める。
     scale: Option<f32>,
-    /// ウィンドウの真ん中からの、画像の真ん中のずれ。
     offset: Point<f32>,
     drag: Option<Drag>,
     focus: FocusHandle,
-    /// 開く前にキーの入力先だった所。閉じたら戻す
     back: Option<FocusHandle>,
 }
 
@@ -126,13 +102,11 @@ impl ImageView {
         self.natural.unwrap_or(UNKNOWN)
     }
 
-    /// 今の倍率（1 が元の大きさ）。
     pub fn scale(&self, viewport: Size<Pixels>) -> f32 {
         self.scale
             .unwrap_or_else(|| fit_scale(self.natural(), plain(viewport)))
     }
 
-    /// ウィンドウに収めているか。
     pub fn fits(&self) -> bool {
         self.scale.is_none()
     }
@@ -142,10 +116,8 @@ impl ImageView {
         size(natural.width * scale, natural.height * scale)
     }
 
-    /// 画像が出ている場所（ウィンドウの中）。
     pub fn frame(&self, viewport: Size<Pixels>) -> Bounds<Pixels> {
         let (shown, view) = (self.shown(viewport), plain(viewport));
-        // ウィンドウの大きさが変わったあとも、端の決まりを守る
         let offset = clamp_offset(self.offset, shown, view);
         Bounds::new(
             point(
@@ -156,7 +128,6 @@ impl ImageView {
         )
     }
 
-    /// `at`（ウィンドウの中の位置）を中心に、倍率を `to` にする。
     fn zoom_to(&mut self, to: f32, at: Point<Pixels>, viewport: Size<Pixels>) {
         let from = self.scale(viewport);
         let to = to.clamp(MIN_SCALE, MAX_SCALE);
@@ -170,7 +141,6 @@ impl ImageView {
         self.offset = clamp_offset(self.offset, self.shown(viewport), view);
     }
 
-    /// ウィンドウの真ん中を中心に、倍率を `factor` 倍する。
     pub fn zoom_by(&mut self, factor: f32, window: &Window, cx: &mut Context<Self>) {
         let viewport = window.viewport_size();
         let center = point(viewport.width / 2., viewport.height / 2.);
@@ -178,14 +148,12 @@ impl ImageView {
         cx.notify();
     }
 
-    /// ウィンドウに収める。
     pub fn fit(&mut self, cx: &mut Context<Self>) {
         self.scale = None;
         self.offset = point(0., 0.);
         cx.notify();
     }
 
-    /// 収めているときは元の大きさ（もう元の大きさなら 2 倍）にし、それ以外は収める。
     pub fn toggle(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
         let viewport = window.viewport_size();
         if self.fits() {
@@ -281,7 +249,6 @@ impl Render for ImageView {
         let percent = (self.scale(viewport) * 100.).round() as u32;
         let panning = self.drag.is_some_and(|d| d.moved);
         let fallback_ink = theme.muted_foreground;
-        // 画像の後ろは、ライトでもダークでも暗くする
         let dim = gpui_kit::black().opacity(0.84);
         let bar = |d: Div| {
             d.occlude()
@@ -335,7 +302,6 @@ impl Render for ImageView {
             .on_key_down(cx.listener(Self::key))
             .on_scroll(cx.listener(Self::wheel))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::down))
-            // ホイールは拡大・縮小なので、ホイールクリックの自動スクロールを始めない
             .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .on_mouse_move(cx.listener(Self::moved))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::up))
@@ -413,13 +379,11 @@ impl Render for ImageView {
     }
 }
 
-/// ウィンドウごとの、開いているビューア。
 #[derive(Default)]
 struct Opened(HashMap<WindowId, Entity<ImageView>>);
 
 impl Global for Opened {}
 
-/// 画像を、このウィンドウの上に大きく出す。もう開いていれば、その画像に替える。
 pub fn open(path: PathBuf, name: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     close(window, cx);
     let id = window.window_handle().window_id();
@@ -434,7 +398,6 @@ pub fn open(path: PathBuf, name: impl Into<SharedString>, window: &mut Window, c
     window.refresh();
 }
 
-/// ビューアを閉じて、開く前の入力先に戻す。
 pub fn close(window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
     let Some(view) = cx.default_global::<Opened>().0.remove(&id) else {
@@ -446,25 +409,21 @@ pub fn close(window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
-/// このウィンドウで開いているビューア。
 pub fn opened(window: &Window, cx: &App) -> Option<Entity<ImageView>> {
     let id = window.window_handle().window_id();
     cx.try_global::<Opened>()?.0.get(&id).cloned()
 }
 
-/// このウィンドウでビューアを開いているか。
 pub fn is_open(window: &Window, cx: &App) -> bool {
     opened(window, cx).is_some()
 }
 
-/// ウィンドウの根に重ねるビューア。開いていなければ `None`。
 pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
     opened(window, cx).map(IntoElement::into_any_element)
 }
 
 #[cfg(test)]
 mod tests {
-    // `super::*` は gpui の `test` マクロまで持ち込むので、使うものだけを書く
     use super::{clamp_offset, fit_scale, zoom_offset, MARGIN};
     use gpui_kit::{point, size};
 
@@ -480,7 +439,6 @@ mod tests {
     #[test]
     fn panning_stops_at_the_edges() {
         let viewport = size(800., 600.);
-        // 横だけはみ出している画像は、横にだけ動く
         let shown = size(1200., 300.);
         assert_eq!(
             clamp_offset(point(500., 80.), shown, viewport),
@@ -494,11 +452,9 @@ mod tests {
 
     #[test]
     fn zoom_keeps_the_point_under_the_cursor() {
-        // マウスの下（真ん中から 100, 50）の絵は、2 倍にしても同じ所にある
         let at = point(100., 50.);
         let offset = zoom_offset(point(0., 0.), at, 1., 2.);
         assert_eq!(offset, point(-100., -50.));
-        // 画像の中の位置 = (at - offset) / 倍率
         assert_eq!((at.x - offset.x) / 2., (at.x - 0.) / 1.);
     }
 }

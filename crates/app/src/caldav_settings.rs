@@ -1,14 +1,3 @@
-//! 設定の「連携と同期」。同期するアカウント（CalDAV のサーバーと、macOS のリマインダー）の一覧、
-//! 追加・外す・今すぐ同期と、サーバーのカレンダーをワークスペースにつなぐメニュー。
-//! ほかのツール（Notion・Redmine・Backlog・ClickUp・Slack）からの取り込みも、ここから選ぶ。
-//!
-//! 「連携を追加」で設定の上にダイアログを重ね、プロバイダを選んでから、
-//! サーバー・ユーザー名・パスワード・説明を入れ、同期するカレンダーにチェックを付けて足す
-//! （最初は全部オン）。チェックしたカレンダーは、アカウントの名前のワークスペースの下に、
-//! カレンダーごとのサブワークスペースを作ってつなぐ。パスワードは OS のキーチェーンに入れる。
-//! 足したあとも、一覧のチェックボックスでつなぐ・接続しないを切り替え、メニューで
-//! つなぐワークスペースを選び直せる。
-
 use std::collections::HashMap;
 
 use gpui_kit::base::TestSupportExt;
@@ -32,24 +21,17 @@ use crate::feel;
 use crate::press::button;
 use crate::render::{app_icon, col, px, row};
 
-/// アカウントの行の高さ。担当者やアクセスキーの一覧とそろえる。
 const ROW_HEIGHT: Pixels = px(32.);
-/// ワークスペースを選ぶボタンの幅。
 const PICK_WIDTH: Pixels = px(220.);
 
-/// 項目の名前の幅。追加のダイアログで、入力欄の左をそろえる。
 const LABEL_WIDTH: Pixels = px(96.);
 
-/// アカウントを足す先の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
-    /// macOS の「リマインダー」
     Reminders,
     Fastmail,
     Nextcloud,
-    /// ほかの CalDAV のサーバー
     Other,
-    // ここから下は取り込み
     Notion,
     Redmine,
     Backlog,
@@ -98,7 +80,6 @@ impl Provider {
         }
     }
 
-    /// 一覧の行の id。
     fn id(self) -> &'static str {
         match self {
             Provider::Reminders => "caldav-pick-reminders",
@@ -113,13 +94,10 @@ impl Provider {
         }
     }
 
-    /// 取り込みと同期のどちらも選べるプロバイダ。
-    /// 同期するときに、トークンだけを入れるもの（サーバーは決まっている）。
     fn token_only(self) -> bool {
         matches!(self, Provider::Notion | Provider::ClickUp)
     }
 
-    /// 同期するときに、サーバーと API キーを入れるもの。
     fn needs_key(self) -> bool {
         matches!(self, Provider::Redmine | Provider::Backlog)
     }
@@ -135,12 +113,10 @@ impl Provider {
         )
     }
 
-    /// 取り込みのプロバイダ（同期のプロバイダではない）。
     pub fn imports(self) -> bool {
         self.source().is_some() || self == Provider::Slack
     }
 
-    /// ファイルから取り込むときの形式。
     fn source(self) -> Option<Source> {
         match self {
             Provider::Notion => Some(Source::Notion),
@@ -151,7 +127,6 @@ impl Provider {
         }
     }
 
-    /// サーバーが決まっているプロバイダの URL。サーバーの欄を出さない。
     fn server(self) -> Option<&'static str> {
         match self {
             Provider::Fastmail => Some("https://caldav.fastmail.com/"),
@@ -159,7 +134,6 @@ impl Provider {
         }
     }
 
-    /// サーバーの欄の薄い字。`sync` は「同期する」を選んでいるか。
     fn server_hint(self, sync: bool) -> &'static str {
         match self {
             Provider::Nextcloud => "cloud.example.com",
@@ -190,47 +164,35 @@ impl Provider {
     }
 }
 
-/// 追加のダイアログの、今の段階。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
-    /// プロバイダを選ぶ
     Pick,
-    /// 選んだプロバイダのアカウントを書く
     Form(Provider),
-    /// 見つかったカレンダーから、同期するものを選ぶ
     Calendars(Provider),
 }
 
-/// 調べ終わって、カレンダーを選んでいるアカウント。
 struct Pending {
     user: String,
     password: String,
     name: String,
     found: Discovery,
-    /// カレンダーごとの、同期するか（`found.calendars` と同じ順）
     on: Vec<bool>,
 }
 
-/// 追加のダイアログを開く・閉じる。設定の上に重ねるのは、設定を出しているビュー。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AddDialog {
     Open,
     Close,
-    /// 取り込みが終わった。知らせる文
     Imported(SharedString),
-    /// ごみ箱を押した。外す前の確認を出す
     AskRemove,
 }
 
-/// 確認を待っている、外すもの。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Removing {
-    /// アカウントの ID と、画面に出す名前
     Account(String, String),
     Reminders,
 }
 
-/// Slack から何を取り込むか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SlackKind {
     Reminders,
@@ -246,7 +208,6 @@ impl SlackKind {
     }
 }
 
-/// サーバーの欄に書いたものを URL にする。`https://` などがなければ `https://` を付ける。
 pub fn server_url(input: &str) -> String {
     let input = input.trim();
     if input.is_empty() || input.contains("://") {
@@ -256,14 +217,10 @@ pub fn server_url(input: &str) -> String {
     }
 }
 
-/// カレンダーをどこにつなぐか。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Target {
     None,
-    /// アカウントのワークスペースの下に、新しく作る
     New,
-    /// チェックを付け直した。アカウントのワークスペースの下に、同じ名前でどこにも
-    /// つないでいないワークスペースがあればそれに、なければ新しく作ってつなぐ
     Again,
     Workspace(Id),
 }
@@ -274,32 +231,19 @@ pub struct CalDavSettings {
     url: Entity<InputState>,
     user: Entity<InputState>,
     password: Entity<InputState>,
-    /// 説明（アカウントに付ける名前）
     name: Entity<InputState>,
-    /// 取り込む Slack リストの URL
     list: Entity<InputState>,
-    /// 取り込むファイル
     file: Option<std::path::PathBuf>,
-    /// 取り込む先。`None` は新しいワークスペース
     import_to: Option<Id>,
     slack_kind: SlackKind,
-    /// 取り込みと同期を選べるプロバイダで、同期を選んだ。
     sync_mode: bool,
-    /// 追加のダイアログの段階。閉じていれば `None`。
     step: Option<Step>,
-    /// 最後に出した段階。閉じたダイアログが消えるまでの間も、同じ中身を描く。
     shown: Step,
-    /// 調べ終わったアカウント。カレンダーを選んで「追加」を押すまで、まだ足さない。
     pending: Option<Pending>,
-    /// 追加のダイアログを開くたび・閉じるたびに進める。古い接続の結果は捨てる。
     add_gen: u64,
-    /// サーバーを調べている。
     connecting: bool,
-    /// 追加のダイアログで失敗したこと。
     add_error: Option<SharedString>,
-    /// 一覧・つなぐメニューで失敗したこと。
     error: Option<SharedString>,
-    /// ごみ箱を押して、確認を待っているもの。
     removing: Option<Removing>,
     _subscriptions: Vec<Subscription>,
 }
@@ -367,20 +311,16 @@ impl CalDavSettings {
         match read {
             Ok(list) => list,
             Err(error) => {
-                // 描くたびに呼ぶので、ここでは画面のエラーに書かず、空の一覧を出す。
-                // 書き換えのときに、同じエラーが画面に出る
                 eprintln!("CalDAV のアカウントを読めませんでした: {error}");
                 Vec::new()
             }
         }
     }
 
-    /// 追加のダイアログを出している。
     pub fn is_adding(&self) -> bool {
         self.step.is_some()
     }
 
-    /// 追加のダイアログの見出し。プロバイダを選んだら、その名前。
     pub fn add_title(&self) -> &'static str {
         match self.step.unwrap_or(self.shown) {
             Step::Form(p) | Step::Calendars(p) => p.name(),
@@ -388,7 +328,6 @@ impl CalDavSettings {
         }
     }
 
-    /// 追加のダイアログを開き、プロバイダを選ぶところから始める。
     pub fn start_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.add_gen += 1;
         self.step = Some(Step::Pick);
@@ -413,12 +352,10 @@ impl CalDavSettings {
         cx.notify();
     }
 
-    /// `provider` で、ファイルなどから取り込む（同期のアカウントを足さない）か。
     fn importing(&self, provider: Provider) -> bool {
         provider.imports() && !(provider.syncs() && self.sync_mode)
     }
 
-    /// 取り込みか同期かを選ぶ。
     pub fn set_sync_mode(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.sync_mode == on {
             return;
@@ -429,7 +366,6 @@ impl CalDavSettings {
             let hint = provider.server_hint(on);
             self.url
                 .update(cx, |s, cx| s.set_placeholder(hint, window, cx));
-            // サーバーを入れるものはサーバーから、トークンだけのものはトークンから、Slack はリストから
             let first = if provider == Provider::Slack {
                 &self.list
             } else if on && provider.needs_key() && self.url.read(cx).value().trim().is_empty() {
@@ -444,7 +380,6 @@ impl CalDavSettings {
         cx.notify();
     }
 
-    /// 追加のダイアログを閉じたことを受ける。調べている途中の結果は捨てる。
     pub fn end_adding(&mut self, cx: &mut Context<Self>) {
         if self.step.take().is_some() {
             self.add_gen += 1;
@@ -460,7 +395,6 @@ impl CalDavSettings {
         cx.emit(AddDialog::Close);
     }
 
-    /// プロバイダを選ぶ。リマインダーはすぐ同期を始め、ほかはアカウントの欄を出す。
     fn choose(&mut self, provider: Provider, window: &mut Window, cx: &mut Context<Self>) {
         if provider == Provider::Reminders {
             match crate::reminders::set_enabled(true, cx) {
@@ -493,7 +427,6 @@ impl CalDavSettings {
         cx.notify();
     }
 
-    /// 入れたサーバー・ユーザー名・パスワードでサーバーを調べ、見つかったカレンダーを並べる。
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Step::Form(provider)) = self.step else {
             return;
@@ -505,7 +438,6 @@ impl CalDavSettings {
             self.start_import(provider, window, cx);
             return;
         }
-        // Slack はリストの URL だけ（トークンは Slack CLI が持つ）
         let slack_lists = if provider == Provider::Slack {
             match malakt_caldav::slack::list_ids(&self.list.read(cx).value()) {
                 Ok(ids) => Some(ids),
@@ -518,7 +450,6 @@ impl CalDavSettings {
         } else {
             None
         };
-        // トークンだけで、サーバーが決まっているもの
         let notion = provider.token_only();
         let keyed = provider.needs_key();
         let server = server_url(&self.url.read(cx).value());
@@ -579,9 +510,7 @@ impl CalDavSettings {
             .spawn(async move { discover(&u, &n, &p) });
         cx.spawn_in(window, async move |this, cx| {
             let found = task.await;
-            // 設定を閉じたあとなら、反映する先がない
             let _ = this.update_in(cx, |this, _, cx| {
-                // 待っている間にダイアログを閉じたら、アカウントは足さない
                 if this.add_gen != gen {
                     return;
                 }
@@ -618,7 +547,6 @@ impl CalDavSettings {
         .detach();
     }
 
-    /// 取り込むファイルを選ぶダイアログを出す。
     fn pick_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -633,20 +561,17 @@ impl CalDavSettings {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            // 設定を閉じたあとなら、反映する先がない
             let _ = this.update(cx, |this, cx| this.choose_file(path, cx));
         })
         .detach();
     }
 
-    /// 取り込むファイルを決める。
     pub fn choose_file(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         self.file = Some(path);
         self.add_error = None;
         cx.notify();
     }
 
-    /// 読んで、取り込む。読むのは裏で、入れるのは画面のスレッドで。
     fn start_import(&mut self, provider: Provider, window: &mut Window, cx: &mut Context<Self>) {
         enum Pull {
             File(std::path::PathBuf, FileOptions),
@@ -696,9 +621,7 @@ impl CalDavSettings {
         });
         cx.spawn_in(window, async move |this, cx| {
             let batch = task.await;
-            // 設定を閉じたあとなら、反映する先がない
             let _ = this.update_in(cx, |this, _, cx| {
-                // 待っている間にダイアログを閉じたら、取り込まない
                 if this.add_gen != gen {
                     return;
                 }
@@ -718,8 +641,6 @@ impl CalDavSettings {
         .detach();
     }
 
-    /// 読んだ中身を入れる。新しいワークスペースに入れるときは、取り込めなければ作ったものも消す。
-    /// 全体を、元に戻す 1 つの段にする。
     fn import_batch(
         &mut self,
         provider: Provider,
@@ -753,8 +674,6 @@ impl CalDavSettings {
         })
     }
 
-    /// 選んだカレンダーで、アカウントを足す。チェックしたカレンダーは、アカウントの名前の
-    /// ワークスペースの下に、カレンダーごとのサブワークスペースを作ってつなぎ、すぐ同期する。
     fn finish(&mut self, cx: &mut Context<Self>) {
         let Some(pending) = self.pending.take() else {
             return;
@@ -793,7 +712,6 @@ impl CalDavSettings {
                 return;
             }
         };
-        // パスワードを入れられなければ、足したアカウントも戻す。Slack はトークンを持たない
         let saved = if malakt_caldav::slack::is_slack(&found.base) {
             Ok(())
         } else {
@@ -854,7 +772,6 @@ impl CalDavSettings {
         self.close_adding(cx);
     }
 
-    /// 追加のダイアログで、カレンダーのチェックを切り替える。
     fn toggle_pending(&mut self, ix: usize, cx: &mut Context<Self>) {
         if let Some(on) = self.pending.as_mut().and_then(|p| p.on.get_mut(ix)) {
             *on = !*on;
@@ -862,7 +779,6 @@ impl CalDavSettings {
         }
     }
 
-    /// リマインダーとの同期をやめる。このアプリが「リマインダー」に作ったものは消える。
     fn stop_reminders(&mut self, cx: &mut Context<Self>) {
         self.error = crate::reminders::set_enabled(false, cx)
             .err()
@@ -870,10 +786,6 @@ impl CalDavSettings {
         cx.notify();
     }
 
-    /// カレンダーをワークスペースにつなぐ・外す。つないだらすぐ同期する。
-    /// 新しいワークスペースは、アカウントのワークスペース（ほかのカレンダーをつないだ
-    /// ワークスペースの親、なければアカウントの名前のいちばん上のワークスペース。それも
-    /// なければ作る）の下に作る。
     fn link(
         &mut self,
         account: &Account,
@@ -897,7 +809,6 @@ impl CalDavSettings {
                             }
                         }
                     }
-                    // ほかにつないだカレンダーがなければ、アカウントの名前のワークスペースを使う
                     let label = account.label();
                     if parent.is_none() {
                         parent = store
@@ -953,7 +864,6 @@ impl CalDavSettings {
         cx.notify();
     }
 
-    /// サーバーのカレンダーの一覧を読み直してから同期する。
     fn sync_now(&mut self, account: &Account, cx: &mut Context<Self>) {
         let Some(caldav) = cx.try_global::<CalDav>() else {
             return;
@@ -969,7 +879,6 @@ impl CalDavSettings {
         });
         cx.spawn(async move |this, cx| {
             let found = task.await;
-            // 設定を閉じたあとなら、反映する先がない
             let _ = this.update(cx, |this, cx| {
                 match found {
                     Ok(found) => {
@@ -997,14 +906,12 @@ impl CalDavSettings {
         .detach();
     }
 
-    /// ごみ箱を押した。すぐには外さず、確認のダイアログを出す。
     fn ask_remove(&mut self, removing: Removing, cx: &mut Context<Self>) {
         self.removing = Some(removing);
         cx.emit(AddDialog::AskRemove);
         cx.notify();
     }
 
-    /// 確認のダイアログの題と、聞く文。
     pub fn remove_question(&self) -> (&'static str, String) {
         match &self.removing {
             Some(Removing::Account(_, label)) => (
@@ -1022,7 +929,6 @@ impl CalDavSettings {
         }
     }
 
-    /// 確認で「はい」を押した。聞いていたものを外す。
     pub fn confirm_remove(&mut self, cx: &mut Context<Self>) {
         match self.removing.take() {
             Some(Removing::Account(id, _)) => self.remove(&id, cx),
@@ -1031,7 +937,6 @@ impl CalDavSettings {
         }
     }
 
-    /// アカウントを外す。タスクはこのアプリにもサーバーにも残る。
     fn remove(&mut self, account_id: &str, cx: &mut Context<Self>) {
         let removed = self.db.update(cx, |db, cx| {
             cx.notify();
@@ -1100,7 +1005,6 @@ impl CalDavSettings {
             ];
             for (w, name) in names {
                 let mine = cal.workspace_id.as_deref() == Some(w.id.as_str());
-                // ほかのカレンダーとつないだワークスペースは選べない
                 let free = mine || !linked.contains_key(&w.id);
                 list.push((Target::Workspace(w.id.clone()), name.clone(), mine, free));
             }
@@ -1139,7 +1043,6 @@ impl CalDavSettings {
             .when(cal.read_only, |d| {
                 d.child(app_icon("lock").size_4().text_color(theme.muted_foreground))
             })
-            // つないでいるときだけ、つなぐワークスペースを選び直すメニューを出す
             .when_some(current, |d, current| {
                 d.child(
                     button(("caldav-link", ix))
@@ -1163,7 +1066,6 @@ impl CalDavSettings {
                                         .checked(checked)
                                         .disabled(!enabled)
                                         .on_click(move |_, _, cx| {
-                                            // 設定を閉じたあとなら、反映する先がない
                                             let _ = view.update(cx, |this, cx| {
                                                 this.link(&account, &calendar, target.clone(), cx)
                                             });
@@ -1257,7 +1159,6 @@ impl CalDavSettings {
             )
     }
 
-    /// macOS のリマインダーと同期しているときの行。ごみ箱で、確認のあと同期をやめる。
     fn reminders_row(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         row()
@@ -1289,8 +1190,6 @@ impl CalDavSettings {
             )
     }
 
-    /// 追加のダイアログで選べるプロバイダ。リマインダーは、この OS にあって、まだ同期して
-    /// いないときだけ。
     fn providers(&self, cx: &App) -> Vec<Provider> {
         let reminders = crate::reminders::is_app(cx) && !crate::reminders::enabled(cx);
         Provider::ALL
@@ -1299,7 +1198,6 @@ impl CalDavSettings {
             .collect()
     }
 
-    /// 設定の上に重ねる、アカウントを足すダイアログの中身。
     pub fn add_dialog(&mut self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         if let Some(step) = self.step {
@@ -1313,7 +1211,6 @@ impl CalDavSettings {
                 let mut list = col().id("caldav-providers").gap_1();
                 let mut was_sync = false;
                 for provider in self.providers(cx) {
-                    // 同期のプロバイダと、取り込みのプロバイダの間に線を引く
                     if provider.imports() && was_sync {
                         list = list.child(div().my_1().h(px(1.)).bg(theme.border));
                     }
@@ -1357,12 +1254,10 @@ impl CalDavSettings {
         }))
     }
 
-    /// 取り込みと同期を選べるプロバイダの、「方法」の欄。
     fn mode_line(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let view = cx.entity().downgrade();
         let sync = self.sync_mode;
-        // Slack はファイルでなく、Slack CLI で取り込む
         let slack = self.shown == Step::Form(Provider::Slack);
         let label = move |on: bool| {
             if on {
@@ -1398,7 +1293,6 @@ impl CalDavSettings {
                                 menu = menu.item(
                                     PopupMenuItem::new(label(on)).checked(on == sync).on_click(
                                         move |_, window, cx| {
-                                            // 設定を閉じたあとなら、反映する先がない
                                             let _ = v.update(cx, |this, cx| {
                                                 this.set_sync_mode(on, window, cx)
                                             });
@@ -1412,7 +1306,6 @@ impl CalDavSettings {
             )
     }
 
-    /// 取り込みのプロバイダの欄。ファイル（Slack は種類とリスト）、サーバー、取り込む先。
     fn import_form(&self, provider: Provider, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let label = |text: &'static str| {
@@ -1482,7 +1375,6 @@ impl CalDavSettings {
                             menu = menu.item(
                                 PopupMenuItem::new(k.label()).checked(k == kind).on_click(
                                     move |_, _, cx| {
-                                        // 設定を閉じたあとなら、反映する先がない
                                         let _ = v.update(cx, |this, cx| {
                                             this.slack_kind = k;
                                             this.add_error = None;
@@ -1535,7 +1427,6 @@ impl CalDavSettings {
                         let checked = target == picked;
                         menu = menu.item(PopupMenuItem::new(name).checked(checked).on_click(
                             move |_, _, cx| {
-                                // 設定を閉じたあとなら、反映する先がない
                                 let _ = v.update(cx, |this, cx| {
                                     this.import_to = target.clone();
                                     cx.notify();
@@ -1573,10 +1464,8 @@ impl CalDavSettings {
             )
     }
 
-    /// 見つかったカレンダーの一覧。チェックしたものを同期する（最初は全部オン）。
     fn add_calendars(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
-        // Notion はデータベース、Redmine と Backlog はプロジェクト、ClickUp と Slack はリスト
         let what = match self.shown {
             Step::Calendars(Provider::Notion) => "データベース",
             Step::Calendars(Provider::ClickUp | Provider::Slack) => "リスト",
@@ -1645,7 +1534,6 @@ impl CalDavSettings {
             )
     }
 
-    /// 選んだプロバイダのアカウントの欄。項目の名前を左に、入力欄を右に並べる。
     fn add_form(&self, provider: Provider, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let line = |label: &'static str, input: &Entity<InputState>, id: &'static str| {
@@ -1666,7 +1554,6 @@ impl CalDavSettings {
                         .child(Input::new(input).id(id).aria_label(label)),
                 )
         };
-        // Notion と ClickUp はトークンだけ、Redmine と Backlog はサーバーと API キー、Slack はリストの URL だけ
         let token = provider.token_only();
         let key = provider.needs_key();
         let slack = provider == Provider::Slack;

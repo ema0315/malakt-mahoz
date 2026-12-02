@@ -1,5 +1,3 @@
-//! 画面を通したシナリオテスト。実際のウィンドウ（ヘッドレス）を開き、クリックと入力で操作する。
-
 use gpui_kit::component::input::InputState;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
@@ -13,7 +11,6 @@ use malakt_mahoz::{db, CommentMode, MainView, Modal, Nav};
 
 fn start(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
-    // 日付だけの期限は 0:00 に知らせる。テストを走らせる時刻によらず、当日の通知が出る
     store.set_due_alert_hour(0).unwrap();
     cx.update(|cx| malakt_mahoz::init(store, cx));
 }
@@ -30,7 +27,6 @@ fn open(cx: &mut TestAppContext, window_size: Size<Pixels>) -> (AnyWindowHandle,
         gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| {
                 let mut view = MainView::new(window, cx);
-                // 出入りの動きを待たずに、すぐ最後の位置で確かめる
                 view.motion = false;
                 view
             })
@@ -39,7 +35,6 @@ fn open(cx: &mut TestAppContext, window_size: Size<Pixels>) -> (AnyWindowHandle,
     })
 }
 
-/// OS の本人確認を、決まった答えを返すものに差し替える。戻り値は、確認を求めた目的の記録。
 fn passkey(
     cx: &mut TestAppContext,
     answer: Result<(), Failure>,
@@ -59,7 +54,6 @@ fn enable_lock(cx: &mut TestAppContext) {
     cx.update(|cx| db::shared(cx).update(cx, |db, _| lock::enable(&mut db.store).unwrap()));
 }
 
-/// ウィンドウの大きさ。画面の拡大率に合わせて、同じ見え方になる大きさにする。
 fn win(width: f32, height: f32) -> Size<Pixels> {
     let scale = malakt_mahoz::UI_SCALE;
     size(px(width * scale), px(height * scale))
@@ -69,7 +63,6 @@ fn wide() -> Size<Pixels> {
     win(1280., 800.)
 }
 
-/// 画面を操作する。
 fn ui(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -84,7 +77,6 @@ fn ui(
     cx.run_until_parked();
 }
 
-/// データベースを直接読む。
 fn store<R>(cx: &mut TestAppContext, f: impl FnOnce(&Store) -> R) -> R {
     cx.update(|cx| f(&db::shared(cx).read(cx).store))
 }
@@ -93,7 +85,6 @@ fn all_tasks(cx: &mut TestAppContext) -> Vec<malakt_core::Task> {
     store(cx, |s| s.tasks(Scope::All, &TaskFilter::default()).unwrap())
 }
 
-/// 何も設定していない状態で開き、そのままタスクを足して進められる。
 #[gpui_kit::test]
 fn works_right_after_first_launch(cx: &mut TestAppContext) {
     start(cx);
@@ -109,7 +100,6 @@ fn works_right_after_first_launch(cx: &mut TestAppContext) {
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].title, "久の平和を");
     assert_eq!(tasks[0].workspace_id, None);
-    // 入力欄は空に戻り、続けて足せる
     ui(cx, window, |window, cx| {
         assert_eq!(window.find("quick-add").value(), Some(""));
         window.input("て再び戦", cx);
@@ -117,7 +107,6 @@ fn works_right_after_first_launch(cx: &mut TestAppContext) {
     });
     assert_eq!(all_tasks(cx).len(), 2);
 
-    // 未所属の一覧に出て、タイトルを押すと詳細が開く
     ui(cx, window, |window, cx| window.click("nav-unfiled", cx));
     cx.update(|cx| {
         let view = view.read(cx);
@@ -130,7 +119,6 @@ fn works_right_after_first_launch(cx: &mut TestAppContext) {
         .update(|cx| view.read(cx).panel.clone())
         .expect("詳細が開く");
 
-    // 完了にする。ダイアログは出ず、すぐ変わる
     ui(cx, window, |window, cx| window.click("to-completed", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     let task = store(cx, |s| s.task(&opened).unwrap());
@@ -148,7 +136,6 @@ fn works_right_after_first_launch(cx: &mut TestAppContext) {
         );
     });
 
-    // 完了のタブに移る
     ui(cx, window, |window, cx| window.click("tab-closed", cx));
     cx.update(|cx| {
         let view = view.read(cx);
@@ -157,7 +144,6 @@ fn works_right_after_first_launch(cx: &mut TestAppContext) {
     });
 }
 
-/// ほかの人だけが担当している未完了のタスクは「担当外」のタブに入る。
 #[gpui_kit::test]
 fn tasks_only_others_hold_go_to_the_others_tab(cx: &mut TestAppContext) {
     start(cx);
@@ -208,7 +194,6 @@ fn tasks_only_others_hold_go_to_the_others_tab(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).query.tab, Tab::Others));
     assert_eq!(titles(cx), ["ために諸国民と"]);
 
-    // 詳細で自分を担当に足すと、未完了のタブへ移る
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
     ui(cx, window, |window, cx| window.click("p-assignees", cx));
     ui(cx, window, |window, cx| window.click(("p-as", 0usize), cx));
@@ -222,13 +207,11 @@ fn tasks_only_others_hold_go_to_the_others_tab(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).counts.others, 0));
 }
 
-/// ワークスペースを入れ子で作り、タスクをあとから入れる。
 #[gpui_kit::test]
 fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
 
-    // 先に、どこにも入れないタスクを作る
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
         window.click("quick-add", cx);
@@ -237,9 +220,7 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
     });
     let unfiled = all_tasks(cx).remove(0);
 
-    // ワークスペースを作ると、そこへ移動する
     ui(cx, window, |window, cx| window.click("add-workspace", cx));
-    // ダイアログは出ず、「新規ワークスペース」という名前で増えて、その行で名前を書ける
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.modal, Modal::None);
@@ -247,7 +228,6 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
     });
     let parent = store(cx, |s| s.workspaces().unwrap()).remove(0);
     assert_eq!(parent.name, malakt_mahoz::state::NEW_WORKSPACE_NAME);
-    // 名前は全部選ばれているので、打つと置き換わる
     ui(cx, window, |window, cx| {
         assert!(window.find("workspace-name-input").visible());
         window.input("の安全と生存", cx);
@@ -258,14 +238,12 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).workspace_naming, None));
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(parent.id.clone())));
 
-    // その中に子を作る
     ui(cx, window, |window, cx| {
         window.click(("ws-more", 0usize), cx)
     });
     for key in ["down", "down", "down", "enter"] {
         ui(cx, window, |window, cx| window.press(key, cx));
     }
-    // ほかの場所を押しても保存される
     ui(cx, window, |window, cx| window.input("会場", cx));
     ui(cx, window, |window, cx| window.click("quick-add", cx));
     cx.update(|cx| assert_eq!(view.read(cx).workspace_naming, None));
@@ -277,7 +255,6 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
         .clone();
     assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
 
-    // 子の中で足したタスクは子に入る
     ui(cx, window, |window, cx| {
         window.click("quick-add", cx);
         window.input("法はかかる", cx);
@@ -287,7 +264,6 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
     assert_eq!(inside.len(), 1);
     assert_eq!(inside[0].title, "法はかかる");
 
-    // 親を開くと、子は見出しの行で出る。見出しを開くと、子のタスクも見える
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(parent.id.clone()), cx)));
     cx.update(|cx| {
         assert_eq!(
@@ -300,7 +276,6 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
     });
     cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 1));
 
-    // 未所属のタスクを、あとから子のワークスペースに入れる
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.go(Nav::Unfiled, cx);
@@ -323,7 +298,6 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
         assert_eq!(view.open_counts.get(&child.id), Some(&2));
     });
 
-    // 何も打たずに Enter を押すと、「新規ワークスペース」のまま残る
     ui(cx, window, |window, cx| window.click("add-workspace", cx));
     ui(cx, window, |window, cx| window.press("enter", cx));
     let all = store(cx, |s| s.workspaces().unwrap());
@@ -340,7 +314,6 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
         assert_eq!(view.nav, Nav::Workspace(added.clone()));
     });
 
-    // 行のメニューの「名前を変更」も、その行で書く。空にして Enter を押すと、前の名前のまま
     let rename = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, cx| {
             view.update(cx, |v, cx| v.rename_workspace(added.clone(), window, cx))
@@ -365,7 +338,6 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
         store(cx, |s| s.workspace(&added).unwrap()).name,
         malakt_mahoz::state::NEW_WORKSPACE_NAME
     );
-    // Esc は書きかけを捨てる
     rename(cx);
     ui(cx, window, |window, cx| window.input("自覚するの", cx));
     ui(cx, window, |window, cx| window.press("escape", cx));
@@ -374,7 +346,6 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
         store(cx, |s| s.workspace(&added).unwrap()).name,
         malakt_mahoz::state::NEW_WORKSPACE_NAME
     );
-    // 書いて Enter で変わる
     rename(cx);
     ui(cx, window, |window, cx| {
         window.input("ことを宣", cx);
@@ -383,7 +354,6 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
     assert_eq!(store(cx, |s| s.workspace(&added).unwrap()).name, "ことを宣");
 }
 
-/// ウィンドウを 2 枚開くと、片方の変更がもう片方にもすぐ出る。
 #[gpui_kit::test]
 fn windows_share_changes(cx: &mut TestAppContext) {
     start(cx);
@@ -406,7 +376,6 @@ fn windows_share_changes(cx: &mut TestAppContext) {
         assert_eq!(second_view.read(cx).tasks[0].title, "代表者を通じて行");
     });
 
-    // 2 枚目で詳細を開いているタスクを 1 枚目で消すと、2 枚目の詳細は閉じる
     let id = all_tasks(cx).remove(0).id;
     ui(cx, second, |window, cx| window.click(("title", 0usize), cx));
     cx.update(|cx| assert_eq!(second_view.read(cx).panel.as_deref(), Some(id.as_str())));
@@ -424,7 +393,6 @@ fn windows_share_changes(cx: &mut TestAppContext) {
     });
 }
 
-/// ロックを掛けると全部のウィンドウが隠れ、パスキーで確認できたときだけ開く。
 #[gpui_kit::test]
 fn lock_hides_every_window(cx: &mut TestAppContext) {
     start(cx);
@@ -432,7 +400,6 @@ fn lock_hides_every_window(cx: &mut TestAppContext) {
     let (_second, second_view) = open(cx, wide());
 
     enable_lock(cx);
-    // ロックが無効なら「今すぐロック」は何もしないが、有効なら全部を隠す
     cx.update(db::lock_now);
     cx.run_until_parked();
     cx.update(|cx| {
@@ -464,14 +431,12 @@ fn lock_hides_every_window(cx: &mut TestAppContext) {
     });
 }
 
-/// ロックの有効・無効は、パスキーで確認できたときだけ変わる。
 #[gpui_kit::test]
 fn lock_changes_only_after_the_passkey(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
     let enabled = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).lock_enabled(cx));
 
-    // パスキーのない端末では、有効にならない（開けなくなるのを防ぐ）
     passkey(cx, Err(Failure::Unavailable));
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.enable_lock(window, cx))
@@ -506,7 +471,6 @@ fn lock_changes_only_after_the_passkey(cx: &mut TestAppContext) {
     assert_eq!(*asked_again.lock().unwrap(), ["ロックを無効にする"]);
 }
 
-/// 確認の答えを待っている間は、もう 1 つ確認を出さない。
 #[gpui_kit::test]
 fn one_passkey_prompt_at_a_time(cx: &mut TestAppContext) {
     start(cx);
@@ -527,7 +491,6 @@ fn one_passkey_prompt_at_a_time(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(view.read(cx).unlocked(cx)));
 }
 
-/// ロックが無効なら「今すぐロック」をしても隠れない。
 #[gpui_kit::test]
 fn lock_now_while_disabled_does_nothing(cx: &mut TestAppContext) {
     start(cx);
@@ -537,7 +500,6 @@ fn lock_now_while_disabled_does_nothing(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(view.read(cx).unlocked(cx)));
 }
 
-/// 同じデータベースのファイルを開いて、`a` を親、`b` を子のプロセスの代わりにつなぐ。
 fn start_pair(a: &mut TestAppContext, b: &mut TestAppContext, path: &std::path::Path) {
     let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
     a.update(|cx| malakt_mahoz::init(Store::open(path).unwrap(), cx));
@@ -547,7 +509,6 @@ fn start_pair(a: &mut TestAppContext, b: &mut TestAppContext, path: &std::path::
     pump(a, b);
 }
 
-/// 親と子の間のやりとりが落ち着くまで回す。
 fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
     for _ in 0..4 {
         a.run_until_parked();
@@ -559,8 +520,6 @@ fn unlocked(cx: &mut TestAppContext) -> bool {
     cx.update(|cx| db::shared(cx).read(cx).unlocked)
 }
 
-/// ロックは別のプロセスのウィンドウとも同じ。どのウィンドウでロックしても全部がロックし、
-/// どのウィンドウで解除しても全部が開く。自動のロックは、どのウィンドウの操作からも数え直す。
 #[gpui_kit::test]
 fn lock_is_the_same_in_another_process_window(a: &mut TestAppContext, b: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -574,30 +533,25 @@ fn lock_is_the_same_in_another_process_window(a: &mut TestAppContext, b: &mut Te
         !unlocked(a) && !unlocked(b),
         "ロックを有効にしてあれば、ロックして始まる"
     );
-    // 親で解除すると、子も開く
     a.update(db::unlock);
     pump(a, b);
     assert!(unlocked(b), "親で解除しても、子が開かない");
-    // 子でロックすると、親もロックする
     b.update(db::lock_now);
     pump(a, b);
     assert!(
         !unlocked(a) && !unlocked(b),
         "子でロックしても、親がロックしない"
     );
-    // 子のロックの画面でパスキーで確認すると、親も開く
     passkey(b, Ok(()));
     ui(b, window, |window, cx| window.click("unlock", cx));
     pump(a, b);
     b.update(|cx| assert!(view.read(cx).unlocked(cx)));
     assert!(unlocked(a), "子で解除しても、親が開かない");
-    // 子のウィンドウの操作で、親の自動のロックまでの時間を数え直す
     a.update(|cx| db::shared(cx).update(cx, |db, _| db.last_input = 0));
     b.update(db::note_input);
     pump(a, b);
     let seen = a.update(|cx| db::shared(cx).read(cx).last_input);
     assert!(seen > 0, "子の操作が親に届かない");
-    // 子は自分だけでは自動でロックしない（ほかのウィンドウの操作を知らない）
     b.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             lock::set_auto_after(&mut db.store, Some(1)).unwrap();
@@ -612,9 +566,6 @@ fn lock_is_the_same_in_another_process_window(a: &mut TestAppContext, b: &mut Te
     );
 }
 
-/// 追加のタスクの画面のウィンドウを、別のプロセスで開ける。画面の状態は親が受け取って保存し
-/// （子はデータベースに書かない）、次の起動で戻す。子のウィンドウを閉じると一覧から外れ、
-/// 終了の途中に閉じたものは次の起動で戻すので残す。
 #[gpui_kit::test]
 fn a_main_window_in_another_process_is_saved_by_the_parent(
     a: &mut TestAppContext,
@@ -634,7 +585,6 @@ fn a_main_window_in_another_process_is_saved_by_the_parent(
             .collect()
     };
     let stored = |cx: &mut TestAppContext| cx.update(|cx| session::stored(cx)).len();
-    // 親から頼まれた画面で、子のプロセスに開く
     let asked = session::WindowState {
         nav: "all".into(),
         q: "k3vq9mzt".into(),
@@ -652,20 +602,17 @@ fn a_main_window_in_another_process_is_saved_by_the_parent(
         ],
         "政府の行為によつて"
     );
-    // 子のウィンドウで画面を変えると、親の一覧も変わる
     let (second, view) = b.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     pump(a, b);
     view.update(b, |view, cx| view.go(Nav::All, cx));
     pump(a, b);
     assert_eq!(saved(a).len(), 3);
     assert_eq!(saved(a)[2].0, "all", "主権が国民に存する");
-    // 変わるたびには書き込まない。親が 5 分ごとに、子のウィンドウの画面もまとめて保存する
     assert_eq!(stored(a), 0);
     a.executor()
         .advance_clock(std::time::Duration::from_secs(5 * 60));
     pump(a, b);
     assert_eq!(stored(a), 3, "この憲法を確定する");
-    // 子のウィンドウを閉じると、次の起動で戻す一覧から外れる
     drop(view);
     b.update(|cx| {
         second
@@ -674,7 +621,6 @@ fn a_main_window_in_another_process_is_saved_by_the_parent(
     });
     pump(a, b);
     assert_eq!(saved(a).len(), 2, "国民の厳粛な信託");
-    // 終了の途中に閉じたウィンドウは、次の起動で戻す
     a.update(session::quitting);
     let first = b.update(|cx| cx.windows()[0]);
     b.update(|cx| {
@@ -687,8 +633,6 @@ fn a_main_window_in_another_process_is_saved_by_the_parent(
     assert_eq!(stored(a), 2);
 }
 
-/// AI の画面のツールは、いちばん最近使ったタスクの画面のウィンドウで動く。そのウィンドウが別のプロセスに
-/// あれば、そのプロセスで動かして答えを返す。あとで親のウィンドウを使えば、親で動かす。
 #[gpui_kit::test]
 fn ai_view_tools_run_in_the_last_used_window_of_another_process(
     a: &mut TestAppContext,
@@ -714,15 +658,12 @@ fn ai_view_tools_run_in_the_last_used_window_of_another_process(
         .unwrap();
     let screen: serde_json::Value = serde_json::from_str(&screen).unwrap();
     assert_eq!(screen["shown"], "all", "公正と信義に信頼して");
-    // 親のウィンドウを使うと、親で動かす
     a.update(|cx| ai_tools::register(main, main_view.downgrade(), cx));
     assert!(a
         .update(|cx| ai_tools::run_view_tool_elsewhere("get_screen", &args, cx))
         .is_none());
 }
 
-/// 親と子の間を、止めたり流したりできるつなぎ。`open` が false の間は、どちらへも届かない
-/// （相手のプロセスが重い仕事で止まっていて、受け取りも返事もしないのと同じ）。
 struct Gate {
     open: bool,
     from_parent: malakt_mahoz::ipc::wire::Inbox,
@@ -745,7 +686,6 @@ impl Gate {
     }
 }
 
-/// [`start_pair`] と同じだが、親と子の間に [`Gate`] を挟む。
 fn start_gated_pair(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
@@ -778,8 +718,6 @@ fn pump_gated(a: &mut TestAppContext, b: &mut TestAppContext, gate: &Gate) {
     }
 }
 
-/// 片方のプロセスが重い仕事で止まっている間も、もう片方のプロセスのウィンドウは返事を待たずに
-/// 操作でき、描き続ける。止まっていた側が動き出すと、その間の変化が届く。
 #[gpui_kit::test]
 fn a_window_does_not_wait_for_a_stuck_process(a: &mut TestAppContext, b: &mut TestAppContext) {
     use malakt_mahoz::session;
@@ -807,7 +745,6 @@ fn a_window_does_not_wait_for_a_stuck_process(a: &mut TestAppContext, b: &mut Te
             })
         })
     };
-    // 親が止まっている間に、子のウィンドウで画面を変え、タスクを足して描く
     gate.open = false;
     view.update(b, |view, cx| view.go(Nav::All, cx));
     add(b, "q7xk2mvp");
@@ -819,12 +756,10 @@ fn a_window_does_not_wait_for_a_stuck_process(a: &mut TestAppContext, b: &mut Te
         "正当に選挙された国会"
     );
     assert_eq!(titles(b, &view), ["q7xk2mvp"], "代表者を通じて行動し");
-    // 子が止まっている間も、親のウィンドウは同じように動く
     main_view.update(a, |view, cx| view.go(Nav::All, cx));
     add(a, "z4nw8rtc");
     ui(a, main, |_, _| {});
     assert_eq!(titles(a, &main_view).len(), 2, "われらとわれらの子孫");
-    // 止まっている間の子の画面の変化は、親にまだ届いていない（親が知っているのは、開いたときの画面）
     let saved = |cx: &mut TestAppContext| -> Vec<String> {
         cx.update(|cx| session::saved(cx))
             .into_iter()
@@ -832,7 +767,6 @@ fn a_window_does_not_wait_for_a_stuck_process(a: &mut TestAppContext, b: &mut Te
             .collect()
     };
     assert_eq!(saved(a), ["all", "home"]);
-    // 動き出すと、その間の変化が両方に届く
     gate.open = true;
     pump_gated(a, b, &gate);
     ui(b, second, |_, _| {});
@@ -840,8 +774,6 @@ fn a_window_does_not_wait_for_a_stuck_process(a: &mut TestAppContext, b: &mut Te
     assert_eq!(titles(b, &view).len(), 2, "自由のもたらす恵沢");
 }
 
-/// OS の通知は親のプロセスだけが出す。別のプロセスのウィンドウは通知を取り出さない
-/// （どちらも取り出すと、同じ通知が 2 回出ることがある）。
 #[gpui_kit::test]
 fn only_the_parent_delivers_os_notices(a: &mut TestAppContext, b: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -857,7 +789,6 @@ fn only_the_parent_delivers_os_notices(a: &mut TestAppContext, b: &mut TestAppCo
                 .len()
         })
     };
-    // 親のウィンドウを開く前に、子のウィンドウで通知を作る
     let (_child, _) = open(b, wide());
     pump(a, b);
     b.update(|cx| {
@@ -875,8 +806,6 @@ fn only_the_parent_delivers_os_notices(a: &mut TestAppContext, b: &mut TestAppCo
     assert_eq!(pending(a), 0, "人類普遍の原理");
 }
 
-/// 別のプロセスのウィンドウでデータベースを書き換えると、親はすぐ（見張りの間隔を待たずに）読み直す。
-/// 親が書き換えると、子もすぐ読み直す。タイマーとポモドーロも、どのウィンドウで動かしても同じ。
 #[gpui_kit::test]
 fn a_change_in_another_process_window_shows_at_once(
     a: &mut TestAppContext,
@@ -898,7 +827,6 @@ fn a_change_in_another_process_window_shows_at_once(
         count
     };
     let (in_a, in_b) = (read(a), read(b));
-    // 子が書き換えると、親が読み直す
     b.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             db.store.add_task_in(None, "q7zt3wkp").unwrap();
@@ -907,7 +835,6 @@ fn a_change_in_another_process_window_shows_at_once(
     });
     pump(a, b);
     assert!(in_a.get() > 0, "子の変更で、親が読み直さない");
-    // 親が書き換えると、子が読み直す
     let before = in_b.get();
     a.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
@@ -917,7 +844,6 @@ fn a_change_in_another_process_window_shows_at_once(
     });
     pump(a, b);
     assert!(in_b.get() > before, "親の変更で、子が読み直さない");
-    // 子のウィンドウで動かしたタイマーとポモドーロは、親でもすぐ動いている
     b.update(|cx| {
         malakt_mahoz::timer::shared(cx)
             .update(cx, |t, cx| t.act(malakt_core::timer::Op::Start, cx));
@@ -930,26 +856,21 @@ fn a_change_in_another_process_window_shows_at_once(
         assert!(malakt_mahoz::timer::shared(cx).read(cx).timer.running());
         assert!(malakt_mahoz::pomodoro::shared(cx).read(cx).timer.running());
     });
-    // 親で止めると、子でも止まる
     a.update(|cx| {
         malakt_mahoz::timer::shared(cx)
             .update(cx, |t, cx| t.act(malakt_core::timer::Op::Pause, cx));
     });
     pump(a, b);
     b.update(|cx| assert!(!malakt_mahoz::timer::shared(cx).read(cx).timer.running()));
-    // 書き換えていないのに、読み直し合い続けない
     let (a_now, b_now) = (in_a.get(), in_b.get());
     pump(a, b);
     assert_eq!((in_a.get(), in_b.get()), (a_now, b_now));
 }
 
-/// 上のバーを右クリックすると、ウィンドウのメニューが出る。「ロックする」は、ロックが無効なら
-/// ロックの設定を開き、有効ならロックする。ロック中は「ロックする」を押せない。
 #[gpui_kit::test]
 fn header_menu_locks_the_app(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
-    // バーの、ボタンのない所（今の画面の名前のあたり）を右クリックする
     let mut at = None;
     ui(cx, window, |window, _| {
         let menu = window.find("toggle-sidebar").bounds();
@@ -970,7 +891,6 @@ fn header_menu_locks_the_app(cx: &mut TestAppContext) {
             assert!(window.try_find_by_label(label).is_some(), "{label} がない");
         }
     });
-    // ロックが無効なら、ロックを有効にする設定を開く
     pick(cx, window, "ロックする");
     cx.update(|cx| {
         let view = view.read(cx);
@@ -988,7 +908,6 @@ fn header_menu_locks_the_app(cx: &mut TestAppContext) {
     pick(cx, window, "ロックする");
     cx.update(|cx| assert!(!view.read(cx).unlocked(cx)));
 
-    // ロック中のメニューは、ウィンドウの操作だけ
     right_click_header(cx);
     ui(cx, window, |window, _| {
         assert!(window.try_find_by_label("閉じる").is_some());
@@ -998,7 +917,6 @@ fn header_menu_locks_the_app(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 }
 
-/// 画面の状態は、変わるたびには書き込まない。5 分ごとにまとめて保存し、終了を始めるときはすぐ保存する。
 #[gpui_kit::test]
 fn the_screen_state_is_saved_in_batches(cx: &mut TestAppContext) {
     use malakt_mahoz::session;
@@ -1011,20 +929,16 @@ fn the_screen_state_is_saved_in_batches(cx: &mut TestAppContext) {
         states.into_iter().map(|s| s.nav).collect()
     };
     let before = navs(stored(cx));
-    // 画面を何度切り替えても、データベースには書かない
     for nav in [Nav::All, Nav::Home, Nav::All] {
         view.update(cx, |view, cx| view.go(nav, cx));
         cx.run_until_parked();
     }
     assert_eq!(navs(stored(cx)), before);
-    // 次に戻す状態は、今の画面
     assert_eq!(navs(cx.update(|cx| session::saved(cx))), ["all"]);
-    // 5 分たつと、まとめて 1 度保存する
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(5 * 60));
     cx.run_until_parked();
     assert_eq!(navs(stored(cx)), ["all"]);
-    // 終了を始めるときは、待たずに保存する
     view.update(cx, |view, cx| view.go(Nav::Home, cx));
     cx.run_until_parked();
     assert_eq!(navs(stored(cx)), ["all"]);
@@ -1032,8 +946,6 @@ fn the_screen_state_is_saved_in_batches(cx: &mut TestAppContext) {
     assert_eq!(navs(stored(cx)), ["home"]);
 }
 
-/// 上のバーの右クリックの「常に最前面に表示」で、ウィンドウを最前面に出す。ヘッダーにピンが出て、
-/// ピンを押すと元に戻る。状態はウィンドウごとに保存し、次の起動で開き直したウィンドウも最前面に出る。
 #[gpui_kit::test]
 fn header_menu_keeps_the_window_on_top(cx: &mut TestAppContext) {
     use malakt_mahoz::{on_top, session};
@@ -1060,7 +972,6 @@ fn header_menu_keeps_the_window_on_top(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.try_find("window-on-top").is_some(), "理でありこ");
     });
-    // ほかのウィンドウは変わらない
     ui(cx, second, |window, _| {
         assert!(window.try_find("window-on-top").is_none());
     });
@@ -1068,7 +979,6 @@ fn header_menu_keeps_the_window_on_top(cx: &mut TestAppContext) {
     assert!(saved[0].on_top);
     assert!(!saved[1].on_top);
 
-    // メニューの項目は「解除」に変わる
     right_click_header(cx);
     ui(cx, window, |window, _| {
         assert!(window.try_find_by_label("最前面の表示を解除").is_some());
@@ -1076,7 +986,6 @@ fn header_menu_keeps_the_window_on_top(cx: &mut TestAppContext) {
     });
     ui(cx, window, |window, cx| window.press("escape", cx));
 
-    // ピンを押すと解除する
     ui(cx, window, |window, cx| window.click("window-on-top", cx));
     assert!(!cx.update(|cx| view.read(cx).on_top));
     ui(cx, window, |window, _| {
@@ -1084,7 +993,6 @@ fn header_menu_keeps_the_window_on_top(cx: &mut TestAppContext) {
     });
     assert!(!cx.update(|cx| session::saved(cx))[0].on_top);
 
-    // 2 枚目を最前面にして閉じ直すと、開き直したときも最前面に出る
     cx.update_window(second, |_, window, cx| on_top::set(window, true, cx))
         .unwrap()
         .unwrap();
@@ -1112,8 +1020,6 @@ fn header_menu_keeps_the_window_on_top(cx: &mut TestAppContext) {
     assert_eq!(pinned, 1, "2 愛する諸国民の公正と信");
 }
 
-/// ロックのキー（Ctrl+Shift+L / ⇧⌘L）は、ロックが無効ならロックの設定を開き、有効ならロックする。
-/// Ctrl+L だけではロックしない（シェルやターミナルの「画面を消す」）。
 #[gpui_kit::test]
 fn lock_key_locks_or_opens_the_lock_setting(cx: &mut TestAppContext) {
     start(cx);
@@ -1127,7 +1033,6 @@ fn lock_key_locks_or_opens_the_lock_setting(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(!view.read(cx).unlocked(cx)));
 }
 
-/// ロックが無効なときにロックのキーを押すと、ロックの設定を開く。
 #[gpui_kit::test]
 fn lock_key_without_lock_opens_the_setting(cx: &mut TestAppContext) {
     start(cx);
@@ -1146,7 +1051,6 @@ fn lock_key_without_lock_opens_the_setting(cx: &mut TestAppContext) {
     });
 }
 
-/// 書き出したものを、空の別のアプリに取り込める。
 #[gpui_kit::test]
 fn export_then_import(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -1163,7 +1067,6 @@ fn export_then_import(cx: &mut TestAppContext) {
     assert!(path.exists());
     cx.update(|cx| assert!(view.read(cx).notice.is_some()));
 
-    // 中身を消してから取り込むと、元に戻る
     let id = all_tasks(cx).remove(0).id;
     cx.update(|cx| {
         view.update(cx, |v, cx| {
@@ -1178,7 +1081,6 @@ fn export_then_import(cx: &mut TestAppContext) {
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].id, id);
 
-    // 壊れたファイルはエラーを出して、何も変えない
     let broken = dir.path().join("broken.zip");
     std::fs::write(&broken, b"not a zip").unwrap();
     cx.update(|cx| view.update(cx, |v, cx| v.import_from(&broken, cx)));
@@ -1186,8 +1088,6 @@ fn export_then_import(cx: &mut TestAppContext) {
     assert_eq!(all_tasks(cx).len(), 1);
 }
 
-/// 狭いウィンドウでも、広いウィンドウでも、どの画面も描ける。
-/// 「すべてのタスク」では、所属するワークスペースが行に出て、押すとそこへ移る。未所属の行には出ない。
 #[gpui_kit::test]
 fn all_tasks_show_their_workspace(cx: &mut TestAppContext) {
     start(cx);
@@ -1224,16 +1124,12 @@ fn all_tasks_show_their_workspace(cx: &mut TestAppContext) {
             window.click(("home", filed), cx);
         });
         cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(child.clone())));
-        // ワークスペースの中の一覧には出さない
         ui(cx, window, |window, _| {
             assert!(window.try_find(("home", 0usize)).is_none())
         });
     }
 }
 
-/// ラベルはワークスペースごと。絞り込みのラベルには、開いているワークスペース（のいちばん上の親と、
-/// その中のサブワークスペース）のタスクのラベルだけが出る。「すべてのタスク」には全部、未所属には
-/// 未所属のタスクのものが出る。移った先にないラベルで絞り込んだままにしない。
 #[gpui_kit::test]
 fn labels_belong_to_their_workspace(cx: &mut TestAppContext) {
     start(cx);
@@ -1269,12 +1165,10 @@ fn labels_belong_to_their_workspace(cx: &mut TestAppContext) {
     assert_eq!(go(cx, Nav::Unfiled), ["買い物"]);
     assert_eq!(go(cx, Nav::All), ["PR", "issue", "平和", "買い物"]);
 
-    // 絞り込みのラベルの欄が描ける
     ui(cx, window, |window, _| {
         assert!(window.find("f-category").visible())
     });
 
-    // 移った先にもあるラベルなら、絞り込みはそのまま。ないラベルなら外す
     go(cx, Nav::Workspace(a.clone()));
     cx.update(|cx| {
         view.update(cx, |v, _| {
@@ -1293,8 +1187,6 @@ fn labels_belong_to_their_workspace(cx: &mut TestAppContext) {
     go(cx, Nav::Workspace(a1.clone()));
     cx.update(|cx| assert_eq!(view.read(cx).query.category, None));
 
-    // ほかの場所（AI や別ウィンドウ）でラベルを付けると、開いているワークスペースの一覧に出る。
-    // ほかのワークスペースには出ない
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let s = &mut db.store;
@@ -1366,7 +1258,6 @@ fn every_screen_renders_at_any_size(cx: &mut TestAppContext) {
             });
             ui(cx, window, |_, _| {});
         }
-        // 選択中の一括操作のバーと、詳細パネル
         cx.update(|cx| view.update(cx, |v, cx| v.toggle_select_all(cx)));
         ui(cx, window, |_, _| {});
         cx.update_window(window, |_, window, cx| {
@@ -1397,7 +1288,6 @@ fn every_screen_renders_at_any_size(cx: &mut TestAppContext) {
             });
             ui(cx, window, |_, _| {});
         }
-        // Esc は手前のものから順に閉じる
         cx.update(|cx| {
             view.update(cx, |v, cx| {
                 v.dismiss(cx);
@@ -1411,13 +1301,11 @@ fn every_screen_renders_at_any_size(cx: &mut TestAppContext) {
     }
 }
 
-/// 狭いウィンドウでは、メニューを開いて行き先を選ぶと、メニューが閉じて中身が出る。
 #[gpui_kit::test]
 fn narrow_window_menu_opens_and_closes(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(520., 800.));
 
-    // 最初はメニューが閉じている。メニューから一覧へ移ると、すぐタスクを足せる
     assert!(!cx.update(|cx| view.read(cx).sidebar_open));
     ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
     ui(cx, window, |window, cx| window.click("nav-all", cx));
@@ -1431,7 +1319,6 @@ fn narrow_window_menu_opens_and_closes(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
     assert!(cx.update(|cx| view.read(cx).sidebar_open));
 
-    // メニューを開いていても「閉じる」は押せる
     ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
     assert!(!cx.update(|cx| view.read(cx).sidebar_open));
 
@@ -1442,12 +1329,10 @@ fn narrow_window_menu_opens_and_closes(cx: &mut TestAppContext) {
         assert!(!view.sidebar_open);
         assert_eq!(view.nav, Nav::All);
     });
-    // 中身が出ているので、一覧のタスクを開ける
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
     assert!(cx.update(|cx| view.read(cx).panel.is_some()));
 }
 
-/// 詳細で担当者を選び、役（RACI）を付け、1 人ずつ完了にしていく。
 #[gpui_kit::test]
 fn assignee_roles_and_per_person_completion(cx: &mut TestAppContext) {
     start(cx);
@@ -1474,8 +1359,6 @@ fn assignee_roles_and_per_person_completion(cx: &mut TestAppContext) {
     let id = all_tasks(cx).remove(0).id;
     let load = |cx: &mut TestAppContext| store(cx, |s| s.task(&id).unwrap());
 
-    // 追加行から足したタスクの担当は自分。担当を押すと選ぶところが開く。
-    // もう 1 人を足して 2 人を担当にすると、どちらも R から始まる
     assert_eq!(load(cx).assignee_ids, std::slice::from_ref(&me));
     ui(cx, window, |window, cx| window.click("p-assignees", cx));
     ui(cx, window, |window, cx| window.click(("p-as", 1usize), cx));
@@ -1488,7 +1371,6 @@ fn assignee_roles_and_per_person_completion(cx: &mut TestAppContext) {
     let (mine, theirs) = (row_of(&t, &me), row_of(&t, &phj6yuzl));
     let role_chip = |row: usize, role: Role| ("p-role", row * 4 + role as usize);
 
-    // 自分に A を足し、zcqb7stwを C だけにする
     ui(cx, window, |window, cx| {
         window.click(role_chip(mine, Role::A), cx)
     });
@@ -1502,14 +1384,12 @@ fn assignee_roles_and_per_person_completion(cx: &mut TestAppContext) {
     assert_eq!(t.roles_of(&me).unwrap().to_string(), "R,A");
     assert_eq!(t.roles_of(&phj6yuzl).unwrap().to_string(), "C");
 
-    // 最後の 1 つの役は外せず、理由が出る
     ui(cx, window, |window, cx| {
         window.click(role_chip(theirs, Role::C), cx)
     });
     assert_eq!(load(cx).roles_of(&phj6yuzl).unwrap().to_string(), "C");
     cx.update(|cx| assert!(view.read(cx).error.is_some()));
 
-    // A をzcqb7stwに移すと、自分の A は外れる
     ui(cx, window, |window, cx| {
         window.click(role_chip(theirs, Role::A), cx)
     });
@@ -1518,7 +1398,6 @@ fn assignee_roles_and_per_person_completion(cx: &mut TestAppContext) {
     assert_eq!(t.roles_of(&phj6yuzl).unwrap().to_string(), "A,C");
     cx.update(|cx| assert!(view.read(cx).error.is_none()));
 
-    // 「自分の役」で絞り込める
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.query.my_role = Some(Role::A);
@@ -1530,7 +1409,6 @@ fn assignee_roles_and_per_person_completion(cx: &mut TestAppContext) {
         })
     });
 
-    // 1 人ずつ完了にする。全員そろうとタスクが完了になる
     ui(cx, window, |window, cx| window.click(("p-done", mine), cx));
     let t = load(cx);
     assert_eq!((t.status, t.done_count()), (Status::NeedsAction, (1, 2)));
@@ -1540,7 +1418,6 @@ fn assignee_roles_and_per_person_completion(cx: &mut TestAppContext) {
     let t = load(cx);
     assert_eq!((t.status, t.done_count()), (Status::Completed, (2, 2)));
 
-    // 1 人の分を取り消すと、タスクは進行中に戻る
     ui(cx, window, |window, cx| {
         window.click(("p-done", theirs), cx)
     });
@@ -1549,11 +1426,9 @@ fn assignee_roles_and_per_person_completion(cx: &mut TestAppContext) {
     assert!(t.is_done_by(&me));
 }
 
-/// コメント欄: 書く、書き直す、メンション、レビューのスレッド、完了報告。
 #[gpui_kit::test]
 fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     start(cx);
-    // コメント欄は詳細の下のほうにあるので、縦に長いウィンドウで開く
     let (window, view) = open(cx, win(1280., 2400.));
     let phj6yuzl = cx.update(|cx| {
         view.update(cx, |v, cx| {
@@ -1587,7 +1462,6 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
 
-    // `@` を打つと候補が出て、選ぶと名前が入る
     write(cx, "諸国民との協和 @z");
     ui(cx, window, |window, cx| {
         window.click(("mention", 0usize), cx)
@@ -1605,7 +1479,6 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     assert!(!list[0].review);
     cx.update(|cx| assert_eq!(view.read(cx).inputs.comment.read(cx).value().as_ref(), ""));
 
-    // 「編集」で、本文がその場で入力欄になる（下のコメント欄はそのまま）
     let rewrite = |cx: &mut TestAppContext, text: &str| {
         cx.update_window(window, |_, window, cx| {
             view.update(cx, |v, cx| {
@@ -1646,7 +1519,6 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
         assert!(window.try_find(("comment-edit-input", 0usize)).is_none());
     });
 
-    // キャンセルと Esc では、本文は変わらない
     ui(cx, window, |window, cx| {
         window.click(("edit-comment", 0usize), cx)
     });
@@ -1664,7 +1536,6 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     assert_eq!(body(cx), "が起ることのないやうに");
     cx.update(|cx| assert_eq!(view.read(cx).editing_comment, None));
 
-    // Ctrl / ⌘ + Enter で保存する
     ui(cx, window, |window, cx| {
         window.click(("edit-comment", 0usize), cx)
     });
@@ -1673,7 +1544,6 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     assert_eq!(body(cx), "キーで保存");
     cx.update(|cx| assert_eq!(view.read(cx).editing_comment, None));
 
-    // ほかの場所を押しても保存する
     ui(cx, window, |window, cx| {
         window.click(("edit-comment", 0usize), cx)
     });
@@ -1689,7 +1559,6 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     })
     .unwrap();
 
-    // 説明の選択範囲に付けるレビューコメント
     let anchor = malakt_mahoz::anchor_at("確保し政府。**本文**を書く。", 18..28);
     assert_eq!(anchor.exact, "**本文**");
     assert_eq!(anchor.prefix, "確保し政府。");
@@ -1710,7 +1579,6 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     let root_ix = list.iter().position(|c| c.id == root.id).unwrap();
     cx.update(|cx| assert!(view.read(cx).pending_anchor.is_none()));
 
-    // 返信して、解決済みにし、再開する
     ui(cx, window, |window, cx| {
         window.click(("thread-reply", root_ix), cx)
     });
@@ -1723,7 +1591,6 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
         window.click(("thread-resolve", root_ix), cx)
     });
     assert!(comments(cx)[root_ix].resolved_at.is_some());
-    // 解決済みはたためて、開ける
     ui(cx, window, |window, cx| {
         window.click(("thread-toggle", root_ix), cx)
     });
@@ -1733,14 +1600,12 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     });
     assert!(comments(cx)[root_ix].resolved_at.is_none());
 
-    // 文書全体へのレビューコメント
     write(cx, "会における代表者を通");
     ui(cx, window, |window, cx| window.click("comment-review", cx));
     let list = comments(cx);
     assert_eq!(list.iter().filter(|c| c.is_thread_root()).count(), 2);
     assert!(list.iter().any(|c| c.review && c.anchor.is_none()));
 
-    // 完了にしてコメントすると、完了報告として残る
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| {
             v.ask_status(&id, window, cx);
@@ -1765,7 +1630,6 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
 }
 
-/// 説明の本文を押すと編集になり、入力欄は「書く」「プレビュー」で切り替えられる。
 #[gpui_kit::test]
 fn markdown_preview_and_click_to_edit(cx: &mut TestAppContext) {
     use malakt_mahoz::state::{Compose, Editing};
@@ -1790,7 +1654,6 @@ fn markdown_preview_and_click_to_edit(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
     let id = all_tasks(cx).remove(0).id;
 
-    // 説明の本文を押すと、元の文のまま編集になる
     ui(cx, window, |window, cx| {
         window.click("detail-description", cx)
     });
@@ -1803,7 +1666,6 @@ fn markdown_preview_and_click_to_edit(cx: &mut TestAppContext) {
         );
     });
 
-    // プレビューにすると入力欄が消えて本文が描かれ、「書く」で入力欄に戻る
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| {
             v.inputs
@@ -1822,7 +1684,6 @@ fn markdown_preview_and_click_to_edit(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.try_find("desc-preview-body").is_none());
     });
-    // プレビューのままでも保存でき、次に編集するときは「書く」から始まる
     ui(cx, window, |window, cx| window.click("desc-preview", cx));
     ui(cx, window, |window, cx| window.click("desc-save", cx));
     assert_eq!(
@@ -1834,7 +1695,6 @@ fn markdown_preview_and_click_to_edit(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(!view.read(cx).previewing.contains(&Compose::Description)));
     ui(cx, window, |window, cx| window.click("desc-cancel", cx));
 
-    // コメント欄: 空のプレビュー、書いてからのプレビュー、送ると「書く」に戻る
     ui(cx, window, |window, cx| window.click("comment-preview", cx));
     ui(cx, window, |window, _| {
         assert!(window.find("comment-preview-body").visible());
@@ -1855,7 +1715,6 @@ fn markdown_preview_and_click_to_edit(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(!view.read(cx).previewing.contains(&Compose::Comment)));
 }
 
-/// ファイルを添付し、保存し、消せる。大きすぎるファイルは断る。
 #[gpui_kit::test]
 fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
     start(cx);
@@ -1888,7 +1747,6 @@ fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
         .unwrap()
         .set_len(malakt_core::MAX_ATTACHMENT_BYTES + 1)
         .unwrap();
-    // 詳細の上に落とすと添付になる
     drop_on(
         cx,
         window,
@@ -1896,7 +1754,6 @@ fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
         vec![estimate.clone(), copy.clone(), huge.clone()],
     );
     cx.run_until_parked();
-    // 大きすぎるものだけ断り、ほかは入る
     let attachments = store(cx, |s| s.attachments(&id).unwrap());
     assert_eq!(
         attachments
@@ -1909,12 +1766,10 @@ fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
         let view = view.read(cx);
         assert!(view.error.as_ref().is_some_and(|e| e.contains("huge.bin")));
         assert_eq!(view.detail.as_ref().unwrap().attachments.len(), 2);
-        // 同じ中身は 1 つ分、しかも圧縮されている
         let used = view.usage(cx).attachment_bytes;
         assert!(used > 0 && used < attachments[0].size / 2, "{used}");
     });
 
-    // 保存すると、元と同じ中身が出てくる
     let saved = dir.path().join("saved.txt");
     cx.update(|cx| {
         view.update(cx, |v, cx| {
@@ -1926,7 +1781,6 @@ fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
         std::fs::read(&estimate).unwrap()
     );
 
-    // 開くための写しは一時フォルダーに出し、まとめて消せる
     let opened = cx.update(|cx| view.read(cx).opened_copy(&attachments[0].id, cx).unwrap());
     assert_eq!(opened.file_name().unwrap(), "の行為に.txt");
     assert_eq!(
@@ -1946,7 +1800,6 @@ fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).usage(cx).attachment_bytes, 0));
 }
 
-/// 同期しているタスクでは、詳細に担当者の役を出さない。同期していないタスクには出す。
 #[gpui_kit::test]
 fn synced_tasks_hide_roles(cx: &mut TestAppContext) {
     start(cx);
@@ -1989,12 +1842,10 @@ fn synced_tasks_hide_roles(cx: &mut TestAppContext) {
         ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
         ui(cx, window, |window, cx| window.click("p-assignees", cx));
     };
-    // 同期していないタスクには役を出す
     open_task(cx, &local);
     assert!(has_id(cx, window, ("p-roles", 0usize)));
     assert!(has_id(cx, window, ("p-role", 0usize)));
 
-    // 同期しているタスクには役を出さない。担当の選び方はそのまま
     cx.update(|cx| view.update(cx, |v, cx| v.close_panel(cx)));
     cx.run_until_parked();
     open_task(cx, &synced);
@@ -2003,7 +1854,6 @@ fn synced_tasks_hide_roles(cx: &mut TestAppContext) {
     assert!(!has_id(cx, window, ("p-role", 0usize)));
 }
 
-/// ワークスペースの設定で決めた既定値が、そこで足すタスクに入る。
 #[gpui_kit::test]
 fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
     start(cx);
@@ -2030,7 +1880,6 @@ fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(ws.clone()), cx)));
     cx.run_until_parked();
 
-    // 正しくない日付は保存せず、ダイアログに理由を出す
     ui(cx, window, |window, cx| window.click("ws-settings", cx));
     set(cx, |v| &v.inputs.ws_date, "2026-02-30");
     ui(cx, window, |window, cx| {
@@ -2046,7 +1895,6 @@ fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("def-due-relative", cx)
     });
-    // 全角で入れても読む
     set(cx, |v| &v.inputs.def_days, "－７");
     set(cx, |v| &v.inputs.def_time, "18:00");
     ui(cx, window, |window, cx| {
@@ -2082,7 +1930,6 @@ fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
     assert_eq!(task.priority, 1);
     assert_eq!(task.categories, ["会場", "権力"]);
 
-    // 開き直すと、保存した値が入っている
     ui(cx, window, |window, cx| window.click("ws-settings", cx));
     cx.update(|cx| {
         let view = view.read(cx);
@@ -2093,7 +1940,6 @@ fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
         );
     });
 
-    // ワークスペースの外で足すタスクには、既定値は入らない。担当は自分
     ui(cx, window, |window, cx| window.click("modal-cancel", cx));
     ui(cx, window, |window, cx| window.click("nav-all", cx));
     set(cx, |v| &v.inputs.quick_add, "メモ");
@@ -2113,7 +1959,6 @@ fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
     assert_eq!(memo.assignee_ids, [me]);
 }
 
-/// 1 つのタスクをほかのワークスペースにも表示し、片方から外せる。
 #[gpui_kit::test]
 fn task_shown_in_two_workspaces(cx: &mut TestAppContext) {
     start(cx);
@@ -2140,7 +1985,6 @@ fn task_shown_in_two_workspaces(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
     ui(cx, window, |window, cx| window.click("link-add", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::LinkTask(id.clone())));
-    // 候補は「広報」だけ（いまの場所は出ない）
     ui(cx, window, |window, cx| {
         window.click(("link-to", 1usize), cx)
     });
@@ -2148,12 +1992,10 @@ fn task_shown_in_two_workspaces(cx: &mut TestAppContext) {
     assert_eq!(task.linked_workspace_ids, std::slice::from_ref(&press));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 
-    // どちらの一覧にも出て、全体では 1 件
     go(cx, &press);
     assert_eq!(shown(cx), 1);
     assert_eq!(all_tasks(cx).len(), 1);
 
-    // 削除のダイアログから「ここから外すだけ」を選ぶと、タスクは残る
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
     cx.update(|cx| {
         view.update(cx, |v, cx| {
@@ -2167,7 +2009,6 @@ fn task_shown_in_two_workspaces(cx: &mut TestAppContext) {
     assert_eq!(task.workspace_id.as_deref(), Some(event.as_str()));
     assert!(task.linked_workspace_ids.is_empty());
 
-    // 詳細の「外す」でも外せる。入っている場所を外すと、表示先に入れ直す
     go(cx, &event);
     cx.update(|cx| view.update(cx, |v, cx| v.write(cx, |s| s.link_task(&id, &press))));
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
@@ -2178,7 +2019,6 @@ fn task_shown_in_two_workspaces(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), 0);
 }
 
-/// 選んだタスクの期限・担当者・ラベルをまとめて変え、項目を入れてタスクを作れる。
 #[gpui_kit::test]
 fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
     start(cx);
@@ -2208,7 +2048,6 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
         v.visible.iter().map(|&i| v.tasks[i].id.clone()).collect()
     });
 
-    // 1 行目を選び、Shift つきで 3 行目を押すと、あいだもまとめて選ばれる
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.click_select(&shown[0], false, cx);
@@ -2218,7 +2057,6 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(view.read(cx).selected_ids(), shown[..3]));
 
-    // 期限: 選ばずに変更すると断り、ダイアログを開いたままにする
     ui(cx, window, |window, cx| window.click("bulk-due", cx));
     ui(cx, window, |window, cx| window.click("bulk-due-submit", cx));
     cx.update(|cx| {
@@ -2226,7 +2064,6 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
         assert_eq!(view.modal, Modal::BulkDue);
         assert!(view.error.is_some());
     });
-    // ダイアログの中のカレンダーの日付の欄に書いて Enter で変える
     ui(cx, window, |window, cx| {
         window.click("pick-date-input", cx);
         window.input("2026/12/24 午後6時", cx);
@@ -2237,8 +2074,6 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
     assert_eq!(due(cx, &shown[1]).as_deref(), Some("2026-12-24 18:00"));
     assert_eq!(due(cx, &shown[3]), None);
 
-    // 担当者: 追加してから、置き換えで空にする。
-    // 自分も足すので、担当外のタブへは移らず、選んだまま続けられる
     ui(cx, window, |window, cx| window.click("bulk-assignees", cx));
     ui(cx, window, |window, cx| {
         window.click(("bulk-person", 0usize), cx);
@@ -2272,7 +2107,6 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
     });
     assert!(assignees(cx, &shown[0]).is_empty());
 
-    // ラベル: 足して、片方を外す
     ui(cx, window, |window, cx| window.click("bulk-categories", cx));
     set(cx, |v| &v.inputs.bulk_categories, "権力、会場");
     ui(cx, window, |window, cx| {
@@ -2291,12 +2125,10 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
         ["会場"]
     );
 
-    // 期限をなくす
     ui(cx, window, |window, cx| window.click("bulk-due", cx));
     ui(cx, window, |window, cx| window.click("bulk-due-clear", cx));
     assert_eq!(due(cx, &shown[0]), None);
 
-    // 書きかけのタイトルがあれば、ダイアログなしでそのタイトルで作り、詳細を開く
     set(cx, |v| &v.inputs.quick_add, "選挙された国会");
     ui(cx, window, |window, cx| window.click("new-task-open", cx));
     let made = all_tasks(cx)
@@ -2311,8 +2143,6 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
         assert_eq!(view.inputs.quick_add.read(cx).value().as_ref(), "");
     });
 
-    // 何も書いていなければ「新規タスク」で作り、詳細でそのままタイトルを書く
-    // （詳細は入力欄に重なるので、先に閉じる）
     cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     cx.run_until_parked();
     ui(cx, window, |window, cx| window.click("new-task-open", cx));
@@ -2327,7 +2157,6 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
         assert_eq!(view.editing, Some(malakt_mahoz::state::Editing::Title));
         assert_eq!(view.naming_task.as_deref(), Some(added.id.as_str()));
     });
-    // タイトルは全部選ばれているので、打つと置き換わる
     ui(cx, window, |window, cx| {
         window.input("関係を支配する崇", cx);
         window.press("enter", cx);
@@ -2342,11 +2171,9 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
         assert_eq!(view.editing, None);
         assert_eq!(view.naming_task, None);
     });
-    // 書き終えたあとも Esc を受けられて、詳細が閉じる
     ui(cx, window, |window, cx| window.press("escape", cx));
     cx.update(|cx| assert_eq!(view.read(cx).panel, None));
 
-    // Esc で取り消すと、「新規タスク」のまま残る
     ui(cx, window, |window, cx| window.click("new-task-open", cx));
     ui(cx, window, |window, cx| window.input("国民は恒久の平", cx));
     ui(cx, window, |window, cx| window.press("escape", cx));
@@ -2361,7 +2188,6 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
     assert!(!titles.contains(&"国民は恒久の平".to_owned()));
 }
 
-/// 期限が今日のタスクは、通知の一覧と OS の通知に 1 回だけ出る。
 #[gpui_kit::test]
 fn due_today_reaches_the_notice_list_and_the_os(cx: &mut TestAppContext) {
     start(cx);
@@ -2385,7 +2211,6 @@ fn due_today_reaches_the_notice_list_and_the_os(cx: &mut TestAppContext) {
     assert_eq!(shown[0].title.as_ref(), "「表者を通じて」の期限は今日です");
     cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 1));
 
-    // ウィンドウを増やしても、読み直しても、同じ通知は出し直さない
     let (_second, second_view) = open(cx, wide());
     cx.update(|cx| {
         view.update(cx, |v, cx| {
@@ -2396,7 +2221,6 @@ fn due_today_reaches_the_notice_list_and_the_os(cx: &mut TestAppContext) {
     assert_eq!(cx.shown_system_notifications().len(), 1);
     cx.update(|cx| assert_eq!(second_view.read(cx).unread_notices, 1));
 
-    // 一覧のチェックボックスで、一覧を開いたままタスクを完了にして既読にする。もう一度押すと戻る
     ui(cx, window, |window, cx| window.click("open-notices", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Notices));
     ui(cx, window, |window, cx| {
@@ -2420,7 +2244,6 @@ fn due_today_reaches_the_notice_list_and_the_os(cx: &mut TestAppContext) {
         assert_eq!(status, malakt_core::Status::NeedsAction);
     });
 
-    // 一覧から開くと、そのタスクの詳細が出る
     ui(cx, window, |window, cx| {
         window.click(("notice", 0usize), cx)
     });
@@ -2433,8 +2256,6 @@ fn due_today_reaches_the_notice_list_and_the_os(cx: &mut TestAppContext) {
     });
 }
 
-/// 設定の「通知」で、ほかの人が完了にしたときに知らせるかを、役・担当者・ワークスペースで選ぶ。
-/// オフにすると細かい行は隠れる。担当者とワークスペースは重ねた一覧で、押すたびに入れる・外す。
 #[gpui_kit::test]
 fn done_notices_can_be_chosen(cx: &mut TestAppContext) {
     use malakt_core::done_notice::When;
@@ -2460,7 +2281,6 @@ fn done_notices_can_be_chosen(cx: &mut TestAppContext) {
     let notices = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).done_notices(cx));
     assert!(notices(cx).is_standard());
 
-    // 役は R・A・C・I を押すたびに入れる・外す。最後の 1 つは外れない
     for ix in [0usize, 2, 3] {
         ui(cx, window, |window, cx| window.click(("done-role", ix), cx));
     }
@@ -2474,7 +2294,6 @@ fn done_notices_can_be_chosen(cx: &mut TestAppContext) {
     });
     assert_eq!(notices(cx).roles, malakt_core::done_notice::all_roles());
 
-    // 担当者は、自分を除いた一覧。押すと「知らせない」になる
     ui(cx, window, |window, cx| {
         window.click("done-people-open", cx)
     });
@@ -2490,7 +2309,6 @@ fn done_notices_can_be_chosen(cx: &mut TestAppContext) {
         assert_eq!(v.modal, Modal::Appearance);
     });
 
-    // ワークスペースは、親を外すとサブワークスペースも外れて見える
     ui(cx, window, |window, cx| {
         window.click("done-workspaces-open", cx)
     });
@@ -2507,12 +2325,10 @@ fn done_notices_can_be_chosen(cx: &mut TestAppContext) {
     });
     assert!(notices(cx).muted_workspaces.is_empty());
 
-    // 知らせるときを選ぶ
     ui(cx, window, |window, cx| window.click("done-when", cx));
     pick(cx, window, When::Finished.label());
     assert_eq!(notices(cx).when, When::Finished);
 
-    // オフにすると細かい行は隠れ、オンに戻すと前の選び方のまま出る
     ui(cx, window, |window, cx| window.click("done-switch", cx));
     assert!(!notices(cx).enabled);
     ui(cx, window, |window, _| {
@@ -2525,14 +2341,11 @@ fn done_notices_can_be_chosen(cx: &mut TestAppContext) {
     assert_eq!(back.muted_people, std::slice::from_ref(&phj6yuzl.id));
 }
 
-/// 設定の「通知」で、期限をいつ知らせるかを選ぶ。選んだ時刻が来ていれば、すぐ OS の通知が出る。
-/// タスクの詳細の「通知」のメニューでは、そのタスクだけを変え、標準に戻せる。
 #[gpui_kit::test]
 fn due_alert_timing_can_be_chosen(cx: &mut TestAppContext) {
     use malakt_core::alert::TaskAlerts;
     use malakt_mahoz::state::CustomizeSection;
     start(cx);
-    // 2 時間後（分は切り捨て）が期限のタスク
     let due = (chrono::Local::now() + chrono::Duration::hours(2))
         .format("%Y-%m-%d %H:%M")
         .to_string();
@@ -2550,7 +2363,6 @@ fn due_alert_timing_can_be_chosen(cx: &mut TestAppContext) {
     });
     let (window, view) = open(cx, wide());
     cx.run_until_parked();
-    // 標準は期限ちょうどなので、まだ知らせない
     assert!(cx.shown_system_notifications().is_empty());
 
     ui(cx, window, |window, cx| {
@@ -2559,7 +2371,6 @@ fn due_alert_timing_can_be_chosen(cx: &mut TestAppContext) {
             v.show_appearance_section(CustomizeSection::Notices, window, cx);
         })
     });
-    // 「2 時間前」を足すと、その時刻はもう来ているので、すぐ知らせる
     ui(cx, window, |window, cx| {
         window.click(("alert-timed", 6usize), cx)
     });
@@ -2574,7 +2385,6 @@ fn due_alert_timing_can_be_chosen(cx: &mut TestAppContext) {
         "{}",
         shown[0].title
     );
-    // 日付だけの期限の側と時刻も変えられる
     ui(cx, window, |window, cx| {
         window.click(("alert-date", 1usize), cx)
     });
@@ -2590,7 +2400,6 @@ fn due_alert_timing_can_be_chosen(cx: &mut TestAppContext) {
     });
     cx.update(|cx| assert_eq!(view.read(cx).due_alert_standard(cx).timed, [0]));
 
-    // タスクの詳細では、そのタスクだけを変える。標準から始まる
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.modal = Modal::None;
@@ -2616,7 +2425,6 @@ fn due_alert_timing_can_be_chosen(cx: &mut TestAppContext) {
     assert!(own(cx).is_standard());
 }
 
-/// 開いているメニューの中の、`label` の項目を押す。
 fn pick(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
     ui(cx, window, |window, cx| {
         let center = window.find_by_label(label).bounds().center();
@@ -2626,7 +2434,6 @@ fn pick(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
     });
 }
 
-/// ロック中も OS の通知は届く。押すと解除を求め、解除したらそのタスクを開く。
 #[gpui_kit::test]
 fn notices_arrive_while_locked(cx: &mut TestAppContext) {
     start(cx);
@@ -2651,7 +2458,6 @@ fn notices_arrive_while_locked(cx: &mut TestAppContext) {
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].title.as_ref(), "「確保し政府の」の期限は今日です");
 
-    // 押すと解除を求め、通ったらそのタスクを開く
     let asked = passkey(cx, Ok(()));
     cx.simulate_system_notification_response(gpui_kit::SystemNotificationResponse {
         tag: shown[0].tag.clone(),
@@ -2666,11 +2472,9 @@ fn notices_arrive_while_locked(cx: &mut TestAppContext) {
         assert_eq!(view.panel.as_deref(), Some(task.id.as_str()));
         assert_eq!(view.open_after_unlock, None);
     });
-    // 解除しても、同じ通知は出し直さない
     assert_eq!(cx.shown_system_notifications().len(), 1);
 }
 
-/// ロック中にコメントの通知が来たら、本文は出さない。「タイトルを出さない」にすると、1 行も出さない。
 #[gpui_kit::test]
 fn locked_notices_hide_what_was_chosen(cx: &mut TestAppContext) {
     start(cx);
@@ -2727,7 +2531,6 @@ fn locked_notices_hide_what_was_chosen(cx: &mut TestAppContext) {
     assert_eq!(shown[1].body.as_ref(), "");
 }
 
-/// 「設定」の左のページ。
 fn page_nav(page: malakt_mahoz::state::SettingsPage) -> (&'static str, usize) {
     (
         "settings-page",
@@ -2738,7 +2541,6 @@ fn page_nav(page: malakt_mahoz::state::SettingsPage) -> (&'static str, usize) {
     )
 }
 
-/// 「設定」の左で、開いているページの下に並ぶ見出し。
 fn section_nav(section: malakt_mahoz::state::CustomizeSection) -> (&'static str, usize) {
     (
         "customize-nav",
@@ -2749,8 +2551,6 @@ fn section_nav(section: malakt_mahoz::state::CustomizeSection) -> (&'static str,
     )
 }
 
-/// 「設定」のロックで、自動でロックするまでの時間と、ロック中の通知をメニューから選ぶ。
-/// 操作がないまま選んだ時間が過ぎるとロックし、操作すると数え直す。
 #[gpui_kit::test]
 fn auto_lock_after_the_chosen_minutes(cx: &mut TestAppContext) {
     use malakt_mahoz::state::CustomizeSection;
@@ -2759,19 +2559,16 @@ fn auto_lock_after_the_chosen_minutes(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_lock_settings(window, cx))
     });
-    // 「設定」がロックのカテゴリで開く
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::Appearance);
         assert_eq!(v.appearance_section, CustomizeSection::Lock);
     });
-    // ロックが無効なうちは、時間と通知の行は出ない
     ui(cx, window, |window, _| {
         assert!(window.try_find("auto-lock").is_none());
         assert!(window.try_find("locked-notices").is_none());
     });
 
-    // 「パスキー」を選んで有効にする（パスキーで確認する）
     let asked = passkey(cx, Ok(()));
     ui(cx, window, |window, cx| window.click("lock-passkey", cx));
     assert_eq!(*asked.lock().unwrap(), ["ロックを有効にする"]);
@@ -2784,16 +2581,13 @@ fn auto_lock_after_the_chosen_minutes(cx: &mut TestAppContext) {
         );
     });
 
-    // 選んであるほうをもう一度押しても、何も聞かない
     let again = passkey(cx, Ok(()));
     ui(cx, window, |window, cx| window.click("lock-passkey", cx));
     assert!(again.lock().unwrap().is_empty());
 
-    // 時間はその場のメニューで選ぶ
     ui(cx, window, |window, cx| window.click("auto-lock", cx));
     pick(cx, window, "15 分");
     cx.update(|cx| assert_eq!(view.read(cx).auto_lock(cx), Some(15)));
-    // ロック中の通知は、ロックの下に並ぶ
     ui(cx, window, |window, cx| window.click("locked-notices", cx));
     pick(cx, window, "タイトルを出さない");
     cx.update(|cx| {
@@ -2803,7 +2597,6 @@ fn auto_lock_after_the_chosen_minutes(cx: &mut TestAppContext) {
         )
     });
 
-    // 15 分たつ前はロックしない。過ぎたらロックする
     let last = cx.update(|cx| db::shared(cx).read(cx).last_input);
     cx.update(|cx| db::lock_if_idle(last + 15 * 60 - 1, cx));
     cx.update(|cx| assert!(view.read(cx).unlocked(cx)));
@@ -2811,7 +2604,6 @@ fn auto_lock_after_the_chosen_minutes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|cx| assert!(!view.read(cx).unlocked(cx)));
 
-    // 解除したら、そこから数え直す
     passkey(cx, Ok(()));
     ui(cx, window, |window, cx| window.click("unlock", cx));
     let unlocked_at = cx.update(|cx| db::shared(cx).read(cx).last_input);
@@ -2819,20 +2611,17 @@ fn auto_lock_after_the_chosen_minutes(cx: &mut TestAppContext) {
     cx.update(|cx| db::lock_if_idle(unlocked_at + 15 * 60 - 1, cx));
     cx.update(|cx| assert!(view.read(cx).unlocked(cx)));
 
-    // マウスを動かすと、数え直す
     cx.update(|cx| db::shared(cx).update(cx, |db, _| db.last_input = 0));
     ui(cx, window, |window, cx| {
         window.pointer_move(Point::new(px(200.), px(200.)), None, cx)
     });
     let moved = cx.update(|cx| db::shared(cx).read(cx).last_input);
     assert!(moved > 0, "しわれらとわれらの子孫のた");
-    // キーを押しても、数え直す
     cx.update(|cx| db::shared(cx).update(cx, |db, _| db.last_input = 0));
     cx.simulate_keystrokes(window, "a");
     let typed = cx.update(|cx| db::shared(cx).read(cx).last_input);
     assert!(typed > 0, "に基くものであるわれらは");
 
-    // 「しない」にすると、いくら待ってもロックしない
     ui(cx, window, |window, cx| {
         window.click(page_nav(malakt_mahoz::state::SettingsPage::Security), cx)
     });
@@ -2844,7 +2633,6 @@ fn auto_lock_after_the_chosen_minutes(cx: &mut TestAppContext) {
         assert!(view.read(cx).unlocked(cx));
     });
 
-    // 「なし」を選ぶと、パスキーで確認してから無効にする。時間と通知の行は消える
     let asked = passkey(cx, Ok(()));
     ui(cx, window, |window, cx| window.click("lock-none", cx));
     assert_eq!(*asked.lock().unwrap(), ["ロックを無効にする"]);
@@ -2855,12 +2643,8 @@ fn auto_lock_after_the_chosen_minutes(cx: &mut TestAppContext) {
     });
 }
 
-/// MCP の HTTP のサーバーとクリップボードはプロセスに 1 つずつで、セキュリティの画面はどちらも使う
-/// （HTTP の状態で区画の高さが変わる）。セキュリティの画面のテストは 1 つずつ動かす。
 static SECURITY_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// 設定の「アクセスキー」で、アクセスキーを発行し、名前を付け、できることを変え、失効させる。
-/// 一覧には状態を文字で出し、押すと詳細を開く。キーの文字列は発行したキーの詳細にだけ出る。
 #[gpui_kit::test]
 fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
     let _one = SECURITY_TESTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -2879,8 +2663,6 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
         assert!(window.find("access-key-none").visible())
     });
 
-    // 「アクセスキーを発行」で「新規アクセスキー」が増え、その詳細でそのまま名前を書ける。
-    // キーの文字列は詳細の上に出る
     ui(cx, window, |window, cx| window.click("access-key-add", cx));
     assert_eq!(keys(cx)[0].name, NEW_KEY_NAME);
     let secret = cx.update(|cx| view.read(cx).issued_access_key.clone().unwrap().secret);
@@ -2892,7 +2674,6 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
         window.press("enter", cx);
     });
     assert_eq!(keys(cx)[0].name, "Claude Code");
-    // 発行したキーで、外からつなげる
     let check = |cx: &mut TestAppContext, secret: &str| {
         cx.update(|cx| {
             db::shared(cx).update(cx, |db, _| {
@@ -2903,7 +2684,6 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
     let grant = check(cx, &secret).unwrap();
     assert!(!grant.read_only);
 
-    // コピーのボタンは、キーと、Claude Code に登録するコマンド
     ui(cx, window, |window, cx| window.click("access-key-copy", cx));
     let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
     assert_eq!(copied.as_deref(), Some(secret.as_str()));
@@ -2930,7 +2710,6 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
         secret.as_str()
     );
 
-    // できることは「読み書き」「読み取りのみ」から選ぶ
     ui(cx, window, |window, cx| {
         window.click("access-entry-read", cx)
     });
@@ -2942,8 +2721,6 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("access-entry-read", cx)
     });
-    // ロック中は「アクセスを許可する」「アクセスを不可能にする」から選ぶ。標準は不可能。
-    // ロックが無効なら、パスキーは聞かない
     assert!(!keys(cx)[0].while_locked);
     let asked = passkey(cx, Ok(()));
     ui(cx, window, |window, cx| {
@@ -2955,7 +2732,6 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
         window.click(("access-entry-lock", 1usize), cx)
     });
     assert!(!keys(cx)[0].while_locked);
-    // ロックが有効なら、許可するときだけパスキーで確かめる。断ったら変えない
     enable_lock(cx);
     passkey(cx, Err(Failure::Denied));
     ui(cx, window, |window, cx| {
@@ -2974,13 +2750,11 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
     );
     assert!(keys(cx)[0].while_locked);
 
-    // 文字列は ✕ で隠すと、もう出ない
     ui(cx, window, |window, cx| window.click("access-key-hide", cx));
     ui(cx, window, |window, _| {
         assert!(window.try_find("access-key-secret").is_none())
     });
 
-    // Esc で一覧に戻る。一覧の行には、できること・ロック中・使える時間・今使えるかを文字で出す
     ui(cx, window, |window, cx| window.press("escape", cx));
     cx.update(|cx| {
         let v = view.read(cx);
@@ -2992,13 +2766,10 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
         assert!(window.find(("access-key", 0usize)).visible());
     });
 
-    // 行を押して詳細を開き、「ローテート」のメニューで新しいキーにする。
-    // 設定はそのままで、前のキーは使えなくなり、新しいキーの文字列が 1 回だけ出る
     ui(cx, window, |window, cx| {
         window.click(("access-key", 0usize), cx)
     });
     let before = keys(cx).remove(0);
-    // ロック中も使えるキーは、ロックが有効ならパスキーで確かめる。断ったら何も変えない
     assert!(before.while_locked);
     passkey(cx, Err(Failure::Denied));
     ui(cx, window, |window, cx| {
@@ -3051,7 +2822,6 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
         assert!(window.find("access-key-copy").visible());
     });
 
-    // 「失効させる」のメニューで失効させる
     ui(cx, window, |window, cx| {
         window.click("access-key-revoke", cx)
     });
@@ -3063,7 +2833,6 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
         assert!(window.find("access-key-none").visible());
     });
 
-    // 発行したキーの文字列は、設定を閉じると消える（Esc は詳細、設定の順に閉じる）
     ui(cx, window, |window, cx| window.click("access-key-add", cx));
     ui(cx, window, |window, cx| window.press("enter", cx));
     ui(cx, window, |window, cx| window.press("escape", cx));
@@ -3076,7 +2845,6 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
     });
 }
 
-/// 設定の「MCP の接続」で、キーなしの接続の決まりを足し・変え・外す。
 #[gpui_kit::test]
 fn keyless_rules_are_added_changed_and_removed(cx: &mut TestAppContext) {
     let _one = SECURITY_TESTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -3090,13 +2858,11 @@ fn keyless_rules_are_added_changed_and_removed(cx: &mut TestAppContext) {
         })
     });
     let rules = |cx: &mut TestAppContext| store(cx, |s| s.keyless_rules().unwrap());
-    // 最初は「読み書き・いつでも」の 1 つ（アクセスキーを入れる前と同じ）
     assert_eq!(rules(cx).len(), 1);
     ui(cx, window, |window, _| {
         assert!(window.find(("keyless", 0usize)).visible());
         assert!(window.try_find("keyless-none").is_none());
     });
-    // 押すと詳細。読み取りのみにして、平日だけにする
     ui(cx, window, |window, cx| {
         window.click(("keyless", 0usize), cx)
     });
@@ -3109,7 +2875,6 @@ fn keyless_rules_are_added_changed_and_removed(cx: &mut TestAppContext) {
         window.click(("access-entry-hours", 2usize), cx)
     });
     assert_eq!(rules(cx)[0].when_label(), "平日 9:00〜18:00");
-    // 「←」で一覧に戻る
     ui(cx, window, |window, cx| {
         window.click("access-entry-back", cx)
     });
@@ -3117,7 +2882,6 @@ fn keyless_rules_are_added_changed_and_removed(cx: &mut TestAppContext) {
         assert!(window.try_find("keyless-detail").is_none());
         assert!(window.find(("keyless", 0usize)).visible());
     });
-    // 足すと、その詳細が開く。ロック中のアクセスを許可する（ロックしていなければ、そのまま切り替わる）
     ui(cx, window, |window, cx| window.click("keyless-add", cx));
     assert_eq!(rules(cx).len(), 2);
     assert!(!rules(cx)[1].read_only);
@@ -3126,7 +2890,6 @@ fn keyless_rules_are_added_changed_and_removed(cx: &mut TestAppContext) {
         window.click(("access-entry-lock", 0usize), cx);
     });
     assert!(rules(cx)[1].while_locked);
-    // 「この決まりを外す」で外すと、一覧に戻る。全部外すと、キーが必要
     ui(cx, window, |window, cx| window.click("keyless-remove", cx));
     assert_eq!(rules(cx).len(), 1);
     ui(cx, window, |window, cx| {
@@ -3144,7 +2907,6 @@ fn keyless_rules_are_added_changed_and_removed(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
 }
 
-/// 設定の「MCP の接続」で、HTTP を開き、ポートの決め方を変え、閉じる。
 #[gpui_kit::test]
 fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
     let _one = SECURITY_TESTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -3182,7 +2944,6 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.try_find("mcp-http-url").is_none())
     });
-    // 「起動する」で受付中になり、URL が出る。起動時に自動起動の設定は変えない
     ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
     assert_eq!(mcp_http::running_port(), Some(first));
     ui(cx, window, |window, _| {
@@ -3191,7 +2952,6 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("mcp-http-copy", cx));
     let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
     assert_eq!(copied, Some(mcp_http::url(first)));
-    // 固定にすると、今のポートのまま。ポートをその場で書き直すと、そのポートで開き直す
     ui(cx, window, |window, cx| {
         window.click(("mcp-http-port-mode", 1usize), cx)
     });
@@ -3204,7 +2964,6 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
     });
     assert_eq!(mcp_http::running_port(), Some(second));
     assert_eq!(saved(cx).port, second);
-    // 読めないポートは、何も変えずに欄の中に理由を出す（画面の下のエラーには出さない）
     ui(cx, window, |window, cx| window.click("mcp-http-port", cx));
     ui(cx, window, |window, cx| {
         window.input("http", cx);
@@ -3224,7 +2983,6 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
     });
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert_eq!(mcp_http::running_port(), Some(second));
-    // 発行したばかりのキーの欄に、HTTP で登録するコマンドのコピーが出る
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.show_appearance_section(CustomizeSection::AccessKeys, window, cx);
@@ -3239,7 +2997,6 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
         .update(|cx| cx.read_from_clipboard().and_then(|i| i.text()))
         .unwrap();
     assert!(copied.contains(&mcp_http::url(second)), "{copied}");
-    // 「停止する」で止まる
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.close_access_entry();
@@ -3249,13 +3006,11 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
     assert!(!saved(cx).autostart);
     ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
     assert_eq!(mcp_http::running_port(), None);
-    // 起動時に自動起動はスイッチ。今の状態は変えない
     ui(cx, window, |window, cx| {
         window.click("mcp-http-autostart", cx)
     });
     assert!(saved(cx).autostart);
     assert_eq!(mcp_http::running_port(), None);
-    // アプリを起動したときと同じく、自動起動なら開く（裏で開く）
     ui(cx, window, |_, cx| {
         view.update(cx, |v, cx| v.start_mcp_http_at_launch(cx))
     });
@@ -3268,8 +3023,6 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
     });
 }
 
-/// 開こうとしたポートを先にほかのアプリが使っているとき（Windows の os error 10048）。
-/// 固定なら開かずに欄の中に理由を出し、自動なら空いているポートで開いて覚える。
 #[gpui_kit::test]
 fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
     let _one = SECURITY_TESTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -3299,7 +3052,6 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
     });
     let saved = |cx: &mut TestAppContext| store(cx, |s| mcp_http::config(s).unwrap());
 
-    // 固定: 「起動する」を押しても開かず、停止中のまま。理由は欄の中に 1 回だけ（OS の文は出さない）
     ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
     assert_eq!(mcp_http::running_port(), None);
     cx.update(|cx| {
@@ -3318,7 +3070,6 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
         assert!(window.find("mcp-http-start").visible());
     });
 
-    // 自動にして起動すると、空いているポートで開き、そのポートを覚える。理由の文は消える
     ui(cx, window, |window, cx| {
         window.click(("mcp-http-port-mode", 0usize), cx)
     });
@@ -3338,14 +3089,12 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
         assert!(window.try_find("mcp-http-error").is_none());
         assert!(window.find("mcp-http-url").visible());
     });
-    // 停止・起動を繰り返しても、同じポートで開き直せる
     for _ in 0..3 {
         ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
         assert_eq!(mcp_http::running_port(), None);
         ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
         assert_eq!(mcp_http::running_port(), Some(port));
     }
-    // アプリを起動したときに固定のポートが使われていたら、画面の上のエラーに出す
     ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -3378,8 +3127,6 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
     drop(taken);
 }
 
-/// アクセスキーの詳細で、開始・期限（カレンダー）と使える時間（いつでも・毎日・平日・曜日ごと）を決める。
-/// 今使えないキーは、一覧に理由が出る。
 #[gpui_kit::test]
 fn access_keys_get_a_period_and_hours(cx: &mut TestAppContext) {
     let _one = SECURITY_TESTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -3417,7 +3164,6 @@ fn access_keys_get_a_period_and_hours(cx: &mut TestAppContext) {
         window.click(("access-key", 0usize), cx);
     });
 
-    // 期限はカレンダーで決める。過ぎた期限なら、今の状態が「使えません（期限切れ）」
     ui(cx, window, |window, cx| {
         window.click("access-entry-expires", cx)
     });
@@ -3432,7 +3178,6 @@ fn access_keys_get_a_period_and_hours(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.find("access-entry-status").visible())
     });
-    // 今からの長さで選ぶと、使える
     ui(cx, window, |window, cx| {
         window.click("access-entry-expiry-menu", cx)
     });
@@ -3443,7 +3188,6 @@ fn access_keys_get_a_period_and_hours(cx: &mut TestAppContext) {
         "{expires}"
     );
     assert_eq!(usable(cx), Ok(()));
-    // 開始もカレンダーで決め、「外す」で発行したときから
     ui(cx, window, |window, cx| {
         window.click("access-entry-starts", cx)
     });
@@ -3458,12 +3202,10 @@ fn access_keys_get_a_period_and_hours(cx: &mut TestAppContext) {
     });
     assert_eq!(key(cx).starts, None);
 
-    // 使える時間は「いつでも / 毎日 / 平日 / 曜日ごと」。毎日にすると 9:00〜18:00
     ui(cx, window, |window, cx| {
         window.click(("access-entry-hours", 1usize), cx)
     });
     assert_eq!(key(cx).windows, vec![Hours::standard()]);
-    // 時刻はメニューで選ぶ（メニューは今の時刻のあたりを出して開く）
     ui(cx, window, |window, cx| {
         window.click(("access-entry-to", 0usize), cx)
     });
@@ -3475,7 +3217,6 @@ fn access_keys_get_a_period_and_hours(cx: &mut TestAppContext) {
     });
     pick(cx, window, "10:00");
     assert_eq!(key(cx).windows[0].from, 10 * 60);
-    // 平日にしても、時刻はそのまま
     ui(cx, window, |window, cx| {
         window.click(("access-entry-hours", 2usize), cx)
     });
@@ -3485,14 +3226,12 @@ fn access_keys_get_a_period_and_hours(cx: &mut TestAppContext) {
         (vec![0, 1, 2, 3, 4], 10 * 60, 19 * 60)
     );
 
-    // 曜日ごと: 曜日のスイッチで使う日を選び、曜日ごとに時刻を変える
     ui(cx, window, |window, cx| {
         window.click(("access-entry-hours", 3usize), cx)
     });
     ui(cx, window, |window, _| {
         assert!(window.find(("access-entry-day", 6usize)).visible())
     });
-    // 日曜を足す（ほかの曜日と同じ時刻）、月曜を外す。日曜は欄の下に隠れているので、土曜の上で送る
     ui(cx, window, |window, cx| {
         window.scroll(
             ("access-entry-day", 5usize),
@@ -3507,11 +3246,9 @@ fn access_keys_get_a_period_and_hours(cx: &mut TestAppContext) {
         window.click(("access-entry-day", 0usize), cx)
     });
     assert_eq!(key(cx).windows[0].days, vec![1, 2, 3, 4, 6]);
-    // 曜日ごとのまま（時刻が平日と同じでも、曜日ごとの欄が出たまま）
     ui(cx, window, |window, _| {
         assert!(window.find(("access-entry-day", 0usize)).visible())
     });
-    // 日曜（曜日 6、1 つ目の時刻）の始まりだけ変える
     ui(cx, window, |window, cx| {
         window.click(("access-entry-from", 1 + 6 * 8usize), cx)
     });
@@ -3524,12 +3261,10 @@ fn access_keys_get_a_period_and_hours(cx: &mut TestAppContext) {
         (vec![6], 11 * 60)
     );
 
-    // 「いつでも」にすると、時間帯なし
     ui(cx, window, |window, cx| {
         window.click(("access-entry-hours", 0usize), cx)
     });
     assert!(key(cx).windows.is_empty());
-    // カレンダーで期限を消す（クリア）と、期限なし
     ui(cx, window, |window, cx| {
         window.click("access-entry-expires", cx)
     });
@@ -3537,9 +3272,6 @@ fn access_keys_get_a_period_and_hours(cx: &mut TestAppContext) {
     assert!(!key(cx).limited());
 }
 
-/// 歯車を押すと、メニューを挟まずに「設定」が開く。担当者・キー操作・新しいウィンドウ・今すぐロック・版も
-/// 「設定」の中にある。すべての設定は 1 本のスクロールに並び、左のページを押すとそのページまで、
-/// ページの下に並ぶ見出しを押すとその見出しまでスクロールして、その行が光る。
 #[gpui_kit::test]
 fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
     use malakt_mahoz::state::CustomizeSection as Section;
@@ -3548,7 +3280,6 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     ui(cx, window, |window, cx| window.click("open-settings", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
-    // 最初は「見た目」のいちばん上。ほかのページの設定は、スクロールした先にある
     ui(cx, window, |window, _| {
         assert!(window.find(page_nav(Page::Appearance)).visible());
         assert!(window.find(("preset", 0usize)).visible());
@@ -3556,7 +3287,6 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
         assert!(!window.find("new-window").visible());
     });
 
-    // 担当者
     ui(cx, window, |window, cx| {
         window.click(page_nav(Page::People), cx)
     });
@@ -3569,7 +3299,6 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
         assert!(view.appearance_pinned);
         assert_eq!(view.appearance_section, Section::People);
     });
-    // キー操作
     ui(cx, window, |window, cx| {
         window.click(page_nav(Page::Keys), cx)
     });
@@ -3577,7 +3306,6 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
         assert!(window.find("keys-open").visible())
     });
 
-    // 見た目のページでは、見出しが左のページの下に並び、押すとその見出しまでスクロールする
     ui(cx, window, |window, cx| {
         window.click(page_nav(Page::Appearance), cx)
     });
@@ -3591,7 +3319,6 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
         assert!(!window.find(("preset", 0usize)).visible());
     });
 
-    // 新しいウィンドウは「一般」の「ウィンドウ」
     let before = cx.update(|cx| cx.windows().len());
     ui(cx, window, |window, cx| {
         window.click(page_nav(Page::General), cx)
@@ -3603,7 +3330,6 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), before + 1);
 
-    // 今すぐロックは、ロックが有効なときだけ出る。押すと「設定」を閉じてロックする
     let asked = passkey(cx, Ok(()));
     ui(cx, window, |window, cx| {
         window.click(page_nav(Page::Security), cx)
@@ -3622,8 +3348,6 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
     });
 }
 
-/// 「設定」で検索すると、ページをまたいで当たった設定を並べる。
-/// ページを押すと検索をやめて、そのページまでスクロールする。
 #[gpui_kit::test]
 fn settings_search_spans_pages(cx: &mut TestAppContext) {
     use malakt_mahoz::state::SettingsPage as Page;
@@ -3641,7 +3365,6 @@ fn settings_search_spans_pages(cx: &mut TestAppContext) {
         assert!(window.find("lock-passkey").visible());
         assert!(window.try_find(("preset", 0usize)).is_none());
     });
-    // ページを押すと検索をやめ、すべての設定の並びに戻って、そのページまでスクロールする
     ui(cx, window, |window, cx| {
         window.click(page_nav(Page::Appearance), cx)
     });
@@ -3661,8 +3384,6 @@ fn settings_search_spans_pages(cx: &mut TestAppContext) {
     });
 }
 
-/// 狭いウィンドウでは、「設定」の左はアイコンだけの列になり、検索はまん中の上に出る。
-/// 見た目のプレビューは出さない。
 #[gpui_kit::test]
 fn settings_fit_a_narrow_window(cx: &mut TestAppContext) {
     use malakt_mahoz::state::SettingsPage as Page;
@@ -3678,21 +3399,17 @@ fn settings_fit_a_narrow_window(cx: &mut TestAppContext) {
         assert!(window.find("customize-search").visible());
         assert!(window.find(("preset", 0usize)).visible());
         assert!(window.try_find("appearance-preview").is_none());
-        // 見出しは左に並べない
         assert!(window
             .try_find(section_nav(malakt_mahoz::state::CustomizeSection::Layout))
             .is_none());
     });
 }
 
-/// 動きを付けているときは、ダイアログは薄い所から浮かび上がり、閉じると薄くなってから消える。
-/// 消えるまでの間は上を覆い、閉じたダイアログのボタンは押せない。
 #[gpui_kit::test]
 fn dialogs_fade_in_and_out(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
     cx.update(|cx| view.update(cx, |v, _| v.motion = true));
-    // 動いている間は次の描画が続けて来るので、待つ（run_until_parked）前に見る
     let press = |cx: &mut TestAppContext, id: &'static str| {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
@@ -3724,9 +3441,6 @@ fn dialogs_fade_in_and_out(cx: &mut TestAppContext) {
     });
 }
 
-/// 動きを付けているときは、タスクの詳細は閉じると右へ抜けながら薄くなって消える。
-/// ×・Esc・行き先の切り替えのどれで閉じても同じで、消えるまでの間は閉じた詳細のボタンを
-/// 押せない。消えかけのときに別のタスクを開くと、消えかけの詳細はすぐ消える。
 #[gpui_kit::test]
 fn task_detail_slides_out_when_closed(cx: &mut TestAppContext) {
     start(cx);
@@ -3749,7 +3463,6 @@ fn task_detail_slides_out_when_closed(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("nav-all", cx));
     cx.update(|cx| view.update(cx, |v, _| v.motion = true));
     type Step<'a> = &'a dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App);
-    // 動いている間は次の描画が続けて来るので、待つ（run_until_parked）前に見る
     let act = |cx: &mut TestAppContext, f: Step| {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
@@ -3758,7 +3471,6 @@ fn task_detail_slides_out_when_closed(cx: &mut TestAppContext) {
         })
         .unwrap();
     };
-    // 開く動きも消える動きも画面の時計で進む
     let settle = |cx: &mut TestAppContext| {
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(300));
@@ -3789,7 +3501,6 @@ fn task_detail_slides_out_when_closed(cx: &mut TestAppContext) {
         act(cx, close);
         cx.update(|cx| assert!(view.read(cx).detail.is_none()));
         assert!(closing(cx));
-        // 閉じた詳細の「完了チケット」は、消えるまでの間も押せない
         act(cx, &|window, cx| window.click("ticket-open", cx));
         cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
         settle(cx);
@@ -3797,7 +3508,6 @@ fn task_detail_slides_out_when_closed(cx: &mut TestAppContext) {
         ui(cx, window, |window, cx| window.click("nav-all", cx));
     }
 
-    // 消えかけのときに別のタスクを開くと、開いたタスクだけが残る
     open_task(cx, &ids[0]);
     settle(cx);
     act(cx, &|window, cx| window.click("close-panel", cx));
@@ -3813,8 +3523,6 @@ fn task_detail_slides_out_when_closed(cx: &mut TestAppContext) {
     });
 }
 
-/// 動きを付けているときは、設定の上に重ねたダイアログは、閉じると薄くなってから消える。
-/// 消えるまでの間は上を覆い、下の設定は開いたまま。
 #[gpui_kit::test]
 fn sub_dialogs_fade_out(cx: &mut TestAppContext) {
     use malakt_mahoz::state::SubModal;
@@ -3835,7 +3543,6 @@ fn sub_dialogs_fade_out(cx: &mut TestAppContext) {
         .advance_clock(std::time::Duration::from_millis(250));
     ui(cx, window, |_, _| {});
 
-    // 描くのに時間がかかっても、閉じた直後の画面には消えかけのダイアログが出る
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.press("escape", cx);
@@ -3859,7 +3566,6 @@ fn sub_dialogs_fade_out(cx: &mut TestAppContext) {
     });
 }
 
-/// 画面で発行した完了チケットをコマンドで引き換えると、開いている画面に届く。
 #[gpui_kit::test]
 fn completion_ticket_issued_here_and_redeemed_by_command(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -3885,7 +3591,6 @@ fn completion_ticket_issued_here_and_redeemed_by_command(cx: &mut TestAppContext
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
     ui(cx, window, |window, cx| window.click("ticket-open", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Ticket(id.clone())));
-    // zcqb7stwさんの分として発行する
     ui(cx, window, |window, cx| {
         window.click(("ticket-who", 1usize), cx)
     });
@@ -3899,7 +3604,6 @@ fn completion_ticket_issued_here_and_redeemed_by_command(cx: &mut TestAppContext
             .secret
             .clone()
     });
-    // チケットの文字列は閉じると二度と出せないので、外側を押しても閉じない
     {
         let mut at = Point::default();
         ui(cx, window, |window, _| {
@@ -3914,11 +3618,9 @@ fn completion_ticket_issued_here_and_redeemed_by_command(cx: &mut TestAppContext
         assert!(view.read(cx).issued_ticket.is_some());
         assert_eq!(view.read(cx).modal, Modal::Ticket(id.clone()));
     });
-    // 閉じると、チケットの文字列は画面から消える
     ui(cx, window, |window, cx| window.click("dialog-close", cx));
     cx.update(|cx| assert!(view.read(cx).issued_ticket.is_none()));
 
-    // 別のプロセスとして引き換える
     let args: Vec<String> = ["redeem", &secret, "--message", "享受するこれは人類普"]
         .iter()
         .map(|a| (*a).to_owned())
@@ -3934,7 +3636,6 @@ fn completion_ticket_issued_here_and_redeemed_by_command(cx: &mut TestAppContext
     );
     assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
 
-    // 見張りが気づくのと同じことをする
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             assert!(db.changed_outside());
@@ -3960,8 +3661,6 @@ fn completion_ticket_issued_here_and_redeemed_by_command(cx: &mut TestAppContext
     assert_eq!(shown[0].body.as_ref(), "享受するこれは人類普");
 }
 
-/// 「自分」は最初からいて、担当者を足さなくても既定の担当に選べる。
-/// ワークスペースには、メニューからアイコンと色を付けられる。
 #[gpui_kit::test]
 fn self_is_always_there_and_workspaces_take_icons(cx: &mut TestAppContext) {
     start(cx);
@@ -3979,7 +3678,6 @@ fn self_is_always_there_and_workspaces_take_icons(cx: &mut TestAppContext) {
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(ws.clone()), cx)));
     cx.run_until_parked();
 
-    // 設定の担当者に、自分が出ている
     ui(cx, window, |window, cx| window.click("ws-settings", cx));
     ui(cx, window, |window, cx| {
         window.click(("def-as", 0usize), cx)
@@ -3990,7 +3688,6 @@ fn self_is_always_there_and_workspaces_take_icons(cx: &mut TestAppContext) {
     let saved = store(cx, |s| s.task_defaults(&ws).unwrap());
     assert_eq!(saved.assignee_ids, [me[0].id.clone()]);
 
-    // 行の「…」からアイコンを変える
     ui(cx, window, |window, cx| {
         window.click(("ws-more", 0usize), cx)
     });
@@ -4006,7 +3703,6 @@ fn self_is_always_there_and_workspaces_take_icons(cx: &mut TestAppContext) {
     let saved = store(cx, |s| s.workspace(&ws).unwrap());
     assert_eq!(saved.icon.as_deref(), Some("rocket"));
     assert_eq!(saved.color.as_deref(), Some("orange"));
-    // 色なしに戻しても、アイコンは残る
     ui(cx, window, |window, cx| {
         window.click(("ws-color", 0usize), cx)
     });
@@ -4015,20 +3711,17 @@ fn self_is_always_there_and_workspaces_take_icons(cx: &mut TestAppContext) {
     assert_eq!(saved.color, None);
 }
 
-/// 一覧の最後の追加行で、状態と優先度を選んでからタスクを足す。
 #[gpui_kit::test]
 fn quick_add_row_takes_status_and_priority(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1280., 800.));
     ui(cx, window, |window, cx| window.click("nav-all", cx));
 
-    // 優先度のメニューの 1 つ目は「高」
     ui(cx, window, |window, cx| window.click("quick-priority", cx));
     ui(cx, window, |window, cx| {
         window.press("down", cx);
         window.press("enter", cx);
     });
-    // 状態のメニューの 2 つ目は「進行中」
     ui(cx, window, |window, cx| window.click("quick-status", cx));
     ui(cx, window, |window, cx| {
         window.press("down", cx);
@@ -4050,7 +3743,6 @@ fn quick_add_row_takes_status_and_priority(cx: &mut TestAppContext) {
     assert_eq!(task.title, "選挙された国会");
     assert_eq!(task.priority, 1);
     assert_eq!(task.status, Status::InProcess);
-    // 足したあとも、選んだ値のまま次の 1 件を足せる
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.quick.priority, 1);
@@ -4058,7 +3750,6 @@ fn quick_add_row_takes_status_and_priority(cx: &mut TestAppContext) {
     });
 }
 
-/// 追加行の担当は、最初は自分。選び直した値は、足したあとも、ウィンドウを開き直しても残る。
 #[gpui_kit::test]
 fn quick_add_row_starts_with_me_and_remembers(cx: &mut TestAppContext) {
     start(cx);
@@ -4077,7 +3768,6 @@ fn quick_add_row_starts_with_me_and_remembers(cx: &mut TestAppContext) {
     });
     assert_eq!(all_tasks(cx)[0].assignee_ids, vec![me.clone()]);
 
-    // 担当のメニューの 1 つ目は自分。押すと外れる
     ui(cx, window, |window, cx| window.click("quick-assignee", cx));
     ui(cx, window, |window, cx| {
         window.press("down", cx);
@@ -4101,7 +3791,6 @@ fn quick_add_row_starts_with_me_and_remembers(cx: &mut TestAppContext) {
     assert!(task.assignee_ids.is_empty());
     assert_eq!(task.status, Status::InProcess);
 
-    // 開き直したウィンドウでも、選んだ値で始まる
     let (again, view) = open(cx, win(1280., 800.));
     ui(cx, again, |window, cx| window.click("nav-all", cx));
     cx.update(|cx| {
@@ -4111,7 +3800,6 @@ fn quick_add_row_starts_with_me_and_remembers(cx: &mut TestAppContext) {
     });
 }
 
-/// 詳細のタイトルは、押すとその場で書き直せる。Enter で保存し、Esc で元に戻る。
 #[gpui_kit::test]
 fn title_is_edited_in_place(cx: &mut TestAppContext) {
     start(cx);
@@ -4133,7 +3821,6 @@ fn title_is_edited_in_place(cx: &mut TestAppContext) {
     assert_eq!(all_tasks(cx)[0].title, "久の平和を成果");
     assert!(cx.update(|cx| view.read(cx).editing.is_none()));
 
-    // Esc は書きかけを捨てて、読むときの表示に戻す
     ui(cx, window, |window, cx| window.click("detail-title", cx));
     ui(cx, window, |window, cx| {
         window.input("も", cx);
@@ -4143,8 +3830,6 @@ fn title_is_edited_in_place(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| view.read(cx).editing.is_none()));
 }
 
-/// 詳細のラベルは、名前と × のチップで出る。外すのは × だけで、名前を押しても外れない。
-/// 外したものは元に戻せる。
 #[gpui_kit::test]
 fn categories_are_removed_only_by_their_x(cx: &mut TestAppContext) {
     start(cx);
@@ -4166,11 +3851,9 @@ fn categories_are_removed_only_by_their_x(cx: &mut TestAppContext) {
     }
     assert_eq!(categories(cx), ["PR", "会場"]);
 
-    // 名前を押しても外れない
     ui(cx, window, |window, cx| window.click(("p-cat", 0usize), cx));
     assert_eq!(categories(cx), ["PR", "会場"]);
 
-    // × で、そのラベルだけ外れる
     ui(cx, window, |window, cx| {
         window.click(("p-cat-remove", 0usize), cx)
     });
@@ -4184,8 +3867,6 @@ fn categories_are_removed_only_by_their_x(cx: &mut TestAppContext) {
     assert_eq!(categories(cx), ["PR", "会場"]);
 }
 
-/// タイトルの下に URL をいくつも付けられる。その場の欄に書いて Enter で足し、✕ で外す。
-/// URL でないものは足さずにエラーを出し、Esc で書きかけを捨てる。
 #[gpui_kit::test]
 fn urls_are_added_and_removed_under_the_title(cx: &mut TestAppContext) {
     start(cx);
@@ -4199,7 +3880,6 @@ fn urls_are_added_and_removed_under_the_title(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
     let urls = |cx: &mut TestAppContext| all_tasks(cx)[0].urls.clone();
 
-    // 貼った文の空白・改行で区切って、まとめて足せる。https:// は省いてよい
     ui(cx, window, |window, cx| window.click("url-add", cx));
     ui(cx, window, |window, cx| {
         window.input(
@@ -4220,7 +3900,6 @@ fn urls_are_added_and_removed_under_the_title(cx: &mut TestAppContext) {
         assert!(window.find(("task-url", 1usize)).visible());
     });
 
-    // URL でないものは足さない。欄は開いたまま
     ui(cx, window, |window, cx| window.click("url-add", cx));
     ui(cx, window, |window, cx| {
         window.input("メモ", cx);
@@ -4232,12 +3911,10 @@ fn urls_are_added_and_removed_under_the_title(cx: &mut TestAppContext) {
         assert!(view.error.as_ref().is_some_and(|e| e.contains("「メモ」")));
         assert_eq!(view.editing, Some(malakt_mahoz::state::Editing::Url));
     });
-    // Esc は書きかけを捨てる
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert!(cx.update(|cx| view.read(cx).editing.is_none()));
     assert_eq!(urls(cx).len(), 2);
 
-    // ✕ で外す。外したものは元に戻せる
     ui(cx, window, |window, cx| {
         window.click(("task-url-remove", 0usize), cx)
     });
@@ -4248,15 +3925,11 @@ fn urls_are_added_and_removed_under_the_title(cx: &mut TestAppContext) {
     assert_eq!(urls(cx).len(), 2);
 }
 
-/// 詳細の開始日と期限は、値を押すとその場に開くカレンダーで決める。日付の欄は「明日」「11/27 14時」の
-/// ような書き方も読み、Enter で保存して閉じる。カレンダーの日やチップは押すとすぐ保存し、開いたまま
-/// 続けて選べる。選んでいる日をもう 1 度押すと閉じる。書きかけは外を押したときにも保存する。
 #[gpui_kit::test]
 fn due_picker_takes_days_times_and_spellings(cx: &mut TestAppContext) {
     use chrono::{Datelike, NaiveDate};
     use malakt_core::view::{add_days, today};
     start(cx);
-    // 詳細を開いたまま一覧の期限のセルも押すので、詳細を一覧の右のカラムにする「一覧と詳細」で確かめる
     cx.update(|cx| malakt_mahoz::theme::set_overlay(false, cx).unwrap());
     let (window, view) = open(cx, wide());
     ui(cx, window, |window, cx| {
@@ -4301,25 +3974,21 @@ fn due_picker_takes_days_times_and_spellings(cx: &mut TestAppContext) {
         format!("{}/{}/{}", d.year(), d.month(), d.day())
     };
 
-    // 値を押すと開き、日付の欄に「明日」と書いて Enter で保存して閉じる
     click(cx, "due-value");
     assert!(open_now(cx));
     type_in(cx, "pick-date-input", "明日");
     assert_eq!(due(cx), Some(tomorrow.clone()));
     assert!(!open_now(cx));
 
-    // 時刻の欄に書くと、日付はそのままで時刻が付く
     click(cx, "due-value");
     assert_eq!(shown(cx), (slash(&tomorrow), String::new()));
     type_in(cx, "pick-time-input", "14時");
     assert_eq!(due(cx), Some(format!("{tomorrow} 14:00")));
 
-    // 日付の欄に時刻まで書くと、両方が変わる
     click(cx, "due-value");
     type_in(cx, "pick-date-input", "2027/1/5 午後3時半");
     assert_eq!(due(cx).as_deref(), Some("2027-01-05 15:30"));
 
-    // 読めない書き方では保存せず、開いたまま。Esc で書きかけを捨てて閉じる
     click(cx, "due-value");
     type_in(cx, "pick-time-input", "25時");
     assert!(open_now(cx));
@@ -4328,7 +3997,6 @@ fn due_picker_takes_days_times_and_spellings(cx: &mut TestAppContext) {
     assert!(!open_now(cx));
     assert_eq!(due(cx).as_deref(), Some("2027-01-05 15:30"));
 
-    // チップは押すとすぐ保存し、開いたまま続けて選べる。日付のチップは時刻を残す
     click(cx, "due-value");
     chip(cx, "time-chip", 4);
     assert_eq!(due(cx).as_deref(), Some("2027-01-05"));
@@ -4338,11 +4006,9 @@ fn due_picker_takes_days_times_and_spellings(cx: &mut TestAppContext) {
     assert_eq!(due(cx), Some(format!("{tomorrow} 09:00")));
     assert!(open_now(cx));
     assert_eq!(shown(cx), (slash(&tomorrow), "09:00".to_owned()));
-    // 選んでいる日をもう 1 度押すと閉じる
     chip(cx, "date-chip", 1);
     assert!(!open_now(cx));
 
-    // 次の月を出して、カレンダーの日を押す
     click(cx, "due-value");
     click(cx, "date-next");
     let (year, month) = cx.update(|cx| view.read(cx).date_pick.as_ref().unwrap().month);
@@ -4352,7 +4018,6 @@ fn due_picker_takes_days_times_and_spellings(cx: &mut TestAppContext) {
     });
     assert_eq!(due(cx), Some(format!("{} 09:00", first.format("%Y-%m-%d"))));
 
-    // キーでも日を選べる（→ で次の日、Enter で選ぶ）
     ui(cx, window, |window, cx| {
         window.press("right", cx);
         window.press("enter", cx);
@@ -4363,17 +4028,14 @@ fn due_picker_takes_days_times_and_spellings(cx: &mut TestAppContext) {
         Some(format!("{} 09:00", second.format("%Y-%m-%d")))
     );
 
-    // 「クリア」で期限をなくして閉じる
     click(cx, "date-clear");
     assert_eq!(due(cx), None);
     assert!(!open_now(cx));
 
-    // 開始日も同じ書き方を読む
     click(cx, "start-value");
     type_in(cx, "pick-date-input", "20270104 10時");
     assert_eq!(start(cx).as_deref(), Some("2027-01-04 10:00"));
 
-    // 書きかけのまま外（一覧の行）を押すと、書いたものを保存して閉じる
     click(cx, "start-value");
     chip(cx, "date-chip", 1);
     assert_eq!(start(cx), Some(format!("{tomorrow} 10:00")));
@@ -4387,7 +4049,6 @@ fn due_picker_takes_days_times_and_spellings(cx: &mut TestAppContext) {
     assert_eq!(start(cx), Some(format!("{tomorrow} 17:00")));
     assert!(!open_now(cx));
 
-    // 開始と期限が同じ日なら、一覧では時間帯で出る
     click(cx, "due-value");
     type_in(cx, "pick-date-input", "明日 18時");
     let day = malakt_core::view::format_date(&tomorrow, &today());
@@ -4403,14 +4064,12 @@ fn due_picker_takes_days_times_and_spellings(cx: &mut TestAppContext) {
         );
     });
 
-    // 一覧の期限のセルからも開き、選ぶとすぐ保存する
     ui(cx, window, |window, cx| window.click(("due", 0usize), cx));
     assert!(open_now(cx));
     chip(cx, "date-chip", 0);
     assert_eq!(due(cx), Some(format!("{} 18:00", today())));
 }
 
-/// 上のバーの配色のボタンで、画面の色がその場で変わり、選択が保存される。
 #[gpui_kit::test]
 fn theme_buttons_switch_the_colors(cx: &mut TestAppContext) {
     use gpui_kit::component::{ActiveTheme, Theme};
@@ -4432,14 +4091,12 @@ fn theme_buttons_switch_the_colors(cx: &mut TestAppContext) {
     assert_ne!(dark_bg, light_bg);
     assert_eq!(saved(cx).as_deref(), Some("light"));
 
-    // 行き来しても毎回変わる
     ui(cx, window, |window, cx| window.click(("theme", 1usize), cx));
     assert_eq!(look(cx), (true, dark_bg));
     ui(cx, window, |window, cx| window.click(("theme", 2usize), cx));
     assert_eq!(saved(cx).as_deref(), Some("system"));
 }
 
-/// 設定の「フォントとカラー」で、書体と色がその場で変わり、保存される。開き直しても残り、標準に戻せる。
 #[gpui_kit::test]
 fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
     use gpui_kit::component::{ActiveTheme, Theme};
@@ -4452,7 +4109,6 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
     let stock = cx.update(|cx| (cx.theme().primary, cx.theme().background));
     assert_eq!(font(cx), "LINE Seed JP");
 
-    // 設定のダイアログの上に、書体の一覧が重なって開く
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_appearance(window, cx))
     });
@@ -4466,7 +4122,6 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| {
             assert_eq!(v.sub_modal, Some(SubModal::Font));
             assert_eq!(v.fonts[0], "LINE Seed JP");
-            // この PC に入っている書体の代わり
             v.fonts = ["LINE Seed JP", "Noto Sans", "Noto Serif"]
                 .map(String::from)
                 .to_vec();
@@ -4474,7 +4129,6 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
         })
     });
     let chain = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).font_list(false, cx));
-    // 検索の言葉を入れ直す
     let search = |cx: &mut TestAppContext, text: &str| {
         ui(cx, window, |window, cx| {
             let input = view.read(cx).inputs.font_search.clone();
@@ -4483,7 +4137,6 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
         })
     };
 
-    // 検索で絞って押すと、優先順の末尾に足される
     search(cx, "serif");
     ui(cx, window, |window, cx| {
         assert!(window.try_find(("font", 1usize)).is_none());
@@ -4494,13 +4147,11 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
         saved(cx, "font.families").as_deref(),
         Some(r#"["LINE Seed JP","Noto Serif"]"#)
     );
-    // 先頭が主の書体
     assert_eq!(font(cx), "LINE Seed JP");
     search(cx, "sans");
     ui(cx, window, |window, cx| window.click(("font", 0usize), cx));
     assert_eq!(chain(cx), ["LINE Seed JP", "Noto Serif", "Noto Sans"]);
 
-    // 行をドラッグして並べ替える。少し動かしただけでは動かない
     let center = |cx: &mut TestAppContext, ix: usize| {
         let mut at = Point::default();
         ui(cx, window, |window, _| {
@@ -4529,7 +4180,6 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
     assert_eq!(font(cx), "Noto Sans");
     cx.update(|cx| assert!(view.read(cx).font_drag.is_none()));
 
-    // × で外す。入っている書体を一覧で押しても外れる。最後の 1 つは外せない
     ui(cx, window, |window, cx| {
         window.click(("font-remove", 0usize), cx)
     });
@@ -4553,7 +4203,6 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
         Some(r#"["Noto Serif"]"#)
     );
 
-    // Esc は重ねたほうだけを閉じ、もう一度で設定を閉じる
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert!(cx.update(|cx| {
         let v = view.read(cx);
@@ -4562,7 +4211,6 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert!(cx.update(|cx| view.read(cx).modal == Modal::None));
 
-    // 色を選ぶと、ライトとダークの両方に使われる
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_appearance(window, cx))
     });
@@ -4573,7 +4221,6 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
     });
     let pick = |cx: &mut TestAppContext, slot: usize, hex: &str| {
         let color = Color::parse(hex).unwrap();
-        // 色の見本を押すと、色を選ぶところが開く
         ui(cx, window, |window, cx| {
             window.click(("color-open", slot), cx)
         });
@@ -4607,10 +4254,8 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
     });
     let dark = cx.update(|cx| (cx.theme().primary, cx.theme().background));
     assert_eq!(hex(dark.1), "#002b36");
-    // 暗い地では、同じ青を見える明るさまで上げて使う
     assert_ne!(dark.0, light.0);
 
-    // 起動し直しても残る
     cx.update(|cx| {
         Theme::global_mut(cx).font_family = "x".into();
         theme::init(cx);
@@ -4618,7 +4263,6 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
     assert_eq!(font(cx), "Noto Serif");
     assert_eq!(hex(cx.update(|cx| cx.theme().background)), "#002b36");
 
-    // 標準に戻すボタンで、同梱の書体と色に戻る
     for id in ["font-reset", "accent-reset", "light-reset", "dark-reset"] {
         ui(cx, window, |window, cx| window.click(id, cx));
     }
@@ -4645,7 +4289,6 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
     );
 }
 
-/// 等幅フォントの優先順は、標準が配色の等幅の書体と同梱の Nerd Font。足すと保存され、標準に戻せる。
 #[gpui_kit::test]
 fn mono_fonts_are_chosen_in_settings(cx: &mut TestAppContext) {
     use gpui_kit::component::ActiveTheme;
@@ -4656,7 +4299,6 @@ fn mono_fonts_are_chosen_in_settings(cx: &mut TestAppContext) {
     let saved = |cx: &mut TestAppContext| store(cx, |s| s.setting("font.mono").unwrap());
     let stock = cx.update(|cx| cx.theme().mono_font_family.to_string());
     let chain = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).font_list(true, cx));
-    // 検索の言葉を入れ直す
     let search = |cx: &mut TestAppContext, text: &str| {
         ui(cx, window, |window, cx| {
             let input = view.read(cx).inputs.font_search.clone();
@@ -4697,12 +4339,10 @@ fn mono_fonts_are_chosen_in_settings(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click(("font", 0usize), cx));
     assert_eq!(chain(cx), [stock.as_str(), SYMBOL_FONT, "Sarasa Mono SC"]);
     assert!(saved(cx).is_some());
-    // 画面のフォントは変わらない
     assert_eq!(
         cx.update(|cx| view.read(cx).font_list(false, cx)),
         ["LINE Seed JP"]
     );
-    // 外して標準と同じ並びに戻ると、何も選んでいない形になる
     ui(cx, window, |window, cx| {
         window.click(("font-remove", 2usize), cx)
     });
@@ -4725,7 +4365,6 @@ fn mono_fonts_are_chosen_in_settings(cx: &mut TestAppContext) {
     );
 }
 
-/// 前の形（書体 1 つだけ）の設定は、1 つだけの優先順として読み、変えたら新しい形で書く。
 #[gpui_kit::test]
 fn the_old_single_font_setting_is_read_as_a_list(cx: &mut TestAppContext) {
     use gpui_kit::component::ActiveTheme;
@@ -4754,7 +4393,6 @@ fn the_old_single_font_setting_is_read_as_a_list(cx: &mut TestAppContext) {
     );
 }
 
-/// 設定の「カスタマイズ」で、背景の画像・透明度・ぼかし・カード表示を変えられ、開き直しても残る。
 #[gpui_kit::test]
 fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
     use gpui_kit::component::ActiveTheme;
@@ -4776,7 +4414,6 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
     });
     assert!(cx.update(|cx| theme::backdrop(cx).is_none()));
 
-    // 背景の画像の一覧は、設定の上に重なって開く。選ぶと、その画像に合う色になる
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_appearance(window, cx))
     });
@@ -4786,7 +4423,6 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
         })
     });
     ui(cx, window, |window, cx| {
-        // 画像を出していないときは、透明度とぼかしは出ない
         assert!(window.try_find("clear-slider").is_none());
         window.click("scene-open", cx)
     });
@@ -4804,7 +4440,6 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
         v.sub_modal.is_none() && v.modal == Modal::Appearance
     }));
 
-    // 透明度とぼかしは、押したところの値になる
     let alpha = |cx: &mut TestAppContext| cx.update(|cx| theme::backdrop(cx).unwrap().alpha);
     let before = alpha(cx);
     ui(cx, window, |window, cx| {
@@ -4821,7 +4456,6 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("blur-slider", cx));
     assert_eq!(saved(cx, "scene.blur").as_deref(), Some("50"));
 
-    // 自分で選んだ色は、画像に合う色より優先する
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.set_color(theme::Slot::Accent, Color::parse("#b3344f"), window, cx)
@@ -4836,13 +4470,11 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("accent-reset", cx));
     assert_eq!(primary(cx), "#1f6fd0");
 
-    // カードとパネルの行は「表示」にある
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Display, window, cx)
         })
     });
-    // カードで表示にすると、広い画面でも表の見出しがなくなる
     ui(cx, window, |window, cx| {
         assert!(window.try_find(("col-head", 0usize)).is_some());
         window.click("cards-switch", cx)
@@ -4852,14 +4484,12 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
         assert!(window.try_find(("col-head", 0usize)).is_none())
     });
 
-    // パネルを浮かせても、設定のスイッチと一覧の場所は変わらない（カードは中身の後ろに敷くだけ）
     let place = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, _| {
             ["cards-switch", "float-switch", "nav-home"].map(|id| window.find(id).bounds())
         })
         .unwrap()
     };
-    // 上のバーのボタンは、どれも同じ高さに並ぶ（縦の中央にそろう）
     let bar_centers = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, _| {
             [
@@ -4881,14 +4511,12 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
     assert_eq!(saved(cx, "panels.float").as_deref(), Some("1"));
     assert!(cx.update(|cx| theme::floating(cx)));
     assert_eq!(place(cx), flat);
-    // 浮かせると、バーの中身はカードの内側に収まる。そこでも同じ高さに並ぶ
     let centers = bar_centers(cx);
     assert!(centers.iter().all(|y| *y == centers[0]), "{centers:?}");
     ui(cx, window, |window, cx| window.click("float-switch", cx));
     assert_eq!(saved(cx, "panels.float"), None);
     ui(cx, window, |window, cx| window.click("float-switch", cx));
 
-    // 起動し直しても残る。ダークでは夜の絵に変わる
     let day = cx.update(|cx| theme::backdrop(cx).unwrap().image.id);
     cx.update(theme::init);
     assert!(cx.update(|cx| theme::backdrop(cx).is_some()));
@@ -4897,7 +4525,6 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
     });
     assert_ne!(cx.update(|cx| theme::backdrop(cx).unwrap().image.id), day);
 
-    // 自分の画像。読めない画像は、前のままにして理由を出す
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("ない.png");
     let broken = dir.path().join("し人間.png");
@@ -4924,13 +4551,11 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| view.read(cx).error.is_none()));
     assert_eq!(cx.update(|cx| theme::scene(cx)), Scene::File(own.clone()));
     assert_eq!(cx.update(|cx| theme::scene(cx).label()), "海.png");
-    // 画像がなくなっていたら、次の起動では画像なしで始めて、理由を知らせる
     std::fs::remove_file(&own).unwrap();
     cx.update(theme::init);
     assert!(cx.update(|cx| theme::backdrop(cx).is_none()));
     assert!(cx.update(theme::take_failure).unwrap().contains("海.png"));
 
-    // 標準に戻すと、画像も、画像に合わせた色もなくなる
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Backdrop, window, cx)
@@ -4945,8 +4570,6 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
     assert_eq!(primary(cx), "#86600f");
 }
 
-/// 「カスタマイズ」のいちばん上でテーマを選ぶと、画像・色・カードがまとめて変わる。
-/// 今の見た目は自分のテーマとして保存でき、名前を変えられ、消せる。
 #[gpui_kit::test]
 fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
     use gpui_kit::component::ActiveTheme;
@@ -4964,7 +4587,6 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_appearance(window, cx))
     });
-    // 開くとテーマの見出しが上に見えている。下の見出しは、左で押すとそこまでスクロールする
     ui(cx, window, |window, cx| {
         assert!(window.find(("preset", 0usize)).visible());
         assert!(!window.find("font-open").visible());
@@ -4980,7 +4602,6 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
         })
     });
 
-    // ダークフォレスト: 森の画像、ダーク、浮かせたパネル
     ui(cx, window, |window, cx| {
         window.click(("preset", 2usize), cx)
     });
@@ -4992,7 +4613,6 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| (theme::backdrop(cx).unwrap().alpha - 0.55).abs() < 0.001));
     assert!(cx.update(|cx| Preset::recommended()[2].same_look(&theme::current("", cx))));
 
-    // 色だけのテーマ（さくら）は、画像を外して色を変える
     let sakura = stock.iter().position(|n| n == "さくら").unwrap();
     ui(cx, window, |window, cx| {
         window.click(("preset", sakura), cx)
@@ -5004,7 +4624,6 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
     assert_eq!(hex(cx.update(|cx| cx.theme().background)), "#fdf1f5");
     assert_eq!(hex(cx.update(|cx| cx.theme().primary)), "#c2477a");
 
-    // 少し変えてから保存すると、「マイテーマ 1」ができて、そのまま名前を書ける
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.set_cards(true, cx));
         window.click("preset-save", cx)
@@ -5022,7 +4641,6 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
     assert!(own[0].cards && own[0].mode == Some(Choice::Light));
     assert_eq!(own[0].look.accent, Color::parse("#c2477a"));
 
-    // 標準に戻してから自分のテーマを選ぶと、保存したときの見た目に戻る
     ui(cx, window, |window, cx| {
         window.click(("preset", 0usize), cx)
     });
@@ -5035,7 +4653,6 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
     assert_eq!(saved(cx, "list.cards").as_deref(), Some("1"));
     assert_eq!(hex(cx.update(|cx| cx.theme().background)), "#fdf1f5");
 
-    // 名前を押すと書き直せる。Esc は書きかけだけを捨てて、ダイアログは開いたまま
     ui(cx, window, |window, cx| {
         window.click(("own-preset-name", 0usize), cx)
     });
@@ -5050,14 +4667,12 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
         "うにするこ"
     );
 
-    // 開き直しても残る
     ui(cx, window, |window, cx| window.press("escape", cx));
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_appearance(window, cx))
     });
     assert_eq!(cx.update(|cx| view.read(cx).own_presets.len()), 1);
 
-    // 画像がなくなったテーマは使えない。前の見た目のまま、理由が出る
     let gone = Preset {
         name: "海".into(),
         scene: Scene::File("/ない/海.png".into()),
@@ -5073,7 +4688,6 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
     );
     assert_eq!(saved(cx, "scene"), None);
 
-    // 消しても、今の見た目は変わらない
     ui(cx, window, |window, cx| {
         window.click(("own-preset-delete", 0usize), cx)
     });
@@ -5082,7 +4696,6 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
     assert_eq!(hex(cx.update(|cx| cx.theme().background)), "#fdf1f5");
 }
 
-/// 「カスタマイズ」でレイアウトを選ぶと、詳細の出し方・一覧の形・パネルの形・AI bot の並びが変わる。
 #[gpui_kit::test]
 fn layouts_are_chosen_in_settings(cx: &mut TestAppContext) {
     use malakt_mahoz::theme::{self, Layout};
@@ -5105,7 +4718,6 @@ fn layouts_are_chosen_in_settings(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_panel(&task, window, cx))
     });
-    // 最初は、詳細が一覧の上に重なり、一覧の幅は変わらない
     assert_eq!(list(cx), full);
     assert!(cx.update(|cx| Layout::PATTERNS[0].shown(false, cx)));
     assert_eq!(Layout::PATTERNS[0].name, "重ねる詳細");
@@ -5113,7 +4725,6 @@ fn layouts_are_chosen_in_settings(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_appearance(window, cx))
     });
-    // テーマとレイアウトは、見た目のページの見出しで行き来する
     let section = |cx: &mut TestAppContext, ix: usize| {
         use malakt_mahoz::state::CustomizeSection as Section;
         let section = [Section::Theme, Section::Layout][ix];
@@ -5135,12 +4746,10 @@ fn layouts_are_chosen_in_settings(cx: &mut TestAppContext) {
         );
     };
 
-    // 一覧と詳細: 詳細が一覧の右のカラムで、一覧はその分せまくなる
     choose(cx, "一覧と詳細");
     assert_eq!(saved(cx, "panel.overlay").as_deref(), Some("0"));
     let beside = list(cx);
     assert!(beside < full);
-    // テーマを選んでも、詳細の出し方は変わらない
     section(cx, 0);
     ui(cx, window, |window, cx| {
         window.click(("preset", 1usize), cx)
@@ -5150,12 +4759,10 @@ fn layouts_are_chosen_in_settings(cx: &mut TestAppContext) {
         window.click(("preset", 0usize), cx)
     });
 
-    // 重ねる詳細: 一覧は全幅のままで、詳細がその上に乗る
     choose(cx, "重ねる詳細");
     assert_eq!(saved(cx, "panel.overlay"), None);
     assert_eq!(list(cx), full);
 
-    // カードと浮いたパネルも、詳細は重ねて一覧の幅を変えない
     choose(cx, "カード");
     assert_eq!(saved(cx, "panel.overlay"), None);
     assert_eq!(saved(cx, "list.cards").as_deref(), Some("1"));
@@ -5166,24 +4773,20 @@ fn layouts_are_chosen_in_settings(cx: &mut TestAppContext) {
     assert_eq!(saved(cx, "panels.float").as_deref(), Some("1"));
     assert_eq!(list(cx), full);
 
-    // 3 カラムは AI bot も右に並べ、「一覧と詳細」はチャットを閉じる
     choose(cx, "3 カラム");
     assert_eq!(saved(cx, "panels.float"), None);
     assert_eq!(saved(cx, "panel.overlay").as_deref(), Some("0"));
     assert!(cx.update(|cx| view.read(cx).ai_docked(cx)));
-    // チャットを開いても、Esc は「カスタマイズ」を閉じる
     assert!(cx.update(|cx| view.read(cx).modal == Modal::Appearance));
     choose(cx, "一覧と詳細");
     assert!(!cx.update(|cx| view.read(cx).ai_docked(cx)));
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert!(cx.update(|cx| view.read(cx).modal == Modal::None));
 
-    // 起動し直しても残る
     cx.update(|cx| theme::apply_layout(&Layout::PATTERNS[1], cx).unwrap());
     cx.update(theme::init);
     assert_eq!(saved(cx, "panel.overlay").as_deref(), Some("0"));
     assert!(!cx.update(|cx| theme::overlay(cx)));
-    // 前の版で「重ねる詳細」を選んで保存した値も、重ねるとして読む
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             db.store.set_setting("panel.overlay", Some("1")).unwrap()
@@ -5192,8 +4795,6 @@ fn layouts_are_chosen_in_settings(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| theme::overlay(cx)));
 }
 
-/// 「設定」は開くとすぐ設定を検索でき、合う設定だけがページごとに出る。当たらなかったページは
-/// 左で薄くなる。左のページを押すと検索をやめてそのページを出し、Esc で閉じる。
 #[gpui_kit::test]
 fn customize_settings_are_searched(cx: &mut TestAppContext) {
     use malakt_mahoz::state::CustomizeSection;
@@ -5205,21 +4806,17 @@ fn customize_settings_are_searched(cx: &mut TestAppContext) {
     });
     let page = |window: &gpui_kit::Window, page: Page| window.try_find(page_nav(page)).is_some();
     ui(cx, window, |window, _| {
-        // 左にはページがすべて並ぶ
         assert!(Page::ALL.iter().all(|p| page(window, *p)));
     });
 
-    // 書いた言葉に合う設定だけが出る。補足の言葉でも当たる
     ui(cx, window, |window, cx| window.input("行の間隔", cx));
     ui(cx, window, |window, _| {
         assert!(window.try_find(("density", 0usize)).is_some());
         assert!(window.try_find(("feel", 0usize)).is_none());
         assert!(window.try_find(("preset", 0usize)).is_none());
-        // 検索している間も、ページは並んだまま（当たらなかったものは薄く出る）
         assert!(Page::ALL.iter().all(|p| page(window, *p)));
     });
 
-    // いくつもの見出しに合うときは、見出しごとに並ぶ
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.inputs
@@ -5230,12 +4827,10 @@ fn customize_settings_are_searched(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.try_find("cards-switch").is_some());
         assert!(window.try_find("float-switch").is_some());
-        // 「カード」というレイアウトがある
         assert!(window.try_find(("layout", 0usize)).is_some());
         assert!(window.try_find("font-open").is_none());
     });
 
-    // 何にも合わなければ、そう出る
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.inputs
@@ -5248,7 +4843,6 @@ fn customize_settings_are_searched(cx: &mut TestAppContext) {
         assert!(window.try_find("preset-save").is_none());
     });
 
-    // ページを押すと、検索をやめてそのページだけを出す
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.inputs
@@ -5272,13 +4866,11 @@ fn customize_settings_are_searched(cx: &mut TestAppContext) {
         assert!(Page::ALL.iter().all(|p| page(window, *p)));
     });
 
-    // 検索欄に書いている途中でも、Esc で閉じる
     ui(cx, window, |window, cx| window.input("色", cx));
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert!(cx.update(|cx| view.read(cx).modal == Modal::None));
 }
 
-/// 1920 幅の画面でも、3 カラムにすると一覧・詳細・AI bot の 3 つが並ぶ。
 #[gpui_kit::test]
 fn three_columns_fit_a_1920_wide_screen(cx: &mut TestAppContext) {
     use malakt_mahoz::state::PANEL_MIN;
@@ -5292,7 +4884,6 @@ fn three_columns_fit_a_1920_wide_screen(cx: &mut TestAppContext) {
         })
     });
     let scale = malakt_mahoz::UI_SCALE;
-    // 実際の画面の 1920×1080
     let (window, view) = open(cx, size(px(1920.), px(1080.)));
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::All, cx)));
     ui(cx, window, |window, cx| {
@@ -5311,18 +4902,14 @@ fn three_columns_fit_a_1920_wide_screen(cx: &mut TestAppContext) {
         let list = window.find(("title", 0usize)).bounds();
         let detail = window.find("detail-panel").bounds();
         let chat = window.find("ai-input").bounds();
-        // 左から、一覧・詳細・チャットの順に、重ならずに並ぶ
         assert!(list.right() <= detail.left(), "{list:?} {detail:?}");
         assert!(detail.right() <= chat.left(), "{detail:?} {chat:?}");
         assert!(chat.right() <= px(1920.));
         assert!(detail.size.width + px(1.) >= px(PANEL_MIN * scale));
     });
-    // 一覧には、タイトルを読める幅が残る
     assert!(cx.update(|cx| view.read(cx).list_width) >= 400.);
 }
 
-/// 密度を変えると一覧の行の高さが変わる。エディタ風のテーマは行を詰め、
-/// この PC に等幅の書体があればそれを使い、なければ標準の書体のままにする。
 #[gpui_kit::test]
 fn density_and_editor_themes(cx: &mut TestAppContext) {
     use malakt_mahoz::theme::{self, Density, Preset};
@@ -5336,7 +4923,6 @@ fn density_and_editor_themes(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     let saved = |cx: &mut TestAppContext, key: &str| store(cx, |s| s.setting(key).unwrap());
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::All, cx)));
-    // 表の 1 行の高さ
     let row = |cx: &mut TestAppContext| {
         ui(cx, window, |_, _| ());
         cx.update(|cx| view.read(cx).row_sizes[0].1)
@@ -5367,13 +4953,11 @@ fn density_and_editor_themes(cx: &mut TestAppContext) {
     });
     assert_eq!(saved(cx, "density"), None);
     assert_eq!(row(cx), standard);
-    // 起動し直しても残る
     cx.update(|cx| theme::set_density(Density::Compact, cx).unwrap());
     assert_eq!(cx.update(|cx| theme::density(cx)), Density::Compact);
     assert_eq!(row(cx), compact);
     cx.update(|cx| theme::set_density(Density::Standard, cx).unwrap());
 
-    // エディタ風: 等幅の書体が入っていれば、それを使って行を詰める
     let editor = Preset::recommended()
         .iter()
         .position(|p| p.name == "エディタ風")
@@ -5383,7 +4967,6 @@ fn density_and_editor_themes(cx: &mut TestAppContext) {
         ui(cx, window, |window, cx| {
             view.update(cx, |v, cx| {
                 v.open_appearance(window, cx);
-                // この PC に入っている書体の代わり
                 v.fonts = fonts;
                 cx.notify();
             })
@@ -5394,7 +4977,6 @@ fn density_and_editor_themes(cx: &mut TestAppContext) {
     };
     pick(cx, &["LINE Seed JP", "Menlo", "Consolas"]);
     assert_eq!(saved(cx, "density").as_deref(), Some("compact"));
-    // 候補の並びで先にあるものを使う
     assert_eq!(
         saved(cx, "font.families").as_deref(),
         Some(r#"["Consolas"]"#)
@@ -5402,12 +4984,10 @@ fn density_and_editor_themes(cx: &mut TestAppContext) {
     assert_eq!(saved(cx, "theme").as_deref(), Some("dark"));
     assert_eq!(row(cx), compact);
 
-    // 等幅の書体がなければ、標準の書体のまま
     pick(cx, &["LINE Seed JP", "Noto Serif"]);
     assert_eq!(saved(cx, "font.families"), None);
     assert_eq!(saved(cx, "density").as_deref(), Some("compact"));
 
-    // 標準のテーマに戻すと、密度も書体も戻る
     ui(cx, window, |window, cx| {
         window.click(("preset", 0usize), cx)
     });
@@ -5415,7 +4995,6 @@ fn density_and_editor_themes(cx: &mut TestAppContext) {
     assert_eq!(row(cx), standard);
 }
 
-/// 乗せたとき・押したときの描き方（ホバー）は「カスタマイズ」の詳細で選べ、テーマにも含まれる。
 #[gpui_kit::test]
 fn hover_feel_follows_the_theme(cx: &mut TestAppContext) {
     use malakt_mahoz::theme::{self, Feel, Preset};
@@ -5428,7 +5007,6 @@ fn hover_feel_follows_the_theme(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_appearance(window, cx))
     });
-    // テーマを選ぶと、そのテーマの描き方になる
     let presets = Preset::recommended();
     let pick = |cx: &mut TestAppContext, name: &str| {
         let ix = presets.iter().position(|p| p.name == name).unwrap();
@@ -5445,7 +5023,6 @@ fn hover_feel_follows_the_theme(cx: &mut TestAppContext) {
     assert_eq!(feel(cx), Feel::Standard);
     assert_eq!(saved(cx), None);
 
-    // 「表示」の「ホバー」でも選べる
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Display, window, cx)
@@ -5460,13 +5037,11 @@ fn hover_feel_follows_the_theme(cx: &mut TestAppContext) {
     assert_eq!(saved(cx), None);
     assert_eq!(feel(cx), Feel::Standard);
 
-    // 自分のテーマにも入る
     cx.update(|cx| theme::set_feel(Feel::Glass, cx).unwrap());
     assert_eq!(cx.update(|cx| theme::current("x", cx)).feel, Feel::Glass);
     cx.update(|cx| theme::set_feel(Feel::Standard, cx).unwrap());
 }
 
-/// アイコンは検索して選べる。日本語でも探せ、見つからなければその旨が出る。
 #[gpui_kit::test]
 fn workspace_icon_is_found_by_search(cx: &mut TestAppContext) {
     start(cx);
@@ -5478,7 +5053,6 @@ fn workspace_icon_is_found_by_search(cx: &mut TestAppContext) {
         })
     });
     let (window, view) = open(cx, wide());
-    // 開いているワークスペースの行には「…」が出ている
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(ws.clone()), cx)));
     ui(cx, window, |window, cx| {
         window.click(("ws-more", 0usize), cx)
@@ -5487,7 +5061,6 @@ fn workspace_icon_is_found_by_search(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.press("enter", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::WorkspaceIcon(ws.clone())));
 
-    // 同梱の 48 個にない「飛行機の離陸」を名前で探して選ぶ
     ui(cx, window, |window, cx| {
         window.click("icon-search", cx);
         window.input("plane-takeoff", cx);
@@ -5498,7 +5071,6 @@ fn workspace_icon_is_found_by_search(cx: &mut TestAppContext) {
     let saved = store(cx, |s| s.workspace(&ws).unwrap());
     assert_eq!(saved.icon.as_deref(), Some("plane-takeoff"));
 
-    // 日本語でも探せる
     ui(cx, window, |window, cx| {
         window.click("icon-search", cx);
         window.press("secondary-a", cx);
@@ -5510,7 +5082,6 @@ fn workspace_icon_is_found_by_search(cx: &mut TestAppContext) {
     let saved = store(cx, |s| s.workspace(&ws).unwrap());
     assert_eq!(saved.icon.as_deref(), Some("cat"));
 
-    // カテゴリで絞る。「動物・自然」の中で、ひらがなで探して絵文字のペンギンを選ぶ
     ui(cx, window, |window, cx| {
         window.click(("icon-category", 0usize), cx)
     });
@@ -5530,7 +5101,6 @@ fn workspace_icon_is_found_by_search(cx: &mut TestAppContext) {
     });
     let saved = store(cx, |s| s.workspace(&ws).unwrap());
     assert_eq!(saved.icon.as_deref(), Some("emoji-penguin"));
-    // ほかのカテゴリに切り替える
     ui(cx, window, |window, cx| {
         window.click(("icon-category", 1usize), cx)
     });
@@ -5540,12 +5110,10 @@ fn workspace_icon_is_found_by_search(cx: &mut TestAppContext) {
             Some(malakt_mahoz::icons::Category::Food)
         )
     });
-    // もう一度押すとカテゴリが外れる
     ui(cx, window, |window, cx| {
         window.click(("icon-category", 1usize), cx)
     });
     cx.update(|cx| assert_eq!(view.read(cx).icon_category, None));
-    // どのカテゴリのボタンも押せて、その中の先頭のアイコンを選べる
     ui(cx, window, |window, cx| {
         window.click("icon-search", cx);
         window.press("secondary-a", cx);
@@ -5565,8 +5133,6 @@ fn workspace_icon_is_found_by_search(cx: &mut TestAppContext) {
     }
 }
 
-/// 未読の数の丸は、1 桁なら正円、2 桁以上は高さのまま横に伸びる。100 以上は「99+」。
-/// 上のバーのベル、左のメニューの「通知」、畳んだ列のベルのどれも同じ。
 #[gpui_kit::test]
 fn unread_bubble_is_round(cx: &mut TestAppContext) {
     start(cx);
@@ -5598,7 +5164,6 @@ fn unread_bubble_is_round(cx: &mut TestAppContext) {
                     assert_eq!(size.width, size.height, "{id} {n}");
                 } else {
                     assert!(size.width > size.height, "{id} {n}");
-                    // 横に伸びても高さは同じ
                     assert_eq!(size.height, widths[&(id, 1)], "{id} {n}");
                 }
                 widths.insert((id, n), size.width);
@@ -5608,7 +5173,6 @@ fn unread_bubble_is_round(cx: &mut TestAppContext) {
     for id in ids {
         assert!(widths[&(id, 150)] > widths[&(id, 12)], "{id}");
     }
-    // 畳んだ列のベルも同じ丸
     set(cx, 3);
     ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
     cx.executor()
@@ -5620,8 +5184,6 @@ fn unread_bubble_is_round(cx: &mut TestAppContext) {
     });
 }
 
-/// 上のバーのメニューのボタンで左のメニューをアイコンだけの列に畳んで、また広げる。
-/// 境界で変えた幅は保存される。
 #[gpui_kit::test]
 fn sidebar_toggles_and_keeps_its_width(cx: &mut TestAppContext) {
     use malakt_mahoz::state::{RAIL_WIDTH, SIDEBAR_MAX, SIDEBAR_WIDTH};
@@ -5637,14 +5199,12 @@ fn sidebar_toggles_and_keeps_its_width(cx: &mut TestAppContext) {
         assert!(window.try_find("rail").is_none());
         window.click("toggle-sidebar", cx);
     });
-    // 動きが終わるまで進める
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(400));
     let scale = malakt_mahoz::UI_SCALE;
     ui(cx, window, |window, _| {
         assert!(window.try_find("nav-all").is_none());
         assert!(window.try_find("sidebar-resize").is_none());
-        // 畳んだ列は細く、アイコンだけが並ぶ
         let rail = window.find("rail").bounds();
         assert_eq!(rail.size.width, px(RAIL_WIDTH * scale));
         for id in ["rail-home", "rail-notices", "rail-all", "rail-unfiled"] {
@@ -5653,7 +5213,6 @@ fn sidebar_toggles_and_keeps_its_width(cx: &mut TestAppContext) {
         assert_eq!(window.find("rail-all").label(), Some("すべてのタスク"));
         assert_eq!(window.find(("rail-ws", 0usize)).label(), Some("民は恒"));
     });
-    // アイコンを押すと、その画面に移る。畳んだまま
     ui(cx, window, |window, cx| {
         window.click(("rail-ws", 0usize), cx)
     });
@@ -5674,7 +5233,6 @@ fn sidebar_toggles_and_keeps_its_width(cx: &mut TestAppContext) {
         assert!(window.try_find("sidebar-resize").is_some());
     });
 
-    // 畳んだ列から名前を変えるときは、名前を書く行が見えるように広げる
     ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
     cx.update(|cx| assert!(view.read(cx).sidebar_hidden));
     cx.update_window(window, |_, window, cx| {
@@ -5687,7 +5245,6 @@ fn sidebar_toggles_and_keeps_its_width(cx: &mut TestAppContext) {
         assert!(window.try_find("workspace-name-input").is_some())
     });
 
-    // 境界をドラッグした幅は、範囲の中に収めて保存する
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             assert_eq!(v.sidebar_width, SIDEBAR_WIDTH);
@@ -5701,12 +5258,10 @@ fn sidebar_toggles_and_keeps_its_width(cx: &mut TestAppContext) {
     });
     let saved = store(cx, |s| s.setting("sidebar.width").unwrap());
     assert_eq!(saved.as_deref(), Some(SIDEBAR_MAX.to_string().as_str()));
-    // 新しく開いたウィンドウも同じ幅で始まる
     let (_second, second_view) = open(cx, wide());
     cx.update(|cx| assert_eq!(second_view.read(cx).sidebar_width, SIDEBAR_MAX));
 }
 
-/// 表の担当の欄は、人が多くて折り返しても、頭文字の丸を上下で切らない。行に入る段だけ出す。
 #[gpui_kit::test]
 fn assignee_cell_wraps_without_cutting(cx: &mut TestAppContext) {
     start(cx);
@@ -5730,15 +5285,12 @@ fn assignee_cell_wraps_without_cutting(cx: &mut TestAppContext) {
     });
     let (window, view) = open(cx, wide());
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::All, cx)));
-    // ほかの人だけが担当しているので、担当外のタブに出る
     ui(cx, window, |window, cx| window.click("tab-others", cx));
     let rem = cx.update(|cx| {
         use gpui_kit::component::ActiveTheme;
         cx.theme().font_size
     });
-    // 頭文字の丸 1 段（size_6）と、段の間（gap_y_1）
     let (line, gap) = (rem * 1.5, rem * 0.25);
-    // 担当のボタンの高さと、表の 1 行の高さ
     let heights = |cx: &mut TestAppContext| {
         let mut cell = px(0.);
         ui(cx, window, |window, _| {
@@ -5747,11 +5299,9 @@ fn assignee_cell_wraps_without_cutting(cx: &mut TestAppContext) {
         let density = cx.update(|cx| view.read(cx).row_density);
         (cell, px(60. * malakt_mahoz::UI_SCALE * density.rows()))
     };
-    // 標準の詰め方では 2 段に折り返し、ボタンは 2 段の高さまで伸びて、行の中に収まる
     let (cell, row) = heights(cx);
     assert!(cell >= line * 2. + gap, "{cell:?}");
     assert!(cell <= row, "{cell:?} > {row:?}");
-    // 詰めると 2 段は入らないので、1 段だけ出す
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.set_density(malakt_mahoz::theme::Density::Compact, cx)
@@ -5763,7 +5313,6 @@ fn assignee_cell_wraps_without_cutting(cx: &mut TestAppContext) {
     assert!(cell <= row, "{cell:?} > {row:?}");
 }
 
-/// 表の値（状態・優先度・担当・期限）は、セルの左から並ぶ。列を狭めても、ボタンの左右の外へははみ出さない。
 #[gpui_kit::test]
 fn table_values_start_at_the_left_of_the_cell(cx: &mut TestAppContext) {
     use malakt_mahoz::state::{Column, COLUMN_MIN};
@@ -5781,7 +5330,6 @@ fn table_values_start_at_the_left_of_the_cell(cx: &mut TestAppContext) {
             for id in ["status", "prio", "assignee", "due"] {
                 let button = window.find((id, 0usize)).bounds();
                 let value = window.within((id, 0usize)).find("value").bounds();
-                // ボタンの左の余白（px_2）だけ空けて、左から始まる
                 assert!(value.left() >= button.left(), "{id}: {value:?} {button:?}");
                 assert!(
                     value.left() - button.left() <= px(12. * scale),
@@ -5795,7 +5343,6 @@ fn table_values_start_at_the_left_of_the_cell(cx: &mut TestAppContext) {
         });
     };
     check(cx);
-    // 担当の列をいちばん狭くしても、「未割り当て」は真ん中から両側へはみ出さない
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.start_column_resize(Column::Assignee, 0., cx);
@@ -5808,7 +5355,6 @@ fn table_values_start_at_the_left_of_the_cell(cx: &mut TestAppContext) {
     check(cx);
 }
 
-/// 左のメニューの「…」は、行の面の内側の右の端にある。
 #[gpui_kit::test]
 fn row_more_sits_inside_the_row(cx: &mut TestAppContext) {
     start(cx);
@@ -5830,7 +5376,6 @@ fn row_more_sits_inside_the_row(cx: &mut TestAppContext) {
     });
 }
 
-/// 左のメニューの矢印は、小さくても押しやすい大きさで押せる。
 #[gpui_kit::test]
 fn tree_caret_has_room_to_press(cx: &mut TestAppContext) {
     start(cx);
@@ -5846,7 +5391,6 @@ fn tree_caret_has_room_to_press(cx: &mut TestAppContext) {
         let caret = window.find(("caret", 0usize)).bounds();
         assert!(caret.size.width >= px(22. * scale), "{caret:?}");
         assert!(caret.size.height >= px(28. * scale), "{caret:?}");
-        // 「＋」と「…」も、押しやすい大きさがある
         for id in [
             gpui_kit::ElementId::from("add-workspace"),
             ("ws-more", 0usize).into(),
@@ -5857,7 +5401,6 @@ fn tree_caret_has_room_to_press(cx: &mut TestAppContext) {
                 "{id:?}: {size:?}"
             );
         }
-        // 行の名前とは重ならず、押すとたたむ
         let name = window.find(("ws", 0usize)).bounds();
         assert!(caret.right() <= name.left());
         assert!(window.try_find(("ws", 1usize)).is_some());
@@ -5868,12 +5411,10 @@ fn tree_caret_has_room_to_press(cx: &mut TestAppContext) {
     });
 }
 
-/// 「一覧と詳細」のタスクの詳細は、左の境界をドラッグして幅を変えられる。幅は保存され、一覧より広くはならない。
 #[gpui_kit::test]
 fn detail_panel_resizes_and_keeps_its_width(cx: &mut TestAppContext) {
     use malakt_mahoz::state::{PANEL_MAX, PANEL_MIN, PANEL_WIDTH};
     start(cx);
-    // 詳細を一覧の右のカラムにする「一覧と詳細」のレイアウトで確かめる
     cx.update(|cx| malakt_mahoz::theme::set_overlay(false, cx).unwrap());
     let scale = malakt_mahoz::UI_SCALE;
     let (window, view) = open(cx, win(1600., 800.));
@@ -5887,13 +5428,11 @@ fn detail_panel_resizes_and_keeps_its_width(cx: &mut TestAppContext) {
     let width = |cx: &mut TestAppContext| {
         let mut width = px(0.);
         ui(cx, window, |window, _| {
-            // 左の枠の 1px を足すと、カラムの幅になる
             width = window.find("detail-panel").bounds().size.width + px(1.);
         });
         width
     };
     assert_eq!(width(cx), px(PANEL_WIDTH * scale));
-    // 詳細は一覧の右に並ぶ。一覧の行は詳細の下に隠れない
     let beside = |cx: &mut TestAppContext| {
         ui(cx, window, |window, _| {
             let panel = window.find("detail-panel").bounds();
@@ -5906,7 +5445,6 @@ fn detail_panel_resizes_and_keeps_its_width(cx: &mut TestAppContext) {
     };
     beside(cx);
 
-    // 境界を左へ動かすと広がり、右へ動かすと狭まる。範囲の外には出ない
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.start_panel_resize(1000., cx);
@@ -5927,7 +5465,6 @@ fn detail_panel_resizes_and_keeps_its_width(cx: &mut TestAppContext) {
         Some((PANEL_WIDTH + 200.).to_string().as_str())
     );
 
-    // いちばん広くしても、一覧の幅に収まる
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.start_panel_resize(1000., cx);
@@ -5938,7 +5475,6 @@ fn detail_panel_resizes_and_keeps_its_width(cx: &mut TestAppContext) {
     });
     beside(cx);
 
-    // 一覧を並べる幅がないウィンドウでは、詳細が全面を使う。境界は出ない
     let (narrow, narrow_view) = open(cx, win(900., 800.));
     ui(cx, narrow, |window, cx| {
         narrow_view.update(cx, |v, cx| v.go(Nav::All, cx));
@@ -5954,7 +5490,6 @@ fn detail_panel_resizes_and_keeps_its_width(cx: &mut TestAppContext) {
     cx.update_window(narrow, |_, window, _| window.remove_window())
         .unwrap();
 
-    // 新しく開いたウィンドウも同じ幅で始まる。境界のダブルクリックで最初の幅に戻る
     let (_second, second_view) = open(cx, wide());
     cx.update(|cx| {
         assert_eq!(second_view.read(cx).panel_width, PANEL_MAX);
@@ -5965,13 +5500,11 @@ fn detail_panel_resizes_and_keeps_its_width(cx: &mut TestAppContext) {
     assert_eq!(saved.as_deref(), Some(PANEL_WIDTH.to_string().as_str()));
 }
 
-/// 表の列は、幅を変え、並べ替え、隠せる。見出しのメニューで並び順を変えられる。どれも保存される。
 #[gpui_kit::test]
 fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
     use malakt_core::view::Sort;
     use malakt_mahoz::state::{Column, COLUMN_MAX, COLUMN_MIN};
     start(cx);
-    // 最初に出す列が全部入る幅
     let (window, view) = open(cx, win(1600., 800.));
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
@@ -5982,7 +5515,6 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
     let head = |column: Column| ("col-head", column as usize);
     ui(cx, window, |window, _| {
         for column in Column::ALL {
-            // 予想工数・所要時間・最後のコメントは、最初は隠してある（見出しの右クリックで出す）
             let shown = !column.hidden_at_first();
             assert_eq!(window.try_find(head(column)).is_some(), shown);
             assert_eq!(
@@ -5993,7 +5525,6 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
         assert!(window.try_find("col-title").is_some());
     });
 
-    // 左の境界を左へ動かすと広がり、右へ動かすと狭まる。範囲の外には出ない
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             let width =
@@ -6008,14 +5539,12 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
             v.finish_column_resize(cx);
             assert_eq!(width(v, Column::Due), COLUMN_MIN);
             assert!(v.column_resize.is_none());
-            // ダブルクリックで最初の幅に戻す
             v.reset_column_width(Column::Due, cx);
             assert_eq!(width(v, Column::Due), Column::Due.default_width());
             v.start_column_resize(Column::Status, 0., cx);
             v.drag_column(-20. * scale, cx);
             v.finish_column_resize(cx);
 
-            // 見出しをほかの列の上まで動かして離すと、そこへ入る
             v.column_drag = Some(malakt_mahoz::state::ColumnDrag {
                 column: Column::Updated,
                 start_x: 0.,
@@ -6024,7 +5553,6 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
             });
             v.finish_column_drag(cx);
             assert_eq!(v.columns[0].column, Column::Updated);
-            // 動かさずに離したら（クリック）、並びは変わらない
             v.column_drag = Some(malakt_mahoz::state::ColumnDrag {
                 column: Column::Due,
                 start_x: 0.,
@@ -6040,7 +5568,6 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.try_find(head(Column::Assignee)).is_none());
         assert!(window.try_find(head(Column::Due)).is_some());
-        // 追加のボタンは、どの列を隠しても残る
         assert!(window.try_find("quick-add-submit").is_some());
     });
     let saved = store(cx, |s| s.setting("table.columns").unwrap());
@@ -6052,7 +5579,6 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
         )
     );
 
-    // 新しく開いたウィンドウも同じ列で始まる
     let (second, second_view) = open(cx, win(1600., 800.));
     cx.update(|cx| {
         let v = second_view.read(cx);
@@ -6064,7 +5590,6 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
         assert!(window.try_find(head(Column::Assignee)).is_none())
     });
 
-    // 見出しのメニューの並べ替え。同じものをもう一度選ぶと、最初の並び順に戻る
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.sort_by(Sort::Title, true, cx);
@@ -6073,7 +5598,6 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
             assert_eq!((v.query.sort, v.query.descending), (Sort::Due, false));
         })
     });
-    // 見出しを押すと、その列で並べ替える。押すたびに昇順と降順が入れ替わる
     let sorted = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             let v = view.read(cx);
@@ -6088,7 +5612,6 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).column_sorted(None), Some(true)));
     ui(cx, window, |window, cx| window.click("col-title", cx));
     assert_eq!(sorted(cx), (Sort::Title, false));
-    // 更新の昇順は古い順（もとの「新しい順」の逆）
     let updated = ("col-menu", Column::Updated as usize);
     ui(cx, window, |window, cx| window.click(updated, cx));
     assert_eq!(sorted(cx), (Sort::Updated, true));
@@ -6100,11 +5623,9 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
     });
     ui(cx, window, |window, cx| window.click(updated, cx));
     assert_eq!(sorted(cx), (Sort::Updated, false));
-    // 担当の列も並べ替えられる（この表では隠しているので、見出しを押したときの処理を呼ぶ）
     cx.update(|cx| view.update(cx, |v, cx| v.sort_by_column(Some(Column::Assignee), cx)));
     assert_eq!(sorted(cx), (Sort::Assignee, false));
 
-    // 右クリックでメニューが開き、もう一度右クリックすると閉じる
     let right_click = |cx: &mut TestAppContext, id: gpui_kit::ElementId| {
         let mut at = None;
         ui(cx, window, |window, _| {
@@ -6120,13 +5641,11 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
     };
     right_click(cx, "col-title".into());
     assert_eq!(menu_of(cx), Some(None));
-    // 右クリックでは並べ替えない
     assert_eq!(sorted(cx), (Sort::Assignee, false));
     right_click(cx, "col-title".into());
     assert_eq!(menu_of(cx), None);
     right_click(cx, ("col-menu", Column::Due as usize).into());
     assert_eq!(menu_of(cx), Some(Some(Column::Due)));
-    // メニューを開いたまま見出しを押すと、メニューを閉じて並べ替える
     ui(cx, window, |window, cx| {
         window.click(("col-menu", Column::Due as usize), cx)
     });
@@ -6134,11 +5653,9 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
     assert_eq!(sorted(cx), (Sort::Due, false));
 }
 
-/// タスクのリンクをコピーできる。コメントに貼ったリンクはカードになり、押すとそのタスクが開く。
 #[gpui_kit::test]
 fn task_link_is_copied_and_opens_from_a_comment_card(cx: &mut TestAppContext) {
     start(cx);
-    // コメントまで見える高さにする
     let (window, view) = open(cx, win(1600., 2400.));
     let (first, second) = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -6149,7 +5666,6 @@ fn task_link_is_copied_and_opens_from_a_comment_card(cx: &mut TestAppContext) {
         })
     });
 
-    // 詳細の上のボタンで、リンクがクリップボードに入る
     cx.update(|cx| view.update(cx, |v, cx| v.reload(cx)));
     ui(cx, window, |window, cx| window.click("nav-all", cx));
     cx.update(|cx| {
@@ -6165,7 +5681,6 @@ fn task_link_is_copied_and_opens_from_a_comment_card(cx: &mut TestAppContext) {
     assert_eq!(copied.as_deref(), Some(url.as_str()));
     cx.update(|cx| assert!(view.read(cx).notice.is_some()));
 
-    // もう 1 つのタスクのコメントに貼ると、カードになる。消したタスクへのリンクもカードで知らせる
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let body = format!("覚するので {url}");
@@ -6192,7 +5707,6 @@ fn task_link_is_copied_and_opens_from_a_comment_card(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(first.id.as_str())));
 }
 
-/// 表の「最後のコメント」と「コメント数」。コメントを書く・消すとすぐ変わり、見出しで並べ替えられる。
 #[gpui_kit::test]
 fn table_shows_last_comment_and_comment_count(cx: &mut TestAppContext) {
     use malakt_core::view::Sort;
@@ -6214,7 +5728,6 @@ fn table_shows_last_comment_and_comment_count(cx: &mut TestAppContext) {
             v.visible.iter().position(|&i| v.tasks[i].id == id).unwrap()
         })
     };
-    // 最初はコメント数だけを出す。コメントがなければ空
     ui(cx, window, |window, _| {
         assert!(window
             .try_find(("col-head", Column::Comments as usize))
@@ -6254,7 +5767,6 @@ fn table_shows_last_comment_and_comment_count(cx: &mut TestAppContext) {
         assert!(window.try_find(("comment-count", 1 - ix)).is_none());
     });
 
-    // 最後のコメントの列を出すと、コメントのあるタスクにだけ出る
     cx.update(|cx| view.update(cx, |v, cx| v.toggle_column(Column::LastComment, cx)));
     ui(cx, window, |window, _| {
         assert!(window
@@ -6264,7 +5776,6 @@ fn table_shows_last_comment_and_comment_count(cx: &mut TestAppContext) {
         assert!(window.try_find(("last-comment", 1 - ix)).is_none());
     });
 
-    // 見出しを押すと並べ替える。昇順は古い順・少ない順（もとの「新しい順」「多い順」の逆）
     let order = |cx: &mut TestAppContext| -> Vec<String> {
         cx.update(|cx| {
             let v = view.read(cx);
@@ -6300,7 +5811,6 @@ fn table_shows_last_comment_and_comment_count(cx: &mut TestAppContext) {
     });
     assert_eq!(order(cx), [busy.id.clone(), quiet.id.clone()]);
 
-    // コメントを消すと、数も最後のコメントも戻る
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             db.store.delete_comment(&comment.id).unwrap();
@@ -6318,7 +5828,6 @@ fn table_shows_last_comment_and_comment_count(cx: &mut TestAppContext) {
         );
     });
 
-    // 最後のコメントやコメント数を押すと、そのタスクの詳細が開き、最新のコメントを強調する
     let newest = cx.update(|cx| {
         let v = view.read(cx);
         let task = v.tasks.iter().find(|t| t.id == busy.id).unwrap();
@@ -6341,7 +5850,6 @@ fn table_shows_last_comment_and_comment_count(cx: &mut TestAppContext) {
     }
 }
 
-/// タスクの行をドラッグすると並べ替えられ、左のワークスペースに落とすと移る。
 #[gpui_kit::test]
 fn task_rows_are_dragged_to_reorder_and_to_another_workspace(cx: &mut TestAppContext) {
     use gpui_kit::VisualTestContext;
@@ -6380,7 +5888,6 @@ fn task_rows_are_dragged_to_reorder_and_to_another_workspace(cx: &mut TestAppCon
         });
         at
     };
-    // 押して、少しずつ動かして、離す
     let drag = |cx: &mut TestAppContext, from: Point<Pixels>, to: Point<Pixels>, drop: bool| {
         let mut v = VisualTestContext::from_window(window, cx);
         v.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
@@ -6398,12 +5905,10 @@ fn task_rows_are_dragged_to_reorder_and_to_another_workspace(cx: &mut TestAppCon
     let before = order(cx);
     assert_eq!(before.len(), 3);
 
-    // 少し動かしただけでは、ドラッグにならない
     let first = center(cx, ("title", 0usize).into());
     drag(cx, first, Point::new(first.x + px(3.), first.y), true);
     assert_eq!(order(cx), before);
 
-    // 動かしている間は、マウスに付いてタイトルが出て、落とし先が決まる
     cx.update(|cx| view.update(cx, |v, cx| v.close_panel(cx)));
     let (first, third) = (
         center(cx, ("title", 0usize).into()),
@@ -6418,7 +5923,6 @@ fn task_rows_are_dragged_to_reorder_and_to_another_workspace(cx: &mut TestAppCon
             Some(malakt_mahoz::state::DropTarget::Row(2))
         );
     });
-    // 離すと、その行の位置に入り、並び順が手動になる
     let mut v = VisualTestContext::from_window(window, cx);
     v.simulate_mouse_up(third, MouseButton::Left, Modifiers::default());
     v.run_until_parked();
@@ -6433,14 +5937,12 @@ fn task_rows_are_dragged_to_reorder_and_to_another_workspace(cx: &mut TestAppCon
         assert!(v.panel.is_none());
     });
 
-    // 左のワークスペースに落とすと、そこへ移る
     let from = center(cx, ("title", 0usize).into());
     let to = center(cx, ("ws", 0usize).into());
     drag(cx, from, to, true);
     let moved = store(cx, |s| s.task(&before[1]).unwrap());
     assert_eq!(moved.workspace_id.as_deref(), Some(ws.id.as_str()));
     cx.update(|cx| assert!(view.read(cx).notice.is_some()));
-    // 「未所属」に落とすと戻る
     let ix = order(cx).iter().position(|id| *id == before[1]).unwrap();
     let from = center(cx, ("title", ix).into());
     let to = center(cx, "nav-unfiled".into());
@@ -6449,7 +5951,6 @@ fn task_rows_are_dragged_to_reorder_and_to_another_workspace(cx: &mut TestAppCon
     assert_eq!(back.workspace_id, None);
 }
 
-/// 見ていた場所・絞り込み・開いていた詳細・ウィンドウの位置は設定に残り、次に開いたウィンドウに戻る。
 #[gpui_kit::test]
 fn the_last_screen_comes_back_after_a_restart(cx: &mut TestAppContext) {
     use malakt_mahoz::session;
@@ -6491,11 +5992,9 @@ fn the_last_screen_comes_back_after_a_restart(cx: &mut TestAppContext) {
     assert_eq!(before.panel.as_deref(), Some(task.id.as_str()));
     assert!(before.bounds.is_some());
 
-    // 設定に残っている
     let saved = cx.update(|cx| session::saved(cx));
     assert_eq!(saved, std::slice::from_ref(&before));
 
-    // 新しく開いたウィンドウに戻すと、同じ画面になる
     let (window, again) = open(cx, win(1600., 1000.));
     cx.update(|cx| {
         window
@@ -6519,7 +6018,6 @@ fn the_last_screen_comes_back_after_a_restart(cx: &mut TestAppContext) {
         assert_eq!(state, before);
     });
 
-    // なくなったワークスペースやタスクは開かず、ホームに戻る
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             db.store.delete_task(&task.id).unwrap();
@@ -6541,7 +6039,6 @@ fn the_last_screen_comes_back_after_a_restart(cx: &mut TestAppContext) {
         assert_eq!(v.panel, None);
     });
 
-    // 画面の外に出た位置や、壊れた設定は使わない
     let mut off = before.clone();
     off.bounds = Some([-90000., -90000., 800., 600.]);
     cx.update(|cx| {
@@ -6555,8 +6052,6 @@ fn the_last_screen_comes_back_after_a_restart(cx: &mut TestAppContext) {
     });
 }
 
-/// 画面はペインに分けられる。Ctrl+B のキーで分割・移動・入れ替え・拡大・リサイズ・閉じるができ、
-/// どのペインも別々の場所を持ち、配置は再起動しても戻る。
 #[gpui_kit::test]
 fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
     use malakt_core::panes::{Action, Dir};
@@ -6572,10 +6067,8 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
         });
         ui(cx, window, |_, _| {});
     };
-    // 3 つに分けて、プリセットの一覧から保存する
     act(cx, Action::Split(Dir::Right));
     act(cx, Action::Split(Dir::Down));
-    // 分けたペインの中身の一覧は Esc で閉じる
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert!(cx.update(|cx| view.read(cx).pane_pick.is_none()));
     let saved = cx.update(|cx| view.read(cx).layout.encode());
@@ -6583,7 +6076,6 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.click("pane-preset-save", cx)
     });
-    // 「配置 1」ができて、そのまま名前を書ける
     assert_eq!(
         cx.update(|cx| view.read(cx).pane_preset_naming.clone()),
         Some("配置 1".to_string()),
@@ -6599,7 +6091,6 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
             vec![("作業と確認".to_string(), saved.clone())]
         );
     });
-    // 同じ配置は 2 つにならない。書いた名前はそのまま
     ui(cx, window, |window, cx| {
         window.click("pane-preset-save", cx)
     });
@@ -6617,12 +6108,10 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
         );
         assert!(v.pane_preset_naming.is_none());
     });
-    // もう一度 Esc を押すと、プリセットの一覧が閉じる
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert_eq!(cx.update(|cx| view.read(cx).pane_overlay), None);
     act(cx, Action::Presets);
 
-    // 鉛筆で名前を変えられる。最初からある配置と同じ名前にはできず、理由が出る
     ui(cx, window, |window, cx| {
         window.click(("pane-preset-rename", 0usize), cx)
     });
@@ -6645,7 +6134,6 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
         )
     });
 
-    // 一覧を開いている間に AI が別の配置を足しても、名前を変えたときに消さない
     let other = "v1|0:1".to_string();
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -6675,7 +6163,6 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
         window.click(("pane-preset-delete", 1usize), cx)
     });
 
-    // 1 画面に戻してから、保存した配置を選ぶと 3 つに戻る
     ui(cx, window, |window, cx| {
         window.click(("pane-preset", 0usize), cx)
     });
@@ -6690,7 +6177,6 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
         assert_eq!(v.layout.encode().split('@').next(), saved.split('@').next());
     });
 
-    // 開き直したウィンドウにも、書いた名前で出る。消すと一覧からなくなる
     let (window, view) = open(cx, win(1600., 1000.));
     cx.update(|cx| {
         assert_eq!(
@@ -6728,7 +6214,6 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
         })
     });
     let (window, view) = open(cx, win(1600., 1000.));
-    // Ctrl+B のあとにキーを押す
     let keys = |cx: &mut TestAppContext, strokes: &[&'static str]| {
         for stroke in strokes {
             let stroke = Keystroke::parse(stroke).unwrap();
@@ -6751,12 +6236,10 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
     let focus = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).layout.focus());
     cx.update(|cx| view.update(cx, |v, cx| v.reload(cx)));
 
-    // 分けていないときは、ペインの枠を出さない
     ui(cx, window, |window, _| {
         assert!(window.try_find(("pane", 0usize)).is_none());
     });
 
-    // v で右に、- で下に分ける。新しいペインが今のペインになり、ホームから始まる
     keys(cx, &["v", "-"]);
     assert_eq!((panes(cx), focus(cx)), (vec![0, 1, 2], 2));
     ui(cx, window, |window, _| {
@@ -6766,7 +6249,6 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
         assert!(window.try_find(("pane-border", 1usize)).is_some());
     });
 
-    // 左のメニューは、今のペインだけを動かす
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(ws.id.clone()), cx)));
     cx.update(|cx| {
         let v = view.read(cx);
@@ -6777,7 +6259,6 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
         assert_eq!(v.children[&1].read(cx).nav, Nav::Home);
     });
 
-    // 向きと順番で移る
     keys(cx, &["k"]);
     assert_eq!(focus(cx), 1);
     keys(cx, &["left"]);
@@ -6786,17 +6267,14 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
     assert_eq!(focus(cx), 1);
     keys(cx, &["shift-tab"]);
     assert_eq!(focus(cx), 0);
-    // 押したペインが今のペインになる
     ui(cx, window, |window, cx| {
         window.click(("pane-bar", 2usize), cx)
     });
     assert_eq!(focus(cx), 2);
 
-    // Shift+K で上のペインと入れ替える
     keys(cx, &["shift-k"]);
     assert_eq!((panes(cx), focus(cx)), (vec![0, 2, 1], 2));
 
-    // z で拡大し、Esc で戻る
     keys(cx, &["z"]);
     cx.update(|cx| assert!(view.read(cx).layout.zoomed()));
     ui(cx, window, |window, _| {
@@ -6805,7 +6283,6 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
     cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     cx.update(|cx| assert!(!view.read(cx).layout.zoomed()));
 
-    // r でリサイズモード。キーを押すたびに境界が動き、Esc で終わる
     let width = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             let v = view.read(cx);
@@ -6825,7 +6302,6 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
     cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     cx.update(|cx| assert!(!view.read(cx).pane_resize));
 
-    // ? でキーの一覧、b でプリセット。Esc で閉じる
     keys(cx, &["shift-/"]);
     cx.update(|cx| assert_eq!(view.read(cx).pane_overlay, Some(PaneOverlay::Help)));
     cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
@@ -6834,7 +6310,6 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
     cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     cx.update(|cx| assert_eq!(view.read(cx).pane_overlay, None));
 
-    // d で同じ中身のペインを右に足す
     keys(cx, &["d"]);
     assert_eq!(panes(cx).len(), 4);
     cx.update(|cx| {
@@ -6842,7 +6317,6 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
         assert_eq!(v.children[&3].read(cx).nav, Nav::Workspace(ws.id.clone()));
     });
 
-    // 配置とそれぞれのペインの中身は、保存した形から戻る
     let saved = cx.update(|cx| view.read(cx).session_state(cx));
     assert!(saved.layout.is_some());
     assert_eq!(saved.panes.len(), 3);
@@ -6860,7 +6334,6 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
         assert_eq!(v.children[&2].read(cx).nav, Nav::Workspace(ws.id.clone()));
         assert_eq!(v.session_state(cx).panes, saved.panes);
     });
-    // ペインの数が合わない保存は、配置を戻さない
     let mut broken = saved.clone();
     broken.panes.pop();
     cx.update(|cx| {
@@ -6875,7 +6348,6 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
             .unwrap()
     });
 
-    // x で閉じる。ウィンドウが兼ねているペインを閉じると、ほかのペインの中身を引き取る
     keys(cx, &["x"]);
     assert_eq!(panes(cx).len(), 3);
     cx.update(|cx| {
@@ -6895,7 +6367,6 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
         assert_eq!(v.nav, Nav::Workspace(ws.id.clone()));
         assert_eq!(v.children.len(), 1);
     });
-    // プリセットで 4 つに分け、1 画面に戻す。最後の 1 つは閉じない
     cx.update(|cx| {
         window
             .update(cx, |_, window, cx| {
@@ -6917,8 +6388,6 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
 }
 
-/// 浮かせたパネルで上下に分けても、上のペインの中身はカードの内側で止まる。
-/// ペインの名前のメニューから、そのペインに出す画面を選べる。
 #[gpui_kit::test]
 fn pane_content_stays_in_card_and_title_menu_switches(cx: &mut TestAppContext) {
     use malakt_core::panes::{Action, Dir};
@@ -6936,12 +6405,10 @@ fn pane_content_stays_in_card_and_title_menu_switches(cx: &mut TestAppContext) {
         let page = window.find("page").bounds();
         let top = window.find(("pane", 0usize)).bounds();
         let below = window.find(("pane", 1usize)).bounds();
-        // カードは、ペインの下端からすき間の半分だけ上で閉じる
         assert!(page.bottom() < top.bottom() - px(4.), "{page:?} {top:?}");
         assert!(page.bottom() < below.top(), "{page:?} {below:?}");
     });
 
-    // 上のペインの名前を押して、「すべてのタスク」を選ぶ。下のペインはホームのまま
     ui(cx, window, |window, cx| {
         window.click(("pane-title", 0usize), cx)
     });
@@ -6956,7 +6423,6 @@ fn pane_content_stays_in_card_and_title_menu_switches(cx: &mut TestAppContext) {
     });
 }
 
-/// OS のリマインダーを、メモリの中のものに差し替える。戻り値は、その中身。
 fn reminders(
     cx: &mut TestAppContext,
     refuse: Option<&'static str>,
@@ -6980,11 +6446,9 @@ fn reminders(
     os
 }
 
-/// 「設定」の「連携と同期」の「連携を追加」でリマインダーを選び、設定を閉じる。
 fn start_reminders_sync(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
     pick_sync_provider(cx, window, view, "caldav-pick-reminders");
     ui(cx, window, |window, _| {
-        // 選ぶとダイアログが閉じ、「連携と同期」の一覧にリマインダーが出る
         assert!(window.try_find("caldav-pick-other").is_none());
         assert!(window.find("reminders-account").visible());
     });
@@ -6992,7 +6456,6 @@ fn start_reminders_sync(cx: &mut TestAppContext, window: AnyWindowHandle, view: 
     ui(cx, window, |window, cx| window.click("dialog-close", cx));
 }
 
-/// 「設定」の「連携と同期」で、リマインダーのごみ箱を押し、確認で「はい」を選ぶ。
 fn stop_reminders_sync(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
     ui(cx, window, |window, cx| window.click("open-settings", cx));
     ui(cx, window, |window, cx| {
@@ -7009,7 +6472,6 @@ fn stop_reminders_sync(cx: &mut TestAppContext, window: AnyWindowHandle, view: &
     ui(cx, window, |window, _| {
         assert!(window.try_find("reminders-account").is_none())
     });
-    // 同期をやめたら、また選べる
     ui(cx, window, |window, cx| window.click("caldav-add", cx));
     ui(cx, window, |window, _| {
         assert!(window.find("caldav-pick-reminders").visible());
@@ -7019,7 +6481,6 @@ fn stop_reminders_sync(cx: &mut TestAppContext, window: AnyWindowHandle, view: &
     ui(cx, window, |window, cx| window.click("dialog-close", cx));
 }
 
-/// 歯車で「設定」を開いてそのカテゴリまでスクロールし、スイッチを押して閉じる。
 fn press_in_settings(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -7035,8 +6496,6 @@ fn press_in_settings(
     ui(cx, window, |window, cx| window.click("dialog-close", cx));
 }
 
-/// リマインダーとの連携は、選ぶまで動かない。選ぶと、タスクが期限つきでリストに入り、
-/// 完了は両方向に伝わり、解除すると作ったものが消える。
 #[gpui_kit::test]
 fn reminders_follow_tasks_once_chosen(cx: &mut TestAppContext) {
     start(cx);
@@ -7063,7 +6522,6 @@ fn reminders_follow_tasks_once_chosen(cx: &mut TestAppContext) {
     });
     let (window, view) = open(cx, wide());
     cx.run_until_parked();
-    // 標準では何も作らない
     assert!(os.lock().unwrap().items.is_empty());
 
     start_reminders_sync(cx, window, &view);
@@ -7078,7 +6536,6 @@ fn reminders_follow_tasks_once_chosen(cx: &mut TestAppContext) {
         );
     }
 
-    // アプリで完了にすると、リマインダーも完了になる
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.write(cx, |s| s.set_task_status(&desk.id, Status::Completed))
@@ -7087,7 +6544,6 @@ fn reminders_follow_tasks_once_chosen(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(os.lock().unwrap().find("であつて平").unwrap().done);
 
-    // リマインダーで完了にすると、1 分以内にタスクも完了になる
     os.lock().unwrap().set_done("久の平和を", true);
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(61));
@@ -7097,14 +6553,12 @@ fn reminders_follow_tasks_once_chosen(cx: &mut TestAppContext) {
         Status::Completed
     );
 
-    // 落ち着いたら、もう書き直さない
     let writes = os.lock().unwrap().writes;
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(61));
     cx.run_until_parked();
     assert_eq!(os.lock().unwrap().writes, writes);
 
-    // 解除すると、作ったリマインダーとリストが消える。タスクは残る
     stop_reminders_sync(cx, window, &view);
     cx.run_until_parked();
     {
@@ -7116,7 +6570,6 @@ fn reminders_follow_tasks_once_chosen(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(view.read(cx).error.is_none()));
 }
 
-/// アクセスが許可されなかったら、設定はオフに戻り、理由が画面に出る。
 #[gpui_kit::test]
 fn reminders_refused_by_the_os_turn_back_off(cx: &mut TestAppContext) {
     start(cx);
@@ -7147,8 +6600,6 @@ fn reminders_refused_by_the_os_turn_back_off(cx: &mut TestAppContext) {
     });
 }
 
-/// 自動アップデートの外とのやり取りを差し替える。`check` は探した結果、`install` は入れ替えの結果。
-/// 戻り値は、探したときに渡された「見送っている版」と、入れ替えた版の記録。
 #[allow(clippy::type_complexity)]
 fn updater(
     cx: &mut TestAppContext,
@@ -7180,7 +6631,6 @@ fn updater(
     (checked, installed)
 }
 
-/// 取ってきて置いてある v0.2.0。
 fn staged_update(root: &std::path::Path) -> malakt_mahoz::update::Staged {
     let dir = root.join("update");
     std::fs::create_dir_all(dir.join("payload")).unwrap();
@@ -7200,12 +6650,10 @@ fn has(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -> bo
     .unwrap()
 }
 
-/// 新しい版を取ってくると上のバーに印が出て、アプリを閉じるときに 1 回だけ入れ替わる。
 #[gpui_kit::test]
 fn a_new_version_is_installed_when_the_app_closes(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
-    // つないでいなければ（開発用のビルドなど）、印もメニューの項目も出ない
     assert!(!has(cx, window, "update-now"));
     cx.update(|cx| assert_eq!(malakt_mahoz::update::menu_label(cx), None));
 
@@ -7213,24 +6661,19 @@ fn a_new_version_is_installed_when_the_app_closes(cx: &mut TestAppContext) {
     let (checked, installed) = updater(cx, Ok(Some(staged_update(root.path()))), Ok(()));
     assert_eq!(*checked.lock().unwrap(), [None]);
     assert!(has(cx, window, "update-now"));
-    // 取ってきただけでは入れ替えない
     assert!(installed.lock().unwrap().is_empty());
-    // もう置いてあるので、探し直さない
     cx.update(malakt_mahoz::update::check_now);
     cx.run_until_parked();
     assert_eq!(checked.lock().unwrap().len(), 1);
 
     cx.update(malakt_mahoz::update::install_on_quit);
     assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
-    // 終了の途中でもう一度呼ばれても、入れ替えは 1 回
     cx.update(malakt_mahoz::update::install_on_quit);
     assert_eq!(installed.lock().unwrap().len(), 1);
     assert!(!has(cx, window, "update-now"));
     cx.update(|cx| assert!(view.read(cx).error.is_none()));
 }
 
-/// 設定のメニューで無効にすると、取ってきた版を消し、閉じても入れ替えない。
-/// 有効に戻すと、もう一度探す。
 #[gpui_kit::test]
 fn auto_update_can_be_turned_off(cx: &mut TestAppContext) {
     start(cx);
@@ -7251,7 +6694,6 @@ fn auto_update_can_be_turned_off(cx: &mut TestAppContext) {
     assert!(!staged.dir.exists());
     cx.update(malakt_mahoz::update::install_on_quit);
     assert!(installed.lock().unwrap().is_empty());
-    // 無効の間は、探しに行かない
     cx.update(malakt_mahoz::update::check_now);
     cx.run_until_parked();
     assert_eq!(checked.lock().unwrap().len(), 1);
@@ -7268,7 +6710,6 @@ fn auto_update_can_be_turned_off(cx: &mut TestAppContext) {
     assert!(has(cx, window, "update-now"));
 }
 
-/// スタートアップの OS への登録を差し替える。返すのは、登録しているかどうか。
 fn launcher(
     cx: &mut TestAppContext,
     write: Result<(), &'static str>,
@@ -7289,7 +6730,6 @@ fn launcher(
     on
 }
 
-/// 設定の「スタートアップ」のスイッチで、OS に登録する・外す。
 #[gpui_kit::test]
 fn autostart_is_switched_in_settings(cx: &mut TestAppContext) {
     start(cx);
@@ -7309,7 +6749,6 @@ fn autostart_is_switched_in_settings(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(!malakt_mahoz::autostart::enabled(cx)));
 }
 
-/// 登録できなかったら、理由が画面に出て、オフのまま。
 #[gpui_kit::test]
 fn a_failed_autostart_is_shown(cx: &mut TestAppContext) {
     start(cx);
@@ -7331,7 +6770,6 @@ fn a_failed_autostart_is_shown(cx: &mut TestAppContext) {
     });
 }
 
-/// 登録できない OS では、設定に出さない。
 #[gpui_kit::test]
 fn autostart_is_hidden_where_it_cannot_be_registered(cx: &mut TestAppContext) {
     start(cx);
@@ -7345,8 +6783,6 @@ fn autostart_is_hidden_where_it_cannot_be_registered(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "autostart-switch"));
 }
 
-/// 閉じるときに入れ替えられなかったら、次に開いたウィンドウに理由が 1 回だけ出て、
-/// その版はもう取ってこない。
 #[gpui_kit::test]
 fn a_failed_install_is_shown_on_the_next_launch(cx: &mut TestAppContext) {
     start(cx);
@@ -7370,13 +6806,11 @@ fn a_failed_install_is_shown_on_the_next_launch(cx: &mut TestAppContext) {
     });
     let (_, second) = open(cx, wide());
     cx.update(|cx| assert!(second.read(cx).error.is_none()));
-    // 次に探すときは、失敗した版を見送る
     cx.update(malakt_mahoz::update::check_now);
     cx.run_until_parked();
     assert_eq!(*checked.lock().unwrap(), [None, Some("0.2.0".to_owned())]);
 }
 
-/// 取ってきたものが使えなかったら画面に出す。つながらないだけなら何も出さない。
 #[gpui_kit::test]
 fn a_bad_download_is_reported_but_being_offline_is_not(cx: &mut TestAppContext) {
     use malakt_mahoz::update::Error;
@@ -7402,8 +6836,6 @@ fn a_bad_download_is_reported_but_being_offline_is_not(cx: &mut TestAppContext) 
     assert!(!has(cx, window, "update-now"));
 }
 
-/// どの幅でも、一覧の上のボタンは重ならず、タイトルは読める幅で残る。サブワークスペースの見出しも出る。
-/// AI bot を開いても、列を広げても同じ。
 #[gpui_kit::test]
 fn narrow_widths_keep_the_title_and_never_overlap(cx: &mut TestAppContext) {
     use malakt_mahoz::state::{Column, COLUMN_MAX, TITLE_MIN};
@@ -7454,7 +6886,6 @@ fn narrow_widths_keep_the_title_and_never_overlap(cx: &mut TestAppContext) {
             .unwrap();
             let case = format!("憲 {width}、AI bot {ai}、との協和に {widened}");
             ui(cx, window, |window, _| {
-                // 右のボタンは、たがいに重ならない
                 let mut right = px(0.);
                 for id in header {
                     let button = window.find(id).bounds();
@@ -7462,7 +6893,6 @@ fn narrow_widths_keep_the_title_and_never_overlap(cx: &mut TestAppContext) {
                     if button.left() >= right {
                         right = button.right();
                     } else {
-                        // 次の行へ送ったボタンは、左から並び直す
                         assert!(
                             button.left() < px(200.) || button.left() >= right,
                             "{case}: {id} るもので"
@@ -7470,17 +6900,14 @@ fn narrow_widths_keep_the_title_and_never_overlap(cx: &mut TestAppContext) {
                         right = button.right();
                     }
                 }
-                // AI bot がウィンドウを覆う幅では、一覧は見えない
                 let chat = window.try_find("ai-resize").map(|e| e.bounds().left());
                 if chat.is_some_and(|left| left < px(200.)) {
                     return;
                 }
-                // サブワークスペースの見出しは、表でもカードでもタスクの上に出る
                 let folder = window
                     .try_find(("folder", 0usize))
                     .unwrap_or_else(|| panic!("{case}: 民の代表者がこれを行使しその福利は国民"))
                     .bounds();
-                // タイトルは、表でもカードでも読める幅がある。重ねた AI bot にも隠れない
                 let title = window
                     .try_find(("title", 0usize))
                     .unwrap_or_else(|| panic!("{case}: 制と隷従圧迫と偏狭を"))
@@ -7492,7 +6919,6 @@ fn narrow_widths_keep_the_title_and_never_overlap(cx: &mut TestAppContext) {
                     "{case}: 争の惨禍が起る {:?}",
                     shown - title.left()
                 );
-                // 表では、見出しと行の列がそろう
                 if let Some(head) = window.try_find(("col-head", Column::Priority as usize)) {
                     let cell = window.find(("prio", 0usize)).bounds();
                     assert_eq!(head.bounds().left(), cell.left(), "{case}");
@@ -7504,7 +6930,6 @@ fn narrow_widths_keep_the_title_and_never_overlap(cx: &mut TestAppContext) {
         width += 20.;
     }
 
-    // 列を広げて入らなくなったら、右の列から出さなくなる。追加のボタンは右の端に残る
     let (window, view) = open(cx, win(1280., 800.));
     cx.update(|cx| {
         view.update(cx, |v, cx| {
@@ -7527,7 +6952,6 @@ fn narrow_widths_keep_the_title_and_never_overlap(cx: &mut TestAppContext) {
         assert!(title.size.width >= px(TITLE_MIN * scale));
     });
 
-    // ホームの「期限が近いタスク」も、タイトルが残る
     for width in [900., 1150., 1280.] {
         let (window, view) = open(cx, win(width, 800.));
         cx.update_window(window, |_, window, cx| {
@@ -7549,7 +6973,6 @@ fn narrow_widths_keep_the_title_and_never_overlap(cx: &mut TestAppContext) {
     }
 }
 
-/// 名前の書きかけを Esc で捨てたあと、もう一度 Esc を押すとダイアログが閉じる。
 #[gpui_kit::test]
 fn escape_after_cancelling_a_name_closes_what_is_open(cx: &mut TestAppContext) {
     start(cx);
@@ -7578,7 +7001,6 @@ fn escape_after_cancelling_a_name_closes_what_is_open(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.press("escape", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 
-    // ワークスペースの名前を捨てたあとも、キーが画面に届く
     ui(cx, window, |window, cx| window.click("add-workspace", cx));
     cx.run_until_parked();
     cx.update(|cx| assert!(view.read(cx).workspace_naming.is_some()));
@@ -7590,9 +7012,6 @@ fn escape_after_cancelling_a_name_closes_what_is_open(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-/// タスクの「担当者を登録」はメニューを開く。いちばん下の「新規担当として登録」は、ダイアログを
-/// 出さずに「新規担当者」を足して担当にし、その行で名前を書ける。足した人は親のワークスペースと
-/// そのサブワークスペースで選べる。ほかのワークスペースの人は、メニューから選ぶとここでも選べる。
 #[gpui_kit::test]
 fn assignees_are_registered_from_a_menu(cx: &mut TestAppContext) {
     start(cx);
@@ -7627,7 +7046,6 @@ fn assignees_are_registered_from_a_menu(cx: &mut TestAppContext) {
             .into_iter()
             .find(|p| p.name == name)
     };
-    // ほかのワークスペースの人は、担当を選ぶところに並ばない
     cx.update(|cx| {
         let view = view.read(cx);
         let here = view.people_in(Some(&sub));
@@ -7636,7 +7054,6 @@ fn assignees_are_registered_from_a_menu(cx: &mut TestAppContext) {
         assert!(view.people_in(None).iter().all(|p| p.id != g6lrz0o8));
     });
 
-    // メニューのいちばん下が「新規担当として登録」。押すとすぐ増えて担当に入り、名前を書ける
     ui(cx, window, |window, cx| window.click("p-assignees", cx));
     ui(cx, window, |window, cx| window.click("p-add-person", cx));
     ui(cx, window, |window, cx| {
@@ -7662,18 +7079,15 @@ fn assignees_are_registered_from_a_menu(cx: &mut TestAppContext) {
         window.press("enter", cx);
     });
     assert_eq!(person(cx, "zcqb7stw").unwrap().id, new.id);
-    // 名前を書いても、担当のまま
     assert_eq!(assignees(cx), std::slice::from_ref(&new.id));
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.person_naming, None);
-        // 親のワークスペースでもサブワークスペースでも選べて、ほかのワークスペースでは選べない
         assert!(view.people_in(Some(&a)).iter().any(|p| p.id == new.id));
         assert!(view.people_in(Some(&sub)).iter().any(|p| p.id == new.id));
         assert!(view.people_in(Some(&b)).iter().all(|p| p.id != new.id));
     });
 
-    // メニューの上には、ほかのワークスペースの人が並ぶ。選ぶと、ここでも選べるようになって担当に入る
     ui(cx, window, |window, cx| window.click("p-add-person", cx));
     ui(cx, window, |window, cx| {
         window.press("down", cx);
@@ -7694,7 +7108,6 @@ fn assignees_are_registered_from_a_menu(cx: &mut TestAppContext) {
             .any(|p| p.id == g6lrz0o8));
     });
 
-    // 元に戻すと、担当からも、このワークスペースからも外れる
     cx.update(|cx| view.update(cx, |v, cx| v.undo(false, cx)));
     assert_eq!(
         person(cx, "mjqq5dfm").unwrap().workspace_ids,
@@ -7702,7 +7115,6 @@ fn assignees_are_registered_from_a_menu(cx: &mut TestAppContext) {
     );
     assert_eq!(assignees(cx), std::slice::from_ref(&new.id));
 
-    // 担当者のダイアログで、すべてのワークスペースで使う担当者にできる
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| v.open_people(window, cx))
     })
@@ -7726,7 +7138,6 @@ fn assignees_are_registered_from_a_menu(cx: &mut TestAppContext) {
             .iter()
             .any(|p| p.id == new.id));
     });
-    // 3 つ目は 2 つ目のワークスペース。選ぶと、そこでだけ使う
     let row = cx.update(|cx| {
         let view = view.read(cx);
         view.people.iter().position(|p| p.id == new.id).unwrap()
@@ -7743,7 +7154,6 @@ fn assignees_are_registered_from_a_menu(cx: &mut TestAppContext) {
     assert_eq!(person(cx, "zcqb7stw").unwrap().workspace_ids, [b]);
 }
 
-/// 担当者は、ダイアログの中で「新規担当者」として増やし、その行で名前を書く。
 #[gpui_kit::test]
 fn people_are_added_and_named_in_the_list(cx: &mut TestAppContext) {
     start(cx);
@@ -7760,7 +7170,6 @@ fn people_are_added_and_named_in_the_list(cx: &mut TestAppContext) {
             .collect()
     };
 
-    // 押すとすぐ増えて、名前が全部選ばれた入力欄になる
     ui(cx, window, |window, cx| window.click("person-add", cx));
     assert_eq!(names(cx), [malakt_mahoz::state::NEW_PERSON_NAME]);
     cx.update(|cx| {
@@ -7783,7 +7192,6 @@ fn people_are_added_and_named_in_the_list(cx: &mut TestAppContext) {
         assert_eq!(view.modal, Modal::Appearance);
     });
 
-    // 名前を押すと書き直せる。Esc は書きかけを捨てて、ダイアログは開いたまま
     let row = cx.update(|cx| {
         let view = view.read(cx);
         view.people
@@ -7801,7 +7209,6 @@ fn people_are_added_and_named_in_the_list(cx: &mut TestAppContext) {
         assert_eq!(view.modal, Modal::Appearance);
     });
 
-    // 書き直して、ほかの場所（追加のボタン）を押すと保存され、次の人が増える
     ui(cx, window, |window, cx| window.click(("person", row), cx));
     ui(cx, window, |window, cx| {
         window.input("zcqb7stw n3vypxli", cx)
@@ -7815,20 +7222,16 @@ fn people_are_added_and_named_in_the_list(cx: &mut TestAppContext) {
     expected.sort();
     assert_eq!(all, expected);
 
-    // 空にして Enter を押すと、「新規担当者」のまま
     ui(cx, window, |window, cx| {
         window.press("backspace", cx);
         window.press("enter", cx);
     });
     assert_eq!(names(cx).len(), 2);
     assert!(names(cx).contains(&malakt_mahoz::state::NEW_PERSON_NAME.to_owned()));
-    // もう一度 Esc でダイアログが閉じる
     ui(cx, window, |window, cx| window.press("escape", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 }
 
-/// ふつうのキーで操作する。↑↓ で選び、Enter で開き、F2 で名前を変え、Delete で確認を出して消す。
-/// 入力欄の中では、同じキーは文字の編集のまま。
 #[gpui_kit::test]
 fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
     start(cx);
@@ -7860,13 +7263,11 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
         view.read(cx).focus.clone().focus(window, cx)
     });
 
-    // 何も選んでいないときの F2 は、見ているワークスペースの名前の変更
     key(cx, "f2");
     cx.update(|cx| {
         let naming = view.read(cx).workspace_naming.clone();
         assert_eq!(naming.map(|n| n.id), Some(ws.clone()));
     });
-    // 名前の入力欄の中では、↓ や Delete は一覧に届かない
     key(cx, "down");
     key(cx, "delete");
     cx.update(|cx| {
@@ -7874,7 +7275,6 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
         assert_eq!(v.cursor, None);
         assert_eq!(v.modal, Modal::None);
     });
-    // ↓ は名前の末尾へ動く（選んでいた名前は選ばれていない）。選び直して打ち替える
     ui(cx, window, |window, cx| {
         window.press("secondary-a", cx);
         window.input("しごと", cx);
@@ -7882,7 +7282,6 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
     });
     assert_eq!(store(cx, |s| s.workspace(&ws).unwrap()).name, "しごと");
 
-    // ↓ で 1 行目、もう一度で 2 行目。End と Home で端へ
     key(cx, "down");
     cx.update(|cx| assert_eq!(view.read(cx).cursor, Some(first.clone())));
     ui(cx, window, |window, _| {
@@ -7895,7 +7294,6 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
     key(cx, "home");
     cx.update(|cx| assert_eq!(view.read(cx).cursor, Some(first.clone())));
 
-    // Shift+↓ で続けてチェックが付き、Space で 1 行ずつ変わる
     key(cx, "shift-down");
     cx.update(|cx| {
         assert_eq!(
@@ -7910,18 +7308,15 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
     key(cx, "escape");
     cx.update(|cx| assert!(view.read(cx).selected.is_empty()));
 
-    // Ctrl+C でリンクがクリップボードに入る
     key(cx, "secondary-c");
     let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(copied, Some(malakt_core::tasklink::url(&second)));
 
-    // Enter で開き、Esc で閉じる
     key(cx, "enter");
     cx.update(|cx| assert_eq!(view.read(cx).panel, Some(second.clone())));
     key(cx, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).panel, None));
 
-    // F2 でタイトルをその場で変える
     key(cx, "f2");
     cx.update(|cx| {
         let v = view.read(cx);
@@ -7935,7 +7330,6 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
     assert_eq!(store(cx, |s| s.task(&second).unwrap()).title, "二の次");
     key(cx, "escape");
 
-    // Ctrl+D で複製。できたタスクが選ばれる
     key(cx, "secondary-d");
     let tasks = all_tasks(cx);
     assert_eq!(tasks.len(), 4);
@@ -7943,7 +7337,6 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
     assert_eq!(copy.workspace_id.as_deref(), Some(ws.as_str()));
     cx.update(|cx| assert_eq!(view.read(cx).cursor, Some(copy.id.clone())));
 
-    // Delete は確認を出す。Esc でやめると消えない
     key(cx, "delete");
     cx.update(|cx| {
         assert_eq!(
@@ -7959,7 +7352,6 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
     });
     assert_eq!(all_tasks(cx).len(), 3);
 
-    // Ctrl+F で検索欄へ。その中の Delete や ↓ は文字の編集で、一覧は動かない
     key(cx, "home");
     key(cx, "secondary-f");
     ui(cx, window, |window, cx| window.input("三", cx));
@@ -7974,12 +7366,10 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
         assert_eq!(v.cursor, Some(first.clone()));
     });
 
-    // Esc で検索欄を出て、もう一度で行の選択も外れる。そのあとの F2 はワークスペースの名前
     key(cx, "escape");
     key(cx, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).cursor, None));
 
-    // Ctrl+N で新しいタスクができて、そのままタイトルを書ける
     key(cx, "secondary-n");
     ui(cx, window, |window, cx| {
         window.input("四", cx);
@@ -7990,7 +7380,6 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
     assert!(tasks.iter().any(|t| t.title == "四"));
     key(cx, "escape");
 
-    // F1 でキーの一覧、Ctrl+, でフォントとカラー
     key(cx, "f1");
     cx.update(|cx| {
         assert_eq!(
@@ -8007,7 +7396,6 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
 }
 
-/// 一覧の中のまとまりの名前（上から順）。
 fn keys_shown(cx: &mut TestAppContext, view: &Entity<MainView>) -> Vec<&'static str> {
     cx.update(|cx| {
         let help = view.read(cx).keys_help.clone().expect("キー操作の一覧");
@@ -8015,8 +7403,6 @@ fn keys_shown(cx: &mut TestAppContext, view: &Entity<MainView>) -> Vec<&'static 
     })
 }
 
-/// Ctrl+?（⌘?）でキー操作の一覧が開く。今いる場所のキーが先頭で、書いた言葉で絞れる。Esc で一覧だけが閉じ、
-/// 開く前の場所に戻る。設定の「キー操作の一覧」からも、設定の上に開く。
 #[gpui_kit::test]
 fn keys_help_opens_with_ctrl_question(cx: &mut TestAppContext) {
     use malakt_core::panes::Keys;
@@ -8029,7 +7415,6 @@ fn keys_help_opens_with_ctrl_question(cx: &mut TestAppContext) {
         view.read(cx).focus.clone().focus(window, cx)
     });
 
-    // タスクの画面で開くと、タスクの画面のキーが先頭
     key(cx, "secondary-shift-/");
     cx.update(|cx| assert_eq!(view.read(cx).pane_overlay, Some(PaneOverlay::Help)));
     assert_eq!(
@@ -8040,7 +7425,6 @@ fn keys_help_opens_with_ctrl_question(cx: &mut TestAppContext) {
             "ペイン（Ctrl+B のあとに押すキー）"
         ]
     );
-    // 書いた言葉で絞る。一覧のキー（↓ や Space）は検索の欄の文字のまま
     ui(cx, window, |window, cx| window.input("新しいタブ", cx));
     assert_eq!(keys_shown(cx, &view), ["ブラウザのタブ"]);
     key(cx, "down");
@@ -8054,21 +7438,18 @@ fn keys_help_opens_with_ctrl_question(cx: &mut TestAppContext) {
         assert!(window.try_find(("keys-group", 0usize)).is_none())
     });
 
-    // Esc で一覧だけが閉じ、元の場所でキーが効く
     key(cx, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).pane_overlay, None));
     ui(cx, window, |window, cx| {
         assert!(view.read(cx).focus.is_focused(window))
     });
 
-    // Ctrl+/ でも開き、もう一度押すと閉じる。開き直すと検索の欄は空
     key(cx, "secondary-/");
     cx.update(|cx| assert_eq!(view.read(cx).pane_overlay, Some(PaneOverlay::Help)));
     assert_eq!(keys_shown(cx, &view)[0], "タスクの画面");
     key(cx, "secondary-/");
     cx.update(|cx| assert_eq!(view.read(cx).pane_overlay, None));
 
-    // 設定の「キー操作の一覧」から、設定の上に開く。Esc で閉じても設定は開いたまま
     key(cx, "secondary-,");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
     ui(cx, window, |window, cx| {
@@ -8090,7 +7471,6 @@ fn keys_help_opens_with_ctrl_question(cx: &mut TestAppContext) {
         assert_eq!(v.pane_overlay, None);
         assert_eq!(v.modal, Modal::Appearance);
     });
-    // ペインのキーの割り当ては設定で選ぶ
     ui(cx, window, |window, cx| {
         window.click(("pane-keys", 1usize), cx)
     });
@@ -8101,7 +7481,6 @@ fn keys_help_opens_with_ctrl_question(cx: &mut TestAppContext) {
     );
 }
 
-/// Ctrl+Z で元に戻し、Ctrl+Y でやり直す。編集、削除、画面の外からの変更（AI など）、貼り付けのどれも戻せる。
 #[gpui_kit::test]
 fn undo_redo_and_paste_work_with_keys(cx: &mut TestAppContext) {
     start(cx);
@@ -8135,7 +7514,6 @@ fn undo_redo_and_paste_work_with_keys(cx: &mut TestAppContext) {
         v.tasks[v.visible[0]].id.clone()
     });
 
-    // タイトルを変えて、戻して、やり直す
     key(cx, "down");
     key(cx, "f2");
     ui(cx, window, |window, cx| {
@@ -8149,7 +7527,6 @@ fn undo_redo_and_paste_work_with_keys(cx: &mut TestAppContext) {
     key(cx, "secondary-shift-z");
     assert_eq!(store(cx, |s| s.task(&first).unwrap()).title, "一二");
 
-    // 削除を戻す
     key(cx, "delete");
     ui(cx, window, |window, cx| {
         window.click("confirm-delete-tasks", cx)
@@ -8158,7 +7535,6 @@ fn undo_redo_and_paste_work_with_keys(cx: &mut TestAppContext) {
     key(cx, "secondary-z");
     assert_eq!(titles(cx), ["一二", "二"]);
 
-    // 画面の操作を通らない変更（AI が変えた分）も、1 つ前の操作として戻せる
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let mut draft = malakt_core::TaskDraft::from(&db.store.task(&first).unwrap());
@@ -8172,7 +7548,6 @@ fn undo_redo_and_paste_work_with_keys(cx: &mut TestAppContext) {
     let task = store(cx, |s| s.task(&first).unwrap());
     assert_eq!((task.title.as_str(), task.priority), ("一二", 0));
 
-    // 文字を貼り付けると、1 行が 1 つのタスクになる。戻すと、まとめて消える
     cx.update(|cx| {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
             "諸国民を\n\nhttps://ij8nrifm.example/a\n".into(),
@@ -8189,21 +7564,17 @@ fn undo_redo_and_paste_work_with_keys(cx: &mut TestAppContext) {
     key(cx, "secondary-z");
     assert_eq!(titles(cx), ["一二", "二"]);
 
-    // コピーしたタスクを貼り付けると、写しができる
     key(cx, "home");
     key(cx, "secondary-c");
     key(cx, "secondary-v");
     assert_eq!(titles(cx), ["一二", "一二", "二"]);
 
-    // 入力欄の中の Ctrl+Z は文字の編集で、タスクは戻らない
     key(cx, "secondary-f");
     ui(cx, window, |window, cx| window.input("一", cx));
     key(cx, "secondary-z");
     assert_eq!(all_tasks(cx).len(), 3);
 }
 
-/// ワークスペースの一覧に、サブワークスペースが見出しの行として入る。見出しは開く・閉じるができ、
-/// 開くと中のタスクと、さらに下のサブワークスペースが出る。
 #[gpui_kit::test]
 fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
     use gpui_kit::VisualTestContext;
@@ -8234,7 +7605,6 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
             .unwrap()
     });
     cx.run_until_parked();
-    // 行を「名前 数」（見出し）と「タイトル」（タスク）で書き出す。見出しは、開いていれば v、閉じていれば > を付ける
     let rows = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             let v = view.read(cx);
@@ -8267,12 +7637,10 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
         at
     };
 
-    // 最初は、見出しだけが閉じて並ぶ。数は、さらに下のサブワークスペースの分も含む
     assert_eq!(rows(cx), ["0:>会場 2", "0:>会に 0", "0:和による成果"]);
     assert!(!has(cx, window, "include-descendants"));
     cx.update(|cx| assert_eq!(view.read(cx).counts.open, 3));
 
-    // 矢印を押すと開き、サブのサブも同じように開ける。中の行は 1 段ずつ下がる
     click(cx, ("folder-toggle", 0usize).into());
     assert_eq!(
         rows(cx),
@@ -8306,13 +7674,11 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
         left(cx, ("folder-toggle", 1usize).into()) > left(cx, ("folder-toggle", 0usize).into())
     );
 
-    // 開いた見出しは設定に残る
     let saved = cx.update(|cx| view.read(cx).session_state(cx));
     let mut open_ids = vec![hall.id.clone(), setup.id.clone()];
     open_ids.sort();
     assert_eq!(saved.list_open, open_ids);
 
-    // 絞り込むと、条件に合うタスクがないサブワークスペースは出ない
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.query.q = "わ".into();
@@ -8329,12 +7695,10 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
         })
     });
 
-    // 完了のタブでも、見出しは残る
     click(cx, "tab-closed".into());
     assert_eq!(rows(cx), ["0:v会場 0", "1:vれら 0", "0:>会に 0"]);
     click(cx, "tab-open".into());
 
-    // ↑↓ は見出しにも止まり、Space で開く・閉じる
     cx.update_window(window, |_, window, cx| {
         view.read(cx).focus.clone().focus(window, cx)
     })
@@ -8357,7 +7721,6 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
             "0:和による成果"
         ]
     );
-    // 見出しから Shift+↓ を押すと、すぐ下のタスクまでを選ぶ。いちばん上のタスクへは飛ばない
     key(cx, "shift-down");
     cx.update(|cx| {
         let v = view.read(cx);
@@ -8369,7 +7732,6 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
             .collect();
         assert_eq!(picked, ["法はかかる"]);
     });
-    // 見出しへ戻って Shift+↑ を押しても、上にタスクがないので何も変わらない
     key(cx, "up");
     cx.update(|cx| assert_eq!(view.read(cx).cursor.as_deref(), Some(setup.id.as_str())));
     key(cx, "shift-up");
@@ -8387,18 +7749,15 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
     });
     key(cx, "delete");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
-    // 上の見出しを閉じると、中の見出しを選んでいたのは外れる
     click(cx, ("folder-toggle", 0usize).into());
     assert_eq!(rows(cx), ["0:>会場 2", "0:>会に 0", "0:和による成果"]);
     cx.update(|cx| assert_eq!(view.read(cx).cursor, None));
-    // Enter は、選んでいる見出しのワークスペースへ移る
     key(cx, "down");
     key(cx, "down");
     key(cx, "enter");
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(press.id.clone())));
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(ws.id.clone()), cx)));
 
-    // タスクを見出しへドラッグすると、そのサブワークスペースへ移る
     let center = |cx: &mut TestAppContext, id: gpui_kit::ElementId| {
         let mut at = Point::default();
         ui(cx, window, |window, _| {
@@ -8426,7 +7785,6 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
     assert_eq!(rows(cx), ["0:>会場 2", "0:>会に 1"]);
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(ws.id.clone())));
 
-    // 開いたサブワークスペースのタスクの行へ落とすと、そのサブワークスペースのその位置に入る
     click(cx, ("folder-toggle", 0usize).into());
     click(cx, ("folder-toggle", 3usize).into());
     assert_eq!(
@@ -8460,12 +7818,10 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
         .unwrap();
     assert_eq!(moved.workspace_id.as_deref(), Some(press.id.as_str()));
 
-    // 見出しの行を押すと、そのワークスペースへ移る
     click(cx, ("folder", 0usize).into());
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(hall.id.clone())));
     assert_eq!(rows(cx), ["0:>れら 1"]);
 
-    // 狭い幅のカード表示でも、同じ行が出て同じように開ける
     let (narrow, small) = open(cx, win(420., 800.));
     cx.update(|cx| small.update(cx, |v, cx| v.go(Nav::Workspace(hall.id.clone()), cx)));
     ui(cx, narrow, |window, cx| {
@@ -8484,8 +7840,6 @@ fn sub_workspaces_fold_inside_the_task_list(cx: &mut TestAppContext) {
     });
 }
 
-/// サブワークスペースの一覧の上に、最上位からのパンくずが出る。押すとその段のワークスペースへ移る。
-/// 深いときは間を「…」にまとめ、そこから選べる。最上位では出さない。
 #[gpui_kit::test]
 fn breadcrumbs_lead_to_upper_workspaces(cx: &mut TestAppContext) {
     start(cx);
@@ -8516,11 +7870,9 @@ fn breadcrumbs_lead_to_upper_workspaces(cx: &mut TestAppContext) {
         })
     };
 
-    // 最上位では出さない
     go(cx, &top);
     assert!(!has(cx, window, "crumbs"));
 
-    // 3 段目では、上の 2 段と今いる所が並ぶ
     go(cx, &setup);
     assert!(has(cx, window, "crumbs"));
     for id in [&top, &hall, &setup] {
@@ -8529,18 +7881,15 @@ fn breadcrumbs_lead_to_upper_workspaces(cx: &mut TestAppContext) {
     }
     assert!(!has(cx, window, "crumb-more"));
 
-    // 段を押すと、そのワークスペースへ移る
     let at = crumb(cx, &hall);
     ui(cx, window, |window, cx| window.click(at, cx));
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(hall.clone())));
 
-    // 今いる所は押しても移らない
     go(cx, &setup);
     let at = crumb(cx, &setup);
     ui(cx, window, |window, cx| window.click(at, cx));
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(setup.clone())));
 
-    // 5 段目では、最上位・「…」・上の 1 段・今いる所の 4 つにまとめる
     go(cx, &chair);
     for id in [&top, &desk, &chair] {
         let at = crumb(cx, id);
@@ -8566,7 +7915,6 @@ fn has_id(
     found
 }
 
-/// ファイルを、その id の要素の上に落とす。
 fn drop_on(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -8591,7 +7939,6 @@ fn drop_on(
     });
 }
 
-/// 背景の画像を選ぶところに画像を落とすと、その画像が背景になる。
 #[gpui_kit::test]
 fn a_dropped_image_becomes_the_backdrop(cx: &mut TestAppContext) {
     use malakt_mahoz::theme::{self, Scene};
@@ -8618,7 +7965,6 @@ fn a_dropped_image_becomes_the_backdrop(cx: &mut TestAppContext) {
     });
 }
 
-/// 自分の画像を足すと、小さくして保存され、ワークスペースのアイコンになる。足した画像はあとからも選べる。
 #[gpui_kit::test]
 fn an_image_becomes_a_workspace_icon(cx: &mut TestAppContext) {
     start(cx);
@@ -8646,7 +7992,6 @@ fn an_image_becomes_a_workspace_icon(cx: &mut TestAppContext) {
     });
 
     let dir = tempfile::tempdir().unwrap();
-    // 開けないファイルは、名前を出して断る。アイコンはそのまま
     let text = dir.path().join("notes.png");
     std::fs::write(&text, "lorem ipsum").unwrap();
     cx.update(|cx| view.update(cx, |v, cx| v.add_icon_file(&ws, &text, cx)));
@@ -8660,14 +8005,12 @@ fn an_image_becomes_a_workspace_icon(cx: &mut TestAppContext) {
     );
     assert!(store(cx, |s| s.custom_icons().unwrap()).is_empty());
 
-    // SVG は色のまま小さな PNG になる
     let svg = dir.path().join("logo.svg");
     std::fs::write(
         &svg,
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><circle cx="200" cy="200" r="180" fill="#e5484d"/></svg>"##,
     )
     .unwrap();
-    // 画像は、ダイアログの上に落としてもアイコンになる
     drop_on(cx, window, "icon-add-image", vec![svg.clone()]);
     cx.run_until_parked();
     let saved = store(cx, |s| s.workspace(&ws).unwrap());
@@ -8681,7 +8024,6 @@ fn an_image_becomes_a_workspace_icon(cx: &mut TestAppContext) {
         assert!(malakt_mahoz::icons::custom_image(&custom, cx).is_some());
     });
 
-    // ほかのアイコンにしても、足した画像は一覧の先頭に残っていて、押すと戻せる
     ui(cx, window, |window, cx| {
         assert!(window.find(("ws-custom-icon", 0usize)).visible());
         window.click(("ws-icon", 13usize), cx)
@@ -8698,11 +8040,9 @@ fn an_image_becomes_a_workspace_icon(cx: &mut TestAppContext) {
         Some(custom.clone())
     );
 
-    // 同じ画像をもう一度足しても増えない
     cx.update(|cx| view.update(cx, |v, cx| v.add_icon_file(&ws, &svg, cx)));
     assert_eq!(store(cx, |s| s.custom_icons().unwrap()), [custom]);
 
-    // 絞り込んでいる間は、足した画像を出さない
     ui(cx, window, |window, cx| {
         window.click(("icon-category", 0usize), cx)
     });
@@ -8711,7 +8051,6 @@ fn an_image_becomes_a_workspace_icon(cx: &mut TestAppContext) {
     });
 }
 
-/// 値のボタンを押すとメニューが開き、もう一度押すと閉じる。外を押しても、Esc でも閉じる。
 #[gpui_kit::test]
 fn a_value_menu_opens_and_closes_from_its_button(cx: &mut TestAppContext) {
     start(cx);
@@ -8734,30 +8073,24 @@ fn a_value_menu_opens_and_closes_from_its_button(cx: &mut TestAppContext) {
         window.click(("status", 0usize), cx)
     });
     assert!(open(cx));
-    // 同じボタンを押すと閉じる（閉じてすぐ開き直さない）
     ui(cx, window, |window, cx| {
         window.click(("status", 0usize), cx)
     });
     assert!(!open(cx));
-    // もう一度押すと開く
     ui(cx, window, |window, cx| {
         window.click(("status", 0usize), cx)
     });
     assert!(open(cx));
-    // ほかの値のボタンを押すと、そちらが開く
     ui(cx, window, |window, cx| window.click(("prio", 0usize), cx));
     assert!(open(cx));
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert!(!open(cx));
-    // Esc で閉じたあと、同じボタンですぐ開ける
     ui(cx, window, |window, cx| window.click(("prio", 0usize), cx));
     assert!(open(cx));
-    // 外を押すと閉じる
     ui(cx, window, |window, cx| window.click("task-search", cx));
     assert!(!open(cx));
 }
 
-/// 状態は押して選ぶとすぐ変わる。コメントを付けるときだけダイアログが開く。
 #[gpui_kit::test]
 fn status_changes_from_a_menu_without_a_dialog(cx: &mut TestAppContext) {
     start(cx);
@@ -8776,7 +8109,6 @@ fn status_changes_from_a_menu_without_a_dialog(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let status = |cx: &mut TestAppContext| store(cx, |s| s.task(&id).unwrap()).status;
 
-    // 一覧の状態を押すとメニューが開く。2 つ目は「進行中」
     ui(cx, window, |window, cx| {
         window.click(("status", 0usize), cx)
     });
@@ -8789,7 +8121,6 @@ fn status_changes_from_a_menu_without_a_dialog(cx: &mut TestAppContext) {
     assert_eq!(status(cx), Status::InProcess);
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 
-    // 最後の項目は「コメントを付けて変更…」。ここからだけダイアログが開く
     ui(cx, window, |window, cx| {
         window.click(("status", 0usize), cx)
     });
@@ -8811,7 +8142,6 @@ fn status_changes_from_a_menu_without_a_dialog(cx: &mut TestAppContext) {
     let comments = store(cx, |s| s.comments(&id).unwrap());
     assert!(comments.iter().any(|c| c.is_completion_report()));
 
-    // 詳細のボタンも、押すとすぐ変わる
     ui(cx, window, |window, cx| window.click("tab-closed", cx));
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| v.open_panel(&id, window, cx))
@@ -8824,17 +8154,14 @@ fn status_changes_from_a_menu_without_a_dialog(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.click("to-cancelled", cx));
     assert_eq!(status(cx), Status::Cancelled);
 
-    // 知らせの「元に戻す」で、すぐ戻せる
     ui(cx, window, |window, cx| window.click("notice-undo", cx));
     assert_eq!(status(cx), Status::NeedsAction);
     ui(cx, window, |window, _| {
         assert!(window.try_find("notice-undo").is_none());
     });
-    // 知らせは一覧の右下の「＋」に重なる。知らせを押しても、下のボタンは押されない
     cx.update(|cx| assert_eq!(view.read(cx).detail.as_ref().unwrap().task.id, id));
     ui(cx, window, |window, cx| window.click("to-cancelled", cx));
 
-    // 詳細の状態からも選べる。1 つ目は「未着手」
     ui(cx, window, |window, cx| window.click("p-status", cx));
     ui(cx, window, |window, cx| {
         window.press("down", cx);
@@ -8842,7 +8169,6 @@ fn status_changes_from_a_menu_without_a_dialog(cx: &mut TestAppContext) {
     });
     assert_eq!(status(cx), Status::NeedsAction);
 
-    // コメントを付けるボタンでダイアログが開く
     ui(cx, window, |window, cx| {
         window.click("status-with-comment", cx)
     });
@@ -8854,8 +8180,6 @@ fn status_changes_from_a_menu_without_a_dialog(cx: &mut TestAppContext) {
     });
 }
 
-/// ダイアログの外側の暗い所を押すと、いちばん上の 1 枚だけが閉じる。
-/// 中で押し始めて外で離したときは閉じない。書きかけのコメントは残る。
 #[gpui_kit::test]
 fn clicking_outside_closes_the_top_dialog(cx: &mut TestAppContext) {
     use malakt_mahoz::state::SubModal;
@@ -8893,7 +8217,6 @@ fn clicking_outside_closes_the_top_dialog(cx: &mut TestAppContext) {
         v.run_until_parked();
     };
 
-    // 設定の上に書体の一覧を重ねる。外側を押すと一覧だけが閉じ、もう一度押すと設定が閉じる
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_appearance(window, cx))
     });
@@ -8911,7 +8234,6 @@ fn clicking_outside_closes_the_top_dialog(cx: &mut TestAppContext) {
         assert_eq!(view.read(cx).modal, Modal::Appearance);
     });
 
-    // 中で押し始めて外で離しても、外で押し始めて中で離しても、閉じない
     let inside = spot(cx, "dialog", true);
     let outside = spot(cx, "dialog", false);
     press(cx, inside, outside);
@@ -8921,7 +8243,6 @@ fn clicking_outside_closes_the_top_dialog(cx: &mut TestAppContext) {
     press(cx, outside, outside);
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 
-    // 状態の変更に書きかけたコメントは、外側を押して閉じても、同じタスクで開き直すと残っている
     let ask = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, cx| {
             view.update(cx, |v, cx| v.ask_status(&id, window, cx))
@@ -8953,14 +8274,11 @@ fn clicking_outside_closes_the_top_dialog(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     ask(cx);
     assert_eq!(comment(cx), "らはこれに");
-    // キャンセルで閉じたときは残さない
     ui(cx, window, |window, cx| window.click("modal-cancel", cx));
     ask(cx);
     assert_eq!(comment(cx), "");
 }
 
-/// メインのウィンドウを閉じると、追加のウィンドウと AI bot のウィンドウも閉じる。
-/// 閉じたメインのウィンドウは、次の起動で追加のウィンドウと一緒に戻る。
 #[gpui_kit::test]
 fn closing_main_window_closes_the_others(cx: &mut TestAppContext) {
     start(cx);
@@ -8975,7 +8293,6 @@ fn closing_main_window_closes_the_others(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), 4);
 
-    // 追加のウィンドウを閉じても、ほかのウィンドウは残る
     cx.update_window(third, |_, window, _| window.remove_window())
         .unwrap();
     cx.run_until_parked();
@@ -8983,20 +8300,17 @@ fn closing_main_window_closes_the_others(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| malakt_mahoz::session::saved(cx)).len(), 2);
     assert!(cx.update_window(second, |_, _, _| ()).is_ok());
 
-    // メインを閉じると、全部閉じる
     cx.update_window(main, |_, window, _| window.remove_window())
         .unwrap();
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), 0);
 
-    // 次の起動では、メインと追加のウィンドウが戻る
     let saved = cx.update(|cx| malakt_mahoz::session::saved(cx));
     assert_eq!(saved.len(), 2);
     assert_eq!(saved[0].nav, "home");
     assert_eq!(saved[1].nav, "all");
 }
 
-/// メインと一緒に最小化するウィンドウを覚えて、メインを戻すときに、開いているものだけを返す。
 #[gpui_kit::test]
 fn windows_minimized_with_the_main_window_come_back_together(cx: &mut TestAppContext) {
     use malakt_mahoz::session;
@@ -9007,22 +8321,18 @@ fn windows_minimized_with_the_main_window_come_back_together(cx: &mut TestAppCon
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| session::main_window(cx)), Some(main));
 
-    // メインを最小化したときに開いていた 2 枚を覚える。もう 1 度呼んでも、覚えは変わらない
     let tucked = cx.update(|cx| session::tuck(vec![second, third], cx));
     assert_eq!(tucked, vec![second, third]);
     assert!(cx.update(|cx| session::tuck(vec![second], cx)).is_empty());
 
-    // 最小化している間に閉じたウィンドウは、戻すものに入らない
     cx.update_window(third, |_, window, _| window.remove_window())
         .unwrap();
     cx.run_until_parked();
     assert_eq!(cx.update(session::untuck), vec![second]);
 
-    // 戻したあとは、覚えが空になる
     assert!(cx.update(session::untuck).is_empty());
 }
 
-/// 画面の下のバーは、知らせも失敗も 1 分で閉じる。マウスが乗っている間は閉じない。
 #[gpui_kit::test]
 fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
     use malakt_mahoz::{NOTICE_FADE, NOTICE_LIFE};
@@ -9055,7 +8365,6 @@ fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
     });
     assert!(notice(cx).is_none());
 
-    // 出し直した知らせは、そこから 1 分
     set_status(cx, Status::NeedsAction);
     cx.executor().advance_clock(NOTICE_LIFE - second);
     cx.run_until_parked();
@@ -9067,7 +8376,6 @@ fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(notice(cx).is_none());
 
-    // マウスが乗っている間は閉じず、離れたら閉じる
     set_status(cx, Status::NeedsAction);
     ui(cx, window, |window, cx| window.hover("notice", cx));
     cx.executor().advance_clock(NOTICE_LIFE * 2);
@@ -9076,7 +8384,6 @@ fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.hover("nav-all", cx));
     assert!(notice(cx).is_none());
 
-    // 動きを付けているときは、薄くなってから消える。消えかけでも、乗れば戻る
     cx.update(|cx| view.update(cx, |v, _| v.motion = true));
     set_status(cx, Status::Completed);
     cx.executor().advance_clock(NOTICE_LIFE);
@@ -9093,8 +8400,6 @@ fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(notice(cx).is_none());
 
-    // 失敗も 1 分で閉じる。後ろに隠れていた知らせも一緒に閉じる
-    // 定数の文は、何度入れても同じ置き場所の文字列になる
     let fail = |cx: &mut TestAppContext, text: &'static str| {
         cx.update(|cx| {
             view.update(cx, |v, cx| {
@@ -9119,7 +8424,6 @@ fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
     assert!(error(cx).is_none());
     assert!(notice(cx).is_none());
 
-    // 失敗を出し直したら、同じ文でも別の文でも、そこから 1 分
     for again in ["保存できませんでした。", "読めませんでした。"] {
         fail(cx, "保存できませんでした。");
         cx.executor().advance_clock(NOTICE_LIFE - second);
@@ -9133,7 +8437,6 @@ fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
         assert!(error(cx).is_none(), "{again}");
     }
 
-    // 失敗も、マウスが乗っている間は閉じない
     fail(cx, "保存できませんでした。");
     ui(cx, window, |window, cx| window.hover("notice", cx));
     cx.executor().advance_clock(NOTICE_LIFE * 2);
@@ -9142,7 +8445,6 @@ fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.hover("nav-all", cx));
     assert!(error(cx).is_none());
 
-    // 失敗が閉じたあとに出した知らせは、そこから 1 分
     set_status(cx, Status::Completed);
     cx.executor().advance_clock(NOTICE_LIFE - second);
     cx.run_until_parked();
@@ -9152,7 +8454,6 @@ fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
     assert!(notice(cx).is_none());
 }
 
-/// 設定の「動作」に「AI のタブのシェル」があり、押すとシェルを選ぶメニューが開く。
 #[gpui_kit::test]
 fn the_ai_shell_is_chosen_in_customize(cx: &mut TestAppContext) {
     start(cx);
@@ -9193,7 +8494,6 @@ fn the_ai_shell_is_chosen_in_customize(cx: &mut TestAppContext) {
     });
 }
 
-/// 絞り込みの右の × は、いつも同じ場所にあり、効いているときだけ押せる。押すとその絞り込みだけ外れる。
 #[gpui_kit::test]
 fn each_filter_is_cleared_by_its_own_x(cx: &mut TestAppContext) {
     start(cx);
@@ -9224,13 +8524,11 @@ fn each_filter_is_cleared_by_its_own_x(cx: &mut TestAppContext) {
         ui(cx, window, |window, _| out = Some(window.find(id).bounds()));
         out.unwrap()
     };
-    // 何も絞り込んでいないときも置いてあり、押せない
     let before: Vec<_> = ids.iter().map(|id| place(cx, id)).collect();
     for id in ids {
         assert!(disabled(cx, id), "{id} 惨禍が起る");
     }
 
-    // キーワードを打つと、検索の × だけが押せるようになる
     ui(cx, window, |window, cx| {
         window.click("task-search", cx);
         window.input("することを", cx);
@@ -9238,7 +8536,6 @@ fn each_filter_is_cleared_by_its_own_x(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 1));
     assert!(!disabled(cx, "task-search-clear"));
     assert!(disabled(cx, "f-status-clear"));
-    // × が押せるようになっても、欄の場所と大きさは変わらない
     assert_eq!(place(cx, "task-search-clear"), before[0]);
     ui(cx, window, |window, cx| {
         window.click("task-search-clear", cx)
@@ -9251,7 +8548,6 @@ fn each_filter_is_cleared_by_its_own_x(cx: &mut TestAppContext) {
     });
     assert!(disabled(cx, "task-search-clear"));
 
-    // 状態と優先度を絞り込む。状態の × は状態だけを外す
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.query.status = Some(Status::InProcess);
@@ -9294,8 +8590,6 @@ fn each_filter_is_cleared_by_its_own_x(cx: &mut TestAppContext) {
     }
 }
 
-/// 一覧の検索は、タイトルのほかにラベル・説明・担当者・URL・コメント・添付のファイル名の中も探す。空白で区切ると、
-/// 全部の語を含むタスクだけが残る。検索している間にコメントを書く・直す・消すと、すぐ結果が変わる。
 #[gpui_kit::test]
 fn the_search_looks_inside_tasks(cx: &mut TestAppContext) {
     start(cx);
@@ -9304,7 +8598,6 @@ fn the_search_looks_inside_tasks(cx: &mut TestAppContext) {
         db::shared(cx).update(cx, |db, _| {
             let s = &mut db.store;
             let jl1czvlt = s.create_person("Jl1czvlt", false).unwrap();
-            // 自分も担当にして、未完了のタブに出す
             let me = s.people().unwrap().into_iter().find(|p| p.is_self).unwrap();
             let venue = s
                 .create_task(
@@ -9363,7 +8656,6 @@ fn the_search_looks_inside_tasks(cx: &mut TestAppContext) {
         assert_eq!(shown(cx), want, "{text}");
     }
 
-    // 検索している間に書いたコメントでも見つかり、直す・消すと外れる
     search(cx, "代表");
     assert!(shown(cx).is_empty());
     let note = cx.update(|cx| {
@@ -9397,7 +8689,6 @@ fn the_search_looks_inside_tasks(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(shown(cx).is_empty());
 
-    // 添付のファイル名でも見つかる。検索している間に添付しても、すぐ出る
     search(cx, "floor-plan");
     assert!(shown(cx).is_empty());
     cx.update(|cx| {
@@ -9411,14 +8702,12 @@ fn the_search_looks_inside_tasks(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(shown(cx), std::slice::from_ref(&gear.id));
 
-    // 検索をやめると、コメントの写しを手放して全部が出る
     ui(cx, window, |window, cx| {
         window.click("task-search-clear", cx)
     });
     assert_eq!(shown(cx).len(), 2);
 }
 
-/// 入力欄を 2 つだけ置いた画面。↑↓ の動きを確かめる。
 struct Fields {
     line: Entity<InputState>,
     area: Entity<gpui_kit::component::input::TextareaState>,
@@ -9453,7 +8742,6 @@ fn open_fields(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Fields>) {
     })
 }
 
-/// 1 行の欄では、↑ で文の先頭へ、↓ で文の末尾へ動く。Shift を押せば、そこまで選ぶ。
 #[gpui_kit::test]
 fn up_and_down_go_to_the_ends_in_a_line(cx: &mut TestAppContext) {
     let (window, view) = open_fields(cx);
@@ -9484,7 +8772,6 @@ fn up_and_down_go_to_the_ends_in_a_line(cx: &mut TestAppContext) {
     assert_eq!(selected(cx), (0..0, false), "↑ で先頭へ");
     ui(cx, window, |window, cx| window.press("down", cx));
     assert_eq!(selected(cx), (len..len, false), "↓ で末尾へ");
-    // 押し続けても、そこにとどまる
     ui(cx, window, |window, cx| window.press("down", cx));
     assert_eq!(selected(cx), (len..len, false));
 
@@ -9498,14 +8785,11 @@ fn up_and_down_go_to_the_ends_in_a_line(cx: &mut TestAppContext) {
         "Shift+↓ で、ることを決意しここに主権が国"
     );
 
-    // 選んでいるときの ↑ も、選ぶのをやめて先頭へ
     at(cx, 3..9);
     ui(cx, window, |window, cx| window.press("up", cx));
     assert_eq!(selected(cx), (0..0, false));
 }
 
-/// 複数行の欄では、↑↓ はまず行を動き、いちばん上の行の ↑ で文の先頭へ、いちばん下の行の ↓ で
-/// 文の末尾へ動く。折り返した行も、見た目の行で数える。
 #[gpui_kit::test]
 fn up_and_down_go_to_the_ends_in_a_textarea(cx: &mut TestAppContext) {
     let (window, view) = open_fields(cx);
@@ -9544,7 +8828,6 @@ fn up_and_down_go_to_the_ends_in_a_textarea(cx: &mut TestAppContext) {
     assert_eq!(cursor(cx), text.len()..text.len(), "最後の行の ↓ で末尾へ");
 }
 
-/// 1 行の文が折り返していれば、上の見た目の行の ↑ で先頭へ動く前に、まず見た目の行を上がる。
 #[gpui_kit::test]
 fn up_moves_by_wrapped_rows_first(cx: &mut TestAppContext) {
     let (window, view) = open_fields(cx);
@@ -9565,7 +8848,6 @@ fn up_moves_by_wrapped_rows_first(cx: &mut TestAppContext) {
     );
 }
 
-/// アプリの入力欄（タスクを追加する欄）でも、↑ で先頭へ、↓ で末尾へ動く。
 #[gpui_kit::test]
 fn up_goes_to_the_start_in_quick_add(cx: &mut TestAppContext) {
     start(cx);
@@ -9585,8 +8867,6 @@ fn up_goes_to_the_start_in_quick_add(cx: &mut TestAppContext) {
     assert_eq!(cursor(cx), len..len, "↓ で末尾へ");
 }
 
-/// 期限は開始日からの範囲で出る。見せ方（日付・相対）は、期限のセルと見出しの右クリックと、
-/// 設定の「表示」で選べ、どのウィンドウの一覧にも同じように出る。
 #[gpui_kit::test]
 fn due_format_is_picked_from_the_due_column_and_settings(cx: &mut TestAppContext) {
     use malakt_core::view::{self, DueFormat};
@@ -9621,7 +8901,6 @@ fn due_format_is_picked_from_the_due_column_and_settings(cx: &mut TestAppContext
         v.run_until_parked();
     };
 
-    // 期限のセルを右クリックすると、見せ方のメニューが開く（行のメニューは開かない）
     right_click(cx, ("due-cell", 0usize).into());
     ui(cx, window, |window, _| {
         assert!(window.try_find_by_label("日付で表示").is_some());
@@ -9631,7 +8910,6 @@ fn due_format_is_picked_from_the_due_column_and_settings(cx: &mut TestAppContext
     assert_eq!(format(cx), DueFormat::Relative);
     assert_eq!(saved(cx).as_deref(), Some("relative"));
 
-    // 見出しの右クリックのメニューにも同じ項目がある。日付に戻すと、保存した値は消える
     right_click(cx, ("col-menu", Column::Due as usize).into());
     cx.update(|cx| {
         assert_eq!(
@@ -9642,7 +8920,6 @@ fn due_format_is_picked_from_the_due_column_and_settings(cx: &mut TestAppContext
     pick(cx, window, "日付で表示");
     assert_eq!(format(cx), DueFormat::Date);
     assert_eq!(saved(cx), None);
-    // ほかの見出しのメニューには出さない
     right_click(cx, ("col-menu", Column::Status as usize).into());
     ui(cx, window, |window, _| {
         assert!(window.try_find_by_label("昇順で並べ替え").is_some());
@@ -9650,7 +8927,6 @@ fn due_format_is_picked_from_the_due_column_and_settings(cx: &mut TestAppContext
     });
     right_click(cx, ("col-menu", Column::Status as usize).into());
 
-    // 設定の「タスク」の「一覧」にも同じ項目がある
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_appearance(window, cx))
     });
@@ -9667,7 +8943,6 @@ fn due_format_is_picked_from_the_due_column_and_settings(cx: &mut TestAppContext
         window.click(("due-format", 0usize), cx)
     });
     assert_eq!(format(cx), DueFormat::Date);
-    // 設定の検索でも見つかる
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.inputs
@@ -9680,9 +8955,6 @@ fn due_format_is_picked_from_the_due_column_and_settings(cx: &mut TestAppContext
     });
 }
 
-/// AI bot が書いたコメント（bot が起こしたエージェントの CLI・コマンドからも）は、bot の今の名前と顔で出し、
-/// メインの bot には星を付ける。どこから書いたか（エージェント・コマンド）は印で出す。消した bot は、
-/// 書いたときの名前で出す。詳細の上の「更新」と、コメント欄の出来事も同じ。
 #[gpui_kit::test]
 fn bot_comments_show_the_bot(cx: &mut TestAppContext) {
     use malakt_core::bots::BotPatch;
@@ -9717,7 +8989,6 @@ fn bot_comments_show_the_bot(cx: &mut TestAppContext) {
             let mut d = TaskDraft::from(&s.task(&id).unwrap());
             d.description = "c9rv4lnb".into();
             s.acting(by(&main, ai), |s| s.update_task(&id, &d)).unwrap();
-            // 書いたあとで名前を変えた・消した
             s.update_ai_bot(
                 &main.id,
                 &BotPatch {
@@ -9774,7 +9045,6 @@ fn bot_comments_show_the_bot(cx: &mut TestAppContext) {
     });
     let task = store(cx, |s| s.task(&id).unwrap());
     assert_eq!(task.updated_by.bot_id(), Some(main.id.as_str()));
-    // 星はメインの bot のコメントにだけ付く。詳細の上の「更新」にも付く
     ui(cx, window, |window, _| {
         let stars: Vec<usize> = (0..comments.len())
             .filter(|ix| {
@@ -9789,8 +9059,6 @@ fn bot_comments_show_the_bot(cx: &mut TestAppContext) {
     });
 }
 
-/// 誰がいつ作り、何をどう変えたかが、詳細の上・変更履歴・コメント欄の出来事に出る。
-/// 自分・AI（自動の実行）・外のエージェント・リマインダーを分けて残す。
 #[gpui_kit::test]
 fn history_shows_who_changed_what(cx: &mut TestAppContext) {
     use malakt_core::history;
@@ -9859,13 +9127,11 @@ fn history_shows_who_changed_what(cx: &mut TestAppContext) {
                 "自分|リマインダー|完了にしました",
             ]
         );
-        // 変更履歴は 1 回の変更ごとにまとまり、作成から全部記録されている
         let entries = history::entries(&detail.changes);
         assert_eq!(entries.len(), 4);
         assert!(!history::misses_older(&entries));
     });
 
-    // 変更履歴を開く。説明の出来事からも開ける
     ui(cx, window, |window, cx| window.click("history", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::History));
     cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
@@ -9874,7 +9140,6 @@ fn history_shows_who_changed_what(cx: &mut TestAppContext) {
     });
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::History));
 
-    // 差分の文字は、ドラッグで選んで Ctrl+C（macOS は ⌘C）でコピーできる
     let ids: Vec<String> = cx
         .update_window(window, |_, window, _| {
             ["history-1-0-after", "history-1-0-0-after"]
@@ -9894,7 +9159,6 @@ fn history_shows_who_changed_what(cx: &mut TestAppContext) {
         )
     });
     let b = bounds.unwrap();
-    // ダイアログを開いている間も、フォーカスはタスクの画面にある
     cx.update_window(window, |_, window, cx| {
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx)
@@ -9902,7 +9166,6 @@ fn history_shows_who_changed_what(cx: &mut TestAppContext) {
     .unwrap();
     {
         use gpui_kit::{point, Modifiers, MouseButton, VisualTestContext};
-        // 枠の余白（左右 0.625rem）の内側から、右の端まで
         let (from, to) = (
             point(b.left() + px(13.5), b.center().y),
             point(b.right() - px(2.), b.center().y),
@@ -9920,12 +9183,9 @@ fn history_shows_who_changed_what(cx: &mut TestAppContext) {
     assert_eq!(copied.as_deref(), Some("こに主権が国"));
 }
 
-/// 詳細の「繰り返し」をその場のメニューで選び、時刻と AI への指示を付ける。
-/// 時刻が来ると次の回が一覧に出て、繰り返しは新しい回へ移る。Ctrl+Z で設定を戻せる。
 #[gpui_kit::test]
 fn repeat_is_chosen_in_place_and_makes_the_next_copy(cx: &mut TestAppContext) {
     start(cx);
-    // 2099-11-30 は月曜
     let task = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let draft = malakt_core::TaskDraft {
@@ -9951,18 +9211,15 @@ fn repeat_is_chosen_in_place_and_makes_the_next_copy(cx: &mut TestAppContext) {
         assert!(window.find_by_label("繰り返し: 毎週 月").visible());
     });
 
-    // 時刻は、メニューの「時刻」から
     ui(cx, window, |window, cx| window.click("task-repeat", cx));
     pick(cx, window, "時刻");
     pick(cx, window, "9:00");
     assert_eq!(repeat(cx).unwrap().rule.label(), "毎週 月 9:00");
     assert_eq!(repeat(cx).unwrap().next_at, "2099-12-07 09:00");
 
-    // AI への指示は、その場で書いて Enter
     ui(cx, window, |window, cx| window.click("repeat-ai-add", cx));
     ui(cx, window, |window, cx| {
         window.input("て自由のもたらす恵沢を確", cx);
-        // Shift+Enter で改行できる。長い指示は折り返して全部見える
         window.press("shift-enter", cx);
         window.input("法令及び詔勅を排除する日", cx);
         window.press("enter", cx);
@@ -9975,11 +9232,9 @@ fn repeat_is_chosen_in_place_and_makes_the_next_copy(cx: &mut TestAppContext) {
         assert!(window.find("repeat-ai-text").visible());
     });
 
-    // Ctrl+Z で、指示を書く前に戻る
     ui(cx, window, |window, cx| window.press("secondary-z", cx));
     assert_eq!(repeat(cx).unwrap().ai, "");
 
-    // 時刻が来ると次の回ができ、繰り返しはそちらへ移る
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             assert!(db.sweep_repeats("2099-12-07 09:00"));
@@ -9993,11 +9248,9 @@ fn repeat_is_chosen_in_place_and_makes_the_next_copy(cx: &mut TestAppContext) {
     assert_eq!(copy.due.as_deref(), Some("2099-12-07 10:00"));
     assert_eq!(copy.created_by, malakt_core::Actor::Repeat);
     assert!(repeat(cx).is_none());
-    // 開いている前の回は「なし」に戻る
     ui(cx, window, |window, _| {
         assert!(window.find_by_label("繰り返し: なし").visible());
     });
-    // 外す
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_panel(&copy.id, window, cx))
     });
@@ -10006,9 +9259,6 @@ fn repeat_is_chosen_in_place_and_makes_the_next_copy(cx: &mut TestAppContext) {
     assert!(store(cx, |s| s.repeat(&copy.id).unwrap()).is_none());
 }
 
-/// 詳細の予想工数は、値を押すとその場に開く欄で決める。「1日3時間」のような書き方を Enter で保存し、
-/// チップはすぐ保存、単位ごとの − ＋ で足し引きし、クリアで外して閉じる。完了にすると所要時間が出て、
-/// 統計のダイアログで完了の数が数えられる。
 #[gpui_kit::test]
 fn estimate_is_typed_picked_and_counted_in_the_stats(cx: &mut TestAppContext) {
     use malakt_core::estimate::Estimate;
@@ -10028,7 +9278,6 @@ fn estimate_is_typed_picked_and_counted_in_the_stats(cx: &mut TestAppContext) {
         ui(cx, window, |window, cx| window.click(id, cx));
     };
 
-    // 書いて Enter で保存して閉じる
     click(cx, "estimate-value");
     assert!(open_now(cx));
     ui(cx, window, |window, cx| {
@@ -10038,7 +9287,6 @@ fn estimate_is_typed_picked_and_counted_in_the_stats(cx: &mut TestAppContext) {
     assert_eq!(estimate(cx), Some(Estimate::new(0, 1, 3, 0)));
     assert!(!open_now(cx));
 
-    // 読めない書き方では保存せず、開いたまま。Esc で閉じる
     click(cx, "estimate-value");
     ui(cx, window, |window, cx| {
         window.press("secondary-a", cx);
@@ -10050,7 +9298,6 @@ fn estimate_is_typed_picked_and_counted_in_the_stats(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| window.press("escape", cx));
     assert!(!open_now(cx));
 
-    // チップはすぐ保存し、開いたまま。＋ − は単位ごとに足し引きする
     click(cx, "estimate-value");
     ui(cx, window, |window, cx| {
         window.click(("estimate-chip", 1usize), cx)
@@ -10061,7 +9308,6 @@ fn estimate_is_typed_picked_and_counted_in_the_stats(cx: &mut TestAppContext) {
     click(cx, "estimate-hours-plus");
     click(cx, "estimate-minutes-minus");
     assert_eq!(estimate(cx), Some(Estimate::new(0, 0, 2, 15)));
-    // クリアで外して閉じる
     click(cx, "estimate-clear");
     assert_eq!(estimate(cx), None);
     assert!(!open_now(cx));
@@ -10070,7 +9316,6 @@ fn estimate_is_typed_picked_and_counted_in_the_stats(cx: &mut TestAppContext) {
     assert_eq!(estimate(cx), Some(Estimate::new(0, 0, 1, 0)));
     ui(cx, window, |window, cx| window.press("escape", cx));
 
-    // 進行中にしてから完了にすると、所要時間が出て、統計で数えられる
     let id = all_tasks(cx)[0].id.clone();
     cx.update(|cx| {
         view.update(cx, |v, cx| {
@@ -10083,7 +9328,6 @@ fn estimate_is_typed_picked_and_counted_in_the_stats(cx: &mut TestAppContext) {
     assert!(task.started_at.is_some());
     ui(cx, window, |window, _| {
         assert!(window.try_find("elapsed-value").is_some());
-        // 予想工数（1時間）に対する所要時間の棒
         assert!(window.try_find("elapsed-meter").is_some());
     });
     click(cx, "open-stats");
@@ -10094,7 +9338,6 @@ fn estimate_is_typed_picked_and_counted_in_the_stats(cx: &mut TestAppContext) {
         assert_eq!(stats.total.done, 1);
         assert_eq!(stats.total.estimated, 1);
         assert_eq!(stats.total.within, 1);
-        // グラフ: 推移は 1 か月の日ごと、今日の棒に 1 件。分布と比は 1 時間以内・50% 以内に 1 件
         let charts = &stats.charts;
         assert_eq!(charts.trend.len(), 30);
         assert_eq!(charts.trend.last().unwrap().within, 1);
@@ -10109,7 +9352,6 @@ fn estimate_is_typed_picked_and_counted_in_the_stats(cx: &mut TestAppContext) {
     });
 }
 
-/// CalDAV のサーバー（メモリの中）とパスワードの置き場を差し替える。
 fn caldav(
     cx: &mut TestAppContext,
     refuse: Option<&'static str>,
@@ -10149,7 +9391,6 @@ fn caldav(
     (server, secrets)
 }
 
-/// 「設定」の「連携と同期」を開き、「連携を追加」でプロバイダを選ぶ。
 fn pick_sync_provider(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -10166,11 +9407,8 @@ fn pick_sync_provider(
     ui(cx, window, |window, cx| window.click(provider, cx));
 }
 
-/// 「その他の CalDAV アカウント」を選び、サーバー（`https://` は省く）・ユーザー名・
-/// パスワード・説明を入れて Enter で足す。
 fn fill_caldav_form(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
     pick_sync_provider(cx, window, view, "caldav-pick-other");
-    // サーバーの欄から書き始める
     ui(cx, window, |window, cx| {
         window.input("dav.ij8nrifm.example/", cx)
     });
@@ -10186,7 +9424,6 @@ fn fill_caldav_form(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Ent
     cx.run_until_parked();
 }
 
-/// アカウントの欄を書いて「次へ」、見つかったカレンダー（最初は全部チェック）のまま「追加」。
 fn add_caldav_account(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
     fill_caldav_form(cx, window, view);
     ui(cx, window, |window, _| {
@@ -10197,14 +9434,11 @@ fn add_caldav_account(cx: &mut TestAppContext, window: AnyWindowHandle, view: &E
     wait_sub_closed(cx, window);
 }
 
-/// 閉じた重ねたダイアログが消えるのを待つ。消えるまでは、下のダイアログを押せない。
 fn wait_sub_closed(cx: &mut TestAppContext, window: AnyWindowHandle) {
     std::thread::sleep(std::time::Duration::from_millis(200));
     ui(cx, window, |_, _| {});
 }
 
-/// アカウントを足し、カレンダーを新しいワークスペースにつなぐと、サーバーのタスクが入り、
-/// アプリのタスクがサーバーへ出る。説明の末尾の URL は URL 欄に出る。外してもタスクは残る。
 #[gpui_kit::test]
 fn caldav_calendar_syncs_with_a_workspace(cx: &mut TestAppContext) {
     start(cx);
@@ -10217,7 +9451,6 @@ fn caldav_calendar_syncs_with_a_workspace(cx: &mut TestAppContext) {
     );
     let (window, view) = open(cx, wide());
     cx.run_until_parked();
-    // アカウントを足すまでは、サーバーに触らない
     assert!(server.lock().calls.is_empty());
 
     add_caldav_account(cx, window, &view);
@@ -10225,15 +9458,12 @@ fn caldav_calendar_syncs_with_a_workspace(cx: &mut TestAppContext) {
     assert_eq!(accounts.len(), 1);
     assert_eq!(accounts[0].label(), "チーム");
     ui(cx, window, |window, _| {
-        // 足したら重ねたダイアログは閉じ、「連携と同期」の一覧にアカウントが出る
         assert!(window.try_find("caldav-name").is_none());
         assert!(window.find(("caldav-account", 0usize)).visible());
     });
     use malakt_mahoz::caldav::Secrets;
     assert_eq!(secrets.get(&accounts[0].id).unwrap().as_deref(), Some("pw"));
 
-    // アカウントの名前のワークスペースの下に、カレンダーの名前のサブワークスペースができ、
-    // すぐ同期する
     let workspaces = store(cx, |s| s.workspaces().unwrap());
     let parent = workspaces
         .iter()
@@ -10262,7 +9492,6 @@ fn caldav_calendar_syncs_with_a_workspace(cx: &mut TestAppContext) {
         Some(malakt_core::estimate::Estimate::new(0, 0, 1, 30))
     );
 
-    // アプリで足したタスクは、少し待つとサーバーへ出る
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.write(cx, |s| {
@@ -10280,11 +9509,9 @@ fn caldav_calendar_syncs_with_a_workspace(cx: &mut TestAppContext) {
         .any(|(_, ics)| ics.contains("SUMMARY:ために諸国民と")));
     cx.update(|cx| assert!(view.read(cx).error.is_none()));
 
-    // 外すと、アカウントとパスワードが消え、タスクは両方に残る
     ui(cx, window, |window, cx| {
         window.click(("caldav-remove", 0usize), cx)
     });
-    // ごみ箱ではまだ外れず、確認が出る。「いいえ」なら残る
     ui(cx, window, |window, _| {
         assert!(window.find("account-remove-yes").visible())
     });
@@ -10313,7 +9540,6 @@ fn caldav_calendar_syncs_with_a_workspace(cx: &mut TestAppContext) {
     assert_eq!(server.lock().objects.len(), 2);
 }
 
-/// サーバーに接続できなければ、アカウントは足さず、理由をダイアログの中に出す。
 #[gpui_kit::test]
 fn caldav_account_that_fails_is_not_added(cx: &mut TestAppContext) {
     start(cx);
@@ -10324,10 +9550,8 @@ fn caldav_account_that_fails_is_not_added(cx: &mut TestAppContext) {
     assert!(store(cx, |s| s.caldav_accounts().unwrap()).is_empty());
     ui(cx, window, |window, _| {
         assert!(window.find("caldav-add-error").visible());
-        // 欄は開いたまま、直してもう一度送れる
         assert!(window.find("caldav-url").visible());
     });
-    // キャンセルで閉じ、もう一度開くとプロバイダを選ぶところから始まる
     ui(cx, window, |window, cx| window.click("caldav-cancel", cx));
     ui(cx, window, |window, _| {
         assert!(window.try_find("caldav-url").is_none())
@@ -10340,7 +9564,6 @@ fn caldav_account_that_fails_is_not_added(cx: &mut TestAppContext) {
     });
 }
 
-/// 調べている間に Esc でダイアログを閉じたら、あとで答えが来てもアカウントは足さない。
 #[gpui_kit::test]
 fn caldav_account_closed_while_connecting_is_not_added(cx: &mut TestAppContext) {
     start(cx);
@@ -10362,15 +9585,11 @@ fn caldav_account_closed_while_connecting_is_not_added(cx: &mut TestAppContext) 
     cx.run_until_parked();
     assert!(store(cx, |s| s.caldav_accounts().unwrap()).is_empty());
     ui(cx, window, |window, _| {
-        // 閉じたのは重ねたダイアログだけで、設定は開いたまま
         assert!(window.try_find("caldav-url").is_none());
         assert!(window.find("caldav-add").visible());
     });
 }
 
-/// 追加のときにチェックを外したカレンダーはつながない。あとから一覧のチェックボックスで
-/// つなぐと、アカウントの名前のワークスペースの下にサブワークスペースを作る。外すと
-/// 「接続しない」になり、付け直すと前のワークスペースにつなぎ直す。
 #[gpui_kit::test]
 fn caldav_calendars_are_checked_on_and_off(cx: &mut TestAppContext) {
     start(cx);
@@ -10391,7 +9610,6 @@ fn caldav_calendars_are_checked_on_and_off(cx: &mut TestAppContext) {
         assert!(window.try_find(("caldav-link", 0usize)).is_none())
     });
 
-    // チェックを付けると、親とサブワークスペースを作ってつなぎ、同期する
     ui(cx, window, |window, cx| {
         window.click(("caldav-on", 0usize), cx)
     });
@@ -10409,7 +9627,6 @@ fn caldav_calendars_are_checked_on_and_off(cx: &mut TestAppContext) {
         assert!(window.find(("caldav-link", 0usize)).visible())
     });
 
-    // 外すと接続しない。ワークスペースは残る
     ui(cx, window, |window, cx| {
         window.click(("caldav-on", 0usize), cx)
     });
@@ -10423,7 +9640,6 @@ fn caldav_calendars_are_checked_on_and_off(cx: &mut TestAppContext) {
         assert!(window.try_find(("caldav-link", 0usize)).is_none())
     });
 
-    // チェックを付け直すと、前のワークスペースにつなぎ直す（同じ名前を増やさない）
     ui(cx, window, |window, cx| {
         window.click(("caldav-on", 0usize), cx)
     });
@@ -10441,7 +9657,6 @@ fn caldav_calendars_are_checked_on_and_off(cx: &mut TestAppContext) {
         s.caldav_calendars(&a.id).unwrap()
     });
     assert_eq!(cals[0].workspace_id.as_ref(), Some(&child));
-    // メニューの「新しいワークスペース」は、同じ親の下にもう 1 つ作る
     ui(cx, window, |window, cx| {
         window.click(("caldav-link", 0usize), cx)
     });
@@ -10454,7 +9669,6 @@ fn caldav_calendars_are_checked_on_and_off(cx: &mut TestAppContext) {
             .count(),
         2
     );
-    // メニューの「接続しない」でも外せる
     ui(cx, window, |window, cx| {
         window.click(("caldav-link", 0usize), cx)
     });
@@ -10466,8 +9680,6 @@ fn caldav_calendars_are_checked_on_and_off(cx: &mut TestAppContext) {
     assert_eq!(cals[0].workspace_id, None);
 }
 
-/// サーバーが決まっているプロバイダ（Fastmail）は、サーバーの欄を出さずにそのサーバーへ
-/// つなぐ。リマインダーのない OS では、リマインダーを選べない。
 #[gpui_kit::test]
 fn caldav_provider_with_a_known_server_skips_the_server_field(cx: &mut TestAppContext) {
     start(cx);
@@ -10507,7 +9719,6 @@ fn caldav_provider_with_a_known_server_skips_the_server_field(cx: &mut TestAppCo
         assert!(window.try_find("caldav-url").is_none());
         assert!(window.find("caldav-user").visible());
     });
-    // 欄が空のまま押すと、足りないものを挙げる
     ui(cx, window, |window, cx| window.click("caldav-connect", cx));
     ui(cx, window, |window, _| {
         assert!(window.find("caldav-add-error").visible());
@@ -10528,7 +9739,6 @@ fn caldav_provider_with_a_known_server_skips_the_server_field(cx: &mut TestAppCo
     );
 }
 
-/// プラグインを待つ。コマンドは別のスレッドで動くので、終わるまで画面のタスクを回す。
 fn wait_for(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> bool) {
     for _ in 0..400 {
         cx.executor()
@@ -10542,14 +9752,11 @@ fn wait_for(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -
     panic!("の行為によつて再び戦争の");
 }
 
-/// 設定の「プラグイン」で見本のプラグインを承認して有効にし、タスクとワークスペースの右クリックから
-/// 動かす。結果はクリップボードに入り、知らせが出る。ファイルが変わったら「変更あり」になって動かない。
 #[gpui_kit::test]
 fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppContext) {
     use malakt_mahoz::plugins;
     use malakt_mahoz::state::{CustomizeSection, SubModal};
     start(cx);
-    // 見本のプラグインを、作業用のフォルダーに写して読む（標準のフォルダーは読まない）
     let root = tempfile::tempdir().unwrap();
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/plugins/task-markdown");
@@ -10607,17 +9814,14 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
         assert!(window.try_find(("plugin", 1usize)).is_none());
     });
 
-    // スイッチで承認の画面が出る。キャンセルしたら有効にならない
     ui(cx, window, |window, cx| {
         window.click(("plugin-switch", 0usize), cx)
     });
     cx.update(|cx| assert_eq!(view.read(cx).sub_modal, Some(SubModal::EnablePlugin)));
-    // 許すこと（読むだけ）と、コマンドを出す場所（タスクとワークスペース）が並ぶ
     ui(cx, window, |window, _| {
         assert!(window.try_find(("plugin-permission", 0usize)).is_some());
         assert!(window.try_find(("plugin-permission", 1usize)).is_none());
         assert!(window.try_find(("plugin-command", 1usize)).is_some());
-        // 詳細の欄・一覧の列・AI と MCP のツールも並ぶ
         assert!(window.try_find(("plugin-field-line", 0usize)).is_some());
         assert!(window.try_find(("plugin-column-line", 0usize)).is_some());
         assert!(window.try_find(("plugin-tool-line", 0usize)).is_some());
@@ -10627,7 +9831,6 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
     });
     assert_eq!(state(cx), Some(plugins::State::Off));
 
-    // ロックが有効なら、パスキーで確かめてから有効にする
     enable_lock(cx);
     let asked = passkey(cx, Ok(()));
     ui(cx, window, |window, cx| {
@@ -10642,7 +9845,6 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
     assert_eq!(state(cx), Some(plugins::State::On));
     cx.update(|cx| assert_eq!(view.read(cx).sub_modal, None));
 
-    // タスクの右クリックから動かすと、Markdown がクリップボードに入る
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.close_top_dialog(window, cx));
     });
@@ -10682,7 +9884,6 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
         assert_eq!(v.error, None);
     });
 
-    // ワークスペースの右クリックにも出る
     cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new())));
     let ws_ix = cx.update(|cx| {
         view.read(cx)
@@ -10696,7 +9897,6 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
     wait_for(cx, |cx| clipboard(cx).is_some_and(|t| !t.is_empty()));
     assert!(clipboard(cx).unwrap().contains("- [ ] 深く自覚す"));
 
-    // AI からも、一覧・無効にする・有効にする（承認の画面を出す）ができる
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             let list = v
@@ -10725,7 +9925,6 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
     cx.run_until_parked();
     assert_eq!(state(cx), Some(plugins::State::On));
 
-    // 有効にしたあとでファイルが変わったら「変更あり」になり、メニューから消える
     std::fs::write(dir.join("plugin.wasm"), b"\0asm\x01\0\0\0").unwrap();
     cx.update(plugins::refresh);
     assert_eq!(state(cx), Some(plugins::State::Changed));
@@ -10736,15 +9935,11 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
     });
 }
 
-/// プラグインが足した設定の画面・詳細の欄・一覧の列。設定は保存して開き直すと同じものが戻り、
-/// 開いて閉じるだけでは何も変わらず、開いている間にほかの場所が変えた項目を古い中身で上書きしない。
-/// 設定はプラグインごとで、ほかのプラグインに移らない。
 #[gpui_kit::test]
 fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
     use malakt_mahoz::state::{CustomizeSection, SubModal};
     use malakt_mahoz::{plugin_views, plugins};
     start(cx);
-    // 見本のプラグインを 2 つ（ID だけ違う）、作業用のフォルダーに写す
     let root = tempfile::tempdir().unwrap();
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/plugins/task-markdown");
@@ -10790,7 +9985,6 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
             task
         })
     });
-    // 承認したものとして保存する（承認の画面は plugins_are_approved_then_run_from_the_right_click_menu）
     cx.update(|cx| {
         plugins::refresh(cx);
         let approved: serde_json::Map<String, serde_json::Value> = plugins::get(cx)
@@ -10815,11 +10009,9 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
         });
         plugins::refresh(cx);
     });
-    // 表の列の右に、プラグインの列が入る幅
     let (window, view) = open(cx, win(1600., 800.));
     ui(cx, window, |window, cx| window.click("nav-all", cx));
 
-    // 一覧の列に、完了したサブタスクの数が出る
     let cell = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).plugin_cell(0, &task.id, cx));
     wait_for(cx, |cx| cell(cx).is_some());
     assert_eq!(cell(cx).as_deref(), Some("1/2"));
@@ -10833,7 +10025,6 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
             .is_some());
     });
 
-    // 詳細に、サブタスクの進み具合の欄が出る
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_panel(&task.id, window, cx))
     });
@@ -10857,7 +10048,6 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.try_find(("plugin-field", 0usize)).is_some());
     });
-    // サブタスクを完了にすると、列と欄が作り直される
     let sub = cx.update(|cx| {
         db::shared(cx)
             .read(cx)
@@ -10883,7 +10073,6 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
             .is_some_and(|(_, t)| t == "■■■■■■■■■■ **2 / 2** 件が完了")
     });
 
-    // 設定の画面
     let saved = |cx: &mut TestAppContext, id: &str| {
         cx.update(|cx| {
             db::shared(cx)
@@ -10928,11 +10117,9 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
         assert!(window.try_find(("plugin-setting-text", 1usize)).is_some());
         assert!(window.try_find(("plugin-setting-select", 2usize)).is_some());
     });
-    // 開いて閉じるだけでは、何も保存しない
     close_settings(cx);
     assert_eq!(saved(cx, "task-markdown"), None);
 
-    // オンとオフ・選ぶもの・文字を変えて保存する
     open_settings(cx);
     ui(cx, window, |window, cx| {
         window.click(("plugin-setting-toggle", 0usize), cx)
@@ -10945,7 +10132,6 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
         window.click(("plugin-setting-text", 1usize), cx);
         window.input("する日本", cx);
     });
-    // 書いている間に、ほかの場所（AI）がオンとオフを変えても、保存で戻さない
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             let args = serde_json::json!({"plugin_id": "task-markdown", "setting_id": "due", "value": "true"});
@@ -10962,7 +10148,6 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
         serde_json::json!({"due": true, "bar": "●○", "heading": "する日本"})
     );
     close_settings(cx);
-    // 開き直すと、同じものが戻る
     open_settings(cx);
     cx.update(|cx| {
         assert_eq!(
@@ -10973,7 +10158,6 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.try_find_by_label("●○").is_some());
     });
-    // 開いている間に、ほかの場所が見出しを変えたら、触らずに閉じても古い中身で上書きしない
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             let args = serde_json::json!({"plugin_id": "task-markdown", "setting_id": "heading", "value": "存を保持"});
@@ -10983,17 +10167,14 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
     });
     close_settings(cx);
     assert_eq!(values(cx)["heading"], "存を保持");
-    // 印の設定で、欄が作り直される
     wait_for(cx, |cx| {
         field(cx)
             .first()
             .is_some_and(|(_, t)| t == "●●●●●●●●●● **2 / 2** 件が完了")
     });
-    // もう 1 つのプラグインの設定は変わらず、欄も最初の印のまま
     assert_eq!(saved(cx, "task-markdown-2"), None);
     assert_eq!(field(cx)[1].1, "■■■■■■■■■■ **2 / 2** 件が完了");
 
-    // 正しくない値は保存せず、理由を返す
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             let args = serde_json::json!({"plugin_id": "task-markdown", "setting_id": "bar", "value": "▲△"});
@@ -11006,13 +10187,11 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
     assert_eq!(values(cx)["bar"], "●○");
 }
 
-/// 「予想工数を超えた」の絞り込みは、時間がたって超えたタスクも 1 分のうちに出す。
 #[gpui_kit::test]
 fn the_over_estimate_filter_follows_the_clock(cx: &mut TestAppContext) {
     use malakt_core::estimate::Estimate;
     use malakt_core::timing::{Basis, EndBasis, StartBasis};
     start(cx);
-    // 進行中にした時から数える
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             db.store
@@ -11044,7 +10223,6 @@ fn the_over_estimate_filter_follows_the_clock(cx: &mut TestAppContext) {
         })
     });
     assert_eq!(shown(cx), 0);
-    // 2 時間前に進行中にしたことにする（画面の中の値だけ。データベースは読み直さない）
     cx.update(|cx| {
         view.update(cx, |v, _| {
             let mut tasks = (*v.tasks).clone();
@@ -11060,8 +10238,6 @@ fn the_over_estimate_filter_follows_the_clock(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), 1);
 }
 
-/// 所要時間の基準に PR の時刻を選ぶと、タスクに付けた PR の時刻を gh で読んで数える。
-/// 読み直すと新しい時刻（マージ）が入り、読めなければ何が読めなかったかをエラーに出す。
 #[gpui_kit::test]
 fn pr_times_become_the_elapsed_basis(cx: &mut TestAppContext) {
     use malakt_ai::github::PrTimes;
@@ -11113,7 +10289,6 @@ fn pr_times_become_the_elapsed_basis(cx: &mut TestAppContext) {
         cx.update(|cx| view.read(cx).task_span(&task))
     };
 
-    // 基準を選ぶまでは読まない
     cx.run_until_parked();
     assert!(reads.lock().unwrap().is_empty());
     ui(cx, window, |window, cx| window.click("elapsed-basis", cx));
@@ -11132,7 +10307,6 @@ fn pr_times_become_the_elapsed_basis(cx: &mut TestAppContext) {
         assert!(window.try_find("elapsed-pr").is_some());
     });
 
-    // 終わりを「PR をマージした時」に。マージしたあとに読み直すと、そこまでになる
     *merged.lock().unwrap() = Some(now - H);
     ui(cx, window, |window, cx| window.click("elapsed-basis", cx));
     pick(cx, window, "PR をマージした時");
@@ -11141,7 +10315,6 @@ fn pr_times_become_the_elapsed_basis(cx: &mut TestAppContext) {
     let s = task_span(cx).unwrap();
     assert_eq!((s.ms(), s.running), (2 * H, false));
 
-    // 読めない PR は、どの PR かをエラーに出す
     let id = all_tasks(cx)[0].id.clone();
     cx.update(|cx| {
         view.update(cx, |v, cx| {
@@ -11159,7 +10332,6 @@ fn pr_times_become_the_elapsed_basis(cx: &mut TestAppContext) {
     );
     let error = cx.update(|cx| view.read(cx).error.clone()).expect("エラー");
     assert!(error.contains("https://github.com/o/r/pull/404"), "{error}");
-    // 前に読んだ時刻（別の PR）では数えない
     assert_eq!(
         all_tasks(cx)[0].pr.as_ref().map(|p| p.url.as_str()),
         Some("https://github.com/o/r/pull/7")
@@ -11167,8 +10339,6 @@ fn pr_times_become_the_elapsed_basis(cx: &mut TestAppContext) {
     assert_eq!(task_span(cx), None);
 }
 
-/// 一覧の上のインポートで、ほかのツール（Redmine）の CSV を今のワークスペースに取り込める。
-/// もう一度取り込んでも増えない。
 #[gpui_kit::test]
 fn importing_another_tools_csv_into_the_workspace(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -11210,8 +10380,6 @@ fn importing_another_tools_csv_into_the_workspace(cx: &mut TestAppContext) {
     });
 }
 
-/// 「連携と同期」の「連携を追加」で Redmine を選び、ファイルとサーバーを入れて取り込むと、
-/// 新しいワークスペースにチケットの URL つきで入る。ファイルを選ばずに押すとエラーが出る。
 #[gpui_kit::test]
 fn importing_from_the_integrations_settings(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -11256,8 +10424,6 @@ fn importing_from_the_integrations_settings(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(view.read(cx).notice.is_some()));
 }
 
-/// 「連携を追加」で Redmine を選び、「方法」で「同期する」にすると、サーバーと API キーを入れて
-/// プロジェクトを選べる。
 #[gpui_kit::test]
 fn redmine_projects_are_synced_from_the_integrations_settings(cx: &mut TestAppContext) {
     use malakt_caldav::http::{Discovery, Found};
@@ -11296,7 +10462,6 @@ fn redmine_projects_are_synced_from_the_integrations_settings(cx: &mut TestAppCo
     ui(cx, window, |window, cx| {
         settings.update(cx, |s, cx| s.set_sync_mode(true, window, cx))
     });
-    // サーバーと API キーだけ
     ui(cx, window, |window, _| {
         assert!(window.try_find("intake-file").is_none());
         assert!(window.try_find("caldav-user").is_none());
@@ -11335,8 +10500,6 @@ fn redmine_projects_are_synced_from_the_integrations_settings(cx: &mut TestAppCo
     assert!(workspaces.iter().any(|w| w.name == "イベント"));
 }
 
-/// 「連携を追加」で Backlog を選び、「方法」で「同期する」にすると、スペースと API キーを入れて
-/// プロジェクトを選べる。
 #[gpui_kit::test]
 fn backlog_projects_are_synced_from_the_integrations_settings(cx: &mut TestAppContext) {
     use malakt_caldav::http::{Discovery, Found};
@@ -11375,7 +10538,6 @@ fn backlog_projects_are_synced_from_the_integrations_settings(cx: &mut TestAppCo
     ui(cx, window, |window, cx| {
         settings.update(cx, |s, cx| s.set_sync_mode(true, window, cx))
     });
-    // サーバーと API キーだけ
     ui(cx, window, |window, _| {
         assert!(window.try_find("intake-file").is_none());
         assert!(window.try_find("caldav-user").is_none());
@@ -11414,8 +10576,6 @@ fn backlog_projects_are_synced_from_the_integrations_settings(cx: &mut TestAppCo
     assert!(workspaces.iter().any(|w| w.name == "イベント"));
 }
 
-/// 「連携を追加」で Notion を選び、「方法」で「同期する」にすると、トークンだけを入れて
-/// データベースを選べる。足したアカウントは Notion のワークスペースの名前で出る。
 #[gpui_kit::test]
 fn notion_databases_are_synced_from_the_integrations_settings(cx: &mut TestAppContext) {
     use malakt_caldav::http::{Discovery, Found};
@@ -11448,7 +10608,6 @@ fn notion_databases_are_synced_from_the_integrations_settings(cx: &mut TestAppCo
     let (window, view) = open(cx, wide());
     cx.run_until_parked();
     pick_sync_provider(cx, window, &view, "intake-pick-notion");
-    // 最初はファイルからの取り込み
     ui(cx, window, |window, _| {
         assert!(window.find("intake-mode").visible());
         assert!(window.find("intake-file").visible());
@@ -11464,7 +10623,6 @@ fn notion_databases_are_synced_from_the_integrations_settings(cx: &mut TestAppCo
         assert!(window.try_find("caldav-url").is_none());
         assert!(window.find("caldav-password").visible());
     });
-    // トークンを入れずに進めると、何が足りないかが出る
     ui(cx, window, |window, cx| window.click("caldav-connect", cx));
     ui(cx, window, |window, _| {
         assert!(window.find("caldav-add-error").visible());
@@ -11494,8 +10652,6 @@ fn notion_databases_are_synced_from_the_integrations_settings(cx: &mut TestAppCo
     assert!(workspaces.iter().any(|w| w.name == "タスク"));
 }
 
-/// 「連携を追加」で Slack を選び、「方法」で「同期する」にすると、リストの URL だけを入れて
-/// リストを選べる。トークンは Slack CLI が持つので、アプリには保存しない。
 #[gpui_kit::test]
 fn slack_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppContext) {
     use malakt_caldav::http::{Discovery, Found};
@@ -11527,7 +10683,6 @@ fn slack_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppContext
     let (window, view) = open(cx, wide());
     cx.run_until_parked();
     pick_sync_provider(cx, window, &view, "intake-pick-slack");
-    // 最初は取り込み（リマインダーかリスト）
     ui(cx, window, |window, _| {
         assert!(window.find("intake-mode").visible());
         assert!(window.find("intake-slack-kind").visible());
@@ -11542,7 +10697,6 @@ fn slack_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppContext
         assert!(window.try_find("caldav-url").is_none());
         assert!(window.find("caldav-list").visible());
     });
-    // Slack リストでない URL は、そう出る
     ui(cx, window, |window, cx| {
         window.input("https://ij8nrifm.example/lists/T1/F0LIST0001", cx);
         window.press("enter", cx);
@@ -11574,8 +10728,6 @@ fn slack_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppContext
     assert!(workspaces.iter().any(|w| w.name == "権力"));
 }
 
-/// 「連携を追加」で ClickUp を選び、「方法」で「同期する」にすると、トークンだけを入れて
-/// リストを選べる。足したアカウントは ClickUp のユーザーの名前で出る。
 #[gpui_kit::test]
 fn clickup_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppContext) {
     use malakt_caldav::http::{Discovery, Found};
@@ -11608,7 +10760,6 @@ fn clickup_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppConte
     let (window, view) = open(cx, wide());
     cx.run_until_parked();
     pick_sync_provider(cx, window, &view, "intake-pick-clickup");
-    // 最初はファイルからの取り込み
     ui(cx, window, |window, _| {
         assert!(window.find("intake-mode").visible());
         assert!(window.find("intake-file").visible());
@@ -11624,7 +10775,6 @@ fn clickup_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppConte
         assert!(window.try_find("caldav-url").is_none());
         assert!(window.find("caldav-password").visible());
     });
-    // トークンを入れずに進めると、何が足りないかが出る
     ui(cx, window, |window, cx| window.click("caldav-connect", cx));
     ui(cx, window, |window, _| {
         assert!(window.find("caldav-add-error").visible());
@@ -11654,7 +10804,6 @@ fn clickup_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppConte
     assert!(workspaces.iter().any(|w| w.name == "タスク"));
 }
 
-/// プラグインの標準のフォルダーは、足したフォルダーと同じ × で外し、外したあとは「追加」で戻す。
 #[gpui_kit::test]
 fn the_default_plugin_folder_is_removed_and_added_back(cx: &mut TestAppContext) {
     use malakt_mahoz::plugins;
@@ -11686,7 +10835,6 @@ fn the_default_plugin_folder_is_removed_and_added_back(cx: &mut TestAppContext) 
     assert_eq!(default(cx), None);
 }
 
-/// 左のメニューの AI bot。「+」ですぐ足してその場で名前を書き、行を押すとその bot のチャットが開く。
 #[gpui_kit::test]
 fn bots_in_the_sidebar(cx: &mut TestAppContext) {
     start(cx);
@@ -11697,7 +10845,6 @@ fn bots_in_the_sidebar(cx: &mut TestAppContext) {
         assert!(!view.read(cx).ai_open);
     });
 
-    // ダイアログは出ず、「新しい bot」が増えて、その行で名前を書ける。チャットもその bot で開く
     ui(cx, window, |window, cx| window.click("add-bot", cx));
     let added = store(cx, |s| s.ai_bots().unwrap()).remove(1);
     assert_eq!(added.name, malakt_core::bots::NEW_BOT_NAME);
@@ -11715,14 +10862,12 @@ fn bots_in_the_sidebar(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).bot_naming, None));
     assert_eq!(store(cx, |s| s.ai_bot(&added.id).unwrap()).name, "迫と");
 
-    // 行を押すと、その bot と話す
     ui(cx, window, |window, cx| window.click(("bot", 0usize), cx));
     cx.update(|cx| {
         assert!(view.read(cx).ai_open);
         assert_eq!(view.read(cx).shown_bot(cx), Some(first.id.clone()));
     });
 
-    // 「…」から名前を変える。Esc は書きかけを捨てる
     ui(cx, window, |window, cx| window.click(("bot", 1usize), cx));
     ui(cx, window, |window, cx| {
         window.click(("bot-more", 1usize), cx)
@@ -11738,16 +10883,13 @@ fn bots_in_the_sidebar(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).bot_naming, None));
     assert_eq!(store(cx, |s| s.ai_bot(&added.id).unwrap()).name, "迫と");
 
-    // 見出しを押すと畳む。もう一度押すと開く
     ui(cx, window, |window, cx| window.click("bots-fold", cx));
     cx.update(|cx| assert!(view.read(cx).bots_folded));
     ui(cx, window, |window, cx| window.click("bots-fold", cx));
     cx.update(|cx| assert!(!view.read(cx).bots_folded));
 
-    // 「…」の「メイン」で、メインの bot にする。選ぶまでは最初の bot がメイン
     assert_eq!(store(cx, |s| s.main_ai_bot().unwrap()).id, first.id);
     cx.update(|cx| assert_eq!(view.read(cx).main_bot, Some(first.id.clone())));
-    // メインの bot の行には、アイコンの右下に星が付く
     let star_on = |cx: &mut TestAppContext, row: usize| {
         let mut on = false;
         ui(cx, window, |window, _| {
@@ -11767,11 +10909,9 @@ fn bots_in_the_sidebar(cx: &mut TestAppContext) {
     assert_eq!(store(cx, |s| s.main_ai_bot().unwrap()).id, added.id);
     cx.update(|cx| assert_eq!(view.read(cx).main_bot, Some(added.id.clone())));
     assert_eq!(store(cx, |s| s.ai_bots().unwrap()).len(), 2);
-    // 星は、新しいメインの bot の行に移る
     assert!(star_on(cx, 1));
     assert!(!star_on(cx, 0));
 
-    // 「…」から消す。メインの bot を消すと、最初の bot がメインになる
     ui(cx, window, |window, cx| {
         window.click(("bot-more", 1usize), cx)
     });
@@ -11785,8 +10925,6 @@ fn bots_in_the_sidebar(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).bots.len(), 1));
 }
 
-/// ペインは同じ場所にタブとして重ねられる。タブごとに別の中身を持ち、バーの名前で切り替え、
-/// 保存して戻すと同じタブが同じ中身で戻る。
 #[gpui_kit::test]
 fn panes_stack_as_tabs(cx: &mut TestAppContext) {
     use malakt_core::panes::{Action, Dir};
@@ -11801,7 +10939,6 @@ fn panes_stack_as_tabs(cx: &mut TestAppContext) {
                 .unwrap()
         });
         ui(cx, window, |_, _| {});
-        // 足したペインに出る、中身を選ぶところを閉じる
         if cx.update(|cx| view.read(cx).pane_pick.is_some()) {
             cx.simulate_keystrokes(window, "escape");
             ui(cx, window, |_, _| {});
@@ -11818,12 +10955,10 @@ fn panes_stack_as_tabs(cx: &mut TestAppContext) {
         })
     };
     act(cx, Action::Split(Dir::Right));
-    // 右のペインにタブを足すと、そこへ移り、同じ場所に出る
     act(cx, Action::Tab);
     assert_eq!(cx.update(|cx| view.read(cx).layout.tabs(1)), [1, 2]);
     assert_eq!(cx.update(|cx| view.read(cx).layout.focus()), 2);
     assert_eq!(shown(cx), [0, 2]);
-    // タブごとに別の場所を持つ
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::All, cx)));
     ui(cx, window, |_, _| {});
     cx.update(|cx| {
@@ -11831,8 +10966,6 @@ fn panes_stack_as_tabs(cx: &mut TestAppContext) {
         assert_eq!(v.children[&2].read(cx).nav, Nav::All);
         assert_eq!(v.children[&1].read(cx).nav, Nav::Home);
     });
-    // バーに並んだ名前を押すと、そのタブが出る
-    // バーには、タブ（名前と ×）と、その右の ＋ が並ぶ。1 つだけのペインも同じ形
     ui(cx, window, |window, cx| {
         for tab in [0usize, 1, 2] {
             assert!(window.find(("pane-tab", tab)).visible());
@@ -11845,13 +10978,11 @@ fn panes_stack_as_tabs(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     assert_eq!(cx.update(|cx| view.read(cx).layout.focus()), 1);
     assert_eq!(shown(cx), [0, 1]);
-    // キーでも前後のタブへ移る
     act(cx, Action::TabNext);
     assert_eq!(shown(cx), [0, 2]);
     act(cx, Action::TabPrev);
     assert_eq!(shown(cx), [0, 1]);
 
-    // 保存して戻すと、同じタブが同じ中身で戻る
     let saved = cx.update(|cx| view.read(cx).session_state(cx));
     assert_eq!(saved.layout.as_deref(), Some("h(0.5000,0,t(0,1,2))@1"));
     let text = serde_json::to_string(&saved).unwrap();
@@ -11881,7 +11012,6 @@ fn panes_stack_as_tabs(cx: &mut TestAppContext) {
         assert_eq!(v.children[&2].read(cx).nav, Nav::All);
     });
 
-    // ＋ で、そのペインにタブが足される
     ui(cx, window, |window, cx| {
         window.click(("pane-tab-add", 1usize), cx)
     });
@@ -11890,12 +11020,10 @@ fn panes_stack_as_tabs(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     assert_eq!(cx.update(|cx| view.read(cx).layout.tabs(1)), [1, 3, 2]);
     assert_eq!(shown(cx), [0, 3]);
-    // 今のタブが先頭でなくても、名前を押すと中身を選ぶメニューが開くボタンになる
     ui(cx, window, |window, _| {
         assert!(window.find(("pane-title", 3usize)).visible());
         assert!(window.try_find(("pane-title", 1usize)).is_none());
     });
-    // 隠れているタブの × で、そのタブだけが閉じる。出しているタブはそのまま
     ui(cx, window, |window, cx| {
         window.click(("pane-tab-close", 2usize), cx)
     });
@@ -11903,7 +11031,6 @@ fn panes_stack_as_tabs(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| view.read(cx).layout.tabs(1)), [1, 3]);
     assert_eq!(shown(cx), [0, 3]);
     assert!(cx.update(|cx| !view.read(cx).children.contains_key(&2)));
-    // 出しているタブを閉じると、残りはふつうのペインに戻る
     act(cx, Action::Close);
     assert_eq!(shown(cx), [0, 1]);
     assert!(cx.update(|cx| view.read(cx).layout.tabs(1).is_empty()));
@@ -11912,14 +11039,11 @@ fn panes_stack_as_tabs(cx: &mut TestAppContext) {
         assert!(window.find(("pane-tab", 1usize)).visible());
     });
 
-    // 狭いペインでは、今のタブだけが名前と × を出し、ほかのタブはアイコンだけになる。
-    // 拡大・別ウィンドウ・閉じるのボタンは出さず、タブの行を広く使う
     for _ in 0..2 {
         act(cx, Action::Split(Dir::Right));
     }
     act(cx, Action::Tab);
     act(cx, Action::Tab);
-    // 分けると同じ幅に並ぶので、どの境界も半分ずつにして、右の端のペインを狭くする
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             for (path, ..) in v.layout.borders() {
@@ -11946,16 +11070,13 @@ fn panes_stack_as_tabs(cx: &mut TestAppContext) {
         assert!(window.try_find(("pane-close", narrow as usize)).is_none());
         assert!(window.try_find(("pane-pop-out", narrow as usize)).is_none());
         assert!(window.find(("pane-tab-add", narrow as usize)).visible());
-        // 広いペインには、いつものボタンが並ぶ
         assert!(window.find(("pane-close", 0usize)).visible());
     });
-    // アイコンだけのタブを押すと、そのタブに替わる
     ui(cx, window, |window, cx| {
         window.click(("pane-tab", tabs[0] as usize), cx)
     });
     ui(cx, window, |_, _| {});
     assert_eq!(cx.update(|cx| view.read(cx).layout.focus()), tabs[0]);
-    // × のないアイコンだけのタブも、ホイールクリックで閉じる。今のタブはそのまま
     ui(cx, window, |window, cx| {
         assert!(window
             .try_find(("pane-tab-close", tabs[1] as usize))
@@ -11975,8 +11096,6 @@ fn panes_stack_as_tabs(cx: &mut TestAppContext) {
     });
 }
 
-/// 分けると、同じ向きに並ぶペインは同じ幅になる。ずらした幅は、境界のダブルクリック・Shift+右クリック、
-/// ペインのバーの右クリックのメニュー、ウィンドウのヘッダーの右クリックのメニューで均等に戻る。
 #[gpui_kit::test]
 fn panes_split_evenly_and_come_back_to_even(cx: &mut TestAppContext) {
     use gpui_kit::{Keystroke, MouseDownEvent, MouseUpEvent};
@@ -12030,12 +11149,10 @@ fn panes_split_evenly_and_come_back_to_even(cx: &mut TestAppContext) {
         at.unwrap()
     };
 
-    // 右に 2 回分けると、3 つとも同じ幅
     split(cx);
     split(cx);
     assert!(even(cx), "{:?}", widths(cx));
 
-    // 境界をダブルクリックすると戻る
     skew(cx);
     let at = border(cx, 0);
     let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
@@ -12057,7 +11174,6 @@ fn panes_split_evenly_and_come_back_to_even(cx: &mut TestAppContext) {
     v.run_until_parked();
     assert!(even(cx), "{:?}", widths(cx));
 
-    // Shift+右クリックでも戻る。Shift なしの右クリックでは変えない
     skew(cx);
     let at = border(cx, 1);
     let before = widths(cx);
@@ -12072,7 +11188,6 @@ fn panes_split_evenly_and_come_back_to_even(cx: &mut TestAppContext) {
     v.run_until_parked();
     assert!(even(cx), "{:?}", widths(cx));
 
-    // Ctrl+B = でも戻る（ペインのバーの右クリックのメニューの「幅を均等にする」と同じ）
     skew(cx);
     let stroke = Keystroke::parse("=").unwrap();
     cx.update(|cx| {
@@ -12088,7 +11203,6 @@ fn panes_split_evenly_and_come_back_to_even(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     assert!(even(cx), "{:?}", widths(cx));
 
-    // ウィンドウのヘッダーの右クリックのメニュー
     skew(cx);
     let mut at = None;
     ui(cx, window, |window, _| {
@@ -12103,7 +11217,6 @@ fn panes_split_evenly_and_come_back_to_even(cx: &mut TestAppContext) {
     pick(cx, window, "幅を均等にする");
     assert!(even(cx), "{:?}", widths(cx));
 
-    // 1 つだけに戻すと、ヘッダーのメニューに出さない
     for _ in 0..2 {
         cx.update(|cx| {
             window
@@ -12123,8 +11236,6 @@ fn panes_split_evenly_and_come_back_to_even(cx: &mut TestAppContext) {
     });
 }
 
-/// ボタンにマウスを乗せて色が移る間は、乗せたボタンのある部分（上のバー）だけを描き直し、
-/// ほかの部分（左のメニュー、一覧）は前の絵を使う。少しあとに、全部を 1 回描き直す。
 #[gpui_kit::test]
 fn hovering_redraws_only_that_part(cx: &mut TestAppContext) {
     start(cx);
@@ -12143,7 +11254,6 @@ fn hovering_redraws_only_that_part(cx: &mut TestAppContext) {
         }
     }
     assert!(reused > 0, "理でありこの、と信義に信頼してわれらの");
-    // 前の絵を使ったあとは、少し待って全部を描き直す（見張っていないものの変化も出す）
     cx.executor().advance_clock(malakt_mahoz::part::OWED);
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| window.render_frame(cx))
@@ -12151,9 +11261,6 @@ fn hovering_redraws_only_that_part(cx: &mut TestAppContext) {
     assert!(!cx.update(|cx| view.read(cx).parts.reusing()));
 }
 
-/// ウィンドウを動かすだけでは、画面を描き直さない（中身はウィンドウの中の位置で描いているので、
-/// 前の絵のままでよい）。前は動かすたびに全部を作り直し、bot の実行中は特に重かった。
-/// 大きさを変えたときは、全部を描き直す。
 #[gpui_kit::test]
 fn moving_the_window_does_not_redraw_it(cx: &mut TestAppContext) {
     start(cx);
@@ -12161,7 +11268,6 @@ fn moving_the_window_does_not_redraw_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| window.render_frame(cx))
         .unwrap();
-    // 描いたあとに残っている描き直し（ホバーの色など）を先に済ませる
     cx.run_until_parked();
     cx.simulate_window_frame(window);
     let frames = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).parts.frames());
@@ -12192,9 +11298,6 @@ fn moving_the_window_does_not_redraw_it(cx: &mut TestAppContext) {
     assert!(!cx.update(|cx| view.read(cx).parts.reusing()));
 }
 
-/// 設定の「タスク」「ワークスペース」のページ。選んだ値は保存され、開き直しても同じで、
-/// 新しいタスク・ワークスペース・統計に効く。開いて閉じるだけでは何も変わらず、
-/// 別のウィンドウで変えた値を古い値で上書きしない。
 #[gpui_kit::test]
 fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
     use malakt_core::prefs::{
@@ -12223,7 +11326,6 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
         });
     };
 
-    // 左のページに「タスク」「ワークスペース」がある。開いて閉じるだけでは何も書かない
     open_at(cx, Section::NewTask);
     ui(cx, window, |window, _| {
         assert!(window.try_find(page_nav(SettingsPage::Tasks)).is_some());
@@ -12243,7 +11345,6 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
         StatsPrefs::default()
     );
 
-    // 新しいタスクの値を選ぶ
     open_at(cx, Section::NewTask);
     ui(cx, window, |window, cx| {
         window.click(("task-status", 1usize), cx);
@@ -12256,7 +11357,6 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
         cx.read(|cx| view.read(cx).sub_modal),
         Some(SubModal::TaskWorkspace)
     );
-    // 0 は未所属、1 が「仕事」
     ui(cx, window, |window, cx| {
         window.click(("workspace-pick", 1usize), cx)
     });
@@ -12273,7 +11373,6 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
         }
     );
 
-    // 別のウィンドウで優先度を変えてから、こちらで期限を変えても、優先度は戻らない
     cx.update(|cx| {
         other.update(cx, |v, cx| {
             v.set_task_pref(TaskPref::Priority(9), cx);
@@ -12285,7 +11384,6 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
     let after = prefs(cx);
     assert_eq!((after.priority, after.due), (9, NewDue::Week));
 
-    // すべてのタスクで追加すると、選んだワークスペースに、選んだ値で入る
     close(cx);
     ui(cx, window, |window, cx| {
         window.click("nav-all", cx);
@@ -12302,12 +11400,10 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
     let week = malakt_core::view::add_days(&malakt_core::view::today(), 7);
     assert_eq!(task.due.as_deref(), Some(week.as_str()));
 
-    // 開き直した（新しく開いた）ウィンドウでも同じ値から始まる
     let (_third, third) = open(cx, wide());
     let quick = cx.read(|cx| third.read(cx).quick.clone());
     assert_eq!((quick.status, quick.priority), (Status::InProcess, 9));
 
-    // 追加行の記憶をオフにすると、追加行で選んだ値を覚えない
     open_at(cx, Section::NewTask);
     ui(cx, window, |window, cx| {
         window.click("task-remember-switch", cx)
@@ -12318,14 +11414,12 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
     });
     assert!(prefs(cx).remember_quick);
 
-    // 担当者全員の完了
     open_at(cx, Section::TaskDone);
     ui(cx, window, |window, cx| {
         window.click(("task-all-done", 1usize), cx)
     });
     assert!(!prefs(cx).all_done_completes);
 
-    // 統計の期間と週の区切り。統計を開くと、選んだ期間から始まる
     open_at(cx, Section::Stats);
     ui(cx, window, |window, cx| {
         assert!(window.try_find("settings-time-basis").is_some());
@@ -12344,7 +11438,6 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
     assert_eq!(cx.read(|cx| view.read(cx).stats_period), Period::Quarter);
     close(cx);
 
-    // 新しいワークスペースの追加位置とアイコンの自動選択
     open_at(cx, Section::NewWorkspace);
     ui(cx, window, |window, cx| {
         window.click(("workspace-first", 1usize), cx);
@@ -12371,7 +11464,6 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
     });
     assert_eq!(first.id, top.id);
 
-    // ワークスペースごとの設定を選んで開く
     open_at(cx, Section::EachWorkspace);
     ui(cx, window, |window, cx| {
         window.click("workspace-settings-open", cx)
@@ -12380,7 +11472,6 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
         cx.read(|cx| view.read(cx).sub_modal),
         Some(SubModal::WorkspaceSettingsPick)
     );
-    // 並びは 家（先頭に追加）、仕事
     ui(cx, window, |window, cx| {
         window.click(("workspace-pick", 1usize), cx)
     });
@@ -12390,8 +11481,6 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
     );
 }
 
-/// タスクの詳細は、ヘッダーの「…」のメニューから右や下に分けたペイン、タブ、別のウィンドウに出せる。
-/// 詳細だけを置いたペインは、保存して戻すと同じペインに戻り、× でペインごと閉じる。
 #[gpui_kit::test]
 fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
     start(cx);
@@ -12413,7 +11502,6 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
             view.update(cx, |v, cx| v.open_panel(&id, window, cx))
         });
     };
-    // 詳細だけを置いたペイン
     let task_panes = |cx: &mut TestAppContext| -> Vec<(u32, Option<String>)> {
         cx.update(|cx| {
             let v = view.read(cx);
@@ -12428,13 +11516,11 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
         })
     };
 
-    // 開いて閉じるだけでは、ペインは増えない
     open_task(cx);
     ui(cx, window, |window, cx| window.click("detail-menu", cx));
     ui(cx, window, |window, cx| window.press("escape", cx));
     cx.update(|cx| assert_eq!(view.read(cx).layout.panes().len(), 1));
 
-    // 右に分けて出すと、一覧の詳細は閉じ、右のペインに詳細だけが出る
     ui(cx, window, |window, cx| window.click("detail-menu", cx));
     pick(cx, window, "右に分割して出す");
     let panes = task_panes(cx);
@@ -12447,7 +11533,6 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
         assert!(!v.task_pane);
         assert_eq!(v.layout.panes().len(), 2);
         assert_eq!(v.layout.focus(), pane);
-        // 詳細のペインは、詳細を開いていた場所にそろう
         assert_eq!(v.children[&pane].read(cx).nav, Nav::All);
         assert_eq!(v.shown_nav(cx), Nav::All);
     });
@@ -12457,7 +11542,6 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
         assert!(scoped.try_find("close-panel").is_some());
     });
 
-    // 保存して戻すと、同じペインに同じタスクの詳細が戻る
     let saved = cx.update(|cx| view.read(cx).session_state(cx));
     assert!(!saved.task);
     let marks: Vec<(u32, bool)> = saved.panes.iter().map(|(p, s)| (*p, s.task)).collect();
@@ -12483,7 +11567,6 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
         saved.panes
     );
 
-    // 詳細のペインの × で、ペインごと閉じる
     ui(cx, window, |window, cx| {
         window
             .within(("pane", pane as usize))
@@ -12492,7 +11575,6 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).layout.panes().len(), 1));
     assert!(task_panes(cx).is_empty());
 
-    // 下に分けても、タブで重ねても出せる
     for (label, panes) in [("下に分割して出す", 2), ("タブで出す", 2)] {
         open_task(cx);
         ui(cx, window, |window, cx| window.click("detail-menu", cx));
@@ -12508,7 +11590,6 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
         cx.update(|cx| assert_eq!(view.read(cx).layout.panes().len(), 1));
     }
 
-    // 詳細のペインの「一覧に戻す」で、そのペインはタスクの一覧に戻り、詳細は一覧の上に開いたまま
     open_task(cx);
     ui(cx, window, |window, cx| window.click("detail-menu", cx));
     pick(cx, window, "右に分割して出す");
@@ -12530,7 +11611,6 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
 
-    // 詳細のペインの「別のウィンドウに出す」で、ペインごと新しいウィンドウに移る
     open_task(cx);
     ui(cx, window, |window, cx| window.click("detail-menu", cx));
     pick(cx, window, "右に分割して出す");
@@ -12547,7 +11627,6 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).layout.panes().len(), 1));
     assert!(task_panes(cx).is_empty());
 
-    // 別のウィンドウに出すと、新しいウィンドウが詳細だけを出す
     open_task(cx);
     let before = cx.update(|cx| cx.windows().len());
     ui(cx, window, |window, cx| window.click("detail-menu", cx));
@@ -12569,10 +11648,6 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
     assert_eq!(moved, Some((true, Some(id.clone()), Nav::All)));
 }
 
-// ---- どこに置いたタスクの画面でも、同じ操作ができる ----
-
-/// タスクの画面を置く場所。ウィンドウのメインの画面、そのウィンドウのペイン、2 枚目のウィンドウ、
-/// 別のプロセスのウィンドウ。
 #[derive(Clone, Copy, Debug)]
 enum TaskSpot {
     Main,
@@ -12581,30 +11656,25 @@ enum TaskSpot {
     Child,
 }
 
-/// 置いたタスクの画面。`root` はそのウィンドウのメインのビュー、`view` は画面そのもの。
 struct TaskHere {
     window: AnyWindowHandle,
     root: Entity<MainView>,
     view: Entity<MainView>,
     pane: Option<u32>,
-    /// 別のプロセスのウィンドウなら、そのプロセスの代わりのアプリ。
     app: Option<TestAppContext>,
 }
 
 impl TaskHere {
-    /// 置いた画面があるアプリ。画面とそのプロセスのデータベースは、これで触る。
     fn cx(&self, cx: &TestAppContext) -> TestAppContext {
         self.app.clone().unwrap_or_else(|| cx.clone())
     }
 }
 
 thread_local! {
-    /// 別のプロセスのウィンドウのテストで開いた、データベースのファイル。
     static TASK_DB: std::cell::RefCell<Option<(tempfile::TempDir, std::path::PathBuf)>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// `start` を、別のプロセスの代わりのアプリからも開けるファイルのデータベースでする。
 fn start_file(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data.sqlite3");
@@ -12614,7 +11684,6 @@ fn start_file(cx: &mut TestAppContext) {
     TASK_DB.with(|db| *db.borrow_mut() = Some((dir, path)));
 }
 
-/// 子のプロセスの代わりのアプリを作り、親につないで同じデータベースのファイルを開く。
 fn start_task_child(cx: &mut TestAppContext) -> TestAppContext {
     let path = TASK_DB.with(|db| {
         db.borrow()
@@ -12623,7 +11692,6 @@ fn start_task_child(cx: &mut TestAppContext) -> TestAppContext {
             .expect("start_file で始める")
     });
     let child = cx.new_app();
-    // 本物の子のプロセスは親より先に終わらない。テストが終わるまで、この代わりのアプリも残す
     std::mem::forget(child.clone());
     let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
     let me = cx.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
@@ -12633,12 +11701,10 @@ fn start_task_child(cx: &mut TestAppContext) -> TestAppContext {
     child
 }
 
-/// `spot` に「すべてのタスク」の画面を置く。
 fn task_place(cx: &mut TestAppContext, spot: TaskSpot) -> TaskHere {
     task_place_sized(cx, spot, wide())
 }
 
-/// `task_place` を、`size` のウィンドウで作る。
 fn task_place_sized(cx: &mut TestAppContext, spot: TaskSpot, size: Size<Pixels>) -> TaskHere {
     let (window, root) = open(cx, size);
     let here = match spot {
@@ -12691,7 +11757,6 @@ fn task_place_sized(cx: &mut TestAppContext, spot: TaskSpot, size: Size<Pixels>)
             }
         }
     };
-    // 左のメニューは、今のペインの場所を変える
     let mut on = here.cx(cx);
     let cx = &mut on;
     ui(cx, here.window, |window, cx| window.click("nav-all", cx));
@@ -12699,7 +11764,6 @@ fn task_place_sized(cx: &mut TestAppContext, spot: TaskSpot, size: Size<Pixels>)
     here
 }
 
-/// 置いた画面の中の `id` の部品を押す。
 fn click_task_here(cx: &mut TestAppContext, here: &TaskHere, id: impl Into<gpui_kit::ElementId>) {
     let id = id.into();
     ui(cx, here.window, |window, cx| match here.pane {
@@ -12708,7 +11772,6 @@ fn click_task_here(cx: &mut TestAppContext, here: &TaskHere, id: impl Into<gpui_
     });
 }
 
-/// 置いた画面の一覧にキーを渡せるよう、その画面にフォーカスを置く。
 fn focus_task_here(cx: &mut TestAppContext, here: &TaskHere) {
     let view = here.view.clone();
     ui(cx, here.window, move |window, cx| {
@@ -12718,7 +11781,6 @@ fn focus_task_here(cx: &mut TestAppContext, here: &TaskHere) {
     });
 }
 
-/// 置いた画面の一覧に出ているタスクの数。
 fn visible_here(cx: &mut TestAppContext, here: &TaskHere) -> usize {
     cx.update(|cx| here.view.read(cx).visible.len())
 }
@@ -12751,7 +11813,6 @@ macro_rules! every_task_place {
     };
 }
 
-/// どこに置いたタスクの画面でも、下の入力欄でタスクを追加でき、題を押すとその画面で詳細が開く。
 fn adds_and_opens_a_task_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let mut parent = cx.clone();
     let here = task_place(cx, spot);
@@ -12768,12 +11829,10 @@ fn adds_and_opens_a_task_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let id = all_tasks(cx)[0].id.clone();
     cx.update(|cx| {
         assert_eq!(here.view.read(cx).panel.as_deref(), Some(id.as_str()));
-        // ほかの画面では開かない
         if here.root != here.view {
             assert!(here.root.read(cx).panel.is_none());
         }
     });
-    // 別のプロセスのウィンドウで足したタスクも、親のプロセスに出る
     assert_eq!(all_tasks(&mut parent).len(), 1);
 }
 every_task_place!(
@@ -12781,7 +11840,6 @@ every_task_place!(
     adds_and_opens_a_task_here
 );
 
-/// どこに置いたタスクの画面でも、↓ と Enter でタスクを選んで開ける。
 fn keys_pick_and_open_a_task_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);
@@ -12814,7 +11872,6 @@ every_task_place!(
     keys_pick_and_open_a_task_here
 );
 
-/// どこに置いたタスクの画面でも、開いたダイアログは Esc で閉じ、開いている間は一覧がキーを受けない。
 fn a_dialog_here_holds_the_keys(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);
@@ -12826,7 +11883,6 @@ fn a_dialog_here_holds_the_keys(cx: &mut TestAppContext, spot: TaskSpot) {
             window.press("enter", cx);
         });
     }
-    // Delete で、選んだタスクを消すかを聞くダイアログが開く
     focus_task_here(cx, &here);
     ui(cx, here.window, |window, cx| window.press("down", cx));
     ui(cx, here.window, |window, cx| window.press("delete", cx));
@@ -12849,7 +11905,6 @@ every_task_place!(
     a_dialog_here_holds_the_keys
 );
 
-/// どこに置いたタスクの画面でも、詳細の「…」から詳細を右のペインに出せる。
 fn the_detail_menu_works_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);
@@ -12880,8 +11935,6 @@ every_task_place!(
     the_detail_menu_works_here
 );
 
-/// どこに置いたタスクの画面でも、ワークスペースの見出しから既定値の設定と削除の確認を開け、
-/// 下の入力欄で足したタスクはそのワークスペースに入る。
 fn a_workspace_works_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let ws = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -12895,7 +11948,6 @@ fn a_workspace_works_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let to = ws.clone();
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(to), cx)));
     ui(cx, here.window, |_, _| {});
-    // 左のメニューは、今のペインの場所を出す
     cx.update(|cx| assert_eq!(here.root.read(cx).shown_nav(cx), Nav::Workspace(ws.clone())));
 
     click_task_here(cx, &here, "ws-settings");
@@ -12930,8 +11982,6 @@ every_task_place!(
     a_workspace_works_here
 );
 
-/// どこに置いたタスクの画面でも、コメントへのリンクから詳細のコメントを開け、「リンク」でコピーでき、
-/// 「編集」で本文をその場で書き直せる。
 fn copies_and_edits_a_comment_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);
@@ -12975,8 +12025,6 @@ fn copies_and_edits_a_comment_here(cx: &mut TestAppContext, spot: TaskSpot) {
         Some(malakt_core::commentlink::url(&comment.id)),
         "{spot:?}"
     );
-    // 書き直す入力欄は、コメントのカードの中に置き、書き直し始めから本文と同じ高さにする
-    // （入力欄の上下の余白 8px ずつを足す）
     let pane = here.pane;
     let bounds = move |cx: &mut TestAppContext, id: (&'static str, usize)| {
         cx.update_window(here.window, move |_, window, cx| {
@@ -13003,7 +12051,6 @@ fn copies_and_edits_a_comment_here(cx: &mut TestAppContext, spot: TaskSpot) {
         input.left() >= card.left() && input.top() >= card.top() && input.bottom() <= card.bottom(),
         "{spot:?}: {input:?} は {card:?} その権威は国民"
     );
-    // 入力欄が行数を測る前の最初のコマも、本文の高さで置く（低いと下の物が跳ねる）
     cx.update(|cx| {
         assert_eq!(
             here.view.read(cx).comment_edit_floor,
@@ -13023,7 +12070,6 @@ fn copies_and_edits_a_comment_here(cx: &mut TestAppContext, spot: TaskSpot) {
                 .update(cx, |s, cx| s.set_value("やうにすること", window, cx))
         })
     });
-    // 書き換えたら、入力欄が測った高さに任せる
     ui(cx, here.window, |window, cx| {
         window.press("end", cx);
         window.input("た", cx);
@@ -13048,20 +12094,14 @@ every_task_place!(
     copies_and_edits_a_comment_here
 );
 
-/// どこに置いたタスクの画面でも、表のコメント数・最後のコメントを押すと、その画面で詳細が開き、
-/// 最新のコメントを強調する。ほかのタスクの詳細を開いていても切り替わり、最新のコメントが
-/// 解決済みのスレッドの返信なら、そのスレッドを開く。
 fn opens_the_newest_comment_from_the_table_here(cx: &mut TestAppContext, spot: TaskSpot) {
     use malakt_core::NewComment;
     use malakt_mahoz::state::Column;
     use malakt_mahoz::theme::{self, Layout};
-    // 表は一覧が広いときだけ出るので、ペインで詳細を横に開いても表が出る広さにする
     let here = task_place_sized(cx, spot, win(3200., 900.));
     let mut on = here.cx(cx);
     let cx = &mut on;
-    // 重ねる詳細は表の右の列を覆うので、ほかのタスクを開いたまま押せる「一覧と詳細」にする
     cx.update(|cx| theme::apply_layout(&Layout::PATTERNS[1], cx).unwrap());
-    // 入らない右の列は出ないので、詳細の横のペインの一覧にもコメント数が入るように担当者を隠す
     let view = here.view.clone();
     cx.update(|cx| view.update(cx, |v, cx| v.toggle_column(Column::Assignee, cx)));
     let (other, busy, root, reply) = cx.update(|cx| {
@@ -13094,7 +12134,6 @@ fn opens_the_newest_comment_from_the_table_here(cx: &mut TestAppContext, spot: T
         })
     });
     cx.run_until_parked();
-    // 押せるのはコメントのある行だけ
     let row_of = |cx: &mut TestAppContext, id: &str| -> usize {
         cx.update(|cx| {
             let v = here.view.read(cx);
@@ -13114,7 +12153,6 @@ fn opens_the_newest_comment_from_the_table_here(cx: &mut TestAppContext, spot: T
         assert!(!found(("comment-count", other_ix)), "{spot:?}");
         assert!(found(("comment-count", busy_ix)), "{spot:?}");
     });
-    // 返信は解決済みのスレッドの中で、表のコメント数は返信も数える
     cx.update(|cx| {
         let v = here.view.read(cx);
         let task = v.tasks.iter().find(|t| t.id == busy).unwrap();
@@ -13126,7 +12164,6 @@ fn opens_the_newest_comment_from_the_table_here(cx: &mut TestAppContext, spot: T
         );
     });
     for cell in ["comment-count", "last-comment"] {
-        // 先にほかのタスクの詳細を開いておく
         click_task_here(cx, &here, ("title", other_ix));
         cx.update(|cx| {
             let v = here.view.read(cx);
@@ -13134,7 +12171,6 @@ fn opens_the_newest_comment_from_the_table_here(cx: &mut TestAppContext, spot: T
             assert!(!v.expanded_threads.contains(&root), "{spot:?}");
         });
         if cell == "last-comment" {
-            // 入らない右の列は出ないので、ペインの幅にも入るように期限と優先度を隠す
             let view = here.view.clone();
             cx.update(|cx| {
                 view.update(cx, |v, cx| {
@@ -13155,12 +12191,10 @@ fn opens_the_newest_comment_from_the_table_here(cx: &mut TestAppContext, spot: T
                 "{spot:?} {cell}"
             );
             assert!(v.expanded_threads.contains(&root), "{spot:?} {cell}");
-            // ほかの画面では開かない
             if here.root != here.view {
                 assert!(here.root.read(cx).panel.is_none(), "{spot:?} {cell}");
             }
         });
-        // 強調は時間がたつと消える
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(3));
         cx.run_until_parked();
@@ -13175,7 +12209,6 @@ every_task_place!(
     opens_the_newest_comment_from_the_table_here
 );
 
-/// 置いたタスクの画面で、`task` の詳細を開く。
 fn open_detail_here(cx: &mut TestAppContext, here: &TaskHere, task: &str) {
     let view = here.view.clone();
     let id = task.to_owned();
@@ -13184,7 +12217,6 @@ fn open_detail_here(cx: &mut TestAppContext, here: &TaskHere, task: &str) {
     });
 }
 
-/// 置いたタスクの画面の詳細を、いちばん下（コメント欄）まで送る。見えている部品の上で送る。
 fn reveal_composer_here(cx: &mut TestAppContext, here: &TaskHere) {
     let pane = here.pane;
     ui(cx, here.window, move |window, cx| {
@@ -13201,7 +12233,6 @@ fn reveal_composer_here(cx: &mut TestAppContext, here: &TaskHere) {
     });
 }
 
-/// 置いたタスクの画面のコメント欄に書く。
 fn write_comment_here(cx: &mut TestAppContext, here: &TaskHere, text: &str) {
     let view = here.view.clone();
     let text = text.to_owned();
@@ -13228,9 +12259,6 @@ fn notice_here(cx: &mut TestAppContext, here: &TaskHere) -> Option<String> {
     cx.update(|cx| here.view.read(cx).notice.as_ref().map(|n| n.to_string()))
 }
 
-/// どこに置いたタスクの画面でも、コメント欄の「コメントして完了」「中止にしてコメント」
-/// 「再開してコメント」で状態を変える。担当者の自分は、完了と再開が自分の分だけ。
-/// 完了で添えたコメントは、自分の分だけのときも完了報告。
 fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);
@@ -13262,7 +12290,6 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
         })
     };
 
-    // 担当者の自分: 自分の分だけを完了にする。残りの人が案内に出る
     assert_eq!(
         actions(cx),
         [
@@ -13313,7 +12340,6 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
         "{spot:?}"
     );
 
-    // 自分の分が済んだら、上の完了のボタンは出さず、案内でそう伝える
     assert_eq!(
         notes(cx),
         (
@@ -13326,7 +12352,6 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
         assert!(window.try_find("to-completed").is_none_or(|f| !f.visible()))
     });
 
-    // zcqb7stwさんの分もそろって完了。再開は自分の分だけ
     let view = here.view.clone();
     let id = task.id.clone();
     cx.update(|cx| {
@@ -13366,7 +12391,6 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
         "{spot:?}"
     );
 
-    // 中止はタスク全体
     write_comment_here(cx, &here, "するそもそ");
     reveal_composer_here(cx, &here);
     click_task_here(cx, &here, "comment-cancelled");
@@ -13385,9 +12409,6 @@ every_task_place!(
     comments_and_completes_here
 );
 
-/// どこに置いたタスクの画面でも、完了報告のない完了したタスクで「完了報告を書く」を押すと、
-/// コメント欄が完了報告の入力になり、「完了報告を投稿」で完了報告を書く。担当者でない人の
-/// 「コメントして完了」はタスク全体を完了にする。
 fn writes_a_report_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);
@@ -13416,7 +12437,6 @@ fn writes_a_report_here(cx: &mut TestAppContext, spot: TaskSpot) {
         Some("担当者全員の分を完了にします".into()),
         "{spot:?}"
     );
-    // 本文なしで完了。報告がないので「完了報告を書く」が出る
     reveal_composer_here(cx, &here);
     click_task_here(cx, &here, "comment-complete");
     let (t, comments) = task_and_comments(cx, &task.id);
@@ -13435,13 +12455,11 @@ fn writes_a_report_here(cx: &mut TestAppContext, spot: TaskSpot) {
         };
         window.try_find(id).is_some_and(|f| f.visible())
     };
-    // 報告の欄は詳細の上のほうにあるので、いちばん上に戻す
     let view = here.view.clone();
     cx.update(|cx| view.update(cx, |v, _| v.detail_scroll.set_offset(Default::default())));
     ui(cx, here.window, move |window, _| {
         assert!(visible(window, "reports-empty"))
     });
-    // 報告の欄が詳細のいちばん上に来るまで送る
     let view = here.view.clone();
     ui(cx, here.window, move |window, cx| {
         let top = {
@@ -13459,7 +12477,6 @@ fn writes_a_report_here(cx: &mut TestAppContext, spot: TaskSpot) {
     });
     click_task_here(cx, &here, "report-write");
     assert_eq!(mode(cx), CommentMode::Report, "{spot:?}");
-    // 押すと、書く欄が見える所まで詳細を送る
     ui(cx, here.window, |_, _| {});
     ui(cx, here.window, move |window, _| {
         assert!(visible(window, "comment-report"))
@@ -13471,7 +12488,6 @@ fn writes_a_report_here(cx: &mut TestAppContext, spot: TaskSpot) {
             [(Status::Completed, "完了報告を投稿")]
         );
     });
-    // 本文がなければ送らない
     reveal_composer_here(cx, &here);
     click_task_here(cx, &here, "comment-report");
     assert!(task_and_comments(cx, &task.id).1.is_empty(), "{spot:?}");
@@ -13494,7 +12510,6 @@ fn writes_a_report_here(cx: &mut TestAppContext, spot: TaskSpot) {
 }
 every_task_place!(every_task_place_writes_a_report_here, writes_a_report_here);
 
-/// 縦 3・横 4 の赤い PNG。
 fn tiny_png() -> Vec<u8> {
     let mut out = Vec::new();
     image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 3, image::Rgb([200, 30, 30])))
@@ -13503,7 +12518,6 @@ fn tiny_png() -> Vec<u8> {
     out
 }
 
-/// 置いたタスクの画面で、その id の部品の上にファイルを落とす。
 fn drop_here(
     cx: &mut TestAppContext,
     here: &TaskHere,
@@ -13555,7 +12569,6 @@ fn focus_comment_here(cx: &mut TestAppContext, here: &TaskHere) {
     });
 }
 
-/// macOS では ⌘ など、ほかの OS と違うキー。
 fn key(others: &'static str, mac: &'static str) -> &'static str {
     if cfg!(target_os = "macos") {
         mac
@@ -13564,9 +12577,6 @@ fn key(others: &'static str, mac: &'static str) -> &'static str {
     }
 }
 
-/// どこに置いたタスクの画面でも、コメント欄に落とした・貼り付けたファイルは添付になり、
-/// 本文のカーソルの所にリンクが 1 行ずつ入る。画像は送ったコメントの中に絵で出る。
-/// 書き直し中のコメントにも同じように入る。
 fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);
@@ -13595,10 +12605,8 @@ fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let notes = dir.path().join("notes [v2].pdf");
     std::fs::write(&notes, b"%PDF-1.4").unwrap();
 
-    // 書きかけの行の後ろに落とすと、次の行から 1 行ずつ入る
     write_comment_here(cx, &here, "安全と生存を");
     focus_comment_here(cx, &here);
-    // 本文の最後へ。macOS は ⌘↓、ほかは Ctrl+End（⌘End は macOS では何もしない）
     ui(cx, here.window, |window, cx| {
         window.press(key("ctrl-end", "cmd-down"), cx)
     });
@@ -13625,7 +12633,6 @@ fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
         "{spot:?}"
     );
 
-    // コピーした画像を貼り付けると、添付してリンクを入れる
     focus_comment_here(cx, &here);
     ui(cx, here.window, |window, cx| {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(
@@ -13646,7 +12653,6 @@ fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
         )),
         "{spot:?}"
     );
-    // 文字の貼り付けは、そのまま文字が入る
     ui(cx, here.window, |window, cx| {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("託に".into()));
         window.press("secondary-v", cx);
@@ -13654,7 +12660,6 @@ fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
     assert!(comment_text(cx, &here).ends_with(")\n託に"), "{spot:?}");
     assert_eq!(attachments(cx).len(), 3, "{spot:?}");
 
-    // 送ると、画像は本文の中に絵で出る（落とした画像と貼り付けた画像の 2 つ）
     reveal_composer_here(cx, &here);
     click_task_here(cx, &here, "comment-submit");
     let (_, comments) = task_and_comments(cx, &task.id);
@@ -13665,7 +12670,6 @@ fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
         assert_eq!(images.len(), 2, "{spot:?}");
     });
 
-    // 書き直し中のコメントにも、同じように入る
     let view = here.view.clone();
     let id = comments[0].id.clone();
     ui(cx, here.window, move |window, cx| {
@@ -13701,7 +12705,6 @@ every_task_place!(
     attaches_files_into_comments_here
 );
 
-/// どこに置いたタスクの画面でも、`@` の候補は ↑↓ で選び、Enter・Tab で入れ、Esc で閉じる。
 fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);
@@ -13736,25 +12739,21 @@ fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let active = |cx: &mut TestAppContext| cx.update(|cx| here.view.read(cx).mention_active);
     write_comment_here(cx, &here, "諸国民との協和 @");
     focus_comment_here(cx, &here);
-    // 本文の最後へ。macOS は ⌘↓、ほかは Ctrl+End（⌘End は macOS では何もしない）
     ui(cx, here.window, |window, cx| {
         window.press(key("ctrl-end", "cmd-down"), cx)
     });
-    // 人のあとに AI bot
     assert_eq!(
         names(cx),
         ["Epjomkef", "Hiuc3lgt", "自分", "AI bot"],
         "{spot:?}"
     );
     assert_eq!(active(cx), 0, "{spot:?}");
-    // 最初の前は最後、最後の次は最初
     ui(cx, here.window, |window, cx| window.press("up", cx));
     assert_eq!(active(cx), 3, "{spot:?}");
     ui(cx, here.window, |window, cx| window.press("down", cx));
     assert_eq!(active(cx), 0, "{spot:?}");
     ui(cx, here.window, |window, cx| window.press("down", cx));
     assert_eq!(active(cx), 1, "{spot:?}");
-    // Enter は改行ではなく、選んだ人を入れる
     ui(cx, here.window, |window, cx| window.press("enter", cx));
     assert_eq!(
         comment_text(cx, &here),
@@ -13763,7 +12762,6 @@ fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
     );
     assert!(names(cx).is_empty(), "{spot:?}");
 
-    // Tab でも入れる
     ui(cx, here.window, |window, cx| window.input("@e", cx));
     assert_eq!(names(cx), ["Epjomkef"], "{spot:?}");
     ui(cx, here.window, |window, cx| window.press("tab", cx));
@@ -13773,7 +12771,6 @@ fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
         "{spot:?}"
     );
 
-    // Esc で閉じる。打ち足すとまた出る
     ui(cx, here.window, |window, cx| window.input("@", cx));
     assert_eq!(names(cx).len(), 4, "{spot:?}");
     ui(cx, here.window, |window, cx| window.press("escape", cx));
@@ -13784,7 +12781,6 @@ fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
     );
     ui(cx, here.window, |window, cx| window.input("h", cx));
     assert_eq!(names(cx), ["Hiuc3lgt"], "{spot:?}");
-    // 候補がないときの Enter は、ふつうの改行
     ui(cx, here.window, |window, cx| window.input("iuc3lgt ", cx));
     assert!(names(cx).is_empty(), "{spot:?}");
     ui(cx, here.window, |window, cx| window.press("enter", cx));
@@ -13798,14 +12794,12 @@ every_task_place!(
     picks_mentions_by_keys_here
 );
 
-/// 依頼の例と同じ形の Markdown（太字の行、改行、箇条書き、URL）。
 const MARKDOWN_NOTE: &str = "**(2) ありこの憲法は、は国民がこれを**
 **憲法**
 
 - 国民に由来 #5193「v4n8tq2c」われらは平和を維持し。https://github.com/e/x/issues/5193を見てください。
 - 2024-05-29T08:13:37Z つて再び戦争の。";
 
-/// `window` の `from` から `to` までドラッグして文字を選ぶ。
 fn drag_select(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -13823,8 +12817,6 @@ fn drag_select(
     ui(cx, window, |_, _| {});
 }
 
-/// どこに置いたタスクの画面でも、説明とコメントの Markdown をドラッグで選んで Ctrl+C（⌘C）で
-/// コピーすると、見た目の文字ではなく、元の書き方（`**太字**`、改行、`- 箇条書き`、URL）が入る。
 fn markdown_is_copied_as_written_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);
@@ -13863,8 +12855,6 @@ fn markdown_is_copied_as_written_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let clipboard =
         |cx: &mut TestAppContext| cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
 
-    // 説明は枠の余白（左右 8px、上下 4px）の内側から選ぶ
-    // コメントは、詳細を下までスクロールしてから選ぶ
     for (target, pad) in [
         (gpui_kit::ElementId::from("detail-description"), 4.),
         (gpui_kit::ElementId::from(("comment-text", 0usize)), 0.),
@@ -13875,7 +12865,6 @@ fn markdown_is_copied_as_written_here(cx: &mut TestAppContext, spot: TaskSpot) {
         ui(cx, here.window, |window, _| {
             height = window.viewport_size().height
         });
-        // 詳細をスクロールして、選ぶ所を画面に出す
         for _ in 0..4 {
             let shift = if b.top() < px(60.) {
                 px(60.) - b.top()
@@ -13894,7 +12883,6 @@ fn markdown_is_copied_as_written_here(cx: &mut TestAppContext, spot: TaskSpot) {
             ui(cx, here.window, |_, _| {});
             b = bounds(cx, target.clone());
         }
-        // 頭の文字から、最後の行の途中まで
         drag_select(
             cx,
             here.window,
@@ -13921,8 +12909,6 @@ every_task_place!(
     markdown_is_copied_as_written_here
 );
 
-/// どこに置いたタスクの画面でも、担当者の自分が自分の分を完了にすると、ほかの人の分が
-/// 残っていても、そのタスクは担当外のタブに移る。取り消すと未完了のタブに戻る。
 fn finishing_my_share_moves_to_others_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);
@@ -13968,14 +12954,12 @@ fn finishing_my_share_moves_to_others_here(cx: &mut TestAppContext, spot: TaskSp
             view.update(cx, |v, cx| v.open_panel(&id, window, cx))
         });
     };
-    // 狭い置き場所では詳細が一覧に重なるので、タブを押す前に閉じる
     let close_detail =
         |cx: &mut TestAppContext| cx.update(|cx| here.view.update(cx, |v, cx| v.close_panel(cx)));
     open_detail(cx);
     let row = |person: &str| task.assignee_ids.iter().position(|p| p == person).unwrap();
     let stored = |cx: &mut TestAppContext| store(cx, |s| s.task(&task.id).unwrap());
 
-    // 自分の分を完了にする。タスクは未完了のまま、担当外へ移る。詳細は開いたまま
     click_task_here(cx, &here, ("p-done", row(&me)));
     let t = stored(cx);
     assert_eq!(
@@ -13993,7 +12977,6 @@ fn finishing_my_share_moves_to_others_here(cx: &mut TestAppContext, spot: TaskSp
         "{spot:?}"
     );
 
-    // 取り消すと、未完了に戻る
     open_detail(cx);
     click_task_here(cx, &here, ("p-done", row(&me)));
     assert!(!stored(cx).is_done_by(&me), "{spot:?}");
@@ -14005,7 +12988,6 @@ fn finishing_my_share_moves_to_others_here(cx: &mut TestAppContext, spot: TaskSp
         "{spot:?}"
     );
 
-    // ほかの人の分だけが済んでも、自分の分が残っているので未完了のまま
     open_detail(cx);
     click_task_here(cx, &here, ("p-done", row(&phj6yuzl)));
     assert!(stored(cx).is_done_by(&phj6yuzl), "{spot:?}");
@@ -14017,8 +12999,6 @@ every_task_place!(
     finishing_my_share_moves_to_others_here
 );
 
-/// どこに置いたタスクの画面でも、bot に向けて書いたコメント（`@名前`）は、bot を動かしているウィンドウで
-/// その bot への指示になる。ふつうのコメントは渡さない。
 fn hands_a_bot_comment_to_the_bot_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let mut parent = cx.clone();
     let here = task_place(cx, spot);
@@ -14064,7 +13044,6 @@ fn hands_a_bot_comment_to_the_bot_here(cx: &mut TestAppContext, spot: TaskSpot) 
         ["AI bot: 「信義に信頼して」のコメント"],
         "{spot:?}"
     );
-    // 別のプロセスのウィンドウの写しにも届く（答えている間の印は、写しの並列の会話から出す）
     cx.run_until_parked();
     assert_eq!(calls(cx), calls(&mut parent), "{spot:?}");
 }

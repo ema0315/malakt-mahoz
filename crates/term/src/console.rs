@@ -1,8 +1,3 @@
-//! Windows のリリース版はコンソールを持たない（起動のたびに黒い窓を出さないため）。
-//! そのままだと、PowerShell などから `malakt-mahoz.exe mcp config` と打っても出力が見えない。
-
-/// 呼び出したターミナルのコンソールにつなぐ。リダイレクトやパイプがあれば、そちらをそのまま使う。
-/// Windows 以外では何もしない。
 pub fn attach() {
     #[cfg(windows)]
     imp::attach();
@@ -41,9 +36,7 @@ mod imp {
     }
 
     pub fn attach() {
-        // SAFETY: どれも、引数の値だけで動く Win32 の呼び出し。名前は 0 で終わる UTF-16 で、呼び出しの間は生きている
         unsafe {
-            // コンソールから呼ばれていない（エクスプローラーから開いた）か、もう持っていれば失敗する
             if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
                 return;
             }
@@ -54,7 +47,6 @@ mod imp {
             ] {
                 let now = GetStdHandle(which);
                 if !now.is_null() && now != INVALID {
-                    // リダイレクトやパイプ（MCP のクライアントなど）
                     continue;
                 }
                 let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();

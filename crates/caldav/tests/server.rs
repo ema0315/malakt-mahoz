@@ -1,12 +1,3 @@
-//! 本物の CalDAV サーバーとの往復。サーバーがないと動かないので、ふだんは飛ばす。
-//!
-//! ```sh
-//! MALAKT_CALDAV_URL=http://127.0.0.1:5232/ MALAKT_CALDAV_USER=u MALAKT_CALDAV_PASSWORD=p \
-//!   cargo test -p malakt-caldav --test server -- --ignored
-//! ```
-//!
-//! タスクを入れられるカレンダーが 1 つ以上あり、書き込めること。テストのタスクは最後に消す。
-
 use malakt_caldav::http::Http;
 use malakt_caldav::{ical, Calendar, Changes, Fields, Input, Local, Server};
 
@@ -68,13 +59,11 @@ fn round_trip_with_a_real_server() {
         .clone();
     let token = out.tokens[0].1.clone();
 
-    // サーバーから読み直すと同じ
     let got = server.get(&item.href).unwrap().expect("サーバーにある");
     let read = ical::parse(&got.ics, &zone).unwrap().unwrap();
     assert_eq!(read.uid, uid);
     assert_eq!(read.fields, fields);
 
-    // 変えて送る → 差分で見える
     let mut changed = fields.clone();
     changed.status = "COMPLETED".into();
     changed.settle();
@@ -109,7 +98,6 @@ fn round_trip_with_a_real_server() {
         }
     }
 
-    // ほかのワークスペースへ移す → サーバーから消える（アプリで消しただけなら残る）
     let input = Input {
         calendars: vec![calendar],
         items: out.items.clone(),

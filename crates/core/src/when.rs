@@ -1,15 +1,5 @@
-//! 期限や開始の入力を読む。
-//!
-//! 保存する形は `YYYY-MM-DD` か `YYYY-MM-DD HH:MM` の 2 つだけ。入力はそれ以外の書き方
-//! （`2026/11/27`、`11/27`、`11月27日`、`27日`、`明日`、`来週金曜`、`3日後`、`14:00`、`14時`、
-//! `2pm` など）も受け付け、ここで保存する形に直す。
-
 use chrono::{Datelike, Duration, Months, NaiveDate};
 
-/// 入力を保存する形に直す。読めなければ `None`。
-///
-/// - `now`: いまの日時（`YYYY-MM-DD HH:MM`。日付だけでもよい）
-/// - `base`: 時刻だけを入力したときに使う日付（いまの期限など）。なければ今日
 pub fn parse(input: &str, now: &str, base: Option<&str>) -> Option<String> {
     let text = normalize(input);
     let text = text.trim();
@@ -39,7 +29,6 @@ pub fn parse(input: &str, now: &str, base: Option<&str>) -> Option<String> {
             return Some(join(date, Some(time)));
         }
     }
-    // 「14:00 明日」のように、時刻を先に書いた形
     let (first, rest) = text.split_once(' ')?;
     let time = time(first)?;
     match date(rest.trim(), today)? {
@@ -48,18 +37,14 @@ pub fn parse(input: &str, now: &str, base: Option<&str>) -> Option<String> {
     }
 }
 
-/// 時刻だけの入力（`9`、`9:30`、`21時`、`午後3時半`、`2pm` など）を、時と分にする。読めなければ `None`。
 pub fn parse_time(input: &str) -> Option<(u32, u32)> {
     time(normalize(input).trim())
 }
 
-/// 入力を読めたら保存する形を、読めなければ入力のままを返す。
-/// 読めなかった入力は、保存のときに「正しくありません」のエラーになる。
 pub fn resolve(input: &str, now: &str, base: Option<&str>) -> String {
     parse(input, now, base).unwrap_or_else(|| input.trim().to_owned())
 }
 
-/// 全角の数字と記号を半角に、英字を小文字にそろえる。
 fn normalize(input: &str) -> String {
     input
         .chars()
@@ -77,7 +62,6 @@ fn normalize(input: &str) -> String {
         .collect()
 }
 
-/// 先頭の数字の並びと、その残り。
 fn number(s: &str) -> Option<(u32, &str)> {
     let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
     if end == 0 || end > 9 {
@@ -86,18 +70,15 @@ fn number(s: &str) -> Option<(u32, &str)> {
     Some((s[..end].parse().ok()?, &s[end..]))
 }
 
-/// `words` のどれかで始まっていれば、その残り。
 fn strip<'a>(s: &'a str, words: &[&str]) -> Option<&'a str> {
     words.iter().find_map(|w| s.strip_prefix(w))
 }
 
-/// 時刻。文字列の全体が時刻のときだけ読む。
 fn time(s: &str) -> Option<(u32, u32)> {
     let s = s.trim();
     if matches!(s, "正午" | "noon") {
         return Some((12, 0));
     }
-    // 前に付く「午前」「午後」
     let (mut half, s) = if let Some(rest) = strip(s, &["午前", "am"]) {
         (Some(false), rest.trim_start())
     } else if let Some(rest) = strip(s, &["午後", "pm"]) {
@@ -108,7 +89,6 @@ fn time(s: &str) -> Option<(u32, u32)> {
     let (hour, rest) = number(s)?;
     let (minute, rest, marked) = if let Some(rest) = rest.strip_prefix(':') {
         let (minute, rest) = number(rest)?;
-        // 秒は捨てる
         let rest = match rest.strip_prefix(':') {
             Some(seconds) => number(seconds)?.1,
             None => rest,
@@ -125,7 +105,6 @@ fn time(s: &str) -> Option<(u32, u32)> {
     } else {
         (0, rest, false)
     };
-    // 後ろに付く am / pm
     let rest = rest.trim_start();
     let rest = match rest {
         "am" | "a.m." => {
@@ -138,7 +117,6 @@ fn time(s: &str) -> Option<(u32, u32)> {
         }
         rest => rest,
     };
-    // 数字だけ（「14」）は時刻として読まない
     if !rest.is_empty() || (!marked && half.is_none()) {
         return None;
     }
@@ -150,7 +128,6 @@ fn time(s: &str) -> Option<(u32, u32)> {
     (hour < 24 && minute < 60).then_some((hour, minute))
 }
 
-/// 曜日（月曜を 0 とする）と、その残り。`bare` なら「曜」のない 1 文字も曜日として読む。
 fn weekday(s: &str, bare: bool) -> Option<(i64, &str)> {
     const LONG: [&str; 7] = [
         "monday",
@@ -186,22 +163,18 @@ fn weekday(s: &str, bare: bool) -> Option<(i64, &str)> {
     None
 }
 
-/// その月の、ない日は月末に寄せた日付。
 fn clamp(year: i32, month: u32, day: u32) -> Option<NaiveDate> {
     (1..=day.min(31))
         .rev()
         .find_map(|d| NaiveDate::from_ymd_opt(year, month, d))
 }
 
-/// 月の最後の日。
 fn month_end(date: NaiveDate) -> Option<NaiveDate> {
     clamp(date.year(), date.month(), 31)
 }
 
-/// 先頭の日付と、その残り。
 fn date(s: &str, today: NaiveDate) -> Option<(NaiveDate, &str)> {
     let days = |n: i64| today + Duration::days(n);
-    // 決まった言葉
     for (words, offset) in [
         (&["明後日", "あさって"][..], 2),
         (&["今日", "きょう", "本日", "today"][..], 0),
@@ -212,7 +185,6 @@ fn date(s: &str, today: NaiveDate) -> Option<(NaiveDate, &str)> {
             return Some((days(offset), rest));
         }
     }
-    // 今週・来週・再来週（曜日が続けばその曜日、なければ同じ曜日）
     for (words, weeks) in [
         (&["再来週", "さ来週"][..], 2),
         (&["来週", "next week", "next "][..], 1),
@@ -225,13 +197,11 @@ fn date(s: &str, today: NaiveDate) -> Option<(NaiveDate, &str)> {
         let monday = days(weeks * 7 - i64::from(today.weekday().num_days_from_monday()));
         return match weekday(after, true) {
             Some((day, rest)) => Some((monday + Duration::days(day), rest)),
-            // 「next 」「this 」は曜日が続くときだけ
             None if s.starts_with("next ") && !s.starts_with("next week") => None,
             None if s.starts_with("this ") => None,
             None => Some((days(weeks * 7), rest)),
         };
     }
-    // 月末、今月・来月・再来月（「末」か日が続けばその日、なければ同じ日）
     if let Some(rest) = s.strip_prefix("月末") {
         return Some((month_end(today)?, rest));
     }
@@ -253,21 +223,17 @@ fn date(s: &str, today: NaiveDate) -> Option<(NaiveDate, &str)> {
         }
         return Some((moved, rest));
     }
-    // 曜日だけ。今日を含めて、次に来るその曜日
     if let Some((day, rest)) = weekday(s, false) {
         let ahead = (day - i64::from(today.weekday().num_days_from_monday())).rem_euclid(7);
         return Some((days(ahead), rest));
     }
-    // 数字で始まるもの
     let digits = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
     if digits == 8 {
-        // 20261127
         let part = |r: std::ops::Range<usize>| s[r].parse::<u32>().ok();
         let date = NaiveDate::from_ymd_opt(part(0..4)? as i32, part(4..6)?, part(6..8)?)?;
         return Some((date, &s[8..]));
     }
     let (first, rest) = number(s)?;
-    // 3日後、2週間後、1か月後
     if let Some(rest) = rest.strip_prefix("日後") {
         return Some((
             today.checked_add_signed(Duration::try_days(i64::from(first))?)?,
@@ -284,7 +250,6 @@ fn date(s: &str, today: NaiveDate) -> Option<(NaiveDate, &str)> {
     {
         return Some((today.checked_add_months(Months::new(first))?, rest));
     }
-    // 27日
     if let Some(rest) = rest.strip_prefix('日') {
         let this = NaiveDate::from_ymd_opt(today.year(), today.month(), first);
         return match this {
@@ -299,7 +264,6 @@ fn date(s: &str, today: NaiveDate) -> Option<(NaiveDate, &str)> {
             }
         };
     }
-    // 年のない月日は、今日より前なら来年
     let upcoming = |month: u32, day: u32| {
         let this = NaiveDate::from_ymd_opt(today.year(), month, day);
         match this {
@@ -307,14 +271,12 @@ fn date(s: &str, today: NaiveDate) -> Option<(NaiveDate, &str)> {
             _ => NaiveDate::from_ymd_opt(today.year() + 1, month, day).or(this),
         }
     };
-    // 2026年11月27日
     if let Some(rest) = rest.strip_prefix('年') {
         let (month, rest) = number(rest)?;
         let (day, rest) = number(rest.strip_prefix('月')?)?;
         let date = NaiveDate::from_ymd_opt(first as i32, month, day)?;
         return Some((date, rest.strip_prefix('日').unwrap_or(rest)));
     }
-    // 11月27日
     if let Some(rest) = rest.strip_prefix('月') {
         let (day, rest) = number(rest)?;
         return Some((
@@ -322,7 +284,6 @@ fn date(s: &str, today: NaiveDate) -> Option<(NaiveDate, &str)> {
             rest.strip_prefix('日').unwrap_or(rest),
         ));
     }
-    // 2026/11/27、2026-11-27、2026.11.27、26/11/27、11/27、11-27
     let sep = rest
         .chars()
         .next()
@@ -341,7 +302,6 @@ fn date(s: &str, today: NaiveDate) -> Option<(NaiveDate, &str)> {
 mod tests {
     use super::{parse, resolve};
 
-    // 2026-11-25 は水曜
     const NOW: &str = "2026-11-25 10:00";
 
     fn p(input: &str) -> Option<String> {
@@ -364,12 +324,10 @@ mod tests {
             ("11月27日", "2026-11-27"),
             ("１１月２７日", "2026-11-27"),
             ("11/25", "2026-11-25"),
-            // 今日より前の月日は来年
             ("11/24", "2027-11-24"),
             ("1月5日", "2027-01-05"),
             ("27日", "2026-11-27"),
             ("25日", "2026-11-25"),
-            // 今月はもう過ぎた日は来月
             ("3日", "2026-12-03"),
         ] {
             assert_eq!(p(input).as_deref(), Some(want), "{input}");
@@ -403,7 +361,6 @@ mod tests {
             ("再来週火曜", "2026-12-08"),
             ("金曜", "2026-11-27"),
             ("金曜日", "2026-11-27"),
-            // 今日の曜日は今日
             ("水曜", "2026-11-25"),
             ("火曜", "2026-12-01"),
             ("friday", "2026-11-27"),
@@ -418,7 +375,6 @@ mod tests {
         ] {
             assert_eq!(p(input).as_deref(), Some(want), "{input}");
         }
-        // 月末からの 1 か月後は、ない日なら月末
         assert_eq!(
             parse("1か月後", "2027-01-31", None).as_deref(),
             Some("2027-02-28")
@@ -444,7 +400,6 @@ mod tests {
             ("明日 正午", "2026-11-26 12:00"),
             ("14:00 明日", "2026-11-26 14:00"),
             ("今日 0:00", "2026-11-25 00:00"),
-            // 時刻だけなら今日
             ("14:00", "2026-11-25 14:00"),
             ("14時", "2026-11-25 14:00"),
             ("2pm", "2026-11-25 14:00"),
@@ -456,7 +411,6 @@ mod tests {
         ] {
             assert_eq!(p(input).as_deref(), Some(want), "{input}");
         }
-        // 時刻だけなら、いまの期限の日付を残す
         assert_eq!(
             parse("18時", NOW, Some("2026-12-24 09:00")).as_deref(),
             Some("2026-12-24 18:00")
@@ -465,7 +419,6 @@ mod tests {
             parse("18:30", NOW, Some("2026-12-24")).as_deref(),
             Some("2026-12-24 18:30")
         );
-        // 日付を書いたら、いまの期限の時刻は残さない
         assert_eq!(
             parse("明日", NOW, Some("2026-12-24 09:00")).as_deref(),
             Some("2026-11-26")

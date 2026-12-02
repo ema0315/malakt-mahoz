@@ -5,7 +5,6 @@
 	let { headings }: { headings: { depth: number; id: string; text: string }[] } = $props();
 	let active = $state('');
 
-	// 画面の上に近い見出しを、今読んでいる所として目次に出す
 	onMount(() => {
 		const els = headings.map((h) => document.getElementById(h.id)).filter((e): e is HTMLElement => !!e);
 		if (els.length === 0) return;

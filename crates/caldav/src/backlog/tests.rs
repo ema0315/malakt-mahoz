@@ -1,5 +1,3 @@
-//! Backlog との同期のテスト。Backlog の代わりに、メモリの中の課題を使う。
-
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
@@ -9,14 +7,12 @@ use crate::testkit::{zone, App};
 
 const URL: &str = "backlog+https://b7r1oamz.backlog.jp/";
 
-/// メモリの中の Backlog。プロジェクト 10（キー EV）。
 struct Fake {
     issues: BTreeMap<u64, Value>,
     calls: Vec<String>,
     bodies: Vec<Value>,
     clock: u32,
     next: u64,
-    /// 次の書き込み（POST 以外）で返す失敗。
     refuse: Option<(u16, Value)>,
 }
 
@@ -65,7 +61,6 @@ impl Fake {
         id
     }
 
-    /// 送られた値を、Backlog が返す形にして入れる。
     fn apply(&self, issue: &mut Value, changes: &Value) {
         let number = |v: &Value| v.as_u64().or_else(|| v.as_str()?.parse().ok());
         for (k, v) in changes.as_object().unwrap() {
@@ -302,7 +297,6 @@ fn local_changes_go_to_backlog_and_finer_values_stay() {
     assert_eq!(issue["estimatedHours"], json!(24.0));
     assert_eq!(issue["priority"]["name"], json!("高"));
     assert_eq!(issue["category"], json!([{"id": 31, "name": "会場"}]));
-    // 日だけ・時間だけでも、アプリの書き方のまま。プロジェクトにないラベルはアプリにだけ残る
     let (_, t) = app.task("信義に信頼して");
     assert_eq!(t.status, "CANCELLED");
     assert_eq!(t.due.as_deref(), Some("2026-12-03 18:00"));
@@ -310,7 +304,6 @@ fn local_changes_go_to_backlog_and_finer_values_stay() {
     let mut cats = t.categories.clone();
     cats.sort();
     assert_eq!(cats, vec!["会場", "権力"]);
-    // 中止から完了にすると、完了理由を「対応済み」に戻す
     app.task("信義に信頼して").1.status = "COMPLETED".into();
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -318,7 +311,6 @@ fn local_changes_go_to_backlog_and_finer_values_stay() {
         fake(&mut server).issues[&a]["resolution"]["name"],
         json!("土にわた")
     );
-    // 次の同期では何も送らない
     let before = fake(&mut server).calls.len();
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -347,7 +339,6 @@ fn new_tasks_become_issues_and_deleted_tasks_stay_in_backlog() {
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     let issues = &fake(&mut server).issues;
-    // アプリで消したものは、サービスには残る
     assert!(issues.contains_key(&old));
     let made = issues
         .values()
@@ -363,7 +354,6 @@ fn new_tasks_become_issues_and_deleted_tasks_stay_in_backlog() {
     let (_, t) = app.task("生存を保持しよ");
     assert_eq!(t.priority, 0);
     assert_eq!(t.status, "NEEDS-ACTION");
-    // 次の同期でも取り込まない
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert!(!app.tasks.values().any(|t| t.summary == "ないやうにす"));
@@ -442,7 +432,6 @@ fn backlog_changes_come_in() {
     let out = app.sync(&mut server);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(app.task("信義に信頼して").1.status, "IN-PROCESS");
-    // ほかのプロジェクトへ移した課題は、ここから消える
     fake(&mut server).issues.get_mut(&a).unwrap()["projectId"] = json!(11);
     app.sync(&mut server);
     assert!(app.tasks.is_empty());
