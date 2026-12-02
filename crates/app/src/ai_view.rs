@@ -25,7 +25,7 @@ use crate::ai_pick::{AiPicker, Kind, PickerEvent};
 use crate::chat_spot::Spot;
 use crate::db::{self, Db};
 use crate::feel::{self, Grip, Lit};
-use crate::render::{app_icon, file_icon, remove_x, workspace_icon};
+use crate::render::{app_icon, file_icon, remove_x, workspace_icon, Framed};
 use crate::scroll::{self, Menus};
 use crate::shadow::{Elevate, Elevation};
 use crate::shell_keys;
@@ -5596,7 +5596,7 @@ impl AiPane {
                                             icon_button("ai-stop", "square", "停止（Ctrl+C）")
                                                 .size(px(32.))
                                                 .rounded_full()
-                                                .danger()
+                                                .danger_framed(cx)
                                                 .on_click(
                                                     cx.listener(|this, _, _, cx| this.stop(cx)),
                                                 ),
@@ -6061,7 +6061,7 @@ impl AiPane {
             .when(running && on_ai, |d| {
                 d.child(feel::gloss(
                     icon_button("ai-shell-kill", "square", "強制終了（Ctrl+C）")
-                        .danger()
+                        .danger_framed(cx)
                         .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
                 ))
             })

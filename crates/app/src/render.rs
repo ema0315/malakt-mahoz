@@ -127,11 +127,16 @@ fn with_more(link: impl IntoElement, more: impl IntoElement) -> Div {
 
 pub(crate) trait Framed {
     fn framed(self, cx: &App) -> Self;
+    fn danger_framed(self, cx: &App) -> Self;
 }
 
 impl Framed for Unpressed {
     fn framed(self, cx: &App) -> Self {
         self.map_button(|button| button.framed(cx))
+    }
+
+    fn danger_framed(self, cx: &App) -> Self {
+        self.map_button(|button| button.danger_framed(cx))
     }
 }
 
@@ -149,6 +154,26 @@ impl Framed for Button {
         .bg(theme.background)
         .border_1()
         .border_color(theme.border)
+        .elevate(Elevation::Low, cx)
+    }
+
+    fn danger_framed(self, cx: &App) -> Self {
+        let theme = cx.theme();
+        let (hover, active) = feel::button(
+            theme.background.blend(theme.danger.opacity(0.12)),
+            theme.background.blend(theme.danger.opacity(0.24)),
+            cx,
+        );
+        self.custom(
+            ButtonCustomVariant::new(cx)
+                .color(theme.background)
+                .foreground(theme.danger)
+                .hover(hover)
+                .active(active),
+        )
+        .bg(theme.background)
+        .border_1()
+        .border_color(theme.danger.opacity(0.4))
         .elevate(Elevation::Low, cx)
     }
 }
@@ -3472,7 +3497,7 @@ impl MainView {
             .child(feel::gloss(
                 button("bulk-delete")
                     .label("削除")
-                    .danger()
+                    .danger_framed(cx)
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.modal = Modal::DeleteTasks(this.selected_ids());
@@ -7299,7 +7324,7 @@ impl MainView {
                         row().child(feel::gloss(
                             button("delete-task")
                                 .label("このタスクを削除")
-                                .danger()
+                                .danger_framed(cx)
                                 .small()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.modal = Modal::DeleteTasks(vec![delete_id.clone()]);
