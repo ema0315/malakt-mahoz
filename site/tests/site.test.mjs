@@ -321,14 +321,13 @@ test('search.json has one entry per section of every page', async () => {
 	const route = await load('/src/routes/search.json/+server.ts');
 	assert.equal(route.prerender, true);
 	const index = await (await route.GET()).json();
-	const label = new Map(site.tabs.map((t) => [t.id, t.label]));
 	assert.deepEqual(
 		index,
 		site.pages.flatMap((p) =>
 			p.sections.map((s) => ({
 				url: s.id ? `${p.url}#${s.id}` : p.url,
-				page: p.title,
-				where: `${label.get(p.tab)} / ${p.group}`,
+				page: p.label,
+				group: p.group,
 				heading: s.id ? s.heading : '',
 				text: s.text
 			}))
