@@ -5243,3 +5243,74 @@ every_place!(
     every_place_opens_a_running_parallel_chat_as_a_thread,
     opens_a_running_parallel_chat_as_a_thread_here
 );
+
+fn panes_in_window(cx: &mut TestAppContext, here: &Here) -> usize {
+    let mut on = here.cx(cx);
+    on.update_window(here.window, |_, window, cx| {
+        let main = window
+            .root::<gpui_kit::base::Root>()
+            .flatten()
+            .and_then(|root| root.read(cx).view().clone().downcast::<MainView>().ok())
+            .expect("ウィンドウの MainView");
+        let main = match main.read(cx).hosted.clone() {
+            Some(pane) => match pane.read(cx).panes() {
+                Some(panes) => panes,
+                None => return 1,
+            },
+            None => main,
+        };
+        let count = main.read(cx).layout.panes().len();
+        count
+    })
+    .unwrap()
+}
+
+fn typing_has_focus(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
+    use gpui_kit::test::TestQueryExt;
+    let mut typing = false;
+    ui(cx, window, |window, _| {
+        typing = [
+            gpui_kit::Role::TextInput,
+            gpui_kit::Role::MultilineTextInput,
+        ]
+        .into_iter()
+        .flat_map(|role| window.find_all_by_role(role))
+        .any(|input| input.focused() == Some(true));
+    });
+    typing
+}
+
+fn splits_with_ctrl_b_v_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let mut on = here.cx(cx);
+    for _ in 0..2 {
+        let before = panes_in_window(&mut on, &here);
+        on.update_window(here.window, |_, window, cx| {
+            here.chat.update(cx, |c, cx| c.focus_input(window, cx))
+        })
+        .unwrap();
+        assert!(typing_has_focus(&mut on, here.window), "{spot:?}");
+        on.simulate_keystrokes(here.window, "ctrl-b");
+        assert!(!typing_has_focus(&mut on, here.window), "{spot:?}");
+        on.simulate_keystrokes(here.window, "v");
+        ui(&mut on, here.window, |_, _| {});
+        on.simulate_keystrokes(here.window, "escape");
+        ui(&mut on, here.window, |_, _| {});
+        assert_eq!(panes_in_window(&mut on, &here), before + 1, "{spot:?}");
+    }
+    let split = panes_in_window(&mut on, &here);
+    on.update_window(here.window, |_, window, cx| {
+        here.chat.update(cx, |c, cx| c.focus_input(window, cx))
+    })
+    .unwrap();
+    on.simulate_keystrokes(here.window, "ctrl-b");
+    assert!(!typing_has_focus(&mut on, here.window), "{spot:?}");
+    on.simulate_keystrokes(here.window, "escape");
+    assert!(typing_has_focus(&mut on, here.window), "{spot:?}");
+    assert_eq!(panes_in_window(&mut on, &here), split, "{spot:?}");
+}
+every_place!(
+    every_place_splits_with_ctrl_b_v_here,
+    splits_with_ctrl_b_v_here
+);

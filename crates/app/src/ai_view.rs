@@ -6500,11 +6500,13 @@ impl AiPane {
             .flex_col()
             .key_context("AiWindow")
             .on_action(cx.listener(|this, _: &crate::PanePrefix, window, cx| {
+                let holder = if this.is_term() {
+                    this.shell_focus.clone()
+                } else {
+                    this.focus.clone()
+                };
                 let panes = this.window_panes(window, cx);
-                panes.update(cx, |p, cx| {
-                    p.pane_prefix = true;
-                    cx.notify();
-                });
+                panes.update(cx, |p, cx| p.start_pane_prefix(holder, window, cx));
             }))
             .on_action(cx.listener(|this, _: &crate::ClosePane, window, cx| {
                 if let Some(panes) = this.panes.clone() {

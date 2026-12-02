@@ -1421,6 +1421,36 @@ impl MainView {
         cx.notify();
     }
 
+    pub fn start_pane_prefix(
+        &mut self,
+        holder: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pane_prefix = true;
+        if self.pane_prefix_back.is_none() {
+            self.pane_prefix_back = window
+                .focused(cx)
+                .filter(|focused| *focused != holder)
+                .map(|back| (holder.clone(), back));
+        }
+        if self.pane_prefix_back.is_some() {
+            window.focus(&holder, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn give_back_prefix_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pane_prefix || self.pane_resize {
+            return;
+        }
+        if let Some((holder, back)) = self.pane_prefix_back.take() {
+            if holder.is_focused(window) {
+                window.focus(&back, cx);
+            }
+        }
+    }
+
     pub fn pane_key(
         &mut self,
         keystroke: &Keystroke,
@@ -1453,6 +1483,7 @@ impl MainView {
             if let Some(action) = self.pane_keys.action(&key, shift) {
                 self.pane_action(action, window, cx);
             }
+            self.give_back_prefix_focus(window, cx);
             cx.notify();
             return true;
         }
@@ -1465,6 +1496,7 @@ impl MainView {
                 }
             } else if matches!(keystroke.key.as_str(), "escape" | "enter") {
                 self.pane_resize = false;
+                self.give_back_prefix_focus(window, cx);
             }
             cx.notify();
             return true;

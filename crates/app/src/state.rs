@@ -662,6 +662,7 @@ pub struct MainView {
     )>,
     pub pane_prefix: bool,
     pub pane_resize: bool,
+    pub(crate) pane_prefix_back: Option<(FocusHandle, FocusHandle)>,
     pub pane_keys: malakt_core::panes::Keys,
     pub pane_overlay: Option<crate::panes::PaneOverlay>,
     pub keys_help: Option<Entity<crate::keys_help::KeysHelp>>,
@@ -1356,6 +1357,7 @@ impl MainView {
             tab_guest: None,
             pane_prefix: false,
             pane_resize: false,
+            pane_prefix_back: None,
             pane_keys: Default::default(),
             pane_overlay: None,
             keys_help: None,
@@ -6006,6 +6008,7 @@ impl MainView {
         } else if self.pane_prefix || self.pane_resize {
             self.pane_prefix = false;
             self.pane_resize = false;
+            return self.pane_prefix_back.take().map(|(_, back)| back);
         } else if self.person_naming.take().is_some()
             || self.preset_naming.take().is_some()
             || self.key_naming.take().is_some()
