@@ -108,14 +108,25 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("space", TogglePomodoro, Some("PomodoroTimer")),
         KeyBinding::new("escape", ClosePomodoroPage, Some("Pomodoro")),
     ]);
-    cx.on_action(|_: &OpenPomodoro, cx| {
-        cx.defer(|cx| {
-            if let Err(e) = open(cx) {
-                shared(cx).update(cx, |this, cx| {
-                    this.fail(format!("ポモドーロのウィンドウを開けませんでした: {e}"), cx)
-                });
-            }
-        })
+    cx.on_action(|_: &OpenPomodoro, cx| show(cx));
+    crate::ipc::on_note(OPEN_NOTE, |_, _, cx| show(cx), cx);
+}
+
+const OPEN_NOTE: &str = "pomodoro.open";
+
+pub fn show(cx: &mut App) {
+    if crate::ipc::is_child(cx) {
+        crate::ipc::allow_foreground();
+        if crate::ipc::send_note(Some(0), OPEN_NOTE, serde_json::Value::Null, cx) {
+            return;
+        }
+    }
+    cx.defer(|cx| {
+        if let Err(e) = open(cx) {
+            shared(cx).update(cx, |this, cx| {
+                this.fail(format!("ポモドーロのウィンドウを開けませんでした: {e}"), cx)
+            });
+        }
     });
 }
 

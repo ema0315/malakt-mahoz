@@ -87,14 +87,25 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("space", ToggleTimer, Some("TimerFace")),
         KeyBinding::new("escape", CloseTimerEdit, Some("TimerWindow")),
     ]);
-    cx.on_action(|_: &OpenTimer, cx| {
-        cx.defer(|cx| {
-            if let Err(e) = open(cx) {
-                shared(cx).update(cx, |this, cx| {
-                    this.fail(format!("タイマーのウィンドウを開けませんでした: {e}"), cx)
-                });
-            }
-        })
+    cx.on_action(|_: &OpenTimer, cx| show(cx));
+    crate::ipc::on_note(OPEN_NOTE, |_, _, cx| show(cx), cx);
+}
+
+const OPEN_NOTE: &str = "timer.open";
+
+pub fn show(cx: &mut App) {
+    if crate::ipc::is_child(cx) {
+        crate::ipc::allow_foreground();
+        if crate::ipc::send_note(Some(0), OPEN_NOTE, serde_json::Value::Null, cx) {
+            return;
+        }
+    }
+    cx.defer(|cx| {
+        if let Err(e) = open(cx) {
+            shared(cx).update(cx, |this, cx| {
+                this.fail(format!("タイマーのウィンドウを開けませんでした: {e}"), cx)
+            });
+        }
     });
 }
 
