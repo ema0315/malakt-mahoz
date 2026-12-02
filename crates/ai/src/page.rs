@@ -395,10 +395,11 @@ mod tests {
 
     #[test]
     fn a_long_git_host_page_is_clipped() {
-        let link = forge::parse_link("https://gitlab.com/v45vilpg/app/-/issues/12").unwrap();
+        let link =
+            forge::parse_link("https://gitlab.v8rm3kqz.example/x4bn/q9cz/-/issues/12").unwrap();
         let page = json!({
             "done": true,
-            "url": "https://gitlab.com/v45vilpg/app/-/issues/12",
+            "url": "https://gitlab.v8rm3kqz.example/x4bn/q9cz/-/issues/12",
             "title": "t",
             "text": "あ".repeat(MAX_CHARS + 3),
         });

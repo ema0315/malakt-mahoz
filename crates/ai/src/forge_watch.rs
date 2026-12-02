@@ -815,7 +815,7 @@ mod tests {
     #[test]
     fn gitlab_states_and_code_comments_on_old_lines_are_named() {
         let state = |url: &str, v: Value| snapshot(url, &[v, json!([])]).state;
-        let mr = "https://gitlab.com/g/p/-/merge_requests/2";
+        let mr = "https://gitlab.v8rm3kqz.example/x4bn/q9cz/-/merge_requests/2";
         assert_eq!(
             state(mr, json!({"title": "t", "state": "locked"})),
             "ロック"
@@ -833,7 +833,7 @@ mod tests {
         );
         assert_eq!(
             state(
-                "https://gitlab.com/g/p/-/issues/1",
+                "https://gitlab.v8rm3kqz.example/x4bn/q9cz/-/issues/1",
                 json!({"title": "t", "state": "opened"})
             ),
             "オープン"
@@ -848,7 +848,7 @@ mod tests {
 
     #[test]
     fn gitea_states_follow_merge_close_and_draft() {
-        let pull = "https://codeberg.org/o/r/pulls/6";
+        let pull = "https://gitea.h2pw6tne.example/f6jd/u1ks/pulls/6";
         let state = |url: &str, v: Value| snapshot(url, &[v, json!([])]).state;
         assert_eq!(
             state(pull, json!({"title": "t", "state": "open", "draft": true})),
@@ -862,7 +862,7 @@ mod tests {
             "クローズ"
         );
         let closed = snapshot(
-            "https://codeberg.org/o/r/issues/5",
+            "https://gitea.h2pw6tne.example/f6jd/u1ks/issues/5",
             &[
                 json!({"title": "t", "state": "closed", "closed_at": "2026-11-26T00:00:00Z"}),
                 json!([]),
@@ -874,8 +874,8 @@ mod tests {
 
     #[test]
     fn bitbucket_pull_and_issue_states_are_named() {
-        let pull = "https://bitbucket.org/ws/r/pull-requests/4";
-        let issue = "https://bitbucket.org/ws/r/issues/3";
+        let pull = "https://bitbucket.org/t5vm/e2ho/pull-requests/4";
+        let issue = "https://bitbucket.org/t5vm/e2ho/issues/3";
         let state = |url: &str, raw: &str| {
             snapshot(
                 url,
@@ -972,7 +972,7 @@ mod tests {
 
     #[test]
     fn an_abandoned_azure_pull_is_closed_and_left_side_comments_name_their_line() {
-        let url = "https://dev.azure.com/org/proj/_git/repo/pullrequest/8";
+        let url = "https://dev.azure.com/n7cy/k0lx/_git/b3rg/pullrequest/8";
         let threads = json!({"value": [
             {"threadContext": {"filePath": "/src/z1.rs", "leftFileStart": {"line": 3}},
              "comments": [{"publishedDate": "2026-11-25T01:00:00Z", "author": {"displayName": "m6"}, "content": "c"}]},
@@ -997,7 +997,7 @@ mod tests {
     #[test]
     fn an_azure_work_item_names_who_changed_it_from_the_text_form() {
         let s = snapshot(
-            "https://dev.azure.com/org/proj/_workitems/edit/7",
+            "https://dev.azure.com/n7cy/k0lx/_workitems/edit/7",
             &[json!({"fields": {
                 "System.Title": "t",
                 "System.State": "Active",
