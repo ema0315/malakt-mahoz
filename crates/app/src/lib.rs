@@ -48,6 +48,7 @@ pub mod mcp_http;
 mod mcp_keys;
 pub mod mcp_register;
 mod md_copy;
+pub mod motion;
 pub mod now_playing;
 pub mod on_top;
 pub mod pane_pick;

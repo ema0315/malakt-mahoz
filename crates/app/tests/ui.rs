@@ -3546,41 +3546,186 @@ fn settings_fit_a_narrow_window(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
-fn dialogs_fade_in_and_out(cx: &mut TestAppContext) {
-    start(cx);
-    let (window, view) = open(cx, wide());
-    cx.update(|cx| view.update(cx, |v, _| v.motion = true));
-    let press = |cx: &mut TestAppContext, id: &'static str| {
-        cx.update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            window.click(id, cx);
-            window.render_frame(cx);
-        })
-        .unwrap();
-    };
-    press(cx, "open-settings");
-    cx.update(|cx| assert!(view.read(cx).dialog_t.get() < 1.));
-    cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(250));
-    ui(cx, window, |_, _| {});
-    cx.update(|cx| assert_eq!(view.read(cx).dialog_t.get(), 1.));
+fn let_dialogs_settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    for _ in 0..12 {
+        cx.executor()
+            .advance_clock(malakt_mahoz::motion::LONGEST_STEP);
+        ui(cx, window, |_, _| {});
+    }
+}
 
-    press(cx, "dialog-close");
-    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
-    cx.update_window(window, |_, window, _| {
-        assert!(window.try_find("dialog-closing").is_some())
-    })
-    .unwrap();
-    cx.run_until_parked();
+fn next_frame_after(cx: &mut TestAppContext, window: AnyWindowHandle, ms: u64) {
     cx.executor()
-        .advance_clock(std::time::Duration::from_millis(200));
+        .advance_clock(std::time::Duration::from_millis(ms));
+    cx.run_until_parked();
+    cx.simulate_window_frame(window);
+    cx.run_until_parked();
+}
+
+fn settings_fade_in_and_out_here(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+) {
+    cx.update(|cx| view.update(cx, |v, _| v.motion = true));
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
     ui(cx, window, |_, _| {});
+    ui(cx, window, |window, cx| window.click("open-settings", cx));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
+    let opacity = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).dialog_t.get());
+    let mut seen = vec![opacity(cx)];
+    assert_eq!(seen[0], 0.);
+    let (_, full) = malakt_mahoz::part::redraw_counts();
+    for _ in 0..20 {
+        next_frame_after(cx, window, 16);
+        seen.push(opacity(cx));
+    }
+    assert_eq!(malakt_mahoz::part::redraw_counts().1, full, "{seen:?}");
+    assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");
+    let mut moving: Vec<f32> = seen
+        .iter()
+        .copied()
+        .filter(|t| *t > 0. && *t < 1.)
+        .collect();
+    moving.dedup();
+    assert!(moving.len() >= 8, "{seen:?}");
+    assert_eq!(seen.last().copied(), Some(1.), "{seen:?}");
+
+    ui(cx, window, |window, cx| window.click("dialog-close", cx));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
+    let closing = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, _| {
+            window.try_find("dialog-closing").is_some()
+        })
+        .unwrap()
+    };
+    assert!(closing(cx));
+    let (_, full) = malakt_mahoz::part::redraw_counts();
+    let mut frames = 0;
+    while closing(cx) {
+        next_frame_after(cx, window, 16);
+        frames += 1;
+        assert!(frames < 30);
+    }
+    assert!(frames >= 8, "{frames}");
+    assert_eq!(malakt_mahoz::part::redraw_counts().1, full);
+}
+
+fn slow_frames_keep_the_settings_motion_here(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+) {
+    cx.update(|cx| view.update(cx, |v, _| v.motion = true));
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    ui(cx, window, |_, _| {});
+    ui(cx, window, |window, cx| window.click("open-settings", cx));
+    let opacity = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).dialog_t.get());
+    let mut seen = vec![opacity(cx)];
+    for _ in 0..3 {
+        next_frame_after(cx, window, 300);
+        seen.push(opacity(cx));
+    }
+    assert!(seen.iter().all(|t| *t < 1.), "{seen:?}");
+    assert!(seen.windows(2).all(|w| w[0] < w[1]), "{seen:?}");
+    for _ in 0..10 {
+        next_frame_after(cx, window, 300);
+    }
+    assert_eq!(opacity(cx), 1.);
+
+    ui(cx, window, |window, cx| window.click("dialog-close", cx));
+    for _ in 0..3 {
+        next_frame_after(cx, window, 300);
+        ui(cx, window, |window, _| {
+            assert!(window.try_find("dialog-closing").is_some())
+        });
+    }
+    for _ in 0..10 {
+        next_frame_after(cx, window, 300);
+    }
     ui(cx, window, |window, _| {
         assert!(window.try_find("dialog-closing").is_none())
     });
 }
+
+fn settings_window_here(
+    cx: &mut TestAppContext,
+    spot: &str,
+) -> (AnyWindowHandle, Entity<MainView>, Option<TestAppContext>) {
+    use malakt_mahoz::PaneMode;
+    match spot {
+        "tasks" => {
+            let (window, view) = open(cx, wide());
+            (window, view, None)
+        }
+        "bots" => {
+            let window =
+                cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
+            cx.run_until_parked();
+            (window, frame_of(cx, window), None)
+        }
+        "shell" => {
+            let window =
+                cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ShellWindow, cx).unwrap());
+            cx.run_until_parked();
+            (window, frame_of(cx, window), None)
+        }
+        _ => {
+            let mut child = start_task_child(cx);
+            let window = child.update(|cx| {
+                malakt_mahoz::child::open_here(&malakt_mahoz::child::Open::Bots, cx).unwrap();
+                cx.windows()[0]
+            });
+            child.run_until_parked();
+            let view = frame_of(&mut child, window);
+            (window, view, Some(child))
+        }
+    }
+}
+
+macro_rules! every_settings_window {
+    ($name:ident, $body:ident) => {
+        mod $name {
+            use super::*;
+            #[gpui_kit::test]
+            fn task_window(cx: &mut TestAppContext) {
+                start(cx);
+                let (window, view, _) = settings_window_here(cx, "tasks");
+                $body(cx, window, &view);
+            }
+            #[gpui_kit::test]
+            fn bots_window(cx: &mut TestAppContext) {
+                start(cx);
+                let (window, view, _) = settings_window_here(cx, "bots");
+                $body(cx, window, &view);
+            }
+            #[gpui_kit::test]
+            fn shell_window(cx: &mut TestAppContext) {
+                start(cx);
+                let (window, view, _) = settings_window_here(cx, "shell");
+                $body(cx, window, &view);
+            }
+            #[gpui_kit::test]
+            fn another_process_bots_window(cx: &mut TestAppContext) {
+                start_file(cx);
+                let (window, view, child) = settings_window_here(cx, "child");
+                let mut child = child.unwrap();
+                $body(&mut child, window, &view);
+            }
+        }
+    };
+}
+
+every_settings_window!(
+    every_window_fades_the_settings_in_and_out,
+    settings_fade_in_and_out_here
+);
+every_settings_window!(
+    every_window_keeps_the_settings_motion_through_slow_frames,
+    slow_frames_keep_the_settings_motion_here
+);
 
 #[gpui_kit::test]
 fn task_detail_slides_out_when_closed(cx: &mut TestAppContext) {
@@ -3697,10 +3842,7 @@ fn sub_dialogs_fade_out(cx: &mut TestAppContext) {
         assert_eq!(v.sub_modal, None);
         assert_eq!(v.modal, Modal::Appearance);
     });
-    cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(200));
-    ui(cx, window, |_, _| {});
+    let_dialogs_settle(cx, window);
     ui(cx, window, |window, _| {
         assert!(window.try_find("sub-modal-closing").is_none());
         assert!(window.try_find("font-open").is_some());
@@ -8550,17 +8692,13 @@ fn every_window_has_the_header_and_opens_settings_in_itself(cx: &mut TestAppCont
         cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
         ui(cx, handle, |window, cx| window.press("escape", cx));
         cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(1));
-        ui(cx, handle, |_, _| {});
+        let_dialogs_settle(cx, handle);
 
         right_click_title(cx, handle);
         pick(cx, handle, "設定");
         cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
         ui(cx, handle, |window, cx| window.press("escape", cx));
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(1));
-        ui(cx, handle, |_, _| {});
+        let_dialogs_settle(cx, handle);
     }
     cx.update(|cx| assert_eq!(tasks_view.read(cx).modal, Modal::None));
 }
@@ -15679,8 +15817,7 @@ fn the_window_menu_opens_settings_and_switches_fullscreen_and_on_top(cx: &mut Te
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
     ui(cx, window, |window, cx| window.click("dialog-close", cx));
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
+    let_dialogs_settle(cx, window);
 
     assert_eq!(state(cx), (false, false));
     open_menu(cx);
