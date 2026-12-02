@@ -10414,11 +10414,22 @@ fn a_reopened_chat_sends_the_same_prefix_so_the_prompt_cache_is_read(cx: &mut Te
     wait(cx, "従圧迫と偏", |s| !s.busy);
     let first = read(cx, |s| s.chat_id().to_owned());
 
+    let saved = |cx: &mut TestAppContext| {
+        let key = format!("ai.chat.{first}");
+        cx.update(|cx| db::shared(cx).read(cx).store.setting(&key).unwrap())
+    };
     cx.update(|cx| session.update(cx, |s, cx| s.clear(cx)));
     cx.run_until_parked();
+    let closed = saved(cx);
+    assert!(closed.as_deref().is_some_and(|c| c.contains("q7xk2mvp")));
     session.update(cx, |s, cx| s.open_chat(&first, cx));
     cx.run_until_parked();
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), first);
+    cx.update(|cx| session.update(cx, |s, cx| s.clear(cx)));
+    cx.run_until_parked();
+    assert_eq!(saved(cx), closed);
+    session.update(cx, |s, cx| s.open_chat(&first, cx));
+    cx.run_until_parked();
 
     world.reply(text_reply("はい"));
     cx.update(|cx| session.update(cx, |s, cx| s.send("恒久の平和を", String::new(), cx)));
