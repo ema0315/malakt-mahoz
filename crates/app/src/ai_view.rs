@@ -1185,7 +1185,7 @@ impl AiPane {
     }
 
     pub fn is_term(&self) -> bool {
-        self.mode == PaneMode::ShellPane
+        matches!(self.mode, PaneMode::ShellPane | PaneMode::ShellWindow)
     }
 
     pub fn claim_shell(&mut self, cx: &mut Context<Self>) {
@@ -1363,8 +1363,8 @@ impl AiPane {
         self.chat_seen = now;
         let outside = self.shown_outside(cx);
         let outside_changed = self.seen_outside.as_ref() != Some(&outside);
+        let displayed = outside.1.clone();
         self.seen_outside = Some(outside);
-        let displayed = self.displayed_chat(cx);
         if displayed != self.notices_chat {
             self.notices_chat = displayed.clone();
             if let Some(chat) = displayed {
@@ -1381,11 +1381,9 @@ impl AiPane {
         crate::part::quiet_redraw(&self.pulse, cx);
     }
 
-    fn displayed_chat(&self, cx: &App) -> Option<String> {
-        match self.mode {
-            PaneMode::ShellWindow | PaneMode::ShellPane | PaneMode::Threads => None,
-            PaneMode::Docked if !self.session.read(cx).open => None,
-            _ => Some(self.pane_chat(cx)),
+    pub fn read_shown_notices(&mut self, cx: &mut Context<Self>) {
+        if let Some(chat) = self.notices_chat.clone() {
+            self.read_chat_notices(&chat, cx);
         }
     }
 

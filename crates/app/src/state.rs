@@ -5699,7 +5699,10 @@ impl MainView {
                     pane
                 }
             };
-            pane.update(cx, |pane, cx| pane.focus_input(window, cx));
+            pane.update(cx, |pane, cx| {
+                pane.focus_input(window, cx);
+                pane.read_shown_notices(cx);
+            });
         }
         cx.notify();
     }
