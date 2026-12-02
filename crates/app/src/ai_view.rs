@@ -1104,6 +1104,7 @@ impl AiPane {
         self.reacting = None;
         self.md_cache.borrow_mut().clear();
         self.seen = 0;
+        self.rows.borrow_mut().redraw_every_row();
         self.sync(cx);
     }
 
@@ -5109,7 +5110,8 @@ impl AiPane {
                                     this.leave_input_for_chat(window, cx)
                                 }),
                             )
-                            .child(list),
+                            .child(list)
+                            .test_support(),
                     )
                     .child(self.chat_bar.clone()),
             )
