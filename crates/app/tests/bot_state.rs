@@ -2893,3 +2893,119 @@ every_place!(
     every_place_copies_markdown_as_written,
     copies_markdown_as_written_here
 );
+
+fn items_here(cx: &mut TestAppContext, here: &Here) -> usize {
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    cx.update(|cx| here.chat.read(cx).session().read(cx).items.len())
+}
+
+fn show_bot_here(cx: &mut TestAppContext, here: &Here, bot: &str) {
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let chat = here.chat.clone();
+    ui(cx, here.window, |_, cx| {
+        chat.update(cx, |p, cx| p.show_bot(bot, cx))
+    });
+}
+
+#[gpui_kit::test]
+fn two_panes_with_the_same_bot_keep_their_own_chats(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, view) = open(cx);
+    let left = bot_in_new_pane(cx, window, &view, &world.a.id);
+    let right = bot_in_new_pane(cx, window, &view, &world.a.id);
+    assert_ne!(left.pane, right.pane);
+    assert_eq!(
+        shown_here(cx, &left).1.as_deref(),
+        Some(world.a.id.as_str())
+    );
+    assert_eq!(
+        shown_here(cx, &right).1.as_deref(),
+        Some(world.a.id.as_str())
+    );
+
+    world.say_back("q7xk2mvp");
+    say_here(cx, &left, "その権威は");
+    wait_here(cx, &left, "その権威は");
+    assert!(items_here(cx, &left) > 0);
+    assert_eq!(items_here(cx, &right), 0);
+    assert_ne!(shown_here(cx, &left).0, shown_here(cx, &right).0);
+}
+
+#[gpui_kit::test]
+fn switching_the_bot_in_one_pane_leaves_the_other_pane(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, view) = open(cx);
+    let left = bot_in_new_pane(cx, window, &view, &world.a.id);
+    let right = bot_in_new_pane(cx, window, &view, &world.a.id);
+
+    show_bot_here(cx, &right, &world.b.id);
+    assert_eq!(
+        shown_here(cx, &left).1.as_deref(),
+        Some(world.a.id.as_str())
+    );
+    assert_eq!(
+        shown_here(cx, &right).1.as_deref(),
+        Some(world.b.id.as_str())
+    );
+
+    show_bot_here(cx, &left, &world.first.id);
+    assert_eq!(
+        shown_here(cx, &left).1.as_deref(),
+        Some(world.first.id.as_str())
+    );
+    assert_eq!(
+        shown_here(cx, &right).1.as_deref(),
+        Some(world.b.id.as_str())
+    );
+}
+
+#[gpui_kit::test]
+fn opening_a_saved_chat_in_one_pane_leaves_the_other_pane(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (a_chat, _) = two_saved_chats(cx, &world);
+    let (window, view) = open(cx);
+    let left = bot_in_new_pane(cx, window, &view, &world.a.id);
+    let right = bot_in_new_pane(cx, window, &view, &world.a.id);
+    let right_before = shown_here(cx, &right).0;
+
+    let chat = left.chat.clone();
+    ui(cx, window, |_, cx| {
+        chat.update(cx, |p, cx| {
+            p.show_chat(&a_chat, cx);
+        })
+    });
+    assert_eq!(shown_here(cx, &left).0, a_chat);
+    assert_eq!(shown_here(cx, &right).0, right_before);
+    assert_ne!(shown_here(cx, &right).0, a_chat);
+}
+
+#[gpui_kit::test]
+fn two_panes_in_the_bots_window_do_not_follow_each_other(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (window, chat) = open_bots_window(cx);
+    let panes = cx
+        .update_window(window, |_, window, cx| {
+            chat.update(cx, |c, cx| c.window_panes(window, cx))
+        })
+        .unwrap();
+    let left = bot_in_new_pane(cx, window, &panes, &world.a.id);
+    let right = bot_in_new_pane(cx, window, &panes, &world.a.id);
+
+    world.say_back("q7xk2mvp");
+    say_here(cx, &left, "その権威は");
+    wait_here(cx, &left, "その権威は");
+    assert!(items_here(cx, &left) > 0);
+    assert_eq!(items_here(cx, &right), 0);
+
+    show_bot_here(cx, &right, &world.b.id);
+    assert_eq!(
+        shown_here(cx, &left).1.as_deref(),
+        Some(world.a.id.as_str())
+    );
+    assert_eq!(
+        shown_here(cx, &right).1.as_deref(),
+        Some(world.b.id.as_str())
+    );
+}

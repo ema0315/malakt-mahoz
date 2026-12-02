@@ -180,6 +180,7 @@
 | ペインに分ける・動かす・閉じる・戻す | #26 #28 | ペイン | `panes_split_move_resize_close_and_come_back`、`split_places_the_new_pane_and_moves_there`、`layout_round_trips_through_its_saved_form` |
 | 配置のプリセット・名前 | #29 #349 | ペイン | `pane_presets_are_saved_applied_and_deleted`、`the_ai_uses_saved_layouts_and_image_icons` |
 | ペインのキー（herdr・tmux） | #232 | ペイン | `keys_map_to_actions_in_both_schemes` |
+| 同じ主体を複数のペインに開いても、ペインごとに別々（会話・bot・会話の一覧の検索・タスクの一覧の検索と場所・開いたタスク）。シェルは最後に開いたペインに出る | — | ペイン、窓のペイン | `two_panes_with_the_same_bot_keep_their_own_chats`、`switching_the_bot_in_one_pane_leaves_the_other_pane`、`opening_a_saved_chat_in_one_pane_leaves_the_other_pane`、`two_panes_in_the_bots_window_do_not_follow_each_other`、`searching_in_one_chats_pane_leaves_the_other_pane`、`searching_in_one_list_pane_leaves_the_other_pane`、`opening_a_task_in_one_list_pane_leaves_the_other_pane`、`moving_to_a_workspace_in_one_list_pane_leaves_the_other_pane`、`two_detail_panes_keep_their_own_task`、`the_shell_shows_in_the_terminal_pane_opened_last` |
 | ペインの右クリックメニュー・名前で中身を選ぶ | #340 #313 | ペイン | `a_pane_picks_its_content_by_name`、`pane_content_stays_in_card_and_title_menu_switches` |
 | ペインをタブに重ねる・タブのドラッグ・ホイールクリック | #343 #345 #348 #363 | ペイン | `panes_stack_as_tabs`、`pane_tabs_are_dragged`、`pane_tabs_are_dropped_on_another_window` |
 | 並べたペインを同じ幅にする | #364 | ペイン | `panes_split_evenly_and_come_back_to_even` |
@@ -288,3 +289,4 @@
 | 台帳の機能にはテストがある | — | — | `every_feature_in_the_ledger_has_its_tests` |
 | push の前に main の行を消していないか | #363 | — | `a_branch_that_drops_a_line_main_added_after_it_started_is_stopped` |
 | テストのキーはどの OS でも同じ意味 | #155 | — | `scenario_keys_mean_the_same_on_every_os`、`copy_with_ctrl_c_is_caught` |
+| コードにコメントを書かない | #19 | — | `no_source_file_in_the_repository_has_comments` |
