@@ -2605,6 +2605,76 @@ every_place!(
     a_long_streamed_reply_builds_only_the_blocks_near_here
 );
 
+fn a_long_reply_ends_with_its_end_in_view_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    world.say_back("はい");
+    say_here(cx, &here, "はい");
+    wait_here(cx, &here, "生れたかと");
+    let window = here.window;
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    let frame = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(33));
+        cx.run_until_parked();
+        cx.simulate_window_frame(window);
+    };
+    for _ in 0..30 {
+        frame(cx);
+    }
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    let mut text = String::new();
+    for i in 0..400 {
+        text.push_str(&format!("猫であ{i}た事。\n\n"));
+        if i % 100 == 99 {
+            let now = text.clone();
+            cx.update(|cx| {
+                talk.update(cx, |s, cx| {
+                    s.streaming = Some(now);
+                    cx.emit(ai::TextChanged);
+                })
+            });
+            frame(cx);
+            frame(cx);
+        }
+    }
+    let row = cx.update(|cx| talk.read(cx).items.len());
+    cx.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.streaming = None;
+            s.items.push(Item::Assistant(text.clone().into()));
+            cx.notify();
+        })
+    });
+    for _ in 0..8 {
+        frame(cx);
+    }
+    let (reply, list) = cx
+        .update_window(window, |_, window, _| {
+            (
+                window
+                    .try_find(("ai-assistant", row))
+                    .map(|reply| reply.bounds()),
+                window.viewport_size().height,
+            )
+        })
+        .unwrap();
+    let reply = reply.expect("フワした感じがあった");
+    assert!(
+        reply.size.height > list && reply.bottom() <= list,
+        "{spot:?}: 名前はまだ無い ({reply:?} / {list:?})"
+    );
+}
+
+every_place!(
+    every_place_a_long_reply_ends_with_its_end_in_view,
+    a_long_reply_ends_with_its_end_in_view_here
+);
+
 every_place!(
     every_place_streams_without_redrawing_the_rest,
     streams_without_redrawing_the_rest_here

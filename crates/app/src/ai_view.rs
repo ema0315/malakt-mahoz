@@ -1424,6 +1424,11 @@ impl AiPane {
         if items != self.seen || grew || writing {
             self.chat_scroll.scroll_to_bottom();
         }
+        if streamed > 0 {
+            self.rows.borrow().let_the_end_go();
+        } else if items != self.seen || grew {
+            self.rows.borrow().keep_the_end_in_view();
+        }
         if items < self.seen {
             self.open_tools.clear();
             self.talk = None;
