@@ -13023,27 +13023,49 @@ fn write_comment_here(cx: &mut TestAppContext, here: &TaskHere, text: &str) {
     });
 }
 
+fn fills_over(window: &gpui_kit::Window, bounds: gpui_kit::Bounds<Pixels>) -> Vec<gpui_kit::Hsla> {
+    let bounds = bounds.scale(window.scale_factor());
+    window
+        .painted_quads()
+        .into_iter()
+        .filter(|quad| {
+            (quad.bounds.origin.x.0 - bounds.origin.x.0).abs() < 1.
+                && (quad.bounds.origin.y.0 - bounds.origin.y.0).abs() < 1.
+                && (quad.bounds.size.width.0 - bounds.size.width.0).abs() < 1.
+                && (quad.bounds.size.height.0 - bounds.size.height.0).abs() < 1.
+        })
+        .filter_map(|quad| quad.background.as_solid())
+        .filter(|color| color.a > 0.)
+        .collect()
+}
+
+fn filled_with(fill: &[gpui_kit::Hsla], color: gpui_kit::Hsla) -> bool {
+    !fill.is_empty()
+        && fill
+            .iter()
+            .all(|found| found.a > 0.99 && gpui_kit::Hsla { a: 1., ..*found } == color)
+}
+
+fn fill_of(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: &'static str,
+) -> Vec<gpui_kit::Hsla> {
+    cx.update_window(window, |_, window, _| {
+        let bounds = window.find(id).bounds();
+        fills_over(window, bounds)
+    })
+    .unwrap()
+}
+
 fn fill_here(cx: &mut TestAppContext, here: &TaskHere, id: &'static str) -> Vec<gpui_kit::Hsla> {
     let pane = here.pane;
     cx.update_window(here.window, |_, window, _| {
-        let scale = window.scale_factor();
         let bounds = match pane {
             Some(pane) => window.within(("pane", pane as usize)).find(id).bounds(),
             None => window.find(id).bounds(),
-        }
-        .scale(scale);
-        window
-            .painted_quads()
-            .into_iter()
-            .filter(|quad| {
-                (quad.bounds.origin.x.0 - bounds.origin.x.0).abs() < 1.
-                    && (quad.bounds.origin.y.0 - bounds.origin.y.0).abs() < 1.
-                    && (quad.bounds.size.width.0 - bounds.size.width.0).abs() < 1.
-                    && (quad.bounds.size.height.0 - bounds.size.height.0).abs() < 1.
-            })
-            .filter_map(|quad| quad.background.as_solid())
-            .filter(|color| color.a > 0.)
-            .collect()
+        };
+        fills_over(window, bounds)
     })
     .unwrap()
 }
@@ -13121,13 +13143,7 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
     reveal_composer_here(cx, &here);
     let success = cx.update(|cx| gpui_kit::component::ActiveTheme::theme(cx).success);
     let fill = fill_here(cx, &here, "comment-complete");
-    assert!(
-        !fill.is_empty()
-            && fill
-                .iter()
-                .all(|color| color.a > 0.99 && gpui_kit::Hsla { a: 1., ..*color } == success),
-        "{spot:?} {fill:?}"
-    );
+    assert!(filled_with(&fill, success), "{spot:?} {fill:?}");
     click_task_here(cx, &here, "comment-complete");
     let (t, comments) = task_and_comments(cx, &task.id);
     assert_eq!(
@@ -17077,8 +17093,16 @@ fn the_detail_starts_the_description_changes_priority_and_asks_to_delete(cx: &mu
     }
     assert_ne!(store(cx, |s| s.task(&id).unwrap()).priority, before);
 
+    let (background, danger) = cx.update(|cx| {
+        let theme = gpui_kit::component::ActiveTheme::theme(cx);
+        (theme.background, theme.danger)
+    });
+    let fill = fill_of(cx, window, "delete-task");
+    assert!(filled_with(&fill, background), "{fill:?}");
     ui(cx, window, |window, cx| window.click("delete-task", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::DeleteTasks(vec![id.clone()])));
+    let fill = fill_of(cx, window, "confirm-delete-tasks");
+    assert!(filled_with(&fill, danger), "{fill:?}");
     assert_eq!(all_tasks(cx).len(), 1);
 }
 

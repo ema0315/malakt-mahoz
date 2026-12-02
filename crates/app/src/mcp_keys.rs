@@ -926,7 +926,7 @@ impl MainView {
                 button("keyless-remove")
                     .icon(app_icon("trash"))
                     .label("この決まりを外す")
-                    .danger()
+                    .danger_framed(cx)
                     .small()
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.remove_keyless_rule(&remove_id, cx)),
@@ -961,7 +961,7 @@ impl MainView {
                     button("access-key-revoke")
                         .icon(app_icon("trash"))
                         .label("失効させる")
-                        .danger()
+                        .danger_framed(cx)
                         .small()
                         .pop_menu(move |menu, _, _| {
                             let (view, id) = (view_handle.clone(), remove_id.clone());
