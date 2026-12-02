@@ -496,3 +496,25 @@ fn an_issue_moved_to_another_workspace_is_deleted_and_one_issue_can_be_read_alon
         .calls
         .contains(&format!("DELETE issues/{a}")));
 }
+
+#[test]
+fn a_start_date_and_a_return_to_not_started_go_to_backlog() {
+    let mut f = Fake::new();
+    let a = f.add(10, "国政は", json!({"statusId": 2}));
+    let mut server = bridge(f);
+    let mut app = app();
+    app.sync(&mut server);
+    {
+        let (_, t) = app.task("国政は");
+        t.status = "NEEDS-ACTION".into();
+        t.start = Some("2026-12-01 09:30".into());
+    }
+    let out = app.sync(&mut server);
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    let issue = &fake(&mut server).issues[&a];
+    assert_eq!(issue["status"]["name"], json!("諸国民"));
+    assert_eq!(issue["startDate"], json!("2026-12-01T00:00:00Z"));
+    let (_, t) = app.task("国政は");
+    assert_eq!(t.status, "NEEDS-ACTION");
+    assert_eq!(t.start.as_deref(), Some("2026-12-01 09:30"));
+}
