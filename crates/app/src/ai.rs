@@ -11631,9 +11631,9 @@ fn cursor_spec(model: &str, key: &str, prompt: String) -> Result<Spec, String> {
         args.join(" "),
         prompt.chars().count()
     );
-    args.push(prompt);
     let mut spec = Spec::direct("agent", args);
     spec.display = display;
+    spec.stdin = Some(prompt);
     spec.env = vec![("CURSOR_API_KEY".into(), key.to_owned())];
     spec.cwd = Some(dir);
     Ok(spec)
@@ -11801,10 +11801,10 @@ mod tests {
                 "--mode",
                 "ask",
                 "--model",
-                "gpt-x",
-                "の当時は"
+                "gpt-x"
             ]
         );
+        assert_eq!(spec.stdin.as_deref(), Some("の当時は"));
         assert!(spec.display.contains("会話 4 文字"));
         assert!(!spec.display.contains("の当時は"));
         assert!(!spec.display.contains("secret-key"));
@@ -11814,5 +11814,52 @@ mod tests {
         assert!(spec.cwd.unwrap().ends_with("malakt-mahoz-cursor"));
         let spec = cursor_spec("", "k", "p".into()).unwrap();
         assert!(!spec.args.contains(&"--model".to_owned()));
+    }
+
+    #[test]
+    fn a_long_conversation_goes_to_cursor_through_stdin() {
+        let prompt = "q7xk2mvp吾輩は猫である。".repeat(20_000);
+        let spec = cursor_spec("y9fz3wqd", "k3vn8rtc", prompt.clone()).unwrap();
+        let args: usize = spec.args.iter().map(String::len).sum();
+        assert!(args < 200, "{args}");
+        assert_eq!(spec.stdin.as_deref(), Some(prompt.as_str()));
+        assert!(
+            spec.display.contains("会話 320000 文字"),
+            "{}",
+            spec.display
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_long_conversation_starts_the_cursor_cli() {
+        use std::os::unix::fs::PermissionsExt;
+        let prompt = "k3vn8rtc吾輩は猫である。".repeat(20_000);
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("agent");
+        std::fs::write(&program, "#!/bin/sh\nwc -c\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut spec = cursor_spec("y9fz3wqd", "q7xk2mvp", prompt.clone()).unwrap();
+        spec.program = program.display().to_string();
+        let (tx, rx) = std::sync::mpsc::channel();
+        super::shell::spawn(&spec, move |event| {
+            let _ = tx.send(event);
+        })
+        .unwrap();
+        let mut out = Vec::new();
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap() {
+                super::shell::Event::Exit(code) => {
+                    assert_eq!(code, Some(0), "{out:?}");
+                    break;
+                }
+                super::shell::Event::Stdout(line) => out.push(line),
+                super::shell::Event::Stderr(_) => {}
+            }
+        }
+        assert_eq!(
+            out.last().map(|l| l.trim().to_owned()),
+            Some(prompt.len().to_string())
+        );
     }
 }
