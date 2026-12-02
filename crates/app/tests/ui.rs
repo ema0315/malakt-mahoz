@@ -9680,6 +9680,115 @@ fn due_format_is_picked_from_the_due_column_and_settings(cx: &mut TestAppContext
     });
 }
 
+/// AI bot が書いたコメント（bot が起こしたエージェントの CLI・コマンドからも）は、bot の今の名前と顔で出し、
+/// メインの bot には星を付ける。どこから書いたか（エージェント・コマンド）は印で出す。消した bot は、
+/// 書いたときの名前で出す。詳細の上の「更新」と、コメント欄の出来事も同じ。
+#[gpui_kit::test]
+fn bot_comments_show_the_bot(cx: &mut TestAppContext) {
+    use malakt_core::bots::BotPatch;
+    use malakt_core::{Actor, TaskDraft};
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    let (id, main, helper, gone) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let s = &mut db.store;
+            let main = s.main_ai_bot().unwrap();
+            let helper = s.create_ai_bot("v8ce3jqo", "").unwrap();
+            let gone = s.create_ai_bot("i5no2wtb", "").unwrap();
+            let draft = TaskDraft {
+                title: "f1kz6syd".into(),
+                ..Default::default()
+            };
+            let id = s.create_task(None, &draft).unwrap().id;
+            let by = |bot: &malakt_core::bots::AiBot, via: Actor| via.by_bot(&bot.id, &bot.name);
+            let ai = Actor::ai("x3lp7emr", None);
+            s.acting(by(&main, ai.clone()), |s| {
+                s.add_comment(&id, None, "q4wd9ahn")
+            })
+            .unwrap();
+            s.acting(by(&helper, Actor::agent("n6hy0rcu")), |s| {
+                s.add_comment(&id, None, "b2tf5kvg")
+            })
+            .unwrap();
+            s.acting(by(&gone, Actor::Command), |s| {
+                s.add_comment(&id, None, "z7mj1pxe")
+            })
+            .unwrap();
+            let mut d = TaskDraft::from(&s.task(&id).unwrap());
+            d.description = "c9rv4lnb".into();
+            s.acting(by(&main, ai), |s| s.update_task(&id, &d)).unwrap();
+            // 書いたあとで名前を変えた・消した
+            s.update_ai_bot(
+                &main.id,
+                &BotPatch {
+                    name: Some("r0gs8dwi".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            s.delete_ai_bot(&gone.id).unwrap();
+            cx.notify();
+            (id, main, helper, gone)
+        })
+    });
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.open_panel(&id, window, cx))
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+
+    let comments = store(cx, |s| s.comments(&id).unwrap());
+    cx.update(|cx| {
+        let v = view.read(cx);
+        let shown: Vec<(String, String)> = comments
+            .iter()
+            .map(|c| {
+                (
+                    v.actor_name(&c.actor).unwrap_or_default(),
+                    c.actor.badge().unwrap_or_default(),
+                )
+            })
+            .collect();
+        let mut shown = shown;
+        shown.sort();
+        assert_eq!(
+            shown,
+            [
+                ("i5no2wtb".to_owned(), "コマンド".to_owned()),
+                ("r0gs8dwi".to_owned(), String::new()),
+                ("v8ce3jqo".to_owned(), "n6hy0rcu".to_owned()),
+            ]
+        );
+        assert!(comments
+            .iter()
+            .any(|c| c.actor.bot_id() == Some(gone.id.as_str())));
+        let detail = v.detail.as_ref().unwrap();
+        let events: Vec<String> = v
+            .timeline_events(detail, cx)
+            .iter()
+            .filter(|e| e.actor.bot_id().is_some())
+            .map(|e| format!("{}|{}", v.actor_name(&e.actor).unwrap_or_default(), e.text))
+            .collect();
+        assert_eq!(events, ["r0gs8dwi|説明を追加しました"]);
+        assert_ne!(helper.id, main.id);
+    });
+    let task = store(cx, |s| s.task(&id).unwrap());
+    assert_eq!(task.updated_by.bot_id(), Some(main.id.as_str()));
+    // 星はメインの bot のコメントにだけ付く。詳細の上の「更新」にも付く
+    ui(cx, window, |window, _| {
+        let stars: Vec<usize> = (0..comments.len())
+            .filter(|ix| {
+                window
+                    .try_find(("comment-bot-main", *ix))
+                    .is_some_and(|e| e.visible())
+            })
+            .collect();
+        assert_eq!(stars.len(), 1, "{stars:?}");
+        assert!(window.find(("updated-by-bot-main", 0usize)).visible());
+        assert!(window.try_find(("created-by-bot-main", 0usize)).is_none());
+    });
+}
+
 /// 誰がいつ作り、何をどう変えたかが、詳細の上・変更履歴・コメント欄の出来事に出る。
 /// 自分・AI（自動の実行）・外のエージェント・リマインダーを分けて残す。
 #[gpui_kit::test]
