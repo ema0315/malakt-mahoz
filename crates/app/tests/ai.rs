@@ -13398,9 +13398,9 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
     world.reply(tool_reply(
         "c1",
         "add_comment",
-        json!({"task_id": task, "body": "決意しました。"}),
+        json!({"task_id": task, "body": "専制と隷従、圧迫と偏狭を地上から永遠に除去しようと努めてゐる。"}),
     ));
-    world.reply(text_reply("コメントで答えました。"));
+    world.reply(text_reply("名誉ある地位を占めたいと思ふ。"));
     comment_on_detail(cx, window, &view, "@q7xk2mvp 安全と生存を保持しようと");
     wait(cx, "われらの安全と生存", |s| {
         s.parallel.len() == 1 && s.parallel[0].done
@@ -13431,7 +13431,10 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
     // 答えはタスクのコメントに出る。bot が書いたコメントでは、もう一度動かない
     let list = comments(cx);
     assert_eq!(list.len(), 2);
-    assert_eq!(list[1].body, "決意しました。");
+    assert_eq!(
+        list[1].body,
+        "専制と隷従、圧迫と偏狭を地上から永遠に除去しようと努めてゐる。"
+    );
     cx.run_until_parked();
     assert_eq!(world.sent().len(), 2);
     // 通知に出し、入力欄の上には残さない
@@ -13441,7 +13444,7 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
         notes[0].headline(),
         "q7xk2mvp が「政府の行為によ」のコメントに答えました"
     );
-    assert_eq!(notes[0].excerpt, "コメントで答えました。");
+    assert_eq!(notes[0].excerpt, "名誉ある地位を占めたいと思ふ。");
     assert!(read(cx, |s| s
         .parallel
         .iter()
@@ -13462,7 +13465,7 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
     );
 
     // 最初に名前で呼びかけても渡す
-    world.reply(text_reply("確認しました。"));
+    world.reply(text_reply("全世界の国民が、ひとしく恐怖と欠乏から免かれ。"));
     comment_on_detail(cx, window, &view, "q7xk2mvpさん、平和を愛する諸国民の");
     wait(cx, "諸国民の公正と信義", |s| {
         s.parallel.len() == 2 && s.parallel.iter().all(|p| p.done)
@@ -13532,9 +13535,9 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
     world.reply(tool_reply(
         "c1",
         "add_comment",
-        json!({"task_id": task, "body": "決意しました。", "review": true}),
+        json!({"task_id": task, "body": "専制と隷従、圧迫と偏狭を地上から永遠に除去しようと努めてゐる。", "review": true}),
     ));
-    world.reply(text_reply("答えました。"));
+    world.reply(text_reply("国際社会において。"));
     comment_on_detail(cx, window, &view, "@q7xk2mvp 安全と生存を保持しようと");
     wait(cx, "われらの安全と生存", done(1));
     let root = comments(cx)[1].clone();
@@ -13564,7 +13567,7 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
         "add_comment",
         json!({"task_id": task, "body": "崇高な理想を", "reply_to": root.id}),
     ));
-    world.reply(text_reply("スレッドに答えました。"));
+    world.reply(text_reply("平和のうちに生存する権利を有する。"));
     let root_id = root.id.clone();
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| v.start_reply(&root_id, window, cx))

@@ -6850,17 +6850,18 @@ impl Session {
             store.ai_bots().and_then(|bots| {
                 let comments = store.comments(&comment.task_id)?;
                 let task = store.task(&comment.task_id)?;
-                Ok((bots, comments, task))
+                let people = store.people()?;
+                Ok((bots, comments, task, people))
             })
         };
-        let (bots, comments, task) = match read {
+        let (bots, comments, task, people) = match read {
             Ok(read) => read,
             Err(e) => {
                 self.call_failed(comment, &e.to_string(), cx);
                 return;
             }
         };
-        for call in malakt_core::botcall::calls(comment, &comments, &bots) {
+        for call in malakt_core::botcall::calls(comment, &comments, &bots, &people) {
             let Some(bot) = bots.iter().find(|b| b.id == call.bot) else {
                 continue;
             };
