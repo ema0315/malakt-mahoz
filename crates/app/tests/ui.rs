@@ -13051,3 +13051,120 @@ every_task_place!(
     every_task_place_hands_a_bot_comment_to_the_bot_here,
     hands_a_bot_comment_to_the_bot_here
 );
+
+fn two_list_panes(cx: &mut TestAppContext) -> (TaskHere, Vec<String>, String) {
+    start(cx);
+    let here = task_place(cx, TaskSpot::Pane);
+    let root = here.root.clone();
+    ui(cx, here.window, |_, cx| {
+        root.update(cx, |v, cx| v.go_here(Nav::All, cx))
+    });
+    let (ids, ws) = cx.update(|cx| {
+        root.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let ws = s.create_workspace(None, "q7xk2mvp")?.id;
+                let mut ids = Vec::new();
+                for (title, at) in [("その権威は", None), ("国民に由来し", Some(ws.as_str()))]
+                {
+                    let draft = malakt_core::TaskDraft {
+                        title: title.into(),
+                        ..Default::default()
+                    };
+                    ids.push(s.create_task(at, &draft)?.id);
+                }
+                Ok((ids, ws))
+            })
+            .unwrap()
+        })
+    });
+    cx.run_until_parked();
+    (here, ids, ws)
+}
+
+fn shown_ids(cx: &mut TestAppContext, view: &Entity<MainView>) -> Vec<String> {
+    cx.update(|cx| {
+        let v = view.read(cx);
+        let mut ids: Vec<String> = v.visible.iter().map(|&i| v.tasks[i].id.clone()).collect();
+        ids.sort();
+        ids
+    })
+}
+
+#[gpui_kit::test]
+fn searching_in_one_list_pane_leaves_the_other_pane(cx: &mut TestAppContext) {
+    let (here, ids, _) = two_list_panes(cx);
+    let mut all = ids.clone();
+    all.sort();
+    assert_eq!(shown_ids(cx, &here.root), all);
+    assert_eq!(shown_ids(cx, &here.view), all);
+
+    click_task_here(cx, &here, "task-search");
+    ui(cx, here.window, |window, cx| window.input("国民に由来", cx));
+    assert_eq!(shown_ids(cx, &here.view), vec![ids[1].clone()]);
+    assert_eq!(shown_ids(cx, &here.root), all);
+    cx.update(|cx| {
+        assert_eq!(here.view.read(cx).query.q, "国民に由来");
+        assert_eq!(here.root.read(cx).query.q, "");
+    });
+}
+
+#[gpui_kit::test]
+fn opening_a_task_in_one_list_pane_leaves_the_other_pane(cx: &mut TestAppContext) {
+    let (here, _, _) = two_list_panes(cx);
+    click_task_here(cx, &here, ("title", 0usize));
+    cx.update(|cx| {
+        assert!(here.view.read(cx).panel.is_some());
+        assert_eq!(here.root.read(cx).panel, None);
+    });
+}
+
+#[gpui_kit::test]
+fn moving_to_a_workspace_in_one_list_pane_leaves_the_other_pane(cx: &mut TestAppContext) {
+    let (here, ids, ws) = two_list_panes(cx);
+    let view = here.view.clone();
+    ui(cx, here.window, |_, cx| {
+        view.update(cx, |v, cx| v.go_here(Nav::Workspace(ws.clone()), cx))
+    });
+    assert_eq!(shown_ids(cx, &here.view), vec![ids[1].clone()]);
+    let mut all = ids.clone();
+    all.sort();
+    assert_eq!(shown_ids(cx, &here.root), all);
+    cx.update(|cx| {
+        assert_eq!(here.view.read(cx).nav, Nav::Workspace(ws.clone()));
+        assert_eq!(here.root.read(cx).nav, Nav::All);
+    });
+}
+
+#[gpui_kit::test]
+fn two_detail_panes_keep_their_own_task(cx: &mut TestAppContext) {
+    let (here, ids, _) = two_list_panes(cx);
+    let root = here.root.clone();
+    let (left, right) = cx
+        .update_window(here.window, |_, window, cx| {
+            root.update(cx, |v, cx| {
+                let left = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+                let right = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+                v.pane_pick = None;
+                v.put_task_in_pane(left, &ids[0], Nav::All, window, cx);
+                v.put_task_in_pane(right, &ids[0], Nav::All, window, cx);
+                (left, right)
+            })
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let panel = |cx: &mut TestAppContext, id| {
+        cx.update(|cx| root.read(cx).children[&id].read(cx).panel.clone())
+    };
+    assert_eq!(panel(cx, left).as_deref(), Some(ids[0].as_str()));
+    assert_eq!(panel(cx, right).as_deref(), Some(ids[0].as_str()));
+
+    cx.update_window(here.window, |_, window, cx| {
+        root.update(cx, |v, cx| {
+            v.put_task_in_pane(right, &ids[1], Nav::All, window, cx)
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(panel(cx, left).as_deref(), Some(ids[0].as_str()));
+    assert_eq!(panel(cx, right).as_deref(), Some(ids[1].as_str()));
+}
