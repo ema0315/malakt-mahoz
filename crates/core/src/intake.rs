@@ -606,6 +606,7 @@ impl Store {
         }
 
         let tx = self.conn.transaction()?;
+        let after = crate::store::last_comment_row(&tx)?;
         tx.pragma_update(None, "defer_foreign_keys", "ON")?;
         let known = |key: &str| -> rusqlite::Result<Option<Id>> {
             tx.prepare_cached(
@@ -802,6 +803,7 @@ impl Store {
             report.task_ids.push(task.id.clone());
         }
         report.added = tasks.len();
+        crate::store::mark_imported_comments(&tx, after)?;
         tx.commit()?;
         self.notify_newly_assigned(&before)?;
         Ok(report)

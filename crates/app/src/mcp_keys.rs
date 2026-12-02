@@ -121,14 +121,14 @@ impl MainView {
         let now = self.mcp_http(cx);
         let next = mcp_http::Config {
             mode,
-            port: mcp_http::running_port().unwrap_or(now.port),
+            port: mcp_http::port(cx).unwrap_or(now.port),
             ..now
         };
         self.change_mcp_http(next, cx);
     }
 
     fn change_mcp_http(&mut self, next: mcp_http::Config, cx: &mut Context<Self>) {
-        if mcp_http::running_port().is_some() {
+        if mcp_http::port(cx).is_some() {
             self.start_mcp_http(next, false, cx);
         } else if self.write(cx, |s| mcp_http::save(s, &next)).is_some() {
             self.mcp_http_error = None;
@@ -165,11 +165,9 @@ impl MainView {
         };
         self.mcp_http_busy = true;
         cx.notify();
+        let opening = mcp_http::start(db, config, cx);
         cx.spawn(async move |this, cx| {
-            let opened = cx
-                .background_executor()
-                .spawn(async move { mcp_http::open(&db, &config) })
-                .await;
+            let opened = opening.await;
             let _ = this.update(cx, |this, cx| {
                 this.mcp_http_busy = false;
                 match opened {
@@ -199,10 +197,9 @@ impl MainView {
         self.mcp_http_busy = true;
         self.mcp_http_error = None;
         cx.notify();
+        let closing = mcp_http::stop(cx);
         cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .spawn(async move { mcp_http::close() })
-                .await;
+            closing.await;
             let _ = this.update(cx, |this, cx| {
                 this.mcp_http_busy = false;
                 cx.notify();
@@ -212,7 +209,7 @@ impl MainView {
     }
 
     pub fn copy_mcp_url(&mut self, cx: &mut Context<Self>) {
-        let port = mcp_http::running_port().unwrap_or(self.mcp_http(cx).port);
+        let port = mcp_http::port(cx).unwrap_or(self.mcp_http(cx).port);
         cx.write_to_clipboard(ClipboardItem::new_string(mcp_http::url(port)));
         self.show_notice("MCP の URL をコピーしました。".into());
         cx.notify();
@@ -553,7 +550,7 @@ impl MainView {
         let text = match what {
             Copy::Key => secret,
             Copy::ClaudeHttp => mcp_http::claude_add_command(
-                mcp_http::running_port().unwrap_or(self.mcp_http(cx).port),
+                mcp_http::port(cx).unwrap_or(self.mcp_http(cx).port),
                 &secret,
             ),
             Copy::Claude | Copy::Config => {
@@ -1188,7 +1185,7 @@ impl MainView {
     pub(crate) fn mcp_http_editor(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let config = self.mcp_http(cx);
-        let running = mcp_http::running_port();
+        let running = mcp_http::port(cx);
         let head = row()
             .gap_4()
             .child(
@@ -1462,7 +1459,7 @@ impl MainView {
                     .flex_wrap()
                     .child(copy("access-key-copy", "copy", Copy::Key, cx))
                     .child(copy("access-key-copy-claude", "terminal", Copy::Claude, cx))
-                    .when(mcp_http::running_port().is_some(), |d| {
+                    .when(mcp_http::port(cx).is_some(), |d| {
                         d.child(copy("access-key-copy-http", "globe", Copy::ClaudeHttp, cx))
                     })
                     .child(copy("access-key-copy-config", "braces", Copy::Config, cx)),

@@ -110,7 +110,6 @@ impl Store {
             actor: Actor::Me,
             cache: Default::default(),
         };
-        store.purge_custom_icons()?;
         store.fix_caldav_names(true)?;
         Ok(store)
     }
@@ -1449,29 +1448,39 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn comments_imported(&self, ids: &[Id]) -> Result<Option<(String, Vec<Id>)>> {
-        let Some(mark) = self.setting(COMMENTS_IMPORTED)? else {
-            return Ok(None);
-        };
-        let (token, upto) = mark.split_once(' ').unwrap_or((&mark, "0"));
-        let upto: i64 = upto.parse().unwrap_or(0);
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT rowid FROM comments WHERE id = ?1")?;
+    pub fn comments_imported(&self, ids: &[Id], seen: &[String]) -> Result<(Vec<String>, Vec<Id>)> {
+        let ranges = imported_ranges(self.setting(COMMENTS_IMPORTED)?.as_deref());
+        let unseen: Vec<(i64, i64)> = ranges
+            .iter()
+            .filter(|(token, _, _)| !seen.contains(token))
+            .map(|&(_, after, upto)| (after, upto))
+            .collect();
         let mut imported = Vec::new();
-        for id in ids {
-            let row: Option<i64> = stmt.query_row(params![id], |r| r.get(0)).optional()?;
-            if row.is_some_and(|row| row <= upto) {
-                imported.push(id.clone());
+        if !unseen.is_empty() {
+            let mut stmt = self
+                .conn
+                .prepare_cached("SELECT rowid FROM comments WHERE id = ?1")?;
+            for id in ids {
+                let row: Option<i64> = stmt.query_row(params![id], |r| r.get(0)).optional()?;
+                if row.is_some_and(|row| {
+                    unseen
+                        .iter()
+                        .any(|&(after, upto)| after < row && row <= upto)
+                }) {
+                    imported.push(id.clone());
+                }
             }
         }
-        Ok(Some((token.to_owned(), imported)))
+        Ok((
+            ranges.into_iter().map(|(token, _, _)| token).collect(),
+            imported,
+        ))
     }
 
-    pub fn latest_comment_written(&self) -> Result<i64> {
+    pub fn latest_comment_written(&self, until: i64) -> Result<i64> {
         Ok(self.conn.query_row(
-            "SELECT COALESCE(MAX(created_at), 0) FROM comments",
-            [],
+            "SELECT COALESCE(MAX(created_at), 0) FROM comments WHERE created_at <= ?1",
+            params![until],
             |r| r.get(0),
         )?)
     }
@@ -1607,11 +1616,13 @@ impl Store {
             )?
             .query_map([], change_from_row)?
             .collect::<rusqlite::Result<_>>()?;
+        let ai_bots = self.ai_bots()?;
         let mut icons = Vec::new();
-        for w in &workspaces {
-            let Some(icon) = w.icon.as_deref().filter(|i| crate::icon::is_custom(i)) else {
-                continue;
-            };
+        let used = workspaces
+            .iter()
+            .map(|w| w.icon.as_deref())
+            .chain(ai_bots.iter().map(|b| b.icon.as_deref()));
+        for icon in used.flatten().filter(|i| crate::icon::is_custom(i)) {
             if icons.iter().any(|(name, _)| name == icon) {
                 continue;
             }
@@ -1630,7 +1641,7 @@ impl Store {
             task_defaults: self.all_task_defaults()?,
             task_alerts: self.all_task_alerts()?,
             ai_rules: self.all_ai_rules()?,
-            ai_bots: self.ai_bots()?,
+            ai_bots,
             repeats: self.all_repeats()?,
             schedules: self.all_schedules()?,
             schedule_files: self.all_schedule_files()?,
@@ -1647,6 +1658,7 @@ impl Store {
         fetch: &mut dyn FnMut(&str) -> Result<Vec<u8>>,
     ) -> Result<()> {
         let tx = self.conn.transaction()?;
+        let after = last_comment_row(&tx)?;
         tx.pragma_update(None, "defer_foreign_keys", "ON")?;
         if let Some(theirs) = data.people.iter().find(|p| p.is_self) {
             tx.execute(
@@ -1794,17 +1806,7 @@ impl Store {
         if reachable != total {
             return Err(Error::Cycle);
         }
-        let upto: i64 = tx.query_row("SELECT COALESCE(MAX(rowid), 0) FROM comments", [], |r| {
-            r.get(0)
-        })?;
-        tx.execute(
-            "INSERT INTO settings(key, value) VALUES (?1, ?2) \
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![
-                COMMENTS_IMPORTED,
-                format!("{} {upto}", crate::model::new_id())
-            ],
-        )?;
+        mark_imported_comments(&tx, after)?;
         tx.commit().map_err(|e| match e {
             rusqlite::Error::SqliteFailure(f, _)
                 if f.code == rusqlite::ErrorCode::ConstraintViolation =>
@@ -1814,6 +1816,53 @@ impl Store {
             e => Error::Db(e),
         })
     }
+}
+
+pub(crate) fn last_comment_row(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row("SELECT COALESCE(MAX(rowid), 0) FROM comments", [], |r| {
+        r.get(0)
+    })
+}
+
+pub(crate) fn mark_imported_comments(conn: &Connection, after: i64) -> rusqlite::Result<()> {
+    let upto = last_comment_row(conn)?;
+    if upto <= after {
+        return Ok(());
+    }
+    let kept: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![COMMENTS_IMPORTED],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let mut ranges = imported_ranges(kept.as_deref());
+    ranges.push((crate::model::new_id(), after, upto));
+    let value = ranges
+        .iter()
+        .map(|(token, after, upto)| format!("{token} {after} {upto}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES (?1, ?2) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![COMMENTS_IMPORTED, value],
+    )?;
+    Ok(())
+}
+
+fn imported_ranges(value: Option<&str>) -> Vec<(String, i64, i64)> {
+    value
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split(' ');
+            let token = parts.next()?.to_owned();
+            let after = parts.next()?.parse().ok()?;
+            let upto = parts.next()?.parse().ok()?;
+            Some((token, after, upto))
+        })
+        .collect()
 }
 
 pub(crate) fn required_line(input: &str, what: &str) -> Result<String> {
@@ -4594,16 +4643,69 @@ mod actor_tests {
     }
 
     #[test]
+    fn every_import_keeps_the_range_of_the_comments_it_added() {
+        let mut s = Store::open_in_memory().unwrap();
+        let batch = |key: &str, body: &str| crate::intake::Batch {
+            source: crate::intake::Source::Notion,
+            host: None,
+            items: vec![crate::intake::Item {
+                key: key.into(),
+                title: "その福利は".into(),
+                comments: vec![crate::intake::ItemComment {
+                    author: String::new(),
+                    body: body.into(),
+                    at: None,
+                }],
+                ..Default::default()
+            }],
+        };
+        assert_eq!(s.comments_imported(&[], &[]).unwrap(), (vec![], vec![]));
+        let first = s
+            .import_batch(None, &batch("q7xk2mvp", "国民がこれを享受する"))
+            .unwrap();
+        let task = s.create_task(None, &draft("人類普遍の原理")).unwrap();
+        let mine = s.add_comment(&task.id, None, "この憲法は").unwrap();
+        let second = s
+            .import_batch(None, &batch("w8n3vyq2", "かかる原理に基く"))
+            .unwrap();
+        let comment_of = |s: &Store, task: &str| s.comments(task).unwrap()[0].id.clone();
+        let a = comment_of(&s, &first.task_ids[0]);
+        let b = comment_of(&s, &second.task_ids[0]);
+        let ids = [a.clone(), mine.id.clone(), b.clone()];
+        let (tokens, imported) = s.comments_imported(&ids, &[]).unwrap();
+        assert_eq!(tokens.len(), 2);
+        assert_eq!(imported, [a.clone(), b.clone()]);
+        assert_eq!(
+            s.comments_imported(&ids, &tokens[..1]).unwrap(),
+            (tokens.clone(), vec![b.clone()])
+        );
+        assert_eq!(
+            s.comments_imported(&ids, &tokens).unwrap(),
+            (tokens.clone(), vec![])
+        );
+        s.import_batch(None, &batch("q7xk2mvp", "国民がこれを享受する"))
+            .unwrap();
+        assert_eq!(s.comments_imported(&ids, &[]).unwrap().0.len(), 2);
+    }
+
+    #[test]
     fn comments_written_since_a_time_and_the_latest_written_time() {
         let mut s = Store::open_in_memory().unwrap();
-        assert_eq!(s.latest_comment_written().unwrap(), 0);
+        assert_eq!(s.latest_comment_written(i64::MAX).unwrap(), 0);
         let task = s.create_task(None, &draft("その福利は")).unwrap();
         let first = s
             .add_comment(&task.id, None, "国民がこれを享受する")
             .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(2));
         let second = s.add_comment(&task.id, None, "人類普遍の原理").unwrap();
-        assert_eq!(s.latest_comment_written().unwrap(), second.created_at);
+        assert_eq!(
+            s.latest_comment_written(i64::MAX).unwrap(),
+            second.created_at
+        );
+        assert_eq!(
+            s.latest_comment_written(second.created_at - 1).unwrap(),
+            first.created_at
+        );
         let ids = |list: Vec<Comment>| list.into_iter().map(|c| c.id).collect::<Vec<_>>();
         assert_eq!(
             ids(s.comments_written_since(0).unwrap()),
@@ -4621,18 +4723,58 @@ mod actor_tests {
         let task = from.create_task(None, &draft("その福利は")).unwrap();
         let comment = from.add_comment(&task.id, None, "人類普遍の原理").unwrap();
         let mut to = Store::open_in_memory().unwrap();
-        assert_eq!(to.comments_imported(&[]).unwrap(), None);
+        assert_eq!(to.comments_imported(&[], &[]).unwrap(), (vec![], vec![]));
         to.merge(&from.dump().unwrap(), &mut |hash| from.blob(hash))
             .unwrap();
         let later = to
             .add_comment(&task.id, None, "国民がこれを享受する")
             .unwrap();
-        let (token, imported) = to
-            .comments_imported(&[comment.id.clone(), later.id])
-            .unwrap()
+        let (tokens, imported) = to
+            .comments_imported(&[comment.id.clone(), later.id], &[])
             .unwrap();
-        assert!(!token.is_empty());
+        assert_eq!(tokens.len(), 1);
         assert_eq!(imported, [comment.id]);
+    }
+
+    #[test]
+    fn import_ranges_come_back_after_reopening_and_opening_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q7xk2mvp.sqlite3");
+        let batch = |key: &str| crate::intake::Batch {
+            source: crate::intake::Source::Notion,
+            host: None,
+            items: vec![crate::intake::Item {
+                key: key.into(),
+                title: "その福利は".into(),
+                comments: vec![crate::intake::ItemComment {
+                    author: String::new(),
+                    body: "国民がこれを享受する".into(),
+                    at: None,
+                }],
+                ..Default::default()
+            }],
+        };
+        let mut ids = Vec::new();
+        for key in ["q7xk2mvp", "w8n3vyq2", "z4c9tbj6"] {
+            let mut s = Store::open(&path).unwrap();
+            let report = s.import_batch(None, &batch(key)).unwrap();
+            ids.push(s.comments(&report.task_ids[0]).unwrap()[0].id.clone());
+        }
+        let before = Store::open(&path)
+            .unwrap()
+            .comments_imported(&ids, &[])
+            .unwrap();
+        assert_eq!(before.0.len(), 3);
+        assert_eq!(before.1, ids);
+        let setting = Store::open(&path)
+            .unwrap()
+            .setting(COMMENTS_IMPORTED)
+            .unwrap();
+        let s = Store::open(&path).unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.setting(COMMENTS_IMPORTED).unwrap(), setting);
+        assert_eq!(s.comments_imported(&ids, &[]).unwrap(), before);
     }
 
     #[test]

@@ -224,9 +224,12 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     downloads::init(cx);
     far_drag::init(cx);
     ai_tools::init(cx);
+    serve_main_ops(cx);
+    ipc::watch_windows(cx);
     reminders::init(cx);
     caldav::init(cx);
     update::init(cx);
+    mcp_http::init(cx);
     autostart::init(cx);
     now_playing::init(cx);
     pomodoro::init(cx);
@@ -478,16 +481,55 @@ fn main_view_in(handle: AnyWindowHandle, cx: &mut App) -> Option<Entity<MainView
         .flatten()
 }
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "op", content = "id", rename_all = "snake_case")]
+pub(crate) enum MainOp {
+    OpenTask(String),
+    OpenComment(String),
+    ViewAttachment(String),
+    OpenWorkspace(String),
+}
+
+impl MainOp {
+    fn run(&self, main: &mut MainView, window: &mut Window, cx: &mut Context<MainView>) {
+        match self {
+            MainOp::OpenTask(id) => main.open_panel(id, window, cx),
+            MainOp::OpenComment(id) => main.open_comment(id, window, cx),
+            MainOp::ViewAttachment(id) => main.view_attachment(id, window, cx),
+            MainOp::OpenWorkspace(id) => main.go(Nav::Workspace(id.clone()), cx),
+        }
+    }
+}
+
+const MAIN_OP: &str = "main.op";
+
 pub(crate) fn in_main(
     main: Option<&WeakEntity<MainView>>,
+    op: MainOp,
     window: &mut Window,
     cx: &mut App,
-    f: impl FnOnce(&mut MainView, &mut Window, &mut Context<MainView>),
 ) {
     if let Some(main) = main.and_then(|main| main.upgrade()) {
-        main.update(cx, |main, cx| f(main, window, cx));
+        main.update(cx, |main, cx| op.run(main, window, cx));
         return;
     }
+    if ipc::is_child(cx) {
+        ipc::allow_foreground();
+        match serde_json::to_value(&op) {
+            Ok(body) => {
+                if ipc::send_note(Some(0), MAIN_OP, body, cx) {
+                    return;
+                }
+            }
+            Err(error) => eprintln!(
+                "タスクの画面の操作を、メインのウィンドウに送れる形にできませんでした: {error}"
+            ),
+        }
+    }
+    in_main_window(&op, cx);
+}
+
+fn in_main_window(op: &MainOp, cx: &mut App) {
     let mut handles: Vec<AnyWindowHandle> = session::main_window(cx).into_iter().collect();
     handles.extend(cx.windows());
     for handle in handles {
@@ -498,11 +540,24 @@ pub(crate) fn in_main(
             continue;
         }
         let _ = handle.update(cx, |_, window, cx| {
-            main.update(cx, |main, cx| f(main, window, cx));
+            main.update(cx, |main, cx| op.run(main, window, cx));
             window.activate_window();
         });
         return;
     }
+}
+
+fn serve_main_ops(cx: &mut App) {
+    ipc::on_note(
+        MAIN_OP,
+        |body, _, cx| match serde_json::from_value::<MainOp>(body) {
+            Ok(op) => in_main_window(&op, cx),
+            Err(error) => {
+                eprintln!("別のウィンドウから届いたタスクの画面の操作を読めませんでした: {error}")
+            }
+        },
+        cx,
+    );
 }
 
 pub(crate) fn pane_host_in(handle: AnyWindowHandle, cx: &mut App) -> Option<Entity<MainView>> {

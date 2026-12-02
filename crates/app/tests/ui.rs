@@ -2945,7 +2945,7 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
         assert!(window.try_find("mcp-http-url").is_none())
     });
     ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
-    assert_eq!(mcp_http::running_port(), Some(first));
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(first));
     ui(cx, window, |window, _| {
         assert!(window.find("mcp-http-url").visible());
     });
@@ -2956,13 +2956,13 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
         window.click(("mcp-http-port-mode", 1usize), cx)
     });
     assert_eq!(saved(cx).mode, PortMode::Fixed);
-    assert_eq!(mcp_http::running_port(), Some(first));
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(first));
     ui(cx, window, |window, cx| window.click("mcp-http-port", cx));
     ui(cx, window, |window, cx| {
         window.input(&second.to_string(), cx);
         window.press("enter", cx);
     });
-    assert_eq!(mcp_http::running_port(), Some(second));
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(second));
     assert_eq!(saved(cx).port, second);
     ui(cx, window, |window, cx| window.click("mcp-http-port", cx));
     ui(cx, window, |window, cx| {
@@ -2982,7 +2982,7 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
         assert!(window.find("mcp-http-error").visible())
     });
     ui(cx, window, |window, cx| window.press("escape", cx));
-    assert_eq!(mcp_http::running_port(), Some(second));
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(second));
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.show_appearance_section(CustomizeSection::AccessKeys, window, cx);
@@ -3005,18 +3005,18 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
     });
     assert!(!saved(cx).autostart);
     ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
-    assert_eq!(mcp_http::running_port(), None);
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     ui(cx, window, |window, cx| {
         window.click("mcp-http-autostart", cx)
     });
     assert!(saved(cx).autostart);
-    assert_eq!(mcp_http::running_port(), None);
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     ui(cx, window, |_, cx| {
         view.update(cx, |v, cx| v.start_mcp_http_at_launch(cx))
     });
-    assert_eq!(mcp_http::running_port(), Some(second));
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(second));
     ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
-    assert_eq!(mcp_http::running_port(), None);
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     ui(cx, window, |window, _| {
         assert!(window.try_find("mcp-http-url").is_none());
         assert!(window.try_find("mcp-http-error").is_none());
@@ -3053,7 +3053,7 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
     let saved = |cx: &mut TestAppContext| store(cx, |s| mcp_http::config(s).unwrap());
 
     ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
-    assert_eq!(mcp_http::running_port(), None);
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     cx.update(|cx| {
         let v = view.read(cx);
         let error = v.mcp_http_error.clone().unwrap();
@@ -3074,7 +3074,7 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
         window.click(("mcp-http-port-mode", 0usize), cx)
     });
     ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
-    let port = mcp_http::running_port().unwrap();
+    let port = cx.update(|cx| mcp_http::port(cx)).unwrap();
     assert_ne!(port, busy);
     assert_eq!(
         saved(cx),
@@ -3091,9 +3091,9 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
     });
     for _ in 0..3 {
         ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
-        assert_eq!(mcp_http::running_port(), None);
+        assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
         ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
-        assert_eq!(mcp_http::running_port(), Some(port));
+        assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(port));
     }
     ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
     cx.update(|cx| {
@@ -3112,7 +3112,7 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
     ui(cx, window, |_, cx| {
         view.update(cx, |v, cx| v.start_mcp_http_at_launch(cx))
     });
-    assert_eq!(mcp_http::running_port(), None);
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     cx.update(|cx| {
         let error = view.read(cx).error.clone().unwrap_or_default();
         assert!(error.contains("ほかのアプリが使っています"), "{error}");
@@ -3121,9 +3121,9 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
         window.click(("mcp-http-port-mode", 0usize), cx)
     });
     ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
-    assert!(mcp_http::running_port().is_some());
+    assert!(cx.update(|cx| mcp_http::port(cx)).is_some());
     ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
-    assert_eq!(mcp_http::running_port(), None);
+    assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     drop(taken);
 }
 
@@ -9359,6 +9359,18 @@ fn caldav(
     malakt_caldav::memory::Shared,
     std::sync::Arc<malakt_mahoz::caldav::MemorySecrets>,
 ) {
+    let (caldav, server, secrets) = fake_caldav(refuse);
+    cx.update(|cx| malakt_mahoz::caldav::connect(caldav, cx));
+    (server, secrets)
+}
+
+fn fake_caldav(
+    refuse: Option<&'static str>,
+) -> (
+    malakt_mahoz::caldav::CalDav,
+    malakt_caldav::memory::Shared,
+    std::sync::Arc<malakt_mahoz::caldav::MemorySecrets>,
+) {
     use malakt_caldav::http::{Discovery, Found};
     use malakt_mahoz::caldav::{CalDav, MemorySecrets};
     let server = malakt_caldav::memory::Shared::new(malakt_caldav::memory::Memory::new());
@@ -9387,8 +9399,7 @@ fn caldav(
         }),
         connect: std::sync::Arc::new(move |_, _, _| Box::new(connect_to.clone())),
     };
-    cx.update(|cx| malakt_mahoz::caldav::connect(caldav, cx));
-    (server, secrets)
+    (caldav, server, secrets)
 }
 
 fn pick_sync_provider(
@@ -13167,4 +13178,1149 @@ fn two_detail_panes_keep_their_own_task(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(panel(cx, left).as_deref(), Some(ids[0].as_str()));
     assert_eq!(panel(cx, right).as_deref(), Some(ids[1].as_str()));
+}
+
+struct TwoPanes {
+    window: AnyWindowHandle,
+    left: Entity<MainView>,
+    right: Entity<MainView>,
+    left_pane: u32,
+    right_pane: u32,
+}
+
+impl TwoPanes {
+    fn click(&self, cx: &mut TestAppContext, right: bool, id: impl Into<gpui_kit::ElementId>) {
+        let pane = if right {
+            self.right_pane
+        } else {
+            self.left_pane
+        };
+        let id = id.into();
+        ui(cx, self.window, |window, cx| {
+            window.within(("pane", pane as usize)).click(id, cx)
+        });
+    }
+
+    fn both<R>(&self, cx: &mut TestAppContext, f: impl Fn(&MainView) -> R) -> (R, R) {
+        cx.update(|cx| (f(self.left.read(cx)), f(self.right.read(cx))))
+    }
+}
+
+fn two_task_panes(cx: &mut TestAppContext, titles: &[&str]) -> TwoPanes {
+    let (window, left) = open(cx, wide());
+    cx.update(|cx| {
+        left.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                for title in titles {
+                    s.add_task_in(None, title)?;
+                }
+                Ok(())
+            })
+            .unwrap()
+        })
+    });
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    let right_pane = cx
+        .update_window(window, |_, window, cx| {
+            left.update(cx, |v, cx| {
+                let id = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+                v.pane_pick = None;
+                id
+            })
+        })
+        .unwrap();
+    let right = cx.update(|cx| left.read(cx).children[&right_pane].clone());
+    let left_pane = cx.update(|cx| left.read(cx).primary);
+    let panes = TwoPanes {
+        window,
+        left,
+        right,
+        left_pane,
+        right_pane,
+    };
+    let view = panes.right.clone();
+    cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::All, cx)));
+    ui(cx, window, |_, _| {});
+    assert_eq!(
+        panes.both(cx, |v| v.visible.len()),
+        (titles.len(), titles.len())
+    );
+    panes
+}
+
+#[gpui_kit::test]
+fn two_panes_open_the_same_task_without_sharing_the_detail(cx: &mut TestAppContext) {
+    start(cx);
+    let panes = two_task_panes(cx, &["日本国民は", "正当に選挙"]);
+    panes.click(cx, false, ("title", 0usize));
+    let first = cx.update(|cx| panes.left.read(cx).panel.clone()).unwrap();
+    assert_eq!(
+        panes.both(cx, |v| v.panel.clone()),
+        (Some(first.clone()), None)
+    );
+
+    let row = cx.update(|cx| {
+        let v = panes.right.read(cx);
+        v.visible
+            .iter()
+            .position(|&i| v.tasks[i].id == first)
+            .unwrap()
+    });
+    panes.click(cx, true, ("title", row));
+    assert_eq!(
+        panes.both(cx, |v| v.panel.clone()),
+        (Some(first.clone()), Some(first.clone()))
+    );
+
+    panes.click(cx, true, "due-value");
+    assert_eq!(panes.both(cx, |v| v.date_pick.is_some()), (false, true));
+    panes.click(cx, true, "date-clear");
+    assert_eq!(panes.both(cx, |v| v.date_pick.is_some()), (false, false));
+    assert_eq!(
+        panes.both(cx, |v| v.detail.as_ref().map(|d| d.task.due.clone())),
+        (Some(None), Some(None))
+    );
+
+    panes.click(cx, false, "estimate-value");
+    assert_eq!(panes.both(cx, |v| v.estimate_pick.is_some()), (true, false));
+    ui(cx, panes.window, |window, cx| {
+        window.input("2時間", cx);
+        window.press("enter", cx);
+    });
+    assert_eq!(
+        panes.both(cx, |v| v.estimate_pick.is_some()),
+        (false, false)
+    );
+    let estimate = Some(malakt_core::estimate::Estimate::new(0, 0, 2, 0));
+    assert_eq!(
+        panes.both(cx, |v| v.detail.as_ref().and_then(|d| d.task.estimate)),
+        (estimate, estimate)
+    );
+
+    panes.click(cx, true, "close-panel");
+    assert_eq!(panes.both(cx, |v| v.panel.clone()), (Some(first), None));
+}
+
+#[gpui_kit::test]
+fn two_panes_keep_their_own_tab_search_and_selection(cx: &mut TestAppContext) {
+    start(cx);
+    let panes = two_task_panes(cx, &["われらとわれ", "らの子孫のた"]);
+    panes.click(cx, false, "tab-closed");
+    assert_eq!(panes.both(cx, |v| v.query.tab), (Tab::Closed, Tab::Open));
+    assert_eq!(panes.both(cx, |v| v.visible.len()), (0, 2));
+    panes.click(cx, false, "tab-open");
+    panes.click(cx, true, "tab-open");
+
+    let view = panes.right.clone();
+    ui(cx, panes.window, move |window, cx| {
+        view.update(cx, |v, cx| v.focus.focus(window, cx))
+    });
+    ui(cx, panes.window, |window, cx| {
+        window.press("down", cx);
+        window.press("shift-down", cx);
+    });
+    assert_eq!(panes.both(cx, |v| v.selected.len()), (0, 2));
+    assert_eq!(panes.both(cx, |v| v.cursor.is_some()), (false, true));
+
+    panes.click(cx, false, "quick-add");
+    ui(cx, panes.window, |window, cx| {
+        window.input("めに諸国民", cx);
+        window.press("enter", cx);
+    });
+    assert_eq!(panes.both(cx, |v| v.visible.len()), (3, 3));
+    assert_eq!(panes.both(cx, |v| v.selected.len()), (0, 2));
+}
+
+#[gpui_kit::test]
+fn two_panes_come_back_with_their_own_screen(cx: &mut TestAppContext) {
+    start(cx);
+    let panes = two_task_panes(cx, &["ために諸国", "民との協和"]);
+    panes.click(cx, false, "tab-closed");
+    panes.click(cx, true, ("title", 1usize));
+    let opened = cx.update(|cx| panes.right.read(cx).panel.clone()).unwrap();
+    let saved = cx.update(|cx| panes.left.read(cx).session_state(cx));
+    assert!(saved.closed_tab);
+    assert_eq!(saved.panel, None);
+    assert_eq!(saved.panes.len(), 1);
+    assert_eq!(saved.panes[0].0, panes.right_pane);
+    assert!(!saved.panes[0].1.closed_tab);
+    assert_eq!(saved.panes[0].1.panel.as_deref(), Some(opened.as_str()));
+
+    let (window, view) = open(cx, wide());
+    let state = saved.clone();
+    let back = view.clone();
+    ui(cx, window, move |window, cx| {
+        back.update(cx, |v, cx| v.restore_session(&state, window, cx))
+    });
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.query.tab, Tab::Closed);
+        assert_eq!(v.panel, None);
+        let child = v.children[&panes.right_pane].read(cx);
+        assert_eq!(child.query.tab, Tab::Open);
+        assert_eq!(child.panel.as_deref(), Some(opened.as_str()));
+        assert_eq!(v.session_state(cx), saved);
+    });
+}
+
+#[gpui_kit::test]
+fn export_and_import_buttons_ask_for_a_file(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let (ws, task) = cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let ws = s.create_workspace(None, "わが国全土")?;
+                let task = s.add_task_in(Some(&ws.id), "にわたつて自由")?;
+                Ok((ws.id, task.id))
+            })
+            .unwrap()
+        })
+    });
+    let to = ws.clone();
+    cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(to), cx)));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("q4kt9zmd.zip");
+
+    ui(cx, window, |window, cx| window.click("ws-export", cx));
+    assert!(cx.did_prompt_for_new_path());
+    let chosen = path.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    cx.run_until_parked();
+    assert!(path.exists());
+    cx.update(|cx| {
+        let notice = view.read(cx).notice.clone().unwrap();
+        assert!(notice.contains("1 件のタスクを"), "{notice}");
+    });
+
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.modal = Modal::DeleteTasks(vec![task.clone()]);
+            v.confirm_delete_tasks(cx);
+        })
+    });
+    assert!(all_tasks(cx).is_empty());
+
+    ui(cx, window, |window, cx| window.click("ws-import", cx));
+    assert!(cx.did_prompt_for_paths());
+    let chosen = path.clone();
+    cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    cx.run_until_parked();
+    let tasks = all_tasks(cx);
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].id, task);
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).notice.as_deref(),
+            Some("1 件のタスクを取り込みました。")
+        )
+    });
+
+    ui(cx, window, |window, cx| window.click("ws-export", cx));
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[gpui_kit::test]
+fn attachments_are_chosen_and_saved_through_a_file_dialog(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    let task = cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| s.add_task_in(None, "の恵沢を確保"))
+                .unwrap()
+        })
+    });
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("w3xr8kqa.txt");
+    std::fs::write(&file, "政府の行為によつて").unwrap();
+
+    ui(cx, window, |window, cx| window.click("att-add", cx));
+    let chosen = file.clone();
+    cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    cx.run_until_parked();
+    let attachments = store(cx, |s| s.attachments(&task.id).unwrap());
+    assert_eq!(
+        attachments
+            .iter()
+            .map(|a| a.name.as_str())
+            .collect::<Vec<_>>(),
+        ["w3xr8kqa.txt"]
+    );
+
+    let saved = dir.path().join("j6pz2nvb.txt");
+    ui(cx, window, |window, cx| {
+        window.click(("att-save", 0usize), cx)
+    });
+    let to = saved.clone();
+    cx.simulate_new_path_selection(move |_| Some(to));
+    cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(&saved).unwrap(),
+        "政府の行為によつて"
+    );
+    cx.update(|cx| {
+        let notice = view.read(cx).notice.clone().unwrap();
+        assert!(notice.ends_with("に保存しました。"), "{notice}");
+    });
+
+    ui(cx, window, |window, cx| window.click("comment-attach", cx));
+    let chosen = file.clone();
+    cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+    cx.run_until_parked();
+    let attachments = store(cx, |s| s.attachments(&task.id).unwrap());
+    assert_eq!(attachments.len(), 2);
+    let written = cx.update(|cx| view.read(cx).inputs.comment.read(cx).value().to_string());
+    assert_eq!(
+        written,
+        format!(
+            "{}\n",
+            malakt_core::attachmentlink::snippet("w3xr8kqa.txt", &attachments[1].id)
+        )
+    );
+
+    ui(cx, window, |window, cx| window.click("att-add", cx));
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    assert_eq!(store(cx, |s| s.attachments(&task.id).unwrap()).len(), 2);
+}
+
+#[gpui_kit::test]
+fn the_calendar_moves_by_keys_months_and_today(cx: &mut TestAppContext) {
+    use chrono::{Datelike, Duration, NaiveDate};
+    use malakt_core::calendar;
+    start(cx);
+    cx.update(|cx| malakt_mahoz::theme::set_overlay(false, cx).unwrap());
+    let (window, view) = open(cx, wide());
+    let ws = cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let ws = s.create_workspace(None, "政府の行為")?;
+                s.set_workspace_date(&ws.id, Some("2027-03-15"))?;
+                s.create_task(
+                    Some(&ws.id),
+                    &malakt_core::TaskDraft {
+                        title: "再び戦争の惨禍".into(),
+                        start: Some("2027-03-10".into()),
+                        due: Some("2027-03-20".into()),
+                        ..Default::default()
+                    },
+                )?;
+                Ok(ws.id)
+            })
+            .unwrap()
+        })
+    });
+    cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(ws), cx)));
+    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    let pick = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            view.read(cx)
+                .date_pick
+                .as_ref()
+                .map(|p| (p.month, p.focused, p.months))
+        })
+    };
+    let due = |cx: &mut TestAppContext| all_tasks(cx)[0].due.clone();
+    let click = |cx: &mut TestAppContext, id: gpui_kit::ElementId| {
+        ui(cx, window, |window, cx| window.click(id, cx));
+    };
+    let day = |date: NaiveDate| -> gpui_kit::ElementId {
+        ("date-day", date.num_days_from_ce() as usize).into()
+    };
+    let press = |cx: &mut TestAppContext, key: &'static str| {
+        ui(cx, window, |window, cx| window.press(key, cx));
+    };
+
+    click(cx, "due-value".into());
+    assert_eq!(pick(cx).unwrap().0, (2027, 3));
+    ui(cx, window, |window, _| {
+        assert!(window
+            .find(day(NaiveDate::from_ymd_opt(2027, 3, 15).unwrap()))
+            .visible());
+    });
+
+    click(cx, "date-month".into());
+    assert!(pick(cx).unwrap().2);
+    let choices = calendar::month_choices(
+        calendar::parse_date(&malakt_core::view::today()).unwrap(),
+        (2027, 3),
+    );
+    let shown_at = choices.iter().position(|m| *m == (2027, 3)).unwrap();
+    let ix = shown_at - 4;
+    let chosen = choices[ix];
+    click(cx, ("date-month-item", ix).into());
+    assert_eq!(pick(cx).unwrap().0, chosen);
+    assert!(!pick(cx).unwrap().2);
+    click(cx, "date-prev".into());
+    assert_eq!(
+        pick(cx).unwrap().0,
+        calendar::shift_month(chosen.0, chosen.1, -1)
+    );
+    click(cx, "date-today".into());
+    let today = calendar::parse_date(&malakt_core::view::today()).unwrap();
+    assert_eq!(pick(cx).unwrap().0, (today.year(), today.month()));
+    assert_eq!(pick(cx).unwrap().1, today);
+    click(cx, "date-next".into());
+    let ahead = calendar::shift_month(today.year(), today.month(), 1);
+    assert_eq!(pick(cx).unwrap().0, ahead);
+
+    let first = NaiveDate::from_ymd_opt(ahead.0, ahead.1, 14).unwrap();
+    click(cx, day(first));
+    assert_eq!(due(cx).as_deref(), Some(calendar::ymd(first).as_str()));
+    let mut at = first;
+    for (key, moved) in [
+        ("left", at - Duration::days(1)),
+        ("up", at - Duration::days(8)),
+        ("down", at - Duration::days(1)),
+    ] {
+        press(cx, key);
+        at = moved;
+        assert_eq!(pick(cx).unwrap().1, at, "{key}");
+    }
+    press(cx, "home");
+    at -= Duration::days(calendar::weekday(at) as i64);
+    assert_eq!(pick(cx).unwrap().1, at);
+    assert_eq!(calendar::weekday(at), 0);
+    press(cx, "end");
+    at += Duration::days(6);
+    assert_eq!(pick(cx).unwrap().1, at);
+    for (key, months) in [
+        ("pageup", -1),
+        ("pagedown", 1),
+        ("shift-pageup", -12),
+        ("shift-pagedown", 12),
+    ] {
+        press(cx, key);
+        at = calendar::shift_months(at, months);
+        assert_eq!(pick(cx).unwrap().1, at, "{key}");
+        assert_eq!(pick(cx).unwrap().0, (at.year(), at.month()), "{key}");
+    }
+    press(cx, "enter");
+    assert_eq!(due(cx).as_deref(), Some(calendar::ymd(at).as_str()));
+    assert!(pick(cx).is_some());
+    click(cx, day(at));
+    assert!(pick(cx).is_none());
+    assert_eq!(due(cx).as_deref(), Some(calendar::ymd(at).as_str()));
+}
+
+#[gpui_kit::test]
+fn an_attached_image_opens_zooms_pans_and_closes(cx: &mut TestAppContext) {
+    use gpui_kit::{point, ScrollDelta};
+    start(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (window, view) = open(cx, win(1280., 2400.));
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| s.add_task_in(None, "主権が国民")).unwrap()
+        })
+    });
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    let dir = tempfile::tempdir().unwrap();
+    let picture = dir.path().join("m2fq7xcd.png");
+    image::RgbaImage::from_pixel(3000, 6000, image::Rgba([20, 80, 160, 255]))
+        .save(&picture)
+        .unwrap();
+    cx.update(|cx| view.update(cx, |v, cx| v.attach_paths(&[picture], cx)));
+    ui(cx, window, |window, cx| {
+        window.click(("att-open", 0usize), cx)
+    });
+
+    let viewer = cx
+        .update_window(window, |_, window, cx| {
+            malakt_mahoz::image_view::opened(window, cx)
+        })
+        .unwrap()
+        .expect("画像が開く");
+    let state = |cx: &mut TestAppContext| {
+        let viewer = viewer.clone();
+        cx.update_window(window, move |_, window, cx| {
+            let viewport = window.viewport_size();
+            let v = viewer.read(cx);
+            (v.fits(), v.scale(viewport), v.frame(viewport))
+        })
+        .unwrap()
+    };
+    let (fits, fit, _) = state(cx);
+    assert!(fits);
+    assert!(fit < 1.);
+    assert_eq!(
+        cx.update(|cx| viewer.read(cx).path().file_name().unwrap().to_owned()),
+        "m2fq7xcd.png"
+    );
+
+    ui(cx, window, |window, cx| window.press("+", cx));
+    let (fits, scale, _) = state(cx);
+    assert!(!fits);
+    assert!((scale - fit * 1.25).abs() < 1e-4, "{scale}");
+    ui(cx, window, |window, cx| window.press("-", cx));
+    assert!((state(cx).1 - fit).abs() < 1e-4);
+    ui(cx, window, |window, cx| window.press("0", cx));
+    assert!(state(cx).0);
+    ui(cx, window, |window, cx| window.press("0", cx));
+    assert_eq!(state(cx).1, 1.);
+    ui(cx, window, |window, cx| window.click("image-zoom-out", cx));
+    assert!((state(cx).1 - 0.8).abs() < 1e-4);
+    ui(cx, window, |window, cx| window.click("image-fit", cx));
+    assert!(state(cx).0);
+
+    ui(cx, window, |window, cx| {
+        window.scroll(
+            "image-view",
+            ScrollDelta::Pixels(point(px(0.), px(120.))),
+            cx,
+        )
+    });
+    let (fits, scale, _) = state(cx);
+    assert!(!fits);
+    assert!(scale > fit, "{scale}");
+
+    ui(cx, window, |window, cx| window.press("0", cx));
+    ui(cx, window, |window, cx| window.press("0", cx));
+    let (_, _, before) = state(cx);
+    let from = before.center();
+    let to = point(from.x, from.y + px(150.));
+    ui(cx, window, |window, cx| {
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(point(from.x, from.y + px(60.)), Some(MouseButton::Left), cx);
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+        window.pointer_up(to, MouseButton::Left, cx);
+    });
+    let (_, _, after) = state(cx);
+    assert_eq!(after.origin.x, before.origin.x);
+    assert_eq!(after.origin.y, before.origin.y + px(150.));
+    assert!(cx
+        .update_window(window, |_, window, cx| malakt_mahoz::image_view::is_open(
+            window, cx
+        ))
+        .unwrap());
+
+    ui(cx, window, |window, cx| {
+        window.double_click("image-view-picture", cx)
+    });
+    assert!(state(cx).0);
+    ui(cx, window, |window, cx| {
+        window.double_click("image-view-picture", cx)
+    });
+    assert_eq!(state(cx).1, 1.);
+    ui(cx, window, |window, cx| window.click("image-fit", cx));
+
+    let (_, _, frame) = state(cx);
+    let outside = point(frame.left() - px(20.), frame.center().y);
+    ui(cx, window, |window, cx| {
+        window.pointer_down(outside, MouseButton::Left, cx);
+        window.pointer_up(outside, MouseButton::Left, cx);
+    });
+    assert!(!cx
+        .update_window(window, |_, window, cx| malakt_mahoz::image_view::is_open(
+            window, cx
+        ))
+        .unwrap());
+
+    ui(cx, window, |window, cx| {
+        window.click(("att-open", 0usize), cx)
+    });
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    assert!(!cx
+        .update_window(window, |_, window, cx| malakt_mahoz::image_view::is_open(
+            window, cx
+        ))
+        .unwrap());
+}
+
+#[gpui_kit::test]
+fn page_keys_reload_and_fullscreen_work_on_the_list(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                for n in 0..25 {
+                    s.add_task_in(None, &format!("k{n:02}x7q"))?;
+                }
+                Ok(())
+            })
+            .unwrap()
+        })
+    });
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    ui(cx, window, |window, cx| {
+        view.read(cx).focus.clone().focus(window, cx)
+    });
+    let cursor = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).cursor_index());
+    let press =
+        |cx: &mut TestAppContext, key: &str| ui(cx, window, |window, cx| window.press(key, cx));
+
+    press(cx, "down");
+    assert_eq!(cursor(cx), Some(0));
+    press(cx, "pagedown");
+    assert_eq!(cursor(cx), Some(10));
+    press(cx, "pagedown");
+    assert_eq!(cursor(cx), Some(20));
+    press(cx, "pagedown");
+    assert_eq!(cursor(cx), Some(24));
+    press(cx, "pageup");
+    assert_eq!(cursor(cx), Some(14));
+
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store.add_task_in(None, "v5nd2wkr").unwrap();
+        })
+    });
+    press(cx, "f5");
+    cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 26));
+    press(cx, "secondary-r");
+    cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 26));
+
+    let full = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, _| window.is_fullscreen())
+            .unwrap()
+    };
+    let fullscreen_key = key("f11", "ctrl-cmd-f");
+    press(cx, fullscreen_key);
+    assert!(full(cx));
+    ui(cx, window, |window, cx| window.blur(cx));
+    press(cx, fullscreen_key);
+    assert!(!full(cx));
+}
+
+#[gpui_kit::test]
+fn the_window_menu_opens_the_keys(cx: &mut TestAppContext) {
+    use malakt_mahoz::panes::PaneOverlay;
+    start(cx);
+    let (window, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    cx.run_until_parked();
+    let mut at = None;
+    ui(cx, window, |window, _| {
+        let menu = window.find("toggle-sidebar").bounds();
+        at = Some(menu.center() + gpui_kit::point(px(300.), px(0.)));
+    });
+    let at = at.unwrap();
+    let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    v.run_until_parked();
+    pick(cx, window, "キー操作");
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(view.read(cx).pane_overlay, Some(PaneOverlay::Help)));
+}
+
+#[gpui_kit::test]
+fn the_keys_open_and_close_in_a_window_without_tasks(cx: &mut TestAppContext) {
+    use malakt_mahoz::keys_help::{self, Place};
+    use malakt_mahoz::now_playing::NowPlayingReader;
+    use malakt_mahoz::pomodoro::{self, MediaSender};
+    start(cx);
+    cx.update(|cx| {
+        cx.set_global(MediaSender(std::sync::Arc::new(|_| Ok(()))));
+        cx.set_global(NowPlayingReader(std::sync::Arc::new(|| Ok(None))));
+    });
+    let window = cx.update(|cx| pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+    let shown = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| keys_help::opened(window, cx))
+            .unwrap()
+    };
+    assert!(shown(cx).is_none());
+
+    ui(cx, window, |window, cx| {
+        keys_help::open_from_menu(window, cx)
+    });
+    cx.run_until_parked();
+    let help = shown(cx).expect("キー操作が開く");
+    assert_eq!(cx.update(|cx| help.read(cx).place()), Place::Pomodoro);
+    ui(cx, window, |window, cx| window.click("dialog-close", cx));
+    assert!(shown(cx).is_none());
+
+    ui(cx, window, keys_help::toggle);
+    assert!(shown(cx).is_some());
+    let corner = gpui_kit::point(px(4.), px(4.));
+    ui(cx, window, |window, cx| {
+        window.pointer_down(corner, MouseButton::Left, cx);
+        window.pointer_up(corner, MouseButton::Left, cx);
+    });
+    assert!(shown(cx).is_none());
+}
+
+#[gpui_kit::test]
+fn history_names_the_parent_and_splits_long_descriptions(cx: &mut TestAppContext) {
+    use malakt_core::TaskDraft;
+    start(cx);
+    let (window, view) = open(cx, win(1280., 2400.));
+    let (parent, child) = cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let parent = s.add_task_in(None, "国政は国民")?;
+                let child = s.add_task_in(None, "の厳粛な信託")?;
+                let mut d = TaskDraft::from(&s.task(&child.id)?);
+                d.parent_id = Some(parent.id.clone());
+                d.description = "によるもので\nあつて".into();
+                s.update_task(&child.id, &d)?;
+                d.description = "によるもので\nその権威は".into();
+                s.update_task(&child.id, &d)?;
+                Ok((parent, child))
+            })
+            .unwrap()
+        })
+    });
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.open_panel(&child.id, window, cx))
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+    cx.update(|cx| {
+        let v = view.read(cx);
+        let texts: Vec<String> = v
+            .timeline_events(v.detail.as_ref().unwrap(), cx)
+            .into_iter()
+            .map(|e| e.text)
+            .collect();
+        let named = format!("親タスクを「{}」に設定しました", parent.title);
+        assert!(texts.contains(&named), "{texts:?}");
+    });
+
+    ui(cx, window, |window, cx| window.click("history", cx));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::History));
+    ui(cx, window, |window, _| {
+        assert!(window.find("history-0-2-0-before").visible());
+        assert!(window.find("history-0-2-0-after").visible());
+    });
+}
+
+#[gpui_kit::test]
+fn the_time_basis_and_stats_period_are_picked_in_the_stats(cx: &mut TestAppContext) {
+    use malakt_core::timing::{Basis, EndBasis, Period, StartBasis};
+    start(cx);
+    let (window, view) = open(cx, win(1280., 1400.));
+    let (top, first, second) = cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let top = s.create_workspace(None, "z4mq8tpa")?;
+                let first = s.create_workspace(Some(&top.id), "h2vk9rcx")?;
+                let second = s.create_workspace(Some(&top.id), "p7nw3yeb")?;
+                s.add_task_in(Some(&top.id), "これは人類普遍")?;
+                s.add_task_in(Some(&first.id), "の原理であり")?;
+                s.add_task_in(Some(&second.id), "この憲法は")?;
+                Ok((top.id, first.id, second.id))
+            })
+            .unwrap()
+        })
+    });
+    let to = top.clone();
+    cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(to), cx)));
+    ui(cx, window, |window, cx| window.click("open-stats", cx));
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.modal, Modal::Stats(Some(top.clone())));
+        let groups: Vec<&str> = v
+            .stats_view
+            .as_ref()
+            .unwrap()
+            .groups
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(groups, ["h2vk9rcx", "p7nw3yeb", "このワークスペース"]);
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("stats-period", 0usize), cx)
+    });
+    cx.update(|cx| assert_eq!(view.read(cx).stats_period, Period::Week));
+    ui(cx, window, |window, cx| {
+        window.click(("stats-period", 4usize), cx)
+    });
+    cx.update(|cx| assert_eq!(view.read(cx).stats_period, Period::All));
+
+    let basis =
+        |cx: &mut TestAppContext, id: &str| store(cx, |s| s.workspace(id).unwrap().time_basis);
+    ui(cx, window, |window, cx| window.click("stats-basis", cx));
+    pick(cx, window, "PR を作った時");
+    assert_eq!(
+        basis(cx, &top),
+        Some(Basis::new(StartBasis::PrOpened, Basis::STANDARD.end))
+    );
+    ui(cx, window, |window, cx| window.click("stats-basis", cx));
+    pick(
+        cx,
+        window,
+        &format!("標準に合わせる（{}）", Basis::STANDARD.label()),
+    );
+    assert_eq!(basis(cx, &top), None);
+    assert_eq!(basis(cx, &first), None);
+    assert_eq!(basis(cx, &second), None);
+
+    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
+    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    ui(cx, window, |window, cx| window.click("open-stats", cx));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Stats(None)));
+    ui(cx, window, |window, cx| window.click("stats-basis", cx));
+    pick(cx, window, "完了にした時");
+    assert_eq!(
+        store(cx, |s| s.time_basis_standard().unwrap()),
+        Basis::new(Basis::STANDARD.start, EndBasis::Completed)
+    );
+    cx.update(|cx| {
+        assert_eq!(
+            view.read(cx).time_standard,
+            Basis::new(Basis::STANDARD.start, EndBasis::Completed)
+        )
+    });
+}
+
+fn open_settings_at(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+    section: malakt_mahoz::state::CustomizeSection,
+) {
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_appearance(window, cx);
+            v.show_appearance_section(section, window, cx);
+        })
+    });
+}
+
+fn view_error(cx: &mut TestAppContext, view: &Entity<MainView>) -> Option<String> {
+    cx.update(|cx| view.read(cx).error.as_ref().map(|e| e.to_string()))
+}
+
+#[gpui_kit::test]
+fn caldav_works_from_another_process_window(a: &mut TestAppContext, b: &mut TestAppContext) {
+    use malakt_mahoz::caldav::Secrets;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_pair(a, b, &path);
+    let (server, secrets) = caldav(a, None);
+    let child_synced = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (mut child_dav, _, _) = fake_caldav(None);
+    child_dav.secrets = secrets.clone();
+    child_dav.connect = std::sync::Arc::new({
+        let (synced, server) = (child_synced.clone(), server.clone());
+        move |_, _, _| {
+            synced.store(true, std::sync::atomic::Ordering::SeqCst);
+            Box::new(server.clone())
+        }
+    });
+    b.update(|cx| malakt_mahoz::caldav::connect(child_dav, cx));
+    let (_main, main_view) = open(a, wide());
+    let (window, view) = open(b, wide());
+    pump(a, b);
+
+    add_caldav_account(b, window, &view);
+    pump(a, b);
+    let accounts = store(a, |s| s.caldav_accounts().unwrap());
+    assert_eq!(
+        accounts.len(),
+        1,
+        "子で足したアカウントが親のデータベースにない"
+    );
+    let id = accounts[0].id.clone();
+    assert_eq!(secrets.get(&id).unwrap().as_deref(), Some("pw"));
+    assert!(
+        !server.lock().calls.is_empty(),
+        "子で足したアカウントを親が同期しない"
+    );
+    assert!(
+        !child_synced.load(std::sync::atomic::Ordering::SeqCst),
+        "子のプロセスが同期した"
+    );
+    ui(b, window, |window, _| {
+        assert!(window.find(("caldav-account", 0usize)).visible());
+        assert!(window.try_find("caldav-add-error").is_none());
+    });
+
+    secrets.delete(&id).unwrap();
+    ui(b, window, |window, cx| window.click("caldav-sync", cx));
+    pump(a, b);
+    let state = |cx: &mut TestAppContext| {
+        cx.update(|cx| malakt_mahoz::caldav::shared(cx).read(cx).state(&id))
+    };
+    let failed = state(a);
+    assert!(failed.error.is_some(), "親の同期が失敗していない");
+    assert_eq!(state(b), failed, "親の同期の状態が子に写らない");
+    ui(b, window, |window, _| {
+        assert!(window.find(("caldav-error", 0usize)).visible())
+    });
+    let shown = failed.error.clone().unwrap();
+    for (cx, v) in [(&mut *a, &main_view), (&mut *b, &view)] {
+        let error = view_error(cx, v).unwrap_or_default();
+        assert!(error.contains(&shown), "{error}");
+    }
+    assert!(!child_synced.load(std::sync::atomic::Ordering::SeqCst));
+
+    ui(b, window, |window, cx| {
+        window.click(("caldav-remove", 0usize), cx)
+    });
+    ui(b, window, |window, cx| {
+        window.click("account-remove-yes", cx)
+    });
+    pump(a, b);
+    assert!(store(a, |s| s.caldav_accounts().unwrap()).is_empty());
+    assert_eq!(state(a), malakt_mahoz::caldav::State::default());
+    assert_eq!(state(b), malakt_mahoz::caldav::State::default());
+}
+
+#[gpui_kit::test]
+fn auto_update_works_from_another_process_window(a: &mut TestAppContext, b: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_pair(a, b, &path);
+    let (main, main_view) = open(a, wide());
+    let (window, view) = open(b, wide());
+    pump(a, b);
+    assert!(!has(b, window, "update-now"));
+    b.update(|cx| assert_eq!(malakt_mahoz::update::menu_label(cx), None));
+
+    let root = tempfile::tempdir().unwrap();
+    let staged = staged_update(root.path());
+    let (checked, installed) = updater(a, Ok(Some(staged.clone())), Err("r4kz8wqn"));
+    pump(a, b);
+    assert_eq!(checked.lock().unwrap().len(), 1);
+    assert!(has(b, window, "update-now"), "親が取ってきた版が子に出ない");
+    b.update(|cx| {
+        assert_eq!(
+            malakt_mahoz::update::menu_label(cx),
+            Some("自動アップデートを無効にする")
+        );
+        assert_eq!(
+            malakt_mahoz::update::ready_version(cx).as_deref(),
+            Some("0.2.0")
+        );
+    });
+
+    press_in_settings(
+        b,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::Update,
+        "auto-update-switch",
+    );
+    pump(a, b);
+    assert!(
+        !staged.dir.exists(),
+        "子で無効にしても、親が取ってきた版を消さない"
+    );
+    assert!(!has(a, main, "update-now"));
+    assert!(!has(b, window, "update-now"));
+    b.update(|cx| {
+        assert_eq!(
+            malakt_mahoz::update::menu_label(cx),
+            Some("自動アップデートを有効にする")
+        )
+    });
+    assert_eq!(checked.lock().unwrap().len(), 1);
+
+    let staged = staged_update(root.path());
+    press_in_settings(
+        b,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::Update,
+        "auto-update-switch",
+    );
+    pump(a, b);
+    assert_eq!(
+        checked.lock().unwrap().len(),
+        2,
+        "子で有効にしても、親が確かめない"
+    );
+    assert!(has(a, main, "update-now"));
+    assert!(has(b, window, "update-now"));
+
+    ui(b, window, |window, cx| window.click("update-now", cx));
+    pump(a, b);
+    assert_eq!(
+        *installed.lock().unwrap(),
+        ["0.2.0"],
+        "子の「更新」で親が入れ替えない"
+    );
+    assert!(!staged.dir.exists());
+    for (cx, v) in [(&mut *a, &main_view), (&mut *b, &view)] {
+        assert_eq!(view_error(cx, v).as_deref(), Some("r4kz8wqn"));
+    }
+    assert!(!has(b, window, "update-now"));
+}
+
+#[gpui_kit::test]
+fn reminders_work_from_another_process_window(a: &mut TestAppContext, b: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    start_pair(a, b, &path);
+    a.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            db.store
+                .create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "久の平和を".into(),
+                        due: Some("2099-12-01".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        })
+    });
+    let (_main, main_view) = open(a, wide());
+    let (window, view) = open(b, wide());
+    pump(a, b);
+    b.update(|cx| {
+        assert!(!malakt_mahoz::reminders::is_app(cx));
+        assert_eq!(malakt_mahoz::reminders::menu_label(cx), None);
+    });
+
+    reminders(a, Some("k2vq8xmz"));
+    pump(a, b);
+    b.update(|cx| {
+        assert!(
+            malakt_mahoz::reminders::is_app(cx),
+            "親の連携先が子に写らない"
+        );
+        assert_eq!(
+            malakt_mahoz::reminders::menu_label(cx),
+            Some("リマインダーと連携する")
+        );
+    });
+    for _ in 0..2 {
+        b.update(|cx| view.update(cx, |v, _| v.error = None));
+        pick_sync_provider(b, window, &view, "caldav-pick-reminders");
+        pump(a, b);
+        assert!(!store(a, |s| s.reminders_enabled().unwrap()));
+        assert_eq!(view_error(b, &view).as_deref(), Some("k2vq8xmz"));
+        assert_eq!(view_error(a, &main_view).as_deref(), Some("k2vq8xmz"));
+        wait_sub_closed(b, window);
+        ui(b, window, |window, cx| window.click("dialog-close", cx));
+    }
+
+    let os = reminders(a, None);
+    b.update(|cx| view.update(cx, |v, _| v.error = None));
+    start_reminders_sync(b, window, &view);
+    pump(a, b);
+    assert!(store(a, |s| s.reminders_enabled().unwrap()));
+    assert_eq!(
+        os.lock().unwrap().titles_in("Malakt Mahoz"),
+        ["久の平和を"],
+        "子で連携しても、親がリマインダーに入れない"
+    );
+    assert_eq!(view_error(b, &view), None);
+
+    stop_reminders_sync(b, window, &view);
+    pump(a, b);
+    assert!(!store(a, |s| s.reminders_enabled().unwrap()));
+    assert!(os.lock().unwrap().items.is_empty());
+    assert_eq!(view_error(b, &view), None);
+}
+
+#[gpui_kit::test]
+fn mcp_http_runs_in_the_app_from_another_process_window(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let _one = SECURITY_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    use malakt_mahoz::mcp_http::{self, Config, PortMode};
+    use malakt_mahoz::state::CustomizeSection;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let free = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    mcp_http::save(
+        &mut Store::open(&path).unwrap(),
+        &Config {
+            autostart: false,
+            mode: PortMode::Fixed,
+            port: free,
+        },
+    )
+    .unwrap();
+    start_pair(a, b, &path);
+    let (main, main_view) = open(a, wide());
+    let (window, view) = open(b, wide());
+    pump(a, b);
+    let port = |cx: &mut TestAppContext| cx.update(|cx| mcp_http::port(cx));
+    open_settings_at(b, window, &view, CustomizeSection::McpConnection);
+    open_settings_at(a, main, &main_view, CustomizeSection::McpConnection);
+
+    ui(b, window, |window, cx| window.click("mcp-http-start", cx));
+    pump(a, b);
+    assert_eq!(
+        port(a),
+        Some(free),
+        "子で開始しても、親でサーバーが動かない"
+    );
+    assert_eq!(port(b), Some(free));
+    for (cx, w) in [(&mut *a, main), (&mut *b, window)] {
+        ui(cx, w, |window, _| {
+            assert!(window.find("mcp-http-url").visible());
+            assert!(window.find("mcp-http-stop").visible());
+        });
+    }
+
+    ui(a, main, |window, cx| window.click("mcp-http-stop", cx));
+    pump(a, b);
+    assert_eq!(port(a), None);
+    assert_eq!(port(b), None, "親で止めたのに、子では動いて見える");
+    ui(b, window, |window, _| {
+        assert!(window.try_find("mcp-http-url").is_none());
+        assert!(window.find("mcp-http-start").visible());
+    });
+
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = taken.local_addr().unwrap().port();
+    b.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            mcp_http::save(
+                &mut db.store,
+                &Config {
+                    autostart: false,
+                    mode: PortMode::Fixed,
+                    port: busy,
+                },
+            )
+            .unwrap()
+        })
+    });
+    ui(b, window, |window, cx| window.click("mcp-http-start", cx));
+    pump(a, b);
+    assert_eq!(port(a), None);
+    http_error_contains(
+        b,
+        &view,
+        &format!("ポート {busy} はほかのアプリが使っています"),
+    );
+    ui(b, window, |window, _| {
+        assert!(window.find("mcp-http-error").visible())
+    });
+    drop(taken);
+
+    ui(b, window, |window, cx| {
+        window.click(("mcp-http-port-mode", 0usize), cx)
+    });
+    ui(b, window, |window, cx| window.click("mcp-http-start", cx));
+    pump(a, b);
+    let opened = port(a).expect("自動のポートで、親でサーバーが動く");
+    assert_eq!(port(b), Some(opened));
+    assert_eq!(store(a, |s| mcp_http::config(s).unwrap()).port, opened);
+    http_error_is_clear(b, &view);
+    ui(b, window, |window, cx| window.click("mcp-http-stop", cx));
+    pump(a, b);
+    assert_eq!(port(a), None, "子で止めても、親のサーバーが止まらない");
+    assert_eq!(port(b), None);
+}
+
+fn http_error_contains(cx: &mut TestAppContext, view: &Entity<MainView>, text: &str) {
+    cx.update(|cx| {
+        let error = view.read(cx).mcp_http_error.clone().unwrap_or_default();
+        assert!(error.contains(text), "{error}");
+    });
+}
+
+fn http_error_is_clear(cx: &mut TestAppContext, view: &Entity<MainView>) {
+    cx.update(|cx| assert!(view.read(cx).mcp_http_error.is_none()));
 }

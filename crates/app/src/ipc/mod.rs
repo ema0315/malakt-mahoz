@@ -86,6 +86,9 @@ pub fn window_op(r: WinRef, op: WinOp, cx: &mut App) -> bool {
         }
         return true;
     }
+    if matches!(op, WinOp::Activate | WinOp::Untuck) {
+        allow_foreground();
+    }
     let ask = serde_json::json!({ "window": r, "op": op });
     let state = ipc(cx);
     if state.parent.is_some() {
@@ -101,6 +104,38 @@ pub fn window_op(r: WinRef, op: WinOp, cx: &mut App) -> bool {
             .iter()
             .find(|c| c.id == r.proc)
             .is_some_and(|c| c.peer.send(Msg::Ask(ask)))
+}
+
+pub fn allow_foreground() {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+}
+
+pub fn window_opened(handle: AnyWindowHandle, cx: &mut App) {
+    if is_child(cx) {
+        let opened = win_ref(handle, cx);
+        tell_parent(serde_json::json!({ "opened": opened }), cx);
+    } else {
+        broadcast_windows(cx);
+    }
+}
+
+pub fn watch_windows(cx: &mut App) {
+    cx.on_window_closed(|cx, closed| {
+        if is_child(cx) {
+            let closed = WinRef {
+                proc: here(cx),
+                window: closed.as_u64(),
+            };
+            tell_parent(serde_json::json!({ "closed_window": closed }), cx);
+        } else {
+            broadcast_windows(cx);
+        }
+    })
+    .detach();
 }
 
 pub fn remote_windows(cx: &App) -> Vec<WinRef> {
@@ -470,6 +505,7 @@ pub fn add_child_as(id: u64, peer: Peer, inbox: Inbox, cx: &mut App) {
     peer.send(Msg::Ready);
     let state = ipc(cx);
     state.children.push(Child { id, peer });
+    broadcast_windows(cx);
     cx.spawn(async move |cx| {
         while let Ok(msg) = inbox.0.recv().await {
             cx.update(|cx| from_child(id, msg, cx));

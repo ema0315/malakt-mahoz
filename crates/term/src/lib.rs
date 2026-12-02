@@ -1009,4 +1009,115 @@ mod tests {
         assert_eq!(indexed(232), 0x080808);
         assert_eq!(indexed(255), 0xeeeeee);
     }
+
+    #[test]
+    fn dim_colors_are_two_thirds_as_bright() {
+        assert_eq!(dim(0xffffff), 0xaaaaaa);
+        assert_eq!(dim(0x302010), 0x20150a);
+        assert_eq!(named(NamedColor::Foreground), FOREGROUND);
+        assert_eq!(named(NamedColor::BrightForeground), FOREGROUND);
+        assert_eq!(named(NamedColor::Background), BACKGROUND);
+        assert_eq!(named(NamedColor::Cursor), CURSOR);
+        assert_eq!(named(NamedColor::DimForeground), dim(FOREGROUND));
+        let dims = [
+            NamedColor::DimBlack,
+            NamedColor::DimRed,
+            NamedColor::DimGreen,
+            NamedColor::DimYellow,
+            NamedColor::DimBlue,
+            NamedColor::DimMagenta,
+            NamedColor::DimCyan,
+            NamedColor::DimWhite,
+        ];
+        for (ix, color) in dims.into_iter().enumerate() {
+            assert_eq!(named(color), dim(ANSI[ix]));
+        }
+        assert_eq!(named(NamedColor::Red), ANSI[1]);
+        assert_eq!(named(NamedColor::BrightWhite), ANSI[15]);
+    }
+
+    #[test]
+    fn color_queries_answer_with_the_palette() {
+        assert_eq!(color_at(1), ANSI[1]);
+        assert_eq!(color_at(208), 0xff8700);
+        assert_eq!(color_at(256), FOREGROUND);
+        assert_eq!(color_at(267), FOREGROUND);
+        assert_eq!(color_at(257), BACKGROUND);
+        assert_eq!(color_at(268), BACKGROUND);
+        assert_eq!(color_at(258), CURSOR);
+        assert_eq!(color_at(259), dim(FOREGROUND));
+    }
+
+    #[test]
+    fn options_start_a_profile_in_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = Profile {
+            id: "zsh".into(),
+            name: "zsh".into(),
+            kind: profile::Kind::Shell,
+            program: "/bin/zsh".into(),
+            args: vec!["-l".into()],
+        };
+        let options = Options::of(&shell, Some(dir.path().to_owned()));
+        assert_eq!(options.program, "/bin/zsh");
+        assert_eq!(options.args, ["-l"]);
+        assert_eq!(options.cwd.as_deref(), Some(dir.path()));
+        assert!(options.env.is_empty());
+        assert_eq!((options.cols, options.rows), (80, 24));
+        let wsl = Profile {
+            id: "wsl:q7xk2mvp".into(),
+            name: "q7xk2mvp".into(),
+            kind: profile::Kind::Wsl,
+            program: "wsl.exe".into(),
+            args: vec!["-d".into(), "q7xk2mvp".into()],
+        };
+        let options = Options::of(&wsl, None);
+        assert_eq!(options.cwd, None);
+        assert_eq!(options.args, ["-d", "q7xk2mvp", "--cd", "~"]);
+    }
+
+    #[test]
+    fn the_grid_size_is_the_screen() {
+        let size = Size { cols: 12, rows: 5 };
+        assert_eq!(size.total_lines(), 5);
+        assert_eq!(size.screen_lines(), 5);
+        assert_eq!(size.columns(), 12);
+    }
+
+    #[test]
+    fn every_powerline_and_block_character_has_a_shape() {
+        let triangles = [
+            ('\u{e0b1}', [[0., 0.], [1., 0.5], [0., 1.]], false),
+            ('\u{e0b2}', [[1., 0.], [0., 0.5], [1., 1.]], true),
+            ('\u{e0b8}', [[0., 0.], [1., 1.], [0., 1.]], true),
+            ('\u{e0ba}', [[1., 0.], [1., 1.], [0., 1.]], true),
+            ('\u{e0bc}', [[0., 0.], [1., 0.], [0., 1.]], true),
+        ];
+        for (c, points, filled) in triangles {
+            assert_eq!(powerline_shape(c), Some((points, filled)), "{c}");
+        }
+        let half = 0.5;
+        let q = |x: f32, y: f32| [x, y, half, half];
+        let blocks: [(char, Vec<[f32; 4]>, f32); 16] = [
+            ('░', vec![[0., 0., 1., 1.]], 0.25),
+            ('▓', vec![[0., 0., 1., 1.]], 0.75),
+            ('▔', vec![[0., 0., 1., 0.125]], 1.),
+            ('▕', vec![[0.875, 0., 0.125, 1.]], 1.),
+            ('▖', vec![q(0., 0.5)], 1.),
+            ('▗', vec![q(0.5, 0.5)], 1.),
+            ('▘', vec![q(0., 0.)], 1.),
+            ('▙', vec![q(0., 0.), q(0., 0.5), q(0.5, 0.5)], 1.),
+            ('▚', vec![q(0., 0.), q(0.5, 0.5)], 1.),
+            ('▛', vec![q(0., 0.), q(0.5, 0.), q(0., 0.5)], 1.),
+            ('▜', vec![q(0., 0.), q(0.5, 0.), q(0.5, 0.5)], 1.),
+            ('▝', vec![q(0.5, 0.)], 1.),
+            ('▞', vec![q(0.5, 0.), q(0., 0.5)], 1.),
+            ('▟', vec![q(0.5, 0.), q(0., 0.5), q(0.5, 0.5)], 1.),
+            ('▓', vec![[0., 0., 1., 1.]], 0.75),
+            ('▒', vec![[0., 0., 1., 1.]], 0.5),
+        ];
+        for (c, rects, alpha) in blocks {
+            assert_eq!(block_rects(c), Some((rects, alpha)), "{c}");
+        }
+    }
 }

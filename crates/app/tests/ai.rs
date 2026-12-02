@@ -12472,6 +12472,51 @@ fn a_chat_in_another_process_window_works_like_the_main_one(
     assert_eq!(read(b, |s| s.items.clone()), read(a, |s| s.items.clone()));
 }
 
+#[gpui_kit::test]
+fn a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_the_main_window(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let world = start_with(a, Store::open(&path).unwrap());
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (main_window, view) = open(a, wide());
+    let task = new_task(a, "信義に信頼して");
+    world.reply(text_reply("は正当に選挙された。"));
+    wait(a, "AI 者を通じて行", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
+    let me = a.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));
+    b.update(|cx| malakt_mahoz::ipc::attach_parent(to_parent, child_in, me, |_| {}, cx));
+    let _child = start_with(b, Store::open(&path).unwrap());
+    pump(a, b);
+    let bots = b
+        .update(|cx| malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap());
+    pump(a, b);
+
+    world.reply(text_reply(&format!(
+        "[会場のタスク](malakt-mahoz://task/{task}) のもたらす恵沢を確保。"
+    )));
+    ui(b, bots, |window, cx| {
+        window.click("ai-input", cx);
+        window.input("に由来しその権力", cx);
+        window.click("ai-send", cx);
+    });
+    pump(a, b);
+    wait_both(a, b, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    ui(b, bots, |_, _| {});
+    a.update(|cx| assert_eq!(view.read(cx).panel, None));
+
+    ui(b, bots, |window, cx| {
+        window.click(("task-chip", 0usize), cx)
+    });
+    pump(a, b);
+    a.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
+    assert_eq!(a.update(|cx| cx.active_window()), Some(main_window));
+}
+
 fn comment_on_detail(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -12615,7 +12660,9 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
 }
 
 #[gpui_kit::test]
-fn an_imported_comment_to_a_bot_is_not_its_instruction(cx: &mut TestAppContext) {
+fn imported_comments_are_left_out_but_comments_written_around_an_import_go_to_the_bot(
+    cx: &mut TestAppContext,
+) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("q7xk2mvp.zip");
     {
@@ -12670,6 +12717,51 @@ fn an_imported_comment_to_a_bot_is_not_its_instruction(cx: &mut TestAppContext) 
     assert_eq!(world.sent().len(), 1);
     let comments = cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap());
     assert_eq!(comments.len(), 2);
+
+    let tomorrow = malakt_core::now_ms() + 86_400_000;
+    world.reply(text_reply("全世界の国民が、ひとしく恐怖と欠乏から免かれ。"));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .add_comment(&task, None, "@q7xk2mvp 専制と隷従")
+                .unwrap();
+            db.store
+                .import_batch(
+                    None,
+                    &malakt_core::intake::Batch {
+                        source: malakt_core::intake::Source::Notion,
+                        host: None,
+                        items: vec![malakt_core::intake::Item {
+                            key: "q7xk2mvp".into(),
+                            title: "圧迫と偏狭".into(),
+                            comments: vec![malakt_core::intake::ItemComment {
+                                author: String::new(),
+                                body: "@q7xk2mvp 地上から永遠に".into(),
+                                at: Some(tomorrow),
+                            }],
+                            ..Default::default()
+                        }],
+                    },
+                )
+                .unwrap();
+            cx.notify();
+        })
+    });
+    wait(cx, "専制と隷従", |s| {
+        s.parallel.len() == 2 && s.parallel.iter().all(|p| p.done)
+    });
+    cx.run_until_parked();
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let first = sent[1].2["messages"][0]["content"][0]["text"].to_string();
+    assert!(first.contains("専制と隷従"), "{first}");
+
+    world.reply(text_reply("平和のうちに生存する権利を有する。"));
+    comment_on_detail(cx, window, &view, "@q7xk2mvp 恒久の平和を念願し");
+    wait(cx, "恒久の平和", |s| {
+        s.parallel.len() == 3 && s.parallel.iter().all(|p| p.done)
+    });
+    assert_eq!(world.sent().len(), 3);
 }
 
 fn comment_on_detail_text(

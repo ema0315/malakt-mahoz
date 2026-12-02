@@ -329,9 +329,12 @@ impl MarkdownPlugin for RefChip {
                 chip.cursor_pointer()
                     .hover(move |s| s.border_color(primary))
                     .on_click(move |_, window, cx| {
-                        crate::in_main(main.as_ref(), window, cx, |main, window, cx| {
-                            main.open_panel(&id, window, cx)
-                        });
+                        crate::in_main(
+                            main.as_ref(),
+                            crate::MainOp::OpenTask(id.clone()),
+                            window,
+                            cx,
+                        );
                     })
             }
             Target::Web(url) => {

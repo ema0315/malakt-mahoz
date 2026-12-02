@@ -117,6 +117,7 @@ pub fn run(what: &str, store: malakt_core::Store) -> Result<()> {
             ipc::attach_parent(peer, inbox, id, |cx| cx.quit(), cx);
             crate::init(store, cx);
             crate::browser::use_system_browser(cx);
+            crate::caldav::connect_system(cx);
             crate::db::watch(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {

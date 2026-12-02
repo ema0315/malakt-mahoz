@@ -272,4 +272,40 @@ mod tests {
         assert!(!old_bundle.exists() && !old_exe.exists());
         assert_eq!(std::fs::read(&exe).unwrap(), b"now");
     }
+
+    #[test]
+    fn copying_a_bundle_copies_every_file_inside_it() {
+        let root = tempfile::tempdir().unwrap();
+        let from = root.path().join("q7xk.app");
+        std::fs::create_dir_all(from.join("Contents/MacOS")).unwrap();
+        std::fs::create_dir_all(from.join("Contents/Resources")).unwrap();
+        std::fs::write(from.join("Contents/MacOS/malakt-mahoz"), b"r4tn").unwrap();
+        std::fs::write(from.join("Contents/Resources/h2mv"), b"z3pk").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("MacOS/malakt-mahoz", from.join("Contents/b8wd")).unwrap();
+        let to = root.path().join("y6qe.app");
+
+        copy_all(&from, &to).unwrap();
+        assert_eq!(
+            std::fs::read(to.join("Contents/MacOS/malakt-mahoz")).unwrap(),
+            b"r4tn"
+        );
+        assert_eq!(
+            std::fs::read(to.join("Contents/Resources/h2mv")).unwrap(),
+            b"z3pk"
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            std::fs::read_link(to.join("Contents/b8wd")).unwrap(),
+            Path::new("MacOS/malakt-mahoz")
+        );
+        assert!(from.join("Contents/MacOS/malakt-mahoz").exists());
+    }
+
+    #[test]
+    fn leftovers_are_named_with_a_dot_beside_the_original() {
+        let path = Path::new("/q7xk/r4tn");
+        assert_eq!(beside(path, ".new"), Path::new("/q7xk/.r4tn.new"));
+        assert_eq!(beside(path, ".old"), Path::new("/q7xk/.r4tn.old"));
+    }
 }
