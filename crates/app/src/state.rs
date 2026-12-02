@@ -595,6 +595,7 @@ pub struct MainView {
     pub issued_ticket: Option<IssuedTicket>,
     pub notices: Vec<Notice>,
     pub notice_tasks: HashMap<Id, Status>,
+    notices_read_for: Option<Id>,
     pub unread_notices: u32,
     pub defaults_draft: TaskDefaults,
     pub error: Option<SharedString>,
@@ -1268,6 +1269,7 @@ impl MainView {
             issued_ticket: None,
             notices: Vec::new(),
             notice_tasks: HashMap::new(),
+            notices_read_for: None,
             unread_notices: 0,
             defaults_draft: TaskDefaults::default(),
             error: crate::update::take_failure(cx)
@@ -1474,6 +1476,7 @@ impl MainView {
         if let Err(error) = result {
             self.error = Some(error.to_string().into());
         }
+        self.read_shown_task_notices(cx);
         if let Some(error) = self.db.read(cx).repeat_error.clone() {
             self.error = Some(error.into());
         }
@@ -5015,6 +5018,20 @@ impl MainView {
         if done.is_some() {
             self.show_notice(format!("状態を「{}」にしました。", status.label()).into());
             self.notice_undo = self.notice.clone();
+        }
+    }
+
+    fn read_shown_task_notices(&mut self, cx: &mut Context<Self>) {
+        let shown = self.detail.as_ref().map(|d| d.task.id.clone());
+        if shown == self.notices_read_for {
+            return;
+        }
+        self.notices_read_for = shown.clone();
+        let Some(id) = shown else {
+            return;
+        };
+        if let Err(error) = crate::db::mark_read(&self.db, cx, |s| s.mark_task_notices_read(&id)) {
+            self.error = Some(format!("タスクの通知を既読にできませんでした: {error}").into());
         }
     }
 

@@ -264,6 +264,20 @@ impl Drop for Db {
     }
 }
 
+pub fn mark_read(
+    db: &Entity<Db>,
+    cx: &mut App,
+    f: impl FnOnce(&mut Store) -> malakt_core::Result<usize>,
+) -> malakt_core::Result<usize> {
+    db.update(cx, |db, cx| {
+        let read = f(&mut db.store)?;
+        if read > 0 {
+            cx.notify();
+        }
+        Ok(read)
+    })
+}
+
 pub fn init(mut store: Store, cx: &mut App) {
     let _ = store.ensure_self();
     let unlocked = !lock::is_enabled(&store).unwrap_or(false);

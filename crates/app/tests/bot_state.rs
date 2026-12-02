@@ -2074,6 +2074,60 @@ every_place!(
     lists_every_chat_and_opens_it_here
 );
 
+fn unread_chat_notices(cx: &mut TestAppContext) -> Vec<String> {
+    cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .notices(10)
+            .unwrap()
+            .into_iter()
+            .filter(|n| n.is_unread())
+            .filter_map(|n| n.chat_id)
+            .collect()
+    })
+}
+
+fn opening_a_chat_here_reads_its_notices(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let (a_chat, b_chat) = two_saved_chats(cx, &world);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            for (chat, dedupe) in [(&a_chat, "m2vx8rjd"), (&b_chat, "h5pk7qse")] {
+                db.store
+                    .add_bot_check_in_notice("吾輩は", "猫である", chat, dedupe)
+                    .unwrap();
+            }
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let mut both = unread_chat_notices(cx);
+    both.sort();
+    let mut want = vec![a_chat.clone(), b_chat.clone()];
+    want.sort();
+    assert_eq!(both, want, "{spot:?}");
+
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    assert_eq!(unread_chat_notices(cx).len(), 2, "{spot:?}");
+    show_chats_here(cx, &here);
+    click_here(cx, &here, ("ai-chat-row", 1usize));
+    assert_eq!(shown_here(cx, &here).0, a_chat, "{spot:?}");
+    let mut on = here.cx(cx);
+    on.run_until_parked();
+    cx.run_until_parked();
+    assert_eq!(
+        unread_chat_notices(&mut on),
+        std::slice::from_ref(&b_chat),
+        "{spot:?}"
+    );
+    assert_eq!(unread_chat_notices(cx), [b_chat], "{spot:?}");
+}
+every_place!(
+    every_place_reads_the_notices_of_an_opened_chat,
+    opening_a_chat_here_reads_its_notices
+);
+
 fn switches_its_bot_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
