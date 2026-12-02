@@ -5,29 +5,25 @@ use gpui_kit::component::text::{
 };
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
-    div, px, App, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
-    WeakEntity, Window,
+    div, px, App, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, Window,
 };
 
 use crate::feel;
 use crate::render::app_icon;
-use crate::state::MainView;
 
 const NAME: &str = "task-chip";
 
 const MAX_WIDTH: f32 = 320.;
 
-pub fn extensions(main: Option<WeakEntity<MainView>>) -> MarkdownExtensions {
+pub fn extensions() -> MarkdownExtensions {
     MarkdownExtensions::default()
         .parser_revision(1)
-        .plugin(crate::ref_chip::RefChip { main: main.clone() })
-        .plugin(TaskChip { main })
+        .plugin(crate::ref_chip::RefChip)
+        .plugin(TaskChip)
         .plugin(crate::artifact_chip::ArtifactChip)
 }
 
-struct TaskChip {
-    main: Option<WeakEntity<MainView>>,
-}
+struct TaskChip;
 
 #[derive(Clone)]
 enum Linked {
@@ -124,7 +120,7 @@ impl MarkdownPlugin for TaskChip {
             .bg(theme.background)
             .child(app_icon(icon).size_3p5().flex_none())
             .child(div().min_w_0().truncate().child(title));
-        let (linked, primary, main) = (linked.clone(), theme.primary, self.main.clone());
+        let (linked, primary) = (linked.clone(), theme.primary);
         Some(InlineElement::new(
             chip.cursor_pointer()
                 .hover(move |s| s.border_color(primary))
@@ -136,7 +132,7 @@ impl MarkdownPlugin for TaskChip {
                         Linked::Task(id) => crate::MainOp::OpenTask(id.clone()),
                         Linked::Comment(id) => crate::MainOp::OpenComment(id.clone()),
                     };
-                    crate::in_main(main.as_ref(), op, window, cx);
+                    crate::open_in_place(op, window, cx);
                 })
                 .test_support(),
         ))

@@ -4261,10 +4261,10 @@ fn frame_of(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Entity<MainView
 }
 
 #[gpui_kit::test]
-fn a_task_chip_in_a_chat_window_opens_the_task_in_that_window(cx: &mut TestAppContext) {
+fn a_task_chip_in_a_chat_window_opens_the_task_in_the_main_window(cx: &mut TestAppContext) {
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
+    let (window, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     let task = new_task(cx, "食うという話で");
     world.reply(text_reply("間中で一番獰悪な種。"));
     wait(cx, "AI まだ無いどこ", |s| {
@@ -4290,9 +4290,134 @@ fn a_task_chip_in_a_chat_window_opens_the_task_in_that_window(cx: &mut TestAppCo
     ui(cx, chat_window, |window, cx| {
         window.click(("task-chip", 0usize), cx)
     });
+    cx.run_until_parked();
     let here = frame_of(cx, chat_window);
-    cx.update(|cx| assert_eq!(here.read(cx).panel.as_deref(), Some(task.as_str())));
-    cx.update(|cx| assert_eq!(view.read(cx).panel, None));
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
+    cx.update(|cx| assert_eq!(here.read(cx).panel, None));
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(window));
+}
+
+#[gpui_kit::test]
+fn a_task_chip_opens_the_task_where_a_window_already_shows_it(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (main, main_view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (window, view) = open(cx, wide());
+    let task = new_task(cx, "食うという話で");
+    let other = new_task(cx, "当時は何という");
+    world.reply(text_reply("間中で一番獰悪な種。"));
+    wait(cx, "AI まだ無いどこ", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    let pane = open_chat(cx, window, &view);
+    let text = format!(
+        "[会場のタスク](malakt-mahoz://task/{task}) と [ほかのタスク](malakt-mahoz://task/{other})"
+    );
+    let second = text.find(" と [").unwrap() + " と ".len();
+    world.reply(text_reply(&text));
+    say(cx, window, &pane, "たから別段恐ろし");
+    wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 2);
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.open_panel(&task, window, cx));
+    });
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.open_panel(&other, window, cx));
+    });
+    cx.update_window(main, |_, window, cx| {
+        main_view.update(cx, |v, cx| v.open_panel(&task, window, cx));
+    })
+    .unwrap();
+    ui(cx, window, |window, cx| {
+        window.click(("task-chip", second), cx)
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(other.as_str())));
+    cx.update(|cx| assert_eq!(main_view.read(cx).panel.as_deref(), Some(task.as_str())));
+
+    ui(cx, window, |window, cx| {
+        window.click(("task-chip", 0usize), cx)
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(main_view.read(cx).panel.as_deref(), Some(task.as_str())));
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(other.as_str())));
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(main));
+}
+
+#[gpui_kit::test]
+fn a_task_chip_in_a_bot_pane_of_the_main_window_opens_the_task_in_its_task_pane(
+    cx: &mut TestAppContext,
+) {
+    use malakt_core::panes::Dir;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let task = new_task(cx, "食うという話で");
+    let bot = cx.update(|cx| ai::shared(cx).read(cx).current_bot(cx).unwrap().id);
+    let id = cx
+        .update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                let id = v.split_pane(Dir::Right, window, cx);
+                v.pane_pick = None;
+                v.put_bot_in_pane(id, &bot, window, cx);
+                id
+            })
+        })
+        .unwrap();
+    ui(cx, window, |_, _| {});
+    let child = cx.update(|cx| view.read(cx).children[&id].clone());
+    let chat = cx.update(|cx| child.read(cx).bot_pane.clone().expect("bot のペイン"));
+    world.reply(text_reply(&format!(
+        "[会場のタスク](malakt-mahoz://task/{task}) のは時々我々を捕えて。"
+    )));
+    ui(cx, window, |window, cx| {
+        chat.update(cx, |pane, cx| pane.focus_input(window, cx));
+        window.input("たから別段恐ろし", cx);
+        chat.update(cx, |pane, cx| pane.submit(window, cx));
+    });
+    let talk = cx.update(|cx| chat.read(cx).session().clone());
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        if cx.update(|cx| {
+            let s = talk.read(cx);
+            !s.busy && s.items.len() >= 2
+        }) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    ui(cx, window, |window, cx| {
+        window
+            .within(("pane", id as usize))
+            .click(("task-chip", 0usize), cx)
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
+    cx.update(|cx| assert_eq!(child.read(cx).panel, None));
+    cx.update(|cx| assert_eq!(view.read(cx).layout.focus(), view.read(cx).primary));
+}
+
+#[gpui_kit::test]
+fn a_task_detail_in_a_chat_window_splits_to_the_right(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let task = new_task(cx, "食うという話で");
+    world.reply(text_reply("間中で一番獰悪な種。"));
+    wait(cx, "AI まだ無いどこ", |s| {
+        !s.busy && !s.runs.is_empty()
+    });
+    let pane = open_chat(cx, window, &view);
+    world.reply(text_reply("はい"));
+    say(cx, window, &pane, "泣いていた");
+    menu(cx, window, 2);
+    let chat_window = read(cx, |s| s.chat_window)
+        .map(|at| handle(cx, at))
+        .expect("いた事だけは記憶している吾輩");
+    let here = frame_of(cx, chat_window);
+    ui(cx, chat_window, |window, cx| {
+        here.update(cx, |v, cx| v.open_panel(&task, window, cx));
+    });
+    ui(cx, chat_window, |_, _| {});
 
     ui(cx, chat_window, |window, cx| {
         window.click("detail-menu", cx)
@@ -12661,7 +12786,7 @@ fn a_chat_in_another_process_window_works_like_the_main_one(
 }
 
 #[gpui_kit::test]
-fn a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_that_window(
+fn a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_the_main_window(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
 ) {
@@ -12669,7 +12794,7 @@ fn a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_that_window
     let path = dir.path().join("data.sqlite3");
     let world = start_with(a, Store::open(&path).unwrap());
     world.keys.set(Provider::Claude, "k").unwrap();
-    let (_main_window, view) = open(a, wide());
+    let (_main_window, view) = a.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     let task = new_task(a, "とも思わなかっ");
     world.reply(text_reply("う考もなかったから。"));
     wait(a, "AI と見当がつか", |s| {
@@ -12703,8 +12828,8 @@ fn a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_that_window
     pump(a, b);
     ui(b, bots, |_, _| {});
     let frame = frame_of(b, bots);
-    b.update(|cx| assert_eq!(frame.read(cx).panel.as_deref(), Some(task.as_str())));
-    a.update(|cx| assert_eq!(view.read(cx).panel, None));
+    a.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
+    b.update(|cx| assert_eq!(frame.read(cx).panel, None));
 }
 
 fn comment_on_detail(
