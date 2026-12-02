@@ -43,9 +43,9 @@ dir = "api"
 run = ["npm install --prefer-offline --no-audit --no-fund --silent", "node build.mjs"]
 
 [tasks.api-check]
-description = "api/generated/tools.json が API の定義（api/*.tsp）と合っているかを確かめる"
+description = "api/generated/tools.json が API の定義（api/*.tsp）と合っているかと、api/build.mjs のテストを確かめる"
 dir = "api"
-run = ["npm install --prefer-offline --no-audit --no-fund --silent", "node build.mjs --check"]
+run = ["npm install --prefer-offline --no-audit --no-fund --silent", "node build.mjs --check", "npm test"]
 
 [tasks.plugin-example]
 description = "見本のプラグイン（examples/plugins/task-markdown）を WASM にビルドして plugin.wasm を作り直す"
@@ -69,7 +69,7 @@ run = ["npm install --prefer-offline --no-audit --no-fund --silent", "npm run de
 [tasks.site-build]
 description = "ドキュメントサイトを site/build に書き出す。更新履歴のために GitHub Releases を読む"
 dir = "site"
-run = ["npm ci --no-audit --no-fund", "npm run check", "npm run build"]
+run = ["npm ci --no-audit --no-fund", "npm run check", "npm test", "npm run build"]
 
 [tasks.hooks]
 description = "コミットと push の前の確認のフックを、このリポジトリに入れる"

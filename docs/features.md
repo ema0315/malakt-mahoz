@@ -183,6 +183,7 @@
 | 同じ主体を複数のペインに開いても、ペインごとに別々（会話・bot・会話の一覧の検索・タスクの一覧の検索と場所・開いたタスク）。シェルは最後に開いたペインに出る | — | 右、窓、ペイン、窓のペイン、別のプロセスの窓 | `every_place_switches_bots_side_by_side_on_their_own`、`a_pane_in_another_process_shows_the_picked_bot_before_the_owner_answers`、`two_panes_with_the_same_bot_keep_their_own_chats`、`switching_the_bot_in_one_pane_leaves_the_other_pane`、`opening_a_saved_chat_in_one_pane_leaves_the_other_pane`、`two_panes_in_the_bots_window_do_not_follow_each_other`、`searching_in_one_chats_pane_leaves_the_other_pane`、`searching_in_one_list_pane_leaves_the_other_pane`、`opening_a_task_in_one_list_pane_leaves_the_other_pane`、`moving_to_a_workspace_in_one_list_pane_leaves_the_other_pane`、`two_detail_panes_keep_their_own_task`、`the_shell_shows_in_the_terminal_pane_opened_last` |
 | ペインの右クリックメニュー・名前で中身を選ぶ | #340 #313 | ペイン | `a_pane_picks_its_content_by_name`、`pane_content_stays_in_card_and_title_menu_switches` |
 | ペインをタブに重ねる・タブのドラッグ・ホイールクリック | #343 #345 #348 #363 | ペイン | `panes_stack_as_tabs`、`pane_tabs_are_dragged`、`pane_tabs_are_dropped_on_another_window` |
+| タブのあるペインを隣と入れ替えると、タブをまとめて動かす | — | ペイン | `swapping_a_pane_with_tabs_moves_all_its_tabs_to_the_neighbouring_place` |
 | 並べたペインを同じ幅にする | #364 | ペイン | `panes_split_evenly_and_come_back_to_even` |
 | ターミナルをペインに置く | #338 | ペイン | `the_terminal_sits_in_a_pane_apart_from_bots` |
 | タスクの詳細を「…」からペイン・タブ・別のウィンドウに出す | — | 詳細、ペイン、別 | `the_task_detail_moves_to_a_pane_or_a_window` |
@@ -246,7 +247,7 @@
 | 機能 | PR | 置き場所 | テスト |
 | --- | --- | --- | --- |
 | 配色のボタン・フォントとカラー | #38 #183 | どこでも | `theme_buttons_switch_the_colors`、`font_and_colors_are_chosen_in_settings`、`mono_fonts_are_chosen_in_settings` |
-| テーマ・背景の画像・カード・レイアウト・密度 | #46 #60 #68 #72 #75 | どこでも | `themes_are_chosen_and_saved_in_settings`、`backdrop_and_cards_are_chosen_in_settings`、`layouts_are_chosen_in_settings`、`density_and_editor_themes`、`a_dropped_image_becomes_the_backdrop` |
+| テーマ・背景の画像・カード・レイアウト・密度（どのプロセスのウィンドウで変えても、すべてのウィンドウに出る） | #46 #60 #68 #72 #75 | どこでも | `themes_are_chosen_and_saved_in_settings`、`backdrop_and_cards_are_chosen_in_settings`、`layouts_are_chosen_in_settings`、`density_and_editor_themes`、`a_dropped_image_becomes_the_backdrop`、`the_look_chosen_in_one_process_shows_in_every_process` |
 | ホバーの描き方・ふわっと移す | #82 #85 #358 | どこでも | `hover_feel_follows_the_theme`、`without_snap_fades_in` |
 | ダイアログの出入りの動き・外を押して閉じる | #74 #162 | どこでも | `dialogs_fade_in_and_out`、`sub_dialogs_fade_out`、`clicking_outside_closes_the_top_dialog` |
 | 設定（1 つのウィンドウ・検索・狭い幅） | #124 #136 #214 #234 | 設定 | `the_gear_opens_settings_with_everything_inside`、`settings_search_spans_pages`、`settings_fit_a_narrow_window`、`customize_settings_are_searched` |
@@ -280,8 +281,8 @@
 
 | 機能 | PR | 置き場所 | テスト |
 | --- | --- | --- | --- |
-| ポモドーロ（別ウィンドウ・作業時間・曲） | #186 #196 | 別 | `opens_from_the_new_window_menu`、`measures_work_on_the_chosen_task`、`shows_the_song_playing_now`、`the_window_stays_on_top_after_reopening` |
-| タイマー（カウントダウン・ストップウォッチ） | #201 #202 | 別 | `the_countdown_ends_with_a_notice`、`the_length_is_typed_in_place`、`the_stopwatch_and_the_ai_tools` |
+| ポモドーロ（別ウィンドウ・作業時間・曲。別のプロセスのウィンドウから開いても、アプリに 1 つ） | #186 #196 | 別 | `opens_from_the_new_window_menu`、`measures_work_on_the_chosen_task`、`shows_the_song_playing_now`、`the_window_stays_on_top_after_reopening`、`the_pomodoro_and_timer_opened_in_another_process_open_once_in_the_app` |
+| タイマー（カウントダウン・ストップウォッチ） | #201 #202 | 別 | `the_countdown_ends_with_a_notice`、`the_length_is_typed_in_place`、`the_stopwatch_and_the_ai_tools`、`the_pomodoro_and_timer_opened_in_another_process_open_once_in_the_app` |
 | 表示テーマ | #325 #332 #334 | 別 | `the_face_is_picked_from_the_bar_menu` |
 
 ## 開発の決まり

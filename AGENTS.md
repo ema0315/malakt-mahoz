@@ -61,7 +61,7 @@ bot・タスク・ワークスペース・会話の一覧・ターミナルは�
 
 ## ドキュメントサイト
 
-`docs/` と README から `site/`（SvelteKit + shadcn-svelte）でドキュメントサイトを作り、main に入ると Cloudflare Workers に出る（`.github/workflows/site.yml`、`site/wrangler.json`）。
+`docs/` と README から `site/`（SvelteKit + shadcn-svelte）でドキュメントサイトを作り、main に入ると、公開用の別のリポジトリのワークフローが main とリリースを数分ごとに見て Cloudflare Workers に出す。
 
 - `docs/` に文書を足したら、`site/src/lib/nav.ts` の並びにも足す。行き先のないリンク・ない画像・並びにない文書があると、`.githooks/site`（verify が呼ぶ）でビルドが止まる。
 - `docs/` は GitHub でも読める今の形のまま書く。サイトのための印（frontmatter など）は足さない。

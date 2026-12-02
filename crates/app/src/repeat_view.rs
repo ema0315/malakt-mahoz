@@ -202,7 +202,8 @@ impl MainView {
                         .child(repeat::next_label(&r.next_at))
                         .tooltip(|window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new("次の回").build(window, cx)
-                        }),
+                        })
+                        .test_support(),
                 )
             })
     }

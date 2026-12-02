@@ -811,4 +811,202 @@ mod tests {
         assert_eq!(err, "GitLab の返事に中身がありませんでした");
         assert!(link.watch_snapshot(&[]).is_err());
     }
+
+    #[test]
+    fn gitlab_states_and_code_comments_on_old_lines_are_named() {
+        let state = |url: &str, v: Value| snapshot(url, &[v, json!([])]).state;
+        let mr = "https://gitlab.v8rm3kqz.example/x4bn/q9cz/-/merge_requests/2";
+        assert_eq!(
+            state(mr, json!({"title": "t", "state": "locked"})),
+            "ロック"
+        );
+        assert_eq!(
+            state(mr, json!({"title": "t", "state": "closed"})),
+            "クローズ"
+        );
+        assert_eq!(
+            state(
+                mr,
+                json!({"title": "t", "state": "opened", "work_in_progress": true})
+            ),
+            "オープン・下書き"
+        );
+        assert_eq!(
+            state(
+                "https://gitlab.v8rm3kqz.example/x4bn/q9cz/-/issues/1",
+                json!({"title": "t", "state": "opened"})
+            ),
+            "オープン"
+        );
+        let notes = json!([
+            {"type": "DiffNote", "created_at": "2026-11-25T01:00:00Z", "author": {"username": "h8xv"},
+             "position": {"new_path": "src/q2.rs", "old_line": 9}, "body": "b"},
+        ]);
+        let s = snapshot(mr, &[json!({"title": "t", "state": "opened"}), notes]);
+        assert_eq!(s.events[0].what, "コードへのコメント（src/q2.rs:9）");
+    }
+
+    #[test]
+    fn gitea_states_follow_merge_close_and_draft() {
+        let pull = "https://gitea.h2pw6tne.example/f6jd/u1ks/pulls/6";
+        let state = |url: &str, v: Value| snapshot(url, &[v, json!([])]).state;
+        assert_eq!(
+            state(pull, json!({"title": "t", "state": "open", "draft": true})),
+            "オープン・下書き"
+        );
+        assert_eq!(
+            state(
+                pull,
+                json!({"title": "t", "state": "closed", "merged": false})
+            ),
+            "クローズ"
+        );
+        let closed = snapshot(
+            "https://gitea.h2pw6tne.example/f6jd/u1ks/issues/5",
+            &[
+                json!({"title": "t", "state": "closed", "closed_at": "2026-11-26T00:00:00Z"}),
+                json!([]),
+            ],
+        );
+        assert_eq!(closed.state, "クローズ");
+        assert_eq!(whats(&closed), ["2026-11-26T00:00:00Z  クローズ: "]);
+    }
+
+    #[test]
+    fn bitbucket_pull_and_issue_states_are_named() {
+        let pull = "https://bitbucket.org/t5vm/e2ho/pull-requests/4";
+        let issue = "https://bitbucket.org/t5vm/e2ho/issues/3";
+        let state = |url: &str, raw: &str| {
+            snapshot(
+                url,
+                &[json!({"title": "t", "state": raw}), json!({"values": []})],
+            )
+            .state
+        };
+        let pulls: Vec<String> = ["MERGED", "DECLINED", "SUPERSEDED", "OPEN"]
+            .iter()
+            .map(|raw| state(pull, raw))
+            .collect();
+        assert_eq!(
+            pulls,
+            [
+                "マージ済み",
+                "クローズ（却下）",
+                "クローズ（置き換え）",
+                "オープン"
+            ]
+        );
+        let issues: Vec<String> = [
+            "new",
+            "open",
+            "resolved",
+            "on hold",
+            "invalid",
+            "duplicate",
+            "wontfix",
+            "closed",
+            "x4bq",
+        ]
+        .iter()
+        .map(|raw| state(issue, raw))
+        .collect();
+        assert_eq!(
+            issues,
+            [
+                "新規",
+                "オープン",
+                "解決済み",
+                "保留",
+                "無効",
+                "重複",
+                "対応しない",
+                "クローズ",
+                "x4bq",
+            ]
+        );
+    }
+
+    #[test]
+    fn bitbucket_server_activity_is_named_by_its_action() {
+        let url = "https://git.ij8nrifm.example/projects/P/repos/r/pull-requests/9";
+        let activity = |i: i64, action: &str| {
+            json!({"action": action, "createdDate": 1_795_600_800_000_i64 + i * 1000,
+                   "user": {"displayName": "f3kd"}, "comment": {"text": ""}})
+        };
+        let activities = json!({"values": [
+            activity(0, "COMMENTED"),
+            activity(1, "APPROVED"),
+            activity(2, "UNAPPROVED"),
+            activity(3, "REVIEWED"),
+            activity(4, "RESCOPED"),
+            activity(5, "MERGED"),
+            activity(6, "DECLINED"),
+            activity(7, "REOPENED"),
+            activity(8, "UPDATED"),
+        ]});
+        let s = snapshot(url, &[json!({"title": "t", "state": "MERGED"}), activities]);
+        assert_eq!(s.state, "マージ済み");
+        let names: Vec<&str> = s.events.iter().map(|e| e.what.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "コメント",
+                "レビュー（承認）",
+                "レビュー（承認の取り消し）",
+                "レビュー（修正の依頼）",
+                "コミット",
+                "マージ",
+                "却下",
+                "再オープン",
+            ]
+        );
+        let declined = snapshot(
+            url,
+            &[
+                json!({"title": "t", "state": "DECLINED"}),
+                json!({"values": []}),
+            ],
+        );
+        assert_eq!(declined.state, "クローズ（却下）");
+    }
+
+    #[test]
+    fn an_abandoned_azure_pull_is_closed_and_left_side_comments_name_their_line() {
+        let url = "https://dev.azure.com/n7cy/k0lx/_git/b3rg/pullrequest/8";
+        let threads = json!({"value": [
+            {"threadContext": {"filePath": "/src/z1.rs", "leftFileStart": {"line": 3}},
+             "comments": [{"publishedDate": "2026-11-25T01:00:00Z", "author": {"displayName": "m6"}, "content": "c"}]},
+        ]});
+        let s = snapshot(
+            url,
+            &[
+                json!({"title": "t", "status": "abandoned", "closedDate": "2026-11-26T00:00:00Z"}),
+                threads,
+            ],
+        );
+        assert_eq!(s.state, "クローズ（破棄）");
+        assert_eq!(
+            whats(&s),
+            [
+                "2026-11-25T01:00:00Z m6 コードへのコメント（src/z1.rs:3）: c",
+                "2026-11-26T00:00:00Z  クローズ: ",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_azure_work_item_names_who_changed_it_from_the_text_form() {
+        let s = snapshot(
+            "https://dev.azure.com/n7cy/k0lx/_workitems/edit/7",
+            &[json!({"fields": {
+                "System.Title": "t",
+                "System.State": "Active",
+                "System.ChangedDate": "2026-11-25T01:00:00Z",
+                "System.ChangedBy": "p9vs <p9vs@q7xk2mvp.example>",
+                "System.History": "<div>h&amp;k</div>",
+            }})],
+        );
+        assert_eq!(s.state, "Active");
+        assert_eq!(whats(&s), ["2026-11-25T01:00:00Z p9vs 更新: h&k"]);
+    }
 }

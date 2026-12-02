@@ -20,6 +20,7 @@ mise run perf       # 1 万件のタスクで、画面の操作の時間を測�
 - **かくかく（描き直しの広がり）**: `crates/app/tests/bot_state.rs` の `every_place_streams_without_redrawing_the_rest` は、bot の画面を置ける 5 か所（別のプロセスのウィンドウを含む）で、書きかけの返事が伸びる間に前の発言の行と画面全体を作り直さないこと、返事が終わったら増えた行だけを描くことを、描いた回数（`part::redraw_counts`）で確かめます。`every_place_keeps_still_under_the_pointer` は、毎コマの絵を比べてちらつきを見つけます
 - **メインスレッドの詰まりを測る**: `cargo build --release -p malakt-mahoz --features hangs` で作ったアプリを `MALAKT_HANGS=<ファイル>` を付けて起動すると、メインスレッドの仕事（タスク・入力・ウィンドウの描画）の時間を 1 秒ごとにまとめ、4ms 以上かかった仕事を 1 行ずつ JSON で書き出します（`crates/app/src/hangs.rs`）。別のプロセスのウィンドウは、ファイルの名前のうしろに `.<プロセスの番号>` を付けたファイルに書きます。かくかくの原因を、推測ではなく時間で探すときに使います
 - **今の挙動を確定させる**: すべてのコードについて、ふつうの使い方の挙動を確定させるテストを書きます。エッジケースのテストは書きません。テストで通っていない行は `mise run coverage` で探します（`cargo install cargo-llvm-cov --locked` と `rustup component add llvm-tools-preview` が要ります。`mise run coverage -p malakt-core` のようにクレートで絞れます）。同じ主体を複数のペインに開いてもペイン同士が同期しないことは、`two_panes_with_the_same_bot_keep_their_own_chats` などのテストで確かめます
+- **ドキュメントサイトと API の定義**: `site/tests` と `api/tests` に、Node の標準の `node:test` で書いています（`npm test`）。site のテストは Vite で `site/src` の TypeScript を読み込み、Markdown の変換・リンクの書き換え・検索・ルートの出力を確かめます。api のテストは、小さな TypeSpec を組んで `api/tools.mjs` が作る JSON Schema を確かめます。site のテストは docs/・site/・README を変えたときに `.githooks/site` が、api のテストは `mise run api-check`（verify の中）が走らせます
 - **コードにコメントを書かない**: 意図や振る舞いは、テストの名前と中身で説明します。`crates/core/tests/no_comments.rs` の `no_source_file_in_the_repository_has_comments` が、リポジトリのファイル（ベンダーした `vendor/`、Markdown、ライセンスの文、データのファイルを除く）からコメントを探し、見つかればコミットと push の前の確認で止めます。API の定義の説明は、コメントでなく `@doc` で書きます
 - **コミットと push の前の確認**: コミットのたびに書式・clippy・全部のテスト（`mise run verify`）が走り、通らなければコミットされません。push の前にも走るので、最新の main に載せ直したあとの形も確かめられます（コミットのときに確かめた中身と同じなら、確かめ直しません）。フックは、アプリを 1 回ビルドすると入ります（`mise run hooks` でも入ります）
 - **コミットメッセージ**: `.githooks/commit-msg` がコミットのたびに、メッセージが題の 1 行だけで、箇条書きで区切っていないことを確かめます。push の前の確認も、まだリモートにないコミットを同じように確かめます（`.githooks/one-line-commits`）。フックそのものは `crates/core/tests/one_line.rs` で確かめます
@@ -41,7 +42,7 @@ mise run perf       # 1 万件のタスクで、画面の操作の時間を測�
 - **`mise run test`**: 1 つのファイルで落ちても、残りのファイルのテストも走らせます（`--no-fail-fast`）。CI の 1 回で、その OS で落ちるものが全部わかります
 - **CI のキャッシュ**（`.github/actions/setup`）: テストが落ちたときもビルドしたものを残し、次に依存クレートを全部ビルドし直さないようにします。取り消された実行では残しません。ビルドの途中で止まったキャッシュが先に保存されると、同じキーは上書きされないので、そのあとの実行がずっと依存クレートをビルドし直すことになります
 - **CI の配布用のアーカイブ**: テストのときにできたデバッグビルドで組み立てられることを確かめます。`cargo build` し直すと、テスト用の機能を外した gpui を全部ビルドし直すことになります
-- **ドキュメントサイトの公開**（`.github/workflows/site.yml`）: 新しい版を公開したら、更新履歴とダウンロードのリンクを作り直します。`github.token` で公開した版では release のイベントからワークフローが走らないので、リリースのワークフローが終わったときにも作り直します。公開先は Cloudflare Workers（`site/wrangler.json`）で、ドメインはリポジトリの変数 `SITE_DOMAIN`、Cloudflare のアカウント ID と API トークンはシークレット `CF_ID`・`CF_TOKEN` で決めます。デプロイのときに、そのドメインを Worker のカスタムドメインにつなぎます
+- **ドキュメントサイトの公開**: 公開用の別のリポジトリのワークフローが、このリポジトリの main とリリースを 5 分ごとに見て、変わっていれば `mise run site-build` で書き出し、Cloudflare Workers に出します。新しい版を公開したときも、更新履歴とダウンロードのリンクを作り直します
 - **配布用のアーカイブ**（`scripts/package.sh <バージョン> <名前> <実行ファイル>`）: 名前が `macos-*` なら `.app`、`linux-*` ならメニュー用のファイルとアイコンつき、`windows-*` なら zip にします。署名のないアプリは Apple シリコンで起動できないので、その場かぎりの署名を付けます
 
 ## リリース

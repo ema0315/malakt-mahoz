@@ -664,4 +664,87 @@ mod tests {
         fit_context(&mut big, Some(16384));
         assert_eq!(big["options"]["num_ctx"], 16384);
     }
+
+    #[test]
+    fn every_kind_has_a_label() {
+        let labels: Vec<&str> = [
+            Kind::Ollama,
+            Kind::LmStudio,
+            Kind::LlamaCpp,
+            Kind::Vllm,
+            Kind::LocalAi,
+            Kind::Jan,
+            Kind::KoboldCpp,
+            Kind::TextGen,
+            Kind::Gpt4All,
+            Kind::Other,
+        ]
+        .iter()
+        .map(|k| k.label())
+        .collect();
+        assert_eq!(
+            labels,
+            [
+                "Ollama",
+                "LM Studio",
+                "llama.cpp",
+                "vLLM",
+                "LocalAI",
+                "Jan",
+                "KoboldCpp",
+                "text-generation-webui",
+                "GPT4All",
+                "OpenAI 互換",
+            ]
+        );
+    }
+
+    #[test]
+    fn servers_without_an_owner_are_named_by_their_port() {
+        let models = json!({"data": [{"id": "m", "owned_by": "q7xk2mvp"}]});
+        let probe = fake(&[
+            ("http://127.0.0.1:8080/api/version", 404, json!({})),
+            ("http://127.0.0.1:8080/v1/models", 200, models.clone()),
+            ("http://127.0.0.1:5001/api/version", 404, json!({})),
+            ("http://127.0.0.1:5001/v1/models", 200, models.clone()),
+            ("http://127.0.0.1:4000/api/version", 404, json!({})),
+            ("http://127.0.0.1:4000/v1/models", 200, models),
+        ]);
+        let kind = |base: &str| identify(&probe, base, "").map(|s| s.kind);
+        assert_eq!(kind("http://127.0.0.1:8080"), Some(Kind::LocalAi));
+        assert_eq!(kind("http://127.0.0.1:5001"), Some(Kind::KoboldCpp));
+        assert_eq!(kind("http://127.0.0.1:4000"), Some(Kind::Other));
+    }
+
+    #[test]
+    fn an_older_lm_studio_is_found_and_listed_by_its_v0_api() {
+        let probe = fake(&[
+            ("http://127.0.0.1:1234/api/version", 404, json!({})),
+            ("http://127.0.0.1:1234/api/v1/models", 404, json!({})),
+            (
+                "http://127.0.0.1:1234/api/v0/models",
+                200,
+                json!({"data": [
+                    {"id": "h4wq8n1z", "type": "llm", "capabilities": ["tool_use"],
+                     "loaded_context_length": 4096, "max_context_length": 32768},
+                    {"id": "c9rk3vbe", "type": "vlm", "max_context_length": 8192},
+                    {"id": "y2fs6pjm", "type": "embeddings"},
+                ]}),
+            ),
+        ]);
+        let server = identify(&probe, "127.0.0.1:1234", "").unwrap();
+        assert_eq!(server.kind, Kind::LmStudio);
+        let models = catalog(&probe, &no_post, &server, "").unwrap();
+        let rows: Vec<_> = models
+            .iter()
+            .map(|m| (m.id.as_str(), m.tools, m.vision, m.context))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("h4wq8n1z", Some(true), Some(false), Some(4096)),
+                ("c9rk3vbe", None, Some(true), Some(8192)),
+            ]
+        );
+    }
 }

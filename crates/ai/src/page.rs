@@ -383,4 +383,31 @@ mod tests {
             Err("GitHub ではないページに移りました: https://ij8nrifm.example/".to_owned())
         );
     }
+
+    #[test]
+    fn a_github_link_is_read_from_its_page_after_it_settles() {
+        let read = github(&github_link());
+        assert_eq!(read.url, "https://github.com/v45vilpg/app/issues/12");
+        assert!(read.settle);
+        assert!(read.script.contains("window.__malaktRead"));
+        assert!(read.script.contains("meta[name=\"user-login\"]"));
+    }
+
+    #[test]
+    fn a_long_git_host_page_is_clipped() {
+        let link =
+            forge::parse_link("https://gitlab.v8rm3kqz.example/x4bn/q9cz/-/issues/12").unwrap();
+        let page = json!({
+            "done": true,
+            "url": "https://gitlab.v8rm3kqz.example/x4bn/q9cz/-/issues/12",
+            "title": "t",
+            "text": "あ".repeat(MAX_CHARS + 3),
+        });
+        let text = forge_text(&link, &page).unwrap();
+        assert!(text.ends_with(&format!(
+            "…（全 {} 文字のうち、はじめの {MAX_CHARS} 文字）",
+            MAX_CHARS + 3
+        )));
+        assert_eq!(text.chars().filter(|c| *c == 'あ').count(), MAX_CHARS);
+    }
 }
