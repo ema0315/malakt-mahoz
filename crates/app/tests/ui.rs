@@ -13145,8 +13145,13 @@ fn fill_of(
     .unwrap()
 }
 
-fn fill_here(cx: &mut TestAppContext, here: &TaskHere, id: &'static str) -> Vec<gpui_kit::Hsla> {
+fn fill_here(
+    cx: &mut TestAppContext,
+    here: &TaskHere,
+    id: impl Into<gpui_kit::ElementId>,
+) -> Vec<gpui_kit::Hsla> {
     let pane = here.pane;
+    let id = id.into();
     cx.update_window(here.window, |_, window, _| {
         let bounds = match pane {
             Some(pane) => window.within(("pane", pane as usize)).find(id).bounds(),
@@ -13324,6 +13329,133 @@ fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
 every_task_place!(
     every_task_place_comments_and_completes_here,
     comments_and_completes_here
+);
+
+fn border_here(
+    cx: &mut TestAppContext,
+    here: &TaskHere,
+    id: impl Into<gpui_kit::ElementId>,
+) -> Vec<gpui_kit::Hsla> {
+    let pane = here.pane;
+    let id = id.into();
+    cx.update_window(here.window, |_, window, _| {
+        let bounds = match pane {
+            Some(pane) => window.within(("pane", pane as usize)).find(id).bounds(),
+            None => window.find(id).bounds(),
+        };
+        let bounds = bounds.scale(window.scale_factor());
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| {
+                (quad.bounds.origin.x.0 - bounds.origin.x.0).abs() < 3.
+                    && (quad.bounds.origin.y.0 - bounds.origin.y.0).abs() < 3.
+                    && (quad.bounds.size.width.0 - bounds.size.width.0).abs() < 6.
+                    && (quad.bounds.size.height.0 - bounds.size.height.0).abs() < 6.
+                    && quad.border_widths.top.0 > 0.
+            })
+            .map(|quad| quad.border_color)
+            .collect()
+    })
+    .unwrap()
+}
+
+fn shows_comments_as_chat_bubbles_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    use gpui_kit::component::ActiveTheme as _;
+    use malakt_mahoz::theme;
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let me = s.create_person("q7xk2mvp", true)?.id;
+                let other = s.create_person("zcqb7stw", false)?.id;
+                let task = s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "吾輩は猫である".into(),
+                        ..Default::default()
+                    },
+                )?;
+                s.add_comment(&task.id, Some(&other), "名前はまだ無い")?;
+                s.add_comment(&task.id, Some(&me), "どこで生れたか")?;
+                s.add_comment(&task.id, Some(&me), "とんと見当がつかぬ")?;
+                Ok(task)
+            })
+            .unwrap()
+        })
+    });
+    open_detail_here(cx, &here, &task.id);
+    for choice in [theme::Choice::Light, theme::Choice::Dark] {
+        ui(cx, here.window, move |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        reveal_composer_here(cx, &here);
+        let (mine, theirs, line) = cx.update(|cx| {
+            let t = cx.theme();
+            (
+                t.accent,
+                t.foreground.opacity(0.08),
+                theme::strong_border(cx),
+            )
+        });
+        let near = |a: &gpui_kit::Hsla, b: gpui_kit::Hsla| {
+            (a.h - b.h).abs() < 0.002
+                && (a.s - b.s).abs() < 0.002
+                && (a.l - b.l).abs() < 0.002
+                && (a.a - b.a).abs() < 0.002
+        };
+        let fill = fill_here(cx, &here, ("comment-bubble", 0usize));
+        assert!(
+            fill.iter().any(|f| near(f, theirs)),
+            "{spot:?} {choice:?} {fill:?}"
+        );
+        for ix in [1usize, 2] {
+            let fill = fill_here(cx, &here, ("comment-bubble", ix));
+            assert!(
+                fill.iter().any(|f| near(f, mine)),
+                "{spot:?} {choice:?} {ix} {fill:?}"
+            );
+        }
+        let pane = here.pane;
+        let bounds = cx
+            .update_window(here.window, move |_, window, _| {
+                let window = match pane {
+                    Some(pane) => window.within(("pane", pane as usize)),
+                    None => window.within("main-view"),
+                };
+                [0usize, 1, 2].map(|ix| {
+                    (
+                        window.find(("comment", ix)).bounds(),
+                        window.find(("comment-bubble", ix)).bounds(),
+                    )
+                })
+            })
+            .unwrap();
+        let [(row0, bubble0), (row1, bubble1), (row2, bubble2)] = bounds;
+        assert!(
+            bubble0.center().x < row0.center().x,
+            "{spot:?} {row0:?} {bubble0:?}"
+        );
+        assert!(
+            bubble1.center().x > row1.center().x,
+            "{spot:?} {row1:?} {bubble1:?}"
+        );
+        assert!(bubble1.top() > row1.top(), "{spot:?} {row1:?} {bubble1:?}");
+        assert_eq!(bubble2.top(), row2.top(), "{spot:?}");
+        for id in ["comment-body", "comment-write"] {
+            let found = border_here(cx, &here, id);
+            assert!(
+                !found.is_empty() && found.iter().all(|c| near(c, line)),
+                "{spot:?} {choice:?} {id} {found:?} {line:?}"
+            );
+        }
+    }
+}
+every_task_place!(
+    every_task_place_shows_comments_as_chat_bubbles,
+    shows_comments_as_chat_bubbles_here
 );
 
 fn writes_a_report_here(cx: &mut TestAppContext, spot: TaskSpot) {

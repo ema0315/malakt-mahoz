@@ -176,3 +176,19 @@ fn english_weekday_names_pick_the_coming_day() {
         Some("2026-12-04 09:30")
     );
 }
+
+#[test]
+fn a_comment_follows_the_one_before_from_the_same_speaker_within_five_minutes() {
+    let mut s = Store::open_in_memory().unwrap();
+    let me = s.create_person("q7xk", true).unwrap().id;
+    let other = s.create_person("r4tn", false).unwrap().id;
+    let task = s.create_task(None, &draft("吾輩は")).unwrap();
+    let first = s.add_comment(&task.id, Some(&me), "猫である").unwrap();
+    let mut next = s.add_comment(&task.id, Some(&me), "名前は").unwrap();
+    let theirs = s.add_comment(&task.id, Some(&other), "まだ無い").unwrap();
+    next.created_at = first.created_at + view::COMMENT_FOLLOW_MS - 1;
+    assert!(view::comment_follows(&first, &next));
+    assert!(!view::comment_follows(&next, &theirs));
+    next.created_at = first.created_at + view::COMMENT_FOLLOW_MS;
+    assert!(!view::comment_follows(&first, &next));
+}

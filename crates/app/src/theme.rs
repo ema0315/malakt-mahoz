@@ -1200,6 +1200,12 @@ pub fn shown(slot: Slot, cx: &App) -> Color {
     stock_color(config.mode.is_dark(), key)
 }
 
+pub fn strong_border(cx: &App) -> Hsla {
+    use gpui_kit::component::theme::Colorize as _;
+    let theme = Theme::global(cx);
+    theme.border.mix_oklab(theme.foreground, 0.65)
+}
+
 pub fn fonts(cx: &App) -> Vec<String> {
     let mut names = cx.text_system().all_font_names();
     names.retain(|name| !name.starts_with('.') && name != DEFAULT_FONT);
