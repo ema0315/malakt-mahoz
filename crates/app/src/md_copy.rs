@@ -22,7 +22,8 @@ pub(crate) fn copies_source(view: TextView) -> TextView {
 }
 
 fn code_actions(block: &CodeBlock, window: &mut Window, cx: &mut App) -> AnyElement {
-    let copied = window.use_keyed_state("code-copied", cx, |_, _| false);
+    let at = block.span.map_or(0, |span| span.start);
+    let copied = window.use_keyed_state(("code-copied", at), cx, |_, _| false);
     let shown = *copied.read(cx);
     let code = block.code();
     let lang = block.lang().filter(|lang| !lang.is_empty());
@@ -46,6 +47,13 @@ fn code_actions(block: &CodeBlock, window: &mut Window, cx: &mut App) -> AnyElem
                 if shown { "check" } else { "copy" },
                 "コピー",
             )
+            .map_button(|button| {
+                button.accessibility_label(if shown {
+                    "コピーしました"
+                } else {
+                    "コピー"
+                })
+            })
             .size(px(24.))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
