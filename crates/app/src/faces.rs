@@ -1327,7 +1327,7 @@ fn paint_segments(window: &mut Window, c: char, b: Bounds<Pixels>, color: Hsla) 
 
 #[cfg(test)]
 mod tests {
-    use super::{hands, sand_level, DOTS, SEGMENTS};
+    use super::{hands, rgb_of, sand_level, DOTS, SEGMENTS};
 
     #[test]
     fn 点と棒の数字はどれも形が違う() {
@@ -1339,6 +1339,12 @@ mod tests {
         }
         assert_eq!(SEGMENTS[8].count_ones(), 7);
         assert_eq!(SEGMENTS[1].count_ones(), 2);
+    }
+
+    #[test]
+    fn 色は16進の赤緑青と透明度から作る() {
+        let c = rgb_of(0xff8000, 0.5);
+        assert_eq!((c.r, c.g, c.b, c.a), (1., 128. / 255., 0., 0.5));
     }
 
     #[test]

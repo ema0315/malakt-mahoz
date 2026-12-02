@@ -400,3 +400,139 @@ impl Render for PanePick {
             .test_support()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{AppContext, Entity, TestAppContext, WindowHandle};
+
+    use super::{Candidate, PanePick, PickEvent, Target};
+    use crate::state::Nav;
+
+    type Picked = Rc<RefCell<Vec<Option<Target>>>>;
+
+    fn open(cx: &mut TestAppContext) -> (WindowHandle<PanePick>, Entity<PanePick>, Picked) {
+        cx.update(|cx| crate::init(malakt_core::Store::open_in_memory().unwrap(), cx));
+        let all = vec![
+            Candidate::place(Nav::Home, "ホーム", "house"),
+            Candidate::place(Nav::All, "すべてのタスク", "list-todo"),
+            Candidate::place(Nav::Unfiled, "未所属", "inbox"),
+            Candidate::chats(),
+            Candidate::term(),
+        ];
+        let picked: Picked = Rc::default();
+        let log = picked.clone();
+        let window = cx.add_window(move |window, cx| {
+            let pick = PanePick::new(all, Some(Target::Place(Nav::All)), window, cx);
+            cx.subscribe_self(move |_, event: &PickEvent, _| {
+                log.borrow_mut().push(match event {
+                    PickEvent::Picked(target) => Some(target.clone()),
+                    PickEvent::Cancelled => None,
+                })
+            })
+            .detach();
+            pick
+        });
+        let pick = window.root(cx).unwrap();
+        cx.run_until_parked();
+        (window, pick, picked)
+    }
+
+    fn ui(
+        cx: &mut TestAppContext,
+        window: WindowHandle<PanePick>,
+        f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+    ) {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            f(window, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    fn selected(cx: &mut TestAppContext, pick: &Entity<PanePick>) -> Target {
+        cx.update(|cx| pick.read(cx).selected(cx).unwrap().target)
+    }
+
+    #[gpui_kit::test]
+    fn it_starts_on_the_current_pane_and_keys_move_the_choice(cx: &mut TestAppContext) {
+        let (window, pick, picked) = open(cx);
+        assert_eq!(selected(cx, &pick), Target::Place(Nav::All));
+        for (key, then) in [
+            ("tab", Target::Place(Nav::Unfiled)),
+            ("right", Target::Chats),
+            ("left", Target::Place(Nav::Unfiled)),
+            ("shift-tab", Target::Place(Nav::All)),
+            ("down", Target::Term),
+            ("up", Target::Place(Nav::All)),
+            ("left", Target::Place(Nav::Home)),
+            ("left", Target::Term),
+        ] {
+            ui(cx, window, |window, cx| window.press(key, cx));
+            assert_eq!(selected(cx, &pick), then, "{key}");
+        }
+        ui(cx, window, |window, cx| window.press("enter", cx));
+        assert_eq!(*picked.borrow(), [Some(Target::Term)]);
+        ui(cx, window, |window, cx| window.press("escape", cx));
+        assert_eq!(*picked.borrow(), [Some(Target::Term), None]);
+    }
+
+    #[gpui_kit::test]
+    fn typing_narrows_the_panes_by_name_and_word(cx: &mut TestAppContext) {
+        let (window, pick, _) = open(cx);
+        ui(cx, window, |window, cx| window.input("shell", cx));
+        let names: Vec<String> = cx.update(|cx| {
+            pick.read(cx)
+                .shown(cx)
+                .iter()
+                .map(|c| c.name.to_string())
+                .collect()
+        });
+        assert_eq!(names, ["ターミナル"]);
+        assert_eq!(selected(cx, &pick), Target::Term);
+        ui(cx, window, |window, _| {
+            assert!(window.find("pane-pick-preview").visible());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_name_that_matches_nothing_shows_no_pane_and_picks_nothing(cx: &mut TestAppContext) {
+        let (window, pick, picked) = open(cx);
+        ui(cx, window, |window, cx| window.input("q8zv", cx));
+        cx.update(|cx| assert!(pick.read(cx).shown(cx).is_empty()));
+        ui(cx, window, |window, cx| {
+            assert!(window.try_find("pane-pick-preview").is_none());
+            window.press("tab", cx);
+            window.press("enter", cx);
+        });
+        assert!(picked.borrow().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn hovering_chooses_and_clicking_picks(cx: &mut TestAppContext) {
+        let (window, pick, picked) = open(cx);
+        ui(cx, window, |window, cx| {
+            window.hover(("pane-pick", 3usize), cx)
+        });
+        assert_eq!(selected(cx, &pick), Target::Chats);
+        ui(cx, window, |window, cx| {
+            window.click(("pane-pick", 4usize), cx)
+        });
+        assert_eq!(*picked.borrow(), [Some(Target::Term)]);
+    }
+
+    #[gpui_kit::test]
+    fn focus_returns_to_the_name(cx: &mut TestAppContext) {
+        let (window, pick, _) = open(cx);
+        ui(cx, window, |window, cx| {
+            pick.update(cx, |p, cx| p.focus(window, cx))
+        });
+        ui(cx, window, |window, cx| window.input("term", cx));
+        assert_eq!(selected(cx, &pick), Target::Term);
+    }
+}

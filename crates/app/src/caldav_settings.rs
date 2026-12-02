@@ -1653,3 +1653,314 @@ impl Render for CalDavSettings {
         }))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
+    use gpui_kit::{
+        px, size, AnyWindowHandle, AppContext, Bounds, Entity, MouseButton, Point, TestAppContext,
+        WindowBounds, WindowOptions,
+    };
+    use malakt_caldav::http::{Discovery, Found};
+    use malakt_core::Store;
+
+    use super::CalDavSettings;
+    use crate::caldav::{CalDav, MemorySecrets};
+    use crate::state::{CustomizeSection, MainView};
+
+    const URL: &str = "https://v8ne3qjd.example/";
+
+    fn start(cx: &mut TestAppContext) -> Arc<AtomicUsize> {
+        cx.update(|cx| crate::init(Store::open_in_memory().unwrap(), cx));
+        let server = malakt_caldav::memory::Shared::new(malakt_caldav::memory::Memory::new());
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        let caldav = CalDav {
+            secrets: Arc::new(MemorySecrets::default()),
+            discover: Arc::new(move |_, _, _| {
+                let n = count.fetch_add(1, Ordering::SeqCst);
+                let mut calendars = vec![Found {
+                    href: "/dav/a/".into(),
+                    name: "h4xq7mzd".into(),
+                    read_only: false,
+                }];
+                if n > 0 {
+                    calendars.push(Found {
+                        href: "/dav/b/".into(),
+                        name: "t9wk2ncs".into(),
+                        read_only: true,
+                    });
+                }
+                Ok(Discovery {
+                    base: format!("{URL}dav/"),
+                    addresses: Vec::new(),
+                    calendars,
+                    user: None,
+                })
+            }),
+            connect: Arc::new(move |_, _, _| Box::new(server.clone())),
+        };
+        cx.update(|cx| crate::caldav::connect(caldav, cx));
+        asked
+    }
+
+    fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
+        let scale = crate::UI_SCALE;
+        let opened = cx.update(|cx| {
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Point::default(),
+                    size: size(px(1280. * scale), px(800. * scale)),
+                })),
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| {
+                    let mut view = MainView::new(window, cx);
+                    view.motion = false;
+                    view
+                })
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        opened
+    }
+
+    fn ui(
+        cx: &mut TestAppContext,
+        window: AnyWindowHandle,
+        f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+    ) {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            f(window, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    fn pick(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
+        ui(cx, window, |window, cx| {
+            let center = window.find_by_label(label).bounds().center();
+            window.pointer_move(center, None, cx);
+            window.pointer_down(center, MouseButton::Left, cx);
+            window.pointer_up(center, MouseButton::Left, cx);
+        });
+    }
+
+    fn settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        ui(cx, window, |_, _| {});
+    }
+
+    fn add(
+        cx: &mut TestAppContext,
+        window: AnyWindowHandle,
+        view: &Entity<MainView>,
+        id: &'static str,
+    ) {
+        ui(cx, window, |window, cx| window.click("open-settings", cx));
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| {
+                v.show_appearance_section(CustomizeSection::Sync, window, cx)
+            })
+        });
+        ui(cx, window, |window, cx| window.click("caldav-add", cx));
+        ui(cx, window, |window, cx| window.click(id, cx));
+    }
+
+    fn settings(cx: &mut TestAppContext, view: &Entity<MainView>) -> Entity<CalDavSettings> {
+        cx.update(|cx| view.read(cx).caldav_settings.clone())
+    }
+
+    fn add_other(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
+        add(cx, window, view, "caldav-pick-other");
+        ui(cx, window, |window, cx| {
+            window.input("v8ne3qjd.example/", cx)
+        });
+        ui(cx, window, |window, cx| window.click("caldav-user", cx));
+        ui(cx, window, |window, cx| window.input("p2rf6yla", cx));
+        ui(cx, window, |window, cx| window.click("caldav-password", cx));
+        ui(cx, window, |window, cx| {
+            window.input("g7bn4ksw", cx);
+            window.press("enter", cx);
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn the_import_form_picks_its_mode_and_target_from_menus(cx: &mut TestAppContext) {
+        start(cx);
+        let (window, view) = open(cx);
+        cx.update(|cx| {
+            crate::db::shared(cx).update(cx, |db, _| {
+                let top = db.store.create_workspace(None, "k1dq8wmv").unwrap();
+                let middle = db
+                    .store
+                    .create_workspace(Some(&top.id), "z6pt3hrc")
+                    .unwrap();
+                db.store
+                    .create_workspace(Some(&middle.id), "n5yx2gje")
+                    .unwrap();
+            })
+        });
+        add(cx, window, &view, "intake-pick-redmine");
+        let settings = settings(cx, &view);
+
+        ui(cx, window, |window, cx| window.click("intake-target", cx));
+        pick(cx, window, "k1dq8wmv / z6pt3hrc / n5yx2gje");
+        let nested = cx.update(|cx| {
+            crate::db::shared(cx)
+                .read(cx)
+                .store
+                .workspaces()
+                .unwrap()
+                .into_iter()
+                .find(|w| w.name == "n5yx2gje")
+                .unwrap()
+                .id
+        });
+        cx.update(|cx| {
+            assert_eq!(
+                settings.read(cx).import_to.as_deref(),
+                Some(nested.as_str())
+            )
+        });
+
+        let file = PathBuf::from("/q3vm9tkc/r8hw1zpe.csv");
+        ui(cx, window, |window, cx| window.click("intake-file", cx));
+        assert!(cx.did_prompt_for_paths());
+        let chosen = file.clone();
+        cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(settings.read(cx).file.as_ref(), Some(&file)));
+
+        ui(cx, window, |window, cx| window.click("intake-mode", cx));
+        pick(cx, window, "同期する");
+        cx.update(|cx| assert!(settings.read(cx).sync_mode));
+        ui(cx, window, |window, _| {
+            assert!(window.try_find("intake-file").is_none());
+            assert!(window.find("caldav-url").visible());
+        });
+        ui(cx, window, |window, cx| window.click("intake-mode", cx));
+        pick(cx, window, "ファイルから取り込む");
+        cx.update(|cx| assert!(!settings.read(cx).sync_mode));
+
+        ui(cx, window, |window, cx| window.click("intake-server", cx));
+        ui(cx, window, |window, cx| window.press("escape", cx));
+        cx.update(|cx| assert!(!settings.read(cx).is_adding()));
+    }
+
+    #[gpui_kit::test]
+    fn the_slack_import_picks_its_kind_and_cancel_closes_it(cx: &mut TestAppContext) {
+        start(cx);
+        let (window, view) = open(cx);
+        add(cx, window, &view, "intake-pick-slack");
+        let settings = settings(cx, &view);
+        ui(cx, window, |window, _| {
+            assert!(window.try_find("intake-list").is_none())
+        });
+        ui(cx, window, |window, cx| {
+            window.click("intake-slack-kind", cx)
+        });
+        pick(cx, window, "Slack リスト");
+        ui(cx, window, |window, _| {
+            assert!(window.find("intake-list").visible())
+        });
+        cx.update(|cx| assert!(settings.read(cx).is_adding()));
+        ui(cx, window, |window, cx| window.click("caldav-cancel", cx));
+        cx.update(|cx| assert!(!settings.read(cx).is_adding()));
+    }
+
+    #[gpui_kit::test]
+    fn sync_now_reads_the_calendars_again(cx: &mut TestAppContext) {
+        let asked = start(cx);
+        let (window, view) = open(cx);
+        add_other(cx, window, &view);
+        ui(cx, window, |window, cx| window.click("caldav-finish", cx));
+        cx.run_until_parked();
+        settle(cx, window);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        let calendars = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let store = &crate::db::shared(cx).read(cx).store;
+                let account = store.caldav_accounts().unwrap().remove(0);
+                store
+                    .caldav_calendars(&account.id)
+                    .unwrap()
+                    .into_iter()
+                    .map(|c| (c.name, c.read_only))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(calendars(cx), [("h4xq7mzd".to_owned(), false)]);
+
+        ui(cx, window, |window, cx| window.click("caldav-sync", cx));
+        cx.run_until_parked();
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+        let mut found = calendars(cx);
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                ("h4xq7mzd".to_owned(), false),
+                ("t9wk2ncs".to_owned(), true)
+            ]
+        );
+        ui(cx, window, |window, _| {
+            assert!(window.find(("caldav-calendar", 1usize)).visible())
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_same_account_is_not_added_twice(cx: &mut TestAppContext) {
+        start(cx);
+        let (window, view) = open(cx);
+        add_other(cx, window, &view);
+        ui(cx, window, |window, cx| window.click("caldav-finish", cx));
+        cx.run_until_parked();
+        settle(cx, window);
+        ui(cx, window, |window, cx| window.click("caldav-add", cx));
+        ui(cx, window, |window, cx| {
+            window.click("caldav-pick-other", cx)
+        });
+        ui(cx, window, |window, cx| {
+            window.input("v8ne3qjd.example/", cx)
+        });
+        ui(cx, window, |window, cx| window.click("caldav-user", cx));
+        ui(cx, window, |window, cx| window.input("p2rf6yla", cx));
+        ui(cx, window, |window, cx| window.click("caldav-password", cx));
+        ui(cx, window, |window, cx| {
+            window.input("g7bn4ksw", cx);
+            window.press("enter", cx);
+        });
+        cx.run_until_parked();
+        ui(cx, window, |window, _| {
+            assert!(window.find("caldav-add-error").visible())
+        });
+        let settings = settings(cx, &view);
+        cx.update(|cx| {
+            assert_eq!(
+                settings.read(cx).add_error.as_deref(),
+                Some("このアカウントは、もう追加しています")
+            )
+        });
+        cx.update(|cx| {
+            assert_eq!(
+                crate::db::shared(cx)
+                    .read(cx)
+                    .store
+                    .caldav_accounts()
+                    .unwrap()
+                    .len(),
+                1
+            )
+        });
+    }
+}
