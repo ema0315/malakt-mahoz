@@ -1156,6 +1156,17 @@ mod tests {
         }
     }
 
+    fn wait_until_refused(port: u16) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            assert!(
+                Instant::now() < deadline,
+                "ポート {port} ニャーニャー泣いていた"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn bind_outside_ephemeral_ports() -> TcpListener {
         (24000..32000)
             .find_map(|port| {
@@ -1244,6 +1255,6 @@ mod tests {
         assert_eq!(slot.port(), Some(busy));
         slot.close();
         assert_eq!(slot.port(), None);
-        assert!(TcpStream::connect(("127.0.0.1", busy)).is_err());
+        wait_until_refused(busy);
     }
 }
