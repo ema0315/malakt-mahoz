@@ -272,6 +272,7 @@
 | プロファイル | #341 | どこでも | `a_new_profile_asks_for_a_name_and_opens_apart`、`renaming_and_icons_keep_changes_from_other_windows`、`removing_asks_first_and_keeps_other_profiles` |
 | プラグイン | #194 #354 | 設定、一覧、詳細 | `plugins_are_approved_then_run_from_the_right_click_menu`、`plugin_settings_fields_and_columns` |
 | コマンド（CLI） | #2 | 外 | `read_and_write_tasks_through_the_command`、`the_command_serves_mcp_and_prints_its_config` |
+| アプリはデータを自動で消さない（通知・完了チケット・変更履歴・AI の待ち行列・会話・添えたファイル・bot の覚えたこと） | — | 裏 | `the_sweep_keeps_every_notice_old_or_read`、`expired_tickets_stay_and_do_not_count_toward_the_limit`、`every_change_of_a_task_is_kept`、`失敗した指示は何件でも待ち行列に残る`、`every_chat_is_kept`、`the_shelf_keeps_one_copy_of_each_file`、`memories_are_kept_up_to_the_limit_and_nothing_is_dropped_past_it` |
 
 ## タイマー
 

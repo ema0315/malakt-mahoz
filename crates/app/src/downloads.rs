@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use crate::db::{self, Db};
 use crate::download_rules::{self, Rules};
 
-pub const MAX_ITEMS: usize = 50;
 const SETTING: &str = "browser.downloads";
 const POLL: Duration = Duration::from_millis(400);
 const MAX_NAME_CHARS: usize = 120;
@@ -415,7 +414,6 @@ impl Downloads {
                 waiting: false,
             },
         );
-        self.items.truncate(MAX_ITEMS);
         self.save(cx);
         self.poll(cx);
         cx.notify();
@@ -760,7 +758,6 @@ impl Downloads {
 fn restored(items: Vec<Item>) -> Vec<Item> {
     items
         .into_iter()
-        .take(MAX_ITEMS)
         .map(|mut item| {
             if item.running() {
                 item.state = State::Failed {
@@ -1066,6 +1063,16 @@ mod tests {
         ]);
         assert!(matches!(items[0].state, State::Failed { .. }));
         assert_eq!(items[1].state, State::Done);
+    }
+
+    #[::core::prelude::v1::test]
+    fn every_restored_download_stays_in_the_list() {
+        let saved: Vec<Item> = (0..80)
+            .map(|n| item(n, "https://q7xk2mvp.example/a", "/d/a.zip", State::Done))
+            .collect();
+        let items = restored(saved);
+        assert_eq!(items.len(), 80);
+        assert_eq!(items[79].id, 79);
     }
 
     #[::core::prelude::v1::test]
