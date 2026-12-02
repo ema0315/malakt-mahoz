@@ -129,7 +129,7 @@
 | URL を複数付ける | #152 | 詳細 | `urls_are_added_and_removed_under_the_title`、`github_links_read_like_references`、`urls_read_as_added_and_removed` |
 | 開始日・期限（時刻、カレンダー、書き方） | #44 #86 #178 | 詳細 | `due_picker_takes_days_times_and_spellings`、`dates_in_many_spellings`、`times_with_and_without_a_date`、`every_task_place_closes_the_detail_pickers_with_escape` |
 | 期限の見せ方（範囲・相対・開始日だけ） | #127 #128 #159 | 一覧 | `due_format_is_picked_from_the_due_column_and_settings`、`sorting` |
-| コメント（書く・その場で書き直す・メンション・レビュー） | #2 #394 | どこでも | `comments_edit_mention_review_and_report`、`every_task_place_copies_and_edits_a_comment_here` |
+| コメント（書く・その場で書き直す・メンション・レビュー・説明の選択範囲にコメント） | #2 #394 | どこでも | `comments_edit_mention_review_and_report`、`every_task_place_copies_and_edits_a_comment_here`、`every_task_place_comments_on_a_selected_part_of_the_description_here` |
 | コメントして完了・中止にしてコメント・再開してコメント（担当者は完了と再開が自分の分だけ。完了で添えたコメントは完了報告。状態のメニューやダイアログでも同じ） | #405 #406 | どこでも | `every_task_place_comments_and_completes_here`、`an_assignee_completes_and_reopens_only_their_share`、`someone_else_changes_the_whole_task` |
 | 完了報告を書く（完了したタスクの「完了報告はまだありません」から） | #406 | どこでも | `every_task_place_writes_a_report_here` |
 | 書く欄へのファイルの添付（「ファイルを添付」・貼り付け・ドロップでリンクを入れる。画像は本文の中に絵で出す） | #406 | どこでも | `every_task_place_attaches_files_into_comments_here`、`images_are_shown_and_other_files_are_linked`、`the_link_gets_a_line_of_its_own` |

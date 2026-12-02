@@ -12783,6 +12783,112 @@ every_task_place!(
     attaches_files_into_comments_here
 );
 
+fn comments_on_a_selected_part_of_the_description_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let description = "日本国民は、正当に選挙された国会における代表者を通じて行動し";
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "われらとわれらの子孫".into(),
+                        description: description.into(),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+        })
+    });
+    open_detail_here(cx, &here, &task.id);
+    let pane = here.pane;
+    let description_top = move |window: &mut gpui_kit::Window| {
+        let window = match pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        };
+        window.find("detail-description").bounds().origin
+    };
+    let view = here.view.clone();
+    ui(cx, here.window, move |window, cx| {
+        let top = description_top(window).y;
+        view.update(cx, |v, _| {
+            let viewport = v.detail_scroll.bounds().origin.y;
+            v.detail_scroll
+                .set_offset(gpui_kit::point(px(0.), viewport - top));
+        });
+    });
+    let mut origin = Point::default();
+    ui(cx, here.window, |window, _| {
+        origin = description_top(window)
+    });
+    let from = origin + gpui_kit::point(px(12.), px(12.));
+    let to = origin + gpui_kit::point(px(120.), px(12.));
+    let mut v = gpui_kit::VisualTestContext::from_window(here.window, cx);
+    v.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    for step in 1..=4 {
+        let t = step as f32 / 4.;
+        let at = Point::new(from.x + (to.x - from.x) * t, from.y);
+        v.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+        v.update(|window, cx| window.render_frame(cx));
+    }
+    v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    let mut picked = String::new();
+    ui(cx, here.window, |window, cx| {
+        picked = gpui_kit::base::TextSelection::selected_text(window, cx)
+    });
+    let picked = picked.trim().to_owned();
+    assert!(!picked.is_empty(), "{spot:?}");
+    assert!(description.contains(picked.as_str()), "{spot:?}: {picked}");
+    cx.update(|cx| assert_eq!(here.view.read(cx).editing, None, "{spot:?}"));
+
+    let scrolled =
+        |cx: &mut TestAppContext| cx.update(|cx| here.view.read(cx).detail_scroll.offset().y);
+    let before = scrolled(cx);
+    click_task_here(cx, &here, "desc-quote");
+    ui(cx, here.window, |_, _| {});
+    assert!(scrolled(cx) < before, "{spot:?}");
+    ui(cx, here.window, move |window, _| {
+        let window = match pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        };
+        assert!(window.find("comment-submit").visible(), "{spot:?}");
+    });
+    cx.update(|cx| {
+        let v = here.view.read(cx);
+        assert_eq!(v.error, None, "{spot:?}");
+        let anchor = v.pending_anchor.as_ref().expect("選択範囲");
+        assert_eq!(anchor.exact, picked, "{spot:?}");
+        assert_eq!(
+            format!("{}{}{}", anchor.prefix, anchor.exact, anchor.suffix),
+            description,
+            "{spot:?}"
+        );
+    });
+
+    write_comment_here(cx, &here, "平和を愛する諸国民の公正と信義");
+    reveal_composer_here(cx, &here);
+    click_task_here(cx, &here, "comment-submit");
+    let (_, comments) = task_and_comments(cx, &task.id);
+    assert_eq!(comments.len(), 1, "{spot:?}");
+    assert!(comments[0].review, "{spot:?}");
+    assert_eq!(
+        comments[0].anchor.as_ref().map(|a| a.exact.as_str()),
+        Some(picked.as_str()),
+        "{spot:?}"
+    );
+    cx.update(|cx| assert!(here.view.read(cx).pending_anchor.is_none(), "{spot:?}"));
+}
+every_task_place!(
+    every_task_place_comments_on_a_selected_part_of_the_description_here,
+    comments_on_a_selected_part_of_the_description_here
+);
+
 fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);

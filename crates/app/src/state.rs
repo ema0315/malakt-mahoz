@@ -2512,6 +2512,7 @@ impl MainView {
         self.comment_mode = CommentMode::New;
         self.error = None;
         self.previewing.remove(&Compose::Comment);
+        self.reveal_composer.set(true);
         self.inputs.comment.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
     }
