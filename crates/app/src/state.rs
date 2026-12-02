@@ -5812,11 +5812,23 @@ impl MainView {
         place
     }
 
+    pub fn dismiss_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.dismiss_date_pick(window, cx) || self.dismiss_estimate_pick(window, cx)
+    }
+
+    fn drop_pick(&mut self, cx: &mut Context<Self>) -> bool {
+        self.drop_date_pick(cx) || self.drop_estimate_pick(cx)
+    }
+
+    fn dismiss_dialog_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.date_pick
+            .as_ref()
+            .is_some_and(|p| p.target.in_dialog())
+            && self.dismiss_date_pick(window, cx)
+    }
+
     pub fn dismiss_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dismiss_profile_menu(window, cx)
-            || self.dismiss_date_pick(window, cx)
-            || self.dismiss_estimate_pick(window, cx)
-        {
+        if self.dismiss_profile_menu(window, cx) || self.dismiss_dialog_pick(window, cx) {
             return;
         }
         if self.pane_pick.take().is_some() {
@@ -5826,14 +5838,16 @@ impl MainView {
         let over = self.sub_modal.is_some()
             || self.pane_preset_naming.is_some()
             || self.modal == Modal::ArtifactEdit;
-        self.dismiss(cx);
-        if over {
+        let picked = self.dismiss(cx);
+        if let Some(focus) = picked {
+            focus.focus(window, cx);
+        } else if over {
             self.focus.focus(window, cx);
         }
     }
 
     pub fn dismiss_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dismiss_date_pick(window, cx) || self.dismiss_estimate_pick(window, cx) {
+        if self.dismiss_pick(window, cx) {
             return;
         }
         if self.pane_overlay.take().is_some() {
@@ -5876,17 +5890,11 @@ impl MainView {
     }
 
     pub fn drop_dialog_pick(&mut self) {
-        use crate::date_pick::DateTarget;
-        if self.date_pick.as_ref().is_some_and(|p| {
-            matches!(
-                p.target,
-                DateTarget::Bulk
-                    | DateTarget::DefaultDue
-                    | DateTarget::BaseDate
-                    | DateTarget::KeyStarts(_)
-                    | DateTarget::KeyExpires(_)
-            )
-        }) {
+        if self
+            .date_pick
+            .as_ref()
+            .is_some_and(|p| p.target.in_dialog())
+        {
             self.date_pick = None;
         }
     }
@@ -5906,7 +5914,7 @@ impl MainView {
         self.close_top_dialog(window, cx);
     }
 
-    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) -> Option<FocusHandle> {
         if self.sub_modal == Some(SubModal::PluginSettings) {
             self.flush_plugin_settings(cx);
         }
@@ -5936,14 +5944,23 @@ impl MainView {
             self.issued_access_key = None;
         } else if self.workspace_naming.take().is_some() || self.bot_naming.take().is_some() {
         } else {
-            let closed = match self.focused_child() {
-                Some(child) => child.update(cx, |c, cx| c.dismiss_own(cx)),
-                None => self.dismiss_own(cx),
+            let (closed, picked) = match self.focused_child() {
+                Some(child) => child.update(cx, |c, cx| c.dismiss_own_or_pick(cx)),
+                None => self.dismiss_own_or_pick(cx),
             };
             if !closed && self.layout.zoomed() {
                 self.layout.toggle_zoom();
             }
+            return picked;
         }
+        None
+    }
+
+    fn dismiss_own_or_pick(&mut self, cx: &mut Context<Self>) -> (bool, Option<FocusHandle>) {
+        if self.drop_pick(cx) {
+            return (true, Some(self.focus.clone()));
+        }
+        (self.dismiss_own(cx), None)
     }
 
     pub fn dismiss_own(&mut self, cx: &mut Context<Self>) -> bool {
