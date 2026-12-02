@@ -401,7 +401,7 @@ fn messages_body(request: &Request) -> Value {
         .and_then(|m| m["content"].as_array_mut())
         .and_then(|blocks| blocks.last_mut())
     {
-        block["cache_control"] = json!({"type": "ephemeral"});
+        block["cache_control"] = prefix.clone();
     }
     let mut body = json!({
         "model": request.model,
@@ -1278,9 +1278,8 @@ mod tests {
         assert_eq!(first["tools"][1]["cache_control"], hour);
         assert_eq!(first["system"][0]["cache_control"], hour);
         assert_eq!(
-            first["messages"][0]["content"][0]["cache_control"],
-            json!({"type": "ephemeral"}),
-            "通じて行動しわ 5 分（全土にわたつ、義に信頼してわ）"
+            first["messages"][0]["content"][0]["cache_control"], hour,
+            "通じて行動しわ 1 時間（全土にわたつ、義に信頼してわ）"
         );
         let breakpoints = |body: &Value| body.to_string().matches("cache_control").count();
         assert_eq!(breakpoints(&first), 3, "行動しわ 4 つまで");
@@ -1292,7 +1291,7 @@ mod tests {
         assert_eq!(breakpoints(&second), 3);
         let results = second["messages"][2]["content"].as_array().unwrap();
         assert!(results[0].get("cache_control").is_none());
-        assert_eq!(results[1]["cache_control"], json!({"type": "ephemeral"}));
+        assert_eq!(results[1]["cache_control"], hour);
 
         fn strip(value: &mut Value) {
             match value {

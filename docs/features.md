@@ -102,7 +102,7 @@
 | ChatGPT のアカウントでサインイン | #209 | 設定 | `the_chatgpt_account_is_used_instead_of_the_api_key`、`signing_in_registers_once_and_then_reuses_the_issued_client` |
 | 返事が長さの上限で止まらない、ツールの回数で止めない | #309 #299 | どこでも | `a_reply_cut_at_the_length_limit_continues_by_itself`、`many_tool_calls_in_a_row_are_not_cut` |
 | 断られた考えのブロックを外してやり直す | #39 | どこでも | `a_rejected_thinking_block_is_dropped_and_retried` |
-| プロンプトキャッシュ | #184 | どこでも | `cursor_runs_in_ask_mode_and_hides_the_prompt_and_key`、`the_definitions_read` |
+| プロンプトキャッシュ | #184 | どこでも | `cursor_runs_in_ask_mode_and_hides_the_prompt_and_key`、`the_definitions_read`、`a_reopened_chat_sends_the_same_prefix_so_the_prompt_cache_is_read` |
 | 自動の実行は待たずに同時に動く | #300 | 裏 | `automatic_runs_do_not_wait_for_each_other` |
 | エージェントの CLI に並列で頼む・続きを開く | #272 #273 #282 #327 #328 | どこでも | `a_big_request_is_split_into_tasks_and_run_in_parallel`、`stopping_kills_every_parallel_agent`、`an_agent_run_can_be_resumed_in_a_terminal`、`resume_info_is_noted_as_soon_as_an_agent_starts`、`the_shell_refuses_work_for_an_agent_cli`、`the_resume_line_opens_the_same_session` |
 | Slack のリンクを Slack CLI を使わずにブラウザだけで読む | #411 | 設定 | `slack_links_are_read_only_in_the_browser_when_chosen`、`the_ai_changes_its_own_settings` |
