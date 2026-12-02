@@ -6,9 +6,14 @@ on:
   push:
     branches: [main]
     paths: [docs/**, site/**, README.md, api/generated/**, .github/workflows/site.yml]
-  # 新しい版を公開したら、更新履歴とダウンロードのリンクを作り直す
+  # 新しい版を公開したら、更新履歴とダウンロードのリンクを作り直す。リリースのワークフローが
+  # github.token で公開した版では release のイベントからワークフローが走らないので、
+  # そのワークフローが終わったときにも作り直す
   release:
     types: [published]
+  workflow_run:
+    workflows: [リリース]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
