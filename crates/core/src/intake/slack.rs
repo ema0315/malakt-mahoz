@@ -344,7 +344,7 @@ mod tests {
               ]},
               "items":[
                 {"id":"Rec1","fields":[
-                  {"column_id":"Col1","key":"name","text":"たわれらは"},
+                  {"column_id":"Col1","key":"name","text":"われらは"},
                   {"column_id":"Col2","user":["U1","U2"]},
                   {"column_id":"Col3","date":["2025-01-31"]},
                   {"column_id":"Col4","select":["Done"]},
@@ -363,7 +363,7 @@ mod tests {
         );
         assert_eq!(b.items.len(), 1);
         let it = &b.items[0];
-        assert_eq!(it.title, "たわれらは");
+        assert_eq!(it.title, "われらは");
         assert_eq!(it.assignees, vec!["qyr028y3", "U2"]);
         assert_eq!(it.due.as_deref(), Some("2025-01-31"));
         assert_eq!(it.status, crate::Status::Completed);
