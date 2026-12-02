@@ -233,6 +233,7 @@ pub struct Rows<V: 'static> {
     force: std::collections::HashSet<usize>,
     spaced: Vec<usize>,
     owner: Option<EntityId>,
+    end: Rc<Cell<Option<Option<Pixels>>>>,
 }
 
 impl<V: 'static> Default for Rows<V> {
@@ -252,11 +253,20 @@ impl<V: 'static> Default for Rows<V> {
             force: Default::default(),
             spaced: Vec::new(),
             owner: None,
+            end: Default::default(),
         }
     }
 }
 
 impl<V: 'static> Rows<V> {
+    pub fn keep_the_end_in_view(&self) {
+        self.end.set(Some(None));
+    }
+
+    pub fn let_the_end_go(&self) {
+        self.end.set(None);
+    }
+
     pub fn begin(&mut self, scroll: Option<&ScrollHandle>) {
         self.scroll = scroll.cloned();
         self.begin_at(
@@ -363,6 +373,7 @@ impl<V: 'static> Rows<V> {
         let measured = self.measured.clone();
         let (epoch, scroll, offset) = (self.epoch, self.scroll.clone(), self.offset);
         let owner = self.owner;
+        let end = self.end.clone();
         let before = self.measured.borrow().2.clone();
         let spaced =
             |ix: &usize| self.spaced.binary_search(ix).is_ok() && before.get(*ix).is_some();
@@ -395,6 +406,19 @@ impl<V: 'static> Rows<V> {
             .w_full()
             .children(children)
             .on_children_prepainted(move |bounds, _, cx| {
+                if let Some((scroll, kept)) = scroll.as_ref().zip(end.get()) {
+                    let now = scroll.offset().y;
+                    if now + scroll.max_offset().y <= px(4.) {
+                        end.set(Some(Some(now)));
+                    } else if kept.is_none_or(|kept| (now - kept).abs() < px(0.5)) {
+                        scroll.scroll_to_bottom();
+                        if let Some(owner) = owner {
+                            cx.defer(move |cx| cx.notify(owner));
+                        }
+                    } else {
+                        end.set(None);
+                    }
+                }
                 let at = scroll.as_ref().map_or(offset, |s| s.offset().y);
                 let seen = scroll
                     .as_ref()
