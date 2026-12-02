@@ -770,9 +770,6 @@ fn ui_values(entry: &Entry, preferred: Option<&str>) -> Vec<Param> {
 
 pub fn resolve_preset_key(entry: &Entry, preferred: Option<&str>, locked: &[&str]) -> String {
     let requested = ui_values(entry, preferred);
-    if !entry.api.is_empty() {
-        return preset_key(&requested);
-    }
     preset_key(&matching_variant_params(entry, &requested, locked))
 }
 
@@ -963,16 +960,22 @@ mod tests {
             ]
         );
         let first = chosen(family, None);
-        assert_eq!(preset_key(&first), "effort=xhigh,fast=false");
+        assert_eq!(preset_key(&first), "effort=high,fast=false");
         assert_eq!(
             cli_model(&api_selection(family, &first, &[])),
             "h3nd8wzr-high"
         );
-        let high = choose(family, &first, "effort", "high");
-        assert_eq!(high, "effort=high,fast=false");
+        let fast = choose(family, &first, "fast", "true");
+        assert_eq!(fast, "effort=xhigh,fast=true");
         assert_eq!(
-            cli_model(&api_selection(family, &parse_preset(&high), &[])),
-            "h3nd8wzr-high"
+            cli_model(&api_selection(family, &parse_preset(&fast), &[])),
+            "h3nd8wzr-xhigh-fast"
+        );
+        let low = choose(family, &parse_preset(&fast), "effort", "low");
+        assert_eq!(low, "effort=low,fast=false");
+        assert_eq!(
+            cli_model(&api_selection(family, &parse_preset(&low), &[])),
+            "h3nd8wzr-low"
         );
         let plain = entries.iter().find(|e| e.id == "b5tc").unwrap();
         assert!(super::controls(plain).is_empty());

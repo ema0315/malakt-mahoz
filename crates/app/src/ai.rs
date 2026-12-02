@@ -1770,6 +1770,7 @@ pub struct Session {
     pub(crate) guest: bool,
     unsaved: bool,
     picked: bool,
+    cursor_picked: bool,
     read_only: bool,
     routine: bool,
     pub asked: HashMap<usize, SharedString>,
@@ -2448,6 +2449,7 @@ impl Session {
             guest: false,
             unsaved: false,
             picked: false,
+            cursor_picked: false,
             read_only: false,
             routine: false,
             asked: HashMap::new(),
@@ -3521,6 +3523,7 @@ impl Session {
                     && (want.is_some_and(|want| g.choice() != want)
                         || (g.provider == self.provider && g.key != self.key)
                         || g.customs != self.customs
+                        || g.cursor_params != self.cursor_params
                         || g.local_server != self.local_server
                         || g.auto_run != self.auto_run)
             })
@@ -3543,6 +3546,13 @@ impl Session {
             if let Ok(bot) = session.read(cx).current_bot(cx) {
                 self.set_bot_choice(&bot.id, choice, cx);
             }
+        }
+        if session.read(cx).cursor_picked {
+            let params = session.update(cx, |g, _| {
+                g.cursor_picked = false;
+                g.cursor_params.clone()
+            });
+            self.keep_cursor_params(params, cx);
         }
         if session.read(cx).busy {
             if self.guests[at].views == 0 && session.read(cx).pending.is_some() {
@@ -7646,9 +7656,22 @@ impl Session {
         }
         let mut params = self.cursor_params.clone();
         params.insert(model, key);
+        if self.guest {
+            self.cursor_params = params;
+            self.cursor_picked = true;
+            cx.notify();
+            return;
+        }
+        self.keep_cursor_params(params, cx);
+    }
+
+    fn keep_cursor_params(&mut self, params: HashMap<String, String>, cx: &mut Context<Self>) {
+        if params == self.cursor_params {
+            return;
+        }
         let saved: std::collections::BTreeMap<&String, &String> = params.iter().collect();
         let json = serde_json::to_string(&saved).expect("文字列だけの表は JSON にできる");
-        if !self.save_pick(CURSOR_PARAMS_SETTING, &json, cx) {
+        if !self.save_setting(CURSOR_PARAMS_SETTING, &json, cx) {
             return;
         }
         self.cursor_params = params;

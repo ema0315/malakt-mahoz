@@ -13743,7 +13743,7 @@ fn cursor_effort_and_fast_are_picked_beside_the_model(cx: &mut TestAppContext) {
     cx.update(|cx| shared.update(cx, |s, cx| s.set_model("h3nd8wzr", cx)));
     assert_eq!(
         cursor_choice(cx, "h3nd8wzr"),
-        ("effort=xhigh,fast=false".into(), "h3nd8wzr-high".into())
+        ("effort=high,fast=false".into(), "h3nd8wzr-high".into())
     );
     cx.update(|cx| shared.update(cx, |s, cx| s.set_cursor_param("fast", "true", cx)));
     assert_eq!(
