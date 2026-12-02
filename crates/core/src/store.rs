@@ -1620,14 +1620,15 @@ impl Store {
         let mut icons = Vec::new();
         let used = workspaces
             .iter()
-            .map(|w| w.icon.as_deref())
-            .chain(ai_bots.iter().map(|b| b.icon.as_deref()));
-        for icon in used.flatten().filter(|i| crate::icon::is_custom(i)) {
-            if icons.iter().any(|(name, _)| name == icon) {
+            .filter_map(|w| w.icon.clone())
+            .filter(|icon| crate::icon::is_custom(icon))
+            .chain(ai_bots.iter().flat_map(|b| b.custom_images()));
+        for icon in used {
+            if icons.iter().any(|(name, _)| *name == icon) {
                 continue;
             }
-            if let Some(png) = crate::icon::get(&self.conn, icon)? {
-                icons.push((icon.to_owned(), png));
+            if let Some(png) = crate::icon::get(&self.conn, &icon)? {
+                icons.push((icon, png));
             }
         }
         Ok(crate::archive::Data {

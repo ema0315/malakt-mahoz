@@ -143,6 +143,18 @@ impl Backdrop {
 }
 
 impl AiBot {
+    pub fn custom_images(&self) -> Vec<String> {
+        let icon = self
+            .icon
+            .clone()
+            .filter(|icon| crate::icon::is_custom(icon));
+        let behind = match self.backdrop() {
+            Some(Backdrop::Image(name)) => Some(name),
+            _ => None,
+        };
+        icon.into_iter().chain(behind).collect()
+    }
+
     pub fn backdrop(&self) -> Option<Backdrop> {
         self.background.as_deref().and_then(Backdrop::parse)
     }

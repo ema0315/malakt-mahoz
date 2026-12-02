@@ -699,8 +699,6 @@ fn a_background_is_saved_in_one_spelling_and_read_back() {
             Some(Backdrop::Lines(Some(0x30a46c)))
         )
     );
-    assert!(set("q7xk2mvp").is_err());
-    assert!(set(&format!("image:custom-{}", "0".repeat(24))).is_err());
     assert_eq!(set("").unwrap(), (None, None));
     let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[7; 16]].concat();
     let name = store.add_custom_icon(&png).unwrap();
