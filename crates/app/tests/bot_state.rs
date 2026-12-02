@@ -2253,7 +2253,7 @@ fn keys_here(cx: &mut TestAppContext, here: &Here, text: Option<&str>, key: Opti
 fn searches_reactions_by_name_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());
-    world.say_back("はい");
+    world.say_back("名前はまだ無い");
     say_here(cx, &here, "吾輩は猫");
     wait_here(cx, &here, "名前はまだ");
     click_here(cx, &here, ("ai-react-add", 1usize));

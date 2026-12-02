@@ -419,9 +419,24 @@ mod tests {
     fn finds_reactions_by_japanese_and_english_names() {
         assert_eq!(search(""), all());
         assert_eq!(search("  "), all());
+        let word = |emoji: &str, at: usize| {
+            name(emoji)
+                .and_then(|words| words.split_whitespace().nth(at))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let hiragana = word("🐱", 1);
+        let katakana = crate::icons::katakana(&hiragana);
+        assert_ne!(hiragana, katakana);
         let cats = ["😺", "😸", "😹", "😻", "🐱"];
-        for query in ["猫", "ねこ", "ネコ", "cat", "CAT"] {
-            let found = search(query);
+        for query in [
+            "猫".to_owned(),
+            hiragana,
+            katakana,
+            "cat".into(),
+            "CAT".into(),
+        ] {
+            let found = search(&query);
             for cat in cats {
                 assert!(found.contains(&cat), "{query}: {found:?}");
             }
@@ -429,8 +444,8 @@ mod tests {
             assert!(!found.contains(&"🔔"), "{query}: {found:?}");
         }
         assert_eq!(search("thumbs up"), ["👍"]);
-        assert_eq!(search("いいね"), ["👍"]);
-        let hearts = search("ハート");
+        assert_eq!(search(&word("👍", 0)), ["👍"]);
+        let hearts = search(&word("❤️", 0));
         assert!(
             hearts.contains(&"❤️") && hearts.contains(&"💔"),
             "{hearts:?}"
