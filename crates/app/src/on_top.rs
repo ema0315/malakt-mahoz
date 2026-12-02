@@ -385,6 +385,21 @@ mod tests {
     use super::{ask, stored, Kind, ASK_PREFIX};
 
     #[test]
+    fn every_kind_names_its_window() {
+        let labels: Vec<&str> = Kind::ALL.iter().map(|k| k.label()).collect();
+        assert_eq!(
+            labels,
+            [
+                "タスクのウィンドウ",
+                "ポモドーロのウィンドウ",
+                "タイマーのウィンドウ",
+                "bots のウィンドウ",
+                "シェルのウィンドウ",
+            ]
+        );
+    }
+
+    #[test]
     fn kinds_round_trip() {
         for kind in Kind::ALL {
             assert_eq!(Kind::parse(kind.key()), Ok(kind));

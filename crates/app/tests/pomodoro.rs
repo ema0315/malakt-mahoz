@@ -559,3 +559,194 @@ fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(face(cx), Face::Kanji);
 }
+
+fn settings(cx: &mut TestAppContext) -> Settings {
+    cx.update(|cx| pomodoro::shared(cx).read(cx).settings)
+}
+
+#[gpui_kit::test]
+fn the_settings_page_changes_each_length_and_goes_back(cx: &mut TestAppContext) {
+    start(cx);
+    open(cx);
+    let window = cx.update(|cx| pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+    ui(cx, window, |window, cx| {
+        window.click("pomodoro-settings", cx)
+    });
+    for id in [
+        "pomodoro-short-up",
+        "pomodoro-long-up",
+        "pomodoro-rounds-count-up",
+    ] {
+        ui(cx, window, |window, cx| window.click(id, cx));
+    }
+    ui(cx, window, |window, cx| {
+        window.click("pomodoro-auto-break", cx)
+    });
+    let s = settings(cx);
+    assert_eq!(
+        (s.work, s.short_break, s.long_break, s.rounds, s.auto_break),
+        (25, 10, 20, 5, true)
+    );
+    ui(cx, window, |window, cx| window.click("pomodoro-back", cx));
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("pomodoro-short").is_none());
+        assert!(window.try_find("pomodoro-toggle").is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn the_task_page_searches_and_can_drop_the_task(cx: &mut TestAppContext) {
+    start(cx);
+    open(cx);
+    let task = add_task(cx, "u3gw9kpr");
+    add_task(cx, "b7mx2ndc");
+    let window = cx.update(|cx| pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+    ui(cx, window, |window, cx| window.click("pomodoro-task", cx));
+    ui(cx, window, |window, cx| window.input("u3gw", cx));
+    ui(cx, window, |window, _| {
+        assert!(window.try_find_by_label("u3gw9kpr").is_some());
+        assert!(window.try_find_by_label("b7mx2ndc").is_none());
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("pomodoro-pick", 0usize), cx)
+    });
+    assert_eq!(timer(cx).task_id.as_deref(), Some(task.as_str()));
+    ui(cx, window, |window, cx| window.click("pomodoro-task", cx));
+    ui(cx, window, |window, cx| {
+        window.click("pomodoro-no-task", cx)
+    });
+    assert_eq!(timer(cx).task_id, None);
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("pomodoro-toggle").is_some())
+    });
+}
+
+#[gpui_kit::test]
+fn skip_moves_to_the_next_phase(cx: &mut TestAppContext) {
+    start(cx);
+    open(cx);
+    let window = cx.update(|cx| pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+    assert_eq!(timer(cx).phase, Phase::Work);
+    ui(cx, window, |window, cx| window.click("pomodoro-skip", cx));
+    assert_eq!(timer(cx).phase, Phase::ShortBreak);
+    ui(cx, window, |window, _| {
+        assert_eq!(window.find("pomodoro-phase").label(), Some("休憩"))
+    });
+}
+
+#[gpui_kit::test]
+fn a_running_pomodoro_moves_on_every_second(cx: &mut TestAppContext) {
+    start(cx);
+    open(cx);
+    cx.update(pomodoro::run);
+    cx.update(|cx| pomodoro::shared(cx).update(cx, |p, cx| p.toggle(cx)));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let mut t = db.store.pomodoro_timer().unwrap();
+            t.since = t.since.map(|since| since - 25 * 60_000);
+            t.from = t.from.map(|from| from - 25 * 60_000);
+            let text = serde_json::to_string(&t).unwrap();
+            db.store
+                .set_setting(malakt_core::pomodoro::TIMER_KEY, Some(&text))
+                .unwrap();
+        })
+    });
+    assert_eq!(timer(cx).phase, Phase::Work);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(timer(cx).phase, Phase::ShortBreak);
+}
+
+#[gpui_kit::test]
+fn the_window_comes_back_where_it_was_only_if_it_was_open_at_quit(cx: &mut TestAppContext) {
+    start(cx);
+    open(cx);
+    let window = cx.update(|cx| pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+    cx.simulate_window_move(window, gpui_kit::point(px(120.), px(70.)));
+    cx.run_until_parked();
+    let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| pomodoro::window(cx)), None);
+    cx.update(pomodoro::reopen);
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| pomodoro::window(cx)), None);
+
+    let window = cx.update(|cx| pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+    let origin = cx
+        .update_window(window, |_, window, _| window.bounds().origin)
+        .unwrap();
+    assert_eq!(origin, gpui_kit::point(px(120.), px(70.)));
+    cx.update(malakt_mahoz::session::quitting);
+    let _ = cx.update_window(window, |_, window, _| window.remove_window());
+    cx.run_until_parked();
+    cx.update(pomodoro::reopen);
+    cx.run_until_parked();
+    assert!(cx.update(|cx| pomodoro::window(cx)).is_some());
+}
+
+#[gpui_kit::test]
+fn the_bar_menu_and_the_keys_work_in_the_pomodoro_window(cx: &mut TestAppContext) {
+    start(cx);
+    open(cx);
+    let window = cx.update(|cx| pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+    let mut at = None;
+    ui(cx, window, |window, _| {
+        let right = window.find("pomodoro-face-menu").bounds();
+        at = Some(gpui_kit::point(right.left() - px(40.), right.center().y));
+    });
+    let at = at.unwrap();
+    let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    v.run_until_parked();
+    ui(cx, window, |window, _| {
+        assert!(window.try_find_by_label("新しいウィンドウ").is_some())
+    });
+    ui(cx, window, |window, cx| window.press("escape", cx));
+
+    let full = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, _| window.is_fullscreen())
+            .unwrap()
+    };
+    assert!(!full(cx));
+    cx.dispatch_action(window, malakt_mahoz::shortcuts::ToggleFullscreen);
+    cx.run_until_parked();
+    assert!(full(cx));
+
+    let help = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            malakt_mahoz::keys_help::opened(window, cx).is_some()
+        })
+        .unwrap()
+    };
+    assert!(!help(cx));
+    cx.dispatch_action(window, malakt_mahoz::shortcuts::ShowKeys);
+    cx.run_until_parked();
+    assert!(help(cx));
+}
+
+#[gpui_kit::test]
+fn an_error_closes_with_its_button(cx: &mut TestAppContext) {
+    start(cx);
+    open(cx);
+    let window = cx.update(|cx| pomodoro::open(cx).unwrap());
+    cx.run_until_parked();
+    cx.update(|cx| pomodoro::shared(cx).update(cx, |p, cx| p.fail("f2kw8rbq".into(), cx)));
+    ui(cx, window, |window, _| {
+        assert_eq!(window.find("pomodoro-error").label(), Some("f2kw8rbq"))
+    });
+    ui(cx, window, |window, cx| {
+        window.click("pomodoro-error-close", cx)
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("pomodoro-error").is_none())
+    });
+    cx.update(|cx| assert!(pomodoro::shared(cx).read(cx).error.is_none()));
+}

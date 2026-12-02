@@ -1253,6 +1253,7 @@ pub struct AiConfig {
     pub gh_progress: Arc<ProgressFn>,
     pub forge_progress: Arc<ForgeFn>,
     pub files: PathBuf,
+    pub warming: Arc<crate::warm::Warming>,
 }
 
 pub fn files_dir() -> PathBuf {
@@ -1280,6 +1281,7 @@ impl Default for AiConfig {
             gh_progress: Arc::new(malakt_ai::watch::commands),
             forge_progress: Arc::new(|link, login| link.watch_commands(login)),
             files: files_dir(),
+            warming: Arc::default(),
         }
     }
 }
@@ -8525,7 +8527,7 @@ impl Session {
         }) {
             return;
         }
-        self.error = Some(format!("「{name}」は、保存の上限を超えたので整理で消えました").into());
+        self.error = Some(format!("「{name}」のファイルが見つかりません").into());
         cx.notify();
     }
 
@@ -10244,10 +10246,20 @@ impl Session {
         cx: &mut AsyncApp,
     ) -> Result<Value, String> {
         let post = config.post.clone();
+        let ticket = match crate::warm::key(&url, &body) {
+            Some(key) => Self::wait_warm(&config.warming, key, cx).await,
+            None => None,
+        };
         if !show {
             return cx
                 .background_executor()
-                .spawn(async move { post(&url, &headers, &body, &|_| {}) })
+                .spawn(async move {
+                    post(&url, &headers, &body, &|_| {
+                        if let Some(ticket) = &ticket {
+                            ticket.started();
+                        }
+                    })
+                })
                 .await;
         }
         this.reach(cx, false, |s, cx| {
@@ -10279,12 +10291,43 @@ impl Session {
             .background_executor()
             .spawn(async move {
                 post(&url, &headers, &body, &|text| {
-                    let _ = sender.send_blocking(text.to_owned());
+                    if let Some(ticket) = &ticket {
+                        ticket.started();
+                    }
+                    if !text.is_empty() {
+                        let _ = sender.send_blocking(text.to_owned());
+                    }
                 })
             })
             .await;
         reader.await;
         sent
+    }
+
+    async fn wait_warm(
+        warming: &Arc<crate::warm::Warming>,
+        key: u64,
+        cx: &mut AsyncApp,
+    ) -> Option<crate::warm::Ticket> {
+        use crate::warm::{Entry, Wake, WAIT};
+        loop {
+            match warming.enter(key) {
+                Entry::Go => return None,
+                Entry::Write(ticket) => return Some(ticket),
+                Entry::Wait(woken, late) => {
+                    let timer = cx.background_executor().timer(WAIT);
+                    cx.background_executor()
+                        .spawn(async move {
+                            timer.await;
+                            let _ = late.send(Wake::Late).await;
+                        })
+                        .detach();
+                    if woken.recv().await != Ok(Wake::Ready) {
+                        return None;
+                    }
+                }
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

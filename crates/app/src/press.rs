@@ -142,3 +142,17 @@ impl Selectable for Unpressed {
         self.0.is_selected()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::component::Selectable;
+
+    use super::button;
+
+    #[test]
+    fn a_button_reports_whether_it_is_selected() {
+        assert!(button("v6rk1qzn").selected(true).is_selected());
+        assert!(!button("v6rk1qzn").selected(false).is_selected());
+        assert!(!button("v6rk1qzn").is_selected());
+    }
+}

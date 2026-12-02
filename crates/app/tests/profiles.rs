@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use gpui_kit::test::TestWindowExt;
+use gpui_kit::test::{TestEventExt, TestWindowExt};
 use gpui_kit::{
     px, size, AnyWindowHandle, AppContext, Bounds, Entity, Point, TestAppContext, WindowBounds,
     WindowOptions,
@@ -225,4 +225,78 @@ fn removing_asks_first_and_keeps_other_profiles(cx: &mut TestAppContext) {
         work.id
     );
     assert!(profiles::database_in(&base, "").exists());
+}
+
+fn click_at(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    at: gpui_kit::Point<gpui_kit::Pixels>,
+) {
+    ui(cx, window, |window, cx| {
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, gpui_kit::MouseButton::Left, cx);
+        window.pointer_up(at, gpui_kit::MouseButton::Left, cx);
+    });
+}
+
+#[gpui_kit::test]
+fn opening_a_profile_that_is_already_open_brings_its_window_forward(cx: &mut TestAppContext) {
+    let (_dir, base) = tmp();
+    start(cx, &base, "");
+    let (first, _) = open(cx);
+    let (second, _) = open(cx);
+    cx.update(|cx| {
+        second
+            .update(cx, |_, window, _| window.activate_window())
+            .unwrap()
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(second));
+    let held = malakt_mahoz::mcp::mark_running(&profiles::database_in(&base, "")).unwrap();
+    profiles::launch(&base, "").unwrap();
+    assert!(profiles::front_mark(&base, "").is_some());
+    cx.update(malakt_mahoz::profile_menu::tick);
+    cx.run_until_parked();
+    let front = cx.update(|cx| cx.windows().first().copied());
+    assert_eq!(front, Some(first));
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(first));
+    cx.update(malakt_mahoz::profile_menu::tick);
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(first));
+    drop(held);
+}
+
+#[gpui_kit::test]
+fn a_rename_from_another_profile_shows_on_the_next_tick(cx: &mut TestAppContext) {
+    let (_dir, base) = tmp();
+    let work = profiles::add(&base, "x4pz7hqa").unwrap();
+    start(cx, &base, &work.id);
+    open(cx);
+    profiles::rename(&base, &work.id, "m9cw3tfy").unwrap();
+    cx.update(|cx| assert_eq!(profiles::global(cx).profile.name, "x4pz7hqa"));
+    cx.update(malakt_mahoz::profile_menu::tick);
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(profiles::global(cx).profile.name, "m9cw3tfy"));
+}
+
+#[gpui_kit::test]
+fn clicking_outside_the_menu_closes_it_and_keeps_a_typed_name(cx: &mut TestAppContext) {
+    let (_dir, base) = tmp();
+    let opened = start(cx, &base, "");
+    let (window, view) = open(cx);
+    let outside = gpui_kit::point(px(1200.), px(900.));
+
+    ui(cx, window, |window, cx| window.click("profile-menu", cx));
+    click_at(cx, window, outside);
+    cx.update(|cx| assert!(view.read(cx).profile_menu.is_none()));
+    assert!(opened.lock().unwrap().is_empty());
+
+    ui(cx, window, |window, cx| window.click("profile-menu", cx));
+    ui(cx, window, |window, cx| window.click("profile-add", cx));
+    ui(cx, window, |window, cx| window.input("k5rd8vmz", cx));
+    click_at(cx, window, outside);
+    cx.update(|cx| assert!(view.read(cx).profile_menu.is_none()));
+    let list = profiles::read(&base).unwrap();
+    assert_eq!(list[1].label(), "k5rd8vmz");
+    assert_eq!(*opened.lock().unwrap(), [list[1].id.clone()]);
 }

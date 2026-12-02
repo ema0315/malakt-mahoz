@@ -283,3 +283,206 @@ fn the_child_hears_when_the_parent_is_gone(a: &mut TestAppContext, b: &mut TestA
     b.run_until_parked();
     assert!(gone.get(), "ものであつてその権、全土にわた");
 }
+
+struct Blank;
+
+impl gpui_kit::Render for Blank {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        gpui_kit::div()
+    }
+}
+
+fn blank_window(cx: &mut TestAppContext) -> gpui_kit::AnyWindowHandle {
+    cx.add_window(|_, _| Blank).into()
+}
+
+fn link(a: &mut TestAppContext, b: &mut TestAppContext) -> u64 {
+    let ((to_child, parent_in), (to_parent, child_in)) = ipc::wire::pair();
+    let id = a.update(|cx| ipc::add_child(to_child, parent_in, cx));
+    b.update(|cx| ipc::attach_parent(to_parent, child_in, id, |_| {}, cx));
+    a.run_until_parked();
+    b.run_until_parked();
+    id
+}
+
+#[gpui_kit::test]
+fn a_window_here_is_brought_forward_and_closed_by_its_ref(cx: &mut TestAppContext) {
+    let first = blank_window(cx);
+    let second = blank_window(cx);
+    let r = cx.update(|cx| ipc::win_ref(first, cx));
+    assert_eq!(r.proc, 0);
+    cx.update(|cx| assert_eq!(ipc::local_window(r, cx), Some(first)));
+    assert!(cx.update(|cx| ipc::window_op(r, ipc::WinOp::Activate, cx)));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(first));
+    assert!(cx.update(|cx| ipc::window_op(r, ipc::WinOp::Close, cx)));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows()), [second]);
+    assert!(!cx.update(|cx| ipc::window_op(r, ipc::WinOp::Activate, cx)));
+}
+
+#[gpui_kit::test]
+fn the_parent_closes_a_window_the_child_opened(a: &mut TestAppContext, b: &mut TestAppContext) {
+    let id = link(a, b);
+    let window = blank_window(b);
+    let r = b.update(|cx| ipc::win_ref(window, cx));
+    assert_eq!(r.proc, id);
+    b.update(|cx| ipc::tell_parent(serde_json::json!({ "opened": r }), cx));
+    b.run_until_parked();
+    a.run_until_parked();
+    b.run_until_parked();
+    assert_eq!(a.update(|cx| ipc::remote_windows(cx)), [r]);
+    let parent_windows = b.update(|cx| ipc::remote_windows(cx));
+    assert!(parent_windows.iter().all(|w| w.proc != id));
+
+    assert!(a.update(|cx| ipc::window_op(r, ipc::WinOp::Close, cx)));
+    a.run_until_parked();
+    b.run_until_parked();
+    assert!(b.update(|cx| cx.windows()).is_empty());
+}
+
+#[gpui_kit::test]
+fn the_child_closes_a_window_of_the_parent(a: &mut TestAppContext, b: &mut TestAppContext) {
+    let main = blank_window(a);
+    link(a, b);
+    let child_window = blank_window(b);
+    let r = b.update(|cx| ipc::win_ref(child_window, cx));
+    b.update(|cx| ipc::tell_parent(serde_json::json!({ "opened": r }), cx));
+    b.run_until_parked();
+    a.run_until_parked();
+    b.run_until_parked();
+    let theirs = a.update(|cx| ipc::win_ref(main, cx));
+    assert_eq!(b.update(|cx| ipc::remote_windows(cx)), [theirs]);
+    assert!(b.update(|cx| ipc::window_op(theirs, ipc::WinOp::Close, cx)));
+    b.run_until_parked();
+    a.run_until_parked();
+    assert!(a.update(|cx| cx.windows()).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_closed_window_and_a_gone_child_leave_the_list(a: &mut TestAppContext, b: &mut TestAppContext) {
+    link(a, b);
+    let first = blank_window(b);
+    let second = blank_window(b);
+    let (r1, r2) = b.update(|cx| (ipc::win_ref(first, cx), ipc::win_ref(second, cx)));
+    b.update(|cx| {
+        ipc::tell_parent(serde_json::json!({ "opened": r1 }), cx);
+        ipc::tell_parent(serde_json::json!({ "opened": r2 }), cx);
+        ipc::tell_parent(serde_json::json!({ "closed_window": r1 }), cx);
+    });
+    b.run_until_parked();
+    a.run_until_parked();
+    assert_eq!(a.update(|cx| ipc::remote_windows(cx)), [r2]);
+    b.update(ipc::close);
+    b.run_until_parked();
+    a.run_until_parked();
+    assert!(a.update(|cx| ipc::remote_windows(cx)).is_empty());
+    assert_eq!(a.update(|cx| ipc::child_count(cx)), 0);
+}
+
+#[gpui_kit::test]
+fn the_parent_asks_one_child(a: &mut TestAppContext, b: &mut TestAppContext) {
+    let id = link(a, b);
+    let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    b.update(|cx| {
+        let heard = heard.clone();
+        ipc::on_ask(move |ask, from, _| heard.borrow_mut().push((ask, from)), cx);
+    });
+    assert!(a.update(|cx| ipc::ask_child(id, serde_json::json!({ "focus": "h3nz8wqe" }), cx)));
+    assert!(!a.update(|cx| ipc::ask_child(id + 1, serde_json::json!({}), cx)));
+    a.run_until_parked();
+    b.run_until_parked();
+    assert_eq!(
+        *heard.borrow(),
+        [(serde_json::json!({ "focus": "h3nz8wqe" }), None)]
+    );
+}
+
+#[derive(Default)]
+struct Plain {
+    count: u32,
+}
+
+impl Shared for Plain {
+    type Cmd = u32;
+
+    fn shown(&self, _: Option<&HashSet<String>>, _: &App) -> Map<String, Value> {
+        let mut map = Map::new();
+        map.insert("count".into(), self.count.into());
+        map
+    }
+
+    fn take(&mut self, fields: Map<String, Value>, _: &mut Context<Self>) {
+        if let Some(count) = ipc::field(&fields, "count") {
+            self.count = count;
+        }
+    }
+
+    fn run(&mut self, cmd: u32, cx: &mut Context<Self>) {
+        self.count = cmd;
+        cx.notify();
+    }
+}
+
+#[gpui_kit::test]
+fn a_mirror_without_events_keeps_its_state_when_one_arrives(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let owner = a.update(|cx| {
+        let owner = cx.new(|_| Plain { count: 4 });
+        ipc::share("plain", &owner, cx);
+        owner
+    });
+    let copy = b.update(|cx| {
+        let copy = cx.new(|_| Plain::default());
+        ipc::mirror("plain", &copy, cx);
+        copy
+    });
+    link(a, b);
+    assert_eq!(b.read(|cx| copy.read(cx).count), 4);
+    a.update(|cx| ipc::send_event("plain", serde_json::json!("y8vt2kfm"), cx));
+    a.run_until_parked();
+    b.run_until_parked();
+    assert_eq!(b.read(|cx| copy.read(cx).count), 4);
+    a.update(|cx| owner.update(cx, |p, cx| p.run(9, cx)));
+    a.run_until_parked();
+    b.run_until_parked();
+    assert_eq!(b.read(|cx| copy.read(cx).count), 9);
+}
+
+#[test]
+fn the_running_mark_is_held_until_quitting_and_taken_again_on_resume() {
+    use malakt_mahoz::mcp;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("data.sqlite3");
+    assert!(!mcp::app_running(&db));
+    mcp::hold_running(&db).unwrap();
+    assert!(mcp::app_running(&db));
+    assert!(mcp::quitting());
+    assert!(!mcp::app_running(&db));
+    assert!(!mcp::quitting());
+    mcp::resume().unwrap();
+    assert!(mcp::app_running(&db));
+    assert!(mcp::release_for_install());
+    assert!(!mcp::app_running(&db));
+}
+
+#[test]
+fn the_mcp_server_writes_its_process_number_and_clears_it() {
+    use malakt_mahoz::mcp;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("mcp.pid");
+    std::env::set_var(mcp::ENV_PID_FILE, &file);
+    mcp::note_pid();
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        std::process::id().to_string()
+    );
+    mcp::forget_pid();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+}
