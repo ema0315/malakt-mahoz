@@ -256,7 +256,7 @@
 | 未読の数の丸 | #156 | どこでも | `unread_bubble_is_round` |
 | 画面の下の知らせ | #105 #380 | どこでも | `notice_closes_after_a_minute` |
 | 入力欄の ↑↓ | #123 | どこでも | `up_and_down_go_to_the_ends_in_a_line`、`up_and_down_go_to_the_ends_in_a_textarea`、`up_goes_to_the_start_in_quick_add` |
-| Esc は開いているものを 1 つ閉じる（詳細の期限・予想工数のピッカーは、どこに置いたタスクの画面でも先に閉じる） | #51 | どこでも | `escape_after_cancelling_a_name_closes_what_is_open`、`escape_while_naming_a_rule_keeps_the_settings_open`、`every_task_place_closes_the_detail_pickers_with_escape` |
+| Esc は開いているものを 1 つ閉じる（詳細の期限・予想工数のピッカーは、どこに置いたタスクの画面でも詳細より先に閉じ、上に開いたダイアログより後に閉じる） | #51 | どこでも | `escape_after_cancelling_a_name_closes_what_is_open`、`escape_while_naming_a_rule_keeps_the_settings_open`、`every_task_place_closes_the_detail_pickers_with_escape` |
 
 ## ロック・同期・データ
 

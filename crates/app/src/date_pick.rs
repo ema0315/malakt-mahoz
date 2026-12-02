@@ -96,6 +96,17 @@ impl DateTarget {
         *self != DateTarget::Bulk
     }
 
+    pub fn in_dialog(&self) -> bool {
+        matches!(
+            self,
+            DateTarget::Bulk
+                | DateTarget::DefaultDue
+                | DateTarget::BaseDate
+                | DateTarget::KeyStarts(_)
+                | DateTarget::KeyExpires(_)
+        )
+    }
+
     fn timed(&self) -> bool {
         *self != DateTarget::BaseDate
     }

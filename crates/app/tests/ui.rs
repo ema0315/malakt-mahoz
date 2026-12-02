@@ -1288,15 +1288,16 @@ fn every_screen_renders_at_any_size(cx: &mut TestAppContext) {
             });
             ui(cx, window, |_, _| {});
         }
-        cx.update(|cx| {
+        cx.update_window(window, |_, window, cx| {
             view.update(cx, |v, cx| {
-                v.dismiss(cx);
+                v.dismiss(window, cx);
                 assert_eq!(v.modal, Modal::None);
                 assert!(v.panel.is_some());
-                v.dismiss(cx);
+                v.dismiss(window, cx);
                 assert!(v.panel.is_none());
             })
-        });
+        })
+        .unwrap();
         ui(cx, window, |_, _| {});
     }
 }
@@ -2143,7 +2144,10 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
         assert_eq!(view.inputs.quick_add.read(cx).value().as_ref(), "");
     });
 
-    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.dismiss(window, cx))
+    })
+    .unwrap();
     cx.run_until_parked();
     ui(cx, window, |window, cx| window.click("new-task-open", cx));
     let added = all_tasks(cx)
@@ -6280,7 +6284,10 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.try_find(("pane", 0usize)).is_none())
     });
-    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.dismiss(window, cx))
+    })
+    .unwrap();
     cx.update(|cx| assert!(!view.read(cx).layout.zoomed()));
 
     let width = |cx: &mut TestAppContext| {
@@ -6299,15 +6306,24 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
     keys(cx, &["r", "l", "l"]);
     cx.update(|cx| assert!(view.read(cx).pane_resize));
     assert!(width(cx) > before);
-    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.dismiss(window, cx))
+    })
+    .unwrap();
     cx.update(|cx| assert!(!view.read(cx).pane_resize));
 
     keys(cx, &["shift-/"]);
     cx.update(|cx| assert_eq!(view.read(cx).pane_overlay, Some(PaneOverlay::Help)));
-    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.dismiss(window, cx))
+    })
+    .unwrap();
     keys(cx, &["b"]);
     cx.update(|cx| assert_eq!(view.read(cx).pane_overlay, Some(PaneOverlay::Presets)));
-    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.dismiss(window, cx))
+    })
+    .unwrap();
     cx.update(|cx| assert_eq!(view.read(cx).pane_overlay, None));
 
     keys(cx, &["d"]);
@@ -9134,7 +9150,10 @@ fn history_shows_who_changed_what(cx: &mut TestAppContext) {
 
     ui(cx, window, |window, cx| window.click("history", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::History));
-    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.dismiss(window, cx))
+    })
+    .unwrap();
     ui(cx, window, |window, cx| {
         window.click(("event-history", 2usize), cx)
     });
@@ -11938,7 +11957,21 @@ fn escape_closes_the_detail_pickers_here(cx: &mut TestAppContext, spot: TaskSpot
         })
     };
 
+    let root_modal = |cx: &mut TestAppContext| cx.update(|cx| here.root.read(cx).modal.clone());
+
     click_task_here(cx, &here, "due-value");
+    assert_eq!(state(cx), (true, false, Some(id.clone())));
+    ui(cx, here.window, |window, cx| window.press("escape", cx));
+    assert_eq!(state(cx), (false, false, Some(id.clone())));
+
+    click_task_here(cx, &here, "due-value");
+    ui(cx, here.window, |window, cx| {
+        window.press("secondary-,", cx)
+    });
+    assert_eq!(root_modal(cx), Modal::Appearance);
+    assert_eq!(state(cx), (true, false, Some(id.clone())));
+    ui(cx, here.window, |window, cx| window.press("escape", cx));
+    assert_eq!(root_modal(cx), Modal::None);
     assert_eq!(state(cx), (true, false, Some(id.clone())));
     ui(cx, here.window, |window, cx| window.press("escape", cx));
     assert_eq!(state(cx), (false, false, Some(id.clone())));
@@ -13995,7 +14028,10 @@ fn the_time_basis_and_stats_period_are_picked_in_the_stats(cx: &mut TestAppConte
     assert_eq!(basis(cx, &first), None);
     assert_eq!(basis(cx, &second), None);
 
-    cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.dismiss(window, cx))
+    })
+    .unwrap();
     ui(cx, window, |window, cx| window.click("nav-all", cx));
     ui(cx, window, |window, cx| window.click("open-stats", cx));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Stats(None)));
