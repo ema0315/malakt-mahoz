@@ -684,6 +684,43 @@ impl Style {
         }
     }
 
+    /// Returns the rounded area that clips the children of an element styled with this style:
+    /// the inside of its border and the corner radii that remain inside the border. Only an
+    /// element that hides its overflow in both directions and has rounded corners clips them.
+    pub fn rounded_clip(
+        &self,
+        bounds: Bounds<Pixels>,
+        rem_size: Pixels,
+    ) -> Option<(Bounds<Pixels>, Corners<Pixels>)> {
+        if self.overflow.x == Overflow::Visible || self.overflow.y == Overflow::Visible {
+            return None;
+        }
+        let radii = self
+            .corner_radii
+            .to_pixels(rem_size)
+            .clamp_radii_for_quad_size(bounds.size);
+        if radii == Corners::default() {
+            return None;
+        }
+        let mask = self.overflow_mask(bounds, rem_size)?;
+        let inset = Edges {
+            top: mask.bounds.top() - bounds.top(),
+            right: bounds.right() - mask.bounds.right(),
+            bottom: bounds.bottom() - mask.bounds.bottom(),
+            left: mask.bounds.left() - bounds.left(),
+        };
+        let inner = |radius: Pixels, a: Pixels, b: Pixels| (radius - a.max(b)).max(Pixels::ZERO);
+        Some((
+            mask.bounds,
+            Corners {
+                top_left: inner(radii.top_left, inset.top, inset.left),
+                top_right: inner(radii.top_right, inset.top, inset.right),
+                bottom_right: inner(radii.bottom_right, inset.bottom, inset.right),
+                bottom_left: inner(radii.bottom_left, inset.bottom, inset.left),
+            },
+        ))
+    }
+
     /// Paints the background of an element styled with this style.
     pub fn paint(
         &self,

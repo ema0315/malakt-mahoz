@@ -524,6 +524,8 @@ impl Setting {
 }
 
 pub(crate) const FLOAT_GAP: Pixels = px(8.);
+pub(crate) const FLOAT_CORNER: Pixels = px(16.);
+const CARD_LINE: Pixels = gpui_kit::px(1.);
 
 pub(crate) fn floating_card(fill: Hsla, edges: [Pixels; 4], cx: &App) -> Div {
     let [top, right, bottom, left] = edges;
@@ -533,7 +535,7 @@ pub(crate) fn floating_card(fill: Hsla, edges: [Pixels; 4], cx: &App) -> Div {
         .right(right)
         .bottom(bottom)
         .left(left)
-        .rounded(px(16.))
+        .rounded(FLOAT_CORNER)
         .border_1()
         .border_color(feel::rim(cx))
         .bg(fill)
@@ -541,6 +543,31 @@ pub(crate) fn floating_card(fill: Hsla, edges: [Pixels; 4], cx: &App) -> Div {
             Some(shadow) => d.shadow(shadow),
             None => d.elevate(Elevation::Low, cx),
         })
+}
+
+pub(crate) fn floating_clip(edges: [Pixels; 4], under_bar: bool, content: impl IntoElement) -> Div {
+    let [top, right, bottom, left] = edges;
+    let top = if under_bar { top } else { top + CARD_LINE };
+    let (right, bottom, left) = (right + CARD_LINE, bottom + CARD_LINE, left + CARD_LINE);
+    let corner = FLOAT_CORNER - CARD_LINE;
+    div()
+        .absolute()
+        .top(top)
+        .right(right)
+        .bottom(bottom)
+        .left(left)
+        .overflow_hidden()
+        .rounded_b(corner)
+        .when(!under_bar, |d| d.rounded_t(corner))
+        .child(
+            div()
+                .absolute()
+                .top(-top)
+                .right(-right)
+                .bottom(-bottom)
+                .left(-left)
+                .child(content),
+        )
 }
 
 fn page_bottom(cx: &App) -> Pixels {
@@ -12251,6 +12278,21 @@ impl Render for MainView {
                                                 self.render_task_pane(cx)
                                             }
                                             (None, None) => own,
+                                        };
+                                        let framed = self.bot_pane.is_some()
+                                            || self.chats_pane.is_some()
+                                            || self.task_pane;
+                                        let own = if framed
+                                            && crate::theme::floating(cx)
+                                            && self.layout.panes().len() == 1
+                                        {
+                                            div()
+                                                .size_full()
+                                                .pt(FLOAT_GAP / 2. + CARD_LINE)
+                                                .child(own)
+                                                .into_any_element()
+                                        } else {
+                                            own
                                         };
                                         self.render_panes(own, area, cx)
                                     }),
