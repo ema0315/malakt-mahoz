@@ -1,0 +1,428 @@
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use malakt_plugins::{
+    column_values, discover, field_markdown, folders, run_command, run_export, split_tool_name,
+    tool_name, CallTool, Folder, Found, Manifest, Permission, Request, SettingKind, Source,
+    EXPORT_COLUMN, EXPORT_FIELD,
+};
+use serde_json::{json, Value};
+
+const MANIFEST: &str = r#"
+id = "q7xk2mvp"
+name = "r4tn8wqz"
+version = "1.0.0"
+api = 1
+description = "h2mv9cxe"
+permissions = ["write", "read", "read"]
+
+[[commands]]
+id = "z3pk"
+title = "b8wd"
+on = "task"
+
+[[commands]]
+id = "y6qe"
+title = "n5ra"
+on = "workspace"
+
+[[settings]]
+id = "t1gh"
+title = "k9sv"
+type = "text"
+
+[[settings]]
+id = "u2fj"
+title = "m3lc"
+type = "toggle"
+
+[[settings]]
+id = "v4bx"
+title = "p7oy"
+type = "select"
+options = ["a1", "b2"]
+
+[[settings]]
+id = "w8dz"
+title = "c6ni"
+type = "toggle"
+default = true
+
+[[fields]]
+id = "f5km"
+title = "g7hu"
+
+[[columns]]
+id = "c2pa"
+title = "d9qr"
+
+[[tools]]
+name = "x_tool"
+description = "j4we"
+"#;
+
+fn example_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins")
+}
+
+fn example() -> Found {
+    let found = discover(&[Folder {
+        path: example_dir(),
+        from: Source::Setting,
+    }]);
+    found
+        .plugins
+        .into_iter()
+        .find(|p| p.manifest.id == "task-markdown")
+        .unwrap()
+}
+
+fn task(title: &str, status: &str, due: Option<&str>, subtasks: Value) -> String {
+    let mut task = json!({"title": title, "status": status, "subtasks": subtasks});
+    if let Some(due) = due {
+        task["due"] = json!(due);
+    }
+    task.to_string()
+}
+
+#[test]
+fn permissions_have_a_code_a_label_and_read_back_from_the_code() {
+    for permission in [Permission::Read, Permission::Write] {
+        assert_eq!(Permission::parse(permission.code()), Some(permission));
+        assert!(!permission.label().is_empty());
+    }
+    assert_eq!(Permission::Read.code(), "read");
+    assert_eq!(Permission::Write.code(), "write");
+    assert_eq!(
+        Permission::Read.label(),
+        "タスク・ワークスペース・担当者・コメントを読む"
+    );
+    assert_eq!(
+        Permission::Write.label(),
+        "タスク・ワークスペース・担当者・コメントを作る・書き換える・削除する"
+    );
+}
+
+#[test]
+fn a_manifest_reads_every_part_and_sorts_its_permissions() {
+    let manifest = Manifest::parse(MANIFEST).unwrap();
+    assert_eq!(manifest.id, "q7xk2mvp");
+    assert_eq!(manifest.name, "r4tn8wqz");
+    assert_eq!(manifest.description, "h2mv9cxe");
+    assert_eq!(manifest.wasm, "plugin.wasm");
+    assert_eq!(manifest.permissions, [Permission::Read, Permission::Write]);
+    assert!(manifest.allows(Permission::Read));
+    assert!(manifest.allows(Permission::Write));
+    let commands: Vec<_> = manifest.commands.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(commands, ["z3pk", "y6qe"]);
+    let kinds: Vec<_> = manifest.settings.iter().map(|s| s.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            SettingKind::Text,
+            SettingKind::Toggle,
+            SettingKind::Select,
+            SettingKind::Toggle
+        ]
+    );
+    assert_eq!(manifest.fields[0].id, "f5km");
+    assert_eq!(manifest.columns[0].id, "c2pa");
+    assert_eq!(manifest.tools[0].name, "x_tool");
+    assert_eq!(
+        manifest.tools[0].input,
+        json!({"type": "object", "properties": {}})
+    );
+}
+
+#[test]
+fn a_read_only_manifest_does_not_allow_writing() {
+    let manifest = Manifest::parse(
+        "id = \"a1\"\nname = \"b2\"\nversion = \"1\"\napi = 1\npermissions = [\"read\"]\n",
+    )
+    .unwrap();
+    assert!(manifest.allows(Permission::Read));
+    assert!(!manifest.allows(Permission::Write));
+}
+
+#[test]
+fn settings_start_from_their_default_or_the_first_value_of_their_kind() {
+    let manifest = Manifest::parse(MANIFEST).unwrap();
+    let initial: Vec<Value> = manifest.settings.iter().map(|s| s.initial()).collect();
+    assert_eq!(initial, [json!(""), json!(false), json!("a1"), json!(true)]);
+    assert_eq!(
+        manifest.values(&json!({})),
+        json!({"t1gh": "", "u2fj": false, "v4bx": "a1", "w8dz": true})
+    );
+}
+
+#[test]
+fn saved_settings_are_used_when_they_fit_the_setting() {
+    let manifest = Manifest::parse(MANIFEST).unwrap();
+    for (setting, value) in
+        manifest
+            .settings
+            .iter()
+            .zip([json!("e5tq"), json!(true), json!("b2"), json!(false)])
+    {
+        assert_eq!(setting.check(&value), Ok(()));
+    }
+    assert_eq!(
+        manifest.values(&json!({"t1gh": "e5tq", "u2fj": true, "v4bx": "b2", "w8dz": false})),
+        json!({"t1gh": "e5tq", "u2fj": true, "v4bx": "b2", "w8dz": false})
+    );
+}
+
+#[test]
+fn tool_names_join_the_plugin_and_the_tool_and_split_back() {
+    let name = tool_name("q7xk2mvp", "x_tool");
+    assert_eq!(name, "q7xk2mvp__x_tool");
+    assert_eq!(split_tool_name(&name), Some(("q7xk2mvp", "x_tool")));
+}
+
+#[test]
+fn folders_come_from_the_default_the_settings_and_the_environment() {
+    let env = std::env::join_paths([PathBuf::from("/e1")]).unwrap();
+    let list = folders(true, &[PathBuf::from("/s1")], Some(&env));
+    let from: Vec<Source> = list.iter().map(|f| f.from).collect();
+    assert_eq!(from, [Source::Default, Source::Setting, Source::Env]);
+    assert_eq!(list[0].path, malakt_plugins::default_dir().unwrap());
+    assert_eq!(list[1].path, PathBuf::from("/s1"));
+    assert_eq!(list[2].path, PathBuf::from("/e1"));
+    let only_settings = folders(false, &[PathBuf::from("/s1")], None);
+    assert_eq!(
+        only_settings,
+        [Folder {
+            path: PathBuf::from("/s1"),
+            from: Source::Setting
+        }]
+    );
+}
+
+#[test]
+fn the_default_folder_is_in_the_home_folder() {
+    let dir = malakt_plugins::default_dir().unwrap();
+    assert!(dir.ends_with(".malakt-mahoz/plugins"));
+}
+
+#[test]
+fn a_found_plugin_points_at_its_wasm_beside_the_manifest() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("k3vn");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("plugin.toml"),
+        "id = \"k3vn\"\nname = \"k3vn\"\nversion = \"1\"\napi = 1\nwasm = \"m8rt.wasm\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("m8rt.wasm"), b"\0asm").unwrap();
+    let found = discover(&[Folder {
+        path: root.path().to_owned(),
+        from: Source::Setting,
+    }]);
+    assert!(found.problems.is_empty(), "{:?}", found.problems);
+    let plugin = &found.plugins[0];
+    assert_eq!(plugin.dir, dir);
+    assert_eq!(plugin.wasm_path(), dir.join("m8rt.wasm"));
+    assert_eq!(plugin.hash.len(), 64);
+    assert!(plugin.shadowed.is_empty());
+}
+
+#[test]
+fn the_example_manifest_reads_as_shipped() {
+    let found = example();
+    let manifest = &found.manifest;
+    assert_eq!(manifest.name, "Markdown でコピー");
+    assert_eq!(manifest.version, "1.0.0");
+    assert_eq!(manifest.permissions, [Permission::Read]);
+    let commands: Vec<_> = manifest
+        .commands
+        .iter()
+        .map(|c| (c.id.as_str(), c.on))
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            ("copy", malakt_plugins::Place::Task),
+            ("copy-workspace", malakt_plugins::Place::Workspace)
+        ]
+    );
+    assert_eq!(
+        manifest.values(&json!({})),
+        json!({"due": true, "heading": "", "bar": "■□"})
+    );
+    assert_eq!(manifest.fields[0].id, "progress");
+    assert_eq!(manifest.columns[0].id, "subtasks");
+    assert_eq!(manifest.tools[0].name, "checklist");
+    assert_eq!(manifest.tools[0].input["required"], json!(["task_id"]));
+}
+
+fn copy(settings: Value, reply: String) -> malakt_plugins::Outcome {
+    let found = example();
+    let call: CallTool = Box::new(move |_, _| Ok(reply.clone()));
+    run_command(
+        &found,
+        &found.hash,
+        &Request {
+            command: "copy".into(),
+            task_id: Some("a7kq".into()),
+            workspace_id: None,
+            settings,
+        },
+        call,
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_example_copies_a_task_without_subtasks_as_one_line() {
+    let got = copy(json!({}), task("h3zr", "not_started", None, json!([])));
+    assert_eq!(got.copy.as_deref(), Some("- [ ] h3zr"));
+    assert_eq!(got.notice.as_deref(), Some("1 行をコピーしました"));
+}
+
+#[test]
+fn the_example_checks_completed_and_cancelled_tasks() {
+    let got = copy(
+        json!({}),
+        task(
+            "h3zr",
+            "cancelled",
+            None,
+            json!([
+                {"title": "p2wx", "status": "completed"},
+                {"title": "q4yn", "status": "cancelled"},
+                {"title": "r6bm", "status": "in_process"},
+            ]),
+        ),
+    );
+    assert_eq!(
+        got.copy.as_deref(),
+        Some("- [x] h3zr\n  - [x] p2wx\n  - [x] q4yn\n  - [ ] r6bm")
+    );
+    assert_eq!(got.notice.as_deref(), Some("4 行をコピーしました"));
+}
+
+#[test]
+fn the_example_leaves_out_the_due_date_when_the_setting_is_off() {
+    let reply = task(
+        "h3zr",
+        "not_started",
+        Some("2026-12-01"),
+        json!([{"title": "p2wx", "status": "not_started", "due": "2026-12-02"}]),
+    );
+    let with_due = copy(json!({"due": true}), reply.clone());
+    assert_eq!(
+        with_due.copy.as_deref(),
+        Some("- [ ] h3zr（期限 2026-12-01）\n  - [ ] p2wx（期限 2026-12-02）")
+    );
+    let without = copy(json!({"due": false}), reply);
+    assert_eq!(without.copy.as_deref(), Some("- [ ] h3zr\n  - [ ] p2wx"));
+}
+
+#[test]
+fn the_example_puts_the_heading_above_the_task() {
+    let got = copy(
+        json!({"heading": "われらとわれらの子孫のために"}),
+        task("h3zr", "not_started", None, json!([])),
+    );
+    assert_eq!(
+        got.copy.as_deref(),
+        Some("## われらとわれらの子孫のために\n- [ ] h3zr")
+    );
+    assert_eq!(got.notice.as_deref(), Some("2 行をコピーしました"));
+}
+
+#[test]
+fn the_example_puts_the_heading_above_a_workspace_list() {
+    let found = example();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let calls = seen.clone();
+    let call: CallTool = Box::new(move |name, args| {
+        calls.lock().unwrap().push((name.to_owned(), args.clone()));
+        Ok(json!({"tasks": [{"title": "s8vc", "status": "not_started"}]}).to_string())
+    });
+    let got = run_command(
+        &found,
+        &found.hash,
+        &Request {
+            command: "copy-workspace".into(),
+            task_id: None,
+            workspace_id: Some("w3np".into()),
+            settings: json!({"heading": "x5gt"}),
+        },
+        call,
+    )
+    .unwrap();
+    assert_eq!(got.copy.as_deref(), Some("## x5gt\n- [ ] s8vc"));
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [("list_tasks".to_owned(), json!({"workspace_id": "w3np"}))]
+    );
+}
+
+fn subtasks(done: usize, open: usize) -> String {
+    let list: Vec<Value> = (0..done)
+        .map(|_| json!({"title": "d1", "status": "completed"}))
+        .chain((0..open).map(|_| json!({"title": "o1", "status": "not_started"})))
+        .collect();
+    task("h3zr", "not_started", None, json!(list))
+}
+
+fn progress(done: usize, open: usize) -> Option<String> {
+    let found = example();
+    let reply = subtasks(done, open);
+    let call: CallTool = Box::new(move |_, _| Ok(reply.clone()));
+    let text = run_export(
+        &found,
+        &found.hash,
+        EXPORT_FIELD,
+        &json!({"field": "progress", "task_id": "a7kq", "settings": {}}),
+        call,
+    )
+    .unwrap();
+    field_markdown(&text).unwrap()
+}
+
+#[test]
+fn the_example_progress_bar_fills_by_tenths() {
+    assert_eq!(
+        progress(0, 3).as_deref(),
+        Some("□□□□□□□□□□ **0 / 3** 件が完了")
+    );
+    assert_eq!(
+        progress(1, 3).as_deref(),
+        Some("■■□□□□□□□□ **1 / 4** 件が完了")
+    );
+    assert_eq!(
+        progress(4, 0).as_deref(),
+        Some("■■■■■■■■■■ **4 / 4** 件が完了")
+    );
+}
+
+#[test]
+fn the_example_column_counts_finished_subtasks_of_each_task() {
+    let found = example();
+    let call: CallTool = Box::new(|_, args| {
+        Ok(match args["id"].as_str() {
+            Some("e1") => subtasks(2, 1),
+            Some("e2") => subtasks(0, 2),
+            _ => subtasks(0, 0),
+        })
+    });
+    let text = run_export(
+        &found,
+        &found.hash,
+        EXPORT_COLUMN,
+        &json!({"column": "subtasks", "task_ids": ["e1", "e2", "e3"]}),
+        call,
+    )
+    .unwrap();
+    assert_eq!(
+        column_values(&text).unwrap(),
+        [
+            ("e1".to_owned(), "2/3".to_owned()),
+            ("e2".to_owned(), "0/2".to_owned())
+        ]
+        .into()
+    );
+}

@@ -20,7 +20,7 @@ const MAX_BODY: usize = 16 * 1024 * 1024;
 const MAX_SESSIONS: usize = 64;
 const IDLE: Duration = Duration::from_secs(120);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PortMode {
     Auto,
     Fixed,
@@ -35,7 +35,7 @@ impl PortMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Config {
     pub autostart: bool,
     pub mode: PortMode,
@@ -151,21 +151,82 @@ impl Drop for Http {
     }
 }
 
-static RUNNING: Mutex<Option<Http>> = Mutex::new(None);
-static PORT: AtomicU32 = AtomicU32::new(0);
-static CHANGING: Mutex<()> = Mutex::new(());
-
-fn put_running(http: Option<Http>) -> Option<Http> {
-    let port = http.as_ref().map_or(0, |h| u32::from(h.port()));
-    let before = std::mem::replace(
-        &mut *RUNNING.lock().unwrap_or_else(|e| e.into_inner()),
-        http,
-    );
-    PORT.store(port, Ordering::SeqCst);
-    before
+#[derive(Default)]
+pub struct Slot {
+    running: Mutex<Option<Http>>,
+    port: AtomicU32,
+    changing: Mutex<()>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl Slot {
+    fn put(&self, http: Option<Http>) -> Option<Http> {
+        let port = http.as_ref().map_or(0, |h| u32::from(h.port()));
+        let before = std::mem::replace(
+            &mut *self.running.lock().unwrap_or_else(|e| e.into_inner()),
+            http,
+        );
+        self.port.store(port, Ordering::SeqCst);
+        before
+    }
+
+    pub fn open(&self, db: &Path, config: &Config) -> Result<u16, OpenError> {
+        let _one = self.changing.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(now) = self.port() {
+            if now == config.port || config.mode == PortMode::Auto {
+                return Ok(now);
+            }
+        }
+        let before = self.put(None);
+        let before_port = before.as_ref().map(Http::port);
+        drop(before);
+        let opened = match config.mode {
+            PortMode::Fixed => open_on(db, config.port, true),
+            PortMode::Auto => {
+                let mut first = None;
+                let mut found = None;
+                for port in auto_ports(config.port) {
+                    match open_on(db, port, false) {
+                        Ok(http) => {
+                            found = Some(http);
+                            break;
+                        }
+                        Err(error) => {
+                            first.get_or_insert(error);
+                        }
+                    }
+                }
+                found.ok_or_else(|| first.unwrap_or(OpenError::Failed { port: config.port }))
+            }
+        };
+        match opened {
+            Ok(http) => {
+                let port = http.port();
+                self.put(Some(http));
+                Ok(port)
+            }
+            Err(error) => {
+                if let Some(before) = before_port {
+                    self.put(Http::start(db.to_owned(), before).ok());
+                }
+                Err(error)
+            }
+        }
+    }
+
+    pub fn close(&self) {
+        let _one = self.changing.lock().unwrap_or_else(|e| e.into_inner());
+        drop(self.put(None));
+    }
+
+    pub fn port(&self) -> Option<u16> {
+        match self.port.load(Ordering::SeqCst) {
+            0 => None,
+            port => u16::try_from(port).ok(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum OpenError {
     Busy { port: u16, ours: bool },
     Denied { port: u16 },
@@ -234,62 +295,6 @@ fn auto_ports(preferred: u16) -> impl Iterator<Item = u16> {
     std::iter::once(preferred)
         .chain((DEFAULT_PORT..DEFAULT_PORT + 100).filter(move |p| *p != preferred))
         .chain(std::iter::once(0))
-}
-
-pub fn open(db: &Path, config: &Config) -> Result<u16, OpenError> {
-    let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(now) = running_port() {
-        if now == config.port || config.mode == PortMode::Auto {
-            return Ok(now);
-        }
-    }
-    let before = put_running(None);
-    let before_port = before.as_ref().map(Http::port);
-    drop(before);
-    let opened = match config.mode {
-        PortMode::Fixed => open_on(db, config.port, true),
-        PortMode::Auto => {
-            let mut first = None;
-            let mut found = None;
-            for port in auto_ports(config.port) {
-                match open_on(db, port, false) {
-                    Ok(http) => {
-                        found = Some(http);
-                        break;
-                    }
-                    Err(error) => {
-                        first.get_or_insert(error);
-                    }
-                }
-            }
-            found.ok_or_else(|| first.unwrap_or(OpenError::Failed { port: config.port }))
-        }
-    };
-    match opened {
-        Ok(http) => {
-            let port = http.port();
-            put_running(Some(http));
-            Ok(port)
-        }
-        Err(error) => {
-            if let Some(before) = before_port {
-                put_running(Http::start(db.to_owned(), before).ok());
-            }
-            Err(error)
-        }
-    }
-}
-
-pub fn close() {
-    let _one = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
-    drop(put_running(None));
-}
-
-pub fn running_port() -> Option<u16> {
-    match PORT.load(Ordering::SeqCst) {
-        0 => None,
-        port => u16::try_from(port).ok(),
-    }
 }
 
 type Opener = Box<dyn FnOnce() -> malakt_core::Result<Store> + Send>;
@@ -677,6 +682,239 @@ fn read_chunked(reader: &mut impl BufRead) -> Result<Vec<u8>, Bad> {
     }
 }
 
+pub const KEY: &str = "mcp_http";
+
+pub struct Running {
+    slot: Arc<Slot>,
+    port: Option<u16>,
+    remote: bool,
+    next_ask: u64,
+    asks: HashMap<u64, async_channel::Sender<Answer>>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "done", rename_all = "snake_case")]
+enum Answer {
+    Opened { result: Result<u16, OpenError> },
+    Closed,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Cmd {
+    Open {
+        ask: u64,
+        db: PathBuf,
+        config: Config,
+    },
+    Close {
+        ask: u64,
+    },
+}
+
+struct SharedRunning(gpui_kit::Entity<Running>);
+
+impl gpui_kit::Global for SharedRunning {}
+
+pub fn init(cx: &mut gpui_kit::App) {
+    use gpui_kit::AppContext;
+    let remote = crate::ipc::is_child(cx);
+    let running = cx.new(|_| Running {
+        slot: Arc::new(Slot::default()),
+        port: None,
+        remote,
+        next_ask: 0,
+        asks: HashMap::new(),
+    });
+    cx.set_global(SharedRunning(running.clone()));
+    if remote {
+        crate::ipc::hold(KEY, &running, cx);
+    } else {
+        crate::ipc::share(KEY, &running, cx);
+    }
+}
+
+pub fn shared(cx: &gpui_kit::App) -> gpui_kit::Entity<Running> {
+    cx.global::<SharedRunning>().0.clone()
+}
+
+pub fn port(cx: &gpui_kit::App) -> Option<u16> {
+    let running = shared(cx).read(cx);
+    if running.remote {
+        running.port
+    } else {
+        running.slot.port()
+    }
+}
+
+pub fn start(
+    db: PathBuf,
+    config: Config,
+    cx: &mut gpui_kit::App,
+) -> gpui_kit::Task<Result<u16, OpenError>> {
+    let failed = OpenError::Failed { port: config.port };
+    let running = shared(cx);
+    if running.read(cx).remote {
+        let asked = running.update(cx, |r, cx| r.ask(|ask| Cmd::Open { ask, db, config }, cx));
+        return cx.spawn(async move |_| match asked.recv().await {
+            Ok(Answer::Opened { result }) => result,
+            _ => Err(failed),
+        });
+    }
+    running.update(cx, |r, cx| r.open_here(db, config, cx))
+}
+
+pub fn stop(cx: &mut gpui_kit::App) -> gpui_kit::Task<()> {
+    let running = shared(cx);
+    if running.read(cx).remote {
+        let asked = running.update(cx, |r, cx| r.ask(|ask| Cmd::Close { ask }, cx));
+        return cx.spawn(async move |_| {
+            if asked.recv().await.is_err() {
+                eprintln!("MCP の HTTP を止めた答えが、アプリから届きませんでした");
+            }
+        });
+    }
+    running.update(cx, |r, cx| r.close_here(cx))
+}
+
+impl Running {
+    fn ask(
+        &mut self,
+        cmd: impl FnOnce(u64) -> Cmd,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> async_channel::Receiver<Answer> {
+        let (tx, rx) = async_channel::bounded(1);
+        self.next_ask += 1;
+        let ask = self.next_ask;
+        self.asks.insert(ask, tx);
+        if !crate::ipc::call(KEY, &cmd(ask), cx) {
+            self.asks.remove(&ask);
+        }
+        rx
+    }
+
+    fn open_here(
+        &mut self,
+        db: PathBuf,
+        config: Config,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> gpui_kit::Task<Result<u16, OpenError>> {
+        let slot = self.slot.clone();
+        let opening = cx
+            .background_executor()
+            .spawn(async move { slot.open(&db, &config) });
+        cx.spawn(async move |this, cx| {
+            let opened = opening.await;
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                eprintln!("MCP の HTTP を開いたことを、ほかのウィンドウに知らせられませんでした");
+            }
+            opened
+        })
+    }
+
+    fn close_here(&mut self, cx: &mut gpui_kit::Context<Self>) -> gpui_kit::Task<()> {
+        let slot = self.slot.clone();
+        let closing = cx.background_executor().spawn(async move { slot.close() });
+        cx.spawn(async move |this, cx| {
+            closing.await;
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                eprintln!("MCP の HTTP を止めたことを、ほかのウィンドウに知らせられませんでした");
+            }
+        })
+    }
+}
+
+impl crate::ipc::Shared for Running {
+    type Cmd = Cmd;
+
+    fn shown(
+        &self,
+        _only: Option<&std::collections::HashSet<String>>,
+        _cx: &gpui_kit::App,
+    ) -> serde_json::Map<String, Value> {
+        let mut fields = serde_json::Map::new();
+        fields.insert("port".into(), json!(self.slot.port()));
+        fields
+    }
+
+    fn take(&mut self, fields: serde_json::Map<String, Value>, cx: &mut gpui_kit::Context<Self>) {
+        if let Some(port) = crate::ipc::field::<Option<u16>>(&fields, "port") {
+            if self.port != port {
+                self.port = port;
+                cx.notify();
+            }
+        }
+    }
+
+    fn run(&mut self, cmd: Cmd, cx: &mut gpui_kit::Context<Self>) {
+        let Some(from) = crate::ipc::caller(cx) else {
+            return;
+        };
+        let (ask, done) = match cmd {
+            Cmd::Open { ask, db, config } => {
+                let opening = self.open_here(db, config, cx);
+                (
+                    ask,
+                    cx.background_executor().spawn(async move {
+                        Answer::Opened {
+                            result: opening.await,
+                        }
+                    }),
+                )
+            }
+            Cmd::Close { ask } => {
+                let closing = self.close_here(cx);
+                (
+                    ask,
+                    cx.background_executor().spawn(async move {
+                        closing.await;
+                        Answer::Closed
+                    }),
+                )
+            }
+        };
+        cx.spawn(async move |_, cx| {
+            let answer = done.await;
+            let sent = cx.update(|cx| {
+                serde_json::to_value(&answer).is_ok_and(|answer| {
+                    crate::ipc::send_event_to(
+                        from,
+                        KEY,
+                        json!({ "ask": ask, "answer": answer }),
+                        cx,
+                    )
+                })
+            });
+            if !sent {
+                eprintln!("MCP の HTTP の操作の答えを、頼んだウィンドウに返せませんでした");
+            }
+        })
+        .detach();
+    }
+
+    fn take_event(&mut self, event: Value, _cx: &mut gpui_kit::Context<Self>) {
+        let Some(ask) = event.get("ask").and_then(Value::as_u64) else {
+            return;
+        };
+        let Some(tx) = self.asks.remove(&ask) else {
+            return;
+        };
+        match event
+            .get("answer")
+            .cloned()
+            .map(serde_json::from_value::<Answer>)
+        {
+            Some(Ok(answer)) => {
+                if tx.try_send(answer).is_err() {
+                    eprintln!("MCP の HTTP の操作の答えを、待っている画面に渡せませんでした");
+                }
+            }
+            Some(Err(error)) => eprintln!("MCP の HTTP の操作の答えを読めませんでした: {error}"),
+            None => eprintln!("MCP の HTTP の操作の答えがありません"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -935,6 +1173,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("data.sqlite3");
         let _store = Store::open(&path).unwrap();
+        let slot = Slot::default();
         let taken = bind_outside_ephemeral_ports();
         let busy = taken.local_addr().unwrap().port();
 
@@ -943,7 +1182,7 @@ mod tests {
             mode: PortMode::Fixed,
             port: busy,
         };
-        let error = open(&path, &fixed).unwrap_err();
+        let error = slot.open(&path, &fixed).unwrap_err();
         assert_eq!(
             error,
             OpenError::Busy {
@@ -957,21 +1196,21 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("os error"), "{text}");
-        assert_eq!(running_port(), None);
+        assert_eq!(slot.port(), None);
 
         let auto = Config {
             mode: PortMode::Auto,
             ..fixed
         };
-        let port = open(&path, &auto).unwrap();
+        let port = slot.open(&path, &auto).unwrap();
         assert_ne!(port, busy);
-        assert_eq!(running_port(), Some(port));
+        assert_eq!(slot.port(), Some(port));
         let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
         assert_eq!(post(port, "", &ping).0, 200);
-        assert_eq!(open(&path, &auto).unwrap(), port);
+        assert_eq!(slot.open(&path, &auto).unwrap(), port);
 
-        assert!(open(&path, &fixed).is_err());
-        assert_eq!(running_port(), Some(port));
+        assert!(slot.open(&path, &fixed).is_err());
+        assert_eq!(slot.port(), Some(port));
         assert_eq!(post(port, "", &ping).0, 200);
 
         let other = Http::start(path.clone(), 0).unwrap();
@@ -980,7 +1219,7 @@ mod tests {
             ..fixed
         };
         assert_eq!(
-            open(&path, &theirs).unwrap_err(),
+            slot.open(&path, &theirs).unwrap_err(),
             OpenError::Busy {
                 port: other.port(),
                 ours: true
@@ -988,10 +1227,10 @@ mod tests {
         );
         drop(other);
 
-        close();
+        slot.close();
         let started = Instant::now();
         assert_eq!(
-            open(&path, &fixed).unwrap_err(),
+            slot.open(&path, &fixed).unwrap_err(),
             OpenError::Busy {
                 port: busy,
                 ours: false
@@ -1001,10 +1240,10 @@ mod tests {
 
         drop(taken);
         wait_until_free(busy);
-        assert_eq!(open(&path, &fixed).unwrap(), busy);
-        assert_eq!(running_port(), Some(busy));
-        close();
-        assert_eq!(running_port(), None);
+        assert_eq!(slot.open(&path, &fixed).unwrap(), busy);
+        assert_eq!(slot.port(), Some(busy));
+        slot.close();
+        assert_eq!(slot.port(), None);
         assert!(TcpStream::connect(("127.0.0.1", busy)).is_err());
     }
 }
