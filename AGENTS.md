@@ -27,6 +27,13 @@ bot・タスク・ワークスペース・会話の一覧・ターミナルは�
 - bot の会話の操作は `AiPane` の「置き場所によらない bot の会話の操作」に書き、`crates/app/tests/bot_state.rs` の `every_place!` で、別のプロセスのウィンドウを含む 5 か所を確かめる。タスク・ワークスペースは `every_task_place!`（`tests/ui.rs`）、ターミナル・ブラウザは `every_shell_place!`（`tests/term.rs`・`tests/browser.rs`）で、別のプロセスのウィンドウを含む 4 か所を確かめる。
 - 機能を足す・作り直す PR では、[機能台帳](docs/features.md) にテストと一緒に書く。機能のコードを変えてテストも台帳も変えないブランチは、push の前に止まる（`.githooks/features`。機能が変わらない変更だけ `MALAKT_FEATURES=ok`）。
 
+## ドキュメントサイト
+
+`docs/` と README から `site/`（SvelteKit + shadcn-svelte）でドキュメントサイトを作り、main に入ると GitHub Pages に出る（`.github/workflows/site.yml`）。
+
+- `docs/` に文書を足したら、`site/src/lib/nav.ts` の並びにも足す。行き先のないリンク・ない画像・並びにない文書があると、`.githooks/site`（verify が呼ぶ）でビルドが止まる。
+- `docs/` は GitHub でも読める今の形のまま書く。サイトのための印（frontmatter など）は足さない。
+
 ## 保存するものを足す・変えるとき
 
 設定、bot、会話のように、保存して読み直すものを足したり変えたりするときは、同じプルリクエストで次を確かめるテストを足す。
