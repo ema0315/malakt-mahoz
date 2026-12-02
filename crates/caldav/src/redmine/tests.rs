@@ -542,3 +542,25 @@ fn an_issue_moved_to_another_workspace_is_deleted_and_one_issue_can_be_read_alon
     assert!(!fake(&mut server).issues.contains_key(&a));
     assert!(fake(&mut server).issues.contains_key(&b));
 }
+
+#[test]
+fn a_start_date_and_a_cancel_go_to_redmine() {
+    let mut f = Fake::new();
+    let a = f.add(1, "国政は", json!({}));
+    let mut server = bridge(f);
+    let mut app = app();
+    app.sync(&mut server);
+    {
+        let (_, t) = app.task("国政は");
+        t.status = "CANCELLED".into();
+        t.start = Some("2026-12-01".into());
+    }
+    let out = app.sync(&mut server);
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    let issue = &fake(&mut server).issues[&a];
+    assert_eq!(issue["status"]["name"], json!("却下"));
+    assert_eq!(issue["start_date"], json!("2026-12-01"));
+    let (_, t) = app.task("国政は");
+    assert_eq!(t.status, "CANCELLED");
+    assert_eq!(t.start.as_deref(), Some("2026-12-01"));
+}

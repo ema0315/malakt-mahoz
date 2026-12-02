@@ -74,6 +74,9 @@ pub fn serve(cx: &mut App) {
     crate::session::serve_children(cx);
     ipc::on_window(
         |note, from, cx| {
+            if note.get("closed_window").is_some() || note.get("closed").is_some() {
+                crate::quit_if_no_windows(cx);
+            }
             if let Some(from) = from {
                 if crate::session::take_from_child(&note, from, cx) {
                     return;
@@ -117,6 +120,9 @@ pub fn run(what: &str, store: malakt_core::Store) -> Result<()> {
             ipc::attach_parent(peer, inbox, id, |cx| cx.quit(), cx);
             crate::init(store, cx);
             crate::browser::use_system_browser(cx);
+            crate::caldav::connect_system(cx);
+            crate::autostart::use_system_here(cx);
+            malakt_guard::start();
             crate::db::watch(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {

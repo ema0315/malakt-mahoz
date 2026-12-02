@@ -31,7 +31,7 @@
 | タスク・ワークスペースを落として添える | #59 #161 #379 | どこでも | `a_task_dropped_on_the_chat_is_attached`、`a_workspace_dropped_on_the_chat_is_attached`、`workspaces_and_tasks_are_dropped_on_bots_in_panes_and_other_windows` |
 | 貼ったタスク・ワークスペースのリンクを添える | #95 #161 | どこでも | `a_pasted_task_link_is_attached`、`a_workspace_is_attached_from_the_menu_or_a_pasted_link`、`workspace_links_attach_without_a_limit` |
 | 貼ったコメントのリンクを添える（本文・書いた人・時刻・所属のタスクを渡す） | #394 | どこでも | `every_place_attaches_a_pasted_comment_link_here`、`a_copied_comment_link_is_attached_and_opens_the_comment` |
-| 返事のタスク・issue・PR をチップにし、押すとタスクを開く | #278 #377 | どこでも | `a_task_in_a_reply_is_a_chip_that_opens_the_task`、`issues_and_prs_in_a_reply_are_chips_that_open_the_task`、`a_task_chip_in_a_chat_window_opens_the_task_in_the_main_window`、`refs_open_the_task_that_has_them` |
+| 返事のタスク・issue・PR をチップにし、押すとそのウィンドウでタスクを開く（詳細のメニューの分割・タブはそのウィンドウのペインに出す。ワークスペースのチップは、いちばん最近使ったタスクの画面のウィンドウで開き、なければ新しく開く） | #278 #377 | どこでも | `a_task_in_a_reply_is_a_chip_that_opens_the_task`、`issues_and_prs_in_a_reply_are_chips_that_open_the_task`、`a_task_chip_in_a_chat_window_opens_the_task_in_that_window`、`a_workspace_chip_in_a_chat_window_opens_the_workspace_in_a_task_window`、`refs_open_the_task_that_has_them` |
 | 選択肢をボタンで出す（返事のすぐ後ろ） | #238 #265 #365 #381 | どこでも | `the_bot_offers_choices_as_buttons`、`choices_come_after_the_tool_results_and_the_reply`、`choices_cannot_come_without_a_reply`、`choices_only_follow_a_reply` |
 | 並列の行は頼んだ bot の会話にだけ出す | #310 #378 | どこでも | `the_parallel_row_shows_only_the_bot_that_asked`、`a_parallel_chat_shows_only_with_the_bot_that_started_it`、`the_work_of_a_bot_shows_only_in_its_own_panes` |
 | 自動の実行と失敗の行はメインの bot の会話にだけ出す | #378 | どこでも | `the_work_of_a_bot_shows_only_in_its_own_panes`、`automatic_runs_stay_out_of_the_chat`、`a_failed_run_stays_until_it_is_dismissed` |
@@ -102,7 +102,7 @@
 | ChatGPT のアカウントでサインイン | #209 | 設定 | `the_chatgpt_account_is_used_instead_of_the_api_key`、`signing_in_registers_once_and_then_reuses_the_issued_client` |
 | 返事が長さの上限で止まらない、ツールの回数で止めない | #309 #299 | どこでも | `a_reply_cut_at_the_length_limit_continues_by_itself`、`many_tool_calls_in_a_row_are_not_cut` |
 | 断られた考えのブロックを外してやり直す | #39 | どこでも | `a_rejected_thinking_block_is_dropped_and_retried` |
-| プロンプトキャッシュ | #184 | どこでも | `cursor_runs_in_ask_mode_and_hides_the_prompt_and_key`、`the_definitions_read` |
+| プロンプトキャッシュ | #184 | どこでも | `cursor_runs_in_ask_mode_and_hides_the_prompt_and_key`、`the_definitions_read`、`a_reopened_chat_sends_the_same_prefix_so_the_prompt_cache_is_read` |
 | 自動の実行は待たずに同時に動く | #300 | 裏 | `automatic_runs_do_not_wait_for_each_other` |
 | エージェントの CLI に並列で頼む・続きを開く | #272 #273 #282 #327 #328 | どこでも | `a_big_request_is_split_into_tasks_and_run_in_parallel`、`stopping_kills_every_parallel_agent`、`an_agent_run_can_be_resumed_in_a_terminal`、`resume_info_is_noted_as_soon_as_an_agent_starts`、`the_shell_refuses_work_for_an_agent_cli`、`the_resume_line_opens_the_same_session` |
 | Slack のリンクを Slack CLI を使わずにブラウザだけで読む | #411 | 設定 | `slack_links_are_read_only_in_the_browser_when_chosen`、`the_ai_changes_its_own_settings` |
@@ -127,7 +127,7 @@
 | 状態はその場のメニュー | #61 | 詳細、一覧 | `status_changes_from_a_menu_without_a_dialog`、`a_value_menu_opens_and_closes_from_its_button` |
 | ラベル（ワークスペースごと、× で外す） | #153 #250 #361 | 詳細 | `categories_are_removed_only_by_their_x`、`labels`、`labels_belong_to_their_workspace` |
 | URL を複数付ける | #152 | 詳細 | `urls_are_added_and_removed_under_the_title`、`github_links_read_like_references`、`urls_read_as_added_and_removed` |
-| 開始日・期限（時刻、カレンダー、書き方） | #44 #86 #178 | 詳細 | `due_picker_takes_days_times_and_spellings`、`dates_in_many_spellings`、`times_with_and_without_a_date` |
+| 開始日・期限（時刻、カレンダー、書き方） | #44 #86 #178 | 詳細 | `due_picker_takes_days_times_and_spellings`、`dates_in_many_spellings`、`times_with_and_without_a_date`、`every_task_place_closes_the_detail_pickers_with_escape` |
 | 期限の見せ方（範囲・相対・開始日だけ） | #127 #128 #159 | 一覧 | `due_format_is_picked_from_the_due_column_and_settings`、`sorting` |
 | コメント（書く・その場で書き直す・メンション・レビュー） | #2 #394 | どこでも | `comments_edit_mention_review_and_report`、`every_task_place_copies_and_edits_a_comment_here` |
 | コメントして完了・中止にしてコメント・再開してコメント（担当者は完了と再開が自分の分だけ。完了で添えたコメントは完了報告。状態のメニューやダイアログでも同じ） | #405 #406 | どこでも | `every_task_place_comments_and_completes_here`、`an_assignee_completes_and_reopens_only_their_share`、`someone_else_changes_the_whole_task` |
@@ -139,7 +139,7 @@
 | 変更履歴 | #133 | 詳細 | `history_shows_who_changed_what`、`groups_by_time_and_actor`、`events_read_like_sentences` |
 | 繰り返し（AI の指示つき） | #164 #165 #166 | 詳細 | `repeat_is_chosen_in_place_and_makes_the_next_copy`、`a_repeat_runs_its_ai_instruction_on_the_new_copy`、`a_repeat_runs_its_ai_instruction_while_locked`、`a_stopped_repeat_keeps_its_instruction_for_a_retry`、`retrying_a_running_repeat_does_not_restart_it_after_a_stop`、`missed_times_make_only_the_latest_copy` |
 | 定時タスク | #168 #177 | ワークスペースの設定 | `a_schedule_makes_a_new_task_and_runs_its_ai_instruction`、`a_schedule_template_takes_every_task_field_from_the_screen`、`each_time_makes_a_new_task_from_the_template` |
-| 予想工数・所要時間・統計 | #190 #191 #197 #383 | 詳細、統計 | `estimate_is_typed_picked_and_counted_in_the_stats`、`the_over_estimate_filter_follows_the_clock`、`pr_times_become_the_elapsed_basis` |
+| 予想工数・所要時間・統計 | #190 #191 #197 #383 | 詳細、統計 | `estimate_is_typed_picked_and_counted_in_the_stats`、`the_over_estimate_filter_follows_the_clock`、`pr_times_become_the_elapsed_basis`、`every_task_place_closes_the_detail_pickers_with_escape` |
 | 完了チケット | #2 | 詳細 | `completion_ticket_issued_here_and_redeemed_by_command`、`my_ticket_completes_the_whole_task_with_a_report` |
 | タスクのリンクをコピー・コメントのカード | #14 | 詳細 | `task_link_is_copied_and_opens_from_a_comment_card` |
 | コメントのリンクをコピー、開くとコメントまで送って強調 | #394 | どこでも | `a_copied_comment_link_is_attached_and_opens_the_comment`、`every_task_place_copies_and_edits_a_comment_here` |
@@ -180,16 +180,18 @@
 | ペインに分ける・動かす・閉じる・戻す | #26 #28 | ペイン | `panes_split_move_resize_close_and_come_back`、`split_places_the_new_pane_and_moves_there`、`layout_round_trips_through_its_saved_form` |
 | 配置のプリセット・名前 | #29 #349 | ペイン | `pane_presets_are_saved_applied_and_deleted`、`the_ai_uses_saved_layouts_and_image_icons` |
 | ペインのキー（herdr・tmux） | #232 | ペイン | `keys_map_to_actions_in_both_schemes` |
-| 同じ主体を複数のペインに開いても、ペインごとに別々（会話・bot・会話の一覧の検索・タスクの一覧の検索と場所・開いたタスク）。シェルは最後に開いたペインに出る | — | ペイン、窓のペイン | `two_panes_with_the_same_bot_keep_their_own_chats`、`switching_the_bot_in_one_pane_leaves_the_other_pane`、`opening_a_saved_chat_in_one_pane_leaves_the_other_pane`、`two_panes_in_the_bots_window_do_not_follow_each_other`、`searching_in_one_chats_pane_leaves_the_other_pane`、`searching_in_one_list_pane_leaves_the_other_pane`、`opening_a_task_in_one_list_pane_leaves_the_other_pane`、`moving_to_a_workspace_in_one_list_pane_leaves_the_other_pane`、`two_detail_panes_keep_their_own_task`、`the_shell_shows_in_the_terminal_pane_opened_last` |
+| 同じ主体を複数のペインに開いても、ペインごとに別々（会話・bot・会話の一覧の検索・タスクの一覧の検索と場所・開いたタスク）。シェルは最後に開いたペインに出る | — | 右、窓、ペイン、窓のペイン、別のプロセスの窓 | `every_place_switches_bots_side_by_side_on_their_own`、`a_pane_in_another_process_shows_the_picked_bot_before_the_owner_answers`、`two_panes_with_the_same_bot_keep_their_own_chats`、`switching_the_bot_in_one_pane_leaves_the_other_pane`、`opening_a_saved_chat_in_one_pane_leaves_the_other_pane`、`two_panes_in_the_bots_window_do_not_follow_each_other`、`searching_in_one_chats_pane_leaves_the_other_pane`、`searching_in_one_list_pane_leaves_the_other_pane`、`opening_a_task_in_one_list_pane_leaves_the_other_pane`、`moving_to_a_workspace_in_one_list_pane_leaves_the_other_pane`、`two_detail_panes_keep_their_own_task`、`the_shell_shows_in_the_terminal_pane_opened_last` |
 | ペインの右クリックメニュー・名前で中身を選ぶ | #340 #313 | ペイン | `a_pane_picks_its_content_by_name`、`pane_content_stays_in_card_and_title_menu_switches` |
 | ペインをタブに重ねる・タブのドラッグ・ホイールクリック | #343 #345 #348 #363 | ペイン | `panes_stack_as_tabs`、`pane_tabs_are_dragged`、`pane_tabs_are_dropped_on_another_window` |
+| タブのあるペインを隣と入れ替えると、タブをまとめて動かす | — | ペイン | `swapping_a_pane_with_tabs_moves_all_its_tabs_to_the_neighbouring_place` |
 | 並べたペインを同じ幅にする | #364 | ペイン | `panes_split_evenly_and_come_back_to_even` |
 | ターミナルをペインに置く | #338 | ペイン | `the_terminal_sits_in_a_pane_apart_from_bots` |
 | タスクの詳細を「…」からペイン・タブ・別のウィンドウに出す | — | 詳細、ペイン、別 | `the_task_detail_moves_to_a_pane_or_a_window` |
 | 前に閉じたときの画面に戻す | #25 #290 | どこでも | `the_last_screen_comes_back_after_a_restart`、`the_screen_state_is_saved_in_batches` |
 | ウィンドウの変更をほかのウィンドウにも出す | #1 | 別 | `windows_share_changes` |
-| メインを閉じたら全部閉じる・最小化を一緒に | #81 #94 | 別 | `closing_main_window_closes_the_others`、`windows_minimized_with_the_main_window_come_back_together` |
-| 別ウィンドウの位置と一緒に閉じたウィンドウを戻す | #19 #89 | 別 | `windows_closed_with_the_main_window_are_remembered`、`chat_and_shell_detach_into_their_own_windows` |
+| メインのウィンドウはない。どのウィンドウを閉じてもほかは開いたまま、最後のウィンドウを閉じたらアプリが終わる（最小化もそのウィンドウだけ） | — | 窓、別 | `the_app_ends_when_its_last_window_closes`、`the_app_ends_after_the_last_window_of_every_process` |
+| どのウィンドウにも同じヘッダー（テーマ・分割・bots・更新・通知・プロファイル・設定・最前面）とロックの画面を出し、設定や通知はそのウィンドウの中で開く（bots・並列の会話・シェルのウィンドウも根はタスクの画面と同じ部品） | — | 窓、別 | `every_window_has_the_header_and_opens_settings_in_itself`、`a_locked_bots_window_unlocks_by_itself` |
+| 別ウィンドウの位置と、終了したときに開いていたウィンドウを戻す | #19 #89 | 別 | `windows_open_at_quit_are_remembered`、`chat_and_shell_detach_into_their_own_windows` |
 | 上のバーの右クリックのメニュー・ロック・最前面 | #144 #200 | どこでも | `header_menu_locks_the_app`、`header_menu_keeps_the_window_on_top`、`the_ai_keeps_windows_on_top` |
 | キー操作の一覧（Ctrl+?） | #213 | どこでも | `keys_help_opens_with_ctrl_question`、`keys_help_opens_in_the_timer_window`、`settings_search_has_every_key` |
 | 動いた所だけ描き直す | #371 | どこでも | `hovering_redraws_only_that_part`、`a_moving_part_draws_only_itself` |
@@ -200,10 +202,11 @@
 | 別のプロセスのウィンドウのロック（どのウィンドウでロック・解除しても全部が同じになる。自動のロックはどのウィンドウの操作からも数え直し、親が決める） | — | 窓、別 | `lock_is_the_same_in_another_process_window` |
 | 別のプロセスのウィンドウとデータベースの変更（書き換えたプロセスがすぐ知らせ、ほかのプロセスが読み直す。タイマーとポモドーロもどのウィンドウでも同じ） | — | 窓、別 | `a_change_in_another_process_window_shows_at_once` |
 | 別のプロセスのウィンドウのダウンロード（一覧は親が持ち、どのウィンドウのツールバーにも同じ一覧が出る。見た・消した・PDF に保存したものも同じ一覧に入る） | — | 窓、別 | `downloads_in_another_process_window_join_the_same_list` |
+| 別のプロセスのウィンドウの連携の設定（CalDAV の追加・同期の状態・外す、自動アップデートの切り替えと「更新」、リマインダーとの連携、MCP の HTTP の開始・停止。同期・アップデートの入れ替え・HTTP のサーバーは親だけで動かし、子は親の状態を写して操作を親へ送る。失敗はどのウィンドウにも出る） | — | 窓、別 | `caldav_works_from_another_process_window`、`auto_update_works_from_another_process_window`、`reminders_work_from_another_process_window`、`mcp_http_runs_in_the_app_from_another_process_window` |
 | シェルだけのウィンドウを別のプロセスで開く（シェルの場所はそのウィンドウを指し、ターミナルとブラウザのタブはそのプロセスで描く） | — | 窓、別 | `a_shell_window_opens_in_another_process`、`every_window_survives_the_command_line` |
-| 追加のタスクの画面のウィンドウ・別ウィンドウに出したペインを別のプロセスで開く（画面の状態は親が受け取って保存し、次の起動で戻す。子のウィンドウの「終了」はアプリ全体を終わらせ、メインと一緒に最小化する。OS の通知は親だけが出す） | — | 窓、別 | `a_main_window_in_another_process_is_saved_by_the_parent`、`only_the_parent_delivers_os_notices`、`every_window_survives_the_command_line` |
+| 追加のタスクの画面のウィンドウ・別ウィンドウに出したペインを別のプロセスで開く（画面の状態は親が受け取って保存し、次の起動で戻す。子のウィンドウの「終了」はアプリ全体を終わらせる。OS の通知は親だけが出す） | — | 窓、別 | `a_main_window_in_another_process_is_saved_by_the_parent`、`only_the_parent_delivers_os_notices`、`every_window_survives_the_command_line` |
 | 別のプロセスのウィンドウへのドラッグ（タスクとペインのタブを、ほかのプロセスのウィンドウへ落とせる。動かしている間はそのウィンドウに落とし先を出し、重なっていれば最後に手前に出したウィンドウを選ぶ） | — | 窓、別 | `tasks_are_dragged_to_a_window_of_another_process`、`pane_tabs_are_dropped_on_a_window_of_another_process` |
-| 別のプロセスのウィンドウからリンクを開く（ページはすでに開いているシェルだけのウィンドウに出してそのウィンドウを手前に出し、なければメインのウィンドウのシェルの場所に出す。タスク・コメント・添付・ワークスペースのリンクはメインのウィンドウで開いて手前に出す） | — | 窓、別 | `a_link_opens_in_the_shell_window_already_open_in_another_process`、`a_link_in_a_bots_window_of_another_process_opens_in_the_main_window`、`a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_the_main_window` |
+| 別のプロセスのウィンドウからリンクを開く（ページはすでに開いているシェルだけのウィンドウに出してそのウィンドウを手前に出し、なければいちばん最近使ったタスクの画面のウィンドウのシェルの場所に出す。タスク・コメント・添付・ワークスペースのリンクは、リンクを押したウィンドウで開く） | — | 窓、別 | `a_link_opens_in_the_shell_window_already_open_in_another_process`、`a_link_in_a_bots_window_of_another_process_opens_in_the_shell_of_a_task_window`、`a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_that_window` |
 | 別のプロセスのウィンドウへの AI の画面の操作（いちばん最近使ったタスクの画面のウィンドウが別のプロセスにあれば、そのプロセスで画面のツールを動かして答える） | — | 窓、別 | `ai_view_tools_run_in_the_last_used_window_of_another_process` |
 | ほかのプロセスが止まっても待たない（片方のプロセスが重い仕事で止まっている間も、もう片方のウィンドウは操作でき、描き続ける。動き出すと、その間の変化が届く） | — | 窓、別 | `a_window_does_not_wait_for_a_stuck_process` |
 | 別のプロセスのウィンドウの bot のターミナル（出力が続く間は足した行だけを送り、古い行を消しても持ち主と同じ行になる） | — | 窓、別 | `a_mirror_shell_keeps_up_with_long_output` |
@@ -245,7 +248,7 @@
 | 機能 | PR | 置き場所 | テスト |
 | --- | --- | --- | --- |
 | 配色のボタン・フォントとカラー | #38 #183 | どこでも | `theme_buttons_switch_the_colors`、`font_and_colors_are_chosen_in_settings`、`mono_fonts_are_chosen_in_settings` |
-| テーマ・背景の画像・カード・レイアウト・密度 | #46 #60 #68 #72 #75 | どこでも | `themes_are_chosen_and_saved_in_settings`、`backdrop_and_cards_are_chosen_in_settings`、`layouts_are_chosen_in_settings`、`density_and_editor_themes`、`a_dropped_image_becomes_the_backdrop` |
+| テーマ・背景の画像・カード・レイアウト・密度（どのプロセスのウィンドウで変えても、すべてのウィンドウに出る） | #46 #60 #68 #72 #75 | どこでも | `themes_are_chosen_and_saved_in_settings`、`backdrop_and_cards_are_chosen_in_settings`、`layouts_are_chosen_in_settings`、`density_and_editor_themes`、`a_dropped_image_becomes_the_backdrop`、`the_look_chosen_in_one_process_shows_in_every_process` |
 | ホバーの描き方・ふわっと移す | #82 #85 #358 | どこでも | `hover_feel_follows_the_theme`、`without_snap_fades_in` |
 | ダイアログの出入りの動き・外を押して閉じる | #74 #162 | どこでも | `dialogs_fade_in_and_out`、`sub_dialogs_fade_out`、`clicking_outside_closes_the_top_dialog` |
 | 設定（1 つのウィンドウ・検索・狭い幅） | #124 #136 #214 #234 | 設定 | `the_gear_opens_settings_with_everything_inside`、`settings_search_spans_pages`、`settings_fit_a_narrow_window`、`customize_settings_are_searched` |
@@ -255,7 +258,7 @@
 | 未読の数の丸 | #156 | どこでも | `unread_bubble_is_round` |
 | 画面の下の知らせ | #105 #380 | どこでも | `notice_closes_after_a_minute` |
 | 入力欄の ↑↓ | #123 | どこでも | `up_and_down_go_to_the_ends_in_a_line`、`up_and_down_go_to_the_ends_in_a_textarea`、`up_goes_to_the_start_in_quick_add` |
-| Esc は開いているものを 1 つ閉じる | #51 | どこでも | `escape_after_cancelling_a_name_closes_what_is_open`、`escape_while_naming_a_rule_keeps_the_settings_open` |
+| Esc は開いているものを 1 つ閉じる（詳細の期限・予想工数のピッカーは、どこに置いたタスクの画面でも詳細より先に閉じ、上に開いたダイアログより後に閉じる） | #51 | どこでも | `escape_after_cancelling_a_name_closes_what_is_open`、`escape_while_naming_a_rule_keeps_the_settings_open`、`every_task_place_closes_the_detail_pickers_with_escape` |
 
 ## ロック・同期・データ
 
@@ -279,8 +282,8 @@
 
 | 機能 | PR | 置き場所 | テスト |
 | --- | --- | --- | --- |
-| ポモドーロ（別ウィンドウ・作業時間・曲） | #186 #196 | 別 | `opens_from_the_new_window_menu`、`measures_work_on_the_chosen_task`、`shows_the_song_playing_now`、`the_window_stays_on_top_after_reopening` |
-| タイマー（カウントダウン・ストップウォッチ） | #201 #202 | 別 | `the_countdown_ends_with_a_notice`、`the_length_is_typed_in_place`、`the_stopwatch_and_the_ai_tools` |
+| ポモドーロ（別ウィンドウ・作業時間・曲。別のプロセスのウィンドウから開いても、アプリに 1 つ） | #186 #196 | 別 | `opens_from_the_new_window_menu`、`measures_work_on_the_chosen_task`、`shows_the_song_playing_now`、`the_window_stays_on_top_after_reopening`、`the_pomodoro_and_timer_opened_in_another_process_open_once_in_the_app` |
+| タイマー（カウントダウン・ストップウォッチ） | #201 #202 | 別 | `the_countdown_ends_with_a_notice`、`the_length_is_typed_in_place`、`the_stopwatch_and_the_ai_tools`、`the_pomodoro_and_timer_opened_in_another_process_open_once_in_the_app` |
 | 表示テーマ | #325 #332 #334 | 別 | `the_face_is_picked_from_the_bar_menu` |
 
 ## 開発の決まり

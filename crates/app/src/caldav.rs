@@ -142,7 +142,7 @@ impl CalDav {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub syncing: bool,
     pub error: Option<String>,
@@ -156,7 +156,58 @@ pub struct Syncer {
     settled: HashMap<Id, u64>,
     shown: HashMap<Id, Vec<String>>,
     pending: Option<Task<()>>,
+    remote: bool,
     _watch: Subscription,
+}
+
+pub const KEY: &str = "caldav";
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Cmd {
+    Request { account: Id, poll: bool },
+    Forget { account: Id },
+}
+
+impl crate::ipc::Shared for Syncer {
+    type Cmd = Cmd;
+
+    fn shown(
+        &self,
+        _only: Option<&HashSet<String>>,
+        _cx: &App,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        let mut fields = serde_json::Map::new();
+        match serde_json::to_value(&self.states) {
+            Ok(states) => {
+                fields.insert("states".into(), states);
+            }
+            Err(error) => eprintln!("CalDAV の同期の状態を送れる形にできませんでした: {error}"),
+        }
+        fields
+    }
+
+    fn take(&mut self, fields: serde_json::Map<String, serde_json::Value>, cx: &mut Context<Self>) {
+        if let Some(states) = crate::ipc::field::<HashMap<Id, State>>(&fields, "states") {
+            if self.states != states {
+                self.states = states;
+                cx.notify();
+            }
+        }
+    }
+
+    fn run(&mut self, cmd: Cmd, cx: &mut Context<Self>) {
+        match cmd {
+            Cmd::Request { account, poll } => self.request(&account, poll, cx),
+            Cmd::Forget { account } => self.forget(&account, cx),
+        }
+    }
+
+    fn take_event(&mut self, event: serde_json::Value, cx: &mut Context<Self>) {
+        if let Some(text) = event.get("failed").and_then(serde_json::Value::as_str) {
+            cx.emit(Failed(text.to_owned().into()));
+        }
+    }
 }
 
 pub struct Failed(pub SharedString);
@@ -184,6 +235,7 @@ pub fn connect(caldav: CalDav, cx: &mut App) {
 
 pub fn init(cx: &mut App) {
     let db = db::shared(cx);
+    let remote = crate::ipc::is_child(cx);
     let syncer = cx.new(|cx| Syncer {
         _watch: cx.observe(&db, |this: &mut Syncer, _, cx| this.soon(cx)),
         db,
@@ -193,8 +245,14 @@ pub fn init(cx: &mut App) {
         settled: HashMap::new(),
         shown: HashMap::new(),
         pending: None,
+        remote,
     });
     cx.set_global(SharedSyncer(syncer.clone()));
+    if remote {
+        crate::ipc::hold(KEY, &syncer, cx);
+        return;
+    }
+    crate::ipc::share(KEY, &syncer, cx);
     let weak = syncer.downgrade();
     cx.spawn(async move |cx| loop {
         if weak.update(cx, |this, cx| this.all(true, cx)).is_err() {
@@ -226,6 +284,9 @@ impl Syncer {
     }
 
     fn soon(&mut self, cx: &mut Context<Self>) {
+        if self.remote {
+            return;
+        }
         self.pending = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SETTLE).await;
             let _ = this.update(cx, |this, cx| {
@@ -236,12 +297,16 @@ impl Syncer {
     }
 
     fn all(&mut self, poll: bool, cx: &mut Context<Self>) {
+        if self.remote {
+            return;
+        }
         let accounts = match self.db.read(cx).store.caldav_accounts() {
             Ok(a) => a,
             Err(e) => {
-                cx.emit(Failed(
+                self.failed(
                     format!("CalDAV のアカウントを読めませんでした。{e}").into(),
-                ));
+                    cx,
+                );
                 return;
             }
         };
@@ -251,6 +316,13 @@ impl Syncer {
     }
 
     pub fn request(&mut self, account_id: &str, poll: bool, cx: &mut Context<Self>) {
+        if self.remote {
+            let account = account_id.to_owned();
+            if !crate::ipc::call(KEY, &Cmd::Request { account, poll }, cx) {
+                self.failed("CalDAV の同期をアプリに頼めませんでした".into(), cx);
+            }
+            return;
+        }
         if self.running.contains(account_id) {
             self.again.insert(account_id.to_owned());
             return;
@@ -341,7 +413,7 @@ impl Syncer {
             self.settled.remove(id);
         }
         for n in notices {
-            cx.emit(Failed(n.into()));
+            self.failed(n.into(), cx);
         }
         self.fail(id, errors, cx);
         if self.again.remove(id) {
@@ -360,7 +432,7 @@ impl Syncer {
                 Ok(a) => a.kind().name(),
                 Err(_) => "CalDAV",
             };
-            cx.emit(Failed(failure_text(what, &errors).into()));
+            self.failed(failure_text(what, &errors).into(), cx);
             self.shown.insert(id.to_owned(), errors);
         }
         cx.notify();
@@ -371,6 +443,22 @@ impl Syncer {
         self.settled.remove(id);
         self.shown.remove(id);
         cx.notify();
+        if self.remote {
+            let account = id.to_owned();
+            if !crate::ipc::call(KEY, &Cmd::Forget { account }, cx) {
+                self.failed(
+                    "外した CalDAV のアカウントをアプリに知らせられませんでした".into(),
+                    cx,
+                );
+            }
+        }
+    }
+
+    fn failed(&mut self, text: SharedString, cx: &mut Context<Self>) {
+        if !self.remote {
+            crate::ipc::send_event(KEY, serde_json::json!({ "failed": text.as_ref() }), cx);
+        }
+        cx.emit(Failed(text));
     }
 }
 

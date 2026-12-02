@@ -293,6 +293,7 @@ pub fn set_feel(feel: Feel, cx: &mut App) -> malakt_core::Result<()> {
     db::shared(cx).update(cx, |db, _| db.store.set_setting(FEEL, feel.key()))?;
     FEEL_NOW.set(feel);
     cx.refresh_windows();
+    tell_others(cx);
     Ok(())
 }
 
@@ -304,6 +305,7 @@ pub fn density(cx: &App) -> Density {
 pub fn set_density(density: Density, cx: &mut App) -> malakt_core::Result<()> {
     db::shared(cx).update(cx, |db, _| db.store.set_setting(DENSITY, density.key()))?;
     cx.refresh_windows();
+    tell_others(cx);
     Ok(())
 }
 
@@ -319,6 +321,7 @@ pub fn set_due_format(
     let saved = (format != malakt_core::view::DueFormat::default()).then(|| format.key());
     db::shared(cx).update(cx, |db, _| db.store.set_setting(DUE_FORMAT, saved))?;
     cx.refresh_windows();
+    tell_others(cx);
     Ok(())
 }
 
@@ -565,6 +568,7 @@ fn overlay_value(on: bool) -> Option<&'static str> {
 pub fn set_overlay(on: bool, cx: &mut App) -> malakt_core::Result<()> {
     db::shared(cx).update(cx, |db, _| db.store.set_setting(OVERLAY, overlay_value(on)))?;
     cx.refresh_windows();
+    tell_others(cx);
     Ok(())
 }
 
@@ -581,6 +585,7 @@ pub fn apply_layout(layout: &Layout, cx: &mut App) -> malakt_core::Result<()> {
             .try_for_each(|(key, value)| db.store.set_setting(key, *value))
     });
     cx.refresh_windows();
+    tell_others(cx);
     saved
 }
 
@@ -942,6 +947,7 @@ pub fn set_floating(on: bool, cx: &mut App) -> malakt_core::Result<()> {
     let mode = Theme::global(cx).mode;
     repaint(mode, cx);
     cx.refresh_windows();
+    tell_others(cx);
     Ok(())
 }
 
@@ -1018,6 +1024,7 @@ pub fn apply_preset(preset: &Preset, window: &mut Window, cx: &mut App) -> Resul
         backdrop.alpha = alpha;
     }
     cx.refresh_windows();
+    tell_others(cx);
     saved.map_err(|error| format!("テーマ「{}」を保存できませんでした。{error}", preset.name))?;
     match take_failure(cx) {
         Some(error) => Err(error),
@@ -1056,6 +1063,7 @@ pub fn set_clear(value: u8, cx: &mut App) -> malakt_core::Result<()> {
         backdrop.alpha = 1. - f32::from(value) / 100.;
     }
     cx.refresh_windows();
+    tell_others(cx);
     Ok(())
 }
 
@@ -1068,12 +1076,14 @@ pub fn set_blur(value: u8, cx: &mut App) -> Result<(), String> {
         .map_err(|error| format!("ぼかしを保存できませんでした。{error}"))?;
     sync_backdrop(cx)?;
     cx.refresh_windows();
+    tell_others(cx);
     Ok(())
 }
 
 pub fn set_cards(on: bool, cx: &mut App) -> malakt_core::Result<()> {
     db::shared(cx).update(cx, |db, _| db.store.set_setting(CARDS, on.then_some("1")))?;
     cx.refresh_windows();
+    tell_others(cx);
     Ok(())
 }
 
@@ -1190,6 +1200,7 @@ pub fn init(cx: &mut App) {
     install(&with_scene(look(cx), &scene(cx)), cx);
     apply(choice(cx), None, cx);
     Theme::update(cx, |theme| theme.cursor_blink = cursor_blink());
+    crate::ipc::on_note(CHANGED, |_, _, cx| follow_others(cx), cx);
 }
 
 pub const BLINK_IDLE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -1200,9 +1211,11 @@ pub fn cursor_blink() -> gpui_kit::component::input::CursorBlink {
 
 pub fn set(choice: Choice, window: &mut Window, cx: &mut App) -> malakt_core::Result<()> {
     apply(choice, Some(window), cx);
-    db::shared(cx).update(cx, |db, _| {
+    let saved = db::shared(cx).update(cx, |db, _| {
         db.store.set_setting(SETTING, Some(choice.key()))
-    })
+    });
+    tell_others(cx);
+    saved
 }
 
 pub fn set_fonts(fonts: &[String], cx: &mut App) -> malakt_core::Result<()> {
@@ -1263,6 +1276,24 @@ fn reload(cx: &mut App) {
     install(&with_scene(look(cx), &scene(cx)), cx);
     let mode = Theme::global(cx).mode;
     repaint(mode, cx);
+    tell_others(cx);
+}
+
+const CHANGED: &str = "theme.changed";
+
+fn tell_others(cx: &mut App) {
+    crate::ipc::send_note(None, CHANGED, serde_json::Value::Null, cx);
+}
+
+fn follow_others(cx: &mut App) {
+    FEEL_NOW.set(saved_feel(cx));
+    install(&with_scene(look(cx), &scene(cx)), cx);
+    apply(choice(cx), None, cx);
+    let alpha = 1. - f32::from(clear(cx)) / 100.;
+    if let Some(backdrop) = cx.global_mut::<Shown>().backdrop.as_mut() {
+        backdrop.alpha = alpha;
+    }
+    cx.refresh_windows();
 }
 
 pub fn system_changed(window: &mut Window, cx: &mut App) {

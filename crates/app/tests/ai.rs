@@ -804,10 +804,7 @@ fn the_ai_creates_a_task_and_the_list_updates(cx: &mut TestAppContext) {
         hour
     );
     assert_eq!(first["system"][0]["cache_control"], hour);
-    assert_eq!(
-        first["messages"][0]["content"][0]["cache_control"],
-        json!({"type": "ephemeral"})
-    );
+    assert_eq!(first["messages"][0]["content"][0]["cache_control"], hour);
     let messages = sent[1].2["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 3);
     assert_eq!(messages[1]["content"][1]["id"], "toolu_1");
@@ -2738,10 +2735,7 @@ fn a_new_task_is_arranged_by_the_ai(cx: &mut TestAppContext) {
     assert!(message.contains("のレビュー（ID: "), "{message}");
     assert_eq!(sent[0].2["system"][0]["cache_control"]["ttl"], "1h");
     let results = sent[1].2["messages"][2]["content"].as_array().unwrap();
-    assert_eq!(
-        results.last().unwrap()["cache_control"],
-        json!({"type": "ephemeral"})
-    );
+    assert_eq!(results.last().unwrap()["cache_control"]["ttl"], "1h");
     assert_eq!(all_tasks(cx)[0].title, "うと決意したわ PR のレビュー");
     assert!(read(cx, |s| s.arranging.is_empty()));
     ui(cx, window, |window, _| {
@@ -4232,11 +4226,26 @@ fn issues_and_prs_in_a_reply_are_chips_that_open_the_task(cx: &mut TestAppContex
             .within(("ai-assistant", 3usize))
             .click(("ref-chip", 0usize), cx)
     });
-    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(titled.as_str())));
+    let here = frame_of(cx, chat_window);
+    cx.update(|cx| assert_eq!(here.read(cx).panel.as_deref(), Some(titled.as_str())));
+    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(linked.as_str())));
+    ui(cx, chat_window, |window, _| {
+        assert!(window.find("detail-menu").visible());
+    });
+}
+
+fn frame_of(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Entity<MainView> {
+    cx.update(|cx| {
+        handle
+            .downcast::<gpui_kit::base::Root>()
+            .and_then(|root| root.read(cx).ok())
+            .and_then(|root| root.view().clone().downcast::<MainView>().ok())
+            .expect("ウィンドウの根")
+    })
 }
 
 #[gpui_kit::test]
-fn a_task_chip_in_a_chat_window_opens_the_task_in_the_main_window(cx: &mut TestAppContext) {
+fn a_task_chip_in_a_chat_window_opens_the_task_in_that_window(cx: &mut TestAppContext) {
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();
     let (window, view) = open(cx, wide());
@@ -4265,7 +4274,66 @@ fn a_task_chip_in_a_chat_window_opens_the_task_in_the_main_window(cx: &mut TestA
     ui(cx, chat_window, |window, cx| {
         window.click(("task-chip", 0usize), cx)
     });
-    cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
+    let here = frame_of(cx, chat_window);
+    cx.update(|cx| assert_eq!(here.read(cx).panel.as_deref(), Some(task.as_str())));
+    cx.update(|cx| assert_eq!(view.read(cx).panel, None));
+
+    ui(cx, chat_window, |window, cx| {
+        window.click("detail-menu", cx)
+    });
+    pick_item(cx, chat_window, "右に分割して出す");
+    cx.run_until_parked();
+    ui(cx, chat_window, |_, _| {});
+    cx.update(|cx| assert_eq!(here.read(cx).panel, None));
+    let panes = cx
+        .update_window(chat_window, |_, window, cx| {
+            malakt_mahoz::window_pane(window, cx).and_then(|pane| pane.read(cx).panes())
+        })
+        .unwrap()
+        .expect("横に並べたペイン");
+    let shown: Vec<Option<String>> = cx.update(|cx| {
+        panes
+            .read(cx)
+            .children
+            .values()
+            .filter(|child| child.read(cx).task_pane)
+            .map(|child| child.read(cx).panel.clone())
+            .collect()
+    });
+    assert_eq!(shown, vec![Some(task.clone())]);
+    ui(cx, chat_window, |window, _| {
+        assert!(window.within("panes").find("close-panel").visible());
+    });
+}
+
+#[gpui_kit::test]
+fn a_workspace_chip_in_a_chat_window_opens_the_workspace_in_a_task_window(cx: &mut TestAppContext) {
+    use malakt_mahoz::state::Nav;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let event = event_workspace(cx);
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(text_reply("はい"));
+    say(
+        cx,
+        window,
+        &pane,
+        &format!("{} を維持し", malakt_core::wslink::url(&event)),
+    );
+    wait(cx, "従圧迫と偏", |s| !s.busy && s.items.len() >= 2);
+    menu(cx, window, 2);
+    let chat_window = read(cx, |s| s.chat_window)
+        .map(|at| handle(cx, at))
+        .expect("詔勅を排除する日本国民は恒久");
+    ui(cx, chat_window, |_, _| {});
+    cx.update(|cx| assert_ne!(view.read(cx).nav, Nav::Workspace(event.clone())));
+    ui(cx, chat_window, |window, cx| {
+        window.click(("ai-ref", 0usize), cx)
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(event.clone())));
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(window));
 }
 
 #[gpui_kit::test]
@@ -4868,10 +4936,10 @@ fn edits_made_during_an_update_are_not_undone(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn windows_closed_with_the_main_window_are_remembered(cx: &mut TestAppContext) {
+fn windows_open_at_quit_are_remembered(cx: &mut TestAppContext) {
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();
-    cx.update(malakt_mahoz::quit_when_main_closes);
+    cx.update(malakt_mahoz::quit_when_last_window_closes);
     let (window, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     open_chat(cx, window, &view);
     open_shell(cx, window);
@@ -4891,9 +4959,11 @@ fn windows_closed_with_the_main_window_are_remembered(cx: &mut TestAppContext) {
     cx.update_window(window, |_, window, _| window.remove_window())
         .unwrap();
     cx.run_until_parked();
-    assert_eq!(cx.update(|cx| cx.windows().len()), 0);
-    assert!(cx.update_window(chat_window, |_, _, _| ()).is_err());
-    assert!(cx.update_window(shell_window, |_, _, _| ()).is_err());
+    assert_eq!(cx.update(|cx| cx.windows().len()), 2);
+    assert!(cx.update_window(chat_window, |_, _, _| ()).is_ok());
+    assert!(cx.update_window(shell_window, |_, _, _| ()).is_ok());
+    cx.update(malakt_mahoz::quit_app);
+    cx.run_until_parked();
 
     let saved = cx.update(|cx| {
         let store = &db::shared(cx).read(cx).store;
@@ -6569,11 +6639,7 @@ fn workspaces_and_tasks_are_dropped_on_bots_in_panes_and_other_windows(cx: &mut 
     ui(cx, bots, |_, _| {});
     let chat = cx
         .update_window(bots, |_, window, cx| {
-            window
-                .root::<gpui_kit::base::Root>()
-                .flatten()
-                .and_then(|root| root.read(cx).view().clone().downcast::<AiPane>().ok())
-                .expect("bots のウィンドウ")
+            malakt_mahoz::window_pane(window, cx).expect("bots のウィンドウ")
         })
         .unwrap();
     let mut input = None;
@@ -10390,6 +10456,78 @@ fn a_bot_stays_working_while_its_chat_runs_behind(cx: &mut TestAppContext) {
     assert!(working(cx).is_empty());
 }
 
+fn without_cache_marks(mut value: Value) -> Value {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                map.remove("cache_control");
+                map.values_mut().for_each(strip);
+            }
+            Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    strip(&mut value);
+    value
+}
+
+#[gpui_kit::test]
+fn a_reopened_chat_sends_the_same_prefix_so_the_prompt_cache_is_read(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let answer = json!([
+        {"type": "thinking", "thinking": "", "signature": "q7xk2mvp"},
+        {"type": "text", "text": "国会における"},
+        {"type": "text", "text": "代表者を通じて"},
+    ]);
+    world.reply(json!({"stop_reason": "end_turn", "content": answer}));
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.send("つて平和を", String::new(), cx)));
+    wait(cx, "従圧迫と偏", |s| !s.busy);
+    let first = read(cx, |s| s.chat_id().to_owned());
+
+    let saved = |cx: &mut TestAppContext| {
+        let key = format!("ai.chat.{first}");
+        cx.update(|cx| db::shared(cx).read(cx).store.setting(&key).unwrap())
+    };
+    cx.update(|cx| session.update(cx, |s, cx| s.clear(cx)));
+    cx.run_until_parked();
+    let closed = saved(cx);
+    assert!(closed.as_deref().is_some_and(|c| c.contains("q7xk2mvp")));
+    session.update(cx, |s, cx| s.open_chat(&first, cx));
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), first);
+    cx.update(|cx| session.update(cx, |s, cx| s.clear(cx)));
+    cx.run_until_parked();
+    assert_eq!(saved(cx), closed);
+    session.update(cx, |s, cx| s.open_chat(&first, cx));
+    cx.run_until_parked();
+
+    world.reply(text_reply("はい"));
+    cx.update(|cx| session.update(cx, |s, cx| s.send("恒久の平和を", String::new(), cx)));
+    wait(cx, "念願し人", |s| !s.busy);
+
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let (before, after) = (
+        without_cache_marks(sent[0].2.clone()),
+        without_cache_marks(sent[1].2.clone()),
+    );
+    assert_eq!(before["tools"], after["tools"]);
+    assert_eq!(before["system"], after["system"]);
+    let messages = after["messages"].as_array().unwrap();
+    assert_eq!(messages[0], before["messages"][0]);
+    assert_eq!(messages[1], json!({"role": "assistant", "content": answer}));
+    assert_eq!(messages.len(), 3);
+    for body in [&sent[0].2, &sent[1].2] {
+        let last = body["messages"].as_array().unwrap().last().unwrap();
+        assert_eq!(
+            last["content"].as_array().unwrap().last().unwrap()["cache_control"],
+            json!({"type": "ephemeral", "ttl": "1h"})
+        );
+    }
+}
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn opening_another_chat_and_coming_back_shows_the_progress(cx: &mut TestAppContext) {
@@ -11436,11 +11574,7 @@ fn the_bot_window_splits_into_panes_with_ctrl_b(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     let chat: Entity<AiPane> = cx
         .update_window(window, |_, window, cx| {
-            window
-                .root::<gpui_kit::base::Root>()
-                .flatten()
-                .and_then(|root| root.read(cx).view().clone().downcast().ok())
-                .expect("AI bot のウィンドウ")
+            malakt_mahoz::window_pane(window, cx).expect("AI bot のウィンドウ")
         })
         .unwrap();
     cx.update_window(window, |_, window, cx| {
@@ -11786,11 +11920,7 @@ fn the_window_chat_stays_while_its_heir_is_shown_twice(cx: &mut TestAppContext) 
     ui(cx, window, |_, _| {});
     let chat: Entity<AiPane> = cx
         .update_window(window, |_, window, cx| {
-            window
-                .root::<gpui_kit::base::Root>()
-                .flatten()
-                .and_then(|root| root.read(cx).view().clone().downcast().ok())
-                .expect("AI bot のウィンドウ")
+            malakt_mahoz::window_pane(window, cx).expect("AI bot のウィンドウ")
         })
         .unwrap();
     let panes = cx
@@ -12190,11 +12320,7 @@ fn the_chat_list_in_the_bots_window_talks_to_a_bot(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     let chat: Entity<AiPane> = cx
         .update_window(window, |_, window, cx| {
-            window
-                .root::<gpui_kit::base::Root>()
-                .flatten()
-                .and_then(|root| root.read(cx).view().clone().downcast().ok())
-                .expect("AI bot のウィンドウ")
+            malakt_mahoz::window_pane(window, cx).expect("AI bot のウィンドウ")
         })
         .unwrap();
     let panes = cx
@@ -12418,7 +12544,7 @@ fn a_chat_in_another_process_window_works_like_the_main_one(
 }
 
 #[gpui_kit::test]
-fn a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_the_main_window(
+fn a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_that_window(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
 ) {
@@ -12426,7 +12552,7 @@ fn a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_the_main_wi
     let path = dir.path().join("data.sqlite3");
     let world = start_with(a, Store::open(&path).unwrap());
     world.keys.set(Provider::Claude, "k").unwrap();
-    let (main_window, view) = open(a, wide());
+    let (_main_window, view) = open(a, wide());
     let task = new_task(a, "信義に信頼して");
     world.reply(text_reply("は正当に選挙された。"));
     wait(a, "AI 者を通じて行", |s| {
@@ -12458,8 +12584,10 @@ fn a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_the_main_wi
         window.click(("task-chip", 0usize), cx)
     });
     pump(a, b);
-    a.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
-    assert_eq!(a.update(|cx| cx.active_window()), Some(main_window));
+    ui(b, bots, |_, _| {});
+    let frame = frame_of(b, bots);
+    b.update(|cx| assert_eq!(frame.read(cx).panel.as_deref(), Some(task.as_str())));
+    a.update(|cx| assert_eq!(view.read(cx).panel, None));
 }
 
 fn comment_on_detail(
@@ -12881,5 +13009,392 @@ fn searching_in_one_chats_pane_leaves_the_other_pane(cx: &mut TestAppContext) {
     assert_eq!(
         cx.update(|cx| left_list.read(cx).shown_chats(cx)),
         [newer, older]
+    );
+}
+
+fn schedule_shown_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
+    let mut open = false;
+    ui(cx, window, |window, _| {
+        open = window.try_find("schedule-title").is_some()
+    });
+    open
+}
+
+#[gpui_kit::test]
+fn a_schedule_is_folded_edited_from_its_menus_and_deleted(cx: &mut TestAppContext) {
+    use malakt_core::timing::{EndBasis, StartBasis};
+    start(cx);
+    let (workspace, other, person, parent) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let w = db.store.create_workspace(None, "k3vz8qwn").unwrap();
+            let o = db.store.create_workspace(None, "x7rb2mtd").unwrap();
+            let p = db.store.create_person("f5nq9cye", false).unwrap();
+            let draft = TaskDraft {
+                title: "j2wp6hsa".into(),
+                ..Default::default()
+            };
+            let t = db.store.create_task(Some(&w.id), &draft).unwrap();
+            cx.notify();
+            (w.id, o.id, p, t)
+        })
+    });
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_workspace_schedules(&workspace, window, cx)
+        })
+    });
+    ui(cx, window, |window, cx| window.click("schedule-add", cx));
+    cx.run_until_parked();
+    assert!(schedule_shown_open(cx, window));
+    let made = |cx: &mut TestAppContext| schedules_in(cx, Some(&workspace)).remove(0);
+
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    assert!(!schedule_shown_open(cx, window));
+    ui(cx, window, |window, cx| {
+        window.click(("schedule", 0usize), cx)
+    });
+    assert!(schedule_shown_open(cx, window));
+
+    let daily = malakt_core::repeat::Rule::daily("2026-01-01").label();
+    ui(cx, window, |window, cx| window.click("schedule-rule", cx));
+    pick_item(cx, window, &daily);
+    let rule = made(cx).rule;
+    assert_eq!((rule.unit, rule.every), (malakt_core::repeat::Unit::Day, 1));
+
+    ui(cx, window, |window, cx| {
+        window.click("schedule-assignees", cx)
+    });
+    pick_item(cx, window, "f5nq9cye");
+    assert_eq!(made(cx).assignee_ids, vec![person.id.clone()]);
+
+    ui(cx, window, |window, cx| window.click("schedule-due", cx));
+    pick_item(cx, window, "翌日");
+    assert_eq!(made(cx).due_days, Some(1));
+    let base = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .due_alert_standard()
+            .unwrap()
+            .date
+    });
+    let value = malakt_core::alert::DATE_CHOICES
+        .into_iter()
+        .find(|v| !base.contains(v))
+        .unwrap();
+    ui(cx, window, |window, cx| window.click("schedule-alerts", cx));
+    pick_item(cx, window, &malakt_core::alert::date_label(value));
+    let mut wanted = base.clone();
+    wanted.push(value);
+    assert_eq!(made(cx).task.alerts_date, Some(wanted));
+
+    ui(cx, window, |window, cx| {
+        window.click("schedule-time-basis", cx)
+    });
+    pick_item(cx, window, StartBasis::InProcess.label());
+    assert_eq!(
+        made(cx).task.time_basis.map(|b| b.start),
+        Some(StartBasis::InProcess)
+    );
+    ui(cx, window, |window, cx| {
+        window.click("schedule-time-basis", cx)
+    });
+    pick_item(cx, window, EndBasis::PrMerged.label());
+    let basis = made(cx).task.time_basis.unwrap();
+    assert_eq!(
+        (basis.start, basis.end),
+        (StartBasis::InProcess, EndBasis::PrMerged)
+    );
+
+    ui(cx, window, |window, cx| {
+        window.click("schedule-estimate", cx)
+    });
+    ui(cx, window, |window, cx| window.input("90分", cx));
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    let estimate = made(cx).task.estimate.expect("予想工数が入る");
+    assert_eq!(estimate.total_minutes(), 90);
+
+    ui(cx, window, |window, cx| {
+        window.click("schedule-category-input", cx)
+    });
+    ui(cx, window, |window, cx| window.input("全土", cx));
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    ui(cx, window, |window, cx| window.input("専制", cx));
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    assert_eq!(
+        made(cx).task.categories,
+        Some(vec!["全土".to_owned(), "専制".to_owned()])
+    );
+    ui(cx, window, |window, cx| {
+        window.click(("schedule-cat-remove", 0usize), cx)
+    });
+    assert_eq!(made(cx).task.categories, Some(vec!["専制".to_owned()]));
+    ui(cx, window, |window, cx| {
+        window.click("schedule-cat-reset", cx)
+    });
+    assert_eq!(made(cx).task.categories, None);
+
+    ui(cx, window, |window, cx| window.click("schedule-parent", cx));
+    pick_item(cx, window, "j2wp6hsa");
+    assert_eq!(made(cx).task.parent_id.as_deref(), Some(parent.id.as_str()));
+    ui(cx, window, |window, cx| window.click("schedule-parent", cx));
+    pick_item(cx, window, "なし");
+    assert_eq!(made(cx).task.parent_id, None);
+
+    ui(cx, window, |window, cx| {
+        window.click(("schedule-fold", 0usize), cx)
+    });
+    assert!(!schedule_shown_open(cx, window));
+
+    ui(cx, window, |window, cx| window.click("schedules-scope", cx));
+    pick_item(cx, window, "x7rb2mtd");
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("schedule", 0usize)).is_none())
+    });
+    ui(cx, window, |window, cx| window.click("schedule-add", cx));
+    cx.run_until_parked();
+    assert_eq!(schedules_in(cx, Some(&other)).len(), 1);
+    assert_eq!(schedules_in(cx, Some(&workspace)).len(), 1);
+
+    ui(cx, window, |window, cx| window.click("schedules-scope", cx));
+    pick_item(cx, window, "k3vz8qwn");
+    ui(cx, window, |window, cx| {
+        window.click(("schedule-delete", 0usize), cx)
+    });
+    assert!(schedules_in(cx, Some(&workspace)).is_empty());
+    assert_eq!(schedules_in(cx, Some(&other)).len(), 1);
+}
+
+fn pick_menu_item(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
+    use gpui_kit::test::TestEventExt;
+    use gpui_kit::MouseButton;
+    ui(cx, window, |window, cx| {
+        let found: Vec<_> = window
+            .find_all_by_label(label)
+            .into_iter()
+            .filter(|e| format!("{:?}", e.path()).contains("popup-menu"))
+            .collect();
+        assert_eq!(found.len(), 1, "{label}");
+        let center = found[0].bounds().center();
+        window.pointer_move(center, None, cx);
+        window.pointer_down(center, MouseButton::Left, cx);
+        window.pointer_up(center, MouseButton::Left, cx);
+    });
+}
+
+fn routine_shown_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
+    let mut open = false;
+    ui(cx, window, |window, _| {
+        open = window.try_find("routine-name").is_some()
+    });
+    open
+}
+
+#[gpui_kit::test]
+fn a_routine_is_folded_given_its_own_ai_and_deleted(cx: &mut TestAppContext) {
+    start(cx);
+    let (workspace, other) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let w = db.store.create_workspace(None, "v2kc9xhp").unwrap();
+            let o = db.store.create_workspace(None, "n8ds4qtm").unwrap();
+            cx.notify();
+            (w.id, o.id)
+        })
+    });
+    let routines = |cx: &mut TestAppContext, scope: &str| {
+        cx.update(|cx| db::shared(cx).read(cx).store.routines(Some(scope)).unwrap())
+    };
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_workspace_routines(&workspace, window, cx)
+        })
+    });
+    ui(cx, window, |window, cx| window.click("routine-add", cx));
+    cx.run_until_parked();
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    ui(cx, window, |window, cx| window.click("routine-add", cx));
+    cx.run_until_parked();
+    assert_eq!(routines(cx, &workspace).len(), 2);
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    assert!(!routine_shown_open(cx, window));
+
+    ui(cx, window, |window, cx| {
+        window.click(("routine-fold", 1usize), cx)
+    });
+    assert!(routine_shown_open(cx, window));
+    let id = routines(cx, &workspace)[1].id.clone();
+
+    ui(cx, window, |window, cx| window.click("routine-rule", cx));
+    pick_item(
+        cx,
+        window,
+        &malakt_core::repeat::Rule::daily("2026-01-01").label(),
+    );
+    let rule = routines(cx, &workspace)[1].rule.clone();
+    assert_eq!((rule.unit, rule.every), (malakt_core::repeat::Unit::Day, 1));
+
+    let choice = |cx: &mut TestAppContext| read(cx, |s| s.routine_choice(&id));
+    assert_eq!(choice(cx), None);
+    ui(cx, window, |window, cx| window.click("routine-service", cx));
+    pick_menu_item(cx, window, Provider::Claude.label());
+    assert_eq!(choice(cx).unwrap().provider, Provider::Claude.as_str());
+    let model = Provider::Claude
+        .models()
+        .iter()
+        .find(|m| **m != choice(cx).unwrap().model)
+        .unwrap()
+        .to_string();
+    let label = read(cx, |s| s.model_label(&model)).to_string();
+    ui(cx, window, |window, cx| window.click("routine-model", cx));
+    pick_menu_item(cx, window, &label);
+    assert_eq!(choice(cx).unwrap().model, model);
+    ui(cx, window, |window, cx| window.click("routine-effort", cx));
+    pick_menu_item(cx, window, Effort::Low.label());
+    assert_eq!(choice(cx).unwrap().effort, Effort::Low);
+    ui(cx, window, |window, cx| window.click("routine-service", cx));
+    pick_menu_item(cx, window, "bot の AI");
+    assert_eq!(choice(cx), None);
+
+    ui(cx, window, |window, cx| {
+        window.click(("routine-state", 1usize), cx)
+    });
+    pick_item(cx, window, "停止");
+    ui(cx, window, |window, cx| {
+        window.click(("routine-fold", 1usize), cx)
+    });
+    assert!(!routine_shown_open(cx, window));
+    assert!(!routines(cx, &workspace)[1].enabled);
+
+    ui(cx, window, |window, cx| {
+        use gpui_kit::test::TestEventExt;
+        let center = window.find(("routine", 0usize)).bounds().center();
+        window.pointer_move(center, None, cx);
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("routine-delete", 0usize), cx)
+    });
+    let left = routines(cx, &workspace);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, id);
+
+    ui(cx, window, |window, cx| window.click("routines-scope", cx));
+    pick_item(cx, window, "n8ds4qtm");
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("routine", 0usize)).is_none())
+    });
+    ui(cx, window, |window, cx| window.click("routine-add", cx));
+    cx.run_until_parked();
+    assert_eq!(routines(cx, &other).len(), 1);
+    assert_eq!(routines(cx, &workspace).len(), 1);
+}
+
+fn reveal(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    scroller: &'static str,
+    id: &'static str,
+) {
+    for _ in 0..40 {
+        let mut seen = false;
+        ui(cx, window, |window, _| {
+            seen = window.try_find(id).is_some_and(|e| e.visible());
+        });
+        if seen {
+            return;
+        }
+        ui(cx, window, |window, cx| {
+            window.scroll(
+                scroller,
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-120.))),
+                cx,
+            )
+        });
+    }
+    panic!("{id} が見えるところまで送れません");
+}
+
+#[gpui_kit::test]
+fn the_switches_in_ai_settings_turn_arrange_links_and_slack_on_and_off(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    open_settings(cx, window, &pane);
+    let now = |cx: &mut TestAppContext| read(cx, |s| (s.arrange, s.browser_links, s.slack_browser));
+    let (arrange, links, slack) = now(cx);
+
+    reveal(cx, window, "ai-chat", "ai-arrange");
+    ui(cx, window, |window, cx| window.click("ai-arrange", cx));
+    assert_eq!(now(cx), (!arrange, links, slack));
+    reveal(cx, window, "ai-chat", "ai-browser-links");
+    ui(cx, window, |window, cx| {
+        window.click("ai-browser-links", cx)
+    });
+    assert_eq!(now(cx), (!arrange, !links, slack));
+    reveal(cx, window, "ai-chat", "ai-slack-browser");
+    ui(cx, window, |window, cx| {
+        window.click("ai-slack-browser", cx)
+    });
+    assert_eq!(now(cx), (!arrange, !links, !slack));
+    ui(cx, window, |window, cx| window.click("ai-arrange", cx));
+    assert_eq!(now(cx), (arrange, !links, !slack));
+}
+
+#[gpui_kit::test]
+fn the_model_list_is_fetched_again_from_its_button(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    open_settings(cx, window, &pane);
+    cx.run_until_parked();
+    let asked = |world: &World| {
+        world
+            .fetched
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|u| u.starts_with("https://api.anthropic.com/v1/models"))
+            .count()
+    };
+    reveal(cx, window, "ai-chat", "ai-model-open");
+    ui(cx, window, |window, cx| window.click("ai-model-open", cx));
+    cx.run_until_parked();
+    let before = asked(&world);
+    reveal(cx, window, "ai-chat", "ai-fetch-models");
+    ui(cx, window, |window, cx| window.click("ai-fetch-models", cx));
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if asked(&world) > before {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(asked(&world), before + 1);
+}
+
+#[gpui_kit::test]
+fn a_found_local_server_is_picked_from_its_chip_and_searched_again(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.ollama();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    choose_local(cx, window, &pane);
+    let local = session(cx);
+    cx.update(|cx| local.update(cx, |s, cx| s.set_local_url("", cx)));
+    cx.run_until_parked();
+
+    ui(cx, window, |window, cx| {
+        window.click(("ai-local-server", 0usize), cx)
+    });
+    assert_eq!(read(cx, |s| s.local_url.clone()), "http://127.0.0.1:11434");
+    let probes = world.probed.lock().unwrap().len();
+    ui(cx, window, |window, cx| window.click("ai-local-search", cx));
+    wait(cx, "探し終える", |s| !s.local_searching);
+    assert!(world.probed.lock().unwrap().len() > probes);
+    assert_eq!(
+        read(cx, |s| s.local_server.clone().map(|server| server.base)),
+        Some("http://127.0.0.1:11434".to_owned())
     );
 }

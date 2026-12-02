@@ -24,7 +24,7 @@ use malakt_core::view::{self, AssigneeFilter, DueState, ListRow, Priority as Pri
 use malakt_core::{Comment, DueRule, Role as Raci, Status, Task as Todo, WORKSPACE_COLORS};
 
 use crate::ai::ShellPlace;
-use crate::ai_view::{docked_width, TASKS_MIN};
+use crate::ai_view::{docked_width, PaneMode, TASKS_MIN};
 use crate::feel::{self, Grip, Lit, Sunk};
 use crate::scroll::Menus;
 use crate::shadow::{Elevate, Elevation};
@@ -45,7 +45,7 @@ const PERSON_ROW_HEIGHT: Pixels = gpui_kit::px(34. * crate::UI_SCALE);
 const TILE_ICON_SIZE: Pixels = px(18.);
 const CARD_ICON_SIZE: Pixels = px(32.);
 const PICKER_ICON_SIZE: Pixels = px(36.);
-const HEADER_HEIGHT: Pixels = px(46.);
+pub(crate) const HEADER_HEIGHT: Pixels = px(46.);
 const LIST_MIN: f32 = 320.;
 const LIST_ROOM: f32 = 400.;
 const LAST_COMMENT_TIP_LINES: usize = 12;
@@ -2652,10 +2652,14 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let view = cx.entity().downgrade();
+        let panes = match &self.hosted {
+            Some(pane) => pane.read(cx).panes().map(|p| p.downgrade()),
+            None => Some(view.clone()),
+        };
         self.render_header_bar(unlocked, wide, window, cx)
             .debug_selector(|| "window-header".into())
             .right_menu(move |menu, window, cx| {
-                window_menu(menu, Some(view.clone()), Some(view.clone()), window, cx)
+                window_menu(menu, Some(view.clone()), panes.clone(), window, cx)
             })
     }
 
@@ -2750,10 +2754,14 @@ impl MainView {
                         .children(window_controls(HEADER_HEIGHT, floating, window, cx)),
                 );
         }
-        let (title, icon) = match self.focused_child() {
-            Some(child) => child.read(cx).header_title(cx),
-            None => self.header_title(cx),
+        let hosted = self.hosted.as_ref().map(|pane| pane.read(cx).mode);
+        let (title, icon) = match (&self.hosted, self.focused_child()) {
+            (Some(pane), _) => (pane.read(cx).window_label(cx).unwrap_or_default(), None),
+            (None, Some(child)) => child.read(cx).header_title(cx),
+            (None, None) => self.header_title(cx),
         };
+        let splits = matches!(hosted, None | Some(PaneMode::ChatWindow));
+        let toggles_ai = hosted != Some(PaneMode::ChatWindow);
         let unread = self.unread_notices;
         let update_ready = crate::update::ready_version(cx);
         let controls = window_controls(HEADER_HEIGHT, floating, window, cx);
@@ -2764,19 +2772,24 @@ impl MainView {
                 .gap_2()
                 .pl_2()
                 .when(cfg!(target_os = "macos"), |d| d.pl(px(84.)))
-                .child(
-                    div().occlude().child(feel::gloss(
-                        button("toggle-sidebar")
-                            .icon(app_icon("menu"))
-                            .ghost()
-                            .small()
-                            .tooltip("メニュー")
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.toggle_sidebar(wide, cx)),
-                            ),
-                    )),
-                )
-                .when(wide, |d| {
+                .when(hosted.is_some(), |d| d.pl_3())
+                .when(hosted.is_none(), |d| {
+                    d.child(
+                        div().occlude().child(feel::gloss(
+                            button("toggle-sidebar")
+                                .icon(app_icon("menu"))
+                                .ghost()
+                                .small()
+                                .tooltip("メニュー")
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.toggle_sidebar(wide, cx)
+                                    }),
+                                ),
+                        )),
+                    )
+                })
+                .when(wide && hosted.is_none(), |d| {
                     d.child(
                         div()
                             .flex_none()
@@ -2802,30 +2815,32 @@ impl MainView {
                 .when(floating || controls.is_none(), |d| d.pr_2())
                 .occlude()
                 .child(self.theme_toggle(cx))
-                .child(feel::gloss(
-                    button("pane-split")
-                        .icon(app_icon("columns-2"))
-                        .tooltip("右に分割（Ctrl+B → v）")
-                        .ghost()
-                        .small()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.pane_action(
-                                malakt_core::panes::Action::Split(malakt_core::panes::Dir::Right),
-                                window,
-                                cx,
-                            )
-                        })),
-                ))
-                .child(feel::gloss_when(
-                    !(self.ai_session.read(cx).busy),
-                    button("ai-toggle")
-                        .icon(app_icon("bot"))
-                        .loading(self.ai_session.read(cx).busy)
-                        .ghost()
-                        .small()
-                        .tooltip("bots")
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle_ai(window, cx))),
-                ))
+                .when(splits, |d| {
+                    d.child(feel::gloss(
+                        button("pane-split")
+                            .icon(app_icon("columns-2"))
+                            .tooltip("右に分割（Ctrl+B → v）")
+                            .ghost()
+                            .small()
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.split_right(window, cx)),
+                            ),
+                    ))
+                })
+                .when(toggles_ai, |d| {
+                    d.child(feel::gloss_when(
+                        !(self.ai_session.read(cx).busy),
+                        button("ai-toggle")
+                            .icon(app_icon("bot"))
+                            .loading(self.ai_session.read(cx).busy)
+                            .ghost()
+                            .small()
+                            .tooltip("bots")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_ai(window, cx)),
+                            ),
+                    ))
+                })
                 .children(update_ready.map(|version| {
                     feel::gloss(
                         button("update-now")
@@ -3016,6 +3031,7 @@ impl MainView {
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.go(Nav::Workspace(id.clone()), cx)
                         }))
+                        .test_support()
                 }),
             ))
     }
@@ -3349,11 +3365,11 @@ impl MainView {
             );
         for (i, s) in Status::ALL.into_iter().enumerate() {
             bar = bar.child(
-                chip(("bulk-status", i), s.label(), false, cx).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
+                chip(("bulk-status", i), s.label(), false, cx)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.bulk_apply(&BulkOp::Status(s), cx);
-                    },
-                )),
+                    }))
+                    .test_support(),
             );
         }
         bar = bar.child(
@@ -3364,11 +3380,11 @@ impl MainView {
         );
         for (i, p) in Prio::ALL.into_iter().enumerate() {
             bar = bar.child(
-                chip(("bulk-prio", i), p.label(), false, cx).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
+                chip(("bulk-prio", i), p.label(), false, cx)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.bulk_apply(&BulkOp::Priority(p.value()), cx);
-                    },
-                )),
+                    }))
+                    .test_support(),
             );
         }
         for (id, label, modal) in [
@@ -6411,7 +6427,8 @@ impl MainView {
                     .child(div().flex_1().truncate().child(sub.title.clone()))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.open_panel(&id, window, cx)
-                    })),
+                    }))
+                    .test_support(),
             );
         }
 
@@ -6456,7 +6473,8 @@ impl MainView {
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.edit_task(cx, |d| d.percent = value)
-                })),
+                }))
+                .test_support(),
             );
         }
 
@@ -10084,17 +10102,22 @@ impl MainView {
     fn workspace_options(&self, cx: &mut Context<Self>) -> Div {
         let mut list = col().gap_1().child(
             chip("move-unfiled", "未所属", false, cx)
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.move_tasks_to(None, cx))),
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.move_tasks_to(None, cx)))
+                .test_support(),
         );
         let all = crate::state::build_tree(&self.workspaces, &Default::default());
         for (ix, node) in all.iter().enumerate() {
             let ws = &self.workspaces[node.index];
             let id = ws.id.clone();
-            list = list.child(div().pl(px(14.) * node.depth as f32).child(
-                chip(("move-to", ix), ws.name.clone(), false, cx).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| this.move_tasks_to(Some(id.clone()), cx),
-                )),
-            ));
+            list = list.child(
+                div().pl(px(14.) * node.depth as f32).child(
+                    chip(("move-to", ix), ws.name.clone(), false, cx)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.move_tasks_to(Some(id.clone()), cx)
+                        }))
+                        .test_support(),
+                ),
+            );
         }
         div().child(
             div()
@@ -10620,13 +10643,14 @@ impl MainView {
                 let mut options = row().gap_1().flex_wrap();
                 for (i, s) in Status::ALL.into_iter().enumerate() {
                     let id = id.clone();
-                    options =
-                        options.child(chip(("st-opt", i), s.label(), s == next, cx).on_click(
-                            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    options = options.child(
+                        chip(("st-opt", i), s.label(), s == next, cx)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.modal = Modal::Status(id.clone(), s);
                                 cx.notify();
-                            }),
-                        ));
+                            }))
+                            .test_support(),
+                    );
                 }
                 let body = col()
                     .gap_3()
@@ -11707,6 +11731,147 @@ impl MainView {
     }
 }
 
+impl MainView {
+    fn render_hosted(
+        &mut self,
+        pane: Entity<crate::AiPane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.arm_notice(cx);
+        self.return_from_keys(window, cx);
+        let reuse = self.parts.begin(window, cx);
+        let theme = cx.theme().clone();
+        let unlocked = self.unlocked(cx);
+        let width = window.viewport_size().width;
+        self.frame.wide = width >= TASKS_MIN;
+        let header = self
+            .parts
+            .place(PART_HEADER, draw_header, crate::part::full(), cx);
+        let content = if unlocked {
+            self.parts.watch(&pane, cx);
+            self.parts.view(pane, crate::part::full())
+        } else {
+            self.panel_closing = None;
+            self.render_lock_screen(cx).into_any_element()
+        };
+        let panel = if unlocked {
+            let panel_width = self.panel_split(width);
+            self.render_panel_motion(panel_width, window, cx)
+        } else {
+            None
+        };
+        let covered = !matches!(self.modal, Modal::None)
+            || self.sub_modal.is_some()
+            || self.pane_overlay.is_some()
+            || !unlocked
+            || crate::keys_help::is_open(window, cx)
+            || crate::image_view::is_open(window, cx);
+        col()
+            .id("main-view")
+            .key_context(crate::FRAME_CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
+                if this.dismiss_profile_menu(window, cx) {
+                    return;
+                }
+                if this.frame_open() {
+                    this.dismiss_in(window, cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::shortcuts::OpenSettings, window, cx| {
+                    if this.modal != Modal::None || this.sub_modal.is_some() {
+                        cx.propagate();
+                        return;
+                    }
+                    this.open_appearance(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &ToggleAi, window, cx| this.toggle_ai(window, cx)))
+            .size_full()
+            .relative()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .child(div().flex_none().w_full().h(HEADER_HEIGHT).child(header))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .child(content)
+                    .children(panel),
+            )
+            .children(unlocked.then(|| self.render_modal(cx)).flatten())
+            .children(self.render_closing_dialog(cx))
+            .when_some(
+                self.error
+                    .clone()
+                    .map(|e| (e, true))
+                    .or(self.notice.clone().map(|n| (n, false))),
+                |d, (text, is_error)| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .bottom_4()
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .child(
+                                self.notice_fade(
+                                    div()
+                                        .id("notice")
+                                        .occlude()
+                                        .px_3()
+                                        .py_2()
+                                        .rounded(feel::md())
+                                        .elevate(Elevation::High, cx)
+                                        .text_sm()
+                                        .cursor_pointer()
+                                        .when(is_error, |d| {
+                                            d.bg(theme.danger).text_color(theme.danger_foreground)
+                                        })
+                                        .when(!is_error, |d| {
+                                            d.bg(theme.primary).text_color(theme.primary_foreground)
+                                        })
+                                        .child(text)
+                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                            this.error = None;
+                                            this.notice = None;
+                                            cx.notify();
+                                        }))
+                                        .test_support(),
+                                ),
+                            ),
+                    )
+                },
+            )
+            .child(crate::browser::frame_end_kept(covered, reuse, window, cx))
+            .into_any_element()
+    }
+
+    fn split_right(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let split = malakt_core::panes::Action::Split(malakt_core::panes::Dir::Right);
+        let Some(pane) = self.hosted.clone() else {
+            self.pane_action(split, window, cx);
+            return;
+        };
+        let panes = pane.update(cx, |pane, cx| pane.window_panes(window, cx));
+        panes.update(cx, |panes, cx| panes.pane_action(split, window, cx));
+        pane.update(cx, |_, cx| cx.notify());
+    }
+
+    fn frame_open(&self) -> bool {
+        self.modal != Modal::None
+            || self.sub_modal.is_some()
+            || self.detail.is_some()
+            || self.pane_overlay.is_some()
+    }
+}
+
 const PART_HEADER: usize = 0;
 const PART_SIDE: usize = 1;
 const PART_PAGE: usize = 2;
@@ -11718,7 +11883,7 @@ fn draw_header(this: &mut MainView, window: &mut Window, cx: &mut Context<MainVi
         .size_full()
         .flex()
         .flex_col()
-        .child(this.render_header(true, wide, window, cx))
+        .child(this.render_header(this.unlocked(cx), wide, window, cx))
         .into_any_element()
 }
 
@@ -11774,6 +11939,9 @@ impl Render for MainView {
         self.viewport_width = window.viewport_size().width;
         if self.embedded {
             return self.render_embedded(window, cx);
+        }
+        if let Some(pane) = self.hosted.clone() {
+            return self.render_hosted(pane, window, cx);
         }
         let (bot, pane) = crate::bot_focus::of_main(self, cx);
         crate::bot_focus::report(bot, pane, window, cx);

@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+cd "$(git rev-parse --show-toplevel)"
+bad=no
+for commit in $(git rev-list "$1" --not --remotes); do
+  git log -1 --format=%B "$commit" | .githooks/one-line "pre-push: $(git rev-parse --short "$commit")" || bad=yes
+done
+[ "$bad" = no ] && exit 0
+echo "まだ push していないコミットのメッセージを 1 行に書き直してから push してください。" >&2
+exit 1

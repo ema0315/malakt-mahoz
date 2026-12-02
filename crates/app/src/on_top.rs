@@ -211,7 +211,7 @@ pub fn ask(store: &mut Store, kind: Kind, on: bool) -> Result<(), String> {
 pub fn find(kind: Kind, cx: &App) -> Option<AnyWindowHandle> {
     let open = cx.windows();
     let handle = match kind {
-        Kind::Task => crate::session::main_window(cx),
+        Kind::Task => crate::recent_task_window(cx),
         Kind::Pomodoro => crate::pomodoro::window(cx),
         Kind::Timer => crate::timer::window(cx),
         Kind::Chat => crate::ai::shared(cx)
@@ -281,9 +281,9 @@ pub fn answer_asks(cx: &mut App) {
     if failed.is_empty() {
         return;
     }
-    if let Some(main) = crate::session::main_window(cx) {
+    if let Some(here) = crate::recent_windows(cx).into_iter().next() {
         let text = failed.join("\n");
-        let _ = main.update(cx, |_, window, cx| fail(window, text, cx));
+        let _ = here.update(cx, |_, window, cx| fail(window, text, cx));
     }
 }
 

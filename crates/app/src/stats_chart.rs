@@ -140,3 +140,33 @@ pub(crate) fn bar_chart(id: &'static str, title: &'static str, bars: &[Bar], cx:
         .child(plot)
         .child(labels)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bar(label: &str, within: usize, over: usize, unestimated: usize) -> Bar {
+        Bar {
+            label: label.into(),
+            within,
+            over,
+            unestimated,
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_tip_counts_each_kind_of_bar() {
+        assert_eq!(
+            tip(&bar("x7k2", 2, 1, 3)),
+            "x7k2: 6 件（収まった 2・超えた 1・予想工数なし 3）"
+        );
+        assert_eq!(tip(&bar("q9mv", 4, 0, 0)), "q9mv: 4 件（収まった 4）");
+        assert_eq!(tip(&bar("r3pz", 0, 2, 0)), "r3pz: 2 件（超えた 2）");
+        assert_eq!(tip(&bar("b8nw", 0, 0, 5)), "b8nw: 5 件（予想工数なし 5）");
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_empty_bar_says_zero() {
+        assert_eq!(tip(&bar("t4hc", 0, 0, 0)), "t4hc: 0 件");
+    }
+}

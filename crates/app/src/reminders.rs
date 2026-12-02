@@ -23,7 +23,70 @@ pub struct Mirror {
     again: bool,
     stopped: bool,
     last: Option<Snapshot>,
+    remote: bool,
     _watch: Subscription,
+}
+
+pub const KEY: &str = "reminders";
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Cmd {
+    Resume,
+}
+
+fn target_name(target: Option<Target>) -> Option<&'static str> {
+    match target? {
+        Target::Reminders => Some("reminders"),
+        Target::Toasts => Some("toasts"),
+    }
+}
+
+fn target_named(name: &str) -> Option<Target> {
+    match name {
+        "reminders" => Some(Target::Reminders),
+        "toasts" => Some(Target::Toasts),
+        _ => None,
+    }
+}
+
+impl crate::ipc::Shared for Mirror {
+    type Cmd = Cmd;
+
+    fn shown(
+        &self,
+        _only: Option<&std::collections::HashSet<String>>,
+        cx: &App,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        let mut fields = serde_json::Map::new();
+        fields.insert(
+            "target".into(),
+            serde_json::json!(target_name(cx.global::<Reminders>().target)),
+        );
+        fields
+    }
+
+    fn take(&mut self, fields: serde_json::Map<String, serde_json::Value>, cx: &mut Context<Self>) {
+        if let Some(name) = crate::ipc::field::<Option<String>>(&fields, "target") {
+            let target = name.as_deref().and_then(target_named);
+            if cx.global::<Reminders>().target != target {
+                cx.global_mut::<Reminders>().target = target;
+                cx.notify();
+            }
+        }
+    }
+
+    fn run(&mut self, cmd: Cmd, _cx: &mut Context<Self>) {
+        match cmd {
+            Cmd::Resume => self.stopped = false,
+        }
+    }
+
+    fn take_event(&mut self, event: serde_json::Value, cx: &mut Context<Self>) {
+        if let Some(text) = event.get("failed").and_then(serde_json::Value::as_str) {
+            cx.emit(Failed(text.to_owned().into()));
+        }
+    }
 }
 
 pub struct Failed(pub SharedString);
@@ -82,6 +145,7 @@ pub fn init(cx: &mut App) {
         run: Arc::new(|_, _| Err("この OS にはリマインダーがありません".into())),
     });
     let db = db::shared(cx);
+    let remote = crate::ipc::is_child(cx);
     let sync = cx.new(|cx| Mirror {
         _watch: cx.observe(&db, |this: &mut Mirror, _, cx| this.request(false, cx)),
         db,
@@ -89,8 +153,16 @@ pub fn init(cx: &mut App) {
         again: false,
         stopped: false,
         last: None,
+        remote,
     });
     cx.set_global(Shared(sync.clone()));
+    if remote {
+        crate::ipc::hold(KEY, &sync, cx);
+        return;
+    }
+    crate::ipc::share(KEY, &sync, cx);
+    cx.observe_global::<Reminders>(|cx| crate::ipc::mark(KEY, cx))
+        .detach();
     let weak = sync.downgrade();
     cx.spawn(async move |cx| loop {
         if weak.update(cx, |this, cx| this.request(true, cx)).is_err() {
@@ -104,7 +176,7 @@ pub fn init(cx: &mut App) {
 }
 
 pub fn set_enabled(on: bool, cx: &mut App) -> malakt_core::Result<()> {
-    shared(cx).update(cx, |sync, _| sync.stopped = false);
+    shared(cx).update(cx, |sync, cx| sync.resume(cx))?;
     db::shared(cx).update(cx, |db, cx| {
         db.store.set_reminders_enabled(on)?;
         cx.notify();
@@ -113,8 +185,29 @@ pub fn set_enabled(on: bool, cx: &mut App) -> malakt_core::Result<()> {
 }
 
 impl Mirror {
+    fn resume(&mut self, cx: &mut Context<Self>) -> malakt_core::Result<()> {
+        if !self.remote {
+            self.stopped = false;
+            return Ok(());
+        }
+        if crate::ipc::call(KEY, &Cmd::Resume, cx) {
+            Ok(())
+        } else {
+            Err(malakt_core::Error::Invalid(
+                "リマインダーとの連携をアプリに頼めませんでした".into(),
+            ))
+        }
+    }
+
+    fn failed(&mut self, text: SharedString, cx: &mut Context<Self>) {
+        if !self.remote {
+            crate::ipc::send_event(KEY, serde_json::json!({ "failed": text.as_ref() }), cx);
+        }
+        cx.emit(Failed(text));
+    }
+
     pub fn request(&mut self, poll: bool, cx: &mut Context<Self>) {
-        if self.stopped || cx.global::<Reminders>().target.is_none() {
+        if self.remote || self.stopped || cx.global::<Reminders>().target.is_none() {
             return;
         }
         let read = {
@@ -132,9 +225,10 @@ impl Mirror {
         let (on, snapshot, links) = match read {
             Ok(read) => read,
             Err(error) => {
-                cx.emit(Failed(
+                self.failed(
                     format!("リマインダーに渡すタスクを読めませんでした。{error}").into(),
-                ));
+                    cx,
+                );
                 return;
             }
         };
@@ -182,7 +276,7 @@ impl Mirror {
                     Ok(()) => error,
                     Err(save) => format!("{error}（設定も保存できませんでした。{save}）"),
                 };
-                cx.emit(Failed(text.into()));
+                self.failed(text.into(), cx);
                 return;
             }
         };
@@ -219,7 +313,7 @@ impl Mirror {
         });
         self.last = errors.is_empty().then_some(wanted);
         if !errors.is_empty() {
-            cx.emit(Failed(failure_text(&errors).into()));
+            self.failed(failure_text(&errors).into(), cx);
         }
         if std::mem::take(&mut self.again) && !changed {
             self.request(false, cx);

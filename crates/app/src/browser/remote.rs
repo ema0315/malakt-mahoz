@@ -355,3 +355,220 @@ impl Note {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
+
+    use gpui_kit::Bounds;
+    use serde_json::{json, Value};
+
+    use super::{run, Calls, Note, Op, RemoteEngine};
+    use crate::browser::{Engine, Event, WindowHint, Zoom};
+    use crate::ipc::wire::{pair, Inbox};
+    use crate::ipc::Msg;
+    use crate::print_setup::PrintSetup;
+    use crate::term::mirror::{Cmd, KEY};
+
+    fn events(inbox: &Inbox) -> Vec<Value> {
+        std::iter::from_fn(|| inbox.0.try_recv().ok())
+            .filter_map(|msg| match msg {
+                Msg::Event { key, event } if key == KEY => Some(event),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn calls_back(inbox: &Inbox) -> Vec<Value> {
+        std::iter::from_fn(|| inbox.0.try_recv().ok())
+            .filter_map(|msg| match msg {
+                Msg::Call { key, cmd } if key == KEY => Some(cmd),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[::core::prelude::v1::test]
+    fn page_operations_go_to_the_window_that_shows_the_page() {
+        let ((peer, _back), (_other, inbox)) = pair();
+        let engine = RemoteEngine::new(7, 3, 1, peer, Arc::new(Calls::default()));
+        engine.forward().unwrap();
+        engine.stop().unwrap();
+        engine.clear_data().unwrap();
+        engine.zoom(1.5).unwrap();
+        engine.print().unwrap();
+        engine.place(Bounds::default()).unwrap();
+        engine.show(true).unwrap();
+        engine.focus().unwrap();
+        engine.focus_parent().unwrap();
+        assert_eq!(
+            engine.snapshot(Box::new(|_| {})),
+            Err("このページは別のウィンドウで開いています".to_owned())
+        );
+        let sent = events(&inbox);
+        assert!(sent.iter().all(|event| event["page"] == 3));
+        let ops: Vec<Value> = sent.iter().map(|event| event["engine"].clone()).collect();
+        assert_eq!(
+            ops,
+            [
+                json!({"op": "forward"}),
+                json!({"op": "stop"}),
+                json!({"op": "clear_data"}),
+                json!({"op": "zoom", "factor": 1.5}),
+                json!({"op": "print"}),
+            ]
+        );
+        drop(engine);
+        assert_eq!(events(&inbox), [json!({"page": 3, "release": 1})]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn answers_from_the_other_window_reach_the_one_that_asked() {
+        let ((peer, _back), (_other, inbox)) = pair();
+        let calls = Arc::new(Calls::default());
+        let engine = RemoteEngine::new(7, 3, 1, peer, calls.clone());
+        let got = Arc::new(Mutex::new(Vec::<String>::new()));
+        let keep = |got: &Arc<Mutex<Vec<String>>>| {
+            let got = got.clone();
+            move |text: String| got.lock().unwrap().push(text)
+        };
+        engine.eval("q7xk2mvp", Box::new(keep(&got))).unwrap();
+        engine.print_title(Box::new(keep(&got))).unwrap();
+        let found = got.clone();
+        engine
+            .find(
+                "猫",
+                false,
+                true,
+                Box::new(move |hit| found.lock().unwrap().push(hit.to_string())),
+            )
+            .unwrap();
+        let saved = got.clone();
+        engine
+            .save_pdf(
+                std::path::Path::new("/d/q7xk2mvp.pdf"),
+                &PrintSetup::default(),
+                Some(&[1, 2]),
+                Box::new(move |result| saved.lock().unwrap().push(format!("{result:?}"))),
+            )
+            .unwrap();
+        let reqs: Vec<u64> = events(&inbox)
+            .iter()
+            .map(|event| event["engine"]["req"].as_u64().unwrap())
+            .collect();
+        assert_eq!(reqs, [1, 2, 3, 4]);
+        calls.answer(1, json!("ij8nrifm"));
+        calls.answer(2, json!("吾輩は猫である"));
+        calls.answer(3, json!(true));
+        calls.answer(4, json!({"ok": true}));
+        assert_eq!(
+            *got.lock().unwrap(),
+            ["ij8nrifm", "吾輩は猫である", "true", "Ok(())"]
+        );
+        engine.eval("q7xk2mvp", Box::new(keep(&got))).unwrap();
+        calls.forget_child(7);
+        calls.answer(5, json!("w3zt5bqd"));
+        assert_eq!(got.lock().unwrap().len(), 4);
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_window_that_shows_the_page_sends_each_answer_back() {
+        let ((peer, _back), (_other, inbox)) = pair();
+        let ((parent, _up), (_owner, answers)) = pair();
+        let calls = Arc::new(Calls::default());
+        let engine: Rc<dyn Engine> = Rc::new(RemoteEngine::new(7, 3, 1, peer, calls.clone()));
+        let ops = [
+            Op::Read { req: 41 },
+            Op::Eval {
+                script: "q7xk2mvp".into(),
+                req: 42,
+            },
+            Op::PrintTitle { req: 43 },
+            Op::SavePdf {
+                path: "/d/q7xk2mvp.pdf".into(),
+                setup: Box::default(),
+                pages: None,
+                req: 44,
+            },
+            Op::Find {
+                query: "猫".into(),
+                backwards: true,
+                again: false,
+                req: 45,
+            },
+        ];
+        for op in ops {
+            run(&engine, op, Some(parent.clone())).unwrap();
+        }
+        assert_eq!(events(&inbox).len(), 5);
+        calls.answer(1, json!("ij8nrifm"));
+        calls.answer(2, json!("w3zt5bqd"));
+        calls.answer(3, json!("吾輩は猫である"));
+        calls.answer(4, json!({"ok": true}));
+        calls.answer(5, json!(false));
+        let done =
+            |req: u64, value: Value| serde_json::to_value(Cmd::EngineDone { req, value }).unwrap();
+        assert_eq!(
+            calls_back(&answers),
+            [
+                done(41, json!("ij8nrifm")),
+                done(42, json!("w3zt5bqd")),
+                done(43, json!("吾輩は猫である")),
+                done(44, json!({"ok": true})),
+                done(45, json!(false)),
+            ]
+        );
+    }
+
+    fn through_json(event: Event) -> Option<Event> {
+        let note = Note::of(&event)?;
+        let text = serde_json::to_string(&note).unwrap();
+        Some(serde_json::from_str::<Note>(&text).unwrap().event())
+    }
+
+    #[test]
+    fn page_events_reach_the_other_window_unchanged() {
+        let url = "https://ij8nrifm.example/q7xk2mvp".to_owned();
+        for event in [
+            Event::Load {
+                done: true,
+                url: url.clone(),
+            },
+            Event::Title("吾輩は猫である".into()),
+            Event::Moved,
+            Event::NewTab(url.clone()),
+            Event::Popup(url.clone()),
+            Event::WindowHint(WindowHint::Menu(Some(url.clone()))),
+            Event::External(url.clone()),
+            Event::Focused,
+            Event::Data {
+                from: url.clone(),
+                asked: "q7xk2mvp".into(),
+            },
+            Event::Download(crate::downloads::Note::Progress {
+                url: url.clone(),
+                received: 10,
+                total: Some(20),
+            }),
+        ] {
+            assert_eq!(through_json(event.clone()), Some(event));
+        }
+    }
+
+    #[test]
+    fn events_of_this_window_stay_here() {
+        for event in [
+            Event::Pointer(true),
+            Event::Zoom(Zoom::In),
+            Event::Lock,
+            Event::Key("ctrl-r".into()),
+            Event::Found {
+                turn: 1,
+                found: true,
+            },
+        ] {
+            assert_eq!(Note::of(&event), None);
+        }
+    }
+}

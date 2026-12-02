@@ -634,6 +634,7 @@ pub struct MainView {
     pub embedded: bool,
     pub parent: Option<WeakEntity<MainView>>,
     pub bot_pane: Option<Entity<AiPane>>,
+    pub hosted: Option<Entity<AiPane>>,
     pub chats_pane: Option<Entity<crate::chats_pane::ChatsPane>>,
     pub task_pane: bool,
     pub beside_browser: bool,
@@ -717,8 +718,12 @@ struct Filtered {
 
 impl MainView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let db = db::shared(cx);
         crate::ai_tools::register(window.window_handle(), cx.weak_entity(), cx);
+        Self::bare(window, cx)
+    }
+
+    fn bare(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let db = db::shared(cx);
         let drops = Rc::new(crate::drops::Surface::default());
         crate::drops::register(
             &drops,
@@ -843,6 +848,9 @@ impl MainView {
             }),
             cx.observe_self(|this, cx| {
                 this.parts.redraw();
+                if this.hosted.is_some() {
+                    return;
+                }
                 this.finish_naming_task(cx);
                 let place = this.ai_place();
                 let workspace = match &this.nav {
@@ -863,6 +871,8 @@ impl MainView {
                 },
             ),
             cx.observe(&crate::update::shared(cx), |_, _, cx| cx.notify()),
+            cx.observe(&crate::reminders::shared(cx), |_, _, cx| cx.notify()),
+            cx.observe(&crate::mcp_http::shared(cx), |_, _, cx| cx.notify()),
             cx.subscribe(
                 &crate::caldav::shared(cx),
                 |this, _, failed: &crate::caldav::Failed, cx| {
@@ -1294,6 +1304,7 @@ impl MainView {
             embedded: false,
             parent: None,
             bot_pane: None,
+            hosted: None,
             chats_pane: None,
             task_pane: false,
             beside_browser: false,
@@ -1406,6 +1417,34 @@ impl MainView {
             });
         }
         this
+    }
+
+    pub fn hosting(pane: Entity<AiPane>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut view = Self::bare(window, cx);
+        let label = std::rc::Rc::new(std::cell::RefCell::new(pane.read(cx).window_label(cx)));
+        let seen = label.clone();
+        view._subscriptions
+            .push(cx.observe(&pane, move |_, pane, cx| {
+                let now = pane.read(cx).window_label(cx);
+                if *seen.borrow() != now {
+                    *seen.borrow_mut() = now;
+                    cx.notify();
+                }
+            }));
+        let watched = pane.downgrade();
+        view._subscriptions
+            .push(cx.observe(&crate::term::shared(cx), move |_, _, cx| {
+                let Some(pane) = watched.upgrade() else {
+                    return;
+                };
+                let now = pane.read(cx).window_label(cx);
+                if *label.borrow() != now {
+                    *label.borrow_mut() = now;
+                    cx.notify();
+                }
+            }));
+        view.hosted = Some(pane);
+        view
     }
 
     pub fn unlocked(&self, cx: &App) -> bool {
@@ -5604,6 +5643,21 @@ impl MainView {
             self.ai_session
                 .update(cx, |s, cx| s.set_chat_window(None, cx));
         }
+        if self.hosted.is_some() {
+            let session = self.ai_session.clone();
+            cx.defer(move |cx| {
+                let opened = crate::open_ai_window_anywhere(PaneMode::ChatWindow, cx);
+                session.update(cx, |s, cx| match opened {
+                    Ok(None) => {}
+                    Ok(Some(handle)) => s.set_chat_window(Some(handle), cx),
+                    Err(e) => s.set_error(
+                        Some(format!("ウィンドウを開けませんでした: {e}").into()),
+                        cx,
+                    ),
+                });
+            });
+            return;
+        }
         self.ai_open = !self.ai_open;
         let open = self.ai_open;
         self.ai_session.update(cx, |s, cx| s.set_open(open, cx));
@@ -5758,11 +5812,23 @@ impl MainView {
         place
     }
 
+    pub fn dismiss_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.dismiss_date_pick(window, cx) || self.dismiss_estimate_pick(window, cx)
+    }
+
+    fn drop_pick(&mut self, cx: &mut Context<Self>) -> bool {
+        self.drop_date_pick(cx) || self.drop_estimate_pick(cx)
+    }
+
+    fn dismiss_dialog_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.date_pick
+            .as_ref()
+            .is_some_and(|p| p.target.in_dialog())
+            && self.dismiss_date_pick(window, cx)
+    }
+
     pub fn dismiss_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dismiss_profile_menu(window, cx)
-            || self.dismiss_date_pick(window, cx)
-            || self.dismiss_estimate_pick(window, cx)
-        {
+        if self.dismiss_profile_menu(window, cx) || self.dismiss_dialog_pick(window, cx) {
             return;
         }
         if self.pane_pick.take().is_some() {
@@ -5772,14 +5838,16 @@ impl MainView {
         let over = self.sub_modal.is_some()
             || self.pane_preset_naming.is_some()
             || self.modal == Modal::ArtifactEdit;
-        self.dismiss(cx);
-        if over {
+        let picked = self.dismiss(cx);
+        if let Some(focus) = picked {
+            focus.focus(window, cx);
+        } else if over {
             self.focus.focus(window, cx);
         }
     }
 
     pub fn dismiss_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dismiss_date_pick(window, cx) || self.dismiss_estimate_pick(window, cx) {
+        if self.dismiss_pick(window, cx) {
             return;
         }
         if self.pane_overlay.take().is_some() {
@@ -5822,17 +5890,11 @@ impl MainView {
     }
 
     pub fn drop_dialog_pick(&mut self) {
-        use crate::date_pick::DateTarget;
-        if self.date_pick.as_ref().is_some_and(|p| {
-            matches!(
-                p.target,
-                DateTarget::Bulk
-                    | DateTarget::DefaultDue
-                    | DateTarget::BaseDate
-                    | DateTarget::KeyStarts(_)
-                    | DateTarget::KeyExpires(_)
-            )
-        }) {
+        if self
+            .date_pick
+            .as_ref()
+            .is_some_and(|p| p.target.in_dialog())
+        {
             self.date_pick = None;
         }
     }
@@ -5852,7 +5914,7 @@ impl MainView {
         self.close_top_dialog(window, cx);
     }
 
-    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) -> Option<FocusHandle> {
         if self.sub_modal == Some(SubModal::PluginSettings) {
             self.flush_plugin_settings(cx);
         }
@@ -5882,14 +5944,23 @@ impl MainView {
             self.issued_access_key = None;
         } else if self.workspace_naming.take().is_some() || self.bot_naming.take().is_some() {
         } else {
-            let closed = match self.focused_child() {
-                Some(child) => child.update(cx, |c, cx| c.dismiss_own(cx)),
-                None => self.dismiss_own(cx),
+            let (closed, picked) = match self.focused_child() {
+                Some(child) => child.update(cx, |c, cx| c.dismiss_own_or_pick(cx)),
+                None => self.dismiss_own_or_pick(cx),
             };
             if !closed && self.layout.zoomed() {
                 self.layout.toggle_zoom();
             }
+            return picked;
         }
+        None
+    }
+
+    fn dismiss_own_or_pick(&mut self, cx: &mut Context<Self>) -> (bool, Option<FocusHandle>) {
+        if self.drop_pick(cx) {
+            return (true, Some(self.focus.clone()));
+        }
+        (self.dismiss_own(cx), None)
     }
 
     pub fn dismiss_own(&mut self, cx: &mut Context<Self>) -> bool {
