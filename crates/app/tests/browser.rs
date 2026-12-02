@@ -4317,6 +4317,97 @@ fn a_link_in_a_bots_window_of_another_process_opens_in_the_shell_of_a_task_windo
     assert_eq!(a.update(|cx| cx.active_window()), Some(main_window));
 }
 
+fn put_shell_in_a_pane(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            let id = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+            v.pane_pick = None;
+            v.put_term_in_pane(id, window, cx);
+        })
+    })
+    .unwrap();
+    ui(cx, window, |_, _| {});
+}
+
+#[gpui_kit::test]
+fn a_task_link_brings_the_window_with_the_browser_pane_to_the_front(cx: &mut TestAppContext) {
+    let _world = start(cx, Store::open_in_memory().unwrap());
+    let (browser_window, browser_view) = open(cx);
+    put_shell_in_a_pane(cx, browser_window, &browser_view);
+    let place = cx.update(|cx| ai::shared(cx).read(cx).shell_place);
+    assert!(matches!(place, ShellPlace::Pane(_)), "{place:?}");
+    let (task_window, task_view) = open(cx);
+    let id = task_with_url(cx, "孫のた", "https://ij8nrifm.example/a");
+    open_task(cx, task_window, &task_view, &id);
+    cx.update_window(task_window, |_, window, _| window.activate_window())
+        .unwrap();
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(task_window));
+
+    ui(cx, task_window, |window, cx| {
+        window.click(("task-url", 0usize), cx)
+    });
+    ui(cx, browser_window, |_, _| {});
+
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("q7xk2mvp");
+    assert_eq!(
+        terms(cx, |t| t.page(tab).unwrap().url.clone()),
+        "https://ij8nrifm.example/a"
+    );
+    assert_eq!(cx.update(|cx| ai::shared(cx).read(cx).shell_place), place);
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(browser_window));
+    ui(cx, browser_window, |window, _| {
+        assert!(window.find(("browser-tab", tab as usize)).visible());
+    });
+    ui(cx, task_window, |window, _| {
+        assert!(window.try_find(("browser-tab", tab as usize)).is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn a_task_link_brings_the_window_of_another_process_with_the_browser_pane_to_the_front(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let _main = start(a, Store::open_in_memory().unwrap());
+    let (task_window, task_view) = open(a);
+    let _child = attach_child(a, b);
+    let (browser_window, browser_view) = open(b);
+    put_shell_in_a_pane(b, browser_window, &browser_view);
+    pump(a, b);
+    let place = a.update(|cx| ai::shared(cx).read(cx).shell_place);
+    let child = b.update(|cx| malakt_mahoz::ipc::here(cx));
+    assert!(
+        matches!(place, ShellPlace::Pane(v) if v.proc == child),
+        "{place:?}"
+    );
+    let (other_window, _) = open(b);
+    b.update_window(other_window, |_, window, _| window.activate_window())
+        .unwrap();
+    assert_eq!(b.update(|cx| cx.active_window()), Some(other_window));
+    let id = task_with_url(a, "孫のた", "https://q7zt3wkp.example/c");
+    open_task(a, task_window, &task_view, &id);
+
+    ui(a, task_window, |window, cx| {
+        window.click(("task-url", 0usize), cx)
+    });
+    pump(a, b);
+    ui(b, browser_window, |_, _| {});
+
+    let tab = terms(a, |t| t.active_page().map(|p| p.id)).expect("x8rd2wnf");
+    assert_eq!(
+        terms(a, |t| t.page(tab).unwrap().url.clone()),
+        "https://q7zt3wkp.example/c"
+    );
+    assert_eq!(a.update(|cx| ai::shared(cx).read(cx).shell_place), place);
+    assert_eq!(b.update(|cx| cx.active_window()), Some(browser_window));
+    ui(b, browser_window, |window, _| {
+        assert!(window.find(("browser-tab", tab as usize)).visible());
+    });
+    ui(a, task_window, |window, _| {
+        assert!(window.try_find(("browser-tab", tab as usize)).is_none());
+    });
+}
+
 #[gpui_kit::test]
 fn downloads_in_another_process_window_join_the_same_list(
     a: &mut TestAppContext,

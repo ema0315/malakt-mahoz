@@ -5628,7 +5628,10 @@ impl MainView {
                 .ai_session
                 .update(cx, |s, cx| s.set_shell_place(ShellPlace::Docked, cx)),
             ShellPlace::Docked => {}
-            ShellPlace::Pane(_) => in_window = true,
+            ShellPlace::Pane(pane) => {
+                in_window = true;
+                crate::show_shell_pane(pane, cx);
+            }
         }
         if !in_window && (!self.ai_open || self.ai_session.read(cx).chat_window.is_some()) {
             self.toggle_ai(window, cx);

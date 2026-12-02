@@ -226,6 +226,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     downloads::init(cx);
     far_drag::init(cx);
     ai_tools::init(cx);
+    serve_shell_panes(cx);
     ipc::watch_windows(cx);
     reminders::init(cx);
     caldav::init(cx);
@@ -523,6 +524,69 @@ pub(crate) fn recent_task_window(cx: &App) -> Option<AnyWindowHandle> {
             .and_then(|root| root.read(cx).ok())
             .and_then(|root| root.view().clone().downcast::<MainView>().ok())
             .is_some_and(|main| main.read(cx).hosted.is_none())
+    })
+}
+
+const SHOW_SHELL_PANE: &str = "ai.show_shell_pane";
+
+pub(crate) fn show_shell_pane(pane: ipc::ViewRef, cx: &mut App) {
+    if pane.proc == ipc::here(cx) {
+        if let Some(handle) = shell_pane_window(pane.entity, cx) {
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+        }
+        return;
+    }
+    ipc::allow_foreground();
+    let body = serde_json::json!({ "entity": pane.entity });
+    if !ipc::send_note(Some(pane.proc), SHOW_SHELL_PANE, body, cx) {
+        eprintln!("ブラウザとターミナルのペインがあるウィンドウに、手前に出るよう頼めませんでした");
+    }
+}
+
+fn serve_shell_panes(cx: &mut App) {
+    ipc::on_note(
+        SHOW_SHELL_PANE,
+        |body, _, cx| {
+            let Some(entity) = body.get("entity").and_then(serde_json::Value::as_u64) else {
+                eprintln!("別のウィンドウから届いた、手前に出すペインを読めませんでした");
+                return;
+            };
+            let pane = ipc::ViewRef {
+                proc: ipc::here(cx),
+                entity,
+            };
+            show_shell_pane(pane, cx);
+        },
+        cx,
+    );
+}
+
+fn shell_pane_window(entity: u64, cx: &mut App) -> Option<AnyWindowHandle> {
+    cx.windows().into_iter().find(|handle| {
+        handle
+            .update(cx, |root, _, cx| {
+                let Ok(root) = root.downcast::<gpui_kit::base::Root>() else {
+                    return false;
+                };
+                let Ok(main) = root.read(cx).view().clone().downcast::<MainView>() else {
+                    return false;
+                };
+                let host = match main.read(cx).hosted.clone() {
+                    Some(chat) => match chat.read(cx).panes.clone() {
+                        Some(panes) => panes,
+                        None => return false,
+                    },
+                    None => main,
+                };
+                let holds = |view: &MainView| {
+                    view.bot_pane
+                        .as_ref()
+                        .is_some_and(|pane| pane.entity_id().as_u64() == entity)
+                };
+                let host = host.read(cx);
+                holds(host) || host.children.values().any(|child| holds(child.read(cx)))
+            })
+            .unwrap_or(false)
     })
 }
 
