@@ -423,7 +423,7 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
         .map(crate::rules::clean)
         .collect::<Result<_>>()?;
     let ai_bots: Vec<crate::bots::AiBot> = read_optional(zip, "data/ai_bots.json")?;
-    let ai_bots = ai_bots
+    let ai_bots: Vec<crate::bots::AiBot> = ai_bots
         .iter()
         .map(crate::bots::clean)
         .collect::<Result<_>>()?;
@@ -470,6 +470,20 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
                 "ワークスペース「{}」のアイコンの画像がありません",
                 w.name
             )));
+        }
+        let limit = crate::icon::MAX_CUSTOM_ICON_BYTES as u64;
+        icons.push((icon.to_owned(), read_entry(zip, &entry, limit)?));
+    }
+    for b in &ai_bots {
+        let Some(icon) = b.icon.as_deref().filter(|i| crate::icon::is_custom(i)) else {
+            continue;
+        };
+        if icons.iter().any(|(name, _)| name == icon) {
+            continue;
+        }
+        let entry = icon_entry(icon);
+        if zip.index_for_name(&entry).is_none() {
+            continue;
         }
         let limit = crate::icon::MAX_CUSTOM_ICON_BYTES as u64;
         icons.push((icon.to_owned(), read_entry(zip, &entry, limit)?));
