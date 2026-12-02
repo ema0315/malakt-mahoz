@@ -203,6 +203,7 @@
 | シェルだけのウィンドウを別のプロセスで開く（シェルの場所はそのウィンドウを指し、ターミナルとブラウザのタブはそのプロセスで描く） | — | 窓、別 | `a_shell_window_opens_in_another_process`、`every_window_survives_the_command_line` |
 | 追加のタスクの画面のウィンドウ・別ウィンドウに出したペインを別のプロセスで開く（画面の状態は親が受け取って保存し、次の起動で戻す。子のウィンドウの「終了」はアプリ全体を終わらせ、メインと一緒に最小化する。OS の通知は親だけが出す） | — | 窓、別 | `a_main_window_in_another_process_is_saved_by_the_parent`、`only_the_parent_delivers_os_notices`、`every_window_survives_the_command_line` |
 | 別のプロセスのウィンドウへのドラッグ（タスクとペインのタブを、ほかのプロセスのウィンドウへ落とせる。動かしている間はそのウィンドウに落とし先を出し、重なっていれば最後に手前に出したウィンドウを選ぶ） | — | 窓、別 | `tasks_are_dragged_to_a_window_of_another_process`、`pane_tabs_are_dropped_on_a_window_of_another_process` |
+| 別のプロセスのウィンドウからリンクを開く（ページはすでに開いているシェルだけのウィンドウに出してそのウィンドウを手前に出し、なければメインのウィンドウのシェルの場所に出す。タスク・コメント・添付・ワークスペースのリンクはメインのウィンドウで開いて手前に出す） | — | 窓、別 | `a_link_opens_in_the_shell_window_already_open_in_another_process`、`a_link_in_a_bots_window_of_another_process_opens_in_the_main_window`、`a_task_chip_in_a_bots_window_of_another_process_opens_the_task_in_the_main_window` |
 | 別のプロセスのウィンドウへの AI の画面の操作（いちばん最近使ったタスクの画面のウィンドウが別のプロセスにあれば、そのプロセスで画面のツールを動かして答える） | — | 窓、別 | `ai_view_tools_run_in_the_last_used_window_of_another_process` |
 | ほかのプロセスが止まっても待たない（片方のプロセスが重い仕事で止まっている間も、もう片方のウィンドウは操作でき、描き続ける。動き出すと、その間の変化が届く） | — | 窓、別 | `a_window_does_not_wait_for_a_stuck_process` |
 | 別のプロセスのウィンドウの bot のターミナル（出力が続く間は足した行だけを送り、古い行を消しても持ち主と同じ行になる） | — | 窓、別 | `a_mirror_shell_keeps_up_with_long_output` |
