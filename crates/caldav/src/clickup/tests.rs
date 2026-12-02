@@ -442,3 +442,25 @@ fn many_tasks_are_read_page_by_page() {
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(app.tasks.len(), 230);
 }
+
+#[test]
+fn a_task_moved_to_another_workspace_is_deleted_and_one_task_can_be_read_alone() {
+    let mut f = Fake::new();
+    let a = f.add("国政は", json!({}));
+    let b = f.add("国民の厳粛な信託", json!({}));
+    let mut server = bridge(f);
+    let mut app = app();
+    app.sync(&mut server);
+    let got = crate::Server::get(&mut server, &format!("{LIST}/{b}"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(got.href, format!("{LIST}/{b}"));
+    assert!(got.ics.contains("SUMMARY:国民の厳粛な信託"), "{}", got.ics);
+    let key = app.task("国政は").0;
+    app.tasks.remove(&key);
+    app.moved.insert(key);
+    let out = app.sync(&mut server);
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert!(!fake(&mut server).tasks.contains_key(&a));
+    assert!(fake(&mut server).tasks.contains_key(&b));
+}

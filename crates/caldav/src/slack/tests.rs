@@ -497,3 +497,60 @@ fn refusals_say_what_is_missing() {
     let e = Missing.call("auth.test", &[]).unwrap_err();
     assert!(e.contains("Slack CLI"));
 }
+
+#[test]
+fn an_item_moved_to_another_workspace_is_deleted_and_one_item_can_be_read_alone() {
+    let mut f = Fake::new(true);
+    let a = f.add("国政は", json!([]));
+    let b = f.add("国民の厳粛な信託", json!([]));
+    let mut server = bridge(f);
+    let mut app = app();
+    app.sync(&mut server);
+    let got = crate::Server::get(&mut server, &format!("{LIST}/{b}"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(got.href, format!("{LIST}/{b}"));
+    assert!(got.ics.contains("SUMMARY:国民の厳粛な信託"), "{}", got.ics);
+    let key = app.task("国政は").0;
+    app.tasks.remove(&key);
+    app.moved.insert(key);
+    let out = app.sync(&mut server);
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert!(!fake(&mut server).items.contains_key(&a));
+    assert!(fake(&mut server).items.contains_key(&b));
+}
+
+#[test]
+fn the_installed_cli_finds_and_connects_the_lists() {
+    install(|| Box::new(Fake::new(true)));
+    let url = account_url(&[LIST.into()]);
+    let found = discover_installed(&url).unwrap();
+    assert_eq!(found.base, url);
+    assert_eq!(found.calendars.len(), 1);
+    assert_eq!(found.calendars[0].href, format!("{LIST}/"));
+    let mut server = connect(&url);
+    let made = crate::Server::create(
+        &mut server,
+        &format!("{LIST}/new"),
+        &crate::ical::build(
+            "uid-q7xk2mvp",
+            &{
+                let mut f = Fields::empty();
+                f.summary = "日本国民は".into();
+                f
+            },
+            &jiff::tz::TimeZone::UTC,
+            jiff::Timestamp::UNIX_EPOCH,
+        ),
+    )
+    .unwrap();
+    assert!(
+        made.href.starts_with(&format!("{LIST}/Rec")),
+        "{}",
+        made.href
+    );
+    match crate::Server::changes(&mut server, &format!("{LIST}/"), None).unwrap() {
+        crate::Changes::Full { all } => assert_eq!(all.len(), 1),
+        other => panic!("{other:?}"),
+    }
+}
