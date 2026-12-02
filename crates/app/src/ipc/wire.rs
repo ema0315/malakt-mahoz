@@ -171,6 +171,16 @@ mod tests {
     }
 
     #[test]
+    fn a_peer_is_closed_once_the_other_side_lets_go() {
+        let ((a, _a_in), (_b, b_in)) = pair();
+        assert!(!a.is_closed());
+        assert!(a.send(Msg::Ready));
+        assert_eq!(b_in.0.try_recv().unwrap(), Msg::Ready);
+        drop(b_in);
+        assert!(a.is_closed());
+    }
+
+    #[test]
     fn a_too_long_frame_is_an_error() {
         let mut buf = Vec::new();
         buf.extend_from_slice(&u32::MAX.to_le_bytes());

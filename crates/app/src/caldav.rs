@@ -384,3 +384,62 @@ fn failure_text(what: &str, errors: &[String]) -> String {
         [] => String::new(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{failure_text, password_of, MemorySecrets, Secrets};
+
+    #[test]
+    fn one_failure_is_shown_as_it_is() {
+        assert_eq!(
+            failure_text("CalDAV", &["k3vq9m2x".to_owned()]),
+            "CalDAV の同期に失敗しました。k3vq9m2x"
+        );
+    }
+
+    #[test]
+    fn many_failures_show_the_first_and_the_count() {
+        assert_eq!(
+            failure_text("CalDAV", &["k3vq9m2x".to_owned(), "p7wd1nzs".to_owned()]),
+            "CalDAV の同期に失敗しました（2 件）。k3vq9m2x"
+        );
+    }
+
+    #[test]
+    fn memory_secrets_keep_each_account_apart() {
+        let secrets = MemorySecrets::default();
+        secrets.set("a8ft2kqe", "r5nb7vxc").unwrap();
+        secrets.set("m1zh6wyd", "j9ps3gtl").unwrap();
+        assert_eq!(
+            secrets.get("a8ft2kqe").unwrap().as_deref(),
+            Some("r5nb7vxc")
+        );
+        assert_eq!(
+            secrets.get("m1zh6wyd").unwrap().as_deref(),
+            Some("j9ps3gtl")
+        );
+        secrets.delete("a8ft2kqe").unwrap();
+        assert_eq!(secrets.get("a8ft2kqe").unwrap(), None);
+        assert_eq!(
+            secrets.get("m1zh6wyd").unwrap().as_deref(),
+            Some("j9ps3gtl")
+        );
+    }
+
+    #[test]
+    fn the_password_comes_from_the_secrets_of_the_account() {
+        let secrets = MemorySecrets::default();
+        secrets.set("a8ft2kqe", "r5nb7vxc").unwrap();
+        assert_eq!(
+            password_of(&secrets, "a8ft2kqe", "https://q7xk2mvp.example/dav/").unwrap(),
+            "r5nb7vxc"
+        );
+    }
+
+    #[test]
+    fn a_slack_account_needs_no_password() {
+        let secrets = MemorySecrets::default();
+        let url = malakt_caldav::slack::account_url(&["c4nw8ryt".to_owned()]);
+        assert_eq!(password_of(&secrets, "a8ft2kqe", &url).unwrap(), "");
+    }
+}

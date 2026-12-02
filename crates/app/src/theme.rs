@@ -1512,6 +1512,22 @@ mod tests {
     }
 
     #[test]
+    fn layout_patterns_keep_their_name_and_flags() {
+        let made = super::Layout::new("一覧と詳細", false, false, false, Some(false));
+        assert_eq!(made, super::Layout::PATTERNS[1]);
+        assert_eq!(
+            (
+                made.name,
+                made.overlay,
+                made.cards,
+                made.floating,
+                made.chat
+            ),
+            ("一覧と詳細", false, false, false, Some(false))
+        );
+    }
+
+    #[test]
     fn nothing_chosen_keeps_the_bundled_colors() {
         let stock: serde_json::Value = serde_json::from_str(THEMES).unwrap();
         assert_eq!(overlaid(&Look::default()), stock);

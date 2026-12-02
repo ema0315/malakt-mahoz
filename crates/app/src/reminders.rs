@@ -240,7 +240,104 @@ fn failure_text(errors: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::failure_text;
+    use std::sync::{Arc, Mutex};
+
+    use gpui_kit::TestAppContext;
+    use malakt_core::remind::Memory;
+    use malakt_core::{Status, Store, TaskDraft};
+
+    use super::{failure_text, menu_label, set_enabled, setting_label, shared, Reminders, Target};
+    use crate::db;
+
+    fn start(cx: &mut TestAppContext, target: Target) -> Arc<Mutex<Memory>> {
+        cx.update(|cx| crate::init(Store::open_in_memory().unwrap(), cx));
+        let os = Arc::new(Mutex::new(Memory::default()));
+        let inside = os.clone();
+        cx.update(|cx| {
+            cx.set_global(Reminders {
+                target: Some(target),
+                run: Arc::new(move |snapshot, links| {
+                    Ok(malakt_core::remind::sync(
+                        &mut *inside.lock().unwrap(),
+                        &snapshot,
+                        &links,
+                    ))
+                }),
+            })
+        });
+        os
+    }
+
+    fn status(cx: &mut TestAppContext, id: &str) -> Status {
+        cx.update(|cx| db::shared(cx).read(cx).store.task(id).unwrap().status)
+    }
+
+    #[gpui_kit::test]
+    fn the_menu_names_what_turning_it_on_or_off_does(cx: &mut TestAppContext) {
+        start(cx, Target::Reminders);
+        cx.update(|cx| {
+            assert_eq!(menu_label(cx), Some("リマインダーと連携する"));
+            assert_eq!(setting_label(cx), Some("リマインダーと連携"));
+            set_enabled(true, cx).unwrap();
+            assert_eq!(menu_label(cx), Some("リマインダーとの連携を解除する"));
+            cx.set_global(Reminders {
+                target: Some(Target::Toasts),
+                run: Arc::new(|_, _| Ok(Default::default())),
+            });
+            assert_eq!(menu_label(cx), Some("期限の通知の予約を解除する"));
+            assert_eq!(setting_label(cx), Some("期限の通知を予約"));
+            set_enabled(false, cx).unwrap();
+            assert_eq!(menu_label(cx), Some("期限の通知を予約する"));
+            cx.set_global(Reminders {
+                target: None,
+                run: Arc::new(|_, _| Ok(Default::default())),
+            });
+            assert_eq!(menu_label(cx), None);
+            assert_eq!(setting_label(cx), None);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_task_reopened_in_reminders_is_reopened_in_the_app(cx: &mut TestAppContext) {
+        let os = start(cx, Target::Reminders);
+        let id = cx.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                let draft = TaskDraft {
+                    title: "z5mq8tkw".into(),
+                    ..Default::default()
+                };
+                let task = db.store.create_task(None, &draft).unwrap();
+                cx.notify();
+                task.id
+            })
+        });
+        cx.update(|cx| set_enabled(true, cx).unwrap());
+        cx.run_until_parked();
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                db.store.set_task_status(&id, Status::Completed).unwrap();
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        let done = |os: &Arc<Mutex<Memory>>| {
+            os.lock()
+                .unwrap()
+                .items
+                .values()
+                .find(|(_, item)| item.title == "z5mq8tkw")
+                .map(|(_, item)| item.done)
+        };
+        assert_eq!(done(&os), Some(true));
+
+        for (_, item) in os.lock().unwrap().items.values_mut() {
+            item.done = false;
+        }
+        cx.update(|cx| shared(cx).update(cx, |m, cx| m.request(true, cx)));
+        cx.run_until_parked();
+        assert_eq!(status(cx, &id), Status::NeedsAction);
+        assert_eq!(done(&os), Some(false));
+    }
 
     #[test]
     fn many_failures_show_the_first_and_the_count() {

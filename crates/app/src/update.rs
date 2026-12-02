@@ -240,3 +240,131 @@ pub fn take_failure(cx: &mut App) -> Option<SharedString> {
     }
     Some(text.into())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+
+    use gpui_kit::TestAppContext;
+    use malakt_core::Store;
+
+    use super::{
+        connect, install_and_restart, menu_label, ready_version, shared, Source, Staged, Updater,
+    };
+
+    fn start(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::init(Store::open_in_memory().unwrap(), cx));
+    }
+
+    fn not_found_server() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 4096];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buffer) {
+                        Ok(n) if n > 0 => request.extend_from_slice(&buffer[..n]),
+                        _ => break,
+                    }
+                }
+                let _ = stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+                );
+            }
+        });
+        base
+    }
+
+    #[gpui_kit::test]
+    fn before_connecting_there_is_nothing_to_update(cx: &mut TestAppContext) {
+        start(cx);
+        cx.update(|cx| {
+            let updater = cx.global::<Updater>();
+            assert!(!updater.available);
+            assert!(matches!((updater.check)(None), Ok(None)));
+            let root = std::path::PathBuf::from("y4cn7tqe");
+            let staged = Staged {
+                version: "0.2.0".into(),
+                payload: root.join("payload"),
+                dir: root,
+            };
+            assert_eq!(
+                (updater.install)(&staged),
+                Err("ここでは更新できません".to_owned())
+            );
+            assert_eq!(menu_label(cx), None);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn connecting_checks_the_releases_for_a_newer_version(cx: &mut TestAppContext) {
+        start(cx);
+        let base = not_found_server();
+        let root = tempfile::tempdir().unwrap();
+        let source = Source {
+            latest: format!("{base}/latest"),
+            downloads: format!("{base}/download/"),
+        };
+        cx.update(|cx| {
+            connect(
+                source,
+                "linux-x86_64",
+                root.path().join("malakt-mahoz"),
+                root.path().join("update"),
+                cx,
+            )
+        });
+        cx.update(|cx| assert!(cx.global::<Updater>().available));
+        cx.executor().allow_parking();
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if !cx.update(|cx| shared(cx).read(cx).running) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        cx.update(|cx| {
+            assert!(!shared(cx).read(cx).running);
+            assert_eq!(ready_version(cx), None);
+            assert_eq!(menu_label(cx), Some("自動アップデートを無効にする"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn install_and_restart_installs_the_ready_version_and_restarts(cx: &mut TestAppContext) {
+        start(cx);
+        let root = tempfile::tempdir().unwrap();
+        let staged = Staged {
+            version: "0.2.0".into(),
+            payload: root.path().join("payload"),
+            dir: root.path().to_owned(),
+        };
+        let installed = Arc::new(Mutex::new(Vec::new()));
+        let log = installed.clone();
+        cx.update(|cx| {
+            cx.set_global(Updater {
+                available: true,
+                check: Arc::new(move |_| Ok(Some(staged.clone()))),
+                install: Arc::new(move |staged| {
+                    log.lock().unwrap().push(staged.version.clone());
+                    Ok(())
+                }),
+            });
+            super::check_now(cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(ready_version(cx).as_deref(), Some("0.2.0")));
+        let mut restart = cx.expect_restart();
+        cx.update(install_and_restart).unwrap();
+        assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
+        assert!(restart.try_recv().unwrap().is_some());
+        cx.update(|cx| {
+            assert_eq!(ready_version(cx), None);
+            assert!(crate::session::is_quitting(cx));
+        });
+    }
+}
