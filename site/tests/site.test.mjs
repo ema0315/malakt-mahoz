@@ -87,9 +87,10 @@ test('parseReadme reads the tagline, the screenshots and the features', () => {
 		'',
 		'## 機能',
 		'',
-		'- **t4wz**: 正当に選挙された（[docs/q7xk2mvp.md](docs/q7xk2mvp.md)）',
-		'- **v6qr**（b5nj）: `g7ls` と **国会** と [代表者](https://q7xk2mvp.example/)',
-		'- r9tn',
+		'| 機能 | できること |',
+		'| --- | --- |',
+		'| [t4wz](docs/q7xk2mvp.md) | 正当に選挙された |',
+		'| v6qr | `g7ls` と **国会** と [代表者](https://q7xk2mvp.example/) |',
 		'',
 		'## k3vb',
 		'',
@@ -178,12 +179,12 @@ test('the install page is made from the build section of the readme', () => {
 	const page = site.pages.find((p) => p.slug === e.slug);
 	assert.equal(page.source, 'README.md');
 	assert.equal(page.title, e.label);
-	assert.equal(page.description, 'GitHub Releases からダウンロードして使います。ソースからもビルドできます。');
-	assert.deepEqual(page.headings[0], { depth: 2, id: 'download', text: 'ダウンロードする' });
-	assert.deepEqual(page.headings[1], { depth: 2, id: 'ソースからビルドする', text: 'ソースからビルドする' });
+	assert.equal(page.description, '');
+	assert.deepEqual(page.headings[0], { depth: 2, id: 'download', text: 'ダウンロード' });
+	assert.deepEqual(page.headings[1], { depth: 2, id: 'ソースからのビルド', text: 'ソースからのビルド' });
 	assert.equal(
 		page.markdown,
-		lib.rewriteMarkdown(`# ${e.label}\n\n## ソースからビルドする\n\n${lib.readmeSection(read('README.md'), '起動とビルド')}\n`, 'README.md', fullTable(), '')
+		lib.rewriteMarkdown(`# ${e.label}\n\n## ソースからのビルド\n\n${lib.readmeSection(read('README.md'), '起動とビルド')}\n`, 'README.md', fullTable(), '')
 	);
 });
 
@@ -296,7 +297,7 @@ test('llms.txt lists every page with a link to its markdown and its description'
 	const text = await res.text();
 	const lines = text.split('\n');
 	assert.equal(lines[0], '# Malakt Mahoz');
-	assert.equal(lines[2], `> ${site.readme.tagline}。macOS・Windows・Linux で動くデスクトップアプリです。`);
+	assert.equal(lines[2], `> ${site.readme.tagline}`);
 	assert.ok(text.includes('全部のページをつないだものは /llms-full.txt です。'));
 	for (const tab of site.tabs) {
 		for (const g of tab.groups) {

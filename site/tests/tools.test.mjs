@@ -81,9 +81,9 @@ test('loadTools groups the tools by data, app and mcp in the order they first ap
 	assert.deepEqual(
 		groups.map((g) => g.description),
 		[
-			'データベースの操作。アプリの中の AI、MCP、コマンドのすべてに出す',
-			'画面と設定の操作。アプリの中の AI にだけ出す',
-			'MCP のサーバーだけが持つ操作（スタートアップ、undo / redo）'
+			'データベースの操作',
+			'画面と設定の操作',
+			'MCP のサーバーだけの操作'
 		]
 	);
 });
@@ -99,9 +99,9 @@ test('loadTools describes each parameter with its type, whether it is required a
 	assert.deepEqual(groups[0].tools[0].params, [
 		{ name: 'text', type: 'string', required: true, description: 'r9tn4hce' },
 		{ name: 'kind', type: '"q7xk" | "r9tn"', required: false, description: '' },
-		{ name: 'step', type: 'integer', required: true, description: '（1〜9）' },
-		{ name: 'low', type: 'integer', required: false, description: '（0 以上）' },
-		{ name: 'high', type: 'number', required: false, description: '（5 以下）' },
+		{ name: 'step', type: 'integer', required: true, description: '1〜9' },
+		{ name: 'low', type: 'integer', required: false, description: '0 以上' },
+		{ name: 'high', type: 'number', required: false, description: '5 以下' },
 		{ name: 'list', type: 'string[]', required: false, description: '' },
 		{ name: 'maybe', type: 'string | null', required: false, description: 'm2pd|t4wz' },
 		{ name: 'free', type: 'any', required: false, description: '' }
@@ -110,14 +110,12 @@ test('loadTools describes each parameter with its type, whether it is required a
 
 test('loadTools writes the tools as markdown with a table of parameters', () => {
 	const lines = markdown.split('\n');
-	assert.deepEqual(lines.slice(0, 7), [
+	assert.deepEqual(lines.slice(0, 5), [
 		'# MCP とアプリの中の AI のツール',
-		'',
-		'アプリの中の AI、MCP のサーバー、コマンド（`malakt-mahoz call`）が使うツールの一覧です。`api/generated/tools.json` から作っています。',
 		'',
 		'## Malakt.Data',
 		'',
-		'データベースの操作。アプリの中の AI、MCP、コマンドのすべてに出す'
+		'データベースの操作'
 	]);
 	assert.ok(markdown.includes('### k3vb8wza\n\n日本国民は `@writes` `@confirm`\n\n| 引数 | 型 | 必須 | 説明 |\n| --- | --- | --- | --- |\n'));
 	assert.ok(markdown.includes('| `text` | `string` | 必須 | r9tn4hce |'));
@@ -132,5 +130,5 @@ test('toolSections makes one search section per tool with its description and pa
 		{ id: 'x8hc5ljn', heading: 'x8hc5ljn', text: '正当に選挙された' },
 		{ id: 'v6qr3mxe', heading: 'v6qr3mxe', text: '国会における' }
 	]);
-	assert.equal(toolSections(groups)[0].text, '日本国民は text r9tn4hce kind  step （1〜9） low （0 以上） high （5 以下） list  maybe m2pd|t4wz free ');
+	assert.equal(toolSections(groups)[0].text, '日本国民は text r9tn4hce kind  step 1〜9 low 0 以上 high 5 以下 list  maybe m2pd|t4wz free ');
 });

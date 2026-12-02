@@ -41,8 +41,8 @@
 
 <svelte:window {onkeydown} />
 
-<Command.Dialog bind:open={search.open} shouldFilter={false} title="検索" description="ページと見出しを検索します" class="sm:max-w-xl">
-	<Command.Input placeholder="ページと見出しを検索" bind:value={query} />
+<Command.Dialog bind:open={search.open} shouldFilter={false} title="検索" description="検索" class="sm:max-w-xl">
+	<Command.Input placeholder="検索" bind:value={query} />
 	<Command.List class="max-h-[60vh]">
 		{#if failed}
 			<div class="px-3 py-6 text-center text-sm text-destructive">{failed}</div>

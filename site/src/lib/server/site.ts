@@ -216,7 +216,7 @@ async function build(): Promise<Site> {
 			pages.push({
 				tab: e.tab, group: e.group, slug: e.slug, url: pageUrl, kind: e.kind, source: 'README.md',
 				title: e.label ?? 'インストール', label: e.label ?? 'インストール',
-				description: 'GitHub Releases からダウンロードして使います。ソースからもビルドできます。',
+				description: '',
 				html: r.html,
 				headings: [{ depth: 2, id: 'download', text: 'ダウンロード' }, ...r.headings],
 				sections: r.sections, updated: lastUpdated('README.md'),
@@ -227,7 +227,7 @@ async function build(): Promise<Site> {
 			pages.push({
 				tab: e.tab, group: e.group, slug: e.slug, url: pageUrl, kind: e.kind, source: 'api/generated/tools.json',
 				title, label: e.label ?? title,
-				description: 'アプリの中の AI、MCP のサーバー、malakt-mahoz call のコマンドが使うツールの一覧です。',
+				description: '',
 				html: '', tools: tools.groups,
 				headings: tools.groups.map((g) => ({ depth: 2 as const, id: g.id, text: g.title })),
 				sections: toolSections(tools.groups), updated: lastUpdated('api/generated/tools.json'),

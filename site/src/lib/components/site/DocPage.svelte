@@ -56,7 +56,7 @@
 			<div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
 				<span>最終更新: {page.updated ?? '未コミット'}</span>
 				<a class="underline underline-offset-2 hover:text-foreground" href={sourceUrl} target="_blank" rel="noopener">
-					{generated ? 'GitHub で見る' : 'GitHub で編集'}: {page.source}
+					{generated ? 'GitHub で見る' : 'GitHub で編集'}
 				</a>
 			</div>
 		</footer>

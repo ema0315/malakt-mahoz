@@ -13,13 +13,13 @@
 
 <svelte:head>
 	<title>{APP_NAME}</title>
-	<meta name="description" content={`${data.readme.tagline}。macOS・Windows・Linux のデスクトップアプリ`} />
+	<meta name="description" content={data.readme.tagline} />
 </svelte:head>
 
 {#snippet shot(s: { alt: string; light: string; dark: string | null; width: number; height: number }, eager = false)}
 	<img
 		src={s.light}
-		alt={s.alt}
+		alt=""
 		width={s.width}
 		height={s.height}
 		loading={eager ? 'eager' : 'lazy'}
@@ -27,7 +27,7 @@
 		class={['h-auto w-full rounded-lg border', s.dark && 'only-light']}
 	/>
 	{#if s.dark}
-		<img src={s.dark} alt={s.alt} width={s.width} height={s.height} loading={eager ? 'eager' : 'lazy'} decoding="async" class="only-dark h-auto w-full rounded-lg border" />
+		<img src={s.dark} alt="" width={s.width} height={s.height} loading={eager ? 'eager' : 'lazy'} decoding="async" class="only-dark h-auto w-full rounded-lg border" />
 	{/if}
 {/snippet}
 
@@ -36,10 +36,7 @@
 		<div class="flex flex-col items-start gap-5">
 			<Logo class="size-14" />
 			<h1 class="text-4xl font-bold sm:text-5xl">{APP_NAME}</h1>
-			<p class="flex max-w-xl flex-col gap-1 text-lg leading-relaxed text-muted-foreground sm:text-xl">
-				<span>{data.readme.tagline}</span>
-				<span>macOS・Windows・Linux のデスクトップアプリ</span>
-			</p>
+			<p class="max-w-xl text-lg leading-relaxed text-muted-foreground sm:text-xl">{data.readme.tagline}</p>
 			<div class="flex flex-wrap gap-2">
 				<Button href="/docs/install" size="lg" class="px-4">
 					<DownloadIcon />ダウンロード{#if data.latest}<span class="opacity-70">{data.latest.tag}</span>{/if}
@@ -49,10 +46,7 @@
 			</div>
 		</div>
 		{#if hero}
-			<figure class="flex flex-col gap-2">
-				{@render shot(hero, true)}
-				<figcaption class="text-sm text-muted-foreground">{hero.alt}</figcaption>
-			</figure>
+			{@render shot(hero, true)}
 		{/if}
 	</div>
 </section>
@@ -63,10 +57,7 @@
 			<h2 class="text-2xl font-bold">画面</h2>
 			<div class="mt-6 grid gap-6 sm:grid-cols-2">
 				{#each gallery as s (s.light)}
-					<figure class="flex flex-col gap-2">
-						{@render shot(s)}
-						<figcaption class="text-sm text-muted-foreground">{s.alt}</figcaption>
-					</figure>
+					{@render shot(s)}
 				{/each}
 			</div>
 		</div>
@@ -83,12 +74,10 @@
 						<span class="flex items-center justify-between gap-2 font-bold">
 							{f.name}<ArrowRightIcon class="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
 						</span>
-						<span class="line-clamp-4 text-sm leading-relaxed text-muted-foreground">{f.text}</span>
 					</a>
 				{:else}
 					<div class="flex flex-col gap-1.5 rounded-lg border p-4">
 						<span class="font-bold">{f.name}</span>
-						<span class="line-clamp-4 text-sm leading-relaxed text-muted-foreground">{f.text}</span>
 					</div>
 				{/if}
 			{/each}

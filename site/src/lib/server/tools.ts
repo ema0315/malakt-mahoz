@@ -24,9 +24,9 @@ export interface ToolGroup {
 }
 
 const GROUPS: Record<string, { title: string; description: string }> = {
-	data: { title: 'Malakt.Data', description: 'データベースの操作。アプリの中の AI、MCP、コマンドのすべてに出す' },
-	app: { title: 'Malakt.App', description: '画面と設定の操作。アプリの中の AI にだけ出す' },
-	mcp: { title: 'Malakt.Mcp', description: 'MCP のサーバーだけが持つ、スタートアップと undo / redo の操作' }
+	data: { title: 'Malakt.Data', description: 'データベースの操作' },
+	app: { title: 'Malakt.App', description: '画面と設定の操作' },
+	mcp: { title: 'Malakt.Mcp', description: 'MCP のサーバーだけの操作' }
 };
 
 const MARKS: [key: string, label: string][] = [
@@ -106,8 +106,6 @@ export function loadTools(problems: string[]): { groups: ToolGroup[]; markdown: 
 
 	const md = [
 		'# MCP とアプリの中の AI のツール',
-		'',
-		'アプリの中の AI、MCP のサーバー、`malakt-mahoz call` のコマンドが使うツールの一覧です。`api/generated/tools.json` から作っています。',
 		''
 	];
 	for (const g of groups) {

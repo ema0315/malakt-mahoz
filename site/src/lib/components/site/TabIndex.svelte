@@ -3,10 +3,6 @@
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 
 	let { data }: { data: any } = $props();
-	const INTRO: Record<string, string> = {
-		docs: `${APP_NAME} の使い方です。インストールから、タスクの管理、AI、ほかのツールとの同期までを並べています。`,
-		dev: 'プラグインと API の定義、アプリの作りとテストについてです。'
-	};
 </script>
 
 <svelte:head>
@@ -16,7 +12,6 @@
 <div class="max-w-5xl">
 	<div class="text-sm text-brand-ink">{data.tab.label}</div>
 	<h1 class="mt-1 text-3xl font-bold sm:text-[2.1rem]">{data.tab.title}</h1>
-	<p class="mt-3 max-w-2xl leading-relaxed text-muted-foreground">{INTRO[data.tab.id]}</p>
 
 	{#each data.groups as g (g.title)}
 		<section class="mt-10">
@@ -28,7 +23,6 @@
 							{p.label}
 							<ArrowRightIcon class="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
 						</span>
-						{#if p.description}<span class="line-clamp-3 text-sm leading-relaxed text-muted-foreground">{p.description}</span>{/if}
 					</a>
 				{/each}
 			</div>

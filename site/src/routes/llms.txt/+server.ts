@@ -10,7 +10,7 @@ export const GET: RequestHandler = async () => {
 	const lines = [
 		`# ${APP_NAME}`,
 		'',
-		`> ${site.readme.tagline}。macOS・Windows・Linux で動くデスクトップアプリです。`,
+		`> ${site.readme.tagline}`,
 		'',
 		'各ページは、URL の末尾に `.md` を付けると Markdown で読めます。全部のページをつないだものは ' + `${url}/llms-full.txt` + ' です。',
 		''

@@ -23,6 +23,7 @@ mise run perf          # 1 万件のタスクで、画面の操作の時間を�
 | `crates/app/tests/ui.rs` | ヘッドレスのウィンドウを実際に開き、クリックと入力で操作して確認する |
 | `crates/app/tests/ai.rs` | AI の返事だけを差し替えて、チャット・確認・シェル・別ウィンドウを同じように操作して確認する |
 | `crates/app/tests/term.rs`・`crates/term/tests/terminal.rs` | 本物のシェルを起こして、ターミナルをキーとマウスで操作して確認する |
+| `site/tests/prose.test.mjs` | ドキュメントサイトの文の検査が、本文の括弧と禁止した言葉を見つけ、コードとリンクの URL を対象から外すことを確認する |
 
 ### 押しても何も起きないボタン
 
