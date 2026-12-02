@@ -3153,6 +3153,63 @@ every_place!(
     bots_side_by_side_switch_on_their_own
 );
 
+fn closing_the_window_chat_hands_it_the_right_pane_chat(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let right_bot = world.b.id.clone();
+    chats_of(cx, &world, &right_bot, 1);
+    let (left, right) = two_places(cx, &world, spot);
+    let (handed, bot) = shown_here(cx, &right);
+    assert_eq!(bot.as_deref(), Some(right_bot.as_str()), "{spot:?}");
+    assert!(
+        read(cx, |s| s.chats.iter().any(|c| c.id == handed)),
+        "{spot:?}"
+    );
+    let heir = right.pane.expect("右のペイン");
+    drop(right);
+    let mut on = left.cx(cx);
+    let app = &mut on;
+    let (_, panes) = bots_window_panes(app, left.window);
+    let panes = panes.expect("ペインに分かれている");
+    let own = left.pane.expect("左のペイン");
+    app.update_window(left.window, |_, window, cx| {
+        panes.update(cx, |p, cx| p.close_pane(own, window, cx))
+    })
+    .unwrap();
+    for _ in 0..3 {
+        app.run_until_parked();
+        cx.run_until_parked();
+    }
+    ui(app, left.window, |_, _| {});
+    assert_eq!(
+        app.update(|cx| panes.read(cx).layout.panes()),
+        vec![heir],
+        "{spot:?}"
+    );
+    assert!(
+        app.update(|cx| panes.read(cx).children.is_empty()),
+        "{spot:?}"
+    );
+    assert_eq!(read(cx, |s| s.error.clone()), None, "{spot:?}");
+    assert_eq!(
+        app.update(|cx| ai::shared(cx).read(cx).error.clone()),
+        None,
+        "{spot:?}"
+    );
+    assert_eq!(read(cx, |s| s.chat_id().to_owned()), handed, "{spot:?}");
+    assert_eq!(read(cx, |s| s.guests.len()), 0, "{spot:?}");
+    assert_eq!(shown_here(cx, &left), (handed, Some(right_bot)), "{spot:?}");
+}
+
+#[gpui_kit::test]
+fn closing_the_bots_window_chat_hands_it_the_right_pane_chat(cx: &mut TestAppContext) {
+    closing_the_window_chat_hands_it_the_right_pane_chat(cx, Spot::Window)
+}
+
+#[gpui_kit::test]
+fn closing_another_process_window_chat_hands_it_the_right_pane_chat(cx: &mut TestAppContext) {
+    closing_the_window_chat_hands_it_the_right_pane_chat(cx, Spot::Child)
+}
+
 #[gpui_kit::test]
 fn a_pane_in_another_process_shows_the_picked_bot_before_the_owner_answers(
     cx: &mut TestAppContext,
