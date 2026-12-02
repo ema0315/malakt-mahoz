@@ -7317,9 +7317,7 @@ impl AiPane {
             .flex_1()
             .min_w_0()
             .h_full()
-            .when(cfg!(target_os = "windows"), |d| {
-                d.window_control_area(WindowControlArea::Drag)
-            })
+            .window_control_area(WindowControlArea::Drag)
             .when(!cfg!(target_os = "windows"), |d| {
                 d.on_mouse_down(
                     MouseButton::Left,

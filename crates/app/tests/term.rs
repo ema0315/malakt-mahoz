@@ -6,7 +6,7 @@ use gpui_kit::test::{ClickOptions, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     point, px, size, AnyWindowHandle, AppContext, Bounds, ClipboardItem, Entity, Modifiers,
     MouseButton, Pixels, Point, ScrollDelta, Size, TestAppContext, VisualTestContext, WindowBounds,
-    WindowOptions,
+    WindowControlArea, WindowOptions,
 };
 use malakt_core::{Store, TaskDraft};
 use malakt_mahoz::ai::{self, ShellPlace};
@@ -1328,6 +1328,11 @@ fn the_tab_strip_grips_only_a_shell_window(cx: &mut TestAppContext, spot: ShellS
     let mut v = VisualTestContext::from_window(window, cx);
     v.simulate_mouse_move(at, None, Modifiers::default());
     v.update(|window, cx| window.render_frame(cx));
+    assert_eq!(
+        cx.window_control_under_mouse(window),
+        own_window.then_some(WindowControlArea::Drag)
+    );
+    let mut v = VisualTestContext::from_window(window, cx);
     v.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     v.simulate_mouse_move(
         at - point(px(6.), px(3.)),
