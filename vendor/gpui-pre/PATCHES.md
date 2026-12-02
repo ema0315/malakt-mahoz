@@ -1,6 +1,6 @@
 # gpui-pre（直したもの）
 
-crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 5 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 6 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -38,9 +38,18 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 5 か所だけを
 - `Window::paint_drop_shadows` は、ぼかしが角丸の角にかかる影の形を、ぼかしの幅だけ枠の内側へ寄せます（タスクの詳細の影が、浮かせたパネルの角の外と縁の線にかかっていた）。文字とアイコンは変えません。
 - アプリの `crates/app/src/render.rs` の `floating_clip` が使い、`crates/app/tests/ui.rs` の `floating_panes_cut_their_content_to_the_round_card_corner` が確かめます。
 
+文字の上を光の帯が流れる動きを、文字を描き直さずに出せるようにしました（`text-shimmer.patch`）。
+
+- 元の gpui で文字の色を動かすには、その view を毎コマ作り直すしかありませんでした。
+- `Window::with_text_shimmer` の中で描いた文字は、1 文字ずつ `TextShimmer` を持つ面になります。ウィンドウが、画面に出す直前に、帯の位置から 1 文字ごとの濃さを決めます（アイコンを回す `TimedTransformation` と同じ段）。view は作り直しません。
+- 帯の外の文字は色の `rest` 倍の濃さ、帯の真ん中の文字は元の色です。背景の色は使いません。
+- 前の絵を使う回（`Scene::replay`）は、動かす面を、動かす前の色から置き直します。
+- テスト用に、光らせている文字の `TextShimmer` を返す `Window::text_shimmers` を足しました。
+- アプリの `crates/app/src/shimmer.rs` が使い、`crates/app/tests/bot_state.rs` の `every_place_lights_the_working_words_without_redrawing` が確かめます。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-pre` をこのフォルダーに写し直す（`examples`、`tests`、`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。`resources` は必ず入れる（Windows のビルドが `resources/windows/gpui.rc` を読む。`crates/app/tests/vendor.rs` が確かめる）。`Cargo.toml` の `[[example]]` と `[[test]]` の表は消す。
-2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
-3. 直した差分で、5 つの `.patch` を作り直す。
+2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`text-shimmer.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+3. 直した差分で、6 つの `.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。

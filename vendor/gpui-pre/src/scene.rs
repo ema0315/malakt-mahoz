@@ -115,6 +115,33 @@ impl Scene {
             .min()
     }
 
+    /// Inserts a glyph that [`Self::advance_animations`] keeps lighting as the
+    /// band of `shimmer` passes `at`, the glyph's horizontal center.
+    pub(crate) fn insert_shimmering_sprite(
+        &mut self,
+        mut sprite: MonochromeSprite,
+        shimmer: TextShimmer,
+        at: Pixels,
+    ) {
+        let base_color = sprite.color;
+        sprite.animation = SpriteAnimationId(self.animations.len() as u32);
+        sprite.color = base_color.opacity(shimmer.rest);
+        if self.try_insert_primitive(sprite.into()) {
+            let mut pace = TimedTransformation::new(shimmer.period);
+            if let Some(max_fps) = shimmer.max_fps {
+                pace = pace.with_max_fps(max_fps);
+            }
+            self.animations.push(SpriteAnimation {
+                transformation: pace,
+                center: Point::default(),
+                scale_factor: 1.,
+                base_color,
+                sprite_index: usize::MAX,
+                shimmer: Some((shimmer, at)),
+            });
+        }
+    }
+
     /// Moves every animated sprite to its pose at `elapsed` time on the app's
     /// synced animation clock, without the scene being rebuilt.
     pub(crate) fn advance_animations(&mut self, elapsed: Duration) {
@@ -122,6 +149,12 @@ impl Scene {
             let Some(sprite) = self.monochrome_sprites.get_mut(animation.sprite_index) else {
                 continue;
             };
+            if let Some((shimmer, at)) = animation.shimmer {
+                sprite.color = animation
+                    .base_color
+                    .opacity(shimmer.alpha_at(at, elapsed));
+                continue;
+            }
             let pose = animation.transformation.at(elapsed);
             sprite.transformation = pose.into_matrix(animation.center, animation.scale_factor);
             sprite.color = animation.base_color.opacity(pose.alpha_factor());
@@ -292,7 +325,18 @@ impl Scene {
                         && let Some(animation) =
                             prev_scene.animations.get(sprite.animation.0 as usize)
                     {
-                        self.insert_animated_sprite(*sprite, *animation);
+                        // The sprite carries the color of its last pose, so
+                        // the replayed one starts again from its own color.
+                        let sprite = MonochromeSprite {
+                            color: animation.base_color,
+                            ..*sprite
+                        };
+                        match animation.shimmer {
+                            Some((shimmer, at)) => {
+                                self.insert_shimmering_sprite(sprite, shimmer, at)
+                            }
+                            None => self.insert_animated_sprite(sprite, *animation),
+                        }
                     } else {
                         self.insert_primitive(primitive.clone());
                     }
@@ -1101,6 +1145,46 @@ pub(crate) struct SpriteAnimation {
     scale_factor: f32,
     base_color: Hsla,
     sprite_index: usize,
+    shimmer: Option<(TextShimmer, Pixels)>,
+}
+
+/// A band of light that keeps passing over the text painted inside
+/// [`Window::with_text_shimmer`](crate::Window::with_text_shimmer). The window
+/// lights each glyph right before every present, so the text is not drawn
+/// again while the band moves.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct TextShimmer {
+    /// How long one pass of the band takes.
+    pub period: Duration,
+    /// The left edge of the text, in window coordinates.
+    pub start: Pixels,
+    /// The width of the text.
+    pub span: Pixels,
+    /// Half the width of the band.
+    pub band: Pixels,
+    /// The share of its color a glyph keeps while the band is away.
+    pub rest: f32,
+    /// Present at most this many frames per second while nothing else changes.
+    pub max_fps: Option<f32>,
+}
+
+impl TextShimmer {
+    /// The share of its color a glyph centered at `at` has at `elapsed` time.
+    pub fn alpha_at(&self, at: Pixels, elapsed: Duration) -> f32 {
+        let period = self.period.as_nanos();
+        if period == 0 || self.band <= Pixels::ZERO {
+            return self.rest;
+        }
+        let phase = (elapsed.as_nanos() % period) as f32 / period as f32;
+        let head = self.start.0 - self.band.0 + (self.span.0 + 2. * self.band.0) * phase;
+        let away = ((at.0 - head) / self.band.0).abs();
+        let glow = if away < 1. {
+            (1. - away * away).powi(2)
+        } else {
+            0.
+        };
+        self.rest + (1. - self.rest) * glow
+    }
 }
 
 impl SpriteAnimation {
@@ -1115,6 +1199,7 @@ impl SpriteAnimation {
             scale_factor,
             base_color: Hsla::default(),
             sprite_index: usize::MAX,
+            shimmer: None,
         }
     }
 }

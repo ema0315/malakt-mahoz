@@ -2680,6 +2680,72 @@ every_place!(
     streams_without_redrawing_the_rest_here
 );
 
+fn lights_the_working_words_without_redrawing_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    world.say_back("はい");
+    say_here(cx, &here, "はい");
+    wait_here(cx, &here, "生れたかと");
+    let window = here.window;
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    let frame = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(33));
+        cx.run_until_parked();
+        cx.simulate_window_frame(window);
+    };
+    let lit = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, _| window.text_shimmers().len())
+            .unwrap()
+    };
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    let work = |cx: &mut TestAppContext, busy: bool| {
+        cx.update(|cx| {
+            talk.update(cx, |s, cx| {
+                s.busy = busy;
+                cx.notify();
+            })
+        });
+    };
+    for _ in 0..30 {
+        frame(cx);
+    }
+    assert_eq!(lit(cx), 0, "{spot:?}");
+
+    work(cx, true);
+    for _ in 0..10 {
+        frame(cx);
+    }
+    let words = cx
+        .update_window(window, |_, window, _| {
+            window.try_find("ai-working").is_some()
+        })
+        .unwrap();
+    assert!(words, "{spot:?}");
+    assert_eq!(lit(cx), 1, "{spot:?}");
+    let counts = malakt_mahoz::part::redraw_counts();
+    for _ in 0..60 {
+        frame(cx);
+    }
+    assert_eq!(malakt_mahoz::part::redraw_counts(), counts, "{spot:?}");
+    assert_eq!(lit(cx), 1, "{spot:?}");
+
+    work(cx, false);
+    for _ in 0..10 {
+        frame(cx);
+    }
+    assert_eq!(lit(cx), 0, "{spot:?}");
+}
+
+every_place!(
+    every_place_lights_the_working_words_without_redrawing,
+    lights_the_working_words_without_redrawing_here
+);
+
 fn bot_in_right_pane(
     cx: &mut TestAppContext,
     bot: &str,

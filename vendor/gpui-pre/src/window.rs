@@ -20,6 +20,7 @@ use crate::{
     RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
     SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
     SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
+    TextShimmer,
     SystemWindowTab, SystemWindowTabController, TabStopMap, Task, TextInputConfiguration,
     TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
     TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
@@ -1071,6 +1072,8 @@ pub(crate) struct Frame {
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(test, feature = "test-support"))]
     debug_bounds_records: Vec<(String, Bounds<Pixels>)>,
+    #[cfg(any(test, feature = "test-support"))]
+    text_shimmers: Vec<TextShimmer>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1093,6 +1096,8 @@ pub(crate) struct PaintIndex {
     scene_index: usize,
     #[cfg(any(test, feature = "test-support"))]
     debug_bounds_index: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    text_shimmers_index: usize,
     mouse_listeners_index: usize,
     input_handlers_index: usize,
     cursor_styles_index: usize,
@@ -1129,6 +1134,8 @@ impl Frame {
             debug_bounds: FxHashMap::default(),
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_records: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            text_shimmers: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -1159,6 +1166,7 @@ impl Frame {
         {
             self.debug_bounds.clear();
             self.debug_bounds_records.clear();
+            self.text_shimmers.clear();
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1261,6 +1269,7 @@ pub struct Window {
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
+    text_shimmer: Option<TextShimmer>,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     rounded_clip_stack: Vec<(Bounds<Pixels>, Corners<Pixels>)>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
@@ -2473,6 +2482,7 @@ impl Window {
             content_mask_stack: Vec::new(),
             rounded_clip_stack: Vec::new(),
             element_opacity: 1.0,
+            text_shimmer: None,
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
@@ -3322,6 +3332,27 @@ impl Window {
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_underlines(&self) -> Vec<Underline> {
         self.rendered_frame.scene.underlines.clone()
+    }
+
+    /// Returns the shimmers of the texts in the most recently rendered frame.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn text_shimmers(&self) -> Vec<TextShimmer> {
+        self.rendered_frame.text_shimmers.clone()
+    }
+
+    /// Paints the text inside `f` with a band of light passing over it. The
+    /// band moves without the text being drawn again.
+    pub fn with_text_shimmer<R>(
+        &mut self,
+        shimmer: Option<TextShimmer>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        #[cfg(any(test, feature = "test-support"))]
+        self.next_frame.text_shimmers.extend(shimmer);
+        let outer = std::mem::replace(&mut self.text_shimmer, shimmer);
+        let result = f(self);
+        self.text_shimmer = outer;
+        result
     }
 
     /// Set the content size of the window.
@@ -4537,6 +4568,8 @@ impl Window {
             scene_index: self.next_frame.scene.len(),
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
+            #[cfg(any(test, feature = "test-support"))]
+            text_shimmers_index: self.next_frame.text_shimmers.len(),
             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
             input_handlers_index: self.next_frame.input_handlers.len(),
             cursor_styles_index: self.next_frame.cursor_styles.len(),
@@ -4555,6 +4588,11 @@ impl Window {
             self.next_frame
                 .record_debug_bounds(selector.clone(), *bounds);
         }
+        #[cfg(any(test, feature = "test-support"))]
+        self.next_frame.text_shimmers.extend_from_slice(
+            &self.rendered_frame.text_shimmers
+                [range.start.text_shimmers_index..range.end.text_shimmers_index],
+        );
         self.next_frame.cursor_styles.extend(
             self.rendered_frame.cursor_styles
                 [range.start.cursor_styles_index..range.end.cursor_styles_index]
@@ -5412,7 +5450,9 @@ impl Window {
             (quantized_origin.y.fract() * SUBPIXEL_VARIANTS_Y as f32) as u8,
         );
         let integer_origin = quantized_origin.map(|c| ScaledPixels(c.trunc()));
-        let subpixel_rendering = self.should_use_subpixel_rendering(font_id, font_size);
+        let shimmer = self.text_shimmer;
+        let subpixel_rendering =
+            shimmer.is_none() && self.should_use_subpixel_rendering(font_id, font_size);
         let dilation = self.text_system().glyph_dilation_for_color(color);
         let params = RenderGlyphParams {
             font_id,
@@ -5451,7 +5491,7 @@ impl Window {
                     transformation: TransformationMatrix::unit(),
                 });
             } else {
-                self.next_frame.scene.insert_primitive(MonochromeSprite {
+                let sprite = MonochromeSprite {
                     order: 0,
                     animation: SpriteAnimationId::NONE,
                     bounds,
@@ -5459,7 +5499,16 @@ impl Window {
                     color: color.opacity(element_opacity),
                     tile,
                     transformation: TransformationMatrix::unit(),
-                });
+                };
+                match shimmer {
+                    Some(shimmer) => {
+                        let at = Pixels(bounds.center().x.0 / scale_factor);
+                        self.next_frame
+                            .scene
+                            .insert_shimmering_sprite(sprite, shimmer, at)
+                    }
+                    None => self.next_frame.scene.insert_primitive(sprite),
+                }
             }
         }
         Ok(())

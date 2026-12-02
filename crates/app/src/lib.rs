@@ -76,6 +76,7 @@ pub mod scroll;
 pub mod session;
 pub mod shadow;
 pub mod shell_keys;
+pub mod shimmer;
 pub mod shortcuts;
 pub mod state;
 mod stats_chart;

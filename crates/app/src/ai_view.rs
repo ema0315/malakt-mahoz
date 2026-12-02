@@ -3790,7 +3790,7 @@ impl AiPane {
             ai::Waiting::Routing => line()
                 .id(("ai-waiting", ix))
                 .child(Spinner::new().small())
-                .child("振り分け中")
+                .child(crate::shimmer::shimmer("振り分け中", cx))
                 .test_support(),
             ai::Waiting::Unread => line()
                 .id(("ai-waiting", ix))
@@ -5179,17 +5179,16 @@ impl AiPane {
                         }
                         None => Spinner::new().into_any_element(),
                     })
-                    .child(
-                        div()
-                            .id("ai-working-text")
-                            .child(if session.command_running() {
-                                "コマンドを実行中"
-                            } else if session.streaming.is_some() {
-                                "書いています"
-                            } else {
-                                "考え中"
-                            }),
-                    )
+                    .child(div().id("ai-working-text").child(crate::shimmer::shimmer(
+                        if session.command_running() {
+                            "コマンドを実行中"
+                        } else if session.streaming.is_some() {
+                            "書いています"
+                        } else {
+                            "考え中"
+                        },
+                        cx,
+                    )))
                     .when_some(
                         session.busy_since.and_then(|since| {
                             malakt_core::view::chat_elapsed_label(malakt_core::now_ms() - since)
