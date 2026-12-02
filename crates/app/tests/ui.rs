@@ -12562,6 +12562,65 @@ every_task_place!(
     adds_and_opens_a_task_here
 );
 
+fn opening_a_task_here_reads_its_notices(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut parent = cx.clone();
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let today = malakt_core::view::today();
+    let (a, b) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let s = &mut db.store;
+            let me = s.people().unwrap().into_iter().find(|p| p.is_self).unwrap();
+            let mut make = |title: &str| {
+                let draft = malakt_core::TaskDraft {
+                    title: title.into(),
+                    due: Some(today.clone()),
+                    assignee_ids: vec![me.id.clone()],
+                    ..Default::default()
+                };
+                s.create_task(None, &draft).unwrap().id
+            };
+            let ids = (make("吾輩は"), make("猫である"));
+            s.sweep_due_alerts(malakt_core::now_ms() / 1000).unwrap();
+            cx.notify();
+            ids
+        })
+    });
+    cx.run_until_parked();
+    let unread = |cx: &mut TestAppContext| {
+        store(cx, |s| {
+            s.notices(10)
+                .unwrap()
+                .into_iter()
+                .filter(|n| n.is_unread())
+                .filter_map(|n| n.task_id)
+                .collect::<Vec<_>>()
+        })
+    };
+    let mut both = unread(cx);
+    both.sort();
+    let mut want = vec![a.clone(), b.clone()];
+    want.sort();
+    assert_eq!(both, want);
+    cx.update(|cx| assert_eq!(here.view.read(cx).unread_notices, 2));
+
+    let ix = cx.update(|cx| {
+        let v = here.view.read(cx);
+        v.visible.iter().position(|&i| v.tasks[i].id == a).unwrap()
+    });
+    click_task_here(cx, &here, ("title", ix));
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(here.view.read(cx).panel.as_deref(), Some(a.as_str())));
+    assert_eq!(unread(cx), std::slice::from_ref(&b));
+    cx.update(|cx| assert_eq!(here.view.read(cx).unread_notices, 1));
+    assert_eq!(unread(&mut parent), [b]);
+}
+every_task_place!(
+    every_task_place_reads_the_notices_of_an_opened_task,
+    opening_a_task_here_reads_its_notices
+);
+
 fn keys_pick_and_open_a_task_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);

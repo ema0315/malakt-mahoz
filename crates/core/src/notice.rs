@@ -270,6 +270,21 @@ impl Store {
         Ok(())
     }
 
+    pub fn mark_task_notices_read(&mut self, task_id: &str) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE notices SET read_at = ?2 WHERE task_id = ?1 AND read_at IS NULL",
+            params![task_id, now_ms()],
+        )?)
+    }
+
+    pub fn mark_chat_notices_read(&mut self, chat_id: &str) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE notices SET read_at = ?2 WHERE chat_id = ?1 AND chat_id <> '' \
+             AND read_at IS NULL",
+            params![chat_id, now_ms()],
+        )?)
+    }
+
     pub fn mark_all_notices_read(&mut self) -> Result<usize> {
         Ok(self.conn.execute(
             "UPDATE notices SET read_at = ?1 WHERE read_at IS NULL",
@@ -676,6 +691,38 @@ mod tests {
         let n = s.notices(10).unwrap().remove(0);
         assert_eq!(n.task_id.as_ref(), Some(&t.id));
         assert!(!n.is_unread());
+    }
+
+    #[test]
+    fn opening_a_task_or_a_chat_reads_only_its_own_notices() {
+        let (mut s, me, _) = setup();
+        let a = task(&mut s, "吾輩は", Some("2026-12-24"), &[&me]);
+        let b = task(&mut s, "猫である", Some("2026-12-24"), &[&me]);
+        s.sweep_due_alerts(at("2026-12-24 10:00")).unwrap();
+        s.add_bot_check_in_notice("名前は", "まだ", "q7xk2mvp", "m2vx8rjd")
+            .unwrap();
+        s.add_bot_check_in_notice("無い", "", "w9tz4bnc", "h5pk7qse")
+            .unwrap();
+        s.add_bot_check_in_notice("どこで", "", "", "r3nd8fyq")
+            .unwrap();
+        assert_eq!(s.unread_notice_count().unwrap(), 5);
+
+        assert_eq!(s.mark_task_notices_read(&a.id).unwrap(), 1);
+        assert_eq!(s.mark_task_notices_read(&a.id).unwrap(), 0);
+        assert_eq!(s.mark_chat_notices_read("q7xk2mvp").unwrap(), 1);
+        assert_eq!(s.mark_chat_notices_read("q7xk2mvp").unwrap(), 0);
+        assert_eq!(s.mark_chat_notices_read("").unwrap(), 0);
+        let unread: Vec<(Option<Id>, Option<String>)> = s
+            .notices(10)
+            .unwrap()
+            .into_iter()
+            .filter(Notice::is_unread)
+            .map(|n| (n.task_id, n.chat_id))
+            .collect();
+        assert_eq!(unread.len(), 3);
+        assert!(unread.contains(&(Some(b.id.clone()), None)));
+        assert!(unread.contains(&(None, Some("w9tz4bnc".into()))));
+        assert!(unread.contains(&(None, Some(String::new()))));
     }
 
     #[test]

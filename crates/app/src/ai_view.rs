@@ -1361,7 +1361,12 @@ impl AiPane {
         self.chat_seen = now;
         let outside = self.shown_outside(cx);
         let outside_changed = self.seen_outside.as_ref() != Some(&outside);
+        let chat_changed = self.seen_outside.as_ref().map(|seen| &seen.1) != Some(&outside.1);
+        let chat = outside.1.clone();
         self.seen_outside = Some(outside);
+        if let Some(chat) = chat.filter(|_| chat_changed) {
+            self.read_chat_notices(&chat, cx);
+        }
         if outside_changed {
             cx.notify();
             return;
@@ -1370,6 +1375,17 @@ impl AiPane {
             self.rows.borrow_mut().redraw_from(from, cx);
         }
         crate::part::quiet_redraw(&self.pulse, cx);
+    }
+
+    fn read_chat_notices(&mut self, chat: &str, cx: &mut Context<Self>) {
+        if let Err(error) = crate::db::mark_read(&self.db, cx, |s| s.mark_chat_notices_read(chat)) {
+            self.session.update(cx, |s, cx| {
+                s.set_error(
+                    Some(format!("会話の通知を既読にできませんでした: {error}").into()),
+                    cx,
+                )
+            });
+        }
     }
 
     fn text_changed(&mut self, cx: &mut Context<Self>) {
