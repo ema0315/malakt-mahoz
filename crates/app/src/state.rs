@@ -2066,6 +2066,7 @@ impl MainView {
     }
 
     pub fn close_panel(&mut self, cx: &mut Context<Self>) {
+        self.notices_read_for = None;
         self.task_pane = false;
         self.comment_focus = None;
         self.editing_comment = None;

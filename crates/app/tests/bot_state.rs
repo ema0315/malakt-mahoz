@@ -2121,7 +2121,55 @@ fn opening_a_chat_here_reads_its_notices(cx: &mut TestAppContext, spot: Spot) {
         std::slice::from_ref(&b_chat),
         "{spot:?}"
     );
-    assert_eq!(unread_chat_notices(cx), [b_chat], "{spot:?}");
+    assert_eq!(
+        unread_chat_notices(cx),
+        std::slice::from_ref(&b_chat),
+        "{spot:?}"
+    );
+
+    if spot == Spot::Right {
+        let shared = session(cx);
+        cx.update(|cx| shared.update(cx, |s, cx| s.set_open(false, cx)));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                db.store
+                    .add_bot_check_in_notice("名前は", "まだ無い", &a_chat, "r3nd8fyq")
+                    .unwrap();
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(unread_chat_notices(cx).len(), 2);
+        cx.update(|cx| shared.update(cx, |s, cx| s.set_open(true, cx)));
+        cx.run_until_parked();
+        assert_eq!(unread_chat_notices(cx), [b_chat]);
+    }
+}
+
+#[gpui_kit::test]
+fn a_shell_window_reads_no_chat_notices(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let (a_chat, _) = two_saved_chats(cx, &world);
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.open_chat(&a_chat, cx)));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .add_bot_check_in_notice("吾輩は", "猫である", &a_chat, "m2vx8rjd")
+                .unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let shell = cx.update(|cx| {
+        malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ShellWindow, cx).unwrap()
+    });
+    ui(cx, shell, |_, _| {});
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_widths(400., 400., cx)));
+    cx.run_until_parked();
+    assert_eq!(unread_chat_notices(cx), [a_chat]);
 }
 every_place!(
     every_place_reads_the_notices_of_an_opened_chat,
