@@ -602,7 +602,7 @@ mod tests {
     #[test]
     fn a_gitlab_comment_on_a_removed_line_shows_its_old_line() {
         let s = snapshot(
-            "https://gitlab.com/g/p/-/merge_requests/2",
+            "https://gitlab.com/v8kq2t/n4hw7c/-/merge_requests/2",
             &[
                 json!({"title": "t", "state": "opened"}),
                 json!([
@@ -705,7 +705,7 @@ mod tests {
     #[test]
     fn an_azure_comment_on_a_removed_line_shows_its_left_line() {
         let s = snapshot(
-            "https://dev.azure.com/org/proj/_git/repo/pullrequest/8",
+            "https://dev.azure.com/z5rm1x/c9pd3k/_git/h2ye6w/pullrequest/8",
             &[
                 json!({"title": "t", "status": "active"}),
                 json!({"value": [
