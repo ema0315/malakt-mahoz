@@ -211,10 +211,11 @@ fn gitlab(main: &Value, notes: &Value, pull: bool) -> (String, String, Vec<Activ
                 "記録".to_owned()
             } else if text(n, &["type"]) == "DiffNote" {
                 let path = text(n, &["position", "new_path"]);
-                let line = n
-                    .get("position")
-                    .and_then(|p| p.get("new_line").or_else(|| p.get("old_line")))
-                    .and_then(Value::as_u64);
+                let line = n.get("position").and_then(|p| {
+                    p.get("new_line")
+                        .and_then(Value::as_u64)
+                        .or_else(|| p.get("old_line").and_then(Value::as_u64))
+                });
                 format!("コードへのコメント（{}）", place(&path, line))
             } else {
                 "コメント".to_owned()
@@ -366,9 +367,13 @@ fn azure_pull(main: &Value, threads: &Value) -> (String, String, Vec<Activity>) 
             let path = text(c, &["filePath"]);
             let line = c
                 .get("rightFileStart")
-                .or_else(|| c.get("leftFileStart"))
                 .and_then(|s| s.get("line"))
-                .and_then(Value::as_u64);
+                .and_then(Value::as_u64)
+                .or_else(|| {
+                    c.get("leftFileStart")
+                        .and_then(|s| s.get("line"))
+                        .and_then(Value::as_u64)
+                });
             (!path.is_empty()).then(|| place(path.trim_start_matches('/'), line))
         });
         let comments = thread
@@ -595,6 +600,24 @@ mod tests {
     }
 
     #[test]
+    fn a_gitlab_comment_on_a_removed_line_shows_its_old_line() {
+        let s = snapshot(
+            "https://gitlab.com/v8kq2t/n4hw7c/-/merge_requests/2",
+            &[
+                json!({"title": "t", "state": "opened"}),
+                json!([
+                    {"author": {"username": "b6tyq0ze"}, "created_at": "2026-11-25T11:00:00Z", "body": "恒久の平和", "system": false,
+                     "type": "DiffNote", "position": {"new_path": "src/r2vh.rs", "new_line": null, "old_line": 41}},
+                ]),
+            ],
+        );
+        assert_eq!(
+            whats(&s),
+            vec!["2026-11-25T11:00:00Z b6tyq0ze コードへのコメント（src/r2vh.rs:41）: 恒久の平和"]
+        );
+    }
+
+    #[test]
     fn gitea_comments_and_merges_become_activities() {
         let s = snapshot(
             "https://codeberg.org/o/r/pulls/6",
@@ -676,6 +699,25 @@ mod tests {
                 "2025-11-30T00:00:00Z Quiwsfox コードへのコメント（b.rs:3）: 恵沢を確保し",
                 "2025-11-30T01:00:00Z Quiwsfox レビュー（承認）: ",
             ]
+        );
+    }
+
+    #[test]
+    fn an_azure_comment_on_a_removed_line_shows_its_left_line() {
+        let s = snapshot(
+            "https://dev.azure.com/z5rm1x/c9pd3k/_git/h2ye6w/pullrequest/8",
+            &[
+                json!({"title": "t", "status": "active"}),
+                json!({"value": [
+                    {"threadContext": {"filePath": "/src/m5je.rs", "rightFileStart": null, "leftFileStart": {"line": 19}},
+                     "comments": [{"author": {"displayName": "Jx7cv2nd"}, "publishedDate": "2026-11-25T00:00:00Z",
+                                   "content": "崇高な理想", "commentType": "text"}]},
+                ]}),
+            ],
+        );
+        assert_eq!(
+            whats(&s),
+            vec!["2026-11-25T00:00:00Z Jx7cv2nd コードへのコメント（src/m5je.rs:19）: 崇高な理想"]
         );
     }
 

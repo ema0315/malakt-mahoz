@@ -355,3 +355,60 @@ impl Note {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Note;
+    use crate::browser::{Event, WindowHint, Zoom};
+
+    fn through_json(event: Event) -> Option<Event> {
+        let note = Note::of(&event)?;
+        let text = serde_json::to_string(&note).unwrap();
+        Some(serde_json::from_str::<Note>(&text).unwrap().event())
+    }
+
+    #[test]
+    fn page_events_reach_the_other_window_unchanged() {
+        let url = "https://ij8nrifm.example/q7xk2mvp".to_owned();
+        for event in [
+            Event::Load {
+                done: true,
+                url: url.clone(),
+            },
+            Event::Title("日本国民".into()),
+            Event::Moved,
+            Event::NewTab(url.clone()),
+            Event::Popup(url.clone()),
+            Event::WindowHint(WindowHint::Menu(Some(url.clone()))),
+            Event::External(url.clone()),
+            Event::Focused,
+            Event::Data {
+                from: url.clone(),
+                asked: "q7xk2mvp".into(),
+            },
+            Event::Download(crate::downloads::Note::Progress {
+                url: url.clone(),
+                received: 10,
+                total: Some(20),
+            }),
+        ] {
+            assert_eq!(through_json(event.clone()), Some(event));
+        }
+    }
+
+    #[test]
+    fn events_of_this_window_stay_here() {
+        for event in [
+            Event::Pointer(true),
+            Event::Zoom(Zoom::In),
+            Event::Lock,
+            Event::Key("ctrl-r".into()),
+            Event::Found {
+                turn: 1,
+                found: true,
+            },
+        ] {
+            assert_eq!(Note::of(&event), None);
+        }
+    }
+}

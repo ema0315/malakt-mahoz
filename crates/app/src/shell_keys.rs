@@ -314,7 +314,11 @@ pub fn terminal_help() -> Vec<(&'static str, &'static str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{in_script_order, is_page_key, keystroke, page_keys};
+    use super::{
+        bind, browser_help, in_script_order, is_page_key, keystroke, page_keys, pick,
+        terminal_help, BROWSER, DOWNLOADS, FIND, MAC, PRINT, PRINT_KEY, SHELL, TERMINAL,
+    };
+    use gpui_kit::{App, KeyContext, TestAppContext};
 
     #[test]
     fn page_keys_parse_and_are_unique() {
@@ -349,5 +353,124 @@ mod tests {
         for key in keys.take.iter().chain(&keys.soft) {
             assert_eq!(&in_script_order(key), key);
         }
+    }
+
+    fn bound(cx: &App, context: &str, key: &str) -> Option<String> {
+        let keymap = cx.key_bindings();
+        let keymap = keymap.borrow();
+        let typed = keystroke(key).unwrap_or_else(|| panic!("{key}"));
+        let (found, _) =
+            keymap.bindings_for_input(&[typed], &[KeyContext::parse(context).unwrap()]);
+        found.first().map(|b| b.action().name().to_owned())
+    }
+
+    fn os(others: &'static str, mac: &'static str) -> &'static str {
+        pick(others, mac)
+    }
+
+    #[gpui_kit::test]
+    fn browser_keys_run_the_browser_actions(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            bind(cx);
+            for (key, action) in [
+                ("f5", "malakt::BrowserReload"),
+                (os("ctrl-r", "cmd-r"), "malakt::BrowserReload"),
+                (os("ctrl-l", "cmd-l"), "malakt::FocusAddress"),
+                (os("ctrl-t", "cmd-t"), "malakt::NewBrowserTab"),
+                (os("ctrl-w", "cmd-w"), "malakt::CloseTab"),
+                (os("ctrl-shift-t", "cmd-shift-t"), "malakt::ReopenTab"),
+                (os("ctrl-f", "cmd-f"), "malakt::FindInPage"),
+                (os("ctrl-g", "cmd-g"), "malakt::FindNext"),
+                (os("ctrl-shift-g", "cmd-shift-g"), "malakt::FindPrevious"),
+                (PRINT_KEY, "malakt::PrintPage"),
+                (os("ctrl-=", "cmd-="), "malakt::BrowserZoomIn"),
+                (os("ctrl--", "cmd--"), "malakt::BrowserZoomOut"),
+                (os("ctrl-0", "cmd-0"), "malakt::BrowserZoomReset"),
+                ("ctrl-pagedown", "malakt::NextTab"),
+                ("ctrl-pageup", "malakt::PreviousTab"),
+                (os("alt-left", "cmd-["), "malakt::BrowserBack"),
+                (os("alt-right", "cmd-]"), "malakt::BrowserForward"),
+                (os("ctrl-j", "cmd-shift-j"), "malakt::ShowDownloads"),
+            ] {
+                assert_eq!(bound(cx, BROWSER, key).as_deref(), Some(action), "{key}");
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn shell_keys_switch_tabs(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            bind(cx);
+            assert_eq!(
+                bound(cx, SHELL, "ctrl-tab").as_deref(),
+                Some("malakt::NextTab")
+            );
+            assert_eq!(
+                bound(cx, SHELL, "ctrl-shift-tab").as_deref(),
+                Some("malakt::PreviousTab")
+            );
+            assert_eq!(
+                bound(cx, SHELL, os("ctrl-3", "cmd-3")).as_deref(),
+                Some("malakt::SelectTab")
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn terminal_keys_open_and_close_terminals(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            bind(cx);
+            assert_eq!(
+                bound(cx, TERMINAL, os("ctrl-shift-t", "cmd-t")).as_deref(),
+                Some("malakt::NewTerminal")
+            );
+            assert_eq!(
+                bound(cx, TERMINAL, os("ctrl-shift-w", "cmd-w")).as_deref(),
+                Some("malakt::CloseTab")
+            );
+            if !MAC {
+                assert_eq!(
+                    bound(cx, TERMINAL, "ctrl-alt-2").as_deref(),
+                    Some("malakt::SelectTab")
+                );
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn escape_closes_what_is_open_over_the_page(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            bind(cx);
+            assert_eq!(
+                bound(cx, FIND, "escape").as_deref(),
+                Some("malakt::CloseFind")
+            );
+            assert_eq!(
+                bound(cx, PRINT, "escape").as_deref(),
+                Some("malakt::ClosePrint")
+            );
+            assert_eq!(
+                bound(cx, PRINT, "enter").as_deref(),
+                Some("malakt::SubmitPrint")
+            );
+            assert_eq!(
+                bound(cx, DOWNLOADS, "escape").as_deref(),
+                Some("malakt::CloseDownloads")
+            );
+        });
+    }
+
+    #[test]
+    fn the_help_lists_name_each_key_once() {
+        for help in [browser_help(), terminal_help()] {
+            let mut what: Vec<&str> = help.iter().map(|(_, what)| *what).collect();
+            let all = what.len();
+            what.sort();
+            what.dedup();
+            assert_eq!(what.len(), all);
+            assert!(help.iter().all(|(key, _)| !key.is_empty()));
+        }
+        assert!(browser_help().contains(&(os("Ctrl+F", "⌘F"), "ページ内を検索")));
+        assert!(terminal_help().contains(&(os("Ctrl+Shift+C", "⌘C"), "コピー")));
     }
 }
