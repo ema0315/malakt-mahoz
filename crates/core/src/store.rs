@@ -4646,4 +4646,90 @@ mod actor_tests {
         assert_eq!(s.workspace(&w.id).unwrap().time_basis, Some(created));
         assert!(s.set_workspace_time_basis("ない", None).is_err());
     }
+
+    #[test]
+    fn recent_titles_come_per_workspace_newest_first() {
+        let mut s = Store::open_in_memory().unwrap();
+        let a = s.create_workspace(None, "q7xk2mvp").unwrap();
+        let b = s.create_workspace(None, "w3n8c5rd").unwrap();
+        for (ws, title) in [
+            (&a.id, "その権威は"),
+            (&a.id, "国民に由来し"),
+            (&a.id, "その権力は"),
+            (&b.id, "国民の代表者が"),
+        ] {
+            s.create_task(Some(ws), &draft(title)).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        s.create_task(None, &draft("これを行使し")).unwrap();
+        let recent = s.recent_titles_by_workspace(2).unwrap();
+        assert_eq!(recent.len(), 2);
+        assert_eq!(recent[&a.id], ["その権力は", "国民に由来し"]);
+        assert_eq!(recent[&b.id], ["国民の代表者が"]);
+    }
+
+    #[test]
+    fn comments_written_since_a_time_and_the_latest_written_time() {
+        let mut s = Store::open_in_memory().unwrap();
+        assert_eq!(s.latest_comment_written().unwrap(), 0);
+        let task = s.create_task(None, &draft("その福利は")).unwrap();
+        let first = s
+            .add_comment(&task.id, None, "国民がこれを享受する")
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let second = s.add_comment(&task.id, None, "人類普遍の原理").unwrap();
+        assert_eq!(s.latest_comment_written().unwrap(), second.created_at);
+        let ids = |list: Vec<Comment>| list.into_iter().map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(s.comments_written_since(0).unwrap()),
+            [first.id.clone(), second.id.clone()]
+        );
+        assert_eq!(
+            ids(s.comments_written_since(second.created_at).unwrap()),
+            [second.id]
+        );
+    }
+
+    #[test]
+    fn comments_brought_in_by_an_import_are_marked() {
+        let mut from = Store::open_in_memory().unwrap();
+        let task = from.create_task(None, &draft("その福利は")).unwrap();
+        let comment = from.add_comment(&task.id, None, "人類普遍の原理").unwrap();
+        let mut to = Store::open_in_memory().unwrap();
+        assert_eq!(to.comments_imported(&[]).unwrap(), None);
+        to.merge(&from.dump().unwrap(), &mut |hash| from.blob(hash))
+            .unwrap();
+        let later = to
+            .add_comment(&task.id, None, "国民がこれを享受する")
+            .unwrap();
+        let (token, imported) = to
+            .comments_imported(&[comment.id.clone(), later.id])
+            .unwrap()
+            .unwrap();
+        assert!(!token.is_empty());
+        assert_eq!(imported, [comment.id]);
+    }
+
+    #[test]
+    fn a_file_store_knows_its_path_and_a_memory_store_has_none() {
+        assert_eq!(Store::open_in_memory().unwrap().file_path(), None);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q7xk2mvp.sqlite3");
+        let s = Store::open(&path).unwrap();
+        assert_eq!(
+            s.file_path().unwrap().canonicalize().unwrap(),
+            path.canonicalize().unwrap()
+        );
+    }
+
+    #[test]
+    fn changes_go_up_when_a_task_is_written_and_the_task_version_when_the_tasks_are_read_again() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.all_tasks().unwrap();
+        let (changes, version) = (s.total_changes(), s.tasks_version());
+        s.create_task(None, &draft("その権威は")).unwrap();
+        assert!(s.total_changes() > changes);
+        s.all_tasks().unwrap();
+        assert!(s.tasks_version() > version);
+    }
 }

@@ -776,4 +776,15 @@ mod tests {
         assert_eq!(data.icons.len(), 1);
         assert_eq!(data.icons[0].0, icon);
     }
+
+    #[test]
+    fn an_exported_file_is_known_as_an_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let export = dir.path().join("q7xk2mvp.zip");
+        export_to_path(&Store::open_in_memory().unwrap(), &export).unwrap();
+        assert!(is_export(&export));
+        let other = dir.path().join("w3n8c5rd.txt");
+        std::fs::write(&other, "z4hb9tqe").unwrap();
+        assert!(!is_export(&other));
+    }
 }

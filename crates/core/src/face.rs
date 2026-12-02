@@ -245,4 +245,40 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn every_face_has_a_label_and_reads_back_by_name() {
+        let faces = [
+            Face::Ring,
+            Face::Jacket,
+            Face::Analog,
+            Face::Dots,
+            Face::Segments,
+            Face::Flip,
+            Face::Roman,
+            Face::Kanji,
+            Face::Minimal,
+            Face::Hourglass,
+            Face::Tomato,
+        ];
+        for face in faces {
+            assert_eq!(Face::parse(face.as_str()), Some(face));
+        }
+        assert_eq!(
+            faces.map(Face::label),
+            [
+                "輪",
+                "ジャケット",
+                "アナログ時計",
+                "ドット",
+                "セグメント",
+                "フリップ",
+                "ローマ数字",
+                "漢数字",
+                "ミニマル",
+                "砂時計",
+                "トマト"
+            ]
+        );
+    }
 }

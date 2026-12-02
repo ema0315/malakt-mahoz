@@ -380,4 +380,20 @@ mod tests {
         let choices = month_choices(d("2026-11-28"), (2040, 3));
         assert_eq!(choices.last(), Some(&(2040, 12)));
     }
+
+    #[test]
+    fn month_title_and_the_holidays_of_a_month() {
+        assert_eq!(month_title(2026, 11), "2026年11月");
+        let november: Vec<(String, &str)> = month_holidays(2026, 11)
+            .into_iter()
+            .map(|(d, n)| (ymd(d), n))
+            .collect();
+        assert_eq!(
+            november,
+            [
+                ("2026-11-03".to_owned(), "文化の日"),
+                ("2026-11-23".to_owned(), "勤労感謝の日")
+            ]
+        );
+    }
 }
