@@ -464,3 +464,20 @@ fn a_task_moved_to_another_workspace_is_deleted_and_one_task_can_be_read_alone()
     assert!(!fake(&mut server).tasks.contains_key(&a));
     assert!(fake(&mut server).tasks.contains_key(&b));
 }
+
+#[test]
+fn a_cancel_here_picks_the_cancelled_status_in_clickup() {
+    let mut f = Fake::new();
+    let a = f.add("国政は", json!({}));
+    let mut server = bridge(f);
+    let mut app = app();
+    app.sync(&mut server);
+    app.task("国政は").1.status = "CANCELLED".into();
+    let out = app.sync(&mut server);
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(
+        fake(&mut server).tasks[&a]["status"]["status"],
+        json!("cancelled")
+    );
+    assert_eq!(app.task("国政は").1.status, "CANCELLED");
+}
