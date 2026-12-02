@@ -2077,7 +2077,7 @@ impl AiPane {
 
     fn open_task(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let op = crate::MainOp::OpenTask(id.to_owned());
-        crate::in_main(self.main.as_ref(), op, window, cx);
+        crate::open_in_place(op, window, cx);
     }
 
     fn run_title(run_kind: ai::RunKind, tasks: &[(String, SharedString)]) -> String {
@@ -3228,7 +3228,7 @@ impl AiPane {
                             self.md_text(ix, reply, false, cx),
                         )
                         .style(crate::render::md_style())
-                        .markdown_extensions(crate::task_chip::extensions(self.main.clone()))
+                        .markdown_extensions(crate::task_chip::extensions())
                         .on_link_click(crate::browser::on_link),
                     )
                     .test_support()
@@ -3266,7 +3266,7 @@ impl AiPane {
                 self.md_text(ix, &result.reply, false, cx),
             )
             .style(crate::render::md_style())
-            .markdown_extensions(crate::task_chip::extensions(self.main.clone()))
+            .markdown_extensions(crate::task_chip::extensions())
             .on_link_click(crate::browser::on_link)
             .into_any_element(),
         };
@@ -3490,7 +3490,7 @@ impl AiPane {
                                 self.md_text(ix, reply, false, cx),
                             )
                             .style(crate::render::md_style())
-                            .markdown_extensions(crate::task_chip::extensions(self.main.clone()))
+                            .markdown_extensions(crate::task_chip::extensions())
                             .on_link_click(crate::browser::on_link),
                         )
                         .test_support(),
@@ -3556,7 +3556,6 @@ impl AiPane {
             .text_sm()
             .child(icon)
             .child(div().min_w_0().truncate().child(r.name.clone()));
-        let main = self.main.clone();
         let (kind, id, name, session) = (
             r.kind,
             r.id.clone(),
@@ -3583,7 +3582,7 @@ impl AiPane {
                     RefKind::Workspace => crate::MainOp::OpenWorkspace(id.clone()),
                     RefKind::Comment => crate::MainOp::OpenComment(id.clone()),
                 };
-                crate::in_main(main.as_ref(), op, window, cx);
+                crate::open_in_place(op, window, cx);
             })
             .test_support()
             .into_any_element()
@@ -3882,7 +3881,7 @@ impl AiPane {
                                 self.md_text(ix, text, false, cx),
                             )
                             .style(crate::render::md_style())
-                            .markdown_extensions(crate::task_chip::extensions(self.main.clone()))
+                            .markdown_extensions(crate::task_chip::extensions())
                             .on_link_click(crate::browser::on_link),
                         )
                         .test_support()
@@ -4079,7 +4078,6 @@ impl AiPane {
                 .truncate()
                 .child(job.title.clone());
             let title = {
-                let main = self.main.clone();
                 let exists = store.task(&job.task).is_ok();
                 let (id, name, session) = (
                     job.task.clone(),
@@ -4098,12 +4096,7 @@ impl AiPane {
                                 session.update(cx, |s, cx| s.ref_gone(RefKind::Task, &name, cx));
                             return;
                         }
-                        crate::in_main(
-                            main.as_ref(),
-                            crate::MainOp::OpenTask(id.clone()),
-                            window,
-                            cx,
-                        );
+                        crate::open_in_place(crate::MainOp::OpenTask(id.clone()), window, cx);
                     })
                     .test_support()
                     .into_any_element()
@@ -4577,7 +4570,7 @@ impl AiPane {
                             &self.stream_text,
                         ))
                         .style(crate::render::md_style())
-                        .markdown_extensions(crate::task_chip::extensions(self.main.clone()))
+                        .markdown_extensions(crate::task_chip::extensions())
                         .on_link_click(crate::browser::on_link),
                     )
                     .test_support(),

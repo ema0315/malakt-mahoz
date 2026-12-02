@@ -2123,6 +2123,42 @@ fn deletes_a_chat_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_deletes_a_chat_here, deletes_a_chat_here);
 
+fn opens_a_task_chip_in_the_main_window(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let (main, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let task = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let draft = TaskDraft {
+                title: "吾輩は".into(),
+                ..Default::default()
+            };
+            let task = db.store.create_task(None, &draft).unwrap();
+            cx.notify();
+            task.id
+        })
+    });
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.say_back(&format!("[猫である](malakt-mahoz://task/{task})"));
+    say_here(cx, &here, "名前は");
+    wait_here(cx, &here, "まだ無い");
+    assert!(found_here(cx, &here, ("task-chip", 0usize)), "{spot:?}");
+    click_here(cx, &here, ("task-chip", 0usize));
+    for _ in 0..4 {
+        here.cx(cx).run_until_parked();
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        cx.update(|cx| view.read(cx).panel.clone()),
+        Some(task),
+        "{spot:?}"
+    );
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(main), "{spot:?}");
+}
+every_place!(
+    every_place_opens_a_task_chip_in_the_main_window,
+    opens_a_task_chip_in_the_main_window
+);
+
 type Painted = (
     Bounds<gpui_kit::Pixels>,
     gpui_kit::Background,

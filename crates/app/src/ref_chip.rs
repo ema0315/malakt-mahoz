@@ -9,14 +9,13 @@ use gpui_kit::component::text::{
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
     div, px, App, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, WeakEntity, Window,
+    Styled, Window,
 };
 use malakt_ai::github;
 use malakt_core::issueref::{self, Kind, Ref};
 
 use crate::feel;
 use crate::render::app_icon;
-use crate::state::MainView;
 
 const NAME: &str = "ref-chip";
 
@@ -255,9 +254,7 @@ enum Target {
     Web(String),
 }
 
-pub(crate) struct RefChip {
-    pub main: Option<WeakEntity<MainView>>,
-}
+pub(crate) struct RefChip;
 
 impl MarkdownPlugin for RefChip {
     fn name(&self) -> &str {
@@ -325,16 +322,11 @@ impl MarkdownPlugin for RefChip {
             });
         let element = match target {
             Target::Task(id) => {
-                let (id, main) = (id.clone(), self.main.clone());
+                let id = id.clone();
                 chip.cursor_pointer()
                     .hover(move |s| s.border_color(primary))
                     .on_click(move |_, window, cx| {
-                        crate::in_main(
-                            main.as_ref(),
-                            crate::MainOp::OpenTask(id.clone()),
-                            window,
-                            cx,
-                        );
+                        crate::open_in_place(crate::MainOp::OpenTask(id.clone()), window, cx);
                     })
             }
             Target::Web(url) => {

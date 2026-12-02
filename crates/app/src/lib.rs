@@ -228,6 +228,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     far_drag::init(cx);
     ai_tools::init(cx);
     serve_shell_panes(cx);
+    serve_open_in_place(cx);
     ipc::watch_windows(cx);
     reminders::init(cx);
     caldav::init(cx);
@@ -515,16 +516,7 @@ impl MainOp {
     }
 }
 
-pub(crate) fn in_main(
-    main: Option<&WeakEntity<MainView>>,
-    op: MainOp,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if let Some(main) = main.and_then(|main| main.upgrade()) {
-        main.update(cx, |main, cx| op.run(main, window, cx));
-        return;
-    }
+fn in_main(op: MainOp, window: &mut Window, cx: &mut App) {
     let here = window
         .root::<gpui_kit::base::Root>()
         .flatten()
@@ -534,6 +526,128 @@ pub(crate) fn in_main(
         return;
     }
     in_recent_task_window(&op, cx);
+}
+
+const OPEN_IN_PLACE: &str = "main.open_in_place";
+
+pub(crate) fn open_in_place(op: MainOp, window: &mut Window, cx: &mut App) {
+    if matches!(op, MainOp::ViewAttachment(_)) {
+        return in_main(op, window, cx);
+    }
+    if run_in_place(&op, Some(window), cx) {
+        return;
+    }
+    if ipc::is_child(cx) {
+        ipc::allow_foreground();
+        match serde_json::to_value(&op) {
+            Ok(body) => {
+                if ipc::send_note(Some(0), OPEN_IN_PLACE, body, cx) {
+                    return;
+                }
+                eprintln!("メインのウィンドウに、開く画面を渡せませんでした");
+            }
+            Err(error) => {
+                eprintln!("開く画面を、メインのウィンドウへ送る形にできませんでした: {error}")
+            }
+        }
+    }
+    in_main(op, window, cx);
+}
+
+fn serve_open_in_place(cx: &mut App) {
+    ipc::on_note(
+        OPEN_IN_PLACE,
+        |body, _, cx| match serde_json::from_value::<MainOp>(body) {
+            Ok(op) => {
+                if !run_in_place(&op, None, cx) {
+                    in_recent_task_window(&op, cx);
+                }
+            }
+            Err(error) => {
+                eprintln!("別のウィンドウから届いた、開く画面を読めませんでした: {error}")
+            }
+        },
+        cx,
+    );
+}
+
+fn run_in_place(op: &MainOp, current: Option<&mut Window>, cx: &mut App) -> bool {
+    let Some((handle, root, pane)) = place_for(op, current.as_deref(), cx) else {
+        return false;
+    };
+    let show = |window: &mut Window, cx: &mut App| {
+        root.update(cx, |root, cx| {
+            root.focus_pane(pane, cx);
+            match root.children.get(&pane).cloned() {
+                Some(child) => child.update(cx, |child, cx| op.run(child, window, cx)),
+                None => op.run(root, window, cx),
+            }
+        });
+        window.activate_window();
+    };
+    match current {
+        Some(window) if window.window_handle() == handle => {
+            show(window, cx);
+            true
+        }
+        _ => handle.update(cx, |_, window, cx| show(window, cx)).is_ok(),
+    }
+}
+
+fn place_for(
+    op: &MainOp,
+    current: Option<&Window>,
+    cx: &App,
+) -> Option<(
+    AnyWindowHandle,
+    Entity<MainView>,
+    malakt_core::panes::PaneId,
+)> {
+    let root_of = |handle: AnyWindowHandle| -> Option<Entity<MainView>> {
+        let root = match current.filter(|window| window.window_handle() == handle) {
+            Some(window) => window.root::<gpui_kit::base::Root>().flatten()?,
+            None => handle.downcast::<gpui_kit::base::Root>()?.entity(cx).ok()?,
+        };
+        let main = root.read(cx).view().clone().downcast::<MainView>().ok()?;
+        main.read(cx).hosted.is_none().then_some(main)
+    };
+    if let Some(task) = op.task(cx) {
+        for handle in recent_windows(cx) {
+            let Some(root) = root_of(handle) else {
+                continue;
+            };
+            let view = root.read(cx);
+            let showing = view.task_panes(cx).into_iter().find(|pane| {
+                let panel = match view.children.get(pane) {
+                    Some(child) => child.read(cx).panel.as_deref(),
+                    None => view.panel.as_deref(),
+                };
+                panel == Some(task.as_str())
+            });
+            if let Some(pane) = showing {
+                return Some((handle, root, pane));
+            }
+        }
+    }
+    let handle = session::main_window(cx)?;
+    let root = root_of(handle)?;
+    let pane = root.read(cx).task_panes(cx).into_iter().next()?;
+    Some((handle, root, pane))
+}
+
+impl MainOp {
+    fn task(&self, cx: &App) -> Option<String> {
+        match self {
+            MainOp::OpenTask(id) => Some(id.clone()),
+            MainOp::OpenComment(id) => db::shared(cx)
+                .read(cx)
+                .store
+                .comment(id)
+                .ok()
+                .map(|comment| comment.task_id),
+            MainOp::ViewAttachment(_) | MainOp::OpenWorkspace(_) => None,
+        }
+    }
 }
 
 impl MainOp {

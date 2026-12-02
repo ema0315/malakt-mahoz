@@ -2256,14 +2256,14 @@ fn link_pressed(
     if let Some(id) = malakt_core::attachmentlink::id_of(url) {
         if matches!(button, MouseButton::Left | MouseButton::Middle) {
             let op = crate::MainOp::ViewAttachment(id.to_owned());
-            crate::in_main(None, op, window, cx);
+            crate::open_in_place(op, window, cx);
         }
         return;
     }
     if let Some(id) = malakt_core::commentlink::id_of(url) {
         if matches!(button, MouseButton::Left | MouseButton::Middle) {
             let op = crate::MainOp::OpenComment(id.to_owned());
-            crate::in_main(None, op, window, cx);
+            crate::open_in_place(op, window, cx);
         }
         return;
     }

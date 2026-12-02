@@ -774,6 +774,32 @@ impl MainView {
         cx.notify();
     }
 
+    pub(crate) fn task_panes(&self, cx: &App) -> Vec<PaneId> {
+        let focus = self.layout.focus();
+        let mut panes: Vec<PaneId> = self
+            .layout
+            .panes()
+            .into_iter()
+            .filter(|id| match self.children.get(id) {
+                Some(child) => {
+                    let child = child.read(cx);
+                    child.bot_pane.is_none() && child.chats_pane.is_none()
+                }
+                None => {
+                    !self.own_is_chat(*id) && self.bot_pane.is_none() && self.chats_pane.is_none()
+                }
+            })
+            .collect();
+        panes.sort_by_key(|id| {
+            let detail_only = match self.children.get(id) {
+                Some(child) => child.read(cx).task_pane,
+                None => self.task_pane,
+            };
+            (detail_only, *id != focus)
+        });
+        panes
+    }
+
     pub fn pane_is_term(&self, id: PaneId, cx: &App) -> bool {
         let pane = match self.children.get(&id) {
             Some(child) => child.read(cx).bot_pane.clone(),
