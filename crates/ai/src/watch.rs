@@ -201,8 +201,8 @@ pub fn read(link: &Link, outputs: &[String]) -> Result<Snapshot, String> {
             let path = text(c, "path");
             let line = c
                 .get("line")
-                .or_else(|| c.get("original_line"))
-                .and_then(Value::as_u64);
+                .and_then(Value::as_u64)
+                .or_else(|| c.get("original_line").and_then(Value::as_u64));
             let place = match line {
                 Some(line) => format!("{path}:{line}"),
                 None => path,
@@ -499,6 +499,18 @@ mod tests {
             ]
         );
         assert_eq!(snap.mark().at, "2026-11-25T03:00:00Z");
+    }
+
+    #[test]
+    fn an_outdated_code_comment_shows_its_original_line() {
+        let inline = json!([
+            {"user": {"login": "w3nd8rqa"}, "body": "諸国民との協和", "created_at": "2026-11-25T01:00:30Z",
+             "path": "src/k4tz.rs", "line": null, "original_line": 27},
+        ])
+        .to_string();
+        let snap = read(&pull(), &[pull_json(), inline]).unwrap();
+        let comment = snap.events.iter().find(|e| e.who == "w3nd8rqa").unwrap();
+        assert_eq!(comment.what, "コードへのコメント（src/k4tz.rs:27）");
     }
 
     #[test]
