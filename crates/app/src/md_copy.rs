@@ -1,9 +1,15 @@
+use std::time::Duration;
+
+use gpui_kit::base::text::CodeBlock;
 use gpui_kit::base::{input::Copy, Root, RootPlugin, TextSelection};
 use gpui_kit::component::text::{SelectionFormat, TextView};
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
-    div, AnyElement, App, ClipboardItem, Context, ElementId, Empty, InteractiveElement,
+    div, px, AnyElement, App, ClipboardItem, Context, ElementId, Empty, Entity, InteractiveElement,
     IntoElement, ParentElement, Render, SharedString, Styled, Window,
 };
+
+const COPIED_FOR: Duration = Duration::from_millis(1200);
 
 pub(crate) fn markdown(id: impl Into<ElementId>, text: impl Into<SharedString>) -> TextView {
     copies_source(TextView::markdown(id, text))
@@ -12,6 +18,58 @@ pub(crate) fn markdown(id: impl Into<ElementId>, text: impl Into<SharedString>) 
 pub(crate) fn copies_source(view: TextView) -> TextView {
     view.selectable(true)
         .selection_format(SelectionFormat::Source)
+        .code_block_actions(code_actions)
+}
+
+fn code_actions(block: &CodeBlock, window: &mut Window, cx: &mut App) -> AnyElement {
+    let copied = window.use_keyed_state("code-copied", cx, |_, _| false);
+    let shown = *copied.read(cx);
+    let code = block.code();
+    let lang = block.lang().filter(|lang| !lang.is_empty());
+    let theme = cx.theme();
+    let (muted, sans) = (theme.muted_foreground, theme.font_family.clone());
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .children(lang.map(|lang| {
+            div()
+                .pl_2()
+                .font_family(sans)
+                .text_xs()
+                .text_color(muted)
+                .child(lang)
+        }))
+        .child(crate::feel::gloss(
+            crate::ai_view::icon_button(
+                "code-copy",
+                if shown { "check" } else { "copy" },
+                "コピー",
+            )
+            .size(px(24.))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                copy_code(code.clone(), copied.clone(), cx);
+            }),
+        ))
+        .into_any_element()
+}
+
+fn copy_code(code: SharedString, copied: Entity<bool>, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
+    copied.update(cx, |shown, cx| {
+        *shown = true;
+        cx.notify();
+    });
+    let copied = copied.downgrade();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(COPIED_FOR).await;
+        let _ = copied.update(cx, |shown, cx| {
+            *shown = false;
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 pub(crate) fn selected(window: &mut Window, cx: &mut App) -> String {
