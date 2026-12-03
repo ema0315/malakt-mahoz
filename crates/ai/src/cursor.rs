@@ -855,6 +855,30 @@ pub fn cli_result(stdout: &str) -> Option<Value> {
     })
 }
 
+pub fn cli_failure(code: Option<i32>, output: &str) -> String {
+    if output.contains("Workspace Trust Required") || output.contains("Failed to trust workspace") {
+        return "Cursor の CLI が作業フォルダーを信頼済みにできませんでした".into();
+    }
+    if output.contains("Authentication required") {
+        return "Cursor の CLI のログインが通りませんでした。「設定」の Cursor の API キーを確かめてください"
+            .into();
+    }
+    if let Some(rest) = output.split("Cannot use this model: ").nth(1) {
+        let model = rest
+            .split(". Available models")
+            .next()
+            .unwrap_or(rest)
+            .trim();
+        return format!(
+            "Cursor ではモデル {model} を使えません。「設定」の「モデル」で選び直してください"
+        );
+    }
+    format!(
+        "Cursor の CLI が失敗しました（終了コード {}）。\n{output}",
+        code.map_or("なし".to_owned(), |c| c.to_string())
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1029,5 +1053,25 @@ mod tests {
         );
         assert_eq!(cli_result(&stream).unwrap()["type"], "result");
         assert_eq!(cli_result("吾輩は猫である。\n"), None);
+    }
+
+    #[test]
+    fn known_cli_failures_are_told_in_japanese() {
+        let trust = "⚠ Workspace Trust Required\n  Cursor Agent can execute code and access files in this directory.";
+        assert_eq!(
+            cli_failure(Some(1), trust),
+            "Cursor の CLI が作業フォルダーを信頼済みにできませんでした"
+        );
+        let login = "Authentication required. Please run 'agent login' first, or set CURSOR_API_KEY environment variable.";
+        assert!(cli_failure(Some(1), login).contains("API キー"));
+        let model = "Cannot use this model: q7xk2mvp. Available models: y9fz3wqd, k3vn8rtc";
+        assert_eq!(
+            cli_failure(Some(1), model),
+            "Cursor ではモデル q7xk2mvp を使えません。「設定」の「モデル」で選び直してください"
+        );
+        assert_eq!(
+            cli_failure(Some(2), "吾輩は猫である。"),
+            "Cursor の CLI が失敗しました（終了コード 2）。\n吾輩は猫である。"
+        );
     }
 }
