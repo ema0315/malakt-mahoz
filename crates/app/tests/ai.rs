@@ -5255,12 +5255,15 @@ fn a_new_request_while_thinking_runs_in_parallel(cx: &mut TestAppContext) {
         2
     );
     assert!(cx.update(|cx| ai::shared(cx).read(cx).waiting_at(ix, cx).is_none()));
-    let (mut link, mut chip) = (0, 0);
+    let (mut link, mut chip, mut thinking, mut last) = (0, 0, 0, 0);
     ui(cx, window, |window, _| {
         link = window.find_all(("ai-sent-parallel", ix)).len();
         chip = window.find_all(("ai-thread-chip", ix)).len();
+        thinking = window.find_all(("ai-thread-busy", ix)).len();
+        last = window.find_all(("ai-thread-last", ix)).len();
     });
     assert_eq!((link, chip), (0, 1), "種族であったそうだこの書生という");
+    assert_eq!((thinking, last), (0, 1));
     assert_eq!(asked.matches("吾輩は猫であ？").count(), 1, "{asked}");
     assert!(read(cx, |s| s
         .chats

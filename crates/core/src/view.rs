@@ -854,6 +854,10 @@ pub fn format_chat_time(at_ms: i64, now_ms: i64) -> String {
     }
 }
 
+pub fn thread_replies_label(replies: usize) -> String {
+    format!("{replies} 件の返信")
+}
+
 pub fn chat_time_break(prev_ms: Option<i64>, at_ms: i64) -> bool {
     use chrono::TimeZone;
     const GAP_MS: i64 = 30 * 60 * 1000;
@@ -923,6 +927,12 @@ mod tests {
             format_chat_time(at(2025, 12, 31, 9, 0), now),
             "2025/12/31 9:00"
         );
+    }
+
+    #[test]
+    fn thread_lines_say_the_reply_count() {
+        assert_eq!(thread_replies_label(6), "6 件の返信");
+        assert_eq!(thread_replies_label(1), "1 件の返信");
     }
 
     #[test]
