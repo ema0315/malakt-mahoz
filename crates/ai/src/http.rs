@@ -226,11 +226,87 @@ impl Assembled {
     }
 }
 
+#[derive(Default)]
+struct ChatAssembled {
+    started: bool,
+    content: String,
+    calls: Vec<Value>,
+    finish: Value,
+    usage: Value,
+}
+
+impl ChatAssembled {
+    fn chunk(&mut self, event: &Value, on_text: &dyn Fn(&str)) {
+        if !self.started {
+            self.started = true;
+            on_text("");
+        }
+        if let Some(usage) = event.get("usage").filter(|u| u.is_object()) {
+            self.usage = usage.clone();
+        }
+        let Some(choice) = event.get("choices").and_then(|c| c.get(0)) else {
+            return;
+        };
+        if let Some(finish) = choice.get("finish_reason").filter(|f| !f.is_null()) {
+            self.finish = finish.clone();
+        }
+        let delta = choice.get("delta").unwrap_or(&Value::Null);
+        if let Some(text) = delta.get("content").and_then(Value::as_str) {
+            if !text.is_empty() {
+                on_text(text);
+                self.content.push_str(text);
+            }
+        }
+        for call in delta
+            .get("tool_calls")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let index = call
+                .get("index")
+                .and_then(Value::as_u64)
+                .and_then(|i| usize::try_from(i).ok())
+                .unwrap_or(self.calls.len());
+            while self.calls.len() <= index {
+                self.calls
+                    .push(json!({"type": "function", "function": {"name": "", "arguments": ""}}));
+            }
+            let slot = &mut self.calls[index];
+            if let Some(id) = call.get("id").and_then(Value::as_str) {
+                slot["id"] = id.into();
+            }
+            let function = call.get("function").unwrap_or(&Value::Null);
+            for key in ["name", "arguments"] {
+                Assembled::append(&mut slot["function"], key, function.get(key));
+            }
+        }
+    }
+
+    fn finish(&mut self) -> Value {
+        let mut message =
+            json!({"role": "assistant", "content": std::mem::take(&mut self.content)});
+        if !self.calls.is_empty() {
+            message["tool_calls"] = Value::Array(std::mem::take(&mut self.calls));
+        }
+        let mut response =
+            json!({"choices": [{"message": message, "finish_reason": self.finish.take()}]});
+        if self.usage.is_object() {
+            response["usage"] = self.usage.take();
+        }
+        response
+    }
+}
+
 fn read_events(reader: impl std::io::BufRead, on_text: &dyn Fn(&str)) -> Result<Value, String> {
     let mut data = String::new();
     let mut assembled = Assembled::default();
+    let mut chat = ChatAssembled::default();
     let mut items: Vec<Value> = Vec::new();
     let mut handle = |data: &str| -> Option<Result<Value, String>> {
+        if data == "[DONE]" {
+            return chat.started.then(|| Ok(chat.finish()));
+        }
         let event: Value = match serde_json::from_str(data) {
             Ok(event) => event,
             Err(_) => {
@@ -240,6 +316,18 @@ fn read_events(reader: impl std::io::BufRead, on_text: &dyn Fn(&str)) -> Result<
             }
         };
         let kind = event.get("type").and_then(Value::as_str);
+        if kind.is_none() && event.get("choices").is_some() {
+            chat.chunk(&event, on_text);
+            return None;
+        }
+        if kind.is_none() && event.get("error").is_some() {
+            return Some(Err(format!(
+                "サーバーが返事の途中でエラーを返しました。{}",
+                error_message(&event).unwrap_or_default()
+            )
+            .trim_end()
+            .to_owned()));
+        }
         if let Some(kind) =
             kind.filter(|k| k.starts_with("message_") || k.starts_with("content_block_"))
         {
@@ -301,7 +389,7 @@ fn read_events(reader: impl std::io::BufRead, on_text: &dyn Fn(&str)) -> Result<
     for line in reader.lines() {
         let line = line.map_err(|e| format!("返事を読めませんでした: {e}"))?;
         if line.is_empty() {
-            if !data.is_empty() && data != "[DONE]" {
+            if !data.is_empty() {
                 if let Some(done) = handle(&data) {
                     return done;
                 }
@@ -314,10 +402,13 @@ fn read_events(reader: impl std::io::BufRead, on_text: &dyn Fn(&str)) -> Result<
             data.push_str(rest.strip_prefix(' ').unwrap_or(rest));
         }
     }
-    if !data.is_empty() && data != "[DONE]" {
+    if !data.is_empty() {
         if let Some(done) = handle(&data) {
             return done;
         }
+    }
+    if chat.started && !chat.finish.is_null() {
+        return Ok(chat.finish());
     }
     Err("返事が途中で切れました。もう一度送ってください。".into())
 }
@@ -682,6 +773,53 @@ mod tests {
         server.join().unwrap();
         assert_eq!(*parts.lock().unwrap(), ["うの", "てい"]);
         assert_eq!(reply["output"][0]["type"], "message");
+    }
+
+    #[test]
+    fn a_chat_completions_stream_shows_text_and_assembles_tool_calls() {
+        let chunk = |delta: Value, finish: Value| {
+            json!({"id": "q7xk2mvp", "object": "chat.completion.chunk",
+                   "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+        };
+        let stream = format!(
+            "{}data: [DONE]\n\n",
+            [
+                chunk(json!({"role": "assistant", "content": ""}), Value::Null),
+                chunk(json!({"content": "吾輩は"}), Value::Null),
+                chunk(json!({"content": "猫である。"}), Value::Null),
+                chunk(
+                    json!({"tool_calls": [{"index": 0, "id": "y9fz3wqd", "type": "function",
+                                           "function": {"name": "get_task", "arguments": "{\"id\":"}}]}),
+                    Value::Null
+                ),
+                chunk(
+                    json!({"tool_calls": [{"index": 0, "function": {"arguments": "\"1\"}"}}]}),
+                    Value::Null
+                ),
+                chunk(json!({}), json!("tool_calls")),
+            ]
+            .iter()
+            .map(|e| format!("data: {e}\n\n"))
+            .collect::<String>()
+        );
+        let parts = std::sync::Mutex::new(Vec::new());
+        let response = read_events(stream.as_bytes(), &|text| {
+            parts.lock().unwrap().push(text.to_owned())
+        })
+        .unwrap();
+        assert_eq!(*parts.lock().unwrap(), ["", "吾輩は", "猫である。"]);
+        assert_eq!(
+            response,
+            json!({"choices": [{"finish_reason": "tool_calls", "message": {
+                "role": "assistant",
+                "content": "吾輩は猫である。",
+                "tool_calls": [{"id": "y9fz3wqd", "type": "function",
+                                "function": {"name": "get_task", "arguments": "{\"id\":\"1\"}"}}],
+            }}]})
+        );
+        let reply = crate::wire::parse(crate::wire::Wire::Chat, &response).unwrap();
+        assert_eq!(reply.text, "吾輩は猫である。");
+        assert_eq!(reply.calls[0].args, json!({"id": "1"}));
     }
 
     #[test]

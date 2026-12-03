@@ -11065,7 +11065,10 @@ impl Session {
         request.fallbacks = endpoint.fallbacks;
         request.prefix_ttl = endpoint.prefix_ttl;
         request.plan = endpoint.plan;
-        let body = wire::body(endpoint.wire, &request);
+        let mut body = wire::body(endpoint.wire, &request);
+        if endpoint.wire == Wire::Chat && provider != Provider::OpenAi {
+            body["stream"] = true.into();
+        }
         let wire = endpoint.wire;
         let sent = Self::post(
             this,
