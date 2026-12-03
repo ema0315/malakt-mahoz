@@ -11810,7 +11810,23 @@ impl MainView {
             .when_some(self.error.clone(), |d, error| {
                 d.child(div().text_sm().text_color(theme.danger).child(error))
             })
+            .child(unlock_on_mouse_down())
     }
+}
+
+fn unlock_on_mouse_down() -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        |_, _, window, _| {
+            window.on_mouse_event(|_: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    crate::unlock_where_touched(window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 impl MainView {

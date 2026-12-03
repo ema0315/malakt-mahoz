@@ -228,6 +228,8 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     db::init(store, cx);
     app_look::init(cx);
     db::watch_keys(cx);
+    cx.intercept_keystrokes(|_, window, cx| unlock_where_touched(window, cx))
+        .detach();
     autoscroll::init(cx);
     plugins::init(cx);
     passkey::init(cx);
@@ -360,17 +362,23 @@ fn open_behind(state: session::WindowState, cx: &mut App) -> Result<()> {
     open_window_behind(state, cx).map(|_| ())
 }
 
-pub fn front_main_and_unlock(window: AnyWindowHandle, view: Entity<MainView>, cx: &mut App) {
-    session::when_main_front(
-        move |cx| {
-            if let Err(error) = window.update(cx, |_, window, cx| {
-                view.update(cx, |view, cx| view.request_unlock(window, cx))
-            }) {
-                eprintln!("ロックを解除する画面を出せませんでした: {error}");
-            }
-        },
-        cx,
-    );
+pub fn front_main(cx: &mut App) {
+    session::when_main_front(|_| {}, cx);
+}
+
+pub fn unlock_where_touched(window: &mut Window, cx: &mut App) {
+    let db = db::shared(cx);
+    if db.read(cx).unlocked || db.read(cx).verifying {
+        return;
+    }
+    let Some(view) = window
+        .root::<gpui_kit::base::Root>()
+        .flatten()
+        .and_then(|root| root.read(cx).view().clone().downcast::<MainView>().ok())
+    else {
+        return;
+    };
+    view.update(cx, |view, cx| view.request_unlock(window, cx));
 }
 
 pub fn open_main_window(cx: &mut App) -> Result<(AnyWindowHandle, Entity<MainView>)> {
