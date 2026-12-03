@@ -5033,6 +5033,16 @@ impl MainView {
         let line = crate::theme::strong_border(cx);
         let preview = self.previewing.contains(&which);
         let wide = self.shown_wide() == Some(which);
+        let tab_line = if !preview && self.compose_focus == Some(which) {
+            theme.ring
+        } else {
+            line
+        };
+        let body_fill = if preview {
+            theme.background
+        } else {
+            theme.input_background()
+        };
         let key = match which {
             Compose::Description => "desc",
             Compose::Comment => "comment",
@@ -5054,12 +5064,13 @@ impl MainView {
                 .font_weight(FontWeight::BOLD)
                 .cursor_pointer()
                 .when(active, |d| {
-                    d.border_color(line)
-                        .bg(theme.background)
+                    d.border_color(tab_line)
+                        .bg(body_fill)
                         .text_color(theme.foreground)
                 })
                 .when(!active, |d| {
-                    d.border_color(transparent_black())
+                    d.mb_0()
+                        .border_color(transparent_black())
                         .text_color(theme.muted_foreground)
                         .lit(theme.secondary_hover, cx)
                 })
@@ -5072,8 +5083,6 @@ impl MainView {
         let tabs = row()
             .items_end()
             .gap_1()
-            .border_b_1()
-            .border_color(line)
             .child(tab("write", "書く", !preview, cx))
             .child(tab("preview", "プレビュー", preview, cx))
             .child(
@@ -5164,6 +5173,7 @@ impl MainView {
                 .when(wide, |d| d.flex_1().min_h_0())
                 .child(
                     Textarea::new(input)
+                        .rounded_tl(px(0.))
                         .when(wide, |t| t.h(relative(1.)))
                         .border_color(line)
                         .on_paste(self.paste_files_into(which, cx)),
@@ -5239,8 +5249,14 @@ impl MainView {
             .rounded(feel::md())
             .when(wide, |d| d.flex_1().min_h_0())
             .drops_files_into(which, cx)
-            .child(tabs)
-            .child(body)
+            .child(
+                div()
+                    .flex()
+                    .flex_col_reverse()
+                    .when(wide, |d| d.flex_1().min_h_0())
+                    .child(body)
+                    .child(tabs),
+            )
             .children(grip)
             .child(attach)
     }
@@ -12380,6 +12396,13 @@ impl Render for MainView {
             self.caldav_settings.update(cx, |s, cx| s.end_adding(cx));
         }
         self.tick_dialog_motion(window, cx);
+        self.compose_focus = [Compose::Description, Compose::Comment, Compose::Status]
+            .into_iter()
+            .find(|which| {
+                self.compose_input(*which)
+                    .focus_handle(cx)
+                    .is_focused(window)
+            });
         self.viewport_width = window.viewport_size().width;
         if self.embedded {
             return self.render_embedded(window, cx);

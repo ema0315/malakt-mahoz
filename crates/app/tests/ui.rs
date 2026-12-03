@@ -13859,6 +13859,22 @@ fn grows_widens_and_resizes_the_comment_box_here(cx: &mut TestAppContext, spot: 
     open_detail_here(cx, &here, &task.id);
     reveal_composer_here(cx, &here);
     let empty = compose_height_here(cx, &here);
+    let (line, ring) = cx.update(|cx| {
+        use gpui_kit::component::ActiveTheme as _;
+        (malakt_mahoz::theme::strong_border(cx), cx.theme().ring)
+    });
+    let tab_is = |cx: &mut TestAppContext, color: gpui_kit::Hsla| {
+        let found = border_here(cx, &here, "comment-write");
+        !found.is_empty()
+            && found.iter().all(|c| {
+                (c.h - color.h).abs() < 0.002
+                    && (c.s - color.s).abs() < 0.002
+                    && (c.l - color.l).abs() < 0.002
+            })
+    };
+    assert!(tab_is(cx, line), "{spot:?}");
+    click_task_here(cx, &here, "comment-body");
+    assert!(tab_is(cx, ring), "{spot:?}");
 
     write_comment_here(cx, &here, &neko_lines(12));
     reveal_composer_here(cx, &here);
