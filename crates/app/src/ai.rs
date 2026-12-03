@@ -10748,7 +10748,21 @@ impl Session {
                     }
                     _ => None,
                 };
+                let resumed = match &output {
+                    Ok(output) if call.name == crate::term::bot::TOOL => {
+                        crate::term::bot::resume_of(output)
+                    }
+                    _ => None,
+                };
                 this.update(cx, |s, cx| {
+                    if let Some(run) = resumed {
+                        let shown = s.items.iter().any(|item| {
+                            matches!(item, Item::Agent(have) | Item::AgentTalk { run: have, .. } if have.id == run.id)
+                        });
+                        if !shown {
+                            s.items.push(Item::Agent(run));
+                        }
+                    }
                     if let Some(Item::Tool {
                         state: slot,
                         summary,
