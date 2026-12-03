@@ -582,6 +582,7 @@ pub struct MainView {
     pub tree: Vec<TreeRow>,
     pub open_counts: HashMap<Id, u32>,
     pub repeating: HashSet<Id>,
+    pub read_only_tasks: HashSet<Id>,
     pub synced_workspaces: HashMap<Id, String>,
     pub people: Vec<Person>,
     pub self_id: Option<Id>,
@@ -1298,6 +1299,7 @@ impl MainView {
             tree: Vec::new(),
             open_counts: HashMap::new(),
             repeating: HashSet::new(),
+            read_only_tasks: HashSet::new(),
             synced_workspaces: HashMap::new(),
             people: Vec::new(),
             self_id: None,
@@ -1629,6 +1631,7 @@ impl MainView {
         self.tree = build_tree(&self.workspaces, &self.collapsed);
         self.open_counts = store.listed_open_counts()?;
         self.repeating = store.repeating_task_ids()?;
+        self.read_only_tasks = store.read_only_task_ids()?;
         self.synced_workspaces = store.sync_labels_of_workspaces()?;
         self.people = store.people()?;
         self.self_id = self.people.iter().find(|p| p.is_self).map(|p| p.id.clone());
