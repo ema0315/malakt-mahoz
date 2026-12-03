@@ -94,6 +94,7 @@ pub struct Tab {
     pub agent: Option<malakt_ai::agent::Cli>,
     pub resume: Option<malakt_core::AgentRun>,
     pub agent_dir: Option<String>,
+    pub agent_cd: Option<String>,
     pub terminal: Arc<Terminal>,
     pub paths: malakt_term::PathStyle,
     pub profile: Profile,
@@ -121,6 +122,7 @@ impl Tab {
             agent: None,
             resume: None,
             agent_dir: None,
+            agent_cd: None,
             terminal,
             paths: malakt_term::PathStyle::Posix,
             profile,
@@ -679,7 +681,11 @@ impl Terms {
             options.cols = cols;
             options.rows = rows;
         }
-        let mut wslenv: Vec<String> = Vec::new();
+        let mut wslenv: Vec<String> = options
+            .env
+            .iter()
+            .map(|(name, _)| format!("{name}/u"))
+            .collect();
         for (name, value) in crate::mcp::shell_env() {
             if name == crate::profiles::ENV {
                 wslenv.push(name.clone());
@@ -735,6 +741,7 @@ impl Terms {
             agent: None,
             resume: None,
             agent_dir: None,
+            agent_cd: None,
             terminal,
             paths: found.path_style(cfg!(windows)),
             profile: found.clone(),

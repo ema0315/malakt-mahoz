@@ -3,6 +3,7 @@ pub mod drop;
 pub mod env_path;
 pub mod keys;
 pub mod links;
+pub mod place;
 pub mod profile;
 mod replica;
 mod settle;
@@ -194,9 +195,13 @@ impl Options {
         let cwd = profile::start_dir(cwd.as_deref());
         Self {
             program: profile.program.clone(),
-            args: profile.command_args(cwd.is_some()),
+            args: profile
+                .command_args(cwd.is_some())
+                .into_iter()
+                .chain(place::prompt_args(profile))
+                .collect(),
             cwd,
-            env: Vec::new(),
+            env: place::prompt_env(profile, |name| std::env::var(name).ok()),
             cols: 80,
             rows: 24,
         }
@@ -227,6 +232,7 @@ struct Shared {
     taps: Arc<settle::Taps>,
     size: Mutex<WindowSize>,
     pid: Option<u32>,
+    place: Arc<Mutex<Option<String>>>,
     exited: AtomicBool,
     typed: AtomicBool,
     on_event: Box<dyn Fn(Event) + Send + Sync>,
@@ -381,9 +387,21 @@ impl Terminal {
         #[cfg(not(unix))]
         let pid = None;
         let taps = Arc::new(settle::Taps::default());
+        let place = Arc::new(Mutex::new(None));
+        taps.add(u64::MAX, {
+            let (place, seen) = (place.clone(), Mutex::new(place::Reported::default()));
+            Box::new(move |feed| {
+                if let Feed::Bytes(bytes) = feed {
+                    if let Some(dir) = seen.lock().unwrap().feed(bytes) {
+                        *place.lock().unwrap() = Some(dir);
+                    }
+                }
+            })
+        });
         let shared = Arc::new(Shared {
             sender: Mutex::new(None),
             pid,
+            place,
             remote: None,
             taps: taps.clone(),
             size: Mutex::new(size),
@@ -425,6 +443,7 @@ impl Terminal {
         let shared = Arc::new(Shared {
             sender: Mutex::new(None),
             pid: None,
+            place: Default::default(),
             remote: Some(Box::new(out)),
             taps: Default::default(),
             size: Mutex::new(window_size(cols, rows, (8, 16))),
@@ -530,12 +549,15 @@ impl Terminal {
         }
     }
 
-    pub fn dir(&self) -> Option<PathBuf> {
-        let pid = self.shared.pid?;
+    pub fn own_dir(&self) -> Option<PathBuf> {
         if self.exited() {
             return None;
         }
-        dir_of(pid)
+        self.shared.pid.and_then(dir_of)
+    }
+
+    pub fn reported_dir(&self) -> Option<String> {
+        self.shared.place.lock().unwrap().clone()
     }
 
     pub fn exited(&self) -> bool {

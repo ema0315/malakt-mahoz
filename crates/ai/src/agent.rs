@@ -258,6 +258,43 @@ pub fn session_hint(cli: Cli, text: &str) -> Option<String> {
     })
 }
 
+pub fn cd_before(command: &str) -> Option<String> {
+    let line = command.trim();
+    let start = ["&&", ";"]
+        .iter()
+        .filter_map(|mark| line.rfind(mark))
+        .max()?;
+    line[..start]
+        .replace("&&", ";")
+        .split(';')
+        .rev()
+        .find_map(|part| {
+            let part = part.trim();
+            let rest = ["cd ", "Set-Location ", "sl ", "chdir "]
+                .iter()
+                .find_map(|word| part.strip_prefix(word))?;
+            let rest = rest.trim();
+            let rest = rest.strip_prefix("/d ").unwrap_or(rest).trim();
+            let path = rest.trim_matches(['"', '\'']);
+            (!path.is_empty()).then(|| path.to_owned())
+        })
+}
+
+pub fn joined_dir(base: &str, moved: &str) -> String {
+    let b = moved.as_bytes();
+    let rooted = moved.starts_with(['/', '\\', '~'])
+        || (b.len() > 1 && b[0].is_ascii_alphabetic() && b[1] == b':');
+    if rooted || base.is_empty() {
+        return moved.to_owned();
+    }
+    let slash = if base.contains('\\') && !base.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
+    format!("{}{slash}{moved}", base.trim_end_matches(['/', '\\']))
+}
+
 pub fn launch(shell: &Shell, command: &str) -> Option<Launch> {
     let line = command.trim();
     if line.contains('\n') {
@@ -1200,6 +1237,24 @@ mod tests {
         ] {
             assert_eq!(launch(&bash(), line), None, "{line}");
         }
+    }
+
+    #[test]
+    fn the_folder_a_launch_line_moves_to_is_joined_to_the_reported_one() {
+        assert_eq!(cd_before("claude"), None);
+        assert_eq!(cd_before("cd w8rn && claude").as_deref(), Some("w8rn"));
+        assert_eq!(
+            cd_before("cd /d \"C:\\q7xk 2mvp\" && codex").as_deref(),
+            Some("C:\\q7xk 2mvp")
+        );
+        assert_eq!(
+            cd_before("Set-Location h3nd; agent").as_deref(),
+            Some("h3nd")
+        );
+        assert_eq!(joined_dir("C:\\q7xk", "w8rn"), "C:\\q7xk\\w8rn");
+        assert_eq!(joined_dir("/home/q7xk/", "w8rn"), "/home/q7xk/w8rn");
+        assert_eq!(joined_dir("C:\\q7xk", "D:\\h3nd"), "D:\\h3nd");
+        assert_eq!(joined_dir("/home/q7xk", "/srv/h3nd"), "/srv/h3nd");
     }
 
     #[test]
