@@ -569,6 +569,13 @@ fn nothing_is_sent_without_a_key(cx: &mut TestAppContext) {
     });
 
     say(cx, window, &pane, "吾輩はここで始");
+    ui(cx, window, |window, _| {
+        let send = window.find("ai-send");
+        assert_eq!(send.disabled(), Some(true));
+        assert_eq!(send.description(), Some(ai::UNSENT_NO_KEY));
+    });
+    assert!(read(cx, |s| s.items.is_empty()));
+    ui(cx, window, |window, cx| window.press("enter", cx));
     let items = read(cx, |s| s.items.clone());
     assert_eq!(items[0], Item::User("吾輩はここで始".into()));
     assert!(matches!(&items[1], Item::Error(e) if e.contains("API キーが設定されていません")));
