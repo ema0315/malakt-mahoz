@@ -18300,7 +18300,7 @@ fn the_side_menu_and_the_rail_scroll_inside_their_floating_card(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-fn the_main_window_comes_to_the_front_at_launch_and_then_asks_to_unlock(
+fn the_main_window_comes_to_the_front_at_launch_and_the_touched_window_asks_to_unlock(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
 ) {
@@ -18319,7 +18319,7 @@ fn the_main_window_comes_to_the_front_at_launch_and_then_asks_to_unlock(
 
     b.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
     let asked = passkey(b, Ok(()));
-    let (main, view) = b.update(|cx| malakt_mahoz::open_saved_windows(cx).unwrap());
+    let (main, _view) = b.update(|cx| malakt_mahoz::open_saved_windows(cx).unwrap());
     b.run_until_parked();
     let windows = b.update(|cx| cx.windows());
     assert_eq!(windows.len(), 2);
@@ -18327,14 +18327,58 @@ fn the_main_window_comes_to_the_front_at_launch_and_then_asks_to_unlock(
     b.update_window(other, |_, window, _| window.activate_window())
         .unwrap();
     assert_eq!(b.update(|cx| cx.active_window()), Some(other));
+
+    b.update(malakt_mahoz::front_main);
+    b.run_until_parked();
+    assert_eq!(b.update(|cx| cx.active_window()), Some(main));
     assert!(asked.lock().unwrap().is_empty());
     assert!(!unlocked(b));
 
-    b.update(|cx| malakt_mahoz::front_main_and_unlock(main, view, cx));
+    b.simulate_keystrokes(other, "a");
     b.run_until_parked();
-    assert_eq!(b.update(|cx| cx.active_window()), Some(main));
     assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
     assert!(unlocked(b));
+}
+
+#[gpui_kit::test]
+fn a_click_or_a_key_in_a_locked_window_asks_for_the_passkey_in_that_window(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (first, first_view) = open(cx, wide());
+    let (second, second_view) = open(cx, wide());
+    enable_lock(cx);
+    cx.update(db::lock_now);
+    cx.run_until_parked();
+    let asked = passkey(cx, Err(Failure::Denied));
+    let error = |cx: &mut TestAppContext, view: &Entity<MainView>| {
+        cx.update(|cx| view.read(cx).error.clone().map(|e| e.to_string()))
+    };
+
+    ui(cx, second, |_, _| {});
+    {
+        let mut v = gpui_kit::VisualTestContext::from_window(second, cx);
+        let at = Point::new(px(40.), px(200.));
+        v.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        v.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        v.run_until_parked();
+    }
+    assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
+    assert_eq!(
+        error(cx, &second_view).as_deref(),
+        Some("パスキーで確認できませんでした")
+    );
+    assert_eq!(error(cx, &first_view), None);
+    assert!(!unlocked(cx));
+
+    let asked = passkey(cx, Ok(()));
+    cx.simulate_keystrokes(first, "a");
+    cx.run_until_parked();
+    assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
+    assert!(unlocked(cx));
+    cx.simulate_keystrokes(first, "a");
+    cx.run_until_parked();
+    assert_eq!(asked.lock().unwrap().len(), 1);
 }
 
 #[gpui_kit::test]
@@ -18349,10 +18393,10 @@ fn a_window_restored_in_another_process_opens_behind_the_main_window(
     start_pair(a, b, &path);
     a.update(child::serve);
     let asked = passkey(a, Ok(()));
-    let (main, view) = a.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (main, _view) = a.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     let proc = b.update(|cx| ipc::here(cx));
     a.update(|cx| session::wait_behind(proc, cx));
-    a.update(|cx| malakt_mahoz::front_main_and_unlock(main, view, cx));
+    a.update(malakt_mahoz::front_main);
     pump(a, b);
     assert!(asked.lock().unwrap().is_empty());
     assert_eq!(a.update(|cx| cx.active_window()), None);
@@ -18368,8 +18412,8 @@ fn a_window_restored_in_another_process_opens_behind_the_main_window(
     assert_eq!(b.update(|cx| cx.windows()).len(), 1);
     assert_eq!(b.update(|cx| cx.active_window()), None);
     assert_eq!(a.update(|cx| cx.active_window()), Some(main));
-    assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
-    assert!(unlocked(a) && unlocked(b));
+    assert!(asked.lock().unwrap().is_empty());
+    assert!(!unlocked(a) && !unlocked(b));
     let saved = a.update(|cx| session::saved(cx));
     assert_eq!(saved.len(), 2);
     assert_eq!(saved[1].q, "k3vq9mzt");
