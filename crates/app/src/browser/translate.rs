@@ -1,9 +1,30 @@
 pub const TRANSLATE_LABEL: &str = "ページを翻訳";
 pub const ORIGINAL_LABEL: &str = "原文に戻す";
 
-const ENTRY: &str = "https://translate.google.com/translate";
-const PROXY_SUFFIX: &str = ".translate.goog";
 const TARGET: &str = "ja";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Service {
+    pub entry: &'static str,
+    pub proxy_suffix: &'static str,
+}
+
+pub const GOOGLE: Service = Service {
+    entry: "https://translate.google.com/translate",
+    proxy_suffix: ".translate.goog",
+};
+
+thread_local! {
+    static SERVICE: std::cell::Cell<Service> = const { std::cell::Cell::new(GOOGLE) };
+}
+
+pub fn use_service(service: Service) {
+    SERVICE.set(service);
+}
+
+fn service() -> Service {
+    SERVICE.get()
+}
 
 pub fn label(url: &str) -> &'static str {
     if original(url).is_some() {
@@ -27,14 +48,18 @@ pub fn translated(url: &str) -> Option<String> {
         return None;
     }
     Some(format!(
-        "{ENTRY}?sl=auto&tl={TARGET}&hl={TARGET}&u={}",
+        "{}?sl=auto&tl={TARGET}&hl={TARGET}&u={}",
+        service().entry,
         encode(url)
     ))
 }
 
 pub fn original(url: &str) -> Option<String> {
     let url = url.trim();
-    if let Some(query) = strip_prefix_ignore_case(url, ENTRY).and_then(|r| r.strip_prefix('?')) {
+    let service = service();
+    if let Some(query) =
+        strip_prefix_ignore_case(url, service.entry).and_then(|r| r.strip_prefix('?'))
+    {
         let query = query.split('#').next().unwrap_or(query);
         return query
             .split('&')
@@ -46,7 +71,7 @@ pub fn original(url: &str) -> Option<String> {
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (host, tail) = rest.split_at(end);
     let host = host.to_ascii_lowercase();
-    let prefix = host.strip_suffix(PROXY_SUFFIX)?;
+    let prefix = host.strip_suffix(service.proxy_suffix)?;
     let (before_fragment, fragment) = match tail.find('#') {
         Some(at) => tail.split_at(at),
         None => (tail, ""),
@@ -161,16 +186,26 @@ fn decode(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{label, original, toggled, translated, ORIGINAL_LABEL, TRANSLATE_LABEL};
+    use super::{
+        label, original, toggled, translated, use_service, Service, ORIGINAL_LABEL, TRANSLATE_LABEL,
+    };
 
     const PAGE: &str = "https://q7xk2mvp-ij8n.example/a/b?k=v#top";
 
+    fn fake_service() {
+        use_service(Service {
+            entry: "https://w4tz9k.example/translate",
+            proxy_suffix: ".w4tz9k.example",
+        });
+    }
+
     #[test]
     fn translating_a_page_opens_it_through_the_translation_site() {
+        fake_service();
         assert_eq!(
             translated(PAGE).as_deref(),
             Some(
-                "https://translate.google.com/translate?sl=auto&tl=ja&hl=ja&u=https%3A%2F%2Fq7xk2mvp-ij8n.example%2Fa%2Fb%3Fk%3Dv%23top"
+                "https://w4tz9k.example/translate?sl=auto&tl=ja&hl=ja&u=https%3A%2F%2Fq7xk2mvp-ij8n.example%2Fa%2Fb%3Fk%3Dv%23top"
             )
         );
         assert_eq!(label(PAGE), TRANSLATE_LABEL);
@@ -178,6 +213,7 @@ mod tests {
 
     #[test]
     fn a_page_on_the_way_to_the_translation_returns_to_the_page() {
+        fake_service();
         let on_the_way = translated(PAGE).unwrap();
         assert_eq!(original(&on_the_way).as_deref(), Some(PAGE));
         assert_eq!(toggled(&on_the_way).as_deref(), Some(PAGE));
@@ -186,7 +222,8 @@ mod tests {
 
     #[test]
     fn a_translated_page_returns_to_the_page_it_shows() {
-        let shown = "https://q7xk2mvp--ij8n-example.translate.goog/a/b?k=v&_x_tr_sl=auto&_x_tr_tl=ja&_x_tr_hl=ja#top";
+        fake_service();
+        let shown = "https://q7xk2mvp--ij8n-example.w4tz9k.example/a/b?k=v&_x_tr_sl=auto&_x_tr_tl=ja&_x_tr_hl=ja#top";
         assert_eq!(original(shown).as_deref(), Some(PAGE));
         assert_eq!(toggled(shown).as_deref(), Some(PAGE));
         assert_eq!(translated(shown), None);
@@ -195,8 +232,9 @@ mod tests {
 
     #[test]
     fn a_translated_page_keeps_the_host_prefix_and_the_plain_scheme() {
+        fake_service();
         let shown =
-            "https://ij8n-example.translate.goog/?_x_tr_hp=q7xk2mvp-&_x_tr_sch=http&_x_tr_sl=auto";
+            "https://ij8n-example.w4tz9k.example/?_x_tr_hp=q7xk2mvp-&_x_tr_sch=http&_x_tr_sl=auto";
         assert_eq!(
             original(shown).as_deref(),
             Some("http://q7xk2mvp.ij8n.example/")
@@ -205,6 +243,7 @@ mod tests {
 
     #[test]
     fn a_page_that_is_not_on_the_web_has_nothing_to_translate() {
+        fake_service();
         assert_eq!(toggled("about:blank"), None);
         assert_eq!(toggled("file:///q7xk2mvp.html"), None);
     }

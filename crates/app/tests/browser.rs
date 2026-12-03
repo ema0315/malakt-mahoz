@@ -3735,9 +3735,13 @@ fn last_load(fake: &Fake) -> Option<String> {
 fn a_page_is_translated_from_its_menus_here(cx: &mut TestAppContext, spot: ShellSpot) {
     const PAGE: &str = "https://ij8nrifm.example/a";
     const ON_THE_WAY: &str =
-        "https://translate.google.com/translate?sl=auto&tl=ja&hl=ja&u=https%3A%2F%2Fij8nrifm.example%2Fa";
+        "https://w4tz9k.example/translate?sl=auto&tl=ja&hl=ja&u=https%3A%2F%2Fij8nrifm.example%2Fa";
     const SHOWN: &str =
-        "https://ij8nrifm-example.translate.goog/a?_x_tr_sl=auto&_x_tr_tl=ja&_x_tr_hl=ja";
+        "https://ij8nrifm-example.w4tz9k.example/a?_x_tr_sl=auto&_x_tr_tl=ja&_x_tr_hl=ja";
+    browser::translate::use_service(browser::translate::Service {
+        entry: "https://w4tz9k.example/translate",
+        proxy_suffix: ".w4tz9k.example",
+    });
     let world = start_for(cx, spot);
     let here = shell_place(cx, spot);
     let (window, mut on) = (here.window, here.app);

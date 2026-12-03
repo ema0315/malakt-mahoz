@@ -24,7 +24,7 @@ use crate::shadow::{Elevate, Elevation};
 use crate::term::{self, Terms};
 
 pub(crate) mod remote;
-pub(crate) mod translate;
+pub mod translate;
 
 const POPUP_ECHO: Duration = Duration::from_secs(1);
 const PRESS_WINDOW: Duration = Duration::from_secs(1);
