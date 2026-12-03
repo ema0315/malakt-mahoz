@@ -812,6 +812,10 @@ fn serve_shell_panes(cx: &mut App) {
     );
 }
 
+pub(crate) fn shell_pane_in(pane: ipc::ViewRef, window: AnyWindowHandle, cx: &mut App) -> bool {
+    pane.proc == ipc::here(cx) && shell_pane_window(pane.entity, cx) == Some(window)
+}
+
 fn shell_pane_window(entity: u64, cx: &mut App) -> Option<AnyWindowHandle> {
     cx.windows().into_iter().find(|handle| {
         handle
