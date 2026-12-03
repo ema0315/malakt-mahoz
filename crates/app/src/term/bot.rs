@@ -208,7 +208,26 @@ pub fn show(tab: Option<u64>, window: &mut Window, cx: &mut App) {
     crate::ai_tools::reveal_shell(window, cx);
 }
 
-pub fn ai_note(cx: &App) -> Option<String> {
+pub fn open_in(session: &str, cx: &App) -> Option<u64> {
+    let terms = cx.try_global::<super::SharedTerms>()?.0.read(cx);
+    terms
+        .tabs
+        .iter()
+        .find(|tab| tab.exit.is_none() && tab.resume.as_ref().is_some_and(|run| run.id == session))
+        .map(|tab| tab.id)
+}
+
+fn busy_text(session: &str, tab: u64) -> String {
+    format!(
+        "会話 {session} は、ターミナル {tab} で開いています。同じ会話は 2 か所で開けません。ターミナル {tab} に send で頼んでください"
+    )
+}
+
+pub fn busy(session: &str, cx: &App) -> Option<String> {
+    open_in(session, cx).map(|tab| busy_text(session, tab))
+}
+
+pub fn ai_note(runs: &[malakt_core::AgentRun], cx: &App) -> Option<String> {
     let terms = cx.try_global::<super::SharedTerms>()?.0.read(cx);
     let rows: Vec<String> = terms
         .tabs
@@ -216,12 +235,32 @@ pub fn ai_note(cx: &App) -> Option<String> {
         .filter(|tab| tab.bot.is_some() || tab.lent)
         .map(|tab| format!("{}「{}」", tab.id, tab.label()))
         .collect();
-    (!rows.is_empty()).then(|| {
-        format!(
+    let mut seen = std::collections::HashSet::new();
+    let talks: Vec<String> = runs
+        .iter()
+        .filter(|run| seen.insert(run.id.as_str()))
+        .map(|run| {
+            let state = match open_in(&run.id, cx) {
+                Some(tab) => format!("ターミナル {tab} で開いている"),
+                None => "閉じている".to_owned(),
+            };
+            format!("{} の {}（{}、{state}）", run.cli, run.id, run.dir)
+        })
+        .collect();
+    let mut lines = Vec::new();
+    if !rows.is_empty() {
+        lines.push(format!(
             "{TOOL} で使えるターミナル（id と名前）: {}",
             rows.join("、")
-        )
-    })
+        ));
+    }
+    if !talks.is_empty() {
+        lines.push(format!(
+            "この会話で使ったエージェントの CLI の会話（CLI、会話の ID、フォルダー、状態）: {}",
+            talks.join("、")
+        ));
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 fn tab_json(tab: &Tab) -> Value {
@@ -451,13 +490,109 @@ async fn report(
     Ok(out.to_string())
 }
 
-pub async fn run(args: &Value, bot: &str, cx: &mut AsyncApp) -> Result<String, String> {
+fn asked_session(line: &str) -> Option<String> {
+    let shell = malakt_ai::shell::Shell::Unix {
+        program: "sh".into(),
+    };
+    let launch = malakt_ai::agent::launch(&shell, line)?;
+    line.contains(launch.session.as_deref()?)
+        .then_some(launch.session)
+        .flatten()
+}
+
+fn free(line: &str, tab: Option<u64>, cx: &mut AsyncApp) -> Result<(), String> {
+    let Some(session) = asked_session(line) else {
+        return Ok(());
+    };
+    match cx.update(|cx| open_in(&session, cx)) {
+        Some(open) if Some(open) != tab => Err(busy_text(&session, open)),
+        _ => Ok(()),
+    }
+}
+
+async fn resume(
+    args: &Value,
+    session: &str,
+    bot: &str,
+    runs: &[malakt_core::AgentRun],
+    cx: &mut AsyncApp,
+) -> Result<String, String> {
+    if let Some(id) = cx.update(|cx| open_in(session, cx)) {
+        let terminal = find(id, cx)?;
+        let text = report(id, &terminal, args, (0., IDLE), cx).await?;
+        let mut out: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        out["already_open"] = json!(true);
+        return Ok(out.to_string());
+    }
+    let Some(run) = runs.iter().find(|run| run.id == session) else {
+        return Err(format!(
+            "会話 {session} が、このチャットにありません。メッセージの補足にある会話の ID を渡してください"
+        ));
+    };
+    let Some(cli) = malakt_ai::agent::Cli::from_key(&run.cli) else {
+        return Err(format!("エージェントの CLI が分かりません: {}", run.cli));
+    };
+    let dir = std::path::PathBuf::from(&run.dir);
+    if !dir.is_dir() {
+        return Err(format!("フォルダー {} が見つかりません", dir.display()));
+    }
+    let program = cx.update(|cx| crate::ai::shared(cx).read(cx).agent_program.clone());
+    let program = program.unwrap_or_else(|| cli.program().to_owned());
+    let terms = cx.update(|cx| super::shared(cx));
+    let (id, line) = terms.update(cx, |terms, cx| {
+        if terms.profiles.is_none() {
+            terms.profiles = Some(malakt_term::profile::detect());
+        }
+        let known = terms.profiles().iter().any(|p| p.id == run.shell);
+        let name = text_arg(args, "name").or(Some(cli.label()));
+        let id = terms.open_for_bot(
+            bot,
+            name,
+            known.then_some(run.shell.as_str()),
+            Some(dir),
+            cx,
+        )?;
+        let tab = terms
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == id)
+            .ok_or("ターミナルを開けませんでした")?;
+        tab.agent = Some(cli);
+        tab.resume = Some(run.clone());
+        let shell = malakt_ai::shell::Shell::of_profile(&tab.profile);
+        let line =
+            malakt_ai::agent::resume_line(&shell, cli, &program, &run.id, run.inner.as_deref());
+        Ok::<_, String>((id, line))
+    })?;
+    let terminal = find(id, cx)?;
+    for _ in 0..ticks(PROMPT_WAIT) {
+        if terminal.exited() || !terminal.tail(1).is_empty() {
+            break;
+        }
+        cx.background_executor().timer(STEP).await;
+    }
+    terminal.input(&format!("{line}\r"));
+    report(id, &terminal, args, (WAIT, IDLE), cx).await
+}
+
+pub async fn run(
+    args: &Value,
+    bot: &str,
+    runs: &[malakt_core::AgentRun],
+    cx: &mut AsyncApp,
+) -> Result<String, String> {
     let terms = cx.update(|cx| super::shared(cx));
     match action(args) {
         "list" => Ok(terms.read_with(cx, |terms, _| {
             json!({"terminals": terms.tabs.iter().map(tab_json).collect::<Vec<_>>()}).to_string()
         })),
         "open" => {
+            if let Some(session) = text_arg(args, "resume") {
+                return resume(args, session, bot, runs, cx).await;
+            }
+            if let Some(command) = text_arg(args, "command") {
+                free(command, None, cx)?;
+            }
             let shell = text_arg(args, "shell");
             let dir = match text_arg(args, "dir") {
                 Some(text) => {
@@ -509,6 +644,7 @@ pub async fn run(args: &Value, bot: &str, cx: &mut AsyncApp) -> Result<String, S
                 return Err(format!("ターミナル {id} のシェルは終わっています"));
             }
             if let Some(text) = text {
+                free(text, Some(id), cx)?;
                 let enter = args.get("enter").and_then(Value::as_bool) != Some(false);
                 if text.contains('\n') {
                     terminal.paste(text);

@@ -9725,6 +9725,21 @@ impl Session {
         Self::run_command(this, spec, cx).await
     }
 
+    pub fn agent_runs(&self) -> Vec<AgentRun> {
+        self.items
+            .iter()
+            .flat_map(|item| match item {
+                Item::Agent(run) | Item::AgentTalk { run, .. } => vec![run.clone()],
+                Item::Agents(batch) => batch
+                    .jobs
+                    .iter()
+                    .filter_map(|job| job.run.clone())
+                    .collect(),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
     fn comment_with_run(&self, name: &str, args: &Value) -> Result<Option<Value>, String> {
         let id = args
             .get("session_id")
@@ -9770,7 +9785,12 @@ impl Session {
             return Err("prompt が必要です".into());
         };
         let (session, resume) = match text("session_id") {
-            Some(id) if agent::is_session(id) => (Some(id.to_owned()), true),
+            Some(id) if agent::is_session(id) => {
+                if let Some(busy) = crate::term::bot::busy(id, cx) {
+                    return Err(busy);
+                }
+                (Some(id.to_owned()), true)
+            }
             Some(id) => return Err(format!("session_id が会話の ID の形ではありません: {id}")),
             None => (cli.names_session().then(agent::new_session), false),
         };
@@ -11448,7 +11468,8 @@ impl Session {
                 Ok(bot) => bot,
                 Err(e) => return failed(e),
             };
-            let result = crate::term::bot::run(&call.args, &bot, cx).await;
+            let runs = this.read_with(cx, |s, _| s.agent_runs()).map_err(gone)?;
+            let result = crate::term::bot::run(&call.args, &bot, &runs, cx).await;
             return Ok(result.map_err(ToolError::Failed));
         }
         if name == crate::browser::READ_TOOL {
