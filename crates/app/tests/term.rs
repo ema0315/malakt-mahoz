@@ -1300,29 +1300,23 @@ every_shell_place!(
     a_shell_works_here
 );
 
-fn the_tab_strip_grips_only_a_shell_window(cx: &mut TestAppContext, spot: ShellSpot) {
+fn the_tab_strip_grips_the_window(cx: &mut TestAppContext, spot: ShellSpot) {
     let (window, mut on) = shell_place(cx, spot);
     let cx = &mut on;
     ui(cx, window, |window, cx| window.click("term-new", cx));
-    let own_window = matches!(spot, ShellSpot::Window | ShellSpot::Child);
     let mut empty = None;
     ui(cx, window, |window, _| {
         let area = window.find("term-tab-area").bounds();
         let tabs = window.find("term-tabs").bounds();
         let tab = window.find(("term-tab", 1usize)).bounds();
+        let grip = window.find("term-strip-grip").bounds();
         assert!(tab.right() <= tabs.right());
-        empty = Some(point(area.right() - px(8.), area.center().y));
-        let Some(grip) = window.try_find("term-strip-grip") else {
-            assert!(!own_window);
-            return;
-        };
-        assert!(own_window);
-        let grip = grip.bounds();
         assert!(grip.left() >= tabs.right());
         assert_eq!(grip.right(), area.right());
         assert_eq!(grip.size.height, area.size.height);
-        assert!(grip.size.width > area.size.width / 2.);
+        assert!(grip.size.width > px(0.));
         assert!(grip.size.height > tab.size.height);
+        empty = Some(point(area.right() - px(8.), area.center().y));
     });
     let at = empty.unwrap();
     let mut v = VisualTestContext::from_window(window, cx);
@@ -1330,7 +1324,7 @@ fn the_tab_strip_grips_only_a_shell_window(cx: &mut TestAppContext, spot: ShellS
     v.update(|window, cx| window.render_frame(cx));
     assert_eq!(
         cx.window_control_under_mouse(window),
-        own_window.then_some(WindowControlArea::Drag)
+        Some(WindowControlArea::Drag)
     );
     let mut v = VisualTestContext::from_window(window, cx);
     v.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
@@ -1345,7 +1339,7 @@ fn the_tab_strip_grips_only_a_shell_window(cx: &mut TestAppContext, spot: ShellS
         Modifiers::default(),
     );
     v.run_until_parked();
-    assert_eq!(cx.window_moves_started(window), usize::from(own_window));
+    assert_eq!(cx.window_moves_started(window), 1);
 
     let maximized = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, _| window.is_maximized())
@@ -1372,18 +1366,13 @@ fn the_tab_strip_grips_only_a_shell_window(cx: &mut TestAppContext, spot: ShellS
         v.run_until_parked();
         shown.push(maximized(cx));
     }
-    let expected = if own_window {
-        [false, true, false]
-    } else {
-        [false, false, false]
-    };
-    assert_eq!(shown, expected);
-    assert_eq!(cx.window_moves_started(window), usize::from(own_window));
+    assert_eq!(shown, [false, true, false]);
+    assert_eq!(cx.window_moves_started(window), 1);
     assert_eq!(terms(cx, |t| t.tabs.len()), 1);
 }
 every_shell_place!(
-    every_shell_place_grips_the_tab_strip_only_in_its_own_window,
-    the_tab_strip_grips_only_a_shell_window
+    every_shell_place_grips_the_window_by_the_tab_strip,
+    the_tab_strip_grips_the_window
 );
 
 fn start_child(a: &mut TestAppContext, b: &mut TestAppContext) -> AnyWindowHandle {

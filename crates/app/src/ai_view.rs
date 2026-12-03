@@ -6587,7 +6587,7 @@ impl AiPane {
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.background)
-            .child(self.render_term_tabs(detached, cx))
+            .child(self.render_term_tabs(cx))
             .when(running && on_ai, |d| {
                 d.child(feel::gloss(
                     icon_button("ai-shell-kill", "square", "強制終了（Ctrl+C）")
@@ -6959,7 +6959,7 @@ impl AiPane {
             .into_any_element()
     }
 
-    fn render_term_tabs(&self, grip: bool, cx: &mut Context<Self>) -> Div {
+    fn render_term_tabs(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let shared = term::shared(cx);
         let terms = shared.read(cx);
@@ -7193,7 +7193,7 @@ impl AiPane {
                     })
                     .children(ai_tab)
                     .child(tabs)
-                    .when(grip, |d| d.child(self.render_strip_grip(cx)))
+                    .child(self.render_strip_grip(cx))
                     .child(crate::scroll::bar_x("term-tabs", &self.tab_scroll))
                     .test_support(),
             )
