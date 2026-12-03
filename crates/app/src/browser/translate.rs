@@ -34,6 +34,10 @@ pub fn label(url: &str) -> &'static str {
     }
 }
 
+pub fn page_menu_label(url: &str) -> Option<&'static str> {
+    can_toggle(url).then(|| label(url))
+}
+
 pub fn can_toggle(url: &str) -> bool {
     toggled(url).is_some()
 }
@@ -187,7 +191,8 @@ fn decode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        label, original, toggled, translated, use_service, Service, ORIGINAL_LABEL, TRANSLATE_LABEL,
+        label, original, page_menu_label, toggled, translated, use_service, Service,
+        ORIGINAL_LABEL, TRANSLATE_LABEL,
     };
 
     const PAGE: &str = "https://q7xk2mvp-ij8n.example/a/b?k=v#top";
@@ -246,5 +251,14 @@ mod tests {
         fake_service();
         assert_eq!(toggled("about:blank"), None);
         assert_eq!(toggled("file:///q7xk2mvp.html"), None);
+    }
+
+    #[test]
+    fn the_page_menu_offers_translating_and_returning() {
+        fake_service();
+        assert_eq!(page_menu_label(PAGE), Some(TRANSLATE_LABEL));
+        let shown = "https://q7xk2mvp--ij8n-example.w4tz9k.example/a/b?k=v&_x_tr_sl=auto#top";
+        assert_eq!(page_menu_label(shown), Some(ORIGINAL_LABEL));
+        assert_eq!(page_menu_label("about:blank"), None);
     }
 }
