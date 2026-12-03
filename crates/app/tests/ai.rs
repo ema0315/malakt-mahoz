@@ -10384,19 +10384,23 @@ fn a_follow_up_reaches_the_bot_while_one_agent_runs(cx: &mut TestAppContext) {
         "run_agent",
         json!({"agent": "agy", "prompt": "それは", "dir": work}),
     ));
-    say(cx, window, &pane, "agy で");
+    say(cx, window, &pane, "吾輩は猫");
     ui(cx, window, |window, cx| window.click("ai-allow", cx));
     wait(cx, "た所でニャ", |s| s.agents_running());
 
     world.route("CONTINUE");
-    world.reply(text_reply("当時は何と。"));
-    say(cx, window, &pane, "という人");
-    wait(cx, "続きに bot 間中で一", answered("当時は何と。"));
+    world.reply(text_reply("その当時は何という考もなかった"));
+    say(cx, window, &pane, "書生という人間");
+    wait(
+        cx,
+        "続きに bot 間中で一",
+        answered("その当時は何という考もなかった"),
+    );
     assert!(read(cx, |s| s.busy
         && s.queued.is_empty()
         && s.agents_running()));
     let sent = world.sent();
-    assert_eq!(sent.len(), 2, "頼む・続き の 2 回");
+    assert_eq!(sent.len(), 2, "吾輩はここで始めて");
     let messages = sent[1].2["messages"].as_array().unwrap();
     let n = messages.len();
     assert!(
@@ -10406,12 +10410,12 @@ fn a_follow_up_reaches_the_bot_while_one_agent_runs(cx: &mut TestAppContext) {
         "{}",
         messages[n - 2]
     );
-    assert_eq!(messages[n - 1]["content"][0]["text"], "という人");
+    assert_eq!(messages[n - 1]["content"][0]["text"], "書生という人間");
 
-    world.reply(text_reply("終わりました。"));
+    world.reply(text_reply("スーと持ち上げられた"));
     std::fs::write(&gate, "").unwrap();
     wait(cx, "見たしかもあとで聞くと", |s| !s.busy);
-    assert!(read(cx, answered("終わりました。")));
+    assert!(read(cx, answered("スーと持ち上げられた")));
     let last = world.sent().last().unwrap().2["messages"].to_string();
     assert!(
         last.contains("Antigravity に頼んだ作業が終わりました。") && last.contains("ーニャー"),
@@ -10459,21 +10463,21 @@ fn a_follow_up_sent_before_allowing_reaches_the_bot_while_the_agent_runs(cx: &mu
         "run_agent",
         json!({"agent": "agy", "prompt": "それは", "dir": work}),
     ));
-    say(cx, window, &pane, "agy で");
-    wait(cx, "頼む前の確認", |s| s.pending.is_some());
+    say(cx, window, &pane, "吾輩は猫");
+    wait(cx, "どこで生れたか", |s| s.pending.is_some());
     world.route("CONTINUE");
-    world.reply(text_reply("当時は何と。"));
-    say(cx, window, &pane, "という人");
-    wait(cx, "送信待ち", |s| s.queued.len() == 1);
+    world.reply(text_reply("その当時は何という考もなかった"));
+    say(cx, window, &pane, "書生という人間");
+    wait(cx, "見当がつかぬ", |s| s.queued.len() == 1);
     ui(cx, window, |window, cx| window.click("ai-allow", cx));
     wait(cx, "続きに bot 間中で一", |s| {
-        s.items
-            .iter()
-            .any(|i| matches!(i, Item::Assistant(t) if t.as_ref() == "当時は何と。"))
+        s.items.iter().any(
+            |i| matches!(i, Item::Assistant(t) if t.as_ref() == "その当時は何という考もなかった"),
+        )
     });
     assert!(read(cx, |s| s.queued.is_empty() && s.agents_running()));
 
-    world.reply(text_reply("終わりました。"));
+    world.reply(text_reply("スーと持ち上げられた"));
     std::fs::write(&gate, "").unwrap();
     wait(cx, "見たしかもあとで聞くと", |s| !s.busy);
     let last = world.sent().last().unwrap().2["messages"].to_string();
@@ -10509,8 +10513,8 @@ fn an_agy_that_stays_open_after_its_result_is_stopped(cx: &mut TestAppContext) {
         "run_agent",
         json!({"agent": "agy", "prompt": "それは", "dir": work}),
     ));
-    world.reply(text_reply("止まりました。"));
-    say(cx, window, &pane, "agy で");
+    world.reply(text_reply("フワフワした感じがあった"));
+    say(cx, window, &pane, "吾輩は猫");
     ui(cx, window, |window, cx| window.click("ai-allow", cx));
     wait(cx, "は書生という人間", |s| !s.busy);
     assert!(!read(cx, |s| s.agents_running()));

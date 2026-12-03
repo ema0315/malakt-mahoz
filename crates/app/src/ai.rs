@@ -10070,10 +10070,8 @@ impl Session {
         cx: &mut AsyncApp,
     ) -> std::io::Result<Output> {
         let dropped = || std::io::Error::other("チャットが閉じられました");
-        let (tx, rx) = async_channel::unbounded();
-        let handle = shell::spawn(&spec, move |event| {
-            let _ = tx.send_blocking(event);
-        })?;
+        let (tx, rx) = async_channel::bounded::<Vec<shell::Event>>(1);
+        let handle = shell::spawn_paced(&spec, move |batch| tx.send_blocking(batch).is_ok())?;
         let command = format!(
             "{} {}",
             if spec.mark.is_empty() {
@@ -10096,50 +10094,62 @@ impl Session {
         let mut count = 0usize;
         let mut watching = true;
         let cut = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        while let Ok(event) = rx.recv().await {
-            let line = match event {
-                shell::Event::Stdout(line) => {
-                    output.push(&line, true);
-                    if malakt_ai::agent::turn_ended(cli, &line) {
-                        let (handle, cut) = (handle.clone(), cut.clone());
-                        std::thread::spawn(move || {
-                            let until = std::time::Instant::now() + malakt_ai::agent::TURN_GRACE;
-                            while std::time::Instant::now() < until {
-                                if handle.is_done() {
-                                    return;
+        let mut finished = false;
+        while !finished {
+            let Ok(events) = rx.recv().await else { break };
+            let mut shown: Vec<(LineKind, String)> = Vec::new();
+            for event in events {
+                let line = match event {
+                    shell::Event::Stdout(line) => {
+                        output.push(&line, true);
+                        if malakt_ai::agent::turn_ended(cli, &line) {
+                            let (handle, cut) = (handle.clone(), cut.clone());
+                            std::thread::spawn(move || {
+                                let until =
+                                    std::time::Instant::now() + malakt_ai::agent::TURN_GRACE;
+                                while std::time::Instant::now() < until {
+                                    if handle.is_done() {
+                                        return;
+                                    }
+                                    std::thread::sleep(std::time::Duration::from_millis(100));
                                 }
-                                std::thread::sleep(std::time::Duration::from_millis(100));
-                            }
-                            cut.store(true, std::sync::atomic::Ordering::SeqCst);
-                            if handle.kill().is_err() {
-                                cut.store(false, std::sync::atomic::Ordering::SeqCst);
-                            }
-                        });
+                                cut.store(true, std::sync::atomic::Ordering::SeqCst);
+                                if handle.kill().is_err() {
+                                    cut.store(false, std::sync::atomic::Ordering::SeqCst);
+                                }
+                            });
+                        }
+                        (LineKind::Out, line)
                     }
-                    (LineKind::Out, line)
+                    shell::Event::Stderr(line) => {
+                        output.push(&line, false);
+                        (LineKind::Err, line)
+                    }
+                    shell::Event::Exit(code) => {
+                        output.code = match code {
+                            None if cut.load(std::sync::atomic::Ordering::SeqCst) => Some(0),
+                            code => code,
+                        };
+                        finished = true;
+                        break;
+                    }
+                };
+                count += 1;
+                if live {
+                    shown.push(line);
+                } else {
+                    lines.push(line);
                 }
-                shell::Event::Stderr(line) => {
-                    output.push(&line, false);
-                    (LineKind::Err, line)
-                }
-                shell::Event::Exit(code) => {
-                    output.code = match code {
-                        None if cut.load(std::sync::atomic::Ordering::SeqCst) => Some(0),
-                        code => code,
-                    };
-                    break;
-                }
-            };
-            if live {
+            }
+            if !shown.is_empty() {
                 this.update(cx, |s, cx| {
-                    s.push_shell(line.0, &line.1);
+                    for (kind, line) in &shown {
+                        s.push_shell(*kind, line);
+                    }
                     cx.notify();
                 })
                 .map_err(|_| dropped())?;
-            } else {
-                lines.push(line);
             }
-            count += 1;
             if watching {
                 watching = !seen(&output, cx) && count < AGENT_ID_LINES;
             }

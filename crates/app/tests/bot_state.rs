@@ -3402,10 +3402,10 @@ fn talks_while_an_agent_runs_here(cx: &mut TestAppContext, spot: Spot) {
         "run_agent",
         json!({"agent": "agy", "prompt": "それは", "dir": work}),
     ));
-    say_here(cx, &here, "agy で");
+    say_here(cx, &here, "吾輩は猫");
     assert!(
         talking(cx, &|s| s.pending.is_some()),
-        "{spot:?}: 頼む前の確認"
+        "{spot:?}: どこで生れたか"
     );
     click_here(cx, &here, "ai-allow");
     assert!(
@@ -3414,20 +3414,20 @@ fn talks_while_an_agent_runs_here(cx: &mut TestAppContext, spot: Spot) {
     );
 
     world.routes.lock().unwrap().push_back("CONTINUE".into());
-    world.say_back("当時は何と。");
-    say_here(cx, &here, "という人");
+    world.say_back("その当時は何という考もなかった");
+    say_here(cx, &here, "書生という人間");
     assert!(
-        talking(cx, &|s| answered("当時は何と。")(s)
+        talking(cx, &|s| answered("その当時は何という考もなかった")(s)
             && s.busy
             && s.queued.is_empty()
             && s.agents_running()),
         "{spot:?}: 続きに bot 間中で一"
     );
 
-    world.say_back("終わりました。");
+    world.say_back("スーと持ち上げられた");
     std::fs::write(&gate, "").unwrap();
     assert!(
-        talking(cx, &|s| !s.busy && answered("終わりました。")(s)),
+        talking(cx, &|s| !s.busy && answered("スーと持ち上げられた")(s)),
         "{spot:?}: 見たしかもあとで聞くと"
     );
     assert!(!on.update(|cx| talk.read(cx).agents_running()), "{spot:?}");
@@ -3436,7 +3436,7 @@ fn talks_while_an_agent_runs_here(cx: &mut TestAppContext, spot: Spot) {
         last.contains("Antigravity に頼んだ作業が終わりました。") && last.contains("ーニャー"),
         "{spot:?}: {last}"
     );
-    assert_eq!(world.sent_count(), 3, "{spot:?}: 頼む・続き・結果 の 3 回");
+    assert_eq!(world.sent_count(), 3, "{spot:?}: 吾輩はここで始めて");
 }
 #[cfg(unix)]
 every_place!(
