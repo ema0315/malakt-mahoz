@@ -15,6 +15,8 @@ const SUB: &str = "ai:";
 pub(crate) struct Copied {
     pub command_running: bool,
     pub agent_waiting: bool,
+    #[serde(default)]
+    pub agents_running: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -570,6 +572,7 @@ impl Session {
         Copied {
             command_running: self.command_running(),
             agent_waiting: self.agent_wait.waiting,
+            agents_running: self.agents_running(),
         }
     }
 

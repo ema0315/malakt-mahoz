@@ -1565,6 +1565,7 @@ enum AgentEvent {
         ix: usize,
         result: Result<JobResult, String>,
     },
+    Talk(String),
     Poke,
 }
 
@@ -7539,6 +7540,13 @@ impl Session {
         self.running.is_some() || self.own_behind().is_some()
     }
 
+    pub fn agents_running(&self) -> bool {
+        if self.is_mirror() {
+            return self.copied.agents_running;
+        }
+        self.agent_handles.iter().any(|h| !h.is_done())
+    }
+
     fn own_behind(&self) -> Option<usize> {
         self.background
             .iter()
@@ -9710,43 +9718,78 @@ impl Session {
     }
 
     async fn ask_agent(this: &Live, args: &Value, cx: &mut AsyncApp) -> Result<String, String> {
-        use malakt_ai::agent;
         let gone = |_| "チャットが閉じられました".to_owned();
         let plan = this
             .read_with(cx, |s, cx| s.plan_agent(args, cx))
             .map_err(gone)??;
+        let label = plan.cli.label();
+        let report = this
+            .read_with(cx, |s, _| s.agent_wait.tx.clone())
+            .map_err(gone)?;
+        let running = {
+            let this = this.clone();
+            cx.spawn(async move |cx| {
+                let text = match Self::talk_agent(&this, plan, cx).await {
+                    Ok(text) => format!("{label} に頼んだ作業が終わりました。\n{text}"),
+                    Err(why) => format!("{label} に頼んだ作業が失敗しました: {why}"),
+                };
+                let _ = report.send(AgentEvent::Talk(text)).await;
+            })
+        };
+        this.update(cx, |s, _| {
+            s.agent_wait.left += 1;
+            s.agent_wait.tasks.push(running);
+        })
+        .map_err(gone)?;
+        match Self::take_agents(this, true, cx).await? {
+            Some(text) => Ok(text),
+            None => Ok(format!(
+                "{label} に頼みました。まだ動いています。結果は終わったら届きます。\
+                 ユーザーから続きの発言が届いたので、先にそれを読んでください。"
+            )),
+        }
+    }
+
+    async fn talk_agent(this: &Live, plan: AgentPlan, cx: &mut AsyncApp) -> Result<String, String> {
+        use malakt_ai::agent;
+        let gone = |_| "チャットが閉じられました".to_owned();
         let cli = plan.cli;
         let early = match &plan.run.session {
             Some(session) => {
                 let run = plan.agent_run(session);
-                let at = this
-                    .update(cx, |s, cx| {
-                        s.items.push(Item::AgentTalk {
-                            run,
-                            prompt: plan.asked.clone().into(),
-                            reply: "".into(),
-                        });
-                        cx.notify();
-                        s.items.len() - 1
-                    })
-                    .map_err(gone)?;
-                Some(at)
+                this.update(cx, |s, cx| {
+                    s.items.push(Item::AgentTalk {
+                        run: run.clone(),
+                        prompt: plan.asked.clone().into(),
+                        reply: "".into(),
+                    });
+                    cx.notify();
+                })
+                .map_err(gone)?;
+                Some(run)
             }
             None => None,
         };
         let answer = |text: String, cx: &mut AsyncApp| {
-            let Some(at) = early else {
+            let Some(early) = &early else {
                 return Ok(false);
             };
             this.update(cx, |s, cx| {
-                if let Some(Item::AgentTalk { reply, .. }) = s.items.get_mut(at) {
+                let talk = s.items.iter_mut().rev().find_map(|item| match item {
+                    Item::AgentTalk { run, reply, .. } if run == early && reply.is_empty() => {
+                        Some(reply)
+                    }
+                    _ => None,
+                });
+                if let Some(reply) = talk {
                     *reply = clip_tail(&text, MAX_TOOL_OUTPUT_CHARS).into();
                 }
                 cx.notify();
                 true
             })
         };
-        let output = match Self::run_command(this, plan.spec.clone(), cx).await {
+        let output = match Self::run_job(this, plan.spec.clone(), cli, true, |_, _| true, cx).await
+        {
             Ok(output) => output,
             Err(e) => {
                 let why = format!("{} を起動できませんでした: {e}", plan.run.program);
@@ -10022,6 +10065,8 @@ impl Session {
     async fn run_job(
         this: &Live,
         spec: Spec,
+        cli: malakt_ai::agent::Cli,
+        live: bool,
         mut seen: impl FnMut(&Output, &mut AsyncApp) -> bool,
         cx: &mut AsyncApp,
     ) -> std::io::Result<Output> {
@@ -10030,40 +10075,80 @@ impl Session {
         let handle = shell::spawn(&spec, move |event| {
             let _ = tx.send_blocking(event);
         })?;
-        this.update(cx, |s, _| s.agent_handles.push(handle))
-            .map_err(|_| dropped())?;
+        let command = format!(
+            "{} {}",
+            if spec.mark.is_empty() {
+                "$"
+            } else {
+                &spec.mark
+            },
+            spec.display
+        );
+        this.update(cx, |s, cx| {
+            s.agent_handles.push(handle.clone());
+            if live {
+                s.push_shell(LineKind::Command, &command);
+            }
+            cx.notify();
+        })
+        .map_err(|_| dropped())?;
         let mut output = Output::default();
         let mut lines: Vec<(LineKind, String)> = Vec::new();
         let mut watching = true;
+        let cut = Arc::new(std::sync::atomic::AtomicBool::new(false));
         while let Ok(event) = rx.recv().await {
-            match event {
+            let line = match event {
                 shell::Event::Stdout(line) => {
                     output.push(&line, true);
-                    lines.push((LineKind::Out, line));
+                    if malakt_ai::agent::turn_ended(cli, &line) {
+                        let (handle, cut) = (handle.clone(), cut.clone());
+                        std::thread::spawn(move || {
+                            let until = std::time::Instant::now() + malakt_ai::agent::TURN_GRACE;
+                            while std::time::Instant::now() < until {
+                                if handle.is_done() {
+                                    return;
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(100));
+                            }
+                            cut.store(true, std::sync::atomic::Ordering::SeqCst);
+                            if handle.kill().is_err() {
+                                cut.store(false, std::sync::atomic::Ordering::SeqCst);
+                            }
+                        });
+                    }
+                    (LineKind::Out, line)
                 }
                 shell::Event::Stderr(line) => {
                     output.push(&line, false);
-                    lines.push((LineKind::Err, line));
+                    (LineKind::Err, line)
                 }
                 shell::Event::Exit(code) => {
-                    output.code = code;
+                    output.code = match code {
+                        None if cut.load(std::sync::atomic::Ordering::SeqCst) => Some(0),
+                        code => code,
+                    };
                     break;
                 }
+            };
+            if live {
+                this.update(cx, |s, cx| {
+                    s.push_shell(line.0, &line.1);
+                    cx.notify();
+                })
+                .map_err(|_| dropped())?;
             }
+            lines.push(line);
             if watching {
                 watching = !seen(&output, cx) && lines.len() < AGENT_ID_LINES;
             }
         }
         this.update(cx, |s, cx| {
             s.agent_handles.retain(|h| !h.is_done());
-            let mark = if spec.mark.is_empty() {
-                "$"
-            } else {
-                &spec.mark
-            };
-            s.push_shell(LineKind::Command, &format!("{mark} {}", spec.display));
-            for (kind, line) in &lines {
-                s.push_shell(*kind, line);
+            if !live {
+                s.push_shell(LineKind::Command, &command);
+                for (kind, line) in &lines {
+                    s.push_shell(*kind, line);
+                }
             }
             if output.code != Some(0) {
                 let text = match output.code {
@@ -10110,6 +10195,8 @@ impl Session {
         let output = Self::run_job(
             this,
             plan.spec.clone(),
+            plan.cli,
+            false,
             |output, cx| {
                 if noted.borrow().is_some() {
                     return true;
@@ -10256,10 +10343,6 @@ impl Session {
         let mut done = Vec::new();
         loop {
             match rx.recv().await {
-                Ok(AgentEvent::Done { batch, ix, result }) => {
-                    done.push((batch, ix, result));
-                    break;
-                }
                 Ok(AgentEvent::Poke) if poked => {
                     let waiting = this
                         .read_with(cx, |s, _| !s.queued.is_empty() || !s.edits.is_empty())
@@ -10269,25 +10352,46 @@ impl Session {
                     }
                 }
                 Ok(AgentEvent::Poke) => {}
+                Ok(event) => {
+                    done.push(event);
+                    break;
+                }
                 Err(_) => return Err("チャットが閉じられました".to_owned()),
             }
         }
         this.update(cx, |s, _| s.ready_agents(done)).map_err(gone)
     }
 
-    fn ready_agents(
-        &mut self,
-        mut done: Vec<(String, usize, Result<JobResult, String>)>,
-    ) -> Option<String> {
+    fn ready_agents(&mut self, mut events: Vec<AgentEvent>) -> Option<String> {
         while let Ok(event) = self.agent_wait.rx.try_recv() {
-            if let AgentEvent::Done { batch, ix, result } = event {
-                done.push((batch, ix, result));
+            events.push(event);
+        }
+        let mut done = Vec::new();
+        let mut talks = Vec::new();
+        for event in events {
+            match event {
+                AgentEvent::Done { batch, ix, result } => done.push((batch, ix, result)),
+                AgentEvent::Talk(text) => talks.push(text),
+                AgentEvent::Poke => {}
             }
         }
-        if done.is_empty() {
+        if done.is_empty() && talks.is_empty() {
             return None;
         }
-        self.agent_wait.left = self.agent_wait.left.saturating_sub(done.len());
+        self.agent_wait.left = self
+            .agent_wait
+            .left
+            .saturating_sub(done.len() + talks.len());
+        if done.is_empty() {
+            let left = self.agent_wait.left;
+            let mut text = talks.join("\n\n");
+            if left > 0 {
+                text = format!(
+                    "ほかに頼んだ {left} 件の作業は裏で動いています。結果は終わったものから順にこの会話に届きます。\n{text}"
+                );
+            }
+            return Some(text);
+        }
         let done: Vec<_> = done
             .into_iter()
             .map(|(batch, ix, result)| {
@@ -10304,7 +10408,9 @@ impl Session {
                 (title, task, result)
             })
             .collect();
-        Some(agents_report(&done, self.agent_wait.left))
+        let report = agents_report(&done, self.agent_wait.left);
+        talks.push(report);
+        Some(talks.join("\n\n"))
     }
 
     async fn wait_agents(this: &Live, cx: &mut AsyncApp) -> Result<bool, String> {

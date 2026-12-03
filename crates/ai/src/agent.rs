@@ -469,6 +469,34 @@ fn json_lines(stdout: &str) -> impl Iterator<Item = Value> + '_ {
         .filter(Value::is_object)
 }
 
+pub const TURN_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+pub fn turn_ended(cli: Cli, line: &str) -> bool {
+    cli == Cli::Agy
+        && serde_json::from_str::<Value>(line.trim())
+            .is_ok_and(|v| v["event"] == "result" && v["result"].is_object())
+}
+
+fn agy_text(v: &Value) -> Option<String> {
+    let body = v["response"]
+        .as_str()
+        .filter(|t| !t.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| v.get("error").map(Value::to_string));
+    let status = v["status"].as_str().filter(|s| *s != "SUCCESS");
+    let Some(status) = status else {
+        return body;
+    };
+    let head = match status {
+        "INTERRUPTED" => "Antigravity の作業が途中で止まりました。同じ会話をほかの agy で開くと、Antigravity はこちらの作業を止めます。".to_owned(),
+        _ => format!("Antigravity の作業が {status} で終わりました。"),
+    };
+    Some(match body {
+        Some(body) => format!("{head}\n{body}"),
+        None => head,
+    })
+}
+
 pub fn outcome(cli: Cli, stdout: &str, all: &str) -> Outcome {
     let text_of = |v: &Value| v.as_str().map(str::to_owned);
     let (session, text) = match cli {
@@ -492,10 +520,7 @@ pub fn outcome(cli: Cli, stdout: &str, all: &str) -> Outcome {
             .filter(|v| v.get("conversation_id").is_some())
             .last()
         {
-            Some(v) => (
-                text_of(&v["conversation_id"]),
-                text_of(&v["response"]).or_else(|| v.get("error").map(Value::to_string)),
-            ),
+            Some(v) => (text_of(&v["conversation_id"]), agy_text(&v)),
             None => (None, None),
         },
         Cli::OpenCode => {
@@ -917,6 +942,41 @@ mod tests {
                     .unwrap_or_else(|| panic!("{cli:?} {shell:?} {out:?}"));
                 assert!(length >= prompt.len(), "{cli:?} {shell:?} {length}");
             }
+        }
+    }
+
+    #[test]
+    fn agy_says_when_another_agy_stopped_the_work() {
+        let out = format!(
+            "{{\"event\":\"result\",\"result\":{{\"conversation_id\":\"{ID}\",\"status\":\"INTERRUPTED\",\"response\":\"\"}}}}\n"
+        );
+        let agy = outcome(Cli::Agy, &out, &out);
+        assert_eq!(agy.session.as_deref(), Some(ID));
+        assert_eq!(
+            agy.text,
+            "Antigravity の作業が途中で止まりました。同じ会話をほかの agy で開くと、Antigravity はこちらの作業を止めます。"
+        );
+        let out = format!(
+            "{{\"event\":\"result\",\"result\":{{\"conversation_id\":\"{ID}\",\"status\":\"CANCELED\",\"response\":\"名前は\"}}}}\n"
+        );
+        assert_eq!(
+            outcome(Cli::Agy, &out, &out).text,
+            "Antigravity の作業が CANCELED で終わりました。\n名前は"
+        );
+    }
+
+    #[test]
+    fn only_the_agy_result_event_ends_the_turn() {
+        let result = format!(
+            "{{\"event\":\"result\",\"result\":{{\"conversation_id\":\"{ID}\",\"status\":\"SUCCESS\",\"response\":\"まだ無い\"}}}}"
+        );
+        assert!(turn_ended(Cli::Agy, &result));
+        let step = format!(
+            "{{\"event\":\"step_update\",\"step_update\":{{\"conversation_id\":\"{ID}\"}}}}"
+        );
+        assert!(!turn_ended(Cli::Agy, &step));
+        for cli in Cli::ALL.into_iter().filter(|c| *c != Cli::Agy) {
+            assert!(!turn_ended(cli, &result), "{cli:?}");
         }
     }
 
