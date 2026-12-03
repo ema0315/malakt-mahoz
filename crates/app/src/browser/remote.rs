@@ -334,6 +334,7 @@ impl Note {
             | Event::Snapshot { .. }
             | Event::Zoom(_)
             | Event::Lock
+            | Event::Translate
             | Event::Key(_)
             | Event::Found { .. }
             | Event::PdfSaved { .. } => return None,

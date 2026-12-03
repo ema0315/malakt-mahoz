@@ -3723,6 +3723,82 @@ fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
 }
 every_shell_place!(every_shell_place_browses, a_browser_works_here);
 
+fn last_load(fake: &Fake) -> Option<String> {
+    fake.calls
+        .borrow()
+        .iter()
+        .rev()
+        .find(|c| c.starts_with("load "))
+        .cloned()
+}
+
+fn a_page_is_translated_from_its_menus_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    const PAGE: &str = "https://ij8nrifm.example/a";
+    const ON_THE_WAY: &str =
+        "https://w4tz9k.example/translate?sl=auto&tl=ja&hl=ja&u=https%3A%2F%2Fij8nrifm.example%2Fa";
+    const SHOWN: &str =
+        "https://ij8nrifm-example.w4tz9k.example/a?_x_tr_sl=auto&_x_tr_tl=ja&_x_tr_hl=ja";
+    browser::translate::use_service(browser::translate::Service {
+        entry: "https://w4tz9k.example/translate",
+        proxy_suffix: ".w4tz9k.example",
+    });
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
+    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    ui(cx, window, |window, cx| {
+        window.input("ij8nrifm.example/a", cx);
+        window.press("enter", cx);
+    });
+    let fake = world.fake(tab);
+    let loaded = |world: &World, url: &str, cx: &mut TestAppContext| {
+        world.send(
+            tab,
+            Event::Load {
+                done: true,
+                url: url.into(),
+            },
+        );
+        ui(cx, window, |_, _| {});
+    };
+    let tab_menu = |cx: &mut TestAppContext| {
+        ui(cx, window, |window, cx| {
+            window.click_with_options(
+                ("browser-tab", tab as usize),
+                ClickOptions::new().with_button(MouseButton::Right),
+                cx,
+            )
+        })
+    };
+    loaded(world, PAGE, cx);
+    tab_menu(cx);
+    ui(cx, window, |window, _| {
+        assert!(window.try_find_by_label("原文に戻す").is_none())
+    });
+    pick(cx, window, "ページを翻訳");
+    assert_eq!(last_load(&fake), Some(format!("load {ON_THE_WAY}")));
+    loaded(world, SHOWN, cx);
+    tab_menu(cx);
+    pick(cx, window, "原文に戻す");
+    assert_eq!(last_load(&fake), Some(format!("load {PAGE}")));
+    loaded(world, PAGE, cx);
+    world.send(tab, Event::Translate);
+    ui(cx, window, |_, _| {});
+    assert_eq!(last_load(&fake), Some(format!("load {ON_THE_WAY}")));
+    loaded(world, SHOWN, cx);
+    world.send(tab, Event::Translate);
+    ui(cx, window, |_, _| {});
+    assert_eq!(last_load(&fake), Some(format!("load {PAGE}")));
+    assert!(!cx.update(|cx| browser::menus_open(cx)));
+}
+every_shell_place!(
+    every_shell_place_translates_the_page,
+    a_page_is_translated_from_its_menus_here
+);
+
 fn task_with_url(cx: &mut TestAppContext, title: &str, url: &str) -> String {
     cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, _| {

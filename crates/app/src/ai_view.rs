@@ -7156,7 +7156,35 @@ impl AiPane {
                     })
                     .into_any_element()
             } else {
-                built.into_any_element()
+                let shared = shared.clone();
+                built
+                    .right_menu(move |menu, _, cx| {
+                        let url = shared
+                            .read(cx)
+                            .page(id)
+                            .map(|p| p.url.clone())
+                            .unwrap_or_default();
+                        let (translate, close) = (shared.clone(), shared.clone());
+                        menu.item(
+                            PopupMenuItem::new(crate::browser::translate::label(&url))
+                                .icon(app_icon("languages"))
+                                .disabled(!crate::browser::translate::can_toggle(&url))
+                                .on_click(move |_, _, cx| {
+                                    translate.update(cx, |terms, cx| {
+                                        terms.activate(Some(id), cx);
+                                        terms.translate_page(id, cx);
+                                    })
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new("タブを閉じる")
+                                .icon(app_icon("x"))
+                                .on_click(move |_, _, cx| {
+                                    close.update(cx, |terms, cx| terms.close(id, cx))
+                                }),
+                        )
+                    })
+                    .into_any_element()
             });
         }
         let profiles: Vec<(SharedString, SharedString)> = terms

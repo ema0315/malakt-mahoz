@@ -719,9 +719,17 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
         .and_then(|w| unsafe { w.Environment() })
         .and_then(|e| e.cast())
         .map_err(failed)?;
-    let handler = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
+    let handler = ContextMenuRequestedEventHandler::create(Box::new(move |sender, args| {
         let Some(args) = args else {
             return Ok(());
+        };
+        let shown = match &sender {
+            Some(sender) => {
+                let mut source = PWSTR::null();
+                unsafe { sender.Source(&mut source)? };
+                crate::artifact::canonical(&take_pwstr(source)).into_owned()
+            }
+            None => String::new(),
         };
         let custom = |label: &HSTRING,
                       event: Event|
@@ -775,6 +783,15 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
                         items.RemoveValueAtIndex(index)?;
                         items.InsertValueAtIndex(index, &print)?;
                     }
+                    if crate::browser::translate::can_toggle(&shown) {
+                        let translate = custom(
+                            &HSTRING::from(crate::browser::translate::label(&shown)),
+                            Event::Translate,
+                        )?;
+                        unsafe { items.InsertValueAtIndex(index + 1, &translate)? };
+                        index += 1;
+                        count += 1;
+                    }
                 }
                 ("openLinkInNewWindow", Some(url)) => {
                     let tab = custom(&HSTRING::from(NEW_TAB_LABEL), Event::NewTab(url.clone()))?;
@@ -804,6 +821,36 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
 
 #[cfg(windows)]
 const NEW_TAB_LABEL: &str = "リンクを新しいタブで開く";
+
+#[cfg(target_os = "linux")]
+fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Result<(), String> {
+    use webkit2gtk::{ContextMenuExt, ContextMenuItem, WebViewExt};
+    use wry::WebViewExtUnix;
+
+    view.webview()
+        .connect_context_menu(move |webview, menu, _, hit| {
+            use webkit2gtk::HitTestResultExt;
+            let shown = webview.uri().map(|u| u.to_string()).unwrap_or_default();
+            let shown = crate::artifact::canonical(&shown).into_owned();
+            if hit.context_is_link() || hit.context_is_selection() {
+                return false;
+            }
+            if !crate::browser::translate::can_toggle(&shown) {
+                return false;
+            }
+            let action = webkit2gtk::gio::SimpleAction::new("malakt-translate", None);
+            let send = send.clone();
+            action.connect_activate(move |_, _| send(Event::Translate));
+            menu.append(&ContextMenuItem::new_separator());
+            menu.append(&ContextMenuItem::from_gaction(
+                &action,
+                crate::browser::translate::label(&shown),
+                None,
+            ));
+            false
+        });
+    Ok(())
+}
 
 #[cfg(target_os = "macos")]
 fn watch_downloads(_: &WebView, _: impl Fn(Event) + Clone + 'static) -> Result<(), String> {
@@ -1314,7 +1361,7 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
         let view = builder
             .build_as_child(&parent)
             .map_err(|e| format!("ブラウザを開けませんでした: {e}"))?;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         customize_menu(&view, send.clone())?;
         watch_downloads(&view, send)?;
         Ok(Rc::new(Wry { view }) as Rc<dyn Engine>)

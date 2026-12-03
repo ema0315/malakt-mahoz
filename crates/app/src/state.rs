@@ -6753,6 +6753,7 @@ bundled_icons! {
         "puzzle",
         "rotate-ccw-clock",
         "rotate-ccw",
+        "languages",
         "image",
         "circle-x",
         "paperclip",
