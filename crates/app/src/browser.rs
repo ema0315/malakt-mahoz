@@ -24,6 +24,7 @@ use crate::shadow::{Elevate, Elevation};
 use crate::term::{self, Terms};
 
 pub(crate) mod remote;
+pub(crate) mod translate;
 
 const POPUP_ECHO: Duration = Duration::from_secs(1);
 const PRESS_WINDOW: Duration = Duration::from_secs(1);
@@ -116,6 +117,7 @@ pub enum Event {
     },
     Zoom(Zoom),
     Lock,
+    Translate,
     Key(String),
     Data {
         from: String,
@@ -897,6 +899,16 @@ impl Terms {
         cx.notify();
     }
 
+    pub fn translate_page(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(url) = self.page(id).map(|p| p.url.clone()) else {
+            return;
+        };
+        match translate::toggled(&url) {
+            Some(to) => self.navigate(id, &to, cx),
+            None => self.fail(format!("{url} は翻訳できないページです"), cx),
+        }
+    }
+
     pub fn page_step(&mut self, id: u64, step: Step, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || term::mirror::Cmd::PageStep { id, step }) {
             return;
@@ -1605,6 +1617,7 @@ impl Terms {
                     | Event::Snapshot { .. }
                     | Event::Zoom(_)
                     | Event::Lock
+                    | Event::Translate
                     | Event::Key(_)
             ) {
                 return;
@@ -1659,6 +1672,10 @@ impl Terms {
             }
             Event::Lock => {
                 cx.defer(crate::lock_now_or_settings);
+                return;
+            }
+            Event::Translate => {
+                self.translate_page(id, cx);
                 return;
             }
             Event::Key(key) => {
@@ -1770,6 +1787,7 @@ impl Terms {
             | Event::External(_)
             | Event::Zoom(_)
             | Event::Lock
+            | Event::Translate
             | Event::Key(_)
             | Event::Data { .. }
             | Event::Found { .. }

@@ -175,6 +175,7 @@ mod tests {
         ("shortcuts.rs", include_str!("shortcuts.rs")),
         ("history_view.rs", include_str!("history_view.rs")),
         ("browser.rs", include_str!("browser.rs")),
+        ("webview.rs", include_str!("webview.rs")),
         ("downloads_ui.rs", include_str!("downloads_ui.rs")),
         ("date_pick.rs", include_str!("date_pick.rs")),
         ("cell_menu.rs", include_str!("cell_menu.rs")),
