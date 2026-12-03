@@ -5592,6 +5592,7 @@ impl MainView {
                     ("comment-agent", ix),
                     run,
                     true,
+                    None,
                     cx,
                 )
             }))

@@ -5519,3 +5519,95 @@ every_place!(
     every_place_drives_several_terminals_here,
     drives_several_terminals_here
 );
+
+fn continues_the_cli_in_a_terminal_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let sh = malakt_term::Profile {
+        id: "sh".into(),
+        name: "sh".into(),
+        kind: malakt_term::profile::Kind::Shell,
+        program: "/bin/sh".into(),
+        args: Vec::new(),
+    };
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.set_profiles(vec![sh], cx))
+    });
+    let (other, _) = open(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let run = malakt_core::AgentRun {
+        cli: "claude".into(),
+        id: "q7xk2mvp".into(),
+        shell: "sh".into(),
+        dir: dir.path().display().to_string(),
+        inner: None,
+    };
+    let on = here.cx(cx);
+    for app in [cx.clone(), on.clone()] {
+        app.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some("echo".into())));
+    }
+    let talk = match spot {
+        Spot::Child => session(cx),
+        _ => on.update(|cx| here.chat.read(cx).session().clone()),
+    };
+    let at = cx.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.items.push(Item::Agent(run.clone()));
+            cx.notify();
+            s.items.len() - 1
+        })
+    });
+    let chip = ("ai-agent", at);
+    for _ in 0..300 {
+        cx.run_until_parked();
+        if found_here(cx, &here, chip) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    {
+        let mut on = on.clone();
+        on.update_window(here.window, |_, window, _| window.activate_window())
+            .unwrap();
+        on.run_until_parked();
+    }
+    click_here(cx, &here, chip);
+
+    let terms = cx.update(|cx| malakt_mahoz::term::shared(cx));
+    let resumed = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let terms = terms.read(cx);
+            terms.active_tab().is_some_and(|tab| {
+                tab.terminal
+                    .tail(50)
+                    .lines()
+                    .any(|l| l.ends_with("--resume q7xk2mvp") && !l.contains("echo"))
+            })
+        })
+    };
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        let on = on.clone();
+        on.run_until_parked();
+        if resumed(cx) && found_here(cx, &here, "term-screen") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(resumed(cx), "{spot:?}");
+    assert_eq!(cx.update(|cx| terms.read(cx).tabs.len()), 1, "{spot:?}");
+    assert!(found_here(cx, &here, "term-screen"), "{spot:?}");
+    assert_eq!(
+        on.update(|cx| cx.active_window()),
+        Some(here.window),
+        "{spot:?}"
+    );
+    if !matches!(spot, Spot::Child) {
+        assert_ne!(cx.update(|cx| cx.active_window()), Some(other), "{spot:?}");
+    }
+    cx.update(|cx| malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.close_all(cx)));
+}
+every_place!(
+    every_place_continues_the_cli_in_a_terminal_here,
+    continues_the_cli_in_a_terminal_here
+);
