@@ -544,12 +544,42 @@ pub struct Reaction {
 
 const REACT_TOOL: &str = "react_to_message";
 const CHOICE_TOOL: &str = "ask_choice";
-const CHOICE_NOT_AFTER_REPLY: &str = "ask_choice は、ユーザーの最後の発言に答える返事の本文のすぐ後ろにだけ出せます。選択肢は出していません。ほかのツールと同じ返事では呼ばず、ツールの結果を読んでから、ユーザーの発言に文で答える返事（質問には答え、作業には結果）を書き、その返事の最後に ask_choice だけを呼んでください。";
+const CHOICES_LATER: &str = "選択肢は、ツールの結果を読んだあとに書く返事の本文の下に、ボタンで出ます。ユーザーの最後の発言に答える返事の本文（質問には答え、作業には結果）を書いて、返事を終えてください。ask_choice をもう一度呼ぶ必要はありません。選択肢を文で並べ直さないでください。";
+const CHOICES_SHOWN: &str =
+    "ユーザーが選ぶのを待ってください。ほかのツールは使わず、返事を終えてください。";
+const CHOICES_NEED_REPLY: &str = "（ユーザーの発言ではなく、アプリからの知らせです。ask_choice の選択肢は、返事の本文のすぐ下にだけ出ます。ユーザーの最後の発言に答える返事の本文を書いて、返事を終えてください。選択肢はその下に出ます。ツールは呼ばず、選択肢を文で並べ直さないでください。）";
 
 pub fn choices_follow_reply(items: &[Item], ix: usize) -> bool {
     ix.checked_sub(1)
         .and_then(|before| items.get(before))
         .is_some_and(|item| matches!(item, Item::Assistant(text) if !text.trim().is_empty()))
+}
+
+fn choice_options(args: &Value) -> Result<Vec<SharedString>, String> {
+    let options: Vec<String> = args
+        .get("options")
+        .and_then(Value::as_array)
+        .ok_or("options が必要です")?
+        .iter()
+        .map(|o| {
+            o.as_str()
+                .map(|o| o.trim().to_owned())
+                .ok_or("options は文字の配列です")
+        })
+        .filter(|o| !matches!(o, Ok(o) if o.is_empty()))
+        .collect::<Result<_, _>>()?;
+    if !(2..=MAX_CHOICES).contains(&options.len()) {
+        return Err(format!("選択肢は 2〜{MAX_CHOICES} 個にしてください"));
+    }
+    if let Some(long) = options
+        .iter()
+        .find(|o| o.chars().count() > MAX_CHOICE_CHARS)
+    {
+        return Err(format!(
+            "選択肢は 1 つ {MAX_CHOICE_CHARS} 文字までにしてください: {long}"
+        ));
+    }
+    Ok(options.into_iter().map(SharedString::from).collect())
 }
 
 pub const MAX_CHOICES: usize = 4;
@@ -5421,35 +5451,13 @@ impl Session {
         Ok(serde_json::json!({"reacted": emoji}).to_string())
     }
 
-    pub(crate) fn offer_choices(
-        &mut self,
-        options: Vec<String>,
-        cx: &mut Context<Self>,
-    ) -> Result<String, String> {
-        let options: Vec<String> = options
-            .into_iter()
-            .map(|o| o.trim().to_owned())
-            .filter(|o| !o.is_empty())
-            .collect();
-        if !(2..=MAX_CHOICES).contains(&options.len()) {
-            return Err(format!("選択肢は 2〜{MAX_CHOICES} 個にしてください"));
+    fn show_choices(&mut self, options: Vec<SharedString>, cx: &mut Context<Self>) -> bool {
+        let fits = choices_follow_reply(&self.items, self.items.len());
+        if fits {
+            self.items.push(Item::Choices(options));
+            cx.notify();
         }
-        if let Some(long) = options
-            .iter()
-            .find(|o| o.chars().count() > MAX_CHOICE_CHARS)
-        {
-            return Err(format!(
-                "選択肢は 1 つ {MAX_CHOICE_CHARS} 文字までにしてください: {long}"
-            ));
-        }
-        if !choices_follow_reply(&self.items, self.items.len()) {
-            return Err(CHOICE_NOT_AFTER_REPLY.into());
-        }
-        self.items.push(Item::Choices(
-            options.iter().map(|o| o.clone().into()).collect(),
-        ));
-        cx.notify();
-        Ok(serde_json::json!({"shown": options, "next": "ユーザーが選ぶのを待ってください。ほかのツールは使わず、返事を終えてください。"}).to_string())
+        fits
     }
 
     pub fn open_choices(&self) -> Option<usize> {
@@ -10451,6 +10459,8 @@ impl Session {
             .map_err(gone)??;
         let mut recovered = false;
         let mut joining = false;
+        let mut later: Option<Vec<SharedString>> = None;
+        let mut nudged = false;
         loop {
             let result = Self::complete(
                 this,
@@ -10554,8 +10564,24 @@ impl Session {
                 if Self::wait_agents(this, cx).await? {
                     continue;
                 }
+                if let Some(options) = later.take() {
+                    let shown = this
+                        .update(cx, |s, cx| s.show_choices(options.clone(), cx))
+                        .map_err(gone)?;
+                    if !shown && !std::mem::replace(&mut nudged, true) {
+                        later = Some(options);
+                        this.update(cx, |s, _| {
+                            s.turns.push(Turn::User(CHOICES_NEED_REPLY.into()))
+                        })
+                        .map_err(gone)?;
+                        continue;
+                    }
+                }
                 return Ok(());
             }
+            let alone = calls
+                .iter()
+                .all(|c| c.name == CHOICE_TOOL || c.name == REACT_TOOL);
             let mut asks = HashMap::new();
             if calls.iter().filter(|c| c.name == tools::ASK_BOT).count() > 1 {
                 for (offset, call) in calls.iter().enumerate() {
@@ -10570,15 +10596,35 @@ impl Session {
             }
             let mut asked = false;
             for (offset, call) in calls.iter().enumerate() {
-                let result = match asks.remove(&offset) {
-                    Some(task) => task.await,
-                    None => Self::call_tool(this, config, call, cx).await,
+                let result = if call.name == CHOICE_TOOL {
+                    match choice_options(&call.args) {
+                        Ok(options) => {
+                            let shown = alone
+                                && this
+                                    .update(cx, |s, cx| s.show_choices(options.clone(), cx))
+                                    .map_err(gone)?;
+                            asked |= shown;
+                            let (key, next) = if shown {
+                                later = None;
+                                ("shown", CHOICES_SHOWN)
+                            } else {
+                                later = Some(options.clone());
+                                ("later", CHOICES_LATER)
+                            };
+                            Ok(Ok(
+                                serde_json::json!({key: options, "next": next}).to_string()
+                            ))
+                        }
+                        Err(e) => Ok(Err(ToolError::Failed(e))),
+                    }
+                } else {
+                    match asks.remove(&offset) {
+                        Some(task) => task.await,
+                        None => Self::call_tool(this, config, call, cx).await,
+                    }
                 };
                 let (state, output) = match result? {
-                    Ok(output) => {
-                        asked |= call.name == CHOICE_TOOL;
-                        (ToolState::Done, Ok(output))
-                    }
+                    Ok(output) => (ToolState::Done, Ok(output)),
                     Err(ToolError::Denied) => {
                         (ToolState::Denied, Err("ユーザーが拒否しました".to_owned()))
                     }
