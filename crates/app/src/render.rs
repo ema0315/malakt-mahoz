@@ -12793,6 +12793,37 @@ pub fn drop_tint(
     style.bg(cx.theme().primary.opacity(0.15))
 }
 
+pub(crate) fn window_grip(id: impl Into<ElementId>, pressed: Rc<Cell<bool>>) -> Stateful<Div> {
+    let released = pressed.clone();
+    let moving = pressed.clone();
+    div()
+        .id(id)
+        .window_control_area(WindowControlArea::Drag)
+        .when(!cfg!(target_os = "windows"), |d| {
+            d.on_mouse_down(MouseButton::Left, move |event, window, _| {
+                if event.click_count == 2 {
+                    pressed.set(false);
+                    if cfg!(target_os = "macos") {
+                        window.titlebar_double_click();
+                    } else {
+                        window.zoom_window();
+                    }
+                    return;
+                }
+                pressed.set(true);
+            })
+            .on_mouse_up(MouseButton::Left, move |_, _, _| released.set(false))
+            .on_mouse_move(move |event: &MouseMoveEvent, window, _| {
+                if !moving.replace(false) {
+                    return;
+                }
+                if event.pressed_button == Some(MouseButton::Left) {
+                    window.start_window_move();
+                }
+            })
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

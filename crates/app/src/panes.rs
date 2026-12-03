@@ -2027,6 +2027,16 @@ impl MainView {
                                     })),
                             ),
                     )
+                    .child(
+                        crate::render::window_grip(
+                            ("pane-bar-grip", id as usize),
+                            self.bar_pressed.clone(),
+                        )
+                        .flex_1()
+                        .min_w(px(8.))
+                        .h_full()
+                        .test_support(),
+                    )
                 })
                 .when(tools >= 1, |d| {
                     d.child(
