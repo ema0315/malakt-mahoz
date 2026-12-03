@@ -12717,6 +12717,85 @@ every_task_place!(
     adds_and_opens_a_task_here
 );
 
+fn found_here(
+    cx: &mut TestAppContext,
+    here: &TaskHere,
+    id: impl Into<gpui_kit::ElementId>,
+) -> bool {
+    let id = id.into();
+    let mut found = false;
+    ui(cx, here.window, |window, _| {
+        found = match here.pane {
+            Some(pane) => window
+                .within(("pane", pane as usize))
+                .try_find(id)
+                .is_some(),
+            None => window.within("main-view").try_find(id).is_some(),
+        }
+    });
+    found
+}
+
+fn marks_read_only_tasks_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let (locked, open) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let s = &mut db.store;
+            let ws = s.create_workspace(None, "猫で").unwrap().id;
+            let account = s
+                .add_caldav_account(
+                    "https://dav.q7xk2mvp.example/dav/",
+                    "u4hz9kqe",
+                    "",
+                    &[],
+                    &[malakt_core::caldav::Found {
+                        href: "/dav/r8vn2wtc/".into(),
+                        name: "猫で".into(),
+                        read_only: true,
+                    }],
+                )
+                .unwrap();
+            let cal = s.caldav_calendars(&account.id).unwrap().remove(0);
+            s.link_caldav_calendar(&cal.id, Some(&ws)).unwrap();
+            let mut make = |ws: Option<&str>, title: &str| {
+                let draft = malakt_core::TaskDraft {
+                    title: title.into(),
+                    ..Default::default()
+                };
+                s.create_task(ws, &draft).unwrap().id
+            };
+            let ids = (make(Some(&ws), "吾輩は"), make(None, "猫である"));
+            cx.notify();
+            ids
+        })
+    });
+    cx.run_until_parked();
+    let row_of = |cx: &mut TestAppContext, id: &str| {
+        cx.update(|cx| {
+            let v = here.view.read(cx);
+            v.visible.iter().position(|&i| v.tasks[i].id == id).unwrap()
+        })
+    };
+    let (l, o) = (row_of(cx, &locked), row_of(cx, &open));
+    assert!(found_here(cx, &here, ("read-only", l)));
+    assert!(!found_here(cx, &here, ("read-only", o)));
+
+    click_task_here(cx, &here, ("title", l));
+    cx.run_until_parked();
+    assert!(found_here(cx, &here, "detail-read-only"));
+    let view = here.view.clone();
+    cx.update(|cx| view.update(cx, |v, cx| v.close_panel(cx)));
+    click_task_here(cx, &here, ("title", o));
+    cx.run_until_parked();
+    assert!(!found_here(cx, &here, "detail-read-only"));
+}
+every_task_place!(
+    every_task_place_marks_read_only_tasks_here,
+    marks_read_only_tasks_here
+);
+
 fn opening_a_task_here_reads_its_notices(cx: &mut TestAppContext, spot: TaskSpot) {
     let mut parent = cx.clone();
     let here = task_place(cx, spot);

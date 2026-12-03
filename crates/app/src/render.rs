@@ -3136,6 +3136,26 @@ impl MainView {
             ))
     }
 
+    fn read_only_mark(
+        &self,
+        id: impl Into<ElementId>,
+        task_id: &str,
+        size: Pixels,
+        cx: &App,
+    ) -> Option<impl IntoElement> {
+        self.read_only_tasks.contains(task_id).then(|| {
+            div()
+                .id(id)
+                .flex_none()
+                .text_color(cx.theme().muted_foreground)
+                .child(app_icon("lock").size(size))
+                .tooltip(|window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new("読み取りのみ").build(window, cx)
+                })
+                .test_support()
+        })
+    }
+
     fn render_due_row(
         &self,
         ix: usize,
@@ -3157,11 +3177,12 @@ impl MainView {
             .cursor_pointer()
             .lit(theme.list_hover, cx)
             .child(
-                div()
+                row()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .child(task.title.clone()),
+                    .gap_1p5()
+                    .child(div().min_w_0().truncate().child(task.title.clone()))
+                    .children(self.read_only_mark(("due-read-only", ix), &id, px(12.), cx)),
             )
             .when(roomy, |d| {
                 d.child(
@@ -4693,7 +4714,8 @@ impl MainView {
                         .when(closed, |d| {
                             d.text_color(theme.muted_foreground).line_through()
                         })
-                        .child(task.title.clone())
+                        .child(div().min_w_0().truncate().child(task.title.clone()))
+                        .children(self.read_only_mark(("read-only", ix), &task.id, px(12.), cx))
                         .children(repeating)
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             if this.dragging_task() {
@@ -5780,12 +5802,23 @@ impl MainView {
                     .sunk(theme.accent, cx)
                     .child(status_badge(task.status, cx).flex_none())
                     .child(
-                        div()
+                        row()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::BOLD)
-                            .child(task.title.clone()),
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(task.title.clone()),
+                            )
+                            .children(self.read_only_mark(
+                                "task-card-read-only",
+                                &task.id,
+                                px(12.),
+                                cx,
+                            )),
                     )
                     .child(
                         div()
@@ -6375,7 +6408,16 @@ impl MainView {
                     .when(!open, |d| d.text_color(theme.muted_foreground))
                     .cursor_pointer()
                     .lit(theme.muted, cx)
-                    .child(task.title.clone())
+                    .child(
+                        row()
+                            .items_start()
+                            .gap_2()
+                            .child(div().min_w_0().child(task.title.clone()))
+                            .children(
+                                self.read_only_mark("detail-read-only", &task.id, px(16.), cx)
+                                    .map(|mark| div().flex_none().mt(px(6.)).child(mark)),
+                            ),
+                    )
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.start_editing(Editing::Title, window, cx)
                     }))
@@ -6739,7 +6781,19 @@ impl MainView {
                     .cursor_pointer()
                     .text_sm()
                     .child(status_badge(sub.status, cx))
-                    .child(div().flex_1().truncate().child(sub.title.clone()))
+                    .child(
+                        row()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1p5()
+                            .child(div().min_w_0().truncate().child(sub.title.clone()))
+                            .children(self.read_only_mark(
+                                ("subtask-read-only", ix),
+                                &sub.id,
+                                px(12.),
+                                cx,
+                            )),
+                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.open_panel(&id, window, cx)
                     }))
@@ -6865,6 +6919,7 @@ impl MainView {
                 row()
                     .gap_2()
                     .child(div().text_sm().truncate().child(parent.title.clone()))
+                    .children(self.read_only_mark("parent-read-only", &id, px(12.), cx))
                     .child(feel::gloss(
                         button("parent-open").label("開く").xsmall().on_click(
                             cx.listener(move |this, _, window, cx| {
