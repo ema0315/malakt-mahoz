@@ -390,11 +390,6 @@ fn sent_file(n: usize, file: &ShownFile, session: &Entity<Session>, cx: &App) ->
         .into_any_element()
 }
 
-fn show_ai_shell(window: &mut Window, cx: &mut App) {
-    term::shared(cx).update(cx, |terms, cx| terms.show_ai(cx));
-    crate::ai_tools::reveal_shell(window, cx);
-}
-
 pub(crate) fn icon_button(id: &'static str, icon: &str, tip: &'static str) -> Unpressed {
     button(id).icon(app_icon(icon)).tooltip(tip).ghost().small()
 }
@@ -2457,11 +2452,11 @@ impl AiPane {
     }
 
     fn show_own_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        term::shared(cx).update(cx, |terms, cx| terms.show_ai(cx));
         if self.session == ai::shared(cx) {
-            show_ai_shell(window, cx);
+            self.show_terminal_here(window, cx);
             return;
         }
-        term::shared(cx).update(cx, |terms, cx| terms.show_ai(cx));
         self.set_shell_place(ShellPlace::Docked, cx);
     }
 
@@ -2472,9 +2467,48 @@ impl AiPane {
         cx: &mut Context<Self>,
     ) {
         match term_row {
-            Some(tab) => term::bot::show(tab, window, cx),
+            Some(tab) => {
+                term::bot::pick(tab, cx);
+                self.show_terminal_here(window, cx);
+            }
             None => self.show_own_shell(window, cx),
         }
+    }
+
+    pub fn show_terminal_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shared = ai::shared(cx);
+        let place = shared.read(cx).shell_place;
+        match place {
+            ShellPlace::Window(handle)
+                if crate::ipc::window_op(handle, crate::ipc::WinOp::Activate, cx) =>
+            {
+                return;
+            }
+            ShellPlace::Pane(pane) if crate::shell_pane_in(pane, window, cx) => {
+                crate::show_shell_pane(pane, cx);
+                return;
+            }
+            _ => {}
+        }
+        let own = self.session.clone();
+        if own != shared && place != ShellPlace::Closed {
+            shared.update(cx, |s, cx| s.set_shell_place(ShellPlace::Closed, cx));
+        }
+        let others: Vec<Entity<ai::Session>> = shared
+            .read(cx)
+            .guests
+            .iter()
+            .map(|guest| guest.session.clone())
+            .chain(shared.read(cx).parallel.iter().map(|p| p.session.clone()))
+            .filter(|session| *session != own)
+            .filter(|session| session.read(cx).shell_place == ShellPlace::Docked)
+            .collect();
+        for session in others {
+            session.update(cx, |s, cx| s.set_shell_place(ShellPlace::Closed, cx));
+        }
+        self.set_shell_place(ShellPlace::Docked, cx);
+        window.activate_window();
+        cx.notify();
     }
 
     fn set_shell_place(&mut self, place: ShellPlace, cx: &mut Context<Self>) {
@@ -3734,6 +3768,7 @@ impl AiPane {
         let items = self.session.read(cx).shown_items();
         let same = |item: &Item| matches!(item, Item::AgentTalk { run: other, .. } if other.cli == run.cli && other.id == run.id);
         let last = !items.get(ix + 1..).unwrap_or_default().iter().any(same);
+        let here = pane.clone();
         let (pane, key) = (pane.clone(), (run.cli.clone(), run.id.clone()));
         col()
             .gap_2()
@@ -3787,7 +3822,14 @@ impl AiPane {
             )
             .children(
                 last.then(|| {
-                    crate::agent_chip::chip(("ai-agent-row", ix), ("ai-agent", ix), run, false, cx)
+                    crate::agent_chip::chip(
+                        ("ai-agent-row", ix),
+                        ("ai-agent", ix),
+                        run,
+                        false,
+                        Some(here.clone()),
+                        cx,
+                    )
                 })
                 .flatten(),
             )
@@ -4043,7 +4085,14 @@ impl AiPane {
                         )
                         .test_support(),
                 );
-            chip = crate::agent_chip::chip("ai-talk-agent-row", "ai-talk-agent", run, false, cx);
+            chip = crate::agent_chip::chip(
+                "ai-talk-agent-row",
+                "ai-talk-agent",
+                run,
+                false,
+                Some(pane.clone()),
+                cx,
+            );
         }
         list.children(chip).child(
             row().justify_center().pt_3().child(feel::gloss(
@@ -4271,12 +4320,17 @@ impl AiPane {
         let theme = cx.theme();
         match item {
             Item::Choices(options) => self.render_choices(ix, options, pane, cx),
-            Item::Agent(run) => {
-                crate::agent_chip::chip(("ai-agent-row", ix), ("ai-agent", ix), run, false, cx)
-                    .unwrap_or_else(|| div().into_any_element())
-            }
+            Item::Agent(run) => crate::agent_chip::chip(
+                ("ai-agent-row", ix),
+                ("ai-agent", ix),
+                run,
+                false,
+                Some(pane.clone()),
+                cx,
+            )
+            .unwrap_or_else(|| div().into_any_element()),
             Item::AgentTalk { run, reply, .. } => self.render_talk(ix, run, reply, pane, cx),
-            Item::Agents(batch) => self.render_agents(ix, batch, cx),
+            Item::Agents(batch) => self.render_agents(ix, batch, pane, cx),
             Item::Thread(result) => self.render_thread(ix, result, pane, cx),
             Item::Refs(refs) => row()
                 .id(("ai-refs", ix))
@@ -4547,7 +4601,13 @@ impl AiPane {
         }
     }
 
-    fn render_agents(&self, ix: usize, batch: &AgentBatch, cx: &App) -> AnyElement {
+    fn render_agents(
+        &self,
+        ix: usize,
+        batch: &AgentBatch,
+        pane: &WeakEntity<AiPane>,
+        cx: &App,
+    ) -> AnyElement {
         let theme = cx.theme().clone();
         let total = batch.jobs.len();
         let settled = batch.settled();
@@ -4689,6 +4749,7 @@ impl AiPane {
                                     ("ai-agent-job-row", key),
                                     ("ai-agent-job-chip", key),
                                     run,
+                                    Some(pane.clone()),
                                     cx,
                                 )
                             })),
@@ -7629,7 +7690,27 @@ impl AiPane {
                     .when(side_by_side, |d| d.flex_row())
                     .when(!side_by_side, |d| d.flex_col())
                     .child(self.render_threads(side_by_side, cx))
-                    .child(self.render_chat(cx));
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .when(!wide, |d| d.child(self.render_chat(cx)))
+                            .when(shell_docked, |d| {
+                                d.child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .when(wide, |d| d.flex_1().min_h_0())
+                                        .when(!wide, |d| d.flex_none().h(relative(0.38)))
+                                        .border_t_1()
+                                        .border_color(theme.border)
+                                        .child(self.render_shell(cx)),
+                                )
+                            }),
+                    );
                 self.render_window(base, body, None, title_bar, keys_open, window, cx)
             }
             PaneMode::ShellPane => {

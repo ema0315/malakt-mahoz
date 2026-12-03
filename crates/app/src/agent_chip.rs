@@ -7,6 +7,7 @@ use gpui_kit::*;
 use malakt_ai::agent::{self, Cli};
 use malakt_core::AgentRun;
 
+use crate::ai_view::AiPane;
 use crate::press::button;
 use crate::render::app_icon;
 use crate::scroll::Menus;
@@ -17,18 +18,20 @@ pub fn chip(
     button_id: impl Into<ElementId>,
     run: &AgentRun,
     small: bool,
+    pane: Option<WeakEntity<AiPane>>,
     cx: &App,
 ) -> Option<AnyElement> {
-    build(row_id.into(), button_id.into(), run, small, small, cx)
+    build(row_id.into(), button_id.into(), run, small, small, pane, cx)
 }
 
 pub fn chip_in_row(
     row_id: impl Into<ElementId>,
     button_id: impl Into<ElementId>,
     run: &AgentRun,
+    pane: Option<WeakEntity<AiPane>>,
     cx: &App,
 ) -> Option<AnyElement> {
-    build(row_id.into(), button_id.into(), run, true, false, cx)
+    build(row_id.into(), button_id.into(), run, true, false, pane, cx)
 }
 
 fn build(
@@ -37,6 +40,7 @@ fn build(
     run: &AgentRun,
     small: bool,
     spaced: bool,
+    pane: Option<WeakEntity<AiPane>>,
     cx: &App,
 ) -> Option<AnyElement> {
     let cli = Cli::from_key(&run.cli)?;
@@ -70,7 +74,12 @@ fn build(
                         term::shared(cx).update(cx, |terms, cx| {
                             terms.open_agent_run(&run, program.clone(), cx);
                         });
-                        crate::ai_tools::reveal_shell(window, cx);
+                        match pane.as_ref().and_then(WeakEntity::upgrade) {
+                            Some(pane) => {
+                                pane.update(cx, |pane, cx| pane.show_terminal_here(window, cx))
+                            }
+                            None => crate::ai_tools::reveal_shell(window, cx),
+                        }
                     }),
             ))
             .test_support()

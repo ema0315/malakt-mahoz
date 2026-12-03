@@ -820,6 +820,14 @@ fn serve_shell_panes(cx: &mut App) {
     );
 }
 
+pub(crate) fn shell_pane_in(pane: ipc::ViewRef, window: &Window, cx: &App) -> bool {
+    pane.proc == ipc::here(cx)
+        && window
+            .root::<gpui_kit::base::Root>()
+            .flatten()
+            .is_some_and(|root| root_holds_pane(root.read(cx).view().clone(), pane.entity, cx))
+}
+
 fn shell_pane_window(entity: u64, cx: &mut App) -> Option<AnyWindowHandle> {
     cx.windows().into_iter().find(|handle| {
         handle
@@ -827,26 +835,30 @@ fn shell_pane_window(entity: u64, cx: &mut App) -> Option<AnyWindowHandle> {
                 let Ok(root) = root.downcast::<gpui_kit::base::Root>() else {
                     return false;
                 };
-                let Ok(main) = root.read(cx).view().clone().downcast::<MainView>() else {
-                    return false;
-                };
-                let host = match main.read(cx).hosted.clone() {
-                    Some(chat) => match chat.read(cx).panes.clone() {
-                        Some(panes) => panes,
-                        None => return false,
-                    },
-                    None => main,
-                };
-                let holds = |view: &MainView| {
-                    view.bot_pane
-                        .as_ref()
-                        .is_some_and(|pane| pane.entity_id().as_u64() == entity)
-                };
-                let host = host.read(cx);
-                holds(host) || host.children.values().any(|child| holds(child.read(cx)))
+                root_holds_pane(root.read(cx).view().clone(), entity, cx)
             })
             .unwrap_or(false)
     })
+}
+
+fn root_holds_pane(view: AnyView, entity: u64, cx: &App) -> bool {
+    let Ok(main) = view.downcast::<MainView>() else {
+        return false;
+    };
+    let host = match main.read(cx).hosted.clone() {
+        Some(chat) => match chat.read(cx).panes.clone() {
+            Some(panes) => panes,
+            None => return false,
+        },
+        None => main,
+    };
+    let holds = |view: &MainView| {
+        view.bot_pane
+            .as_ref()
+            .is_some_and(|pane| pane.entity_id().as_u64() == entity)
+    };
+    let host = host.read(cx);
+    holds(host) || host.children.values().any(|child| holds(child.read(cx)))
 }
 
 pub(crate) fn pane_host_in(handle: AnyWindowHandle, cx: &mut App) -> Option<Entity<MainView>> {

@@ -195,7 +195,7 @@ pub fn summary_tab(summary: &str) -> Option<Option<u64>> {
     )
 }
 
-pub fn show(tab: Option<u64>, window: &mut Window, cx: &mut App) {
+pub fn pick(tab: Option<u64>, cx: &mut App) {
     let terms = super::shared(cx);
     let id = {
         let terms = terms.read(cx);
@@ -205,7 +205,6 @@ pub fn show(tab: Option<u64>, window: &mut Window, cx: &mut App) {
     if let Some(id) = id {
         terms.update(cx, |terms, cx| terms.activate(Some(id), cx));
     }
-    crate::ai_tools::reveal_shell(window, cx);
 }
 
 pub fn open_in(session: &str, cx: &App) -> Option<u64> {
