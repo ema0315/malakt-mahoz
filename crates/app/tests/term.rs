@@ -1300,29 +1300,23 @@ every_shell_place!(
     a_shell_works_here
 );
 
-fn the_tab_strip_grips_only_a_shell_window(cx: &mut TestAppContext, spot: ShellSpot) {
+fn the_tab_strip_grips_the_window(cx: &mut TestAppContext, spot: ShellSpot) {
     let (window, mut on) = shell_place(cx, spot);
     let cx = &mut on;
     ui(cx, window, |window, cx| window.click("term-new", cx));
-    let own_window = matches!(spot, ShellSpot::Window | ShellSpot::Child);
     let mut empty = None;
     ui(cx, window, |window, _| {
         let area = window.find("term-tab-area").bounds();
         let tabs = window.find("term-tabs").bounds();
         let tab = window.find(("term-tab", 1usize)).bounds();
+        let grip = window.find("term-strip-grip").bounds();
         assert!(tab.right() <= tabs.right());
-        empty = Some(point(area.right() - px(8.), area.center().y));
-        let Some(grip) = window.try_find("term-strip-grip") else {
-            assert!(!own_window);
-            return;
-        };
-        assert!(own_window);
-        let grip = grip.bounds();
         assert!(grip.left() >= tabs.right());
         assert_eq!(grip.right(), area.right());
         assert_eq!(grip.size.height, area.size.height);
-        assert!(grip.size.width > area.size.width / 2.);
+        assert!(grip.size.width > px(0.));
         assert!(grip.size.height > tab.size.height);
+        empty = Some(point(area.right() - px(8.), area.center().y));
     });
     let at = empty.unwrap();
     let mut v = VisualTestContext::from_window(window, cx);
@@ -1330,7 +1324,7 @@ fn the_tab_strip_grips_only_a_shell_window(cx: &mut TestAppContext, spot: ShellS
     v.update(|window, cx| window.render_frame(cx));
     assert_eq!(
         cx.window_control_under_mouse(window),
-        own_window.then_some(WindowControlArea::Drag)
+        Some(WindowControlArea::Drag)
     );
     let mut v = VisualTestContext::from_window(window, cx);
     v.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
@@ -1345,7 +1339,7 @@ fn the_tab_strip_grips_only_a_shell_window(cx: &mut TestAppContext, spot: ShellS
         Modifiers::default(),
     );
     v.run_until_parked();
-    assert_eq!(cx.window_moves_started(window), usize::from(own_window));
+    assert_eq!(cx.window_moves_started(window), 1);
 
     let maximized = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, _| window.is_maximized())
@@ -1372,19 +1366,80 @@ fn the_tab_strip_grips_only_a_shell_window(cx: &mut TestAppContext, spot: ShellS
         v.run_until_parked();
         shown.push(maximized(cx));
     }
-    let expected = if own_window {
-        [false, true, false]
-    } else {
-        [false, false, false]
-    };
-    assert_eq!(shown, expected);
-    assert_eq!(cx.window_moves_started(window), usize::from(own_window));
+    assert_eq!(shown, [false, true, false]);
+    assert_eq!(cx.window_moves_started(window), 1);
     assert_eq!(terms(cx, |t| t.tabs.len()), 1);
 }
 every_shell_place!(
-    every_shell_place_grips_the_tab_strip_only_in_its_own_window,
-    the_tab_strip_grips_only_a_shell_window
+    every_shell_place_grips_the_window_by_the_tab_strip,
+    the_tab_strip_grips_the_window
 );
+
+#[gpui_kit::test]
+fn the_pane_tab_bar_grips_the_window(cx: &mut TestAppContext) {
+    let (window, view) = start(cx);
+    let id = cx
+        .update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                let id = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+                v.pane_pick = None;
+                id
+            })
+        })
+        .unwrap();
+    let mut empty = None;
+    ui(cx, window, |window, _| {
+        let bar = window.find(("pane-bar", id as usize)).bounds();
+        let add = window.find(("pane-tab-add", id as usize)).bounds();
+        let grip = window.find(("pane-bar-grip", id as usize)).bounds();
+        assert!(grip.left() >= add.right());
+        assert!(grip.right() <= bar.right());
+        assert!(grip.size.width > px(0.));
+        empty = Some(grip.center());
+    });
+    let at = empty.unwrap();
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_move(at, None, Modifiers::default());
+    v.update(|window, cx| window.render_frame(cx));
+    assert_eq!(
+        cx.window_control_under_mouse(window),
+        Some(WindowControlArea::Drag)
+    );
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    v.simulate_mouse_move(
+        at - point(px(6.), px(3.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    v.simulate_mouse_up(
+        at - point(px(6.), px(3.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    v.run_until_parked();
+    assert_eq!(cx.window_moves_started(window), 1);
+    let mut v = VisualTestContext::from_window(window, cx);
+    for click_count in [1, 2] {
+        v.simulate_event(gpui_kit::MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count,
+            first_mouse: false,
+        });
+        v.simulate_event(gpui_kit::MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count,
+        });
+    }
+    v.run_until_parked();
+    assert!(cx
+        .update_window(window, |_, window, _| window.is_maximized())
+        .unwrap());
+}
 
 fn start_child(a: &mut TestAppContext, b: &mut TestAppContext) -> AnyWindowHandle {
     let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
@@ -2056,4 +2111,59 @@ fn the_mcp_button_in_another_process_window_types_the_command(
                 && active_text(mirror) == active_text(owner)
         },
     );
+}
+
+#[gpui_kit::test]
+fn a_press_on_the_window_edges_and_the_pane_bar_grip_goes_on_to_the_system(
+    cx: &mut TestAppContext,
+) {
+    let (window, view) = start(cx);
+    let id = cx
+        .update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                let id = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+                v.pane_pick = None;
+                id
+            })
+        })
+        .unwrap();
+    let mut places = Vec::new();
+    ui(cx, window, |window, _| {
+        let grip = window.find(("pane-bar-grip", id as usize)).bounds();
+        let view = window.viewport_size();
+        places.push(grip.center());
+        places.push(point(px(-3.), view.height / 2.));
+        places.push(point(view.width + px(3.), view.height / 2.));
+        places.push(point(view.width / 2., view.height + px(3.)));
+        places.push(point(view.width / 2., px(2.)));
+    });
+    let mut went_on = Vec::new();
+    for at in places {
+        let result = cx
+            .update_window(window, |_, window, cx| {
+                let down = window.dispatch_event(
+                    gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: at,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: at,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+                down.propagate
+            })
+            .unwrap();
+        went_on.push(result);
+    }
+    assert_eq!(went_on, vec![true; 5]);
 }

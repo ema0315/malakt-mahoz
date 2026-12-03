@@ -52,7 +52,7 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 8 か所だけを
 - 元のテストのウィンドウは、`Window::start_window_move` と `Window::zoom_window` で止まっていました（`unimplemented!`）。
 - `start_window_move` は頼まれた回数を数え、`TestAppContext::window_moves_started` で読めます。`zoom_window` と、macOS のタイトルバーのダブルクリックと同じ `titlebar_double_click`（大きさを変えられるウィンドウだけ）は最大化と元に戻すを切り替え、`Window::is_maximized` が返します。
 - ウィンドウのどこがつかむ場所かを OS が聞くときと同じ問い合わせを、`TestAppContext::window_control_under_mouse` で送れます。
-- `crates/app/tests/term.rs` の `every_shell_place_grips_the_tab_strip_only_in_its_own_window` が使います。
+- `crates/app/tests/term.rs` の `every_shell_place_grips_the_window_by_the_tab_strip` が使います。
 
 前の絵を使う回にも、ウィンドウをつかむ場所（`window_control_area`）を残すようにしました（`reuse-window-controls.patch`）。
 
