@@ -226,6 +226,7 @@ struct Shared {
     remote: Option<Box<dyn Fn(Out) + Send + Sync>>,
     taps: Arc<settle::Taps>,
     size: Mutex<WindowSize>,
+    pid: Option<u32>,
     exited: AtomicBool,
     typed: AtomicBool,
     on_event: Box<dyn Fn(Event) + Send + Sync>,
@@ -313,6 +314,28 @@ pub struct Terminal {
     parser: Option<Mutex<alacritty_terminal::vte::ansi::Processor>>,
 }
 
+#[cfg(target_os = "linux")]
+fn dir_of(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn dir_of(pid: u32) -> Option<PathBuf> {
+    let out = std::process::Command::new("lsof")
+        .args(["-a", "-d", "cwd", "-Fn", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix('n'))
+        .map(PathBuf::from)
+}
+
+#[cfg(not(unix))]
+fn dir_of(_pid: u32) -> Option<PathBuf> {
+    None
+}
+
 fn window_size(cols: usize, rows: usize, cell: (u16, u16)) -> WindowSize {
     WindowSize {
         num_lines: rows as u16,
@@ -353,9 +376,14 @@ impl Terminal {
             size,
             0,
         )?;
+        #[cfg(unix)]
+        let pid = Some(pty.child().id());
+        #[cfg(not(unix))]
+        let pid = None;
         let taps = Arc::new(settle::Taps::default());
         let shared = Arc::new(Shared {
             sender: Mutex::new(None),
+            pid,
             remote: None,
             taps: taps.clone(),
             size: Mutex::new(size),
@@ -396,6 +424,7 @@ impl Terminal {
         let (cols, rows) = (dump.cols.max(2), dump.rows.max(1));
         let shared = Arc::new(Shared {
             sender: Mutex::new(None),
+            pid: None,
             remote: Some(Box::new(out)),
             taps: Default::default(),
             size: Mutex::new(window_size(cols, rows, (8, 16))),
@@ -499,6 +528,14 @@ impl Terminal {
             }
             Out::Resize { cols, rows, cell } => self.resize(cols, rows, cell),
         }
+    }
+
+    pub fn dir(&self) -> Option<PathBuf> {
+        let pid = self.shared.pid?;
+        if self.exited() {
+            return None;
+        }
+        dir_of(pid)
     }
 
     pub fn exited(&self) -> bool {
