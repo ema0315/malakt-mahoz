@@ -380,6 +380,7 @@ macro_rules! plain_fields {
             github,
             github_read,
             listed,
+            listed_fresh,
             model_names,
             local_url,
             local_found,

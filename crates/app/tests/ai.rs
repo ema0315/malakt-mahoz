@@ -42,6 +42,7 @@ struct World {
     written: Arc<Mutex<VecDeque<String>>>,
     fetched: Arc<Mutex<Vec<String>>>,
     cursor_fails: Arc<Mutex<usize>>,
+    lists_down: Arc<Mutex<bool>>,
     routes: Arc<Mutex<VecDeque<String>>>,
     routed: Arc<Mutex<Vec<Value>>>,
     files: tempfile::TempDir,
@@ -127,6 +128,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         written: Arc::default(),
         fetched: Arc::default(),
         cursor_fails: Arc::default(),
+        lists_down: Arc::default(),
         routes: Arc::default(),
         routed: Arc::default(),
         files: tempfile::tempdir().unwrap(),
@@ -147,6 +149,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
     );
     let written = world.written.clone();
     let cursor_fails = world.cursor_fails.clone();
+    let lists_down = world.lists_down.clone();
     let github = world.github.clone();
     let (progress, inline) = (world.progress.clone(), world.inline.clone());
     let forge_watch = world.forge_watch.clone();
@@ -221,6 +224,11 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
             }
             if url == "https://gitea.com/api/v1/repos/o/r/issues/2/comments" {
                 return Ok("[]".into());
+            }
+            if *lists_down.lock().unwrap()
+                && (url.ends_with("/go/v1/models") || url == "https://api.cursor.com/v1/models")
+            {
+                return Err(format!("{url} に接続できませんでした"));
             }
             if url.ends_with("/go/v1/models") {
                 return Ok(json!({"data": [
@@ -13904,6 +13912,75 @@ fn cursor_replies_show_while_written_and_end_at_the_result_line(cx: &mut TestApp
     assert!(shell_texts(cx)
         .iter()
         .any(|l| l.contains("cursor-agent -p --output-format stream-json")));
+}
+
+#[gpui_kit::test]
+fn model_lists_and_choices_are_kept_across_a_restart(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let world = start_with(a, Store::open(&path).unwrap());
+    world.keys.set(Provider::Cursor, "cur-1").unwrap();
+    world.keys.set(Provider::OpenCodeGo, "oc_sk_1").unwrap();
+    let (window, view) = open(a, wide());
+    let pane = open_chat(a, window, &view);
+    open_settings(a, window, &pane);
+    pick_service(a, window, Provider::Cursor);
+    wait(a, "Cursor のモデルの一覧", |s| !s.listed.is_empty());
+    let shared = session(a);
+    a.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_model("q7xk2mvp", cx);
+            s.set_cursor_param("fast", "true", cx);
+        })
+    });
+    pick_service(a, window, Provider::OpenCodeGo);
+    reveal(a, window, "ai-chat", "ai-model-open");
+    ui(a, window, |window, cx| window.click("ai-model-open", cx));
+    wait(a, "OpenCode Go の一覧", |s| s.listed_fresh);
+    ui(a, window, |window, cx| window.click("ai-model-open", cx));
+    ui(a, window, |window, cx| {
+        window.click(("ai-effort", Effort::High as usize), cx)
+    });
+    let shown = |cx: &mut TestAppContext| {
+        read(cx, |s| {
+            (
+                s.provider,
+                s.model().to_owned(),
+                s.listed.iter().map(|m| m.to_string()).collect::<Vec<_>>(),
+                s.effort,
+                Effort::ALL.map(|e| s.effort_allowed(e)),
+            )
+        })
+    };
+    let before = shown(a);
+    assert_eq!(before.2, ["glm-5.3"]);
+    assert_eq!(before.3, Effort::High);
+
+    let again = start_with(b, Store::open(&path).unwrap());
+    *again.lists_down.lock().unwrap() = true;
+    again.keys.set(Provider::Cursor, "cur-1").unwrap();
+    again.keys.set(Provider::OpenCodeGo, "oc_sk_1").unwrap();
+    assert_eq!(shown(b), before);
+    let restarted = session(b);
+    b.update(|cx| restarted.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    wait(b, "Cursor の一覧の失敗", |s| s.error.is_some());
+    assert_eq!(
+        read(b, |s| (
+            s.model().to_owned(),
+            s.listed.iter().map(|m| m.to_string()).collect::<Vec<_>>(),
+            s.cursor_controls().len(),
+            s.cursor_cli_model("q7xk2mvp"),
+        )),
+        (
+            "q7xk2mvp".to_owned(),
+            vec!["h3nd8wzr".to_owned(), "q7xk2mvp".to_owned()],
+            2,
+            "q7xk2mvp-xhigh-fast".to_owned()
+        )
+    );
 }
 
 #[gpui_kit::test]
