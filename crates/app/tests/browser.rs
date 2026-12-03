@@ -336,6 +336,190 @@ fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
     opened
 }
 
+fn saved_items(cx: &mut TestAppContext) -> Vec<downloads::Item> {
+    cx.update(|cx| downloads::shared(cx).read(cx).items.clone())
+}
+
+fn choose_path(cx: &mut TestAppContext, chosen: Option<std::path::PathBuf>) {
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(move |_| chosen);
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn an_artifact_downloads_from_the_list_the_editor_the_page_and_the_chip(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let dir = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_global(downloads::DownloadDir(dir.path().to_owned())));
+    let id = make_artifact(cx, None, "かっ", "<h1>かっ</h1>");
+    let page = cx.update(|cx| {
+        malakt_core::artifact::file_text(
+            &malakt_mahoz::db::shared(cx)
+                .read(cx)
+                .store
+                .artifact(&id)
+                .unwrap(),
+        )
+    });
+    let note = cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| {
+            db.store
+                .create_artifact(
+                    None,
+                    "生とい",
+                    malakt_core::artifact::Kind::Markdown,
+                    "# 生とい\n",
+                )
+                .unwrap()
+                .id
+        })
+    });
+    ui(cx, window, |window, cx| window.click("nav-artifacts", cx));
+    let row_of = |cx: &mut TestAppContext, id: &str| {
+        cx.update(|cx| {
+            view.read(cx)
+                .artifacts
+                .iter()
+                .position(|a| a.id == id)
+                .unwrap()
+        })
+    };
+    let row = row_of(cx, &id);
+    ui(cx, window, |window, cx| {
+        window.hover(("artifact-row", row), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("artifact-download", row), cx)
+    });
+    let html = dir.path().join("かっ.html");
+    assert_eq!(std::fs::read_to_string(&html).unwrap(), page);
+    assert!(!cx.did_prompt_for_new_path());
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.modal, Modal::Artifacts);
+        assert!(v.error.is_none());
+        assert!(v
+            .notice
+            .as_ref()
+            .unwrap()
+            .contains(&html.display().to_string()));
+    });
+    let items = saved_items(cx);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].path, html);
+    assert_eq!(items[0].kind, downloads::Kind::File);
+    assert_eq!(items[0].state, downloads::State::Done);
+    assert_eq!(items[0].received, page.len() as u64);
+    assert_eq!(items[0].url, malakt_core::artifact::url(&id));
+
+    let row = row_of(cx, &note);
+    ui(cx, window, |window, cx| {
+        window.click_with_options(
+            ("artifact-row", row),
+            ClickOptions::new().with_button(MouseButton::Right),
+            cx,
+        )
+    });
+    pick(cx, window, "ダウンロード");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("生とい.md")).unwrap(),
+        "# 生とい\n"
+    );
+    assert_eq!(saved_items(cx).len(), 2);
+
+    let row = row_of(cx, &id);
+    ui(cx, window, |window, cx| {
+        window.hover(("artifact-row", row), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("artifact-download", row), cx)
+    });
+    choose_path(cx, None);
+    assert_eq!(saved_items(cx).len(), 2);
+    let again = dir.path().join("q7xk2mvp.html");
+    ui(cx, window, |window, cx| {
+        window.hover(("artifact-row", row), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("artifact-download", row), cx)
+    });
+    choose_path(cx, Some(again.clone()));
+    assert_eq!(std::fs::read_to_string(&again).unwrap(), page);
+    assert_eq!(saved_items(cx)[0].path, again);
+
+    ui(cx, window, |window, cx| {
+        window.hover(("artifact-row", row), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("artifact-edit", row), cx)
+    });
+    set_editor_body(cx, window, &view, "<p>があ</p>");
+    ui(cx, window, |window, cx| {
+        window.click("artifact-download", cx)
+    });
+    let edited = dir.path().join("w3nd8zqa.html");
+    choose_path(cx, Some(edited.clone()));
+    assert!(std::fs::read_to_string(&edited)
+        .unwrap()
+        .contains("<title>かっ</title><p>があ</p>"));
+    assert_eq!(artifact_body(cx, &id).as_deref(), Some("<h1>かっ</h1>"));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::ArtifactEdit));
+    ui(cx, window, |window, cx| window.click("artifact-cancel", cx));
+    ui(cx, window, |window, cx| window.press("escape", cx));
+
+    cx.update(|cx| {
+        downloads::shared(cx).update(cx, |d, cx| {
+            d.set_rules(
+                Rules {
+                    ask: true,
+                    ..Default::default()
+                },
+                cx,
+            )
+            .unwrap()
+        })
+    });
+    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let url = malakt_mahoz::artifact::page_url(&note);
+    cx.update_window(window, |_, window, cx| browser::open(&url, window, cx))
+        .unwrap();
+    ui(cx, window, |_, _| {});
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    assert_eq!(*world.fake(tab).url.borrow(), url);
+    ui(cx, window, |window, cx| {
+        window.click("browser-artifact-download", cx)
+    });
+    let shown = dir.path().join("p4tq9hcz.md");
+    choose_path(cx, Some(shown.clone()));
+    assert_eq!(std::fs::read_to_string(&shown).unwrap(), "# 生とい\n");
+    ui(cx, window, |window, _| {
+        assert!(window.find("downloads").visible())
+    });
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    let web = open_page(cx, window, "https://ij8nrifm.example/");
+    assert_ne!(web, tab);
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("browser-artifact-download").is_none())
+    });
+
+    let task = task_with(cx, &format!("{}\n表", malakt_core::artifact::url(&id)));
+    open_task(cx, window, &view, &task);
+    ui(cx, window, |window, cx| {
+        window.click_with_options(
+            ("artifact-chip", 0usize),
+            ClickOptions::new().with_button(MouseButton::Right),
+            cx,
+        )
+    });
+    pick(cx, window, "ダウンロード");
+    let chipped = dir.path().join("x8vb2kfm.html");
+    choose_path(cx, Some(chipped.clone()));
+    assert_eq!(std::fs::read_to_string(&chipped).unwrap(), page);
+    assert_eq!(saved_items(cx)[0].path, chipped);
+    assert_eq!(saved_items(cx).len(), 6);
+}
+
 fn ui(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
