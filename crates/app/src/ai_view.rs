@@ -6999,9 +6999,27 @@ impl AiPane {
             && area
                 < crate::render::px(TAB_READABLE)
                     * (count + usize::from(terms.ai_visible())) as f32;
-        let tab = |id: ElementId, icon: &str, label: SharedString, on: bool| {
+        let tab = |id: ElementId, icon: &str, label: SharedString, on: bool, bot: Option<usize>| {
             let small = compact && !on;
             let tip = label.clone();
+            let glyph = || {
+                div()
+                    .relative()
+                    .flex_none()
+                    .size_4()
+                    .child(app_icon(icon).size_4())
+                    .when_some(bot, |d, tab| {
+                        d.child(
+                            div()
+                                .id(("term-tab-bot", tab))
+                                .absolute()
+                                .top(px(-5.))
+                                .right(px(-6.))
+                                .child(app_icon("bot").size(px(10.)))
+                                .test_support(),
+                        )
+                    })
+            };
             row()
                 .id(id)
                 .flex_none()
@@ -7018,7 +7036,7 @@ impl AiPane {
                 .when(small, |d| {
                     d.w_9()
                         .justify_center()
-                        .child(app_icon(icon).size_4().flex_none())
+                        .child(glyph())
                         .tooltip(move |window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(tip.clone())
                                 .build(window, cx)
@@ -7031,7 +7049,7 @@ impl AiPane {
                         .pl_3()
                         .pr_1p5()
                         .gap_2()
-                        .child(app_icon(icon).size_4().flex_none())
+                        .child(glyph())
                         .child(div().min_w_0().truncate().child(label))
                 })
         };
@@ -7044,6 +7062,7 @@ impl AiPane {
                 "bot",
                 ai_label.clone(),
                 active.is_none(),
+                None,
             )
             .when((!compact || active.is_none()) && !ai_closable, |d| d.pr_3())
             .when(!compact || active.is_none(), |d| d.flex_shrink(1000.))
@@ -7097,6 +7116,10 @@ impl AiPane {
         self.tab_shown.set(Some(active));
         let mut shown = 0;
         for id in terms.order() {
+            let by_bot = terms
+                .tab(id)
+                .is_some_and(|item| item.bot.is_some())
+                .then_some(id as usize);
             let (element_id, icon, label, loading) = match terms.tab(id) {
                 Some(item) => (("term-tab", id as usize), "terminal", item.label(), false),
                 None => match terms.page(id) {
@@ -7114,7 +7137,7 @@ impl AiPane {
             }
             shown += 1;
             let on = active == Some(id);
-            let mut item = tab(element_id.into(), icon, label, on);
+            let mut item = tab(element_id.into(), icon, label, on, by_bot);
             if loading && !(compact && !on) {
                 item = item.child(div().flex_none().child(Spinner::new().xsmall()));
             }
