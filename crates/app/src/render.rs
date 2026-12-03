@@ -7441,6 +7441,7 @@ impl MainView {
                 .when(!pinned.is_empty(), |d| {
                     d.child(
                         col()
+                            .id("detail-pinned")
                             .gap_1()
                             .p_2()
                             .rounded(feel::md())
@@ -7461,7 +7462,8 @@ impl MainView {
                                         crate::browser::task_link(self.panel.as_deref()),
                                     ),
                                 )
-                            })),
+                            }))
+                            .test_support(),
                     )
                 })
                 .when(!report_items.is_empty(), |d| {

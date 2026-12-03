@@ -19246,3 +19246,93 @@ every_task_place!(
     every_task_place_fits_long_comments_with_links_to_the_lane,
     fits_long_comments_with_links_to_the_lane_here
 );
+
+fn fits_long_links_in_every_markdown_box_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let body = (0..4)
+        .map(|n| format!("吾輩は猫である。名前はまだ無い。q7xk{n}（https://q7xk2mvp.example/zcqb7stw/b8w3nz5r?k3vn8rtc=y9fz3wqd&q7xk2mvp=zcqb7stw{n}）どこで生れたかとんと見当がつかぬ。\n\n- zcqb{n}: https://q7xk2mvp.example/zcqb7stw/b8w3nz5r/k3vn8rtc?y9fz3wqd={n} 吾輩はここで始めて"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let task = s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "吾輩は猫である".into(),
+                        description: body.clone(),
+                        ..Default::default()
+                    },
+                )?;
+                let pinned = s.add_comment(&task.id, None, &body)?;
+                s.set_comment_pinned(&pinned.id, true)?;
+                Ok((task, pinned))
+            })
+            .unwrap()
+        })
+    });
+    let (task, pinned) = task;
+    open_detail_here(cx, &here, &task.id);
+    for width in [None, Some(malakt_mahoz::state::PANEL_MIN)] {
+        if let Some(width) = width {
+            cx.update(|cx| here.view.update(cx, |v, cx| v.set_panel_width(width, cx)));
+            gpui_kit::VisualTestContext::from_window(here.window, cx)
+                .simulate_resize(win(1100., 900.));
+            cx.run_until_parked();
+        }
+        for id in ["detail-pinned", "detail-description"] {
+            let pane = here.pane;
+            cx.update_window(here.window, move |_, window, _| {
+                let within = match pane {
+                    Some(pane) => window.within(("pane", pane as usize)),
+                    None => window.within("main-view"),
+                };
+                let outer = within.find(id).bounds();
+                let painted: Vec<_> = gpui_kit::base::test_support::texts(window)
+                    .into_iter()
+                    .filter(|t| t.text().contains("q7xk2mvp.example"))
+                    .map(|t| t.bounds())
+                    .filter(|b| outer.contains(&b.origin))
+                    .collect();
+                assert!(
+                    painted.len() >= 4 && painted.iter().all(|b| b.right() <= outer.right()),
+                    "{spot:?} {width:?} {id} {outer:?} {painted:?}"
+                );
+            })
+            .unwrap();
+        }
+    }
+    let view = here.view.clone();
+    let id = pinned.id.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| v.open_comment(&id, window, cx))
+    });
+    ui(cx, here.window, |_, _| {});
+    click_task_here(cx, &here, ("edit-comment", 0usize));
+    click_task_here(cx, &here, "edit-preview");
+    let pane = here.pane;
+    cx.update_window(here.window, move |_, window, _| {
+        let within = match pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        };
+        let outer = within.find("edit-preview-body").bounds();
+        let painted: Vec<_> = gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .filter(|t| t.text().contains("q7xk2mvp.example"))
+            .map(|t| t.bounds())
+            .filter(|b| outer.contains(&b.origin))
+            .collect();
+        assert!(
+            painted.len() >= 4 && painted.iter().all(|b| b.right() <= outer.right()),
+            "{spot:?} {outer:?} {painted:?}"
+        );
+    })
+    .unwrap();
+}
+every_task_place!(
+    every_task_place_fits_long_links_in_every_markdown_box,
+    fits_long_links_in_every_markdown_box_here
+);
