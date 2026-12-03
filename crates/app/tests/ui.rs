@@ -18576,9 +18576,7 @@ fn the_main_window_comes_to_the_front_at_launch_and_the_touched_window_asks_to_u
 }
 
 #[gpui_kit::test]
-fn a_click_or_a_key_in_a_locked_window_asks_for_the_passkey_in_that_window(
-    cx: &mut TestAppContext,
-) {
+fn only_a_key_in_a_locked_window_asks_for_the_passkey_in_that_window(cx: &mut TestAppContext) {
     start(cx);
     let (first, first_view) = open(cx, wide());
     let (second, second_view) = open(cx, wide());
@@ -18590,14 +18588,28 @@ fn a_click_or_a_key_in_a_locked_window_asks_for_the_passkey_in_that_window(
         cx.update(|cx| view.read(cx).error.clone().map(|e| e.to_string()))
     };
 
-    ui(cx, second, |_, _| {});
-    {
-        let mut v = gpui_kit::VisualTestContext::from_window(second, cx);
+    for window in [second, first, second] {
+        cx.update_window(window, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+        ui(cx, window, |_, _| {});
+        let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
         let at = Point::new(px(40.), px(200.));
+        v.simulate_mouse_move(at, None, Modifiers::default());
         v.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
         v.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
         v.run_until_parked();
     }
+    assert!(asked.lock().unwrap().is_empty());
+    cx.update(|cx| assert!(!first_view.read(cx).verifying(cx)));
+    assert!(!unlocked(cx));
+
+    cx.simulate_keystrokes(second, "secondary-shift-l");
+    cx.run_until_parked();
+    assert!(asked.lock().unwrap().is_empty());
+
+    cx.simulate_keystrokes(second, "a");
+    cx.run_until_parked();
     assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
     assert_eq!(
         error(cx, &second_view).as_deref(),

@@ -230,7 +230,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     db::init(store, cx);
     app_look::init(cx);
     db::watch_keys(cx);
-    cx.intercept_keystrokes(|_, window, cx| unlock_where_touched(window, cx))
+    cx.intercept_keystrokes(|event, window, cx| unlock_on_key(&event.keystroke, window, cx))
         .detach();
     autoscroll::init(cx);
     plugins::init(cx);
@@ -368,9 +368,16 @@ pub fn front_main(cx: &mut App) {
     session::when_main_front(|_| {}, cx);
 }
 
-pub fn unlock_where_touched(window: &mut Window, cx: &mut App) {
+pub fn unlock_on_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) {
     let db = db::shared(cx);
     if db.read(cx).unlocked || db.read(cx).verifying {
+        return;
+    }
+    let locks = window
+        .bindings_for_action(&LockNow)
+        .iter()
+        .any(|binding| binding.match_keystrokes(std::slice::from_ref(keystroke)) == Some(false));
+    if locks {
         return;
     }
     let Some(view) = window
