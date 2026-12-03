@@ -2707,6 +2707,25 @@ impl BrowserPane {
         self.terms
             .update(cx, |terms, cx| terms.page_step(id, step, cx));
     }
+
+    pub fn download_artifact(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let artifact = match crate::artifact_save::read(id, cx) {
+            Ok(artifact) => artifact,
+            Err(error) => return self.terms.update(cx, |terms, cx| terms.fail(error, cx)),
+        };
+        let pane = cx.entity().downgrade();
+        crate::artifact_save::download(artifact, window, cx, move |result, window, cx| {
+            let shown = pane.update(cx, |this, cx| match result {
+                Ok(_) => this
+                    .downloads
+                    .update(cx, |downloads, cx| downloads.show(window, cx)),
+                Err(error) => this.terms.update(cx, |terms, cx| terms.fail(error, cx)),
+            });
+            if let Err(e) = shown {
+                eprintln!("アーティファクトを保存したブラウザのペインが閉じられました: {e}");
+            }
+        });
+    }
 }
 
 fn bar_text(url: &str) -> String {
@@ -4103,6 +4122,18 @@ impl Render for BrowserPane {
                         move |_, _, cx| cx.open_url(&url)
                     }),
             ))
+            .children(crate::artifact::id_in(&url).map(|artifact| {
+                feel::gloss(
+                    tool(
+                        "browser-artifact-download",
+                        crate::artifact_save::ICON,
+                        crate::artifact_save::LABEL,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.download_artifact(&artifact, window, cx)
+                    })),
+                )
+            }))
             .children(crate::downloads_ui::toolbar_button(&self.downloads, cx))
             .children(has_task.then(|| {
                 feel::gloss(

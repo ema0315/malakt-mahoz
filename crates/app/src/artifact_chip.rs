@@ -1,4 +1,5 @@
 use gpui_kit::base::TestSupportExt;
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::text::{
     markdown_ast, InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode,
     MarkdownParseContext, MarkdownPlugin,
@@ -10,6 +11,7 @@ use gpui_kit::{
 
 use crate::feel;
 use crate::render::app_icon;
+use crate::scroll::Menus;
 
 const NAME: &str = "artifact-chip";
 
@@ -88,8 +90,41 @@ impl MarkdownPlugin for ArtifactChip {
                     gpui_kit::component::tooltip::Tooltip::new("アーティファクトを開く")
                         .build(window, cx)
                 })
-                .on_click(move |_, window, cx| crate::browser::open(&link, window, cx))
-                .test_support(),
+                .on_click({
+                    let link = link.clone();
+                    move |_, window, cx| {
+                        cx.stop_propagation();
+                        crate::browser::open(&link, window, cx)
+                    }
+                })
+                .test_support()
+                .right_menu({
+                    let id = id.clone();
+                    move |menu, _, _| chip_menu(menu, &link, &id)
+                }),
         ))
+    }
+}
+
+fn chip_menu(menu: PopupMenu, link: &str, id: &str) -> PopupMenu {
+    let (link, id) = (link.to_owned(), id.to_owned());
+    menu.item(
+        PopupMenuItem::new("開く")
+            .icon(app_icon("external-link"))
+            .on_click(move |_, window, cx| crate::browser::open(&link, window, cx)),
+    )
+    .item(
+        PopupMenuItem::new(crate::artifact_save::LABEL)
+            .icon(app_icon(crate::artifact_save::ICON))
+            .on_click(move |_, window, cx| download(&id, window, cx)),
+    )
+}
+
+fn download(id: &str, window: &mut Window, cx: &mut App) {
+    match crate::artifact_save::read(id, cx) {
+        Ok(artifact) => {
+            crate::artifact_save::download(artifact, window, cx, crate::artifact_save::tell)
+        }
+        Err(error) => crate::artifact_save::tell(Err(error), window, cx),
     }
 }

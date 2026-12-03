@@ -9,6 +9,7 @@ mod app_look_view;
 pub mod artifact;
 mod artifact_chip;
 pub mod artifact_list;
+pub mod artifact_save;
 pub mod autoscroll;
 pub mod autostart;
 mod backdrop;

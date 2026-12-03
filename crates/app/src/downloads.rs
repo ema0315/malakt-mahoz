@@ -133,13 +133,33 @@ struct ItemShown {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Cmd {
     Opened,
-    Remove { id: u64 },
+    Remove {
+        id: u64,
+    },
     Clear,
-    Reveal { id: u64 },
-    OpenFile { id: u64 },
-    SetRules { rules: Rules },
-    PdfStarted { id: u64, url: String, path: PathBuf },
-    PdfDone { id: u64, result: Result<(), String> },
+    Reveal {
+        id: u64,
+    },
+    OpenFile {
+        id: u64,
+    },
+    SetRules {
+        rules: Rules,
+    },
+    PdfStarted {
+        id: u64,
+        url: String,
+        path: PathBuf,
+    },
+    PdfDone {
+        id: u64,
+        result: Result<(), String>,
+    },
+    Saved {
+        url: String,
+        path: PathBuf,
+        result: Result<u64, String>,
+    },
 }
 
 impl crate::ipc::Shared for Downloads {
@@ -214,6 +234,7 @@ impl crate::ipc::Shared for Downloads {
                 self.add_as(id, url, path, Kind::Pdf, cx);
             }
             Cmd::PdfDone { id, result } => self.pdf_done(id, result, cx),
+            Cmd::Saved { url, path, result } => self.saved(url, path, result, cx),
         }
     }
 }
@@ -634,6 +655,49 @@ impl Downloads {
         cx.notify();
     }
 
+    pub fn saved(
+        &mut self,
+        url: String,
+        path: PathBuf,
+        result: Result<u64, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ask_owner(
+            Cmd::Saved {
+                url: url.clone(),
+                path: path.clone(),
+                result: result.clone(),
+            },
+            cx,
+        ) {
+            return;
+        }
+        let id = self.next;
+        self.next += 1;
+        let (state, size) = match result {
+            Ok(size) => (State::Done, Some(size)),
+            Err(reason) => (State::Failed { reason }, None),
+        };
+        self.items.insert(
+            0,
+            Item {
+                id,
+                url,
+                path,
+                kind: Kind::File,
+                state,
+                received: size.unwrap_or(0),
+                total: size,
+                started_at: malakt_core::now_ms(),
+                seen: false,
+                missing: false,
+                waiting: false,
+            },
+        );
+        self.save(cx);
+        cx.notify();
+    }
+
     pub fn opened(&mut self, cx: &mut Context<Self>) {
         if self.ask_owner(Cmd::Opened, cx) {
             return;
@@ -937,6 +1001,10 @@ pub fn pdf_taken(title: &str, cx: &App) -> bool {
 }
 
 pub fn pdf_name(title: &str) -> String {
+    file_name(title, "pdf")
+}
+
+pub fn file_name(title: &str, extension: &str) -> String {
     let mut name: String = title
         .chars()
         .map(|c| match c {
@@ -950,8 +1018,9 @@ pub fn pdf_name(title: &str) -> String {
     if name.is_empty() {
         name = "ページ".to_owned();
     }
-    if !name.to_lowercase().ends_with(".pdf") {
-        name.push_str(".pdf");
+    let dotted = format!(".{extension}");
+    if !name.to_lowercase().ends_with(&dotted) {
+        name.push_str(&dotted);
     }
     name
 }
