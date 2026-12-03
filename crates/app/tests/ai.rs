@@ -14686,3 +14686,249 @@ fn a_parallel_chat_whose_chat_was_deleted_opens_from_its_row(cx: &mut TestAppCon
     assert!(read(cx, |s| s.parallel.is_empty()));
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
 }
+
+fn sh_terminals(cx: &mut TestAppContext) {
+    let sh = malakt_term::Profile {
+        id: "sh".into(),
+        name: "sh".into(),
+        kind: malakt_term::profile::Kind::Shell,
+        program: "/bin/sh".into(),
+        args: Vec::new(),
+    };
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.set_profiles(vec![sh], cx))
+    });
+}
+
+fn wait_ticking(cx: &mut TestAppContext, what: &str, f: impl Fn(&Session) -> bool) {
+    for _ in 0..3000 {
+        cx.run_until_parked();
+        if read(cx, &f) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        cx.executor().advance_clock(Duration::from_millis(100));
+    }
+    panic!("輩は猫である名前はまだ無: {what}");
+}
+
+fn terminal_tabs(cx: &mut TestAppContext) -> Vec<(u64, String, bool, bool)> {
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx)
+            .read(cx)
+            .tabs
+            .iter()
+            .map(|tab| (tab.id, tab.label().to_string(), tab.bot.is_some(), tab.lent))
+            .collect()
+    })
+}
+
+fn terminal_text(cx: &mut TestAppContext, id: u64) -> String {
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx)
+            .read(cx)
+            .tab(id)
+            .map(|tab| tab.terminal.tail(50))
+            .unwrap_or_default()
+    })
+}
+
+fn wait_terminal(cx: &mut TestAppContext, id: u64, text: &str) {
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        if terminal_text(cx, id).contains(text) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!(
+        "輩は猫である名前はまだ無: {text}\n{}",
+        terminal_text(cx, id)
+    );
+}
+
+fn tool_results(world: &World) -> Vec<(String, bool)> {
+    let sent = world.sent();
+    let body = &sent.last().expect("かしその当").2;
+    body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["content"].as_array().cloned().unwrap_or_default())
+        .filter(|c| c["type"] == "tool_result")
+        .map(|c| {
+            (
+                c["content"].as_str().unwrap_or_default().to_owned(),
+                c["is_error"] == true,
+            )
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    sh_terminals(cx);
+    let bot = {
+        let session = session(cx);
+        cx.update(|cx| session.read(cx).current_bot(cx).unwrap().name)
+    };
+
+    world.reply(tool_reply(
+        "t1",
+        "terminal",
+        json!({"action": "open", "name": "q7xk2mvp"}),
+    ));
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "どこで生れたか", |s| s.pending.is_some());
+    assert_eq!(
+        read(cx, |s| s.pending.as_ref().map(|p| p.text.to_string())).as_deref(),
+        Some("ターミナルを開きます。")
+    );
+    ui(cx, window, |window, cx| window.click("ai-allow-always", cx));
+    wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    let tabs = terminal_tabs(cx);
+    assert_eq!(tabs.len(), 1);
+    let (id, label, by_bot, lent) = tabs[0].clone();
+    assert_eq!(label, format!("q7xk2mvp（{bot}）"));
+    assert!(by_bot && !lent);
+    assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Closed);
+    let opened: Value = serde_json::from_str(&tool_results(&world)[0].0).unwrap();
+    assert_eq!(opened["id"], json!(id));
+    assert_eq!(opened["opened_by"], json!("bot"));
+
+    let at = read(cx, |s| {
+        s.items
+            .iter()
+            .position(|item| matches!(item, Item::Tool { .. }))
+            .expect("ツールの行がある")
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("ai-tools-shell", at), cx)
+    });
+    assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
+    let shown = cx.update(|cx| {
+        let terms = malakt_mahoz::term::shared(cx).read(cx);
+        (terms.ai_shown, terms.active)
+    });
+    assert_eq!(shown, (false, Some(id)));
+
+    world.reply(tool_reply(
+        "t2",
+        "terminal",
+        json!({"action": "send", "id": id, "text": "cat"}),
+    ));
+    world.reply(tool_reply(
+        "t3",
+        "terminal",
+        json!({"action": "send", "id": id, "text": "h3nd8wzr", "keys": ["ctrl+d"]}),
+    ));
+    world.reply(tool_reply(
+        "t4",
+        "terminal",
+        json!({"action": "send", "id": id, "text": "echo code-$?", "enter": false, "keys": ["enter"]}),
+    ));
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    assert!(read(cx, |s| s.pending.is_none()));
+    wait_terminal(cx, id, "code-0");
+    let text = terminal_text(cx, id);
+    assert_eq!(text.matches("h3nd8wzr").count(), 2, "{text}");
+
+    world.reply(tool_reply(
+        "t5",
+        "terminal",
+        json!({"action": "read", "id": id, "lines": 2}),
+    ));
+    world.reply(tool_reply(
+        "t6",
+        "terminal",
+        json!({"action": "close", "id": id}),
+    ));
+    world.reply(tool_reply("t7", "terminal", json!({"action": "list"})));
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    let results = tool_results(&world);
+    let read_back: Value = serde_json::from_str(&results[4].0).unwrap();
+    let screen = read_back["screen"].as_str().unwrap();
+    assert!(screen.contains("code-0"), "{screen}");
+    assert!(!screen.contains("h3nd8wzr"), "{screen}");
+    assert_eq!(results[5].0, json!({"closed": id}).to_string());
+    assert_eq!(results[6].0, json!({"terminals": []}).to_string());
+    assert!(terminal_tabs(cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_terminal_the_user_opened_is_used_only_after_the_user_lends_it(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    sh_terminals(cx);
+    let id = cx
+        .update(|cx| {
+            malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.open(Some("sh"), None, cx))
+        })
+        .expect("ターミナルを開く");
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
+    let send = json!({"action": "send", "id": id, "text": "echo lent-$((3+4))"});
+
+    world.reply(tool_reply("t1", "terminal", send.clone()));
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "どこで生れたか", |s| s.pending.is_some());
+    assert_eq!(
+        read(cx, |s| s.pending.as_ref().map(|p| p.text.to_string())).as_deref(),
+        Some(
+            "ユーザーが開いたターミナル「sh」を bot に渡します。bot はこのターミナルを読み、入力し、閉じられます。\nターミナルに入力します: echo lent-$((3+4))"
+        )
+    );
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    assert_eq!(terminal_tabs(cx), [(id, "sh".to_owned(), false, false)]);
+    assert!(!terminal_text(cx, id).contains("lent-7"));
+
+    world.reply(tool_reply("t2", "terminal", send.clone()));
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "どこで生れたか", |s| s.pending.is_some());
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    assert_eq!(terminal_tabs(cx), [(id, "sh".to_owned(), false, true)]);
+    wait_terminal(cx, id, "lent-7");
+
+    world.reply(tool_reply(
+        "t3",
+        "terminal",
+        json!({"action": "send", "id": id, "text": "echo again-$((4+4))"}),
+    ));
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    wait_terminal(cx, id, "again-8");
+    let message = world.sent().last().unwrap().2["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .filter(|m| m["role"] == "user")
+        .find_map(|m| {
+            m["content"]
+                .as_array()?
+                .iter()
+                .find_map(|c| c["text"].as_str().map(str::to_owned))
+        })
+        .unwrap();
+    assert!(
+        message.contains(&format!(
+            "terminal で使えるターミナル（id と名前）: {id}「sh」"
+        )),
+        "{message}"
+    );
+}

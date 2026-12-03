@@ -11154,11 +11154,22 @@ impl Session {
                 )));
             }
         }
+        let lend = if name == crate::term::bot::TOOL {
+            cx.update(|cx| crate::term::bot::foreign(&call.args, cx))
+        } else {
+            None
+        };
+        if lend.is_some() && (nobody || relay.is_some()) {
+            return Ok(Err(ToolError::Failed(
+                "ユーザーが開いたターミナルは、ユーザーが見ている会話からだけ使えます。open で自分のターミナルを開いてください".into(),
+            )));
+        }
+        let confirm = confirm || lend.is_some();
         let runs = matches!(
             name,
             tools::RUN_SHELL | tools::RUN_AGENT | tools::RUN_AGENTS
-        );
-        let unattended = (instructed || parallel) && runs;
+        ) || name == crate::term::bot::TOOL;
+        let unattended = (instructed || parallel) && runs && lend.is_none();
         if nobody && confirm && !unattended {
             return Ok(Err(ToolError::Failed(
                 if instructed {
@@ -11173,7 +11184,9 @@ impl Session {
         if let Some(conv) = relay.filter(|_| confirm) {
             let text = this
                 .read_with(cx, |s, cx| {
-                    let text = if app_tool {
+                    let text = if name == crate::term::bot::TOOL {
+                        crate::term::bot::confirmation_text(&call.args, cx)
+                    } else if app_tool {
                         crate::ai_tools::confirmation_text(name, &call.args)
                     } else {
                         tools::confirmation_text(
@@ -11218,13 +11231,15 @@ impl Session {
             let (tx, rx) = async_channel::bounded(1);
             let asked = this
                 .update(cx, |s, cx| {
-                    if s.auto_run || s.allowed.iter().any(|t| t == name) {
+                    if lend.is_none() && (s.auto_run || s.allowed.iter().any(|t| t == name)) {
                         return Some(false);
                     }
                     if s.pending.as_ref().is_some_and(Pending::waited) {
                         return None;
                     }
-                    let text = if app_tool {
+                    let text = if name == crate::term::bot::TOOL {
+                        crate::term::bot::confirmation_text(&call.args, cx)
+                    } else if app_tool {
                         crate::ai_tools::confirmation_text(name, &call.args)
                     } else {
                         tools::confirmation_text(
@@ -11257,6 +11272,10 @@ impl Session {
             }
             confirm = false;
         }
+        if let Some((id, _)) = &lend {
+            let id = *id;
+            cx.update(|cx| crate::term::shared(cx).update(cx, |terms, cx| terms.lend(id, cx)));
+        }
         let failed = |e: String| Ok(Err(ToolError::Failed(e)));
         let tracking = this
             .read_with(cx, |s, _| {
@@ -11271,6 +11290,17 @@ impl Session {
             return failed(
                 "コメントからの更新では、コメントが書かれたタスクの更新だけができます".into(),
             );
+        }
+        if name == crate::term::bot::TOOL {
+            let bot = this
+                .read_with(cx, |s, cx| s.current_bot(cx).map(|bot| bot.name))
+                .map_err(gone)?;
+            let bot = match bot {
+                Ok(bot) => bot,
+                Err(e) => return failed(e),
+            };
+            let result = crate::term::bot::run(&call.args, &bot, cx).await;
+            return Ok(result.map_err(ToolError::Failed));
         }
         if name == crate::browser::READ_TOOL {
             let asked = cx.update(|cx| crate::browser::read_page(&call.args, cx));

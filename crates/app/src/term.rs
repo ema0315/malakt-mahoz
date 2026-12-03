@@ -14,6 +14,7 @@ use malakt_term::{Select, Terminal};
 use crate::db::{self, Db};
 use crate::feel::Lit;
 
+pub mod bot;
 pub mod mirror;
 
 const PROFILE_SETTING: &str = "term.profile";
@@ -88,6 +89,8 @@ pub struct Tab {
     pub shell: SharedString,
     pub task: Option<SharedString>,
     pub title: Option<SharedString>,
+    pub bot: Option<SharedString>,
+    pub lent: bool,
     pub terminal: Arc<Terminal>,
     pub paths: malakt_term::PathStyle,
     pub profile: Profile,
@@ -110,6 +113,8 @@ impl Tab {
             shell: profile.name.clone().into(),
             task: None,
             title: None,
+            bot: None,
+            lent: false,
             terminal,
             paths: malakt_term::PathStyle::Posix,
             profile,
@@ -129,6 +134,7 @@ impl Tab {
     pub fn label(&self) -> SharedString {
         self.task
             .clone()
+            .or_else(|| self.bot.clone())
             .or_else(|| self.title.clone())
             .unwrap_or_else(|| self.shell.clone())
     }
@@ -718,6 +724,8 @@ impl Terms {
             shell: found.name.clone().into(),
             task: task.map(|task| task.title.into()),
             title: None,
+            bot: None,
+            lent: false,
             terminal,
             paths: found.path_style(cfg!(windows)),
             profile: found.clone(),

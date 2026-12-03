@@ -851,6 +851,39 @@ impl Terminal {
         }
     }
 
+    pub fn tail(&self, lines: usize) -> String {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let (cols, rows) = (grid.columns(), grid.screen_lines() as i32);
+        let first = -(grid.history_size() as i32);
+        let mut out: Vec<String> = Vec::new();
+        for line in (first..rows).rev() {
+            if out.len() >= lines {
+                break;
+            }
+            let row = &grid[alacritty_terminal::index::Line(line)];
+            let mut text = String::new();
+            for col in 0..cols {
+                let cell = &row[Column(col)];
+                if cell
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                {
+                    continue;
+                }
+                text.push(if cell.c == '\t' { ' ' } else { cell.c });
+                text.extend(cell.zerowidth().into_iter().flatten());
+            }
+            text.truncate(text.trim_end().len());
+            if out.is_empty() && text.is_empty() {
+                continue;
+            }
+            out.push(text);
+        }
+        out.reverse();
+        out.join("\n")
+    }
+
     pub fn kill(&self) {
         if let Some(sender) = self.shared.sender.lock().unwrap().take() {
             let _ = sender.send(Msg::Shutdown);
