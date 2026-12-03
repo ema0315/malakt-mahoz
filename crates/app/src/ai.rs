@@ -10146,7 +10146,9 @@ impl Session {
                     for (kind, line) in &shown {
                         s.push_shell(*kind, line);
                     }
-                    cx.notify();
+                    if s.shell_seen(cx) {
+                        cx.emit(TextChanged);
+                    }
                 })
                 .map_err(|_| dropped())?;
             }
