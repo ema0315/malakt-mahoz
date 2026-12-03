@@ -368,6 +368,14 @@ pub fn front_main(cx: &mut App) {
     session::when_main_front(|_| {}, cx);
 }
 
+pub fn key_asks_to_unlock(keystroke: &Keystroke, window_active: bool) -> bool {
+    window_active
+        && !matches!(
+            keystroke.key.as_str(),
+            "shift" | "control" | "alt" | "platform" | "function"
+        )
+}
+
 pub fn unlock_on_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) {
     let db = db::shared(cx);
     if db.read(cx).unlocked || db.read(cx).verifying {
@@ -377,7 +385,7 @@ pub fn unlock_on_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) {
         .bindings_for_action(&LockNow)
         .iter()
         .any(|binding| binding.match_keystrokes(std::slice::from_ref(keystroke)) == Some(false));
-    if locks {
+    if locks || !key_asks_to_unlock(keystroke, window.is_window_active()) {
         return;
     }
     let Some(view) = window
