@@ -1069,6 +1069,7 @@ pub const UNSENT_EMPTY: &str = "未入力";
 pub const UNSENT_LOCKED: &str = "ロック中";
 pub const UNSENT_LOADING: &str = "ファイルの読み込み中";
 pub const UNSENT_NO_KEY: &str = "API キーなし";
+pub const UNSENT_KEY_FAILED: &str = "API キーの読み込みエラー";
 
 pub const CHAT_WIDTH: f32 = 440.;
 pub const SHELL_WIDTH: f32 = 360.;
@@ -9185,8 +9186,10 @@ impl Session {
     }
 
     pub fn send_blocked(&self, text: &str, cx: &App) -> Option<&'static str> {
-        self.refuses(text, cx).or_else(|| {
-            (self.key == KeyState::Missing && self.provider.needs_key()).then_some(UNSENT_NO_KEY)
+        self.refuses(text, cx).or(match self.key {
+            KeyState::Missing if self.provider.needs_key() => Some(UNSENT_NO_KEY),
+            KeyState::Failed(_) => Some(UNSENT_KEY_FAILED),
+            _ => None,
         })
     }
 
