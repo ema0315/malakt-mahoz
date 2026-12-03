@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 #[cfg(any(windows, target_os = "macos"))]
 use gpui_kit::RenderImage;
-use gpui_kit::{Bounds, Pixels, Window};
+use gpui_kit::{Bounds, Corners, Pixels, Window};
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
 use wry::{dpi, NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
 
@@ -372,6 +372,186 @@ fn artifact_response(
 
 struct Wry {
     view: WebView,
+    bounds: std::cell::Cell<Bounds<Pixels>>,
+    corners: std::cell::Cell<Corners<Pixels>>,
+}
+
+impl Wry {
+    fn shape(&self) -> Result<(), String> {
+        let bounds = self.bounds.get();
+        let size = (
+            f32::from(bounds.size.width).max(1.),
+            f32::from(bounds.size.height).max(1.),
+        );
+        let corners = self.corners.get();
+        let radii = [
+            corners.top_left,
+            corners.top_right,
+            corners.bottom_right,
+            corners.bottom_left,
+        ]
+        .map(f32::from);
+        cut_corners(&self.view, size, radii)
+    }
+}
+
+#[cfg(any(windows, target_os = "linux", test))]
+pub(crate) fn rounded_rows(width: i32, height: i32, radii: [f32; 4]) -> Vec<[i32; 4]> {
+    let [top_left, top_right, bottom_right, bottom_left] = radii.map(|r| r.max(0.));
+    let inset = |radius: f32, from_edge: i32| -> i32 {
+        if radius <= 0. || from_edge as f32 >= radius {
+            return 0;
+        }
+        let rise = radius - (from_edge as f32 + 0.5);
+        (radius - (radius * radius - rise * rise).max(0.).sqrt()).round() as i32
+    };
+    let mut rows: Vec<[i32; 4]> = Vec::new();
+    for y in 0..height.max(0) {
+        let from_bottom = height - 1 - y;
+        let left = inset(top_left, y).max(inset(bottom_left, from_bottom));
+        let right = width - inset(top_right, y).max(inset(bottom_right, from_bottom));
+        if right <= left {
+            continue;
+        }
+        match rows.last_mut() {
+            Some(last)
+                if last[0] == left && last[0] + last[2] == right && last[1] + last[3] == y =>
+            {
+                last[3] += 1
+            }
+            _ => rows.push([left, y, right - left, 1]),
+        }
+    }
+    rows
+}
+
+#[cfg(windows)]
+fn cut_corners(view: &WebView, size: (f32, f32), radii: [f32; 4]) -> Result<(), String> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+    use wry::WebViewExtWindows;
+
+    let failed = |e: windows::core::Error| e.message();
+    let mut hwnd = HWND::default();
+    unsafe { view.controller().ParentWindow(&mut hwnd) }.map_err(failed)?;
+    if radii.iter().all(|r| *r <= 0.) {
+        unsafe { SetWindowRgn(hwnd, None, true) };
+        return Ok(());
+    }
+    let mut client = RECT::default();
+    unsafe { GetClientRect(hwnd, &mut client) }.map_err(failed)?;
+    let (width, height) = (client.right - client.left, client.bottom - client.top);
+    let scale = width as f32 / size.0;
+    let region = unsafe { CreateRectRgn(0, 0, 0, 0) };
+    for [x, y, w, h] in rounded_rows(width, height, radii.map(|r| r * scale)) {
+        let row = unsafe { CreateRectRgn(x, y, x + w, y + h) };
+        unsafe {
+            CombineRgn(Some(region), Some(region), Some(row), RGN_OR);
+            let _ = DeleteObject(row.into());
+        }
+    }
+    if unsafe { SetWindowRgn(hwnd, Some(region), true) } == 0 {
+        unsafe {
+            let _ = DeleteObject(region.into());
+        }
+        return Err(windows::core::Error::from_thread().message());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn cut_corners(view: &WebView, _size: (f32, f32), radii: [f32; 4]) -> Result<(), String> {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use wry::WebViewExtMacOS;
+
+    let web = view.webview();
+    let radius = radii.iter().copied().fold(0f32, f32::max);
+    web.setWantsLayer(true);
+    let layer: *mut AnyObject = unsafe { msg_send![&*web, layer] };
+    let Some(layer) = (unsafe { layer.as_ref() }) else {
+        return Err("ページの層がありません".to_owned());
+    };
+    let flipped: bool = unsafe { msg_send![layer, contentsAreFlipped] };
+    let [top_left, top_right, bottom_right, bottom_left] = if flipped {
+        [1usize, 2, 8, 4]
+    } else {
+        [4usize, 8, 2, 1]
+    };
+    let mask = [top_left, top_right, bottom_right, bottom_left]
+        .into_iter()
+        .zip(radii)
+        .filter(|(_, r)| *r > 0.)
+        .fold(0usize, |mask, (bit, _)| mask | bit);
+    unsafe {
+        let _: () = msg_send![layer, setCornerRadius: f64::from(radius)];
+        let _: () = msg_send![layer, setMaskedCorners: mask];
+        let _: () = msg_send![layer, setMasksToBounds: radius > 0.];
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn cut_corners(view: &WebView, size: (f32, f32), radii: [f32; 4]) -> Result<(), String> {
+    use gtk::glib::translate::ToGlibPtr;
+    use gtk::prelude::*;
+    use wry::WebViewExtUnix;
+    use x11rb::connection::Connection;
+    use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
+    use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
+
+    unsafe extern "C" {
+        fn gdk_x11_window_get_xid(window: *mut gtk::gdk::ffi::GdkWindow) -> std::ffi::c_ulong;
+    }
+    let Some(window) = view.webview().toplevel().and_then(|top| top.window()) else {
+        return Err("ページのウィンドウがありません".to_owned());
+    };
+    let xid = unsafe { gdk_x11_window_get_xid(window.to_glib_none().0) } as u32;
+    let failed = |e: &dyn std::fmt::Display| e.to_string();
+    let (conn, _) = x11rb::connect(None).map_err(|e| failed(&e))?;
+    if radii.iter().all(|r| *r <= 0.) {
+        conn.shape_mask(SO::SET, SK::BOUNDING, xid, 0, 0, x11rb::NONE)
+            .map_err(|e| failed(&e))?
+            .check()
+            .map_err(|e| failed(&e))?;
+    } else {
+        let scale = window.scale_factor() as f32;
+        let rows = rounded_rows(
+            (size.0 * scale).round() as i32,
+            (size.1 * scale).round() as i32,
+            radii.map(|r| r * scale),
+        );
+        let rectangles: Vec<Rectangle> = rows
+            .into_iter()
+            .map(|[x, y, w, h]| Rectangle {
+                x: x as i16,
+                y: y as i16,
+                width: w as u16,
+                height: h as u16,
+            })
+            .collect();
+        conn.shape_rectangles(
+            SO::SET,
+            SK::BOUNDING,
+            ClipOrdering::UNSORTED,
+            xid,
+            0,
+            0,
+            &rectangles,
+        )
+        .map_err(|e| failed(&e))?
+        .check()
+        .map_err(|e| failed(&e))?;
+    }
+    conn.flush().map_err(|e| failed(&e))
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn cut_corners(_view: &WebView, _size: (f32, f32), _radii: [f32; 4]) -> Result<(), String> {
+    Err("この OS では、ページの角を丸められません".into())
 }
 
 fn text(e: wry::Error) -> String {
@@ -402,7 +582,17 @@ impl Engine for Wry {
     }
 
     fn place(&self, bounds: Bounds<Pixels>) -> Result<(), String> {
-        self.view.set_bounds(rect(bounds)).map_err(text)
+        self.view.set_bounds(rect(bounds)).map_err(text)?;
+        self.bounds.set(bounds);
+        if self.corners.get() == Corners::default() {
+            return Ok(());
+        }
+        self.shape()
+    }
+
+    fn round(&self, corners: Corners<Pixels>) -> Result<(), String> {
+        self.corners.set(corners);
+        self.shape()
     }
 
     fn show(&self, visible: bool) -> Result<(), String> {
@@ -1487,7 +1677,11 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         customize_menu(&view, send.clone())?;
         watch_downloads(&view, send)?;
-        Ok(Rc::new(Wry { view }) as Rc<dyn Engine>)
+        Ok(Rc::new(Wry {
+            view,
+            bounds: std::cell::Cell::new(bounds),
+            corners: std::cell::Cell::new(Corners::default()),
+        }) as Rc<dyn Engine>)
     })
 }
 
@@ -1560,10 +1754,40 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::{
-        find_script, key_script, leaves_artifact, popup_script, popup_url, rect, stays_inside,
-        window_hint,
+        find_script, key_script, leaves_artifact, popup_script, popup_url, rect, rounded_rows,
+        stays_inside, window_hint,
     };
     use crate::browser::WindowHint;
+
+    #[test]
+    fn a_page_keeps_only_the_inside_of_its_round_corners() {
+        let covered = |rows: &[[i32; 4]], x: i32, y: i32| {
+            rows.iter()
+                .any(|[rx, ry, w, h]| x >= *rx && x < rx + w && y >= *ry && y < ry + h)
+        };
+        let square = rounded_rows(40, 30, [0.; 4]);
+        assert_eq!(square, vec![[0, 0, 40, 30]]);
+
+        let bottom = rounded_rows(40, 30, [0., 0., 10., 10.]);
+        assert!(covered(&bottom, 0, 0));
+        assert!(covered(&bottom, 39, 0));
+        assert!(!covered(&bottom, 0, 29));
+        assert!(!covered(&bottom, 39, 29));
+        assert!(!covered(&bottom, 1, 27));
+        assert!(covered(&bottom, 10, 29));
+        assert!(covered(&bottom, 0, 19));
+        assert!(covered(&bottom, 5, 25));
+        let area: i32 = bottom.iter().map(|[_, _, w, h]| w * h).sum();
+        let cut = 2. * (100. - std::f32::consts::PI * 25.);
+        assert!((area as f32 - (1200. - cut)).abs() < 8., "{area}");
+
+        let all = rounded_rows(40, 30, [10.; 4]);
+        for (x, y) in [(0, 0), (39, 0), (39, 29), (0, 29)] {
+            assert!(!covered(&all, x, y), "{x} {y}");
+        }
+        assert!(covered(&all, 20, 0));
+        assert!(covered(&all, 0, 15));
+    }
 
     #[test]
     fn the_popup_script_has_every_value_filled_in() {
