@@ -630,6 +630,7 @@ pub struct MainView {
     pub compose_seen: Rc<std::cell::RefCell<HashMap<Compose, Pixels>>>,
     pub compose_drag: Option<(Compose, Pixels, usize)>,
     pub wide_compose: Option<Compose>,
+    pub compose_focus: Option<Compose>,
     md_cache: std::cell::RefCell<HashMap<String, SharedString>>,
     attachment_images: std::cell::RefCell<HashMap<Id, Arc<gpui_kit::Image>>>,
     pub modal: Modal,
@@ -1251,6 +1252,15 @@ impl MainView {
             },
         ));
         on_secondary_enter!(status_comment, submit_status);
+        for input in [&inputs.description, &inputs.comment, &inputs.status_comment] {
+            subs.push(
+                cx.subscribe_in(input, window, |_, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Focus | InputEvent::Blur) {
+                        cx.notify();
+                    }
+                }),
+            );
+        }
 
         let mut this = Self {
             db,
@@ -1337,6 +1347,7 @@ impl MainView {
             compose_seen: Rc::default(),
             compose_drag: None,
             wide_compose: None,
+            compose_focus: None,
             md_cache: Default::default(),
             attachment_images: Default::default(),
             modal: Modal::None,
