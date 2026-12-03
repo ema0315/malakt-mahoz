@@ -10432,6 +10432,59 @@ fn a_follow_up_reaches_the_bot_while_one_agent_runs(cx: &mut TestAppContext) {
 
 #[cfg(unix)]
 #[gpui_kit::test]
+fn a_follow_up_sent_before_allowing_reaches_the_bot_while_the_agent_runs(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, gate) = (dir.path().join("agy"), dir.path().join("gate"));
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\ncat > /dev/null\n\
+             while [ ! -f '{gate}' ]; do sleep 0.05; done\n\
+             echo '{{\"event\":\"result\",\"result\":{{\"conversation_id\":\"q7xk2mvp\",\"status\":\"SUCCESS\",\"response\":\"ーニャー\"}}}}'\n",
+            gate = gate.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some(program.clone())));
+    let work = dir.path().to_string_lossy().into_owned();
+    world.reply(tool_reply(
+        "t1",
+        "run_agent",
+        json!({"agent": "agy", "prompt": "それは", "dir": work}),
+    ));
+    say(cx, window, &pane, "agy で");
+    wait(cx, "頼む前の確認", |s| s.pending.is_some());
+    world.route("CONTINUE");
+    world.reply(text_reply("当時は何と。"));
+    say(cx, window, &pane, "という人");
+    wait(cx, "送信待ち", |s| s.queued.len() == 1);
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "続きに bot 間中で一", |s| {
+        s.items
+            .iter()
+            .any(|i| matches!(i, Item::Assistant(t) if t.as_ref() == "当時は何と。"))
+    });
+    assert!(read(cx, |s| s.queued.is_empty() && s.agents_running()));
+
+    world.reply(text_reply("終わりました。"));
+    std::fs::write(&gate, "").unwrap();
+    wait(cx, "見たしかもあとで聞くと", |s| !s.busy);
+    let last = world.sent().last().unwrap().2["messages"].to_string();
+    assert!(
+        last.contains("Antigravity に頼んだ作業が終わりました。"),
+        "{last}"
+    );
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 fn an_agy_that_stays_open_after_its_result_is_stopped(cx: &mut TestAppContext) {
     use std::os::unix::fs::PermissionsExt;
     let world = start(cx);

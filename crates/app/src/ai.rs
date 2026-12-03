@@ -9739,6 +9739,7 @@ impl Session {
         this.update(cx, |s, _| {
             s.agent_wait.left += 1;
             s.agent_wait.tasks.push(running);
+            s.poke_if_waiting();
         })
         .map_err(gone)?;
         match Self::take_agents(this, true, cx).await? {
@@ -10318,6 +10319,7 @@ impl Session {
         this.update(cx, |s, _| {
             s.agent_wait.left += count;
             s.agent_wait.tasks.extend(running);
+            s.poke_if_waiting();
         })
         .map_err(gone)?;
         match Self::take_agents(this, true, cx).await? {
@@ -10361,6 +10363,12 @@ impl Session {
             }
         }
         this.update(cx, |s, _| s.ready_agents(done)).map_err(gone)
+    }
+
+    fn poke_if_waiting(&self) {
+        if !self.queued.is_empty() || !self.edits.is_empty() {
+            self.agent_wait.poke();
+        }
     }
 
     fn ready_agents(&mut self, mut events: Vec<AgentEvent>) -> Option<String> {
