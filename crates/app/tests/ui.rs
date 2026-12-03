@@ -13192,6 +13192,112 @@ every_task_place!(
     copies_and_edits_a_comment_here
 );
 
+fn previews_and_widens_a_comment_edit_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let comment = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let task = s.add_task_in(None, "名前はまだ無い")?;
+                s.add_comment(&task.id, None, "吾輩は**猫**である")
+            })
+            .unwrap()
+        })
+    });
+    let view = here.view.clone();
+    let id = comment.id.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| v.open_comment(&id, window, cx))
+    });
+    ui(cx, here.window, |_, _| {});
+    click_task_here(cx, &here, ("edit-comment", 0usize));
+    let ring = cx.update(|cx| {
+        use gpui_kit::component::ActiveTheme as _;
+        cx.theme().ring
+    });
+    let found = border_here(cx, &here, "edit-write");
+    assert!(
+        !found.is_empty()
+            && found.iter().all(|c| {
+                (c.h - ring.h).abs() < 0.002
+                    && (c.s - ring.s).abs() < 0.002
+                    && (c.l - ring.l).abs() < 0.002
+            }),
+        "{spot:?}"
+    );
+    assert!(
+        compose_bounds_here(cx, &here, "edit-grip").is_some(),
+        "{spot:?}"
+    );
+
+    click_task_here(cx, &here, "edit-preview");
+    assert!(
+        shown_here(cx, &here, "edit-preview-body").is_some(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "edit-body").is_none(), "{spot:?}");
+    assert!(
+        cx.update(|cx| here.view.read(cx).editing_comment.clone()) == Some(comment.id.clone()),
+        "{spot:?}"
+    );
+    click_task_here(cx, &here, "edit-write");
+    assert!(shown_here(cx, &here, "edit-body").is_some(), "{spot:?}");
+
+    click_task_here(cx, &here, "edit-wide");
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_some(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "detail-title").is_none(), "{spot:?}");
+    assert!(
+        compose_bounds_here(cx, &here, "edit-attach").is_some(),
+        "{spot:?}"
+    );
+    ui(cx, here.window, |window, cx| window.press("escape", cx));
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_none(),
+        "{spot:?}"
+    );
+    assert_eq!(
+        cx.update(|cx| here.view.read(cx).editing_comment.clone()),
+        Some(comment.id.clone()),
+        "{spot:?}"
+    );
+
+    click_task_here(cx, &here, "edit-wide");
+    let view = here.view.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| {
+            v.inputs.comment_edit.update(cx, |s, cx| {
+                s.set_value("吾輩は猫である。名前はまだ無い。", window, cx)
+            })
+        })
+    });
+    click_task_here(cx, &here, ("comment-edit-save", 0usize));
+    assert_eq!(
+        cx.update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .comment(&comment.id)
+                .unwrap()
+                .body
+        }),
+        "吾輩は猫である。名前はまだ無い。",
+        "{spot:?}"
+    );
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_none(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "detail-title").is_some(), "{spot:?}");
+}
+every_task_place!(
+    every_task_place_previews_and_widens_a_comment_edit,
+    previews_and_widens_a_comment_edit_here
+);
+
 fn opens_the_newest_comment_from_the_table_here(cx: &mut TestAppContext, spot: TaskSpot) {
     use malakt_core::NewComment;
     use malakt_mahoz::state::Column;
@@ -19061,4 +19167,82 @@ fn shows_the_url_over_links_of_the_description_and_comments_here(
 every_task_place!(
     every_task_place_shows_the_url_over_links_of_the_description_and_comments,
     shows_the_url_over_links_of_the_description_and_comments_here
+);
+
+fn fits_long_comments_with_links_to_the_lane_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let body = (0..6)
+        .map(|n| format!("吾輩は猫である。名前はまだ無い。q7xk{n}（https://q7xk2mvp.example/zcqb7stw/b8w3nz5r?k3vn8rtc=y9fz3wqd&q7xk2mvp=zcqb7stw{n}）どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめした所で\n\n- zcqb{n}: https://q7xk2mvp.example/zcqb7stw/b8w3nz5r/k3vn8rtc?y9fz3wqd={n} 吾輩はここで始めて"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let me = s.create_person("q7xk2mvp", true)?.id;
+                let other = s.create_person("zcqb7stw", false)?.id;
+                let task = s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "吾輩は猫である".into(),
+                        ..Default::default()
+                    },
+                )?;
+                s.add_comment(&task.id, Some(&other), &body)?;
+                s.add_comment(&task.id, Some(&me), &body)?;
+                Ok(task)
+            })
+            .unwrap()
+        })
+    });
+    open_detail_here(cx, &here, &task.id);
+    reveal_composer_here(cx, &here);
+    for width in [None, Some(malakt_mahoz::state::PANEL_MIN)] {
+        if let Some(width) = width {
+            cx.update(|cx| here.view.update(cx, |v, cx| v.set_panel_width(width, cx)));
+            gpui_kit::VisualTestContext::from_window(here.window, cx)
+                .simulate_resize(win(1100., 900.));
+            cx.run_until_parked();
+        }
+        let pane = here.pane;
+        cx.update_window(here.window, move |_, window, _| {
+            let painted: Vec<_> = gpui_kit::base::test_support::texts(window)
+                .into_iter()
+                .filter(|t| t.text().contains("q7xk2mvp.example"))
+                .map(|t| t.bounds())
+                .collect();
+            let within = match pane {
+                Some(pane) => window.within(("pane", pane as usize)),
+                None => window.within("main-view"),
+            };
+            for ix in [0usize, 1] {
+                let lane = within.find(("comment-lane", ix)).bounds();
+                let bubble = within.find(("comment-bubble", ix)).bounds();
+                let text = within.find(("comment-text", ix)).bounds();
+                assert!(
+                    bubble.left() + px(1.) >= lane.left()
+                        && bubble.right() <= lane.right() + px(1.),
+                    "{spot:?} {width:?} {ix} {lane:?} {bubble:?}"
+                );
+                assert!(
+                    bubble.bottom() - text.bottom() < px(24.),
+                    "{spot:?} {width:?} {ix} {bubble:?} {text:?}"
+                );
+                let lines: Vec<_> = painted
+                    .iter()
+                    .filter(|line| bubble.contains(&line.origin))
+                    .collect();
+                assert!(
+                    lines.len() >= 12 && lines.iter().all(|line| line.right() <= bubble.right()),
+                    "{spot:?} {width:?} {ix} {bubble:?} {lines:?}"
+                );
+            }
+        })
+        .unwrap();
+    }
+}
+every_task_place!(
+    every_task_place_fits_long_comments_with_links_to_the_lane,
+    fits_long_comments_with_links_to_the_lane_here
 );

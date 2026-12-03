@@ -5166,11 +5166,15 @@ impl MainView {
             }
         } else {
             let seen = self.compose_seen.clone();
+            let floor = self
+                .comment_edit_floor
+                .filter(|_| which == Compose::Edit && !wide);
             div()
                 .id(SharedString::from(format!("{key}-body")))
                 .relative()
                 .w_full()
                 .when(wide, |d| d.flex_1().min_h_0())
+                .when_some(floor, |d, floor| d.min_h(floor))
                 .child(
                     Textarea::new(input)
                         .rounded_tl(px(0.))
@@ -5258,7 +5262,7 @@ impl MainView {
                     .child(tabs),
             )
             .children(grip)
-            .child(attach)
+            .when(which != Compose::Edit, |d| d.child(attach))
     }
 
     fn paste_files_into(
@@ -5553,7 +5557,7 @@ impl MainView {
             })
             .border_1()
             .border_color(transparent_black())
-            .when(editing, |d| d.w_full().border_color(theme.ring))
+            .when(editing, |d| d.w_full().p_0().bg(transparent_black()))
             .when(focus.is_some(), |d| d.border_color(theme.primary))
             .when(editing, |d| d.child(self.render_comment_edit(ix, cx)))
             .when(!editing, |d| {
@@ -5640,6 +5644,7 @@ impl MainView {
                                     .when(editing, |d| d.w_full())
                                     .child(
                                         bubble
+                                            .max_w_full()
                                             .when(mine, |d| d.self_end())
                                             .when(!mine, |d| d.self_start()),
                                     )
@@ -5674,9 +5679,10 @@ impl MainView {
 
     fn render_comment_edit(&self, ix: usize, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
+        let wide = self.shown_wide() == Some(Compose::Edit);
         col()
-            .gap_1()
-            .drops_files_into(Compose::Edit, cx)
+            .gap_2()
+            .when(wide, |d| d.flex_1().min_h_0())
             .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                 if this.editing_comment.is_some() {
                     this.save_comment_edit(window, cx);
@@ -5685,19 +5691,11 @@ impl MainView {
             .child(
                 div()
                     .id(("comment-edit-input", ix))
-                    .ml(px(-8.))
-                    .mr(px(-16.))
-                    .mt(px(-6.5))
-                    .when_some(self.comment_edit_floor, |d, floor| d.min_h(floor))
-                    .text_sm()
+                    .flex()
+                    .flex_col()
+                    .when(wide, |d| d.flex_1().min_h_0())
                     .test_support()
-                    .child(
-                        Textarea::new(&self.inputs.comment_edit)
-                            .appearance(false)
-                            .text_sm()
-                            .line_height(relative(1.625))
-                            .on_paste(self.paste_files_into(Compose::Edit, cx)),
-                    ),
+                    .child(self.compose(Compose::Edit, &self.inputs.comment_edit, cx)),
             )
             .child(
                 row()
@@ -7265,7 +7263,14 @@ impl MainView {
         } else {
             (Some(composer), None)
         };
-        let wide = composer_wide.or(description_wide);
+        let edit_wide = (self.shown_wide() == Some(Compose::Edit))
+            .then(|| {
+                let id = self.editing_comment.as_ref()?;
+                let ix = detail.comments.iter().position(|c| &c.id == id)?;
+                Some(self.render_comment_edit(ix, cx))
+            })
+            .flatten();
+        let wide = composer_wide.or(description_wide).or(edit_wide);
 
         let delete_id = task.id.clone();
         let bar = row()
@@ -12397,13 +12402,18 @@ impl Render for MainView {
             self.caldav_settings.update(cx, |s, cx| s.end_adding(cx));
         }
         self.tick_dialog_motion(window, cx);
-        self.compose_focus = [Compose::Description, Compose::Comment, Compose::Status]
-            .into_iter()
-            .find(|which| {
-                self.compose_input(*which)
-                    .focus_handle(cx)
-                    .is_focused(window)
-            });
+        self.compose_focus = [
+            Compose::Description,
+            Compose::Comment,
+            Compose::Status,
+            Compose::Edit,
+        ]
+        .into_iter()
+        .find(|which| {
+            self.compose_input(*which)
+                .focus_handle(cx)
+                .is_focused(window)
+        });
         self.viewport_width = window.viewport_size().width;
         if self.embedded {
             return self.render_embedded(window, cx);
