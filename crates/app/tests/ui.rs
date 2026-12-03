@@ -1996,15 +1996,23 @@ fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
             .iter()
             .map(|a| a.name.as_str())
             .collect::<Vec<_>>(),
-        ["だかフワ.txt", "かと.txt"]
+        ["だかフワ.txt", "かと.txt", "huge.bin.zip"]
     );
     cx.update(|cx| {
         let view = view.read(cx);
-        assert!(view.error.as_ref().is_some_and(|e| e.contains("huge.bin")));
-        assert_eq!(view.detail.as_ref().unwrap().attachments.len(), 2);
+        assert!(view.error.is_none());
+        assert_eq!(view.detail.as_ref().unwrap().attachments.len(), 3);
         let used = view.usage(cx).attachment_bytes;
-        assert!(used > 0 && used < attachments[0].size / 2, "{used}");
+        assert!(
+            used > 0 && used < attachments[0].size / 2 + attachments[2].size,
+            "{used}"
+        );
     });
+    let zipped = cx.update(|cx| view.read(cx).opened_copy(&attachments[2].id, cx).unwrap());
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(&zipped).unwrap()).unwrap();
+    let entry = archive.by_name("huge.bin").unwrap();
+    assert_eq!(entry.size(), malakt_core::MAX_ATTACHMENT_BYTES + 1);
+    drop(entry);
 
     let saved = dir.path().join("saved.txt");
     cx.update(|cx| {
@@ -2026,12 +2034,11 @@ fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
     cx.update(|cx| db::shared(cx).read(cx).clear_opened());
     assert!(!opened.exists());
 
-    ui(cx, window, |window, cx| {
-        window.click(("att-del", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("att-del", 0usize), cx)
-    });
+    for _ in 0..3 {
+        ui(cx, window, |window, cx| {
+            window.click(("att-del", 0usize), cx)
+        });
+    }
     assert!(store(cx, |s| s.attachments(&id).unwrap()).is_empty());
     cx.update(|cx| assert_eq!(view.read(cx).usage(cx).attachment_bytes, 0));
 }
@@ -14287,6 +14294,29 @@ fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
     assert!(comment_text(cx, &here).ends_with(")\nある"), "{spot:?}");
     assert_eq!(attachments(cx).len(), 3, "{spot:?}");
 
+    let big = dir.path().join("q7xk2mvp.bin");
+    std::fs::File::create(&big)
+        .unwrap()
+        .set_len(malakt_core::MAX_ATTACHMENT_BYTES + 1)
+        .unwrap();
+    reveal_composer_here(cx, &here);
+    drop_here(cx, &here, "comment-attach", vec![big]);
+    let zipped = attachments(cx)
+        .into_iter()
+        .find(|a| a.name == "q7xk2mvp.bin.zip")
+        .unwrap();
+    assert!(
+        zipped.size < malakt_core::MAX_ATTACHMENT_BYTES / 100,
+        "{spot:?}"
+    );
+    assert!(
+        comment_text(cx, &here).ends_with(&format!(
+            "\n[q7xk2mvp.bin.zip]({})\n",
+            malakt_core::attachmentlink::url(&zipped.id)
+        )),
+        "{spot:?}"
+    );
+
     reveal_composer_here(cx, &here);
     click_task_here(cx, &here, "comment-submit");
     let (_, comments) = task_and_comments(cx, &task.id);
@@ -14302,7 +14332,7 @@ fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
     ui(cx, here.window, move |window, cx| {
         view.update(cx, |v, cx| {
             v.start_edit_comment(&id, window, cx);
-            let files = vec![("追加.png".to_owned(), Ok(tiny_png()))];
+            let files = malakt_mahoz::Incoming::Bytes(vec![("追加.png".to_owned(), tiny_png())]);
             v.attach_into(malakt_mahoz::Compose::Edit, files, window, cx);
         })
     });
@@ -15454,6 +15484,7 @@ fn an_attached_image_opens_zooms_pans_and_closes(cx: &mut TestAppContext) {
         .save(&picture)
         .unwrap();
     cx.update(|cx| view.update(cx, |v, cx| v.attach_paths(&[picture], cx)));
+    cx.run_until_parked();
     ui(cx, window, |window, cx| {
         window.click(("att-open", 0usize), cx)
     });

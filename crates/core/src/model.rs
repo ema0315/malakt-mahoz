@@ -434,7 +434,7 @@ impl Attachment {
     }
 }
 
-pub const MAX_ATTACHMENT_BYTES: u64 = 10 * 1024 * 1024;
+pub const MAX_ATTACHMENT_BYTES: u64 = 100 * 1024 * 1024;
 pub const MAX_ATTACHMENTS_PER_TASK: usize = 500;
 
 pub const MAX_PINNED_COMMENTS: usize = 100;
@@ -778,8 +778,8 @@ mod tests {
     }
 
     #[test]
-    fn 添付の大きさの上限は十メビバイト() {
-        assert_eq!(MAX_ATTACHMENT_BYTES, 10_485_760);
+    fn 添付の大きさの上限は百メビバイト() {
+        assert_eq!(MAX_ATTACHMENT_BYTES, 104_857_600);
     }
 
     #[test]

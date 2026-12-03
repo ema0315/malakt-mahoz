@@ -1,4 +1,5 @@
-use std::io::{Read, Write};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+use std::path::Path;
 
 use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
@@ -52,17 +53,163 @@ pub(crate) fn put_blob(conn: &Connection, hash: &str, bytes: &[u8]) -> Result<()
     if exists {
         return Ok(());
     }
+    let packed = pack(bytes)?;
+    let (compressed, data) = match &packed {
+        Some(packed) => (true, packed.as_slice()),
+        None => (false, bytes),
+    };
+    write_blob(conn, hash, bytes.len() as u64, compressed, data)
+}
+
+fn pack(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
     let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(bytes)?;
     let packed = encoder.finish()?;
-    let (compressed, data) = if packed.len() * 10 < bytes.len() * 9 {
-        (true, packed.as_slice())
-    } else {
-        (false, bytes)
-    };
-    conn.prepare_cached("INSERT INTO blobs(hash, size, compressed, data) VALUES (?1, ?2, ?3, ?4)")?
-        .execute(params![hash, bytes.len() as i64, compressed, data])?;
+    Ok((packed.len() * 10 < bytes.len() * 9).then_some(packed))
+}
+
+fn write_blob(
+    conn: &Connection,
+    hash: &str,
+    size: u64,
+    compressed: bool,
+    data: &[u8],
+) -> Result<()> {
+    conn.prepare_cached(
+        "INSERT INTO blobs(hash, size, compressed, data) VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(hash) DO NOTHING",
+    )?
+    .execute(params![hash, size as i64, compressed, data])?;
     Ok(())
+}
+
+pub(crate) fn put_upload(conn: &Connection, upload: &Upload) -> Result<()> {
+    write_blob(
+        conn,
+        &upload.hash,
+        upload.size,
+        upload.compressed,
+        &upload.data,
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Upload {
+    pub name: String,
+    pub size: u64,
+    pub hash: String,
+    compressed: bool,
+    data: Vec<u8>,
+}
+
+impl Upload {
+    pub fn from_bytes(name: &str, bytes: Vec<u8>) -> Result<Self> {
+        if bytes.len() as u64 > MAX_ATTACHMENT_BYTES {
+            let size = bytes.len() as u64;
+            let (name, zipped) = zipped(name, bytes.as_slice(), size)?;
+            return Self::packed(name, zipped);
+        }
+        Self::packed(clean_name(name), bytes)
+    }
+
+    pub fn from_path(path: &Path) -> Result<Self> {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let file = std::fs::File::open(path)?;
+        let size = file.metadata()?.len();
+        if size > MAX_ATTACHMENT_BYTES {
+            let (name, zipped) = zipped(&name, std::io::BufReader::new(file), size)?;
+            return Self::packed(name, zipped);
+        }
+        let mut bytes = Vec::with_capacity(size as usize);
+        file.take(MAX_ATTACHMENT_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        Self::from_bytes(&name, bytes)
+    }
+
+    fn packed(name: String, bytes: Vec<u8>) -> Result<Self> {
+        let hash = hash_of(&bytes);
+        let size = bytes.len() as u64;
+        Ok(match pack(&bytes)? {
+            Some(data) => Upload {
+                name,
+                size,
+                hash,
+                compressed: true,
+                data,
+            },
+            None => Upload {
+                name,
+                size,
+                hash,
+                compressed: false,
+                data: bytes,
+            },
+        })
+    }
+}
+
+fn too_big_even_zipped() -> Error {
+    Error::Invalid(format!(
+        "zip に圧縮しても {} を超えるため添付できません",
+        crate::view::format_bytes(MAX_ATTACHMENT_BYTES)
+    ))
+}
+
+fn zipped(name: &str, mut source: impl Read, size: u64) -> Result<(String, Vec<u8>)> {
+    let inner = clean_name(name);
+    let over = std::rc::Rc::new(std::cell::Cell::new(false));
+    let mut zip = zip::ZipWriter::new(Capped {
+        out: Cursor::new(Vec::new()),
+        over: over.clone(),
+    });
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .large_file(size >= u32::MAX as u64);
+    zip.start_file(inner.as_str(), options)?;
+    let mut chunk = vec![0u8; 1024 * 1024];
+    loop {
+        let n = source.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        zip.write_all(&chunk[..n])?;
+        if over.get() {
+            break;
+        }
+    }
+    let capped = zip.finish()?;
+    if over.get() || capped.out.get_ref().len() as u64 > MAX_ATTACHMENT_BYTES {
+        return Err(too_big_even_zipped());
+    }
+    Ok((format!("{inner}.zip"), capped.out.into_inner()))
+}
+
+struct Capped {
+    out: Cursor<Vec<u8>>,
+    over: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl Write for Capped {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.over.get() || self.out.position() + buf.len() as u64 > MAX_ATTACHMENT_BYTES {
+            self.over.set(true);
+            return Ok(buf.len());
+        }
+        self.out.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.out.flush()
+    }
+}
+
+impl Seek for Capped {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        self.out.seek(pos)
+    }
 }
 
 pub(crate) fn insert(conn: &Connection, a: &Attachment) -> rusqlite::Result<usize> {
@@ -90,12 +237,16 @@ impl Store {
         name: &str,
         bytes: &[u8],
     ) -> Result<Attachment> {
-        if bytes.len() as u64 > MAX_ATTACHMENT_BYTES {
-            return Err(Error::Invalid(format!(
-                "添付できるのは 1 ファイル {} MiB までです",
-                MAX_ATTACHMENT_BYTES / 1024 / 1024
-            )));
-        }
+        let upload = Upload::from_bytes(name, bytes.to_vec())?;
+        self.add_upload(task_id, author_id, &upload)
+    }
+
+    pub fn add_upload(
+        &mut self,
+        task_id: &str,
+        author_id: Option<&str>,
+        upload: &Upload,
+    ) -> Result<Attachment> {
         self.task(task_id)?;
         let count: usize = self.conn.query_row(
             "SELECT COUNT(*) FROM attachments WHERE task_id = ?1",
@@ -111,13 +262,13 @@ impl Store {
             id: new_id(),
             task_id: task_id.to_owned(),
             author_id: author_id.map(str::to_owned),
-            name: clean_name(name),
-            size: bytes.len() as u64,
-            hash: hash_of(bytes),
+            name: clean_name(&upload.name),
+            size: upload.size,
+            hash: upload.hash.clone(),
             created_at: now_ms(),
         };
         let tx = self.conn.transaction()?;
-        put_blob(&tx, &attachment.hash, bytes)?;
+        put_upload(&tx, upload)?;
         insert(&tx, &attachment)?;
         tx.commit()?;
         Ok(attachment)
@@ -193,9 +344,10 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use super::{clean_name, hash_of};
+    use super::{clean_name, hash_of, Upload};
     use crate::model::*;
     use crate::{Error, Store};
+    use std::io::Read;
 
     fn setup() -> (Store, Task) {
         let mut s = Store::open_in_memory().unwrap();
@@ -336,15 +488,16 @@ mod tests {
         let (mut s, task) = setup();
         let limit = MAX_ATTACHMENT_BYTES as usize;
         let big = vec![0u8; limit + 1];
-        assert!(matches!(
-            s.add_attachment(&task.id, None, "big.bin", &big),
-            Err(Error::Invalid(_))
-        ));
-        s.add_attachment(&task.id, None, "ok.bin", &big[..limit])
+        let zipped = s.add_attachment(&task.id, None, "big.bin", &big).unwrap();
+        assert_eq!(zipped.name, "big.bin.zip");
+        let at_limit = s
+            .add_attachment(&task.id, None, "ok.bin", &big[..limit])
             .unwrap();
+        assert_eq!(at_limit.name, "ok.bin");
+        assert_eq!(at_limit.size, MAX_ATTACHMENT_BYTES);
         let empty = s.add_attachment(&task.id, None, "empty.txt", b"").unwrap();
         assert_eq!(s.attachment_data(&empty.id).unwrap(), b"");
-        for i in 2..MAX_ATTACHMENTS_PER_TASK {
+        for i in 3..MAX_ATTACHMENTS_PER_TASK {
             s.add_attachment(&task.id, None, &format!("{i}.txt"), b"x")
                 .unwrap();
         }
@@ -356,6 +509,71 @@ mod tests {
             s.add_attachment("に載", None, "a.txt", b"x"),
             Err(Error::NotFound(_))
         ));
+    }
+
+    fn unzipped(bytes: Vec<u8>) -> (String, Vec<u8>) {
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        assert_eq!(archive.len(), 1);
+        let mut entry = archive.by_index(0).unwrap();
+        let name = entry.name().to_owned();
+        let mut inside = Vec::new();
+        entry.read_to_end(&mut inside).unwrap();
+        (name, inside)
+    }
+
+    #[test]
+    fn files_over_the_limit_are_attached_as_zip() {
+        let (mut s, task) = setup();
+        let text = "q7xk2mvp\n".repeat(MAX_ATTACHMENT_BYTES as usize / 8);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("k3vz9q.log");
+        std::fs::write(&path, &text).unwrap();
+        let upload = Upload::from_path(&path).unwrap();
+        assert_eq!(upload.name, "k3vz9q.log.zip");
+        let a = s.add_upload(&task.id, None, &upload).unwrap();
+        assert_eq!(a.name, "k3vz9q.log.zip");
+        assert!(a.size < MAX_ATTACHMENT_BYTES / 10, "{}", a.size);
+        let (name, inside) = unzipped(s.attachment_data(&a.id).unwrap());
+        assert_eq!(name, "k3vz9q.log");
+        assert_eq!(inside, text.as_bytes());
+    }
+
+    #[test]
+    fn files_up_to_the_limit_are_attached_as_they_are() {
+        let (mut s, task) = setup();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m2xq7v.bin");
+        let bytes = noise(MAX_ATTACHMENT_BYTES as usize);
+        std::fs::write(&path, &bytes).unwrap();
+        let a = s
+            .add_upload(&task.id, None, &Upload::from_path(&path).unwrap())
+            .unwrap();
+        assert_eq!(a.name, "m2xq7v.bin");
+        assert_eq!(a.size, MAX_ATTACHMENT_BYTES);
+        assert_eq!(s.attachment_data(&a.id).unwrap(), bytes);
+    }
+
+    #[test]
+    fn files_still_over_the_limit_after_zip_are_not_attached() {
+        let (mut s, task) = setup();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p8wd3n.mp4");
+        std::fs::write(&path, noise(MAX_ATTACHMENT_BYTES as usize + 1)).unwrap();
+        let error = Upload::from_path(&path).unwrap_err().to_string();
+        assert!(
+            error.ends_with("zip に圧縮しても 100.0 MB を超えるため添付できません"),
+            "{error}"
+        );
+        assert!(s.attachments(&task.id).unwrap().is_empty());
+        assert!(s
+            .add_attachment(
+                &task.id,
+                None,
+                "p8wd3n.mp4",
+                &noise(MAX_ATTACHMENT_BYTES as usize + 1)
+            )
+            .is_err());
+        assert_eq!(s.blob_bytes().unwrap(), 0);
     }
 
     fn rewrite(zip: &[u8], f: impl Fn(&str, Vec<u8>) -> Option<Vec<u8>>) -> Vec<u8> {

@@ -5226,10 +5226,11 @@ impl MainView {
             .child(self.attach_button(which, cx))
             .child(
                 div()
+                    .max_w_full()
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(format!(
-                        "貼り付けやドラッグ＆ドロップでも添付できます（{} まで）",
+                        "貼り付けやドラッグ＆ドロップでも添付できます（{} を超えるファイルは zip に圧縮）",
                         view::format_bytes(malakt_core::MAX_ATTACHMENT_BYTES)
                     )),
             );
@@ -5254,15 +5255,12 @@ impl MainView {
             let Some((paths, images)) = crate::ai_view::pasted_files(item) else {
                 return false;
             };
-            let files = if paths.is_empty() {
-                images
-                    .into_iter()
-                    .map(|(name, bytes)| (name, Ok(bytes)))
-                    .collect()
+            let incoming = if paths.is_empty() {
+                crate::state::Incoming::Bytes(images)
             } else {
-                crate::state::read_files(&paths)
+                crate::state::Incoming::Paths(paths)
             };
-            view.update(cx, |this, cx| this.attach_into(which, files, window, cx))
+            view.update(cx, |this, cx| this.attach_into(which, incoming, window, cx))
                 .is_ok()
         }
     }
@@ -5280,6 +5278,7 @@ impl MainView {
                 .label("ファイルを添付")
                 .framed(cx)
                 .xsmall()
+                .loading(self.attaching > 0)
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.pick_files_into(which, window, cx)),
                 ),
@@ -5358,6 +5357,7 @@ impl MainView {
                         button("att-add")
                             .label("ファイルを追加")
                             .small()
+                            .loading(self.attaching > 0)
                             .on_click(cx.listener(|this, _, window, cx| this.attach(window, cx))),
                     )),
             )
@@ -12789,8 +12789,8 @@ trait DropsFiles: InteractiveElement + Sized {
     fn drops_files_into(self, which: Compose, cx: &mut Context<MainView>) -> Self {
         self.drag_over::<ExternalPaths>(drop_tint)
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
-                let files = crate::state::read_files(paths.paths());
-                this.attach_into(which, files, window, cx);
+                let incoming = crate::state::Incoming::Paths(paths.paths().to_vec());
+                this.attach_into(which, incoming, window, cx);
             }))
     }
 }

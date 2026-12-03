@@ -103,7 +103,8 @@ pub use ai::AiConfig;
 pub use ai_view::{AiPane, PaneMode};
 pub use db::{Db, Shared};
 pub use state::{
-    anchor_at, Assets, CommentMode, Compose, MainView, Modal, Nav, NOTICE_FADE, NOTICE_LIFE,
+    anchor_at, Assets, CommentMode, Compose, Incoming, MainView, Modal, Nav, NOTICE_FADE,
+    NOTICE_LIFE,
 };
 
 actions!(
