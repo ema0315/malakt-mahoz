@@ -1200,6 +1200,7 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
         let builder = builder
             .with_bounds(rect(bounds))
             .with_visible(false)
+            .with_focused(false)
             .with_accept_first_mouse(true)
             .with_clipboard(true)
             .with_hotkeys_zoom(false)

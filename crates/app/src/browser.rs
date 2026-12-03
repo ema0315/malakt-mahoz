@@ -1059,6 +1059,20 @@ impl Terms {
         }
     }
 
+    pub(crate) fn take_keys_back(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(page) = self.page(id) else {
+            return;
+        };
+        if page.focused {
+            return;
+        }
+        if let Some(engine) = page.engine.clone() {
+            if let Err(e) = engine.focus_parent() {
+                self.fail(format!("キーの入力先を戻せませんでした: {e}"), cx);
+            }
+        }
+    }
+
     pub(crate) fn focus_page(&mut self, id: u64, cx: &mut Context<Self>) {
         self.focus_page = Some(id);
         cx.notify();
@@ -4056,7 +4070,9 @@ impl Render for BrowserPane {
                     .min_w_0()
                     .mx_1()
                     .capture_any_mouse_down(cx.listener(
-                        |this, event: &MouseDownEvent, window, cx| {
+                        move |this, event: &MouseDownEvent, window, cx| {
+                            this.terms
+                                .update(cx, |terms, cx| terms.take_keys_back(id, cx));
                             this.select_bar_on_up = event.button == MouseButton::Left
                                 && event.click_count == 1
                                 && !this.bar.read(cx).focus_handle(cx).is_focused(window);
