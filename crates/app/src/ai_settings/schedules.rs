@@ -379,25 +379,31 @@ impl AiSettings {
         paths: &[std::path::PathBuf],
         cx: &mut Context<Self>,
     ) {
+        let id = id.to_owned();
+        let paths = paths.to_vec();
+        self.schedule_attaching += 1;
+        cx.notify();
+        let files = cx.background_spawn(async move { crate::state::read_files(&paths) });
+        cx.spawn(async move |this, cx| {
+            let files = files.await;
+            let _ = this.update(cx, |this, cx| {
+                this.schedule_attaching -= 1;
+                this.add_schedule_uploads(&id, files, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn add_schedule_uploads(
+        &mut self,
+        id: &str,
+        files: Vec<(String, malakt_core::Result<malakt_core::attachment::Upload>)>,
+        cx: &mut Context<Self>,
+    ) {
         let mut failed = Vec::new();
-        for path in paths {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let bytes = std::fs::metadata(path)
-                .map_err(malakt_core::Error::from)
-                .and_then(|meta| {
-                    if meta.len() > malakt_core::MAX_ATTACHMENT_BYTES {
-                        return Err(malakt_core::Error::Invalid(format!(
-                            "添付できるのは 1 ファイル {} までです",
-                            malakt_core::view::format_bytes(malakt_core::MAX_ATTACHMENT_BYTES)
-                        )));
-                    }
-                    Ok(std::fs::read(path)?)
-                });
-            let result = bytes.and_then(|bytes| {
-                self.try_write_schedules(cx, |s| s.add_schedule_file(id, &name, &bytes))
+        for (name, upload) in files {
+            let result = upload.and_then(|upload| {
+                self.try_write_schedules(cx, |s| s.add_schedule_upload(id, &upload))
             });
             if let Err(error) = result {
                 failed.push(format!("「{name}」: {error}"));
@@ -1582,6 +1588,7 @@ impl AiSettings {
                     .label("ファイルを添付")
                     .ghost()
                     .xsmall()
+                    .loading(self.schedule_attaching > 0)
                     .on_click(
                         cx.listener(|this, _, window, cx| this.attach_schedule_files(window, cx)),
                     ),

@@ -11,6 +11,7 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::WindowExt;
 use gpui_kit::*;
 use malakt_core::alert;
+use malakt_core::attachment::Upload;
 use malakt_core::bulk::{self, BulkOp, ListMode};
 use malakt_core::notice::Notice;
 use malakt_core::ticket::IssuedTicket;
@@ -412,6 +413,26 @@ pub enum Compose {
     Edit,
 }
 
+pub enum Incoming {
+    Paths(Vec<std::path::PathBuf>),
+    Bytes(Vec<(String, Vec<u8>)>),
+}
+
+impl Incoming {
+    pub fn read(self) -> Vec<(String, malakt_core::Result<Upload>)> {
+        match self {
+            Incoming::Paths(paths) => read_files(&paths),
+            Incoming::Bytes(files) => files
+                .into_iter()
+                .map(|(name, bytes)| {
+                    let upload = Upload::from_bytes(&name, bytes);
+                    (name, upload)
+                })
+                .collect(),
+        }
+    }
+}
+
 impl Compose {
     pub fn rows(self) -> usize {
         match self {
@@ -604,6 +625,7 @@ pub struct MainView {
     description_shown: String,
     description_rendered: malakt_core::markdown::Rendered,
     pub previewing: HashSet<Compose>,
+    pub attaching: usize,
     pub compose_rows: HashMap<Compose, usize>,
     pub compose_seen: Rc<std::cell::RefCell<HashMap<Compose, Pixels>>>,
     pub compose_drag: Option<(Compose, Pixels, usize)>,
@@ -1310,6 +1332,7 @@ impl MainView {
             description_shown: String::new(),
             description_rendered: Default::default(),
             previewing: HashSet::new(),
+            attaching: 0,
             compose_rows: HashMap::new(),
             compose_seen: Rc::default(),
             compose_drag: None,
@@ -5441,24 +5464,41 @@ impl MainView {
         let Some(task_id) = self.detail.as_ref().map(|d| d.task.id.clone()) else {
             return;
         };
-        self.add_files(&task_id, read_files(paths), cx);
+        let files = self.read_in_background(Incoming::Paths(paths.to_vec()), cx);
+        cx.spawn(async move |this, cx| {
+            let files = files.await;
+            let _ = this.update(cx, |this, cx| {
+                this.attaching -= 1;
+                this.add_files(&task_id, files, cx)
+            });
+        })
+        .detach();
+    }
+
+    fn read_in_background(
+        &mut self,
+        incoming: Incoming,
+        cx: &mut Context<Self>,
+    ) -> Task<Vec<(String, malakt_core::Result<Upload>)>> {
+        self.attaching += 1;
+        cx.notify();
+        cx.background_spawn(async move { incoming.read() })
     }
 
     fn add_files(
         &mut self,
         task_id: &str,
-        files: Vec<(String, malakt_core::Result<Vec<u8>>)>,
+        files: Vec<(String, malakt_core::Result<Upload>)>,
         cx: &mut Context<Self>,
     ) -> Vec<malakt_core::Attachment> {
         let author = self.self_id.clone();
         let mut added = Vec::new();
         let mut failed = Vec::new();
-        for (name, bytes) in files {
-            let result = bytes.and_then(|bytes| {
+        for (name, upload) in files {
+            let result = upload.and_then(|upload| {
                 self.db.update(cx, |db, cx| {
                     cx.notify();
-                    db.store
-                        .add_attachment(task_id, author.as_deref(), &name, &bytes)
+                    db.store.add_upload(task_id, author.as_deref(), &upload)
                 })
             });
             match result {
@@ -5500,7 +5540,7 @@ impl MainView {
                 return;
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                this.attach_into(which, read_files(&paths), window, cx)
+                this.attach_into(which, Incoming::Paths(paths), window, cx)
             });
         })
         .detach();
@@ -5509,14 +5549,34 @@ impl MainView {
     pub fn attach_into(
         &mut self,
         which: Compose,
-        files: Vec<(String, malakt_core::Result<Vec<u8>>)>,
+        incoming: Incoming,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(task_id) = self.compose_task(which) else {
             return;
         };
-        let added = self.add_files(&task_id, files, cx);
+        let files = self.read_in_background(incoming, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let files = files.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.attaching -= 1;
+                let added = this.add_files(&task_id, files, cx);
+                if this.compose_task(which).as_ref() == Some(&task_id) {
+                    this.put_snippets(which, &added, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn put_snippets(
+        &mut self,
+        which: Compose,
+        added: &[malakt_core::Attachment],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if added.is_empty() {
             return;
         }
@@ -6798,7 +6858,7 @@ fn status_notice(before: &Todo, after: &Todo, status: Status, wrote: bool) -> Op
     })
 }
 
-pub fn read_files(paths: &[std::path::PathBuf]) -> Vec<(String, malakt_core::Result<Vec<u8>>)> {
+pub fn read_files(paths: &[std::path::PathBuf]) -> Vec<(String, malakt_core::Result<Upload>)> {
     paths
         .iter()
         .map(|path| {
@@ -6806,18 +6866,7 @@ pub fn read_files(paths: &[std::path::PathBuf]) -> Vec<(String, malakt_core::Res
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let bytes = std::fs::metadata(path)
-                .map_err(malakt_core::Error::from)
-                .and_then(|meta| {
-                    if meta.len() > malakt_core::MAX_ATTACHMENT_BYTES {
-                        return Err(malakt_core::Error::Invalid(format!(
-                            "添付できるのは 1 ファイル {} までです",
-                            view::format_bytes(malakt_core::MAX_ATTACHMENT_BYTES)
-                        )));
-                    }
-                    Ok(std::fs::read(path)?)
-                });
-            (name, bytes)
+            (name, Upload::from_path(path))
         })
         .collect()
 }

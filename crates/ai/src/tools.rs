@@ -1484,28 +1484,15 @@ fn task_row(task: &Task) -> Value {
     row
 }
 
-fn read_upload(path: &str) -> Result<(String, Vec<u8>), String> {
+fn read_upload(path: &str) -> Result<malakt_core::attachment::Upload, String> {
     let path = expand_dir(path);
     let meta = std::fs::metadata(&path)
         .map_err(|e| format!("ファイルを読めません（{}）: {e}", path.display()))?;
     if !meta.is_file() {
         return Err(format!("ファイルではありません: {}", path.display()));
     }
-    if meta.len() > malakt_core::MAX_ATTACHMENT_BYTES {
-        return Err(format!(
-            "添付できるのは 1 ファイル {} MiB までです（{} は {} MiB）",
-            malakt_core::MAX_ATTACHMENT_BYTES / 1024 / 1024,
-            path.display(),
-            meta.len() / 1024 / 1024
-        ));
-    }
-    let bytes = std::fs::read(&path)
-        .map_err(|e| format!("ファイルを読めません（{}）: {e}", path.display()))?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    Ok((name, bytes))
+    malakt_core::attachment::Upload::from_path(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 pub fn execute(
@@ -1893,9 +1880,9 @@ pub fn execute(
         }
         "add_attachment" => {
             let task_id = required(args, "task_id")?;
-            let (name, bytes) = read_upload(required(args, "path")?)?;
+            let upload = read_upload(required(args, "path")?)?;
             let a = store
-                .add_attachment(task_id, author_id, &name, &bytes)
+                .add_upload(task_id, author_id, &upload)
                 .map_err(core)?;
             json!({"id": a.id, "name": a.name, "size": a.size})
         }
@@ -2371,9 +2358,9 @@ pub fn execute(
         }
         "add_schedule_attachment" => {
             let schedule_id = required(args, "schedule_id")?;
-            let (name, bytes) = read_upload(required(args, "path")?)?;
+            let upload = read_upload(required(args, "path")?)?;
             let f = store
-                .add_schedule_file(schedule_id, &name, &bytes)
+                .add_schedule_upload(schedule_id, &upload)
                 .map_err(core)?;
             json!({"id": f.id, "name": f.name, "size": f.size})
         }

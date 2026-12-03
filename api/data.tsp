@@ -384,7 +384,7 @@ op link_task(id: string, workspace_id: string, linked: boolean): void;
 @writes
 op reorder_tasks(ids: string[]): void;
 
-@doc("ユーザーの PC のファイルをタスクに添付する。path はファイルの絶対パスで、先頭の ~ はホーム。1 ファイル 10 MiB まで。")
+@doc("ユーザーの PC のファイルをタスクに添付する。path はファイルの絶対パスで、先頭の ~ はホーム。1 ファイル 100 MiB まで。超えるファイルは zip に圧縮して添付する。")
 @writes
 @localFiles
 op add_attachment(task_id: string, path: string): void;
@@ -747,7 +747,7 @@ op create_schedule(
 @writes
 op update_schedule(...ScheduleFields, id: string): void;
 
-@doc("ユーザーの PC のファイルを定時タスクの雛形に添付する。作るタスクには毎回この添付が付く。path はファイルの絶対パスで、先頭の ~ はホーム。1 ファイル 10 MiB まで。")
+@doc("ユーザーの PC のファイルを定時タスクの雛形に添付する。作るタスクには毎回この添付が付く。path はファイルの絶対パスで、先頭の ~ はホーム。1 ファイル 100 MiB まで。超えるファイルは zip に圧縮して添付する。")
 @writes
 @localFiles
 op add_schedule_attachment(schedule_id: string, path: string): void;
