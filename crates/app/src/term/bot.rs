@@ -1,0 +1,504 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::*;
+use malakt_term::{Key, Terminal};
+use serde_json::{json, Value};
+
+use super::{Tab, Terms};
+
+pub const TOOL: &str = malakt_ai::tools::TERMINAL;
+
+const STEP: Duration = Duration::from_millis(100);
+const TYPE_GAP: Duration = Duration::from_millis(200);
+const SCREEN_CHARS: usize = 20_000;
+const LINES: usize = 200;
+const WAIT: f64 = 15.;
+const IDLE: f64 = 2.;
+const PROMPT_WAIT: f64 = 5.;
+
+impl Terms {
+    pub fn open_for_bot(
+        &mut self,
+        bot: &str,
+        name: Option<&str>,
+        shell: Option<&str>,
+        dir: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Result<u64, String> {
+        let (active, focus) = (self.active, self.focus_wanted);
+        let shown = self.error.take();
+        let opened = self.open_tab(shell, false, None, dir, cx);
+        let failed = std::mem::replace(&mut self.error, shown);
+        let Some(id) = opened else {
+            return Err(match failed {
+                Some(text) => text.to_string(),
+                None => "ロック中は、ターミナルを開けません".to_owned(),
+            });
+        };
+        let label = match name.map(str::trim).filter(|name| !name.is_empty()) {
+            Some(name) => format!("{name}（{bot}）"),
+            None => bot.to_owned(),
+        };
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+            tab.bot = Some(label.into());
+        }
+        if active.is_some() {
+            self.active = active;
+            self.focus_wanted = focus;
+        } else {
+            self.focus_wanted = false;
+        }
+        cx.notify();
+        Ok(id)
+    }
+
+    pub fn lend(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+            tab.lent = true;
+            cx.notify();
+        }
+    }
+
+    pub fn last_bot_tab(&self) -> Option<u64> {
+        self.tabs
+            .iter()
+            .rev()
+            .find(|tab| tab.bot.is_some())
+            .map(|tab| tab.id)
+    }
+}
+
+fn action(args: &Value) -> &str {
+    args.get("action").and_then(Value::as_str).unwrap_or("")
+}
+
+fn text_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+}
+
+fn id_arg(args: &Value) -> Result<u64, String> {
+    match args.get("id") {
+        Some(value) => value
+            .as_u64()
+            .ok_or_else(|| format!("id が正しくありません: {value}")),
+        None => Err("id が必要です。list で調べて渡してください".into()),
+    }
+}
+
+fn seconds(args: &Value, key: &str, standard: f64) -> Result<f64, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(standard),
+        Some(value) => value
+            .as_f64()
+            .filter(|n| *n >= 0.)
+            .ok_or_else(|| format!("{key} は秒数です: {value}")),
+    }
+}
+
+fn keys_arg(args: &Value) -> Result<Vec<&str>, String> {
+    match args.get("keys") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(list)) => list
+            .iter()
+            .map(|key| {
+                key.as_str()
+                    .ok_or_else(|| format!("keys は文字列の配列です: {key}"))
+            })
+            .collect(),
+        Some(other) => Err(format!("keys は文字列の配列です: {other}")),
+    }
+}
+
+fn uses_tab(args: &Value) -> bool {
+    matches!(action(args), "send" | "read" | "close")
+}
+
+fn typed(args: &Value) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(text) = text_arg(args, "text") {
+        parts.push(text.to_owned());
+    }
+    if let Ok(keys) = keys_arg(args) {
+        parts.extend(keys.iter().map(|key| format!("[{key}]")));
+    }
+    parts.join(" ")
+}
+
+pub fn foreign(args: &Value, cx: &App) -> Option<(u64, SharedString)> {
+    if !uses_tab(args) {
+        return None;
+    }
+    let id = id_arg(args).ok()?;
+    let terms = cx.try_global::<super::SharedTerms>()?.0.read(cx);
+    let tab = terms.tab(id)?;
+    (tab.bot.is_none() && !tab.lent).then(|| (id, tab.label()))
+}
+
+pub fn needs_confirmation(args: &Value) -> bool {
+    matches!(action(args), "open" | "send")
+}
+
+pub fn confirmation_text(args: &Value, cx: &App) -> String {
+    let lend = foreign(args, cx).map(|(_, label)| {
+        format!("ユーザーが開いたターミナル「{label}」を bot に渡します。bot はこのターミナルを読み、入力し、閉じられます。")
+    });
+    let does = match action(args) {
+        "open" => Some(match text_arg(args, "command") {
+            Some(command) => format!("ターミナルを開いて実行します: {command}"),
+            None => "ターミナルを開きます。".to_owned(),
+        }),
+        "send" => Some(format!("ターミナルに入力します: {}", typed(args))),
+        _ => None,
+    };
+    lend.into_iter().chain(does).collect::<Vec<_>>().join("\n")
+}
+
+pub fn summary(args: &Value) -> String {
+    let id = args.get("id").and_then(Value::as_u64).unwrap_or_default();
+    match action(args) {
+        "open" => match text_arg(args, "command").or(text_arg(args, "name")) {
+            Some(what) => format!("ターミナルを開く: {what}"),
+            None => "ターミナルを開く".to_owned(),
+        },
+        "send" => format!("ターミナル {id} に入力: {}", typed(args)),
+        "read" => format!("ターミナル {id} を読む"),
+        "close" => format!("ターミナル {id} を閉じる"),
+        _ => "ターミナルの一覧を取得".to_owned(),
+    }
+}
+
+pub fn summary_tab(summary: &str) -> Option<Option<u64>> {
+    let rest = summary.strip_prefix("ターミナル")?;
+    Some(
+        rest.trim_start()
+            .split(' ')
+            .next()
+            .and_then(|id| id.parse().ok()),
+    )
+}
+
+pub fn show(tab: Option<u64>, window: &mut Window, cx: &mut App) {
+    let terms = super::shared(cx);
+    let id = {
+        let terms = terms.read(cx);
+        tab.filter(|id| terms.tab(*id).is_some())
+            .or_else(|| terms.last_bot_tab())
+    };
+    if let Some(id) = id {
+        terms.update(cx, |terms, cx| terms.activate(Some(id), cx));
+    }
+    crate::ai_tools::reveal_shell(window, cx);
+}
+
+pub fn ai_note(cx: &App) -> Option<String> {
+    let terms = cx.try_global::<super::SharedTerms>()?.0.read(cx);
+    let rows: Vec<String> = terms
+        .tabs
+        .iter()
+        .filter(|tab| tab.bot.is_some() || tab.lent)
+        .map(|tab| format!("{}「{}」", tab.id, tab.label()))
+        .collect();
+    (!rows.is_empty()).then(|| {
+        format!(
+            "{TOOL} で使えるターミナル（id と名前）: {}",
+            rows.join("、")
+        )
+    })
+}
+
+fn tab_json(tab: &Tab) -> Value {
+    let mut row = json!({
+        "id": tab.id,
+        "name": tab.label(),
+        "shell": tab.shell,
+        "opened_by": if tab.bot.is_some() { "bot" } else { "user" },
+    });
+    if tab.bot.is_none() {
+        row["lent"] = json!(tab.lent);
+    }
+    if let Some(code) = tab.exit {
+        row["exited"] = json!(code);
+    }
+    row
+}
+
+fn parse_key(name: &str) -> (String, bool, bool, bool) {
+    let lower = name.trim().to_lowercase();
+    let mut parts: Vec<&str> = lower.split('+').collect();
+    let last = parts.pop().unwrap_or_default();
+    let last = if last.is_empty() && lower.ends_with('+') {
+        "+"
+    } else {
+        last
+    };
+    let has = |names: &[&str]| parts.iter().any(|part| names.contains(part));
+    let key = match last {
+        "esc" => "escape",
+        "return" => "enter",
+        "del" => "delete",
+        "pgup" => "pageup",
+        "pgdn" | "pgdown" => "pagedown",
+        other => other,
+    };
+    (
+        key.to_owned(),
+        has(&["ctrl", "control"]),
+        has(&["alt", "option", "meta"]),
+        has(&["shift"]),
+    )
+}
+
+fn press(terminal: &Terminal, name: &str) -> Result<(), String> {
+    let (key, ctrl, alt, shift) = parse_key(name);
+    let sent = terminal.key(&Key {
+        name: &key,
+        ctrl,
+        alt,
+        shift,
+    });
+    if sent {
+        return Ok(());
+    }
+    if ctrl || alt {
+        return Err(format!("キー {name} は送れません"));
+    }
+    match key.as_str() {
+        "space" => terminal.input(" "),
+        one if one.chars().count() == 1 => {
+            let c = one.chars().next().unwrap_or_default();
+            let c = if shift { c.to_ascii_uppercase() } else { c };
+            terminal.input(&c.to_string());
+        }
+        _ => return Err(format!("キー {name} は送れません")),
+    }
+    Ok(())
+}
+
+fn ticks(seconds: f64) -> u64 {
+    (seconds / STEP.as_secs_f64()).ceil() as u64
+}
+
+async fn settle(terminal: &Terminal, wait: f64, idle: f64, cx: &mut AsyncApp) -> bool {
+    let (most, quiet) = (ticks(wait), ticks(idle).max(1));
+    let (mut last, mut still, mut spent) = (terminal.check(), 0, 0);
+    loop {
+        if terminal.exited() || still >= quiet {
+            return false;
+        }
+        if spent >= most {
+            return wait > 0.;
+        }
+        cx.background_executor().timer(STEP).await;
+        spent += 1;
+        let now = terminal.check();
+        if now == last {
+            still += 1;
+        } else {
+            still = 0;
+            last = now;
+        }
+    }
+}
+
+fn screen(terminal: &Terminal, lines: usize) -> (String, bool) {
+    let text = terminal.tail(lines);
+    let total = text.chars().count();
+    if total <= SCREEN_CHARS {
+        return (text, false);
+    }
+    (text.chars().skip(total - SCREEN_CHARS).collect(), true)
+}
+
+fn find(id: u64, cx: &mut AsyncApp) -> Result<Arc<Terminal>, String> {
+    cx.update(|cx| {
+        super::shared(cx)
+            .read(cx)
+            .tab(id)
+            .map(|tab| tab.terminal.clone())
+            .ok_or_else(|| {
+                format!("ターミナル {id} はありません。list で開いているターミナルを調べてください")
+            })
+    })
+}
+
+async fn report(
+    id: u64,
+    terminal: &Terminal,
+    args: &Value,
+    waits: (f64, f64),
+    cx: &mut AsyncApp,
+) -> Result<String, String> {
+    let wait = seconds(args, "wait", waits.0)?;
+    let idle = seconds(args, "idle", waits.1)?;
+    let lines = match args.get("lines") {
+        None | Some(Value::Null) => LINES,
+        Some(value) => value
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| format!("lines は行数です: {value}"))? as usize,
+    };
+    let changing = settle(terminal, wait, idle, cx).await;
+    let (text, cut) = screen(terminal, lines);
+    let mut out = cx.update(|cx| match super::shared(cx).read(cx).tab(id) {
+        Some(tab) => tab_json(tab),
+        None => json!({"id": id, "closed": true}),
+    });
+    out["screen"] = json!(text);
+    if changing {
+        out["changing"] = json!(true);
+    }
+    if cut {
+        out["truncated"] = json!(true);
+    }
+    Ok(out.to_string())
+}
+
+pub async fn run(args: &Value, bot: &str, cx: &mut AsyncApp) -> Result<String, String> {
+    let terms = cx.update(|cx| super::shared(cx));
+    match action(args) {
+        "list" => Ok(terms.read_with(cx, |terms, _| {
+            json!({"terminals": terms.tabs.iter().map(tab_json).collect::<Vec<_>>()}).to_string()
+        })),
+        "open" => {
+            let shell = text_arg(args, "shell");
+            let dir = match text_arg(args, "dir") {
+                Some(text) => {
+                    let dir = malakt_ai::tools::expand_dir(text);
+                    if !dir.is_dir() {
+                        return Err(format!("フォルダー {} が見つかりません", dir.display()));
+                    }
+                    Some(dir)
+                }
+                None => None,
+            };
+            let id = terms.update(cx, |terms, cx| {
+                if terms.profiles.is_none() {
+                    terms.profiles = Some(malakt_term::profile::detect());
+                }
+                if let Some(shell) = shell {
+                    if !terms.profiles().iter().any(|p| p.id == shell) {
+                        let ids: Vec<_> = terms.profiles().iter().map(|p| p.id.clone()).collect();
+                        return Err(format!(
+                            "shell は {} のどれかです: {shell}",
+                            ids.join(" / ")
+                        ));
+                    }
+                }
+                terms.open_for_bot(bot, text_arg(args, "name"), shell, dir, cx)
+            })?;
+            let terminal = find(id, cx)?;
+            if let Some(command) = text_arg(args, "command") {
+                for _ in 0..ticks(PROMPT_WAIT) {
+                    if terminal.exited() || !terminal.tail(1).is_empty() {
+                        break;
+                    }
+                    cx.background_executor().timer(STEP).await;
+                }
+                terminal.input(&format!("{command}\r"));
+            }
+            report(id, &terminal, args, (WAIT, IDLE), cx).await
+        }
+        "send" => {
+            let id = id_arg(args)?;
+            let keys = keys_arg(args)?;
+            let text = text_arg(args, "text");
+            if text.is_none() && keys.is_empty() {
+                return Err("text か keys が必要です".into());
+            }
+            let terminal = find(id, cx)?;
+            if terminal.exited() {
+                return Err(format!("ターミナル {id} のシェルは終わっています"));
+            }
+            if let Some(text) = text {
+                if text.contains('\n') {
+                    terminal.paste(text);
+                } else {
+                    terminal.input(text);
+                }
+                if args.get("enter").and_then(Value::as_bool) != Some(false) {
+                    cx.background_executor().timer(TYPE_GAP).await;
+                    press(&terminal, "enter")?;
+                }
+            }
+            for key in keys {
+                cx.background_executor().timer(TYPE_GAP).await;
+                press(&terminal, key)?;
+            }
+            report(id, &terminal, args, (WAIT, IDLE), cx).await
+        }
+        "read" => {
+            let id = id_arg(args)?;
+            let terminal = find(id, cx)?;
+            report(id, &terminal, args, (0., IDLE), cx).await
+        }
+        "close" => {
+            let id = id_arg(args)?;
+            find(id, cx)?;
+            terms.update(cx, |terms, cx| terms.close(id, cx));
+            Ok(json!({"closed": id}).to_string())
+        }
+        other => Err(format!("action が正しくありません: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{needs_confirmation, parse_key, summary, summary_tab, ticks};
+    use serde_json::json;
+
+    #[test]
+    fn key_names_are_read_with_their_modifiers() {
+        assert_eq!(parse_key("Ctrl+C"), ("c".into(), true, false, false));
+        assert_eq!(parse_key("shift+tab"), ("tab".into(), false, false, true));
+        assert_eq!(parse_key("esc"), ("escape".into(), false, false, false));
+        assert_eq!(
+            parse_key("alt+return"),
+            ("enter".into(), false, true, false)
+        );
+        assert_eq!(parse_key("+"), ("+".into(), false, false, false));
+    }
+
+    #[test]
+    fn the_row_of_a_terminal_call_names_its_tab() {
+        let send =
+            summary(&json!({"action": "send", "id": 7, "text": "q7xk2mvp", "keys": ["esc"]}));
+        assert_eq!(send, "ターミナル 7 に入力: q7xk2mvp [esc]");
+        assert_eq!(summary_tab(&send), Some(Some(7)));
+        let open = summary(&json!({"action": "open", "command": "q7xk2mvp"}));
+        assert_eq!(open, "ターミナルを開く: q7xk2mvp");
+        assert_eq!(summary_tab(&open), Some(None));
+        assert_eq!(
+            summary_tab(&summary(&json!({"action": "read", "id": 12}))),
+            Some(Some(12))
+        );
+        assert_eq!(summary_tab("コマンドを実行: ls"), None);
+    }
+
+    #[test]
+    fn opening_and_typing_are_confirmed_and_reading_is_not() {
+        for (action, asks) in [
+            ("open", true),
+            ("send", true),
+            ("read", false),
+            ("list", false),
+            ("close", false),
+        ] {
+            assert_eq!(
+                needs_confirmation(&json!({"action": action})),
+                asks,
+                "{action}"
+            );
+        }
+    }
+
+    #[test]
+    fn waiting_is_counted_in_steps() {
+        assert_eq!(ticks(0.), 0);
+        assert_eq!(ticks(0.25), 3);
+        assert_eq!(ticks(2.), 20);
+    }
+}

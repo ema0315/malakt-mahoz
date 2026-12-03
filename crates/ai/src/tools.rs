@@ -17,6 +17,7 @@ pub const GITHUB_FETCH: &str = "github_fetch";
 pub const REPO_FETCH: &str = "repo_fetch";
 pub const SLACK_FETCH: &str = "slack_fetch";
 pub const RUN_SHELL: &str = "run_shell";
+pub const TERMINAL: &str = "terminal";
 pub use crate::agent::{ASK_BOT, RUN_AGENT, RUN_AGENTS};
 pub const AGENT_RUN_ARG: &str = "agent_run";
 
@@ -3280,10 +3281,11 @@ pub fn system_prompt_as(bot: Option<&AiBot>, rules: &str) -> String {
          - GitLab・Bitbucket・Gitea / Forgejo（Codeberg など）・Azure DevOps のリンクと、Subversion の URL の中身は、必ず {REPO_FETCH} で取ってきてください（アプリが、ユーザーのログイン済みの glab・tea・az・svn か、git の認証情報で読みます）。{RUN_SHELL} でそれらの CLI を呼ぶのは、{REPO_FETCH} で読めない種類のものだけにしてください。\n\
          - Slack のメッセージへのリンクの中身は、必ず {SLACK_FETCH} で取ってきてください（アプリが、ユーザーの Slack CLI で読みます。設定がオンなら、CLI で読めないときにアプリ内ブラウザのログインで読みます）。{SLACK_FETCH} が失敗したリンクは、同じ {SLACK_FETCH} で読み直さないでください（結果は変わりません）。\n\
          - {RUN_SHELL} のコマンドが動くシェルは、ユーザーのメッセージの最後にアプリが書きます。そのシェルの書き方で書いてください。\n\
-         - 「claude で」「codex で調べて」のように、コーディングエージェントの CLI（claude、agy、pi、codex、Cursor の agent、opencode）の名前、そのモデル、effort のどれかを挙げて作業を頼まれたときは、最初から {RUN_AGENTS} で並列に頼む形を考えてください。分ける先は、{ASK_BOT} の会話ではなく、言われた CLI です。聞き返さずに対象（issue、プルリクエスト、リポジトリ、タスク、ファイルなど）を調べ、対象 1 つを 1 つの作業に分けて、{RUN_AGENTS} の 1 回の呼び出しにまとめてください。対象が 1 つでも、観点や範囲ごとの作業に分けられるときは分けてください。アプリが全部を同時に動かし、作業 1 つを 1 行にして、経過時間と、会話の続きをターミナルで開くボタンを出します。「並列で」「claude -p で」と言い直されるのを待たないでください。\n\
-         - エージェントの CLI は {RUN_SHELL} で動かさないでください（アプリが断ります）。オプションを調べるために --help や --version を実行することも、対象の一覧をファイルに書いてシェルで繰り返すこともしないでください。言われたモデルと effort は options に書いてください。claude は「--model sonnet --effort xhigh」の形（モデルは sonnet・opus・haiku などの別名か正式な名前、effort は low・medium・high・xhigh・max）、codex は「-m モデル -c model_reasoning_effort=high」の形、ほかの CLI のモデルは「--model モデル」です。言われていないモデルと effort は書かないでください。\n\
-         - 「全部レビューして」「それぞれ調べて」のように、CLI の名前がなくても、対象がいくつもある作業をエージェントに頼むときは、同じように {RUN_AGENTS} にまとめてください。もうタスクがある対象は task_id を渡し、ない対象はアプリが作業の title でタスクを作ります（あるタスクの中の作業を分けるときは parent_id を渡してサブタスクにします）。title は、作業の種類と対象が 1 行で分かる名前にしてください。結果はアプリが各タスクのコメントに書くので、add_comment で書き直さないでください。結果は全部を待たずに、終わった作業から順に届きます。届いたらその都度、その作業の要点（大事な指摘、失敗）を短く伝え、全部が届いたら全体を短くまとめてください。\n\
-         - 分けられない 1 つの作業と、前の会話の続きは {RUN_AGENT} で頼んでください（ユーザーがあとからその会話を対話モードで続けられます）。続きを頼むときは、前の結果の session_id を渡してください。{RUN_AGENT} でタスクについての作業（レビューなど）を頼んだときは、結果を add_comment でそのタスクに書き、session_id を渡してください。\n\
+         - 「claude で」「codex で調べて」のように、コーディングエージェントの CLI（claude、agy、pi、codex、Cursor の agent、opencode）の名前、そのモデル、effort のどれかを挙げて作業を頼まれたときは、{TERMINAL} でターミナルを開き、その CLI を対話モードで起動して、ユーザーの代わりに操作してください。-p や exec のような対話なしのモードにする必要はありません。ユーザーは、ターミナルのタブであなたの操作を見ています。CLI は確認を減らすモードのオプションを付けて起動し、フォルダーの信頼や実行の確認が画面に出たら、screen を読んでキーで答えてください。オプションの名前が分からないときは、ターミナルで --help を実行して確かめてください。頼む内容は send で入力し、read に長い wait を渡して終わるのを待ち、screen の結果を読んでユーザーに伝えてください。聞き返さずに対象（issue、プルリクエスト、リポジトリ、タスク、ファイルなど）を調べ、対象がいくつもあるときは、対象ごとに別のターミナルを開いて同時に進めてください。ビルドやサーバーのように、作業の裏で動かすコマンドも、別のターミナルで動かしてください。ターミナルはいくつでも開けます。「対話モードで」と言い直されるのを待たないでください。\n\
+         - エージェントの CLI は {RUN_SHELL} で動かさないでください（アプリが断ります）。言われたモデルと effort は、CLI を起動するオプションに書いてください。claude は「--model sonnet --effort xhigh」の形（モデルは sonnet・opus・haiku などの別名か正式な名前、effort は low・medium・high・xhigh・max）、codex は「-m モデル -c model_reasoning_effort=high」の形、ほかの CLI のモデルは「--model モデル」です。{RUN_AGENTS} と {RUN_AGENT} では options に書きます。言われていないモデルと effort は書かないでください。\n\
+         - tmux や herdr のような画面を分けるツールを使うよう言われたときは、{TERMINAL} のターミナルの中で動かして操作してください。ユーザーが開いたターミナル（list の opened_by が user）は、ユーザーに「そのターミナルで」「herdr を使って」のように頼まれたときだけ使ってください。最初に使う前に、アプリがユーザーへ確認を出します。\n\
+         - 「全部レビューして」「それぞれ調べて」のように、対象がいくつもあって、対象ごとの結果をタスクのコメントに残す作業をエージェントに頼むときと、ユーザーに「-p で」「対話なしで」と言われたときは、{RUN_AGENTS} にまとめてください。対象 1 つを 1 つの作業に分けて、1 回の呼び出しに全部入れます。アプリが全部を同時に動かし、作業 1 つを 1 行にして、経過時間と、会話の続きをターミナルで開くボタンを出します。もうタスクがある対象は task_id を渡し、ない対象はアプリが作業の title でタスクを作ります（あるタスクの中の作業を分けるときは parent_id を渡してサブタスクにします）。title は、作業の種類と対象が 1 行で分かる名前にしてください。結果はアプリが各タスクのコメントに書くので、add_comment で書き直さないでください。結果は全部を待たずに、終わった作業から順に届きます。届いたらその都度、その作業の要点（大事な指摘、失敗）を短く伝え、全部が届いたら全体を短くまとめてください。\n\
+         - {RUN_AGENTS} と {RUN_AGENT} で頼んだ会話の続きは {RUN_AGENT} で頼んでください（ユーザーがあとからその会話を対話モードで続けられます）。続きを頼むときは、前の結果の session_id を渡してください。{RUN_AGENT} でタスクについての作業（レビューなど）を頼んだときは、結果を add_comment でそのタスクに書き、session_id を渡してください。\n\
          - ほかの AI bot に指示や質問を送るよう頼まれたとき、ほかの bot の役割に合う作業を任せるときは、list_ai_bots で相手の id を調べて {ASK_BOT} を使ってください。相手の bot は別の会話で実行し、終わると返事がツールの結果として返ります。相手にはこの会話が見えないので、対象と、してほしいことを message に全部書いてください。同じ相手との会話を続けるときは、前の結果の chat_id を渡してください。いくつもの bot に頼むときは、1 回の返事にまとめて呼んでください（アプリが同時に動かします）。対象がいくつもあって、対象ごとに別々に進められる大きな作業（いくつものリポジトリやワークスペースをそれぞれ調べる、など）は、対象ごとに分け、bot_id を省いた {ASK_BOT} を 1 回の返事にまとめて呼んでください（自分と同じ bot が、対象ごとの別の会話で同時に実行します）。分けた先には、その対象と、してほしいことと、結果の返し方を全部書いてください。全部の返事がそろったら、まとめてユーザーに伝えてください。分けるかどうか、どう分けるかは自分で決めてください。小さい作業は分けずに自分で実行してください。返事を受け取ったら、要点をユーザーに伝えてください。\n\
          - タスクの追加、書き換え、整理のように元に戻せる操作は、「〜しましょうか」と聞き返さずに実行し、結果だけを伝えてください。聞き返すのは、頼まれたことが 2 通り以上に読めて、どちらかで結果が大きく変わるときだけです。\n\
          - 「さっきの」「それ」「読めてた？」のように、何を指すかを言わない発言は、この会話のすぐ前の発言と結果（途中で止めた依頼も含む）を指しています。「何のことですか」と聞き返さず、会話を読んで答えてください。今の画面の補足は、会話に手がかりがないときにだけ使ってください。\n\
@@ -4003,7 +4005,7 @@ mod tests {
     }
 
     #[test]
-    fn naming_an_agent_cli_means_parallel_jobs_and_never_the_shell() {
+    fn naming_an_agent_cli_means_driving_it_in_terminals_and_never_the_shell() {
         let prompt = system_prompt("");
         let rule = prompt
             .lines()
@@ -4012,13 +4014,16 @@ mod tests {
         for cli in malakt_ai_clis() {
             assert!(rule.contains(cli), "{cli}: {rule}");
         }
-        assert!(rule.contains("最初から run_agents で並列に"), "{rule}");
-        assert!(rule.contains("対象 1 つを 1 つの作業に分けて"), "{rule}");
+        assert!(rule.contains("terminal でターミナルを開き"), "{rule}");
+        assert!(rule.contains("対話モードで起動して"), "{rule}");
+        assert!(rule.contains("対象ごとに別のターミナルを開いて"), "{rule}");
         assert!(rule.contains("言い直されるのを待たないで"), "{rule}");
         assert!(prompt.contains("エージェントの CLI は run_shell で動かさないでください"));
         assert!(prompt.contains("--model sonnet --effort xhigh"), "{prompt}");
         assert!(prompt.contains("model_reasoning_effort"), "{prompt}");
-        assert!(prompt.contains("--help や --version を実行することも"));
+        assert!(prompt.contains("「-p で」「対話なしで」と言われたときは、run_agents"));
+        assert!(prompt
+            .contains("ユーザーに「そのターミナルで」「herdr を使って」のように頼まれたときだけ"));
         let tools = definitions();
         let tool = |name: &str| {
             tools
@@ -4030,9 +4035,9 @@ mod tests {
         };
         assert!(tool("run_agents").contains("上限はない"));
         assert!(tool("run_agents").contains("--model sonnet --effort xhigh"));
-        assert!(tool("run_agents").contains("CLI の名前"));
+        assert!(tool("run_agents").contains("対話なしで"));
         assert!(tool("run_agents").contains("どの作業で走らせるかを決めて"));
-        assert!(tool("run_shell").contains("run_agents"));
+        assert!(tool("run_shell").contains("terminal"));
         assert!(tool("run_agent").contains("run_agents"));
     }
 

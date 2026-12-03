@@ -5369,3 +5369,148 @@ every_place!(
     every_place_shows_the_url_over_links_of_replies,
     shows_the_url_over_links_of_replies_here
 );
+
+fn until_here(cx: &mut TestAppContext, here: &Here, what: &str, f: impl Fn(&Session) -> bool) {
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    for _ in 0..3000 {
+        cx.run_until_parked();
+        on.run_until_parked();
+        if on.update(|cx| f(talk.read(cx))) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        cx.executor().advance_clock(Duration::from_millis(100));
+    }
+    panic!("輩は猫である名前はまだ無: {what}");
+}
+
+fn bot_terminals(cx: &mut TestAppContext) -> Vec<(u64, String)> {
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx)
+            .read(cx)
+            .tabs
+            .iter()
+            .filter(|tab| tab.bot.is_some())
+            .map(|tab| (tab.id, tab.label().to_string()))
+            .collect()
+    })
+}
+
+fn wait_terminal(cx: &mut TestAppContext, id: u64, text: &str) {
+    let shown = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            malakt_mahoz::term::shared(cx)
+                .read(cx)
+                .tab(id)
+                .map(|tab| tab.terminal.tail(50))
+                .unwrap_or_default()
+        })
+    };
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        if shown(cx).contains(text) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("輩は猫である名前はまだ無: {text}\n{}", shown(cx));
+}
+
+fn drives_several_terminals_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let sh = malakt_term::Profile {
+        id: "sh".into(),
+        name: "sh".into(),
+        kind: malakt_term::profile::Kind::Shell,
+        program: "/bin/sh".into(),
+        args: Vec::new(),
+    };
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.set_profiles(vec![sh], cx))
+    });
+    let here = place(cx, &world, spot, &world.a.id.clone());
+
+    world.reply(tool_reply(
+        "t1",
+        "terminal",
+        json!({"action": "open", "name": "q7xk2mvp", "command": "echo one-$((1+1))"}),
+    ));
+    world.reply(tool_reply(
+        "t2",
+        "terminal",
+        json!({"action": "open", "name": "h3nd8wzr"}),
+    ));
+    world.say_back("吾輩は猫である。");
+    say_here(cx, &here, "名前はまだ無い");
+    until_here(cx, &here, "どこで生れたか", |s| s.pending.is_some());
+    click_here(cx, &here, "ai-allow-always");
+    until_here(cx, &here, "とんと見当がつかぬ", |s| {
+        !s.busy && s.pending.is_none() && !s.items.is_empty()
+    });
+    let tabs = bot_terminals(cx);
+    assert_eq!(
+        tabs.iter()
+            .map(|(_, label)| label.as_str())
+            .collect::<Vec<_>>(),
+        [
+            format!("q7xk2mvp（{}）", world.a.name),
+            format!("h3nd8wzr（{}）", world.a.name)
+        ],
+        "{spot:?}"
+    );
+    let (one, two) = (tabs[0].0, tabs[1].0);
+
+    world.reply(tool_reply(
+        "t3",
+        "terminal",
+        json!({"action": "send", "id": two, "text": "echo two-$((2+1))"}),
+    ));
+    world.say_back("吾輩は猫である。");
+    say_here(cx, &here, "名前はまだ無い");
+    until_here(cx, &here, "とんと見当がつかぬ", |s| !s.busy);
+    wait_terminal(cx, one, "one-2");
+    wait_terminal(cx, two, "two-3");
+
+    world.reply(tool_reply(
+        "t4",
+        "terminal",
+        json!({"action": "read", "id": one}),
+    ));
+    world.reply(tool_reply(
+        "t5",
+        "terminal",
+        json!({"action": "read", "id": two}),
+    ));
+    world.say_back("吾輩は猫である。");
+    say_here(cx, &here, "名前はまだ無い");
+    until_here(cx, &here, "とんと見当がつかぬ", |s| !s.busy);
+    let screens: Vec<String> = {
+        let sent = world.sent.lock().unwrap();
+        sent.last().unwrap()["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|m| m["content"].as_array().cloned().unwrap_or_default())
+            .filter(|c| c["type"] == "tool_result")
+            .map(|c| {
+                let result: Value =
+                    serde_json::from_str(c["content"].as_str().unwrap_or_default()).unwrap();
+                result["screen"].as_str().unwrap_or_default().to_owned()
+            })
+            .collect()
+    };
+    let (first, second) = (&screens[screens.len() - 2], &screens[screens.len() - 1]);
+    assert!(
+        first.contains("one-2") && !first.contains("two-3"),
+        "{spot:?}: {first}"
+    );
+    assert!(
+        second.contains("two-3") && !second.contains("one-2"),
+        "{spot:?}: {second}"
+    );
+}
+every_place!(
+    every_place_drives_several_terminals_here,
+    drives_several_terminals_here
+);

@@ -399,3 +399,17 @@ fn two_replicas_of_one_terminal_scroll_and_select_on_their_own() {
     assert_eq!(left.snapshot().text(), right.snapshot().text());
     assert_eq!(left.check(), right.check());
 }
+
+#[test]
+fn the_tail_reads_the_last_lines_with_the_ones_scrolled_away() {
+    let (t, _out) = replica_of(20, 3, b"");
+    for n in 1..=6 {
+        t.feed(Feed::Bytes(format!("q7xk{n}\r\n").as_bytes()));
+    }
+    t.feed(Feed::Bytes("吾輩は猫".as_bytes()));
+    assert_eq!(t.tail(3), "q7xk5\nq7xk6\n吾輩は猫");
+    assert_eq!(
+        t.tail(100),
+        "q7xk1\nq7xk2\nq7xk3\nq7xk4\nq7xk5\nq7xk6\n吾輩は猫"
+    );
+}

@@ -26,6 +26,7 @@ pub fn is_app_tool(name: &str) -> bool {
     is_view_tool(name)
         || is_session_tool(name)
         || name == crate::browser::READ_TOOL
+        || name == crate::term::bot::TOOL
         || name == crate::plugins::RUN_TOOL
 }
 
@@ -131,6 +132,7 @@ pub fn needs_confirmation(name: &str, args: &Value) -> bool {
     match name {
         "export_data" => export_path(args).is_ok_and(|p| p.exists()),
         "set_ai_settings" => args.get("auto_run").and_then(Value::as_bool) == Some(true),
+        crate::term::bot::TOOL => crate::term::bot::needs_confirmation(args),
         _ => false,
     }
 }
@@ -184,6 +186,7 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
             _ => "ブラウザを操作".into(),
         },
         "read_browser" => "ブラウザのページを読む".into(),
+        crate::term::bot::TOOL => crate::term::bot::summary(args),
         "lock" => "ロックを操作".into(),
         "set_app_options" => "アプリの設定を変更".into(),
         "update_now" => "アップデートして再起動".into(),

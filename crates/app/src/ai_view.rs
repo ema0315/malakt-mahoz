@@ -2406,6 +2406,10 @@ impl AiPane {
             Some(page) => format!("{place}\n{page}"),
             None => place,
         };
+        let place = match term::bot::ai_note(cx) {
+            Some(terminals) => format!("{place}\n{terminals}"),
+            None => place,
+        };
         let session = self.session.clone();
         ai::shared(cx).update(cx, |s, cx| s.refresh_guest(&session, cx));
         self.session.update(cx, |s, cx| s.send(text, place, cx))
@@ -2458,6 +2462,18 @@ impl AiPane {
         }
         term::shared(cx).update(cx, |terms, cx| terms.show_ai(cx));
         self.set_shell_place(ShellPlace::Docked, cx);
+    }
+
+    fn show_tool_shell(
+        &mut self,
+        term_row: Option<Option<u64>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match term_row {
+            Some(tab) => term::bot::show(tab, window, cx),
+            None => self.show_own_shell(window, cx),
+        }
     }
 
     fn set_shell_place(&mut self, place: ShellPlace, cx: &mut Context<Self>) {
@@ -4717,9 +4733,15 @@ impl AiPane {
         let running = tools
             .iter()
             .any(|item| state_of(item) == Some(ToolState::Running));
+        let term_row = tools.iter().rev().find_map(|item| match item {
+            Item::Tool { summary, .. } => term::bot::summary_tab(summary),
+            _ => None,
+        });
         let in_shell = self.mode != PaneMode::Threads
             && tools.iter().any(|item| match item {
-                Item::Tool { summary, .. } => malakt_ai::tools::shows_in_shell(summary),
+                Item::Tool { summary, .. } => {
+                    term_row.is_some() || malakt_ai::tools::shows_in_shell(summary)
+                }
                 _ => false,
             });
         let (shell_from, menu_from) = (pane.clone(), pane.clone());
@@ -4828,8 +4850,9 @@ impl AiPane {
                                 .xsmall()
                                 .on_click(move |_, window, cx| {
                                     cx.stop_propagation();
-                                    let _ = shell_from
-                                        .update(cx, |this, cx| this.show_own_shell(window, cx));
+                                    let _ = shell_from.update(cx, |this, cx| {
+                                        this.show_tool_shell(term_row, window, cx)
+                                    });
                                 }),
                         ))
                     })
@@ -4852,8 +4875,9 @@ impl AiPane {
                                 PopupMenuItem::new("ターミナルで見る")
                                     .icon(app_icon("square-terminal"))
                                     .on_click(move |_, window, cx| {
-                                        let _ = from
-                                            .update(cx, |this, cx| this.show_own_shell(window, cx));
+                                        let _ = from.update(cx, |this, cx| {
+                                            this.show_tool_shell(term_row, window, cx)
+                                        });
                                     }),
                             )
                         })

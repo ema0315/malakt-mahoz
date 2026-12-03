@@ -827,12 +827,12 @@ op repo_fetch(url: string): void;
 @inAppOnly
 op slack_fetch(url: string): void;
 
-@doc("ユーザーの PC でコマンドを 1 つ実行し、終了コードと出力を返す。PowerShell、bash、WSL のうち動くシェルは、ユーザーのメッセージの最後にアプリが書く。そのシェルの書き方で書く。claude -p、codex exec のようなコーディングエージェントの CLI への依頼には使えず、run_agents か run_agent で頼む。実行の前にユーザーに確認が出る。")
+@doc("ユーザーの PC でコマンドを 1 つ実行し、終了コードと出力を返す。PowerShell、bash、WSL のうち動くシェルは、ユーザーのメッセージの最後にアプリが書く。そのシェルの書き方で書く。claude -p、codex exec のようなコーディングエージェントの CLI への依頼には使えない。エージェントの CLI は terminal で対話モードのまま操作し、対話なしで頼むときは run_agents か run_agent で頼む。実行の前にユーザーに確認が出る。")
 @confirm
 @inAppOnly
 op run_shell(command: string): void;
 
-@doc("ユーザーの PC のコーディングエージェントの CLI に作業を頼み、終わったら結果を返す。分けられない 1 つの作業と、前の会話の続きに使う。対象や観点ごとに分けられる依頼は run_agents で並列に頼む。コードを読む・直す、プルリクエストのレビューのように、リポジトリの中での作業に使う。agent は頼む CLI で、Claude Code の claude、Antigravity の agy、pi、codex、Cursor の agent コマンドの cursor、opencode。prompt は頼む内容。dir は作業するフォルダーで、リポジトリの場所。渡さなければ、シェルの今の場所。結果には会話の ID の session_id が付く。同じ会話の続きを頼むときは、同じ agent とその session_id を渡す。options は CLI に渡すほかのオプション。ユーザーが言ったモデルと effort は options に書く。claude なら --model sonnet --effort xhigh、codex なら -m モデル -c model_reasoning_effort=high。ユーザーは、チャットに出るボタンから、この会話を対話モードで続けられる。実行の前にユーザーに確認が出る。")
+@doc("ユーザーの PC のコーディングエージェントの CLI に作業を頼み、終わったら結果を返す。対話なしで頼む、分けられない 1 つの作業と、前の会話の続きに使う。対象や観点ごとに分けられる依頼は run_agents で並列に頼む。コードを読む・直す、プルリクエストのレビューのように、リポジトリの中での作業に使う。agent は頼む CLI で、Claude Code の claude、Antigravity の agy、pi、codex、Cursor の agent コマンドの cursor、opencode。prompt は頼む内容。dir は作業するフォルダーで、リポジトリの場所。渡さなければ、シェルの今の場所。結果には会話の ID の session_id が付く。同じ会話の続きを頼むときは、同じ agent とその session_id を渡す。options は CLI に渡すほかのオプション。ユーザーが言ったモデルと effort は options に書く。claude なら --model sonnet --effort xhigh、codex なら -m モデル -c model_reasoning_effort=high。ユーザーは、チャットに出るボタンから、この会話を対話モードで続けられる。実行の前にユーザーに確認が出る。")
 @confirm
 @inAppOnly
 op run_agent(
@@ -868,7 +868,7 @@ model AgentJob {
   session_id?: string;
 }
 
-@doc("いくつもの作業を、ユーザーの PC のコーディングエージェントの CLI に並列で頼む。全部が終わるのは待たず、最初に終わった作業の結果を返す。残りの作業は裏で動き続け、終わったものから順に、その結果がこの会話に届く。届いたらその都度処理して、ユーザーに短く伝える。結果を待つためのツールは呼ばない。「claude で」「codex で」のように、ユーザーが CLI の名前、そのモデル、effort を挙げて頼んだ作業と、「全部レビューして」のように対象がいくつもある依頼に、最初から使う。対象 1 つを 1 つの作業にし、対象が 1 つなら観点 1 つを 1 つの作業にして、1 回の呼び出しに全部入れる。画面には、作業 1 つが 1 行で、経過時間と、会話の続きをターミナルで開くボタンと一緒に出る。title は、作業の種類と対象が分かる名前にする。作業ごとにタスクが 1 つ要る。もうあるタスクは task_id で渡し、ないものはアプリが title で作る。parent_id を渡すとそのサブタスク、workspace_id を渡すとそのワークスペースに作る。頼んだ作業は、件数にかかわらず全部すぐに同時に始まる。同時に動かす数にも、1 回に頼める件数にも上限はない。終わった作業の結果は、アプリがそのタスクのコメントに書き、会話の続きを開くボタンを付ける。add_comment で同じ結果を書かない。作業が動く時間に上限はない。途中で終わった作業の結果にも session_id が付き、その作業に session_id を渡して頼み直すと続きから始まる。agent・dir・options は全部の作業に使う値。作業ごとに変えるときは、その作業に書く。dir を分けなければ、全部の作業が同じフォルダーで動く。cargo build、npm install のような同じビルド、テスト、依存のインストールを作業ごとに走らせると、同じフォルダーで同時に走って重くなるか、待たされる。どの作業で走らせるかを決めて、その作業の prompt にだけ書く。ユーザーが言ったモデルと effort は options に書く。claude なら --model sonnet --effort xhigh、codex なら -m モデル -c model_reasoning_effort=high。実行の前に、ユーザーに確認が 1 回出る。")
+@doc("いくつもの作業を、ユーザーの PC のコーディングエージェントの CLI に並列で頼む。全部が終わるのは待たず、最初に終わった作業の結果を返す。残りの作業は裏で動き続け、終わったものから順に、その結果がこの会話に届く。届いたらその都度処理して、ユーザーに短く伝える。結果を待つためのツールは呼ばない。「全部レビューして」のように、対象がいくつもあって対象ごとの結果をタスクのコメントに残す依頼と、ユーザーが「-p で」「対話なしで」と言った依頼に使う。ユーザーが CLI の名前を挙げて頼んだ作業は、terminal でその CLI を対話モードで操作する。対象 1 つを 1 つの作業にし、対象が 1 つなら観点 1 つを 1 つの作業にして、1 回の呼び出しに全部入れる。画面には、作業 1 つが 1 行で、経過時間と、会話の続きをターミナルで開くボタンと一緒に出る。title は、作業の種類と対象が分かる名前にする。作業ごとにタスクが 1 つ要る。もうあるタスクは task_id で渡し、ないものはアプリが title で作る。parent_id を渡すとそのサブタスク、workspace_id を渡すとそのワークスペースに作る。頼んだ作業は、件数にかかわらず全部すぐに同時に始まる。同時に動かす数にも、1 回に頼める件数にも上限はない。終わった作業の結果は、アプリがそのタスクのコメントに書き、会話の続きを開くボタンを付ける。add_comment で同じ結果を書かない。作業が動く時間に上限はない。途中で終わった作業の結果にも session_id が付き、その作業に session_id を渡して頼み直すと続きから始まる。agent・dir・options は全部の作業に使う値。作業ごとに変えるときは、その作業に書く。dir を分けなければ、全部の作業が同じフォルダーで動く。cargo build、npm install のような同じビルド、テスト、依存のインストールを作業ごとに走らせると、同じフォルダーで同時に走って重くなるか、待たされる。どの作業で走らせるかを決めて、その作業の prompt にだけ書く。ユーザーが言ったモデルと effort は options に書く。claude なら --model sonnet --effort xhigh、codex なら -m モデル -c model_reasoning_effort=high。実行の前に、ユーザーに確認が 1 回出る。")
 @confirm
 @inAppOnly
 op run_agents(

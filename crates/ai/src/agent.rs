@@ -9,6 +9,7 @@ pub const RUN_AGENTS: &str = "run_agents";
 pub const ASK_BOT: &str = "ask_bot";
 
 const RUN_SHELL_NAME: &str = crate::tools::RUN_SHELL;
+const TERMINAL: &str = crate::tools::TERMINAL;
 
 pub const ENV_PROMPT_FILE: &str = "MALAKT_MAHOZ_PROMPT_FILE";
 const ENV_DIR: &str = "MALAKT_MAHOZ_DIR";
@@ -208,7 +209,7 @@ pub fn shell_work(command: &str) -> Option<Cli> {
 
 pub fn shell_work_refusal(cli: Cli) -> String {
     format!(
-        "{} には {RUN_SHELL_NAME} から頼めません。対象ごとの作業に分けて、{RUN_AGENTS} の jobs にまとめて頼んでください（agent は {}、モデルや effort の指定は options）。分けられない 1 つの作業は {RUN_AGENT} で頼んでください。",
+        "{} には {RUN_SHELL_NAME} から頼めません。{TERMINAL} でターミナルを開き、対話モードで起動して操作してください。対話なしで、対象ごとの結果をタスクのコメントに残すときは、{RUN_AGENTS} の jobs にまとめて頼んでください（agent は {}、モデルや effort の指定は options）。",
         cli.label(),
         cli.key()
     )
@@ -588,6 +589,7 @@ mod tests {
             assert_eq!(shell_work(command), None, "{command}");
         }
         let text = shell_work_refusal(Cli::Claude);
+        assert!(text.contains("terminal でターミナルを開き"), "{text}");
         assert!(text.contains("run_agents の jobs"), "{text}");
         assert!(text.contains("agent は claude"), "{text}");
     }
