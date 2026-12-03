@@ -18764,3 +18764,90 @@ fn the_app_look_follows_another_process(a: &mut TestAppContext, b: &mut TestAppC
     assert!(app_look(a).hidden);
     assert_eq!(app_mark(b, window).as_deref(), Some("q7xk2mvp"));
 }
+
+fn link_tip_after_hovering(cx: &mut TestAppContext, here: &TaskHere, link: &str) -> Option<String> {
+    let scope: gpui_kit::ElementId = match here.pane {
+        Some(pane) => ("pane", pane as usize).into(),
+        None => "main-view".into(),
+    };
+    let link = link.to_owned();
+    ui(cx, here.window, move |window, cx| {
+        let text = gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .find(|t| t.visible() && t.text() == link && t.path().contains(&scope))
+            .expect("リンクの文字");
+        let at = gpui_kit::point(text.bounds().left() + px(6.), text.bounds().center().y);
+        window.pointer_move(at, None, cx);
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    let mut tip = None;
+    ui(cx, here.window, |window, _| {
+        tip = gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .find(|t| t.visible() && t.path().contains(&"link-tip".into()))
+            .map(|t| t.text().to_owned());
+    });
+    tip
+}
+
+fn shows_the_url_over_links_of_the_description_and_comments_here(
+    cx: &mut TestAppContext,
+    spot: TaskSpot,
+) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let task = s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "じめした所でニャーニ".into(),
+                        description: "[吾輩は猫](https://q7xk2mvp.example/%E5%90%BE%E8%BC%A9)"
+                            .into(),
+                        ..Default::default()
+                    },
+                )?;
+                s.add_comment(
+                    &task.id,
+                    None,
+                    "[名前](https://zr4w.example/h8tn3c?q=%E7%8C%AB)",
+                )?;
+                Ok(task)
+            })
+            .unwrap()
+        })
+    });
+    open_detail_here(cx, &here, &task.id);
+
+    scroll_detail_to(cx, &here, "detail-description");
+    assert_eq!(
+        link_tip_after_hovering(cx, &here, "吾輩は猫").as_deref(),
+        Some("https://q7xk2mvp.example/吾輩"),
+        "{spot:?}"
+    );
+
+    scroll_detail_to(cx, &here, ("comment", 0usize));
+    assert_eq!(
+        link_tip_after_hovering(cx, &here, "名前").as_deref(),
+        Some("https://zr4w.example/h8tn3c?q=猫"),
+        "{spot:?}"
+    );
+
+    let mut gone = None;
+    ui(cx, here.window, |window, cx| {
+        window.pointer_move(gpui_kit::point(px(1.), px(1.)), None, cx);
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    ui(cx, here.window, |window, _| {
+        gone = Some(window.try_find("link-tip").is_none());
+    });
+    assert_eq!(gone, Some(true), "{spot:?}");
+}
+every_task_place!(
+    every_task_place_shows_the_url_over_links_of_the_description_and_comments,
+    shows_the_url_over_links_of_the_description_and_comments_here
+);

@@ -1,12 +1,13 @@
 use std::time::Duration;
 
 use gpui_kit::base::text::CodeBlock;
-use gpui_kit::base::{input::Copy, Root, RootPlugin, TextSelection};
+use gpui_kit::base::{input::Copy, Root, RootPlugin, TestSupportExt, TestTextExt, TextSelection};
 use gpui_kit::component::text::{SelectionFormat, TextView};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
-    div, px, AnyElement, App, ClipboardItem, Context, ElementId, Empty, Entity, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, Styled, Window,
+    div, px, AnyElement, AnyView, App, ClipboardItem, Context, ElementId, Empty, Entity,
+    InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, Window,
 };
 
 const COPIED_FOR: Duration = Duration::from_millis(1200);
@@ -19,6 +20,24 @@ pub(crate) fn copies_source(view: TextView) -> TextView {
     view.selectable(true)
         .selection_format(SelectionFormat::Source)
         .code_block_actions(code_actions)
+        .link_tooltip(link_tip)
+}
+
+const LINK_TIP_WIDTH: f32 = 480.;
+const LINK_TIP_LINES: usize = 4;
+
+fn link_tip(url: &SharedString, window: &mut Window, cx: &mut App) -> AnyView {
+    let shown = SharedString::from(malakt_core::weblink::readable(url));
+    Tooltip::element(move |_, _| {
+        div()
+            .id("link-tip")
+            .max_w(px(LINK_TIP_WIDTH))
+            .line_clamp(LINK_TIP_LINES)
+            .text_ellipsis()
+            .test_support()
+            .child(div().child(shown.clone()).test_text(shown.clone()))
+    })
+    .build(window, cx)
 }
 
 fn code_actions(block: &CodeBlock, window: &mut Window, cx: &mut App) -> AnyElement {
