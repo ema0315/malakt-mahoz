@@ -18587,6 +18587,10 @@ fn the_main_window_comes_to_the_front_at_launch_and_the_touched_window_asks_to_u
 
     b.simulate_keystrokes(other, "a");
     b.run_until_parked();
+    assert!(asked.lock().unwrap().is_empty());
+
+    b.simulate_keystrokes(main, "a");
+    b.run_until_parked();
     assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
     assert!(unlocked(b));
 }
@@ -18637,11 +18641,54 @@ fn only_a_key_in_a_locked_window_asks_for_the_passkey_in_that_window(cx: &mut Te
     let asked = passkey(cx, Ok(()));
     cx.simulate_keystrokes(first, "a");
     cx.run_until_parked();
+    assert!(asked.lock().unwrap().is_empty());
+    assert!(!unlocked(cx));
+
+    cx.update_window(first, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.simulate_keystrokes(first, "a");
+    cx.run_until_parked();
     assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
     assert!(unlocked(cx));
     cx.simulate_keystrokes(first, "a");
     cx.run_until_parked();
     assert_eq!(asked.lock().unwrap().len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_modifier_let_go_after_the_window_came_to_the_front_does_not_ask_for_the_passkey(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (window, _view) = open(cx, wide());
+    enable_lock(cx);
+    cx.update(db::lock_now);
+    cx.run_until_parked();
+    let asked = passkey(cx, Ok(()));
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    ui(cx, window, |_, _| {});
+
+    for held in [
+        Modifiers::alt(),
+        Modifiers::control(),
+        Modifiers::shift(),
+        Modifiers::command(),
+    ] {
+        let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+        v.simulate_modifiers_change(held);
+        v.simulate_modifiers_change(Modifiers::default());
+        v.run_until_parked();
+    }
+    assert!(asked.lock().unwrap().is_empty());
+    assert!(!unlocked(cx));
+
+    cx.simulate_keystrokes(window, "a");
+    cx.run_until_parked();
+    assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
+    assert!(unlocked(cx));
 }
 
 #[gpui_kit::test]
