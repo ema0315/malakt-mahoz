@@ -5314,3 +5314,58 @@ every_place!(
     every_place_splits_with_ctrl_b_v_here,
     splits_with_ctrl_b_v_here
 );
+
+const LINK_REPLY: &str =
+    "どこで生れたかとんと見当がつかぬ。\n\n[吾輩は猫](https://q7xk2mvp.example/%E5%90%BE%E8%BC%A9)";
+
+fn link_tip_here(cx: &mut TestAppContext, here: &Here) -> Option<String> {
+    let mut tip = None;
+    ui(cx, here.window, |window, _| {
+        tip = gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .find(|t| t.visible() && t.path().contains(&"link-tip".into()))
+            .map(|t| t.text().to_owned());
+    });
+    tip
+}
+
+fn shows_the_url_over_links_of_replies_here(cx: &mut TestAppContext, spot: Spot) {
+    use gpui_kit::test::TestEventExt;
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    world.say_back(LINK_REPLY);
+    say_here(cx, &here, "うわり");
+    wait_here(cx, &here, "生れたかと");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    let pane = here.pane;
+    ui(cx, here.window, move |window, cx| {
+        let text = gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .find(|t| {
+                t.visible()
+                    && t.text() == "吾輩は猫"
+                    && pane.is_none_or(|pane| t.path().contains(&("pane", pane as usize).into()))
+            })
+            .expect("リンクの文字");
+        let at = gpui_kit::point(text.bounds().left() + px(6.), text.bounds().center().y);
+        window.pointer_move(at, None, cx);
+    });
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert_eq!(
+        link_tip_here(cx, &here).as_deref(),
+        Some("https://q7xk2mvp.example/吾輩"),
+        "{spot:?}"
+    );
+
+    ui(cx, here.window, |window, cx| {
+        window.pointer_move(gpui_kit::point(px(1.), px(1.)), None, cx);
+    });
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert_eq!(link_tip_here(cx, &here), None, "{spot:?}");
+}
+every_place!(
+    every_place_shows_the_url_over_links_of_replies,
+    shows_the_url_over_links_of_replies_here
+);
