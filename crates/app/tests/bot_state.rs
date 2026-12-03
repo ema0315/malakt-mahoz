@@ -5520,6 +5520,7 @@ every_place!(
     drives_several_terminals_here
 );
 
+#[cfg(unix)]
 fn continues_the_cli_in_a_terminal_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let sh = malakt_term::Profile {
@@ -5607,11 +5608,13 @@ fn continues_the_cli_in_a_terminal_here(cx: &mut TestAppContext, spot: Spot) {
     }
     cx.update(|cx| malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.close_all(cx)));
 }
+#[cfg(unix)]
 every_place!(
     every_place_continues_the_cli_in_a_terminal_here,
     continues_the_cli_in_a_terminal_here
 );
 
+#[cfg(unix)]
 #[gpui_kit::test]
 fn continuing_the_cli_keeps_the_terminal_pane_of_the_same_window(cx: &mut TestAppContext) {
     let world = start(cx);
