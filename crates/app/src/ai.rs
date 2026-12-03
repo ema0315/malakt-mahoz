@@ -10881,7 +10881,17 @@ impl Session {
                 .background_executor()
                 .spawn(async { malakt_ai::cursor::cli_program(shell::installed) })
                 .await;
-            let output = Self::run_command(this, cursor_spec(program, &model, key, prompt)?, cx)
+            if show {
+                this.reach(cx, false, |s, cx| {
+                    if s.streaming.take().is_some() {
+                        cx.notify();
+                    }
+                })
+                .map_err(gone)?;
+            }
+            let mut stream = malakt_ai::cursor::CliStream::default();
+            let spec = cursor_spec(program, &model, key, prompt)?;
+            let output = Self::run_command_following(this, spec, None, Some((&mut stream, show)), cx)
                 .await
                 .map_err(|e| {
                     if e.kind() == std::io::ErrorKind::NotFound {
@@ -10896,7 +10906,11 @@ impl Session {
                     &clip_tail(output.all.trim(), 2000),
                 ));
             }
-            let Some(value) = malakt_ai::cursor::cli_result(&output.stdout) else {
+            let found = stream
+                .result()
+                .cloned()
+                .or_else(|| malakt_ai::cursor::cli_result(&output.stdout));
+            let Some(value) = found else {
                 return Err(format!(
                     "Cursor の CLI の出力に返事がありません。\n{}",
                     clip_tail(output.all.trim(), 2000)
@@ -11926,6 +11940,16 @@ impl Session {
         limit: Option<std::time::Duration>,
         cx: &mut AsyncApp,
     ) -> std::io::Result<Output> {
+        Self::run_command_following(this, spec, limit, None, cx).await
+    }
+
+    async fn run_command_following(
+        this: &Live,
+        spec: Spec,
+        limit: Option<std::time::Duration>,
+        mut follow: Option<(&mut malakt_ai::cursor::CliStream, bool)>,
+        cx: &mut AsyncApp,
+    ) -> std::io::Result<Output> {
         let dropped = || std::io::Error::other("チャットが閉じられました");
         let (tx, rx) = async_channel::bounded::<Vec<shell::Event>>(1);
         this.update(cx, |s, cx| {
@@ -11968,7 +11992,7 @@ impl Session {
             });
         }
         this.update(cx, |s, cx| {
-            s.running = Some(handle);
+            s.running = Some(handle.clone());
             cx.notify();
         })
         .map_err(|_| dropped())?;
@@ -11978,10 +12002,39 @@ impl Session {
         while !finished {
             let Ok(events) = rx.recv().await else { break };
             this.update(cx, |s, cx| {
+                let mut shown = false;
                 for event in events {
+                    if finished {
+                        break;
+                    }
                     match event {
                         shell::Event::Stdout(line) => {
-                            s.push_shell(LineKind::Out, &line);
+                            let logged = match follow.as_mut() {
+                                Some((stream, show)) => {
+                                    let before = stream.shown().len();
+                                    let logged = stream.line(&line);
+                                    if *show && stream.shown().len() != before {
+                                        s.streaming = Some(stream.shown().to_owned());
+                                        shown = true;
+                                    }
+                                    if stream.result().is_some() {
+                                        output.code = Some(0);
+                                        finished = true;
+                                        s.running = None;
+                                        if let Err(e) = handle.kill() {
+                                            s.push_shell(
+                                                LineKind::Err,
+                                                &format!("止められませんでした: {e}"),
+                                            );
+                                        }
+                                    }
+                                    logged
+                                }
+                                None => true,
+                            };
+                            if logged {
+                                s.push_shell(LineKind::Out, &line);
+                            }
                             output.push(&line, true);
                         }
                         shell::Event::Stderr(line) => {
@@ -12001,6 +12054,9 @@ impl Session {
                             }
                         }
                     }
+                }
+                if shown {
+                    cx.emit(TextChanged);
                 }
                 if finished {
                     cx.notify();
@@ -12187,9 +12243,7 @@ fn cursor_spec(program: &str, model: &str, key: &str, prompt: String) -> Result<
     let dir = std::env::temp_dir().join("malakt-mahoz-cursor");
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("{} を作れませんでした: {e}", dir.display()))?;
-    let mut args: Vec<String> = ["-p", "--output-format", "json", "--mode", "ask", "--trust"]
-        .map(String::from)
-        .into();
+    let mut args: Vec<String> = malakt_ai::cursor::CLI_ARGS.map(String::from).into();
     if !model.is_empty() {
         args.extend(["--model".to_owned(), model.to_owned()]);
     }
@@ -12356,23 +12410,14 @@ mod tests {
     }
 
     #[test]
-    fn cursor_runs_in_ask_mode_and_hides_the_prompt_and_key() {
+    fn cursor_runs_in_agent_mode_and_hides_the_prompt_and_key() {
         let spec = cursor_spec("cursor-agent", "gpt-x", "secret-key", "の当時は".into()).unwrap();
         assert_eq!(spec.program, "cursor-agent");
         assert!(spec.display.starts_with("cursor-agent -p "));
-        assert_eq!(
-            spec.args,
-            [
-                "-p",
-                "--output-format",
-                "json",
-                "--mode",
-                "ask",
-                "--trust",
-                "--model",
-                "gpt-x"
-            ]
-        );
+        let mut args = malakt_ai::cursor::CLI_ARGS.map(String::from).to_vec();
+        args.extend(["--model".to_owned(), "gpt-x".to_owned()]);
+        assert_eq!(spec.args, args);
+        assert!(!spec.args.contains(&"--mode".to_owned()));
         assert_eq!(spec.stdin.as_deref(), Some("の当時は"));
         assert!(spec.display.contains("会話 4 文字"));
         assert!(!spec.display.contains("の当時は"));
