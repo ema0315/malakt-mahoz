@@ -10489,6 +10489,41 @@ fn a_follow_up_sent_before_allowing_reaches_the_bot_while_the_agent_runs(cx: &mu
 
 #[cfg(unix)]
 #[gpui_kit::test]
+fn ctrl_c_kills_a_running_agent(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    open_shell(cx, window);
+    let dir = tempfile::tempdir().unwrap();
+    let fake = dir.path().join("agy");
+    std::fs::write(&fake, "#!/bin/sh\ncat > /dev/null\nsleep 120\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some(program.clone())));
+    let work = dir.path().to_string_lossy().into_owned();
+    world.reply(tool_reply(
+        "t1",
+        "run_agent",
+        json!({"agent": "agy", "prompt": "それは", "dir": work}),
+    ));
+    say(cx, window, &pane, "吾輩は猫");
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait(cx, "暗いじめじめした所", |s| s.agents_running());
+
+    let started = std::time::Instant::now();
+    ui(cx, window, |window, cx| {
+        assert!(window.find("ai-shell-kill").visible());
+        window.click("ai-shell", cx);
+        window.press("ctrl-c", cx);
+    });
+    wait(cx, "に載せ", |s| !s.busy && !s.agents_running());
+    assert!(started.elapsed() < Duration::from_secs(30));
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 fn an_agy_that_stays_open_after_its_result_is_stopped(cx: &mut TestAppContext) {
     use std::os::unix::fs::PermissionsExt;
     let world = start(cx);

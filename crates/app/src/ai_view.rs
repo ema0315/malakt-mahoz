@@ -6555,7 +6555,7 @@ impl AiPane {
     fn render_shell(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let session = self.session.read(cx);
-        let running = session.command_running();
+        let running = session.command_running() || session.agents_running();
         let prompt: SharedString = term::ai_shell(cx)
             .prompt(&short_path(&session.cwd_label()))
             .into();
@@ -6793,7 +6793,9 @@ impl AiPane {
                 if this.copy_selection(cx) {
                     cx.stop_propagation();
                 } else if TextSelection::has_selection(window, cx) {
-                } else if this.session.read(cx).command_running() {
+                } else if this.session.read(cx).command_running()
+                    || this.session.read(cx).agents_running()
+                {
                     this.stop(cx);
                     cx.stop_propagation();
                 }
