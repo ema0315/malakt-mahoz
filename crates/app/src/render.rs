@@ -5442,10 +5442,7 @@ impl MainView {
         };
         let actions = row()
             .id(("comment-tools", ix))
-            .absolute()
-            .top(px(-14.))
-            .when(mine, |d| d.left_0())
-            .when(!mine, |d| d.right_0())
+            .flex_none()
             .p_0p5()
             .gap_0p5()
             .items_center()
@@ -5491,7 +5488,29 @@ impl MainView {
                         this.write(cx, |s| s.delete_comment(&delete_id));
                     },
                 )),
-            ));
+            ))
+            .test_support();
+        let slot = row().h(px(0.)).flex_none();
+        let (meta_tools, edge_tools) = match (editing, grouped) {
+            (true, _) => (None, None),
+            (false, false) => (Some(slot.items_center().child(actions)), None),
+            (false, true) => (
+                None,
+                Some(
+                    slot.items_start()
+                        .relative()
+                        .top(px(-14.))
+                        .when(mine, |d| d.justify_start())
+                        .when(!mine, |d| d.justify_end())
+                        .child(actions),
+                ),
+            ),
+        };
+        let (tools_before, tools_after) = if mine {
+            (meta_tools, None)
+        } else {
+            (None, meta_tools)
+        };
         let meta = row()
             .gap_2()
             .items_center()
@@ -5499,9 +5518,11 @@ impl MainView {
             .text_xs()
             .text_color(theme.muted_foreground)
             .when(mine, |d| d.justify_end())
+            .children(tools_before)
             .child(div().text_sm().text_color(theme.foreground).child(name))
             .child(view::format_relative(c.created_at, now))
-            .when(c.is_edited(), |d| d.child("（編集済み）"));
+            .when(c.is_edited(), |d| d.child("（編集済み）"))
+            .children(tools_after);
         let corner = px(4.);
         let bubble = col()
             .id(("comment-bubble", ix))
@@ -5595,8 +5616,18 @@ impl MainView {
                             .flex_grow(if editing { 1. } else { 1. - COMMENT_LANE_ROOM })
                             .items_start()
                             .when(mine, |d| d.justify_end())
-                            .child(bubble)
-                            .when(!editing, |d| d.child(actions))
+                            .child(
+                                col()
+                                    .flex_col_reverse()
+                                    .min_w_0()
+                                    .when(editing, |d| d.w_full())
+                                    .child(
+                                        bubble
+                                            .when(mine, |d| d.self_end())
+                                            .when(!mine, |d| d.self_start()),
+                                    )
+                                    .children(edge_tools),
+                            )
                             .test_support(),
                     )
                     .when(!editing, |d| {

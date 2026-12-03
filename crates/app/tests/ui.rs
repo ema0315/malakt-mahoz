@@ -13691,7 +13691,7 @@ every_task_place!(
     shows_comments_as_chat_bubbles_here
 );
 
-fn widens_long_comment_bubbles_to_the_lane_here(cx: &mut TestAppContext, spot: TaskSpot) {
+fn fits_comment_bubbles_and_their_tools_to_the_lane_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);
     let cx = &mut on;
@@ -13740,11 +13740,29 @@ fn widens_long_comment_bubbles_to_the_lane_here(cx: &mut TestAppContext, spot: T
                     (
                         window.find(("comment", ix)).bounds(),
                         window.find(("comment-bubble", ix)).bounds(),
+                        window.find(("comment-tools", ix)).bounds(),
                     )
                 })
             })
             .unwrap();
-        for (ix, (row, bubble)) in bounds.into_iter().enumerate() {
+        for (ix, (row, bubble, tools)) in bounds.into_iter().enumerate() {
+            assert!(
+                tools.top() < bubble.top() && tools.bottom() + px(8.) > bubble.top(),
+                "{spot:?} {ix} {tools:?} {bubble:?}"
+            );
+            let near = bubble.size.width.max(px(200.));
+            if ix < 2 {
+                assert!(
+                    tools.left() + px(1.) >= bubble.left() && tools.left() <= bubble.left() + near,
+                    "{spot:?} {ix} {tools:?} {bubble:?}"
+                );
+            } else {
+                assert!(
+                    tools.right() <= bubble.right() + px(1.)
+                        && tools.right() >= bubble.right() - near,
+                    "{spot:?} {ix} {tools:?} {bubble:?}"
+                );
+            }
             let said = f32::from(row.size.width) - 32. * scale;
             saids.push(said);
             let lane = if said <= basis {
@@ -13774,8 +13792,8 @@ fn widens_long_comment_bubbles_to_the_lane_here(cx: &mut TestAppContext, spot: T
     );
 }
 every_task_place!(
-    every_task_place_widens_long_comment_bubbles_to_the_lane,
-    widens_long_comment_bubbles_to_the_lane_here
+    every_task_place_fits_comment_bubbles_and_their_tools_to_the_lane,
+    fits_comment_bubbles_and_their_tools_to_the_lane_here
 );
 
 fn compose_bounds_here(
