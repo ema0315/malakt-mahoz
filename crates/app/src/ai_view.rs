@@ -5707,6 +5707,10 @@ impl AiPane {
         let attached = self.session.read(cx).attached.clone();
         let files = self.session.read(cx).files.clone();
         let files_loading = self.session.read(cx).files_loading();
+        let unsent = self
+            .session
+            .read(cx)
+            .send_blocked(&self.input.read(cx).value(), cx);
         let attached_ws: Vec<(String, SharedString, Option<String>, Option<String>)> = {
             let store = &self.db.read(cx).store;
             self.session
@@ -6054,15 +6058,23 @@ impl AiPane {
                                         ))
                                     })
                                     .when(!busy || typed, |d| {
-                                        d.child(feel::gloss(
-                                            icon_button("ai-send", "arrow-up", "送信（Enter）")
-                                                .size(px(32.))
-                                                .rounded_full()
-                                                .primary()
-                                                .loading(files_loading)
-                                                .on_click(cx.listener(|this, _, window, cx| {
+                                        d.child(feel::gloss_when(
+                                            unsent.is_none(),
+                                            icon_button(
+                                                "ai-send",
+                                                "arrow-up",
+                                                unsent.unwrap_or("送信（Enter）"),
+                                            )
+                                            .size(px(32.))
+                                            .rounded_full()
+                                            .primary()
+                                            .loading(files_loading)
+                                            .disabled(unsent.is_some() && !files_loading)
+                                            .on_click(
+                                                cx.listener(|this, _, window, cx| {
                                                     this.submit(window, cx)
-                                                })),
+                                                }),
+                                            ),
                                         ))
                                     }),
                             ),
