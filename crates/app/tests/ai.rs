@@ -15217,6 +15217,113 @@ fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut Tes
 
 #[cfg(unix)]
 #[gpui_kit::test]
+fn a_closed_agent_talk_is_resumed_and_an_open_one_is_never_opened_twice(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    sh_terminals(cx);
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
+    let bin = world.files.path().join("q7xk2mvp");
+    std::fs::create_dir(&bin).unwrap();
+    let work = world.files.path().join("h3nd8wzr");
+    std::fs::create_dir(&work).unwrap();
+    let claude = bin.join("claude");
+    std::fs::write(&claude, "#!/bin/sh\necho ready-q7xk\n").unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ask = |cx: &mut TestAppContext, call: &str, tool: &str, args: serde_json::Value| {
+        world.reply(tool_reply(call, tool, args));
+        world.reply(text_reply("吾輩は猫である。"));
+        say(cx, window, &pane, "名前はまだ無い");
+        wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+        tool_results(&world).pop().unwrap()
+    };
+    let note = |cx: &mut TestAppContext| {
+        let runs = read(cx, |s| s.agent_runs());
+        cx.update(|cx| malakt_mahoz::term::bot::ai_note(&runs, cx).unwrap())
+    };
+
+    ask(
+        cx,
+        "t1",
+        "terminal",
+        json!({"action": "open", "dir": work, "command": claude}),
+    );
+    let talk = read(cx, |s| s.agent_runs())[0].id.clone();
+    let first = terminal_tabs(cx)[0].0;
+    assert!(note(cx).contains(&format!("ターミナル {first} で開いている")));
+
+    let (same, failed) = ask(
+        cx,
+        "t2",
+        "terminal",
+        json!({"action": "open", "resume": talk}),
+    );
+    assert!(!failed);
+    let same: serde_json::Value = serde_json::from_str(&same).unwrap();
+    assert_eq!(
+        (same["id"].as_u64(), &same["already_open"]),
+        (Some(first), &json!(true))
+    );
+    assert_eq!(terminal_tabs(cx).len(), 1);
+
+    let twice = format!("{} --resume {talk}", claude.display());
+    for (call, tool, args) in [
+        (
+            "t3",
+            "terminal",
+            json!({"action": "open", "command": twice}),
+        ),
+        (
+            "t4",
+            "run_agent",
+            json!({"agent": "claude", "prompt": "q7xk2mvp", "session_id": talk}),
+        ),
+    ] {
+        let (text, failed) = ask(cx, call, tool, args);
+        assert!(failed, "{tool}");
+        assert!(
+            text.contains(&format!("ターミナル {first} で開いています")),
+            "{text}"
+        );
+    }
+    assert_eq!(terminal_tabs(cx).len(), 1);
+
+    ask(
+        cx,
+        "t5",
+        "terminal",
+        json!({"action": "close", "id": first}),
+    );
+    assert!(terminal_tabs(cx).is_empty());
+    assert!(note(cx).contains("閉じている"));
+
+    let (opened, failed) = ask(
+        cx,
+        "t6",
+        "terminal",
+        json!({"action": "open", "resume": talk}),
+    );
+    assert!(!failed, "{opened}");
+    let tabs = terminal_tabs(cx);
+    assert_eq!(tabs.len(), 1);
+    let again = tabs[0].0;
+    wait_terminal(cx, again, &format!("claude --resume {talk}"));
+    assert!(note(cx).contains(&format!("ターミナル {again} で開いている")));
+    let dir = cx.update(|cx| {
+        malakt_mahoz::term::shared(cx)
+            .read(cx)
+            .tab(again)
+            .and_then(|tab| tab.resume.clone())
+            .map(|run| run.dir)
+    });
+    assert_eq!(dir.as_deref(), Some(&*work.to_string_lossy()));
+    assert_eq!(read(cx, |s| s.agent_runs()).len(), 1);
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 fn arrow_keys_and_enter_reach_a_program_that_reads_single_keys(cx: &mut TestAppContext) {
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();

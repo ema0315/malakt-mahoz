@@ -1157,12 +1157,24 @@ impl Terms {
             return None;
         }
         let cli = malakt_ai::agent::Cli::from_key(&run.cli)?;
+        let open = self.tabs.iter().find(|tab| {
+            tab.exit.is_none() && tab.resume.as_ref().is_some_and(|have| have.id == run.id)
+        });
+        if let Some(id) = open.map(|tab| tab.id) {
+            self.activate(Some(id), cx);
+            return Some(id);
+        }
         let program = program.unwrap_or_else(|| cli.program().to_owned());
         let dir = PathBuf::from(&run.dir);
         let line = |shell: &Shell| {
             malakt_ai::agent::resume_line(shell, cli, &program, &run.id, run.inner.as_deref())
         };
-        self.open_agent(&run.shell, &dir, line, cx)
+        let id = self.open_agent(&run.shell, &dir, line, cx)?;
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+            tab.agent = Some(cli);
+            tab.resume = Some(run.clone());
+        }
+        Some(id)
     }
 
     pub(crate) fn fail(&mut self, text: String, cx: &mut Context<Self>) {
