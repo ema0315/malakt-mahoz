@@ -412,6 +412,30 @@ pub enum Compose {
     Edit,
 }
 
+impl Compose {
+    pub fn rows(self) -> usize {
+        match self {
+            Compose::Description => 8,
+            Compose::Comment => 5,
+            Compose::Status => 4,
+            Compose::Edit => 1,
+        }
+    }
+
+    pub fn max_rows(self) -> usize {
+        match self {
+            Compose::Description => 30,
+            Compose::Comment => 20,
+            Compose::Status => 12,
+            Compose::Edit => 20,
+        }
+    }
+
+    pub fn widens(self) -> bool {
+        matches!(self, Compose::Description | Compose::Comment)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum MentionPick {
     Person(Person),
@@ -580,6 +604,10 @@ pub struct MainView {
     description_shown: String,
     description_rendered: malakt_core::markdown::Rendered,
     pub previewing: HashSet<Compose>,
+    pub compose_rows: HashMap<Compose, usize>,
+    pub compose_seen: Rc<std::cell::RefCell<HashMap<Compose, Pixels>>>,
+    pub compose_drag: Option<(Compose, Pixels, usize)>,
+    pub wide_compose: Option<Compose>,
     md_cache: std::cell::RefCell<HashMap<String, SharedString>>,
     attachment_images: std::cell::RefCell<HashMap<Id, Arc<gpui_kit::Image>>>,
     pub modal: Modal,
@@ -751,8 +779,15 @@ impl MainView {
         let input = |window: &mut Window, cx: &mut Context<Self>, placeholder: &'static str| {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
         };
-        let area = |window: &mut Window, cx: &mut Context<Self>, placeholder: &'static str| {
-            cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder))
+        let area = |window: &mut Window,
+                    cx: &mut Context<Self>,
+                    placeholder: &'static str,
+                    which: Compose| {
+            cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(which.rows(), which.max_rows())
+                    .placeholder(placeholder)
+            })
         };
         let inputs = Inputs {
             quick_add: input(window, cx, "タスクを追加…"),
@@ -788,17 +823,17 @@ impl MainView {
             pick_time: input(window, cx, "18:30、18時"),
             estimate: input(window, cx, "1日3時間、90分、1.5h"),
             category: input(window, cx, "ラベルを追加して Enter"),
-            description: area(window, cx, "説明"),
-            comment: area(window, cx, "コメントを追加"),
+            description: area(window, cx, "説明", Compose::Description),
+            comment: area(window, cx, "コメントを追加", Compose::Comment),
             comment_edit: cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 20)),
-            status_comment: area(window, cx, "コメントを追加"),
+            status_comment: area(window, cx, "コメントを追加", Compose::Status),
             ws_date: input(window, cx, "YYYY-MM-DD"),
             ws_term_dir: input(window, cx, "~/work/project"),
             def_days: input(window, cx, "例: -7（7 日前）"),
             def_date: input(window, cx, "YYYY-MM-DD"),
             def_time: input(window, cx, "HH:MM（空なら日付だけ）"),
             def_categories: input(window, cx, "「、」で区切って入力"),
-            def_description: area(window, cx, "説明の雛形"),
+            def_description: cx.new(|cx| TextareaState::new(window, cx).placeholder("説明の雛形")),
             bulk_categories: input(window, cx, "「、」で区切って入力"),
         };
 
@@ -1274,6 +1309,10 @@ impl MainView {
             description_shown: String::new(),
             description_rendered: Default::default(),
             previewing: HashSet::new(),
+            compose_rows: HashMap::new(),
+            compose_seen: Rc::default(),
+            compose_drag: None,
+            wide_compose: None,
             md_cache: Default::default(),
             attachment_images: Default::default(),
             modal: Modal::None,
@@ -2085,6 +2124,9 @@ impl MainView {
     }
 
     fn set_detail(&mut self, next: Option<Detail>, cx: &App) {
+        if self.detail.as_ref().map(|d| &d.task.id) != next.as_ref().map(|d| &d.task.id) {
+            self.wide_compose = None;
+        }
         match (self.detail.take(), &next) {
             (Some(last), None) if self.motion => {
                 self.panel_closing = Some((cx.background_executor().now(), last));
@@ -2142,6 +2184,9 @@ impl MainView {
             }
             Editing::Description => {
                 self.previewing.remove(&Compose::Description);
+                if self.wide_compose == Some(Compose::Description) {
+                    self.wide_compose = None;
+                }
                 let description = detail.task.description.clone();
                 self.inputs.description.update(cx, |s, cx| {
                     s.set_value(description, window, cx);
@@ -2517,6 +2562,89 @@ impl MainView {
         self.set_pending_anchor(anchor_at(source, range), window, cx);
     }
 
+    pub fn shown_wide(&self) -> Option<Compose> {
+        self.detail.as_ref()?;
+        self.wide_compose
+            .filter(|w| *w == Compose::Comment || self.editing == Some(Editing::Description))
+    }
+
+    pub fn set_wide_compose(
+        &mut self,
+        which: Option<Compose>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = which.or(self.wide_compose);
+        self.wide_compose = which;
+        if let Some(w) = target.filter(|w| !self.previewing.contains(w)) {
+            self.compose_input(w)
+                .update(cx, |s, cx| s.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    pub fn compose_rows_of(&self, which: Compose) -> usize {
+        self.compose_rows
+            .get(&which)
+            .copied()
+            .unwrap_or(which.rows())
+    }
+
+    fn compose_line(&self, which: Compose, cx: &App) -> Pixels {
+        self.compose_input(which)
+            .read(cx)
+            .line_height()
+            .filter(|h| *h > px(0.))
+            .unwrap_or(px(20.))
+    }
+
+    pub fn start_compose_drag(&mut self, which: Compose, y: Pixels, cx: &mut Context<Self>) {
+        let line = self.compose_line(which, cx);
+        let seen = self.compose_seen.borrow().get(&which).copied();
+        let rows = seen
+            .map(|h| (h / line).floor() as usize)
+            .unwrap_or(0)
+            .max(self.compose_rows_of(which));
+        self.compose_drag = Some((which, y, rows));
+        cx.notify();
+    }
+
+    pub fn drag_compose(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        let Some((which, start_y, start_rows)) = self.compose_drag else {
+            return;
+        };
+        let line = self.compose_line(which, cx);
+        let moved = ((y - start_y) / line).round() as isize;
+        let rows = (start_rows as isize + moved).max(COMPOSE_LEAST_ROWS as isize) as usize;
+        self.set_compose_rows(which, rows, cx);
+    }
+
+    fn set_compose_rows(&mut self, which: Compose, rows: usize, cx: &mut Context<Self>) {
+        if self.compose_rows_of(which) == rows {
+            return;
+        }
+        if rows == which.rows() {
+            self.compose_rows.remove(&which);
+        } else {
+            self.compose_rows.insert(which, rows);
+        }
+        self.compose_input(which)
+            .update(cx, |s, cx| s.set_auto_grow(rows, which.max_rows(), cx));
+        cx.notify();
+    }
+
+    pub fn finish_compose_drag(&mut self, cx: &mut Context<Self>) {
+        if self.compose_drag.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn reset_compose_rows(&mut self, which: Compose, cx: &mut Context<Self>) {
+        self.compose_drag = None;
+        self.set_compose_rows(which, which.rows(), cx);
+        cx.notify();
+    }
+
     pub fn set_preview(
         &mut self,
         which: Compose,
@@ -2528,13 +2656,8 @@ impl MainView {
             self.previewing.insert(which);
         } else {
             self.previewing.remove(&which);
-            let input = match which {
-                Compose::Description => &self.inputs.description,
-                Compose::Comment => &self.inputs.comment,
-                Compose::Status => &self.inputs.status_comment,
-                Compose::Edit => &self.inputs.comment_edit,
-            };
-            input.update(cx, |s, cx| s.focus(window, cx));
+            self.compose_input(which)
+                .update(cx, |s, cx| s.focus(window, cx));
         }
         cx.notify();
     }
@@ -5339,7 +5462,7 @@ impl MainView {
         }
     }
 
-    fn compose_input(&self, which: Compose) -> Entity<TextareaState> {
+    pub(crate) fn compose_input(&self, which: Compose) -> Entity<TextareaState> {
         match which {
             Compose::Description => self.inputs.description.clone(),
             Compose::Comment => self.inputs.comment.clone(),
@@ -5935,6 +6058,7 @@ impl MainView {
         }
         let open = self.sub_modal.is_some()
             || self.modal != Modal::None
+            || self.shown_wide().is_some()
             || self.editing_comment.is_some()
             || self.editing.is_some()
             || self.assignee_picker;
@@ -6061,6 +6185,8 @@ impl MainView {
             self.issued_ticket = None;
             self.drop_dialog_pick();
             self.issued_access_key = None;
+        } else if self.shown_wide().is_some() {
+            self.wide_compose = None;
         } else if self.editing_comment.take().is_some() {
         } else if self.editing.is_some() {
             self.editing = None;
@@ -6084,6 +6210,8 @@ const AI_PLACE_CHARS: usize = 1500;
 const NOTICES_SHOWN: usize = 100;
 
 pub const NOTICE_LIFE: std::time::Duration = std::time::Duration::from_secs(60);
+
+pub const COMPOSE_LEAST_ROWS: usize = 2;
 
 pub const COMMENT_FOCUS_LIFE: std::time::Duration = std::time::Duration::from_secs(2);
 

@@ -5025,12 +5025,12 @@ impl MainView {
         &self,
         which: Compose,
         input: &Entity<TextareaState>,
-        height: Pixels,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = cx.theme().clone();
         let line = crate::theme::strong_border(cx);
         let preview = self.previewing.contains(&which);
+        let wide = self.shown_wide() == Some(which);
         let key = match which {
             Compose::Description => "desc",
             Compose::Comment => "comment",
@@ -5085,12 +5085,33 @@ impl MainView {
                     } else {
                         "Markdown が使えます"
                     }),
-            );
+            )
+            .when(which.widens(), |d| {
+                d.child(
+                    div().pb_1().child(feel::gloss(
+                        button(SharedString::from(format!("{key}-wide")))
+                            .icon(app_icon(if wide { "minimize-2" } else { "maximize-2" }))
+                            .ghost()
+                            .small()
+                            .tooltip(if wide { "縮める" } else { "広げる" })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.set_wide_compose((!wide).then_some(which), window, cx)
+                            })),
+                    )),
+                )
+            });
+        let preview_height = self
+            .compose_seen
+            .borrow()
+            .get(&which)
+            .copied()
+            .unwrap_or(px(88.));
         let body: AnyElement = if preview {
             let value = input.read(cx).value().to_string();
             let panel = div()
                 .id(SharedString::from(format!("{key}-preview-body")))
-                .min_h(height)
+                .when(wide, |d| d.min_h_full())
+                .when(!wide, |d| d.min_h(preview_height))
                 .px_3()
                 .py_2()
                 .rounded(feel::md())
@@ -5098,7 +5119,7 @@ impl MainView {
                 .border_color(line)
                 .bg(theme.background)
                 .text_sm();
-            if value.trim().is_empty() {
+            let shown = if value.trim().is_empty() {
                 panel
                     .text_color(theme.muted_foreground)
                     .child("プレビューするものがありません")
@@ -5120,20 +5141,83 @@ impl MainView {
                     )
                     .test_support()
                     .into_any_element()
+            };
+            if wide {
+                div()
+                    .id(SharedString::from(format!("{key}-preview-scroll")))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .child(shown)
+                    .into_any_element()
+            } else {
+                shown
             }
         } else {
+            let seen = self.compose_seen.clone();
             div()
                 .id(SharedString::from(format!("{key}-body")))
+                .relative()
                 .w_full()
+                .when(wide, |d| d.flex_1().min_h_0())
                 .child(
                     Textarea::new(input)
-                        .h(height)
+                        .when(wide, |t| t.h(relative(1.)))
                         .border_color(line)
                         .on_paste(self.paste_files_into(which, cx)),
+                )
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            seen.borrow_mut().insert(which, bounds.size.height);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
                 )
                 .test_support()
                 .into_any_element()
         };
+        let grip = (!wide && !preview).then(|| {
+            let dragging = self.compose_drag.is_some_and(|(w, _, _)| w == which);
+            let group = SharedString::from(format!("{key}-grip"));
+            div()
+                .id(group.clone())
+                .group(group.clone())
+                .mt(px(-6.))
+                .h(px(10.))
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_row_resize()
+                .child(
+                    div()
+                        .h(px(4.))
+                        .w(px(if dragging { 56. } else { 40. }))
+                        .rounded_full()
+                        .bg(if dragging { theme.ring } else { line })
+                        .group_hover(group, |s| s.bg(theme.ring).w(px(56.))),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.compose_input(which)
+                            .update(cx, |s, cx| s.focus(window, cx));
+                        if event.click_count >= 2 {
+                            this.reset_compose_rows(which, cx);
+                        } else {
+                            this.start_compose_drag(which, event.position.y, cx);
+                        }
+                    }),
+                )
+                .tooltip(|window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new("高さを変更").build(window, cx)
+                })
+                .test_support()
+        });
         let attach = row()
             .gap_3()
             .flex_wrap()
@@ -5150,9 +5234,11 @@ impl MainView {
         col()
             .gap_2()
             .rounded(feel::md())
+            .when(wide, |d| d.flex_1().min_h_0())
             .drops_files_into(which, cx)
             .child(tabs)
             .child(body)
+            .children(grip)
             .child(attach)
     }
 
@@ -6465,10 +6551,12 @@ impl MainView {
             };
 
         let pinned: Vec<_> = detail.comments.iter().filter(|c| c.pinned).collect();
+        let description_wide = self.shown_wide() == Some(Compose::Description);
         let description = if self.editing == Some(Editing::Description) {
             col()
                 .gap_2()
-                .child(self.compose(Compose::Description, &self.inputs.description, px(160.), cx))
+                .when(description_wide, |d| d.flex_1().min_h_0())
+                .child(self.compose(Compose::Description, &self.inputs.description, cx))
                 .child(
                     row()
                         .gap_2()
@@ -6992,6 +7080,121 @@ impl MainView {
             );
         }
 
+        let (description_here, description_wide) = if description_wide {
+            (None, Some(description))
+        } else {
+            (Some(description), None)
+        };
+        let comment_wide = self.shown_wide() == Some(Compose::Comment);
+        let composer = col()
+            .gap_2()
+            .when(comment_wide, |d| d.flex_1().min_h_0())
+            .when_some(composing, |d, text| {
+                d.child(
+                    row()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(div().flex_1().min_w_0().truncate().child(text))
+                        .child(feel::gloss(
+                            button("comment-cancel")
+                                .label("キャンセル")
+                                .ghost()
+                                .xsmall()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.cancel_comment_mode(window, cx)
+                                })),
+                        )),
+                )
+            })
+            .child(
+                div()
+                    .mention_keys(cx)
+                    .relative()
+                    .when(comment_wide, |d| d.flex_1().min_h_0().flex().flex_col())
+                    .child(self.scroll_to_comment(self.reveal_composer.clone()))
+                    .when(reporting, |d| {
+                        d.p_2()
+                            .rounded(feel::md())
+                            .border_2()
+                            .border_color(theme.success.opacity(0.6))
+                            .bg(theme.success.opacity(0.05))
+                    })
+                    .child(self.compose(Compose::Comment, &self.inputs.comment, cx)),
+            )
+            .child(mention_row)
+            .children(comment_notes.into_iter().enumerate().map(|(ix, note)| {
+                div()
+                    .id(("comment-note", ix))
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(note)
+                    .test_support()
+            }))
+            .child(
+                row()
+                    .gap_2()
+                    .flex_wrap()
+                    .when(!reporting, |d| {
+                        d.child(feel::gloss(
+                            button("comment-submit")
+                                .label(match self.comment_mode {
+                                    CommentMode::Reply(_) => "返信する",
+                                    _ => "コメントする",
+                                })
+                                .primary()
+                                .small()
+                                .disabled(comment_empty)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.submit_comment(window, cx)
+                                })),
+                        ))
+                    })
+                    .when(is_new && self.pending_anchor.is_none(), |d| {
+                        d.child(feel::gloss(
+                            button("comment-review")
+                                .label("レビューとしてコメント")
+                                .small()
+                                .disabled(comment_empty)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.submit_comment_as(true, window, cx)
+                                })),
+                        ))
+                    })
+                    .children(comment_actions.into_iter().map(|(status, label)| {
+                        let key = match (status, reporting) {
+                            (_, true) => "comment-report",
+                            (Status::Completed, _) => "comment-complete",
+                            (Status::Cancelled, _) => "comment-cancelled",
+                            _ => "comment-reopen",
+                        };
+                        let button = status_look(
+                            button(key)
+                                .icon(app_icon(status_icon(status)))
+                                .label(label)
+                                .small()
+                                .disabled(reporting && comment_empty),
+                            status,
+                            cx,
+                        );
+                        feel::gloss(button.on_click(cx.listener(move |this, _, window, cx| {
+                            this.submit_comment_status(status, window, cx)
+                        })))
+                    }))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child("Ctrl / ⌘ + Enter で送信"),
+                    ),
+            );
+        let (composer_here, composer_wide) = if comment_wide {
+            (None, Some(composer))
+        } else {
+            (Some(composer), None)
+        };
+        let wide = composer_wide.or(description_wide);
+
         let delete_id = task.id.clone();
         let bar = row()
             .flex_none()
@@ -7226,7 +7429,7 @@ impl MainView {
                         )
                     },
                 )
-                .child(card(cx).child(section_title("説明")).child(description))
+                .child(card(cx).child(section_title("説明")).children(description_here))
                 .children(self.plugin_fields(cx).into_iter().enumerate().map(
                     |(ix, (title, body))| {
                         let shown = match body {
@@ -7290,111 +7493,7 @@ impl MainView {
                             },
                         ))
                         .child(comments)
-                        .when_some(composing, |d, text| {
-                            d.child(
-                                row()
-                                    .gap_2()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(div().flex_1().min_w_0().truncate().child(text))
-                                    .child(feel::gloss(
-                                        button("comment-cancel")
-                                            .label("キャンセル")
-                                            .ghost()
-                                            .xsmall()
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.cancel_comment_mode(window, cx)
-                                            })),
-                                    )),
-                            )
-                        })
-                        .child(
-                            div()
-                                .mention_keys(cx)
-                                .relative()
-                                .child(self.scroll_to_comment(self.reveal_composer.clone()))
-                                .when(reporting, |d| {
-                                    d.p_2()
-                                        .rounded(feel::md())
-                                        .border_2()
-                                        .border_color(theme.success.opacity(0.6))
-                                        .bg(theme.success.opacity(0.05))
-                                })
-                                .child(self.compose(
-                                    Compose::Comment,
-                                    &self.inputs.comment,
-                                    if reporting { px(132.) } else { px(88.) },
-                                    cx,
-                                )),
-                        )
-                        .child(mention_row)
-                        .children(comment_notes.into_iter().enumerate().map(|(ix, note)| {
-                            div()
-                                .id(("comment-note", ix))
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(note)
-                                .test_support()
-                        }))
-                        .child(
-                            row()
-                                .gap_2()
-                                .flex_wrap()
-                                .when(!reporting, |d| {
-                                    d.child(feel::gloss(
-                                        button("comment-submit")
-                                            .label(match self.comment_mode {
-                                                CommentMode::Reply(_) => "返信する",
-                                                _ => "コメントする",
-                                            })
-                                            .primary()
-                                            .small()
-                                            .disabled(comment_empty)
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.submit_comment(window, cx)
-                                            })),
-                                    ))
-                                })
-                                .when(is_new && self.pending_anchor.is_none(), |d| {
-                                    d.child(feel::gloss(
-                                        button("comment-review")
-                                            .label("レビューとしてコメント")
-                                            .small()
-                                            .disabled(comment_empty)
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.submit_comment_as(true, window, cx)
-                                            })),
-                                    ))
-                                })
-                                .children(comment_actions.into_iter().map(|(status, label)| {
-                                    let key = match (status, reporting) {
-                                        (_, true) => "comment-report",
-                                        (Status::Completed, _) => "comment-complete",
-                                        (Status::Cancelled, _) => "comment-cancelled",
-                                        _ => "comment-reopen",
-                                    };
-                                    let button = status_look(
-                                        button(key)
-                                            .icon(app_icon(status_icon(status)))
-                                            .label(label)
-                                            .small()
-                                            .disabled(reporting && comment_empty),
-                                        status,
-                                        cx,
-                                    );
-                                    feel::gloss(button.on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            this.submit_comment_status(status, window, cx)
-                                        },
-                                    )))
-                                }))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child("Ctrl / ⌘ + Enter で送信"),
-                                ),
-                        ),
+                        .children(composer_here),
                 )
                 .child(
                     card(cx).child(section_title("削除")).child(
@@ -7476,15 +7575,28 @@ impl MainView {
                             this.attach_paths(paths.paths(), cx);
                         }))
                         .relative()
-                        .child(
-                            div()
-                                .id("detail-scroll")
-                                .size_full()
-                                .track_scroll(&self.detail_scroll)
-                                .overflow_y_scroll()
-                                .child(content),
-                        )
-                        .vertical_scrollbar(&self.detail_scroll)
+                        .map(|d| match wide {
+                            Some(wide) => d.child(
+                                div()
+                                    .id("compose-wide")
+                                    .size_full()
+                                    .flex()
+                                    .flex_col()
+                                    .p_4()
+                                    .child(wide)
+                                    .test_support(),
+                            ),
+                            None => d
+                                .child(
+                                    div()
+                                        .id("detail-scroll")
+                                        .size_full()
+                                        .track_scroll(&self.detail_scroll)
+                                        .overflow_y_scroll()
+                                        .child(content),
+                                )
+                                .vertical_scrollbar(&self.detail_scroll),
+                        })
                         .test_support(),
                 )
                 .when(!sheet, |d| {
@@ -10879,7 +10991,7 @@ impl MainView {
                     } else {
                         "コメント（任意）"
                     }))
-                    .child(self.compose(Compose::Status, &self.inputs.status_comment, px(96.), cx))
+                    .child(self.compose(Compose::Status, &self.inputs.status_comment, cx))
                     .child(
                         row()
                             .gap_2()
@@ -11737,6 +11849,29 @@ impl MainView {
         )
     }
 
+    fn compose_drag_layer(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        self.compose_drag?;
+        Some(
+            div()
+                .id("compose-drag")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .cursor_row_resize()
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        this.drag_compose(event.position.y, cx);
+                    } else {
+                        this.finish_compose_drag(cx);
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.finish_compose_drag(cx)),
+                ),
+        )
+    }
+
     fn with_drags(&self, d: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         d.when(self.border_drag.is_some(), |d| {
             d.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
@@ -11894,6 +12029,7 @@ impl MainView {
             .children(self.task_drag_listener(cx))
             .children(self.render_modal(cx))
             .children(self.render_closing_dialog(cx))
+            .children(self.compose_drag_layer(cx))
             .children(crate::image_view::overlay(window, cx))
             .when_some(
                 self.error
@@ -12025,6 +12161,7 @@ impl MainView {
             )
             .children(unlocked.then(|| self.render_modal(cx)).flatten())
             .children(self.render_closing_dialog(cx))
+            .children(self.compose_drag_layer(cx))
             .when_some(
                 self.error
                     .clone()
@@ -12469,6 +12606,7 @@ impl Render for MainView {
             .children(self.render_modal(cx))
             .children(self.render_pane_overlay(cx))
             .children(self.render_closing_dialog(cx))
+            .children(self.compose_drag_layer(cx))
             .children(crate::image_view::overlay(window, cx))
             .when_some(
                 self.error
