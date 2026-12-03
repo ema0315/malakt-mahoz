@@ -13585,6 +13585,271 @@ every_task_place!(
     shows_comments_as_chat_bubbles_here
 );
 
+fn compose_bounds_here(
+    cx: &mut TestAppContext,
+    here: &TaskHere,
+    id: &'static str,
+) -> Option<gpui_kit::Bounds<Pixels>> {
+    let pane = here.pane;
+    cx.update_window(here.window, move |_, window, _| {
+        let window = match pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        };
+        window
+            .try_find(id)
+            .filter(|found| found.visible())
+            .map(|found| found.bounds())
+    })
+    .unwrap()
+}
+
+fn shown_here(cx: &mut TestAppContext, here: &TaskHere, id: &'static str) -> Option<()> {
+    let pane = here.pane;
+    cx.update_window(here.window, move |_, window, _| {
+        let window = match pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        };
+        window.try_find(id).map(|_| ())
+    })
+    .unwrap()
+}
+
+fn compose_height_here(cx: &mut TestAppContext, here: &TaskHere) -> Pixels {
+    compose_bounds_here(cx, here, "comment-body")
+        .expect("comment-body")
+        .size
+        .height
+}
+
+fn neko_lines(count: usize) -> String {
+    vec!["吾輩は猫である。"; count].join("\n")
+}
+
+fn grows_widens_and_resizes_the_comment_box_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "名前はまだ無い".into(),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+        })
+    });
+    open_detail_here(cx, &here, &task.id);
+    reveal_composer_here(cx, &here);
+    let empty = compose_height_here(cx, &here);
+
+    write_comment_here(cx, &here, &neko_lines(12));
+    reveal_composer_here(cx, &here);
+    let grown = compose_height_here(cx, &here);
+    assert!(grown > empty, "{spot:?} {empty:?} {grown:?}");
+
+    write_comment_here(cx, &here, &neko_lines(40));
+    reveal_composer_here(cx, &here);
+    let capped = compose_height_here(cx, &here);
+    assert!(capped > grown, "{spot:?} {grown:?} {capped:?}");
+    write_comment_here(cx, &here, &neko_lines(60));
+    reveal_composer_here(cx, &here);
+    assert_eq!(compose_height_here(cx, &here), capped, "{spot:?}");
+
+    write_comment_here(cx, &here, "");
+    reveal_composer_here(cx, &here);
+    assert_eq!(compose_height_here(cx, &here), empty, "{spot:?}");
+    let grip = compose_bounds_here(cx, &here, "comment-grip").expect("comment-grip");
+    ui(cx, here.window, move |window, cx| {
+        let at = grip.center();
+        let to = at + gpui_kit::point(px(0.), px(160.));
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+        window.pointer_up(to, MouseButton::Left, cx);
+    });
+    let dragged = compose_height_here(cx, &here);
+    assert!(
+        dragged > empty + px(120.) && dragged < empty + px(200.),
+        "{spot:?} {empty:?} {dragged:?}"
+    );
+    assert!(cx.update(|cx| here.view.read(cx).compose_drag.is_none()));
+    write_comment_here(cx, &here, &neko_lines(3));
+    assert_eq!(compose_height_here(cx, &here), dragged, "{spot:?}");
+    ui(cx, here.window, |window, cx| {
+        window.double_click("comment-grip", cx)
+    });
+    assert_eq!(compose_height_here(cx, &here), empty, "{spot:?}");
+
+    click_task_here(cx, &here, "comment-wide");
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_some(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "detail-title").is_none(), "{spot:?}");
+    assert!(
+        compose_bounds_here(cx, &here, "comment-grip").is_none(),
+        "{spot:?}"
+    );
+    let wide = compose_height_here(cx, &here);
+    assert!(wide > empty * 2., "{spot:?} {empty:?} {wide:?}");
+    assert!(
+        compose_bounds_here(cx, &here, "comment-submit").is_some(),
+        "{spot:?}"
+    );
+    assert!(
+        cx.update(|cx| here
+            .view
+            .read(cx)
+            .inputs
+            .comment
+            .read(cx)
+            .value()
+            .to_string())
+            == neko_lines(3),
+        "{spot:?}"
+    );
+
+    ui(cx, here.window, |window, cx| window.press("escape", cx));
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_none(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "detail-title").is_some(), "{spot:?}");
+    assert!(
+        cx.update(|cx| here.view.read(cx).detail.is_some()),
+        "{spot:?}"
+    );
+
+    click_task_here(cx, &here, "comment-wide");
+    click_task_here(cx, &here, "comment-wide");
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_none(),
+        "{spot:?}"
+    );
+    assert_eq!(
+        cx.update(|cx| here
+            .view
+            .read(cx)
+            .inputs
+            .comment
+            .read(cx)
+            .value()
+            .to_string()),
+        neko_lines(3),
+        "{spot:?}"
+    );
+}
+every_task_place!(
+    every_task_place_grows_widens_and_resizes_the_comment_box,
+    grows_widens_and_resizes_the_comment_box_here
+);
+
+fn body_height_here(cx: &mut TestAppContext, here: &TaskHere, id: &'static str) -> Pixels {
+    let pane = here.pane;
+    cx.update_window(here.window, move |_, window, _| {
+        let window = match pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        };
+        window.find(id).bounds().size.height
+    })
+    .unwrap()
+}
+
+fn widens_the_description_and_grows_the_status_comment_here(
+    cx: &mut TestAppContext,
+    spot: TaskSpot,
+) {
+    use malakt_mahoz::state::Editing;
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "どこで生れたか".into(),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+        })
+    });
+    open_detail_here(cx, &here, &task.id);
+    scroll_detail_to(cx, &here, "detail-description");
+    click_task_here(cx, &here, "detail-description");
+    let empty = body_height_here(cx, &here, "desc-body");
+    let view = here.view.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| {
+            v.inputs
+                .description
+                .update(cx, |s, cx| s.set_value(neko_lines(16), window, cx))
+        })
+    });
+    let grown = body_height_here(cx, &here, "desc-body");
+    assert!(grown > empty, "{spot:?} {empty:?} {grown:?}");
+    assert!(
+        compose_bounds_here(cx, &here, "desc-grip").is_some(),
+        "{spot:?}"
+    );
+
+    click_task_here(cx, &here, "desc-wide");
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_some(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "detail-title").is_none(), "{spot:?}");
+    assert!(
+        compose_bounds_here(cx, &here, "desc-save").is_some(),
+        "{spot:?}"
+    );
+    ui(cx, here.window, |window, cx| window.press("escape", cx));
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_none(),
+        "{spot:?}"
+    );
+    assert_eq!(
+        cx.update(|cx| here.view.read(cx).editing),
+        Some(Editing::Description),
+        "{spot:?}"
+    );
+    ui(cx, here.window, |window, cx| window.press("escape", cx));
+    assert_eq!(cx.update(|cx| here.view.read(cx).editing), None, "{spot:?}");
+
+    scroll_detail_to(cx, &here, "status-with-comment");
+    click_task_here(cx, &here, "status-with-comment");
+    let empty = body_height_here(cx, &here, "status-body");
+    let view = here.view.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| {
+            v.inputs
+                .status_comment
+                .update(cx, |s, cx| s.set_value(neko_lines(8), window, cx))
+        })
+    });
+    let grown = body_height_here(cx, &here, "status-body");
+    assert!(grown > empty, "{spot:?} {empty:?} {grown:?}");
+    assert!(
+        compose_bounds_here(cx, &here, "status-grip").is_some(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "status-wide").is_none(), "{spot:?}");
+}
+every_task_place!(
+    every_task_place_widens_the_description_and_grows_the_status_comment,
+    widens_the_description_and_grows_the_status_comment_here
+);
+
 fn writes_a_report_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);
