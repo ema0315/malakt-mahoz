@@ -671,7 +671,7 @@ impl AiSettings {
             self.model_input.update(cx, |s, cx| s.focus(window, cx));
             self.session.update(cx, |s, cx| {
                 let local = s.provider == Provider::Local && !s.local_searching;
-                if local || (s.listed.is_empty() && matches!(s.key, KeyState::Present { .. })) {
+                if local || (!s.listed_fresh && matches!(s.key, KeyState::Present { .. })) {
                     s.fetch_models(cx);
                 }
             });

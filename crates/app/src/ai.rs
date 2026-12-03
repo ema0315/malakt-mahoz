@@ -127,6 +127,7 @@ struct SavedUi {
 }
 
 const MODEL_NAMES_SETTING: &str = "ai.model_names";
+const LISTED_SETTING: &str = "ai.listed";
 const EFFORTS_SETTING: &str = "ai.efforts";
 const CURSOR_PARAMS_SETTING: &str = "ai.cursor_params";
 const LEGACY_EFFORT_SETTING: &str = "ai.effort";
@@ -1775,6 +1776,9 @@ pub struct Session {
     github: GithubAccount,
     github_read: u64,
     pub listed: Vec<SharedString>,
+    pub listed_fresh: bool,
+    catalog_fresh: bool,
+    listed_cache: HashMap<String, Listed>,
     model_names: HashMap<String, String>,
     catalog: Option<(Provider, Arc<Vec<CatalogModel>>)>,
     pub local_url: String,
@@ -2125,6 +2129,25 @@ pub fn flush(cx: &mut App) {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Listed {
+    models: Vec<String>,
+    #[serde(default)]
+    catalog: Vec<CatalogModel>,
+}
+
+fn listed_key(provider: Provider) -> String {
+    match provider.compat() {
+        Some(compat) => format!(
+            "{}|{}|{}",
+            provider.as_str(),
+            compat.base,
+            compat.shape.as_str()
+        ),
+        None => provider.as_str().to_owned(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
     pub provider: String,
@@ -2187,6 +2210,7 @@ impl Session {
         let mut chats = Vec::new();
         let mut threads: Vec<ThreadInfo> = Vec::new();
         let mut model_names = HashMap::new();
+        let mut listed_cache: HashMap<String, Listed> = HashMap::new();
         let mut current = None;
         let bot;
         let mut legacy_chat = false;
@@ -2321,6 +2345,15 @@ impl Session {
                 read(MODEL_NAMES_SETTING).and_then(|v| serde_json::from_str(&v).ok())
             {
                 model_names = names;
+            }
+            if let Some(saved) = read(LISTED_SETTING) {
+                match serde_json::from_str(&saved) {
+                    Ok(cache) => listed_cache = cache,
+                    Err(e) => {
+                        choices_error =
+                            Some(format!("保存したモデルの一覧を読めませんでした: {e}").into())
+                    }
+                }
             }
             if let Some(saved) = read(THREADS_SETTING) {
                 match serde_json::from_str(&saved) {
@@ -2458,6 +2491,9 @@ impl Session {
             github: GithubAccount::Unknown,
             github_read: 0,
             listed: Vec::new(),
+            listed_fresh: false,
+            catalog_fresh: false,
+            listed_cache,
             model_names,
             catalog: None,
             local_url,
@@ -2608,6 +2644,7 @@ impl Session {
             copied: mirror::Copied::default(),
             _subscriptions: Vec::new(),
         };
+        this.restore_listed();
         if worker {
             return this;
         }
@@ -3385,6 +3422,8 @@ impl Session {
             w.local_server = local.0;
             w.local_lacks = local.1;
             w.cursor_params = cursor_params;
+            w.listed.clear();
+            w.restore_listed();
             w.bot = bot;
             w
         });
@@ -3743,7 +3782,9 @@ impl Session {
             self.local_lacks.clone(),
             self.auto_run,
         );
+        let listed = (self.listed.clone(), self.listed_fresh, self.catalog_fresh);
         session.update(cx, |g, _| {
+            let before = g.provider;
             (
                 g.provider,
                 g.models,
@@ -3758,6 +3799,9 @@ impl Session {
                 g.local_lacks,
                 g.auto_run,
             ) = copy;
+            if before != g.provider || !listed.0.is_empty() {
+                (g.listed, g.listed_fresh, g.catalog_fresh) = listed;
+            }
         });
         let customs = self.customs.clone();
         let cursor_params = self.cursor_params.clone();
@@ -5732,6 +5776,7 @@ impl Session {
         };
         if moved {
             self.listed.clear();
+            self.restore_listed();
             self.refresh_key(cx);
         }
         cx.notify();
@@ -7653,6 +7698,7 @@ impl Session {
             self.provider = edited;
             if url != old.base || shape != old.shape {
                 self.listed.clear();
+                self.restore_listed();
                 self.effort = self.saved_effort();
                 self.load_catalog(cx);
             }
@@ -7734,6 +7780,61 @@ impl Session {
         }
     }
 
+    fn restore_listed(&mut self) {
+        self.listed_fresh = false;
+        self.catalog_fresh = false;
+        if self.provider == Provider::Local || !self.listed.is_empty() {
+            return;
+        }
+        let Some(saved) = self.listed_cache.get(&listed_key(self.provider)) else {
+            return;
+        };
+        self.listed = saved.models.iter().map(|m| m.clone().into()).collect();
+        if !saved.catalog.is_empty()
+            && !self
+                .catalog
+                .as_ref()
+                .is_some_and(|(p, _)| *p == self.provider)
+        {
+            self.catalog = Some((self.provider, Arc::new(saved.catalog.clone())));
+        }
+    }
+
+    fn keep_listed(
+        &mut self,
+        provider: Provider,
+        catalog: Option<&[CatalogModel]>,
+        cx: &mut Context<Self>,
+    ) {
+        if provider == Provider::Local {
+            return;
+        }
+        let key = listed_key(provider);
+        let mut saved = self.listed_cache.get(&key).cloned().unwrap_or_default();
+        if self.provider == provider && self.listed_fresh {
+            saved.models = self.listed.iter().map(|m| m.to_string()).collect();
+        }
+        if let Some(catalog) = catalog {
+            saved.catalog = catalog.to_vec();
+        }
+        if self.listed_cache.get(&key) == Some(&saved) {
+            return;
+        }
+        let mut cache = self.listed_cache.clone();
+        cache.insert(key, saved);
+        let sorted: std::collections::BTreeMap<&String, &Listed> = cache.iter().collect();
+        let json = match serde_json::to_string(&sorted) {
+            Ok(json) => json,
+            Err(e) => {
+                self.error = Some(format!("モデルの一覧を保存できませんでした: {e}").into());
+                return;
+            }
+        };
+        if self.save_setting(LISTED_SETTING, &json, cx) {
+            self.listed_cache = cache;
+        }
+    }
+
     pub fn set_provider(&mut self, provider: Provider, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || Cmd::SetProvider { provider }) {
             return;
@@ -7743,6 +7844,7 @@ impl Session {
         }
         self.provider = provider;
         self.listed.clear();
+        self.restore_listed();
         self.effort = self.saved_effort();
         self.refresh_key(cx);
         self.remember(cx);
@@ -7808,7 +7910,7 @@ impl Session {
             return;
         }
         if let Some(compat) = provider.compat() {
-            if self.listed.is_empty()
+            if !self.listed_fresh
                 && !compat.base.is_empty()
                 && matches!(self.key, KeyState::Present { .. })
             {
@@ -7817,9 +7919,7 @@ impl Session {
             return;
         }
         if provider == Provider::Cursor {
-            if matches!(self.key, KeyState::Present { .. })
-                && !self.catalog.as_ref().is_some_and(|(p, _)| *p == provider)
-            {
+            if matches!(self.key, KeyState::Present { .. }) && !self.catalog_fresh {
                 self.fetch_models(cx);
             }
             return;
@@ -7827,9 +7927,7 @@ impl Session {
         let Some(url) = provider.catalog_url() else {
             return;
         };
-        if !matches!(self.key, KeyState::Present { .. })
-            || self.catalog.as_ref().is_some_and(|(p, _)| *p == provider)
-        {
+        if !matches!(self.key, KeyState::Present { .. }) || self.catalog_fresh {
             return;
         }
         let config = self.config.clone();
@@ -7840,7 +7938,13 @@ impl Session {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(catalog) => this.catalog = Some((provider, Arc::new(catalog))),
+                    Ok(catalog) => {
+                        if this.provider == provider {
+                            this.catalog_fresh = true;
+                        }
+                        this.keep_listed(provider, Some(&catalog), cx);
+                        this.catalog = Some((provider, Arc::new(catalog)));
+                    }
                     Err(e) => {
                         this.error = Some(format!("モデルの一覧を取得できませんでした: {e}").into())
                     }
@@ -8416,8 +8520,9 @@ impl Session {
                 match result {
                     Ok((models, catalog)) => {
                         this.error = None;
-                        if let Some(catalog) = catalog {
-                            this.catalog = Some((provider, Arc::new(catalog)));
+                        if let Some(catalog) = &catalog {
+                            this.catalog = Some((provider, Arc::new(catalog.clone())));
+                            this.catalog_fresh = true;
                         }
                         let mut changed = false;
                         for (id, name) in &models {
@@ -8430,6 +8535,8 @@ impl Session {
                             .into_iter()
                             .map(|(id, _)| SharedString::from(id))
                             .collect();
+                        this.listed_fresh = true;
+                        this.keep_listed(provider, catalog.as_deref(), cx);
                         if changed {
                             if this.model_names.len() > MAX_MODEL_NAMES {
                                 let listed = this.listed.clone();

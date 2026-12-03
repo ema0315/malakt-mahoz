@@ -625,7 +625,7 @@ pub fn value_label(control: &Control, value: &str) -> String {
         if control.id == FAST {
             return "Standard".into();
         }
-        return String::new();
+        return format!("{} なし", control.label);
     }
     control
         .choices
@@ -1026,6 +1026,14 @@ mod tests {
         );
         assert_eq!(value_label(&controls[1], "true"), "Fast");
         assert_eq!(value_label(&controls[1], "false"), "Standard");
+        let thinking = Control {
+            id: "thinking".into(),
+            label: "Thinking".into(),
+            switch: true,
+            choices: Vec::new(),
+        };
+        assert_eq!(value_label(&thinking, "true"), "Thinking");
+        assert_eq!(value_label(&thinking, "false"), "Thinking なし");
         assert_eq!(
             entry.variants[0].label,
             "Q7xk 2mvp · Effort: low · Fast: false"
