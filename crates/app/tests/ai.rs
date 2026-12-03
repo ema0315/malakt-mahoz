@@ -15105,6 +15105,17 @@ fn the_row_of_an_opened_terminal_shows_the_terminal_it_opened(cx: &mut TestAppCo
         assert_eq!(active(cx), Some(tab));
     }
     assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
+    let mine = cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.open(None, None, cx))
+    });
+    cx.run_until_parked();
+    ui(cx, window, |window, _| {
+        assert!(window.find(("term-tab-bot", one as usize)).visible());
+        assert!(window.find(("term-tab-bot", two as usize)).visible());
+        assert!(window
+            .try_find(("term-tab-bot", mine.unwrap() as usize))
+            .is_none());
+    });
 }
 
 #[cfg(unix)]
