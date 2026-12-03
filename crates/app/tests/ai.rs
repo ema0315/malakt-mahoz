@@ -15188,13 +15188,20 @@ fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut Tes
         ("codex", seen)
     );
 
+    let moved = work.join("w8rnp5ke");
+    std::fs::create_dir(&moved).unwrap();
     ask(
         cx,
         "t4",
-        json!({"action": "open", "dir": work, "command": bin.join("agy")}),
+        json!({"action": "open", "dir": work, "command": "cd w8rnp5ke"}),
+    );
+    let three = terminal_tabs(cx)[2].0;
+    ask(
+        cx,
+        "t4b",
+        json!({"action": "send", "id": three, "text": bin.join("agy")}),
     );
     assert_eq!(runs(cx).len(), 2);
-    let three = terminal_tabs(cx)[2].0;
     ask(
         cx,
         "t5",
@@ -15204,6 +15211,14 @@ fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut Tes
     let found = runs(cx);
     assert_eq!(found.len(), 3);
     assert_eq!((found[2].cli.as_str(), found[2].id.as_str()), ("agy", told));
+    assert_eq!(
+        std::fs::canonicalize(&found[2].dir).unwrap(),
+        std::fs::canonicalize(&moved).unwrap()
+    );
+    assert_eq!(
+        std::fs::canonicalize(&found[0].dir).unwrap(),
+        std::fs::canonicalize(&work).unwrap()
+    );
     let at = read(cx, |s| {
         s.items
             .iter()
