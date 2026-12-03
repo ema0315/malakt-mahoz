@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use gpui_kit::test::{ClickOptions, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    point, px, size, AnyWindowHandle, AppContext, Bounds, ElementId, Entity, MouseButton, Pixels,
-    Point, RenderImage, TestAppContext, WindowBounds, WindowOptions,
+    point, px, size, AnyWindowHandle, AppContext, Bounds, Corners, ElementId, Entity, MouseButton,
+    Pixels, Point, RenderImage, TestAppContext, WindowBounds, WindowOptions,
 };
 use malakt_ai::keys::{KeyStore, MemoryKeys};
 use malakt_ai::shell::Spec;
@@ -29,6 +29,7 @@ struct Fake {
     calls: RefCell<Vec<String>>,
     visible: Cell<bool>,
     bounds: Cell<Option<Bounds<Pixels>>>,
+    corners: Cell<Option<Corners<Pixels>>>,
     history: Cell<(bool, bool)>,
     url: RefCell<String>,
     dropped: Cell<bool>,
@@ -73,6 +74,10 @@ impl Engine for FakeEngine {
     }
     fn place(&self, bounds: Bounds<Pixels>) -> Result<(), String> {
         self.0.bounds.set(Some(bounds));
+        Ok(())
+    }
+    fn round(&self, corners: Corners<Pixels>) -> Result<(), String> {
+        self.0.corners.set(Some(corners));
         Ok(())
     }
     fn show(&self, visible: bool) -> Result<(), String> {
@@ -3722,6 +3727,48 @@ fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
     assert_eq!(terms(cx, |t| t.pages.len()), 2);
 }
 every_shell_place!(every_shell_place_browses, a_browser_works_here);
+
+fn a_page_rounds_its_corners_with_the_card_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    cx.update(|cx| malakt_mahoz::theme::set_floating(true, cx).unwrap());
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
+    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("名前はまだ無い。");
+    ui(cx, window, |_, _| {});
+    let fake = world.fake(tab);
+    let shown = |cx: &mut TestAppContext| {
+        let leaks = cx
+            .update_window(window, |_, window, _| window.corner_leaks())
+            .unwrap();
+        assert!(leaks.is_empty(), "{spot:?} {leaks:?}");
+        fake.corners.get().expect("どこで生れたか")
+    };
+    if matches!(spot, ShellSpot::Docked) {
+        assert_eq!(shown(cx), Corners::default());
+        return;
+    }
+    if matches!(spot, ShellSpot::Window | ShellSpot::Child) {
+        assert_eq!(shown(cx), Corners::default(), "{spot:?}");
+        ui(cx, window, |window, cx| window.click("pane-split", cx));
+        ui(cx, window, |window, cx| window.press("escape", cx));
+    }
+    let corners = shown(cx);
+    assert!(corners.bottom_left >= px(10.), "{spot:?} {corners:?}");
+    assert!(corners.bottom_right >= px(10.), "{spot:?} {corners:?}");
+    assert_eq!(corners.top_left, px(0.), "{spot:?} {corners:?}");
+    assert_eq!(corners.top_right, px(0.), "{spot:?} {corners:?}");
+
+    cx.update(|cx| malakt_mahoz::theme::set_floating(false, cx).unwrap());
+    ui(cx, window, |_, _| {});
+    assert_eq!(fake.corners.get(), Some(Corners::default()), "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_rounds_the_page_with_its_card,
+    a_page_rounds_its_corners_with_the_card_here
+);
 
 fn last_load(fake: &Fake) -> Option<String> {
     fake.calls

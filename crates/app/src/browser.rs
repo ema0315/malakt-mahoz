@@ -237,6 +237,7 @@ pub trait Engine {
     fn reload(&self) -> Result<(), String>;
     fn stop(&self) -> Result<(), String>;
     fn place(&self, bounds: Bounds<Pixels>) -> Result<(), String>;
+    fn round(&self, corners: Corners<Pixels>) -> Result<(), String>;
     fn show(&self, visible: bool) -> Result<(), String>;
     fn focus(&self) -> Result<(), String>;
     fn focus_parent(&self) -> Result<(), String>;
@@ -301,6 +302,7 @@ pub struct Page {
     pub(crate) window: Option<WindowId>,
     pub(crate) shown: bool,
     pub(crate) bounds: Option<Bounds<Pixels>>,
+    pub(crate) rounded: Option<Corners<Pixels>>,
     pub(crate) painted: Option<(WindowId, u64)>,
     pub(crate) creating: bool,
     pub(crate) go_after: Option<String>,
@@ -413,6 +415,7 @@ impl Page {
             window: None,
             shown: false,
             bounds: None,
+            rounded: None,
             painted: None,
             creating: false,
             go_after: None,
@@ -1872,6 +1875,23 @@ impl Terms {
         }
     }
 
+    fn round_page(&mut self, id: u64, corners: Corners<Pixels>, window: &Window) {
+        let here = window.window_handle().window_id();
+        let Some(page) = self.page_mut(id) else {
+            return;
+        };
+        if page.window != Some(here) || page.rounded.as_ref() == Some(&corners) {
+            return;
+        }
+        let Some(engine) = page.engine.clone() else {
+            return;
+        };
+        page.rounded = Some(corners);
+        if let Err(e) = engine.round(corners) {
+            page.error = Some(format!("ページの角を丸められませんでした: {e}").into());
+        }
+    }
+
     fn open_popup(&mut self, id: u64, url: String, cx: &mut Context<Self>) {
         let from = self.page(id).and_then(|p| p.window);
         cx.defer(move |cx| crate::browser_popup::open(&url, from, cx));
@@ -1954,6 +1974,7 @@ impl Terms {
                     engine.load(&url).err().map(|e| (url, e))
                 });
                 page.engine = Some(engine);
+                page.rounded = None;
                 page.wanted = true;
                 page.host_gen += 1;
                 let gen = page.host_gen;
@@ -3935,7 +3956,11 @@ pub(crate) fn page_view(id: u64, shot: Option<Arc<RenderImage>>, background: Hsl
                     let terms = term::shared(cx);
                     terms.update(cx, |terms, cx| terms.place_page(id, bounds, window, cx));
                 },
-                |_, _, _, _| {},
+                move |bounds, _, window, cx| {
+                    let corners = window.rounded_corners_of(bounds);
+                    let terms = term::shared(cx);
+                    terms.update(cx, |terms, _| terms.round_page(id, corners, window));
+                },
             )
             .size_full(),
         )

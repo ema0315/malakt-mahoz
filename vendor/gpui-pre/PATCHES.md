@@ -1,6 +1,6 @@
 # gpui-pre（直したもの）
 
-crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 8 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 9 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -66,3 +66,9 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 8 か所だけを
 2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分で、8 つの `.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。
+
+角丸で中身を隠す要素の中で、OS のビューを置く所の角の丸みを読めるようにし、テストで角丸の外にはみ出した面を見つけられるようにしました（`corner-shapes.patch`。`rounded-clip.patch` のあとに当てる）。
+
+- アプリ内ブラウザのページは OS のビュー（WebView2・WKWebView・WebKitGTK）で、gpui の面ではないので、`rounded-clip.patch` の切り抜きがかかりません。ターミナルのウィンドウやペインの角丸のカードの角に、ページが四角くはみ出していました。
+- `Window::rounded_corners_of(bounds)` が、描いている途中に、その四角に積んだ角丸がつける角の丸みを返します。アプリの `crates/app/src/browser.rs` の `page_view` が読み、`crates/app/src/webview.rs` がページのビューの角をその丸みで切り抜きます。
+- テスト用に、角丸の中で、角の丸みの外にかかる面を `Window::corner_leaks()` で返します。`crates/app/tests/ui.rs` の `every_task_place_keeps_its_content_inside_the_round_corners` と `crates/app/tests/browser.rs` の `every_shell_place_rounds_the_page_with_its_card` が確かめます。
