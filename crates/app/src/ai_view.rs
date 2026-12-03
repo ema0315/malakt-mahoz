@@ -408,6 +408,7 @@ const COMPOSER: Pixels = px(21.);
 
 const ROUND: Pixels = px(32.);
 const ROUND_GAP: Pixels = px(4.);
+const BAR: Pixels = px(48.);
 
 fn round_row(items: usize) -> Pixels {
     let n = items as f32;
@@ -5454,13 +5455,15 @@ impl AiPane {
         });
         let bar = || {
             row()
+                .id("ai-bar")
                 .flex_none()
-                .h_10()
+                .h(BAR)
                 .pl_3()
                 .pr_2()
                 .gap_0p5()
                 .border_b_1()
                 .border_color(theme.border)
+                .test_support()
         };
         let badge = auto_run.then(|| {
             div()
@@ -5605,7 +5608,6 @@ impl AiPane {
                 },
             );
             bar()
-                .h(px(48.))
                 .pl_2()
                 .gap_2()
                 .child(side(1).child(

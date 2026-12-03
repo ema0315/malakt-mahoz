@@ -5973,3 +5973,50 @@ every_place!(
     every_place_greys_the_send_button_when_it_cannot_send,
     greys_the_send_button_when_it_cannot_send_here
 );
+
+fn keeps_the_bar_buttons_inside_the_bar_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::theme::{self, Density};
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let chat = here.chat.clone();
+    for density in Density::ALL {
+        let mut on = here.cx(cx);
+        on.update(|cx| {
+            theme::set_density(density, cx).unwrap();
+            ai::shared(cx).update(cx, |s, cx| s.set_auto_run(true, cx));
+            cx.refresh_windows();
+        });
+        ui(&mut on, here.window, |_, _| {});
+        let plain = bounds_here(cx, &here, "ai-bar");
+        let menu = bounds_here(cx, &here, "ai-menu");
+        for id in ["ai-auto-badge", "ai-new-chat", "ai-menu"] {
+            let button = bounds_here(cx, &here, id);
+            assert!(
+                button.top() >= plain.top() && button.bottom() <= plain.bottom(),
+                "{spot:?} {density:?} {id} {button:?} {plain:?}"
+            );
+        }
+        on.update_window(here.window, |_, window, cx| {
+            chat.update(cx, |c, cx| c.open_settings(window, cx))
+        })
+        .unwrap();
+        ui(&mut on, here.window, |_, _| {});
+        let bar = bounds_here(cx, &here, "ai-bar");
+        assert_eq!(bar.size.height, plain.size.height, "{spot:?} {density:?}");
+        for id in ["ai-auto-badge", "ai-sub-close"] {
+            let button = bounds_here(cx, &here, id);
+            assert!(
+                button.top() >= bar.top()
+                    && button.bottom() <= bar.bottom()
+                    && button.right() <= bar.right(),
+                "{spot:?} {density:?} {id} {button:?} {bar:?}"
+            );
+            assert_eq!(button.top(), menu.top(), "{spot:?} {density:?} {id}");
+        }
+        click_here(cx, &here, "ai-sub-close");
+    }
+}
+every_place!(
+    every_place_keeps_the_bar_buttons_inside_the_bar,
+    keeps_the_bar_buttons_inside_the_bar_here
+);
