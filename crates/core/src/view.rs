@@ -854,6 +854,10 @@ pub fn format_chat_time(at_ms: i64, now_ms: i64) -> String {
     }
 }
 
+pub fn thread_replies_label(replies: usize) -> String {
+    format!("{replies} 件の返信")
+}
+
 pub fn chat_time_break(prev_ms: Option<i64>, at_ms: i64) -> bool {
     use chrono::TimeZone;
     const GAP_MS: i64 = 30 * 60 * 1000;
@@ -923,6 +927,51 @@ mod tests {
             format_chat_time(at(2025, 12, 31, 9, 0), now),
             "2025/12/31 9:00"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chat_times_are_in_the_local_time_zone() {
+        const ZONE: &str = "MALAKT_CHAT_TIME_ZONE";
+        let at = chrono::DateTime::parse_from_rfc3339("2026-11-29T05:10:00Z")
+            .unwrap()
+            .timestamp_millis();
+        let now = at + 50 * 60 * 1000;
+        if let Ok(zone) = std::env::var(ZONE) {
+            let expected = match zone.as_str() {
+                "JST-9" => "今日 14:10",
+                _ => "今日 5:10",
+            };
+            assert_eq!(format_chat_time(at, now), expected, "{zone}");
+            return;
+        }
+        for zone in ["JST-9", "UTC0"] {
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "view::tests::chat_times_are_in_the_local_time_zone",
+                    "--test-threads=1",
+                ])
+                .env("TZ", zone)
+                .env(ZONE, zone)
+                .output()
+                .unwrap();
+            assert!(
+                run.status.success(),
+                "{zone}: {}",
+                String::from_utf8_lossy(&run.stdout)
+            );
+            assert!(
+                String::from_utf8_lossy(&run.stdout).contains("1 passed"),
+                "{zone}"
+            );
+        }
+    }
+
+    #[test]
+    fn thread_lines_say_the_reply_count() {
+        assert_eq!(thread_replies_label(6), "6 件の返信");
+        assert_eq!(thread_replies_label(1), "1 件の返信");
     }
 
     #[test]

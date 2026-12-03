@@ -3527,42 +3527,91 @@ impl AiPane {
                 .ok()
                 .map(|bot| crate::bot_look::face(("ai-thread-face", ix), &bot, px(18.), false, cx));
             let pane = pane.clone();
-            row().when(mine, |r| r.justify_end()).pt_1().child(
+            let elbow = div()
+                .id(("ai-thread-elbow", ix))
+                .flex_none()
+                .w(px(14.))
+                .h(px(17.))
+                .border_b_2()
+                .border_color(theme.muted_foreground.opacity(0.45))
+                .map(|d| {
+                    if mine {
+                        d.mr(px(14.)).border_r_2().rounded_br(px(8.))
+                    } else {
+                        d.ml(px(14.)).border_l_2().rounded_bl(px(8.))
+                    }
+                })
+                .test_support();
+            let state = if mark.busy {
                 row()
-                    .id(("ai-thread-chip", ix))
-                    .h(px(26.))
-                    .pl_1()
-                    .pr_2()
-                    .gap_1p5()
+                    .id(("ai-thread-busy", ix))
+                    .gap_1()
                     .items_center()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.background)
-                    .hover(|s| s.bg(cx.theme().secondary_hover))
-                    .cursor_pointer()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .children(face)
-                    .child(mark.replies.to_string())
+                    .child(Spinner::new().xsmall())
+                    .child("考え中")
+                    .test_support()
+            } else if mark.failed {
+                row()
+                    .id(("ai-thread-failed", ix))
+                    .gap_1()
+                    .items_center()
+                    .text_color(theme.danger)
+                    .child(app_icon("circle-alert").size_3p5())
+                    .child("エラー")
+                    .test_support()
+            } else {
+                row()
+                    .id(("ai-thread-last", ix))
+                    .gap_1()
+                    .items_center()
+                    .child("最終返信")
                     .child(
                         div()
-                            .text_xs()
                             .mono_font(cx)
                             .child(malakt_core::view::format_chat_time(mark.updated, now_ms())),
                     )
-                    .when(mark.busy, |r| r.child(Spinner::new().xsmall()))
-                    .when(mark.failed, |r| {
-                        r.child(app_icon("circle-alert").size_3p5().text_color(theme.danger))
-                    })
-                    .tooltip(|window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new("スレッド").build(window, cx)
-                    })
-                    .on_click(move |_, window, cx| {
-                        let _ = pane.update(cx, |this, cx| this.open_branch(ix, window, cx));
-                    })
-                    .test_support(),
-            )
+                    .test_support()
+            };
+            let chip = row()
+                .id(("ai-thread-chip", ix))
+                .mt_1()
+                .h(px(28.))
+                .pl_1()
+                .pr_2()
+                .gap_2()
+                .items_center()
+                .rounded(feel::md())
+                .border_1()
+                .border_color(gpui_kit::transparent_black())
+                .hover(|s| {
+                    s.bg(cx.theme().secondary_hover)
+                        .border_color(cx.theme().border)
+                })
+                .cursor_pointer()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .children(face)
+                .child(
+                    div()
+                        .id(("ai-thread-count", ix))
+                        .text_sm()
+                        .text_color(theme.primary)
+                        .child(malakt_core::view::thread_replies_label(mark.replies))
+                        .test_support(),
+                )
+                .child(state)
+                .tooltip(|window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new("スレッドを開く").build(window, cx)
+                })
+                .on_click(move |_, window, cx| {
+                    let _ = pane.update(cx, |this, cx| this.open_branch(ix, window, cx));
+                })
+                .test_support();
+            row()
+                .items_start()
+                .when(mine, |r| r.flex_row_reverse())
+                .child(elbow)
+                .child(chip)
         });
         let open = self.reacting == Some(ix);
         let session = self.session.downgrade();

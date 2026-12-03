@@ -1983,6 +1983,27 @@ fn found_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::Elem
     found
 }
 
+fn bounds_here(
+    cx: &mut TestAppContext,
+    here: &Here,
+    id: impl Into<gpui_kit::ElementId>,
+) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let id = id.into();
+    let mut bounds = gpui_kit::Bounds::default();
+    ui(cx, here.window, |window, _| {
+        bounds = match here.pane {
+            Some(pane) => window
+                .within(("pane", pane as usize))
+                .find(id.clone())
+                .bounds(),
+            None => window.find(id.clone()).bounds(),
+        };
+    });
+    bounds
+}
+
 fn click_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::ElementId>) {
     let mut on = here.cx(cx);
     let cx = &mut on;
@@ -5095,6 +5116,18 @@ fn splits_a_thread_from_a_message_here(cx: &mut TestAppContext, spot: Spot) {
         .advance_clock(std::time::Duration::from_secs(1));
     on.run_until_parked();
     assert!(found_here(cx, &here, ("ai-thread-chip", row)), "{spot:?}");
+    assert!(found_here(cx, &here, ("ai-thread-count", row)), "{spot:?}");
+    assert!(found_here(cx, &here, ("ai-thread-last", row)), "{spot:?}");
+    assert!(!found_here(cx, &here, ("ai-thread-busy", row)), "{spot:?}");
+    assert!(
+        !found_here(cx, &here, ("ai-thread-failed", row)),
+        "{spot:?}"
+    );
+    let (elbow, chip) = (
+        bounds_here(cx, &here, ("ai-thread-elbow", row)),
+        bounds_here(cx, &here, ("ai-thread-chip", row)),
+    );
+    assert!(elbow.right() <= chip.left(), "{spot:?}: {elbow:?} {chip:?}");
     let again = open_thread_here(cx, &here, ("ai-thread-chip", row));
     assert_eq!(shown_here(cx, &again).0, thread_chat, "{spot:?}");
     assert_eq!(items_here(cx, &again), 2, "{spot:?}");
@@ -5236,6 +5269,12 @@ fn opens_a_running_parallel_chat_as_a_thread_here(cx: &mut TestAppContext, spot:
     assert_eq!(items_here(cx, &here), before, "{spot:?}");
     let marks = cx.update(|cx| ai::shared(cx).read(cx).thread_marks(&chat, cx));
     assert!(marks[&ix].busy, "{spot:?}");
+    let on = here.cx(cx);
+    on.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    on.run_until_parked();
+    assert!(found_here(cx, &here, ("ai-thread-busy", ix)), "{spot:?}");
+    assert!(!found_here(cx, &here, ("ai-thread-last", ix)), "{spot:?}");
     cx.update(ai::kill_all);
     cx.run_until_parked();
 }
