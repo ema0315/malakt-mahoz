@@ -10875,10 +10875,9 @@ impl Session {
                     }
                 })?;
             if output.code != Some(0) {
-                return Err(format!(
-                    "Cursor の CLI が失敗しました（終了コード {}）。\n{}",
-                    output.code.map_or("なし".to_owned(), |c| c.to_string()),
-                    clip_tail(output.all.trim(), 2000)
+                return Err(malakt_ai::cursor::cli_failure(
+                    output.code,
+                    &clip_tail(output.all.trim(), 2000),
                 ));
             }
             let Some(value) = malakt_ai::cursor::cli_result(&output.stdout) else {
@@ -12142,7 +12141,7 @@ fn cursor_spec(program: &str, model: &str, key: &str, prompt: String) -> Result<
     let dir = std::env::temp_dir().join("malakt-mahoz-cursor");
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("{} を作れませんでした: {e}", dir.display()))?;
-    let mut args: Vec<String> = ["-p", "--output-format", "json", "--mode", "ask"]
+    let mut args: Vec<String> = ["-p", "--output-format", "json", "--mode", "ask", "--trust"]
         .map(String::from)
         .into();
     if !model.is_empty() {
@@ -12323,6 +12322,7 @@ mod tests {
                 "json",
                 "--mode",
                 "ask",
+                "--trust",
                 "--model",
                 "gpt-x"
             ]
