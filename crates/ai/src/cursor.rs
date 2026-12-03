@@ -855,9 +855,73 @@ pub fn cli_result(stdout: &str) -> Option<Value> {
     })
 }
 
+pub const CLI_ARGS: [&str; 8] = [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--stream-partial-output",
+    "--trust",
+    "--single-turn",
+    "--disable-indexing",
+    "--disable-auto-update",
+];
+
+#[derive(Debug, Default)]
+pub struct CliStream {
+    text: String,
+    result: Option<Value>,
+}
+
+impl CliStream {
+    pub fn line(&mut self, line: &str) -> bool {
+        let line = line.trim().trim_start_matches('\u{feff}');
+        let Ok(event) = serde_json::from_str::<Value>(line) else {
+            return true;
+        };
+        match event.get("type").and_then(Value::as_str) {
+            Some("result") if event.get("result").is_some_and(Value::is_string) => {
+                self.result = Some(event);
+                true
+            }
+            Some("assistant") => {
+                let delta =
+                    event.get("timestamp_ms").is_some() && event.get("model_call_id").is_none();
+                if delta {
+                    if let Some(parts) = event["message"]["content"].as_array() {
+                        for part in parts {
+                            if let Some(text) = part["text"].as_str() {
+                                self.text.push_str(text);
+                            }
+                        }
+                    }
+                }
+                false
+            }
+            Some("user" | "thinking") => false,
+            _ => true,
+        }
+    }
+
+    pub fn shown(&self) -> &str {
+        let text = match self.text.find(&format!("```{}", crate::wire::CURSOR_FENCE)) {
+            Some(at) => &self.text[..at],
+            None => &self.text,
+        };
+        text.trim()
+    }
+
+    pub fn result(&self) -> Option<&Value> {
+        self.result.as_ref()
+    }
+}
+
 pub fn cli_failure(code: Option<i32>, output: &str) -> String {
     if output.contains("Workspace Trust Required") || output.contains("Failed to trust workspace") {
         return "Cursor の CLI が作業フォルダーを信頼済みにできませんでした".into();
+    }
+    if output.contains("unknown option") {
+        return "Cursor の CLI が古いため起動できませんでした。cursor-agent update で更新してください"
+            .into();
     }
     if output.contains("Authentication required") {
         return "Cursor の CLI のログインが通りませんでした。「設定」の Cursor の API キーを確かめてください"
@@ -1072,6 +1136,58 @@ mod tests {
         assert_eq!(
             cli_failure(Some(2), "吾輩は猫である。"),
             "Cursor の CLI が失敗しました（終了コード 2）。\n吾輩は猫である。"
+        );
+    }
+
+    #[test]
+    fn the_stream_shows_the_reply_as_it_comes_and_ends_at_the_result() {
+        let mut stream = CliStream::default();
+        let delta = |text: &str| {
+            json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]},
+                   "session_id": "q7xk2mvp", "timestamp_ms": 1}).to_string()
+        };
+        let init =
+            json!({"type": "system", "subtype": "init", "session_id": "q7xk2mvp"}).to_string();
+        assert!(stream.line(&init));
+        let echo =
+            json!({"type": "user", "message": {"content": [{"type": "text", "text": "吾輩は"}]}})
+                .to_string();
+        assert!(!stream.line(&echo));
+        assert!(!stream.line(&delta("吾輩は")));
+        assert!(!stream.line(&delta("猫である。")));
+        assert_eq!(stream.shown(), "吾輩は猫である。");
+        let flushed = json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "吾輩は猫である。"}]},
+                             "session_id": "q7xk2mvp", "timestamp_ms": 2, "model_call_id": "y9fz3wqd"}).to_string();
+        assert!(!stream.line(&flushed));
+        assert!(!stream.line(&delta("\n```malakt-tool\n{\"name\": \"list_people\"}\n```")));
+        assert_eq!(stream.shown(), "吾輩は猫である。");
+        let call =
+            json!({"type": "tool_call", "subtype": "started", "call_id": "k3vn8rtc"}).to_string();
+        assert!(stream.line(&call));
+        assert!(stream.result().is_none());
+        let result = json!({"type": "result", "subtype": "success", "result": "吾輩は猫である。", "session_id": "q7xk2mvp"});
+        assert!(stream.line(&result.to_string()));
+        assert_eq!(stream.result(), Some(&result));
+    }
+
+    #[test]
+    fn the_cli_runs_one_turn_and_streams_json() {
+        assert_eq!(
+            &CLI_ARGS[..4],
+            [
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--stream-partial-output"
+            ]
+        );
+        assert!(CLI_ARGS.contains(&"--trust"));
+        assert!(CLI_ARGS.contains(&"--single-turn"));
+        assert!(!CLI_ARGS.contains(&"--mode"));
+        assert!(!CLI_ARGS.contains(&"--force"));
+        assert!(
+            cli_failure(Some(1), "error: unknown option '--single-turn'")
+                .contains("cursor-agent update")
         );
     }
 }

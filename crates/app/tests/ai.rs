@@ -13868,6 +13868,44 @@ fn a_saved_cursor_choice_is_sent_even_before_the_model_list_arrives(cx: &mut Tes
     );
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn cursor_replies_show_while_written_and_end_at_the_result_line(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let delta = |text: &str| {
+        json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]},
+               "session_id": "q7xk2mvp", "timestamp_ms": 1})
+    };
+    let result = json!({"type": "result", "subtype": "success", "result": "吾輩は猫である。", "session_id": "q7xk2mvp"});
+    let script = format!(
+        "#!/bin/sh\ncat > /dev/null\necho '{}'\nsleep 1\necho '{}'\necho '{}'\nsleep 60\n",
+        delta("吾輩は"),
+        delta("猫である。"),
+        result
+    );
+    let program = dir.path().join("cursor-agent");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", format!("{}:{path}", dir.path().display()));
+    let (_world, window, pane) = cursor_chat(cx, Store::open_in_memory().unwrap());
+    let started = std::time::Instant::now();
+    say(cx, window, &pane, "吾輩は猫である");
+    wait(cx, "書いている途中の返事", |s| {
+        s.streaming.as_deref() == Some("吾輩は")
+    });
+    wait(cx, "返事", |s| !s.busy);
+    assert!(started.elapsed() < Duration::from_secs(30));
+    assert_eq!(
+        read(cx, |s| s.items.last().cloned()),
+        Some(Item::Assistant("吾輩は猫である。".into()))
+    );
+    assert!(shell_texts(cx)
+        .iter()
+        .any(|l| l.contains("cursor-agent -p --output-format stream-json")));
+}
+
 #[gpui_kit::test]
 fn a_found_local_server_is_picked_from_its_chip_and_searched_again(cx: &mut TestAppContext) {
     let world = start(cx);
