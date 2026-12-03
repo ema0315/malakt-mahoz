@@ -13013,6 +13013,8 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
         "q7xk2mvp が「浮いた時ばかり」のコメントに答えました"
     );
     assert_eq!(notes[0].excerpt, "えて煮て食うという話であるし。");
+    assert_eq!(notes[0].task_id.as_deref(), Some(task.as_str()));
+    assert!(!notes[0].is_unread());
     assert!(read(cx, |s| s
         .parallel
         .iter()

@@ -5180,6 +5180,21 @@ impl MainView {
     fn read_shown_task_notices(&mut self, cx: &mut Context<Self>) {
         let shown = self.detail.as_ref().map(|d| d.task.id.clone());
         if shown == self.notices_read_for {
+            let answered = shown.filter(|id| {
+                self.notices.iter().any(|n| {
+                    n.is_unread()
+                        && n.kind == malakt_core::notice::NoticeKind::BotCheckIn
+                        && n.task_id.as_ref() == Some(id)
+                })
+            });
+            if let Some(id) = answered {
+                if let Err(error) =
+                    crate::db::mark_read(&self.db, cx, |s| s.mark_task_bot_notices_read(&id))
+                {
+                    self.error =
+                        Some(format!("タスクの通知を既読にできませんでした: {error}").into());
+                }
+            }
             return;
         }
         self.notices_read_for = shown.clone();

@@ -11143,6 +11143,7 @@ impl MainView {
                     let status = n
                         .task_id
                         .as_ref()
+                        .filter(|_| n.kind != malakt_core::notice::NoticeKind::BotCheckIn)
                         .and_then(|t| self.notice_tasks.get(t).copied());
                     let check = div().w_6().flex_none().when_some(status, |d, status| {
                         let id = id.clone();

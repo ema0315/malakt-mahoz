@@ -4571,9 +4571,14 @@ impl Session {
             After::Comment(_) => format!("comment:{chat}"),
         };
         let result = self.db.update(cx, |db, cx| {
-            let made = db
-                .store
-                .add_bot_check_in_notice(&text, &excerpt, &chat, &dedupe);
+            let made = match after {
+                After::Comment(call) => db
+                    .store
+                    .add_bot_comment_notice(&text, &excerpt, &chat, &dedupe, &call.task),
+                _ => db
+                    .store
+                    .add_bot_check_in_notice(&text, &excerpt, &chat, &dedupe),
+            };
             cx.notify();
             made
         });
