@@ -1204,6 +1204,8 @@ fn one_line(text: &str) -> String {
 
 const COMMENT_FACE: Pixels = px(24.);
 const COMMENT_BUBBLE: Pixels = px(14.);
+const COMMENT_LANE_BASIS: Pixels = px(360.);
+const COMMENT_LANE_ROOM: f32 = 0.25;
 
 pub(crate) fn avatar(name: &str, cx: &App) -> Div {
     let theme = cx.theme();
@@ -5439,10 +5441,21 @@ impl MainView {
                 .tooltip(tip)
         };
         let actions = row()
-            .flex_none()
+            .id(("comment-tools", ix))
+            .absolute()
+            .top(px(-14.))
+            .when(mine, |d| d.left_0())
+            .when(!mine, |d| d.right_0())
+            .p_0p5()
             .gap_0p5()
             .items_center()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .shadow_sm()
             .opacity(0.)
+            .hover(|s| s.opacity(1.))
             .group_hover(group.clone(), |s| s.opacity(1.))
             .child(feel::gloss(
                 tool(("comment-link", ix).into(), "link", "リンク").on_click(cx.listener(
@@ -5571,13 +5584,24 @@ impl MainView {
             .when(!grouped, |d| d.child(meta))
             .child(
                 row()
-                    .max_w(relative(0.85))
-                    .when(editing, |d| d.w_full())
-                    .gap_1()
-                    .items_start()
+                    .w_full()
                     .when(mine, |d| d.flex_row_reverse())
-                    .child(bubble)
-                    .when(!editing, |d| d.child(actions)),
+                    .child(
+                        row()
+                            .id(("comment-lane", ix))
+                            .relative()
+                            .min_w_0()
+                            .flex_basis(COMMENT_LANE_BASIS)
+                            .flex_grow(if editing { 1. } else { 1. - COMMENT_LANE_ROOM })
+                            .items_start()
+                            .when(mine, |d| d.justify_end())
+                            .child(bubble)
+                            .when(!editing, |d| d.child(actions))
+                            .test_support(),
+                    )
+                    .when(!editing, |d| {
+                        d.child(div().flex_basis(px(0.)).flex_grow(COMMENT_LANE_ROOM))
+                    }),
             );
         row()
             .group(group)

@@ -13684,6 +13684,93 @@ every_task_place!(
     shows_comments_as_chat_bubbles_here
 );
 
+fn widens_long_comment_bubbles_to_the_lane_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let long = "吾輩は猫である。".repeat(40);
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let me = s.create_person("q7xk2mvp", true)?.id;
+                let other = s.create_person("zcqb7stw", false)?.id;
+                let task = s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "吾輩は猫である".into(),
+                        ..Default::default()
+                    },
+                )?;
+                s.add_comment(&task.id, Some(&other), &long)?;
+                s.add_comment(&task.id, Some(&other), "名前はまだ無い")?;
+                s.add_comment(&task.id, Some(&me), &long)?;
+                s.add_comment(&task.id, Some(&me), "どこで生れたか")?;
+                Ok(task)
+            })
+            .unwrap()
+        })
+    });
+    open_detail_here(cx, &here, &task.id);
+    reveal_composer_here(cx, &here);
+    let scale = malakt_mahoz::UI_SCALE;
+    let basis = 360. * scale;
+    let mut saids = Vec::new();
+    for width in [None, Some(malakt_mahoz::state::PANEL_MIN)] {
+        if let Some(width) = width {
+            cx.update(|cx| here.view.update(cx, |v, cx| v.set_panel_width(width, cx)));
+            gpui_kit::VisualTestContext::from_window(here.window, cx)
+                .simulate_resize(win(1100., 900.));
+            cx.run_until_parked();
+        }
+        let pane = here.pane;
+        let bounds = cx
+            .update_window(here.window, move |_, window, _| {
+                let window = match pane {
+                    Some(pane) => window.within(("pane", pane as usize)),
+                    None => window.within("main-view"),
+                };
+                [0usize, 1, 2, 3].map(|ix| {
+                    (
+                        window.find(("comment", ix)).bounds(),
+                        window.find(("comment-bubble", ix)).bounds(),
+                    )
+                })
+            })
+            .unwrap();
+        for (ix, (row, bubble)) in bounds.into_iter().enumerate() {
+            let said = f32::from(row.size.width) - 32. * scale;
+            saids.push(said);
+            let lane = if said <= basis {
+                said
+            } else {
+                basis + (said - basis) * 0.75
+            };
+            let width = f32::from(bubble.size.width);
+            if ix % 2 == 0 {
+                assert!(
+                    width > lane - 24. && width <= lane + 2.,
+                    "{spot:?} {ix} {said} {lane} {width}"
+                );
+            } else {
+                assert!(width < lane / 2., "{spot:?} {ix} {lane} {width}");
+            }
+            if ix < 2 {
+                assert!(bubble.left() < row.center().x, "{spot:?} {ix}");
+            } else {
+                assert!(bubble.right() > row.center().x, "{spot:?} {ix}");
+            }
+        }
+    }
+    assert!(
+        saids.iter().any(|s| *s <= basis) && saids.iter().any(|s| *s > basis),
+        "{spot:?} {saids:?}"
+    );
+}
+every_task_place!(
+    every_task_place_widens_long_comment_bubbles_to_the_lane,
+    widens_long_comment_bubbles_to_the_lane_here
+);
+
 fn compose_bounds_here(
     cx: &mut TestAppContext,
     here: &TaskHere,
