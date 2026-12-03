@@ -1303,6 +1303,50 @@ fn a_click_on_the_url_bar_selects_the_whole_url(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_empty_url_bar_takes_what_is_typed(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, _view) = open(cx);
+    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let tab = open_page(cx, window, browser::BLANK);
+    assert_eq!(bar(cx, window), "");
+    ui(cx, window, |window, cx| window.input("q7xk2mvp", cx));
+    assert_eq!(bar(cx, window), "q7xk2mvp");
+    ui(cx, window, |window, cx| {
+        window.press("backspace", cx);
+        window.press("backspace", cx);
+    });
+    assert_eq!(bar(cx, window), "q7xk2m");
+    ui(cx, window, |window, cx| window.input(".example", cx));
+    assert_eq!(bar(cx, window), "q7xk2m.example");
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    assert!(world
+        .fake(tab)
+        .calls
+        .borrow()
+        .contains(&"load https://q7xk2m.example".to_owned()));
+}
+
+#[gpui_kit::test]
+fn a_click_on_an_empty_url_bar_takes_the_keys_from_the_page(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, _view) = open(cx);
+    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let tab = open_page(cx, window, browser::BLANK);
+    let fake = world.fake(tab);
+    let before = fake.calls.borrow().len();
+    ui(cx, window, |window, cx| window.click("browser-url", cx));
+    assert_eq!(fake.calls.borrow()[before..], ["focus_parent".to_owned()]);
+    ui(cx, window, |window, cx| {
+        window.input("q7xk2mvp.example", cx);
+        window.press("enter", cx);
+    });
+    assert!(fake
+        .calls
+        .borrow()
+        .contains(&"load https://q7xk2mvp.example".to_owned()));
+}
+
+#[gpui_kit::test]
 fn ctrl_f_finds_in_the_page(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, _view) = open(cx);
