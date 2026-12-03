@@ -14687,6 +14687,7 @@ fn a_parallel_chat_whose_chat_was_deleted_opens_from_its_row(cx: &mut TestAppCon
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
 }
 
+#[cfg(unix)]
 fn sh_terminals(cx: &mut TestAppContext) {
     let sh = malakt_term::Profile {
         id: "sh".into(),
@@ -14700,6 +14701,7 @@ fn sh_terminals(cx: &mut TestAppContext) {
     });
 }
 
+#[cfg(unix)]
 fn wait_ticking(cx: &mut TestAppContext, what: &str, f: impl Fn(&Session) -> bool) {
     for _ in 0..3000 {
         cx.run_until_parked();
@@ -14712,6 +14714,7 @@ fn wait_ticking(cx: &mut TestAppContext, what: &str, f: impl Fn(&Session) -> boo
     panic!("輩は猫である名前はまだ無: {what}");
 }
 
+#[cfg(unix)]
 fn terminal_tabs(cx: &mut TestAppContext) -> Vec<(u64, String, bool, bool)> {
     cx.update(|cx| {
         malakt_mahoz::term::shared(cx)
@@ -14723,6 +14726,7 @@ fn terminal_tabs(cx: &mut TestAppContext) -> Vec<(u64, String, bool, bool)> {
     })
 }
 
+#[cfg(unix)]
 fn terminal_text(cx: &mut TestAppContext, id: u64) -> String {
     cx.update(|cx| {
         malakt_mahoz::term::shared(cx)
@@ -14733,6 +14737,7 @@ fn terminal_text(cx: &mut TestAppContext, id: u64) -> String {
     })
 }
 
+#[cfg(unix)]
 fn wait_terminal(cx: &mut TestAppContext, id: u64, text: &str) {
     for _ in 0..1500 {
         cx.run_until_parked();
@@ -14747,6 +14752,7 @@ fn wait_terminal(cx: &mut TestAppContext, id: u64, text: &str) {
     );
 }
 
+#[cfg(unix)]
 fn tool_results(world: &World) -> Vec<(String, bool)> {
     let sent = world.sent();
     let body = &sent.last().expect("かしその当").2;
@@ -14765,6 +14771,7 @@ fn tool_results(world: &World) -> Vec<(String, bool)> {
         .collect()
 }
 
+#[cfg(unix)]
 #[gpui_kit::test]
 fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -14864,6 +14871,7 @@ fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &m
     assert!(terminal_tabs(cx).is_empty());
 }
 
+#[cfg(unix)]
 #[gpui_kit::test]
 fn a_terminal_the_user_opened_is_used_only_after_the_user_lends_it(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -14931,4 +14939,91 @@ fn a_terminal_the_user_opened_is_used_only_after_the_user_lends_it(cx: &mut Test
         )),
         "{message}"
     );
+}
+
+#[cfg(unix)]
+fn tool_row(cx: &mut TestAppContext, nth: usize) -> usize {
+    read(cx, |s| {
+        s.items
+            .iter()
+            .enumerate()
+            .filter(|(ix, item)| {
+                matches!(item, Item::Tool { .. })
+                    && !matches!(s.items.get(ix.wrapping_sub(1)), Some(Item::Tool { .. }))
+            })
+            .map(|(ix, _)| ix)
+            .nth(nth)
+            .expect("ツールの行がある")
+    })
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_row_of_an_opened_terminal_shows_the_terminal_it_opened(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    sh_terminals(cx);
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
+    for (call, name) in [("t1", "q7xk2mvp"), ("t2", "h3nd8wzr")] {
+        world.reply(tool_reply(
+            call,
+            "terminal",
+            json!({"action": "open", "name": name}),
+        ));
+        world.reply(text_reply("吾輩は猫である。"));
+        say(cx, window, &pane, "名前はまだ無い");
+        wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    }
+    let tabs = terminal_tabs(cx);
+    let (one, two) = (tabs[0].0, tabs[1].0);
+    let active =
+        |cx: &mut TestAppContext| cx.update(|cx| malakt_mahoz::term::shared(cx).read(cx).active);
+    for (row, tab) in [(1, two), (0, one), (1, two)] {
+        let at = tool_row(cx, row);
+        ui(cx, window, |window, cx| {
+            window.click(("ai-tools-shell", at), cx)
+        });
+        assert_eq!(active(cx), Some(tab));
+    }
+    assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn arrow_keys_and_enter_reach_a_program_that_reads_single_keys(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    sh_terminals(cx);
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
+    let script = world.files.path().join("q7xk2mvp.sh");
+    std::fs::write(
+        &script,
+        "stty raw -echo\nprintf 'ready-%s' q7xk\nk=$(dd bs=1 count=4 2>/dev/null | od -An -tx1 | tr -d '[:space:]')\nstty sane\necho \"got-$k-end\"\n",
+    )
+    .unwrap();
+
+    world.reply(tool_reply(
+        "t1",
+        "terminal",
+        json!({"action": "open", "command": format!("sh {}", script.display())}),
+    ));
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    let id = terminal_tabs(cx)[0].0;
+    wait_terminal(cx, id, "ready-q7xk");
+
+    world.reply(tool_reply(
+        "t2",
+        "terminal",
+        json!({"action": "send", "id": id, "keys": ["down", "enter"]}),
+    ));
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    wait_terminal(cx, id, "got-1b5b420d-end");
 }

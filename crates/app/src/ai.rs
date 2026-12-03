@@ -10635,11 +10635,22 @@ impl Session {
                     }
                     Err(ToolError::Failed(e)) => (ToolState::Failed(e.clone().into()), Err(e)),
                 };
+                let opened = match &output {
+                    Ok(output) if call.name == crate::term::bot::TOOL => {
+                        crate::term::bot::opened_summary(&call.args, output)
+                    }
+                    _ => None,
+                };
                 this.update(cx, |s, cx| {
-                    if let Some(Item::Tool { state: slot, .. }) =
-                        first_tool[offset].and_then(|ix| s.items.get_mut(ix))
+                    if let Some(Item::Tool {
+                        state: slot,
+                        summary,
+                    }) = first_tool[offset].and_then(|ix| s.items.get_mut(ix))
                     {
                         *slot = state;
+                        if let Some(opened) = opened {
+                            *summary = opened.into();
+                        }
                     }
                     if let Some(span) = first_tool[offset].and_then(|ix| s.tool_spans.get_mut(&ix))
                     {
