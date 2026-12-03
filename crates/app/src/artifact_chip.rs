@@ -1,11 +1,10 @@
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::text::{
     markdown_ast, InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode,
     MarkdownParseContext, MarkdownPlugin,
 };
-use gpui_kit::component::{ActiveTheme, WindowExt};
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
     div, px, App, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, Window,
 };
@@ -119,15 +118,10 @@ fn chip_menu(menu: PopupMenu, link: &str, id: &str) -> PopupMenu {
 }
 
 fn download(id: &str, window: &mut Window, cx: &mut App) {
-    let artifact = match crate::artifact_save::read(id, cx) {
-        Ok(artifact) => artifact,
-        Err(error) => return window.push_notification(Notification::error(error), cx),
-    };
-    crate::artifact_save::download(artifact, window, cx, |result, window, cx| {
-        let note = match result {
-            Ok(path) => Notification::success(crate::artifact_save::saved_note(&path)),
-            Err(error) => Notification::error(error),
-        };
-        window.push_notification(note, cx)
-    });
+    match crate::artifact_save::read(id, cx) {
+        Ok(artifact) => {
+            crate::artifact_save::download(artifact, window, cx, crate::artifact_save::tell)
+        }
+        Err(error) => crate::artifact_save::tell(Err(error), window, cx),
+    }
 }
