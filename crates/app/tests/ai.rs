@@ -1618,6 +1618,7 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         .any(|(k, v)| k == "x-opencode-session" && !v.is_empty()));
     assert_eq!(body["model"], "glm-5.3");
     assert_eq!(body["reasoning_effort"], "high");
+    assert_eq!(body["stream"], true);
     assert_eq!(
         read(cx, |s| s.items.last().cloned()),
         Some(Item::Assistant("恐ろ".into()))
@@ -3565,6 +3566,7 @@ fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext)
     assert_eq!(url, "https://llm.ij8nrifm.example/v1/chat/completions");
     assert!(headers.iter().all(|(k, _)| k != "authorization"));
     assert_eq!(body["model"], "relay-large");
+    assert_eq!(body["stream"], true);
 
     let saved = cx.update(|cx| db::shared(cx).read(cx).store.setting("ai.custom").unwrap());
     assert_eq!(
