@@ -835,6 +835,26 @@ pub fn cli_model(selection: &Selection) -> String {
     slug
 }
 
+pub const CLI_PROGRAMS: [&str; 2] = ["cursor-agent", "agent"];
+
+pub fn cli_program(installed: impl Fn(&str) -> bool) -> &'static str {
+    CLI_PROGRAMS
+        .into_iter()
+        .find(|program| installed(program))
+        .unwrap_or(CLI_PROGRAMS[0])
+}
+
+pub fn cli_result(stdout: &str) -> Option<Value> {
+    stdout.lines().rev().find_map(|line| {
+        let line = line.trim().trim_start_matches('\u{feff}');
+        let value: Value = serde_json::from_str(line).ok()?;
+        value
+            .get("result")
+            .is_some_and(Value::is_string)
+            .then_some(value)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -983,5 +1003,31 @@ mod tests {
             cli_model(&api_selection(plain, &chosen(plain, None), &[])),
             "b5tc"
         );
+    }
+
+    #[test]
+    fn the_cursor_cli_is_started_as_cursor_agent_before_agent() {
+        assert_eq!(cli_program(|_| true), "cursor-agent");
+        assert_eq!(cli_program(|p| p == "agent"), "agent");
+        assert_eq!(cli_program(|p| p == "cursor-agent"), "cursor-agent");
+        assert_eq!(cli_program(|_| false), "cursor-agent");
+    }
+
+    #[test]
+    fn the_result_line_is_found_among_other_lines() {
+        let line =
+            json!({"type": "result", "result": "吾輩は猫である。", "session_id": "q7xk2mvp"});
+        let only = cli_result(&format!("{line}\n")).unwrap();
+        assert_eq!(only["result"], "吾輩は猫である。");
+        let with_bom = cli_result(&format!("\u{feff}{line}\r\n")).unwrap();
+        assert_eq!(with_bom["session_id"], "q7xk2mvp");
+        let noisy = cli_result(&format!("y9fz3wqd\n{line}\nk3vn8rtc\n\n")).unwrap();
+        assert_eq!(noisy["result"], "吾輩は猫である。");
+        let stream = format!(
+            "{}\n{line}\n",
+            json!({"type": "assistant", "message": {"content": "名前は"}})
+        );
+        assert_eq!(cli_result(&stream).unwrap()["type"], "result");
+        assert_eq!(cli_result("吾輩は猫である。\n"), None);
     }
 }

@@ -485,13 +485,30 @@ fn program_path(program: &str, path: Option<&std::ffi::OsStr>) -> PathBuf {
     let dirs: Vec<PathBuf> = path
         .map(|path| std::env::split_paths(path).collect())
         .unwrap_or_default();
-    let exts: Vec<String> = std::env::var("PATHEXT")
+    find_program(program, &dirs, &path_exts(), |path| path.is_file())
+        .unwrap_or_else(|| program.into())
+}
+
+fn path_exts() -> Vec<String> {
+    std::env::var("PATHEXT")
         .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into())
         .split(';')
         .filter(|ext| !ext.is_empty())
         .map(str::to_owned)
-        .collect();
-    find_program(program, &dirs, &exts, |path| path.is_file()).unwrap_or_else(|| program.into())
+        .collect()
+}
+
+pub fn installed(program: &str) -> bool {
+    let Some(path) = malakt_term::env_path::fresh().or_else(|| std::env::var_os("PATH")) else {
+        return false;
+    };
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    let exts = if cfg!(windows) {
+        path_exts()
+    } else {
+        vec![String::new()]
+    };
+    find_program(program, &dirs, &exts, |path| path.is_file()).is_some()
 }
 
 fn add_args(command: &mut Command, spec: &Spec) {
@@ -878,6 +895,13 @@ mod tests {
         );
         assert_eq!(found("gh", &[]), None);
         assert_eq!(found("./gh", &["a/gh.EXE"]), None);
+    }
+
+    #[test]
+    fn an_installed_program_is_found_on_the_path() {
+        let probe = if cfg!(windows) { "cmd" } else { "sh" };
+        assert!(installed(probe));
+        assert!(!installed("q7xk2mvp-y9fz3wqd"));
     }
     use std::sync::mpsc;
     use std::time::{Duration, Instant};

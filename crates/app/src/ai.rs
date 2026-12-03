@@ -10815,11 +10815,15 @@ impl Session {
             let model = this
                 .update(cx, |s, _| s.cursor_cli_model(model))
                 .map_err(gone)?;
-            let output = Self::run_command(this, cursor_spec(&model, key, prompt)?, cx)
+            let program = cx
+                .background_executor()
+                .spawn(async { malakt_ai::cursor::cli_program(shell::installed) })
+                .await;
+            let output = Self::run_command(this, cursor_spec(program, &model, key, prompt)?, cx)
                 .await
                 .map_err(|e| {
                     if e.kind() == std::io::ErrorKind::NotFound {
-                        "Cursor の CLI（agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください".to_owned()
+                        "Cursor の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください".to_owned()
                     } else {
                         format!("Cursor の CLI を起動できませんでした: {e}")
                     }
@@ -10831,9 +10835,12 @@ impl Session {
                     clip_tail(output.all.trim(), 2000)
                 ));
             }
-            let line = output.stdout.lines().rev().find(|l| !l.trim().is_empty());
-            let value: Value = serde_json::from_str(line.unwrap_or_default())
-                .map_err(|e| format!("Cursor の CLI の出力が JSON として読めません: {e}"))?;
+            let Some(value) = malakt_ai::cursor::cli_result(&output.stdout) else {
+                return Err(format!(
+                    "Cursor の CLI の出力に返事がありません。\n{}",
+                    clip_tail(output.all.trim(), 2000)
+                ));
+            };
             return wire::parse(Wire::Cursor, &value).map(|reply| (Wire::Cursor, reply));
         }
 
@@ -12085,7 +12092,7 @@ fn fetch_catalog(config: &AiConfig, url: &str) -> Result<Vec<CatalogModel>, Stri
     provider::parse_catalog(&value)
 }
 
-fn cursor_spec(model: &str, key: &str, prompt: String) -> Result<Spec, String> {
+fn cursor_spec(program: &str, model: &str, key: &str, prompt: String) -> Result<Spec, String> {
     let dir = std::env::temp_dir().join("malakt-mahoz-cursor");
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("{} を作れませんでした: {e}", dir.display()))?;
@@ -12096,11 +12103,11 @@ fn cursor_spec(model: &str, key: &str, prompt: String) -> Result<Spec, String> {
         args.extend(["--model".to_owned(), model.to_owned()]);
     }
     let display = format!(
-        "agent {} （会話 {} 文字）",
+        "{program} {} （会話 {} 文字）",
         args.join(" "),
         prompt.chars().count()
     );
-    let mut spec = Spec::direct("agent", args);
+    let mut spec = Spec::direct(program, args);
     spec.display = display;
     spec.stdin = Some(prompt);
     spec.env = vec![("CURSOR_API_KEY".into(), key.to_owned())];
@@ -12259,8 +12266,9 @@ mod tests {
 
     #[test]
     fn cursor_runs_in_ask_mode_and_hides_the_prompt_and_key() {
-        let spec = cursor_spec("gpt-x", "secret-key", "の当時は".into()).unwrap();
-        assert_eq!(spec.program, "agent");
+        let spec = cursor_spec("cursor-agent", "gpt-x", "secret-key", "の当時は".into()).unwrap();
+        assert_eq!(spec.program, "cursor-agent");
+        assert!(spec.display.starts_with("cursor-agent -p "));
         assert_eq!(
             spec.args,
             [
@@ -12281,14 +12289,14 @@ mod tests {
             .env
             .contains(&("CURSOR_API_KEY".into(), "secret-key".into())));
         assert!(spec.cwd.unwrap().ends_with("malakt-mahoz-cursor"));
-        let spec = cursor_spec("", "k", "p".into()).unwrap();
+        let spec = cursor_spec("agent", "", "k", "p".into()).unwrap();
         assert!(!spec.args.contains(&"--model".to_owned()));
     }
 
     #[test]
     fn a_long_conversation_goes_to_cursor_through_stdin() {
         let prompt = "q7xk2mvp吾輩は猫である。".repeat(20_000);
-        let spec = cursor_spec("y9fz3wqd", "k3vn8rtc", prompt.clone()).unwrap();
+        let spec = cursor_spec("cursor-agent", "y9fz3wqd", "k3vn8rtc", prompt.clone()).unwrap();
         let args: usize = spec.args.iter().map(String::len).sum();
         assert!(args < 200, "{args}");
         assert_eq!(spec.stdin.as_deref(), Some(prompt.as_str()));
@@ -12308,7 +12316,7 @@ mod tests {
         let program = dir.path().join("agent");
         std::fs::write(&program, "#!/bin/sh\nwc -c\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let mut spec = cursor_spec("y9fz3wqd", "q7xk2mvp", prompt.clone()).unwrap();
+        let mut spec = cursor_spec("cursor-agent", "y9fz3wqd", "q7xk2mvp", prompt.clone()).unwrap();
         spec.program = program.display().to_string();
         let (tx, rx) = std::sync::mpsc::channel();
         super::shell::spawn(&spec, move |event| {
