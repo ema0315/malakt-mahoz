@@ -5639,6 +5639,7 @@ impl MainView {
                                     .when(editing, |d| d.w_full())
                                     .child(
                                         bubble
+                                            .max_w_full()
                                             .when(mine, |d| d.self_end())
                                             .when(!mine, |d| d.self_start()),
                                     )
