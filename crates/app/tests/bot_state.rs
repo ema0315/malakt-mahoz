@@ -5682,3 +5682,121 @@ fn continuing_the_cli_keeps_the_terminal_pane_of_the_same_window(cx: &mut TestAp
     assert!(!found_here(cx, &here, "term-screen"));
     cx.update(|cx| malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.close_all(cx)));
 }
+
+fn fits_long_links_in_every_bubble_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let body = (0..1)
+        .map(|n| format!("吾輩は猫である。名前はまだ無い。q7xk{n}（https://q7xk2mvp.example/zcqb7stw/b8w3nz5r?k3vn8rtc=y9fz3wqd&q7xk2mvp=zcqb7stw{n}）どこで生れたかとんと見当がつかぬ。\n\n- zcqb{n}: https://q7xk2mvp.example/zcqb7stw/b8w3nz5r/k3vn8rtc?y9fz3wqd={n} 吾輩はここで始めて"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let window = here.window;
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    let session = cx.update(|cx| here.chat.read(cx).session().clone());
+    let run = malakt_core::AgentRun {
+        cli: "claude".into(),
+        id: "q7xk2mvp".into(),
+        shell: "sh".into(),
+        dir: std::env::temp_dir().to_string_lossy().into_owned(),
+        inner: None,
+    };
+    let at = cx.update(|cx| session.read(cx).items.len());
+    cx.update(|cx| {
+        session.update(cx, |s, cx| {
+            s.agent_program = Some("claude".into());
+            s.items.push(Item::User(body.clone().into()));
+            s.items.push(Item::Assistant(body.clone().into()));
+            s.items.push(Item::AgentTalk {
+                run: run.clone(),
+                prompt: "名前はまだ無い".into(),
+                reply: body.clone().into(),
+            });
+            s.streaming = Some(body.clone());
+            cx.emit(ai::TextChanged);
+            cx.notify();
+        })
+    });
+    let frame = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(33));
+        cx.run_until_parked();
+        cx.simulate_window_frame(window);
+    };
+    let check = |cx: &mut TestAppContext, width: f32, ids: Vec<gpui_kit::ElementId>| {
+        gpui_kit::VisualTestContext::from_window(window, cx)
+            .simulate_resize(gpui_kit::size(px(width), px(3000.)));
+        let mut seen: std::collections::HashMap<String, gpui_kit::Bounds<gpui_kit::Pixels>> =
+            Default::default();
+        for _ in 0..20 {
+            frame(cx);
+            cx.update_window(window, |_, window, _| {
+                for t in gpui_kit::base::test_support::texts(window) {
+                    seen.insert(format!("{:?}{}", t.path(), t.text()), t.bounds());
+                }
+            })
+            .unwrap();
+        }
+        let painted: Vec<_> = seen.values().copied().collect();
+        cx.update_window(window, |_, window, _| {
+            let view = window.viewport_size().width;
+            for id in ids {
+                let Some(bubble) = window.try_find(id.clone()).map(|b| b.bounds()) else {
+                    panic!("{spot:?} {width} {id:?}: 吾輩は猫である");
+                };
+                assert!(
+                    bubble.right() <= view + px(1.),
+                    "{spot:?} {width} {id:?} {bubble:?} {view:?}"
+                );
+                let inside: Vec<_> = painted
+                    .iter()
+                    .filter(|t| t.top() >= bubble.top() && t.bottom() <= bubble.bottom() + px(40.))
+                    .collect();
+                assert!(
+                    !inside.is_empty(),
+                    "{spot:?} {width} {id:?} {bubble:?} {painted:?}"
+                );
+                for t in &inside {
+                    assert!(
+                        t.left() + px(1.) >= bubble.left() && t.right() <= bubble.right() + px(1.),
+                        "{spot:?} {width} {id:?} {bubble:?} {t:?}"
+                    );
+                }
+                let last = inside.iter().map(|t| t.bottom()).max().unwrap();
+                assert!(
+                    bubble.bottom() - last < px(40.),
+                    "{spot:?} {width} {id:?} {bubble:?} {last:?}"
+                );
+            }
+        })
+        .unwrap();
+    };
+    let ids = || -> Vec<gpui_kit::ElementId> {
+        vec![
+            ("ai-user", at).into(),
+            ("ai-assistant", at + 1).into(),
+            "ai-streaming".into(),
+            ("ai-talk-reply", at + 2).into(),
+        ]
+    };
+    check(cx, 420., ids());
+    let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+    let center = {
+        let mut c = None;
+        cx.update_window(window, |_, window, _| {
+            c = Some(window.find(("ai-talk", at + 2)).bounds().center())
+        })
+        .unwrap();
+        c.unwrap()
+    };
+    v.simulate_click(center, gpui_kit::Modifiers::default());
+    v.run_until_parked();
+    check(cx, 420., vec![("ai-talk-got", at + 2).into()]);
+}
+
+every_place!(
+    every_place_fits_long_links_in_every_bubble,
+    fits_long_links_in_every_bubble_here
+);
