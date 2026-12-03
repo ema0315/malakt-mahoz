@@ -3278,6 +3278,7 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
         terms(cx, |t| t.active_page().map(|p| p.url.clone())),
         Some(url)
     );
+    cx.update(|cx| assert!(view.read(cx).editing.is_none()));
 }
 
 fn artifact_now(cx: &mut TestAppContext, id: &str) -> Option<malakt_core::artifact::Artifact> {

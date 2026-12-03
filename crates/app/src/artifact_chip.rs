@@ -92,7 +92,10 @@ impl MarkdownPlugin for ArtifactChip {
                 })
                 .on_click({
                     let link = link.clone();
-                    move |_, window, cx| crate::browser::open(&link, window, cx)
+                    move |_, window, cx| {
+                        cx.stop_propagation();
+                        crate::browser::open(&link, window, cx)
+                    }
                 })
                 .test_support()
                 .right_menu({
