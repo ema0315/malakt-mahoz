@@ -171,6 +171,20 @@ pub fn summary(args: &Value) -> String {
     }
 }
 
+pub fn opened_summary(args: &Value, output: &str) -> Option<String> {
+    if action(args) != "open" {
+        return None;
+    }
+    let id = serde_json::from_str::<Value>(output)
+        .ok()?
+        .get("id")?
+        .as_u64()?;
+    Some(match text_arg(args, "command").or(text_arg(args, "name")) {
+        Some(what) => format!("ターミナル {id} を開く: {what}"),
+        None => format!("ターミナル {id} を開く"),
+    })
+}
+
 pub fn summary_tab(summary: &str) -> Option<Option<u64>> {
     let rest = summary.strip_prefix("ターミナル")?;
     Some(
@@ -447,7 +461,7 @@ pub async fn run(args: &Value, bot: &str, cx: &mut AsyncApp) -> Result<String, S
 
 #[cfg(test)]
 mod tests {
-    use super::{needs_confirmation, parse_key, summary, summary_tab, ticks};
+    use super::{needs_confirmation, opened_summary, parse_key, summary, summary_tab, ticks};
     use serde_json::json;
 
     #[test]
@@ -476,6 +490,14 @@ mod tests {
             Some(Some(12))
         );
         assert_eq!(summary_tab("コマンドを実行: ls"), None);
+        let args = json!({"action": "open", "command": "q7xk2mvp"});
+        let done = opened_summary(&args, &json!({"id": 4, "screen": ""}).to_string()).unwrap();
+        assert_eq!(done, "ターミナル 4 を開く: q7xk2mvp");
+        assert_eq!(summary_tab(&done), Some(Some(4)));
+        assert_eq!(
+            opened_summary(&json!({"action": "read", "id": 4}), "{\"id\":4}"),
+            None
+        );
     }
 
     #[test]

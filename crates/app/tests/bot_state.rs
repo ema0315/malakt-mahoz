@@ -5370,6 +5370,7 @@ every_place!(
     shows_the_url_over_links_of_replies_here
 );
 
+#[cfg(unix)]
 fn until_here(cx: &mut TestAppContext, here: &Here, what: &str, f: impl Fn(&Session) -> bool) {
     let on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());
@@ -5385,6 +5386,7 @@ fn until_here(cx: &mut TestAppContext, here: &Here, what: &str, f: impl Fn(&Sess
     panic!("輩は猫である名前はまだ無: {what}");
 }
 
+#[cfg(unix)]
 fn bot_terminals(cx: &mut TestAppContext) -> Vec<(u64, String)> {
     cx.update(|cx| {
         malakt_mahoz::term::shared(cx)
@@ -5397,6 +5399,7 @@ fn bot_terminals(cx: &mut TestAppContext) -> Vec<(u64, String)> {
     })
 }
 
+#[cfg(unix)]
 fn wait_terminal(cx: &mut TestAppContext, id: u64, text: &str) {
     let shown = |cx: &mut TestAppContext| {
         cx.update(|cx| {
@@ -5417,6 +5420,7 @@ fn wait_terminal(cx: &mut TestAppContext, id: u64, text: &str) {
     panic!("輩は猫である名前はまだ無: {text}\n{}", shown(cx));
 }
 
+#[cfg(unix)]
 fn drives_several_terminals_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let sh = malakt_term::Profile {
@@ -5510,6 +5514,7 @@ fn drives_several_terminals_here(cx: &mut TestAppContext, spot: Spot) {
         "{spot:?}: {second}"
     );
 }
+#[cfg(unix)]
 every_place!(
     every_place_drives_several_terminals_here,
     drives_several_terminals_here
