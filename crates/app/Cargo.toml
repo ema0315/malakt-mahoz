@@ -54,7 +54,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
 webkit2gtk = "3"
-x11rb = "0.13"
+x11rb = { version = "0.13", features = ["shape"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

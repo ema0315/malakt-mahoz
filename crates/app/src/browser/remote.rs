@@ -163,6 +163,9 @@ impl Engine for RemoteEngine {
     fn place(&self, _bounds: Bounds<Pixels>) -> Result<(), String> {
         Ok(())
     }
+    fn round(&self, _corners: Corners<Pixels>) -> Result<(), String> {
+        Ok(())
+    }
     fn show(&self, _visible: bool) -> Result<(), String> {
         Ok(())
     }

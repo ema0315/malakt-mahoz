@@ -1065,6 +1065,12 @@ fn clip_chars(text: &str, max: usize) -> String {
     }
 }
 
+pub const UNSENT_EMPTY: &str = "未入力";
+pub const UNSENT_LOCKED: &str = "ロック中";
+pub const UNSENT_LOADING: &str = "ファイルの読み込み中";
+pub const UNSENT_NO_KEY: &str = "API キーなし";
+pub const UNSENT_KEY_FAILED: &str = "API キーの読み込みエラー";
+
 pub const CHAT_WIDTH: f32 = 440.;
 pub const SHELL_WIDTH: f32 = 360.;
 pub const CHAT_MIN_WIDTH: f32 = 320.;
@@ -9166,11 +9172,31 @@ impl Session {
         Ok((extra, refs))
     }
 
+    fn refuses(&self, text: &str, cx: &App) -> Option<&'static str> {
+        let locked = !self.db.read(cx).unlocked && !self.routine && self.ask_note.is_none();
+        if text.trim().is_empty() && self.files.is_empty() {
+            Some(UNSENT_EMPTY)
+        } else if locked {
+            Some(UNSENT_LOCKED)
+        } else if self.files_loading() {
+            Some(UNSENT_LOADING)
+        } else {
+            None
+        }
+    }
+
+    pub fn send_blocked(&self, text: &str, cx: &App) -> Option<&'static str> {
+        self.refuses(text, cx).or(match self.key {
+            KeyState::Missing if self.provider.needs_key() => Some(UNSENT_NO_KEY),
+            KeyState::Failed(_) => Some(UNSENT_KEY_FAILED),
+            _ => None,
+        })
+    }
+
     pub fn send(&mut self, text: &str, place: String, cx: &mut Context<Self>) -> bool {
         if self.is_mirror() {
             let text = text.trim();
-            let locked = !self.db.read(cx).unlocked && !self.routine && self.ask_note.is_none();
-            if (text.is_empty() && self.files.is_empty()) || locked || self.files_loading() {
+            if self.refuses(text, cx).is_some() {
                 return false;
             }
             return self.ask_owner(cx, || Cmd::Send {
@@ -9235,11 +9261,7 @@ impl Session {
         cx: &mut Context<Self>,
     ) -> bool {
         let text = text.trim().to_owned();
-        let locked = !self.db.read(cx).unlocked && !self.routine && self.ask_note.is_none();
-        if (text.is_empty() && self.files.is_empty()) || locked {
-            return false;
-        }
-        if self.files_loading() {
+        if self.refuses(&text, cx).is_some() {
             return false;
         }
         if self.busy && self.files.is_empty() && is_stop(&text) {

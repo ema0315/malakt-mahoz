@@ -13413,6 +13413,52 @@ every_task_place!(
     opens_the_newest_comment_from_the_table_here
 );
 
+fn keeps_its_content_inside_the_round_corners_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    use malakt_mahoz::theme::{self, Choice};
+    cx.update(|cx| theme::set_floating(true, cx).unwrap());
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let view = here.view.clone();
+    let task = cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                for _ in 0..40 {
+                    s.add_task_in(None, "q7xk2mvp")?;
+                }
+                s.add_task_in(None, "吾輩は猫である。")
+            })
+            .unwrap()
+        })
+    });
+    cx.run_until_parked();
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, here.window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        ui(cx, here.window, |_, _| {});
+        let leaks = cx
+            .update_window(here.window, |_, window, _| window.corner_leaks())
+            .unwrap();
+        assert!(leaks.is_empty(), "{spot:?} {leaks:?}");
+        open_detail_here(cx, &here, &task.id);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        ui(cx, here.window, |_, _| {});
+        let leaks = cx
+            .update_window(here.window, |_, window, _| window.corner_leaks())
+            .unwrap();
+        assert!(leaks.is_empty(), "{spot:?} {leaks:?}");
+        let view = here.view.clone();
+        cx.update(|cx| view.update(cx, |v, cx| v.close_panel(cx)));
+        cx.run_until_parked();
+    }
+}
+every_task_place!(
+    every_task_place_keeps_its_content_inside_the_round_corners,
+    keeps_its_content_inside_the_round_corners_here
+);
+
 fn open_detail_here(cx: &mut TestAppContext, here: &TaskHere, task: &str) {
     let view = here.view.clone();
     let id = task.to_owned();

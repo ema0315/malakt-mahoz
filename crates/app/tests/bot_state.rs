@@ -5800,3 +5800,137 @@ every_place!(
     every_place_fits_long_links_in_every_bubble,
     fits_long_links_in_every_bubble_here
 );
+
+fn retype_here(cx: &mut TestAppContext, here: &Here, text: &str) {
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let chat = here.chat.clone();
+    ui(cx, here.window, |window, cx| {
+        chat.update(cx, |pane, cx| pane.focus_input(window, cx));
+        window.press("secondary-a", cx);
+        window.press("backspace", cx);
+        if !text.is_empty() {
+            window.input(text, cx);
+        }
+    });
+}
+
+fn send_button_here(cx: &mut TestAppContext, here: &Here) -> (bool, Option<String>) {
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let mut out = (false, None);
+    ui(cx, here.window, |window, _| {
+        let found = match here.pane {
+            Some(pane) => window.within(("pane", pane as usize)).try_find("ai-send"),
+            None => window.try_find("ai-send"),
+        };
+        let send = found.expect("送信のボタン");
+        out = (
+            send.disabled() == Some(true),
+            send.description().map(str::to_owned),
+        );
+    });
+    out
+}
+
+fn refresh_key_here(cx: &mut TestAppContext, here: &Here, want: ai::KeyState) {
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| ai::shared(cx).update(cx, |s, cx| s.refresh_key(cx)));
+    for _ in 0..500 {
+        cx.run_until_parked();
+        on.run_until_parked();
+        if on.update(|cx| talk.read(cx).key == want) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("輩は猫である名前はまだ無: {want:?}");
+}
+
+fn greys_the_send_button_when_it_cannot_send_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let enabled = (false, Some("送信（Enter）".to_owned()));
+    assert_eq!(
+        send_button_here(cx, &here),
+        (true, Some(ai::UNSENT_EMPTY.to_owned())),
+        "{spot:?}"
+    );
+    retype_here(cx, &here, "   ");
+    assert_eq!(
+        send_button_here(cx, &here),
+        (true, Some(ai::UNSENT_EMPTY.to_owned())),
+        "{spot:?}"
+    );
+    retype_here(cx, &here, "吾輩は猫");
+    assert_eq!(send_button_here(cx, &here), enabled, "{spot:?}");
+
+    let provider = here
+        .cx(cx)
+        .update(|cx| here.chat.read(cx).session().read(cx).provider);
+    let key = world.config.keys.get(provider).unwrap().unwrap();
+    world.config.keys.delete(provider).unwrap();
+    refresh_key_here(cx, &here, ai::KeyState::Missing);
+    assert_eq!(
+        send_button_here(cx, &here),
+        (true, Some(ai::UNSENT_NO_KEY.to_owned())),
+        "{spot:?}"
+    );
+    click_here(cx, &here, "ai-send");
+    assert!(
+        here.cx(cx)
+            .update(|cx| here.chat.read(cx).session().read(cx).items.is_empty()),
+        "{spot:?}"
+    );
+
+    world.config.keys.set(provider, &key).unwrap();
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| ai::shared(cx).update(cx, |s, cx| s.refresh_key(cx)));
+    for _ in 0..500 {
+        cx.run_until_parked();
+        on.run_until_parked();
+        if on.update(|cx| matches!(talk.read(cx).key, ai::KeyState::Present { .. })) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(send_button_here(cx, &here), enabled, "{spot:?}");
+
+    on.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.busy = true;
+            cx.notify();
+        })
+    });
+    assert_eq!(send_button_here(cx, &here), enabled, "{spot:?}");
+    retype_here(cx, &here, "");
+    assert!(found_here(cx, &here, "ai-stop"), "{spot:?}");
+    assert!(!found_here(cx, &here, "ai-send"), "{spot:?}");
+    on.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.busy = false;
+            cx.notify();
+        })
+    });
+    assert_eq!(
+        send_button_here(cx, &here),
+        (true, Some(ai::UNSENT_EMPTY.to_owned())),
+        "{spot:?}"
+    );
+
+    world.say_back("名前はまだ無い");
+    retype_here(cx, &here, "吾輩は猫");
+    click_here(cx, &here, "ai-send");
+    wait_here(cx, &here, "名前はまだ");
+    assert_eq!(
+        send_button_here(cx, &here),
+        (true, Some(ai::UNSENT_EMPTY.to_owned())),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_greys_the_send_button_when_it_cannot_send,
+    greys_the_send_button_when_it_cannot_send_here
+);
