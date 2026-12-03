@@ -9757,32 +9757,30 @@ impl Session {
         let early = match &plan.run.session {
             Some(session) => {
                 let run = plan.agent_run(session);
-                this.update(cx, |s, cx| {
-                    s.items.push(Item::AgentTalk {
-                        run: run.clone(),
-                        prompt: plan.asked.clone().into(),
-                        reply: "".into(),
-                    });
-                    cx.notify();
-                })
-                .map_err(gone)?;
-                Some(run)
+                let at = this
+                    .update(cx, |s, cx| {
+                        s.items.push(Item::AgentTalk {
+                            run: run.clone(),
+                            prompt: plan.asked.clone().into(),
+                            reply: "".into(),
+                        });
+                        cx.notify();
+                        s.items.len() - 1
+                    })
+                    .map_err(gone)?;
+                Some((at, run))
             }
             None => None,
         };
         let answer = |text: String, cx: &mut AsyncApp| {
-            let Some(early) = &early else {
+            let Some((at, early)) = &early else {
                 return Ok(false);
             };
             this.update(cx, |s, cx| {
-                let talk = s.items.iter_mut().rev().find_map(|item| match item {
-                    Item::AgentTalk { run, reply, .. } if run == early && reply.is_empty() => {
-                        Some(reply)
+                if let Some(Item::AgentTalk { run, reply, .. }) = s.items.get_mut(*at) {
+                    if run == early {
+                        *reply = clip_tail(&text, MAX_TOOL_OUTPUT_CHARS).into();
                     }
-                    _ => None,
-                });
-                if let Some(reply) = talk {
-                    *reply = clip_tail(&text, MAX_TOOL_OUTPUT_CHARS).into();
                 }
                 cx.notify();
                 true
@@ -10094,6 +10092,7 @@ impl Session {
         .map_err(|_| dropped())?;
         let mut output = Output::default();
         let mut lines: Vec<(LineKind, String)> = Vec::new();
+        let mut count = 0usize;
         let mut watching = true;
         let cut = Arc::new(std::sync::atomic::AtomicBool::new(false));
         while let Ok(event) = rx.recv().await {
@@ -10136,19 +10135,21 @@ impl Session {
                     cx.notify();
                 })
                 .map_err(|_| dropped())?;
+            } else {
+                lines.push(line);
             }
-            lines.push(line);
+            count += 1;
             if watching {
-                watching = !seen(&output, cx) && lines.len() < AGENT_ID_LINES;
+                watching = !seen(&output, cx) && count < AGENT_ID_LINES;
             }
         }
         this.update(cx, |s, cx| {
             s.agent_handles.retain(|h| !h.is_done());
             if !live {
                 s.push_shell(LineKind::Command, &command);
-                for (kind, line) in &lines {
-                    s.push_shell(*kind, line);
-                }
+            }
+            for (kind, line) in &lines {
+                s.push_shell(*kind, line);
             }
             if output.code != Some(0) {
                 let text = match output.code {

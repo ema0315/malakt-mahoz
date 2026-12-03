@@ -3353,6 +3353,97 @@ every_place!(
     sends_a_waiting_follow_up_to_parallel_here
 );
 
+#[cfg(unix)]
+fn talks_while_an_agent_runs_here(cx: &mut TestAppContext, spot: Spot) {
+    use std::os::unix::fs::PermissionsExt;
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let (fake, gate) = (dir.path().join("agy"), dir.path().join("gate"));
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\ncat > /dev/null\n\
+             while [ ! -f '{gate}' ]; do sleep 0.05; done\n\
+             echo '{{\"event\":\"result\",\"result\":{{\"conversation_id\":\"q7xk2mvp\",\"status\":\"SUCCESS\",\"response\":\"ーニャー\"}}}}'\n",
+            gate = gate.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    let owner = match spot {
+        Spot::WindowPane | Spot::MainPane => cx.update(|cx| here.chat.read(cx).session().clone()),
+        _ => session(cx),
+    };
+    cx.update(|cx| owner.update(cx, |s, _| s.agent_program = Some(program.clone())));
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    let talking = |cx: &mut TestAppContext, f: &dyn Fn(&Session) -> bool| {
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            if on.update(|cx| f(talk.read(cx))) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    };
+    let answered = |text: &'static str| {
+        move |s: &Session| {
+            s.items
+                .iter()
+                .any(|i| matches!(i, Item::Assistant(t) if t.as_ref() == text))
+        }
+    };
+    let work = dir.path().to_string_lossy().into_owned();
+    world.reply(tool_reply(
+        "t1",
+        "run_agent",
+        json!({"agent": "agy", "prompt": "それは", "dir": work}),
+    ));
+    say_here(cx, &here, "agy で");
+    assert!(
+        talking(cx, &|s| s.pending.is_some()),
+        "{spot:?}: 頼む前の確認"
+    );
+    click_here(cx, &here, "ai-allow");
+    assert!(
+        talking(cx, &|s| s.agents_running()),
+        "{spot:?}: 当時は何という"
+    );
+
+    world.routes.lock().unwrap().push_back("CONTINUE".into());
+    world.say_back("当時は何と。");
+    say_here(cx, &here, "という人");
+    assert!(
+        talking(cx, &|s| answered("当時は何と。")(s)
+            && s.busy
+            && s.queued.is_empty()
+            && s.agents_running()),
+        "{spot:?}: 続きに bot 間中で一"
+    );
+
+    world.say_back("終わりました。");
+    std::fs::write(&gate, "").unwrap();
+    assert!(
+        talking(cx, &|s| !s.busy && answered("終わりました。")(s)),
+        "{spot:?}: 見たしかもあとで聞くと"
+    );
+    assert!(!on.update(|cx| talk.read(cx).agents_running()), "{spot:?}");
+    let last = world.sent.lock().unwrap().last().unwrap()["messages"].to_string();
+    assert!(
+        last.contains("Antigravity に頼んだ作業が終わりました。") && last.contains("ーニャー"),
+        "{spot:?}: {last}"
+    );
+    assert_eq!(world.sent_count(), 3, "{spot:?}: 頼む・続き・結果 の 3 回");
+}
+#[cfg(unix)]
+every_place!(
+    every_place_talks_while_an_agent_runs_here,
+    talks_while_an_agent_runs_here
+);
+
 fn attaches_a_pasted_comment_link_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let shared = session(cx);
