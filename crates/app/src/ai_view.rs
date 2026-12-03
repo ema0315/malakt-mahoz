@@ -2401,7 +2401,8 @@ impl AiPane {
             Some(page) => format!("{place}\n{page}"),
             None => place,
         };
-        let place = match term::bot::ai_note(cx) {
+        let runs = self.session.read(cx).agent_runs();
+        let place = match term::bot::ai_note(&runs, cx) {
             Some(terminals) => format!("{place}\n{terminals}"),
             None => place,
         };
