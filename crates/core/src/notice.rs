@@ -230,6 +230,29 @@ impl Store {
         Ok(made)
     }
 
+    pub fn add_bot_comment_notice(
+        &mut self,
+        text: &str,
+        excerpt: &str,
+        chat_id: &str,
+        dedupe: &str,
+        task_id: &str,
+    ) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        let made = insert_plain(&tx, NoticeKind::BotCheckIn, text, excerpt, dedupe, now_ms())?;
+        if made {
+            tx.execute(
+                "UPDATE notices SET chat_id = ?2, \
+                 task_id = (SELECT id FROM tasks WHERE id = ?3), \
+                 task_title = coalesce((SELECT title FROM tasks WHERE id = ?3), '') \
+                 WHERE dedupe = ?1",
+                params![dedupe, chat_id, task_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(made)
+    }
+
     pub fn notices(&self, limit: usize) -> Result<Vec<Notice>> {
         let sql =
             format!("SELECT {COLUMNS} FROM notices ORDER BY created_at DESC, id DESC LIMIT ?1");
@@ -279,6 +302,14 @@ impl Store {
     pub fn mark_task_notices_read(&mut self, task_id: &str) -> Result<usize> {
         Ok(self.conn.execute(
             "UPDATE notices SET read_at = ?2 WHERE task_id = ?1 AND read_at IS NULL",
+            params![task_id, now_ms()],
+        )?)
+    }
+
+    pub fn mark_task_bot_notices_read(&mut self, task_id: &str) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE notices SET read_at = ?2 WHERE task_id = ?1 AND kind = 'bot_check_in' \
+             AND read_at IS NULL",
             params![task_id, now_ms()],
         )?)
     }
@@ -782,6 +813,40 @@ mod tests {
         assert!(unread.contains(&(Some(b.id.clone()), None)));
         assert!(unread.contains(&(None, Some("w9tz4bnc".into()))));
         assert!(unread.contains(&(None, Some(String::new()))));
+    }
+
+    #[test]
+    fn a_bot_comment_notice_belongs_to_its_task() {
+        let (mut s, me, _) = setup();
+        let a = task(&mut s, "吾輩は", None, &[&me]);
+        let b = task(&mut s, "猫である", Some("2026-12-24"), &[&me]);
+        s.sweep_due_alerts(at("2026-12-24 10:00")).unwrap();
+        assert!(s
+            .add_bot_comment_notice("名前は", "まだ", "q7xk2mvp", "m2vx8rjd", &a.id)
+            .unwrap());
+        assert!(!s
+            .add_bot_comment_notice("名前は", "まだ", "q7xk2mvp", "m2vx8rjd", &a.id)
+            .unwrap());
+        assert!(s
+            .add_bot_comment_notice("無い", "", "w9tz4bnc", "h5pk7qse", &b.id)
+            .unwrap());
+        let made = s.notices(10).unwrap();
+        let on_a = made
+            .iter()
+            .find(|n| n.chat_id.as_deref() == Some("q7xk2mvp"))
+            .unwrap();
+        assert_eq!(on_a.kind, NoticeKind::BotCheckIn);
+        assert_eq!(on_a.task_id.as_ref(), Some(&a.id));
+        assert_eq!(on_a.task_title, "吾輩は");
+        assert_eq!(on_a.headline(), "名前は");
+        assert_eq!(s.unread_notice_count().unwrap(), 3);
+
+        assert_eq!(s.mark_task_bot_notices_read(&b.id).unwrap(), 1);
+        assert_eq!(s.mark_task_bot_notices_read(&b.id).unwrap(), 0);
+        assert_eq!(s.unread_notice_count().unwrap(), 2);
+        assert_eq!(s.mark_task_notices_read(&a.id).unwrap(), 1);
+        assert_eq!(s.mark_task_notices_read(&b.id).unwrap(), 1);
+        assert_eq!(s.unread_notice_count().unwrap(), 0);
     }
 
     #[test]

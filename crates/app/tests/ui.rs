@@ -2493,6 +2493,25 @@ fn due_today_reaches_the_notice_list_and_the_os(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_bot_comment_notice_has_no_done_box(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let task = db.store.add_task_in(None, "吾輩は").unwrap();
+            db.store
+                .add_bot_comment_notice("猫である", "名前は", "q7xk2mvp", "m2vx8rjd", &task.id)
+                .unwrap();
+        })
+    });
+    let (window, view) = open(cx, wide());
+    cx.run_until_parked();
+    ui(cx, window, |window, cx| window.click("open-notices", cx));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Notices));
+    assert!(has_id(cx, window, ("notice", 0usize)));
+    assert!(!has_id(cx, window, ("notice-done", 0usize)));
+}
+
+#[gpui_kit::test]
 fn done_notices_can_be_chosen(cx: &mut TestAppContext) {
     use malakt_core::done_notice::When;
     use malakt_core::{Role, Roles};
@@ -12774,6 +12793,86 @@ fn opening_a_task_here_reads_its_notices(cx: &mut TestAppContext, spot: TaskSpot
 every_task_place!(
     every_task_place_reads_the_notices_of_an_opened_task,
     opening_a_task_here_reads_its_notices
+);
+
+fn a_bot_comment_on_a_task_shown_here_is_read(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut parent = cx.clone();
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let today = malakt_core::view::today();
+    let answer = |cx: &mut TestAppContext, task: &str, chat: &str| {
+        let (task, chat) = (task.to_owned(), chat.to_owned());
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                assert!(db
+                    .store
+                    .add_bot_comment_notice("吾輩は", "猫である", &chat, &chat, &task)
+                    .unwrap());
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    };
+    let (a, b) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let s = &mut db.store;
+            let me = s.people().unwrap().into_iter().find(|p| p.is_self).unwrap();
+            let mut make = |title: &str| {
+                let draft = malakt_core::TaskDraft {
+                    title: title.into(),
+                    due: Some(today.clone()),
+                    assignee_ids: vec![me.id.clone()],
+                    ..Default::default()
+                };
+                s.create_task(None, &draft).unwrap().id
+            };
+            let ids = (make("名前は"), make("まだ無い"));
+            cx.notify();
+            ids
+        })
+    });
+    cx.run_until_parked();
+    let unread = |cx: &mut TestAppContext| {
+        store(cx, |s| {
+            s.notices(10)
+                .unwrap()
+                .into_iter()
+                .filter(|n| n.is_unread() && n.kind == malakt_core::notice::NoticeKind::BotCheckIn)
+                .filter_map(|n| n.task_id)
+                .collect::<Vec<_>>()
+        })
+    };
+    answer(cx, &a, "q7xk2mvp");
+    assert_eq!(unread(cx), std::slice::from_ref(&a));
+
+    let ix = cx.update(|cx| {
+        let v = here.view.read(cx);
+        v.visible.iter().position(|&i| v.tasks[i].id == a).unwrap()
+    });
+    click_task_here(cx, &here, ("title", ix));
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(here.view.read(cx).panel.as_deref(), Some(a.as_str())));
+    assert!(unread(cx).is_empty());
+
+    answer(cx, &a, "m2vx8rjd");
+    answer(cx, &b, "w9tz4bnc");
+    assert_eq!(unread(cx), std::slice::from_ref(&b));
+    let listed = cx.update(|cx| {
+        here.view
+            .read(cx)
+            .notices
+            .iter()
+            .filter(|n| n.is_unread() && n.kind == malakt_core::notice::NoticeKind::BotCheckIn)
+            .filter_map(|n| n.task_id.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(listed, std::slice::from_ref(&b));
+    assert_eq!(unread(&mut parent), std::slice::from_ref(&b));
+}
+every_task_place!(
+    every_task_place_reads_a_bot_comment_on_the_shown_task,
+    a_bot_comment_on_a_task_shown_here_is_read
 );
 
 fn keys_pick_and_open_a_task_here(cx: &mut TestAppContext, spot: TaskSpot) {
