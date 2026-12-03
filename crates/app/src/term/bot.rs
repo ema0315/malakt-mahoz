@@ -236,6 +236,10 @@ fn tab_json(tab: &Tab) -> Value {
     if let Some(code) = tab.exit {
         row["exited"] = json!(code);
     }
+    if let Some(run) = &tab.resume {
+        row["resume"] = json!({"agent": run.cli, "session": run.id});
+        row[RUN] = json!(run);
+    }
     row
 }
 
@@ -338,6 +342,81 @@ fn find(id: u64, cx: &mut AsyncApp) -> Result<Arc<Terminal>, String> {
     })
 }
 
+const RUN: &str = "agent_run";
+
+pub fn resume_of(output: &str) -> Option<malakt_core::AgentRun> {
+    let value: Value = serde_json::from_str(output).ok()?;
+    serde_json::from_value(value.get(RUN)?.clone()).ok()
+}
+
+fn launched(id: u64, line: &str, relaunch: bool, cx: &mut AsyncApp) -> String {
+    cx.update(|cx| {
+        super::shared(cx).update(cx, |terms, _| {
+            let Some(tab) = terms.tabs.iter_mut().find(|tab| tab.id == id) else {
+                return line.to_owned();
+            };
+            if tab.agent.is_some() && !relaunch {
+                return line.to_owned();
+            }
+            let shell = malakt_ai::shell::Shell::of_profile(&tab.profile);
+            let Some(launch) = malakt_ai::agent::launch(&shell, line) else {
+                return line.to_owned();
+            };
+            tab.agent = Some(launch.cli);
+            if let Some(session) = &launch.session {
+                tab.resume = Some(run_of(tab, launch.cli, session));
+            }
+            launch.command
+        })
+    })
+}
+
+fn run_of(tab: &Tab, cli: malakt_ai::agent::Cli, session: &str) -> malakt_core::AgentRun {
+    malakt_core::AgentRun {
+        cli: cli.key().to_owned(),
+        id: session.to_owned(),
+        shell: tab.profile.id.clone(),
+        dir: tab
+            .options
+            .cwd
+            .as_ref()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        inner: None,
+    }
+}
+
+fn note_session(id: u64, screen: &str, args: &Value, cx: &mut AsyncApp) -> Result<(), String> {
+    let told = text_arg(args, "session");
+    if told.is_some_and(|session| !malakt_ai::agent::is_session(session)) {
+        return Err("session は会話の ID です".into());
+    }
+    cx.update(|cx| {
+        super::shared(cx).update(cx, |terms, _| {
+            let Some(tab) = terms.tabs.iter_mut().find(|tab| tab.id == id) else {
+                return Ok(());
+            };
+            let Some(cli) = tab.agent else {
+                return match told {
+                    Some(_) => Err(format!(
+                        "ターミナル {id} では、エージェントの CLI を起動していません"
+                    )),
+                    None => Ok(()),
+                };
+            };
+            if let Some(session) = told {
+                tab.resume = Some(run_of(tab, cli, session));
+            } else if tab.resume.is_some() {
+                return Ok(());
+            } else if let Some(session) = malakt_ai::agent::session_hint(cli, screen) {
+                tab.resume = Some(run_of(tab, cli, &session));
+                tab.agent = None;
+            }
+            Ok(())
+        })
+    })
+}
+
 async fn report(
     id: u64,
     terminal: &Terminal,
@@ -356,6 +435,7 @@ async fn report(
     };
     let changing = settle(terminal, wait, idle, cx).await;
     let (text, cut) = screen(terminal, lines);
+    note_session(id, &text, args, cx)?;
     let mut out = cx.update(|cx| match super::shared(cx).read(cx).tab(id) {
         Some(tab) => tab_json(tab),
         None => json!({"id": id, "closed": true}),
@@ -411,6 +491,7 @@ pub async fn run(args: &Value, bot: &str, cx: &mut AsyncApp) -> Result<String, S
                     }
                     cx.background_executor().timer(STEP).await;
                 }
+                let command = launched(id, command, true, cx);
                 terminal.input(&format!("{command}\r"));
             }
             report(id, &terminal, args, (WAIT, IDLE), cx).await
@@ -427,12 +508,15 @@ pub async fn run(args: &Value, bot: &str, cx: &mut AsyncApp) -> Result<String, S
                 return Err(format!("ターミナル {id} のシェルは終わっています"));
             }
             if let Some(text) = text {
+                let enter = args.get("enter").and_then(Value::as_bool) != Some(false);
                 if text.contains('\n') {
                     terminal.paste(text);
+                } else if enter {
+                    terminal.input(&launched(id, text, false, cx));
                 } else {
                     terminal.input(text);
                 }
-                if args.get("enter").and_then(Value::as_bool) != Some(false) {
+                if enter {
                     cx.background_executor().timer(TYPE_GAP).await;
                     press(&terminal, "enter")?;
                 }

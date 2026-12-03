@@ -15120,6 +15120,103 @@ fn the_row_of_an_opened_terminal_shows_the_terminal_it_opened(cx: &mut TestAppCo
 
 #[cfg(unix)]
 #[gpui_kit::test]
+fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    sh_terminals(cx);
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
+    let bin = world.files.path().join("q7xk2mvp");
+    std::fs::create_dir(&bin).unwrap();
+    let work = world.files.path().join("h3nd8wzr");
+    std::fs::create_dir(&work).unwrap();
+    let told = "7d1f0c52-9a4e-4b6f-8c3d-2e5a6b7c8d90";
+    let seen = "0b9e8d7c-6a5f-4e3d-9c2b-1a0f9e8d7c6b";
+    for (name, body) in [
+        ("claude", "echo \"got-$1\"; echo \"id-$2-end\"".to_owned()),
+        ("codex", format!("echo \"run codex resume {seen}\"")),
+        ("agy", "echo ready-agy".to_owned()),
+    ] {
+        let path = bin.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let runs = |cx: &mut TestAppContext| {
+        read(cx, |s| {
+            s.items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Agent(run) => Some(run.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let ask = |cx: &mut TestAppContext, call: &str, args: serde_json::Value| {
+        world.reply(tool_reply(call, "terminal", args));
+        world.reply(text_reply("吾輩は猫である。"));
+        say(cx, window, &pane, "名前はまだ無い");
+        wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    };
+
+    ask(
+        cx,
+        "t1",
+        json!({"action": "open", "dir": work, "command": bin.join("claude")}),
+    );
+    let found = runs(cx);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].cli, "claude");
+    assert_eq!(found[0].dir, work.to_string_lossy());
+    let one = terminal_tabs(cx)[0].0;
+    wait_terminal(cx, one, "got---session-id");
+    wait_terminal(cx, one, &format!("id-{}-end", found[0].id));
+
+    ask(
+        cx,
+        "t2",
+        json!({"action": "open", "dir": work, "command": bin.join("codex")}),
+    );
+    let two = terminal_tabs(cx)[1].0;
+    ask(cx, "t3", json!({"action": "read", "id": two}));
+    let found = runs(cx);
+    assert_eq!(found.len(), 2);
+    assert_eq!(
+        (found[1].cli.as_str(), found[1].id.as_str()),
+        ("codex", seen)
+    );
+
+    ask(
+        cx,
+        "t4",
+        json!({"action": "open", "dir": work, "command": bin.join("agy")}),
+    );
+    assert_eq!(runs(cx).len(), 2);
+    let three = terminal_tabs(cx)[2].0;
+    ask(
+        cx,
+        "t5",
+        json!({"action": "read", "id": three, "session": told}),
+    );
+    ask(cx, "t6", json!({"action": "read", "id": three}));
+    let found = runs(cx);
+    assert_eq!(found.len(), 3);
+    assert_eq!((found[2].cli.as_str(), found[2].id.as_str()), ("agy", told));
+    let at = read(cx, |s| {
+        s.items
+            .iter()
+            .position(|item| matches!(item, Item::Agent(run) if run.id == told))
+            .unwrap()
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-agent", at)).visible());
+    });
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 fn arrow_keys_and_enter_reach_a_program_that_reads_single_keys(cx: &mut TestAppContext) {
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();
