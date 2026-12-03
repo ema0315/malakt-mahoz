@@ -435,14 +435,20 @@ fn run_of(tab: &Tab, cli: malakt_ai::agent::Cli, session: &str) -> malakt_core::
 }
 
 fn started_in(tab: &Tab) -> Option<String> {
-    if let Some(dir) = tab.terminal.own_dir() {
-        return Some(dir.to_string_lossy().into_owned());
+    let moved = |base: String| match &tab.agent_cd {
+        Some(moved) => malakt_ai::agent::joined_dir(&base, moved),
+        None => base,
+    };
+    if tab.profile.kind == malakt_term::profile::Kind::Wsl {
+        return tab.terminal.reported_dir().map(moved);
     }
-    let reported = tab.terminal.reported_dir()?;
-    Some(match &tab.agent_cd {
-        Some(moved) => malakt_ai::agent::joined_dir(&reported, moved),
-        None => reported,
-    })
+    let program = tab.profile.program.to_ascii_lowercase();
+    let lags = cfg!(windows) && !program.contains("cmd");
+    match tab.terminal.own_dir() {
+        Some(dir) if lags => Some(moved(dir.to_string_lossy().into_owned())),
+        Some(dir) => Some(dir.to_string_lossy().into_owned()),
+        None => tab.terminal.reported_dir().map(moved),
+    }
 }
 
 fn resumed(args: &Value) -> bool {

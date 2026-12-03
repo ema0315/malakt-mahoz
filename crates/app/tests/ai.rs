@@ -15196,7 +15196,10 @@ fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut Tes
     let found = runs(cx);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].cli, "claude");
-    assert_eq!(found[0].dir, work.to_string_lossy());
+    assert_eq!(
+        std::fs::canonicalize(&found[0].dir).unwrap(),
+        std::fs::canonicalize(&work).unwrap()
+    );
     let one = terminal_tabs(cx)[0].0;
     wait_terminal(cx, one, "got---session-id");
     wait_terminal(cx, one, &format!("id-{}-end", found[0].id));
@@ -15360,7 +15363,10 @@ fn a_closed_agent_talk_is_resumed_and_an_open_one_is_never_opened_twice(cx: &mut
             .and_then(|tab| tab.resume.clone())
             .map(|run| run.dir)
     });
-    assert_eq!(dir.as_deref(), Some(&*work.to_string_lossy()));
+    assert_eq!(
+        std::fs::canonicalize(dir.unwrap()).unwrap(),
+        std::fs::canonicalize(&work).unwrap()
+    );
     assert_eq!(read(cx, |s| s.agent_runs()).len(), 1);
 }
 
