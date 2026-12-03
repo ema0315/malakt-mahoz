@@ -783,11 +783,8 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
                         items.RemoveValueAtIndex(index)?;
                         items.InsertValueAtIndex(index, &print)?;
                     }
-                    if crate::browser::translate::can_toggle(&shown) {
-                        let translate = custom(
-                            &HSTRING::from(crate::browser::translate::label(&shown)),
-                            Event::Translate,
-                        )?;
+                    if let Some(title) = crate::browser::translate::page_menu_label(&shown) {
+                        let translate = custom(&HSTRING::from(title), Event::Translate)?;
                         unsafe { items.InsertValueAtIndex(index + 1, &translate)? };
                         index += 1;
                         count += 1;
@@ -822,6 +819,136 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
 #[cfg(windows)]
 const NEW_TAB_LABEL: &str = "リンクを新しいタブで開く";
 
+#[cfg(target_os = "macos")]
+fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Result<(), String> {
+    use wry::WebViewExtMacOS;
+
+    mac_menu::watch(&view.webview(), Rc::new(send))
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Wry {
+    fn drop(&mut self) {
+        use wry::WebViewExtMacOS;
+
+        mac_menu::forget(&self.view.webview());
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac_menu {
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+    use std::rc::Rc;
+
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{class, msg_send, sel, MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{NSEvent, NSMenu, NSMenuItem};
+    use objc2_foundation::NSString;
+    use objc2_web_kit::WKWebView;
+
+    use crate::browser::Event;
+
+    type Sender = Rc<dyn Fn(Event)>;
+
+    thread_local! {
+        static SENDERS: RefCell<HashMap<usize, Sender>> = RefCell::new(HashMap::new());
+        static ADDED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    fn key(view: &AnyObject) -> usize {
+        view as *const AnyObject as usize
+    }
+
+    pub(super) fn watch(view: &WKWebView, send: Sender) -> Result<(), String> {
+        let object: &AnyObject = view.as_ref();
+        SENDERS.with_borrow_mut(|senders| senders.insert(key(object), send));
+        if ADDED.get() {
+            return Ok(());
+        }
+        let class = object.class() as *const AnyClass as *mut AnyClass;
+        let opening: unsafe extern "C-unwind" fn(&AnyObject, Sel, &NSMenu, &NSEvent) =
+            will_open_menu;
+        let chosen: unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) = translate_chosen;
+        let added = unsafe {
+            objc2::ffi::class_addMethod(
+                class,
+                sel!(willOpenMenu:withEvent:),
+                std::mem::transmute::<
+                    unsafe extern "C-unwind" fn(&AnyObject, Sel, &NSMenu, &NSEvent),
+                    Imp,
+                >(opening),
+                c"v@:@@".as_ptr(),
+            )
+            .as_bool()
+                && objc2::ffi::class_addMethod(
+                    class,
+                    sel!(malaktTranslate:),
+                    std::mem::transmute::<
+                        unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject),
+                        Imp,
+                    >(chosen),
+                    c"v@:@".as_ptr(),
+                )
+                .as_bool()
+        };
+        if !added {
+            return Err("右クリックのメニューを変えられません".to_owned());
+        }
+        ADDED.set(true);
+        Ok(())
+    }
+
+    pub(super) fn forget(view: &WKWebView) {
+        let object: &AnyObject = view.as_ref();
+        SENDERS.with_borrow_mut(|senders| senders.remove(&key(object)));
+    }
+
+    unsafe extern "C-unwind" fn will_open_menu(
+        this: &AnyObject,
+        _: Sel,
+        menu: &NSMenu,
+        event: &NSEvent,
+    ) {
+        let _: () = unsafe {
+            msg_send![super(this, class!(WKWebView)), willOpenMenu: menu, withEvent: event]
+        };
+        if !SENDERS.with_borrow(|senders| senders.contains_key(&key(this))) {
+            return;
+        }
+        let view = unsafe { &*(this as *const AnyObject as *const WKWebView) };
+        let shown = unsafe { view.URL() }
+            .and_then(|url| url.absoluteString())
+            .map(|url| url.to_string())
+            .unwrap_or_default();
+        let shown = crate::artifact::canonical(&shown).into_owned();
+        let Some(title) = crate::browser::translate::page_menu_label(&shown) else {
+            return;
+        };
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let item = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(title),
+                Some(sel!(malaktTranslate:)),
+                &NSString::from_str(""),
+            )
+        };
+        unsafe { item.setTarget(Some(this)) };
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        menu.addItem(&item);
+    }
+
+    unsafe extern "C-unwind" fn translate_chosen(this: &AnyObject, _: Sel, _: &AnyObject) {
+        let send = SENDERS.with_borrow(|senders| senders.get(&key(this)).cloned());
+        if let Some(send) = send {
+            send(Event::Translate);
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Result<(), String> {
     use webkit2gtk::{ContextMenuExt, ContextMenuItem, WebViewExt};
@@ -835,18 +962,14 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
             if hit.context_is_link() || hit.context_is_selection() {
                 return false;
             }
-            if !crate::browser::translate::can_toggle(&shown) {
+            let Some(title) = crate::browser::translate::page_menu_label(&shown) else {
                 return false;
-            }
+            };
             let action = webkit2gtk::gio::SimpleAction::new("malakt-translate", None);
             let send = send.clone();
             action.connect_activate(move |_, _| send(Event::Translate));
             menu.append(&ContextMenuItem::new_separator());
-            menu.append(&ContextMenuItem::from_gaction(
-                &action,
-                crate::browser::translate::label(&shown),
-                None,
-            ));
+            menu.append(&ContextMenuItem::from_gaction(&action, title, None));
             false
         });
     Ok(())
@@ -1361,7 +1484,7 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
         let view = builder
             .build_as_child(&parent)
             .map_err(|e| format!("ブラウザを開けませんでした: {e}"))?;
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         customize_menu(&view, send.clone())?;
         watch_downloads(&view, send)?;
         Ok(Rc::new(Wry { view }) as Rc<dyn Engine>)
