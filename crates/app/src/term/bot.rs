@@ -402,6 +402,7 @@ fn launched(id: u64, line: &str, relaunch: bool, cx: &mut AsyncApp) -> String {
                 return line.to_owned();
             };
             tab.agent = Some(launch.cli);
+            tab.agent_dir = None;
             if let Some(session) = &launch.session {
                 tab.resume = Some(run_of(tab, launch.cli, session));
             }
@@ -415,14 +416,19 @@ fn run_of(tab: &Tab, cli: malakt_ai::agent::Cli, session: &str) -> malakt_core::
         cli: cli.key().to_owned(),
         id: session.to_owned(),
         shell: tab.profile.id.clone(),
-        dir: tab
-            .options
-            .cwd
-            .as_ref()
-            .map(|dir| dir.to_string_lossy().into_owned())
-            .unwrap_or_default(),
+        dir: tab.agent_dir.clone().unwrap_or_else(|| {
+            tab.options
+                .cwd
+                .as_ref()
+                .map(|dir| dir.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        }),
         inner: None,
     }
+}
+
+fn resumed(args: &Value) -> bool {
+    text_arg(args, "resume").is_some()
 }
 
 fn note_session(id: u64, screen: &str, args: &Value, cx: &mut AsyncApp) -> Result<(), String> {
@@ -435,6 +441,15 @@ fn note_session(id: u64, screen: &str, args: &Value, cx: &mut AsyncApp) -> Resul
             let Some(tab) = terms.tabs.iter_mut().find(|tab| tab.id == id) else {
                 return Ok(());
             };
+            if tab.agent.is_some() && tab.agent_dir.is_none() {
+                if let Some(dir) = tab.terminal.dir() {
+                    let dir = dir.to_string_lossy().into_owned();
+                    if let Some(run) = tab.resume.as_mut().filter(|_| !resumed(args)) {
+                        run.dir = dir.clone();
+                    }
+                    tab.agent_dir = Some(dir);
+                }
+            }
             let Some(cli) = tab.agent else {
                 return match told {
                     Some(_) => Err(format!(
