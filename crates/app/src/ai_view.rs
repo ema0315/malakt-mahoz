@@ -7685,14 +7685,14 @@ impl AiPane {
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
-                            .child(self.render_chat(cx))
+                            .when(!wide, |d| d.child(self.render_chat(cx)))
                             .when(shell_docked, |d| {
                                 d.child(
                                     div()
                                         .flex()
                                         .flex_col()
-                                        .flex_none()
-                                        .h(relative(0.38))
+                                        .when(wide, |d| d.flex_1().min_h_0())
+                                        .when(!wide, |d| d.flex_none().h(relative(0.38)))
                                         .border_t_1()
                                         .border_color(theme.border)
                                         .child(self.render_shell(cx)),
