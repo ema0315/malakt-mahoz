@@ -404,6 +404,7 @@ fn launched(id: u64, line: &str, relaunch: bool, cx: &mut AsyncApp) -> String {
             };
             tab.agent = Some(launch.cli);
             tab.agent_dir = None;
+            tab.agent_cd = malakt_ai::agent::cd_before(line);
             if let Some(session) = &launch.session {
                 tab.resume = Some(run_of(tab, launch.cli, session));
             }
@@ -413,19 +414,36 @@ fn launched(id: u64, line: &str, relaunch: bool, cx: &mut AsyncApp) -> String {
 }
 
 fn run_of(tab: &Tab, cli: malakt_ai::agent::Cli, session: &str) -> malakt_core::AgentRun {
+    let opened = tab
+        .options
+        .cwd
+        .as_ref()
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let wsl = tab.profile.kind == malakt_term::profile::Kind::Wsl;
+    let (dir, inner) = match tab.agent_dir.clone() {
+        Some(inner) if wsl => (opened, Some(inner)),
+        Some(dir) => (dir, None),
+        None => (opened, None),
+    };
     malakt_core::AgentRun {
         cli: cli.key().to_owned(),
         id: session.to_owned(),
         shell: tab.profile.id.clone(),
-        dir: tab.agent_dir.clone().unwrap_or_else(|| {
-            tab.options
-                .cwd
-                .as_ref()
-                .map(|dir| dir.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        }),
-        inner: None,
+        dir,
+        inner,
     }
+}
+
+fn started_in(tab: &Tab) -> Option<String> {
+    if let Some(dir) = tab.terminal.own_dir() {
+        return Some(dir.to_string_lossy().into_owned());
+    }
+    let reported = tab.terminal.reported_dir()?;
+    Some(match &tab.agent_cd {
+        Some(moved) => malakt_ai::agent::joined_dir(&reported, moved),
+        None => reported,
+    })
 }
 
 fn resumed(args: &Value) -> bool {
@@ -442,13 +460,13 @@ fn note_session(id: u64, screen: &str, args: &Value, cx: &mut AsyncApp) -> Resul
             let Some(tab) = terms.tabs.iter_mut().find(|tab| tab.id == id) else {
                 return Ok(());
             };
-            if tab.agent.is_some() && tab.agent_dir.is_none() {
-                if let Some(dir) = tab.terminal.dir() {
-                    let dir = dir.to_string_lossy().into_owned();
-                    if let Some(run) = tab.resume.as_mut().filter(|_| !resumed(args)) {
-                        run.dir = dir.clone();
-                    }
+            if let Some(cli) = tab.agent.filter(|_| tab.agent_dir.is_none()) {
+                if let Some(dir) = started_in(tab) {
                     tab.agent_dir = Some(dir);
+                    let named = tab.resume.as_ref().filter(|_| !resumed(args));
+                    if let Some(session) = named.map(|run| run.id.clone()) {
+                        tab.resume = Some(run_of(tab, cli, &session));
+                    }
                 }
             }
             let Some(cli) = tab.agent else {

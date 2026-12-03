@@ -441,3 +441,46 @@ mod events {
         assert!(!terminal.is_replica());
     }
 }
+
+fn wait_dir(terminal: &Terminal, what: &str, ready: impl Fn(&str) -> bool) {
+    let started = Instant::now();
+    loop {
+        let dir = terminal.reported_dir().unwrap_or_default();
+        if ready(&dir) {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(40),
+            "{what} 捕えて煮て。フォルダー: {dir}。画面:\n{}",
+            terminal.snapshot().text()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_folder_a_program_reports_is_kept() {
+    let options = shell(r"printf '\033]9;9;/q7xk2mvp/h3nd8wzr\033\\'; sleep 5");
+    let (terminal, _rx) = start(&options);
+    wait_dir(&terminal, "フォルダー", |dir| {
+        dir == "/q7xk2mvp/h3nd8wzr"
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn cmd_and_powershell_report_the_folder_they_moved_to() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("q7xk2mvp")).unwrap();
+    let profiles =
+        malakt_term::profile::windows_profiles(&[], |program| program == "powershell.exe");
+    assert_eq!(profiles.len(), 2);
+    for profile in profiles {
+        let options = Options::of(&profile, Some(dir.path().to_owned()));
+        let (terminal, _rx) = start(&options);
+        wait_dir(&terminal, &profile.id, |dir| !dir.is_empty());
+        terminal.input("cd q7xk2mvp\r");
+        wait_dir(&terminal, &profile.id, |dir| dir.ends_with("q7xk2mvp"));
+    }
+}
