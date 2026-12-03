@@ -2452,7 +2452,11 @@ impl AiPane {
 
     fn show_own_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         term::shared(cx).update(cx, |terms, cx| terms.show_ai(cx));
-        self.show_terminal_here(window, cx);
+        if self.session == ai::shared(cx) {
+            self.show_terminal_here(window, cx);
+            return;
+        }
+        self.set_shell_place(ShellPlace::Docked, cx);
     }
 
     fn show_tool_shell(
@@ -2479,7 +2483,7 @@ impl AiPane {
             {
                 return;
             }
-            ShellPlace::Pane(pane) if crate::shell_pane_in(pane, window.window_handle(), cx) => {
+            ShellPlace::Pane(pane) if crate::shell_pane_in(pane, window, cx) => {
                 crate::show_shell_pane(pane, cx);
                 return;
             }

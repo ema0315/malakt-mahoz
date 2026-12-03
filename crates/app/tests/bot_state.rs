@@ -5611,3 +5611,71 @@ every_place!(
     every_place_continues_the_cli_in_a_terminal_here,
     continues_the_cli_in_a_terminal_here
 );
+
+#[gpui_kit::test]
+fn continuing_the_cli_keeps_the_terminal_pane_of_the_same_window(cx: &mut TestAppContext) {
+    let world = start(cx);
+    let sh = malakt_term::Profile {
+        id: "sh".into(),
+        name: "sh".into(),
+        kind: malakt_term::profile::Kind::Shell,
+        program: "/bin/sh".into(),
+        args: Vec::new(),
+    };
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.set_profiles(vec![sh], cx));
+        ai::shared(cx).update(cx, |s, _| s.agent_program = Some("echo".into()));
+    });
+    let (window, view) = open(cx);
+    let term_pane = cx
+        .update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                let id = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+                v.pane_pick = None;
+                v.put_term_in_pane(id, window, cx);
+                id
+            })
+        })
+        .unwrap();
+    ui(cx, window, |_, _| {});
+    let placed = cx.update(|cx| ai::shared(cx).read(cx).shell_place);
+    assert!(matches!(placed, ai::ShellPlace::Pane(_)), "{placed:?}");
+    let here = bot_in_new_pane(cx, window, &view, &world.a.id.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let run = malakt_core::AgentRun {
+        cli: "claude".into(),
+        id: "q7xk2mvp".into(),
+        shell: "sh".into(),
+        dir: dir.path().display().to_string(),
+        inner: None,
+    };
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    let at = cx.update(|cx| {
+        talk.update(cx, |s, cx| {
+            s.items.push(Item::Agent(run));
+            cx.notify();
+            s.items.len() - 1
+        })
+    });
+    ui(cx, window, |_, _| {});
+    click_here(cx, &here, ("ai-agent", at));
+    ui(cx, window, |_, _| {});
+
+    assert_eq!(cx.update(|cx| ai::shared(cx).read(cx).shell_place), placed);
+    assert_ne!(
+        cx.update(|cx| talk.read(cx).shell_place),
+        ai::ShellPlace::Docked
+    );
+    assert_eq!(
+        cx.update(|cx| malakt_mahoz::term::shared(cx).read(cx).tabs.len()),
+        1
+    );
+    ui(cx, window, |window, _| {
+        assert!(window
+            .within(("pane", term_pane as usize))
+            .try_find("term-screen")
+            .is_some());
+    });
+    assert!(!found_here(cx, &here, "term-screen"));
+    cx.update(|cx| malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.close_all(cx)));
+}
