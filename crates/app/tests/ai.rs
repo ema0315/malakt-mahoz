@@ -9345,7 +9345,7 @@ fn the_bot_offers_choices_as_buttons(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn choices_come_after_the_tool_results_and_the_reply(cx: &mut TestAppContext) {
+fn choices_called_with_other_tools_come_after_the_next_reply(cx: &mut TestAppContext) {
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();
     let (window, view) = open(cx, wide());
@@ -9356,11 +9356,7 @@ fn choices_come_after_the_tool_results_and_the_reply(cx: &mut TestAppContext) {
          "input": {"options": ["#7456 を完了にして", "当時は何という考も"]}},
         {"type": "tool_use", "id": "c2", "name": "list_workspaces", "input": {}},
     ]}));
-    world.reply(json!({"stop_reason": "tool_use", "content": [
-        {"type": "text", "text": "#7456 はマージ済みでした。て煮て食うとい。"},
-        {"type": "tool_use", "id": "c3", "name": "ask_choice",
-         "input": {"options": ["#7456 を完了にして", "当時は何という考も"]}},
-    ]}));
+    world.reply(text_reply("#7456 はマージ済みでした。て煮て食うとい。"));
     say(cx, window, &pane, "レビューの PR なかったか");
     wait(cx, "かしその当", |s| !s.busy);
 
@@ -9377,7 +9373,7 @@ fn choices_come_after_the_tool_results_and_the_reply(cx: &mut TestAppContext) {
         "{results}"
     );
     assert!(
-        results.contains("ほかのツールと同じ返事では呼ばず"),
+        results.contains("返事の本文の下に、ボタンで出ます"),
         "{results}"
     );
 
@@ -9389,6 +9385,13 @@ fn choices_come_after_the_tool_results_and_the_reply(cx: &mut TestAppContext) {
         .map(|(ix, _)| ix)
         .collect();
     assert_eq!(choices.len(), 1, "{items:?}");
+    assert_eq!(
+        items[choices[0]],
+        Item::Choices(vec![
+            "#7456 を完了にして".into(),
+            "当時は何という考も".into()
+        ])
+    );
     let reply = items
         .iter()
         .position(|i| *i == Item::Assistant("#7456 はマージ済みでした。て煮て食うとい。".into()))
@@ -9400,10 +9403,15 @@ fn choices_come_after_the_tool_results_and_the_reply(cx: &mut TestAppContext) {
     assert!(tool < reply && reply < choices[0], "{items:?}");
     assert_eq!(choices[0], items.len() - 1, "{items:?}");
     assert_eq!(read(cx, |s| s.open_choices()), Some(choices[0]));
+    ui(cx, window, |window, _| {
+        assert!(window
+            .find(("ai-choice", choices[0] * ai::MAX_CHOICES))
+            .visible());
+    });
 }
 
 #[gpui_kit::test]
-fn choices_cannot_come_without_a_reply(cx: &mut TestAppContext) {
+fn choices_called_without_a_reply_come_after_the_next_reply(cx: &mut TestAppContext) {
     let world = start(cx);
     world.keys.set(Provider::Claude, "k").unwrap();
     let (window, view) = open(cx, wide());
@@ -9415,27 +9423,22 @@ fn choices_cannot_come_without_a_reply(cx: &mut TestAppContext) {
         {"type": "tool_use", "id": "c2", "name": "ask_choice",
          "input": {"options": ["残りを並列で実行して", "当時は何という考も"]}},
     ]}));
-    world.reply(json!({"stop_reason": "tool_use", "content": [
-        {"type": "text", "text": "いていた事だけは記憶、時々我々を捕えて煮て食うと。当がつかぬ何。"},
-        {"type": "tool_use", "id": "c3", "name": "ask_choice",
-         "input": {"options": ["残りを並列で実行して", "当時は何という考も"]}},
-    ]}));
+    world.reply(text_reply(
+        "いていた事だけは記憶、時々我々を捕えて煮て食うと。当がつかぬ何。",
+    ));
     say(cx, window, &pane, "浮いた時ばかりは？");
     wait(cx, "かしその当", |s| !s.busy);
 
     let sent = world.sent();
     assert_eq!(sent.len(), 3);
-    let refused = sent[2].2["messages"]
+    let held = sent[2].2["messages"]
         .as_array()
         .unwrap()
         .last()
         .unwrap()
         .to_string();
-    assert!(refused.contains("c2"), "{refused}");
-    assert!(
-        refused.contains("返事の本文のすぐ後ろにだけ出せます"),
-        "{refused}"
-    );
+    assert!(held.contains("c2"), "{held}");
+    assert!(held.contains("返事の本文の下に、ボタンで出ます"), "{held}");
 
     let items = read(cx, |s| s.items.clone());
     let choices: Vec<usize> = items
@@ -9452,6 +9455,52 @@ fn choices_cannot_come_without_a_reply(cx: &mut TestAppContext) {
     );
     assert!(ai::choices_follow_reply(&items, choices[0]));
     assert_eq!(read(cx, |s| s.open_choices()), Some(choices[0]));
+}
+
+#[gpui_kit::test]
+fn held_choices_ask_for_the_reply_when_the_bot_ends_without_one(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    world.reply(json!({"stop_reason": "tool_use", "content": [
+        {"type": "text", "text": "で始めて人間というものを見た。"},
+        {"type": "tool_use", "id": "c1", "name": "list_workspaces", "input": {}},
+        {"type": "tool_use", "id": "c2", "name": "ask_choice",
+         "input": {"options": ["な種族であったそ", "ルールを削除する"]}},
+    ]}));
+    world.reply(json!({"stop_reason": "end_turn", "content": []}));
+    world.reply(text_reply(
+        "あとで聞くとそれは書生という。どちらにしますか。",
+    ));
+    say(cx, window, &pane, "生れたかとんと見当がつ？");
+    wait(cx, "かしその当", |s| !s.busy);
+
+    let sent = world.sent();
+    assert_eq!(sent.len(), 3);
+    let asked = sent[2].2["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string();
+    assert!(asked.contains("返事の本文のすぐ下にだけ出ます"), "{asked}");
+    let items = read(cx, |s| s.items.clone());
+    let ix = items.len() - 1;
+    assert_eq!(
+        items[ix],
+        Item::Choices(vec!["な種族であったそ".into(), "ルールを削除する".into()]),
+        "{items:?}"
+    );
+    assert_eq!(
+        items[ix - 1],
+        Item::Assistant("あとで聞くとそれは書生という。どちらにしますか。".into()),
+        "{items:?}"
+    );
+    assert_eq!(read(cx, |s| s.open_choices()), Some(ix));
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-choice", ix * ai::MAX_CHOICES)).visible());
+    });
 }
 
 #[cfg(unix)]

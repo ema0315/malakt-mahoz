@@ -1797,20 +1797,6 @@ impl Session {
                     .ok_or("emoji が必要です")?;
                 return self.bot_react(emoji, cx);
             }
-            "ask_choice" => {
-                let options: Vec<String> = args
-                    .get("options")
-                    .and_then(Value::as_array)
-                    .ok_or("options が必要です")?
-                    .iter()
-                    .map(|o| {
-                        o.as_str()
-                            .map(str::to_owned)
-                            .ok_or("options は文字の配列です")
-                    })
-                    .collect::<Result<_, _>>()?;
-                return self.offer_choices(options, cx);
-            }
             "set_ai_settings" => self.ai_set_settings(args, cx)?,
             "check_github" => {
                 if !self.watch.enabled {
