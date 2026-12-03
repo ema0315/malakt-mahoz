@@ -439,7 +439,7 @@ impl Compose {
             Compose::Description => 8,
             Compose::Comment => 5,
             Compose::Status => 4,
-            Compose::Edit => 1,
+            Compose::Edit => 3,
         }
     }
 
@@ -453,7 +453,10 @@ impl Compose {
     }
 
     pub fn widens(self) -> bool {
-        matches!(self, Compose::Description | Compose::Comment)
+        matches!(
+            self,
+            Compose::Description | Compose::Comment | Compose::Edit
+        )
     }
 }
 
@@ -849,7 +852,10 @@ impl MainView {
             category: input(window, cx, "ラベルを追加して Enter"),
             description: area(window, cx, "説明", Compose::Description),
             comment: area(window, cx, "コメントを追加", Compose::Comment),
-            comment_edit: cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 20)),
+            comment_edit: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(Compose::Edit.rows(), Compose::Edit.max_rows())
+            }),
             status_comment: area(window, cx, "コメントを追加", Compose::Status),
             ws_date: input(window, cx, "YYYY-MM-DD"),
             ws_term_dir: input(window, cx, "~/work/project"),
@@ -2600,8 +2606,12 @@ impl MainView {
 
     pub fn shown_wide(&self) -> Option<Compose> {
         self.detail.as_ref()?;
-        self.wide_compose
-            .filter(|w| *w == Compose::Comment || self.editing == Some(Editing::Description))
+        self.wide_compose.filter(|w| match w {
+            Compose::Comment => true,
+            Compose::Description => self.editing == Some(Editing::Description),
+            Compose::Edit => self.editing_comment.is_some(),
+            Compose::Status => false,
+        })
     }
 
     pub fn set_wide_compose(
@@ -2782,6 +2792,10 @@ impl MainView {
             return;
         };
         self.editing_comment = Some(id.to_owned());
+        self.previewing.remove(&Compose::Edit);
+        if self.wide_compose == Some(Compose::Edit) {
+            self.wide_compose = None;
+        }
         self.comment_edit_floor = self
             .comment_text_heights
             .borrow()

@@ -13192,6 +13192,112 @@ every_task_place!(
     copies_and_edits_a_comment_here
 );
 
+fn previews_and_widens_a_comment_edit_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let comment = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let task = s.add_task_in(None, "名前はまだ無い")?;
+                s.add_comment(&task.id, None, "吾輩は**猫**である")
+            })
+            .unwrap()
+        })
+    });
+    let view = here.view.clone();
+    let id = comment.id.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| v.open_comment(&id, window, cx))
+    });
+    ui(cx, here.window, |_, _| {});
+    click_task_here(cx, &here, ("edit-comment", 0usize));
+    let ring = cx.update(|cx| {
+        use gpui_kit::component::ActiveTheme as _;
+        cx.theme().ring
+    });
+    let found = border_here(cx, &here, "edit-write");
+    assert!(
+        !found.is_empty()
+            && found.iter().all(|c| {
+                (c.h - ring.h).abs() < 0.002
+                    && (c.s - ring.s).abs() < 0.002
+                    && (c.l - ring.l).abs() < 0.002
+            }),
+        "{spot:?}"
+    );
+    assert!(
+        compose_bounds_here(cx, &here, "edit-grip").is_some(),
+        "{spot:?}"
+    );
+
+    click_task_here(cx, &here, "edit-preview");
+    assert!(
+        shown_here(cx, &here, "edit-preview-body").is_some(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "edit-body").is_none(), "{spot:?}");
+    assert!(
+        cx.update(|cx| here.view.read(cx).editing_comment.clone()) == Some(comment.id.clone()),
+        "{spot:?}"
+    );
+    click_task_here(cx, &here, "edit-write");
+    assert!(shown_here(cx, &here, "edit-body").is_some(), "{spot:?}");
+
+    click_task_here(cx, &here, "edit-wide");
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_some(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "detail-title").is_none(), "{spot:?}");
+    assert!(
+        compose_bounds_here(cx, &here, "edit-attach").is_some(),
+        "{spot:?}"
+    );
+    ui(cx, here.window, |window, cx| window.press("escape", cx));
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_none(),
+        "{spot:?}"
+    );
+    assert_eq!(
+        cx.update(|cx| here.view.read(cx).editing_comment.clone()),
+        Some(comment.id.clone()),
+        "{spot:?}"
+    );
+
+    click_task_here(cx, &here, "edit-wide");
+    let view = here.view.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| {
+            v.inputs.comment_edit.update(cx, |s, cx| {
+                s.set_value("吾輩は猫である。名前はまだ無い。", window, cx)
+            })
+        })
+    });
+    click_task_here(cx, &here, ("comment-edit-save", 0usize));
+    assert_eq!(
+        cx.update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .comment(&comment.id)
+                .unwrap()
+                .body
+        }),
+        "吾輩は猫である。名前はまだ無い。",
+        "{spot:?}"
+    );
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_none(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "detail-title").is_some(), "{spot:?}");
+}
+every_task_place!(
+    every_task_place_previews_and_widens_a_comment_edit,
+    previews_and_widens_a_comment_edit_here
+);
+
 fn opens_the_newest_comment_from_the_table_here(cx: &mut TestAppContext, spot: TaskSpot) {
     use malakt_core::NewComment;
     use malakt_mahoz::state::Column;
