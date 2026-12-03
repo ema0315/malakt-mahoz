@@ -337,9 +337,128 @@ fn dir_of(pid: u32) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-#[cfg(not(unix))]
+#[cfg(all(windows, target_pointer_width = "64"))]
+fn dir_of(pid: u32) -> Option<PathBuf> {
+    win_dir::of(pid)
+}
+
+#[cfg(not(any(unix, all(windows, target_pointer_width = "64"))))]
 fn dir_of(_pid: u32) -> Option<PathBuf> {
     None
+}
+
+#[cfg(all(windows, target_pointer_width = "64"))]
+mod win_dir {
+    use std::ffi::c_void;
+    use std::mem::{size_of, MaybeUninit};
+    use std::path::PathBuf;
+
+    const QUERY: u32 = 0x0400;
+    const VM_READ: u32 = 0x0010;
+    const PARAMETERS: usize = 0x20;
+    const DIR_LEN: usize = 0x38;
+    const DIR_TEXT: usize = 0x40;
+
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQueryInformationProcess(
+            process: *mut c_void,
+            class: u32,
+            info: *mut c_void,
+            len: u32,
+            got: *mut u32,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+        fn ReadProcessMemory(
+            process: *mut c_void,
+            base: *const c_void,
+            buffer: *mut c_void,
+            size: usize,
+            read: *mut usize,
+        ) -> i32;
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Basic {
+        exit: isize,
+        peb: usize,
+        affinity: usize,
+        priority: isize,
+        pid: usize,
+        parent: usize,
+    }
+
+    unsafe fn peek<T: Copy>(process: *mut c_void, at: usize) -> Option<T> {
+        let mut value = MaybeUninit::<T>::uninit();
+        let mut read = 0usize;
+        let ok = unsafe {
+            ReadProcessMemory(
+                process,
+                at as *const c_void,
+                value.as_mut_ptr().cast(),
+                size_of::<T>(),
+                &mut read,
+            )
+        };
+        (ok != 0 && read == size_of::<T>()).then(|| unsafe { value.assume_init() })
+    }
+
+    unsafe fn read(process: *mut c_void) -> Option<PathBuf> {
+        let mut basic = MaybeUninit::<Basic>::zeroed();
+        let mut got = 0u32;
+        let status = unsafe {
+            NtQueryInformationProcess(
+                process,
+                0,
+                basic.as_mut_ptr().cast(),
+                size_of::<Basic>() as u32,
+                &mut got,
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        let peb = unsafe { basic.assume_init() }.peb;
+        let parameters: usize = unsafe { peek(process, peb + PARAMETERS) }?;
+        let len: u16 = unsafe { peek(process, parameters + DIR_LEN) }?;
+        let text: usize = unsafe { peek(process, parameters + DIR_TEXT) }?;
+        let mut units = vec![0u16; usize::from(len) / 2];
+        let mut read = 0usize;
+        let ok = unsafe {
+            ReadProcessMemory(
+                process,
+                text as *const c_void,
+                units.as_mut_ptr().cast(),
+                units.len() * 2,
+                &mut read,
+            )
+        };
+        if ok == 0 || read != units.len() * 2 {
+            return None;
+        }
+        let path = String::from_utf16_lossy(&units);
+        let trimmed = path.trim_end_matches('\\');
+        let root = trimmed.ends_with(':');
+        Some(PathBuf::from(if root { path.as_str() } else { trimmed }))
+    }
+
+    pub fn of(pid: u32) -> Option<PathBuf> {
+        unsafe {
+            let process = OpenProcess(QUERY | VM_READ, 0, pid);
+            if process.is_null() {
+                return None;
+            }
+            let dir = read(process);
+            CloseHandle(process);
+            dir
+        }
+    }
 }
 
 fn window_size(cols: usize, rows: usize, cell: (u16, u16)) -> WindowSize {
@@ -384,7 +503,9 @@ impl Terminal {
         )?;
         #[cfg(unix)]
         let pid = Some(pty.child().id());
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        let pid = pty.child_watcher().pid().map(|pid| pid.get());
+        #[cfg(not(any(unix, windows)))]
         let pid = None;
         let taps = Arc::new(settle::Taps::default());
         let place = Arc::new(Mutex::new(None));

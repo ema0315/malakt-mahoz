@@ -442,6 +442,7 @@ mod events {
     }
 }
 
+#[cfg(unix)]
 fn wait_dir(terminal: &Terminal, what: &str, ready: impl Fn(&str) -> bool) {
     let started = Instant::now();
     loop {
@@ -470,7 +471,7 @@ fn the_folder_a_program_reports_is_kept() {
 
 #[cfg(windows)]
 #[test]
-fn cmd_and_powershell_report_the_folder_they_moved_to() {
+fn the_folder_cmd_and_powershell_moved_to_is_read() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("q7xk2mvp")).unwrap();
     let profiles =
@@ -479,8 +480,31 @@ fn cmd_and_powershell_report_the_folder_they_moved_to() {
     for profile in profiles {
         let options = Options::of(&profile, Some(dir.path().to_owned()));
         let (terminal, _rx) = start(&options);
-        wait_dir(&terminal, &profile.id, |dir| !dir.is_empty());
+        let here = |terminal: &Terminal| {
+            terminal
+                .own_dir()
+                .map(|dir| dir.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let wait = |what: &str, ready: &dyn Fn(&str) -> bool| {
+            let started = Instant::now();
+            while !ready(&here(&terminal)) {
+                assert!(
+                    started.elapsed() < Duration::from_secs(40),
+                    "{} {what} 捕えて煮て。フォルダー: {}。知らせ: {:?}。画面:\n{}",
+                    profile.id,
+                    here(&terminal),
+                    terminal.reported_dir(),
+                    terminal.snapshot().text()
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        wait("起動", &|dir| {
+            !dir.is_empty() && !dir.ends_with("q7xk2mvp")
+        });
+        std::thread::sleep(Duration::from_secs(3));
         terminal.input("cd q7xk2mvp\r");
-        wait_dir(&terminal, &profile.id, |dir| dir.ends_with("q7xk2mvp"));
+        wait("移動", &|dir| dir.ends_with("q7xk2mvp"));
     }
 }
