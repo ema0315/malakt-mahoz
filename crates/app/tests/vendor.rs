@@ -157,6 +157,12 @@ fn only_the_app_resource_embeds_the_windows_manifest() {
         .filter(|line| line.split_whitespace().nth(1) == Some("24"))
         .count();
     assert_eq!(manifests, 1);
+    let manifest = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icon/app.manifest"),
+    )
+    .unwrap();
+    assert!(manifest.contains("PerMonitorV2"));
+    assert!(!manifest.contains("OID."));
     let build = std::fs::read_to_string(vendor().join("gpui-pre/build.rs")).unwrap();
     assert!(build.contains("not(feature = \"windows-manifest-provided-by-host\")"));
     for host in ["gpui-component", "gpui-base"] {
