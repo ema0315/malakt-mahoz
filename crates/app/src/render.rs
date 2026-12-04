@@ -7966,6 +7966,37 @@ impl MainView {
         body
     }
 
+    fn far_sections(
+        &self,
+        query: &str,
+        width: Pixels,
+        shown: &[crate::state::CustomizeSection],
+    ) -> Vec<Option<Pixels>> {
+        let laid = (query.to_owned(), width, shown.to_vec());
+        let same = self.appearance_laid.replace(Some(laid.clone())) == Some(laid);
+        if !same || !self.parts.reusing() {
+            return Vec::new();
+        }
+        let scroll = &self.appearance_scroll;
+        let bounds: Option<Vec<Bounds<Pixels>>> = (0..shown.len())
+            .map(|ix| scroll.bounds_for_item(ix))
+            .collect();
+        let Some(bounds) = bounds.filter(|b| !b.is_empty()) else {
+            return Vec::new();
+        };
+        let view = scroll.bounds().size.height;
+        let top = -scroll.offset().y - view;
+        let bottom = -scroll.offset().y + view * 2.;
+        let first = bounds[0].top();
+        bounds
+            .iter()
+            .map(|b| {
+                let near = b.bottom() - first >= top && b.top() - first <= bottom;
+                (!near).then_some(b.size.height)
+            })
+            .collect()
+    }
+
     fn render_appearance(&self, cx: &mut Context<Self>) -> Div {
         use crate::state::CustomizeSection as Section;
         use crate::state::SettingsPage as Page;
@@ -8150,10 +8181,15 @@ impl MainView {
                 }
             }));
         let mut heading = None;
-        for section in &shown {
-            let mut block = col().max_w(SETTINGS_CONTENT_WIDTH).gap_3().pb_8();
+        let far = self.far_sections(&query, width, &shown);
+        for (ix, section) in shown.iter().enumerate() {
             let title = (heading != Some(section.page())).then(|| section.page().label());
             heading = Some(section.page());
+            if let Some(height) = far.get(ix).copied().flatten() {
+                list = list.child(div().flex_none().h(height));
+                continue;
+            }
+            let mut block = col().max_w(SETTINGS_CONTENT_WIDTH).gap_3().pb_8();
             if let Some(title) = title {
                 block = block.child(div().px_1().pb_1().text_xl().child(title));
             }
@@ -8559,7 +8595,7 @@ impl MainView {
             .test_support()
     }
 
-    pub(crate) fn customize_sections(&self, cx: &App) -> Vec<crate::state::CustomizeSection> {
+    pub fn customize_sections(&self, cx: &App) -> Vec<crate::state::CustomizeSection> {
         let items = self.customize_settings(cx);
         crate::state::CustomizeSection::ALL
             .into_iter()
@@ -10547,6 +10583,13 @@ impl MainView {
         )
     }
 
+    fn place_modal(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        (self.modal != Modal::None).then(|| {
+            self.parts
+                .place(PART_MODAL, draw_modal, over_everything(), cx)
+        })
+    }
+
     fn render_modal(&self, cx: &mut Context<Self>) -> Option<Div> {
         let modal = self.modal.clone();
         self.render_modal_of(&modal, cx)
@@ -10652,6 +10695,7 @@ impl MainView {
             let _ = view.update(cx, |this, cx| {
                 this.motion_frame_asked = false;
                 this.motion_frame = true;
+                this.parts.redraw_part(PART_MODAL, cx);
                 cx.notify();
             });
         });
@@ -12294,7 +12338,7 @@ impl MainView {
                     .child(content)
                     .children(panel),
             )
-            .children(unlocked.then(|| self.render_modal(cx)).flatten())
+            .children(unlocked.then(|| self.place_modal(cx)).flatten())
             .children(self.render_closing_dialog(cx))
             .children(self.compose_drag_layer(cx))
             .when_some(
@@ -12398,6 +12442,22 @@ const PART_HEADER: usize = 0;
 const PART_SIDE: usize = 1;
 const PART_PAGE: usize = 2;
 const PART_PANEL: usize = 3;
+const PART_MODAL: usize = 4;
+
+fn draw_modal(this: &mut MainView, _: &mut Window, cx: &mut Context<MainView>) -> AnyElement {
+    div()
+        .size_full()
+        .children(this.render_modal(cx))
+        .into_any_element()
+}
+
+fn over_everything() -> StyleRefinement {
+    let mut style = crate::part::full();
+    style.position = Some(Position::Absolute);
+    style.inset.top = Some(px(0.).into());
+    style.inset.left = Some(px(0.).into());
+    style
+}
 
 fn draw_header(this: &mut MainView, window: &mut Window, cx: &mut Context<MainView>) -> AnyElement {
     let wide = this.frame.wide;
@@ -12750,7 +12810,7 @@ impl Render for MainView {
             .children(self.ws_drag_listener(cx))
             .children(self.ws_drag_ghost(cx))
             .children(self.panel_drag_layer(cx))
-            .children(self.render_modal(cx))
+            .children(self.place_modal(cx))
             .children(self.render_pane_overlay(cx))
             .children(self.render_closing_dialog(cx))
             .children(self.compose_drag_layer(cx))

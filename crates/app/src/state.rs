@@ -744,6 +744,8 @@ pub struct MainView {
     pub open_after_unlock: Option<Id>,
     pub appearance_section: CustomizeSection,
     pub appearance_pinned: bool,
+    pub(crate) appearance_laid:
+        std::cell::RefCell<Option<(String, gpui_kit::Pixels, Vec<CustomizeSection>)>>,
     pub preview_pick: Option<PreviewPick>,
     pub ai_settings: Entity<crate::ai_settings::AiSettings>,
     pub download_settings: Entity<crate::download_settings::DownloadSettings>,
@@ -1448,6 +1450,7 @@ impl MainView {
             open_after_unlock: None,
             appearance_section: CustomizeSection::ALL[0],
             appearance_pinned: false,
+            appearance_laid: Default::default(),
             preview_pick: None,
             ai_settings,
             download_settings,
