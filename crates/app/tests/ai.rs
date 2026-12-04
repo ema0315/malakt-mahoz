@@ -12954,7 +12954,7 @@ fn a_mirror_shell_keeps_up_with_long_output(a: &mut TestAppContext, b: &mut Test
     let _world = start(a);
     let _child = start_child(a, b);
     let owner = session(a);
-    a.update(|cx| owner.update(cx, |s, cx| s.set_shell_place(ShellPlace::Docked, cx)));
+    a.update(|cx| owner.update(cx, |s, cx| s.put_shell(ShellPlace::Docked, None, cx)));
     pump(a, b);
     let shown = |cx: &mut TestAppContext| {
         read(cx, |s| {

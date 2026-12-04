@@ -6288,6 +6288,303 @@ every_place!(
     shows_the_terminal_pane_behind_a_tab_of_another_window_here
 );
 
+fn owner_talk(cx: &mut TestAppContext, here: &Here) -> Entity<Session> {
+    let chat = shown_here(cx, here).0;
+    cx.update(|cx| {
+        let shared = ai::shared(cx);
+        let s = shared.read(cx);
+        if s.chat_id() == chat {
+            return shared.clone();
+        }
+        s.guests
+            .iter()
+            .map(|guest| guest.session.clone())
+            .find(|guest| guest.read(cx).chat_id() == chat)
+            .expect("ペインの会話")
+    })
+}
+
+fn docked_talks(cx: &mut TestAppContext) -> Vec<Entity<Session>> {
+    cx.update(|cx| {
+        let shared = ai::shared(cx);
+        let s = shared.read(cx);
+        std::iter::once(shared.clone())
+            .chain(s.guests.iter().map(|guest| guest.session.clone()))
+            .chain(s.parallel.iter().map(|p| p.session.clone()))
+            .filter(|talk| talk.read(cx).shell_place == ai::ShellPlace::Docked)
+            .collect()
+    })
+}
+
+fn settle(cx: &mut TestAppContext, on: &TestAppContext) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        on.run_until_parked();
+    }
+}
+
+fn keeps_the_terminal_with_the_bot_that_asked_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let (elsewhere, view) = open(cx);
+    let (left, right) = two_places(cx, &world, spot);
+    let on = left.cx(cx);
+    let names = [world.a.name.clone(), world.b.name.clone()];
+    let sides = [&left, &right];
+    let talks = [owner_talk(cx, &left), owner_talk(cx, &right)];
+    assert_ne!(talks[0], talks[1], "{spot:?}");
+    let command =
+        malakt_ai::tools::summary(malakt_ai::tools::RUN_SHELL, &json!({"command": "q7xk2mvp"}));
+    let rows: Vec<(usize, usize)> = talks
+        .iter()
+        .enumerate()
+        .map(|(side, talk)| {
+            cx.update(|cx| {
+                talk.update(cx, |s, cx| {
+                    for _ in 0..side {
+                        s.items.push(Item::Assistant("名前はまだ無い。".into()));
+                    }
+                    for summary in [command.as_str(), "ターミナル 7 を開く"] {
+                        s.items.push(Item::Tool {
+                            summary: summary.to_owned().into(),
+                            state: ai::ToolState::Done,
+                        });
+                        s.items.push(Item::Assistant("吾輩は猫である。".into()));
+                    }
+                    cx.notify();
+                    (s.items.len() - 4, s.items.len() - 2)
+                })
+            })
+        })
+        .collect();
+    for _ in 0..300 {
+        settle(cx, &on);
+        if found_here(cx, &right, ("ai-tools-shell", rows[1].1)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let front = |cx: &mut TestAppContext, here: &Here| {
+        let mut on = here.cx(cx);
+        on.update_window(here.window, |_, window, _| window.activate_window())
+            .unwrap();
+        on.run_until_parked();
+    };
+    let label_of = |name: &str| format!("{name}（ターミナル）");
+    let owner = |cx: &mut TestAppContext| cx.update(|cx| ai::shell_owner(cx));
+    let close = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            ai::shared(cx).update(cx, |s, cx| s.put_shell(ai::ShellPlace::Closed, None, cx))
+        });
+        settle(cx, &on);
+    };
+
+    let menu = matches!(spot, Spot::Right | Spot::Window | Spot::Child);
+    for (at, ai_tab, what) in [
+        (1, true, "サブの bot のコマンドの行"),
+        (0, true, "隣の bot のコマンドの行"),
+        (1, false, "サブの bot のターミナルの行"),
+        (0, false, "隣の bot のターミナルの行"),
+        (1, true, "サブの bot に戻る"),
+    ] {
+        let (here, other) = (sides[at], sides[1 - at]);
+        front(cx, here);
+        let row = if ai_tab { rows[at].0 } else { rows[at].1 };
+        click_here(cx, here, ("ai-tools-shell", row));
+        settle(cx, &on);
+        assert_eq!(docked_talks(cx), [talks[at].clone()], "{spot:?}: {what}");
+        assert_eq!(owner(cx), talks[at], "{spot:?}: {what}");
+        assert!(found_here(cx, here, "ai-shell"), "{spot:?}: {what}");
+        if other.pane.is_some() {
+            assert!(!found_here(cx, other, "ai-shell"), "{spot:?}: {what}");
+        }
+        let shown = on.update(|cx| malakt_mahoz::term::shared(cx).read(cx).ai_label(cx));
+        assert_eq!(shown.as_ref(), label_of(&names[at]), "{spot:?}: {what}");
+        assert!(found_here(cx, here, "term-tab-ai"), "{spot:?}: {what}");
+        assert_eq!(
+            on.update(|cx| cx.active_window()),
+            Some(here.window),
+            "{spot:?}: {what}"
+        );
+    }
+    if menu {
+        front(cx, &left);
+        let mut at = left.cx(cx);
+        ui(&mut at, left.window, |window, cx| match left.pane {
+            Some(pane) => window.within(("pane", pane as usize)).click("ai-menu", cx),
+            None => window.within("ai-pane-in").click("ai-menu", cx),
+        });
+        pick_menu_item_here(cx, &left, "シェルを開く");
+        settle(cx, &on);
+        assert_eq!(docked_talks(cx), [talks[0].clone()], "{spot:?}: メニュー");
+        assert_eq!(owner(cx), talks[0], "{spot:?}: メニュー");
+    }
+    close(cx);
+    assert_eq!(docked_talks(cx).len(), 0, "{spot:?}");
+
+    let term_pane = cx
+        .update_window(elsewhere, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                let id = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
+                v.pane_pick = None;
+                v.put_term_in_pane(id, window, cx);
+                id
+            })
+        })
+        .unwrap();
+    ui(cx, elsewhere, |_, _| {});
+    settle(cx, &on);
+    let placed = cx.update(|cx| ai::shared(cx).read(cx).shell_place);
+    assert!(matches!(placed, ai::ShellPlace::Pane(_)), "{placed:?}");
+    for (at, ai_tab) in [(1, true), (0, true), (1, false), (1, true)] {
+        let here = sides[at];
+        front(cx, here);
+        let row = if ai_tab { rows[at].0 } else { rows[at].1 };
+        click_here(cx, here, ("ai-tools-shell", row));
+        settle(cx, &on);
+        let what = format!("ターミナルのペイン {at} {ai_tab}");
+        assert_eq!(
+            cx.update(|cx| ai::shared(cx).read(cx).shell_place),
+            placed,
+            "{spot:?}: {what}"
+        );
+        assert_eq!(docked_talks(cx).len(), 0, "{spot:?}: {what}");
+        assert_eq!(owner(cx), talks[at], "{spot:?}: {what}");
+        assert_eq!(
+            cx.update(|cx| cx.active_window()),
+            Some(elsewhere),
+            "{spot:?}: {what}"
+        );
+        let home = cx.update(|cx| {
+            let pane = view.read(cx).children[&term_pane].read(cx).bot_pane.clone();
+            pane.expect("ターミナルのペイン").read(cx).session().clone()
+        });
+        assert_eq!(home, talks[at], "{spot:?}: {what}");
+        let shown = cx.update(|cx| malakt_mahoz::term::shared(cx).read(cx).ai_label(cx));
+        assert_eq!(shown.as_ref(), label_of(&names[at]), "{spot:?}: {what}");
+        ui(cx, elsewhere, |window, _| {
+            assert!(
+                window
+                    .within(("pane", term_pane as usize))
+                    .try_find("term-tab-ai")
+                    .is_some(),
+                "{spot:?}: {what}"
+            );
+        });
+        for side in sides {
+            if side.window != elsewhere {
+                assert!(!found_here(cx, side, "ai-shell"), "{spot:?}: {what}");
+            }
+        }
+    }
+
+    let shell = cx.update(|cx| {
+        let shell = malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ShellWindow, cx).unwrap();
+        let at = malakt_mahoz::ipc::win_ref(shell, cx);
+        ai::shared(cx).update(cx, |s, cx| {
+            s.put_shell(ai::ShellPlace::Window(at), None, cx)
+        });
+        shell
+    });
+    ui(cx, shell, |_, _| {});
+    settle(cx, &on);
+    let placed = cx.update(|cx| ai::shared(cx).read(cx).shell_place);
+    assert!(matches!(placed, ai::ShellPlace::Window(_)), "{placed:?}");
+    assert_eq!(owner(cx), cx.update(|cx| ai::shared(cx)), "{spot:?}");
+    for (at, ai_tab) in [(1, true), (0, true), (1, false), (1, true)] {
+        let here = sides[at];
+        front(cx, here);
+        let row = if ai_tab { rows[at].0 } else { rows[at].1 };
+        click_here(cx, here, ("ai-tools-shell", row));
+        settle(cx, &on);
+        let what = format!("ターミナルのウィンドウ {at} {ai_tab}");
+        assert_eq!(
+            cx.update(|cx| ai::shared(cx).read(cx).shell_place),
+            placed,
+            "{spot:?}: {what}"
+        );
+        assert_eq!(docked_talks(cx).len(), 0, "{spot:?}: {what}");
+        assert_eq!(owner(cx), talks[at], "{spot:?}: {what}");
+        assert_eq!(
+            cx.update(|cx| cx.active_window()),
+            Some(shell),
+            "{spot:?}: {what}"
+        );
+        let home = cx
+            .update_window(shell, |_, window, cx| {
+                let pane = malakt_mahoz::window_pane(window, cx).expect("ターミナルのウィンドウ");
+                pane.read(cx).session().clone()
+            })
+            .unwrap();
+        assert_eq!(home, talks[at], "{spot:?}: {what}");
+        let shown = cx.update(|cx| malakt_mahoz::term::shared(cx).read(cx).ai_label(cx));
+        assert_eq!(shown.as_ref(), label_of(&names[at]), "{spot:?}: {what}");
+        ui(cx, shell, |window, _| {
+            assert!(window.try_find("term-tab-ai").is_some(), "{spot:?}: {what}");
+        });
+        for side in sides {
+            assert!(!found_here(cx, side, "ai-shell"), "{spot:?}: {what}");
+        }
+    }
+}
+every_place!(
+    every_place_keeps_the_terminal_with_the_bot_that_asked,
+    keeps_the_terminal_with_the_bot_that_asked_here
+);
+
+#[cfg(unix)]
+fn a_terminal_opened_by_a_bot_stays_with_that_bot_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let sh = malakt_term::Profile {
+        id: "sh".into(),
+        name: "sh".into(),
+        kind: malakt_term::profile::Kind::Shell,
+        program: "/bin/sh".into(),
+        args: Vec::new(),
+    };
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.set_profiles(vec![sh], cx))
+    });
+    let _tasks = open(cx);
+    let (left, right) = two_places(cx, &world, spot);
+    let on = left.cx(cx);
+    let sides = [&left, &right];
+    let talks = [owner_talk(cx, &left), owner_talk(cx, &right)];
+    for (round, at) in [1, 0, 1].into_iter().enumerate() {
+        let here = sides[at];
+        world.reply(tool_reply(&format!("t{round}"), "open_terminal", json!({})));
+        world.say_back("吾輩は猫である。");
+        say_here(cx, here, "名前はまだ無い");
+        until_here(cx, here, "どこで生れたか", |s| {
+            s.pending.is_some() || (!s.busy && !s.items.is_empty())
+        });
+        let asked = on.update(|cx| here.chat.read(cx).session().read(cx).pending.is_some());
+        if asked {
+            click_here(cx, here, "ai-allow-always");
+        }
+        until_here(cx, here, "とんと見当がつかぬ", |s| {
+            !s.busy && s.pending.is_none()
+        });
+        settle(cx, &on);
+        assert_eq!(
+            cx.update(|cx| malakt_mahoz::term::shared(cx).read(cx).tabs.len()),
+            round + 1,
+            "{spot:?}: {round}"
+        );
+        assert_eq!(docked_talks(cx), [talks[at].clone()], "{spot:?}: {round}");
+        assert!(found_here(cx, here, "term-screen"), "{spot:?}: {round}");
+        let other = sides[1 - at];
+        if other.pane.is_some() {
+            assert!(!found_here(cx, other, "term-screen"), "{spot:?}: {round}");
+        }
+    }
+    cx.update(|cx| malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.close_all(cx)));
+}
+#[cfg(unix)]
+every_place!(
+    every_place_keeps_a_terminal_opened_by_a_bot_with_that_bot,
+    a_terminal_opened_by_a_bot_stays_with_that_bot_here
+);
+
 fn fits_long_links_in_every_bubble_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());

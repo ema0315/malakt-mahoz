@@ -445,7 +445,7 @@ impl Terms {
     }
 
     pub fn ai_label(&self, cx: &App) -> SharedString {
-        let bot = crate::ai::shared(cx)
+        let bot = crate::ai::shell_owner(cx)
             .read(cx)
             .current_bot(cx)
             .map_or_else(|_| "AI".to_owned(), |bot| bot.name);
@@ -942,8 +942,13 @@ impl Terms {
             cx.defer(|cx| {
                 if let Some(session) = cx.try_global::<crate::ai::SharedSession>() {
                     session.0.clone().update(cx, |s, cx| {
-                        if s.shell_place == crate::ai::ShellPlace::Docked {
-                            s.set_shell_place(crate::ai::ShellPlace::Closed, cx);
+                        let docked = match s.shell_place {
+                            crate::ai::ShellPlace::Docked => true,
+                            crate::ai::ShellPlace::Closed => s.shell_of.is_some(),
+                            _ => false,
+                        };
+                        if docked {
+                            s.put_shell(crate::ai::ShellPlace::Closed, None, cx);
                         }
                     })
                 }

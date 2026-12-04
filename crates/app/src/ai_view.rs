@@ -966,9 +966,9 @@ impl AiPane {
                     let (session, mode) = (this.session.clone(), this.mode);
                     cx.defer(move |cx| {
                         if mode == PaneMode::ShellPane {
-                            session.update(cx, |s, cx| {
+                            ai::shared(cx).update(cx, |s, cx| {
                                 if s.shell_place == ShellPlace::Pane(crate::ipc::view_ref(me, cx)) {
-                                    s.set_shell_place(ShellPlace::Closed, cx);
+                                    s.put_shell(ShellPlace::Closed, None, cx);
                                 }
                             });
                             return;
@@ -978,7 +978,7 @@ impl AiPane {
                             return;
                         }
                         let session = match mode {
-                            PaneMode::Threads => ai::shared(cx),
+                            PaneMode::Threads | PaneMode::ShellWindow => ai::shared(cx),
                             _ => session,
                         };
                         session.update(cx, |s, cx| match mode {
@@ -986,7 +986,8 @@ impl AiPane {
                             PaneMode::ChatWindow => s.set_chat_window(None, cx),
                             PaneMode::ShellWindow => {
                                 if matches!(s.shell_place, ShellPlace::Window(_)) {
-                                    s.set_shell_place(ShellPlace::Docked, cx);
+                                    let of = s.shell_of.clone();
+                                    s.put_shell(ShellPlace::Docked, of, cx);
                                 }
                             }
                             PaneMode::Docked | PaneMode::Pane | PaneMode::ShellPane => {}
@@ -998,6 +999,7 @@ impl AiPane {
         if mode == PaneMode::Threads {
             subscriptions.push(cx.observe(&shared, |_, _, cx| cx.notify()));
         }
+        subscriptions.push(cx.observe(&shared, |this, _, cx| this.follow_shell_owner(cx)));
         subscriptions.push(cx.observe(&shared, |this, _, cx| this.sync_branch_marks(cx)));
         if mode == PaneMode::Pane {
             subscriptions.push(cx.observe(&shared, |this, shared, cx| {
@@ -1014,7 +1016,7 @@ impl AiPane {
             PaneMode::Docked | PaneMode::Threads | PaneMode::Pane | PaneMode::ShellPane => None,
         };
         if let Some(slot) = slot {
-            cx.observe_window_bounds(window, move |this, window, cx| {
+            cx.observe_window_bounds(window, move |_, window, cx| {
                 let b = window.bounds();
                 let now = Some([
                     f32::from(b.origin.x),
@@ -1022,9 +1024,7 @@ impl AiPane {
                     f32::from(b.size.width),
                     f32::from(b.size.height),
                 ]);
-                let moved = this
-                    .session
-                    .update(cx, |s, cx| s.set_window_bounds(slot, now, cx));
+                let moved = ai::shared(cx).update(cx, |s, cx| s.set_window_bounds(slot, now, cx));
                 if moved {
                     crate::session::save_soon(cx);
                 }
@@ -1321,13 +1321,16 @@ impl AiPane {
 
     pub fn claim_shell(&mut self, cx: &mut Context<Self>) {
         let me = cx.entity_id();
-        let place = self.session.read(cx).shell_place;
+        let shared = ai::shared(cx);
+        let (place, of) = {
+            let s = shared.read(cx);
+            (s.shell_place, s.shell_of.clone())
+        };
         if let ShellPlace::Window(handle) = place {
             crate::ipc::window_op(handle, crate::ipc::WinOp::Close, cx);
         }
         let me = crate::ipc::view_ref(me, cx);
-        self.session
-            .update(cx, |s, cx| s.set_shell_place(ShellPlace::Pane(me), cx));
+        shared.update(cx, |s, cx| s.put_shell(ShellPlace::Pane(me), of, cx));
         term::shared(cx).update(cx, |terms, cx| {
             let (wanted, ai) = (terms.active_tab().is_some(), terms.active.is_none());
             terms.set_focus(wanted, ai, cx);
@@ -2419,11 +2422,13 @@ impl AiPane {
     fn detach(&mut self, what: PaneMode, cx: &mut Context<Self>) {
         match crate::open_ai_window_anywhere(what, cx) {
             Ok(None) => {}
-            Ok(Some(handle)) => self.session.update(cx, |s, cx| match what {
-                PaneMode::ChatWindow => s.set_chat_window(Some(handle), cx),
-                PaneMode::ShellWindow => s.set_shell_place(ShellPlace::Window(handle), cx),
+            Ok(Some(handle)) => match what {
+                PaneMode::ChatWindow => self
+                    .session
+                    .update(cx, |s, cx| s.set_chat_window(Some(handle), cx)),
+                PaneMode::ShellWindow => self.put_shell(ShellPlace::Window(handle), cx),
                 PaneMode::Docked | PaneMode::Threads | PaneMode::Pane | PaneMode::ShellPane => {}
-            }),
+            },
             Err(e) => self.session.update(cx, |s, cx| {
                 s.set_error(
                     Some(format!("ウィンドウを開けませんでした: {e}").into()),
@@ -2435,20 +2440,15 @@ impl AiPane {
 
     fn toggle_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.read(cx).shell_place == ShellPlace::Docked {
-            self.set_shell_place(ShellPlace::Closed, cx);
+            self.close_shell(cx);
             return;
         }
-        term::shared(cx).update(cx, |terms, cx| terms.show_ai(cx));
-        self.show_terminal_here(window, cx);
+        self.show_own_shell(window, cx);
     }
 
     fn show_own_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         term::shared(cx).update(cx, |terms, cx| terms.show_ai(cx));
-        if self.session == ai::shared(cx) {
-            self.show_terminal_here(window, cx);
-            return;
-        }
-        self.set_shell_place(ShellPlace::Docked, cx);
+        self.show_terminal_here(window, cx);
     }
 
     fn show_tool_shell(
@@ -2467,50 +2467,33 @@ impl AiPane {
     }
 
     pub fn show_terminal_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shared = ai::shared(cx);
-        let place = shared.read(cx).shell_place;
-        match place {
-            ShellPlace::Window(handle)
-                if crate::ipc::window_op(handle, crate::ipc::WinOp::Activate, cx) =>
-            {
-                return;
-            }
-            ShellPlace::Pane(pane)
-                if crate::show_shell_pane_from(
-                    pane,
-                    (cx.entity_id(), self.panes.clone()),
-                    window,
-                    cx,
-                ) =>
-            {
-                return;
-            }
-            _ => {}
+        let of = self.session.read(cx).shell_key();
+        let asking = (cx.entity_id(), self.panes.clone());
+        if !crate::show_shell_home(of.clone(), Some((asking, window)), cx) {
+            ai::shared(cx).update(cx, |s, cx| s.put_shell(ShellPlace::Docked, of, cx));
+            window.activate_window();
         }
-        let own = self.session.clone();
-        if own != shared && place != ShellPlace::Closed {
-            shared.update(cx, |s, cx| s.set_shell_place(ShellPlace::Closed, cx));
-        }
-        let others: Vec<Entity<ai::Session>> = shared
-            .read(cx)
-            .guests
-            .iter()
-            .map(|guest| guest.session.clone())
-            .chain(shared.read(cx).parallel.iter().map(|p| p.session.clone()))
-            .filter(|session| *session != own)
-            .filter(|session| session.read(cx).shell_place == ShellPlace::Docked)
-            .collect();
-        for session in others {
-            session.update(cx, |s, cx| s.set_shell_place(ShellPlace::Closed, cx));
-        }
-        self.set_shell_place(ShellPlace::Docked, cx);
-        window.activate_window();
         cx.notify();
     }
 
-    fn set_shell_place(&mut self, place: ShellPlace, cx: &mut Context<Self>) {
-        self.session
-            .update(cx, |s, cx| s.set_shell_place(place, cx));
+    fn put_shell(&mut self, place: ShellPlace, cx: &mut Context<Self>) {
+        let of = self.session.read(cx).shell_key();
+        ai::shared(cx).update(cx, |s, cx| s.put_shell(place, of, cx));
+    }
+
+    fn close_shell(&mut self, cx: &mut Context<Self>) {
+        ai::shared(cx).update(cx, |s, cx| s.put_shell(ShellPlace::Closed, None, cx));
+    }
+
+    fn follow_shell_owner(&mut self, cx: &mut Context<Self>) {
+        if !self.is_term() {
+            return;
+        }
+        let owner = ai::shell_owner(cx);
+        if owner != self.session {
+            self.set_thread(owner, cx);
+            cx.notify();
+        }
     }
 
     fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -6791,9 +6774,8 @@ impl AiPane {
             })
             .when(!detached && !in_pane, |d| {
                 d.child(feel::gloss(
-                    icon_button("ai-shell-close", "x", "閉じる").on_click(
-                        cx.listener(|this, _, _, cx| this.set_shell_place(ShellPlace::Closed, cx)),
-                    ),
+                    icon_button("ai-shell-close", "x", "閉じる")
+                        .on_click(cx.listener(|this, _, _, cx| this.close_shell(cx))),
                 ))
             })
             .when(detached, |d| {
@@ -7650,7 +7632,7 @@ impl AiPane {
                 .into_any_element();
         }
         let shell_shown = self.mode == PaneMode::ShellWindow
-            || self.session.read(cx).shell_place
+            || ai::shared(cx).read(cx).shell_place
                 == ShellPlace::Pane(crate::ipc::view_ref(cx.entity_id(), cx))
             || self.session.read(cx).shell_place == ShellPlace::Docked;
         if shell_shown {
@@ -7797,7 +7779,7 @@ impl AiPane {
                 self.render_window(base, body, None, title_bar, keys_open, window, cx)
             }
             PaneMode::ShellPane => {
-                let here = self.session.read(cx).shell_place
+                let here = ai::shared(cx).read(cx).shell_place
                     == ShellPlace::Pane(crate::ipc::view_ref(cx.entity_id(), cx));
                 base.size_full()
                     .flex_col()

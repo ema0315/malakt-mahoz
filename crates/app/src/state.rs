@@ -1545,7 +1545,7 @@ impl MainView {
                         (Ok(Some(handle)), PaneMode::ChatWindow) => {
                             s.set_chat_window(Some(handle), cx)
                         }
-                        (Ok(Some(handle)), _) => s.set_shell_place(ShellPlace::Window(handle), cx),
+                        (Ok(Some(handle)), _) => s.put_shell(ShellPlace::Window(handle), None, cx),
                         (Err(e), _) => s.set_error(
                             Some(format!("ウィンドウを開けませんでした: {e}").into()),
                             cx,
@@ -5905,26 +5905,17 @@ impl MainView {
     }
 
     pub fn reveal_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let place = self.ai_session.read(cx).shell_place;
-        let mut in_window = false;
-        match place {
-            ShellPlace::Window(handle) => {
-                in_window = crate::ipc::window_op(handle, crate::ipc::WinOp::Activate, cx);
-                if !in_window {
-                    self.ai_session
-                        .update(cx, |s, cx| s.set_shell_place(ShellPlace::Docked, cx));
-                }
-            }
-            ShellPlace::Closed => self
-                .ai_session
-                .update(cx, |s, cx| s.set_shell_place(ShellPlace::Docked, cx)),
-            ShellPlace::Docked => {}
-            ShellPlace::Pane(pane) => {
-                in_window = true;
-                let _ = crate::show_shell_pane(pane, cx);
-            }
+        let of = crate::ai_tools::asking(cx);
+        if crate::show_shell_home(of.clone(), None, cx) {
+            cx.notify();
+            return;
         }
-        if !in_window && (!self.ai_open || self.ai_session.read(cx).chat_window.is_some()) {
+        let asked = of.is_some();
+        if asked || self.ai_session.read(cx).shell_place != ShellPlace::Docked {
+            self.ai_session
+                .update(cx, |s, cx| s.put_shell(ShellPlace::Docked, of, cx));
+        }
+        if !asked && (!self.ai_open || self.ai_session.read(cx).chat_window.is_some()) {
             self.toggle_ai(window, cx);
         }
         cx.notify();

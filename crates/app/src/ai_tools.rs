@@ -288,6 +288,7 @@ struct Views {
     tick: u64,
     pending: HashMap<u64, (u64, ViewAnswer)>,
     next: u64,
+    asking: Option<String>,
 }
 
 type ViewAnswer = async_channel::Sender<Result<String, String>>;
@@ -303,7 +304,11 @@ pub fn register(window: AnyWindowHandle, view: WeakEntity<MainView>, cx: &mut Ap
     views.tick += 1;
     views.local_at = views.tick;
     if crate::ipc::is_child(cx) {
-        crate::ipc::send_note(Some(0), "ai.view_used", json!({}), cx);
+        cx.defer(|cx| {
+            if target(cx).is_some() {
+                crate::ipc::send_note(Some(0), "ai.view_used", json!({}), cx);
+            }
+        });
     }
 }
 
@@ -324,7 +329,8 @@ pub fn init(cx: &mut App) {
             let id = body.get("id").and_then(Value::as_u64).unwrap_or(0);
             let name = body.get("name").and_then(Value::as_str).unwrap_or_default();
             let args = body.get("args").cloned().unwrap_or(Value::Null);
-            let result = run_view_tool(name, &args, cx);
+            let of = body.get("of").and_then(Value::as_str).map(str::to_owned);
+            let result = run_view_tool(name, &args, of, cx);
             let answer = match result {
                 Ok(text) => json!({ "id": id, "ok": text }),
                 Err(error) => json!({ "id": id, "error": error }),
@@ -379,9 +385,14 @@ pub fn init(cx: &mut App) {
     );
 }
 
+pub fn asking(cx: &mut App) -> Option<String> {
+    cx.default_global::<Views>().asking.clone()
+}
+
 pub fn run_view_tool_elsewhere(
     name: &str,
     args: &Value,
+    of: Option<&str>,
     cx: &mut App,
 ) -> Option<async_channel::Receiver<Result<String, String>>> {
     if crate::ipc::is_child(cx) {
@@ -396,7 +407,7 @@ pub fn run_view_tool_elsewhere(
     let id = views.next;
     let (tx, rx) = async_channel::bounded(1);
     views.pending.insert(id, (proc, tx));
-    let asked = json!({ "id": id, "name": name, "args": args });
+    let asked = json!({ "id": id, "name": name, "args": args, "of": of });
     if !crate::ipc::send_note(Some(proc), "ai.view_tool", asked, cx) {
         cx.default_global::<Views>().pending.remove(&id);
         return None;
@@ -466,19 +477,25 @@ fn reveal_shell_in_target(cx: &mut App) {
     let _ = other.update(cx, |_, window, cx| {
         view.update(cx, |view, cx| view.reveal_shell(window, cx));
         let place = crate::ai::shared(cx).read(cx).shell_place;
-        if !matches!(place, crate::ai::ShellPlace::Window(_)) {
+        if place == crate::ai::ShellPlace::Docked {
             window.activate_window();
         }
     });
 }
 
-pub fn run_view_tool(name: &str, args: &Value, cx: &mut App) -> Result<String, String> {
+pub fn run_view_tool(
+    name: &str,
+    args: &Value,
+    of: Option<String>,
+    cx: &mut App,
+) -> Result<String, String> {
     let (window, view) = target(cx).ok_or("タスクのウィンドウが開いていません")?;
-    window
-        .update(cx, |_, window, cx| {
-            view.update(cx, |this, cx| this.run_ai_tool(name, args, window, cx))
-        })
-        .map_err(|_| "タスクのウィンドウが閉じられました".to_owned())?
+    cx.default_global::<Views>().asking = of;
+    let result = window.update(cx, |_, window, cx| {
+        view.update(cx, |this, cx| this.run_ai_tool(name, args, window, cx))
+    });
+    cx.default_global::<Views>().asking = None;
+    result.map_err(|_| "タスクのウィンドウが閉じられました".to_owned())?
 }
 
 fn nav_json(nav: &Nav) -> Value {
@@ -1182,17 +1199,17 @@ impl MainView {
             let place = self.ai_session.read(cx).shell_place;
             match (shell, place) {
                 (true, crate::ai::ShellPlace::Closed) => self.ai_session.update(cx, |s, cx| {
-                    s.set_shell_place(crate::ai::ShellPlace::Docked, cx);
+                    s.put_shell(crate::ai::ShellPlace::Docked, None, cx);
                 }),
                 (false, crate::ai::ShellPlace::Docked | crate::ai::ShellPlace::Pane(_)) => {
                     self.ai_session.update(cx, |s, cx| {
-                        s.set_shell_place(crate::ai::ShellPlace::Closed, cx);
+                        s.put_shell(crate::ai::ShellPlace::Closed, None, cx);
                     })
                 }
                 (false, crate::ai::ShellPlace::Window(handle)) => {
                     crate::ipc::window_op(handle, crate::ipc::WinOp::Close, cx);
                     self.ai_session.update(cx, |s, cx| {
-                        s.set_shell_place(crate::ai::ShellPlace::Closed, cx);
+                        s.put_shell(crate::ai::ShellPlace::Closed, None, cx);
                     });
                 }
                 _ => {}
