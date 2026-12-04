@@ -5737,7 +5737,7 @@ impl AiPane {
                         None => Spinner::new().into_any_element(),
                     })
                     .child(div().id("ai-working-text").child(crate::shimmer::shimmer(
-                        if session.command_running() {
+                        if session.command_running() && !session.thinking_in_cli() {
                             "コマンドを実行中"
                         } else if session.streaming.is_some() {
                             "書いています"

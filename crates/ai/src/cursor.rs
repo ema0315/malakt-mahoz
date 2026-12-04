@@ -869,6 +869,8 @@ pub const CLI_ARGS: [&str; 8] = [
 #[derive(Debug, Default)]
 pub struct CliStream {
     text: String,
+    calls: String,
+    used_own_tools: bool,
     result: Option<Value>,
 }
 
@@ -880,7 +882,19 @@ impl CliStream {
         };
         match event.get("type").and_then(Value::as_str) {
             Some("result") if event.get("result").is_some_and(Value::is_string) => {
+                let mut event = event;
+                if self.used_own_tools {
+                    event["result"] = Value::String(format!("{}{}", self.calls, self.text));
+                }
                 self.result = Some(event);
+                true
+            }
+            Some("tool_call") => {
+                if event.get("subtype").and_then(Value::as_str) == Some("started") {
+                    self.used_own_tools = true;
+                    self.calls.push_str(&fenced_calls(&self.text));
+                    self.text.clear();
+                }
                 true
             }
             Some("assistant") => {
@@ -913,6 +927,23 @@ impl CliStream {
     pub fn result(&self) -> Option<&Value> {
         self.result.as_ref()
     }
+}
+
+fn fenced_calls(text: &str) -> String {
+    let open = format!("```{}", crate::wire::CURSOR_FENCE);
+    let mut kept = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(&open) {
+        let after = &rest[start + open.len()..];
+        let Some(end) = after.find("```") else {
+            break;
+        };
+        kept.push_str(&open);
+        kept.push_str(&after[..end + 3]);
+        kept.push('\n');
+        rest = &after[end + 3..];
+    }
+    kept
 }
 
 pub fn cli_failure(code: Option<i32>, output: &str) -> String {
@@ -1169,13 +1200,43 @@ mod tests {
         assert!(!stream.line(&flushed));
         assert!(!stream.line(&delta("\n```malakt-tool\n{\"name\": \"list_people\"}\n```")));
         assert_eq!(stream.shown(), "吾輩は猫である。");
-        let call =
-            json!({"type": "tool_call", "subtype": "started", "call_id": "k3vn8rtc"}).to_string();
-        assert!(stream.line(&call));
         assert!(stream.result().is_none());
         let result = json!({"type": "result", "subtype": "success", "result": "吾輩は猫である。", "session_id": "q7xk2mvp"});
         assert!(stream.line(&result.to_string()));
         assert_eq!(stream.result(), Some(&result));
+    }
+
+    #[test]
+    fn text_written_before_cursors_own_tools_is_left_out_of_the_reply() {
+        let mut stream = CliStream::default();
+        let delta = |text: &str| {
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]},
+                   "session_id": "q7xk2mvp", "timestamp_ms": 1})
+            .to_string()
+        };
+        let started = |id: &str| {
+            json!({"type": "tool_call", "subtype": "started", "call_id": id, "session_id": "q7xk2mvp"})
+                .to_string()
+        };
+        let fence = "```malakt-tool\n{\"name\": \"list_people\"}\n```";
+        assert!(!stream.line(&delta("吾輩は猫である。")));
+        assert!(!stream.line(&delta(&format!("\n{fence}"))));
+        assert!(stream.line(&started("k3vn8rtc")));
+        assert_eq!(stream.shown(), "");
+        let done =
+            json!({"type": "tool_call", "subtype": "completed", "call_id": "k3vn8rtc"}).to_string();
+        assert!(stream.line(&done));
+        assert!(!stream.line(&delta("名前はまだ無い。")));
+        assert_eq!(stream.shown(), "名前はまだ無い。");
+        let all = format!("吾輩は猫である。\n{fence}名前はまだ無い。");
+        let result = json!({"type": "result", "subtype": "success", "result": all, "session_id": "q7xk2mvp"});
+        assert!(stream.line(&result.to_string()));
+        let reply =
+            crate::wire::parse(crate::wire::Wire::Cursor, stream.result().unwrap()).unwrap();
+        assert_eq!(reply.text, "名前はまだ無い。");
+        assert_eq!(reply.calls.len(), 1);
+        assert_eq!(reply.calls[0].name, "list_people");
+        assert_eq!(stream.result().unwrap()["session_id"], "q7xk2mvp");
     }
 
     #[test]
