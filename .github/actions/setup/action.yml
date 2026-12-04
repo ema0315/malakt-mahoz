@@ -20,6 +20,18 @@ runs:
     - name: rustfmt と clippy を入れる
       shell: bash
       run: mise exec -- rustup component add rustfmt clippy
+    - name: ランナーに入っているほかの版の Rust を消す
+      shell: bash
+      run: |
+        pinned=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+        mise exec -- rustup default "$pinned"
+        for toolchain in $(mise exec -- rustup toolchain list --quiet | tr -d '\r'); do
+          case "$toolchain" in
+            "$pinned"-*) ;;
+            *) mise exec -- rustup toolchain uninstall "$toolchain" ;;
+          esac
+        done
+        mise exec -- rustup toolchain list
     - uses: Swatinem/rust-cache@v2
       with:
         prefix-key: ${{ inputs.cache-prefix }}
