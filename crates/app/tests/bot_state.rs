@@ -2665,11 +2665,9 @@ fn scrolls_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext,
     frame(cx);
     let counts = malakt_mahoz::part::redraw_counts();
     let from = offset(cx);
-    let started = std::time::Instant::now();
     for _ in 0..20 {
         scroll(cx);
     }
-    eprintln!("SCROLLTIME {spot:?} {:?}", started.elapsed() / 20);
     assert!(offset(cx) < from - px(400.), "{spot:?}: 見当がつかぬ");
     assert_eq!(
         malakt_mahoz::part::redraw_counts(),
