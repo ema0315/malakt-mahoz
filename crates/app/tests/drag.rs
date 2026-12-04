@@ -6,6 +6,8 @@ use gpui_kit::{
 };
 use malakt_core::panes::Dir;
 use malakt_core::{Scope, Store, Task, TaskFilter};
+use malakt_mahoz::drag_ghost::{GhostOs, GhostView, Native, PAD};
+use malakt_mahoz::far_drag::{chip_in, ghost_window, Carried};
 use malakt_mahoz::state::DropTarget;
 use malakt_mahoz::{ai, db, MainView, Nav};
 
@@ -334,6 +336,322 @@ fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_carried_task_is_drawn_in_every_other_window_it_reaches(cx: &mut TestAppContext) {
+    let seed = start(cx);
+    let size = win(1200., 800.);
+    let (left, _) = open(
+        cx,
+        Point::default(),
+        size,
+        Nav::Workspace(seed.festival.clone()),
+    );
+    let origin = point(size.width + px(40.), px(60.));
+    let (right, _) = open(cx, origin, size, Nav::Workspace(seed.sports.clone()));
+    let shown = |cx: &mut TestAppContext, window| cx.update(|cx| chip_in(window, cx));
+    let title = |shown: Option<(Carried, Point<Pixels>)>| match shown {
+        Some((Carried::Task { title, .. }, at)) => Some((title, at)),
+        _ => None,
+    };
+
+    let from = center(cx, left, ("title", 0usize));
+    drag(cx, left, from, from + point(px(40.), px(0.)), false);
+    assert_eq!(shown(cx, left), None);
+    assert_eq!(shown(cx, right), None);
+
+    let edge = point(size.width - px(20.), px(300.));
+    drag(cx, left, from, edge, false);
+    assert_eq!(shown(cx, left), None);
+    assert_eq!(
+        title(shown(cx, right)),
+        Some(("なかったただ".to_owned(), edge - origin))
+    );
+
+    let row = center(cx, right, ("title", 0usize));
+    drag(cx, left, edge, row + origin, false);
+    assert_eq!(shown(cx, left), None);
+    assert_eq!(
+        title(shown(cx, right)),
+        Some(("なかったただ".to_owned(), row))
+    );
+
+    {
+        let mut v = VisualTestContext::from_window(left, cx);
+        v.simulate_mouse_up(row + origin, MouseButton::Left, Modifiers::default());
+        v.run_until_parked();
+    }
+    assert_eq!(shown(cx, right), None);
+}
+
+thread_local! {
+    static PLACED: std::cell::RefCell<Vec<(Native, Native, Point<Pixels>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn fake_native(window: &gpui_kit::Window) -> Option<Native> {
+    Some(Native::Fake(window.window_handle().window_id().as_u64()))
+}
+
+fn fake_place(ghost: Native, source: Native, at: Point<Pixels>, _: f32) {
+    PLACED.with(|placed| placed.borrow_mut().push((ghost, source, at)));
+}
+
+fn carry_in_a_fake_os_window(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(GhostOs {
+            native: fake_native,
+            prepare: |_| {},
+            place: fake_place,
+        })
+    });
+}
+
+fn carried_in_the_os_window(cx: &mut TestAppContext) -> Option<(AnyWindowHandle, Carried)> {
+    cx.update(|cx| {
+        let window = ghost_window(cx)?;
+        let root = window.downcast::<gpui_kit::base::Root>()?;
+        let view = root
+            .read(cx)
+            .ok()?
+            .view()
+            .clone()
+            .downcast::<GhostView>()
+            .ok()?;
+        Some((window, view.read(cx).carried().clone()))
+    })
+}
+
+#[gpui_kit::test]
+fn the_carried_item_follows_the_pointer_in_its_own_os_window(cx: &mut TestAppContext) {
+    let seed = start(cx);
+    carry_in_a_fake_os_window(cx);
+    let size = win(1200., 800.);
+    let (left, from_view) = open(
+        cx,
+        Point::default(),
+        size,
+        Nav::Workspace(seed.festival.clone()),
+    );
+    let origin = point(size.width + px(40.), px(60.));
+    let (right, to_view) = open(cx, origin, size, Nav::Workspace(seed.sports.clone()));
+    let windows = cx.update(|cx| cx.windows().len());
+    let source = Native::Fake(left.window_id().as_u64());
+    let corner = |at: Point<Pixels>| at + point(px(10. - PAD), px(10. - PAD));
+
+    let from = center(cx, left, ("title", 0usize));
+    let desk = point(size.width + px(20.), px(300.));
+    drag(cx, left, from, desk, false);
+    let (ghost, carried) = carried_in_the_os_window(cx).expect("のは時");
+    assert!(matches!(carried, Carried::Task { title, .. } if title == "なかったただ"));
+    assert_eq!(cx.update(|cx| cx.windows().len()), windows + 1);
+    assert_eq!(
+        PLACED.with(|placed| placed.borrow().last().copied()),
+        Some((
+            Native::Fake(ghost.window_id().as_u64()),
+            source,
+            corner(desk)
+        ))
+    );
+    assert_eq!(cx.update(|cx| chip_in(left, cx)), None);
+    assert_eq!(cx.update(|cx| chip_in(right, cx)), None);
+
+    let row = center(cx, right, ("title", 0usize));
+    drag(cx, left, desk, row + origin, true);
+    assert_eq!(
+        PLACED.with(|placed| placed.borrow().last().copied()),
+        Some((
+            Native::Fake(ghost.window_id().as_u64()),
+            source,
+            corner(row + origin)
+        ))
+    );
+    cx.run_until_parked();
+    assert!(carried_in_the_os_window(cx).is_none());
+    assert_eq!(cx.update(|cx| cx.windows().len()), windows);
+    assert_eq!(
+        titles(cx, &to_view),
+        ["なかったただ", "前はまだ無い", "いう話であるし"]
+    );
+    assert_eq!(titles(cx, &from_view), ["浮いた時ばか", "ろしいとも思"]);
+
+    let ws = cx.update(|cx| {
+        let v = from_view.read(cx);
+        v.tree
+            .iter()
+            .position(|r| v.workspaces[r.index].id == seed.sports)
+            .unwrap()
+    });
+    let from = center(cx, left, ("ws", ws));
+    drag(cx, left, from, desk, false);
+    let (_, carried) = carried_in_the_os_window(cx).expect("のは時");
+    assert!(matches!(carried, Carried::Workspace { name, .. } if name == "なかっ"));
+    {
+        let mut v = VisualTestContext::from_window(left, cx);
+        v.simulate_mouse_up(desk, MouseButton::Left, Modifiers::default());
+        v.run_until_parked();
+    }
+    cx.run_until_parked();
+    assert!(carried_in_the_os_window(cx).is_none());
+}
+
+fn round_corners_show_what_is_around(cx: &mut TestAppContext, window: AnyWindowHandle, at: &str) {
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_window_scale(window, scale);
+        cx.run_until_parked();
+        ui(cx, window, |_, _| {});
+        let leaks = cx
+            .update_window(window, |_, window, _| window.corner_leaks())
+            .unwrap();
+        assert!(leaks.is_empty(), "{at} {scale} {leaks:?}");
+        cx.simulate_window_frame(window);
+        cx.run_until_parked();
+        let leaks = cx
+            .update_window(window, |_, window, _| window.corner_leaks())
+            .unwrap();
+        assert!(leaks.is_empty(), "{at} {scale} {leaks:?}");
+    }
+    cx.simulate_window_scale(window, 1.);
+    cx.run_until_parked();
+    ui(cx, window, |_, _| {});
+}
+
+fn the_carried_chips_keep_inside_their_round_corners(cx: &mut TestAppContext, os_window: bool) {
+    use malakt_core::panes::Action;
+    use malakt_mahoz::theme::{self, Choice};
+    let seed = start(cx);
+    if os_window {
+        carry_in_a_fake_os_window(cx);
+    }
+    let size = win(1200., 900.);
+    let (left, from_view) = open(
+        cx,
+        Point::default(),
+        size,
+        Nav::Workspace(seed.festival.clone()),
+    );
+    let origin = point(size.width + px(40.), px(60.));
+    let (right, _) = open(cx, origin, size, Nav::Workspace(seed.sports.clone()));
+    cx.update(|cx| {
+        left.update(cx, |_, window, cx| {
+            from_view.update(cx, |v, cx| {
+                v.pane_action(Action::Tab, window, cx);
+                v.pane_pick = None;
+            })
+        })
+        .unwrap()
+    });
+    cx.update(|cx| from_view.update(cx, |v, cx| v.go(Nav::Workspace(seed.festival.clone()), cx)));
+    ui(cx, left, |_, _| {});
+    let ws = cx.update(|cx| {
+        let v = from_view.read(cx);
+        v.tree
+            .iter()
+            .position(|r| v.workspaces[r.index].id == seed.sports)
+            .unwrap()
+    });
+    let over = center(cx, right, ("title", 0usize)) + origin;
+    let grips = [
+        ("task", center(cx, left, ("title", 0usize))),
+        ("workspace", center(cx, left, ("ws", ws))),
+        ("tab", center(cx, left, ("pane-tab", 1usize))),
+    ];
+    for (kind, from) in grips {
+        drag(cx, left, from, over, false);
+        let drawn = match os_window {
+            true => carried_in_the_os_window(cx).expect(kind).0,
+            false => {
+                assert!(cx.update(|cx| chip_in(right, cx)).is_some(), "{kind}");
+                right
+            }
+        };
+        for choice in [Choice::Light, Choice::Dark] {
+            ui(cx, drawn, |window, cx| {
+                theme::set(choice, window, cx).unwrap()
+            });
+            round_corners_show_what_is_around(cx, drawn, &format!("{kind} {choice:?}"));
+        }
+        {
+            let mut v = VisualTestContext::from_window(left, cx);
+            v.simulate_mouse_move(from, MouseButton::Left, Modifiers::default());
+            v.simulate_mouse_up(from, MouseButton::Left, Modifiers::default());
+            v.run_until_parked();
+        }
+        cx.run_until_parked();
+        assert!(carried_in_the_os_window(cx).is_none(), "{kind}");
+        assert_eq!(cx.update(|cx| chip_in(right, cx)), None, "{kind}");
+        ui(cx, left, |_, _| {});
+        ui(cx, right, |_, _| {});
+    }
+}
+
+#[gpui_kit::test]
+fn the_carried_chip_keeps_inside_its_round_corners_in_its_own_os_window(cx: &mut TestAppContext) {
+    the_carried_chips_keep_inside_their_round_corners(cx, true);
+}
+
+#[gpui_kit::test]
+fn the_carried_chip_keeps_inside_its_round_corners_in_the_other_window(cx: &mut TestAppContext) {
+    the_carried_chips_keep_inside_their_round_corners(cx, false);
+}
+
+#[gpui_kit::test]
+fn pane_tabs_are_dropped_on_another_window_under_the_os_window(cx: &mut TestAppContext) {
+    use malakt_core::panes::Action;
+    start(cx);
+    carry_in_a_fake_os_window(cx);
+    let (left, from_view) = open(cx, Point::default(), win(1200., 900.), Nav::Home);
+    let far = point(px(2600.), px(40.));
+    let (right, to_view) = open(cx, far, win(1200., 900.), Nav::Home);
+    let act =
+        |cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>, action| {
+            cx.update(|cx| {
+                window
+                    .update(cx, |_, window, cx| {
+                        view.update(cx, |v, cx| {
+                            v.pane_action(action, window, cx);
+                            v.pane_pick = None;
+                        })
+                    })
+                    .unwrap()
+            });
+            ui(cx, window, |_, _| {});
+        };
+    act(cx, left, &from_view, Action::Split(Dir::Right));
+    act(cx, left, &from_view, Action::Tab);
+    cx.update(|cx| from_view.update(cx, |v, cx| v.go(Nav::All, cx)));
+    ui(cx, left, |_, _| {});
+    act(cx, right, &to_view, Action::Split(Dir::Right));
+    let windows = cx.update(|cx| cx.windows().len());
+    let panes = cx.update(|cx| to_view.read(cx).layout.panes().len());
+
+    let from = center(cx, left, ("pane-tab", 2usize));
+    let over = center(cx, right, ("pane", 1usize));
+    drag(cx, left, from, over + far, false);
+    let (_, carried) = carried_in_the_os_window(cx).expect("のは時");
+    assert_eq!(
+        carried,
+        Carried::Tab {
+            name: "すべてのタスク".into()
+        }
+    );
+    cx.update(|cx| {
+        let (name, at, _) = to_view.read(cx).tab_guest.clone().expect("の掌に載せら");
+        assert_eq!((name.as_ref(), at), ("すべてのタスク", over));
+    });
+    {
+        let mut v = VisualTestContext::from_window(left, cx);
+        v.simulate_mouse_up(over + far, MouseButton::Left, Modifiers::default());
+        v.run_until_parked();
+    }
+    cx.run_until_parked();
+    assert!(carried_in_the_os_window(cx).is_none());
+    assert_eq!(cx.update(|cx| cx.windows().len()), windows);
+    assert_eq!(
+        cx.update(|cx| to_view.read(cx).layout.panes().len()),
+        panes + 1
+    );
+}
+
+#[gpui_kit::test]
 fn tasks_are_dragged_to_another_pane(cx: &mut TestAppContext) {
     let seed = start(cx);
     let (window, view) = open(
@@ -585,6 +903,16 @@ fn pane_tabs_are_dropped_on_another_window(cx: &mut TestAppContext) {
         let (name, at, pane) = to_view.read(cx).tab_guest.clone().expect("の掌に載せら");
         assert_eq!(name.as_ref(), "すべてのタスク");
         assert_eq!((at, pane), (over, Some(1)));
+        assert_eq!(
+            chip_in(right, cx),
+            Some((
+                Carried::Tab {
+                    name: "すべてのタスク".into()
+                },
+                over
+            ))
+        );
+        assert_eq!(chip_in(left, cx), None);
     });
     {
         let mut v = VisualTestContext::from_window(left, cx);
@@ -602,6 +930,7 @@ fn pane_tabs_are_dropped_on_another_window(cx: &mut TestAppContext) {
     }
     cx.run_until_parked();
     assert!(cx.update(|cx| to_view.read(cx).tab_guest.is_none()));
+    assert_eq!(cx.update(|cx| chip_in(right, cx)), None);
     ui(cx, left, |_, _| {});
     ui(cx, right, |_, _| {});
     assert_eq!(cx.update(|cx| cx.windows().len()), windows);
@@ -884,8 +1213,21 @@ fn tasks_and_workspaces_are_dropped_on_the_bot_window_of_another_process(
     let from = center(a, left, ("title", 0usize));
     drag_across(a, b, left, from, across);
     assert!(b.update(|cx| chat.read(cx).drop_over()));
+    let id = task(a, "なかったただ").id;
+    assert_eq!(
+        b.update(|cx| chip_in(bots, cx)),
+        Some((
+            Carried::Task {
+                id: id.clone(),
+                title: "なかったただ".into()
+            },
+            across - origin
+        ))
+    );
+    assert_eq!(a.update(|cx| chip_in(left, cx)), None);
     release(a, b, left, across);
     assert!(!b.update(|cx| chat.read(cx).drop_over()));
+    assert_eq!(b.update(|cx| chip_in(bots, cx)), None);
     let id = task(a, "なかったただ").id;
     assert_eq!(attached(a).0, vec![(id, "なかったただ".into())]);
     assert_eq!(titles(a, &from_view), ["なかったただ", "浮いた時ばか"]);
@@ -900,8 +1242,21 @@ fn tasks_and_workspaces_are_dropped_on_the_bot_window_of_another_process(
     let from = center(a, left, ("ws", row));
     drag_across(a, b, left, from, across);
     assert!(b.update(|cx| chat.read(cx).drop_over()));
+    assert_eq!(
+        b.update(|cx| chip_in(bots, cx)),
+        Some((
+            Carried::Workspace {
+                id: seed.sports.clone(),
+                name: "なかっ".into(),
+                icon: None,
+                color: None
+            },
+            across - origin
+        ))
+    );
     release(a, b, left, across);
     assert!(!b.update(|cx| chat.read(cx).drop_over()));
+    assert_eq!(b.update(|cx| chip_in(bots, cx)), None);
     assert_eq!(attached(a).1, vec![(seed.sports.clone(), "なかっ".into())]);
     a.update(|cx| assert!(from_view.read(cx).ws_drag.is_none()));
 }

@@ -36,6 +36,7 @@ pub mod download_rules;
 pub mod download_settings;
 pub mod downloads;
 pub mod downloads_ui;
+pub mod drag_ghost;
 pub mod drops;
 pub mod estimate_pick;
 pub mod faces;
@@ -953,8 +954,9 @@ pub(crate) fn pane_host_at(
     if let Some(stack) = cx.window_stack() {
         windows.sort_by_key(|w| stack.iter().position(|s| s == w).unwrap_or(usize::MAX));
     }
+    let ghost = far_drag::ghost_window(cx);
     for handle in windows {
-        if handle == own {
+        if handle == own || Some(handle) == ghost {
             continue;
         }
         let Ok(bounds) = handle.update(cx, |_, window, _| window.bounds()) else {

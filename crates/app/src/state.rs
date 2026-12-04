@@ -3164,7 +3164,7 @@ impl MainView {
             id: id.to_string(),
             title: title.to_string(),
         };
-        crate::far_drag::over(far, screen, &carried, cx);
+        crate::far_drag::over(far, screen, &carried, window, cx);
         let Some(drag) = self.task_drag.as_mut() else {
             return;
         };
