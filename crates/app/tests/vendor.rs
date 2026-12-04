@@ -146,3 +146,23 @@ fn a_reused_view_keeps_its_window_drag_area(cx: &mut gpui_kit::TestAppContext) {
         );
     }
 }
+
+#[test]
+fn only_the_app_resource_embeds_the_windows_manifest() {
+    let rc =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icon/icon.rc"))
+            .unwrap();
+    let manifests = rc
+        .lines()
+        .filter(|line| line.split_whitespace().nth(1) == Some("24"))
+        .count();
+    assert_eq!(manifests, 1);
+    let build = std::fs::read_to_string(vendor().join("gpui-pre/build.rs")).unwrap();
+    assert!(build.contains("not(feature = \"windows-manifest-provided-by-host\")"));
+    for host in ["gpui-component", "gpui-base"] {
+        let manifest = std::fs::read_to_string(vendor().join(host).join("Cargo.toml")).unwrap();
+        let start = manifest.find("[dependencies.gpui]\n").unwrap();
+        let block = &manifest[start..start + manifest[start..].find("\n\n").unwrap()];
+        assert!(block.contains("features = [\"windows-manifest-provided-by-host\"]"));
+    }
+}

@@ -89,6 +89,7 @@ test-support = [
 ]
 wayland = []
 windows-manifest = ["dep:embed-resource"]
+windows-manifest-provided-by-host = []
 x11 = ["scap?/x11"]
 
 [lib]

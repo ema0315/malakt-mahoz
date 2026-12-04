@@ -29,12 +29,18 @@ fn main() {
     }
 
     if target_os == "windows" {
-        #[cfg(feature = "windows-manifest")]
+        #[cfg(all(
+            feature = "windows-manifest",
+            not(feature = "windows-manifest-provided-by-host")
+        ))]
         embed_resource();
     }
 }
 
-#[cfg(feature = "windows-manifest")]
+#[cfg(all(
+    feature = "windows-manifest",
+    not(feature = "windows-manifest-provided-by-host")
+))]
 fn embed_resource() {
     let resource_dir = std::path::Path::new("resources/windows");
     let manifest = resource_dir.join("gpui.manifest.xml");

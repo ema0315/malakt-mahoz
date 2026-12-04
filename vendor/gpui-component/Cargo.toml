@@ -278,6 +278,7 @@ version = "2.1.0"
 
 [dependencies.gpui]
 version = "=0.3.14"
+features = ["windows-manifest-provided-by-host"]
 package = "gpui-pre"
 
 [dependencies.gpui-base]
