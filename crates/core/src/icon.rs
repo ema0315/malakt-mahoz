@@ -20,17 +20,24 @@ fn name_of(png: &[u8]) -> String {
     format!("{CUSTOM_PREFIX}{}", &hash[..HASH_CHARS])
 }
 
+const JPEG_MAGIC: &[u8] = b"\xff\xd8\xff";
+
+pub fn is_svg(bytes: &[u8]) -> bool {
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let head = &text[..text.len().min(4096)];
+    text.iter()
+        .find(|b| !b.is_ascii_whitespace())
+        .is_some_and(|&b| b == b'<')
+        && head.windows(4).any(|w| w.eq_ignore_ascii_case(b"<svg"))
+}
+
 fn check(png: &[u8]) -> Result<()> {
-    if !png.starts_with(PNG_MAGIC) {
-        return Err(Error::Invalid("アイコンの画像が PNG ではありません".into()));
+    if png.starts_with(PNG_MAGIC) || png.starts_with(JPEG_MAGIC) || is_svg(png) {
+        return Ok(());
     }
-    if png.len() > MAX_CUSTOM_ICON_BYTES {
-        return Err(Error::Invalid(format!(
-            "アイコンの画像が大きすぎます（{} KB まで）",
-            MAX_CUSTOM_ICON_BYTES / 1024
-        )));
-    }
-    Ok(())
+    Err(Error::Invalid(
+        "画像が PNG・JPEG・SVG のどれでもありません".into(),
+    ))
 }
 
 pub(crate) fn put(conn: &Connection, name: &str, png: &[u8]) -> Result<()> {
@@ -108,13 +115,24 @@ mod tests {
     }
 
     #[test]
-    fn only_small_pngs_are_kept() {
+    fn png_jpeg_and_svg_images_of_any_size_are_kept() {
         let mut store = Store::open_in_memory().unwrap();
-        assert!(store.add_custom_icon(b"<svg/>").is_err());
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"/>"#;
         let mut big = png(0);
-        big.resize(MAX_CUSTOM_ICON_BYTES + 1, 0);
-        assert!(store.add_custom_icon(&big).is_err());
-        assert!(store.custom_icons().unwrap().is_empty());
+        big.resize(MAX_CUSTOM_ICON_BYTES * 8, 0);
+        let jpeg = [JPEG_MAGIC, &[9; 16]].concat();
+        let kept: Vec<String> = [svg.as_slice(), &big, &jpeg]
+            .into_iter()
+            .map(|bytes| store.add_custom_icon(bytes).unwrap())
+            .collect();
+        assert!(kept.iter().all(|name| is_custom(name)), "{kept:?}");
+        assert_eq!(
+            store.custom_icon(&kept[0]).unwrap().as_deref(),
+            Some(svg.as_slice())
+        );
+        assert!(is_svg(svg) && !is_svg(&big) && !is_svg(&jpeg));
+        assert!(store.add_custom_icon(b"q7xk2mvp").is_err());
+        assert_eq!(store.custom_icons().unwrap().len(), 3);
     }
 
     const DAY_MS: i64 = 24 * 60 * 60 * 1000;

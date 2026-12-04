@@ -5,6 +5,11 @@ use crate::model::{new_id, now_ms, Id};
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
 
+pub use crate::backdrop::{
+    is_shape_word, tokens, unquote, Backdrop, BackdropStyle, Effect, Effects, Fit, Layer, Scene,
+    Tuning, BUILT_IN_SHAPES, VIVID,
+};
+
 pub const MAIN_BOT_SETTING: &str = "ai.bot.main";
 pub const MAX_INSTRUCTIONS_CHARS: usize = 8000;
 pub const MAX_NAME_CHARS: usize = 40;
@@ -84,198 +89,32 @@ pub struct AiBot {
     pub background: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Backdrop {
-    Tint(Vec<u32>),
-    Fade(Vec<u32>),
-    Lines(Vec<u32>),
-    Image(String),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Effect {
-    Sparkle,
-    Float,
-    Spin,
-}
-
-impl Effect {
-    pub const ALL: [Effect; 3] = [Effect::Sparkle, Effect::Float, Effect::Spin];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Effect::Sparkle => "sparkle",
-            Effect::Float => "float",
-            Effect::Spin => "spin",
-        }
-    }
-
-    fn parse(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|e| e.as_str() == word)
-    }
-
-    fn bit(self) -> u8 {
-        1 << Self::ALL
-            .iter()
-            .position(|e| *e == self)
-            .unwrap_or_default()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Effects(u8);
-
-impl Effects {
-    pub fn contains(self, effect: Effect) -> bool {
-        self.0 & effect.bit() != 0
-    }
-
-    pub fn with(self, effect: Effect) -> Self {
-        Self(self.0 | effect.bit())
-    }
-
-    pub fn toggled(self, effect: Effect) -> Self {
-        Self(self.0 ^ effect.bit())
-    }
-
-    pub fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    pub fn iter(self) -> impl Iterator<Item = Effect> {
-        Effect::ALL.into_iter().filter(move |e| self.contains(*e))
-    }
-}
-
-impl<const N: usize> From<[Effect; N]> for Effects {
-    fn from(effects: [Effect; N]) -> Self {
-        effects.into_iter().fold(Self::default(), Self::with)
-    }
-}
-
-pub const VIVID: &str = "vivid";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct BackdropStyle {
-    pub vivid: bool,
-    pub effects: Effects,
-}
-
-impl BackdropStyle {
-    pub fn split(text: &str) -> (&str, Self) {
-        let mut rest = text.trim();
-        let mut style = Self::default();
-        while !rest.is_empty() {
-            let (head, word) = rest.rsplit_once(char::is_whitespace).unwrap_or(("", rest));
-            match (word, Effect::parse(word)) {
-                (VIVID, _) => style.vivid = true,
-                (_, Some(effect)) => style.effects = style.effects.with(effect),
-                _ => break,
-            }
-            rest = head.trim_end();
-        }
-        (rest, style)
-    }
-
-    pub fn suffix(self) -> String {
-        let vivid = self.vivid.then_some(VIVID);
-        let effects = self.effects.iter().map(Effect::as_str);
-        vivid
-            .into_iter()
-            .chain(effects)
-            .map(|word| format!(" {word}"))
-            .collect()
-    }
-
-    pub fn background(self, base: Option<&Backdrop>) -> Option<String> {
-        let text = base.map(Backdrop::key).unwrap_or_default() + &self.suffix();
-        Some(text.trim().to_owned()).filter(|text| !text.is_empty())
-    }
-}
-
-fn hex(text: &str) -> Option<u32> {
-    let digits = text.trim().strip_prefix('#')?;
-    if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    match digits.len() {
-        6 => u32::from_str_radix(digits, 16).ok(),
-        3 => u32::from_str_radix(&digits.chars().flat_map(|c| [c, c]).collect::<String>(), 16).ok(),
-        _ => None,
-    }
-}
-
-fn hues(rest: Option<&str>) -> Option<Vec<u32>> {
-    match rest.filter(|r| !r.is_empty()) {
-        None => Some(Vec::new()),
-        Some(text) => text.split(',').map(hex).collect(),
-    }
-}
-
-fn hues_key(kind: &str, hues: &[u32]) -> String {
-    match hues {
-        [] => kind.to_owned(),
-        _ => {
-            let list: Vec<String> = hues.iter().map(|h| format!("#{h:06x}")).collect();
-            format!("{kind}:{}", list.join(","))
-        }
-    }
-}
-
-impl Backdrop {
-    pub fn parse(text: &str) -> Option<Self> {
-        let text = BackdropStyle::split(text).0;
-        let (kind, rest) = match text.trim().split_once(':') {
-            Some((kind, rest)) => (kind.trim(), Some(rest.trim())),
-            None => (text.trim(), None),
-        };
-        match kind {
-            "tint" => hues(rest).map(Self::Tint),
-            "lines" => hues(rest).map(Self::Lines),
-            "fade" => hues(rest).map(Self::Fade),
-            "image" => rest
-                .filter(|name| crate::icon::is_custom(name))
-                .map(|name| Self::Image(name.to_owned())),
-            _ => None,
-        }
-    }
-
-    pub fn key(&self) -> String {
-        match self {
-            Self::Tint(hues) => hues_key("tint", hues),
-            Self::Lines(hues) => hues_key("lines", hues),
-            Self::Fade(hues) => hues_key("fade", hues),
-            Self::Image(name) => format!("image:{name}"),
-        }
-    }
-}
-
 impl AiBot {
     pub fn custom_images(&self) -> Vec<String> {
         let icon = self
             .icon
             .clone()
             .filter(|icon| crate::icon::is_custom(icon));
-        let behind = match self.backdrop() {
-            Some(Backdrop::Image(name)) => Some(name),
-            _ => None,
-        };
-        icon.into_iter().chain(behind).collect()
+        icon.into_iter().chain(self.scene().images()).collect()
+    }
+
+    pub fn scene(&self) -> Scene {
+        self.background
+            .as_deref()
+            .and_then(|text| Scene::parse(text).ok())
+            .unwrap_or_default()
     }
 
     pub fn backdrop(&self) -> Option<Backdrop> {
-        self.background.as_deref().and_then(Backdrop::parse)
+        self.scene().backdrop()
     }
 
     pub fn has_backdrop(&self) -> bool {
-        self.backdrop().is_some() || !self.backdrop_style().effects.is_empty()
+        !self.scene().layers.is_empty()
     }
 
     pub fn backdrop_style(&self) -> BackdropStyle {
-        self.background
-            .as_deref()
-            .map(|text| BackdropStyle::split(text).1)
-            .unwrap_or_default()
+        self.scene().style()
     }
 
     pub fn icon_name(&self) -> &str {
@@ -363,27 +202,28 @@ fn clean_color(color: Option<&str>) -> Result<Option<String>> {
 }
 
 fn clean_background(background: Option<&str>) -> Result<Option<String>> {
-    match background.map(str::trim).filter(|b| !b.is_empty()) {
-        None => Ok(None),
-        Some(text)
-            if BackdropStyle::split(text).0.is_empty()
-                && !BackdropStyle::split(text).1.effects.is_empty() =>
-        {
-            Ok(BackdropStyle::split(text).1.background(None))
+    let Some(text) = background.map(str::trim).filter(|b| !b.is_empty()) else {
+        return Ok(None);
+    };
+    let scene = Scene::parse(text).map_err(|e| Error::Invalid(format!("bot の背景: {e}")))?;
+    for layer in &scene.layers {
+        if let Layer::Paint(Backdrop::Image(name), _) = layer {
+            if !crate::icon::is_custom(name) {
+                return Err(Error::Invalid(format!(
+                    "bot の背景の画像「{name}」が見つかりません。画像ファイルの絶対パスか、create_image で作った画像の名前を書いてください"
+                )));
+            }
         }
-        Some(text) => match Backdrop::parse(text) {
-            Some(backdrop) => Ok(BackdropStyle::split(text).1.background(Some(&backdrop))),
-            None => Err(Error::Invalid(match BackdropStyle::split(text).0.strip_prefix("image:") {
-                Some(image) => format!(
-                    "bot の背景の画像「{}」が見つかりません。画像ファイルの絶対パスを書いてください",
-                    image.trim()
-                ),
-                None => format!(
-                    "bot の背景「{text}」は使えません。色・グラデーション・線・画像のどれかにしてください"
-                ),
-            })),
-        },
     }
+    for shape in scene.shapes() {
+        if !crate::icon::is_custom(&shape) && !is_shape_word(&shape) {
+            return Err(Error::Invalid(format!(
+                "bot の背景の形「{shape}」が見つかりません。{}・アイコンの名前・画像ファイルの絶対パス・create_image で作った画像の名前のどれかを書いてください",
+                BUILT_IN_SHAPES.join("・")
+            )));
+        }
+    }
+    Ok(scene.key())
 }
 
 fn clean_check_in(time: Option<&str>) -> Result<Option<String>> {
@@ -559,10 +399,19 @@ impl Store {
         }
         if let Some(background) = &patch.background {
             bot.background = clean_background(background.as_deref())?;
-            if let Some(Backdrop::Image(name)) = bot.backdrop() {
+            let scene = bot.scene();
+            for name in scene.images() {
                 if self.custom_icon(&name)?.is_none() {
                     return Err(Error::Invalid(format!(
                         "bot の背景の画像「{name}」がありません"
+                    )));
+                }
+            }
+            for shape in scene.shapes().iter().filter(|s| crate::icon::is_custom(s)) {
+                let drawn = self.custom_icon(shape)?;
+                if !drawn.as_deref().is_some_and(crate::icon::is_svg) {
+                    return Err(Error::Invalid(format!(
+                        "bot の背景の形「{shape}」は SVG の画像ではありません。形には SVG の画像を使ってください"
                     )));
                 }
             }

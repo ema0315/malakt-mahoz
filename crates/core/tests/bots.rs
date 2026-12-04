@@ -773,7 +773,7 @@ fn a_background_is_saved_in_one_spelling_and_read_back() {
     assert_eq!(
         set("spin vivid float").unwrap(),
         (
-            Some("vivid float spin".into()),
+            Some("vivid spin float".into()),
             BackdropStyle {
                 vivid: true,
                 effects: Effects::from([Effect::Float, Effect::Spin])
@@ -783,7 +783,7 @@ fn a_background_is_saved_in_one_spelling_and_read_back() {
     assert_eq!(
         set("tint spin float sparkle vivid").unwrap(),
         (
-            Some("tint vivid sparkle float spin".into()),
+            Some("tint vivid spin float sparkle".into()),
             BackdropStyle {
                 vivid: true,
                 effects: Effects::from([Effect::Sparkle, Effect::Float, Effect::Spin])
@@ -792,7 +792,7 @@ fn a_background_is_saved_in_one_spelling_and_read_back() {
     );
     assert_eq!(
         set("lines spin vivid spin").unwrap().0.as_deref(),
-        Some("lines vivid spin")
+        Some("lines vivid spin spin")
     );
     assert_eq!(set("sparkle").unwrap().0.as_deref(), Some("sparkle"));
     assert_eq!(store.ai_bot(&bot.id).unwrap().backdrop(), None);
@@ -821,4 +821,89 @@ fn a_background_is_saved_in_one_spelling_and_read_back() {
         .unwrap();
     assert_eq!(moving.background, Some(format!("image:{name} vivid float")));
     assert_eq!(moving.backdrop(), Some(Backdrop::Image(name)));
+}
+
+#[test]
+fn a_background_stacks_any_layers_with_their_own_settings_in_the_written_order() {
+    use malakt_core::bots::{Fit, Layer, Scene, Tuning};
+    let mut store = Store::open_in_memory().unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let photo = store
+        .add_custom_icon(&[b"\x89PNG\r\n\x1a\n".as_slice(), &[3; 16]].concat())
+        .unwrap();
+    let heart = store
+        .add_custom_icon(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"/>"#)
+        .unwrap();
+    let text = format!(
+        "fade:#FF4FA3, #ffd23f,angle=135  image:{photo},veil=0,fit=contain \
+         sparkle:#fff,#ffd23f,count=300,size=18-4,speed=1.5 sparkle:count=100000,shape=heart,alpha=1 \
+         fall:#ffb3d9,shape={heart},angle=160,size=5000 vivid"
+    );
+    let saved = store
+        .update_ai_bot(
+            &bot.id,
+            &BotPatch {
+                background: Some(Some(text)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let key = format!(
+        "fade:#ff4fa3,#ffd23f,angle=135 image:{photo},veil=0,fit=contain vivid \
+         sparkle:#ffffff,#ffd23f,count=300,size=4-18,speed=1.5 sparkle:alpha=1,count=100000,shape=heart \
+         fall:#ffb3d9,angle=160,size=5000,shape={heart}"
+    );
+    assert_eq!(saved.background.as_deref(), Some(key.as_str()));
+    assert_eq!(store.ai_bot(&bot.id).unwrap(), saved);
+    let scene = saved.scene();
+    assert!(scene.vivid);
+    assert_eq!(
+        scene.layers[1],
+        Layer::Paint(
+            Backdrop::Image(photo.clone()),
+            Tuning {
+                veil: Some(0.),
+                fit: Some(Fit::Contain),
+                ..Default::default()
+            }
+        )
+    );
+    assert_eq!(
+        scene.layers[2],
+        Layer::Motion(
+            Effect::Sparkle,
+            vec![0xffffff, 0xffd23f],
+            Tuning {
+                count: Some(300),
+                size: Some((4., 18.)),
+                speed: Some(1.5),
+                ..Default::default()
+            }
+        )
+    );
+    assert_eq!(scene.layers.len(), 5);
+    assert_eq!(Scene::parse(&key).unwrap(), scene);
+    assert_eq!(scene.key().as_deref(), Some(key.as_str()));
+    assert_eq!(saved.custom_images(), [photo, heart]);
+    assert_eq!(
+        saved.backdrop(),
+        Some(Backdrop::Fade(vec![0xff4fa3, 0xffd23f]))
+    );
+    assert_eq!(
+        saved.backdrop_style(),
+        BackdropStyle {
+            vivid: true,
+            effects: Effects::from([Effect::Sparkle, Effect::Fall])
+        }
+    );
+    let again = store
+        .update_ai_bot(
+            &bot.id,
+            &BotPatch {
+                background: Some(Some(key.clone())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(again, saved);
 }

@@ -6,7 +6,7 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use malakt_core::bots::{AiBot, Backdrop, BackdropStyle, BotPatch, Effect, Effects};
+use malakt_core::bots::{AiBot, Backdrop, BotPatch, Effect, Scene};
 use malakt_core::Store;
 
 use super::{col, px, row, AiSettings};
@@ -754,7 +754,8 @@ impl AiSettings {
         if !choices.contains(&chosen) {
             choices.push(chosen.clone());
         }
-        let style = bot.backdrop_style();
+        let scene = bot.scene();
+        let style = scene.style();
         let mut swatches = row().gap_1().flex_wrap();
         for (ix, choice) in choices.into_iter().enumerate() {
             let selected = choice == chosen;
@@ -766,7 +767,7 @@ impl AiSettings {
                 Some(Backdrop::Lines(_)) => "線",
                 Some(Backdrop::Image(_)) => "画像",
             };
-            let key = style.background(choice.as_ref());
+            let key = scene.clone().with_base(choice.clone()).key();
             swatches =
                 swatches.child(
                     div()
@@ -816,61 +817,50 @@ impl AiSettings {
 
     fn backdrop_style_row(&self, bot: &AiBot, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
-        let style = bot.backdrop_style();
-        let chosen = bot.backdrop();
-        let base = match &chosen {
-            None if bot.background.is_none() => Some(Backdrop::Tint(Vec::new())),
-            chosen => chosen.clone(),
+        let scene = bot.scene();
+        let style = scene.style();
+        let grown = if bot.background.is_none() {
+            scene.clone().with_base(Some(Backdrop::Tint(Vec::new())))
+        } else {
+            scene.clone()
         };
-        let vivid = BackdropStyle {
-            vivid: !style.vivid,
-            ..style
-        };
-        let mut choices: Vec<(ElementId, &str, &str, bool, BackdropStyle)> = vec![(
+        let mut choices: Vec<(ElementId, &str, &str, bool, Option<String>)> = vec![(
             "ai-bot-backdrop-vivid".into(),
             "zap",
             "ギラギラ",
             style.vivid,
-            vivid,
+            Scene {
+                vivid: !style.vivid,
+                ..grown.clone()
+            }
+            .key(),
         )];
         choices.push((
             "ai-bot-backdrop-still".into(),
             "ban",
             "動きなし",
             style.effects.is_empty(),
-            BackdropStyle {
-                effects: Effects::default(),
-                ..style
-            },
+            scene.clone().still().key(),
         ));
         let effects = Effect::ALL.into_iter().enumerate().map(|(ix, effect)| {
             let (icon, label) = match effect {
                 Effect::Sparkle => ("sparkles", "きらきら"),
                 Effect::Float => ("bubbles", "ふわふわ"),
                 Effect::Spin => ("orbit", "回転"),
+                Effect::Fall => ("cloud-snow", "流れる"),
             };
             (
                 ("ai-bot-backdrop-effect", ix).into(),
                 icon,
                 label,
                 style.effects.contains(effect),
-                BackdropStyle {
-                    effects: style.effects.toggled(effect),
-                    ..style
-                },
+                grown.clone().toggled(effect).key(),
             )
         });
         choices.extend(effects);
         let mut chips = row().gap_1().flex_wrap();
-        for (id, icon, label, selected, next) in choices {
+        for (id, icon, label, selected, key) in choices {
             let bot_id = bot.id.clone();
-            let key = if next == BackdropStyle::default() {
-                chosen
-                    .as_ref()
-                    .and_then(|chosen| next.background(Some(chosen)))
-            } else {
-                next.background(base.as_ref())
-            };
             chips = chips.child(
                 div()
                     .id(id)

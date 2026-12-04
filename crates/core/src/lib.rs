@@ -7,6 +7,7 @@ pub mod archive;
 pub mod artifact;
 pub mod attachment;
 pub mod attachmentlink;
+pub mod backdrop;
 pub mod botcall;
 pub mod bots;
 pub mod bulk;
