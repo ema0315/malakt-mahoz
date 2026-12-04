@@ -399,6 +399,7 @@ fn archive_layout_is_portable() {
             "data/ai_rules.json",
             "data/artifacts.json",
             "data/attachments.json",
+            "data/catch_rules.json",
             "data/changes.json",
             "data/comments.json",
             "data/import_origins.json",

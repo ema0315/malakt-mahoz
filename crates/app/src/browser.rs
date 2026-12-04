@@ -123,6 +123,10 @@ pub enum Event {
         from: String,
         asked: String,
     },
+    Notice {
+        title: String,
+        body: String,
+    },
     Found {
         turn: u64,
         found: bool,
@@ -1689,6 +1693,10 @@ impl Terms {
                 self.answer_data(id, &from, &asked, cx);
                 return;
             }
+            Event::Notice { title, body } => {
+                self.page_notice(id, title, body, cx);
+                return;
+            }
             Event::Found { turn, found } => {
                 if let Some(page) = self.page_mut(id).filter(|p| p.find_turn == turn) {
                     page.find_missing = !found;
@@ -1762,8 +1770,47 @@ impl Terms {
         cx.notify();
     }
 
+    fn page_notice(&mut self, id: u64, title: String, body: String, cx: &mut Context<Self>) {
+        if !crate::catch::catching(cx) {
+            return;
+        }
+        let Some(page) = self.page(id) else {
+            return;
+        };
+        let caught = malakt_core::catch::Caught {
+            source: malakt_core::catch::Source::Browser,
+            app: crate::catch::host_of(&page.url),
+            title,
+            body,
+        };
+        cx.defer(move |cx| crate::catch::heard(caught, cx));
+    }
+
+    pub fn set_catching(&mut self, on: bool, cx: &mut Context<Self>) {
+        let script = crate::catch::page_script(on);
+        let mut failed = Vec::new();
+        for page in &self.pages {
+            if let Some(engine) = &page.engine {
+                if let Err(e) = engine.eval(&script, Box::new(|_| {})) {
+                    failed.push(format!("{}: {e}", page.url));
+                }
+            }
+        }
+        if !failed.is_empty() {
+            self.fail(
+                format!(
+                    "ページの通知の受け取りを切り替えられませんでした: {}",
+                    failed.join("、")
+                ),
+                cx,
+            );
+        }
+    }
+
     fn on_page_change(&mut self, id: u64, event: Event, cx: &mut Context<Self>) {
         let started = matches!(event, Event::Load { done: false, .. });
+        let catching = crate::catch::catching(cx);
+        let mut script_failed = None;
         let Some(page) = self.page_mut(id) else {
             return;
         };
@@ -1773,6 +1820,17 @@ impl Terms {
                 page.loading = !done;
                 if !url.is_empty() {
                     page.url = url;
+                }
+                if done && catching {
+                    if let Some(engine) = &page.engine {
+                        let script = crate::catch::page_script(true);
+                        if let Err(e) = engine.eval(&script, Box::new(|_| {})) {
+                            script_failed = Some(format!(
+                                "「{}」のページの通知を受け取れませんでした: {e}",
+                                page.url
+                            ));
+                        }
+                    }
                 }
             }
             Event::Title(title) => {
@@ -1793,6 +1851,7 @@ impl Terms {
             | Event::Translate
             | Event::Key(_)
             | Event::Data { .. }
+            | Event::Notice { .. }
             | Event::Found { .. }
             | Event::Download(_)
             | Event::PdfSaved { .. }
@@ -1811,6 +1870,9 @@ impl Terms {
             page.artifact_at = None;
         } else if started || shown.as_ref() != known {
             self.stamp_artifact(id, cx);
+        }
+        if let Some(text) = script_failed {
+            self.fail(text, cx);
         }
         self.save_pages(cx);
         cx.notify();

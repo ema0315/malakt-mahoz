@@ -5570,6 +5570,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "malakt-catch"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "sha2 0.10.9",
+ "windows 0.62.2",
+ "windows-future 0.3.2",
+ "zbus 5.19.0",
+ "zip",
+]
+
+[[package]]
 name = "malakt-core"
 version = "0.1.0"
 dependencies = [
@@ -5582,6 +5594,7 @@ dependencies = [
  "malakt-reminders",
  "markdown",
  "rand 0.8.8",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",
@@ -5611,6 +5624,7 @@ dependencies = [
  "dirs 5.0.1",
  "embed-resource",
  "flate2",
+ "gpui-fast",
  "gpui-kit",
  "gtk",
  "hayro",
@@ -5621,6 +5635,7 @@ dependencies = [
  "malakt-ai",
  "malakt-autostart",
  "malakt-caldav",
+ "malakt-catch",
  "malakt-core",
  "malakt-guard",
  "malakt-media",

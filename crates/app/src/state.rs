@@ -184,6 +184,7 @@ pub enum CustomizeSection {
     AiRoutines,
     AiSchedules,
     AiGithub,
+    AiCatch,
     Notices,
     DoneNotices,
     People,
@@ -196,7 +197,7 @@ pub enum CustomizeSection {
 }
 
 impl CustomizeSection {
-    pub const ALL: [CustomizeSection; 33] = [
+    pub const ALL: [CustomizeSection; 34] = [
         CustomizeSection::Theme,
         CustomizeSection::Layout,
         CustomizeSection::Backdrop,
@@ -221,6 +222,7 @@ impl CustomizeSection {
         CustomizeSection::AiRoutines,
         CustomizeSection::AiSchedules,
         CustomizeSection::AiGithub,
+        CustomizeSection::AiCatch,
         CustomizeSection::Notices,
         CustomizeSection::DoneNotices,
         CustomizeSection::People,
@@ -253,6 +255,7 @@ impl CustomizeSection {
             CustomizeSection::AiRoutines => crate::ai_settings::AiGroup::Routines.label(),
             CustomizeSection::AiSchedules => crate::ai_settings::AiGroup::Schedules.label(),
             CustomizeSection::AiGithub => crate::ai_settings::AiGroup::Github.label(),
+            CustomizeSection::AiCatch => crate::ai_settings::AiGroup::Catch.label(),
             CustomizeSection::Lock => "ロック",
             CustomizeSection::AccessKeys => "アクセスキー",
             CustomizeSection::McpConnection => "MCP の接続",
@@ -291,6 +294,7 @@ impl CustomizeSection {
             CustomizeSection::AiRoutines => "calendar-clock",
             CustomizeSection::AiSchedules => "alarm-clock",
             CustomizeSection::AiGithub => "github",
+            CustomizeSection::AiCatch => "inbox",
             CustomizeSection::Lock => "lock",
             CustomizeSection::AccessKeys => "key-round",
             CustomizeSection::McpConnection => "plug",
@@ -334,7 +338,8 @@ impl CustomizeSection {
             | CustomizeSection::AiRules
             | CustomizeSection::AiRoutines
             | CustomizeSection::AiSchedules
-            | CustomizeSection::AiGithub => SettingsPage::Ai,
+            | CustomizeSection::AiGithub
+            | CustomizeSection::AiCatch => SettingsPage::Ai,
             CustomizeSection::Notices | CustomizeSection::DoneNotices => SettingsPage::Notices,
             CustomizeSection::People => SettingsPage::People,
             CustomizeSection::Sync => SettingsPage::Sync,
@@ -356,6 +361,7 @@ impl CustomizeSection {
             CustomizeSection::AiRoutines => Some(AiGroup::Routines),
             CustomizeSection::AiSchedules => Some(AiGroup::Schedules),
             CustomizeSection::AiGithub => Some(AiGroup::Github),
+            CustomizeSection::AiCatch => Some(AiGroup::Catch),
             _ => None,
         }
     }

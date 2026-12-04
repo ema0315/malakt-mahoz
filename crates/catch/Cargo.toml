@@ -1,0 +1,28 @@
+[package]
+name = "malakt-catch"
+description = "ほかのアプリの OS の通知の受け取り（Windows の UserNotificationListener、Linux のセッション D-Bus）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+zip = { version = "2", default-features = false }
+sha2 = "0.10"
+base64 = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "ApplicationModel",
+  "Foundation",
+  "Foundation_Collections",
+  "Management_Deployment",
+  "UI_Notifications",
+  "UI_Notifications_Management",
+  "Win32_Foundation",
+  "Win32_Storage_Packaging_Appx",
+] }
+windows-future = "0.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }

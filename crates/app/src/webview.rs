@@ -1570,6 +1570,10 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
             .with_initialization_script_for_main_only(popup_script(), false)
             .with_initialization_script_for_main_only(key_script(), false)
             .with_initialization_script_for_main_only(crate::artifact::DATA_SCRIPT, true)
+            .with_initialization_script_for_main_only(
+                crate::catch::page_script(crate::catch::browser_on()),
+                true,
+            )
             .with_ipc_handler({
                 let send = send.clone();
                 move |request| {
@@ -1591,7 +1595,12 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
                         "lock" => send(Event::Lock),
                         "moved" => send(Event::Moved),
                         _ => {
-                            if let Some(step) = Zoom::parse(body) {
+                            if let Some(notice) = crate::catch::page_notice(body) {
+                                send(Event::Notice {
+                                    title: notice.title,
+                                    body: notice.body,
+                                });
+                            } else if let Some(step) = Zoom::parse(body) {
                                 send(Event::Zoom(step));
                             } else if let Some(url) = popup_url(body) {
                                 send(Event::Popup(url.to_owned()));

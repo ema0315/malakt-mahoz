@@ -41,6 +41,7 @@ AI時代のタスク管理ツール
 - **プロファイル**: Chrome のプロファイルのように、タスク・bot・設定・見た目を丸ごと分けて、別のウィンドウで同時に使う。プロファイルごとにアプリのアイコンに印を付けられる（[docs/profiles.md](docs/profiles.md)）
 - **ロック**: パスキー（Windows Hello、Touch ID、fprintd）。`Ctrl + Shift + L`（macOS は `⇧⌘L`）か、上のバーの右クリック。操作がないときに自動でロックする時間を選べます。ロック中も OS の通知は届きます（[docs/lock.md](docs/lock.md)）
 - **エクスポート / インポート**: 全データを zip 1 つに書き出し、別の端末で取り込み
+- **外部通知**（標準はオフ）: ほかのアプリやアプリ内ブラウザのページの通知を正規表現のルールで選び、メインの bot がタスクにする（[docs/catch.md](docs/catch.md)）
 - **ほかのツールからの取り込み**: Notion・Redmine・Backlog・ClickUp のエクスポートと、Slack のリマインダー・Slack リスト。同じものは二度取り込みません（[docs/import.md](docs/import.md)）
 - **リマインダーとの連携**（標準はオフ）: macOS の「リマインダー」との同期、Windows の通知の予約（[docs/reminders.md](docs/reminders.md)）
 - **スタートアップ**（標準はオフ）: PC にログインしたときに起動（[docs/startup.md](docs/startup.md)）

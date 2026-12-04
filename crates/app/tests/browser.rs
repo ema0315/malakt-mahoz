@@ -5985,3 +5985,85 @@ fn find_zoom_and_small_windows_in_another_process_window_reach_the_page(
         .iter()
         .any(|p| p.popup && p.url == small)));
 }
+
+fn catch_browser(cx: &mut TestAppContext, on: bool) {
+    let catcher = cx.update(|cx| malakt_mahoz::catch::shared(cx));
+    cx.update(|cx| {
+        catcher.update(cx, |c, cx| {
+            c.act(malakt_mahoz::catch::Cmd::SetBrowser { on }, cx)
+        })
+    });
+    cx.run_until_parked();
+}
+
+fn page_evals(fake: &Fake, on: bool) -> usize {
+    let script = format!("eval {}", malakt_mahoz::catch::page_script(on));
+    fake.calls.borrow().iter().filter(|c| **c == script).count()
+}
+
+#[gpui_kit::test]
+fn page_notifications_go_to_the_rules_while_the_browser_is_caught(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, _view) = open(cx);
+    open_shell(cx, window);
+    let tab = open_page(cx, window, "https://q7xk2mvp.example/r4tn");
+    let fake = world.fake(tab);
+    let notice = |title: &str| Event::Notice {
+        title: title.into(),
+        body: "c6ni".into(),
+    };
+    let recent = |cx: &mut TestAppContext| {
+        cx.update(|cx| malakt_mahoz::catch::shared(cx).read(cx).recent.clone())
+    };
+
+    world.send(tab, notice("w8dz"));
+    ui(cx, window, |_, _| {});
+    assert!(recent(cx).is_empty());
+
+    catch_browser(cx, true);
+    assert_eq!(page_evals(&fake, true), 1);
+    world.send(tab, notice("w8dz"));
+    ui(cx, window, |_, _| {});
+    let got = recent(cx);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].caught.source, malakt_core::catch::Source::Browser);
+    assert_eq!(got[0].caught.app, "q7xk2mvp.example");
+    assert_eq!(got[0].caught.title, "w8dz");
+    assert_eq!(got[0].caught.body, "c6ni");
+
+    world.send(
+        tab,
+        Event::Load {
+            done: true,
+            url: "https://q7xk2mvp.example/g7hu".into(),
+        },
+    );
+    ui(cx, window, |_, _| {});
+    assert_eq!(page_evals(&fake, true), 2);
+
+    catch_browser(cx, false);
+    assert_eq!(page_evals(&fake, false), 1);
+    world.send(tab, notice("x5gt"));
+    ui(cx, window, |_, _| {});
+    assert_eq!(recent(cx).len(), 1);
+}
+
+#[test]
+fn the_page_reports_its_notifications_as_a_message() {
+    let script = malakt_mahoz::catch::page_script(true);
+    assert!(script.contains("const ON = true;"));
+    assert!(script.contains("window.ipc.postMessage(\"notice:\""));
+    assert!(malakt_mahoz::catch::page_script(false).contains("const ON = false;"));
+    assert_eq!(
+        malakt_mahoz::catch::page_notice(r#"notice:{"title":"w8dz","body":"c6ni"}"#),
+        Some(malakt_mahoz::catch::PageNotice {
+            title: "w8dz".into(),
+            body: "c6ni".into(),
+        })
+    );
+    assert_eq!(malakt_mahoz::catch::page_notice("w8dz"), None);
+    assert_eq!(
+        malakt_mahoz::catch::host_of("https://q7xk2mvp@Q7XK2MVP.example:8080/r4tn?a#b"),
+        "q7xk2mvp.example:8080"
+    );
+}

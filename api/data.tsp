@@ -802,6 +802,47 @@ op run_routine(id: string): void;
 @writes
 op delete_routine(id: string): void;
 
+@doc("外部通知のルールの一覧を、上から見る順で返す。外部通知は、ほかのアプリの OS の通知と、アプリ内ブラウザのページの通知を受け取り、最初に合ったルールの指示でメインの bot が動く設定。受け取るかどうかは set_ai_settings の catch_os と catch_browser。")
+op list_catch_rules(): void;
+
+@doc("外部通知のルールを、一覧の最後に追加する。app・text・skip は正規表現で、大文字と小文字を区別しない。空なら app と text はすべてに合い、skip は何も除かない。text と skip は通知の題名と本文に当てる。instruction を空にすると、通知の中身からやることをタスクにする。メインの bot は、通知から動くときコマンドの実行と削除はできない。")
+@writes
+op create_catch_rule(
+  @doc("名前。100 文字まで")
+  name: string,
+
+  @doc("通知元のアプリの名前か、ページのホストに当てる正規表現")
+  app?: string,
+
+  @doc("合う通知だけを通す正規表現")
+  text?: string,
+
+  @doc("合う通知を除く正規表現")
+  skip?: string,
+
+  @doc("メインの bot に頼むこと。4000 文字まで")
+  instruction?: string,
+
+  @doc("false で止めておく。標準は true")
+  enabled?: boolean,
+): void;
+
+@doc("外部通知のルールを変える。渡した項目だけが変わる。")
+@writes
+op update_catch_rule(
+  id: string,
+  name?: string,
+  app?: string,
+  text?: string,
+  skip?: string,
+  instruction?: string,
+  enabled?: boolean,
+): void;
+
+@doc("外部通知のルールを削除する。止めるだけなら update_catch_rule で enabled を false にする。")
+@writes
+op delete_catch_rule(id: string): void;
+
 @doc("ほかの人が完了チケットで完了を報告したときに、通知を作るかの設定を返す。")
 op get_done_notices(): void;
 

@@ -8726,6 +8726,7 @@ impl MainView {
                 crate::ai_settings::AiGroup::Routines => Section::AiRoutines,
                 crate::ai_settings::AiGroup::Schedules => Section::AiSchedules,
                 crate::ai_settings::AiGroup::Github => Section::AiGithub,
+                crate::ai_settings::AiGroup::Catch => Section::AiCatch,
             };
             all.push(Setting::new(
                 section,

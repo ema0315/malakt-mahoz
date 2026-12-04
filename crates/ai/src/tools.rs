@@ -1162,6 +1162,36 @@ fn routine_patch(args: &Value, from: &str) -> Result<malakt_core::routine::Routi
     })
 }
 
+fn catch_json(r: &malakt_core::catch::CatchRule) -> Value {
+    json!({
+        "id": r.id,
+        "name": r.name,
+        "app": r.app,
+        "text": r.text,
+        "skip": r.skip,
+        "instruction": r.prompt,
+        "enabled": r.enabled,
+    })
+}
+
+fn catch_patch(args: &Value) -> Result<malakt_core::catch::CatchPatch, String> {
+    let enabled = match args.get("enabled") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_bool()
+                .ok_or_else(|| format!("enabled は true か false です: {v}"))?,
+        ),
+    };
+    Ok(malakt_core::catch::CatchPatch {
+        name: optional(args, "name").map(str::to_owned),
+        app: optional(args, "app").map(str::to_owned),
+        text: optional(args, "text").map(str::to_owned),
+        skip: optional(args, "skip").map(str::to_owned),
+        prompt: optional(args, "instruction").map(str::to_owned),
+        enabled,
+    })
+}
+
 fn schedule_json(store: &Store, s: &malakt_core::schedule::Schedule) -> Result<Value, String> {
     let t = &s.task;
     let files = store
@@ -2455,6 +2485,41 @@ pub fn execute(
             let r = store.run_routine_now(required(args, "id")?).map_err(core)?;
             json!({"queued": true, "name": r.name})
         }
+        "list_catch_rules" => Value::Array(
+            store
+                .catch_rules()
+                .map_err(core)?
+                .iter()
+                .map(catch_json)
+                .collect(),
+        ),
+        "create_catch_rule" => {
+            let name = required(args, "name")?;
+            let patch = catch_patch(args)?;
+            let made = store.create_catch_rule(name).map_err(core)?;
+            let rest = malakt_core::catch::CatchPatch {
+                name: None,
+                ..patch
+            };
+            match store.update_catch_rule(&made.id, &rest) {
+                Ok(r) => catch_json(&r),
+                Err(e) => {
+                    store.delete_catch_rule(&made.id).map_err(core)?;
+                    return Err(core(e));
+                }
+            }
+        }
+        "update_catch_rule" => {
+            let r = store
+                .update_catch_rule(required(args, "id")?, &catch_patch(args)?)
+                .map_err(core)?;
+            catch_json(&r)
+        }
+        "delete_catch_rule" => {
+            let id = required(args, "id")?;
+            store.delete_catch_rule(id).map_err(core)?;
+            json!({"deleted": id})
+        }
         "delete_routine" => {
             store.delete_routine(required(args, "id")?).map_err(core)?;
             json!({"deleted": true})
@@ -3129,6 +3194,10 @@ pub fn summary(name: &str, args: &Value) -> String {
         "update_routine" => "ルーティンを変更".into(),
         "run_routine" => "ルーティンを今すぐ実行".into(),
         "delete_routine" => "ルーティンを削除".into(),
+        "list_catch_rules" => "外部通知のルールを取得".into(),
+        "create_catch_rule" => format!("外部通知のルールを追加: {}", arg("name")),
+        "update_catch_rule" => "外部通知のルールを変更".into(),
+        "delete_catch_rule" => "外部通知のルールを削除".into(),
         "set_repeat" => match args.get("repeat") {
             Some(Value::Null) => "繰り返しを外す".into(),
             _ => "繰り返しを設定".into(),

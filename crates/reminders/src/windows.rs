@@ -3,6 +3,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::{Error, HSTRING, PCWSTR};
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::DateTime;
+use windows::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
+use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
 use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
 use windows::UI::Notifications::{
     ScheduledToastNotification, ToastNotificationManager, ToastNotifier,
@@ -41,7 +43,17 @@ fn register(app_id: &str, app_name: &str) -> Result<(), String> {
     result.ok().map_err(os)
 }
 
+fn packaged() -> bool {
+    let mut length = 0u32;
+    let result = unsafe { GetCurrentPackageFullName(&mut length, None) };
+    result != APPMODEL_ERROR_NO_PACKAGE
+}
+
 pub fn open(app_id: &str, app_name: &str) -> Result<Toasts, String> {
+    if packaged() {
+        let notifier = ToastNotificationManager::CreateToastNotifier().map_err(os)?;
+        return Ok(Toasts { notifier });
+    }
     register(app_id, app_name)?;
     let notifier =
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(app_id)).map_err(os)?;
