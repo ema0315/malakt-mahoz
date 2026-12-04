@@ -5829,14 +5829,17 @@ impl AiPane {
                     .id("ai-backdrop")
                     .absolute()
                     .inset_0()
+                    .text_halo(transparent_black())
                     .child(layer)
                     .test_support()
             });
+        let halo = backdrop.is_some().then(|| crate::backdrop::halo(cx));
         let body = col()
             .relative()
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .when_some(halo, |d, halo| d.text_halo(halo))
             .children(backdrop)
             .when(self.settings_open, |d| d.child(self.render_settings(cx)))
             .when_some(self.side.filter(|_| !self.settings_open), |d, side| {

@@ -543,6 +543,19 @@ fn paint_line(
         &mut Window,
     ),
 ) -> Result<()> {
+    if let Some(halo) = window.text_halo() {
+        paint_line_halo(
+            origin,
+            layout,
+            line_height,
+            align,
+            align_width,
+            wrap_boundaries,
+            halo,
+            window,
+            cx,
+        )?;
+    }
     window.paint_layer(|window| {
         let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
         let baseline_offset = point(px(0.), padding_top + layout.ascent);
@@ -783,6 +796,88 @@ fn paint_line(
             );
         }
 
+        Ok(())
+    })
+}
+
+/// Paints the halos of a line's glyphs in a layer of their own, under every glyph of the line,
+/// so that the halo of a glyph doesn't cover the glyph next to it.
+#[allow(clippy::too_many_arguments)]
+fn paint_line_halo(
+    origin: Point<Pixels>,
+    layout: &LineLayout,
+    line_height: Pixels,
+    align: TextAlign,
+    align_width: Option<Pixels>,
+    wrap_boundaries: &[WrapBoundary],
+    halo: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    window.record_text_halo(
+        Bounds {
+            origin,
+            size: size(
+                align_width.unwrap_or(layout.width),
+                line_height * (wrap_boundaries.len() + 1) as f32,
+            ),
+        },
+        halo,
+    );
+    window.paint_layer(|window| {
+        let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
+        let baseline_offset = point(px(0.), padding_top + layout.ascent);
+        let mut wraps = wrap_boundaries.iter().peekable();
+        let text_system = cx.text_system().clone();
+        let mut glyph_origin = point(
+            aligned_origin_x(
+                origin,
+                align_width.unwrap_or(layout.width),
+                px(0.0),
+                &align,
+                layout,
+                wraps.peek(),
+            ),
+            origin.y,
+        );
+        let mut prev_glyph_position = Point::default();
+        for (run_ix, run) in layout.runs.iter().enumerate() {
+            let max_glyph_size = text_system.bounding_box(run.font_id, layout.font_size).size;
+            for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
+                glyph_origin.x += glyph.position.x - prev_glyph_position.x;
+                if wraps.peek() == Some(&&WrapBoundary { run_ix, glyph_ix }) {
+                    wraps.next();
+                    glyph_origin.x = aligned_origin_x(
+                        origin,
+                        align_width.unwrap_or(layout.width),
+                        glyph.position.x,
+                        &align,
+                        layout,
+                        wraps.peek(),
+                    );
+                    glyph_origin.y += line_height;
+                }
+                prev_glyph_position = glyph.position;
+                if glyph.is_emoji {
+                    continue;
+                }
+                let max_glyph_bounds = Bounds {
+                    origin: glyph_origin,
+                    size: max_glyph_size,
+                };
+                if max_glyph_bounds.intersects(&window.content_mask().bounds) {
+                    let vertical_offset = point(px(0.0), glyph.position.y);
+                    window.paint_glyph_halo(
+                        glyph_origin + baseline_offset + vertical_offset,
+                        run.font_id,
+                        glyph.id,
+                        layout.font_size,
+                        halo,
+                    )?;
+                }
+            }
+        }
         Ok(())
     })
 }

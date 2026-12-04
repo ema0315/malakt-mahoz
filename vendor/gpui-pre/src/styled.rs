@@ -748,6 +748,13 @@ pub trait Styled: Sized {
         self
     }
 
+    /// Paints the text and still icons inside this element over a halo of `color`, so they can
+    /// be read over any background. A transparent color paints them without one.
+    fn text_halo(mut self, color: impl Into<Hsla>) -> Self {
+        self.style().text_halo = Some(color.into());
+        self
+    }
+
     /// Sets the grid columns of this element.
     fn grid_cols(mut self, cols: u16) -> Self {
         self.style().grid_cols = Some(GridTemplate {

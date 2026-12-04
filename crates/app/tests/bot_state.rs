@@ -5579,6 +5579,112 @@ every_place!(
     a_moving_bot_background_stays_inside_the_round_corners
 );
 
+fn a_background_keeps_the_chat_readable_over_it_and_its_moving_shapes_under_it(
+    cx: &mut TestAppContext,
+    spot: Spot,
+) {
+    use gpui_kit::component::ActiveTheme;
+    use gpui_kit::SpriteAnimationId;
+    use malakt_mahoz::theme::{self, Choice};
+    let world = start(cx);
+    let b = world.b.id.clone();
+    let (_, right) = two_places(cx, &world, spot);
+    right.cx(cx).update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let picture = db
+                .store
+                .add_custom_icon(
+                    br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3" fill="#f39"/></svg>"##,
+                )
+                .unwrap();
+            db.store
+                .update_ai_bot(
+                    &b,
+                    &BotPatch {
+                        background: Some(Some(format!(
+                            "vivid lines:#f2c94c,#fdf3dc,width=14,gap=20 \
+                             sparkle:count=60,shape={picture} fall:count=60,shape={picture} \
+                             float:shape={picture}"
+                        ))),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    assert!(found_here(cx, &right, "ai-backdrop-effect"), "{spot:?}");
+    let window = right.window;
+    let mut on = right.cx(cx);
+    let cx = &mut on;
+    for (choice, scale) in [
+        (Choice::Light, 1.25),
+        (Choice::Dark, 1.5),
+        (Choice::Light, 2.),
+    ] {
+        cx.simulate_window_scale(window, scale);
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        let halo = cx.update(|cx| cx.theme().background.alpha(1.));
+        let pick = bounds_here(cx, &right, "ai-pick-model");
+        let input = bounds_here(cx, &right, "ai-input");
+        let backdrop = bounds_here(cx, &right, "ai-backdrop");
+        let (scale, sprites, quads, texts) = cx
+            .update_window(window, |_, window, _| {
+                (
+                    window.scale_factor(),
+                    window.painted_sprites(),
+                    window.painted_quads(),
+                    window.text_halos(),
+                )
+            })
+            .unwrap();
+        assert!(
+            texts
+                .iter()
+                .any(|(text, color)| *color == halo && pick.contains(&text.center())),
+            "{spot:?} {choice:?}"
+        );
+        assert!(
+            texts.iter().all(|(text, _)| !input.intersects(text)),
+            "{spot:?} {choice:?}"
+        );
+        let shown = |b: gpui_kit::Bounds<gpui_kit::ScaledPixels>| {
+            Bounds::new(
+                gpui_kit::point(px(b.origin.x.0 / scale), px(b.origin.y.0 / scale)),
+                gpui_kit::size(px(b.size.width.0 / scale), px(b.size.height.0 / scale)),
+            )
+        };
+        let moving: Vec<_> = sprites
+            .iter()
+            .filter(|s| s.animation != SpriteAnimationId::NONE)
+            .collect();
+        assert!(moving.len() > 100, "{spot:?} {choice:?} {}", moving.len());
+        let surface: Vec<_> = quads
+            .iter()
+            .filter(|q| {
+                let b = shown(q.bounds);
+                b.contains(&input.center()) && b.size.width < backdrop.size.width - px(16.)
+            })
+            .collect();
+        assert!(!surface.is_empty(), "{spot:?} {choice:?}");
+        for shape in &moving {
+            for quad in surface
+                .iter()
+                .filter(|q| shape.content_mask.bounds.intersects(&q.bounds))
+            {
+                assert!(shape.order < quad.order, "{spot:?} {choice:?}");
+            }
+        }
+    }
+}
+every_place!(
+    every_place_keeps_the_chat_readable_over_a_background_and_its_moving_shapes_under_it,
+    a_background_keeps_the_chat_readable_over_it_and_its_moving_shapes_under_it
+);
+
 fn a_tuned_background_keeps_its_settings_while_chips_change_it_only_behind_its_bot(
     cx: &mut TestAppContext,
     spot: Spot,

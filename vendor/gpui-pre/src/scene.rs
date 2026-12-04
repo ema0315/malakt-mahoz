@@ -216,7 +216,10 @@ impl Scene {
                 animation: SpriteAnimationId(self.animations.len() as u32),
                 ..sprite
             };
-            if self.insert_piece(sprite.into()) {
+            // The animation can move the sprite anywhere inside its mask, so what is painted
+            // after it there is drawn over it, wherever it is at the time.
+            let reach = sprite.content_mask.bounds;
+            if self.insert_reaching(sprite.into(), reach) {
                 self.animations.push(animation);
             }
         }
@@ -410,7 +413,17 @@ impl Scene {
 
     fn insert_piece(&mut self, primitive: Primitive) -> bool {
         let clipped_bounds = primitive.clipped_bounds();
-        if clipped_bounds.is_empty() {
+        self.insert_reaching(primitive, clipped_bounds)
+    }
+
+    /// Inserts a primitive that can be drawn anywhere inside `clipped_bounds`, which then decide
+    /// where it goes in the drawing order.
+    fn insert_reaching(
+        &mut self,
+        primitive: Primitive,
+        clipped_bounds: Bounds<ScaledPixels>,
+    ) -> bool {
+        if primitive.clipped_bounds().is_empty() || clipped_bounds.is_empty() {
             return false;
         }
 

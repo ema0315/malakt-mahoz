@@ -1837,6 +1837,10 @@ pub enum AtlasKey {
     Glyph(RenderGlyphParams),
     Svg(RenderSvgParams),
     Image(RenderImageParams),
+    /// The halo around a glyph, `u16` device pixels wide.
+    GlyphHalo(RenderGlyphParams, u16),
+    /// The halo around an SVG, `u16` pixels of the SVG's tile wide.
+    SvgHalo(RenderSvgParams, u16),
 }
 
 impl AtlasKey {
@@ -1852,7 +1856,9 @@ impl AtlasKey {
                     AtlasTextureKind::Monochrome
                 }
             }
-            AtlasKey::Svg(_) => AtlasTextureKind::Monochrome,
+            AtlasKey::Svg(_) | AtlasKey::GlyphHalo(..) | AtlasKey::SvgHalo(..) => {
+                AtlasTextureKind::Monochrome
+            }
             AtlasKey::Image(_) => AtlasTextureKind::Polychrome,
         }
     }

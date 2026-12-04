@@ -449,6 +449,10 @@ fn size_from(factor: f32) -> Size<f32> {
     size(factor, factor)
 }
 
+pub fn halo(cx: &App) -> Hsla {
+    cx.theme().background.alpha(1.)
+}
+
 pub fn layer(bot: &AiBot, viewport: Size<Pixels>, cx: &App) -> Option<AnyElement> {
     let scene = bot.scene();
     if scene.layers.is_empty() {
