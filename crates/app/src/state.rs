@@ -5912,7 +5912,7 @@ impl MainView {
             ShellPlace::Docked => {}
             ShellPlace::Pane(pane) => {
                 in_window = true;
-                crate::show_shell_pane(pane, cx);
+                let _ = crate::show_shell_pane(pane, cx);
             }
         }
         if !in_window && (!self.ai_open || self.ai_session.read(cx).chat_window.is_some()) {

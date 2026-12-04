@@ -788,18 +788,41 @@ pub(crate) fn recent_task_window(cx: &App) -> Option<AnyWindowHandle> {
 
 const SHOW_SHELL_PANE: &str = "ai.show_shell_pane";
 
-pub(crate) fn show_shell_pane(pane: ipc::ViewRef, cx: &mut App) {
+pub(crate) fn show_shell_pane_from(
+    pane: ipc::ViewRef,
+    asking: (EntityId, Option<Entity<MainView>>),
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let here = pane.proc == ipc::here(cx)
+        && window
+            .root::<gpui_kit::base::Root>()
+            .flatten()
+            .is_some_and(|root| {
+                root_holds_pane(root.read(cx).view().clone(), pane.entity, Some(&asking), cx)
+            });
+    if here {
+        window.activate_window();
+        return true;
+    }
+    show_shell_pane(pane, cx)
+}
+
+pub(crate) fn show_shell_pane(pane: ipc::ViewRef, cx: &mut App) -> bool {
     if pane.proc == ipc::here(cx) {
-        if let Some(handle) = shell_pane_window(pane.entity, cx) {
-            let _ = handle.update(cx, |_, window, _| window.activate_window());
-        }
-        return;
+        let Some(handle) = shell_pane_window(pane.entity, cx) else {
+            return false;
+        };
+        let _ = handle.update(cx, |_, window, _| window.activate_window());
+        return true;
     }
     ipc::allow_foreground();
     let body = serde_json::json!({ "entity": pane.entity });
-    if !ipc::send_note(Some(pane.proc), SHOW_SHELL_PANE, body, cx) {
+    let asked = ipc::send_note(Some(pane.proc), SHOW_SHELL_PANE, body, cx);
+    if !asked {
         eprintln!("ブラウザとターミナルのペインがあるウィンドウに、手前に出るよう頼めませんでした");
     }
+    asked
 }
 
 fn serve_shell_panes(cx: &mut App) {
@@ -814,18 +837,10 @@ fn serve_shell_panes(cx: &mut App) {
                 proc: ipc::here(cx),
                 entity,
             };
-            show_shell_pane(pane, cx);
+            let _ = show_shell_pane(pane, cx);
         },
         cx,
     );
-}
-
-pub(crate) fn shell_pane_in(pane: ipc::ViewRef, window: &Window, cx: &App) -> bool {
-    pane.proc == ipc::here(cx)
-        && window
-            .root::<gpui_kit::base::Root>()
-            .flatten()
-            .is_some_and(|root| root_holds_pane(root.read(cx).view().clone(), pane.entity, cx))
 }
 
 fn shell_pane_window(entity: u64, cx: &mut App) -> Option<AnyWindowHandle> {
@@ -835,21 +850,32 @@ fn shell_pane_window(entity: u64, cx: &mut App) -> Option<AnyWindowHandle> {
                 let Ok(root) = root.downcast::<gpui_kit::base::Root>() else {
                     return false;
                 };
-                root_holds_pane(root.read(cx).view().clone(), entity, cx)
+                root_holds_pane(root.read(cx).view().clone(), entity, None, cx)
             })
             .unwrap_or(false)
     })
 }
 
-fn root_holds_pane(view: AnyView, entity: u64, cx: &App) -> bool {
+fn root_holds_pane(
+    view: AnyView,
+    entity: u64,
+    asking: Option<&(EntityId, Option<Entity<MainView>>)>,
+    cx: &App,
+) -> bool {
     let Ok(main) = view.downcast::<MainView>() else {
         return false;
     };
     let host = match main.read(cx).hosted.clone() {
-        Some(chat) => match chat.read(cx).panes.clone() {
-            Some(panes) => panes,
-            None => return false,
-        },
+        Some(chat) => {
+            let panes = match asking {
+                Some((id, panes)) if *id == chat.entity_id() => panes.clone(),
+                _ => chat.read(cx).panes.clone(),
+            };
+            match panes {
+                Some(panes) => panes,
+                None => return false,
+            }
+        }
         None => main,
     };
     let holds = |view: &MainView| {
