@@ -16,6 +16,8 @@ pub(crate) struct Copied {
     pub command_running: bool,
     pub agent_waiting: bool,
     #[serde(default)]
+    pub agents_running: bool,
+    #[serde(default)]
     pub cli_thinking: bool,
 }
 
@@ -573,6 +575,7 @@ impl Session {
         Copied {
             command_running: self.command_running(),
             agent_waiting: self.agent_wait.waiting,
+            agents_running: self.agents_running(),
             cli_thinking: self.thinking_in_cli(),
         }
     }
