@@ -1,5 +1,5 @@
 use crate::press::button;
-use gpui_kit::base::TestSupportExt;
+use gpui_kit::base::{ElementExt as _, TestSupportExt};
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
@@ -2320,7 +2320,7 @@ impl MainView {
                             }
                         },
                     ))
-                    .child(body)
+                    .child(body.id(("pane-text", id as usize)).text_selection_region())
                     .test_support(),
             );
         }

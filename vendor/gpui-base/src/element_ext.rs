@@ -14,6 +14,17 @@ pub trait ElementExt: ParentElement + Sized {
         crate::text_selection::text_selection_scope(scope, self)
     }
 
+    /// Keeps a drag selection that starts in this element inside it: moving
+    /// the pointer over text outside it selects up to this element's edge,
+    /// never that text. The element needs an id; regions nest, and text
+    /// outside every region selects only among itself.
+    fn text_selection_region(self) -> impl IntoElement
+    where
+        Self: IntoElement,
+    {
+        crate::text_selection::text_selection_region(self)
+    }
+
     /// Keeps the window's text selection when this element is pressed, for
     /// one that acts on the selection, such as a button beside it: pressing
     /// anywhere on it neither clears the selection nor starts a new one, so

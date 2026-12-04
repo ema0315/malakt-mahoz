@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use crate::fonts::MonoFont;
 use crate::press::{button, Unpressed};
-use gpui_kit::base::{TestSupportExt, TextSelection};
+use gpui_kit::base::{ElementExt as _, TestSupportExt, TextSelection};
 use gpui_kit::component::button::{ButtonRounded, ButtonVariants};
 use gpui_kit::component::input::{
     Copy as CopyText, Input, InputEvent, InputState, MoveDown, MoveUp, Textarea, TextareaState,
@@ -7553,10 +7553,12 @@ impl Render for AiPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pane = self.render_pane(window, cx);
         div()
+            .id("ai-pane-text")
             .relative()
             .size_full()
             .child(pane)
             .child(self.pulse.clone())
+            .text_selection_region()
     }
 }
 

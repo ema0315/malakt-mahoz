@@ -1,6 +1,6 @@
 # gpui-base（直したもの）
 
-crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 2 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 3 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -17,9 +17,16 @@ crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 2 か所だけ�
 - 元は、操作を付けると上の余白が言語名のないときと同じ 14px になり、操作のボタンがコードの 1 行目に重なっていました。
 - 操作を付けたコードブロックは、上の余白を 36px にし、操作を右上から 6px の所に置きます。
 
+文字のドラッグの選択を、押した所の領域（`ElementExt::text_selection_region`）の中に閉じます（`selection-regions.patch`）。
+
+- 元は、選択がウィンドウで 1 つで、ドラッグがほかのペインの文字の上に入ると、そのペインの文字まで選んでいました。何もない所を押したときも、同じ高さのほかのペインの文字から選び始めていました。
+- 領域は、印を付けた要素の id で見分けます。入れ子の領域は、内側のものが選ばれます。どの領域にも入っていない文字は、どの領域にも入っていない文字の中だけで選びます。
+- ドラッグは、押した所の領域の文字の中だけで端を決めます。ポインターがほかの領域の上にあるときは、押した領域の文字のうち、その高さにある文字の端まで選びます。Shift を押してほかの領域を押すと、そこから選び直します。
+- 領域の当たり判定は、子の要素の上に置きます。マウスを止める子があっても、その下の領域は押した所として見つかります。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-base` をこのフォルダーに写し直す（`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。
-2. `far-blocks.patch` と `code-actions.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
+2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分でそれぞれのパッチを作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` を消す。
