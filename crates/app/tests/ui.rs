@@ -3545,8 +3545,12 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.find(page_nav(Page::Appearance)).visible());
         assert!(window.find(("preset", 0usize)).visible());
-        assert!(!window.find("person-add").visible());
-        assert!(!window.find("new-window").visible());
+        assert!(!window
+            .try_find("person-add")
+            .is_some_and(|found| found.visible()));
+        assert!(!window
+            .try_find("new-window")
+            .is_some_and(|found| found.visible()));
     });
 
     ui(cx, window, |window, cx| {
@@ -3554,7 +3558,9 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
     });
     ui(cx, window, |window, _| {
         assert!(window.find("person-add").visible());
-        assert!(!window.find(("preset", 0usize)).visible());
+        assert!(!window
+            .try_find(("preset", 0usize))
+            .is_some_and(|found| found.visible()));
     });
     cx.update(|cx| {
         let view = view.read(cx);
@@ -3578,7 +3584,9 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
     });
     cx.update(|cx| assert_eq!(view.read(cx).appearance_section, Section::Display));
     ui(cx, window, |window, _| {
-        assert!(!window.find(("preset", 0usize)).visible());
+        assert!(!window
+            .try_find(("preset", 0usize))
+            .is_some_and(|found| found.visible()));
     });
 
     let before = cx.update(|cx| cx.windows().len());
@@ -3635,14 +3643,18 @@ fn settings_search_spans_pages(cx: &mut TestAppContext) {
     });
     ui(cx, window, |window, _| {
         assert!(window.find(("preset", 0usize)).visible());
-        assert!(!window.find("lock-passkey").visible());
+        assert!(!window
+            .try_find("lock-passkey")
+            .is_some_and(|found| found.visible()));
     });
     ui(cx, window, |window, cx| {
         window.click(page_nav(Page::Security), cx)
     });
     ui(cx, window, |window, _| {
         assert!(window.find("lock-passkey").visible());
-        assert!(!window.find(("preset", 0usize)).visible());
+        assert!(!window
+            .try_find(("preset", 0usize))
+            .is_some_and(|found| found.visible()));
     });
 }
 
@@ -4995,14 +5007,18 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
     });
     ui(cx, window, |window, cx| {
         assert!(window.find(("preset", 0usize)).visible());
-        assert!(!window.find("font-open").visible());
+        assert!(!window
+            .try_find("font-open")
+            .is_some_and(|found| found.visible()));
         view.update(cx, |v, cx| {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Look, window, cx)
         })
     });
     ui(cx, window, |window, cx| {
         assert!(window.find("font-open").visible());
-        assert!(!window.find(("preset", 0usize)).visible());
+        assert!(!window
+            .try_find(("preset", 0usize))
+            .is_some_and(|found| found.visible()));
         view.update(cx, |v, cx| {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Theme, window, cx)
         })

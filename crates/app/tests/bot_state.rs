@@ -2670,8 +2670,8 @@ fn scrolls_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext,
     }
     assert!(offset(cx) < from - px(400.), "{spot:?}: 見当がつかぬ");
     assert_eq!(
-        malakt_mahoz::part::redraw_counts(),
-        counts,
+        malakt_mahoz::part::redraw_counts().1,
+        counts.1,
         "{spot:?}: 何でも薄暗いじめじめした"
     );
     assert_eq!(length(cx), whole, "{spot:?}: 所でニャーニャー");
@@ -2690,16 +2690,21 @@ fn scrolls_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext,
     frame(cx);
     assert_eq!(length(cx), whole, "{spot:?}: 泣いていた事だけは");
     assert_eq!(offset(cx), -whole, "{spot:?}: 記憶している");
-    let last = cx.update(|cx| view.read(cx).customize_sections(cx).len() - 1);
     let end = cx.update(|cx| {
-        let scroll = &view.read(cx).appearance_scroll;
-        (scroll.bounds_for_item(last), scroll.bounds())
+        let view = view.read(cx);
+        (
+            view.settings_section_bounds(cx).last().copied(),
+            view.appearance_scroll.bounds(),
+        )
     });
     cx.update(|cx| view.update(cx, |_, cx| cx.notify()));
     frame(cx);
     let redrawn = cx.update(|cx| {
-        let scroll = &view.read(cx).appearance_scroll;
-        (scroll.bounds_for_item(last), scroll.bounds())
+        let view = view.read(cx);
+        (
+            view.settings_section_bounds(cx).last().copied(),
+            view.appearance_scroll.bounds(),
+        )
     });
     assert_eq!(redrawn, end, "{spot:?}: 吾輩はここで始めて");
     assert_eq!(length(cx), whole, "{spot:?}: 人間というものを見た");
@@ -2708,6 +2713,263 @@ fn scrolls_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext,
 every_place!(
     every_place_scrolls_the_settings_without_redrawing_the_rest,
     scrolls_the_settings_without_redrawing_the_rest_here
+);
+
+fn settings_here(
+    cx: &mut TestAppContext,
+    world: &World,
+    spot: Spot,
+) -> (Here, TestAppContext, Entity<MainView>) {
+    let here = place(cx, world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    world.say_back("吾輩は猫である");
+    say_here(&mut on, &here, "名前はまだ無い");
+    wait_here(&mut on, &here, "生れたかと");
+    let window = here.window;
+    let view = on
+        .update_window(window, |_, window, cx| {
+            window
+                .root::<gpui_kit::base::Root>()
+                .flatten()
+                .and_then(|root| root.read(cx).view().clone().downcast::<MainView>().ok())
+        })
+        .unwrap()
+        .expect("どこで生れたかとんと");
+    on.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    ui(&mut on, window, |window, cx| {
+        view.update(cx, |v, cx| v.open_appearance(window, cx))
+    });
+    settle_settings(&mut on, window);
+    (here, on, view)
+}
+
+fn settings_frame(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(33));
+    cx.run_until_parked();
+    cx.simulate_window_frame(window);
+}
+
+fn settle_settings(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    for _ in 0..30 {
+        settings_frame(cx, window);
+    }
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(30));
+    for _ in 0..10 {
+        settings_frame(cx, window);
+    }
+}
+
+fn keeps_the_settings_still_while_the_bot_works_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let (here, mut on, view) = settings_here(cx, &world, spot);
+    let cx = &mut on;
+    let window = here.window;
+    let sections = cx.update(|cx| view.read(cx).customize_sections(cx).len());
+    assert_eq!(
+        cx.update(|cx| view.read(cx).settings_section_bounds(cx).len()),
+        sections,
+        "{spot:?}: 吾輩は猫である"
+    );
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    let mut text = String::new();
+    let mut counts = (0, 0);
+    for step in 0..20 {
+        if step == 1 {
+            counts = cx.update(|cx| {
+                (
+                    view.read(cx).settings_sections_drawn(),
+                    malakt_mahoz::part::redraw_counts().1,
+                )
+            });
+        }
+        text.push_str("吾輩は猫である。");
+        let now = text.clone();
+        cx.update(|cx| {
+            talk.update(cx, |s, cx| {
+                s.streaming = Some(now);
+                cx.emit(ai::TextChanged);
+            });
+        });
+        settings_frame(cx, window);
+    }
+    assert_eq!(
+        cx.update(|cx| {
+            (
+                view.read(cx).settings_sections_drawn(),
+                malakt_mahoz::part::redraw_counts().1,
+            )
+        }),
+        counts,
+        "{spot:?}: 名前はまだ無い"
+    );
+}
+every_place!(
+    every_place_keeps_the_settings_still_while_the_bot_works,
+    keeps_the_settings_still_while_the_bot_works_here
+);
+
+fn opens_the_settings_again_with_only_the_near_sections_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let (here, mut on, view) = settings_here(cx, &world, spot);
+    let cx = &mut on;
+    let window = here.window;
+    let sections = cx.update(|cx| view.read(cx).customize_sections(cx).len());
+    let whole = cx.update(|cx| view.read(cx).appearance_scroll.max_offset().y);
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.close_top_dialog(window, cx))
+    });
+    settle_settings(cx, window);
+    assert!(
+        cx.update(|cx| view.read(cx).modal == Modal::None),
+        "{spot:?}"
+    );
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| v.open_appearance(window, cx))
+    })
+    .unwrap();
+    for _ in 0..2 {
+        settings_frame(cx, window);
+        assert!(
+            cx.update(|cx| view.read(cx).settings_sections_far()) * 2 > sections,
+            "{spot:?}: どこで生れたか"
+        );
+        settle_settings(cx, window);
+    }
+    assert_eq!(
+        cx.update(|cx| view.read(cx).appearance_scroll.max_offset().y),
+        whole,
+        "{spot:?}: とんと見当がつかぬ"
+    );
+    ui(cx, window, |window, _| {
+        assert!(window.find(("preset", 0usize)).visible(), "{spot:?}");
+    });
+}
+every_place!(
+    every_place_opens_the_settings_again_with_only_the_near_sections,
+    opens_the_settings_again_with_only_the_near_sections_here
+);
+
+fn shows_a_setting_changed_elsewhere_in_the_open_settings_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+) {
+    let world = start(cx);
+    let (here, mut on, view) = settings_here(cx, &world, spot);
+    let host = cx;
+    let cx = &mut on;
+    let window = here.window;
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.show_appearance_section(CustomizeSection::AiGithub, window, cx)
+        })
+    });
+    settle_settings(cx, window);
+    let minutes = ("ai-watch-minutes", ai::WATCH_MINUTES[0] as usize);
+    let shown = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, _| {
+            window.try_find(minutes).is_some_and(|chip| chip.visible())
+        })
+        .unwrap()
+    };
+    assert!(
+        cx.update_window(window, |_, window, _| window.find("ai-watch").visible())
+            .unwrap(),
+        "{spot:?}: 何でも薄暗い"
+    );
+    assert!(shown(cx), "{spot:?}: じめじめした所で");
+    let (_, full) = malakt_mahoz::part::redraw_counts();
+    let shared = cx.update(|cx| ai::shared(cx));
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            let mut watch = s.watch.clone();
+            watch.enabled = false;
+            s.set_watch(watch, cx);
+        })
+    });
+    for _ in 0..10 {
+        host.run_until_parked();
+        settings_frame(cx, window);
+    }
+    assert!(!shown(cx), "{spot:?}: ニャーニャー泣いていた");
+    assert_eq!(
+        malakt_mahoz::part::redraw_counts().1,
+        full,
+        "{spot:?}: 事だけは記憶している"
+    );
+}
+every_place!(
+    every_place_shows_a_setting_changed_elsewhere_in_the_open_settings,
+    shows_a_setting_changed_elsewhere_in_the_open_settings_here
+);
+
+fn jumps_to_a_section_from_a_search_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let (here, mut on, view) = settings_here(cx, &world, spot);
+    let cx = &mut on;
+    let window = here.window;
+    let section = CustomizeSection::AiGithub;
+    ui(cx, window, |window, cx| {
+        window.click("customize-search", cx);
+        window.input(section.label(), cx);
+    });
+    settle_settings(cx, window);
+    assert_eq!(
+        cx.update(|cx| view.read(cx).appearance_scroll.offset().y),
+        px(0.),
+        "{spot:?}: 吾輩は猫である"
+    );
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.show_appearance_section(section, window, cx))
+    });
+    settle_settings(cx, window);
+    let (top, offset) = cx.update(|cx| {
+        let v = view.read(cx);
+        let top = v
+            .settings_section_bounds(cx)
+            .into_iter()
+            .find(|(s, _, _)| *s == section)
+            .unwrap()
+            .1;
+        (top, v.appearance_scroll.offset().y)
+    });
+    assert!(top > px(0.), "{spot:?}: 名前はまだ無い");
+    assert!((top + offset).abs() < px(1.), "{spot:?}: {top} {offset}");
+}
+every_place!(
+    every_place_jumps_to_a_settings_section_from_a_search,
+    jumps_to_a_section_from_a_search_here
+);
+
+fn keeps_the_settings_inside_the_round_corners_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::theme::{self, Choice};
+    let world = start(cx);
+    let (here, mut on, view) = settings_here(cx, &world, spot);
+    let cx = &mut on;
+    let window = here.window;
+    for section in [CustomizeSection::ALL[0], CustomizeSection::AiGithub] {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| v.show_appearance_section(section, window, cx))
+        });
+        settle_settings(cx, window);
+        for choice in [Choice::Light, Choice::Dark] {
+            ui(cx, window, |window, cx| {
+                theme::set(choice, window, cx).unwrap()
+            });
+            settle_settings(cx, window);
+            round_corners_show_what_is_around(
+                cx,
+                window,
+                &format!("{spot:?} {section:?} {choice:?}"),
+            );
+        }
+    }
+}
+every_place!(
+    every_place_keeps_the_settings_inside_the_round_corners,
+    keeps_the_settings_inside_the_round_corners_here
 );
 
 fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {

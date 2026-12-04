@@ -76,6 +76,8 @@ pub const NEW_WORKSPACE_NAME: &str = "新規ワークスペース";
 
 pub const NEW_PRESET_NAME: &str = "マイテーマ";
 
+const SECTION_JUMP_FRAMES: u8 = 6;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LimitField {
     Port,
@@ -750,8 +752,12 @@ pub struct MainView {
     pub open_after_unlock: Option<Id>,
     pub appearance_section: CustomizeSection,
     pub appearance_pinned: bool,
-    pub(crate) appearance_laid:
-        std::cell::RefCell<Option<(String, gpui_kit::Pixels, Vec<CustomizeSection>)>>,
+    pub(crate) appearance_laid: std::cell::RefCell<Option<(String, Vec<CustomizeSection>)>>,
+    pub(crate) appearance_rows: std::cell::RefCell<crate::part::Rows<MainView>>,
+    pub(crate) appearance_items: std::cell::RefCell<Rc<crate::render::SettingsShown>>,
+    pub(crate) appearance_jump: std::cell::Cell<Option<(CustomizeSection, u8)>>,
+    pub(crate) appearance_filled: Cell<usize>,
+    pub(crate) appearance_drawn: Cell<u64>,
     pub preview_pick: Option<PreviewPick>,
     pub ai_settings: Entity<crate::ai_settings::AiSettings>,
     pub download_settings: Entity<crate::download_settings::DownloadSettings>,
@@ -884,13 +890,7 @@ impl MainView {
         let bot_focus = crate::bot_focus::shared(cx);
         let mut subs = vec![
             cx.observe(&ai_settings, |this, _, cx| {
-                if this.modal != Modal::None
-                    || this.modal_closing.is_some()
-                    || this.sub_modal.is_some()
-                    || this.sub_closing.is_some()
-                {
-                    cx.notify();
-                }
+                this.redraw_settings(SettingsPage::Ai, cx)
             }),
             cx.observe(&download_settings, |_, _, cx| cx.notify()),
             cx.observe(&caldav_settings, |_, _, cx| cx.notify()),
@@ -944,6 +944,7 @@ impl MainView {
                     return;
                 }
                 this.parts.redraw();
+                this.appearance_rows.borrow_mut().redraw();
                 if this.hosted.is_some() {
                     return;
                 }
@@ -1457,6 +1458,11 @@ impl MainView {
             appearance_section: CustomizeSection::ALL[0],
             appearance_pinned: false,
             appearance_laid: Default::default(),
+            appearance_rows: Default::default(),
+            appearance_items: Default::default(),
+            appearance_jump: Default::default(),
+            appearance_filled: Default::default(),
+            appearance_drawn: Default::default(),
             preview_pick: None,
             ai_settings,
             download_settings,
@@ -4010,13 +4016,45 @@ impl MainView {
     }
 
     pub(crate) fn scroll_to_section(&mut self, section: CustomizeSection, cx: &App) {
-        if let Some(ix) = self
-            .customize_sections(cx)
-            .into_iter()
-            .position(|shown| shown == section)
-        {
-            self.appearance_scroll.scroll_to_top_of_item(ix);
+        if self.customize_sections(cx).contains(&section) {
+            self.appearance_jump
+                .set(Some((section, SECTION_JUMP_FRAMES)));
         }
+    }
+
+    pub fn settings_section_bounds(&self, cx: &App) -> Vec<(CustomizeSection, Pixels, Pixels)> {
+        self.appearance_rows
+            .borrow()
+            .tops(cx)
+            .into_iter()
+            .map(|(key, top, bottom)| (CustomizeSection::ALL[key], top, bottom))
+            .collect()
+    }
+
+    pub fn settings_sections_drawn(&self) -> u64 {
+        self.appearance_drawn.get()
+    }
+
+    pub fn settings_sections_far(&self) -> usize {
+        self.appearance_rows.borrow().spacers()
+    }
+
+    fn redraw_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
+        if self.modal == Modal::None
+            && self.modal_closing.is_none()
+            && self.sub_modal.is_none()
+            && self.sub_closing.is_none()
+        {
+            return;
+        }
+        if !self.parts.placed(crate::render::PART_MODAL) {
+            cx.notify();
+            return;
+        }
+        self.parts.redraw_part(crate::render::PART_MODAL, cx);
+        self.appearance_rows
+            .borrow()
+            .redraw_keys(|key| CustomizeSection::ALL[key].page() == page, cx);
     }
 
     pub fn preview_hover(&mut self, pick: PreviewPick, on: bool, cx: &mut Context<Self>) {

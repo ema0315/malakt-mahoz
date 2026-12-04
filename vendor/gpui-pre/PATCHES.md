@@ -1,6 +1,6 @@
 # gpui-pre（直したもの）
 
-crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 10 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 11 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -29,6 +29,12 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 10 か所だけ�
 - `Frame::view_accesses` に、データごとに、それを読んだ `cached` の view を覚えます。データが変わったら、その view（と外側）を描き直します。`fit` の行は持ち主が `epoch` と描き直しの頼みで決めるので、ここには入れません。
 - `Window::redrawn_for_descendant` で、view が自分では描き直しを頼まれず、中の view の描き直しのためだけに描き直すのかを見られます。`part.rs` の `Parts::begin` が、そのときはほかの部分の前の絵を使います。
 - `crates/app/src/part.rs` の `a_changed_model_redraws_the_parts_that_read_it` が確かめます。
+
+`fit` の行も、頼めば、描くときに読んだデータが変わったら描き直すようにしました（`fit-reads.patch`。`redraw-reads.patch` のあとに当てる）。
+
+- `ViewElement::redraw_on_reads` を付けた `fit` の行は、`cached` の view と同じく `Frame::view_accesses` に入ります。付けない行は、今までどおり持ち主が決めます。
+- 設定の見出しのように、行ごとに違うデータを読み、持ち主がどの行を描き直すかを知らない一覧で使います。
+- アプリの `crates/app/src/part.rs` の `Rows::redraw_on_reads` が使い、`a_changed_model_redraws_only_the_rows_that_read_it` が確かめます。
 
 角丸で中身を隠す要素（`.rounded(..)` と `.overflow_hidden()` の両方を付けたもの）が、子の面を角丸で切り抜くようにしました（`rounded-clip.patch`）。
 
@@ -63,8 +69,8 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 10 か所だけ�
 ## 版を上げるとき
 
 1. 新しい版の `gpui-pre` をこのフォルダーに写し直す（`examples`、`tests`、`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。`resources` は必ず入れる（Windows のビルドが `resources/windows/gpui.rc` を読む。`crates/app/tests/vendor.rs` が確かめる）。`Cargo.toml` の `[[example]]` と `[[test]]` の表は消す。
-2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
-3. 直した差分で、10 個の `.patch` を作り直す。
+2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+3. 直した差分で、11 個の `.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。
 
 角丸で中身を隠す要素の中で、OS のビューを置く所の角の丸みを読めるようにし、テストで角丸の外にはみ出した面を見つけられるようにしました（`corner-shapes.patch`。`rounded-clip.patch` のあとに当てる）。

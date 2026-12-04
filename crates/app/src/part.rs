@@ -152,6 +152,10 @@ impl<V: 'static> Parts<V> {
         part
     }
 
+    pub fn part_id(&self, ix: usize) -> Option<EntityId> {
+        self.parts.get(ix).map(Entity::entity_id)
+    }
+
     pub fn redraw_part(&self, ix: usize, cx: &mut Context<V>) {
         if let Some(part) = self.parts.get(ix) {
             part.update(cx, |_, cx| cx.notify());
@@ -239,6 +243,9 @@ pub struct Rows<V: 'static> {
     force: std::collections::HashSet<usize>,
     spaced: Vec<usize>,
     owner: Option<EntityId>,
+    waking: Option<EntityId>,
+    margin: f32,
+    reads: bool,
     end: Rc<Cell<Option<Option<Pixels>>>>,
 }
 
@@ -259,6 +266,9 @@ impl<V: 'static> Default for Rows<V> {
             force: Default::default(),
             spaced: Vec::new(),
             owner: None,
+            waking: None,
+            margin: 1.,
+            reads: false,
             end: Default::default(),
         }
     }
@@ -308,6 +318,34 @@ impl<V: 'static> Rows<V> {
         self.fresh = true;
     }
 
+    pub fn redraw_on_reads(&mut self) {
+        self.reads = true;
+    }
+
+    pub fn keep_near(&mut self, viewports: f32) {
+        self.margin = viewports;
+    }
+
+    pub fn wake(&mut self, view: Option<EntityId>) {
+        self.waking = view;
+    }
+
+    pub fn redraw_keys(&self, redrawn: impl Fn(usize) -> bool, cx: &mut App) {
+        for row in &self.rows[..self.shown.min(self.rows.len())] {
+            if redrawn(row.read(cx).key) {
+                row.update(cx, |_, cx| cx.notify());
+            }
+        }
+    }
+
+    pub fn spacers(&self) -> usize {
+        self.spaced.len()
+    }
+
+    pub fn tops(&self, cx: &App) -> Vec<(usize, Pixels, Pixels)> {
+        self.content_tops(cx).unwrap_or_default()
+    }
+
     pub fn redraw_from(&mut self, item: usize, cx: &mut App) {
         let shown = self.shown.min(self.rows.len());
         let keys: Vec<usize> = self.rows[..shown]
@@ -354,11 +392,12 @@ impl<V: 'static> Rows<V> {
         self.shown = self.shown.max(ix + 1);
         let mut style = StyleRefinement::default();
         style.size.width = Some(relative(1.).into());
-        self.rows[ix]
-            .clone()
-            .cached(style)
-            .fit(self.epoch)
-            .into_any_element()
+        let row = self.rows[ix].clone().cached(style).fit(self.epoch);
+        if self.reads {
+            row.redraw_on_reads().into_any_element()
+        } else {
+            row.into_any_element()
+        }
     }
 
     fn far(&self, ix: usize, key: usize, cx: &App) -> Option<AnyElement> {
@@ -370,7 +409,7 @@ impl<V: 'static> Rows<V> {
         let bounds = *measured.2.get(ix)?;
         let moved = self.offset - measured.1;
         let (top, bottom) = (bounds.top() + moved, bounds.bottom() + moved);
-        let margin = near.size.height;
+        let margin = near.size.height * self.margin;
         let far = bottom < near.top() - margin || top > near.bottom() + margin;
         far.then(|| div().into_any_element())
     }
@@ -378,7 +417,7 @@ impl<V: 'static> Rows<V> {
     pub fn list(&self, rows: Vec<AnyElement>) -> Div {
         let measured = self.measured.clone();
         let (epoch, scroll, offset) = (self.epoch, self.scroll.clone(), self.offset);
-        let owner = self.owner;
+        let owner = self.waking.or(self.owner);
         let end = self.end.clone();
         let before = self.measured.borrow().2.clone();
         let spaced =
@@ -820,6 +859,74 @@ mod tests {
         next_list_frame(cx, window);
         assert_eq!(*drawn.borrow(), vec![0, 1, 2]);
         assert_eq!(tops(&placed), vec![(0., 25.), (25., 30.), (55., 20.)]);
+    }
+
+    #[gpui_kit::test]
+    fn a_changed_model_redraws_only_the_rows_that_read_it(cx: &mut TestAppContext) {
+        struct Readers {
+            rows: Rows<Readers>,
+            models: Vec<gpui_kit::Entity<u32>>,
+            seen: Rc<RefCell<Vec<(usize, u32)>>>,
+        }
+        fn reading(
+            r: &mut Readers,
+            key: usize,
+            _: &mut Window,
+            cx: &mut Context<Readers>,
+        ) -> AnyElement {
+            let value = *r.models[key].read(cx);
+            r.seen.borrow_mut().push((key, value));
+            div().w_full().h(px(10.)).into_any_element()
+        }
+        impl Render for Readers {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let mut rows = std::mem::take(&mut self.rows);
+                rows.redraw_on_reads();
+                rows.begin(None);
+                let list = (0..self.models.len())
+                    .map(|key| rows.place(key, key, reading, cx))
+                    .collect::<Vec<_>>();
+                let list = rows.list(list);
+                self.rows = rows;
+                div().size_full().child(list)
+            }
+        }
+        let seen: Rc<RefCell<Vec<(usize, u32)>>> = Default::default();
+        let models: Vec<_> = (0..3).map(|_| cx.new(|_| 0u32)).collect();
+        let window = cx.add_window({
+            let (seen, models) = (seen.clone(), models.clone());
+            move |_, _| Readers {
+                rows: Rows::default(),
+                models,
+                seen,
+            }
+        });
+        let frame = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        };
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        frame(cx);
+        seen.borrow_mut().clear();
+        models[1].update(cx, |value, cx| {
+            *value = 7;
+            cx.notify();
+        });
+        frame(cx);
+        assert_eq!(*seen.borrow(), vec![(1, 7)]);
+        frame(cx);
+        assert_eq!(*seen.borrow(), vec![(1, 7)]);
+
+        seen.borrow_mut().clear();
+        window
+            .update(cx, |r, _, cx| r.rows.redraw_keys(|key| key != 1, cx))
+            .unwrap();
+        frame(cx);
+        assert_eq!(*seen.borrow(), vec![(0, 0), (2, 0)]);
     }
 
     #[gpui_kit::test]

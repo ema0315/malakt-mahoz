@@ -7937,35 +7937,46 @@ impl MainView {
         body
     }
 
-    fn far_sections(
+    fn jump_to_section(
         &self,
-        query: &str,
-        width: Pixels,
+        rows: &crate::part::Rows<MainView>,
         shown: &[crate::state::CustomizeSection],
-    ) -> Vec<Option<Pixels>> {
-        let laid = (query.to_owned(), width, shown.to_vec());
-        let same = self.appearance_laid.replace(Some(laid.clone())) == Some(laid);
-        if !same || !self.parts.reusing() {
-            return Vec::new();
+        laid: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((section, frames)) = self.appearance_jump.take() else {
+            return;
+        };
+        if !shown.contains(&section) {
+            return;
+        }
+        if !laid {
+            self.appearance_jump.set(Some((section, frames)));
+            let part = self.parts.part_id(PART_MODAL).unwrap_or(cx.entity_id());
+            cx.defer(move |cx| cx.notify(part));
+            return;
         }
         let scroll = &self.appearance_scroll;
-        let bounds: Option<Vec<Bounds<Pixels>>> = (0..shown.len())
-            .map(|ix| scroll.bounds_for_item(ix))
-            .collect();
-        let Some(bounds) = bounds.filter(|b| !b.is_empty()) else {
-            return Vec::new();
-        };
-        let view = scroll.bounds().size.height;
-        let top = -scroll.offset().y - view;
-        let bottom = -scroll.offset().y + view * 2.;
-        let first = bounds[0].top();
-        bounds
+        let key = crate::state::CustomizeSection::ALL
             .iter()
-            .map(|b| {
-                let near = b.bottom() - first >= top && b.top() - first <= bottom;
-                (!near).then_some(b.size.height)
-            })
-            .collect()
+            .position(|s| *s == section)
+            .unwrap();
+        let top = rows.offset_of(key, px(0.), cx);
+        let arrived = top.is_some_and(|top| {
+            let top = top.max(-scroll.max_offset().y).min(px(0.));
+            let arrived = (scroll.offset().y - top).abs() < px(0.5);
+            if !arrived {
+                scroll.set_offset(point(scroll.offset().x, top));
+            }
+            arrived
+        });
+        if arrived || frames == 0 {
+            return;
+        }
+        let left = if top.is_some() { frames - 1 } else { frames };
+        self.appearance_jump.set(Some((section, left)));
+        let part = self.parts.part_id(PART_MODAL).unwrap_or(cx.entity_id());
+        cx.defer(move |cx| cx.notify(part));
     }
 
     fn render_appearance(&self, cx: &mut Context<Self>) -> Div {
@@ -7993,13 +8004,40 @@ impl MainView {
             .into_iter()
             .filter(|section| items.iter().any(|item| item.section == *section))
             .collect();
+        let mut rows = self.appearance_rows.borrow_mut();
+        let laid = (query.clone(), shown.clone());
+        let same = self.appearance_laid.replace(Some(laid.clone())) == Some(laid);
+        if !same {
+            rows.redraw_every_row();
+            self.appearance_filled.set(0);
+        }
+        let was_filled = self.appearance_filled.get() >= shown.len();
+        let mut filled = self.appearance_filled.get().min(shown.len());
+        let mut added = 0;
+        while filled < shown.len() && added < SETTINGS_FILL {
+            added += items
+                .iter()
+                .filter(|item| item.section == shown[filled])
+                .count();
+            filled += 1;
+        }
+        self.appearance_filled.set(filled);
+        if filled < shown.len() {
+            let part = self.parts.part_id(PART_MODAL).unwrap_or(cx.entity_id());
+            cx.defer(move |cx| cx.notify(part));
+        }
+        rows.wake(self.parts.part_id(PART_MODAL));
+        rows.keep_near(SETTINGS_NEAR);
+        rows.redraw_on_reads();
+        self.jump_to_section(&rows, &shown, same && was_filled, cx);
+        rows.begin(Some(&self.appearance_scroll));
         let active = if self.appearance_pinned && shown.contains(&self.appearance_section) {
             self.appearance_section
         } else {
-            shown
-                .get(self.appearance_scroll.top_item())
-                .or(shown.first())
-                .copied()
+            rows.anchor(self.appearance_scroll.offset().y, cx)
+                .map(|(key, _)| Section::ALL[key])
+                .filter(|top| shown.contains(top))
+                .or(shown.first().copied())
                 .unwrap_or(self.appearance_section)
         };
         let page = active.page();
@@ -8151,47 +8189,20 @@ impl MainView {
                     cx.notify();
                 }
             }));
-        let mut heading = None;
-        let far = self.far_sections(&query, width, &shown);
-        for (ix, section) in shown.iter().enumerate() {
-            let title = (heading != Some(section.page())).then(|| section.page().label());
-            heading = Some(section.page());
-            if let Some(height) = far.get(ix).copied().flatten() {
-                list = list.child(div().flex_none().h(height));
-                continue;
-            }
-            let mut block = col().max_w(SETTINGS_CONTENT_WIDTH).gap_3().pb_8();
-            if let Some(title) = title {
-                block = block.child(div().px_1().pb_1().text_xl().child(title));
-            }
-            let mut card = setting_card(cx);
-            let mut first = true;
-            for item in items.iter().filter(|item| item.section == *section) {
-                let line = self.setting_row(item, first, cx);
-                card = card.child(if item.key.nested() {
-                    div().pl_6().child(line).into_any_element()
-                } else {
-                    line
-                });
-                first = false;
-            }
-            let single = shown.iter().filter(|s| s.page() == section.page()).count() == 1;
-            let label = !(single && section.label() == section.page().label());
-            list = list.child(
-                block
-                    .when(label, |d| {
-                        d.child(
-                            row()
-                                .px_1()
-                                .gap_2()
-                                .text_color(theme.muted_foreground)
-                                .child(app_icon(section.icon()).small())
-                                .child(section.label()),
-                        )
-                    })
-                    .child(card),
-            );
-        }
+        *self.appearance_items.borrow_mut() = Rc::new(SettingsShown {
+            items,
+            sections: shown.clone(),
+        });
+        let placed: Vec<AnyElement> = shown[..filled]
+            .iter()
+            .enumerate()
+            .map(|(ix, section)| {
+                let key = Section::ALL.iter().position(|s| s == section).unwrap();
+                rows.place(ix, key, draw_settings_section, cx)
+            })
+            .collect();
+        list = list.child(rows.list(placed));
+        drop(rows);
         if searching && shown.is_empty() {
             list = list.child(
                 div()
@@ -12414,7 +12425,68 @@ const PART_HEADER: usize = 0;
 const PART_SIDE: usize = 1;
 const PART_PAGE: usize = 2;
 const PART_PANEL: usize = 3;
-const PART_MODAL: usize = 4;
+pub(crate) const PART_MODAL: usize = 4;
+
+const SETTINGS_NEAR: f32 = 0.25;
+
+const SETTINGS_FILL: usize = 16;
+
+#[derive(Default)]
+pub(crate) struct SettingsShown {
+    items: Vec<Setting>,
+    sections: Vec<crate::state::CustomizeSection>,
+}
+
+fn draw_settings_section(
+    this: &mut MainView,
+    key: usize,
+    _: &mut Window,
+    cx: &mut Context<MainView>,
+) -> AnyElement {
+    this.appearance_drawn.set(this.appearance_drawn.get() + 1);
+    let laid = this.appearance_items.borrow().clone();
+    let section = crate::state::CustomizeSection::ALL[key];
+    let Some(ix) = laid.sections.iter().position(|s| *s == section) else {
+        return div().into_any_element();
+    };
+    let theme = cx.theme().clone();
+    let titled = ix == 0 || laid.sections[ix - 1].page() != section.page();
+    let mut block = col().max_w(SETTINGS_CONTENT_WIDTH).gap_3().pb_8();
+    if titled {
+        block = block.child(div().px_1().pb_1().text_xl().child(section.page().label()));
+    }
+    let mut card = setting_card(cx);
+    let mut first = true;
+    for item in laid.items.iter().filter(|item| item.section == section) {
+        let line = this.setting_row(item, first, cx);
+        card = card.child(if item.key.nested() {
+            div().pl_6().child(line).into_any_element()
+        } else {
+            line
+        });
+        first = false;
+    }
+    let single = laid
+        .sections
+        .iter()
+        .filter(|s| s.page() == section.page())
+        .count()
+        == 1;
+    let label = !(single && section.label() == section.page().label());
+    block
+        .when(label, |d| {
+            d.child(
+                row()
+                    .px_1()
+                    .gap_2()
+                    .text_color(theme.muted_foreground)
+                    .child(app_icon(section.icon()).small())
+                    .child(section.label()),
+            )
+        })
+        .child(card)
+        .into_any_element()
+}
 
 fn draw_modal(this: &mut MainView, _: &mut Window, cx: &mut Context<MainView>) -> AnyElement {
     div()
