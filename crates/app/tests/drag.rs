@@ -493,6 +493,164 @@ fn the_carried_item_follows_the_pointer_in_its_own_os_window(cx: &mut TestAppCon
     assert!(carried_in_the_os_window(cx).is_none());
 }
 
+fn round_corners_show_what_is_around(cx: &mut TestAppContext, window: AnyWindowHandle, at: &str) {
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_window_scale(window, scale);
+        cx.run_until_parked();
+        ui(cx, window, |_, _| {});
+        let leaks = cx
+            .update_window(window, |_, window, _| window.corner_leaks())
+            .unwrap();
+        assert!(leaks.is_empty(), "{at} {scale} {leaks:?}");
+        cx.simulate_window_frame(window);
+        cx.run_until_parked();
+        let leaks = cx
+            .update_window(window, |_, window, _| window.corner_leaks())
+            .unwrap();
+        assert!(leaks.is_empty(), "{at} {scale} {leaks:?}");
+    }
+    cx.simulate_window_scale(window, 1.);
+    cx.run_until_parked();
+    ui(cx, window, |_, _| {});
+}
+
+fn the_carried_chips_keep_inside_their_round_corners(cx: &mut TestAppContext, os_window: bool) {
+    use malakt_core::panes::Action;
+    use malakt_mahoz::theme::{self, Choice};
+    let seed = start(cx);
+    if os_window {
+        carry_in_a_fake_os_window(cx);
+    }
+    let size = win(1200., 900.);
+    let (left, from_view) = open(
+        cx,
+        Point::default(),
+        size,
+        Nav::Workspace(seed.festival.clone()),
+    );
+    let origin = point(size.width + px(40.), px(60.));
+    let (right, _) = open(cx, origin, size, Nav::Workspace(seed.sports.clone()));
+    cx.update(|cx| {
+        left.update(cx, |_, window, cx| {
+            from_view.update(cx, |v, cx| {
+                v.pane_action(Action::Tab, window, cx);
+                v.pane_pick = None;
+            })
+        })
+        .unwrap()
+    });
+    cx.update(|cx| from_view.update(cx, |v, cx| v.go(Nav::Workspace(seed.festival.clone()), cx)));
+    ui(cx, left, |_, _| {});
+    let ws = cx.update(|cx| {
+        let v = from_view.read(cx);
+        v.tree
+            .iter()
+            .position(|r| v.workspaces[r.index].id == seed.sports)
+            .unwrap()
+    });
+    let over = center(cx, right, ("title", 0usize)) + origin;
+    let grips = [
+        ("task", center(cx, left, ("title", 0usize))),
+        ("workspace", center(cx, left, ("ws", ws))),
+        ("tab", center(cx, left, ("pane-tab", 1usize))),
+    ];
+    for (kind, from) in grips {
+        drag(cx, left, from, over, false);
+        let drawn = match os_window {
+            true => carried_in_the_os_window(cx).expect(kind).0,
+            false => {
+                assert!(cx.update(|cx| chip_in(right, cx)).is_some(), "{kind}");
+                right
+            }
+        };
+        for choice in [Choice::Light, Choice::Dark] {
+            ui(cx, drawn, |window, cx| {
+                theme::set(choice, window, cx).unwrap()
+            });
+            round_corners_show_what_is_around(cx, drawn, &format!("{kind} {choice:?}"));
+        }
+        {
+            let mut v = VisualTestContext::from_window(left, cx);
+            v.simulate_mouse_move(from, MouseButton::Left, Modifiers::default());
+            v.simulate_mouse_up(from, MouseButton::Left, Modifiers::default());
+            v.run_until_parked();
+        }
+        cx.run_until_parked();
+        assert!(carried_in_the_os_window(cx).is_none(), "{kind}");
+        assert_eq!(cx.update(|cx| chip_in(right, cx)), None, "{kind}");
+        ui(cx, left, |_, _| {});
+        ui(cx, right, |_, _| {});
+    }
+}
+
+#[gpui_kit::test]
+fn the_carried_chip_keeps_inside_its_round_corners_in_its_own_os_window(cx: &mut TestAppContext) {
+    the_carried_chips_keep_inside_their_round_corners(cx, true);
+}
+
+#[gpui_kit::test]
+fn the_carried_chip_keeps_inside_its_round_corners_in_the_other_window(cx: &mut TestAppContext) {
+    the_carried_chips_keep_inside_their_round_corners(cx, false);
+}
+
+#[gpui_kit::test]
+fn pane_tabs_are_dropped_on_another_window_under_the_os_window(cx: &mut TestAppContext) {
+    use malakt_core::panes::Action;
+    start(cx);
+    carry_in_a_fake_os_window(cx);
+    let (left, from_view) = open(cx, Point::default(), win(1200., 900.), Nav::Home);
+    let far = point(px(2600.), px(40.));
+    let (right, to_view) = open(cx, far, win(1200., 900.), Nav::Home);
+    let act =
+        |cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>, action| {
+            cx.update(|cx| {
+                window
+                    .update(cx, |_, window, cx| {
+                        view.update(cx, |v, cx| {
+                            v.pane_action(action, window, cx);
+                            v.pane_pick = None;
+                        })
+                    })
+                    .unwrap()
+            });
+            ui(cx, window, |_, _| {});
+        };
+    act(cx, left, &from_view, Action::Split(Dir::Right));
+    act(cx, left, &from_view, Action::Tab);
+    cx.update(|cx| from_view.update(cx, |v, cx| v.go(Nav::All, cx)));
+    ui(cx, left, |_, _| {});
+    act(cx, right, &to_view, Action::Split(Dir::Right));
+    let windows = cx.update(|cx| cx.windows().len());
+    let panes = cx.update(|cx| to_view.read(cx).layout.panes().len());
+
+    let from = center(cx, left, ("pane-tab", 2usize));
+    let over = center(cx, right, ("pane", 1usize));
+    drag(cx, left, from, over + far, false);
+    let (_, carried) = carried_in_the_os_window(cx).expect("のは時");
+    assert_eq!(
+        carried,
+        Carried::Tab {
+            name: "すべてのタスク".into()
+        }
+    );
+    cx.update(|cx| {
+        let (name, at, _) = to_view.read(cx).tab_guest.clone().expect("の掌に載せら");
+        assert_eq!((name.as_ref(), at), ("すべてのタスク", over));
+    });
+    {
+        let mut v = VisualTestContext::from_window(left, cx);
+        v.simulate_mouse_up(over + far, MouseButton::Left, Modifiers::default());
+        v.run_until_parked();
+    }
+    cx.run_until_parked();
+    assert!(carried_in_the_os_window(cx).is_none());
+    assert_eq!(cx.update(|cx| cx.windows().len()), windows);
+    assert_eq!(
+        cx.update(|cx| to_view.read(cx).layout.panes().len()),
+        panes + 1
+    );
+}
+
 #[gpui_kit::test]
 fn tasks_are_dragged_to_another_pane(cx: &mut TestAppContext) {
     let seed = start(cx);

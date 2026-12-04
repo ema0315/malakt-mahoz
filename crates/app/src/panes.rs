@@ -1543,6 +1543,7 @@ impl MainView {
     ) {
         self.tab_drag = None;
         self.show_tab_drag(None, cx);
+        crate::far_drag::end(cx);
         if drag.view == cx.entity_id() && self.layout.move_tab(drag.pane, target, after) {
             if self
                 .pane_pick
