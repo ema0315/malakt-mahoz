@@ -269,6 +269,8 @@ pub struct ViewElement<V: View> {
     cached_style: Option<StyleRefinement>,
     /// Set by [`ViewElement::fit`]: the epoch the cached frame must match.
     fit: Option<u64>,
+    /// Set by [`ViewElement::redraw_on_reads`].
+    reads: bool,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
     #[cfg(debug_assertions)]
@@ -292,6 +294,7 @@ impl<V: View> ViewElement<V> {
             entity_id,
             cached_style: None,
             fit: None,
+            reads: false,
             #[cfg(feature = "profiler")]
             view_type_name,
             view: Some(view),
@@ -323,6 +326,14 @@ impl<V: View> ViewElement<V> {
     /// [`Window::refresh`] still renders it again.
     pub fn fit(mut self, epoch: u64) -> Self {
         self.fit = Some(epoch);
+        self
+    }
+
+    /// Render a view cached with [`ViewElement::fit`] again when an entity it read while it
+    /// was drawn changes, like a plain cached view. Without this, only its owner (the epoch)
+    /// and a notification of the view itself render it again.
+    pub fn redraw_on_reads(mut self) -> Self {
+        self.reads = true;
         self
     }
 }
@@ -493,7 +504,7 @@ impl<V: View> Element for ViewElement<V> {
             paint_view(
                 entity_id,
                 self.cached_style.is_some(),
-                self.fit.is_none(),
+                self.fit.is_none() || self.reads,
                 global_id,
                 element,
                 window,
