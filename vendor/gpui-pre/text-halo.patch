@@ -235,7 +235,7 @@ index 1b0c8e6..3aa2c47 100644
  /// nothing to paint.
  fn has_background(decoration_runs: &[DecorationRun]) -> bool {
 diff --git a/src/view.rs b/src/view.rs
-index afaf345..d2625c0 100644
+index 459d2f1..ced0761 100644
 --- a/src/view.rs
 +++ b/src/view.rs
 @@ -2,7 +2,7 @@ use crate::{
@@ -247,7 +247,7 @@ index afaf345..d2625c0 100644
  };
  use crate::{Empty, Window};
  use anyhow::Result;
-@@ -369,6 +369,7 @@ struct ViewElementCacheKey {
+@@ -380,6 +380,7 @@ struct ViewElementCacheKey {
      content_mask: ContentMask<Pixels>,
      text_style: TextStyle,
      opacity: f32,
@@ -255,7 +255,7 @@ index afaf345..d2625c0 100644
  }
  
  #[cfg(not(gpui_hot_reload))]
-@@ -626,6 +627,7 @@ fn prepaint_view(
+@@ -637,6 +638,7 @@ fn prepaint_view(
                      let content_mask = window.content_mask();
                      let text_style = window.text_style();
                      let opacity = window.element_opacity();
@@ -263,7 +263,7 @@ index afaf345..d2625c0 100644
                      let refreshing = mem::replace(&mut window.refreshing, true);
                      let prepaint_start = window.prepaint_index();
                      let (_, mut accessed_entities) =
-@@ -647,6 +649,7 @@ fn prepaint_view(
+@@ -658,6 +660,7 @@ fn prepaint_view(
                                  content_mask,
                                  text_style,
                                  opacity,
@@ -271,7 +271,7 @@ index afaf345..d2625c0 100644
                              },
                              layout_kept,
                          },
-@@ -665,6 +668,7 @@ fn prepaint_view(
+@@ -676,6 +679,7 @@ fn prepaint_view(
                  let content_mask = window.content_mask();
                  let text_style = window.text_style();
                  let opacity = window.element_opacity();
@@ -279,7 +279,7 @@ index afaf345..d2625c0 100644
                  let last_size = element_state
                      .as_ref()
                      .map(|state: &ViewElementState| state.cache_key.bounds.size);
-@@ -676,6 +680,7 @@ fn prepaint_view(
+@@ -687,6 +691,7 @@ fn prepaint_view(
                      && element_state.cache_key.content_mask == content_mask
                      && element_state.cache_key.text_style == text_style
                      && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
@@ -287,7 +287,7 @@ index afaf345..d2625c0 100644
                      && !window.dirty_views.contains(&entity_id)
                      && (!window.refreshing || (fit.is_some() && fit_keeps(entity_id, window)))
                  {
-@@ -724,6 +729,7 @@ fn prepaint_view(
+@@ -735,6 +740,7 @@ fn prepaint_view(
                              content_mask,
                              text_style,
                              opacity,
@@ -295,7 +295,7 @@ index afaf345..d2625c0 100644
                          },
                          layout_kept: FitKept::default(),
                      },
-@@ -768,6 +774,7 @@ fn paint_view(
+@@ -779,6 +785,7 @@ fn paint_view(
  
                      let paint_start = window.paint_index();
                      let opacity = window.element_opacity();
@@ -303,7 +303,7 @@ index afaf345..d2625c0 100644
  
                      // Prepaint can only predict the opacity paint applies: an ancestor's
                      // hover or drag-over style depends on this frame's hit test, which
-@@ -781,9 +788,12 @@ fn paint_view(
+@@ -792,9 +799,12 @@ fn paint_view(
                          element_state.accessed_entities.extend(accessed_entities);
                          window.refreshing = refreshing;
                          element_state.cache_key.opacity = opacity;
