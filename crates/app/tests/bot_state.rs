@@ -2722,8 +2722,8 @@ fn settings_here(
 ) -> (Here, TestAppContext, Entity<MainView>) {
     let here = place(cx, world, spot, &world.first.id.clone());
     let mut on = here.cx(cx);
-    world.say_back("はい");
-    say_here(&mut on, &here, "はい");
+    world.say_back("吾輩は猫である");
+    say_here(&mut on, &here, "名前はまだ無い");
     wait_here(&mut on, &here, "生れたかと");
     let window = here.window;
     let view = on
@@ -2903,6 +2903,73 @@ fn shows_a_setting_changed_elsewhere_in_the_open_settings_here(
 every_place!(
     every_place_shows_a_setting_changed_elsewhere_in_the_open_settings,
     shows_a_setting_changed_elsewhere_in_the_open_settings_here
+);
+
+fn jumps_to_a_section_from_a_search_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let (here, mut on, view) = settings_here(cx, &world, spot);
+    let cx = &mut on;
+    let window = here.window;
+    let section = CustomizeSection::AiGithub;
+    ui(cx, window, |window, cx| {
+        window.click("customize-search", cx);
+        window.input(section.label(), cx);
+    });
+    settle_settings(cx, window);
+    assert_eq!(
+        cx.update(|cx| view.read(cx).appearance_scroll.offset().y),
+        px(0.),
+        "{spot:?}: 吾輩は猫である"
+    );
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.show_appearance_section(section, window, cx))
+    });
+    settle_settings(cx, window);
+    let (top, offset) = cx.update(|cx| {
+        let v = view.read(cx);
+        let top = v
+            .settings_section_bounds(cx)
+            .into_iter()
+            .find(|(s, _, _)| *s == section)
+            .unwrap()
+            .1;
+        (top, v.appearance_scroll.offset().y)
+    });
+    assert!(top > px(0.), "{spot:?}: 名前はまだ無い");
+    assert!((top + offset).abs() < px(1.), "{spot:?}: {top} {offset}");
+}
+every_place!(
+    every_place_jumps_to_a_settings_section_from_a_search,
+    jumps_to_a_section_from_a_search_here
+);
+
+fn keeps_the_settings_inside_the_round_corners_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::theme::{self, Choice};
+    let world = start(cx);
+    let (here, mut on, view) = settings_here(cx, &world, spot);
+    let cx = &mut on;
+    let window = here.window;
+    for section in [CustomizeSection::ALL[0], CustomizeSection::AiGithub] {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| v.show_appearance_section(section, window, cx))
+        });
+        settle_settings(cx, window);
+        for choice in [Choice::Light, Choice::Dark] {
+            ui(cx, window, |window, cx| {
+                theme::set(choice, window, cx).unwrap()
+            });
+            settle_settings(cx, window);
+            round_corners_show_what_is_around(
+                cx,
+                window,
+                &format!("{spot:?} {section:?} {choice:?}"),
+            );
+        }
+    }
+}
+every_place!(
+    every_place_keeps_the_settings_inside_the_round_corners,
+    keeps_the_settings_inside_the_round_corners_here
 );
 
 fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {

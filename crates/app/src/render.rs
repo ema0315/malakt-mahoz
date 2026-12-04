@@ -7971,12 +7971,19 @@ impl MainView {
         &self,
         rows: &crate::part::Rows<MainView>,
         shown: &[crate::state::CustomizeSection],
+        laid: bool,
         cx: &mut Context<Self>,
     ) {
         let Some((section, frames)) = self.appearance_jump.take() else {
             return;
         };
         if !shown.contains(&section) {
+            return;
+        }
+        if !laid {
+            self.appearance_jump.set(Some((section, frames)));
+            let part = self.parts.part_id(PART_MODAL).unwrap_or(cx.entity_id());
+            cx.defer(move |cx| cx.notify(part));
             return;
         }
         let scroll = &self.appearance_scroll;
@@ -8029,10 +8036,12 @@ impl MainView {
             .collect();
         let mut rows = self.appearance_rows.borrow_mut();
         let laid = (query.clone(), shown.clone());
-        if self.appearance_laid.replace(Some(laid.clone())) != Some(laid) {
+        let same = self.appearance_laid.replace(Some(laid.clone())) == Some(laid);
+        if !same {
             rows.redraw_every_row();
             self.appearance_filled.set(0);
         }
+        let was_filled = self.appearance_filled.get() >= shown.len();
         let mut filled = self.appearance_filled.get().min(shown.len());
         let mut added = 0;
         while filled < shown.len() && added < SETTINGS_FILL {
@@ -8050,7 +8059,7 @@ impl MainView {
         rows.wake(self.parts.part_id(PART_MODAL));
         rows.keep_near(SETTINGS_NEAR);
         rows.redraw_on_reads();
-        self.jump_to_section(&rows, &shown, cx);
+        self.jump_to_section(&rows, &shown, same && was_filled, cx);
         rows.begin(Some(&self.appearance_scroll));
         let active = if self.appearance_pinned && shown.contains(&self.appearance_section) {
             self.appearance_section
