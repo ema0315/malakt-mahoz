@@ -48,6 +48,10 @@ jobs:
       - name: テストを実行する
         timeout-minutes: 15
         run: mise run test
+      - name: macOS のクラッシュの記録を出す
+        if: failure() && runner.os == 'macOS'
+        shell: bash
+        run: find ~/Library/Logs/DiagnosticReports -name '*.ips' -print -exec cat {} \;
       - name: 配布物を組み立てる
         shell: bash
         env:
