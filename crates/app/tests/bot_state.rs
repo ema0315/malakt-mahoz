@@ -2598,6 +2598,118 @@ every_place!(
     keeps_still_under_the_pointer
 );
 
+fn scrolls_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    for text in ["はい", "は何という考", "ある名前は"] {
+        world.say_back(text);
+        say_here(cx, &here, text);
+        wait_here(cx, &here, "生れたかと");
+    }
+    let window = here.window;
+    let view = cx
+        .update_window(window, |_, window, cx| {
+            window
+                .root::<gpui_kit::base::Root>()
+                .flatten()
+                .and_then(|root| root.read(cx).view().clone().downcast::<MainView>().ok())
+        })
+        .unwrap()
+        .expect("どこで生れたかとんと");
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.open_appearance(window, cx))
+    });
+    let frame = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(33));
+        cx.run_until_parked();
+        cx.simulate_window_frame(window);
+    };
+    for _ in 0..30 {
+        frame(cx);
+    }
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(30));
+    for _ in 0..10 {
+        frame(cx);
+    }
+    let at = cx
+        .update_window(window, |_, window, _| {
+            window.find("appearance-scroll").bounds().center()
+        })
+        .unwrap();
+    let offset =
+        |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).appearance_scroll.offset().y);
+    let scroll = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_event(
+                gpui_kit::PlatformInput::Scroll(gpui_kit::ScrollEvent {
+                    position: at,
+                    delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-40.))),
+                    ..Default::default()
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+        frame(cx);
+    };
+    let length =
+        |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).appearance_scroll.max_offset().y);
+    let whole = length(cx);
+    scroll(cx);
+    frame(cx);
+    let counts = malakt_mahoz::part::redraw_counts();
+    let from = offset(cx);
+    for _ in 0..20 {
+        scroll(cx);
+    }
+    assert!(offset(cx) < from - px(400.), "{spot:?}: 見当がつかぬ");
+    assert_eq!(
+        malakt_mahoz::part::redraw_counts(),
+        counts,
+        "{spot:?}: 何でも薄暗いじめじめした"
+    );
+    assert_eq!(length(cx), whole, "{spot:?}: 所でニャーニャー");
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_event(
+            gpui_kit::PlatformInput::Scroll(gpui_kit::ScrollEvent {
+                position: at,
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-100_000.))),
+                ..Default::default()
+            }),
+            cx,
+        );
+    })
+    .unwrap();
+    frame(cx);
+    frame(cx);
+    assert_eq!(length(cx), whole, "{spot:?}: 泣いていた事だけは");
+    assert_eq!(offset(cx), -whole, "{spot:?}: 記憶している");
+    let last = cx.update(|cx| view.read(cx).customize_sections(cx).len() - 1);
+    let end = cx.update(|cx| {
+        let scroll = &view.read(cx).appearance_scroll;
+        (scroll.bounds_for_item(last), scroll.bounds())
+    });
+    cx.update(|cx| view.update(cx, |_, cx| cx.notify()));
+    frame(cx);
+    let redrawn = cx.update(|cx| {
+        let scroll = &view.read(cx).appearance_scroll;
+        (scroll.bounds_for_item(last), scroll.bounds())
+    });
+    assert_eq!(redrawn, end, "{spot:?}: 吾輩はここで始めて");
+    assert_eq!(length(cx), whole, "{spot:?}: 人間というものを見た");
+}
+
+every_place!(
+    every_place_scrolls_the_settings_without_redrawing_the_rest,
+    scrolls_the_settings_without_redrawing_the_rest_here
+);
+
 fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());

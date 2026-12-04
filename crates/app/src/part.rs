@@ -152,6 +152,12 @@ impl<V: 'static> Parts<V> {
         part
     }
 
+    pub fn redraw_part(&self, ix: usize, cx: &mut Context<V>) {
+        if let Some(part) = self.parts.get(ix) {
+            part.update(cx, |_, cx| cx.notify());
+        }
+    }
+
     pub fn watch<T: 'static>(&mut self, view: &Entity<T>, cx: &mut Context<V>) {
         let id = view.entity_id();
         if self.watching.contains_key(&id) {
