@@ -4016,6 +4016,90 @@ every_place!(
     bots_side_by_side_switch_on_their_own
 );
 
+fn drags_select_inside_their_own_pane_here(cx: &mut TestAppContext, spot: Spot) {
+    use gpui_kit::test::TestQueryExt;
+    use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
+    let world = start(cx);
+    let (left, right) = two_places(cx, &world, spot);
+    let (left_text, right_text) = ("吾輩は猫である", "名前はまだ無い");
+    for (here, text) in [(&left, left_text), (&right, right_text)] {
+        let on = here.cx(cx);
+        let talk = on.update(|cx| here.chat.read(cx).session().clone());
+        on.update(|cx| {
+            talk.update(cx, |s, cx| {
+                s.items.push(Item::User(text.into()));
+                cx.notify();
+            })
+        });
+    }
+    let mut on = left.cx(cx);
+    let cx = &mut on;
+    let window = left.window;
+    let right_pane = right.pane.expect("右のペイン") as usize;
+    let mut found = None;
+    ui(cx, window, |window, _| {
+        let id = gpui_kit::ElementId::from(("ai-user", 0usize));
+        let theirs = window
+            .within(("pane", right_pane))
+            .find(id.clone())
+            .bounds();
+        let ours: Vec<_> = window
+            .elements()
+            .into_iter()
+            .filter(|e| e.path().last() == Some(&id))
+            .map(|e| e.bounds())
+            .filter(|b| *b != theirs)
+            .collect();
+        assert_eq!(ours.len(), 1, "{spot:?}");
+        found = Some((ours[0], theirs));
+    });
+    let (ours, theirs) = found.unwrap();
+    let mut drag = |from: gpui_kit::Point<gpui_kit::Pixels>,
+                    to: gpui_kit::Point<gpui_kit::Pixels>| {
+        let mut v = VisualTestContext::from_window(window, cx);
+        v.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        v.update(|window, cx| window.render_frame(cx));
+        v.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        v.update(|window, cx| window.render_frame(cx));
+        v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        v.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            gpui_kit::base::TextSelection::selected_text(window, cx)
+        })
+        .unwrap()
+    };
+
+    let picked = drag(
+        gpui_kit::point(ours.left() + px(20.), ours.center().y),
+        theirs.center(),
+    );
+    assert!(picked.contains(left_text), "{spot:?}: {picked:?}");
+    assert!(!picked.contains("名前"), "{spot:?}: {picked:?}");
+
+    let only_left = |picked: &str| picked.chars().any(|c| "吾輩猫である".contains(c));
+    let picked = drag(
+        gpui_kit::point(theirs.right() - px(18.), theirs.center().y),
+        ours.center(),
+    );
+    let picked = picked.trim();
+    assert!(
+        !picked.is_empty() && right_text.contains(picked),
+        "{spot:?}: {picked:?}"
+    );
+    assert!(!only_left(picked), "{spot:?}: {picked:?}");
+
+    let picked = drag(
+        gpui_kit::point(theirs.right() - px(2.), theirs.center().y),
+        ours.center(),
+    );
+    assert!(!only_left(&picked), "{spot:?}: {picked:?}");
+}
+every_place!(
+    every_place_drags_select_inside_their_own_pane,
+    drags_select_inside_their_own_pane_here
+);
+
 fn closing_the_window_chat_hands_it_the_right_pane_chat(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let right_bot = world.b.id.clone();

@@ -1,0 +1,301 @@
+diff --git a/src/element_ext.rs b/src/element_ext.rs
+index f9dae78..26a90fe 100644
+--- a/src/element_ext.rs
++++ b/src/element_ext.rs
+@@ -14,6 +14,17 @@ pub trait ElementExt: ParentElement + Sized {
+         crate::text_selection::text_selection_scope(scope, self)
+     }
+ 
++    /// Keeps a drag selection that starts in this element inside it: moving
++    /// the pointer over text outside it selects up to this element's edge,
++    /// never that text. The element needs an id; regions nest, and text
++    /// outside every region selects only among itself.
++    fn text_selection_region(self) -> impl IntoElement
++    where
++        Self: IntoElement,
++    {
++        crate::text_selection::text_selection_region(self)
++    }
++
+     /// Keeps the window's text selection when this element is pressed, for
+     /// one that acts on the selection, such as a button beside it: pressing
+     /// anywhere on it neither clears the selection nor starts a new one, so
+diff --git a/src/text_selection.rs b/src/text_selection.rs
+index 116a2a3..c7c4a96 100644
+--- a/src/text_selection.rs
++++ b/src/text_selection.rs
+@@ -220,6 +220,7 @@ pub struct TextSelectionRegistration {
+     bounds: Bounds<Pixels>,
+     scroll_offset: Point<Pixels>,
+     scope: TextSelectionScopeId,
++    region: Option<GlobalElementId>,
+     document_order: u64,
+     paint_order: bool,
+     text_bounds: Vec<Bounds<Pixels>>,
+@@ -236,6 +237,7 @@ impl TextSelectionRegistration {
+             bounds,
+             scroll_offset: Point::default(),
+             scope: TextSelectionScopeId::default(),
++            region: None,
+             document_order: 0,
+             paint_order: false,
+             text_bounds: Vec::new(),
+@@ -980,6 +982,7 @@ impl TextSelectionHandle {
+         if let Some(scope) = current_text_selection_scope(window.window_handle().window_id(), cx) {
+             registration.scope = scope;
+         }
++        registration.region = current_text_selection_region(window.window_handle().window_id(), cx);
+         let Some(state) = WindowSelectionState::existing(window, cx) else {
+             return;
+         };
+@@ -1391,6 +1394,10 @@ struct WindowSelectionState {
+     /// hits again. GPUI cannot tell the two apart, so an entry stays for the
+     /// window's lifetime: one per element id.
+     keep_regions: HashMap<GlobalElementId, Hitbox>,
++    /// The hitbox of each text-selection region, by element (see
++    /// [`crate::ElementExt::text_selection_region`]). Like `keep_regions`, an
++    /// entry stays for the window's lifetime.
++    regions: HashMap<GlobalElementId, Hitbox>,
+     /// This entity, so that touch changes can notify observers from paths that
+     /// only hold an [`App`].
+     entity_id: Option<EntityId>,
+@@ -2434,7 +2441,13 @@ impl WindowSelectionState {
+         if !extend && !already_prepared {
+             self.clear(cx);
+         }
+-        let endpoint = self.endpoint(position, window.as_deref(), cx);
++        // A press takes text in its own region only, and a shift-click in
++        // another region starts over there: a selection never leaves the
++        // region its anchor is in.
++        let region = self.region_at(position, window.as_deref());
++        let endpoint = self.endpoint_within(position, window.as_deref(), Some(&region), cx);
++        let previous_anchor = previous_anchor
++            .filter(|anchor| self.region_of(anchor).as_ref() == Some(&region));
+         let focus_participant = endpoint
+             .inside
+             .then(|| endpoint.participant.clone())
+@@ -2460,7 +2473,8 @@ impl WindowSelectionState {
+         if !self.is_selecting {
+             return;
+         }
+-        let endpoint = self.endpoint(position, window, cx);
++        let region = self.anchor.as_ref().and_then(|anchor| self.region_of(anchor));
++        let endpoint = self.endpoint_within(position, window, region.as_ref(), cx);
+         match self.unit.clone() {
+             Some(unit) => self.extend_unit(&unit, position, endpoint, cx),
+             None => {
+@@ -2479,6 +2493,48 @@ impl WindowSelectionState {
+         position: Point<Pixels>,
+         window: Option<&Window>,
+         cx: &App,
++    ) -> SelectionEndpoint {
++        self.endpoint_within(position, window, None, cx)
++    }
++
++    /// The innermost region under `position`, or `None` outside every one.
++    fn region_at(&self, position: Point<Pixels>, window: Option<&Window>) -> Option<GlobalElementId> {
++        self.regions
++            .iter()
++            .filter(|(_, hitbox)| {
++                window.map_or_else(
++                    || hitbox.bounds.contains(&position),
++                    |window| hitbox.is_hovered(window),
++                )
++            })
++            .min_by(|(_, a), (_, b)| {
++                let area = |hitbox: &Hitbox| {
++                    f32::from(hitbox.bounds.size.width) * f32::from(hitbox.bounds.size.height)
++                };
++                area(a).total_cmp(&area(b))
++            })
++            .map(|(id, _)| id.clone())
++    }
++
++    /// The region of the participant `endpoint` is in: `Some(None)` for one
++    /// outside every region, `None` when it hit no registered participant.
++    fn region_of(&self, endpoint: &SelectionEndpoint) -> Option<Option<GlobalElementId>> {
++        let id = endpoint.entity_id()?;
++        self.participants
++            .borrow()
++            .get(&id)
++            .map(|registration| registration.registration.region.clone())
++    }
++
++    /// As [`Self::endpoint`], among the participants of `region` only, when
++    /// it is given: a drag from one region stays in it while the pointer is
++    /// over another.
++    fn endpoint_within(
++        &mut self,
++        position: Point<Pixels>,
++        window: Option<&Window>,
++        region: Option<&Option<GlobalElementId>>,
++        cx: &App,
+     ) -> SelectionEndpoint {
+         self.prune_dead_participants();
+         let mut hit: Option<(ParticipantRegistration, f32)> = None;
+@@ -2487,6 +2543,7 @@ impl WindowSelectionState {
+ 
+         for registration in self.participants.borrow().values() {
+             if registration.registration.scope != self.active_scope
++                || region.is_some_and(|region| registration.registration.region != *region)
+                 || registration.participant.upgrade().is_none()
+             {
+                 continue;
+@@ -2651,7 +2708,10 @@ impl WindowSelectionState {
+         let end = anchor_registration
+             .document_order
+             .max(cursor_registration.document_order);
+-        (start..=end).contains(&registration.document_order) || id == anchor || id == cursor
++        id == anchor
++            || id == cursor
++            || ((start..=end).contains(&registration.document_order)
++                && registration.registration.region == anchor_registration.registration.region)
+     }
+ 
+     fn update_auto_scroll(
+@@ -2846,6 +2906,54 @@ struct TextSelectionScopeStacks(HashMap<gpui::WindowId, Vec<TextSelectionScopeId
+ 
+ impl Global for TextSelectionScopeStacks {}
+ 
++#[derive(Default)]
++struct TextSelectionRegionStacks(HashMap<gpui::WindowId, Vec<GlobalElementId>>);
++
++impl Global for TextSelectionRegionStacks {}
++
++fn current_text_selection_region(window_id: gpui::WindowId, cx: &App) -> Option<GlobalElementId> {
++    cx.has_global::<TextSelectionRegionStacks>()
++        .then(|| {
++            cx.global::<TextSelectionRegionStacks>()
++                .0
++                .get(&window_id)
++                .and_then(|stack| stack.last().cloned())
++        })
++        .flatten()
++}
++
++fn with_text_selection_region<T>(
++    window_id: gpui::WindowId,
++    region: Option<&GlobalElementId>,
++    cx: &mut App,
++    callback: impl FnOnce(&mut App) -> T,
++) -> T {
++    let Some(region) = region else {
++        return callback(cx);
++    };
++    if !cx.has_global::<TextSelectionRegionStacks>() {
++        cx.set_global(TextSelectionRegionStacks::default());
++    }
++    cx.global_mut::<TextSelectionRegionStacks>()
++        .0
++        .entry(window_id)
++        .or_default()
++        .push(region.clone());
++    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(cx)));
++    let stacks = &mut cx.global_mut::<TextSelectionRegionStacks>().0;
++    let remove_stack = stacks.get_mut(&window_id).is_some_and(|stack| {
++        stack.pop();
++        stack.is_empty()
++    });
++    if remove_stack {
++        stacks.remove(&window_id);
++    }
++    match result {
++        Ok(result) => result,
++        Err(payload) => std::panic::resume_unwind(payload),
++    }
++}
++
+ fn push_text_selection_scope(window_id: gpui::WindowId, scope: TextSelectionScopeId, cx: &mut App) {
+     if !cx.has_global::<TextSelectionScopeStacks>() {
+         cx.set_global(TextSelectionScopeStacks::default());
+@@ -3208,6 +3316,90 @@ impl<E: Element> Element for TextSelectionScopeMarker<E> {
+     }
+ }
+ 
++pub(crate) fn text_selection_region(element: impl IntoElement) -> impl IntoElement {
++    TextSelectionRegionMarker {
++        element: element.into_element(),
++    }
++}
++
++/// Keeps a drag selection that starts in its element inside it. The region is
++/// the element's own id, so the element needs one.
++struct TextSelectionRegionMarker<E> {
++    element: E,
++}
++
++impl<E: Element> Element for TextSelectionRegionMarker<E> {
++    type RequestLayoutState = E::RequestLayoutState;
++    type PrepaintState = E::PrepaintState;
++
++    fn id(&self) -> Option<ElementId> {
++        self.element.id()
++    }
++
++    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
++        self.element.source_location()
++    }
++
++    fn request_layout(
++        &mut self,
++        id: Option<&GlobalElementId>,
++        inspector_id: Option<&InspectorElementId>,
++        window: &mut Window,
++        cx: &mut App,
++    ) -> (LayoutId, Self::RequestLayoutState) {
++        self.element.request_layout(id, inspector_id, window, cx)
++    }
++
++    fn prepaint(
++        &mut self,
++        id: Option<&GlobalElementId>,
++        inspector_id: Option<&InspectorElementId>,
++        bounds: Bounds<Pixels>,
++        request_layout: &mut Self::RequestLayoutState,
++        window: &mut Window,
++        cx: &mut App,
++    ) -> Self::PrepaintState {
++        let window_id = window.window_handle().window_id();
++        let prepaint = with_text_selection_region(window_id, id, cx, |cx| {
++            self.element
++                .prepaint(id, inspector_id, bounds, request_layout, window, cx)
++        });
++        // Over its children, so that one blocking the mouse does not hide
++        // the region under it.
++        if let (Some(id), Some(state)) = (id, WindowSelectionState::existing(window, cx)) {
++            let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
++            state.update(cx, |state, _| {
++                state.regions.insert(id.clone(), hitbox);
++            });
++        }
++        prepaint
++    }
++
++    fn paint(
++        &mut self,
++        id: Option<&GlobalElementId>,
++        inspector_id: Option<&InspectorElementId>,
++        bounds: Bounds<Pixels>,
++        request_layout: &mut Self::RequestLayoutState,
++        prepaint: &mut Self::PrepaintState,
++        window: &mut Window,
++        cx: &mut App,
++    ) {
++        let window_id = window.window_handle().window_id();
++        with_text_selection_region(window_id, id, cx, |cx| {
++            self.element.paint(
++                id,
++                inspector_id,
++                bounds,
++                request_layout,
++                prepaint,
++                window,
++                cx,
++            );
++        });
++    }
++}
++
+ #[doc(hidden)]
+ pub struct TextSelectionLayerPrepaintState(Entity<WindowSelectionState>);
+ 
