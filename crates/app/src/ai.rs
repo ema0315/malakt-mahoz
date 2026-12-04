@@ -1808,6 +1808,7 @@ pub struct Session {
     pub cwd: std::path::PathBuf,
     pub history: Vec<SharedString>,
     running: Option<shell::Handle>,
+    cli_thinking: bool,
     agent_handles: Vec<shell::Handle>,
     agent_wait: AgentWait,
     pub own_command: bool,
@@ -1945,6 +1946,7 @@ struct Conv {
     pending: Option<Pending>,
     task: Option<Task<()>>,
     running: Option<shell::Handle>,
+    cli_thinking: bool,
     agent_handles: Vec<shell::Handle>,
     agent_wait: AgentWait,
     own_command: bool,
@@ -1990,6 +1992,7 @@ impl Conv {
             pending: None,
             task: None,
             running: None,
+            cli_thinking: false,
             agent_handles: Vec::new(),
             agent_wait: AgentWait::new(),
             own_command: false,
@@ -2525,6 +2528,7 @@ impl Session {
                 .unwrap_or_else(|| ".".into()),
             history: Vec::new(),
             running: None,
+            cli_thinking: false,
             agent_handles: Vec::new(),
             agent_wait: AgentWait::new(),
             own_command: false,
@@ -7595,6 +7599,13 @@ impl Session {
         self.running.is_some() || self.own_behind().is_some()
     }
 
+    pub fn thinking_in_cli(&self) -> bool {
+        if self.is_mirror() {
+            return self.copied.cli_thinking;
+        }
+        self.cli_thinking && self.running.is_some()
+    }
+
     fn own_behind(&self) -> Option<usize> {
         self.background
             .iter()
@@ -8646,6 +8657,7 @@ impl Session {
             pending,
             task,
             running,
+            cli_thinking,
             agent_handles,
             agent_wait,
             own_command,
@@ -10749,6 +10761,7 @@ impl Session {
                 }
             }
             let mut asked = false;
+            let mut only_reacted = true;
             for (offset, call) in calls.iter().enumerate() {
                 let result = if call.name == CHOICE_TOOL {
                     match choice_options(&call.args) {
@@ -10784,6 +10797,7 @@ impl Session {
                     }
                     Err(ToolError::Failed(e)) => (ToolState::Failed(e.clone().into()), Err(e)),
                 };
+                only_reacted &= call.name == REACT_TOOL && output.is_ok();
                 let opened = match &output {
                     Ok(output) if call.name == crate::term::bot::TOOL => {
                         crate::term::bot::opened_summary(&call.args, output)
@@ -10839,7 +10853,7 @@ impl Session {
                 }
                 return Ok(());
             }
-            let links = this
+            let (links, changed) = this
                 .update(cx, |s, cx| {
                     let links = s.steer(cx);
                     let mut changed = links.is_some();
@@ -10850,11 +10864,17 @@ impl Session {
                     if changed {
                         cx.notify();
                     }
-                    links
+                    (links, changed)
                 })
                 .map_err(gone)?;
             for (at, text) in links.unwrap_or_default() {
                 Self::add_sources(this, config, at, &text, cx).await?;
+            }
+            if only_reacted && !changed && later.is_none() {
+                if Self::wait_agents(this, cx).await? {
+                    continue;
+                }
+                return Ok(());
             }
         }
     }
@@ -12140,6 +12160,7 @@ impl Session {
                 return Err(e);
             }
         };
+        let thinking = follow.is_some();
         let late = Arc::new(std::sync::atomic::AtomicBool::new(false));
         if let Some(limit) = limit {
             let (handle, late) = (handle.clone(), late.clone());
@@ -12160,6 +12181,7 @@ impl Session {
         }
         this.update(cx, |s, cx| {
             s.running = Some(handle.clone());
+            s.cli_thinking = thinking;
             cx.notify();
         })
         .map_err(|_| dropped())?;
@@ -12181,7 +12203,8 @@ impl Session {
                                     let before = stream.shown().len();
                                     let logged = stream.line(&line);
                                     if *show && stream.shown().len() != before {
-                                        s.streaming = Some(stream.shown().to_owned());
+                                        s.streaming = Some(stream.shown().to_owned())
+                                            .filter(|text| !text.is_empty());
                                         shown = true;
                                     }
                                     if stream.result().is_some() {

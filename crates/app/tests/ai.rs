@@ -8964,10 +8964,14 @@ fn reactions_go_on_messages_from_the_user_and_the_bot(cx: &mut TestAppContext) {
     world.reply(json!({"stop_reason": "tool_use", "content": [
         {"type": "tool_use", "id": "r1", "name": "react_to_message", "input": {"emoji": "👍"}},
     ]}));
-    world.reply(text_reply(""));
     say(cx, window, &pane, "で聞くとそ");
     wait(cx, "ったた", |s| !s.busy);
     let sent = world.sent();
+    assert_eq!(
+        sent.len(),
+        2,
+        "リアクションだけの返事のあとは、もう一度頼まない"
+    );
     let asked = sent[1].2["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
     assert!(asked.contains("❤️ のリアクションを付けました"), "{asked}");
     let items = read(cx, |s| s.items.clone());
@@ -13914,9 +13918,13 @@ fn cursor_replies_show_while_written_and_end_at_the_result_line(cx: &mut TestApp
         json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]},
                "session_id": "q7xk2mvp", "timestamp_ms": 1})
     };
-    let result = json!({"type": "result", "subtype": "success", "result": "吾輩は猫である。", "session_id": "q7xk2mvp"});
+    let tool = |subtype: &str| json!({"type": "tool_call", "subtype": subtype, "call_id": "y9fz3wqd", "session_id": "q7xk2mvp"});
+    let result = json!({"type": "result", "subtype": "success", "result": "名前はまだ無い。吾輩は猫である。", "session_id": "q7xk2mvp"});
     let script = format!(
-        "#!/bin/sh\ncat > /dev/null\necho '{}'\nsleep 1\necho '{}'\necho '{}'\nsleep 60\n",
+        "#!/bin/sh\ncat > /dev/null\nsleep 1\necho '{}'\necho '{}'\necho '{}'\necho '{}'\nsleep 1\necho '{}'\necho '{}'\nsleep 60\n",
+        delta("名前はまだ無い。"),
+        tool("started"),
+        tool("completed"),
         delta("吾輩は"),
         delta("猫である。"),
         result
@@ -13929,14 +13937,25 @@ fn cursor_replies_show_while_written_and_end_at_the_result_line(cx: &mut TestApp
     let (_world, window, pane) = cursor_chat(cx, Store::open_in_memory().unwrap());
     let started = std::time::Instant::now();
     say(cx, window, &pane, "吾輩は猫である");
+    wait(cx, "考え中の CLI", |s| {
+        s.thinking_in_cli() && s.command_running() && s.streaming.is_none()
+    });
     wait(cx, "書いている途中の返事", |s| {
         s.streaming.as_deref() == Some("吾輩は")
     });
     wait(cx, "返事", |s| !s.busy);
     assert!(started.elapsed() < Duration::from_secs(30));
+    assert!(!read(cx, |s| s.thinking_in_cli()));
+    let items = read(cx, |s| s.items.clone());
     assert_eq!(
-        read(cx, |s| s.items.last().cloned()),
+        items.last().cloned(),
         Some(Item::Assistant("吾輩は猫である。".into()))
+    );
+    assert!(
+        !items
+            .iter()
+            .any(|item| matches!(item, Item::Assistant(text) if text.contains("名前はまだ無い"))),
+        "{items:?}"
     );
     assert!(shell_texts(cx)
         .iter()
