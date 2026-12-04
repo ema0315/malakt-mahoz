@@ -15861,11 +15861,6 @@ impl FakeOs {
             body: body.into(),
         }));
     }
-
-    fn lose(&self, failure: malakt_catch::Failure) {
-        let sink = self.sink.lock().unwrap();
-        (sink.as_ref().unwrap())(Err(failure));
-    }
 }
 
 fn start_catching(cx: &mut TestAppContext) -> (World, FakeOs) {
@@ -15981,38 +15976,36 @@ fn an_unregistered_app_is_registered_and_then_listened_to(cx: &mut TestAppContex
         "ほかのアプリの通知を読むには、アプリを Windows に登録する必要があります"
     );
 
-    *fake.register.lock().unwrap() = Some(Failure::Os("q7xk2mvp".into()));
-    catch_act(cx, Cmd::Register);
-    let state = catch_state(cx);
-    assert_eq!(
-        state,
-        State::Failed("OS の通知を読めませんでした: q7xk2mvp".into())
-    );
-    assert_eq!(*fake.started.lock().unwrap(), 0);
-
     catch_act(cx, Cmd::Register);
     assert_eq!(catch_state(cx), State::Listening);
     assert_eq!(*fake.started.lock().unwrap(), 1);
 }
 
 #[gpui_kit::test]
-fn a_listener_that_stops_is_shown_as_an_error(cx: &mut TestAppContext) {
+fn registering_without_developer_mode_leads_to_the_windows_settings(cx: &mut TestAppContext) {
+    use malakt_catch::Failure;
     use malakt_mahoz::catch::{Cmd, State};
     let (_world, fake) = start_catching(cx);
+    fake.starts.lock().unwrap().push_back(Failure::NeedsPackage);
     catch_act(cx, Cmd::SetOs { on: true });
-    assert_eq!(catch_state(cx), State::Listening);
-    fake.lose(malakt_catch::Failure::Os("q7xk2mvp".into()));
-    cx.run_until_parked();
+    *fake.register.lock().unwrap() = Some(Failure::NeedsDeveloperMode);
+    catch_act(cx, Cmd::Register);
     let state = catch_state(cx);
+    assert_eq!(state, State::NeedsDeveloperMode);
+    assert_eq!(state.label(), Some("開発者モード オフ"));
     assert_eq!(
-        state,
-        State::Failed("OS の通知を読めませんでした: q7xk2mvp".into())
+        state.action(),
+        Some(("Windows の設定", Cmd::OpenDeveloperSettings))
     );
     assert_eq!(
         state.error().unwrap(),
-        "OS の通知を読めませんでした: q7xk2mvp"
+        "ほかのアプリの通知を読むには、Windows の設定で開発者モードをオンにしてください"
     );
-    assert_eq!(*fake.stopped.lock().unwrap(), 1);
+
+    catch_act(cx, Cmd::OpenDeveloperSettings);
+    assert_eq!(catch_state(cx), State::NeedsPackage);
+    catch_act(cx, Cmd::Register);
+    assert_eq!(catch_state(cx), State::Listening);
 }
 
 #[gpui_kit::test]

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use windows::core::{Ref, HSTRING};
 use windows::Foundation::{TypedEventHandler, Uri};
-use windows::Management::Deployment::{AddPackageOptions, PackageManager};
+use windows::Management::Deployment::{PackageManager, RegisterPackageOptions};
 use windows::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
 use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
 use windows::Win32::System::Com::{
@@ -112,6 +112,8 @@ fn packaged() -> Result<String, Failure> {
     installed(&dir)?.ok_or(Failure::NeedsPackage)
 }
 
+const NO_DEVELOPER_MODE: windows::core::HRESULT = windows::core::HRESULT(0x80073CFF_u32 as i32);
+
 pub fn register(exe: &Path, folder: &Path, logo: &[u8]) -> Result<(), Failure> {
     let name = exe
         .file_name()
@@ -127,26 +129,47 @@ pub fn register(exe: &Path, folder: &Path, logo: &[u8]) -> Result<(), Failure> {
         return Ok(());
     }
     let package = msix::package_name(&plain_path(dir));
-    let bytes = msix::package(&package, name, "Malakt Mahoz", logo).map_err(Failure::Os)?;
-    std::fs::create_dir_all(folder)
-        .map_err(|e| Failure::Os(format!("{} を作れませんでした: {e}", folder.display())))?;
-    let path = folder.join(format!("{package}.msix"));
-    std::fs::write(&path, bytes)
-        .map_err(|e| Failure::Os(format!("{} に書けませんでした: {e}", path.display())))?;
-    let options = AddPackageOptions::new().map_err(os)?;
+    let layout = folder.join(&package);
+    std::fs::create_dir_all(&layout)
+        .map_err(|e| Failure::Os(format!("{} を作れませんでした: {e}", layout.display())))?;
+    let manifest = layout.join(msix::MANIFEST);
+    for (path, bytes) in [
+        (
+            manifest.clone(),
+            msix::manifest(&package, name, "Malakt Mahoz").into_bytes(),
+        ),
+        (layout.join(msix::LOGO), logo.to_vec()),
+    ] {
+        std::fs::write(&path, bytes)
+            .map_err(|e| Failure::Os(format!("{} に書けませんでした: {e}", path.display())))?;
+    }
+    let options = RegisterPackageOptions::new().map_err(os)?;
     options
         .SetExternalLocationUri(&file_uri(dir)?)
         .map_err(os)?;
-    options.SetAllowUnsigned(true).map_err(os)?;
-    let result = PackageManager::new()
+    options.SetDeveloperMode(true).map_err(os)?;
+    let done = PackageManager::new()
         .map_err(os)?
-        .AddPackageByUriAsync(&file_uri(&path)?, &options)
+        .RegisterPackageByUriAsync(&file_uri(&manifest)?, &options)
         .map_err(os)?
         .join();
-    match result {
-        Ok(_) => Ok(()),
-        Err(error) => Err(os(error)),
+    let code = match &done {
+        Ok(result) => result.ExtendedErrorCode().map_err(os)?,
+        Err(error) => error.code(),
+    };
+    if code == NO_DEVELOPER_MODE {
+        return Err(Failure::NeedsDeveloperMode);
     }
+    let result = done.map_err(os)?;
+    if code.is_err() {
+        let text = result.ErrorText().map_err(os)?.to_string();
+        return Err(Failure::Os(if text.is_empty() {
+            windows::core::Error::from(code).message()
+        } else {
+            text
+        }));
+    }
+    Ok(())
 }
 
 fn not_packaged() -> Failure {

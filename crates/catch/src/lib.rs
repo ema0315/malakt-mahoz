@@ -22,6 +22,7 @@ pub struct Heard {
 pub enum Failure {
     Unsupported,
     NeedsPackage,
+    NeedsDeveloperMode,
     NeedsAccess,
     Denied,
     Os(String),
@@ -33,6 +34,9 @@ impl fmt::Display for Failure {
             Failure::Unsupported => f.write_str("この OS では、ほかのアプリの通知を読めません"),
             Failure::NeedsPackage => f.write_str(
                 "ほかのアプリの通知を読むには、アプリを Windows に登録する必要があります",
+            ),
+            Failure::NeedsDeveloperMode => f.write_str(
+                "ほかのアプリの通知を読むには、Windows の設定で開発者モードをオンにしてください",
             ),
             Failure::NeedsAccess => f.write_str("通知へのアクセスが許可されていません"),
             Failure::Denied => f.write_str("通知へのアクセスが Windows の設定で拒否されています"),

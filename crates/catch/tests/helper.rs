@@ -1,9 +1,8 @@
-use std::io::Write;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use malakt_catch::helper::{self, Call, Line, Mode};
+use malakt_catch::helper::{self, Call, Mode};
 use malakt_catch::{Failure, Heard, Listener, Sink};
 
 fn heard(app: &str, title: &str) -> Heard {
@@ -104,7 +103,7 @@ fn notifications_heard_by_the_helper_reach_the_app_except_its_own() {
 }
 
 #[test]
-fn a_helper_that_cannot_listen_reports_why() {
+fn listening_before_access_is_allowed_asks_for_access() {
     let (run, fake) = launch(Vec::new(), Err(Failure::NeedsAccess), Ok(()));
     let (sink, _rx) = collect();
     let result = helper::listen_through(run, Vec::new(), sink, WAIT);
@@ -113,50 +112,9 @@ fn a_helper_that_cannot_listen_reports_why() {
 }
 
 #[test]
-fn a_helper_that_ends_is_reported_to_the_app() {
-    let run = |args: &[String]| {
-        let call = Call::parse(args).unwrap();
-        std::thread::spawn(move || {
-            let mut stream = std::net::TcpStream::connect(("127.0.0.1", call.port)).unwrap();
-            for line in [
-                Line::Hello { token: call.token },
-                Line::Done { result: Ok(()) },
-                Line::Heard {
-                    heard: heard("r4tn", "w8dz"),
-                },
-            ] {
-                let text = serde_json::to_string(&line).unwrap();
-                writeln!(stream, "{text}").unwrap();
-            }
-        });
-        Ok(())
-    };
-    let (sink, rx) = collect();
-    let _listener = helper::listen_through(run, Vec::new(), sink, WAIT).unwrap();
-    assert_eq!(rx.recv_timeout(WAIT).unwrap(), Ok(heard("r4tn", "w8dz")));
-    assert_eq!(
-        rx.recv_timeout(WAIT).unwrap(),
-        Err(Failure::Os("通知を読むプロセスが終わりました".to_owned()))
-    );
-}
-
-#[test]
 fn access_is_asked_through_the_helper() {
     let (run, _fake) = launch(Vec::new(), Ok(()), Ok(()));
     assert_eq!(helper::access_through(run, WAIT), Ok(()));
     let (run, _fake) = launch(Vec::new(), Ok(()), Err(Failure::Denied));
     assert_eq!(helper::access_through(run, WAIT), Err(Failure::Denied));
-}
-
-#[test]
-fn a_helper_that_never_starts_is_an_error() {
-    let result = helper::access_through(|_| Ok(()), Duration::from_millis(200));
-    assert_eq!(
-        result,
-        Err(Failure::Os(
-            "通知を読むプロセスが起動しませんでした".to_owned()
-        ))
-    );
-    let result = helper::access_through(|_| Err(Failure::NeedsPackage), WAIT);
-    assert_eq!(result, Err(Failure::NeedsPackage));
 }

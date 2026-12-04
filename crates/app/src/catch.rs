@@ -58,6 +58,7 @@ pub enum State {
     Listening,
     Working,
     NeedsPackage,
+    NeedsDeveloperMode,
     NeedsAccess,
     Denied,
     Unsupported,
@@ -69,6 +70,7 @@ impl State {
         match failure {
             Failure::Unsupported => State::Unsupported,
             Failure::NeedsPackage => State::NeedsPackage,
+            Failure::NeedsDeveloperMode => State::NeedsDeveloperMode,
             Failure::NeedsAccess => State::NeedsAccess,
             Failure::Denied => State::Denied,
             Failure::Os(text) => State::Failed(Failure::Os(text).to_string()),
@@ -80,6 +82,7 @@ impl State {
             State::Listening => Some("受け取り中"),
             State::Working => Some("処理中"),
             State::NeedsPackage => Some("未登録"),
+            State::NeedsDeveloperMode => Some("開発者モード オフ"),
             State::NeedsAccess => Some("未許可"),
             State::Denied => Some("拒否"),
             State::Off | State::Unsupported | State::Failed(_) => None,
@@ -89,6 +92,7 @@ impl State {
     pub fn action(&self) -> Option<(&'static str, Cmd)> {
         match self {
             State::NeedsPackage => Some(("登録", Cmd::Register)),
+            State::NeedsDeveloperMode => Some(("Windows の設定", Cmd::OpenDeveloperSettings)),
             State::NeedsAccess => Some(("許可", Cmd::Access)),
             State::Denied => Some(("Windows の設定", Cmd::OpenSettings)),
             _ => None,
@@ -99,6 +103,7 @@ impl State {
         match self {
             State::Failed(text) => Some(text.clone()),
             State::NeedsPackage => Some(Failure::NeedsPackage.to_string()),
+            State::NeedsDeveloperMode => Some(Failure::NeedsDeveloperMode.to_string()),
             State::NeedsAccess => Some(Failure::NeedsAccess.to_string()),
             State::Denied => Some(Failure::Denied.to_string()),
             _ => None,
@@ -121,6 +126,7 @@ pub enum Cmd {
     Register,
     Access,
     OpenSettings,
+    OpenDeveloperSettings,
     Heard { caught: Caught },
 }
 
@@ -281,6 +287,11 @@ impl Catcher {
             Cmd::Register => self.register(cx),
             Cmd::Access => self.access(cx),
             Cmd::OpenSettings => cx.open_url("ms-settings:privacy-notifications"),
+            Cmd::OpenDeveloperSettings => {
+                cx.open_url("ms-settings:developers");
+                self.state = State::NeedsPackage;
+                cx.notify();
+            }
             Cmd::Heard { caught } => self.heard(caught, cx),
         }
     }
