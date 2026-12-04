@@ -5624,7 +5624,6 @@ dependencies = [
  "dirs 5.0.1",
  "embed-resource",
  "flate2",
- "gpui-fast",
  "gpui-kit",
  "gtk",
  "hayro",
