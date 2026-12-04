@@ -373,7 +373,7 @@ fn artifact_response(
 
 struct Wry {
     view: WebView,
-    parent: std::cell::Cell<Parent>,
+    parent: Rc<std::cell::Cell<Parent>>,
     bounds: std::cell::Cell<Bounds<Pixels>>,
     corners: std::cell::Cell<Corners<Pixels>>,
 }
@@ -1762,6 +1762,7 @@ fn open_view(
         let route = route.clone();
         move |event: Event| route.send(event)
     };
+    let here = Rc::new(std::cell::Cell::new(parent));
     CONTEXT.with(|context| {
         let mut context = context
             .try_borrow_mut()
@@ -1869,11 +1870,12 @@ fn open_view(
             .with_new_window_req_handler({
                 let send = send.clone();
                 let route = route.clone();
+                let parent = here.clone();
                 move |url, features| {
                     let url = crate::artifact::canonical(&url).into_owned();
                     let popup = features.size.is_some();
                     let child = route.waiting();
-                    let made = open_view(parent, None, bounds, child.clone(), Some(features.opener))
+                    let made = open_view(parent.get(), None, bounds, child.clone(), Some(features.opener))
                         .and_then(|view| Ok((created(&view.view)?, view)));
                     let (response, page) = match made {
                         Ok((response, view)) => (
@@ -1937,7 +1939,7 @@ fn open_view(
         watch_downloads(&view, send)?;
         Ok(Rc::new(Wry {
             view,
-            parent: std::cell::Cell::new(parent),
+            parent: here,
             bounds: std::cell::Cell::new(bounds),
             corners: std::cell::Cell::new(Corners::default()),
         }))
