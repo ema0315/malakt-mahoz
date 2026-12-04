@@ -203,8 +203,9 @@ mod os {
         };
         use windows::Win32::Graphics::Gdi::ClientToScreen;
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
-            SWP_NOACTIVATE, SWP_NOSIZE, WS_EX_NOACTIVATE,
+            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE,
+            HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+            WS_EX_NOACTIVATE, WS_POPUP, WS_VISIBLE,
         };
 
         fn hwnd(raw: isize) -> HWND {
@@ -218,6 +219,16 @@ mod os {
                     hwnd(ghost),
                     GWL_EXSTYLE,
                     style | WS_EX_NOACTIVATE.0 as isize,
+                );
+                SetWindowLongPtrW(hwnd(ghost), GWL_STYLE, (WS_POPUP.0 | WS_VISIBLE.0) as isize);
+                let _ = SetWindowPos(
+                    hwnd(ghost),
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
                 );
                 let border = DWMWA_COLOR_NONE;
                 let _ = DwmSetWindowAttribute(
