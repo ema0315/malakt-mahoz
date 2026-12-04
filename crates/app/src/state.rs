@@ -76,8 +76,6 @@ pub const NEW_WORKSPACE_NAME: &str = "新規ワークスペース";
 
 pub const NEW_PRESET_NAME: &str = "マイテーマ";
 
-const SECTION_JUMP_FRAMES: u8 = 6;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LimitField {
     Port,
@@ -199,6 +197,10 @@ pub enum CustomizeSection {
 }
 
 impl CustomizeSection {
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+
     pub const ALL: [CustomizeSection; 34] = [
         CustomizeSection::Theme,
         CustomizeSection::Layout,
@@ -752,17 +754,16 @@ pub struct MainView {
     pub open_after_unlock: Option<Id>,
     pub appearance_section: CustomizeSection,
     pub appearance_pinned: bool,
-    pub(crate) appearance_laid: std::cell::RefCell<Option<(String, Vec<CustomizeSection>)>>,
-    pub(crate) appearance_rows: std::cell::RefCell<crate::part::Rows<MainView>>,
-    pub(crate) appearance_items: std::cell::RefCell<Rc<crate::render::SettingsShown>>,
-    pub(crate) appearance_jump: std::cell::Cell<Option<(CustomizeSection, u8)>>,
-    pub(crate) appearance_filled: Cell<usize>,
+    pub(crate) settings_laid: std::cell::RefCell<Option<Rc<crate::render::SettingsLaid>>>,
+    pub(crate) settings_heights: std::cell::RefCell<Vec<Option<gpui_kit::Pixels>>>,
+    pub(crate) settings_target: std::cell::Cell<Option<CustomizeSection>>,
+    pub(crate) settings_nav_top: std::cell::Cell<Option<usize>>,
     pub(crate) appearance_drawn: Cell<u64>,
     pub preview_pick: Option<PreviewPick>,
     pub ai_settings: Entity<crate::ai_settings::AiSettings>,
     pub download_settings: Entity<crate::download_settings::DownloadSettings>,
     pub caldav_settings: Entity<crate::caldav_settings::CalDavSettings>,
-    pub appearance_scroll: gpui_kit::ScrollHandle,
+    pub appearance_scroll: gpui_kit::ListState,
     pub own_presets: Vec<crate::theme::Preset>,
     pub preset_naming: Option<usize>,
     pub app_name_seen: String,
@@ -890,7 +891,13 @@ impl MainView {
         let bot_focus = crate::bot_focus::shared(cx);
         let mut subs = vec![
             cx.observe(&ai_settings, |this, _, cx| {
-                this.redraw_settings(SettingsPage::Ai, cx)
+                if this.modal != Modal::None
+                    || this.modal_closing.is_some()
+                    || this.sub_modal.is_some()
+                    || this.sub_closing.is_some()
+                {
+                    this.redraw_settings(cx);
+                }
             }),
             cx.observe(&download_settings, |_, _, cx| cx.notify()),
             cx.observe(&caldav_settings, |_, _, cx| cx.notify()),
@@ -944,7 +951,6 @@ impl MainView {
                     return;
                 }
                 this.parts.redraw();
-                this.appearance_rows.borrow_mut().redraw();
                 if this.hosted.is_some() {
                     return;
                 }
@@ -1145,8 +1151,8 @@ impl MainView {
             |this, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.appearance_scroll
-                        .set_offset(gpui_kit::Point::default());
-                    cx.notify();
+                        .scroll_to(gpui_kit::ListOffset::default());
+                    this.redraw_settings(cx);
                 }
             },
         ));
@@ -1457,17 +1463,16 @@ impl MainView {
             open_after_unlock: None,
             appearance_section: CustomizeSection::ALL[0],
             appearance_pinned: false,
-            appearance_laid: Default::default(),
-            appearance_rows: Default::default(),
-            appearance_items: Default::default(),
-            appearance_jump: Default::default(),
-            appearance_filled: Default::default(),
+            settings_laid: Default::default(),
+            settings_heights: std::cell::RefCell::new(vec![None; CustomizeSection::ALL.len()]),
+            settings_target: Default::default(),
+            settings_nav_top: Default::default(),
             appearance_drawn: Default::default(),
             preview_pick: None,
             ai_settings,
             download_settings,
             caldav_settings,
-            appearance_scroll: gpui_kit::ScrollHandle::new(),
+            appearance_scroll: crate::render::settings_list_state(cx),
             own_presets: Vec::new(),
             preset_naming: None,
             app_name_seen: String::new(),
@@ -3934,7 +3939,8 @@ impl MainView {
         self.ai_settings.update(cx, |s, cx| s.show_rules(None, cx));
         crate::browser::count_usage(cx);
         self.appearance_scroll
-            .set_offset(gpui_kit::Point::default());
+            .scroll_to(gpui_kit::ListOffset::default());
+        self.settings_target.set(None);
         self.inputs.customize_search.update(cx, |s, cx| {
             s.set_value("", window, cx);
             s.focus(window, cx);
@@ -4012,49 +4018,44 @@ impl MainView {
             self.preview_pick = None;
         }
         self.scroll_to_section(section, cx);
-        cx.notify();
+        self.redraw_settings(cx);
     }
 
     pub(crate) fn scroll_to_section(&mut self, section: CustomizeSection, cx: &App) {
-        if self.customize_sections(cx).contains(&section) {
-            self.appearance_jump
-                .set(Some((section, SECTION_JUMP_FRAMES)));
+        if let Some(ix) = self
+            .customize_sections(cx)
+            .into_iter()
+            .position(|shown| shown == section)
+        {
+            self.appearance_scroll.scroll_to(gpui_kit::ListOffset {
+                item_ix: ix,
+                offset_in_item: gpui_kit::px(0.),
+            });
         }
+        self.settings_target.set(Some(section));
     }
 
     pub fn settings_section_bounds(&self, cx: &App) -> Vec<(CustomizeSection, Pixels, Pixels)> {
-        self.appearance_rows
-            .borrow()
-            .tops(cx)
+        let shown = self.customize_sections(cx);
+        let heights = self.appearance_scroll.item_heights();
+        if heights.len() != shown.len() {
+            return Vec::new();
+        }
+        let mut top = Pixels::ZERO;
+        shown
             .into_iter()
-            .map(|(key, top, bottom)| (CustomizeSection::ALL[key], top, bottom))
+            .zip(heights)
+            .map(|(section, height)| {
+                let bottom = top + height.unwrap_or_default();
+                let bounds = (section, top, bottom);
+                top = bottom;
+                bounds
+            })
             .collect()
     }
 
     pub fn settings_sections_drawn(&self) -> u64 {
         self.appearance_drawn.get()
-    }
-
-    pub fn settings_sections_far(&self) -> usize {
-        self.appearance_rows.borrow().spacers()
-    }
-
-    fn redraw_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
-        if self.modal == Modal::None
-            && self.modal_closing.is_none()
-            && self.sub_modal.is_none()
-            && self.sub_closing.is_none()
-        {
-            return;
-        }
-        if !self.parts.placed(crate::render::PART_MODAL) {
-            cx.notify();
-            return;
-        }
-        self.parts.redraw_part(crate::render::PART_MODAL, cx);
-        self.appearance_rows
-            .borrow()
-            .redraw_keys(|key| CustomizeSection::ALL[key].page() == page, cx);
     }
 
     pub fn preview_hover(&mut self, pick: PreviewPick, on: bool, cx: &mut Context<Self>) {
@@ -4065,7 +4066,7 @@ impl MainView {
         } else {
             return;
         }
-        cx.notify();
+        self.redraw_settings_preview(cx);
     }
 
     pub fn apply_preset(

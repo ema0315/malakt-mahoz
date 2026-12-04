@@ -1,0 +1,50 @@
+diff --git a/src/elements/list.rs b/src/elements/list.rs
+index eaa7236..14a4c4f 100644
+--- a/src/elements/list.rs
++++ b/src/elements/list.rs
+@@ -364,6 +364,36 @@ impl ListState {
+         self.splice(0..old_count, element_count);
+     }
+ 
++    /// Reset the list to one item per hint. An item with a hint counts as that tall
++    /// until it is drawn and measured, so the scrollbar is close to its real size
++    /// without drawing every item.
++    pub fn reset_with_heights(&self, heights: &[Option<Pixels>]) {
++        self.reset(heights.len());
++        let mut state = self.0.borrow_mut();
++        let new_items = state
++            .items
++            .iter()
++            .zip(heights)
++            .map(|(item, height)| ListItem::Unmeasured {
++                size_hint: height.map(|height| size(px(0.), height)),
++                focus_handle: item.focus_handle(),
++            })
++            .collect::<Vec<_>>();
++        let mut tree = SumTree::default();
++        tree.extend(new_items, ());
++        state.items = tree;
++    }
++
++    /// The height of each item: measured when it was last drawn, otherwise its hint.
++    pub fn item_heights(&self) -> Vec<Option<Pixels>> {
++        self.0
++            .borrow()
++            .items
++            .iter()
++            .map(|item| item.size_hint().map(|size| size.height))
++            .collect()
++    }
++
+     /// Reset the list to `element_count` items, pre-populating every item with a
+     /// uniform height hint so the scrollbar thumb is correctly sized from the first
+     /// frame even for off-screen items.
+@@ -1572,7 +1602,7 @@ impl Element for List {
+         {
+             let new_items = SumTree::from_iter(
+                 state.items.iter().map(|item| ListItem::Unmeasured {
+-                    size_hint: None,
++                    size_hint: item.size_hint(),
+                     focus_handle: item.focus_handle(),
+                 }),
+                 (),

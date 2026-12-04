@@ -452,6 +452,31 @@ fn alert_kind(timed: bool) -> (&'static [u32], fn(u32) -> String) {
     }
 }
 
+pub(crate) struct SettingsLaid {
+    query: String,
+    pages: Vec<crate::state::SettingsPage>,
+    items: Vec<Setting>,
+    shown: Vec<crate::state::CustomizeSection>,
+    compact: bool,
+    with_preview: bool,
+}
+
+pub(crate) fn settings_list_state(cx: &mut Context<MainView>) -> ListState {
+    let state = ListState::new(0, ListAlignment::Top, px(240.));
+    let view = cx.entity().downgrade();
+    state.set_scroll_handler(move |_, _, cx| {
+        if let Some(view) = view.upgrade() {
+            view.update(cx, |this, cx| {
+                if this.appearance_pinned {
+                    this.appearance_pinned = false;
+                    this.parts.redraw_part(PART_SETTINGS_NAV, cx);
+                }
+            });
+        }
+    });
+    state
+}
+
 pub(crate) struct Setting {
     section: crate::state::CustomizeSection,
     key: SettingKey,
@@ -7937,52 +7962,9 @@ impl MainView {
         body
     }
 
-    fn jump_to_section(
-        &self,
-        rows: &crate::part::Rows<MainView>,
-        shown: &[crate::state::CustomizeSection],
-        laid: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let Some((section, frames)) = self.appearance_jump.take() else {
-            return;
-        };
-        if !shown.contains(&section) {
-            return;
-        }
-        if !laid {
-            self.appearance_jump.set(Some((section, frames)));
-            let part = self.parts.part_id(PART_MODAL).unwrap_or(cx.entity_id());
-            cx.defer(move |cx| cx.notify(part));
-            return;
-        }
-        let scroll = &self.appearance_scroll;
-        let key = crate::state::CustomizeSection::ALL
-            .iter()
-            .position(|s| *s == section)
-            .unwrap();
-        let top = rows.offset_of(key, px(0.), cx);
-        let arrived = top.is_some_and(|top| {
-            let top = top.max(-scroll.max_offset().y).min(px(0.));
-            let arrived = (scroll.offset().y - top).abs() < px(0.5);
-            if !arrived {
-                scroll.set_offset(point(scroll.offset().x, top));
-            }
-            arrived
-        });
-        if arrived || frames == 0 {
-            return;
-        }
-        let left = if top.is_some() { frames - 1 } else { frames };
-        self.appearance_jump.set(Some((section, left)));
-        let part = self.parts.part_id(PART_MODAL).unwrap_or(cx.entity_id());
-        cx.defer(move |cx| cx.notify(part));
-    }
-
-    fn render_appearance(&self, cx: &mut Context<Self>) -> Div {
+    fn settings_laid_now(&self, cx: &App) -> crate::render::SettingsLaid {
         use crate::state::CustomizeSection as Section;
         use crate::state::SettingsPage as Page;
-        let theme = cx.theme().clone();
         let query = self
             .inputs
             .customize_search
@@ -8004,60 +7986,55 @@ impl MainView {
             .into_iter()
             .filter(|section| items.iter().any(|item| item.section == *section))
             .collect();
-        let mut rows = self.appearance_rows.borrow_mut();
-        let laid = (query.clone(), shown.clone());
-        let same = self.appearance_laid.replace(Some(laid.clone())) == Some(laid);
-        if !same {
-            rows.redraw_every_row();
-            self.appearance_filled.set(0);
-        }
-        let was_filled = self.appearance_filled.get() >= shown.len();
-        let mut filled = self.appearance_filled.get().min(shown.len());
-        let mut added = 0;
-        while filled < shown.len() && added < SETTINGS_FILL {
-            added += items
-                .iter()
-                .filter(|item| item.section == shown[filled])
-                .count();
-            filled += 1;
-        }
-        self.appearance_filled.set(filled);
-        if filled < shown.len() {
-            let part = self.parts.part_id(PART_MODAL).unwrap_or(cx.entity_id());
-            cx.defer(move |cx| cx.notify(part));
-        }
-        rows.wake(self.parts.part_id(PART_MODAL));
-        rows.keep_near(SETTINGS_NEAR);
-        rows.redraw_on_reads();
-        self.jump_to_section(&rows, &shown, same && was_filled, cx);
-        rows.begin(Some(&self.appearance_scroll));
-        let active = if self.appearance_pinned && shown.contains(&self.appearance_section) {
-            self.appearance_section
-        } else {
-            rows.anchor(self.appearance_scroll.offset().y, cx)
-                .map(|(key, _)| Section::ALL[key])
-                .filter(|top| shown.contains(top))
-                .or(shown.first().copied())
-                .unwrap_or(self.appearance_section)
-        };
-        let page = active.page();
         let width = if self.viewport_width * 0.94 < APPEARANCE_WIDTH {
             self.viewport_width * 0.94
         } else {
             APPEARANCE_WIDTH
         };
-        let compact = width < SETTINGS_COMPACT_WIDTH;
-        let with_preview = !searching && width >= SETTINGS_PREVIEW_WIDTH;
+        SettingsLaid {
+            compact: width < SETTINGS_COMPACT_WIDTH,
+            with_preview: !searching && width >= SETTINGS_PREVIEW_WIDTH,
+            query,
+            pages,
+            items,
+            shown,
+        }
+    }
 
-        let search = || {
-            Input::new(&self.inputs.customize_search)
-                .id("customize-search")
-                .aria_label("設定を検索")
-                .prefix(app_icon("search").small())
-                .cleanable(true)
-        };
+    fn settings_active(
+        &self,
+        shown: &[crate::state::CustomizeSection],
+    ) -> crate::state::CustomizeSection {
+        if self.appearance_pinned && shown.contains(&self.appearance_section) {
+            return self.appearance_section;
+        }
+        shown
+            .get(self.appearance_scroll.logical_scroll_top().item_ix)
+            .or(shown.first())
+            .copied()
+            .unwrap_or(self.appearance_section)
+    }
 
-        let nav = if compact {
+    fn settings_search(&self) -> Input {
+        Input::new(&self.inputs.customize_search)
+            .id("customize-search")
+            .aria_label("設定を検索")
+            .prefix(app_icon("search").small())
+            .cleanable(true)
+    }
+
+    fn settings_nav(&self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::state::CustomizeSection as Section;
+        use crate::state::SettingsPage as Page;
+        let theme = cx.theme().clone();
+        let laid = self.settings_laid_now(cx);
+        let (pages, shown) = (&laid.pages, &laid.shown);
+        let searching = !laid.query.is_empty();
+        self.settings_nav_top
+            .set(Some(self.appearance_scroll.logical_scroll_top().item_ix));
+        let active = self.settings_active(shown);
+        let page = active.page();
+        if laid.compact {
             let mut rail = col().items_center().gap_1();
             for (ix, each) in Page::ALL.into_iter().enumerate() {
                 if !pages.contains(&each) {
@@ -8079,9 +8056,8 @@ impl MainView {
                     .test_support(),
                 );
             }
-            col()
-                .w(px(RAIL_BUTTON + 16.))
-                .flex_none()
+            return col()
+                .size_full()
                 .min_h_0()
                 .border_r_1()
                 .border_color(theme.border)
@@ -8094,149 +8070,291 @@ impl MainView {
                         .child(rail)
                         .overflow_y_scrollbar(),
                 )
-        } else {
-            let mut list = col().gap_0p5().child(div().pb_3().child(search()));
-            for (ix, each) in Page::ALL.into_iter().enumerate() {
-                if !pages.contains(&each) {
-                    continue;
+                .into_any_element();
+        }
+        let mut list = col()
+            .gap_0p5()
+            .child(div().pb_3().child(self.settings_search()));
+        for (ix, each) in Page::ALL.into_iter().enumerate() {
+            if !pages.contains(&each) {
+                continue;
+            }
+            let here = !searching && page == each;
+            let found = !searching || shown.iter().any(|s| s.page() == each);
+            list = list.child(
+                row().child(
+                    self.nav_link(
+                        ("settings-page", ix),
+                        app_icon(each.icon()).small(),
+                        each.label(),
+                        here,
+                        cx,
+                    )
+                    .when(!found, |d| d.opacity(0.4))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.show_settings_page(each, window, cx)
+                    }))
+                    .test_support(),
+                ),
+            );
+            let own: Vec<Section> = shown.iter().copied().filter(|s| s.page() == each).collect();
+            if here && own.len() > 1 {
+                let mut sub = col().gap_0p5().pl_5().pb_1();
+                for section in &own {
+                    let section = *section;
+                    let ix = Section::ALL.iter().position(|s| *s == section).unwrap();
+                    sub = sub.child(
+                        row().child(
+                            self.sub_nav_link(
+                                ("customize-nav", ix),
+                                section.label(),
+                                active == section,
+                                cx,
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.show_appearance_section(section, window, cx)
+                            }))
+                            .test_support(),
+                        ),
+                    );
                 }
-                let here = !searching && page == each;
-                let found = !searching || shown.iter().any(|s| s.page() == each);
-                list = list.child(
-                    row().child(
-                        self.nav_link(
-                            ("settings-page", ix),
-                            app_icon(each.icon()).small(),
-                            each.label(),
-                            here,
-                            cx,
-                        )
-                        .when(!found, |d| d.opacity(0.4))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.show_settings_page(each, window, cx)
-                        }))
-                        .test_support(),
-                    ),
-                );
-                let own: Vec<Section> =
-                    shown.iter().copied().filter(|s| s.page() == each).collect();
-                if here && own.len() > 1 {
-                    let mut sub = col().gap_0p5().pl_5().pb_1();
-                    for section in &own {
-                        let section = *section;
-                        let ix = Section::ALL.iter().position(|s| *s == section).unwrap();
-                        sub = sub.child(
-                            row().child(
-                                self.sub_nav_link(
-                                    ("customize-nav", ix),
-                                    section.label(),
-                                    active == section,
-                                    cx,
-                                )
-                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                    this.show_appearance_section(section, window, cx)
-                                }))
-                                .test_support(),
-                            ),
-                        );
-                    }
-                    list = list.child(if self.motion {
-                        sub.with_animation(("settings-sub-in", ix), appear(180), |d, t| {
-                            d.opacity(t)
-                        })
+                list = list.child(if self.motion {
+                    sub.with_animation(("settings-sub-in", ix), appear(180), |d, t| d.opacity(t))
                         .into_any_element()
-                    } else {
-                        sub.into_any_element()
+                } else {
+                    sub.into_any_element()
+                });
+            }
+        }
+        col()
+            .size_full()
+            .min_h_0()
+            .border_r_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .id("customize-nav-list")
+                    .flex_1()
+                    .min_h_0()
+                    .pr_3()
+                    .child(list)
+                    .overflow_y_scrollbar(),
+            )
+            .child(
+                div()
+                    .px_3()
+                    .pt_2()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+            )
+            .into_any_element()
+    }
+
+    fn settings_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::state::CustomizeSection as Section;
+        let laid = Rc::new(self.settings_laid_now(cx));
+        let scroll = self.appearance_scroll.clone();
+        let before = self.settings_laid.replace(Some(laid.clone()));
+        if let Some(before) = before.as_ref().filter(|b| b.query.is_empty()) {
+            let mut heights = self.settings_heights.borrow_mut();
+            for (section, height) in before.shown.iter().zip(scroll.item_heights()) {
+                if let Some(height) = height {
+                    heights[section.index()] = Some(height);
+                }
+            }
+        }
+        let changed = before
+            .as_ref()
+            .is_none_or(|b| b.shown != laid.shown || b.query != laid.query);
+        if changed || scroll.item_count() != laid.shown.len() {
+            let top = before.as_ref().and_then(|b| {
+                let at = scroll.logical_scroll_top();
+                b.shown
+                    .get(at.item_ix)
+                    .map(|section| (*section, at.offset_in_item))
+            });
+            let heights = self.settings_heights.borrow();
+            let hints: Vec<Option<Pixels>> = laid
+                .shown
+                .iter()
+                .map(|section| {
+                    let rows = laid.items.iter().filter(|i| i.section == *section).count();
+                    heights[section.index()]
+                        .filter(|_| laid.query.is_empty())
+                        .or(Some(px(64. + 56. * rows as f32)))
+                })
+                .collect();
+            drop(heights);
+            scroll.reset_with_heights(&hints);
+            let same_query = before.as_ref().is_some_and(|b| b.query == laid.query);
+            if let Some((section, offset)) = top.filter(|_| same_query) {
+                if let Some(ix) = laid.shown.iter().position(|s| *s == section) {
+                    scroll.scroll_to(ListOffset {
+                        item_ix: ix,
+                        offset_in_item: offset,
                     });
                 }
             }
-            col()
-                .w(px(216.))
-                .flex_none()
-                .min_h_0()
-                .border_r_1()
-                .border_color(theme.border)
-                .child(
-                    div()
-                        .id("customize-nav-list")
-                        .flex_1()
-                        .min_h_0()
-                        .pr_3()
-                        .child(list)
-                        .overflow_y_scrollbar(),
-                )
-                .child(
-                    div()
-                        .px_3()
-                        .pt_2()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(concat!("v", env!("CARGO_PKG_VERSION"))),
-                )
-        };
-
-        let mut list = div()
-            .id("appearance-scroll")
-            .size_full()
-            .pl_6()
-            .pr_5()
-            .pb_4()
-            .track_scroll(&self.appearance_scroll)
-            .overflow_y_scroll()
-            .on_scroll(cx.listener(|this, _, _, cx| {
-                if this.appearance_pinned {
-                    this.appearance_pinned = false;
-                    cx.notify();
-                }
-            }));
-        *self.appearance_items.borrow_mut() = Rc::new(SettingsShown {
-            items,
-            sections: shown.clone(),
-        });
-        let placed: Vec<AnyElement> = shown[..filled]
-            .iter()
-            .enumerate()
-            .map(|(ix, section)| {
-                let key = Section::ALL.iter().position(|s| s == section).unwrap();
-                rows.place(ix, key, draw_settings_section, cx)
-            })
-            .collect();
-        list = list.child(rows.list(placed));
-        drop(rows);
-        if searching && shown.is_empty() {
-            list = list.child(
-                div()
-                    .px_1()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child("見つかりません。"),
-            );
         }
-        let scroller = col()
+        if let Some(target) = self.settings_target.take() {
+            if let Some(ix) = laid.shown.iter().position(|s: &Section| *s == target) {
+                scroll.scroll_to(ListOffset {
+                    item_ix: ix,
+                    offset_in_item: px(0.),
+                });
+            }
+        }
+        let top = scroll.logical_scroll_top().item_ix;
+        if self.settings_nav_top.get() != Some(top) {
+            let view = cx.entity();
+            cx.defer(move |cx| {
+                view.update(cx, |this, cx| this.parts.redraw_part(PART_SETTINGS_NAV, cx))
+            });
+        }
+        if !laid.query.is_empty() && laid.shown.is_empty() {
+            return div()
+                .id("appearance-scroll")
+                .size_full()
+                .pl_6()
+                .pr_5()
+                .child(
+                    div()
+                        .px_1()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("見つかりません。"),
+                )
+                .test_support()
+                .into_any_element();
+        }
+        div()
             .relative()
-            .flex_1()
+            .size_full()
+            .child(
+                div()
+                    .id("appearance-scroll")
+                    .size_full()
+                    .child(
+                        list(
+                            scroll.clone(),
+                            cx.processor(|this, ix: usize, _, cx| this.settings_section(ix, cx)),
+                        )
+                        .size_full()
+                        .pl_6()
+                        .pr_5()
+                        .pb_4(),
+                    )
+                    .test_support(),
+            )
+            .vertical_scrollbar(&scroll)
+            .into_any_element()
+    }
+
+    fn settings_section(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        self.appearance_drawn.set(self.appearance_drawn.get() + 1);
+        let theme = cx.theme().clone();
+        let Some(laid) = self.settings_laid.borrow().clone() else {
+            return div().into_any_element();
+        };
+        let Some(section) = laid.shown.get(ix).copied() else {
+            return div().into_any_element();
+        };
+        let title = (ix == 0 || laid.shown[ix - 1].page() != section.page())
+            .then(|| section.page().label());
+        let mut block = col().max_w(SETTINGS_CONTENT_WIDTH).gap_3().pb_8();
+        if let Some(title) = title {
+            block = block.child(div().px_1().pb_1().text_xl().child(title));
+        }
+        let mut card = setting_card(cx);
+        let mut first = true;
+        for item in laid.items.iter().filter(|item| item.section == section) {
+            let line = self.setting_row(item, first, cx);
+            card = card.child(if item.key.nested() {
+                div().pl_6().child(line).into_any_element()
+            } else {
+                line
+            });
+            first = false;
+        }
+        let single = laid
+            .shown
+            .iter()
+            .filter(|s| s.page() == section.page())
+            .count()
+            == 1;
+        let label = !(single && section.label() == section.page().label());
+        block
+            .when(label, |d| {
+                d.child(
+                    row()
+                        .px_1()
+                        .gap_2()
+                        .text_color(theme.muted_foreground)
+                        .child(app_icon(section.icon()).small())
+                        .child(section.label()),
+                )
+            })
+            .child(card)
+            .into_any_element()
+    }
+
+    fn render_appearance(&mut self, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme().clone();
+        let laid = self.settings_laid_now(cx);
+        let nav_width = if laid.compact {
+            px(RAIL_BUTTON + 16.)
+        } else {
+            px(216.)
+        };
+        let nav = div()
+            .flex_none()
+            .w(nav_width)
+            .h_full()
             .min_h_0()
-            .child(list.test_support())
-            .vertical_scrollbar(&self.appearance_scroll);
+            .child(self.parts.place(
+                PART_SETTINGS_NAV,
+                draw_settings_nav,
+                crate::part::full(),
+                cx,
+            ));
+        let scroller = div().relative().flex_1().min_h_0().child(self.parts.place(
+            PART_SETTINGS_LIST,
+            draw_settings_list,
+            over_everything(),
+            cx,
+        ));
         let content = col()
             .flex_1()
             .min_w_0()
             .min_h_0()
             .gap_2()
-            .when(compact, |d| {
-                d.child(div().pl_6().pr_5().pb_2().child(search()))
+            .when(laid.compact, |d| {
+                d.child(div().pl_6().pr_5().pb_2().child(self.settings_search()))
             })
             .child(scroller)
             .when_some(self.error.clone(), |d, error| {
                 d.child(div().pl_6().text_sm().text_color(theme.danger).child(error))
             });
+        let preview = laid.with_preview.then(|| {
+            div()
+                .flex_none()
+                .w(PREVIEW_WIDTH)
+                .h_full()
+                .child(self.parts.place(
+                    PART_SETTINGS_PREVIEW,
+                    draw_settings_preview,
+                    crate::part::full(),
+                    cx,
+                ))
+        });
         let body = row()
             .flex_1()
             .min_h_0()
             .items_stretch()
             .child(nav)
             .child(content)
-            .when(with_preview, |d| d.child(self.appearance_preview(cx)));
+            .children(preview);
         let sized = |id: &'static str, body: Div, cx: &mut Context<Self>| {
             self.dialog_sized(
                 id,
@@ -10573,7 +10691,25 @@ impl MainView {
         })
     }
 
-    fn render_modal(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(crate) fn redraw_settings(&mut self, cx: &mut Context<Self>) {
+        if self.modal != Modal::Appearance {
+            cx.notify();
+            return;
+        }
+        for part in [PART_MODAL, PART_SETTINGS_NAV, PART_SETTINGS_LIST] {
+            self.parts.redraw_part(part, cx);
+        }
+    }
+
+    pub(crate) fn redraw_settings_preview(&mut self, cx: &mut Context<Self>) {
+        if self.modal != Modal::Appearance {
+            cx.notify();
+            return;
+        }
+        self.parts.redraw_part(PART_SETTINGS_PREVIEW, cx);
+    }
+
+    fn render_modal(&mut self, cx: &mut Context<Self>) -> Option<Div> {
         let modal = self.modal.clone();
         self.render_modal_of(&modal, cx)
     }
@@ -10717,7 +10853,7 @@ impl MainView {
         }
     }
 
-    fn render_closing_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_closing_dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (clock, modal, overlay) = self.modal_closing.clone()?;
         let progress = clock.progress(DIALOG_CLOSE);
         let open = self.dialog_t.replace(1. - ease_out_quint()(progress));
@@ -10740,7 +10876,7 @@ impl MainView {
         )
     }
 
-    fn render_modal_of(&self, modal: &Modal, cx: &mut Context<Self>) -> Option<Div> {
+    fn render_modal_of(&mut self, modal: &Modal, cx: &mut Context<Self>) -> Option<Div> {
         let theme = cx.theme().clone();
         let muted = |text: String| {
             div()
@@ -12425,67 +12561,33 @@ const PART_HEADER: usize = 0;
 const PART_SIDE: usize = 1;
 const PART_PAGE: usize = 2;
 const PART_PANEL: usize = 3;
-pub(crate) const PART_MODAL: usize = 4;
+const PART_MODAL: usize = 4;
+const PART_SETTINGS_NAV: usize = 5;
+const PART_SETTINGS_LIST: usize = 6;
+const PART_SETTINGS_PREVIEW: usize = 7;
 
-const SETTINGS_NEAR: f32 = 0.25;
-
-const SETTINGS_FILL: usize = 16;
-
-#[derive(Default)]
-pub(crate) struct SettingsShown {
-    items: Vec<Setting>,
-    sections: Vec<crate::state::CustomizeSection>,
-}
-
-fn draw_settings_section(
+fn draw_settings_nav(
     this: &mut MainView,
-    key: usize,
     _: &mut Window,
     cx: &mut Context<MainView>,
 ) -> AnyElement {
-    this.appearance_drawn.set(this.appearance_drawn.get() + 1);
-    let laid = this.appearance_items.borrow().clone();
-    let section = crate::state::CustomizeSection::ALL[key];
-    let Some(ix) = laid.sections.iter().position(|s| *s == section) else {
-        return div().into_any_element();
-    };
-    let theme = cx.theme().clone();
-    let titled = ix == 0 || laid.sections[ix - 1].page() != section.page();
-    let mut block = col().max_w(SETTINGS_CONTENT_WIDTH).gap_3().pb_8();
-    if titled {
-        block = block.child(div().px_1().pb_1().text_xl().child(section.page().label()));
-    }
-    let mut card = setting_card(cx);
-    let mut first = true;
-    for item in laid.items.iter().filter(|item| item.section == section) {
-        let line = this.setting_row(item, first, cx);
-        card = card.child(if item.key.nested() {
-            div().pl_6().child(line).into_any_element()
-        } else {
-            line
-        });
-        first = false;
-    }
-    let single = laid
-        .sections
-        .iter()
-        .filter(|s| s.page() == section.page())
-        .count()
-        == 1;
-    let label = !(single && section.label() == section.page().label());
-    block
-        .when(label, |d| {
-            d.child(
-                row()
-                    .px_1()
-                    .gap_2()
-                    .text_color(theme.muted_foreground)
-                    .child(app_icon(section.icon()).small())
-                    .child(section.label()),
-            )
-        })
-        .child(card)
-        .into_any_element()
+    this.settings_nav(cx)
+}
+
+fn draw_settings_list(
+    this: &mut MainView,
+    _: &mut Window,
+    cx: &mut Context<MainView>,
+) -> AnyElement {
+    this.settings_list(cx)
+}
+
+fn draw_settings_preview(
+    this: &mut MainView,
+    _: &mut Window,
+    cx: &mut Context<MainView>,
+) -> AnyElement {
+    this.appearance_preview(cx).into_any_element()
 }
 
 fn draw_modal(this: &mut MainView, _: &mut Window, cx: &mut Context<MainView>) -> AnyElement {

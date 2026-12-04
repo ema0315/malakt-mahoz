@@ -422,3 +422,209 @@ fn sync_input() {
         store.apply_caldav(&account.id, &outcome).unwrap();
     });
 }
+
+#[gpui_kit::test]
+#[ignore = "があった mise run perf という"]
+fn settings(cx: &mut TestAppContext) {
+    use malakt_mahoz::state::{CustomizeSection, Modal, SettingsPage};
+    let (store, _) = seed();
+    cx.update(|cx| malakt_mahoz::init(store, cx));
+    let (window, view) = open(cx);
+    frame(cx, window);
+    cx.run_until_parked();
+    let next = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.simulate_window_frame(window);
+    };
+    let timed = |cx: &mut TestAppContext,
+                 act: &mut dyn FnMut(&mut gpui_kit::Window, &mut gpui_kit::App)| {
+        let started = Instant::now();
+        cx.update_window(window, |_, window, cx| act(window, cx))
+            .unwrap();
+        cx.simulate_window_frame(window);
+        started.elapsed()
+    };
+    let close = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            view.update(cx, |v, cx| {
+                v.modal = Modal::None;
+                cx.notify();
+            })
+        });
+        for _ in 0..20 {
+            next(cx);
+        }
+    };
+    let opening = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+        view.update(cx, |v, cx| v.open_appearance(window, cx));
+    };
+    measure_inside("no settings redraw everything", 20, || {
+        timed(cx, &mut |_, cx| view.update(cx, |_, cx| cx.notify()))
+    });
+    measure_inside("settings open (first frame)", 9, || {
+        close(cx);
+        timed(cx, &mut |window, cx| opening(window, cx))
+    });
+    cx.update(|cx| view.update(cx, |v, _| v.motion = true));
+    measure_inside("settings open with motion (all frames)", 5, || {
+        close(cx);
+        let mut time = timed(cx, &mut |window, cx| opening(window, cx));
+        for _ in 0..14 {
+            let started = Instant::now();
+            next(cx);
+            time += started.elapsed();
+        }
+        time
+    });
+    measure_inside("settings close with motion (all frames)", 5, || {
+        close(cx);
+        cx.update_window(window, |_, window, cx| opening(window, cx))
+            .unwrap();
+        for _ in 0..20 {
+            next(cx);
+        }
+        let mut time = timed(cx, &mut |_, cx| {
+            view.update(cx, |v, cx| {
+                v.modal = Modal::None;
+                cx.notify();
+            })
+        });
+        for _ in 0..10 {
+            let started = Instant::now();
+            next(cx);
+            time += started.elapsed();
+        }
+        time
+    });
+    cx.update(|cx| view.update(cx, |v, _| v.motion = false));
+    close(cx);
+    cx.update_window(window, |_, window, cx| opening(window, cx))
+        .unwrap();
+    for _ in 0..5 {
+        next(cx);
+    }
+    let at = cx
+        .update_window(window, |_, window, _| {
+            window.find("appearance-scroll").bounds().center()
+        })
+        .unwrap();
+    let full = malakt_mahoz::part::redraw_counts().1;
+    let mut down = true;
+    let mut moved = 0;
+    measure_inside("settings scroll frame", 60, || {
+        moved += 1;
+        if moved % 40 == 0 {
+            down = !down;
+        }
+        let delta = if down { -60. } else { 60. };
+        timed(cx, &mut |window, cx| {
+            window.dispatch_event(
+                gpui_kit::PlatformInput::Scroll(gpui_kit::ScrollEvent {
+                    position: at,
+                    delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(delta))),
+                    ..Default::default()
+                }),
+                cx,
+            );
+        })
+    });
+    println!(
+        "perf\tsettings scroll full redraws\t{}",
+        malakt_mahoz::part::redraw_counts().1 - full
+    );
+    let full = malakt_mahoz::part::redraw_counts().1;
+    let mut hover = 0;
+    measure_inside("settings hover frame", 60, || {
+        hover += 1;
+        let y = at.y + px(((hover * 37) % 400) as f32 - 200.);
+        timed(cx, &mut |window, cx| {
+            window.dispatch_event(
+                gpui_kit::PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
+                    position: gpui_kit::point(at.x, y),
+                    ..Default::default()
+                }),
+                cx,
+            );
+        })
+    });
+    println!(
+        "perf\tsettings hover full redraws\t{}",
+        malakt_mahoz::part::redraw_counts().1 - full
+    );
+    let pages = SettingsPage::ALL;
+    let mut p = 0;
+    measure_inside("settings page jump", 22, || {
+        p += 1;
+        let page = pages[p % pages.len()];
+        let mut time = timed(cx, &mut |window, cx| {
+            view.update(cx, |v, cx| v.show_settings_page(page, window, cx))
+        });
+        let started = Instant::now();
+        next(cx);
+        time += started.elapsed();
+        time
+    });
+    measure_inside("settings redraw everything", 20, || {
+        timed(cx, &mut |_, cx| view.update(cx, |_, cx| cx.notify()))
+    });
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.show_settings_page(SettingsPage::ALL[0], window, cx)
+        })
+    })
+    .unwrap();
+    next(cx);
+    let words = ["f", "fo", "fon", "fo", "f", ""];
+    let mut typed = 0;
+    measure_inside("settings search 1 char", 24, || {
+        let word = words[typed % words.len()];
+        typed += 1;
+        timed(cx, &mut |window, cx| {
+            view.update(cx, |v, cx| {
+                v.inputs
+                    .customize_search
+                    .update(cx, |s, cx| s.set_value(word, window, cx))
+            })
+        })
+    });
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.show_appearance_section(CustomizeSection::Display, window, cx)
+        })
+    })
+    .unwrap();
+    next(cx);
+    next(cx);
+    let switch = cx
+        .update_window(window, |_, window, _| {
+            window.find("cards-switch").bounds().center()
+        })
+        .unwrap();
+    measure_inside("settings switch", 20, || {
+        let mut time = timed(cx, &mut |window, cx| {
+            window.dispatch_event(
+                gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+                    position: switch,
+                    button: gpui_kit::MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
+                    position: switch,
+                    button: gpui_kit::MouseButton::Left,
+                    click_count: 1,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+        let started = Instant::now();
+        next(cx);
+        time += started.elapsed();
+        time
+    });
+}
