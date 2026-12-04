@@ -350,3 +350,139 @@ fn paint_over_a_round_corner_from_outside_the_card_is_found(cx: &mut gpui_kit::T
     let seen = corner_leaks_at_every_scale(cx, false);
     assert!(seen.iter().all(|(_, _, leaks)| *leaks > 0), "{seen:?}");
 }
+
+const STAR: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 0C12.9 7.6 16.4 11.1 24 12C16.4 12.9 12.9 16.4 12 24C11.1 16.4 7.6 12.9 0 12C7.6 11.1 11.1 7.6 12 0Z" fill="currentColor"/></svg>"#;
+
+struct Haloed;
+
+impl gpui_kit::Render for Haloed {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{
+            div, point, px, rgb, svg, transparent_black, ParentElement, Styled,
+            TimedTransformation, Transformation,
+        };
+        let star = |color: u32| {
+            svg()
+                .data(STAR)
+                .size(px(24.))
+                .flex_none()
+                .text_color(rgb(color))
+        };
+        let moving = |color: u32| {
+            svg()
+                .data(STAR)
+                .size(px(24.))
+                .flex_none()
+                .text_color(rgb(color))
+                .with_timed_transformation(
+                    TimedTransformation::new(std::time::Duration::from_secs(2))
+                        .from(Transformation::translate(point(px(0.), px(0.))))
+                        .to(Transformation::translate(point(px(0.), px(200.)))),
+                )
+        };
+        div()
+            .size_full()
+            .relative()
+            .child(
+                div().absolute().inset_0().overflow_hidden().child(
+                    div()
+                        .absolute()
+                        .top(px(10.))
+                        .left(px(10.))
+                        .text_halo(transparent_black())
+                        .child(moving(0xd6409f)),
+                ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .text_halo(rgb(0xffffff))
+                    .flex()
+                    .gap_4()
+                    .p(px(60.))
+                    .child(star(0x3e63dd))
+                    .child(div().text_halo(transparent_black()).child(star(0x30a46c)))
+                    .child(div().bg(rgb(0xf76b15)).child(star(0x8e4ec6)))
+                    .child(div().size(px(1.)).child(star(0x12a594)))
+                    .child(moving(0x0090ff))
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(120.))
+                            .left_0()
+                            .h(px(40.))
+                            .w(px(300.))
+                            .bg(rgb(0xffd23f)),
+                    ),
+            )
+    }
+}
+
+#[gpui_kit::test]
+fn still_icons_inside_a_halo_get_one_under_them_and_moving_shapes_stay_under_what_follows(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{rgb, AppContext, Hsla, SpriteAnimationId, VisualTestContext};
+    let (window, _) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |_, cx| cx.new(|_| Haloed)).unwrap()
+    });
+    cx.run_until_parked();
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_window_scale(window, scale);
+        cx.run_until_parked();
+        let mut v = VisualTestContext::from_window(window, cx);
+        let (sprites, quads) = v.update(|window, cx| {
+            window.render_frame(cx);
+            (window.painted_sprites(), window.painted_quads())
+        });
+        let white: Hsla = rgb(0xffffff).into();
+        let of = |color: u32| {
+            let color: Hsla = rgb(color).into();
+            sprites
+                .iter()
+                .filter(|s| s.color == color)
+                .collect::<Vec<_>>()
+        };
+        let halos = of(0xffffff);
+        let haloed = |color: u32| {
+            of(color).iter().all(|icon| {
+                halos.iter().any(|halo| {
+                    halo.order < icon.order
+                        && halo.bounds.origin.x < icon.bounds.origin.x
+                        && halo.bounds.origin.y < icon.bounds.origin.y
+                        && halo.bounds.size.width > icon.bounds.size.width
+                        && halo.bounds.size.height > icon.bounds.size.height
+                        && halo.bounds.intersects(&icon.bounds)
+                })
+            }) && !of(color).is_empty()
+        };
+        assert!(haloed(0x3e63dd), "{scale}");
+        assert!(haloed(0x12a594), "{scale}");
+        assert!(!haloed(0x30a46c), "{scale}");
+        assert!(!haloed(0x8e4ec6), "{scale}");
+        assert!(haloed(0x0090ff), "{scale}");
+        assert_eq!(halos.len(), 3, "{scale}");
+        assert_eq!(
+            halos
+                .iter()
+                .filter(|s| s.animation != SpriteAnimationId::NONE)
+                .count(),
+            1,
+            "{scale}"
+        );
+        let moving = of(0xd6409f);
+        assert_eq!(moving.len(), 1, "{scale}");
+        assert_ne!(moving[0].animation, SpriteAnimationId::NONE);
+        assert!(moving.iter().all(|s| s.color != white));
+        let below = gpui_kit::Background::from(rgb(0xffd23f));
+        let card = quads.iter().find(|q| q.background == below).unwrap();
+        assert!(!card.bounds.intersects(&moving[0].bounds), "{scale}");
+        assert!(moving[0].order < card.order, "{scale}");
+    }
+}

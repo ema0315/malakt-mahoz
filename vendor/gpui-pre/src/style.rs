@@ -301,6 +301,11 @@ pub struct Style {
     /// The opacity of this element
     pub opacity: Option<f32>,
 
+    /// The color of the halo the text and still icons inside are painted over, so they can be
+    /// read over any background. A transparent color paints them without one. An element with a
+    /// background as opaque as half, or more, paints its own text without one.
+    pub text_halo: Option<Hsla>,
+
     /// The grid columns of this element
     /// Roughly equivalent to the Tailwind `grid-cols-<number>`
     pub grid_cols: Option<GridTemplate>,
@@ -776,7 +781,20 @@ impl Style {
 
         window.paint_inset_shadows(bounds, corner_radii, &self.box_shadow);
 
-        continuation(window, cx);
+        let covers = background_color.is_some_and(|color| {
+            matches!(color.tag, BackgroundTag::Solid) && color.solid.a >= 0.5
+        });
+        let halo = match self.text_halo {
+            Some(halo) => Some((!halo.is_transparent()).then_some(halo)),
+            None if covers => Some(None),
+            None => None,
+        };
+        match halo {
+            Some(halo) if halo != window.text_halo() => {
+                window.with_text_halo(halo, |window| continuation(window, cx))
+            }
+            _ => continuation(window, cx),
+        }
 
         if self.is_border_visible() {
             let border_widths = self.border_widths.to_pixels(rem_size);
@@ -846,6 +864,7 @@ impl Default for Style {
             text: TextStyleRefinement::default(),
             mouse_cursor: None,
             opacity: None,
+            text_halo: None,
             grid_rows: None,
             grid_cols: None,
             grid_location: None,

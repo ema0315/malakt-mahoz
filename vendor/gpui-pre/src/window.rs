@@ -1074,6 +1074,8 @@ pub(crate) struct Frame {
     debug_bounds_records: Vec<(String, Bounds<Pixels>)>,
     #[cfg(any(test, feature = "test-support"))]
     text_shimmers: Vec<TextShimmer>,
+    #[cfg(any(test, feature = "test-support"))]
+    text_halos: Vec<(Bounds<Pixels>, Hsla)>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1098,6 +1100,8 @@ pub(crate) struct PaintIndex {
     debug_bounds_index: usize,
     #[cfg(any(test, feature = "test-support"))]
     text_shimmers_index: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    text_halos_index: usize,
     mouse_listeners_index: usize,
     window_control_hitboxes_index: usize,
     input_handlers_index: usize,
@@ -1137,6 +1141,8 @@ impl Frame {
             debug_bounds_records: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
             text_shimmers: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            text_halos: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -1168,6 +1174,7 @@ impl Frame {
             self.debug_bounds.clear();
             self.debug_bounds_records.clear();
             self.text_shimmers.clear();
+            self.text_halos.clear();
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1271,6 +1278,7 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     text_shimmer: Option<TextShimmer>,
+    text_halo: Option<Hsla>,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     rounded_clip_stack: Vec<(Bounds<Pixels>, Corners<Pixels>)>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
@@ -2484,6 +2492,7 @@ impl Window {
             rounded_clip_stack: Vec::new(),
             element_opacity: 1.0,
             text_shimmer: None,
+            text_halo: None,
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
@@ -3369,6 +3378,39 @@ impl Window {
         let result = f(self);
         self.text_shimmer = outer;
         result
+    }
+
+    /// Paints the text and the still icons inside `f` over a halo of `halo`, so they can be
+    /// read over any background. `None` paints them without one.
+    pub fn with_text_halo<R>(&mut self, halo: Option<Hsla>, f: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = std::mem::replace(&mut self.text_halo, halo);
+        let result = f(self);
+        self.text_halo = outer;
+        result
+    }
+
+    /// The color of the halo the text painted now is painted over.
+    pub fn text_halo(&self) -> Option<Hsla> {
+        self.text_halo
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn record_text_halo(&mut self, bounds: Bounds<Pixels>, halo: Hsla) {
+        self.next_frame.text_halos.push((bounds, halo));
+    }
+
+    /// Returns the bounds of the texts painted over a halo in the most recently rendered frame,
+    /// with the halo's color.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn text_halos(&self) -> Vec<(Bounds<Pixels>, Hsla)> {
+        self.rendered_frame.text_halos.clone()
+    }
+
+    /// Returns the monochrome sprites (glyphs, halos and icons) in the most recently rendered
+    /// frame's scene.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_sprites(&self) -> Vec<MonochromeSprite> {
+        self.rendered_frame.scene.monochrome_sprites.clone()
     }
 
     /// Set the content size of the window.
@@ -4586,6 +4628,8 @@ impl Window {
             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
             #[cfg(any(test, feature = "test-support"))]
             text_shimmers_index: self.next_frame.text_shimmers.len(),
+            #[cfg(any(test, feature = "test-support"))]
+            text_halos_index: self.next_frame.text_halos.len(),
             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
             window_control_hitboxes_index: self.next_frame.window_control_hitboxes.len(),
             input_handlers_index: self.next_frame.input_handlers.len(),
@@ -4609,6 +4653,11 @@ impl Window {
         self.next_frame.text_shimmers.extend_from_slice(
             &self.rendered_frame.text_shimmers
                 [range.start.text_shimmers_index..range.end.text_shimmers_index],
+        );
+        #[cfg(any(test, feature = "test-support"))]
+        self.next_frame.text_halos.extend_from_slice(
+            &self.rendered_frame.text_halos
+                [range.start.text_halos_index..range.end.text_halos_index],
         );
         self.next_frame.cursor_styles.extend(
             self.rendered_frame.cursor_styles
@@ -5572,6 +5621,75 @@ impl Window {
         Ok(())
     }
 
+    /// Paints the halo of a monochrome glyph in `color`, to be painted before the glyph.
+    ///
+    /// The y component of the origin is the baseline of the glyph.
+    pub fn paint_glyph_halo(
+        &mut self,
+        origin: Point<Pixels>,
+        font_id: FontId,
+        glyph_id: GlyphId,
+        font_size: Pixels,
+        color: Hsla,
+    ) -> Result<()> {
+        self.invalidator.debug_assert_paint();
+
+        let element_opacity = self.element_opacity();
+        let scale_factor = self.scale_factor();
+        let glyph_origin = origin.scale(scale_factor);
+        let quantized_origin = Point::new(
+            round_half_toward_zero(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
+                / SUBPIXEL_VARIANTS_X as f32,
+            round_half_toward_zero(glyph_origin.y.0 * SUBPIXEL_VARIANTS_Y as f32)
+                / SUBPIXEL_VARIANTS_Y as f32,
+        );
+        let subpixel_variant = Point::new(
+            (quantized_origin.x.fract() * SUBPIXEL_VARIANTS_X as f32) as u8,
+            (quantized_origin.y.fract() * SUBPIXEL_VARIANTS_Y as f32) as u8,
+        );
+        let integer_origin = quantized_origin.map(|c| ScaledPixels(c.trunc()));
+        let params = RenderGlyphParams {
+            font_id,
+            glyph_id,
+            font_size,
+            subpixel_variant,
+            scale_factor,
+            is_emoji: false,
+            subpixel_rendering: false,
+            dilation: 0,
+        };
+        let raster_bounds = self.text_system().raster_bounds(&params)?;
+        if raster_bounds.is_zero() {
+            return Ok(());
+        }
+        let (solid, soft) = halo_reach(scale_factor);
+        let pad = soft.ceil() as u16;
+        let tile = self
+            .sprite_atlas
+            .get_or_insert_with(crate::AtlasKey::GlyphHalo(params.clone(), pad), &mut || {
+                let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
+                let (size, bytes) = halo_mask(size, &bytes, solid, soft, pad);
+                Ok(Some((size, Cow::Owned(bytes))))
+            })?
+            .expect("Callback above only errors or returns Some");
+        let pad = ScaledPixels(pad as f32);
+        let bounds = Bounds {
+            origin: integer_origin + raster_bounds.origin.map(Into::into) - point(pad, pad),
+            size: tile.bounds.size.map(Into::into),
+        };
+        let content_mask = self.snapped_content_mask();
+        self.next_frame.scene.insert_primitive(MonochromeSprite {
+            order: 0,
+            animation: SpriteAnimationId::NONE,
+            bounds,
+            content_mask,
+            color: color.opacity(element_opacity),
+            tile,
+            transformation: TransformationMatrix::unit(),
+        });
+        Ok(())
+    }
+
     fn should_use_subpixel_rendering(&self, font_id: FontId, font_size: Pixels) -> bool {
         // Checked first because it's cheap, while some platforms lock the window to read its
         // background appearance, and this runs for every glyph.
@@ -5721,6 +5839,49 @@ impl Window {
         let final_bounds = svg_bounds
             .map_origin(|value| ScaledPixels(round_half_toward_zero(value.0)))
             .map_size(|size| size.ceil());
+
+        if let Some(halo) = self.text_halo {
+            let (solid, soft) = halo_reach(SMOOTH_SVG_SCALE_FACTOR * self.scale_factor());
+            let pad = soft.ceil() as u16;
+            let halo_tile =
+                self.sprite_atlas
+                    .get_or_insert_with(crate::AtlasKey::SvgHalo(params.clone(), pad), &mut || {
+                        let Some((size, bytes)) = cx.svg_renderer.render_alpha_mask(&params, data)?
+                        else {
+                            return Ok(None);
+                        };
+                        let (size, bytes) = halo_mask(size, &bytes, solid, soft, pad);
+                        Ok(Some((size, Cow::Owned(bytes))))
+                    })?;
+            if let Some(halo_tile) = halo_tile {
+                let grow = ScaledPixels(pad as f32 / SMOOTH_SVG_SCALE_FACTOR);
+                let halo_bounds = Bounds {
+                    origin: final_bounds.origin - point(grow, grow),
+                    size: halo_tile
+                        .bounds
+                        .size
+                        .map(|value| {
+                            ScaledPixels((value.0 as f32 / SMOOTH_SVG_SCALE_FACTOR).ceil())
+                        }),
+                };
+                let halo_sprite = MonochromeSprite {
+                    order: 0,
+                    animation: SpriteAnimationId::NONE,
+                    bounds: halo_bounds,
+                    content_mask: content_mask.clone(),
+                    color: halo.opacity(element_opacity),
+                    tile: halo_tile,
+                    transformation,
+                };
+                match animation {
+                    Some(animation) => self
+                        .next_frame
+                        .scene
+                        .insert_animated_sprite(halo_sprite, animation),
+                    None => self.next_frame.scene.insert_primitive(halo_sprite),
+                }
+            }
+        }
 
         let sprite = MonochromeSprite {
             order: 0,
@@ -11504,4 +11665,74 @@ fn pull_from_round_corners(
         return Bounds::new(shape.origin, Size::default());
     }
     Bounds::from_corners(point(new_left, new_top), point(new_right, new_bottom))
+}
+
+/// How far a halo reaches around what it is painted behind, in device pixels: fully covering up
+/// to the first value, fading out up to the second.
+fn halo_reach(scale_factor: f32) -> (f32, f32) {
+    const SOLID: f32 = 2.;
+    const SOFT: f32 = 4.5;
+    (SOLID * scale_factor, SOFT * scale_factor)
+}
+
+/// Grows the coverage mask `bytes` of `size` by `pad` pixels on every side into a halo: each pixel
+/// takes the strongest coverage near it, fully up to `solid` pixels away and fading out to `soft`.
+fn halo_mask(
+    size: Size<DevicePixels>,
+    bytes: &[u8],
+    solid: f32,
+    soft: f32,
+    pad: u16,
+) -> (Size<DevicePixels>, Vec<u8>) {
+    let (width, height) = (size.width.0.max(0) as usize, size.height.0.max(0) as usize);
+    let pixels = width * height;
+    let channels = if pixels == 0 {
+        1
+    } else {
+        (bytes.len() / pixels).max(1)
+    };
+    let coverage: Vec<u8> = (0..pixels)
+        .map(|index| {
+            bytes[index * channels..(index + 1) * channels]
+                .iter()
+                .copied()
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let pad = pad as i32;
+    let mut kernel = Vec::new();
+    for dy in -pad..=pad {
+        for dx in -pad..=pad {
+            let distance = ((dx * dx + dy * dy) as f32).sqrt();
+            let weight = if distance <= solid {
+                1.
+            } else {
+                ((soft - distance) / (soft - solid).max(f32::EPSILON)).clamp(0., 1.)
+            };
+            if weight > 0. {
+                kernel.push((dx, dy, weight));
+            }
+        }
+    }
+    let (out_width, out_height) = (width as i32 + 2 * pad, height as i32 + 2 * pad);
+    let mut out = vec![0u8; (out_width * out_height).max(0) as usize];
+    for y in 0..out_height {
+        for x in 0..out_width {
+            let mut strongest = 0f32;
+            for &(dx, dy, weight) in &kernel {
+                let (sx, sy) = (x - pad + dx, y - pad + dy);
+                if sx < 0 || sy < 0 || sx >= width as i32 || sy >= height as i32 {
+                    continue;
+                }
+                let value = coverage[sy as usize * width + sx as usize] as f32 * weight;
+                strongest = strongest.max(value);
+            }
+            out[(y * out_width + x) as usize] = strongest.round() as u8;
+        }
+    }
+    (
+        Size::new(DevicePixels(out_width), DevicePixels(out_height)),
+        out,
+    )
 }

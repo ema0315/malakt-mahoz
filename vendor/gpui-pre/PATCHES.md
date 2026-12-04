@@ -1,6 +1,6 @@
 # gpui-pre（直したもの）
 
-crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 11 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 13 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -69,8 +69,8 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 11 か所だけ�
 ## 版を上げるとき
 
 1. 新しい版の `gpui-pre` をこのフォルダーに写し直す（`examples`、`tests`、`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。`resources` は必ず入れる（Windows のビルドが `resources/windows/gpui.rc` を読む。`crates/app/tests/vendor.rs` が確かめる）。`Cargo.toml` の `[[example]]` と `[[test]]` の表は消す。
-2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
-3. 直した差分で、11 個の `.patch` を作り直す。
+2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch`、`moving-order.patch`、`text-halo.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+3. 直した差分で、13 個の `.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。
 
 角丸で中身を隠す要素の中で、OS のビューを置く所の角の丸みを読めるようにし、テストで角丸の外にはみ出した面を見つけられるようにしました（`corner-shapes.patch`。`rounded-clip.patch` のあとに当てる）。
@@ -87,3 +87,16 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 11 か所だけ�
 - テスト用の `Window::corner_leaks()` は、描いた結果（`Scene`）から、角丸の枠ごとに、角の丸みのすぐ外の点にかかる面を返します。枠の中で描いた面と、枠のあとに描いた面のうち枠の四角からはみ出さないものを数えます。面の種類を問わず、前の絵を使う回（`Scene::replay`）も同じです。
 - テスト用に、ウィンドウの表示倍率を変える `TestAppContext::simulate_window_scale` を足しました。
 - `crates/app/tests/vendor.rs` の `a_round_card_cuts_every_kind_of_paint_at_every_scale` と `paint_over_a_round_corner_from_outside_the_card_is_found` が確かめます。アプリの置き場所ごとのテストは、`round_corners_show_what_is_around` で表示倍率を変えながら確かめます。
+
+動かす面の描く順番を、止まった位置ではなく、動いて届く範囲で決めるようにしました（`moving-order.patch`。`clip-every-kind.patch` のあとに当てる）。
+
+- 元の gpui は、`TimedTransformation` で動かす面の描く順番を、動かす前の位置の四角だけで決めていました。その四角に重ならない面は、あとから描いても同じ順番か先の順番になり、動いてきた面がその上に出ていました（bot の背景のキラキラやハートが、会話の吹き出しや入力欄の上に出ることがあった）。
+- `Scene::insert_animated_sprite` は、面の切り抜き（content mask）の全体を、面が届く範囲として順番を決めます。そのあとに描いて範囲に重なる面は、どれも動く面の上に出ます。
+- `crates/app/tests/vendor.rs` の `still_icons_inside_a_halo_get_one_under_them_and_moving_shapes_stay_under_what_follows` と、`crates/app/tests/bot_state.rs` の `every_place_keeps_the_chat_readable_over_a_background_and_its_moving_shapes_under_it` が確かめます。
+
+どんな背景の上でも文字とアイコンを読めるように、ふちどり（halo）の色を決めた要素の中の文字と止まったアイコンを、その色のふちどりの上に描くようにしました（`text-halo.patch`。`fit-reads.patch` と `moving-order.patch` のあとに当てる）。
+
+- `Styled::text_halo(color)` と `Style::text_halo` を足しました。中の文字と止まったアイコンは、形を太らせてぼかしたふちどり（内側 2、外側 4.5 論理ピクセル）の上に描きます。透明な色を渡すと、その中はふちどりなしです。背景を半分以上の濃さで塗った要素の中も、その面が地になるので、ふちどりなしです。動かすアイコンのふちどりは、アイコンと同じ動きで動かします。
+- 1 行の文字は、全部の文字のふちどりを先に別の層で描いてから、文字を描きます（隣の文字のふちどりが文字にかからない）。ふちどりの形は、文字は `AtlasKey::GlyphHalo`、アイコンは `AtlasKey::SvgHalo` で、元の形から 1 回だけ作って使い回します。
+- `Window::with_text_halo` と `Window::text_halo` で、描いている途中のふちどりの色を変え・読めます。テスト用に、ふちどりの上に描いた文字の範囲と色を返す `Window::text_halos` と、描いた白黒の面を返す `Window::painted_sprites` を足しました。
+- アプリの `crates/app/src/ai_view.rs` が、bot の背景があるときに会話の画面全体に付けます。`crates/app/tests/vendor.rs` の `still_icons_inside_a_halo_get_one_under_them_and_moving_shapes_stay_under_what_follows` と、`crates/app/tests/bot_state.rs` の `every_place_keeps_the_chat_readable_over_a_background_and_its_moving_shapes_under_it` が確かめます。
