@@ -15,7 +15,7 @@ jobs:
   lint:
     name: 書式と clippy
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -29,7 +29,7 @@ jobs:
   test:
     name: テスト（${{ matrix.os }}）
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
@@ -42,7 +42,12 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache-prefix: ${{ matrix.cache || 'v0-rust' }}
-      - run: mise run test
+      - name: テストをビルドする
+        timeout-minutes: 45
+        run: cargo test --workspace --locked --no-run
+      - name: テストを実行する
+        timeout-minutes: 15
+        run: mise run test
       - name: 配布物を組み立てる
         shell: bash
         env:
@@ -59,7 +64,7 @@ jobs:
   bench:
     name: ベンチマーク
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup

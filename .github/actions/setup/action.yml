@@ -20,6 +20,9 @@ runs:
     - name: rustfmt と clippy を入れる
       shell: bash
       run: mise exec -- rustup component add rustfmt clippy
+    - name: ランナーに入っているほかの版の Rust を消す
+      shell: bash
+      run: sh scripts/pin-rust.sh
     - uses: Swatinem/rust-cache@v2
       with:
         prefix-key: ${{ inputs.cache-prefix }}
