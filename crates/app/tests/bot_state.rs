@@ -5235,27 +5235,27 @@ fn a_bot_background_turns_vivid_and_moves_only_behind_its_bot(cx: &mut TestAppCo
     click_here(cx, &right, ("ai-bot-backdrop-effect", 1usize));
     assert_eq!(
         saved(cx, &right, &b).as_deref(),
-        Some("fade vivid sparkle float spin"),
+        Some("fade vivid sparkle spin float"),
         "{spot:?}"
     );
     click_here(cx, &right, ("ai-bot-backdrop-effect", 0usize));
     assert_eq!(
         saved(cx, &right, &b).as_deref(),
-        Some("fade vivid float spin"),
+        Some("fade vivid spin float"),
         "{spot:?}"
     );
     assert!(found_here(cx, &right, "ai-backdrop-effect"), "{spot:?}");
     click_here(cx, &right, ("ai-bot-backdrop", 0usize));
     assert_eq!(
         saved(cx, &right, &b).as_deref(),
-        Some("vivid float spin"),
+        Some("vivid spin float"),
         "{spot:?}"
     );
     assert!(found_here(cx, &right, "ai-backdrop-effect"), "{spot:?}");
     click_here(cx, &right, ("ai-bot-backdrop-effect", 0usize));
     assert_eq!(
         saved(cx, &right, &b).as_deref(),
-        Some("vivid sparkle float spin"),
+        Some("vivid spin float sparkle"),
         "{spot:?}"
     );
     click_here(cx, &right, ("ai-bot-backdrop", 2usize));
@@ -5296,7 +5296,7 @@ fn a_moving_bot_background_stays_inside_the_round_corners(cx: &mut TestAppContex
     let (_, right) = two_places(cx, &world, spot);
     click_here(cx, &right, "ai-empty-face");
     click_here(cx, &right, "ai-bot-backdrop-vivid");
-    for effect in [0usize, 1, 2] {
+    for effect in [0usize, 1, 2, 3] {
         click_here(cx, &right, ("ai-bot-backdrop-effect", effect));
         assert!(found_here(cx, &right, "ai-backdrop-effect"), "{spot:?}");
         let mut on = right.cx(cx);
@@ -5315,6 +5315,88 @@ fn a_moving_bot_background_stays_inside_the_round_corners(cx: &mut TestAppContex
 every_place!(
     every_place_keeps_a_moving_background_inside_the_round_corners,
     a_moving_bot_background_stays_inside_the_round_corners
+);
+
+fn a_tuned_background_keeps_its_settings_while_chips_change_it_only_behind_its_bot(
+    cx: &mut TestAppContext,
+    spot: Spot,
+) {
+    let world = start(cx);
+    let (a, b) = (world.a.id.clone(), world.b.id.clone());
+    let (left, right) = two_places(cx, &world, spot);
+    let saved = |cx: &mut TestAppContext, here: &Here, id: &str| {
+        let id = id.to_owned();
+        here.cx(cx).update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .ai_bot(&id)
+                .unwrap()
+                .background
+        })
+    };
+    let layers = right.cx(cx).update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let picture = db
+                .store
+                .add_custom_icon(
+                    br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3" fill="#f39"/></svg>"##,
+                )
+                .unwrap();
+            let layers = format!(
+                "fade:#8e4ec6,#3e63dd,#ffd23f,angle=90 lines:width=3,gap=20 \
+                 image:{picture},veil=0,fit=contain"
+            );
+            db.store
+                .update_ai_bot(
+                    &b,
+                    &BotPatch {
+                        background: Some(Some(format!(
+                            "{layers} sparkle:count=40,shape=heart,size=30-4 \
+                             float:angle=45,shape={picture} spin:count=2,speed=0.5"
+                        ))),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            cx.notify();
+            (layers, picture)
+        })
+    });
+    let (layers, picture) = layers;
+    cx.run_until_parked();
+    assert!(found_here(cx, &right, "ai-backdrop-effect"), "{spot:?}");
+    click_here(cx, &right, "ai-empty-face");
+    let moving = format!("float:angle=45,shape={picture} spin:count=2,speed=0.5");
+    click_here(cx, &right, ("ai-bot-backdrop-effect", 3usize));
+    assert_eq!(
+        saved(cx, &right, &b),
+        Some(format!(
+            "{layers} sparkle:count=40,size=4-30,shape=heart {moving} fall"
+        )),
+        "{spot:?}"
+    );
+    click_here(cx, &right, "ai-bot-backdrop-vivid");
+    click_here(cx, &right, ("ai-bot-backdrop-effect", 0usize));
+    assert_eq!(
+        saved(cx, &right, &b),
+        Some(format!("{layers} vivid {moving} fall")),
+        "{spot:?}"
+    );
+    assert!(found_here(cx, &right, "ai-backdrop-effect"), "{spot:?}");
+    click_here(cx, &right, "ai-bot-backdrop-still");
+    assert_eq!(
+        saved(cx, &right, &b),
+        Some(format!("{layers} vivid")),
+        "{spot:?}"
+    );
+    assert!(!found_here(cx, &right, "ai-backdrop-effect"), "{spot:?}");
+    assert_eq!(saved(cx, &left, &a), None, "{spot:?}");
+    assert_eq!(read(cx, |s| s.error.clone()), None, "{spot:?}");
+}
+every_place!(
+    every_place_keeps_a_tuned_background_while_chips_change_it_only_behind_its_bot,
+    a_tuned_background_keeps_its_settings_while_chips_change_it_only_behind_its_bot
 );
 
 fn press_here(cx: &mut TestAppContext, here: &Here, key: &str) {

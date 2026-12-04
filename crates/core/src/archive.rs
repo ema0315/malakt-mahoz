@@ -481,7 +481,7 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
                 w.name
             )));
         }
-        let limit = crate::icon::MAX_CUSTOM_ICON_BYTES as u64;
+        let limit = u64::MAX;
         icons.push((icon.to_owned(), read_entry(zip, &entry, limit)?));
     }
     for icon in ai_bots.iter().flat_map(|b| b.custom_images()) {
@@ -492,7 +492,7 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
         if zip.index_for_name(&entry).is_none() {
             continue;
         }
-        let limit = crate::icon::MAX_CUSTOM_ICON_BYTES as u64;
+        let limit = u64::MAX;
         icons.push((icon, read_entry(zip, &entry, limit)?));
     }
     let mut data = Data {
@@ -563,7 +563,9 @@ fn read_entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, limit: u64) -
         return Err(Error::Invalid(format!("{name} が大きすぎます")));
     }
     let mut bytes = Vec::with_capacity(entry.size() as usize);
-    entry.take(limit + 1).read_to_end(&mut bytes)?;
+    entry
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(Error::Invalid(format!("{name} が大きすぎます")));
     }

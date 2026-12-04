@@ -500,20 +500,59 @@ fn bot_patch(args: &Value) -> BotPatch {
 
 pub fn reads_image_file(name: &str, args: &Value) -> bool {
     name == "update_ai_bot"
-        && optional(args, "background").is_some_and(|b| background_image_file(b).is_some())
+        && optional(args, "background").is_some_and(|b| !background_files(b).is_empty())
 }
 
-fn background_image_file(background: &str) -> Option<PathBuf> {
-    if malakt_core::bots::Backdrop::parse(background).is_some() {
+fn image_file(text: &str) -> Option<PathBuf> {
+    use malakt_core::bots::{is_shape_word, unquote};
+    let text = unquote(text);
+    if malakt_core::icon::is_custom(text) || is_shape_word(text) {
         return None;
     }
-    let text = malakt_core::bots::BackdropStyle::split(background).0;
-    let path = text
-        .strip_prefix("image:")
-        .map_or(text, str::trim)
-        .trim_matches(['"', '\'']);
-    let path = expand_dir(path);
+    let path = expand_dir(text);
     (path.is_absolute() && path.is_file()).then_some(path)
+}
+
+fn with_image_layers(background: &str) -> String {
+    malakt_core::bots::tokens(background)
+        .into_iter()
+        .map(|token| match image_file(&token) {
+            Some(_) => format!("image:{token}"),
+            None => token,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn background_files(background: &str) -> Vec<PathBuf> {
+    use malakt_core::bots::{Backdrop, Layer, Scene};
+    let Ok(scene) = Scene::parse(&with_image_layers(background)) else {
+        return Vec::new();
+    };
+    scene
+        .layers
+        .iter()
+        .filter_map(|layer| match layer {
+            Layer::Paint(Backdrop::Image(name), _) => image_file(name),
+            Layer::Motion(_, _, tuning) => tuning.shape.as_deref().and_then(image_file),
+            Layer::Paint(..) => None,
+        })
+        .collect()
+}
+
+fn take_in_background_images(store: &mut Store, background: &str) -> Result<String, String> {
+    let text = with_image_layers(background);
+    let Ok(scene) = malakt_core::bots::Scene::parse(&text) else {
+        return Ok(text);
+    };
+    let scene = scene.map_images(|text| match image_file(text) {
+        Some(path) => {
+            let bytes = crate::picture::keep_file(&path)?;
+            store.add_custom_icon(&bytes).map_err(|e| e.to_string())
+        }
+        None => Ok(text.to_owned()),
+    })?;
+    Ok(scene.key().unwrap_or(text))
 }
 
 fn rule_patch(args: &Value) -> Result<RulePatch, String> {
@@ -2935,18 +2974,18 @@ pub fn execute(
             };
             let mut patch = bot_patch(args);
             if let Some(Some(background)) = &patch.background {
-                if let Some(image) = background_image_file(background) {
-                    let png = crate::picture::fit_file(&image)?;
-                    let name = store.add_custom_icon(&png).map_err(core)?;
-                    let style = malakt_core::bots::BackdropStyle::split(background).1;
-                    patch.background = Some(Some(format!("image:{name}{}", style.suffix())));
-                }
+                patch.background = Some(Some(take_in_background_images(store, background)?));
             }
             let bot = store.update_ai_bot(id, &patch).map_err(core)?;
             if main {
                 store.set_main_ai_bot(id).map_err(core)?;
             }
             shown_bot(store, &bot)?
+        }
+        "create_image" => {
+            let svg = required(args, "svg")?;
+            crate::picture::check_svg(svg.as_bytes())?;
+            json!({"name": store.add_custom_icon(svg.as_bytes()).map_err(core)?})
         }
         "delete_ai_bot" => {
             store.delete_ai_bot(required(args, "id")?).map_err(core)?;
@@ -3181,6 +3220,7 @@ pub fn summary(name: &str, args: &Value) -> String {
         "list_ai_bots" => "AI bot の一覧を取得".into(),
         "create_ai_bot" => format!("AI bot を追加: {}", arg("name")),
         "update_ai_bot" => "AI bot を変更".into(),
+        "create_image" => "画像を作成".into(),
         "delete_ai_bot" => "AI bot を削除".into(),
         "remember_for_bot" => format!("覚える: {}", arg("fact")),
         "forget_for_bot" => format!("覚えたことを消す: {}", arg("fact")),
@@ -4723,6 +4763,54 @@ mod tests {
     }
 
     #[test]
+    fn an_svg_the_ai_writes_and_a_large_picture_both_go_into_one_background() {
+        let mut store = Store::open_in_memory().unwrap();
+        let id = run(&mut store, "list_ai_bots", json!({}))[0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 21L3 12A5 5 0 0 1 12 6A5 5 0 0 1 21 12Z" fill="#f39"/></svg>"##;
+        let made = run(&mut store, "create_image", json!({"svg": svg}));
+        let heart = made["name"].as_str().unwrap().to_owned();
+        assert!(malakt_core::icon::is_custom(&heart), "{made}");
+        assert_eq!(
+            store.custom_icon(&heart).unwrap().as_deref(),
+            Some(svg.as_bytes())
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q7xk2mvp k3wz.png");
+        image::RgbaImage::from_pixel(1200, 700, image::Rgba([40, 90, 200, 255]))
+            .save(&path)
+            .unwrap();
+        let set = run(
+            &mut store,
+            "update_ai_bot",
+            json!({"id": id, "background": format!(
+                "image:\"{}\",veil=0 sparkle:count=500,shape={heart},size=4-30 fall:shape=heart,count=80 vivid",
+                path.display()
+            )}),
+        );
+        let background = set["background"].as_str().unwrap().to_owned();
+        let scene = malakt_core::bots::Scene::parse(&background).unwrap();
+        let photo = match &scene.layers[0] {
+            malakt_core::bots::Layer::Paint(malakt_core::bots::Backdrop::Image(name), _) => {
+                name.clone()
+            }
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            background,
+            format!(
+                "image:{photo},veil=0 vivid sparkle:count=500,size=4-30,shape={heart} fall:count=80,shape=heart"
+            )
+        );
+        assert_eq!(
+            store.custom_icon(&photo).unwrap(),
+            Some(std::fs::read(&path).unwrap())
+        );
+    }
+
+    #[test]
     fn an_image_file_becomes_the_bot_background_and_its_name_can_be_reused() {
         let mut store = Store::open_in_memory().unwrap();
         let id = run(&mut store, "list_ai_bots", json!({}))[0]["id"]
@@ -4746,6 +4834,10 @@ mod tests {
         let name = background.strip_prefix("image:").unwrap();
         assert!(malakt_core::icon::is_custom(name), "{background}");
         assert_eq!(store.custom_icons().unwrap(), [name.to_owned()]);
+        assert_eq!(
+            store.custom_icon(name).unwrap(),
+            Some(std::fs::read(&path).unwrap())
+        );
         run(
             &mut store,
             "update_ai_bot",
@@ -4764,7 +4856,7 @@ mod tests {
         );
         assert_eq!(
             moving["background"],
-            format!("{background} vivid sparkle spin")
+            format!("{background} vivid spin sparkle")
         );
         run(
             &mut store,
@@ -4788,7 +4880,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            error.contains("が見つかりません。画像ファイルの絶対パスを書いてください"),
+            error.contains("が見つかりません。画像ファイルの絶対パスか"),
             "{error}"
         );
         let error = execute(
@@ -4798,10 +4890,7 @@ mod tests {
             &json!({"id": id, "background": "q7xk2mvp"}),
         )
         .unwrap_err();
-        assert!(
-            error.contains("色・グラデーション・線・画像のどれかにしてください"),
-            "{error}"
-        );
+        assert!(error.contains("は背景の書き方にありません"), "{error}");
         assert_eq!(
             store.ai_bot(&id).unwrap().background.as_deref(),
             Some(background.as_str())

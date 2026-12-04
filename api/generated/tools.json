@@ -1377,6 +1377,25 @@
       "writes": true
     },
     {
+      "name": "create_image",
+      "group": "data",
+      "description": "SVG を書いて画像を作り、アプリに取り込む。返る name は update_ai_bot の background の image: と shape=、set_bot_icon と set_workspace_icon の icon に使える。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "svg": {
+            "type": "string",
+            "description": "SVG の中身。<svg で始まる。大きさや複雑さに上限はない"
+          }
+        },
+        "required": [
+          "svg"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
       "name": "update_ai_bot",
       "group": "data",
       "description": "AI bot を変える。渡した項目だけが変わる。アイコンと色は set_bot_icon で変える。",
@@ -1400,7 +1419,7 @@
           },
           "background": {
             "type": "string",
-            "description": "会話の画面の背景。tint は色を薄く敷く、fade は上から下へのグラデーション、lines は斜めの線、image:画像 は画像。画像には、PNG・JPEG・SVG の画像ファイルの絶対パスか、list_ai_bots の icon と background にある custom- で始まる名前を書く。パスの先頭の ~ はホーム。ユーザーが添えた画像は、そのファイルのパスを書く。ファイルはアプリに取り込まれ、background は取り込んだ画像の名前になる。tint:#rrggbb、fade:#rrggbb,#rrggbb,#rrggbb、lines:#rrggbb,#rrggbb で色を決められる。色はカンマで区切っていくつでも並べられ、#rgb の 3 桁でもよい。tint と fade は並べた色を上から順につなぎ、lines は最初の色が線、残りが地の色になる。色を書かないと bot の色になる。アイコンや色に合う色を選ぶ。色はアプリがテーマの背景に薄く混ぜて敷くので、ライトでもダークでも文字が読める。後ろに空白で区切って vivid を足すと、色が濃くなり画像がはっきり出る。さらに sparkle（星がきらめく）・float（丸がふわふわ動く）・spin（光の筋が回る）を足すと背景が動き、いくつでも重ねられる。fade:#ff4fa3,#ffd23f vivid sparkle spin の形で書く。色や画像を書かずに sparkle float のように動きだけを書くと、色を敷かずに動きだけになる。空文字で背景なし"
+            "description": "会話の画面の背景。層を空白で区切って好きなだけ並べ、書いた順に下から重ねる。同じ種類も何度でも重ねられる。塗りの層は tint（色を敷く）・fade（グラデーション）・lines（斜めの線）・image:画像。動きの層は sparkle（形がきらめく）・float（形がふわふわ漂う）・spin（形が回る）・fall（形が流れ落ちる）。層の後ろに : を付け、色と項目をカンマで区切って並べる。色は #rrggbb か #rgb でいくつでも書け、塗りは上から順につなぎ、lines は最初が線で残りが地、動きは形ごとに順に使う。色を書かないと bot の色になる。項目は 名前=値 で書く。alpha は濃さで 0〜1、1 で色そのまま。tint は alpha。fade は alpha と angle（向きの角度、0 で下から上、90 で左から右、180 で上から下）。lines は alpha・width（線の太さ px）・gap（線の間 px）。image は alpha・veil（上に重ねるテーマの色の濃さ 0〜1、0 で画像そのまま）・fit（cover・contain・fill・none）。動きは alpha・count（数）・size（大きさ px、8-40 のように幅でも書ける）・speed（速さの倍率）・angle（向きの角度、fall と float は進む向き、sparkle と spin は形の傾き）・shape（形）・seed（並びを変える整数）。shape は star・dot・rays、find_icons で見つかるアイコンの名前、SVG の画像ファイルの絶対パス、create_image で作った画像の名前のどれか。画像には PNG・JPEG・SVG・WebP・GIF の画像ファイルの絶対パスか、create_image で作った画像や list_ai_bots の icon と background にある custom- で始まる名前を書く。パスの先頭の ~ はホーム、空白を含むパスは \"\" で囲む。ユーザーが添えた画像はそのファイルのパスを書く。ファイルは元の大きさのままアプリに取り込まれ、background は取り込んだ画像の名前になる。欲しい画像がなければ、SVG を書いて create_image で作る。vivid を足すと、alpha を書いていない層がまとめて濃くなる。数や濃さに上限はない。fade:#ff4fa3,#ffd23f,angle=135 image:custom-0123456789abcdef01234567,veil=0.2 sparkle:#ffffff,#ffd23f,count=300,size=4-18,speed=1.5 fall:#ffb3d9,shape=heart,count=60,angle=160 vivid の形で書く。動きだけを書くと、色を敷かずに動きだけになる。空文字で背景なし"
           },
           "main": {
             "type": "boolean",

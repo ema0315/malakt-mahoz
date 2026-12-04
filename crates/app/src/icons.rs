@@ -423,25 +423,44 @@ pub fn shrink(bytes: &[u8]) -> Result<Vec<u8>, String> {
     shrink_to(bytes, CUSTOM_ICON_PX)
 }
 
+pub const CUSTOM_IMAGE_PX: u32 = 256;
+
 pub fn custom_image(name: &str, cx: &App) -> Option<Arc<RenderImage>> {
-    static LOADED: OnceLock<Mutex<HashMap<String, Arc<RenderImage>>>> = OnceLock::new();
+    custom_picture(name, CUSTOM_IMAGE_PX, cx)
+}
+
+pub fn pixels_of(bytes: &[u8], px: u32) -> Option<image::RgbaImage> {
+    if malakt_core::icon::is_svg(bytes) {
+        let png = shrink_to(bytes, px).ok()?;
+        return image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+            .ok()
+            .map(|picture| picture.into_rgba8());
+    }
+    image::load_from_memory(bytes)
+        .ok()
+        .map(|picture| picture.into_rgba8())
+}
+
+type Pictures = Mutex<HashMap<(String, u32), Arc<RenderImage>>>;
+
+pub fn custom_picture(name: &str, px: u32, cx: &App) -> Option<Arc<RenderImage>> {
+    static LOADED: OnceLock<Pictures> = OnceLock::new();
     let loaded = LOADED.get_or_init(Default::default);
-    if let Some(image) = loaded.lock().ok()?.get(name) {
+    let key = (name.to_owned(), px);
+    if let Some(image) = loaded.lock().ok()?.get(&key) {
         return Some(image.clone());
     }
-    let png = crate::db::shared(cx)
+    let bytes = crate::db::shared(cx)
         .read(cx)
         .store
         .custom_icon(name)
         .ok()??;
-    let mut pixels = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
-        .ok()?
-        .into_rgba8();
+    let mut pixels = pixels_of(&bytes, px)?;
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);
     }
     let image = Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]));
-    loaded.lock().ok()?.insert(name.to_owned(), image.clone());
+    loaded.lock().ok()?.insert(key, image.clone());
     Some(image)
 }
 

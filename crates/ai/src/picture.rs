@@ -40,6 +40,37 @@ pub fn fit_file(path: &Path) -> Result<Vec<u8>, String> {
     ))
 }
 
+pub fn check_svg(bytes: &[u8]) -> Result<(), String> {
+    resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default())
+        .map(|_| ())
+        .map_err(|error| format!("SVG を読めませんでした。{error}"))
+}
+
+pub fn keep(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if malakt_core::icon::is_svg(bytes) {
+        check_svg(bytes)?;
+        return Ok(bytes.to_vec());
+    }
+    let format = image::guess_format(bytes).map_err(|error| error.to_string())?;
+    if matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg) {
+        return Ok(bytes.to_vec());
+    }
+    let decoded =
+        image::load_from_memory_with_format(bytes, format).map_err(|error| error.to_string())?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(decoded.into_rgba8())
+        .write_to(&mut png, image::ImageFormat::Png)
+        .map_err(|error| error.to_string())?;
+    Ok(png.into_inner())
+}
+
+pub fn keep_file(path: &Path) -> Result<Vec<u8>, String> {
+    let name = file_name(path);
+    let bytes =
+        std::fs::read(path).map_err(|error| format!("画像 {name} を読めませんでした。{error}"))?;
+    keep(&bytes).map_err(|error| format!("画像 {name} を開けませんでした。{error}"))
+}
+
 pub fn shrink_to(bytes: &[u8], px: u32) -> Result<Vec<u8>, String> {
     let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let is_svg = text

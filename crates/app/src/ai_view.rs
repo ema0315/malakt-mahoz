@@ -5387,7 +5387,7 @@ impl AiPane {
             .into_any_element()
     }
 
-    fn render_chat(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_chat(&self, viewport: Size<Pixels>, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let mut looks = self
             .face_edit
@@ -5823,8 +5823,15 @@ impl AiPane {
         let backdrop = (!self.settings_open && self.side.is_none())
             .then(|| self.session.read(cx).current_bot(cx).ok())
             .flatten()
-            .and_then(|bot| crate::backdrop::layer(&bot, cx))
-            .map(|layer| layer.id("ai-backdrop").test_support());
+            .and_then(|bot| crate::backdrop::layer(&bot, viewport, cx))
+            .map(|layer| {
+                div()
+                    .id("ai-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .child(layer)
+                    .test_support()
+            });
         let body = col()
             .relative()
             .flex_1()
@@ -7725,7 +7732,9 @@ impl AiPane {
                     .min_h_0()
                     .when(side_by_side, |d| d.flex_row())
                     .when(!side_by_side, |d| d.flex_col())
-                    .when(!wide, |d| d.child(self.render_chat(cx)))
+                    .when(!wide, |d| {
+                        d.child(self.render_chat(window.viewport_size(), cx))
+                    })
                     .when(shell_docked, |d| {
                         d.child(
                             div()
@@ -7762,7 +7771,9 @@ impl AiPane {
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
-                            .when(!wide, |d| d.child(self.render_chat(cx)))
+                            .when(!wide, |d| {
+                                d.child(self.render_chat(window.viewport_size(), cx))
+                            })
                             .when(shell_docked, |d| {
                                 d.child(
                                     div()
@@ -7798,7 +7809,7 @@ impl AiPane {
                 self.chats_fit = false;
                 base.size_full()
                     .flex_col()
-                    .child(self.render_chat(cx))
+                    .child(self.render_chat(window.viewport_size(), cx))
                     .when(shell_docked, |d| {
                         d.child(
                             div()
@@ -7919,7 +7930,9 @@ impl AiPane {
                             .size_0(),
                         )
                     })
-                    .when(!wide, |d| d.child(self.render_chat(cx)))
+                    .when(!wide, |d| {
+                        d.child(self.render_chat(window.viewport_size(), cx))
+                    })
                     .when(shell_docked, |d| {
                         d.child(
                             div()

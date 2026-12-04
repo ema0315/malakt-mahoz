@@ -242,10 +242,8 @@ pub fn tile_color(color: Option<&str>) -> Hsla {
 pub fn base_image(look: &AppLook, store: &Store, size: u32) -> Option<image::RgbaImage> {
     let icon = look.icon.as_deref()?;
     if malakt_core::icon::is_custom(icon) {
-        let png = store.custom_icon(icon).ok()??;
-        let picture = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
-            .ok()?
-            .into_rgba8();
+        let bytes = store.custom_icon(icon).ok()??;
+        let picture = crate::icons::pixels_of(&bytes, size)?;
         return Some(fit_picture(&picture, size));
     }
     glyph_tile(&glyph_svg(icon)?, tile_rgb(look.color.as_deref()), size)
