@@ -504,10 +504,10 @@ pub fn reads_image_file(name: &str, args: &Value) -> bool {
 }
 
 fn background_image_file(background: &str) -> Option<PathBuf> {
-    let text = background.trim();
-    if malakt_core::bots::Backdrop::parse(text).is_some() {
+    if malakt_core::bots::Backdrop::parse(background).is_some() {
         return None;
     }
+    let text = malakt_core::bots::BackdropStyle::split(background).0;
     let path = text
         .strip_prefix("image:")
         .map_or(text, str::trim)
@@ -2938,7 +2938,8 @@ pub fn execute(
                 if let Some(image) = background_image_file(background) {
                     let png = crate::picture::fit_file(&image)?;
                     let name = store.add_custom_icon(&png).map_err(core)?;
-                    patch.background = Some(Some(format!("image:{name}")));
+                    let style = malakt_core::bots::BackdropStyle::split(background).1;
+                    patch.background = Some(Some(format!("image:{name}{}", style.suffix())));
                 }
             }
             let bot = store.update_ai_bot(id, &patch).map_err(core)?;
@@ -4756,6 +4757,12 @@ mod tests {
             json!({"id": id, "background": path}),
         );
         assert_eq!(bare["background"], background.as_str());
+        let moving = run(
+            &mut store,
+            "update_ai_bot",
+            json!({"id": id, "background": format!("image:{path} sparkle vivid")}),
+        );
+        assert_eq!(moving["background"], format!("{background} vivid sparkle"));
         run(
             &mut store,
             "update_ai_bot",
