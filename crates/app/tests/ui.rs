@@ -885,7 +885,7 @@ fn ai_view_tools_run_in_the_last_used_window_of_another_process(
     pump(a, b);
     let args = serde_json::json!({});
     let answer = a
-        .update(|cx| ai_tools::run_view_tool_elsewhere("get_screen", &args, cx))
+        .update(|cx| ai_tools::run_view_tool_elsewhere("get_screen", &args, None, cx))
         .expect("かしその当時は何と");
     pump(a, b);
     let screen = answer
@@ -896,7 +896,7 @@ fn ai_view_tools_run_in_the_last_used_window_of_another_process(
     assert_eq!(screen["shown"], "all", "ニャー泣いていた事だ");
     a.update(|cx| ai_tools::register(main, main_view.downgrade(), cx));
     assert!(a
-        .update(|cx| ai_tools::run_view_tool_elsewhere("get_screen", &args, cx))
+        .update(|cx| ai_tools::run_view_tool_elsewhere("get_screen", &args, None, cx))
         .is_none());
 }
 

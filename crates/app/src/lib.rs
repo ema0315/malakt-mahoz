@@ -790,6 +790,29 @@ pub(crate) fn recent_task_window(cx: &App) -> Option<AnyWindowHandle> {
 
 const SHOW_SHELL_PANE: &str = "ai.show_shell_pane";
 
+type AskingPane = (EntityId, Option<Entity<MainView>>);
+
+pub(crate) fn show_shell_home(
+    of: Option<String>,
+    asking: Option<(AskingPane, &mut Window)>,
+    cx: &mut App,
+) -> bool {
+    let shared = ai::shared(cx);
+    let place = shared.read(cx).shell_place;
+    let shown = match place {
+        ai::ShellPlace::Window(handle) => ipc::window_op(handle, ipc::WinOp::Activate, cx),
+        ai::ShellPlace::Pane(pane) => match asking {
+            Some((asking, window)) => show_shell_pane_from(pane, asking, window, cx),
+            None => show_shell_pane(pane, cx),
+        },
+        ai::ShellPlace::Closed | ai::ShellPlace::Docked => false,
+    };
+    if shown && of.is_some() {
+        shared.update(cx, |s, cx| s.put_shell(place, of, cx));
+    }
+    shown
+}
+
 pub(crate) fn show_shell_pane_from(
     pane: ipc::ViewRef,
     asking: (EntityId, Option<Entity<MainView>>),

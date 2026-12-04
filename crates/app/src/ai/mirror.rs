@@ -235,8 +235,9 @@ pub enum Cmd {
     SetError {
         error: Option<SharedString>,
     },
-    SetShellPlace {
+    PutShell {
         place: ShellPlace,
+        of: Option<String>,
     },
     SetChatWindow {
         window: Option<ipc::WinRef>,
@@ -403,6 +404,7 @@ macro_rules! plain_fields {
             auto_run,
             chat_window,
             shell_place,
+            shell_of,
             conversation,
             error,
             watch,
@@ -506,6 +508,10 @@ impl Session {
 
     pub fn is_mirror(&self) -> bool {
         self.remote.is_some()
+    }
+
+    pub fn shell_key(&self) -> Option<String> {
+        self.mirror_key().map(str::to_owned)
     }
 
     pub(crate) fn mirror_key(&self) -> Option<&str> {
@@ -974,7 +980,7 @@ impl ipc::Shared for Session {
             Cmd::WaitingBack { ix } => self.waiting_back(ix, cx),
             Cmd::WaitingToParallel { ix } => self.waiting_to_parallel(ix, cx),
             Cmd::SetError { error } => self.set_error(error, cx),
-            Cmd::SetShellPlace { place } => self.set_shell_place(place, cx),
+            Cmd::PutShell { place, of } => self.put_shell(place, of, cx),
             Cmd::SetChatWindow { window } => self.set_chat_window(window, cx),
             Cmd::SetThreads { window, show, open } => self.set_threads(window, show, open, cx),
             Cmd::SetThreadsWindow { window } => self.set_threads_window(window, cx),
@@ -1073,6 +1079,16 @@ fn send_new_shell(key: &str, session: &Entity<Session>, cx: &mut App) {
     }
 }
 
+pub(crate) fn shown_shell_key(session: &WeakEntity<Session>, cx: &App) -> Option<String> {
+    let key = session.upgrade()?.read(cx).shell_key()?;
+    shared(cx)
+        .read(cx)
+        .guests
+        .iter()
+        .any(|guest| guest.views > 0 && guest.session.read(cx).shell_key().as_ref() == Some(&key))
+        .then_some(key)
+}
+
 pub(crate) fn forget_child_windows(session: &Entity<Session>, cx: &mut App) {
     let session = session.downgrade();
     ipc::on_child_gone(
@@ -1086,10 +1102,11 @@ pub(crate) fn forget_child_windows(session: &Entity<Session>, cx: &mut App) {
                 }
                 match s.shell_place {
                     ShellPlace::Window(w) if w.proc == proc => {
-                        s.set_shell_place(ShellPlace::Docked, cx)
+                        let of = s.shell_of.clone();
+                        s.put_shell(ShellPlace::Docked, of, cx)
                     }
                     ShellPlace::Pane(v) if v.proc == proc => {
-                        s.set_shell_place(ShellPlace::Closed, cx)
+                        s.put_shell(ShellPlace::Closed, None, cx)
                     }
                     _ => {}
                 }
@@ -1197,13 +1214,56 @@ impl Session {
         cx.notify();
     }
 
-    pub fn set_shell_place(&mut self, place: ShellPlace, cx: &mut Context<Self>) {
-        if self.shell_place == place {
+    pub fn put_shell(&mut self, place: ShellPlace, of: Option<String>, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || Cmd::PutShell {
+            place,
+            of: of.clone(),
+        }) {
             return;
         }
-        if self.ask_owner(cx, || Cmd::SetShellPlace { place }) {
-            return;
+        let workers: Vec<Entity<Session>> = self
+            .guests
+            .iter()
+            .map(|guest| guest.session.clone())
+            .chain(self.parallel.iter().map(|p| p.session.clone()))
+            .collect();
+        let owner = of.and_then(|key| {
+            workers
+                .iter()
+                .find(|worker| worker.read(cx).share_keys.contains(&key))
+                .cloned()
+        });
+        let of = owner
+            .as_ref()
+            .and_then(|owner| owner.read(cx).share_keys.first().cloned());
+        let docked = match (place, &owner) {
+            (ShellPlace::Docked, Some(owner)) => Some(owner.clone()),
+            _ => None,
+        };
+        for worker in workers {
+            let at = if docked.as_ref() == Some(&worker) {
+                ShellPlace::Docked
+            } else {
+                ShellPlace::Closed
+            };
+            worker.update(cx, |w, cx| w.place_shell(at, cx));
         }
+        let of = of.filter(|_| place != ShellPlace::Closed);
+        if self.shell_of != of {
+            self.shell_of = of;
+            cx.notify();
+        }
+        self.place_shell(
+            if docked.is_some() {
+                ShellPlace::Closed
+            } else {
+                place
+            },
+            cx,
+        );
+    }
+
+    fn place_shell(&mut self, place: ShellPlace, cx: &mut Context<Self>) {
         if self.shell_place != place {
             self.shell_place = place;
             cx.notify();

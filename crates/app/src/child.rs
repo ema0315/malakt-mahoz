@@ -179,7 +179,8 @@ pub fn open_here(open: &Open, cx: &mut App) -> Result<()> {
             let handle = crate::open_ai_window(PaneMode::ShellWindow, cx)?;
             let at = ipc::win_ref(handle, cx);
             crate::ai::shared(cx).update(cx, |s, cx| {
-                s.set_shell_place(crate::ai::ShellPlace::Window(at), cx)
+                let of = s.shell_of.clone();
+                s.put_shell(crate::ai::ShellPlace::Window(at), of, cx)
             });
             handle.update(cx, |_, window, _| window.activate_window())?;
         }

@@ -1846,6 +1846,7 @@ pub struct Session {
     pub auto_run: bool,
     pub chat_window: Option<crate::ipc::WinRef>,
     pub shell_place: ShellPlace,
+    pub shell_of: Option<String>,
     conversation: String,
     task: Option<Task<()>>,
     pub error: Option<SharedString>,
@@ -2115,6 +2116,21 @@ pub fn init(config: AiConfig, cx: &mut App) {
 
 pub fn shared(cx: &App) -> Entity<Session> {
     cx.global::<SharedSession>().0.clone()
+}
+
+pub fn shell_owner(cx: &App) -> Entity<Session> {
+    let shared = shared(cx);
+    let s = shared.read(cx);
+    let Some(key) = s.shell_of.as_deref() else {
+        return shared;
+    };
+    s.guests
+        .iter()
+        .map(|guest| &guest.session)
+        .chain(s.parallel.iter().map(|p| &p.session))
+        .find(|worker| worker.read(cx).shell_key().as_deref() == Some(key))
+        .cloned()
+        .unwrap_or(shared)
 }
 
 pub fn kill_all(cx: &mut App) {
@@ -2571,6 +2587,7 @@ impl Session {
             } else {
                 ShellPlace::Closed
             },
+            shell_of: None,
             conversation: malakt_core::new_id(),
             task: None,
             error,
@@ -11827,15 +11844,17 @@ impl Session {
             };
         }
         if crate::ai_tools::is_view_tool(name) {
-            let elsewhere =
-                cx.update(|cx| crate::ai_tools::run_view_tool_elsewhere(name, &call.args, cx));
+            let of = cx.update(|cx| mirror::shown_shell_key(&this.session, cx));
+            let elsewhere = cx.update(|cx| {
+                crate::ai_tools::run_view_tool_elsewhere(name, &call.args, of.as_deref(), cx)
+            });
             if let Some(answer) = elsewhere {
                 return match answer.recv().await {
                     Ok(result) => Ok(result.map_err(ToolError::Failed)),
                     Err(_) => failed("画面のツールが終わる前に、ウィンドウが閉じられました".into()),
                 };
             }
-            let result = cx.update(|cx| crate::ai_tools::run_view_tool(name, &call.args, cx));
+            let result = cx.update(|cx| crate::ai_tools::run_view_tool(name, &call.args, of, cx));
             return Ok(result.map_err(ToolError::Failed));
         }
         if crate::ai_tools::is_session_tool(name) {

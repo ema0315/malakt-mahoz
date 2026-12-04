@@ -1658,7 +1658,7 @@ fn the_ai_closes_the_bots_and_shell_windows(cx: &mut TestAppContext) {
         );
         session.update(cx, |s, cx| {
             s.set_chat_window(Some(bots), cx);
-            s.set_shell_place(ai::ShellPlace::Window(shell), cx);
+            s.put_shell(ai::ShellPlace::Window(shell), None, cx);
         })
     });
     cx.run_until_parked();
