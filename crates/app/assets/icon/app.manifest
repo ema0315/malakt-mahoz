@@ -1,5 +1,4 @@
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-    <msix xmlns="urn:schemas-microsoft-com:msix.v1" publisher="CN=ema0315, OID.2.25.311729368913984317654407730594956997722=1" packageName="ema0315.MalaktMahoz" applicationId="App" />
     <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
         <security>
             <requestedPrivileges>
