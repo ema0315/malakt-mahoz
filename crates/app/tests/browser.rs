@@ -4783,6 +4783,42 @@ fn a_page_in_another_process_window_works_like_the_main_one(
     assert_eq!(*mine.url.borrow(), "https://q7zt3wkp.example/a");
 }
 
+#[gpui_kit::test]
+fn a_tab_a_page_in_another_process_window_opens_stays_in_that_window(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let main = start(a, Store::open_in_memory().unwrap());
+    let (main_window, main_view) = open(a);
+    let (child, window, _view) = start_child(a, b);
+    let tab = page_in_child(a, b, window, "q7zt3wkp.example/a");
+    let _pane = open_chat(a, main_window, &main_view);
+    ui(a, main_window, |window, _| {
+        assert!(window.find("browser-here").visible());
+    });
+    let opened = child.opened_by(tab, "https://k2vd8qmz.example/sign", false);
+    b.run_until_parked();
+    a.run_until_parked();
+    ui(a, main_window, |_, _| {});
+    for _ in 0..3 {
+        pump(a, b);
+        ui(a, main_window, |_, _| {});
+        ui_in(a, b, window, |_, _| {});
+    }
+    let new = terms(a, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    assert_ne!(new, tab);
+    assert_eq!(terms(b, |t| t.active_page().map(|p| p.id)), Some(new));
+    assert!(main.made.borrow().is_empty(), "持ち主が部品を作った");
+    assert_eq!(b.update(|_| browser::waiting_opened()), 0);
+    assert!(opened.visible.get(), "子のウィンドウにページが出ない");
+    ui(a, main_window, |window, _| {
+        assert!(window.find("browser-here").visible());
+    });
+    ui_in(a, b, window, |window, _| {
+        assert!(window.try_find("browser-here").is_none());
+    });
+}
+
 fn attach_child(a: &mut TestAppContext, b: &mut TestAppContext) -> World {
     let ((to_child, parent_in), (to_parent, child_in)) = malakt_mahoz::ipc::wire::pair();
     let me = a.update(|cx| malakt_mahoz::ipc::add_child(to_child, parent_in, cx));

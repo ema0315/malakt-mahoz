@@ -2170,15 +2170,23 @@ impl Terms {
             Opens::Window => {
                 cx.defer(move |cx| crate::browser_popup::open(&url, from_window, Some(token), cx));
             }
-            Opens::Tab => self.open_opened_tab(&url, token, cx),
+            Opens::Tab => self.open_opened_tab(&url, token, child, cx),
         }
     }
 
-    fn open_opened_tab(&mut self, url: &str, token: u64, cx: &mut Context<Self>) {
+    fn open_opened_tab(
+        &mut self,
+        url: &str,
+        token: u64,
+        child: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
         let id = self.next;
         self.next += 1;
         let mut page = Page::new(id, normalize(url));
         page.opened = Some(token);
+        page.host = child;
+        page.host_shown = child.is_some();
         self.pages.push(page);
         self.active = Some(id);
         self.focus_wanted = false;
