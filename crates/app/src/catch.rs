@@ -44,8 +44,7 @@ impl Os {
                     .and_then(|e| e.canonicalize())
                     .map_err(|e| Failure::Os(format!("プログラムの場所を読めません: {e}")))?;
                 let folder = crate::profiles::base_dir().join("catch");
-                malakt_catch::register(&exe, &folder, LOGO)?;
-                Err(Failure::NeedsRestart)
+                malakt_catch::register(&exe, &folder, LOGO)
             }),
             access: Arc::new(malakt_catch::request_access),
         }
@@ -59,7 +58,6 @@ pub enum State {
     Listening,
     Working,
     NeedsPackage,
-    NeedsRestart,
     NeedsAccess,
     Denied,
     Unsupported,
@@ -71,7 +69,6 @@ impl State {
         match failure {
             Failure::Unsupported => State::Unsupported,
             Failure::NeedsPackage => State::NeedsPackage,
-            Failure::NeedsRestart => State::NeedsRestart,
             Failure::NeedsAccess => State::NeedsAccess,
             Failure::Denied => State::Denied,
             Failure::Os(text) => State::Failed(Failure::Os(text).to_string()),
@@ -83,7 +80,6 @@ impl State {
             State::Listening => Some("受け取り中"),
             State::Working => Some("処理中"),
             State::NeedsPackage => Some("未登録"),
-            State::NeedsRestart => Some("再起動待ち"),
             State::NeedsAccess => Some("未許可"),
             State::Denied => Some("拒否"),
             State::Off | State::Unsupported | State::Failed(_) => None,
@@ -93,7 +89,6 @@ impl State {
     pub fn action(&self) -> Option<(&'static str, Cmd)> {
         match self {
             State::NeedsPackage => Some(("登録", Cmd::Register)),
-            State::NeedsRestart => Some(("開き直す", Cmd::Restart)),
             State::NeedsAccess => Some(("許可", Cmd::Access)),
             State::Denied => Some(("Windows の設定", Cmd::OpenSettings)),
             _ => None,
@@ -104,7 +99,6 @@ impl State {
         match self {
             State::Failed(text) => Some(text.clone()),
             State::NeedsPackage => Some(Failure::NeedsPackage.to_string()),
-            State::NeedsRestart => Some(Failure::NeedsRestart.to_string()),
             State::NeedsAccess => Some(Failure::NeedsAccess.to_string()),
             State::Denied => Some(Failure::Denied.to_string()),
             _ => None,
@@ -126,7 +120,6 @@ pub enum Cmd {
     SetBrowser { on: bool },
     Register,
     Access,
-    Restart,
     OpenSettings,
     Heard { caught: Caught },
 }
@@ -287,10 +280,6 @@ impl Catcher {
             Cmd::SetBrowser { on } => self.set_browser(on, cx),
             Cmd::Register => self.register(cx),
             Cmd::Access => self.access(cx),
-            Cmd::Restart => {
-                crate::session::quitting(cx);
-                cx.restart();
-            }
             Cmd::OpenSettings => cx.open_url("ms-settings:privacy-notifications"),
             Cmd::Heard { caught } => self.heard(caught, cx),
         }
@@ -348,42 +337,64 @@ impl Catcher {
     fn start(&mut self, cx: &mut Context<Self>) {
         self.gen += 1;
         self.listener = None;
+        self.state = State::Working;
         let gen = self.gen;
-        let (tx, rx) = async_channel::unbounded::<Heard>();
+        let (tx, rx) = async_channel::unbounded::<Result<Heard, Failure>>();
         let sink: Sink = Box::new(move |heard| {
             if tx.try_send(heard).is_err() {
                 eprintln!("受け取った通知を渡せませんでした: アプリが閉じています");
             }
         });
         let start = cx.global::<Os>().start.clone();
-        match start(sink) {
-            Ok(listener) => {
-                self.listener = Some(listener);
-                self.state = State::Listening;
-                cx.spawn(async move |this, cx| {
-                    while let Ok(heard) = rx.recv().await {
-                        let alive = this.update(cx, |c, cx| {
-                            if c.gen == gen {
-                                c.heard(
-                                    Caught {
-                                        source: Source::Os,
-                                        app: heard.app,
-                                        title: heard.title,
-                                        body: heard.body,
-                                    },
-                                    cx,
-                                );
-                            }
-                        });
-                        if alive.is_err() {
-                            break;
+        let task = cx.background_executor().spawn(async move { start(sink) });
+        cx.spawn(async move |this, cx| {
+            let started = task.await;
+            let current = this.update(cx, |c, cx| {
+                if c.gen != gen {
+                    return false;
+                }
+                match started {
+                    Ok(listener) => {
+                        c.listener = Some(listener);
+                        c.state = State::Listening;
+                    }
+                    Err(failure) => c.state = State::of(failure),
+                }
+                cx.notify();
+                c.listener.is_some()
+            });
+            if !matches!(current, Ok(true)) {
+                return;
+            }
+            while let Ok(heard) = rx.recv().await {
+                let current = this.update(cx, |c, cx| {
+                    if c.gen != gen {
+                        return false;
+                    }
+                    match heard {
+                        Ok(heard) => c.heard(
+                            Caught {
+                                source: Source::Os,
+                                app: heard.app,
+                                title: heard.title,
+                                body: heard.body,
+                            },
+                            cx,
+                        ),
+                        Err(failure) => {
+                            c.listener = None;
+                            c.state = State::of(failure);
+                            cx.notify();
                         }
                     }
-                })
-                .detach();
+                    true
+                });
+                if !matches!(current, Ok(true)) {
+                    break;
+                }
             }
-            Err(failure) => self.state = State::of(failure),
-        }
+        })
+        .detach();
         cx.notify();
     }
 

@@ -15855,11 +15855,16 @@ impl FakeOs {
 
     fn send(&self, app: &str, title: &str, body: &str) {
         let sink = self.sink.lock().unwrap();
-        (sink.as_ref().unwrap())(malakt_catch::Heard {
+        (sink.as_ref().unwrap())(Ok(malakt_catch::Heard {
             app: app.into(),
             title: title.into(),
             body: body.into(),
-        });
+        }));
+    }
+
+    fn lose(&self, failure: malakt_catch::Failure) {
+        let sink = self.sink.lock().unwrap();
+        (sink.as_ref().unwrap())(Err(failure));
     }
 }
 
@@ -15952,6 +15957,8 @@ fn os_notifications_start_again_after_the_app_opens_again(cx: &mut TestAppContex
     let os = fake.os();
     cx.update(|cx| cx.set_global(os));
     start_with(cx, store);
+    assert_eq!(catch_state(cx), malakt_mahoz::catch::State::Working);
+    cx.run_until_parked();
     assert_eq!(catch_state(cx), malakt_mahoz::catch::State::Listening);
     assert_eq!(*fake.started.lock().unwrap(), 1);
     let catcher = catcher(cx);
@@ -15959,7 +15966,7 @@ fn os_notifications_start_again_after_the_app_opens_again(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn an_unregistered_app_is_registered_and_asks_to_open_again(cx: &mut TestAppContext) {
+fn an_unregistered_app_is_registered_and_then_listened_to(cx: &mut TestAppContext) {
     use malakt_catch::Failure;
     use malakt_mahoz::catch::{Cmd, State};
     let (_world, fake) = start_catching(cx);
@@ -15974,12 +15981,38 @@ fn an_unregistered_app_is_registered_and_asks_to_open_again(cx: &mut TestAppCont
         "ほかのアプリの通知を読むには、アプリを Windows に登録する必要があります"
     );
 
-    *fake.register.lock().unwrap() = Some(Failure::NeedsRestart);
+    *fake.register.lock().unwrap() = Some(Failure::Os("q7xk2mvp".into()));
     catch_act(cx, Cmd::Register);
     let state = catch_state(cx);
-    assert_eq!(state, State::NeedsRestart);
-    assert_eq!(state.action(), Some(("開き直す", Cmd::Restart)));
+    assert_eq!(
+        state,
+        State::Failed("OS の通知を読めませんでした: q7xk2mvp".into())
+    );
     assert_eq!(*fake.started.lock().unwrap(), 0);
+
+    catch_act(cx, Cmd::Register);
+    assert_eq!(catch_state(cx), State::Listening);
+    assert_eq!(*fake.started.lock().unwrap(), 1);
+}
+
+#[gpui_kit::test]
+fn a_listener_that_stops_is_shown_as_an_error(cx: &mut TestAppContext) {
+    use malakt_mahoz::catch::{Cmd, State};
+    let (_world, fake) = start_catching(cx);
+    catch_act(cx, Cmd::SetOs { on: true });
+    assert_eq!(catch_state(cx), State::Listening);
+    fake.lose(malakt_catch::Failure::Os("q7xk2mvp".into()));
+    cx.run_until_parked();
+    let state = catch_state(cx);
+    assert_eq!(
+        state,
+        State::Failed("OS の通知を読めませんでした: q7xk2mvp".into())
+    );
+    assert_eq!(
+        state.error().unwrap(),
+        "OS の通知を読めませんでした: q7xk2mvp"
+    );
+    assert_eq!(*fake.stopped.lock().unwrap(), 1);
 }
 
 #[gpui_kit::test]

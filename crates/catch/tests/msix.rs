@@ -17,7 +17,7 @@ fn entries(bytes: &[u8]) -> Vec<(String, Vec<u8>, u64)> {
 
 #[test]
 fn the_package_holds_the_manifest_the_logo_the_block_map_and_the_types_in_order() {
-    let bytes = msix::package("q7xk2mvp.exe", "r4tn", b"w8dz").unwrap();
+    let bytes = msix::package("y3bm", "q7xk2mvp.exe", "r4tn", b"w8dz").unwrap();
     let names: Vec<String> = entries(&bytes).into_iter().map(|e| e.0).collect();
     assert_eq!(
         names,
@@ -33,7 +33,7 @@ fn the_package_holds_the_manifest_the_logo_the_block_map_and_the_types_in_order(
 #[test]
 fn the_block_map_matches_the_bytes_and_headers_in_the_package() {
     let logo = vec![7u8; msix::BLOCK + 10];
-    let bytes = msix::package("q7xk2mvp.exe", "r4tn", &logo).unwrap();
+    let bytes = msix::package("y3bm", "q7xk2mvp.exe", "r4tn", &logo).unwrap();
     let all = entries(&bytes);
     let manifest = &all[0].1;
     assert_eq!(all[1].1, logo);
@@ -47,12 +47,32 @@ fn the_block_map_matches_the_bytes_and_headers_in_the_package() {
 
 #[test]
 fn the_manifest_names_the_program_and_asks_to_read_notifications() {
-    let manifest = msix::manifest("q7xk2mvp.exe", "r4tn & w8dz");
+    let manifest = msix::manifest("y3bm", "q7xk2mvp.exe", "r4tn & w8dz");
     assert!(manifest.contains(r#"Executable="q7xk2mvp.exe""#));
     assert!(manifest.contains("<DisplayName>r4tn &amp; w8dz</DisplayName>"));
     assert!(manifest.contains(r#"<uap3:Capability Name="userNotificationListener"/>"#));
-    assert!(manifest.contains(&format!(r#"Name="{}""#, msix::PACKAGE_NAME)));
-    assert!(manifest.contains("OID.2.25.311729368913984317654407730594956997722=1"));
+    assert!(manifest.contains(r#"<Identity Name="y3bm""#));
+    assert!(manifest.contains(r#"<Application Id="App""#));
+    assert!(manifest.contains(&format!(r#"Publisher="{}""#, msix::PUBLISHER)));
+}
+
+#[test]
+fn an_unsigned_package_names_the_unsigned_publisher() {
+    assert!(msix::PUBLISHER.ends_with(", OID.2.25.311729368913984317654407730594956997722=1"));
+    assert!(msix::PUBLISHER.starts_with("CN="));
+}
+
+#[test]
+fn each_folder_gets_its_own_package_name() {
+    let one = msix::package_name(r"C:\q7xk2mvp\r4tn");
+    assert_eq!(one, msix::package_name(r"c:\Q7XK2MVP\R4TN"));
+    assert_ne!(one, msix::package_name(r"C:\q7xk2mvp\w8dz"));
+    let hash = one
+        .strip_prefix(&format!("{}.", msix::PACKAGE_NAME))
+        .unwrap();
+    assert_eq!(hash.len(), 16);
+    assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
+    assert!(one.len() <= 50);
 }
 
 #[test]

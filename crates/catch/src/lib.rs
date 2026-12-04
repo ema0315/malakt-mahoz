@@ -1,24 +1,27 @@
 use std::fmt;
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+
+pub mod helper;
 #[cfg(target_os = "linux")]
 mod linux;
 pub mod msix;
 #[cfg(windows)]
 mod windows;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Heard {
     pub app: String,
     pub title: String,
     pub body: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", content = "text", rename_all = "snake_case")]
 pub enum Failure {
     Unsupported,
     NeedsPackage,
-    NeedsRestart,
     NeedsAccess,
     Denied,
     Os(String),
@@ -31,7 +34,6 @@ impl fmt::Display for Failure {
             Failure::NeedsPackage => f.write_str(
                 "ほかのアプリの通知を読むには、アプリを Windows に登録する必要があります",
             ),
-            Failure::NeedsRestart => f.write_str("登録を使うには、アプリを開き直してください"),
             Failure::NeedsAccess => f.write_str("通知へのアクセスが許可されていません"),
             Failure::Denied => f.write_str("通知へのアクセスが Windows の設定で拒否されています"),
             Failure::Os(text) => write!(f, "OS の通知を読めませんでした: {text}"),
@@ -41,7 +43,7 @@ impl fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
-pub type Sink = Box<dyn Fn(Heard) + Send + Sync + 'static>;
+pub type Sink = Box<dyn Fn(Result<Heard, Failure>) + Send + Sync + 'static>;
 
 pub struct Listener {
     stop: Option<Box<dyn FnOnce() + Send>>,
@@ -67,10 +69,6 @@ pub fn supported() -> bool {
     cfg!(any(windows, target_os = "linux"))
 }
 
-pub fn needs_package() -> bool {
-    cfg!(windows)
-}
-
 pub fn own(app: &str, own: &[String]) -> bool {
     own.iter().any(|name| name.eq_ignore_ascii_case(app.trim()))
 }
@@ -87,11 +85,29 @@ pub fn listen(own: Vec<String>, sink: Sink) -> Result<Listener, Failure> {
     }
 }
 
-pub fn registered() -> bool {
+pub fn run_helper(args: &[String]) -> Option<i32> {
+    let call = helper::Call::parse(args)?;
     #[cfg(windows)]
-    return windows::has_identity();
-    #[cfg(not(windows))]
-    true
+    let served = helper::serve(&call, windows::listen_here, windows::access_here);
+    #[cfg(target_os = "linux")]
+    let served = helper::serve(
+        &call,
+        |sink| linux::listen(Vec::new(), sink),
+        || Err(Failure::Unsupported),
+    );
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let served = helper::serve(
+        &call,
+        |_| Err(Failure::Unsupported),
+        || Err(Failure::Unsupported),
+    );
+    Some(match served {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("通知を読むプロセスがアプリとつながりません: {error}");
+            1
+        }
+    })
 }
 
 pub fn register(exe: &Path, folder: &Path, logo: &[u8]) -> Result<(), Failure> {

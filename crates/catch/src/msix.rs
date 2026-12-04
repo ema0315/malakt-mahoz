@@ -11,12 +11,18 @@ pub const APPLICATION: &str = "App";
 pub const BLOCK: usize = 65_536;
 const LOGO: &str = "logo.png";
 
-pub fn manifest(exe: &str, display: &str) -> String {
+pub fn package_name(folder: &str) -> String {
+    let digest = Sha256::digest(folder.to_lowercase().as_bytes());
+    let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+    format!("{PACKAGE_NAME}.{hex}")
+}
+
+pub fn manifest(name: &str, exe: &str, display: &str) -> String {
     let display = escape(display);
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3" xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap uap3 uap10 rescap">
-  <Identity Name="{PACKAGE_NAME}" Publisher="{publisher}" Version="1.0.0.0" ProcessorArchitecture="neutral"/>
+  <Identity Name="{name}" Publisher="{publisher}" Version="1.0.0.0" ProcessorArchitecture="neutral"/>
   <Properties>
     <DisplayName>{display}</DisplayName>
     <PublisherDisplayName>{display}</PublisherDisplayName>
@@ -40,6 +46,7 @@ pub fn manifest(exe: &str, display: &str) -> String {
   </Applications>
 </Package>
 "#,
+        name = escape(name),
         publisher = escape(PUBLISHER),
         exe = escape(exe),
     )
@@ -86,8 +93,8 @@ pub fn block_map(files: &[(&str, &[u8])]) -> String {
     out
 }
 
-pub fn package(exe: &str, display: &str, logo: &[u8]) -> Result<Vec<u8>, String> {
-    let manifest = manifest(exe, display);
+pub fn package(name: &str, exe: &str, display: &str, logo: &[u8]) -> Result<Vec<u8>, String> {
+    let manifest = manifest(name, exe, display);
     let files: [(&str, &[u8]); 2] = [("AppxManifest.xml", manifest.as_bytes()), (LOGO, logo)];
     let map = block_map(&files);
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));

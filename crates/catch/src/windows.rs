@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,6 +9,12 @@ use windows::Foundation::{TypedEventHandler, Uri};
 use windows::Management::Deployment::{AddPackageOptions, PackageManager};
 use windows::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
 use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED,
+};
+use windows::Win32::UI::Shell::{
+    ApplicationActivationManager, IApplicationActivationManager, AO_NONE,
+};
 use windows::UI::Notifications::Management::{
     UserNotificationListener, UserNotificationListenerAccessStatus as Access,
 };
@@ -17,6 +23,8 @@ use windows::UI::Notifications::{
     UserNotificationChangedEventArgs, UserNotificationChangedKind,
 };
 
+use crate::helper::{self, WAIT};
+use crate::msix::{self, APPLICATION, PUBLISHER};
 use crate::{own as is_own, plain, Failure, Heard, Listener, Sink};
 
 const POLL: Duration = Duration::from_secs(5);
@@ -31,9 +39,77 @@ pub fn has_identity() -> bool {
     result != APPMODEL_ERROR_NO_PACKAGE
 }
 
+fn plain_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    match text.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned(),
+    }
+}
+
 fn file_uri(path: &Path) -> Result<Uri, Failure> {
-    let text = path.display().to_string().replace('\\', "/");
+    let text = plain_path(path).replace('\\', "/");
     Uri::CreateUri(&HSTRING::from(format!("file:///{text}"))).map_err(os)
+}
+
+fn program() -> Result<(PathBuf, PathBuf), Failure> {
+    let exe = std::env::current_exe()
+        .and_then(|e| e.canonicalize())
+        .map_err(|e| Failure::Os(format!("プログラムの場所を読めません: {e}")))?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| {
+            Failure::Os(format!(
+                "プログラムのフォルダを読めません: {}",
+                exe.display()
+            ))
+        })?
+        .to_path_buf();
+    Ok((exe, dir))
+}
+
+fn installed(dir: &Path) -> Result<Option<String>, Failure> {
+    let name = msix::package_name(&plain_path(dir));
+    let found = PackageManager::new()
+        .map_err(os)?
+        .FindPackagesByUserSecurityIdNamePublisher(
+            &HSTRING::new(),
+            &HSTRING::from(name),
+            &HSTRING::from(PUBLISHER),
+        )
+        .map_err(os)?;
+    match found.into_iter().next() {
+        Some(package) => {
+            let family = package.Id().and_then(|id| id.FamilyName()).map_err(os)?;
+            Ok(Some(format!("{family}!{APPLICATION}")))
+        }
+        None => Ok(None),
+    }
+}
+
+fn activate(aumid: &str, args: &[String]) -> Result<(), Failure> {
+    unsafe {
+        let joined = CoInitializeEx(None, COINIT_MULTITHREADED);
+        if joined.is_err() && joined != windows::Win32::Foundation::RPC_E_CHANGED_MODE {
+            return Err(Failure::Os(windows::core::Error::from(joined).message()));
+        }
+        let manager: IApplicationActivationManager =
+            CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER)
+                .map_err(os)?;
+        manager
+            .ActivateApplication(
+                &HSTRING::from(aumid),
+                &HSTRING::from(args.join(" ")),
+                AO_NONE,
+            )
+            .map_err(os)?;
+    }
+    Ok(())
+}
+
+fn packaged() -> Result<String, Failure> {
+    let (_, dir) = program()?;
+    installed(&dir)?.ok_or(Failure::NeedsPackage)
 }
 
 pub fn register(exe: &Path, folder: &Path, logo: &[u8]) -> Result<(), Failure> {
@@ -47,10 +123,14 @@ pub fn register(exe: &Path, folder: &Path, logo: &[u8]) -> Result<(), Failure> {
             exe.display()
         ))
     })?;
-    let bytes = crate::msix::package(name, "Malakt Mahoz", logo).map_err(Failure::Os)?;
+    if installed(dir)?.is_some() {
+        return Ok(());
+    }
+    let package = msix::package_name(&plain_path(dir));
+    let bytes = msix::package(&package, name, "Malakt Mahoz", logo).map_err(Failure::Os)?;
     std::fs::create_dir_all(folder)
         .map_err(|e| Failure::Os(format!("{} を作れませんでした: {e}", folder.display())))?;
-    let path = folder.join("malakt-mahoz-catch.msix");
+    let path = folder.join(format!("{package}.msix"));
     std::fs::write(&path, bytes)
         .map_err(|e| Failure::Os(format!("{} に書けませんでした: {e}", path.display())))?;
     let options = AddPackageOptions::new().map_err(os)?;
@@ -69,25 +149,38 @@ pub fn register(exe: &Path, folder: &Path, logo: &[u8]) -> Result<(), Failure> {
     }
 }
 
+fn not_packaged() -> Failure {
+    Failure::Os("通知を読むプロセスが Windows のパッケージとして起動しませんでした".to_owned())
+}
+
+pub fn access_here() -> Result<(), Failure> {
+    if !has_identity() {
+        return Err(not_packaged());
+    }
+    match UserNotificationListener::Current()
+        .and_then(|l| l.RequestAccessAsync())
+        .and_then(|operation| operation.join())
+    {
+        Ok(Access::Allowed) => Ok(()),
+        Ok(Access::Denied) => Err(Failure::Denied),
+        Ok(_) => Err(Failure::NeedsAccess),
+        Err(error) => Err(os(error)),
+    }
+}
+
 pub fn request_access(done: Box<dyn FnOnce(Result<(), Failure>) + Send>) {
-    let asked = UserNotificationListener::Current().and_then(|l| l.RequestAccessAsync());
-    match asked {
-        Err(error) => done(Err(os(error))),
-        Ok(operation) => {
-            let spawned = std::thread::Builder::new()
-                .name("malakt-catch-access".into())
-                .spawn(move || {
-                    done(match operation.join() {
-                        Ok(Access::Allowed) => Ok(()),
-                        Ok(Access::Denied) => Err(Failure::Denied),
-                        Ok(_) => Err(Failure::NeedsAccess),
-                        Err(error) => Err(os(error)),
-                    })
-                });
-            if let Err(error) = spawned {
-                eprintln!("通知へのアクセスの答えを待てませんでした: {error}");
-            }
-        }
+    let spawned = std::thread::Builder::new()
+        .name("malakt-catch-access".into())
+        .spawn(move || {
+            done(if has_identity() {
+                access_here()
+            } else {
+                packaged()
+                    .and_then(|aumid| helper::access_through(|args| activate(&aumid, args), WAIT))
+            })
+        });
+    if let Err(error) = spawned {
+        eprintln!("通知へのアクセスの答えを待てませんでした: {error}");
     }
 }
 
@@ -128,9 +221,21 @@ fn current(listener: &UserNotificationListener) -> Result<Vec<UserNotification>,
 }
 
 pub fn listen(own: Vec<String>, sink: Sink) -> Result<Listener, Failure> {
-    if !has_identity() {
-        return Err(Failure::NeedsPackage);
+    if has_identity() {
+        return listen_with(own, sink);
     }
+    let aumid = packaged()?;
+    helper::listen_through(|args| activate(&aumid, args), own, sink, WAIT)
+}
+
+pub fn listen_here(sink: Sink) -> Result<Listener, Failure> {
+    if !has_identity() {
+        return Err(not_packaged());
+    }
+    listen_with(Vec::new(), sink)
+}
+
+fn listen_with(own: Vec<String>, sink: Sink) -> Result<Listener, Failure> {
     let listener = UserNotificationListener::Current().map_err(os)?;
     match listener.GetAccessStatus().map_err(os)? {
         Access::Allowed => {}
@@ -146,7 +251,7 @@ pub fn listen(own: Vec<String>, sink: Sink) -> Result<Listener, Failure> {
                 return;
             }
             if let Some(heard) = heard(n).filter(|h| !is_own(&h.app, &own)) {
-                sink(heard);
+                sink(Ok(heard));
             }
         }
     };

@@ -5,6 +5,9 @@
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = malakt_catch::run_helper(&args) {
+        std::process::exit(code);
+    }
     match malakt_mahoz::profiles::take_arg(&mut args) {
         Ok(Some(id)) => {
             let base = malakt_mahoz::profiles::base_dir();

@@ -70,11 +70,11 @@ fn notifications_on_the_session_bus_reach_the_listener_except_our_own() {
     let heard = rx.recv_timeout(Duration::from_secs(10)).unwrap();
     assert_eq!(
         heard,
-        Heard {
+        Ok(Heard {
             app: "r4tn".into(),
             title: "w8dz".into(),
             body: "c6ni".into(),
-        }
+        })
     );
     drop(listener);
     notify(&app, "r4tn", "g7hu", "");
