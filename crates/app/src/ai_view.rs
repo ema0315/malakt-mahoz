@@ -7121,7 +7121,20 @@ impl AiPane {
             && area
                 < crate::render::px(TAB_READABLE)
                     * (count + usize::from(terms.ai_visible())) as f32;
-        let tab = |id: ElementId, icon: &str, label: SharedString, on: bool, bot: Option<usize>| {
+        let bots = if terms
+            .order()
+            .into_iter()
+            .any(|id| terms.tab(id).is_some_and(|item| item.bot_id.is_some()))
+        {
+            self.db.read(cx).store.ai_bots().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let tab = |id: ElementId,
+                   icon: &str,
+                   label: SharedString,
+                   on: bool,
+                   bot: Option<(usize, Option<&AiBot>)>| {
             let small = compact && !on;
             let tip = label.clone();
             let glyph = || {
@@ -7130,14 +7143,27 @@ impl AiPane {
                     .flex_none()
                     .size_4()
                     .child(app_icon(icon).size_4())
-                    .when_some(bot, |d, tab| {
+                    .when_some(bot, |d, (tab, look)| {
                         d.child(
                             div()
                                 .id(("term-tab-bot", tab))
                                 .absolute()
-                                .top(px(-5.))
-                                .right(px(-6.))
-                                .child(app_icon("bot").size(px(10.)))
+                                .top(px(-6.))
+                                .right(px(-7.))
+                                .child(match look {
+                                    Some(look) => div()
+                                        .id(("term-tab-bot-face", tab))
+                                        .child(crate::bot_look::face(
+                                            ("term-tab-bot-look", tab),
+                                            look,
+                                            px(12.),
+                                            false,
+                                            cx,
+                                        ))
+                                        .test_support()
+                                        .into_any_element(),
+                                    None => app_icon("bot").size(px(10.)).into_any_element(),
+                                })
                                 .test_support(),
                         )
                     })
@@ -7238,10 +7264,13 @@ impl AiPane {
         self.tab_shown.set(Some(active));
         let mut shown = 0;
         for id in terms.order() {
-            let by_bot = terms
-                .tab(id)
-                .is_some_and(|item| item.bot.is_some())
-                .then_some(id as usize);
+            let by_bot = terms.tab(id).filter(|item| item.bot.is_some()).map(|item| {
+                let look = item
+                    .bot_id
+                    .as_ref()
+                    .and_then(|bot| bots.iter().find(|look| look.id == bot.as_ref()));
+                (id as usize, look)
+            });
             let (element_id, icon, label, loading) = match terms.tab(id) {
                 Some(item) => (("term-tab", id as usize), "terminal", item.label(), false),
                 None => match terms.page(id) {

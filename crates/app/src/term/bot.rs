@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::*;
+use malakt_core::bots::AiBot;
 use malakt_term::{Key, Terminal};
 use serde_json::{json, Value};
 
@@ -21,7 +22,7 @@ const PROMPT_WAIT: f64 = 5.;
 impl Terms {
     pub fn open_for_bot(
         &mut self,
-        bot: &str,
+        bot: &AiBot,
         name: Option<&str>,
         shell: Option<&str>,
         dir: Option<PathBuf>,
@@ -38,11 +39,12 @@ impl Terms {
             });
         };
         let label = match name.map(str::trim).filter(|name| !name.is_empty()) {
-            Some(name) => format!("{name}（{bot}）"),
-            None => bot.to_owned(),
+            Some(name) => format!("{name}（{}）", bot.name),
+            None => bot.name.clone(),
         };
         if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
             tab.bot = Some(label.into());
+            tab.bot_id = Some(bot.id.clone().into());
         }
         if active.is_some() {
             self.active = active;
@@ -551,7 +553,7 @@ fn free(line: &str, tab: Option<u64>, cx: &mut AsyncApp) -> Result<(), String> {
 async fn resume(
     args: &Value,
     session: &str,
-    bot: &str,
+    bot: &AiBot,
     runs: &[malakt_core::AgentRun],
     cx: &mut AsyncApp,
 ) -> Result<String, String> {
@@ -615,7 +617,7 @@ async fn resume(
 
 pub async fn run(
     args: &Value,
-    bot: &str,
+    bot: &AiBot,
     runs: &[malakt_core::AgentRun],
     cx: &mut AsyncApp,
 ) -> Result<String, String> {

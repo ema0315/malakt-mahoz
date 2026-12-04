@@ -15158,10 +15158,22 @@ fn the_row_of_an_opened_terminal_shows_the_terminal_it_opened(cx: &mut TestAppCo
     ui(cx, window, |window, _| {
         assert!(window.find(("term-tab-bot", one as usize)).visible());
         assert!(window.find(("term-tab-bot", two as usize)).visible());
+        assert!(window.find(("term-tab-bot-face", one as usize)).visible());
+        assert!(window.find(("term-tab-bot-face", two as usize)).visible());
         assert!(window
             .try_find(("term-tab-bot", mine.unwrap() as usize))
             .is_none());
     });
+    let main = cx.update(|cx| db::shared(cx).read(cx).store.main_ai_bot().unwrap().id);
+    let ids = cx.update(|cx| {
+        let terms = malakt_mahoz::term::shared(cx).read(cx);
+        [one, two, mine.unwrap()].map(|id| {
+            terms
+                .tab(id)
+                .and_then(|tab| tab.bot_id.as_ref().map(ToString::to_string))
+        })
+    });
+    assert_eq!(ids, [Some(main.clone()), Some(main), None]);
 }
 
 #[cfg(unix)]

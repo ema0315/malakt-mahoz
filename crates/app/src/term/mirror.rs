@@ -198,6 +198,8 @@ struct TabShown {
     #[serde(default)]
     bot: Option<SharedString>,
     #[serde(default)]
+    bot_id: Option<SharedString>,
+    #[serde(default)]
     lent: bool,
     paths: malakt_term::PathStyle,
     profile: Profile,
@@ -272,6 +274,7 @@ impl ipc::Shared for Terms {
                     task: tab.task.clone(),
                     title: tab.title.clone(),
                     bot: tab.bot.clone(),
+                    bot_id: tab.bot_id.clone(),
                     lent: tab.lent,
                     paths: tab.paths,
                     profile: tab.profile.clone(),
@@ -521,6 +524,7 @@ impl Terms {
             tab.task = shown.task;
             tab.title = shown.title;
             tab.bot = shown.bot;
+            tab.bot_id = shown.bot_id;
             tab.lent = shown.lent;
             tab.paths = shown.paths;
             tab.profile = shown.profile;
