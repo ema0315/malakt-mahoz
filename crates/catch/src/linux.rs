@@ -58,11 +58,16 @@ pub fn listen(own: Vec<String>, sink: Sink) -> Result<Listener, Failure> {
                 if is_own(&app, &own) {
                     continue;
                 }
-                sink(Heard {
+                sink(Ok(Heard {
                     app,
                     title: plain(&title),
                     body: plain(&body),
-                });
+                }));
+            }
+            if !seen.load(Ordering::Acquire) {
+                sink(Err(Failure::Os(
+                    "セッション D-Bus から通知が届かなくなりました".to_owned(),
+                )));
             }
         })
         .map_err(os)?;

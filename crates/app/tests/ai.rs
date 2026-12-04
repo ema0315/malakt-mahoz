@@ -15855,11 +15855,11 @@ impl FakeOs {
 
     fn send(&self, app: &str, title: &str, body: &str) {
         let sink = self.sink.lock().unwrap();
-        (sink.as_ref().unwrap())(malakt_catch::Heard {
+        (sink.as_ref().unwrap())(Ok(malakt_catch::Heard {
             app: app.into(),
             title: title.into(),
             body: body.into(),
-        });
+        }));
     }
 }
 
@@ -15952,6 +15952,8 @@ fn os_notifications_start_again_after_the_app_opens_again(cx: &mut TestAppContex
     let os = fake.os();
     cx.update(|cx| cx.set_global(os));
     start_with(cx, store);
+    assert_eq!(catch_state(cx), malakt_mahoz::catch::State::Working);
+    cx.run_until_parked();
     assert_eq!(catch_state(cx), malakt_mahoz::catch::State::Listening);
     assert_eq!(*fake.started.lock().unwrap(), 1);
     let catcher = catcher(cx);
@@ -15959,7 +15961,7 @@ fn os_notifications_start_again_after_the_app_opens_again(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn an_unregistered_app_is_registered_and_asks_to_open_again(cx: &mut TestAppContext) {
+fn an_unregistered_app_is_registered_and_then_listened_to(cx: &mut TestAppContext) {
     use malakt_catch::Failure;
     use malakt_mahoz::catch::{Cmd, State};
     let (_world, fake) = start_catching(cx);
@@ -15974,12 +15976,36 @@ fn an_unregistered_app_is_registered_and_asks_to_open_again(cx: &mut TestAppCont
         "ほかのアプリの通知を読むには、アプリを Windows に登録する必要があります"
     );
 
-    *fake.register.lock().unwrap() = Some(Failure::NeedsRestart);
+    catch_act(cx, Cmd::Register);
+    assert_eq!(catch_state(cx), State::Listening);
+    assert_eq!(*fake.started.lock().unwrap(), 1);
+}
+
+#[gpui_kit::test]
+fn registering_without_developer_mode_leads_to_the_windows_settings(cx: &mut TestAppContext) {
+    use malakt_catch::Failure;
+    use malakt_mahoz::catch::{Cmd, State};
+    let (_world, fake) = start_catching(cx);
+    fake.starts.lock().unwrap().push_back(Failure::NeedsPackage);
+    catch_act(cx, Cmd::SetOs { on: true });
+    *fake.register.lock().unwrap() = Some(Failure::NeedsDeveloperMode);
     catch_act(cx, Cmd::Register);
     let state = catch_state(cx);
-    assert_eq!(state, State::NeedsRestart);
-    assert_eq!(state.action(), Some(("開き直す", Cmd::Restart)));
-    assert_eq!(*fake.started.lock().unwrap(), 0);
+    assert_eq!(state, State::NeedsDeveloperMode);
+    assert_eq!(state.label(), Some("開発者モード オフ"));
+    assert_eq!(
+        state.action(),
+        Some(("Windows の設定", Cmd::OpenDeveloperSettings))
+    );
+    assert_eq!(
+        state.error().unwrap(),
+        "ほかのアプリの通知を読むには、Windows の設定で開発者モードをオンにしてください"
+    );
+
+    catch_act(cx, Cmd::OpenDeveloperSettings);
+    assert_eq!(catch_state(cx), State::NeedsPackage);
+    catch_act(cx, Cmd::Register);
+    assert_eq!(catch_state(cx), State::Listening);
 }
 
 #[gpui_kit::test]
