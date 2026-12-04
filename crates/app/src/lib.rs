@@ -36,6 +36,7 @@ pub mod download_rules;
 pub mod download_settings;
 pub mod downloads;
 pub mod downloads_ui;
+pub mod drag_ghost;
 pub mod drops;
 pub mod estimate_pick;
 pub mod faces;

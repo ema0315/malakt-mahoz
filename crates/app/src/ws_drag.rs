@@ -242,7 +242,7 @@ impl MainView {
         let moved = self.ws_drag.as_ref().filter(|d| d.moved);
         if let Some(id) = moved.map(|d| d.id.clone()) {
             let carried = self.ws_carried(&id);
-            crate::far_drag::over(far, screen, &carried, cx);
+            crate::far_drag::over(far, screen, &carried, window, cx);
             if let Some(drag) = self.ws_drag.as_mut() {
                 drag.far = far.map(|far| (far, screen));
             }
@@ -264,10 +264,13 @@ impl MainView {
         self.drag_ws_chat(chat, cx);
     }
 
-    fn ws_carried(&self, id: &Id) -> crate::far_drag::Carried {
+    pub(crate) fn ws_carried(&self, id: &Id) -> crate::far_drag::Carried {
+        let ws = self.workspaces.iter().find(|w| w.id == *id);
         crate::far_drag::Carried::Workspace {
             id: id.to_string(),
             name: self.workspace_name(Some(id)).to_string(),
+            icon: ws.and_then(|w| w.icon.clone()),
+            color: ws.and_then(|w| w.color.clone()),
         }
     }
 

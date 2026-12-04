@@ -1638,31 +1638,12 @@ impl MainView {
     }
 
     fn ws_drag_ghost(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if crate::far_drag::ghost_window(cx).is_some() {
+            return None;
+        }
         let drag = self.ws_drag.as_ref().filter(|d| d.moved)?;
-        let ws = self.workspaces.iter().find(|w| w.id == drag.id)?;
-        let theme = cx.theme();
-        let ghost = row()
+        let ghost = workspace_chip(&self.ws_carried(&drag.id), drag.at, cx)?
             .id("ws-drag-ghost")
-            .absolute()
-            .left(drag.at.x + px(10.))
-            .top(drag.at.y + px(10.))
-            .max_w(px(280.))
-            .gap_2()
-            .px_3()
-            .py_2()
-            .rounded(feel::md())
-            .border_1()
-            .border_color(theme.primary)
-            .bg(theme.popover)
-            .elevate(Elevation::High, cx)
-            .text_sm()
-            .child(workspace_icon(
-                ws.icon.as_deref(),
-                ws.color.as_deref(),
-                NAV_ICON_SIZE,
-                cx,
-            ))
-            .child(div().min_w_0().truncate().child(ws.name.clone()))
             .test_support();
         Some(if self.motion {
             ghost
@@ -1673,7 +1654,10 @@ impl MainView {
         })
     }
 
-    fn task_drag_ghost(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn task_drag_ghost(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        if crate::far_drag::ghost_window(cx).is_some() {
+            return None;
+        }
         let own = self
             .task_drag
             .as_ref()
@@ -1681,26 +1665,12 @@ impl MainView {
             .map(|d| (d.title.clone(), d.at));
         let (title, at) = own.or_else(|| {
             let drop = self.task_drop.as_ref()?;
+            if crate::far_drag::chip_in(window.window_handle(), cx).is_some() {
+                return None;
+            }
             Some((drop.title.clone(), drop.at?))
         })?;
-        let theme = cx.theme();
-        Some(
-            div()
-                .absolute()
-                .left(at.x + px(10.))
-                .top(at.y + px(10.))
-                .max_w(px(320.))
-                .px_3()
-                .py_2()
-                .rounded(feel::md())
-                .border_1()
-                .border_color(theme.primary)
-                .bg(theme.popover)
-                .elevate(Elevation::High, cx)
-                .text_sm()
-                .truncate()
-                .child(title),
-        )
+        Some(task_chip(title, at, cx))
     }
 
     fn toggle_sidebar(&mut self, wide: bool, cx: &mut Context<Self>) {
@@ -12808,7 +12778,7 @@ impl Render for MainView {
                     ),
             )
             .children(self.task_drag_listener(cx))
-            .children(self.task_drag_ghost(cx))
+            .children(self.task_drag_ghost(window, cx))
             .children(self.ws_drag_listener(cx))
             .children(self.ws_drag_ghost(cx))
             .children(self.panel_drag_layer(cx))
@@ -13015,6 +12985,91 @@ pub(crate) fn window_grip(id: impl Into<ElementId>, pressed: Rc<Cell<bool>>) -> 
                 }
             })
         })
+}
+
+fn task_chip(title: SharedString, at: Point<Pixels>, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .absolute()
+        .left(at.x + px(10.))
+        .top(at.y + px(10.))
+        .max_w(px(320.))
+        .px_3()
+        .py_2()
+        .rounded(feel::md())
+        .border_1()
+        .border_color(theme.primary)
+        .bg(theme.popover)
+        .elevate(Elevation::High, cx)
+        .text_sm()
+        .truncate()
+        .child(title)
+}
+
+fn workspace_chip(carried: &crate::far_drag::Carried, at: Point<Pixels>, cx: &App) -> Option<Div> {
+    let crate::far_drag::Carried::Workspace {
+        name, icon, color, ..
+    } = carried
+    else {
+        return None;
+    };
+    let theme = cx.theme();
+    Some(
+        row()
+            .absolute()
+            .left(at.x + px(10.))
+            .top(at.y + px(10.))
+            .max_w(px(280.))
+            .gap_2()
+            .px_3()
+            .py_2()
+            .rounded(feel::md())
+            .border_1()
+            .border_color(theme.primary)
+            .bg(theme.popover)
+            .elevate(Elevation::High, cx)
+            .text_sm()
+            .child(workspace_icon(
+                icon.as_deref(),
+                color.as_deref(),
+                NAV_ICON_SIZE,
+                cx,
+            ))
+            .child(div().min_w_0().truncate().child(name.clone())),
+    )
+}
+
+fn tab_chip(name: SharedString, at: Point<Pixels>, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .absolute()
+        .left(at.x + px(12.))
+        .top(at.y + px(12.))
+        .px_2()
+        .py_1()
+        .rounded(px(7.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .text_xs()
+        .text_color(theme.foreground)
+        .child(name)
+}
+
+pub(crate) fn carried_chip(
+    carried: &crate::far_drag::Carried,
+    at: Point<Pixels>,
+    cx: &App,
+) -> AnyElement {
+    use crate::far_drag::Carried;
+    match carried {
+        Carried::Task { title, .. } => task_chip(title.clone().into(), at, cx).into_any_element(),
+        Carried::Tab { name } => tab_chip(name.clone().into(), at, cx).into_any_element(),
+        Carried::Workspace { .. } => match workspace_chip(carried, at, cx) {
+            Some(chip) => chip.into_any_element(),
+            None => Empty.into_any_element(),
+        },
+    }
 }
 
 #[cfg(test)]
