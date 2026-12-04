@@ -5245,6 +5245,20 @@ fn a_bot_background_turns_vivid_and_moves_only_behind_its_bot(cx: &mut TestAppCo
         "{spot:?}"
     );
     assert!(found_here(cx, &right, "ai-backdrop-effect"), "{spot:?}");
+    click_here(cx, &right, ("ai-bot-backdrop", 0usize));
+    assert_eq!(
+        saved(cx, &right, &b).as_deref(),
+        Some("vivid float spin"),
+        "{spot:?}"
+    );
+    assert!(found_here(cx, &right, "ai-backdrop-effect"), "{spot:?}");
+    click_here(cx, &right, ("ai-bot-backdrop-effect", 0usize));
+    assert_eq!(
+        saved(cx, &right, &b).as_deref(),
+        Some("vivid sparkle float spin"),
+        "{spot:?}"
+    );
+    click_here(cx, &right, ("ai-bot-backdrop", 2usize));
     click_here(cx, &right, "ai-bot-backdrop-vivid");
     click_here(cx, &right, "ai-bot-backdrop-still");
     assert_eq!(saved(cx, &right, &b).as_deref(), Some("fade"), "{spot:?}");

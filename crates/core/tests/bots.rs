@@ -771,6 +771,16 @@ fn a_background_is_saved_in_one_spelling_and_read_back() {
     assert!(set("tint float").unwrap().1.effects.contains(Effect::Float));
     assert!(set("vivid").is_err());
     assert_eq!(
+        set("spin vivid float").unwrap(),
+        (
+            Some("vivid float spin".into()),
+            BackdropStyle {
+                vivid: true,
+                effects: Effects::from([Effect::Float, Effect::Spin])
+            }
+        )
+    );
+    assert_eq!(
         set("tint spin float sparkle vivid").unwrap(),
         (
             Some("tint vivid sparkle float spin".into()),
@@ -784,6 +794,9 @@ fn a_background_is_saved_in_one_spelling_and_read_back() {
         set("lines spin vivid spin").unwrap().0.as_deref(),
         Some("lines vivid spin")
     );
+    assert_eq!(set("sparkle").unwrap().0.as_deref(), Some("sparkle"));
+    assert_eq!(store.ai_bot(&bot.id).unwrap().backdrop(), None);
+    assert!(store.ai_bot(&bot.id).unwrap().has_backdrop());
     let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[7; 16]].concat();
     let name = store.add_custom_icon(&png).unwrap();
     let saved = store

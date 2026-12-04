@@ -159,11 +159,11 @@ pub fn paint(backdrop: &Backdrop, style: BackdropStyle, bot: &AiBot, cx: &App) -
     }
 }
 
-fn accent(backdrop: &Backdrop, bot: &AiBot, cx: &App) -> Hsla {
+fn accent(backdrop: Option<&Backdrop>, bot: &AiBot, cx: &App) -> Hsla {
     match backdrop {
-        Backdrop::Tint(hues) | Backdrop::Lines(hues) => hue(hues.first().copied(), bot, cx),
-        Backdrop::Fade(hues) => hue(hues.last().copied(), bot, cx),
-        Backdrop::Image(_) => hue(None, bot, cx),
+        Some(Backdrop::Tint(hues) | Backdrop::Lines(hues)) => hue(hues.first().copied(), bot, cx),
+        Some(Backdrop::Fade(hues)) => hue(hues.last().copied(), bot, cx),
+        Some(Backdrop::Image(_)) | None => hue(None, bot, cx),
     }
 }
 
@@ -188,7 +188,7 @@ fn at(x: f32, y: f32, size: f32, shape: Svg) -> Div {
 
 fn effect_layer(
     effect: Effect,
-    backdrop: &Backdrop,
+    backdrop: Option<&Backdrop>,
     style: BackdropStyle,
     bot: &AiBot,
     cx: &App,
@@ -240,14 +240,21 @@ fn size_from(factor: f32) -> Size<f32> {
 }
 
 pub fn layer(bot: &AiBot, cx: &App) -> Option<Div> {
-    let backdrop = bot.backdrop()?;
+    if !bot.has_backdrop() {
+        return None;
+    }
+    let backdrop = bot.backdrop();
     let style = bot.backdrop_style();
     let moving = !style.effects.is_empty() && !cx.reduce_motion();
     Some(
         div()
             .absolute()
             .inset_0()
-            .child(paint(&backdrop, style, bot, cx).absolute().inset_0())
+            .children(
+                backdrop
+                    .as_ref()
+                    .map(|backdrop| paint(backdrop, style, bot, cx).absolute().inset_0()),
+            )
             .when(moving, |this| {
                 this.child(
                     div()
@@ -255,10 +262,9 @@ pub fn layer(bot: &AiBot, cx: &App) -> Option<Div> {
                         .absolute()
                         .inset_0()
                         .children(
-                            style
-                                .effects
-                                .iter()
-                                .map(|effect| effect_layer(effect, &backdrop, style, bot, cx)),
+                            style.effects.iter().map(|effect| {
+                                effect_layer(effect, backdrop.as_ref(), style, bot, cx)
+                            }),
                         )
                         .test_support(),
                 )

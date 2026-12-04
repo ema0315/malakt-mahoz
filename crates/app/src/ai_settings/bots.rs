@@ -766,9 +766,7 @@ impl AiSettings {
                 Some(Backdrop::Lines(_)) => "線",
                 Some(Backdrop::Image(_)) => "画像",
             };
-            let key = choice
-                .as_ref()
-                .map(|backdrop| backdrop.key() + &style.suffix());
+            let key = style.background(choice.as_ref());
             swatches =
                 swatches.child(
                     div()
@@ -820,7 +818,10 @@ impl AiSettings {
         let theme = cx.theme().clone();
         let style = bot.backdrop_style();
         let chosen = bot.backdrop();
-        let base = chosen.clone().unwrap_or(Backdrop::Tint(Vec::new())).key();
+        let base = match &chosen {
+            None if bot.background.is_none() => Some(Backdrop::Tint(Vec::new())),
+            chosen => chosen.clone(),
+        };
         let vivid = BackdropStyle {
             vivid: !style.vivid,
             ..style
@@ -863,8 +864,13 @@ impl AiSettings {
         let mut chips = row().gap_1().flex_wrap();
         for (id, icon, label, selected, next) in choices {
             let bot_id = bot.id.clone();
-            let key = (chosen.is_some() || next != BackdropStyle::default())
-                .then(|| format!("{base}{}", next.suffix()));
+            let key = if next == BackdropStyle::default() {
+                chosen
+                    .as_ref()
+                    .and_then(|chosen| next.background(Some(chosen)))
+            } else {
+                next.background(base.as_ref())
+            };
             chips = chips.child(
                 div()
                     .id(id)
