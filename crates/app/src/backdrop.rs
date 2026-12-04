@@ -1,3 +1,4 @@
+use gpui_kit::prelude::FluentBuilder;
 use std::time::Duration;
 
 use gpui_kit::base::TestSupportExt;
@@ -63,6 +64,31 @@ fn hue(custom: Option<u32>, bot: &AiBot, cx: &App) -> Hsla {
         .unwrap_or(cx.theme().foreground)
 }
 
+fn colors(hues: &[u32], bot: &AiBot, cx: &App) -> Vec<Hsla> {
+    match hues {
+        [] => vec![hue(None, bot, cx)],
+        hues => hues.iter().map(|h| hue(Some(*h), bot, cx)).collect(),
+    }
+}
+
+fn blend(colors: &[Hsla], alpha: f32) -> Div {
+    match colors {
+        [] => div().size_full(),
+        [one] => div().size_full().bg(one.opacity(alpha)),
+        many => div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(many.windows(2).map(|pair| {
+                div().w_full().flex_1().bg(linear_gradient(
+                    180.,
+                    linear_color_stop(pair[0].opacity(alpha), 0.),
+                    linear_color_stop(pair[1].opacity(alpha), 1.),
+                ))
+            })),
+    }
+}
+
 struct Strength {
     tint: f32,
     fade: f32,
@@ -95,29 +121,25 @@ pub fn paint(backdrop: &Backdrop, style: BackdropStyle, bot: &AiBot, cx: &App) -
     let fill = div().size_full().overflow_hidden();
     let power = strength(style.vivid);
     match backdrop {
-        Backdrop::Tint(custom) => fill.bg(hue(*custom, bot, cx).opacity(power.tint)),
-        Backdrop::Fade(top, bottom) => {
-            let top = hue(*top, bot, cx);
-            let end = match bottom {
-                Some(bottom) => {
-                    linear_color_stop(hue(Some(*bottom), bot, cx).opacity(power.fade), 1.)
-                }
-                None => linear_color_stop(top.opacity(0.), 0.7),
-            };
-            fill.bg(linear_gradient(
+        Backdrop::Tint(hues) => fill.child(blend(&colors(hues, bot, cx), power.tint)),
+        Backdrop::Fade(hues) => match colors(hues, bot, cx).as_slice() {
+            [one] => fill.bg(linear_gradient(
                 180.,
-                linear_color_stop(top.opacity(power.fade), 0.),
-                end,
-            ))
-        }
-        Backdrop::Lines(custom) => {
-            let hue = hue(*custom, bot, cx);
-            fill.bg(hue.opacity(power.lines_base))
-                .child(
-                    div()
-                        .size_full()
-                        .bg(pattern_slash(hue.opacity(power.lines), 1.5, 10.)),
-                )
+                linear_color_stop(one.opacity(power.fade), 0.),
+                linear_color_stop(one.opacity(0.), 0.7),
+            )),
+            many => fill.child(blend(many, power.fade)),
+        },
+        Backdrop::Lines(hues) => {
+            let all = colors(hues, bot, cx);
+            let ground = if all.len() > 1 { &all[1..] } else { &all[..] };
+            fill.relative()
+                .child(blend(ground, power.lines_base).absolute().inset_0())
+                .child(div().absolute().inset_0().bg(pattern_slash(
+                    all[0].opacity(power.lines),
+                    1.5,
+                    10.,
+                )))
         }
         Backdrop::Image(name) => fill
             .relative()
@@ -139,8 +161,8 @@ pub fn paint(backdrop: &Backdrop, style: BackdropStyle, bot: &AiBot, cx: &App) -
 
 fn accent(backdrop: &Backdrop, bot: &AiBot, cx: &App) -> Hsla {
     match backdrop {
-        Backdrop::Tint(custom) | Backdrop::Lines(custom) => hue(*custom, bot, cx),
-        Backdrop::Fade(top, bottom) => hue(bottom.or(*top), bot, cx),
+        Backdrop::Tint(hues) | Backdrop::Lines(hues) => hue(hues.first().copied(), bot, cx),
+        Backdrop::Fade(hues) => hue(hues.last().copied(), bot, cx),
         Backdrop::Image(_) => hue(None, bot, cx),
     }
 }
@@ -164,7 +186,7 @@ fn at(x: f32, y: f32, size: f32, shape: Svg) -> Div {
         .child(shape)
 }
 
-pub fn effect_layer(
+fn effect_layer(
     effect: Effect,
     backdrop: &Backdrop,
     style: BackdropStyle,
@@ -220,17 +242,27 @@ fn size_from(factor: f32) -> Size<f32> {
 pub fn layer(bot: &AiBot, cx: &App) -> Option<Div> {
     let backdrop = bot.backdrop()?;
     let style = bot.backdrop_style();
-    let effect = style.effect.filter(|_| !cx.reduce_motion());
+    let moving = !style.effects.is_empty() && !cx.reduce_motion();
     Some(
         div()
             .absolute()
             .inset_0()
             .child(paint(&backdrop, style, bot, cx).absolute().inset_0())
-            .children(effect.map(|effect| {
-                effect_layer(effect, &backdrop, style, bot, cx)
-                    .id("ai-backdrop-effect")
-                    .test_support()
-            })),
+            .when(moving, |this| {
+                this.child(
+                    div()
+                        .id("ai-backdrop-effect")
+                        .absolute()
+                        .inset_0()
+                        .children(
+                            style
+                                .effects
+                                .iter()
+                                .map(|effect| effect_layer(effect, &backdrop, style, bot, cx)),
+                        )
+                        .test_support(),
+                )
+            }),
     )
 }
 
