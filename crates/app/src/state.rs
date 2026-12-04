@@ -6839,6 +6839,9 @@ impl AssetSource for Assets {
         let own = path
             .strip_prefix(ICON_DIR)
             .and_then(|file| file.strip_suffix(".svg"));
+        if let Some(svg) = crate::backdrop::svg_asset(path) {
+            return Ok(Some(svg.as_bytes().into()));
+        }
         match own {
             Some(name) => Ok(icon_svg(name)
                 .map(Into::into)

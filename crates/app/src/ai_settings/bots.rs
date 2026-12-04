@@ -6,7 +6,7 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use malakt_core::bots::{AiBot, Backdrop, BotPatch};
+use malakt_core::bots::{AiBot, Backdrop, BackdropStyle, BotPatch, Effect};
 use malakt_core::Store;
 
 use super::{col, px, row, AiSettings};
@@ -662,7 +662,8 @@ impl AiSettings {
                 col()
                     .gap_1()
                     .child(field_label("背景", cx))
-                    .child(self.backdrop_row(bot, cx)),
+                    .child(self.backdrop_row(bot, cx))
+                    .child(self.backdrop_style_row(bot, cx)),
             )
             .child(col().gap_1().child(field_label("AI", cx)).child(ai))
             .child(
@@ -753,6 +754,7 @@ impl AiSettings {
         if !choices.contains(&chosen) {
             choices.push(chosen.clone());
         }
+        let style = bot.backdrop_style();
         let mut swatches = row().gap_1().flex_wrap();
         for (ix, choice) in choices.into_iter().enumerate() {
             let selected = choice == chosen;
@@ -764,13 +766,114 @@ impl AiSettings {
                 Some(Backdrop::Lines(_)) => "線",
                 Some(Backdrop::Image(_)) => "画像",
             };
-            let key = choice.as_ref().map(Backdrop::key);
-            swatches = swatches.child(
+            let key = choice
+                .as_ref()
+                .map(|backdrop| backdrop.key() + &style.suffix());
+            swatches =
+                swatches.child(
+                    div()
+                        .id(("ai-bot-backdrop", ix))
+                        .w(px(64.))
+                        .h(px(40.))
+                        .p(px(3.))
+                        .rounded(feel::md())
+                        .cursor_pointer()
+                        .border_1()
+                        .border_color(if selected {
+                            theme.foreground
+                        } else {
+                            theme.transparent
+                        })
+                        .lit(theme.secondary_hover, cx)
+                        .child(
+                            div()
+                                .size_full()
+                                .rounded(px(4.))
+                                .overflow_hidden()
+                                .border_1()
+                                .border_color(theme.border)
+                                .bg(theme.background)
+                                .children(choice.as_ref().map(|backdrop| {
+                                    crate::backdrop::paint(backdrop, style, bot, cx)
+                                })),
+                        )
+                        .tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
+                        })
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.set_bot(
+                                &id,
+                                BotPatch {
+                                    background: Some(key.clone()),
+                                    ..BotPatch::default()
+                                },
+                                cx,
+                            )
+                        }))
+                        .test_support(),
+                );
+        }
+        swatches
+    }
+
+    fn backdrop_style_row(&self, bot: &AiBot, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme().clone();
+        let style = bot.backdrop_style();
+        let chosen = bot.backdrop();
+        let base = chosen.clone().unwrap_or(Backdrop::Tint(None)).key();
+        let vivid = BackdropStyle {
+            vivid: !style.vivid,
+            ..style
+        };
+        let mut choices = vec![(
+            "ai-bot-backdrop-vivid".into(),
+            "zap",
+            "ギラギラ",
+            style.vivid,
+            vivid,
+        )];
+        let effects = [None]
+            .into_iter()
+            .chain(Effect::ALL.map(Some))
+            .map(|effect| {
+                let (icon, label) = match effect {
+                    None => ("ban", "動きなし"),
+                    Some(Effect::Sparkle) => ("sparkles", "きらきら"),
+                    Some(Effect::Float) => ("bubbles", "ふわふわ"),
+                    Some(Effect::Spin) => ("orbit", "回転"),
+                };
+                let id: ElementId = match effect {
+                    None => "ai-bot-backdrop-still".into(),
+                    Some(effect) => (
+                        "ai-bot-backdrop-effect",
+                        Effect::ALL
+                            .iter()
+                            .position(|e| *e == effect)
+                            .unwrap_or_default(),
+                    )
+                        .into(),
+                };
+                (
+                    id,
+                    icon,
+                    label,
+                    style.effect == effect,
+                    BackdropStyle { effect, ..style },
+                )
+            });
+        choices.extend(effects);
+        let mut chips = row().gap_1().flex_wrap();
+        for (id, icon, label, selected, next) in choices {
+            let bot_id = bot.id.clone();
+            let key = (chosen.is_some() || next != BackdropStyle::default())
+                .then(|| format!("{base}{}", next.suffix()));
+            chips = chips.child(
                 div()
-                    .id(("ai-bot-backdrop", ix))
-                    .w(px(64.))
-                    .h(px(40.))
-                    .p(px(3.))
+                    .id(id)
+                    .size(px(40.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .rounded(feel::md())
                     .cursor_pointer()
                     .border_1()
@@ -780,26 +883,13 @@ impl AiSettings {
                         theme.transparent
                     })
                     .lit(theme.secondary_hover, cx)
-                    .child(
-                        div()
-                            .size_full()
-                            .rounded(px(4.))
-                            .overflow_hidden()
-                            .border_1()
-                            .border_color(theme.border)
-                            .bg(theme.background)
-                            .children(
-                                choice
-                                    .as_ref()
-                                    .map(|backdrop| crate::backdrop::paint(backdrop, bot, cx)),
-                            ),
-                    )
+                    .child(app_icon(icon).size(px(20.)))
                     .tooltip(move |window, cx| {
                         gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
                     })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.set_bot(
-                            &id,
+                            &bot_id,
                             BotPatch {
                                 background: Some(key.clone()),
                                 ..BotPatch::default()
@@ -810,7 +900,7 @@ impl AiSettings {
                     .test_support(),
             );
         }
-        swatches
+        chips
     }
 
     pub fn bot_looks(&self, bot: &AiBot, cx: &mut Context<Self>) -> AnyElement {
@@ -818,6 +908,7 @@ impl AiSettings {
             .gap_2()
             .child(self.color_row(bot, cx).justify_center())
             .child(self.backdrop_row(bot, cx).justify_center())
+            .child(self.backdrop_style_row(bot, cx).justify_center())
             .child(self.icon_picker(bot, cx))
             .into_any_element()
     }

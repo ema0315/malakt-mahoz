@@ -4231,6 +4231,7 @@ fn a_bot_row_is_closed_by_escape_and_edited_by_its_buttons(cx: &mut TestAppConte
         .into_iter()
         .find(|p| p.as_str() != now)
         .unwrap();
+    scroll_settings(cx, window, -120.);
     ui(cx, window, |window, cx| window.click("ai-bot-service", cx));
     pick_menu_item(cx, window, other.label());
     assert_eq!(
@@ -4256,7 +4257,7 @@ fn a_bot_row_is_closed_by_escape_and_edited_by_its_buttons(cx: &mut TestAppConte
     assert_eq!(bot(cx, &world.a.id).memories().count(), memories - 1);
 
     close_open_bot(cx, window, &view, place);
-    scroll_settings(cx, window, 600.);
+    scroll_settings(cx, window, 720.);
     hover(cx, window, ("ai-bot", 2usize));
     ui(cx, window, |window, cx| {
         window.click(("ai-bot-delete", 2usize), cx)
@@ -5094,6 +5095,62 @@ fn a_background_shows_only_behind_its_bot(cx: &mut TestAppContext, spot: Spot) {
 every_place!(
     every_place_shows_a_background_only_behind_its_bot,
     a_background_shows_only_behind_its_bot
+);
+
+fn a_bot_background_turns_vivid_and_moves_only_behind_its_bot(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let (a, b) = (world.a.id.clone(), world.b.id.clone());
+    let (left, right) = two_places(cx, &world, spot);
+    let saved = |cx: &mut TestAppContext, here: &Here, id: &str| {
+        let id = id.to_owned();
+        here.cx(cx).update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .ai_bot(&id)
+                .unwrap()
+                .background
+        })
+    };
+    click_here(cx, &right, "ai-empty-face");
+    click_here(cx, &right, "ai-bot-backdrop-still");
+    assert_eq!(saved(cx, &right, &b), None, "{spot:?}");
+    click_here(cx, &right, "ai-bot-backdrop-vivid");
+    assert_eq!(
+        saved(cx, &right, &b).as_deref(),
+        Some("tint vivid"),
+        "{spot:?}"
+    );
+    assert!(!found_here(cx, &right, "ai-backdrop-effect"), "{spot:?}");
+    click_here(cx, &right, ("ai-bot-backdrop-effect", 0usize));
+    assert_eq!(
+        saved(cx, &right, &b).as_deref(),
+        Some("tint vivid sparkle"),
+        "{spot:?}"
+    );
+    assert!(found_here(cx, &right, "ai-backdrop-effect"), "{spot:?}");
+    click_here(cx, &right, ("ai-bot-backdrop", 2usize));
+    assert_eq!(
+        saved(cx, &right, &b).as_deref(),
+        Some("fade vivid sparkle"),
+        "{spot:?}"
+    );
+    click_here(cx, &right, ("ai-bot-backdrop-effect", 2usize));
+    assert_eq!(
+        saved(cx, &right, &b).as_deref(),
+        Some("fade vivid spin"),
+        "{spot:?}"
+    );
+    click_here(cx, &right, "ai-bot-backdrop-vivid");
+    click_here(cx, &right, "ai-bot-backdrop-still");
+    assert_eq!(saved(cx, &right, &b).as_deref(), Some("fade"), "{spot:?}");
+    assert!(!found_here(cx, &right, "ai-backdrop-effect"), "{spot:?}");
+    assert_eq!(saved(cx, &left, &a), None, "{spot:?}");
+    assert_eq!(read(cx, |s| s.error.clone()), None, "{spot:?}");
+}
+every_place!(
+    every_place_turns_a_background_vivid_and_moving_only_behind_its_bot,
+    a_bot_background_turns_vivid_and_moves_only_behind_its_bot
 );
 
 fn press_here(cx: &mut TestAppContext, here: &Here, key: &str) {

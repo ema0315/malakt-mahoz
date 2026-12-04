@@ -92,6 +92,63 @@ pub enum Backdrop {
     Image(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    Sparkle,
+    Float,
+    Spin,
+}
+
+impl Effect {
+    pub const ALL: [Effect; 3] = [Effect::Sparkle, Effect::Float, Effect::Spin];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Effect::Sparkle => "sparkle",
+            Effect::Float => "float",
+            Effect::Spin => "spin",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.as_str() == word)
+    }
+}
+
+pub const VIVID: &str = "vivid";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BackdropStyle {
+    pub vivid: bool,
+    pub effect: Option<Effect>,
+}
+
+impl BackdropStyle {
+    pub fn split(text: &str) -> (&str, Self) {
+        let mut rest = text.trim();
+        let mut style = Self::default();
+        while let Some((head, word)) = rest.rsplit_once(char::is_whitespace) {
+            match (word, Effect::parse(word)) {
+                (VIVID, _) if !style.vivid => style.vivid = true,
+                (_, Some(effect)) if style.effect.is_none() => style.effect = Some(effect),
+                _ => break,
+            }
+            rest = head.trim_end();
+        }
+        (rest, style)
+    }
+
+    pub fn suffix(self) -> String {
+        let vivid = self.vivid.then_some(VIVID);
+        let effect = self.effect.map(Effect::as_str);
+        vivid
+            .into_iter()
+            .chain(effect)
+            .map(|word| format!(" {word}"))
+            .collect()
+    }
+}
+
 fn hex(text: &str) -> Option<u32> {
     let digits = text.trim().strip_prefix('#')?;
     (digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -108,6 +165,7 @@ fn one_hue(rest: Option<&str>) -> Option<Option<u32>> {
 
 impl Backdrop {
     pub fn parse(text: &str) -> Option<Self> {
+        let text = BackdropStyle::split(text).0;
         let (kind, rest) = match text.trim().split_once(':') {
             Some((kind, rest)) => (kind.trim(), Some(rest.trim())),
             None => (text.trim(), None),
@@ -157,6 +215,13 @@ impl AiBot {
 
     pub fn backdrop(&self) -> Option<Backdrop> {
         self.background.as_deref().and_then(Backdrop::parse)
+    }
+
+    pub fn backdrop_style(&self) -> BackdropStyle {
+        self.background
+            .as_deref()
+            .map(|text| BackdropStyle::split(text).1)
+            .unwrap_or_default()
     }
 
     pub fn icon_name(&self) -> &str {
@@ -247,8 +312,10 @@ fn clean_background(background: Option<&str>) -> Result<Option<String>> {
     match background.map(str::trim).filter(|b| !b.is_empty()) {
         None => Ok(None),
         Some(text) => match Backdrop::parse(text) {
-            Some(backdrop) => Ok(Some(backdrop.key())),
-            None => Err(Error::Invalid(match text.strip_prefix("image:") {
+            Some(backdrop) => Ok(Some(
+                backdrop.key() + &BackdropStyle::split(text).1.suffix(),
+            )),
+            None => Err(Error::Invalid(match BackdropStyle::split(text).0.strip_prefix("image:") {
                 Some(image) => format!(
                     "bot の背景の画像「{}」が見つかりません。画像ファイルの絶対パスを書いてください",
                     image.trim()
