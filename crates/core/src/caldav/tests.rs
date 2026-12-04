@@ -650,3 +650,44 @@ fn synced_workspaces_and_tasks_show_where_they_sync() {
     let inbox = s.create_task(None, &draft("メモ")).unwrap();
     assert!(s.synced_with(&inbox).unwrap().is_none());
 }
+
+#[test]
+fn tasks_of_read_only_calendars_are_read_only() {
+    let (mut s, account, _, w) = setup();
+    let found = [
+        Found {
+            href: CAL.into(),
+            name: "れは".into(),
+            read_only: false,
+        },
+        Found {
+            href: "/dav/k3vq8wzn/".into(),
+            name: "猫で".into(),
+            read_only: true,
+        },
+    ];
+    s.refresh_caldav_calendars(&account.id, &[ME.to_owned()], &found)
+        .unwrap();
+    let locked = s
+        .caldav_calendars(&account.id)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.read_only)
+        .unwrap();
+    let shut = s.create_workspace(None, "猫で").unwrap();
+    s.link_caldav_calendar(&locked.id, Some(&shut.id)).unwrap();
+    let mut server = Memory::new();
+    server.edit("/dav/k3vq8wzn/r1.ics", REMOTE);
+    sync(&mut s, &account, &mut server);
+
+    let came = find(&s, &shut, "である吾輩は猫");
+    let fresh = s.create_task(Some(&shut.id), &draft("名前は")).unwrap();
+    let open = s.create_task(Some(&w.id), &draft("まだ無い")).unwrap();
+    let inbox = s.create_task(None, &draft("吾輩は")).unwrap();
+    let ids = s.read_only_task_ids().unwrap();
+    assert!(ids.contains(&came.id));
+    assert!(ids.contains(&fresh.id));
+    assert!(!ids.contains(&open.id));
+    assert!(!ids.contains(&inbox.id));
+    assert_eq!(ids.len(), 2);
+}

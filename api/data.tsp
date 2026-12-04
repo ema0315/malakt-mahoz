@@ -384,7 +384,7 @@ op link_task(id: string, workspace_id: string, linked: boolean): void;
 @writes
 op reorder_tasks(ids: string[]): void;
 
-@doc("ユーザーの PC のファイルをタスクに添付する。path はファイルの絶対パスで、先頭の ~ はホーム。1 ファイル 10 MiB まで。")
+@doc("ユーザーの PC のファイルをタスクに添付する。path はファイルの絶対パスで、先頭の ~ はホーム。1 ファイル 100 MiB まで。超えるファイルは zip に圧縮して添付する。")
 @writes
 @localFiles
 op add_attachment(task_id: string, path: string): void;
@@ -581,7 +581,7 @@ op update_ai_bot(
   @doc("毎日この HH:MM の時刻に、bot が今日のタスクを見て、通知で声をかける。09:00 の形で書く。空文字でやめる")
   check_in?: string,
 
-  @doc("会話の画面の背景。tint は色を薄く敷く、fade は上から下へのグラデーション、lines は斜めの線、image:追加した画像の名前 は画像。tint:#rrggbb、fade:#rrggbb,#rrggbb、lines:#rrggbb で色を決められる。色を書かないと bot の色になる。アイコンや色に合う色を選ぶ。色はアプリがテーマの背景に薄く混ぜて敷くので、ライトでもダークでも文字が読める。空文字で背景なし")
+  @doc("会話の画面の背景。tint は色を薄く敷く、fade は上から下へのグラデーション、lines は斜めの線、image:画像 は画像。画像には、PNG・JPEG・SVG の画像ファイルの絶対パスか、list_ai_bots の icon と background にある custom- で始まる名前を書く。パスの先頭の ~ はホーム。ユーザーが添えた画像は、そのファイルのパスを書く。ファイルはアプリに取り込まれ、background は取り込んだ画像の名前になる。tint:#rrggbb、fade:#rrggbb,#rrggbb、lines:#rrggbb で色を決められる。色を書かないと bot の色になる。アイコンや色に合う色を選ぶ。色はアプリがテーマの背景に薄く混ぜて敷くので、ライトでもダークでも文字が読める。後ろに空白で区切って vivid を足すと、色が濃くなり画像がはっきり出る。さらに sparkle（星がきらめく）・float（丸がふわふわ動く）・spin（光の筋が回る）のどれか 1 つを足すと背景が動く。fade:#ff4fa3,#ffd23f vivid sparkle の形で書く。空文字で背景なし")
   background?: string,
 
   @doc("true でこの bot をメインの bot にする。それまでのメインの bot と入れ替わる")
@@ -747,7 +747,7 @@ op create_schedule(
 @writes
 op update_schedule(...ScheduleFields, id: string): void;
 
-@doc("ユーザーの PC のファイルを定時タスクの雛形に添付する。作るタスクには毎回この添付が付く。path はファイルの絶対パスで、先頭の ~ はホーム。1 ファイル 10 MiB まで。")
+@doc("ユーザーの PC のファイルを定時タスクの雛形に添付する。作るタスクには毎回この添付が付く。path はファイルの絶対パスで、先頭の ~ はホーム。1 ファイル 100 MiB まで。超えるファイルは zip に圧縮して添付する。")
 @writes
 @localFiles
 op add_schedule_attachment(schedule_id: string, path: string): void;
@@ -802,6 +802,47 @@ op run_routine(id: string): void;
 @writes
 op delete_routine(id: string): void;
 
+@doc("外部通知のルールの一覧を、上から見る順で返す。外部通知は、ほかのアプリの OS の通知と、アプリ内ブラウザのページの通知を受け取り、最初に合ったルールの指示でメインの bot が動く設定。受け取るかどうかは set_ai_settings の catch_os と catch_browser。")
+op list_catch_rules(): void;
+
+@doc("外部通知のルールを、一覧の最後に追加する。app・text・skip は正規表現で、大文字と小文字を区別しない。空なら app と text はすべてに合い、skip は何も除かない。text と skip は通知の題名と本文に当てる。instruction を空にすると、通知の中身からやることをタスクにする。メインの bot は、通知から動くときコマンドの実行と削除はできない。")
+@writes
+op create_catch_rule(
+  @doc("名前。100 文字まで")
+  name: string,
+
+  @doc("通知元のアプリの名前か、ページのホストに当てる正規表現")
+  app?: string,
+
+  @doc("合う通知だけを通す正規表現")
+  text?: string,
+
+  @doc("合う通知を除く正規表現")
+  skip?: string,
+
+  @doc("メインの bot に頼むこと。4000 文字まで")
+  instruction?: string,
+
+  @doc("false で止めておく。標準は true")
+  enabled?: boolean,
+): void;
+
+@doc("外部通知のルールを変える。渡した項目だけが変わる。")
+@writes
+op update_catch_rule(
+  id: string,
+  name?: string,
+  app?: string,
+  text?: string,
+  skip?: string,
+  instruction?: string,
+  enabled?: boolean,
+): void;
+
+@doc("外部通知のルールを削除する。止めるだけなら update_catch_rule で enabled を false にする。")
+@writes
+op delete_catch_rule(id: string): void;
+
 @doc("ほかの人が完了チケットで完了を報告したときに、通知を作るかの設定を返す。")
 op get_done_notices(): void;
 
@@ -827,12 +868,12 @@ op repo_fetch(url: string): void;
 @inAppOnly
 op slack_fetch(url: string): void;
 
-@doc("ユーザーの PC でコマンドを 1 つ実行し、終了コードと出力を返す。PowerShell、bash、WSL のうち動くシェルは、ユーザーのメッセージの最後にアプリが書く。そのシェルの書き方で書く。claude -p、codex exec のようなコーディングエージェントの CLI への依頼には使えず、run_agents か run_agent で頼む。実行の前にユーザーに確認が出る。")
+@doc("ユーザーの PC でコマンドを 1 つ実行し、終了コードと出力を返す。PowerShell、bash、WSL のうち動くシェルは、ユーザーのメッセージの最後にアプリが書く。そのシェルの書き方で書く。claude -p、codex exec のようなコーディングエージェントの CLI への依頼には使えない。エージェントの CLI は terminal で対話モードのまま操作し、対話なしで頼むときは run_agents か run_agent で頼む。実行の前にユーザーに確認が出る。")
 @confirm
 @inAppOnly
 op run_shell(command: string): void;
 
-@doc("ユーザーの PC のコーディングエージェントの CLI に作業を頼み、終わったら結果を返す。分けられない 1 つの作業と、前の会話の続きに使う。対象や観点ごとに分けられる依頼は run_agents で並列に頼む。コードを読む・直す、プルリクエストのレビューのように、リポジトリの中での作業に使う。agent は頼む CLI で、Claude Code の claude、Antigravity の agy、pi、codex、Cursor の agent コマンドの cursor、opencode。prompt は頼む内容。dir は作業するフォルダーで、リポジトリの場所。渡さなければ、シェルの今の場所。結果には会話の ID の session_id が付く。同じ会話の続きを頼むときは、同じ agent とその session_id を渡す。options は CLI に渡すほかのオプション。ユーザーが言ったモデルと effort は options に書く。claude なら --model sonnet --effort xhigh、codex なら -m モデル -c model_reasoning_effort=high。ユーザーは、チャットに出るボタンから、この会話を対話モードで続けられる。実行の前にユーザーに確認が出る。")
+@doc("ユーザーの PC のコーディングエージェントの CLI に作業を頼み、終わったら結果を返す。対話なしで頼む、分けられない 1 つの作業と、前の会話の続きに使う。対象や観点ごとに分けられる依頼は run_agents で並列に頼む。コードを読む・直す、プルリクエストのレビューのように、リポジトリの中での作業に使う。agent は頼む CLI で、Claude Code の claude、Antigravity の agy、pi、codex、Cursor の agent コマンドの cursor、opencode。prompt は頼む内容。dir は作業するフォルダーで、リポジトリの場所。渡さなければ、シェルの今の場所。結果には会話の ID の session_id が付く。同じ会話の続きを頼むときは、同じ agent とその session_id を渡す。options は CLI に渡すほかのオプション。ユーザーが言ったモデルと effort は options に書く。claude なら --model sonnet --effort xhigh、codex なら -m モデル -c model_reasoning_effort=high。ユーザーは、チャットに出るボタンから、この会話を対話モードで続けられる。実行の前にユーザーに確認が出る。")
 @confirm
 @inAppOnly
 op run_agent(
@@ -868,7 +909,7 @@ model AgentJob {
   session_id?: string;
 }
 
-@doc("いくつもの作業を、ユーザーの PC のコーディングエージェントの CLI に並列で頼む。全部が終わるのは待たず、最初に終わった作業の結果を返す。残りの作業は裏で動き続け、終わったものから順に、その結果がこの会話に届く。届いたらその都度処理して、ユーザーに短く伝える。結果を待つためのツールは呼ばない。「claude で」「codex で」のように、ユーザーが CLI の名前、そのモデル、effort を挙げて頼んだ作業と、「全部レビューして」のように対象がいくつもある依頼に、最初から使う。対象 1 つを 1 つの作業にし、対象が 1 つなら観点 1 つを 1 つの作業にして、1 回の呼び出しに全部入れる。画面には、作業 1 つが 1 行で、経過時間と、会話の続きをターミナルで開くボタンと一緒に出る。title は、作業の種類と対象が分かる名前にする。作業ごとにタスクが 1 つ要る。もうあるタスクは task_id で渡し、ないものはアプリが title で作る。parent_id を渡すとそのサブタスク、workspace_id を渡すとそのワークスペースに作る。頼んだ作業は、件数にかかわらず全部すぐに同時に始まる。同時に動かす数にも、1 回に頼める件数にも上限はない。終わった作業の結果は、アプリがそのタスクのコメントに書き、会話の続きを開くボタンを付ける。add_comment で同じ結果を書かない。作業が動く時間に上限はない。途中で終わった作業の結果にも session_id が付き、その作業に session_id を渡して頼み直すと続きから始まる。agent・dir・options は全部の作業に使う値。作業ごとに変えるときは、その作業に書く。dir を分けなければ、全部の作業が同じフォルダーで動く。cargo build、npm install のような同じビルド、テスト、依存のインストールを作業ごとに走らせると、同じフォルダーで同時に走って重くなるか、待たされる。どの作業で走らせるかを決めて、その作業の prompt にだけ書く。ユーザーが言ったモデルと effort は options に書く。claude なら --model sonnet --effort xhigh、codex なら -m モデル -c model_reasoning_effort=high。実行の前に、ユーザーに確認が 1 回出る。")
+@doc("いくつもの作業を、ユーザーの PC のコーディングエージェントの CLI に並列で頼む。全部が終わるのは待たず、最初に終わった作業の結果を返す。残りの作業は裏で動き続け、終わったものから順に、その結果がこの会話に届く。届いたらその都度処理して、ユーザーに短く伝える。結果を待つためのツールは呼ばない。「全部レビューして」のように、対象がいくつもあって対象ごとの結果をタスクのコメントに残す依頼と、ユーザーが「-p で」「対話なしで」と言った依頼に使う。ユーザーが CLI の名前を挙げて頼んだ作業は、terminal でその CLI を対話モードで操作する。対象 1 つを 1 つの作業にし、対象が 1 つなら観点 1 つを 1 つの作業にして、1 回の呼び出しに全部入れる。画面には、作業 1 つが 1 行で、経過時間と、会話の続きをターミナルで開くボタンと一緒に出る。title は、作業の種類と対象が分かる名前にする。作業ごとにタスクが 1 つ要る。もうあるタスクは task_id で渡し、ないものはアプリが title で作る。parent_id を渡すとそのサブタスク、workspace_id を渡すとそのワークスペースに作る。頼んだ作業は、件数にかかわらず全部すぐに同時に始まる。同時に動かす数にも、1 回に頼める件数にも上限はない。終わった作業の結果は、アプリがそのタスクのコメントに書き、会話の続きを開くボタンを付ける。add_comment で同じ結果を書かない。作業が動く時間に上限はない。途中で終わった作業の結果にも session_id が付き、その作業に session_id を渡して頼み直すと続きから始まる。agent・dir・options は全部の作業に使う値。作業ごとに変えるときは、その作業に書く。dir を分けなければ、全部の作業が同じフォルダーで動く。cargo build、npm install のような同じビルド、テスト、依存のインストールを作業ごとに走らせると、同じフォルダーで同時に走って重くなるか、待たされる。どの作業で走らせるかを決めて、その作業の prompt にだけ書く。ユーザーが言ったモデルと effort は options に書く。claude なら --model sonnet --effort xhigh、codex なら -m モデル -c model_reasoning_effort=high。実行の前に、ユーザーに確認が 1 回出る。")
 @confirm
 @inAppOnly
 op run_agents(

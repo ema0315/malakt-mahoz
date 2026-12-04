@@ -55,6 +55,40 @@ pub fn clean_all(urls: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+pub fn readable(url: &str) -> String {
+    let bytes = url.as_bytes();
+    let mut out = String::with_capacity(url.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let start = i;
+        let mut run = Vec::new();
+        while let Some(byte) = escaped_high_byte(bytes, i) {
+            run.push(byte);
+            i += 3;
+        }
+        if run.is_empty() {
+            let ch = url[i..].chars().next().unwrap_or_default();
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        match String::from_utf8(run) {
+            Ok(text) => out.push_str(&text),
+            Err(_) => out.push_str(&url[start..i]),
+        }
+    }
+    out
+}
+
+fn escaped_high_byte(bytes: &[u8], at: usize) -> Option<u8> {
+    let hex = bytes.get(at + 1..at + 3)?;
+    if bytes[at] != b'%' {
+        return None;
+    }
+    let byte = u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?;
+    (byte >= 0x80).then_some(byte)
+}
+
 fn clip(text: &str) -> String {
     const MAX: usize = 60;
     if text.chars().count() <= MAX {
@@ -147,6 +181,18 @@ mod tests {
             .collect();
         assert!(clean_all(&many).unwrap_err().contains("50 個まで"));
         assert_eq!(clean_all(&many[..MAX_URLS]).unwrap().len(), MAX_URLS);
+    }
+
+    #[test]
+    fn readable_urls_show_escaped_japanese_as_letters_and_keep_ascii_escapes() {
+        assert_eq!(
+            readable("https://q7xk2mvp.example/%E5%90%BE%E8%BC%A9?q=a%20b&r=%E7%8C%AB#%E5%90%8D"),
+            "https://q7xk2mvp.example/吾輩?q=a%20b&r=猫#名"
+        );
+        assert_eq!(
+            readable("https://q7xk2mvp.example/zr4w"),
+            "https://q7xk2mvp.example/zr4w"
+        );
     }
 
     #[test]

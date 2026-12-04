@@ -9,6 +9,7 @@ pub const RUN_AGENTS: &str = "run_agents";
 pub const ASK_BOT: &str = "ask_bot";
 
 const RUN_SHELL_NAME: &str = crate::tools::RUN_SHELL;
+const TERMINAL: &str = crate::tools::TERMINAL;
 
 pub const ENV_PROMPT_FILE: &str = "MALAKT_MAHOZ_PROMPT_FILE";
 const ENV_DIR: &str = "MALAKT_MAHOZ_DIR";
@@ -206,9 +207,148 @@ pub fn shell_work(command: &str) -> Option<Cli> {
         })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launch {
+    pub cli: Cli,
+    pub command: String,
+    pub session: Option<String>,
+}
+
+fn program_of(word: &str) -> Option<Cli> {
+    let name = word.trim_matches(['"', '\'', '`']);
+    let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let name = name.to_ascii_lowercase();
+    let name = [".exe", ".cmd", ".ps1"]
+        .iter()
+        .find_map(|ext| name.strip_suffix(ext))
+        .unwrap_or(&name);
+    Cli::ALL
+        .into_iter()
+        .find(|cli| cli.program() == name)
+        .or((name == "cursor-agent").then_some(Cli::Cursor))
+}
+
+fn session_flags(cli: Cli) -> &'static [&'static str] {
+    match cli {
+        Cli::Claude => &["--resume", "-r", "--session-id"],
+        Cli::Cursor => &["--resume"],
+        Cli::Codex => &["resume"],
+        Cli::OpenCode => &["-s", "--session"],
+        Cli::Agy => &["--conversation"],
+        Cli::Pi => &[],
+    }
+}
+
+pub fn session_hint(cli: Cli, text: &str) -> Option<String> {
+    let id = |word: &str| {
+        let word =
+            word.trim_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        (word.len() >= 8 && is_session(word) && word.chars().any(|c| c.is_ascii_digit()))
+            .then(|| word.to_owned())
+    };
+    let flags = session_flags(cli);
+    let words: Vec<&str> = text.split_whitespace().collect();
+    (0..words.len()).rev().find_map(|at| {
+        let word = words[at].trim_matches(['"', '\'', '`']);
+        match word.split_once('=') {
+            Some((flag, value)) if flags.contains(&flag) => id(value),
+            _ if flags.contains(&word) => words.get(at + 1).and_then(|next| id(next)),
+            _ => None,
+        }
+    })
+}
+
+pub fn cd_before(command: &str) -> Option<String> {
+    let line = command.trim();
+    let start = ["&&", ";"]
+        .iter()
+        .filter_map(|mark| line.rfind(mark))
+        .max()?;
+    line[..start]
+        .replace("&&", ";")
+        .split(';')
+        .rev()
+        .find_map(|part| {
+            let part = part.trim();
+            let rest = ["cd ", "Set-Location ", "sl ", "chdir "]
+                .iter()
+                .find_map(|word| part.strip_prefix(word))?;
+            let rest = rest.trim();
+            let rest = rest.strip_prefix("/d ").unwrap_or(rest).trim();
+            let path = rest.trim_matches(['"', '\'']);
+            (!path.is_empty()).then(|| path.to_owned())
+        })
+}
+
+pub fn joined_dir(base: &str, moved: &str) -> String {
+    let b = moved.as_bytes();
+    let rooted = moved.starts_with(['/', '\\', '~'])
+        || (b.len() > 1 && b[0].is_ascii_alphabetic() && b[1] == b':');
+    if rooted || base.is_empty() {
+        return moved.to_owned();
+    }
+    let slash = if base.contains('\\') && !base.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
+    format!("{}{slash}{moved}", base.trim_end_matches(['/', '\\']))
+}
+
+pub fn launch(shell: &Shell, command: &str) -> Option<Launch> {
+    let line = command.trim();
+    if line.contains('\n') {
+        return None;
+    }
+    let start = ["&&", ";"]
+        .iter()
+        .filter_map(|mark| line.rfind(mark).map(|at| at + mark.len()))
+        .max()
+        .unwrap_or(0);
+    let last = &line[start..];
+    if last.contains('|') {
+        return None;
+    }
+    let mut words = last.split_whitespace().skip_while(|word| {
+        !word.starts_with('-') && word.contains('=') && !word.contains(['/', '\\'])
+    });
+    let cli = program_of(words.next()?)?;
+    let rest: Vec<&str> = words.collect();
+    let quiet: &[&str] = match cli {
+        Cli::Codex => &["exec"],
+        Cli::OpenCode => &["run"],
+        Cli::Claude | Cli::Agy | Cli::Pi | Cli::Cursor => &["-p", "--print"],
+    };
+    if rest.iter().any(|word| quiet.contains(word)) {
+        return None;
+    }
+    let as_typed = |session| Launch {
+        cli,
+        command: command.to_owned(),
+        session,
+    };
+    if let Some(session) = session_hint(cli, last) {
+        return Some(as_typed(Some(session)));
+    }
+    let continues = ["-c", "--continue", "-r", "--resume", "--session", "resume"];
+    if !cli.names_session() || rest.iter().any(|word| continues.contains(word)) {
+        return Some(as_typed(None));
+    }
+    let session = new_session();
+    let named = match cli {
+        Cli::Pi => format!("{line} --session {}", pi_file(shell, &session)),
+        _ => format!("{line} --session-id {session}"),
+    };
+    Some(Launch {
+        cli,
+        command: named,
+        session: Some(session),
+    })
+}
+
 pub fn shell_work_refusal(cli: Cli) -> String {
     format!(
-        "{} には {RUN_SHELL_NAME} から頼めません。対象ごとの作業に分けて、{RUN_AGENTS} の jobs にまとめて頼んでください（agent は {}、モデルや effort の指定は options）。分けられない 1 つの作業は {RUN_AGENT} で頼んでください。",
+        "{} には {RUN_SHELL_NAME} から頼めません。{TERMINAL} でターミナルを開き、対話モードで起動して操作してください。対話なしで、対象ごとの結果をタスクのコメントに残すときは、{RUN_AGENTS} の jobs にまとめて頼んでください（agent は {}、モデルや effort の指定は options）。",
         cli.label(),
         cli.key()
     )
@@ -613,6 +753,7 @@ mod tests {
             assert_eq!(shell_work(command), None, "{command}");
         }
         let text = shell_work_refusal(Cli::Claude);
+        assert!(text.contains("terminal でターミナルを開き"), "{text}");
         assert!(text.contains("run_agents の jobs"), "{text}");
         assert!(text.contains("agent は claude"), "{text}");
     }
@@ -1107,6 +1248,88 @@ mod tests {
         assert_eq!(jobs[0].args()["session_id"], id.as_str());
         assert_eq!(jobs[1].session_id, None);
         assert!(jobs[1].args().get("session_id").is_none());
+    }
+
+    #[test]
+    fn an_interactive_launch_gets_a_session_the_app_can_resume() {
+        let claude = launch(&bash(), "claude --permission-mode auto").unwrap();
+        let id = claude.session.clone().unwrap();
+        assert_eq!(claude.cli, Cli::Claude);
+        assert_eq!(
+            claude.command,
+            format!("claude --permission-mode auto --session-id {id}")
+        );
+        let moved = launch(&bash(), "cd /srv/q7xk2mvp && claude").unwrap();
+        let id = moved.session.clone().unwrap();
+        assert_eq!(
+            moved.command,
+            format!("cd /srv/q7xk2mvp && claude --session-id {id}")
+        );
+        let pi = launch(&bash(), "pi").unwrap();
+        let id = pi.session.clone().unwrap();
+        assert_eq!(
+            pi.command,
+            format!("pi --session \"$HOME/.malakt-mahoz/pi/{id}.jsonl\"")
+        );
+        let again = launch(&bash(), &format!("claude --resume {ID}")).unwrap();
+        assert_eq!(again.session.as_deref(), Some(ID));
+        assert_eq!(again.command, format!("claude --resume {ID}"));
+        let last = launch(&bash(), "claude -c").unwrap();
+        assert_eq!((last.session, last.command.as_str()), (None, "claude -c"));
+        for (line, cli) in [
+            ("codex --yolo", Cli::Codex),
+            ("agent", Cli::Cursor),
+            ("cursor-agent", Cli::Cursor),
+            ("opencode", Cli::OpenCode),
+            ("agy", Cli::Agy),
+        ] {
+            let found = launch(&bash(), line).unwrap();
+            assert_eq!(
+                (found.cli, found.session, found.command.as_str()),
+                (cli, None, line)
+            );
+        }
+        for line in [
+            "claude -p q7xk2mvp",
+            "codex exec q7xk2mvp",
+            "ls",
+            "echo claude",
+        ] {
+            assert_eq!(launch(&bash(), line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_folder_a_launch_line_moves_to_is_joined_to_the_reported_one() {
+        assert_eq!(cd_before("claude"), None);
+        assert_eq!(cd_before("cd w8rn && claude").as_deref(), Some("w8rn"));
+        assert_eq!(
+            cd_before("cd /d \"C:\\q7xk 2mvp\" && codex").as_deref(),
+            Some("C:\\q7xk 2mvp")
+        );
+        assert_eq!(
+            cd_before("Set-Location h3nd; agent").as_deref(),
+            Some("h3nd")
+        );
+        assert_eq!(joined_dir("C:\\q7xk", "w8rn"), "C:\\q7xk\\w8rn");
+        assert_eq!(joined_dir("/home/q7xk/", "w8rn"), "/home/q7xk/w8rn");
+        assert_eq!(joined_dir("C:\\q7xk", "D:\\h3nd"), "D:\\h3nd");
+        assert_eq!(joined_dir("/home/q7xk", "/srv/h3nd"), "/srv/h3nd");
+    }
+
+    #[test]
+    fn the_session_is_read_from_the_resume_line_on_the_screen() {
+        for (cli, screen) in [
+            (Cli::Claude, format!("claude --resume {ID}")),
+            (Cli::Codex, format!("codex resume {ID}")),
+            (Cli::Cursor, format!("agent --resume={ID}")),
+            (Cli::OpenCode, format!("opencode -s {ID}")),
+            (Cli::Agy, format!("agy --conversation {ID}")),
+        ] {
+            let text = format!("q7xk2mvp\n  {screen}\n$ ");
+            assert_eq!(session_hint(cli, &text).as_deref(), Some(ID), "{screen}");
+        }
+        assert_eq!(session_hint(Cli::Codex, "codex resume --last"), None);
     }
 
     #[test]

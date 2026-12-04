@@ -1,5 +1,5 @@
 use crate::press::button;
-use gpui_kit::base::TestSupportExt;
+use gpui_kit::base::{ElementExt as _, TestSupportExt};
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
@@ -2027,6 +2027,16 @@ impl MainView {
                                     })),
                             ),
                     )
+                    .child(
+                        crate::render::window_grip(
+                            ("pane-bar-grip", id as usize),
+                            self.bar_pressed.clone(),
+                        )
+                        .flex_1()
+                        .min_w(px(8.))
+                        .h_full()
+                        .test_support(),
+                    )
                 })
                 .when(tools >= 1, |d| {
                     d.child(
@@ -2310,7 +2320,7 @@ impl MainView {
                             }
                         },
                     ))
-                    .child(body)
+                    .child(body.id(("pane-text", id as usize)).text_selection_region())
                     .test_support(),
             );
         }

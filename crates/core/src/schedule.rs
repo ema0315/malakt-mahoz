@@ -893,12 +893,15 @@ impl Store {
         name: &str,
         bytes: &[u8],
     ) -> Result<ScheduleFile> {
-        if bytes.len() as u64 > MAX_ATTACHMENT_BYTES {
-            return Err(Error::Invalid(format!(
-                "添付できるのは 1 ファイル {} MiB までです",
-                MAX_ATTACHMENT_BYTES / 1024 / 1024
-            )));
-        }
+        let upload = crate::attachment::Upload::from_bytes(name, bytes.to_vec())?;
+        self.add_schedule_upload(schedule_id, &upload)
+    }
+
+    pub fn add_schedule_upload(
+        &mut self,
+        schedule_id: &str,
+        upload: &crate::attachment::Upload,
+    ) -> Result<ScheduleFile> {
         self.schedule(schedule_id)?;
         let count: usize = self.conn.query_row(
             "SELECT COUNT(*) FROM schedule_files WHERE schedule_id = ?1",
@@ -913,13 +916,13 @@ impl Store {
         let file = ScheduleFile {
             id: new_id(),
             schedule_id: schedule_id.to_owned(),
-            name: crate::attachment::clean_name(name),
-            size: bytes.len() as u64,
-            hash: crate::attachment::hash_of(bytes),
+            name: crate::attachment::clean_name(&upload.name),
+            size: upload.size,
+            hash: upload.hash.clone(),
             created_at: now_ms(),
         };
         let tx = self.conn.transaction()?;
-        crate::attachment::put_blob(&tx, &file.hash, bytes)?;
+        crate::attachment::put_upload(&tx, upload)?;
         insert_file(&tx, &file)?;
         tx.commit()?;
         Ok(file)
@@ -1825,7 +1828,15 @@ mod tests {
         assert!(s.add_schedule_file(&made.id, "over.txt", b"x").is_err());
         let big = vec![0u8; crate::MAX_ATTACHMENT_BYTES as usize + 1];
         let (mut s, _, _, made) = template_store();
-        assert!(s.add_schedule_file(&made.id, "big.bin", &big).is_err());
+        let zipped = s.add_schedule_file(&made.id, "q7xk2mvp.bin", &big).unwrap();
+        assert_eq!(zipped.name, "q7xk2mvp.bin.zip");
+        assert!(zipped.size < crate::MAX_ATTACHMENT_BYTES / 100);
+        let bytes = s.blob(&zipped.hash).unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut entry = archive.by_name("q7xk2mvp.bin").unwrap();
+        let mut inside = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut inside).unwrap();
+        assert_eq!(inside, big);
         assert!(s.add_schedule_file("に載", "a.txt", b"x").is_err());
     }
 

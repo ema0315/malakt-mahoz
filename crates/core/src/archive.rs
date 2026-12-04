@@ -51,6 +51,7 @@ pub struct Data {
     pub schedules: Vec<crate::schedule::Schedule>,
     pub schedule_files: Vec<crate::schedule::ScheduleFile>,
     pub routines: Vec<crate::routine::Routine>,
+    pub catch_rules: Vec<crate::catch::CatchRule>,
     pub work_logs: Vec<crate::pomodoro::WorkLog>,
     pub artifacts: Vec<crate::artifact::Artifact>,
     pub import_origins: Vec<crate::intake::Origin>,
@@ -325,6 +326,10 @@ pub fn export<W: Write + Seek>(store: &Store, out: W) -> Result<Manifest> {
         serde_json::to_vec(&data.schedule_files)?,
     )?;
     put("data/routines.json", serde_json::to_vec(&data.routines)?)?;
+    put(
+        "data/catch_rules.json",
+        serde_json::to_vec(&data.catch_rules)?,
+    )?;
     put("data/work_logs.json", serde_json::to_vec(&data.work_logs)?)?;
     put("data/artifacts.json", serde_json::to_vec(&data.artifacts)?)?;
     put(
@@ -443,6 +448,11 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
         .iter()
         .map(crate::routine::clean)
         .collect::<Result<_>>()?;
+    let catch_rules: Vec<crate::catch::CatchRule> = read_optional(zip, "data/catch_rules.json")?;
+    let catch_rules = catch_rules
+        .iter()
+        .map(crate::catch::clean)
+        .collect::<Result<_>>()?;
     let work_logs: Vec<crate::pomodoro::WorkLog> = read_optional(zip, "data/work_logs.json")?;
     let work_logs = work_logs
         .iter()
@@ -501,6 +511,7 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
         schedules,
         schedule_files,
         routines,
+        catch_rules,
         work_logs,
         artifacts,
         import_origins,

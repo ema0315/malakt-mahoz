@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 #[cfg(any(windows, target_os = "macos"))]
 use gpui_kit::RenderImage;
-use gpui_kit::{Bounds, Pixels, Window};
+use gpui_kit::{Bounds, Corners, Pixels, Window};
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
 use wry::{dpi, NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
 
@@ -372,6 +372,186 @@ fn artifact_response(
 
 struct Wry {
     view: WebView,
+    bounds: std::cell::Cell<Bounds<Pixels>>,
+    corners: std::cell::Cell<Corners<Pixels>>,
+}
+
+impl Wry {
+    fn shape(&self) -> Result<(), String> {
+        let bounds = self.bounds.get();
+        let size = (
+            f32::from(bounds.size.width).max(1.),
+            f32::from(bounds.size.height).max(1.),
+        );
+        let corners = self.corners.get();
+        let radii = [
+            corners.top_left,
+            corners.top_right,
+            corners.bottom_right,
+            corners.bottom_left,
+        ]
+        .map(f32::from);
+        cut_corners(&self.view, size, radii)
+    }
+}
+
+#[cfg(any(windows, target_os = "linux", test))]
+pub(crate) fn rounded_rows(width: i32, height: i32, radii: [f32; 4]) -> Vec<[i32; 4]> {
+    let [top_left, top_right, bottom_right, bottom_left] = radii.map(|r| r.max(0.));
+    let inset = |radius: f32, from_edge: i32| -> i32 {
+        if radius <= 0. || from_edge as f32 >= radius {
+            return 0;
+        }
+        let rise = radius - (from_edge as f32 + 0.5);
+        (radius - (radius * radius - rise * rise).max(0.).sqrt()).round() as i32
+    };
+    let mut rows: Vec<[i32; 4]> = Vec::new();
+    for y in 0..height.max(0) {
+        let from_bottom = height - 1 - y;
+        let left = inset(top_left, y).max(inset(bottom_left, from_bottom));
+        let right = width - inset(top_right, y).max(inset(bottom_right, from_bottom));
+        if right <= left {
+            continue;
+        }
+        match rows.last_mut() {
+            Some(last)
+                if last[0] == left && last[0] + last[2] == right && last[1] + last[3] == y =>
+            {
+                last[3] += 1
+            }
+            _ => rows.push([left, y, right - left, 1]),
+        }
+    }
+    rows
+}
+
+#[cfg(windows)]
+fn cut_corners(view: &WebView, size: (f32, f32), radii: [f32; 4]) -> Result<(), String> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+    use wry::WebViewExtWindows;
+
+    let failed = |e: windows::core::Error| e.message();
+    let mut hwnd = HWND::default();
+    unsafe { view.controller().ParentWindow(&mut hwnd) }.map_err(failed)?;
+    if radii.iter().all(|r| *r <= 0.) {
+        unsafe { SetWindowRgn(hwnd, None, true) };
+        return Ok(());
+    }
+    let mut client = RECT::default();
+    unsafe { GetClientRect(hwnd, &mut client) }.map_err(failed)?;
+    let (width, height) = (client.right - client.left, client.bottom - client.top);
+    let scale = width as f32 / size.0;
+    let region = unsafe { CreateRectRgn(0, 0, 0, 0) };
+    for [x, y, w, h] in rounded_rows(width, height, radii.map(|r| r * scale)) {
+        let row = unsafe { CreateRectRgn(x, y, x + w, y + h) };
+        unsafe {
+            CombineRgn(Some(region), Some(region), Some(row), RGN_OR);
+            let _ = DeleteObject(row.into());
+        }
+    }
+    if unsafe { SetWindowRgn(hwnd, Some(region), true) } == 0 {
+        unsafe {
+            let _ = DeleteObject(region.into());
+        }
+        return Err(windows::core::Error::from_thread().message());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn cut_corners(view: &WebView, _size: (f32, f32), radii: [f32; 4]) -> Result<(), String> {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use wry::WebViewExtMacOS;
+
+    let web = view.webview();
+    let radius = radii.iter().copied().fold(0f32, f32::max);
+    web.setWantsLayer(true);
+    let layer: *mut AnyObject = unsafe { msg_send![&*web, layer] };
+    let Some(layer) = (unsafe { layer.as_ref() }) else {
+        return Err("ページの層がありません".to_owned());
+    };
+    let flipped: bool = unsafe { msg_send![layer, contentsAreFlipped] };
+    let [top_left, top_right, bottom_right, bottom_left] = if flipped {
+        [1usize, 2, 8, 4]
+    } else {
+        [4usize, 8, 2, 1]
+    };
+    let mask = [top_left, top_right, bottom_right, bottom_left]
+        .into_iter()
+        .zip(radii)
+        .filter(|(_, r)| *r > 0.)
+        .fold(0usize, |mask, (bit, _)| mask | bit);
+    unsafe {
+        let _: () = msg_send![layer, setCornerRadius: f64::from(radius)];
+        let _: () = msg_send![layer, setMaskedCorners: mask];
+        let _: () = msg_send![layer, setMasksToBounds: radius > 0.];
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn cut_corners(view: &WebView, size: (f32, f32), radii: [f32; 4]) -> Result<(), String> {
+    use gtk::glib::translate::ToGlibPtr;
+    use gtk::prelude::*;
+    use wry::WebViewExtUnix;
+    use x11rb::connection::Connection;
+    use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
+    use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
+
+    unsafe extern "C" {
+        fn gdk_x11_window_get_xid(window: *mut gtk::gdk::ffi::GdkWindow) -> std::ffi::c_ulong;
+    }
+    let Some(window) = view.webview().toplevel().and_then(|top| top.window()) else {
+        return Err("ページのウィンドウがありません".to_owned());
+    };
+    let xid = unsafe { gdk_x11_window_get_xid(window.to_glib_none().0) } as u32;
+    let failed = |e: &dyn std::fmt::Display| e.to_string();
+    let (conn, _) = x11rb::connect(None).map_err(|e| failed(&e))?;
+    if radii.iter().all(|r| *r <= 0.) {
+        conn.shape_mask(SO::SET, SK::BOUNDING, xid, 0, 0, x11rb::NONE)
+            .map_err(|e| failed(&e))?
+            .check()
+            .map_err(|e| failed(&e))?;
+    } else {
+        let scale = window.scale_factor() as f32;
+        let rows = rounded_rows(
+            (size.0 * scale).round() as i32,
+            (size.1 * scale).round() as i32,
+            radii.map(|r| r * scale),
+        );
+        let rectangles: Vec<Rectangle> = rows
+            .into_iter()
+            .map(|[x, y, w, h]| Rectangle {
+                x: x as i16,
+                y: y as i16,
+                width: w as u16,
+                height: h as u16,
+            })
+            .collect();
+        conn.shape_rectangles(
+            SO::SET,
+            SK::BOUNDING,
+            ClipOrdering::UNSORTED,
+            xid,
+            0,
+            0,
+            &rectangles,
+        )
+        .map_err(|e| failed(&e))?
+        .check()
+        .map_err(|e| failed(&e))?;
+    }
+    conn.flush().map_err(|e| failed(&e))
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn cut_corners(_view: &WebView, _size: (f32, f32), _radii: [f32; 4]) -> Result<(), String> {
+    Err("この OS では、ページの角を丸められません".into())
 }
 
 fn text(e: wry::Error) -> String {
@@ -402,7 +582,17 @@ impl Engine for Wry {
     }
 
     fn place(&self, bounds: Bounds<Pixels>) -> Result<(), String> {
-        self.view.set_bounds(rect(bounds)).map_err(text)
+        self.view.set_bounds(rect(bounds)).map_err(text)?;
+        self.bounds.set(bounds);
+        if self.corners.get() == Corners::default() {
+            return Ok(());
+        }
+        self.shape()
+    }
+
+    fn round(&self, corners: Corners<Pixels>) -> Result<(), String> {
+        self.corners.set(corners);
+        self.shape()
     }
 
     fn show(&self, visible: bool) -> Result<(), String> {
@@ -719,9 +909,17 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
         .and_then(|w| unsafe { w.Environment() })
         .and_then(|e| e.cast())
         .map_err(failed)?;
-    let handler = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
+    let handler = ContextMenuRequestedEventHandler::create(Box::new(move |sender, args| {
         let Some(args) = args else {
             return Ok(());
+        };
+        let shown = match &sender {
+            Some(sender) => {
+                let mut source = PWSTR::null();
+                unsafe { sender.Source(&mut source)? };
+                crate::artifact::canonical(&take_pwstr(source)).into_owned()
+            }
+            None => String::new(),
         };
         let custom = |label: &HSTRING,
                       event: Event|
@@ -775,6 +973,12 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
                         items.RemoveValueAtIndex(index)?;
                         items.InsertValueAtIndex(index, &print)?;
                     }
+                    if let Some(title) = crate::browser::translate::page_menu_label(&shown) {
+                        let translate = custom(&HSTRING::from(title), Event::Translate)?;
+                        unsafe { items.InsertValueAtIndex(index + 1, &translate)? };
+                        index += 1;
+                        count += 1;
+                    }
                 }
                 ("openLinkInNewWindow", Some(url)) => {
                     let tab = custom(&HSTRING::from(NEW_TAB_LABEL), Event::NewTab(url.clone()))?;
@@ -804,6 +1008,162 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
 
 #[cfg(windows)]
 const NEW_TAB_LABEL: &str = "リンクを新しいタブで開く";
+
+#[cfg(target_os = "macos")]
+fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Result<(), String> {
+    use wry::WebViewExtMacOS;
+
+    mac_menu::watch(&view.webview(), Rc::new(send))
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Wry {
+    fn drop(&mut self) {
+        use wry::WebViewExtMacOS;
+
+        mac_menu::forget(&self.view.webview());
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac_menu {
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+    use std::rc::Rc;
+
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{class, msg_send, sel, MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{NSEvent, NSMenu, NSMenuItem};
+    use objc2_foundation::NSString;
+    use objc2_web_kit::WKWebView;
+
+    use crate::browser::Event;
+
+    type Sender = Rc<dyn Fn(Event)>;
+
+    thread_local! {
+        static SENDERS: RefCell<HashMap<usize, Sender>> = RefCell::new(HashMap::new());
+        static ADDED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    fn key(view: &AnyObject) -> usize {
+        view as *const AnyObject as usize
+    }
+
+    pub(super) fn watch(view: &WKWebView, send: Sender) -> Result<(), String> {
+        let object: &AnyObject = view.as_ref();
+        SENDERS.with_borrow_mut(|senders| senders.insert(key(object), send));
+        if ADDED.get() {
+            return Ok(());
+        }
+        let class = object.class() as *const AnyClass as *mut AnyClass;
+        let opening: unsafe extern "C-unwind" fn(&AnyObject, Sel, &NSMenu, &NSEvent) =
+            will_open_menu;
+        let chosen: unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) = translate_chosen;
+        let added = unsafe {
+            objc2::ffi::class_addMethod(
+                class,
+                sel!(willOpenMenu:withEvent:),
+                std::mem::transmute::<
+                    unsafe extern "C-unwind" fn(&AnyObject, Sel, &NSMenu, &NSEvent),
+                    Imp,
+                >(opening),
+                c"v@:@@".as_ptr(),
+            )
+            .as_bool()
+                && objc2::ffi::class_addMethod(
+                    class,
+                    sel!(malaktTranslate:),
+                    std::mem::transmute::<
+                        unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject),
+                        Imp,
+                    >(chosen),
+                    c"v@:@".as_ptr(),
+                )
+                .as_bool()
+        };
+        if !added {
+            return Err("右クリックのメニューを変えられません".to_owned());
+        }
+        ADDED.set(true);
+        Ok(())
+    }
+
+    pub(super) fn forget(view: &WKWebView) {
+        let object: &AnyObject = view.as_ref();
+        SENDERS.with_borrow_mut(|senders| senders.remove(&key(object)));
+    }
+
+    unsafe extern "C-unwind" fn will_open_menu(
+        this: &AnyObject,
+        _: Sel,
+        menu: &NSMenu,
+        event: &NSEvent,
+    ) {
+        let _: () = unsafe {
+            msg_send![super(this, class!(WKWebView)), willOpenMenu: menu, withEvent: event]
+        };
+        if !SENDERS.with_borrow(|senders| senders.contains_key(&key(this))) {
+            return;
+        }
+        let view = unsafe { &*(this as *const AnyObject as *const WKWebView) };
+        let shown = unsafe { view.URL() }
+            .and_then(|url| url.absoluteString())
+            .map(|url| url.to_string())
+            .unwrap_or_default();
+        let shown = crate::artifact::canonical(&shown).into_owned();
+        let Some(title) = crate::browser::translate::page_menu_label(&shown) else {
+            return;
+        };
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let item = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(title),
+                Some(sel!(malaktTranslate:)),
+                &NSString::from_str(""),
+            )
+        };
+        unsafe { item.setTarget(Some(this)) };
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        menu.addItem(&item);
+    }
+
+    unsafe extern "C-unwind" fn translate_chosen(this: &AnyObject, _: Sel, _: &AnyObject) {
+        let send = SENDERS.with_borrow(|senders| senders.get(&key(this)).cloned());
+        if let Some(send) = send {
+            send(Event::Translate);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Result<(), String> {
+    use webkit2gtk::{ContextMenuExt, ContextMenuItem, WebViewExt};
+    use wry::WebViewExtUnix;
+
+    view.webview()
+        .connect_context_menu(move |webview, menu, _, hit| {
+            use webkit2gtk::HitTestResultExt;
+            let shown = webview.uri().map(|u| u.to_string()).unwrap_or_default();
+            let shown = crate::artifact::canonical(&shown).into_owned();
+            if hit.context_is_link() || hit.context_is_selection() {
+                return false;
+            }
+            let Some(title) = crate::browser::translate::page_menu_label(&shown) else {
+                return false;
+            };
+            let action = webkit2gtk::gio::SimpleAction::new("malakt-translate", None);
+            let send = send.clone();
+            action.connect_activate(move |_, _| send(Event::Translate));
+            menu.append(&ContextMenuItem::new_separator());
+            menu.append(&ContextMenuItem::from_gaction(&action, title, None));
+            false
+        });
+    Ok(())
+}
 
 #[cfg(target_os = "macos")]
 fn watch_downloads(_: &WebView, _: impl Fn(Event) + Clone + 'static) -> Result<(), String> {
@@ -1200,6 +1560,7 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
         let builder = builder
             .with_bounds(rect(bounds))
             .with_visible(false)
+            .with_focused(false)
             .with_accept_first_mouse(true)
             .with_clipboard(true)
             .with_hotkeys_zoom(false)
@@ -1209,6 +1570,10 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
             .with_initialization_script_for_main_only(popup_script(), false)
             .with_initialization_script_for_main_only(key_script(), false)
             .with_initialization_script_for_main_only(crate::artifact::DATA_SCRIPT, true)
+            .with_initialization_script_for_main_only(
+                crate::catch::page_script(crate::catch::browser_on()),
+                true,
+            )
             .with_ipc_handler({
                 let send = send.clone();
                 move |request| {
@@ -1230,7 +1595,12 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
                         "lock" => send(Event::Lock),
                         "moved" => send(Event::Moved),
                         _ => {
-                            if let Some(step) = Zoom::parse(body) {
+                            if let Some(notice) = crate::catch::page_notice(body) {
+                                send(Event::Notice {
+                                    title: notice.title,
+                                    body: notice.body,
+                                });
+                            } else if let Some(step) = Zoom::parse(body) {
                                 send(Event::Zoom(step));
                             } else if let Some(url) = popup_url(body) {
                                 send(Event::Popup(url.to_owned()));
@@ -1313,10 +1683,14 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
         let view = builder
             .build_as_child(&parent)
             .map_err(|e| format!("ブラウザを開けませんでした: {e}"))?;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         customize_menu(&view, send.clone())?;
         watch_downloads(&view, send)?;
-        Ok(Rc::new(Wry { view }) as Rc<dyn Engine>)
+        Ok(Rc::new(Wry {
+            view,
+            bounds: std::cell::Cell::new(bounds),
+            corners: std::cell::Cell::new(Corners::default()),
+        }) as Rc<dyn Engine>)
     })
 }
 
@@ -1389,10 +1763,40 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::{
-        find_script, key_script, leaves_artifact, popup_script, popup_url, rect, stays_inside,
-        window_hint,
+        find_script, key_script, leaves_artifact, popup_script, popup_url, rect, rounded_rows,
+        stays_inside, window_hint,
     };
     use crate::browser::WindowHint;
+
+    #[test]
+    fn a_page_keeps_only_the_inside_of_its_round_corners() {
+        let covered = |rows: &[[i32; 4]], x: i32, y: i32| {
+            rows.iter()
+                .any(|[rx, ry, w, h]| x >= *rx && x < rx + w && y >= *ry && y < ry + h)
+        };
+        let square = rounded_rows(40, 30, [0.; 4]);
+        assert_eq!(square, vec![[0, 0, 40, 30]]);
+
+        let bottom = rounded_rows(40, 30, [0., 0., 10., 10.]);
+        assert!(covered(&bottom, 0, 0));
+        assert!(covered(&bottom, 39, 0));
+        assert!(!covered(&bottom, 0, 29));
+        assert!(!covered(&bottom, 39, 29));
+        assert!(!covered(&bottom, 1, 27));
+        assert!(covered(&bottom, 10, 29));
+        assert!(covered(&bottom, 0, 19));
+        assert!(covered(&bottom, 5, 25));
+        let area: i32 = bottom.iter().map(|[_, _, w, h]| w * h).sum();
+        let cut = 2. * (100. - std::f32::consts::PI * 25.);
+        assert!((area as f32 - (1200. - cut)).abs() < 8., "{area}");
+
+        let all = rounded_rows(40, 30, [10.; 4]);
+        for (x, y) in [(0, 0), (39, 0), (39, 29), (0, 29)] {
+            assert!(!covered(&all, x, y), "{x} {y}");
+        }
+        assert!(covered(&all, 20, 0));
+        assert!(covered(&all, 0, 15));
+    }
 
     #[test]
     fn the_popup_script_has_every_value_filled_in() {

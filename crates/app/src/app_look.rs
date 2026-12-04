@@ -11,7 +11,6 @@ const COLOR: &str = "app.icon_color";
 const CHANGED: &str = "app_look.changed";
 pub const HIDDEN_TITLE: &str = "-";
 pub const TILE_RGB: (u8, u8, u8) = (0x17, 0x22, 0x3b);
-pub const ICON_PX: [u32; 3] = [256, 160, 96];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppLook {
@@ -209,28 +208,10 @@ pub fn set_icon(icon: Option<&str>, color: Option<&str>, cx: &mut App) -> Result
 }
 
 pub fn add_image_file(path: &std::path::Path, cx: &mut App) -> Result<String, String> {
-    let png = shrink_file(path)?;
+    let png = malakt_ai::picture::fit_file(path)?;
     crate::db::shared(cx)
         .update(cx, |db, _| db.store.add_custom_icon(&png))
         .map_err(|error| error.to_string())
-}
-
-fn shrink_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let mut last = String::new();
-    for px in ICON_PX {
-        match crate::icons::shrink_file_to(path, px) {
-            Ok(png) if png.len() <= malakt_core::icon::MAX_CUSTOM_ICON_BYTES => return Ok(png),
-            Ok(_) => {}
-            Err(error) => return Err(error),
-        }
-        last = format!(
-            "画像 {} が大きすぎてアイコンにできませんでした。",
-            path.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        );
-    }
-    Err(last)
 }
 
 pub fn is_choosable(icon: &str) -> bool {

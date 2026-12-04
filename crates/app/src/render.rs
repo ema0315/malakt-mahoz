@@ -1204,6 +1204,8 @@ fn one_line(text: &str) -> String {
 
 const COMMENT_FACE: Pixels = px(24.);
 const COMMENT_BUBBLE: Pixels = px(14.);
+const COMMENT_LANE_BASIS: Pixels = px(360.);
+const COMMENT_LANE_ROOM: f32 = 0.25;
 
 pub(crate) fn avatar(name: &str, cx: &App) -> Div {
     let theme = cx.theme();
@@ -3134,6 +3136,26 @@ impl MainView {
             ))
     }
 
+    fn read_only_mark(
+        &self,
+        id: impl Into<ElementId>,
+        task_id: &str,
+        size: Pixels,
+        cx: &App,
+    ) -> Option<impl IntoElement> {
+        self.read_only_tasks.contains(task_id).then(|| {
+            div()
+                .id(id)
+                .flex_none()
+                .text_color(cx.theme().muted_foreground)
+                .child(app_icon("lock").size(size))
+                .tooltip(|window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new("読み取りのみ").build(window, cx)
+                })
+                .test_support()
+        })
+    }
+
     fn render_due_row(
         &self,
         ix: usize,
@@ -3155,11 +3177,12 @@ impl MainView {
             .cursor_pointer()
             .lit(theme.list_hover, cx)
             .child(
-                div()
+                row()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .child(task.title.clone()),
+                    .gap_1p5()
+                    .child(div().min_w_0().truncate().child(task.title.clone()))
+                    .children(self.read_only_mark(("due-read-only", ix), &id, px(12.), cx)),
             )
             .when(roomy, |d| {
                 d.child(
@@ -4691,7 +4714,8 @@ impl MainView {
                         .when(closed, |d| {
                             d.text_color(theme.muted_foreground).line_through()
                         })
-                        .child(task.title.clone())
+                        .child(div().min_w_0().truncate().child(task.title.clone()))
+                        .children(self.read_only_mark(("read-only", ix), &task.id, px(12.), cx))
                         .children(repeating)
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             if this.dragging_task() {
@@ -5025,12 +5049,22 @@ impl MainView {
         &self,
         which: Compose,
         input: &Entity<TextareaState>,
-        height: Pixels,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = cx.theme().clone();
         let line = crate::theme::strong_border(cx);
         let preview = self.previewing.contains(&which);
+        let wide = self.shown_wide() == Some(which);
+        let tab_line = if !preview && self.compose_focus == Some(which) {
+            theme.ring
+        } else {
+            line
+        };
+        let body_fill = if preview {
+            theme.background
+        } else {
+            theme.input_background()
+        };
         let key = match which {
             Compose::Description => "desc",
             Compose::Comment => "comment",
@@ -5052,12 +5086,13 @@ impl MainView {
                 .font_weight(FontWeight::BOLD)
                 .cursor_pointer()
                 .when(active, |d| {
-                    d.border_color(line)
-                        .bg(theme.background)
+                    d.border_color(tab_line)
+                        .bg(body_fill)
                         .text_color(theme.foreground)
                 })
                 .when(!active, |d| {
-                    d.border_color(transparent_black())
+                    d.mb_0()
+                        .border_color(transparent_black())
                         .text_color(theme.muted_foreground)
                         .lit(theme.secondary_hover, cx)
                 })
@@ -5070,8 +5105,6 @@ impl MainView {
         let tabs = row()
             .items_end()
             .gap_1()
-            .border_b_1()
-            .border_color(line)
             .child(tab("write", "書く", !preview, cx))
             .child(tab("preview", "プレビュー", preview, cx))
             .child(
@@ -5085,12 +5118,33 @@ impl MainView {
                     } else {
                         "Markdown が使えます"
                     }),
-            );
+            )
+            .when(which.widens(), |d| {
+                d.child(
+                    div().pb_1().child(feel::gloss(
+                        button(SharedString::from(format!("{key}-wide")))
+                            .icon(app_icon(if wide { "minimize-2" } else { "maximize-2" }))
+                            .ghost()
+                            .small()
+                            .tooltip(if wide { "縮める" } else { "広げる" })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.set_wide_compose((!wide).then_some(which), window, cx)
+                            })),
+                    )),
+                )
+            });
+        let preview_height = self
+            .compose_seen
+            .borrow()
+            .get(&which)
+            .copied()
+            .unwrap_or(px(88.));
         let body: AnyElement = if preview {
             let value = input.read(cx).value().to_string();
             let panel = div()
                 .id(SharedString::from(format!("{key}-preview-body")))
-                .min_h(height)
+                .when(wide, |d| d.min_h_full())
+                .when(!wide, |d| d.min_h(preview_height))
                 .px_3()
                 .py_2()
                 .rounded(feel::md())
@@ -5098,7 +5152,7 @@ impl MainView {
                 .border_color(line)
                 .bg(theme.background)
                 .text_sm();
-            if value.trim().is_empty() {
+            let shown = if value.trim().is_empty() {
                 panel
                     .text_color(theme.muted_foreground)
                     .child("プレビューするものがありません")
@@ -5120,40 +5174,117 @@ impl MainView {
                     )
                     .test_support()
                     .into_any_element()
+            };
+            if wide {
+                div()
+                    .id(SharedString::from(format!("{key}-preview-scroll")))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .child(shown)
+                    .into_any_element()
+            } else {
+                shown
             }
         } else {
+            let seen = self.compose_seen.clone();
+            let floor = self
+                .comment_edit_floor
+                .filter(|_| which == Compose::Edit && !wide);
             div()
                 .id(SharedString::from(format!("{key}-body")))
+                .relative()
                 .w_full()
+                .when(wide, |d| d.flex_1().min_h_0())
+                .when_some(floor, |d, floor| d.min_h(floor))
                 .child(
                     Textarea::new(input)
-                        .h(height)
+                        .rounded_tl(px(0.))
+                        .when(wide, |t| t.h(relative(1.)))
                         .border_color(line)
                         .on_paste(self.paste_files_into(which, cx)),
+                )
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            seen.borrow_mut().insert(which, bounds.size.height);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
                 )
                 .test_support()
                 .into_any_element()
         };
+        let grip = (!wide && !preview).then(|| {
+            let dragging = self.compose_drag.is_some_and(|(w, _, _)| w == which);
+            let group = SharedString::from(format!("{key}-grip"));
+            div()
+                .id(group.clone())
+                .group(group.clone())
+                .mt(px(-6.))
+                .h(px(10.))
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_row_resize()
+                .child(
+                    div()
+                        .h(px(4.))
+                        .w(px(if dragging { 56. } else { 40. }))
+                        .rounded_full()
+                        .bg(if dragging { theme.ring } else { line })
+                        .group_hover(group, |s| s.bg(theme.ring).w(px(56.))),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.compose_input(which)
+                            .update(cx, |s, cx| s.focus(window, cx));
+                        if event.click_count >= 2 {
+                            this.reset_compose_rows(which, cx);
+                        } else {
+                            this.start_compose_drag(which, event.position.y, cx);
+                        }
+                    }),
+                )
+                .tooltip(|window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new("高さを変更").build(window, cx)
+                })
+                .test_support()
+        });
         let attach = row()
             .gap_3()
             .flex_wrap()
             .child(self.attach_button(which, cx))
             .child(
                 div()
+                    .max_w_full()
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(format!(
-                        "貼り付けやドラッグ＆ドロップでも添付できます（{} まで）",
+                        "貼り付けやドラッグ＆ドロップでも添付できます（{} を超えるファイルは zip に圧縮）",
                         view::format_bytes(malakt_core::MAX_ATTACHMENT_BYTES)
                     )),
             );
         col()
             .gap_2()
             .rounded(feel::md())
+            .when(wide, |d| d.flex_1().min_h_0())
             .drops_files_into(which, cx)
-            .child(tabs)
-            .child(body)
-            .child(attach)
+            .child(
+                div()
+                    .flex()
+                    .flex_col_reverse()
+                    .when(wide, |d| d.flex_1().min_h_0())
+                    .child(body)
+                    .child(tabs),
+            )
+            .children(grip)
+            .when(which != Compose::Edit, |d| d.child(attach))
     }
 
     fn paste_files_into(
@@ -5166,15 +5297,12 @@ impl MainView {
             let Some((paths, images)) = crate::ai_view::pasted_files(item) else {
                 return false;
             };
-            let files = if paths.is_empty() {
-                images
-                    .into_iter()
-                    .map(|(name, bytes)| (name, Ok(bytes)))
-                    .collect()
+            let incoming = if paths.is_empty() {
+                crate::state::Incoming::Bytes(images)
             } else {
-                crate::state::read_files(&paths)
+                crate::state::Incoming::Paths(paths)
             };
-            view.update(cx, |this, cx| this.attach_into(which, files, window, cx))
+            view.update(cx, |this, cx| this.attach_into(which, incoming, window, cx))
                 .is_ok()
         }
     }
@@ -5192,6 +5320,7 @@ impl MainView {
                 .label("ファイルを添付")
                 .framed(cx)
                 .xsmall()
+                .loading(self.attaching > 0)
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.pick_files_into(which, window, cx)),
                 ),
@@ -5270,6 +5399,7 @@ impl MainView {
                         button("att-add")
                             .label("ファイルを追加")
                             .small()
+                            .loading(self.attaching > 0)
                             .on_click(cx.listener(|this, _, window, cx| this.attach(window, cx))),
                     )),
             )
@@ -5353,10 +5483,18 @@ impl MainView {
                 .tooltip(tip)
         };
         let actions = row()
+            .id(("comment-tools", ix))
             .flex_none()
+            .p_0p5()
             .gap_0p5()
             .items_center()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .shadow_sm()
             .opacity(0.)
+            .hover(|s| s.opacity(1.))
             .group_hover(group.clone(), |s| s.opacity(1.))
             .child(feel::gloss(
                 tool(("comment-link", ix).into(), "link", "リンク").on_click(cx.listener(
@@ -5392,7 +5530,29 @@ impl MainView {
                         this.write(cx, |s| s.delete_comment(&delete_id));
                     },
                 )),
-            ));
+            ))
+            .test_support();
+        let slot = row().h(px(0.)).flex_none();
+        let (meta_tools, edge_tools) = match (editing, grouped) {
+            (true, _) => (None, None),
+            (false, false) => (Some(slot.items_center().child(actions)), None),
+            (false, true) => (
+                None,
+                Some(
+                    slot.items_start()
+                        .relative()
+                        .top(px(-14.))
+                        .when(mine, |d| d.justify_start())
+                        .when(!mine, |d| d.justify_end())
+                        .child(actions),
+                ),
+            ),
+        };
+        let (tools_before, tools_after) = if mine {
+            (meta_tools, None)
+        } else {
+            (None, meta_tools)
+        };
         let meta = row()
             .gap_2()
             .items_center()
@@ -5400,9 +5560,11 @@ impl MainView {
             .text_xs()
             .text_color(theme.muted_foreground)
             .when(mine, |d| d.justify_end())
+            .children(tools_before)
             .child(div().text_sm().text_color(theme.foreground).child(name))
             .child(view::format_relative(c.created_at, now))
-            .when(c.is_edited(), |d| d.child("（編集済み）"));
+            .when(c.is_edited(), |d| d.child("（編集済み）"))
+            .children(tools_after);
         let corner = px(4.);
         let bubble = col()
             .id(("comment-bubble", ix))
@@ -5417,7 +5579,7 @@ impl MainView {
             })
             .border_1()
             .border_color(transparent_black())
-            .when(editing, |d| d.w_full().border_color(theme.ring))
+            .when(editing, |d| d.w_full().p_0().bg(transparent_black()))
             .when(focus.is_some(), |d| d.border_color(theme.primary))
             .when(editing, |d| d.child(self.render_comment_edit(ix, cx)))
             .when(!editing, |d| {
@@ -5472,6 +5634,7 @@ impl MainView {
                     ("comment-agent", ix),
                     run,
                     true,
+                    None,
                     cx,
                 )
             }))
@@ -5485,13 +5648,35 @@ impl MainView {
             .when(!grouped, |d| d.child(meta))
             .child(
                 row()
-                    .max_w(relative(0.85))
-                    .when(editing, |d| d.w_full())
-                    .gap_1()
-                    .items_start()
+                    .w_full()
                     .when(mine, |d| d.flex_row_reverse())
-                    .child(bubble)
-                    .when(!editing, |d| d.child(actions)),
+                    .child(
+                        row()
+                            .id(("comment-lane", ix))
+                            .relative()
+                            .min_w_0()
+                            .flex_basis(COMMENT_LANE_BASIS)
+                            .flex_grow(if editing { 1. } else { 1. - COMMENT_LANE_ROOM })
+                            .items_start()
+                            .when(mine, |d| d.justify_end())
+                            .child(
+                                col()
+                                    .flex_col_reverse()
+                                    .min_w_0()
+                                    .when(editing, |d| d.w_full())
+                                    .child(
+                                        bubble
+                                            .max_w_full()
+                                            .when(mine, |d| d.self_end())
+                                            .when(!mine, |d| d.self_start()),
+                                    )
+                                    .children(edge_tools),
+                            )
+                            .test_support(),
+                    )
+                    .when(!editing, |d| {
+                        d.child(div().flex_basis(px(0.)).flex_grow(COMMENT_LANE_ROOM))
+                    }),
             );
         row()
             .group(group)
@@ -5516,9 +5701,10 @@ impl MainView {
 
     fn render_comment_edit(&self, ix: usize, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
+        let wide = self.shown_wide() == Some(Compose::Edit);
         col()
-            .gap_1()
-            .drops_files_into(Compose::Edit, cx)
+            .gap_2()
+            .when(wide, |d| d.flex_1().min_h_0())
             .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                 if this.editing_comment.is_some() {
                     this.save_comment_edit(window, cx);
@@ -5527,19 +5713,11 @@ impl MainView {
             .child(
                 div()
                     .id(("comment-edit-input", ix))
-                    .ml(px(-8.))
-                    .mr(px(-16.))
-                    .mt(px(-6.5))
-                    .when_some(self.comment_edit_floor, |d, floor| d.min_h(floor))
-                    .text_sm()
+                    .flex()
+                    .flex_col()
+                    .when(wide, |d| d.flex_1().min_h_0())
                     .test_support()
-                    .child(
-                        Textarea::new(&self.inputs.comment_edit)
-                            .appearance(false)
-                            .text_sm()
-                            .line_height(relative(1.625))
-                            .on_paste(self.paste_files_into(Compose::Edit, cx)),
-                    ),
+                    .child(self.compose(Compose::Edit, &self.inputs.comment_edit, cx)),
             )
             .child(
                 row()
@@ -5624,12 +5802,23 @@ impl MainView {
                     .sunk(theme.accent, cx)
                     .child(status_badge(task.status, cx).flex_none())
                     .child(
-                        div()
+                        row()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::BOLD)
-                            .child(task.title.clone()),
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(task.title.clone()),
+                            )
+                            .children(self.read_only_mark(
+                                "task-card-read-only",
+                                &task.id,
+                                px(12.),
+                                cx,
+                            )),
                     )
                     .child(
                         div()
@@ -6219,7 +6408,16 @@ impl MainView {
                     .when(!open, |d| d.text_color(theme.muted_foreground))
                     .cursor_pointer()
                     .lit(theme.muted, cx)
-                    .child(task.title.clone())
+                    .child(
+                        row()
+                            .items_start()
+                            .gap_2()
+                            .child(div().min_w_0().child(task.title.clone()))
+                            .children(
+                                self.read_only_mark("detail-read-only", &task.id, px(16.), cx)
+                                    .map(|mark| div().flex_none().mt(px(6.)).child(mark)),
+                            ),
+                    )
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.start_editing(Editing::Title, window, cx)
                     }))
@@ -6465,10 +6663,12 @@ impl MainView {
             };
 
         let pinned: Vec<_> = detail.comments.iter().filter(|c| c.pinned).collect();
+        let description_wide = self.shown_wide() == Some(Compose::Description);
         let description = if self.editing == Some(Editing::Description) {
             col()
                 .gap_2()
-                .child(self.compose(Compose::Description, &self.inputs.description, px(160.), cx))
+                .when(description_wide, |d| d.flex_1().min_h_0())
+                .child(self.compose(Compose::Description, &self.inputs.description, cx))
                 .child(
                     row()
                         .gap_2()
@@ -6581,7 +6781,19 @@ impl MainView {
                     .cursor_pointer()
                     .text_sm()
                     .child(status_badge(sub.status, cx))
-                    .child(div().flex_1().truncate().child(sub.title.clone()))
+                    .child(
+                        row()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1p5()
+                            .child(div().min_w_0().truncate().child(sub.title.clone()))
+                            .children(self.read_only_mark(
+                                ("subtask-read-only", ix),
+                                &sub.id,
+                                px(12.),
+                                cx,
+                            )),
+                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.open_panel(&id, window, cx)
                     }))
@@ -6707,6 +6919,7 @@ impl MainView {
                 row()
                     .gap_2()
                     .child(div().text_sm().truncate().child(parent.title.clone()))
+                    .children(self.read_only_mark("parent-read-only", &id, px(12.), cx))
                     .child(feel::gloss(
                         button("parent-open").label("開く").xsmall().on_click(
                             cx.listener(move |this, _, window, cx| {
@@ -6992,6 +7205,128 @@ impl MainView {
             );
         }
 
+        let (description_here, description_wide) = if description_wide {
+            (None, Some(description))
+        } else {
+            (Some(description), None)
+        };
+        let comment_wide = self.shown_wide() == Some(Compose::Comment);
+        let composer = col()
+            .gap_2()
+            .when(comment_wide, |d| d.flex_1().min_h_0())
+            .when_some(composing, |d, text| {
+                d.child(
+                    row()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(div().flex_1().min_w_0().truncate().child(text))
+                        .child(feel::gloss(
+                            button("comment-cancel")
+                                .label("キャンセル")
+                                .ghost()
+                                .xsmall()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.cancel_comment_mode(window, cx)
+                                })),
+                        )),
+                )
+            })
+            .child(
+                div()
+                    .mention_keys(cx)
+                    .relative()
+                    .when(comment_wide, |d| d.flex_1().min_h_0().flex().flex_col())
+                    .child(self.scroll_to_comment(self.reveal_composer.clone()))
+                    .when(reporting, |d| {
+                        d.p_2()
+                            .rounded(feel::md())
+                            .border_2()
+                            .border_color(theme.success.opacity(0.6))
+                            .bg(theme.success.opacity(0.05))
+                    })
+                    .child(self.compose(Compose::Comment, &self.inputs.comment, cx)),
+            )
+            .child(mention_row)
+            .children(comment_notes.into_iter().enumerate().map(|(ix, note)| {
+                div()
+                    .id(("comment-note", ix))
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(note)
+                    .test_support()
+            }))
+            .child(
+                row()
+                    .gap_2()
+                    .flex_wrap()
+                    .when(!reporting, |d| {
+                        d.child(feel::gloss(
+                            button("comment-submit")
+                                .label(match self.comment_mode {
+                                    CommentMode::Reply(_) => "返信する",
+                                    _ => "コメントする",
+                                })
+                                .primary()
+                                .small()
+                                .disabled(comment_empty)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.submit_comment(window, cx)
+                                })),
+                        ))
+                    })
+                    .when(is_new && self.pending_anchor.is_none(), |d| {
+                        d.child(feel::gloss(
+                            button("comment-review")
+                                .label("レビューとしてコメント")
+                                .small()
+                                .disabled(comment_empty)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.submit_comment_as(true, window, cx)
+                                })),
+                        ))
+                    })
+                    .children(comment_actions.into_iter().map(|(status, label)| {
+                        let key = match (status, reporting) {
+                            (_, true) => "comment-report",
+                            (Status::Completed, _) => "comment-complete",
+                            (Status::Cancelled, _) => "comment-cancelled",
+                            _ => "comment-reopen",
+                        };
+                        let button = status_look(
+                            button(key)
+                                .icon(app_icon(status_icon(status)))
+                                .label(label)
+                                .small()
+                                .disabled(reporting && comment_empty),
+                            status,
+                            cx,
+                        );
+                        feel::gloss(button.on_click(cx.listener(move |this, _, window, cx| {
+                            this.submit_comment_status(status, window, cx)
+                        })))
+                    }))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child("Ctrl / ⌘ + Enter で送信"),
+                    ),
+            );
+        let (composer_here, composer_wide) = if comment_wide {
+            (None, Some(composer))
+        } else {
+            (Some(composer), None)
+        };
+        let edit_wide = (self.shown_wide() == Some(Compose::Edit))
+            .then(|| {
+                let id = self.editing_comment.as_ref()?;
+                let ix = detail.comments.iter().position(|c| &c.id == id)?;
+                Some(self.render_comment_edit(ix, cx))
+            })
+            .flatten();
+        let wide = composer_wide.or(description_wide).or(edit_wide);
+
         let delete_id = task.id.clone();
         let bar = row()
             .flex_none()
@@ -7162,6 +7497,7 @@ impl MainView {
                 .when(!pinned.is_empty(), |d| {
                     d.child(
                         col()
+                            .id("detail-pinned")
                             .gap_1()
                             .p_2()
                             .rounded(feel::md())
@@ -7182,7 +7518,8 @@ impl MainView {
                                         crate::browser::task_link(self.panel.as_deref()),
                                     ),
                                 )
-                            })),
+                            }))
+                            .test_support(),
                     )
                 })
                 .when(!report_items.is_empty(), |d| {
@@ -7226,7 +7563,7 @@ impl MainView {
                         )
                     },
                 )
-                .child(card(cx).child(section_title("説明")).child(description))
+                .child(card(cx).child(section_title("説明")).children(description_here))
                 .children(self.plugin_fields(cx).into_iter().enumerate().map(
                     |(ix, (title, body))| {
                         let shown = match body {
@@ -7290,111 +7627,7 @@ impl MainView {
                             },
                         ))
                         .child(comments)
-                        .when_some(composing, |d, text| {
-                            d.child(
-                                row()
-                                    .gap_2()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(div().flex_1().min_w_0().truncate().child(text))
-                                    .child(feel::gloss(
-                                        button("comment-cancel")
-                                            .label("キャンセル")
-                                            .ghost()
-                                            .xsmall()
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.cancel_comment_mode(window, cx)
-                                            })),
-                                    )),
-                            )
-                        })
-                        .child(
-                            div()
-                                .mention_keys(cx)
-                                .relative()
-                                .child(self.scroll_to_comment(self.reveal_composer.clone()))
-                                .when(reporting, |d| {
-                                    d.p_2()
-                                        .rounded(feel::md())
-                                        .border_2()
-                                        .border_color(theme.success.opacity(0.6))
-                                        .bg(theme.success.opacity(0.05))
-                                })
-                                .child(self.compose(
-                                    Compose::Comment,
-                                    &self.inputs.comment,
-                                    if reporting { px(132.) } else { px(88.) },
-                                    cx,
-                                )),
-                        )
-                        .child(mention_row)
-                        .children(comment_notes.into_iter().enumerate().map(|(ix, note)| {
-                            div()
-                                .id(("comment-note", ix))
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(note)
-                                .test_support()
-                        }))
-                        .child(
-                            row()
-                                .gap_2()
-                                .flex_wrap()
-                                .when(!reporting, |d| {
-                                    d.child(feel::gloss(
-                                        button("comment-submit")
-                                            .label(match self.comment_mode {
-                                                CommentMode::Reply(_) => "返信する",
-                                                _ => "コメントする",
-                                            })
-                                            .primary()
-                                            .small()
-                                            .disabled(comment_empty)
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.submit_comment(window, cx)
-                                            })),
-                                    ))
-                                })
-                                .when(is_new && self.pending_anchor.is_none(), |d| {
-                                    d.child(feel::gloss(
-                                        button("comment-review")
-                                            .label("レビューとしてコメント")
-                                            .small()
-                                            .disabled(comment_empty)
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.submit_comment_as(true, window, cx)
-                                            })),
-                                    ))
-                                })
-                                .children(comment_actions.into_iter().map(|(status, label)| {
-                                    let key = match (status, reporting) {
-                                        (_, true) => "comment-report",
-                                        (Status::Completed, _) => "comment-complete",
-                                        (Status::Cancelled, _) => "comment-cancelled",
-                                        _ => "comment-reopen",
-                                    };
-                                    let button = status_look(
-                                        button(key)
-                                            .icon(app_icon(status_icon(status)))
-                                            .label(label)
-                                            .small()
-                                            .disabled(reporting && comment_empty),
-                                        status,
-                                        cx,
-                                    );
-                                    feel::gloss(button.on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            this.submit_comment_status(status, window, cx)
-                                        },
-                                    )))
-                                }))
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child("Ctrl / ⌘ + Enter で送信"),
-                                ),
-                        ),
+                        .children(composer_here),
                 )
                 .child(
                     card(cx).child(section_title("削除")).child(
@@ -7476,15 +7709,28 @@ impl MainView {
                             this.attach_paths(paths.paths(), cx);
                         }))
                         .relative()
-                        .child(
-                            div()
-                                .id("detail-scroll")
-                                .size_full()
-                                .track_scroll(&self.detail_scroll)
-                                .overflow_y_scroll()
-                                .child(content),
-                        )
-                        .vertical_scrollbar(&self.detail_scroll)
+                        .map(|d| match wide {
+                            Some(wide) => d.child(
+                                div()
+                                    .id("compose-wide")
+                                    .size_full()
+                                    .flex()
+                                    .flex_col()
+                                    .p_4()
+                                    .child(wide)
+                                    .test_support(),
+                            ),
+                            None => d
+                                .child(
+                                    div()
+                                        .id("detail-scroll")
+                                        .size_full()
+                                        .track_scroll(&self.detail_scroll)
+                                        .overflow_y_scroll()
+                                        .child(content),
+                                )
+                                .vertical_scrollbar(&self.detail_scroll),
+                        })
                         .test_support(),
                 )
                 .when(!sheet, |d| {
@@ -7720,6 +7966,37 @@ impl MainView {
         body
     }
 
+    fn far_sections(
+        &self,
+        query: &str,
+        width: Pixels,
+        shown: &[crate::state::CustomizeSection],
+    ) -> Vec<Option<Pixels>> {
+        let laid = (query.to_owned(), width, shown.to_vec());
+        let same = self.appearance_laid.replace(Some(laid.clone())) == Some(laid);
+        if !same || !self.parts.reusing() {
+            return Vec::new();
+        }
+        let scroll = &self.appearance_scroll;
+        let bounds: Option<Vec<Bounds<Pixels>>> = (0..shown.len())
+            .map(|ix| scroll.bounds_for_item(ix))
+            .collect();
+        let Some(bounds) = bounds.filter(|b| !b.is_empty()) else {
+            return Vec::new();
+        };
+        let view = scroll.bounds().size.height;
+        let top = -scroll.offset().y - view;
+        let bottom = -scroll.offset().y + view * 2.;
+        let first = bounds[0].top();
+        bounds
+            .iter()
+            .map(|b| {
+                let near = b.bottom() - first >= top && b.top() - first <= bottom;
+                (!near).then_some(b.size.height)
+            })
+            .collect()
+    }
+
     fn render_appearance(&self, cx: &mut Context<Self>) -> Div {
         use crate::state::CustomizeSection as Section;
         use crate::state::SettingsPage as Page;
@@ -7904,10 +8181,15 @@ impl MainView {
                 }
             }));
         let mut heading = None;
-        for section in &shown {
-            let mut block = col().max_w(SETTINGS_CONTENT_WIDTH).gap_3().pb_8();
+        let far = self.far_sections(&query, width, &shown);
+        for (ix, section) in shown.iter().enumerate() {
             let title = (heading != Some(section.page())).then(|| section.page().label());
             heading = Some(section.page());
+            if let Some(height) = far.get(ix).copied().flatten() {
+                list = list.child(div().flex_none().h(height));
+                continue;
+            }
+            let mut block = col().max_w(SETTINGS_CONTENT_WIDTH).gap_3().pb_8();
             if let Some(title) = title {
                 block = block.child(div().px_1().pb_1().text_xl().child(title));
             }
@@ -8313,7 +8595,7 @@ impl MainView {
             .test_support()
     }
 
-    pub(crate) fn customize_sections(&self, cx: &App) -> Vec<crate::state::CustomizeSection> {
+    pub fn customize_sections(&self, cx: &App) -> Vec<crate::state::CustomizeSection> {
         let items = self.customize_settings(cx);
         crate::state::CustomizeSection::ALL
             .into_iter()
@@ -8444,6 +8726,7 @@ impl MainView {
                 crate::ai_settings::AiGroup::Routines => Section::AiRoutines,
                 crate::ai_settings::AiGroup::Schedules => Section::AiSchedules,
                 crate::ai_settings::AiGroup::Github => Section::AiGithub,
+                crate::ai_settings::AiGroup::Catch => Section::AiCatch,
             };
             all.push(Setting::new(
                 section,
@@ -10301,6 +10584,13 @@ impl MainView {
         )
     }
 
+    fn place_modal(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        (self.modal != Modal::None).then(|| {
+            self.parts
+                .place(PART_MODAL, draw_modal, over_everything(), cx)
+        })
+    }
+
     fn render_modal(&self, cx: &mut Context<Self>) -> Option<Div> {
         let modal = self.modal.clone();
         self.render_modal_of(&modal, cx)
@@ -10406,6 +10696,7 @@ impl MainView {
             let _ = view.update(cx, |this, cx| {
                 this.motion_frame_asked = false;
                 this.motion_frame = true;
+                this.parts.redraw_part(PART_MODAL, cx);
                 cx.notify();
             });
         });
@@ -10879,7 +11170,7 @@ impl MainView {
                     } else {
                         "コメント（任意）"
                     }))
-                    .child(self.compose(Compose::Status, &self.inputs.status_comment, px(96.), cx))
+                    .child(self.compose(Compose::Status, &self.inputs.status_comment, cx))
                     .child(
                         row()
                             .gap_2()
@@ -11031,6 +11322,7 @@ impl MainView {
                     let status = n
                         .task_id
                         .as_ref()
+                        .filter(|_| n.kind != malakt_core::notice::NoticeKind::BotCheckIn)
                         .and_then(|t| self.notice_tasks.get(t).copied());
                     let check = div().w_6().flex_none().when_some(status, |d, status| {
                         let id = id.clone();
@@ -11737,6 +12029,29 @@ impl MainView {
         )
     }
 
+    fn compose_drag_layer(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        self.compose_drag?;
+        Some(
+            div()
+                .id("compose-drag")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .cursor_row_resize()
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        this.drag_compose(event.position.y, cx);
+                    } else {
+                        this.finish_compose_drag(cx);
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.finish_compose_drag(cx)),
+                ),
+        )
+    }
+
     fn with_drags(&self, d: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         d.when(self.border_drag.is_some(), |d| {
             d.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
@@ -11894,6 +12209,7 @@ impl MainView {
             .children(self.task_drag_listener(cx))
             .children(self.render_modal(cx))
             .children(self.render_closing_dialog(cx))
+            .children(self.compose_drag_layer(cx))
             .children(crate::image_view::overlay(window, cx))
             .when_some(
                 self.error
@@ -12023,8 +12339,9 @@ impl MainView {
                     .child(content)
                     .children(panel),
             )
-            .children(unlocked.then(|| self.render_modal(cx)).flatten())
+            .children(unlocked.then(|| self.place_modal(cx)).flatten())
             .children(self.render_closing_dialog(cx))
+            .children(self.compose_drag_layer(cx))
             .when_some(
                 self.error
                     .clone()
@@ -12126,6 +12443,22 @@ const PART_HEADER: usize = 0;
 const PART_SIDE: usize = 1;
 const PART_PAGE: usize = 2;
 const PART_PANEL: usize = 3;
+const PART_MODAL: usize = 4;
+
+fn draw_modal(this: &mut MainView, _: &mut Window, cx: &mut Context<MainView>) -> AnyElement {
+    div()
+        .size_full()
+        .children(this.render_modal(cx))
+        .into_any_element()
+}
+
+fn over_everything() -> StyleRefinement {
+    let mut style = crate::part::full();
+    style.position = Some(Position::Absolute);
+    style.inset.top = Some(px(0.).into());
+    style.inset.left = Some(px(0.).into());
+    style
+}
 
 fn draw_header(this: &mut MainView, window: &mut Window, cx: &mut Context<MainView>) -> AnyElement {
     let wide = this.frame.wide;
@@ -12187,6 +12520,18 @@ impl Render for MainView {
             self.caldav_settings.update(cx, |s, cx| s.end_adding(cx));
         }
         self.tick_dialog_motion(window, cx);
+        self.compose_focus = [
+            Compose::Description,
+            Compose::Comment,
+            Compose::Status,
+            Compose::Edit,
+        ]
+        .into_iter()
+        .find(|which| {
+            self.compose_input(*which)
+                .focus_handle(cx)
+                .is_focused(window)
+        });
         self.viewport_width = window.viewport_size().width;
         if self.embedded {
             return self.render_embedded(window, cx);
@@ -12466,9 +12811,10 @@ impl Render for MainView {
             .children(self.ws_drag_listener(cx))
             .children(self.ws_drag_ghost(cx))
             .children(self.panel_drag_layer(cx))
-            .children(self.render_modal(cx))
+            .children(self.place_modal(cx))
             .children(self.render_pane_overlay(cx))
             .children(self.render_closing_dialog(cx))
+            .children(self.compose_drag_layer(cx))
             .children(crate::image_view::overlay(window, cx))
             .when_some(
                 self.error
@@ -12610,8 +12956,8 @@ trait DropsFiles: InteractiveElement + Sized {
     fn drops_files_into(self, which: Compose, cx: &mut Context<MainView>) -> Self {
         self.drag_over::<ExternalPaths>(drop_tint)
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
-                let files = crate::state::read_files(paths.paths());
-                this.attach_into(which, files, window, cx);
+                let incoming = crate::state::Incoming::Paths(paths.paths().to_vec());
+                this.attach_into(which, incoming, window, cx);
             }))
     }
 }
@@ -12637,6 +12983,37 @@ pub fn drop_tint(
     cx: &mut App,
 ) -> StyleRefinement {
     style.bg(cx.theme().primary.opacity(0.15))
+}
+
+pub(crate) fn window_grip(id: impl Into<ElementId>, pressed: Rc<Cell<bool>>) -> Stateful<Div> {
+    let released = pressed.clone();
+    let moving = pressed.clone();
+    div()
+        .id(id)
+        .window_control_area(WindowControlArea::Drag)
+        .when(!cfg!(target_os = "windows"), |d| {
+            d.on_mouse_down(MouseButton::Left, move |event, window, _| {
+                if event.click_count == 2 {
+                    pressed.set(false);
+                    if cfg!(target_os = "macos") {
+                        window.titlebar_double_click();
+                    } else {
+                        window.zoom_window();
+                    }
+                    return;
+                }
+                pressed.set(true);
+            })
+            .on_mouse_up(MouseButton::Left, move |_, _, _| released.set(false))
+            .on_mouse_move(move |event: &MouseMoveEvent, window, _| {
+                if !moving.replace(false) {
+                    return;
+                }
+                if event.pressed_button == Some(MouseButton::Left) {
+                    window.start_window_move();
+                }
+            })
+        })
 }
 
 #[cfg(test)]

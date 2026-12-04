@@ -37,6 +37,13 @@ impl Kind {
     pub fn parse(text: &str) -> Option<Kind> {
         Kind::ALL.into_iter().find(|k| k.as_str() == text)
     }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Kind::Html => "html",
+            Kind::Markdown => "md",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -393,6 +400,13 @@ pub fn page(artifact: &Artifact) -> String {
     }
 }
 
+pub fn file_text(artifact: &Artifact) -> String {
+    match artifact.kind {
+        Kind::Html => page(artifact),
+        Kind::Markdown => artifact.body.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -593,6 +607,26 @@ mod tests {
         assert!(html.contains("type=\"checkbox\""));
         assert!(!html.contains("<script>alert"));
         assert!(html.contains("&lt;script&gt;"));
+    }
+
+    #[test]
+    fn files_hold_the_page_for_html_and_the_source_for_markdown() {
+        let mut a = Artifact {
+            id: "01A".into(),
+            task_id: None,
+            title: "かっ".into(),
+            kind: Kind::Html,
+            body: "<h1>かっ</h1>".into(),
+            created_at: 0,
+            updated_at: 0,
+        };
+        assert_eq!(a.kind.extension(), "html");
+        assert_eq!(file_text(&a), page(&a));
+        assert!(file_text(&a).contains("<title>かっ</title><h1>かっ</h1>"));
+        a.kind = Kind::Markdown;
+        a.body = "# 生とい\n\n- 済み\n".into();
+        assert_eq!(a.kind.extension(), "md");
+        assert_eq!(file_text(&a), a.body);
     }
 
     #[test]

@@ -130,6 +130,6 @@ fn main() {
             }
             malakt_mahoz::pomodoro::reopen(cx);
             malakt_mahoz::timer::reopen(cx);
-            malakt_mahoz::front_main_and_unlock(window, view, cx);
+            malakt_mahoz::front_main(cx);
         });
 }

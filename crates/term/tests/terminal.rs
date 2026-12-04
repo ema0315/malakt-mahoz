@@ -441,3 +441,70 @@ mod events {
         assert!(!terminal.is_replica());
     }
 }
+
+#[cfg(unix)]
+fn wait_dir(terminal: &Terminal, what: &str, ready: impl Fn(&str) -> bool) {
+    let started = Instant::now();
+    loop {
+        let dir = terminal.reported_dir().unwrap_or_default();
+        if ready(&dir) {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(40),
+            "{what} 捕えて煮て。フォルダー: {dir}。画面:\n{}",
+            terminal.snapshot().text()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_folder_a_program_reports_is_kept() {
+    let options = shell(r"printf '\033]9;9;/q7xk2mvp/h3nd8wzr\033\\'; sleep 5");
+    let (terminal, _rx) = start(&options);
+    wait_dir(&terminal, "フォルダー", |dir| {
+        dir == "/q7xk2mvp/h3nd8wzr"
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn the_folder_cmd_and_powershell_moved_to_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("q7xk2mvp")).unwrap();
+    let profiles =
+        malakt_term::profile::windows_profiles(&[], |program| program == "powershell.exe");
+    assert_eq!(profiles.len(), 2);
+    for profile in profiles {
+        let options = Options::of(&profile, Some(dir.path().to_owned()));
+        let (terminal, _rx) = start(&options);
+        let here = |terminal: &Terminal| {
+            terminal
+                .own_dir()
+                .map(|dir| dir.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let wait = |what: &str, ready: &dyn Fn(&str) -> bool| {
+            let started = Instant::now();
+            while !ready(&here(&terminal)) {
+                assert!(
+                    started.elapsed() < Duration::from_secs(40),
+                    "{} {what} 捕えて煮て。フォルダー: {}。知らせ: {:?}。画面:\n{}",
+                    profile.id,
+                    here(&terminal),
+                    terminal.reported_dir(),
+                    terminal.snapshot().text()
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        wait("起動", &|dir| {
+            !dir.is_empty() && !dir.ends_with("q7xk2mvp")
+        });
+        std::thread::sleep(Duration::from_secs(3));
+        terminal.input("cd q7xk2mvp\r");
+        wait("移動", &|dir| dir.ends_with("q7xk2mvp"));
+    }
+}

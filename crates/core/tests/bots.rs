@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use malakt_core::bots::{
-    AiBot, Backdrop, BotPatch, Motion, MAX_INSTRUCTIONS_CHARS, MAX_MEMORY_CHARS, MAX_NAME_CHARS,
+    AiBot, Backdrop, BackdropStyle, BotPatch, Effect, Motion, MAX_INSTRUCTIONS_CHARS,
+    MAX_MEMORY_CHARS, MAX_NAME_CHARS,
 };
 use malakt_core::Store;
 use serde_json::Value;
@@ -700,6 +701,55 @@ fn a_background_is_saved_in_one_spelling_and_read_back() {
         )
     );
     assert_eq!(set("").unwrap(), (None, None));
+    assert_eq!(
+        set("fade: #8E4EC6,#3e63dd  sparkle vivid").unwrap(),
+        (
+            Some("fade:#8e4ec6,#3e63dd vivid sparkle".into()),
+            Some(Backdrop::Fade(Some(0x8e4ec6), Some(0x3e63dd)))
+        )
+    );
+    let styled = store.ai_bot(&bot.id).unwrap().backdrop_style();
+    assert_eq!(
+        styled,
+        BackdropStyle {
+            vivid: true,
+            effect: Some(Effect::Sparkle)
+        }
+    );
+    let mut set = |text: &str| {
+        store
+            .update_ai_bot(
+                &bot.id,
+                &BotPatch {
+                    background: Some(Some(text.into())),
+                    ..Default::default()
+                },
+            )
+            .map(|bot| (bot.background.clone(), bot.backdrop_style()))
+    };
+    assert_eq!(
+        set("lines spin").unwrap(),
+        (
+            Some("lines spin".into()),
+            BackdropStyle {
+                vivid: false,
+                effect: Some(Effect::Spin)
+            }
+        )
+    );
+    assert_eq!(
+        set("tint vivid").unwrap(),
+        (
+            Some("tint vivid".into()),
+            BackdropStyle {
+                vivid: true,
+                effect: None
+            }
+        )
+    );
+    assert_eq!(set("tint float").unwrap().1.effect, Some(Effect::Float));
+    assert!(set("vivid").is_err());
+    assert!(set("tint sparkle spin").is_err());
     let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[7; 16]].concat();
     let name = store.add_custom_icon(&png).unwrap();
     let saved = store
@@ -711,6 +761,17 @@ fn a_background_is_saved_in_one_spelling_and_read_back() {
             },
         )
         .unwrap();
-    assert_eq!(saved.backdrop(), Some(Backdrop::Image(name)));
+    assert_eq!(saved.backdrop(), Some(Backdrop::Image(name.clone())));
     assert_eq!(store.ai_bot(&bot.id).unwrap(), saved);
+    let moving = store
+        .update_ai_bot(
+            &bot.id,
+            &BotPatch {
+                background: Some(Some(format!("image:{name} float vivid"))),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(moving.background, Some(format!("image:{name} vivid float")));
+    assert_eq!(moving.backdrop(), Some(Backdrop::Image(name)));
 }

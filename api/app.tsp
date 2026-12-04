@@ -238,6 +238,30 @@ op read_browser(
   max_chars?: int32,
 ): void;
 
+@doc("ユーザーの PC のターミナルを、人の代わりに操作する。ターミナルはアプリのターミナルのタブとして開き、ユーザーはそのタブで操作を見て、自分でも入力できる。いくつでも開ける。作業ごと、裏で動かすコマンドごとに別のターミナルを開いて、同時に進められる。claude、codex のようなコーディングエージェントの CLI は、対話モードで起動して操作する。確認を減らすモードのオプションを付けて起動し、それでも出たフォルダーの信頼や実行の確認の画面は、screen を読んでキーで答える。tmux、herdr のような画面を分けるツールも、ターミナルの中で動かして操作できる。open は新しいターミナルを開く。name はタブに出す名前、shell は get_screen の terminal_shells の id、dir は始めるフォルダー、command は開いてすぐ実行する 1 行。send は id のターミナルに text を入力して Enter を押す。enter を false にすると Enter を押さない。keys は text のあとに順に押すキーで、enter、esc、tab、up、down、left、right、backspace、space、ctrl+c、shift+tab の形で書く。read は id のターミナルの画面を読む。close は id のターミナルを閉じる。list は開いているターミナルの一覧で、opened_by が user のものはユーザーが開いたターミナル。open・send・read は、画面が idle 秒のあいだ変わらなくなるか、wait 秒たつまで待ってから、画面の文字を screen に返す。wait 秒たっても画面が変わり続けていれば changing が true になる。長い作業は、read に長い wait を渡して終わるのを待つ。エージェントの CLI を対話モードで起動すると、その会話の続きを開くチップがチャットに出る。claude と pi は起動したときに出る。ほかの CLI は、会話の ID が画面に出たとき（終わったときの再開の案内、状態を見るコマンド）に、次の send か read で出る。画面で読んだ会話の ID は、send か read の session で渡せる。閉じた会話の続きは、open の resume に会話の ID を渡すと、その会話を始めたフォルダーで開く。その会話を開いているターミナルがあれば、新しく開かずにそのターミナルを返す（already_open が true）。同じ会話は 2 か所で開けない。チップは、CLI を起動したときのターミナルのフォルダーで会話を開く。open と send は、実行の前にユーザーに確認が出る。ユーザーが開いたターミナルは、ユーザーに頼まれたときだけ使う。最初に使う前に、ユーザーに確認が出る。")
+op terminal(
+  action: "open" | "send" | "read" | "close" | "list",
+  id?: int32,
+  name?: string,
+  shell?: string,
+  dir?: string,
+  command?: string,
+  text?: string,
+  enter?: boolean,
+  keys?: string[],
+  session?: string,
+  resume?: string,
+
+  @doc("待つ秒数の上限。open と send は標準 15、read は標準 0")
+  wait?: float64,
+
+  @doc("画面が変わらなくなったとみなす秒数。標準 2")
+  idle?: float64,
+
+  @doc("screen に返す行数。スクロールで流れた行も後ろから数える。標準 200")
+  lines?: int32,
+): void;
+
 @doc("ロック。lock_now は今すぐロック、enable はロックを有効にする、disable はロックを無効にする、set_options はロックの設定を変え、渡した項目だけが変わる。有効と無効は、OS の認証のパスキーが出て、ユーザーが通したときだけ変わる。auto_lock_minutes は、操作がないまま自動でロックするまでの分数で、0 で自動でロックしない。locked_notices は、ロック中の OS の通知に出すもの。title は通知の 1 行を出し、hidden は「新しい通知があります」だけを出す。今の値は get_screen の lock にある。")
 @view
 op lock(
@@ -397,6 +421,12 @@ op set_ai_settings(
 
   @doc("コマンドの実行と削除を確認なしで行う")
   auto_run?: boolean,
+
+  @doc("外部通知で、ほかのアプリの OS の通知を受け取る。macOS では受け取れない")
+  catch_os?: boolean,
+
+  @doc("外部通知で、アプリ内ブラウザのページの通知を受け取る")
+  catch_browser?: boolean,
 ): void;
 
 @doc("ユーザーの最後の発言に、絵文字のリアクションを付ける。お礼・あいさつ・了解のように、文で答えなくてよい発言には、これだけを付けて文章は書かない。文で答えるときに添えてもよい。emoji は 👍 ❤️ 😂 🎉 🙏 👀 ✅ 😊 のような 1 つの絵文字。")

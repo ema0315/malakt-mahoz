@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::{Editor, Input};
-use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
@@ -15,6 +15,7 @@ use crate::feel::{self, Lit};
 use crate::fonts::MonoFont;
 use crate::press::button;
 use crate::render::app_icon;
+use crate::scroll::Menus;
 use crate::state::{MainView, Modal};
 
 pub(crate) const LIST_WIDTH: f32 = 560.;
@@ -265,6 +266,69 @@ impl MainView {
         }
     }
 
+    pub fn download_listed_artifact(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match crate::artifact_save::read(id, cx) {
+            Ok(artifact) => self.download_artifact(artifact, window, cx),
+            Err(error) => {
+                self.error = Some(error.into());
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn download_edited_artifact(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.artifact_edit.as_ref() else {
+            return;
+        };
+        let title = self
+            .inputs
+            .artifact_title
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        let artifact = Artifact {
+            title: if title.is_empty() {
+                edit.opened.title.clone()
+            } else {
+                title
+            },
+            kind: edit.kind,
+            body: self.inputs.artifact_body.read(cx).value().to_string(),
+            ..edit.opened.clone()
+        };
+        self.download_artifact(artifact, window, cx);
+    }
+
+    fn download_artifact(
+        &mut self,
+        artifact: Artifact,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.entity().downgrade();
+        crate::artifact_save::download(artifact, window, cx, move |result, _, cx| {
+            let shown = view.update(cx, |this, cx| {
+                match result {
+                    Ok(path) => {
+                        this.error = None;
+                        this.show_notice(crate::artifact_save::saved_note(&path).into());
+                    }
+                    Err(error) => this.error = Some(error.into()),
+                }
+                cx.notify();
+            });
+            if let Err(e) = shown {
+                eprintln!("アーティファクトを保存した画面が閉じられました: {e}");
+            }
+        });
+    }
+
     pub fn open_listed_artifact(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.modal = Modal::None;
         cx.notify();
@@ -343,11 +407,14 @@ impl MainView {
             meta.push(task.clone());
         }
         meta.push(view::format_relative(artifact.updated_at, now));
-        let (open, edit, delete) = (
+        let (open, edit, save, delete) = (
+            artifact.id.clone(),
             artifact.id.clone(),
             artifact.id.clone(),
             artifact.id.clone(),
         );
+        let menu_view = cx.entity().downgrade();
+        let menu_id = artifact.id.clone();
         let group: SharedString = format!("artifact-row-{ix}").into();
         row()
             .id(("artifact-row", ix))
@@ -399,6 +466,17 @@ impl MainView {
                             })),
                     ))
                     .child(feel::gloss(
+                        button(("artifact-download", ix))
+                            .icon(app_icon(crate::artifact_save::ICON))
+                            .ghost()
+                            .xsmall()
+                            .tooltip(crate::artifact_save::LABEL)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.download_listed_artifact(&save, window, cx)
+                            })),
+                    ))
+                    .child(feel::gloss(
                         button(("artifact-delete", ix))
                             .icon(app_icon("trash"))
                             .ghost()
@@ -414,6 +492,7 @@ impl MainView {
                 this.open_listed_artifact(&open, window, cx)
             }))
             .test_support()
+            .right_menu(move |menu, _, _| row_menu(menu, &menu_view, &menu_id))
             .into_any_element()
     }
 
@@ -484,6 +563,15 @@ impl MainView {
                                 }
                             })),
                     ))
+                    .child(feel::gloss(
+                        button("artifact-download")
+                            .icon(app_icon(crate::artifact_save::ICON))
+                            .ghost()
+                            .tooltip(crate::artifact_save::LABEL)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.download_edited_artifact(window, cx)
+                            })),
+                    ))
                     .child(div().flex_1())
                     .when(self.error.is_some(), |d| {
                         d.child(feel::gloss(
@@ -511,6 +599,39 @@ impl MainView {
                     )),
             )
     }
+}
+
+fn row_menu(menu: PopupMenu, view: &WeakEntity<MainView>, id: &str) -> PopupMenu {
+    let item = |label: &'static str,
+                icon: &'static str,
+                act: fn(&mut MainView, &str, &mut Window, &mut Context<MainView>)| {
+        let (view, id) = (view.clone(), id.to_owned());
+        PopupMenuItem::new(label)
+            .icon(app_icon(icon))
+            .on_click(move |_, window, cx| {
+                if let Err(e) = view.update(cx, |this, cx| act(this, &id, window, cx)) {
+                    eprintln!("アーティファクトの一覧が閉じられました: {e}");
+                }
+            })
+    };
+    menu.item(item("開く", "external-link", |this, id, window, cx| {
+        this.open_listed_artifact(id, window, cx)
+    }))
+    .item(item("編集", "pencil", |this, id, window, cx| {
+        if let Err(error) = this.edit_artifact(id, window, cx) {
+            this.error = Some(error.into());
+            cx.notify();
+        }
+    }))
+    .item(item(
+        crate::artifact_save::LABEL,
+        crate::artifact_save::ICON,
+        |this, id, window, cx| this.download_listed_artifact(id, window, cx),
+    ))
+    .separator()
+    .item(item("削除", "trash", |this, id, _, cx| {
+        this.delete_listed_artifact(id, cx)
+    }))
 }
 
 fn row() -> Div {

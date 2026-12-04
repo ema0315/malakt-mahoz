@@ -11,6 +11,7 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::WindowExt;
 use gpui_kit::*;
 use malakt_core::alert;
+use malakt_core::attachment::Upload;
 use malakt_core::bulk::{self, BulkOp, ListMode};
 use malakt_core::notice::Notice;
 use malakt_core::ticket::IssuedTicket;
@@ -183,6 +184,7 @@ pub enum CustomizeSection {
     AiRoutines,
     AiSchedules,
     AiGithub,
+    AiCatch,
     Notices,
     DoneNotices,
     People,
@@ -195,7 +197,7 @@ pub enum CustomizeSection {
 }
 
 impl CustomizeSection {
-    pub const ALL: [CustomizeSection; 33] = [
+    pub const ALL: [CustomizeSection; 34] = [
         CustomizeSection::Theme,
         CustomizeSection::Layout,
         CustomizeSection::Backdrop,
@@ -220,6 +222,7 @@ impl CustomizeSection {
         CustomizeSection::AiRoutines,
         CustomizeSection::AiSchedules,
         CustomizeSection::AiGithub,
+        CustomizeSection::AiCatch,
         CustomizeSection::Notices,
         CustomizeSection::DoneNotices,
         CustomizeSection::People,
@@ -252,6 +255,7 @@ impl CustomizeSection {
             CustomizeSection::AiRoutines => crate::ai_settings::AiGroup::Routines.label(),
             CustomizeSection::AiSchedules => crate::ai_settings::AiGroup::Schedules.label(),
             CustomizeSection::AiGithub => crate::ai_settings::AiGroup::Github.label(),
+            CustomizeSection::AiCatch => crate::ai_settings::AiGroup::Catch.label(),
             CustomizeSection::Lock => "ロック",
             CustomizeSection::AccessKeys => "アクセスキー",
             CustomizeSection::McpConnection => "MCP の接続",
@@ -290,6 +294,7 @@ impl CustomizeSection {
             CustomizeSection::AiRoutines => "calendar-clock",
             CustomizeSection::AiSchedules => "alarm-clock",
             CustomizeSection::AiGithub => "github",
+            CustomizeSection::AiCatch => "inbox",
             CustomizeSection::Lock => "lock",
             CustomizeSection::AccessKeys => "key-round",
             CustomizeSection::McpConnection => "plug",
@@ -333,7 +338,8 @@ impl CustomizeSection {
             | CustomizeSection::AiRules
             | CustomizeSection::AiRoutines
             | CustomizeSection::AiSchedules
-            | CustomizeSection::AiGithub => SettingsPage::Ai,
+            | CustomizeSection::AiGithub
+            | CustomizeSection::AiCatch => SettingsPage::Ai,
             CustomizeSection::Notices | CustomizeSection::DoneNotices => SettingsPage::Notices,
             CustomizeSection::People => SettingsPage::People,
             CustomizeSection::Sync => SettingsPage::Sync,
@@ -355,6 +361,7 @@ impl CustomizeSection {
             CustomizeSection::AiRoutines => Some(AiGroup::Routines),
             CustomizeSection::AiSchedules => Some(AiGroup::Schedules),
             CustomizeSection::AiGithub => Some(AiGroup::Github),
+            CustomizeSection::AiCatch => Some(AiGroup::Catch),
             _ => None,
         }
     }
@@ -410,6 +417,53 @@ pub enum Compose {
     Comment,
     Status,
     Edit,
+}
+
+pub enum Incoming {
+    Paths(Vec<std::path::PathBuf>),
+    Bytes(Vec<(String, Vec<u8>)>),
+}
+
+impl Incoming {
+    pub fn read(self) -> Vec<(String, malakt_core::Result<Upload>)> {
+        match self {
+            Incoming::Paths(paths) => read_files(&paths),
+            Incoming::Bytes(files) => files
+                .into_iter()
+                .map(|(name, bytes)| {
+                    let upload = Upload::from_bytes(&name, bytes);
+                    (name, upload)
+                })
+                .collect(),
+        }
+    }
+}
+
+impl Compose {
+    pub fn rows(self) -> usize {
+        match self {
+            Compose::Description => 8,
+            Compose::Comment => 5,
+            Compose::Status => 4,
+            Compose::Edit => 3,
+        }
+    }
+
+    pub fn max_rows(self) -> usize {
+        match self {
+            Compose::Description => 30,
+            Compose::Comment => 20,
+            Compose::Status => 12,
+            Compose::Edit => 20,
+        }
+    }
+
+    pub fn widens(self) -> bool {
+        matches!(
+            self,
+            Compose::Description | Compose::Comment | Compose::Edit
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -534,6 +588,7 @@ pub struct MainView {
     pub tree: Vec<TreeRow>,
     pub open_counts: HashMap<Id, u32>,
     pub repeating: HashSet<Id>,
+    pub read_only_tasks: HashSet<Id>,
     pub synced_workspaces: HashMap<Id, String>,
     pub people: Vec<Person>,
     pub self_id: Option<Id>,
@@ -580,6 +635,12 @@ pub struct MainView {
     description_shown: String,
     description_rendered: malakt_core::markdown::Rendered,
     pub previewing: HashSet<Compose>,
+    pub attaching: usize,
+    pub compose_rows: HashMap<Compose, usize>,
+    pub compose_seen: Rc<std::cell::RefCell<HashMap<Compose, Pixels>>>,
+    pub compose_drag: Option<(Compose, Pixels, usize)>,
+    pub wide_compose: Option<Compose>,
+    pub compose_focus: Option<Compose>,
     md_cache: std::cell::RefCell<HashMap<String, SharedString>>,
     attachment_images: std::cell::RefCell<HashMap<Id, Arc<gpui_kit::Image>>>,
     pub modal: Modal,
@@ -626,6 +687,7 @@ pub struct MainView {
     pub panel_width: f32,
     pub panel_resize: Option<(f32, f32)>,
     pub header_pressed: bool,
+    pub bar_pressed: std::rc::Rc<std::cell::Cell<bool>>,
     pub columns: Vec<TableColumn>,
     pub list_width: f32,
     pub column_resize: Option<(Column, f32, f32)>,
@@ -688,6 +750,8 @@ pub struct MainView {
     pub open_after_unlock: Option<Id>,
     pub appearance_section: CustomizeSection,
     pub appearance_pinned: bool,
+    pub(crate) appearance_laid:
+        std::cell::RefCell<Option<(String, gpui_kit::Pixels, Vec<CustomizeSection>)>>,
     pub preview_pick: Option<PreviewPick>,
     pub ai_settings: Entity<crate::ai_settings::AiSettings>,
     pub download_settings: Entity<crate::download_settings::DownloadSettings>,
@@ -751,8 +815,15 @@ impl MainView {
         let input = |window: &mut Window, cx: &mut Context<Self>, placeholder: &'static str| {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
         };
-        let area = |window: &mut Window, cx: &mut Context<Self>, placeholder: &'static str| {
-            cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder))
+        let area = |window: &mut Window,
+                    cx: &mut Context<Self>,
+                    placeholder: &'static str,
+                    which: Compose| {
+            cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(which.rows(), which.max_rows())
+                    .placeholder(placeholder)
+            })
         };
         let inputs = Inputs {
             quick_add: input(window, cx, "タスクを追加…"),
@@ -788,17 +859,20 @@ impl MainView {
             pick_time: input(window, cx, "18:30、18時"),
             estimate: input(window, cx, "1日3時間、90分、1.5h"),
             category: input(window, cx, "ラベルを追加して Enter"),
-            description: area(window, cx, "説明"),
-            comment: area(window, cx, "コメントを追加"),
-            comment_edit: cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 20)),
-            status_comment: area(window, cx, "コメントを追加"),
+            description: area(window, cx, "説明", Compose::Description),
+            comment: area(window, cx, "コメントを追加", Compose::Comment),
+            comment_edit: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(Compose::Edit.rows(), Compose::Edit.max_rows())
+            }),
+            status_comment: area(window, cx, "コメントを追加", Compose::Status),
             ws_date: input(window, cx, "YYYY-MM-DD"),
             ws_term_dir: input(window, cx, "~/work/project"),
             def_days: input(window, cx, "例: -7（7 日前）"),
             def_date: input(window, cx, "YYYY-MM-DD"),
             def_time: input(window, cx, "HH:MM（空なら日付だけ）"),
             def_categories: input(window, cx, "「、」で区切って入力"),
-            def_description: area(window, cx, "説明の雛形"),
+            def_description: cx.new(|cx| TextareaState::new(window, cx).placeholder("説明の雛形")),
             bulk_categories: input(window, cx, "「、」で区切って入力"),
         };
 
@@ -1193,6 +1267,15 @@ impl MainView {
             },
         ));
         on_secondary_enter!(status_comment, submit_status);
+        for input in [&inputs.description, &inputs.comment, &inputs.status_comment] {
+            subs.push(
+                cx.subscribe_in(input, window, |_, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Focus | InputEvent::Blur) {
+                        cx.notify();
+                    }
+                }),
+            );
+        }
 
         let mut this = Self {
             db,
@@ -1224,6 +1307,7 @@ impl MainView {
             tree: Vec::new(),
             open_counts: HashMap::new(),
             repeating: HashSet::new(),
+            read_only_tasks: HashSet::new(),
             synced_workspaces: HashMap::new(),
             people: Vec::new(),
             self_id: None,
@@ -1274,6 +1358,12 @@ impl MainView {
             description_shown: String::new(),
             description_rendered: Default::default(),
             previewing: HashSet::new(),
+            attaching: 0,
+            compose_rows: HashMap::new(),
+            compose_seen: Rc::default(),
+            compose_drag: None,
+            wide_compose: None,
+            compose_focus: None,
             md_cache: Default::default(),
             attachment_images: Default::default(),
             modal: Modal::None,
@@ -1321,6 +1411,7 @@ impl MainView {
             panel_width: PANEL_WIDTH,
             panel_resize: None,
             header_pressed: false,
+            bar_pressed: std::rc::Rc::default(),
             assignee_picker: false,
             columns: Column::ALL.map(TableColumn::new).to_vec(),
             list_width: f32::INFINITY,
@@ -1365,6 +1456,7 @@ impl MainView {
             open_after_unlock: None,
             appearance_section: CustomizeSection::ALL[0],
             appearance_pinned: false,
+            appearance_laid: Default::default(),
             preview_pick: None,
             ai_settings,
             download_settings,
@@ -1548,6 +1640,7 @@ impl MainView {
         self.tree = build_tree(&self.workspaces, &self.collapsed);
         self.open_counts = store.listed_open_counts()?;
         self.repeating = store.repeating_task_ids()?;
+        self.read_only_tasks = store.read_only_task_ids()?;
         self.synced_workspaces = store.sync_labels_of_workspaces()?;
         self.people = store.people()?;
         self.self_id = self.people.iter().find(|p| p.is_self).map(|p| p.id.clone());
@@ -2085,6 +2178,9 @@ impl MainView {
     }
 
     fn set_detail(&mut self, next: Option<Detail>, cx: &App) {
+        if self.detail.as_ref().map(|d| &d.task.id) != next.as_ref().map(|d| &d.task.id) {
+            self.wide_compose = None;
+        }
         match (self.detail.take(), &next) {
             (Some(last), None) if self.motion => {
                 self.panel_closing = Some((cx.background_executor().now(), last));
@@ -2142,6 +2238,9 @@ impl MainView {
             }
             Editing::Description => {
                 self.previewing.remove(&Compose::Description);
+                if self.wide_compose == Some(Compose::Description) {
+                    self.wide_compose = None;
+                }
                 let description = detail.task.description.clone();
                 self.inputs.description.update(cx, |s, cx| {
                     s.set_value(description, window, cx);
@@ -2517,6 +2616,93 @@ impl MainView {
         self.set_pending_anchor(anchor_at(source, range), window, cx);
     }
 
+    pub fn shown_wide(&self) -> Option<Compose> {
+        self.detail.as_ref()?;
+        self.wide_compose.filter(|w| match w {
+            Compose::Comment => true,
+            Compose::Description => self.editing == Some(Editing::Description),
+            Compose::Edit => self.editing_comment.is_some(),
+            Compose::Status => false,
+        })
+    }
+
+    pub fn set_wide_compose(
+        &mut self,
+        which: Option<Compose>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = which.or(self.wide_compose);
+        self.wide_compose = which;
+        if let Some(w) = target.filter(|w| !self.previewing.contains(w)) {
+            self.compose_input(w)
+                .update(cx, |s, cx| s.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    pub fn compose_rows_of(&self, which: Compose) -> usize {
+        self.compose_rows
+            .get(&which)
+            .copied()
+            .unwrap_or(which.rows())
+    }
+
+    fn compose_line(&self, which: Compose, cx: &App) -> Pixels {
+        self.compose_input(which)
+            .read(cx)
+            .line_height()
+            .filter(|h| *h > px(0.))
+            .unwrap_or(px(20.))
+    }
+
+    pub fn start_compose_drag(&mut self, which: Compose, y: Pixels, cx: &mut Context<Self>) {
+        let line = self.compose_line(which, cx);
+        let seen = self.compose_seen.borrow().get(&which).copied();
+        let rows = seen
+            .map(|h| (h / line).floor() as usize)
+            .unwrap_or(0)
+            .max(self.compose_rows_of(which));
+        self.compose_drag = Some((which, y, rows));
+        cx.notify();
+    }
+
+    pub fn drag_compose(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        let Some((which, start_y, start_rows)) = self.compose_drag else {
+            return;
+        };
+        let line = self.compose_line(which, cx);
+        let moved = ((y - start_y) / line).round() as isize;
+        let rows = (start_rows as isize + moved).max(COMPOSE_LEAST_ROWS as isize) as usize;
+        self.set_compose_rows(which, rows, cx);
+    }
+
+    fn set_compose_rows(&mut self, which: Compose, rows: usize, cx: &mut Context<Self>) {
+        if self.compose_rows_of(which) == rows {
+            return;
+        }
+        if rows == which.rows() {
+            self.compose_rows.remove(&which);
+        } else {
+            self.compose_rows.insert(which, rows);
+        }
+        self.compose_input(which)
+            .update(cx, |s, cx| s.set_auto_grow(rows, which.max_rows(), cx));
+        cx.notify();
+    }
+
+    pub fn finish_compose_drag(&mut self, cx: &mut Context<Self>) {
+        if self.compose_drag.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub fn reset_compose_rows(&mut self, which: Compose, cx: &mut Context<Self>) {
+        self.compose_drag = None;
+        self.set_compose_rows(which, which.rows(), cx);
+        cx.notify();
+    }
+
     pub fn set_preview(
         &mut self,
         which: Compose,
@@ -2528,13 +2714,8 @@ impl MainView {
             self.previewing.insert(which);
         } else {
             self.previewing.remove(&which);
-            let input = match which {
-                Compose::Description => &self.inputs.description,
-                Compose::Comment => &self.inputs.comment,
-                Compose::Status => &self.inputs.status_comment,
-                Compose::Edit => &self.inputs.comment_edit,
-            };
-            input.update(cx, |s, cx| s.focus(window, cx));
+            self.compose_input(which)
+                .update(cx, |s, cx| s.focus(window, cx));
         }
         cx.notify();
     }
@@ -2623,6 +2804,10 @@ impl MainView {
             return;
         };
         self.editing_comment = Some(id.to_owned());
+        self.previewing.remove(&Compose::Edit);
+        if self.wide_compose == Some(Compose::Edit) {
+            self.wide_compose = None;
+        }
         self.comment_edit_floor = self
             .comment_text_heights
             .borrow()
@@ -5055,6 +5240,21 @@ impl MainView {
     fn read_shown_task_notices(&mut self, cx: &mut Context<Self>) {
         let shown = self.detail.as_ref().map(|d| d.task.id.clone());
         if shown == self.notices_read_for {
+            let answered = shown.filter(|id| {
+                self.notices.iter().any(|n| {
+                    n.is_unread()
+                        && n.kind == malakt_core::notice::NoticeKind::BotCheckIn
+                        && n.task_id.as_ref() == Some(id)
+                })
+            });
+            if let Some(id) = answered {
+                if let Err(error) =
+                    crate::db::mark_read(&self.db, cx, |s| s.mark_task_bot_notices_read(&id))
+                {
+                    self.error =
+                        Some(format!("タスクの通知を既読にできませんでした: {error}").into());
+                }
+            }
             return;
         }
         self.notices_read_for = shown.clone();
@@ -5301,24 +5501,41 @@ impl MainView {
         let Some(task_id) = self.detail.as_ref().map(|d| d.task.id.clone()) else {
             return;
         };
-        self.add_files(&task_id, read_files(paths), cx);
+        let files = self.read_in_background(Incoming::Paths(paths.to_vec()), cx);
+        cx.spawn(async move |this, cx| {
+            let files = files.await;
+            let _ = this.update(cx, |this, cx| {
+                this.attaching -= 1;
+                this.add_files(&task_id, files, cx)
+            });
+        })
+        .detach();
+    }
+
+    fn read_in_background(
+        &mut self,
+        incoming: Incoming,
+        cx: &mut Context<Self>,
+    ) -> Task<Vec<(String, malakt_core::Result<Upload>)>> {
+        self.attaching += 1;
+        cx.notify();
+        cx.background_spawn(async move { incoming.read() })
     }
 
     fn add_files(
         &mut self,
         task_id: &str,
-        files: Vec<(String, malakt_core::Result<Vec<u8>>)>,
+        files: Vec<(String, malakt_core::Result<Upload>)>,
         cx: &mut Context<Self>,
     ) -> Vec<malakt_core::Attachment> {
         let author = self.self_id.clone();
         let mut added = Vec::new();
         let mut failed = Vec::new();
-        for (name, bytes) in files {
-            let result = bytes.and_then(|bytes| {
+        for (name, upload) in files {
+            let result = upload.and_then(|upload| {
                 self.db.update(cx, |db, cx| {
                     cx.notify();
-                    db.store
-                        .add_attachment(task_id, author.as_deref(), &name, &bytes)
+                    db.store.add_upload(task_id, author.as_deref(), &upload)
                 })
             });
             match result {
@@ -5339,7 +5556,7 @@ impl MainView {
         }
     }
 
-    fn compose_input(&self, which: Compose) -> Entity<TextareaState> {
+    pub(crate) fn compose_input(&self, which: Compose) -> Entity<TextareaState> {
         match which {
             Compose::Description => self.inputs.description.clone(),
             Compose::Comment => self.inputs.comment.clone(),
@@ -5360,7 +5577,7 @@ impl MainView {
                 return;
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                this.attach_into(which, read_files(&paths), window, cx)
+                this.attach_into(which, Incoming::Paths(paths), window, cx)
             });
         })
         .detach();
@@ -5369,14 +5586,34 @@ impl MainView {
     pub fn attach_into(
         &mut self,
         which: Compose,
-        files: Vec<(String, malakt_core::Result<Vec<u8>>)>,
+        incoming: Incoming,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(task_id) = self.compose_task(which) else {
             return;
         };
-        let added = self.add_files(&task_id, files, cx);
+        let files = self.read_in_background(incoming, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let files = files.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.attaching -= 1;
+                let added = this.add_files(&task_id, files, cx);
+                if this.compose_task(which).as_ref() == Some(&task_id) {
+                    this.put_snippets(which, &added, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn put_snippets(
+        &mut self,
+        which: Compose,
+        added: &[malakt_core::Attachment],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if added.is_empty() {
             return;
         }
@@ -5684,7 +5921,7 @@ impl MainView {
             ShellPlace::Docked => {}
             ShellPlace::Pane(pane) => {
                 in_window = true;
-                crate::show_shell_pane(pane, cx);
+                let _ = crate::show_shell_pane(pane, cx);
             }
         }
         if !in_window && (!self.ai_open || self.ai_session.read(cx).chat_window.is_some()) {
@@ -5935,6 +6172,7 @@ impl MainView {
         }
         let open = self.sub_modal.is_some()
             || self.modal != Modal::None
+            || self.shown_wide().is_some()
             || self.editing_comment.is_some()
             || self.editing.is_some()
             || self.assignee_picker;
@@ -6061,6 +6299,8 @@ impl MainView {
             self.issued_ticket = None;
             self.drop_dialog_pick();
             self.issued_access_key = None;
+        } else if self.shown_wide().is_some() {
+            self.wide_compose = None;
         } else if self.editing_comment.take().is_some() {
         } else if self.editing.is_some() {
             self.editing = None;
@@ -6084,6 +6324,8 @@ const AI_PLACE_CHARS: usize = 1500;
 const NOTICES_SHOWN: usize = 100;
 
 pub const NOTICE_LIFE: std::time::Duration = std::time::Duration::from_secs(60);
+
+pub const COMPOSE_LEAST_ROWS: usize = 2;
 
 pub const COMMENT_FOCUS_LIFE: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -6548,6 +6790,7 @@ bundled_icons! {
         "puzzle",
         "rotate-ccw-clock",
         "rotate-ccw",
+        "languages",
         "image",
         "circle-x",
         "paperclip",
@@ -6596,6 +6839,9 @@ impl AssetSource for Assets {
         let own = path
             .strip_prefix(ICON_DIR)
             .and_then(|file| file.strip_suffix(".svg"));
+        if let Some(svg) = crate::backdrop::svg_asset(path) {
+            return Ok(Some(svg.as_bytes().into()));
+        }
         match own {
             Some(name) => Ok(icon_svg(name)
                 .map(Into::into)
@@ -6653,7 +6899,7 @@ fn status_notice(before: &Todo, after: &Todo, status: Status, wrote: bool) -> Op
     })
 }
 
-pub fn read_files(paths: &[std::path::PathBuf]) -> Vec<(String, malakt_core::Result<Vec<u8>>)> {
+pub fn read_files(paths: &[std::path::PathBuf]) -> Vec<(String, malakt_core::Result<Upload>)> {
     paths
         .iter()
         .map(|path| {
@@ -6661,18 +6907,7 @@ pub fn read_files(paths: &[std::path::PathBuf]) -> Vec<(String, malakt_core::Res
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let bytes = std::fs::metadata(path)
-                .map_err(malakt_core::Error::from)
-                .and_then(|meta| {
-                    if meta.len() > malakt_core::MAX_ATTACHMENT_BYTES {
-                        return Err(malakt_core::Error::Invalid(format!(
-                            "添付できるのは 1 ファイル {} までです",
-                            view::format_bytes(malakt_core::MAX_ATTACHMENT_BYTES)
-                        )));
-                    }
-                    Ok(std::fs::read(path)?)
-                });
-            (name, bytes)
+            (name, Upload::from_path(path))
         })
         .collect()
 }

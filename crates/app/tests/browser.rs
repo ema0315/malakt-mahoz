@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use gpui_kit::test::{ClickOptions, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    point, px, size, AnyWindowHandle, AppContext, Bounds, ElementId, Entity, MouseButton, Pixels,
-    Point, RenderImage, TestAppContext, WindowBounds, WindowOptions,
+    point, px, size, AnyWindowHandle, AppContext, Bounds, Corners, ElementId, Entity, MouseButton,
+    Pixels, Point, RenderImage, TestAppContext, WindowBounds, WindowOptions,
 };
 use malakt_ai::keys::{KeyStore, MemoryKeys};
 use malakt_ai::shell::Spec;
@@ -29,6 +29,7 @@ struct Fake {
     calls: RefCell<Vec<String>>,
     visible: Cell<bool>,
     bounds: Cell<Option<Bounds<Pixels>>>,
+    corners: Cell<Option<Corners<Pixels>>>,
     history: Cell<(bool, bool)>,
     url: RefCell<String>,
     dropped: Cell<bool>,
@@ -73,6 +74,10 @@ impl Engine for FakeEngine {
     }
     fn place(&self, bounds: Bounds<Pixels>) -> Result<(), String> {
         self.0.bounds.set(Some(bounds));
+        Ok(())
+    }
+    fn round(&self, corners: Corners<Pixels>) -> Result<(), String> {
+        self.0.corners.set(Some(corners));
         Ok(())
     }
     fn show(&self, visible: bool) -> Result<(), String> {
@@ -334,6 +339,194 @@ fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
     });
     cx.run_until_parked();
     opened
+}
+
+fn saved_items(cx: &mut TestAppContext) -> Vec<downloads::Item> {
+    cx.update(|cx| downloads::shared(cx).read(cx).items.clone())
+}
+
+fn choose_path(cx: &mut TestAppContext, chosen: Option<std::path::PathBuf>) {
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(move |_| chosen);
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn an_artifact_downloads_from_the_list_the_editor_the_page_and_the_chip(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let dir = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_global(downloads::DownloadDir(dir.path().to_owned())));
+    let id = make_artifact(cx, None, "かっ", "<h1>かっ</h1>");
+    let page = cx.update(|cx| {
+        malakt_core::artifact::file_text(
+            &malakt_mahoz::db::shared(cx)
+                .read(cx)
+                .store
+                .artifact(&id)
+                .unwrap(),
+        )
+    });
+    let note = cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| {
+            db.store
+                .create_artifact(
+                    None,
+                    "生とい",
+                    malakt_core::artifact::Kind::Markdown,
+                    "# 生とい\n",
+                )
+                .unwrap()
+                .id
+        })
+    });
+    ui(cx, window, |window, cx| window.click("nav-artifacts", cx));
+    let row_of = |cx: &mut TestAppContext, id: &str| {
+        cx.update(|cx| {
+            view.read(cx)
+                .artifacts
+                .iter()
+                .position(|a| a.id == id)
+                .unwrap()
+        })
+    };
+    let row = row_of(cx, &id);
+    ui(cx, window, |window, cx| {
+        window.hover(("artifact-row", row), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("artifact-download", row), cx)
+    });
+    let html = dir.path().join("かっ.html");
+    assert_eq!(std::fs::read_to_string(&html).unwrap(), page);
+    assert!(!cx.did_prompt_for_new_path());
+    cx.update(|cx| {
+        let v = view.read(cx);
+        assert_eq!(v.modal, Modal::Artifacts);
+        assert!(v.error.is_none());
+        assert!(v
+            .notice
+            .as_ref()
+            .unwrap()
+            .contains(&html.display().to_string()));
+    });
+    let items = saved_items(cx);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].path, html);
+    assert_eq!(items[0].kind, downloads::Kind::File);
+    assert_eq!(items[0].state, downloads::State::Done);
+    assert_eq!(items[0].received, page.len() as u64);
+    assert_eq!(items[0].url, malakt_core::artifact::url(&id));
+
+    let row = row_of(cx, &note);
+    ui(cx, window, |window, cx| {
+        window.click_with_options(
+            ("artifact-row", row),
+            ClickOptions::new().with_button(MouseButton::Right),
+            cx,
+        )
+    });
+    pick(cx, window, "ダウンロード");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("生とい.md")).unwrap(),
+        "# 生とい\n"
+    );
+    assert_eq!(saved_items(cx).len(), 2);
+
+    let row = row_of(cx, &id);
+    ui(cx, window, |window, cx| {
+        window.hover(("artifact-row", row), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("artifact-download", row), cx)
+    });
+    choose_path(cx, None);
+    assert_eq!(saved_items(cx).len(), 2);
+    let again = dir.path().join("q7xk2mvp.html");
+    ui(cx, window, |window, cx| {
+        window.hover(("artifact-row", row), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("artifact-download", row), cx)
+    });
+    choose_path(cx, Some(again.clone()));
+    assert_eq!(std::fs::read_to_string(&again).unwrap(), page);
+    assert_eq!(saved_items(cx)[0].path, again);
+
+    ui(cx, window, |window, cx| {
+        window.hover(("artifact-row", row), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("artifact-edit", row), cx)
+    });
+    set_editor_body(cx, window, &view, "<p>があ</p>");
+    ui(cx, window, |window, cx| {
+        window.click("artifact-download", cx)
+    });
+    let edited = dir.path().join("w3nd8zqa.html");
+    choose_path(cx, Some(edited.clone()));
+    assert!(std::fs::read_to_string(&edited)
+        .unwrap()
+        .contains("<title>かっ</title><p>があ</p>"));
+    assert_eq!(artifact_body(cx, &id).as_deref(), Some("<h1>かっ</h1>"));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::ArtifactEdit));
+    ui(cx, window, |window, cx| window.click("artifact-cancel", cx));
+    ui(cx, window, |window, cx| window.press("escape", cx));
+
+    cx.update(|cx| {
+        downloads::shared(cx).update(cx, |d, cx| {
+            d.set_rules(
+                Rules {
+                    ask: true,
+                    ..Default::default()
+                },
+                cx,
+            )
+            .unwrap()
+        })
+    });
+    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let url = malakt_mahoz::artifact::page_url(&note);
+    cx.update_window(window, |_, window, cx| browser::open(&url, window, cx))
+        .unwrap();
+    ui(cx, window, |_, _| {});
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    assert_eq!(*world.fake(tab).url.borrow(), url);
+    ui(cx, window, |window, cx| {
+        window.click("browser-artifact-download", cx)
+    });
+    let shown = dir.path().join("p4tq9hcz.md");
+    choose_path(cx, Some(shown.clone()));
+    assert_eq!(std::fs::read_to_string(&shown).unwrap(), "# 生とい\n");
+    ui(cx, window, |window, _| {
+        assert!(window.find("downloads").visible())
+    });
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    let web = open_page(cx, window, "https://ij8nrifm.example/");
+    assert_ne!(web, tab);
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("browser-artifact-download").is_none())
+    });
+
+    let task = task_with(cx, &format!("{}\n表", malakt_core::artifact::url(&id)));
+    open_task(cx, window, &view, &task);
+    ui(cx, window, |window, cx| {
+        window.click_with_options(
+            ("artifact-chip", 0usize),
+            ClickOptions::new().with_button(MouseButton::Right),
+            cx,
+        )
+    });
+    pick(cx, window, "ダウンロード");
+    let chipped = dir.path().join("x8vb2kfm.html");
+    choose_path(cx, Some(chipped.clone()));
+    assert_eq!(std::fs::read_to_string(&chipped).unwrap(), page);
+    cx.update(|cx| {
+        let shown = view.read(cx).notice.clone().unwrap();
+        assert!(shown.contains(&chipped.display().to_string()), "{shown}");
+    });
+    assert_eq!(saved_items(cx)[0].path, chipped);
+    assert_eq!(saved_items(cx).len(), 6);
 }
 
 fn ui(
@@ -1300,6 +1493,50 @@ fn a_click_on_the_url_bar_selects_the_whole_url(cx: &mut TestAppContext) {
         "{:?}",
         fake.calls.borrow()
     );
+}
+
+#[gpui_kit::test]
+fn an_empty_url_bar_takes_what_is_typed(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, _view) = open(cx);
+    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let tab = open_page(cx, window, browser::BLANK);
+    assert_eq!(bar(cx, window), "");
+    ui(cx, window, |window, cx| window.input("q7xk2mvp", cx));
+    assert_eq!(bar(cx, window), "q7xk2mvp");
+    ui(cx, window, |window, cx| {
+        window.press("backspace", cx);
+        window.press("backspace", cx);
+    });
+    assert_eq!(bar(cx, window), "q7xk2m");
+    ui(cx, window, |window, cx| window.input(".example", cx));
+    assert_eq!(bar(cx, window), "q7xk2m.example");
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    assert!(world
+        .fake(tab)
+        .calls
+        .borrow()
+        .contains(&"load https://q7xk2m.example".to_owned()));
+}
+
+#[gpui_kit::test]
+fn a_click_on_an_empty_url_bar_takes_the_keys_from_the_page(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, _view) = open(cx);
+    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let tab = open_page(cx, window, browser::BLANK);
+    let fake = world.fake(tab);
+    let before = fake.calls.borrow().len();
+    ui(cx, window, |window, cx| window.click("browser-url", cx));
+    assert_eq!(fake.calls.borrow()[before..], ["focus_parent".to_owned()]);
+    ui(cx, window, |window, cx| {
+        window.input("q7xk2mvp.example", cx);
+        window.press("enter", cx);
+    });
+    assert!(fake
+        .calls
+        .borrow()
+        .contains(&"load https://q7xk2mvp.example".to_owned()));
 }
 
 #[gpui_kit::test]
@@ -3046,6 +3283,7 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
         terms(cx, |t| t.active_page().map(|p| p.url.clone())),
         Some(url)
     );
+    cx.update(|cx| assert!(view.read(cx).editing.is_none()));
 }
 
 fn artifact_now(cx: &mut TestAppContext, id: &str) -> Option<malakt_core::artifact::Artifact> {
@@ -3489,6 +3727,124 @@ fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
     assert_eq!(terms(cx, |t| t.pages.len()), 2);
 }
 every_shell_place!(every_shell_place_browses, a_browser_works_here);
+
+fn a_page_rounds_its_corners_with_the_card_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    cx.update(|cx| malakt_mahoz::theme::set_floating(true, cx).unwrap());
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
+    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("名前はまだ無い。");
+    ui(cx, window, |_, _| {});
+    let fake = world.fake(tab);
+    let shown = |cx: &mut TestAppContext| {
+        let leaks = cx
+            .update_window(window, |_, window, _| window.corner_leaks())
+            .unwrap();
+        assert!(leaks.is_empty(), "{spot:?} {leaks:?}");
+        fake.corners.get().expect("どこで生れたか")
+    };
+    if matches!(spot, ShellSpot::Docked) {
+        assert_eq!(shown(cx), Corners::default());
+        return;
+    }
+    if matches!(spot, ShellSpot::Window | ShellSpot::Child) {
+        assert_eq!(shown(cx), Corners::default(), "{spot:?}");
+        ui(cx, window, |window, cx| window.click("pane-split", cx));
+        ui(cx, window, |window, cx| window.press("escape", cx));
+    }
+    let corners = shown(cx);
+    assert!(corners.bottom_left >= px(10.), "{spot:?} {corners:?}");
+    assert!(corners.bottom_right >= px(10.), "{spot:?} {corners:?}");
+    assert_eq!(corners.top_left, px(0.), "{spot:?} {corners:?}");
+    assert_eq!(corners.top_right, px(0.), "{spot:?} {corners:?}");
+
+    cx.update(|cx| malakt_mahoz::theme::set_floating(false, cx).unwrap());
+    ui(cx, window, |_, _| {});
+    assert_eq!(fake.corners.get(), Some(Corners::default()), "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_rounds_the_page_with_its_card,
+    a_page_rounds_its_corners_with_the_card_here
+);
+
+fn last_load(fake: &Fake) -> Option<String> {
+    fake.calls
+        .borrow()
+        .iter()
+        .rev()
+        .find(|c| c.starts_with("load "))
+        .cloned()
+}
+
+fn a_page_is_translated_from_its_menus_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    const PAGE: &str = "https://ij8nrifm.example/a";
+    const ON_THE_WAY: &str =
+        "https://w4tz9k.example/translate?sl=auto&tl=ja&hl=ja&u=https%3A%2F%2Fij8nrifm.example%2Fa";
+    const SHOWN: &str =
+        "https://ij8nrifm-example.w4tz9k.example/a?_x_tr_sl=auto&_x_tr_tl=ja&_x_tr_hl=ja";
+    browser::translate::use_service(browser::translate::Service {
+        entry: "https://w4tz9k.example/translate",
+        proxy_suffix: ".w4tz9k.example",
+    });
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
+    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    ui(cx, window, |window, cx| {
+        window.input("ij8nrifm.example/a", cx);
+        window.press("enter", cx);
+    });
+    let fake = world.fake(tab);
+    let loaded = |world: &World, url: &str, cx: &mut TestAppContext| {
+        world.send(
+            tab,
+            Event::Load {
+                done: true,
+                url: url.into(),
+            },
+        );
+        ui(cx, window, |_, _| {});
+    };
+    let tab_menu = |cx: &mut TestAppContext| {
+        ui(cx, window, |window, cx| {
+            window.click_with_options(
+                ("browser-tab", tab as usize),
+                ClickOptions::new().with_button(MouseButton::Right),
+                cx,
+            )
+        })
+    };
+    loaded(world, PAGE, cx);
+    tab_menu(cx);
+    ui(cx, window, |window, _| {
+        assert!(window.try_find_by_label("原文に戻す").is_none())
+    });
+    pick(cx, window, "ページを翻訳");
+    assert_eq!(last_load(&fake), Some(format!("load {ON_THE_WAY}")));
+    loaded(world, SHOWN, cx);
+    tab_menu(cx);
+    pick(cx, window, "原文に戻す");
+    assert_eq!(last_load(&fake), Some(format!("load {PAGE}")));
+    loaded(world, PAGE, cx);
+    world.send(tab, Event::Translate);
+    ui(cx, window, |_, _| {});
+    assert_eq!(last_load(&fake), Some(format!("load {ON_THE_WAY}")));
+    loaded(world, SHOWN, cx);
+    world.send(tab, Event::Translate);
+    ui(cx, window, |_, _| {});
+    assert_eq!(last_load(&fake), Some(format!("load {PAGE}")));
+    assert!(!cx.update(|cx| browser::menus_open(cx)));
+}
+every_shell_place!(
+    every_shell_place_translates_the_page,
+    a_page_is_translated_from_its_menus_here
+);
 
 fn task_with_url(cx: &mut TestAppContext, title: &str, url: &str) -> String {
     cx.update(|cx| {
@@ -5628,4 +5984,86 @@ fn find_zoom_and_small_windows_in_another_process_window_reach_the_page(
         .pages
         .iter()
         .any(|p| p.popup && p.url == small)));
+}
+
+fn catch_browser(cx: &mut TestAppContext, on: bool) {
+    let catcher = cx.update(|cx| malakt_mahoz::catch::shared(cx));
+    cx.update(|cx| {
+        catcher.update(cx, |c, cx| {
+            c.act(malakt_mahoz::catch::Cmd::SetBrowser { on }, cx)
+        })
+    });
+    cx.run_until_parked();
+}
+
+fn page_evals(fake: &Fake, on: bool) -> usize {
+    let script = format!("eval {}", malakt_mahoz::catch::page_script(on));
+    fake.calls.borrow().iter().filter(|c| **c == script).count()
+}
+
+#[gpui_kit::test]
+fn page_notifications_go_to_the_rules_while_the_browser_is_caught(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, _view) = open(cx);
+    open_shell(cx, window);
+    let tab = open_page(cx, window, "https://q7xk2mvp.example/r4tn");
+    let fake = world.fake(tab);
+    let notice = |title: &str| Event::Notice {
+        title: title.into(),
+        body: "c6ni".into(),
+    };
+    let recent = |cx: &mut TestAppContext| {
+        cx.update(|cx| malakt_mahoz::catch::shared(cx).read(cx).recent.clone())
+    };
+
+    world.send(tab, notice("w8dz"));
+    ui(cx, window, |_, _| {});
+    assert!(recent(cx).is_empty());
+
+    catch_browser(cx, true);
+    assert_eq!(page_evals(&fake, true), 1);
+    world.send(tab, notice("w8dz"));
+    ui(cx, window, |_, _| {});
+    let got = recent(cx);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].caught.source, malakt_core::catch::Source::Browser);
+    assert_eq!(got[0].caught.app, "q7xk2mvp.example");
+    assert_eq!(got[0].caught.title, "w8dz");
+    assert_eq!(got[0].caught.body, "c6ni");
+
+    world.send(
+        tab,
+        Event::Load {
+            done: true,
+            url: "https://q7xk2mvp.example/g7hu".into(),
+        },
+    );
+    ui(cx, window, |_, _| {});
+    assert_eq!(page_evals(&fake, true), 2);
+
+    catch_browser(cx, false);
+    assert_eq!(page_evals(&fake, false), 1);
+    world.send(tab, notice("x5gt"));
+    ui(cx, window, |_, _| {});
+    assert_eq!(recent(cx).len(), 1);
+}
+
+#[test]
+fn the_page_reports_its_notifications_as_a_message() {
+    let script = malakt_mahoz::catch::page_script(true);
+    assert!(script.contains("const ON = true;"));
+    assert!(script.contains("window.ipc.postMessage(\"notice:\""));
+    assert!(malakt_mahoz::catch::page_script(false).contains("const ON = false;"));
+    assert_eq!(
+        malakt_mahoz::catch::page_notice(r#"notice:{"title":"w8dz","body":"c6ni"}"#),
+        Some(malakt_mahoz::catch::PageNotice {
+            title: "w8dz".into(),
+            body: "c6ni".into(),
+        })
+    );
+    assert_eq!(malakt_mahoz::catch::page_notice("w8dz"), None);
+    assert_eq!(
+        malakt_mahoz::catch::host_of("https://q7xk2mvp@Q7XK2MVP.example:8080/r4tn?a#b"),
+        "q7xk2mvp.example:8080"
+    );
 }

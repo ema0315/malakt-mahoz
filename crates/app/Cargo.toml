@@ -26,6 +26,7 @@ malakt-term.workspace = true
 malakt-autostart.workspace = true
 malakt-guard.workspace = true
 malakt-caldav.workspace = true
+malakt-catch.workspace = true
 keyring = "4"
 malakt-media.workspace = true
 malakt-plugins.workspace = true
@@ -49,20 +50,22 @@ hangs = ["gpui-kit/profiler"]
 [dev-dependencies]
 gpui-kit = { version = "0.11.0", features = ["test-support"] }
 tempfile = "3"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
 webkit2gtk = "3"
-x11rb = "0.13"
+x11rb = { version = "0.13", features = ["shape"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSPrintInfo", "NSPrintOperation", "NSView", "NSWindow", "NSResponder", "NSGraphics"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSImage", "NSMenu", "NSMenuItem", "NSPrintInfo", "NSPrintOperation", "NSView", "NSWindow", "NSResponder", "NSGraphics"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSError", "NSString", "NSURL", "NSDictionary", "NSValue", "NSGeometry", "NSObject", "NSThread"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKSnapshotConfiguration", "WKPDFConfiguration", "WKPreferences", "WKWebViewConfiguration"] }
 
 [target.'cfg(windows)'.dependencies]
+gpui-fast = { version = "0.1.19", default-features = false, features = ["windows-manifest-provided-by-host"] }
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 

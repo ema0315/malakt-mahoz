@@ -14,6 +14,7 @@ use malakt_term::{Select, Terminal};
 use crate::db::{self, Db};
 use crate::feel::Lit;
 
+pub mod bot;
 pub mod mirror;
 
 const PROFILE_SETTING: &str = "term.profile";
@@ -88,6 +89,13 @@ pub struct Tab {
     pub shell: SharedString,
     pub task: Option<SharedString>,
     pub title: Option<SharedString>,
+    pub bot: Option<SharedString>,
+    pub bot_id: Option<SharedString>,
+    pub lent: bool,
+    pub agent: Option<malakt_ai::agent::Cli>,
+    pub resume: Option<malakt_core::AgentRun>,
+    pub agent_dir: Option<String>,
+    pub agent_cd: Option<String>,
     pub terminal: Arc<Terminal>,
     pub paths: malakt_term::PathStyle,
     pub profile: Profile,
@@ -110,6 +118,13 @@ impl Tab {
             shell: profile.name.clone().into(),
             task: None,
             title: None,
+            bot: None,
+            bot_id: None,
+            lent: false,
+            agent: None,
+            resume: None,
+            agent_dir: None,
+            agent_cd: None,
             terminal,
             paths: malakt_term::PathStyle::Posix,
             profile,
@@ -129,6 +144,7 @@ impl Tab {
     pub fn label(&self) -> SharedString {
         self.task
             .clone()
+            .or_else(|| self.bot.clone())
             .or_else(|| self.title.clone())
             .unwrap_or_else(|| self.shell.clone())
     }
@@ -667,7 +683,11 @@ impl Terms {
             options.cols = cols;
             options.rows = rows;
         }
-        let mut wslenv: Vec<String> = Vec::new();
+        let mut wslenv: Vec<String> = options
+            .env
+            .iter()
+            .map(|(name, _)| format!("{name}/u"))
+            .collect();
         for (name, value) in crate::mcp::shell_env() {
             if name == crate::profiles::ENV {
                 wslenv.push(name.clone());
@@ -718,6 +738,13 @@ impl Terms {
             shell: found.name.clone().into(),
             task: task.map(|task| task.title.into()),
             title: None,
+            bot: None,
+            bot_id: None,
+            lent: false,
+            agent: None,
+            resume: None,
+            agent_dir: None,
+            agent_cd: None,
             terminal,
             paths: found.path_style(cfg!(windows)),
             profile: found.clone(),
@@ -1143,12 +1170,24 @@ impl Terms {
             return None;
         }
         let cli = malakt_ai::agent::Cli::from_key(&run.cli)?;
+        let open = self.tabs.iter().find(|tab| {
+            tab.exit.is_none() && tab.resume.as_ref().is_some_and(|have| have.id == run.id)
+        });
+        if let Some(id) = open.map(|tab| tab.id) {
+            self.activate(Some(id), cx);
+            return Some(id);
+        }
         let program = program.unwrap_or_else(|| cli.program().to_owned());
         let dir = PathBuf::from(&run.dir);
         let line = |shell: &Shell| {
             malakt_ai::agent::resume_line(shell, cli, &program, &run.id, run.inner.as_deref())
         };
-        self.open_agent(&run.shell, &dir, line, cx)
+        let id = self.open_agent(&run.shell, &dir, line, cx)?;
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+            tab.agent = Some(cli);
+            tab.resume = Some(run.clone());
+        }
+        Some(id)
     }
 
     pub(crate) fn fail(&mut self, text: String, cx: &mut Context<Self>) {

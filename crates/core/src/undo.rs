@@ -29,6 +29,7 @@ const TABLES: &[&str] = &[
     "bot_routines",
     "work_logs",
     "artifacts",
+    "catch_rules",
 ];
 
 #[derive(Debug, Clone, Copy)]

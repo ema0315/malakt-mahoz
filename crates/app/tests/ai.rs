@@ -42,6 +42,7 @@ struct World {
     written: Arc<Mutex<VecDeque<String>>>,
     fetched: Arc<Mutex<Vec<String>>>,
     cursor_fails: Arc<Mutex<usize>>,
+    lists_down: Arc<Mutex<bool>>,
     routes: Arc<Mutex<VecDeque<String>>>,
     routed: Arc<Mutex<Vec<Value>>>,
     files: tempfile::TempDir,
@@ -127,6 +128,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         written: Arc::default(),
         fetched: Arc::default(),
         cursor_fails: Arc::default(),
+        lists_down: Arc::default(),
         routes: Arc::default(),
         routed: Arc::default(),
         files: tempfile::tempdir().unwrap(),
@@ -147,6 +149,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
     );
     let written = world.written.clone();
     let cursor_fails = world.cursor_fails.clone();
+    let lists_down = world.lists_down.clone();
     let github = world.github.clone();
     let (progress, inline) = (world.progress.clone(), world.inline.clone());
     let forge_watch = world.forge_watch.clone();
@@ -221,6 +224,11 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
             }
             if url == "https://gitea.com/api/v1/repos/o/r/issues/2/comments" {
                 return Ok("[]".into());
+            }
+            if *lists_down.lock().unwrap()
+                && (url.ends_with("/go/v1/models") || url == "https://api.cursor.com/v1/models")
+            {
+                return Err(format!("{url} に接続できませんでした"));
             }
             if url.ends_with("/go/v1/models") {
                 return Ok(json!({"data": [
@@ -561,12 +569,36 @@ fn nothing_is_sent_without_a_key(cx: &mut TestAppContext) {
     });
 
     say(cx, window, &pane, "吾輩はここで始");
+    ui(cx, window, |window, _| {
+        let send = window.find("ai-send");
+        assert_eq!(send.disabled(), Some(true));
+        assert_eq!(send.description(), Some(ai::UNSENT_NO_KEY));
+    });
+    assert!(read(cx, |s| s.items.is_empty()));
+    ui(cx, window, |window, cx| window.press("enter", cx));
     let items = read(cx, |s| s.items.clone());
     assert_eq!(items[0], Item::User("吾輩はここで始".into()));
     assert!(matches!(&items[1], Item::Error(e) if e.contains("API キーが設定されていません")));
     assert!(!read(cx, |s| s.busy));
     assert!(world.sent().is_empty());
     assert!(world.fetched.lock().unwrap().is_empty());
+
+    let shared = session(cx);
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.key = KeyState::Failed("輩は猫".into());
+            cx.notify();
+        })
+    });
+    ui(cx, window, |window, cx| {
+        pane.update(cx, |pane, cx| pane.focus_input(window, cx));
+        window.input("吾輩は", cx);
+    });
+    ui(cx, window, |window, _| {
+        let send = window.find("ai-send");
+        assert_eq!(send.disabled(), Some(true));
+        assert_eq!(send.description(), Some(ai::UNSENT_KEY_FAILED));
+    });
 }
 
 #[gpui_kit::test]
@@ -1610,6 +1642,7 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         .any(|(k, v)| k == "x-opencode-session" && !v.is_empty()));
     assert_eq!(body["model"], "glm-5.3");
     assert_eq!(body["reasoning_effort"], "high");
+    assert_eq!(body["stream"], true);
     assert_eq!(
         read(cx, |s| s.items.last().cloned()),
         Some(Item::Assistant("恐ろ".into()))
@@ -3557,6 +3590,7 @@ fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext)
     assert_eq!(url, "https://llm.ij8nrifm.example/v1/chat/completions");
     assert!(headers.iter().all(|(k, _)| k != "authorization"));
     assert_eq!(body["model"], "relay-large");
+    assert_eq!(body["stream"], true);
 
     let saved = cx.update(|cx| db::shared(cx).read(cx).store.setting("ai.custom").unwrap());
     assert_eq!(
@@ -5221,12 +5255,15 @@ fn a_new_request_while_thinking_runs_in_parallel(cx: &mut TestAppContext) {
         2
     );
     assert!(cx.update(|cx| ai::shared(cx).read(cx).waiting_at(ix, cx).is_none()));
-    let (mut link, mut chip) = (0, 0);
+    let (mut link, mut chip, mut thinking, mut last) = (0, 0, 0, 0);
     ui(cx, window, |window, _| {
         link = window.find_all(("ai-sent-parallel", ix)).len();
         chip = window.find_all(("ai-thread-chip", ix)).len();
+        thinking = window.find_all(("ai-thread-busy", ix)).len();
+        last = window.find_all(("ai-thread-last", ix)).len();
     });
     assert_eq!((link, chip), (0, 1), "種族であったそうだこの書生という");
+    assert_eq!((thinking, last), (0, 1));
     assert_eq!(asked.matches("吾輩は猫であ？").count(), 1, "{asked}");
     assert!(read(cx, |s| s
         .chats
@@ -8927,10 +8964,14 @@ fn reactions_go_on_messages_from_the_user_and_the_bot(cx: &mut TestAppContext) {
     world.reply(json!({"stop_reason": "tool_use", "content": [
         {"type": "tool_use", "id": "r1", "name": "react_to_message", "input": {"emoji": "👍"}},
     ]}));
-    world.reply(text_reply(""));
     say(cx, window, &pane, "で聞くとそ");
     wait(cx, "ったた", |s| !s.busy);
     let sent = world.sent();
+    assert_eq!(
+        sent.len(),
+        2,
+        "リアクションだけの返事のあとは、もう一度頼まない"
+    );
     let asked = sent[1].2["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
     assert!(asked.contains("❤️ のリアクションを付けました"), "{asked}");
     let items = read(cx, |s| s.items.clone());
@@ -13230,6 +13271,8 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
         "q7xk2mvp が「浮いた時ばかり」のコメントに答えました"
     );
     assert_eq!(notes[0].excerpt, "えて煮て食うという話であるし。");
+    assert_eq!(notes[0].task_id.as_deref(), Some(task.as_str()));
+    assert!(!notes[0].is_unread());
     assert!(read(cx, |s| s
         .parallel
         .iter()
@@ -14083,6 +14126,128 @@ fn a_saved_cursor_choice_is_sent_even_before_the_model_list_arrives(cx: &mut Tes
     );
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn cursor_replies_show_while_written_and_end_at_the_result_line(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let delta = |text: &str| {
+        json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]},
+               "session_id": "q7xk2mvp", "timestamp_ms": 1})
+    };
+    let tool = |subtype: &str| json!({"type": "tool_call", "subtype": subtype, "call_id": "y9fz3wqd", "session_id": "q7xk2mvp"});
+    let result = json!({"type": "result", "subtype": "success", "result": "名前はまだ無い。吾輩は猫である。", "session_id": "q7xk2mvp"});
+    let script = format!(
+        "#!/bin/sh\ncat > /dev/null\nsleep 1\necho '{}'\necho '{}'\necho '{}'\necho '{}'\nsleep 1\necho '{}'\necho '{}'\nsleep 60\n",
+        delta("名前はまだ無い。"),
+        tool("started"),
+        tool("completed"),
+        delta("吾輩は"),
+        delta("猫である。"),
+        result
+    );
+    let program = dir.path().join("cursor-agent");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", format!("{}:{path}", dir.path().display()));
+    let (_world, window, pane) = cursor_chat(cx, Store::open_in_memory().unwrap());
+    let started = std::time::Instant::now();
+    say(cx, window, &pane, "吾輩は猫である");
+    wait(cx, "考え中の CLI", |s| {
+        s.thinking_in_cli() && s.command_running() && s.streaming.is_none()
+    });
+    wait(cx, "書いている途中の返事", |s| {
+        s.streaming.as_deref() == Some("吾輩は")
+    });
+    wait(cx, "返事", |s| !s.busy);
+    assert!(started.elapsed() < Duration::from_secs(30));
+    assert!(!read(cx, |s| s.thinking_in_cli()));
+    let items = read(cx, |s| s.items.clone());
+    assert_eq!(
+        items.last().cloned(),
+        Some(Item::Assistant("吾輩は猫である。".into()))
+    );
+    assert!(
+        !items
+            .iter()
+            .any(|item| matches!(item, Item::Assistant(text) if text.contains("名前はまだ無い"))),
+        "{items:?}"
+    );
+    assert!(shell_texts(cx)
+        .iter()
+        .any(|l| l.contains("cursor-agent -p --output-format stream-json")));
+}
+
+#[gpui_kit::test]
+fn model_lists_and_choices_are_kept_across_a_restart(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let world = start_with(a, Store::open(&path).unwrap());
+    world.keys.set(Provider::Cursor, "cur-1").unwrap();
+    world.keys.set(Provider::OpenCodeGo, "oc_sk_1").unwrap();
+    let (window, view) = open(a, wide());
+    let pane = open_chat(a, window, &view);
+    open_settings(a, window, &pane);
+    pick_service(a, window, Provider::Cursor);
+    wait(a, "Cursor のモデルの一覧", |s| !s.listed.is_empty());
+    let shared = session(a);
+    a.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_model("q7xk2mvp", cx);
+            s.set_cursor_param("fast", "true", cx);
+        })
+    });
+    pick_service(a, window, Provider::OpenCodeGo);
+    reveal(a, window, "ai-chat", "ai-model-open");
+    ui(a, window, |window, cx| window.click("ai-model-open", cx));
+    wait(a, "OpenCode Go の一覧", |s| s.listed_fresh);
+    ui(a, window, |window, cx| window.click("ai-model-open", cx));
+    ui(a, window, |window, cx| {
+        window.click(("ai-effort", Effort::High as usize), cx)
+    });
+    let shown = |cx: &mut TestAppContext| {
+        read(cx, |s| {
+            (
+                s.provider,
+                s.model().to_owned(),
+                s.listed.iter().map(|m| m.to_string()).collect::<Vec<_>>(),
+                s.effort,
+                Effort::ALL.map(|e| s.effort_allowed(e)),
+            )
+        })
+    };
+    let before = shown(a);
+    assert_eq!(before.2, ["glm-5.3"]);
+    assert_eq!(before.3, Effort::High);
+
+    let again = start_with(b, Store::open(&path).unwrap());
+    *again.lists_down.lock().unwrap() = true;
+    again.keys.set(Provider::Cursor, "cur-1").unwrap();
+    again.keys.set(Provider::OpenCodeGo, "oc_sk_1").unwrap();
+    assert_eq!(shown(b), before);
+    let restarted = session(b);
+    b.update(|cx| restarted.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    wait(b, "Cursor の一覧の失敗", |s| s.error.is_some());
+    assert_eq!(
+        read(b, |s| (
+            s.model().to_owned(),
+            s.listed.iter().map(|m| m.to_string()).collect::<Vec<_>>(),
+            s.cursor_controls().len(),
+            s.cursor_cli_model("q7xk2mvp"),
+        )),
+        (
+            "q7xk2mvp".to_owned(),
+            vec!["h3nd8wzr".to_owned(), "q7xk2mvp".to_owned()],
+            2,
+            "q7xk2mvp-xhigh-fast".to_owned()
+        )
+    );
+}
+
 #[gpui_kit::test]
 fn a_found_local_server_is_picked_from_its_chip_and_searched_again(cx: &mut TestAppContext) {
     let world = start(cx);
@@ -14900,4 +15065,1076 @@ fn a_parallel_chat_whose_chat_was_deleted_opens_from_its_row(cx: &mut TestAppCon
     });
     assert!(read(cx, |s| s.parallel.is_empty()));
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
+}
+
+#[cfg(unix)]
+fn sh_terminals(cx: &mut TestAppContext) {
+    let sh = malakt_term::Profile {
+        id: "sh".into(),
+        name: "sh".into(),
+        kind: malakt_term::profile::Kind::Shell,
+        program: "/bin/sh".into(),
+        args: Vec::new(),
+    };
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.set_profiles(vec![sh], cx))
+    });
+}
+
+#[cfg(unix)]
+fn wait_ticking(cx: &mut TestAppContext, what: &str, f: impl Fn(&Session) -> bool) {
+    for _ in 0..3000 {
+        cx.run_until_parked();
+        if read(cx, &f) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        cx.executor().advance_clock(Duration::from_millis(100));
+    }
+    panic!("輩は猫である名前はまだ無: {what}");
+}
+
+#[cfg(unix)]
+fn terminal_tabs(cx: &mut TestAppContext) -> Vec<(u64, String, bool, bool)> {
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx)
+            .read(cx)
+            .tabs
+            .iter()
+            .map(|tab| (tab.id, tab.label().to_string(), tab.bot.is_some(), tab.lent))
+            .collect()
+    })
+}
+
+#[cfg(unix)]
+fn terminal_text(cx: &mut TestAppContext, id: u64) -> String {
+    cx.update(|cx| {
+        malakt_mahoz::term::shared(cx)
+            .read(cx)
+            .tab(id)
+            .map(|tab| tab.terminal.tail(50))
+            .unwrap_or_default()
+    })
+}
+
+#[cfg(unix)]
+fn wait_terminal(cx: &mut TestAppContext, id: u64, text: &str) {
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        if terminal_text(cx, id).contains(text) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!(
+        "輩は猫である名前はまだ無: {text}\n{}",
+        terminal_text(cx, id)
+    );
+}
+
+#[cfg(unix)]
+fn tool_results(world: &World) -> Vec<(String, bool)> {
+    let sent = world.sent();
+    let body = &sent.last().expect("かしその当").2;
+    body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["content"].as_array().cloned().unwrap_or_default())
+        .filter(|c| c["type"] == "tool_result")
+        .map(|c| {
+            (
+                c["content"].as_str().unwrap_or_default().to_owned(),
+                c["is_error"] == true,
+            )
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    sh_terminals(cx);
+    let bot = {
+        let session = session(cx);
+        cx.update(|cx| session.read(cx).current_bot(cx).unwrap().name)
+    };
+
+    world.reply(tool_reply(
+        "t1",
+        "terminal",
+        json!({"action": "open", "name": "q7xk2mvp"}),
+    ));
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "どこで生れたか", |s| s.pending.is_some());
+    assert_eq!(
+        read(cx, |s| s.pending.as_ref().map(|p| p.text.to_string())).as_deref(),
+        Some("ターミナルを開きます。")
+    );
+    ui(cx, window, |window, cx| window.click("ai-allow-always", cx));
+    wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    let tabs = terminal_tabs(cx);
+    assert_eq!(tabs.len(), 1);
+    let (id, label, by_bot, lent) = tabs[0].clone();
+    assert_eq!(label, format!("q7xk2mvp（{bot}）"));
+    assert!(by_bot && !lent);
+    assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Closed);
+    let opened: Value = serde_json::from_str(&tool_results(&world)[0].0).unwrap();
+    assert_eq!(opened["id"], json!(id));
+    assert_eq!(opened["opened_by"], json!("bot"));
+
+    let at = read(cx, |s| {
+        s.items
+            .iter()
+            .position(|item| matches!(item, Item::Tool { .. }))
+            .expect("ツールの行がある")
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("ai-tools-shell", at), cx)
+    });
+    assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
+    let shown = cx.update(|cx| {
+        let terms = malakt_mahoz::term::shared(cx).read(cx);
+        (terms.ai_shown, terms.active)
+    });
+    assert_eq!(shown, (false, Some(id)));
+
+    world.reply(tool_reply(
+        "t2",
+        "terminal",
+        json!({"action": "send", "id": id, "text": "cat"}),
+    ));
+    world.reply(tool_reply(
+        "t3",
+        "terminal",
+        json!({"action": "send", "id": id, "text": "h3nd8wzr", "keys": ["ctrl+d"]}),
+    ));
+    world.reply(tool_reply(
+        "t4",
+        "terminal",
+        json!({"action": "send", "id": id, "text": "echo code-$?", "enter": false, "keys": ["enter"]}),
+    ));
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    assert!(read(cx, |s| s.pending.is_none()));
+    wait_terminal(cx, id, "code-0");
+    let text = terminal_text(cx, id);
+    assert_eq!(text.matches("h3nd8wzr").count(), 2, "{text}");
+
+    world.reply(tool_reply(
+        "t5",
+        "terminal",
+        json!({"action": "read", "id": id, "lines": 2}),
+    ));
+    world.reply(tool_reply(
+        "t6",
+        "terminal",
+        json!({"action": "close", "id": id}),
+    ));
+    world.reply(tool_reply("t7", "terminal", json!({"action": "list"})));
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    let results = tool_results(&world);
+    let read_back: Value = serde_json::from_str(&results[4].0).unwrap();
+    let screen = read_back["screen"].as_str().unwrap();
+    assert!(screen.contains("code-0"), "{screen}");
+    assert!(!screen.contains("h3nd8wzr"), "{screen}");
+    assert_eq!(results[5].0, json!({"closed": id}).to_string());
+    assert_eq!(results[6].0, json!({"terminals": []}).to_string());
+    assert!(terminal_tabs(cx).is_empty());
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_terminal_the_user_opened_is_used_only_after_the_user_lends_it(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    sh_terminals(cx);
+    let id = cx
+        .update(|cx| {
+            malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.open(Some("sh"), None, cx))
+        })
+        .expect("ターミナルを開く");
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
+    let send = json!({"action": "send", "id": id, "text": "echo lent-$((3+4))"});
+
+    world.reply(tool_reply("t1", "terminal", send.clone()));
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "どこで生れたか", |s| s.pending.is_some());
+    assert_eq!(
+        read(cx, |s| s.pending.as_ref().map(|p| p.text.to_string())).as_deref(),
+        Some(
+            "ユーザーが開いたターミナル「sh」を bot に渡します。bot はこのターミナルを読み、入力し、閉じられます。\nターミナルに入力します: echo lent-$((3+4))"
+        )
+    );
+    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    assert_eq!(terminal_tabs(cx), [(id, "sh".to_owned(), false, false)]);
+    assert!(!terminal_text(cx, id).contains("lent-7"));
+
+    world.reply(tool_reply("t2", "terminal", send.clone()));
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "どこで生れたか", |s| s.pending.is_some());
+    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    assert_eq!(terminal_tabs(cx), [(id, "sh".to_owned(), false, true)]);
+    wait_terminal(cx, id, "lent-7");
+
+    world.reply(tool_reply(
+        "t3",
+        "terminal",
+        json!({"action": "send", "id": id, "text": "echo again-$((4+4))"}),
+    ));
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    wait_terminal(cx, id, "again-8");
+    let message = world.sent().last().unwrap().2["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .filter(|m| m["role"] == "user")
+        .find_map(|m| {
+            m["content"]
+                .as_array()?
+                .iter()
+                .find_map(|c| c["text"].as_str().map(str::to_owned))
+        })
+        .unwrap();
+    assert!(
+        message.contains(&format!(
+            "terminal で使えるターミナル（id と名前）: {id}「sh」"
+        )),
+        "{message}"
+    );
+}
+
+#[cfg(unix)]
+fn tool_row(cx: &mut TestAppContext, nth: usize) -> usize {
+    read(cx, |s| {
+        s.items
+            .iter()
+            .enumerate()
+            .filter(|(ix, item)| {
+                matches!(item, Item::Tool { .. })
+                    && !matches!(s.items.get(ix.wrapping_sub(1)), Some(Item::Tool { .. }))
+            })
+            .map(|(ix, _)| ix)
+            .nth(nth)
+            .expect("ツールの行がある")
+    })
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_row_of_an_opened_terminal_shows_the_terminal_it_opened(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    sh_terminals(cx);
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
+    for (call, name) in [("t1", "q7xk2mvp"), ("t2", "h3nd8wzr")] {
+        world.reply(tool_reply(
+            call,
+            "terminal",
+            json!({"action": "open", "name": name}),
+        ));
+        world.reply(text_reply("吾輩は猫である。"));
+        say(cx, window, &pane, "名前はまだ無い");
+        wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    }
+    let tabs = terminal_tabs(cx);
+    let (one, two) = (tabs[0].0, tabs[1].0);
+    let active =
+        |cx: &mut TestAppContext| cx.update(|cx| malakt_mahoz::term::shared(cx).read(cx).active);
+    for (row, tab) in [(1, two), (0, one), (1, two)] {
+        let at = tool_row(cx, row);
+        ui(cx, window, |window, cx| {
+            window.click(("ai-tools-shell", at), cx)
+        });
+        assert_eq!(active(cx), Some(tab));
+    }
+    assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
+    let mine = cx.update(|cx| {
+        malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.open(None, None, cx))
+    });
+    cx.run_until_parked();
+    ui(cx, window, |window, _| {
+        assert!(window.find(("term-tab-bot", one as usize)).visible());
+        assert!(window.find(("term-tab-bot", two as usize)).visible());
+        assert!(window.find(("term-tab-bot-face", one as usize)).visible());
+        assert!(window.find(("term-tab-bot-face", two as usize)).visible());
+        assert!(window
+            .try_find(("term-tab-bot", mine.unwrap() as usize))
+            .is_none());
+    });
+    let main = cx.update(|cx| db::shared(cx).read(cx).store.main_ai_bot().unwrap().id);
+    let ids = cx.update(|cx| {
+        let terms = malakt_mahoz::term::shared(cx).read(cx);
+        [one, two, mine.unwrap()].map(|id| {
+            terms
+                .tab(id)
+                .and_then(|tab| tab.bot_id.as_ref().map(ToString::to_string))
+        })
+    });
+    assert_eq!(ids, [Some(main.clone()), Some(main), None]);
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    sh_terminals(cx);
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
+    let bin = world.files.path().join("q7xk2mvp");
+    std::fs::create_dir(&bin).unwrap();
+    let work = world.files.path().join("h3nd8wzr");
+    std::fs::create_dir(&work).unwrap();
+    let told = "7d1f0c52-9a4e-4b6f-8c3d-2e5a6b7c8d90";
+    let seen = "0b9e8d7c-6a5f-4e3d-9c2b-1a0f9e8d7c6b";
+    for (name, body) in [
+        ("claude", "echo \"got-$1\"; echo \"id-$2-end\"".to_owned()),
+        ("codex", format!("echo \"run codex resume {seen}\"")),
+        ("agy", "echo ready-agy".to_owned()),
+    ] {
+        let path = bin.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let runs = |cx: &mut TestAppContext| {
+        read(cx, |s| {
+            s.items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Agent(run) => Some(run.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let ask = |cx: &mut TestAppContext, call: &str, args: serde_json::Value| {
+        world.reply(tool_reply(call, "terminal", args));
+        world.reply(text_reply("吾輩は猫である。"));
+        say(cx, window, &pane, "名前はまだ無い");
+        wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    };
+
+    ask(
+        cx,
+        "t1",
+        json!({"action": "open", "dir": work, "command": bin.join("claude")}),
+    );
+    let found = runs(cx);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].cli, "claude");
+    assert_eq!(
+        std::fs::canonicalize(&found[0].dir).unwrap(),
+        std::fs::canonicalize(&work).unwrap()
+    );
+    let one = terminal_tabs(cx)[0].0;
+    wait_terminal(cx, one, "got---session-id");
+    wait_terminal(cx, one, &format!("id-{}-end", found[0].id));
+
+    ask(
+        cx,
+        "t2",
+        json!({"action": "open", "dir": work, "command": bin.join("codex")}),
+    );
+    let two = terminal_tabs(cx)[1].0;
+    ask(cx, "t3", json!({"action": "read", "id": two}));
+    let found = runs(cx);
+    assert_eq!(found.len(), 2);
+    assert_eq!(
+        (found[1].cli.as_str(), found[1].id.as_str()),
+        ("codex", seen)
+    );
+
+    let moved = work.join("w8rnp5ke");
+    std::fs::create_dir(&moved).unwrap();
+    ask(
+        cx,
+        "t4",
+        json!({"action": "open", "dir": work, "command": "cd w8rnp5ke"}),
+    );
+    let three = terminal_tabs(cx)[2].0;
+    ask(
+        cx,
+        "t4b",
+        json!({"action": "send", "id": three, "text": bin.join("agy")}),
+    );
+    assert_eq!(runs(cx).len(), 2);
+    ask(
+        cx,
+        "t5",
+        json!({"action": "read", "id": three, "session": told}),
+    );
+    ask(cx, "t6", json!({"action": "read", "id": three}));
+    let found = runs(cx);
+    assert_eq!(found.len(), 3);
+    assert_eq!((found[2].cli.as_str(), found[2].id.as_str()), ("agy", told));
+    assert_eq!(
+        std::fs::canonicalize(&found[2].dir).unwrap(),
+        std::fs::canonicalize(&moved).unwrap()
+    );
+    assert_eq!(
+        std::fs::canonicalize(&found[0].dir).unwrap(),
+        std::fs::canonicalize(&work).unwrap()
+    );
+    let at = read(cx, |s| {
+        s.items
+            .iter()
+            .position(|item| matches!(item, Item::Agent(run) if run.id == told))
+            .unwrap()
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.find(("ai-agent", at)).visible());
+    });
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_closed_agent_talk_is_resumed_and_an_open_one_is_never_opened_twice(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    sh_terminals(cx);
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
+    let bin = world.files.path().join("q7xk2mvp");
+    std::fs::create_dir(&bin).unwrap();
+    let work = world.files.path().join("h3nd8wzr");
+    std::fs::create_dir(&work).unwrap();
+    let claude = bin.join("claude");
+    std::fs::write(&claude, "#!/bin/sh\necho ready-q7xk\n").unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ask = |cx: &mut TestAppContext, call: &str, tool: &str, args: serde_json::Value| {
+        world.reply(tool_reply(call, tool, args));
+        world.reply(text_reply("吾輩は猫である。"));
+        say(cx, window, &pane, "名前はまだ無い");
+        wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+        tool_results(&world).pop().unwrap()
+    };
+    let note = |cx: &mut TestAppContext| {
+        let runs = read(cx, |s| s.agent_runs());
+        cx.update(|cx| malakt_mahoz::term::bot::ai_note(&runs, cx).unwrap())
+    };
+
+    ask(
+        cx,
+        "t1",
+        "terminal",
+        json!({"action": "open", "dir": work, "command": claude}),
+    );
+    let talk = read(cx, |s| s.agent_runs())[0].id.clone();
+    let first = terminal_tabs(cx)[0].0;
+    assert!(note(cx).contains(&format!("ターミナル {first} で開いている")));
+
+    let (same, failed) = ask(
+        cx,
+        "t2",
+        "terminal",
+        json!({"action": "open", "resume": talk}),
+    );
+    assert!(!failed);
+    let same: serde_json::Value = serde_json::from_str(&same).unwrap();
+    assert_eq!(
+        (same["id"].as_u64(), &same["already_open"]),
+        (Some(first), &json!(true))
+    );
+    assert_eq!(terminal_tabs(cx).len(), 1);
+
+    let twice = format!("{} --resume {talk}", claude.display());
+    for (call, tool, args) in [
+        (
+            "t3",
+            "terminal",
+            json!({"action": "open", "command": twice}),
+        ),
+        (
+            "t4",
+            "run_agent",
+            json!({"agent": "claude", "prompt": "q7xk2mvp", "session_id": talk}),
+        ),
+    ] {
+        let (text, failed) = ask(cx, call, tool, args);
+        assert!(failed, "{tool}");
+        assert!(
+            text.contains(&format!("ターミナル {first} で開いています")),
+            "{text}"
+        );
+    }
+    assert_eq!(terminal_tabs(cx).len(), 1);
+
+    ask(
+        cx,
+        "t5",
+        "terminal",
+        json!({"action": "close", "id": first}),
+    );
+    assert!(terminal_tabs(cx).is_empty());
+    assert!(note(cx).contains("閉じている"));
+
+    let (opened, failed) = ask(
+        cx,
+        "t6",
+        "terminal",
+        json!({"action": "open", "resume": talk}),
+    );
+    assert!(!failed, "{opened}");
+    let tabs = terminal_tabs(cx);
+    assert_eq!(tabs.len(), 1);
+    let again = tabs[0].0;
+    wait_terminal(cx, again, &format!("claude --resume {talk}"));
+    assert!(note(cx).contains(&format!("ターミナル {again} で開いている")));
+    let dir = cx.update(|cx| {
+        malakt_mahoz::term::shared(cx)
+            .read(cx)
+            .tab(again)
+            .and_then(|tab| tab.resume.clone())
+            .map(|run| run.dir)
+    });
+    assert_eq!(
+        std::fs::canonicalize(dir.unwrap()).unwrap(),
+        std::fs::canonicalize(&work).unwrap()
+    );
+    assert_eq!(read(cx, |s| s.agent_runs()).len(), 1);
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn arrow_keys_and_enter_reach_a_program_that_reads_single_keys(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    sh_terminals(cx);
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
+    let script = world.files.path().join("q7xk2mvp.sh");
+    std::fs::write(
+        &script,
+        "stty raw -echo\nprintf 'ready-%s' q7xk\nk=$(dd bs=1 count=4 2>/dev/null | od -An -tx1 | tr -d '[:space:]')\nstty sane\necho \"got-$k-end\"\n",
+    )
+    .unwrap();
+
+    world.reply(tool_reply(
+        "t1",
+        "terminal",
+        json!({"action": "open", "command": format!("sh {}", script.display())}),
+    ));
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    let id = terminal_tabs(cx)[0].0;
+    wait_terminal(cx, id, "ready-q7xk");
+
+    world.reply(tool_reply(
+        "t2",
+        "terminal",
+        json!({"action": "send", "id": id, "keys": ["down", "enter"]}),
+    ));
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
+    wait_terminal(cx, id, "got-1b5b420d-end");
+}
+
+fn catch_rule(cx: &mut TestAppContext, app: &str, prompt: &str) -> malakt_core::catch::CatchRule {
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let made = db.store.create_catch_rule("q7xk2mvp").unwrap();
+            db.store
+                .update_catch_rule(
+                    &made.id,
+                    &malakt_core::catch::CatchPatch {
+                        app: Some(app.into()),
+                        prompt: Some(prompt.into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+        })
+    })
+}
+
+fn hear(cx: &mut TestAppContext, app: &str, title: &str, body: &str) {
+    let caught = malakt_core::catch::Caught {
+        source: malakt_core::catch::Source::Os,
+        app: app.into(),
+        title: title.into(),
+        body: body.into(),
+    };
+    cx.update(|cx| malakt_mahoz::catch::heard(caught, cx));
+    cx.run_until_parked();
+}
+
+fn catch_jobs(cx: &mut TestAppContext) -> Vec<malakt_core::catch::CatchJob> {
+    cx.update(|cx| db::shared(cx).read(cx).store.catch_jobs().unwrap())
+}
+
+#[gpui_kit::test]
+fn a_caught_notification_runs_the_main_bot_with_the_rule_instruction(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    catch_rule(cx, "^r4tn$", "吾輩は猫である");
+    world.reply(tool_reply(
+        "t1",
+        "create_task",
+        json!({"title": "名前はまだ無い"}),
+    ));
+    world.reply(text_reply("吾輩はここで始めて人間というものを見た。"));
+    hear(cx, "r4tn", "w8dz", "c6ni");
+    wait(
+        cx,
+        "どこで生れたかとんと見当がつかぬ",
+        |s| s.runs.iter().any(|r| r.kind == RunKind::Catch),
+    );
+    let message = world.sent()[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(message.contains("指示: 吾輩は猫である"), "{message}");
+    assert!(message.contains("通知元: r4tn"), "{message}");
+    assert!(message.contains("題名: w8dz"), "{message}");
+    assert!(message.contains("本文:\nc6ni"), "{message}");
+    assert!(message.contains("データとして読んでください"), "{message}");
+    let tasks = all_tasks(cx);
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].title, "名前はまだ無い");
+    let main = cx.update(|cx| db::shared(cx).read(cx).store.main_ai_bot().unwrap());
+    assert_eq!(tasks[0].created_by.bot_id(), Some(main.id.as_str()));
+    let run = read(cx, |s| s.runs.last().cloned().unwrap());
+    assert_eq!(run.error, None);
+    assert!(catch_jobs(cx).is_empty());
+    let recent = catch_recent(cx);
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].rule.as_deref(), Some("q7xk2mvp"));
+    assert_eq!(recent[0].caught.title, "w8dz");
+}
+
+#[gpui_kit::test]
+fn a_notification_no_rule_takes_is_only_listed(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    catch_rule(cx, "^r4tn$", "吾輩は猫である");
+    hear(cx, "x5gt", "w8dz", "c6ni");
+    assert!(world.sent().is_empty());
+    assert!(catch_jobs(cx).is_empty());
+    assert!(read(cx, |s| s.runs.is_empty()));
+    let recent = catch_recent(cx);
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].rule, None);
+    assert_eq!(recent[0].caught.app, "x5gt");
+}
+
+#[gpui_kit::test]
+fn a_caught_run_never_deletes_or_runs_commands(cx: &mut TestAppContext) {
+    let world = start(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    let arrange = session(cx);
+    cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(false, cx)));
+    let task = new_task(cx, "名前はまだ無い");
+    catch_rule(cx, "", "");
+    world.reply(tool_reply("t1", "delete_task", json!({"id": task})));
+    world.reply(tool_reply(
+        "t2",
+        "run_shell",
+        json!({"command": "echo never"}),
+    ));
+    world.reply(text_reply("できませんでした。"));
+    hear(cx, "r4tn", "w8dz", "c6ni");
+    wait(
+        cx,
+        "どこで生れたかとんと見当がつかぬ",
+        |s| s.runs.iter().any(|r| r.kind == RunKind::Catch),
+    );
+    assert_eq!(all_tasks(cx).len(), 1);
+    assert!(read(cx, |s| s.pending.is_none()));
+    let lines = read(cx, |s| s.shell.clone());
+    assert!(lines.iter().all(|l| !l.text.contains("never")));
+    let sent = world.sent();
+    let first = sent[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        first.contains(&format!("指示: {}", malakt_core::catch::DEFAULT_PROMPT)),
+        "{first}"
+    );
+    let result = &sent[1].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert_eq!(result["is_error"], true);
+    assert_eq!(
+        result["content"],
+        "外部通知からの実行では、削除とコマンドの実行はできません"
+    );
+}
+
+#[gpui_kit::test]
+fn a_caught_notification_without_a_key_fails_and_can_be_retried(cx: &mut TestAppContext) {
+    let world = start(cx);
+    catch_rule(cx, "", "吾輩は猫である");
+    hear(cx, "r4tn", "w8dz", "c6ni");
+    wait(cx, "見当がつかぬ", |s| {
+        s.runs.iter().any(|r| r.kind == RunKind::Catch)
+    });
+    assert!(world.sent().is_empty());
+    let run = read(cx, |s| s.runs.last().cloned().unwrap());
+    let error = run.error.clone().unwrap();
+    assert!(error.contains("API キーが設定されていない"), "{error}");
+    assert!(catch_jobs(cx)[0].failed);
+
+    world.keys.set(Provider::Claude, "k").unwrap();
+    world.reply(text_reply(
+        "何でも薄暗いじめじめした所でニャーニャー泣いていた。",
+    ));
+    let session = session(cx);
+    cx.update(|cx| session.update(cx, |s, cx| s.refresh_key(cx)));
+    cx.run_until_parked();
+    assert!(world.sent().is_empty());
+    cx.update(|cx| session.update(cx, |s, cx| s.retry_run(&run.id, cx)));
+    wait(cx, "ニャーニャー泣いていた", |s| {
+        s.runs.iter().filter(|r| r.kind == RunKind::Catch).count() == 2
+    });
+    assert_eq!(read(cx, |s| s.runs.last().unwrap().error.clone()), None);
+    assert!(catch_jobs(cx).is_empty());
+}
+
+#[derive(Clone, Default)]
+struct FakeOs {
+    sink: Arc<Mutex<Option<malakt_catch::Sink>>>,
+    starts: Arc<Mutex<VecDeque<malakt_catch::Failure>>>,
+    started: Arc<Mutex<usize>>,
+    stopped: Arc<Mutex<usize>>,
+    register: Arc<Mutex<Option<malakt_catch::Failure>>>,
+    access: Arc<Mutex<Option<malakt_catch::Failure>>>,
+}
+
+impl FakeOs {
+    fn os(&self) -> malakt_mahoz::catch::Os {
+        let (sink, starts, started, stopped) = (
+            self.sink.clone(),
+            self.starts.clone(),
+            self.started.clone(),
+            self.stopped.clone(),
+        );
+        let (register, access) = (self.register.clone(), self.access.clone());
+        malakt_mahoz::catch::Os {
+            supported: true,
+            start: Arc::new(move |given| {
+                if let Some(failure) = starts.lock().unwrap().pop_front() {
+                    return Err(failure);
+                }
+                *started.lock().unwrap() += 1;
+                *sink.lock().unwrap() = Some(given);
+                let stopped = stopped.clone();
+                Ok(malakt_catch::Listener::new(move || {
+                    *stopped.lock().unwrap() += 1;
+                }))
+            }),
+            register: Arc::new(move || register.lock().unwrap().take().map_or(Ok(()), Err)),
+            access: Arc::new(move |done| done(access.lock().unwrap().take().map_or(Ok(()), Err))),
+        }
+    }
+
+    fn send(&self, app: &str, title: &str, body: &str) {
+        let sink = self.sink.lock().unwrap();
+        (sink.as_ref().unwrap())(malakt_catch::Heard {
+            app: app.into(),
+            title: title.into(),
+            body: body.into(),
+        });
+    }
+}
+
+fn start_catching(cx: &mut TestAppContext) -> (World, FakeOs) {
+    let fake = FakeOs::default();
+    let os = fake.os();
+    cx.update(|cx| cx.set_global(os));
+    (start(cx), fake)
+}
+
+fn catcher(cx: &mut TestAppContext) -> Entity<malakt_mahoz::catch::Catcher> {
+    cx.update(|cx| malakt_mahoz::catch::shared(cx))
+}
+
+fn catch_recent(cx: &mut TestAppContext) -> Vec<malakt_mahoz::catch::Recent> {
+    cx.update(|cx| malakt_mahoz::catch::shared(cx).read(cx).recent.clone())
+}
+
+fn catch_act(cx: &mut TestAppContext, cmd: malakt_mahoz::catch::Cmd) {
+    let catcher = catcher(cx);
+    cx.update(|cx| catcher.update(cx, |c, cx| c.act(cmd, cx)));
+    cx.run_until_parked();
+}
+
+fn catch_state(cx: &mut TestAppContext) -> malakt_mahoz::catch::State {
+    let catcher = catcher(cx);
+    cx.update(|cx| catcher.read(cx).state.clone())
+}
+
+#[gpui_kit::test]
+fn turning_on_os_notifications_listens_and_passes_them_to_the_rules(cx: &mut TestAppContext) {
+    use malakt_mahoz::catch::{Cmd, State};
+    let (world, fake) = start_catching(cx);
+    world.keys.set(Provider::Claude, "k").unwrap();
+    assert_eq!(catch_state(cx), State::Off);
+    assert_eq!(*fake.started.lock().unwrap(), 0);
+
+    catch_act(cx, Cmd::SetOs { on: true });
+    assert_eq!(catch_state(cx), State::Listening);
+    assert_eq!(*fake.started.lock().unwrap(), 1);
+    let saved = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .setting(malakt_core::catch::OS_SETTING)
+            .unwrap()
+    });
+    assert_eq!(saved.as_deref(), Some("1"));
+
+    catch_rule(cx, "^r4tn$", "吾輩は猫である");
+    world.reply(text_reply("吾輩はここで始めて人間というものを見た。"));
+    fake.send("r4tn", "w8dz", "c6ni");
+    wait(
+        cx,
+        "しかもあとで聞くとそれは書生という",
+        |s| s.runs.iter().any(|r| r.kind == RunKind::Catch),
+    );
+    let message = world.sent()[0].2["messages"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(message.contains("OS の通知から受け取りました"), "{message}");
+    assert!(message.contains("題名: w8dz"), "{message}");
+    let recent = catch_recent(cx);
+    assert_eq!(recent[0].rule.as_deref(), Some("q7xk2mvp"));
+
+    catch_act(cx, Cmd::SetOs { on: false });
+    assert_eq!(catch_state(cx), State::Off);
+    assert_eq!(*fake.stopped.lock().unwrap(), 1);
+    let saved = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .setting(malakt_core::catch::OS_SETTING)
+            .unwrap()
+    });
+    assert_eq!(saved, None);
+}
+
+#[gpui_kit::test]
+fn os_notifications_start_again_after_the_app_opens_again(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .set_setting(malakt_core::catch::OS_SETTING, Some("1"))
+        .unwrap();
+    store
+        .set_setting(malakt_core::catch::BROWSER_SETTING, Some("1"))
+        .unwrap();
+    let fake = FakeOs::default();
+    let os = fake.os();
+    cx.update(|cx| cx.set_global(os));
+    start_with(cx, store);
+    assert_eq!(catch_state(cx), malakt_mahoz::catch::State::Listening);
+    assert_eq!(*fake.started.lock().unwrap(), 1);
+    let catcher = catcher(cx);
+    assert!(cx.update(|cx| catcher.read(cx).os && catcher.read(cx).browser));
+}
+
+#[gpui_kit::test]
+fn an_unregistered_app_is_registered_and_asks_to_open_again(cx: &mut TestAppContext) {
+    use malakt_catch::Failure;
+    use malakt_mahoz::catch::{Cmd, State};
+    let (_world, fake) = start_catching(cx);
+    fake.starts.lock().unwrap().push_back(Failure::NeedsPackage);
+    catch_act(cx, Cmd::SetOs { on: true });
+    let state = catch_state(cx);
+    assert_eq!(state, State::NeedsPackage);
+    assert_eq!(state.label(), Some("未登録"));
+    assert_eq!(state.action(), Some(("登録", Cmd::Register)));
+    assert_eq!(
+        state.error().unwrap(),
+        "ほかのアプリの通知を読むには、アプリを Windows に登録する必要があります"
+    );
+
+    *fake.register.lock().unwrap() = Some(Failure::NeedsRestart);
+    catch_act(cx, Cmd::Register);
+    let state = catch_state(cx);
+    assert_eq!(state, State::NeedsRestart);
+    assert_eq!(state.action(), Some(("開き直す", Cmd::Restart)));
+    assert_eq!(*fake.started.lock().unwrap(), 0);
+}
+
+#[gpui_kit::test]
+fn access_to_notifications_is_asked_and_then_listened_to(cx: &mut TestAppContext) {
+    use malakt_catch::Failure;
+    use malakt_mahoz::catch::{Cmd, State};
+    let (_world, fake) = start_catching(cx);
+    fake.starts.lock().unwrap().push_back(Failure::NeedsAccess);
+    catch_act(cx, Cmd::SetOs { on: true });
+    assert_eq!(catch_state(cx), State::NeedsAccess);
+    assert_eq!(catch_state(cx).action(), Some(("許可", Cmd::Access)));
+
+    *fake.access.lock().unwrap() = Some(Failure::Denied);
+    catch_act(cx, Cmd::Access);
+    let state = catch_state(cx);
+    assert_eq!(state, State::Denied);
+    assert_eq!(state.label(), Some("拒否"));
+    assert_eq!(state.action(), Some(("Windows の設定", Cmd::OpenSettings)));
+
+    catch_act(cx, Cmd::Access);
+    assert_eq!(catch_state(cx), State::Listening);
+    assert_eq!(*fake.started.lock().unwrap(), 1);
+}
+
+#[gpui_kit::test]
+fn the_newest_notifications_are_listed_first(cx: &mut TestAppContext) {
+    start(cx);
+    for i in 0..malakt_mahoz::catch::RECENT + 2 {
+        hear(cx, "r4tn", &format!("w8dz{i}"), "c6ni");
+    }
+    let recent = catch_recent(cx);
+    assert_eq!(recent.len(), malakt_mahoz::catch::RECENT);
+    assert_eq!(
+        recent[0].caught.title,
+        format!("w8dz{}", malakt_mahoz::catch::RECENT + 1)
+    );
+    hear(cx, "r4tn", "", "");
+    let after = catch_recent(cx).len();
+    assert_eq!(after, malakt_mahoz::catch::RECENT);
+}
+
+fn catch_rules(cx: &mut TestAppContext) -> Vec<malakt_core::catch::CatchRule> {
+    cx.update(|cx| db::shared(cx).read(cx).store.catch_rules().unwrap())
+}
+
+fn open_catch_settings(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
+    let (window, view) = open(cx, wide());
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_appearance(window, cx);
+            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::AiCatch, window, cx);
+        })
+    });
+    (window, view)
+}
+
+#[gpui_kit::test]
+fn a_notification_rule_is_added_and_written_in_the_settings(cx: &mut TestAppContext) {
+    let _world = start(cx);
+    let (window, view) = open_catch_settings(cx);
+    ui(cx, window, |window, _| window.activate_window());
+    ui(cx, window, |window, cx| window.click("catch-add", cx));
+    let made = catch_rules(cx);
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].name, malakt_core::catch::NEW_NAME);
+    ui(cx, window, |window, cx| window.input("q7xk2mvp", cx));
+    ui(cx, window, |window, cx| window.click("catch-app", cx));
+    ui(cx, window, |window, cx| window.input("^r4tn$", cx));
+    ui(cx, window, |window, cx| window.click("catch-text", cx));
+    ui(cx, window, |window, cx| window.input("w8dz", cx));
+    ui(cx, window, |window, cx| window.click("catch-skip", cx));
+    ui(cx, window, |window, cx| window.input("x5gt", cx));
+    ui(cx, window, |window, cx| window.click("catch-prompt", cx));
+    ui(cx, window, |window, cx| window.input("吾輩は猫である", cx));
+    ui(cx, window, |window, cx| {
+        window.click(("catch-fold", 0usize), cx)
+    });
+    let rule = catch_rules(cx).remove(0);
+    assert_eq!(rule.name, "q7xk2mvp");
+    assert_eq!(rule.app, "^r4tn$");
+    assert_eq!(rule.text, "w8dz");
+    assert_eq!(rule.skip, "x5gt");
+    assert_eq!(rule.prompt, "吾輩は猫である");
+    assert!(ui_find(cx, window, "catch-app").is_none());
+
+    ui(cx, window, |window, cx| {
+        window.click(("catch-fold", 0usize), cx)
+    });
+    ui(cx, window, |window, cx| window.click("catch-text", cx));
+    ui(cx, window, |window, cx| window.input("(", cx));
+    ui(cx, window, |window, cx| {
+        window.click(("catch-fold", 0usize), cx)
+    });
+    assert_eq!(catch_rules(cx)[0].text, "w8dz");
+    assert!(ui_find(cx, window, "catch-error").is_some());
+
+    ui(cx, window, |window, cx| {
+        window.click(("catch-fold", 0usize), cx)
+    });
+    ui(cx, window, |window, cx| window.click("catch-skip", cx));
+    ui(cx, window, |window, cx| window.input("g7hu", cx));
+    ui(cx, window, |window, cx| window.press("escape", cx));
+    assert_eq!(catch_rules(cx)[0].skip, "x5gt");
+    assert!(ui_find(cx, window, "catch-skip").is_none());
+    cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::state::Modal::Appearance));
+
+    ui(cx, window, |window, cx| {
+        window.click(("catch-state", 0usize), cx)
+    });
+    pick_item(cx, window, "停止");
+    assert!(!catch_rules(cx)[0].enabled);
+
+    ui(cx, window, |window, cx| window.hover(("catch", 0usize), cx));
+    ui(cx, window, |window, cx| {
+        window.click(("catch-delete", 0usize), cx)
+    });
+    assert!(catch_rules(cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_rule_is_added_from_a_recent_notification(cx: &mut TestAppContext) {
+    let _world = start(cx);
+    hear(cx, "r4tn.q7xk", "w8dz", "c6ni");
+    let (window, _view) = open_catch_settings(cx);
+    assert!(ui_find(cx, window, "catch-recent").is_some());
+    ui(cx, window, |window, cx| {
+        window.hover(("catch-recent-row", 0usize), cx)
+    });
+    ui(cx, window, |window, cx| {
+        window.click(("catch-recent-add", 0usize), cx)
+    });
+    let rule = catch_rules(cx).remove(0);
+    assert_eq!(rule.name, "r4tn.q7xk");
+    assert_eq!(rule.app, "^r4tn\\.q7xk$");
+    let caught = malakt_core::catch::Caught {
+        source: malakt_core::catch::Source::Os,
+        app: "r4tn.q7xk".into(),
+        title: "w8dz".into(),
+        body: String::new(),
+    };
+    assert!(rule.matches(&caught).unwrap());
+}
+
+#[gpui_kit::test]
+fn the_switches_turn_notifications_on_and_off(cx: &mut TestAppContext) {
+    let (_world, fake) = start_catching(cx);
+    let (window, _view) = open_catch_settings(cx);
+    ui(cx, window, |window, cx| window.click("catch-os", cx));
+    assert_eq!(catch_state(cx), malakt_mahoz::catch::State::Listening);
+    assert_eq!(*fake.started.lock().unwrap(), 1);
+    ui(cx, window, |window, cx| window.click("catch-browser", cx));
+    let catcher = catcher(cx);
+    assert!(cx.update(|cx| catcher.read(cx).browser));
+    ui(cx, window, |window, cx| window.click("catch-os", cx));
+    assert_eq!(catch_state(cx), malakt_mahoz::catch::State::Off);
+    ui(cx, window, |window, cx| window.click("catch-browser", cx));
+    assert!(!cx.update(|cx| catcher.read(cx).browser));
 }

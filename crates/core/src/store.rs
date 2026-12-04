@@ -1658,6 +1658,7 @@ impl Store {
             schedules: self.all_schedules()?,
             schedule_files: self.all_schedule_files()?,
             routines: self.all_routines()?,
+            catch_rules: self.catch_rules()?,
             work_logs: self.all_work_logs()?,
             artifacts: self.all_artifacts()?,
             import_origins: self.import_origins()?,
@@ -1763,6 +1764,9 @@ impl Store {
         }
         for r in &data.routines {
             crate::routine::save(&tx, r)?;
+        }
+        for r in &data.catch_rules {
+            crate::catch::save(&tx, r)?;
         }
         for a in &data.attachments {
             let known: bool = tx

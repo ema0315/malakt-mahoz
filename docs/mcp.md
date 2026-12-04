@@ -89,6 +89,7 @@ Windows のアプリは、起動のときに黒い窓を出さないように作
 | `set_repeat` | タスクに繰り返し（毎日・毎週◯曜・毎月◯日・毎年、何日・何週間ごと、次の回を作る時刻）を付ける・変える・外す。`ai_instruction` で、回を作ったときにアプリの AI に頼むことを書く（[docs/repeat.md](repeat.md)）。今の繰り返しは `get_task` の `repeat` |
 | `list_schedules` / `create_schedule` / `update_schedule` / `delete_schedule` | 定時タスク（決まった時刻に雛形から新しいタスクを作る。ワークスペースごとと未所属）を読む、足す、変える、削除する。雛形にはタスクと同じ項目（URL・状態・優先度・開始日・期限・通知・進捗・予想工数・所要時間の基準・担当と役・ラベル・同期先・親タスク・説明・サブタスク）を入れられる。`ai_instruction` で、作ったタスクでアプリの AI に頼むことを書く（[docs/schedule.md](schedule.md)） |
 | `list_routines` / `create_routine` / `update_routine` / `run_routine` / `delete_routine` | bot のルーティン（決まった時刻に、bot がワークスペースで指示を実行して結果を通知に出す。タスクは作らない。ワークスペースごとと未所属）を読む、足す、変える、今すぐ 1 回実行する、削除する（[docs/routine.md](routine.md)） |
+| `list_catch_rules` / `create_catch_rule` / `update_catch_rule` / `delete_catch_rule` | 外部通知のルール（受け取った通知を正規表現で選び、合った通知でメインの bot が指示を実行する）を読む、足す、変える、削除する（[docs/catch.md](catch.md)） |
 | `add_schedule_attachment` / `delete_schedule_attachment` | 定時タスクの雛形にファイルを添付する、外す。作ったタスクに同じファイルが添付される |
 | `get_time_stats` / `set_time_basis` | 所要時間の統計（全体かワークスペース、期間、担当者ごと・ワークスペースごと）を読む、所要時間の基準（開始と完了）を全体の標準かワークスペースに決める。タスクの予想工数と基準は `create_task` / `update_task` の `estimate` / `time_basis`、所要時間は `get_task` の `time`（[docs/timing.md](timing.md)） |
 | `get_task_preferences` / `set_task_preferences` | 設定の「タスク」「ワークスペース」のページの標準（新しいタスクの状態・優先度・担当・期限・ワークスペース、追加行の記憶、担当者全員の完了、統計の期間と週の区切り、新しいワークスペースの追加位置と AI のアイコンの自動選択）を読む・変える |

@@ -17,6 +17,8 @@ pub(crate) struct Copied {
     pub agent_waiting: bool,
     #[serde(default)]
     pub agents_running: bool,
+    #[serde(default)]
+    pub cli_thinking: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -382,6 +384,7 @@ macro_rules! plain_fields {
             github,
             github_read,
             listed,
+            listed_fresh,
             model_names,
             local_url,
             local_found,
@@ -573,6 +576,7 @@ impl Session {
             command_running: self.command_running(),
             agent_waiting: self.agent_wait.waiting,
             agents_running: self.agents_running(),
+            cli_thinking: self.thinking_in_cli(),
         }
     }
 

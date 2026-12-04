@@ -3,6 +3,7 @@ use std::io::Read;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui_kit::{App, RenderImage};
+pub use malakt_ai::picture::{shrink_file_to, shrink_to};
 
 static DATA: &str = include_str!("../assets/icons/lucide.tsv");
 
@@ -413,75 +414,13 @@ pub fn pick(words: &[&str]) -> Option<&'static str> {
 }
 
 pub const CUSTOM_ICON_PX: u32 = 96;
-const MAX_SOURCE_BYTES: u64 = 20 * 1024 * 1024;
 
 pub fn shrink_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
     shrink_file_to(path, CUSTOM_ICON_PX)
 }
 
-pub fn shrink_file_to(path: &std::path::Path, px: u32) -> Result<Vec<u8>, String> {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let size = std::fs::metadata(path)
-        .map_err(|error| format!("画像 {name} を読めませんでした。{error}"))?
-        .len();
-    if size > MAX_SOURCE_BYTES {
-        return Err(format!(
-            "画像 {name} が大きすぎます（{} MB まで）。",
-            MAX_SOURCE_BYTES / 1024 / 1024
-        ));
-    }
-    let bytes =
-        std::fs::read(path).map_err(|error| format!("画像 {name} を読めませんでした。{error}"))?;
-    shrink_to(&bytes, px).map_err(|error| {
-        format!("画像 {name} を開けませんでした（PNG・JPEG・SVG を選んでください）。{error}")
-    })
-}
-
 pub fn shrink(bytes: &[u8]) -> Result<Vec<u8>, String> {
     shrink_to(bytes, CUSTOM_ICON_PX)
-}
-
-pub fn shrink_to(bytes: &[u8], px: u32) -> Result<Vec<u8>, String> {
-    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    let is_svg = text
-        .iter()
-        .find(|b| !b.is_ascii_whitespace())
-        .is_some_and(|&b| b == b'<');
-    if is_svg {
-        return shrink_svg(bytes, px);
-    }
-    let decoded = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
-    let small = if decoded.width() > px || decoded.height() > px {
-        decoded.resize(px, px, image::imageops::FilterType::Lanczos3)
-    } else {
-        decoded
-    };
-    let mut png = std::io::Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgba8(small.into_rgba8())
-        .write_to(&mut png, image::ImageFormat::Png)
-        .map_err(|error| error.to_string())?;
-    Ok(png.into_inner())
-}
-
-fn shrink_svg(bytes: &[u8], px: u32) -> Result<Vec<u8>, String> {
-    use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_data(bytes, &usvg::Options::default())
-        .map_err(|error| error.to_string())?;
-    let size = tree.size();
-    let scale = px as f32 / size.width().max(size.height());
-    let width = ((size.width() * scale).round() as u32).clamp(1, px);
-    let height = ((size.height() * scale).round() as u32).clamp(1, px);
-    let mut pixmap =
-        tiny_skia::Pixmap::new(width, height).ok_or("画像の大きさが正しくありません")?;
-    resvg::render(
-        &tree,
-        tiny_skia::Transform::from_scale(scale, scale),
-        &mut pixmap.as_mut(),
-    );
-    pixmap.encode_png().map_err(|error| error.to_string())
 }
 
 pub fn custom_image(name: &str, cx: &App) -> Option<Arc<RenderImage>> {

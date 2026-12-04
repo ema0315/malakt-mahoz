@@ -944,7 +944,7 @@ fn gemini_parse(response: &Value) -> Result<Reply, String> {
     Ok(reply)
 }
 
-const CURSOR_FENCE: &str = "malakt-tool";
+pub(crate) const CURSOR_FENCE: &str = "malakt-tool";
 
 fn cursor_prompt(request: &Request) -> String {
     let mut prompt = String::new();

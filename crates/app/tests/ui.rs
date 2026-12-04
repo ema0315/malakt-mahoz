@@ -1996,15 +1996,23 @@ fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
             .iter()
             .map(|a| a.name.as_str())
             .collect::<Vec<_>>(),
-        ["だかフワ.txt", "かと.txt"]
+        ["だかフワ.txt", "かと.txt", "huge.bin.zip"]
     );
     cx.update(|cx| {
         let view = view.read(cx);
-        assert!(view.error.as_ref().is_some_and(|e| e.contains("huge.bin")));
-        assert_eq!(view.detail.as_ref().unwrap().attachments.len(), 2);
+        assert!(view.error.is_none());
+        assert_eq!(view.detail.as_ref().unwrap().attachments.len(), 3);
         let used = view.usage(cx).attachment_bytes;
-        assert!(used > 0 && used < attachments[0].size / 2, "{used}");
+        assert!(
+            used > 0 && used < attachments[0].size / 2 + attachments[2].size,
+            "{used}"
+        );
     });
+    let zipped = cx.update(|cx| view.read(cx).opened_copy(&attachments[2].id, cx).unwrap());
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(&zipped).unwrap()).unwrap();
+    let entry = archive.by_name("huge.bin").unwrap();
+    assert_eq!(entry.size(), malakt_core::MAX_ATTACHMENT_BYTES + 1);
+    drop(entry);
 
     let saved = dir.path().join("saved.txt");
     cx.update(|cx| {
@@ -2026,12 +2034,11 @@ fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
     cx.update(|cx| db::shared(cx).read(cx).clear_opened());
     assert!(!opened.exists());
 
-    ui(cx, window, |window, cx| {
-        window.click(("att-del", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("att-del", 0usize), cx)
-    });
+    for _ in 0..3 {
+        ui(cx, window, |window, cx| {
+            window.click(("att-del", 0usize), cx)
+        });
+    }
     assert!(store(cx, |s| s.attachments(&id).unwrap()).is_empty());
     cx.update(|cx| assert_eq!(view.read(cx).usage(cx).attachment_bytes, 0));
 }
@@ -2490,6 +2497,25 @@ fn due_today_reaches_the_notice_list_and_the_os(cx: &mut TestAppContext) {
         assert_eq!(view.unread_notices, 0);
         assert_eq!(second_view.read(cx).unread_notices, 0);
     });
+}
+
+#[gpui_kit::test]
+fn a_bot_comment_notice_has_no_done_box(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| {
+            let task = db.store.add_task_in(None, "吾輩は").unwrap();
+            db.store
+                .add_bot_comment_notice("猫である", "名前は", "q7xk2mvp", "m2vx8rjd", &task.id)
+                .unwrap();
+        })
+    });
+    let (window, view) = open(cx, wide());
+    cx.run_until_parked();
+    ui(cx, window, |window, cx| window.click("open-notices", cx));
+    cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Notices));
+    assert!(has_id(cx, window, ("notice", 0usize)));
+    assert!(!has_id(cx, window, ("notice-done", 0usize)));
 }
 
 #[gpui_kit::test]
@@ -12691,6 +12717,85 @@ every_task_place!(
     adds_and_opens_a_task_here
 );
 
+fn found_here(
+    cx: &mut TestAppContext,
+    here: &TaskHere,
+    id: impl Into<gpui_kit::ElementId>,
+) -> bool {
+    let id = id.into();
+    let mut found = false;
+    ui(cx, here.window, |window, _| {
+        found = match here.pane {
+            Some(pane) => window
+                .within(("pane", pane as usize))
+                .try_find(id)
+                .is_some(),
+            None => window.within("main-view").try_find(id).is_some(),
+        }
+    });
+    found
+}
+
+fn marks_read_only_tasks_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let (locked, open) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let s = &mut db.store;
+            let ws = s.create_workspace(None, "猫で").unwrap().id;
+            let account = s
+                .add_caldav_account(
+                    "https://dav.q7xk2mvp.example/dav/",
+                    "u4hz9kqe",
+                    "",
+                    &[],
+                    &[malakt_core::caldav::Found {
+                        href: "/dav/r8vn2wtc/".into(),
+                        name: "猫で".into(),
+                        read_only: true,
+                    }],
+                )
+                .unwrap();
+            let cal = s.caldav_calendars(&account.id).unwrap().remove(0);
+            s.link_caldav_calendar(&cal.id, Some(&ws)).unwrap();
+            let mut make = |ws: Option<&str>, title: &str| {
+                let draft = malakt_core::TaskDraft {
+                    title: title.into(),
+                    ..Default::default()
+                };
+                s.create_task(ws, &draft).unwrap().id
+            };
+            let ids = (make(Some(&ws), "吾輩は"), make(None, "猫である"));
+            cx.notify();
+            ids
+        })
+    });
+    cx.run_until_parked();
+    let row_of = |cx: &mut TestAppContext, id: &str| {
+        cx.update(|cx| {
+            let v = here.view.read(cx);
+            v.visible.iter().position(|&i| v.tasks[i].id == id).unwrap()
+        })
+    };
+    let (l, o) = (row_of(cx, &locked), row_of(cx, &open));
+    assert!(found_here(cx, &here, ("read-only", l)));
+    assert!(!found_here(cx, &here, ("read-only", o)));
+
+    click_task_here(cx, &here, ("title", l));
+    cx.run_until_parked();
+    assert!(found_here(cx, &here, "detail-read-only"));
+    let view = here.view.clone();
+    cx.update(|cx| view.update(cx, |v, cx| v.close_panel(cx)));
+    click_task_here(cx, &here, ("title", o));
+    cx.run_until_parked();
+    assert!(!found_here(cx, &here, "detail-read-only"));
+}
+every_task_place!(
+    every_task_place_marks_read_only_tasks_here,
+    marks_read_only_tasks_here
+);
+
 fn opening_a_task_here_reads_its_notices(cx: &mut TestAppContext, spot: TaskSpot) {
     let mut parent = cx.clone();
     let here = task_place(cx, spot);
@@ -12774,6 +12879,86 @@ fn opening_a_task_here_reads_its_notices(cx: &mut TestAppContext, spot: TaskSpot
 every_task_place!(
     every_task_place_reads_the_notices_of_an_opened_task,
     opening_a_task_here_reads_its_notices
+);
+
+fn a_bot_comment_on_a_task_shown_here_is_read(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut parent = cx.clone();
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let today = malakt_core::view::today();
+    let answer = |cx: &mut TestAppContext, task: &str, chat: &str| {
+        let (task, chat) = (task.to_owned(), chat.to_owned());
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, cx| {
+                assert!(db
+                    .store
+                    .add_bot_comment_notice("吾輩は", "猫である", &chat, &chat, &task)
+                    .unwrap());
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+    };
+    let (a, b) = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let s = &mut db.store;
+            let me = s.people().unwrap().into_iter().find(|p| p.is_self).unwrap();
+            let mut make = |title: &str| {
+                let draft = malakt_core::TaskDraft {
+                    title: title.into(),
+                    due: Some(today.clone()),
+                    assignee_ids: vec![me.id.clone()],
+                    ..Default::default()
+                };
+                s.create_task(None, &draft).unwrap().id
+            };
+            let ids = (make("名前は"), make("まだ無い"));
+            cx.notify();
+            ids
+        })
+    });
+    cx.run_until_parked();
+    let unread = |cx: &mut TestAppContext| {
+        store(cx, |s| {
+            s.notices(10)
+                .unwrap()
+                .into_iter()
+                .filter(|n| n.is_unread() && n.kind == malakt_core::notice::NoticeKind::BotCheckIn)
+                .filter_map(|n| n.task_id)
+                .collect::<Vec<_>>()
+        })
+    };
+    answer(cx, &a, "q7xk2mvp");
+    assert_eq!(unread(cx), std::slice::from_ref(&a));
+
+    let ix = cx.update(|cx| {
+        let v = here.view.read(cx);
+        v.visible.iter().position(|&i| v.tasks[i].id == a).unwrap()
+    });
+    click_task_here(cx, &here, ("title", ix));
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(here.view.read(cx).panel.as_deref(), Some(a.as_str())));
+    assert!(unread(cx).is_empty());
+
+    answer(cx, &a, "m2vx8rjd");
+    answer(cx, &b, "w9tz4bnc");
+    assert_eq!(unread(cx), std::slice::from_ref(&b));
+    let listed = cx.update(|cx| {
+        here.view
+            .read(cx)
+            .notices
+            .iter()
+            .filter(|n| n.is_unread() && n.kind == malakt_core::notice::NoticeKind::BotCheckIn)
+            .filter_map(|n| n.task_id.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(listed, std::slice::from_ref(&b));
+    assert_eq!(unread(&mut parent), std::slice::from_ref(&b));
+}
+every_task_place!(
+    every_task_place_reads_a_bot_comment_on_the_shown_task,
+    a_bot_comment_on_a_task_shown_here_is_read
 );
 
 fn keys_pick_and_open_a_task_here(cx: &mut TestAppContext, spot: TaskSpot) {
@@ -13086,6 +13271,112 @@ every_task_place!(
     copies_and_edits_a_comment_here
 );
 
+fn previews_and_widens_a_comment_edit_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let comment = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let task = s.add_task_in(None, "名前はまだ無い")?;
+                s.add_comment(&task.id, None, "吾輩は**猫**である")
+            })
+            .unwrap()
+        })
+    });
+    let view = here.view.clone();
+    let id = comment.id.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| v.open_comment(&id, window, cx))
+    });
+    ui(cx, here.window, |_, _| {});
+    click_task_here(cx, &here, ("edit-comment", 0usize));
+    let ring = cx.update(|cx| {
+        use gpui_kit::component::ActiveTheme as _;
+        cx.theme().ring
+    });
+    let found = border_here(cx, &here, "edit-write");
+    assert!(
+        !found.is_empty()
+            && found.iter().all(|c| {
+                (c.h - ring.h).abs() < 0.002
+                    && (c.s - ring.s).abs() < 0.002
+                    && (c.l - ring.l).abs() < 0.002
+            }),
+        "{spot:?}"
+    );
+    assert!(
+        compose_bounds_here(cx, &here, "edit-grip").is_some(),
+        "{spot:?}"
+    );
+
+    click_task_here(cx, &here, "edit-preview");
+    assert!(
+        shown_here(cx, &here, "edit-preview-body").is_some(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "edit-body").is_none(), "{spot:?}");
+    assert!(
+        cx.update(|cx| here.view.read(cx).editing_comment.clone()) == Some(comment.id.clone()),
+        "{spot:?}"
+    );
+    click_task_here(cx, &here, "edit-write");
+    assert!(shown_here(cx, &here, "edit-body").is_some(), "{spot:?}");
+
+    click_task_here(cx, &here, "edit-wide");
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_some(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "detail-title").is_none(), "{spot:?}");
+    assert!(
+        compose_bounds_here(cx, &here, "edit-attach").is_some(),
+        "{spot:?}"
+    );
+    ui(cx, here.window, |window, cx| window.press("escape", cx));
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_none(),
+        "{spot:?}"
+    );
+    assert_eq!(
+        cx.update(|cx| here.view.read(cx).editing_comment.clone()),
+        Some(comment.id.clone()),
+        "{spot:?}"
+    );
+
+    click_task_here(cx, &here, "edit-wide");
+    let view = here.view.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| {
+            v.inputs.comment_edit.update(cx, |s, cx| {
+                s.set_value("吾輩は猫である。名前はまだ無い。", window, cx)
+            })
+        })
+    });
+    click_task_here(cx, &here, ("comment-edit-save", 0usize));
+    assert_eq!(
+        cx.update(|cx| {
+            db::shared(cx)
+                .read(cx)
+                .store
+                .comment(&comment.id)
+                .unwrap()
+                .body
+        }),
+        "吾輩は猫である。名前はまだ無い。",
+        "{spot:?}"
+    );
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_none(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "detail-title").is_some(), "{spot:?}");
+}
+every_task_place!(
+    every_task_place_previews_and_widens_a_comment_edit,
+    previews_and_widens_a_comment_edit_here
+);
+
 fn opens_the_newest_comment_from_the_table_here(cx: &mut TestAppContext, spot: TaskSpot) {
     use malakt_core::NewComment;
     use malakt_mahoz::state::Column;
@@ -13199,6 +13490,52 @@ fn opens_the_newest_comment_from_the_table_here(cx: &mut TestAppContext, spot: T
 every_task_place!(
     every_task_place_opens_the_newest_comment_from_the_table,
     opens_the_newest_comment_from_the_table_here
+);
+
+fn keeps_its_content_inside_the_round_corners_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    use malakt_mahoz::theme::{self, Choice};
+    cx.update(|cx| theme::set_floating(true, cx).unwrap());
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let view = here.view.clone();
+    let task = cx.update(|cx| {
+        view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                for _ in 0..40 {
+                    s.add_task_in(None, "q7xk2mvp")?;
+                }
+                s.add_task_in(None, "吾輩は猫である。")
+            })
+            .unwrap()
+        })
+    });
+    cx.run_until_parked();
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, here.window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        ui(cx, here.window, |_, _| {});
+        let leaks = cx
+            .update_window(here.window, |_, window, _| window.corner_leaks())
+            .unwrap();
+        assert!(leaks.is_empty(), "{spot:?} {leaks:?}");
+        open_detail_here(cx, &here, &task.id);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        ui(cx, here.window, |_, _| {});
+        let leaks = cx
+            .update_window(here.window, |_, window, _| window.corner_leaks())
+            .unwrap();
+        assert!(leaks.is_empty(), "{spot:?} {leaks:?}");
+        let view = here.view.clone();
+        cx.update(|cx| view.update(cx, |v, cx| v.close_panel(cx)));
+        cx.run_until_parked();
+    }
+}
+every_task_place!(
+    every_task_place_keeps_its_content_inside_the_round_corners,
+    keeps_its_content_inside_the_round_corners_here
 );
 
 fn open_detail_here(cx: &mut TestAppContext, here: &TaskHere, task: &str) {
@@ -13585,6 +13922,392 @@ every_task_place!(
     shows_comments_as_chat_bubbles_here
 );
 
+fn fits_comment_bubbles_and_their_tools_to_the_lane_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let long = "吾輩は猫である。".repeat(40);
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let me = s.create_person("q7xk2mvp", true)?.id;
+                let other = s.create_person("zcqb7stw", false)?.id;
+                let task = s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "吾輩は猫である".into(),
+                        ..Default::default()
+                    },
+                )?;
+                s.add_comment(&task.id, Some(&other), &long)?;
+                s.add_comment(&task.id, Some(&other), "名前はまだ無い")?;
+                s.add_comment(&task.id, Some(&me), &long)?;
+                s.add_comment(&task.id, Some(&me), "どこで生れたか")?;
+                Ok(task)
+            })
+            .unwrap()
+        })
+    });
+    open_detail_here(cx, &here, &task.id);
+    reveal_composer_here(cx, &here);
+    let scale = malakt_mahoz::UI_SCALE;
+    let basis = 360. * scale;
+    let mut saids = Vec::new();
+    for width in [None, Some(malakt_mahoz::state::PANEL_MIN)] {
+        if let Some(width) = width {
+            cx.update(|cx| here.view.update(cx, |v, cx| v.set_panel_width(width, cx)));
+            gpui_kit::VisualTestContext::from_window(here.window, cx)
+                .simulate_resize(win(1100., 900.));
+            cx.run_until_parked();
+        }
+        let pane = here.pane;
+        let bounds = cx
+            .update_window(here.window, move |_, window, _| {
+                let window = match pane {
+                    Some(pane) => window.within(("pane", pane as usize)),
+                    None => window.within("main-view"),
+                };
+                [0usize, 1, 2, 3].map(|ix| {
+                    (
+                        window.find(("comment", ix)).bounds(),
+                        window.find(("comment-bubble", ix)).bounds(),
+                        window.find(("comment-tools", ix)).bounds(),
+                    )
+                })
+            })
+            .unwrap();
+        for (ix, (row, bubble, tools)) in bounds.into_iter().enumerate() {
+            assert!(
+                tools.top() < bubble.top() && tools.bottom() + px(8.) > bubble.top(),
+                "{spot:?} {ix} {tools:?} {bubble:?}"
+            );
+            let near = bubble.size.width.max(px(200.));
+            if ix < 2 {
+                assert!(
+                    tools.left() + px(1.) >= bubble.left() && tools.left() <= bubble.left() + near,
+                    "{spot:?} {ix} {tools:?} {bubble:?}"
+                );
+            } else {
+                assert!(
+                    tools.right() <= bubble.right() + px(1.)
+                        && tools.right() >= bubble.right() - near,
+                    "{spot:?} {ix} {tools:?} {bubble:?}"
+                );
+            }
+            let said = f32::from(row.size.width) - 32. * scale;
+            saids.push(said);
+            let lane = if said <= basis {
+                said
+            } else {
+                basis + (said - basis) * 0.75
+            };
+            let width = f32::from(bubble.size.width);
+            if ix % 2 == 0 {
+                assert!(
+                    width > lane - 24. && width <= lane + 2.,
+                    "{spot:?} {ix} {said} {lane} {width}"
+                );
+            } else {
+                assert!(width < lane / 2., "{spot:?} {ix} {lane} {width}");
+            }
+            if ix < 2 {
+                assert!(bubble.left() < row.center().x, "{spot:?} {ix}");
+            } else {
+                assert!(bubble.right() > row.center().x, "{spot:?} {ix}");
+            }
+        }
+    }
+    assert!(
+        saids.iter().any(|s| *s <= basis) && saids.iter().any(|s| *s > basis),
+        "{spot:?} {saids:?}"
+    );
+}
+every_task_place!(
+    every_task_place_fits_comment_bubbles_and_their_tools_to_the_lane,
+    fits_comment_bubbles_and_their_tools_to_the_lane_here
+);
+
+fn compose_bounds_here(
+    cx: &mut TestAppContext,
+    here: &TaskHere,
+    id: &'static str,
+) -> Option<gpui_kit::Bounds<Pixels>> {
+    let pane = here.pane;
+    cx.update_window(here.window, move |_, window, _| {
+        let window = match pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        };
+        window
+            .try_find(id)
+            .filter(|found| found.visible())
+            .map(|found| found.bounds())
+    })
+    .unwrap()
+}
+
+fn shown_here(cx: &mut TestAppContext, here: &TaskHere, id: &'static str) -> Option<()> {
+    let pane = here.pane;
+    cx.update_window(here.window, move |_, window, _| {
+        let window = match pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        };
+        window.try_find(id).map(|_| ())
+    })
+    .unwrap()
+}
+
+fn compose_height_here(cx: &mut TestAppContext, here: &TaskHere) -> Pixels {
+    compose_bounds_here(cx, here, "comment-body")
+        .expect("comment-body")
+        .size
+        .height
+}
+
+fn neko_lines(count: usize) -> String {
+    vec!["吾輩は猫である。"; count].join("\n")
+}
+
+fn grows_widens_and_resizes_the_comment_box_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "名前はまだ無い".into(),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+        })
+    });
+    open_detail_here(cx, &here, &task.id);
+    reveal_composer_here(cx, &here);
+    let empty = compose_height_here(cx, &here);
+    let (line, ring) = cx.update(|cx| {
+        use gpui_kit::component::ActiveTheme as _;
+        (malakt_mahoz::theme::strong_border(cx), cx.theme().ring)
+    });
+    let tab_is = |cx: &mut TestAppContext, color: gpui_kit::Hsla| {
+        let found = border_here(cx, &here, "comment-write");
+        !found.is_empty()
+            && found.iter().all(|c| {
+                (c.h - color.h).abs() < 0.002
+                    && (c.s - color.s).abs() < 0.002
+                    && (c.l - color.l).abs() < 0.002
+            })
+    };
+    assert!(tab_is(cx, line), "{spot:?}");
+    click_task_here(cx, &here, "comment-body");
+    assert!(tab_is(cx, ring), "{spot:?}");
+
+    write_comment_here(cx, &here, &neko_lines(12));
+    reveal_composer_here(cx, &here);
+    let grown = compose_height_here(cx, &here);
+    assert!(grown > empty, "{spot:?} {empty:?} {grown:?}");
+
+    write_comment_here(cx, &here, &neko_lines(40));
+    reveal_composer_here(cx, &here);
+    let capped = compose_height_here(cx, &here);
+    assert!(capped > grown, "{spot:?} {grown:?} {capped:?}");
+    write_comment_here(cx, &here, &neko_lines(60));
+    reveal_composer_here(cx, &here);
+    assert_eq!(compose_height_here(cx, &here), capped, "{spot:?}");
+
+    write_comment_here(cx, &here, "");
+    reveal_composer_here(cx, &here);
+    assert_eq!(compose_height_here(cx, &here), empty, "{spot:?}");
+    let grip = compose_bounds_here(cx, &here, "comment-grip").expect("comment-grip");
+    ui(cx, here.window, move |window, cx| {
+        let at = grip.center();
+        let to = at + gpui_kit::point(px(0.), px(160.));
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+        window.pointer_up(to, MouseButton::Left, cx);
+    });
+    let dragged = compose_height_here(cx, &here);
+    assert!(
+        dragged > empty + px(120.) && dragged < empty + px(200.),
+        "{spot:?} {empty:?} {dragged:?}"
+    );
+    assert!(cx.update(|cx| here.view.read(cx).compose_drag.is_none()));
+    write_comment_here(cx, &here, &neko_lines(3));
+    assert_eq!(compose_height_here(cx, &here), dragged, "{spot:?}");
+    ui(cx, here.window, |window, cx| {
+        window.double_click("comment-grip", cx)
+    });
+    assert_eq!(compose_height_here(cx, &here), empty, "{spot:?}");
+
+    click_task_here(cx, &here, "comment-wide");
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_some(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "detail-title").is_none(), "{spot:?}");
+    assert!(
+        compose_bounds_here(cx, &here, "comment-grip").is_none(),
+        "{spot:?}"
+    );
+    let wide = compose_height_here(cx, &here);
+    assert!(wide > empty * 2., "{spot:?} {empty:?} {wide:?}");
+    assert!(
+        compose_bounds_here(cx, &here, "comment-submit").is_some(),
+        "{spot:?}"
+    );
+    assert!(
+        cx.update(|cx| here
+            .view
+            .read(cx)
+            .inputs
+            .comment
+            .read(cx)
+            .value()
+            .to_string())
+            == neko_lines(3),
+        "{spot:?}"
+    );
+
+    ui(cx, here.window, |window, cx| window.press("escape", cx));
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_none(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "detail-title").is_some(), "{spot:?}");
+    assert!(
+        cx.update(|cx| here.view.read(cx).detail.is_some()),
+        "{spot:?}"
+    );
+
+    click_task_here(cx, &here, "comment-wide");
+    click_task_here(cx, &here, "comment-wide");
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_none(),
+        "{spot:?}"
+    );
+    assert_eq!(
+        cx.update(|cx| here
+            .view
+            .read(cx)
+            .inputs
+            .comment
+            .read(cx)
+            .value()
+            .to_string()),
+        neko_lines(3),
+        "{spot:?}"
+    );
+}
+every_task_place!(
+    every_task_place_grows_widens_and_resizes_the_comment_box,
+    grows_widens_and_resizes_the_comment_box_here
+);
+
+fn body_height_here(cx: &mut TestAppContext, here: &TaskHere, id: &'static str) -> Pixels {
+    let pane = here.pane;
+    cx.update_window(here.window, move |_, window, _| {
+        let window = match pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        };
+        window.find(id).bounds().size.height
+    })
+    .unwrap()
+}
+
+fn widens_the_description_and_grows_the_status_comment_here(
+    cx: &mut TestAppContext,
+    spot: TaskSpot,
+) {
+    use malakt_mahoz::state::Editing;
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "どこで生れたか".into(),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+        })
+    });
+    open_detail_here(cx, &here, &task.id);
+    scroll_detail_to(cx, &here, "detail-description");
+    click_task_here(cx, &here, "detail-description");
+    let empty = body_height_here(cx, &here, "desc-body");
+    let view = here.view.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| {
+            v.inputs
+                .description
+                .update(cx, |s, cx| s.set_value(neko_lines(16), window, cx))
+        })
+    });
+    let grown = body_height_here(cx, &here, "desc-body");
+    assert!(grown > empty, "{spot:?} {empty:?} {grown:?}");
+    assert!(
+        compose_bounds_here(cx, &here, "desc-grip").is_some(),
+        "{spot:?}"
+    );
+
+    click_task_here(cx, &here, "desc-wide");
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_some(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "detail-title").is_none(), "{spot:?}");
+    assert!(
+        compose_bounds_here(cx, &here, "desc-save").is_some(),
+        "{spot:?}"
+    );
+    ui(cx, here.window, |window, cx| window.press("escape", cx));
+    assert!(
+        compose_bounds_here(cx, &here, "compose-wide").is_none(),
+        "{spot:?}"
+    );
+    assert_eq!(
+        cx.update(|cx| here.view.read(cx).editing),
+        Some(Editing::Description),
+        "{spot:?}"
+    );
+    ui(cx, here.window, |window, cx| window.press("escape", cx));
+    assert_eq!(cx.update(|cx| here.view.read(cx).editing), None, "{spot:?}");
+
+    scroll_detail_to(cx, &here, "status-with-comment");
+    click_task_here(cx, &here, "status-with-comment");
+    let empty = body_height_here(cx, &here, "status-body");
+    let view = here.view.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| {
+            v.inputs
+                .status_comment
+                .update(cx, |s, cx| s.set_value(neko_lines(8), window, cx))
+        })
+    });
+    let grown = body_height_here(cx, &here, "status-body");
+    assert!(grown > empty, "{spot:?} {empty:?} {grown:?}");
+    assert!(
+        compose_bounds_here(cx, &here, "status-grip").is_some(),
+        "{spot:?}"
+    );
+    assert!(shown_here(cx, &here, "status-wide").is_none(), "{spot:?}");
+}
+every_task_place!(
+    every_task_place_widens_the_description_and_grows_the_status_comment,
+    widens_the_description_and_grows_the_status_comment_here
+);
+
 fn writes_a_report_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);
@@ -13836,6 +14559,29 @@ fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
     assert!(comment_text(cx, &here).ends_with(")\nある"), "{spot:?}");
     assert_eq!(attachments(cx).len(), 3, "{spot:?}");
 
+    let big = dir.path().join("q7xk2mvp.bin");
+    std::fs::File::create(&big)
+        .unwrap()
+        .set_len(malakt_core::MAX_ATTACHMENT_BYTES + 1)
+        .unwrap();
+    reveal_composer_here(cx, &here);
+    drop_here(cx, &here, "comment-attach", vec![big]);
+    let zipped = attachments(cx)
+        .into_iter()
+        .find(|a| a.name == "q7xk2mvp.bin.zip")
+        .unwrap();
+    assert!(
+        zipped.size < malakt_core::MAX_ATTACHMENT_BYTES / 100,
+        "{spot:?}"
+    );
+    assert!(
+        comment_text(cx, &here).ends_with(&format!(
+            "\n[q7xk2mvp.bin.zip]({})\n",
+            malakt_core::attachmentlink::url(&zipped.id)
+        )),
+        "{spot:?}"
+    );
+
     reveal_composer_here(cx, &here);
     click_task_here(cx, &here, "comment-submit");
     let (_, comments) = task_and_comments(cx, &task.id);
@@ -13851,7 +14597,7 @@ fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
     ui(cx, here.window, move |window, cx| {
         view.update(cx, |v, cx| {
             v.start_edit_comment(&id, window, cx);
-            let files = vec![("追加.png".to_owned(), Ok(tiny_png()))];
+            let files = malakt_mahoz::Incoming::Bytes(vec![("追加.png".to_owned(), tiny_png())]);
             v.attach_into(malakt_mahoz::Compose::Edit, files, window, cx);
         })
     });
@@ -15003,6 +15749,7 @@ fn an_attached_image_opens_zooms_pans_and_closes(cx: &mut TestAppContext) {
         .save(&picture)
         .unwrap();
     cx.update(|cx| view.update(cx, |v, cx| v.attach_paths(&[picture], cx)));
+    cx.run_until_parked();
     ui(cx, window, |window, cx| {
         window.click(("att-open", 0usize), cx)
     });
@@ -18035,7 +18782,7 @@ fn the_side_menu_and_the_rail_scroll_inside_their_floating_card(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-fn the_main_window_comes_to_the_front_at_launch_and_then_asks_to_unlock(
+fn the_main_window_comes_to_the_front_at_launch_and_the_touched_window_asks_to_unlock(
     a: &mut TestAppContext,
     b: &mut TestAppContext,
 ) {
@@ -18054,7 +18801,7 @@ fn the_main_window_comes_to_the_front_at_launch_and_then_asks_to_unlock(
 
     b.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
     let asked = passkey(b, Ok(()));
-    let (main, view) = b.update(|cx| malakt_mahoz::open_saved_windows(cx).unwrap());
+    let (main, _view) = b.update(|cx| malakt_mahoz::open_saved_windows(cx).unwrap());
     b.run_until_parked();
     let windows = b.update(|cx| cx.windows());
     assert_eq!(windows.len(), 2);
@@ -18062,14 +18809,117 @@ fn the_main_window_comes_to_the_front_at_launch_and_then_asks_to_unlock(
     b.update_window(other, |_, window, _| window.activate_window())
         .unwrap();
     assert_eq!(b.update(|cx| cx.active_window()), Some(other));
+
+    b.update(malakt_mahoz::front_main);
+    b.run_until_parked();
+    assert_eq!(b.update(|cx| cx.active_window()), Some(main));
     assert!(asked.lock().unwrap().is_empty());
     assert!(!unlocked(b));
 
-    b.update(|cx| malakt_mahoz::front_main_and_unlock(main, view, cx));
+    b.simulate_keystrokes(other, "a");
     b.run_until_parked();
-    assert_eq!(b.update(|cx| cx.active_window()), Some(main));
+    assert!(asked.lock().unwrap().is_empty());
+
+    b.simulate_keystrokes(main, "a");
+    b.run_until_parked();
     assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
     assert!(unlocked(b));
+}
+
+#[gpui_kit::test]
+fn only_a_key_in_a_locked_window_asks_for_the_passkey_in_that_window(cx: &mut TestAppContext) {
+    start(cx);
+    let (first, first_view) = open(cx, wide());
+    let (second, second_view) = open(cx, wide());
+    enable_lock(cx);
+    cx.update(db::lock_now);
+    cx.run_until_parked();
+    let asked = passkey(cx, Err(Failure::Denied));
+    let error = |cx: &mut TestAppContext, view: &Entity<MainView>| {
+        cx.update(|cx| view.read(cx).error.clone().map(|e| e.to_string()))
+    };
+
+    for window in [second, first, second] {
+        cx.update_window(window, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+        ui(cx, window, |_, _| {});
+        let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+        let at = Point::new(px(40.), px(200.));
+        v.simulate_mouse_move(at, None, Modifiers::default());
+        v.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        v.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        v.run_until_parked();
+    }
+    assert!(asked.lock().unwrap().is_empty());
+    cx.update(|cx| assert!(!first_view.read(cx).verifying(cx)));
+    assert!(!unlocked(cx));
+
+    cx.simulate_keystrokes(second, "secondary-shift-l");
+    cx.run_until_parked();
+    assert!(asked.lock().unwrap().is_empty());
+
+    cx.simulate_keystrokes(second, "a");
+    cx.run_until_parked();
+    assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
+    assert_eq!(
+        error(cx, &second_view).as_deref(),
+        Some("パスキーで確認できませんでした")
+    );
+    assert_eq!(error(cx, &first_view), None);
+    assert!(!unlocked(cx));
+
+    let asked = passkey(cx, Ok(()));
+    cx.simulate_keystrokes(first, "a");
+    cx.run_until_parked();
+    assert!(asked.lock().unwrap().is_empty());
+    assert!(!unlocked(cx));
+
+    cx.update_window(first, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.simulate_keystrokes(first, "a");
+    cx.run_until_parked();
+    assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
+    assert!(unlocked(cx));
+    cx.simulate_keystrokes(first, "a");
+    cx.run_until_parked();
+    assert_eq!(asked.lock().unwrap().len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_modifier_let_go_after_the_window_came_to_the_front_does_not_ask_for_the_passkey(
+    cx: &mut TestAppContext,
+) {
+    start(cx);
+    let (window, _view) = open(cx, wide());
+    enable_lock(cx);
+    cx.update(db::lock_now);
+    cx.run_until_parked();
+    let asked = passkey(cx, Ok(()));
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    ui(cx, window, |_, _| {});
+
+    for held in [
+        Modifiers::alt(),
+        Modifiers::control(),
+        Modifiers::shift(),
+        Modifiers::command(),
+    ] {
+        let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+        v.simulate_modifiers_change(held);
+        v.simulate_modifiers_change(Modifiers::default());
+        v.run_until_parked();
+    }
+    assert!(asked.lock().unwrap().is_empty());
+    assert!(!unlocked(cx));
+
+    cx.simulate_keystrokes(window, "a");
+    cx.run_until_parked();
+    assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
+    assert!(unlocked(cx));
 }
 
 #[gpui_kit::test]
@@ -18084,10 +18934,10 @@ fn a_window_restored_in_another_process_opens_behind_the_main_window(
     start_pair(a, b, &path);
     a.update(child::serve);
     let asked = passkey(a, Ok(()));
-    let (main, view) = a.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (main, _view) = a.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     let proc = b.update(|cx| ipc::here(cx));
     a.update(|cx| session::wait_behind(proc, cx));
-    a.update(|cx| malakt_mahoz::front_main_and_unlock(main, view, cx));
+    a.update(malakt_mahoz::front_main);
     pump(a, b);
     assert!(asked.lock().unwrap().is_empty());
     assert_eq!(a.update(|cx| cx.active_window()), None);
@@ -18103,8 +18953,8 @@ fn a_window_restored_in_another_process_opens_behind_the_main_window(
     assert_eq!(b.update(|cx| cx.windows()).len(), 1);
     assert_eq!(b.update(|cx| cx.active_window()), None);
     assert_eq!(a.update(|cx| cx.active_window()), Some(main));
-    assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
-    assert!(unlocked(a) && unlocked(b));
+    assert!(asked.lock().unwrap().is_empty());
+    assert!(!unlocked(a) && !unlocked(b));
     let saved = a.update(|cx| session::saved(cx));
     assert_eq!(saved.len(), 2);
     assert_eq!(saved[1].q, "k3vq9mzt");
@@ -18356,3 +19206,258 @@ fn the_app_look_follows_another_process(a: &mut TestAppContext, b: &mut TestAppC
     assert!(app_look(a).hidden);
     assert_eq!(app_mark(b, window).as_deref(), Some("q7xk2mvp"));
 }
+
+fn link_tip_after_hovering(cx: &mut TestAppContext, here: &TaskHere, link: &str) -> Option<String> {
+    let scope: gpui_kit::ElementId = match here.pane {
+        Some(pane) => ("pane", pane as usize).into(),
+        None => "main-view".into(),
+    };
+    let link = link.to_owned();
+    ui(cx, here.window, move |window, cx| {
+        let text = gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .find(|t| t.visible() && t.text() == link && t.path().contains(&scope))
+            .expect("リンクの文字");
+        let at = gpui_kit::point(text.bounds().left() + px(6.), text.bounds().center().y);
+        window.pointer_move(at, None, cx);
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    let mut tip = None;
+    ui(cx, here.window, |window, _| {
+        tip = gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .find(|t| t.visible() && t.path().contains(&"link-tip".into()))
+            .map(|t| t.text().to_owned());
+    });
+    tip
+}
+
+fn shows_the_url_over_links_of_the_description_and_comments_here(
+    cx: &mut TestAppContext,
+    spot: TaskSpot,
+) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let task = s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "じめした所でニャーニ".into(),
+                        description: "[吾輩は猫](https://q7xk2mvp.example/%E5%90%BE%E8%BC%A9)"
+                            .into(),
+                        ..Default::default()
+                    },
+                )?;
+                s.add_comment(
+                    &task.id,
+                    None,
+                    "[名前](https://zr4w.example/h8tn3c?q=%E7%8C%AB)",
+                )?;
+                Ok(task)
+            })
+            .unwrap()
+        })
+    });
+    open_detail_here(cx, &here, &task.id);
+
+    scroll_detail_to(cx, &here, "detail-description");
+    assert_eq!(
+        link_tip_after_hovering(cx, &here, "吾輩は猫").as_deref(),
+        Some("https://q7xk2mvp.example/吾輩"),
+        "{spot:?}"
+    );
+
+    scroll_detail_to(cx, &here, ("comment", 0usize));
+    assert_eq!(
+        link_tip_after_hovering(cx, &here, "名前").as_deref(),
+        Some("https://zr4w.example/h8tn3c?q=猫"),
+        "{spot:?}"
+    );
+
+    let mut gone = None;
+    ui(cx, here.window, |window, cx| {
+        window.pointer_move(gpui_kit::point(px(1.), px(1.)), None, cx);
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    ui(cx, here.window, |window, _| {
+        gone = Some(window.try_find("link-tip").is_none());
+    });
+    assert_eq!(gone, Some(true), "{spot:?}");
+}
+every_task_place!(
+    every_task_place_shows_the_url_over_links_of_the_description_and_comments,
+    shows_the_url_over_links_of_the_description_and_comments_here
+);
+
+fn fits_long_comments_with_links_to_the_lane_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let body = (0..6)
+        .map(|n| format!("吾輩は猫である。名前はまだ無い。q7xk{n}（https://q7xk2mvp.example/zcqb7stw/b8w3nz5r?k3vn8rtc=y9fz3wqd&q7xk2mvp=zcqb7stw{n}）どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめした所で\n\n- zcqb{n}: https://q7xk2mvp.example/zcqb7stw/b8w3nz5r/k3vn8rtc?y9fz3wqd={n} 吾輩はここで始めて"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let me = s.create_person("q7xk2mvp", true)?.id;
+                let other = s.create_person("zcqb7stw", false)?.id;
+                let task = s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "吾輩は猫である".into(),
+                        ..Default::default()
+                    },
+                )?;
+                s.add_comment(&task.id, Some(&other), &body)?;
+                s.add_comment(&task.id, Some(&me), &body)?;
+                Ok(task)
+            })
+            .unwrap()
+        })
+    });
+    open_detail_here(cx, &here, &task.id);
+    reveal_composer_here(cx, &here);
+    for width in [None, Some(malakt_mahoz::state::PANEL_MIN)] {
+        if let Some(width) = width {
+            cx.update(|cx| here.view.update(cx, |v, cx| v.set_panel_width(width, cx)));
+            gpui_kit::VisualTestContext::from_window(here.window, cx)
+                .simulate_resize(win(1100., 900.));
+            cx.run_until_parked();
+        }
+        let pane = here.pane;
+        cx.update_window(here.window, move |_, window, _| {
+            let painted: Vec<_> = gpui_kit::base::test_support::texts(window)
+                .into_iter()
+                .filter(|t| t.text().contains("q7xk2mvp.example"))
+                .map(|t| t.bounds())
+                .collect();
+            let within = match pane {
+                Some(pane) => window.within(("pane", pane as usize)),
+                None => window.within("main-view"),
+            };
+            for ix in [0usize, 1] {
+                let lane = within.find(("comment-lane", ix)).bounds();
+                let bubble = within.find(("comment-bubble", ix)).bounds();
+                let text = within.find(("comment-text", ix)).bounds();
+                assert!(
+                    bubble.left() + px(1.) >= lane.left()
+                        && bubble.right() <= lane.right() + px(1.),
+                    "{spot:?} {width:?} {ix} {lane:?} {bubble:?}"
+                );
+                assert!(
+                    bubble.bottom() - text.bottom() < px(24.),
+                    "{spot:?} {width:?} {ix} {bubble:?} {text:?}"
+                );
+                let lines: Vec<_> = painted
+                    .iter()
+                    .filter(|line| bubble.contains(&line.origin))
+                    .collect();
+                assert!(
+                    lines.len() >= 12 && lines.iter().all(|line| line.right() <= bubble.right()),
+                    "{spot:?} {width:?} {ix} {bubble:?} {lines:?}"
+                );
+            }
+        })
+        .unwrap();
+    }
+}
+every_task_place!(
+    every_task_place_fits_long_comments_with_links_to_the_lane,
+    fits_long_comments_with_links_to_the_lane_here
+);
+
+fn fits_long_links_in_every_markdown_box_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let body = (0..4)
+        .map(|n| format!("吾輩は猫である。名前はまだ無い。q7xk{n}（https://q7xk2mvp.example/zcqb7stw/b8w3nz5r?k3vn8rtc=y9fz3wqd&q7xk2mvp=zcqb7stw{n}）どこで生れたかとんと見当がつかぬ。\n\n- zcqb{n}: https://q7xk2mvp.example/zcqb7stw/b8w3nz5r/k3vn8rtc?y9fz3wqd={n} 吾輩はここで始めて"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                let task = s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "吾輩は猫である".into(),
+                        description: body.clone(),
+                        ..Default::default()
+                    },
+                )?;
+                let pinned = s.add_comment(&task.id, None, &body)?;
+                s.set_comment_pinned(&pinned.id, true)?;
+                Ok((task, pinned))
+            })
+            .unwrap()
+        })
+    });
+    let (task, pinned) = task;
+    open_detail_here(cx, &here, &task.id);
+    for width in [None, Some(malakt_mahoz::state::PANEL_MIN)] {
+        if let Some(width) = width {
+            cx.update(|cx| here.view.update(cx, |v, cx| v.set_panel_width(width, cx)));
+            gpui_kit::VisualTestContext::from_window(here.window, cx)
+                .simulate_resize(win(1100., 900.));
+            cx.run_until_parked();
+        }
+        for id in ["detail-pinned", "detail-description"] {
+            let pane = here.pane;
+            cx.update_window(here.window, move |_, window, _| {
+                let within = match pane {
+                    Some(pane) => window.within(("pane", pane as usize)),
+                    None => window.within("main-view"),
+                };
+                let outer = within.find(id).bounds();
+                let painted: Vec<_> = gpui_kit::base::test_support::texts(window)
+                    .into_iter()
+                    .filter(|t| t.text().contains("q7xk2mvp.example"))
+                    .map(|t| t.bounds())
+                    .filter(|b| outer.contains(&b.origin))
+                    .collect();
+                assert!(
+                    painted.len() >= 4 && painted.iter().all(|b| b.right() <= outer.right()),
+                    "{spot:?} {width:?} {id} {outer:?} {painted:?}"
+                );
+            })
+            .unwrap();
+        }
+    }
+    let view = here.view.clone();
+    let id = pinned.id.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| v.open_comment(&id, window, cx))
+    });
+    ui(cx, here.window, |_, _| {});
+    click_task_here(cx, &here, ("edit-comment", 0usize));
+    click_task_here(cx, &here, "edit-preview");
+    let pane = here.pane;
+    cx.update_window(here.window, move |_, window, _| {
+        let within = match pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        };
+        let outer = within.find("edit-preview-body").bounds();
+        let painted: Vec<_> = gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .filter(|t| t.text().contains("q7xk2mvp.example"))
+            .map(|t| t.bounds())
+            .filter(|b| outer.contains(&b.origin))
+            .collect();
+        assert!(
+            painted.len() >= 4 && painted.iter().all(|b| b.right() <= outer.right()),
+            "{spot:?} {outer:?} {painted:?}"
+        );
+    })
+    .unwrap();
+}
+every_task_place!(
+    every_task_place_fits_long_links_in_every_markdown_box,
+    fits_long_links_in_every_markdown_box_here
+);

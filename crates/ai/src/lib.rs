@@ -12,6 +12,7 @@ pub mod http;
 pub mod keys;
 pub mod local;
 pub mod page;
+pub mod picture;
 pub mod provider;
 pub mod shell;
 pub mod slack;

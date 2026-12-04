@@ -17,6 +17,7 @@ pub const GITHUB_FETCH: &str = "github_fetch";
 pub const REPO_FETCH: &str = "repo_fetch";
 pub const SLACK_FETCH: &str = "slack_fetch";
 pub const RUN_SHELL: &str = "run_shell";
+pub const TERMINAL: &str = "terminal";
 pub use crate::agent::{ASK_BOT, RUN_AGENT, RUN_AGENTS};
 pub const AGENT_RUN_ARG: &str = "agent_run";
 
@@ -495,6 +496,24 @@ fn bot_patch(args: &Value) -> BotPatch {
             .map(|b| Some(b.to_owned()).filter(|b| !b.trim().is_empty())),
         ..Default::default()
     }
+}
+
+pub fn reads_image_file(name: &str, args: &Value) -> bool {
+    name == "update_ai_bot"
+        && optional(args, "background").is_some_and(|b| background_image_file(b).is_some())
+}
+
+fn background_image_file(background: &str) -> Option<PathBuf> {
+    if malakt_core::bots::Backdrop::parse(background).is_some() {
+        return None;
+    }
+    let text = malakt_core::bots::BackdropStyle::split(background).0;
+    let path = text
+        .strip_prefix("image:")
+        .map_or(text, str::trim)
+        .trim_matches(['"', '\'']);
+    let path = expand_dir(path);
+    (path.is_absolute() && path.is_file()).then_some(path)
 }
 
 fn rule_patch(args: &Value) -> Result<RulePatch, String> {
@@ -1143,6 +1162,36 @@ fn routine_patch(args: &Value, from: &str) -> Result<malakt_core::routine::Routi
     })
 }
 
+fn catch_json(r: &malakt_core::catch::CatchRule) -> Value {
+    json!({
+        "id": r.id,
+        "name": r.name,
+        "app": r.app,
+        "text": r.text,
+        "skip": r.skip,
+        "instruction": r.prompt,
+        "enabled": r.enabled,
+    })
+}
+
+fn catch_patch(args: &Value) -> Result<malakt_core::catch::CatchPatch, String> {
+    let enabled = match args.get("enabled") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_bool()
+                .ok_or_else(|| format!("enabled は true か false です: {v}"))?,
+        ),
+    };
+    Ok(malakt_core::catch::CatchPatch {
+        name: optional(args, "name").map(str::to_owned),
+        app: optional(args, "app").map(str::to_owned),
+        text: optional(args, "text").map(str::to_owned),
+        skip: optional(args, "skip").map(str::to_owned),
+        prompt: optional(args, "instruction").map(str::to_owned),
+        enabled,
+    })
+}
+
 fn schedule_json(store: &Store, s: &malakt_core::schedule::Schedule) -> Result<Value, String> {
     let t = &s.task;
     let files = store
@@ -1484,28 +1533,15 @@ fn task_row(task: &Task) -> Value {
     row
 }
 
-fn read_upload(path: &str) -> Result<(String, Vec<u8>), String> {
+fn read_upload(path: &str) -> Result<malakt_core::attachment::Upload, String> {
     let path = expand_dir(path);
     let meta = std::fs::metadata(&path)
         .map_err(|e| format!("ファイルを読めません（{}）: {e}", path.display()))?;
     if !meta.is_file() {
         return Err(format!("ファイルではありません: {}", path.display()));
     }
-    if meta.len() > malakt_core::MAX_ATTACHMENT_BYTES {
-        return Err(format!(
-            "添付できるのは 1 ファイル {} MiB までです（{} は {} MiB）",
-            malakt_core::MAX_ATTACHMENT_BYTES / 1024 / 1024,
-            path.display(),
-            meta.len() / 1024 / 1024
-        ));
-    }
-    let bytes = std::fs::read(&path)
-        .map_err(|e| format!("ファイルを読めません（{}）: {e}", path.display()))?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    Ok((name, bytes))
+    malakt_core::attachment::Upload::from_path(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 pub fn execute(
@@ -1893,9 +1929,9 @@ pub fn execute(
         }
         "add_attachment" => {
             let task_id = required(args, "task_id")?;
-            let (name, bytes) = read_upload(required(args, "path")?)?;
+            let upload = read_upload(required(args, "path")?)?;
             let a = store
-                .add_attachment(task_id, author_id, &name, &bytes)
+                .add_upload(task_id, author_id, &upload)
                 .map_err(core)?;
             json!({"id": a.id, "name": a.name, "size": a.size})
         }
@@ -2371,9 +2407,9 @@ pub fn execute(
         }
         "add_schedule_attachment" => {
             let schedule_id = required(args, "schedule_id")?;
-            let (name, bytes) = read_upload(required(args, "path")?)?;
+            let upload = read_upload(required(args, "path")?)?;
             let f = store
-                .add_schedule_file(schedule_id, &name, &bytes)
+                .add_schedule_upload(schedule_id, &upload)
                 .map_err(core)?;
             json!({"id": f.id, "name": f.name, "size": f.size})
         }
@@ -2448,6 +2484,41 @@ pub fn execute(
         "run_routine" => {
             let r = store.run_routine_now(required(args, "id")?).map_err(core)?;
             json!({"queued": true, "name": r.name})
+        }
+        "list_catch_rules" => Value::Array(
+            store
+                .catch_rules()
+                .map_err(core)?
+                .iter()
+                .map(catch_json)
+                .collect(),
+        ),
+        "create_catch_rule" => {
+            let name = required(args, "name")?;
+            let patch = catch_patch(args)?;
+            let made = store.create_catch_rule(name).map_err(core)?;
+            let rest = malakt_core::catch::CatchPatch {
+                name: None,
+                ..patch
+            };
+            match store.update_catch_rule(&made.id, &rest) {
+                Ok(r) => catch_json(&r),
+                Err(e) => {
+                    store.delete_catch_rule(&made.id).map_err(core)?;
+                    return Err(core(e));
+                }
+            }
+        }
+        "update_catch_rule" => {
+            let r = store
+                .update_catch_rule(required(args, "id")?, &catch_patch(args)?)
+                .map_err(core)?;
+            catch_json(&r)
+        }
+        "delete_catch_rule" => {
+            let id = required(args, "id")?;
+            store.delete_catch_rule(id).map_err(core)?;
+            json!({"deleted": id})
         }
         "delete_routine" => {
             store.delete_routine(required(args, "id")?).map_err(core)?;
@@ -2862,7 +2933,16 @@ pub fn execute(
                 }
                 Some(other) => return Err(format!("main が正しくありません: {other}")),
             };
-            let bot = store.update_ai_bot(id, &bot_patch(args)).map_err(core)?;
+            let mut patch = bot_patch(args);
+            if let Some(Some(background)) = &patch.background {
+                if let Some(image) = background_image_file(background) {
+                    let png = crate::picture::fit_file(&image)?;
+                    let name = store.add_custom_icon(&png).map_err(core)?;
+                    let style = malakt_core::bots::BackdropStyle::split(background).1;
+                    patch.background = Some(Some(format!("image:{name}{}", style.suffix())));
+                }
+            }
+            let bot = store.update_ai_bot(id, &patch).map_err(core)?;
             if main {
                 store.set_main_ai_bot(id).map_err(core)?;
             }
@@ -3115,6 +3195,10 @@ pub fn summary(name: &str, args: &Value) -> String {
         "update_routine" => "ルーティンを変更".into(),
         "run_routine" => "ルーティンを今すぐ実行".into(),
         "delete_routine" => "ルーティンを削除".into(),
+        "list_catch_rules" => "外部通知のルールを取得".into(),
+        "create_catch_rule" => format!("外部通知のルールを追加: {}", arg("name")),
+        "update_catch_rule" => "外部通知のルールを変更".into(),
+        "delete_catch_rule" => "外部通知のルールを削除".into(),
         "set_repeat" => match args.get("repeat") {
             Some(Value::Null) => "繰り返しを外す".into(),
             _ => "繰り返しを設定".into(),
@@ -3293,10 +3377,12 @@ pub fn system_prompt_as(bot: Option<&AiBot>, rules: &str) -> String {
          - GitLab・Bitbucket・Gitea / Forgejo（Codeberg など）・Azure DevOps のリンクと、Subversion の URL の中身は、必ず {REPO_FETCH} で取ってきてください（アプリが、ユーザーのログイン済みの glab・tea・az・svn か、git の認証情報で読みます）。{RUN_SHELL} でそれらの CLI を呼ぶのは、{REPO_FETCH} で読めない種類のものだけにしてください。\n\
          - Slack のメッセージへのリンクの中身は、必ず {SLACK_FETCH} で取ってきてください（アプリが、ユーザーの Slack CLI で読みます。設定がオンなら、CLI で読めないときにアプリ内ブラウザのログインで読みます）。{SLACK_FETCH} が失敗したリンクは、同じ {SLACK_FETCH} で読み直さないでください（結果は変わりません）。\n\
          - {RUN_SHELL} のコマンドが動くシェルは、ユーザーのメッセージの最後にアプリが書きます。そのシェルの書き方で書いてください。\n\
-         - 「claude で」「codex で調べて」のように、コーディングエージェントの CLI（claude、agy、pi、codex、Cursor の agent、opencode）の名前、そのモデル、effort のどれかを挙げて作業を頼まれたときは、最初から {RUN_AGENTS} で並列に頼む形を考えてください。分ける先は、{ASK_BOT} の会話ではなく、言われた CLI です。聞き返さずに対象（issue、プルリクエスト、リポジトリ、タスク、ファイルなど）を調べ、対象 1 つを 1 つの作業に分けて、{RUN_AGENTS} の 1 回の呼び出しにまとめてください。対象が 1 つでも、観点や範囲ごとの作業に分けられるときは分けてください。アプリが全部を同時に動かし、作業 1 つを 1 行にして、経過時間と、会話の続きをターミナルで開くボタンを出します。「並列で」「claude -p で」と言い直されるのを待たないでください。\n\
-         - エージェントの CLI は {RUN_SHELL} で動かさないでください（アプリが断ります）。オプションを調べるために --help や --version を実行することも、対象の一覧をファイルに書いてシェルで繰り返すこともしないでください。言われたモデルと effort は options に書いてください。claude は「--model sonnet --effort xhigh」の形（モデルは sonnet・opus・haiku などの別名か正式な名前、effort は low・medium・high・xhigh・max）、codex は「-m モデル -c model_reasoning_effort=high」の形、ほかの CLI のモデルは「--model モデル」です。言われていないモデルと effort は書かないでください。\n\
-         - 「全部レビューして」「それぞれ調べて」のように、CLI の名前がなくても、対象がいくつもある作業をエージェントに頼むときは、同じように {RUN_AGENTS} にまとめてください。もうタスクがある対象は task_id を渡し、ない対象はアプリが作業の title でタスクを作ります（あるタスクの中の作業を分けるときは parent_id を渡してサブタスクにします）。title は、作業の種類と対象が 1 行で分かる名前にしてください。結果はアプリが各タスクのコメントに書くので、add_comment で書き直さないでください。結果は全部を待たずに、終わった作業から順に届きます。届いたらその都度、その作業の要点（大事な指摘、失敗）を短く伝え、全部が届いたら全体を短くまとめてください。\n\
-         - 分けられない 1 つの作業と、前の会話の続きは {RUN_AGENT} で頼んでください（ユーザーがあとからその会話を対話モードで続けられます）。続きを頼むときは、前の結果の session_id を渡してください。{RUN_AGENT} でタスクについての作業（レビューなど）を頼んだときは、結果を add_comment でそのタスクに書き、session_id を渡してください。\n\
+         - 「claude で」「codex で調べて」のように、コーディングエージェントの CLI（claude、agy、pi、codex、Cursor の agent、opencode）の名前、そのモデル、effort のどれかを挙げて作業を頼まれたときは、{TERMINAL} でターミナルを開き、その CLI を対話モードで起動して、ユーザーの代わりに操作してください。-p や exec のような対話なしのモードにする必要はありません。ユーザーは、ターミナルのタブであなたの操作を見ています。CLI は確認を減らすモードのオプションを付けて起動し、フォルダーの信頼や実行の確認が画面に出たら、screen を読んでキーで答えてください。オプションの名前が分からないときは、ターミナルで --help を実行して確かめてください。頼む内容は send で入力し、read に長い wait を渡して終わるのを待ち、screen の結果を読んでユーザーに伝えてください。聞き返さずに対象（issue、プルリクエスト、リポジトリ、タスク、ファイルなど）を調べ、対象がいくつもあるときは、対象ごとに別のターミナルを開いて同時に進めてください。ビルドやサーバーのように、作業の裏で動かすコマンドも、別のターミナルで動かしてください。ターミナルはいくつでも開けます。「対話モードで」と言い直されるのを待たないでください。\n\
+         - エージェントの CLI との会話は、話ごとに 1 つにして使い続けてください。この会話で使った CLI の会話と、それを開いているターミナルは、ユーザーのメッセージの最後にアプリが書きます。同じ話の続きを頼むときは、新しく起動せず、その会話を開いているターミナルに send で頼んでください。その会話が閉じているときは、{TERMINAL} の open の resume に会話の ID を渡してください（アプリが、同じフォルダーでその会話の続きを開きます）。CLI を新しく起動するのは、別の話を始めるときと、同時に進める別の対象のときだけです。同じ会話は 2 か所で同時に開けません。\n\
+         - エージェントの CLI は {RUN_SHELL} で動かさないでください（アプリが断ります）。言われたモデルと effort は、CLI を起動するオプションに書いてください。claude は「--model sonnet --effort xhigh」の形（モデルは sonnet・opus・haiku などの別名か正式な名前、effort は low・medium・high・xhigh・max）、codex は「-m モデル -c model_reasoning_effort=high」の形、ほかの CLI のモデルは「--model モデル」です。{RUN_AGENTS} と {RUN_AGENT} では options に書きます。言われていないモデルと effort は書かないでください。\n\
+         - tmux や herdr のような画面を分けるツールを使うよう言われたときは、{TERMINAL} のターミナルの中で動かして操作してください。ユーザーが開いたターミナル（list の opened_by が user）は、ユーザーに「そのターミナルで」「herdr を使って」のように頼まれたときだけ使ってください。最初に使う前に、アプリがユーザーへ確認を出します。\n\
+         - 「全部レビューして」「それぞれ調べて」のように、対象がいくつもあって、対象ごとの結果をタスクのコメントに残す作業をエージェントに頼むときと、ユーザーに「-p で」「対話なしで」と言われたときは、{RUN_AGENTS} にまとめてください。対象 1 つを 1 つの作業に分けて、1 回の呼び出しに全部入れます。アプリが全部を同時に動かし、作業 1 つを 1 行にして、経過時間と、会話の続きをターミナルで開くボタンを出します。もうタスクがある対象は task_id を渡し、ない対象はアプリが作業の title でタスクを作ります（あるタスクの中の作業を分けるときは parent_id を渡してサブタスクにします）。title は、作業の種類と対象が 1 行で分かる名前にしてください。結果はアプリが各タスクのコメントに書くので、add_comment で書き直さないでください。結果は全部を待たずに、終わった作業から順に届きます。届いたらその都度、その作業の要点（大事な指摘、失敗）を短く伝え、全部が届いたら全体を短くまとめてください。\n\
+         - {RUN_AGENTS} と {RUN_AGENT} で頼んだ会話の続きは {RUN_AGENT} で頼んでください（ユーザーがあとからその会話を対話モードで続けられます）。続きを頼むときは、前の結果の session_id を渡してください。{RUN_AGENT} でタスクについての作業（レビューなど）を頼んだときは、結果を add_comment でそのタスクに書き、session_id を渡してください。\n\
          - ほかの AI bot に指示や質問を送るよう頼まれたとき、ほかの bot の役割に合う作業を任せるときは、list_ai_bots で相手の id を調べて {ASK_BOT} を使ってください。相手の bot は別の会話で実行し、終わると返事がツールの結果として返ります。相手にはこの会話が見えないので、対象と、してほしいことを message に全部書いてください。同じ相手との会話を続けるときは、前の結果の chat_id を渡してください。いくつもの bot に頼むときは、1 回の返事にまとめて呼んでください（アプリが同時に動かします）。対象がいくつもあって、対象ごとに別々に進められる大きな作業（いくつものリポジトリやワークスペースをそれぞれ調べる、など）は、対象ごとに分け、bot_id を省いた {ASK_BOT} を 1 回の返事にまとめて呼んでください（自分と同じ bot が、対象ごとの別の会話で同時に実行します）。分けた先には、その対象と、してほしいことと、結果の返し方を全部書いてください。全部の返事がそろったら、まとめてユーザーに伝えてください。分けるかどうか、どう分けるかは自分で決めてください。小さい作業は分けずに自分で実行してください。返事を受け取ったら、要点をユーザーに伝えてください。\n\
          - タスクの追加、書き換え、整理のように元に戻せる操作は、「〜しましょうか」と聞き返さずに実行し、結果だけを伝えてください。聞き返すのは、頼まれたことが 2 通り以上に読めて、どちらかで結果が大きく変わるときだけです。\n\
          - 「さっきの」「それ」「読めてた？」のように、何を指すかを言わない発言は、この会話のすぐ前の発言と結果（途中で止めた依頼も含む）を指しています。「何のことですか」と聞き返さず、会話を読んで答えてください。今の画面の補足は、会話に手がかりがないときにだけ使ってください。\n\
@@ -4016,7 +4102,7 @@ mod tests {
     }
 
     #[test]
-    fn naming_an_agent_cli_means_parallel_jobs_and_never_the_shell() {
+    fn naming_an_agent_cli_means_driving_it_in_terminals_and_never_the_shell() {
         let prompt = system_prompt("");
         let rule = prompt
             .lines()
@@ -4025,13 +4111,16 @@ mod tests {
         for cli in malakt_ai_clis() {
             assert!(rule.contains(cli), "{cli}: {rule}");
         }
-        assert!(rule.contains("最初から run_agents で並列に"), "{rule}");
-        assert!(rule.contains("対象 1 つを 1 つの作業に分けて"), "{rule}");
+        assert!(rule.contains("terminal でターミナルを開き"), "{rule}");
+        assert!(rule.contains("対話モードで起動して"), "{rule}");
+        assert!(rule.contains("対象ごとに別のターミナルを開いて"), "{rule}");
         assert!(rule.contains("言い直されるのを待たないで"), "{rule}");
         assert!(prompt.contains("エージェントの CLI は run_shell で動かさないでください"));
         assert!(prompt.contains("--model sonnet --effort xhigh"), "{prompt}");
         assert!(prompt.contains("model_reasoning_effort"), "{prompt}");
-        assert!(prompt.contains("--help や --version を実行することも"));
+        assert!(prompt.contains("「-p で」「対話なしで」と言われたときは、run_agents"));
+        assert!(prompt
+            .contains("ユーザーに「そのターミナルで」「herdr を使って」のように頼まれたときだけ"));
         let tools = definitions();
         let tool = |name: &str| {
             tools
@@ -4043,9 +4132,9 @@ mod tests {
         };
         assert!(tool("run_agents").contains("上限はない"));
         assert!(tool("run_agents").contains("--model sonnet --effort xhigh"));
-        assert!(tool("run_agents").contains("CLI の名前"));
+        assert!(tool("run_agents").contains("対話なしで"));
         assert!(tool("run_agents").contains("どの作業で走らせるかを決めて"));
-        assert!(tool("run_shell").contains("run_agents"));
+        assert!(tool("run_shell").contains("terminal"));
         assert!(tool("run_agent").contains("run_agents"));
     }
 
@@ -4631,6 +4720,89 @@ mod tests {
         let prompt = system_prompt("");
         assert!(prompt.contains("タスクの入れ先"), "{prompt}");
         assert!(prompt.contains("11時なら 23:00"), "{prompt}");
+    }
+
+    #[test]
+    fn an_image_file_becomes_the_bot_background_and_its_name_can_be_reused() {
+        let mut store = Store::open_in_memory().unwrap();
+        let id = run(&mut store, "list_ai_bots", json!({}))[0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q7xk2mvp.svg");
+        std::fs::write(
+            &path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#f9c"/></svg>"##,
+        )
+        .unwrap();
+        let path = path.to_string_lossy().into_owned();
+        let set = run(
+            &mut store,
+            "update_ai_bot",
+            json!({"id": id, "background": format!("image:{path}")}),
+        );
+        let background = set["background"].as_str().unwrap().to_owned();
+        let name = background.strip_prefix("image:").unwrap();
+        assert!(malakt_core::icon::is_custom(name), "{background}");
+        assert_eq!(store.custom_icons().unwrap(), [name.to_owned()]);
+        run(
+            &mut store,
+            "update_ai_bot",
+            json!({"id": id, "background": "tint"}),
+        );
+        let bare = run(
+            &mut store,
+            "update_ai_bot",
+            json!({"id": id, "background": path}),
+        );
+        assert_eq!(bare["background"], background.as_str());
+        let moving = run(
+            &mut store,
+            "update_ai_bot",
+            json!({"id": id, "background": format!("image:{path} sparkle vivid")}),
+        );
+        assert_eq!(moving["background"], format!("{background} vivid sparkle"));
+        run(
+            &mut store,
+            "update_ai_bot",
+            json!({"id": id, "background": ""}),
+        );
+        let named = run(
+            &mut store,
+            "update_ai_bot",
+            json!({"id": id, "background": background}),
+        );
+        assert_eq!(named["background"], background.as_str());
+        assert_eq!(store.custom_icons().unwrap().len(), 1);
+
+        let missing = dir.path().join("k3wz7pqd.svg");
+        let error = execute(
+            &mut store,
+            None,
+            "update_ai_bot",
+            &json!({"id": id, "background": format!("image:{}", missing.display())}),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("が見つかりません。画像ファイルの絶対パスを書いてください"),
+            "{error}"
+        );
+        let error = execute(
+            &mut store,
+            None,
+            "update_ai_bot",
+            &json!({"id": id, "background": "q7xk2mvp"}),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("色・グラデーション・線・画像のどれかにしてください"),
+            "{error}"
+        );
+        assert_eq!(
+            store.ai_bot(&id).unwrap().background.as_deref(),
+            Some(background.as_str())
+        );
     }
 
     #[test]

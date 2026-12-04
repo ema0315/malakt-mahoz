@@ -24,6 +24,7 @@ use crate::shadow::{Elevate, Elevation};
 use crate::term::{self, Terms};
 
 pub(crate) mod remote;
+pub mod translate;
 
 const POPUP_ECHO: Duration = Duration::from_secs(1);
 const PRESS_WINDOW: Duration = Duration::from_secs(1);
@@ -116,10 +117,15 @@ pub enum Event {
     },
     Zoom(Zoom),
     Lock,
+    Translate,
     Key(String),
     Data {
         from: String,
         asked: String,
+    },
+    Notice {
+        title: String,
+        body: String,
     },
     Found {
         turn: u64,
@@ -235,6 +241,7 @@ pub trait Engine {
     fn reload(&self) -> Result<(), String>;
     fn stop(&self) -> Result<(), String>;
     fn place(&self, bounds: Bounds<Pixels>) -> Result<(), String>;
+    fn round(&self, corners: Corners<Pixels>) -> Result<(), String>;
     fn show(&self, visible: bool) -> Result<(), String>;
     fn focus(&self) -> Result<(), String>;
     fn focus_parent(&self) -> Result<(), String>;
@@ -299,6 +306,7 @@ pub struct Page {
     pub(crate) window: Option<WindowId>,
     pub(crate) shown: bool,
     pub(crate) bounds: Option<Bounds<Pixels>>,
+    pub(crate) rounded: Option<Corners<Pixels>>,
     pub(crate) painted: Option<(WindowId, u64)>,
     pub(crate) creating: bool,
     pub(crate) go_after: Option<String>,
@@ -411,6 +419,7 @@ impl Page {
             window: None,
             shown: false,
             bounds: None,
+            rounded: None,
             painted: None,
             creating: false,
             go_after: None,
@@ -897,6 +906,16 @@ impl Terms {
         cx.notify();
     }
 
+    pub fn translate_page(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(url) = self.page(id).map(|p| p.url.clone()) else {
+            return;
+        };
+        match translate::toggled(&url) {
+            Some(to) => self.navigate(id, &to, cx),
+            None => self.fail(format!("{url} は翻訳できないページです"), cx),
+        }
+    }
+
     pub fn page_step(&mut self, id: u64, step: Step, cx: &mut Context<Self>) {
         if self.ask_owner(cx, || term::mirror::Cmd::PageStep { id, step }) {
             return;
@@ -1050,6 +1069,20 @@ impl Terms {
             return;
         };
         if !std::mem::take(&mut page.focused) {
+            return;
+        }
+        if let Some(engine) = page.engine.clone() {
+            if let Err(e) = engine.focus_parent() {
+                self.fail(format!("キーの入力先を戻せませんでした: {e}"), cx);
+            }
+        }
+    }
+
+    pub(crate) fn take_keys_back(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(page) = self.page(id) else {
+            return;
+        };
+        if page.focused {
             return;
         }
         if let Some(engine) = page.engine.clone() {
@@ -1591,6 +1624,7 @@ impl Terms {
                     | Event::Snapshot { .. }
                     | Event::Zoom(_)
                     | Event::Lock
+                    | Event::Translate
                     | Event::Key(_)
             ) {
                 return;
@@ -1647,12 +1681,20 @@ impl Terms {
                 cx.defer(crate::lock_now_or_settings);
                 return;
             }
+            Event::Translate => {
+                self.translate_page(id, cx);
+                return;
+            }
             Event::Key(key) => {
                 self.page_key(id, &key, cx);
                 return;
             }
             Event::Data { from, asked } => {
                 self.answer_data(id, &from, &asked, cx);
+                return;
+            }
+            Event::Notice { title, body } => {
+                self.page_notice(id, title, body, cx);
                 return;
             }
             Event::Found { turn, found } => {
@@ -1728,8 +1770,47 @@ impl Terms {
         cx.notify();
     }
 
+    fn page_notice(&mut self, id: u64, title: String, body: String, cx: &mut Context<Self>) {
+        if !crate::catch::catching(cx) {
+            return;
+        }
+        let Some(page) = self.page(id) else {
+            return;
+        };
+        let caught = malakt_core::catch::Caught {
+            source: malakt_core::catch::Source::Browser,
+            app: crate::catch::host_of(&page.url),
+            title,
+            body,
+        };
+        cx.defer(move |cx| crate::catch::heard(caught, cx));
+    }
+
+    pub fn set_catching(&mut self, on: bool, cx: &mut Context<Self>) {
+        let script = crate::catch::page_script(on);
+        let mut failed = Vec::new();
+        for page in &self.pages {
+            if let Some(engine) = &page.engine {
+                if let Err(e) = engine.eval(&script, Box::new(|_| {})) {
+                    failed.push(format!("{}: {e}", page.url));
+                }
+            }
+        }
+        if !failed.is_empty() {
+            self.fail(
+                format!(
+                    "ページの通知の受け取りを切り替えられませんでした: {}",
+                    failed.join("、")
+                ),
+                cx,
+            );
+        }
+    }
+
     fn on_page_change(&mut self, id: u64, event: Event, cx: &mut Context<Self>) {
         let started = matches!(event, Event::Load { done: false, .. });
+        let catching = crate::catch::catching(cx);
+        let mut script_failed = None;
         let Some(page) = self.page_mut(id) else {
             return;
         };
@@ -1739,6 +1820,17 @@ impl Terms {
                 page.loading = !done;
                 if !url.is_empty() {
                     page.url = url;
+                }
+                if done && catching {
+                    if let Some(engine) = &page.engine {
+                        let script = crate::catch::page_script(true);
+                        if let Err(e) = engine.eval(&script, Box::new(|_| {})) {
+                            script_failed = Some(format!(
+                                "「{}」のページの通知を受け取れませんでした: {e}",
+                                page.url
+                            ));
+                        }
+                    }
                 }
             }
             Event::Title(title) => {
@@ -1756,8 +1848,10 @@ impl Terms {
             | Event::External(_)
             | Event::Zoom(_)
             | Event::Lock
+            | Event::Translate
             | Event::Key(_)
             | Event::Data { .. }
+            | Event::Notice { .. }
             | Event::Found { .. }
             | Event::Download(_)
             | Event::PdfSaved { .. }
@@ -1776,6 +1870,9 @@ impl Terms {
             page.artifact_at = None;
         } else if started || shown.as_ref() != known {
             self.stamp_artifact(id, cx);
+        }
+        if let Some(text) = script_failed {
+            self.fail(text, cx);
         }
         self.save_pages(cx);
         cx.notify();
@@ -1837,6 +1934,23 @@ impl Terms {
                 });
             }
             None => {}
+        }
+    }
+
+    fn round_page(&mut self, id: u64, corners: Corners<Pixels>, window: &Window) {
+        let here = window.window_handle().window_id();
+        let Some(page) = self.page_mut(id) else {
+            return;
+        };
+        if page.window != Some(here) || page.rounded.as_ref() == Some(&corners) {
+            return;
+        }
+        let Some(engine) = page.engine.clone() else {
+            return;
+        };
+        page.rounded = Some(corners);
+        if let Err(e) = engine.round(corners) {
+            page.error = Some(format!("ページの角を丸められませんでした: {e}").into());
         }
     }
 
@@ -1922,6 +2036,7 @@ impl Terms {
                     engine.load(&url).err().map(|e| (url, e))
                 });
                 page.engine = Some(engine);
+                page.rounded = None;
                 page.wanted = true;
                 page.host_gen += 1;
                 let gen = page.host_gen;
@@ -2692,6 +2807,25 @@ impl BrowserPane {
         self.leave_bar(window, cx);
         self.terms
             .update(cx, |terms, cx| terms.page_step(id, step, cx));
+    }
+
+    pub fn download_artifact(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let artifact = match crate::artifact_save::read(id, cx) {
+            Ok(artifact) => artifact,
+            Err(error) => return self.terms.update(cx, |terms, cx| terms.fail(error, cx)),
+        };
+        let pane = cx.entity().downgrade();
+        crate::artifact_save::download(artifact, window, cx, move |result, window, cx| {
+            let shown = pane.update(cx, |this, cx| match result {
+                Ok(_) => this
+                    .downloads
+                    .update(cx, |downloads, cx| downloads.show(window, cx)),
+                Err(error) => this.terms.update(cx, |terms, cx| terms.fail(error, cx)),
+            });
+            if let Err(e) = shown {
+                eprintln!("アーティファクトを保存したブラウザのペインが閉じられました: {e}");
+            }
+        });
     }
 }
 
@@ -3884,7 +4018,11 @@ pub(crate) fn page_view(id: u64, shot: Option<Arc<RenderImage>>, background: Hsl
                     let terms = term::shared(cx);
                     terms.update(cx, |terms, cx| terms.place_page(id, bounds, window, cx));
                 },
-                |_, _, _, _| {},
+                move |bounds, _, window, cx| {
+                    let corners = window.rounded_corners_of(bounds);
+                    let terms = term::shared(cx);
+                    terms.update(cx, |terms, _| terms.round_page(id, corners, window));
+                },
             )
             .size_full(),
         )
@@ -4056,7 +4194,9 @@ impl Render for BrowserPane {
                     .min_w_0()
                     .mx_1()
                     .capture_any_mouse_down(cx.listener(
-                        |this, event: &MouseDownEvent, window, cx| {
+                        move |this, event: &MouseDownEvent, window, cx| {
+                            this.terms
+                                .update(cx, |terms, cx| terms.take_keys_back(id, cx));
                             this.select_bar_on_up = event.button == MouseButton::Left
                                 && event.click_count == 1
                                 && !this.bar.read(cx).focus_handle(cx).is_focused(window);
@@ -4087,6 +4227,18 @@ impl Render for BrowserPane {
                         move |_, _, cx| cx.open_url(&url)
                     }),
             ))
+            .children(crate::artifact::id_in(&url).map(|artifact| {
+                feel::gloss(
+                    tool(
+                        "browser-artifact-download",
+                        crate::artifact_save::ICON,
+                        crate::artifact_save::LABEL,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.download_artifact(&artifact, window, cx)
+                    })),
+                )
+            }))
             .children(crate::downloads_ui::toolbar_button(&self.downloads, cx))
             .children(has_task.then(|| {
                 feel::gloss(

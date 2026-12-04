@@ -20,6 +20,7 @@ use crate::shadow::{Elevate, Elevation};
 use malakt_ai::provider::{Compat, Shape};
 
 mod bots;
+mod catch;
 mod choice;
 mod routines;
 mod rules;
@@ -48,10 +49,11 @@ pub enum AiGroup {
     Routines,
     Schedules,
     Github,
+    Catch,
 }
 
 impl AiGroup {
-    pub const ALL: [AiGroup; 7] = [
+    pub const ALL: [AiGroup; 8] = [
         AiGroup::Bots,
         AiGroup::Model,
         AiGroup::Behavior,
@@ -59,6 +61,7 @@ impl AiGroup {
         AiGroup::Routines,
         AiGroup::Schedules,
         AiGroup::Github,
+        AiGroup::Catch,
     ];
 
     pub fn label(self) -> &'static str {
@@ -70,6 +73,7 @@ impl AiGroup {
             AiGroup::Routines => "ルーティン",
             AiGroup::Schedules => "定時タスク",
             AiGroup::Github => "GitHub",
+            AiGroup::Catch => "外部通知",
         }
     }
 }
@@ -98,10 +102,14 @@ pub enum AiRow {
     Watch,
     WatchMinutes,
     WatchInstruction,
+    CatchOs,
+    CatchBrowser,
+    CatchRules,
+    CatchRecent,
 }
 
 impl AiRow {
-    pub const ALL: [AiRow; 22] = [
+    pub const ALL: [AiRow; 26] = [
         AiRow::Bots,
         AiRow::Service,
         AiRow::Custom,
@@ -124,6 +132,10 @@ impl AiRow {
         AiRow::Watch,
         AiRow::WatchMinutes,
         AiRow::WatchInstruction,
+        AiRow::CatchOs,
+        AiRow::CatchBrowser,
+        AiRow::CatchRules,
+        AiRow::CatchRecent,
     ];
 
     pub fn group(self) -> AiGroup {
@@ -148,6 +160,9 @@ impl AiRow {
             AiRow::Schedules => AiGroup::Schedules,
             AiRow::Account | AiRow::Watch | AiRow::WatchMinutes | AiRow::WatchInstruction => {
                 AiGroup::Github
+            }
+            AiRow::CatchOs | AiRow::CatchBrowser | AiRow::CatchRules | AiRow::CatchRecent => {
+                AiGroup::Catch
             }
         }
     }
@@ -176,6 +191,10 @@ impl AiRow {
             AiRow::Watch => "定期チェック",
             AiRow::WatchMinutes => "間隔",
             AiRow::WatchInstruction => "AI への指示",
+            AiRow::CatchOs => "OS の通知",
+            AiRow::CatchBrowser => "アプリ内ブラウザ",
+            AiRow::CatchRules => "ルール",
+            AiRow::CatchRecent => "最近の通知",
         }
     }
 
@@ -202,6 +221,9 @@ impl AiRow {
             AiRow::Watch => {
                 "タスクの issue・プルリクエストに進展があれば、AI がタスクにコメントする"
             }
+            AiRow::CatchOs => "ほかのアプリの通知を受け取る",
+            AiRow::CatchBrowser => "アプリ内ブラウザのページの通知を受け取る",
+            AiRow::CatchRules => "上から順に見て、最初に合ったルールの指示でメイン bot が動く",
             _ => return None,
         })
     }
@@ -231,6 +253,9 @@ impl AiRow {
             AiRow::Schedules => {
                 "定時 定期 毎週 毎日 毎月 報告 繰り返し スケジュール ワークスペース"
             }
+            AiRow::CatchOs | AiRow::CatchBrowser | AiRow::CatchRules | AiRow::CatchRecent => {
+                "AI bot メイン 外部通知 通知 受信 チャット 正規表現 ルール フィルター タスク化"
+            }
             _ => "AI",
         }
     }
@@ -247,6 +272,8 @@ impl AiRow {
                 | AiRow::Routines
                 | AiRow::Schedules
                 | AiRow::WatchInstruction
+                | AiRow::CatchRules
+                | AiRow::CatchRecent
         )
     }
 
@@ -262,6 +289,8 @@ impl AiRow {
             AiRow::ChatGpt => session.provider == Provider::OpenAi,
             AiRow::Key => !session.on_chatgpt_plan(),
             AiRow::WatchMinutes | AiRow::WatchInstruction => session.watch.enabled,
+            AiRow::CatchOs => crate::catch::shared(cx).read(cx).supported,
+            AiRow::CatchRecent => !crate::catch::shared(cx).read(cx).recent.is_empty(),
             _ => true,
         }
     }
@@ -294,12 +323,16 @@ pub struct AiSettings {
     routine_name: Entity<InputState>,
     routine_prompt: Entity<TextareaState>,
     routines_error: Option<SharedString>,
+    catch_open: Option<String>,
+    catch_inputs: catch::CatchInputs,
+    catch_error: Option<SharedString>,
     pub schedules_scope: Option<String>,
     schedule_open: Option<String>,
     schedule_title: Entity<InputState>,
     schedule_ai: Entity<TextareaState>,
     schedule_inputs: schedules::TemplateInputs,
     schedules_error: Option<SharedString>,
+    schedule_attaching: usize,
     pub model_open: bool,
     pub service_picker: Entity<AiPicker>,
     custom_name: Entity<InputState>,
@@ -314,6 +347,7 @@ impl AiSettings {
         self.save_open_bot(cx);
         self.save_open_rule(cx);
         self.save_open_routine(cx);
+        self.save_open_catch(cx);
         self.save_open_schedule(cx);
     }
 
@@ -372,7 +406,10 @@ impl AiSettings {
         });
         let schedule_inputs = schedules::TemplateInputs::new(window, cx);
         crate::term::shared(cx).update(cx, |terms, cx| terms.load_profiles(cx));
+        let catch_inputs = catch::CatchInputs::new(window, cx);
         let mut subscriptions = schedule_inputs.subscribe(window, cx);
+        subscriptions.extend(catch_inputs.subscribe(window, cx));
+        subscriptions.push(cx.observe(&crate::catch::shared(cx), |_, _, cx| cx.notify()));
         subscriptions.extend([
             cx.subscribe_in(
                 &routine_name,
@@ -554,12 +591,16 @@ impl AiSettings {
             routine_name,
             routine_prompt,
             routines_error: None,
+            catch_open: None,
+            catch_inputs,
+            catch_error: None,
             schedules_scope: None,
             schedule_open: None,
             schedule_title,
             schedule_ai,
             schedule_inputs,
             schedules_error: None,
+            schedule_attaching: 0,
             model_open: false,
             service_picker,
             custom_name,
@@ -643,6 +684,8 @@ impl AiSettings {
             self.cancel_rule(window, cx);
         } else if self.routine_open.is_some() {
             self.cancel_routine(window, cx);
+        } else if self.catch_open.is_some() {
+            self.cancel_catch(window, cx);
         } else if self.schedule_open.is_some() {
             self.cancel_schedule(window, cx);
         } else if self.key_editing {
@@ -669,7 +712,7 @@ impl AiSettings {
             self.model_input.update(cx, |s, cx| s.focus(window, cx));
             self.session.update(cx, |s, cx| {
                 let local = s.provider == Provider::Local && !s.local_searching;
-                if local || (s.listed.is_empty() && matches!(s.key, KeyState::Present { .. })) {
+                if local || (!s.listed_fresh && matches!(s.key, KeyState::Present { .. })) {
                     s.fetch_models(cx);
                 }
             });
@@ -1278,6 +1321,10 @@ impl AiSettings {
             AiRow::Rules => self.rules_editor(true, cx),
             AiRow::Routines => self.routines_editor(true, cx),
             AiRow::Schedules => self.schedules_editor(true, cx),
+            AiRow::CatchOs => self.catch_os(cx),
+            AiRow::CatchBrowser => self.catch_browser(cx),
+            AiRow::CatchRules => self.catch_editor(cx),
+            AiRow::CatchRecent => self.catch_recent(cx),
             AiRow::Arrange => crate::render::on_off(
                 session.arrange,
                 Switch::new("ai-arrange")

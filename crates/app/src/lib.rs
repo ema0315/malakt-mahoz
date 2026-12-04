@@ -9,6 +9,7 @@ mod app_look_view;
 pub mod artifact;
 mod artifact_chip;
 pub mod artifact_list;
+pub mod artifact_save;
 pub mod autoscroll;
 pub mod autostart;
 mod backdrop;
@@ -19,6 +20,7 @@ pub mod browser_popup;
 pub mod caldav;
 mod caldav_settings;
 mod caret;
+pub mod catch;
 mod cell_menu;
 pub mod chat_spot;
 pub mod chats_pane;
@@ -102,7 +104,8 @@ pub use ai::AiConfig;
 pub use ai_view::{AiPane, PaneMode};
 pub use db::{Db, Shared};
 pub use state::{
-    anchor_at, Assets, CommentMode, Compose, MainView, Modal, Nav, NOTICE_FADE, NOTICE_LIFE,
+    anchor_at, Assets, CommentMode, Compose, Incoming, MainView, Modal, Nav, NOTICE_FADE,
+    NOTICE_LIFE,
 };
 
 actions!(
@@ -228,6 +231,8 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     db::init(store, cx);
     app_look::init(cx);
     db::watch_keys(cx);
+    cx.intercept_keystrokes(|event, window, cx| unlock_on_key(&event.keystroke, window, cx))
+        .detach();
     autoscroll::init(cx);
     plugins::init(cx);
     passkey::init(cx);
@@ -245,6 +250,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     ipc::watch_windows(cx);
     reminders::init(cx);
     caldav::init(cx);
+    catch::init(cx);
     update::init(cx);
     mcp_http::init(cx);
     autostart::init(cx);
@@ -360,17 +366,38 @@ fn open_behind(state: session::WindowState, cx: &mut App) -> Result<()> {
     open_window_behind(state, cx).map(|_| ())
 }
 
-pub fn front_main_and_unlock(window: AnyWindowHandle, view: Entity<MainView>, cx: &mut App) {
-    session::when_main_front(
-        move |cx| {
-            if let Err(error) = window.update(cx, |_, window, cx| {
-                view.update(cx, |view, cx| view.request_unlock(window, cx))
-            }) {
-                eprintln!("ロックを解除する画面を出せませんでした: {error}");
-            }
-        },
-        cx,
-    );
+pub fn front_main(cx: &mut App) {
+    session::when_main_front(|_| {}, cx);
+}
+
+pub fn key_asks_to_unlock(keystroke: &Keystroke, window_active: bool) -> bool {
+    window_active
+        && !matches!(
+            keystroke.key.as_str(),
+            "shift" | "control" | "alt" | "platform" | "function"
+        )
+}
+
+pub fn unlock_on_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) {
+    let db = db::shared(cx);
+    if db.read(cx).unlocked || db.read(cx).verifying {
+        return;
+    }
+    let locks = window
+        .bindings_for_action(&LockNow)
+        .iter()
+        .any(|binding| binding.match_keystrokes(std::slice::from_ref(keystroke)) == Some(false));
+    if locks || !key_asks_to_unlock(keystroke, window.is_window_active()) {
+        return;
+    }
+    let Some(view) = window
+        .root::<gpui_kit::base::Root>()
+        .flatten()
+        .and_then(|root| root.read(cx).view().clone().downcast::<MainView>().ok())
+    else {
+        return;
+    };
+    view.update(cx, |view, cx| view.request_unlock(window, cx));
 }
 
 pub fn open_main_window(cx: &mut App) -> Result<(AnyWindowHandle, Entity<MainView>)> {
@@ -763,18 +790,42 @@ pub(crate) fn recent_task_window(cx: &App) -> Option<AnyWindowHandle> {
 
 const SHOW_SHELL_PANE: &str = "ai.show_shell_pane";
 
-pub(crate) fn show_shell_pane(pane: ipc::ViewRef, cx: &mut App) {
+pub(crate) fn show_shell_pane_from(
+    pane: ipc::ViewRef,
+    asking: (EntityId, Option<Entity<MainView>>),
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let held = (pane.proc == ipc::here(cx))
+        .then(|| window.root::<gpui_kit::base::Root>().flatten())
+        .flatten()
+        .and_then(|root| {
+            shell_pane_spot(root.read(cx).view().clone(), pane.entity, Some(&asking), cx)
+        });
+    if let Some(spot) = held {
+        bring_shell_pane(spot, cx);
+        window.activate_window();
+        return true;
+    }
+    show_shell_pane(pane, cx)
+}
+
+pub(crate) fn show_shell_pane(pane: ipc::ViewRef, cx: &mut App) -> bool {
     if pane.proc == ipc::here(cx) {
-        if let Some(handle) = shell_pane_window(pane.entity, cx) {
-            let _ = handle.update(cx, |_, window, _| window.activate_window());
-        }
-        return;
+        let Some((handle, spot)) = shell_pane_window(pane.entity, cx) else {
+            return false;
+        };
+        bring_shell_pane(spot, cx);
+        let _ = handle.update(cx, |_, window, _| window.activate_window());
+        return true;
     }
     ipc::allow_foreground();
     let body = serde_json::json!({ "entity": pane.entity });
-    if !ipc::send_note(Some(pane.proc), SHOW_SHELL_PANE, body, cx) {
+    let asked = ipc::send_note(Some(pane.proc), SHOW_SHELL_PANE, body, cx);
+    if !asked {
         eprintln!("ブラウザとターミナルのペインがあるウィンドウに、手前に出るよう頼めませんでした");
     }
+    asked
 }
 
 fn serve_shell_panes(cx: &mut App) {
@@ -789,39 +840,68 @@ fn serve_shell_panes(cx: &mut App) {
                 proc: ipc::here(cx),
                 entity,
             };
-            show_shell_pane(pane, cx);
+            let _ = show_shell_pane(pane, cx);
         },
         cx,
     );
 }
 
-fn shell_pane_window(entity: u64, cx: &mut App) -> Option<AnyWindowHandle> {
-    cx.windows().into_iter().find(|handle| {
+type ShellPaneSpot = (Entity<MainView>, Option<malakt_core::panes::PaneId>);
+
+fn bring_shell_pane((host, id): ShellPaneSpot, cx: &mut App) {
+    host.update(cx, |host, cx| {
+        let id = id.or_else(|| {
+            let panes = host.layout.panes();
+            panes.into_iter().find(|id| !host.children.contains_key(id))
+        });
+        if let Some(id) = id {
+            host.focus_pane(id, cx);
+        }
+    });
+}
+
+fn shell_pane_window(entity: u64, cx: &mut App) -> Option<(AnyWindowHandle, ShellPaneSpot)> {
+    cx.windows().into_iter().find_map(|handle| {
         handle
             .update(cx, |root, _, cx| {
-                let Ok(root) = root.downcast::<gpui_kit::base::Root>() else {
-                    return false;
-                };
-                let Ok(main) = root.read(cx).view().clone().downcast::<MainView>() else {
-                    return false;
-                };
-                let host = match main.read(cx).hosted.clone() {
-                    Some(chat) => match chat.read(cx).panes.clone() {
-                        Some(panes) => panes,
-                        None => return false,
-                    },
-                    None => main,
-                };
-                let holds = |view: &MainView| {
-                    view.bot_pane
-                        .as_ref()
-                        .is_some_and(|pane| pane.entity_id().as_u64() == entity)
-                };
-                let host = host.read(cx);
-                holds(host) || host.children.values().any(|child| holds(child.read(cx)))
+                let root = root.downcast::<gpui_kit::base::Root>().ok()?;
+                shell_pane_spot(root.read(cx).view().clone(), entity, None, cx)
             })
-            .unwrap_or(false)
+            .ok()
+            .flatten()
+            .map(|spot| (handle, spot))
     })
+}
+
+fn shell_pane_spot(
+    view: AnyView,
+    entity: u64,
+    asking: Option<&(EntityId, Option<Entity<MainView>>)>,
+    cx: &App,
+) -> Option<ShellPaneSpot> {
+    let main = view.downcast::<MainView>().ok()?;
+    let host = match main.read(cx).hosted.clone() {
+        Some(chat) => match asking {
+            Some((id, panes)) if *id == chat.entity_id() => panes.clone(),
+            _ => chat.read(cx).panes.clone(),
+        }?,
+        None => main,
+    };
+    let holds = |view: &MainView| {
+        view.bot_pane
+            .as_ref()
+            .is_some_and(|pane| pane.entity_id().as_u64() == entity)
+    };
+    let view = host.read(cx);
+    if holds(view) {
+        return Some((host, None));
+    }
+    let id = view
+        .children
+        .iter()
+        .find(|(_, child)| holds(child.read(cx)))
+        .map(|(id, _)| *id)?;
+    Some((host, Some(id)))
 }
 
 pub(crate) fn pane_host_in(handle: AnyWindowHandle, cx: &mut App) -> Option<Entity<MainView>> {

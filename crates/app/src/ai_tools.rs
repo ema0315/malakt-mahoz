@@ -26,6 +26,7 @@ pub fn is_app_tool(name: &str) -> bool {
     is_view_tool(name)
         || is_session_tool(name)
         || name == crate::browser::READ_TOOL
+        || name == crate::term::bot::TOOL
         || name == crate::plugins::RUN_TOOL
 }
 
@@ -131,6 +132,7 @@ pub fn needs_confirmation(name: &str, args: &Value) -> bool {
     match name {
         "export_data" => export_path(args).is_ok_and(|p| p.exists()),
         "set_ai_settings" => args.get("auto_run").and_then(Value::as_bool) == Some(true),
+        crate::term::bot::TOOL => crate::term::bot::needs_confirmation(args),
         _ => false,
     }
 }
@@ -184,6 +186,7 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
             _ => "ブラウザを操作".into(),
         },
         "read_browser" => "ブラウザのページを読む".into(),
+        crate::term::bot::TOOL => crate::term::bot::summary(args),
         "lock" => "ロックを操作".into(),
         "set_app_options" => "アプリの設定を変更".into(),
         "update_now" => "アップデートして再起動".into(),
@@ -1812,7 +1815,16 @@ impl Session {
             }
             other => return Err(format!("{other} というツールはありません")),
         }
-        Ok(self.settings_json().to_string())
+        let mut settings = self.settings_json();
+        let catcher = crate::catch::shared(cx).read(cx);
+        settings["catch_os"] = json!(catcher.os);
+        settings["catch_browser"] = json!(catcher.browser);
+        settings["catch_os_state"] = json!(catcher
+            .state
+            .label()
+            .or((catcher.state == crate::catch::State::Unsupported)
+                .then_some("この OS では受け取れない")));
+        Ok(settings.to_string())
     }
 
     fn settings_json(&self) -> Value {
@@ -1870,6 +1882,8 @@ impl Session {
         let browser_links = bool_arg(args, "browser_links")?;
         let slack_browser = bool_arg(args, "slack_browser")?;
         let auto_run = bool_arg(args, "auto_run")?;
+        let catch_os = bool_arg(args, "catch_os")?;
+        let catch_browser = bool_arg(args, "catch_browser")?;
         let mut watch = self.watch.clone();
         if let Some(on) = bool_arg(args, "watch_enabled")? {
             watch.enabled = on;
@@ -1920,6 +1934,19 @@ impl Session {
         }
         if let Some(on) = auto_run {
             self.set_auto_run(on, cx);
+        }
+        let catcher = crate::catch::shared(cx);
+        for cmd in [
+            catch_os.map(|on| crate::catch::Cmd::SetOs { on }),
+            catch_browser.map(|on| crate::catch::Cmd::SetBrowser { on }),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            catcher.update(cx, |c, cx| c.act(cmd, cx));
+        }
+        if let Some(error) = catcher.read(cx).error.clone() {
+            return Err(error.to_string());
         }
         match self.error.take() {
             Some(error) => Err(error.to_string()),

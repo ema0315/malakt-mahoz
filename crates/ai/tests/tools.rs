@@ -800,3 +800,72 @@ fn a_folder_starting_with_the_home_mark_is_under_the_home_folder() {
         std::path::PathBuf::from("/f4ka8rnu")
     );
 }
+
+#[test]
+fn notification_rules_are_made_changed_listed_and_deleted() {
+    let mut store = Store::open_in_memory().unwrap();
+    let made = run(
+        &mut store,
+        "create_catch_rule",
+        json!({"name": "q7xk2mvp", "app": "^r4tn$", "text": "w8dz", "skip": "x5gt", "instruction": "吾輩は猫である"}),
+    );
+    assert_eq!(made["name"], "q7xk2mvp");
+    assert_eq!(made["app"], "^r4tn$");
+    assert_eq!(made["text"], "w8dz");
+    assert_eq!(made["skip"], "x5gt");
+    assert_eq!(made["instruction"], "吾輩は猫である");
+    assert_eq!(made["enabled"], true);
+    let id = made["id"].as_str().unwrap().to_owned();
+
+    let changed = run(
+        &mut store,
+        "update_catch_rule",
+        json!({"id": id, "enabled": false, "text": "c6ni"}),
+    );
+    assert_eq!(changed["enabled"], false);
+    assert_eq!(changed["text"], "c6ni");
+    assert_eq!(changed["app"], "^r4tn$");
+    assert_eq!(
+        run(&mut store, "list_catch_rules", json!({})),
+        json!([changed])
+    );
+
+    let wrong = execute(
+        &mut store,
+        None,
+        "create_catch_rule",
+        &json!({"name": "g7hu", "text": "("}),
+    )
+    .unwrap_err();
+    assert!(
+        wrong.contains("一致の正規表現「(」が正しくありません"),
+        "{wrong}"
+    );
+    assert_eq!(store.catch_rules().unwrap().len(), 1);
+
+    assert_eq!(
+        run(&mut store, "delete_catch_rule", json!({"id": id})),
+        json!({"deleted": id})
+    );
+    assert!(store.catch_rules().unwrap().is_empty());
+}
+
+#[test]
+fn notification_rule_calls_are_summarized() {
+    assert_eq!(
+        summary("create_catch_rule", &json!({"name": "q7xk2mvp"})),
+        "外部通知のルールを追加: q7xk2mvp"
+    );
+    assert_eq!(
+        summary("list_catch_rules", &json!({})),
+        "外部通知のルールを取得"
+    );
+    assert_eq!(
+        summary("update_catch_rule", &json!({})),
+        "外部通知のルールを変更"
+    );
+    assert_eq!(
+        summary("delete_catch_rule", &json!({})),
+        "外部通知のルールを削除"
+    );
+}

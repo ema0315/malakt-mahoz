@@ -3,6 +3,7 @@ pub mod drop;
 pub mod env_path;
 pub mod keys;
 pub mod links;
+pub mod place;
 pub mod profile;
 mod replica;
 mod settle;
@@ -194,9 +195,13 @@ impl Options {
         let cwd = profile::start_dir(cwd.as_deref());
         Self {
             program: profile.program.clone(),
-            args: profile.command_args(cwd.is_some()),
+            args: profile
+                .command_args(cwd.is_some())
+                .into_iter()
+                .chain(place::prompt_args(profile))
+                .collect(),
             cwd,
-            env: Vec::new(),
+            env: place::prompt_env(profile, |name| std::env::var(name).ok()),
             cols: 80,
             rows: 24,
         }
@@ -226,6 +231,8 @@ struct Shared {
     remote: Option<Box<dyn Fn(Out) + Send + Sync>>,
     taps: Arc<settle::Taps>,
     size: Mutex<WindowSize>,
+    pid: Option<u32>,
+    place: Arc<Mutex<Option<String>>>,
     exited: AtomicBool,
     typed: AtomicBool,
     on_event: Box<dyn Fn(Event) + Send + Sync>,
@@ -313,6 +320,147 @@ pub struct Terminal {
     parser: Option<Mutex<alacritty_terminal::vte::ansi::Processor>>,
 }
 
+#[cfg(target_os = "linux")]
+fn dir_of(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn dir_of(pid: u32) -> Option<PathBuf> {
+    let out = std::process::Command::new("lsof")
+        .args(["-a", "-d", "cwd", "-Fn", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix('n'))
+        .map(PathBuf::from)
+}
+
+#[cfg(all(windows, target_pointer_width = "64"))]
+fn dir_of(pid: u32) -> Option<PathBuf> {
+    win_dir::of(pid)
+}
+
+#[cfg(not(any(unix, all(windows, target_pointer_width = "64"))))]
+fn dir_of(_pid: u32) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(all(windows, target_pointer_width = "64"))]
+mod win_dir {
+    use std::ffi::c_void;
+    use std::mem::{size_of, MaybeUninit};
+    use std::path::PathBuf;
+
+    const QUERY: u32 = 0x0400;
+    const VM_READ: u32 = 0x0010;
+    const PARAMETERS: usize = 0x20;
+    const DIR_LEN: usize = 0x38;
+    const DIR_TEXT: usize = 0x40;
+
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQueryInformationProcess(
+            process: *mut c_void,
+            class: u32,
+            info: *mut c_void,
+            len: u32,
+            got: *mut u32,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+        fn ReadProcessMemory(
+            process: *mut c_void,
+            base: *const c_void,
+            buffer: *mut c_void,
+            size: usize,
+            read: *mut usize,
+        ) -> i32;
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Basic {
+        exit: isize,
+        peb: usize,
+        affinity: usize,
+        priority: isize,
+        pid: usize,
+        parent: usize,
+    }
+
+    unsafe fn peek<T: Copy>(process: *mut c_void, at: usize) -> Option<T> {
+        let mut value = MaybeUninit::<T>::uninit();
+        let mut read = 0usize;
+        let ok = unsafe {
+            ReadProcessMemory(
+                process,
+                at as *const c_void,
+                value.as_mut_ptr().cast(),
+                size_of::<T>(),
+                &mut read,
+            )
+        };
+        (ok != 0 && read == size_of::<T>()).then(|| unsafe { value.assume_init() })
+    }
+
+    unsafe fn read(process: *mut c_void) -> Option<PathBuf> {
+        let mut basic = MaybeUninit::<Basic>::zeroed();
+        let mut got = 0u32;
+        let status = unsafe {
+            NtQueryInformationProcess(
+                process,
+                0,
+                basic.as_mut_ptr().cast(),
+                size_of::<Basic>() as u32,
+                &mut got,
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        let peb = unsafe { basic.assume_init() }.peb;
+        let parameters: usize = unsafe { peek(process, peb + PARAMETERS) }?;
+        let len: u16 = unsafe { peek(process, parameters + DIR_LEN) }?;
+        let text: usize = unsafe { peek(process, parameters + DIR_TEXT) }?;
+        let mut units = vec![0u16; usize::from(len) / 2];
+        let mut read = 0usize;
+        let ok = unsafe {
+            ReadProcessMemory(
+                process,
+                text as *const c_void,
+                units.as_mut_ptr().cast(),
+                units.len() * 2,
+                &mut read,
+            )
+        };
+        if ok == 0 || read != units.len() * 2 {
+            return None;
+        }
+        let path = String::from_utf16_lossy(&units);
+        let trimmed = path.trim_end_matches('\\');
+        let root = trimmed.ends_with(':');
+        Some(PathBuf::from(if root { path.as_str() } else { trimmed }))
+    }
+
+    pub fn of(pid: u32) -> Option<PathBuf> {
+        unsafe {
+            let process = OpenProcess(QUERY | VM_READ, 0, pid);
+            if process.is_null() {
+                return None;
+            }
+            let dir = read(process);
+            CloseHandle(process);
+            dir
+        }
+    }
+}
+
 fn window_size(cols: usize, rows: usize, cell: (u16, u16)) -> WindowSize {
     WindowSize {
         num_lines: rows as u16,
@@ -353,9 +501,28 @@ impl Terminal {
             size,
             0,
         )?;
+        #[cfg(unix)]
+        let pid = Some(pty.child().id());
+        #[cfg(windows)]
+        let pid = pty.child_watcher().pid().map(|pid| pid.get());
+        #[cfg(not(any(unix, windows)))]
+        let pid = None;
         let taps = Arc::new(settle::Taps::default());
+        let place = Arc::new(Mutex::new(None));
+        taps.add(u64::MAX, {
+            let (place, seen) = (place.clone(), Mutex::new(place::Reported::default()));
+            Box::new(move |feed| {
+                if let Feed::Bytes(bytes) = feed {
+                    if let Some(dir) = seen.lock().unwrap().feed(bytes) {
+                        *place.lock().unwrap() = Some(dir);
+                    }
+                }
+            })
+        });
         let shared = Arc::new(Shared {
             sender: Mutex::new(None),
+            pid,
+            place,
             remote: None,
             taps: taps.clone(),
             size: Mutex::new(size),
@@ -396,6 +563,8 @@ impl Terminal {
         let (cols, rows) = (dump.cols.max(2), dump.rows.max(1));
         let shared = Arc::new(Shared {
             sender: Mutex::new(None),
+            pid: None,
+            place: Default::default(),
             remote: Some(Box::new(out)),
             taps: Default::default(),
             size: Mutex::new(window_size(cols, rows, (8, 16))),
@@ -499,6 +668,17 @@ impl Terminal {
             }
             Out::Resize { cols, rows, cell } => self.resize(cols, rows, cell),
         }
+    }
+
+    pub fn own_dir(&self) -> Option<PathBuf> {
+        if self.exited() {
+            return None;
+        }
+        self.shared.pid.and_then(dir_of)
+    }
+
+    pub fn reported_dir(&self) -> Option<String> {
+        self.shared.place.lock().unwrap().clone()
     }
 
     pub fn exited(&self) -> bool {
@@ -849,6 +1029,39 @@ impl Terminal {
             offset,
             history: term.grid().history_size(),
         }
+    }
+
+    pub fn tail(&self, lines: usize) -> String {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let (cols, rows) = (grid.columns(), grid.screen_lines() as i32);
+        let first = -(grid.history_size() as i32);
+        let mut out: Vec<String> = Vec::new();
+        for line in (first..rows).rev() {
+            if out.len() >= lines {
+                break;
+            }
+            let row = &grid[alacritty_terminal::index::Line(line)];
+            let mut text = String::new();
+            for col in 0..cols {
+                let cell = &row[Column(col)];
+                if cell
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                {
+                    continue;
+                }
+                text.push(if cell.c == '\t' { ' ' } else { cell.c });
+                text.extend(cell.zerowidth().into_iter().flatten());
+            }
+            text.truncate(text.trim_end().len());
+            if out.is_empty() && text.is_empty() {
+                continue;
+            }
+            out.push(text);
+        }
+        out.reverse();
+        out.join("\n")
     }
 
     pub fn kill(&self) {

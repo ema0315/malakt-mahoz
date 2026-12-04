@@ -429,6 +429,17 @@ impl Store {
         Ok(out)
     }
 
+    pub fn read_only_task_ids(&self) -> Result<HashSet<Id>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT i.task_id FROM caldav_items i \
+             JOIN caldav_calendars c ON c.id = i.calendar_id WHERE c.read_only \
+             UNION SELECT t.id FROM tasks t \
+             JOIN caldav_calendars c ON c.workspace_id = t.workspace_id WHERE c.read_only",
+        )?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn sync_label_of_task(&self, task_id: &str) -> Result<Option<String>> {
         let calendar: Option<String> = self
             .conn
