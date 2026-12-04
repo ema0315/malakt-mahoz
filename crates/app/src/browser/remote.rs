@@ -317,6 +317,7 @@ pub enum Note {
     External { url: String },
     Focused,
     Data { from: String, asked: String },
+    Notice { title: String, body: String },
     Download { note: crate::downloads::Note },
 }
 
@@ -332,6 +333,7 @@ impl Note {
             Event::External(url) => Self::External { url },
             Event::Focused => Self::Focused,
             Event::Data { from, asked } => Self::Data { from, asked },
+            Event::Notice { title, body } => Self::Notice { title, body },
             Event::Download(note) => Self::Download { note },
             Event::Pointer(_)
             | Event::Snapshot { .. }
@@ -355,6 +357,7 @@ impl Note {
             Self::External { url } => Event::External(url),
             Self::Focused => Event::Focused,
             Self::Data { from, asked } => Event::Data { from, asked },
+            Self::Notice { title, body } => Event::Notice { title, body },
             Self::Download { note } => Event::Download(note),
         }
     }
@@ -549,6 +552,10 @@ mod tests {
             Event::Data {
                 from: url.clone(),
                 asked: "q7xk2mvp".into(),
+            },
+            Event::Notice {
+                title: "w8dz".into(),
+                body: "c6ni".into(),
             },
             Event::Download(crate::downloads::Note::Progress {
                 url: url.clone(),

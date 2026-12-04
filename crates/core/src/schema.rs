@@ -538,6 +538,31 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     WITH RECURSIVE slots(slot) AS (SELECT -1 UNION ALL SELECT slot + 1 FROM slots WHERE slot < 63)
     INSERT INTO task_log SELECT slot, 0, NULL, NULL FROM slots;
     "#,
+    r#"
+    CREATE TABLE catch_rules (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        app TEXT NOT NULL DEFAULT '',
+        text TEXT NOT NULL DEFAULT '',
+        skip TEXT NOT NULL DEFAULT '',
+        prompt TEXT NOT NULL DEFAULT '',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        position INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE catch_jobs (
+        id TEXT PRIMARY KEY NOT NULL,
+        rule TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        source TEXT NOT NULL,
+        app TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        failed INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    ) STRICT;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

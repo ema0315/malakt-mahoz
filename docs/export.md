@@ -17,6 +17,7 @@ data/repeats.json           タスクに付けた繰り返しと AI への指示
 data/schedules.json         定時タスク（雛形と次に作る日時）
 data/schedule_files.json    定時タスクの雛形の添付（中身は files/）
 data/routines.json          bot のルーティン（bot・いつ・指示と次に実行する日時）
+data/catch_rules.json       外部通知のルール（docs/catch.md）
 data/work_logs.json         ポモドーロで測った作業の記録
 data/artifacts.json         アーティファクト（AI bot が作るページ）の題名と中身
 data/import_origins.json    ほかのツールから取り込んだタスクの元（重複を見分ける。docs/import.md）
@@ -28,4 +29,4 @@ files/<SHA-256>             添付の中身（同じ中身は 1 つだけ）
 - 読むときは、BOM・CRLF・NFD（macOS のファイル名由来の濁点が分かれた形）が混ざっていても受け入れ、正規化して取り込みます
 - 取り込みは 1 つのトランザクションで行い、途中で失敗したら何も変えません。添付の中身は、ハッシュと大きさが合うものだけを取り込みます
 - 添付や既定値がまだなかった頃の書き出しも、そのまま読めます
-- 通知と完了チケット、繰り返しの AI の待ち行列、CalDAV のアカウントと同期の控え（[docs/caldav.md](caldav.md)）は、その端末だけのものなので書き出しません
+- 通知と完了チケット、繰り返しの AI の待ち行列、外部通知の待ち行列、CalDAV のアカウントと同期の控え（[docs/caldav.md](caldav.md)）は、その端末だけのものなので書き出しません

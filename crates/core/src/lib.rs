@@ -13,6 +13,7 @@ pub mod bulk;
 pub mod cache;
 pub mod caldav;
 pub mod calendar;
+pub mod catch;
 pub mod commentlink;
 pub mod defaults;
 pub mod diff;

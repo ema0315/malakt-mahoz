@@ -20,6 +20,7 @@ pub mod browser_popup;
 pub mod caldav;
 mod caldav_settings;
 mod caret;
+pub mod catch;
 mod cell_menu;
 pub mod chat_spot;
 pub mod chats_pane;
@@ -249,6 +250,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     ipc::watch_windows(cx);
     reminders::init(cx);
     caldav::init(cx);
+    catch::init(cx);
     update::init(cx);
     mcp_http::init(cx);
     autostart::init(cx);

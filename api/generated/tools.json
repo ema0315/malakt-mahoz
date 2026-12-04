@@ -2856,6 +2856,110 @@
       "writes": true
     },
     {
+      "name": "list_catch_rules",
+      "group": "data",
+      "description": "外部通知のルールの一覧を、上から見る順で返す。外部通知は、ほかのアプリの OS の通知と、アプリ内ブラウザのページの通知を受け取り、最初に合ったルールの指示でメインの bot が動く設定。受け取るかどうかは set_ai_settings の catch_os と catch_browser。",
+      "input_schema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_catch_rule",
+      "group": "data",
+      "description": "外部通知のルールを、一覧の最後に追加する。app・text・skip は正規表現で、大文字と小文字を区別しない。空なら app と text はすべてに合い、skip は何も除かない。text と skip は通知の題名と本文に当てる。instruction を空にすると、通知の中身からやることをタスクにする。メインの bot は、通知から動くときコマンドの実行と削除はできない。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "名前。100 文字まで"
+          },
+          "app": {
+            "type": "string",
+            "description": "通知元のアプリの名前か、ページのホストに当てる正規表現"
+          },
+          "text": {
+            "type": "string",
+            "description": "合う通知だけを通す正規表現"
+          },
+          "skip": {
+            "type": "string",
+            "description": "合う通知を除く正規表現"
+          },
+          "instruction": {
+            "type": "string",
+            "description": "メインの bot に頼むこと。4000 文字まで"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "false で止めておく。標準は true"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "update_catch_rule",
+      "group": "data",
+      "description": "外部通知のルールを変える。渡した項目だけが変わる。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "app": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "skip": {
+            "type": "string"
+          },
+          "instruction": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
+      "name": "delete_catch_rule",
+      "group": "data",
+      "description": "外部通知のルールを削除する。止めるだけなら update_catch_rule で enabled を false にする。",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "writes": true
+    },
+    {
       "name": "get_done_notices",
       "group": "data",
       "description": "ほかの人が完了チケットで完了を報告したときに、通知を作るかの設定を返す。",
@@ -4258,6 +4362,14 @@
           "auto_run": {
             "type": "boolean",
             "description": "コマンドの実行と削除を確認なしで行う"
+          },
+          "catch_os": {
+            "type": "boolean",
+            "description": "外部通知で、ほかのアプリの OS の通知を受け取る。macOS では受け取れない"
+          },
+          "catch_browser": {
+            "type": "boolean",
+            "description": "外部通知で、アプリ内ブラウザのページの通知を受け取る"
           }
         },
         "required": [],
