@@ -234,7 +234,7 @@ pub fn mcp_call(
             malakt_plugins::EXPORT_TOOL,
             &input,
             |tool, args| {
-                allowed(tool, &permissions)?;
+                allowed_call(tool, args, &permissions)?;
                 let write = tools::writes(tool);
                 if write {
                     store.undo_mark().map_err(|e| e.to_string())?;
@@ -278,6 +278,16 @@ fn save_approved(
         SETTING_APPROVED,
         (!approved.is_empty()).then_some(text.as_str()),
     )
+}
+
+fn allowed_call(tool: &str, args: &Value, permissions: &[Permission]) -> Result<(), String> {
+    allowed(tool, permissions)?;
+    if tools::reads_image_file(tool, args) {
+        return Err(format!(
+            "{tool} で画像ファイルを読むことは、プラグインからはできません"
+        ));
+    }
+    Ok(())
 }
 
 pub fn allowed(tool: &str, permissions: &[Permission]) -> Result<(), String> {
@@ -719,7 +729,7 @@ impl MainView {
         if !self.unlocked(cx) {
             return Err("アプリがロックされています".into());
         }
-        allowed(tool, permissions)?;
+        allowed_call(tool, args, permissions)?;
         let actor = Actor::plugin(plugin);
         self.db.update(cx, |db, cx| {
             let author = db
@@ -1424,8 +1434,8 @@ mod tests {
     use malakt_plugins::Permission;
 
     use super::{
-        allowed, read_settings, save_approved, save_dirs, Approval, Settings, SETTING_APPROVED,
-        SETTING_DEFAULT, SETTING_DIRS,
+        allowed, allowed_call, read_settings, save_approved, save_dirs, Approval, Settings,
+        SETTING_APPROVED, SETTING_DEFAULT, SETTING_DIRS,
     };
 
     #[test]
@@ -1455,6 +1465,19 @@ mod tests {
         assert!(allowed("set_panels", &both)
             .unwrap_err()
             .contains("ありません"));
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("q7xk2mvp.svg");
+        std::fs::write(&image, "<svg/>").unwrap();
+        let bot =
+            |background: String| serde_json::json!({"id": "k3wz7pqd", "background": background});
+        assert!(allowed_call("update_ai_bot", &bot("tint".into()), &both).is_ok());
+        assert!(allowed_call(
+            "update_ai_bot",
+            &bot(format!("image:{}", image.display())),
+            &both
+        )
+        .unwrap_err()
+        .contains("プラグインからはできません"));
     }
 
     #[test]

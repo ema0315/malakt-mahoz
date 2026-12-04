@@ -498,6 +498,24 @@ fn bot_patch(args: &Value) -> BotPatch {
     }
 }
 
+pub fn reads_image_file(name: &str, args: &Value) -> bool {
+    name == "update_ai_bot"
+        && optional(args, "background").is_some_and(|b| background_image_file(b).is_some())
+}
+
+fn background_image_file(background: &str) -> Option<PathBuf> {
+    let text = background.trim();
+    if malakt_core::bots::Backdrop::parse(text).is_some() {
+        return None;
+    }
+    let path = text
+        .strip_prefix("image:")
+        .map_or(text, str::trim)
+        .trim_matches(['"', '\'']);
+    let path = expand_dir(path);
+    (path.is_absolute() && path.is_file()).then_some(path)
+}
+
 fn rule_patch(args: &Value) -> Result<RulePatch, String> {
     let apply = match optional(args, "apply") {
         None => None,
@@ -2850,7 +2868,15 @@ pub fn execute(
                 }
                 Some(other) => return Err(format!("main が正しくありません: {other}")),
             };
-            let bot = store.update_ai_bot(id, &bot_patch(args)).map_err(core)?;
+            let mut patch = bot_patch(args);
+            if let Some(Some(background)) = &patch.background {
+                if let Some(image) = background_image_file(background) {
+                    let png = crate::picture::fit_file(&image)?;
+                    let name = store.add_custom_icon(&png).map_err(core)?;
+                    patch.background = Some(Some(format!("image:{name}")));
+                }
+            }
+            let bot = store.update_ai_bot(id, &patch).map_err(core)?;
             if main {
                 store.set_main_ai_bot(id).map_err(core)?;
             }
@@ -4624,6 +4650,83 @@ mod tests {
         let prompt = system_prompt("");
         assert!(prompt.contains("タスクの入れ先"), "{prompt}");
         assert!(prompt.contains("11時なら 23:00"), "{prompt}");
+    }
+
+    #[test]
+    fn an_image_file_becomes_the_bot_background_and_its_name_can_be_reused() {
+        let mut store = Store::open_in_memory().unwrap();
+        let id = run(&mut store, "list_ai_bots", json!({}))[0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q7xk2mvp.svg");
+        std::fs::write(
+            &path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#f9c"/></svg>"##,
+        )
+        .unwrap();
+        let path = path.to_string_lossy().into_owned();
+        let set = run(
+            &mut store,
+            "update_ai_bot",
+            json!({"id": id, "background": format!("image:{path}")}),
+        );
+        let background = set["background"].as_str().unwrap().to_owned();
+        let name = background.strip_prefix("image:").unwrap();
+        assert!(malakt_core::icon::is_custom(name), "{background}");
+        assert_eq!(store.custom_icons().unwrap(), [name.to_owned()]);
+        run(
+            &mut store,
+            "update_ai_bot",
+            json!({"id": id, "background": "tint"}),
+        );
+        let bare = run(
+            &mut store,
+            "update_ai_bot",
+            json!({"id": id, "background": path}),
+        );
+        assert_eq!(bare["background"], background.as_str());
+        run(
+            &mut store,
+            "update_ai_bot",
+            json!({"id": id, "background": ""}),
+        );
+        let named = run(
+            &mut store,
+            "update_ai_bot",
+            json!({"id": id, "background": background}),
+        );
+        assert_eq!(named["background"], background.as_str());
+        assert_eq!(store.custom_icons().unwrap().len(), 1);
+
+        let missing = dir.path().join("k3wz7pqd.svg");
+        let error = execute(
+            &mut store,
+            None,
+            "update_ai_bot",
+            &json!({"id": id, "background": format!("image:{}", missing.display())}),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("が見つかりません。画像ファイルの絶対パスを書いてください"),
+            "{error}"
+        );
+        let error = execute(
+            &mut store,
+            None,
+            "update_ai_bot",
+            &json!({"id": id, "background": "q7xk2mvp"}),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("色・グラデーション・線・画像のどれかにしてください"),
+            "{error}"
+        );
+        assert_eq!(
+            store.ai_bot(&id).unwrap().background.as_deref(),
+            Some(background.as_str())
+        );
     }
 
     #[test]
