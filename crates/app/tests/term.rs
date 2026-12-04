@@ -1267,6 +1267,71 @@ macro_rules! every_shell_place {
     };
 }
 
+fn round_corners_show_what_is_around(cx: &mut TestAppContext, window: AnyWindowHandle, at: &str) {
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_window_scale(window, scale);
+        cx.run_until_parked();
+        ui(cx, window, |_, _| {});
+        let leaks = cx
+            .update_window(window, |_, window, _| window.corner_leaks())
+            .unwrap();
+        assert!(leaks.is_empty(), "{at} {scale} {leaks:?}");
+        cx.simulate_window_frame(window);
+        cx.run_until_parked();
+        let leaks = cx
+            .update_window(window, |_, window, _| window.corner_leaks())
+            .unwrap();
+        assert!(leaks.is_empty(), "{at} {scale} {leaks:?}");
+    }
+}
+
+fn a_shell_stays_inside_the_round_corners_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    use malakt_mahoz::theme::{self, Choice};
+    cx.executor().allow_parking();
+    let (window, mut on) = {
+        let (window, on) = shell_place(cx, spot);
+        on.update(|cx| theme::set_floating(true, cx).unwrap());
+        (window, on)
+    };
+    let cx = &mut on;
+    ui(cx, window, |window, cx| window.click("term-new", cx));
+    wait_text(cx, "$");
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("{spot:?} {choice:?}"));
+    }
+}
+every_shell_place!(
+    every_shell_place_keeps_the_terminal_inside_the_round_corners,
+    a_shell_stays_inside_the_round_corners_here
+);
+
+#[gpui_kit::test]
+fn a_window_with_only_a_terminal_keeps_it_inside_the_round_corners(cx: &mut TestAppContext) {
+    use malakt_mahoz::theme::{self, Choice};
+    let (window, view) = start(cx);
+    cx.update(|cx| theme::set_floating(true, cx).unwrap());
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            let id = v.layout.focus();
+            v.put_term_in_pane(id, window, cx)
+        })
+    })
+    .unwrap();
+    ui(cx, window, |window, cx| window.click("term-new", cx));
+    wait_text(cx, "$");
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("{choice:?}"));
+    }
+    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    round_corners_show_what_is_around(cx, window, "browser");
+}
+
 fn a_shell_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let (window, mut on) = shell_place(cx, spot);
     let cx = &mut on;

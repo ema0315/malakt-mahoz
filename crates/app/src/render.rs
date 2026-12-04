@@ -581,6 +581,7 @@ pub(crate) fn floating_card(fill: Hsla, edges: [Pixels; 4], cx: &App) -> Div {
         .bottom(bottom)
         .left(left)
         .rounded(FLOAT_CORNER)
+        .overflow_hidden()
         .border_1()
         .border_color(feel::rim(cx))
         .bg(fill)

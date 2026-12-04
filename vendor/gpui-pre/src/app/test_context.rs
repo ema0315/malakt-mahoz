@@ -481,6 +481,12 @@ impl TestAppContext {
         self.test_window(window_handle).simulate_resize(size);
     }
 
+    /// Simulates the display of the window changing its scale factor, keeping its size.
+    pub fn simulate_window_scale(&self, window_handle: AnyWindowHandle, scale_factor: f32) {
+        let mut window = self.test_window(window_handle);
+        window.simulate_scale_factor_change(scale_factor);
+    }
+
     /// Simulates the user moving the window to `origin` on the screen, keeping its size.
     pub fn simulate_window_move(&self, window_handle: AnyWindowHandle, origin: Point<Pixels>) {
         self.test_window(window_handle).simulate_move(origin);

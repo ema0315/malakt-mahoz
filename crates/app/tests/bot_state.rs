@@ -5271,6 +5271,52 @@ every_place!(
     a_bot_background_turns_vivid_and_moves_only_behind_its_bot
 );
 
+fn round_corners_show_what_is_around(cx: &mut TestAppContext, window: AnyWindowHandle, at: &str) {
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_window_scale(window, scale);
+        cx.run_until_parked();
+        ui(cx, window, |_, _| {});
+        let leaks = cx
+            .update_window(window, |_, window, _| window.corner_leaks())
+            .unwrap();
+        assert!(leaks.is_empty(), "{at} {scale} {leaks:?}");
+        cx.simulate_window_frame(window);
+        cx.run_until_parked();
+        let leaks = cx
+            .update_window(window, |_, window, _| window.corner_leaks())
+            .unwrap();
+        assert!(leaks.is_empty(), "{at} {scale} {leaks:?}");
+    }
+}
+
+fn a_moving_bot_background_stays_inside_the_round_corners(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::theme::{self, Choice};
+    let world = start(cx);
+    cx.update(|cx| theme::set_floating(true, cx).unwrap());
+    let (_, right) = two_places(cx, &world, spot);
+    click_here(cx, &right, "ai-empty-face");
+    click_here(cx, &right, "ai-bot-backdrop-vivid");
+    for effect in [0usize, 1, 2] {
+        click_here(cx, &right, ("ai-bot-backdrop-effect", effect));
+        assert!(found_here(cx, &right, "ai-backdrop-effect"), "{spot:?}");
+        let mut on = right.cx(cx);
+        for choice in [Choice::Light, Choice::Dark] {
+            ui(&mut on, right.window, |window, cx| {
+                theme::set(choice, window, cx).unwrap()
+            });
+            round_corners_show_what_is_around(
+                &mut on,
+                right.window,
+                &format!("{spot:?} {effect} {choice:?}"),
+            );
+        }
+    }
+}
+every_place!(
+    every_place_keeps_a_moving_background_inside_the_round_corners,
+    a_moving_bot_background_stays_inside_the_round_corners
+);
+
 fn press_here(cx: &mut TestAppContext, here: &Here, key: &str) {
     let mut on = here.cx(cx);
     ui(&mut on, here.window, |window, cx| window.press(key, cx));

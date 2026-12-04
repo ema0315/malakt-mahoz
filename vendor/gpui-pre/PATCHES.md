@@ -1,6 +1,6 @@
 # gpui-pre（直したもの）
 
-crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 9 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 10 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -63,8 +63,8 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 9 か所だけを
 ## 版を上げるとき
 
 1. 新しい版の `gpui-pre` をこのフォルダーに写し直す（`examples`、`tests`、`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。`resources` は必ず入れる（Windows のビルドが `resources/windows/gpui.rc` を読む。`crates/app/tests/vendor.rs` が確かめる）。`Cargo.toml` の `[[example]]` と `[[test]]` の表は消す。
-2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
-3. 直した差分で、8 つの `.patch` を作り直す。
+2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+3. 直した差分で、10 個の `.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。
 
 角丸で中身を隠す要素の中で、OS のビューを置く所の角の丸みを読めるようにし、テストで角丸の外にはみ出した面を見つけられるようにしました（`corner-shapes.patch`。`rounded-clip.patch` のあとに当てる）。
@@ -72,3 +72,12 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 9 か所だけを
 - アプリ内ブラウザのページは OS のビュー（WebView2・WKWebView・WebKitGTK）で、gpui の面ではないので、`rounded-clip.patch` の切り抜きがかかりません。ターミナルのウィンドウやペインの角丸のカードの角に、ページが四角くはみ出していました。
 - `Window::rounded_corners_of(bounds)` が、描いている途中に、その四角に積んだ角丸がつける角の丸みを返します。アプリの `crates/app/src/browser.rs` の `page_view` が読み、`crates/app/src/webview.rs` がページのビューの角をその丸みで切り抜きます。
 - テスト用に、角丸の中で、角の丸みの外にかかる面を `Window::corner_leaks()` で返します。`crates/app/tests/ui.rs` の `every_task_place_keeps_its_content_inside_the_round_corners` と `crates/app/tests/browser.rs` の `every_shell_place_rounds_the_page_with_its_card` が確かめます。
+
+角丸で中身を隠す要素の中に描くものを、面の種類を問わず、角丸の内側だけに描くようにしました（`clip-every-kind.patch`。`corner-shapes.patch` のあとに当てる）。
+
+- `rounded-clip.patch` は、角を埋める面と画像だけを角丸で描き直していました。枠と面の端が 0.5 ピクセルより大きくずれると角を埋める面と見なさず、表示倍率が 125% のような小数のときに、角に四角い背景が出ていました。文字・アイコン・パス・下線・動かす面は、もとから切り抜いていませんでした。
+- `Window::with_clip` が、角丸の枠を画素に合わせて `Scene::push_round_clip` で積みます。`Scene` は、面を入れる 1 か所（`try_insert_primitive`、`insert_animated_sprite`、`insert_shimmering_sprite`）で、角丸の外にかかる面を、角の丸みに沿って画素の 1 行ずつの切り抜き（content mask）に分けて入れます。自分の角の丸みで枠の内側に収まる面と画像は、分けずにそのまま入れます。動かす面は、切り抜きのどこにでも動くものとして分けます。
+- 小数の表示倍率では、`Window::paint_quad` が角を埋める面と見なすずれを 1 画素まで広げます。
+- テスト用の `Window::corner_leaks()` は、描いた結果（`Scene`）から、角丸の枠ごとに、角の丸みのすぐ外の点にかかる面を返します。枠の中で描いた面と、枠のあとに描いた面のうち枠の四角からはみ出さないものを数えます。面の種類を問わず、前の絵を使う回（`Scene::replay`）も同じです。
+- テスト用に、ウィンドウの表示倍率を変える `TestAppContext::simulate_window_scale` を足しました。
+- `crates/app/tests/vendor.rs` の `a_round_card_cuts_every_kind_of_paint_at_every_scale` と `paint_over_a_round_corner_from_outside_the_card_is_found` が確かめます。アプリの置き場所ごとのテストは、`round_corners_show_what_is_around` で表示倍率を変えながら確かめます。

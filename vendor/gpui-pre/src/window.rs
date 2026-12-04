@@ -1074,8 +1074,6 @@ pub(crate) struct Frame {
     debug_bounds_records: Vec<(String, Bounds<Pixels>)>,
     #[cfg(any(test, feature = "test-support"))]
     text_shimmers: Vec<TextShimmer>,
-    #[cfg(any(test, feature = "test-support"))]
-    corner_leaks: Vec<Bounds<Pixels>>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1100,8 +1098,6 @@ pub(crate) struct PaintIndex {
     debug_bounds_index: usize,
     #[cfg(any(test, feature = "test-support"))]
     text_shimmers_index: usize,
-    #[cfg(any(test, feature = "test-support"))]
-    corner_leaks_index: usize,
     mouse_listeners_index: usize,
     window_control_hitboxes_index: usize,
     input_handlers_index: usize,
@@ -1141,8 +1137,6 @@ impl Frame {
             debug_bounds_records: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
             text_shimmers: Vec::new(),
-            #[cfg(any(test, feature = "test-support"))]
-            corner_leaks: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -1174,7 +1168,6 @@ impl Frame {
             self.debug_bounds.clear();
             self.debug_bounds_records.clear();
             self.text_shimmers.clear();
-            self.corner_leaks.clear();
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -3342,12 +3335,19 @@ impl Window {
         self.rendered_frame.scene.underlines.clone()
     }
 
-    /// Returns the bounds of the quads in the most recently rendered frame that cover a part of a
-    /// rounded corner outside its curve, inside an element that clips its children to its rounded
-    /// corners.
+    /// Returns the bounds of what the most recently rendered frame paints over the rounded
+    /// corners of the elements that clip their children to their rounded corners: whatever covers
+    /// a point just outside a corner's curve without covering the point just outside the element.
+    /// Every kind of primitive counts, painted inside the element or not, redrawn or reused.
     #[cfg(any(test, feature = "test-support"))]
     pub fn corner_leaks(&self) -> Vec<Bounds<Pixels>> {
-        self.rendered_frame.corner_leaks.clone()
+        let scale = self.scale_factor();
+        self.rendered_frame
+            .scene
+            .corner_leaks(scale)
+            .into_iter()
+            .map(|bounds| bounds.map(|value| px(value.0 / scale)))
+            .collect()
     }
 
     /// Returns the shimmers of the texts in the most recently rendered frame.
@@ -4586,8 +4586,6 @@ impl Window {
             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
             #[cfg(any(test, feature = "test-support"))]
             text_shimmers_index: self.next_frame.text_shimmers.len(),
-            #[cfg(any(test, feature = "test-support"))]
-            corner_leaks_index: self.next_frame.corner_leaks.len(),
             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
             window_control_hitboxes_index: self.next_frame.window_control_hitboxes.len(),
             input_handlers_index: self.next_frame.input_handlers.len(),
@@ -4611,11 +4609,6 @@ impl Window {
         self.next_frame.text_shimmers.extend_from_slice(
             &self.rendered_frame.text_shimmers
                 [range.start.text_shimmers_index..range.end.text_shimmers_index],
-        );
-        #[cfg(any(test, feature = "test-support"))]
-        self.next_frame.corner_leaks.extend_from_slice(
-            &self.rendered_frame.corner_leaks
-                [range.start.corner_leaks_index..range.end.corner_leaks_index],
         );
         self.next_frame.cursor_styles.extend(
             self.rendered_frame.cursor_styles
@@ -4744,9 +4737,16 @@ impl Window {
     ) -> R {
         self.with_content_mask(mask, |window| match rounded {
             Some(clip) => {
+                let scale = window.scale_factor();
+                let snapped = window.snap_bounds(clip.0);
+                window
+                    .next_frame
+                    .scene
+                    .push_round_clip(snapped, clip.1.scale(scale));
                 window.rounded_clip_stack.push(clip);
                 let result = f(window);
                 window.rounded_clip_stack.pop();
+                window.next_frame.scene.pop_round_clip();
                 result
             }
             None => f(window),
@@ -4769,26 +4769,15 @@ impl Window {
             .corner_radii
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    fn record_corner_leak(&mut self, quad: &PaintQuad) {
-        if quad.background.is_transparent()
-            && (quad.border_widths == Edges::default() || quad.border_color.is_transparent())
-        {
-            return;
-        }
-        let shown = quad.bounds.intersect(&self.content_mask().bounds);
-        if self
-            .rounded_clip_stack
-            .iter()
-            .any(|(clip, radii)| leaks_from_round_corner(quad, shown, *clip, *radii))
-        {
-            self.next_frame.corner_leaks.push(quad.bounds);
-        }
-    }
-
     fn round_into_clips(&self, mut quad: PaintQuad) -> PaintQuad {
+        let scale = self.scale_factor();
+        let near = if scale.fract() == 0. {
+            px(0.5)
+        } else {
+            px((1. / scale).max(0.5))
+        };
         for (clip, radii) in &self.rounded_clip_stack {
-            quad = round_into_clip(quad, *clip, *radii);
+            quad = round_into_clip(quad, *clip, *radii, near);
         }
         quad
     }
@@ -5304,8 +5293,6 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let quad = self.round_into_clips(quad);
-        #[cfg(any(test, feature = "test-support"))]
-        self.record_corner_leak(&quad);
         let opacity = self.element_opacity();
         let snapped_bounds = self.snap_bounds(quad.bounds);
         let snapped_border_widths = self.snap_border_widths(quad.border_widths);
@@ -11391,8 +11378,12 @@ mod inspector_tests {
     }
 }
 
-fn round_into_clip(mut quad: PaintQuad, clip: Bounds<Pixels>, radii: Corners<Pixels>) -> PaintQuad {
-    let near = px(0.5);
+fn round_into_clip(
+    mut quad: PaintQuad,
+    clip: Bounds<Pixels>,
+    radii: Corners<Pixels>,
+    near: Pixels,
+) -> PaintQuad {
     let b = quad.bounds;
     let reaches = Edges {
         top: b.top() <= clip.top() + near,
@@ -11474,69 +11465,6 @@ fn round_into_clip(mut quad: PaintQuad, clip: Bounds<Pixels>, radii: Corners<Pix
     let left = if cut.left { b.left().max(clip.left()) } else { b.left() };
     quad.bounds = Bounds::from_corners(point(left, top), point(right, bottom));
     quad
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn leaks_from_round_corner(
-    quad: &PaintQuad,
-    shown: Bounds<Pixels>,
-    clip: Bounds<Pixels>,
-    radii: Corners<Pixels>,
-) -> bool {
-    let near = 0.5;
-    if f32::from(shown.size.width) < near || f32::from(shown.size.height) < near {
-        return false;
-    }
-    let b = quad.bounds;
-    let filled = !quad.background.is_transparent();
-    let lined = |one: Pixels, other: Pixels| {
-        filled || (!quad.border_color.is_transparent() && (one > Pixels::ZERO || other > Pixels::ZERO))
-    };
-    let w = quad.border_widths;
-    let corners = [
-        (radii.top_left, clip.origin, -1., -1., quad.corner_radii.top_left, lined(w.top, w.left)),
-        (radii.top_right, clip.top_right(), 1., -1., quad.corner_radii.top_right, lined(w.top, w.right)),
-        (radii.bottom_right, clip.bottom_right(), 1., 1., quad.corner_radii.bottom_right, lined(w.bottom, w.right)),
-        (radii.bottom_left, clip.bottom_left(), -1., 1., quad.corner_radii.bottom_left, lined(w.bottom, w.left)),
-    ];
-    corners.into_iter().any(|(radius, corner, sx, sy, own, painted)| {
-        let r = f32::from(radius);
-        if r < near || !painted {
-            return false;
-        }
-        let (cx, cy) = (f32::from(corner.x), f32::from(corner.y));
-        let square = Bounds::from_corners(
-            point(px(cx.min(cx - sx * r)), px(cy.min(cy - sy * r))),
-            point(px(cx.max(cx - sx * r)), px(cy.max(cy - sy * r))),
-        );
-        let part = shown.intersect(&square);
-        if f32::from(part.size.width) < near || f32::from(part.size.height) < near {
-            return false;
-        }
-        let pick = |low: Pixels, high: Pixels, s: f32| f32::from(if s < 0. { low } else { high });
-        let (outer_x, outer_y) = (
-            pick(part.left(), part.right(), sx),
-            pick(part.top(), part.bottom(), sy),
-        );
-        let (center_x, center_y) = (cx - sx * r, cy - sy * r);
-        let dist = ((outer_x - center_x).powi(2) + (outer_y - center_y).powi(2)).sqrt();
-        if dist <= r + near {
-            return false;
-        }
-        let own_x = pick(b.left(), b.right(), sx);
-        let own_y = pick(b.top(), b.bottom(), sy);
-        let own = f32::from(own);
-        let inset = (own_x - cx).abs().min((own_y - cy).abs());
-        let own_center = (own_x - sx * own, own_y - sy * own);
-        let inside_curve = ((own_center.0 - center_x).powi(2) + (own_center.1 - center_y).powi(2))
-            .sqrt()
-            + own
-            <= r + near;
-        let rounded_here = (own_x - outer_x).abs() <= near
-            && (own_y - outer_y).abs() <= near
-            && (own + inset >= r - near || inside_curve);
-        !rounded_here
-    })
 }
 
 fn pull_from_round_corners(

@@ -94,3 +94,9 @@ bot・タスク・ワークスペース・会話の一覧・ターミナルは�
 - bot ごと・ワークスペースごとのものは、ほかの bot・ワークスペースに出ない、移らない。
 
 bot の保存は `crates/core/tests/bots.rs`、bot の設定の画面と bot ごとの会話は `crates/app/tests/bot_state.rs` が手本。`crates/core/tests/bots.rs` は bot の項目を JSON にして 1 つずつ比べるので、`AiBot` に項目を足したら `single_patches` にその項目の書き換えを足す。
+
+## 角丸の中に描くものは角丸で切り抜く
+
+- 角丸のカード・パネルの中身は、`.rounded(..)` と `.overflow_hidden()` を付けた要素の中に置く。その中に描いたものは、面の種類を問わず角丸の内側だけに出る（`vendor/gpui-pre/PATCHES.md`）。カードの上に、切り抜きのない要素を重ねて中身を描かない。
+- OS のビュー（アプリ内ブラウザのページ）は、`Window::rounded_corners_of` で角の丸みを読んで切り抜く。
+- 角丸のある画面を足す・変える PR では、置き場所ごと・ライトとダークで、`round_corners_show_what_is_around`（表示倍率を 1 から 2 まで変え、描き直した回と前の絵を使う回の両方で `Window::corner_leaks()` が空）を呼ぶテストを足す。

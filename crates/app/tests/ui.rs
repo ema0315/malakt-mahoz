@@ -13492,6 +13492,24 @@ every_task_place!(
     opens_the_newest_comment_from_the_table_here
 );
 
+fn round_corners_show_what_is_around(cx: &mut TestAppContext, window: AnyWindowHandle, at: &str) {
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_window_scale(window, scale);
+        cx.run_until_parked();
+        ui(cx, window, |_, _| {});
+        let leaks = cx
+            .update_window(window, |_, window, _| window.corner_leaks())
+            .unwrap();
+        assert!(leaks.is_empty(), "{at} {scale} {leaks:?}");
+        cx.simulate_window_frame(window);
+        cx.run_until_parked();
+        let leaks = cx
+            .update_window(window, |_, window, _| window.corner_leaks())
+            .unwrap();
+        assert!(leaks.is_empty(), "{at} {scale} {leaks:?}");
+    }
+}
+
 fn keeps_its_content_inside_the_round_corners_here(cx: &mut TestAppContext, spot: TaskSpot) {
     use malakt_mahoz::theme::{self, Choice};
     cx.update(|cx| theme::set_floating(true, cx).unwrap());
@@ -13515,19 +13533,11 @@ fn keeps_its_content_inside_the_round_corners_here(cx: &mut TestAppContext, spot
         ui(cx, here.window, |window, cx| {
             theme::set(choice, window, cx).unwrap()
         });
-        ui(cx, here.window, |_, _| {});
-        let leaks = cx
-            .update_window(here.window, |_, window, _| window.corner_leaks())
-            .unwrap();
-        assert!(leaks.is_empty(), "{spot:?} {leaks:?}");
+        round_corners_show_what_is_around(cx, here.window, &format!("{spot:?} {choice:?}"));
         open_detail_here(cx, &here, &task.id);
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(2));
-        ui(cx, here.window, |_, _| {});
-        let leaks = cx
-            .update_window(here.window, |_, window, _| window.corner_leaks())
-            .unwrap();
-        assert!(leaks.is_empty(), "{spot:?} {leaks:?}");
+        round_corners_show_what_is_around(cx, here.window, &format!("{spot:?} {choice:?}"));
         let view = here.view.clone();
         cx.update(|cx| view.update(cx, |v, cx| v.close_panel(cx)));
         cx.run_until_parked();
