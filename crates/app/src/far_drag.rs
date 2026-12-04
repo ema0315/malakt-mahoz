@@ -10,9 +10,131 @@ use crate::state::{MainView, TaskDrop};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Carried {
-    Task { id: String, title: String },
-    Tab { name: String },
-    Workspace { id: String, name: String },
+    Task {
+        id: String,
+        title: String,
+    },
+    Tab {
+        name: String,
+    },
+    Workspace {
+        id: String,
+        name: String,
+        #[serde(default)]
+        icon: Option<String>,
+        #[serde(default)]
+        color: Option<String>,
+    },
+}
+
+const CHIP_REACH: Size<Pixels> = size(px(340.), px(64.));
+
+pub struct ChipLayer {
+    shown: Option<(Carried, Point<Pixels>)>,
+}
+
+impl Render for ChipLayer {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match &self.shown {
+            Some((carried, at)) => crate::render::carried_chip(carried, *at, cx),
+            None => Empty.into_any_element(),
+        }
+    }
+}
+
+impl gpui_kit::base::RootPlugin for ChipLayer {}
+
+fn chip_layer(window: &mut Window, cx: &mut Context<ChipLayer>) -> ChipLayer {
+    let layer = cx.weak_entity();
+    far(cx)
+        .layers
+        .insert(window.window_handle().window_id().as_u64(), layer);
+    ChipLayer { shown: None }
+}
+
+pub fn chip_in(window: AnyWindowHandle, cx: &App) -> Option<(Carried, Point<Pixels>)> {
+    cx.try_global::<Far>()?
+        .layers
+        .get(&window.window_id().as_u64())?
+        .upgrade()?
+        .read(cx)
+        .shown
+        .clone()
+}
+
+fn show_chip(chip: Option<(&Carried, Point<Pixels>)>, own: Option<AnyWindowHandle>, cx: &mut App) {
+    for handle in cx.windows() {
+        let Some(layer) = far(cx)
+            .layers
+            .get(&handle.window_id().as_u64())
+            .and_then(|layer| layer.upgrade())
+        else {
+            continue;
+        };
+        let shown = chip
+            .filter(|_| Some(handle) != own)
+            .and_then(|(carried, screen)| {
+                let (origin, viewport) = handle
+                    .update(cx, |_, window, _| {
+                        (window.bounds().origin, window.viewport_size())
+                    })
+                    .ok()?;
+                let at = screen - origin;
+                Bounds::new(at, CHIP_REACH)
+                    .intersects(&Bounds::new(Point::default(), viewport))
+                    .then(|| (carried.clone(), at))
+            });
+        layer.update(cx, |layer, cx| {
+            if layer.shown != shown {
+                layer.shown = shown;
+                cx.notify();
+            }
+        });
+    }
+}
+
+fn carry_chip(carried: &Carried, screen: Point<Pixels>, own: AnyWindowHandle, cx: &mut App) {
+    far(cx).carrying = true;
+    show_chip(Some((carried, screen)), Some(own), cx);
+    if has_others(cx) {
+        let body = json!({
+            "carried": carried,
+            "screen": [f32::from(screen.x), f32::from(screen.y)],
+        });
+        ipc::send_note(None, "far.chip", body, cx);
+    }
+}
+
+fn put_chip_down(cx: &mut App) {
+    far(cx).ghost_refused = false;
+    if let Some(ghost) = far(cx).ghost.take() {
+        ghost.close(cx);
+    }
+    if !std::mem::take(&mut far(cx).carrying) {
+        return;
+    }
+    show_chip(None, None, cx);
+    if has_others(cx) {
+        ipc::send_note(None, "far.chip", json!({}), cx);
+    }
+}
+
+fn take_chip(body: Value, cx: &mut App) {
+    match serde_json::from_value::<Carried>(body["carried"].clone()) {
+        Ok(carried) => show_chip(Some((&carried, screen_of(&body))), None, cx),
+        Err(_) => show_chip(None, None, cx),
+    }
+}
+
+fn screen_of(body: &Value) -> Point<Pixels> {
+    match body["screen"].as_array().map(|xy| {
+        xy.iter()
+            .map(|v| v.as_f64().unwrap_or(0.) as f32)
+            .collect::<Vec<_>>()
+    }) {
+        Some(xy) if xy.len() == 2 => point(px(xy[0]), px(xy[1])),
+        _ => Point::default(),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -44,6 +166,10 @@ struct Far {
     watchers: HashMap<u64, Entity<Watcher>>,
     showing: Option<(WinRef, Carried)>,
     shown: Shown,
+    layers: HashMap<u64, WeakEntity<ChipLayer>>,
+    carrying: bool,
+    ghost: Option<crate::drag_ghost::Ghost>,
+    ghost_refused: bool,
 }
 
 impl Global for Far {}
@@ -64,10 +190,13 @@ pub fn init(cx: &mut App) {
     ipc::on_note("far.ask", |_, from, cx| answer(from, cx), cx);
     ipc::on_note("far.places", take_places, cx);
     ipc::on_note("far.drag", |body, _, cx| take_drag(body, cx), cx);
+    ipc::on_note("far.chip", |body, _, cx| take_chip(body, cx), cx);
+    gpui_kit::base::Root::register_plugin::<ChipLayer>(cx, chip_layer);
     cx.on_window_closed(|cx, closed| {
         let far = far(cx);
         far.active.remove(&closed.as_u64());
         far.watchers.remove(&closed.as_u64());
+        far.layers.remove(&closed.as_u64());
     })
     .detach();
 }
@@ -146,7 +275,11 @@ pub fn remote_at(screen: Point<Pixels>, own: AnyWindowHandle, cx: &mut App) -> O
         return None;
     }
     let mut local: Option<u64> = None;
+    let ghost = ghost_window(cx);
     for handle in cx.windows() {
+        if Some(handle) == ghost {
+            continue;
+        }
         let Ok(bounds) = handle.update(cx, |_, window, _| window.bounds()) else {
             continue;
         };
@@ -175,7 +308,39 @@ pub fn remote_at(screen: Point<Pixels>, own: AnyWindowHandle, cx: &mut App) -> O
     }
 }
 
-pub fn over(to: Option<WinRef>, screen: Point<Pixels>, carried: &Carried, cx: &mut App) {
+pub fn ghost_window(cx: &App) -> Option<AnyWindowHandle> {
+    Some(cx.try_global::<Far>()?.ghost.as_ref()?.window())
+}
+
+fn follow_with_ghost(
+    carried: &Carried,
+    screen: Point<Pixels>,
+    window: &Window,
+    cx: &mut App,
+) -> bool {
+    if far(cx).ghost.is_none() && !far(cx).ghost_refused {
+        let ghost = crate::drag_ghost::Ghost::open(carried, screen, window, cx);
+        far(cx).ghost_refused = ghost.is_none();
+        far(cx).ghost = ghost;
+    }
+    let Some(ghost) = far(cx).ghost.take() else {
+        return false;
+    };
+    ghost.follow(carried, screen - window.bounds().origin, window, cx);
+    far(cx).ghost = Some(ghost);
+    true
+}
+
+pub fn over(
+    to: Option<WinRef>,
+    screen: Point<Pixels>,
+    carried: &Carried,
+    window: &Window,
+    cx: &mut App,
+) {
+    if !follow_with_ghost(carried, screen, window, cx) {
+        carry_chip(carried, screen, window.window_handle(), cx);
+    }
     let was = std::mem::replace(&mut far(cx).showing, to.map(|to| (to, carried.clone())));
     if let Some((was, shown)) = was.filter(|(was, _)| Some(*was) != to) {
         send(was, "leave", screen, &shown, None, cx);
@@ -193,10 +358,12 @@ pub fn drop(
     cx: &mut App,
 ) -> bool {
     far(cx).showing = None;
+    put_chip_down(cx);
     send(to, "drop", screen, carried, state, cx)
 }
 
 pub fn end(cx: &mut App) {
+    put_chip_down(cx);
     if let Some((was, shown)) = far(cx).showing.take() {
         send(was, "leave", Point::default(), &shown, None, cx);
     }
@@ -229,14 +396,7 @@ fn take_drag(body: Value, cx: &mut App) {
         return;
     };
     let phase = body["phase"].as_str().unwrap_or_default().to_owned();
-    let screen = match body["screen"].as_array().map(|xy| {
-        xy.iter()
-            .map(|v| v.as_f64().unwrap_or(0.) as f32)
-            .collect::<Vec<_>>()
-    }) {
-        Some(xy) if xy.len() == 2 => point(px(xy[0]), px(xy[1])),
-        _ => Point::default(),
-    };
+    let screen = screen_of(&body);
     let state = serde_json::from_value::<Option<WindowState>>(body["state"].clone())
         .ok()
         .flatten();
@@ -244,7 +404,9 @@ fn take_drag(body: Value, cx: &mut App) {
     match carried {
         Carried::Task { id, title } => task(handle, &phase, screen, id, title.into(), cx),
         Carried::Tab { name } => tab(handle, &phase, screen, name.into(), state, cx),
-        Carried::Workspace { id, name } => workspace(handle, &phase, screen, id, name.into(), cx),
+        Carried::Workspace { id, name, .. } => {
+            workspace(handle, &phase, screen, id, name.into(), cx)
+        }
     }
 }
 

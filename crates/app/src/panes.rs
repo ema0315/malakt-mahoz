@@ -80,6 +80,9 @@ impl Render for TabChip {
             .bg(theme.background)
             .text_xs()
             .text_color(theme.foreground)
+            .when(crate::far_drag::ghost_window(cx).is_some(), |chip| {
+                chip.opacity(0.)
+            })
             .child(self.0.clone())
     }
 }
@@ -1212,7 +1215,7 @@ impl MainView {
                         let carried = crate::far_drag::Carried::Tab {
                             name: this.pane_title(pane, cx).to_string(),
                         };
-                        crate::far_drag::over(far, screen, &carried, cx);
+                        crate::far_drag::over(far, screen, &carried, window, cx);
                         let to = (!inside && far.is_none())
                             .then(|| crate::pane_host_at(screen, window.window_handle(), cx))
                             .flatten()
@@ -1227,7 +1230,7 @@ impl MainView {
     }
 
     fn tab_guest_overlay(&self, area: Bounds<Pixels>, cx: &App) -> Option<AnyElement> {
-        let (name, at, over) = self.tab_guest.clone()?;
+        let (_, _, over) = self.tab_guest.clone()?;
         let theme = cx.theme();
         let rect = over.and_then(|id| {
             self.layout
@@ -1251,21 +1254,6 @@ impl MainView {
                         .border_color(theme.primary)
                         .bg(theme.primary.opacity(0.12))
                 }))
-                .child(
-                    div()
-                        .absolute()
-                        .left(at.x - area.origin.x + px(12.))
-                        .top(at.y - area.origin.y + px(12.))
-                        .px_2()
-                        .py_1()
-                        .rounded(px(7.))
-                        .border_1()
-                        .border_color(theme.border)
-                        .bg(theme.background)
-                        .text_xs()
-                        .text_color(theme.foreground)
-                        .child(name),
-                )
                 .into_any_element(),
         )
     }
@@ -1555,6 +1543,7 @@ impl MainView {
     ) {
         self.tab_drag = None;
         self.show_tab_drag(None, cx);
+        crate::far_drag::end(cx);
         if drag.view == cx.entity_id() && self.layout.move_tab(drag.pane, target, after) {
             if self
                 .pane_pick
