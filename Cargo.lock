@@ -5538,6 +5538,7 @@ dependencies = [
  "libc",
  "malakt-core",
  "malakt-term",
+ "resvg 0.45.1",
  "roxmltree 0.20.0",
  "serde",
  "serde_json",

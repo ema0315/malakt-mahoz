@@ -248,9 +248,15 @@ fn clean_background(background: Option<&str>) -> Result<Option<String>> {
         None => Ok(None),
         Some(text) => match Backdrop::parse(text) {
             Some(backdrop) => Ok(Some(backdrop.key())),
-            None => Err(Error::Invalid(format!(
-                "bot の背景「{text}」は使えません（tint、fade、lines、image:追加した画像の名前。色は tint:#rrggbb、fade:#rrggbb,#rrggbb、lines:#rrggbb）"
-            ))),
+            None => Err(Error::Invalid(match text.strip_prefix("image:") {
+                Some(image) => format!(
+                    "bot の背景の画像「{}」が見つかりません。画像ファイルの絶対パスを書いてください",
+                    image.trim()
+                ),
+                None => format!(
+                    "bot の背景「{text}」は使えません。色・グラデーション・線・画像のどれかにしてください"
+                ),
+            })),
         },
     }
 }

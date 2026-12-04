@@ -1400,7 +1400,7 @@
           },
           "background": {
             "type": "string",
-            "description": "会話の画面の背景。tint は色を薄く敷く、fade は上から下へのグラデーション、lines は斜めの線、image:追加した画像の名前 は画像。tint:#rrggbb、fade:#rrggbb,#rrggbb、lines:#rrggbb で色を決められる。色を書かないと bot の色になる。アイコンや色に合う色を選ぶ。色はアプリがテーマの背景に薄く混ぜて敷くので、ライトでもダークでも文字が読める。空文字で背景なし"
+            "description": "会話の画面の背景。tint は色を薄く敷く、fade は上から下へのグラデーション、lines は斜めの線、image:画像 は画像。画像には、PNG・JPEG・SVG の画像ファイルの絶対パスか、list_ai_bots の icon と background にある custom- で始まる名前を書く。パスの先頭の ~ はホーム。ユーザーが添えた画像は、そのファイルのパスを書く。ファイルはアプリに取り込まれ、background は取り込んだ画像の名前になる。tint:#rrggbb、fade:#rrggbb,#rrggbb、lines:#rrggbb で色を決められる。色を書かないと bot の色になる。アイコンや色に合う色を選ぶ。色はアプリがテーマの背景に薄く混ぜて敷くので、ライトでもダークでも文字が読める。空文字で背景なし"
           },
           "main": {
             "type": "boolean",
