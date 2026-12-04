@@ -2433,23 +2433,13 @@ impl AiPane {
         }
     }
 
-    fn toggle_shell(&mut self, cx: &mut Context<Self>) {
-        let place = self.session.read(cx).shell_place;
-        if place != ShellPlace::Docked {
-            term::shared(cx).update(cx, |terms, cx| terms.show_ai(cx));
+    fn toggle_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.read(cx).shell_place == ShellPlace::Docked {
+            self.set_shell_place(ShellPlace::Closed, cx);
+            return;
         }
-        match place {
-            ShellPlace::Window(handle) => {
-                let shown = crate::ipc::window_op(handle, crate::ipc::WinOp::Activate, cx);
-                if !shown {
-                    self.set_shell_place(ShellPlace::Docked, cx);
-                }
-            }
-            ShellPlace::Docked => self.set_shell_place(ShellPlace::Closed, cx),
-            ShellPlace::Closed | ShellPlace::Pane(_) => {
-                self.set_shell_place(ShellPlace::Docked, cx)
-            }
-        }
+        term::shared(cx).update(cx, |terms, cx| terms.show_ai(cx));
+        self.show_terminal_here(window, cx);
     }
 
     fn show_own_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2485,8 +2475,14 @@ impl AiPane {
             {
                 return;
             }
-            ShellPlace::Pane(pane) if crate::shell_pane_in(pane, window, cx) => {
-                crate::show_shell_pane(pane, cx);
+            ShellPlace::Pane(pane)
+                if crate::show_shell_pane_from(
+                    pane,
+                    (cx.entity_id(), self.panes.clone()),
+                    window,
+                    cx,
+                ) =>
+            {
                 return;
             }
             _ => {}
@@ -5420,10 +5416,11 @@ impl AiPane {
         let busy = session.busy;
         let typed = !self.input.read(cx).value().trim().is_empty();
         let auto_run = session.auto_run;
-        let shell_label = match session.shell_place {
-            ShellPlace::Closed => "シェルを開く",
-            ShellPlace::Docked => "シェルを閉じる",
-            ShellPlace::Window(_) | ShellPlace::Pane(_) => "シェルを表示",
+        let shell_label = match (session.shell_place, ai::shared(cx).read(cx).shell_place) {
+            (ShellPlace::Docked, _) => "シェルを閉じる",
+            (ShellPlace::Window(_) | ShellPlace::Pane(_), _)
+            | (_, ShellPlace::Window(_) | ShellPlace::Pane(_)) => "シェルを表示",
+            _ => "シェルを開く",
         };
         let mode = self.mode;
         let pane = cx.entity().downgrade();
@@ -5588,8 +5585,8 @@ impl AiPane {
                     if mode == PaneMode::Pane {
                         return menu.item(history);
                     }
-                    menu.item(item(shell_label, "terminal", |this, _, cx| {
-                        this.toggle_shell(cx)
+                    menu.item(item(shell_label, "terminal", |this, window, cx| {
+                        this.toggle_shell(window, cx)
                     }))
                     .item(if mode == PaneMode::ChatWindow {
                         item(
