@@ -106,6 +106,12 @@ pub enum Event {
     Title(String),
     Moved,
     NewTab(String),
+    Opened {
+        url: String,
+        popup: bool,
+        page: Result<u64, String>,
+    },
+    Closed,
     Popup(String),
     WindowHint(WindowHint),
     External(String),
@@ -268,6 +274,7 @@ pub trait Engine {
         again: bool,
         done: Box<dyn Fn(bool) + Send + 'static>,
     ) -> Result<(), String>;
+    fn move_into(&self, window: &mut Window) -> Result<(), String>;
 }
 
 pub struct Setup {
@@ -275,6 +282,81 @@ pub struct Setup {
     pub url: String,
     pub bounds: Bounds<Pixels>,
     pub events: async_channel::Sender<(u64, Event)>,
+}
+
+#[derive(Clone)]
+pub struct Route {
+    events: async_channel::Sender<(u64, Event)>,
+    to: Rc<RefCell<Result<u64, Vec<Event>>>>,
+}
+
+impl Route {
+    pub fn new(id: u64, events: async_channel::Sender<(u64, Event)>) -> Self {
+        Self {
+            events,
+            to: Rc::new(RefCell::new(Ok(id))),
+        }
+    }
+
+    pub fn waiting(&self) -> Self {
+        Self {
+            events: self.events.clone(),
+            to: Rc::new(RefCell::new(Err(Vec::new()))),
+        }
+    }
+
+    pub fn send(&self, event: Event) {
+        match &mut *self.to.borrow_mut() {
+            Ok(id) => {
+                let _ = self.events.try_send((*id, event));
+            }
+            Err(held) => held.push(event),
+        }
+    }
+
+    fn bind(&self, id: u64) {
+        let held = std::mem::replace(&mut *self.to.borrow_mut(), Ok(id));
+        for event in held.err().unwrap_or_default() {
+            let _ = self.events.try_send((id, event));
+        }
+    }
+}
+
+pub struct Opened {
+    engine: Rc<dyn Engine>,
+    route: Route,
+}
+
+impl Opened {
+    pub(crate) fn attach(self, page: &mut Page) {
+        self.route.bind(page.id);
+        page.pending = Some(self.engine);
+    }
+}
+
+thread_local! {
+    static OPENED: RefCell<(u64, Vec<(u64, Opened)>)> = const { RefCell::new((0, Vec::new())) };
+}
+
+pub fn hand_over(engine: Rc<dyn Engine>, route: Route) -> u64 {
+    OPENED.with(|opened| {
+        let (next, waiting) = &mut *opened.borrow_mut();
+        *next += 1;
+        waiting.push((*next, Opened { engine, route }));
+        *next
+    })
+}
+
+pub fn waiting_opened() -> usize {
+    OPENED.with(|opened| opened.borrow().1.len())
+}
+
+fn take_opened(token: u64) -> Option<Opened> {
+    OPENED.with(|opened| {
+        let waiting = &mut opened.borrow_mut().1;
+        let at = waiting.iter().position(|(have, _)| *have == token)?;
+        Some(waiting.remove(at).1)
+    })
 }
 
 pub type Build = Box<dyn FnOnce() -> Result<Rc<dyn Engine>, String>>;
@@ -303,6 +385,7 @@ pub struct Page {
     pub(crate) reader: Option<Instant>,
     pub(crate) artifact_at: Option<(String, Option<i64>)>,
     pub(crate) engine: Option<Rc<dyn Engine>>,
+    pub(crate) pending: Option<Rc<dyn Engine>>,
     pub(crate) window: Option<WindowId>,
     pub(crate) shown: bool,
     pub(crate) bounds: Option<Bounds<Pixels>>,
@@ -416,6 +499,7 @@ impl Page {
             reader: None,
             artifact_at: None,
             engine: None,
+            pending: None,
             window: None,
             shown: false,
             bounds: None,
@@ -1605,6 +1689,10 @@ impl Terms {
     }
 
     pub(crate) fn on_page_event(&mut self, id: u64, event: Event, cx: &mut Context<Self>) {
+        if let Event::Opened { url, popup, page } = event {
+            self.page_opened(id, url, popup, page, cx);
+            return;
+        }
         if self.remote {
             if let Some(note) = remote::Note::of(&event) {
                 let engine = self.page(id).and_then(|p| p.engine.clone());
@@ -1655,6 +1743,12 @@ impl Terms {
                 }
                 if !echo && (!is_file(&url) || from_file) {
                     self.open_page(&url, cx);
+                }
+                return;
+            }
+            Event::Closed => {
+                if self.page(id).is_some() {
+                    self.close(id, cx);
                 }
                 return;
             }
@@ -1843,6 +1937,8 @@ impl Terms {
             }
             Event::Moved => {}
             Event::NewTab(_)
+            | Event::Opened { .. }
+            | Event::Closed
             | Event::Popup(_)
             | Event::WindowHint(_)
             | Event::External(_)
@@ -1956,7 +2052,78 @@ impl Terms {
 
     fn open_popup(&mut self, id: u64, url: String, cx: &mut Context<Self>) {
         let from = self.page(id).and_then(|p| p.window);
-        cx.defer(move |cx| crate::browser_popup::open(&url, from, cx));
+        cx.defer(move |cx| crate::browser_popup::open(&url, from, None, cx));
+    }
+
+    fn page_opened(
+        &mut self,
+        id: u64,
+        url: String,
+        popup: bool,
+        page: Result<u64, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let opened = match page {
+            Ok(token) => take_opened(token),
+            Err(e) => {
+                self.fail(
+                    format!("{url} を開いたページとつないで開けませんでした: {e}"),
+                    cx,
+                );
+                None
+            }
+        };
+        let fallback = |url: String| match popup && is_web(&url) {
+            true => Event::Popup(url),
+            false => Event::NewTab(url),
+        };
+        let Some(opened) = opened else {
+            self.on_page_event(id, fallback(url), cx);
+            return;
+        };
+        let Some(from) = self.page(id) else {
+            return;
+        };
+        if from.reader.is_some() {
+            return;
+        }
+        if self.remote {
+            drop(opened);
+            self.on_page_event(id, fallback(url), cx);
+            return;
+        }
+        let from_window = from.window;
+        let from_file = is_file(&from.url);
+        let from_artifact = crate::artifact::is_page(&from.url);
+        let opens = match self.new_windows.asked(id, &url, Instant::now()) {
+            Opens::Tab if popup => Opens::Window,
+            opens => opens,
+        };
+        let allowed = !(from_artifact && !is_web(&url)) && (!is_file(&url) || from_file);
+        match opens {
+            Opens::Nothing => {}
+            _ if !allowed => {}
+            Opens::Window => {
+                cx.defer(move |cx| crate::browser_popup::open(&url, from_window, Some(opened), cx));
+            }
+            Opens::Tab => self.open_opened_tab(&url, opened, cx),
+        }
+    }
+
+    fn open_opened_tab(&mut self, url: &str, opened: Opened, cx: &mut Context<Self>) {
+        if !self.db.read(cx).unlocked {
+            return;
+        }
+        let id = self.next;
+        self.next += 1;
+        let mut page = Page::new(id, normalize(url));
+        opened.attach(&mut page);
+        self.pages.push(page);
+        self.active = Some(id);
+        self.focus_wanted = false;
+        self.focus_bar = false;
+        self.save_pages(cx);
+        cx.notify();
     }
 
     fn create_engine(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -1967,6 +2134,16 @@ impl Terms {
         };
         if page.engine.is_some() || building {
             page.creating = false;
+            return;
+        }
+        if let Some(engine) = page.pending.take() {
+            let bounds = page.bounds.unwrap_or_default();
+            let made = engine
+                .move_into(window)
+                .and_then(|()| engine.place(bounds))
+                .map(|()| engine);
+            self.engine_made(id, window.window_handle().window_id(), Some(made), cx);
+            window.refresh();
             return;
         }
         let setup = Setup {

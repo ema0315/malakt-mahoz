@@ -24,9 +24,15 @@ const SIZE: Size<Pixels> = Size {
 };
 const CASCADE: Pixels = px(28.);
 
-pub fn open(url: &str, from: Option<WindowId>, cx: &mut App) {
+pub fn open(url: &str, from: Option<WindowId>, opened: Option<browser::Opened>, cx: &mut App) {
     let terms = term::shared(cx);
-    let Some(id) = terms.update(cx, |terms, cx| terms.open_popup_page(url, cx)) else {
+    let Some(id) = terms.update(cx, |terms, cx| {
+        let id = terms.open_popup_page(url, cx)?;
+        if let (Some(opened), Some(page)) = (opened, terms.page_mut(id)) {
+            opened.attach(page);
+        }
+        Some(id)
+    }) else {
         return;
     };
     let others = terms
