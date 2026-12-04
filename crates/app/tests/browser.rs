@@ -3728,6 +3728,30 @@ fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
 }
 every_shell_place!(every_shell_place_browses, a_browser_works_here);
 
+fn a_page_hides_in_the_frame_that_leaves_it(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
+    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.show_ai(cx)));
+    ui(cx, window, |window, cx| {
+        window.click(("browser-tab", tab as usize), cx)
+    });
+    let fake = world.fake(tab);
+    assert!(fake.visible.get(), "{spot:?}");
+    cx.update_window(window, |_, window, cx| window.click("term-tab-ai", cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert!(!fake.visible.get(), "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_hides_the_page_in_the_frame_that_leaves_it,
+    a_page_hides_in_the_frame_that_leaves_it
+);
+
 fn a_page_rounds_its_corners_with_the_card_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let world = start_for(cx, spot);
     cx.update(|cx| malakt_mahoz::theme::set_floating(true, cx).unwrap());

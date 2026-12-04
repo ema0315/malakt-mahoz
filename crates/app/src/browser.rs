@@ -2094,6 +2094,7 @@ impl Terms {
         let mut waiting = false;
         let mut failed: Vec<String> = Vec::new();
         let focus_page = self.focus_page;
+        let active = self.active;
         let mut focused_page = false;
         let mut turned: Vec<(u64, bool)> = Vec::new();
         for page in &mut self.pages {
@@ -2103,7 +2104,7 @@ impl Terms {
             let Some(engine) = page.engine.clone() else {
                 continue;
             };
-            let wanted = drawn(page.painted);
+            let wanted = drawn(page.painted) && (page.popup || active == Some(page.id));
             if page.wanted != wanted {
                 page.wanted = wanted;
                 turned.push((page.id, wanted));
