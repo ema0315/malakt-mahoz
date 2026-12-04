@@ -24,15 +24,23 @@ const SIZE: Size<Pixels> = Size {
 };
 const CASCADE: Pixels = px(28.);
 
-pub fn open(url: &str, from: Option<WindowId>, opened: Option<browser::Opened>, cx: &mut App) {
+pub fn open(url: &str, from: Option<WindowId>, opened: Option<u64>, cx: &mut App) {
     let terms = term::shared(cx);
     let Some(id) = terms.update(cx, |terms, cx| {
         let id = terms.open_popup_page(url, cx)?;
-        if let (Some(opened), Some(page)) = (opened, terms.page_mut(id)) {
-            opened.attach(page);
+        if let Some(page) = terms.page_mut(id) {
+            page.opened = opened;
         }
         Some(id)
     }) else {
+        return;
+    };
+    show(id, from, cx);
+}
+
+pub fn show(id: u64, from: Option<WindowId>, cx: &mut App) {
+    let terms = term::shared(cx);
+    let Some(url) = terms.read(cx).page(id).map(|p| p.url.clone()) else {
         return;
     };
     let others = terms
@@ -82,7 +90,7 @@ pub fn open(url: &str, from: Option<WindowId>, opened: Option<browser::Opened>, 
             }
         }
         Err(e) => {
-            terms.remove_page(id, cx);
+            terms.close(id, cx);
             terms.fail(
                 format!("{url} を小さなウィンドウで開けませんでした: {e}"),
                 cx,

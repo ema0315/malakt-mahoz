@@ -322,16 +322,9 @@ impl Route {
     }
 }
 
-pub struct Opened {
+struct Opened {
     engine: Rc<dyn Engine>,
     route: Route,
-}
-
-impl Opened {
-    pub(crate) fn attach(self, page: &mut Page) {
-        self.route.bind(page.id);
-        page.pending = Some(self.engine);
-    }
 }
 
 thread_local! {
@@ -342,13 +335,28 @@ pub fn hand_over(engine: Rc<dyn Engine>, route: Route) -> u64 {
     OPENED.with(|opened| {
         let (next, waiting) = &mut *opened.borrow_mut();
         *next += 1;
-        waiting.push((*next, Opened { engine, route }));
-        *next
+        let token = (u64::from(std::process::id()) << 32) | *next;
+        waiting.push((token, Opened { engine, route }));
+        token
     })
 }
 
 pub fn waiting_opened() -> usize {
     OPENED.with(|opened| opened.borrow().1.len())
+}
+
+fn holds_opened(token: u64) -> bool {
+    OPENED.with(|opened| opened.borrow().1.iter().any(|(have, _)| *have == token))
+}
+
+fn adopt_opened(token: u64, id: u64) -> Option<Rc<dyn Engine>> {
+    let opened = take_opened(token)?;
+    opened.route.bind(id);
+    Some(opened.engine)
+}
+
+pub(crate) fn forget_opened(token: u64) {
+    drop(take_opened(token));
 }
 
 fn take_opened(token: u64) -> Option<Opened> {
@@ -385,7 +393,7 @@ pub struct Page {
     pub(crate) reader: Option<Instant>,
     pub(crate) artifact_at: Option<(String, Option<i64>)>,
     pub(crate) engine: Option<Rc<dyn Engine>>,
-    pub(crate) pending: Option<Rc<dyn Engine>>,
+    pub(crate) opened: Option<u64>,
     pub(crate) window: Option<WindowId>,
     pub(crate) shown: bool,
     pub(crate) bounds: Option<Bounds<Pixels>>,
@@ -430,6 +438,8 @@ pub struct PageShown {
     zoom_recent: bool,
     find_missing: bool,
     held: Option<(u64, bool)>,
+    #[serde(default)]
+    opened: Option<u64>,
 }
 
 impl Page {
@@ -453,6 +463,7 @@ impl Page {
                     .window
                     .map(|_| (0, self.wanted || self.engine.is_none())),
             },
+            opened: self.opened,
         })
     }
 
@@ -482,6 +493,7 @@ impl Page {
         self.zoom_recent = shown.zoom_recent;
         self.find_missing = shown.find_missing;
         self.held = shown.held;
+        self.opened = shown.opened;
     }
 
     fn new(id: u64, url: String) -> Self {
@@ -499,7 +511,7 @@ impl Page {
             reader: None,
             artifact_at: None,
             engine: None,
-            pending: None,
+            opened: None,
             window: None,
             shown: false,
             bounds: None,
@@ -736,16 +748,32 @@ pub fn normalize(input: &str) -> String {
 }
 
 impl Terms {
-    pub(crate) fn take_pages(&mut self, pages: Vec<PageShown>) {
+    pub(crate) fn take_pages(&mut self, pages: Vec<PageShown>) -> (Vec<u64>, Vec<AnyWindowHandle>) {
         let mut old = std::mem::take(&mut self.pages);
+        let mut windows_wanted = Vec::new();
+        let mut windows_gone = Vec::new();
         for shown in pages {
             let mut page = match old.iter().position(|p| p.id == shown.id) {
                 Some(at) => old.remove(at),
-                None => Page::new(shown.id, shown.url.clone()),
+                None => {
+                    if shown.popup && shown.opened.is_some_and(holds_opened) {
+                        windows_wanted.push(shown.id);
+                    }
+                    Page::new(shown.id, shown.url.clone())
+                }
             };
             page.take(shown);
             self.pages.push(page);
         }
+        for gone in old {
+            if let Some(token) = gone.opened {
+                forget_opened(token);
+            }
+            if let Some(window) = gone.popup_window {
+                windows_gone.push(window);
+            }
+        }
+        (windows_wanted, windows_gone)
     }
 
     pub fn page(&self, id: u64) -> Option<&Page> {
@@ -888,6 +916,14 @@ impl Terms {
         id: u64,
         cx: &mut Context<Self>,
     ) -> Option<AnyWindowHandle> {
+        if self.remote {
+            if let Some(page) = self.page_mut(id) {
+                page.popup = false;
+                page.engine = None;
+            }
+            self.ask_owner(cx, || term::mirror::Cmd::DockPopup { id });
+            return None;
+        }
         let page = self.page_mut(id).filter(|p| p.popup)?;
         page.popup = false;
         let window = page.popup_window.take();
@@ -1525,6 +1561,9 @@ impl Terms {
             return false;
         };
         let page = self.pages.remove(at);
+        if let Some(token) = page.opened {
+            forget_opened(token);
+        }
         self.pdf_running.remove(&id);
         self.previews.remove(&id);
         let (waiting, rest) = std::mem::take(&mut self.pdf_jobs)
@@ -2063,35 +2102,53 @@ impl Terms {
         page: Result<u64, String>,
         cx: &mut Context<Self>,
     ) {
-        let opened = match page {
-            Ok(token) => take_opened(token),
+        let token = match page {
+            Ok(token) => token,
             Err(e) => {
                 self.fail(
                     format!("{url} を開いたページとつないで開けませんでした: {e}"),
                     cx,
                 );
-                None
+                let fallback = match popup && is_web(&url) {
+                    true => Event::Popup(url),
+                    false => Event::NewTab(url),
+                };
+                self.on_page_event(id, fallback, cx);
+                return;
             }
         };
-        let fallback = |url: String| match popup && is_web(&url) {
-            true => Event::Popup(url),
-            false => Event::NewTab(url),
-        };
-        let Some(opened) = opened else {
-            self.on_page_event(id, fallback(url), cx);
-            return;
-        };
-        let Some(from) = self.page(id) else {
-            return;
-        };
-        if from.reader.is_some() {
+        if self.page(id).is_none_or(|p| p.reader.is_some()) {
+            forget_opened(token);
             return;
         }
-        if self.remote {
-            drop(opened);
-            self.on_page_event(id, fallback(url), cx);
+        if self.ask_owner(cx, || term::mirror::Cmd::Opened {
+            from: id,
+            url: url.clone(),
+            popup,
+            token,
+        }) {
             return;
         }
+        self.open_opened(id, url, popup, token, None, cx);
+    }
+
+    pub(crate) fn open_opened(
+        &mut self,
+        id: u64,
+        url: String,
+        popup: bool,
+        token: u64,
+        child: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        let forget = |cx: &mut Context<Self>| match child {
+            Some(child) => term::mirror::forget_opened_in(child, token, cx),
+            None => forget_opened(token),
+        };
+        let Some(from) = self.page(id).filter(|p| p.reader.is_none()) else {
+            forget(cx);
+            return;
+        };
         let from_window = from.window;
         let from_file = is_file(&from.url);
         let from_artifact = crate::artifact::is_page(&from.url);
@@ -2101,23 +2158,27 @@ impl Terms {
         };
         let allowed = !(from_artifact && !is_web(&url)) && (!is_file(&url) || from_file);
         match opens {
-            Opens::Nothing => {}
-            _ if !allowed => {}
-            Opens::Window => {
-                cx.defer(move |cx| crate::browser_popup::open(&url, from_window, Some(opened), cx));
+            Opens::Nothing => forget(cx),
+            _ if !allowed || !self.db.read(cx).unlocked => forget(cx),
+            Opens::Window if child.is_some() => {
+                if let Some(popup) = self.open_popup_page(&url, cx) {
+                    if let Some(page) = self.page_mut(popup) {
+                        page.opened = Some(token);
+                    }
+                }
             }
-            Opens::Tab => self.open_opened_tab(&url, opened, cx),
+            Opens::Window => {
+                cx.defer(move |cx| crate::browser_popup::open(&url, from_window, Some(token), cx));
+            }
+            Opens::Tab => self.open_opened_tab(&url, token, cx),
         }
     }
 
-    fn open_opened_tab(&mut self, url: &str, opened: Opened, cx: &mut Context<Self>) {
-        if !self.db.read(cx).unlocked {
-            return;
-        }
+    fn open_opened_tab(&mut self, url: &str, token: u64, cx: &mut Context<Self>) {
         let id = self.next;
         self.next += 1;
         let mut page = Page::new(id, normalize(url));
-        opened.attach(&mut page);
+        page.opened = Some(token);
         self.pages.push(page);
         self.active = Some(id);
         self.focus_wanted = false;
@@ -2136,7 +2197,7 @@ impl Terms {
             page.creating = false;
             return;
         }
-        if let Some(engine) = page.pending.take() {
+        if let Some(engine) = page.opened.and_then(|token| adopt_opened(token, id)) {
             let bounds = page.bounds.unwrap_or_default();
             let made = engine
                 .move_into(window)

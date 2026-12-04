@@ -3784,14 +3784,6 @@ fn a_tab_a_page_opens_keeps_the_page_that_opened_it(cx: &mut TestAppContext, spo
     let new = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     assert_ne!(new, tab, "{spot:?}");
     assert_eq!(cx.update(|_| browser::waiting_opened()), 0, "{spot:?}");
-    if matches!(spot, ShellSpot::Child) {
-        assert!(opened.dropped.get(), "{spot:?}");
-        assert_eq!(
-            world.fake(new).url.borrow().as_str(),
-            "https://k2vd8qmz.example/sign"
-        );
-        return;
-    }
     assert_eq!(world.made.borrow().len(), builds, "{spot:?}");
     assert!(!opened.dropped.get(), "{spot:?}");
     assert!(
@@ -3835,10 +3827,6 @@ fn a_small_window_a_page_opens_keeps_the_page_that_opened_it(
     let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
         .expect("と見当がつかぬ何でも薄暗いじめ");
     assert_eq!(terms(cx, |t| t.active), Some(tab));
-    if matches!(spot, ShellSpot::Child) {
-        assert!(opened.dropped.get(), "{spot:?}");
-        return;
-    }
     let popup = cx
         .update(|cx| cx.windows())
         .into_iter()
@@ -3866,6 +3854,44 @@ fn a_small_window_a_page_opens_keeps_the_page_that_opened_it(
 every_shell_place!(
     every_shell_place_keeps_the_opener_of_a_small_window_a_page_opens,
     a_small_window_a_page_opens_keeps_the_page_that_opened_it
+);
+
+fn a_small_window_a_page_opens_docks_into_a_tab(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
+    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let before = cx.update(|cx| cx.windows());
+    let opened = world.opened_by(tab, "https://k2vd8qmz.example/dock", true);
+    ui(cx, window, |_, _| {});
+    cx.run_until_parked();
+    let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
+        .expect("と見当がつかぬ何でも薄暗いじめ");
+    let popup = cx
+        .update(|cx| cx.windows())
+        .into_iter()
+        .find(|w| !before.contains(w))
+        .expect("いう話であるしかしその");
+    cx.update_window(popup, |_, window, cx| window.click("popup-dock", cx))
+        .unwrap();
+    cx.run_until_parked();
+    ui(cx, window, |_, _| {});
+    cx.run_until_parked();
+    assert!(opened.dropped.get(), "{spot:?}");
+    assert!(!cx.update(|cx| cx.windows()).contains(&popup), "{spot:?}");
+    assert!(
+        terms(cx, |t| t.page(small).is_some_and(|p| !p.popup)),
+        "{spot:?}"
+    );
+    assert!(terms(cx, |t| t.order().contains(&small)), "{spot:?}");
+    assert_eq!(cx.update(|_| browser::waiting_opened()), 0, "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_docks_a_small_window_a_page_opens,
+    a_small_window_a_page_opens_docks_into_a_tab
 );
 
 fn a_page_hides_in_the_frame_that_leaves_it(cx: &mut TestAppContext, spot: ShellSpot) {
