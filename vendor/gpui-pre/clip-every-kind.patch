@@ -1,0 +1,726 @@
+diff --git a/src/app/test_context.rs b/src/app/test_context.rs
+index 60c94c2..5efbd6d 100644
+--- a/src/app/test_context.rs
++++ b/src/app/test_context.rs
+@@ -481,6 +481,12 @@ impl TestAppContext {
+         self.test_window(window_handle).simulate_resize(size);
+     }
+ 
++    /// Simulates the display of the window changing its scale factor, keeping its size.
++    pub fn simulate_window_scale(&self, window_handle: AnyWindowHandle, scale_factor: f32) {
++        let mut window = self.test_window(window_handle);
++        window.simulate_scale_factor_change(scale_factor);
++    }
++
+     /// Simulates the user moving the window to `origin` on the screen, keeping its size.
+     pub fn simulate_window_move(&self, window_handle: AnyWindowHandle, origin: Point<Pixels>) {
+         self.test_window(window_handle).simulate_move(origin);
+diff --git a/src/scene.rs b/src/scene.rs
+index e2c7473..e597e28 100644
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -65,6 +65,9 @@ pub struct Scene {
+     pub surfaces: Vec<PaintSurface>,
+     pub native_views: Vec<PaintNativeView>,
+     animations: Vec<SpriteAnimation>,
++    round_clips: Vec<RoundClip>,
++    round_clip_starts: Vec<usize>,
++    round_clip_records: Vec<(RoundClip, Range<usize>)>,
+ }
+ 
+ #[expect(missing_docs)]
+@@ -84,19 +87,151 @@ impl Scene {
+         self.surfaces.clear();
+         self.native_views.clear();
+         self.animations.clear();
++        self.round_clips.clear();
++        self.round_clip_starts.clear();
++        self.round_clip_records.clear();
++    }
++
++    /// Starts a rounded area: until [`Self::pop_round_clip`], every primitive inserted is cut to
++    /// stay inside its rounded corners, whatever its kind.
++    pub(crate) fn push_round_clip(
++        &mut self,
++        bounds: Bounds<ScaledPixels>,
++        radii: Corners<ScaledPixels>,
++    ) {
++        self.round_clips.push(RoundClip { bounds, radii });
++        self.round_clip_starts.push(self.paint_operations.len());
++    }
++
++    pub(crate) fn pop_round_clip(&mut self) {
++        let clip = self.round_clips.pop();
++        let start = self.round_clip_starts.pop();
++        if let (Some(clip), Some(start)) = (clip, start) {
++            self.round_clip_records
++                .push((clip, start..self.paint_operations.len()));
++        }
++    }
++
++    /// The masks a primitive is painted with so that it stays inside the rounded areas it is
++    /// inserted in, or `None` when it already does. `moving` is for a sprite an animation moves,
++    /// which can reach anywhere inside its mask.
++    fn round_masks(
++        &self,
++        primitive: &Primitive,
++        moving: bool,
++    ) -> Option<SmallVec<[Bounds<ScaledPixels>; 8]>> {
++        if self.round_clips.is_empty() || primitive.kind() == PrimitiveKind::NativeView {
++            return None;
++        }
++        let shown = if moving {
++            primitive.content_mask().bounds
++        } else {
++            primitive.clipped_bounds()
++        };
++        if shown.is_empty() {
++            return None;
++        }
++        let own = match primitive {
++            Primitive::Quad(quad) => Some((quad.bounds, quad.corner_radii)),
++            Primitive::PolychromeSprite(sprite) => Some((sprite.bounds, sprite.corner_radii)),
++            _ => None,
++        };
++        let mut masks: SmallVec<[Bounds<ScaledPixels>; 8]> = SmallVec::new();
++        masks.push(shown);
++        let mut cut = false;
++        for clip in &self.round_clips {
++            if let Some((bounds, radii)) = own
++                && clip.holds_rounded(shown, bounds, radii)
++            {
++                continue;
++            }
++            let mut next: SmallVec<[Bounds<ScaledPixels>; 8]> = SmallVec::new();
++            for mask in &masks {
++                match clip.cut(*mask) {
++                    Some(parts) => {
++                        cut = true;
++                        next.extend(parts);
++                    }
++                    None => next.push(*mask),
++                }
++            }
++            masks = next;
++        }
++        cut.then_some(masks)
++    }
++
++    /// The bounds of what is painted over the corners of the rounded areas of this scene: for
++    /// each corner, what covers a point just outside its curve and was painted inside the area,
++    /// or after it without reaching out of the area's box (what reaches out lies over the area,
++    /// like a menu). Only areas as large as a panel, with corners as round as a panel's, are
++    /// looked at.
++    pub fn corner_leaks(&self, scale: f32) -> Vec<Bounds<ScaledPixels>> {
++        let min_radius = 10. * scale;
++        let min_size = ScaledPixels(96. * scale);
++        let slack = 2. * scale + 0.5;
++        let mut leaks = Vec::new();
++        for (clip, range) in &self.round_clip_records {
++            let b = clip.bounds;
++            if b.size.width < min_size || b.size.height < min_size {
++                continue;
++            }
++            for (radius, x, y, sx, sy) in clip.corners() {
++                if radius < min_radius {
++                    continue;
++                }
++                let step = radius * 0.146;
++                let outside_curve = (x + sx * step, y + sy * step);
++                for (index, operation) in self.paint_operations.iter().enumerate().skip(range.start)
++                {
++                    let PaintOperation::Primitive(primitive) = operation else {
++                        continue;
++                    };
++                    if !primitive.covers(outside_curve) {
++                        continue;
++                    }
++                    let shown = primitive.clipped_bounds();
++                    let within = shown.left().0 >= b.left().0 - slack
++                        && shown.top().0 >= b.top().0 - slack
++                        && shown.right().0 <= b.right().0 + slack
++                        && shown.bottom().0 <= b.bottom().0 + slack;
++                    if index < range.end || within {
++                        leaks.push(*primitive.bounds());
++                    }
++                }
++            }
++        }
++        leaks
+     }
+ 
+     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
+     /// sprite's color is taken as its color before the animation's alpha.
+     pub(crate) fn insert_animated_sprite(
+         &mut self,
+-        mut sprite: MonochromeSprite,
++        sprite: MonochromeSprite,
+         mut animation: SpriteAnimation,
+     ) {
+-        sprite.animation = SpriteAnimationId(self.animations.len() as u32);
+         animation.base_color = sprite.color;
+-        if self.try_insert_primitive(sprite.into()) {
+-            self.animations.push(animation);
++        for sprite in self.sprite_pieces(sprite) {
++            let sprite = MonochromeSprite {
++                animation: SpriteAnimationId(self.animations.len() as u32),
++                ..sprite
++            };
++            if self.insert_piece(sprite.into()) {
++                self.animations.push(animation);
++            }
++        }
++    }
++
++    fn sprite_pieces(&self, sprite: MonochromeSprite) -> SmallVec<[MonochromeSprite; 1]> {
++        match self.round_masks(&Primitive::MonochromeSprite(sprite), true) {
++            Some(masks) => masks
++                .into_iter()
++                .map(|bounds| MonochromeSprite {
++                    content_mask: ContentMask { bounds },
++                    ..sprite
++                })
++                .collect(),
++            None => SmallVec::from_iter([sprite]),
+         }
+     }
+ 
+@@ -124,21 +259,26 @@ impl Scene {
+         at: Pixels,
+     ) {
+         let base_color = sprite.color;
+-        sprite.animation = SpriteAnimationId(self.animations.len() as u32);
+         sprite.color = base_color.opacity(shimmer.rest);
+-        if self.try_insert_primitive(sprite.into()) {
+-            let mut pace = TimedTransformation::new(shimmer.period);
+-            if let Some(max_fps) = shimmer.max_fps {
+-                pace = pace.with_max_fps(max_fps);
++        for sprite in self.sprite_pieces(sprite) {
++            let sprite = MonochromeSprite {
++                animation: SpriteAnimationId(self.animations.len() as u32),
++                ..sprite
++            };
++            if self.insert_piece(sprite.into()) {
++                let mut pace = TimedTransformation::new(shimmer.period);
++                if let Some(max_fps) = shimmer.max_fps {
++                    pace = pace.with_max_fps(max_fps);
++                }
++                self.animations.push(SpriteAnimation {
++                    transformation: pace,
++                    center: Point::default(),
++                    scale_factor: 1.,
++                    base_color,
++                    sprite_index: usize::MAX,
++                    shimmer: Some((shimmer, at)),
++                });
+             }
+-            self.animations.push(SpriteAnimation {
+-                transformation: pace,
+-                center: Point::default(),
+-                scale_factor: 1.,
+-                base_color,
+-                sprite_index: usize::MAX,
+-                shimmer: Some((shimmer, at)),
+-            });
+         }
+     }
+ 
+@@ -256,6 +396,19 @@ impl Scene {
+ 
+     /// Returns whether the primitive was kept, rather than clipped away.
+     fn try_insert_primitive(&mut self, primitive: Primitive) -> bool {
++        match self.round_masks(&primitive, false) {
++            Some(masks) => {
++                let mut kept = false;
++                for mask in masks {
++                    kept |= self.insert_piece(primitive.clone().masked(mask));
++                }
++                kept
++            }
++            None => self.insert_piece(primitive),
++        }
++    }
++
++    fn insert_piece(&mut self, primitive: Primitive) -> bool {
+         let clipped_bounds = primitive.clipped_bounds();
+         if clipped_bounds.is_empty() {
+             return false;
+@@ -317,7 +470,9 @@ impl Scene {
+     }
+ 
+     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
+-        for operation in &prev_scene.paint_operations[range] {
++        let mut moved = Vec::with_capacity(range.len() + 1);
++        for operation in &prev_scene.paint_operations[range.clone()] {
++            moved.push(self.paint_operations.len());
+             match operation {
+                 PaintOperation::Primitive(primitive) => {
+                     // Animation ids index the scene they were inserted into.
+@@ -345,6 +500,15 @@ impl Scene {
+                 PaintOperation::EndLayer => self.pop_layer(),
+             }
+         }
++        moved.push(self.paint_operations.len());
++        for (clip, kept) in &prev_scene.round_clip_records {
++            if kept.start >= range.start && kept.end <= range.end {
++                self.round_clip_records.push((
++                    *clip,
++                    moved[kept.start - range.start]..moved[kept.end - range.start],
++                ));
++            }
++        }
+     }
+ 
+     pub fn finish(&mut self) {
+@@ -526,6 +690,166 @@ impl PrimitiveKind {
+     }
+ }
+ 
++#[derive(Clone, Copy, Debug)]
++struct RoundClip {
++    bounds: Bounds<ScaledPixels>,
++    radii: Corners<ScaledPixels>,
++}
++
++impl RoundClip {
++    fn corners(&self) -> [(f32, f32, f32, f32, f32); 4] {
++        let b = self.bounds;
++        [
++            (self.radii.top_left.0, b.left().0, b.top().0, 1., 1.),
++            (self.radii.top_right.0, b.right().0, b.top().0, -1., 1.),
++            (self.radii.bottom_right.0, b.right().0, b.bottom().0, -1., -1.),
++            (self.radii.bottom_left.0, b.left().0, b.bottom().0, 1., -1.),
++        ]
++    }
++
++    /// The horizontal extent of the rounded area on the row whose center is `y`.
++    fn row(&self, y: f32) -> (f32, f32) {
++        let b = self.bounds;
++        let inset = |top: f32, bottom: f32| {
++            let from_top = y - b.top().0;
++            let from_bottom = b.bottom().0 - y;
++            let lost = |radius: f32, from: f32| {
++                if from >= radius {
++                    0.
++                } else {
++                    radius - (radius * radius - (radius - from).powi(2)).max(0.).sqrt()
++                }
++            };
++            lost(top, from_top).max(lost(bottom, from_bottom))
++        };
++        (
++            b.left().0 + inset(self.radii.top_left.0, self.radii.bottom_left.0),
++            b.right().0 - inset(self.radii.top_right.0, self.radii.bottom_right.0),
++        )
++    }
++
++    /// Whether a rectangle with its own rounded corners, shown through `shown`, stays inside
++    /// the rounded area without being cut.
++    fn holds_rounded(
++        &self,
++        shown: Bounds<ScaledPixels>,
++        bounds: Bounds<ScaledPixels>,
++        radii: Corners<ScaledPixels>,
++    ) -> bool {
++        let near = 0.5;
++        let c = self.bounds;
++        if shown.left().0 < c.left().0 - near
++            || shown.top().0 < c.top().0 - near
++            || shown.right().0 > c.right().0 + near
++            || shown.bottom().0 > c.bottom().0 + near
++        {
++            return false;
++        }
++        let own = [
++            radii.top_left.0,
++            radii.top_right.0,
++            radii.bottom_right.0,
++            radii.bottom_left.0,
++        ];
++        self.corners()
++            .into_iter()
++            .zip(own)
++            .all(|((r, cx, cy, sx, sy), own)| {
++                if r < near {
++                    return true;
++                }
++                let pick = |low: f32, high: f32, s: f32| if s > 0. { low } else { high };
++                let sx_shown = pick(shown.left().0, shown.right().0, sx);
++                let sy_shown = pick(shown.top().0, shown.bottom().0, sy);
++                let (dx, dy) = ((sx_shown - cx) * sx, (sy_shown - cy) * sy);
++                if dx >= r || dy >= r || (dx - r).powi(2) + (dy - r).powi(2) <= (r + near).powi(2)
++                {
++                    return true;
++                }
++                let own_x = pick(bounds.left().0, bounds.right().0, sx);
++                let own_y = pick(bounds.top().0, bounds.bottom().0, sy);
++                if (own_x - sx_shown).abs() > near || (own_y - sy_shown).abs() > near {
++                    return false;
++                }
++                let (ox, oy) = ((own_x - cx) * sx + own, (own_y - cy) * sy + own);
++                ((ox - r).powi(2) + (oy - r).powi(2)).sqrt() + own <= r + near
++            })
++    }
++
++    /// The parts of `shown` inside the rounded area, one device pixel row at a time where a
++    /// corner cuts it. `None` when all of `shown` is inside.
++    fn cut(&self, shown: Bounds<ScaledPixels>) -> Option<SmallVec<[Bounds<ScaledPixels>; 8]>> {
++        let c = self.bounds;
++        let r = self.radii;
++        let (left, top, right, bottom) = (
++            shown.left().0,
++            shown.top().0,
++            shown.right().0,
++            shown.bottom().0,
++        );
++        let within = left >= c.left().0
++            && top >= c.top().0
++            && right <= c.right().0
++            && bottom <= c.bottom().0;
++        let top_rows = r.top_left.0.max(r.top_right.0);
++        let bottom_rows = r.bottom_left.0.max(r.bottom_right.0);
++        let clear_of_rows = top >= c.top().0 + top_rows && bottom <= c.bottom().0 - bottom_rows;
++        let clear_of_columns = left >= c.left().0 + r.top_left.0.max(r.bottom_left.0)
++            && right <= c.right().0 - r.top_right.0.max(r.bottom_right.0);
++        if within && (clear_of_rows || clear_of_columns) {
++            return None;
++        }
++        let top = top.max(c.top().0);
++        let bottom = bottom.min(c.bottom().0);
++        let mut parts: SmallVec<[(f32, f32, f32, f32); 8]> = SmallVec::new();
++        let mut y = top.floor();
++        while y < bottom {
++            let center = y + 0.5;
++            let curved = center - c.top().0 < top_rows || c.bottom().0 - center < bottom_rows;
++            let next = if curved {
++                y + 1.
++            } else {
++                (c.bottom().0 - bottom_rows).floor().max(y + 1.)
++            };
++            let (from, to) = (y.max(top), next.min(bottom));
++            let (row_left, row_right) = if curved {
++                self.row(center)
++            } else {
++                (c.left().0, c.right().0)
++            };
++            let (row_left, row_right) = (left.max(row_left), right.min(row_right));
++            if row_right > row_left && to > from {
++                match parts.last_mut() {
++                    Some(last) if last.0 == row_left && last.2 == row_right && last.3 == from => {
++                        last.3 = to
++                    }
++                    _ => parts.push((row_left, from, row_right, to)),
++                }
++            }
++            y = next;
++        }
++        if let [(l, t, r, b)] = parts[..]
++            && l == left
++            && t == shown.top().0
++            && r == right
++            && b == shown.bottom().0
++        {
++            return None;
++        }
++        Some(
++            parts
++                .into_iter()
++                .map(|(l, t, r, b)| {
++                    Bounds::from_corners(
++                        Point::new(ScaledPixels(l), ScaledPixels(t)),
++                        Point::new(ScaledPixels(r), ScaledPixels(b)),
++                    )
++                })
++                .collect(),
++        )
++    }
++}
++
+ pub(crate) enum PaintOperation {
+     Primitive(Primitive),
+     StartLayer,
+@@ -590,6 +914,55 @@ impl Primitive {
+             .intersect(&self.content_mask().bounds)
+     }
+ 
++    fn masked(mut self, bounds: Bounds<ScaledPixels>) -> Self {
++        let mask = match &mut self {
++            Primitive::Shadow(shadow) => &mut shadow.content_mask,
++            Primitive::Quad(quad) => &mut quad.content_mask,
++            Primitive::Path(path) => &mut path.paint.content_mask,
++            Primitive::Underline(underline) => &mut underline.content_mask,
++            Primitive::MonochromeSprite(sprite) => &mut sprite.content_mask,
++            Primitive::SubpixelSprite(sprite) => &mut sprite.content_mask,
++            Primitive::PolychromeSprite(sprite) => &mut sprite.content_mask,
++            Primitive::Surface(surface) => &mut surface.content_mask,
++            Primitive::NativeView(native_view) => &mut native_view.content_mask,
++        };
++        mask.bounds = bounds;
++        self
++    }
++
++    fn covers(&self, (x, y): (f32, f32)) -> bool {
++        let inside = |b: &Bounds<ScaledPixels>| {
++            x >= b.left().0 && x < b.right().0 && y >= b.top().0 && y < b.bottom().0
++        };
++        let rounded = |b: &Bounds<ScaledPixels>, radii: &Corners<ScaledPixels>| {
++            let corners = [
++                (radii.top_left.0, b.left().0, b.top().0, 1., 1.),
++                (radii.top_right.0, b.right().0, b.top().0, -1., 1.),
++                (radii.bottom_right.0, b.right().0, b.bottom().0, -1., -1.),
++                (radii.bottom_left.0, b.left().0, b.bottom().0, 1., -1.),
++            ];
++            corners.into_iter().all(|(r, cx, cy, sx, sy)| {
++                let (dx, dy) = ((x - cx) * sx, (y - cy) * sy);
++                dx >= r || dy >= r || (dx - r).powi(2) + (dy - r).powi(2) <= r * r
++            })
++        };
++        if !inside(&self.clipped_bounds()) {
++            return false;
++        }
++        match self {
++            Primitive::Shadow(_) | Primitive::NativeView(_) => false,
++            Primitive::Quad(quad) => {
++                (!quad.background.is_transparent()
++                    || (!quad.border_color.is_transparent()
++                        && quad.border_widths != Edges::default()))
++                    && rounded(&quad.bounds, &quad.corner_radii)
++            }
++            Primitive::PolychromeSprite(sprite) => rounded(&sprite.bounds, &sprite.corner_radii),
++            Primitive::MonochromeSprite(sprite) => !sprite.color.is_transparent(),
++            _ => true,
++        }
++    }
++
+     pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
+         match self {
+             Primitive::Shadow(shadow) => &shadow.content_mask,
+diff --git a/src/window.rs b/src/window.rs
+index 0fcac7f..148b3ac 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1074,8 +1074,6 @@ pub(crate) struct Frame {
+     debug_bounds_records: Vec<(String, Bounds<Pixels>)>,
+     #[cfg(any(test, feature = "test-support"))]
+     text_shimmers: Vec<TextShimmer>,
+-    #[cfg(any(test, feature = "test-support"))]
+-    corner_leaks: Vec<Bounds<Pixels>>,
+     #[cfg(any(feature = "inspector", debug_assertions))]
+     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
+     #[cfg(any(feature = "inspector", debug_assertions))]
+@@ -1100,8 +1098,6 @@ pub(crate) struct PaintIndex {
+     debug_bounds_index: usize,
+     #[cfg(any(test, feature = "test-support"))]
+     text_shimmers_index: usize,
+-    #[cfg(any(test, feature = "test-support"))]
+-    corner_leaks_index: usize,
+     mouse_listeners_index: usize,
+     window_control_hitboxes_index: usize,
+     input_handlers_index: usize,
+@@ -1141,8 +1137,6 @@ impl Frame {
+             debug_bounds_records: Vec::new(),
+             #[cfg(any(test, feature = "test-support"))]
+             text_shimmers: Vec::new(),
+-            #[cfg(any(test, feature = "test-support"))]
+-            corner_leaks: Vec::new(),
+ 
+             #[cfg(any(feature = "inspector", debug_assertions))]
+             next_inspector_instance_ids: FxHashMap::default(),
+@@ -1174,7 +1168,6 @@ impl Frame {
+             self.debug_bounds.clear();
+             self.debug_bounds_records.clear();
+             self.text_shimmers.clear();
+-            self.corner_leaks.clear();
+         }
+ 
+         #[cfg(any(feature = "inspector", debug_assertions))]
+@@ -3342,12 +3335,19 @@ impl Window {
+         self.rendered_frame.scene.underlines.clone()
+     }
+ 
+-    /// Returns the bounds of the quads in the most recently rendered frame that cover a part of a
+-    /// rounded corner outside its curve, inside an element that clips its children to its rounded
+-    /// corners.
++    /// Returns the bounds of what the most recently rendered frame paints over the rounded
++    /// corners of the elements that clip their children to their rounded corners: whatever covers
++    /// a point just outside a corner's curve without covering the point just outside the element.
++    /// Every kind of primitive counts, painted inside the element or not, redrawn or reused.
+     #[cfg(any(test, feature = "test-support"))]
+     pub fn corner_leaks(&self) -> Vec<Bounds<Pixels>> {
+-        self.rendered_frame.corner_leaks.clone()
++        let scale = self.scale_factor();
++        self.rendered_frame
++            .scene
++            .corner_leaks(scale)
++            .into_iter()
++            .map(|bounds| bounds.map(|value| px(value.0 / scale)))
++            .collect()
+     }
+ 
+     /// Returns the shimmers of the texts in the most recently rendered frame.
+@@ -4586,8 +4586,6 @@ impl Window {
+             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
+             #[cfg(any(test, feature = "test-support"))]
+             text_shimmers_index: self.next_frame.text_shimmers.len(),
+-            #[cfg(any(test, feature = "test-support"))]
+-            corner_leaks_index: self.next_frame.corner_leaks.len(),
+             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
+             window_control_hitboxes_index: self.next_frame.window_control_hitboxes.len(),
+             input_handlers_index: self.next_frame.input_handlers.len(),
+@@ -4612,11 +4610,6 @@ impl Window {
+             &self.rendered_frame.text_shimmers
+                 [range.start.text_shimmers_index..range.end.text_shimmers_index],
+         );
+-        #[cfg(any(test, feature = "test-support"))]
+-        self.next_frame.corner_leaks.extend_from_slice(
+-            &self.rendered_frame.corner_leaks
+-                [range.start.corner_leaks_index..range.end.corner_leaks_index],
+-        );
+         self.next_frame.cursor_styles.extend(
+             self.rendered_frame.cursor_styles
+                 [range.start.cursor_styles_index..range.end.cursor_styles_index]
+@@ -4744,9 +4737,16 @@ impl Window {
+     ) -> R {
+         self.with_content_mask(mask, |window| match rounded {
+             Some(clip) => {
++                let scale = window.scale_factor();
++                let snapped = window.snap_bounds(clip.0);
++                window
++                    .next_frame
++                    .scene
++                    .push_round_clip(snapped, clip.1.scale(scale));
+                 window.rounded_clip_stack.push(clip);
+                 let result = f(window);
+                 window.rounded_clip_stack.pop();
++                window.next_frame.scene.pop_round_clip();
+                 result
+             }
+             None => f(window),
+@@ -4769,26 +4769,15 @@ impl Window {
+             .corner_radii
+     }
+ 
+-    #[cfg(any(test, feature = "test-support"))]
+-    fn record_corner_leak(&mut self, quad: &PaintQuad) {
+-        if quad.background.is_transparent()
+-            && (quad.border_widths == Edges::default() || quad.border_color.is_transparent())
+-        {
+-            return;
+-        }
+-        let shown = quad.bounds.intersect(&self.content_mask().bounds);
+-        if self
+-            .rounded_clip_stack
+-            .iter()
+-            .any(|(clip, radii)| leaks_from_round_corner(quad, shown, *clip, *radii))
+-        {
+-            self.next_frame.corner_leaks.push(quad.bounds);
+-        }
+-    }
+-
+     fn round_into_clips(&self, mut quad: PaintQuad) -> PaintQuad {
++        let scale = self.scale_factor();
++        let near = if scale.fract() == 0. {
++            px(0.5)
++        } else {
++            px((1. / scale).max(0.5))
++        };
+         for (clip, radii) in &self.rounded_clip_stack {
+-            quad = round_into_clip(quad, *clip, *radii);
++            quad = round_into_clip(quad, *clip, *radii, near);
+         }
+         quad
+     }
+@@ -5304,8 +5293,6 @@ impl Window {
+         self.invalidator.debug_assert_paint();
+ 
+         let quad = self.round_into_clips(quad);
+-        #[cfg(any(test, feature = "test-support"))]
+-        self.record_corner_leak(&quad);
+         let opacity = self.element_opacity();
+         let snapped_bounds = self.snap_bounds(quad.bounds);
+         let snapped_border_widths = self.snap_border_widths(quad.border_widths);
+@@ -11391,8 +11378,12 @@ mod inspector_tests {
+     }
+ }
+ 
+-fn round_into_clip(mut quad: PaintQuad, clip: Bounds<Pixels>, radii: Corners<Pixels>) -> PaintQuad {
+-    let near = px(0.5);
++fn round_into_clip(
++    mut quad: PaintQuad,
++    clip: Bounds<Pixels>,
++    radii: Corners<Pixels>,
++    near: Pixels,
++) -> PaintQuad {
+     let b = quad.bounds;
+     let reaches = Edges {
+         top: b.top() <= clip.top() + near,
+@@ -11476,69 +11467,6 @@ fn round_into_clip(mut quad: PaintQuad, clip: Bounds<Pixels>, radii: Corners<Pix
+     quad
+ }
+ 
+-#[cfg(any(test, feature = "test-support"))]
+-fn leaks_from_round_corner(
+-    quad: &PaintQuad,
+-    shown: Bounds<Pixels>,
+-    clip: Bounds<Pixels>,
+-    radii: Corners<Pixels>,
+-) -> bool {
+-    let near = 0.5;
+-    if f32::from(shown.size.width) < near || f32::from(shown.size.height) < near {
+-        return false;
+-    }
+-    let b = quad.bounds;
+-    let filled = !quad.background.is_transparent();
+-    let lined = |one: Pixels, other: Pixels| {
+-        filled || (!quad.border_color.is_transparent() && (one > Pixels::ZERO || other > Pixels::ZERO))
+-    };
+-    let w = quad.border_widths;
+-    let corners = [
+-        (radii.top_left, clip.origin, -1., -1., quad.corner_radii.top_left, lined(w.top, w.left)),
+-        (radii.top_right, clip.top_right(), 1., -1., quad.corner_radii.top_right, lined(w.top, w.right)),
+-        (radii.bottom_right, clip.bottom_right(), 1., 1., quad.corner_radii.bottom_right, lined(w.bottom, w.right)),
+-        (radii.bottom_left, clip.bottom_left(), -1., 1., quad.corner_radii.bottom_left, lined(w.bottom, w.left)),
+-    ];
+-    corners.into_iter().any(|(radius, corner, sx, sy, own, painted)| {
+-        let r = f32::from(radius);
+-        if r < near || !painted {
+-            return false;
+-        }
+-        let (cx, cy) = (f32::from(corner.x), f32::from(corner.y));
+-        let square = Bounds::from_corners(
+-            point(px(cx.min(cx - sx * r)), px(cy.min(cy - sy * r))),
+-            point(px(cx.max(cx - sx * r)), px(cy.max(cy - sy * r))),
+-        );
+-        let part = shown.intersect(&square);
+-        if f32::from(part.size.width) < near || f32::from(part.size.height) < near {
+-            return false;
+-        }
+-        let pick = |low: Pixels, high: Pixels, s: f32| f32::from(if s < 0. { low } else { high });
+-        let (outer_x, outer_y) = (
+-            pick(part.left(), part.right(), sx),
+-            pick(part.top(), part.bottom(), sy),
+-        );
+-        let (center_x, center_y) = (cx - sx * r, cy - sy * r);
+-        let dist = ((outer_x - center_x).powi(2) + (outer_y - center_y).powi(2)).sqrt();
+-        if dist <= r + near {
+-            return false;
+-        }
+-        let own_x = pick(b.left(), b.right(), sx);
+-        let own_y = pick(b.top(), b.bottom(), sy);
+-        let own = f32::from(own);
+-        let inset = (own_x - cx).abs().min((own_y - cy).abs());
+-        let own_center = (own_x - sx * own, own_y - sy * own);
+-        let inside_curve = ((own_center.0 - center_x).powi(2) + (own_center.1 - center_y).powi(2))
+-            .sqrt()
+-            + own
+-            <= r + near;
+-        let rounded_here = (own_x - outer_x).abs() <= near
+-            && (own_y - outer_y).abs() <= near
+-            && (own + inset >= r - near || inside_curve);
+-        !rounded_here
+-    })
+-}
+-
+ fn pull_from_round_corners(
+     shape: Bounds<Pixels>,
+     clip: Bounds<Pixels>,

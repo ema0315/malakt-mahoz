@@ -3764,10 +3764,21 @@ fn a_page_rounds_its_corners_with_the_card_here(cx: &mut TestAppContext, spot: S
     ui(cx, window, |_, _| {});
     let fake = world.fake(tab);
     let shown = |cx: &mut TestAppContext| {
-        let leaks = cx
-            .update_window(window, |_, window, _| window.corner_leaks())
-            .unwrap();
-        assert!(leaks.is_empty(), "{spot:?} {leaks:?}");
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            cx.simulate_window_scale(window, scale);
+            cx.run_until_parked();
+            ui(cx, window, |_, _| {});
+            let leaks = cx
+                .update_window(window, |_, window, _| window.corner_leaks())
+                .unwrap();
+            assert!(leaks.is_empty(), "{spot:?} {scale} {leaks:?}");
+            cx.simulate_window_frame(window);
+            cx.run_until_parked();
+            let leaks = cx
+                .update_window(window, |_, window, _| window.corner_leaks())
+                .unwrap();
+            assert!(leaks.is_empty(), "{spot:?} {scale} {leaks:?}");
+        }
         fake.corners.get().expect("どこで生れたか")
     };
     if matches!(spot, ShellSpot::Docked) {
