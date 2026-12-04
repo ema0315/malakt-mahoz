@@ -581,7 +581,7 @@ op update_ai_bot(
   @doc("毎日この HH:MM の時刻に、bot が今日のタスクを見て、通知で声をかける。09:00 の形で書く。空文字でやめる")
   check_in?: string,
 
-  @doc("会話の画面の背景。tint は色を薄く敷く、fade は上から下へのグラデーション、lines は斜めの線、image:画像 は画像。画像には、PNG・JPEG・SVG の画像ファイルの絶対パスか、list_ai_bots の icon と background にある custom- で始まる名前を書く。パスの先頭の ~ はホーム。ユーザーが添えた画像は、そのファイルのパスを書く。ファイルはアプリに取り込まれ、background は取り込んだ画像の名前になる。tint:#rrggbb、fade:#rrggbb,#rrggbb、lines:#rrggbb で色を決められる。色を書かないと bot の色になる。アイコンや色に合う色を選ぶ。色はアプリがテーマの背景に薄く混ぜて敷くので、ライトでもダークでも文字が読める。後ろに空白で区切って vivid を足すと、色が濃くなり画像がはっきり出る。さらに sparkle（星がきらめく）・float（丸がふわふわ動く）・spin（光の筋が回る）のどれか 1 つを足すと背景が動く。fade:#ff4fa3,#ffd23f vivid sparkle の形で書く。空文字で背景なし")
+  @doc("会話の画面の背景。tint は色を薄く敷く、fade は上から下へのグラデーション、lines は斜めの線、image:画像 は画像。画像には、PNG・JPEG・SVG の画像ファイルの絶対パスか、list_ai_bots の icon と background にある custom- で始まる名前を書く。パスの先頭の ~ はホーム。ユーザーが添えた画像は、そのファイルのパスを書く。ファイルはアプリに取り込まれ、background は取り込んだ画像の名前になる。tint:#rrggbb、fade:#rrggbb,#rrggbb,#rrggbb、lines:#rrggbb,#rrggbb で色を決められる。色はカンマで区切っていくつでも並べられ、#rgb の 3 桁でもよい。tint と fade は並べた色を上から順につなぎ、lines は最初の色が線、残りが地の色になる。色を書かないと bot の色になる。アイコンや色に合う色を選ぶ。色はアプリがテーマの背景に薄く混ぜて敷くので、ライトでもダークでも文字が読める。後ろに空白で区切って vivid を足すと、色が濃くなり画像がはっきり出る。さらに sparkle（星がきらめく）・float（丸がふわふわ動く）・spin（光の筋が回る）を足すと背景が動き、いくつでも重ねられる。fade:#ff4fa3,#ffd23f vivid sparkle spin の形で書く。空文字で背景なし")
   background?: string,
 
   @doc("true でこの bot をメインの bot にする。それまでのメインの bot と入れ替わる")

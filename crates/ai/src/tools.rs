@@ -4760,9 +4760,12 @@ mod tests {
         let moving = run(
             &mut store,
             "update_ai_bot",
-            json!({"id": id, "background": format!("image:{path} sparkle vivid")}),
+            json!({"id": id, "background": format!("image:{path} spin sparkle vivid")}),
         );
-        assert_eq!(moving["background"], format!("{background} vivid sparkle"));
+        assert_eq!(
+            moving["background"],
+            format!("{background} vivid sparkle spin")
+        );
         run(
             &mut store,
             "update_ai_bot",

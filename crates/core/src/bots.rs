@@ -86,9 +86,9 @@ pub struct AiBot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Backdrop {
-    Tint(Option<u32>),
-    Fade(Option<u32>, Option<u32>),
-    Lines(Option<u32>),
+    Tint(Vec<u32>),
+    Fade(Vec<u32>),
+    Lines(Vec<u32>),
     Image(String),
 }
 
@@ -113,6 +113,44 @@ impl Effect {
     fn parse(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|e| e.as_str() == word)
     }
+
+    fn bit(self) -> u8 {
+        1 << Self::ALL
+            .iter()
+            .position(|e| *e == self)
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Effects(u8);
+
+impl Effects {
+    pub fn contains(self, effect: Effect) -> bool {
+        self.0 & effect.bit() != 0
+    }
+
+    pub fn with(self, effect: Effect) -> Self {
+        Self(self.0 | effect.bit())
+    }
+
+    pub fn toggled(self, effect: Effect) -> Self {
+        Self(self.0 ^ effect.bit())
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = Effect> {
+        Effect::ALL.into_iter().filter(move |e| self.contains(*e))
+    }
+}
+
+impl<const N: usize> From<[Effect; N]> for Effects {
+    fn from(effects: [Effect; N]) -> Self {
+        effects.into_iter().fold(Self::default(), Self::with)
+    }
 }
 
 pub const VIVID: &str = "vivid";
@@ -120,7 +158,7 @@ pub const VIVID: &str = "vivid";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BackdropStyle {
     pub vivid: bool,
-    pub effect: Option<Effect>,
+    pub effects: Effects,
 }
 
 impl BackdropStyle {
@@ -129,8 +167,8 @@ impl BackdropStyle {
         let mut style = Self::default();
         while let Some((head, word)) = rest.rsplit_once(char::is_whitespace) {
             match (word, Effect::parse(word)) {
-                (VIVID, _) if !style.vivid => style.vivid = true,
-                (_, Some(effect)) if style.effect.is_none() => style.effect = Some(effect),
+                (VIVID, _) => style.vivid = true,
+                (_, Some(effect)) => style.effects = style.effects.with(effect),
                 _ => break,
             }
             rest = head.trim_end();
@@ -140,10 +178,10 @@ impl BackdropStyle {
 
     pub fn suffix(self) -> String {
         let vivid = self.vivid.then_some(VIVID);
-        let effect = self.effect.map(Effect::as_str);
+        let effects = self.effects.iter().map(Effect::as_str);
         vivid
             .into_iter()
-            .chain(effect)
+            .chain(effects)
             .map(|word| format!(" {word}"))
             .collect()
     }
@@ -151,15 +189,30 @@ impl BackdropStyle {
 
 fn hex(text: &str) -> Option<u32> {
     let digits = text.trim().strip_prefix('#')?;
-    (digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| u32::from_str_radix(digits, 16).ok())
-        .flatten()
+    if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    match digits.len() {
+        6 => u32::from_str_radix(digits, 16).ok(),
+        3 => u32::from_str_radix(&digits.chars().flat_map(|c| [c, c]).collect::<String>(), 16).ok(),
+        _ => None,
+    }
 }
 
-fn one_hue(rest: Option<&str>) -> Option<Option<u32>> {
-    match rest {
-        None => Some(None),
-        Some(text) => hex(text).map(Some),
+fn hues(rest: Option<&str>) -> Option<Vec<u32>> {
+    match rest.filter(|r| !r.is_empty()) {
+        None => Some(Vec::new()),
+        Some(text) => text.split(',').map(hex).collect(),
+    }
+}
+
+fn hues_key(kind: &str, hues: &[u32]) -> String {
+    match hues {
+        [] => kind.to_owned(),
+        _ => {
+            let list: Vec<String> = hues.iter().map(|h| format!("#{h:06x}")).collect();
+            format!("{kind}:{}", list.join(","))
+        }
     }
 }
 
@@ -171,13 +224,9 @@ impl Backdrop {
             None => (text.trim(), None),
         };
         match kind {
-            "tint" => one_hue(rest).map(Self::Tint),
-            "lines" => one_hue(rest).map(Self::Lines),
-            "fade" => match rest.map(|r| r.split_once(',')) {
-                None => Some(Self::Fade(None, None)),
-                Some(None) => hex(rest?).map(|top| Self::Fade(Some(top), None)),
-                Some(Some((top, bottom))) => Some(Self::Fade(Some(hex(top)?), Some(hex(bottom)?))),
-            },
+            "tint" => hues(rest).map(Self::Tint),
+            "lines" => hues(rest).map(Self::Lines),
+            "fade" => hues(rest).map(Self::Fade),
             "image" => rest
                 .filter(|name| crate::icon::is_custom(name))
                 .map(|name| Self::Image(name.to_owned())),
@@ -186,15 +235,10 @@ impl Backdrop {
     }
 
     pub fn key(&self) -> String {
-        let hue = |kind: &str, hue: &Option<u32>| match hue {
-            None => kind.to_owned(),
-            Some(hue) => format!("{kind}:#{hue:06x}"),
-        };
         match self {
-            Self::Tint(h) => hue("tint", h),
-            Self::Lines(h) => hue("lines", h),
-            Self::Fade(Some(top), Some(bottom)) => format!("fade:#{top:06x},#{bottom:06x}"),
-            Self::Fade(top, _) => hue("fade", top),
+            Self::Tint(hues) => hues_key("tint", hues),
+            Self::Lines(hues) => hues_key("lines", hues),
+            Self::Fade(hues) => hues_key("fade", hues),
             Self::Image(name) => format!("image:{name}"),
         }
     }

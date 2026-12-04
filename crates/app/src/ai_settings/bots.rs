@@ -6,7 +6,7 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use malakt_core::bots::{AiBot, Backdrop, BackdropStyle, BotPatch, Effect};
+use malakt_core::bots::{AiBot, Backdrop, BackdropStyle, BotPatch, Effect, Effects};
 use malakt_core::Store;
 
 use super::{col, px, row, AiSettings};
@@ -746,9 +746,9 @@ impl AiSettings {
         };
         let mut choices = vec![
             None,
-            Some(Backdrop::Tint(None)),
-            Some(Backdrop::Fade(None, None)),
-            Some(Backdrop::Lines(None)),
+            Some(Backdrop::Tint(Vec::new())),
+            Some(Backdrop::Fade(Vec::new())),
+            Some(Backdrop::Lines(Vec::new())),
         ];
         choices.extend(images.into_iter().map(|name| Some(Backdrop::Image(name))));
         if !choices.contains(&chosen) {
@@ -820,47 +820,45 @@ impl AiSettings {
         let theme = cx.theme().clone();
         let style = bot.backdrop_style();
         let chosen = bot.backdrop();
-        let base = chosen.clone().unwrap_or(Backdrop::Tint(None)).key();
+        let base = chosen.clone().unwrap_or(Backdrop::Tint(Vec::new())).key();
         let vivid = BackdropStyle {
             vivid: !style.vivid,
             ..style
         };
-        let mut choices = vec![(
+        let mut choices: Vec<(ElementId, &str, &str, bool, BackdropStyle)> = vec![(
             "ai-bot-backdrop-vivid".into(),
             "zap",
             "ギラギラ",
             style.vivid,
             vivid,
         )];
-        let effects = [None]
-            .into_iter()
-            .chain(Effect::ALL.map(Some))
-            .map(|effect| {
-                let (icon, label) = match effect {
-                    None => ("ban", "動きなし"),
-                    Some(Effect::Sparkle) => ("sparkles", "きらきら"),
-                    Some(Effect::Float) => ("bubbles", "ふわふわ"),
-                    Some(Effect::Spin) => ("orbit", "回転"),
-                };
-                let id: ElementId = match effect {
-                    None => "ai-bot-backdrop-still".into(),
-                    Some(effect) => (
-                        "ai-bot-backdrop-effect",
-                        Effect::ALL
-                            .iter()
-                            .position(|e| *e == effect)
-                            .unwrap_or_default(),
-                    )
-                        .into(),
-                };
-                (
-                    id,
-                    icon,
-                    label,
-                    style.effect == effect,
-                    BackdropStyle { effect, ..style },
-                )
-            });
+        choices.push((
+            "ai-bot-backdrop-still".into(),
+            "ban",
+            "動きなし",
+            style.effects.is_empty(),
+            BackdropStyle {
+                effects: Effects::default(),
+                ..style
+            },
+        ));
+        let effects = Effect::ALL.into_iter().enumerate().map(|(ix, effect)| {
+            let (icon, label) = match effect {
+                Effect::Sparkle => ("sparkles", "きらきら"),
+                Effect::Float => ("bubbles", "ふわふわ"),
+                Effect::Spin => ("orbit", "回転"),
+            };
+            (
+                ("ai-bot-backdrop-effect", ix).into(),
+                icon,
+                label,
+                style.effects.contains(effect),
+                BackdropStyle {
+                    effects: style.effects.toggled(effect),
+                    ..style
+                },
+            )
+        });
         choices.extend(effects);
         let mut chips = row().gap_1().flex_wrap();
         for (id, icon, label, selected, next) in choices {

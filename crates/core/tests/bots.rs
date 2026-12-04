@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use malakt_core::bots::{
-    AiBot, Backdrop, BackdropStyle, BotPatch, Effect, Motion, MAX_INSTRUCTIONS_CHARS,
+    AiBot, Backdrop, BackdropStyle, BotPatch, Effect, Effects, Motion, MAX_INSTRUCTIONS_CHARS,
     MAX_MEMORY_CHARS, MAX_NAME_CHARS,
 };
 use malakt_core::Store;
@@ -677,35 +677,56 @@ fn a_background_is_saved_in_one_spelling_and_read_back() {
     };
     assert_eq!(
         set(" tint ").unwrap(),
-        (Some("tint".into()), Some(Backdrop::Tint(None)))
+        (Some("tint".into()), Some(Backdrop::Tint(Vec::new())))
     );
     assert_eq!(
         set("fade: #8E4EC6 , #3e63dd").unwrap(),
         (
             Some("fade:#8e4ec6,#3e63dd".into()),
-            Some(Backdrop::Fade(Some(0x8e4ec6), Some(0x3e63dd)))
+            Some(Backdrop::Fade(vec![0x8e4ec6, 0x3e63dd]))
         )
     );
     assert_eq!(
         set("fade:#8e4ec6").unwrap(),
         (
             Some("fade:#8e4ec6".into()),
-            Some(Backdrop::Fade(Some(0x8e4ec6), None))
+            Some(Backdrop::Fade(vec![0x8e4ec6]))
         )
     );
     assert_eq!(
         set("lines:#30a46c").unwrap(),
         (
             Some("lines:#30a46c".into()),
-            Some(Backdrop::Lines(Some(0x30a46c)))
+            Some(Backdrop::Lines(vec![0x30a46c]))
         )
     );
     assert_eq!(set("").unwrap(), (None, None));
     assert_eq!(
+        set("fade:#ffd23f, #F7A, #8e4ec6,#3e63dd").unwrap(),
+        (
+            Some("fade:#ffd23f,#ff77aa,#8e4ec6,#3e63dd".into()),
+            Some(Backdrop::Fade(vec![0xffd23f, 0xff77aa, 0x8e4ec6, 0x3e63dd]))
+        )
+    );
+    assert_eq!(
+        set("tint:#8e4ec6,#3e63dd").unwrap(),
+        (
+            Some("tint:#8e4ec6,#3e63dd".into()),
+            Some(Backdrop::Tint(vec![0x8e4ec6, 0x3e63dd]))
+        )
+    );
+    assert_eq!(
+        set("lines:#30a46c,#ffd23f,#3e63dd").unwrap(),
+        (
+            Some("lines:#30a46c,#ffd23f,#3e63dd".into()),
+            Some(Backdrop::Lines(vec![0x30a46c, 0xffd23f, 0x3e63dd]))
+        )
+    );
+    assert_eq!(
         set("fade: #8E4EC6,#3e63dd  sparkle vivid").unwrap(),
         (
             Some("fade:#8e4ec6,#3e63dd vivid sparkle".into()),
-            Some(Backdrop::Fade(Some(0x8e4ec6), Some(0x3e63dd)))
+            Some(Backdrop::Fade(vec![0x8e4ec6, 0x3e63dd]))
         )
     );
     let styled = store.ai_bot(&bot.id).unwrap().backdrop_style();
@@ -713,7 +734,7 @@ fn a_background_is_saved_in_one_spelling_and_read_back() {
         styled,
         BackdropStyle {
             vivid: true,
-            effect: Some(Effect::Sparkle)
+            effects: Effects::from([Effect::Sparkle])
         }
     );
     let mut set = |text: &str| {
@@ -733,7 +754,7 @@ fn a_background_is_saved_in_one_spelling_and_read_back() {
             Some("lines spin".into()),
             BackdropStyle {
                 vivid: false,
-                effect: Some(Effect::Spin)
+                effects: Effects::from([Effect::Spin])
             }
         )
     );
@@ -743,13 +764,26 @@ fn a_background_is_saved_in_one_spelling_and_read_back() {
             Some("tint vivid".into()),
             BackdropStyle {
                 vivid: true,
-                effect: None
+                effects: Effects::default()
             }
         )
     );
-    assert_eq!(set("tint float").unwrap().1.effect, Some(Effect::Float));
+    assert!(set("tint float").unwrap().1.effects.contains(Effect::Float));
     assert!(set("vivid").is_err());
-    assert!(set("tint sparkle spin").is_err());
+    assert_eq!(
+        set("tint spin float sparkle vivid").unwrap(),
+        (
+            Some("tint vivid sparkle float spin".into()),
+            BackdropStyle {
+                vivid: true,
+                effects: Effects::from([Effect::Sparkle, Effect::Float, Effect::Spin])
+            }
+        )
+    );
+    assert_eq!(
+        set("lines spin vivid spin").unwrap().0.as_deref(),
+        Some("lines vivid spin")
+    );
     let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[7; 16]].concat();
     let name = store.add_custom_icon(&png).unwrap();
     let saved = store
