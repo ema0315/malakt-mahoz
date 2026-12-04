@@ -77,6 +77,10 @@ fn ui(
     cx.run_until_parked();
 }
 
+fn unseen(window: &gpui_kit::Window, id: impl Into<gpui_kit::ElementId>) -> bool {
+    window.try_find(id).is_none_or(|found| !found.visible())
+}
+
 fn store<R>(cx: &mut TestAppContext, f: impl FnOnce(&Store) -> R) -> R {
     cx.update(|cx| f(&db::shared(cx).read(cx).store))
 }
@@ -3545,12 +3549,8 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.find(page_nav(Page::Appearance)).visible());
         assert!(window.find(("preset", 0usize)).visible());
-        assert!(!window
-            .try_find("person-add")
-            .is_some_and(|found| found.visible()));
-        assert!(!window
-            .try_find("new-window")
-            .is_some_and(|found| found.visible()));
+        assert!(unseen(window, "person-add"));
+        assert!(unseen(window, "new-window"));
     });
 
     ui(cx, window, |window, cx| {
@@ -3558,9 +3558,7 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
     });
     ui(cx, window, |window, _| {
         assert!(window.find("person-add").visible());
-        assert!(!window
-            .try_find(("preset", 0usize))
-            .is_some_and(|found| found.visible()));
+        assert!(unseen(window, ("preset", 0usize)));
     });
     cx.update(|cx| {
         let view = view.read(cx);
@@ -3584,9 +3582,7 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
     });
     cx.update(|cx| assert_eq!(view.read(cx).appearance_section, Section::Display));
     ui(cx, window, |window, _| {
-        assert!(!window
-            .try_find(("preset", 0usize))
-            .is_some_and(|found| found.visible()));
+        assert!(unseen(window, ("preset", 0usize)));
     });
 
     let before = cx.update(|cx| cx.windows().len());
@@ -3643,18 +3639,14 @@ fn settings_search_spans_pages(cx: &mut TestAppContext) {
     });
     ui(cx, window, |window, _| {
         assert!(window.find(("preset", 0usize)).visible());
-        assert!(!window
-            .try_find("lock-passkey")
-            .is_some_and(|found| found.visible()));
+        assert!(unseen(window, "lock-passkey"));
     });
     ui(cx, window, |window, cx| {
         window.click(page_nav(Page::Security), cx)
     });
     ui(cx, window, |window, _| {
         assert!(window.find("lock-passkey").visible());
-        assert!(!window
-            .try_find(("preset", 0usize))
-            .is_some_and(|found| found.visible()));
+        assert!(unseen(window, ("preset", 0usize)));
     });
 }
 
@@ -5007,18 +4999,14 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
     });
     ui(cx, window, |window, cx| {
         assert!(window.find(("preset", 0usize)).visible());
-        assert!(!window
-            .try_find("font-open")
-            .is_some_and(|found| found.visible()));
+        assert!(unseen(window, "font-open"));
         view.update(cx, |v, cx| {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Look, window, cx)
         })
     });
     ui(cx, window, |window, cx| {
         assert!(window.find("font-open").visible());
-        assert!(!window
-            .try_find(("preset", 0usize))
-            .is_some_and(|found| found.visible()));
+        assert!(unseen(window, ("preset", 0usize)));
         view.update(cx, |v, cx| {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Theme, window, cx)
         })

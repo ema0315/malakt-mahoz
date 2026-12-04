@@ -567,3 +567,59 @@ fn a_reused_view_follows_the_halo_around_it(cx: &mut gpui_kit::TestAppContext) {
     }
     assert_eq!(seen, [true; 4]);
 }
+
+struct Tall {
+    state: gpui_kit::ListState,
+    width: gpui_kit::Pixels,
+}
+
+impl gpui_kit::Render for Tall {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{div, list, px, IntoElement, ParentElement, Styled};
+        div().w(self.width).h(px(100.)).child(
+            list(self.state.clone(), |_, _, _| {
+                div().h(px(40.)).into_any_element()
+            })
+            .size_full(),
+        )
+    }
+}
+
+#[gpui_kit::test]
+fn a_list_counts_undrawn_items_by_their_heights(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::{px, AppContext, ListAlignment, ListState};
+    let state = ListState::new(0, ListAlignment::Top, px(0.));
+    let hints = vec![Some(px(300.)); 20];
+    state.reset_with_heights(&hints);
+    assert_eq!(state.item_heights(), hints);
+    let (_, tall) = cx.update(|cx| {
+        let state = state.clone();
+        gpui_kit::open_window(Default::default(), cx, |_, cx| {
+            cx.new(|_| Tall {
+                state,
+                width: px(200.),
+            })
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    let heights = state.item_heights();
+    assert_eq!(heights[0], Some(px(40.)));
+    assert_eq!(heights[19], Some(px(300.)));
+    assert_eq!(
+        state.max_offset_for_scrollbar().y,
+        px(40.) * 3. + px(300.) * 17. - px(100.)
+    );
+    cx.update(|cx| {
+        tall.update(cx, |tall, cx| {
+            tall.width = px(160.);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(state.item_heights()[19], Some(px(300.)));
+}

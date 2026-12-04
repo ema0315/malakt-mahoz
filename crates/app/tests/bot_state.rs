@@ -2642,14 +2642,20 @@ fn scrolls_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext,
             window.find("appearance-scroll").bounds().center()
         })
         .unwrap();
-    let offset =
-        |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).appearance_scroll.offset().y);
-    let scroll = |cx: &mut TestAppContext| {
+    let offset = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            view.read(cx)
+                .appearance_scroll
+                .scroll_px_offset_for_scrollbar()
+                .y
+        })
+    };
+    let wheel = |cx: &mut TestAppContext, by: f32| {
         cx.update_window(window, |_, window, cx| {
             window.dispatch_event(
                 gpui_kit::PlatformInput::Scroll(gpui_kit::ScrollEvent {
                     position: at,
-                    delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-40.))),
+                    delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(by))),
                     ..Default::default()
                 }),
                 cx,
@@ -2658,28 +2664,156 @@ fn scrolls_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext,
         .unwrap();
         frame(cx);
     };
-    let length =
-        |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).appearance_scroll.max_offset().y);
-    let whole = length(cx);
-    scroll(cx);
+    let length = |cx: &mut TestAppContext| {
+        cx.update(|cx| view.read(cx).appearance_scroll.max_offset_for_scrollbar().y)
+    };
+    for _ in 0..200 {
+        wheel(cx, -300.);
+    }
+    wheel(cx, 100_000.);
     frame(cx);
-    let counts = malakt_mahoz::part::redraw_counts();
+    let whole = length(cx);
+    wheel(cx, -40.);
+    frame(cx);
+    let counts = malakt_mahoz::part::redraw_counts().1;
     let from = offset(cx);
     for _ in 0..20 {
-        scroll(cx);
+        wheel(cx, -40.);
     }
     assert!(offset(cx) < from - px(400.), "{spot:?}: 見当がつかぬ");
     assert_eq!(
         malakt_mahoz::part::redraw_counts().1,
-        counts.1,
+        counts,
         "{spot:?}: 何でも薄暗いじめじめした"
     );
     assert_eq!(length(cx), whole, "{spot:?}: 所でニャーニャー");
+    wheel(cx, -100_000.);
+    frame(cx);
+    assert_eq!(length(cx), whole, "{spot:?}: 泣いていた事だけは");
+    assert_eq!(
+        cx.update(|cx| view.read(cx).appearance_scroll.is_scrolled_to_end()),
+        Some(true),
+        "{spot:?}: 記憶している"
+    );
+    let last = cx.update(|cx| view.read(cx).customize_sections(cx).len() - 1);
+    let end = cx.update(|cx| view.read(cx).appearance_scroll.bounds_for_item(last));
+    assert!(end.is_some(), "{spot:?}: 吾輩はここで始めて");
+    cx.update(|cx| view.update(cx, |_, cx| cx.notify()));
+    frame(cx);
+    let redrawn = cx.update(|cx| view.read(cx).appearance_scroll.bounds_for_item(last));
+    assert_eq!(redrawn, end, "{spot:?}: 吾輩はここで始めて");
+    assert_eq!(length(cx), whole, "{spot:?}: 人間というものを見た");
+}
+
+fn moves_inside_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let window = here.window;
+    let view = cx
+        .update_window(window, |_, window, cx| {
+            window
+                .root::<gpui_kit::base::Root>()
+                .flatten()
+                .and_then(|root| root.read(cx).view().clone().downcast::<MainView>().ok())
+        })
+        .unwrap()
+        .expect("どこで生れたかとんと");
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.open_appearance(window, cx))
+    });
+    let frame = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(33));
+        cx.run_until_parked();
+        cx.simulate_window_frame(window);
+    };
+    for _ in 0..30 {
+        frame(cx);
+    }
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(30));
+    for _ in 0..10 {
+        frame(cx);
+    }
+    let counts = malakt_mahoz::part::redraw_counts().1;
+    let pages = malakt_mahoz::state::SettingsPage::ALL;
+    let sections = cx.update(|cx| view.read(cx).customize_sections(cx));
+    for page in pages {
+        let Some(first) = sections.iter().find(|s| s.page() == page).copied() else {
+            continue;
+        };
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| v.show_settings_page(page, window, cx))
+        })
+        .unwrap();
+        frame(cx);
+        frame(cx);
+        let at = sections.iter().position(|s| *s == first).unwrap();
+        let (shown, seen) = cx.update(|cx| {
+            let scroll = &view.read(cx).appearance_scroll;
+            (scroll.bounds_for_item(at), scroll.viewport_bounds())
+        });
+        let shown = shown.expect("見当がつかぬ");
+        assert!(
+            shown.top() >= seen.top() - px(1.) && shown.top() < seen.bottom(),
+            "{spot:?}: {page:?} 見当がつかぬ"
+        );
+    }
+    assert_eq!(
+        malakt_mahoz::part::redraw_counts().1,
+        counts,
+        "{spot:?}: 薄暗いじめじめした"
+    );
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Display, window, cx)
+        })
+    })
+    .unwrap();
+    frame(cx);
+    frame(cx);
+    let preview = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, _| {
+            let shown = window.try_find("appearance-preview")?.bounds();
+            let scale = window.scale_factor();
+            let painted = window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| {
+                    let b = quad.bounds;
+                    let x = px(b.origin.x.0 / scale);
+                    let y = px(b.origin.y.0 / scale);
+                    x >= shown.left() && x < shown.right() && y >= shown.top() && y < shown.bottom()
+                })
+                .map(|quad| (quad.bounds, quad.background))
+                .collect::<Vec<_>>();
+            Some(painted)
+        })
+        .unwrap()
+    };
+    let before = preview(cx);
+    let counts = malakt_mahoz::part::redraw_counts().1;
+    let now = cx.update(|cx| view.read(cx).appearance_scroll.logical_scroll_top());
+    let other = cx.update(|cx| {
+        let density = malakt_mahoz::theme::density(cx);
+        malakt_mahoz::theme::Density::ALL
+            .into_iter()
+            .position(|d| d != density)
+            .unwrap()
+    });
+    let chip = cx
+        .update_window(window, |_, window, _| {
+            window.find(("density", other)).bounds().center()
+        })
+        .unwrap();
     cx.update_window(window, |_, window, cx| {
         window.dispatch_event(
-            gpui_kit::PlatformInput::Scroll(gpui_kit::ScrollEvent {
-                position: at,
-                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-100_000.))),
+            gpui_kit::PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
+                position: chip,
                 ..Default::default()
             }),
             cx,
@@ -2688,27 +2822,54 @@ fn scrolls_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext,
     .unwrap();
     frame(cx);
     frame(cx);
-    assert_eq!(length(cx), whole, "{spot:?}: 泣いていた事だけは");
-    assert_eq!(offset(cx), -whole, "{spot:?}: 記憶している");
-    let end = cx.update(|cx| {
-        let view = view.read(cx);
-        (
-            view.settings_section_bounds(cx).last().copied(),
-            view.appearance_scroll.bounds(),
-        )
-    });
-    cx.update(|cx| view.update(cx, |_, cx| cx.notify()));
+    if before.is_some() {
+        assert_ne!(preview(cx), before, "{spot:?}: ニャーニャー泣いていた");
+    }
+    assert_eq!(
+        cx.update(|cx| view.read(cx).preview_pick),
+        Some(malakt_mahoz::state::PreviewPick::Density(
+            malakt_mahoz::theme::Density::ALL[other]
+        )),
+        "{spot:?}: ニャーニャー泣いていた"
+    );
+    assert_eq!(
+        malakt_mahoz::part::redraw_counts().1,
+        counts,
+        "{spot:?}: 事だけは記憶している"
+    );
+    assert_eq!(
+        cx.update(|cx| view.read(cx).appearance_scroll.logical_scroll_top()),
+        now,
+        "{spot:?}: 吾輩はここで始めて"
+    );
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.inputs
+                .customize_search
+                .update(cx, |s, cx| s.set_value("q7xk2mvp", window, cx))
+        })
+    })
+    .unwrap();
     frame(cx);
-    let redrawn = cx.update(|cx| {
-        let view = view.read(cx);
-        (
-            view.settings_section_bounds(cx).last().copied(),
-            view.appearance_scroll.bounds(),
-        )
-    });
-    assert_eq!(redrawn, end, "{spot:?}: 吾輩はここで始めて");
-    assert_eq!(length(cx), whole, "{spot:?}: 人間というものを見た");
+    frame(cx);
+    assert!(
+        cx.update_window(window, |_, window, _| window
+            .try_find(("density", other))
+            .is_none())
+            .unwrap(),
+        "{spot:?}: 人間というものを見た"
+    );
+    assert_eq!(
+        malakt_mahoz::part::redraw_counts().1,
+        counts,
+        "{spot:?}: しかもあとで聞くと"
+    );
 }
+
+every_place!(
+    every_place_moves_inside_the_settings_without_redrawing_the_rest,
+    moves_inside_the_settings_without_redrawing_the_rest_here
+);
 
 every_place!(
     every_place_scrolls_the_settings_without_redrawing_the_rest,
@@ -2817,7 +2978,7 @@ fn opens_the_settings_again_with_only_the_near_sections_here(cx: &mut TestAppCon
     let cx = &mut on;
     let window = here.window;
     let sections = cx.update(|cx| view.read(cx).customize_sections(cx).len());
-    let whole = cx.update(|cx| view.read(cx).appearance_scroll.max_offset().y);
+    let whole = cx.update(|cx| view.read(cx).appearance_scroll.max_offset_for_scrollbar().y);
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.close_top_dialog(window, cx))
     });
@@ -2831,15 +2992,16 @@ fn opens_the_settings_again_with_only_the_near_sections_here(cx: &mut TestAppCon
     })
     .unwrap();
     for _ in 0..2 {
+        let drawn = cx.update(|cx| view.read(cx).settings_sections_drawn());
         settings_frame(cx, window);
         assert!(
-            cx.update(|cx| view.read(cx).settings_sections_far()) * 2 > sections,
+            (cx.update(|cx| view.read(cx).settings_sections_drawn()) - drawn) * 2 < sections as u64,
             "{spot:?}: どこで生れたか"
         );
         settle_settings(cx, window);
     }
     assert_eq!(
-        cx.update(|cx| view.read(cx).appearance_scroll.max_offset().y),
+        cx.update(|cx| view.read(cx).appearance_scroll.max_offset_for_scrollbar().y),
         whole,
         "{spot:?}: とんと見当がつかぬ"
     );
@@ -2917,7 +3079,11 @@ fn jumps_to_a_section_from_a_search_here(cx: &mut TestAppContext, spot: Spot) {
     });
     settle_settings(cx, window);
     assert_eq!(
-        cx.update(|cx| view.read(cx).appearance_scroll.offset().y),
+        cx.update(|cx| view
+            .read(cx)
+            .appearance_scroll
+            .scroll_px_offset_for_scrollbar()
+            .y),
         px(0.),
         "{spot:?}: 吾輩は猫である"
     );
@@ -2933,7 +3099,7 @@ fn jumps_to_a_section_from_a_search_here(cx: &mut TestAppContext, spot: Spot) {
             .find(|(s, _, _)| *s == section)
             .unwrap()
             .1;
-        (top, v.appearance_scroll.offset().y)
+        (top, v.appearance_scroll.scroll_px_offset_for_scrollbar().y)
     });
     assert!(top > px(0.), "{spot:?}: 名前はまだ無い");
     assert!((top + offset).abs() < px(1.), "{spot:?}: {top} {offset}");
