@@ -98,5 +98,6 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 13 か所だけ�
 
 - `Styled::text_halo(color)` と `Style::text_halo` を足しました。中の文字と止まったアイコンは、形を太らせてぼかしたふちどり（内側 2、外側 4.5 論理ピクセル）の上に描きます。透明な色を渡すと、その中はふちどりなしです。背景を半分以上の濃さで塗った要素の中も、その面が地になるので、ふちどりなしです。動かすアイコンのふちどりは、アイコンと同じ動きで動かします。
 - 1 行の文字は、全部の文字のふちどりを先に別の層で描いてから、文字を描きます（隣の文字のふちどりが文字にかからない）。ふちどりの形は、文字は `AtlasKey::GlyphHalo`、アイコンは `AtlasKey::SvgHalo` で、元の形から 1 回だけ作って使い回します。
+- 要素の中身を並べる段（prepaint）と描く段（paint）の両方で、`Style::halo_inside` が中のふちどりの色を決めます。`cached` の view は、ふちどりの色が前の絵と違うと描き直します（`ViewElementCacheKey.halo`、`crates/app/tests/vendor.rs` の `a_reused_view_follows_the_halo_around_it`）。
 - `Window::with_text_halo` と `Window::text_halo` で、描いている途中のふちどりの色を変え・読めます。テスト用に、ふちどりの上に描いた文字の範囲と色を返す `Window::text_halos` と、描いた白黒の面を返す `Window::painted_sprites` を足しました。
 - アプリの `crates/app/src/ai_view.rs` が、bot の背景があるときに会話の画面全体に付けます。`crates/app/tests/vendor.rs` の `still_icons_inside_a_halo_get_one_under_them_and_moving_shapes_stay_under_what_follows` と、`crates/app/tests/bot_state.rs` の `every_place_keeps_the_chat_readable_over_a_background_and_its_moving_shapes_under_it` が確かめます。

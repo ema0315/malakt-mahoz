@@ -781,19 +781,11 @@ impl Style {
 
         window.paint_inset_shadows(bounds, corner_radii, &self.box_shadow);
 
-        let covers = background_color.is_some_and(|color| {
-            matches!(color.tag, BackgroundTag::Solid) && color.solid.a >= 0.5
-        });
-        let halo = match self.text_halo {
-            Some(halo) => Some((!halo.is_transparent()).then_some(halo)),
-            None if covers => Some(None),
-            None => None,
-        };
-        match halo {
-            Some(halo) if halo != window.text_halo() => {
-                window.with_text_halo(halo, |window| continuation(window, cx))
-            }
-            _ => continuation(window, cx),
+        let halo = self.halo_inside(window.text_halo());
+        if halo != window.text_halo() {
+            window.with_text_halo(halo, |window| continuation(window, cx))
+        } else {
+            continuation(window, cx)
         }
 
         if self.is_border_visible() {
@@ -813,6 +805,23 @@ impl Style {
         #[cfg(debug_assertions)]
         if self.debug_below {
             cx.remove_global::<DebugBelow>();
+        }
+    }
+
+    /// The halo the text inside this element is painted over, when the text around it is
+    /// painted over `outer`.
+    pub fn halo_inside(&self, outer: Option<Hsla>) -> Option<Hsla> {
+        let covers = self
+            .background
+            .as_ref()
+            .and_then(Fill::color)
+            .is_some_and(|color| {
+                matches!(color.tag, BackgroundTag::Solid) && color.solid.a >= 0.5
+            });
+        match self.text_halo {
+            Some(halo) => (!halo.is_transparent()).then_some(halo),
+            None if covers => None,
+            None => outer,
         }
     }
 

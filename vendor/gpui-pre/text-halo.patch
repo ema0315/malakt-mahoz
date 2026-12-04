@@ -1,3 +1,20 @@
+diff --git a/src/elements/div.rs b/src/elements/div.rs
+index 8731b01..c446d11 100644
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -2486,8 +2486,11 @@ impl Interactivity {
+ 
+                             let scroll_offset =
+                                 self.clamp_scroll_position(bounds, &style, window, cx);
++                            let halo = style.halo_inside(window.text_halo());
+                             let result = window.with_element_opacity(style.opacity, |window| {
+-                                f(&style, scroll_offset, hitbox, window, cx)
++                                window.with_text_halo(halo, |window| {
++                                    f(&style, scroll_offset, hitbox, window, cx)
++                                })
+                             });
+                             (result, element_state)
+                         },
 diff --git a/src/platform.rs b/src/platform.rs
 index 154e5f6..fa4fdc4 100644
 --- a/src/platform.rs
@@ -25,7 +42,7 @@ index 154e5f6..fa4fdc4 100644
          }
      }
 diff --git a/src/style.rs b/src/style.rs
-index b7bd8bf..954555a 100644
+index b7bd8bf..80029f5 100644
 --- a/src/style.rs
 +++ b/src/style.rs
 @@ -301,6 +301,11 @@ pub struct Style {
@@ -40,29 +57,45 @@ index b7bd8bf..954555a 100644
      /// The grid columns of this element
      /// Roughly equivalent to the Tailwind `grid-cols-<number>`
      pub grid_cols: Option<GridTemplate>,
-@@ -776,7 +781,20 @@ impl Style {
+@@ -776,7 +781,12 @@ impl Style {
  
          window.paint_inset_shadows(bounds, corner_radii, &self.box_shadow);
  
 -        continuation(window, cx);
-+        let covers = background_color.is_some_and(|color| {
-+            matches!(color.tag, BackgroundTag::Solid) && color.solid.a >= 0.5
-+        });
-+        let halo = match self.text_halo {
-+            Some(halo) => Some((!halo.is_transparent()).then_some(halo)),
-+            None if covers => Some(None),
-+            None => None,
-+        };
-+        match halo {
-+            Some(halo) if halo != window.text_halo() => {
-+                window.with_text_halo(halo, |window| continuation(window, cx))
-+            }
-+            _ => continuation(window, cx),
++        let halo = self.halo_inside(window.text_halo());
++        if halo != window.text_halo() {
++            window.with_text_halo(halo, |window| continuation(window, cx))
++        } else {
++            continuation(window, cx)
 +        }
  
          if self.is_border_visible() {
              let border_widths = self.border_widths.to_pixels(rem_size);
-@@ -846,6 +864,7 @@ impl Default for Style {
+@@ -798,6 +808,23 @@ impl Style {
+         }
+     }
+ 
++    /// The halo the text inside this element is painted over, when the text around it is
++    /// painted over `outer`.
++    pub fn halo_inside(&self, outer: Option<Hsla>) -> Option<Hsla> {
++        let covers = self
++            .background
++            .as_ref()
++            .and_then(Fill::color)
++            .is_some_and(|color| {
++                matches!(color.tag, BackgroundTag::Solid) && color.solid.a >= 0.5
++            });
++        match self.text_halo {
++            Some(halo) => (!halo.is_transparent()).then_some(halo),
++            None if covers => None,
++            None => outer,
++        }
++    }
++
+     fn is_border_visible(&self) -> bool {
+         self.border_color
+             .is_some_and(|color| !color.is_transparent())
+@@ -846,6 +873,7 @@ impl Default for Style {
              text: TextStyleRefinement::default(),
              mouse_cursor: None,
              opacity: None,
@@ -201,6 +234,89 @@ index 1b0c8e6..3aa2c47 100644
  /// Painting backgrounds walks every glyph and opens a layer, so callers skip it when there's
  /// nothing to paint.
  fn has_background(decoration_runs: &[DecorationRun]) -> bool {
+diff --git a/src/view.rs b/src/view.rs
+index afaf345..d2625c0 100644
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -2,7 +2,7 @@ use crate::{
+     AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, ContentMask, Context,
+     Element, ElementId, Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement,
+     LayoutId, LineLayoutIndex, PaintIndex, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Style,
+-    StyleRefinement, TextStyle, WeakEntity,
++    StyleRefinement, TextStyle, WeakEntity, Hsla,
+ };
+ use crate::{Empty, Window};
+ use anyhow::Result;
+@@ -369,6 +369,7 @@ struct ViewElementCacheKey {
+     content_mask: ContentMask<Pixels>,
+     text_style: TextStyle,
+     opacity: f32,
++    halo: Option<Hsla>,
+ }
+ 
+ #[cfg(not(gpui_hot_reload))]
+@@ -626,6 +627,7 @@ fn prepaint_view(
+                     let content_mask = window.content_mask();
+                     let text_style = window.text_style();
+                     let opacity = window.element_opacity();
++                    let halo = window.text_halo();
+                     let refreshing = mem::replace(&mut window.refreshing, true);
+                     let prepaint_start = window.prepaint_index();
+                     let (_, mut accessed_entities) =
+@@ -647,6 +649,7 @@ fn prepaint_view(
+                                 content_mask,
+                                 text_style,
+                                 opacity,
++                                halo,
+                             },
+                             layout_kept,
+                         },
+@@ -665,6 +668,7 @@ fn prepaint_view(
+                 let content_mask = window.content_mask();
+                 let text_style = window.text_style();
+                 let opacity = window.element_opacity();
++                let halo = window.text_halo();
+                 let last_size = element_state
+                     .as_ref()
+                     .map(|state: &ViewElementState| state.cache_key.bounds.size);
+@@ -676,6 +680,7 @@ fn prepaint_view(
+                     && element_state.cache_key.content_mask == content_mask
+                     && element_state.cache_key.text_style == text_style
+                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
++                    && element_state.cache_key.halo == halo
+                     && !window.dirty_views.contains(&entity_id)
+                     && (!window.refreshing || (fit.is_some() && fit_keeps(entity_id, window)))
+                 {
+@@ -724,6 +729,7 @@ fn prepaint_view(
+                             content_mask,
+                             text_style,
+                             opacity,
++                            halo,
+                         },
+                         layout_kept: FitKept::default(),
+                     },
+@@ -768,6 +774,7 @@ fn paint_view(
+ 
+                     let paint_start = window.paint_index();
+                     let opacity = window.element_opacity();
++                    let halo = window.text_halo();
+ 
+                     // Prepaint can only predict the opacity paint applies: an ancestor's
+                     // hover or drag-over style depends on this frame's hit test, which
+@@ -781,9 +788,12 @@ fn paint_view(
+                         element_state.accessed_entities.extend(accessed_entities);
+                         window.refreshing = refreshing;
+                         element_state.cache_key.opacity = opacity;
++                        element_state.cache_key.halo = halo;
+                     } else {
+                         window.reuse_paint(element_state.paint_range.clone());
+-                        if element_state.cache_key.opacity.to_bits() != opacity.to_bits() {
++                        if element_state.cache_key.opacity.to_bits() != opacity.to_bits()
++                            || element_state.cache_key.halo != halo
++                        {
+                             window.request_animation_frame();
+                         }
+                     }
 diff --git a/src/window.rs b/src/window.rs
 index 148b3ac..949d1dd 100644
 --- a/src/window.rs

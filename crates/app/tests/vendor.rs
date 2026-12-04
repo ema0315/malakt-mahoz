@@ -486,3 +486,84 @@ fn still_icons_inside_a_halo_get_one_under_them_and_moving_shapes_stay_under_wha
         assert!(moving[0].order < card.order, "{scale}");
     }
 }
+
+struct Star;
+
+impl gpui_kit::Render for Star {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{div, px, rgb, svg, ParentElement, Styled};
+        div()
+            .size_full()
+            .p(px(40.))
+            .child(svg().data(STAR).size(px(24.)).text_color(rgb(0x3e63dd)))
+    }
+}
+
+struct StarHolder {
+    star: gpui_kit::Entity<Star>,
+    halo: Option<u32>,
+}
+
+impl gpui_kit::Render for StarHolder {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{rgb, ParentElement, Styled};
+        let mut style = gpui_kit::StyleRefinement::default();
+        style.size.width = Some(gpui_kit::relative(1.).into());
+        style.size.height = Some(gpui_kit::relative(1.).into());
+        let holder = gpui_kit::div().size_full();
+        let holder = match self.halo {
+            Some(color) => holder.text_halo(rgb(color)),
+            None => holder,
+        };
+        holder.child(gpui_kit::AnyView::from(self.star.clone()).cached(style))
+    }
+}
+
+#[gpui_kit::test]
+fn a_reused_view_follows_the_halo_around_it(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::{rgb, AppContext, Hsla, VisualTestContext};
+    let (window, holder) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |_, cx| {
+            let star = cx.new(|_| Star);
+            cx.new(|_| StarHolder { star, halo: None })
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    let mut seen = Vec::new();
+    for halo in [None, Some(0xffffff), Some(0x12a594), None] {
+        cx.update(|cx| {
+            holder.update(cx, |holder, cx| {
+                holder.halo = halo;
+                cx.notify();
+            })
+        });
+        cx.simulate_window_frame(window);
+        cx.run_until_parked();
+        cx.simulate_window_frame(window);
+        let mut v = VisualTestContext::from_window(window, cx);
+        let colors: Vec<Hsla> = v.update(|window, _| {
+            window
+                .painted_sprites()
+                .into_iter()
+                .map(|sprite| sprite.color)
+                .collect()
+        });
+        let star: Hsla = rgb(0x3e63dd).into();
+        let expected: Vec<Hsla> = halo
+            .map(|color| Hsla::from(rgb(color)))
+            .into_iter()
+            .chain([star])
+            .collect();
+        seen.push(colors == expected);
+    }
+    assert_eq!(seen, [true; 4]);
+}
