@@ -794,14 +794,14 @@ pub(crate) fn show_shell_pane_from(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let here = pane.proc == ipc::here(cx)
-        && window
-            .root::<gpui_kit::base::Root>()
-            .flatten()
-            .is_some_and(|root| {
-                root_holds_pane(root.read(cx).view().clone(), pane.entity, Some(&asking), cx)
-            });
-    if here {
+    let held = (pane.proc == ipc::here(cx))
+        .then(|| window.root::<gpui_kit::base::Root>().flatten())
+        .flatten()
+        .and_then(|root| {
+            shell_pane_spot(root.read(cx).view().clone(), pane.entity, Some(&asking), cx)
+        });
+    if let Some(spot) = held {
+        bring_shell_pane(spot, cx);
         window.activate_window();
         return true;
     }
@@ -810,9 +810,10 @@ pub(crate) fn show_shell_pane_from(
 
 pub(crate) fn show_shell_pane(pane: ipc::ViewRef, cx: &mut App) -> bool {
     if pane.proc == ipc::here(cx) {
-        let Some(handle) = shell_pane_window(pane.entity, cx) else {
+        let Some((handle, spot)) = shell_pane_window(pane.entity, cx) else {
             return false;
         };
+        bring_shell_pane(spot, cx);
         let _ = handle.update(cx, |_, window, _| window.activate_window());
         return true;
     }
@@ -843,39 +844,45 @@ fn serve_shell_panes(cx: &mut App) {
     );
 }
 
-fn shell_pane_window(entity: u64, cx: &mut App) -> Option<AnyWindowHandle> {
-    cx.windows().into_iter().find(|handle| {
+type ShellPaneSpot = (Entity<MainView>, Option<malakt_core::panes::PaneId>);
+
+fn bring_shell_pane((host, id): ShellPaneSpot, cx: &mut App) {
+    host.update(cx, |host, cx| {
+        let id = id.or_else(|| {
+            let panes = host.layout.panes();
+            panes.into_iter().find(|id| !host.children.contains_key(id))
+        });
+        if let Some(id) = id {
+            host.focus_pane(id, cx);
+        }
+    });
+}
+
+fn shell_pane_window(entity: u64, cx: &mut App) -> Option<(AnyWindowHandle, ShellPaneSpot)> {
+    cx.windows().into_iter().find_map(|handle| {
         handle
             .update(cx, |root, _, cx| {
-                let Ok(root) = root.downcast::<gpui_kit::base::Root>() else {
-                    return false;
-                };
-                root_holds_pane(root.read(cx).view().clone(), entity, None, cx)
+                let root = root.downcast::<gpui_kit::base::Root>().ok()?;
+                shell_pane_spot(root.read(cx).view().clone(), entity, None, cx)
             })
-            .unwrap_or(false)
+            .ok()
+            .flatten()
+            .map(|spot| (handle, spot))
     })
 }
 
-fn root_holds_pane(
+fn shell_pane_spot(
     view: AnyView,
     entity: u64,
     asking: Option<&(EntityId, Option<Entity<MainView>>)>,
     cx: &App,
-) -> bool {
-    let Ok(main) = view.downcast::<MainView>() else {
-        return false;
-    };
+) -> Option<ShellPaneSpot> {
+    let main = view.downcast::<MainView>().ok()?;
     let host = match main.read(cx).hosted.clone() {
-        Some(chat) => {
-            let panes = match asking {
-                Some((id, panes)) if *id == chat.entity_id() => panes.clone(),
-                _ => chat.read(cx).panes.clone(),
-            };
-            match panes {
-                Some(panes) => panes,
-                None => return false,
-            }
-        }
+        Some(chat) => match asking {
+            Some((id, panes)) if *id == chat.entity_id() => panes.clone(),
+            _ => chat.read(cx).panes.clone(),
+        }?,
         None => main,
     };
     let holds = |view: &MainView| {
@@ -883,8 +890,16 @@ fn root_holds_pane(
             .as_ref()
             .is_some_and(|pane| pane.entity_id().as_u64() == entity)
     };
-    let host = host.read(cx);
-    holds(host) || host.children.values().any(|child| holds(child.read(cx)))
+    let view = host.read(cx);
+    if holds(view) {
+        return Some((host, None));
+    }
+    let id = view
+        .children
+        .iter()
+        .find(|(_, child)| holds(child.read(cx)))
+        .map(|(id, _)| *id)?;
+    Some((host, Some(id)))
 }
 
 pub(crate) fn pane_host_in(handle: AnyWindowHandle, cx: &mut App) -> Option<Entity<MainView>> {

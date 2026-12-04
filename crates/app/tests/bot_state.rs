@@ -5934,6 +5934,17 @@ fn continuing_the_cli_keeps_the_terminal_pane_of_the_same_window(cx: &mut TestAp
 }
 
 fn shows_the_terminal_pane_of_another_window_here(cx: &mut TestAppContext, spot: Spot) {
+    shows_the_terminal_pane_of_another_window(cx, spot, false);
+}
+
+fn shows_the_terminal_pane_behind_a_tab_of_another_window_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+) {
+    shows_the_terminal_pane_of_another_window(cx, spot, true);
+}
+
+fn shows_the_terminal_pane_of_another_window(cx: &mut TestAppContext, spot: Spot, behind: bool) {
     let world = start(cx);
     let sh = malakt_term::Profile {
         id: "sh".into(),
@@ -5952,6 +5963,12 @@ fn shows_the_terminal_pane_of_another_window_here(cx: &mut TestAppContext, spot:
                 let id = v.split_pane(malakt_core::panes::Dir::Right, window, cx);
                 v.pane_pick = None;
                 v.put_term_in_pane(id, window, cx);
+                if behind {
+                    v.focus_pane(id, cx);
+                    let tab = v.add_pane_tab(window, cx);
+                    v.pane_pick = None;
+                    assert_eq!(v.layout.focus(), tab);
+                }
                 id
             })
         })
@@ -6043,6 +6060,11 @@ fn shows_the_terminal_pane_of_another_window_here(cx: &mut TestAppContext, spot:
 every_place!(
     every_place_shows_the_terminal_pane_of_another_window,
     shows_the_terminal_pane_of_another_window_here
+);
+#[cfg(unix)]
+every_place!(
+    every_place_shows_the_terminal_pane_behind_a_tab_of_another_window,
+    shows_the_terminal_pane_behind_a_tab_of_another_window_here
 );
 
 fn fits_long_links_in_every_bubble_here(cx: &mut TestAppContext, spot: Spot) {
