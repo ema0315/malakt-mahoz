@@ -197,6 +197,10 @@ mod os {
     mod win32 {
         use super::*;
         use windows::Win32::Foundation::{HWND, POINT};
+        use windows::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+            DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        };
         use windows::Win32::Graphics::Gdi::ClientToScreen;
         use windows::Win32::UI::WindowsAndMessaging::{
             GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
@@ -214,6 +218,20 @@ mod os {
                     hwnd(ghost),
                     GWL_EXSTYLE,
                     style | WS_EX_NOACTIVATE.0 as isize,
+                );
+                let border = DWMWA_COLOR_NONE;
+                let _ = DwmSetWindowAttribute(
+                    hwnd(ghost),
+                    DWMWA_BORDER_COLOR,
+                    (&raw const border).cast(),
+                    size_of_val(&border) as u32,
+                );
+                let corners = DWMWCP_DONOTROUND.0;
+                let _ = DwmSetWindowAttribute(
+                    hwnd(ghost),
+                    DWMWA_WINDOW_CORNER_PREFERENCE,
+                    (&raw const corners).cast(),
+                    size_of_val(&corners) as u32,
                 );
             }
         }
