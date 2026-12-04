@@ -11504,7 +11504,7 @@ impl Session {
         }
         if name == crate::term::bot::TOOL {
             let bot = this
-                .read_with(cx, |s, cx| s.current_bot(cx).map(|bot| bot.name))
+                .read_with(cx, |s, cx| s.current_bot(cx))
                 .map_err(gone)?;
             let bot = match bot {
                 Ok(bot) => bot,

@@ -5503,6 +5503,21 @@ fn drives_several_terminals_here(cx: &mut TestAppContext, spot: Spot) {
         "{spot:?}"
     );
     let (one, two) = (tabs[0].0, tabs[1].0);
+    let seen = here.cx(cx);
+    seen.run_until_parked();
+    let faces = seen.update(|cx| {
+        let terms = malakt_mahoz::term::shared(cx).read(cx);
+        [one, two].map(|id| {
+            terms
+                .tab(id)
+                .and_then(|tab| tab.bot_id.as_ref().map(ToString::to_string))
+        })
+    });
+    assert_eq!(
+        faces,
+        [Some(world.a.id.clone()), Some(world.a.id.clone())],
+        "{spot:?}"
+    );
 
     world.reply(tool_reply(
         "t3",
