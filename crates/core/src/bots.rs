@@ -165,7 +165,8 @@ impl BackdropStyle {
     pub fn split(text: &str) -> (&str, Self) {
         let mut rest = text.trim();
         let mut style = Self::default();
-        while let Some((head, word)) = rest.rsplit_once(char::is_whitespace) {
+        while !rest.is_empty() {
+            let (head, word) = rest.rsplit_once(char::is_whitespace).unwrap_or(("", rest));
             match (word, Effect::parse(word)) {
                 (VIVID, _) => style.vivid = true,
                 (_, Some(effect)) => style.effects = style.effects.with(effect),
@@ -184,6 +185,11 @@ impl BackdropStyle {
             .chain(effects)
             .map(|word| format!(" {word}"))
             .collect()
+    }
+
+    pub fn background(self, base: Option<&Backdrop>) -> Option<String> {
+        let text = base.map(Backdrop::key).unwrap_or_default() + &self.suffix();
+        Some(text.trim().to_owned()).filter(|text| !text.is_empty())
     }
 }
 
@@ -259,6 +265,10 @@ impl AiBot {
 
     pub fn backdrop(&self) -> Option<Backdrop> {
         self.background.as_deref().and_then(Backdrop::parse)
+    }
+
+    pub fn has_backdrop(&self) -> bool {
+        self.backdrop().is_some() || !self.backdrop_style().effects.is_empty()
     }
 
     pub fn backdrop_style(&self) -> BackdropStyle {
@@ -355,10 +365,14 @@ fn clean_color(color: Option<&str>) -> Result<Option<String>> {
 fn clean_background(background: Option<&str>) -> Result<Option<String>> {
     match background.map(str::trim).filter(|b| !b.is_empty()) {
         None => Ok(None),
+        Some(text)
+            if BackdropStyle::split(text).0.is_empty()
+                && !BackdropStyle::split(text).1.effects.is_empty() =>
+        {
+            Ok(BackdropStyle::split(text).1.background(None))
+        }
         Some(text) => match Backdrop::parse(text) {
-            Some(backdrop) => Ok(Some(
-                backdrop.key() + &BackdropStyle::split(text).1.suffix(),
-            )),
+            Some(backdrop) => Ok(BackdropStyle::split(text).1.background(Some(&backdrop))),
             None => Err(Error::Invalid(match BackdropStyle::split(text).0.strip_prefix("image:") {
                 Some(image) => format!(
                     "bot の背景の画像「{}」が見つかりません。画像ファイルの絶対パスを書いてください",
