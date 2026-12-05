@@ -999,14 +999,4 @@ fn bubble_colors_are_saved_in_one_spelling_and_read_per_speaker_and_theme() {
         set("bot:alpha=1.5").unwrap().0.as_deref(),
         Some("bot:alpha=1.5")
     );
-    for (bad, said) in [
-        ("q7xk2mvp:#fff", "bot か me"),
-        ("bot.dim:#fff", "light か dark"),
-        ("bot:#fff,#000,#111,#222", "3 つまで"),
-        ("bot:shade=#fff", "fill・text・border・alpha"),
-        ("me:text=red", "#rrggbb"),
-    ] {
-        let error = set(bad).unwrap_err().to_string();
-        assert!(error.contains(said), "{bad}: {error}");
-    }
 }

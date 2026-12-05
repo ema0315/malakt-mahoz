@@ -7830,6 +7830,27 @@ fn bubble_colors_chosen_in_a_place_stay_with_its_bot(cx: &mut TestAppContext, sp
         found_here(cx, &right, ("ai-bot-bubble-bot", 17usize)),
         "{spot:?}"
     );
+    let shaded = "bot:fill=#123456 bot.light:text=#abcdef bot.dark:fill=#654321";
+    let on = right.cx(cx);
+    on.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .update_ai_bot(
+                    &b,
+                    &BotPatch {
+                        bubbles: Some(Some(shaded.into())),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            cx.notify();
+        })
+    });
+    on.run_until_parked();
+    middle_here(cx, &right, ("ai-bot-bubble-bot", 17usize));
+    click_here(cx, &right, ("ai-bot-bubble-bot", 17usize));
+    let mut on = right.cx(cx);
+    assert_eq!(read(&mut on).bubbles.as_deref(), Some(shaded), "{spot:?}");
     let on = left.cx(cx);
     assert_eq!(
         on.update(|cx| db::shared(cx).read(cx).store.ai_bot(&a.id).unwrap()),
