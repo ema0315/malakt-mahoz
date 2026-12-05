@@ -945,6 +945,7 @@ impl AiSettings {
             } else {
                 look == written[0]
             };
+            let current = custom && ix + 1 == count;
             let colors = crate::bubbles::painted(look, ground, ink, cx);
             let id = bot.id.clone();
             let line = |width: f32| div().w(px(width)).h(px(2.)).rounded_full().bg(colors.text);
@@ -973,6 +974,7 @@ impl AiSettings {
                             .gap(px(3.))
                             .justify_center()
                             .rounded(px(9.))
+                            .overflow_hidden()
                             .bg(colors.fill)
                             .border_1()
                             .border_color(colors.border.unwrap_or(theme.border))
@@ -983,6 +985,9 @@ impl AiSettings {
                         gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
                     })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if current {
+                            return;
+                        }
                         let bubbles = this
                             .bot(&id, cx)
                             .map(|bot| bot.bubbles())
