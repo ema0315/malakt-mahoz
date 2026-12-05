@@ -1347,7 +1347,7 @@
     {
       "name": "list_ai_bots",
       "group": "data",
-      "description": "AI bot の一覧を返す。bot ごとに名前・インストラクション・アイコン・色・背景・覚えたことの memories がある。ユーザーは bot を選んで話し、選んだ bot のインストラクションに従って答える。main が true の bot がメインの bot。bot を決めていない仕事は、メインの bot がする。bot を決めていない仕事は、タスクの整理、コメントからの更新、定期チェック、繰り返しと定時タスクの AI への指示、bot を選んでいない会話。",
+      "description": "AI bot の一覧を返す。bot ごとに名前・インストラクション・アイコン・色・背景・吹き出しの色の bubbles・覚えたことの memories がある。ユーザーは bot を選んで話し、選んだ bot のインストラクションに従って答える。main が true の bot がメインの bot。bot を決めていない仕事は、メインの bot がする。bot を決めていない仕事は、タスクの整理、コメントからの更新、定期チェック、繰り返しと定時タスクの AI への指示、bot を選んでいない会話。",
       "input_schema": {
         "type": "object",
         "properties": {},
@@ -1420,6 +1420,10 @@
           "background": {
             "type": "string",
             "description": "会話の画面の背景。層を空白で区切って好きなだけ並べ、書いた順に下から重ねる。同じ種類も何度でも重ねられる。塗りの層は tint（色を敷く）・fade（グラデーション）・lines（斜めの線）・image:画像。動きの層は sparkle（形がきらめく）・float（形がふわふわ漂う）・spin（形が回る）・fall（形が流れ落ちる）。層の後ろに : を付け、色と項目をカンマで区切って並べる。色は #rrggbb か #rgb でいくつでも書け、塗りは上から順につなぎ、lines は最初が線で残りが地、動きは形ごとに順に使う。色を書かないと bot の色になる。項目は 名前=値 で書く。alpha は濃さで 0〜1、1 で色そのまま。tint は alpha。fade は alpha と angle（向きの角度、0 で下から上、90 で左から右、180 で上から下）。lines は alpha・width（線の太さ px）・gap（線の間 px）。image は alpha・veil（上に重ねるテーマの色の濃さ 0〜1、0 で画像そのまま）・fit（cover・contain・fill・none）。動きは alpha・count（数）・size（大きさ px、8-40 のように幅でも書ける）・speed（速さの倍率）・angle（向きの角度、fall と float は進む向き、sparkle と spin は形の傾き）・shape（形）・seed（並びを変える整数）。shape は star・dot・rays、find_icons で見つかるアイコンの名前、SVG の画像ファイルの絶対パス、create_image で作った画像の名前のどれか。画像には PNG・JPEG・SVG・WebP・GIF の画像ファイルの絶対パスか、create_image で作った画像や list_ai_bots の icon と background にある custom- で始まる名前を書く。パスの先頭の ~ はホーム、空白を含むパスは \"\" で囲む。ユーザーが添えた画像はそのファイルのパスを書く。ファイルは元の大きさのままアプリに取り込まれ、background は取り込んだ画像の名前になる。欲しい画像がなければ、SVG を書いて create_image で作る。vivid を足すと、alpha を書いていない層がまとめて濃くなる。数や濃さに上限はない。fade:#ff4fa3,#ffd23f,angle=135 image:custom-0123456789abcdef01234567,veil=0.2 sparkle:#ffffff,#ffd23f,count=300,size=4-18,speed=1.5 fall:#ffb3d9,shape=heart,count=60,angle=160 vivid の形で書く。動きだけを書くと、色を敷かずに動きだけになる。空文字で背景なし"
+          },
+          "bubbles": {
+            "type": "string",
+            "description": "会話の吹き出しの色。bot は bot の台詞、me はユーザーの発言の吹き出し。bot:項目 me:項目 を空白で区切って書く。項目はカンマで区切り、fill（塗り）・text（文字）・border（枠）は #rrggbb か #rgb、alpha は塗りの濃さで 0〜1。色だけを並べると fill・text・border の順になる。fill だけを書くと、文字は塗りの上で読める色になる。bot.light・bot.dark・me.light・me.dark はライトとダークのときだけ、bot と me の上に重ねる。背景を変えたら、背景の上で文字が読める組み合わせを選んで一緒に変える。bot:fill=#ffe4f0,text=#8a1f5c,border=#ff8fc8 me:fill=#d6409f,text=#ffffff bot.dark:fill=#4a1d33,text=#ffd6e8 の形で書く。空文字で標準の色"
           },
           "main": {
             "type": "boolean",

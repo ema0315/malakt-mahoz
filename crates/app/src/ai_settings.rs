@@ -230,7 +230,7 @@ impl AiRow {
 
     pub fn words(self) -> &'static str {
         match self {
-            AiRow::Bots => "AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 記憶 覚えたこと",
+            AiRow::Bots => "AI bot ボット キャラクター 名前 インストラクション 指示 アイコン 動き アニメーション 吹き出し 記憶 覚えたこと",
             AiRow::Service => {
                 "AI Claude ChatGPT OpenCode Cursor プロバイダー 接続先 ローカル Ollama LM Studio Gemini Google OpenRouter xAI Grok DeepSeek Groq Mistral OpenAI 互換"
             }

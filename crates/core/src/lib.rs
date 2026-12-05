@@ -10,6 +10,7 @@ pub mod attachmentlink;
 pub mod backdrop;
 pub mod botcall;
 pub mod bots;
+pub mod bubbles;
 pub mod bulk;
 pub mod cache;
 pub mod caldav;

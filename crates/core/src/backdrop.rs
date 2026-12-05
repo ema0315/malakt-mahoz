@@ -218,7 +218,7 @@ pub struct Scene {
     pub layers: Vec<Layer>,
 }
 
-fn hex(text: &str) -> Option<u32> {
+pub(crate) fn hex(text: &str) -> Option<u32> {
     let digits = text.trim().strip_prefix('#')?;
     if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -230,7 +230,7 @@ fn hex(text: &str) -> Option<u32> {
     }
 }
 
-fn split_outside_quotes(text: &str, at: impl Fn(char) -> bool) -> Vec<String> {
+pub(crate) fn split_outside_quotes(text: &str, at: impl Fn(char) -> bool) -> Vec<String> {
     let mut parts = Vec::new();
     let mut part = String::new();
     let mut quoted = false;

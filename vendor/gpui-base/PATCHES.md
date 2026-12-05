@@ -1,6 +1,6 @@
 # gpui-base（直したもの）
 
-crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 3 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 4 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -24,9 +24,14 @@ crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 3 か所だけ�
 - ドラッグは、押した所の領域の文字の中だけで端を決めます。ポインターがほかの領域の上にあるときは、押した領域の文字のうち、その高さにある文字の端まで選びます。Shift を押してほかの領域を押すと、そこから選び直します。
 - 領域の当たり判定は、子の要素の上に置きます。マウスを止める子があっても、その下の領域は押した所として見つかります。
 
+文字の表示（`TextView`）に、文字の色の指定（`TextViewStyle`）を付けたままでも、入れ物が決めた文字の色に合わせる `follow_text_color` を足します（`follow-text-color.patch`）。
+
+- 元は、`TextViewStyle` を付けた表示は入れ物の文字の色を見ず、テーマの文字の色で描いていました。色を変えた吹き出しの中の文字が、吹き出しの色に合いませんでした。
+- `follow_text_color(true)` を付けた表示は、`TextViewStyle` のない表示と同じく、入れ物の文字の色で本文を描き、地が反転しているときはリンク・コード・枠の色もその色から作ります。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-base` をこのフォルダーに写し直す（`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。
-2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
+2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch`・`follow-text-color.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分でそれぞれのパッチを作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` を消す。

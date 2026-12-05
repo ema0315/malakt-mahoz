@@ -1,6 +1,7 @@
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
+pub use crate::bubbles::{BubbleLook, Bubbles, Shade, Speaker};
 use crate::model::{new_id, now_ms, Id};
 use crate::text::{normalize, normalize_line};
 use crate::{Error, Result, Store};
@@ -87,6 +88,8 @@ pub struct AiBot {
     pub check_in: Option<String>,
     #[serde(default)]
     pub background: Option<String>,
+    #[serde(default)]
+    pub bubbles: Option<String>,
 }
 
 impl AiBot {
@@ -102,6 +105,13 @@ impl AiBot {
         self.background
             .as_deref()
             .and_then(|text| Scene::parse(text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn bubbles(&self) -> Bubbles {
+        self.bubbles
+            .as_deref()
+            .and_then(|text| Bubbles::parse(text).ok())
             .unwrap_or_default()
     }
 
@@ -136,10 +146,11 @@ pub struct BotPatch {
     pub memory: Option<String>,
     pub check_in: Option<Option<String>>,
     pub background: Option<Option<String>>,
+    pub bubbles: Option<Option<String>>,
 }
 
 const COLUMNS: &str = "id, name, instructions, icon, color, motion, memory, position, \
-                       created_at, updated_at, check_in, background";
+                       created_at, updated_at, check_in, background, bubbles";
 
 fn from_row(r: &Row) -> rusqlite::Result<AiBot> {
     let motion: String = r.get(5)?;
@@ -156,6 +167,7 @@ fn from_row(r: &Row) -> rusqlite::Result<AiBot> {
         updated_at: r.get(9)?,
         check_in: r.get(10)?,
         background: r.get(11)?,
+        bubbles: r.get(12)?,
     })
 }
 
@@ -226,6 +238,15 @@ fn clean_background(background: Option<&str>) -> Result<Option<String>> {
     Ok(scene.key())
 }
 
+fn clean_bubbles(bubbles: Option<&str>) -> Result<Option<String>> {
+    let Some(text) = bubbles.map(str::trim).filter(|b| !b.is_empty()) else {
+        return Ok(None);
+    };
+    Bubbles::parse(text)
+        .map(|b| b.key())
+        .map_err(|e| Error::Invalid(format!("bot の吹き出し: {e}")))
+}
+
 fn clean_check_in(time: Option<&str>) -> Result<Option<String>> {
     let Some(time) = time.map(str::trim).filter(|t| !t.is_empty()) else {
         return Ok(None);
@@ -273,18 +294,20 @@ pub(crate) fn clean(bot: &AiBot) -> Result<AiBot> {
         memory: clean_memory(&bot.memory)?,
         check_in: clean_check_in(bot.check_in.as_deref())?,
         background: clean_background(bot.background.as_deref())?,
+        bubbles: clean_bubbles(bot.bubbles.as_deref())?,
         ..bot.clone()
     })
 }
 
 pub(crate) fn save(conn: &Connection, bot: &AiBot) -> Result<()> {
     conn.prepare_cached(&format!(
-        "INSERT INTO ai_bots({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
+        "INSERT INTO ai_bots({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
          ON CONFLICT(id) DO UPDATE SET name = excluded.name, \
          instructions = excluded.instructions, icon = excluded.icon, color = excluded.color, \
          motion = excluded.motion, memory = excluded.memory, position = excluded.position, \
          created_at = excluded.created_at, updated_at = excluded.updated_at, \
-         check_in = excluded.check_in, background = excluded.background"
+         check_in = excluded.check_in, background = excluded.background, \
+         bubbles = excluded.bubbles"
     ))?
     .execute(params![
         bot.id,
@@ -298,7 +321,8 @@ pub(crate) fn save(conn: &Connection, bot: &AiBot) -> Result<()> {
         bot.created_at,
         bot.updated_at,
         bot.check_in,
-        bot.background
+        bot.background,
+        bot.bubbles
     ])?;
     Ok(())
 }
@@ -368,6 +392,7 @@ impl Store {
             updated_at: now,
             check_in: None,
             background: None,
+            bubbles: None,
         };
         save(&self.conn, &bot)?;
         Ok(bot)
@@ -415,6 +440,9 @@ impl Store {
                     )));
                 }
             }
+        }
+        if let Some(bubbles) = &patch.bubbles {
+            bot.bubbles = clean_bubbles(bubbles.as_deref())?;
         }
         if bot == before {
             return Ok(bot);

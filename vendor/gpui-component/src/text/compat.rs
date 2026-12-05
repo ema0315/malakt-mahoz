@@ -103,6 +103,12 @@ impl TextView {
         self.text_style = Some(style);
         self
     }
+    /// Follows the text color the container sets for its surface even when
+    /// [`Self::style`] is set.
+    pub fn follow_text_color(mut self, follow: bool) -> Self {
+        self.inner = self.inner.follow_text_color(follow);
+        self
+    }
     /// Sets whether the text can be selected with the mouse.
     pub fn selectable(mut self, value: bool) -> Self {
         self.inner = self.inner.selectable(value);
