@@ -7863,6 +7863,34 @@ every_place!(
     bubble_colors_chosen_in_a_place_stay_with_its_bot
 );
 
+fn bubble_color_swatches_stay_inside_the_round_corners(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_mahoz::theme::{self, Choice};
+    let world = start(cx);
+    cx.update(|cx| theme::set_floating(true, cx).unwrap());
+    let (_, right) = two_places(cx, &world, spot);
+    click_here(cx, &right, "ai-empty-face");
+    middle_here(cx, &right, ("ai-bot-bubble-me", 16usize));
+    click_here(cx, &right, ("ai-bot-bubble-me", 16usize));
+    for ix in [0usize, 1, 9, 16] {
+        assert!(
+            found_here(cx, &right, ("ai-bot-bubble-bot", ix)),
+            "{spot:?}"
+        );
+        assert!(found_here(cx, &right, ("ai-bot-bubble-me", ix)), "{spot:?}");
+    }
+    let mut on = right.cx(cx);
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(&mut on, right.window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(&mut on, right.window, &format!("{spot:?} {choice:?}"));
+    }
+}
+every_place!(
+    every_place_keeps_the_bubble_color_swatches_inside_the_round_corners,
+    bubble_color_swatches_stay_inside_the_round_corners
+);
+
 fn text_in_a_colored_bubble_draws_links_and_code_in_its_color(cx: &mut TestAppContext, spot: Spot) {
     use gpui_kit::component::ActiveTheme;
     let world = start(cx);
