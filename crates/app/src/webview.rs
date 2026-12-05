@@ -9,7 +9,7 @@ use gpui_kit::{Bounds, Corners, Pixels, Window};
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
 use wry::{dpi, NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder};
 
-use crate::browser::{Engine, Event, PdfDone, Setup, Shot, WindowHint, Zoom};
+use crate::browser::{Engine, Event, PdfDone, Route, Setup, Shot, WindowHint, Zoom};
 use crate::downloads::Note;
 
 thread_local! {
@@ -276,6 +276,7 @@ const PRINT_TITLE_SCRIPT: &str = r#"(() => {
   return title;
 })()"#;
 
+#[derive(Clone, Copy)]
 struct Parent(RawWindowHandle);
 
 impl HasWindowHandle for Parent {
@@ -372,6 +373,7 @@ fn artifact_response(
 
 struct Wry {
     view: WebView,
+    parent: Rc<std::cell::Cell<Parent>>,
     bounds: std::cell::Cell<Bounds<Pixels>>,
     corners: std::cell::Cell<Corners<Pixels>>,
 }
@@ -605,6 +607,16 @@ impl Engine for Wry {
 
     fn focus_parent(&self) -> Result<(), String> {
         self.view.focus_parent().map_err(text)
+    }
+
+    fn move_into(&self, window: &mut Window) -> Result<(), String> {
+        let to = parent(window)?;
+        if to.0 == self.parent.get().0 {
+            return Ok(());
+        }
+        reparent(&self.view, to)?;
+        self.parent.set(to);
+        Ok(())
     }
 
     fn url(&self) -> Option<String> {
@@ -1044,6 +1056,7 @@ mod mac_menu {
     thread_local! {
         static SENDERS: RefCell<HashMap<usize, Sender>> = RefCell::new(HashMap::new());
         static ADDED: Cell<bool> = const { Cell::new(false) };
+        static CLOSE_ADDED: Cell<bool> = const { Cell::new(false) };
     }
 
     fn key(view: &AnyObject) -> usize {
@@ -1087,6 +1100,42 @@ mod mac_menu {
         }
         ADDED.set(true);
         Ok(())
+    }
+
+    pub(super) fn watch_close(view: &WKWebView) -> Result<(), String> {
+        if CLOSE_ADDED.get() {
+            return Ok(());
+        }
+        let delegate: Option<objc2::rc::Retained<AnyObject>> =
+            unsafe { msg_send![view, UIDelegate] };
+        let Some(delegate) = delegate else {
+            return Err("ページが閉じるのを受け取れません".to_owned());
+        };
+        let class = delegate.class() as *const AnyClass as *mut AnyClass;
+        let closed: unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) = did_close;
+        let added = unsafe {
+            objc2::ffi::class_addMethod(
+                class,
+                sel!(webViewDidClose:),
+                std::mem::transmute::<unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject), Imp>(
+                    closed,
+                ),
+                c"v@:@".as_ptr(),
+            )
+            .as_bool()
+        };
+        if !added {
+            return Err("ページが閉じるのを受け取れません".to_owned());
+        }
+        CLOSE_ADDED.set(true);
+        Ok(())
+    }
+
+    unsafe extern "C-unwind" fn did_close(_: &AnyObject, _: Sel, view: &AnyObject) {
+        let send = SENDERS.with_borrow(|senders| senders.get(&key(view)).cloned());
+        if let Some(send) = send {
+            send(Event::Closed);
+        }
     }
 
     pub(super) fn forget(view: &WKWebView) {
@@ -1517,6 +1566,173 @@ fn save_pdf(
     Err("この OS では、ページを PDF にできません".into())
 }
 
+#[cfg(windows)]
+fn with_opener(builder: WebViewBuilder<'_>, opener: wry::NewWindowOpener) -> WebViewBuilder<'_> {
+    use wry::WebViewBuilderExtWindows;
+    builder.with_environment(opener.environment)
+}
+
+#[cfg(target_os = "macos")]
+fn with_opener(builder: WebViewBuilder<'_>, opener: wry::NewWindowOpener) -> WebViewBuilder<'_> {
+    use wry::WebViewBuilderExtMacos;
+    builder.with_webview_configuration(opener.target_configuration)
+}
+
+#[cfg(target_os = "linux")]
+fn with_opener(builder: WebViewBuilder<'_>, opener: wry::NewWindowOpener) -> WebViewBuilder<'_> {
+    use wry::WebViewBuilderExtUnix;
+    builder.with_related_view(opener.webview)
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn with_opener(builder: WebViewBuilder<'_>, _: wry::NewWindowOpener) -> WebViewBuilder<'_> {
+    builder
+}
+
+#[cfg(windows)]
+fn created(view: &WebView) -> Result<NewWindowResponse, String> {
+    use wry::WebViewExtWindows;
+    Ok(NewWindowResponse::Create {
+        webview: view.webview(),
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn created(view: &WebView) -> Result<NewWindowResponse, String> {
+    use wry::WebViewExtMacOS;
+    Ok(NewWindowResponse::Create {
+        webview: objc2::rc::Retained::into_super(view.webview()),
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn created(view: &WebView) -> Result<NewWindowResponse, String> {
+    use wry::WebViewExtUnix;
+    Ok(NewWindowResponse::Create {
+        webview: view.webview(),
+    })
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn created(_: &WebView) -> Result<NewWindowResponse, String> {
+    Err("この OS では、ページが開くウィンドウを作れません".to_owned())
+}
+
+#[cfg(windows)]
+fn reparent(view: &WebView, to: Parent) -> Result<(), String> {
+    use wry::WebViewExtWindows;
+    let RawWindowHandle::Win32(handle) = to.0 else {
+        return Err("ウィンドウの番号を読めませんでした".to_owned());
+    };
+    view.reparent(handle.hwnd.get()).map_err(text)
+}
+
+#[cfg(target_os = "macos")]
+fn reparent(view: &WebView, to: Parent) -> Result<(), String> {
+    use wry::WebViewExtMacOS;
+    let RawWindowHandle::AppKit(handle) = to.0 else {
+        return Err("ウィンドウの番号を読めませんでした".to_owned());
+    };
+    let parent: &objc2_app_kit::NSView = unsafe { handle.ns_view.cast().as_ref() };
+    parent.addSubview(&view.webview());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn reparent(view: &WebView, to: Parent) -> Result<(), String> {
+    use gtk::glib::translate::ToGlibPtr;
+    use gtk::prelude::*;
+    use wry::WebViewExtUnix;
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::ConnectionExt as _;
+
+    unsafe extern "C" {
+        fn gdk_x11_window_get_xid(window: *mut gtk::gdk::ffi::GdkWindow) -> std::ffi::c_ulong;
+    }
+    let RawWindowHandle::Xlib(handle) = to.0 else {
+        return Err("ウィンドウの番号を読めませんでした".to_owned());
+    };
+    let Some(window) = view.webview().toplevel().and_then(|top| top.window()) else {
+        return Err("ページのウィンドウがありません".to_owned());
+    };
+    let xid = unsafe { gdk_x11_window_get_xid(window.to_glib_none().0) } as u32;
+    let failed =
+        |e: &dyn std::fmt::Display| format!("ページを別のウィンドウへ移せませんでした: {e}");
+    let (conn, _) = x11rb::connect(None).map_err(|e| failed(&e))?;
+    conn.reparent_window(xid, handle.window as u32, 0, 0)
+        .map_err(|e| failed(&e))?
+        .check()
+        .map_err(|e| failed(&e))?;
+    conn.flush().map_err(|e| failed(&e))
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn reparent(_: &WebView, _: Parent) -> Result<(), String> {
+    Err("この OS では、ページを別のウィンドウへ移せません".to_owned())
+}
+
+#[cfg(windows)]
+fn watch_close(view: &WebView, send: impl Fn(Event) + 'static) -> Result<(), String> {
+    use webview2_com::WindowCloseRequestedEventHandler;
+    use wry::WebViewExtWindows;
+
+    let handler = WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+        send(Event::Closed);
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe {
+        view.webview()
+            .add_WindowCloseRequested(&handler, &mut token)
+    }
+    .map_err(|e| format!("ページが閉じるのを受け取れません: {}", e.message()))
+}
+
+#[cfg(target_os = "macos")]
+fn watch_close(view: &WebView, _: impl Fn(Event) + 'static) -> Result<(), String> {
+    use wry::WebViewExtMacOS;
+
+    mac_menu::watch_close(&view.webview())
+}
+
+#[cfg(target_os = "linux")]
+fn watch_close(view: &WebView, send: impl Fn(Event) + 'static) -> Result<(), String> {
+    use gtk::glib::gobject_ffi;
+    use gtk::glib::prelude::*;
+    use gtk::glib::translate::IntoGlib;
+    use webkit2gtk::WebViewExt;
+    use wry::WebViewExtUnix;
+
+    let webview = view.webview();
+    let close = unsafe {
+        gobject_ffi::g_signal_lookup(
+            c"close".as_ptr(),
+            webkit2gtk::WebView::static_type().into_glib(),
+        )
+    };
+    if close == 0 {
+        return Err("ページが閉じるのを受け取れません".to_owned());
+    }
+    unsafe {
+        gobject_ffi::g_signal_handlers_disconnect_matched(
+            webview.as_ptr().cast(),
+            gobject_ffi::G_SIGNAL_MATCH_ID,
+            close,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+    }
+    webview.connect_close(move |_| send(Event::Closed));
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn watch_close(_: &WebView, _: impl Fn(Event) + 'static) -> Result<(), String> {
+    Ok(())
+}
+
 pub fn create(window: &mut Window, setup: Setup) -> Result<crate::browser::Build, String> {
     let parent = parent(window)?;
     Ok(Box::new(move || build(parent, setup)))
@@ -1531,9 +1747,22 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
         bounds,
         events,
     } = setup;
-    let send = move |event: Event| {
-        let _ = events.try_send((id, event));
+    open_view(parent, Some(&url), bounds, Route::new(id, events), None)
+        .map(|view| view as Rc<dyn Engine>)
+}
+
+fn open_view(
+    parent: Parent,
+    url: Option<&str>,
+    bounds: Bounds<Pixels>,
+    route: Route,
+    opener: Option<wry::NewWindowOpener>,
+) -> Result<Rc<Wry>, String> {
+    let send = {
+        let route = route.clone();
+        move |event: Event| route.send(event)
     };
+    let here = Rc::new(std::cell::Cell::new(parent));
     CONTEXT.with(|context| {
         let mut context = context
             .try_borrow_mut()
@@ -1542,12 +1771,19 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
             context.get_or_insert_with(|| WebContext::new(Some(crate::browser::profile_dir())));
         let artifact_host: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let served = context.is_custom_protocol_registered(crate::artifact::SCHEME);
-        let mut builder = WebViewBuilder::new_with_web_context(context)
-            .with_url(crate::artifact::for_engine(&url));
+        let mut builder = WebViewBuilder::new_with_web_context(context);
+        if let Some(url) = url {
+            builder = builder.with_url(crate::artifact::for_engine(url));
+        }
+        #[cfg(target_os = "macos")]
+        let opened = opener.is_some();
+        if let Some(opener) = opener {
+            builder = with_opener(builder, opener);
+        }
         #[cfg(target_os = "macos")]
         {
             let profile = crate::profiles::current_id();
-            if !profile.is_empty() {
+            if !opened && !profile.is_empty() {
                 use wry::WebViewBuilderExtDarwin;
                 builder = builder.with_data_store_identifier(crate::profiles::data_store_of(&profile));
             }
@@ -1633,9 +1869,23 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
             })
             .with_new_window_req_handler({
                 let send = send.clone();
-                move |url, _| {
-                    send(Event::NewTab(crate::artifact::canonical(&url).into_owned()));
-                    NewWindowResponse::Deny
+                let route = route.clone();
+                let parent = here.clone();
+                move |url, features| {
+                    let url = crate::artifact::canonical(&url).into_owned();
+                    let popup = features.size.is_some();
+                    let child = route.waiting();
+                    let made = open_view(parent.get(), None, bounds, child.clone(), Some(features.opener))
+                        .and_then(|view| Ok((created(&view.view)?, view)));
+                    let (response, page) = match made {
+                        Ok((response, view)) => (
+                            response,
+                            Ok(crate::browser::hand_over(view as Rc<dyn Engine>, child)),
+                        ),
+                        Err(e) => (NewWindowResponse::Deny, Err(e)),
+                    };
+                    send(Event::Opened { url, popup, page });
+                    response
                 }
             })
             .with_on_page_load_handler({
@@ -1685,12 +1935,14 @@ fn build(parent: Parent, setup: Setup) -> Result<Rc<dyn Engine>, String> {
             .map_err(|e| format!("ブラウザを開けませんでした: {e}"))?;
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         customize_menu(&view, send.clone())?;
+        watch_close(&view, send.clone())?;
         watch_downloads(&view, send)?;
         Ok(Rc::new(Wry {
             view,
+            parent: here,
             bounds: std::cell::Cell::new(bounds),
             corners: std::cell::Cell::new(Corners::default()),
-        }) as Rc<dyn Engine>)
+        }))
     })
 }
 

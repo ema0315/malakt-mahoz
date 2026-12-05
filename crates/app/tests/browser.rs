@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use gpui_kit::test::{ClickOptions, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     point, px, size, AnyWindowHandle, AppContext, Bounds, Corners, ElementId, Entity, MouseButton,
-    Pixels, Point, RenderImage, TestAppContext, WindowBounds, WindowOptions,
+    Pixels, Point, RenderImage, TestAppContext, Window, WindowBounds, WindowOptions,
 };
 use malakt_ai::keys::{KeyStore, MemoryKeys};
 use malakt_ai::shell::Spec;
@@ -181,6 +181,10 @@ impl Engine for FakeEngine {
         done(!query.contains("に載"));
         Ok(())
     }
+    fn move_into(&self, _window: &mut Window) -> Result<(), String> {
+        self.0.calls.borrow_mut().push("move".into());
+        Ok(())
+    }
     fn snapshot(&self, done: Shot) -> Result<(), String> {
         assert!(self.0.visible.get(), "いた事だけは記憶している吾");
         self.0.shots.set(self.0.shots.get() + 1);
@@ -259,6 +263,42 @@ impl World {
             .find(|(id, _, _)| *id == tab)
             .map(|(_, fake, _)| fake.clone())
             .expect("書生というのは時々")
+    }
+
+    fn opened_by(&self, tab: u64, url: &str, popup: bool) -> Rc<Fake> {
+        let events = {
+            let made = self.made.borrow();
+            let (_, _, events) = made
+                .iter()
+                .rev()
+                .find(|(id, _, _)| *id == tab)
+                .expect("書生というのは時々");
+            events.clone()
+        };
+        let fake = Rc::new(Fake::default());
+        *fake.url.borrow_mut() = url.to_owned();
+        let route = browser::Route::new(tab, events).waiting();
+        route.send(Event::Title("w3nq8tdz".into()));
+        let token = browser::hand_over(Rc::new(FakeEngine(fake.clone())), route);
+        self.send(
+            tab,
+            Event::Opened {
+                url: url.to_owned(),
+                popup,
+                page: Ok(token),
+            },
+        );
+        fake
+    }
+
+    fn send_through(&self, tab: u64, page: u64, event: Event) {
+        let made = self.made.borrow();
+        let (_, _, events) = made
+            .iter()
+            .rev()
+            .find(|(id, _, _)| *id == tab)
+            .expect("書生というのは時々");
+        events.try_send((page, event)).unwrap();
     }
 
     fn send(&self, tab: u64, event: Event) {
@@ -3728,6 +3768,132 @@ fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
 }
 every_shell_place!(every_shell_place_browses, a_browser_works_here);
 
+fn a_tab_a_page_opens_keeps_the_page_that_opened_it(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
+    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let builds = world.made.borrow().len();
+    let opened = world.opened_by(tab, "https://k2vd8qmz.example/sign", false);
+    ui(cx, window, |_, _| {});
+    cx.run_until_parked();
+    ui(cx, window, |_, _| {});
+    let new = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    assert_ne!(new, tab, "{spot:?}");
+    assert_eq!(cx.update(|_| browser::waiting_opened()), 0, "{spot:?}");
+    assert_eq!(world.made.borrow().len(), builds, "{spot:?}");
+    assert!(!opened.dropped.get(), "{spot:?}");
+    assert!(
+        opened.calls.borrow().contains(&"move".to_owned()),
+        "{spot:?}"
+    );
+    assert!(opened.visible.get(), "{spot:?}");
+    assert_eq!(
+        terms(cx, |t| t.page(new).and_then(|p| p.title.clone())),
+        Some("w3nq8tdz".into())
+    );
+    world.send_through(tab, new, Event::Closed);
+    ui(cx, window, |_, _| {});
+    cx.run_until_parked();
+    assert!(opened.dropped.get(), "{spot:?}");
+    assert!(terms(cx, |t| t.page(new).is_none()), "{spot:?}");
+    assert_eq!(terms(cx, |t| t.active), Some(tab));
+}
+every_shell_place!(
+    every_shell_place_keeps_the_opener_of_a_tab_a_page_opens,
+    a_tab_a_page_opens_keeps_the_page_that_opened_it
+);
+
+fn a_small_window_a_page_opens_keeps_the_page_that_opened_it(
+    cx: &mut TestAppContext,
+    spot: ShellSpot,
+) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
+    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let before = cx.update(|cx| cx.windows());
+    let opened = world.opened_by(tab, "https://k2vd8qmz.example/gsi", true);
+    ui(cx, window, |_, _| {});
+    cx.run_until_parked();
+    ui(cx, window, |_, _| {});
+    assert_eq!(cx.update(|_| browser::waiting_opened()), 0, "{spot:?}");
+    let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
+        .expect("と見当がつかぬ何でも薄暗いじめ");
+    assert_eq!(terms(cx, |t| t.active), Some(tab));
+    let popup = cx
+        .update(|cx| cx.windows())
+        .into_iter()
+        .find(|w| !before.contains(w))
+        .expect("いう話であるしかしその");
+    ui(cx, popup, |window, _| {
+        assert!(window.find("browser-page").visible());
+    });
+    assert!(!opened.dropped.get(), "{spot:?}");
+    assert!(
+        opened.calls.borrow().contains(&"move".to_owned()),
+        "{spot:?}"
+    );
+    assert!(opened.visible.get(), "{spot:?}");
+    assert_eq!(
+        terms(cx, |t| t.page(small).and_then(|p| p.title.clone())),
+        Some("w3nq8tdz".into())
+    );
+    world.send_through(tab, small, Event::Closed);
+    cx.run_until_parked();
+    assert!(opened.dropped.get(), "{spot:?}");
+    assert!(terms(cx, |t| t.page(small).is_none()), "{spot:?}");
+    assert!(!cx.update(|cx| cx.windows()).contains(&popup), "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_keeps_the_opener_of_a_small_window_a_page_opens,
+    a_small_window_a_page_opens_keeps_the_page_that_opened_it
+);
+
+fn a_small_window_a_page_opens_docks_into_a_tab(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
+    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let before = cx.update(|cx| cx.windows());
+    let opened = world.opened_by(tab, "https://k2vd8qmz.example/dock", true);
+    ui(cx, window, |_, _| {});
+    cx.run_until_parked();
+    let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
+        .expect("と見当がつかぬ何でも薄暗いじめ");
+    let popup = cx
+        .update(|cx| cx.windows())
+        .into_iter()
+        .find(|w| !before.contains(w))
+        .expect("いう話であるしかしその");
+    cx.update_window(popup, |_, window, cx| window.click("popup-dock", cx))
+        .unwrap();
+    cx.run_until_parked();
+    ui(cx, window, |_, _| {});
+    cx.run_until_parked();
+    assert!(opened.dropped.get(), "{spot:?}");
+    assert!(!cx.update(|cx| cx.windows()).contains(&popup), "{spot:?}");
+    assert!(
+        terms(cx, |t| t.page(small).is_some_and(|p| !p.popup)),
+        "{spot:?}"
+    );
+    assert!(terms(cx, |t| t.order().contains(&small)), "{spot:?}");
+    assert_eq!(cx.update(|_| browser::waiting_opened()), 0, "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_docks_a_small_window_a_page_opens,
+    a_small_window_a_page_opens_docks_into_a_tab
+);
+
 fn a_page_hides_in_the_frame_that_leaves_it(cx: &mut TestAppContext, spot: ShellSpot) {
     let world = start_for(cx, spot);
     let here = shell_place(cx, spot);
@@ -4615,6 +4781,42 @@ fn a_page_in_another_process_window_works_like_the_main_one(
         "子のウィンドウを閉じたあと、持ち主のウィンドウにページが出ない"
     );
     assert_eq!(*mine.url.borrow(), "https://q7zt3wkp.example/a");
+}
+
+#[gpui_kit::test]
+fn a_tab_a_page_in_another_process_window_opens_stays_in_that_window(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let main = start(a, Store::open_in_memory().unwrap());
+    let (main_window, main_view) = open(a);
+    let (child, window, _view) = start_child(a, b);
+    let tab = page_in_child(a, b, window, "q7zt3wkp.example/a");
+    let _pane = open_chat(a, main_window, &main_view);
+    ui(a, main_window, |window, _| {
+        assert!(window.find("browser-here").visible());
+    });
+    let opened = child.opened_by(tab, "https://k2vd8qmz.example/sign", false);
+    b.run_until_parked();
+    a.run_until_parked();
+    ui(a, main_window, |_, _| {});
+    for _ in 0..3 {
+        pump(a, b);
+        ui(a, main_window, |_, _| {});
+        ui_in(a, b, window, |_, _| {});
+    }
+    let new = terms(a, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    assert_ne!(new, tab);
+    assert_eq!(terms(b, |t| t.active_page().map(|p| p.id)), Some(new));
+    assert!(main.made.borrow().is_empty(), "持ち主が部品を作った");
+    assert_eq!(b.update(|_| browser::waiting_opened()), 0);
+    assert!(opened.visible.get(), "子のウィンドウにページが出ない");
+    ui(a, main_window, |window, _| {
+        assert!(window.find("browser-here").visible());
+    });
+    ui_in(a, b, window, |window, _| {
+        assert!(window.try_find("browser-here").is_none());
+    });
 }
 
 fn attach_child(a: &mut TestAppContext, b: &mut TestAppContext) -> World {

@@ -111,6 +111,15 @@ pub enum Cmd {
     OpenPopupPage {
         url: String,
     },
+    Opened {
+        from: u64,
+        url: String,
+        popup: bool,
+        token: u64,
+    },
+    DockPopup {
+        id: u64,
+    },
     Hosted {
         page: u64,
         gen: u64,
@@ -310,7 +319,16 @@ impl ipc::Shared for Terms {
             self.take_tabs(tabs, cx);
         }
         if let Some(pages) = ipc::field::<Vec<crate::browser::PageShown>>(&fields, "pages") {
-            self.take_pages(pages);
+            let (wanted, gone) = self.take_pages(pages);
+            cx.defer(move |cx| {
+                for window in gone {
+                    crate::webview::settle();
+                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                }
+                for id in wanted {
+                    crate::browser_popup::show(id, None, cx);
+                }
+            });
         }
         cx.notify();
     }
@@ -375,6 +393,18 @@ impl ipc::Shared for Terms {
             }
             Cmd::OpenPopupPage { url } => {
                 self.open_popup_page(&url, cx);
+            }
+            Cmd::Opened {
+                from,
+                url,
+                popup,
+                token,
+            } => {
+                let child = ipc::caller(cx);
+                self.open_opened(from, url, popup, token, child, cx);
+            }
+            Cmd::DockPopup { id } => {
+                self.dock_popup(id, cx);
             }
             Cmd::Hosted { page, gen } => {
                 if let Some(child) = ipc::caller(cx) {
@@ -441,6 +471,10 @@ impl ipc::Shared for Terms {
     }
 
     fn take_event(&mut self, event: Value, cx: &mut Context<Self>) {
+        if let Some(token) = event.get("forget_opened").and_then(Value::as_u64) {
+            crate::browser::forget_opened(token);
+            return;
+        }
         if let Some(page) = event.get("page").and_then(Value::as_u64) {
             self.take_page_event(page, &event, cx);
             return;
@@ -715,6 +749,18 @@ impl Terms {
                 tab.terminal.unwatch(child);
             }
         }
+    }
+}
+
+pub(crate) fn forget_opened_in(child: u64, token: u64, cx: &mut App) {
+    let sent = ipc::child_peer(child, cx).is_some_and(|peer| {
+        peer.send(Msg::Event {
+            key: KEY.to_owned(),
+            event: json!({ "forget_opened": token }),
+        })
+    });
+    if !sent {
+        eprintln!("ページが開いたウィンドウを、ページのあるウィンドウで閉じられませんでした");
     }
 }
 

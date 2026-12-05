@@ -175,6 +175,9 @@ impl Engine for RemoteEngine {
     fn focus_parent(&self) -> Result<(), String> {
         Ok(())
     }
+    fn move_into(&self, _window: &mut Window) -> Result<(), String> {
+        Ok(())
+    }
     fn url(&self) -> Option<String> {
         self.seen.borrow().url.clone()
     }
@@ -312,6 +315,7 @@ pub enum Note {
     Title { title: String },
     Moved,
     NewTab { url: String },
+    Closed,
     Popup { url: String },
     WindowHint { hint: WindowHint },
     External { url: String },
@@ -328,6 +332,7 @@ impl Note {
             Event::Title(title) => Self::Title { title },
             Event::Moved => Self::Moved,
             Event::NewTab(url) => Self::NewTab { url },
+            Event::Closed => Self::Closed,
             Event::Popup(url) => Self::Popup { url },
             Event::WindowHint(hint) => Self::WindowHint { hint },
             Event::External(url) => Self::External { url },
@@ -336,6 +341,7 @@ impl Note {
             Event::Notice { title, body } => Self::Notice { title, body },
             Event::Download(note) => Self::Download { note },
             Event::Pointer(_)
+            | Event::Opened { .. }
             | Event::Snapshot { .. }
             | Event::Zoom(_)
             | Event::Lock
@@ -352,6 +358,7 @@ impl Note {
             Self::Title { title } => Event::Title(title),
             Self::Moved => Event::Moved,
             Self::NewTab { url } => Event::NewTab(url),
+            Self::Closed => Event::Closed,
             Self::Popup { url } => Event::Popup(url),
             Self::WindowHint { hint } => Event::WindowHint(hint),
             Self::External { url } => Event::External(url),
