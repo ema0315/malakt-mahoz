@@ -6,7 +6,7 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use malakt_core::bots::{AiBot, Backdrop, BotPatch, Effect, Scene};
+use malakt_core::bots::{AiBot, Backdrop, BotPatch, BubbleLook, Effect, Scene, Shade, Speaker};
 use malakt_core::Store;
 
 use super::{col, px, row, AiSettings};
@@ -665,6 +665,13 @@ impl AiSettings {
                     .child(self.backdrop_row(bot, cx))
                     .child(self.backdrop_style_row(bot, cx)),
             )
+            .child(
+                col()
+                    .gap_1()
+                    .child(field_label("吹き出し", cx))
+                    .child(self.bubble_row(bot, Speaker::Bot, false, cx))
+                    .child(self.bubble_row(bot, Speaker::Me, false, cx)),
+            )
             .child(col().gap_1().child(field_label("AI", cx)).child(ai))
             .child(
                 col()
@@ -897,6 +904,123 @@ impl AiSettings {
         chips
     }
 
+    fn bubble_row(
+        &self,
+        bot: &AiBot,
+        speaker: Speaker,
+        centered: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = cx.theme().clone();
+        let bubbles = bot.bubbles();
+        let written = Shade::ALL.map(|shade| bubbles.written(speaker, shade));
+        let plain = written[1].is_empty() && written[2].is_empty();
+        let mut looks: Vec<BubbleLook> = crate::bubbles::choices()
+            .into_iter()
+            .map(|fill| fill.map(BubbleLook::filled).unwrap_or_default())
+            .collect();
+        let custom = !plain || !looks.contains(&written[0]);
+        let (prefix, icon, label) = match speaker {
+            Speaker::Bot => ("ai-bot-bubble-bot", "bot", "台詞"),
+            Speaker::Me => ("ai-bot-bubble-me", "user", "発言"),
+        };
+        if custom {
+            looks.push(crate::bubbles::look(bot, speaker, cx));
+        }
+        let (ground, ink) = match speaker {
+            Speaker::Bot => (theme.secondary, theme.foreground),
+            Speaker::Me => (theme.primary, theme.primary_foreground),
+        };
+        let count = looks.len();
+        let mut swatches = row()
+            .flex_basis(px(0.))
+            .flex_grow_1()
+            .min_w_0()
+            .gap_1()
+            .flex_wrap()
+            .when(centered, |d| d.justify_center());
+        for (ix, look) in looks.into_iter().enumerate() {
+            let selected = if custom {
+                ix + 1 == count
+            } else {
+                look == written[0]
+            };
+            let colors = crate::bubbles::painted(look, ground, ink, cx);
+            let id = bot.id.clone();
+            let line = |width: f32| div().w(px(width)).h(px(2.)).rounded_full().bg(colors.text);
+            swatches = swatches.child(
+                div()
+                    .id((prefix, ix))
+                    .size(px(40.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(feel::md())
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(if selected {
+                        theme.foreground
+                    } else {
+                        theme.transparent
+                    })
+                    .lit(theme.secondary_hover, cx)
+                    .child(
+                        col()
+                            .relative()
+                            .w(px(30.))
+                            .h(px(20.))
+                            .px(px(6.))
+                            .gap(px(3.))
+                            .justify_center()
+                            .rounded(px(9.))
+                            .bg(colors.fill)
+                            .border_1()
+                            .border_color(colors.border.unwrap_or(theme.border))
+                            .child(line(16.))
+                            .child(line(10.)),
+                    )
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        let bubbles = this
+                            .bot(&id, cx)
+                            .map(|bot| bot.bubbles())
+                            .unwrap_or_default()
+                            .with(speaker, look);
+                        this.set_bot(
+                            &id,
+                            BotPatch {
+                                bubbles: Some(bubbles.key()),
+                                ..BotPatch::default()
+                            },
+                            cx,
+                        )
+                    }))
+                    .test_support(),
+            );
+        }
+        row()
+            .gap_1()
+            .items_start()
+            .child(
+                div()
+                    .id(prefix)
+                    .flex_none()
+                    .mt(px(6.))
+                    .size(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(theme.muted_foreground)
+                    .child(app_icon(icon).size(px(18.)))
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
+                    }),
+            )
+            .child(swatches)
+    }
+
     pub fn bot_looks(&self, bot: &AiBot, cx: &mut Context<Self>) -> AnyElement {
         col()
             .gap_2()
@@ -904,6 +1028,8 @@ impl AiSettings {
             .child(self.backdrop_row(bot, cx).justify_center())
             .child(self.backdrop_style_row(bot, cx).justify_center())
             .child(self.icon_picker(bot, cx))
+            .child(self.bubble_row(bot, Speaker::Bot, true, cx))
+            .child(self.bubble_row(bot, Speaker::Me, true, cx))
             .into_any_element()
     }
 

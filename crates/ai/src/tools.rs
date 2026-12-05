@@ -478,6 +478,7 @@ fn bot_json(b: &AiBot, main: &str) -> Value {
         "memories": b.memories().collect::<Vec<_>>(),
         "check_in": b.check_in,
         "background": b.background,
+        "bubbles": b.bubbles,
     })
 }
 
@@ -493,6 +494,8 @@ fn bot_patch(args: &Value) -> BotPatch {
         check_in: optional(args, "check_in")
             .map(|t| Some(t.to_owned()).filter(|t| !t.trim().is_empty())),
         background: optional(args, "background")
+            .map(|b| Some(b.to_owned()).filter(|b| !b.trim().is_empty())),
+        bubbles: optional(args, "bubbles")
             .map(|b| Some(b.to_owned()).filter(|b| !b.trim().is_empty())),
         ..Default::default()
     }

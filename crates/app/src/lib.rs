@@ -17,6 +17,7 @@ pub mod bot_focus;
 mod bot_look;
 pub mod browser;
 pub mod browser_popup;
+pub mod bubbles;
 pub mod caldav;
 mod caldav_settings;
 mod caret;

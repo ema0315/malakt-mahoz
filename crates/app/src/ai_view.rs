@@ -22,6 +22,7 @@ use crate::ai::{
     Session, ShellPlace, ShownFile, ShownRef, ToolState,
 };
 use crate::ai_pick::{AiPicker, Kind, PickerEvent};
+use crate::bubbles::{Bubble, BubbleColors};
 use crate::chat_spot::Spot;
 use crate::db::{self, Db};
 use crate::feel::{self, Grip, Lit};
@@ -32,7 +33,7 @@ use crate::shell_keys;
 use crate::state::{DropTarget, MainView};
 use crate::term::{self, TermPane};
 use crate::{ClearShell, CloseChats, StopAi};
-use malakt_core::bots::AiBot;
+use malakt_core::bots::{AiBot, Speaker};
 
 pub fn chat_help() -> Vec<(&'static str, &'static str)> {
     vec![
@@ -644,6 +645,7 @@ pub struct AiPane {
     row_times: std::cell::RefCell<std::collections::HashMap<usize, i64>>,
     row_shown: std::cell::RefCell<std::collections::HashMap<usize, std::time::Instant>>,
     row_bot: std::cell::RefCell<SharedString>,
+    row_colors: std::cell::RefCell<Option<(BubbleColors, BubbleColors)>>,
     chat_seen: ChatSeen,
     seen_outside: Option<(Option<String>, Option<String>, bool)>,
     notices_chat: Option<String>,
@@ -1104,6 +1106,7 @@ impl AiPane {
             row_times: Default::default(),
             row_shown: Default::default(),
             row_bot: Default::default(),
+            row_colors: Default::default(),
             thread_watch: Vec::new(),
             thread_scroll: ScrollHandle::new(),
             chat_scroll,
@@ -4450,16 +4453,18 @@ impl AiPane {
             }
             Item::User(text) => {
                 let from = self.session.read(cx).asked.get(&ix).cloned();
+                let colors = self.bubble_colors(Speaker::Me, cx);
                 let bubble = row().justify_end().child(
                     div()
                         .id(("ai-user", ix))
+                        .relative()
                         .max_w(relative(0.85))
                         .px_4()
                         .py_2()
                         .rounded(BUBBLE)
-                        .bg(theme.primary)
-                        .text_color(theme.primary_foreground)
+                        .bubble(colors)
                         .text_sm()
+                        .children(crate::bubbles::outline(colors, BUBBLE))
                         .child(
                             crate::md_copy::markdown(
                                 ("ai-user-text", ix),
@@ -4513,19 +4518,25 @@ impl AiPane {
                 .child(
                     div()
                         .id(("ai-assistant", ix))
+                        .relative()
                         .flex_1()
                         .min_w_0()
                         .px_4()
                         .py_3()
                         .rounded(BUBBLE)
-                        .bg(theme.secondary)
+                        .bubble(self.bubble_colors(Speaker::Bot, cx))
                         .text_sm()
+                        .children(crate::bubbles::outline(
+                            self.bubble_colors(Speaker::Bot, cx),
+                            BUBBLE,
+                        ))
                         .child(
                             crate::md_copy::markdown(
                                 ("ai-text", ix),
                                 self.md_text(ix, text, false, cx),
                             )
                             .style(crate::render::md_style())
+                            .follow_text_color(true)
                             .markdown_extensions(crate::task_chip::extensions())
                             .on_link_click(crate::browser::on_link),
                         )
@@ -5254,27 +5265,31 @@ impl AiPane {
     }
 
     fn render_streaming(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
         if !self.stream_seen.1 {
             return div().into_any_element();
         }
+        let bot = self.session.read(cx).current_bot(cx).ok();
+        let colors = crate::bubbles::colors(bot.as_ref(), Speaker::Bot, cx);
         row()
             .items_start()
             .child(
                 div()
                     .id("ai-streaming")
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .px_4()
                     .py_3()
                     .rounded(BUBBLE)
-                    .bg(theme.secondary)
+                    .bubble(colors)
                     .text_sm()
+                    .children(crate::bubbles::outline(colors, BUBBLE))
                     .child(
                         crate::md_copy::copies_source(gpui_kit::component::text::TextView::new(
                             &self.stream_text,
                         ))
                         .style(crate::render::md_style())
+                        .follow_text_color(true)
                         .markdown_extensions(crate::task_chip::extensions())
                         .on_link_click(crate::browser::on_link),
                     )
@@ -5287,12 +5302,12 @@ impl AiPane {
         if self.talk.is_some() {
             return None;
         }
-        *self.row_bot.borrow_mut() = self
-            .session
-            .read(cx)
-            .current_bot(cx)
-            .ok()
-            .map_or("AI bot".into(), |b| b.name.into());
+        let bot = self.session.read(cx).current_bot(cx).ok();
+        *self.row_colors.borrow_mut() = Some((
+            crate::bubbles::colors(bot.as_ref(), Speaker::Bot, cx),
+            crate::bubbles::colors(bot.as_ref(), Speaker::Me, cx),
+        ));
+        *self.row_bot.borrow_mut() = bot.map_or("AI bot".into(), |b| b.name.into());
         let plan: Vec<(usize, Option<i64>)> = {
             let session = self.session.read(cx);
             let items = session.shown_items();
@@ -5328,6 +5343,15 @@ impl AiPane {
             .map(|(n, (start, _))| rows.place(n, *start, Self::draw_row, cx))
             .collect();
         (!placed.is_empty()).then(|| rows.list(placed).gap_2().into_any_element())
+    }
+
+    fn bubble_colors(&self, speaker: Speaker, cx: &App) -> BubbleColors {
+        let stored = *self.row_colors.borrow();
+        match (stored, speaker) {
+            (Some((bot, _)), Speaker::Bot) => bot,
+            (Some((_, me)), Speaker::Me) => me,
+            (None, _) => crate::bubbles::colors(None, speaker, cx),
+        }
     }
 
     fn draw_row(&mut self, start: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {

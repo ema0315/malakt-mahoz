@@ -469,6 +469,7 @@ fn a_bot_is_created_and_remembers_and_forgets_facts() {
             "color": null,
             "check_in": null,
             "background": null,
+            "bubbles": null,
             "main": false,
             "memories": [],
         })
@@ -497,6 +498,35 @@ fn a_bot_is_created_and_remembers_and_forgets_facts() {
         json!({"id": id, "background": ""}),
     );
     assert_eq!(plain["background"], Value::Null);
+    let cute = run(
+        &mut store,
+        "update_ai_bot",
+        json!({
+            "id": id,
+            "background": "tint:#ffb3d9",
+            "bubbles": "bot:fill=#FFE4F0,text=#8a1f5c me:#d6409f",
+        }),
+    );
+    assert_eq!(cute["background"], "tint:#ffb3d9");
+    assert_eq!(
+        cute["bubbles"],
+        "bot:fill=#ffe4f0,text=#8a1f5c me:fill=#d6409f"
+    );
+    let listed = run(&mut store, "list_ai_bots", json!({}));
+    let shown = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == id.as_str())
+        .unwrap();
+    assert_eq!(shown["bubbles"], cute["bubbles"]);
+    let back = run(
+        &mut store,
+        "update_ai_bot",
+        json!({"id": id, "bubbles": ""}),
+    );
+    assert_eq!(back["bubbles"], Value::Null);
+    assert_eq!(back["background"], "tint:#ffb3d9");
 }
 
 #[test]

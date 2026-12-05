@@ -295,6 +295,7 @@ mod tests {
             updated_at: 0,
             check_in: None,
             background: None,
+            bubbles: None,
         }
     }
 

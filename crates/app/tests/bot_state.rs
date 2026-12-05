@@ -573,6 +573,7 @@ fn open_settings_do_not_overwrite_a_bot_changed_elsewhere(cx: &mut TestAppContex
             press_row(cx, window, view, place, 2)
         }),
         ("bot はここ", |cx, window, _, _| {
+            reveal_settings(cx, window, "ai-bot-add", 120.);
             ui(cx, window, |window, cx| window.click("ai-bot-add", cx));
         }),
         (
@@ -4721,14 +4722,71 @@ fn hover(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<gpui_ki
     });
 }
 
-fn scroll_settings(cx: &mut TestAppContext, window: AnyWindowHandle, by: f32) {
-    ui(cx, window, |window, cx| {
-        window.scroll(
-            "appearance-scroll",
-            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(by))),
-            cx,
-        )
-    });
+fn reveal_settings(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+    step: f32,
+) {
+    let id: gpui_kit::ElementId = id.into();
+    let scroller = |window: &gpui_kit::Window| {
+        if window.try_find("appearance-scroll").is_some() {
+            "appearance-scroll"
+        } else {
+            "ai-chat"
+        }
+    };
+    let scroll = |cx: &mut TestAppContext, by: f32| {
+        ui(cx, window, |window, cx| {
+            let scroller = scroller(window);
+            window.scroll(
+                scroller,
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(by))),
+                cx,
+            )
+        });
+    };
+    for _ in 0..40 {
+        let mut gap = None;
+        ui(cx, window, |window, _| {
+            let area = window.find(scroller(window)).bounds();
+            gap = window
+                .try_find(id.clone())
+                .filter(|e| e.visible())
+                .map(|e| f32::from(area.center().y - e.bounds().top()));
+        });
+        if let Some(gap) = gap {
+            scroll(cx, gap);
+            return;
+        }
+        scroll(cx, step);
+    }
+    panic!("{id:?} が見えるところまで送れません");
+}
+
+#[gpui_kit::test]
+fn bubble_colors_wrap_inside_the_bot_list_of_the_settings(cx: &mut TestAppContext) {
+    start(cx);
+    let (window, view) = open(cx);
+    for place in PLACES {
+        open_place(cx, window, &view, place);
+        press_row(cx, window, &view, place, 1);
+        reveal_settings(cx, window, ("ai-bot-bubble-me", 16usize), -120.);
+        ui(cx, window, |window, _| {
+            let area = ["appearance-scroll", "ai-chat"]
+                .into_iter()
+                .find_map(|id| window.try_find(id))
+                .unwrap()
+                .bounds();
+            let list = window.find("ai-bots").bounds();
+            assert!(list.right() <= area.right(), "{place:?}");
+            for speaker in ["ai-bot-bubble-bot", "ai-bot-bubble-me"] {
+                let last = window.find((speaker, 16usize)).bounds();
+                assert!(last.right() <= list.right(), "{place:?}");
+            }
+        });
+        close_place(cx, window, &view, place);
+    }
 }
 
 #[gpui_kit::test]
@@ -4750,7 +4808,7 @@ fn a_bot_row_is_closed_by_escape_and_edited_by_its_buttons(cx: &mut TestAppConte
         .into_iter()
         .find(|p| p.as_str() != now)
         .unwrap();
-    scroll_settings(cx, window, -120.);
+    reveal_settings(cx, window, "ai-bot-service", -120.);
     ui(cx, window, |window, cx| window.click("ai-bot-service", cx));
     pick_menu_item(cx, window, other.label());
     assert_eq!(
@@ -4763,7 +4821,7 @@ fn a_bot_row_is_closed_by_escape_and_edited_by_its_buttons(cx: &mut TestAppConte
     );
 
     let memories = bot(cx, &world.a.id).memories().count();
-    scroll_settings(cx, window, -600.);
+    reveal_settings(cx, window, "ai-bot-memories", -120.);
     ui(cx, window, |window, cx| {
         use gpui_kit::test::TestEventExt;
         use gpui_kit::MouseButton;
@@ -4776,7 +4834,7 @@ fn a_bot_row_is_closed_by_escape_and_edited_by_its_buttons(cx: &mut TestAppConte
     assert_eq!(bot(cx, &world.a.id).memories().count(), memories - 1);
 
     close_open_bot(cx, window, &view, place);
-    scroll_settings(cx, window, 720.);
+    reveal_settings(cx, window, ("ai-bot", 2usize), 120.);
     hover(cx, window, ("ai-bot", 2usize));
     ui(cx, window, |window, cx| {
         window.click(("ai-bot-delete", 2usize), cx)
@@ -7498,4 +7556,362 @@ fn keeps_the_bar_buttons_inside_the_bar_here(cx: &mut TestAppContext, spot: Spot
 every_place!(
     every_place_keeps_the_bar_buttons_inside_the_bar,
     keeps_the_bar_buttons_inside_the_bar_here
+);
+
+fn ink_contrast(text: gpui_kit::Hsla, ground: gpui_kit::Hsla) -> f32 {
+    let light = |color: gpui_kit::Hsla| {
+        let c = gpui_kit::Rgba::from(color);
+        let channel = |v: f32| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+    };
+    let (a, b) = (light(text), light(ground));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+fn painted_bubble(
+    cx: &mut TestAppContext,
+    here: &Here,
+    id: impl Into<gpui_kit::ElementId>,
+) -> (gpui_kit::Bounds<gpui_kit::Pixels>, Vec<gpui_kit::Quad>) {
+    let id = id.into();
+    let mut on = here.cx(cx);
+    let mut bounds = gpui_kit::Bounds::default();
+    ui(&mut on, here.window, |window, _| {
+        bounds = match here.pane {
+            Some(pane) => window
+                .within(("pane", pane as usize))
+                .find(id.clone())
+                .bounds(),
+            None => match window.within("ai-pane-in").try_find(id.clone()) {
+                Some(found) => found.bounds(),
+                None => window.find(id.clone()).bounds(),
+            },
+        }
+    });
+    let quads = on
+        .update_window(here.window, |_, window, _| {
+            let scale = window.scale_factor();
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|q| {
+                    let b = q.bounds;
+                    let near = |a: f32, b: f32| (a / scale - b).abs() <= 1.;
+                    near(b.origin.x.0, f32::from(bounds.origin.x))
+                        && near(b.origin.y.0, f32::from(bounds.origin.y))
+                        && near(b.size.width.0, f32::from(bounds.size.width))
+                        && near(b.size.height.0, f32::from(bounds.size.height))
+                })
+                .collect()
+        })
+        .unwrap();
+    (bounds, quads)
+}
+
+fn bubbles_take_the_colors_of_their_own_bot_in_light_and_dark(cx: &mut TestAppContext, spot: Spot) {
+    use gpui_kit::component::ActiveTheme;
+    use gpui_kit::{rgb, Background, Hsla};
+    let close = |painted: Background, color: Hsla| {
+        painted.as_solid().is_some_and(|p| {
+            let (p, c) = (gpui_kit::Rgba::from(p), gpui_kit::Rgba::from(color));
+            [p.r - c.r, p.g - c.g, p.b - c.b, p.a - c.a]
+                .iter()
+                .all(|d| d.abs() < 0.002)
+        })
+    };
+    use malakt_core::bots::Speaker;
+    use malakt_mahoz::theme::{self, Choice};
+    let world = start(cx);
+    let b = world.b.id.clone();
+    cx.update(|cx| theme::set_floating(true, cx).unwrap());
+    let (left, right) = two_places(cx, &world, spot);
+    for here in [&left, &right] {
+        let on = here.cx(cx);
+        let talk = on.update(|cx| here.chat.read(cx).session().clone());
+        on.update(|cx| {
+            talk.update(cx, |s, cx| {
+                s.items.push(Item::User("吾輩は猫である。".into()));
+                s.items.push(Item::Assistant("名前はまだ無い。".into()));
+                cx.notify();
+            })
+        });
+        on.run_until_parked();
+    }
+    right.cx(cx).update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .update_ai_bot(
+                    &b,
+                    &BotPatch {
+                        background: Some(Some("vivid lines:#ff8fc8,#ffe4f0".into())),
+                        bubbles: Some(Some(
+                            "bot:fill=#ffe4f0,alpha=0.3,border=#ff8fc8 me:fill=#d6409f \
+                             me.dark:fill=#4a1d33"
+                                .into(),
+                        )),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    for choice in [Choice::Light, Choice::Dark] {
+        for here in [&left, &right] {
+            let mut on = here.cx(cx);
+            ui(&mut on, here.window, |window, cx| {
+                theme::set(choice, window, cx).unwrap()
+            });
+        }
+        for here in [&left, &right] {
+            let mut on = here.cx(cx);
+            for _ in 0..3 {
+                on.executor().advance_clock(Duration::from_secs(1));
+                on.run_until_parked();
+                on.simulate_window_frame(here.window);
+            }
+            ui(&mut on, here.window, |_, _| {});
+        }
+        let dark = choice == Choice::Dark;
+        let on = right.cx(cx);
+        let (secondary, primary, ground) = on.update(|cx| {
+            let theme = cx.theme();
+            (theme.secondary, theme.primary, theme.background)
+        });
+        let colored = on.update(|cx| {
+            let bot = db::shared(cx).read(cx).store.ai_bot(&b).unwrap();
+            [Speaker::Bot, Speaker::Me]
+                .map(|speaker| malakt_mahoz::bubbles::colors(Some(&bot), speaker, cx))
+        });
+        let bot_fill = Hsla::from(rgb(0xffe4f0)).alpha(0.3);
+        let me_fill = Hsla::from(rgb(if dark { 0x4a1d33 } else { 0xd6409f }));
+        assert_eq!(colored[0].fill, bot_fill, "{spot:?} {choice:?}");
+        assert_eq!(colored[1].fill, me_fill, "{spot:?} {choice:?}");
+        let solid = |fill: Hsla| {
+            let (top, under) = (gpui_kit::Rgba::from(fill), gpui_kit::Rgba::from(ground));
+            let mix = |a: f32, b: f32| b + (a - b) * top.a;
+            Hsla::from(gpui_kit::Rgba {
+                r: mix(top.r, under.r),
+                g: mix(top.g, under.g),
+                b: mix(top.b, under.b),
+                a: 1.,
+            })
+        };
+        for (colors, fill) in colored.iter().zip([bot_fill, me_fill]) {
+            assert!(
+                ink_contrast(colors.text, solid(fill)) >= 4.5,
+                "{spot:?} {choice:?} {colors:?}"
+            );
+        }
+
+        let on = right.cx(cx);
+        let every = on.update(|cx| {
+            malakt_mahoz::bubbles::choices()
+                .into_iter()
+                .flatten()
+                .map(|fill| {
+                    let look = malakt_core::bots::BubbleLook::filled(fill);
+                    let painted = malakt_mahoz::bubbles::painted(look, secondary, primary, cx);
+                    (fill, ink_contrast(painted.text, painted.fill))
+                })
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(every.len(), 16);
+        for (fill, contrast) in every {
+            assert!(contrast >= 4.5, "{spot:?} {choice:?} {fill:06x} {contrast}");
+        }
+        let (bot_at, quads) = painted_bubble(cx, &right, ("ai-assistant", 1usize));
+        assert!(
+            quads.iter().any(|q| close(q.background, bot_fill)),
+            "{spot:?} {choice:?} {quads:?}"
+        );
+        assert!(
+            quads
+                .iter()
+                .any(|q| close(q.border_color.into(), Hsla::from(rgb(0xff8fc8)))),
+            "{spot:?} {choice:?}"
+        );
+        let (_, quads) = painted_bubble(cx, &right, ("ai-user", 0usize));
+        assert!(
+            quads.iter().any(|q| close(q.background, me_fill)),
+            "{spot:?} {choice:?} {quads:?}"
+        );
+        let mut on = right.cx(cx);
+        let halos = on
+            .update_window(right.window, |_, window, _| window.text_halos())
+            .unwrap();
+        let inside: Vec<_> = halos
+            .iter()
+            .filter(|(text, _)| bot_at.contains(&text.center()))
+            .collect();
+        assert!(!inside.is_empty(), "{spot:?} {choice:?}");
+        assert!(
+            inside
+                .iter()
+                .all(|(_, halo)| Some(*halo) == colored[0].halo),
+            "{spot:?} {choice:?} {inside:?}"
+        );
+
+        let (_, quads) = painted_bubble(cx, &left, ("ai-assistant", 1usize));
+        assert!(
+            quads.iter().any(|q| close(q.background, secondary)),
+            "{spot:?} {choice:?} {quads:?}"
+        );
+        let (_, quads) = painted_bubble(cx, &left, ("ai-user", 0usize));
+        assert!(
+            quads.iter().any(|q| close(q.background, primary)),
+            "{spot:?} {choice:?} {quads:?}"
+        );
+        let mut on = right.cx(cx);
+        round_corners_show_what_is_around(&mut on, right.window, &format!("{spot:?} {choice:?}"));
+    }
+}
+every_place!(
+    every_place_paints_the_bubbles_in_the_colors_of_its_own_bot,
+    bubbles_take_the_colors_of_their_own_bot_in_light_and_dark
+);
+
+fn middle_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::ElementId>) {
+    let chat = bounds_here(cx, here, "ai-messages");
+    let target = bounds_here(cx, here, id);
+    scroll_up_here(cx, here, f32::from(chat.center().y - target.center().y));
+}
+
+fn bubble_colors_chosen_in_a_place_stay_with_its_bot(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let (a, b) = (world.a.clone(), world.b.id.clone());
+    let (left, right) = two_places(cx, &world, spot);
+    click_here(cx, &right, "ai-empty-face");
+    let mut on = right.cx(cx);
+    let read =
+        |on: &mut TestAppContext| on.update(|cx| db::shared(cx).read(cx).store.ai_bot(&b).unwrap());
+    assert_eq!(read(&mut on).bubbles, None, "{spot:?}");
+    middle_here(cx, &right, ("ai-bot-bubble-bot", 1usize));
+    click_here(cx, &right, ("ai-bot-bubble-bot", 1usize));
+    middle_here(cx, &right, ("ai-bot-bubble-me", 16usize));
+    click_here(cx, &right, ("ai-bot-bubble-me", 16usize));
+    let mut on = right.cx(cx);
+    assert_eq!(
+        read(&mut on).bubbles.as_deref(),
+        Some("bot:fill=#fadadb me:fill=#d6409f"),
+        "{spot:?}"
+    );
+    on.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .update_ai_bot(
+                    &b,
+                    &BotPatch {
+                        bubbles: Some(Some("bot:fill=#123456,text=#abcdef me:fill=#d6409f".into())),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            cx.notify();
+        })
+    });
+    on.run_until_parked();
+    middle_here(cx, &right, ("ai-bot-bubble-me", 0usize));
+    click_here(cx, &right, ("ai-bot-bubble-me", 0usize));
+    let mut on = right.cx(cx);
+    assert_eq!(
+        read(&mut on).bubbles.as_deref(),
+        Some("bot:fill=#123456,text=#abcdef"),
+        "{spot:?}"
+    );
+    assert!(
+        found_here(cx, &right, ("ai-bot-bubble-bot", 17usize)),
+        "{spot:?}"
+    );
+    let on = left.cx(cx);
+    assert_eq!(
+        on.update(|cx| db::shared(cx).read(cx).store.ai_bot(&a.id).unwrap()),
+        a,
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_keeps_bubble_colors_with_the_bot_they_were_chosen_for,
+    bubble_colors_chosen_in_a_place_stay_with_its_bot
+);
+
+fn text_in_a_colored_bubble_draws_links_and_code_in_its_color(cx: &mut TestAppContext, spot: Spot) {
+    use gpui_kit::component::ActiveTheme;
+    let world = start(cx);
+    let b = world.b.id.clone();
+    let (_, right) = two_places(cx, &world, spot);
+    let mut on = right.cx(cx);
+    let talk = on.update(|cx| right.chat.read(cx).session().clone());
+    on.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store
+                .update_ai_bot(
+                    &b,
+                    &BotPatch {
+                        bubbles: Some(Some("bot:fill=#8a1f5c,text=#ffffff".into())),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            cx.notify();
+        });
+        talk.update(cx, |s, cx| {
+            s.items.push(Item::User("吾輩".into()));
+            s.items.push(Item::Assistant(
+                "吾輩は [q7xk2mvp](https://q7xk2mvp.example) と `w3n8c5rd` である。".into(),
+            ));
+            cx.notify();
+        })
+    });
+    for _ in 0..3 {
+        on.executor().advance_clock(Duration::from_secs(1));
+        on.run_until_parked();
+        on.simulate_window_frame(right.window);
+    }
+    ui(&mut on, right.window, |_, _| {});
+    let link = on.update(|cx| gpui_kit::Rgba::from(cx.theme().link));
+    let (bubble, quads) = painted_bubble(cx, &right, ("ai-assistant", 1usize));
+    assert!(!quads.is_empty(), "{spot:?}");
+    let mut on = right.cx(cx);
+    let (scale, underlines, all) = on
+        .update_window(right.window, |_, window, _| {
+            (
+                window.scale_factor(),
+                window.painted_underlines(),
+                window.painted_quads(),
+            )
+        })
+        .unwrap();
+    let inside = |b: gpui_kit::Bounds<gpui_kit::ScaledPixels>| {
+        bubble.contains(&gpui_kit::point(
+            px(b.center().x.0 / scale),
+            px(b.center().y.0 / scale),
+        ))
+    };
+    let white = |color: gpui_kit::Hsla| {
+        let c = gpui_kit::Rgba::from(color);
+        c.r > 0.99 && c.g > 0.99 && c.b > 0.99 && c.a < 1.
+    };
+    let lines: Vec<_> = underlines.iter().filter(|u| inside(u.bounds)).collect();
+    assert!(!lines.is_empty(), "{spot:?}");
+    assert!(lines.iter().all(|u| white(u.color)), "{spot:?} {lines:?}");
+    assert!(link.r < 0.99 || link.g < 0.99 || link.b < 0.99, "{spot:?}");
+    assert!(
+        all.iter()
+            .filter(|q| inside(q.bounds)
+                && q.bounds.size.width.0 / scale < f32::from(bubble.size.width) / 2.)
+            .any(|q| q.background.as_solid().is_some_and(white)),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_draws_links_and_code_in_the_text_color_of_a_colored_bubble,
+    text_in_a_colored_bubble_draws_links_and_code_in_its_color
 );

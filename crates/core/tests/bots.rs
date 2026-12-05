@@ -85,6 +85,13 @@ fn single_patches() -> Vec<(&'static str, BotPatch)> {
                 ..Default::default()
             },
         ),
+        (
+            "bubbles",
+            BotPatch {
+                bubbles: Some(Some("me:#d6409f".into())),
+                ..Default::default()
+            },
+        ),
     ]
 }
 
@@ -101,6 +108,7 @@ fn two_full_bots(store: &mut Store) -> (AiBot, AiBot) {
                 memory: Some("うわりと浮いた時ばか".into()),
                 check_in: Some(Some("08:30".into())),
                 background: Some(Some("tint:#3e63dd".into())),
+                bubbles: Some(Some("bot:fill=#ffe4f0,text=#8a1f5c".into())),
                 ..Default::default()
             },
         )
@@ -115,6 +123,7 @@ fn two_full_bots(store: &mut Store) -> (AiBot, AiBot) {
                 memory: Some("吾輩はここで始め".into()),
                 check_in: Some(Some("18:00".into())),
                 background: Some(Some("lines".into())),
+                bubbles: Some(Some("me:fill=#30a46c me.dark:border=#12a594".into())),
                 ..Default::default()
             },
         )
@@ -162,6 +171,7 @@ fn a_patch_with_nothing_new_writes_nothing() {
         memory: Some(a.memory.clone()),
         check_in: Some(a.check_in.clone()),
         background: Some(a.background.clone()),
+        bubbles: Some(a.bubbles.clone()),
     };
     std::thread::sleep(std::time::Duration::from_millis(3));
     assert_eq!(store.update_ai_bot(&a.id, &BotPatch::default()).unwrap(), a);
@@ -214,6 +224,14 @@ fn a_rejected_patch_changes_nothing() {
             check_in: Some(Some("25:00".into())),
             ..good()
         },
+        BotPatch {
+            bubbles: Some(Some("q7xk2mvp:#ffffff".into())),
+            ..good()
+        },
+        BotPatch {
+            bubbles: Some(Some("bot:fill=red".into())),
+            ..good()
+        },
     ];
     for (ix, patch) in bad.iter().enumerate() {
         assert!(store.update_ai_bot(&a.id, patch).is_err(), "{ix}");
@@ -248,10 +266,12 @@ fn clearing_a_field_clears_it_only_for_its_bot() {
                 color: Some(Some("  ".into())),
                 memory: Some(" \n ".into()),
                 check_in: Some(None),
+                bubbles: Some(None),
                 ..Default::default()
             },
         )
         .unwrap();
+    assert_eq!(cleared.bubbles, None);
     assert_eq!(cleared.instructions, "");
     assert_eq!((cleared.icon.clone(), cleared.color.clone()), (None, None));
     assert_eq!(cleared.memory, "");
@@ -540,6 +560,7 @@ fn imported_bots_are_cleaned_field_by_field() {
         bot["icon"] = "  ".into();
         bot["color"] = " blue ".into();
         bot["check_in"] = "7:5".into();
+        bot["bubbles"] = " BOT: #F7A ".into();
         bot["memory"] = (1..=4)
             .map(long_line)
             .collect::<Vec<_>>()
@@ -559,6 +580,7 @@ fn imported_bots_are_cleaned_field_by_field() {
     assert_eq!(got.icon, None);
     assert_eq!(got.color.as_deref(), Some("blue"));
     assert_eq!(got.check_in.as_deref(), Some("07:05"));
+    assert_eq!(got.bubbles.as_deref(), Some("bot:fill=#ff77aa"));
     assert_eq!(
         got.memory,
         (1..=4).map(long_line).collect::<Vec<_>>().join("\n")
@@ -567,7 +589,7 @@ fn imported_bots_are_cleaned_field_by_field() {
     assert_eq!(target.ai_bot(&b.id).unwrap(), b);
 
     type Break = fn(&mut Value);
-    let breaks: [(&str, Break); 6] = [
+    let breaks: [(&str, Break); 7] = [
         ("て煮て食", |bot| bot["name"] = " ".into()),
         ("q7xk2mvp", |bot| {
             bot["memory"] = "あ".repeat(MAX_MEMORY_CHARS).into()
@@ -580,6 +602,7 @@ fn imported_bots_are_cleaned_field_by_field() {
             bot["check_in"] = "朝".into()
         }),
         ("ID それ", |bot| bot["id"] = "".into()),
+        ("q7xk2mvp", |bot| bot["bubbles"] = "me:alpha=濃い".into()),
     ];
     for (what, broken) in breaks {
         let bad = export_with(&source, |bots| {
@@ -906,4 +929,84 @@ fn a_background_stacks_any_layers_with_their_own_settings_in_the_written_order()
         )
         .unwrap();
     assert_eq!(again, saved);
+}
+
+#[test]
+fn bubble_colors_are_saved_in_one_spelling_and_read_per_speaker_and_theme() {
+    use malakt_core::bots::{BubbleLook, Bubbles, Speaker};
+    let mut store = Store::open_in_memory().unwrap();
+    let bot = store.ai_bots().unwrap().remove(0);
+    let mut set = |text: &str| {
+        store
+            .update_ai_bot(
+                &bot.id,
+                &BotPatch {
+                    bubbles: Some(Some(text.into())),
+                    ..Default::default()
+                },
+            )
+            .map(|bot| (bot.bubbles.clone(), bot.bubbles()))
+    };
+    let (saved, read) = set(
+        " me.dark: text=#FFF  bot: #FFE4F0 , #8a1f5c, #f8c, alpha=0.8 me:fill=#d6409f bot.dark:fill=#4a1d33,text=#ffd6e8 ",
+    )
+    .unwrap();
+    assert_eq!(
+        saved.as_deref(),
+        Some(
+            "bot:fill=#ffe4f0,alpha=0.8,text=#8a1f5c,border=#ff88cc \
+             bot.dark:fill=#4a1d33,text=#ffd6e8 me:fill=#d6409f me.dark:text=#ffffff"
+        )
+    );
+    assert_eq!(
+        read.look(Speaker::Bot, false),
+        BubbleLook {
+            fill: Some(0xffe4f0),
+            alpha: Some(0.8),
+            text: Some(0x8a1f5c),
+            border: Some(0xff88cc),
+        }
+    );
+    assert_eq!(
+        read.look(Speaker::Bot, true),
+        BubbleLook {
+            fill: Some(0x4a1d33),
+            alpha: Some(0.8),
+            text: Some(0xffd6e8),
+            border: Some(0xff88cc),
+        }
+    );
+    assert_eq!(read.look(Speaker::Me, false), BubbleLook::filled(0xd6409f));
+    assert_eq!(
+        read.look(Speaker::Me, true),
+        BubbleLook {
+            text: Some(0xffffff),
+            ..BubbleLook::filled(0xd6409f)
+        }
+    );
+    assert_eq!(set(saved.as_deref().unwrap()).unwrap().0, saved);
+    let chosen = read.with(Speaker::Bot, BubbleLook::filled(0x30a46c));
+    assert_eq!(
+        chosen.key().as_deref(),
+        Some("bot:fill=#30a46c me:fill=#d6409f me.dark:text=#ffffff")
+    );
+    assert_eq!(
+        chosen.look(Speaker::Bot, true),
+        BubbleLook::filled(0x30a46c)
+    );
+    assert_eq!(set("").unwrap(), (None, Bubbles::default()));
+    assert_eq!(
+        set("bot:alpha=1.5").unwrap().0.as_deref(),
+        Some("bot:alpha=1.5")
+    );
+    for (bad, said) in [
+        ("q7xk2mvp:#fff", "bot か me"),
+        ("bot.dim:#fff", "light か dark"),
+        ("bot:#fff,#000,#111,#222", "3 つまで"),
+        ("bot:shade=#fff", "fill・text・border・alpha"),
+        ("me:text=red", "#rrggbb"),
+    ] {
+        let error = set(bad).unwrap_err().to_string();
+        assert!(error.contains(said), "{bad}: {error}");
+    }
 }

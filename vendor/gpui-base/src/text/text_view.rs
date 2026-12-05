@@ -260,6 +260,7 @@ pub struct TextView {
     text: Option<SharedString>,
     pub(crate) state: Option<Entity<TextViewState>>,
     text_view_style: Option<TextViewStyle>,
+    follows_text_color: bool,
     inline_code_style: Option<StyleRefinement>,
     list_style: Option<StyleRefinement>,
     blockquote_style: Option<StyleRefinement>,
@@ -313,6 +314,7 @@ impl TextView {
             format: None,
             text: None,
             text_view_style: None,
+            follows_text_color: false,
             inline_code_style: None,
             list_style: None,
             blockquote_style: None,
@@ -342,6 +344,7 @@ impl TextView {
             format: Some(TextViewFormat::Markdown),
             text: Some(markdown.into()),
             text_view_style: None,
+            follows_text_color: false,
             inline_code_style: None,
             list_style: None,
             blockquote_style: None,
@@ -372,6 +375,7 @@ impl TextView {
             format: Some(TextViewFormat::Html),
             text: Some(html.into()),
             text_view_style: None,
+            follows_text_color: false,
             inline_code_style: None,
             list_style: None,
             blockquote_style: None,
@@ -435,6 +439,13 @@ impl TextView {
     /// Set [`TextViewStyle`].
     pub fn style(mut self, style: TextViewStyle) -> Self {
         self.text_view_style = Some(style);
+        self
+    }
+
+    /// Follow the text color the container sets for its surface even when a
+    /// [`TextViewStyle`] is set, as a text view without one does.
+    pub fn follow_text_color(mut self, follow: bool) -> Self {
+        self.follows_text_color = follow;
         self
     }
 
@@ -890,7 +901,9 @@ impl Element for TextView {
         // text stays readable in a filled bubble or a selected row.
         let surface_style;
         let mut on_inverted_surface = false;
-        if self.text_view_style.is_none() && defaults.is_some_and(|d| d.inherit_text_color) {
+        if (self.text_view_style.is_none() || self.follows_text_color)
+            && defaults.is_some_and(|d| d.inherit_text_color)
+        {
             let color = self
                 .style
                 .text

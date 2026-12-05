@@ -8710,6 +8710,7 @@ fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
         assert!(window.find(("ai-bot-main", 0usize)).visible());
         assert!(!window.find(("ai-bot-main", 1usize)).visible());
     });
+    reveal(cx, window, "ai-chat", ("ai-bot", 1usize));
     ui(cx, window, |window, cx| {
         window.hover(("ai-bot", 1usize), cx)
     });
@@ -8866,6 +8867,7 @@ fn a_check_in_set_after_its_time_starts_the_next_day(cx: &mut TestAppContext) {
         window.press("enter", cx);
     });
     cx.run_until_parked();
+    reveal(cx, window, "ai-chat", "ai-bot-check-in");
     ui(cx, window, |window, cx| window.click("ai-bot-check-in", cx));
     ui(cx, window, |window, cx| {
         window.press("down", cx);
@@ -13869,12 +13871,13 @@ fn reveal(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     scroller: &'static str,
-    id: &'static str,
+    id: impl Into<gpui_kit::ElementId>,
 ) {
+    let id: gpui_kit::ElementId = id.into();
     for _ in 0..40 {
         let mut seen = false;
         ui(cx, window, |window, _| {
-            seen = window.try_find(id).is_some_and(|e| e.visible());
+            seen = window.try_find(id.clone()).is_some_and(|e| e.visible());
         });
         if seen {
             return;
@@ -13887,7 +13890,7 @@ fn reveal(
             )
         });
     }
-    panic!("{id} が見えるところまで送れません");
+    panic!("{id:?} が見えるところまで送れません");
 }
 
 #[gpui_kit::test]
