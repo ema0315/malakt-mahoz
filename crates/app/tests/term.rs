@@ -1365,6 +1365,112 @@ every_shell_place!(
     a_shell_works_here
 );
 
+fn tab_look(
+    window: &gpui_kit::Window,
+    id: impl Into<gpui_kit::ElementId>,
+    cx: &gpui_kit::App,
+) -> (bool, bool) {
+    use gpui_kit::component::ActiveTheme;
+    let tab = window.find(id).bounds();
+    let scale = window.scale_factor();
+    let near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.);
+    let close = |painted: gpui_kit::Background, color: gpui_kit::Hsla| {
+        painted.as_solid().is_some_and(|p| {
+            let (p, c) = (gpui_kit::Rgba::from(p), gpui_kit::Rgba::from(color));
+            [p.r - c.r, p.g - c.g, p.b - c.b, p.a - c.a]
+                .iter()
+                .all(|d| d.abs() < 0.002)
+        })
+    };
+    let theme = cx.theme();
+    let quads = window.painted_quads().into_iter().map(|quad| {
+        let b = quad.bounds;
+        let bounds = Bounds::new(
+            point(px(b.origin.x.0 / scale), px(b.origin.y.0 / scale)),
+            size(px(b.size.width.0 / scale), px(b.size.height.0 / scale)),
+        );
+        (bounds, quad.background)
+    });
+    let (mut fill, mut mark) = (false, false);
+    for (b, background) in quads {
+        if close(background, theme.accent)
+            && near(b.left(), tab.left())
+            && near(b.right(), tab.right())
+            && near(b.top(), tab.top())
+            && near(b.bottom(), tab.bottom())
+        {
+            fill = true;
+        }
+        if close(background, theme.primary)
+            && near(b.bottom(), tab.bottom())
+            && b.left() > tab.left()
+            && b.right() < tab.right()
+            && b.size.height < px(5.)
+        {
+            mark = true;
+        }
+    }
+    (fill, mark)
+}
+
+fn the_open_tab_stands_out(cx: &mut TestAppContext, spot: ShellSpot) {
+    use malakt_mahoz::theme::{self, Choice};
+    let (window, mut on) = shell_place(cx, spot);
+    let cx = &mut on;
+    ui(cx, window, |window, cx| window.click("term-new", cx));
+    ui(cx, window, |window, cx| window.click("term-new", cx));
+    wait(cx, "吾輩は猫である", |t| {
+        t.tabs.len() == 2 && t.active == Some(2)
+    });
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        ui(cx, window, |window, cx| {
+            assert_eq!(
+                tab_look(window, ("term-tab", 2usize), cx),
+                (true, true),
+                "{spot:?} {choice:?}"
+            );
+            assert_eq!(
+                tab_look(window, ("term-tab", 1usize), cx),
+                (false, false),
+                "{spot:?} {choice:?}"
+            );
+            if window.try_find("term-tab-ai").is_some() {
+                assert_eq!(
+                    tab_look(window, "term-tab-ai", cx),
+                    (false, false),
+                    "{spot:?} {choice:?}"
+                );
+            }
+        });
+    }
+    ui(cx, window, |window, cx| {
+        window.click(("term-tab", 1usize), cx)
+    });
+    wait(cx, "名前はまだ無い", |t| t.active == Some(1));
+    ui(cx, window, |_, _| {});
+    ui(cx, window, |window, cx| {
+        assert_eq!(
+            tab_look(window, ("term-tab", 1usize), cx),
+            (true, true),
+            "{spot:?}"
+        );
+        assert_eq!(
+            tab_look(window, ("term-tab", 2usize), cx),
+            (false, false),
+            "{spot:?}"
+        );
+    });
+}
+every_shell_place!(
+    every_shell_place_marks_the_open_tab,
+    the_open_tab_stands_out
+);
+
 fn the_tab_strip_grips_the_window(cx: &mut TestAppContext, spot: ShellSpot) {
     let (window, mut on) = shell_place(cx, spot);
     let cx = &mut on;

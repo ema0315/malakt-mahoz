@@ -8,7 +8,7 @@ use malakt_core::panes::{resize_step, Action, Dir, Keys, Layout, PaneId, Rect, P
 
 use crate::ai_view::{AiPane, PaneMode};
 use crate::db;
-use crate::feel::{self, Lit};
+use crate::feel::{self, Lit, TabLook};
 use crate::pane_pick::{Candidate, PanePick, PickEvent, Target};
 use crate::render::app_icon;
 use crate::scroll::Menus;
@@ -1557,7 +1557,7 @@ impl MainView {
         cx.notify();
     }
 
-    fn pane_icon(&self, id: PaneId, cx: &App) -> AnyElement {
+    fn pane_icon(&self, id: PaneId, on: bool, cx: &App) -> AnyElement {
         if let Some(bot) = self.pane_bot(id, cx) {
             return crate::bot_look::face(("pane-bot-face", id as usize), &bot, px(16.), false, cx);
         }
@@ -1579,7 +1579,7 @@ impl MainView {
                 Nav::Workspace(_) => "layers",
             }
         };
-        app_icon(icon).size_3p5().flex_none().into_any_element()
+        feel::tab_icon(app_icon(icon).size_3p5().flex_none(), on, cx).into_any_element()
     }
 
     fn pane_title(&self, id: PaneId, cx: &App) -> SharedString {
@@ -1924,17 +1924,14 @@ impl MainView {
                                 })
                                 .when(shown && single, |d| d.text_color(theme.foreground))
                                 .when(shown && !single, |d| {
-                                    d.bg(theme.background)
-                                        .border_color(theme.border)
-                                        .text_color(theme.foreground)
+                                    d.border_color(theme.border).tab_look(true, cx)
                                 })
                                 .when(!shown, |d| {
                                     d.border_color(gpui_kit::transparent_black())
-                                        .text_color(theme.muted_foreground)
                                         .cursor_pointer()
-                                        .lit(theme.foreground.opacity(0.06), cx)
+                                        .tab_look(false, cx)
                                 })
-                                .child(self.pane_icon(tab, cx))
+                                .child(self.pane_icon(tab, shown && !single, cx))
                                 .when(!brief, |d| {
                                     d.child(div().flex_1().min_w_0().flex().flex_row().child(name))
                                 })

@@ -25,7 +25,7 @@ use malakt_core::{Comment, DueRule, Role as Raci, Status, Task as Todo, WORKSPAC
 
 use crate::ai::ShellPlace;
 use crate::ai_view::{docked_width, PaneMode, TASKS_MIN};
-use crate::feel::{self, Grip, Lit, Sunk};
+use crate::feel::{self, Grip, Lit, Sunk, TabLook};
 use crate::scroll::Menus;
 use crate::shadow::{Elevate, Elevation};
 use crate::state::{
@@ -3564,13 +3564,10 @@ impl MainView {
                 .rounded(feel::md())
                 .text_sm()
                 .cursor_pointer()
-                .when(on, |d| d.bg(theme.background).font_weight(FontWeight::BOLD))
-                .when(!on, |d| {
-                    d.text_color(theme.muted_foreground)
-                        .hover(|s| s.text_color(theme.foreground))
-                })
-                .active(|s| s.bg(theme.background).opacity(0.7))
-                .child(app_icon(icon).small())
+                .tab_look(on, cx)
+                .when(on, |d| d.font_weight(FontWeight::BOLD))
+                .active(|s| s.opacity(0.6))
+                .child(feel::tab_icon(app_icon(icon).small(), on, cx))
                 .child(label)
                 .child(
                     div()
@@ -5056,11 +5053,6 @@ impl MainView {
         } else {
             line
         };
-        let body_fill = if preview {
-            theme.background
-        } else {
-            theme.input_background()
-        };
         let key = match which {
             Compose::Description => "desc",
             Compose::Comment => "comment",
@@ -5081,17 +5073,10 @@ impl MainView {
                 .text_sm()
                 .font_weight(FontWeight::BOLD)
                 .cursor_pointer()
-                .when(active, |d| {
-                    d.border_color(tab_line)
-                        .bg(body_fill)
-                        .text_color(theme.foreground)
-                })
-                .when(!active, |d| {
-                    d.mb_0()
-                        .border_color(transparent_black())
-                        .text_color(theme.muted_foreground)
-                        .lit(theme.secondary_hover, cx)
-                })
+                .when(active, |d| d.border_color(tab_line))
+                .when(!active, |d| d.mb_0().border_color(transparent_black()))
+                .tab_look(active, cx)
+                .active(|s| s.opacity(0.6))
                 .child(label)
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.set_preview(which, on, window, cx)
