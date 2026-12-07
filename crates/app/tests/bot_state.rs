@@ -4263,6 +4263,81 @@ every_place!(
     opens_a_link_from_its_menu_over_a_selection_here
 );
 
+fn opens_a_link_outside_the_browser_from_its_menu_here(cx: &mut TestAppContext, spot: Spot) {
+    use gpui_kit::test::{TestEventExt, TestQueryExt};
+    use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let url = "mailto:q7xk2mvp@ij8nrifm.example";
+    world.say_back(&format!(
+        "[たから別段種族であった]({url}) そうだこの書生というのは時々我々を捕"
+    ));
+    say_here(cx, &here, "うわり");
+    wait_here(cx, &here, "そうだこの書生");
+    let right_click = |cx: &mut TestAppContext| {
+        let mut bounds = None;
+        ui(cx, here.window, |window, _| {
+            let id = ("ai-assistant", 1usize);
+            bounds = Some(match here.pane {
+                Some(pane) => window.within(("pane", pane as usize)).find(id).bounds(),
+                None => window.find(id).bounds(),
+            })
+        });
+        let b = bounds.unwrap();
+        let at = gpui_kit::point(b.left() + px(60.), b.top() + px(20.));
+        let mut v = VisualTestContext::from_window(here.window, cx);
+        v.simulate_mouse_move(at, None, Modifiers::default());
+        v.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        v.run_until_parked();
+    };
+    let pick = |cx: &mut TestAppContext, label: &str| {
+        ui(cx, here.window, |window, cx| {
+            let center = window.find_by_label(label).bounds().center();
+            window.pointer_move(center, None, cx);
+            window.pointer_down(center, MouseButton::Left, cx);
+            window.pointer_up(center, MouseButton::Left, cx);
+        });
+    };
+    right_click(cx);
+    ui(cx, here.window, |window, _| {
+        assert!(
+            window.try_find_by_label("リンクを開く").is_some(),
+            "{spot:?}"
+        );
+        assert!(
+            window.try_find_by_label("リンクをコピー").is_some(),
+            "{spot:?}"
+        );
+        for label in [
+            "リンクを新しいタブで開く",
+            "リンクを新しいウィンドウで開く",
+            "回答をコピー",
+        ] {
+            assert!(
+                window.try_find_by_label(label).is_none(),
+                "{spot:?}: {label}"
+            );
+        }
+    });
+    pick(cx, "リンクをコピー");
+    assert_eq!(
+        cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text()))
+            .as_deref(),
+        Some(url),
+        "{spot:?}"
+    );
+    right_click(cx);
+    pick(cx, "リンクを開く");
+    assert_eq!(cx.opened_url().as_deref(), Some(url), "{spot:?}");
+}
+every_place!(
+    every_place_opens_a_link_outside_the_browser_from_its_menu,
+    opens_a_link_outside_the_browser_from_its_menu_here
+);
+
 const CODE_REPLY: &str =
     "吾輩は猫である。\n\n```yaml\nq7xk2mvp: 1\nzr4w: 2\n```\n\n```\nh8tn3c\n```";
 
