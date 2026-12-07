@@ -297,6 +297,47 @@ pub(crate) trait Lit: Styled + ParentElement + Sized {
 }
 impl<E: Styled + ParentElement> Lit for E {}
 
+pub(crate) trait TabLook: Styled + ParentElement + Sized {
+    fn tab_look(self, on: bool, cx: &App) -> Self {
+        let theme = cx.theme();
+        if on {
+            self.relative()
+                .bg(theme.accent)
+                .text_color(theme.foreground)
+                .child(tab_mark(cx))
+        } else {
+            let hover = theme.secondary_hover;
+            self.text_color(theme.muted_foreground).lit(hover, cx)
+        }
+    }
+}
+impl<E: Styled + ParentElement> TabLook for E {}
+
+pub(crate) const TAB_MARK: f32 = 2.5;
+
+fn tab_mark(cx: &App) -> Div {
+    div()
+        .absolute()
+        .left(crate::render::px(6.))
+        .right(crate::render::px(6.))
+        .bottom_0()
+        .h(crate::render::px(TAB_MARK))
+        .rounded_full()
+        .bg(cx.theme().primary)
+}
+
+pub(crate) fn tab_icon(
+    icon: gpui_kit::component::Icon,
+    on: bool,
+    cx: &App,
+) -> gpui_kit::component::Icon {
+    if on {
+        icon.text_color(cx.theme().primary)
+    } else {
+        icon
+    }
+}
+
 pub(crate) trait Sunk: Styled + ParentElement + Sized {
     fn sunk(mut self, color: Hsla, _cx: &App) -> Self {
         let radii = self.style().corner_radii.clone();

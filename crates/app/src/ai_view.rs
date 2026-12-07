@@ -25,7 +25,7 @@ use crate::ai_pick::{AiPicker, Kind, PickerEvent};
 use crate::bubbles::{Bubble, BubbleColors};
 use crate::chat_spot::Spot;
 use crate::db::{self, Db};
-use crate::feel::{self, Grip, Lit};
+use crate::feel::{self, Grip, Lit, TabLook};
 use crate::render::{app_icon, file_icon, remove_x, workspace_icon, Framed};
 use crate::scroll::{self, Menus};
 use crate::shadow::{Elevate, Elevation};
@@ -7162,7 +7162,7 @@ impl AiPane {
                     .relative()
                     .flex_none()
                     .size_4()
-                    .child(app_icon(icon).size_4())
+                    .child(crate::feel::tab_icon(app_icon(icon).size_4(), on, cx))
                     .when_some(bot, |d, (tab, look)| {
                         d.child(
                             div()
@@ -7196,11 +7196,7 @@ impl AiPane {
                 .text_sm()
                 .cursor_pointer()
                 .active(|s| s.opacity(0.6))
-                .when(on, |d| d.bg(theme.secondary))
-                .when(!on, |d| {
-                    d.text_color(theme.muted_foreground)
-                        .lit(theme.secondary_hover, cx)
-                })
+                .tab_look(on, cx)
                 .when(small, |d| {
                     d.w_9()
                         .justify_center()

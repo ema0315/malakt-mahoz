@@ -19618,3 +19618,180 @@ every_task_place!(
     every_task_place_fits_long_links_in_every_markdown_box,
     fits_long_links_in_every_markdown_box_here
 );
+
+fn tab_look(window: &gpui_kit::Window, tab: Bounds<Pixels>, cx: &gpui_kit::App) -> (bool, bool) {
+    use gpui_kit::component::ActiveTheme;
+    let scale = window.scale_factor();
+    let near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.);
+    let close = |painted: gpui_kit::Background, color: gpui_kit::Hsla| {
+        painted.as_solid().is_some_and(|p| {
+            let (p, c) = (gpui_kit::Rgba::from(p), gpui_kit::Rgba::from(color));
+            [p.r - c.r, p.g - c.g, p.b - c.b, p.a - c.a]
+                .iter()
+                .all(|d| d.abs() < 0.002)
+        })
+    };
+    let theme = cx.theme();
+    let (mut fill, mut mark) = (false, false);
+    for quad in window.painted_quads() {
+        let q = quad.bounds;
+        let b = Bounds::new(
+            gpui_kit::point(px(q.origin.x.0 / scale), px(q.origin.y.0 / scale)),
+            size(px(q.size.width.0 / scale), px(q.size.height.0 / scale)),
+        );
+        if close(quad.background, theme.accent)
+            && near(b.left(), tab.left())
+            && near(b.right(), tab.right())
+            && near(b.top(), tab.top())
+            && near(b.bottom(), tab.bottom())
+        {
+            fill = true;
+        }
+        if close(quad.background, theme.primary)
+            && near(b.bottom(), tab.bottom())
+            && b.left() > tab.left()
+            && b.right() < tab.right()
+            && b.size.height < px(5.)
+        {
+            mark = true;
+        }
+    }
+    (fill, mark)
+}
+
+fn tab_look_here(
+    cx: &mut TestAppContext,
+    here: &TaskHere,
+    id: impl Into<gpui_kit::ElementId>,
+) -> (bool, bool) {
+    let id = id.into();
+    let mut look = (false, false);
+    ui(cx, here.window, |window, cx| {
+        let tab = match here.pane {
+            Some(pane) => window
+                .within(("pane", pane as usize))
+                .find(id.clone())
+                .bounds(),
+            None => window.within("main-view").find(id.clone()).bounds(),
+        };
+        look = tab_look(window, tab, cx);
+    });
+    look
+}
+
+fn the_open_tabs_stand_out_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    use malakt_mahoz::theme::{self, Choice};
+    let here = task_place_sized(cx, spot, size(px(1600.), px(2400.)));
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    click_task_here(cx, &here, "quick-add");
+    ui(cx, here.window, |window, cx| {
+        window.input("吾輩は猫である", cx);
+        window.press("enter", cx);
+    });
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, here.window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(
+            tab_look_here(cx, &here, "tab-open"),
+            (true, true),
+            "{spot:?} {choice:?}"
+        );
+        for other in ["tab-closed", "tab-others"] {
+            assert_eq!(
+                tab_look_here(cx, &here, other),
+                (false, false),
+                "{spot:?} {choice:?}"
+            );
+        }
+    }
+    click_task_here(cx, &here, "tab-closed");
+    assert_eq!(
+        tab_look_here(cx, &here, "tab-closed"),
+        (true, true),
+        "{spot:?}"
+    );
+    assert_eq!(
+        tab_look_here(cx, &here, "tab-open"),
+        (false, false),
+        "{spot:?}"
+    );
+    click_task_here(cx, &here, "tab-open");
+    click_task_here(cx, &here, ("title", 0usize));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(
+        tab_look_here(cx, &here, "comment-write"),
+        (true, true),
+        "{spot:?}"
+    );
+    assert_eq!(
+        tab_look_here(cx, &here, "comment-preview"),
+        (false, false),
+        "{spot:?}"
+    );
+    click_task_here(cx, &here, "comment-preview");
+    assert_eq!(
+        tab_look_here(cx, &here, "comment-preview"),
+        (true, true),
+        "{spot:?}"
+    );
+    assert_eq!(
+        tab_look_here(cx, &here, "comment-write"),
+        (false, false),
+        "{spot:?}"
+    );
+}
+every_task_place!(
+    every_task_place_marks_the_open_tabs,
+    the_open_tabs_stand_out_here
+);
+
+#[gpui_kit::test]
+fn the_shown_pane_tab_stands_out(cx: &mut TestAppContext) {
+    use malakt_core::panes::{Action, Dir};
+    use malakt_mahoz::theme::{self, Choice};
+    start(cx);
+    let (window, view) = open(cx, win(1600., 1000.));
+    for action in [Action::Split(Dir::Right), Action::Tab] {
+        cx.update(|cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    view.update(cx, |v, cx| v.pane_action(action, window, cx))
+                })
+                .unwrap()
+        });
+        ui(cx, window, |_, _| {});
+        if cx.update(|cx| view.read(cx).pane_pick.is_some()) {
+            cx.simulate_keystrokes(window, "escape");
+            ui(cx, window, |_, _| {});
+        }
+    }
+    assert_eq!(cx.update(|cx| view.read(cx).layout.tabs(1)), [1, 2]);
+    let look = |cx: &mut TestAppContext, tab: usize| {
+        let mut look = (false, false);
+        ui(cx, window, |window, cx| {
+            let bounds = window.find(("pane-tab", tab)).bounds();
+            look = tab_look(window, bounds, cx);
+        });
+        look
+    };
+    for choice in [Choice::Light, Choice::Dark] {
+        ui(cx, window, |window, cx| {
+            theme::set(choice, window, cx).unwrap()
+        });
+        assert_eq!(look(cx, 2), (true, true), "{choice:?}");
+        assert_eq!(look(cx, 1), (false, false), "{choice:?}");
+        assert_eq!(look(cx, 0), (false, false), "{choice:?}");
+    }
+    ui(cx, window, |window, cx| {
+        window.click(("pane-tab", 1usize), cx)
+    });
+    assert_eq!(look(cx, 1), (true, true));
+    assert_eq!(look(cx, 2), (false, false));
+}
