@@ -12466,11 +12466,18 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
         read(cx, |s| {
             s.answering(&task)
                 .into_iter()
-                .map(str::to_owned)
+                .map(|(id, name)| (id.to_owned(), name.to_owned()))
                 .collect::<Vec<_>>()
         })
     };
-    assert_eq!(answering(cx), ["q7xk2mvp"]);
+    assert_eq!(answering(cx), [(helper.id.clone(), "q7xk2mvp".to_owned())]);
+    ui(cx, window, |window, _| {
+        let bubble = window.find(("bot-answering-bubble", 0usize)).bounds();
+        let face = window.find(("bot-answering-face", 0usize)).bounds();
+        assert!(face.right() < bubble.left());
+        assert!(face.top() < bubble.top());
+        assert!(window.try_find(("bot-answering-main", 0usize)).is_none());
+    });
     worker.update(cx, |w, cx| w.answer(malakt_mahoz::ai::Decision::Deny, cx));
     wait(cx, "かとんと見当がつかぬ", done(2));
     assert!(answering(cx).is_empty());

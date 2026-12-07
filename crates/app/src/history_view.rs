@@ -109,7 +109,7 @@ impl MainView {
         size: Pixels,
         cx: &App,
     ) -> Option<(AnyElement, Div)> {
-        actor.bot_id()?;
+        let bot_id = actor.bot_id()?;
         let theme = cx.theme();
         let (face, name) = match self.actor_bot(actor) {
             Some(bot) => (
@@ -137,26 +137,42 @@ impl MainView {
                 actor.machine_name().unwrap_or_default(),
             ),
         };
-        Some((
-            face,
-            row()
-                .gap_1()
+        Some((face, self.bot_name_tag((place, ix), bot_id, name)))
+    }
+
+    pub(crate) fn bot_name_tag(
+        &self,
+        (place, ix): (&'static str, usize),
+        bot_id: &str,
+        name: impl Into<SharedString>,
+    ) -> Div {
+        row()
+            .gap_1()
+            .flex_none()
+            .child(div().max_w(rems(14.)).truncate().child(name.into()))
+            .children(self.main_bot_star((place, ix), bot_id, None))
+    }
+
+    pub(crate) fn main_bot_star(
+        &self,
+        (place, ix): (&'static str, usize),
+        bot_id: &str,
+        color: Option<Hsla>,
+    ) -> Option<AnyElement> {
+        (self.main_bot.as_deref() == Some(bot_id)).then(|| {
+            div()
+                .id(ElementId::named_usize(format!("{place}-main"), ix))
                 .flex_none()
-                .child(div().max_w(rems(14.)).truncate().child(name))
-                .when(self.by_main_bot(actor), |d| {
-                    d.child(
-                        div()
-                            .id(ElementId::named_usize(format!("{place}-main"), ix))
-                            .flex_none()
-                            .child(crate::bot_look::main_star())
-                            .tooltip(|window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new("メイン")
-                                    .build(window, cx)
-                            })
-                            .test_support(),
-                    )
-                }),
-        ))
+                .child(
+                    crate::bot_look::main_star()
+                        .when_some(color, |star, color| star.text_color(color)),
+                )
+                .tooltip(|window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new("メイン").build(window, cx)
+                })
+                .test_support()
+                .into_any_element()
+        })
     }
 
     pub fn actor_name(&self, actor: &Actor) -> Option<String> {
