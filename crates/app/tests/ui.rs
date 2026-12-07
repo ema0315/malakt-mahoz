@@ -14115,6 +14115,46 @@ fn shows_picked_mentions_with_faces_here(cx: &mut TestAppContext, spot: TaskSpot
         );
     });
 }
+fn suggests_kana_names_by_romaji_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    let task = write_in(cx, &here.view, |s| {
+        s.create_ai_bot("ニャーニャー", "")?;
+        s.create_person("しかも", false)?;
+        s.create_task(None, &malakt_core::TaskDraft::titled("食うという話で"))
+    })
+    .unwrap();
+    open_detail_here(cx, &here, &task.id);
+    let names = |cx: &mut TestAppContext, text: &str| -> Vec<String> {
+        write_comment_here(cx, &here, text);
+        cx.update(|cx| {
+            here.view
+                .read(cx)
+                .mention_candidates(cx)
+                .into_iter()
+                .map(|p| p.name().to_owned())
+                .collect()
+        })
+    };
+    for query in ["@ny", "@にゃ", "@ニャ"] {
+        assert_eq!(names(cx, query), ["ニャーニャー"], "{spot:?} {query}");
+    }
+    for query in ["@sh", "@si", "@し"] {
+        assert_eq!(names(cx, query), ["しかも"], "{spot:?} {query}");
+    }
+    names(cx, "@ny");
+    focus_comment_here(cx, &here);
+    ui(cx, here.window, |window, cx| {
+        window.press(key("ctrl-end", "cmd-down"), cx)
+    });
+    ui(cx, here.window, |window, cx| window.press("enter", cx));
+    assert_eq!(comment_text(cx, &here), "@ニャーニャー ", "{spot:?}");
+}
+every_task_place!(
+    every_task_place_suggests_kana_names_by_romaji_here,
+    suggests_kana_names_by_romaji_here
+);
+
 every_task_place!(
     every_task_place_shows_picked_mentions_with_faces_here,
     shows_picked_mentions_with_faces_here
