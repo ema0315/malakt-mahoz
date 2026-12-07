@@ -1,0 +1,49 @@
+diff --git a/src/text/inline.rs b/src/text/inline.rs
+--- a/src/text/inline.rs
++++ b/src/text/inline.rs
+@@ -1510,8 +1510,28 @@
+             });
+         }
+ 
+-        if !is_selection {
+-            // click to open link
++        if !self.links.is_empty() && self.link_click_handler.is_some() {
++            // A right press on a link belongs to the link's own menu, which
++            // opens on release: a context menu around the text stays shut.
++            window.on_mouse_event({
++                let links = self.links.clone();
++                let text_layout = text_layout.clone();
++                let hitbox = hitbox.clone();
++                move |event: &MouseDownEvent, phase, window, cx| {
++                    if phase.bubble()
++                        && event.button == MouseButton::Right
++                        && hitbox.is_hovered(window)
++                        && Self::link_for_position(&text_layout, &links, event.position).is_some()
++                    {
++                        cx.stop_propagation();
++                    }
++                }
++            });
++        }
++
++        if !self.links.is_empty() {
++            // Click to open a link. A right click reaches the link even over
++            // selected text, so its menu can offer the link and the selection.
+             window.on_mouse_event({
+                 let links = self.links.clone();
+                 let text_layout = text_layout.clone();
+@@ -1523,9 +1543,11 @@
+                     if !phase.bubble() || !hitbox.is_hovered(window) {
+                         return;
+                     }
+-                    if text_view_state
+-                        .as_ref()
+-                        .is_some_and(|state| state.read(cx).has_selection(cx))
++                    if event.button != MouseButton::Right
++                        && (is_selection
++                            || text_view_state
++                                .as_ref()
++                                .is_some_and(|state| state.read(cx).has_selection(cx)))
+                     {
+                         return;
+                     }

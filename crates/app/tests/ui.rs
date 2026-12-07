@@ -14853,6 +14853,149 @@ every_task_place!(
     comments_on_a_selected_part_of_the_description_here
 );
 
+fn opens_a_link_from_its_menu_over_a_selection_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut owner = cx.clone();
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let url = "https://ij8nrifm.example/q7xk2mvp";
+    let description =
+        format!("[たから別段種族であった]({url}) そうだこの書生というのは時々我々を捕");
+    let task = cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.write(cx, |s| {
+                s.create_task(
+                    None,
+                    &malakt_core::TaskDraft {
+                        title: "じめした所でニャーニ".into(),
+                        description: description.clone(),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+        })
+    });
+    open_detail_here(cx, &here, &task.id);
+    let pane = here.pane;
+    let description_top = move |window: &mut gpui_kit::Window| {
+        let window = match pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        };
+        window.find("detail-description").bounds().origin
+    };
+    let view = here.view.clone();
+    ui(cx, here.window, move |window, cx| {
+        let top = description_top(window).y;
+        view.update(cx, |v, _| {
+            let viewport = v.detail_scroll.bounds().origin.y;
+            v.detail_scroll
+                .set_offset(gpui_kit::point(px(0.), viewport - top));
+        });
+    });
+    let mut origin = Point::default();
+    ui(cx, here.window, |window, _| {
+        origin = description_top(window)
+    });
+    let from = origin + gpui_kit::point(px(12.), px(12.));
+    let to = origin + gpui_kit::point(px(120.), px(12.));
+    let mut v = gpui_kit::VisualTestContext::from_window(here.window, cx);
+    v.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    for step in 1..=4 {
+        let t = step as f32 / 4.;
+        let at = Point::new(from.x + (to.x - from.x) * t, from.y);
+        v.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+        v.update(|window, cx| window.render_frame(cx));
+    }
+    v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    let mut picked = String::new();
+    ui(cx, here.window, |window, cx| {
+        picked = gpui_kit::base::TextSelection::selected_text(window, cx)
+    });
+    assert!(!picked.trim().is_empty(), "{spot:?}");
+
+    let right_click = |cx: &mut TestAppContext| {
+        let mut at = Point::default();
+        ui(cx, here.window, |window, _| {
+            at = description_top(window) + gpui_kit::point(px(60.), px(12.))
+        });
+        let mut v = gpui_kit::VisualTestContext::from_window(here.window, cx);
+        v.simulate_mouse_move(at, None, Modifiers::default());
+        v.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        v.run_until_parked();
+    };
+    right_click(cx);
+    ui(cx, here.window, |window, _| {
+        for label in [
+            "リンクを開く",
+            "リンクを新しいタブで開く",
+            "リンクを新しいウィンドウで開く",
+            "ブラウザで開く",
+            "リンクをコピー",
+        ] {
+            assert!(
+                window.try_find_by_label(label).is_some(),
+                "{spot:?}: {label}"
+            );
+        }
+    });
+    pick(cx, here.window, "選択をコピー");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()),
+        Some(malakt_core::markdown::copied(picked.trim())),
+        "{spot:?}"
+    );
+
+    let tabs = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            malakt_mahoz::term::shared(cx)
+                .read(cx)
+                .pages
+                .iter()
+                .filter(|p| !p.popup && p.url == url)
+                .count()
+        })
+    };
+    let choose = |cx: &mut TestAppContext, owner: &mut TestAppContext, label: &str| {
+        right_click(cx);
+        pick(cx, here.window, label);
+        pump(cx, owner);
+    };
+    choose(cx, &mut owner, "リンクを開く");
+    assert_eq!(tabs(&mut owner), 1, "{spot:?}");
+    choose(cx, &mut owner, "リンクを開く");
+    assert_eq!(tabs(&mut owner), 1, "{spot:?}");
+    choose(cx, &mut owner, "リンクを新しいタブで開く");
+    assert_eq!(tabs(&mut owner), 2, "{spot:?}");
+
+    let before = cx.update(|cx| cx.windows());
+    choose(cx, &mut owner, "リンクを新しいウィンドウで開く");
+    pump(cx, &mut owner);
+    assert_eq!(tabs(&mut owner), 2, "{spot:?}");
+    let small = owner.update(|cx| {
+        malakt_mahoz::term::shared(cx)
+            .read(cx)
+            .pages
+            .iter()
+            .filter(|p| p.popup && p.url == url)
+            .count()
+    });
+    assert_eq!(small, 1, "{spot:?}");
+    let opened = cx
+        .update(|cx| cx.windows())
+        .into_iter()
+        .filter(|w| !before.contains(w))
+        .count();
+    assert_eq!(opened, 1, "{spot:?}");
+}
+every_task_place!(
+    every_task_place_opens_a_link_from_its_menu_over_a_selection_here,
+    opens_a_link_from_its_menu_over_a_selection_here
+);
+
 fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let mut on = here.cx(cx);

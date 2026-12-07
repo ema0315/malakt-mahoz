@@ -4131,6 +4131,138 @@ every_place!(
     copies_markdown_as_written_here
 );
 
+fn opens_a_link_from_its_menu_over_a_selection_here(cx: &mut TestAppContext, spot: Spot) {
+    use gpui_kit::test::{TestEventExt, TestQueryExt};
+    use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
+    let world = start(cx);
+    let mut owner = cx.clone();
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let url = "https://ij8nrifm.example/q7xk2mvp";
+    world.say_back(&format!(
+        "[たから別段種族であった]({url}) そうだこの書生というのは時々我々を捕"
+    ));
+    say_here(cx, &here, "うわり");
+    wait_here(cx, &here, "そうだこの書生");
+    let reply = |cx: &mut TestAppContext| {
+        let mut bounds = None;
+        ui(cx, here.window, |window, _| {
+            let id = ("ai-assistant", 1usize);
+            bounds = Some(match here.pane {
+                Some(pane) => window.within(("pane", pane as usize)).find(id).bounds(),
+                None => window.find(id).bounds(),
+            })
+        });
+        bounds.unwrap()
+    };
+    let b = reply(cx);
+    let (from, to) = (
+        gpui_kit::point(b.left() + px(17.), b.top() + px(20.)),
+        gpui_kit::point(b.left() + px(120.), b.top() + px(20.)),
+    );
+    let mut v = VisualTestContext::from_window(here.window, cx);
+    v.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    v.update(|window, cx| window.render_frame(cx));
+    v.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    v.update(|window, cx| window.render_frame(cx));
+    v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    ui(cx, here.window, |_, _| {});
+    let mut picked = String::new();
+    ui(cx, here.window, |window, cx| {
+        picked = gpui_kit::base::TextSelection::selected_text(window, cx)
+    });
+    assert!(!picked.trim().is_empty(), "{spot:?}");
+
+    let right_click = |cx: &mut TestAppContext| {
+        let b = reply(cx);
+        let at = gpui_kit::point(b.left() + px(60.), b.top() + px(20.));
+        let mut v = VisualTestContext::from_window(here.window, cx);
+        v.simulate_mouse_move(at, None, Modifiers::default());
+        v.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        v.run_until_parked();
+    };
+    let pick = |cx: &mut TestAppContext, label: &str| {
+        ui(cx, here.window, |window, cx| {
+            let center = window.find_by_label(label).bounds().center();
+            window.pointer_move(center, None, cx);
+            window.pointer_down(center, MouseButton::Left, cx);
+            window.pointer_up(center, MouseButton::Left, cx);
+        });
+    };
+    right_click(cx);
+    ui(cx, here.window, |window, _| {
+        for label in [
+            "リンクを開く",
+            "リンクを新しいタブで開く",
+            "リンクを新しいウィンドウで開く",
+            "ブラウザで開く",
+            "リンクをコピー",
+        ] {
+            assert!(
+                window.try_find_by_label(label).is_some(),
+                "{spot:?}: {label}"
+            );
+        }
+        assert!(
+            window.try_find_by_label("回答をコピー").is_none(),
+            "{spot:?}"
+        );
+    });
+    pick(cx, "選択をコピー");
+    assert_eq!(
+        cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text())),
+        Some(malakt_core::markdown::copied(picked.trim())),
+        "{spot:?}"
+    );
+
+    let pages = |owner: &mut TestAppContext, popup: bool| {
+        owner.update(|cx| {
+            malakt_mahoz::term::shared(cx)
+                .read(cx)
+                .pages
+                .iter()
+                .filter(|p| p.popup == popup && p.url == url)
+                .count()
+        })
+    };
+    let settle = |cx: &mut TestAppContext, owner: &mut TestAppContext| {
+        for _ in 0..4 {
+            cx.run_until_parked();
+            owner.run_until_parked();
+        }
+    };
+    right_click(cx);
+    pick(cx, "リンクを新しいタブで開く");
+    settle(cx, &mut owner);
+    right_click(cx);
+    pick(cx, "リンクを新しいタブで開く");
+    settle(cx, &mut owner);
+    assert_eq!(pages(&mut owner, false), 2, "{spot:?}");
+    right_click(cx);
+    pick(cx, "リンクを開く");
+    settle(cx, &mut owner);
+    assert_eq!(pages(&mut owner, false), 2, "{spot:?}");
+
+    let before = cx.update(|cx| cx.windows());
+    right_click(cx);
+    pick(cx, "リンクを新しいウィンドウで開く");
+    settle(cx, &mut owner);
+    assert_eq!(pages(&mut owner, true), 1, "{spot:?}");
+    let opened = cx
+        .update(|cx| cx.windows())
+        .into_iter()
+        .filter(|w| !before.contains(w))
+        .count();
+    assert_eq!(opened, 1, "{spot:?}");
+}
+every_place!(
+    every_place_opens_a_link_from_its_menu_over_a_selection,
+    opens_a_link_from_its_menu_over_a_selection_here
+);
+
 const CODE_REPLY: &str =
     "吾輩は猫である。\n\n```yaml\nq7xk2mvp: 1\nzr4w: 2\n```\n\n```\nh8tn3c\n```";
 

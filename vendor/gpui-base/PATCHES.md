@@ -1,6 +1,6 @@
 # gpui-base（直したもの）
 
-crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 4 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 5 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -29,9 +29,15 @@ crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 4 か所だけ�
 - 元は、`TextViewStyle` を付けた表示は入れ物の文字の色を見ず、テーマの文字の色で描いていました。色を変えた吹き出しの中の文字が、吹き出しの色に合いませんでした。
 - `follow_text_color(true)` を付けた表示は、`TextViewStyle` のない表示と同じく、入れ物の文字の色で本文を描き、地が反転しているときはリンク・コード・枠の色もその色から作ります。
 
+リンクの右クリックを、選んだ文字の上でもリンクに届けます（`link-right-click.patch`）。
+
+- 元は、文字を選んでいる間はリンクの押下を受けず、選んだ文字の上のリンクを右クリックしても、リンクの操作を出せませんでした。
+- 右クリックだけは、選んでいてもリンクの押下（`on_link_click`）を呼びます。選択は残るので、リンクのメニューから選んだ文字もコピーできます。左クリック・ホイールクリックは元のまま、選んでいる間はリンクを開きません。
+- `on_link_click` を付けた表示では、リンクの上の右の押し下げを外へ伝えません。文字を囲む右クリックのメニューは開かず、離したときにリンクのメニューだけが開きます。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-base` をこのフォルダーに写し直す（`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。
-2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch`・`follow-text-color.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
+2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch`・`follow-text-color.patch`・`link-right-click.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分でそれぞれのパッチを作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` を消す。
