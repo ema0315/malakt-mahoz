@@ -71,14 +71,138 @@ pub fn complete_name(text: &str, name: &str) -> String {
 }
 
 pub fn matches(query: &str, name: &str) -> bool {
-    handle(name)
-        .to_lowercase()
-        .starts_with(&query.to_lowercase())
+    let name = handle(name).to_lowercase();
+    let query = query.to_lowercase();
+    name.starts_with(&query)
+        || [true, false]
+            .into_iter()
+            .any(|hepburn| romaji(&name, hepburn).starts_with(&romaji(&query, hepburn)))
+}
+
+const VOWELS: [&str; 5] = ["a", "i", "u", "e", "o"];
+
+const ROWS: [(&str, &str, [Option<&str>; 5]); 14] = [
+    ("あいうえお", "", [None; 5]),
+    ("かきくけこ", "k", [None; 5]),
+    ("さしすせそ", "s", [None, Some("shi"), None, None, None]),
+    (
+        "たちつてと",
+        "t",
+        [None, Some("chi"), Some("tsu"), None, None],
+    ),
+    ("なにぬねの", "n", [None; 5]),
+    ("はひふへほ", "h", [None, None, Some("fu"), None, None]),
+    ("まみむめも", "m", [None; 5]),
+    ("らりるれろ", "r", [None; 5]),
+    ("がぎぐげご", "g", [None; 5]),
+    ("ざじずぜぞ", "z", [None, Some("ji"), None, None, None]),
+    (
+        "だぢづでど",
+        "d",
+        [None, Some("ji"), Some("zu"), None, None],
+    ),
+    ("ばびぶべぼ", "b", [None; 5]),
+    ("ぱぴぷぺぽ", "p", [None; 5]),
+    ("ぁぃぅぇぉ", "", [None; 5]),
+];
+
+const LOOSE: [(char, &str); 8] = [
+    ('や', "ya"),
+    ('ゆ', "yu"),
+    ('よ', "yo"),
+    ('わ', "wa"),
+    ('を', "o"),
+    ('ん', "n"),
+    ('ゔ', "vu"),
+    ('ー', ""),
+];
+
+fn hiragana(c: char) -> char {
+    match c {
+        'ァ'..='ヶ' => char::from_u32(c as u32 - 0x60).unwrap_or(c),
+        _ => c,
+    }
+}
+
+fn syllable(c: char, hepburn: bool) -> Option<String> {
+    if let Some((_, text)) = LOOSE.iter().find(|(kana, _)| *kana == c) {
+        return Some((*text).to_owned());
+    }
+    ROWS.iter().find_map(|(kana, consonant, special)| {
+        let at = kana.chars().position(|k| k == c)?;
+        Some(match special[at].filter(|_| hepburn) {
+            Some(text) => text.to_owned(),
+            None => format!("{consonant}{}", VOWELS[at]),
+        })
+    })
+}
+
+fn romaji(text: &str, hepburn: bool) -> String {
+    let chars: Vec<char> = text.chars().map(hiragana).collect();
+    let mut out = String::new();
+    let mut double = false;
+    let mut at = 0;
+    while at < chars.len() {
+        let c = chars[at];
+        if c == 'っ' {
+            double = true;
+            at += 1;
+            continue;
+        }
+        let glide = chars.get(at + 1).and_then(|next| match next {
+            'ゃ' => Some("a"),
+            'ゅ' => Some("u"),
+            'ょ' => Some("o"),
+            _ => None,
+        });
+        let piece = match (syllable(c, hepburn), glide) {
+            (Some(base), Some(vowel)) if base.ends_with('i') && base.len() > 1 => {
+                at += 1;
+                let stem = &base[..base.len() - 1];
+                if matches!(stem, "sh" | "ch" | "j") {
+                    format!("{stem}{vowel}")
+                } else {
+                    format!("{stem}y{vowel}")
+                }
+            }
+            (Some(base), _) => base,
+            (None, _) => c.to_string(),
+        };
+        if double {
+            out.extend(piece.chars().next());
+            double = false;
+        }
+        out.push_str(&piece);
+        at += 1;
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::{candidates, complete, find, handle, pending, spans};
+
+    #[test]
+    fn kana_names_match_romaji_and_hiragana() {
+        use super::matches;
+        for query in ["n", "ny", "nya", "にゃ", "ニャ", "ニャーニ"] {
+            assert!(matches(query, "ニャーニャー"), "{query}");
+        }
+        for (name, queries) in [
+            ("しかも", ["shi", "si", "し"]),
+            ("じめじめ", ["ji", "zi", "ジ"]),
+            ("つかぬ", ["tsu", "tu", "ツ"]),
+            ("フワフワ", ["fu", "hu", "ふ"]),
+            ("あった", ["att", "atta", "あっ"]),
+        ] {
+            for query in queries {
+                assert!(matches(query, name), "{query} {name}");
+            }
+        }
+        assert!(matches("q7", "q7xk2mvp"));
+        assert!(!matches("m", "ニャーニャー"));
+        assert!(!matches("あ", "ニャーニャー"));
+    }
 
     #[test]
     fn spans_cover_each_written_handle() {
