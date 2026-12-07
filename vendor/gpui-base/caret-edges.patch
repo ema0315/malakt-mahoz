@@ -1,0 +1,79 @@
+diff --git a/src/input/base/movement.rs b/src/input/base/movement.rs
+index f048217..d133a71 100644
+--- a/src/input/base/movement.rs
++++ b/src/input/base/movement.rs
+@@ -174,9 +174,9 @@ impl<M: InputModeKind> InputBaseState<M> {
+         (new_offset, new_affinity)
+     }
+ 
+-    /// Extend to the document edge when there is no further visual row. Plain
+-    /// movement retains its column there, but selection must still reach the
+-    /// remaining text on the first or last row.
++    /// Extend to the document edge when there is no further visual row, as
++    /// plain movement does: selection must still reach the remaining text on
++    /// the first or last row.
+     pub(super) fn vertical_selection_target(
+         &self,
+         offset: usize,
+@@ -184,18 +184,29 @@ impl<M: InputModeKind> InputBaseState<M> {
+         line_end_affinity: bool,
+         move_lines: isize,
+     ) -> (usize, bool) {
+-        let target = self.vertical_target(offset, column_anchor, line_end_affinity, move_lines);
+-        if self.last_layout.is_some() {
+-            let row = |offset, affinity| {
+-                self.display_map
+-                    .offset_to_wrap_display_point_with_affinity(offset, affinity)
+-                    .row
+-            };
+-            if row(offset, line_end_affinity) == row(target.0, target.1) {
+-                return (if move_lines < 0 { 0 } else { self.text.len() }, false);
+-            }
++        if self.moves_past_edge(offset, line_end_affinity, move_lines) {
++            return (if move_lines < 0 { 0 } else { self.text.len() }, false);
++        }
++        self.vertical_target(offset, column_anchor, line_end_affinity, move_lines)
++    }
++
++    /// Whether moving `move_lines` visual rows from `offset` would go above
++    /// the first row or below the last one.
++    fn moves_past_edge(&self, offset: usize, line_end_affinity: bool, move_lines: isize) -> bool {
++        if self.last_layout.is_none() {
++            return false;
+         }
+-        target
++        let wrap_row = self
++            .display_map
++            .offset_to_wrap_display_point_with_affinity(offset, line_end_affinity)
++            .row;
++        let row = self
++            .display_map
++            .wrap_row_to_display_row(wrap_row)
++            .unwrap_or_else(|| self.display_map.nearest_visible_display_row(wrap_row));
++        let max_row = self.display_map.display_row_count().saturating_sub(1);
++        let target = row as isize + move_lines;
++        target < 0 || target > max_row as isize
+     }
+ 
+     /// Move every cursor through `f`, which maps each selection to a
+@@ -240,7 +251,8 @@ impl<M: InputModeKind> InputBaseState<M> {
+     ///
+     /// When `collapse` is set, a non-empty selection first collapses to just
+     /// outside its start (up) or end (down) before moving, otherwise the cursor
+-    /// offset is used.
++    /// offset is used. With `collapse`, a move above the first visual row goes
++    /// to the start of the text and a move below the last one to its end.
+     fn move_vertical(
+         &mut self,
+         move_lines: isize,
+@@ -281,6 +293,10 @@ impl<M: InputModeKind> InputBaseState<M> {
+                 };
+                 let anchor =
+                     anchor.or_else(|| s.preferred_column_for_with_affinity(effective, affinity));
++                if collapse && s.moves_past_edge(effective, affinity, move_lines) {
++                    let edge = if move_lines < 0 { 0 } else { s.text.len() };
++                    return (edge, s.preferred_column_for(edge), false);
++                }
+                 let (offset, affinity) = s.vertical_target(effective, anchor, affinity, move_lines);
+                 (offset, anchor, affinity)
+             },

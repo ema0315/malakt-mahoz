@@ -8022,3 +8022,40 @@ every_place!(
     every_place_draws_links_and_code_in_the_text_color_of_a_colored_bubble,
     text_in_a_colored_bubble_draws_links_and_code_in_its_color
 );
+
+fn up_and_down_reach_the_ends_of_the_input_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.say_back("という考も");
+    let chat = here.chat.clone();
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        chat.update(cx, |pane, cx| pane.focus_input(window, cx));
+        window.input("名前はまだ", cx);
+        window.press("shift-enter", cx);
+        window.input("無い。どこで生れたか", cx);
+        for key in ["up", "right", "right", "shift-left", "up"] {
+            window.press(key, cx);
+        }
+        window.input("吾輩は", cx);
+        for key in ["down", "shift-left", "down"] {
+            window.press(key, cx);
+        }
+        window.input("。", cx);
+        chat.update(cx, |pane, cx| pane.submit(window, cx));
+    });
+    wait_here(cx, &here, "生れたかと");
+    let items = here
+        .cx(cx)
+        .update(|cx| here.chat.read(cx).session().read(cx).items.clone());
+    assert_eq!(
+        items.first(),
+        Some(&Item::User(
+            "吾輩は名前はまだ\n無い。どこで生れたか。".into()
+        )),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_moves_to_the_ends_of_the_input_on_the_first_and_last_line,
+    up_and_down_reach_the_ends_of_the_input_here
+);
