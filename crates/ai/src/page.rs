@@ -6,8 +6,6 @@ pub const MAX_CHARS: usize = 20_000;
 
 pub const POLL: &str = "JSON.stringify(window.__malaktRead || null)";
 
-const SLACK_PAGE: &str = "https://app.slack.com/robots.txt";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Read {
     pub url: String,
@@ -111,7 +109,7 @@ pub fn slack(link: &slack::Link) -> Read {
             &serde_json::to_string(&params).unwrap_or_else(|_| "[]".into()),
         );
     Read {
-        url: SLACK_PAGE.to_owned(),
+        url: format!("https://{}/robots.txt", link.host),
         script,
         settle: false,
     }
@@ -121,26 +119,22 @@ const SLACK_SCRIPT: &str = r#"(() => {
   const finish = (value) => { window.__malaktRead = Object.assign({ done: true }, value); };
   try {
     const host = __HOST__;
-    if (location.host !== "app.slack.com") return finish({ error: "moved", url: location.href });
-    const config = JSON.parse(localStorage.getItem("localConfig_v2") || "null");
-    const teams = config && config.teams ? Object.values(config.teams).filter((t) => t && t.token) : [];
-    const hostOf = (team) => { try { return new URL(team.url).host; } catch (_) { return ""; } };
-    const team = teams.find((t) => hostOf(t) === host)
-      || teams.find((t) => t.domain + ".slack.com" === host)
-      || (teams.length === 1 ? teams[0] : null);
-    if (!team) return finish({ error: teams.length ? "workspace" : "signed_out" });
-    const body = new URLSearchParams(__PARAMS__);
-    body.set("token", team.token);
+    if (location.host !== host) return finish({ error: "moved", url: location.href });
     window.__malaktRead = { done: false };
-    fetch(new URL("/api/conversations.replies", team.url || ("https://" + host + "/")), {
-      method: "POST",
-      body,
-      credentials: "include"
-    })
+    fetch("/ssb/redirect", { credentials: "include" })
       .then((response) => response.text())
-      .then((text) => finish({ body: text }), (e) => finish({ error: "network", detail: String(e) }));
-  } catch (e) {
-    finish({ error: "script", detail: String(e) });
+      .then((page) => {
+        const found = /"api_token":"([^"]+)"/.exec(page);
+        if (!found) return finish({ error: "signed_out" });
+        const body = new URLSearchParams(__PARAMS__);
+        body.set("token", found[1]);
+        return fetch("/api/conversations.replies", { method: "POST", body, credentials: "include" })
+          .then((response) => response.text())
+          .then((text) => finish({ body: text }));
+      })
+      .catch(() => finish({ error: "network" }));
+  } catch (_) {
+    finish({ error: "script" });
   }
 })()"#;
 
@@ -196,21 +190,15 @@ pub fn slack_text(
     let text = |key: &str| page.get(key).and_then(Value::as_str).unwrap_or_default();
     match text("error") {
         "" => {}
-        "signed_out" => return Err("アプリ内ブラウザで Slack にログインしていません".into()),
-        "workspace" => {
+        "signed_out" => {
             return Err(format!(
                 "アプリ内ブラウザで {} にログインしていません",
                 link.host
             ))
         }
         "moved" => return Err(format!("Slack ではないページに移りました: {}", text("url"))),
-        "network" => return Err(format!("Slack に接続できませんでした: {}", text("detail"))),
-        _ => {
-            return Err(format!(
-                "Slack を読むスクリプトが失敗しました: {}",
-                text("detail")
-            ))
-        }
+        "network" => return Err("Slack に接続できませんでした".into()),
+        _ => return Err("Slack を読むスクリプトが失敗しました".into()),
     }
     link.format_response(text("body"), time)
         .map_err(|e| e.replace("Slack CLI の出力", "Slack の返事"))
@@ -268,12 +256,16 @@ mod tests {
     #[test]
     fn the_slack_script_asks_for_the_thread_of_the_link() {
         let read = slack(&slack_link());
-        assert_eq!(read.url, "https://app.slack.com/robots.txt");
+        assert_eq!(read.url, "https://t54mo7v4.slack.com/robots.txt");
         assert!(read
             .script
             .contains(r#"const host = "t54mo7v4.slack.com";"#));
         assert!(read.script.contains(r#"["channel","C0123ABCD"]"#));
         assert!(read.script.contains(r#"["ts","1700000000.123456"]"#));
+        assert!(read.script.contains(r#"fetch("/ssb/redirect""#));
+        assert!(read
+            .script
+            .contains(r#"fetch("/api/conversations.replies""#));
         assert!(!read.script.contains("__HOST__") && !read.script.contains("__PARAMS__"));
     }
 
@@ -306,11 +298,11 @@ mod tests {
         let fail = |page: Value| slack_text(&link, &page, |_| String::new()).unwrap_err();
         assert_eq!(
             fail(json!({"done": true, "error": "signed_out"})),
-            "アプリ内ブラウザで Slack にログインしていません"
+            "アプリ内ブラウザで t54mo7v4.slack.com にログインしていません"
         );
         assert_eq!(
-            fail(json!({"done": true, "error": "workspace"})),
-            "アプリ内ブラウザで t54mo7v4.slack.com にログインしていません"
+            fail(json!({"done": true, "error": "network"})),
+            "Slack に接続できませんでした"
         );
         let refused = json!({"ok": false, "error": "channel_not_found"}).to_string();
         assert_eq!(

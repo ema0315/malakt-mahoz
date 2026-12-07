@@ -2738,7 +2738,7 @@ fn a_slack_link_the_cli_cannot_read_is_read_in_the_browser(cx: &mut TestAppConte
     assert!(!failed, "{result}");
     assert!(result.contains("当時は何という考も"), "{result}");
     let fake = world.fake(reader);
-    assert_eq!(*fake.url.borrow(), "https://app.slack.com/robots.txt");
+    assert_eq!(*fake.url.borrow(), "https://t54mo7v4.slack.com/robots.txt");
     let calls = fake.calls.borrow();
     assert!(
         calls
