@@ -606,7 +606,7 @@ impl Engine for Wry {
     }
 
     fn focus_parent(&self) -> Result<(), String> {
-        self.view.focus_parent().map_err(text)
+        focus_window(&self.view, self.parent.get())
     }
 
     fn move_into(&self, window: &mut Window) -> Result<(), String> {
@@ -1713,6 +1713,32 @@ fn created(_: &WebView) -> Result<NewWindowResponse, String> {
     Err("この OS では、ページが開くウィンドウを作れません".to_owned())
 }
 
+#[cfg(not(windows))]
+fn focus_window(view: &WebView, _: Parent) -> Result<(), String> {
+    view.focus_parent().map_err(text)
+}
+
+#[cfg(windows)]
+fn focus_window(_: &WebView, to: Parent) -> Result<(), String> {
+    use windows::Win32::Foundation::{SetLastError, HWND, WIN32_ERROR};
+    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+    let RawWindowHandle::Win32(handle) = to.0 else {
+        return Err("ウィンドウの番号を読めませんでした".to_owned());
+    };
+    unsafe { SetLastError(WIN32_ERROR(0)) };
+    focus_moved(unsafe { SetFocus(Some(HWND(handle.hwnd.get() as _))) })
+}
+
+#[cfg(windows)]
+fn focus_moved(
+    previous: windows::core::Result<windows::Win32::Foundation::HWND>,
+) -> Result<(), String> {
+    match previous {
+        Err(e) if e.code().is_err() => Err(e.message()),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(windows)]
 fn reparent(view: &WebView, to: Parent) -> Result<(), String> {
     use wry::WebViewExtWindows;
@@ -2114,6 +2140,20 @@ mod tests {
         stays_inside, window_hint,
     };
     use crate::browser::WindowHint;
+
+    #[cfg(windows)]
+    #[test]
+    fn keys_go_back_to_the_window_even_when_no_window_had_them_before() {
+        use super::focus_moved;
+        use windows::core::{Error, HRESULT};
+        use windows::Win32::Foundation::{E_ACCESSDENIED, HWND};
+        assert_eq!(focus_moved(Ok(HWND(1 as _))), Ok(()));
+        assert_eq!(focus_moved(Err(Error::from_hresult(HRESULT(0)))), Ok(()));
+        assert_eq!(
+            focus_moved(Err(Error::from_hresult(E_ACCESSDENIED))),
+            Err(Error::from_hresult(E_ACCESSDENIED).message())
+        );
+    }
 
     #[test]
     fn a_page_keeps_only_the_inside_of_its_round_corners() {
