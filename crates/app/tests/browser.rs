@@ -879,8 +879,11 @@ fn the_page_hides_when_something_is_over_it(cx: &mut TestAppContext) {
     assert_eq!(terms(cx, |t| t.pages.len()), 1);
     assert!(fake.visible.get());
     click(cx, window, ("term-close", tab as usize));
+    assert!(terms(cx, |t| t.order().is_empty() && t.active.is_none()));
+    assert!(!fake.visible.get());
+    cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.end(tab, cx)));
     assert!(fake.dropped.get());
-    assert!(terms(cx, |t| t.pages.is_empty() && t.active.is_none()));
+    assert!(terms(cx, |t| t.pages.is_empty()));
 }
 
 #[gpui_kit::test]
@@ -1313,12 +1316,51 @@ fn start_page(cx: &mut TestAppContext, window: AnyWindowHandle, url: &str) -> u6
 }
 
 #[gpui_kit::test]
+fn a_closed_page_stays_in_the_background_and_comes_back(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, _view) = open(cx);
+    let kept = open_page(cx, window, "https://ij8nrifm.example/a");
+    let tab = open_page(cx, window, "https://ij8nrifm.example/b");
+    let fake = world.fake(tab);
+    click(cx, window, ("term-close", tab as usize));
+    assert_eq!(
+        terms(cx, |t| (t.order(), t.background())),
+        (vec![kept], vec![tab])
+    );
+    assert!(!fake.dropped.get());
+    assert_eq!(
+        setting(cx, "browser.tabs").as_deref(),
+        Some(r#"["https://ij8nrifm.example/a"]"#)
+    );
+    click(cx, window, "term-background");
+    press_keys(cx, window, &["down", "enter"]);
+    assert_eq!(
+        terms(cx, |t| (t.order(), t.background())),
+        (vec![kept, tab], vec![])
+    );
+    assert_eq!(terms(cx, |t| t.active), Some(tab));
+    assert!(fake.visible.get());
+    assert_eq!(
+        setting(cx, "browser.tabs").as_deref(),
+        Some(r#"["https://ij8nrifm.example/a","https://ij8nrifm.example/b"]"#)
+    );
+    click(cx, window, ("term-close", tab as usize));
+    let back = cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.reopen_page(cx)));
+    assert_eq!(back, Some(tab));
+    assert_eq!(
+        terms(cx, |t| (t.order(), t.background())),
+        (vec![kept, tab], vec![])
+    );
+    assert!(!fake.dropped.get());
+}
+
+#[gpui_kit::test]
 fn a_tab_closed_while_its_page_is_made_stays_closed(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, _view) = open(cx);
     let tab = start_page(cx, window, "https://ij8nrifm.example/a");
     assert!(world.made.borrow().is_empty(), "だ無いどこで生れたかと");
-    cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.close(tab, cx)));
+    cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.end(tab, cx)));
     ui(cx, window, |_, _| {});
     assert!(terms(cx, |t| t.pages.is_empty()));
     assert!(world.fake(tab).dropped.get(), "思わなかったただ彼の掌に");
@@ -1398,7 +1440,7 @@ fn browser_keys_work_inside_the_page(cx: &mut TestAppContext) {
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(tab), cx)));
     ui(cx, window, |_, _| {});
     press_in_page(cx, &world, window, tab, key("ctrl-w", "cmd-w"));
-    assert!(terms(cx, |t| t.page(tab).is_none()), "タブを閉じる");
+    assert!(terms(cx, |t| !t.order().contains(&tab)), "タブを閉じる");
     assert_eq!(terms(cx, |t| t.active), Some(blank));
     press_in_page(
         cx,
@@ -2604,7 +2646,7 @@ fn tabs_stay_visible_beside_a_long_ai_tab(cx: &mut TestAppContext) {
     assert!(world.fake(ids[1]).visible.get());
     inside(cx, &[("term-close", ids[1] as usize).into()]);
     click(cx, window, ("term-close", ids[1] as usize));
-    assert_eq!(terms(cx, |t| t.pages.len()), 1);
+    assert_eq!(terms(cx, |t| t.order().len()), 1);
 }
 
 fn fetch_with_page(
@@ -2971,7 +3013,7 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
     cx.update(|cx| {
         term::shared(cx).update(cx, |terms, cx| {
             for id in terms.pages.iter().map(|p| p.id).collect::<Vec<_>>() {
-                terms.close(id, cx);
+                terms.end(id, cx);
             }
         })
     });

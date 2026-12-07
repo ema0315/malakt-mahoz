@@ -1263,6 +1263,16 @@ impl Terms {
         if self.ask_owner(cx, || term::mirror::Cmd::ReopenPage) {
             return None;
         }
+        let hidden = self
+            .hidden
+            .iter()
+            .rev()
+            .copied()
+            .find(|id| self.page(*id).is_some());
+        if let Some(id) = hidden {
+            self.activate(Some(id), cx);
+            return Some(id);
+        }
         let (url, task) = self.closed_pages.pop()?;
         let opened = self.open_page_for(&url, task.as_deref(), cx);
         match opened {
@@ -1629,14 +1639,14 @@ impl Terms {
         true
     }
 
-    fn save_pages(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn save_pages(&mut self, cx: &mut Context<Self>) {
         if self.remote {
             return;
         }
         let urls: Vec<&str> = self
             .pages
             .iter()
-            .filter(|p| !p.popup)
+            .filter(|p| !p.popup && !self.hidden.contains(&p.id))
             .map(|p| p.url.as_str())
             .filter(|url| *url != BLANK && opens_inside(url))
             .collect();
@@ -1644,7 +1654,8 @@ impl Terms {
         let tasks: Vec<Option<&str>> = self
             .pages
             .iter()
-            .filter(|p| !p.popup && p.url != BLANK && opens_inside(&p.url))
+            .filter(|p| !p.popup && !self.hidden.contains(&p.id))
+            .filter(|p| p.url != BLANK && opens_inside(&p.url))
             .map(|p| p.task.as_deref())
             .collect();
         let tasks = tasks
@@ -1843,7 +1854,7 @@ impl Terms {
             }
             Event::Closed => {
                 if self.page(id).is_some() {
-                    self.close(id, cx);
+                    self.end(id, cx);
                 }
                 return;
             }
@@ -4837,7 +4848,7 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
         }
         "close" => {
             let id = target(cx)?;
-            terms.update(cx, |terms, cx| terms.close(id, cx));
+            terms.update(cx, |terms, cx| terms.end(id, cx));
             Ok(json!({"closed": id}))
         }
         "open_external" => {
