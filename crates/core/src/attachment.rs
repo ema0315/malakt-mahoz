@@ -34,6 +34,43 @@ pub fn clean_name(name: &str) -> String {
     }
 }
 
+fn attachment_in(conn: &Connection, id: &str) -> Result<Attachment> {
+    let sql = format!("SELECT {COLUMNS} FROM attachments WHERE id = ?1");
+    conn.prepare_cached(&sql)?
+        .query_row(params![id], from_row)
+        .optional()?
+        .ok_or_else(|| Error::NotFound(format!("添付 {id}")))
+}
+
+fn blob_in(conn: &Connection, hash: &str) -> Result<Vec<u8>> {
+    let (size, compressed, data): (i64, bool, Vec<u8>) = conn
+        .prepare_cached("SELECT size, compressed, data FROM blobs WHERE hash = ?1")?
+        .query_row(params![hash], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()?
+        .ok_or_else(|| Error::NotFound(format!("添付の中身 {hash}")))?;
+    if !compressed {
+        return Ok(data);
+    }
+    let mut out = Vec::with_capacity(size as usize);
+    DeflateDecoder::new(data.as_slice())
+        .take(size as u64 + 1)
+        .read_to_end(&mut out)?;
+    if out.len() as i64 != size {
+        return Err(Error::Invalid("添付の中身が壊れています".into()));
+    }
+    Ok(out)
+}
+
+pub fn read_from(path: &Path, id: &str) -> Result<(Attachment, Vec<u8>)> {
+    let conn = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let attachment = attachment_in(&conn, id)?;
+    let data = blob_in(&conn, &attachment.hash)?;
+    Ok((attachment, data))
+}
+
 fn from_row(r: &Row<'_>) -> rusqlite::Result<Attachment> {
     Ok(Attachment {
         id: r.get(0)?,
@@ -283,12 +320,7 @@ impl Store {
     }
 
     pub fn attachment(&self, id: &str) -> Result<Attachment> {
-        let sql = format!("SELECT {COLUMNS} FROM attachments WHERE id = ?1");
-        self.conn
-            .prepare_cached(&sql)?
-            .query_row(params![id], from_row)
-            .optional()?
-            .ok_or_else(|| Error::NotFound(format!("添付 {id}")))
+        attachment_in(&self.conn, id)
     }
 
     pub fn attachment_data(&self, id: &str) -> Result<Vec<u8>> {
@@ -297,23 +329,7 @@ impl Store {
     }
 
     pub(crate) fn blob(&self, hash: &str) -> Result<Vec<u8>> {
-        let (size, compressed, data): (i64, bool, Vec<u8>) = self
-            .conn
-            .prepare_cached("SELECT size, compressed, data FROM blobs WHERE hash = ?1")?
-            .query_row(params![hash], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .optional()?
-            .ok_or_else(|| Error::NotFound(format!("添付の中身 {hash}")))?;
-        if !compressed {
-            return Ok(data);
-        }
-        let mut out = Vec::with_capacity(size as usize);
-        DeflateDecoder::new(data.as_slice())
-            .take(size as u64 + 1)
-            .read_to_end(&mut out)?;
-        if out.len() as i64 != size {
-            return Err(Error::Invalid("添付の中身が壊れています".into()));
-        }
-        Ok(out)
+        blob_in(&self.conn, hash)
     }
 
     pub fn delete_attachment(&mut self, id: &str) -> Result<()> {
@@ -411,6 +427,27 @@ mod tests {
             Err(Error::NotFound(_))
         ));
         assert!(matches!(s.attachment_data(&a.id), Err(Error::NotFound(_))));
+    }
+
+    #[test]
+    fn a_read_only_connection_reads_the_file_and_its_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q7xk2mvp.db");
+        let mut s = Store::open(&path).unwrap();
+        let task = s
+            .create_task(None, &TaskDraft::titled("だ無いどこで"))
+            .unwrap();
+        let text = "吾輩は猫である。\n".repeat(2000).into_bytes();
+        let a = s
+            .add_attachment(&task.id, None, "名前はまだ無い.txt", &text)
+            .unwrap();
+        let (read, data) = super::read_from(&path, &a.id).unwrap();
+        assert_eq!(read, a);
+        assert_eq!(data, text);
+        assert!(matches!(
+            super::read_from(&path, "q7xk2mvp"),
+            Err(Error::NotFound(_))
+        ));
     }
 
     #[test]

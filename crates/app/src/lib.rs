@@ -10,6 +10,7 @@ pub mod artifact;
 mod artifact_chip;
 pub mod artifact_list;
 pub mod artifact_save;
+pub mod attachment_page;
 pub mod autoscroll;
 pub mod autostart;
 mod backdrop;
@@ -583,6 +584,7 @@ pub(crate) enum MainOp {
     OpenTask(String),
     OpenComment(String),
     ViewAttachment(String),
+    OpenAttachment(String),
     OpenWorkspace(String),
 }
 
@@ -592,6 +594,7 @@ impl MainOp {
             MainOp::OpenTask(id) => main.open_panel(id, window, cx),
             MainOp::OpenComment(id) => main.open_comment(id, window, cx),
             MainOp::ViewAttachment(id) => main.view_attachment(id, window, cx),
+            MainOp::OpenAttachment(id) => main.open_attachment(id, cx),
             MainOp::OpenWorkspace(id) => main.go(Nav::Workspace(id.clone()), cx),
         }
     }
@@ -612,7 +615,7 @@ fn in_main(op: MainOp, window: &mut Window, cx: &mut App) {
 const OPEN_IN_PLACE: &str = "main.open_in_place";
 
 pub(crate) fn open_in_place(op: MainOp, window: &mut Window, cx: &mut App) {
-    if matches!(op, MainOp::ViewAttachment(_)) {
+    if matches!(op, MainOp::ViewAttachment(_) | MainOp::OpenAttachment(_)) {
         return in_main(op, window, cx);
     }
     if run_in_place(&op, Some(window), cx) {
@@ -726,7 +729,9 @@ impl MainOp {
                 .comment(id)
                 .ok()
                 .map(|comment| comment.task_id),
-            MainOp::ViewAttachment(_) | MainOp::OpenWorkspace(_) => None,
+            MainOp::ViewAttachment(_) | MainOp::OpenAttachment(_) | MainOp::OpenWorkspace(_) => {
+                None
+            }
         }
     }
 }
@@ -760,7 +765,7 @@ fn in_recent_task_window(op: &MainOp, cx: &mut App) {
             panel: Some(id.clone()),
             ..session::WindowState::default()
         },
-        MainOp::OpenComment(_) | MainOp::ViewAttachment(_) => return,
+        MainOp::OpenComment(_) | MainOp::ViewAttachment(_) | MainOp::OpenAttachment(_) => return,
     };
     if let Err(err) = open_main_window_anywhere(Some(state), cx) {
         ai::shared(cx).update(cx, |s, cx| {

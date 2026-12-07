@@ -5696,26 +5696,22 @@ impl MainView {
     }
 
     pub fn view_attachment(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let image = self
-            .db
-            .read(cx)
-            .store
-            .attachment(id)
-            .is_ok_and(|a| a.is_image());
-        if !image {
+        let attachment = match self.db.read(cx).store.attachment(id) {
+            Ok(attachment) => attachment,
+            Err(error) => {
+                self.error = Some(error.to_string().into());
+                return cx.notify();
+            }
+        };
+        if !crate::attachment_page::shows_inside(&attachment.name) {
             return self.open_attachment(id, cx);
         }
-        match self.opened_copy(id, cx) {
-            Ok(path) => {
-                self.error = None;
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                crate::image_view::open(path, name, window, cx);
-            }
-            Err(error) => self.error = Some(error.to_string().into()),
-        }
+        self.error = None;
+        let url = crate::attachment_page::page_url(&attachment.id, &attachment.name);
+        let task = attachment.task_id;
+        window.defer(cx, move |window, cx| {
+            crate::browser::open_for(&url, Some(&task), window, cx)
+        });
         cx.notify();
     }
 

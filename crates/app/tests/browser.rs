@@ -3486,6 +3486,56 @@ every_shell_place!(
     a_link_menu_in_a_page_opens_the_link_here
 );
 
+fn an_attachment_link_shows_the_file_in_a_tab_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let pdf = cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| {
+            let task = db
+                .store
+                .create_task(None, &TaskDraft::titled("んと見"))
+                .unwrap();
+            db.store
+                .add_attachment(&task.id, None, "吾輩は猫.pdf", b"%PDF-1.4 q7xk2mvp")
+                .unwrap()
+        })
+    });
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
+    let url = malakt_mahoz::attachment_page::page_url(&pdf.id, &pdf.name);
+    click(cx, window, "browser-new");
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(
+        cx,
+        window,
+        &malakt_core::attachmentlink::url(&pdf.id),
+        "enter",
+    );
+    let fake = world.fake(tab);
+    let engine = malakt_mahoz::artifact::for_engine(&url).into_owned();
+    assert!(
+        fake.calls.borrow().contains(&format!("load {engine}")),
+        "{spot:?}: {:?}",
+        fake.calls.borrow()
+    );
+    assert_eq!(
+        terms(cx, |t| t.page(tab).map(|p| p.label())),
+        Some("吾輩は猫.pdf".into()),
+        "{spot:?}"
+    );
+    assert!(found(cx, window, "browser-attachment-app"), "{spot:?}");
+    assert!(!found(cx, window, "browser-artifact-download"), "{spot:?}");
+    click(cx, window, "browser-new");
+    input_and_press(cx, window, "ij8nrifm.example/a", "enter");
+    assert_ne!(terms(cx, |t| t.active_page().map(|p| p.id)), Some(tab));
+    assert!(!found(cx, window, "browser-attachment-app"), "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_shows_an_attachment_in_a_tab,
+    an_attachment_link_shows_the_file_in_a_tab_here
+);
+
 fn a_tab_a_page_opens_keeps_the_page_that_opened_it(cx: &mut TestAppContext, spot: ShellSpot) {
     let world = start_for(cx, spot);
     let here = shell_place(cx, spot);

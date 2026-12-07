@@ -13808,6 +13808,133 @@ every_task_place!(
     opens_a_link_from_its_menu_over_a_selection_here
 );
 
+fn opens_an_attachment_in_a_tab_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut owner = cx.clone();
+    let here = task_place(cx, spot);
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let (task, pdf) = write_in(cx, &here.view, |s| {
+        let task = s.create_task(None, &malakt_core::TaskDraft::titled("じめした所で"))?;
+        let pdf = s.add_attachment(&task.id, None, "q7xk2mvp.pdf", b"%PDF-1.4 q7xk2mvp")?;
+        let description = format!(
+            "[たから別段種族であった]({}) そうだこの書生というのは時々我々を捕",
+            malakt_core::attachmentlink::url(&pdf.id)
+        );
+        s.update_task(
+            &task.id,
+            &malakt_core::TaskDraft {
+                title: "じめした所で".into(),
+                description,
+                ..Default::default()
+            },
+        )?;
+        Ok((task, pdf))
+    })
+    .unwrap();
+    let url = malakt_mahoz::attachment_page::page_url(&pdf.id, &pdf.name);
+    open_detail_here(cx, &here, &task.id);
+    let pages = |owner: &mut TestAppContext, popup: bool| {
+        owner.update(|cx| {
+            malakt_mahoz::term::shared(cx)
+                .read(cx)
+                .pages
+                .iter()
+                .filter(|p| p.popup == popup && p.url == url)
+                .map(|p| p.task.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    let view = here.view.clone();
+    let pdf_id = pdf.id.clone();
+    ui(cx, here.window, move |window, cx| {
+        view.update(cx, |v, cx| v.view_attachment(&pdf_id, window, cx))
+    });
+    pump(cx, &mut owner);
+    assert_eq!(
+        pages(&mut owner, false),
+        [Some(task.id.clone())],
+        "{spot:?}"
+    );
+    let pane = here.pane;
+    let description_top = move |window: &mut gpui_kit::Window| {
+        let window = match pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        };
+        window.find("detail-description").bounds().origin
+    };
+    let view = here.view.clone();
+    ui(cx, here.window, move |window, cx| {
+        let top = description_top(window).y;
+        view.update(cx, |v, _| {
+            let viewport = v.detail_scroll.bounds().origin.y;
+            v.detail_scroll
+                .set_offset(gpui_kit::point(px(0.), viewport - top));
+        });
+    });
+    let right_click = |cx: &mut TestAppContext| {
+        let mut at = Point::default();
+        ui(cx, here.window, |window, _| {
+            at = description_top(window) + gpui_kit::point(px(30.), px(12.))
+        });
+        let mut v = gpui_kit::VisualTestContext::from_window(here.window, cx);
+        v.simulate_mouse_move(at, None, Modifiers::default());
+        v.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        v.run_until_parked();
+    };
+    right_click(cx);
+    ui(cx, here.window, |window, _| {
+        for label in [
+            "リンクを開く",
+            "リンクを新しいタブで開く",
+            "リンクを新しいウィンドウで開く",
+            "アプリで開く",
+            "リンクをコピー",
+        ] {
+            assert!(
+                window.try_find_by_label(label).is_some(),
+                "{spot:?}: {label}"
+            );
+        }
+        assert!(
+            window.try_find_by_label("ブラウザで開く").is_none(),
+            "{spot:?}"
+        );
+    });
+    pick(cx, here.window, "リンクをコピー");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()),
+        Some(malakt_core::attachmentlink::url(&pdf.id)),
+        "{spot:?}"
+    );
+    let choose = |cx: &mut TestAppContext, owner: &mut TestAppContext, label: &str| {
+        right_click(cx);
+        pick(cx, here.window, label);
+        pump(cx, owner);
+    };
+    choose(cx, &mut owner, "リンクを開く");
+    assert_eq!(pages(&mut owner, false).len(), 1, "{spot:?}");
+    choose(cx, &mut owner, "リンクを新しいタブで開く");
+    assert_eq!(pages(&mut owner, false).len(), 2, "{spot:?}");
+
+    let windows = cx.update(|cx| cx.windows());
+    choose(cx, &mut owner, "リンクを新しいウィンドウで開く");
+    pump(cx, &mut owner);
+    assert_eq!(pages(&mut owner, false).len(), 2, "{spot:?}");
+    assert_eq!(pages(&mut owner, true).len(), 1, "{spot:?}");
+    let opened = cx
+        .update(|cx| cx.windows())
+        .into_iter()
+        .filter(|w| !windows.contains(w))
+        .count();
+    assert_eq!(opened, 1, "{spot:?}");
+}
+every_task_place!(
+    every_task_place_opens_an_attachment_in_a_tab_here,
+    opens_an_attachment_in_a_tab_here
+);
+
 fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let cx = &mut here.cx(cx);
@@ -14719,7 +14846,34 @@ fn an_attached_image_opens_zooms_pans_and_closes(cx: &mut TestAppContext) {
         .unwrap();
     cx.update(|cx| view.update(cx, |v, cx| v.attach_paths(&[picture], cx)));
     cx.run_until_parked();
+    let id = all_tasks(cx).remove(0).id;
+    let attached = store(cx, |s| s.attachments(&id).unwrap()).remove(0);
     click(cx, window, ("att-open", 0usize));
+    let page = malakt_mahoz::attachment_page::page_url(&attached.id, &attached.name);
+    cx.update(|cx| {
+        let terms = malakt_mahoz::term::shared(cx).read(cx);
+        assert_eq!(
+            terms.active_page().map(|p| p.url.as_str()),
+            Some(page.as_str())
+        );
+        assert_eq!(
+            terms.active_page().map(|p| p.label()),
+            Some("m2fq7xcd.png".into())
+        );
+    });
+    assert!(!cx
+        .update_window(window, |_, window, cx| malakt_mahoz::image_view::is_open(
+            window, cx
+        ))
+        .unwrap());
+    let copy = cx.update(|cx| view.read(cx).opened_copy(&attached.id, cx).unwrap());
+    let show = |cx: &mut TestAppContext| {
+        let copy = copy.clone();
+        ui(cx, window, move |window, cx| {
+            malakt_mahoz::image_view::open(copy, "m2fq7xcd.png", window, cx)
+        });
+    };
+    show(cx);
 
     let viewer = cx
         .update_window(window, |_, window, cx| {
@@ -14808,7 +14962,7 @@ fn an_attached_image_opens_zooms_pans_and_closes(cx: &mut TestAppContext) {
         ))
         .unwrap());
 
-    click(cx, window, ("att-open", 0usize));
+    show(cx);
     press(cx, window, "escape");
     assert!(!cx
         .update_window(window, |_, window, cx| malakt_mahoz::image_view::is_open(
