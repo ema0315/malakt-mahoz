@@ -1,0 +1,112 @@
+diff --git a/src/view.rs b/src/view.rs
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -271,6 +271,8 @@
+     fit: Option<u64>,
+     /// Set by [`ViewElement::redraw_on_reads`].
+     reads: bool,
++    /// Set by [`ViewElement::keep_when_outer_redraws`].
++    keep_inside: bool,
+     #[cfg(any(test, feature = "test-support"))]
+     drawn_name: &'static str,
+     #[cfg(feature = "profiler")]
+@@ -300,6 +302,7 @@
+             cached_style: None,
+             fit: None,
+             reads: false,
++            keep_inside: false,
+             #[cfg(any(test, feature = "test-support"))]
+             drawn_name: view_type_name,
+             #[cfg(feature = "profiler")]
+@@ -343,6 +346,17 @@
+         self.reads = true;
+         self
+     }
++
++    /// Keep the last frame of a cached view when a cached view around it renders again, as
++    /// long as it was not notified and its bounds, content mask, text style, opacity and halo
++    /// are the same. Without this, a cached view renders again whenever a cached view around
++    /// it does. [`Window::refresh`] still renders it again. Whoever places the view must make
++    /// it render again (by notifying it, or by placing it under another opacity) when what it
++    /// shows changes without a notification.
++    pub fn keep_when_outer_redraws(mut self) -> Self {
++        self.keep_inside = true;
++        self
++    }
+ }
+ 
+ struct ViewElementState {
+@@ -481,6 +495,7 @@
+             let prepainted = prepaint_view(
+                 entity_id,
+                 self.cached_style.is_some().then_some(self.fit).flatten(),
++                self.keep_inside,
+                 global_id,
+                 bounds,
+                 element,
+@@ -632,9 +647,11 @@
+     !window.dirty_views.contains(&entity_id) && !window.refreshed
+ }
+ 
++#[allow(clippy::too_many_arguments)]
+ fn prepaint_view(
+     entity_id: EntityId,
+     fit: Option<u64>,
++    keep_inside: bool,
+     global_id: Option<&GlobalElementId>,
+     bounds: Bounds<Pixels>,
+     element: &mut Option<AnyElement>,
+@@ -647,6 +664,10 @@
+         if let Some(epoch) = fit {
+             window.next_fit_sizes.insert(entity_id, (bounds.size, epoch));
+         }
++        let kept_inside = keep_inside && window.kept_inside.contains(&entity_id);
++        if keep_inside {
++            window.next_kept_inside.insert(entity_id);
++        }
+         if let (Some(mut element), Some(_)) = (element.take_if(|_| fit.is_some()), fit) {
+             // Rendered during layout: keep the frame for the next ones
+             return window.with_element_state::<ViewElementState, _>(
+@@ -710,7 +731,9 @@
+                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
+                     && element_state.cache_key.halo == halo
+                     && !window.dirty_views.contains(&entity_id)
+-                    && (!window.refreshing || (fit.is_some() && fit_keeps(entity_id, window)))
++                    && (!window.refreshing
++                        || (fit.is_some() && fit_keeps(entity_id, window))
++                        || (kept_inside && !window.refreshed))
+                 {
+                     element_state.layout_kept.reuse(window);
+                     let prepaint_start = window.prepaint_index();
+diff --git a/src/window.rs b/src/window.rs
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1345,6 +1345,11 @@
+     pub(crate) fit_sizes: FxHashMap<EntityId, (Size<Pixels>, u64)>,
+     /// The same, for the frame being drawn.
+     pub(crate) next_fit_sizes: FxHashMap<EntityId, (Size<Pixels>, u64)>,
++    /// The views marked with [`crate::ViewElement::keep_when_outer_redraws`] that went through
++    /// prepaint in the last frame, so that what they kept points into that frame. A view whose
++    /// last frame was replayed by a cached view around it keeps stale ranges and renders again.
++    pub(crate) kept_inside: FxHashSet<EntityId>,
++    pub(crate) next_kept_inside: FxHashSet<EntityId>,
+     /// Entities a fitted view accessed while it rendered during layout, for its prepaint.
+     pub(crate) fit_accessed: FxHashMap<EntityId, FxHashSet<EntityId>>,
+     /// What a fitted view kept while it rendered during layout, for its prepaint.
+@@ -2546,6 +2551,8 @@
+             refreshed: false,
+             fit_sizes: FxHashMap::default(),
+             next_fit_sizes: FxHashMap::default(),
++            kept_inside: FxHashSet::default(),
++            next_kept_inside: FxHashSet::default(),
+             fit_accessed: FxHashMap::default(),
+             fit_kept: FxHashMap::default(),
+             activation_observers: SingleSubscriberSet::new(),
+@@ -4127,6 +4134,7 @@
+         self.refreshing = false;
+         self.refreshed = false;
+         self.fit_sizes = mem::take(&mut self.next_fit_sizes);
++        self.kept_inside = mem::take(&mut self.next_kept_inside);
+         self.fit_accessed.clear();
+         self.fit_kept.clear();
+         self.invalidator.set_phase(DrawPhase::None);

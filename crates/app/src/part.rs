@@ -63,8 +63,28 @@ impl<V: 'static> Render for Part<V> {
     }
 }
 
+pub type KeyedDraw<V> = fn(&mut V, u64, &mut Window, &mut Context<V>) -> AnyElement;
+
+pub struct KeyedPart<V: 'static> {
+    owner: WeakEntity<V>,
+    draw: KeyedDraw<V>,
+    key: u64,
+}
+
+impl<V: 'static> Render for KeyedPart<V> {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (draw, key) = (self.draw, self.key);
+        self.owner
+            .update(cx, |owner, cx| draw(owner, key, window, cx))
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
 pub struct Parts<V: 'static> {
     parts: Vec<Entity<Part<V>>>,
+    keyed: HashMap<u64, Entity<KeyedPart<V>>>,
+    keyed_placed: std::collections::HashSet<u64>,
+    keyed_turn: bool,
     watching: HashMap<EntityId, (AnyWeakEntity, Subscription)>,
     local: Rc<Cell<bool>>,
     all: bool,
@@ -81,6 +101,9 @@ impl<V: 'static> Default for Parts<V> {
     fn default() -> Self {
         Self {
             parts: Vec::new(),
+            keyed: HashMap::new(),
+            keyed_placed: Default::default(),
+            keyed_turn: false,
             watching: HashMap::new(),
             local: Rc::new(Cell::new(false)),
             all: true,
@@ -97,20 +120,36 @@ impl<V: 'static> Default for Parts<V> {
 
 impl<V: 'static> Parts<V> {
     pub fn begin(&mut self, window: &Window, cx: &mut Context<V>) -> bool {
+        let inside = window.redrawn_for_descendant(cx.entity_id());
+        self.begin_inside(inside, true, cx)
+    }
+
+    pub fn begin_in(&mut self, host: EntityId, window: &Window, cx: &mut Context<V>) -> bool {
+        let inside = window.redrawn_for_descendant(host);
+        self.begin_inside(inside, false, cx)
+    }
+
+    fn begin_inside(&mut self, inside: bool, counted: bool, cx: &mut Context<V>) -> bool {
         self.frames += 1;
         let local = self.local.replace(false);
         let all = std::mem::take(&mut self.all);
         let quiet = QUIET.with(Cell::get);
         let quiet = std::mem::replace(&mut self.seen_quiet, quiet) != quiet;
         QUIETED.with(|quieted| quieted.borrow_mut().clear());
-        let inside = window.redrawn_for_descendant(cx.entity_id());
         let kept = std::mem::take(&mut self.kept);
         self.reuse = (local || quiet || inside || kept) && !all;
         self.placed.iter_mut().for_each(|p| *p = false);
+        let placed = std::mem::take(&mut self.keyed_placed);
+        self.keyed.retain(|key, _| placed.contains(key));
+        if !self.reuse || local {
+            self.keyed_turn = !self.keyed_turn;
+        }
         if !self.reuse {
             self.owed = None;
             self.turn = !self.turn;
-            FULL.with(|full| full.set(full.get() + 1));
+            if counted {
+                FULL.with(|full| full.set(full.get() + 1));
+            }
         } else if local && !inside && self.owed.is_none() {
             self.owed = Some(cx.spawn(async move |owner, cx| {
                 cx.background_executor().timer(OWED).await;
@@ -193,12 +232,46 @@ impl<V: 'static> Parts<V> {
         self.view(part, style)
     }
 
+    pub fn place_keyed(
+        &mut self,
+        key: u64,
+        draw: KeyedDraw<V>,
+        style: StyleRefinement,
+        cx: &mut Context<V>,
+    ) -> AnyElement {
+        let part = match self.keyed.get(&key) {
+            Some(part) => part.clone(),
+            None => {
+                let owner = cx.entity().downgrade();
+                let part = cx.new(|_| KeyedPart { owner, draw, key });
+                self.keyed.insert(key, part.clone());
+                part
+            }
+        };
+        part.update(cx, |p, _| p.draw = draw);
+        self.keyed_placed.insert(key);
+        let mut frame = div();
+        frame.style().refine(&style);
+        frame
+            .opacity(if self.keyed_turn { 1. } else { NEARLY_ONE })
+            .child(part.cached(full()).keep_when_outer_redraws())
+            .into_any_element()
+    }
+
     pub fn view<T: Render>(&self, view: Entity<T>, style: StyleRefinement) -> AnyElement {
         let mut frame = div();
         frame.style().refine(&style);
         frame
             .opacity(if self.turn { 1. } else { NEARLY_ONE })
             .child(view.cached(full()))
+            .into_any_element()
+    }
+
+    pub fn pane<T: Render>(&self, view: Entity<T>) -> AnyElement {
+        div()
+            .size_full()
+            .opacity(if self.turn { 1. } else { NEARLY_ONE })
+            .child(view.cached(full()).keep_when_outer_redraws())
             .into_any_element()
     }
 }

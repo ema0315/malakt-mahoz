@@ -6643,8 +6643,12 @@ impl AiPane {
                     .child(body)
                     .children(own_drop)
                     .into_any_element();
-                panes.read(cx).forget_pane_drops(cx);
+                let host = cx.entity_id();
                 let (inner, overlay) = panes.update(cx, |p, cx| {
+                    if !p.parts.begin_in(host, window, cx) {
+                        p.forget_pane_drops(cx);
+                    }
+                    p.watch_children(cx);
                     (p.render_panes(own, area, cx), p.render_pane_overlay(cx))
                 });
                 div()

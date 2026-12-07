@@ -1076,6 +1076,8 @@ pub(crate) struct Frame {
     text_shimmers: Vec<TextShimmer>,
     #[cfg(any(test, feature = "test-support"))]
     text_halos: Vec<(Bounds<Pixels>, Hsla)>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) drawn_views: Vec<(EntityId, &'static str)>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1143,6 +1145,8 @@ impl Frame {
             text_shimmers: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
             text_halos: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            drawn_views: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -1175,6 +1179,7 @@ impl Frame {
             self.debug_bounds_records.clear();
             self.text_shimmers.clear();
             self.text_halos.clear();
+            self.drawn_views.clear();
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1340,6 +1345,11 @@ pub struct Window {
     pub(crate) fit_sizes: FxHashMap<EntityId, (Size<Pixels>, u64)>,
     /// The same, for the frame being drawn.
     pub(crate) next_fit_sizes: FxHashMap<EntityId, (Size<Pixels>, u64)>,
+    /// The views marked with [`crate::ViewElement::keep_when_outer_redraws`] that went through
+    /// prepaint in the last frame, so that what they kept points into that frame. A view whose
+    /// last frame was replayed by a cached view around it keeps stale ranges and renders again.
+    pub(crate) kept_inside: FxHashSet<EntityId>,
+    pub(crate) next_kept_inside: FxHashSet<EntityId>,
     /// Entities a fitted view accessed while it rendered during layout, for its prepaint.
     pub(crate) fit_accessed: FxHashMap<EntityId, FxHashSet<EntityId>>,
     /// What a fitted view kept while it rendered during layout, for its prepaint.
@@ -2541,6 +2551,8 @@ impl Window {
             refreshed: false,
             fit_sizes: FxHashMap::default(),
             next_fit_sizes: FxHashMap::default(),
+            kept_inside: FxHashSet::default(),
+            next_kept_inside: FxHashSet::default(),
             fit_accessed: FxHashMap::default(),
             fit_kept: FxHashMap::default(),
             activation_observers: SingleSubscriberSet::new(),
@@ -3365,6 +3377,23 @@ impl Window {
         self.rendered_frame.text_shimmers.clone()
     }
 
+    /// Returns the views drawn again in the most recently rendered frame, with the names of
+    /// their types. A cached view that kept its last frame is not in the list.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn drawn_views(&self) -> Vec<(EntityId, &'static str)> {
+        self.rendered_frame.drawn_views.clone()
+    }
+
+    /// Returns `view` and the views around it, from `view` out to the window's root, in the
+    /// most recently rendered frame.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn view_path(&self, view: EntityId) -> Vec<EntityId> {
+        self.rendered_frame
+            .dispatch_tree
+            .view_path_reversed(view)
+            .collect()
+    }
+
     /// Paints the text inside `f` with a band of light passing over it. The
     /// band moves without the text being drawn again.
     pub fn with_text_shimmer<R>(
@@ -4105,6 +4134,7 @@ impl Window {
         self.refreshing = false;
         self.refreshed = false;
         self.fit_sizes = mem::take(&mut self.next_fit_sizes);
+        self.kept_inside = mem::take(&mut self.next_kept_inside);
         self.fit_accessed.clear();
         self.fit_kept.clear();
         self.invalidator.set_phase(DrawPhase::None);
