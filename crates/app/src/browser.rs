@@ -1263,16 +1263,6 @@ impl Terms {
         if self.ask_owner(cx, || term::mirror::Cmd::ReopenPage) {
             return None;
         }
-        let hidden = self
-            .hidden
-            .iter()
-            .rev()
-            .copied()
-            .find(|id| self.page(*id).is_some());
-        if let Some(id) = hidden {
-            self.activate(Some(id), cx);
-            return Some(id);
-        }
         let (url, task) = self.closed_pages.pop()?;
         let opened = self.open_page_for(&url, task.as_deref(), cx);
         match opened {
@@ -1639,14 +1629,14 @@ impl Terms {
         true
     }
 
-    pub(crate) fn save_pages(&mut self, cx: &mut Context<Self>) {
+    fn save_pages(&mut self, cx: &mut Context<Self>) {
         if self.remote {
             return;
         }
         let urls: Vec<&str> = self
             .pages
             .iter()
-            .filter(|p| !p.popup && !self.hidden.contains(&p.id))
+            .filter(|p| !p.popup)
             .map(|p| p.url.as_str())
             .filter(|url| *url != BLANK && opens_inside(url))
             .collect();
@@ -1654,8 +1644,7 @@ impl Terms {
         let tasks: Vec<Option<&str>> = self
             .pages
             .iter()
-            .filter(|p| !p.popup && !self.hidden.contains(&p.id))
-            .filter(|p| p.url != BLANK && opens_inside(&p.url))
+            .filter(|p| !p.popup && p.url != BLANK && opens_inside(&p.url))
             .map(|p| p.task.as_deref())
             .collect();
         let tasks = tasks
