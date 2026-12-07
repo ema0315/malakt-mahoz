@@ -46,12 +46,9 @@ impl Terms {
             tab.bot = Some(label.into());
             tab.bot_id = Some(bot.id.clone().into());
         }
-        if active.is_some() {
-            self.active = active;
-            self.focus_wanted = focus;
-        } else {
-            self.focus_wanted = false;
-        }
+        self.hidden.push(id);
+        self.active = active;
+        self.focus_wanted = active.is_some() && focus;
         cx.notify();
         Ok(id)
     }
@@ -712,7 +709,7 @@ pub async fn run(
         "close" => {
             let id = id_arg(args)?;
             find(id, cx)?;
-            terms.update(cx, |terms, cx| terms.close(id, cx));
+            terms.update(cx, |terms, cx| terms.end(id, cx));
             Ok(json!({"closed": id}).to_string())
         }
         other => Err(format!("action が正しくありません: {other}")),

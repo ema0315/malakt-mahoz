@@ -6597,6 +6597,15 @@ fn drives_several_terminals_here(cx: &mut TestAppContext, spot: Spot) {
         second.contains("two-3") && !second.contains("one-2"),
         "{spot:?}: {second}"
     );
+    let strip = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let terms = malakt_mahoz::term::shared(cx).read(cx);
+            (terms.order(), terms.background())
+        })
+    };
+    assert_eq!(strip(cx), (vec![], vec![one, two]), "{spot:?}");
+    cx.update(|cx| malakt_mahoz::term::bot::pick(Some(two), cx));
+    assert_eq!(strip(cx), (vec![two], vec![one]), "{spot:?}");
 }
 #[cfg(unix)]
 every_place!(

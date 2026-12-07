@@ -7349,7 +7349,8 @@ impl AiPane {
                 let shared = shared.clone();
                 built
                     .right_menu(move |menu, _, _| {
-                        let (restart, close) = (shared.clone(), shared.clone());
+                        let (restart, close, end) =
+                            (shared.clone(), shared.clone(), shared.clone());
                         menu.item(
                             PopupMenuItem::new("再起動")
                                 .icon(app_icon("rotate-ccw"))
@@ -7367,6 +7368,11 @@ impl AiPane {
                                     close.update(cx, |terms, cx| terms.close(id, cx))
                                 }),
                         )
+                        .item(
+                            PopupMenuItem::new("終了").icon(app_icon("power")).on_click(
+                                move |_, _, cx| end.update(cx, |terms, cx| terms.end(id, cx)),
+                            ),
+                        )
                     })
                     .into_any_element()
             } else {
@@ -7378,7 +7384,8 @@ impl AiPane {
                             .page(id)
                             .map(|p| p.url.clone())
                             .unwrap_or_default();
-                        let (translate, close) = (shared.clone(), shared.clone());
+                        let (translate, close, end) =
+                            (shared.clone(), shared.clone(), shared.clone());
                         menu.item(
                             PopupMenuItem::new(crate::browser::translate::label(&url))
                                 .icon(app_icon("languages"))
@@ -7397,6 +7404,11 @@ impl AiPane {
                                     close.update(cx, |terms, cx| terms.close(id, cx))
                                 }),
                         )
+                        .item(
+                            PopupMenuItem::new("終了").icon(app_icon("power")).on_click(
+                                move |_, _, cx| end.update(cx, |terms, cx| terms.end(id, cx)),
+                            ),
+                        )
                     })
                     .into_any_element()
             });
@@ -7407,6 +7419,15 @@ impl AiPane {
             .map(|p| (p.id.clone().into(), p.name.clone().into()))
             .collect();
         let chosen: Option<SharedString> = terms.default_profile().map(|p| p.id.clone().into());
+        let background: Vec<(u64, &'static str, SharedString)> = terms
+            .background()
+            .into_iter()
+            .filter_map(|id| match (terms.tab(id), terms.page(id)) {
+                (Some(tab), _) => Some((id, "terminal", tab.label())),
+                (None, Some(page)) => Some((id, "globe", page.label())),
+                (None, None) => None,
+            })
+            .collect();
         let new_tip: SharedString = match terms.default_profile() {
             Some(profile) => format!("新しいターミナル（{}）", profile.name).into(),
             None => "新しいターミナル".into(),
@@ -7505,6 +7526,28 @@ impl AiPane {
                     },
                 ),
             )
+            .when(!background.is_empty(), |d| {
+                d.child(
+                    icon_button("term-background", "layers", "バックグラウンド").pop_menu_at(
+                        Anchor::TopRight,
+                        move |mut menu, _, _| {
+                            for (id, icon, label) in &background {
+                                let id = *id;
+                                menu = menu.item(
+                                    PopupMenuItem::new(label.clone())
+                                        .icon(app_icon(icon))
+                                        .on_click(move |_, _, cx| {
+                                            term::shared(cx).update(cx, |terms, cx| {
+                                                terms.activate(Some(id), cx)
+                                            })
+                                        }),
+                                );
+                            }
+                            menu
+                        },
+                    ),
+                )
+            })
             .when(on_term, |d| {
                 d.child(icon_button("term-mcp", "plug", "MCP に登録").pop_menu_at(
                     Anchor::TopRight,

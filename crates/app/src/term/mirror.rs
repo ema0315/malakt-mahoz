@@ -33,6 +33,9 @@ pub enum Cmd {
     Close {
         id: u64,
     },
+    End {
+        id: u64,
+    },
     Open {
         profile: Option<String>,
         task: Option<TaskContext>,
@@ -225,6 +228,7 @@ macro_rules! plain_fields {
         $m!(
             active,
             ai_shown,
+            hidden,
             profiles,
             profile,
             ai_profile,
@@ -346,6 +350,7 @@ impl ipc::Shared for Terms {
             Cmd::SelectTab { n } => self.select_tab(n, cx),
             Cmd::CloseActive => self.close_active(cx),
             Cmd::Close { id } => self.close(id, cx),
+            Cmd::End { id } => self.end(id, cx),
             Cmd::Open { profile, task } => {
                 self.open(profile.as_deref(), task, cx);
             }

@@ -165,6 +165,7 @@ pub struct Terms {
     pub pages: Vec<crate::browser::Page>,
     pub active: Option<u64>,
     pub ai_shown: bool,
+    pub hidden: Vec<u64>,
     profiles: Option<Vec<Profile>>,
     pub profile: Option<String>,
     pub ai_profile: Option<String>,
@@ -273,6 +274,7 @@ impl Terms {
             pages: Vec::new(),
             active: None,
             ai_shown: false,
+            hidden: Vec::new(),
             profiles: None,
             profile,
             ai_profile,
@@ -472,6 +474,12 @@ impl Terms {
         let shown_here =
             |id: u64| self.tab(id).is_some() || self.page(id).is_some_and(|page| !page.popup);
         if id.is_none_or(shown_here) {
+            if let Some(id) = id.filter(|id| self.hidden.contains(id)) {
+                self.hidden.retain(|hidden| *hidden != id);
+                if self.page(id).is_some() {
+                    self.save_pages(cx);
+                }
+            }
             self.active = id;
             self.focus_wanted = id.is_some_and(|id| self.tab(id).is_some());
             let blank = id
@@ -495,9 +503,26 @@ impl Terms {
                     .filter(|page| !page.popup)
                     .map(|page| page.id),
             )
+            .filter(|id| !self.hidden.contains(id))
             .collect();
         ids.sort_unstable();
         ids
+    }
+
+    pub fn background(&self) -> Vec<u64> {
+        self.hidden
+            .iter()
+            .copied()
+            .filter(|id| self.tab(*id).is_some() || self.page(*id).is_some())
+            .collect()
+    }
+
+    fn runs(&self, id: u64) -> bool {
+        match (self.tab(id), self.page(id)) {
+            (Some(tab), _) => tab.exit.is_none(),
+            (None, Some(page)) => page.url != crate::browser::BLANK,
+            (None, None) => false,
+        }
     }
 
     fn strip(&self) -> Vec<Option<u64>> {
@@ -890,7 +915,7 @@ impl Terms {
                 self.tabs[at].title = title.filter(|t| !t.trim().is_empty()).map(Into::into);
             }
             Event::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-            Event::Exit(Some(0)) => self.close(id, cx),
+            Event::Exit(Some(0)) => self.end(id, cx),
             Event::Exit(code) => {
                 self.tabs[at].exit = Some(code);
                 self.retry_later(id, cx);
@@ -904,6 +929,7 @@ impl Terms {
         }
         self.tabs.clear();
         self.pages.clear();
+        self.hidden.clear();
         self.active = None;
         cx.notify();
     }
@@ -912,6 +938,29 @@ impl Terms {
         if self.ask_owner(cx, || mirror::Cmd::Close { id }) {
             return;
         }
+        if !self.runs(id) || self.page(id).is_some_and(|page| page.popup) {
+            self.end_here(id, cx);
+            return;
+        }
+        let order = self.order();
+        if !order.contains(&id) {
+            return;
+        }
+        self.hidden.push(id);
+        if self.page(id).is_some() {
+            self.save_pages(cx);
+        }
+        self.left_strip(id, &order, cx);
+    }
+
+    pub fn end(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || mirror::Cmd::End { id }) {
+            return;
+        }
+        self.end_here(id, cx);
+    }
+
+    fn end_here(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(page) = self.page(id).filter(|page| page.popup) {
             let window = page.popup_window;
             self.remove_page(id, cx);
@@ -925,14 +974,24 @@ impl Terms {
             return;
         }
         let order = self.order();
+        let was_hidden = self.hidden.contains(&id);
+        self.hidden.retain(|hidden| *hidden != id);
+        if let Some(found) = self.tabs.iter().position(|tab| tab.id == id) {
+            self.tabs.remove(found);
+        } else if !self.remove_page(id, cx) {
+            return;
+        }
+        if was_hidden {
+            cx.notify();
+            return;
+        }
+        self.left_strip(id, &order, cx);
+    }
+
+    fn left_strip(&mut self, id: u64, order: &[u64], cx: &mut Context<Self>) {
         let Some(at) = order.iter().position(|have| *have == id) else {
             return;
         };
-        if let Some(found) = self.tabs.iter().position(|tab| tab.id == id) {
-            self.tabs.remove(found);
-        } else {
-            self.remove_page(id, cx);
-        }
         if self.active == Some(id) {
             let next = order
                 .get(at + 1)

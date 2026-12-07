@@ -269,10 +269,7 @@ fn shells_are_chosen_and_tabs_switch_and_close(cx: &mut TestAppContext) {
         window.click(("term-tab", 2usize), cx)
     });
     click(cx, window, ("term-close", 2usize));
-    assert_eq!(
-        terms(cx, |t| t.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>()),
-        [1, 3]
-    );
+    assert_eq!(terms(cx, |t| t.order()), [1, 3]);
     assert_eq!(terms(cx, |t| t.active), Some(3));
     ui(cx, window, |window, cx| {
         assert!(window.try_find(("term-close", 1usize)).is_none());
@@ -765,7 +762,7 @@ fn the_shell_window_is_named_after_its_tab_and_tabs_close_on_middle_click(cx: &m
             cx,
         )
     });
-    wait(cx, "タブが閉じる", |t| t.tabs.is_empty());
+    wait(cx, "タブが閉じる", |t| t.order().is_empty());
     assert_eq!(terms(cx, |t| t.active), None);
     ui(cx, shell_window, |window, cx| {
         window.click_with_options(
@@ -884,10 +881,7 @@ fn terminal_tab_keys_work_like_a_terminal_app(cx: &mut TestAppContext) {
     press(cx, window, "ctrl-shift-tab");
     assert_eq!(terms(cx, |t| t.active), Some(1));
     press(cx, window, close_tab);
-    assert_eq!(
-        terms(cx, |t| t.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>()),
-        [2]
-    );
+    assert_eq!(terms(cx, |t| t.order()), [2]);
     assert_eq!(terms(cx, |t| t.active), Some(2));
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
@@ -987,7 +981,7 @@ fn a_finished_shell_restarts_in_the_same_tab(cx: &mut TestAppContext) {
     assert_eq!(terms(cx, |t| t.tabs.len()), 1);
 
     pick_from_menu(cx, window, ("term-tab", 1usize), "タブを閉じる");
-    wait(cx, "タブが閉じる", |t| t.tabs.is_empty());
+    wait(cx, "タブが閉じる", |t| t.order().is_empty());
 }
 
 #[gpui_kit::test]
@@ -1225,11 +1219,46 @@ fn a_shell_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
     click(cx, window, "term-new");
     assert_eq!(terms(cx, |t| t.tabs.len()), 2);
     click(cx, window, ("term-close", 2usize));
-    wait(cx, "タブが閉じる", |t| t.tabs.len() == 1);
+    wait(cx, "タブが閉じる", |t| t.order().len() == 1);
 }
 every_shell_place!(
     every_shell_place_opens_runs_restarts_and_closes,
     a_shell_works_here
+);
+
+fn a_closed_tab_comes_back_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let (window, mut on) = shell_place(cx, spot);
+    let cx = &mut on;
+    click(cx, window, "term-new");
+    click(cx, window, "term-new");
+    wait_text(cx, "$");
+    run(cx, window, "echo kept-$((1+1))");
+    wait_text(cx, "kept-2");
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("term-background").is_none());
+    });
+    click(cx, window, ("term-close", 2usize));
+    wait(cx, "吾輩は猫である", |t| {
+        t.order() == [1] && t.background() == [2] && t.active == Some(1)
+    });
+    assert_eq!(terms(cx, |t| t.tabs.len()), 2);
+    click(cx, window, "term-background");
+    press_keys(cx, window, &["down", "enter"]);
+    wait(cx, "名前はまだ無い", |t| {
+        t.order() == [1, 2] && t.background().is_empty() && t.active == Some(2)
+    });
+    wait_text(cx, "kept-2");
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("term-background").is_none());
+    });
+    pick_from_menu(cx, window, ("term-tab", 2usize), "終了");
+    wait(cx, "どこで生れたか", |t| {
+        t.tabs.len() == 1 && t.order() == [1] && t.background().is_empty()
+    });
+}
+every_shell_place!(
+    every_shell_place_keeps_a_closed_tab_in_the_background_and_brings_it_back,
+    a_closed_tab_comes_back_here
 );
 
 fn tab_look(
@@ -1696,7 +1725,7 @@ fn a_shell_in_another_process_window_works_like_the_main_one(
         window.click(("term-close", 2usize), cx)
     });
     wait_two(a, b, "タブが閉じる", |owner, mirror| {
-        owner.tabs.len() == 1 && mirror.tabs.len() == 1
+        owner.order() == [1] && mirror.order() == [1]
     });
 }
 
