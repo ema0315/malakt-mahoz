@@ -2643,32 +2643,6 @@ fn link_pressed(
         _ => (MouseButton::Left, window.mouse_position()),
     };
     cx.stop_propagation();
-    if malakt_core::artifact::id_of(url).is_some() {
-        if matches!(button, MouseButton::Left | MouseButton::Middle) {
-            open_for(url, task, window, cx);
-        }
-        return;
-    }
-    if let Some(id) = malakt_core::attachmentlink::id_of(url) {
-        if matches!(button, MouseButton::Left | MouseButton::Middle) {
-            let op = crate::MainOp::ViewAttachment(id.to_owned());
-            crate::open_in_place(op, window, cx);
-        }
-        return;
-    }
-    if let Some(id) = malakt_core::commentlink::id_of(url) {
-        if matches!(button, MouseButton::Left | MouseButton::Middle) {
-            let op = crate::MainOp::OpenComment(id.to_owned());
-            crate::open_in_place(op, window, cx);
-        }
-        return;
-    }
-    if !is_web(url) {
-        if matches!(button, MouseButton::Left | MouseButton::Middle) {
-            cx.open_url(url);
-        }
-        return;
-    }
     match button {
         MouseButton::Right => show_link_menu(
             url.to_string(),
@@ -2677,8 +2651,29 @@ fn link_pressed(
             window,
             cx,
         ),
-        MouseButton::Left | MouseButton::Middle => open_for(url, task, window, cx),
+        MouseButton::Left | MouseButton::Middle => open_link(url, task, window, cx),
         _ => {}
+    }
+}
+
+fn opens_in_a_tab(url: &str) -> bool {
+    is_web(url)
+        && malakt_core::artifact::id_of(url).is_none()
+        && malakt_core::attachmentlink::id_of(url).is_none()
+        && malakt_core::commentlink::id_of(url).is_none()
+}
+
+fn open_link(url: &str, task: Option<&str>, window: &mut Window, cx: &mut App) {
+    if let Some(id) = malakt_core::attachmentlink::id_of(url) {
+        let op = crate::MainOp::ViewAttachment(id.to_owned());
+        crate::open_in_place(op, window, cx);
+    } else if let Some(id) = malakt_core::commentlink::id_of(url) {
+        let op = crate::MainOp::OpenComment(id.to_owned());
+        crate::open_in_place(op, window, cx);
+    } else if malakt_core::artifact::id_of(url).is_some() || is_web(url) {
+        open_for(url, task, window, cx);
+    } else {
+        cx.open_url(url);
     }
 }
 
@@ -2697,31 +2692,34 @@ fn show_link_menu(
         let (tab, small) = (url.clone(), url.clone());
         let (task, tab_task) = (task.clone(), task.clone());
         let picked = picked.clone();
+        let tabs = opens_in_a_tab(&url);
         menu.item(
             PopupMenuItem::new("リンクを開く")
                 .icon(app_icon("link"))
-                .on_click(move |_, window, cx| open_for(&inside, task.as_deref(), window, cx)),
+                .on_click(move |_, window, cx| open_link(&inside, task.as_deref(), window, cx)),
         )
-        .item(
-            PopupMenuItem::new("リンクを新しいタブで開く")
-                .icon(app_icon("plus"))
-                .on_click(move |_, window, cx| {
-                    open_new_tab_for(&tab, tab_task.as_deref(), window, cx)
-                }),
-        )
-        .item(
-            PopupMenuItem::new("リンクを新しいウィンドウで開く")
-                .icon(app_icon("app-window"))
-                .on_click(move |_, window, cx| {
-                    let from = window.window_handle().window_id();
-                    crate::browser_popup::open(&small, Some(from), None, cx)
-                }),
-        )
-        .item(
-            PopupMenuItem::new("ブラウザで開く")
-                .icon(app_icon("external-link"))
-                .on_click(move |_, _, cx| cx.open_url(&outside)),
-        )
+        .when(tabs, |menu| {
+            menu.item(
+                PopupMenuItem::new("リンクを新しいタブで開く")
+                    .icon(app_icon("plus"))
+                    .on_click(move |_, window, cx| {
+                        open_new_tab_for(&tab, tab_task.as_deref(), window, cx)
+                    }),
+            )
+            .item(
+                PopupMenuItem::new("リンクを新しいウィンドウで開く")
+                    .icon(app_icon("app-window"))
+                    .on_click(move |_, window, cx| {
+                        let from = window.window_handle().window_id();
+                        crate::browser_popup::open(&small, Some(from), None, cx)
+                    }),
+            )
+            .item(
+                PopupMenuItem::new("ブラウザで開く")
+                    .icon(app_icon("external-link"))
+                    .on_click(move |_, _, cx| cx.open_url(&outside)),
+            )
+        })
         .item(
             PopupMenuItem::new("リンクをコピー")
                 .icon(app_icon("copy"))
