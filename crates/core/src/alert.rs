@@ -508,15 +508,7 @@ mod tests {
     #[test]
     fn changing_a_task_override_can_be_undone() {
         let mut s = Store::open_in_memory().unwrap();
-        let task = s
-            .create_task(
-                None,
-                &TaskDraft {
-                    title: "感じ".into(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        let task = s.create_task(None, &TaskDraft::titled("感じ")).unwrap();
         s.undo_mark().unwrap();
         s.set_task_alerts(&TaskAlerts {
             task_id: task.id.clone(),

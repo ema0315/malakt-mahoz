@@ -1,10 +1,9 @@
+mod common;
+
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{
-    px, size, AnyWindowHandle, AppContext, Bounds, Entity, Point, TestAppContext, WindowBounds,
-    WindowOptions,
-};
+use gpui_kit::{px, size, AnyWindowHandle, AppContext, Entity, TestAppContext};
 use malakt_core::{Status, Store, TaskDraft};
 use malakt_mahoz::{db, MainView, Nav};
 
@@ -65,24 +64,8 @@ fn fill(store: &mut Store) -> Vec<String> {
 }
 
 fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
-    cx.update(|cx| {
-        let scale = malakt_mahoz::UI_SCALE;
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: Point::default(),
-                size: size(px(1280. * scale), px(800. * scale)),
-            })),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| {
-                let mut view = MainView::new(window, cx);
-                view.motion = false;
-                view
-            })
-        })
-        .expect("ウィンドウを開く")
-    })
+    let scale = malakt_mahoz::UI_SCALE;
+    common::open(cx, size(px(1280. * scale), px(800. * scale)))
 }
 
 fn only() -> Option<String> {

@@ -11942,84 +11942,18 @@ impl MainView {
     }
 
     fn rules_opener(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
         let rules = self.db.read(cx).store.ai_rules(Some(id));
-        let shown: SharedString = match &rules {
-            Ok(rules) if rules.is_empty() => "なし".into(),
-            Ok(rules) => {
-                let on = rules.iter().filter(|r| r.enabled).count();
-                if on == rules.len() {
-                    format!("{} 件", rules.len()).into()
-                } else {
-                    format!("{} 件（使うのは {on} 件）", rules.len()).into()
-                }
-            }
-            Err(error) => format!("読めませんでした: {error}").into(),
-        };
-        row()
-            .id("ws-rules")
-            .h_8()
-            .px_3()
-            .gap_2()
-            .rounded(feel::md())
-            .border_1()
-            .border_color(theme.input)
-            .cursor_pointer()
-            .text_sm()
-            .lit(theme.muted, cx)
-            .child(
-                app_icon("scroll-text")
-                    .small()
-                    .text_color(theme.muted_foreground),
-            )
-            .child(div().flex_1().min_w_0().truncate().child(shown))
-            .child(
-                app_icon("chevron-right")
-                    .small()
-                    .text_color(theme.muted_foreground),
-            )
+        let shown = enabled_summary(&rules, |r| r.enabled, "使う");
+        opener_row("ws-rules", "scroll-text", shown, cx)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_rules_over_settings(cx)))
             .test_support()
             .into_any_element()
     }
 
     fn routines_opener(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
         let list = self.db.read(cx).store.routines(Some(id));
-        let shown: SharedString = match &list {
-            Ok(list) if list.is_empty() => "なし".into(),
-            Ok(list) => {
-                let on = list.iter().filter(|r| r.enabled).count();
-                if on == list.len() {
-                    format!("{} 件", list.len()).into()
-                } else {
-                    format!("{} 件（動かすのは {on} 件）", list.len()).into()
-                }
-            }
-            Err(error) => format!("読めませんでした: {error}").into(),
-        };
-        row()
-            .id("ws-routines")
-            .h_8()
-            .px_3()
-            .gap_2()
-            .rounded(feel::md())
-            .border_1()
-            .border_color(theme.input)
-            .cursor_pointer()
-            .text_sm()
-            .lit(theme.muted, cx)
-            .child(
-                app_icon("calendar-clock")
-                    .small()
-                    .text_color(theme.muted_foreground),
-            )
-            .child(div().flex_1().min_w_0().truncate().child(shown))
-            .child(
-                app_icon("chevron-right")
-                    .small()
-                    .text_color(theme.muted_foreground),
-            )
+        let shown = enabled_summary(&list, |r| r.enabled, "動かす");
+        opener_row("ws-routines", "calendar-clock", shown, cx)
             .on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| this.open_routines_over_settings(cx)),
             )
@@ -12028,42 +11962,9 @@ impl MainView {
     }
 
     fn schedules_opener(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
         let list = self.db.read(cx).store.schedules(Some(id));
-        let shown: SharedString = match &list {
-            Ok(list) if list.is_empty() => "なし".into(),
-            Ok(list) => {
-                let on = list.iter().filter(|s| s.enabled).count();
-                if on == list.len() {
-                    format!("{} 件", list.len()).into()
-                } else {
-                    format!("{} 件（動かすのは {on} 件）", list.len()).into()
-                }
-            }
-            Err(error) => format!("読めませんでした: {error}").into(),
-        };
-        row()
-            .id("ws-schedules")
-            .h_8()
-            .px_3()
-            .gap_2()
-            .rounded(feel::md())
-            .border_1()
-            .border_color(theme.input)
-            .cursor_pointer()
-            .text_sm()
-            .lit(theme.muted, cx)
-            .child(
-                app_icon("alarm-clock")
-                    .small()
-                    .text_color(theme.muted_foreground),
-            )
-            .child(div().flex_1().min_w_0().truncate().child(shown))
-            .child(
-                app_icon("chevron-right")
-                    .small()
-                    .text_color(theme.muted_foreground),
-            )
+        let shown = enabled_summary(&list, |s| s.enabled, "動かす");
+        opener_row("ws-schedules", "alarm-clock", shown, cx)
             .on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| this.open_schedules_over_settings(cx)),
             )
@@ -13229,6 +13130,52 @@ pub(crate) fn carried_chip(
             None => Empty.into_any_element(),
         },
     }
+}
+
+fn enabled_summary<T>(
+    list: &malakt_core::Result<Vec<T>>,
+    enabled: impl Fn(&T) -> bool,
+    verb: &str,
+) -> SharedString {
+    match list {
+        Ok(list) if list.is_empty() => "なし".into(),
+        Ok(list) => {
+            let on = list.iter().filter(|item| enabled(item)).count();
+            if on == list.len() {
+                format!("{} 件", list.len()).into()
+            } else {
+                format!("{} 件（{verb}のは {on} 件）", list.len()).into()
+            }
+        }
+        Err(error) => format!("読めませんでした: {error}").into(),
+    }
+}
+
+fn opener_row(
+    id: &'static str,
+    icon: &'static str,
+    shown: SharedString,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    row()
+        .id(id)
+        .h_8()
+        .px_3()
+        .gap_2()
+        .rounded(feel::md())
+        .border_1()
+        .border_color(theme.input)
+        .cursor_pointer()
+        .text_sm()
+        .lit(theme.muted, cx)
+        .child(app_icon(icon).small().text_color(theme.muted_foreground))
+        .child(div().flex_1().min_w_0().truncate().child(shown))
+        .child(
+            app_icon("chevron-right")
+                .small()
+                .text_color(theme.muted_foreground),
+        )
 }
 
 #[cfg(test)]

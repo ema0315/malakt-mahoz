@@ -238,10 +238,7 @@ mod tests {
     use crate::{Scope, Store, TaskDraft, TaskFilter};
 
     fn draft(title: &str) -> TaskDraft {
-        TaskDraft {
-            title: title.into(),
-            ..Default::default()
-        }
+        TaskDraft::titled(title)
     }
 
     fn titles(s: &Store) -> Vec<String> {

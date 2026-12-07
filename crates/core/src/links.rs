@@ -141,13 +141,7 @@ mod tests {
         let a = s.create_workspace(None, "族であったそ").unwrap();
         let b = s.create_workspace(None, "かも").unwrap();
         let task = s
-            .create_task(
-                Some(&a.id),
-                &TaskDraft {
-                    title: "ここで始め".into(),
-                    ..Default::default()
-                },
-            )
+            .create_task(Some(&a.id), &TaskDraft::titled("ここで始め"))
             .unwrap();
         (s, a, b, task)
     }
@@ -248,22 +242,10 @@ mod tests {
         let (mut s, a, b, task) = setup();
         let child = s.create_workspace(Some(&a.id), "会場").unwrap();
         let inside = s
-            .create_task(
-                Some(&child.id),
-                &TaskDraft {
-                    title: "えて".into(),
-                    ..Default::default()
-                },
-            )
+            .create_task(Some(&child.id), &TaskDraft::titled("えて"))
             .unwrap();
         let only_here = s
-            .create_task(
-                Some(&a.id),
-                &TaskDraft {
-                    title: "輩はこ".into(),
-                    ..Default::default()
-                },
-            )
+            .create_task(Some(&a.id), &TaskDraft::titled("輩はこ"))
             .unwrap();
         s.link_task(&task.id, &b.id).unwrap();
         s.link_task(&inside.id, &a.id).unwrap();

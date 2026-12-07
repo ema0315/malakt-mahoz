@@ -40,6 +40,71 @@ fn col() -> Div {
     div().flex().flex_col()
 }
 
+fn fold_mark(id: impl Into<ElementId>, open: bool, muted: Hsla) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex_none()
+        .child(
+            app_icon(if open {
+                "chevron-down"
+            } else {
+                "chevron-right"
+            })
+            .small()
+            .text_color(muted),
+        )
+        .test_support()
+}
+
+fn name_input(
+    state: &Entity<InputState>,
+    id: &'static str,
+    label: &'static str,
+    theme: &gpui_kit::component::Theme,
+) -> AnyElement {
+    div()
+        .flex_1()
+        .min_w_0()
+        .ml(px(-8.))
+        .mr_1()
+        .child(
+            Input::new(state)
+                .id(id)
+                .aria_label(label)
+                .text_sm()
+                .bg(theme.background)
+                .border_color(theme.ring)
+                .px_2(),
+        )
+        .into_any_element()
+}
+
+fn name_label(name: impl IntoElement, enabled: bool, muted: Hsla) -> AnyElement {
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .text_sm()
+        .when(!enabled, |d| d.text_color(muted))
+        .child(name)
+        .into_any_element()
+}
+
+fn delete_button(
+    id: impl Into<ElementId>,
+    open: bool,
+    group: SharedString,
+) -> crate::press::Unpressed {
+    button(id)
+        .icon(app_icon("trash"))
+        .tooltip("削除")
+        .ghost()
+        .xsmall()
+        .when(!open, |b| {
+            b.opacity(0.).group_hover(group, |s| s.opacity(1.))
+        })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AiGroup {
     Bots,

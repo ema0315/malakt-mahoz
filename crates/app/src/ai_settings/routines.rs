@@ -1,7 +1,7 @@
 use crate::press::button;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
-use gpui_kit::component::input::{Input, Textarea};
+use gpui_kit::component::input::Textarea;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
@@ -12,7 +12,7 @@ use malakt_core::routine::{Routine, RoutinePatch};
 use malakt_core::Store;
 
 use super::rules::workspace_tree;
-use super::{col, px, row, AiSettings, CONTROL_WIDTH};
+use super::{col, fold_mark, name_input, name_label, px, row, AiSettings, CONTROL_WIDTH};
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
 use crate::repeat_view::{repeat_menu, Pick};
@@ -352,30 +352,14 @@ impl AiSettings {
         let id = r.id.clone();
         let group = SharedString::from(format!("routine-{ix}"));
         let name = if open {
-            div()
-                .flex_1()
-                .min_w_0()
-                .ml(px(-8.))
-                .mr_1()
-                .child(
-                    Input::new(&self.routine_name)
-                        .id("routine-name")
-                        .aria_label("ルーティンの名前")
-                        .text_sm()
-                        .bg(theme.background)
-                        .border_color(theme.ring)
-                        .px_2(),
-                )
-                .into_any_element()
+            name_input(
+                &self.routine_name,
+                "routine-name",
+                "ルーティンの名前",
+                &theme,
+            )
         } else {
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_sm()
-                .when(!r.enabled, |d| d.text_color(theme.muted_foreground))
-                .child(r.name.clone())
-                .into_any_element()
+            name_label(r.name.clone(), r.enabled, theme.muted_foreground)
         };
         let bot_name: SharedString = bots
             .iter()
@@ -390,21 +374,11 @@ impl AiSettings {
             .gap_2()
             .py_1()
             .cursor_pointer()
-            .child(
-                div()
-                    .id(("routine-fold", ix))
-                    .flex_none()
-                    .child(
-                        app_icon(if open {
-                            "chevron-down"
-                        } else {
-                            "chevron-right"
-                        })
-                        .small()
-                        .text_color(theme.muted_foreground),
-                    )
-                    .test_support(),
-            )
+            .child(fold_mark(
+                ("routine-fold", ix),
+                open,
+                theme.muted_foreground,
+            ))
             .child(name)
             .when(!open, |d| {
                 d.child(

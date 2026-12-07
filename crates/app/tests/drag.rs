@@ -1,8 +1,10 @@
+mod common;
+use common::*;
+
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    point, px, size, AnyWindowHandle, AppContext, Bounds, ElementId, Entity, Modifiers,
-    MouseButton, Pixels, Point, Size, TestAppContext, VisualTestContext, WindowBounds,
-    WindowOptions,
+    point, px, AnyWindowHandle, AppContext, ElementId, Entity, Modifiers, MouseButton, Pixels,
+    Point, Size, TestAppContext, VisualTestContext,
 };
 use malakt_core::panes::Dir;
 use malakt_core::{Scope, Store, Task, TaskFilter};
@@ -34,34 +36,13 @@ fn start(cx: &mut TestAppContext) -> Seed {
     })
 }
 
-fn win(width: f32, height: f32) -> Size<Pixels> {
-    let scale = malakt_mahoz::UI_SCALE;
-    size(px(width * scale), px(height * scale))
-}
-
 fn open(
     cx: &mut TestAppContext,
     origin: Point<Pixels>,
     window_size: Size<Pixels>,
     nav: Nav,
 ) -> (AnyWindowHandle, Entity<MainView>) {
-    let (window, view) = cx.update(|cx| {
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin,
-                size: window_size,
-            })),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| {
-                let mut view = MainView::new(window, cx);
-                view.motion = false;
-                view
-            })
-        })
-        .expect("ウィンドウを開く")
-    });
+    let (window, view) = common::open_at(cx, origin, window_size);
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.reload(cx);
@@ -72,28 +53,8 @@ fn open(
     (window, view)
 }
 
-fn ui(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
-) {
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        f(window, cx);
-        window.render_frame(cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-}
-
 fn all_tasks(cx: &mut TestAppContext) -> Vec<Task> {
-    cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .tasks(Scope::All, &TaskFilter::default())
-            .unwrap()
-    })
+    store(cx, |s| s.tasks(Scope::All, &TaskFilter::default()).unwrap())
 }
 
 fn task(cx: &mut TestAppContext, title: &str) -> Task {
@@ -176,7 +137,7 @@ fn rows_are_dragged_while_the_detail_is_open(cx: &mut TestAppContext) {
     );
     let before = titles(cx, &view);
     assert_eq!(before.len(), 3);
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, window, ("title", 0usize));
     let opened = cx.update(|cx| view.read(cx).panel.clone());
     assert!(opened.is_some());
 
@@ -317,7 +278,7 @@ fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
         assert!(to_view.read(cx).task_drop.is_none());
     });
 
-    ui(cx, right, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, right, ("title", 0usize));
     let panel = center(cx, right, "detail-panel");
     let moving = titles(cx, &from_view)[0].clone();
     let from = center(cx, left, ("title", 0usize));
@@ -734,9 +695,9 @@ fn the_row_menu_copies_and_pastes(cx: &mut TestAppContext) {
             v.run_until_parked();
         }
         for _ in 0..=nth {
-            ui(cx, window, |window, cx| window.press("down", cx));
+            press(cx, window, "down");
         }
-        ui(cx, window, |window, cx| window.press("enter", cx));
+        press(cx, window, "enter");
     };
     let clipboard = |cx: &mut TestAppContext| {
         cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
@@ -1020,13 +981,6 @@ fn start_pair(a: &mut TestAppContext, b: &mut TestAppContext) -> (Seed, tempfile
     b.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
     pump(a, b);
     (seed, dir)
-}
-
-fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
-    for _ in 0..4 {
-        a.run_until_parked();
-        b.run_until_parked();
-    }
 }
 
 fn drag_across(

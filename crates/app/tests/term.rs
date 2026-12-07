@@ -1,29 +1,20 @@
 #![cfg(unix)]
 
+mod common;
+use common::*;
+
 use std::time::Duration;
 
 use gpui_kit::test::{ClickOptions, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     point, px, size, AnyWindowHandle, AppContext, Bounds, ClipboardItem, Entity, Modifiers,
-    MouseButton, Pixels, Point, ScrollDelta, Size, TestAppContext, VisualTestContext, WindowBounds,
-    WindowControlArea, WindowOptions,
+    MouseButton, Pixels, Point, ScrollDelta, TestAppContext, VisualTestContext, WindowControlArea,
 };
 use malakt_core::{Store, TaskDraft};
 use malakt_mahoz::ai::{self, ShellPlace};
 use malakt_mahoz::term::{self, Terms};
 use malakt_mahoz::{db, MainView};
-use malakt_term::profile::Kind;
 use malakt_term::{Profile, Snapshot};
-
-fn profile(id: &str, program: &str) -> Profile {
-    Profile {
-        id: id.into(),
-        name: id.into(),
-        kind: Kind::Shell,
-        program: program.into(),
-        args: Vec::new(),
-    }
-}
 
 fn start(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
     cx.executor().allow_parking();
@@ -38,23 +29,7 @@ fn start(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
             )
         });
     });
-    let opened = cx.update(|cx| {
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: Point::default(),
-                size: wide(),
-            })),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| {
-                let mut view = MainView::new(window, cx);
-                view.motion = false;
-                view
-            })
-        })
-        .expect("ウィンドウを開く")
-    });
+    let opened = common::open(cx, wide());
     cx.run_until_parked();
     opened
 }
@@ -70,24 +45,6 @@ fn show_tab(window: &mut gpui_kit::Window, id: (&'static str, usize), cx: &mut g
         return;
     };
     window.scroll("term-tabs", ScrollDelta::Pixels(point(delta, px(0.))), cx);
-}
-
-fn wide() -> Size<Pixels> {
-    size(px(2000.), px(1125.))
-}
-
-fn ui(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
-) {
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        f(window, cx);
-        window.render_frame(cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
 }
 
 fn terms<R>(cx: &mut TestAppContext, f: impl FnOnce(&Terms) -> R) -> R {
@@ -142,27 +99,20 @@ fn wait_text(cx: &mut TestAppContext, text: &str) {
 }
 
 fn open_shell(cx: &mut TestAppContext, window: AnyWindowHandle) {
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
-    ui(cx, window, |window, cx| window.click("ai-menu", cx));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "ai-toggle");
+    click(cx, window, "ai-menu");
+    press_keys(cx, window, &["down", "down", "enter"]);
 }
 
 fn open_terminal(cx: &mut TestAppContext, window: AnyWindowHandle) {
     open_shell(cx, window);
-    ui(cx, window, |window, cx| window.click("term-new", cx));
+    click(cx, window, "term-new");
     wait_text(cx, "$");
     ui(cx, window, |_, _| {});
 }
 
 fn run(cx: &mut TestAppContext, window: AnyWindowHandle, line: &str) {
-    ui(cx, window, |window, cx| {
-        window.input(line, cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, line, "enter");
 }
 
 #[gpui_kit::test]
@@ -173,7 +123,7 @@ fn a_terminal_opens_and_runs_what_is_typed(cx: &mut TestAppContext) {
         assert!(window.find("ai-shell-prompt").visible(), "開くと AI のタブ");
         assert!(window.try_find("term-screen").is_none());
     });
-    ui(cx, window, |window, cx| window.click("term-new", cx));
+    click(cx, window, "term-new");
     assert_eq!(terms(cx, |t| t.tabs.len()), 1);
     assert_eq!(terms(cx, |t| t.tabs[0].label().to_string()), "sh");
     ui(cx, window, |window, _| {
@@ -191,35 +141,27 @@ fn keys_go_to_the_program_not_to_the_app(cx: &mut TestAppContext) {
     let (window, view) = start(cx);
     open_terminal(cx, window);
     run(cx, window, "sleep 60 && echo not-reached");
-    ui(cx, window, |window, cx| window.press("ctrl-c", cx));
+    press(cx, window, "ctrl-c");
     run(cx, window, "echo after-$((1+1))");
     wait_text(cx, "after-2");
     assert!(!has_line(cx, "not-reached"));
     run(cx, window, "echo first; cat -v");
     wait_text(cx, "cat -v\nfirst");
-    ui(cx, window, |window, cx| {
-        window.press("escape", cx);
-        window.press("up", cx);
-        window.press("ctrl-j", cx);
-    });
+    press_keys(cx, window, &["escape", "up", "ctrl-j"]);
     cx.update(|cx| assert!(view.read(cx).ai_open, "Ctrl+J と浮いた時ばかりは何"));
-    ui(cx, window, |window, _| {
-        assert!(window.find("term-screen").visible());
-    });
+    assert!(visible(cx, window, "term-screen"));
     wait(cx, "cat が ^[^[[A を出す", |t| {
         t.active_tab().is_some_and(|tab| {
             let text = tab.terminal.snapshot().text();
             text.matches("^[^[[A").count() >= 2
         })
     });
-    ui(cx, window, |window, cx| window.press("ctrl-d", cx));
+    press(cx, window, "ctrl-d");
     run(cx, window, "echo ok-$((5+5))");
     wait_text(cx, "ok-10");
-    ui(cx, window, |window, cx| window.press("ctrl-d", cx));
+    press(cx, window, "ctrl-d");
     wait(cx, "タブが閉じる", |t| t.tabs.is_empty());
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-shell-prompt").visible());
-    });
+    assert!(visible(cx, window, "ai-shell-prompt"));
 }
 
 #[gpui_kit::test]
@@ -240,7 +182,7 @@ fn a_full_screen_program_takes_the_screen_and_gives_it_back(cx: &mut TestAppCont
     assert_eq!(shown.line(0), "TUI");
     assert_eq!(shown.cells[0].fg, 0xff8000, "TrueColor の色");
     assert!(!shown.text().contains("before"));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    press(cx, window, "enter");
     wait(cx, "元の画面", |t| {
         t.active_tab().is_some_and(|tab| !tab.terminal.alt_screen())
     });
@@ -290,12 +232,8 @@ fn shells_are_chosen_and_tabs_switch_and_close(cx: &mut TestAppContext) {
     open_terminal(cx, window);
     run(cx, window, "echo one");
     wait_text(cx, "one\n");
-    ui(cx, window, |window, cx| window.click("term-shells", cx));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "term-shells");
+    press_keys(cx, window, &["down", "down", "enter"]);
     assert_eq!(terms(cx, |t| t.tabs.len()), 2);
     assert_eq!(terms(cx, |t| t.tabs[1].shell.to_string()), "other");
     assert_eq!(terms(cx, |t| t.active), Some(2));
@@ -308,7 +246,7 @@ fn shells_are_chosen_and_tabs_switch_and_close(cx: &mut TestAppContext) {
             .as_deref(),
         Some("other")
     );
-    ui(cx, window, |window, cx| window.click("term-new", cx));
+    click(cx, window, "term-new");
     assert_eq!(terms(cx, |t| t.tabs[2].shell.to_string()), "other");
     ui(cx, window, |window, cx| {
         window.scroll(
@@ -320,7 +258,7 @@ fn shells_are_chosen_and_tabs_switch_and_close(cx: &mut TestAppContext) {
     });
     assert_eq!(terms(cx, |t| t.active), Some(1));
     assert!(screen(cx).text().contains("one\n"));
-    ui(cx, window, |window, cx| window.click("term-tab-ai", cx));
+    click(cx, window, "term-tab-ai");
     assert_eq!(terms(cx, |t| t.active), None);
     ui(cx, window, |window, _| {
         assert!(window.find("ai-shell-prompt").visible());
@@ -330,9 +268,7 @@ fn shells_are_chosen_and_tabs_switch_and_close(cx: &mut TestAppContext) {
         show_tab(window, ("term-tab", 2usize), cx);
         window.click(("term-tab", 2usize), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("term-close", 2usize), cx)
-    });
+    click(cx, window, ("term-close", 2usize));
     assert_eq!(
         terms(cx, |t| t.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>()),
         [1, 3]
@@ -358,9 +294,7 @@ fn a_failed_shell_stays_and_a_finished_one_closes(cx: &mut TestAppContext) {
     wait(cx, "無いどこで生れた", |t| {
         t.tabs[0].exit == Some(Some(3))
     });
-    ui(cx, window, |window, _| {
-        assert!(window.find("term-exit").visible());
-    });
+    assert!(visible(cx, window, "term-exit"));
     for _ in 0..500 {
         if has_line(cx, "last-words") {
             break;
@@ -369,10 +303,8 @@ fn a_failed_shell_stays_and_a_finished_one_closes(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(has_line(cx, "last-words"), "{:?}", screen(cx).text());
-    ui(cx, window, |window, cx| {
-        window.click(("term-close", 1usize), cx)
-    });
-    ui(cx, window, |window, cx| window.click("term-new", cx));
+    click(cx, window, ("term-close", 1usize));
+    click(cx, window, "term-new");
     wait_text(cx, "$");
     run(cx, window, "exit");
     wait(cx, "タブが閉じる", |t| t.tabs.is_empty());
@@ -384,13 +316,11 @@ fn terminals_open_without_a_limit(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
     open_shell(cx, window);
     for _ in 0..MANY {
-        ui(cx, window, |window, cx| window.click("term-new", cx));
+        click(cx, window, "term-new");
     }
     assert_eq!(terms(cx, |t| t.tabs.len()), MANY);
     assert!(terms(cx, |t| t.error.clone()).is_none());
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("term-error").is_none());
-    });
+    assert!(!found(cx, window, "term-error"));
 }
 
 #[gpui_kit::test]
@@ -402,7 +332,7 @@ fn a_shell_that_cannot_start_is_reported(cx: &mut TestAppContext) {
         })
     });
     open_shell(cx, window);
-    ui(cx, window, |window, cx| window.click("term-new", cx));
+    click(cx, window, "term-new");
     wait(cx, "は記憶して", |t| {
         t.error.is_some() || t.tabs.first().is_some_and(|tab| tab.exit.is_some())
     });
@@ -421,10 +351,7 @@ fn a_task_opens_a_terminal_with_its_folder_and_context(cx: &mut TestAppContext) 
     let (workspace, task) = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let workspace = db.store.create_workspace(None, "仕事").unwrap();
-            let draft = TaskDraft {
-                title: "いじめじめ".into(),
-                ..Default::default()
-            };
+            let draft = TaskDraft::titled("いじめじめ");
             let task = db.store.create_task(Some(&workspace.id), &draft).unwrap();
             cx.notify();
             (workspace.id, task.id)
@@ -471,16 +398,14 @@ fn a_task_opens_a_terminal_with_its_folder_and_context(cx: &mut TestAppContext) 
     ui(cx, window, |window, cx| {
         view.update(cx, |view, cx| view.open_panel(&task, window, cx));
     });
-    ui(cx, window, |window, cx| window.click("task-terminal", cx));
+    click(cx, window, "task-terminal");
     cx.update(|cx| {
         assert!(view.read(cx).ai_open);
         assert_eq!(ai::shared(cx).read(cx).shell_place, ShellPlace::Docked);
     });
     assert_eq!(terms(cx, |t| t.tabs[0].label().to_string()), "いじめじめ");
     wait_text(cx, "$");
-    ui(cx, window, |window, _| {
-        assert!(window.find("term-screen").visible());
-    });
+    assert!(visible(cx, window, "term-screen"));
     run(
         cx,
         window,
@@ -523,10 +448,8 @@ fn the_terminal_follows_the_size_of_its_place(cx: &mut TestAppContext) {
     assert!(after.cols > before.cols || after.rows > before.rows);
     run(cx, window, "stty size");
     wait_text(cx, &format!("{} {}", after.rows, after.cols));
-    ui(cx, window, |window, cx| window.click("ai-shell-wide", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-chat").visible());
-    });
+    click(cx, window, "ai-shell-wide");
+    assert!(visible(cx, window, "ai-chat"));
     let back = screen(cx);
     assert_eq!((back.cols, back.rows), (before.cols, before.rows));
 }
@@ -559,14 +482,11 @@ fn text_is_selected_copied_pasted_and_scrolled(cx: &mut TestAppContext) {
         terms(cx, |t| t.active_tab().unwrap().terminal.selected_text()).as_deref(),
         Some("copy-me-please")
     );
-    ui(cx, window, |window, cx| window.press(COPY, cx));
+    press(cx, window, COPY);
     let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(copied.as_deref(), Some("copy-me-please"));
     cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("echo pasted-$((2*3))".into())));
-    ui(cx, window, |window, cx| {
-        window.press(PASTE, cx);
-        window.press("enter", cx);
-    });
+    press_keys(cx, window, &[PASTE, "enter"]);
     wait_text(cx, "pasted-6");
 
     run(
@@ -582,7 +502,7 @@ fn text_is_selected_copied_pasted_and_scrolled(cx: &mut TestAppContext) {
     let scrolled = screen(cx);
     assert_eq!(scrolled.offset, 5);
     assert!(!scrolled.text().contains("row199"));
-    ui(cx, window, |window, cx| window.input("x", cx));
+    input(cx, window, "x");
     assert_eq!(screen(cx).offset, 0);
 }
 
@@ -649,7 +569,7 @@ fn a_new_shell_starts_at_the_size_of_its_place(cx: &mut TestAppContext) {
         (80, 24),
         "なかったただ彼の掌に載せら、標準の 80x24 吾輩はここで始めて"
     );
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    click(cx, window, "ai-toggle");
     cx.update(|cx| {
         term::shared(cx).update(cx, |terms, cx| {
             terms.open(Some("size"), None, cx);
@@ -668,7 +588,7 @@ fn dropped_files_are_typed_as_paths(cx: &mut TestAppContext) {
     std::fs::write(&image, "PNG-OK\n").unwrap();
     std::fs::write(&note, "TXT-OK\n").unwrap();
 
-    ui(cx, window, |window, cx| window.input("cat ", cx));
+    input(cx, window, "cat ");
     let pane = cx.update(|cx| {
         let pane = view.read(cx).ai_pane.clone().expect("間というものを見たし");
         pane.read(cx).term_pane()
@@ -679,7 +599,7 @@ fn dropped_files_are_typed_as_paths(cx: &mut TestAppContext) {
         });
     });
     wait_text(cx, "my photo.png' ");
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    press(cx, window, "enter");
     wait_text(cx, "PNG-OK\nTXT-OK\n");
 }
 
@@ -687,18 +607,13 @@ fn dropped_files_are_typed_as_paths(cx: &mut TestAppContext) {
 fn the_mcp_button_types_the_command_and_registers_cursor(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
     open_shell(cx, window);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("term-mcp").is_none());
-    });
-    ui(cx, window, |window, cx| window.click("term-new", cx));
+    assert!(!found(cx, window, "term-mcp"));
+    click(cx, window, "term-new");
     wait_text(cx, "$");
     ui(cx, window, |_, _| {});
 
-    ui(cx, window, |window, cx| window.click("term-mcp", cx));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "term-mcp");
+    press_keys(cx, window, &["down", "enter"]);
     wait(cx, "いる吾輩はここ", |t| {
         t.active_tab().is_some_and(|tab| {
             tab.terminal
@@ -708,7 +623,7 @@ fn the_mcp_button_types_the_command_and_registers_cursor(cx: &mut TestAppContext
                 .contains("$ claude mcp add --scope user malakt-mahoz -- \"$MALAKT_MAHOZ_BIN\" mcp")
         })
     });
-    ui(cx, window, |window, cx| window.press("ctrl-u", cx));
+    press(cx, window, "ctrl-u");
 
     let home = tempfile::tempdir().unwrap();
     cx.update(|cx| {
@@ -717,13 +632,8 @@ fn the_mcp_button_types_the_command_and_registers_cursor(cx: &mut TestAppContext
         })
     });
     let pick_cursor = |cx: &mut TestAppContext| {
-        ui(cx, window, |window, cx| window.click("term-mcp", cx));
-        ui(cx, window, |window, cx| {
-            window.press("down", cx);
-            window.press("down", cx);
-            window.press("down", cx);
-            window.press("enter", cx);
-        });
+        click(cx, window, "term-mcp");
+        press_keys(cx, window, &["down", "down", "down", "enter"]);
     };
     pick_cursor(cx);
     wait(cx, "Cursor した感じがあ", |t| t.error.is_some());
@@ -742,9 +652,7 @@ fn the_mcp_button_types_the_command_and_registers_cursor(cx: &mut TestAppContext
     let saved = std::fs::read_to_string(home.path().join(".cursor/mcp.json")).unwrap();
     let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved["mcpServers"]["malakt-mahoz"]["args"][0], "mcp");
-    ui(cx, window, |window, cx| {
-        window.click("term-error-close", cx)
-    });
+    click(cx, window, "term-error-close");
     assert!(terms(cx, |t| t.notice.is_none() && t.error.is_none()));
 
     pick_cursor(cx);
@@ -806,7 +714,7 @@ fn the_terminal_keeps_running_in_its_own_window(cx: &mut TestAppContext) {
     open_terminal(cx, window);
     run(cx, window, "echo docked");
     wait_text(cx, "docked\n");
-    ui(cx, window, |window, cx| window.click("ai-shell-detach", cx));
+    click(cx, window, "ai-shell-detach");
     let shell_window = match cx.update(|cx| ai::shared(cx).read(cx).shell_place) {
         ShellPlace::Window(handle) => cx
             .update(|cx| malakt_mahoz::ipc::local_window(handle, cx))
@@ -820,18 +728,12 @@ fn the_terminal_keeps_running_in_its_own_window(cx: &mut TestAppContext) {
     assert!(screen(cx).text().contains("docked\n"));
     run(cx, shell_window, "echo window-$((3+4))");
     wait_text(cx, "window-7");
-    ui(cx, shell_window, |window, cx| window.click("term-new", cx));
+    click(cx, shell_window, "term-new");
     assert_eq!(terms(cx, |t| t.tabs.len()), 2);
-    ui(cx, shell_window, |window, cx| {
-        window.click(("term-close", 2usize), cx)
-    });
+    click(cx, shell_window, ("term-close", 2usize));
     assert_eq!(terms(cx, |t| t.active), Some(1));
-    ui(cx, shell_window, |window, cx| {
-        window.click("ai-shell-attach", cx)
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.find("term-screen").visible());
-    });
+    click(cx, shell_window, "ai-shell-attach");
+    assert!(visible(cx, window, "term-screen"));
     assert!(screen(cx).text().contains("window-7"));
 }
 
@@ -839,7 +741,7 @@ fn the_terminal_keeps_running_in_its_own_window(cx: &mut TestAppContext) {
 fn the_shell_window_is_named_after_its_tab_and_tabs_close_on_middle_click(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);
     open_terminal(cx, window);
-    ui(cx, window, |window, cx| window.click("ai-shell-detach", cx));
+    click(cx, window, "ai-shell-detach");
     let shell_window = match cx.update(|cx| ai::shared(cx).read(cx).shell_place) {
         ShellPlace::Window(handle) => cx
             .update(|cx| malakt_mahoz::ipc::local_window(handle, cx))
@@ -852,9 +754,7 @@ fn the_shell_window_is_named_after_its_tab_and_tabs_close_on_middle_click(cx: &m
     };
     ui(cx, shell_window, |_, _| {});
     assert_eq!(title(cx).as_deref(), Some("sh - Malakt Mahoz"));
-    ui(cx, shell_window, |window, cx| {
-        window.click("term-tab-ai", cx)
-    });
+    click(cx, shell_window, "term-tab-ai");
     let ai_label = cx.update(|cx| term::shared(cx).read(cx).ai_label(cx).to_string());
     assert!(ai_label.ends_with("（ターミナル）"), "{ai_label}");
     assert_eq!(title(cx), Some(format!("{ai_label} - Malakt Mahoz")));
@@ -925,7 +825,7 @@ fn the_terminal_keeps_the_keys_while_the_screen_changes(cx: &mut TestAppContext)
         })
     });
     focused(cx, "error bar gone");
-    ui(cx, window, |window, cx| window.click("term-new", cx));
+    click(cx, window, "term-new");
     focused(cx, "second tab");
     run(cx, window, "exit");
     wait(cx, "閉じる", |t| t.tabs.len() == 1);
@@ -934,31 +834,22 @@ fn the_terminal_keeps_the_keys_while_the_screen_changes(cx: &mut TestAppContext)
         db::shared(cx).update(cx, |db, cx| {
             let ws = db.store.create_workspace(None, "w").unwrap();
             db.store
-                .create_task(
-                    Some(&ws.id),
-                    &TaskDraft {
-                        title: "t".into(),
-                        ..Default::default()
-                    },
-                )
+                .create_task(Some(&ws.id), &TaskDraft::titled("t"))
                 .unwrap();
             cx.notify();
         })
     });
     focused(cx, "db change");
-    ui(cx, window, |window, cx| window.click("term-shells", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    click(cx, window, "term-shells");
+    press(cx, window, "escape");
     focused(cx, "menu dismissed");
-    ui(cx, window, |window, cx| window.click("term-mcp", cx));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "term-mcp");
+    press_keys(cx, window, &["down", "enter"]);
     focused(cx, "mcp typed");
-    ui(cx, window, |window, cx| window.press("ctrl-u", cx));
-    ui(cx, window, |window, cx| window.click("ai-shell-wide", cx));
+    press(cx, window, "ctrl-u");
+    click(cx, window, "ai-shell-wide");
     focused(cx, "wide");
-    ui(cx, window, |window, cx| window.click("ai-shell-wide", cx));
+    click(cx, window, "ai-shell-wide");
     focused(cx, "narrow");
     cx.update_window(window, |_, window, _| {
         window.resize(size(px(700.), px(600.)))
@@ -980,19 +871,19 @@ fn terminal_tab_keys_work_like_a_terminal_app(cx: &mut TestAppContext) {
     let (new_tab, close_tab) = ("cmd-t", "cmd-w");
     #[cfg(not(target_os = "macos"))]
     let (new_tab, close_tab) = ("ctrl-shift-t", "ctrl-shift-w");
-    ui(cx, window, |window, cx| window.press(new_tab, cx));
+    press(cx, window, new_tab);
     assert_eq!(terms(cx, |t| t.tabs.len()), 2);
     assert_eq!(terms(cx, |t| t.active), Some(2));
     wait_text(cx, "$");
     run(cx, window, "echo two");
     wait_text(cx, "two\n");
-    ui(cx, window, |window, cx| window.press("ctrl-tab", cx));
+    press(cx, window, "ctrl-tab");
     assert_eq!(terms(cx, |t| t.active), None);
-    ui(cx, window, |window, cx| window.press("ctrl-shift-tab", cx));
+    press(cx, window, "ctrl-shift-tab");
     assert_eq!(terms(cx, |t| t.active), Some(2));
-    ui(cx, window, |window, cx| window.press("ctrl-shift-tab", cx));
+    press(cx, window, "ctrl-shift-tab");
     assert_eq!(terms(cx, |t| t.active), Some(1));
-    ui(cx, window, |window, cx| window.press(close_tab, cx));
+    press(cx, window, close_tab);
     assert_eq!(
         terms(cx, |t| t.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>()),
         [2]
@@ -1004,7 +895,7 @@ fn terminal_tab_keys_work_like_a_terminal_app(cx: &mut TestAppContext) {
     let fullscreen = "ctrl-cmd-f";
     #[cfg(not(target_os = "macos"))]
     let fullscreen = "f11";
-    ui(cx, window, |window, cx| window.press(fullscreen, cx));
+    press(cx, window, fullscreen);
     assert!(cx
         .update_window(window, |_, window, _| window.is_fullscreen())
         .unwrap());
@@ -1055,13 +946,11 @@ fn a_finished_shell_restarts_in_the_same_tab(cx: &mut TestAppContext) {
         assert!(window.find("term-restart").visible());
         window.input("す", cx);
     });
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    press(cx, window, "enter");
     wait(cx, "人間中で一", |t| t.tabs[0].exit.is_none());
     wait_text(cx, "$");
     assert_eq!(terms(cx, |t| (t.tabs.len(), t.tabs[0].id)), (1, 1));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("term-exit").is_none());
-    });
+    assert!(!found(cx, window, "term-exit"));
     run(cx, window, "echo dir=$(pwd)");
     wait(cx, "て食うという話であるし", |t| {
         t.active_tab().is_some_and(|tab| {
@@ -1080,7 +969,7 @@ fn a_finished_shell_restarts_in_the_same_tab(cx: &mut TestAppContext) {
     wait(cx, "無いどこで生れた", |t| {
         t.tabs[0].exit == Some(Some(4))
     });
-    ui(cx, window, |window, cx| window.click("term-restart", cx));
+    click(cx, window, "term-restart");
     wait(cx, "間中で一番獰悪な種", |t| {
         t.tabs[0].exit.is_none()
     });
@@ -1118,7 +1007,7 @@ fn a_shell_that_fails_to_start_is_started_again(cx: &mut TestAppContext) {
     };
     cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.set_profiles(vec![flaky], cx)));
     open_shell(cx, window);
-    ui(cx, window, |window, cx| window.click("term-new", cx));
+    click(cx, window, "term-new");
     let runs = || {
         std::fs::read_to_string(&log)
             .unwrap_or_default()
@@ -1154,7 +1043,7 @@ fn a_shell_that_fails_to_start_is_started_again(cx: &mut TestAppContext) {
     assert_eq!(runs(), term::RETRIES + 1);
 
     std::fs::write(&ok, "").unwrap();
-    ui(cx, window, |window, cx| window.click("term-restart", cx));
+    click(cx, window, "term-restart");
     wait_text(cx, "$");
     assert!(terms(cx, |t| t.tabs[0].exit.is_none()));
     run(cx, window, "echo up-$((1+1))");
@@ -1175,11 +1064,9 @@ fn a_closed_tab_is_not_started_again(cx: &mut TestAppContext) {
     };
     cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.set_profiles(vec![failing], cx)));
     open_shell(cx, window);
-    ui(cx, window, |window, cx| window.click("term-new", cx));
+    click(cx, window, "term-new");
     wait(cx, "れたかとん", |t| t.tabs[0].exit == Some(Some(9)));
-    ui(cx, window, |window, cx| {
-        window.click(("term-close", 1usize), cx)
-    });
+    click(cx, window, ("term-close", 1usize));
     assert!(terms(cx, |t| t.tabs.is_empty()));
     cx.executor().advance_clock(term::RETRY_WAIT * 2);
     cx.run_until_parked();
@@ -1215,7 +1102,7 @@ fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> (AnyWindowHandle, Te
         }
         ShellSpot::Window => {
             open_shell(cx, window);
-            ui(cx, window, |window, cx| window.click("ai-shell-detach", cx));
+            click(cx, window, "ai-shell-detach");
             match cx.update(|cx| ai::shared(cx).read(cx).shell_place) {
                 ShellPlace::Window(handle) => cx
                     .update(|cx| malakt_mahoz::ipc::local_window(handle, cx))
@@ -1267,24 +1154,6 @@ macro_rules! every_shell_place {
     };
 }
 
-fn round_corners_show_what_is_around(cx: &mut TestAppContext, window: AnyWindowHandle, at: &str) {
-    for scale in [1., 1.25, 1.5, 1.75, 2.] {
-        cx.simulate_window_scale(window, scale);
-        cx.run_until_parked();
-        ui(cx, window, |_, _| {});
-        let leaks = cx
-            .update_window(window, |_, window, _| window.corner_leaks())
-            .unwrap();
-        assert!(leaks.is_empty(), "{at} {scale} {leaks:?}");
-        cx.simulate_window_frame(window);
-        cx.run_until_parked();
-        let leaks = cx
-            .update_window(window, |_, window, _| window.corner_leaks())
-            .unwrap();
-        assert!(leaks.is_empty(), "{at} {scale} {leaks:?}");
-    }
-}
-
 fn a_shell_stays_inside_the_round_corners_here(cx: &mut TestAppContext, spot: ShellSpot) {
     use malakt_mahoz::theme::{self, Choice};
     cx.executor().allow_parking();
@@ -1294,7 +1163,7 @@ fn a_shell_stays_inside_the_round_corners_here(cx: &mut TestAppContext, spot: Sh
         (window, on)
     };
     let cx = &mut on;
-    ui(cx, window, |window, cx| window.click("term-new", cx));
+    click(cx, window, "term-new");
     wait_text(cx, "$");
     for choice in [Choice::Light, Choice::Dark] {
         ui(cx, window, |window, cx| {
@@ -1320,7 +1189,7 @@ fn a_window_with_only_a_terminal_keeps_it_inside_the_round_corners(cx: &mut Test
         })
     })
     .unwrap();
-    ui(cx, window, |window, cx| window.click("term-new", cx));
+    click(cx, window, "term-new");
     wait_text(cx, "$");
     for choice in [Choice::Light, Choice::Dark] {
         ui(cx, window, |window, cx| {
@@ -1328,14 +1197,14 @@ fn a_window_with_only_a_terminal_keeps_it_inside_the_round_corners(cx: &mut Test
         });
         round_corners_show_what_is_around(cx, window, &format!("{choice:?}"));
     }
-    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    click(cx, window, "browser-new");
     round_corners_show_what_is_around(cx, window, "browser");
 }
 
 fn a_shell_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let (window, mut on) = shell_place(cx, spot);
     let cx = &mut on;
-    ui(cx, window, |window, cx| window.click("term-new", cx));
+    click(cx, window, "term-new");
     assert_eq!(terms(cx, |t| t.tabs.len()), 1);
     wait_text(cx, "$");
     ui(cx, window, |window, cx| {
@@ -1349,15 +1218,13 @@ fn a_shell_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
     wait(cx, "無いどこで生れた", |t| {
         t.tabs[0].exit == Some(Some(3))
     });
-    ui(cx, window, |window, cx| window.click("term-restart", cx));
+    click(cx, window, "term-restart");
     wait(cx, "人間中で一", |t| t.tabs[0].exit.is_none());
     assert_eq!(terms(cx, |t| t.tabs.len()), 1);
 
-    ui(cx, window, |window, cx| window.click("term-new", cx));
+    click(cx, window, "term-new");
     assert_eq!(terms(cx, |t| t.tabs.len()), 2);
-    ui(cx, window, |window, cx| {
-        window.click(("term-close", 2usize), cx)
-    });
+    click(cx, window, ("term-close", 2usize));
     wait(cx, "タブが閉じる", |t| t.tabs.len() == 1);
 }
 every_shell_place!(
@@ -1474,7 +1341,7 @@ every_shell_place!(
 fn the_tab_strip_grips_the_window(cx: &mut TestAppContext, spot: ShellSpot) {
     let (window, mut on) = shell_place(cx, spot);
     let cx = &mut on;
-    ui(cx, window, |window, cx| window.click("term-new", cx));
+    click(cx, window, "term-new");
     let mut empty = None;
     ui(cx, window, |window, _| {
         let area = window.find("term-tab-area").bounds();
@@ -1619,13 +1486,6 @@ fn start_child(a: &mut TestAppContext, b: &mut TestAppContext) -> AnyWindowHandl
     let (window, _) = start(b);
     pump(a, b);
     window
-}
-
-fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
-    for _ in 0..4 {
-        a.run_until_parked();
-        b.run_until_parked();
-    }
 }
 
 fn ui_in(
@@ -1893,7 +1753,7 @@ fn each_terminal_tab_keeps_its_own_shell_and_output(cx: &mut TestAppContext) {
     open_terminal(cx, window);
     run(cx, window, "echo q7xk2mvp-$((1+1))");
     wait_text(cx, "q7xk2mvp-2\n");
-    ui(cx, window, |window, cx| window.click("term-new", cx));
+    click(cx, window, "term-new");
     wait_text(cx, "$");
     run(cx, window, "echo z3r8wq-$((2+2))");
     wait_text(cx, "z3r8wq-4\n");
@@ -1931,7 +1791,7 @@ fn the_tab_label_follows_the_shell_and_the_open_tab(cx: &mut TestAppContext) {
     };
     assert_eq!(terms(cx, |t| t.tabs[0].label().to_string()), "sh");
     assert_eq!(label(cx), "sh");
-    ui(cx, window, |window, cx| window.click("term-tab-ai", cx));
+    click(cx, window, "term-tab-ai");
     let ai = cx.update(|cx| term::shared(cx).read(cx).ai_label(cx).to_string());
     assert_eq!(label(cx), ai);
 }
@@ -1983,7 +1843,7 @@ fn an_agent_conversation_resumes_in_its_folder_and_again_after_a_restart(cx: &mu
     wait(cx, "かったから別段恐ろ", |t| {
         t.tab(id).is_some_and(|tab| tab.exit == Some(Some(5)))
     });
-    ui(cx, window, |window, cx| window.click("term-restart", cx));
+    click(cx, window, "term-restart");
     wait(cx, "いた事だけは記", |t| {
         t.tab(id).is_some_and(|tab| {
             tab.exit.is_none() && tab.terminal.snapshot().text().lines().any(resumed)
@@ -2144,7 +2004,7 @@ fn the_ime_text_shows_at_the_input_until_it_is_committed(cx: &mut TestAppContext
         });
     })
     .unwrap();
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    press(cx, window, "enter");
     wait(
         cx,
         "どこで生れたかとんと見当がつかぬ",
@@ -2178,9 +2038,7 @@ fn box_and_powerline_characters_are_drawn_in_their_cells(cx: &mut TestAppContext
                 .any(|line| line == "┌─┐ \u{e0b0}\u{e0b1}\u{e0b4} e\u{301}")
         })
     });
-    ui(cx, window, |window, _| {
-        assert!(window.find("term-screen").visible())
-    });
+    assert!(visible(cx, window, "term-screen"));
 }
 
 #[gpui_kit::test]

@@ -1,17 +1,17 @@
+mod common;
+use common::*;
+
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{
-    px, size, AnyWindowHandle, AppContext, Bounds, Entity, Point, TestAppContext, WindowBounds,
-    WindowOptions,
-};
+use gpui_kit::{px, size, AnyWindowHandle, AppContext, Entity, TestAppContext};
 use malakt_ai::keys::{KeyStore, MemoryKeys};
 use malakt_ai::shell::Spec;
 use malakt_ai::Provider;
 use malakt_core::view::Sort;
 use malakt_core::{Scope, Store, TaskDraft, TaskFilter};
-use malakt_mahoz::ai::{self, Item, Session, ToolState};
+use malakt_mahoz::ai::{self, Item, ToolState};
 use malakt_mahoz::state::Column;
 use malakt_mahoz::theme::{self, Choice, Density, Scene, Slot};
 use malakt_mahoz::{db, AiConfig, AiPane, MainView, Modal, Nav};
@@ -92,37 +92,7 @@ fn start(cx: &mut TestAppContext, store: Store) -> World {
 }
 
 fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
-    cx.update(|cx| {
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: Point::default(),
-                size: size(px(2000.), px(1125.)),
-            })),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| {
-                let mut view = MainView::new(window, cx);
-                view.motion = false;
-                view
-            })
-        })
-        .expect("ウィンドウを開く")
-    })
-}
-
-fn ui(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
-) {
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        f(window, cx);
-        window.render_frame(cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
+    common::open(cx, size(px(2000.), px(1125.)))
 }
 
 fn open_chat(
@@ -130,21 +100,9 @@ fn open_chat(
     window: AnyWindowHandle,
     view: &Entity<MainView>,
 ) -> Entity<AiPane> {
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    click(cx, window, "ai-toggle");
     cx.update(|cx| view.read(cx).ai_pane.clone())
         .expect("チャットが開く")
-}
-
-fn say(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>, text: &str) {
-    ui(cx, window, |window, cx| {
-        pane.update(cx, |pane, cx| pane.focus_input(window, cx));
-        window.input(text, cx);
-        window.click("ai-send", cx);
-    });
-}
-
-fn session(cx: &mut TestAppContext) -> Entity<Session> {
-    cx.update(|cx| ai::shared(cx))
 }
 
 fn last_tool(cx: &mut TestAppContext) -> (String, ToolState) {
@@ -164,13 +122,7 @@ fn last_tool(cx: &mut TestAppContext) -> (String, ToolState) {
 }
 
 fn tasks(cx: &mut TestAppContext) -> Vec<malakt_core::Task> {
-    cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .tasks(Scope::All, &TaskFilter::default())
-            .unwrap()
-    })
+    store(cx, |s| s.tasks(Scope::All, &TaskFilter::default()).unwrap())
 }
 
 #[gpui_kit::test]
@@ -250,7 +202,7 @@ fn the_ai_changes_the_customization(cx: &mut TestAppContext) {
     });
     assert!(asked.is_some_and(|t| t.contains("だ彼の")));
     cx.update(|cx| assert_eq!(theme::own_presets(cx).unwrap().len(), 1));
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     cx.update(|cx| assert!(theme::own_presets(cx).unwrap().is_empty()));
 }
 
@@ -431,7 +383,7 @@ fn the_ai_changes_its_own_settings(cx: &mut TestAppContext) {
             .is_some_and(|p| p.text.contains("オート実行")));
         assert!(!s.auto_run, "捕えて煮て食うという話");
     });
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     cx.update(|cx| assert!(!session.read(cx).auto_run));
     assert_eq!(last_tool(cx).1, ToolState::Denied);
 
@@ -608,7 +560,7 @@ fn the_ai_edits_workspaces_people_and_exports(cx: &mut TestAppContext) {
             .as_ref()
             .is_some_and(|p| p.text.contains("上書き")))
     });
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     assert_eq!(last_tool(cx).1, ToolState::Done);
 }
 
@@ -942,10 +894,7 @@ fn the_ai_opens_the_pomodoro_and_timer_windows(cx: &mut TestAppContext) {
 fn the_ai_imports_what_it_exported_without_doubling_the_tasks(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     for title in ["q7xk2mvp", "w3n8rj5t"] {
-        let draft = TaskDraft {
-            title: title.into(),
-            ..Default::default()
-        };
+        let draft = TaskDraft::titled(title);
         store.create_task(None, &draft).unwrap();
     }
     start(cx, store);
@@ -1149,10 +1098,7 @@ fn the_ai_filters_the_list_by_person_priority_and_time(cx: &mut TestAppContext) 
         ..Default::default()
     };
     store.create_task(None, &draft).unwrap();
-    let draft = TaskDraft {
-        title: "y5bk3wcz".into(),
-        ..Default::default()
-    };
+    let draft = TaskDraft::titled("y5bk3wcz");
     store.create_task(None, &draft).unwrap();
     start(cx, store);
     let (window, view) = open(cx);
@@ -1275,10 +1221,7 @@ fn the_ai_saves_a_pane_layout_under_its_name(cx: &mut TestAppContext) {
 fn the_ai_opens_workspace_settings_and_the_ticket_dialog(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let ws = store.create_workspace(None, "b8kt5rwm").unwrap();
-    let draft = TaskDraft {
-        title: "g4xp9nzc".into(),
-        ..Default::default()
-    };
+    let draft = TaskDraft::titled("g4xp9nzc");
     let task = store.create_task(Some(&ws.id), &draft).unwrap();
     start(cx, store);
     let (window, view) = open(cx);
@@ -1319,10 +1262,7 @@ fn the_ai_opens_workspace_settings_and_the_ticket_dialog(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn the_ai_opens_a_terminal_for_a_task(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
-    let draft = TaskDraft {
-        title: "s6wd3mfq".into(),
-        ..Default::default()
-    };
+    let draft = TaskDraft::titled("s6wd3mfq");
     let task = store.create_task(None, &draft).unwrap();
     start(cx, store);
     let (window, view) = open(cx);
@@ -1422,13 +1362,7 @@ fn the_ai_adds_a_plugin_folder_runs_its_command_and_removes_the_folder(cx: &mut 
         .unwrap();
     let ws = store.create_workspace(None, "z6tq3mvb").unwrap();
     let task = store
-        .create_task(
-            Some(&ws.id),
-            &TaskDraft {
-                title: "h4pk8wrc".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(Some(&ws.id), &TaskDraft::titled("h4pk8wrc"))
         .unwrap();
     store
         .create_task(
@@ -1472,9 +1406,9 @@ fn the_ai_adds_a_plugin_folder_runs_its_command_and_removes_the_folder(cx: &mut 
     )
     .unwrap();
     assert_eq!(asked, json!({"approval_shown": true}));
-    ui(cx, window, |window, cx| window.click("plugin-approve", cx));
+    click(cx, window, "plugin-approve");
     assert_eq!(state(cx), Some(plugins::State::On));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
 
     let pane = open_chat(cx, window, &view);
     world.call(
@@ -1519,13 +1453,7 @@ fn the_ai_adds_a_plugin_folder_runs_its_command_and_removes_the_folder(cx: &mut 
 fn the_ai_exports_into_a_folder_under_the_dated_name(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     store
-        .create_task(
-            None,
-            &TaskDraft {
-                title: "q7xk2mvp".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &TaskDraft::titled("q7xk2mvp"))
         .unwrap();
     start(cx, store);
     let (window, view) = open(cx);
@@ -1599,11 +1527,9 @@ fn a_bot_with_its_own_picture_is_shown_while_it_works(cx: &mut TestAppContext) {
     for _ in 0..3 {
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(350));
-        ui(cx, window, |window, _| {
-            assert!(window.find("ai-bot-pick").visible());
-        });
+        assert!(visible(cx, window, "ai-bot-pick"));
     }
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     assert!(cx.update(|cx| session.read(cx).pending.is_none()));
 }
 
@@ -1611,13 +1537,7 @@ fn a_bot_with_its_own_picture_is_shown_while_it_works(cx: &mut TestAppContext) {
 fn the_ai_opens_a_task_in_the_focused_pane_only(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let task = store
-        .create_task(
-            None,
-            &TaskDraft {
-                title: "吾輩は猫である".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &TaskDraft::titled("吾輩は猫である"))
         .unwrap();
     start(cx, store);
     let (window, view) = open(cx);

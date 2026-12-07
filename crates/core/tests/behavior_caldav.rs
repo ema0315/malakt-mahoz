@@ -116,13 +116,7 @@ fn local_statuses_and_estimates_go_out() {
         .unwrap();
     s.set_task_status(&doing.id, Status::InProcess).unwrap();
     let dropped = s
-        .create_task(
-            Some(&w.id),
-            &TaskDraft {
-                title: "f5km".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(Some(&w.id), &TaskDraft::titled("f5km"))
         .unwrap();
     s.set_task_status(&dropped.id, Status::Cancelled).unwrap();
     let mut server = Memory::new();
@@ -200,13 +194,7 @@ fn a_person_named_after_the_mailbox_goes_out_without_a_name() {
 fn a_remote_edit_keeps_the_local_parent_and_estimate() {
     let (mut s, account, w) = setup();
     let parent = s
-        .create_task(
-            Some(&w.id),
-            &TaskDraft {
-                title: "t1gh".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(Some(&w.id), &TaskDraft::titled("t1gh"))
         .unwrap();
     s.create_task(
         Some(&w.id),

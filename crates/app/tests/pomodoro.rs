@@ -1,10 +1,10 @@
+mod common;
+use common::*;
+
 use std::sync::{Arc, Mutex};
 
-use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
-use gpui_kit::{
-    px, size, AnyWindowHandle, AppContext, Bounds, Entity, Modifiers, MouseButton, Pixels, Point,
-    Size, TestAppContext, WindowBounds, WindowOptions,
-};
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::{px, AnyWindowHandle, AppContext, Entity, Modifiers, MouseButton, TestAppContext};
 use malakt_core::pomodoro::{Media, Op, Phase, Run, Settings};
 use malakt_core::{Store, TaskDraft};
 use malakt_mahoz::now_playing::{self, NowPlayingReader};
@@ -27,52 +27,8 @@ fn start(cx: &mut TestAppContext) -> Arc<Mutex<Vec<Command>>> {
     sent
 }
 
-fn win(width: f32, height: f32) -> Size<Pixels> {
-    let scale = malakt_mahoz::UI_SCALE;
-    size(px(width * scale), px(height * scale))
-}
-
 fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
-    cx.update(|cx| {
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: Point::default(),
-                size: win(1280., 800.),
-            })),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| {
-                let mut view = MainView::new(window, cx);
-                view.motion = false;
-                view
-            })
-        })
-        .expect("ウィンドウを開く")
-    })
-}
-
-fn ui(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
-) {
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        f(window, cx);
-        window.render_frame(cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-}
-
-fn pick(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
-    ui(cx, window, |window, cx| {
-        let center = window.find_by_label(label).bounds().center();
-        window.pointer_move(center, None, cx);
-        window.pointer_down(center, MouseButton::Left, cx);
-        window.pointer_up(center, MouseButton::Left, cx);
-    });
+    common::open(cx, win(1280., 800.))
 }
 
 fn add_task(cx: &mut TestAppContext, title: &str) -> String {
@@ -113,9 +69,7 @@ fn rewind(cx: &mut TestAppContext, ms: i64) {
 fn opens_from_the_new_window_menu(cx: &mut TestAppContext) {
     start(cx);
     let (window, _) = open(cx);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("pomodoro-toggle").is_none());
-    });
+    assert!(!found(cx, window, "pomodoro-toggle"));
     let mut at = None;
     ui(cx, window, |window, _| {
         let menu = window.find("toggle-sidebar").bounds();
@@ -162,24 +116,22 @@ fn measures_work_on_the_chosen_task(cx: &mut TestAppContext) {
     let window = cx.update(|cx| pomodoro::open(cx).unwrap());
     cx.run_until_parked();
 
-    ui(cx, window, |window, cx| window.click("pomodoro-task", cx));
+    click(cx, window, "pomodoro-task");
     ui(cx, window, |window, _| {
         assert!(window.try_find("pomodoro-search").is_some());
         assert!(window.try_find_by_label("ここで始め").is_some());
     });
-    ui(cx, window, |window, cx| {
-        window.click(("pomodoro-pick", 0usize), cx)
-    });
+    click(cx, window, ("pomodoro-pick", 0usize));
     assert_eq!(timer(cx).task_id.as_deref(), Some(task.as_str()));
     ui(cx, window, |window, _| {
         assert!(window.try_find_by_label("ここで始め").is_some());
     });
 
-    ui(cx, window, |window, cx| window.click("pomodoro-toggle", cx));
+    click(cx, window, "pomodoro-toggle");
     assert_eq!(timer(cx).run(), Run::Running);
-    ui(cx, window, |window, cx| window.click("pomodoro-toggle", cx));
+    click(cx, window, "pomodoro-toggle");
     assert_eq!(timer(cx).run(), Run::Paused);
-    ui(cx, window, |window, cx| window.click("pomodoro-toggle", cx));
+    click(cx, window, "pomodoro-toggle");
     assert_eq!(timer(cx).run(), Run::Running);
 
     rewind(cx, 25 * 60_000);
@@ -210,7 +162,7 @@ fn measures_work_on_the_chosen_task(cx: &mut TestAppContext) {
         assert_eq!(window.find("work-total").label(), Some("25 分（1 回）"));
     });
 
-    ui(cx, window, |window, cx| window.click("pomodoro-stop", cx));
+    click(cx, window, "pomodoro-stop");
     let t = timer(cx);
     assert_eq!((t.phase, t.run(), t.done), (Phase::Work, Run::Ready, 0));
 }
@@ -221,34 +173,26 @@ fn controls_the_music_only_when_chosen(cx: &mut TestAppContext) {
     open(cx);
     let window = cx.update(|cx| pomodoro::open(cx).unwrap());
     cx.run_until_parked();
-    ui(cx, window, |window, cx| {
-        window.click("pomodoro-settings", cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("pomodoro-work-media", Media::Play as usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("pomodoro-break-media", Media::Pause as usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click("pomodoro-work-down", cx)
-    });
+    click(cx, window, "pomodoro-settings");
+    click(cx, window, ("pomodoro-work-media", Media::Play as usize));
+    click(cx, window, ("pomodoro-break-media", Media::Pause as usize));
+    click(cx, window, "pomodoro-work-down");
     let settings = cx.update(|cx| pomodoro::shared(cx).read(cx).settings);
     assert_eq!(
         (settings.work, settings.work_media, settings.break_media),
         (20, Media::Play, Media::Pause)
     );
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     ui(cx, window, |window, _| {
         assert_eq!(window.find("pomodoro-time").label(), Some("20:00"));
     });
 
-    ui(cx, window, |window, cx| window.click("pomodoro-toggle", cx));
+    click(cx, window, "pomodoro-toggle");
     assert_eq!(*sent.lock().unwrap(), [Command::Play]);
     rewind(cx, 20 * 60_000);
     assert_eq!(timer(cx).phase, Phase::ShortBreak);
     assert_eq!(*sent.lock().unwrap(), [Command::Play, Command::Pause]);
-    ui(cx, window, |window, cx| window.click("media-next", cx));
+    click(cx, window, "media-next");
     assert_eq!(sent.lock().unwrap().last(), Some(&Command::Next));
 }
 
@@ -263,7 +207,7 @@ fn shows_when_the_music_fails(cx: &mut TestAppContext) {
     open(cx);
     let window = cx.update(|cx| pomodoro::open(cx).unwrap());
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("media-toggle", cx));
+    click(cx, window, "media-toggle");
     ui(cx, window, |window, _| {
         let text = window
             .find("pomodoro-error")
@@ -275,10 +219,8 @@ fn shows_when_the_music_fails(cx: &mut TestAppContext) {
             "{text}"
         );
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("pomodoro-error").is_none())
-    });
+    press(cx, window, "escape");
+    assert!(!found(cx, window, "pomodoro-error"));
 }
 
 #[gpui_kit::test]
@@ -315,7 +257,7 @@ fn follows_the_ai_tools(cx: &mut TestAppContext) {
         assert!(window.try_find_by_label("レビュー").is_some());
         assert_eq!(window.find("pomodoro-toggle").label(), Some("一時停止"));
     });
-    ui(cx, window, |window, cx| window.press("space", cx));
+    press(cx, window, "space");
     assert_eq!(timer(cx).run(), Run::Paused);
     let got = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
@@ -369,11 +311,8 @@ fn the_window_stays_on_top_after_reopening(cx: &mut TestAppContext) {
     cx.update(on_top::answer_asks);
     cx.run_until_parked();
     assert!(!on(cx));
-    let ask = cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .setting(&format!("{}pomodoro", on_top::ASK_PREFIX))
+    let ask = store(cx, |s| {
+        s.setting(&format!("{}pomodoro", on_top::ASK_PREFIX))
             .unwrap()
     });
     assert_eq!(ask, None, "いじめじめした所");
@@ -439,7 +378,7 @@ fn shows_the_song_playing_now(cx: &mut TestAppContext) {
         .as_mut()
         .unwrap()
         .playing = false;
-    ui(cx, window, |window, cx| window.click("media-toggle", cx));
+    click(cx, window, "media-toggle");
     assert_eq!(*sent.lock().unwrap(), [Command::Toggle]);
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(500));
@@ -497,9 +436,7 @@ fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
     let face = |cx: &mut TestAppContext| cx.update(|cx| pomodoro::shared(cx).read(cx).face);
     assert_eq!(face(cx), Face::Ring);
 
-    ui(cx, window, |window, cx| {
-        window.click("pomodoro-face-menu", cx)
-    });
+    click(cx, window, "pomodoro-face-menu");
     ui(cx, window, |window, _| {
         for f in Owner::Pomodoro.faces() {
             assert!(window.try_find_by_label(f.label()).is_some(), "{f:?}");
@@ -535,12 +472,12 @@ fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
                 "{f:?}"
             );
         });
-        ui(cx, window, |window, cx| window.click("pomodoro-toggle", cx));
+        click(cx, window, "pomodoro-toggle");
         rewind(cx, 61_000);
         ui(cx, window, |window, _| {
             assert_eq!(window.find("pomodoro-time").label(), Some("23:59"), "{f:?}");
         });
-        ui(cx, window, |window, cx| window.click("pomodoro-stop", cx));
+        click(cx, window, "pomodoro-stop");
     }
 
     cx.update(|cx| {
@@ -570,25 +507,21 @@ fn the_settings_page_changes_each_length_and_goes_back(cx: &mut TestAppContext) 
     open(cx);
     let window = cx.update(|cx| pomodoro::open(cx).unwrap());
     cx.run_until_parked();
-    ui(cx, window, |window, cx| {
-        window.click("pomodoro-settings", cx)
-    });
+    click(cx, window, "pomodoro-settings");
     for id in [
         "pomodoro-short-up",
         "pomodoro-long-up",
         "pomodoro-rounds-count-up",
     ] {
-        ui(cx, window, |window, cx| window.click(id, cx));
+        click(cx, window, id);
     }
-    ui(cx, window, |window, cx| {
-        window.click("pomodoro-auto-break", cx)
-    });
+    click(cx, window, "pomodoro-auto-break");
     let s = settings(cx);
     assert_eq!(
         (s.work, s.short_break, s.long_break, s.rounds, s.auto_break),
         (25, 10, 20, 5, true)
     );
-    ui(cx, window, |window, cx| window.click("pomodoro-back", cx));
+    click(cx, window, "pomodoro-back");
     ui(cx, window, |window, _| {
         assert!(window.try_find("pomodoro-short").is_none());
         assert!(window.try_find("pomodoro-toggle").is_some());
@@ -603,24 +536,18 @@ fn the_task_page_searches_and_can_drop_the_task(cx: &mut TestAppContext) {
     add_task(cx, "b7mx2ndc");
     let window = cx.update(|cx| pomodoro::open(cx).unwrap());
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("pomodoro-task", cx));
-    ui(cx, window, |window, cx| window.input("u3gw", cx));
+    click(cx, window, "pomodoro-task");
+    input(cx, window, "u3gw");
     ui(cx, window, |window, _| {
         assert!(window.try_find_by_label("u3gw9kpr").is_some());
         assert!(window.try_find_by_label("b7mx2ndc").is_none());
     });
-    ui(cx, window, |window, cx| {
-        window.click(("pomodoro-pick", 0usize), cx)
-    });
+    click(cx, window, ("pomodoro-pick", 0usize));
     assert_eq!(timer(cx).task_id.as_deref(), Some(task.as_str()));
-    ui(cx, window, |window, cx| window.click("pomodoro-task", cx));
-    ui(cx, window, |window, cx| {
-        window.click("pomodoro-no-task", cx)
-    });
+    click(cx, window, "pomodoro-task");
+    click(cx, window, "pomodoro-no-task");
     assert_eq!(timer(cx).task_id, None);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("pomodoro-toggle").is_some())
-    });
+    assert!(found(cx, window, "pomodoro-toggle"));
 }
 
 #[gpui_kit::test]
@@ -630,7 +557,7 @@ fn skip_moves_to_the_next_phase(cx: &mut TestAppContext) {
     let window = cx.update(|cx| pomodoro::open(cx).unwrap());
     cx.run_until_parked();
     assert_eq!(timer(cx).phase, Phase::Work);
-    ui(cx, window, |window, cx| window.click("pomodoro-skip", cx));
+    click(cx, window, "pomodoro-skip");
     assert_eq!(timer(cx).phase, Phase::ShortBreak);
     ui(cx, window, |window, _| {
         assert_eq!(window.find("pomodoro-phase").label(), Some("休憩"))
@@ -709,7 +636,7 @@ fn the_bar_menu_and_the_keys_work_in_the_pomodoro_window(cx: &mut TestAppContext
     ui(cx, window, |window, _| {
         assert!(window.try_find_by_label("新しいウィンドウ").is_some())
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
 
     let full = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, _| window.is_fullscreen())
@@ -742,11 +669,7 @@ fn an_error_closes_with_its_button(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert_eq!(window.find("pomodoro-error").label(), Some("f2kw8rbq"))
     });
-    ui(cx, window, |window, cx| {
-        window.click("pomodoro-error-close", cx)
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("pomodoro-error").is_none())
-    });
+    click(cx, window, "pomodoro-error-close");
+    assert!(!found(cx, window, "pomodoro-error"));
     cx.update(|cx| assert!(pomodoro::shared(cx).read(cx).error.is_none()));
 }

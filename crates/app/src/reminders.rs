@@ -396,10 +396,7 @@ mod tests {
         let os = start(cx, Target::Reminders);
         let id = cx.update(|cx| {
             db::shared(cx).update(cx, |db, cx| {
-                let draft = TaskDraft {
-                    title: "z5mq8tkw".into(),
-                    ..Default::default()
-                };
+                let draft = TaskDraft::titled("z5mq8tkw");
                 let task = db.store.create_task(None, &draft).unwrap();
                 cx.notify();
                 task.id

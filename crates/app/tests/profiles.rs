@@ -1,3 +1,6 @@
+mod common;
+use common::*;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -46,20 +49,6 @@ fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
     })
 }
 
-fn ui(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
-) {
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        f(window, cx);
-        window.render_frame(cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-}
-
 fn names(base: &Path) -> Vec<String> {
     profiles::read(base)
         .unwrap()
@@ -80,17 +69,17 @@ fn a_new_profile_asks_for_a_name_and_opens_apart(cx: &mut TestAppContext) {
     let opened = start(cx, &base, "");
     let (window, view) = open(cx);
 
-    ui(cx, window, |window, cx| window.click("profile-menu", cx));
+    click(cx, window, "profile-menu");
     ui(cx, window, |window, _| {
         assert!(window.find(("profile-row", 0usize)).visible());
         assert!(window.try_find(("profile-row", 1usize)).is_none());
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.update(|cx| assert!(view.read(cx).profile_menu.is_none()));
     assert!(!base.join("profiles.json").exists());
 
-    ui(cx, window, |window, cx| window.click("profile-menu", cx));
-    ui(cx, window, |window, cx| window.click("profile-add", cx));
+    click(cx, window, "profile-menu");
+    click(cx, window, "profile-add");
     ui(cx, window, |window, cx| {
         assert!(window.find("profile-name-input").visible());
         window.input("仕事", cx);
@@ -100,29 +89,22 @@ fn a_new_profile_asks_for_a_name_and_opens_apart(cx: &mut TestAppContext) {
     assert!(opened.lock().unwrap().is_empty());
     cx.update(|cx| assert!(view.read(cx).profile_menu.is_some()));
 
-    ui(cx, window, |window, cx| window.click("profile-add", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, "profile-add");
+    press(cx, window, "enter");
     assert_eq!(names(&base), ["デフォルト"]);
 
-    ui(cx, window, |window, cx| window.click("profile-add", cx));
-    ui(cx, window, |window, cx| {
-        window.input("仕事", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "profile-add");
+    input_and_press(cx, window, "仕事", "enter");
     let list = profiles::read(&base).unwrap();
     assert_eq!(names(&base), ["デフォルト", "仕事"]);
     assert_eq!(*opened.lock().unwrap(), [list[1].id.clone()]);
     cx.update(|cx| assert!(view.read(cx).profile_menu.is_none()));
 
-    ui(cx, window, |window, cx| window.click("profile-menu", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("profile-row", 0usize), cx)
-    });
+    click(cx, window, "profile-menu");
+    click(cx, window, ("profile-row", 0usize));
     assert_eq!(opened.lock().unwrap().len(), 1);
-    ui(cx, window, |window, cx| window.click("profile-menu", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("profile-row", 1usize), cx)
-    });
+    click(cx, window, "profile-menu");
+    click(cx, window, ("profile-row", 1usize));
     assert_eq!(opened.lock().unwrap().len(), 2);
     assert_eq!(opened.lock().unwrap()[1], list[1].id);
 }
@@ -134,39 +116,28 @@ fn renaming_and_icons_keep_changes_from_other_windows(cx: &mut TestAppContext) {
     start(cx, &base, &work.id);
     let (window, view) = open(cx);
 
-    ui(cx, window, |window, cx| window.click("profile-menu", cx));
+    click(cx, window, "profile-menu");
     profiles::add(&base, "家").unwrap();
 
     ui(cx, window, |window, cx| {
         window.hover(("profile-row", 1usize), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("profile-rename", 1usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.input("かっ", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, ("profile-rename", 1usize));
+    input_and_press(cx, window, "かっ", "enter");
     assert_eq!(names(&base), ["デフォルト", "かっ", "家"]);
     cx.update(|cx| assert_eq!(profiles::global(cx).profile.name, "かっ"));
 
     ui(cx, window, |window, cx| {
         window.hover(("profile-row", 1usize), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("profile-look", 1usize), cx)
-    });
+    click(cx, window, ("profile-look", 1usize));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::ProfileIcon(work.id.clone())));
-    ui(cx, window, |window, cx| {
-        window.click(("profile-color", 1usize), cx)
-    });
+    click(cx, window, ("profile-color", 1usize));
     let star = malakt_mahoz::state::WORKSPACE_ICONS
         .iter()
         .position(|name| *name == "star")
         .unwrap();
-    ui(cx, window, |window, cx| {
-        window.click(("profile-icon", star), cx)
-    });
+    click(cx, window, ("profile-icon", star));
     let list = profiles::read(&base).unwrap();
     assert_eq!(list[1].icon.as_deref(), Some("star"));
     assert_eq!(
@@ -189,7 +160,7 @@ fn removing_asks_first_and_keeps_other_profiles(cx: &mut TestAppContext) {
     start(cx, &base, &work.id);
     let (window, view) = open(cx);
 
-    ui(cx, window, |window, cx| window.click("profile-menu", cx));
+    click(cx, window, "profile-menu");
     ui(cx, window, |window, _| {
         assert!(window.try_find(("profile-remove", 0usize)).is_none());
         assert!(window.try_find(("profile-remove", 1usize)).is_none());
@@ -197,26 +168,18 @@ fn removing_asks_first_and_keeps_other_profiles(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.hover(("profile-row", 2usize), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("profile-remove", 2usize), cx)
-    });
+    click(cx, window, ("profile-remove", 2usize));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::RemoveProfile(home.id.clone())));
-    ui(cx, window, |window, cx| {
-        window.click("remove-profile-no", cx)
-    });
+    click(cx, window, "remove-profile-no");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     assert!(profiles::dir_in(&base, &home.id).exists());
 
-    ui(cx, window, |window, cx| window.click("profile-menu", cx));
+    click(cx, window, "profile-menu");
     ui(cx, window, |window, cx| {
         window.hover(("profile-row", 2usize), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("profile-remove", 2usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click("remove-profile-yes", cx)
-    });
+    click(cx, window, ("profile-remove", 2usize));
+    click(cx, window, "remove-profile-yes");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     assert_eq!(names(&base), ["デフォルト", "仕事"]);
     assert!(!profiles::dir_in(&base, &home.id).exists());
@@ -286,14 +249,14 @@ fn clicking_outside_the_menu_closes_it_and_keeps_a_typed_name(cx: &mut TestAppCo
     let (window, view) = open(cx);
     let outside = gpui_kit::point(px(1200.), px(900.));
 
-    ui(cx, window, |window, cx| window.click("profile-menu", cx));
+    click(cx, window, "profile-menu");
     click_at(cx, window, outside);
     cx.update(|cx| assert!(view.read(cx).profile_menu.is_none()));
     assert!(opened.lock().unwrap().is_empty());
 
-    ui(cx, window, |window, cx| window.click("profile-menu", cx));
-    ui(cx, window, |window, cx| window.click("profile-add", cx));
-    ui(cx, window, |window, cx| window.input("k5rd8vmz", cx));
+    click(cx, window, "profile-menu");
+    click(cx, window, "profile-add");
+    input(cx, window, "k5rd8vmz");
     click_at(cx, window, outside);
     cx.update(|cx| assert!(view.read(cx).profile_menu.is_none()));
     let list = profiles::read(&base).unwrap();
@@ -309,14 +272,12 @@ fn moving_the_focus_off_the_name_saves_it(cx: &mut TestAppContext) {
     start(cx, &base, &first.id);
     let (window, _) = open(cx);
 
-    ui(cx, window, |window, cx| window.click("profile-menu", cx));
+    click(cx, window, "profile-menu");
     ui(cx, window, |window, cx| {
         window.hover(("profile-row", 1usize), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("profile-rename", 1usize), cx)
-    });
-    ui(cx, window, |window, cx| window.input("x3hm7pvd", cx));
+    click(cx, window, ("profile-rename", 1usize));
+    input(cx, window, "x3hm7pvd");
     ui(cx, window, |window, _| window.activate_window());
     ui(cx, window, |window, cx| window.blur(cx));
     assert_eq!(names(&base), ["デフォルト", "x3hm7pvd", "j9fz4ckr"]);
@@ -327,17 +288,13 @@ fn the_default_profile_opens_its_icon_page_with_the_standard_icon(cx: &mut TestA
     let (_dir, base) = tmp();
     start(cx, &base, "");
     let (window, view) = open(cx);
-    ui(cx, window, |window, cx| window.click("profile-menu", cx));
+    click(cx, window, "profile-menu");
     ui(cx, window, |window, cx| {
         window.hover(("profile-row", 0usize), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("profile-look", 0usize), cx)
-    });
+    click(cx, window, ("profile-look", 0usize));
     let shown = cx.update(|cx| view.read(cx).modal.clone());
     assert!(matches!(shown, Modal::ProfileIcon(_)), "{shown:?}");
     assert_eq!(profiles::read(&base).unwrap()[0].icon, None);
-    ui(cx, window, |window, _| {
-        assert!(window.find(("profile-icon", 0usize)).visible())
-    });
+    assert!(visible(cx, window, ("profile-icon", 0usize)));
 }

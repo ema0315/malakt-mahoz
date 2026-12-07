@@ -412,10 +412,7 @@ mod tests {
     use super::*;
 
     fn task(store: &mut Store) -> crate::Task {
-        let draft = crate::TaskDraft {
-            title: "種族".into(),
-            ..Default::default()
-        };
+        let draft = crate::TaskDraft::titled("種族");
         store.create_task(None, &draft).unwrap()
     }
 

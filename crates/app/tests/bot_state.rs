@@ -1,12 +1,12 @@
+mod common;
+use common::*;
+
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{
-    px, size, AnyWindowHandle, AppContext, Bounds, Entity, Point, TestAppContext, WindowBounds,
-    WindowOptions,
-};
+use gpui_kit::{px, size, AnyWindowHandle, AppContext, Bounds, Entity, TestAppContext};
 use malakt_ai::keys::{KeyStore, MemoryKeys};
 use malakt_ai::shell::Spec;
 use malakt_ai::Provider;
@@ -30,6 +30,15 @@ struct World {
 }
 
 impl World {
+    fn hang_gh(&self) {
+        *self.gh.lock().unwrap() = if cfg!(windows) {
+            "ping -n 120 127.0.0.1"
+        } else {
+            "sleep 120"
+        }
+        .to_owned();
+    }
+
     fn reply(&self, value: Value) {
         self.replies.lock().unwrap().push_back(value);
     }
@@ -48,10 +57,6 @@ impl World {
     fn sent_count(&self) -> usize {
         self.sent.lock().unwrap().len()
     }
-}
-
-fn text_reply(text: &str) -> Value {
-    json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]})
 }
 
 fn tool_reply(id: &str, name: &str, input: Value) -> Value {
@@ -158,59 +163,9 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
 }
 
 fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
-    let opened = cx.update(|cx| {
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: Point::default(),
-                size: size(px(2000.), px(1125.)),
-            })),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| {
-                let mut view = MainView::new(window, cx);
-                view.motion = false;
-                view
-            })
-        })
-        .expect("ウィンドウを開く")
-    });
+    let opened = common::open(cx, size(px(2000.), px(1125.)));
     ui(cx, opened.0, |window, _| window.activate_window());
     opened
-}
-
-fn ui(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
-) {
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        f(window, cx);
-        window.render_frame(cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-}
-
-fn session(cx: &mut TestAppContext) -> Entity<Session> {
-    cx.update(|cx| ai::shared(cx))
-}
-
-fn read<R>(cx: &mut TestAppContext, f: impl FnOnce(&Session) -> R) -> R {
-    let session = session(cx);
-    cx.update(|cx| f(session.read(cx)))
-}
-
-fn wait(cx: &mut TestAppContext, what: &str, f: impl Fn(&Session) -> bool) {
-    for _ in 0..1500 {
-        cx.run_until_parked();
-        if read(cx, &f) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    panic!("輩は猫である名前はまだ無: {what}");
 }
 
 fn bots(cx: &mut TestAppContext) -> Vec<AiBot> {
@@ -234,12 +189,7 @@ fn write_bot(cx: &mut TestAppContext, id: &str, patch: BotPatch) -> AiBot {
 }
 
 fn open_customize(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
-    ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| {
-            v.open_appearance(window, cx);
-            v.show_appearance_section(CustomizeSection::AiBots, window, cx);
-        })
-    });
+    open_section(cx, window, view, CustomizeSection::AiBots);
 }
 
 fn close_customize(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
@@ -255,7 +205,7 @@ fn open_pane_settings(
     view: &Entity<MainView>,
 ) -> Entity<AiPane> {
     if !cx.update(|cx| view.read(cx).ai_open) {
-        ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+        click(cx, window, "ai-toggle");
     }
     let pane = cx
         .update(|cx| view.read(cx).ai_pane.clone())
@@ -321,17 +271,17 @@ fn close_open_bot(
 }
 
 fn retype(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str, text: &str) {
-    ui(cx, window, |window, cx| window.click(id, cx));
-    ui(cx, window, |window, cx| window.press("secondary-a", cx));
-    ui(cx, window, |window, cx| window.input(text, cx));
+    click(cx, window, id);
+    press(cx, window, "secondary-a");
+    input(cx, window, text);
 }
 
 fn shown(cx: &mut TestAppContext, window: AnyWindowHandle) -> (String, String) {
     fn copy(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -> String {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
-        ui(cx, window, |window, cx| window.click(id, cx));
-        ui(cx, window, |window, cx| window.press("secondary-a", cx));
-        ui(cx, window, |window, cx| window.press("secondary-c", cx));
+        click(cx, window, id);
+        press(cx, window, "secondary-a");
+        press(cx, window, "secondary-c");
         cx.read_from_clipboard()
             .and_then(|item| item.text())
             .unwrap_or_default()
@@ -341,20 +291,12 @@ fn shown(cx: &mut TestAppContext, window: AnyWindowHandle) -> (String, String) {
     (name, text)
 }
 
-fn say(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>, text: &str) {
-    ui(cx, window, |window, cx| {
-        pane.update(cx, |pane, cx| pane.focus_input(window, cx));
-        window.input(text, cx);
-        window.click("ai-send", cx);
-    });
-}
-
 fn open_chat_pane(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     view: &Entity<MainView>,
 ) -> Entity<AiPane> {
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    click(cx, window, "ai-toggle");
     cx.update(|cx| view.read(cx).ai_pane.clone())
         .expect("チャットが開く")
 }
@@ -407,7 +349,7 @@ fn close_place(
         Place::Pane => {
             let pane = cx.update(|cx| view.read(cx).ai_pane.clone());
             if pane.is_some_and(|pane| cx.update(|cx| pane.read(cx).settings_open)) {
-                ui(cx, window, |window, cx| window.click("ai-sub-close", cx));
+                click(cx, window, "ai-sub-close");
                 ui(cx, window, |_, _| {});
             }
         }
@@ -431,9 +373,9 @@ fn opening_and_closing_settings_changes_no_bot(cx: &mut TestAppContext) {
             press_row(cx, window, &view, place, ix);
             assert_eq!(bots(cx), before, "{place:?}: bot {ix} かフワフワした");
             press_row(cx, window, &view, place, ix);
-            ui(cx, window, |window, cx| window.click("ai-bot-name", cx));
-            ui(cx, window, |window, cx| window.click("ai-bot-text", cx));
-            ui(cx, window, |window, cx| window.press("escape", cx));
+            click(cx, window, "ai-bot-name");
+            click(cx, window, "ai-bot-text");
+            press(cx, window, "escape");
             assert_eq!(bots(cx), before, "{place:?}: bot {ix} を Esc で閉じる");
             assert_eq!(
                 open_bot_of(cx, &view, place),
@@ -490,7 +432,7 @@ fn what_is_written_in_settings_is_saved_to_that_bot_and_read_back(cx: &mut TestA
 
         press_row(cx, window, &view, place, 1);
         retype(cx, window, "ai-bot-name", &a_name);
-        ui(cx, window, |window, cx| window.press("enter", cx));
+        press(cx, window, "enter");
         assert_eq!(bot(cx, &world.a.id).name, a_name, "{place:?}");
         retype(cx, window, "ai-bot-text", &a_text);
         press_row(cx, window, &view, place, 2);
@@ -574,14 +516,14 @@ fn open_settings_do_not_overwrite_a_bot_changed_elsewhere(cx: &mut TestAppContex
         }),
         ("bot はここ", |cx, window, _, _| {
             reveal_settings(cx, window, "ai-bot-add", 120.);
-            ui(cx, window, |window, cx| window.click("ai-bot-add", cx));
+            click(cx, window, "ai-bot-add");
         }),
         (
             "始めて人間とい、吾輩はここで始",
             |cx, window, view, place| {
-                ui(cx, window, |window, cx| window.click("ai-bot-text", cx));
-                ui(cx, window, |window, cx| window.click("ai-bot-name", cx));
-                ui(cx, window, |window, cx| window.click("ai-bot-text", cx));
+                click(cx, window, "ai-bot-text");
+                click(cx, window, "ai-bot-name");
+                click(cx, window, "ai-bot-text");
                 press_row(cx, window, view, place, 1);
             },
         ),
@@ -672,7 +614,7 @@ fn two_open_settings_do_not_overwrite_each_other(cx: &mut TestAppContext) {
         cx.update(|cx| pane.read(cx).settings.read(cx).bot_open.clone()),
         Some(world.a.id.clone())
     );
-    ui(cx, window, |window, cx| window.click("ai-sub-close", cx));
+    click(cx, window, "ai-sub-close");
     assert_eq!(bot(cx, &world.a.id), world.a);
 
     open_customize(cx, window, &view);
@@ -697,7 +639,7 @@ fn two_open_settings_do_not_overwrite_each_other(cx: &mut TestAppContext) {
     );
     press_row(cx, window, &view, Place::Pane, 1);
     assert_eq!(bot(cx, &world.a.id), saved, "チャットの設定の行を閉じる");
-    ui(cx, window, |window, cx| window.click("ai-sub-close", cx));
+    click(cx, window, "ai-sub-close");
     assert_eq!(bot(cx, &world.a.id), saved, "チャットの設定を閉じる");
 
     open_customize(cx, window, &view);
@@ -707,7 +649,7 @@ fn two_open_settings_do_not_overwrite_each_other(cx: &mut TestAppContext) {
     press_row(cx, window, &view, Place::Pane, 2);
     retype(cx, window, "ai-bot-text", "ーニャー泣いていた事だけは");
     press_row(cx, window, &view, Place::Pane, 2);
-    ui(cx, window, |window, cx| window.click("ai-sub-close", cx));
+    click(cx, window, "ai-sub-close");
     let saved_b = bot(cx, &world.b.id);
     assert_eq!(saved_b.instructions, "ーニャー泣いていた事だけは");
     open_customize(cx, window, &view);
@@ -945,13 +887,7 @@ fn a_parallel_chat_shows_only_with_the_bot_that_started_it(cx: &mut TestAppConte
     let bots = three_bots(&mut store);
     let task = |store: &mut Store, title: &str| {
         store
-            .create_task(
-                None,
-                &TaskDraft {
-                    title: title.into(),
-                    ..Default::default()
-                },
-            )
+            .create_task(None, &TaskDraft::titled(title))
             .unwrap()
             .id
     };
@@ -965,12 +901,7 @@ fn a_parallel_chat_shows_only_with_the_bot_that_started_it(cx: &mut TestAppConte
     say(cx, window, &pane, "聞くとそれは書");
     wait(cx, "しその当時", |s| s.busy && s.pending.is_some());
     let a_chat = read(cx, |s| s.chat_id().to_owned());
-    *world.gh.lock().unwrap() = if cfg!(windows) {
-        "ping -n 120 127.0.0.1"
-    } else {
-        "sleep 120"
-    }
-    .to_owned();
+    world.hang_gh();
     world.routes.lock().unwrap().push_back("NEW".into());
     say(
         cx,
@@ -1112,10 +1043,10 @@ fn an_emptied_name_keeps_the_name_without_an_error(cx: &mut TestAppContext) {
         close_open_bot(cx, window, &view, place);
         press_row(cx, window, &view, place, 1);
         let before = bot(cx, &world.a.id);
-        ui(cx, window, |window, cx| window.click("ai-bot-name", cx));
-        ui(cx, window, |window, cx| window.press("secondary-a", cx));
-        ui(cx, window, |window, cx| window.press("backspace", cx));
-        ui(cx, window, |window, cx| window.click("ai-bot-text", cx));
+        click(cx, window, "ai-bot-name");
+        press(cx, window, "secondary-a");
+        press(cx, window, "backspace");
+        click(cx, window, "ai-bot-text");
         ui(cx, window, |_, _| {});
         assert_eq!(bot(cx, &world.a.id), before, "{place:?}");
         assert_eq!(bot_errors(cx, window), 0, "{place:?}");
@@ -1513,13 +1444,13 @@ fn a_bot_in_the_sidebar_brings_its_pane_forward(cx: &mut TestAppContext) {
     ui(cx, main, |window, _| window.activate_window());
     assert_eq!(selected_bot(cx, &windows, &view), Some(a.clone()));
 
-    ui(cx, main, |window, cx| window.click(("bot", row(&b)), cx));
+    click(cx, main, ("bot", row(&b)));
     assert_eq!(window_bots(cx, &panes), [a.clone(), b.clone()]);
     assert_eq!(cx.update(|cx| panes.read(cx).layout.focus()), right);
     assert_eq!(cx.update(|cx| cx.active_window()), Some(bots));
     assert_eq!(selected_bot(cx, &windows, &view), Some(b.clone()));
     ui(cx, main, |window, _| window.activate_window());
-    ui(cx, main, |window, cx| window.click(("bot", row(&a)), cx));
+    click(cx, main, ("bot", row(&a)));
     assert_eq!(window_bots(cx, &panes), [a.clone(), b.clone()]);
     assert_eq!(cx.update(|cx| panes.read(cx).layout.focus()), left);
     assert_eq!(cx.update(|cx| cx.active_window()), Some(bots));
@@ -1528,9 +1459,7 @@ fn a_bot_in_the_sidebar_brings_its_pane_forward(cx: &mut TestAppContext) {
     cx.update(|cx| panes.update(cx, |p, cx| p.focus_pane(right, cx)));
     assert_eq!(selected_bot(cx, &windows, &view), Some(b.clone()));
     ui(cx, main, |window, _| window.activate_window());
-    ui(cx, main, |window, cx| {
-        window.click(("bot", row(&first)), cx)
-    });
+    click(cx, main, ("bot", row(&first)));
     assert_eq!(window_bots(cx, &panes), [a.clone(), first.clone()]);
     assert_eq!(cx.update(|cx| panes.read(cx).layout.focus()), right);
     assert_eq!(selected_bot(cx, &windows, &view), Some(first.clone()));
@@ -1559,7 +1488,7 @@ fn a_bot_in_the_sidebar_brings_its_pane_forward(cx: &mut TestAppContext) {
     };
     assert!(!shown(cx).contains(&tab));
     ui(cx, main, |window, _| window.activate_window());
-    ui(cx, main, |window, cx| window.click(("bot", row(&b)), cx));
+    click(cx, main, ("bot", row(&b)));
     assert_eq!(cx.update(|cx| panes.read(cx).layout.focus()), tab);
     assert!(shown(cx).contains(&tab));
     assert_eq!(selected_bot(cx, &windows, &view), Some(b.clone()));
@@ -1599,13 +1528,7 @@ fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let bots = three_bots(&mut store);
     let one = store
-        .create_task(
-            None,
-            &TaskDraft {
-                title: "それは".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &TaskDraft::titled("それは"))
         .unwrap()
         .id;
     let world = start_with(cx, store, bots);
@@ -1621,12 +1544,7 @@ fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
     world.reply(tool_reply("t1", "delete_task", json!({"id": one})));
     say(cx, main, &pane, "聞くとそれは書");
     wait(cx, "しその当時", |s| s.busy && s.pending.is_some());
-    *world.gh.lock().unwrap() = if cfg!(windows) {
-        "ping -n 120 127.0.0.1"
-    } else {
-        "sleep 120"
-    }
-    .to_owned();
+    world.hang_gh();
     world.routes.lock().unwrap().push_back("NEW".into());
     say(
         cx,
@@ -1637,10 +1555,7 @@ fn the_work_of_a_bot_shows_only_in_its_own_panes(cx: &mut TestAppContext) {
     wait(cx, "じがあったばかり", |s| s.parallel.len() == 1);
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
-            let draft = TaskDraft {
-                title: "https://github.com/example/repo/issues/2".into(),
-                ..Default::default()
-            };
+            let draft = TaskDraft::titled("https://github.com/example/repo/issues/2");
             db.store.create_task(None, &draft).unwrap();
             cx.notify();
         })
@@ -1727,13 +1642,7 @@ fn a_pane_offers_no_continue_for_a_parallel_chat(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let bots = three_bots(&mut store);
     let one = store
-        .create_task(
-            None,
-            &TaskDraft {
-                title: "それは".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &TaskDraft::titled("それは"))
         .unwrap()
         .id;
     let world = start_with(cx, store, bots);
@@ -1768,12 +1677,7 @@ fn a_pane_offers_no_continue_for_a_parallel_chat(cx: &mut TestAppContext) {
         })
         .unwrap();
     let left = cx.update(|cx| panes.read(cx).primary);
-    *world.gh.lock().unwrap() = if cfg!(windows) {
-        "ping -n 120 127.0.0.1"
-    } else {
-        "sleep 120"
-    }
-    .to_owned();
+    world.hang_gh();
     world.routes.lock().unwrap().push_back("NEW".into());
     send(cx, "https://github.com/example/repo/issues/1 ばかりで");
     wait(cx, "じがあったばかり", |s| s.parallel.len() == 1);
@@ -1898,6 +1802,19 @@ fn bot_in_new_pane(
     }
 }
 
+fn frame_at(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(33));
+    cx.run_until_parked();
+    cx.simulate_window_frame(window);
+}
+
+fn bring_forward(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+}
+
 fn place(cx: &mut TestAppContext, world: &World, spot: Spot, bot: &str) -> Here {
     match spot {
         Spot::Right => {
@@ -1968,8 +1885,7 @@ fn start_child(cx: &mut TestAppContext, world: &World) -> TestAppContext {
 }
 
 fn found_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::ElementId>) -> bool {
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let id = id.into();
     let mut found = false;
     ui(cx, here.window, |window, _| {
@@ -1989,8 +1905,7 @@ fn bounds_here(
     here: &Here,
     id: impl Into<gpui_kit::ElementId>,
 ) -> gpui_kit::Bounds<gpui_kit::Pixels> {
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let id = id.into();
     let mut bounds = gpui_kit::Bounds::default();
     ui(cx, here.window, |window, _| {
@@ -2006,8 +1921,7 @@ fn bounds_here(
 }
 
 fn click_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::ElementId>) {
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let id = id.into();
     ui(cx, here.window, |window, cx| match here.pane {
         Some(pane) => window.within(("pane", pane as usize)).click(id.clone(), cx),
@@ -2016,8 +1930,7 @@ fn click_here(cx: &mut TestAppContext, here: &Here, id: impl Into<gpui_kit::Elem
 }
 
 fn show_chats_here(cx: &mut TestAppContext, here: &Here) {
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     if !found_here(cx, here, "ai-chats-search") {
         click_here(cx, here, "ai-chats");
         cx.executor()
@@ -2028,8 +1941,7 @@ fn show_chats_here(cx: &mut TestAppContext, here: &Here) {
 }
 
 fn say_here(cx: &mut TestAppContext, here: &Here, text: &str) {
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let chat = here.chat.clone();
     ui(cx, here.window, |window, cx| {
         chat.update(cx, |pane, cx| pane.focus_input(window, cx));
@@ -2039,8 +1951,7 @@ fn say_here(cx: &mut TestAppContext, here: &Here, text: &str) {
 }
 
 fn shown_here(cx: &mut TestAppContext, here: &Here) -> (String, Option<String>) {
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     cx.update(|cx| {
         let chat = here.chat.read(cx);
         (chat.pane_chat(cx), chat.pane_bot(cx))
@@ -2048,8 +1959,7 @@ fn shown_here(cx: &mut TestAppContext, here: &Here) -> (String, Option<String>) 
 }
 
 fn wait_here(cx: &mut TestAppContext, here: &Here, what: &str) {
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let talk = cx.update(|cx| here.chat.read(cx).session().clone());
     for _ in 0..1500 {
         cx.run_until_parked();
@@ -2259,8 +2169,7 @@ fn deletes_a_chat_here(cx: &mut TestAppContext, spot: Spot) {
 every_place!(every_place_deletes_a_chat_here, deletes_a_chat_here);
 
 fn keys_here(cx: &mut TestAppContext, here: &Here, text: Option<&str>, key: Option<&str>) {
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     ui(cx, here.window, |window, cx| {
         if let Some(text) = text {
             window.input(text, cx);
@@ -2370,13 +2279,7 @@ fn picks_cursor_effort_and_fast_here(cx: &mut TestAppContext, spot: Spot) {
         "effort=xhigh,fast=true",
         "{spot:?}"
     );
-    let saved = cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .setting("ai.cursor_params")
-            .unwrap()
-    });
+    let saved = store(cx, |s| s.setting("ai.cursor_params").unwrap());
     assert_eq!(
         saved,
         Some(r#"{"q7xk2mvp":"effort=xhigh,fast=true"}"#.into()),
@@ -2398,10 +2301,7 @@ fn opens_a_task_chip_in_the_main_window(cx: &mut TestAppContext, spot: Spot) {
     let (main, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     let task = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
-            let draft = TaskDraft {
-                title: "吾輩は".into(),
-                ..Default::default()
-            };
+            let draft = TaskDraft::titled("吾輩は");
             let task = db.store.create_task(None, &draft).unwrap();
             cx.notify();
             task.id
@@ -2463,8 +2363,7 @@ fn faded(before: &[Painted], now: &[Painted], skip: Bounds<gpui_kit::Pixels>) ->
 fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     for text in ["はい", "は何という考", "ある名前は"] {
         world.say_back(text);
         say_here(cx, &here, text);
@@ -2556,12 +2455,7 @@ fn keeps_still_under_the_pointer(cx: &mut TestAppContext, spot: Spot) {
     };
     sweep(cx, &still, "うだこの書生");
 
-    *world.gh.lock().unwrap() = if cfg!(windows) {
-        "ping -n 120 127.0.0.1"
-    } else {
-        "sleep 120"
-    }
-    .to_owned();
+    world.hang_gh();
     say_here(
         cx,
         &here,
@@ -2602,8 +2496,7 @@ every_place!(
 fn scrolls_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     for text in ["はい", "は何という考", "ある名前は"] {
         world.say_back(text);
         say_here(cx, &here, text);
@@ -2624,12 +2517,7 @@ fn scrolls_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext,
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_appearance(window, cx))
     });
-    let frame = |cx: &mut TestAppContext| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(33));
-        cx.run_until_parked();
-        cx.simulate_window_frame(window);
-    };
+    let frame = |cx: &mut TestAppContext| frame_at(cx, window);
     for _ in 0..30 {
         frame(cx);
     }
@@ -2709,8 +2597,7 @@ fn scrolls_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext,
 fn moves_inside_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let window = here.window;
     let view = cx
         .update_window(window, |_, window, cx| {
@@ -2726,12 +2613,7 @@ fn moves_inside_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppCon
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_appearance(window, cx))
     });
-    let frame = |cx: &mut TestAppContext| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(33));
-        cx.run_until_parked();
-        cx.simulate_window_frame(window);
-    };
+    let frame = |cx: &mut TestAppContext| frame_at(cx, window);
     for _ in 0..30 {
         frame(cx);
     }
@@ -3074,10 +2956,7 @@ fn jumps_to_a_section_from_a_search_here(cx: &mut TestAppContext, spot: Spot) {
     let cx = &mut on;
     let window = here.window;
     let section = CustomizeSection::AiGithub;
-    ui(cx, window, |window, cx| {
-        window.click("customize-search", cx);
-        window.input(section.label(), cx);
-    });
+    click_input(cx, window, "customize-search", section.label());
     settle_settings(cx, window);
     assert_eq!(
         cx.update(|cx| view
@@ -3142,23 +3021,15 @@ every_place!(
 fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     for text in ["はい", "は何という考", "ある名前は"] {
         world.say_back(text);
         say_here(cx, &here, text);
         wait_here(cx, &here, "生れたかと");
     }
     let window = here.window;
-    cx.update_window(window, |_, window, _| window.activate_window())
-        .unwrap();
-    cx.run_until_parked();
-    let frame = |cx: &mut TestAppContext| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(33));
-        cx.run_until_parked();
-        cx.simulate_window_frame(window);
-    };
+    bring_forward(cx, window);
+    let frame = |cx: &mut TestAppContext| frame_at(cx, window);
     for _ in 0..30 {
         frame(cx);
     }
@@ -3262,21 +3133,13 @@ fn streams_without_redrawing_the_rest_here(cx: &mut TestAppContext, spot: Spot) 
 fn a_streamed_chunk_draws_once_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     world.say_back("はい");
     say_here(cx, &here, "はい");
     wait_here(cx, &here, "生れたかと");
     let window = here.window;
-    cx.update_window(window, |_, window, _| window.activate_window())
-        .unwrap();
-    cx.run_until_parked();
-    let frame = |cx: &mut TestAppContext| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(33));
-        cx.run_until_parked();
-        cx.simulate_window_frame(window);
-    };
+    bring_forward(cx, window);
+    let frame = |cx: &mut TestAppContext| frame_at(cx, window);
     for _ in 0..30 {
         frame(cx);
     }
@@ -3331,21 +3194,13 @@ every_place!(
 fn a_long_streamed_reply_builds_only_the_blocks_near_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     world.say_back("はい");
     say_here(cx, &here, "はい");
     wait_here(cx, &here, "生れたかと");
     let window = here.window;
-    cx.update_window(window, |_, window, _| window.activate_window())
-        .unwrap();
-    cx.run_until_parked();
-    let frame = |cx: &mut TestAppContext| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(33));
-        cx.run_until_parked();
-        cx.simulate_window_frame(window);
-    };
+    bring_forward(cx, window);
+    let frame = |cx: &mut TestAppContext| frame_at(cx, window);
     for _ in 0..30 {
         frame(cx);
     }
@@ -3418,21 +3273,13 @@ every_place!(
 fn a_long_reply_ends_with_its_end_in_view_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     world.say_back("はい");
     say_here(cx, &here, "はい");
     wait_here(cx, &here, "生れたかと");
     let window = here.window;
-    cx.update_window(window, |_, window, _| window.activate_window())
-        .unwrap();
-    cx.run_until_parked();
-    let frame = |cx: &mut TestAppContext| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(33));
-        cx.run_until_parked();
-        cx.simulate_window_frame(window);
-    };
+    bring_forward(cx, window);
+    let frame = |cx: &mut TestAppContext| frame_at(cx, window);
     for _ in 0..30 {
         frame(cx);
     }
@@ -3493,21 +3340,13 @@ every_place!(
 fn lights_the_working_words_without_redrawing_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     world.say_back("はい");
     say_here(cx, &here, "はい");
     wait_here(cx, &here, "生れたかと");
     let window = here.window;
-    cx.update_window(window, |_, window, _| window.activate_window())
-        .unwrap();
-    cx.run_until_parked();
-    let frame = |cx: &mut TestAppContext| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(33));
-        cx.run_until_parked();
-        cx.simulate_window_frame(window);
-    };
+    bring_forward(cx, window);
+    let frame = |cx: &mut TestAppContext| frame_at(cx, window);
     let lit = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, _| window.text_shimmers().len())
             .unwrap()
@@ -3627,13 +3466,7 @@ fn a_pane_bot_sends_a_waiting_follow_up_to_parallel(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let bots = three_bots(&mut store);
     let one = store
-        .create_task(
-            None,
-            &TaskDraft {
-                title: "それは".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &TaskDraft::titled("それは"))
         .unwrap()
         .id;
     let world = start_with(cx, store, bots);
@@ -3738,13 +3571,7 @@ fn a_pane_bot_takes_its_parallel_chat_back_as_a_follow_up(cx: &mut TestAppContex
     let mut store = Store::open_in_memory().unwrap();
     let bots = three_bots(&mut store);
     let one = store
-        .create_task(
-            None,
-            &TaskDraft {
-                title: "それは".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &TaskDraft::titled("それは"))
         .unwrap()
         .id;
     let world = start_with(cx, store, bots);
@@ -3757,12 +3584,7 @@ fn a_pane_bot_takes_its_parallel_chat_back_as_a_follow_up(cx: &mut TestAppContex
         s.busy && s.pending.is_some()
     });
 
-    *world.gh.lock().unwrap() = if cfg!(windows) {
-        "ping -n 120 127.0.0.1"
-    } else {
-        "sleep 120"
-    }
-    .to_owned();
+    world.hang_gh();
     world.routes.lock().unwrap().push_back("NEW".into());
     say_in(
         cx,
@@ -3806,13 +3628,7 @@ fn sends_a_waiting_follow_up_to_parallel_here(cx: &mut TestAppContext, spot: Spo
     let (dir, path, mut store) = file_store();
     let bots = three_bots(&mut store);
     let one = store
-        .create_task(
-            None,
-            &TaskDraft {
-                title: "それは".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &TaskDraft::titled("それは"))
         .unwrap()
         .id;
     let mut world = start_with(cx, store, bots);
@@ -3881,12 +3697,7 @@ fn sends_a_waiting_follow_up_to_parallel_here(cx: &mut TestAppContext, spot: Spo
         "{spot:?}: もなかったから別段、は何だかフワフワした感じが"
     );
 
-    *world.gh.lock().unwrap() = if cfg!(windows) {
-        "ping -n 120 127.0.0.1"
-    } else {
-        "sleep 120"
-    }
-    .to_owned();
+    world.hang_gh();
     world.routes.lock().unwrap().push_back("NEW".into());
     let link = "https://github.com/example/repo/issues/1 ばかりで";
     say_here(cx, &here, link);
@@ -4074,8 +3885,7 @@ fn copies_markdown_as_written_here(cx: &mut TestAppContext, spot: Spot) {
     use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     world.say_back(MARKDOWN_REPLY);
     say_here(cx, &here, "うわり");
     wait_here(cx, &here, "生れたかと");
@@ -4388,8 +4198,7 @@ fn clipboard(cx: &mut TestAppContext) -> Option<String> {
 fn copies_each_code_block_from_its_button_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     world.say_back(CODE_REPLY);
     say_here(cx, &here, "うわり");
     wait_here(cx, &here, "生れたかと");
@@ -4436,8 +4245,7 @@ every_place!(
 fn copies_a_code_block_still_being_written_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     world.say_back("名前はまだ無い");
     say_here(cx, &here, "どこで生れたか");
     wait_here(cx, &here, "生れたかと");
@@ -4483,14 +4291,12 @@ every_place!(
 );
 
 fn items_here(cx: &mut TestAppContext, here: &Here) -> usize {
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     cx.update(|cx| here.chat.read(cx).session().read(cx).items.len())
 }
 
 fn show_bot_here(cx: &mut TestAppContext, here: &Here, bot: &str) {
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let chat = here.chat.clone();
     ui(cx, here.window, |_, cx| {
         chat.update(cx, |p, cx| p.show_bot(bot, cx))
@@ -4612,8 +4418,7 @@ fn chats_of(cx: &mut TestAppContext, world: &World, bot: &str, n: usize) {
 
 fn pick_bot_here(cx: &mut TestAppContext, here: &Here, bot: &str) {
     let ix = bots(cx).iter().position(|b| b.id == bot).expect("bot いう");
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     ui(cx, here.window, |window, cx| match here.pane {
         Some(pane) => window
             .within(("pane", pane as usize))
@@ -5005,8 +4810,8 @@ fn a_bot_row_is_closed_by_escape_and_edited_by_its_buttons(cx: &mut TestAppConte
 
     press_row(cx, window, &view, place, 1);
     assert_eq!(open_bot_of(cx, &view, place), Some(world.a.id.clone()));
-    ui(cx, window, |window, cx| window.click("ai-bot-name", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    click(cx, window, "ai-bot-name");
+    press(cx, window, "escape");
     assert_eq!(open_bot_of(cx, &view, place), None);
 
     press_row(cx, window, &view, place, 1);
@@ -5016,7 +4821,7 @@ fn a_bot_row_is_closed_by_escape_and_edited_by_its_buttons(cx: &mut TestAppConte
         .find(|p| p.as_str() != now)
         .unwrap();
     reveal_settings(cx, window, "ai-bot-service", -120.);
-    ui(cx, window, |window, cx| window.click("ai-bot-service", cx));
+    click(cx, window, "ai-bot-service");
     pick_menu_item(cx, window, other.label());
     assert_eq!(
         read(cx, |s| s.bot_choice(&world.a.id)).provider,
@@ -5043,9 +4848,7 @@ fn a_bot_row_is_closed_by_escape_and_edited_by_its_buttons(cx: &mut TestAppConte
     close_open_bot(cx, window, &view, place);
     reveal_settings(cx, window, ("ai-bot", 2usize), 120.);
     hover(cx, window, ("ai-bot", 2usize));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-bot-delete", 2usize), cx)
-    });
+    click(cx, window, ("ai-bot-delete", 2usize));
     let left: Vec<String> = bots(cx).into_iter().map(|b| b.id).collect();
     assert_eq!(left, vec![world.first.id.clone(), world.a.id.clone()]);
 }
@@ -5056,14 +4859,12 @@ fn escape_in_the_settings_dialog_closes_the_open_bot_row_first(cx: &mut TestAppC
     let (window, view) = open(cx);
     let place = Place::Customize;
     open_place(cx, window, &view, place);
-    ui(cx, window, |window, cx| {
-        window.click(("ai-bot", 1usize), cx)
-    });
+    click(cx, window, ("ai-bot", 1usize));
     assert!(open_bot_of(cx, &view, place).is_some());
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert_eq!(open_bot_of(cx, &view, place), None);
     assert!(cx.update(|cx| view.read(cx).modal == Modal::Appearance));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(cx.update(|cx| view.read(cx).modal == Modal::None));
 }
 
@@ -5256,13 +5057,7 @@ fn a_confirmation_and_an_added_service_are_handled_from_another_process(cx: &mut
         db::shared(cx).update(cx, |db, cx| {
             let t = db
                 .store
-                .create_task(
-                    None,
-                    &TaskDraft {
-                        title: "吾輩は猫である".into(),
-                        ..Default::default()
-                    },
-                )
+                .create_task(None, &TaskDraft::titled("吾輩は猫である"))
                 .unwrap();
             cx.notify();
             t.id
@@ -5309,13 +5104,7 @@ fn a_waiting_follow_up_is_taken_back_from_another_process(cx: &mut TestAppContex
         db::shared(cx).update(cx, |db, cx| {
             let t = db
                 .store
-                .create_task(
-                    None,
-                    &TaskDraft {
-                        title: "吾輩は猫である".into(),
-                        ..Default::default()
-                    },
-                )
+                .create_task(None, &TaskDraft::titled("吾輩は猫である"))
                 .unwrap();
             cx.notify();
             t.id
@@ -5372,10 +5161,7 @@ fn a_failed_run_is_dismissed_and_run_again_from_another_process(cx: &mut TestApp
     let _chat = open_chat_pane(cx, window, &view);
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
-            let draft = TaskDraft {
-                title: "吾輩は猫である".into(),
-                ..Default::default()
-            };
+            let draft = TaskDraft::titled("吾輩は猫である");
             db.store.create_task(None, &draft).unwrap();
             cx.notify();
         })
@@ -5410,10 +5196,7 @@ fn the_main_chat_pane_of_the_bots_window_is_closed_and_popped_out(cx: &mut TestA
     let world = start(cx);
     let task = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
-            let draft = TaskDraft {
-                title: "吾輩は猫である".into(),
-                ..Default::default()
-            };
+            let draft = TaskDraft::titled("吾輩は猫である");
             let t = db.store.create_task(None, &draft).unwrap();
             cx.notify();
             t.id
@@ -5513,8 +5296,7 @@ fn the_main_chat_pane_of_the_bots_window_is_closed_and_popped_out(cx: &mut TestA
 fn a_long_chat_draws_only_the_rows_near_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let window = here.window;
     let talk = cx.update(|cx| here.chat.read(cx).session().clone());
     let turns = 80;
@@ -5532,12 +5314,7 @@ fn a_long_chat_draws_only_the_rows_near_here(cx: &mut TestAppContext, spot: Spot
     });
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
-    let frame = |cx: &mut TestAppContext| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(33));
-        cx.run_until_parked();
-        cx.simulate_window_frame(window);
-    };
+    let frame = |cx: &mut TestAppContext| frame_at(cx, window);
     for _ in 0..30 {
         frame(cx);
     }
@@ -5612,12 +5389,8 @@ fn saved_chat(cx: &mut TestAppContext, world: &World, turns: usize) -> String {
 }
 
 fn saved_spot(cx: &mut TestAppContext, chat: &str) -> Option<String> {
-    cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .setting(&malakt_mahoz::chat_spot::key(chat))
-            .unwrap()
+    store(cx, |s| {
+        s.setting(&malakt_mahoz::chat_spot::key(chat)).unwrap()
     })
 }
 
@@ -5645,8 +5418,7 @@ fn rest_here(cx: &mut TestAppContext, here: &Here) {
 }
 
 fn scroll_up_here(cx: &mut TestAppContext, here: &Here, by: f32) {
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let mut chat = None;
     ui(cx, here.window, |window, _| {
         chat = Some(match here.pane {
@@ -5815,7 +5587,7 @@ fn opening_and_closing_a_chat_saves_no_spot(cx: &mut TestAppContext) {
         app: None,
     };
     rest_here(cx, &here);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    click(cx, window, "ai-toggle");
     drop(here);
     drop(view);
     cx.update_window(window, |_, window, _| window.remove_window())
@@ -5963,24 +5735,6 @@ every_place!(
     every_place_turns_a_background_vivid_and_moving_only_behind_its_bot,
     a_bot_background_turns_vivid_and_moves_only_behind_its_bot
 );
-
-fn round_corners_show_what_is_around(cx: &mut TestAppContext, window: AnyWindowHandle, at: &str) {
-    for scale in [1., 1.25, 1.5, 1.75, 2.] {
-        cx.simulate_window_scale(window, scale);
-        cx.run_until_parked();
-        ui(cx, window, |_, _| {});
-        let leaks = cx
-            .update_window(window, |_, window, _| window.corner_leaks())
-            .unwrap();
-        assert!(leaks.is_empty(), "{at} {scale} {leaks:?}");
-        cx.simulate_window_frame(window);
-        cx.run_until_parked();
-        let leaks = cx
-            .update_window(window, |_, window, _| window.corner_leaks())
-            .unwrap();
-        assert!(leaks.is_empty(), "{at} {scale} {leaks:?}");
-    }
-}
 
 fn a_moving_bot_background_stays_inside_the_round_corners(cx: &mut TestAppContext, spot: Spot) {
     use malakt_mahoz::theme::{self, Choice};
@@ -6467,12 +6221,8 @@ fn a_thread_comes_back_after_a_restart_and_goes_with_its_chat(cx: &mut TestAppCo
     cx.update(|cx| shared.update(cx, |s, cx| s.delete_chat(&chat, cx)));
     cx.run_until_parked();
     assert!(read(cx, |s| s.threads.is_empty()));
-    let left = cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .setting(&format!("ai.chat.{}", saved[0].id))
-            .unwrap()
+    let left = store(cx, |s| {
+        s.setting(&format!("ai.chat.{}", saved[0].id)).unwrap()
     });
     assert_eq!(left, None);
 }
@@ -6481,13 +6231,7 @@ fn opens_a_running_parallel_chat_as_a_thread_here(cx: &mut TestAppContext, spot:
     let (dir, path, mut store) = file_store();
     let bots = three_bots(&mut store);
     let one = store
-        .create_task(
-            None,
-            &TaskDraft {
-                title: "それは".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &TaskDraft::titled("それは"))
         .unwrap()
         .id;
     let mut world = start_with(cx, store, bots);
@@ -6511,12 +6255,7 @@ fn opens_a_running_parallel_chat_as_a_thread_here(cx: &mut TestAppContext, spot:
         seen(cx, &talk, &|s| s.busy && s.pending.is_some()),
         "{spot:?}"
     );
-    *world.gh.lock().unwrap() = if cfg!(windows) {
-        "ping -n 120 127.0.0.1"
-    } else {
-        "sleep 120"
-    }
-    .to_owned();
+    world.hang_gh();
     world.routes.lock().unwrap().push_back("NEW".into());
     let text = "https://github.com/k3vq9zmt/x8w2pdln/issues/1 ばかりで";
     say_here(cx, &here, text);
@@ -6670,8 +6409,7 @@ fn shows_the_url_over_links_of_replies_here(cx: &mut TestAppContext, spot: Spot)
     use gpui_kit::test::TestEventExt;
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     world.say_back(LINK_REPLY);
     say_here(cx, &here, "うわり");
     wait_here(cx, &here, "生れたかと");
@@ -6760,13 +6498,7 @@ fn wait_terminal(cx: &mut TestAppContext, id: u64, text: &str) {
 #[cfg(unix)]
 fn drives_several_terminals_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
-    let sh = malakt_term::Profile {
-        id: "sh".into(),
-        name: "sh".into(),
-        kind: malakt_term::profile::Kind::Shell,
-        program: "/bin/sh".into(),
-        args: Vec::new(),
-    };
+    let sh = profile("sh", "/bin/sh");
     cx.update(|cx| {
         malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.set_profiles(vec![sh], cx))
     });
@@ -6875,13 +6607,7 @@ every_place!(
 #[cfg(unix)]
 fn continues_the_cli_in_a_terminal_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
-    let sh = malakt_term::Profile {
-        id: "sh".into(),
-        name: "sh".into(),
-        kind: malakt_term::profile::Kind::Shell,
-        program: "/bin/sh".into(),
-        args: Vec::new(),
-    };
+    let sh = profile("sh", "/bin/sh");
     cx.update(|cx| {
         malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.set_profiles(vec![sh], cx))
     });
@@ -6970,13 +6696,7 @@ every_place!(
 #[gpui_kit::test]
 fn continuing_the_cli_keeps_the_terminal_pane_of_the_same_window(cx: &mut TestAppContext) {
     let world = start(cx);
-    let sh = malakt_term::Profile {
-        id: "sh".into(),
-        name: "sh".into(),
-        kind: malakt_term::profile::Kind::Shell,
-        program: "/bin/sh".into(),
-        args: Vec::new(),
-    };
+    let sh = profile("sh", "/bin/sh");
     cx.update(|cx| {
         malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.set_profiles(vec![sh], cx));
         ai::shared(cx).update(cx, |s, _| s.agent_program = Some("echo".into()));
@@ -7048,13 +6768,7 @@ fn shows_the_terminal_pane_behind_a_tab_of_another_window_here(
 
 fn shows_the_terminal_pane_of_another_window(cx: &mut TestAppContext, spot: Spot, behind: bool) {
     let world = start(cx);
-    let sh = malakt_term::Profile {
-        id: "sh".into(),
-        name: "sh".into(),
-        kind: malakt_term::profile::Kind::Shell,
-        program: "/bin/sh".into(),
-        args: Vec::new(),
-    };
+    let sh = profile("sh", "/bin/sh");
     cx.update(|cx| {
         malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.set_profiles(vec![sh], cx))
     });
@@ -7415,13 +7129,7 @@ every_place!(
 #[cfg(unix)]
 fn a_terminal_opened_by_a_bot_stays_with_that_bot_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
-    let sh = malakt_term::Profile {
-        id: "sh".into(),
-        name: "sh".into(),
-        kind: malakt_term::profile::Kind::Shell,
-        program: "/bin/sh".into(),
-        args: Vec::new(),
-    };
+    let sh = profile("sh", "/bin/sh");
     cx.update(|cx| {
         malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.set_profiles(vec![sh], cx))
     });
@@ -7469,8 +7177,7 @@ every_place!(
 fn fits_long_links_in_every_bubble_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let body = (0..1)
         .map(|n| format!("吾輩は猫である。名前はまだ無い。q7xk{n}（https://q7xk2mvp.example/zcqb7stw/b8w3nz5r?k3vn8rtc=y9fz3wqd&q7xk2mvp=zcqb7stw{n}）どこで生れたかとんと見当がつかぬ。\n\n- zcqb{n}: https://q7xk2mvp.example/zcqb7stw/b8w3nz5r/k3vn8rtc?y9fz3wqd={n} 吾輩はここで始めて"))
         .collect::<Vec<_>>()
@@ -7502,12 +7209,7 @@ fn fits_long_links_in_every_bubble_here(cx: &mut TestAppContext, spot: Spot) {
             cx.notify();
         })
     });
-    let frame = |cx: &mut TestAppContext| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(33));
-        cx.run_until_parked();
-        cx.simulate_window_frame(window);
-    };
+    let frame = |cx: &mut TestAppContext| frame_at(cx, window);
     let check = |cx: &mut TestAppContext, width: f32, ids: Vec<gpui_kit::ElementId>| {
         gpui_kit::VisualTestContext::from_window(window, cx)
             .simulate_resize(gpui_kit::size(px(width), px(3000.)));
@@ -7585,8 +7287,7 @@ every_place!(
 );
 
 fn retype_here(cx: &mut TestAppContext, here: &Here, text: &str) {
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let chat = here.chat.clone();
     ui(cx, here.window, |window, cx| {
         chat.update(cx, |pane, cx| pane.focus_input(window, cx));
@@ -7599,8 +7300,7 @@ fn retype_here(cx: &mut TestAppContext, here: &Here, text: &str) {
 }
 
 fn send_button_here(cx: &mut TestAppContext, here: &Here) -> (bool, Option<String>) {
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let mut out = (false, None);
     ui(cx, here.window, |window, _| {
         let found = match here.pane {

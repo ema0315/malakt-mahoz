@@ -436,15 +436,7 @@ mod tests {
         assert_eq!(s.active_ticket_count(&task.id).unwrap(), 1);
         assert!(s.comments(&task.id).unwrap().is_empty());
         let mut plain = Store::open_in_memory().unwrap();
-        let t = plain
-            .create_task(
-                None,
-                &TaskDraft {
-                    title: "メモ".into(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        let t = plain.create_task(None, &TaskDraft::titled("メモ")).unwrap();
         let ticket = plain.issue_ticket(&t.id, None).unwrap();
         let report = plain.redeem_ticket(&ticket.secret, "済み").unwrap();
         assert_eq!(report.author_id, None);
