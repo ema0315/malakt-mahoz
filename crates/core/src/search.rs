@@ -284,10 +284,7 @@ mod tests {
     use crate::{Scope, TaskDraft, TaskFilter};
 
     fn draft(title: &str) -> TaskDraft {
-        TaskDraft {
-            title: title.into(),
-            ..Default::default()
-        }
+        TaskDraft::titled(title)
     }
 
     fn fresh(store: &Store) -> HashMap<Id, String> {

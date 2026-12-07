@@ -1,8 +1,11 @@
+mod common;
+use common::*;
+
 use gpui_kit::component::input::InputState;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     px, size, AnyWindowHandle, AppContext, Bounds, Entity, Modifiers, MouseButton, Pixels, Point,
-    Size, TestAppContext, WindowBounds, WindowOptions,
+    Size, TestAppContext, WindowOptions,
 };
 use malakt_core::view::Tab;
 use malakt_core::{lock, DueRule, Role, Roles, Scope, Status, Store, TaskFilter};
@@ -13,26 +16,6 @@ fn start(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     store.set_due_alert_hour(0).unwrap();
     cx.update(|cx| malakt_mahoz::init(store, cx));
-}
-
-fn open(cx: &mut TestAppContext, window_size: Size<Pixels>) -> (AnyWindowHandle, Entity<MainView>) {
-    cx.update(|cx| {
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: Point::default(),
-                size: window_size,
-            })),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| {
-                let mut view = MainView::new(window, cx);
-                view.motion = false;
-                view
-            })
-        })
-        .expect("ウィンドウを開く")
-    })
 }
 
 fn passkey(
@@ -54,35 +37,21 @@ fn enable_lock(cx: &mut TestAppContext) {
     cx.update(|cx| db::shared(cx).update(cx, |db, _| lock::enable(&mut db.store).unwrap()));
 }
 
-fn win(width: f32, height: f32) -> Size<Pixels> {
-    let scale = malakt_mahoz::UI_SCALE;
-    size(px(width * scale), px(height * scale))
-}
-
 fn wide() -> Size<Pixels> {
     win(1280., 800.)
-}
-
-fn ui(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
-) {
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        f(window, cx);
-        window.render_frame(cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
 }
 
 fn unseen(window: &gpui_kit::Window, id: impl Into<gpui_kit::ElementId>) -> bool {
     window.try_find(id).is_none_or(|found| !found.visible())
 }
 
-fn store<R>(cx: &mut TestAppContext, f: impl FnOnce(&Store) -> R) -> R {
-    cx.update(|cx| f(&db::shared(cx).read(cx).store))
+fn quick_add(cx: &mut TestAppContext, window: AnyWindowHandle, title: &str) {
+    ui(cx, window, |window, cx| {
+        window.click("nav-all", cx);
+        window.click("quick-add", cx);
+        window.input(title, cx);
+        window.press("enter", cx);
+    });
 }
 
 fn all_tasks(cx: &mut TestAppContext) -> Vec<malakt_core::Task> {
@@ -94,12 +63,7 @@ fn works_right_after_first_launch(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
 
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("たそうだこ", cx);
-        window.press("enter", cx);
-    });
+    quick_add(cx, window, "たそうだこ");
     let tasks = all_tasks(cx);
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].title, "たそうだこ");
@@ -111,19 +75,19 @@ fn works_right_after_first_launch(cx: &mut TestAppContext) {
     });
     assert_eq!(all_tasks(cx).len(), 2);
 
-    ui(cx, window, |window, cx| window.click("nav-unfiled", cx));
+    click(cx, window, "nav-unfiled");
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.nav, Nav::Unfiled);
         assert_eq!(view.visible.len(), 2);
         assert_eq!((view.counts.open, view.counts.closed), (2, 0));
     });
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, window, ("title", 0usize));
     let opened = cx
         .update(|cx| view.read(cx).panel.clone())
         .expect("詳細が開く");
 
-    ui(cx, window, |window, cx| window.click("to-completed", cx));
+    click(cx, window, "to-completed");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     let task = store(cx, |s| s.task(&opened).unwrap());
     assert_eq!(task.status, Status::Completed);
@@ -140,7 +104,7 @@ fn works_right_after_first_launch(cx: &mut TestAppContext) {
         );
     });
 
-    ui(cx, window, |window, cx| window.click("tab-closed", cx));
+    click(cx, window, "tab-closed");
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.query.tab, Tab::Closed);
@@ -152,29 +116,20 @@ fn works_right_after_first_launch(cx: &mut TestAppContext) {
 fn tasks_only_others_hold_go_to_the_others_tab(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
-    let phj6yuzl = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                s.create_person("自分", true)?;
-                let phj6yuzl = s.create_person("zcqb7stw", false)?.id;
-                let draft = |title: &str, people: Vec<String>| malakt_core::TaskDraft {
-                    title: title.into(),
-                    assignee_ids: people,
-                    ..Default::default()
-                };
-                s.create_task(None, &draft("て煮て食うとい", vec![phj6yuzl.clone()]))?;
-                s.create_task(None, &draft("人間中で一", vec![]))?;
-                Ok(phj6yuzl)
-            })
-            .unwrap()
-        })
-    });
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("の書生とい", cx);
-        window.press("enter", cx);
-    });
+    let phj6yuzl = write_in(cx, &view, |s| {
+        s.create_person("自分", true)?;
+        let phj6yuzl = s.create_person("zcqb7stw", false)?.id;
+        let draft = |title: &str, people: Vec<String>| malakt_core::TaskDraft {
+            title: title.into(),
+            assignee_ids: people,
+            ..Default::default()
+        };
+        s.create_task(None, &draft("て煮て食うとい", vec![phj6yuzl.clone()]))?;
+        s.create_task(None, &draft("人間中で一", vec![]))?;
+        Ok(phj6yuzl)
+    })
+    .unwrap();
+    quick_add(cx, window, "の書生とい");
     let titles = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             let v = view.read(cx);
@@ -194,13 +149,13 @@ fn tasks_only_others_hold_go_to_the_others_tab(cx: &mut TestAppContext) {
     });
     assert_eq!(titles(cx), ["の書生とい", "人間中で一"]);
 
-    ui(cx, window, |window, cx| window.click("tab-others", cx));
+    click(cx, window, "tab-others");
     cx.update(|cx| assert_eq!(view.read(cx).query.tab, Tab::Others));
     assert_eq!(titles(cx), ["て煮て食うとい"]);
 
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
-    ui(cx, window, |window, cx| window.click("p-assignees", cx));
-    ui(cx, window, |window, cx| window.click(("p-as", 0usize), cx));
+    click(cx, window, ("title", 0usize));
+    click(cx, window, "p-assignees");
+    click(cx, window, ("p-as", 0usize));
     let task = all_tasks(cx)
         .into_iter()
         .find(|t| t.title == "て煮て食うとい")
@@ -216,15 +171,10 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
 
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("たしかもあ", cx);
-        window.press("enter", cx);
-    });
+    quick_add(cx, window, "たしかもあ");
     let unfiled = all_tasks(cx).remove(0);
 
-    ui(cx, window, |window, cx| window.click("add-workspace", cx));
+    click(cx, window, "add-workspace");
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.modal, Modal::None);
@@ -242,14 +192,12 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).workspace_naming, None));
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(parent.id.clone())));
 
-    ui(cx, window, |window, cx| {
-        window.click(("ws-more", 0usize), cx)
-    });
+    click(cx, window, ("ws-more", 0usize));
     for key in ["down", "down", "down", "enter"] {
-        ui(cx, window, |window, cx| window.press(key, cx));
+        press(cx, window, key);
     }
-    ui(cx, window, |window, cx| window.input("会場", cx));
-    ui(cx, window, |window, cx| window.click("quick-add", cx));
+    input(cx, window, "会場");
+    click(cx, window, "quick-add");
     cx.update(|cx| assert_eq!(view.read(cx).workspace_naming, None));
     let all = store(cx, |s| s.workspaces().unwrap());
     let child = all
@@ -259,11 +207,7 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
         .clone();
     assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
 
-    ui(cx, window, |window, cx| {
-        window.click("quick-add", cx);
-        window.input("た所でニャ", cx);
-        window.press("enter", cx);
-    });
+    click_input_press(cx, window, "quick-add", "た所でニャ", "enter");
     let inside = store(cx, |s| s.tasks(&child.id, &TaskFilter::default()).unwrap());
     assert_eq!(inside.len(), 1);
     assert_eq!(inside[0].title, "た所でニャ");
@@ -275,9 +219,7 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
             (1, 0)
         )
     });
-    ui(cx, window, |window, cx| {
-        window.click(("folder-toggle", 0usize), cx)
-    });
+    click(cx, window, ("folder-toggle", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 1));
 
     cx.update(|cx| {
@@ -302,8 +244,8 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
         assert_eq!(view.open_counts.get(&child.id), Some(&2));
     });
 
-    ui(cx, window, |window, cx| window.click("add-workspace", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, "add-workspace");
+    press(cx, window, "enter");
     let all = store(cx, |s| s.workspaces().unwrap());
     assert_eq!(all.len(), 3);
     let added = all
@@ -334,27 +276,21 @@ fn nested_workspaces_and_filing_later(cx: &mut TestAppContext) {
             .expect("とんと見当がつか");
         assert!(!naming.created);
     });
-    ui(cx, window, |window, cx| {
-        window.press("backspace", cx);
-        window.press("enter", cx);
-    });
+    press_keys(cx, window, &["backspace", "enter"]);
     assert_eq!(
         store(cx, |s| s.workspace(&added).unwrap()).name,
         malakt_mahoz::state::NEW_WORKSPACE_NAME
     );
     rename(cx);
-    ui(cx, window, |window, cx| window.input("かったただ", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    input(cx, window, "かったただ");
+    press(cx, window, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).workspace_naming, None));
     assert_eq!(
         store(cx, |s| s.workspace(&added).unwrap()).name,
         malakt_mahoz::state::NEW_WORKSPACE_NAME
     );
     rename(cx);
-    ui(cx, window, |window, cx| {
-        window.input("は猫であ", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "は猫であ", "enter");
     assert_eq!(store(cx, |s| s.workspace(&added).unwrap()).name, "は猫であ");
 }
 
@@ -368,11 +304,7 @@ fn windows_share_changes(cx: &mut TestAppContext) {
         second_view.update(cx, |v, cx| v.go(Nav::All, cx));
     });
 
-    ui(cx, first, |window, cx| {
-        window.click("quick-add", cx);
-        window.input("あるしかしその当", cx);
-        window.press("enter", cx);
-    });
+    click_input_press(cx, first, "quick-add", "あるしかしその当", "enter");
     ui(cx, second, |_, _| {});
     cx.update(|cx| {
         assert_eq!(first_view.read(cx).visible.len(), 1);
@@ -381,7 +313,7 @@ fn windows_share_changes(cx: &mut TestAppContext) {
     });
 
     let id = all_tasks(cx).remove(0).id;
-    ui(cx, second, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, second, ("title", 0usize));
     cx.update(|cx| assert_eq!(second_view.read(cx).panel.as_deref(), Some(id.as_str())));
     cx.update(|cx| {
         first_view.update(cx, |v, cx| {
@@ -412,7 +344,7 @@ fn lock_hides_every_window(cx: &mut TestAppContext) {
     });
 
     let asked = passkey(cx, Err(Failure::Denied));
-    ui(cx, first, |window, cx| window.click("unlock", cx));
+    click(cx, first, "unlock");
     cx.update(|cx| {
         assert!(!first_view.read(cx).unlocked(cx));
         assert!(!first_view.read(cx).verifying(cx));
@@ -424,7 +356,7 @@ fn lock_hides_every_window(cx: &mut TestAppContext) {
     assert_eq!(*asked.lock().unwrap(), ["ロックを解除"]);
 
     passkey(cx, Ok(()));
-    ui(cx, first, |window, cx| window.click("unlock", cx));
+    click(cx, first, "unlock");
     cx.update(|cx| {
         assert!(first_view.read(cx).unlocked(cx));
         assert!(
@@ -513,13 +445,6 @@ fn start_pair(a: &mut TestAppContext, b: &mut TestAppContext, path: &std::path::
     pump(a, b);
 }
 
-fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
-    for _ in 0..4 {
-        a.run_until_parked();
-        b.run_until_parked();
-    }
-}
-
 fn tasks_here(cx: &mut TestAppContext) -> malakt_core::Tasks {
     cx.update(|cx| db::shared(cx).read(cx).store.all_tasks().unwrap())
 }
@@ -542,10 +467,7 @@ fn a_task_changed_in_one_process_is_patched_in_the_others_without_reading_the_re
     let path = dir.path().join("data.sqlite3");
     let (kept, moved) = {
         let mut store = Store::open(&path).unwrap();
-        let draft = |title: &str| malakt_core::TaskDraft {
-            title: title.into(),
-            ..Default::default()
-        };
+        let draft = |title: &str| malakt_core::TaskDraft::titled(title);
         (
             store
                 .create_task(None, &draft("吾輩は猫である"))
@@ -1019,16 +941,7 @@ fn only_the_parent_delivers_os_notices(a: &mut TestAppContext, b: &mut TestAppCo
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data.sqlite3");
     start_pair(a, b, &path);
-    let pending = |cx: &mut TestAppContext| {
-        cx.update(|cx| {
-            db::shared(cx)
-                .read(cx)
-                .store
-                .undelivered_notices()
-                .unwrap()
-                .len()
-        })
-    };
+    let pending = |cx: &mut TestAppContext| store(cx, |s| s.undelivered_notices().unwrap().len());
     let (_child, _) = open(b, wide());
     pump(a, b);
     b.update(|cx| {
@@ -1141,7 +1054,7 @@ fn header_menu_locks_the_app(cx: &mut TestAppContext) {
             malakt_mahoz::state::CustomizeSection::Lock
         );
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
 
     enable_lock(cx);
     right_click_header(cx);
@@ -1224,7 +1137,7 @@ fn header_menu_keeps_the_window_on_top(cx: &mut TestAppContext) {
         assert!(window.try_find_by_label("最前面の表示を解除").is_some());
         assert!(window.try_find_by_label("常に最前面に表示").is_none());
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
 
     ui(cx, window, |window, cx| window.click("window-on-top", cx));
     assert!(!cx.update(|cx| view.read(cx).on_top));
@@ -1265,11 +1178,9 @@ fn lock_key_locks_or_opens_the_lock_setting(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
     enable_lock(cx);
-    ui(cx, window, |window, cx| window.press("ctrl-l", cx));
+    press(cx, window, "ctrl-l");
     cx.update(|cx| assert!(view.read(cx).unlocked(cx)));
-    ui(cx, window, |window, cx| {
-        window.press("secondary-shift-l", cx)
-    });
+    press(cx, window, "secondary-shift-l");
     cx.update(|cx| assert!(!view.read(cx).unlocked(cx)));
 }
 
@@ -1277,9 +1188,7 @@ fn lock_key_locks_or_opens_the_lock_setting(cx: &mut TestAppContext) {
 fn lock_key_without_lock_opens_the_setting(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        window.press("secondary-shift-l", cx)
-    });
+    press(cx, window, "secondary-shift-l");
     cx.update(|cx| {
         let view = view.read(cx);
         assert!(view.unlocked(cx));
@@ -1297,12 +1206,7 @@ fn export_then_import(cx: &mut TestAppContext) {
     let path = dir.path().join("書き出し.zip");
     start(cx);
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("この書生という", cx);
-        window.press("enter", cx);
-    });
+    quick_add(cx, window, "この書生という");
     cx.update(|cx| view.update(cx, |v, cx| v.export_to(&path, cx)));
     assert!(path.exists());
     cx.update(|cx| assert!(view.read(cx).notice.is_some()));
@@ -1336,10 +1240,7 @@ fn all_tasks_show_their_workspace(cx: &mut TestAppContext) {
             let s = &mut db.store;
             let parent = s.create_workspace(None, "族であったそ").unwrap();
             let child = s.create_workspace(Some(&parent.id), "会場").unwrap();
-            let draft = |title: &str| malakt_core::TaskDraft {
-                title: title.into(),
-                ..Default::default()
-            };
+            let draft = |title: &str| malakt_core::TaskDraft::titled(title);
             s.create_task(Some(&child.id), &draft("た所でニャ"))
                 .unwrap();
             s.create_task(None, &draft("たそうだこ")).unwrap();
@@ -1364,9 +1265,7 @@ fn all_tasks_show_their_workspace(cx: &mut TestAppContext) {
             window.click(("home", filed), cx);
         });
         cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(child.clone())));
-        ui(cx, window, |window, _| {
-            assert!(window.try_find(("home", 0usize)).is_none())
-        });
+        assert!(!found(cx, window, ("home", 0usize)));
     }
 }
 
@@ -1405,9 +1304,7 @@ fn labels_belong_to_their_workspace(cx: &mut TestAppContext) {
     assert_eq!(go(cx, Nav::Unfiled), ["買い物"]);
     assert_eq!(go(cx, Nav::All), ["PR", "issue", "感じ", "買い物"]);
 
-    ui(cx, window, |window, _| {
-        assert!(window.find("f-category").visible())
-    });
+    assert!(visible(cx, window, "f-category"));
 
     go(cx, Nav::Workspace(a.clone()));
     cx.update(|cx| {
@@ -1547,29 +1444,25 @@ fn narrow_window_menu_opens_and_closes(cx: &mut TestAppContext) {
     let (window, view) = open(cx, win(520., 800.));
 
     assert!(!cx.update(|cx| view.read(cx).sidebar_open));
-    ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| {
-        window.click("quick-add", cx);
-        window.input("たそうだこ", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "toggle-sidebar");
+    click(cx, window, "nav-all");
+    click_input_press(cx, window, "quick-add", "たそうだこ", "enter");
     assert_eq!(all_tasks(cx).len(), 1);
 
-    ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
+    click(cx, window, "toggle-sidebar");
     assert!(cx.update(|cx| view.read(cx).sidebar_open));
 
-    ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
+    click(cx, window, "toggle-sidebar");
     assert!(!cx.update(|cx| view.read(cx).sidebar_open));
 
-    ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "toggle-sidebar");
+    click(cx, window, "nav-all");
     cx.update(|cx| {
         let view = view.read(cx);
         assert!(!view.sidebar_open);
         assert_eq!(view.nav, Nav::All);
     });
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, window, ("title", 0usize));
     assert!(cx.update(|cx| view.read(cx).panel.is_some()));
 }
 
@@ -1577,31 +1470,22 @@ fn narrow_window_menu_opens_and_closes(cx: &mut TestAppContext) {
 fn assignee_roles_and_per_person_completion(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
-    let (me, phj6yuzl) = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                Ok((
-                    s.create_person("自分", true)?.id,
-                    s.create_person("zcqb7stw", false)?.id,
-                ))
-            })
-            .unwrap()
-        })
-    });
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("なかったただ", cx);
-        window.press("enter", cx);
-    });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    let (me, phj6yuzl) = write_in(cx, &view, |s| {
+        Ok((
+            s.create_person("自分", true)?.id,
+            s.create_person("zcqb7stw", false)?.id,
+        ))
+    })
+    .unwrap();
+    quick_add(cx, window, "なかったただ");
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
     let id = all_tasks(cx).remove(0).id;
     let load = |cx: &mut TestAppContext| store(cx, |s| s.task(&id).unwrap());
 
     assert_eq!(load(cx).assignee_ids, std::slice::from_ref(&me));
-    ui(cx, window, |window, cx| window.click("p-assignees", cx));
-    ui(cx, window, |window, cx| window.click(("p-as", 1usize), cx));
+    click(cx, window, "p-assignees");
+    click(cx, window, ("p-as", 1usize));
     let t = load(cx);
     assert_eq!(t.assignee_ids.len(), 2);
     assert!(t.assignee_roles.iter().all(|r| *r == Roles::R));
@@ -1611,28 +1495,18 @@ fn assignee_roles_and_per_person_completion(cx: &mut TestAppContext) {
     let (mine, theirs) = (row_of(&t, &me), row_of(&t, &phj6yuzl));
     let role_chip = |row: usize, role: Role| ("p-role", row * 4 + role as usize);
 
-    ui(cx, window, |window, cx| {
-        window.click(role_chip(mine, Role::A), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click(role_chip(theirs, Role::C), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click(role_chip(theirs, Role::R), cx)
-    });
+    click(cx, window, role_chip(mine, Role::A));
+    click(cx, window, role_chip(theirs, Role::C));
+    click(cx, window, role_chip(theirs, Role::R));
     let t = load(cx);
     assert_eq!(t.roles_of(&me).unwrap().to_string(), "R,A");
     assert_eq!(t.roles_of(&phj6yuzl).unwrap().to_string(), "C");
 
-    ui(cx, window, |window, cx| {
-        window.click(role_chip(theirs, Role::C), cx)
-    });
+    click(cx, window, role_chip(theirs, Role::C));
     assert_eq!(load(cx).roles_of(&phj6yuzl).unwrap().to_string(), "C");
     cx.update(|cx| assert!(view.read(cx).error.is_some()));
 
-    ui(cx, window, |window, cx| {
-        window.click(role_chip(theirs, Role::A), cx)
-    });
+    click(cx, window, role_chip(theirs, Role::A));
     let t = load(cx);
     assert_eq!(t.roles_of(&me).unwrap().to_string(), "R");
     assert_eq!(t.roles_of(&phj6yuzl).unwrap().to_string(), "A,C");
@@ -1649,18 +1523,14 @@ fn assignee_roles_and_per_person_completion(cx: &mut TestAppContext) {
         })
     });
 
-    ui(cx, window, |window, cx| window.click(("p-done", mine), cx));
+    click(cx, window, ("p-done", mine));
     let t = load(cx);
     assert_eq!((t.status, t.done_count()), (Status::NeedsAction, (1, 2)));
-    ui(cx, window, |window, cx| {
-        window.click(("p-done", theirs), cx)
-    });
+    click(cx, window, ("p-done", theirs));
     let t = load(cx);
     assert_eq!((t.status, t.done_count()), (Status::Completed, (2, 2)));
 
-    ui(cx, window, |window, cx| {
-        window.click(("p-done", theirs), cx)
-    });
+    click(cx, window, ("p-done", theirs));
     let t = load(cx);
     assert_eq!((t.status, t.done_count()), (Status::InProcess, (1, 2)));
     assert!(t.is_done_by(&me));
@@ -1670,24 +1540,20 @@ fn assignee_roles_and_per_person_completion(cx: &mut TestAppContext) {
 fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
-    let phj6yuzl = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "かぬ何でも".into(),
-                        description: "ったそうだ。**本文**を書く。".into(),
-                        ..Default::default()
-                    },
-                )?;
-                Ok(s.create_person("zcqb7stw n3vypxli", false)?.id)
-            })
-            .unwrap()
-        })
-    });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    let phj6yuzl = write_in(cx, &view, |s| {
+        s.create_task(
+            None,
+            &malakt_core::TaskDraft {
+                title: "かぬ何でも".into(),
+                description: "ったそうだ。**本文**を書く。".into(),
+                ..Default::default()
+            },
+        )?;
+        Ok(s.create_person("zcqb7stw n3vypxli", false)?.id)
+    })
+    .unwrap();
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
     let id = all_tasks(cx).remove(0).id;
     let comments = |cx: &mut TestAppContext| store(cx, |s| s.comments(&id).unwrap());
     let write = |cx: &mut TestAppContext, text: &str| {
@@ -1703,16 +1569,14 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     };
 
     write(cx, "我々を捕えて煮 @z");
-    ui(cx, window, |window, cx| {
-        window.click(("mention", 0usize), cx)
-    });
+    click(cx, window, ("mention", 0usize));
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).inputs.comment.read(cx).value().as_ref(),
             "我々を捕えて煮 @zcqb7stwn3vypxli "
         );
     });
-    ui(cx, window, |window, cx| window.click("comment-submit", cx));
+    click(cx, window, "comment-submit");
     let list = comments(cx);
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].mentions, std::slice::from_ref(&phj6yuzl));
@@ -1731,9 +1595,7 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
         cx.run_until_parked();
     };
     let body = |cx: &mut TestAppContext| comments(cx)[0].body.clone();
-    ui(cx, window, |window, cx| {
-        window.click(("edit-comment", 0usize), cx)
-    });
+    click(cx, window, ("edit-comment", 0usize));
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.editing_comment.as_deref(), Some(list[0].id.as_str()));
@@ -1744,51 +1606,35 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
         );
         assert_eq!(view.inputs.comment.read(cx).value().as_ref(), "");
     });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("comment-edit-input", 0usize)).is_some());
-    });
+    assert!(found(cx, window, ("comment-edit-input", 0usize)));
     rewrite(cx, "たから別段恐ろしいとも");
-    ui(cx, window, |window, cx| {
-        window.click(("comment-edit-save", 0usize), cx)
-    });
+    click(cx, window, ("comment-edit-save", 0usize));
     let list = comments(cx);
     assert_eq!(list[0].body, "たから別段恐ろしいとも");
     assert!(list[0].mentions.is_empty());
     cx.update(|cx| assert_eq!(view.read(cx).editing_comment, None));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("comment-edit-input", 0usize)).is_none());
-    });
+    assert!(!found(cx, window, ("comment-edit-input", 0usize)));
 
-    ui(cx, window, |window, cx| {
-        window.click(("edit-comment", 0usize), cx)
-    });
+    click(cx, window, ("edit-comment", 0usize));
     rewrite(cx, "たしかもあ");
-    ui(cx, window, |window, cx| {
-        window.click(("comment-edit-cancel", 0usize), cx)
-    });
+    click(cx, window, ("comment-edit-cancel", 0usize));
     assert_eq!(body(cx), "たから別段恐ろしいとも");
     cx.update(|cx| assert_eq!(view.read(cx).editing_comment, None));
-    ui(cx, window, |window, cx| {
-        window.click(("edit-comment", 0usize), cx)
-    });
+    click(cx, window, ("edit-comment", 0usize));
     rewrite(cx, "たしかもあ");
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert_eq!(body(cx), "たから別段恐ろしいとも");
     cx.update(|cx| assert_eq!(view.read(cx).editing_comment, None));
 
-    ui(cx, window, |window, cx| {
-        window.click(("edit-comment", 0usize), cx)
-    });
+    click(cx, window, ("edit-comment", 0usize));
     rewrite(cx, "キーで保存");
-    ui(cx, window, |window, cx| window.press("secondary-enter", cx));
+    press(cx, window, "secondary-enter");
     assert_eq!(body(cx), "キーで保存");
     cx.update(|cx| assert_eq!(view.read(cx).editing_comment, None));
 
-    ui(cx, window, |window, cx| {
-        window.click(("edit-comment", 0usize), cx)
-    });
+    click(cx, window, ("edit-comment", 0usize));
     rewrite(cx, "吾輩はここで始");
-    ui(cx, window, |window, cx| window.click("detail-title", cx));
+    click(cx, window, "detail-title");
     assert_eq!(body(cx), "吾輩はここで始");
     cx.update(|cx| assert_eq!(view.read(cx).editing_comment, None));
     cx.update_window(window, |_, _, cx| {
@@ -1808,7 +1654,7 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     })
     .unwrap();
     write(cx, "めじめした所でニャ");
-    ui(cx, window, |window, cx| window.click("comment-submit", cx));
+    click(cx, window, "comment-submit");
     let list = comments(cx);
     let root = list
         .iter()
@@ -1819,29 +1665,21 @@ fn comments_edit_mention_review_and_report(cx: &mut TestAppContext) {
     let root_ix = list.iter().position(|c| c.id == root.id).unwrap();
     cx.update(|cx| assert!(view.read(cx).pending_anchor.is_none()));
 
-    ui(cx, window, |window, cx| {
-        window.click(("thread-reply", root_ix), cx)
-    });
+    click(cx, window, ("thread-reply", root_ix));
     write(cx, "は猫である");
-    ui(cx, window, |window, cx| window.click("comment-submit", cx));
+    click(cx, window, "comment-submit");
     let list = comments(cx);
     let reply = list.iter().find(|c| c.reply_to.is_some()).expect("返信");
     assert_eq!(reply.reply_to.as_deref(), Some(root.id.as_str()));
-    ui(cx, window, |window, cx| {
-        window.click(("thread-resolve", root_ix), cx)
-    });
+    click(cx, window, ("thread-resolve", root_ix));
     assert!(comments(cx)[root_ix].resolved_at.is_some());
-    ui(cx, window, |window, cx| {
-        window.click(("thread-toggle", root_ix), cx)
-    });
+    click(cx, window, ("thread-toggle", root_ix));
     cx.update(|cx| assert!(view.read(cx).expanded_threads.contains(&root.id)));
-    ui(cx, window, |window, cx| {
-        window.click(("thread-resolve", root_ix), cx)
-    });
+    click(cx, window, ("thread-resolve", root_ix));
     assert!(comments(cx)[root_ix].resolved_at.is_none());
 
     write(cx, "る名前はまだ無いどこ");
-    ui(cx, window, |window, cx| window.click("comment-review", cx));
+    click(cx, window, "comment-review");
     let list = comments(cx);
     assert_eq!(list.iter().filter(|c| c.is_thread_root()).count(), 2);
     assert!(list.iter().any(|c| c.review && c.anchor.is_none()));
@@ -1875,28 +1713,22 @@ fn markdown_preview_and_click_to_edit(cx: &mut TestAppContext) {
     use malakt_mahoz::state::{Compose, Editing};
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
-    cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "かぬ何でも".into(),
-                        description: "1 行目\n2 行目".into(),
-                        ..Default::default()
-                    },
-                )
-            })
-            .unwrap()
-        })
-    });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    write_in(cx, &view, |s| {
+        s.create_task(
+            None,
+            &malakt_core::TaskDraft {
+                title: "かぬ何でも".into(),
+                description: "1 行目\n2 行目".into(),
+                ..Default::default()
+            },
+        )
+    })
+    .unwrap();
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
     let id = all_tasks(cx).remove(0).id;
 
-    ui(cx, window, |window, cx| {
-        window.click("detail-description", cx)
-    });
+    click(cx, window, "detail-description");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.editing, Some(Editing::Description));
@@ -1914,32 +1746,26 @@ fn markdown_preview_and_click_to_edit(cx: &mut TestAppContext) {
         })
     })
     .unwrap();
-    ui(cx, window, |window, cx| window.click("desc-preview", cx));
+    click(cx, window, "desc-preview");
     cx.update(|cx| assert!(view.read(cx).previewing.contains(&Compose::Description)));
-    ui(cx, window, |window, _| {
-        assert!(window.find("desc-preview-body").visible());
-    });
-    ui(cx, window, |window, cx| window.click("desc-write", cx));
+    assert!(visible(cx, window, "desc-preview-body"));
+    click(cx, window, "desc-write");
     cx.update(|cx| assert!(!view.read(cx).previewing.contains(&Compose::Description)));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("desc-preview-body").is_none());
-    });
-    ui(cx, window, |window, cx| window.click("desc-preview", cx));
-    ui(cx, window, |window, cx| window.click("desc-save", cx));
+    assert!(!found(cx, window, "desc-preview-body"));
+    click(cx, window, "desc-preview");
+    click(cx, window, "desc-save");
     assert_eq!(
         store(cx, |s| s.task(&id).unwrap()).description,
         "**であ**\n- たた"
     );
     cx.update(|cx| assert_eq!(view.read(cx).editing, None));
-    ui(cx, window, |window, cx| window.click("desc-edit", cx));
+    click(cx, window, "desc-edit");
     cx.update(|cx| assert!(!view.read(cx).previewing.contains(&Compose::Description)));
-    ui(cx, window, |window, cx| window.click("desc-cancel", cx));
+    click(cx, window, "desc-cancel");
 
-    ui(cx, window, |window, cx| window.click("comment-preview", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.find("comment-preview-body").visible());
-    });
-    ui(cx, window, |window, cx| window.click("comment-write", cx));
+    click(cx, window, "comment-preview");
+    assert!(visible(cx, window, "comment-preview-body"));
+    click(cx, window, "comment-write");
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| {
             v.inputs
@@ -1948,8 +1774,8 @@ fn markdown_preview_and_click_to_edit(cx: &mut TestAppContext) {
         })
     })
     .unwrap();
-    ui(cx, window, |window, cx| window.click("comment-preview", cx));
-    ui(cx, window, |window, cx| window.click("comment-submit", cx));
+    click(cx, window, "comment-preview");
+    click(cx, window, "comment-submit");
     let comments = store(cx, |s| s.comments(&id).unwrap());
     assert_eq!(comments[0].body, "ーニャー\nろしいと");
     cx.update(|cx| assert!(!view.read(cx).previewing.contains(&Compose::Comment)));
@@ -1959,22 +1785,12 @@ fn markdown_preview_and_click_to_edit(cx: &mut TestAppContext) {
 fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
-    cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "まだ無いどこで".into(),
-                        ..Default::default()
-                    },
-                )
-            })
-            .unwrap()
-        })
-    });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    write_in(cx, &view, |s| {
+        s.create_task(None, &malakt_core::TaskDraft::titled("まだ無いどこで"))
+    })
+    .unwrap();
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
     let id = all_tasks(cx).remove(0).id;
 
     let dir = tempfile::tempdir().unwrap();
@@ -2039,9 +1855,7 @@ fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
     assert!(!opened.exists());
 
     for _ in 0..3 {
-        ui(cx, window, |window, cx| {
-            window.click(("att-del", 0usize), cx)
-        });
+        click(cx, window, ("att-del", 0usize));
     }
     assert!(store(cx, |s| s.attachments(&id).unwrap()).is_empty());
     cx.update(|cx| assert_eq!(view.read(cx).usage(cx).attachment_bytes, 0));
@@ -2051,43 +1865,39 @@ fn attachments_add_save_and_delete(cx: &mut TestAppContext) {
 fn synced_tasks_hide_roles(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
-    let (synced, local) = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let synced = s.create_workspace(None, "れは")?.id;
-                let local = s.create_workspace(None, "家")?.id;
-                let account = s.add_caldav_account(
-                    "https://dav.ij8nrifm.example/dav/",
-                    "me",
-                    "",
-                    &[],
-                    &[malakt_core::caldav::Found {
-                        href: "/dav/cal/".into(),
-                        name: "れは".into(),
-                        read_only: false,
-                    }],
-                )?;
-                let cal = s.caldav_calendars(&account.id)?.remove(0);
-                s.link_caldav_calendar(&cal.id, Some(&synced))?;
-                let me = s.create_person("自分", true)?.id;
-                for ws in [&synced, &local] {
-                    let draft = malakt_core::TaskDraft {
-                        title: "は記憶して".into(),
-                        assignee_ids: vec![me.clone()],
-                        ..Default::default()
-                    };
-                    s.create_task(Some(ws), &draft)?;
-                }
-                Ok((synced, local))
-            })
-            .unwrap()
-        })
-    });
+    let (synced, local) = write_in(cx, &view, |s| {
+        let synced = s.create_workspace(None, "れは")?.id;
+        let local = s.create_workspace(None, "家")?.id;
+        let account = s.add_caldav_account(
+            "https://dav.ij8nrifm.example/dav/",
+            "me",
+            "",
+            &[],
+            &[malakt_core::caldav::Found {
+                href: "/dav/cal/".into(),
+                name: "れは".into(),
+                read_only: false,
+            }],
+        )?;
+        let cal = s.caldav_calendars(&account.id)?.remove(0);
+        s.link_caldav_calendar(&cal.id, Some(&synced))?;
+        let me = s.create_person("自分", true)?.id;
+        for ws in [&synced, &local] {
+            let draft = malakt_core::TaskDraft {
+                title: "は記憶して".into(),
+                assignee_ids: vec![me.clone()],
+                ..Default::default()
+            };
+            s.create_task(Some(ws), &draft)?;
+        }
+        Ok((synced, local))
+    })
+    .unwrap();
     let open_task = |cx: &mut TestAppContext, ws: &str| {
         cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(ws.to_owned()), cx)));
         cx.run_until_parked();
-        ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
-        ui(cx, window, |window, cx| window.click("p-assignees", cx));
+        click(cx, window, ("title", 0usize));
+        click(cx, window, "p-assignees");
     };
     open_task(cx, &local);
     assert!(has_id(cx, window, ("p-roles", 0usize)));
@@ -2105,17 +1915,13 @@ fn synced_tasks_hide_roles(cx: &mut TestAppContext) {
 fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
-    let (ws, phj6yuzl) = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                Ok((
-                    s.create_workspace(None, "族であったそ")?.id,
-                    s.create_person("zcqb7stw n3vypxli", false)?.id,
-                ))
-            })
-            .unwrap()
-        })
-    });
+    let (ws, phj6yuzl) = write_in(cx, &view, |s| {
+        Ok((
+            s.create_workspace(None, "族であったそ")?.id,
+            s.create_person("zcqb7stw n3vypxli", false)?.id,
+        ))
+    })
+    .unwrap();
     let set = |cx: &mut TestAppContext, pick: fn(&MainView) -> &Entity<InputState>, text: &str| {
         cx.update_window(window, |_, window, cx| {
             let input = pick(view.read(cx)).clone();
@@ -2127,11 +1933,9 @@ fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(ws.clone()), cx)));
     cx.run_until_parked();
 
-    ui(cx, window, |window, cx| window.click("ws-settings", cx));
+    click(cx, window, "ws-settings");
     set(cx, |v| &v.inputs.ws_date, "2026-02-30");
-    ui(cx, window, |window, cx| {
-        window.click("ws-settings-save", cx)
-    });
+    click(cx, window, "ws-settings-save");
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.modal, Modal::WorkspaceSettings(ws.clone()));
@@ -2139,21 +1943,13 @@ fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
     });
 
     set(cx, |v| &v.inputs.ws_date, "2027-01-03");
-    ui(cx, window, |window, cx| {
-        window.click("def-due-relative", cx)
-    });
+    click(cx, window, "def-due-relative");
     set(cx, |v| &v.inputs.def_days, "－７");
     set(cx, |v| &v.inputs.def_time, "18:00");
-    ui(cx, window, |window, cx| {
-        window.click(("def-as", 1usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("def-prio", 1usize), cx)
-    });
+    click(cx, window, ("def-as", 1usize));
+    click(cx, window, ("def-prio", 1usize));
     set(cx, |v| &v.inputs.def_categories, "たし、会場, たし");
-    ui(cx, window, |window, cx| {
-        window.click("ws-settings-save", cx)
-    });
+    click(cx, window, "ws-settings-save");
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.modal, Modal::None);
@@ -2168,16 +1964,14 @@ fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
     );
 
     set(cx, |v| &v.inputs.quick_add, "ったそうだこの");
-    ui(cx, window, |window, cx| {
-        window.click("quick-add-submit", cx)
-    });
+    click(cx, window, "quick-add-submit");
     let task = all_tasks(cx).remove(0);
     assert_eq!(task.due.as_deref(), Some("2026-12-27 18:00"));
     assert_eq!(task.assignee_ids, std::slice::from_ref(&phj6yuzl));
     assert_eq!(task.priority, 1);
     assert_eq!(task.categories, ["たし", "会場"]);
 
-    ui(cx, window, |window, cx| window.click("ws-settings", cx));
+    click(cx, window, "ws-settings");
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.inputs.def_days.read(cx).value().as_ref(), "-7");
@@ -2187,12 +1981,10 @@ fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
         );
     });
 
-    ui(cx, window, |window, cx| window.click("modal-cancel", cx));
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "modal-cancel");
+    click(cx, window, "nav-all");
     set(cx, |v| &v.inputs.quick_add, "メモ");
-    ui(cx, window, |window, cx| {
-        window.click("quick-add-submit", cx)
-    });
+    click(cx, window, "quick-add-submit");
     let memo = all_tasks(cx)
         .into_iter()
         .find(|t| t.title == "メモ")
@@ -2210,17 +2002,13 @@ fn workspace_defaults_fill_new_tasks(cx: &mut TestAppContext) {
 fn task_shown_in_two_workspaces(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
-    let (event, press) = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let event = s.create_workspace(None, "族であったそ")?.id;
-                let press = s.create_workspace(None, "かも")?.id;
-                s.add_task_in(Some(&event), "ここで始め")?;
-                Ok((event, press))
-            })
-            .unwrap()
-        })
-    });
+    let (event, press) = write_in(cx, &view, |s| {
+        let event = s.create_workspace(None, "族であったそ")?.id;
+        let press = s.create_workspace(None, "かも")?.id;
+        s.add_task_in(Some(&event), "ここで始め")?;
+        Ok((event, press))
+    })
+    .unwrap();
     let go = |cx: &mut TestAppContext, ws: &str| {
         cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(ws.to_owned()), cx)));
         cx.run_until_parked();
@@ -2229,12 +2017,10 @@ fn task_shown_in_two_workspaces(cx: &mut TestAppContext) {
     let id = all_tasks(cx).remove(0).id;
 
     go(cx, &event);
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
-    ui(cx, window, |window, cx| window.click("link-add", cx));
+    click(cx, window, ("title", 0usize));
+    click(cx, window, "link-add");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::LinkTask(id.clone())));
-    ui(cx, window, |window, cx| {
-        window.click(("link-to", 1usize), cx)
-    });
+    click(cx, window, ("link-to", 1usize));
     let task = store(cx, |s| s.task(&id).unwrap());
     assert_eq!(task.linked_workspace_ids, std::slice::from_ref(&press));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
@@ -2243,14 +2029,14 @@ fn task_shown_in_two_workspaces(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), 1);
     assert_eq!(all_tasks(cx).len(), 1);
 
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, window, ("title", 0usize));
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.modal = Modal::DeleteTasks(vec![id.clone()]);
             cx.notify();
         })
     });
-    ui(cx, window, |window, cx| window.click("unlink-here", cx));
+    click(cx, window, "unlink-here");
     assert_eq!(shown(cx), 0);
     let task = store(cx, |s| s.task(&id).unwrap());
     assert_eq!(task.workspace_id.as_deref(), Some(event.as_str()));
@@ -2258,8 +2044,8 @@ fn task_shown_in_two_workspaces(cx: &mut TestAppContext) {
 
     go(cx, &event);
     cx.update(|cx| view.update(cx, |v, cx| v.write(cx, |s| s.link_task(&id, &press))));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
-    ui(cx, window, |window, cx| window.click("unlink-home", cx));
+    click(cx, window, ("title", 0usize));
+    click(cx, window, "unlink-home");
     let task = store(cx, |s| s.task(&id).unwrap());
     assert_eq!(task.workspace_id.as_deref(), Some(press.as_str()));
     assert!(task.linked_workspace_ids.is_empty());
@@ -2270,17 +2056,13 @@ fn task_shown_in_two_workspaces(cx: &mut TestAppContext) {
 fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
-    let phj6yuzl = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                for title in ["a", "b", "c", "d"] {
-                    s.add_task_in(None, title)?;
-                }
-                Ok(s.create_person("zcqb7stw n3vypxli", false)?.id)
-            })
-            .unwrap()
-        })
-    });
+    let phj6yuzl = write_in(cx, &view, |s| {
+        for title in ["a", "b", "c", "d"] {
+            s.add_task_in(None, title)?;
+        }
+        Ok(s.create_person("zcqb7stw n3vypxli", false)?.id)
+    })
+    .unwrap();
     let set = |cx: &mut TestAppContext, pick: fn(&MainView) -> &Entity<InputState>, text: &str| {
         cx.update_window(window, |_, window, cx| {
             let input = pick(view.read(cx)).clone();
@@ -2289,7 +2071,7 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
         .unwrap();
         cx.run_until_parked();
     };
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     let shown: Vec<String> = cx.update(|cx| {
         let v = view.read(cx);
         v.visible.iter().map(|&i| v.tasks[i].id.clone()).collect()
@@ -2304,31 +2086,25 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(view.read(cx).selected_ids(), shown[..3]));
 
-    ui(cx, window, |window, cx| window.click("bulk-due", cx));
-    ui(cx, window, |window, cx| window.click("bulk-due-submit", cx));
+    click(cx, window, "bulk-due");
+    click(cx, window, "bulk-due-submit");
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.modal, Modal::BulkDue);
         assert!(view.error.is_some());
     });
-    ui(cx, window, |window, cx| {
-        window.click("pick-date-input", cx);
-        window.input("2026/12/24 午後6時", cx);
-        window.press("enter", cx);
-    });
+    click_input_press(cx, window, "pick-date-input", "2026/12/24 午後6時", "enter");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     let due = |cx: &mut TestAppContext, id: &str| store(cx, |s| s.task(id).unwrap().due);
     assert_eq!(due(cx, &shown[1]).as_deref(), Some("2026-12-24 18:00"));
     assert_eq!(due(cx, &shown[3]), None);
 
-    ui(cx, window, |window, cx| window.click("bulk-assignees", cx));
+    click(cx, window, "bulk-assignees");
     ui(cx, window, |window, cx| {
         window.click(("bulk-person", 0usize), cx);
         window.click(("bulk-person", 1usize), cx);
     });
-    ui(cx, window, |window, cx| {
-        window.click("bulk-assignees-submit", cx)
-    });
+    click(cx, window, "bulk-assignees-submit");
     let assignees =
         |cx: &mut TestAppContext, id: &str| store(cx, |s| s.task(id).unwrap().assignee_ids);
     let me = store(cx, |s| {
@@ -2345,39 +2121,29 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
     expect.sort();
     assert_eq!(both, expect);
     assert!(assignees(cx, &shown[3]).is_empty());
-    ui(cx, window, |window, cx| window.click("bulk-assignees", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("bulk-mode", 2usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click("bulk-assignees-submit", cx)
-    });
+    click(cx, window, "bulk-assignees");
+    click(cx, window, ("bulk-mode", 2usize));
+    click(cx, window, "bulk-assignees-submit");
     assert!(assignees(cx, &shown[0]).is_empty());
 
-    ui(cx, window, |window, cx| window.click("bulk-categories", cx));
+    click(cx, window, "bulk-categories");
     set(cx, |v| &v.inputs.bulk_categories, "たし、会場");
-    ui(cx, window, |window, cx| {
-        window.click("bulk-categories-submit", cx)
-    });
-    ui(cx, window, |window, cx| window.click("bulk-categories", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("bulk-cat-mode", 1usize), cx)
-    });
+    click(cx, window, "bulk-categories-submit");
+    click(cx, window, "bulk-categories");
+    click(cx, window, ("bulk-cat-mode", 1usize));
     set(cx, |v| &v.inputs.bulk_categories, "たし");
-    ui(cx, window, |window, cx| {
-        window.click("bulk-categories-submit", cx)
-    });
+    click(cx, window, "bulk-categories-submit");
     assert_eq!(
         store(cx, |s| s.task(&shown[0]).unwrap().categories),
         ["会場"]
     );
 
-    ui(cx, window, |window, cx| window.click("bulk-due", cx));
-    ui(cx, window, |window, cx| window.click("bulk-due-clear", cx));
+    click(cx, window, "bulk-due");
+    click(cx, window, "bulk-due-clear");
     assert_eq!(due(cx, &shown[0]), None);
 
     set(cx, |v| &v.inputs.quick_add, "まだ無いどこで");
-    ui(cx, window, |window, cx| window.click("new-task-open", cx));
+    click(cx, window, "new-task-open");
     let made = all_tasks(cx)
         .into_iter()
         .find(|t| t.title == "まだ無いどこで")
@@ -2392,7 +2158,7 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
 
     cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("new-task-open", cx));
+    click(cx, window, "new-task-open");
     let added = all_tasks(cx)
         .into_iter()
         .find(|t| t.title == malakt_mahoz::state::NEW_TASK_TITLE)
@@ -2404,10 +2170,7 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
         assert_eq!(view.editing, Some(malakt_mahoz::state::Editing::Title));
         assert_eq!(view.naming_task.as_deref(), Some(added.id.as_str()));
     });
-    ui(cx, window, |window, cx| {
-        window.input("煮て食うという話", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "煮て食うという話", "enter");
     cx.run_until_parked();
     assert_eq!(
         store(cx, |s| s.task(&added.id).unwrap()).title,
@@ -2418,12 +2181,12 @@ fn bulk_changes_and_full_new_task_form(cx: &mut TestAppContext) {
         assert_eq!(view.editing, None);
         assert_eq!(view.naming_task, None);
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).panel, None));
 
-    ui(cx, window, |window, cx| window.click("new-task-open", cx));
+    click(cx, window, "new-task-open");
     ui(cx, window, |window, cx| window.input("はここで始めて", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.run_until_parked();
     cx.update(|cx| {
         let view = view.read(cx);
@@ -2468,11 +2231,9 @@ fn due_today_reaches_the_notice_list_and_the_os(cx: &mut TestAppContext) {
     assert_eq!(cx.shown_system_notifications().len(), 1);
     cx.update(|cx| assert_eq!(second_view.read(cx).unread_notices, 1));
 
-    ui(cx, window, |window, cx| window.click("open-notices", cx));
+    click(cx, window, "open-notices");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Notices));
-    ui(cx, window, |window, cx| {
-        window.click(("notice-done", 0usize), cx)
-    });
+    click(cx, window, ("notice-done", 0usize));
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.modal, Modal::Notices);
@@ -2481,9 +2242,7 @@ fn due_today_reaches_the_notice_list_and_the_os(cx: &mut TestAppContext) {
         let status = view.db.read(cx).store.task(&task.id).unwrap().status;
         assert_eq!(status, malakt_core::Status::Completed);
     });
-    ui(cx, window, |window, cx| {
-        window.click(("notice-done", 0usize), cx)
-    });
+    click(cx, window, ("notice-done", 0usize));
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.modal, Modal::Notices);
@@ -2491,9 +2250,7 @@ fn due_today_reaches_the_notice_list_and_the_os(cx: &mut TestAppContext) {
         assert_eq!(status, malakt_core::Status::NeedsAction);
     });
 
-    ui(cx, window, |window, cx| {
-        window.click(("notice", 0usize), cx)
-    });
+    click(cx, window, ("notice", 0usize));
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.modal, Modal::None);
@@ -2516,7 +2273,7 @@ fn a_bot_comment_notice_has_no_done_box(cx: &mut TestAppContext) {
     });
     let (window, view) = open(cx, wide());
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("open-notices", cx));
+    click(cx, window, "open-notices");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Notices));
     assert!(has_id(cx, window, ("notice", 0usize)));
     assert!(!has_id(cx, window, ("notice-done", 0usize)));
@@ -2538,69 +2295,48 @@ fn done_notices_can_be_chosen(cx: &mut TestAppContext) {
         })
     });
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| {
-            v.open_appearance(window, cx);
-            v.show_appearance_section(CustomizeSection::Notices, window, cx);
-        })
-    });
+    open_section(cx, window, &view, CustomizeSection::Notices);
     let notices = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).done_notices(cx));
     assert!(notices(cx).is_standard());
 
     for ix in [0usize, 2, 3] {
-        ui(cx, window, |window, cx| window.click(("done-role", ix), cx));
+        click(cx, window, ("done-role", ix));
     }
     assert_eq!(notices(cx).roles, Roles::of(&[Role::A]));
-    ui(cx, window, |window, cx| {
-        window.click(("done-role", 1usize), cx)
-    });
+    click(cx, window, ("done-role", 1usize));
     assert_eq!(notices(cx).roles, Roles::of(&[Role::A]));
-    ui(cx, window, |window, cx| {
-        window.click("done-roles-reset", cx)
-    });
+    click(cx, window, "done-roles-reset");
     assert_eq!(notices(cx).roles, malakt_core::done_notice::all_roles());
 
-    ui(cx, window, |window, cx| {
-        window.click("done-people-open", cx)
-    });
+    click(cx, window, "done-people-open");
     cx.update(|cx| assert_eq!(view.read(cx).sub_modal, Some(SubModal::DonePeople)));
-    ui(cx, window, |window, cx| {
-        window.click(("done-pick", 0usize), cx)
-    });
+    click(cx, window, ("done-pick", 0usize));
     assert_eq!(notices(cx).muted_people, std::slice::from_ref(&phj6yuzl.id));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.sub_modal, None);
         assert_eq!(v.modal, Modal::Appearance);
     });
 
-    ui(cx, window, |window, cx| {
-        window.click("done-workspaces-open", cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("done-pick", 0usize), cx)
-    });
+    click(cx, window, "done-workspaces-open");
+    click(cx, window, ("done-pick", 0usize));
     assert_eq!(
         notices(cx).muted_workspaces,
         std::slice::from_ref(&event.id)
     );
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, cx| {
-        window.click("done-workspaces-reset", cx)
-    });
+    press(cx, window, "escape");
+    click(cx, window, "done-workspaces-reset");
     assert!(notices(cx).muted_workspaces.is_empty());
 
-    ui(cx, window, |window, cx| window.click("done-when", cx));
+    click(cx, window, "done-when");
     pick(cx, window, When::Finished.label());
     assert_eq!(notices(cx).when, When::Finished);
 
-    ui(cx, window, |window, cx| window.click("done-switch", cx));
+    click(cx, window, "done-switch");
     assert!(!notices(cx).enabled);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("done-when").is_none());
-    });
-    ui(cx, window, |window, cx| window.click("done-switch", cx));
+    assert!(!found(cx, window, "done-when"));
+    click(cx, window, "done-switch");
     let back = notices(cx);
     assert!(back.enabled);
     assert_eq!(back.when, When::Finished);
@@ -2631,15 +2367,8 @@ fn due_alert_timing_can_be_chosen(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.shown_system_notifications().is_empty());
 
-    ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| {
-            v.open_appearance(window, cx);
-            v.show_appearance_section(CustomizeSection::Notices, window, cx);
-        })
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("alert-timed", 6usize), cx)
-    });
+    open_section(cx, window, &view, CustomizeSection::Notices);
+    click(cx, window, ("alert-timed", 6usize));
     cx.run_until_parked();
     cx.update(|cx| {
         assert_eq!(view.read(cx).due_alert_standard(cx).timed, [0, 120]);
@@ -2651,19 +2380,13 @@ fn due_alert_timing_can_be_chosen(cx: &mut TestAppContext) {
         "{}",
         shown[0].title
     );
-    ui(cx, window, |window, cx| {
-        window.click(("alert-date", 1usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("alert-hour", 3usize), cx)
-    });
+    click(cx, window, ("alert-date", 1usize));
+    click(cx, window, ("alert-hour", 3usize));
     cx.update(|cx| {
         let standard = view.read(cx).due_alert_standard(cx);
         assert_eq!((standard.date, standard.hour), (vec![0, 1], 8));
     });
-    ui(cx, window, |window, cx| {
-        window.click("alert-timed-reset", cx)
-    });
+    click(cx, window, "alert-timed-reset");
     cx.update(|cx| assert_eq!(view.read(cx).due_alert_standard(cx).timed, [0]));
 
     ui(cx, window, |window, cx| {
@@ -2672,7 +2395,7 @@ fn due_alert_timing_can_be_chosen(cx: &mut TestAppContext) {
             v.open_panel(&task.id, window, cx);
         })
     });
-    ui(cx, window, |window, cx| window.click("task-alerts", cx));
+    click(cx, window, "task-alerts");
     pick(cx, window, "15 分前");
     let own = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).task_alerts(&task.id, cx));
     assert_eq!(
@@ -2683,21 +2406,12 @@ fn due_alert_timing_can_be_chosen(cx: &mut TestAppContext) {
             date: None,
         }
     );
-    ui(cx, window, |window, cx| window.click("task-alerts", cx));
+    click(cx, window, "task-alerts");
     pick(cx, window, "期限ちょうど");
     assert_eq!(own(cx).timed, Some(vec![15]));
-    ui(cx, window, |window, cx| window.click("task-alerts", cx));
+    click(cx, window, "task-alerts");
     pick(cx, window, "標準に合わせる（期限ちょうど）");
     assert!(own(cx).is_standard());
-}
-
-fn pick(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
-    ui(cx, window, |window, cx| {
-        let center = window.find_by_label(label).bounds().center();
-        window.pointer_move(center, None, cx);
-        window.pointer_down(center, MouseButton::Left, cx);
-        window.pointer_up(center, MouseButton::Left, cx);
-    });
 }
 
 #[gpui_kit::test]
@@ -2836,7 +2550,7 @@ fn auto_lock_after_the_chosen_minutes(cx: &mut TestAppContext) {
     });
 
     let asked = passkey(cx, Ok(()));
-    ui(cx, window, |window, cx| window.click("lock-passkey", cx));
+    click(cx, window, "lock-passkey");
     assert_eq!(*asked.lock().unwrap(), ["ロックを有効にする"]);
     cx.update(|cx| {
         assert!(view.read(cx).lock_enabled(cx));
@@ -2848,13 +2562,13 @@ fn auto_lock_after_the_chosen_minutes(cx: &mut TestAppContext) {
     });
 
     let again = passkey(cx, Ok(()));
-    ui(cx, window, |window, cx| window.click("lock-passkey", cx));
+    click(cx, window, "lock-passkey");
     assert!(again.lock().unwrap().is_empty());
 
-    ui(cx, window, |window, cx| window.click("auto-lock", cx));
+    click(cx, window, "auto-lock");
     pick(cx, window, "15 分");
     cx.update(|cx| assert_eq!(view.read(cx).auto_lock(cx), Some(15)));
-    ui(cx, window, |window, cx| window.click("locked-notices", cx));
+    click(cx, window, "locked-notices");
     pick(cx, window, "タイトルを出さない");
     cx.update(|cx| {
         assert_eq!(
@@ -2871,7 +2585,7 @@ fn auto_lock_after_the_chosen_minutes(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(!view.read(cx).unlocked(cx)));
 
     passkey(cx, Ok(()));
-    ui(cx, window, |window, cx| window.click("unlock", cx));
+    click(cx, window, "unlock");
     let unlocked_at = cx.update(|cx| db::shared(cx).read(cx).last_input);
     assert!(unlocked_at >= last);
     cx.update(|cx| db::lock_if_idle(unlocked_at + 15 * 60 - 1, cx));
@@ -2888,10 +2602,12 @@ fn auto_lock_after_the_chosen_minutes(cx: &mut TestAppContext) {
     let typed = cx.update(|cx| db::shared(cx).read(cx).last_input);
     assert!(typed > 0, "ャー泣いていた事だけは記");
 
-    ui(cx, window, |window, cx| {
-        window.click(page_nav(malakt_mahoz::state::SettingsPage::Security), cx)
-    });
-    ui(cx, window, |window, cx| window.click("auto-lock", cx));
+    click(
+        cx,
+        window,
+        page_nav(malakt_mahoz::state::SettingsPage::Security),
+    );
+    click(cx, window, "auto-lock");
     pick(cx, window, "しない");
     cx.update(|cx| {
         assert_eq!(view.read(cx).auto_lock(cx), None);
@@ -2900,7 +2616,7 @@ fn auto_lock_after_the_chosen_minutes(cx: &mut TestAppContext) {
     });
 
     let asked = passkey(cx, Ok(()));
-    ui(cx, window, |window, cx| window.click("lock-none", cx));
+    click(cx, window, "lock-none");
     assert_eq!(*asked.lock().unwrap(), ["ロックを無効にする"]);
     cx.update(|cx| assert!(!view.read(cx).lock_enabled(cx)));
     ui(cx, window, |window, _| {
@@ -2918,18 +2634,11 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
     use malakt_mahoz::state::CustomizeSection;
     start(cx);
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| {
-            v.open_appearance(window, cx);
-            v.show_appearance_section(CustomizeSection::AccessKeys, window, cx);
-        })
-    });
+    open_section(cx, window, &view, CustomizeSection::AccessKeys);
     let keys = |cx: &mut TestAppContext| store(cx, |s| s.access_keys().unwrap());
-    ui(cx, window, |window, _| {
-        assert!(window.find("access-key-none").visible())
-    });
+    assert!(visible(cx, window, "access-key-none"));
 
-    ui(cx, window, |window, cx| window.click("access-key-add", cx));
+    click(cx, window, "access-key-add");
     assert_eq!(keys(cx)[0].name, NEW_KEY_NAME);
     let secret = cx.update(|cx| view.read(cx).issued_access_key.clone().unwrap().secret);
     ui(cx, window, |window, cx| {
@@ -2950,12 +2659,10 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
     let grant = check(cx, &secret).unwrap();
     assert!(!grant.read_only);
 
-    ui(cx, window, |window, cx| window.click("access-key-copy", cx));
+    click(cx, window, "access-key-copy");
     let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
     assert_eq!(copied.as_deref(), Some(secret.as_str()));
-    ui(cx, window, |window, cx| {
-        window.click("access-key-copy-claude", cx)
-    });
+    click(cx, window, "access-key-copy-claude");
     let copied = cx
         .update(|cx| cx.read_from_clipboard().and_then(|i| i.text()))
         .unwrap();
@@ -2964,9 +2671,7 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
         "{copied}"
     );
     assert!(copied.contains(&secret));
-    ui(cx, window, |window, cx| {
-        window.click("access-key-copy-config", cx)
-    });
+    click(cx, window, "access-key-copy-config");
     let copied = cx
         .update(|cx| cx.read_from_clipboard().and_then(|i| i.text()))
         .unwrap();
@@ -2976,39 +2681,25 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
         secret.as_str()
     );
 
-    ui(cx, window, |window, cx| {
-        window.click("access-entry-read", cx)
-    });
+    click(cx, window, "access-entry-read");
     assert!(keys(cx)[0].read_only);
-    ui(cx, window, |window, cx| {
-        window.click("access-entry-write", cx)
-    });
+    click(cx, window, "access-entry-write");
     assert!(!keys(cx)[0].read_only);
-    ui(cx, window, |window, cx| {
-        window.click("access-entry-read", cx)
-    });
+    click(cx, window, "access-entry-read");
     assert!(!keys(cx)[0].while_locked);
     let asked = passkey(cx, Ok(()));
-    ui(cx, window, |window, cx| {
-        window.click(("access-entry-lock", 0usize), cx)
-    });
+    click(cx, window, ("access-entry-lock", 0usize));
     assert!(keys(cx)[0].while_locked);
     assert!(asked.lock().unwrap().is_empty());
-    ui(cx, window, |window, cx| {
-        window.click(("access-entry-lock", 1usize), cx)
-    });
+    click(cx, window, ("access-entry-lock", 1usize));
     assert!(!keys(cx)[0].while_locked);
     enable_lock(cx);
     passkey(cx, Err(Failure::Denied));
-    ui(cx, window, |window, cx| {
-        window.click(("access-entry-lock", 0usize), cx)
-    });
+    click(cx, window, ("access-entry-lock", 0usize));
     cx.run_until_parked();
     assert!(!keys(cx)[0].while_locked);
     let asked = passkey(cx, Ok(()));
-    ui(cx, window, |window, cx| {
-        window.click(("access-entry-lock", 0usize), cx)
-    });
+    click(cx, window, ("access-entry-lock", 0usize));
     cx.run_until_parked();
     assert_eq!(
         *asked.lock().unwrap(),
@@ -3016,12 +2707,10 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
     );
     assert!(keys(cx)[0].while_locked);
 
-    ui(cx, window, |window, cx| window.click("access-key-hide", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("access-key-secret").is_none())
-    });
+    click(cx, window, "access-key-hide");
+    assert!(!found(cx, window, "access-key-secret"));
 
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::Appearance);
@@ -3032,15 +2721,11 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
         assert!(window.find(("access-key", 0usize)).visible());
     });
 
-    ui(cx, window, |window, cx| {
-        window.click(("access-key", 0usize), cx)
-    });
+    click(cx, window, ("access-key", 0usize));
     let before = keys(cx).remove(0);
     assert!(before.while_locked);
     passkey(cx, Err(Failure::Denied));
-    ui(cx, window, |window, cx| {
-        window.click("access-key-rotate", cx)
-    });
+    click(cx, window, "access-key-rotate");
     pick(
         cx,
         window,
@@ -3051,9 +2736,7 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
     assert_ne!(check(cx, &secret), Err(access::Denied::BadKey));
     cx.update(|cx| assert!(view.read(cx).issued_access_key.is_none()));
     let asked = passkey(cx, Ok(()));
-    ui(cx, window, |window, cx| {
-        window.click("access-key-rotate", cx)
-    });
+    click(cx, window, "access-key-rotate");
     pick(
         cx,
         window,
@@ -3088,9 +2771,7 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
         assert!(window.find("access-key-copy").visible());
     });
 
-    ui(cx, window, |window, cx| {
-        window.click("access-key-revoke", cx)
-    });
+    click(cx, window, "access-key-revoke");
     pick(cx, window, "このキーを失効させる（元に戻せません）");
     assert!(keys(cx).is_empty());
     assert_eq!(check(cx, &secret), Err(access::Denied::BadKey));
@@ -3099,11 +2780,11 @@ fn access_keys_are_issued_named_limited_and_revoked(cx: &mut TestAppContext) {
         assert!(window.find("access-key-none").visible());
     });
 
-    ui(cx, window, |window, cx| window.click("access-key-add", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    click(cx, window, "access-key-add");
+    press(cx, window, "enter");
+    press(cx, window, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::None);
@@ -3117,38 +2798,27 @@ fn keyless_rules_are_added_changed_and_removed(cx: &mut TestAppContext) {
     use malakt_mahoz::state::CustomizeSection;
     start(cx);
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| {
-            v.open_appearance(window, cx);
-            v.show_appearance_section(CustomizeSection::McpConnection, window, cx);
-        })
-    });
+    open_section(cx, window, &view, CustomizeSection::McpConnection);
     let rules = |cx: &mut TestAppContext| store(cx, |s| s.keyless_rules().unwrap());
     assert_eq!(rules(cx).len(), 1);
     ui(cx, window, |window, _| {
         assert!(window.find(("keyless", 0usize)).visible());
         assert!(window.try_find("keyless-none").is_none());
     });
-    ui(cx, window, |window, cx| {
-        window.click(("keyless", 0usize), cx)
-    });
+    click(cx, window, ("keyless", 0usize));
     ui(cx, window, |window, cx| {
         assert!(window.find("keyless-detail").visible());
         window.click("access-entry-read", cx);
     });
     assert!(rules(cx)[0].read_only);
-    ui(cx, window, |window, cx| {
-        window.click(("access-entry-hours", 2usize), cx)
-    });
+    click(cx, window, ("access-entry-hours", 2usize));
     assert_eq!(rules(cx)[0].when_label(), "平日 9:00〜18:00");
-    ui(cx, window, |window, cx| {
-        window.click("access-entry-back", cx)
-    });
+    click(cx, window, "access-entry-back");
     ui(cx, window, |window, _| {
         assert!(window.try_find("keyless-detail").is_none());
         assert!(window.find(("keyless", 0usize)).visible());
     });
-    ui(cx, window, |window, cx| window.click("keyless-add", cx));
+    click(cx, window, "keyless-add");
     assert_eq!(rules(cx).len(), 2);
     assert!(!rules(cx)[1].read_only);
     ui(cx, window, |window, cx| {
@@ -3156,7 +2826,7 @@ fn keyless_rules_are_added_changed_and_removed(cx: &mut TestAppContext) {
         window.click(("access-entry-lock", 0usize), cx);
     });
     assert!(rules(cx)[1].while_locked);
-    ui(cx, window, |window, cx| window.click("keyless-remove", cx));
+    click(cx, window, "keyless-remove");
     assert_eq!(rules(cx).len(), 1);
     ui(cx, window, |window, cx| {
         assert!(window.try_find("keyless-detail").is_none());
@@ -3167,9 +2837,7 @@ fn keyless_rules_are_added_changed_and_removed(cx: &mut TestAppContext) {
         window.click("keyless-remove", cx);
     });
     assert!(rules(cx).is_empty());
-    ui(cx, window, |window, _| {
-        assert!(window.find("keyless-none").visible())
-    });
+    assert!(visible(cx, window, "keyless-none"));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
 }
 
@@ -3200,41 +2868,24 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
     .unwrap();
     cx.update(|cx| malakt_mahoz::init(opened, cx));
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| {
-            v.open_appearance(window, cx);
-            v.show_appearance_section(CustomizeSection::McpConnection, window, cx);
-        })
-    });
+    open_section(cx, window, &view, CustomizeSection::McpConnection);
     let saved = |cx: &mut TestAppContext| store(cx, |s| mcp_http::config(s).unwrap());
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("mcp-http-url").is_none())
-    });
-    ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
+    assert!(!found(cx, window, "mcp-http-url"));
+    click(cx, window, "mcp-http-start");
     assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(first));
-    ui(cx, window, |window, _| {
-        assert!(window.find("mcp-http-url").visible());
-    });
-    ui(cx, window, |window, cx| window.click("mcp-http-copy", cx));
+    assert!(visible(cx, window, "mcp-http-url"));
+    click(cx, window, "mcp-http-copy");
     let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
     assert_eq!(copied, Some(mcp_http::url(first)));
-    ui(cx, window, |window, cx| {
-        window.click(("mcp-http-port-mode", 1usize), cx)
-    });
+    click(cx, window, ("mcp-http-port-mode", 1usize));
     assert_eq!(saved(cx).mode, PortMode::Fixed);
     assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(first));
-    ui(cx, window, |window, cx| window.click("mcp-http-port", cx));
-    ui(cx, window, |window, cx| {
-        window.input(&second.to_string(), cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "mcp-http-port");
+    input_and_press(cx, window, &second.to_string(), "enter");
     assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(second));
     assert_eq!(saved(cx).port, second);
-    ui(cx, window, |window, cx| window.click("mcp-http-port", cx));
-    ui(cx, window, |window, cx| {
-        window.input("http", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "mcp-http-port");
+    input_and_press(cx, window, "http", "enter");
     cx.update(|cx| {
         let v = view.read(cx);
         let error = v.mcp_http_error.clone().unwrap_or_default();
@@ -3244,10 +2895,8 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
         );
         assert!(v.error.is_none());
     });
-    ui(cx, window, |window, _| {
-        assert!(window.find("mcp-http-error").visible())
-    });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    assert!(visible(cx, window, "mcp-http-error"));
+    press(cx, window, "escape");
     assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(second));
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
@@ -3256,9 +2905,7 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
             v.save_access_key_name(window, cx);
         })
     });
-    ui(cx, window, |window, cx| {
-        window.click("access-key-copy-http", cx)
-    });
+    click(cx, window, "access-key-copy-http");
     let copied = cx
         .update(|cx| cx.read_from_clipboard().and_then(|i| i.text()))
         .unwrap();
@@ -3270,18 +2917,16 @@ fn mcp_opens_over_http_from_the_settings(cx: &mut TestAppContext) {
         })
     });
     assert!(!saved(cx).autostart);
-    ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
+    click(cx, window, "mcp-http-stop");
     assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
-    ui(cx, window, |window, cx| {
-        window.click("mcp-http-autostart", cx)
-    });
+    click(cx, window, "mcp-http-autostart");
     assert!(saved(cx).autostart);
     assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     ui(cx, window, |_, cx| {
         view.update(cx, |v, cx| v.start_mcp_http_at_launch(cx))
     });
     assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(second));
-    ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
+    click(cx, window, "mcp-http-stop");
     assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     ui(cx, window, |window, _| {
         assert!(window.try_find("mcp-http-url").is_none());
@@ -3310,15 +2955,10 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
     .unwrap();
     cx.update(|cx| malakt_mahoz::init(opened, cx));
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| {
-            v.open_appearance(window, cx);
-            v.show_appearance_section(CustomizeSection::McpConnection, window, cx);
-        })
-    });
+    open_section(cx, window, &view, CustomizeSection::McpConnection);
     let saved = |cx: &mut TestAppContext| store(cx, |s| mcp_http::config(s).unwrap());
 
-    ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
+    click(cx, window, "mcp-http-start");
     assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     cx.update(|cx| {
         let v = view.read(cx);
@@ -3336,10 +2976,8 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
         assert!(window.find("mcp-http-start").visible());
     });
 
-    ui(cx, window, |window, cx| {
-        window.click(("mcp-http-port-mode", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
+    click(cx, window, ("mcp-http-port-mode", 0usize));
+    click(cx, window, "mcp-http-start");
     let port = cx.update(|cx| mcp_http::port(cx)).unwrap();
     assert_ne!(port, busy);
     assert_eq!(
@@ -3356,12 +2994,12 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
         assert!(window.find("mcp-http-url").visible());
     });
     for _ in 0..3 {
-        ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
+        click(cx, window, "mcp-http-stop");
         assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
-        ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
+        click(cx, window, "mcp-http-start");
         assert_eq!(cx.update(|cx| mcp_http::port(cx)), Some(port));
     }
-    ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
+    click(cx, window, "mcp-http-stop");
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             mcp_http::save(
@@ -3383,12 +3021,10 @@ fn mcp_http_on_a_port_that_is_already_taken(cx: &mut TestAppContext) {
         let error = view.read(cx).error.clone().unwrap_or_default();
         assert!(error.contains("ほかのアプリが使っています"), "{error}");
     });
-    ui(cx, window, |window, cx| {
-        window.click(("mcp-http-port-mode", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| window.click("mcp-http-start", cx));
+    click(cx, window, ("mcp-http-port-mode", 0usize));
+    click(cx, window, "mcp-http-start");
     assert!(cx.update(|cx| mcp_http::port(cx)).is_some());
-    ui(cx, window, |window, cx| window.click("mcp-http-stop", cx));
+    click(cx, window, "mcp-http-stop");
     assert_eq!(cx.update(|cx| mcp_http::port(cx)), None);
     drop(taken);
 }
@@ -3407,12 +3043,7 @@ fn access_keys_get_a_period_and_hours(cx: &mut TestAppContext) {
                 .unwrap();
         })
     });
-    ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| {
-            v.open_appearance(window, cx);
-            v.show_appearance_section(CustomizeSection::AccessKeys, window, cx);
-        })
-    });
+    open_section(cx, window, &view, CustomizeSection::AccessKeys);
     let key = |cx: &mut TestAppContext| store(cx, |s| s.access_keys().unwrap().remove(0));
     let type_in = |cx: &mut TestAppContext, id: &'static str, text: &'static str| {
         ui(cx, window, |window, cx| {
@@ -3430,9 +3061,7 @@ fn access_keys_get_a_period_and_hours(cx: &mut TestAppContext) {
         window.click(("access-key", 0usize), cx);
     });
 
-    ui(cx, window, |window, cx| {
-        window.click("access-entry-expires", cx)
-    });
+    click(cx, window, "access-entry-expires");
     cx.update(|cx| assert!(view.read(cx).date_pick.is_some()));
     type_in(cx, "pick-date-input", "2000/1/1");
     assert_eq!(key(cx).expires.as_deref(), Some("2000-01-01"));
@@ -3441,12 +3070,8 @@ fn access_keys_get_a_period_and_hours(cx: &mut TestAppContext) {
         usable(cx),
         Err(malakt_core::access::Denied::Expired { .. })
     ));
-    ui(cx, window, |window, _| {
-        assert!(window.find("access-entry-status").visible())
-    });
-    ui(cx, window, |window, cx| {
-        window.click("access-entry-expiry-menu", cx)
-    });
+    assert!(visible(cx, window, "access-entry-status"));
+    click(cx, window, "access-entry-expiry-menu");
     pick(cx, window, "7 日");
     let expires = key(cx).expires.unwrap();
     assert!(
@@ -3454,50 +3079,34 @@ fn access_keys_get_a_period_and_hours(cx: &mut TestAppContext) {
         "{expires}"
     );
     assert_eq!(usable(cx), Ok(()));
-    ui(cx, window, |window, cx| {
-        window.click("access-entry-starts", cx)
-    });
+    click(cx, window, "access-entry-starts");
     type_in(cx, "pick-date-input", "2099/1/1");
     assert_eq!(key(cx).starts.as_deref(), Some("2099-01-01"));
     assert!(matches!(
         usable(cx),
         Err(malakt_core::access::Denied::NotYet { .. })
     ));
-    ui(cx, window, |window, cx| {
-        window.click("access-entry-starts-clear", cx)
-    });
+    click(cx, window, "access-entry-starts-clear");
     assert_eq!(key(cx).starts, None);
 
-    ui(cx, window, |window, cx| {
-        window.click(("access-entry-hours", 1usize), cx)
-    });
+    click(cx, window, ("access-entry-hours", 1usize));
     assert_eq!(key(cx).windows, vec![Hours::standard()]);
-    ui(cx, window, |window, cx| {
-        window.click(("access-entry-to", 0usize), cx)
-    });
+    click(cx, window, ("access-entry-to", 0usize));
     pick(cx, window, "19:00");
     let hours = key(cx).windows[0].clone();
     assert_eq!((hours.from, hours.to), (9 * 60, 19 * 60));
-    ui(cx, window, |window, cx| {
-        window.click(("access-entry-from", 0usize), cx)
-    });
+    click(cx, window, ("access-entry-from", 0usize));
     pick(cx, window, "10:00");
     assert_eq!(key(cx).windows[0].from, 10 * 60);
-    ui(cx, window, |window, cx| {
-        window.click(("access-entry-hours", 2usize), cx)
-    });
+    click(cx, window, ("access-entry-hours", 2usize));
     let w = key(cx).windows[0].clone();
     assert_eq!(
         (w.days, w.from, w.to),
         (vec![0, 1, 2, 3, 4], 10 * 60, 19 * 60)
     );
 
-    ui(cx, window, |window, cx| {
-        window.click(("access-entry-hours", 3usize), cx)
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.find(("access-entry-day", 6usize)).visible())
-    });
+    click(cx, window, ("access-entry-hours", 3usize));
+    assert!(visible(cx, window, ("access-entry-day", 6usize)));
     ui(cx, window, |window, cx| {
         window.scroll(
             ("access-entry-day", 5usize),
@@ -3505,19 +3114,11 @@ fn access_keys_get_a_period_and_hours(cx: &mut TestAppContext) {
             cx,
         )
     });
-    ui(cx, window, |window, cx| {
-        window.click(("access-entry-day", 6usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("access-entry-day", 0usize), cx)
-    });
+    click(cx, window, ("access-entry-day", 6usize));
+    click(cx, window, ("access-entry-day", 0usize));
     assert_eq!(key(cx).windows[0].days, vec![1, 2, 3, 4, 6]);
-    ui(cx, window, |window, _| {
-        assert!(window.find(("access-entry-day", 0usize)).visible())
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("access-entry-from", 1 + 6 * 8usize), cx)
-    });
+    assert!(visible(cx, window, ("access-entry-day", 0usize)));
+    click(cx, window, ("access-entry-from", 1 + 6 * 8usize));
     pick(cx, window, "11:00");
     let windows = key(cx).windows;
     assert_eq!(windows.len(), 2);
@@ -3527,14 +3128,10 @@ fn access_keys_get_a_period_and_hours(cx: &mut TestAppContext) {
         (vec![6], 11 * 60)
     );
 
-    ui(cx, window, |window, cx| {
-        window.click(("access-entry-hours", 0usize), cx)
-    });
+    click(cx, window, ("access-entry-hours", 0usize));
     assert!(key(cx).windows.is_empty());
-    ui(cx, window, |window, cx| {
-        window.click("access-entry-expires", cx)
-    });
-    ui(cx, window, |window, cx| window.click("date-clear", cx));
+    click(cx, window, "access-entry-expires");
+    click(cx, window, "date-clear");
     assert!(!key(cx).limited());
 }
 
@@ -3544,7 +3141,7 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
     use malakt_mahoz::state::SettingsPage as Page;
     start(cx);
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("open-settings", cx));
+    click(cx, window, "open-settings");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
     ui(cx, window, |window, _| {
         assert!(window.find(page_nav(Page::Appearance)).visible());
@@ -3553,9 +3150,7 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
         assert!(unseen(window, "new-window"));
     });
 
-    ui(cx, window, |window, cx| {
-        window.click(page_nav(Page::People), cx)
-    });
+    click(cx, window, page_nav(Page::People));
     ui(cx, window, |window, _| {
         assert!(window.find("person-add").visible());
         assert!(unseen(window, ("preset", 0usize)));
@@ -3565,16 +3160,10 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
         assert!(view.appearance_pinned);
         assert_eq!(view.appearance_section, Section::People);
     });
-    ui(cx, window, |window, cx| {
-        window.click(page_nav(Page::Keys), cx)
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.find("keys-open").visible())
-    });
+    click(cx, window, page_nav(Page::Keys));
+    assert!(visible(cx, window, "keys-open"));
 
-    ui(cx, window, |window, cx| {
-        window.click(page_nav(Page::Appearance), cx)
-    });
+    click(cx, window, page_nav(Page::Appearance));
     ui(cx, window, |window, cx| {
         assert!(window.find(("preset", 0usize)).visible());
         assert!(window.find("appearance-preview").visible());
@@ -3586,26 +3175,18 @@ fn the_gear_opens_settings_with_everything_inside(cx: &mut TestAppContext) {
     });
 
     let before = cx.update(|cx| cx.windows().len());
-    ui(cx, window, |window, cx| {
-        window.click(page_nav(Page::General), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click(section_nav(Section::Window), cx)
-    });
+    click(cx, window, page_nav(Page::General));
+    click(cx, window, section_nav(Section::Window));
     ui(cx, window, |window, cx| window.click("new-window", cx));
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), before + 1);
 
     let asked = passkey(cx, Ok(()));
-    ui(cx, window, |window, cx| {
-        window.click(page_nav(Page::Security), cx)
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("lock-now").is_none())
-    });
-    ui(cx, window, |window, cx| window.click("lock-passkey", cx));
+    click(cx, window, page_nav(Page::Security));
+    assert!(!found(cx, window, "lock-now"));
+    click(cx, window, "lock-passkey");
     assert_eq!(*asked.lock().unwrap(), ["ロックを有効にする"]);
-    ui(cx, window, |window, cx| window.click("lock-now", cx));
+    click(cx, window, "lock-now");
     cx.run_until_parked();
     cx.update(|cx| {
         let view = view.read(cx);
@@ -3619,7 +3200,7 @@ fn settings_search_spans_pages(cx: &mut TestAppContext) {
     use malakt_mahoz::state::SettingsPage as Page;
     start(cx);
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("open-settings", cx));
+    click(cx, window, "open-settings");
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.inputs
@@ -3631,9 +3212,7 @@ fn settings_search_spans_pages(cx: &mut TestAppContext) {
         assert!(window.find("lock-passkey").visible());
         assert!(window.try_find(("preset", 0usize)).is_none());
     });
-    ui(cx, window, |window, cx| {
-        window.click(page_nav(Page::Appearance), cx)
-    });
+    click(cx, window, page_nav(Page::Appearance));
     cx.update(|cx| {
         assert_eq!(view.read(cx).inputs.customize_search.read(cx).value(), "");
     });
@@ -3641,9 +3220,7 @@ fn settings_search_spans_pages(cx: &mut TestAppContext) {
         assert!(window.find(("preset", 0usize)).visible());
         assert!(unseen(window, "lock-passkey"));
     });
-    ui(cx, window, |window, cx| {
-        window.click(page_nav(Page::Security), cx)
-    });
+    click(cx, window, page_nav(Page::Security));
     ui(cx, window, |window, _| {
         assert!(window.find("lock-passkey").visible());
         assert!(unseen(window, ("preset", 0usize)));
@@ -3658,9 +3235,7 @@ fn settings_fit_a_narrow_window(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_appearance(window, cx))
     });
-    ui(cx, window, |window, cx| {
-        window.click(page_nav(Page::Appearance), cx)
-    });
+    click(cx, window, page_nav(Page::Appearance));
     ui(cx, window, |window, _| {
         assert!(window.find("customize-search").visible());
         assert!(window.find(("preset", 0usize)).visible());
@@ -3696,7 +3271,7 @@ fn settings_fade_in_and_out_here(
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
     ui(cx, window, |_, _| {});
-    ui(cx, window, |window, cx| window.click("open-settings", cx));
+    click(cx, window, "open-settings");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
     let opacity = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).dialog_t.get());
     let mut seen = vec![opacity(cx)];
@@ -3717,7 +3292,7 @@ fn settings_fade_in_and_out_here(
     assert!(moving.len() >= 8, "{seen:?}");
     assert_eq!(seen.last().copied(), Some(1.), "{seen:?}");
 
-    ui(cx, window, |window, cx| window.click("dialog-close", cx));
+    click(cx, window, "dialog-close");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     let closing = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, _| {
@@ -3746,7 +3321,7 @@ fn slow_frames_keep_the_settings_motion_here(
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
     ui(cx, window, |_, _| {});
-    ui(cx, window, |window, cx| window.click("open-settings", cx));
+    click(cx, window, "open-settings");
     let opacity = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).dialog_t.get());
     let mut seen = vec![opacity(cx)];
     for _ in 0..3 {
@@ -3760,19 +3335,15 @@ fn slow_frames_keep_the_settings_motion_here(
     }
     assert_eq!(opacity(cx), 1.);
 
-    ui(cx, window, |window, cx| window.click("dialog-close", cx));
+    click(cx, window, "dialog-close");
     for _ in 0..3 {
         next_frame_after(cx, window, 300);
-        ui(cx, window, |window, _| {
-            assert!(window.try_find("dialog-closing").is_some())
-        });
+        assert!(found(cx, window, "dialog-closing"));
     }
     for _ in 0..10 {
         next_frame_after(cx, window, 300);
     }
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("dialog-closing").is_none())
-    });
+    assert!(!found(cx, window, "dialog-closing"));
 }
 
 fn settings_window_here(
@@ -3861,17 +3432,14 @@ fn task_detail_slides_out_when_closed(cx: &mut TestAppContext) {
             ["うだこの書生", "りである吾輩"]
                 .into_iter()
                 .map(|title| {
-                    let draft = malakt_core::TaskDraft {
-                        title: title.into(),
-                        ..Default::default()
-                    };
+                    let draft = malakt_core::TaskDraft::titled(title);
                     v.write(cx, |s| Ok(s.create_task(None, &draft)?.id))
                         .unwrap()
                 })
                 .collect()
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     cx.update(|cx| view.update(cx, |v, _| v.motion = true));
     type Step<'a> = &'a dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App);
     let act = |cx: &mut TestAppContext, f: Step| {
@@ -3916,7 +3484,7 @@ fn task_detail_slides_out_when_closed(cx: &mut TestAppContext) {
         cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
         settle(cx);
         assert!(!closing(cx));
-        ui(cx, window, |window, cx| window.click("nav-all", cx));
+        click(cx, window, "nav-all");
     }
 
     open_task(cx, &ids[0]);
@@ -3947,7 +3515,7 @@ fn sub_dialogs_fade_out(cx: &mut TestAppContext) {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Look, window, cx)
         })
     });
-    ui(cx, window, |window, cx| window.click("font-open", cx));
+    click(cx, window, "font-open");
     cx.update(|cx| assert_eq!(view.read(cx).sub_modal, Some(SubModal::Font)));
     cx.update(|cx| view.update(cx, |v, _| v.motion = true));
     cx.executor()
@@ -3980,29 +3548,23 @@ fn completion_ticket_issued_here_and_redeemed_by_command(cx: &mut TestAppContext
     let path = dir.path().join("data.sqlite3");
     cx.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
     let (window, view) = open(cx, win(1280., 2400.));
-    let id = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let me = s.create_person("自分", true)?;
-                let phj6yuzl = s.create_person("zcqb7stw", false)?;
-                let draft = malakt_core::TaskDraft {
-                    title: "うだこの書生".into(),
-                    assignee_ids: vec![me.id, phj6yuzl.id],
-                    ..Default::default()
-                };
-                Ok(s.create_task(None, &draft)?.id)
-            })
-            .unwrap()
-        })
-    });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
-    ui(cx, window, |window, cx| window.click("ticket-open", cx));
+    let id = write_in(cx, &view, |s| {
+        let me = s.create_person("自分", true)?;
+        let phj6yuzl = s.create_person("zcqb7stw", false)?;
+        let draft = malakt_core::TaskDraft {
+            title: "うだこの書生".into(),
+            assignee_ids: vec![me.id, phj6yuzl.id],
+            ..Default::default()
+        };
+        Ok(s.create_task(None, &draft)?.id)
+    })
+    .unwrap();
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
+    click(cx, window, "ticket-open");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Ticket(id.clone())));
-    ui(cx, window, |window, cx| {
-        window.click(("ticket-who", 1usize), cx)
-    });
-    ui(cx, window, |window, cx| window.click("ticket-issue", cx));
+    click(cx, window, ("ticket-who", 1usize));
+    click(cx, window, "ticket-issue");
     let secret = cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.active_tickets(&id, cx), 1);
@@ -4026,7 +3588,7 @@ fn completion_ticket_issued_here_and_redeemed_by_command(cx: &mut TestAppContext
         assert!(view.read(cx).issued_ticket.is_some());
         assert_eq!(view.read(cx).modal, Modal::Ticket(id.clone()));
     });
-    ui(cx, window, |window, cx| window.click("dialog-close", cx));
+    click(cx, window, "dialog-close");
     cx.update(|cx| assert!(view.read(cx).issued_ticket.is_none()));
 
     let args: Vec<String> = ["redeem", &secret, "--message", "時ばかりは何だかフワ"]
@@ -4086,38 +3648,26 @@ fn self_is_always_there_and_workspaces_take_icons(cx: &mut TestAppContext) {
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(ws.clone()), cx)));
     cx.run_until_parked();
 
-    ui(cx, window, |window, cx| window.click("ws-settings", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("def-as", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click("ws-settings-save", cx)
-    });
+    click(cx, window, "ws-settings");
+    click(cx, window, ("def-as", 0usize));
+    click(cx, window, "ws-settings-save");
     let saved = store(cx, |s| s.task_defaults(&ws).unwrap());
     assert_eq!(saved.assignee_ids, [me[0].id.clone()]);
 
-    ui(cx, window, |window, cx| {
-        window.click(("ws-more", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| window.press("down", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, ("ws-more", 0usize));
+    press(cx, window, "down");
+    press(cx, window, "enter");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::WorkspaceIcon(ws.clone())));
-    ui(cx, window, |window, cx| {
-        window.click(("ws-icon", 13usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("ws-color", 2usize), cx)
-    });
+    click(cx, window, ("ws-icon", 13usize));
+    click(cx, window, ("ws-color", 2usize));
     let saved = store(cx, |s| s.workspace(&ws).unwrap());
     assert_eq!(saved.icon.as_deref(), Some("rocket"));
     assert_eq!(saved.color.as_deref(), Some("orange"));
-    ui(cx, window, |window, cx| {
-        window.click(("ws-color", 0usize), cx)
-    });
+    click(cx, window, ("ws-color", 0usize));
     let saved = store(cx, |s| s.workspace(&ws).unwrap());
     assert_eq!(saved.icon.as_deref(), Some("rocket"));
     assert_eq!(saved.color, None);
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 }
 
@@ -4125,30 +3675,19 @@ fn self_is_always_there_and_workspaces_take_icons(cx: &mut TestAppContext) {
 fn quick_add_row_takes_status_and_priority(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1280., 800.));
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
 
-    ui(cx, window, |window, cx| window.click("quick-priority", cx));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
-    ui(cx, window, |window, cx| window.click("quick-status", cx));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "quick-priority");
+    press_keys(cx, window, &["down", "enter"]);
+    click(cx, window, "quick-status");
+    press_keys(cx, window, &["down", "down", "enter"]);
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.quick.priority, 1);
         assert_eq!(view.quick.status, Status::InProcess);
     });
 
-    ui(cx, window, |window, cx| {
-        window.click("quick-add", cx);
-        window.input("まだ無いどこで", cx);
-        window.press("enter", cx);
-    });
+    click_input_press(cx, window, "quick-add", "まだ無いどこで", "enter");
     let task = all_tasks(cx).remove(0);
     assert_eq!(task.title, "まだ無いどこで");
     assert_eq!(task.priority, 1);
@@ -4164,36 +3703,21 @@ fn quick_add_row_takes_status_and_priority(cx: &mut TestAppContext) {
 fn quick_add_row_starts_with_me_and_remembers(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1280., 800.));
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     let me = cx.update(|cx| {
         let people = db::shared(cx).read(cx).store.people().unwrap();
         people.into_iter().find(|p| p.is_self).unwrap().id
     });
     cx.update(|cx| assert_eq!(view.read(cx).quick.assignee_ids, vec![me.clone()]));
 
-    ui(cx, window, |window, cx| {
-        window.click("quick-add", cx);
-        window.input("食うという話で", cx);
-        window.press("enter", cx);
-    });
+    click_input_press(cx, window, "quick-add", "食うという話で", "enter");
     assert_eq!(all_tasks(cx)[0].assignee_ids, vec![me.clone()]);
 
-    ui(cx, window, |window, cx| window.click("quick-assignee", cx));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
-    ui(cx, window, |window, cx| window.click("quick-status", cx));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
-    ui(cx, window, |window, cx| {
-        window.click("quick-add", cx);
-        window.input("まだ無いどこで", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "quick-assignee");
+    press_keys(cx, window, &["down", "enter"]);
+    click(cx, window, "quick-status");
+    press_keys(cx, window, &["down", "down", "enter"]);
+    click_input_press(cx, window, "quick-add", "まだ無いどこで", "enter");
     let task = all_tasks(cx)
         .into_iter()
         .find(|t| t.title == "まだ無いどこで")
@@ -4202,7 +3726,7 @@ fn quick_add_row_starts_with_me_and_remembers(cx: &mut TestAppContext) {
     assert_eq!(task.status, Status::InProcess);
 
     let (again, view) = open(cx, win(1280., 800.));
-    ui(cx, again, |window, cx| window.click("nav-all", cx));
+    click(cx, again, "nav-all");
     cx.update(|cx| {
         let view = view.read(cx);
         assert!(view.quick.assignee_ids.is_empty());
@@ -4214,15 +3738,10 @@ fn quick_add_row_starts_with_me_and_remembers(cx: &mut TestAppContext) {
 fn title_is_edited_in_place(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("ら別段恐ろ", cx);
-        window.press("enter", cx);
-    });
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    quick_add(cx, window, "ら別段恐ろ");
+    click(cx, window, ("title", 0usize));
 
-    ui(cx, window, |window, cx| window.click("detail-title", cx));
+    click(cx, window, "detail-title");
     ui(cx, window, |window, cx| {
         assert_eq!(window.find("title-input").value(), Some("ら別段恐ろ"));
         window.input("しい", cx);
@@ -4231,11 +3750,8 @@ fn title_is_edited_in_place(cx: &mut TestAppContext) {
     assert_eq!(all_tasks(cx)[0].title, "ら別段恐ろしい");
     assert!(cx.update(|cx| view.read(cx).editing.is_none()));
 
-    ui(cx, window, |window, cx| window.click("detail-title", cx));
-    ui(cx, window, |window, cx| {
-        window.input("も", cx);
-        window.press("escape", cx);
-    });
+    click(cx, window, "detail-title");
+    input_and_press(cx, window, "も", "escape");
     assert_eq!(all_tasks(cx)[0].title, "ら別段恐ろしい");
     assert!(cx.update(|cx| view.read(cx).editing.is_none()));
 }
@@ -4244,33 +3760,21 @@ fn title_is_edited_in_place(cx: &mut TestAppContext) {
 fn categories_are_removed_only_by_their_x(cx: &mut TestAppContext) {
     start(cx);
     let (window, _view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("て煮て食うとい", cx);
-        window.press("enter", cx);
-    });
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    quick_add(cx, window, "て煮て食うとい");
+    click(cx, window, ("title", 0usize));
     let categories = |cx: &mut TestAppContext| all_tasks(cx)[0].categories.clone();
     for name in ["PR", "会場"] {
-        ui(cx, window, |window, cx| window.click("category-input", cx));
-        ui(cx, window, |window, cx| {
-            window.input(name, cx);
-            window.press("enter", cx);
-        });
+        click(cx, window, "category-input");
+        input_and_press(cx, window, name, "enter");
     }
     assert_eq!(categories(cx), ["PR", "会場"]);
 
-    ui(cx, window, |window, cx| window.click(("p-cat", 0usize), cx));
+    click(cx, window, ("p-cat", 0usize));
     assert_eq!(categories(cx), ["PR", "会場"]);
 
-    ui(cx, window, |window, cx| {
-        window.click(("p-cat-remove", 0usize), cx)
-    });
+    click(cx, window, ("p-cat-remove", 0usize));
     assert_eq!(categories(cx), ["会場"]);
-    ui(cx, window, |window, _| {
-        assert!(window.find(("p-cat", 0usize)).visible());
-    });
+    assert!(visible(cx, window, ("p-cat", 0usize)));
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| assert!(db.store.undo().unwrap()));
     });
@@ -4281,16 +3785,11 @@ fn categories_are_removed_only_by_their_x(cx: &mut TestAppContext) {
 fn urls_are_added_and_removed_under_the_title(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("て煮て食うとい", cx);
-        window.press("enter", cx);
-    });
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    quick_add(cx, window, "て煮て食うとい");
+    click(cx, window, ("title", 0usize));
     let urls = |cx: &mut TestAppContext| all_tasks(cx)[0].urls.clone();
 
-    ui(cx, window, |window, cx| window.click("url-add", cx));
+    click(cx, window, "url-add");
     ui(cx, window, |window, cx| {
         window.input(
             "github.com/v45vilpg/app/pull/7 https://ij8nrifm.example/map",
@@ -4306,28 +3805,21 @@ fn urls_are_added_and_removed_under_the_title(cx: &mut TestAppContext) {
         ]
     );
     assert!(cx.update(|cx| view.read(cx).editing.is_none()));
-    ui(cx, window, |window, _| {
-        assert!(window.find(("task-url", 1usize)).visible());
-    });
+    assert!(visible(cx, window, ("task-url", 1usize)));
 
-    ui(cx, window, |window, cx| window.click("url-add", cx));
-    ui(cx, window, |window, cx| {
-        window.input("メモ", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "url-add");
+    input_and_press(cx, window, "メモ", "enter");
     assert_eq!(urls(cx).len(), 2);
     cx.update(|cx| {
         let view = view.read(cx);
         assert!(view.error.as_ref().is_some_and(|e| e.contains("「メモ」")));
         assert_eq!(view.editing, Some(malakt_mahoz::state::Editing::Url));
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(cx.update(|cx| view.read(cx).editing.is_none()));
     assert_eq!(urls(cx).len(), 2);
 
-    ui(cx, window, |window, cx| {
-        window.click(("task-url-remove", 0usize), cx)
-    });
+    click(cx, window, ("task-url-remove", 0usize));
     assert_eq!(urls(cx), ["https://ij8nrifm.example/map"]);
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| assert!(db.store.undo().unwrap()));
@@ -4342,12 +3834,7 @@ fn due_picker_takes_days_times_and_spellings(cx: &mut TestAppContext) {
     start(cx);
     cx.update(|cx| malakt_mahoz::theme::set_overlay(false, cx).unwrap());
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("の掌に載せ", cx);
-        window.press("enter", cx);
-    });
+    quick_add(cx, window, "の掌に載せ");
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
     let due = |cx: &mut TestAppContext| all_tasks(cx)[0].due.clone();
     let start = |cx: &mut TestAppContext| all_tasks(cx)[0].start.clone();
@@ -4403,7 +3890,7 @@ fn due_picker_takes_days_times_and_spellings(cx: &mut TestAppContext) {
     type_in(cx, "pick-time-input", "25時");
     assert!(open_now(cx));
     assert_eq!(due(cx).as_deref(), Some("2027-01-05 15:30"));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(!open_now(cx));
     assert_eq!(due(cx).as_deref(), Some("2027-01-05 15:30"));
 
@@ -4428,10 +3915,7 @@ fn due_picker_takes_days_times_and_spellings(cx: &mut TestAppContext) {
     });
     assert_eq!(due(cx), Some(format!("{} 09:00", first.format("%Y-%m-%d"))));
 
-    ui(cx, window, |window, cx| {
-        window.press("right", cx);
-        window.press("enter", cx);
-    });
+    press_keys(cx, window, &["right", "enter"]);
     let second = first.succ_opt().unwrap();
     assert_eq!(
         due(cx),
@@ -4490,20 +3974,20 @@ fn theme_buttons_switch_the_colors(cx: &mut TestAppContext) {
     };
     let saved = |cx: &mut TestAppContext| store(cx, |s| s.setting("theme").unwrap());
 
-    ui(cx, window, |window, cx| window.click(("theme", 1usize), cx));
+    click(cx, window, ("theme", 1usize));
     let (dark, dark_bg) = look(cx);
     assert!(dark);
     assert_eq!(saved(cx).as_deref(), Some("dark"));
 
-    ui(cx, window, |window, cx| window.click(("theme", 0usize), cx));
+    click(cx, window, ("theme", 0usize));
     let (dark, light_bg) = look(cx);
     assert!(!dark);
     assert_ne!(dark_bg, light_bg);
     assert_eq!(saved(cx).as_deref(), Some("light"));
 
-    ui(cx, window, |window, cx| window.click(("theme", 1usize), cx));
+    click(cx, window, ("theme", 1usize));
     assert_eq!(look(cx), (true, dark_bg));
-    ui(cx, window, |window, cx| window.click(("theme", 2usize), cx));
+    click(cx, window, ("theme", 2usize));
     assert_eq!(saved(cx).as_deref(), Some("system"));
 }
 
@@ -4527,7 +4011,7 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Look, window, cx)
         })
     });
-    ui(cx, window, |window, cx| window.click("font-open", cx));
+    click(cx, window, "font-open");
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             assert_eq!(v.sub_modal, Some(SubModal::Font));
@@ -4559,7 +4043,7 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
     );
     assert_eq!(font(cx), "LINE Seed JP");
     search(cx, "sans");
-    ui(cx, window, |window, cx| window.click(("font", 0usize), cx));
+    click(cx, window, ("font", 0usize));
     assert_eq!(chain(cx), ["LINE Seed JP", "Noto Serif", "Noto Sans"]);
 
     let center = |cx: &mut TestAppContext, ix: usize| {
@@ -4590,22 +4074,16 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
     assert_eq!(font(cx), "Noto Sans");
     cx.update(|cx| assert!(view.read(cx).font_drag.is_none()));
 
-    ui(cx, window, |window, cx| {
-        window.click(("font-remove", 0usize), cx)
-    });
+    click(cx, window, ("font-remove", 0usize));
     assert_eq!(chain(cx), ["LINE Seed JP", "Noto Serif"]);
     search(cx, "serif");
-    ui(cx, window, |window, cx| window.click(("font", 0usize), cx));
+    click(cx, window, ("font", 0usize));
     assert_eq!(chain(cx), ["LINE Seed JP"]);
     assert_eq!(saved(cx, "font.families"), None);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("font-remove", 0usize)).is_none())
-    });
+    assert!(!found(cx, window, ("font-remove", 0usize)));
     search(cx, "serif");
-    ui(cx, window, |window, cx| window.click(("font", 0usize), cx));
-    ui(cx, window, |window, cx| {
-        window.click(("font-remove", 0usize), cx)
-    });
+    click(cx, window, ("font", 0usize));
+    click(cx, window, ("font-remove", 0usize));
     assert_eq!(chain(cx), ["Noto Serif"]);
     assert_eq!(font(cx), "Noto Serif");
     assert_eq!(
@@ -4613,12 +4091,12 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
         Some(r#"["Noto Serif"]"#)
     );
 
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(cx.update(|cx| {
         let v = view.read(cx);
         v.sub_modal.is_none() && v.modal == Modal::Appearance
     }));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(cx.update(|cx| view.read(cx).modal == Modal::None));
 
     ui(cx, window, |window, cx| {
@@ -4631,9 +4109,7 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
     });
     let pick = |cx: &mut TestAppContext, slot: usize, hex: &str| {
         let color = Color::parse(hex).unwrap();
-        ui(cx, window, |window, cx| {
-            window.click(("color-open", slot), cx)
-        });
+        click(cx, window, ("color-open", slot));
         assert!(cx.update(|cx| view.read(cx).color_pickers[slot].read(cx).is_open()));
         ui(cx, window, |window, cx| {
             let picker = view.read(cx).color_pickers[slot].clone();
@@ -4674,7 +4150,7 @@ fn font_and_colors_are_chosen_in_settings(cx: &mut TestAppContext) {
     assert_eq!(hex(cx.update(|cx| cx.theme().background)), "#002b36");
 
     for id in ["font-reset", "accent-reset", "light-reset", "dark-reset"] {
-        ui(cx, window, |window, cx| window.click(id, cx));
+        click(cx, window, id);
     }
     for key in [
         "font.family",
@@ -4735,7 +4211,7 @@ fn mono_fonts_are_chosen_in_settings(cx: &mut TestAppContext) {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Look, window, cx)
         })
     });
-    ui(cx, window, |window, cx| window.click("mono-font-open", cx));
+    click(cx, window, "mono-font-open");
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             assert_eq!(v.sub_modal, Some(SubModal::MonoFont));
@@ -4746,27 +4222,23 @@ fn mono_fonts_are_chosen_in_settings(cx: &mut TestAppContext) {
         })
     });
     search(cx, "sarasa");
-    ui(cx, window, |window, cx| window.click(("font", 0usize), cx));
+    click(cx, window, ("font", 0usize));
     assert_eq!(chain(cx), [stock.as_str(), SYMBOL_FONT, "Sarasa Mono SC"]);
     assert!(saved(cx).is_some());
     assert_eq!(
         cx.update(|cx| view.read(cx).font_list(false, cx)),
         ["LINE Seed JP"]
     );
-    ui(cx, window, |window, cx| {
-        window.click(("font-remove", 2usize), cx)
-    });
+    click(cx, window, ("font-remove", 2usize));
     assert_eq!(saved(cx), None);
-    ui(cx, window, |window, cx| {
-        window.click(("font-remove", 0usize), cx)
-    });
+    click(cx, window, ("font-remove", 0usize));
     assert_eq!(chain(cx), [SYMBOL_FONT]);
     assert_eq!(
         cx.update(|cx| cx.theme().mono_font_family.to_string()),
         SYMBOL_FONT
     );
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, cx| window.click("mono-font-reset", cx));
+    press(cx, window, "escape");
+    click(cx, window, "mono-font-reset");
     assert_eq!(saved(cx), None);
     assert_eq!(chain(cx), [stock.as_str(), SYMBOL_FONT]);
     assert_eq!(
@@ -4840,11 +4312,11 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
         cx.update(|cx| view.read(cx).sub_modal),
         Some(SubModal::Scene)
     );
-    ui(cx, window, |window, cx| window.click(("scene", 1usize), cx));
+    click(cx, window, ("scene", 1usize));
     assert_eq!(saved(cx, "scene").as_deref(), Some("sky"));
     assert!(cx.update(|cx| theme::backdrop(cx).is_some()));
     assert_eq!(primary(cx), "#1f6fd0");
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(cx.update(|cx| {
         let v = view.read(cx);
         v.sub_modal.is_none() && v.modal == Modal::Appearance
@@ -4863,7 +4335,7 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
         Some(cx.update(|cx| theme::clear(cx)))
     );
     assert!(cx.update(|cx| theme::clear(cx)) > theme::DEFAULT_CLEAR);
-    ui(cx, window, |window, cx| window.click("blur-slider", cx));
+    click(cx, window, "blur-slider");
     assert_eq!(saved(cx, "scene.blur").as_deref(), Some("50"));
 
     ui(cx, window, |window, cx| {
@@ -4877,7 +4349,7 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Look, window, cx)
         })
     });
-    ui(cx, window, |window, cx| window.click("accent-reset", cx));
+    click(cx, window, "accent-reset");
     assert_eq!(primary(cx), "#1f6fd0");
 
     ui(cx, window, |window, cx| {
@@ -4890,9 +4362,7 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
         window.click("cards-switch", cx)
     });
     assert_eq!(saved(cx, "list.cards").as_deref(), Some("1"));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("col-head", 0usize)).is_none())
-    });
+    assert!(!found(cx, window, ("col-head", 0usize)));
 
     let place = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, _| {
@@ -4917,15 +4387,15 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
     let flat = place(cx);
     let centers = bar_centers(cx);
     assert!(centers.iter().all(|y| *y == centers[0]), "{centers:?}");
-    ui(cx, window, |window, cx| window.click("float-switch", cx));
+    click(cx, window, "float-switch");
     assert_eq!(saved(cx, "panels.float").as_deref(), Some("1"));
     assert!(cx.update(|cx| theme::floating(cx)));
     assert_eq!(place(cx), flat);
     let centers = bar_centers(cx);
     assert!(centers.iter().all(|y| *y == centers[0]), "{centers:?}");
-    ui(cx, window, |window, cx| window.click("float-switch", cx));
+    click(cx, window, "float-switch");
     assert_eq!(saved(cx, "panels.float"), None);
-    ui(cx, window, |window, cx| window.click("float-switch", cx));
+    click(cx, window, "float-switch");
 
     let day = cx.update(|cx| theme::backdrop(cx).unwrap().image.id);
     cx.update(theme::init);
@@ -4971,7 +4441,7 @@ fn backdrop_and_cards_are_chosen_in_settings(cx: &mut TestAppContext) {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Backdrop, window, cx)
         })
     });
-    ui(cx, window, |window, cx| window.click("scene-reset", cx));
+    click(cx, window, "scene-reset");
     assert_eq!(saved(cx, "scene"), None);
     assert!(cx.update(|cx| theme::backdrop(cx).is_none()));
     ui(cx, window, |window, cx| {
@@ -5012,9 +4482,7 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
         })
     });
 
-    ui(cx, window, |window, cx| {
-        window.click(("preset", 2usize), cx)
-    });
+    click(cx, window, ("preset", 2usize));
     assert_eq!(saved(cx, "scene").as_deref(), Some("forest"));
     assert_eq!(saved(cx, "theme").as_deref(), Some("dark"));
     assert_eq!(saved(cx, "panels.float").as_deref(), Some("1"));
@@ -5024,9 +4492,7 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| Preset::recommended()[2].same_look(&theme::current("", cx))));
 
     let sakura = stock.iter().position(|n| n == "さくら").unwrap();
-    ui(cx, window, |window, cx| {
-        window.click(("preset", sakura), cx)
-    });
+    click(cx, window, ("preset", sakura));
     assert_eq!(saved(cx, "scene"), None);
     assert_eq!(saved(cx, "theme").as_deref(), Some("light"));
     assert_eq!(saved(cx, "panels.float"), None);
@@ -5043,31 +4509,25 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
         Some(0),
         "だかフワフワした感じがあったばか"
     );
-    ui(cx, window, |window, cx| window.input("えて煮て食", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    input(cx, window, "えて煮て食");
+    press(cx, window, "enter");
     let own = cx.update(|cx| theme::own_presets(cx).unwrap());
     assert_eq!(own.len(), 1);
     assert_eq!(own[0].name, "えて煮て食");
     assert!(own[0].cards && own[0].mode == Some(Choice::Light));
     assert_eq!(own[0].look.accent, Color::parse("#c2477a"));
 
-    ui(cx, window, |window, cx| {
-        window.click(("preset", 0usize), cx)
-    });
+    click(cx, window, ("preset", 0usize));
     assert_eq!(saved(cx, "color.accent"), None);
     assert_eq!(saved(cx, "list.cards"), None);
     assert_eq!(hex(cx.update(|cx| cx.theme().primary)), "#86600f");
-    ui(cx, window, |window, cx| {
-        window.click(("own-preset", 0usize), cx)
-    });
+    click(cx, window, ("own-preset", 0usize));
     assert_eq!(saved(cx, "list.cards").as_deref(), Some("1"));
     assert_eq!(hex(cx.update(|cx| cx.theme().background)), "#fdf1f5");
 
-    ui(cx, window, |window, cx| {
-        window.click(("own-preset-name", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| window.input("x", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    click(cx, window, ("own-preset-name", 0usize));
+    input(cx, window, "x");
+    press(cx, window, "escape");
     assert!(cx.update(|cx| {
         let v = view.read(cx);
         v.preset_naming.is_none() && v.modal == Modal::Appearance
@@ -5077,7 +4537,7 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
         "えて煮て食"
     );
 
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_appearance(window, cx))
     });
@@ -5098,9 +4558,7 @@ fn themes_are_chosen_and_saved_in_settings(cx: &mut TestAppContext) {
     );
     assert_eq!(saved(cx, "scene"), None);
 
-    ui(cx, window, |window, cx| {
-        window.click(("own-preset-delete", 0usize), cx)
-    });
+    click(cx, window, ("own-preset-delete", 0usize));
     assert_eq!(saved(cx, "presets"), None);
     assert!(cx.update(|cx| view.read(cx).own_presets.is_empty()));
     assert_eq!(hex(cx.update(|cx| cx.theme().background)), "#fdf1f5");
@@ -5148,7 +4606,7 @@ fn layouts_are_chosen_in_settings(cx: &mut TestAppContext) {
             .position(|l| l.name == name)
             .unwrap();
         section(cx, 1);
-        ui(cx, window, |window, cx| window.click(("layout", ix), cx));
+        click(cx, window, ("layout", ix));
         let chat = cx.update(|cx| view.read(cx).ai_docked(cx));
         assert!(
             cx.update(|cx| Layout::PATTERNS[ix].shown(chat, cx)),
@@ -5161,13 +4619,9 @@ fn layouts_are_chosen_in_settings(cx: &mut TestAppContext) {
     let beside = list(cx);
     assert!(beside < full);
     section(cx, 0);
-    ui(cx, window, |window, cx| {
-        window.click(("preset", 1usize), cx)
-    });
+    click(cx, window, ("preset", 1usize));
     assert_eq!(saved(cx, "panel.overlay").as_deref(), Some("0"));
-    ui(cx, window, |window, cx| {
-        window.click(("preset", 0usize), cx)
-    });
+    click(cx, window, ("preset", 0usize));
 
     choose(cx, "重ねる詳細");
     assert_eq!(saved(cx, "panel.overlay"), None);
@@ -5190,7 +4644,7 @@ fn layouts_are_chosen_in_settings(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| view.read(cx).modal == Modal::Appearance));
     choose(cx, "一覧と詳細");
     assert!(!cx.update(|cx| view.read(cx).ai_docked(cx)));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(cx.update(|cx| view.read(cx).modal == Modal::None));
 
     cx.update(|cx| theme::apply_layout(&Layout::PATTERNS[1], cx).unwrap());
@@ -5219,7 +4673,7 @@ fn customize_settings_are_searched(cx: &mut TestAppContext) {
         assert!(Page::ALL.iter().all(|p| page(window, *p)));
     });
 
-    ui(cx, window, |window, cx| window.input("行の間隔", cx));
+    input(cx, window, "行の間隔");
     ui(cx, window, |window, _| {
         assert!(window.try_find(("density", 0usize)).is_some());
         assert!(window.try_find(("feel", 0usize)).is_none());
@@ -5260,24 +4714,20 @@ fn customize_settings_are_searched(cx: &mut TestAppContext) {
                 .update(cx, |s, cx| s.set_value("シェル", window, cx))
         })
     });
-    ui(cx, window, |window, cx| {
-        window.click(page_nav(Page::Ai), cx)
-    });
+    click(cx, window, page_nav(Page::Ai));
     assert!(cx.update(|cx| {
         let v = view.read(cx);
         v.appearance_section.page() == Page::Ai
             && v.inputs.customize_search.read(cx).value().is_empty()
     }));
-    ui(cx, window, |window, cx| {
-        window.click(section_nav(CustomizeSection::AiBehavior), cx)
-    });
+    click(cx, window, section_nav(CustomizeSection::AiBehavior));
     ui(cx, window, |window, _| {
         assert!(window.try_find("shell-choice").is_some());
         assert!(Page::ALL.iter().all(|p| page(window, *p)));
     });
 
-    ui(cx, window, |window, cx| window.input("色", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    input(cx, window, "色");
+    press(cx, window, "escape");
     assert!(cx.update(|cx| view.read(cx).modal == Modal::None));
 }
 
@@ -5347,20 +4797,14 @@ fn density_and_editor_themes(cx: &mut TestAppContext) {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Display, window, cx)
         })
     });
-    ui(cx, window, |window, cx| {
-        window.click(("density", 2usize), cx)
-    });
+    click(cx, window, ("density", 2usize));
     assert_eq!(saved(cx, "density").as_deref(), Some("compact"));
     let compact = row(cx);
     assert!(compact < standard, "{compact:?} {standard:?}");
-    ui(cx, window, |window, cx| {
-        window.click(("density", 0usize), cx)
-    });
+    click(cx, window, ("density", 0usize));
     assert_eq!(saved(cx, "density").as_deref(), Some("roomy"));
     assert!(row(cx) > standard);
-    ui(cx, window, |window, cx| {
-        window.click(("density", 1usize), cx)
-    });
+    click(cx, window, ("density", 1usize));
     assert_eq!(saved(cx, "density"), None);
     assert_eq!(row(cx), standard);
     cx.update(|cx| theme::set_density(Density::Compact, cx).unwrap());
@@ -5381,9 +4825,7 @@ fn density_and_editor_themes(cx: &mut TestAppContext) {
                 cx.notify();
             })
         });
-        ui(cx, window, |window, cx| {
-            window.click(("preset", editor), cx)
-        });
+        click(cx, window, ("preset", editor));
     };
     pick(cx, &["LINE Seed JP", "Menlo", "Consolas"]);
     assert_eq!(saved(cx, "density").as_deref(), Some("compact"));
@@ -5398,9 +4840,7 @@ fn density_and_editor_themes(cx: &mut TestAppContext) {
     assert_eq!(saved(cx, "font.families"), None);
     assert_eq!(saved(cx, "density").as_deref(), Some("compact"));
 
-    ui(cx, window, |window, cx| {
-        window.click(("preset", 0usize), cx)
-    });
+    click(cx, window, ("preset", 0usize));
     assert_eq!(saved(cx, "density"), None);
     assert_eq!(row(cx), standard);
 }
@@ -5420,7 +4860,7 @@ fn hover_feel_follows_the_theme(cx: &mut TestAppContext) {
     let presets = Preset::recommended();
     let pick = |cx: &mut TestAppContext, name: &str| {
         let ix = presets.iter().position(|p| p.name == name).unwrap();
-        ui(cx, window, |window, cx| window.click(("preset", ix), cx));
+        click(cx, window, ("preset", ix));
     };
     pick(cx, "ガラスと青い空");
     assert_eq!(feel(cx), Feel::Glass);
@@ -5439,11 +4879,11 @@ fn hover_feel_follows_the_theme(cx: &mut TestAppContext) {
         })
     });
     for (ix, key) in [(1usize, "glass"), (2, "crisp"), (3, "tint")] {
-        ui(cx, window, |window, cx| window.click(("feel", ix), cx));
+        click(cx, window, ("feel", ix));
         assert_eq!(saved(cx).as_deref(), Some(key));
         assert_eq!(feel(cx), Feel::ALL[ix]);
     }
-    ui(cx, window, |window, cx| window.click(("feel", 0usize), cx));
+    click(cx, window, ("feel", 0usize));
     assert_eq!(saved(cx), None);
     assert_eq!(feel(cx), Feel::Standard);
 
@@ -5464,20 +4904,13 @@ fn workspace_icon_is_found_by_search(cx: &mut TestAppContext) {
     });
     let (window, view) = open(cx, wide());
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(ws.clone()), cx)));
-    ui(cx, window, |window, cx| {
-        window.click(("ws-more", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| window.press("down", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, ("ws-more", 0usize));
+    press(cx, window, "down");
+    press(cx, window, "enter");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::WorkspaceIcon(ws.clone())));
 
-    ui(cx, window, |window, cx| {
-        window.click("icon-search", cx);
-        window.input("plane-takeoff", cx);
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("ws-icon", 0usize), cx)
-    });
+    click_input(cx, window, "icon-search", "plane-takeoff");
+    click(cx, window, ("ws-icon", 0usize));
     let saved = store(cx, |s| s.workspace(&ws).unwrap());
     assert_eq!(saved.icon.as_deref(), Some("plane-takeoff"));
 
@@ -5486,15 +4919,11 @@ fn workspace_icon_is_found_by_search(cx: &mut TestAppContext) {
         window.press("secondary-a", cx);
         window.input("猫", cx);
     });
-    ui(cx, window, |window, cx| {
-        window.click(("ws-icon", 0usize), cx)
-    });
+    click(cx, window, ("ws-icon", 0usize));
     let saved = store(cx, |s| s.workspace(&ws).unwrap());
     assert_eq!(saved.icon.as_deref(), Some("cat"));
 
-    ui(cx, window, |window, cx| {
-        window.click(("icon-category", 0usize), cx)
-    });
+    click(cx, window, ("icon-category", 0usize));
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).icon_category,
@@ -5506,23 +4935,17 @@ fn workspace_icon_is_found_by_search(cx: &mut TestAppContext) {
         window.press("secondary-a", cx);
         window.input("ぺんぎん", cx);
     });
-    ui(cx, window, |window, cx| {
-        window.click(("ws-icon", 0usize), cx)
-    });
+    click(cx, window, ("ws-icon", 0usize));
     let saved = store(cx, |s| s.workspace(&ws).unwrap());
     assert_eq!(saved.icon.as_deref(), Some("emoji-penguin"));
-    ui(cx, window, |window, cx| {
-        window.click(("icon-category", 1usize), cx)
-    });
+    click(cx, window, ("icon-category", 1usize));
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).icon_category,
             Some(malakt_mahoz::icons::Category::Food)
         )
     });
-    ui(cx, window, |window, cx| {
-        window.click(("icon-category", 1usize), cx)
-    });
+    click(cx, window, ("icon-category", 1usize));
     cx.update(|cx| assert_eq!(view.read(cx).icon_category, None));
     ui(cx, window, |window, cx| {
         window.click("icon-search", cx);
@@ -5530,13 +4953,9 @@ fn workspace_icon_is_found_by_search(cx: &mut TestAppContext) {
         window.press("backspace", cx);
     });
     for (ix, category) in malakt_mahoz::icons::Category::ALL.into_iter().enumerate() {
-        ui(cx, window, |window, cx| {
-            window.click(("icon-category", ix), cx)
-        });
+        click(cx, window, ("icon-category", ix));
         cx.update(|cx| assert_eq!(view.read(cx).icon_category, Some(category)));
-        ui(cx, window, |window, cx| {
-            window.click(("ws-icon", 0usize), cx)
-        });
+        click(cx, window, ("ws-icon", 0usize));
         let saved = store(cx, |s| s.workspace(&ws).unwrap());
         let first = malakt_mahoz::icons::search("", Some(category), &[], 1);
         assert_eq!(saved.icon.as_deref(), first.first().copied());
@@ -5584,7 +5003,7 @@ fn unread_bubble_is_round(cx: &mut TestAppContext) {
         assert!(widths[&(id, 150)] > widths[&(id, 12)], "{id}");
     }
     set(cx, 3);
-    ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
+    click(cx, window, "toggle-sidebar");
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(400));
     ui(cx, window, |window, _| {
@@ -5623,18 +5042,16 @@ fn sidebar_toggles_and_keeps_its_width(cx: &mut TestAppContext) {
         assert_eq!(window.find("rail-all").label(), Some("すべてのタスク"));
         assert_eq!(window.find(("rail-ws", 0usize)).label(), Some("のは時"));
     });
-    ui(cx, window, |window, cx| {
-        window.click(("rail-ws", 0usize), cx)
-    });
+    click(cx, window, ("rail-ws", 0usize));
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.nav, Nav::Workspace(ws.clone()));
         assert!(v.sidebar_hidden);
     });
-    ui(cx, window, |window, cx| window.click("rail-all", cx));
+    click(cx, window, "rail-all");
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::All));
 
-    ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
+    click(cx, window, "toggle-sidebar");
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(400));
     ui(cx, window, |window, _| {
@@ -5643,7 +5060,7 @@ fn sidebar_toggles_and_keeps_its_width(cx: &mut TestAppContext) {
         assert!(window.try_find("sidebar-resize").is_some());
     });
 
-    ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
+    click(cx, window, "toggle-sidebar");
     cx.update(|cx| assert!(view.read(cx).sidebar_hidden));
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| v.rename_workspace(ws.clone(), window, cx))
@@ -5651,9 +5068,7 @@ fn sidebar_toggles_and_keeps_its_width(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
     cx.update(|cx| assert!(!view.read(cx).sidebar_hidden));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("workspace-name-input").is_some())
-    });
+    assert!(found(cx, window, "workspace-name-input"));
 
     cx.update(|cx| {
         view.update(cx, |v, cx| {
@@ -5695,7 +5110,7 @@ fn assignee_cell_wraps_without_cutting(cx: &mut TestAppContext) {
     });
     let (window, view) = open(cx, wide());
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::All, cx)));
-    ui(cx, window, |window, cx| window.click("tab-others", cx));
+    click(cx, window, "tab-others");
     let rem = cx.update(|cx| {
         use gpui_kit::component::ActiveTheme;
         cx.theme().font_size
@@ -5728,12 +5143,7 @@ fn table_values_start_at_the_left_of_the_cell(cx: &mut TestAppContext) {
     use malakt_mahoz::state::{Column, COLUMN_MIN};
     start(cx);
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("なかったただ", cx);
-        window.press("enter", cx);
-    });
+    quick_add(cx, window, "なかったただ");
     let scale = malakt_mahoz::UI_SCALE;
     let check = |cx: &mut TestAppContext| {
         ui(cx, window, |window, _| {
@@ -5816,9 +5226,7 @@ fn tree_caret_has_room_to_press(cx: &mut TestAppContext) {
         assert!(window.try_find(("ws", 1usize)).is_some());
         window.click(("caret", 0usize), cx);
     });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("ws", 1usize)).is_none());
-    });
+    assert!(!found(cx, window, ("ws", 1usize)));
 }
 
 #[gpui_kit::test]
@@ -5828,13 +5236,8 @@ fn detail_panel_resizes_and_keeps_its_width(cx: &mut TestAppContext) {
     cx.update(|cx| malakt_mahoz::theme::set_overlay(false, cx).unwrap());
     let scale = malakt_mahoz::UI_SCALE;
     let (window, view) = open(cx, win(1600., 800.));
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("なかったただ", cx);
-        window.press("enter", cx);
-    });
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    quick_add(cx, window, "なかったただ");
+    click(cx, window, ("title", 0usize));
     let width = |cx: &mut TestAppContext| {
         let mut width = px(0.);
         ui(cx, window, |window, _| {
@@ -5916,12 +5319,7 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
     use malakt_mahoz::state::{Column, COLUMN_MAX, COLUMN_MIN};
     start(cx);
     let (window, view) = open(cx, win(1600., 800.));
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("なかったただ", cx);
-        window.press("enter", cx);
-    });
+    quick_add(cx, window, "なかったただ");
     let head = |column: Column| ("col-head", column as usize);
     ui(cx, window, |window, _| {
         for column in Column::ALL {
@@ -5995,10 +5393,8 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
         assert_eq!(v.columns[0].column, Column::Updated);
         assert!(v.columns[3].hidden);
     });
-    ui(cx, second, |window, cx| window.click("nav-all", cx));
-    ui(cx, second, |window, _| {
-        assert!(window.try_find(head(Column::Assignee)).is_none())
-    });
+    click(cx, second, "nav-all");
+    assert!(!found(cx, second, head(Column::Assignee)));
 
     cx.update(|cx| {
         view.update(cx, |v, cx| {
@@ -6014,16 +5410,16 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
             (v.query.sort, v.query.descending)
         })
     };
-    ui(cx, window, |window, cx| window.click("col-title", cx));
+    click(cx, window, "col-title");
     assert_eq!(sorted(cx), (Sort::Title, false));
     cx.update(|cx| assert_eq!(view.read(cx).column_sorted(None), Some(false)));
-    ui(cx, window, |window, cx| window.click("col-title", cx));
+    click(cx, window, "col-title");
     assert_eq!(sorted(cx), (Sort::Title, true));
     cx.update(|cx| assert_eq!(view.read(cx).column_sorted(None), Some(true)));
-    ui(cx, window, |window, cx| window.click("col-title", cx));
+    click(cx, window, "col-title");
     assert_eq!(sorted(cx), (Sort::Title, false));
     let updated = ("col-menu", Column::Updated as usize);
-    ui(cx, window, |window, cx| window.click(updated, cx));
+    click(cx, window, updated);
     assert_eq!(sorted(cx), (Sort::Updated, true));
     cx.update(|cx| {
         assert_eq!(
@@ -6031,7 +5427,7 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
             Some(false)
         )
     });
-    ui(cx, window, |window, cx| window.click(updated, cx));
+    click(cx, window, updated);
     assert_eq!(sorted(cx), (Sort::Updated, false));
     cx.update(|cx| view.update(cx, |v, cx| v.sort_by_column(Some(Column::Assignee), cx)));
     assert_eq!(sorted(cx), (Sort::Assignee, false));
@@ -6056,9 +5452,7 @@ fn table_columns_resize_reorder_hide_and_sort(cx: &mut TestAppContext) {
     assert_eq!(menu_of(cx), None);
     right_click(cx, ("col-menu", Column::Due as usize).into());
     assert_eq!(menu_of(cx), Some(Some(Column::Due)));
-    ui(cx, window, |window, cx| {
-        window.click(("col-menu", Column::Due as usize), cx)
-    });
+    click(cx, window, ("col-menu", Column::Due as usize));
     assert_eq!(menu_of(cx), None);
     assert_eq!(sorted(cx), (Sort::Due, false));
 }
@@ -6077,7 +5471,7 @@ fn task_link_is_copied_and_opens_from_a_comment_card(cx: &mut TestAppContext) {
     });
 
     cx.update(|cx| view.update(cx, |v, cx| v.reload(cx)));
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     cx.update(|cx| {
         window
             .update(cx, |_, window, cx| {
@@ -6085,7 +5479,7 @@ fn task_link_is_copied_and_opens_from_a_comment_card(cx: &mut TestAppContext) {
             })
             .unwrap()
     });
-    ui(cx, window, |window, cx| window.click("copy-link", cx));
+    click(cx, window, "copy-link");
     let url = malakt_core::tasklink::url(&first.id);
     let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(copied.as_deref(), Some(url.as_str()));
@@ -6131,7 +5525,7 @@ fn table_shows_last_comment_and_comment_count(cx: &mut TestAppContext) {
             (quiet, busy)
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     let row_of = |cx: &mut TestAppContext, id: &str| -> usize {
         cx.update(|cx| {
             let v = view.read(cx);
@@ -6193,22 +5587,16 @@ fn table_shows_last_comment_and_comment_count(cx: &mut TestAppContext) {
         })
     };
     let head = |column: Column| ("col-menu", column as usize);
-    ui(cx, window, |window, cx| {
-        window.click(head(Column::Comments), cx)
-    });
+    click(cx, window, head(Column::Comments));
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!((v.query.sort, v.query.descending), (Sort::Comments, true));
         assert_eq!(v.column_sorted(Some(Column::Comments)), Some(false));
     });
     assert_eq!(order(cx), [quiet.id.clone(), busy.id.clone()]);
-    ui(cx, window, |window, cx| {
-        window.click(head(Column::Comments), cx)
-    });
+    click(cx, window, head(Column::Comments));
     assert_eq!(order(cx), [busy.id.clone(), quiet.id.clone()]);
-    ui(cx, window, |window, cx| {
-        window.click(head(Column::LastComment), cx)
-    });
+    click(cx, window, head(Column::LastComment));
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(
@@ -6216,9 +5604,7 @@ fn table_shows_last_comment_and_comment_count(cx: &mut TestAppContext) {
             (Sort::LastComment, true)
         );
     });
-    ui(cx, window, |window, cx| {
-        window.click(head(Column::LastComment), cx)
-    });
+    click(cx, window, head(Column::LastComment));
     assert_eq!(order(cx), [busy.id.clone(), quiet.id.clone()]);
 
     cx.update(|cx| {
@@ -6245,7 +5631,7 @@ fn table_shows_last_comment_and_comment_count(cx: &mut TestAppContext) {
     });
     for cell in ["last-comment", "comment-count"] {
         let ix = row_of(cx, &busy.id);
-        ui(cx, window, |window, cx| window.click((cell, ix), cx));
+        click(cx, window, (cell, ix));
         cx.update(|cx| {
             let v = view.read(cx);
             assert_eq!(v.panel.as_deref(), Some(busy.id.as_str()), "{cell}");
@@ -6479,20 +5865,18 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
     };
     act(cx, Action::Split(Dir::Right));
     act(cx, Action::Split(Dir::Down));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(cx.update(|cx| view.read(cx).pane_pick.is_none()));
     let saved = cx.update(|cx| view.read(cx).layout.encode());
     act(cx, Action::Presets);
-    ui(cx, window, |window, cx| {
-        window.click("pane-preset-save", cx)
-    });
+    click(cx, window, "pane-preset-save");
     assert_eq!(
         cx.update(|cx| view.read(cx).pane_preset_naming.clone()),
         Some("配置 1".to_string()),
         "であるしかしその当時は何という"
     );
-    ui(cx, window, |window, cx| window.input("作業と確認", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    input(cx, window, "作業と確認");
+    press(cx, window, "enter");
     cx.update(|cx| {
         let v = view.read(cx);
         assert!(v.pane_preset_naming.is_none());
@@ -6501,10 +5885,8 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
             vec![("作業と確認".to_string(), saved.clone())]
         );
     });
-    ui(cx, window, |window, cx| {
-        window.click("pane-preset-save", cx)
-    });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    click(cx, window, "pane-preset-save");
+    press(cx, window, "escape");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(
@@ -6518,25 +5900,21 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
         );
         assert!(v.pane_preset_naming.is_none());
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert_eq!(cx.update(|cx| view.read(cx).pane_overlay), None);
     act(cx, Action::Presets);
 
-    ui(cx, window, |window, cx| {
-        window.click(("pane-preset-rename", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| window.input("1 画面", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, ("pane-preset-rename", 0usize));
+    input(cx, window, "1 画面");
+    press(cx, window, "enter");
     let error = cx.update(|cx| view.read(cx).error.clone()).unwrap();
     assert!(
         error.contains("「1 画面」という配置はもうあります"),
         "{error}"
     );
-    ui(cx, window, |window, cx| {
-        window.click(("pane-preset-rename", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| window.input("感じ", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, ("pane-preset-rename", 0usize));
+    input(cx, window, "感じ");
+    press(cx, window, "enter");
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).pane_presets,
@@ -6555,11 +5933,9 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
             db.store.set_setting("panes.presets", Some(&json)).unwrap();
         })
     });
-    ui(cx, window, |window, cx| {
-        window.click(("pane-preset-rename", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| window.input("憶している", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, ("pane-preset-rename", 0usize));
+    input(cx, window, "憶している");
+    press(cx, window, "enter");
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).pane_presets,
@@ -6569,18 +5945,12 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
             ]
         )
     });
-    ui(cx, window, |window, cx| {
-        window.click(("pane-preset-delete", 1usize), cx)
-    });
+    click(cx, window, ("pane-preset-delete", 1usize));
 
-    ui(cx, window, |window, cx| {
-        window.click(("pane-preset", 0usize), cx)
-    });
+    click(cx, window, ("pane-preset", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).layout.panes().len(), 1));
     act(cx, Action::Presets);
-    ui(cx, window, |window, cx| {
-        window.click(("pane-preset-own", 0usize), cx)
-    });
+    click(cx, window, ("pane-preset-own", 0usize));
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.layout.panes().len(), 3);
@@ -6601,12 +5971,8 @@ fn pane_presets_are_saved_applied_and_deleted(cx: &mut TestAppContext) {
             })
             .unwrap()
     });
-    ui(cx, window, |window, cx| {
-        window.click(("pane-preset-delete", 0usize), cx)
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("pane-preset-own", 0usize)).is_none());
-    });
+    click(cx, window, ("pane-preset-delete", 0usize));
+    assert!(!found(cx, window, ("pane-preset-own", 0usize)));
     cx.update(|cx| assert!(view.read(cx).pane_presets.is_empty()));
 }
 
@@ -6646,9 +6012,7 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
     let focus = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).layout.focus());
     cx.update(|cx| view.update(cx, |v, cx| v.reload(cx)));
 
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("pane", 0usize)).is_none());
-    });
+    assert!(!found(cx, window, ("pane", 0usize)));
 
     keys(cx, &["v", "-"]);
     assert_eq!((panes(cx), focus(cx)), (vec![0, 1, 2], 2));
@@ -6677,9 +6041,7 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
     assert_eq!(focus(cx), 1);
     keys(cx, &["shift-tab"]);
     assert_eq!(focus(cx), 0);
-    ui(cx, window, |window, cx| {
-        window.click(("pane-bar", 2usize), cx)
-    });
+    click(cx, window, ("pane-bar", 2usize));
     assert_eq!(focus(cx), 2);
 
     keys(cx, &["shift-k"]);
@@ -6687,9 +6049,7 @@ fn panes_split_move_resize_close_and_come_back(cx: &mut TestAppContext) {
 
     keys(cx, &["z"]);
     cx.update(|cx| assert!(view.read(cx).layout.zoomed()));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("pane", 0usize)).is_none())
-    });
+    assert!(!found(cx, window, ("pane", 0usize)));
     cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
     cx.update(|cx| assert!(!view.read(cx).layout.zoomed()));
 
@@ -6819,11 +6179,9 @@ fn pane_content_stays_in_card_and_title_menu_switches(cx: &mut TestAppContext) {
         assert!(page.bottom() < below.top(), "{page:?} {below:?}");
     });
 
-    ui(cx, window, |window, cx| {
-        window.click(("pane-title", 0usize), cx)
-    });
+    click(cx, window, ("pane-title", 0usize));
     for key in ["down", "down", "enter"] {
-        ui(cx, window, |window, cx| window.press(key, cx));
+        press(cx, window, key);
     }
     cx.update(|cx| {
         let v = view.read(cx);
@@ -6859,10 +6217,8 @@ fn the_pane_picker_stays_inside_the_floating_card_and_opens_from_the_window_menu
         assert!(pick.right() <= pane.right() - gap, "{pick:?} {pane:?}");
         assert!(pick.bottom() <= pane.bottom() - gap, "{pick:?} {pane:?}");
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("pane-pick").is_none());
-    });
+    press(cx, window, "escape");
+    assert!(!found(cx, window, "pane-pick"));
 
     let open_menu = |cx: &mut TestAppContext| {
         let mut at = None;
@@ -6883,11 +6239,9 @@ fn the_pane_picker_stays_inside_the_floating_card_and_opens_from_the_window_menu
         let v = view.read(cx);
         assert_eq!(v.pane_pick.as_ref().map(|(at, _)| *at), Some(added));
     });
-    ui(cx, window, |window, _| {
-        assert!(window.find("pane-pick").visible())
-    });
+    assert!(visible(cx, window, "pane-pick"));
     for key in ["right", "enter"] {
-        ui(cx, window, |window, cx| window.press(key, cx));
+        press(cx, window, key);
     }
     cx.update(|cx| {
         let v = view.read(cx);
@@ -6915,7 +6269,7 @@ fn the_pane_picker_stays_inside_the_floating_card_and_opens_from_the_window_menu
         assert!(pick.bottom() <= size.height - gap, "{pick:?} {size:?}");
     });
     for key in ["right", "enter"] {
-        ui(cx, window, |window, cx| window.press(key, cx));
+        press(cx, window, key);
     }
     cx.update(|cx| {
         let v = view.read(cx);
@@ -6960,11 +6314,9 @@ fn a_pane_popped_out_while_choosing_opens_still_choosing(cx: &mut TestAppContext
         assert_eq!(m.pane_pick.as_ref().map(|(at, _)| *at), Some(m.primary));
         assert_eq!(m.nav, Nav::Home);
     });
-    ui(cx, moved, |window, _| {
-        assert!(window.find("pane-pick").visible())
-    });
+    assert!(visible(cx, moved, "pane-pick"));
     for key in ["right", "enter"] {
-        ui(cx, moved, |window, cx| window.press(key, cx));
+        press(cx, moved, key);
     }
     cx.update(|cx| {
         let m = opened.read(cx);
@@ -6978,7 +6330,7 @@ fn a_pane_popped_out_while_choosing_opens_still_choosing(cx: &mut TestAppContext
             v.pane_action(Action::Split(Dir::Right), window, cx)
         })
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     let kept = cx.update(|cx| view.read(cx).layout.focus());
     let state = cx.update(|cx| view.read(cx).children[&kept].read(cx).own_state(cx));
     assert!(!state.picking);
@@ -7036,32 +6388,24 @@ fn start_reminders_sync(cx: &mut TestAppContext, window: AnyWindowHandle, view: 
         assert!(window.find("reminders-account").visible());
     });
     wait_sub_closed(cx, window);
-    ui(cx, window, |window, cx| window.click("dialog-close", cx));
+    click(cx, window, "dialog-close");
 }
 
 fn stop_reminders_sync(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
-    ui(cx, window, |window, cx| window.click("open-settings", cx));
+    click(cx, window, "open-settings");
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Sync, window, cx)
         })
     });
-    ui(cx, window, |window, cx| {
-        window.click("reminders-remove", cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click("account-remove-yes", cx)
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("reminders-account").is_none())
-    });
-    ui(cx, window, |window, cx| window.click("caldav-add", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.find("caldav-pick-reminders").visible());
-    });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    click(cx, window, "reminders-remove");
+    click(cx, window, "account-remove-yes");
+    assert!(!found(cx, window, "reminders-account"));
+    click(cx, window, "caldav-add");
+    assert!(visible(cx, window, "caldav-pick-reminders"));
+    press(cx, window, "escape");
     wait_sub_closed(cx, window);
-    ui(cx, window, |window, cx| window.click("dialog-close", cx));
+    click(cx, window, "dialog-close");
 }
 
 fn press_in_settings(
@@ -7071,12 +6415,12 @@ fn press_in_settings(
     section: malakt_mahoz::state::CustomizeSection,
     id: &'static str,
 ) {
-    ui(cx, window, |window, cx| window.click("open-settings", cx));
+    click(cx, window, "open-settings");
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.show_appearance_section(section, window, cx))
     });
-    ui(cx, window, |window, cx| window.click(id, cx));
-    ui(cx, window, |window, cx| window.click("dialog-close", cx));
+    click(cx, window, id);
+    click(cx, window, "dialog-close");
 }
 
 #[gpui_kit::test]
@@ -7160,13 +6504,7 @@ fn reminders_refused_by_the_os_turn_back_off(cx: &mut TestAppContext) {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             db.store
-                .create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "たそうだこ".into(),
-                        ..Default::default()
-                    },
-                )
+                .create_task(None, &malakt_core::TaskDraft::titled("たそうだこ"))
                 .unwrap();
         })
     });
@@ -7357,7 +6695,7 @@ fn a_failed_autostart_is_shown(cx: &mut TestAppContext) {
 fn autostart_is_hidden_where_it_cannot_be_registered(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("open-settings", cx));
+    click(cx, window, "open-settings");
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Startup, window, cx)
@@ -7564,8 +6902,8 @@ fn escape_after_cancelling_a_name_closes_what_is_open(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| v.open_people(window, cx))
     })
     .unwrap();
-    ui(cx, window, |window, cx| window.click("person-add", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, "person-add");
+    press(cx, window, "enter");
     let row = cx.update(|cx| {
         let people = &view.read(cx).people;
         people
@@ -7573,21 +6911,21 @@ fn escape_after_cancelling_a_name_closes_what_is_open(cx: &mut TestAppContext) {
             .position(|p| p.name == malakt_mahoz::state::NEW_PERSON_NAME)
             .unwrap()
     });
-    ui(cx, window, |window, cx| window.click(("person", row), cx));
-    ui(cx, window, |window, cx| window.input("かったただ", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    click(cx, window, ("person", row));
+    input(cx, window, "かったただ");
+    press(cx, window, "escape");
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.person_naming, None);
         assert_eq!(view.modal, Modal::Appearance);
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 
-    ui(cx, window, |window, cx| window.click("add-workspace", cx));
+    click(cx, window, "add-workspace");
     cx.run_until_parked();
     cx.update(|cx| assert!(view.read(cx).workspace_naming.is_some()));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.update(|cx| assert!(view.read(cx).workspace_naming.is_none()));
     cx.update_window(window, |_, window, cx| {
         assert!(view.read(cx).focus.is_focused(window));
@@ -7607,10 +6945,7 @@ fn assignees_are_registered_from_a_menu(cx: &mut TestAppContext) {
             let sub = s.create_workspace(Some(&a), "Ipsum").unwrap().id;
             let b = s.create_workspace(None, "Dolor").unwrap().id;
             let g6lrz0o8 = s.create_local_person("mjqq5dfm", &b).unwrap().id;
-            let draft = malakt_core::TaskDraft {
-                title: "Lorem ipsum".into(),
-                ..Default::default()
-            };
+            let draft = malakt_core::TaskDraft::titled("Lorem ipsum");
             let id = s.create_task(Some(&sub), &draft).unwrap().id;
             (a, sub, b, g6lrz0o8, id)
         })
@@ -7637,12 +6972,9 @@ fn assignees_are_registered_from_a_menu(cx: &mut TestAppContext) {
         assert!(view.people_in(None).iter().all(|p| p.id != g6lrz0o8));
     });
 
-    ui(cx, window, |window, cx| window.click("p-assignees", cx));
-    ui(cx, window, |window, cx| window.click("p-add-person", cx));
-    ui(cx, window, |window, cx| {
-        window.press("up", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "p-assignees");
+    click(cx, window, "p-add-person");
+    press_keys(cx, window, &["up", "enter"]);
     cx.run_until_parked();
     let new = person(cx, malakt_mahoz::state::NEW_PERSON_NAME).unwrap();
     assert_eq!(new.workspace_ids, std::slice::from_ref(&a));
@@ -7671,11 +7003,8 @@ fn assignees_are_registered_from_a_menu(cx: &mut TestAppContext) {
         assert!(view.people_in(Some(&b)).iter().all(|p| p.id != new.id));
     });
 
-    ui(cx, window, |window, cx| window.click("p-add-person", cx));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "p-add-person");
+    press_keys(cx, window, &["down", "enter"]);
     cx.run_until_parked();
     let mut both = vec![a.clone(), b.clone()];
     both.sort();
@@ -7706,13 +7035,8 @@ fn assignees_are_registered_from_a_menu(cx: &mut TestAppContext) {
         let view = view.read(cx);
         view.people.iter().position(|p| p.id == new.id).unwrap()
     });
-    ui(cx, window, |window, cx| {
-        window.click(("person-scope", row), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, ("person-scope", row));
+    press_keys(cx, window, &["down", "enter"]);
     assert!(person(cx, "zcqb7stw").unwrap().is_global());
     cx.update(|cx| {
         assert!(view
@@ -7725,26 +7049,12 @@ fn assignees_are_registered_from_a_menu(cx: &mut TestAppContext) {
         let view = view.read(cx);
         view.people.iter().position(|p| p.id == new.id).unwrap()
     });
-    ui(cx, window, |window, cx| {
-        window.click(("person-scope", row), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("down", cx);
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, ("person-scope", row));
+    press_keys(cx, window, &["down", "down", "down", "enter"]);
     assert_eq!(person(cx, "zcqb7stw").unwrap().workspace_ids, [b]);
 
-    ui(cx, window, |window, cx| {
-        window.click(("person-scope", row), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("down", cx);
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, ("person-scope", row));
+    press_keys(cx, window, &["down", "down", "down", "enter"]);
     assert!(person(cx, "zcqb7stw").unwrap().is_global());
 }
 
@@ -7764,7 +7074,7 @@ fn people_are_added_and_named_in_the_list(cx: &mut TestAppContext) {
             .collect()
     };
 
-    ui(cx, window, |window, cx| window.click("person-add", cx));
+    click(cx, window, "person-add");
     assert_eq!(names(cx), [malakt_mahoz::state::NEW_PERSON_NAME]);
     cx.update(|cx| {
         let view = view.read(cx);
@@ -7793,9 +7103,9 @@ fn people_are_added_and_named_in_the_list(cx: &mut TestAppContext) {
             .position(|p| p.name == "zcqb7stw")
             .unwrap()
     });
-    ui(cx, window, |window, cx| window.click(("person", row), cx));
-    ui(cx, window, |window, cx| window.input("かったただ", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    click(cx, window, ("person", row));
+    input(cx, window, "かったただ");
+    press(cx, window, "escape");
     assert_eq!(names(cx), ["zcqb7stw"]);
     cx.update(|cx| {
         let view = view.read(cx);
@@ -7803,11 +7113,9 @@ fn people_are_added_and_named_in_the_list(cx: &mut TestAppContext) {
         assert_eq!(view.modal, Modal::Appearance);
     });
 
-    ui(cx, window, |window, cx| window.click(("person", row), cx));
-    ui(cx, window, |window, cx| {
-        window.input("zcqb7stw n3vypxli", cx)
-    });
-    ui(cx, window, |window, cx| window.click("person-add", cx));
+    click(cx, window, ("person", row));
+    input(cx, window, "zcqb7stw n3vypxli");
+    click(cx, window, "person-add");
     cx.run_until_parked();
     let mut all = names(cx);
     all.sort();
@@ -7816,13 +7124,10 @@ fn people_are_added_and_named_in_the_list(cx: &mut TestAppContext) {
     expected.sort();
     assert_eq!(all, expected);
 
-    ui(cx, window, |window, cx| {
-        window.press("backspace", cx);
-        window.press("enter", cx);
-    });
+    press_keys(cx, window, &["backspace", "enter"]);
     assert_eq!(names(cx).len(), 2);
     assert!(names(cx).contains(&malakt_mahoz::state::NEW_PERSON_NAME.to_owned()));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 }
 
@@ -7833,10 +7138,7 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
         db::shared(cx).update(cx, |db, _| {
             let ws = db.store.create_workspace(None, "仕事").unwrap();
             for title in ["一", "二", "三"] {
-                let draft = malakt_core::TaskDraft {
-                    title: title.into(),
-                    ..Default::default()
-                };
+                let draft = malakt_core::TaskDraft::titled(title);
                 db.store.create_task(Some(&ws.id), &draft).unwrap();
             }
             ws.id
@@ -7878,9 +7180,7 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
 
     key(cx, "down");
     cx.update(|cx| assert_eq!(view.read(cx).cursor, Some(first.clone())));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("row-cursor", 0usize)).is_some())
-    });
+    assert!(found(cx, window, ("row-cursor", 0usize)));
     key(cx, "down");
     cx.update(|cx| assert_eq!(view.read(cx).cursor, Some(second.clone())));
     key(cx, "end");
@@ -7917,10 +7217,7 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
         assert_eq!(v.panel, Some(second.clone()));
         assert_eq!(v.editing, Some(malakt_mahoz::state::Editing::Title));
     });
-    ui(cx, window, |window, cx| {
-        window.input("二の次", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "二の次", "enter");
     assert_eq!(store(cx, |s| s.task(&second).unwrap()).title, "二の次");
     key(cx, "escape");
 
@@ -7941,14 +7238,12 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
     key(cx, "escape");
     assert_eq!(all_tasks(cx).len(), 4);
     key(cx, "delete");
-    ui(cx, window, |window, cx| {
-        window.click("confirm-delete-tasks", cx)
-    });
+    click(cx, window, "confirm-delete-tasks");
     assert_eq!(all_tasks(cx).len(), 3);
 
     key(cx, "home");
     key(cx, "secondary-f");
-    ui(cx, window, |window, cx| window.input("三", cx));
+    input(cx, window, "三");
     cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 1));
     key(cx, "delete");
     key(cx, "down");
@@ -7965,10 +7260,7 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).cursor, None));
 
     key(cx, "secondary-n");
-    ui(cx, window, |window, cx| {
-        window.input("四", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "四", "enter");
     let tasks = all_tasks(cx);
     assert_eq!(tasks.len(), 4);
     assert!(tasks.iter().any(|t| t.title == "四"));
@@ -7981,9 +7273,7 @@ fn standard_keys_work_on_the_list(cx: &mut TestAppContext) {
             Some(malakt_mahoz::panes::PaneOverlay::Help)
         )
     });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("keys-search").is_some())
-    });
+    assert!(found(cx, window, "keys-search"));
     key(cx, "f1");
     cx.update(|cx| assert_eq!(view.read(cx).pane_overlay, None));
     key(cx, "secondary-,");
@@ -8019,7 +7309,7 @@ fn keys_help_opens_with_ctrl_question(cx: &mut TestAppContext) {
             "ペイン（Ctrl+B のあとに押すキー）"
         ]
     );
-    ui(cx, window, |window, cx| window.input("新しいタブ", cx));
+    input(cx, window, "新しいタブ");
     assert_eq!(keys_shown(cx, &view), ["ブラウザのタブ"]);
     key(cx, "down");
     cx.update(|cx| assert_eq!(view.read(cx).cursor, None));
@@ -8028,9 +7318,7 @@ fn keys_help_opens_with_ctrl_question(cx: &mut TestAppContext) {
         window.input("たばかりで", cx);
     });
     assert!(keys_shown(cx, &view).is_empty());
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("keys-group", 0usize)).is_none())
-    });
+    assert!(!found(cx, window, ("keys-group", 0usize)));
 
     key(cx, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).pane_overlay, None));
@@ -8046,28 +7334,21 @@ fn keys_help_opens_with_ctrl_question(cx: &mut TestAppContext) {
 
     key(cx, "secondary-,");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
-    ui(cx, window, |window, cx| {
-        window.click("customize-search", cx);
-        window.input("キー操作", cx);
-    });
-    ui(cx, window, |window, cx| window.click("keys-open", cx));
+    click_input(cx, window, "customize-search", "キー操作");
+    click(cx, window, "keys-open");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.pane_overlay, Some(PaneOverlay::Help));
         assert_eq!(v.modal, Modal::Appearance);
     });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("keys-search").is_some())
-    });
+    assert!(found(cx, window, "keys-search"));
     key(cx, "escape");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.pane_overlay, None);
         assert_eq!(v.modal, Modal::Appearance);
     });
-    ui(cx, window, |window, cx| {
-        window.click(("pane-keys", 1usize), cx)
-    });
+    click(cx, window, ("pane-keys", 1usize));
     cx.update(|cx| assert_eq!(view.read(cx).pane_keys, Keys::Tmux));
     assert_eq!(
         store(cx, |s| s.setting("panes.keys").unwrap()).as_deref(),
@@ -8082,10 +7363,7 @@ fn undo_redo_and_paste_work_with_keys(cx: &mut TestAppContext) {
         db::shared(cx).update(cx, |db, _| {
             let ws = db.store.create_workspace(None, "仕事").unwrap();
             for title in ["一", "二"] {
-                let draft = malakt_core::TaskDraft {
-                    title: title.into(),
-                    ..Default::default()
-                };
+                let draft = malakt_core::TaskDraft::titled(title);
                 db.store.create_task(Some(&ws.id), &draft).unwrap();
             }
             ws.id
@@ -8110,10 +7388,7 @@ fn undo_redo_and_paste_work_with_keys(cx: &mut TestAppContext) {
 
     key(cx, "down");
     key(cx, "f2");
-    ui(cx, window, |window, cx| {
-        window.input("一二", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "一二", "enter");
     key(cx, "escape");
     assert_eq!(store(cx, |s| s.task(&first).unwrap()).title, "一二");
     key(cx, "secondary-z");
@@ -8122,9 +7397,7 @@ fn undo_redo_and_paste_work_with_keys(cx: &mut TestAppContext) {
     assert_eq!(store(cx, |s| s.task(&first).unwrap()).title, "一二");
 
     key(cx, "delete");
-    ui(cx, window, |window, cx| {
-        window.click("confirm-delete-tasks", cx)
-    });
+    click(cx, window, "confirm-delete-tasks");
     assert_eq!(titles(cx), ["二"]);
     key(cx, "secondary-z");
     assert_eq!(titles(cx), ["一二", "二"]);
@@ -8164,7 +7437,7 @@ fn undo_redo_and_paste_work_with_keys(cx: &mut TestAppContext) {
     assert_eq!(titles(cx), ["一二", "一二", "二"]);
 
     key(cx, "secondary-f");
-    ui(cx, window, |window, cx| window.input("一", cx));
+    input(cx, window, "一");
     key(cx, "secondary-z");
     assert_eq!(all_tasks(cx).len(), 3);
 }
@@ -8476,12 +7749,12 @@ fn breadcrumbs_lead_to_upper_workspaces(cx: &mut TestAppContext) {
     assert!(!has(cx, window, "crumb-more"));
 
     let at = crumb(cx, &hall);
-    ui(cx, window, |window, cx| window.click(at, cx));
+    click(cx, window, at);
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(hall.clone())));
 
     go(cx, &setup);
     let at = crumb(cx, &setup);
-    ui(cx, window, |window, cx| window.click(at, cx));
+    click(cx, window, at);
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(setup.clone())));
 
     go(cx, &chair);
@@ -8504,7 +7777,7 @@ fn breadcrumbs_lead_to_upper_workspaces(cx: &mut TestAppContext) {
             .name
             .clone()
     });
-    ui(cx, window, |window, cx| window.click("crumb-more", cx));
+    click(cx, window, "crumb-more");
     pick(cx, window, &name);
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(hall.clone())));
 }
@@ -8520,30 +7793,6 @@ fn has_id(
         found = window.try_find(id).is_some()
     });
     found
-}
-
-fn drop_on(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    id: impl Into<gpui_kit::ElementId>,
-    paths: Vec<std::path::PathBuf>,
-) {
-    use gpui_kit::{ExternalPaths, FileDropEvent, PlatformInput};
-    let id = id.into();
-    ui(cx, window, |window, cx| {
-        let position = window.find(id).bounds().center();
-        window.dispatch_event(
-            PlatformInput::FileDrop(FileDropEvent::Entered {
-                position,
-                paths: ExternalPaths(paths.into()),
-            }),
-            cx,
-        );
-        window.dispatch_event(
-            PlatformInput::FileDrop(FileDropEvent::Submit { position }),
-            cx,
-        );
-    });
 }
 
 #[gpui_kit::test]
@@ -8639,9 +7888,7 @@ fn an_image_becomes_a_workspace_icon(cx: &mut TestAppContext) {
         store(cx, |s| s.workspace(&ws).unwrap()).icon.as_deref(),
         Some("rocket")
     );
-    ui(cx, window, |window, cx| {
-        window.click(("ws-custom-icon", 0usize), cx)
-    });
+    click(cx, window, ("ws-custom-icon", 0usize));
     assert_eq!(
         store(cx, |s| s.workspace(&ws).unwrap()).icon,
         Some(custom.clone())
@@ -8650,12 +7897,8 @@ fn an_image_becomes_a_workspace_icon(cx: &mut TestAppContext) {
     cx.update(|cx| view.update(cx, |v, cx| v.add_icon_file(&ws, &svg, cx)));
     assert_eq!(store(cx, |s| s.custom_icons().unwrap()), [custom]);
 
-    ui(cx, window, |window, cx| {
-        window.click(("icon-category", 0usize), cx)
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("ws-custom-icon", 0usize)).is_none());
-    });
+    click(cx, window, ("icon-category", 0usize));
+    assert!(!found(cx, window, ("ws-custom-icon", 0usize)));
 }
 
 #[gpui_kit::test]
@@ -8665,36 +7908,27 @@ fn a_value_menu_opens_and_closes_from_its_button(cx: &mut TestAppContext) {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             cx.notify();
-            let draft = malakt_core::TaskDraft {
-                title: "Lorem ipsum".into(),
-                ..Default::default()
-            };
+            let draft = malakt_core::TaskDraft::titled("Lorem ipsum");
             db.store.create_task(None, &draft).unwrap();
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     cx.run_until_parked();
     let open = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).cell_menu_open());
 
-    ui(cx, window, |window, cx| {
-        window.click(("status", 0usize), cx)
-    });
+    click(cx, window, ("status", 0usize));
     assert!(open(cx));
-    ui(cx, window, |window, cx| {
-        window.click(("status", 0usize), cx)
-    });
+    click(cx, window, ("status", 0usize));
     assert!(!open(cx));
-    ui(cx, window, |window, cx| {
-        window.click(("status", 0usize), cx)
-    });
+    click(cx, window, ("status", 0usize));
     assert!(open(cx));
-    ui(cx, window, |window, cx| window.click(("prio", 0usize), cx));
+    click(cx, window, ("prio", 0usize));
     assert!(open(cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(!open(cx));
-    ui(cx, window, |window, cx| window.click(("prio", 0usize), cx));
+    click(cx, window, ("prio", 0usize));
     assert!(open(cx));
-    ui(cx, window, |window, cx| window.click("task-search", cx));
+    click(cx, window, "task-search");
     assert!(!open(cx));
 }
 
@@ -8705,36 +7939,22 @@ fn status_changes_from_a_menu_without_a_dialog(cx: &mut TestAppContext) {
     let id = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             cx.notify();
-            let draft = malakt_core::TaskDraft {
-                title: "Lorem ipsum".into(),
-                ..Default::default()
-            };
+            let draft = malakt_core::TaskDraft::titled("Lorem ipsum");
             db.store.create_task(None, &draft).unwrap().id
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     cx.run_until_parked();
     let status = |cx: &mut TestAppContext| store(cx, |s| s.task(&id).unwrap()).status;
 
-    ui(cx, window, |window, cx| {
-        window.click(("status", 0usize), cx)
-    });
+    click(cx, window, ("status", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    press_keys(cx, window, &["down", "down", "enter"]);
     assert_eq!(status(cx), Status::InProcess);
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 
-    ui(cx, window, |window, cx| {
-        window.click(("status", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.press("up", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, ("status", 0usize));
+    press_keys(cx, window, &["up", "enter"]);
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).modal,
@@ -8749,36 +7969,29 @@ fn status_changes_from_a_menu_without_a_dialog(cx: &mut TestAppContext) {
     let comments = store(cx, |s| s.comments(&id).unwrap());
     assert!(comments.iter().any(|c| c.is_completion_report()));
 
-    ui(cx, window, |window, cx| window.click("tab-closed", cx));
+    click(cx, window, "tab-closed");
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| v.open_panel(&id, window, cx))
     })
     .unwrap();
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("to-reopen", cx));
+    click(cx, window, "to-reopen");
     assert_eq!(status(cx), Status::NeedsAction);
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
-    ui(cx, window, |window, cx| window.click("to-cancelled", cx));
+    click(cx, window, "to-cancelled");
     assert_eq!(status(cx), Status::Cancelled);
 
-    ui(cx, window, |window, cx| window.click("notice-undo", cx));
+    click(cx, window, "notice-undo");
     assert_eq!(status(cx), Status::NeedsAction);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("notice-undo").is_none());
-    });
+    assert!(!found(cx, window, "notice-undo"));
     cx.update(|cx| assert_eq!(view.read(cx).detail.as_ref().unwrap().task.id, id));
-    ui(cx, window, |window, cx| window.click("to-cancelled", cx));
+    click(cx, window, "to-cancelled");
 
-    ui(cx, window, |window, cx| window.click("p-status", cx));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "p-status");
+    press_keys(cx, window, &["down", "enter"]);
     assert_eq!(status(cx), Status::NeedsAction);
 
-    ui(cx, window, |window, cx| {
-        window.click("status-with-comment", cx)
-    });
+    click(cx, window, "status-with-comment");
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).modal,
@@ -8792,18 +8005,11 @@ fn clicking_outside_closes_the_top_dialog(cx: &mut TestAppContext) {
     use malakt_mahoz::state::SubModal;
     start(cx);
     let (window, view) = open(cx, wide());
-    let id = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let draft = malakt_core::TaskDraft {
-                    title: "うだこの書生".into(),
-                    ..Default::default()
-                };
-                Ok(s.create_task(None, &draft)?.id)
-            })
-            .unwrap()
-        })
-    });
+    let id = write_in(cx, &view, |s| {
+        let draft = malakt_core::TaskDraft::titled("うだこの書生");
+        Ok(s.create_task(None, &draft)?.id)
+    })
+    .unwrap();
     let spot = |cx: &mut TestAppContext, name: &'static str, inside: bool| {
         let mut at = Point::default();
         ui(cx, window, |window, _| {
@@ -8832,7 +8038,7 @@ fn clicking_outside_closes_the_top_dialog(cx: &mut TestAppContext) {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Look, window, cx)
         })
     });
-    ui(cx, window, |window, cx| window.click("font-open", cx));
+    click(cx, window, "font-open");
     cx.update(|cx| assert_eq!(view.read(cx).sub_modal, Some(SubModal::Font)));
     let outside = spot(cx, "dialog", false);
     press(cx, outside, outside);
@@ -8881,7 +8087,7 @@ fn clicking_outside_closes_the_top_dialog(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     ask(cx);
     assert_eq!(comment(cx), "間というも");
-    ui(cx, window, |window, cx| window.click("modal-cancel", cx));
+    click(cx, window, "modal-cancel");
     ask(cx);
     assert_eq!(comment(cx), "");
 }
@@ -8975,8 +8181,8 @@ fn only_the_main_window_keeps_the_sidebar_open(cx: &mut TestAppContext) {
         assert!(window.find("toggle-sidebar").visible());
     });
 
-    ui(cx, second, |window, cx| window.click("toggle-sidebar", cx));
-    ui(cx, second, |window, cx| window.click("nav-all", cx));
+    click(cx, second, "toggle-sidebar");
+    click(cx, second, "nav-all");
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(second_view.read(cx).nav, Nav::All));
     ui(cx, second, |window, _| {
@@ -8984,11 +8190,9 @@ fn only_the_main_window_keeps_the_sidebar_open(cx: &mut TestAppContext) {
         assert!(window.try_find("rail-home").is_none());
     });
 
-    ui(cx, main, |window, cx| window.click("toggle-sidebar", cx));
+    click(cx, main, "toggle-sidebar");
     cx.run_until_parked();
-    ui(cx, main, |window, _| {
-        assert!(window.find("rail-home").visible());
-    });
+    assert!(visible(cx, main, "rail-home"));
     ui(cx, second, |window, _| {
         assert!(window.try_find("rail-home").is_none());
         assert!(window.try_find("nav-home").is_none());
@@ -9011,16 +8215,6 @@ fn only_the_main_window_shows_the_star(cx: &mut TestAppContext) {
             assert!(window.try_find("main-window-star").is_none());
         });
     }
-}
-
-fn frame_of(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Entity<MainView> {
-    cx.update(|cx| {
-        handle
-            .downcast::<gpui_kit::base::Root>()
-            .and_then(|root| root.read(cx).ok())
-            .and_then(|root| root.view().clone().downcast::<MainView>().ok())
-            .expect("ウィンドウの根")
-    })
 }
 
 fn right_click_title(cx: &mut TestAppContext, handle: AnyWindowHandle) {
@@ -9081,7 +8275,7 @@ fn every_window_has_the_header_and_opens_settings_in_itself(cx: &mut TestAppCont
         shown
     };
     let before = chats(cx);
-    ui(cx, bots, |window, cx| window.click("toggle-sidebar", cx));
+    click(cx, bots, "toggle-sidebar");
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(1));
     cx.run_until_parked();
@@ -9091,19 +8285,19 @@ fn every_window_has_the_header_and_opens_settings_in_itself(cx: &mut TestAppCont
         let view = frame_of(cx, handle);
         assert!(cx.update(|cx| view.read(cx).hosted.is_some()));
 
-        ui(cx, handle, |window, cx| window.click("open-settings", cx));
+        click(cx, handle, "open-settings");
         cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
-        ui(cx, handle, |window, cx| window.press("escape", cx));
+        press(cx, handle, "escape");
         cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
         let_dialogs_settle(cx, handle);
 
         right_click_title(cx, handle);
         pick(cx, handle, "設定");
         cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
-        ui(cx, handle, |window, cx| window.press("escape", cx));
+        press(cx, handle, "escape");
         let_dialogs_settle(cx, handle);
 
-        ui(cx, handle, |window, cx| window.click("pane-split", cx));
+        click(cx, handle, "pane-split");
         let panes = cx
             .update_window(handle, |_, window, cx| {
                 malakt_mahoz::window_pane(window, cx).and_then(|pane| pane.read(cx).panes())
@@ -9121,12 +8315,12 @@ fn every_window_has_the_header_and_opens_settings_in_itself(cx: &mut TestAppCont
     cx.update(|cx| assert_eq!(tasks_view.read(cx).modal, Modal::None));
 
     let view = frame_of(cx, shell);
-    ui(cx, shell, |window, cx| window.click("toggle-sidebar", cx));
+    click(cx, shell, "toggle-sidebar");
     pick(cx, shell, "設定");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
 
     let count = cx.update(|cx| cx.windows().len());
-    ui(cx, bots, |window, cx| window.click("ai-toggle", cx));
+    click(cx, bots, "ai-toggle");
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), count + 1);
 }
@@ -9139,10 +8333,8 @@ fn a_locked_bots_window_unlocks_by_itself(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let view = frame_of(cx, bots);
     enable_lock(cx);
-    ui(cx, bots, |window, cx| window.click("open-notices", cx));
-    ui(cx, bots, |window, _| {
-        assert!(window.find("dialog-close").visible());
-    });
+    click(cx, bots, "open-notices");
+    assert!(visible(cx, bots, "dialog-close"));
     cx.update(db::lock_now);
     cx.run_until_parked();
     ui(cx, bots, |window, _| {
@@ -9152,7 +8344,7 @@ fn a_locked_bots_window_unlocks_by_itself(cx: &mut TestAppContext) {
         assert!(window.try_find("dialog").is_none());
     });
     passkey(cx, Ok(()));
-    ui(cx, bots, |window, cx| window.click("unlock", cx));
+    click(cx, bots, "unlock");
     cx.run_until_parked();
     cx.update(|cx| assert!(view.read(cx).unlocked(cx)));
     ui(cx, bots, |window, _| {
@@ -9168,12 +8360,7 @@ fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
     assert_eq!(NOTICE_LIFE, std::time::Duration::from_secs(60));
     start(cx);
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("うのは時々我々を捕", cx);
-        window.press("enter", cx);
-    });
+    quick_add(cx, window, "うのは時々我々を捕");
     let id = all_tasks(cx).remove(0).id;
     let notice = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).notice.clone());
     let set_status = |cx: &mut TestAppContext, status| {
@@ -9246,9 +8433,7 @@ fn notice_closes_after_a_minute(cx: &mut TestAppContext) {
     assert!(error(cx).is_some());
     cx.executor().advance_clock(second);
     cx.run_until_parked();
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("notice").is_none())
-    });
+    assert!(!found(cx, window, "notice"));
     assert!(error(cx).is_none());
     assert!(notice(cx).is_none());
 
@@ -9317,9 +8502,7 @@ fn the_ai_shell_is_chosen_in_customize(cx: &mut TestAppContext) {
         assert!(window.try_find("shell-choice-reset").is_some());
         window.click("shell-choice", cx)
     });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("popup-menu").is_some());
-    });
+    assert!(found(cx, window, "popup-menu"));
 }
 
 #[gpui_kit::test]
@@ -9333,7 +8516,7 @@ fn each_filter_is_cleared_by_its_own_x(cx: &mut TestAppContext) {
             s.add_task_in(None, "浮いた時ばか").unwrap();
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     let ids = [
         "task-search-clear",
         "f-status-clear",
@@ -9357,17 +8540,12 @@ fn each_filter_is_cleared_by_its_own_x(cx: &mut TestAppContext) {
         assert!(disabled(cx, id), "{id} めじめした");
     }
 
-    ui(cx, window, |window, cx| {
-        window.click("task-search", cx);
-        window.input("なかったた", cx);
-    });
+    click_input(cx, window, "task-search", "なかったた");
     cx.update(|cx| assert_eq!(view.read(cx).visible.len(), 1));
     assert!(!disabled(cx, "task-search-clear"));
     assert!(disabled(cx, "f-status-clear"));
     assert_eq!(place(cx, "task-search-clear"), before[0]);
-    ui(cx, window, |window, cx| {
-        window.click("task-search-clear", cx)
-    });
+    click(cx, window, "task-search-clear");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.query.q, "");
@@ -9390,7 +8568,7 @@ fn each_filter_is_cleared_by_its_own_x(cx: &mut TestAppContext) {
     for id in &ids[1..] {
         assert!(!disabled(cx, id), "{id} せられて");
     }
-    ui(cx, window, |window, cx| window.click("f-status-clear", cx));
+    click(cx, window, "f-status-clear");
     cx.update(|cx| {
         let q = &view.read(cx).query;
         assert_eq!(q.status, None);
@@ -9404,7 +8582,7 @@ fn each_filter_is_cleared_by_its_own_x(cx: &mut TestAppContext) {
         "f-priority-clear",
         "f-category-clear",
     ] {
-        ui(cx, window, |window, cx| window.click(id, cx));
+        click(cx, window, id);
     }
     cx.update(|cx| {
         let v = view.read(cx);
@@ -9453,7 +8631,7 @@ fn the_search_looks_inside_tasks(cx: &mut TestAppContext) {
             (venue, gear)
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     let shown = |cx: &mut TestAppContext| -> Vec<String> {
         cx.update(|cx| {
             let v = view.read(cx);
@@ -9530,9 +8708,7 @@ fn the_search_looks_inside_tasks(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(shown(cx), std::slice::from_ref(&gear.id));
 
-    ui(cx, window, |window, cx| {
-        window.click("task-search-clear", cx)
-    });
+    click(cx, window, "task-search-clear");
     assert_eq!(shown(cx).len(), 2);
 }
 
@@ -9596,17 +8772,17 @@ fn up_and_down_go_to_the_ends_in_a_line(cx: &mut TestAppContext) {
     let len = "たそうだこ".len();
 
     at(cx, 6..6);
-    ui(cx, window, |window, cx| window.press("up", cx));
+    press(cx, window, "up");
     assert_eq!(selected(cx), (0..0, false), "↑ で先頭へ");
-    ui(cx, window, |window, cx| window.press("down", cx));
+    press(cx, window, "down");
     assert_eq!(selected(cx), (len..len, false), "↓ で末尾へ");
-    ui(cx, window, |window, cx| window.press("down", cx));
+    press(cx, window, "down");
     assert_eq!(selected(cx), (len..len, false));
 
     at(cx, 6..6);
-    ui(cx, window, |window, cx| window.press("shift-up", cx));
+    press(cx, window, "shift-up");
     assert_eq!(selected(cx), (0..6, true), "Shift+↑ うのは時々我々");
-    ui(cx, window, |window, cx| window.press("shift-down", cx));
+    press(cx, window, "shift-down");
     assert_eq!(
         selected(cx),
         (6..len, false),
@@ -9614,7 +8790,7 @@ fn up_and_down_go_to_the_ends_in_a_line(cx: &mut TestAppContext) {
     );
 
     at(cx, 3..9);
-    ui(cx, window, |window, cx| window.press("up", cx));
+    press(cx, window, "up");
     assert_eq!(selected(cx), (0..0, false));
 }
 
@@ -9634,25 +8810,22 @@ fn up_and_down_go_to_the_ends_in_a_textarea(cx: &mut TestAppContext) {
     let second = first.len() + 1;
     cx.update(|cx| area.update(cx, |s, cx| s.set_selected_range(second + 3..second + 3, cx)));
 
-    ui(cx, window, |window, cx| window.press("up", cx));
+    press(cx, window, "up");
     let range = cursor(cx);
     assert!(
         range.is_empty() && range.start > 0 && range.start < first.len(),
         "↑ 何だか 1 行目へ: {range:?}"
     );
-    ui(cx, window, |window, cx| window.press("up", cx));
+    press(cx, window, "up");
     assert_eq!(cursor(cx), 0..0, "1 行目の ↑ で先頭へ");
 
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("down", cx);
-    });
+    press_keys(cx, window, &["down", "down"]);
     let range = cursor(cx);
     assert!(
         range.start > second && range.start < text.len(),
         "↓ で 3 行目へ: {range:?}"
     );
-    ui(cx, window, |window, cx| window.press("down", cx));
+    press(cx, window, "down");
     assert_eq!(cursor(cx), text.len()..text.len(), "最後の行の ↓ で末尾へ");
 }
 
@@ -9668,7 +8841,7 @@ fn up_moves_by_wrapped_rows_first(cx: &mut TestAppContext) {
         });
     });
     cx.update(|cx| area.update(cx, |s, cx| s.set_selected_range(text.len()..text.len(), cx)));
-    ui(cx, window, |window, cx| window.press("up", cx));
+    press(cx, window, "up");
     let range = cx.update(|cx| area.read(cx).selected_range());
     assert!(
         range.start > 0 && range.start < text.len(),
@@ -9689,9 +8862,9 @@ fn up_goes_to_the_start_in_quick_add(cx: &mut TestAppContext) {
     let cursor = |cx: &mut TestAppContext| cx.update(|cx| quick_add.read(cx).selected_range());
     let len = "たそうだこ".len();
     assert_eq!(cursor(cx), len..len);
-    ui(cx, window, |window, cx| window.press("up", cx));
+    press(cx, window, "up");
     assert_eq!(cursor(cx), 0..0, "↑ で先頭へ");
-    ui(cx, window, |window, cx| window.press("down", cx));
+    press(cx, window, "down");
     assert_eq!(cursor(cx), len..len, "↓ で末尾へ");
 }
 
@@ -9714,7 +8887,7 @@ fn due_format_is_picked_from_the_due_column_and_settings(cx: &mut TestAppContext
     });
     let (window, view) = open(cx, win(1600., 900.));
     let (_second, _) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     let format = |cx: &mut TestAppContext| cx.update(|cx| malakt_mahoz::theme::due_format(cx));
     let saved = |cx: &mut TestAppContext| store(cx, |s| s.setting("due.format").unwrap());
     assert_eq!(format(cx), DueFormat::Date);
@@ -9763,13 +8936,9 @@ fn due_format_is_picked_from_the_due_column_and_settings(cx: &mut TestAppContext
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::TaskList, window, cx)
         })
     });
-    ui(cx, window, |window, cx| {
-        window.click(("due-format", 1usize), cx)
-    });
+    click(cx, window, ("due-format", 1usize));
     assert_eq!(format(cx), DueFormat::Relative);
-    ui(cx, window, |window, cx| {
-        window.click(("due-format", 0usize), cx)
-    });
+    click(cx, window, ("due-format", 0usize));
     assert_eq!(format(cx), DueFormat::Date);
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
@@ -9778,9 +8947,7 @@ fn due_format_is_picked_from_the_due_column_and_settings(cx: &mut TestAppContext
                 .update(cx, |s, cx| s.set_value("相対", window, cx))
         })
     });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("due-format", 1usize)).is_some())
-    });
+    assert!(found(cx, window, ("due-format", 1usize)));
 }
 
 #[gpui_kit::test]
@@ -9795,10 +8962,7 @@ fn bot_comments_show_the_bot(cx: &mut TestAppContext) {
             let main = s.main_ai_bot().unwrap();
             let helper = s.create_ai_bot("v8ce3jqo", "").unwrap();
             let gone = s.create_ai_bot("i5no2wtb", "").unwrap();
-            let draft = TaskDraft {
-                title: "f1kz6syd".into(),
-                ..Default::default()
-            };
+            let draft = TaskDraft::titled("f1kz6syd");
             let id = s.create_task(None, &draft).unwrap().id;
             let by = |bot: &malakt_core::bots::AiBot, via: Actor| via.by_bot(&bot.id, &bot.name);
             let ai = Actor::ai("x3lp7emr", None);
@@ -9893,18 +9057,11 @@ fn history_shows_who_changed_what(cx: &mut TestAppContext) {
     use malakt_core::{Actor, TaskDraft};
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
-    let id = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let draft = TaskDraft {
-                    title: "した感じが".into(),
-                    ..Default::default()
-                };
-                Ok(s.create_task(None, &draft)?.id)
-            })
-            .unwrap()
-        })
-    });
+    let id = write_in(cx, &view, |s| {
+        let draft = TaskDraft::titled("した感じが");
+        Ok(s.create_task(None, &draft)?.id)
+    })
+    .unwrap();
     let watch = Actor::ai("Claude", Some("GitHub の定期チェック"));
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
@@ -9960,12 +9117,10 @@ fn history_shows_who_changed_what(cx: &mut TestAppContext) {
         assert!(!history::misses_older(&entries));
     });
 
-    ui(cx, window, |window, cx| window.click("history", cx));
+    click(cx, window, "history");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::History));
     cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
-    ui(cx, window, |window, cx| {
-        window.click(("event-history", 2usize), cx)
-    });
+    click(cx, window, ("event-history", 2usize));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::History));
 
     let ids: Vec<String> = cx
@@ -10006,7 +9161,7 @@ fn history_shows_who_changed_what(cx: &mut TestAppContext) {
         v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
         v.run_until_parked();
     }
-    ui(cx, window, |window, cx| window.press("secondary-c", cx));
+    press(cx, window, "secondary-c");
     let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
     assert_eq!(copied.as_deref(), Some("はまだ無いど"));
 }
@@ -10025,12 +9180,12 @@ fn repeat_is_chosen_in_place_and_makes_the_next_copy(cx: &mut TestAppContext) {
         })
     });
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
     let repeat = |cx: &mut TestAppContext| store(cx, |s| s.repeat(&task.id).unwrap());
     assert!(repeat(cx).is_none());
 
-    ui(cx, window, |window, cx| window.click("task-repeat", cx));
+    click(cx, window, "task-repeat");
     pick(cx, window, "毎週 月");
     let r = repeat(cx).unwrap();
     assert_eq!(r.rule.label(), "毎週 月");
@@ -10039,13 +9194,13 @@ fn repeat_is_chosen_in_place_and_makes_the_next_copy(cx: &mut TestAppContext) {
         assert!(window.find_by_label("繰り返し: 毎週 月").visible());
     });
 
-    ui(cx, window, |window, cx| window.click("task-repeat", cx));
+    click(cx, window, "task-repeat");
     pick(cx, window, "時刻");
     pick(cx, window, "9:00");
     assert_eq!(repeat(cx).unwrap().rule.label(), "毎週 月 9:00");
     assert_eq!(repeat(cx).unwrap().next_at, "2099-12-07 09:00");
 
-    ui(cx, window, |window, cx| window.click("repeat-ai-add", cx));
+    click(cx, window, "repeat-ai-add");
     ui(cx, window, |window, cx| {
         window.input("捕えて煮て食うという話で", cx);
         window.press("shift-enter", cx);
@@ -10056,11 +9211,9 @@ fn repeat_is_chosen_in_place_and_makes_the_next_copy(cx: &mut TestAppContext) {
         repeat(cx).unwrap().ai,
         "捕えて煮て食うという話で\nある名前はまだ無いどこで"
     );
-    ui(cx, window, |window, _| {
-        assert!(window.find("repeat-ai-text").visible());
-    });
+    assert!(visible(cx, window, "repeat-ai-text"));
 
-    ui(cx, window, |window, cx| window.press("secondary-z", cx));
+    press(cx, window, "secondary-z");
     assert_eq!(repeat(cx).unwrap().ai, "");
 
     cx.update(|cx| {
@@ -10082,7 +9235,7 @@ fn repeat_is_chosen_in_place_and_makes_the_next_copy(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_panel(&copy.id, window, cx))
     });
-    ui(cx, window, |window, cx| window.click("task-repeat", cx));
+    click(cx, window, "task-repeat");
     pick(cx, window, "なし");
     assert!(store(cx, |s| s.repeat(&copy.id).unwrap()).is_none());
 }
@@ -10093,12 +9246,7 @@ fn estimate_is_typed_picked_and_counted_in_the_stats(cx: &mut TestAppContext) {
     start(cx);
     cx.update(|cx| malakt_mahoz::theme::set_overlay(false, cx).unwrap());
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("の掌に載せ", cx);
-        window.press("enter", cx);
-    });
+    quick_add(cx, window, "の掌に載せ");
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
     let estimate = |cx: &mut TestAppContext| all_tasks(cx)[0].estimate;
     let open_now = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).estimate_pick.is_some());
@@ -10108,10 +9256,7 @@ fn estimate_is_typed_picked_and_counted_in_the_stats(cx: &mut TestAppContext) {
 
     click(cx, "estimate-value");
     assert!(open_now(cx));
-    ui(cx, window, |window, cx| {
-        window.input("1日3時間", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "1日3時間", "enter");
     assert_eq!(estimate(cx), Some(Estimate::new(0, 1, 3, 0)));
     assert!(!open_now(cx));
 
@@ -10123,7 +9268,7 @@ fn estimate_is_typed_picked_and_counted_in_the_stats(cx: &mut TestAppContext) {
     });
     assert!(open_now(cx));
     assert_eq!(estimate(cx), Some(Estimate::new(0, 1, 3, 0)));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(!open_now(cx));
 
     click(cx, "estimate-value");
@@ -10142,7 +9287,7 @@ fn estimate_is_typed_picked_and_counted_in_the_stats(cx: &mut TestAppContext) {
     click(cx, "estimate-value");
     click(cx, "estimate-hours-plus");
     assert_eq!(estimate(cx), Some(Estimate::new(0, 0, 1, 0)));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
 
     let id = all_tasks(cx)[0].id.clone();
     cx.update(|cx| {
@@ -10236,39 +9381,32 @@ fn pick_sync_provider(
     view: &Entity<MainView>,
     provider: &'static str,
 ) {
-    ui(cx, window, |window, cx| window.click("open-settings", cx));
+    click(cx, window, "open-settings");
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Sync, window, cx)
         })
     });
-    ui(cx, window, |window, cx| window.click("caldav-add", cx));
-    ui(cx, window, |window, cx| window.click(provider, cx));
+    click(cx, window, "caldav-add");
+    click(cx, window, provider);
 }
 
 fn fill_caldav_form(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
     pick_sync_provider(cx, window, view, "caldav-pick-other");
-    ui(cx, window, |window, cx| {
-        window.input("dav.ij8nrifm.example/", cx)
-    });
-    ui(cx, window, |window, cx| window.click("caldav-user", cx));
-    ui(cx, window, |window, cx| window.input("me", cx));
-    ui(cx, window, |window, cx| window.click("caldav-password", cx));
-    ui(cx, window, |window, cx| window.input("pw", cx));
-    ui(cx, window, |window, cx| window.click("caldav-name", cx));
-    ui(cx, window, |window, cx| {
-        window.input("チーム", cx);
-        window.press("enter", cx);
-    });
+    input(cx, window, "dav.ij8nrifm.example/");
+    click(cx, window, "caldav-user");
+    input(cx, window, "me");
+    click(cx, window, "caldav-password");
+    input(cx, window, "pw");
+    click(cx, window, "caldav-name");
+    input_and_press(cx, window, "チーム", "enter");
     cx.run_until_parked();
 }
 
 fn add_caldav_account(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
     fill_caldav_form(cx, window, view);
-    ui(cx, window, |window, _| {
-        assert!(window.find(("caldav-new-on", 0usize)).visible());
-    });
-    ui(cx, window, |window, cx| window.click("caldav-finish", cx));
+    assert!(visible(cx, window, ("caldav-new-on", 0usize)));
+    click(cx, window, "caldav-finish");
     cx.run_until_parked();
     wait_sub_closed(cx, window);
 }
@@ -10367,12 +9505,8 @@ fn caldav_calendar_syncs_with_a_workspace(cx: &mut TestAppContext) {
         Some(malakt_core::estimate::Estimate::new(0, 0, 1, 30))
     );
 
-    cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                s.add_task_in(Some(&w.id), "て煮て食うとい").map(|_| ())
-            })
-        })
+    write_in(cx, &view, |s| {
+        s.add_task_in(Some(&w.id), "て煮て食うとい").map(|_| ())
     });
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(2));
@@ -10384,25 +9518,15 @@ fn caldav_calendar_syncs_with_a_workspace(cx: &mut TestAppContext) {
         .any(|(_, ics)| ics.contains("SUMMARY:て煮て食うとい")));
     cx.update(|cx| assert!(view.read(cx).error.is_none()));
 
-    ui(cx, window, |window, cx| {
-        window.click(("caldav-remove", 0usize), cx)
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.find("account-remove-yes").visible())
-    });
+    click(cx, window, ("caldav-remove", 0usize));
+    assert!(visible(cx, window, "account-remove-yes"));
     assert_eq!(store(cx, |s| s.caldav_accounts().unwrap()).len(), 1);
-    ui(cx, window, |window, cx| {
-        window.click("account-remove-no", cx)
-    });
+    click(cx, window, "account-remove-no");
     wait_sub_closed(cx, window);
     assert_eq!(store(cx, |s| s.caldav_accounts().unwrap()).len(), 1);
     assert_eq!(server.lock().objects.len(), 2);
-    ui(cx, window, |window, cx| {
-        window.click(("caldav-remove", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click("account-remove-yes", cx)
-    });
+    click(cx, window, ("caldav-remove", 0usize));
+    click(cx, window, "account-remove-yes");
     assert!(store(cx, |s| s.caldav_accounts().unwrap()).is_empty());
     assert_eq!(secrets.get(&accounts[0].id).unwrap(), None);
     assert_eq!(
@@ -10427,12 +9551,10 @@ fn caldav_account_that_fails_is_not_added(cx: &mut TestAppContext) {
         assert!(window.find("caldav-add-error").visible());
         assert!(window.find("caldav-url").visible());
     });
-    ui(cx, window, |window, cx| window.click("caldav-cancel", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("caldav-url").is_none())
-    });
+    click(cx, window, "caldav-cancel");
+    assert!(!found(cx, window, "caldav-url"));
     wait_sub_closed(cx, window);
-    ui(cx, window, |window, cx| window.click("caldav-add", cx));
+    click(cx, window, "caldav-add");
     ui(cx, window, |window, _| {
         assert!(window.find("caldav-pick-other").visible());
         assert!(window.try_find("caldav-add-error").is_none());
@@ -10446,12 +9568,10 @@ fn caldav_account_closed_while_connecting_is_not_added(cx: &mut TestAppContext) 
     let (window, view) = open(cx, wide());
     cx.run_until_parked();
     pick_sync_provider(cx, window, &view, "caldav-pick-other");
-    ui(cx, window, |window, cx| {
-        window.input("dav.ij8nrifm.example/", cx)
-    });
-    ui(cx, window, |window, cx| window.click("caldav-user", cx));
-    ui(cx, window, |window, cx| window.input("me", cx));
-    ui(cx, window, |window, cx| window.click("caldav-password", cx));
+    input(cx, window, "dav.ij8nrifm.example/");
+    click(cx, window, "caldav-user");
+    input(cx, window, "me");
+    click(cx, window, "caldav-password");
     ui(cx, window, |window, cx| {
         window.input("pw", cx);
         window.press("enter", cx);
@@ -10472,22 +9592,16 @@ fn caldav_calendars_are_checked_on_and_off(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     cx.run_until_parked();
     fill_caldav_form(cx, window, &view);
-    ui(cx, window, |window, cx| {
-        window.click(("caldav-new-on", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| window.click("caldav-finish", cx));
+    click(cx, window, ("caldav-new-on", 0usize));
+    click(cx, window, "caldav-finish");
     cx.run_until_parked();
     wait_sub_closed(cx, window);
     assert_eq!(store(cx, |s| s.caldav_accounts().unwrap()).len(), 1);
     assert!(store(cx, |s| s.workspaces().unwrap()).is_empty());
     assert!(server.lock().calls.is_empty());
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("caldav-link", 0usize)).is_none())
-    });
+    assert!(!found(cx, window, ("caldav-link", 0usize)));
 
-    ui(cx, window, |window, cx| {
-        window.click(("caldav-on", 0usize), cx)
-    });
+    click(cx, window, ("caldav-on", 0usize));
     cx.run_until_parked();
     let first = store(cx, |s| s.workspaces().unwrap());
     assert_eq!(first.len(), 2);
@@ -10498,26 +9612,18 @@ fn caldav_calendars_are_checked_on_and_off(cx: &mut TestAppContext) {
         .id
         .clone();
     assert!(!server.lock().calls.is_empty());
-    ui(cx, window, |window, _| {
-        assert!(window.find(("caldav-link", 0usize)).visible())
-    });
+    assert!(visible(cx, window, ("caldav-link", 0usize)));
 
-    ui(cx, window, |window, cx| {
-        window.click(("caldav-on", 0usize), cx)
-    });
+    click(cx, window, ("caldav-on", 0usize));
     cx.run_until_parked();
     let cals = store(cx, |s| {
         let a = s.caldav_accounts().unwrap().remove(0);
         s.caldav_calendars(&a.id).unwrap()
     });
     assert_eq!(cals[0].workspace_id, None);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("caldav-link", 0usize)).is_none())
-    });
+    assert!(!found(cx, window, ("caldav-link", 0usize)));
 
-    ui(cx, window, |window, cx| {
-        window.click(("caldav-on", 0usize), cx)
-    });
+    click(cx, window, ("caldav-on", 0usize));
     cx.run_until_parked();
     let all = store(cx, |s| s.workspaces().unwrap());
     assert_eq!(all.len(), 2);
@@ -10532,9 +9638,7 @@ fn caldav_calendars_are_checked_on_and_off(cx: &mut TestAppContext) {
         s.caldav_calendars(&a.id).unwrap()
     });
     assert_eq!(cals[0].workspace_id.as_ref(), Some(&child));
-    ui(cx, window, |window, cx| {
-        window.click(("caldav-link", 0usize), cx)
-    });
+    click(cx, window, ("caldav-link", 0usize));
     pick(cx, window, "新しいワークスペース");
     let all = store(cx, |s| s.workspaces().unwrap());
     assert_eq!(all.iter().filter(|w| w.name == "チーム").count(), 1);
@@ -10544,9 +9648,7 @@ fn caldav_calendars_are_checked_on_and_off(cx: &mut TestAppContext) {
             .count(),
         2
     );
-    ui(cx, window, |window, cx| {
-        window.click(("caldav-link", 0usize), cx)
-    });
+    click(cx, window, ("caldav-link", 0usize));
     pick(cx, window, "接続しない");
     let cals = store(cx, |s| {
         let a = s.caldav_accounts().unwrap().remove(0);
@@ -10576,37 +9678,28 @@ fn caldav_provider_with_a_known_server_skips_the_server_field(cx: &mut TestAppCo
     });
     let (window, view) = open(cx, wide());
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("open-settings", cx));
+    click(cx, window, "open-settings");
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Sync, window, cx)
         })
     });
-    ui(cx, window, |window, cx| window.click("caldav-add", cx));
+    click(cx, window, "caldav-add");
     ui(cx, window, |window, _| {
         assert!(window.try_find("caldav-pick-reminders").is_none());
         assert!(window.find("caldav-pick-nextcloud").visible());
     });
-    ui(cx, window, |window, cx| {
-        window.click("caldav-pick-fastmail", cx)
-    });
+    click(cx, window, "caldav-pick-fastmail");
     ui(cx, window, |window, _| {
         assert!(window.try_find("caldav-url").is_none());
         assert!(window.find("caldav-user").visible());
     });
-    ui(cx, window, |window, cx| window.click("caldav-connect", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.find("caldav-add-error").visible());
-    });
+    click(cx, window, "caldav-connect");
+    assert!(visible(cx, window, "caldav-add-error"));
     assert!(tried.lock().unwrap().is_empty());
-    ui(cx, window, |window, cx| {
-        window.input("me@ij8nrifm.example", cx)
-    });
-    ui(cx, window, |window, cx| window.click("caldav-password", cx));
-    ui(cx, window, |window, cx| {
-        window.input("app-pw", cx);
-        window.press("enter", cx);
-    });
+    input(cx, window, "me@ij8nrifm.example");
+    click(cx, window, "caldav-password");
+    input_and_press(cx, window, "app-pw", "enter");
     cx.run_until_parked();
     assert_eq!(
         *tried.lock().unwrap(),
@@ -10650,13 +9743,7 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
                 .unwrap();
             let ws = s.create_workspace(None, "じが").unwrap();
             let task = s
-                .create_task(
-                    Some(&ws.id),
-                    &malakt_core::TaskDraft {
-                        title: "ここで始め".into(),
-                        ..Default::default()
-                    },
-                )
+                .create_task(Some(&ws.id), &malakt_core::TaskDraft::titled("ここで始め"))
                 .unwrap();
             s.create_task(
                 Some(&ws.id),
@@ -10671,12 +9758,7 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
         })
     });
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| {
-            v.open_appearance(window, cx);
-            v.show_appearance_section(CustomizeSection::Plugins, window, cx);
-        })
-    });
+    open_section(cx, window, &view, CustomizeSection::Plugins);
     let state = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             let p = plugins::get(cx);
@@ -10689,9 +9771,7 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
         assert!(window.try_find(("plugin", 1usize)).is_none());
     });
 
-    ui(cx, window, |window, cx| {
-        window.click(("plugin-switch", 0usize), cx)
-    });
+    click(cx, window, ("plugin-switch", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).sub_modal, Some(SubModal::EnablePlugin)));
     ui(cx, window, |window, _| {
         assert!(window.try_find(("plugin-permission", 0usize)).is_some());
@@ -10701,17 +9781,13 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
         assert!(window.try_find(("plugin-column-line", 0usize)).is_some());
         assert!(window.try_find(("plugin-tool-line", 0usize)).is_some());
     });
-    ui(cx, window, |window, cx| {
-        window.click("plugin-approve-cancel", cx)
-    });
+    click(cx, window, "plugin-approve-cancel");
     assert_eq!(state(cx), Some(plugins::State::Off));
 
     enable_lock(cx);
     let asked = passkey(cx, Ok(()));
-    ui(cx, window, |window, cx| {
-        window.click(("plugin-switch", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| window.click("plugin-approve", cx));
+    click(cx, window, ("plugin-switch", 0usize));
+    click(cx, window, "plugin-approve");
     cx.run_until_parked();
     assert_eq!(
         *asked.lock().unwrap(),
@@ -10723,7 +9799,7 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.close_top_dialog(window, cx));
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     let right_click = |cx: &mut TestAppContext, id: gpui_kit::ElementId| {
         let mut at = None;
         ui(cx, window, |window, _| {
@@ -10796,7 +9872,7 @@ fn plugins_are_approved_then_run_from_the_right_click_menu(cx: &mut TestAppConte
         assert_eq!(view.read(cx).sub_modal, Some(SubModal::EnablePlugin));
     });
     assert_eq!(state(cx), Some(plugins::State::Off));
-    ui(cx, window, |window, cx| window.click("plugin-approve", cx));
+    click(cx, window, "plugin-approve");
     cx.run_until_parked();
     assert_eq!(state(cx), Some(plugins::State::On));
 
@@ -10836,13 +9912,7 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
             s.set_setting(plugins::SETTING_DIRS, Some(&folders))
                 .unwrap();
             let task = s
-                .create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "ここで始め".into(),
-                        ..Default::default()
-                    },
-                )
+                .create_task(None, &malakt_core::TaskDraft::titled("ここで始め"))
                 .unwrap();
             for (title, status) in [("いと", Status::Completed), ("画像", Status::NeedsAction)]
             {
@@ -10885,7 +9955,7 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
         plugins::refresh(cx);
     });
     let (window, view) = open(cx, win(1600., 800.));
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
 
     let cell = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).plugin_cell(0, &task.id, cx));
     wait_for(cx, |cx| cell(cx).is_some());
@@ -10920,9 +9990,7 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
             "■■■■■□□□□□ **1 / 2** 件が完了".to_owned()
         )
     );
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("plugin-field", 0usize)).is_some());
-    });
+    assert!(found(cx, window, ("plugin-field", 0usize)));
     let sub = cx.update(|cx| {
         db::shared(cx)
             .read(cx)
@@ -10949,13 +10017,7 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
     });
 
     let saved = |cx: &mut TestAppContext, id: &str| {
-        cx.update(|cx| {
-            db::shared(cx)
-                .read(cx)
-                .store
-                .setting(&plugin_views::values_key(id))
-                .unwrap()
-        })
+        store(cx, |s| s.setting(&plugin_views::values_key(id)).unwrap())
     };
     let ix = cx.update(|cx| {
         plugins::get(cx)
@@ -10974,13 +10036,11 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
                 v.show_appearance_section(CustomizeSection::Plugins, window, cx);
             })
         });
-        ui(cx, window, |window, cx| {
-            window.click(("plugin-settings", ix), cx)
-        });
+        click(cx, window, ("plugin-settings", ix));
         cx.update(|cx| assert_eq!(view.read(cx).sub_modal, Some(SubModal::PluginSettings)));
     };
     let close_settings = |cx: &mut TestAppContext| {
-        ui(cx, window, |window, cx| window.press("escape", cx));
+        press(cx, window, "escape");
         cx.update(|cx| assert_eq!(view.read(cx).sub_modal, None));
     };
     open_settings(cx);
@@ -10996,12 +10056,8 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
     assert_eq!(saved(cx, "task-markdown"), None);
 
     open_settings(cx);
-    ui(cx, window, |window, cx| {
-        window.click(("plugin-setting-toggle", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("plugin-setting-select", 2usize), cx)
-    });
+    click(cx, window, ("plugin-setting-toggle", 0usize));
+    click(cx, window, ("plugin-setting-select", 2usize));
     pick(cx, window, "●○");
     ui(cx, window, |window, cx| {
         window.click(("plugin-setting-text", 1usize), cx);
@@ -11014,7 +10070,7 @@ fn plugin_settings_fields_and_columns(cx: &mut TestAppContext) {
                 .unwrap();
         })
     });
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    press(cx, window, "enter");
     let values = |cx: &mut TestAppContext| -> serde_json::Value {
         serde_json::from_str(&saved(cx, "task-markdown").unwrap()).unwrap()
     };
@@ -11087,7 +10143,7 @@ fn the_over_estimate_filter_follows_the_clock(cx: &mut TestAppContext) {
             db.store.create_task(None, &draft).unwrap();
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     cx.run_until_parked();
     let shown = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).visible.len());
     cx.update(|cx| {
@@ -11157,8 +10213,8 @@ fn pr_times_become_the_elapsed_basis(cx: &mut TestAppContext) {
             db.store.create_task(None, &draft).unwrap();
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
     let task_span = |cx: &mut TestAppContext| {
         let task = all_tasks(cx).remove(0);
         cx.update(|cx| view.read(cx).task_span(&task))
@@ -11166,7 +10222,7 @@ fn pr_times_become_the_elapsed_basis(cx: &mut TestAppContext) {
 
     cx.run_until_parked();
     assert!(reads.lock().unwrap().is_empty());
-    ui(cx, window, |window, cx| window.click("elapsed-basis", cx));
+    click(cx, window, "elapsed-basis");
     pick(cx, window, "PR を作った時");
     cx.run_until_parked();
     assert_eq!(reads.lock().unwrap().len(), 1);
@@ -11178,12 +10234,10 @@ fn pr_times_become_the_elapsed_basis(cx: &mut TestAppContext) {
     );
     let s = task_span(cx).unwrap();
     assert_eq!((s.start, s.running), (now - 3 * H, true));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("elapsed-pr").is_some());
-    });
+    assert!(found(cx, window, "elapsed-pr"));
 
     *merged.lock().unwrap() = Some(now - H);
-    ui(cx, window, |window, cx| window.click("elapsed-basis", cx));
+    click(cx, window, "elapsed-basis");
     pick(cx, window, "PR をマージした時");
     cx.run_until_parked();
     assert_eq!(reads.lock().unwrap().len(), 2);
@@ -11198,7 +10252,7 @@ fn pr_times_become_the_elapsed_basis(cx: &mut TestAppContext) {
             })
         })
     });
-    ui(cx, window, |window, cx| window.click("elapsed-basis", cx));
+    click(cx, window, "elapsed-basis");
     pick(cx, window, "PR の時刻を読み直す");
     cx.run_until_parked();
     assert_eq!(
@@ -11264,19 +10318,15 @@ fn importing_from_the_integrations_settings(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     cx.run_until_parked();
     pick_sync_provider(cx, window, &view, "intake-pick-redmine");
-    ui(cx, window, |window, cx| window.click("intake-run", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.find("caldav-add-error").visible());
-    });
+    click(cx, window, "intake-run");
+    assert!(visible(cx, window, "caldav-add-error"));
     cx.update(|cx| {
         let settings = view.read(cx).caldav_settings.clone();
         settings.update(cx, |s, cx| s.choose_file(path.clone(), cx));
     });
-    ui(cx, window, |window, cx| window.click("intake-server", cx));
-    ui(cx, window, |window, cx| {
-        window.input("redmine.ij8nrifm.example", cx)
-    });
-    ui(cx, window, |window, cx| window.click("intake-run", cx));
+    click(cx, window, "intake-server");
+    input(cx, window, "redmine.ij8nrifm.example");
+    click(cx, window, "intake-run");
     cx.run_until_parked();
     wait_sub_closed(cx, window);
     let ws = store(cx, |s| s.workspaces().unwrap())
@@ -11299,247 +10349,215 @@ fn importing_from_the_integrations_settings(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(view.read(cx).notice.is_some()));
 }
 
-#[gpui_kit::test]
-fn redmine_projects_are_synced_from_the_integrations_settings(cx: &mut TestAppContext) {
-    use malakt_caldav::http::{Discovery, Found};
-    use malakt_mahoz::caldav::{CalDav, MemorySecrets, Secrets};
-    const URL: &str = "redmine+https://redmine.ij8nrifm.example/";
+fn open_sync_service(
+    cx: &mut TestAppContext,
+    provider: &'static str,
+    discover: malakt_mahoz::caldav::Discover,
+) -> (
+    AnyWindowHandle,
+    Entity<MainView>,
+    std::sync::Arc<malakt_mahoz::caldav::MemorySecrets>,
+) {
+    use malakt_mahoz::caldav::{CalDav, MemorySecrets};
     start(cx);
     let server = malakt_caldav::memory::Shared::new(malakt_caldav::memory::Memory::new());
     let secrets = std::sync::Arc::new(MemorySecrets::default());
     let connect_to = server.clone();
     let caldav = CalDav {
         secrets: secrets.clone(),
-        discover: std::sync::Arc::new(|url, user, key| {
-            assert_eq!((url, user, key), (URL, "", "key123"));
+        discover,
+        connect: std::sync::Arc::new(move |_, _, _| Box::new(connect_to.clone())),
+    };
+    cx.update(|cx| malakt_mahoz::caldav::connect(caldav, cx));
+    let (window, view) = open(cx, wide());
+    cx.run_until_parked();
+    pick_sync_provider(cx, window, &view, provider);
+    (window, view, secrets)
+}
+
+fn turn_on_sync(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<MainView>) {
+    let settings = cx.update(|cx| view.read(cx).caldav_settings.clone());
+    ui(cx, window, |window, cx| {
+        settings.update(cx, |s, cx| s.set_sync_mode(true, window, cx))
+    });
+}
+
+fn finish_sync(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    cx.run_until_parked();
+    assert!(visible(cx, window, ("caldav-new-on", 0usize)));
+    click(cx, window, "caldav-finish");
+    cx.run_until_parked();
+    wait_sub_closed(cx, window);
+}
+
+fn keyed_projects_are_synced(
+    cx: &mut TestAppContext,
+    url: &'static str,
+    user_urn: &'static str,
+    href: &'static str,
+    provider: &'static str,
+    host: &str,
+    kind: malakt_core::caldav::Kind,
+) {
+    use malakt_caldav::http::{Discovery, Found};
+    use malakt_mahoz::caldav::Secrets;
+    let (window, view, secrets) = open_sync_service(
+        cx,
+        provider,
+        std::sync::Arc::new(move |got, user, key| {
+            assert_eq!((got, user, key), (url, "", "key123"));
             Ok(Discovery {
-                base: URL.into(),
-                addresses: vec!["urn:redmine:user:7".into()],
+                base: url.into(),
+                addresses: vec![user_urn.into()],
                 calendars: vec![Found {
-                    href: "1/".into(),
+                    href: href.into(),
                     name: "イベント".into(),
                     read_only: false,
                 }],
                 user: Some("phj6yuzl".into()),
             })
         }),
-        connect: std::sync::Arc::new(move |_, _, _| Box::new(connect_to.clone())),
-    };
-    cx.update(|cx| malakt_mahoz::caldav::connect(caldav, cx));
-    let (window, view) = open(cx, wide());
-    cx.run_until_parked();
-    pick_sync_provider(cx, window, &view, "intake-pick-redmine");
+    );
     ui(cx, window, |window, _| {
         assert!(window.find("intake-mode").visible());
         assert!(window.find("intake-file").visible());
     });
-    let settings = cx.update(|cx| view.read(cx).caldav_settings.clone());
-    ui(cx, window, |window, cx| {
-        settings.update(cx, |s, cx| s.set_sync_mode(true, window, cx))
-    });
+    turn_on_sync(cx, window, &view);
     ui(cx, window, |window, _| {
         assert!(window.try_find("intake-file").is_none());
         assert!(window.try_find("caldav-user").is_none());
         assert!(window.find("caldav-url").visible());
         assert!(window.find("caldav-password").visible());
     });
-    ui(cx, window, |window, cx| window.click("caldav-connect", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.find("caldav-add-error").visible());
-    });
-    ui(cx, window, |window, cx| window.click("caldav-url", cx));
-    ui(cx, window, |window, cx| {
-        window.input("redmine.ij8nrifm.example", cx)
-    });
-    ui(cx, window, |window, cx| window.click("caldav-password", cx));
-    ui(cx, window, |window, cx| {
-        window.input("key123", cx);
-        window.press("enter", cx);
-    });
-    cx.run_until_parked();
-    ui(cx, window, |window, _| {
-        assert!(window.find(("caldav-new-on", 0usize)).visible());
-    });
-    ui(cx, window, |window, cx| window.click("caldav-finish", cx));
-    cx.run_until_parked();
-    wait_sub_closed(cx, window);
+    click(cx, window, "caldav-connect");
+    assert!(visible(cx, window, "caldav-add-error"));
+    click(cx, window, "caldav-url");
+    input(cx, window, host);
+    click(cx, window, "caldav-password");
+    input_and_press(cx, window, "key123", "enter");
+    finish_sync(cx, window);
     let accounts = store(cx, |s| s.caldav_accounts().unwrap());
     assert_eq!(accounts.len(), 1);
-    assert_eq!(accounts[0].kind(), malakt_core::caldav::Kind::Redmine);
-    assert_eq!(accounts[0].label(), "phj6yuzl@redmine.ij8nrifm.example");
+    assert_eq!(accounts[0].kind(), kind);
+    assert_eq!(accounts[0].label(), format!("phj6yuzl@{host}"));
     assert_eq!(
         secrets.get(&accounts[0].id).unwrap().as_deref(),
         Some("key123")
     );
     let workspaces = store(cx, |s| s.workspaces().unwrap());
     assert!(workspaces.iter().any(|w| w.name == "イベント"));
+}
+
+#[gpui_kit::test]
+fn redmine_projects_are_synced_from_the_integrations_settings(cx: &mut TestAppContext) {
+    keyed_projects_are_synced(
+        cx,
+        "redmine+https://redmine.ij8nrifm.example/",
+        "urn:redmine:user:7",
+        "1/",
+        "intake-pick-redmine",
+        "redmine.ij8nrifm.example",
+        malakt_core::caldav::Kind::Redmine,
+    );
 }
 
 #[gpui_kit::test]
 fn backlog_projects_are_synced_from_the_integrations_settings(cx: &mut TestAppContext) {
-    use malakt_caldav::http::{Discovery, Found};
-    use malakt_mahoz::caldav::{CalDav, MemorySecrets, Secrets};
-    const URL: &str = "backlog+https://b7r1oamz.backlog.jp/";
-    start(cx);
-    let server = malakt_caldav::memory::Shared::new(malakt_caldav::memory::Memory::new());
-    let secrets = std::sync::Arc::new(MemorySecrets::default());
-    let connect_to = server.clone();
-    let caldav = CalDav {
-        secrets: secrets.clone(),
-        discover: std::sync::Arc::new(|url, user, key| {
-            assert_eq!((url, user, key), (URL, "", "key123"));
-            Ok(Discovery {
-                base: URL.into(),
-                addresses: vec!["urn:backlog:user:7".into()],
-                calendars: vec![Found {
-                    href: "10/".into(),
-                    name: "イベント".into(),
-                    read_only: false,
-                }],
-                user: Some("phj6yuzl".into()),
-            })
-        }),
-        connect: std::sync::Arc::new(move |_, _, _| Box::new(connect_to.clone())),
-    };
-    cx.update(|cx| malakt_mahoz::caldav::connect(caldav, cx));
-    let (window, view) = open(cx, wide());
-    cx.run_until_parked();
-    pick_sync_provider(cx, window, &view, "intake-pick-backlog");
-    ui(cx, window, |window, _| {
-        assert!(window.find("intake-mode").visible());
-        assert!(window.find("intake-file").visible());
-    });
-    let settings = cx.update(|cx| view.read(cx).caldav_settings.clone());
-    ui(cx, window, |window, cx| {
-        settings.update(cx, |s, cx| s.set_sync_mode(true, window, cx))
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("intake-file").is_none());
-        assert!(window.try_find("caldav-user").is_none());
-        assert!(window.find("caldav-url").visible());
-        assert!(window.find("caldav-password").visible());
-    });
-    ui(cx, window, |window, cx| window.click("caldav-connect", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.find("caldav-add-error").visible());
-    });
-    ui(cx, window, |window, cx| window.click("caldav-url", cx));
-    ui(cx, window, |window, cx| {
-        window.input("b7r1oamz.backlog.jp", cx)
-    });
-    ui(cx, window, |window, cx| window.click("caldav-password", cx));
-    ui(cx, window, |window, cx| {
-        window.input("key123", cx);
-        window.press("enter", cx);
-    });
-    cx.run_until_parked();
-    ui(cx, window, |window, _| {
-        assert!(window.find(("caldav-new-on", 0usize)).visible());
-    });
-    ui(cx, window, |window, cx| window.click("caldav-finish", cx));
-    cx.run_until_parked();
-    wait_sub_closed(cx, window);
-    let accounts = store(cx, |s| s.caldav_accounts().unwrap());
-    assert_eq!(accounts.len(), 1);
-    assert_eq!(accounts[0].kind(), malakt_core::caldav::Kind::Backlog);
-    assert_eq!(accounts[0].label(), "phj6yuzl@b7r1oamz.backlog.jp");
-    assert_eq!(
-        secrets.get(&accounts[0].id).unwrap().as_deref(),
-        Some("key123")
+    keyed_projects_are_synced(
+        cx,
+        "backlog+https://b7r1oamz.backlog.jp/",
+        "urn:backlog:user:7",
+        "10/",
+        "intake-pick-backlog",
+        "b7r1oamz.backlog.jp",
+        malakt_core::caldav::Kind::Backlog,
     );
-    let workspaces = store(cx, |s| s.workspaces().unwrap());
-    assert!(workspaces.iter().any(|w| w.name == "イベント"));
 }
 
-#[gpui_kit::test]
-fn notion_databases_are_synced_from_the_integrations_settings(cx: &mut TestAppContext) {
+#[allow(clippy::too_many_arguments)]
+fn token_lists_are_synced(
+    cx: &mut TestAppContext,
+    base: &'static str,
+    token: &'static str,
+    href: &'static str,
+    user: Option<&'static str>,
+    provider: &'static str,
+    kind: malakt_core::caldav::Kind,
+    label: &str,
+) {
     use malakt_caldav::http::{Discovery, Found};
-    use malakt_mahoz::caldav::{CalDav, MemorySecrets, Secrets};
-    start(cx);
-    let server = malakt_caldav::memory::Shared::new(malakt_caldav::memory::Memory::new());
-    let secrets = std::sync::Arc::new(MemorySecrets::default());
-    let connect_to = server.clone();
-    let caldav = CalDav {
-        secrets: secrets.clone(),
-        discover: std::sync::Arc::new(|url, user, token| {
-            assert_eq!(
-                (url, user, token),
-                (malakt_caldav::notion::BASE, "", "ntn_test")
-            );
+    use malakt_mahoz::caldav::Secrets;
+    let (window, view, secrets) = open_sync_service(
+        cx,
+        provider,
+        std::sync::Arc::new(move |url, login, key| {
+            assert_eq!((url, login, key), (base, "", token));
             Ok(Discovery {
-                base: malakt_caldav::notion::BASE.into(),
+                base: base.into(),
                 addresses: Vec::new(),
                 calendars: vec![Found {
-                    href: "db1/".into(),
+                    href: href.into(),
                     name: "タスク".into(),
                     read_only: false,
                 }],
-                user: Some("チーム".into()),
+                user: user.map(Into::into),
             })
         }),
-        connect: std::sync::Arc::new(move |_, _, _| Box::new(connect_to.clone())),
-    };
-    cx.update(|cx| malakt_mahoz::caldav::connect(caldav, cx));
-    let (window, view) = open(cx, wide());
-    cx.run_until_parked();
-    pick_sync_provider(cx, window, &view, "intake-pick-notion");
+    );
     ui(cx, window, |window, _| {
         assert!(window.find("intake-mode").visible());
         assert!(window.find("intake-file").visible());
         assert!(window.try_find("caldav-password").is_none());
     });
-    let settings = cx.update(|cx| view.read(cx).caldav_settings.clone());
-    ui(cx, window, |window, cx| {
-        settings.update(cx, |s, cx| s.set_sync_mode(true, window, cx))
-    });
+    turn_on_sync(cx, window, &view);
     ui(cx, window, |window, _| {
         assert!(window.try_find("intake-file").is_none());
         assert!(window.try_find("caldav-user").is_none());
         assert!(window.try_find("caldav-url").is_none());
         assert!(window.find("caldav-password").visible());
     });
-    ui(cx, window, |window, cx| window.click("caldav-connect", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.find("caldav-add-error").visible());
-    });
-    ui(cx, window, |window, cx| window.click("caldav-password", cx));
-    ui(cx, window, |window, cx| {
-        window.input("ntn_test", cx);
-        window.press("enter", cx);
-    });
-    cx.run_until_parked();
-    ui(cx, window, |window, _| {
-        assert!(window.find(("caldav-new-on", 0usize)).visible());
-    });
-    ui(cx, window, |window, cx| window.click("caldav-finish", cx));
-    cx.run_until_parked();
-    wait_sub_closed(cx, window);
+    click(cx, window, "caldav-connect");
+    assert!(visible(cx, window, "caldav-add-error"));
+    click(cx, window, "caldav-password");
+    input_and_press(cx, window, token, "enter");
+    finish_sync(cx, window);
     let accounts = store(cx, |s| s.caldav_accounts().unwrap());
     assert_eq!(accounts.len(), 1);
-    assert_eq!(accounts[0].kind(), malakt_core::caldav::Kind::Notion);
-    assert_eq!(accounts[0].label(), "Notion（チーム）");
+    assert_eq!(accounts[0].kind(), kind);
+    assert_eq!(accounts[0].label(), label);
     assert_eq!(
         secrets.get(&accounts[0].id).unwrap().as_deref(),
-        Some("ntn_test")
+        Some(token)
     );
     let workspaces = store(cx, |s| s.workspaces().unwrap());
-    assert!(workspaces.iter().any(|w| w.name == "Notion（チーム）"));
+    assert!(workspaces.iter().any(|w| w.name == label));
     assert!(workspaces.iter().any(|w| w.name == "タスク"));
+}
+
+#[gpui_kit::test]
+fn notion_databases_are_synced_from_the_integrations_settings(cx: &mut TestAppContext) {
+    token_lists_are_synced(
+        cx,
+        malakt_caldav::notion::BASE,
+        "ntn_test",
+        "db1/",
+        Some("チーム"),
+        "intake-pick-notion",
+        malakt_core::caldav::Kind::Notion,
+        "Notion（チーム）",
+    );
 }
 
 #[gpui_kit::test]
 fn slack_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppContext) {
     use malakt_caldav::http::{Discovery, Found};
-    use malakt_mahoz::caldav::{CalDav, MemorySecrets, Secrets};
-    start(cx);
-    let server = malakt_caldav::memory::Shared::new(malakt_caldav::memory::Memory::new());
-    let secrets = std::sync::Arc::new(MemorySecrets::default());
-    let connect_to = server.clone();
+    use malakt_mahoz::caldav::Secrets;
     let url = malakt_caldav::slack::account_url(&["F0LIST0001".to_owned()]);
     let expected = url.clone();
-    let caldav = CalDav {
-        secrets: secrets.clone(),
-        discover: std::sync::Arc::new(move |url, user, token| {
+    let (window, view, secrets) = open_sync_service(
+        cx,
+        "intake-pick-slack",
+        std::sync::Arc::new(move |url, user, token| {
             assert_eq!((url, user, token), (expected.as_str(), "", ""));
             Ok(Discovery {
                 base: url.into(),
@@ -11552,46 +10570,32 @@ fn slack_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppContext
                 user: Some("phj6yuzl".into()),
             })
         }),
-        connect: std::sync::Arc::new(move |_, _, _| Box::new(connect_to.clone())),
-    };
-    cx.update(|cx| malakt_mahoz::caldav::connect(caldav, cx));
-    let (window, view) = open(cx, wide());
-    cx.run_until_parked();
-    pick_sync_provider(cx, window, &view, "intake-pick-slack");
+    );
     ui(cx, window, |window, _| {
         assert!(window.find("intake-mode").visible());
         assert!(window.find("intake-slack-kind").visible());
     });
-    let settings = cx.update(|cx| view.read(cx).caldav_settings.clone());
-    ui(cx, window, |window, cx| {
-        settings.update(cx, |s, cx| s.set_sync_mode(true, window, cx))
-    });
+    turn_on_sync(cx, window, &view);
     ui(cx, window, |window, _| {
         assert!(window.try_find("intake-slack-kind").is_none());
         assert!(window.try_find("caldav-password").is_none());
         assert!(window.try_find("caldav-url").is_none());
         assert!(window.find("caldav-list").visible());
     });
-    ui(cx, window, |window, cx| {
-        window.input("https://ij8nrifm.example/lists/T1/F0LIST0001", cx);
-        window.press("enter", cx);
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.find("caldav-add-error").visible());
-    });
-    ui(cx, window, |window, cx| window.click("caldav-list", cx));
+    input_and_press(
+        cx,
+        window,
+        "https://ij8nrifm.example/lists/T1/F0LIST0001",
+        "enter",
+    );
+    assert!(visible(cx, window, "caldav-add-error"));
+    click(cx, window, "caldav-list");
     ui(cx, window, |window, cx| {
         window.press("secondary-a", cx);
         window.input("https://v45vilpg.slack.com/lists/T1/F0LIST0001", cx);
         window.press("enter", cx);
     });
-    cx.run_until_parked();
-    ui(cx, window, |window, _| {
-        assert!(window.find(("caldav-new-on", 0usize)).visible());
-    });
-    ui(cx, window, |window, cx| window.click("caldav-finish", cx));
-    cx.run_until_parked();
-    wait_sub_closed(cx, window);
+    finish_sync(cx, window);
     let accounts = store(cx, |s| s.caldav_accounts().unwrap());
     assert_eq!(accounts.len(), 1);
     assert_eq!(accounts[0].kind(), malakt_core::caldav::Kind::Slack);
@@ -11605,78 +10609,16 @@ fn slack_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn clickup_lists_are_synced_from_the_integrations_settings(cx: &mut TestAppContext) {
-    use malakt_caldav::http::{Discovery, Found};
-    use malakt_mahoz::caldav::{CalDav, MemorySecrets, Secrets};
-    start(cx);
-    let server = malakt_caldav::memory::Shared::new(malakt_caldav::memory::Memory::new());
-    let secrets = std::sync::Arc::new(MemorySecrets::default());
-    let connect_to = server.clone();
-    let caldav = CalDav {
-        secrets: secrets.clone(),
-        discover: std::sync::Arc::new(|url, user, token| {
-            assert_eq!(
-                (url, user, token),
-                (malakt_caldav::clickup::BASE, "", "pk_test")
-            );
-            Ok(Discovery {
-                base: malakt_caldav::clickup::BASE.into(),
-                addresses: Vec::new(),
-                calendars: vec![Found {
-                    href: "901/".into(),
-                    name: "タスク".into(),
-                    read_only: false,
-                }],
-                user: Some("phj6yuzl".into()),
-            })
-        }),
-        connect: std::sync::Arc::new(move |_, _, _| Box::new(connect_to.clone())),
-    };
-    cx.update(|cx| malakt_mahoz::caldav::connect(caldav, cx));
-    let (window, view) = open(cx, wide());
-    cx.run_until_parked();
-    pick_sync_provider(cx, window, &view, "intake-pick-clickup");
-    ui(cx, window, |window, _| {
-        assert!(window.find("intake-mode").visible());
-        assert!(window.find("intake-file").visible());
-        assert!(window.try_find("caldav-password").is_none());
-    });
-    let settings = cx.update(|cx| view.read(cx).caldav_settings.clone());
-    ui(cx, window, |window, cx| {
-        settings.update(cx, |s, cx| s.set_sync_mode(true, window, cx))
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("intake-file").is_none());
-        assert!(window.try_find("caldav-user").is_none());
-        assert!(window.try_find("caldav-url").is_none());
-        assert!(window.find("caldav-password").visible());
-    });
-    ui(cx, window, |window, cx| window.click("caldav-connect", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.find("caldav-add-error").visible());
-    });
-    ui(cx, window, |window, cx| window.click("caldav-password", cx));
-    ui(cx, window, |window, cx| {
-        window.input("pk_test", cx);
-        window.press("enter", cx);
-    });
-    cx.run_until_parked();
-    ui(cx, window, |window, _| {
-        assert!(window.find(("caldav-new-on", 0usize)).visible());
-    });
-    ui(cx, window, |window, cx| window.click("caldav-finish", cx));
-    cx.run_until_parked();
-    wait_sub_closed(cx, window);
-    let accounts = store(cx, |s| s.caldav_accounts().unwrap());
-    assert_eq!(accounts.len(), 1);
-    assert_eq!(accounts[0].kind(), malakt_core::caldav::Kind::ClickUp);
-    assert_eq!(accounts[0].label(), "ClickUp（phj6yuzl）");
-    assert_eq!(
-        secrets.get(&accounts[0].id).unwrap().as_deref(),
-        Some("pk_test")
+    token_lists_are_synced(
+        cx,
+        malakt_caldav::clickup::BASE,
+        "pk_test",
+        "901/",
+        Some("phj6yuzl"),
+        "intake-pick-clickup",
+        malakt_core::caldav::Kind::ClickUp,
+        "ClickUp（phj6yuzl）",
     );
-    let workspaces = store(cx, |s| s.workspaces().unwrap());
-    assert!(workspaces.iter().any(|w| w.name == "ClickUp（phj6yuzl）"));
-    assert!(workspaces.iter().any(|w| w.name == "タスク"));
 }
 
 #[gpui_kit::test]
@@ -11685,28 +10627,15 @@ fn the_default_plugin_folder_is_removed_and_added_back(cx: &mut TestAppContext) 
     use malakt_mahoz::state::CustomizeSection;
     start(cx);
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| {
-            v.open_appearance(window, cx);
-            v.show_appearance_section(CustomizeSection::Plugins, window, cx);
-        })
-    });
+    open_section(cx, window, &view, CustomizeSection::Plugins);
     let default =
         |cx: &mut TestAppContext| store(cx, |s| s.setting(plugins::SETTING_DEFAULT).unwrap());
     assert_eq!(default(cx), None);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("plugin-default-add").is_none())
-    });
-    ui(cx, window, |window, cx| {
-        window.click("plugin-default-remove", cx)
-    });
+    assert!(!found(cx, window, "plugin-default-add"));
+    click(cx, window, "plugin-default-remove");
     assert_eq!(default(cx).as_deref(), Some("off"));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("plugin-default-remove").is_none())
-    });
-    ui(cx, window, |window, cx| {
-        window.click("plugin-default-add", cx)
-    });
+    assert!(!found(cx, window, "plugin-default-remove"));
+    click(cx, window, "plugin-default-add");
     assert_eq!(default(cx), None);
 }
 
@@ -11720,7 +10649,7 @@ fn bots_in_the_sidebar(cx: &mut TestAppContext) {
         assert!(!view.read(cx).ai_open);
     });
 
-    ui(cx, window, |window, cx| window.click("add-bot", cx));
+    click(cx, window, "add-bot");
     let added = store(cx, |s| s.ai_bots().unwrap()).remove(1);
     assert_eq!(added.name, malakt_core::bots::NEW_BOT_NAME);
     cx.update(|cx| {
@@ -11737,30 +10666,25 @@ fn bots_in_the_sidebar(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).bot_naming, None));
     assert_eq!(store(cx, |s| s.ai_bot(&added.id).unwrap()).name, "たば");
 
-    ui(cx, window, |window, cx| window.click(("bot", 0usize), cx));
+    click(cx, window, ("bot", 0usize));
     cx.update(|cx| {
         assert!(view.read(cx).ai_open);
         assert_eq!(view.read(cx).shown_bot(cx), Some(first.id.clone()));
     });
 
-    ui(cx, window, |window, cx| window.click(("bot", 1usize), cx));
-    ui(cx, window, |window, cx| {
-        window.click(("bot-more", 1usize), cx)
-    });
+    click(cx, window, ("bot", 1usize));
+    click(cx, window, ("bot-more", 1usize));
     for key in ["down", "down", "enter"] {
-        ui(cx, window, |window, cx| window.press(key, cx));
+        press(cx, window, key);
     }
     cx.update(|cx| assert_eq!(view.read(cx).bot_naming.as_deref(), Some(added.id.as_str())));
-    ui(cx, window, |window, cx| {
-        window.input("いうのは時", cx);
-        window.press("escape", cx);
-    });
+    input_and_press(cx, window, "いうのは時", "escape");
     cx.update(|cx| assert_eq!(view.read(cx).bot_naming, None));
     assert_eq!(store(cx, |s| s.ai_bot(&added.id).unwrap()).name, "たば");
 
-    ui(cx, window, |window, cx| window.click("bots-fold", cx));
+    click(cx, window, "bots-fold");
     cx.update(|cx| assert!(view.read(cx).bots_folded));
-    ui(cx, window, |window, cx| window.click("bots-fold", cx));
+    click(cx, window, "bots-fold");
     cx.update(|cx| assert!(!view.read(cx).bots_folded));
 
     assert_eq!(store(cx, |s| s.main_ai_bot().unwrap()).id, first.id);
@@ -11775,11 +10699,9 @@ fn bots_in_the_sidebar(cx: &mut TestAppContext) {
     };
     assert!(star_on(cx, 0));
     assert!(!star_on(cx, 1));
-    ui(cx, window, |window, cx| {
-        window.click(("bot-more", 1usize), cx)
-    });
+    click(cx, window, ("bot-more", 1usize));
     for key in ["down", "down", "down", "down", "enter"] {
-        ui(cx, window, |window, cx| window.press(key, cx));
+        press(cx, window, key);
     }
     assert_eq!(store(cx, |s| s.main_ai_bot().unwrap()).id, added.id);
     cx.update(|cx| assert_eq!(view.read(cx).main_bot, Some(added.id.clone())));
@@ -11787,11 +10709,9 @@ fn bots_in_the_sidebar(cx: &mut TestAppContext) {
     assert!(star_on(cx, 1));
     assert!(!star_on(cx, 0));
 
-    ui(cx, window, |window, cx| {
-        window.click(("bot-more", 1usize), cx)
-    });
+    click(cx, window, ("bot-more", 1usize));
     for key in ["down", "down", "down", "down", "down", "enter"] {
-        ui(cx, window, |window, cx| window.press(key, cx));
+        press(cx, window, key);
     }
     cx.update(|cx| assert_eq!(view.read(cx).main_bot, Some(first.id.clone())));
     let left = store(cx, |s| s.ai_bots().unwrap());
@@ -11887,9 +10807,7 @@ fn panes_stack_as_tabs(cx: &mut TestAppContext) {
         assert_eq!(v.children[&2].read(cx).nav, Nav::All);
     });
 
-    ui(cx, window, |window, cx| {
-        window.click(("pane-tab-add", 1usize), cx)
-    });
+    click(cx, window, ("pane-tab-add", 1usize));
     ui(cx, window, |_, _| {});
     cx.simulate_keystrokes(window, "escape");
     ui(cx, window, |_, _| {});
@@ -11899,9 +10817,7 @@ fn panes_stack_as_tabs(cx: &mut TestAppContext) {
         assert!(window.find(("pane-title", 3usize)).visible());
         assert!(window.try_find(("pane-title", 1usize)).is_none());
     });
-    ui(cx, window, |window, cx| {
-        window.click(("pane-tab-close", 2usize), cx)
-    });
+    click(cx, window, ("pane-tab-close", 2usize));
     ui(cx, window, |_, _| {});
     assert_eq!(cx.update(|cx| view.read(cx).layout.tabs(1)), [1, 3]);
     assert_eq!(shown(cx), [0, 3]);
@@ -11947,9 +10863,7 @@ fn panes_stack_as_tabs(cx: &mut TestAppContext) {
         assert!(window.find(("pane-tab-add", narrow as usize)).visible());
         assert!(window.find(("pane-close", 0usize)).visible());
     });
-    ui(cx, window, |window, cx| {
-        window.click(("pane-tab", tabs[0] as usize), cx)
-    });
+    click(cx, window, ("pane-tab", tabs[0] as usize));
     ui(cx, window, |_, _| {});
     assert_eq!(cx.update(|cx| view.read(cx).layout.focus()), tabs[0]);
     ui(cx, window, |window, cx| {
@@ -11988,7 +10902,7 @@ fn panes_split_evenly_and_come_back_to_even(cx: &mut TestAppContext) {
                 })
                 .unwrap()
         });
-        ui(cx, window, |window, cx| window.press("escape", cx));
+        press(cx, window, "escape");
     };
     let widths = |cx: &mut TestAppContext| {
         cx.update(|cx| {
@@ -12232,9 +11146,7 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
         cx.read(|cx| view.read(cx).sub_modal),
         Some(SubModal::TaskWorkspace)
     );
-    ui(cx, window, |window, cx| {
-        window.click(("workspace-pick", 1usize), cx)
-    });
+    click(cx, window, ("workspace-pick", 1usize));
     assert_eq!(cx.read(|cx| view.read(cx).sub_modal), None);
     assert_eq!(
         prefs(cx),
@@ -12253,19 +11165,12 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
             v.set_task_pref(TaskPref::Priority(9), cx);
         })
     });
-    ui(cx, window, |window, cx| {
-        window.click(("task-due", 3usize), cx)
-    });
+    click(cx, window, ("task-due", 3usize));
     let after = prefs(cx);
     assert_eq!((after.priority, after.due), (9, NewDue::Week));
 
     close(cx);
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("て煮て食うとい", cx);
-        window.press("enter", cx);
-    });
+    quick_add(cx, window, "て煮て食うとい");
     let tasks = all_tasks(cx);
     let task = tasks.iter().find(|t| t.title == "て煮て食うとい").unwrap();
     assert_eq!(task.workspace_id.as_deref(), Some(ws.id.as_str()));
@@ -12280,19 +11185,13 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
     assert_eq!((quick.status, quick.priority), (Status::InProcess, 9));
 
     open_at(cx, Section::NewTask);
-    ui(cx, window, |window, cx| {
-        window.click("task-remember-switch", cx)
-    });
+    click(cx, window, "task-remember-switch");
     assert!(!prefs(cx).remember_quick);
-    ui(cx, window, |window, cx| {
-        window.click("task-remember-switch", cx)
-    });
+    click(cx, window, "task-remember-switch");
     assert!(prefs(cx).remember_quick);
 
     open_at(cx, Section::TaskDone);
-    ui(cx, window, |window, cx| {
-        window.click(("task-all-done", 1usize), cx)
-    });
+    click(cx, window, ("task-all-done", 1usize));
     assert!(!prefs(cx).all_done_completes);
 
     open_at(cx, Section::Stats);
@@ -12309,7 +11208,7 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
         }
     );
     close(cx);
-    ui(cx, window, |window, cx| window.click("open-stats", cx));
+    click(cx, window, "open-stats");
     assert_eq!(cx.read(|cx| view.read(cx).stats_period), Period::Quarter);
     close(cx);
 
@@ -12340,16 +11239,12 @@ fn task_and_workspace_pages_set_the_defaults(cx: &mut TestAppContext) {
     assert_eq!(first.id, top.id);
 
     open_at(cx, Section::EachWorkspace);
-    ui(cx, window, |window, cx| {
-        window.click("workspace-settings-open", cx)
-    });
+    click(cx, window, "workspace-settings-open");
     assert_eq!(
         cx.read(|cx| view.read(cx).sub_modal),
         Some(SubModal::WorkspaceSettingsPick)
     );
-    ui(cx, window, |window, cx| {
-        window.click(("workspace-pick", 1usize), cx)
-    });
+    click(cx, window, ("workspace-pick", 1usize));
     assert_eq!(
         cx.read(|cx| view.read(cx).modal.clone()),
         Modal::WorkspaceSettings(ws.id.clone())
@@ -12362,15 +11257,12 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     let id: String = cx.update(|cx| {
         view.update(cx, |v, cx| {
-            let draft = malakt_core::TaskDraft {
-                title: "うだこの書生".into(),
-                ..Default::default()
-            };
+            let draft = malakt_core::TaskDraft::titled("うだこの書生");
             v.write(cx, |s| Ok(s.create_task(None, &draft)?.id))
                 .unwrap()
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     let open_task = |cx: &mut TestAppContext| {
         let (id, view) = (id.clone(), view.clone());
         ui(cx, window, move |window, cx| {
@@ -12392,11 +11284,11 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
     };
 
     open_task(cx);
-    ui(cx, window, |window, cx| window.click("detail-menu", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    click(cx, window, "detail-menu");
+    press(cx, window, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).layout.panes().len(), 1));
 
-    ui(cx, window, |window, cx| window.click("detail-menu", cx));
+    click(cx, window, "detail-menu");
     pick(cx, window, "右に分割して出す");
     let panes = task_panes(cx);
     assert_eq!(panes.len(), 1);
@@ -12452,7 +11344,7 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
 
     for (label, panes) in [("下に分割して出す", 2), ("タブで出す", 2)] {
         open_task(cx);
-        ui(cx, window, |window, cx| window.click("detail-menu", cx));
+        click(cx, window, "detail-menu");
         pick(cx, window, label);
         cx.update(|cx| assert_eq!(view.read(cx).layout.panes().len(), panes));
         let (pane, shown) = task_panes(cx)[0].clone();
@@ -12466,7 +11358,7 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
     }
 
     open_task(cx);
-    ui(cx, window, |window, cx| window.click("detail-menu", cx));
+    click(cx, window, "detail-menu");
     pick(cx, window, "右に分割して出す");
     let (pane, _) = task_panes(cx)[0].clone();
     ui(cx, window, |window, cx| {
@@ -12487,7 +11379,7 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     open_task(cx);
-    ui(cx, window, |window, cx| window.click("detail-menu", cx));
+    click(cx, window, "detail-menu");
     pick(cx, window, "右に分割して出す");
     let (pane, _) = task_panes(cx)[0].clone();
     let before = cx.update(|cx| cx.windows().len());
@@ -12504,7 +11396,7 @@ fn the_task_detail_moves_to_a_pane_or_a_window(cx: &mut TestAppContext) {
 
     open_task(cx);
     let before = cx.update(|cx| cx.windows().len());
-    ui(cx, window, |window, cx| window.click("detail-menu", cx));
+    click(cx, window, "detail-menu");
     pick(cx, window, "別のウィンドウに出す");
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), before + 1);
@@ -12632,8 +11524,7 @@ fn task_place_sized(cx: &mut TestAppContext, spot: TaskSpot, size: Size<Pixels>)
             }
         }
     };
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     if spot == TaskSpot::Child {
         ui(cx, here.window, |window, cx| {
             assert!(window.try_find("nav-all").is_none());
@@ -12697,8 +11588,7 @@ macro_rules! every_task_place {
 fn adds_and_opens_a_task_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let mut parent = cx.clone();
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     click_task_here(cx, &here, "quick-add");
     ui(cx, here.window, |window, cx| {
         window.input("たそうだこ", cx);
@@ -12742,8 +11632,7 @@ fn found_here(
 
 fn marks_read_only_tasks_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let (locked, open) = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let s = &mut db.store;
@@ -12764,10 +11653,7 @@ fn marks_read_only_tasks_here(cx: &mut TestAppContext, spot: TaskSpot) {
             let cal = s.caldav_calendars(&account.id).unwrap().remove(0);
             s.link_caldav_calendar(&cal.id, Some(&ws)).unwrap();
             let mut make = |ws: Option<&str>, title: &str| {
-                let draft = malakt_core::TaskDraft {
-                    title: title.into(),
-                    ..Default::default()
-                };
+                let draft = malakt_core::TaskDraft::titled(title);
                 s.create_task(ws, &draft).unwrap().id
             };
             let ids = (make(Some(&ws), "吾輩は"), make(None, "猫である"));
@@ -12803,8 +11689,7 @@ every_task_place!(
 fn opening_a_task_here_reads_its_notices(cx: &mut TestAppContext, spot: TaskSpot) {
     let mut parent = cx.clone();
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let today = malakt_core::view::today();
     let (a, b) = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
@@ -12888,8 +11773,7 @@ every_task_place!(
 fn a_bot_comment_on_a_task_shown_here_is_read(cx: &mut TestAppContext, spot: TaskSpot) {
     let mut parent = cx.clone();
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let today = malakt_core::view::today();
     let answer = |cx: &mut TestAppContext, task: &str, chat: &str| {
         let (task, chat) = (task.to_owned(), chat.to_owned());
@@ -12967,8 +11851,7 @@ every_task_place!(
 
 fn keys_pick_and_open_a_task_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     click_task_here(cx, &here, "quick-add");
     for title in ["それは", "た時ば"] {
         ui(cx, here.window, |window, cx| {
@@ -12999,8 +11882,7 @@ every_task_place!(
 
 fn a_dialog_here_holds_the_keys(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     click_task_here(cx, &here, "quick-add");
     for title in ["それは", "た時ば"] {
         ui(cx, here.window, |window, cx| {
@@ -13032,8 +11914,7 @@ every_task_place!(
 
 fn escape_closes_the_detail_pickers_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     click_task_here(cx, &here, "quick-add");
     ui(cx, here.window, |window, cx| {
         window.input("た感じがあ", cx);
@@ -13088,8 +11969,7 @@ every_task_place!(
 
 fn the_detail_menu_works_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     click_task_here(cx, &here, "quick-add");
     ui(cx, here.window, |window, cx| {
         window.input("たそうだこ", cx);
@@ -13123,8 +12003,7 @@ fn a_workspace_works_here(cx: &mut TestAppContext, spot: TaskSpot) {
         })
     });
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let view = here.view.clone();
     let to = ws.clone();
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(to), cx)));
@@ -13165,21 +12044,16 @@ every_task_place!(
 
 fn copies_and_edits_a_comment_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
-    let comment = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let task = s.add_task_in(None, "食うという話で")?;
-                s.add_comment(
-                    &task.id,
-                    None,
-                    "会場はwybqrlivにした\nした所 18 時から\n40 しその当",
-                )
-            })
-            .unwrap()
-        })
-    });
+    let cx = &mut here.cx(cx);
+    let comment = write_in(cx, &here.view, |s| {
+        let task = s.add_task_in(None, "食うという話で")?;
+        s.add_comment(
+            &task.id,
+            None,
+            "会場はwybqrlivにした\nした所 18 時から\n40 しその当",
+        )
+    })
+    .unwrap();
     let view = here.view.clone();
     let id = comment.id.clone();
     ui(cx, here.window, move |window, cx| {
@@ -13259,14 +12133,7 @@ fn copies_and_edits_a_comment_here(cx: &mut TestAppContext, spot: TaskSpot) {
     ui(cx, here.window, |window, cx| {
         window.press("secondary-enter", cx)
     });
-    let body = cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .comment(&comment.id)
-            .unwrap()
-            .body
-    });
+    let body = store(cx, |s| s.comment(&comment.id).unwrap().body);
     assert_eq!(body, "た所でニャーニた", "{spot:?}");
     cx.update(|cx| assert_eq!(here.view.read(cx).editing_comment, None, "{spot:?}"));
 }
@@ -13277,17 +12144,12 @@ every_task_place!(
 
 fn previews_and_widens_a_comment_edit_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
-    let comment = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let task = s.add_task_in(None, "名前はまだ無い")?;
-                s.add_comment(&task.id, None, "吾輩は**猫**である")
-            })
-            .unwrap()
-        })
-    });
+    let cx = &mut here.cx(cx);
+    let comment = write_in(cx, &here.view, |s| {
+        let task = s.add_task_in(None, "名前はまだ無い")?;
+        s.add_comment(&task.id, None, "吾輩は**猫**である")
+    })
+    .unwrap();
     let view = here.view.clone();
     let id = comment.id.clone();
     ui(cx, here.window, move |window, cx| {
@@ -13359,14 +12221,7 @@ fn previews_and_widens_a_comment_edit_here(cx: &mut TestAppContext, spot: TaskSp
     });
     click_task_here(cx, &here, ("comment-edit-save", 0usize));
     assert_eq!(
-        cx.update(|cx| {
-            db::shared(cx)
-                .read(cx)
-                .store
-                .comment(&comment.id)
-                .unwrap()
-                .body
-        }),
+        store(cx, |s| s.comment(&comment.id).unwrap().body),
         "吾輩は猫である。名前はまだ無い。",
         "{spot:?}"
     );
@@ -13386,40 +12241,35 @@ fn opens_the_newest_comment_from_the_table_here(cx: &mut TestAppContext, spot: T
     use malakt_mahoz::state::Column;
     use malakt_mahoz::theme::{self, Layout};
     let here = task_place_sized(cx, spot, win(3200., 900.));
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     cx.update(|cx| theme::apply_layout(&Layout::PATTERNS[1], cx).unwrap());
     let view = here.view.clone();
     cx.update(|cx| view.update(cx, |v, cx| v.toggle_column(Column::Assignee, cx)));
-    let (other, busy, root, reply) = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let other = s.add_task_in(None, "浮いた時ばか")?;
-                let busy = s.add_task_in(None, "食うという話で")?;
-                let root = s.add_comment_with(
-                    &busy.id,
-                    None,
-                    &NewComment {
-                        body: "wybqrlivたそうだこの書生とい？".into(),
-                        review: true,
-                        ..Default::default()
-                    },
-                )?;
-                let reply = s.add_comment_with(
-                    &busy.id,
-                    None,
-                    &NewComment {
-                        body: "wybqrlivにした".into(),
-                        reply_to: Some(root.id.clone()),
-                        ..Default::default()
-                    },
-                )?;
-                s.set_comment_resolved(&root.id, true)?;
-                Ok((other.id, busy.id, root.id, reply.id))
-            })
-            .unwrap()
-        })
-    });
+    let (other, busy, root, reply) = write_in(cx, &here.view, |s| {
+        let other = s.add_task_in(None, "浮いた時ばか")?;
+        let busy = s.add_task_in(None, "食うという話で")?;
+        let root = s.add_comment_with(
+            &busy.id,
+            None,
+            &NewComment {
+                body: "wybqrlivたそうだこの書生とい？".into(),
+                review: true,
+                ..Default::default()
+            },
+        )?;
+        let reply = s.add_comment_with(
+            &busy.id,
+            None,
+            &NewComment {
+                body: "wybqrlivにした".into(),
+                reply_to: Some(root.id.clone()),
+                ..Default::default()
+            },
+        )?;
+        s.set_comment_resolved(&root.id, true)?;
+        Ok((other.id, busy.id, root.id, reply.id))
+    })
+    .unwrap();
     cx.run_until_parked();
     let row_of = |cx: &mut TestAppContext, id: &str| -> usize {
         cx.update(|cx| {
@@ -13496,42 +12346,19 @@ every_task_place!(
     opens_the_newest_comment_from_the_table_here
 );
 
-fn round_corners_show_what_is_around(cx: &mut TestAppContext, window: AnyWindowHandle, at: &str) {
-    for scale in [1., 1.25, 1.5, 1.75, 2.] {
-        cx.simulate_window_scale(window, scale);
-        cx.run_until_parked();
-        ui(cx, window, |_, _| {});
-        let leaks = cx
-            .update_window(window, |_, window, _| window.corner_leaks())
-            .unwrap();
-        assert!(leaks.is_empty(), "{at} {scale} {leaks:?}");
-        cx.simulate_window_frame(window);
-        cx.run_until_parked();
-        let leaks = cx
-            .update_window(window, |_, window, _| window.corner_leaks())
-            .unwrap();
-        assert!(leaks.is_empty(), "{at} {scale} {leaks:?}");
-    }
-}
-
 fn keeps_its_content_inside_the_round_corners_here(cx: &mut TestAppContext, spot: TaskSpot) {
     use malakt_mahoz::theme::{self, Choice};
     cx.update(|cx| theme::set_floating(true, cx).unwrap());
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let view = here.view.clone();
-    let task = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                for _ in 0..40 {
-                    s.add_task_in(None, "q7xk2mvp")?;
-                }
-                s.add_task_in(None, "吾輩は猫である。")
-            })
-            .unwrap()
-        })
-    });
+    let task = write_in(cx, &view, |s| {
+        for _ in 0..40 {
+            s.add_task_in(None, "q7xk2mvp")?;
+        }
+        s.add_task_in(None, "吾輩は猫である。")
+    })
+    .unwrap();
     cx.run_until_parked();
     for choice in [Choice::Light, Choice::Dark] {
         ui(cx, here.window, |window, cx| {
@@ -13656,26 +12483,21 @@ fn notice_here(cx: &mut TestAppContext, here: &TaskHere) -> Option<String> {
 
 fn comments_and_completes_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
-    let (task, me, phj6yuzl) = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let me = s.create_person("自分", true)?.id;
-                let phj6yuzl = s.create_person("zcqb7stw", false)?.id;
-                let task = s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "食うという話で".into(),
-                        assignee_ids: vec![me.clone(), phj6yuzl.clone()],
-                        ..Default::default()
-                    },
-                )?;
-                Ok((task, me, phj6yuzl))
-            })
-            .unwrap()
-        })
-    });
+    let cx = &mut here.cx(cx);
+    let (task, me, phj6yuzl) = write_in(cx, &here.view, |s| {
+        let me = s.create_person("自分", true)?.id;
+        let phj6yuzl = s.create_person("zcqb7stw", false)?.id;
+        let task = s.create_task(
+            None,
+            &malakt_core::TaskDraft {
+                title: "食うという話で".into(),
+                assignee_ids: vec![me.clone(), phj6yuzl.clone()],
+                ..Default::default()
+            },
+        )?;
+        Ok((task, me, phj6yuzl))
+    })
+    .unwrap();
     open_detail_here(cx, &here, &task.id);
     let success = cx.update(|cx| gpui_kit::component::ActiveTheme::theme(cx).success);
     let fill = fill_here(cx, &here, "to-completed");
@@ -13842,28 +12664,17 @@ fn shows_comments_as_chat_bubbles_here(cx: &mut TestAppContext, spot: TaskSpot) 
     use gpui_kit::component::ActiveTheme as _;
     use malakt_mahoz::theme;
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
-    let task = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let me = s.create_person("q7xk2mvp", true)?.id;
-                let other = s.create_person("zcqb7stw", false)?.id;
-                let task = s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "吾輩は猫である".into(),
-                        ..Default::default()
-                    },
-                )?;
-                s.add_comment(&task.id, Some(&other), "名前はまだ無い")?;
-                s.add_comment(&task.id, Some(&me), "どこで生れたか")?;
-                s.add_comment(&task.id, Some(&me), "とんと見当がつかぬ")?;
-                Ok(task)
-            })
-            .unwrap()
-        })
-    });
+    let cx = &mut here.cx(cx);
+    let task = write_in(cx, &here.view, |s| {
+        let me = s.create_person("q7xk2mvp", true)?.id;
+        let other = s.create_person("zcqb7stw", false)?.id;
+        let task = s.create_task(None, &malakt_core::TaskDraft::titled("吾輩は猫である"))?;
+        s.add_comment(&task.id, Some(&other), "名前はまだ無い")?;
+        s.add_comment(&task.id, Some(&me), "どこで生れたか")?;
+        s.add_comment(&task.id, Some(&me), "とんと見当がつかぬ")?;
+        Ok(task)
+    })
+    .unwrap();
     open_detail_here(cx, &here, &task.id);
     for choice in [theme::Choice::Light, theme::Choice::Dark] {
         ui(cx, here.window, move |window, cx| {
@@ -13938,30 +12749,19 @@ every_task_place!(
 
 fn fits_comment_bubbles_and_their_tools_to_the_lane_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let long = "吾輩は猫である。".repeat(40);
-    let task = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let me = s.create_person("q7xk2mvp", true)?.id;
-                let other = s.create_person("zcqb7stw", false)?.id;
-                let task = s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "吾輩は猫である".into(),
-                        ..Default::default()
-                    },
-                )?;
-                s.add_comment(&task.id, Some(&other), &long)?;
-                s.add_comment(&task.id, Some(&other), "名前はまだ無い")?;
-                s.add_comment(&task.id, Some(&me), &long)?;
-                s.add_comment(&task.id, Some(&me), "どこで生れたか")?;
-                Ok(task)
-            })
-            .unwrap()
-        })
-    });
+    let task = write_in(cx, &here.view, |s| {
+        let me = s.create_person("q7xk2mvp", true)?.id;
+        let other = s.create_person("zcqb7stw", false)?.id;
+        let task = s.create_task(None, &malakt_core::TaskDraft::titled("吾輩は猫である"))?;
+        s.add_comment(&task.id, Some(&other), &long)?;
+        s.add_comment(&task.id, Some(&other), "名前はまだ無い")?;
+        s.add_comment(&task.id, Some(&me), &long)?;
+        s.add_comment(&task.id, Some(&me), "どこで生れたか")?;
+        Ok(task)
+    })
+    .unwrap();
     open_detail_here(cx, &here, &task.id);
     reveal_composer_here(cx, &here);
     let scale = malakt_mahoz::UI_SCALE;
@@ -14085,22 +12885,11 @@ fn neko_lines(count: usize) -> String {
 
 fn grows_widens_and_resizes_the_comment_box_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
-    let task = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "名前はまだ無い".into(),
-                        ..Default::default()
-                    },
-                )
-            })
-            .unwrap()
-        })
-    });
+    let cx = &mut here.cx(cx);
+    let task = write_in(cx, &here.view, |s| {
+        s.create_task(None, &malakt_core::TaskDraft::titled("名前はまだ無い"))
+    })
+    .unwrap();
     open_detail_here(cx, &here, &task.id);
     reveal_composer_here(cx, &here);
     let empty = compose_height_here(cx, &here);
@@ -14240,22 +13029,11 @@ fn widens_the_description_and_grows_the_status_comment_here(
 ) {
     use malakt_mahoz::state::Editing;
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
-    let task = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "どこで生れたか".into(),
-                        ..Default::default()
-                    },
-                )
-            })
-            .unwrap()
-        })
-    });
+    let cx = &mut here.cx(cx);
+    let task = write_in(cx, &here.view, |s| {
+        s.create_task(None, &malakt_core::TaskDraft::titled("どこで生れたか"))
+    })
+    .unwrap();
     open_detail_here(cx, &here, &task.id);
     scroll_detail_to(cx, &here, "detail-description");
     click_task_here(cx, &here, "detail-description");
@@ -14324,25 +13102,20 @@ every_task_place!(
 
 fn writes_a_report_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
-    let task = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                s.create_person("自分", true)?;
-                let phj6yuzl = s.create_person("zcqb7stw", false)?.id;
-                s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "煮て食うとい".into(),
-                        assignee_ids: vec![phj6yuzl],
-                        ..Default::default()
-                    },
-                )
-            })
-            .unwrap()
-        })
-    });
+    let cx = &mut here.cx(cx);
+    let task = write_in(cx, &here.view, |s| {
+        s.create_person("自分", true)?;
+        let phj6yuzl = s.create_person("zcqb7stw", false)?.id;
+        s.create_task(
+            None,
+            &malakt_core::TaskDraft {
+                title: "煮て食うとい".into(),
+                assignee_ids: vec![phj6yuzl],
+                ..Default::default()
+            },
+        )
+    })
+    .unwrap();
     open_detail_here(cx, &here, &task.id);
     let mode = |cx: &mut TestAppContext| cx.update(|cx| here.view.read(cx).comment_mode.clone());
     assert_eq!(
@@ -14423,14 +13196,6 @@ fn writes_a_report_here(cx: &mut TestAppContext, spot: TaskSpot) {
 }
 every_task_place!(every_task_place_writes_a_report_here, writes_a_report_here);
 
-fn tiny_png() -> Vec<u8> {
-    let mut out = Vec::new();
-    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 3, image::Rgb([200, 30, 30])))
-        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
-        .unwrap();
-    out
-}
-
 fn drop_here(
     cx: &mut TestAppContext,
     here: &TaskHere,
@@ -14482,32 +13247,13 @@ fn focus_comment_here(cx: &mut TestAppContext, here: &TaskHere) {
     });
 }
 
-fn key(others: &'static str, mac: &'static str) -> &'static str {
-    if cfg!(target_os = "macos") {
-        mac
-    } else {
-        others
-    }
-}
-
 fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
-    let task = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "煮て食うとい".into(),
-                        ..Default::default()
-                    },
-                )
-            })
-            .unwrap()
-        })
-    });
+    let cx = &mut here.cx(cx);
+    let task = write_in(cx, &here.view, |s| {
+        s.create_task(None, &malakt_core::TaskDraft::titled("煮て食うとい"))
+    })
+    .unwrap();
     open_detail_here(cx, &here, &task.id);
     let attachments = |cx: &mut TestAppContext| {
         cx.update(|cx| db::shared(cx).read(cx).store.attachments(&task.id).unwrap())
@@ -14700,26 +13446,20 @@ fn copies_code_blocks_of_the_description_and_comments_here(
     spot: TaskSpot,
 ) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
-    let task = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let task = s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "じめした所でニャーニ".into(),
-                        description: "吾輩は猫である。\n\n```yaml\nq7xk2mvp: 1\nzr4w: 2\n```"
-                            .into(),
-                        ..Default::default()
-                    },
-                )?;
-                s.add_comment(&task.id, None, "名前はまだ無い。\n\n```\nh8tn3c\n```")?;
-                Ok(task)
-            })
-            .unwrap()
-        })
-    });
+    let cx = &mut here.cx(cx);
+    let task = write_in(cx, &here.view, |s| {
+        let task = s.create_task(
+            None,
+            &malakt_core::TaskDraft {
+                title: "じめした所でニャーニ".into(),
+                description: "吾輩は猫である。\n\n```yaml\nq7xk2mvp: 1\nzr4w: 2\n```".into(),
+                ..Default::default()
+            },
+        )?;
+        s.add_comment(&task.id, None, "名前はまだ無い。\n\n```\nh8tn3c\n```")?;
+        Ok(task)
+    })
+    .unwrap();
     open_detail_here(cx, &here, &task.id);
 
     scroll_detail_to(cx, &here, "detail-description");
@@ -14749,24 +13489,19 @@ every_task_place!(
 
 fn comments_on_a_selected_part_of_the_description_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let description = "たから別段、種族であったそうだこの書生というのは時々我々を捕";
-    let task = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "じめした所でニャーニ".into(),
-                        description: description.into(),
-                        ..Default::default()
-                    },
-                )
-            })
-            .unwrap()
-        })
-    });
+    let task = write_in(cx, &here.view, |s| {
+        s.create_task(
+            None,
+            &malakt_core::TaskDraft {
+                title: "じめした所でニャーニ".into(),
+                description: description.into(),
+                ..Default::default()
+            },
+        )
+    })
+    .unwrap();
     open_detail_here(cx, &here, &task.id);
     let pane = here.pane;
     let description_top = move |window: &mut gpui_kit::Window| {
@@ -14998,24 +13733,13 @@ every_task_place!(
 
 fn picks_mentions_by_keys_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
-    let task = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                s.create_person("Epjomkef", false)?;
-                s.create_person("Hiuc3lgt", false)?;
-                s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "食うという話で".into(),
-                        ..Default::default()
-                    },
-                )
-            })
-            .unwrap()
-        })
-    });
+    let cx = &mut here.cx(cx);
+    let task = write_in(cx, &here.view, |s| {
+        s.create_person("Epjomkef", false)?;
+        s.create_person("Hiuc3lgt", false)?;
+        s.create_task(None, &malakt_core::TaskDraft::titled("食うという話で"))
+    })
+    .unwrap();
     open_detail_here(cx, &here, &task.id);
     let names = |cx: &mut TestAppContext| -> Vec<String> {
         cx.update(|cx| {
@@ -15110,8 +13834,7 @@ fn drag_select(
 
 fn markdown_is_copied_as_written_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let id = cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             let draft = malakt_core::TaskDraft {
@@ -15202,26 +13925,21 @@ every_task_place!(
 
 fn finishing_my_share_moves_to_others_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
-    let (task, me, phj6yuzl) = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let me = s.create_person("自分", true)?.id;
-                let phj6yuzl = s.create_person("zcqb7stw", false)?.id;
-                let task = s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "食うという話で".into(),
-                        assignee_ids: vec![me.clone(), phj6yuzl.clone()],
-                        ..Default::default()
-                    },
-                )?;
-                Ok((task, me, phj6yuzl))
-            })
-            .unwrap()
-        })
-    });
+    let cx = &mut here.cx(cx);
+    let (task, me, phj6yuzl) = write_in(cx, &here.view, |s| {
+        let me = s.create_person("自分", true)?.id;
+        let phj6yuzl = s.create_person("zcqb7stw", false)?.id;
+        let task = s.create_task(
+            None,
+            &malakt_core::TaskDraft {
+                title: "食うという話で".into(),
+                assignee_ids: vec![me.clone(), phj6yuzl.clone()],
+                ..Default::default()
+            },
+        )?;
+        Ok((task, me, phj6yuzl))
+    })
+    .unwrap();
     let shown = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             let v = here.view.read(cx);
@@ -15293,22 +14011,11 @@ every_task_place!(
 fn hands_a_bot_comment_to_the_bot_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let mut parent = cx.clone();
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
-    let task = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "食うという話で".into(),
-                        ..Default::default()
-                    },
-                )
-            })
-            .unwrap()
-        })
-    });
+    let cx = &mut here.cx(cx);
+    let task = write_in(cx, &here.view, |s| {
+        s.create_task(None, &malakt_core::TaskDraft::titled("食うという話で"))
+    })
+    .unwrap();
     open_detail_here(cx, &here, &task.id);
     let calls = |cx: &mut TestAppContext| {
         cx.update(|cx| {
@@ -15350,24 +14057,16 @@ fn two_list_panes(cx: &mut TestAppContext) -> (TaskHere, Vec<String>, String) {
     ui(cx, here.window, |_, cx| {
         root.update(cx, |v, cx| v.go_here(Nav::All, cx))
     });
-    let (ids, ws) = cx.update(|cx| {
-        root.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let ws = s.create_workspace(None, "q7xk2mvp")?.id;
-                let mut ids = Vec::new();
-                for (title, at) in [("も思わなか", None), ("種族であった", Some(ws.as_str()))]
-                {
-                    let draft = malakt_core::TaskDraft {
-                        title: title.into(),
-                        ..Default::default()
-                    };
-                    ids.push(s.create_task(at, &draft)?.id);
-                }
-                Ok((ids, ws))
-            })
-            .unwrap()
-        })
-    });
+    let (ids, ws) = write_in(cx, &root, |s| {
+        let ws = s.create_workspace(None, "q7xk2mvp")?.id;
+        let mut ids = Vec::new();
+        for (title, at) in [("も思わなか", None), ("種族であった", Some(ws.as_str()))] {
+            let draft = malakt_core::TaskDraft::titled(title);
+            ids.push(s.create_task(at, &draft)?.id);
+        }
+        Ok((ids, ws))
+    })
+    .unwrap();
     cx.run_until_parked();
     (here, ids, ws)
 }
@@ -15488,18 +14187,14 @@ impl TwoPanes {
 
 fn two_task_panes(cx: &mut TestAppContext, titles: &[&str]) -> TwoPanes {
     let (window, left) = open(cx, wide());
-    cx.update(|cx| {
-        left.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                for title in titles {
-                    s.add_task_in(None, title)?;
-                }
-                Ok(())
-            })
-            .unwrap()
-        })
-    });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    write_in(cx, &left, |s| {
+        for title in titles {
+            s.add_task_in(None, title)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    click(cx, window, "nav-all");
     let right_pane = cx
         .update_window(window, |_, window, cx| {
             left.update(cx, |v, cx| {
@@ -15647,22 +14342,18 @@ fn two_panes_come_back_with_their_own_screen(cx: &mut TestAppContext) {
 fn export_and_import_buttons_ask_for_a_file(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
-    let (ws, task) = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let ws = s.create_workspace(None, "一番獰悪な")?;
-                let task = s.add_task_in(Some(&ws.id), "当がつかぬ何で")?;
-                Ok((ws.id, task.id))
-            })
-            .unwrap()
-        })
-    });
+    let (ws, task) = write_in(cx, &view, |s| {
+        let ws = s.create_workspace(None, "一番獰悪な")?;
+        let task = s.add_task_in(Some(&ws.id), "当がつかぬ何で")?;
+        Ok((ws.id, task.id))
+    })
+    .unwrap();
     let to = ws.clone();
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(to), cx)));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("q4kt9zmd.zip");
 
-    ui(cx, window, |window, cx| window.click("ws-export", cx));
+    click(cx, window, "ws-export");
     assert!(cx.did_prompt_for_new_path());
     let chosen = path.clone();
     cx.simulate_new_path_selection(move |_| Some(chosen));
@@ -15681,7 +14372,7 @@ fn export_and_import_buttons_ask_for_a_file(cx: &mut TestAppContext) {
     });
     assert!(all_tasks(cx).is_empty());
 
-    ui(cx, window, |window, cx| window.click("ws-import", cx));
+    click(cx, window, "ws-import");
     assert!(cx.did_prompt_for_paths());
     let chosen = path.clone();
     cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
@@ -15696,7 +14387,7 @@ fn export_and_import_buttons_ask_for_a_file(cx: &mut TestAppContext) {
         )
     });
 
-    ui(cx, window, |window, cx| window.click("ws-export", cx));
+    click(cx, window, "ws-export");
     cx.simulate_new_path_selection(|_| None);
     cx.run_until_parked();
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -15712,13 +14403,13 @@ fn attachments_are_chosen_and_saved_through_a_file_dialog(cx: &mut TestAppContex
                 .unwrap()
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("w3xr8kqa.txt");
     std::fs::write(&file, "あとで聞くとそれは").unwrap();
 
-    ui(cx, window, |window, cx| window.click("att-add", cx));
+    click(cx, window, "att-add");
     let chosen = file.clone();
     cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
     cx.run_until_parked();
@@ -15732,9 +14423,7 @@ fn attachments_are_chosen_and_saved_through_a_file_dialog(cx: &mut TestAppContex
     );
 
     let saved = dir.path().join("j6pz2nvb.txt");
-    ui(cx, window, |window, cx| {
-        window.click(("att-save", 0usize), cx)
-    });
+    click(cx, window, ("att-save", 0usize));
     let to = saved.clone();
     cx.simulate_new_path_selection(move |_| Some(to));
     cx.run_until_parked();
@@ -15747,7 +14436,7 @@ fn attachments_are_chosen_and_saved_through_a_file_dialog(cx: &mut TestAppContex
         assert!(notice.ends_with("に保存しました。"), "{notice}");
     });
 
-    ui(cx, window, |window, cx| window.click("comment-attach", cx));
+    click(cx, window, "comment-attach");
     let chosen = file.clone();
     cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
     cx.run_until_parked();
@@ -15762,7 +14451,7 @@ fn attachments_are_chosen_and_saved_through_a_file_dialog(cx: &mut TestAppContex
         )
     );
 
-    ui(cx, window, |window, cx| window.click("att-add", cx));
+    click(cx, window, "att-add");
     cx.simulate_path_prompt_response(|_| None);
     cx.run_until_parked();
     assert_eq!(store(cx, |s| s.attachments(&task.id).unwrap()).len(), 2);
@@ -15775,25 +14464,21 @@ fn the_calendar_moves_by_keys_months_and_today(cx: &mut TestAppContext) {
     start(cx);
     cx.update(|cx| malakt_mahoz::theme::set_overlay(false, cx).unwrap());
     let (window, view) = open(cx, wide());
-    let ws = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let ws = s.create_workspace(None, "は何という")?;
-                s.set_workspace_date(&ws.id, Some("2027-03-15"))?;
-                s.create_task(
-                    Some(&ws.id),
-                    &malakt_core::TaskDraft {
-                        title: "るしかしその当".into(),
-                        start: Some("2027-03-10".into()),
-                        due: Some("2027-03-20".into()),
-                        ..Default::default()
-                    },
-                )?;
-                Ok(ws.id)
-            })
-            .unwrap()
-        })
-    });
+    let ws = write_in(cx, &view, |s| {
+        let ws = s.create_workspace(None, "は何という")?;
+        s.set_workspace_date(&ws.id, Some("2027-03-15"))?;
+        s.create_task(
+            Some(&ws.id),
+            &malakt_core::TaskDraft {
+                title: "るしかしその当".into(),
+                start: Some("2027-03-10".into()),
+                due: Some("2027-03-20".into()),
+                ..Default::default()
+            },
+        )?;
+        Ok(ws.id)
+    })
+    .unwrap();
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(ws), cx)));
     ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
     let pick = |cx: &mut TestAppContext| {
@@ -15898,8 +14583,8 @@ fn an_attached_image_opens_zooms_pans_and_closes(cx: &mut TestAppContext) {
             v.write(cx, |s| s.add_task_in(None, "て食うとい")).unwrap()
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
     let dir = tempfile::tempdir().unwrap();
     let picture = dir.path().join("m2fq7xcd.png");
     image::RgbaImage::from_pixel(3000, 6000, image::Rgba([20, 80, 160, 255]))
@@ -15907,9 +14592,7 @@ fn an_attached_image_opens_zooms_pans_and_closes(cx: &mut TestAppContext) {
         .unwrap();
     cx.update(|cx| view.update(cx, |v, cx| v.attach_paths(&[picture], cx)));
     cx.run_until_parked();
-    ui(cx, window, |window, cx| {
-        window.click(("att-open", 0usize), cx)
-    });
+    click(cx, window, ("att-open", 0usize));
 
     let viewer = cx
         .update_window(window, |_, window, cx| {
@@ -15934,19 +14617,19 @@ fn an_attached_image_opens_zooms_pans_and_closes(cx: &mut TestAppContext) {
         "m2fq7xcd.png"
     );
 
-    ui(cx, window, |window, cx| window.press("+", cx));
+    press(cx, window, "+");
     let (fits, scale, _) = state(cx);
     assert!(!fits);
     assert!((scale - fit * 1.25).abs() < 1e-4, "{scale}");
-    ui(cx, window, |window, cx| window.press("-", cx));
+    press(cx, window, "-");
     assert!((state(cx).1 - fit).abs() < 1e-4);
-    ui(cx, window, |window, cx| window.press("0", cx));
+    press(cx, window, "0");
     assert!(state(cx).0);
-    ui(cx, window, |window, cx| window.press("0", cx));
+    press(cx, window, "0");
     assert_eq!(state(cx).1, 1.);
-    ui(cx, window, |window, cx| window.click("image-zoom-out", cx));
+    click(cx, window, "image-zoom-out");
     assert!((state(cx).1 - 0.8).abs() < 1e-4);
-    ui(cx, window, |window, cx| window.click("image-fit", cx));
+    click(cx, window, "image-fit");
     assert!(state(cx).0);
 
     ui(cx, window, |window, cx| {
@@ -15960,8 +14643,8 @@ fn an_attached_image_opens_zooms_pans_and_closes(cx: &mut TestAppContext) {
     assert!(!fits);
     assert!(scale > fit, "{scale}");
 
-    ui(cx, window, |window, cx| window.press("0", cx));
-    ui(cx, window, |window, cx| window.press("0", cx));
+    press(cx, window, "0");
+    press(cx, window, "0");
     let (_, _, before) = state(cx);
     let from = before.center();
     let to = point(from.x, from.y + px(150.));
@@ -15980,15 +14663,11 @@ fn an_attached_image_opens_zooms_pans_and_closes(cx: &mut TestAppContext) {
         ))
         .unwrap());
 
-    ui(cx, window, |window, cx| {
-        window.double_click("image-view-picture", cx)
-    });
+    double_click(cx, window, "image-view-picture");
     assert!(state(cx).0);
-    ui(cx, window, |window, cx| {
-        window.double_click("image-view-picture", cx)
-    });
+    double_click(cx, window, "image-view-picture");
     assert_eq!(state(cx).1, 1.);
-    ui(cx, window, |window, cx| window.click("image-fit", cx));
+    click(cx, window, "image-fit");
 
     let (_, _, frame) = state(cx);
     let outside = point(frame.left() - px(20.), frame.center().y);
@@ -16002,10 +14681,8 @@ fn an_attached_image_opens_zooms_pans_and_closes(cx: &mut TestAppContext) {
         ))
         .unwrap());
 
-    ui(cx, window, |window, cx| {
-        window.click(("att-open", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    click(cx, window, ("att-open", 0usize));
+    press(cx, window, "escape");
     assert!(!cx
         .update_window(window, |_, window, cx| malakt_mahoz::image_view::is_open(
             window, cx
@@ -16017,18 +14694,14 @@ fn an_attached_image_opens_zooms_pans_and_closes(cx: &mut TestAppContext) {
 fn page_keys_reload_and_fullscreen_work_on_the_list(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
-    cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                for n in 0..25 {
-                    s.add_task_in(None, &format!("k{n:02}x7q"))?;
-                }
-                Ok(())
-            })
-            .unwrap()
-        })
-    });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    write_in(cx, &view, |s| {
+        for n in 0..25 {
+            s.add_task_in(None, &format!("k{n:02}x7q"))?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    click(cx, window, "nav-all");
     ui(cx, window, |window, cx| {
         view.read(cx).focus.clone().focus(window, cx)
     });
@@ -16114,7 +14787,7 @@ fn the_keys_open_and_close_in_a_window_without_tasks(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let help = shown(cx).unwrap();
     assert_eq!(cx.update(|cx| help.read(cx).place()), Place::Pomodoro);
-    ui(cx, window, |window, cx| window.click("dialog-close", cx));
+    click(cx, window, "dialog-close");
     assert!(shown(cx).is_none());
 
     ui(cx, window, keys_help::toggle);
@@ -16132,22 +14805,18 @@ fn history_names_the_parent_and_splits_long_descriptions(cx: &mut TestAppContext
     use malakt_core::TaskDraft;
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
-    let (parent, child) = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let parent = s.add_task_in(None, "ある吾輩は")?;
-                let child = s.add_task_in(None, "から別段恐ろ")?;
-                let mut d = TaskDraft::from(&s.task(&child.id)?);
-                d.parent_id = Some(parent.id.clone());
-                d.description = "る吾輩はここ\nけは記".into();
-                s.update_task(&child.id, &d)?;
-                d.description = "る吾輩はここ\nも思わなか".into();
-                s.update_task(&child.id, &d)?;
-                Ok((parent, child))
-            })
-            .unwrap()
-        })
-    });
+    let (parent, child) = write_in(cx, &view, |s| {
+        let parent = s.add_task_in(None, "ある吾輩は")?;
+        let child = s.add_task_in(None, "から別段恐ろ")?;
+        let mut d = TaskDraft::from(&s.task(&child.id)?);
+        d.parent_id = Some(parent.id.clone());
+        d.description = "る吾輩はここ\nけは記".into();
+        s.update_task(&child.id, &d)?;
+        d.description = "る吾輩はここ\nも思わなか".into();
+        s.update_task(&child.id, &d)?;
+        Ok((parent, child))
+    })
+    .unwrap();
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| v.open_panel(&child.id, window, cx))
     })
@@ -16164,7 +14833,7 @@ fn history_names_the_parent_and_splits_long_descriptions(cx: &mut TestAppContext
         assert!(texts.contains(&named), "{texts:?}");
     });
 
-    ui(cx, window, |window, cx| window.click("history", cx));
+    click(cx, window, "history");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::History));
     let last_field = cx.update(|cx| {
         let entries =
@@ -16191,23 +14860,19 @@ fn the_time_basis_and_stats_period_are_picked_in_the_stats(cx: &mut TestAppConte
     use malakt_core::timing::{Basis, EndBasis, Period, StartBasis};
     start(cx);
     let (window, view) = open(cx, win(1280., 1400.));
-    let (top, first, second) = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let top = s.create_workspace(None, "z4mq8tpa")?;
-                let first = s.create_workspace(Some(&top.id), "h2vk9rcx")?;
-                let second = s.create_workspace(Some(&top.id), "p7nw3yeb")?;
-                s.add_task_in(Some(&top.id), "した所でニャー")?;
-                s.add_task_in(Some(&first.id), "のは時々我々")?;
-                s.add_task_in(Some(&second.id), "食うという")?;
-                Ok((top.id, first.id, second.id))
-            })
-            .unwrap()
-        })
-    });
+    let (top, first, second) = write_in(cx, &view, |s| {
+        let top = s.create_workspace(None, "z4mq8tpa")?;
+        let first = s.create_workspace(Some(&top.id), "h2vk9rcx")?;
+        let second = s.create_workspace(Some(&top.id), "p7nw3yeb")?;
+        s.add_task_in(Some(&top.id), "した所でニャー")?;
+        s.add_task_in(Some(&first.id), "のは時々我々")?;
+        s.add_task_in(Some(&second.id), "食うという")?;
+        Ok((top.id, first.id, second.id))
+    })
+    .unwrap();
     let to = top.clone();
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(to), cx)));
-    ui(cx, window, |window, cx| window.click("open-stats", cx));
+    click(cx, window, "open-stats");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::Stats(Some(top.clone())));
@@ -16221,24 +14886,20 @@ fn the_time_basis_and_stats_period_are_picked_in_the_stats(cx: &mut TestAppConte
             .collect();
         assert_eq!(groups, ["h2vk9rcx", "p7nw3yeb", "このワークスペース"]);
     });
-    ui(cx, window, |window, cx| {
-        window.click(("stats-period", 0usize), cx)
-    });
+    click(cx, window, ("stats-period", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).stats_period, Period::Week));
-    ui(cx, window, |window, cx| {
-        window.click(("stats-period", 4usize), cx)
-    });
+    click(cx, window, ("stats-period", 4usize));
     cx.update(|cx| assert_eq!(view.read(cx).stats_period, Period::All));
 
     let basis =
         |cx: &mut TestAppContext, id: &str| store(cx, |s| s.workspace(id).unwrap().time_basis);
-    ui(cx, window, |window, cx| window.click("stats-basis", cx));
+    click(cx, window, "stats-basis");
     pick(cx, window, "PR を作った時");
     assert_eq!(
         basis(cx, &top),
         Some(Basis::new(StartBasis::PrOpened, Basis::STANDARD.end))
     );
-    ui(cx, window, |window, cx| window.click("stats-basis", cx));
+    click(cx, window, "stats-basis");
     pick(
         cx,
         window,
@@ -16249,10 +14910,10 @@ fn the_time_basis_and_stats_period_are_picked_in_the_stats(cx: &mut TestAppConte
     assert_eq!(basis(cx, &second), None);
 
     cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click("open-stats", cx));
+    click(cx, window, "nav-all");
+    click(cx, window, "open-stats");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Stats(None)));
-    ui(cx, window, |window, cx| window.click("stats-basis", cx));
+    click(cx, window, "stats-basis");
     pick(cx, window, "完了にした時");
     assert_eq!(
         store(cx, |s| s.time_basis_standard().unwrap()),
@@ -16272,12 +14933,7 @@ fn open_settings_at(
     view: &Entity<MainView>,
     section: malakt_mahoz::state::CustomizeSection,
 ) {
-    ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| {
-            v.open_appearance(window, cx);
-            v.show_appearance_section(section, window, cx);
-        })
-    });
+    open_section(cx, window, view, section);
 }
 
 fn view_error(cx: &mut TestAppContext, view: &Entity<MainView>) -> Option<String> {
@@ -16675,7 +15331,7 @@ fn the_workspace_menu_runs_each_item(cx: &mut TestAppContext) {
             .map(|n| (n.id.clone(), n.created));
         assert_eq!(naming, Some((ws.id.clone(), false)));
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
 
     menu(cx, "設定");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::WorkspaceSettings(ws.id.clone())));
@@ -16719,13 +15375,11 @@ fn the_workspace_menu_runs_each_item(cx: &mut TestAppContext) {
             .count()
     });
     assert_eq!(children, 1);
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
 
     menu(cx, "削除");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::DeleteWorkspace(ws.id.clone())));
-    ui(cx, window, |window, cx| {
-        window.click("confirm-delete-workspace", cx)
-    });
+    click(cx, window, "confirm-delete-workspace");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     assert!(store(cx, |s| s.workspaces().unwrap()).is_empty());
 
@@ -16757,7 +15411,7 @@ fn the_time_filter_and_sort_are_picked_from_their_menus(cx: &mut TestAppContext)
             s.update_task(&estimated.id, &d).unwrap();
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     let titles = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             let v = view.read(cx);
@@ -16769,17 +15423,17 @@ fn the_time_filter_and_sort_are_picked_from_their_menus(cx: &mut TestAppContext)
     };
     assert_eq!(titles(cx).len(), 2);
 
-    ui(cx, window, |window, cx| window.click("f-time", cx));
+    click(cx, window, "f-time");
     pick(cx, window, "予想工数あり");
     cx.update(|cx| assert_eq!(view.read(cx).query.time, Some(TimeFilter::Estimated)));
     assert_eq!(titles(cx), ["b3mk"]);
-    ui(cx, window, |window, cx| window.click("f-time", cx));
+    click(cx, window, "f-time");
     pick(cx, window, "予想工数なし");
     assert_eq!(titles(cx), ["q8tz"]);
-    ui(cx, window, |window, cx| window.click("f-time-clear", cx));
+    click(cx, window, "f-time-clear");
     assert_eq!(titles(cx).len(), 2);
 
-    ui(cx, window, |window, cx| window.click("f-sort", cx));
+    click(cx, window, "f-sort");
     pick(cx, window, "タイトル順");
     cx.update(|cx| assert_eq!(view.read(cx).query.sort, Sort::Title));
     assert_eq!(titles(cx), ["b3mk", "q8tz"]);
@@ -16795,33 +15449,29 @@ fn the_bulk_bar_changes_moves_deletes_and_clears_the_selection(cx: &mut TestAppC
             db.store.add_task_in(None, "w9fd").unwrap();
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     let selected = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).selected.len());
 
-    ui(cx, window, |window, cx| window.click("select-all", cx));
+    click(cx, window, "select-all");
     assert_eq!(selected(cx), 2);
-    ui(cx, window, |window, cx| {
-        window.click(("bulk-prio", 1usize), cx)
-    });
+    click(cx, window, ("bulk-prio", 1usize));
     assert!(all_tasks(cx).iter().all(|t| t.priority == 1));
-    ui(cx, window, |window, cx| {
-        window.click(("bulk-status", 1usize), cx)
-    });
+    click(cx, window, ("bulk-status", 1usize));
     assert!(all_tasks(cx).iter().all(|t| t.status == Status::InProcess));
 
-    ui(cx, window, |window, cx| window.click("bulk-clear", cx));
+    click(cx, window, "bulk-clear");
     assert_eq!(selected(cx), 0);
-    ui(cx, window, |window, cx| window.click("select-all", cx));
-    ui(cx, window, |window, cx| window.click("select-all", cx));
+    click(cx, window, "select-all");
+    click(cx, window, "select-all");
     assert_eq!(selected(cx), 0);
 
-    ui(cx, window, |window, cx| window.click("select-all", cx));
-    ui(cx, window, |window, cx| window.click("bulk-move", cx));
+    click(cx, window, "select-all");
+    click(cx, window, "bulk-move");
     cx.update(|cx| {
         assert!(matches!(&view.read(cx).modal, Modal::MoveTasks(ids) if ids.len() == 2))
     });
     cx.update(|cx| view.update(cx, |v, cx| v.dismiss(cx)));
-    ui(cx, window, |window, cx| window.click("bulk-delete", cx));
+    click(cx, window, "bulk-delete");
     cx.update(|cx| {
         assert!(matches!(&view.read(cx).modal, Modal::DeleteTasks(ids) if ids.len() == 2))
     });
@@ -16832,18 +15482,14 @@ fn task_and_folder_rows_have_their_own_menus(cx: &mut TestAppContext) {
     use malakt_core::view::ListRow;
     start(cx);
     let (window, view) = open(cx, win(1600., 1000.));
-    let (ws, sub, task) = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let ws = s.create_workspace(None, "f6ta2kzr")?;
-                let sub = s.create_workspace(Some(&ws.id), "c1xn7wqe")?;
-                let task = s.add_task_in(Some(&ws.id), "ぷうわりと浮")?;
-                s.add_task_in(Some(&sub.id), "ワフワした感じ")?;
-                Ok((ws.id, sub.id, task))
-            })
-            .unwrap()
-        })
-    });
+    let (ws, sub, task) = write_in(cx, &view, |s| {
+        let ws = s.create_workspace(None, "f6ta2kzr")?;
+        let sub = s.create_workspace(Some(&ws.id), "c1xn7wqe")?;
+        let task = s.add_task_in(Some(&ws.id), "ぷうわりと浮")?;
+        s.add_task_in(Some(&sub.id), "ワフワした感じ")?;
+        Ok((ws.id, sub.id, task))
+    })
+    .unwrap();
     let to = ws.clone();
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(to), cx)));
     ui(cx, window, |_, _| {});
@@ -16914,17 +15560,15 @@ fn workspace_dates_are_picked_from_the_calendar(cx: &mut TestAppContext) {
     };
     let tomorrow = add_days(&today(), 1);
 
-    ui(cx, window, |window, cx| window.click("ws-settings", cx));
-    ui(cx, window, |window, cx| window.click("ws-date", cx));
+    click(cx, window, "ws-settings");
+    click(cx, window, "ws-date");
     cx.update(|cx| assert!(view.read(cx).date_pick.is_some()));
-    ui(cx, window, |window, cx| {
-        window.click(("date-chip", 1usize), cx)
-    });
+    click(cx, window, ("date-chip", 1usize));
     assert_eq!(value(cx, |v| &v.inputs.ws_date), tomorrow);
 
-    ui(cx, window, |window, cx| window.click("ws-date", cx));
+    click(cx, window, "ws-date");
     if cx.update(|cx| view.read(cx).date_pick.is_none()) {
-        ui(cx, window, |window, cx| window.click("ws-date", cx));
+        click(cx, window, "ws-date");
     }
     ui(cx, window, |window, cx| {
         window.click("pick-date-input", cx);
@@ -16935,18 +15579,14 @@ fn workspace_dates_are_picked_from_the_calendar(cx: &mut TestAppContext) {
     });
     assert_eq!(value(cx, |v| &v.inputs.ws_date), "2027-04-09");
 
-    ui(cx, window, |window, cx| window.click("def-due-fixed", cx));
-    ui(cx, window, |window, cx| window.click("def-date", cx));
+    click(cx, window, "def-due-fixed");
+    click(cx, window, "def-date");
     cx.update(|cx| assert!(view.read(cx).date_pick.is_some()));
-    ui(cx, window, |window, cx| {
-        window.click(("date-chip", 1usize), cx)
-    });
+    click(cx, window, ("date-chip", 1usize));
     assert_eq!(value(cx, |v| &v.inputs.def_date), tomorrow);
     assert_eq!(value(cx, |v| &v.inputs.def_time), "");
 
-    ui(cx, window, |window, cx| {
-        window.click("ws-settings-save", cx)
-    });
+    click(cx, window, "ws-settings-save");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     assert_eq!(
         store(cx, |s| s.workspace(&ws.id).unwrap().date),
@@ -16969,16 +15609,14 @@ fn the_due_cell_in_the_table_opens_the_calendar(cx: &mut TestAppContext) {
             db.store.add_task_in(None, "せられてぷう").unwrap()
         });
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("due", 0usize), cx));
+    click(cx, window, "nav-all");
+    click(cx, window, ("due", 0usize));
     cx.update(|cx| {
         let v = view.read(cx);
         assert!(v.panel.is_none());
         assert!(v.date_pick.is_some());
     });
-    ui(cx, window, |window, cx| {
-        window.click(("date-chip", 1usize), cx)
-    });
+    click(cx, window, ("date-chip", 1usize));
     assert_eq!(all_tasks(cx)[0].due, Some(add_days(&today(), 1)));
 }
 
@@ -16991,24 +15629,21 @@ fn the_repeat_ai_note_is_edited_in_place_and_removed(cx: &mut TestAppContext) {
         })
     });
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
     let repeat = |cx: &mut TestAppContext| store(cx, |s| s.repeat(&task.id).unwrap());
 
-    ui(cx, window, |window, cx| window.click("task-repeat", cx));
+    click(cx, window, "task-repeat");
     pick(cx, window, "毎日");
     let rule = repeat(cx).unwrap().rule;
     assert_eq!(rule.label(), "毎日");
     assert_eq!(rule.from, malakt_core::view::today());
 
-    ui(cx, window, |window, cx| window.click("repeat-ai-add", cx));
-    ui(cx, window, |window, cx| {
-        window.input("はここ", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "repeat-ai-add");
+    input_and_press(cx, window, "はここ", "enter");
     assert_eq!(repeat(cx).unwrap().ai, "はここ");
 
-    ui(cx, window, |window, cx| window.click("repeat-ai-text", cx));
+    click(cx, window, "repeat-ai-text");
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).editing,
@@ -17019,14 +15654,12 @@ fn the_repeat_ai_note_is_edited_in_place_and_removed(cx: &mut TestAppContext) {
         window.press("end", cx);
         window.input("で始めて", cx);
     });
-    ui(cx, window, |window, cx| window.click("task-repeat", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    click(cx, window, "task-repeat");
+    press(cx, window, "escape");
     assert_eq!(repeat(cx).unwrap().ai, "はここで始めて");
     cx.update(|cx| assert_eq!(view.read(cx).editing, None));
 
-    ui(cx, window, |window, cx| {
-        window.click("repeat-ai-remove", cx)
-    });
+    click(cx, window, "repeat-ai-remove");
     assert_eq!(repeat(cx).unwrap().ai, "");
     ui(cx, window, |window, _| {
         assert!(window.find("repeat-ai-add").visible());
@@ -17090,12 +15723,7 @@ fn the_column_menu_sorts_hides_and_shows_columns(cx: &mut TestAppContext) {
     use malakt_mahoz::state::Column;
     start(cx);
     let (window, view) = open(cx, win(1600., 800.));
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("なかったただ", cx);
-        window.press("enter", cx);
-    });
+    quick_add(cx, window, "なかったただ");
     let right_click = |cx: &mut TestAppContext, id: gpui_kit::ElementId| {
         let mut at = None;
         ui(cx, window, |window, _| {
@@ -17157,19 +15785,15 @@ fn the_column_menu_sorts_hides_and_shows_columns(cx: &mut TestAppContext) {
 fn workspace_defaults_link_other_workspaces(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
-    let (here, other) = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let here = s.create_workspace(None, "q7xk2mvp")?.id;
-                let other = s.create_workspace(None, "w3nd8tra")?.id;
-                Ok((here, other))
-            })
-            .unwrap()
-        })
-    });
+    let (here, other) = write_in(cx, &view, |s| {
+        let here = s.create_workspace(None, "q7xk2mvp")?.id;
+        let other = s.create_workspace(None, "w3nd8tra")?.id;
+        Ok((here, other))
+    })
+    .unwrap();
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(here.clone()), cx)));
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("ws-settings", cx));
+    click(cx, window, "ws-settings");
     let at = cx.update(|cx| {
         view.read(cx)
             .workspaces
@@ -17180,14 +15804,12 @@ fn workspace_defaults_link_other_workspaces(cx: &mut TestAppContext) {
     let linked = |cx: &mut TestAppContext| {
         cx.update(|cx| view.read(cx).defaults_draft.link_workspace_ids.clone())
     };
-    ui(cx, window, |window, cx| window.click(("def-link", at), cx));
+    click(cx, window, ("def-link", at));
     assert_eq!(linked(cx), std::slice::from_ref(&other));
-    ui(cx, window, |window, cx| window.click(("def-link", at), cx));
+    click(cx, window, ("def-link", at));
     assert!(linked(cx).is_empty());
-    ui(cx, window, |window, cx| window.click(("def-link", at), cx));
-    ui(cx, window, |window, cx| {
-        window.click("ws-settings-save", cx)
-    });
+    click(cx, window, ("def-link", at));
+    click(cx, window, "ws-settings-save");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     let saved = store(cx, |s| s.task_defaults(&here).unwrap());
     assert_eq!(saved.link_workspace_ids, [other]);
@@ -17214,48 +15836,40 @@ fn every_notice_is_marked_read_at_once(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(view.read(cx).unread_notices, 2));
-    ui(cx, window, |window, cx| window.click("open-notices", cx));
-    ui(cx, window, |window, cx| {
-        window.click("notices-read-all", cx)
-    });
+    click(cx, window, "open-notices");
+    click(cx, window, "notices-read-all");
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.unread_notices, 0);
         assert_eq!(view.modal, Modal::Notices);
         assert_eq!(view.notices.len(), 2);
     });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("notices-read-all").is_none())
-    });
+    assert!(!found(cx, window, "notices-read-all"));
 }
 
 #[gpui_kit::test]
 fn a_ticket_is_copied_and_every_ticket_revoked(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
-    let id = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let me = s.create_person("自分", true)?;
-                let draft = malakt_core::TaskDraft {
-                    title: "うだこの書生".into(),
-                    assignee_ids: vec![me.id],
-                    ..Default::default()
-                };
-                Ok(s.create_task(None, &draft)?.id)
-            })
-            .unwrap()
-        })
-    });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
-    ui(cx, window, |window, cx| window.click("ticket-open", cx));
+    let id = write_in(cx, &view, |s| {
+        let me = s.create_person("自分", true)?;
+        let draft = malakt_core::TaskDraft {
+            title: "うだこの書生".into(),
+            assignee_ids: vec![me.id],
+            ..Default::default()
+        };
+        Ok(s.create_task(None, &draft)?.id)
+    })
+    .unwrap();
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
+    click(cx, window, "ticket-open");
     ui(cx, window, |window, cx| {
         assert!(window.try_find("ticket-revoke").is_none());
         window.click("ticket-issue", cx)
     });
     let secret = cx.update(|cx| view.read(cx).issued_ticket.clone().unwrap().secret);
-    ui(cx, window, |window, cx| window.click("ticket-copy", cx));
+    click(cx, window, "ticket-copy");
     let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(copied.as_deref(), Some(secret.as_str()));
     cx.update(|cx| {
@@ -17265,9 +15879,9 @@ fn a_ticket_is_copied_and_every_ticket_revoked(cx: &mut TestAppContext) {
         )
     });
 
-    ui(cx, window, |window, cx| window.click("ticket-issue", cx));
+    click(cx, window, "ticket-issue");
     cx.update(|cx| assert_eq!(view.read(cx).active_tickets(&id, cx), 2));
-    ui(cx, window, |window, cx| window.click("ticket-revoke", cx));
+    click(cx, window, "ticket-revoke");
     cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.active_tickets(&id, cx), 0);
@@ -17277,9 +15891,7 @@ fn a_ticket_is_copied_and_every_ticket_revoked(cx: &mut TestAppContext) {
             Some("2 枚の完了チケットを取り消しました。")
         );
     });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("ticket-revoke").is_none())
-    });
+    assert!(!found(cx, window, "ticket-revoke"));
 }
 
 #[gpui_kit::test]
@@ -17297,9 +15909,7 @@ fn the_sidebar_width_is_set_and_reset_by_a_double_click(cx: &mut TestAppContext)
         store(cx, |s| s.setting("sidebar.width").unwrap()).as_deref(),
         Some("301")
     );
-    ui(cx, window, |window, cx| {
-        window.double_click("sidebar-resize", cx)
-    });
+    double_click(cx, window, "sidebar-resize");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.sidebar_width, SIDEBAR_WIDTH);
@@ -17335,7 +15945,7 @@ fn a_workspace_icon_image_is_chosen_from_a_file_dialog(cx: &mut TestAppContext) 
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="#2f7d4f"/></svg>"##,
     )
     .unwrap();
-    ui(cx, window, |window, cx| window.click("icon-add-image", cx));
+    click(cx, window, "icon-add-image");
     assert!(cx.did_prompt_for_paths());
     cx.simulate_path_prompt_response(|_| Some(vec![svg.clone()]));
     cx.run_until_parked();
@@ -17343,7 +15953,7 @@ fn a_workspace_icon_image_is_chosen_from_a_file_dialog(cx: &mut TestAppContext) 
     assert!(malakt_core::icon::is_custom(&icon), "{icon}");
     cx.update(|cx| assert_eq!(view.read(cx).error, None));
 
-    ui(cx, window, |window, cx| window.click("icon-add-image", cx));
+    click(cx, window, "icon-add-image");
     assert!(cx.did_prompt_for_paths());
     cx.simulate_path_prompt_response(|_| None);
     cx.run_until_parked();
@@ -17354,21 +15964,17 @@ fn a_workspace_icon_image_is_chosen_from_a_file_dialog(cx: &mut TestAppContext) 
 fn a_selected_part_of_the_description_becomes_a_review_comment(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
-    let id = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let draft = malakt_core::TaskDraft {
-                    title: "かぬ何でも".into(),
-                    description: "というのは時々我々を捕えて煮".into(),
-                    ..Default::default()
-                };
-                Ok(s.create_task(None, &draft)?.id)
-            })
-            .unwrap()
-        })
-    });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    let id = write_in(cx, &view, |s| {
+        let draft = malakt_core::TaskDraft {
+            title: "かぬ何でも".into(),
+            description: "というのは時々我々を捕えて煮".into(),
+            ..Default::default()
+        };
+        Ok(s.create_task(None, &draft)?.id)
+    })
+    .unwrap();
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
     let quote = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             view.update(cx, |v, cx| {
@@ -17393,9 +15999,7 @@ fn a_selected_part_of_the_description_becomes_a_review_comment(cx: &mut TestAppC
         assert!(v.pending_anchor.is_none());
         assert_eq!(v.comment_mode, malakt_mahoz::state::CommentMode::New);
     });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("comment-cancel").is_none())
-    });
+    assert!(!found(cx, window, "comment-cancel"));
 
     quote(cx);
     cx.update_window(window, |_, window, cx| {
@@ -17406,7 +16010,7 @@ fn a_selected_part_of_the_description_becomes_a_review_comment(cx: &mut TestAppC
         })
     })
     .unwrap();
-    ui(cx, window, |window, cx| window.click("comment-submit", cx));
+    click(cx, window, "comment-submit");
     let comments = store(cx, |s| s.comments(&id).unwrap());
     assert_eq!(comments.len(), 1);
     assert!(comments[0].review);
@@ -17423,13 +16027,9 @@ fn a_subtask_is_added_by_enter_in_the_detail(cx: &mut TestAppContext) {
                 .unwrap()
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
-    ui(cx, window, |window, cx| {
-        window.click("subtask-input", cx);
-        window.input("恐ろしいとも思", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
+    click_input_press(cx, window, "subtask-input", "恐ろしいとも思", "enter");
     let subtasks = store(cx, |s| s.subtasks(&parent).unwrap());
     assert_eq!(subtasks.len(), 1);
     assert_eq!(subtasks[0].title, "恐ろしいとも思");
@@ -17447,10 +16047,8 @@ fn the_bot_menu_opens_the_bot_settings(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
     let first = store(cx, |s| s.ai_bots().unwrap()).remove(0);
-    ui(cx, window, |window, cx| window.click(("bot", 0usize), cx));
-    ui(cx, window, |window, cx| {
-        window.click(("bot-more", 0usize), cx)
-    });
+    click(cx, window, ("bot", 0usize));
+    click(cx, window, ("bot-more", 0usize));
     pick(cx, window, "設定");
     cx.update(|cx| {
         let v = view.read(cx);
@@ -17473,7 +16071,7 @@ fn update_now_installs_the_staged_version(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let (_, installed) = updater(cx, Ok(Some(staged_update(root.path()))), Ok(()));
     assert!(has(cx, window, "update-now"));
-    ui(cx, window, |window, cx| window.click("update-now", cx));
+    click(cx, window, "update-now");
     assert_eq!(*installed.lock().unwrap(), ["0.2.0"]);
     cx.update(|cx| assert!(view.read(cx).error.is_none()));
 }
@@ -17535,7 +16133,7 @@ fn the_window_menu_opens_settings_and_switches_fullscreen_and_on_top(cx: &mut Te
     pick(cx, window, "設定");
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
-    ui(cx, window, |window, cx| window.click("dialog-close", cx));
+    click(cx, window, "dialog-close");
     let_dialogs_settle(cx, window);
 
     assert_eq!(state(cx), (false, false));
@@ -17710,23 +16308,21 @@ fn the_rail_opens_notices_artifacts_bots_and_adds(cx: &mut TestAppContext) {
         })
     });
     let hide = |cx: &mut TestAppContext| {
-        ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
+        click(cx, window, "toggle-sidebar");
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(400));
         cx.update(|cx| assert!(view.read(cx).sidebar_hidden));
     };
     hide(cx);
 
-    ui(cx, window, |window, cx| window.click("rail-notices", cx));
+    click(cx, window, "rail-notices");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Notices));
-    ui(cx, window, |window, cx| window.click("dialog-close", cx));
-    ui(cx, window, |window, cx| window.click("rail-artifacts", cx));
+    click(cx, window, "dialog-close");
+    click(cx, window, "rail-artifacts");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Artifacts));
-    ui(cx, window, |window, cx| window.click("dialog-close", cx));
+    click(cx, window, "dialog-close");
 
-    ui(cx, window, |window, cx| {
-        window.click(("rail-bot", 0usize), cx)
-    });
+    click(cx, window, ("rail-bot", 0usize));
     cx.update(|cx| {
         assert!(view.read(cx).ai_open);
         assert_eq!(view.read(cx).shown_bot(cx), Some(first.id.clone()));
@@ -17742,18 +16338,16 @@ fn the_rail_opens_notices_artifacts_bots_and_adds(cx: &mut TestAppContext) {
             Some(first.id.as_str())
         );
     });
-    ui(cx, window, |window, cx| window.click("dialog-close", cx));
+    click(cx, window, "dialog-close");
 
-    ui(cx, window, |window, cx| window.click("rail-add-bot", cx));
+    click(cx, window, "rail-add-bot");
     assert_eq!(store(cx, |s| s.ai_bots().unwrap()).len(), 2);
 
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     if !cx.update(|cx| view.read(cx).sidebar_hidden) {
         hide(cx);
     }
-    ui(cx, window, |window, cx| {
-        window.click("rail-add-workspace", cx)
-    });
+    click(cx, window, "rail-add-workspace");
     let added = store(cx, |s| s.workspaces().unwrap());
     assert_eq!(added.len(), 2);
     cx.update(|cx| {
@@ -17768,20 +16362,20 @@ fn the_rail_opens_notices_artifacts_bots_and_adds(cx: &mut TestAppContext) {
 fn a_bot_name_is_saved_by_clicking_elsewhere_and_the_row_has_a_menu(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("add-bot", cx));
+    click(cx, window, "add-bot");
     let added = store(cx, |s| s.ai_bots().unwrap()).remove(1);
     cx.update(|cx| assert_eq!(view.read(cx).bot_naming.as_deref(), Some(added.id.as_str())));
-    ui(cx, window, |window, cx| window.input("天皇", cx));
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    input(cx, window, "天皇");
+    click(cx, window, "nav-all");
     cx.update(|cx| assert_eq!(view.read(cx).bot_naming, None));
     assert_eq!(store(cx, |s| s.ai_bot(&added.id).unwrap()).name, "天皇");
 
     right_click_on(cx, window, ("bot", 1usize));
     pick(cx, window, "名前を変更");
     cx.update(|cx| assert_eq!(view.read(cx).bot_naming.as_deref(), Some(added.id.as_str())));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
 
-    ui(cx, window, |window, cx| window.click("nav-notices", cx));
+    click(cx, window, "nav-notices");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Notices));
 }
 
@@ -17789,25 +16383,21 @@ fn a_bot_name_is_saved_by_clicking_elsewhere_and_the_row_has_a_menu(cx: &mut Tes
 fn the_detail_changes_progress_parent_place_and_comments(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
-    let (parent, child, home) = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let home = s.create_workspace(None, "q7xk2mvp")?.id;
-                let other = s.create_workspace(None, "w3nd8tra")?.id;
-                let parent = s.add_task_in(Some(&home), "のを見たし")?.id;
-                let draft = malakt_core::TaskDraft {
-                    title: "わりと浮いた時".into(),
-                    parent_id: Some(parent.clone()),
-                    ..Default::default()
-                };
-                let child = s.create_task(Some(&home), &draft)?.id;
-                s.link_task(&child, &other)?;
-                s.add_comment(&child, None, "ここで始め")?;
-                Ok((parent, child, home))
-            })
-            .unwrap()
-        })
-    });
+    let (parent, child, home) = write_in(cx, &view, |s| {
+        let home = s.create_workspace(None, "q7xk2mvp")?.id;
+        let other = s.create_workspace(None, "w3nd8tra")?.id;
+        let parent = s.add_task_in(Some(&home), "のを見たし")?.id;
+        let draft = malakt_core::TaskDraft {
+            title: "わりと浮いた時".into(),
+            parent_id: Some(parent.clone()),
+            ..Default::default()
+        };
+        let child = s.create_task(Some(&home), &draft)?.id;
+        s.link_task(&child, &other)?;
+        s.add_comment(&child, None, "ここで始め")?;
+        Ok((parent, child, home))
+    })
+    .unwrap();
     let task = |cx: &mut TestAppContext| store(cx, |s| s.task(&child).unwrap());
     let open_panel = |cx: &mut TestAppContext, id: &str| {
         let (id, view) = (id.to_owned(), view.clone());
@@ -17817,44 +16407,34 @@ fn the_detail_changes_progress_parent_place_and_comments(cx: &mut TestAppContext
     };
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(home.clone()), cx)));
     open_panel(cx, &parent);
-    ui(cx, window, |window, cx| {
-        window.click(("subtask", 0usize), cx)
-    });
+    click(cx, window, ("subtask", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(child.as_str())));
 
-    ui(cx, window, |window, cx| {
-        window.click(("p-percent", 2usize), cx)
-    });
+    click(cx, window, ("p-percent", 2usize));
     assert_eq!(task(cx).percent, 50);
 
     let comments = |cx: &mut TestAppContext| store(cx, |s| s.comments(&child).unwrap());
-    ui(cx, window, |window, cx| window.click(("pin", 0usize), cx));
+    click(cx, window, ("pin", 0usize));
     assert!(comments(cx)[0].pinned);
-    ui(cx, window, |window, cx| window.click(("pin", 0usize), cx));
+    click(cx, window, ("pin", 0usize));
     assert!(!comments(cx)[0].pinned);
-    ui(cx, window, |window, cx| {
-        window.click(("del-comment", 0usize), cx)
-    });
+    click(cx, window, ("del-comment", 0usize));
     assert!(comments(cx).is_empty());
 
-    ui(cx, window, |window, cx| {
-        window.click(("unlink", 0usize), cx)
-    });
+    click(cx, window, ("unlink", 0usize));
     assert!(task(cx).linked_workspace_ids.is_empty());
-    ui(cx, window, |window, cx| window.click("parent-clear", cx));
+    click(cx, window, "parent-clear");
     assert_eq!(task(cx).parent_id, None);
 
-    ui(cx, window, |window, cx| window.click("move-task", cx));
+    click(cx, window, "move-task");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::MoveTasks(vec![child.clone()])));
-    ui(cx, window, |window, cx| window.click("move-unfiled", cx));
+    click(cx, window, "move-unfiled");
     assert_eq!(task(cx).workspace_id, None);
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 
     open_panel(cx, &child);
-    ui(cx, window, |window, cx| window.click("move-task", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("move-to", 0usize), cx)
-    });
+    click(cx, window, "move-task");
+    click(cx, window, ("move-to", 0usize));
     assert_eq!(task(cx).workspace_id.as_deref(), Some(home.as_str()));
 }
 
@@ -17869,7 +16449,7 @@ fn the_status_dialog_switches_the_next_status(cx: &mut TestAppContext) {
                 .unwrap()
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     let (to, at_view) = (id.clone(), view.clone());
     ui(cx, window, move |window, cx| {
         at_view.update(cx, |v, cx| v.ask_status(&to, window, cx))
@@ -17884,14 +16464,14 @@ fn the_status_dialog_switches_the_next_status(cx: &mut TestAppContext) {
         .iter()
         .position(|s| *s == Status::InProcess)
         .unwrap();
-    ui(cx, window, |window, cx| window.click(("st-opt", at), cx));
+    click(cx, window, ("st-opt", at));
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).modal,
             Modal::Status(id.clone(), Status::InProcess)
         )
     });
-    ui(cx, window, |window, cx| window.click("status-submit", cx));
+    click(cx, window, "status-submit");
     assert_eq!(
         store(cx, |s| s.task(&id).unwrap()).status,
         Status::InProcess
@@ -17903,17 +16483,13 @@ fn clearing_filters_brings_every_task_back(cx: &mut TestAppContext) {
     use malakt_core::view::Priority;
     start(cx);
     let (window, view) = open(cx, wide());
-    cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                s.add_task_in(None, "見たしかも")?;
-                s.add_task_in(None, "うのは時々我")?;
-                Ok(())
-            })
-            .unwrap()
-        })
-    });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    write_in(cx, &view, |s| {
+        s.add_task_in(None, "見たしかも")?;
+        s.add_task_in(None, "うのは時々我")?;
+        Ok(())
+    })
+    .unwrap();
+    click(cx, window, "nav-all");
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| {
             v.query.priority = Some(Priority::High);
@@ -17927,7 +16503,7 @@ fn clearing_filters_brings_every_task_back(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
     cx.update(|cx| assert!(view.read(cx).visible.is_empty()));
-    ui(cx, window, |window, cx| window.click("clear-filters", cx));
+    click(cx, window, "clear-filters");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.query.priority, None);
@@ -17963,7 +16539,7 @@ fn the_home_lists_due_tasks_mine_only_and_opens_workspaces(cx: &mut TestAppConte
         })
     });
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("nav-home", cx));
+    click(cx, window, "nav-home");
     let due = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             view.read(cx)
@@ -17974,15 +16550,13 @@ fn the_home_lists_due_tasks_mine_only_and_opens_workspaces(cx: &mut TestAppConte
         })
     };
     assert_eq!(due(cx).len(), 2);
-    ui(cx, window, |window, cx| window.click("due-mine", cx));
+    click(cx, window, "due-mine");
     cx.update(|cx| assert!(view.read(cx).due_mine));
     assert_eq!(due(cx), ["人間中で一番"]);
-    ui(cx, window, |window, cx| window.click("due-mine", cx));
+    click(cx, window, "due-mine");
     assert_eq!(due(cx).len(), 2);
 
-    ui(cx, window, |window, cx| {
-        window.click(("home-ws", 0usize), cx)
-    });
+    click(cx, window, ("home-ws", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(ws.clone())));
 }
 
@@ -17990,15 +16564,10 @@ fn the_home_lists_due_tasks_mine_only_and_opens_workspaces(cx: &mut TestAppConte
 fn the_title_and_url_are_saved_by_clicking_elsewhere(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        window.click("nav-all", cx);
-        window.click("quick-add", cx);
-        window.input("だけは記憶して", cx);
-        window.press("enter", cx);
-    });
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    quick_add(cx, window, "だけは記憶して");
+    click(cx, window, ("title", 0usize));
 
-    ui(cx, window, |window, cx| window.click("detail-title", cx));
+    click(cx, window, "detail-title");
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).editing,
@@ -18009,15 +16578,13 @@ fn the_title_and_url_are_saved_by_clicking_elsewhere(cx: &mut TestAppContext) {
         window.press("end", cx);
         window.input("いる吾", cx);
     });
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, window, ("title", 0usize));
     assert_eq!(all_tasks(cx)[0].title, "だけは記憶している吾");
     cx.update(|cx| assert_eq!(view.read(cx).editing, None));
 
-    ui(cx, window, |window, cx| window.click("url-add", cx));
-    ui(cx, window, |window, cx| {
-        window.input("https://ij8nrifm.example/map", cx)
-    });
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, window, "url-add");
+    input(cx, window, "https://ij8nrifm.example/map");
+    click(cx, window, ("title", 0usize));
     assert_eq!(all_tasks(cx)[0].urls, ["https://ij8nrifm.example/map"]);
     cx.update(|cx| assert_eq!(view.read(cx).editing, None));
 }
@@ -18026,17 +16593,15 @@ fn the_title_and_url_are_saved_by_clicking_elsewhere(cx: &mut TestAppContext) {
 fn pane_header_buttons_and_menu_split_zoom_tab_and_close(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(3600., 1000.));
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click("pane-split", cx));
+    click(cx, window, "nav-all");
+    click(cx, window, "pane-split");
     let panes = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).layout.panes());
     let zoomed = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).layout.zoomed());
     assert_eq!(panes(cx).len(), 2);
     cx.update(|cx| view.update(cx, |v, _| v.pane_pick = None));
     let child = panes(cx)[1];
     let in_pane = |cx: &mut TestAppContext, pane: u32, id: &'static str| {
-        ui(cx, window, |window, cx| {
-            window.click((id, pane as usize), cx)
-        });
+        click(cx, window, (id, pane as usize));
         cx.update(|cx| view.update(cx, |v, _| v.pane_pick = None));
     };
 
@@ -18055,9 +16620,9 @@ fn pane_header_buttons_and_menu_split_zoom_tab_and_close(cx: &mut TestAppContext
     let menu = |cx: &mut TestAppContext, pane: u32, row: usize| {
         right_click_on(cx, window, ("pane-bar", pane as usize));
         for _ in 0..=row {
-            ui(cx, window, |window, cx| window.press("down", cx));
+            press(cx, window, "down");
         }
-        ui(cx, window, |window, cx| window.press("enter", cx));
+        press(cx, window, "enter");
         cx.update(|cx| view.update(cx, |v, _| v.pane_pick = None));
     };
     menu(cx, right, 5);
@@ -18080,15 +16645,13 @@ fn the_pane_bot_menu_puts_a_bot_in_the_pane(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(3600., 1000.));
     let first = store(cx, |s| s.ai_bots().unwrap()).remove(0);
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click("pane-split", cx));
+    click(cx, window, "nav-all");
+    click(cx, window, "pane-split");
     cx.update(|cx| view.update(cx, |v, _| v.pane_pick = None));
     let child = cx.update(|cx| view.read(cx).layout.panes()[1]);
-    ui(cx, window, |window, cx| {
-        window.click(("pane-bot", child as usize), cx)
-    });
+    click(cx, window, ("pane-bot", child as usize));
     for key in ["down", "enter"] {
-        ui(cx, window, |window, cx| window.press(key, cx));
+        press(cx, window, key);
     }
     let bot = cx.update(|cx| {
         let pane = view.read(cx).children[&child]
@@ -18106,8 +16669,8 @@ fn the_pane_bot_menu_puts_a_bot_in_the_pane(cx: &mut TestAppContext) {
 fn dragging_the_pane_border_resizes_the_panes(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1600., 1000.));
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click("pane-split", cx));
+    click(cx, window, "nav-all");
+    click(cx, window, "pane-split");
     cx.update(|cx| view.update(cx, |v, _| v.pane_pick = None));
     let child = cx.update(|cx| view.read(cx).layout.panes()[1]);
     let width = |cx: &mut TestAppContext| {
@@ -18134,18 +16697,14 @@ fn dragging_the_pane_border_resizes_the_panes(cx: &mut TestAppContext) {
 fn table_cells_change_priority_and_assignees_and_rows_are_selected(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(1600., 800.));
-    let (id, person) = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let person = s.create_person("zcqb7stw", false)?.id;
-                let id = s.add_task_in(None, "吾輩は猫である")?.id;
-                s.add_task_in(None, "名前はまだ無い")?;
-                Ok((id, person))
-            })
-            .unwrap()
-        })
-    });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    let (id, person) = write_in(cx, &view, |s| {
+        let person = s.create_person("zcqb7stw", false)?.id;
+        let id = s.add_task_in(None, "吾輩は猫である")?.id;
+        s.add_task_in(None, "名前はまだ無い")?;
+        Ok((id, person))
+    })
+    .unwrap();
+    click(cx, window, "nav-all");
     let row = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             let v = view.read(cx);
@@ -18156,14 +16715,14 @@ fn table_cells_change_priority_and_assignees_and_rows_are_selected(cx: &mut Test
     let before = task(cx).priority;
 
     let r = row(cx);
-    ui(cx, window, |window, cx| window.click(("prio", r), cx));
+    click(cx, window, ("prio", r));
     for key in ["down", "enter"] {
-        ui(cx, window, |window, cx| window.press(key, cx));
+        press(cx, window, key);
     }
     assert_ne!(task(cx).priority, before);
 
     let r = row(cx);
-    ui(cx, window, |window, cx| window.click(("assignee", r), cx));
+    click(cx, window, ("assignee", r));
     pick(cx, window, "zcqb7stw");
     assert_eq!(task(cx).assignee_ids, [person]);
     cx.update(|cx| {
@@ -18171,22 +16730,22 @@ fn table_cells_change_priority_and_assignees_and_rows_are_selected(cx: &mut Test
         assert_eq!(v.counts.others, 1);
         assert!(v.visible.iter().all(|&i| v.tasks[i].id != id));
     });
-    ui(cx, window, |window, cx| window.click("tab-others", cx));
+    click(cx, window, "tab-others");
     let r = row(cx);
-    ui(cx, window, |window, cx| window.click(("assignee", r), cx));
+    click(cx, window, ("assignee", r));
     pick(cx, window, "zcqb7stw");
     assert!(task(cx).assignee_ids.is_empty());
-    ui(cx, window, |window, cx| window.click("tab-open", cx));
+    click(cx, window, "tab-open");
 
     let r = row(cx);
-    ui(cx, window, |window, cx| window.click(("select", r), cx));
+    click(cx, window, ("select", r));
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.selected.len(), 1);
         assert!(v.selected.contains(&id));
     });
     let r = row(cx);
-    ui(cx, window, |window, cx| window.click(("select", r), cx));
+    click(cx, window, ("select", r));
     cx.update(|cx| assert!(view.read(cx).selected.is_empty()));
 }
 
@@ -18201,7 +16760,7 @@ fn columns_the_panel_and_the_sidebar_are_resized_by_dragging(cx: &mut TestAppCon
                 .unwrap()
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     let drag = |cx: &mut TestAppContext, id: gpui_kit::ElementId, dx: f32| {
         ui(cx, window, |window, cx| {
             let at = window.find(id).bounds().center();
@@ -18259,9 +16818,7 @@ fn a_person_is_deleted_from_the_people_list(cx: &mut TestAppContext) {
             .position(|p| p.name == "zcqb7stw")
             .unwrap()
     });
-    ui(cx, window, |window, cx| {
-        window.click(("del-person", row), cx)
-    });
+    click(cx, window, ("del-person", row));
     let left: Vec<String> = store(cx, |s| s.people().unwrap())
         .into_iter()
         .map(|p| p.name)
@@ -18273,22 +16830,20 @@ fn a_person_is_deleted_from_the_people_list(cx: &mut TestAppContext) {
 fn clearing_browser_data_can_be_cancelled(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("open-settings", cx));
+    click(cx, window, "open-settings");
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| {
             v.show_appearance_section(malakt_mahoz::state::CustomizeSection::Browser, window, cx)
         })
     });
-    ui(cx, window, |window, cx| window.click("browser-clear", cx));
+    click(cx, window, "browser-clear");
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).sub_modal,
             Some(malakt_mahoz::state::SubModal::ClearBrowser)
         )
     });
-    ui(cx, window, |window, cx| {
-        window.click("browser-clear-cancel", cx)
-    });
+    click(cx, window, "browser-clear-cancel");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.sub_modal, None);
@@ -18311,7 +16866,7 @@ fn the_data_settings_export_and_import_through_the_file_dialogs(cx: &mut TestApp
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("k8rw2qzn.zip");
 
-    ui(cx, window, |window, cx| window.click("export-all", cx));
+    click(cx, window, "export-all");
     assert!(cx.did_prompt_for_new_path());
     let chosen = path.clone();
     cx.simulate_new_path_selection(move |_| Some(chosen));
@@ -18330,7 +16885,7 @@ fn the_data_settings_export_and_import_through_the_file_dialogs(cx: &mut TestApp
     });
     assert!(all_tasks(cx).is_empty());
     open_settings_at(cx, window, &view, CustomizeSection::Data);
-    ui(cx, window, |window, cx| window.click("import-all", cx));
+    click(cx, window, "import-all");
     assert!(cx.did_prompt_for_paths());
     let chosen = path.clone();
     cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
@@ -18351,10 +16906,10 @@ fn the_window_settings_open_the_pomodoro_and_the_timer(cx: &mut TestAppContext) 
     let (window, view) = open(cx, wide());
     open_settings_at(cx, window, &view, CustomizeSection::Window);
     let before = cx.update(|cx| cx.windows().len());
-    ui(cx, window, |window, cx| window.click("open-pomodoro", cx));
+    click(cx, window, "open-pomodoro");
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), before + 1);
-    ui(cx, window, |window, cx| window.click("open-timer", cx));
+    click(cx, window, "open-timer");
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), before + 2);
 }
@@ -18371,13 +16926,9 @@ fn the_alert_hour_goes_back_to_the_standard(cx: &mut TestAppContext) {
         .iter()
         .position(|h| *h != STANDARD_HOUR)
         .unwrap();
-    ui(cx, window, |window, cx| {
-        window.click(("alert-hour", other), cx)
-    });
+    click(cx, window, ("alert-hour", other));
     assert_eq!(hour(cx), HOUR_CHOICES[other]);
-    ui(cx, window, |window, cx| {
-        window.click("alert-hour-reset", cx)
-    });
+    click(cx, window, "alert-hour-reset");
     assert_eq!(hour(cx), STANDARD_HOUR);
 }
 
@@ -18388,22 +16939,18 @@ fn an_own_theme_name_is_saved_by_clicking_elsewhere(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
     open_settings_at(cx, window, &view, CustomizeSection::Theme);
-    ui(cx, window, |window, cx| window.click("preset-save", cx));
-    ui(cx, window, |window, cx| window.input("p2xv7kqm", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, "preset-save");
+    input(cx, window, "p2xv7kqm");
+    press(cx, window, "enter");
     assert_eq!(
         cx.update(|cx| theme::own_presets(cx).unwrap()[0].name.clone()),
         "p2xv7kqm"
     );
 
-    ui(cx, window, |window, cx| {
-        window.click(("own-preset-name", 0usize), cx)
-    });
+    click(cx, window, ("own-preset-name", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).preset_naming, Some(0)));
-    ui(cx, window, |window, cx| window.input("w9tc3hbd", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("preset", 0usize), cx)
-    });
+    input(cx, window, "w9tc3hbd");
+    click(cx, window, ("preset", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).preset_naming, None));
     assert_eq!(
         cx.update(|cx| theme::own_presets(cx).unwrap()[0].name.clone()),
@@ -18415,9 +16962,9 @@ fn an_own_theme_name_is_saved_by_clicking_elsewhere(cx: &mut TestAppContext) {
 fn the_round_button_adds_a_task(cx: &mut TestAppContext) {
     start(cx);
     let (window, _view) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     assert!(all_tasks(cx).is_empty());
-    ui(cx, window, |window, cx| window.click("fab-new-task", cx));
+    click(cx, window, "fab-new-task");
     assert_eq!(all_tasks(cx).len(), 1);
 }
 
@@ -18432,22 +16979,20 @@ fn the_detail_starts_the_description_changes_priority_and_asks_to_delete(cx: &mu
                 .unwrap()
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     let (to, at) = (id.clone(), view.clone());
     ui(cx, window, move |window, cx| {
         at.update(cx, |v, cx| v.open_panel(&to, window, cx))
     });
 
-    ui(cx, window, |window, cx| {
-        window.click("detail-description", cx)
-    });
+    click(cx, window, "detail-description");
     cx.update(|cx| assert_eq!(view.read(cx).editing, Some(Editing::Description)));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
 
     let before = store(cx, |s| s.task(&id).unwrap()).priority;
-    ui(cx, window, |window, cx| window.click("p-prio", cx));
+    click(cx, window, "p-prio");
     for key in ["down", "enter"] {
-        ui(cx, window, |window, cx| window.press(key, cx));
+        press(cx, window, key);
     }
     assert_ne!(store(cx, |s| s.task(&id).unwrap()).priority, before);
 
@@ -18471,7 +17016,7 @@ fn the_detail_starts_the_description_changes_priority_and_asks_to_delete(cx: &mu
             .any(|found| found.a > 0.99 && gpui_kit::Hsla { a: 1., ..*found } == danger),
         "{fill:?}"
     );
-    ui(cx, window, |window, cx| window.click("delete-task", cx));
+    click(cx, window, "delete-task");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::DeleteTasks(vec![id.clone()])));
     let fill = fill_of(cx, window, "confirm-delete-tasks");
     assert!(filled_with(&fill, danger), "{fill:?}");
@@ -18483,7 +17028,7 @@ fn the_bot_menu_opens_the_bot_in_a_pane(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(3600., 1000.));
     let first = store(cx, |s| s.ai_bots().unwrap()).remove(0);
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     right_click_on(cx, window, ("bot", 0usize));
     pick(cx, window, "ペインで開く");
     let panes = cx.update(|cx| view.read(cx).layout.panes());
@@ -18503,25 +17048,23 @@ fn the_bot_menu_opens_the_bot_in_a_pane(cx: &mut TestAppContext) {
 fn pane_keys_split_and_close_panes_and_open_the_ai(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, win(3600., 1000.));
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     let panes = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).layout.panes().len());
     assert_eq!(panes(cx), 1);
-    ui(cx, window, |window, cx| window.press("ctrl-b", cx));
+    press(cx, window, "ctrl-b");
     cx.update(|cx| assert!(view.read(cx).pane_prefix));
-    ui(cx, window, |window, cx| window.press("v", cx));
+    press(cx, window, "v");
     cx.update(|cx| assert!(!view.read(cx).pane_prefix));
     assert_eq!(panes(cx), 2);
     cx.update(|cx| view.update(cx, |v, _| v.pane_pick = None));
-    ui(cx, window, |window, cx| {
-        window.press(key("ctrl-x", "cmd-x"), cx)
-    });
+    press(cx, window, key("ctrl-x", "cmd-x"));
     assert_eq!(panes(cx), 1);
 
     let open_ai = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).ai_open);
     let before = open_ai(cx);
-    ui(cx, window, |window, cx| window.press("secondary-j", cx));
+    press(cx, window, "secondary-j");
     assert_eq!(open_ai(cx), !before);
-    ui(cx, window, |window, cx| window.press("secondary-j", cx));
+    press(cx, window, "secondary-j");
     assert_eq!(open_ai(cx), before);
 }
 
@@ -18558,7 +17101,7 @@ fn a_home_due_row_opens_the_task_and_its_menu_changes_the_due_format(cx: &mut Te
         })
     });
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("nav-home", cx));
+    click(cx, window, "nav-home");
     let format = |cx: &mut TestAppContext| cx.update(|cx| malakt_mahoz::theme::due_format(cx));
     let other = if format(cx) == DueFormat::Date {
         ("相対で表示", DueFormat::Relative)
@@ -18569,7 +17112,7 @@ fn a_home_due_row_opens_the_task_and_its_menu_changes_the_due_format(cx: &mut Te
     pick(cx, window, other.0);
     assert_eq!(format(cx), other.1);
 
-    ui(cx, window, |window, cx| window.click(("due", 0usize), cx));
+    click(cx, window, ("due", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(id.as_str())));
 }
 
@@ -18590,7 +17133,7 @@ fn the_backdrop_image_is_chosen_from_a_file_dialog(cx: &mut TestAppContext) {
     image::RgbaImage::from_pixel(8, 8, image::Rgba([20, 80, 160, 255]))
         .save(&own)
         .unwrap();
-    ui(cx, window, |window, cx| window.click("scene-file", cx));
+    click(cx, window, "scene-file");
     assert!(cx.did_prompt_for_paths());
     let chosen = own.clone();
     cx.simulate_path_prompt_response(move |_| Some(vec![chosen]));
@@ -18604,23 +17147,19 @@ fn the_history_names_a_deleted_parent_as_deleted(cx: &mut TestAppContext) {
     use malakt_core::TaskDraft;
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
-    let (gone, kept, child) = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let gone = s.add_task_in(None, "ニャーニャー泣いていた")?;
-                let kept = s.add_task_in(None, "書生という人間")?;
-                let child = s.add_task_in(None, "掌に載せられて")?;
-                let mut d = TaskDraft::from(&s.task(&child.id)?);
-                d.parent_id = Some(gone.id.clone());
-                s.update_task(&child.id, &d)?;
-                d.parent_id = Some(kept.id.clone());
-                s.update_task(&child.id, &d)?;
-                s.delete_task(&gone.id)?;
-                Ok((gone, kept, child))
-            })
-            .unwrap()
-        })
-    });
+    let (gone, kept, child) = write_in(cx, &view, |s| {
+        let gone = s.add_task_in(None, "ニャーニャー泣いていた")?;
+        let kept = s.add_task_in(None, "書生という人間")?;
+        let child = s.add_task_in(None, "掌に載せられて")?;
+        let mut d = TaskDraft::from(&s.task(&child.id)?);
+        d.parent_id = Some(gone.id.clone());
+        s.update_task(&child.id, &d)?;
+        d.parent_id = Some(kept.id.clone());
+        s.update_task(&child.id, &d)?;
+        s.delete_task(&gone.id)?;
+        Ok((gone, kept, child))
+    })
+    .unwrap();
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| v.open_panel(&child.id, window, cx))
     })
@@ -18670,11 +17209,11 @@ fn the_estimate_picker_closes_when_clicking_outside(cx: &mut TestAppContext) {
                 .unwrap()
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
-    ui(cx, window, |window, cx| window.click("estimate-value", cx));
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
+    click(cx, window, "estimate-value");
     cx.update(|cx| assert!(view.read(cx).estimate_pick.is_some()));
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     cx.update(|cx| assert!(view.read(cx).estimate_pick.is_none()));
     assert_eq!(all_tasks(cx)[0].estimate, None);
 }
@@ -18684,18 +17223,14 @@ fn a_done_task_outside_the_list_asks_to_reopen_with_a_comment(cx: &mut TestAppCo
     use malakt_core::Status;
     start(cx);
     let (window, view) = open(cx, win(1280., 2400.));
-    let (here, id) = cx.update(|cx| {
-        view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let here = s.create_workspace(None, "k5vn2rqx")?.id;
-                let there = s.create_workspace(None, "t8hd4wme")?.id;
-                let id = s.add_task_in(Some(&there), "どこで生れたか")?.id;
-                s.set_task_status(&id, Status::Completed)?;
-                Ok((here, id))
-            })
-            .unwrap()
-        })
-    });
+    let (here, id) = write_in(cx, &view, |s| {
+        let here = s.create_workspace(None, "k5vn2rqx")?.id;
+        let there = s.create_workspace(None, "t8hd4wme")?.id;
+        let id = s.add_task_in(Some(&there), "どこで生れたか")?.id;
+        s.set_task_status(&id, Status::Completed)?;
+        Ok((here, id))
+    })
+    .unwrap();
     cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(here), cx)));
     let (to, at) = (id.clone(), view.clone());
     ui(cx, window, move |window, cx| {
@@ -18706,9 +17241,7 @@ fn a_done_task_outside_the_list_asks_to_reopen_with_a_comment(cx: &mut TestAppCo
         assert!(v.tasks.iter().all(|t| t.id != id));
         assert_eq!(v.panel.as_deref(), Some(id.as_str()));
     });
-    ui(cx, window, |window, cx| {
-        window.click("status-with-comment", cx)
-    });
+    click(cx, window, "status-with-comment");
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).modal,
@@ -18724,7 +17257,7 @@ fn the_rail_menus_add_a_workspace_and_choose_the_main_bot(cx: &mut TestAppContex
     let second = cx
         .update(|cx| view.update(cx, |v, cx| v.write(cx, |s| s.create_ai_bot("n4kc8vzp", ""))))
         .unwrap();
-    ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
+    click(cx, window, "toggle-sidebar");
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(400));
     cx.update(|cx| assert!(view.read(cx).sidebar_hidden));
@@ -18761,11 +17294,11 @@ fn the_estimate_picker_closes_by_pressing_its_value_again(cx: &mut TestAppContex
                 .unwrap()
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
-    ui(cx, window, |window, cx| window.click("estimate-value", cx));
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
+    click(cx, window, "estimate-value");
     cx.update(|cx| assert!(view.read(cx).estimate_pick.is_some()));
-    ui(cx, window, |window, cx| window.click("estimate-value", cx));
+    click(cx, window, "estimate-value");
     cx.update(|cx| assert!(view.read(cx).estimate_pick.is_none()));
 }
 
@@ -18919,7 +17452,7 @@ fn the_side_menu_and_the_rail_scroll_inside_their_floating_card(cx: &mut TestApp
     let cut = quads_cut_outside_the_side_card(cx, window, "sidebar");
     assert!(cut.is_empty(), "{cut:?}");
 
-    ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
+    click(cx, window, "toggle-sidebar");
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(400));
     ui(cx, window, |window, cx| {
@@ -19150,26 +17683,20 @@ fn the_app_name_is_hidden_and_renamed_in_settings_in_every_window(cx: &mut TestA
         assert!(window.try_find("app-name").is_some());
         assert!(window.try_find("app-icon-open").is_some());
     });
-    ui(cx, window, |window, cx| {
-        window.click(("app-name-shown", 1usize), cx)
-    });
+    click(cx, window, ("app-name-shown", 1usize));
     assert!(app_look(cx).hidden);
     assert_eq!(app_mark(cx, window), None);
     assert_eq!(app_mark(cx, other), None);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("app-name").is_none())
-    });
+    assert!(!found(cx, window, "app-name"));
 
-    ui(cx, window, |window, cx| {
-        window.click(("app-name-shown", 0usize), cx)
-    });
+    click(cx, window, ("app-name-shown", 0usize));
     assert!(!app_look(cx).hidden);
     let input = cx.update(|cx| view.read(cx).inputs.app_name.clone());
     ui(cx, window, |window, cx| {
         input.update(cx, |s, cx| s.focus(window, cx));
         window.input("q7xk2mvp", cx);
     });
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    press(cx, window, "enter");
     assert_eq!(app_look(cx).name.as_deref(), Some("q7xk2mvp"));
     assert_eq!(app_mark(cx, window).as_deref(), Some("q7xk2mvp"));
     assert_eq!(app_mark(cx, other).as_deref(), Some("q7xk2mvp"));
@@ -19178,7 +17705,7 @@ fn the_app_name_is_hidden_and_renamed_in_settings_in_every_window(cx: &mut TestA
         Some("q7xk2mvp")
     );
 
-    ui(cx, window, |window, cx| window.click("app-name-reset", cx));
+    click(cx, window, "app-name-reset");
     assert_eq!(app_look(cx).name, None);
     assert_eq!(cx.update(|cx| input.read(cx).value().to_string()), "");
     assert_eq!(app_mark(cx, other).as_deref(), Some("MALAKT MAHOZ"));
@@ -19196,22 +17723,18 @@ fn the_app_icon_is_picked_from_icons_colors_and_images(cx: &mut TestAppContext) 
         &view,
         malakt_mahoz::state::CustomizeSection::App,
     );
-    ui(cx, window, |window, cx| window.click("app-icon-open", cx));
+    click(cx, window, "app-icon-open");
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).sub_modal,
             Some(malakt_mahoz::state::SubModal::AppIcon)
         )
     });
-    ui(cx, window, |window, cx| {
-        window.click(("app-icon", 0usize), cx)
-    });
+    click(cx, window, ("app-icon", 0usize));
     let icon = malakt_mahoz::state::WORKSPACE_ICONS[0];
     assert_eq!(app_look(cx).icon.as_deref(), Some(icon));
     assert_eq!(app_look(cx).color, None);
-    ui(cx, window, |window, cx| {
-        window.click(("app-icon-color", 6usize), cx)
-    });
+    click(cx, window, ("app-icon-color", 6usize));
     assert_eq!(
         app_look(cx).color.as_deref(),
         Some(malakt_core::WORKSPACE_COLORS[5])
@@ -19235,27 +17758,19 @@ fn the_app_icon_is_picked_from_icons_colors_and_images(cx: &mut TestAppContext) 
     let picture = app_look(cx).icon.expect("追加した画像");
     assert!(malakt_core::icon::is_custom(&picture));
     assert_eq!(app_look(cx).color, None);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("app-icon-image", 0usize)).is_some())
-    });
+    assert!(found(cx, window, ("app-icon-image", 0usize)));
     let png = store(cx, |s| s.custom_icon(&picture).unwrap()).unwrap();
     let decoded = image::load_from_memory(&png).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (256, 256));
 
-    ui(cx, window, |window, cx| {
-        window.click("app-icon-standard", cx)
-    });
+    click(cx, window, "app-icon-standard");
     assert_eq!(app_look(cx), AppLook::default());
     cx.update(|cx| assert!(malakt_mahoz::profile_icon::image(cx, 64).is_none()));
 
-    ui(cx, window, |window, cx| {
-        window.click(("app-icon", 1usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("app-icon-color", 1usize), cx)
-    });
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, cx| window.click("app-icon-reset", cx));
+    click(cx, window, ("app-icon", 1usize));
+    click(cx, window, ("app-icon-color", 1usize));
+    press(cx, window, "escape");
+    click(cx, window, "app-icon-reset");
     assert_eq!(app_look(cx), AppLook::default());
     assert_eq!(store(cx, |s| AppLook::read(s).unwrap()), AppLook::default());
 }
@@ -19284,7 +17799,7 @@ fn opening_the_app_settings_keeps_what_others_wrote(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.save_app_name(window, cx))
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert_eq!(app_look(cx), before);
 
     open_settings_at(
@@ -19325,9 +17840,7 @@ fn a_hidden_app_name_leaves_the_window_titles(cx: &mut TestAppContext) {
     });
 
     open_settings_at(cx, main, &view, malakt_mahoz::state::CustomizeSection::App);
-    ui(cx, main, |window, cx| {
-        window.click(("app-name-shown", 1usize), cx)
-    });
+    click(cx, main, ("app-name-shown", 1usize));
     cx.run_until_parked();
     assert_eq!(title(cx, main).as_deref(), Some(app_look::HIDDEN_TITLE));
     assert_eq!(title(cx, bots).as_deref(), Some("bots"));
@@ -19395,30 +17908,24 @@ fn shows_the_url_over_links_of_the_description_and_comments_here(
     spot: TaskSpot,
 ) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
-    let task = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let task = s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "じめした所でニャーニ".into(),
-                        description: "[吾輩は猫](https://q7xk2mvp.example/%E5%90%BE%E8%BC%A9)"
-                            .into(),
-                        ..Default::default()
-                    },
-                )?;
-                s.add_comment(
-                    &task.id,
-                    None,
-                    "[名前](https://zr4w.example/h8tn3c?q=%E7%8C%AB)",
-                )?;
-                Ok(task)
-            })
-            .unwrap()
-        })
-    });
+    let cx = &mut here.cx(cx);
+    let task = write_in(cx, &here.view, |s| {
+        let task = s.create_task(
+            None,
+            &malakt_core::TaskDraft {
+                title: "じめした所でニャーニ".into(),
+                description: "[吾輩は猫](https://q7xk2mvp.example/%E5%90%BE%E8%BC%A9)".into(),
+                ..Default::default()
+            },
+        )?;
+        s.add_comment(
+            &task.id,
+            None,
+            "[名前](https://zr4w.example/h8tn3c?q=%E7%8C%AB)",
+        )?;
+        Ok(task)
+    })
+    .unwrap();
     open_detail_here(cx, &here, &task.id);
 
     scroll_detail_to(cx, &here, "detail-description");
@@ -19453,31 +17960,20 @@ every_task_place!(
 
 fn fits_long_comments_with_links_to_the_lane_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let body = (0..6)
         .map(|n| format!("吾輩は猫である。名前はまだ無い。q7xk{n}（https://q7xk2mvp.example/zcqb7stw/b8w3nz5r?k3vn8rtc=y9fz3wqd&q7xk2mvp=zcqb7stw{n}）どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめした所で\n\n- zcqb{n}: https://q7xk2mvp.example/zcqb7stw/b8w3nz5r/k3vn8rtc?y9fz3wqd={n} 吾輩はここで始めて"))
         .collect::<Vec<_>>()
         .join("\n\n");
-    let task = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let me = s.create_person("q7xk2mvp", true)?.id;
-                let other = s.create_person("zcqb7stw", false)?.id;
-                let task = s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "吾輩は猫である".into(),
-                        ..Default::default()
-                    },
-                )?;
-                s.add_comment(&task.id, Some(&other), &body)?;
-                s.add_comment(&task.id, Some(&me), &body)?;
-                Ok(task)
-            })
-            .unwrap()
-        })
-    });
+    let task = write_in(cx, &here.view, |s| {
+        let me = s.create_person("q7xk2mvp", true)?.id;
+        let other = s.create_person("zcqb7stw", false)?.id;
+        let task = s.create_task(None, &malakt_core::TaskDraft::titled("吾輩は猫である"))?;
+        s.add_comment(&task.id, Some(&other), &body)?;
+        s.add_comment(&task.id, Some(&me), &body)?;
+        Ok(task)
+    })
+    .unwrap();
     open_detail_here(cx, &here, &task.id);
     reveal_composer_here(cx, &here);
     for width in [None, Some(malakt_mahoz::state::PANEL_MIN)] {
@@ -19531,30 +18027,25 @@ every_task_place!(
 
 fn fits_long_links_in_every_markdown_box_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
-    let mut on = here.cx(cx);
-    let cx = &mut on;
+    let cx = &mut here.cx(cx);
     let body = (0..4)
         .map(|n| format!("吾輩は猫である。名前はまだ無い。q7xk{n}（https://q7xk2mvp.example/zcqb7stw/b8w3nz5r?k3vn8rtc=y9fz3wqd&q7xk2mvp=zcqb7stw{n}）どこで生れたかとんと見当がつかぬ。\n\n- zcqb{n}: https://q7xk2mvp.example/zcqb7stw/b8w3nz5r/k3vn8rtc?y9fz3wqd={n} 吾輩はここで始めて"))
         .collect::<Vec<_>>()
         .join("\n\n");
-    let task = cx.update(|cx| {
-        here.view.update(cx, |v, cx| {
-            v.write(cx, |s| {
-                let task = s.create_task(
-                    None,
-                    &malakt_core::TaskDraft {
-                        title: "吾輩は猫である".into(),
-                        description: body.clone(),
-                        ..Default::default()
-                    },
-                )?;
-                let pinned = s.add_comment(&task.id, None, &body)?;
-                s.set_comment_pinned(&pinned.id, true)?;
-                Ok((task, pinned))
-            })
-            .unwrap()
-        })
-    });
+    let task = write_in(cx, &here.view, |s| {
+        let task = s.create_task(
+            None,
+            &malakt_core::TaskDraft {
+                title: "吾輩は猫である".into(),
+                description: body.clone(),
+                ..Default::default()
+            },
+        )?;
+        let pinned = s.add_comment(&task.id, None, &body)?;
+        s.set_comment_pinned(&pinned.id, true)?;
+        Ok((task, pinned))
+    })
+    .unwrap();
     let (task, pinned) = task;
     open_detail_here(cx, &here, &task.id);
     for width in [None, Some(malakt_mahoz::state::PANEL_MIN)] {

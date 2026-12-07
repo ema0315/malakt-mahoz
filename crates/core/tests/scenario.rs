@@ -8,10 +8,7 @@ use malakt_core::schedule::SchedulePatch;
 use malakt_core::{lock, Error, Status, Store, TaskDraft, TaskFilter};
 
 fn draft(title: &str) -> TaskDraft {
-    TaskDraft {
-        title: title.into(),
-        ..Default::default()
-    }
+    TaskDraft::titled(title)
 }
 
 #[test]

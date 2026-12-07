@@ -407,10 +407,7 @@ mod tests {
         let path = dir.path().join("data.sqlite3");
         let secret = {
             let mut s = Store::open(&path).unwrap();
-            let draft = TaskDraft {
-                title: "吾輩は猫である".into(),
-                ..Default::default()
-            };
+            let draft = TaskDraft::titled("吾輩は猫である");
             let task = s.create_task(None, &draft).unwrap();
             s.issue_ticket(&task.id, None).unwrap().secret
         };
@@ -428,10 +425,7 @@ mod tests {
         let path = dir.path().join("data.sqlite3");
         let (task, secret) = {
             let mut s = Store::open(&path).unwrap();
-            let draft = TaskDraft {
-                title: "ここで始め".into(),
-                ..Default::default()
-            };
+            let draft = TaskDraft::titled("ここで始め");
             let task = s.create_task(None, &draft).unwrap();
             let secret = s.issue_ticket(&task.id, None).unwrap().secret;
             (task, secret)

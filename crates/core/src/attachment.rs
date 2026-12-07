@@ -352,13 +352,7 @@ mod tests {
     fn setup() -> (Store, Task) {
         let mut s = Store::open_in_memory().unwrap();
         let task = s
-            .create_task(
-                None,
-                &TaskDraft {
-                    title: "だ無いどこで".into(),
-                    ..Default::default()
-                },
-            )
+            .create_task(None, &TaskDraft::titled("だ無いどこで"))
             .unwrap();
         (s, task)
     }
@@ -435,15 +429,7 @@ mod tests {
     #[test]
     fn same_content_is_stored_once() {
         let (mut s, task) = setup();
-        let other = s
-            .create_task(
-                None,
-                &TaskDraft {
-                    title: "安".into(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        let other = s.create_task(None, &TaskDraft::titled("安")).unwrap();
         let bytes = noise(50_000);
         let a = s.add_attachment(&task.id, None, "a.bin", &bytes).unwrap();
         let once = s.blob_bytes().unwrap();
@@ -466,13 +452,7 @@ mod tests {
             .unwrap();
         let ws = s.create_workspace(None, "イベント").unwrap();
         let inside = s
-            .create_task(
-                Some(&ws.id),
-                &TaskDraft {
-                    title: "中".into(),
-                    ..Default::default()
-                },
-            )
+            .create_task(Some(&ws.id), &TaskDraft::titled("中"))
             .unwrap();
         s.add_attachment(&inside.id, None, "b.bin", &noise(20_000))
             .unwrap();

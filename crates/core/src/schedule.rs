@@ -1456,13 +1456,7 @@ mod tests {
         let me = s.create_person("自分", true).unwrap();
         let boss = s.create_person("めて", false).unwrap();
         let parent = s
-            .create_task(
-                Some(&ws.id),
-                &TaskDraft {
-                    title: "うと".into(),
-                    ..Default::default()
-                },
-            )
+            .create_task(Some(&ws.id), &TaskDraft::titled("うと"))
             .unwrap();
         let task = Template {
             description: Some("ぬ何でも薄暗いじ".into()),
@@ -1762,13 +1756,7 @@ mod tests {
         use crate::TaskDraft;
         let (mut s, ws, other, made) = template_store();
         let parent = s
-            .create_task(
-                Some(&ws.id),
-                &TaskDraft {
-                    title: "親".into(),
-                    ..Default::default()
-                },
-            )
+            .create_task(Some(&ws.id), &TaskDraft::titled("親"))
             .unwrap();
         s.update_schedule(
             &made.id,

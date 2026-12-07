@@ -2341,10 +2341,7 @@ mod tests {
     }
 
     fn draft(title: &str) -> TaskDraft {
-        TaskDraft {
-            title: title.into(),
-            ..Default::default()
-        }
+        TaskDraft::titled(title)
     }
 
     #[test]
@@ -3160,10 +3157,7 @@ mod extra_tests {
     use super::*;
 
     fn draft(title: &str) -> TaskDraft {
-        TaskDraft {
-            title: title.into(),
-            ..Default::default()
-        }
+        TaskDraft::titled(title)
     }
 
     #[test]
@@ -3424,21 +3418,10 @@ mod unfiled_tests {
     #[test]
     fn works_with_nothing_set_up() {
         let mut s = Store::open_in_memory().unwrap();
-        let d = TaskDraft {
-            title: "たそうだこ".into(),
-            ..Default::default()
-        };
+        let d = TaskDraft::titled("たそうだこ");
         let t = s.create_task(None, &d).unwrap();
         assert_eq!(t.workspace_id, None);
-        let t2 = s
-            .create_task(
-                None,
-                &TaskDraft {
-                    title: "た時ば".into(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        let t2 = s.create_task(None, &TaskDraft::titled("た時ば")).unwrap();
         assert_eq!((t.position, t2.position), (0, 1));
         assert_eq!(
             s.tasks(Scope::Unfiled, &TaskFilter::default())
@@ -3964,15 +3947,7 @@ mod comment_tests {
             .filter(|c| c.pinned)
             .count();
         assert_eq!(pinned, MAX_PINNED_COMMENTS);
-        let other = s
-            .create_task(
-                None,
-                &TaskDraft {
-                    title: "安".into(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        let other = s.create_task(None, &TaskDraft::titled("安")).unwrap();
         let c = s.add_comment(&other.id, None, "メモ").unwrap();
         s.set_comment_pinned(&c.id, true).unwrap();
     }
@@ -4087,15 +4062,7 @@ mod comment_tests {
         };
         invalid(&mut s, &task.id, &reply(&plain, "x"));
         invalid(&mut s, &task.id, &reply(&child, "x"));
-        let other = s
-            .create_task(
-                None,
-                &TaskDraft {
-                    title: "安".into(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        let other = s.create_task(None, &TaskDraft::titled("安")).unwrap();
         invalid(&mut s, &other.id, &reply(&root, "x"));
         let mut both = reply(&root, "x");
         both.review = true;
@@ -4299,10 +4266,7 @@ mod actor_tests {
     use crate::history;
 
     fn draft(title: &str) -> TaskDraft {
-        TaskDraft {
-            title: title.into(),
-            ..Default::default()
-        }
+        TaskDraft::titled(title)
     }
 
     #[test]
@@ -4467,15 +4431,7 @@ mod actor_tests {
     #[test]
     fn prの時刻は履歴と更新の時刻を変えずに残す() {
         let mut s = Store::open_in_memory().unwrap();
-        let t = s
-            .create_task(
-                None,
-                &TaskDraft {
-                    title: "レビュー".into(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        let t = s.create_task(None, &TaskDraft::titled("レビュー")).unwrap();
         assert!(!s.uses_pr_basis().unwrap());
         let mut d = TaskDraft::from(&t);
         d.time_basis = crate::timing::Basis::parse("in_process>pr_merged");
@@ -4508,15 +4464,7 @@ mod actor_tests {
     fn 進行中にした時刻と担当が付いた時刻を自動で残す() {
         let mut s = Store::open_in_memory().unwrap();
         let p = s.create_person("zcqb7stw", false).unwrap();
-        let t = s
-            .create_task(
-                None,
-                &TaskDraft {
-                    title: "えて".into(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
+        let t = s.create_task(None, &TaskDraft::titled("えて")).unwrap();
         assert_eq!((t.started_at, t.assigned_at), (None, None));
         let mut d = TaskDraft::from(&t);
         d.assignee_ids = vec![p.id.clone()];

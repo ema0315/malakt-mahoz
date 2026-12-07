@@ -1,3 +1,6 @@
+mod common;
+use common::{key, pump, store};
+
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -6,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use gpui_kit::test::{ClickOptions, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     point, px, size, AnyWindowHandle, AppContext, Bounds, Corners, ElementId, Entity, MouseButton,
-    Pixels, Point, RenderImage, TestAppContext, Window, WindowBounds, WindowOptions,
+    Pixels, Point, RenderImage, TestAppContext, Window,
 };
 use malakt_ai::keys::{KeyStore, MemoryKeys};
 use malakt_ai::shell::Spec;
@@ -360,23 +363,7 @@ fn start(cx: &mut TestAppContext, store: Store) -> World {
 }
 
 fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
-    let opened = cx.update(|cx| {
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: Point::default(),
-                size: size(px(2400.), px(1200.)),
-            })),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| {
-                let mut view = MainView::new(window, cx);
-                view.motion = false;
-                view
-            })
-        })
-        .expect("ウィンドウを開く")
-    });
+    let opened = common::open(cx, size(px(2400.), px(1200.)));
     cx.run_until_parked();
     opened
 }
@@ -420,7 +407,7 @@ fn an_artifact_downloads_from_the_list_the_editor_the_page_and_the_chip(cx: &mut
                 .id
         })
     });
-    ui(cx, window, |window, cx| window.click("nav-artifacts", cx));
+    click(cx, window, "nav-artifacts");
     let row_of = |cx: &mut TestAppContext, id: &str| {
         cx.update(|cx| {
             view.read(cx)
@@ -434,9 +421,7 @@ fn an_artifact_downloads_from_the_list_the_editor_the_page_and_the_chip(cx: &mut
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", row), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("artifact-download", row), cx)
-    });
+    click(cx, window, ("artifact-download", row));
     let html = dir.path().join("かっ.html");
     assert_eq!(std::fs::read_to_string(&html).unwrap(), page);
     assert!(!cx.did_prompt_for_new_path());
@@ -477,18 +462,14 @@ fn an_artifact_downloads_from_the_list_the_editor_the_page_and_the_chip(cx: &mut
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", row), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("artifact-download", row), cx)
-    });
+    click(cx, window, ("artifact-download", row));
     choose_path(cx, None);
     assert_eq!(saved_items(cx).len(), 2);
     let again = dir.path().join("q7xk2mvp.html");
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", row), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("artifact-download", row), cx)
-    });
+    click(cx, window, ("artifact-download", row));
     choose_path(cx, Some(again.clone()));
     assert_eq!(std::fs::read_to_string(&again).unwrap(), page);
     assert_eq!(saved_items(cx)[0].path, again);
@@ -496,13 +477,9 @@ fn an_artifact_downloads_from_the_list_the_editor_the_page_and_the_chip(cx: &mut
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", row), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("artifact-edit", row), cx)
-    });
+    click(cx, window, ("artifact-edit", row));
     set_editor_body(cx, window, &view, "<p>があ</p>");
-    ui(cx, window, |window, cx| {
-        window.click("artifact-download", cx)
-    });
+    click(cx, window, "artifact-download");
     let edited = dir.path().join("w3nd8zqa.html");
     choose_path(cx, Some(edited.clone()));
     assert!(std::fs::read_to_string(&edited)
@@ -510,8 +487,8 @@ fn an_artifact_downloads_from_the_list_the_editor_the_page_and_the_chip(cx: &mut
         .contains("<title>かっ</title><p>があ</p>"));
     assert_eq!(artifact_body(cx, &id).as_deref(), Some("<h1>かっ</h1>"));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::ArtifactEdit));
-    ui(cx, window, |window, cx| window.click("artifact-cancel", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    click(cx, window, "artifact-cancel");
+    press(cx, window, "escape");
 
     cx.update(|cx| {
         downloads::shared(cx).update(cx, |d, cx| {
@@ -525,28 +502,19 @@ fn an_artifact_downloads_from_the_list_the_editor_the_page_and_the_chip(cx: &mut
             .unwrap()
         })
     });
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    click(cx, window, "ai-toggle");
     let url = malakt_mahoz::artifact::page_url(&note);
-    cx.update_window(window, |_, window, cx| browser::open(&url, window, cx))
-        .unwrap();
-    ui(cx, window, |_, _| {});
-    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let tab = open_page(cx, window, &url);
     assert_eq!(*world.fake(tab).url.borrow(), url);
-    ui(cx, window, |window, cx| {
-        window.click("browser-artifact-download", cx)
-    });
+    click(cx, window, "browser-artifact-download");
     let shown = dir.path().join("p4tq9hcz.md");
     choose_path(cx, Some(shown.clone()));
     assert_eq!(std::fs::read_to_string(&shown).unwrap(), "# 生とい\n");
-    ui(cx, window, |window, _| {
-        assert!(window.find("downloads").visible())
-    });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    assert!(visible(cx, window, "downloads"));
+    press(cx, window, "escape");
     let web = open_page(cx, window, "https://ij8nrifm.example/");
     assert_ne!(web, tab);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("browser-artifact-download").is_none())
-    });
+    assert!(!found(cx, window, "browser-artifact-download"));
 
     let task = task_with(cx, &format!("{}\n表", malakt_core::artifact::url(&id)));
     open_task(cx, window, &view, &task);
@@ -586,14 +554,76 @@ fn ui(
     cx.run_until_parked();
 }
 
-fn open_shell(cx: &mut TestAppContext, window: AnyWindowHandle) {
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
-    ui(cx, window, |window, cx| window.click("ai-menu", cx));
+fn visible(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+) -> bool {
+    let mut shown = false;
+    ui(cx, window, |window, _| shown = window.find(id).visible());
+    shown
+}
+
+fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<gpui_kit::ElementId>) {
+    ui(cx, window, |window, cx| window.click(id, cx));
+}
+
+fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+    ui(cx, window, |window, cx| window.press(key, cx));
+}
+
+fn input(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
+    ui(cx, window, |window, cx| window.input(text, cx));
+}
+
+fn press_keys(cx: &mut TestAppContext, window: AnyWindowHandle, keys: &[&str]) {
     ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("down", cx);
-        window.press("enter", cx);
+        for key in keys {
+            window.press(key, cx);
+        }
     });
+}
+
+fn input_and_press(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str, key: &str) {
+    ui(cx, window, |window, cx| {
+        window.input(text, cx);
+        window.press(key, cx);
+    });
+}
+
+fn double_click(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+) {
+    ui(cx, window, |window, cx| window.double_click(id, cx));
+}
+
+fn pick(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
+    ui(cx, window, |window, cx| {
+        let center = window.find_by_label(label).bounds().center();
+        window.pointer_move(center, None, cx);
+        window.pointer_down(center, MouseButton::Left, cx);
+        window.pointer_up(center, MouseButton::Left, cx);
+    });
+}
+
+fn found(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+) -> bool {
+    let mut there = false;
+    ui(cx, window, |window, _| {
+        there = window.try_find(id).is_some()
+    });
+    there
+}
+
+fn open_shell(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    click(cx, window, "ai-toggle");
+    click(cx, window, "ai-menu");
+    press_keys(cx, window, &["down", "down", "enter"]);
 }
 
 fn terms<R>(cx: &mut TestAppContext, f: impl FnOnce(&Terms) -> R) -> R {
@@ -685,10 +715,8 @@ fn a_task_url_opens_in_a_browser_tab(cx: &mut TestAppContext) {
     });
     assert!(terms(cx, |t| t.pages.is_empty()));
     assert!(cx.update(|cx| browser::menus_open(cx)));
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("task-url", 1usize), cx)
-    });
+    press(cx, window, "escape");
+    click(cx, window, ("task-url", 1usize));
     assert_eq!(
         terms(cx, |t| t.active_page().map(|p| p.url.clone())),
         Some("https://ij8nrifm.example/b".to_owned())
@@ -712,10 +740,7 @@ fn a_right_click_on_a_link_offers_where_to_open(cx: &mut TestAppContext) {
     });
     assert!(terms(cx, |t| t.pages.is_empty()));
     assert!(cx.update(|cx| browser::menus_open(cx)));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    press_keys(cx, window, &["down", "enter"]);
     assert_eq!(
         terms(cx, |t| t.active_page().map(|p| p.url.clone())),
         Some("https://ij8nrifm.example/doc".to_owned())
@@ -727,12 +752,9 @@ fn the_url_bar_opens_what_is_typed(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, _view) = open(cx);
     open_shell(cx, window);
-    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    click(cx, window, "browser-new");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
-    ui(cx, window, |window, cx| {
-        window.input("ij8nrifm.example/a", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "ij8nrifm.example/a", "enter");
     let fake = world.fake(tab);
     assert!(fake
         .calls
@@ -748,9 +770,7 @@ fn the_url_bar_opens_what_is_typed(cx: &mut TestAppContext) {
     );
     ui(cx, window, |_, _| {});
     assert!(terms(cx, |t| t.page(tab).unwrap().loading));
-    ui(cx, window, |window, _| {
-        assert!(window.find("browser-stop").visible())
-    });
+    assert!(visible(cx, window, "browser-stop"));
     world.send(
         tab,
         Event::Load {
@@ -764,8 +784,8 @@ fn the_url_bar_opens_what_is_typed(cx: &mut TestAppContext) {
         terms(cx, |t| t.page(tab).unwrap().label().to_string()),
         "例のページ"
     );
-    ui(cx, window, |window, cx| window.click("browser-back", cx));
-    ui(cx, window, |window, cx| window.click("browser-reload", cx));
+    click(cx, window, "browser-back");
+    click(cx, window, "browser-reload");
     let calls = fake.calls.borrow().clone();
     assert!(
         calls.ends_with(&["back".to_owned(), "reload".to_owned()]),
@@ -782,18 +802,9 @@ fn the_url_bar_opens_what_is_typed(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_page_opens_without_the_ai_tab(cx: &mut TestAppContext) {
-    let _world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("ai-shell").is_none())
-    });
-    cx.update_window(window, |_, window, cx| {
-        browser::open("https://ij8nrifm.example/", window, cx)
-    })
-    .unwrap();
-    ui(cx, window, |_, _| {});
-    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let (_world, window, _view) = start_with_chat(cx);
+    assert!(!found(cx, window, "ai-shell"));
+    let tab = open_page(cx, window, "https://ij8nrifm.example/");
     assert_eq!(
         cx.update(|cx| ai::shared(cx).read(cx).shell_place),
         ShellPlace::Docked
@@ -805,25 +816,20 @@ fn a_page_opens_without_the_ai_tab(cx: &mut TestAppContext) {
             "AI であるしかしその"
         );
     });
-    ui(cx, window, |window, cx| window.click("term-shells", cx));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "term-shells");
+    press_keys(cx, window, &["down", "enter"]);
     assert_eq!(terms(cx, |t| (t.ai_shown, t.active)), (true, None));
     ui(cx, window, |window, _| {
         assert!(window.find("term-tab-ai").visible());
         assert!(window.find("ai-shell-prompt").visible());
     });
-    ui(cx, window, |window, cx| window.click("term-close-ai", cx));
+    click(cx, window, "term-close-ai");
     assert_eq!(terms(cx, |t| (t.ai_shown, t.active)), (false, Some(tab)));
     ui(cx, window, |window, _| {
         assert!(window.try_find("term-tab-ai").is_none());
         assert!(window.find(("browser-tab", tab as usize)).visible());
     });
-    ui(cx, window, |window, cx| {
-        window.click(("term-close", tab as usize), cx)
-    });
+    click(cx, window, ("term-close", tab as usize));
     assert_eq!(
         cx.update(|cx| ai::shared(cx).read(cx).shell_place),
         ShellPlace::Closed
@@ -838,21 +844,14 @@ fn a_page_opens_without_the_ai_tab(cx: &mut TestAppContext) {
 fn the_page_hides_when_something_is_over_it(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
-    cx.update_window(window, |_, window, cx| {
-        browser::open("https://ij8nrifm.example/", window, cx)
-    })
-    .unwrap();
-    ui(cx, window, |_, _| {});
-    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    click(cx, window, "ai-toggle");
+    let tab = open_page(cx, window, "https://ij8nrifm.example/");
     let fake = world.fake(tab);
     assert!(fake.visible.get());
     cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.show_ai(cx)));
-    ui(cx, window, |window, cx| window.click("term-tab-ai", cx));
+    click(cx, window, "term-tab-ai");
     assert!(!fake.visible.get());
-    ui(cx, window, |window, cx| {
-        window.click(("browser-tab", tab as usize), cx)
-    });
+    click(cx, window, ("browser-tab", tab as usize));
     assert!(fake.visible.get());
     cx.update(|cx| {
         view.update(cx, |v, cx| {
@@ -870,7 +869,7 @@ fn the_page_hides_when_something_is_over_it(cx: &mut TestAppContext) {
     });
     ui(cx, window, |_, _| {});
     assert!(fake.visible.get());
-    ui(cx, window, |window, cx| window.click("ai-shell-close", cx));
+    click(cx, window, "ai-shell-close");
     assert!(!fake.visible.get());
     cx.update_window(window, |_, window, cx| {
         browser::open("https://ij8nrifm.example/", window, cx)
@@ -879,38 +878,29 @@ fn the_page_hides_when_something_is_over_it(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     assert_eq!(terms(cx, |t| t.pages.len()), 1);
     assert!(fake.visible.get());
-    ui(cx, window, |window, cx| {
-        window.click(("term-close", tab as usize), cx)
-    });
+    click(cx, window, ("term-close", tab as usize));
     assert!(fake.dropped.get());
     assert!(terms(cx, |t| t.pages.is_empty() && t.active.is_none()));
 }
 
 #[gpui_kit::test]
 fn the_page_stays_on_screen_behind_a_menu(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
-    cx.update_window(window, |_, window, cx| {
-        browser::open("https://ij8nrifm.example/", window, cx)
-    })
-    .unwrap();
-    ui(cx, window, |_, _| {});
-    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let (world, window, _view) = start_with_chat(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/");
     let fake = world.fake(tab);
     assert!(fake.visible.get());
-    ui(cx, window, |window, cx| window.click("term-shells", cx));
+    click(cx, window, "term-shells");
     assert!(cx.update(|cx| browser::menus_open(cx)));
     assert_eq!(fake.shots.get(), 1);
     assert!(!fake.visible.get());
     assert!(terms(cx, |t| t.page(tab).is_some_and(|p| p.shot.is_some())));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(!cx.update(|cx| browser::menus_open(cx)));
     assert!(fake.visible.get());
-    ui(cx, window, |window, cx| window.click("term-shells", cx));
+    click(cx, window, "term-shells");
     assert_eq!(fake.shots.get(), 1);
     assert!(!fake.visible.get());
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(fake.visible.get());
     world.send(tab, Event::Pointer(true));
     cx.run_until_parked();
@@ -928,7 +918,7 @@ fn the_page_stays_on_screen_behind_a_menu(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     assert!(terms(cx, |t| t.page(tab).is_some_and(|p| p.shot.is_none())));
-    ui(cx, window, |window, cx| window.click("term-shells", cx));
+    click(cx, window, "term-shells");
     assert_eq!(fake.shots.get(), 3);
     assert!(!fake.visible.get());
     world.send(
@@ -941,7 +931,7 @@ fn the_page_stays_on_screen_behind_a_menu(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     assert!(!fake.visible.get());
     assert!(terms(cx, |t| t.page(tab).is_some_and(|p| p.shot.is_some())));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(fake.visible.get());
     assert!(terms(cx, |t| t.page(tab).is_some_and(|p| p.shot.is_none())));
 }
@@ -967,14 +957,10 @@ fn tabs_come_back_after_a_restart(cx: &mut TestAppContext) {
     assert_eq!(tabs[1].1, "https://ij8nrifm.example/b");
     assert!(world.made.borrow().is_empty(), "所でニャーニャー泣い");
     open_shell(cx, window);
-    ui(cx, window, |window, cx| {
-        window.click(("browser-tab", tabs[1].0 as usize), cx)
-    });
+    click(cx, window, ("browser-tab", tabs[1].0 as usize));
     assert_eq!(world.made.borrow().len(), 1);
     assert!(world.fake(tabs[1].0).visible.get());
-    ui(cx, window, |window, cx| {
-        window.click(("term-close", tabs[1].0 as usize), cx)
-    });
+    click(cx, window, ("term-close", tabs[1].0 as usize));
     let saved = cx.update(|cx| {
         malakt_mahoz::db::shared(cx)
             .read(cx)
@@ -1014,7 +1000,7 @@ fn open_chat(
     window: AnyWindowHandle,
     view: &Entity<MainView>,
 ) -> Entity<AiPane> {
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    click(cx, window, "ai-toggle");
     cx.update(|cx| view.read(cx).ai_pane.clone())
         .expect("チャットが開く")
 }
@@ -1037,9 +1023,7 @@ fn say(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>, 
 
 #[gpui_kit::test]
 fn the_ai_opens_and_reads_a_page(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, view) = open(cx);
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = start_chat(cx);
     world.call(
         "browser",
         json!({"action": "open", "url": "https://ij8nrifm.example/doc"}),
@@ -1081,19 +1065,10 @@ fn the_ai_opens_and_reads_a_page(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn zooming_the_page_shows_the_zoom_level(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
-    cx.update_window(window, |_, window, cx| {
-        browser::open("https://ij8nrifm.example/", window, cx)
-    })
-    .unwrap();
-    ui(cx, window, |_, _| {});
-    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let (world, window, _view) = start_with_chat(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/");
     let fake = world.fake(tab);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("browser-zoom").is_none())
-    });
+    assert!(!found(cx, window, "browser-zoom"));
     world.send(tab, Event::Zoom(Zoom::In));
     world.send(tab, Event::Zoom(Zoom::In));
     ui(cx, window, |_, _| {});
@@ -1102,27 +1077,19 @@ fn zooming_the_page_shows_the_zoom_level(cx: &mut TestAppContext) {
         .calls
         .borrow()
         .ends_with(&["zoom 1.1".to_owned(), "zoom 1.25".to_owned()]));
-    ui(cx, window, |window, _| {
-        assert!(window.find("browser-zoom").visible())
-    });
+    assert!(visible(cx, window, "browser-zoom"));
     assert_eq!(browser::zoom_label(1.25), "125%");
     cx.executor()
         .advance_clock(browser::ZOOM_SHOWN + std::time::Duration::from_secs(1));
-    ui(cx, window, |window, _| {
-        assert!(window.find("browser-zoom").visible())
-    });
+    assert!(visible(cx, window, "browser-zoom"));
     assert!(!terms(cx, |t| t.page(tab).unwrap().zoom_recent));
-    ui(cx, window, |window, cx| window.click("browser-zoom", cx));
+    click(cx, window, "browser-zoom");
     assert_eq!(terms(cx, |t| t.page(tab).unwrap().zoom), 1.0);
     assert_eq!(fake.calls.borrow().last().unwrap(), "zoom 1");
-    ui(cx, window, |window, _| {
-        assert!(window.find("browser-zoom").visible())
-    });
+    assert!(visible(cx, window, "browser-zoom"));
     cx.executor()
         .advance_clock(browser::ZOOM_SHOWN + std::time::Duration::from_secs(1));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("browser-zoom").is_none())
-    });
+    assert!(!found(cx, window, "browser-zoom"));
     world.send(tab, Event::Zoom(Zoom::Out));
     ui(cx, window, |_, _| {});
     assert_eq!(terms(cx, |t| t.page(tab).unwrap().zoom), 0.9);
@@ -1138,9 +1105,7 @@ fn zooming_the_page_shows_the_zoom_level(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_ai_zooms_the_page(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, view) = open(cx);
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = start_chat(cx);
     world.call(
         "browser",
         json!({"action": "open", "url": "https://ij8nrifm.example/doc"}),
@@ -1161,15 +1126,8 @@ fn the_ai_zooms_the_page(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
-    cx.update_window(window, |_, window, cx| {
-        browser::open("https://ij8nrifm.example/", window, cx)
-    })
-    .unwrap();
-    ui(cx, window, |_, _| {});
-    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let (world, window, _view) = start_with_chat(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/");
     world.send(tab, Event::Popup("https://ij8nrifm.example/b".into()));
     world.send(tab, Event::NewTab("https://ij8nrifm.example/b".into()));
     cx.run_until_parked();
@@ -1178,11 +1136,7 @@ fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
     assert_eq!(terms(cx, |t| t.pages.len()), 2);
     assert_eq!(terms(cx, |t| t.order()), vec![tab]);
     assert_eq!(terms(cx, |t| t.active), Some(tab));
-    let popup = cx
-        .update(|cx| cx.windows())
-        .into_iter()
-        .find(|w| *w != window)
-        .expect("いう話であるしかしその");
+    let popup = other_window(cx, window).expect("いう話であるしかしその");
     ui(cx, popup, |window, _| {
         assert!(window.find("popup-dock").visible());
         assert!(window.find("popup-title").visible());
@@ -1205,11 +1159,9 @@ fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
     );
     world.send(small, Event::Zoom(Zoom::In));
     cx.run_until_parked();
-    ui(cx, popup, |window, cx| window.click("popup-back", cx));
+    click(cx, popup, "popup-back");
     assert!(fake.calls.borrow().contains(&"back".to_owned()));
-    ui(cx, popup, |window, _| {
-        assert!(window.find("browser-zoom").visible())
-    });
+    assert!(visible(cx, popup, "browser-zoom"));
     cx.update_window(popup, |_, window, cx| window.click("popup-dock", cx))
         .unwrap();
     cx.run_until_parked();
@@ -1220,9 +1172,7 @@ fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| cx.windows().len()), 1);
     assert_eq!(terms(cx, |t| t.order()), vec![tab, small]);
     assert_eq!(terms(cx, |t| t.active), Some(small));
-    ui(cx, window, |window, _| {
-        assert!(window.find(("browser-tab", small as usize)).visible())
-    });
+    assert!(visible(cx, window, ("browser-tab", small as usize)));
     let docked = world.fake(small);
     assert!(docked.visible.get(), "ある名前はまだ無いどこで");
     assert_eq!(docked.url.borrow().as_str(), "https://ij8nrifm.example/b2");
@@ -1231,22 +1181,12 @@ fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let other =
         terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id)).expect("という人間中で");
-    let saved = cx.update(|cx| {
-        malakt_mahoz::db::shared(cx)
-            .read(cx)
-            .store
-            .setting("browser.tabs")
-            .unwrap()
-    });
+    let saved = store(cx, |s| s.setting("browser.tabs").unwrap());
     assert_eq!(
         saved.as_deref(),
         Some(r#"["https://ij8nrifm.example/","https://ij8nrifm.example/b2"]"#)
     );
-    let popup = cx
-        .update(|cx| cx.windows())
-        .into_iter()
-        .find(|w| *w != window)
-        .expect("いう話であるしかしその");
+    let popup = other_window(cx, window).expect("いう話であるしかしその");
     ui(cx, popup, |_, _| {});
     let closing = world.fake(other);
     cx.update_window(popup, |_, window, cx| {
@@ -1262,15 +1202,8 @@ fn a_middle_click_opens_the_link_in_a_small_window(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn opening_in_a_new_window_opens_a_window_not_a_tab(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
-    cx.update_window(window, |_, window, cx| {
-        browser::open("https://ij8nrifm.example/", window, cx)
-    })
-    .unwrap();
-    ui(cx, window, |_, _| {});
-    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let (world, window, _view) = start_with_chat(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/");
     let windows = |cx: &mut TestAppContext| cx.update(|cx| cx.windows().len());
     let popups =
         |cx: &mut TestAppContext| terms(cx, |t| t.pages.iter().filter(|p| p.popup).count());
@@ -1313,15 +1246,8 @@ fn opening_in_a_new_window_opens_a_window_not_a_tab(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_ai_sees_and_closes_a_small_window(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, view) = open(cx);
-    let pane = open_chat(cx, window, &view);
-    cx.update_window(window, |_, window, cx| {
-        browser::open("https://ij8nrifm.example/", window, cx)
-    })
-    .unwrap();
-    ui(cx, window, |_, _| {});
-    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let (world, window, _view, pane) = start_chat(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/");
     world.send(tab, Event::Popup("https://ij8nrifm.example/b".into()));
     cx.run_until_parked();
     let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
@@ -1348,12 +1274,26 @@ fn the_ai_sees_and_closes_a_small_window(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| cx.windows().len()), 1);
 }
 
-fn key(others: &'static str, mac: &'static str) -> &'static str {
-    if cfg!(target_os = "macos") {
-        mac
-    } else {
-        others
-    }
+fn other_window(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<AnyWindowHandle> {
+    cx.update(|cx| cx.windows())
+        .into_iter()
+        .find(|w| *w != window)
+}
+
+fn start_with_chat(cx: &mut TestAppContext) -> (World, AnyWindowHandle, Entity<MainView>) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    click(cx, window, "ai-toggle");
+    (world, window, view)
+}
+
+fn start_chat(
+    cx: &mut TestAppContext,
+) -> (World, AnyWindowHandle, Entity<MainView>, Entity<AiPane>) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let pane = open_chat(cx, window, &view);
+    (world, window, view, pane)
 }
 
 fn open_page(cx: &mut TestAppContext, window: AnyWindowHandle, url: &str) -> u64 {
@@ -1444,9 +1384,7 @@ fn browser_keys_work_inside_the_page(cx: &mut TestAppContext) {
     assert_eq!(url, browser::BLANK);
     press_in_page(cx, &world, window, tab, "ctrl-tab");
     assert_eq!(terms(cx, |t| t.active), None, "書生とい AI たしかもあと");
-    ui(cx, window, |window, cx| {
-        window.press(key("ctrl-2", "cmd-2"), cx)
-    });
+    press(cx, window, key("ctrl-2", "cmd-2"));
     assert_eq!(terms(cx, |t| t.active), Some(tab));
     assert_eq!(
         fake.calls.borrow().last().map(String::as_str),
@@ -1454,9 +1392,7 @@ fn browser_keys_work_inside_the_page(cx: &mut TestAppContext) {
     );
     press_in_page(cx, &world, window, tab, "ctrl-shift-tab");
     assert_eq!(terms(cx, |t| t.active), None);
-    ui(cx, window, |window, cx| {
-        window.press(key("ctrl-9", "cmd-9"), cx)
-    });
+    press(cx, window, key("ctrl-9", "cmd-9"));
     assert_eq!(terms(cx, |t| t.active), Some(blank), "9 は最後のタブ");
 
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(tab), cx)));
@@ -1479,9 +1415,7 @@ fn browser_keys_work_inside_the_page(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn ctrl_l_moves_to_the_url_bar_and_ctrl_r_reloads_the_page(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, _| {
             malakt_core::lock::enable(&mut db.store).unwrap()
@@ -1495,19 +1429,14 @@ fn ctrl_l_moves_to_the_url_bar_and_ctrl_r_reloads_the_page(cx: &mut TestAppConte
         "ロックしない"
     );
     assert!(fake.calls.borrow().contains(&"focus_parent".to_owned()));
-    ui(cx, window, |window, cx| {
-        window.input("hi9ytqa4.example", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "hi9ytqa4.example", "enter");
     assert!(fake
         .calls
         .borrow()
         .contains(&"load https://hi9ytqa4.example".to_owned()));
     let before = fake.calls.borrow().len();
-    ui(cx, window, |window, cx| window.click("browser-url", cx));
-    ui(cx, window, |window, cx| {
-        window.press(key("ctrl-r", "cmd-r"), cx)
-    });
+    click(cx, window, "browser-url");
+    press(cx, window, key("ctrl-r", "cmd-r"));
     assert_eq!(
         fake.calls.borrow()[before..],
         ["focus_parent".to_owned(), "reload".to_owned()]
@@ -1516,16 +1445,11 @@ fn ctrl_l_moves_to_the_url_bar_and_ctrl_r_reloads_the_page(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn a_click_on_the_url_bar_selects_the_whole_url(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/a");
     let fake = world.fake(tab);
-    ui(cx, window, |window, cx| window.click("browser-url", cx));
-    ui(cx, window, |window, cx| {
-        window.input("hi9ytqa4.example", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "browser-url");
+    input_and_press(cx, window, "hi9ytqa4.example", "enter");
     assert!(
         fake.calls
             .borrow()
@@ -1537,21 +1461,16 @@ fn a_click_on_the_url_bar_selects_the_whole_url(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn an_empty_url_bar_takes_what_is_typed(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, browser::BLANK);
     assert_eq!(bar(cx, window), "");
-    ui(cx, window, |window, cx| window.input("q7xk2mvp", cx));
+    input(cx, window, "q7xk2mvp");
     assert_eq!(bar(cx, window), "q7xk2mvp");
-    ui(cx, window, |window, cx| {
-        window.press("backspace", cx);
-        window.press("backspace", cx);
-    });
+    press_keys(cx, window, &["backspace", "backspace"]);
     assert_eq!(bar(cx, window), "q7xk2m");
-    ui(cx, window, |window, cx| window.input(".example", cx));
+    input(cx, window, ".example");
     assert_eq!(bar(cx, window), "q7xk2m.example");
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    press(cx, window, "enter");
     assert!(world
         .fake(tab)
         .calls
@@ -1561,18 +1480,13 @@ fn an_empty_url_bar_takes_what_is_typed(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_click_on_an_empty_url_bar_takes_the_keys_from_the_page(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, browser::BLANK);
     let fake = world.fake(tab);
     let before = fake.calls.borrow().len();
-    ui(cx, window, |window, cx| window.click("browser-url", cx));
+    click(cx, window, "browser-url");
     assert_eq!(fake.calls.borrow()[before..], ["focus_parent".to_owned()]);
-    ui(cx, window, |window, cx| {
-        window.input("q7xk2mvp.example", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "q7xk2mvp.example", "enter");
     assert!(fake
         .calls
         .borrow()
@@ -1581,18 +1495,14 @@ fn a_click_on_an_empty_url_bar_takes_the_keys_from_the_page(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn ctrl_f_finds_in_the_page(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/a");
     let fake = world.fake(tab);
     press_in_page(cx, &world, window, tab, key("ctrl-f", "cmd-f"));
-    ui(cx, window, |window, _| {
-        assert!(window.find("browser-find").visible())
-    });
-    ui(cx, window, |window, cx| window.input("例", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
-    ui(cx, window, |window, cx| window.press("shift-enter", cx));
+    assert!(visible(cx, window, "browser-find"));
+    input(cx, window, "例");
+    press(cx, window, "enter");
+    press(cx, window, "shift-enter");
     let calls = fake.calls.borrow().clone();
     let finds: Vec<&String> = calls.iter().filter(|c| c.starts_with("find")).collect();
     assert_eq!(
@@ -1600,42 +1510,32 @@ fn ctrl_f_finds_in_the_page(cx: &mut TestAppContext) {
         ["find 例 from top", "find 例 next", "find 例 previous"],
         "{calls:?}"
     );
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("browser-find-missing").is_none())
-    });
-    ui(cx, window, |window, cx| window.input("に載", cx));
+    assert!(!found(cx, window, "browser-find-missing"));
+    input(cx, window, "に載");
     ui(cx, window, |_, _| {});
-    ui(cx, window, |window, _| {
-        assert!(window.find("browser-find-missing").visible())
-    });
+    assert!(visible(cx, window, "browser-find-missing"));
     press_in_page(cx, &world, window, tab, key("f3", "cmd-g"));
     assert!(fake
         .calls
         .borrow()
         .last()
         .is_some_and(|c| c.ends_with("next")));
-    ui(cx, window, |window, cx| {
-        window.click("browser-find-input", cx)
-    });
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("browser-find").is_none())
-    });
+    click(cx, window, "browser-find-input");
+    press(cx, window, "escape");
+    assert!(!found(cx, window, "browser-find"));
     assert_eq!(
         fake.calls.borrow().last().map(String::as_str),
         Some("focus")
     );
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, _| {
-        assert!(window.find("browser-print").visible())
-    });
+    assert!(visible(cx, window, "browser-print"));
 }
 
 #[gpui_kit::test]
 fn app_keys_work_inside_the_page(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    click(cx, window, "ai-toggle");
     let tab = open_page(cx, window, "https://ij8nrifm.example/a");
     let fullscreen = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, _| window.is_fullscreen())
@@ -1653,10 +1553,8 @@ fn app_keys_work_inside_the_page(cx: &mut TestAppContext) {
             "ものを見たしかもあとで聞"
         )
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("downloads").is_none())
-    });
+    press(cx, window, "escape");
+    assert!(!found(cx, window, "downloads"));
     assert!(
         cx.update(|cx| view.read(cx).ai_open),
         "ダウンロードのキーでは AI bot しかもあと"
@@ -1669,24 +1567,13 @@ fn app_keys_work_inside_the_page(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_small_window_bar_has_the_window_menu(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
-    cx.update_window(window, |_, window, cx| {
-        browser::open("https://ij8nrifm.example/", window, cx)
-    })
-    .unwrap();
-    ui(cx, window, |_, _| {});
-    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let (world, window, _view) = start_with_chat(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/");
     world.send(tab, Event::Popup("https://ij8nrifm.example/b".into()));
     cx.run_until_parked();
     let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
         .expect("と見当がつかぬ何でも薄暗いじめ");
-    let popup = cx
-        .update(|cx| cx.windows())
-        .into_iter()
-        .find(|w| *w != window)
-        .expect("いう話であるしかしその");
+    let popup = other_window(cx, window).expect("いう話であるしかしその");
     ui(cx, popup, |_, _| {});
     let fake = world.fake(small);
     assert!(fake.visible.get());
@@ -1713,19 +1600,13 @@ fn the_small_window_bar_has_the_window_menu(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_small_window_takes_the_browser_keys(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/");
     world.send(tab, Event::Popup("https://ij8nrifm.example/b".into()));
     cx.run_until_parked();
     let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
         .expect("と見当がつかぬ何でも薄暗いじめ");
-    let popup = cx
-        .update(|cx| cx.windows())
-        .into_iter()
-        .find(|w| *w != window)
-        .expect("いう話であるしかしその");
+    let popup = other_window(cx, window).expect("いう話であるしかしその");
     ui(cx, popup, |_, _| {});
     let fake = world.fake(small);
     let tab_calls = world.fake(tab).calls.borrow().len();
@@ -1738,18 +1619,12 @@ fn the_small_window_takes_the_browser_keys(cx: &mut TestAppContext) {
         .collect();
     assert_eq!(done, ["reload", "back"], "{calls:?}");
     press_in_page(cx, &world, popup, small, key("ctrl-p", "cmd-p"));
-    ui(cx, popup, |window, _| {
-        assert!(window.find("browser-print").visible())
-    });
+    assert!(visible(cx, popup, "browser-print"));
     assert!(!fake.visible.get(), "は記憶している吾輩はここで始");
-    ui(cx, popup, |window, cx| {
-        window.click("browser-print-printer", cx)
-    });
-    ui(cx, popup, |window, cx| window.press("enter", cx));
+    click(cx, popup, "browser-print-printer");
+    press(cx, popup, "enter");
     assert!(fake.calls.borrow().contains(&"print".to_owned()));
-    ui(cx, popup, |window, _| {
-        assert!(window.try_find("browser-print").is_none())
-    });
+    assert!(!found(cx, popup, "browser-print"));
     assert!(fake.visible.get(), "という話であるしかしそ");
     assert_eq!(
         world.fake(tab).calls.borrow().len(),
@@ -1757,11 +1632,9 @@ fn the_small_window_takes_the_browser_keys(cx: &mut TestAppContext) {
         "いどこで生れたかとんと"
     );
     press_in_page(cx, &world, popup, small, key("ctrl-f", "cmd-f"));
-    ui(cx, popup, |window, _| {
-        assert!(window.find("browser-find").visible())
-    });
-    ui(cx, popup, |window, cx| window.input("例", cx));
-    ui(cx, popup, |window, cx| window.press("enter", cx));
+    assert!(visible(cx, popup, "browser-find"));
+    input(cx, popup, "例");
+    press(cx, popup, "enter");
     let finds: Vec<String> = fake
         .calls
         .borrow()
@@ -1770,10 +1643,8 @@ fn the_small_window_takes_the_browser_keys(cx: &mut TestAppContext) {
         .cloned()
         .collect();
     assert_eq!(finds, ["find 例 from top", "find 例 next"]);
-    ui(cx, popup, |window, cx| window.press("escape", cx));
-    ui(cx, popup, |window, _| {
-        assert!(window.try_find("browser-find").is_none())
-    });
+    press(cx, popup, "escape");
+    assert!(!found(cx, popup, "browser-find"));
     world.send(small, Event::Focused);
     ui(cx, popup, |_, _| {});
     world.send(small, Event::Key(key("ctrl-w", "cmd-w").into()));
@@ -1802,12 +1673,10 @@ fn move_page(world: &World, tab: u64, url: &str, event: Event) {
 
 #[gpui_kit::test]
 fn the_url_bar_follows_the_page_after_going_back_into_it(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/a");
     assert_eq!(bar(cx, window), "https://ij8nrifm.example/a");
-    ui(cx, window, |window, cx| window.click("browser-url", cx));
+    click(cx, window, "browser-url");
     world.send(tab, Event::Focused);
     ui(cx, window, |_, _| {});
     let load = |done: bool, url: &str| Event::Load {
@@ -1846,22 +1715,20 @@ fn the_url_bar_follows_the_page_after_going_back_into_it(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn the_url_bar_keeps_only_what_is_being_typed(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/a");
-    ui(cx, window, |window, cx| window.click("browser-url", cx));
+    click(cx, window, "browser-url");
     move_page(&world, tab, "https://ij8nrifm.example/b", Event::Moved);
     ui(cx, window, |_, _| {});
     assert_eq!(bar(cx, window), "https://ij8nrifm.example/b", "くとそれは");
-    ui(cx, window, |window, cx| window.input("rust gpui", cx));
+    input(cx, window, "rust gpui");
     move_page(&world, tab, "https://ij8nrifm.example/c", Event::Moved);
     ui(cx, window, |_, _| {});
     assert_eq!(bar(cx, window), "rust gpui", "だこの書生とい");
     world.fake(tab).history.set((true, false));
     world.send(tab, Event::Title("C".into()));
     ui(cx, window, |_, _| {});
-    ui(cx, window, |window, cx| window.click("browser-back", cx));
+    click(cx, window, "browser-back");
     assert!(world.fake(tab).calls.borrow().contains(&"back".to_owned()));
     assert_eq!(bar(cx, window), "https://ij8nrifm.example/c");
     move_page(&world, tab, "https://ij8nrifm.example/b", Event::Moved);
@@ -1871,14 +1738,12 @@ fn the_url_bar_keeps_only_what_is_being_typed(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_url_bar_shows_the_tab_that_is_switched_to(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let a = open_page(cx, window, "https://ij8nrifm.example/a");
     let b = open_page(cx, window, "https://ij8nrifm.example/b");
     assert_eq!(bar(cx, window), "https://ij8nrifm.example/b");
-    ui(cx, window, |window, cx| window.click("browser-url", cx));
-    ui(cx, window, |window, cx| window.input("た時ばか", cx));
+    click(cx, window, "browser-url");
+    input(cx, window, "た時ばか");
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(a), cx)));
     ui(cx, window, |_, _| {});
     assert_eq!(bar(cx, window), "https://ij8nrifm.example/a");
@@ -1892,19 +1757,13 @@ fn the_url_bar_shows_the_tab_that_is_switched_to(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_small_window_follows_the_page(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/");
     world.send(tab, Event::Popup("https://ij8nrifm.example/b".into()));
     cx.run_until_parked();
     let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
         .expect("と見当がつかぬ何でも薄暗いじめ");
-    let popup = cx
-        .update(|cx| cx.windows())
-        .into_iter()
-        .find(|w| *w != window)
-        .expect("いう話であるしかしその");
+    let popup = other_window(cx, window).expect("いう話であるしかしその");
     ui(cx, popup, |_, _| {});
     move_page(&world, small, "https://ij8nrifm.example/b#2", Event::Moved);
     ui(cx, popup, |_, _| {});
@@ -1975,9 +1834,7 @@ fn last_pdf(fake: &Fake) -> String {
 
 #[gpui_kit::test]
 fn downloads_show_in_the_header_with_a_count(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     ui(cx, window, |window, _| {
         assert!(window.try_find("open-downloads").is_none(), "に載せられて")
@@ -2010,7 +1867,7 @@ fn downloads_show_in_the_header_with_a_count(cx: &mut TestAppContext) {
     let item =
         |cx: &mut TestAppContext| cx.update(|cx| downloads::shared(cx).read(cx).items[0].clone());
     assert_eq!(item(cx).ratio(), Some(0.25));
-    ui(cx, window, |window, cx| window.click("open-downloads", cx));
+    click(cx, window, "open-downloads");
     ui(cx, window, |window, _| {
         assert!(window.find(("download", 0usize)).visible());
         assert!(window.try_find("open-downloads-count").is_none());
@@ -2037,7 +1894,7 @@ fn downloads_show_in_the_header_with_a_count(cx: &mut TestAppContext) {
             "{list:?} {button:?}"
         );
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     std::fs::write(&path, vec![0u8; 2048]).unwrap();
     world.send(
         tab,
@@ -2053,15 +1910,9 @@ fn downloads_show_in_the_header_with_a_count(cx: &mut TestAppContext) {
     });
     assert_eq!(item(cx).state, downloads::State::Done);
     assert_eq!(item(cx).received, 2048);
-    let saved = cx.update(|cx| {
-        malakt_mahoz::db::shared(cx)
-            .read(cx)
-            .store
-            .setting("browser.downloads")
-            .unwrap()
-    });
+    let saved = store(cx, |s| s.setting("browser.downloads").unwrap());
     assert!(saved.is_some_and(|s| s.contains("とい.zip")));
-    ui(cx, window, |window, cx| window.click("open-downloads", cx));
+    click(cx, window, "open-downloads");
     ui(cx, window, |window, cx| {
         window.hover(("download", 0usize), cx)
     });
@@ -2071,22 +1922,16 @@ fn downloads_show_in_the_header_with_a_count(cx: &mut TestAppContext) {
         assert!(reveal.visible() && remove.visible());
         assert_eq!(reveal.bounds().size, remove.bounds().size);
     });
-    ui(cx, window, |window, cx| {
-        window.click(("download-remove", 0usize), cx)
-    });
+    click(cx, window, ("download-remove", 0usize));
     assert!(cx.update(|cx| downloads::shared(cx).read(cx).items.is_empty()));
     assert!(path.exists());
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("open-downloads").is_none())
-    });
+    press(cx, window, "escape");
+    assert!(!found(cx, window, "open-downloads"));
 }
 
 #[gpui_kit::test]
 fn a_failed_download_says_so(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     let url = "https://ij8nrifm.example/a.zip".to_owned();
     world.send(
@@ -2106,7 +1951,7 @@ fn a_failed_download_says_so(cx: &mut TestAppContext) {
         }),
     );
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("open-downloads", cx));
+    click(cx, window, "open-downloads");
     let state = cx.update(|cx| downloads::shared(cx).read(cx).items[0].state.clone());
     assert!(
         matches!(state, downloads::State::Failed { .. }),
@@ -2114,16 +1959,12 @@ fn a_failed_download_says_so(cx: &mut TestAppContext) {
     );
     let detail = cx.update(|cx| downloads::shared(cx).read(cx).items[0].detail(0));
     assert_eq!(detail, "ダウンロードできませんでした");
-    ui(cx, window, |window, _| {
-        assert!(window.find(("download", 0usize)).visible())
-    });
+    assert!(visible(cx, window, ("download", 0usize)));
 }
 
 #[gpui_kit::test]
 fn ctrl_p_saves_the_page_as_a_pdf(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/report");
     let fake = world.fake(tab);
     let dir = tempfile::tempdir().unwrap();
@@ -2131,29 +1972,20 @@ fn ctrl_p_saves_the_page_as_a_pdf(cx: &mut TestAppContext) {
     world.send(tab, Event::Title("週次: 報告".into()));
     cx.run_until_parked();
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, _| {
-        assert!(window.find("browser-print").visible())
-    });
+    assert!(visible(cx, window, "browser-print"));
     assert!(!fake.visible.get(), "は記憶している吾輩はここで始");
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("browser-print").is_none())
-    });
+    press(cx, window, "escape");
+    assert!(!found(cx, window, "browser-print"));
     assert!(fake.visible.get());
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, cx| {
-        window.input("うのは", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "うのは", "enter");
     let call = last_pdf(&fake);
     let saved = dir.path().join("うのは.pdf");
     assert_eq!(call, format!("pdf {}", saved.display()));
     let item = cx.update(|cx| downloads::shared(cx).read(cx).items[0].clone());
     assert_eq!(item.kind, downloads::Kind::Pdf);
     assert!(item.running());
-    ui(cx, window, |window, _| {
-        assert!(window.find("open-downloads-count").visible())
-    });
+    assert!(visible(cx, window, "open-downloads-count"));
     let done = fake.pdf.borrow_mut().take().expect("PDF めじめした所");
     write_pdf(&saved, 1, true);
     done(Ok(()));
@@ -2162,10 +1994,7 @@ fn ctrl_p_saves_the_page_as_a_pdf(cx: &mut TestAppContext) {
     assert_eq!(item.state, downloads::State::Done);
     assert_eq!(item.received, std::fs::metadata(&saved).unwrap().len());
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, cx| {
-        window.input("うのは", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "うのは", "enter");
     assert!(cx.did_prompt_for_new_path());
     let asked_in = Rc::new(RefCell::new(std::path::PathBuf::new()));
     let seen = asked_in.clone();
@@ -2181,9 +2010,7 @@ fn ctrl_p_saves_the_page_as_a_pdf(cx: &mut TestAppContext) {
     fake.pdf.borrow_mut().take().unwrap()(Ok(()));
     cx.run_until_parked();
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-submit", cx)
-    });
+    click(cx, window, "browser-print-submit");
     let call = last_pdf(&fake);
     assert!(call.ends_with("週次_ 報告.pdf"), "{call}");
 }
@@ -2193,9 +2020,7 @@ fn the_pdf_is_named_after_the_title_the_page_sets_for_printing(cx: &mut TestAppC
     let (world, window, tab, fake, dir) = pdf_page(cx);
     *fake.print_title.borrow_mut() = Some("ぬ何でも薄暗_してい_20000101".into());
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-submit", cx)
-    });
+    click(cx, window, "browser-print-submit");
     let call = last_pdf(&fake);
     let saved = dir.path().join("ぬ何でも薄暗_してい_20000101.pdf");
     assert_eq!(call, format!("pdf {}", saved.display()));
@@ -2204,7 +2029,7 @@ fn the_pdf_is_named_after_the_title_the_page_sets_for_printing(cx: &mut TestAppC
     cx.run_until_parked();
     fake.hold_print_title.set(true);
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, cx| window.input("かと", cx));
+    input(cx, window, "かと");
     let answer = fake
         .held_print_title
         .borrow_mut()
@@ -2212,24 +2037,13 @@ fn the_pdf_is_named_after_the_title_the_page_sets_for_printing(cx: &mut TestAppC
         .expect("ニャーニャー泣い");
     answer(serde_json::to_string("ぬ何でも薄暗_してい_20000101").unwrap());
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    press(cx, window, "enter");
     let call = last_pdf(&fake);
     assert!(call.ends_with("かと.pdf"), "{call}");
 }
 
-fn pick(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
-    ui(cx, window, |window, cx| {
-        let center = window.find_by_label(label).bounds().center();
-        window.pointer_move(center, None, cx);
-        window.pointer_down(center, MouseButton::Left, cx);
-        window.pointer_up(center, MouseButton::Left, cx);
-    });
-}
-
 fn pdf_page(cx: &mut TestAppContext) -> (World, AnyWindowHandle, u64, Rc<Fake>, tempfile::TempDir) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/report");
     let fake = world.fake(tab);
     let dir = tempfile::tempdir().unwrap();
@@ -2250,20 +2064,12 @@ fn print_settings_reach_the_pdf_and_are_remembered(cx: &mut TestAppContext) {
         );
         window.click("browser-print-more", cx);
     });
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-margins", cx)
-    });
+    click(cx, window, "browser-print-margins");
     pick(cx, window, "なし");
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-layout", cx)
-    });
+    click(cx, window, "browser-print-layout");
     pick(cx, window, "横");
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-backgrounds", cx);
-    });
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-submit", cx)
-    });
+    click(cx, window, "browser-print-backgrounds");
+    click(cx, window, "browser-print-submit");
     let (setup, pages) = fake.pdf_setup.borrow().last().cloned().unwrap();
     assert_eq!(setup.margins, Margins::None);
     assert!(setup.landscape);
@@ -2276,21 +2082,11 @@ fn print_settings_reach_the_pdf_and_are_remembered(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let item = cx.update(|cx| downloads::shared(cx).read(cx).items[0].clone());
     assert_eq!(item.state, downloads::State::Done);
-    let stored = cx.update(|cx| {
-        malakt_mahoz::db::shared(cx)
-            .read(cx)
-            .store
-            .setting(print_setup::SETTING)
-            .unwrap()
-    });
+    let stored = store(cx, |s| s.setting(print_setup::SETTING).unwrap());
     assert!(stored.is_some(), "しかもあとで聞くと");
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, _| {
-        assert!(window.find("browser-print-margins").visible());
-    });
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-submit", cx)
-    });
+    assert!(visible(cx, window, "browser-print-margins"));
+    click(cx, window, "browser-print-submit");
     let (again, _) = fake.pdf_setup.borrow().last().cloned().unwrap();
     assert_eq!(again, setup);
 }
@@ -2299,13 +2095,9 @@ fn print_settings_reach_the_pdf_and_are_remembered(cx: &mut TestAppContext) {
 fn odd_pages_are_kept_after_saving(cx: &mut TestAppContext) {
     let (world, window, tab, fake, dir) = pdf_page(cx);
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-pages", cx)
-    });
+    click(cx, window, "browser-print-pages");
     pick(cx, window, "奇数ページのみ");
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-submit", cx)
-    });
+    click(cx, window, "browser-print-submit");
     let (setup, pages) = fake.pdf_setup.borrow().last().cloned().unwrap();
     assert_eq!(setup.pages, Pages::Odd);
     assert_eq!(pages, None, "1 人間とい、している吾");
@@ -2323,24 +2115,14 @@ fn odd_pages_are_kept_after_saving(cx: &mut TestAppContext) {
 fn chosen_pages_side_by_side_are_counted_first(cx: &mut TestAppContext) {
     let (world, window, tab, fake, dir) = pdf_page(cx);
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-pages", cx)
-    });
+    click(cx, window, "browser-print-pages");
     pick(cx, window, "カスタム");
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-ranges", cx);
-    });
-    ui(cx, window, |window, cx| window.input("2-", cx));
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-more", cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-per-sheet", cx)
-    });
+    click(cx, window, "browser-print-ranges");
+    input(cx, window, "2-");
+    click(cx, window, "browser-print-more");
+    click(cx, window, "browser-print-per-sheet");
     pick(cx, window, "2");
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-submit", cx)
-    });
+    click(cx, window, "browser-print-submit");
     let saved = dir.path().join("報告.pdf");
     let (first, pages) = fake.pdf_setup.borrow().last().cloned().unwrap();
     assert_eq!(first.per_sheet, 1, "という人間中で一番獰");
@@ -2367,32 +2149,24 @@ fn chosen_pages_side_by_side_are_counted_first(cx: &mut TestAppContext) {
 fn wrong_page_ranges_cannot_be_saved(cx: &mut TestAppContext) {
     let (world, window, tab, fake, _dir) = pdf_page(cx);
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-pages", cx)
-    });
+    click(cx, window, "browser-print-pages");
     pick(cx, window, "カスタム");
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-ranges", cx)
-    });
-    ui(cx, window, |window, cx| window.input("3-1", cx));
+    click(cx, window, "browser-print-ranges");
+    input(cx, window, "3-1");
     ui(cx, window, |window, cx| {
         assert!(window.find("browser-print-problem").visible());
         assert_eq!(window.find("browser-print-submit").disabled(), Some(true));
         window.press("enter", cx);
     });
     assert!(fake.pdf_setup.borrow().is_empty(), "保存しない");
-    ui(cx, window, |window, _| {
-        assert!(window.find("browser-print").visible())
-    });
+    assert!(visible(cx, window, "browser-print"));
 }
 
 #[gpui_kit::test]
 fn a_pdf_without_embedded_fonts_fails(cx: &mut TestAppContext) {
     let (world, window, tab, fake, dir) = pdf_page(cx);
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-submit", cx)
-    });
+    click(cx, window, "browser-print-submit");
     let saved = dir.path().join("報告.pdf");
     write_pdf(&saved, 1, false);
     fake.pdf.borrow_mut().take().unwrap()(Ok(()));
@@ -2431,9 +2205,7 @@ fn the_print_dialog_previews_the_pages(cx: &mut TestAppContext) {
     });
     assert_eq!(terms(cx, |t| t.preview(tab).unwrap().pages.len()), 2);
     assert!(!path.exists(), "プレビューの PDF は消す");
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-layout", cx)
-    });
+    click(cx, window, "browser-print-layout");
     pick(cx, window, "横");
     cx.executor().advance_clock(browser::PREVIEW_WAIT);
     cx.run_until_parked();
@@ -2442,9 +2214,7 @@ fn the_print_dialog_previews_the_pages(cx: &mut TestAppContext) {
     let again = std::path::PathBuf::from(last_pdf(&fake).trim_start_matches("pdf "));
     assert_ne!(again, path);
     let made = fake.pdf_setup.borrow().len();
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-submit", cx)
-    });
+    click(cx, window, "browser-print-submit");
     assert_eq!(
         fake.pdf_setup.borrow().len(),
         made,
@@ -2471,13 +2241,9 @@ fn a_setting_changed_back_keeps_the_preview(cx: &mut TestAppContext) {
     fake.pdf.borrow_mut().take().unwrap()(Ok(()));
     cx.run_until_parked();
     let made = fake.pdf_setup.borrow().len();
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-layout", cx)
-    });
+    click(cx, window, "browser-print-layout");
     pick(cx, window, "横");
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-layout", cx)
-    });
+    click(cx, window, "browser-print-layout");
     pick(cx, window, "縦");
     cx.executor().advance_clock(browser::PREVIEW_WAIT);
     cx.run_until_parked();
@@ -2516,9 +2282,7 @@ fn pdfs_follow_the_download_rules(cx: &mut TestAppContext) {
         downloads::shared(cx).update(cx, |d, cx| d.set_rules(rules.clone(), cx).unwrap())
     });
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-submit", cx)
-    });
+    click(cx, window, "browser-print-submit");
     let today = download_rules::today();
     let want = chosen
         .path()
@@ -2526,13 +2290,7 @@ fn pdfs_follow_the_download_rules(cx: &mut TestAppContext) {
         .join("報告.pdf");
     assert_eq!(last_pdf(&fake), format!("pdf {}", want.display()));
     assert!(want.parent().unwrap().is_dir(), "しかもあとで聞くとそ");
-    let stored = cx.update(|cx| {
-        malakt_mahoz::db::shared(cx)
-            .read(cx)
-            .store
-            .setting(download_rules::SETTING)
-            .unwrap()
-    });
+    let stored = store(cx, |s| s.setting(download_rules::SETTING).unwrap());
     let stored: Rules = serde_json::from_str(&stored.unwrap()).unwrap();
     assert_eq!(stored, rules);
 }
@@ -2553,17 +2311,13 @@ fn pdfs_ask_where_to_save(cx: &mut TestAppContext) {
         })
     });
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-submit", cx)
-    });
+    click(cx, window, "browser-print-submit");
     assert!(cx.did_prompt_for_new_path());
     cx.simulate_new_path_selection(|_| None);
     cx.run_until_parked();
     assert!(fake.pdf_setup.borrow().is_empty(), "生という人間中で一番獰");
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-submit", cx)
-    });
+    click(cx, window, "browser-print-submit");
     let target = dir.path().join("しいとも思.pdf");
     let chosen = target.clone();
     cx.simulate_new_path_selection(move |_| Some(chosen));
@@ -2573,9 +2327,7 @@ fn pdfs_ask_where_to_save(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn downloads_move_to_the_chosen_place(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("とい.zip");
@@ -2645,9 +2397,7 @@ fn downloads_move_to_the_chosen_place(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_download_with_a_taken_name_asks_where_instead_of_numbering(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     let dir = tempfile::tempdir().unwrap();
     cx.update(|cx| cx.set_global(downloads::DownloadDir(dir.path().to_owned())));
@@ -2726,21 +2476,14 @@ fn right_click_header(cx: &mut TestAppContext, window: AnyWindowHandle) {
 
 #[gpui_kit::test]
 fn the_page_comes_back_after_a_right_click_menu(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
-    cx.update_window(window, |_, window, cx| {
-        browser::open("https://ij8nrifm.example/", window, cx)
-    })
-    .unwrap();
-    ui(cx, window, |_, _| {});
-    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let (world, window, _view) = start_with_chat(cx);
+    let tab = open_page(cx, window, "https://ij8nrifm.example/");
     let fake = world.fake(tab);
     assert!(fake.visible.get());
     right_click_header(cx, window);
     assert!(cx.update(|cx| browser::menus_open(cx)));
     assert!(!fake.visible.get());
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(!cx.update(|cx| browser::menus_open(cx)));
     assert!(fake.visible.get(), "Esc た事だけは記憶している吾輩はここで");
     right_click_header(cx, window);
@@ -2750,27 +2493,21 @@ fn the_page_comes_back_after_a_right_click_menu(cx: &mut TestAppContext) {
     assert!(fake.visible.get(), "しその当時は何という考もなか");
     right_click_header(cx, window);
     assert!(!fake.visible.get());
-    ui(cx, window, |window, cx| window.click("toggle-sidebar", cx));
+    click(cx, window, "toggle-sidebar");
     assert!(!cx.update(|cx| browser::menus_open(cx)));
     assert!(fake.visible.get(), "じがあったばかりである吾輩は猫で");
 }
 
 #[gpui_kit::test]
 fn switching_tabs_under_the_print_dialog_keeps_both_pages(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let first = open_page(cx, window, "https://ij8nrifm.example/one");
     let second = open_page(cx, window, "https://ij8nrifm.example/two");
     let (one, two) = (world.fake(first), world.fake(second));
     press_in_page(cx, &world, window, second, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, _| {
-        assert!(window.find("browser-print").visible())
-    });
+    assert!(visible(cx, window, "browser-print"));
     assert!(!two.visible.get(), "は記憶している吾輩はここで始");
-    ui(cx, window, |window, cx| {
-        window.click(("browser-tab", first as usize), cx)
-    });
+    click(cx, window, ("browser-tab", first as usize));
     ui(cx, window, |window, _| {
         assert!(
             window.try_find("browser-print").is_none(),
@@ -2778,18 +2515,14 @@ fn switching_tabs_under_the_print_dialog_keeps_both_pages(cx: &mut TestAppContex
         )
     });
     assert!(one.visible.get(), "と浮いた時ばかりは何だかフワ");
-    ui(cx, window, |window, cx| {
-        window.click(("browser-tab", second as usize), cx)
-    });
+    click(cx, window, ("browser-tab", second as usize));
     assert!(two.visible.get(), "は書生という人間中で一番");
     assert!(!one.visible.get());
 }
 
 #[gpui_kit::test]
 fn the_downloads_list_hides_the_page_that_is_shown(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let first = open_page(cx, window, "https://ij8nrifm.example/one");
     let second = open_page(cx, window, "https://ij8nrifm.example/two");
     let (one, two) = (world.fake(first), world.fake(second));
@@ -2803,21 +2536,15 @@ fn the_downloads_list_hides_the_page_that_is_shown(cx: &mut TestAppContext) {
         }),
     );
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("open-downloads", cx));
+    click(cx, window, "open-downloads");
     assert!(!two.visible.get(), "れは書生という人間中で");
-    ui(cx, window, |window, cx| {
-        window.press(key("ctrl-shift-tab", "ctrl-shift-tab"), cx)
-    });
+    press(cx, window, key("ctrl-shift-tab", "ctrl-shift-tab"));
     assert_eq!(terms(cx, |t| t.active_page().map(|p| p.id)), Some(first));
-    ui(cx, window, |window, _| {
-        assert!(window.find("downloads").visible())
-    });
+    assert!(visible(cx, window, "downloads"));
     assert!(!one.visible.get(), "れは書生と、はここで始めて人間というも");
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(one.visible.get(), "載せられてぷう");
-    ui(cx, window, |window, cx| {
-        window.click(("browser-tab", second as usize), cx)
-    });
+    click(cx, window, ("browser-tab", second as usize));
     assert!(two.visible.get(), "暗いじめじめした所でニャ");
 }
 
@@ -2873,14 +2600,10 @@ fn tabs_stay_visible_beside_a_long_ai_tab(cx: &mut TestAppContext) {
         .map(|id| ("browser-tab", *id as usize).into())
         .collect();
     inside(cx, &tab_ids);
-    ui(cx, window, |window, cx| {
-        window.click(("browser-tab", ids[1] as usize), cx)
-    });
+    click(cx, window, ("browser-tab", ids[1] as usize));
     assert!(world.fake(ids[1]).visible.get());
     inside(cx, &[("term-close", ids[1] as usize).into()]);
-    ui(cx, window, |window, cx| {
-        window.click(("term-close", ids[1] as usize), cx)
-    });
+    click(cx, window, ("term-close", ids[1] as usize));
     assert_eq!(terms(cx, |t| t.pages.len()), 1);
 }
 
@@ -2931,9 +2654,7 @@ fn set_browser_links(cx: &mut TestAppContext, on: bool) {
 
 #[gpui_kit::test]
 fn a_github_link_gh_cannot_read_is_read_in_the_browser(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, view) = open(cx);
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = start_chat(cx);
     set_browser_links(cx, true);
     let link = "https://github.com/v45vilpg/app/issues/12";
     let answer = json!({
@@ -2953,21 +2674,13 @@ fn a_github_link_gh_cannot_read_is_read_in_the_browser(cx: &mut TestAppContext) 
     assert!(fake.dropped.get(), "しかもあとで聞くとそれは書");
     assert!(!fake.visible.get());
     assert!(terms(cx, |t| t.pages.is_empty()));
-    let saved = cx.update(|cx| {
-        malakt_mahoz::db::shared(cx)
-            .read(cx)
-            .store
-            .setting("browser.tabs")
-            .unwrap()
-    });
+    let saved = store(cx, |s| s.setting("browser.tabs").unwrap());
     assert_eq!(saved, None);
 }
 
 #[gpui_kit::test]
 fn the_browser_is_not_used_for_links_unless_turned_on(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, view) = open(cx);
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = start_chat(cx);
     let link = "https://github.com/v45vilpg/app/issues/12";
     let reader = fetch_with_page(cx, window, &pane, &world, "github_fetch", link, json!({}));
     assert_eq!(reader, None);
@@ -2979,9 +2692,7 @@ fn the_browser_is_not_used_for_links_unless_turned_on(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_slack_link_the_cli_cannot_read_is_read_in_the_browser(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, view) = open(cx);
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = start_chat(cx);
     set_browser_links(cx, true);
     let link = "https://t54mo7v4.slack.com/archives/C0123ABCD/p1700000000123456";
     let body = json!({"ok": true, "messages": [
@@ -3015,9 +2726,7 @@ fn a_slack_link_the_cli_cannot_read_is_read_in_the_browser(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn slack_links_skip_the_cli_after_it_could_not_be_used(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, view) = open(cx);
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = start_chat(cx);
     set_browser_links(cx, true);
     let asked = || world.slack_asked.load(std::sync::atomic::Ordering::SeqCst);
     for (n, text) in ["1 件目", "2 件目"].into_iter().enumerate() {
@@ -3096,9 +2805,7 @@ fn slack_links_are_read_only_in_the_browser_when_chosen(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn a_link_neither_can_read_reports_both_reasons(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, view) = open(cx);
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = start_chat(cx);
     set_browser_links(cx, true);
     let link = "https://github.com/v45vilpg/app/issues/12";
     let answer = json!({
@@ -3134,14 +2841,7 @@ fn make_artifact(cx: &mut TestAppContext, task: Option<&str>, title: &str, body:
 }
 
 fn artifact_body(cx: &mut TestAppContext, id: &str) -> Option<String> {
-    cx.update(|cx| {
-        malakt_mahoz::db::shared(cx)
-            .read(cx)
-            .store
-            .artifact(id)
-            .ok()
-            .map(|a| a.body)
-    })
+    store(cx, |s| s.artifact(id).ok().map(|a| a.body))
 }
 
 fn set_artifact_body(cx: &mut TestAppContext, id: &str, body: &str) {
@@ -3172,7 +2872,7 @@ fn an_artifact_opens_from_its_task_and_follows_changes(cx: &mut TestAppContext) 
     let task = task_with(cx, "");
     let id = make_artifact(cx, Some(&task), "かったただ彼", "<h1>かっ</h1><p>10 件</p>");
     let other = make_artifact(cx, None, "メモ", "<p>メモ</p>");
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    click(cx, window, "ai-toggle");
     open_task(cx, window, &view, &task);
     ui(cx, window, |window, cx| {
         assert!(window.find(("task-artifact", 0usize)).visible());
@@ -3184,17 +2884,9 @@ fn an_artifact_opens_from_its_task_and_follows_changes(cx: &mut TestAppContext) 
     assert_eq!(terms(cx, |t| t.page(tab).unwrap().url.clone()), url);
     let fake = world.fake(tab);
     assert_eq!(*fake.url.borrow(), url);
-    ui(cx, window, |window, cx| {
-        window.click(("task-artifact", 0usize), cx)
-    });
+    click(cx, window, ("task-artifact", 0usize));
     assert_eq!(terms(cx, |t| t.pages.len()), 1);
-    let saved = cx.update(|cx| {
-        malakt_mahoz::db::shared(cx)
-            .read(cx)
-            .store
-            .setting("browser.tabs")
-            .unwrap()
-    });
+    let saved = store(cx, |s| s.setting("browser.tabs").unwrap());
     assert!(saved.is_some_and(|saved| saved.contains(&url)));
 
     set_artifact_body(cx, &other, "<p>メモ 2</p>");
@@ -3207,23 +2899,17 @@ fn an_artifact_opens_from_its_task_and_follows_changes(cx: &mut TestAppContext) 
     ui(cx, window, |_, _| {});
     assert_eq!(reloads(&fake), 1);
 
-    ui(cx, window, |window, cx| {
-        window.click(("task-artifact-remove", 0usize), cx)
-    });
+    click(cx, window, ("task-artifact-remove", 0usize));
     assert_eq!(artifact_body(cx, &id), None);
     assert_eq!(reloads(&fake), 2);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("task-artifact", 0usize)).is_none());
-    });
+    assert!(!found(cx, window, ("task-artifact", 0usize)));
     cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
             assert!(db.store.undo().unwrap());
             cx.notify();
         })
     });
-    ui(cx, window, |window, _| {
-        assert!(window.find(("task-artifact", 0usize)).visible());
-    });
+    assert!(visible(cx, window, ("task-artifact", 0usize)));
     assert_eq!(
         artifact_body(cx, &id).as_deref(),
         Some("<h1>かっ</h1><p>12 件</p>")
@@ -3233,9 +2919,7 @@ fn an_artifact_opens_from_its_task_and_follows_changes(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, view) = open(cx);
-    let pane = open_chat(cx, window, &view);
+    let (world, window, view, pane) = start_chat(cx);
     world.call(
         "create_artifact",
         json!({"title": "て人間と", "kind": "markdown", "content": "# て人間と\n\n- [x] があ"}),
@@ -3294,9 +2978,7 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
     ui(cx, window, |_, _| {});
     assert!(terms(cx, |t| t.pages.is_empty()));
 
-    ui(cx, window, |window, cx| {
-        window.click(("artifact-chip", 0usize), cx)
-    });
+    click(cx, window, ("artifact-chip", 0usize));
     assert_eq!(
         terms(cx, |t| t.active_page().map(|p| p.url.clone())),
         Some(url.clone())
@@ -3307,18 +2989,14 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
             terms.close(id, cx);
         })
     });
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    click(cx, window, "ai-toggle");
 
     let gone = task_with(cx, &malakt_core::artifact::url("01NOSUCH"));
     open_task(cx, window, &view, &gone);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("artifact-chip", 0usize)).is_none());
-    });
+    assert!(!found(cx, window, ("artifact-chip", 0usize)));
     let task = task_with(cx, &format!("{link}\n表を見てください"));
     open_task(cx, window, &view, &task);
-    ui(cx, window, |window, cx| {
-        window.click(("artifact-chip", 0usize), cx)
-    });
+    click(cx, window, ("artifact-chip", 0usize));
     assert_eq!(
         terms(cx, |t| t.active_page().map(|p| p.url.clone())),
         Some(url)
@@ -3327,13 +3005,7 @@ fn an_artifact_opens_from_the_reply_and_the_description(cx: &mut TestAppContext)
 }
 
 fn artifact_now(cx: &mut TestAppContext, id: &str) -> Option<malakt_core::artifact::Artifact> {
-    cx.update(|cx| {
-        malakt_mahoz::db::shared(cx)
-            .read(cx)
-            .store
-            .artifact(id)
-            .ok()
-    })
+    store(cx, |s| s.artifact(id).ok())
 }
 
 fn set_editor_body(
@@ -3354,7 +3026,7 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
     let (window, view) = open(cx);
     let task = task_with(cx, "");
     let id = make_artifact(cx, Some(&task), "かったただ彼", "<h1>かっ</h1>");
-    ui(cx, window, |window, cx| window.click("nav-artifacts", cx));
+    click(cx, window, "nav-artifacts");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Artifacts));
     ui(cx, window, |window, _| {
         assert!(window.find(("artifact-row", 0usize)).visible());
@@ -3365,32 +3037,26 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", 0usize), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("artifact-edit", 0usize), cx)
-    });
+    click(cx, window, ("artifact-edit", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::ArtifactEdit));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Artifacts));
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", 0usize), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("artifact-edit", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| window.click("artifact-save", cx));
+    click(cx, window, ("artifact-edit", 0usize));
+    click(cx, window, "artifact-save");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Artifacts));
     assert_eq!(artifact_now(cx, &id).unwrap(), before);
 
-    ui(cx, window, |window, cx| {
-        window.click(("artifact-row", 0usize), cx)
-    });
+    click(cx, window, ("artifact-row", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
     let url = malakt_mahoz::artifact::page_url(&id);
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     assert_eq!(*world.fake(tab).url.borrow(), url);
 
-    ui(cx, window, |window, cx| window.click("nav-artifacts", cx));
-    ui(cx, window, |window, cx| window.click("artifact-new", cx));
+    click(cx, window, "nav-artifacts");
+    click(cx, window, "artifact-new");
     pick(cx, window, "Markdown");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::ArtifactEdit));
     let made = cx
@@ -3400,10 +3066,7 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
     assert_eq!(made.kind, malakt_core::artifact::Kind::Markdown);
     assert_eq!(made.title, malakt_core::artifact::NEW_TITLE);
     assert_eq!(made.body, malakt_mahoz::artifact_list::template(made.kind));
-    ui(cx, window, |window, cx| {
-        window.input("て人間と", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "て人間と", "enter");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Artifacts));
     let now = artifact_now(cx, &made.id).unwrap();
     assert_eq!(now.title, "て人間と");
@@ -3419,23 +3082,17 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", row), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("artifact-edit", row), cx)
-    });
+    click(cx, window, ("artifact-edit", row));
     set_editor_body(cx, window, &view, "<p>があ 済み</p>");
-    ui(cx, window, |window, cx| {
-        window.click(("artifact-kind", 0usize), cx);
-    });
-    ui(cx, window, |window, cx| window.click("artifact-save", cx));
+    click(cx, window, ("artifact-kind", 0usize));
+    click(cx, window, "artifact-save");
     let now = artifact_now(cx, &made.id).unwrap();
     assert_eq!(now.kind, malakt_core::artifact::Kind::Html);
     assert_eq!(now.body, "<p>があ 済み</p>");
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", row), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("artifact-edit", row), cx)
-    });
+    click(cx, window, ("artifact-edit", row));
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.inputs.artifact_title.read(cx).value(), "て人間と");
@@ -3445,24 +3102,20 @@ fn artifacts_are_listed_made_edited_and_deleted_by_hand(cx: &mut TestAppContext)
             malakt_core::artifact::Kind::Html
         );
     });
-    ui(cx, window, |window, cx| window.click("artifact-cancel", cx));
+    click(cx, window, "artifact-cancel");
 
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", row), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("artifact-delete", row), cx)
-    });
+    click(cx, window, ("artifact-delete", row));
     assert!(artifact_now(cx, &made.id).is_none());
     cx.update(|cx| assert!(view.read(cx).artifacts.iter().all(|a| a.id != made.id)));
-    ui(cx, window, |window, cx| {
-        window.press(key("ctrl-z", "cmd-z"), cx)
-    });
+    press(cx, window, key("ctrl-z", "cmd-z"));
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Artifacts));
     assert_eq!(artifact_now(cx, &made.id).unwrap().title, "て人間と");
     cx.update(|cx| assert!(view.read(cx).artifacts.iter().any(|a| a.id == made.id)));
 
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::None));
 }
 
@@ -3471,20 +3124,18 @@ fn the_artifact_editor_keeps_changes_made_elsewhere(cx: &mut TestAppContext) {
     let _world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
     let id = make_artifact(cx, None, "メモ", "<p>1</p>");
-    ui(cx, window, |window, cx| window.click("nav-artifacts", cx));
+    click(cx, window, "nav-artifacts");
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", 0usize), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("artifact-edit", 0usize), cx)
-    });
+    click(cx, window, ("artifact-edit", 0usize));
 
     set_artifact_body(cx, &id, "<p>2</p>");
     ui(cx, window, |window, cx| {
         let title = view.read(cx).inputs.artifact_title.clone();
         title.update(cx, |s, cx| s.set_value("考もなかっ", window, cx));
     });
-    ui(cx, window, |window, cx| window.click("artifact-save", cx));
+    click(cx, window, "artifact-save");
     let now = artifact_now(cx, &id).unwrap();
     assert_eq!(
         (now.title.as_str(), now.body.as_str()),
@@ -3494,12 +3145,10 @@ fn the_artifact_editor_keeps_changes_made_elsewhere(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", 0usize), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("artifact-edit", 0usize), cx)
-    });
+    click(cx, window, ("artifact-edit", 0usize));
     set_artifact_body(cx, &id, "<p>3</p>");
     set_editor_body(cx, window, &view, "<p>ャーニャー</p>");
-    ui(cx, window, |window, cx| window.click("artifact-save", cx));
+    click(cx, window, "artifact-save");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.modal, Modal::ArtifactEdit);
@@ -3508,22 +3157,20 @@ fn the_artifact_editor_keeps_changes_made_elsewhere(cx: &mut TestAppContext) {
         assert!(error.contains("考もなかっ"), "{error}");
     });
     assert_eq!(artifact_body(cx, &id).as_deref(), Some("<p>3</p>"));
-    ui(cx, window, |window, cx| window.click("artifact-reload", cx));
+    click(cx, window, "artifact-reload");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.error, None);
         assert_eq!(v.inputs.artifact_body.read(cx).value(), "<p>3</p>");
     });
     set_editor_body(cx, window, &view, "<p>4</p>");
-    ui(cx, window, |window, cx| window.click("artifact-save", cx));
+    click(cx, window, "artifact-save");
     assert_eq!(artifact_body(cx, &id).as_deref(), Some("<p>4</p>"));
 
     ui(cx, window, |window, cx| {
         window.hover(("artifact-row", 0usize), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("artifact-edit", 0usize), cx)
-    });
+    click(cx, window, ("artifact-edit", 0usize));
     cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
             db.store.delete_artifact(&id).unwrap();
@@ -3531,7 +3178,7 @@ fn the_artifact_editor_keeps_changes_made_elsewhere(cx: &mut TestAppContext) {
         })
     });
     set_editor_body(cx, window, &view, "<p>5</p>");
-    ui(cx, window, |window, cx| window.click("artifact-save", cx));
+    click(cx, window, "artifact-save");
     cx.update(|cx| {
         let error = view.read(cx).error.clone().expect("前はまだ");
         assert!(error.contains("削除"), "{error}");
@@ -3546,12 +3193,9 @@ fn an_artifact_page_reads_task_data(cx: &mut TestAppContext) {
     let task = task_with(cx, "");
     let id = make_artifact(cx, None, "て人間と", "<p>読み込み中</p>");
     let other = make_artifact(cx, None, "メモ", "<p>メモ</p>");
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    click(cx, window, "ai-toggle");
     let url = malakt_mahoz::artifact::page_url(&id);
-    cx.update_window(window, |_, window, cx| browser::open(&url, window, cx))
-        .unwrap();
-    ui(cx, window, |_, _| {});
-    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let tab = open_page(cx, window, &url);
     let fake = world.fake(tab);
     let answers = |fake: &Fake| -> Vec<String> {
         fake.calls
@@ -3673,7 +3317,7 @@ fn shell_place(cx: &mut TestAppContext, spot: ShellSpot) -> ShellHere {
         }
         ShellSpot::Window => {
             open_shell(cx, window);
-            ui(cx, window, |window, cx| window.click("ai-shell-detach", cx));
+            click(cx, window, "ai-shell-detach");
             match cx.update(|cx| ai::shared(cx).read(cx).shell_place) {
                 ShellPlace::Window(handle) => cx
                     .update(|cx| malakt_mahoz::ipc::local_window(handle, cx))
@@ -3735,12 +3379,9 @@ fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    click(cx, window, "browser-new");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
-    ui(cx, window, |window, cx| {
-        window.input("ij8nrifm.example/a", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "ij8nrifm.example/a", "enter");
     let fake = world.fake(tab);
     assert!(fake
         .calls
@@ -3756,14 +3397,14 @@ fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
         },
     );
     ui(cx, window, |_, _| {});
-    ui(cx, window, |window, cx| window.click("browser-back", cx));
-    ui(cx, window, |window, cx| window.click("browser-reload", cx));
+    click(cx, window, "browser-back");
+    click(cx, window, "browser-reload");
     let calls = fake.calls.borrow().clone();
     assert!(
         calls.ends_with(&["back".to_owned(), "reload".to_owned()]),
         "{calls:?}"
     );
-    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    click(cx, window, "browser-new");
     assert_eq!(terms(cx, |t| t.pages.len()), 2);
 }
 every_shell_place!(every_shell_place_browses, a_browser_works_here);
@@ -3826,7 +3467,7 @@ fn a_tab_a_page_opens_keeps_the_page_that_opened_it(cx: &mut TestAppContext, spo
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    click(cx, window, "browser-new");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     let builds = world.made.borrow().len();
     let opened = world.opened_by(tab, "https://k2vd8qmz.example/sign", false);
@@ -3868,7 +3509,7 @@ fn a_small_window_a_page_opens_keeps_the_page_that_opened_it(
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    click(cx, window, "browser-new");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     let before = cx.update(|cx| cx.windows());
     let opened = world.opened_by(tab, "https://k2vd8qmz.example/gsi", true);
@@ -3884,9 +3525,7 @@ fn a_small_window_a_page_opens_keeps_the_page_that_opened_it(
         .into_iter()
         .find(|w| !before.contains(w))
         .expect("いう話であるしかしその");
-    ui(cx, popup, |window, _| {
-        assert!(window.find("browser-page").visible());
-    });
+    assert!(visible(cx, popup, "browser-page"));
     assert!(!opened.dropped.get(), "{spot:?}");
     assert!(
         opened.calls.borrow().contains(&"move".to_owned()),
@@ -3914,7 +3553,7 @@ fn a_small_window_a_page_opens_docks_into_a_tab(cx: &mut TestAppContext, spot: S
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    click(cx, window, "browser-new");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     let before = cx.update(|cx| cx.windows());
     let opened = world.opened_by(tab, "https://k2vd8qmz.example/dock", true);
@@ -3952,12 +3591,10 @@ fn a_page_hides_in_the_frame_that_leaves_it(cx: &mut TestAppContext, spot: Shell
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    click(cx, window, "browser-new");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
     cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.show_ai(cx)));
-    ui(cx, window, |window, cx| {
-        window.click(("browser-tab", tab as usize), cx)
-    });
+    click(cx, window, ("browser-tab", tab as usize));
     let fake = world.fake(tab);
     assert!(fake.visible.get(), "{spot:?}");
     cx.update_window(window, |_, window, cx| window.click("term-tab-ai", cx))
@@ -3977,7 +3614,7 @@ fn a_page_rounds_its_corners_with_the_card_here(cx: &mut TestAppContext, spot: S
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    click(cx, window, "browser-new");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("名前はまだ無い。");
     ui(cx, window, |_, _| {});
     let fake = world.fake(tab);
@@ -4005,8 +3642,8 @@ fn a_page_rounds_its_corners_with_the_card_here(cx: &mut TestAppContext, spot: S
     }
     if matches!(spot, ShellSpot::Window | ShellSpot::Child) {
         assert_eq!(shown(cx), Corners::default(), "{spot:?}");
-        ui(cx, window, |window, cx| window.click("pane-split", cx));
-        ui(cx, window, |window, cx| window.press("escape", cx));
+        click(cx, window, "pane-split");
+        press(cx, window, "escape");
     }
     let corners = shown(cx);
     assert!(corners.bottom_left >= px(10.), "{spot:?} {corners:?}");
@@ -4047,12 +3684,9 @@ fn a_page_is_translated_from_its_menus_here(cx: &mut TestAppContext, spot: Shell
     let (window, mut on) = (here.window, here.app);
     let cx = &mut on;
     let world = here.world.as_ref().unwrap_or(&world);
-    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    click(cx, window, "browser-new");
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
-    ui(cx, window, |window, cx| {
-        window.input("ij8nrifm.example/a", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "ij8nrifm.example/a", "enter");
     let fake = world.fake(tab);
     let loaded = |world: &World, url: &str, cx: &mut TestAppContext| {
         world.send(
@@ -4122,21 +3756,7 @@ fn open_page_for(cx: &mut TestAppContext, window: AnyWindowHandle, url: &str, ta
 }
 
 fn setting(cx: &mut TestAppContext, key: &str) -> Option<String> {
-    cx.update(|cx| {
-        malakt_mahoz::db::shared(cx)
-            .read(cx)
-            .store
-            .setting(key)
-            .unwrap()
-    })
-}
-
-fn shown(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -> bool {
-    let mut found = false;
-    ui(cx, window, |window, _| {
-        found = window.try_find(id).is_some()
-    });
-    found
+    store(cx, |s| s.setting(key).unwrap())
 }
 
 fn the_task_shows_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
@@ -4152,19 +3772,19 @@ fn the_task_shows_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
         })
     });
     let plain = open_page(cx, window, "https://ij8nrifm.example/other");
-    assert!(!shown(cx, window, "browser-task"));
+    assert!(!found(cx, window, "browser-task"));
     assert_eq!(terms(cx, |t| t.page(plain).unwrap().task.clone()), None);
 
     let tab = open_page_for(cx, window, "https://ij8nrifm.example/pull/1", &id);
     let fake = world.fake(tab);
-    assert!(shown(cx, window, "browser-task"));
-    assert!(!shown(cx, window, "browser-task-side"));
+    assert!(found(cx, window, "browser-task"));
+    assert!(!found(cx, window, "browser-task-side"));
     assert_eq!(setting(cx, "browser.task_side"), None);
     let wide = fake.bounds.get().expect("るしかしその当時は");
 
-    ui(cx, window, |window, cx| window.click("browser-task", cx));
+    click(cx, window, "browser-task");
     ui(cx, window, |_, _| {});
-    assert!(shown(cx, window, "browser-task-side"));
+    assert!(found(cx, window, "browser-task-side"));
     assert_eq!(setting(cx, "browser.task_side").as_deref(), Some("1"));
     ui(cx, window, |window, _| {
         let side = window.within("browser-task-side");
@@ -4197,19 +3817,19 @@ fn the_task_shows_beside_the_page(cx: &mut TestAppContext, spot: ShellSpot) {
         place
     );
     assert_eq!(terms(cx, |t| t.active_page().map(|p| p.id)), Some(tab));
-    assert!(shown(cx, window, "browser-task-side"));
+    assert!(found(cx, window, "browser-task-side"));
 
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(plain), cx)));
     ui(cx, window, |_, _| {});
-    assert!(!shown(cx, window, "browser-task-side"));
+    assert!(!found(cx, window, "browser-task-side"));
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(tab), cx)));
     ui(cx, window, |_, _| {});
-    assert!(shown(cx, window, "browser-task-side"));
+    assert!(found(cx, window, "browser-task-side"));
 
-    ui(cx, window, |window, cx| window.click("close-panel", cx));
+    click(cx, window, "close-panel");
     ui(cx, window, |_, _| {});
-    assert!(!shown(cx, window, "browser-task-side"));
-    assert!(shown(cx, window, "browser-task"));
+    assert!(!found(cx, window, "browser-task-side"));
+    assert!(found(cx, window, "browser-task"));
     assert_eq!(setting(cx, "browser.task_side"), None);
     assert!(terms(cx, |t| t.page(tab).is_some()));
     assert_eq!(
@@ -4241,14 +3861,10 @@ fn a_page_remembers_the_task_it_was_opened_from(cx: &mut TestAppContext) {
     });
     let second = task_with_url(cx, "た時ば", "https://ij8nrifm.example/2");
     open_task(cx, window, &view, &first);
-    ui(cx, window, |window, cx| {
-        window.click(("task-url", 0usize), cx)
-    });
+    click(cx, window, ("task-url", 0usize));
     let one = terms(cx, |t| t.active_page().map(|p| p.id)).unwrap();
     open_task(cx, window, &view, &second);
-    ui(cx, window, |window, cx| {
-        window.click(("task-url", 0usize), cx)
-    });
+    click(cx, window, ("task-url", 0usize));
     let two = terms(cx, |t| t.active_page().map(|p| p.id)).unwrap();
     assert_ne!(one, two);
     assert_eq!(
@@ -4263,7 +3879,7 @@ fn a_page_remembers_the_task_it_was_opened_from(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| v.close_panel(cx))
     })
     .unwrap();
-    ui(cx, window, |window, cx| window.click("browser-task", cx));
+    click(cx, window, "browser-task");
     ui(cx, window, |_, _| {});
     let title = |cx: &mut TestAppContext| {
         let mut two_urls = false;
@@ -4300,13 +3916,7 @@ fn a_page_remembers_the_task_it_was_opened_from(cx: &mut TestAppContext) {
 fn the_task_beside_the_page_comes_back_after_a_restart(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let task = store
-        .create_task(
-            None,
-            &TaskDraft {
-                title: "レビュー".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &TaskDraft::titled("レビュー"))
         .unwrap()
         .id;
     store
@@ -4343,11 +3953,9 @@ fn the_task_beside_the_page_comes_back_after_a_restart(cx: &mut TestAppContext) 
     })
     .unwrap();
     ui(cx, window, |_, _| {});
-    ui(cx, window, |window, cx| {
-        window.click(("browser-tab", tabs[1].0 as usize), cx)
-    });
+    click(cx, window, ("browser-tab", tabs[1].0 as usize));
     ui(cx, window, |_, _| {});
-    assert!(shown(cx, window, "browser-task-side"));
+    assert!(found(cx, window, "browser-task-side"));
     assert_eq!(
         setting(cx, "browser.tab_tasks"),
         Some(json!([null, task]).to_string())
@@ -4356,9 +3964,7 @@ fn the_task_beside_the_page_comes_back_after_a_restart(cx: &mut TestAppContext) 
         setting(cx, "browser.task_side.width").as_deref(),
         Some("360")
     );
-    ui(cx, window, |window, cx| {
-        window.double_click("browser-task-resize", cx)
-    });
+    double_click(cx, window, "browser-task-resize");
     assert_eq!(terms(cx, |t| t.task_side_width), browser::TASK_SIDE_WIDTH);
     assert_eq!(setting(cx, "browser.task_side.width"), None);
     ui(cx, window, |window, cx| {
@@ -4384,9 +3990,7 @@ fn the_task_beside_the_page_comes_back_after_a_restart(cx: &mut TestAppContext) 
         setting(cx, "browser.task_side.width"),
         Some(width.to_string())
     );
-    ui(cx, window, |window, cx| {
-        window.click(("term-close", tabs[1].0 as usize), cx)
-    });
+    click(cx, window, ("term-close", tabs[1].0 as usize));
     assert_eq!(setting(cx, "browser.tab_tasks"), None);
     assert_eq!(setting(cx, "browser.task_side").as_deref(), Some("1"));
     let reopened = cx
@@ -4445,7 +4049,7 @@ fn the_task_beside_the_page_moves_to_its_own_window(cx: &mut TestAppContext) {
     open_shell(cx, window);
     let id = task_with_url(cx, "レビュー", "https://ij8nrifm.example/pull/1");
     open_page_for(cx, window, "https://ij8nrifm.example/pull/1", &id);
-    ui(cx, window, |window, cx| window.click("browser-task", cx));
+    click(cx, window, "browser-task");
     ui(cx, window, |_, _| {});
     let before = cx.update(|cx| cx.windows().len());
     ui(cx, window, |window, cx| {
@@ -4459,8 +4063,8 @@ fn the_task_beside_the_page_moves_to_its_own_window(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     assert_eq!(cx.update(|cx| cx.windows().len()), before + 1);
     assert!(!terms(cx, |t| t.task_side));
-    assert!(!shown(cx, window, "browser-task-side"));
-    assert!(shown(cx, window, "browser-task"));
+    assert!(!found(cx, window, "browser-task-side"));
+    assert!(found(cx, window, "browser-task"));
 }
 
 #[gpui_kit::test]
@@ -4470,9 +4074,9 @@ fn a_deleted_task_beside_the_page_says_so(cx: &mut TestAppContext) {
     open_shell(cx, window);
     let id = task_with_url(cx, "レビュー", "https://ij8nrifm.example/pull/1");
     open_page_for(cx, window, "https://ij8nrifm.example/pull/1", &id);
-    ui(cx, window, |window, cx| window.click("browser-task", cx));
+    click(cx, window, "browser-task");
     ui(cx, window, |_, _| {});
-    assert!(shown(cx, window, "browser-task-side"));
+    assert!(found(cx, window, "browser-task-side"));
     cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
             db.store.delete_task(&id).unwrap();
@@ -4495,7 +4099,7 @@ fn esc_stays_in_the_task_beside_the_page(cx: &mut TestAppContext, spot: ShellSpo
     let cx = &mut on;
     let id = task_with_url(cx, "レビュー", "https://ij8nrifm.example/pull/1");
     open_page_for(cx, window, "https://ij8nrifm.example/pull/1", &id);
-    ui(cx, window, |window, cx| window.click("browser-task", cx));
+    click(cx, window, "browser-task");
     ui(cx, window, |_, _| {});
     ui(cx, window, |window, cx| {
         window.within("browser-task-side").click("detail-title", cx)
@@ -4506,15 +4110,15 @@ fn esc_stays_in_the_task_beside_the_page(cx: &mut TestAppContext, spot: ShellSpo
             .try_find("detail-title")
             .is_none());
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     ui(cx, window, |window, _| {
         assert!(window
             .within("browser-task-side")
             .try_find("detail-title")
             .is_some());
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    assert!(shown(cx, window, "browser-task-side"));
+    press(cx, window, "escape");
+    assert!(found(cx, window, "browser-task-side"));
 }
 every_shell_place!(
     every_shell_place_takes_esc_in_the_task_beside_the_page,
@@ -4530,13 +4134,7 @@ fn the_task_beside_the_page_opens_its_parent(cx: &mut TestAppContext) {
         malakt_mahoz::db::shared(cx).update(cx, |db, _| {
             let parent = db
                 .store
-                .create_task(
-                    None,
-                    &TaskDraft {
-                        title: "親".into(),
-                        ..Default::default()
-                    },
-                )
+                .create_task(None, &TaskDraft::titled("親"))
                 .unwrap()
                 .id;
             let child = db
@@ -4559,7 +4157,7 @@ fn the_task_beside_the_page_opens_its_parent(cx: &mut TestAppContext) {
     let other = open_page(cx, window, "https://ij8nrifm.example/other");
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(tab), cx)));
     ui(cx, window, |_, _| {});
-    ui(cx, window, |window, cx| window.click("browser-task", cx));
+    click(cx, window, "browser-task");
     ui(cx, window, |_, _| {});
     let has_parent = |cx: &mut TestAppContext| {
         let mut found = false;
@@ -4578,7 +4176,7 @@ fn the_task_beside_the_page_opens_its_parent(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     ui(cx, window, |_, _| {});
     assert!(!has_parent(cx), "の当時は何という（{parent}）");
-    assert!(shown(cx, window, "browser-task-side"));
+    assert!(found(cx, window, "browser-task-side"));
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(other), cx)));
     ui(cx, window, |_, _| {});
     cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(tab), cx)));
@@ -4593,17 +4191,15 @@ fn task_keys_work_in_the_task_beside_the_page(cx: &mut TestAppContext, spot: She
     let cx = &mut on;
     let id = task_with_url(cx, "レビュー", "https://ij8nrifm.example/pull/1");
     open_page_for(cx, window, "https://ij8nrifm.example/pull/1", &id);
-    ui(cx, window, |window, cx| window.click("browser-task", cx));
+    click(cx, window, "browser-task");
     ui(cx, window, |_, _| {});
     ui(cx, window, |window, cx| {
         window.within("browser-task-side").click("detail-title", cx)
     });
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    press(cx, window, "enter");
     let copy_link = |cx: &mut TestAppContext| {
         cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new())));
-        ui(cx, window, |window, cx| {
-            window.press(key("ctrl-c", "cmd-c"), cx)
-        });
+        press(cx, window, key("ctrl-c", "cmd-c"));
         let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
         assert_eq!(copied, Some(malakt_core::tasklink::url(&id)));
     };
@@ -4621,19 +4217,19 @@ fn task_keys_work_in_the_task_beside_the_page(cx: &mut TestAppContext, spot: She
         });
         shown
     };
-    ui(cx, window, |window, cx| window.press("f1", cx));
+    press(cx, window, "f1");
     ui(cx, window, |_, _| {});
     assert_eq!(
         keys_shown(cx),
         (true, false),
         "めて人間というも、名前はまだ無いどこ"
     );
-    ui(cx, window, |window, cx| window.press("f1", cx));
+    press(cx, window, "f1");
     cx.run_until_parked();
     ui(cx, window, |_, _| {});
     assert_eq!(keys_shown(cx), (false, false), "閉じる");
     copy_link(cx);
-    ui(cx, window, |window, cx| window.press("f2", cx));
+    press(cx, window, "f2");
     ui(cx, window, |window, _| {
         assert!(
             window
@@ -4660,13 +4256,6 @@ fn start_child(
     let (window, view) = open(b);
     pump(a, b);
     (world, window, view)
-}
-
-fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
-    for _ in 0..4 {
-        a.run_until_parked();
-        b.run_until_parked();
-    }
 }
 
 fn ui_in(
@@ -5022,9 +4611,7 @@ fn a_task_link_brings_the_window_with_the_browser_pane_to_the_front(cx: &mut Tes
         .unwrap();
     assert_eq!(cx.update(|cx| cx.active_window()), Some(task_window));
 
-    ui(cx, task_window, |window, cx| {
-        window.click(("task-url", 0usize), cx)
-    });
+    click(cx, task_window, ("task-url", 0usize));
     ui(cx, browser_window, |_, _| {});
 
     let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("q7xk2mvp");
@@ -5034,12 +4621,8 @@ fn a_task_link_brings_the_window_with_the_browser_pane_to_the_front(cx: &mut Tes
     );
     assert_eq!(cx.update(|cx| ai::shared(cx).read(cx).shell_place), place);
     assert_eq!(cx.update(|cx| cx.active_window()), Some(browser_window));
-    ui(cx, browser_window, |window, _| {
-        assert!(window.find(("browser-tab", tab as usize)).visible());
-    });
-    ui(cx, task_window, |window, _| {
-        assert!(window.try_find(("browser-tab", tab as usize)).is_none());
-    });
+    assert!(visible(cx, browser_window, ("browser-tab", tab as usize)));
+    assert!(!found(cx, task_window, ("browser-tab", tab as usize)));
 }
 
 #[gpui_kit::test]
@@ -5239,19 +4822,15 @@ fn download_settings_are_changed_on_the_settings_screen_and_saved(cx: &mut TestA
     });
     assert_eq!(rules(cx), Rules::default());
 
-    ui(cx, window, |window, cx| window.click("download-ask", cx));
+    click(cx, window, "download-ask");
     assert!(rules(cx).ask);
 
-    ui(cx, window, |window, cx| {
-        window.click("download-subfolder", cx)
-    });
+    click(cx, window, "download-subfolder");
     assert_eq!(
         rules(cx).subfolder.as_deref(),
         Some(download_rules::DEFAULT_PATTERN)
     );
-    ui(cx, window, |window, _| {
-        assert!(window.find("download-pattern-preview").visible());
-    });
+    assert!(visible(cx, window, "download-pattern-preview"));
 
     ui(cx, window, |window, cx| {
         window.click("download-pattern", cx);
@@ -5261,7 +4840,7 @@ fn download_settings_are_changed_on_the_settings_screen_and_saved(cx: &mut TestA
     assert_eq!(rules(cx).subfolder.as_deref(), Some("yyyy/mm"));
 
     let chosen = tempfile::tempdir().unwrap();
-    ui(cx, window, |window, cx| window.click("download-folder", cx));
+    click(cx, window, "download-folder");
     assert!(cx.did_prompt_for_paths());
     let folder = chosen.path().to_owned();
     cx.simulate_path_prompt_response(move |_| Some(vec![folder]));
@@ -5276,15 +4855,11 @@ fn download_settings_are_changed_on_the_settings_screen_and_saved(cx: &mut TestA
     let saved: Rules = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved, rules(cx));
 
-    ui(cx, window, |window, cx| {
-        window.click("download-folder-reset", cx)
-    });
+    click(cx, window, "download-folder-reset");
     assert_eq!(rules(cx).folder, None);
-    ui(cx, window, |window, cx| {
-        window.click("download-subfolder", cx)
-    });
+    click(cx, window, "download-subfolder");
     assert_eq!(rules(cx).subfolder, None);
-    ui(cx, window, |window, cx| window.click("download-ask", cx));
+    click(cx, window, "download-ask");
     assert_eq!(rules(cx), Rules::default());
 }
 
@@ -5317,9 +4892,7 @@ fn download_settings_come_back_after_a_restart(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_downloads_list_clears_what_has_finished(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     let dir = tempfile::tempdir().unwrap();
     download(
@@ -5343,33 +4916,27 @@ fn the_downloads_list_clears_what_has_finished(cx: &mut TestAppContext) {
         cx.update(|cx| downloads::shared(cx).read(cx).activity()),
         Some(None)
     );
-    ui(cx, window, |window, cx| window.click("open-downloads", cx));
+    click(cx, window, "open-downloads");
     assert_eq!(cx.update(|cx| downloads::shared(cx).read(cx).unseen()), 0);
     ui(cx, window, |window, _| {
         assert!(window.find(("download", 0usize)).visible());
         assert!(window.find(("download", 1usize)).visible());
         assert!(window.find("downloads-folder").visible());
     });
-    ui(cx, window, |window, cx| window.click("downloads-clear", cx));
+    click(cx, window, "downloads-clear");
     let left = items(cx);
     assert_eq!(left.len(), 1);
     assert!(left[0].running());
     assert_eq!(left[0].name(), "b.zip");
     assert!(dir.path().join("a.zip").exists());
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("downloads-clear").is_none())
-    });
-    ui(cx, window, |window, cx| window.click("downloads-close", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("downloads").is_none())
-    });
+    assert!(!found(cx, window, "downloads-clear"));
+    click(cx, window, "downloads-close");
+    assert!(!found(cx, window, "downloads"));
 }
 
 #[gpui_kit::test]
 fn download_progress_adds_up_over_the_running_files(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     let dir = tempfile::tempdir().unwrap();
     for (name, received, total) in [("a.zip", 100, 400), ("b.zip", 300, 400)] {
@@ -5395,9 +4962,7 @@ fn download_progress_adds_up_over_the_running_files(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_download_whose_file_is_gone_is_shown_as_missing(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.zip");
@@ -5410,7 +4975,7 @@ fn a_download_whose_file_is_gone_is_shown_as_missing(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     std::fs::remove_file(&path).unwrap();
-    ui(cx, window, |window, cx| window.click("open-downloads", cx));
+    click(cx, window, "open-downloads");
     let item = items(cx).remove(0);
     assert!(item.missing);
     assert_eq!(item.detail(0), "ファイルが見つかりません");
@@ -5424,9 +4989,7 @@ fn a_download_whose_file_is_gone_is_shown_as_missing(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_link_of_a_download_is_copied_from_its_menu(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     let dir = tempfile::tempdir().unwrap();
     let url = "https://ij8nrifm.example/q7xk2mvp.zip";
@@ -5438,7 +5001,7 @@ fn the_link_of_a_download_is_copied_from_its_menu(cx: &mut TestAppContext) {
         Some(true),
     );
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("open-downloads", cx));
+    click(cx, window, "open-downloads");
     ui(cx, window, |window, cx| {
         window.click_with_options(
             ("download", 0usize),
@@ -5455,9 +5018,7 @@ fn the_link_of_a_download_is_copied_from_its_menu(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_downloads_settings_button_opens_the_browser_settings(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     let dir = tempfile::tempdir().unwrap();
     download(
@@ -5468,10 +5029,8 @@ fn the_downloads_settings_button_opens_the_browser_settings(cx: &mut TestAppCont
         Some(true),
     );
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("open-downloads", cx));
-    ui(cx, window, |window, cx| {
-        window.click("downloads-settings", cx)
-    });
+    click(cx, window, "open-downloads");
+    click(cx, window, "downloads-settings");
     ui(cx, window, |_, _| {});
     ui(cx, window, |window, _| {
         assert!(window.try_find("downloads").is_none());
@@ -5495,16 +5054,12 @@ fn a_finished_pdf_is_listed_with_its_size(cx: &mut TestAppContext) {
     assert_eq!(item.state, downloads::State::Done);
     assert_eq!(item.kind, downloads::Kind::Pdf);
     assert_eq!(item.received, 2048);
-    ui(cx, window, |window, _| {
-        assert!(window.find("open-downloads").visible())
-    });
+    assert!(visible(cx, window, "open-downloads"));
 }
 
 #[gpui_kit::test]
 fn the_toolbar_buttons_move_the_page(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let url = "https://ij8nrifm.example/q7xk2mvp";
     let tab = open_page(cx, window, url);
     let fake = world.fake(tab);
@@ -5517,7 +5072,7 @@ fn the_toolbar_buttons_move_the_page(cx: &mut TestAppContext) {
         },
     );
     ui(cx, window, |_, _| {});
-    ui(cx, window, |window, cx| window.click("browser-stop", cx));
+    click(cx, window, "browser-stop");
     world.send(
         tab,
         Event::Load {
@@ -5526,45 +5081,33 @@ fn the_toolbar_buttons_move_the_page(cx: &mut TestAppContext) {
         },
     );
     ui(cx, window, |_, _| {});
-    ui(cx, window, |window, cx| window.click("browser-back", cx));
-    ui(cx, window, |window, cx| window.click("browser-forward", cx));
-    ui(cx, window, |window, cx| window.click("browser-reload", cx));
+    click(cx, window, "browser-back");
+    click(cx, window, "browser-forward");
+    click(cx, window, "browser-reload");
     let calls = fake.calls.borrow().clone();
     let steps: Vec<&String> = calls
         .iter()
         .filter(|c| ["stop", "back", "forward", "reload"].contains(&c.as_str()))
         .collect();
     assert_eq!(steps, ["stop", "back", "forward", "reload"], "{calls:?}");
-    ui(cx, window, |window, cx| {
-        window.click("browser-external", cx)
-    });
+    click(cx, window, "browser-external");
     assert_eq!(cx.opened_url().as_deref(), Some(url));
 }
 
 #[gpui_kit::test]
 fn zoom_keys_on_the_toolbar_zoom_the_page(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/q7xk2mvp");
     let fake = world.fake(tab);
-    ui(cx, window, |window, cx| window.click("browser-url", cx));
+    click(cx, window, "browser-url");
     let zoom = |cx: &mut TestAppContext| terms(cx, |t| t.page(tab).unwrap().zoom);
-    ui(cx, window, |window, cx| {
-        window.press(key("ctrl-=", "cmd-="), cx)
-    });
+    press(cx, window, key("ctrl-=", "cmd-="));
     assert_eq!(zoom(cx), 1.1);
-    ui(cx, window, |window, cx| {
-        window.press(key("ctrl-=", "cmd-="), cx)
-    });
+    press(cx, window, key("ctrl-=", "cmd-="));
     assert_eq!(zoom(cx), 1.25);
-    ui(cx, window, |window, cx| {
-        window.press(key("ctrl--", "cmd--"), cx)
-    });
+    press(cx, window, key("ctrl--", "cmd--"));
     assert_eq!(zoom(cx), 1.1);
-    ui(cx, window, |window, cx| {
-        window.press(key("ctrl-0", "cmd-0"), cx)
-    });
+    press(cx, window, key("ctrl-0", "cmd-0"));
     assert_eq!(zoom(cx), 1.0);
     assert_eq!(
         fake.calls.borrow().last().map(String::as_str),
@@ -5574,19 +5117,13 @@ fn zoom_keys_on_the_toolbar_zoom_the_page(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_find_bar_buttons_search_up_and_down_and_close(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/q7xk2mvp");
     let fake = world.fake(tab);
     press_in_page(cx, &world, window, tab, key("ctrl-f", "cmd-f"));
-    ui(cx, window, |window, cx| window.input("国", cx));
-    ui(cx, window, |window, cx| {
-        window.click("browser-find-next", cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click("browser-find-previous", cx)
-    });
+    input(cx, window, "国");
+    click(cx, window, "browser-find-next");
+    click(cx, window, "browser-find-previous");
     press_in_page(cx, &world, window, tab, key("shift-f3", "cmd-shift-g"));
     let calls = fake.calls.borrow().clone();
     let finds: Vec<&String> = calls.iter().filter(|c| c.starts_with("find")).collect();
@@ -5600,19 +5137,13 @@ fn the_find_bar_buttons_search_up_and_down_and_close(cx: &mut TestAppContext) {
         ],
         "{calls:?}"
     );
-    ui(cx, window, |window, cx| {
-        window.click("browser-find-close", cx)
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("browser-find").is_none())
-    });
+    click(cx, window, "browser-find-close");
+    assert!(!found(cx, window, "browser-find"));
 }
 
 #[gpui_kit::test]
 fn the_downloads_key_opens_the_downloads_list(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     let dir = tempfile::tempdir().unwrap();
     download(
@@ -5623,41 +5154,27 @@ fn the_downloads_key_opens_the_downloads_list(cx: &mut TestAppContext) {
         Some(true),
     );
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("browser-url", cx));
-    ui(cx, window, |window, cx| {
-        window.press(key("ctrl-j", "cmd-shift-j"), cx)
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.find("downloads").visible())
-    });
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("downloads").is_none())
-    });
+    click(cx, window, "browser-url");
+    press(cx, window, key("ctrl-j", "cmd-shift-j"));
+    assert!(visible(cx, window, "downloads"));
+    press(cx, window, "escape");
+    assert!(!found(cx, window, "downloads"));
     cx.update(|cx| cx.dispatch_action(&malakt_mahoz::shell_keys::ShowDownloads));
     ui(cx, window, |_, _| {});
-    ui(cx, window, |window, _| {
-        assert!(window.find("downloads").visible())
-    });
+    assert!(visible(cx, window, "downloads"));
     assert!(!terms(cx, |t| t.show_downloads));
 }
 
 #[gpui_kit::test]
 fn the_small_window_goes_forward_zooms_and_opens_outside(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/");
     let url = "https://ij8nrifm.example/q7xk2mvp";
     world.send(tab, Event::Popup(url.into()));
     cx.run_until_parked();
     let small = terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id))
         .expect("聞くとそれは書生という人間");
-    let popup = cx
-        .update(|cx| cx.windows())
-        .into_iter()
-        .find(|w| *w != window)
-        .expect("で一番獰悪な種族であったそうだこ");
+    let popup = other_window(cx, window).expect("で一番獰悪な種族であったそうだこ");
     ui(cx, popup, |_, _| {});
     let fake = world.fake(small);
     press_in_page(cx, &world, popup, small, key("alt-right", "cmd-]"));
@@ -5666,30 +5183,20 @@ fn the_small_window_goes_forward_zooms_and_opens_outside(cx: &mut TestAppContext
         Some("forward")
     );
     let zoom = |cx: &mut TestAppContext| terms(cx, |t| t.page(small).unwrap().zoom);
-    ui(cx, popup, |window, cx| {
-        window.press(key("ctrl-=", "cmd-="), cx)
-    });
+    press(cx, popup, key("ctrl-=", "cmd-="));
     assert_eq!(zoom(cx), 1.1);
-    ui(cx, popup, |window, cx| {
-        window.press(key("ctrl--", "cmd--"), cx)
-    });
+    press(cx, popup, key("ctrl--", "cmd--"));
     assert_eq!(zoom(cx), 1.0);
-    ui(cx, popup, |window, cx| {
-        window.press(key("ctrl-=", "cmd-="), cx)
-    });
-    ui(cx, popup, |window, cx| {
-        window.press(key("ctrl-0", "cmd-0"), cx)
-    });
+    press(cx, popup, key("ctrl-=", "cmd-="));
+    press(cx, popup, key("ctrl-0", "cmd-0"));
     assert_eq!(zoom(cx), 1.0);
-    ui(cx, popup, |window, cx| {
-        window.press(key("ctrl-=", "cmd-="), cx)
-    });
-    ui(cx, popup, |window, cx| window.click("browser-zoom", cx));
+    press(cx, popup, key("ctrl-=", "cmd-="));
+    click(cx, popup, "browser-zoom");
     assert_eq!(zoom(cx), 1.0);
     assert_eq!(terms(cx, |t| t.page(tab).unwrap().zoom), 1.0);
 
     press_in_page(cx, &world, popup, small, key("ctrl-f", "cmd-f"));
-    ui(cx, popup, |window, cx| window.input("国", cx));
+    input(cx, popup, "国");
     press_in_page(cx, &world, popup, small, key("f3", "cmd-g"));
     press_in_page(cx, &world, popup, small, key("shift-f3", "cmd-shift-g"));
     let finds: Vec<String> = fake
@@ -5703,7 +5210,7 @@ fn the_small_window_goes_forward_zooms_and_opens_outside(cx: &mut TestAppContext
         finds,
         ["find 国 from top", "find 国 next", "find 国 previous"]
     );
-    ui(cx, popup, |window, cx| window.click("popup-external", cx));
+    click(cx, popup, "popup-external");
     assert_eq!(cx.opened_url().as_deref(), Some(url));
 }
 
@@ -5711,34 +5218,18 @@ fn the_small_window_goes_forward_zooms_and_opens_outside(cx: &mut TestAppContext
 fn the_paper_and_the_scale_chosen_reach_the_pdf(cx: &mut TestAppContext) {
     let (world, window, tab, fake, _dir) = pdf_page(cx);
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-printer", cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-pdf", cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-more", cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-paper", cx)
-    });
+    click(cx, window, "browser-print-printer");
+    click(cx, window, "browser-print-pdf");
+    click(cx, window, "browser-print-more");
+    click(cx, window, "browser-print-paper");
     pick(cx, window, "A3");
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-scale", cx)
-    });
+    click(cx, window, "browser-print-scale");
     pick(cx, window, "カスタム");
-    ui(cx, window, |window, _| {
-        assert!(window.find("browser-print-scale-value").visible())
-    });
+    assert!(visible(cx, window, "browser-print-scale-value"));
     if print_setup::HEADER_FOOTER {
-        ui(cx, window, |window, cx| {
-            window.click("browser-print-header-footer", cx)
-        });
+        click(cx, window, "browser-print-header-footer");
     }
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-submit", cx)
-    });
+    click(cx, window, "browser-print-submit");
     let (setup, _) = fake.pdf_setup.borrow().last().cloned().unwrap();
     assert_eq!(setup.paper, print_setup::Paper::A3);
     assert_eq!(setup.scale, Some(100));
@@ -5750,9 +5241,7 @@ fn the_print_dialog_closes_without_printing(cx: &mut TestAppContext) {
     let (world, window, tab, fake, _dir) = pdf_page(cx);
     for close in ["browser-print-close", "browser-print-cancel", "outside"] {
         press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-        ui(cx, window, |window, _| {
-            assert!(window.find("browser-print").visible())
-        });
+        assert!(visible(cx, window, "browser-print"));
         ui(cx, window, |window, cx| {
             if close == "outside" {
                 let card = window.find("browser-print").bounds();
@@ -5783,9 +5272,7 @@ fn tool(cx: &mut TestAppContext, args: Value) -> (Value, bool) {
 
 #[gpui_kit::test]
 fn every_browser_tool_action_works_on_the_tab_it_names(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let first = open_page(cx, window, "https://ij8nrifm.example/a");
     world.send(first, Event::Title("ニャーニ".into()));
     cx.run_until_parked();
@@ -5862,9 +5349,7 @@ fn every_browser_tool_action_works_on_the_tab_it_names(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn the_show_tool_brings_up_a_small_window(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/");
     world.send(
         tab,
@@ -5917,31 +5402,23 @@ fn the_link_menu_opens_outside_and_copies_the_link(cx: &mut TestAppContext) {
 fn browser_data_is_cleared_from_the_settings(cx: &mut TestAppContext) {
     let world = start(cx, Store::open_in_memory().unwrap());
     let (window, view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    click(cx, window, "ai-toggle");
     let tab = open_page(cx, window, "https://ij8nrifm.example/q7xk2mvp");
     let fake = world.fake(tab);
     open_browser_settings(cx, window, &view);
-    ui(cx, window, |window, cx| window.click("browser-clear", cx));
-    ui(cx, window, |window, cx| {
-        window.click("browser-clear-cancel", cx)
-    });
+    click(cx, window, "browser-clear");
+    click(cx, window, "browser-clear-cancel");
     assert!(!fake.calls.borrow().contains(&"clear".to_owned()));
-    ui(cx, window, |window, cx| window.click("browser-clear", cx));
-    ui(cx, window, |window, cx| {
-        window.click("browser-clear-confirm", cx)
-    });
+    click(cx, window, "browser-clear");
+    click(cx, window, "browser-clear-confirm");
     assert!(fake.calls.borrow().contains(&"clear".to_owned()));
     assert!(cx.update(|cx| view.read(cx).error.is_none()));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("browser-clear-confirm").is_none())
-    });
+    assert!(!found(cx, window, "browser-clear-confirm"));
 }
 
 #[gpui_kit::test]
 fn a_download_without_a_size_counts_what_is_on_disk(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("q7xk2mvp.zip");
@@ -5990,7 +5467,7 @@ fn the_downloads_list_comes_back_after_a_restart(cx: &mut TestAppContext) {
     assert_eq!(restored[0].id, 7);
     assert_eq!(restored[0].state, downloads::State::Done);
     assert_eq!(cx.update(|cx| downloads::shared(cx).read(cx).unseen()), 0);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    click(cx, window, "ai-toggle");
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     download(
         &world,
@@ -6008,9 +5485,7 @@ fn the_downloads_list_comes_back_after_a_restart(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_downloads_list_closes_with_a_click_outside(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     let dir = tempfile::tempdir().unwrap();
     download(
@@ -6021,7 +5496,7 @@ fn the_downloads_list_closes_with_a_click_outside(cx: &mut TestAppContext) {
         Some(true),
     );
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("open-downloads", cx));
+    click(cx, window, "open-downloads");
     ui(cx, window, |window, cx| {
         window.click_with_options(
             ("download", 0usize),
@@ -6029,19 +5504,15 @@ fn the_downloads_list_closes_with_a_click_outside(cx: &mut TestAppContext) {
             cx,
         )
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.find("downloads").visible())
-    });
+    press(cx, window, "escape");
+    assert!(visible(cx, window, "downloads"));
     ui(cx, window, |window, cx| {
         let away = window.find("browser-url").bounds().center();
         window.pointer_move(away, None, cx);
         window.pointer_down(away, MouseButton::Left, cx);
         window.pointer_up(away, MouseButton::Left, cx);
     });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("downloads").is_none())
-    });
+    assert!(!found(cx, window, "downloads"));
     assert_eq!(items(cx).len(), 1);
 }
 
@@ -6058,11 +5529,7 @@ fn open_small_window(
     cx.run_until_parked();
     let small =
         terms(cx, |t| t.pages.iter().find(|p| p.popup).map(|p| p.id)).expect("吾輩は猫である");
-    let popup = cx
-        .update(|cx| cx.windows())
-        .into_iter()
-        .find(|w| *w != window)
-        .expect("名前はまだ無い");
+    let popup = other_window(cx, window).expect("名前はまだ無い");
     ui(cx, popup, |_, _| {});
     (small, popup)
 }
@@ -6071,29 +5538,19 @@ fn open_small_window(
 fn the_small_window_goes_full_screen_shows_the_keys_and_hides_the_page_while_locked(
     cx: &mut TestAppContext,
 ) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/");
     let (small, popup) = open_small_window(cx, &world, window, tab);
     ui(cx, popup, |window, cx| {
         assert!(!window.is_fullscreen());
         window.click("popup-title", cx);
     });
-    ui(cx, popup, |window, cx| {
-        window.press(key("f11", "ctrl-cmd-f"), cx)
-    });
+    press(cx, popup, key("f11", "ctrl-cmd-f"));
     ui(cx, popup, |window, _| assert!(window.is_fullscreen()));
-    ui(cx, popup, |window, cx| {
-        window.press("f1", cx);
-    });
-    ui(cx, popup, |window, _| {
-        assert!(window.find("keys-search").visible())
-    });
-    ui(cx, popup, |window, cx| window.press("escape", cx));
-    ui(cx, popup, |window, _| {
-        assert!(window.find("popup-back").visible())
-    });
+    press(cx, popup, "f1");
+    assert!(visible(cx, popup, "keys-search"));
+    press(cx, popup, "escape");
+    assert!(visible(cx, popup, "popup-back"));
     cx.update(|cx| {
         malakt_mahoz::db::shared(cx).update(cx, |db, cx| {
             db.unlocked = false;
@@ -6111,9 +5568,7 @@ fn the_small_window_goes_full_screen_shows_the_keys_and_hides_the_page_while_loc
 fn a_download_whose_file_goes_away_while_the_list_is_open_is_shown_as_missing(
     cx: &mut TestAppContext,
 ) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     let dir = tempfile::tempdir().unwrap();
     let names = ["q7xk2mvp", "ij8nrifm", "w3zt5bqd", "h6pv9sne"];
@@ -6131,7 +5586,7 @@ fn a_download_whose_file_goes_away_while_the_list_is_open_is_shown_as_missing(
         );
     }
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("open-downloads", cx));
+    click(cx, window, "open-downloads");
     assert!(items(cx).iter().all(|item| !item.missing));
     for path in &paths {
         std::fs::remove_file(path).unwrap();
@@ -6148,9 +5603,7 @@ fn a_download_whose_file_goes_away_while_the_list_is_open_is_shown_as_missing(
         pick(cx, window, label);
     };
 
-    ui(cx, window, |window, cx| {
-        window.click(("download", 0usize), cx)
-    });
+    click(cx, window, ("download", 0usize));
     assert!(missing(cx, 0));
     menu(cx, 1, "開く");
     assert!(missing(cx, 1));
@@ -6159,9 +5612,7 @@ fn a_download_whose_file_goes_away_while_the_list_is_open_is_shown_as_missing(
     ui(cx, window, |window, cx| {
         window.hover(("download", 3usize), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("download-reveal", 3usize), cx)
-    });
+    click(cx, window, ("download-reveal", 3usize));
     assert!(missing(cx, 3));
     assert_eq!(items(cx)[3].detail(0), "ファイルが見つかりません");
 
@@ -6172,9 +5623,7 @@ fn a_download_whose_file_goes_away_while_the_list_is_open_is_shown_as_missing(
 
 #[gpui_kit::test]
 fn a_download_that_starts_while_the_list_is_open_is_already_seen(cx: &mut TestAppContext) {
-    let world = start(cx, Store::open_in_memory().unwrap());
-    let (window, _view) = open(cx);
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    let (world, window, _view) = start_with_chat(cx);
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     let dir = tempfile::tempdir().unwrap();
     download(
@@ -6187,7 +5636,7 @@ fn a_download_that_starts_while_the_list_is_open_is_already_seen(cx: &mut TestAp
     cx.run_until_parked();
     let unseen = |cx: &mut TestAppContext| cx.update(|cx| downloads::shared(cx).read(cx).unseen());
     assert_eq!(unseen(cx), 1);
-    ui(cx, window, |window, cx| window.click("open-downloads", cx));
+    click(cx, window, "open-downloads");
     assert_eq!(unseen(cx), 0);
     download(
         &world,
@@ -6206,9 +5655,7 @@ fn a_download_that_starts_while_the_list_is_open_is_already_seen(cx: &mut TestAp
 fn custom_margins_reach_the_pdf(cx: &mut TestAppContext) {
     let (world, window, tab, fake, _dir) = pdf_page(cx);
     press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-more", cx)
-    });
+    click(cx, window, "browser-print-more");
     ui(cx, window, |window, cx| {
         assert!(window.try_find("browser-print-margin-top").is_none());
         window.click("browser-print-margins", cx)
@@ -6230,9 +5677,7 @@ fn custom_margins_reach_the_pdf(cx: &mut TestAppContext) {
         window.press("secondary-a", cx);
         window.input("25", cx);
     });
-    ui(cx, window, |window, cx| {
-        window.click("browser-print-submit", cx)
-    });
+    click(cx, window, "browser-print-submit");
     let (setup, _) = fake.pdf_setup.borrow().last().cloned().unwrap();
     assert_eq!(setup.margins, Margins::Custom);
     assert_eq!(setup.custom_margins.top, 25.);

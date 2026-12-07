@@ -10,7 +10,7 @@ use gpui_kit::*;
 use malakt_core::catch::{CatchPatch, CatchRule, DEFAULT_PROMPT};
 use malakt_core::Store;
 
-use super::{col, px, row, AiSettings};
+use super::{col, delete_button, fold_mark, name_input, name_label, px, row, AiSettings};
 use crate::catch::{Cmd, State};
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
@@ -409,30 +409,14 @@ impl AiSettings {
         let id = r.id.clone();
         let group = SharedString::from(format!("catch-{ix}"));
         let name = if open {
-            div()
-                .flex_1()
-                .min_w_0()
-                .ml(px(-8.))
-                .mr_1()
-                .child(
-                    Input::new(&self.catch_inputs.name)
-                        .id("catch-name")
-                        .aria_label("ルールの名前")
-                        .text_sm()
-                        .bg(theme.background)
-                        .border_color(theme.ring)
-                        .px_2(),
-                )
-                .into_any_element()
+            name_input(
+                &self.catch_inputs.name,
+                "catch-name",
+                "ルールの名前",
+                &theme,
+            )
         } else {
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_sm()
-                .when(!r.enabled, |d| d.text_color(theme.muted_foreground))
-                .child(r.name.clone())
-                .into_any_element()
+            name_label(r.name.clone(), r.enabled, theme.muted_foreground)
         };
         let from: SharedString = if r.app.is_empty() {
             "すべての通知元".into()
@@ -446,21 +430,7 @@ impl AiSettings {
             .gap_2()
             .py_1()
             .cursor_pointer()
-            .child(
-                div()
-                    .id(("catch-fold", ix))
-                    .flex_none()
-                    .child(
-                        app_icon(if open {
-                            "chevron-down"
-                        } else {
-                            "chevron-right"
-                        })
-                        .small()
-                        .text_color(theme.muted_foreground),
-                    )
-                    .test_support(),
-            )
+            .child(fold_mark(("catch-fold", ix), open, theme.muted_foreground))
             .child(name)
             .when(!open, |d| {
                 d.child(
@@ -522,15 +492,8 @@ impl AiSettings {
                     menu
                 }
             });
-        let delete = button(("catch-delete", ix))
-            .icon(app_icon("trash"))
-            .tooltip("削除")
-            .ghost()
-            .xsmall()
-            .when(!open, |b| {
-                b.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
-            })
-            .on_click(cx.listener({
+        let delete =
+            delete_button(("catch-delete", ix), open, group.clone()).on_click(cx.listener({
                 let id = id.clone();
                 move |this, _, _, cx| this.delete_catch(&id, cx)
             }));

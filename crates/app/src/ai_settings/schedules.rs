@@ -14,7 +14,7 @@ use malakt_core::view::Priority;
 use malakt_core::{alert, Person, Role, Roles, Status, Store, Task, Workspace};
 
 use super::rules::workspace_tree;
-use super::{col, px, row, AiSettings, CONTROL_WIDTH};
+use super::{col, delete_button, fold_mark, name_input, px, row, AiSettings, CONTROL_WIDTH};
 use crate::feel::{self, Lit};
 use crate::render::{app_icon, remove_x};
 use crate::repeat_view::{repeat_menu, Pick};
@@ -660,21 +660,12 @@ impl AiSettings {
         let id = s.id.clone();
         let group = SharedString::from(format!("schedule-{ix}"));
         let title = if open {
-            div()
-                .flex_1()
-                .min_w_0()
-                .ml(px(-8.))
-                .mr_1()
-                .child(
-                    Input::new(&self.schedule_title)
-                        .id("schedule-title")
-                        .aria_label("定時タスクのタイトル")
-                        .text_sm()
-                        .bg(theme.background)
-                        .border_color(theme.ring)
-                        .px_2(),
-                )
-                .into_any_element()
+            name_input(
+                &self.schedule_title,
+                "schedule-title",
+                "定時タスクのタイトル",
+                &theme,
+            )
         } else {
             div()
                 .flex_1()
@@ -692,21 +683,11 @@ impl AiSettings {
             .gap_2()
             .py_1()
             .cursor_pointer()
-            .child(
-                div()
-                    .id(("schedule-fold", ix))
-                    .flex_none()
-                    .child(
-                        app_icon(if open {
-                            "chevron-down"
-                        } else {
-                            "chevron-right"
-                        })
-                        .small()
-                        .text_color(theme.muted_foreground),
-                    )
-                    .test_support(),
-            )
+            .child(fold_mark(
+                ("schedule-fold", ix),
+                open,
+                theme.muted_foreground,
+            ))
             .child(title)
             .when(!open, |d| {
                 d.child(
@@ -767,15 +748,8 @@ impl AiSettings {
                     menu
                 }
             });
-        let delete = button(("schedule-delete", ix))
-            .icon(app_icon("trash"))
-            .tooltip("削除")
-            .ghost()
-            .xsmall()
-            .when(!open, |b| {
-                b.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
-            })
-            .on_click(cx.listener({
+        let delete =
+            delete_button(("schedule-delete", ix), open, group.clone()).on_click(cx.listener({
                 let id = id.clone();
                 move |this, _, _, cx| this.delete_schedule(&id, cx)
             }));

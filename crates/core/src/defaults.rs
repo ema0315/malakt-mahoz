@@ -313,13 +313,7 @@ mod tests {
         assert!(!d.has_any());
         assert_eq!(d.workspace_id, ws.id);
         let draft = s.draft_for(Some(&ws.id), "たしかもあ").unwrap();
-        assert_eq!(
-            draft,
-            TaskDraft {
-                title: "たしかもあ".into(),
-                ..Default::default()
-            }
-        );
+        assert_eq!(draft, TaskDraft::titled("たしかもあ"));
         assert_eq!(s.draft_for(None, "メモ").unwrap().title, "メモ");
         assert!(matches!(s.task_defaults("に載"), Err(Error::NotFound(_))));
     }

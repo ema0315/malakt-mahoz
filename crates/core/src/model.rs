@@ -543,6 +543,15 @@ pub struct TaskDraft {
     pub time_basis: Option<Basis>,
 }
 
+impl TaskDraft {
+    pub fn titled(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for TaskDraft {
     fn default() -> Self {
         Self {
