@@ -756,7 +756,15 @@ impl Terms {
             let mut page = match old.iter().position(|p| p.id == shown.id) {
                 Some(at) => old.remove(at),
                 None => {
-                    if shown.popup && shown.opened.is_some_and(holds_opened) {
+                    let asked = shown.popup
+                        && match self.popups_asked.iter().position(|u| *u == shown.url) {
+                            Some(at) => {
+                                self.popups_asked.remove(at);
+                                true
+                            }
+                            None => false,
+                        };
+                    if shown.popup && (asked || shown.opened.is_some_and(holds_opened)) {
                         windows_wanted.push(shown.id);
                     }
                     Page::new(shown.id, shown.url.clone())
@@ -804,12 +812,37 @@ impl Terms {
         }) {
             return None;
         }
+        self.add_page(url, task, true, cx)
+    }
+
+    pub fn open_new_tab_for(
+        &mut self,
+        url: &str,
+        task: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        if self.ask_owner(cx, || term::mirror::Cmd::OpenNewTab {
+            url: url.to_owned(),
+            task: task.map(str::to_owned),
+        }) {
+            return None;
+        }
+        self.add_page(url, task, false, cx)
+    }
+
+    fn add_page(
+        &mut self,
+        url: &str,
+        task: Option<&str>,
+        reuse: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
         self.error = None;
         if !self.db.read(cx).unlocked {
             return None;
         }
         let url = normalize(url);
-        if url != BLANK {
+        if reuse && url != BLANK {
             let same = self.pages.iter_mut().find(|p| !p.popup && p.url == url);
             if let Some(page) = same {
                 let id = page.id;
@@ -896,6 +929,7 @@ impl Terms {
         if self.ask_owner(cx, || term::mirror::Cmd::OpenPopupPage {
             url: url.to_owned(),
         }) {
+            self.popups_asked.push(normalize(url));
             return None;
         }
         self.error = None;
@@ -2655,15 +2689,33 @@ fn show_link_menu(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let picked = crate::md_copy::selected(window, cx);
     let menu = PopupMenu::build(window, cx, move |menu, _, cx| {
         note_menu(cx);
         let menu = menu.scrollable(true);
         let (inside, outside, copy) = (url.clone(), url.clone(), url.clone());
-        let task = task.clone();
+        let (tab, small) = (url.clone(), url.clone());
+        let (task, tab_task) = (task.clone(), task.clone());
+        let picked = picked.clone();
         menu.item(
-            PopupMenuItem::new("アプリ内ブラウザで開く")
-                .icon(app_icon("app-window"))
+            PopupMenuItem::new("リンクを開く")
+                .icon(app_icon("link"))
                 .on_click(move |_, window, cx| open_for(&inside, task.as_deref(), window, cx)),
+        )
+        .item(
+            PopupMenuItem::new("リンクを新しいタブで開く")
+                .icon(app_icon("plus"))
+                .on_click(move |_, window, cx| {
+                    open_new_tab_for(&tab, tab_task.as_deref(), window, cx)
+                }),
+        )
+        .item(
+            PopupMenuItem::new("リンクを新しいウィンドウで開く")
+                .icon(app_icon("app-window"))
+                .on_click(move |_, window, cx| {
+                    let from = window.window_handle().window_id();
+                    crate::browser_popup::open(&small, Some(from), None, cx)
+                }),
         )
         .item(
             PopupMenuItem::new("ブラウザで開く")
@@ -2677,6 +2729,15 @@ fn show_link_menu(
                     cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
                 }),
         )
+        .when(!picked.is_empty(), |menu| {
+            menu.separator().item(
+                PopupMenuItem::new("選択をコピー")
+                    .icon(app_icon("clipboard"))
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(picked.clone()))
+                    }),
+            )
+        })
     });
     let dismiss = cx.subscribe(&menu, |_, _: &DismissEvent, cx| {
         cx.remove_global::<LinkMenu>();
@@ -2697,9 +2758,23 @@ pub fn open(url: &str, window: &mut Window, cx: &mut App) {
 }
 
 pub fn open_for(url: &str, task: Option<&str>, window: &mut Window, cx: &mut App) {
+    open_tab_with(window, cx, |terms, cx| terms.open_page_for(url, task, cx))
+}
+
+pub fn open_new_tab_for(url: &str, task: Option<&str>, window: &mut Window, cx: &mut App) {
+    open_tab_with(window, cx, |terms, cx| {
+        terms.open_new_tab_for(url, task, cx)
+    })
+}
+
+fn open_tab_with(
+    window: &mut Window,
+    cx: &mut App,
+    opens: impl FnOnce(&mut Terms, &mut Context<Terms>) -> Option<u64>,
+) {
     let terms = term::shared(cx);
     let sent = terms.read(cx).is_mirror() && crate::db::shared(cx).read(cx).unlocked;
-    let opened = terms.update(cx, |terms, cx| terms.open_page_for(url, task, cx));
+    let opened = terms.update(cx, opens);
     if opened.is_some() || sent {
         crate::ai_tools::reveal_shell(window, cx);
     }
