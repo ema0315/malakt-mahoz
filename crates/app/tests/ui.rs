@@ -13809,6 +13809,56 @@ every_task_place!(
     picks_mentions_by_keys_here
 );
 
+fn shows_bot_faces_in_mentions_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    let task = write_in(cx, &here.view, |s| {
+        s.create_person("Epjomkef", false)?;
+        s.create_ai_bot("Hiuc3lgt", "")?;
+        s.create_task(None, &malakt_core::TaskDraft::titled("食うという話で"))
+    })
+    .unwrap();
+    open_detail_here(cx, &here, &task.id);
+    write_comment_here(cx, &here, "我々を捕えて煮 @");
+    let names: Vec<String> = cx.update(|cx| {
+        here.view
+            .read(cx)
+            .mention_candidates(cx)
+            .into_iter()
+            .map(|p| p.name().to_owned())
+            .collect()
+    });
+    assert_eq!(
+        names,
+        ["Epjomkef", "自分", "AI bot", "Hiuc3lgt"],
+        "{spot:?}"
+    );
+    reveal_composer_here(cx, &here);
+    let pane = here.pane;
+    ui(cx, here.window, move |window, _| {
+        let window = match pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        };
+        let shown = |id: (&'static str, usize)| window.try_find(id).is_some_and(|e| e.visible());
+        let faces: Vec<bool> = (0..4).map(|i| shown(("mention-face", i))).collect();
+        let stars: Vec<bool> = (0..4).map(|i| shown(("mention-main", i))).collect();
+        assert_eq!(faces, [true, true, true, true], "{spot:?}");
+        assert_eq!(stars, [false, false, true, false], "{spot:?}");
+        let chip = window.find(("mention", 2usize)).bounds();
+        let face = window.find(("mention-face", 2usize)).bounds();
+        assert!(chip.contains(&face.origin), "{spot:?}");
+        assert!(
+            face.right() < window.find(("mention-main", 2usize)).bounds().left(),
+            "{spot:?}"
+        );
+    });
+}
+every_task_place!(
+    every_task_place_shows_bot_faces_in_mentions_here,
+    shows_bot_faces_in_mentions_here
+);
+
 const MARKDOWN_NOTE: &str = "**(2) つかぬ何でも薄、た所でニャーニ**
 **でも**
 

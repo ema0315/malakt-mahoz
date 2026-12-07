@@ -706,6 +706,7 @@ enum After {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CommentCall {
     pub bot: String,
+    pub bot_id: String,
     pub task: String,
     pub title: String,
     pub comment: String,
@@ -6528,6 +6529,7 @@ impl Session {
             };
             let after = After::Comment(CommentCall {
                 bot: bot.name.clone(),
+                bot_id: bot.id.clone(),
                 task: task.id.clone(),
                 title: task.title.clone(),
                 comment: comment.id.clone(),
@@ -6567,12 +6569,14 @@ impl Session {
         cx.notify();
     }
 
-    pub fn answering(&self, task: &str) -> Vec<&str> {
+    pub fn answering(&self, task: &str) -> Vec<(&str, &str)> {
         self.parallel
             .iter()
             .filter(|p| !p.done)
             .filter_map(|p| match &p.after {
-                Some(After::Comment(call)) if call.task == task => Some(call.bot.as_str()),
+                Some(After::Comment(call)) if call.task == task => {
+                    Some((call.bot_id.as_str(), call.bot.as_str()))
+                }
                 _ => None,
             })
             .collect()
