@@ -902,6 +902,10 @@ pub(crate) fn chip(
     active: bool,
     cx: &App,
 ) -> Stateful<Div> {
+    chip_frame(id, active, cx).child(label.into())
+}
+
+pub(crate) fn chip_frame(id: impl Into<ElementId>, active: bool, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     div()
         .id(id)
@@ -920,7 +924,6 @@ pub(crate) fn chip(
         .when(!active, |d| {
             d.border_color(theme.border).lit(theme.secondary_hover, cx)
         })
-        .child(label.into())
 }
 
 pub(crate) fn remove_x(
@@ -1229,6 +1232,7 @@ fn one_line(text: &str) -> String {
 }
 
 const COMMENT_FACE: Pixels = px(24.);
+const MENTION_FACE: Pixels = px(18.);
 const COMMENT_BUBBLE: Pixels = px(14.);
 const COMMENT_LANE_BASIS: Pixels = px(360.);
 const COMMENT_LANE_ROOM: f32 = 0.25;
@@ -7118,25 +7122,58 @@ impl MainView {
         for (n, event) in events {
             comments = comments.child(self.render_event(n, event, now, cx));
         }
-        for (i, bot) in self
+        for (i, (bot_id, name)) in self
             .ai_session
             .read(cx)
             .answering(&task.id)
             .into_iter()
             .enumerate()
         {
+            let face = match self.bots.iter().find(|b| b.id == bot_id) {
+                Some(bot) => {
+                    crate::bot_look::face(("bot-answering-look", i), bot, COMMENT_FACE, true, cx)
+                }
+                None => Spinner::new().small().into_any_element(),
+            };
             comments = comments.child(
                 row()
                     .id(("bot-answering", i))
                     .gap_2()
-                    .items_center()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(Spinner::new().small())
-                    .child(crate::shimmer::shimmer(
-                        format!("{bot} が答えを書いています"),
-                        cx,
-                    )),
+                    .items_start()
+                    .child(
+                        div()
+                            .id(("bot-answering-face", i))
+                            .size(COMMENT_FACE)
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(face)
+                            .test_support(),
+                    )
+                    .child(
+                        col()
+                            .min_w_0()
+                            .gap_1()
+                            .items_start()
+                            .child(
+                                self.bot_name_tag(("bot-answering", i), bot_id, name.to_owned())
+                                    .text_sm(),
+                            )
+                            .child(
+                                div()
+                                    .id(("bot-answering-bubble", i))
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(COMMENT_BUBBLE)
+                                    .rounded_tl(px(4.))
+                                    .bg(theme.foreground.opacity(0.08))
+                                    .text_sm()
+                                    .text_color(theme.muted_foreground)
+                                    .child(crate::shimmer::shimmer("答えを書いています", cx))
+                                    .test_support(),
+                            ),
+                    ),
             );
         }
         let report_items: Vec<AnyElement> = detail
@@ -7172,17 +7209,48 @@ impl MainView {
         let mentions = self.mention_candidates(cx);
         let mention_active = self.mention_active.min(mentions.len().saturating_sub(1));
         for (i, pick) in mentions.into_iter().enumerate() {
-            mention_row = mention_row.child(
-                chip(
+            let active = i == mention_active;
+            let label = format!("@{}", pick.name());
+            let face = match &pick {
+                crate::state::MentionPick::Bot(bot) => {
+                    crate::bot_look::face(("mention-look", i), bot, MENTION_FACE, false, cx)
+                }
+                crate::state::MentionPick::Person(person) => avatar(&person.name, cx)
+                    .size(MENTION_FACE)
+                    .into_any_element(),
+            };
+            let star = match &pick {
+                crate::state::MentionPick::Bot(bot) => self.main_bot_star(
                     ("mention", i),
-                    format!("@{}", pick.name()),
-                    i == mention_active,
-                    cx,
+                    &bot.id,
+                    active.then_some(theme.primary_foreground),
+                ),
+                crate::state::MentionPick::Person(_) => None,
+            };
+            let shown = chip_frame(("mention", i), active, cx)
+                .flex()
+                .items_center()
+                .gap_1()
+                .pl_1()
+                .child(
+                    div()
+                        .id(("mention-face", i))
+                        .flex_none()
+                        .rounded_full()
+                        .when(active, |d| {
+                            d.bg(theme.background).text_color(theme.foreground)
+                        })
+                        .test_support()
+                        .child(face),
                 )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.complete_mention(&pick, window, cx)
-                }))
-                .test_support(),
+                .child(label)
+                .children(star);
+            mention_row = mention_row.child(
+                shown
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.complete_mention(&pick, window, cx)
+                    }))
+                    .test_support(),
             );
         }
 
