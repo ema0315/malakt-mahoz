@@ -1,6 +1,6 @@
 # gpui-base（直したもの）
 
-crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 5 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 6 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -35,9 +35,15 @@ crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 5 か所だけ�
 - 右クリックだけは、選んでいてもリンクの押下（`on_link_click`）を呼びます。選択は残るので、リンクのメニューから選んだ文字もコピーできます。左クリック・ホイールクリックは元のまま、選んでいる間はリンクを開きません。
 - `on_link_click` を付けた表示では、リンクの上の右の押し下げを外へ伝えません。文字を囲む右クリックのメニューは開かず、離したときにリンクのメニューだけが開きます。
 
+複数行の欄で、1 行目の ↑ で文の先頭へ、最後の行の ↓ で文の末尾へ動かします（`caret-edges.patch`）。
+
+- 元は、1 行目の ↑ で同じ行の同じ位置に残り、文字を選んでいるときは選んだ所の手前で止まっていました。
+- ↑ ↓ で見た目の行の外へ出るときに、先頭か末尾へ動かします。選んでいるときも同じです。Shift+↑ ↓ で選ぶときも、同じ判定で先頭か末尾まで選びます。PageUp・PageDown は元のままです。
+- 1 行の欄の ↑ ↓ は、アプリ側の `caret.rs` が先頭・末尾へ動かします。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-base` をこのフォルダーに写し直す（`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。
-2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch`・`follow-text-color.patch`・`link-right-click.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
+2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch`・`follow-text-color.patch`・`link-right-click.patch`・`caret-edges.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分でそれぞれのパッチを作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` を消す。

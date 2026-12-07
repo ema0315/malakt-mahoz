@@ -8830,6 +8830,83 @@ fn up_and_down_go_to_the_ends_in_a_textarea(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn up_and_down_with_a_selection_go_to_the_ends_in_a_textarea(cx: &mut TestAppContext) {
+    let (window, view) = open_fields(cx);
+    let area = cx.update(|cx| view.read(cx).area.clone());
+    let text = "吾輩は猫\nである名前は\nまだ無い";
+    ui(cx, window, |window, cx| {
+        area.update(cx, |s, cx| {
+            s.set_value(text, window, cx);
+            s.focus(window, cx);
+        });
+    });
+    let select = |cx: &mut TestAppContext, range: std::ops::Range<usize>| {
+        cx.update(|cx| area.update(cx, |s, cx| s.set_selected_range(range, cx)));
+    };
+    let cursor = |cx: &mut TestAppContext| cx.update(|cx| area.read(cx).selected_range());
+    let last = text.rfind('\n').unwrap() + 1;
+
+    select(cx, 6..9);
+    press(cx, window, "up");
+    assert_eq!(cursor(cx), 0..0, "1 行目で選んだまま ↑ で先頭へ");
+    select(cx, last + 3..last + 6);
+    press(cx, window, "down");
+    assert_eq!(
+        cursor(cx),
+        text.len()..text.len(),
+        "最後の行で選んだまま ↓ で末尾へ"
+    );
+}
+
+#[gpui_kit::test]
+fn up_and_down_go_to_the_ends_in_a_code_editor(cx: &mut TestAppContext) {
+    start(cx);
+    let text = "吾輩は猫\nである";
+    let editor = cx.update(|cx| {
+        let mut editor = None;
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            let state = cx.new(|cx| {
+                let mut s = gpui_kit::component::input::EditorState::new(window, cx);
+                s.set_value(text, window, cx);
+                s
+            });
+            editor = Some(state.clone());
+            cx.new(|_| Editor { state })
+        })
+        .expect("ウィンドウを開く");
+        editor.unwrap()
+    });
+    let window = cx.windows().last().copied().unwrap();
+    ui(cx, window, |window, cx| {
+        editor.update(cx, |s, cx| s.focus(window, cx))
+    });
+    let cursor = |cx: &mut TestAppContext| cx.update(|cx| editor.read(cx).selected_range());
+    cx.update(|cx| editor.update(cx, |s, cx| s.set_selected_range(6..6, cx)));
+    press(cx, window, "up");
+    assert_eq!(cursor(cx), 0..0, "1 行目の ↑ で先頭へ");
+    cx.update(|cx| editor.update(cx, |s, cx| s.set_selected_range(16..16, cx)));
+    press(cx, window, "down");
+    assert_eq!(cursor(cx), text.len()..text.len(), "最後の行の ↓ で末尾へ");
+}
+
+struct Editor {
+    state: Entity<gpui_kit::component::input::EditorState>,
+}
+
+impl gpui_kit::Render for Editor {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{div, ParentElement, Styled};
+        div()
+            .size_full()
+            .child(gpui_kit::component::input::Editor::new(&self.state).h(px(200.)))
+    }
+}
+
+#[gpui_kit::test]
 fn up_moves_by_wrapped_rows_first(cx: &mut TestAppContext) {
     let (window, view) = open_fields(cx);
     let area = cx.update(|cx| view.read(cx).area.clone());
