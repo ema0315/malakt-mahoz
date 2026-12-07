@@ -1261,6 +1261,33 @@ every_shell_place!(
     a_closed_tab_comes_back_here
 );
 
+#[gpui_kit::test]
+fn the_background_list_groups_the_tabs_by_the_bot_that_opened_them(cx: &mut TestAppContext) {
+    let (window, _view) = start(cx);
+    open_terminal(cx, window);
+    click(cx, window, "term-new");
+    wait_text(cx, "$");
+    let bot = cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap().remove(0));
+    let opened = cx.update(|cx| {
+        term::shared(cx).update(cx, |terms, cx| {
+            terms
+                .open_for_bot(&bot, Some("q7xk2mvp"), None, None, cx)
+                .unwrap()
+        })
+    });
+    click(cx, window, ("term-close", 2usize));
+    assert_eq!(terms(cx, |t| t.background()), [opened, 2]);
+    click(cx, window, "term-background");
+    ui(cx, window, |window, _| {
+        let user = window.find_by_label("sh").bounds();
+        let owner = window.find_by_label(&bot.name).bounds();
+        let by_bot = window
+            .find_by_label(&format!("q7xk2mvp（{}）", bot.name))
+            .bounds();
+        assert!(user.top() < owner.top() && owner.top() < by_bot.top());
+    });
+}
+
 fn tab_look(
     window: &gpui_kit::Window,
     id: impl Into<gpui_kit::ElementId>,
