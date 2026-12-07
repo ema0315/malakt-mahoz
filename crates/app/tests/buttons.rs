@@ -1,12 +1,13 @@
+mod common;
+
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    px, size, AnyWindowHandle, AppContext, Bounds, ElementId, Entity, Modifiers, MouseButton,
-    Pixels, Point, Role, Size, TestAppContext, TestDispatcher, VisualTestContext, WindowBounds,
-    WindowOptions,
+    px, size, AnyWindowHandle, AppContext, ElementId, Entity, Modifiers, MouseButton, Pixels,
+    Point, Role, Size, TestAppContext, TestDispatcher, VisualTestContext,
 };
 use malakt_core::panes::{Action, Dir};
 use malakt_core::view::Priority;
@@ -336,23 +337,7 @@ fn fresh(cx: &mut TestAppContext, size: Size<Pixels>) -> World {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
     });
     cx.run_until_parked();
-    let (window, view) = cx.update(|cx| {
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: Point::default(),
-                size,
-            })),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| {
-                let mut view = MainView::new(window, cx);
-                view.motion = false;
-                view
-            })
-        })
-        .expect("ウィンドウを開く")
-    });
+    let (window, view) = common::open(cx, size);
     let window: AnyWindowHandle = window;
     cx.run_until_parked();
     World {

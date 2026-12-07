@@ -1,7 +1,9 @@
+mod common;
+
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     point, px, size, AnyWindowHandle, AppContext, Bounds, Entity, Modifiers, MouseButton, Pixels,
-    Point, TestAppContext, VisualTestContext, WindowBounds, WindowOptions,
+    Point, TestAppContext, VisualTestContext,
 };
 use malakt_core::Store;
 use malakt_mahoz::ws_drag::{Spot, Zone};
@@ -19,23 +21,7 @@ fn start(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
         })
     });
     let scale = malakt_mahoz::UI_SCALE;
-    let (window, view) = cx.update(|cx| {
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: Point::default(),
-                size: size(px(1400. * scale), px(900. * scale)),
-            })),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| {
-                let mut view = MainView::new(window, cx);
-                view.motion = false;
-                view
-            })
-        })
-        .expect("ウィンドウを開く")
-    });
+    let (window, view) = common::open(cx, size(px(1400. * scale), px(900. * scale)));
     cx.update(|cx| {
         view.update(cx, |v, cx| {
             v.reload(cx);

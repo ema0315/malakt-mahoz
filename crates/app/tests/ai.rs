@@ -1,11 +1,14 @@
+mod common;
+use common::*;
+
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    point, px, size, AnyWindowHandle, AppContext, Bounds, Entity, Pixels, Point, ScrollDelta, Size,
-    TestAppContext, WindowBounds, WindowOptions,
+    point, px, size, AnyWindowHandle, AppContext, Bounds, Entity, Pixels, Point, ScrollDelta,
+    TestAppContext,
 };
 use malakt_ai::forge;
 use malakt_ai::keys::{KeyStore, MemoryKeys, Source};
@@ -86,6 +89,10 @@ impl World {
 
     fn reply(&self, value: Value) {
         self.replies.lock().unwrap().push_back(Ok(value));
+    }
+
+    fn tool(&self, id: &str, name: &str, input: Value) {
+        self.reply(tool_reply(id, name, input));
     }
 
     fn fail(&self, error: &str) {
@@ -399,26 +406,6 @@ fn print_json(value: &Value) -> Spec {
     })
 }
 
-fn open(cx: &mut TestAppContext, window_size: Size<Pixels>) -> (AnyWindowHandle, Entity<MainView>) {
-    cx.update(|cx| {
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: Point::default(),
-                size: window_size,
-            })),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| {
-                let mut view = MainView::new(window, cx);
-                view.motion = false;
-                view
-            })
-        })
-        .expect("ウィンドウを開く")
-    })
-}
-
 fn ref_names(cx: &mut TestAppContext, ix: usize) -> Vec<String> {
     match read(cx, |s| s.items[ix].clone()) {
         Item::Refs(refs) => refs
@@ -436,47 +423,9 @@ fn ref_names(cx: &mut TestAppContext, ix: usize) -> Vec<String> {
     }
 }
 
-fn wide() -> Size<Pixels> {
-    size(px(2000.), px(1125.))
-}
-
-fn ui(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
-) {
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        f(window, cx);
-        window.render_frame(cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-}
-
-fn session(cx: &mut TestAppContext) -> Entity<Session> {
-    cx.update(|cx| ai::shared(cx))
-}
-
 fn handle(cx: &mut TestAppContext, at: malakt_mahoz::ipc::WinRef) -> gpui_kit::AnyWindowHandle {
     cx.update(|cx| malakt_mahoz::ipc::local_window(at, cx))
         .expect("う話であるしかしその当時")
-}
-
-fn read<R>(cx: &mut TestAppContext, f: impl FnOnce(&Session) -> R) -> R {
-    let session = session(cx);
-    cx.update(|cx| f(session.read(cx)))
-}
-
-fn wait(cx: &mut TestAppContext, what: &str, f: impl Fn(&Session) -> bool) {
-    for _ in 0..1500 {
-        cx.run_until_parked();
-        if read(cx, &f) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    panic!("輩は猫である名前はまだ無: {what}");
 }
 
 fn open_chat(
@@ -484,16 +433,47 @@ fn open_chat(
     window: AnyWindowHandle,
     view: &Entity<MainView>,
 ) -> Entity<AiPane> {
-    ui(cx, window, |window, cx| window.click("ai-toggle", cx));
+    click(cx, window, "ai-toggle");
     cx.update(|cx| view.read(cx).ai_pane.clone())
         .expect("チャットが開く")
 }
 
+#[cfg(unix)]
+fn fake_agent(cx: &mut TestAppContext, fake: &std::path::Path, script: impl AsRef<[u8]>) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(fake, script).unwrap();
+    std::fs::set_permissions(fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = fake.to_string_lossy().into_owned();
+    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some(program.clone())));
+}
+
+fn chat(
+    cx: &mut TestAppContext,
+    key: &str,
+) -> (World, AnyWindowHandle, Entity<MainView>, Entity<AiPane>) {
+    chat_with(cx, Store::open_in_memory().unwrap(), key)
+}
+
+fn start_keyed(cx: &mut TestAppContext, store: Store, key: &str) -> World {
+    let world = start_with(cx, store);
+    world.keys.set(Provider::Claude, key).unwrap();
+    world
+}
+
+fn chat_with(
+    cx: &mut TestAppContext,
+    store: Store,
+    key: &str,
+) -> (World, AnyWindowHandle, Entity<MainView>, Entity<AiPane>) {
+    let world = start_keyed(cx, store, key);
+    let (window, view) = open(cx, wide());
+    let pane = open_chat(cx, window, &view);
+    (world, window, view, pane)
+}
+
 fn say(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity<AiPane>, text: &str) {
     if cx.update(|cx| pane.read(cx).settings_open) {
-        ui(cx, window, |window, cx| {
-            window.click("ai-settings-toggle", cx)
-        });
+        click(cx, window, "ai-settings-toggle");
     }
     ui(cx, window, |window, cx| {
         pane.update(cx, |pane, cx| pane.focus_input(window, cx));
@@ -510,14 +490,12 @@ fn open_settings(cx: &mut TestAppContext, window: AnyWindowHandle, pane: &Entity
 
 fn pick_service(cx: &mut TestAppContext, window: AnyWindowHandle, provider: Provider) {
     let ix = Provider::ALL.iter().position(|p| *p == provider).unwrap();
-    ui(cx, window, |window, cx| window.click("ai-service-open", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-service-row", ix + 1), cx)
-    });
+    click(cx, window, "ai-service-open");
+    click(cx, window, ("ai-service-row", ix + 1));
 }
 
 fn menu(cx: &mut TestAppContext, window: AnyWindowHandle, n: usize) {
-    ui(cx, window, |window, cx| window.click("ai-menu", cx));
+    click(cx, window, "ai-menu");
     ui(cx, window, |window, cx| {
         for _ in 0..=n {
             window.press("down", cx);
@@ -531,10 +509,6 @@ fn open_shell(cx: &mut TestAppContext, window: AnyWindowHandle) {
     assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
 }
 
-fn text_reply(text: &str) -> Value {
-    json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]})
-}
-
 fn tool_reply(id: &str, name: &str, input: Value) -> Value {
     json!({"stop_reason": "tool_use", "content": [
         {"type": "text", "text": "た時ばか"},
@@ -543,13 +517,7 @@ fn tool_reply(id: &str, name: &str, input: Value) -> Value {
 }
 
 fn all_tasks(cx: &mut TestAppContext) -> Vec<malakt_core::Task> {
-    cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .tasks(Scope::All, &TaskFilter::default())
-            .unwrap()
-    })
+    store(cx, |s| s.tasks(Scope::All, &TaskFilter::default()).unwrap())
 }
 
 #[gpui_kit::test]
@@ -575,7 +543,7 @@ fn nothing_is_sent_without_a_key(cx: &mut TestAppContext) {
         assert_eq!(send.description(), Some(ai::UNSENT_NO_KEY));
     });
     assert!(read(cx, |s| s.items.is_empty()));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    press(cx, window, "enter");
     let items = read(cx, |s| s.items.clone());
     assert_eq!(items[0], Item::User("吾輩はここで始".into()));
     assert!(matches!(&items[1], Item::Error(e) if e.contains("API キーが設定されていません")));
@@ -675,11 +643,7 @@ fn the_key_is_saved_to_the_keychain_from_settings(cx: &mut TestAppContext) {
         assert!(window.find("ai-key-state").visible());
         assert!(window.try_find("ai-key-input").is_none());
     });
-    ui(cx, window, |window, cx| {
-        window.click("ai-key-edit", cx);
-        window.input("sk-ant-other", cx);
-        window.press("escape", cx);
-    });
+    click_input_press(cx, window, "ai-key-edit", "sk-ant-other", "escape");
     ui(cx, window, |window, _| {
         assert!(window.try_find("ai-key-input").is_none());
         assert!(window.find("ai-key-state").visible());
@@ -688,18 +652,12 @@ fn the_key_is_saved_to_the_keychain_from_settings(cx: &mut TestAppContext) {
         world.keys.get(Provider::Claude).unwrap().as_deref(),
         Some("sk-ant-test-12345678")
     );
-    ui(cx, window, |window, cx| {
-        window.click("ai-key-edit", cx);
-        window.input("sk-ant-next-87654321", cx);
-        window.press("enter", cx);
-    });
+    click_input_press(cx, window, "ai-key-edit", "sk-ant-next-87654321", "enter");
     assert_eq!(
         world.keys.get(Provider::Claude).unwrap().as_deref(),
         Some("sk-ant-next-87654321")
     );
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("ai-key-input").is_none());
-    });
+    assert!(!found(cx, window, "ai-key-input"));
     let leaked = cx.update(|cx| {
         let store = &db::shared(cx).read(cx).store;
         [
@@ -715,7 +673,7 @@ fn the_key_is_saved_to_the_keychain_from_settings(cx: &mut TestAppContext) {
     });
     assert!(!leaked);
 
-    ui(cx, window, |window, cx| window.click("ai-key-delete", cx));
+    click(cx, window, "ai-key-delete");
     assert_eq!(world.keys.get(Provider::Claude).unwrap(), None);
     assert_eq!(read(cx, |s| s.key.clone()), KeyState::Missing);
 }
@@ -783,9 +741,7 @@ fn the_chatgpt_account_is_used_instead_of_the_api_key(cx: &mut TestAppContext) {
     assert_eq!(saved.refresh_token.as_deref(), Some("rt_next"));
 
     open_settings(cx, window, &pane);
-    ui(cx, window, |window, cx| {
-        window.click("ai-chatgpt-sign-out", cx)
-    });
+    click(cx, window, "ai-chatgpt-sign-out");
     wait(cx, "しかもあとで聞く", |s| {
         matches!(
             s.key,
@@ -808,17 +764,16 @@ fn the_chatgpt_account_is_used_instead_of_the_api_key(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_ai_creates_a_task_and_the_list_updates(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "sk-ant-1");
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     let pane = open_chat(cx, window, &view);
 
-    world.reply(tool_reply(
+    world.tool(
         "toolu_1",
         "create_task",
         json!({"title": "たそうだこ", "due": "2026-12-01", "priority": "high"}),
-    ));
+    );
     world.reply(text_reply("たそうだこの書生というのは時。"));
     say(cx, window, &pane, "たそうだこの書生と 12/1 期限で");
 
@@ -847,9 +802,7 @@ fn the_ai_creates_a_task_and_the_list_updates(cx: &mut TestAppContext) {
         assert!(window.try_find(("ai-tools-time", 2usize)).is_none());
         window.click(("ai-tools", 2usize), cx);
     });
-    ui(cx, window, |window, _| {
-        assert!(window.find(("ai-tool", 2usize)).visible());
-    });
+    assert!(visible(cx, window, ("ai-tool", 2usize)));
 
     let sent = world.sent();
     assert_eq!(sent.len(), 2);
@@ -885,10 +838,7 @@ fn the_ai_creates_a_task_and_the_list_updates(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_reply_cut_at_the_length_limit_continues_by_itself(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "sk-ant-1");
 
     world.reply(json!({"stop_reason": "max_tokens", "content": [
         {"type": "text", "text": "う人間中で一番"},
@@ -897,11 +847,7 @@ fn a_reply_cut_at_the_length_limit_continues_by_itself(cx: &mut TestAppContext) 
         {"type": "text", "text": "獰悪な種。"},
         {"type": "tool_use", "id": "toolu_cut", "name": "create_task", "input": {}},
     ]}));
-    world.reply(tool_reply(
-        "toolu_1",
-        "create_task",
-        json!({"title": "たそうだこ"}),
-    ));
+    world.tool("toolu_1", "create_task", json!({"title": "たそうだこ"}));
     world.reply(text_reply("作りました。"));
     say(cx, window, &pane, "考もなかったから別段恐ろ");
 
@@ -940,10 +886,7 @@ fn a_reply_cut_at_the_length_limit_continues_by_itself(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn a_refused_max_tokens_is_sent_again_with_the_limit_of_the_model(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "sk-ant-1");
     let shared = session(cx);
     cx.update(|cx| shared.update(cx, |s, cx| s.set_model("claude-haiku-4-5", cx)));
 
@@ -963,20 +906,11 @@ fn a_refused_max_tokens_is_sent_again_with_the_limit_of_the_model(cx: &mut TestA
 fn deleting_asks_first(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let task = store
-        .create_task(
-            None,
-            &malakt_core::TaskDraft {
-                title: "消さないで".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &malakt_core::TaskDraft::titled("消さないで"))
         .unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
 
-    world.reply(tool_reply("t1", "delete_task", json!({"id": task.id})));
+    world.tool("t1", "delete_task", json!({"id": task.id}));
     world.reply(text_reply("は時々我々を捕えて。"));
     say(cx, window, &pane, "ャーニャー");
     let asked = read(cx, |s| {
@@ -988,7 +922,7 @@ fn deleting_asks_first(cx: &mut TestAppContext) {
     assert_eq!(all_tasks(cx).len(), 1, "う話であるしかしそ");
     assert_eq!(world.sent().len(), 1);
 
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     assert_eq!(all_tasks(cx).len(), 1);
     let items = read(cx, |s| s.items.clone());
     assert!(items.contains(&Item::Tool {
@@ -999,10 +933,10 @@ fn deleting_asks_first(cx: &mut TestAppContext) {
     assert_eq!(result["is_error"], true);
     assert_eq!(result["content"], "ユーザーが拒否しました");
 
-    world.reply(tool_reply("t2", "delete_task", json!({"id": task.id})));
+    world.tool("t2", "delete_task", json!({"id": task.id}));
     world.reply(text_reply("削除しました。"));
     say(cx, window, &pane, "めじめした所で");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     assert!(all_tasks(cx).is_empty());
     assert!(!read(cx, |s| s.busy));
 
@@ -1011,23 +945,17 @@ fn deleting_asks_first(cx: &mut TestAppContext) {
         let made = cx.update(|cx| {
             db::shared(cx).update(cx, |db, _| {
                 db.store
-                    .create_task(
-                        None,
-                        &TaskDraft {
-                            title: title.into(),
-                            ..Default::default()
-                        },
-                    )
+                    .create_task(None, &TaskDraft::titled(title))
                     .unwrap()
             })
         });
         tasks.push(made.id);
     }
-    world.reply(tool_reply("t3", "delete_task", json!({"id": tasks[0]})));
-    world.reply(tool_reply("t4", "delete_task", json!({"id": tasks[1]})));
+    world.tool("t3", "delete_task", json!({"id": tasks[0]}));
+    world.tool("t4", "delete_task", json!({"id": tasks[1]}));
     world.reply(text_reply("2 つ削除しました。"));
     say(cx, window, &pane, "a と b は時々我");
-    ui(cx, window, |window, cx| window.click("ai-allow-always", cx));
+    click(cx, window, "ai-allow-always");
     assert!(all_tasks(cx).is_empty(), "2 た時ばかりは何だかフワ");
     assert!(read(cx, |s| s.pending.is_none()));
     assert_eq!(
@@ -1038,17 +966,10 @@ fn deleting_asks_first(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn shell_commands_run_after_confirmation(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     open_shell(cx, window);
 
-    world.reply(tool_reply(
-        "t1",
-        "run_shell",
-        json!({"command": "echo hello-shell"}),
-    ));
+    world.tool("t1", "run_shell", json!({"command": "echo hello-shell"}));
     world.reply(text_reply("ていた事だ。"));
     say(cx, window, &pane, "echo して");
     let pending = read(cx, |s| {
@@ -1059,7 +980,7 @@ fn shell_commands_run_after_confirmation(cx: &mut TestAppContext) {
     assert!(shell);
     assert!(read(cx, |s| s.shell.is_empty()), "られてぷうわりと浮");
 
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "じめした所でニャーニャー泣い", |s| {
         !s.busy
     });
@@ -1069,9 +990,7 @@ fn shell_commands_run_after_confirmation(cx: &mut TestAppContext) {
     assert!(lines
         .iter()
         .any(|l| l.kind == LineKind::Out && l.text.trim() == "hello-shell"));
-    ui(cx, window, |window, _| {
-        assert!(window.find(("ai-shell-line", 0usize)).visible());
-    });
+    assert!(visible(cx, window, ("ai-shell-line", 0usize)));
     let result = world.sent()[1].2["messages"][2]["content"][0]["content"]
         .as_str()
         .unwrap()
@@ -1079,34 +998,23 @@ fn shell_commands_run_after_confirmation(cx: &mut TestAppContext) {
     assert!(result.contains("終了コード: 0"));
     assert!(result.contains("hello-shell"));
 
-    world.reply(tool_reply(
-        "t2",
-        "run_shell",
-        json!({"command": "echo second"}),
-    ));
-    world.reply(tool_reply(
-        "t3",
-        "run_shell",
-        json!({"command": "echo third"}),
-    ));
+    world.tool("t2", "run_shell", json!({"command": "echo second"}));
+    world.tool("t3", "run_shell", json!({"command": "echo third"}));
     world.reply(text_reply("時ばか。"));
     say(cx, window, &pane, "もう 2 回");
-    ui(cx, window, |window, cx| window.click("ai-allow-always", cx));
+    click(cx, window, "ai-allow-always");
     wait(cx, "2 いうのは時々", |s| !s.busy);
     let lines = read(cx, |s| s.shell.clone());
     assert!(lines.iter().any(|l| l.text == cmd_line("echo third")));
     assert!(read(cx, |s| s.pending.is_none()));
-    ui(cx, window, |window, cx| window.click("ai-new-chat", cx));
+    click(cx, window, "ai-new-chat");
     assert!(read(cx, |s| s.allowed.is_empty()));
     assert!(read(cx, |s| s.items.is_empty()));
 }
 
 #[gpui_kit::test]
 fn the_ai_terminal_opens_only_when_asked(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Closed);
     ui(cx, window, |window, _| {
         assert!(
@@ -1115,14 +1023,10 @@ fn the_ai_terminal_opens_only_when_asked(cx: &mut TestAppContext) {
         );
     });
 
-    world.reply(tool_reply(
-        "t1",
-        "run_shell",
-        json!({"command": "echo hidden-run"}),
-    ));
+    world.tool("t1", "run_shell", json!({"command": "echo hidden-run"}));
     world.reply(text_reply("ていた事だ。"));
     say(cx, window, &pane, "echo して");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "じめした所でニャーニャー泣い", |s| {
         !s.busy
     });
@@ -1141,9 +1045,7 @@ fn the_ai_terminal_opens_only_when_asked(cx: &mut TestAppContext) {
         assert!(window.try_find("term-tab-ai").is_none());
         assert!(window.find(("ai-tools-shell", at)).visible());
     });
-    ui(cx, window, |window, cx| {
-        window.click(("ai-tools-shell", at), cx)
-    });
+    click(cx, window, ("ai-tools-shell", at));
     assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
     let shown = cx.update(|cx| {
         let terms = malakt_mahoz::term::shared(cx).read(cx);
@@ -1212,16 +1114,13 @@ fn a_closed_shell_stays_closed(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_shell_refuses_work_for_an_agent_cli(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
 
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "run_shell",
         json!({"command": "claude -p --model sonnet --effort xhigh 'issue を調べて'"}),
-    ));
+    );
     world.reply(text_reply("た時ばかりは。"));
     say(cx, window, &pane, "claude で調べて");
     wait(cx, "聞くとそれは書生と", |s| !s.busy);
@@ -1240,10 +1139,7 @@ fn the_shell_refuses_work_for_an_agent_cli(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn ctrl_c_kills_the_running_command(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     open_shell(cx, window);
 
     let command = if cfg!(windows) {
@@ -1251,9 +1147,9 @@ fn ctrl_c_kills_the_running_command(cx: &mut TestAppContext) {
     } else {
         "sleep 120"
     };
-    world.reply(tool_reply("t1", "run_shell", json!({"command": command})));
+    world.tool("t1", "run_shell", json!({"command": command}));
     say(cx, window, &pane, "待って");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "暗いじめじめした所", |s| s.command_running());
 
     let started = std::time::Instant::now();
@@ -1287,28 +1183,18 @@ fn ctrl_c_kills_the_running_command(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_stop_button_cancels_a_pending_confirmation(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
-    world.reply(tool_reply(
-        "t1",
-        "run_shell",
-        json!({"command": "echo never"}),
-    ));
+    let (world, window, _view, pane) = chat(cx, "k");
+    world.tool("t1", "run_shell", json!({"command": "echo never"}));
     say(cx, window, &pane, "実行して");
     assert!(read(cx, |s| s.pending.is_some()));
-    ui(cx, window, |window, cx| window.click("ai-stop", cx));
+    click(cx, window, "ai-stop");
     assert!(read(cx, |s| !s.busy && s.pending.is_none()));
     assert!(read(cx, |s| s.shell.is_empty()), "時ばかりは何だかフワフ");
 }
 
 #[gpui_kit::test]
 fn the_github_account_is_read_from_gh(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     open_settings(cx, window, &pane);
     ui(cx, window, |window, cx| {
         window.scroll(
@@ -1318,16 +1204,14 @@ fn the_github_account_is_read_from_gh(cx: &mut TestAppContext) {
         )
     });
 
-    ui(cx, window, |window, cx| window.click("ai-github-read", cx));
+    click(cx, window, "ai-github-read");
     wait(cx, "である吾輩は猫である名", |s| {
         *s.github() == GithubAccount::Missing
     });
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-github-account").visible());
-    });
+    assert!(visible(cx, window, "ai-github-account"));
 
     *world.account.lock().unwrap() = Some("cse85tc2".into());
-    ui(cx, window, |window, cx| window.click("ai-github-read", cx));
+    click(cx, window, "ai-github-read");
     wait(cx, "である吾輩は猫である名", |s| {
         *s.github() == GithubAccount::Login("cse85tc2".into())
     });
@@ -1342,10 +1226,7 @@ fn the_github_account_is_read_from_gh(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn github_links_are_fetched_before_sending(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
 
     world.reply(text_reply("という考も。"));
     say(
@@ -1372,11 +1253,11 @@ fn github_links_are_fetched_before_sending(cx: &mut TestAppContext) {
         Item::User("https://github.com/o/r/issues/3 をタスクにして".into())
     );
 
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "github_fetch",
         json!({"url": "https://github.com/o/r/pull/4"}),
-    ));
+    );
     world.reply(text_reply("PR 吾輩はここで。"));
     say(cx, window, &pane, "恐ろし PR だかフ");
     wait(cx, "かったただ", |s| !s.busy);
@@ -1394,10 +1275,7 @@ fn github_links_are_fetched_before_sending(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn other_git_host_links_are_fetched_with_their_own_login(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
 
     world.reply(text_reply("という考も。"));
     say(
@@ -1428,11 +1306,11 @@ fn other_git_host_links_are_fetched_with_their_own_login(cx: &mut TestAppContext
         .text
         .contains("git の認証情報で Bitbucket の API を読みます")));
 
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "repo_fetch",
         json!({"url": "svn://svn.ij8nrifm.example/repo/trunk/a.c"}),
-    ));
+    );
     world.reply(text_reply("読めませんでした。"));
     say(cx, window, &pane, "svn である名前はまだ");
     wait(cx, "かったただ", |s| !s.busy);
@@ -1454,10 +1332,7 @@ fn other_git_host_links_are_fetched_with_their_own_login(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn slack_links_are_fetched_before_sending(cx: &mut TestAppContext) {
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
 
     world.reply(text_reply("という考も。"));
     say(cx, window, &pane, &format!("{URL} をタスクにして"));
@@ -1480,11 +1355,11 @@ fn slack_links_are_fetched_before_sending(cx: &mut TestAppContext) {
         .iter()
         .any(|i| matches!(i, Item::Error(_)))));
 
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "slack_fetch",
         json!({"url": "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000111000200?thread_ts=1700000000.123456&cid=C0123ABCD"}),
-    ));
+    );
     world.reply(text_reply("時は何という考も。"));
     say(cx, window, &pane, "た感じがあ");
     wait(cx, "かったただ", |s| !s.busy);
@@ -1499,11 +1374,11 @@ fn slack_links_are_fetched_before_sending(cx: &mut TestAppContext) {
         .to_owned();
     assert!(result.contains("slack body"), "{result}");
 
-    world.reply(tool_reply(
+    world.tool(
         "t2",
         "slack_fetch",
         json!({"url": "https://evil.example/archives/C0123ABCD/p1700000000123456"}),
-    ));
+    );
     world.reply(text_reply("読めませんでした。"));
     let before = read(cx, |s| s.shell.len());
     say(cx, window, &pane, "これも");
@@ -1514,16 +1389,13 @@ fn slack_links_are_fetched_before_sending(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_request_stopped_while_reading_a_link_stays_in_the_conversation(cx: &mut TestAppContext) {
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
 
     *world.slack.lock().unwrap() = "slow".into();
     say(cx, window, &pane, &format!("{URL} をタスクにして"));
     wait(cx, "Slack がつかぬ何で", |s| s.command_running());
     std::thread::sleep(Duration::from_millis(1100));
-    ui(cx, window, |window, cx| window.click("ai-stop", cx));
+    click(cx, window, "ai-stop");
     wait(cx, "に載せ", |s| !s.busy && !s.command_running());
     assert!(world.sent().is_empty(), "ー泣いていた AI 浮いた時ばかり");
     let notice = read(cx, |s| s.items.last().cloned());
@@ -1533,9 +1405,7 @@ fn a_request_stopped_while_reading_a_link_stays_in_the_conversation(cx: &mut Tes
     let elapsed = notice.strip_prefix("中止しました・").unwrap_or_default();
     assert!(elapsed.ends_with('秒'), "のを見たしかも: {notice}");
     let at = read(cx, |s| s.items.len()) - 1;
-    ui(cx, window, |window, _| {
-        assert!(window.find(("ai-notice-elapsed", at)).visible());
-    });
+    assert!(visible(cx, window, ("ai-notice-elapsed", at)));
 
     world.slack.lock().unwrap().clear();
     world.reply(text_reply("られてぷうわりと浮い。"));
@@ -1561,17 +1431,14 @@ fn a_request_stopped_while_reading_a_link_stays_in_the_conversation(cx: &mut Tes
 
 #[gpui_kit::test]
 fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     world.keys.set(Provider::OpenCodeGo, "oc_sk_1").unwrap();
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
     menu(cx, window, 0);
 
-    ui(cx, window, |window, cx| window.click("ai-model-open", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-model", 2usize), cx)
-    });
+    click(cx, window, "ai-model-open");
+    click(cx, window, ("ai-model", 2usize));
     ui(cx, window, |window, cx| {
         assert!(window.try_find("ai-model-list").is_none());
         assert!(window.try_find_by_label("Claude Sonnet 5.5").is_some());
@@ -1590,11 +1457,8 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
     assert_eq!(body["fallbacks"], "default");
 
     open_settings(cx, window, &pane);
-    ui(cx, window, |window, cx| window.click("ai-model-open", cx));
-    ui(cx, window, |window, cx| {
-        window.click("ai-model-input", cx);
-        window.input("haiku 5.5", cx);
-    });
+    click(cx, window, "ai-model-open");
+    click_input(cx, window, "ai-model-input", "haiku 5.5");
     ui(cx, window, |window, cx| {
         assert!(window.try_find(("ai-model", 1usize)).is_none());
         window.press("enter", cx);
@@ -1621,15 +1485,11 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         KeyState::Present { .. }
     ));
     assert_eq!(read(cx, |s| s.effort), Effort::Default);
-    ui(cx, window, |window, cx| {
-        window.click(("ai-effort", Effort::High as usize), cx)
-    });
+    click(cx, window, ("ai-effort", Effort::High as usize));
     assert_eq!(read(cx, |s| s.effort), Effort::High);
     world.reply(json!({"choices": [{"finish_reason": "stop", "message": {"content": "恐ろ"}}]}));
-    ui(cx, window, |window, cx| {
-        window.click("ai-settings-toggle", cx)
-    });
-    ui(cx, window, |window, cx| window.click("ai-new-chat", cx));
+    click(cx, window, "ai-settings-toggle");
+    click(cx, window, "ai-new-chat");
     say(cx, window, &pane, "泣いていた");
     let (url, headers, body) = world.sent()[1].clone();
     assert_eq!(
@@ -1661,9 +1521,7 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         [true, true, false, true, false, true]
     );
     open_settings(cx, window, &pane);
-    ui(cx, window, |window, cx| {
-        window.click(("ai-effort", Effort::Medium as usize), cx)
-    });
+    click(cx, window, ("ai-effort", Effort::Medium as usize));
     assert_eq!(read(cx, |s| s.effort), Effort::High);
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.set_effort(Effort::Medium, cx)));
@@ -1725,15 +1583,12 @@ fn shared_effort_from_older_version_moves_to_current_model(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn chat_and_shell_detach_into_their_own_windows(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, view, pane) = chat(cx, "k");
     open_shell(cx, window);
     world.reply(text_reply("はい"));
     say(cx, window, &pane, "泣いていた");
 
-    ui(cx, window, |window, cx| window.click("ai-shell-detach", cx));
+    click(cx, window, "ai-shell-detach");
     let shell_window = match read(cx, |s| s.shell_place) {
         ShellPlace::Window(at) => handle(cx, at),
         other => panic!("した感じがあったばかりであ: {other:?}"),
@@ -1754,9 +1609,7 @@ fn chat_and_shell_detach_into_their_own_windows(cx: &mut TestAppContext) {
         .map(|at| handle(cx, at))
         .expect("いた事だけは記憶している吾輩");
     cx.update(|cx| assert!(!view.read(cx).ai_docked(cx)));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("ai-chat").is_none());
-    });
+    assert!(!found(cx, window, "ai-chat"));
     world.reply(text_reply("続きです"));
     ui(cx, chat_window, |window, cx| {
         assert!(window.find("ai-chat").visible());
@@ -1833,11 +1686,9 @@ fn the_chat_leaves_the_bar_and_tasks_in_a_small_window(cx: &mut TestAppContext) 
         });
         cx.update(|cx| assert!(!view.read(cx).ai_open));
         open_chat(cx, window, &view);
-        ui(cx, window, |window, cx| window.click("ai-close", cx));
+        click(cx, window, "ai-close");
         cx.update(|cx| assert!(!view.read(cx).ai_open));
-        ui(cx, window, |window, _| {
-            assert!(window.try_find("ai-chat").is_none())
-        });
+        assert!(!found(cx, window, "ai-chat"));
     }
 }
 
@@ -1869,8 +1720,7 @@ fn the_x_on_a_sub_screen_goes_back_to_the_chat(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_chat_list_slides_over_a_narrow_chat(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = open(cx, size(px(1280.), px(720.)));
     let pane = open_chat(cx, window, &view);
     world.reply(text_reply("はい"));
@@ -1878,7 +1728,7 @@ fn the_chat_list_slides_over_a_narrow_chat(cx: &mut TestAppContext) {
     wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 2);
     let shown = |cx: &mut TestAppContext| cx.update(|cx| pane.read(cx).chats_drawer);
 
-    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    click(cx, window, "ai-chats");
     assert!(shown(cx));
     ui(cx, window, |window, _| {
         let chat = window.find("ai-chat").bounds();
@@ -1890,13 +1740,11 @@ fn the_chat_list_slides_over_a_narrow_chat(cx: &mut TestAppContext) {
         assert!(window.find("ai-send").visible());
         assert!(window.find(("ai-chat-row", 0usize)).visible());
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(!shown(cx));
     assert!(cx.update(|cx| view.read(cx).ai_open));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("ai-chats-drawer").is_none())
-    });
-    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    assert!(!found(cx, window, "ai-chats-drawer"));
+    click(cx, window, "ai-chats");
     ui(cx, window, |window, cx| {
         let shade = window.find("ai-chats-shade").bounds();
         window.click_at(
@@ -1906,14 +1754,12 @@ fn the_chat_list_slides_over_a_narrow_chat(cx: &mut TestAppContext) {
         );
     });
     assert!(!shown(cx));
-    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    click(cx, window, "ai-chats");
     assert!(shown(cx));
-    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    click(cx, window, "ai-chats");
     assert!(!shown(cx));
-    ui(cx, window, |window, cx| window.click("ai-chats", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-chat-row", 0usize), cx)
-    });
+    click(cx, window, "ai-chats");
+    click(cx, window, ("ai-chat-row", 0usize));
     assert!(!shown(cx));
     assert!(cx.update(|cx| view.read(cx).ai_open));
     assert!(read(cx, |s| s.chats_shown));
@@ -1924,8 +1770,7 @@ fn the_chat_list_switches_bots_and_shows_the_last_message(cx: &mut TestAppContex
     let mut store = Store::open_in_memory().unwrap();
     let first = store.ai_bots().unwrap().remove(0);
     let helper = store.create_ai_bot("たば", "").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, store, "k");
     let (window, view) = open(cx, size(px(1280.), px(720.)));
     let pane = open_chat(cx, window, &view);
     world.reply(text_reply("はい、るしか\n2 行目"));
@@ -1934,7 +1779,7 @@ fn the_chat_list_switches_bots_and_shows_the_last_message(cx: &mut TestAppContex
     let bot = |cx: &mut TestAppContext| read(cx, |s| s.bot.clone());
     assert_eq!(read(cx, |s| s.chats[0].preview.to_string()), "はい、るしか");
 
-    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    click(cx, window, "ai-chats");
     ui(cx, window, |window, cx| {
         assert!(window.find(("ai-chat-preview", 0usize)).visible());
         let star = window.find("ai-side-bot-main").bounds();
@@ -1946,17 +1791,12 @@ fn the_chat_list_switches_bots_and_shows_the_last_message(cx: &mut TestAppContex
     });
     assert_eq!(bot(cx).as_deref(), Some(helper.id.as_str()));
     assert!(!cx.update(|cx| pane.read(cx).chats_drawer));
-    ui(cx, window, |window, cx| window.click("ai-chats", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-side-bot", 0usize), cx)
-    });
+    click(cx, window, "ai-chats");
+    click(cx, window, ("ai-side-bot", 0usize));
     assert_eq!(bot(cx).as_deref(), Some(first.id.as_str()));
 
-    ui(cx, window, |window, cx| window.click("ai-chats", cx));
-    ui(cx, window, |window, cx| {
-        window.click("ai-chats-search", cx);
-        window.input("るしか", cx);
-    });
+    click(cx, window, "ai-chats");
+    click_input(cx, window, "ai-chats-search", "るしか");
     ui(cx, window, |window, cx| {
         assert!(window.find(("ai-chat-row", 0usize)).visible());
         window.input("しかしそ", cx);
@@ -1969,8 +1809,7 @@ fn the_chat_list_switches_bots_and_shows_the_last_message(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn the_chat_list_sits_beside_a_wide_chat(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = open(cx, size(px(3000.), px(800.)));
     let pane = open_chat(cx, window, &view);
     session(cx).update(cx, |s, cx| s.set_widths(900., 360., cx));
@@ -1988,9 +1827,7 @@ fn the_chat_list_sits_beside_a_wide_chat(cx: &mut TestAppContext) {
         assert!(window.try_find("ai-chats-shade").is_none());
         window.click(("ai-chat-row", 0usize), cx);
     });
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-chats-column").visible())
-    });
+    assert!(visible(cx, window, "ai-chats-column"));
     session(cx).update(cx, |s, cx| s.set_widths(400., 360., cx));
     ui(cx, window, |window, cx| {
         assert!(window.try_find("ai-chats-column").is_none());
@@ -2001,18 +1838,14 @@ fn the_chat_list_sits_beside_a_wide_chat(cx: &mut TestAppContext) {
         window.press("escape", cx);
     });
     session(cx).update(cx, |s, cx| s.set_widths(900., 360., cx));
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-chats-column").visible())
-    });
-    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    assert!(visible(cx, window, "ai-chats-column"));
+    click(cx, window, "ai-chats");
     assert!(!read(cx, |s| s.chats_shown));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("ai-chats-column").is_none())
-    });
+    assert!(!found(cx, window, "ai-chats-column"));
     cx.run_until_parked();
     let saved: Value = serde_json::from_str(&setting(cx, "ai.ui").unwrap()).unwrap();
     assert_eq!(saved["chats_hidden"], json!(true));
-    ui(cx, window, |window, cx| window.click("ai-chats", cx));
+    click(cx, window, "ai-chats");
     assert!(read(cx, |s| s.chats_shown));
 }
 
@@ -2020,8 +1853,7 @@ fn the_chat_list_sits_beside_a_wide_chat(cx: &mut TestAppContext) {
 fn a_locked_app_does_not_talk_to_the_ai(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     malakt_core::lock::enable(&mut store).unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, store, "k");
     let session = session(cx);
     let sent = cx.update(|cx| session.update(cx, |s, cx| s.send("泣いていた", String::new(), cx)));
     cx.run_until_parked();
@@ -2105,8 +1937,7 @@ fn gh_runs(cx: &mut TestAppContext) -> usize {
 
 #[gpui_kit::test]
 fn github_is_checked_once_a_day_by_default(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     assert_eq!(
         read(cx, |s| s.watch.clone()),
         Watch {
@@ -2154,8 +1985,7 @@ fn the_interval_continues_across_restarts(cx: &mut TestAppContext) {
     store
         .set_setting("ai.watch.last", Some(&(now - 23 * 3600).to_string()))
         .unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, store, "k");
     set_pull(&world, pull("OPEN", json!([]), json!([])));
     watched_task(cx, 1440);
     tick(cx, 58);
@@ -2166,8 +1996,7 @@ fn the_interval_continues_across_restarts(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn progress_on_github_is_summarized_into_a_task_comment(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     *world.account.lock().unwrap() = Some("qm9z4s7s".into());
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.read_github(cx)));
@@ -2188,11 +2017,11 @@ fn progress_on_github_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
     set_pull(&world, pull("OPEN", comments.clone(), reviews.clone()));
     *world.inline.lock().unwrap() = json!([{"user": {"login": "qm9z4s7s"}, "body": "None いじめじめした", "created_at": "2026-11-25T01:00:10Z", "path": "src/login.rs", "line": 12}]);
     let summary = "qm9z4s7s 族であったそうだこの書、epjomkef う話であ push した。次は再レビュー。";
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "add_comment",
         json!({"task_id": task, "body": summary}),
-    ));
+    );
     world.reply(text_reply("進展をコメントしました。"));
     tick(cx, 1440);
     let sent = world.sent();
@@ -2249,20 +2078,13 @@ fn progress_on_github_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
     tick(cx, 1440);
     assert_eq!(gh_runs(cx), before);
     assert_eq!(world.sent().len(), 3);
-    let seen = cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .setting("ai.watch.seen")
-            .unwrap()
-    });
+    let seen = store(cx, |s| s.setting("ai.watch.seen").unwrap());
     assert_eq!(seen.as_deref(), Some("{}"));
 }
 
 #[gpui_kit::test]
 fn the_periodic_check_runs_while_locked(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let task = watched_task(cx, 1440);
     set_pull(&world, pull("OPEN", json!([]), json!([])));
     tick(cx, 1);
@@ -2277,11 +2099,11 @@ fn the_periodic_check_runs_while_locked(cx: &mut TestAppContext) {
     let comments = json!([{"author": {"login": "epjomkef"}, "body": "も思わなか", "createdAt": "2026-11-25T03:00:00Z"}]);
     set_pull(&world, pull("OPEN", comments, json!([])));
     let summary = "epjomkef う話であ push した。次は再レビュー。";
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "add_comment",
         json!({"task_id": task, "body": summary}),
-    ));
+    );
     world.reply(text_reply("コメントしました。"));
     tick(cx, 1440);
     assert_eq!(world.sent().len(), 2);
@@ -2294,18 +2116,13 @@ fn the_periodic_check_runs_while_locked(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_periodic_check_never_deletes_or_runs_commands(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let task = watched_task(cx, 60);
     set_pull(&world, pull("OPEN", json!([]), json!([])));
     tick(cx, 1);
     set_pull(&world, pull("CLOSED", json!([]), json!([])));
-    world.reply(tool_reply("t1", "delete_task", json!({"id": task})));
-    world.reply(tool_reply(
-        "t2",
-        "run_shell",
-        json!({"command": "echo never"}),
-    ));
+    world.tool("t1", "delete_task", json!({"id": task}));
+    world.tool("t2", "run_shell", json!({"command": "echo never"}));
     world.reply(text_reply("できませんでした。"));
     tick(cx, 60);
     assert_eq!(all_tasks(cx).len(), 1, "ャー泣いていた事だけ");
@@ -2322,7 +2139,7 @@ fn the_periodic_check_never_deletes_or_runs_commands(cx: &mut TestAppContext) {
     );
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
-    world.reply(tool_reply("t3", "delete_task", json!({"id": task})));
+    world.tool("t3", "delete_task", json!({"id": task}));
     say(cx, window, &pane, "を見た");
     assert!(read(cx, |s| s.pending.is_some()));
 }
@@ -2341,8 +2158,7 @@ fn the_periodic_check_stays_offline_without_a_key(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn progress_on_gitlab_is_summarized_into_a_task_comment(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     set_pull(&world, json!("missing"));
     let arrange = session(cx);
     cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(false, cx)));
@@ -2377,11 +2193,11 @@ fn progress_on_gitlab_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
         [old, {"author": {"username": "epjomkef"}, "body": "も思わなか", "created_at": "2026-11-25T03:00:00.000Z", "system": false}],
     ]);
     let summary = "epjomkef た事だけは記憶してい。";
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "add_comment",
         json!({"task_id": task, "body": summary}),
-    ));
+    );
     world.reply(text_reply("進展をコメントしました。"));
     tick(cx, 1440);
     let sent = world.sent();
@@ -2411,8 +2227,7 @@ fn progress_on_gitlab_is_summarized_into_a_task_comment(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn a_missing_glab_is_reported(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let arrange = session(cx);
     cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(false, cx)));
     cx.update(|cx| {
@@ -2440,8 +2255,7 @@ fn a_missing_glab_is_reported(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_missing_gh_is_reported(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     watched_task(cx, 60);
     set_pull(&world, json!("missing"));
     tick(cx, 1);
@@ -2456,8 +2270,7 @@ fn a_missing_gh_is_reported(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_periodic_check_is_set_up_in_settings(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = open(cx, wide());
     open_chat(cx, window, &view);
     menu(cx, window, 0);
@@ -2468,9 +2281,7 @@ fn the_periodic_check_is_set_up_in_settings(cx: &mut TestAppContext) {
             cx,
         )
     });
-    ui(cx, window, |window, cx| {
-        window.click(("ai-watch-minutes", 720usize), cx)
-    });
+    click(cx, window, ("ai-watch-minutes", 720usize));
     ui(cx, window, |window, cx| {
         window.click("ai-watch-instruction", cx);
         window.press("secondary-a", cx);
@@ -2504,14 +2315,12 @@ fn the_periodic_check_is_set_up_in_settings(cx: &mut TestAppContext) {
 
     set_pull(&world, pull("OPEN", json!([]), json!([])));
     watched_task(cx, 720);
-    ui(cx, window, |window, cx| window.click("ai-watch-now", cx));
+    click(cx, window, "ai-watch-now");
     wait(cx, "名前はまだ無", |s| !s.busy);
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-watch-status").visible());
-    });
+    assert!(visible(cx, window, "ai-watch-status"));
     assert_eq!(gh_runs(cx), 1);
 
-    ui(cx, window, |window, cx| window.click("ai-watch", cx));
+    click(cx, window, "ai-watch");
     assert!(!read(cx, |s| s.watch.enabled));
     assert_eq!(
         cx.update(|cx| db::shared(cx)
@@ -2528,47 +2337,28 @@ fn the_periodic_check_is_set_up_in_settings(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn auto_run_skips_the_confirmations(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     assert!(!read(cx, |s| s.auto_run));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("ai-auto-badge").is_none());
-    });
+    assert!(!found(cx, window, "ai-auto-badge"));
 
-    world.reply(tool_reply(
-        "t1",
-        "run_shell",
-        json!({"command": "echo first-auto"}),
-    ));
+    world.tool("t1", "run_shell", json!({"command": "echo first-auto"}));
     world.reply(text_reply("実行しました。"));
     say(cx, window, &pane, "実行して");
     assert!(read(cx, |s| s.pending.is_some()));
     menu(cx, window, 0);
-    ui(cx, window, |window, cx| window.click("ai-auto", cx));
+    click(cx, window, "ai-auto");
     wait(cx, "は書生という人間", |s| !s.busy);
     assert!(read(cx, |s| s.auto_run));
     assert!(read(cx, |s| s.shell.iter().any(|l| l.text == "first-auto")));
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-auto-badge").visible());
-    });
+    assert!(visible(cx, window, "ai-auto-badge"));
 
-    world.reply(tool_reply(
-        "t2",
-        "create_task",
-        json!({"title": "消すタスク"}),
-    ));
+    world.tool("t2", "create_task", json!({"title": "消すタスク"}));
     world.reply(text_reply("作りました。"));
     say(cx, window, &pane, "輩はこ");
     wait(cx, "思わなかっ", |s| !s.busy);
     let id = all_tasks(cx)[0].id.clone();
-    world.reply(tool_reply("t3", "delete_task", json!({"id": id})));
-    world.reply(tool_reply(
-        "t4",
-        "run_shell",
-        json!({"command": "echo second-auto"}),
-    ));
+    world.tool("t3", "delete_task", json!({"id": id}));
+    world.tool("t4", "run_shell", json!({"command": "echo second-auto"}));
     world.reply(text_reply("を見た、実行しました。"));
     say(cx, window, &pane, "生というのは時");
     wait(cx, "れてぷ", |s| !s.busy);
@@ -2579,24 +2369,12 @@ fn auto_run_skips_the_confirmations(cx: &mut TestAppContext) {
         .iter()
         .any(|l| l.text == "second-auto")));
 
-    let saved = cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .setting("ai.auto_run")
-            .unwrap()
-    });
+    let saved = store(cx, |s| s.setting("ai.auto_run").unwrap());
     assert_eq!(saved.as_deref(), Some("1"));
     open_settings(cx, window, &pane);
-    ui(cx, window, |window, cx| window.click("ai-auto", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("ai-auto-badge").is_none());
-    });
-    world.reply(tool_reply(
-        "t5",
-        "run_shell",
-        json!({"command": "echo third-auto"}),
-    ));
+    click(cx, window, "ai-auto");
+    assert!(!found(cx, window, "ai-auto-badge"));
+    world.tool("t5", "run_shell", json!({"command": "echo third-auto"}));
     say(cx, window, &pane, "のは時々");
     assert!(read(cx, |s| s.pending.is_some()));
     assert!(read(cx, |s| s.shell.iter().all(|l| l.text != "third-auto")));
@@ -2604,20 +2382,15 @@ fn auto_run_skips_the_confirmations(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn auto_run_does_not_reach_the_periodic_check(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let task = watched_task(cx, 60);
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.set_auto_run(true, cx)));
     set_pull(&world, pull("OPEN", json!([]), json!([])));
     tick(cx, 1);
     set_pull(&world, pull("CLOSED", json!([]), json!([])));
-    world.reply(tool_reply("t1", "delete_task", json!({"id": task})));
-    world.reply(tool_reply(
-        "t2",
-        "run_shell",
-        json!({"command": "echo never"}),
-    ));
+    world.tool("t1", "delete_task", json!({"id": task}));
+    world.tool("t2", "run_shell", json!({"command": "echo never"}));
     world.reply(text_reply("できませんでした。"));
     tick(cx, 60);
     assert_eq!(world.sent().len(), 3);
@@ -2629,11 +2402,7 @@ fn auto_run_does_not_reach_the_periodic_check(cx: &mut TestAppContext) {
 }
 
 fn type_line(cx: &mut TestAppContext, window: AnyWindowHandle, line: &str) {
-    ui(cx, window, |window, cx| {
-        window.click("ai-shell-input", cx);
-        window.input(line, cx);
-        window.press("enter", cx);
-    });
+    click_input_press(cx, window, "ai-shell-input", line, "enter");
     wait(cx, "は書生という人間", |s| !s.busy);
 }
 
@@ -2687,9 +2456,7 @@ fn the_shell_runs_typed_commands_like_a_terminal(cx: &mut TestAppContext) {
         window.press("ctrl-l", cx);
     });
     assert!(shell_texts(cx).is_empty());
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("ai-shell-line", 0usize)).is_none());
-    });
+    assert!(!found(cx, window, ("ai-shell-line", 0usize)));
     assert_eq!(read(cx, |s| s.cwd.clone()), dir);
 }
 
@@ -2703,10 +2470,8 @@ fn long_lines_wrap_and_the_clear_button_empties_the_screen(cx: &mut TestAppConte
     let long = "x".repeat(300);
     type_line(cx, window, &format!("echo {long}"));
     assert_eq!(read(cx, |s| s.shell.len()), 2);
-    ui(cx, window, |window, _| {
-        assert!(window.find(("ai-shell-line", 4usize)).visible());
-    });
-    ui(cx, window, |window, cx| window.click("ai-shell-clear", cx));
+    assert!(visible(cx, window, ("ai-shell-line", 4usize)));
+    click(cx, window, "ai-shell-clear");
     assert!(shell_texts(cx).is_empty());
 }
 
@@ -2737,14 +2502,10 @@ fn ctrl_c_in_the_input_line_kills_the_typed_command(cx: &mut TestAppContext) {
     } else {
         "sleep 120"
     };
-    ui(cx, window, |window, cx| {
-        window.click("ai-shell-input", cx);
-        window.input(command, cx);
-        window.press("enter", cx);
-    });
+    click_input_press(cx, window, "ai-shell-input", command, "enter");
     wait(cx, "暗いじめじめした所", |s| s.command_running());
     let started = std::time::Instant::now();
-    ui(cx, window, |window, cx| window.press("ctrl-c", cx));
+    press(cx, window, "ctrl-c");
     wait(cx, "に載せ", |s| !s.busy && !s.command_running());
     assert!(started.elapsed() < Duration::from_secs(30));
     assert!(shell_texts(cx).iter().any(|l| l == "強制終了しました"));
@@ -2754,10 +2515,7 @@ fn ctrl_c_in_the_input_line_kills_the_typed_command(cx: &mut TestAppContext) {
 fn new_task(cx: &mut TestAppContext, title: &str) -> String {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
-            let draft = TaskDraft {
-                title: title.into(),
-                ..Default::default()
-            };
+            let draft = TaskDraft::titled(title);
             let task = db.store.create_task(None, &draft).unwrap();
             cx.notify();
             task.id
@@ -2767,10 +2525,9 @@ fn new_task(cx: &mut TestAppContext, title: &str) -> String {
 
 #[gpui_kit::test]
 fn a_new_task_is_arranged_by_the_ai(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     cx.run_until_parked();
 
     *world.github.lock().unwrap() = if cfg!(windows) {
@@ -2781,14 +2538,12 @@ fn a_new_task_is_arranged_by_the_ai(cx: &mut TestAppContext) {
     let task = new_task(cx, "https://github.com/o/r/pull/7 のレビュー");
     wait(cx, "AI いる吾輩はこ", |s| !s.arranging.is_empty());
     assert_eq!(read(cx, |s| s.arranging.clone()), vec![task.clone()]);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("ai-working", 0usize)).is_some());
-    });
-    world.reply(tool_reply(
+    assert!(found(cx, window, ("ai-working", 0usize)));
+    world.tool(
         "t1",
         "update_task",
         json!({"id": task, "title": "当時は何という PR のレビュー"}),
-    ));
+    );
     world.reply(text_reply("ばかりである吾輩は猫であ。"));
     wait(cx, "AI まだ無いどこ", |s| !s.busy);
 
@@ -2806,9 +2561,7 @@ fn a_new_task_is_arranged_by_the_ai(cx: &mut TestAppContext) {
     assert_eq!(results.last().unwrap()["cache_control"]["ttl"], "1h");
     assert_eq!(all_tasks(cx)[0].title, "当時は何という PR のレビュー");
     assert!(read(cx, |s| s.arranging.is_empty()));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("ai-working", 0usize)).is_none());
-    });
+    assert!(!found(cx, window, ("ai-working", 0usize)));
 
     cx.run_until_parked();
     assert_eq!(world.sent().len(), 2);
@@ -2831,10 +2584,7 @@ fn add_rule(cx: &mut TestAppContext, workspace: Option<&str>, name: &str, body: 
 
 #[gpui_kit::test]
 fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, view, pane) = chat(cx, "k");
     let settings = |cx: &mut TestAppContext, open: bool| {
         ui(cx, window, |window, cx| {
             view.update(cx, |v, cx| {
@@ -2852,7 +2602,7 @@ fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
         })
     };
     settings(cx, true);
-    ui(cx, window, |window, cx| window.click("ai-rule-add", cx));
+    click(cx, window, "ai-rule-add");
     cx.run_until_parked();
     let rules = rules_in(cx, None);
     assert_eq!(rules.len(), 1);
@@ -2862,7 +2612,7 @@ fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
     let rules = rules_in(cx, None);
     assert_eq!(rules[0].name, "優先度");
     assert_eq!(rules[0].body, "PR のタスクは優先度を高にする");
-    ui(cx, window, |window, cx| window.click("ai-rule-add", cx));
+    click(cx, window, "ai-rule-add");
     cx.run_until_parked();
     write_rule(cx, window, 1, "整理", "説明は 3 行まで");
     let second = rules_in(cx, None)[1].id.clone();
@@ -2894,10 +2644,8 @@ fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
     );
 
     settings(cx, true);
-    ui(cx, window, |window, cx| {
-        window.click(("ai-rule-apply", 0usize), cx)
-    });
-    pick_item(cx, window, "なし");
+    click(cx, window, ("ai-rule-apply", 0usize));
+    pick(cx, window, "なし");
     assert!(!rules_in(cx, None)[0].enabled);
     settings(cx, false);
     world.reply(text_reply("はい。"));
@@ -2909,22 +2657,16 @@ fn rules_written_in_settings_reach_the_ai(cx: &mut TestAppContext) {
         .to_owned();
     assert!(!system.contains("ユーザーが決めたルール"), "{system}");
     settings(cx, true);
-    ui(cx, window, |window, cx| {
-        window.click(("ai-rule-apply", 0usize), cx)
-    });
-    pick_item(cx, window, "いつも");
+    click(cx, window, ("ai-rule-apply", 0usize));
+    pick(cx, window, "いつも");
     let rule = &rules_in(cx, None)[0];
     assert!(rule.enabled);
     assert_eq!(rule.apply, malakt_core::rules::Apply::Always);
     settings(cx, false);
 
     settings(cx, true);
-    ui(cx, window, |window, cx| {
-        window.click(("ai-rule-fold", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("ai-rule-delete", 0usize), cx)
-    });
+    click(cx, window, ("ai-rule-fold", 0usize));
+    click(cx, window, ("ai-rule-delete", 0usize));
     let left = rules_in(cx, None);
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].name, "整理");
@@ -2935,37 +2677,29 @@ fn escape_while_naming_a_rule_keeps_the_settings_open(cx: &mut TestAppContext) {
     let _world = start(cx);
     add_rule(cx, None, "た時", "た時ばかりは");
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| {
-            v.open_appearance(window, cx);
-            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::AiRules, window, cx);
-        })
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("ai-rule", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click("ai-rule-name", cx);
-        window.input("がつかぬ", cx);
-        window.press("escape", cx);
-    });
+    open_section(
+        cx,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::AiRules,
+    );
+    click(cx, window, ("ai-rule", 0usize));
+    click_input_press(cx, window, "ai-rule-name", "がつかぬ", "escape");
     cx.run_until_parked();
     assert_eq!(rules_in(cx, None)[0].name, "た時");
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::state::Modal::Appearance));
     assert!(ui_find(cx, window, "ai-rule-name").is_none());
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::state::Modal::None));
 }
 
 fn write_rule(cx: &mut TestAppContext, window: AnyWindowHandle, ix: usize, name: &str, body: &str) {
     ui(cx, window, |window, _| window.activate_window());
-    ui(cx, window, |window, cx| window.input(name, cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
-    ui(cx, window, |window, cx| window.click("ai-rule-body", cx));
-    ui(cx, window, |window, cx| window.input(body, cx));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-rule-fold", ix), cx)
-    });
+    input(cx, window, name);
+    press(cx, window, "enter");
+    click(cx, window, "ai-rule-body");
+    input(cx, window, body);
+    click(cx, window, ("ai-rule-fold", ix));
 }
 
 fn ui_find(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -> Option<()> {
@@ -2992,8 +2726,7 @@ fn name_keeps_apart(
 
 #[gpui_kit::test]
 fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (workspace, team) = cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let workspace = db.store.create_workspace(None, "仕事").unwrap();
@@ -3013,21 +2746,21 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
             v.open_workspace_settings(&workspace, window, cx)
         });
     });
-    ui(cx, window, |window, cx| window.click("ws-rules", cx));
+    click(cx, window, "ws-rules");
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).sub_modal,
             Some(malakt_mahoz::state::SubModal::Rules)
         )
     });
-    ui(cx, window, |window, cx| window.click("ai-rule-add", cx));
+    click(cx, window, "ai-rule-add");
     cx.run_until_parked();
     write_rule(cx, window, 0, "優先度", "PR のタスクは優先度を高にする");
     let own = rules_in(cx, Some(&workspace));
     assert_eq!(own.len(), 1);
     assert_eq!(own[0].body, "PR のタスクは優先度を高にする");
     assert!(rules_in(cx, None).iter().all(|r| r.name != "優先度"));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.sub_modal, None);
@@ -3036,9 +2769,7 @@ fn workspace_rules_reach_the_ai_in_that_workspace(cx: &mut TestAppContext) {
             malakt_mahoz::state::Modal::WorkspaceSettings(_)
         ));
     });
-    ui(cx, window, |window, cx| {
-        window.click("ws-settings-save", cx)
-    });
+    click(cx, window, "ws-settings-save");
 
     let pane = open_chat(cx, window, &view);
     world.reply(text_reply("はい。"));
@@ -3110,11 +2841,8 @@ fn the_workspace_menu_opens_its_rules(cx: &mut TestAppContext) {
         cx.update(|cx| view.read(cx).ai_settings.read(cx).rules_scope.clone())
     };
     assert_eq!(scope(cx).as_deref(), Some(workspace.as_str()));
-    ui(cx, window, |window, cx| window.click("ai-rules-scope", cx));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "ai-rules-scope");
+    press_keys(cx, window, &["down", "enter"]);
     assert_eq!(scope(cx), None);
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_workspace_rules(&workspace, window, cx))
@@ -3127,10 +2855,7 @@ fn the_workspace_menu_opens_its_rules(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_rejected_thinking_block_is_dropped_and_retried(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     world.reply(json!({"stop_reason": "end_turn", "content": [
         {"type": "thinking", "thinking": "", "signature": "sig"},
         {"type": "text", "text": "はい。"},
@@ -3166,14 +2891,13 @@ fn a_rejected_thinking_block_is_dropped_and_retried(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_task_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.set_arrange(false, cx)));
     let task = new_task(cx, "に載せられてぷ");
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     cx.run_until_parked();
 
     let drop = |cx: &mut TestAppContext| {
@@ -3233,9 +2957,7 @@ fn a_task_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| db.store.delete_task(&id).unwrap());
     });
-    ui(cx, window, |window, cx| {
-        window.click(("ai-ref", 0usize), cx)
-    });
+    click(cx, window, ("ai-ref", 0usize));
     assert_eq!(
         read(cx, |s| s.error.clone()),
         Some("タスク「に載せられてぷ」は削除されています".into())
@@ -3255,10 +2977,7 @@ fn a_missing_sent_file_says_it_is_not_found(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn enter_sends_and_shift_enter_breaks_the_line(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     world.reply(text_reply("はい。"));
     ui(cx, window, |window, cx| {
         pane.update(cx, |pane, cx| pane.focus_input(window, cx));
@@ -3267,7 +2986,7 @@ fn enter_sends_and_shift_enter_breaks_the_line(cx: &mut TestAppContext) {
         window.input("2 行目", cx);
     });
     assert!(world.sent().is_empty());
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    press(cx, window, "enter");
     wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 2);
     let sent = world.sent();
     assert_eq!(sent.len(), 1);
@@ -3279,8 +2998,7 @@ fn enter_sends_and_shift_enter_breaks_the_line(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_task_whose_link_cannot_be_read_is_left_alone(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     *world.github.lock().unwrap() = "; exit 1".into();
     let task = new_task(cx, "https://github.com/o/r/pull/7");
     wait(cx, "人間という", |s| {
@@ -3304,11 +3022,11 @@ fn a_task_whose_link_cannot_be_read_is_left_alone(cx: &mut TestAppContext) {
     );
 
     world.github.lock().unwrap().clear();
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "update_task",
         json!({"id": task, "title": "当時は何という"}),
-    ));
+    );
     world.reply(text_reply("たばかりで。"));
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.retry_arrange(&task, cx)));
@@ -3321,14 +3039,13 @@ fn a_task_whose_link_cannot_be_read_is_left_alone(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_task_with_a_slack_link_is_arranged_by_the_ai(cx: &mut TestAppContext) {
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let task = new_task(cx, URL);
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "update_task",
         json!({"id": task, "title": "何だかフワフワした感"}),
-    ));
+    );
     world.reply(text_reply("ばかりである吾輩は猫であ。"));
     wait(cx, "AI まだ無いどこ", |s| {
         !s.busy && !s.runs.is_empty()
@@ -3349,8 +3066,7 @@ fn a_task_with_a_slack_link_is_arranged_by_the_ai(cx: &mut TestAppContext) {
 fn a_task_whose_slack_link_cannot_be_read_is_left_alone(cx: &mut TestAppContext) {
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
     for state in ["missing", "not_authed"] {
-        let world = start(cx);
-        world.keys.set(Provider::Claude, "k").unwrap();
+        let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
         *world.slack.lock().unwrap() = state.into();
         let task = new_task(cx, URL);
         wait(cx, "人間という", |s| {
@@ -3373,8 +3089,7 @@ fn a_task_whose_slack_link_cannot_be_read_is_left_alone(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn a_slack_cli_that_does_not_finish_is_stopped(cx: &mut TestAppContext) {
     const URL: &str = "https://v45vilpg.slack.com/archives/C0123ABCD/p1700000000123456";
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     *world.slack.lock().unwrap() = "hang".into();
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
@@ -3399,10 +3114,9 @@ fn a_slack_cli_that_does_not_finish_is_stopped(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn fetch_notes_never_reach_the_task(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let task = new_task(cx, "https://github.com/o/r/pull/7");
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "update_task",
         json!({
@@ -3410,7 +3124,7 @@ fn fetch_notes_never_reach_the_task(cx: &mut TestAppContext) {
             "title": "PR 7（題名は未確認）",
             "description": "PR: https://github.com/o/r/pull/7\n\n※取得できなかったため、未確認（吾輩はここで始めて）。",
         }),
-    ));
+    );
     world.reply(text_reply("たばかりで。"));
     wait(cx, "AI まだ無いどこ", |s| {
         !s.busy && !s.runs.is_empty()
@@ -3449,13 +3163,9 @@ fn a_new_task_waits_for_the_key(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn old_tasks_are_left_alone(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
-    let draft = TaskDraft {
-        title: "https://github.com/o/r/issues/1".into(),
-        ..Default::default()
-    };
+    let draft = TaskDraft::titled("https://github.com/o/r/issues/1");
     let old = store.create_task(None, &draft).unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, store, "k");
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             db.store
@@ -3477,66 +3187,47 @@ fn old_tasks_are_left_alone(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn model_and_effort_are_picked_under_the_input(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (_world, window, _view, pane) = chat(cx, "k");
     ui(cx, window, |window, _| {
         for id in ["ai-pick-provider", "ai-pick-model", "ai-pick-effort"] {
             assert!(window.find(id).visible(), "{id}");
         }
     });
     let before = read(cx, |s| (s.effort, s.model().to_owned()));
-    ui(cx, window, |window, cx| window.click("ai-pick-effort", cx));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "ai-pick-effort");
+    press_keys(cx, window, &["down", "down", "enter"]);
     assert_eq!(read(cx, |s| s.effort), malakt_ai::Effort::ALL[1]);
     assert_ne!(read(cx, |s| s.effort), before.0);
 
-    ui(cx, window, |window, cx| window.click("ai-pick-model", cx));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "ai-pick-model");
+    press_keys(cx, window, &["down", "enter"]);
     assert_eq!(
         read(cx, |s| s.model().to_owned()),
         Provider::Claude.models()[1]
     );
     assert_eq!(cx.update(|cx| pane.read(cx).picker.read(cx).open()), None);
 
-    ui(cx, window, |window, cx| {
-        window.click("ai-pick-provider", cx)
-    });
-    ui(cx, window, |window, cx| window.input("kimi-k3.1", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, "ai-pick-provider");
+    input(cx, window, "kimi-k3.1");
+    press(cx, window, "enter");
     assert_eq!(
         read(cx, |s| (s.provider, s.model().to_owned())),
         (Provider::OpenCodeGo, "kimi-k3.1-pro".into())
     );
 
-    ui(cx, window, |window, cx| {
-        window.click("ai-pick-provider", cx)
-    });
-    ui(cx, window, |window, cx| window.input("gem", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, "ai-pick-provider");
+    input(cx, window, "gem");
+    press(cx, window, "enter");
     assert_eq!(read(cx, |s| s.provider.as_str()), "gemini");
 
-    ui(cx, window, |window, cx| {
-        window.click("ai-pick-provider", cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.press("up", cx);
-        window.press("escape", cx);
-    });
+    click(cx, window, "ai-pick-provider");
+    press_keys(cx, window, &["up", "escape"]);
     assert_eq!(cx.update(|cx| pane.read(cx).picker.read(cx).open()), None);
     assert_eq!(read(cx, |s| s.provider.as_str()), "gemini");
 
-    ui(cx, window, |window, cx| window.click("ai-pick-model", cx));
-    ui(cx, window, |window, cx| window.input("gemini-9-test", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, "ai-pick-model");
+    input(cx, window, "gemini-9-test");
+    press(cx, window, "enter");
     assert_eq!(read(cx, |s| s.model().to_owned()), "gemini-9-test");
 }
 
@@ -3545,13 +3236,8 @@ fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext)
     let world = start(cx);
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
-    ui(cx, window, |window, cx| {
-        window.click("ai-pick-provider", cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.press("up", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "ai-pick-provider");
+    press_keys(cx, window, &["up", "enter"]);
     assert_eq!(
         read(cx, |s| (s.provider.as_str(), s.provider.label())),
         ("custom-1", "サービス 1")
@@ -3577,12 +3263,10 @@ fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext)
         "https://llm.ij8nrifm.example/v1/models"
     );
 
-    ui(cx, window, |window, cx| {
-        window.click("ai-settings-toggle", cx)
-    });
-    ui(cx, window, |window, cx| window.click("ai-pick-model", cx));
-    ui(cx, window, |window, cx| window.input("large", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, "ai-settings-toggle");
+    click(cx, window, "ai-pick-model");
+    input(cx, window, "large");
+    press(cx, window, "enter");
     assert_eq!(read(cx, |s| s.model().to_owned()), "relay-large");
     world.reply(json!({"choices": [{"finish_reason": "stop", "message": {"content": "恐ろ"}}]}));
     say(cx, window, &pane, "泣いていた");
@@ -3599,17 +3283,11 @@ fn a_service_with_its_own_url_is_added_used_and_removed(cx: &mut TestAppContext)
     );
 
     open_settings(cx, window, &pane);
-    ui(cx, window, |window, cx| {
-        window.click("ai-custom-remove", cx)
-    });
-    ui(cx, window, |window, cx| window.click("ai-custom-keep", cx));
+    click(cx, window, "ai-custom-remove");
+    click(cx, window, "ai-custom-keep");
     assert_eq!(read(cx, |s| s.provider), custom);
-    ui(cx, window, |window, cx| {
-        window.click("ai-custom-remove", cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click("ai-custom-remove-yes", cx)
-    });
+    click(cx, window, "ai-custom-remove");
+    click(cx, window, "ai-custom-remove-yes");
     assert_eq!(read(cx, |s| s.provider), Provider::Claude);
     assert_eq!(read(cx, |s| s.providers().len()), Provider::ALL.len());
     let saved = cx.update(|cx| db::shared(cx).read(cx).store.setting("ai.custom").unwrap());
@@ -3627,26 +3305,22 @@ fn an_added_service_can_follow_gemini_or_claude(cx: &mut TestAppContext) {
         .unwrap();
     world.keys.set(custom, "secret-key-1234").unwrap();
     open_settings(cx, window, &pane);
-    ui(cx, window, |window, cx| {
-        window.click("ai-custom-url", cx);
-        window.input("https://g.ij8nrifm.example/v1beta", cx);
-        window.press("enter", cx);
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("ai-custom-shape", 2usize), cx)
-    });
+    click_input_press(
+        cx,
+        window,
+        "ai-custom-url",
+        "https://g.ij8nrifm.example/v1beta",
+        "enter",
+    );
+    click(cx, window, ("ai-custom-shape", 2usize));
     wait(cx, "Gemini うだこの書生というのは時", |s| {
         s.listed.iter().any(|m| m == "gem-pro")
     });
     assert_eq!(read(cx, |s| s.listed.len()), 1);
     assert_eq!(read(cx, |s| s.model_label("gem-pro")), "Gem Pro");
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("ai-effort", 0usize)).is_none());
-    });
+    assert!(!found(cx, window, ("ai-effort", 0usize)));
     cx.update(|cx| shared.update(cx, |s, cx| s.set_model("gem-pro", cx)));
-    ui(cx, window, |window, cx| {
-        window.click("ai-settings-toggle", cx)
-    });
+    click(cx, window, "ai-settings-toggle");
     world.reply(json!({"candidates": [{
         "content": {"role": "model", "parts": [{"text": "恐ろ"}]},
         "finishReason": "STOP",
@@ -3666,17 +3340,13 @@ fn an_added_service_can_follow_gemini_or_claude(cx: &mut TestAppContext) {
     );
 
     open_settings(cx, window, &pane);
-    ui(cx, window, |window, cx| {
-        window.click(("ai-custom-shape", 1usize), cx)
-    });
+    click(cx, window, ("ai-custom-shape", 1usize));
     wait(cx, "Claude うだこの書生というのは時", |s| {
         s.listed.iter().any(|m| m == "claude-relay")
     });
     cx.update(|cx| shared.update(cx, |s, cx| s.set_model("claude-relay", cx)));
-    ui(cx, window, |window, cx| {
-        window.click("ai-settings-toggle", cx)
-    });
-    ui(cx, window, |window, cx| window.click("ai-new-chat", cx));
+    click(cx, window, "ai-settings-toggle");
+    click(cx, window, "ai-new-chat");
     world.reply(text_reply("はい"));
     say(cx, window, &pane, "のは時々");
     let (url, headers, body) = world.sent()[1].clone();
@@ -3695,10 +3365,7 @@ fn an_added_service_can_follow_gemini_or_claude(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn tool_runs_fold_into_one_row(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     world.reply(json!({"stop_reason": "tool_use", "content": [
         {"type": "tool_use", "id": "a", "name": "create_task", "input": {"title": "たそうだこ"}},
         {"type": "tool_use", "id": "b", "name": "create_task", "input": {"title": "であるし"}},
@@ -3722,10 +3389,7 @@ fn setting(cx: &mut TestAppContext, key: &str) -> Option<String> {
 
 #[gpui_kit::test]
 fn the_chat_comes_back_after_a_restart(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     world.reply(text_reply("はい"));
     say(cx, window, &pane, "泣いていた");
     open_shell(cx, window);
@@ -3750,16 +3414,14 @@ fn the_chat_comes_back_after_a_restart(cx: &mut TestAppContext) {
     assert_eq!(chat["items"][1], json!({"k": "assistant", "t": "はい"}));
     assert_eq!(chat["turns"].as_array().unwrap().len(), 2);
 
-    ui(cx, window, |window, cx| window.click("ai-new-chat", cx));
+    click(cx, window, "ai-new-chat");
     cx.run_until_parked();
     assert!(read(cx, |s| s.items.is_empty() && s.chats.len() == 1));
     assert!(setting(cx, &key).is_some());
     let index: Value = serde_json::from_str(&setting(cx, "ai.chats").unwrap()).unwrap();
     assert_ne!(index["current"], json!(id));
-    ui(cx, window, |window, cx| window.click("ai-chats", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-chat-row", 0usize), cx)
-    });
+    click(cx, window, "ai-chats");
+    click(cx, window, ("ai-chat-row", 0usize));
     assert_eq!(
         read(cx, |s| s.items.clone()),
         vec![
@@ -3777,21 +3439,16 @@ fn the_chat_comes_back_after_a_restart(cx: &mut TestAppContext) {
     );
     assert_eq!(read(cx, |s| s.chats.len()), 1);
 
-    ui(cx, window, |window, cx| window.click("ai-chats", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-chat-delete", 0usize), cx)
-    });
+    click(cx, window, "ai-chats");
+    click(cx, window, ("ai-chat-delete", 0usize));
     assert!(read(cx, |s| s.items.is_empty() && s.chats.is_empty()));
     assert_eq!(setting(cx, &key), None);
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-chats-empty").visible())
-    });
+    assert!(visible(cx, window, "ai-chats-empty"));
 }
 
 #[gpui_kit::test]
 fn every_chat_is_kept(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let session = session(cx);
     let mut first = String::new();
     for n in 0..32 {
@@ -3817,10 +3474,7 @@ fn every_chat_is_kept(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn automatic_runs_do_not_wait_for_each_other(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let _pane = open_chat(cx, window, &view);
+    let (world, window, _view, _pane) = chat(cx, "k");
     *world.github.lock().unwrap() = if cfg!(windows) {
         "; Start-Sleep -Milliseconds 500".into()
     } else {
@@ -3853,10 +3507,7 @@ fn automatic_runs_do_not_wait_for_each_other(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn replies_show_while_they_are_written(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     let assistants = |s: &Session| -> Vec<String> {
         s.items
             .iter()
@@ -3874,9 +3525,7 @@ fn replies_show_while_they_are_written(cx: &mut TestAppContext) {
             cx.notify();
         })
     });
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-streaming").visible())
-    });
+    assert!(visible(cx, window, "ai-streaming"));
     cx.update(|cx| session.update(cx, |s, _| s.streaming = None));
 
     world.reply(text_reply("うわり、かりは何だか。"));
@@ -3884,9 +3533,7 @@ fn replies_show_while_they_are_written(cx: &mut TestAppContext) {
     wait(cx, "かしその当", |s| !s.busy);
     assert_eq!(read(cx, assistants), vec!["うわり、かりは何だか。"]);
     assert!(read(cx, |s| s.streaming.is_none()));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("ai-streaming").is_none())
-    });
+    assert!(!found(cx, window, "ai-streaming"));
 
     world.fail_after("暗いじ", "返事が途中で切れました。もう一度送ってください。");
     say(cx, window, &pane, "んと見");
@@ -3932,10 +3579,7 @@ fn replies_show_while_they_are_written(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn automatic_runs_stay_out_of_the_chat(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, view, pane) = chat(cx, "k");
     world.reply(text_reply("はい"));
     say(cx, window, &pane, "泣いていた");
     wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 2);
@@ -3952,19 +3596,17 @@ fn automatic_runs_stay_out_of_the_chat(cx: &mut TestAppContext) {
         assert!(window.try_find("ai-working").is_none());
     });
     assert_eq!(read(cx, |s| s.shown_items().len()), 2);
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "update_task",
         json!({"id": task, "title": "しかもあとで聞く"}),
-    ));
+    );
     world.reply(text_reply("ばかりである吾輩は猫であ。"));
     wait(cx, "AI まだ無いどこ", |s| {
         !s.busy && !s.runs.is_empty()
     });
     assert_eq!(read(cx, |s| s.items.len()), 2);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("ai-tray").is_none())
-    });
+    assert!(!found(cx, window, "ai-tray"));
     let run = read(cx, |s| s.runs_for(&task)[0].clone());
     assert_eq!((run.kind, run.error.clone()), (RunKind::Arrange, None));
     assert_eq!(
@@ -3985,17 +3627,11 @@ fn automatic_runs_stay_out_of_the_chat(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         view.update(cx, |view, cx| view.open_panel(&task, window, cx));
     });
-    ui(cx, window, |window, cx| window.click("ai-log", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.find(("ai-log-run", 0usize)).visible())
-    });
+    click(cx, window, "ai-log");
+    assert!(visible(cx, window, ("ai-log-run", 0usize)));
     menu(cx, window, 3);
-    ui(cx, window, |window, cx| {
-        window.click(("ai-run-row", 0usize), cx)
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.find(("ai-run-detail", 0usize)).visible())
-    });
+    click(cx, window, ("ai-run-row", 0usize));
+    assert!(visible(cx, window, ("ai-run-detail", 0usize)));
 
     let saved: Value = serde_json::from_str(&setting(cx, "ai.runs").unwrap()).unwrap();
     assert_eq!(saved[0]["kind"], json!("arrange"));
@@ -4004,10 +3640,7 @@ fn automatic_runs_stay_out_of_the_chat(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_failed_run_stays_until_it_is_dismissed(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let _pane = open_chat(cx, window, &view);
+    let (world, window, view, _pane) = chat(cx, "k");
     world.fail("529 overloaded");
     let task = new_task(cx, "食うという話で");
     wait(cx, "それは書生という", |s| {
@@ -4017,24 +3650,14 @@ fn a_failed_run_stays_until_it_is_dismissed(cx: &mut TestAppContext) {
     assert!(run.error.as_ref().unwrap().contains("529"), "{run:?}");
     assert!(!run.seen);
     assert!(read(cx, |s| s.items.is_empty()));
-    ui(cx, window, |window, _| {
-        assert!(window.find(("ai-failed", 0usize)).visible())
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("ai-failed", 0usize), cx)
-    });
+    assert!(visible(cx, window, ("ai-failed", 0usize)));
+    click(cx, window, ("ai-failed", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-failed-dismiss", 0usize), cx)
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("ai-tray").is_none())
-    });
+    click(cx, window, ("ai-failed-dismiss", 0usize));
+    assert!(!found(cx, window, "ai-tray"));
     menu(cx, window, 3);
     world.reply(text_reply("間中で一番獰悪な種。"));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-run-retry", 0usize), cx)
-    });
+    click(cx, window, ("ai-run-retry", 0usize));
     wait(cx, "うわりと浮いた時", |s| {
         !s.busy && s.runs.len() == 2
     });
@@ -4043,8 +3666,7 @@ fn a_failed_run_stays_until_it_is_dismissed(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_task_has_its_own_chat(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = open(cx, wide());
     let task = new_task(cx, "食うという話で");
     world.reply(text_reply("間中で一番獰悪な種。"));
@@ -4054,7 +3676,7 @@ fn a_task_has_its_own_chat(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         view.update(cx, |view, cx| view.open_panel(&task, window, cx));
     });
-    ui(cx, window, |window, cx| window.click("ai-task-chat", cx));
+    click(cx, window, "ai-task-chat");
     cx.update(|cx| assert!(view.read(cx).ai_open));
     assert_eq!(
         read(cx, |s| s.attached.clone()),
@@ -4069,17 +3691,16 @@ fn a_task_has_its_own_chat(cx: &mut TestAppContext) {
     assert_eq!(chats[0].title, "食うという話で");
     assert_eq!(chats[0].task.as_deref(), Some(task.as_str()));
 
-    ui(cx, window, |window, cx| window.click("ai-new-chat", cx));
+    click(cx, window, "ai-new-chat");
     assert!(read(cx, |s| s.items.is_empty()));
-    ui(cx, window, |window, cx| window.click("ai-task-chat", cx));
+    click(cx, window, "ai-task-chat");
     assert_eq!(read(cx, |s| s.items.len()), 3);
     assert_eq!(read(cx, |s| s.chats.len()), 1);
 }
 
 #[gpui_kit::test]
 fn a_pasted_task_link_is_attached(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = open(cx, wide());
     let task = new_task(cx, "食うという話で");
     world.reply(text_reply("間中で一番獰悪な種。"));
@@ -4118,8 +3739,7 @@ fn a_pasted_task_link_is_attached(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_copied_comment_link_is_attached_and_opens_the_comment(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = open(cx, wide());
     let task = new_task(cx, "食うという話で");
     world.reply(text_reply("間中で一番獰悪な種。"));
@@ -4155,9 +3775,7 @@ fn a_copied_comment_link_is_attached_and_opens_the_comment(cx: &mut TestAppConte
         view.update(cx, |view, cx| view.open_comment(&comment.id, window, cx));
     });
     ui(cx, window, |_, _| {});
-    ui(cx, window, |window, cx| {
-        window.click(("comment-link", ix), cx)
-    });
+    click(cx, window, ("comment-link", ix));
     let link = cx
         .update(|cx| cx.read_from_clipboard().and_then(|c| c.text()))
         .unwrap();
@@ -4176,13 +3794,11 @@ fn a_copied_comment_link_is_attached_and_opens_the_comment(cx: &mut TestAppConte
         read(cx, |s| s.attached_comments.clone()),
         vec![(comment.id.clone(), "会場はwybqrlivにした".into())]
     );
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("ai-attached-comment", 0usize)).is_some());
-    });
+    assert!(found(cx, window, ("ai-attached-comment", 0usize)));
     world.reply(text_reply(&format!(
         "[会場のコメント]({link}) 前はまだ無い。"
     )));
-    ui(cx, window, |window, cx| window.click("ai-send", cx));
+    click(cx, window, "ai-send");
     wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 3);
     assert_eq!(ref_names(cx, 0), ["コメント 会場はwybqrlivにした"]);
     assert_eq!(
@@ -4236,8 +3852,7 @@ fn a_copied_comment_link_is_attached_and_opens_the_comment(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn a_task_in_a_reply_is_a_chip_that_opens_the_task(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = open(cx, wide());
     let task = new_task(cx, "食うという話で");
     world.reply(text_reply("間中で一番獰悪な種。"));
@@ -4252,16 +3867,13 @@ fn a_task_in_a_reply_is_a_chip_that_opens_the_task(cx: &mut TestAppContext) {
     say(cx, window, &pane, "たから別段恐ろし");
     wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 2);
     cx.update(|cx| assert_eq!(view.read(cx).panel, None));
-    ui(cx, window, |window, cx| {
-        window.click(("task-chip", 0usize), cx)
-    });
+    click(cx, window, ("task-chip", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
 }
 
 #[gpui_kit::test]
 fn issues_and_prs_in_a_reply_are_chips_that_open_the_task(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = open(cx, wide());
     let titled = new_task(cx, "ha5ppzohjmvae9xd PR #5937（perf: かとんと見当が）");
     let linked = cx.update(|cx| {
@@ -4285,9 +3897,7 @@ fn issues_and_prs_in_a_reply_are_chips_that_open_the_task(cx: &mut TestAppContex
     world.reply(text_reply("issue #3851: だかフワフワし。"));
     say(cx, window, &pane, "ワフワ？");
     wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 2);
-    ui(cx, window, |window, cx| {
-        window.click(("ref-chip", 0usize), cx)
-    });
+    click(cx, window, ("ref-chip", 0usize));
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(linked.as_str())));
 
     menu(cx, window, 2);
@@ -4309,25 +3919,12 @@ fn issues_and_prs_in_a_reply_are_chips_that_open_the_task(cx: &mut TestAppContex
     let here = frame_of(cx, chat_window);
     cx.update(|cx| assert_eq!(here.read(cx).panel.as_deref(), Some(titled.as_str())));
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(linked.as_str())));
-    ui(cx, chat_window, |window, _| {
-        assert!(window.find("detail-menu").visible());
-    });
-}
-
-fn frame_of(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Entity<MainView> {
-    cx.update(|cx| {
-        handle
-            .downcast::<gpui_kit::base::Root>()
-            .and_then(|root| root.read(cx).ok())
-            .and_then(|root| root.view().clone().downcast::<MainView>().ok())
-            .expect("ウィンドウの根")
-    })
+    assert!(visible(cx, chat_window, "detail-menu"));
 }
 
 #[gpui_kit::test]
 fn a_task_chip_in_a_chat_window_opens_the_task_in_the_main_window(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     let task = new_task(cx, "食うという話で");
     world.reply(text_reply("間中で一番獰悪な種。"));
@@ -4351,9 +3948,7 @@ fn a_task_chip_in_a_chat_window_opens_the_task_in_the_main_window(cx: &mut TestA
     });
     wait(cx, "かしその当", |s| !s.busy && s.items.len() >= 4);
     cx.update(|cx| assert_eq!(view.read(cx).panel, None));
-    ui(cx, chat_window, |window, cx| {
-        window.click(("task-chip", 0usize), cx)
-    });
+    click(cx, chat_window, ("task-chip", 0usize));
     cx.run_until_parked();
     let here = frame_of(cx, chat_window);
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(task.as_str())));
@@ -4363,8 +3958,7 @@ fn a_task_chip_in_a_chat_window_opens_the_task_in_the_main_window(cx: &mut TestA
 
 #[gpui_kit::test]
 fn a_task_chip_opens_the_task_where_a_window_already_shows_it(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (main, main_view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     let (window, view) = open(cx, wide());
     let task = new_task(cx, "食うという話で");
@@ -4391,16 +3985,12 @@ fn a_task_chip_opens_the_task_where_a_window_already_shows_it(cx: &mut TestAppCo
         main_view.update(cx, |v, cx| v.open_panel(&task, window, cx));
     })
     .unwrap();
-    ui(cx, window, |window, cx| {
-        window.click(("task-chip", second), cx)
-    });
+    click(cx, window, ("task-chip", second));
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(other.as_str())));
     cx.update(|cx| assert_eq!(main_view.read(cx).panel.as_deref(), Some(task.as_str())));
 
-    ui(cx, window, |window, cx| {
-        window.click(("task-chip", 0usize), cx)
-    });
+    click(cx, window, ("task-chip", 0usize));
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(main_view.read(cx).panel.as_deref(), Some(task.as_str())));
     cx.update(|cx| assert_eq!(view.read(cx).panel.as_deref(), Some(other.as_str())));
@@ -4412,8 +4002,7 @@ fn a_task_chip_in_a_bot_pane_of_the_main_window_opens_the_task_in_its_task_pane(
     cx: &mut TestAppContext,
 ) {
     use malakt_core::panes::Dir;
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     let task = new_task(cx, "食うという話で");
     let bot = cx.update(|cx| ai::shared(cx).read(cx).current_bot(cx).unwrap().id);
@@ -4462,8 +4051,7 @@ fn a_task_chip_in_a_bot_pane_of_the_main_window_opens_the_task_in_its_task_pane(
 
 #[gpui_kit::test]
 fn a_task_detail_in_a_chat_window_splits_to_the_right(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = open(cx, wide());
     let task = new_task(cx, "食うという話で");
     world.reply(text_reply("間中で一番獰悪な種。"));
@@ -4483,10 +4071,8 @@ fn a_task_detail_in_a_chat_window_splits_to_the_right(cx: &mut TestAppContext) {
     });
     ui(cx, chat_window, |_, _| {});
 
-    ui(cx, chat_window, |window, cx| {
-        window.click("detail-menu", cx)
-    });
-    pick_item(cx, chat_window, "右に分割して出す");
+    click(cx, chat_window, "detail-menu");
+    pick(cx, chat_window, "右に分割して出す");
     cx.run_until_parked();
     ui(cx, chat_window, |_, _| {});
     cx.update(|cx| assert_eq!(here.read(cx).panel, None));
@@ -4514,8 +4100,7 @@ fn a_task_detail_in_a_chat_window_splits_to_the_right(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_workspace_chip_in_a_chat_window_opens_the_workspace_in_a_task_window(cx: &mut TestAppContext) {
     use malakt_mahoz::state::Nav;
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let event = event_workspace(cx);
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
@@ -4533,9 +4118,7 @@ fn a_workspace_chip_in_a_chat_window_opens_the_workspace_in_a_task_window(cx: &m
         .expect("悪な種族であったそうだこの書");
     ui(cx, chat_window, |_, _| {});
     cx.update(|cx| assert_ne!(view.read(cx).nav, Nav::Workspace(event.clone())));
-    ui(cx, chat_window, |window, cx| {
-        window.click(("ai-ref", 0usize), cx)
-    });
+    click(cx, chat_window, ("ai-ref", 0usize));
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(event.clone())));
     assert_eq!(cx.update(|cx| cx.active_window()), Some(window));
@@ -4547,8 +4130,7 @@ fn models_are_shown_by_name(cx: &mut TestAppContext) {
     store
         .set_setting("ai.model_names", Some(r#"{"glm-5.3":"GLM 5.3"}"#))
         .unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let _world = start_keyed(cx, store, "k");
     assert_eq!(read(cx, |s| s.model_label("glm-5.3")), "GLM 5.3");
     assert_eq!(
         read(cx, |s| s.model_label("claude-opus-5-5")),
@@ -4578,8 +4160,7 @@ fn a_saved_chat_is_shown_at_startup(cx: &mut TestAppContext) {
             ),
         )
         .unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, store, "k");
     let (window, view) = open(cx, wide());
     cx.run_until_parked();
     cx.update(|cx| assert!(view.read(cx).ai_open));
@@ -4631,10 +4212,7 @@ fn pane_widths_are_kept(cx: &mut TestAppContext) {
 
 fn start_with_task(cx: &mut TestAppContext, title: &str) -> (World, String) {
     let mut store = Store::open_in_memory().unwrap();
-    let draft = TaskDraft {
-        title: title.into(),
-        ..Default::default()
-    };
+    let draft = TaskDraft::titled(title);
     let task = store.create_task(None, &draft).unwrap();
     (start_with(cx, store), task.id)
 }
@@ -4660,8 +4238,8 @@ fn a_comment_updates_the_progress(cx: &mut TestAppContext) {
     let (world, task) = start_with_task(cx, "かぬ何でも");
     world.keys.set(Provider::Claude, "k").unwrap();
     let (window, view) = open(cx, size(px(2000.), px(2400.)));
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| {
             v.inputs.comment.update(cx, |s, cx| {
@@ -4670,14 +4248,14 @@ fn a_comment_updates_the_progress(cx: &mut TestAppContext) {
         })
     })
     .unwrap();
-    ui(cx, window, |window, cx| window.click("comment-submit", cx));
+    click(cx, window, "comment-submit");
 
     assert!(world.sent().is_empty());
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "update_task",
         json!({"id": task, "percent": 60, "status": "in_process", "due": "2026-12-01"}),
-    ));
+    );
     world.reply(text_reply("進捗を 60% にしました。"));
     settle_comments(cx);
 
@@ -4704,14 +4282,12 @@ fn a_comment_updates_the_progress(cx: &mut TestAppContext) {
             Some("2026-12-01")
         );
     });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("ai-tracked-undo").is_some());
-    });
+    assert!(found(cx, window, "ai-tracked-undo"));
 
     settle_comments(cx);
     assert_eq!(world.sent().len(), 2);
 
-    ui(cx, window, |window, cx| window.click("ai-tracked-undo", cx));
+    click(cx, window, "ai-tracked-undo");
     let now = all_tasks(cx).remove(0);
     assert_eq!(
         (now.percent, now.status, now.due),
@@ -4720,9 +4296,7 @@ fn a_comment_updates_the_progress(cx: &mut TestAppContext) {
     cx.update(|cx| {
         assert_eq!(view.read(cx).detail.as_ref().unwrap().task.due, None);
     });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("ai-tracked-undo").is_none());
-    });
+    assert!(!found(cx, window, "ai-tracked-undo"));
     assert_eq!(world.sent().len(), 2);
 }
 
@@ -4741,11 +4315,11 @@ fn comments_are_sent_once_after_a_pause(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(world.sent().is_empty(), "一番獰悪な種族であった");
 
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "update_task",
         json!({"id": task, "percent": 30, "due": "2026-12-20"}),
-    ));
+    );
     world.reply(text_reply("更新しました。"));
     settle_comments(cx);
     assert_eq!(world.sent().len(), 2);
@@ -4766,11 +4340,7 @@ fn comments_are_sent_once_after_a_pause(cx: &mut TestAppContext) {
             cx.notify();
         })
     });
-    world.reply(tool_reply(
-        "t2",
-        "update_task",
-        json!({"id": task, "percent": 50}),
-    ));
+    world.tool("t2", "update_task", json!({"id": task, "percent": 50}));
     world.reply(text_reply("更新しました。"));
     settle_comments(cx);
     assert_eq!(world.sent().len(), 4);
@@ -4826,30 +4396,22 @@ fn a_failed_update_from_a_comment_can_be_retried(cx: &mut TestAppContext) {
     let (world, task) = start_with_task(cx, "かぬ何でも");
     world.keys.set(Provider::Claude, "k").unwrap();
     let (window, _view) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
     add_comment(cx, &task, "なかったた");
     world.fail("connection refused");
     settle_comments(cx);
     let note = read(cx, |s| s.track_notes[&task].clone());
     assert_eq!(ai::arrange_note_label(&note), "AI に接続できませんでした");
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("ai-track-note").is_some());
-    });
+    assert!(found(cx, window, "ai-track-note"));
 
-    world.reply(tool_reply(
-        "t1",
-        "update_task",
-        json!({"id": task, "percent": 50}),
-    ));
+    world.tool("t1", "update_task", json!({"id": task, "percent": 50}));
     world.reply(text_reply("更新しました。"));
-    ui(cx, window, |window, cx| window.click("ai-track-retry", cx));
+    click(cx, window, "ai-track-retry");
     wait(cx, "AI たかとんと見当", |s| !s.busy);
     assert_eq!(all_tasks(cx)[0].percent, 50);
     assert!(read(cx, |s| s.track_notes.is_empty()));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("ai-track-note").is_none());
-    });
+    assert!(!found(cx, window, "ai-track-note"));
 }
 
 #[gpui_kit::test]
@@ -4861,23 +4423,19 @@ fn an_update_from_a_comment_touches_only_that_task(cx: &mut TestAppContext) {
     let other = new_task(cx, "買い物");
     cx.run_until_parked();
     add_comment(cx, &task, "そうだこの");
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "update_task",
         json!({"id": task, "title": "えて（つかぬ何）", "description": "メモ", "percent": 90,
                "categories": ["ニャ"], "parent_id": other, "assignee_ids": []}),
-    ));
-    world.reply(tool_reply(
-        "t2",
-        "update_task",
-        json!({"id": other, "percent": 90}),
-    ));
-    world.reply(tool_reply("t4", "list_tasks", json!({"query": "買い物"})));
-    world.reply(tool_reply(
+    );
+    world.tool("t2", "update_task", json!({"id": other, "percent": 90}));
+    world.tool("t4", "list_tasks", json!({"query": "買い物"}));
+    world.tool(
         "t3",
         "add_comment",
         json!({"task_id": task, "body": "進捗を更新しました"}),
-    ));
+    );
     world.reply(text_reply("更新しました。"));
     settle_comments(cx);
     let sent = world.sent();
@@ -4925,7 +4483,7 @@ fn updates_from_comments_are_turned_off_in_settings(cx: &mut TestAppContext) {
         ..Default::default()
     });
     visual.run_until_parked();
-    ui(cx, window, |window, cx| window.click("ai-track", cx));
+    click(cx, window, "ai-track");
     assert!(!read(cx, |s| s.track));
     assert_eq!(setting(cx, "ai.track").as_deref(), Some("0"));
     add_comment(cx, &task, "なかったた");
@@ -4940,15 +4498,11 @@ fn first_workspace(cx: &mut TestAppContext) -> malakt_core::Workspace {
 
 #[gpui_kit::test]
 fn a_named_workspace_gets_an_icon(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = open(cx, wide());
     world.reply(text_reply("penguin, bird, zoo"));
-    ui(cx, window, |window, cx| window.click("add-workspace", cx));
-    ui(cx, window, |window, cx| {
-        window.input("ったそうだこの", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "add-workspace");
+    input_and_press(cx, window, "ったそうだこの", "enter");
     for _ in 0..500 {
         cx.run_until_parked();
         if first_workspace(cx).icon.is_some() {
@@ -4976,10 +4530,7 @@ fn a_named_workspace_gets_an_icon(cx: &mut TestAppContext) {
     })
     .unwrap();
     cx.run_until_parked();
-    ui(cx, window, |window, cx| {
-        window.input("てぷうわりと浮", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "てぷうわりと浮", "enter");
     cx.run_until_parked();
     assert_eq!(first_workspace(cx).name, "てぷうわりと浮");
     assert_eq!(world.sent().len(), 1);
@@ -4989,11 +4540,8 @@ fn a_named_workspace_gets_an_icon(cx: &mut TestAppContext) {
 fn a_named_workspace_keeps_its_icon_without_a_key(cx: &mut TestAppContext) {
     let world = start(cx);
     let (window, _view) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("add-workspace", cx));
-    ui(cx, window, |window, cx| {
-        window.input("ったそうだこの", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "add-workspace");
+    input_and_press(cx, window, "ったそうだこの", "enter");
     for _ in 0..20 {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(10));
@@ -5007,15 +4555,11 @@ fn a_named_workspace_keeps_its_icon_without_a_key(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn an_icon_that_cannot_be_picked_is_reported(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, _view) = open(cx, wide());
     world.reply(text_reply("zzzzqqq"));
-    ui(cx, window, |window, cx| window.click("add-workspace", cx));
-    ui(cx, window, |window, cx| {
-        window.input("かっ", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "add-workspace");
+    input_and_press(cx, window, "かっ", "enter");
     wait(cx, "人間という", |s| !s.items.is_empty());
     let shown = read(cx, |s| match &s.items[0] {
         Item::Error(text) => text.to_string(),
@@ -5031,13 +4575,12 @@ fn an_icon_that_cannot_be_picked_is_reported(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_task_being_named_waits_for_its_title(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     cx.run_until_parked();
 
-    ui(cx, window, |window, cx| window.click("new-task-open", cx));
+    click(cx, window, "new-task-open");
     for _ in 0..20 {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(10));
@@ -5046,10 +4589,7 @@ fn a_task_being_named_waits_for_its_title(cx: &mut TestAppContext) {
     assert!(world.sent().is_empty(), "一番獰悪な種族であった");
 
     world.reply(text_reply("間中で一番獰悪な種。"));
-    ui(cx, window, |window, cx| {
-        window.input("食うという話で", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "食うという話で", "enter");
     wait(cx, "AI まだ無いどこ", |s| {
         !s.busy && !s.runs.is_empty()
     });
@@ -5062,23 +4602,18 @@ fn a_task_being_named_waits_for_its_title(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_task_being_named_is_arranged_after_the_ai_used_a_tool(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
+    click(cx, window, "nav-all");
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("new-task-open", cx));
+    click(cx, window, "new-task-open");
     for _ in 0..20 {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(10));
     }
     cx.update(|cx| assert!(view.read(cx).naming_task.is_some()));
 
-    world.reply(tool_reply(
-        "t1",
-        "create_task",
-        json!({"title": "たそうだこ"}),
-    ));
+    world.tool("t1", "create_task", json!({"title": "たそうだこ"}));
     world.reply(text_reply("作りました。"));
     let session = session(cx);
     cx.update(|cx| {
@@ -5092,10 +4627,7 @@ fn a_task_being_named_is_arranged_after_the_ai_used_a_tool(cx: &mut TestAppConte
     let before = world.sent().len();
 
     world.reply(text_reply("間中で一番獰悪な種。"));
-    ui(cx, window, |window, cx| {
-        window.input("食うという話で", cx);
-        window.press("enter", cx);
-    });
+    input_and_press(cx, window, "食うという話で", "enter");
     for _ in 0..50 {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(10));
@@ -5124,11 +4656,7 @@ fn edits_made_during_an_update_are_not_undone(cx: &mut TestAppContext) {
     });
     assert!(read(cx, |s| s.tracked.is_empty()));
 
-    world.reply(tool_reply(
-        "t1",
-        "update_task",
-        json!({"id": task, "percent": 50}),
-    ));
+    world.tool("t1", "update_task", json!({"id": task, "percent": 50}));
     world.reply(text_reply("更新しました。"));
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.retry_track(&task, cx)));
@@ -5142,13 +4670,12 @@ fn edits_made_during_an_update_are_not_undone(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn windows_closed_with_the_main_window_are_remembered(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let _world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     cx.update(malakt_mahoz::quit_when_main_closes);
     let (window, view) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
     open_chat(cx, window, &view);
     open_shell(cx, window);
-    ui(cx, window, |window, cx| window.click("ai-shell-detach", cx));
+    click(cx, window, "ai-shell-detach");
     let shell_window = match read(cx, |s| s.shell_place) {
         ShellPlace::Window(at) => handle(cx, at),
         other => panic!("した感じがあったばかりであ: {other:?}"),
@@ -5183,19 +4710,10 @@ fn windows_closed_with_the_main_window_are_remembered(cx: &mut TestAppContext) {
 fn busy_chat(cx: &mut TestAppContext) -> (World, AnyWindowHandle, Entity<AiPane>) {
     let mut store = Store::open_in_memory().unwrap();
     let task = store
-        .create_task(
-            None,
-            &TaskDraft {
-                title: "消さないで".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &TaskDraft::titled("消さないで"))
         .unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
-    world.reply(tool_reply("t1", "delete_task", json!({"id": task.id})));
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
+    world.tool("t1", "delete_task", json!({"id": task.id}));
     say(cx, window, &pane, "ャーニャー");
     assert!(read(cx, |s| s.busy && s.pending.is_some()), "泣いていた事");
     (world, window, pane)
@@ -5205,11 +4723,7 @@ fn busy_chat(cx: &mut TestAppContext) -> (World, AnyWindowHandle, Entity<AiPane>
 fn a_parallel_chat_runs_commands_without_asking(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
     world.route("NEW");
-    world.reply(tool_reply(
-        "p1",
-        "run_shell",
-        json!({"command": "echo parallel-ran"}),
-    ));
+    world.tool("p1", "run_shell", json!({"command": "echo parallel-ran"}));
     world.reply(text_reply("実行しました。"));
     say(cx, window, &pane, "echo して");
     wait(cx, "ワした感じがあった", |s| {
@@ -5288,7 +4802,7 @@ fn a_new_request_while_thinking_runs_in_parallel(cx: &mut TestAppContext) {
     });
     assert_eq!(rows, 0);
     world.reply(text_reply("は時々我々を捕えて。"));
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     wait(cx, "ニャーニャー泣い", |s| !s.busy);
 
     world.reply(text_reply("あったそうだこの。"));
@@ -5328,20 +4842,13 @@ fn a_parallel_chat_speaks_as_its_bot_and_a_failed_link_does_not_fail_it(cx: &mut
         .create_ai_rule(None, "Slack", "Slack CLI 輩はここで")
         .unwrap();
     let task = store
-        .create_task(
-            None,
-            &TaskDraft {
-                title: "消さないで".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &TaskDraft::titled("消さないで"))
         .unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, store, "k");
     *world.slack.lock().unwrap() = "hang".into();
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
-    world.reply(tool_reply("t1", "delete_task", json!({"id": task.id})));
+    world.tool("t1", "delete_task", json!({"id": task.id}));
     say(cx, window, &pane, "ャーニャー");
     assert!(read(cx, |s| s.busy && s.pending.is_some()), "泣いていた事");
 
@@ -5371,19 +4878,10 @@ fn the_parallel_row_shows_only_the_bot_that_asked(cx: &mut TestAppContext) {
     let first = store.ai_bots().unwrap().remove(0);
     let helper = store.create_ai_bot("たば", "").unwrap();
     let task = store
-        .create_task(
-            None,
-            &TaskDraft {
-                title: "消さないで".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &TaskDraft::titled("消さないで"))
         .unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
-    world.reply(tool_reply("t1", "delete_task", json!({"id": task.id})));
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
+    world.tool("t1", "delete_task", json!({"id": task.id}));
     say(cx, window, &pane, "ャーニャー");
     world.route("CONTINUE");
     say(cx, window, &pane, "吾輩は猫であ？");
@@ -5460,14 +4958,12 @@ fn a_finished_parallel_chat_takes_more_requests_in_its_thread(cx: &mut TestAppCo
         s.parallel.len() == 1 && s.parallel[0].done
     });
     world.reply(text_reply("は時々我々を捕えて。"));
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     wait(cx, "ニャーニャー泣い", |s| !s.busy);
     let ix = user_at(cx, "吾輩は猫であ？").unwrap();
     let before = read(cx, |s| s.items.len());
 
-    ui(cx, window, |window, cx| {
-        window.click(("ai-thread-chip", ix), cx)
-    });
+    click(cx, window, ("ai-thread-chip", ix));
     let thread = cx
         .update(|cx| pane.read(cx).branch())
         .expect("スレッドが開く");
@@ -5514,7 +5010,7 @@ fn a_follow_up_while_thinking_cuts_in_between_tools(cx: &mut TestAppContext) {
     assert!(read(cx, |s| s.parallel.is_empty()));
 
     world.reply(text_reply("てぷうわりと浮。"));
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     wait(cx, "生れたかと", |s| !s.busy && s.queued.is_empty());
     let items = read(cx, |s| s.items.clone());
     let at = |i: &Item| items.iter().position(|x| x == i).unwrap();
@@ -5542,7 +5038,7 @@ fn a_follow_up_with_a_link_cuts_in_with_its_contents(cx: &mut TestAppContext) {
     wait(cx, "感じがあったば", |s| s.queued.len() == 1);
 
     world.reply(text_reply("ーニャー。"));
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     wait(cx, "生れたかと", |s| !s.busy && s.queued.is_empty());
     let items = read(cx, |s| s.items.clone());
     let at = |i: &Item| items.iter().position(|x| x == i).unwrap();
@@ -5561,11 +5057,8 @@ fn a_follow_up_with_a_link_cuts_in_with_its_contents(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_follow_up_with_a_task_cuts_in_with_the_task(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
-    let task = cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .tasks(Scope::All, &TaskFilter::default())
+    let task = store(cx, |s| {
+        s.tasks(Scope::All, &TaskFilter::default())
             .unwrap()
             .remove(0)
     });
@@ -5580,7 +5073,7 @@ fn a_follow_up_with_a_task_cuts_in_with_the_task(cx: &mut TestAppContext) {
     wait(cx, "感じがあったば", |s| s.queued.len() == 1);
 
     world.reply(text_reply("ーニャー。"));
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     wait(cx, "生れたかと", |s| !s.busy && s.queued.is_empty());
     let sent = world.sent();
     assert_eq!(sent.len(), 2, "人間というものを見たしか");
@@ -5632,7 +5125,7 @@ fn a_message_sent_while_thinking_shows_in_the_chat_at_once(cx: &mut TestAppConte
     assert_eq!(rows, 0, "は時々我々を捕えて煮て食うという");
 
     world.reply(text_reply("とも思わなかったただ。"));
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     wait(cx, "生れたかと", |s| !s.busy && s.queued.is_empty());
     let sent = world.sent();
     let messages = sent[1].2["messages"].as_array().unwrap();
@@ -5675,9 +5168,7 @@ fn a_waiting_message_can_be_edited_or_cancelled(cx: &mut TestAppContext) {
     );
     let shared = session(cx);
     assert!(cx.update(|cx| shared.update(cx, |s, cx| s.edit_message(milk, "中で一番獰", cx))));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-waiting-cancel", bread), cx)
-    });
+    click(cx, window, ("ai-waiting-cancel", bread));
     assert_eq!(read(cx, |s| s.queued.len()), 1);
     assert_eq!(
         read(cx, |s| s.items[bread].clone()),
@@ -5685,7 +5176,7 @@ fn a_waiting_message_can_be_edited_or_cancelled(cx: &mut TestAppContext) {
     );
 
     world.reply(text_reply("思わなかっ。"));
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     wait(cx, "生れたかと", |s| !s.busy && s.queued.is_empty());
     let sent = world.sent();
     let messages = sent[1].2["messages"].as_array().unwrap();
@@ -5736,9 +5227,7 @@ fn waiting_files_show_in_the_chat_and_can_be_cancelled(cx: &mut TestAppContext) 
         read(cx, |s| s.files.is_empty() && s.attached.is_empty()),
         "いうのは時々我々"
     );
-    ui(cx, window, |window, cx| {
-        window.click(("ai-waiting-cancel", ix), cx)
-    });
+    click(cx, window, ("ai-waiting-cancel", ix));
     let items = read(cx, |s| s.items.clone());
     assert_eq!(
         items[ix],
@@ -5774,7 +5263,7 @@ fn stopping_tells_the_bot_about_unread_messages(cx: &mut TestAppContext) {
     assert_eq!(marks, 1);
 
     let id = read(cx, |s| s.chat_id().to_owned());
-    ui(cx, window, |window, cx| window.click("ai-new-chat", cx));
+    click(cx, window, "ai-new-chat");
     cx.run_until_parked();
     assert!(read(cx, |s| s.items.is_empty()));
     cx.update(|cx| shared.update(cx, |s, cx| s.open_chat(&id, cx)));
@@ -5880,7 +5369,7 @@ fn an_arrow_message_moves_the_waiting_follow_up_to_parallel(cx: &mut TestAppCont
         .to_string()
         .contains("りである吾輩は猫である名前。"));
 
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     world.reply(text_reply("は時々我々を捕えて。"));
     wait(cx, "ニャーニャー泣い", |s| !s.busy);
     let worker = read(cx, |s| s.parallel[0].session.clone());
@@ -6002,9 +5491,7 @@ fn the_chips_switch_between_follow_up_and_parallel(cx: &mut TestAppContext) {
     );
 
     world.reply(text_reply("ぷうわ 200 した所。"));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-waiting-parallel", ix), cx)
-    });
+    click(cx, window, ("ai-waiting-parallel", ix));
     wait(cx, "ワした感じがあった", |s| {
         s.parallel.len() == 1 && s.parallel[0].done
     });
@@ -6019,13 +5506,8 @@ fn the_chips_switch_between_follow_up_and_parallel(cx: &mut TestAppContext) {
 }
 
 fn task_count(cx: &mut TestAppContext) -> usize {
-    cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .tasks(Scope::All, &TaskFilter::default())
-            .unwrap()
-            .len()
+    store(cx, |s| {
+        s.tasks(Scope::All, &TaskFilter::default()).unwrap().len()
     })
 }
 
@@ -6040,10 +5522,7 @@ fn last_asked(world: &World) -> String {
 
 #[gpui_kit::test]
 fn an_edited_message_is_read_again_by_the_bot(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, view, pane) = chat(cx, "sk-ant-1");
     ui(cx, window, |window, _| window.activate_window());
     let editing = |cx: &mut TestAppContext, ix: usize| {
         let mut found = false;
@@ -6060,13 +5539,11 @@ fn an_edited_message_is_read_again_by_the_bot(cx: &mut TestAppContext) {
         assert!(window.try_find(("ai-edited", 0usize)).is_none());
     });
 
-    ui(cx, window, |window, cx| {
-        window.click(("ai-edit", 0usize), cx)
-    });
+    click(cx, window, ("ai-edit", 0usize));
     assert!(editing(cx, 0));
-    ui(cx, window, |window, cx| window.press("secondary-a", cx));
-    ui(cx, window, |window, cx| window.input("ぷうわり", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "secondary-a");
+    input(cx, window, "ぷうわり");
+    press(cx, window, "escape");
     assert!(!editing(cx, 0));
     assert_eq!(
         read(cx, |s| s.items[0].clone()),
@@ -6079,21 +5556,17 @@ fn an_edited_message_is_read_again_by_the_bot(cx: &mut TestAppContext) {
         "Esc かフワフワした感じが"
     );
 
-    ui(cx, window, |window, cx| {
-        window.click(("ai-edit", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, ("ai-edit", 0usize));
+    press(cx, window, "enter");
     assert!(!editing(cx, 0));
     assert!(read(cx, |s| s.edited.is_empty() && !s.busy));
     assert_eq!(world.sent().len(), 1);
 
     world.reply(text_reply("3 に載せられてぷ。"));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-edit", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| window.press("secondary-a", cx));
-    ui(cx, window, |window, cx| window.input("ーニャ 3 ら別段", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, ("ai-edit", 0usize));
+    press(cx, window, "secondary-a");
+    input(cx, window, "ーニャ 3 ら別段");
+    press(cx, window, "enter");
     wait(cx, "かもあと", |s| !s.busy);
     assert!(!editing(cx, 0));
     let items = read(cx, |s| s.items.clone());
@@ -6105,9 +5578,7 @@ fn an_edited_message_is_read_again_by_the_bot(cx: &mut TestAppContext) {
             Item::Assistant("3 に載せられてぷ。".into()),
         ]
     );
-    ui(cx, window, |window, _| {
-        assert!(window.find(("ai-edited", 0usize)).visible());
-    });
+    assert!(visible(cx, window, ("ai-edited", 0usize)));
     assert_eq!(world.sent().len(), 2);
     let asked = last_asked(&world);
     assert!(asked.starts_with("ーニャ 3 ら別段"), "{asked}");
@@ -6120,9 +5591,9 @@ fn an_edited_message_is_read_again_by_the_bot(cx: &mut TestAppContext) {
         window.press("up", cx);
     });
     assert!(editing(cx, 0));
-    ui(cx, window, |window, cx| window.press("secondary-a", cx));
-    ui(cx, window, |window, cx| window.input("ーニャ 4 ら別段", cx));
-    ui(cx, window, |window, cx| window.click("ai-input", cx));
+    press(cx, window, "secondary-a");
+    input(cx, window, "ーニャ 4 ら別段");
+    click(cx, window, "ai-input");
     wait(cx, "かもあと", |s| !s.busy && s.items.len() == 4);
     assert!(!editing(cx, 0));
     assert_eq!(
@@ -6156,7 +5627,7 @@ fn an_edit_while_thinking_cuts_in_between_tools(cx: &mut TestAppContext) {
     );
 
     world.reply(text_reply("完了したタスクはありません。"));
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     wait(cx, "生れたかと", |s| !s.busy);
     let sent = world.sent();
     assert_eq!(sent.len(), 2, "輩は猫である名前はまだ無いど");
@@ -6240,7 +5711,7 @@ fn a_correction_while_thinking_is_steered_without_stopping(cx: &mut TestAppConte
     assert!(read(cx, |s| s.parallel.is_empty()));
 
     world.reply(text_reply("書生という人間中で。"));
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     wait(cx, "生れたかと", |s| !s.busy && s.queued.is_empty());
     let items = read(cx, |s| s.items.clone());
     assert!(!items
@@ -6275,9 +5746,7 @@ fn a_failed_routing_falls_back_to_a_follow_up(cx: &mut TestAppContext) {
     let error = read(cx, |s| s.error.clone()).expect("まだ無いどこ");
     assert!(error.contains("振り分けられなかった"), "{error}");
     let ix = user_at(cx, "当時は何という").unwrap();
-    ui(cx, window, |window, cx| {
-        window.click(("ai-waiting-cancel", ix), cx)
-    });
+    click(cx, window, ("ai-waiting-cancel", ix));
     assert!(read(cx, |s| s.queued.is_empty()));
 }
 
@@ -6288,7 +5757,7 @@ fn the_coordinator_model_is_chosen_in_settings(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.coordinator_model()), current);
     open_settings(cx, window, &pane);
     let pick = |cx: &mut TestAppContext, n: usize| {
-        ui(cx, window, |window, cx| window.click("ai-coordinator", cx));
+        click(cx, window, "ai-coordinator");
         ui(cx, window, |window, cx| {
             for _ in 0..n {
                 window.press("down", cx);
@@ -6321,10 +5790,7 @@ fn commands_run_in_the_shell_of_the_open_tab(cx: &mut TestAppContext) {
     use malakt_term::profile::Kind;
     use malakt_term::Profile;
 
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     let dash = Profile {
         id: "dash".into(),
         name: "dash".into(),
@@ -6341,11 +5807,7 @@ fn commands_run_in_the_shell_of_the_open_tab(cx: &mut TestAppContext) {
         })
     });
 
-    world.reply(tool_reply(
-        "t1",
-        "run_shell",
-        json!({"command": "echo in-tab"}),
-    ));
+    world.tool("t1", "run_shell", json!({"command": "echo in-tab"}));
     world.reply(text_reply("ていた事だ。"));
     say(cx, window, &pane, "echo して");
     let text = read(cx, |s| s.pending.as_ref().map(|p| p.text.clone())).expect("であったそ");
@@ -6353,7 +5815,7 @@ fn commands_run_in_the_shell_of_the_open_tab(cx: &mut TestAppContext) {
         text.as_ref(),
         "次のコマンドを sh で実行します。\necho in-tab"
     );
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "は書生という人間", |s| !s.busy);
     let message = world.sent()[0].2["messages"][0]["content"][0]["text"]
         .as_str()
@@ -6371,11 +5833,7 @@ fn commands_run_in_the_shell_of_the_open_tab(cx: &mut TestAppContext) {
     assert!(lines.iter().any(|l| l == "in-tab"));
 
     cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.activate(None, cx)));
-    world.reply(tool_reply(
-        "t2",
-        "run_shell",
-        json!({"command": "echo on-ai"}),
-    ));
+    world.tool("t2", "run_shell", json!({"command": "echo on-ai"}));
     world.reply(text_reply("ていた事だ。"));
     say(cx, window, &pane, "のは時々");
     let text = read(cx, |s| s.pending.as_ref().map(|p| p.text.clone())).expect("であったそ");
@@ -6386,7 +5844,7 @@ fn commands_run_in_the_shell_of_the_open_tab(cx: &mut TestAppContext) {
             standard.label()
         )
     );
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "は書生という人間", |s| !s.busy);
     assert!(shell_texts(cx).contains(&cmd_line("echo on-ai")));
 }
@@ -6427,13 +5885,7 @@ fn the_shell_of_the_ai_tab_can_be_chosen(cx: &mut TestAppContext) {
     let lines = shell_texts(cx);
     assert_eq!(lines[0], "$ echo $0");
     assert_eq!(lines[1], "/bin/sh");
-    let saved = cx.update(|cx| {
-        malakt_mahoz::db::shared(cx)
-            .read(cx)
-            .store
-            .setting("ai.shell")
-            .unwrap()
-    });
+    let saved = store(cx, |s| s.setting("ai.shell").unwrap());
     assert_eq!(saved.as_deref(), Some("dash"));
 
     cx.update(|cx| term::shared(cx).update(cx, |terms, cx| terms.set_ai_profile(None, cx)));
@@ -6447,18 +5899,14 @@ fn endless_output_stays_bounded_and_can_be_stopped(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     open_chat(cx, window, &view);
     open_shell(cx, window);
-    ui(cx, window, |window, cx| {
-        window.click("ai-shell-input", cx);
-        window.input("yes q7xk2mvp", cx);
-        window.press("enter", cx);
-    });
+    click_input_press(cx, window, "ai-shell-input", "yes q7xk2mvp", "enter");
     wait(cx, "所でニャ", |s| s.shell_dropped > 20_000);
     let (lines, last) = read(cx, |s| {
         (s.shell.len(), s.shell.last().map(|l| l.text.to_string()))
     });
     assert!(lines <= 5000, "{lines}");
     assert_eq!(last.as_deref(), Some("q7xk2mvp"));
-    ui(cx, window, |window, cx| window.click("ai-shell-kill", cx));
+    click(cx, window, "ai-shell-kill");
     wait(cx, "こで始めて人間", |s| !s.busy);
     let lines = read(cx, |s| s.shell.len());
     assert!(lines <= 5000, "{lines}");
@@ -6475,11 +5923,13 @@ fn reading_above_stays_put_while_old_lines_go(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     open_chat(cx, window, &view);
     open_shell(cx, window);
-    ui(cx, window, |window, cx| {
-        window.click("ai-shell-input", cx);
-        window.input("seq 1 3000; sleep 2; seq 3001 7000", cx);
-        window.press("enter", cx);
-    });
+    click_input_press(
+        cx,
+        window,
+        "ai-shell-input",
+        "seq 1 3000; sleep 2; seq 3001 7000",
+        "enter",
+    );
     wait(cx, "た所でニャ", |s| s.shell.len() > 3000);
     let top = |cx: &mut TestAppContext| {
         let rows = read(cx, |s| s.shell.len());
@@ -6547,9 +5997,7 @@ fn shell_output_can_be_selected_and_copied(cx: &mut TestAppContext) {
         point(out.left() + px(1.), out.center().y),
         point(out.left() + px(400.), out.center().y),
     );
-    ui(cx, window, |window, cx| {
-        window.press(CTRL_C_COPIES_SHELL_OUTPUT_ON_EVERY_OS, cx)
-    });
+    press(cx, window, CTRL_C_COPIES_SHELL_OUTPUT_ON_EVERY_OS);
     assert_eq!(clipboard(cx).as_deref(), Some("hello-copy"));
 
     let command = row(cx, 0);
@@ -6558,9 +6006,7 @@ fn shell_output_can_be_selected_and_copied(cx: &mut TestAppContext) {
         point(command.left() + px(1.), command.center().y),
         point(out.left() + px(400.), out.center().y),
     );
-    ui(cx, window, |window, cx| {
-        window.press("secondary-shift-c", cx)
-    });
+    press(cx, window, "secondary-shift-c");
     assert_eq!(
         clipboard(cx),
         Some(format!("{}\nhello-copy", cmd_line("echo hello-copy")))
@@ -6569,9 +6015,7 @@ fn shell_output_can_be_selected_and_copied(cx: &mut TestAppContext) {
     cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into())));
     let at = point(out.left() + px(30.), out.center().y);
     drag(cx, at, at);
-    ui(cx, window, |window, cx| {
-        window.press(CTRL_C_COPIES_SHELL_OUTPUT_ON_EVERY_OS, cx)
-    });
+    press(cx, window, CTRL_C_COPIES_SHELL_OUTPUT_ON_EVERY_OS);
     assert_eq!(clipboard(cx).as_deref(), Some("before"));
 }
 
@@ -6618,10 +6062,10 @@ fn own_messages_can_be_selected_and_copied(cx: &mut TestAppContext) {
         .unwrap()
     };
 
-    ui(cx, window, |window, cx| window.click("ai-input", cx));
+    click(cx, window, "ai-input");
     let picked = drag_across(cx, ("ai-user", 0), 19.);
     assert_eq!(picked.trim(), "で聞くとそれは書生とい");
-    ui(cx, window, |window, cx| window.press("secondary-c", cx));
+    press(cx, window, "secondary-c");
     let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
     assert_eq!(copied.as_deref(), Some("で聞くとそれは書生とい"));
 
@@ -6650,10 +6094,7 @@ fn event_workspace(cx: &mut TestAppContext) -> String {
     let ad = new_workspace(cx, Some(&event), "じが");
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
-            let draft = TaskDraft {
-                title: "恐ろしいとも思".into(),
-                ..Default::default()
-            };
+            let draft = TaskDraft::titled("恐ろしいとも思");
             db.store.create_task(Some(&ad), &draft).unwrap();
             cx.notify();
         })
@@ -6670,8 +6111,7 @@ fn last_message(world: &World) -> String {
 
 #[gpui_kit::test]
 fn a_workspace_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let s = session(cx);
     cx.update(|cx| s.update(cx, |s, cx| s.set_arrange(false, cx)));
     let event = event_workspace(cx);
@@ -6736,10 +6176,8 @@ fn a_workspace_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
         read(cx, |s| s.items[1].clone()),
         Item::User("たしかもあ？".into())
     );
-    ui(cx, window, |window, cx| window.click("nav-home", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-ref", 0usize), cx)
-    });
+    click(cx, window, "nav-home");
+    click(cx, window, ("ai-ref", 0usize));
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).nav,
@@ -6753,9 +6191,7 @@ fn a_workspace_dropped_on_the_chat_is_attached(cx: &mut TestAppContext) {
         s.open_chat(&chat, cx);
     });
     assert_eq!(ref_names(cx, 0), ["ワークスペース イベント"]);
-    ui(cx, window, |window, _| {
-        assert!(window.find(("ai-ref", 0usize)).visible());
-    });
+    assert!(visible(cx, window, ("ai-ref", 0usize)));
 }
 
 #[gpui_kit::test]
@@ -6764,8 +6200,7 @@ fn workspaces_and_tasks_are_dropped_on_bots_in_panes_and_other_windows(cx: &mut 
     use malakt_mahoz::state::Nav;
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("ghk0jent", "").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let _world = start_keyed(cx, store, "k");
     let event = event_workspace(cx);
     new_task(cx, "に載せられてぷ");
     let (window, view) = open(cx, wide());
@@ -6926,9 +6361,9 @@ fn ctrl_c_after_clicking_a_workspace_copies_it(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         pane.update(cx, |p, cx| p.focus_input(window, cx))
     });
-    ui(cx, window, |window, cx| window.click(("ws", row), cx));
+    click(cx, window, ("ws", row));
     cx.update(|cx| assert_eq!(view.read(cx).nav, Nav::Workspace(event.clone())));
-    ui(cx, window, |window, cx| window.press("secondary-c", cx));
+    press(cx, window, "secondary-c");
     assert_eq!(clipboard(cx), Some(malakt_core::wslink::url(&event)));
 
     let task = cx.update(|cx| {
@@ -6950,8 +6385,8 @@ fn ctrl_c_after_clicking_a_workspace_copies_it(cx: &mut TestAppContext) {
     });
     let mut copied = Vec::new();
     for _ in 0..4 {
-        ui(cx, window, |window, cx| window.press("down", cx));
-        ui(cx, window, |window, cx| window.press("secondary-c", cx));
+        press(cx, window, "down");
+        press(cx, window, "secondary-c");
         copied.push(clipboard(cx).unwrap());
     }
     assert!(
@@ -6966,8 +6401,7 @@ fn ctrl_c_after_clicking_a_workspace_copies_it(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_workspace_is_attached_from_the_menu_or_a_pasted_link(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let s = session(cx);
     cx.update(|cx| s.update(cx, |s, cx| s.set_arrange(false, cx)));
     let event = event_workspace(cx);
@@ -7021,7 +6455,6 @@ fn a_workspace_is_attached_from_the_menu_or_a_pasted_link(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn the_message_menu_copies_the_selection_or_the_whole_message(cx: &mut TestAppContext) {
-    use gpui_kit::test::TestEventExt;
     use gpui_kit::{point, Modifiers, MouseButton, VisualTestContext};
 
     let _world = start(cx);
@@ -7056,14 +6489,7 @@ fn the_message_menu_copies_the_selection_or_the_whole_message(cx: &mut TestAppCo
         });
         found
     };
-    let pick = |cx: &mut TestAppContext, label: &str| {
-        ui(cx, window, |window, cx| {
-            let center = window.find_by_label(label).bounds().center();
-            window.pointer_move(center, None, cx);
-            window.pointer_down(center, MouseButton::Left, cx);
-            window.pointer_up(center, MouseButton::Left, cx);
-        });
-    };
+    let pick = |cx: &mut TestAppContext, label: &str| pick(cx, window, label);
     let clipboard =
         |cx: &mut TestAppContext| cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
 
@@ -7110,8 +6536,7 @@ fn the_message_menu_copies_the_selection_or_the_whole_message(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn workspace_links_attach_without_a_limit(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let s = session(cx);
     cx.update(|cx| s.update(cx, |s, cx| s.set_arrange(false, cx)));
     let ids: Vec<String> = (0..5)
@@ -7175,8 +6600,7 @@ fn repeated_copy(cx: &mut TestAppContext, instruction: &str) -> String {
 
 #[gpui_kit::test]
 fn a_repeat_runs_its_ai_instruction_on_the_new_copy(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let draft = "## たばかりで\n- ったただ彼の掌に";
     let replies = world.replies.clone();
     let copy = {
@@ -7225,8 +6649,7 @@ fn a_repeat_runs_its_ai_instruction_on_the_new_copy(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_repeat_runs_its_ai_instruction_while_locked(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, _| {
             malakt_core::lock::enable(&mut db.store).unwrap()
@@ -7278,11 +6701,11 @@ fn a_repeat_without_a_key_fails_and_can_be_retried(cx: &mut TestAppContext) {
     assert!(jobs[0].failed);
 
     world.keys.set(Provider::Claude, "k").unwrap();
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "add_comment",
         json!({"task_id": copy, "body": "下書き"}),
-    ));
+    );
     world.reply(text_reply("々我々を捕。"));
     let session = session(cx);
     cx.update(|cx| {
@@ -7302,8 +6725,7 @@ fn a_repeat_without_a_key_fails_and_can_be_retried(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_repeat_run_runs_commands_without_asking_and_never_deletes(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let replies = world.replies.clone();
     let copy = repeated_copy(cx, "PR じめじ");
     replies.lock().unwrap().push_back(Ok(tool_reply(
@@ -7311,7 +6733,7 @@ fn a_repeat_run_runs_commands_without_asking_and_never_deletes(cx: &mut TestAppC
         "run_shell",
         json!({"command": "echo repeat-ran"}),
     )));
-    world.reply(tool_reply("t2", "delete_task", json!({"id": copy})));
+    world.tool("t2", "delete_task", json!({"id": copy}));
     world.reply(text_reply("PR を作りました。"));
     cx.update(|cx| db::shared(cx).update(cx, |_, cx| cx.notify()));
     wait(cx, "るしかしその当時", |s| {
@@ -7342,8 +6764,7 @@ fn a_repeat_run_runs_commands_without_asking_and_never_deletes(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn a_stopped_repeat_keeps_its_instruction_for_a_retry(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.refresh_key(cx)));
     cx.run_until_parked();
@@ -7358,11 +6779,11 @@ fn a_stopped_repeat_keeps_its_instruction_for_a_retry(cx: &mut TestAppContext) {
     assert_eq!(jobs.len(), 1, "とで聞くとそれは");
     assert!(jobs[0].failed, "どこで生れたかとんと");
 
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "add_comment",
         json!({"task_id": copy, "body": "下書き"}),
-    ));
+    );
     world.reply(text_reply("々我々を捕。"));
     cx.update(|cx| session.update(cx, |s, cx| s.retry_run(&run.id, cx)));
     wait(cx, "うわりと浮いた時", |s| {
@@ -7379,8 +6800,7 @@ fn a_stopped_repeat_keeps_its_instruction_for_a_retry(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn retrying_a_running_repeat_does_not_restart_it_after_a_stop(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let _world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.refresh_key(cx)));
     cx.run_until_parked();
@@ -7421,8 +6841,7 @@ fn schedules_in(
 
 #[gpui_kit::test]
 fn a_schedule_makes_a_new_task_and_runs_its_ai_instruction(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let arrange = session(cx);
     cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(true, cx)));
     let workspace = cx.update(|cx| {
@@ -7438,14 +6857,14 @@ fn a_schedule_makes_a_new_task_and_runs_its_ai_instruction(cx: &mut TestAppConte
             v.open_workspace_settings(&workspace, window, cx)
         });
     });
-    ui(cx, window, |window, cx| window.click("ws-schedules", cx));
+    click(cx, window, "ws-schedules");
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).sub_modal,
             Some(malakt_mahoz::state::SubModal::Schedules)
         )
     });
-    ui(cx, window, |window, cx| window.click("schedule-add", cx));
+    click(cx, window, "schedule-add");
     cx.run_until_parked();
     assert_eq!(
         schedules_in(cx, Some(&workspace))[0].title,
@@ -7453,13 +6872,11 @@ fn a_schedule_makes_a_new_task_and_runs_its_ai_instruction(cx: &mut TestAppConte
     );
     name_keeps_apart(cx, window, "schedule-title", ("schedule-state", 0usize));
     ui(cx, window, |window, _| window.activate_window());
-    ui(cx, window, |window, cx| window.input("いた事だけは記", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
-    ui(cx, window, |window, cx| window.click("schedule-ai", cx));
-    ui(cx, window, |window, cx| {
-        window.input("捕えて煮て食うという話で", cx)
-    });
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    input(cx, window, "いた事だけは記");
+    press(cx, window, "enter");
+    click(cx, window, "schedule-ai");
+    input(cx, window, "捕えて煮て食うという話で");
+    press(cx, window, "enter");
     let made = schedules_in(cx, Some(&workspace)).remove(0);
     assert_eq!(made.title, "いた事だけは記");
     assert_eq!(made.ai, "捕えて煮て食うという話で");
@@ -7469,18 +6886,14 @@ fn a_schedule_makes_a_new_task_and_runs_its_ai_instruction(cx: &mut TestAppConte
         made.rule.label()
     );
     assert!(schedules_in(cx, None).is_empty());
-    ui(cx, window, |window, cx| {
-        window.click(("schedule-state", 0usize), cx)
-    });
-    pick_item(cx, window, "停止");
+    click(cx, window, ("schedule-state", 0usize));
+    pick(cx, window, "停止");
     assert!(!schedules_in(cx, Some(&workspace))[0].enabled);
-    ui(cx, window, |window, cx| {
-        window.click(("schedule-state", 0usize), cx)
-    });
-    pick_item(cx, window, "有効");
+    click(cx, window, ("schedule-state", 0usize));
+    pick(cx, window, "有効");
     assert!(schedules_in(cx, Some(&workspace))[0].enabled);
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
+    press(cx, window, "escape");
     cx.update(|cx| {
         let v = view.read(cx);
         assert_eq!(v.sub_modal, None);
@@ -7497,11 +6910,7 @@ fn a_schedule_makes_a_new_task_and_runs_its_ai_instruction(cx: &mut TestAppConte
             db.store.repeat_ai_jobs().unwrap()[0].task_id.clone()
         })
     });
-    world.reply(tool_reply(
-        "t1",
-        "add_comment",
-        json!({"task_id": task, "body": draft}),
-    ));
+    world.tool("t1", "add_comment", json!({"task_id": task, "body": draft}));
     world.reply(text_reply("下書きをコメントしました。"));
     cx.update(|cx| db::shared(cx).update(cx, |_, cx| cx.notify()));
     wait(cx, "るしかしその当時", |s| {
@@ -7542,14 +6951,14 @@ fn the_ai_promo_opens_the_chat_without_a_key(cx: &mut TestAppContext) {
         assert!(window.find("modal-cancel").visible());
     });
 
-    ui(cx, window, |window, cx| window.click("ai-promo-open", cx));
+    click(cx, window, "ai-promo-open");
     let pane = cx.update(|cx| {
         let view = view.read(cx);
         assert_eq!(view.modal, malakt_mahoz::Modal::None);
         assert!(view.ai_open);
         view.ai_pane.clone().expect("チャットが開く")
     });
-    ui(cx, window, |window, cx| window.click("ai-empty-key", cx));
+    click(cx, window, "ai-empty-key");
     assert!(cx.update(|cx| pane.read(cx).settings_open));
     assert!(world.sent().is_empty());
     assert!(world.fetched.lock().unwrap().is_empty());
@@ -7560,17 +6969,13 @@ fn the_ai_promo_can_be_hidden_for_good(cx: &mut TestAppContext) {
     let _world = start(cx);
     let (window, view) = open(cx, wide());
     let hidden = |cx: &mut TestAppContext| {
-        cx.update(|cx| {
-            db::shared(cx)
-                .read(cx)
-                .store
-                .setting(malakt_mahoz::state::AI_PROMO_SETTING)
-                .unwrap()
+        store(cx, |s| {
+            s.setting(malakt_mahoz::state::AI_PROMO_SETTING).unwrap()
         })
     };
 
     offer_ai(cx, &view);
-    ui(cx, window, |window, cx| window.click("modal-cancel", cx));
+    click(cx, window, "modal-cancel");
     cx.update(|cx| {
         assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None);
         assert!(!view.read(cx).ai_open);
@@ -7578,17 +6983,17 @@ fn the_ai_promo_can_be_hidden_for_good(cx: &mut TestAppContext) {
     assert_eq!(hidden(cx), None);
     offer_ai(cx, &view);
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::None));
 
     offer_ai(cx, &view);
-    ui(cx, window, |window, cx| window.click("ai-promo-never", cx));
+    click(cx, window, "ai-promo-never");
     assert_eq!(hidden(cx).as_deref(), Some("1"));
-    ui(cx, window, |window, cx| window.click("ai-promo-never", cx));
+    click(cx, window, "ai-promo-never");
     assert_eq!(hidden(cx), None);
-    ui(cx, window, |window, cx| window.click("ai-promo-never", cx));
+    click(cx, window, "ai-promo-never");
     assert!(cx.update(|cx| view.read(cx).ai_promo_never));
-    ui(cx, window, |window, cx| window.click("modal-cancel", cx));
+    click(cx, window, "modal-cancel");
     assert_eq!(hidden(cx).as_deref(), Some("1"));
 
     offer_ai(cx, &view);
@@ -7635,17 +7040,6 @@ fn the_ai_promo_waits_for_the_unlock(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
 }
 
-fn pick_item(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
-    use gpui_kit::test::TestEventExt;
-    use gpui_kit::MouseButton;
-    ui(cx, window, |window, cx| {
-        let center = window.find_by_label(label).bounds().center();
-        window.pointer_move(center, None, cx);
-        window.pointer_down(center, MouseButton::Left, cx);
-        window.pointer_up(center, MouseButton::Left, cx);
-    });
-}
-
 #[gpui_kit::test]
 fn a_schedule_template_takes_every_task_field_from_the_screen(cx: &mut TestAppContext) {
     start(cx);
@@ -7662,49 +7056,33 @@ fn a_schedule_template_takes_every_task_field_from_the_screen(cx: &mut TestAppCo
             v.open_workspace_settings(&workspace, window, cx)
         });
     });
-    ui(cx, window, |window, cx| window.click("ws-schedules", cx));
-    ui(cx, window, |window, cx| window.click("schedule-add", cx));
+    click(cx, window, "ws-schedules");
+    click(cx, window, "schedule-add");
     cx.run_until_parked();
     ui(cx, window, |window, _| window.activate_window());
-    ui(cx, window, |window, cx| window.input("捕えて煮て食", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    input(cx, window, "捕えて煮て食");
+    press(cx, window, "enter");
 
-    ui(cx, window, |window, cx| {
-        window.click("schedule-url-input", cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.input("https://qcfnxa85.example/ b.example/x", cx)
-    });
-    ui(cx, window, |window, cx| window.press("enter", cx));
-    ui(cx, window, |window, cx| window.click("schedule-status", cx));
-    pick_item(cx, window, "進行中");
-    ui(cx, window, |window, cx| {
-        window.click("schedule-priority", cx)
-    });
-    pick_item(cx, window, "高");
-    ui(cx, window, |window, cx| window.click("schedule-start", cx));
-    pick_item(cx, window, "翌日");
-    ui(cx, window, |window, cx| {
-        window.click("schedule-percent", cx)
-    });
-    pick_item(cx, window, "50%");
-    ui(cx, window, |window, cx| {
-        window.click("schedule-description", cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.input("ぬ何でも薄暗いじ", cx)
-    });
-    ui(cx, window, |window, cx| window.press("enter", cx));
-    ui(cx, window, |window, cx| {
-        window.click("schedule-category-input", cx)
-    });
-    ui(cx, window, |window, cx| window.input("かと", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
-    ui(cx, window, |window, cx| {
-        window.click("schedule-subtask-input", cx)
-    });
-    ui(cx, window, |window, cx| window.input("いどこで生れた", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, "schedule-url-input");
+    input(cx, window, "https://qcfnxa85.example/ b.example/x");
+    press(cx, window, "enter");
+    click(cx, window, "schedule-status");
+    pick(cx, window, "進行中");
+    click(cx, window, "schedule-priority");
+    pick(cx, window, "高");
+    click(cx, window, "schedule-start");
+    pick(cx, window, "翌日");
+    click(cx, window, "schedule-percent");
+    pick(cx, window, "50%");
+    click(cx, window, "schedule-description");
+    input(cx, window, "ぬ何でも薄暗いじ");
+    press(cx, window, "enter");
+    click(cx, window, "schedule-category-input");
+    input(cx, window, "かと");
+    press(cx, window, "enter");
+    click(cx, window, "schedule-subtask-input");
+    input(cx, window, "いどこで生れた");
+    press(cx, window, "enter");
 
     let made = schedules_in(cx, Some(&workspace)).remove(0);
     assert_eq!(made.title, "捕えて煮て食");
@@ -7718,9 +7096,7 @@ fn a_schedule_template_takes_every_task_field_from_the_screen(cx: &mut TestAppCo
     assert_eq!(t.categories, Some(vec!["かと".to_owned()]));
     assert_eq!(t.subtasks, ["いどこで生れた"]);
 
-    ui(cx, window, |window, cx| {
-        window.click(("schedule-url-remove", 1usize), cx)
-    });
+    click(cx, window, ("schedule-url-remove", 1usize));
     assert_eq!(
         schedules_in(cx, Some(&workspace))[0].task.urls,
         ["https://qcfnxa85.example/"]
@@ -7767,46 +7143,13 @@ fn a_schedule_template_takes_every_task_field_from_the_screen(cx: &mut TestAppCo
     });
 }
 
-fn tiny_png() -> Vec<u8> {
-    let mut out = Vec::new();
-    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 3, image::Rgb([200, 30, 30])))
-        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
-        .unwrap();
-    out
-}
-
-fn drop_on(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    id: impl Into<gpui_kit::ElementId>,
-    paths: Vec<std::path::PathBuf>,
-) {
-    use gpui_kit::{ExternalPaths, FileDropEvent, PlatformInput};
-    let id = id.into();
-    ui(cx, window, |window, cx| {
-        let position = window.find(id).bounds().center();
-        window.dispatch_event(
-            PlatformInput::FileDrop(FileDropEvent::Entered {
-                position,
-                paths: ExternalPaths(paths.into()),
-            }),
-            cx,
-        );
-        window.dispatch_event(
-            PlatformInput::FileDrop(FileDropEvent::Submit { position }),
-            cx,
-        );
-    });
-}
-
 fn drop_files(cx: &mut TestAppContext, window: AnyWindowHandle, paths: Vec<std::path::PathBuf>) {
     drop_on(cx, window, "ai-input", paths);
 }
 
 #[gpui_kit::test]
 fn files_are_attached_by_drop_and_paste(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let session = session(cx);
     cx.update(|cx| session.update(cx, |s, cx| s.set_arrange(false, cx)));
     let (window, view) = open(cx, wide());
@@ -7839,9 +7182,7 @@ fn files_are_attached_by_drop_and_paste(cx: &mut TestAppContext) {
         s.files.len() == 3 && !s.files_loading()
     });
     assert_eq!(read(cx, |s| s.files[2].name.clone()), "貼り付けた画像.png");
-    ui(cx, window, |window, cx| {
-        window.click(("ai-file-open", 2usize), cx)
-    });
+    click(cx, window, ("ai-file-open", 2usize));
     ui(cx, window, |window, cx| {
         let viewer = malakt_mahoz::image_view::opened(window, cx).expect("いう話であるし");
         assert!(window.find("image-view-picture").visible());
@@ -7859,9 +7200,7 @@ fn files_are_attached_by_drop_and_paste(cx: &mut TestAppContext) {
         assert!(window.find(("ai-file", 2usize)).visible());
     });
     assert!(cx.update(|cx| view.read(cx).ai_open));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-file-remove", 2usize), cx)
-    });
+    click(cx, window, ("ai-file-remove", 2usize));
     assert_eq!(read(cx, |s| s.files.len()), 2);
     drop_files(cx, window, vec![song.clone()]);
     wait(cx, "いうものを見た", |s| {
@@ -7880,12 +7219,8 @@ fn files_are_attached_by_drop_and_paste(cx: &mut TestAppContext) {
     assert!(shown[0].image && !shown[1].image);
     assert_eq!(items[1], Item::User("たしかも？".into()));
     assert!(read(cx, |s| s.files.is_empty()));
-    ui(cx, window, |window, _| {
-        assert!(window.find(("ai-sent-file", 0usize)).visible());
-    });
-    ui(cx, window, |window, cx| {
-        window.click(("ai-sent-file", 0usize), cx)
-    });
+    assert!(visible(cx, window, ("ai-sent-file", 0usize)));
+    click(cx, window, ("ai-sent-file", 0usize));
     ui(cx, window, |window, cx| {
         let viewer = malakt_mahoz::image_view::opened(window, cx).expect("いう話であるし");
         assert_eq!(viewer.read(cx).path(), shown[0].path);
@@ -8034,10 +7369,7 @@ fn local_models_without_tools_chat_without_them(cx: &mut TestAppContext) {
     let sent = world.sent().len();
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
-            let draft = TaskDraft {
-                title: "だ彼".into(),
-                ..Default::default()
-            };
+            let draft = TaskDraft::titled("だ彼");
             db.store.create_task(None, &draft).unwrap();
             cx.notify();
         })
@@ -8106,9 +7438,7 @@ fn a_local_server_can_be_given_by_url_with_a_key(cx: &mut TestAppContext) {
     choose_local(cx, window, &pane);
     let error = read(cx, |s| s.local_error.clone()).expect("生というのは時々我々を");
     assert!(error.contains("見つかりません"), "{error}");
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-local-error").visible());
-    });
+    assert!(visible(cx, window, "ai-local-error"));
 
     world.serve("http://192.168.1.20:1337/api/version", 401, json!({}));
     world.serve("http://192.168.1.20:1337/api/v1/models", 401, json!({}));
@@ -8127,11 +7457,7 @@ fn a_local_server_can_be_given_by_url_with_a_key(cx: &mut TestAppContext) {
         world.keys.get(Provider::Local).unwrap().as_deref(),
         Some("jan-secret")
     );
-    ui(cx, window, |window, cx| {
-        window.click("ai-local-url", cx);
-        window.input("192.168.1.20:1337/v1", cx);
-        window.press("enter", cx);
-    });
+    click_input_press(cx, window, "ai-local-url", "192.168.1.20:1337/v1", "enter");
     wait(cx, "種族であったそうだこ", |s| !s.local_searching);
     assert_eq!(
         read(cx, |s| s.local_url.clone()),
@@ -8141,13 +7467,7 @@ fn a_local_server_can_be_given_by_url_with_a_key(cx: &mut TestAppContext) {
     assert_eq!(server.base, "http://192.168.1.20:1337");
     assert_eq!(read(cx, |s| s.local_error.clone()), None);
     assert_eq!(read(cx, |s| s.model().to_owned()), "llama3.2-3b");
-    let saved = cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .setting("ai.local.url")
-            .unwrap()
-    });
+    let saved = store(cx, |s| s.setting("ai.local.url").unwrap());
     assert_eq!(saved.as_deref(), Some("http://192.168.1.20:1337"));
 
     world.reply(json!({"choices": [{"finish_reason": "stop", "message": {"content": "はい"}}]}));
@@ -8165,7 +7485,7 @@ fn the_ai_promo_can_switch_to_local_ai(cx: &mut TestAppContext) {
     let (window, view) = open(cx, wide());
     offer_ai(cx, &view);
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::Modal::AiPromo));
-    ui(cx, window, |window, cx| window.click("ai-promo-local", cx));
+    click(cx, window, "ai-promo-local");
     wait(cx, "種族であったそうだこ", |s| {
         !s.local_searching && s.local_server.is_some()
     });
@@ -8194,10 +7514,7 @@ fn each_bot_talks_with_its_own_instructions_and_chats(cx: &mut TestAppContext) {
     store
         .remember_ai_bot(&helper.id, "掌に載せられてぷうわりと浮")
         .unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat_with(cx, store, "sk-ant-1");
 
     world.reply(text_reply("はい。"));
     say(cx, window, &pane, "泣いていた");
@@ -8229,9 +7546,7 @@ fn each_bot_talks_with_its_own_instructions_and_chats(cx: &mut TestAppContext) {
         "{message}"
     );
     assert!(!system(1).contains("金曜の午後"));
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-bot-pick").visible());
-    });
+    assert!(visible(cx, window, "ai-bot-pick"));
 
     let id = first.id.clone();
     session(cx).update(cx, |s, cx| s.set_bot(&id, cx));
@@ -8265,23 +7580,15 @@ fn each_bot_talks_with_its_own_instructions_and_chats(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), first_chat);
 
-    ui(cx, window, |window, cx| window.click("ai-bot-pick", cx));
-    ui(cx, window, |window, cx| {
-        window.press("up", cx);
-        window.press("up", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "ai-bot-pick");
+    press_keys(cx, window, &["up", "up", "enter"]);
     cx.run_until_parked();
     let added = cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap());
     assert_eq!(added.len(), 3, "{added:?}");
     assert_eq!(read(cx, |s| s.bot.clone()), Some(added[2].id.clone()));
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-bot-name").visible());
-    });
-    ui(cx, window, |window, cx| window.input("gujiwpr7", cx));
-    ui(cx, window, |window, cx| {
-        window.click("ai-settings-toggle", cx)
-    });
+    assert!(visible(cx, window, "ai-bot-name"));
+    input(cx, window, "gujiwpr7");
+    click(cx, window, "ai-settings-toggle");
     cx.run_until_parked();
     let id = added[2].id.clone();
     let name = cx.update(|cx| db::shared(cx).read(cx).store.ai_bot(&id).unwrap().name);
@@ -8301,8 +7608,7 @@ fn bots_check_in_every_day_and_the_notice_opens_the_chat(cx: &mut TestAppContext
             },
         )
         .unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let world = start_keyed(cx, store, "sk-ant-1");
     let (window, view) = open(cx, wide());
     let notices = |cx: &mut TestAppContext| {
         cx.update(|cx| db::shared(cx).read(cx).store.notices(10).unwrap())
@@ -8311,12 +7617,8 @@ fn bots_check_in_every_day_and_the_notice_opens_the_chat(cx: &mut TestAppContext
     let started = session(cx).update(cx, |s, cx| s.check_in_at("2099-01-05", "08:59", cx));
     assert_eq!(started, 0);
 
-    world.reply(tool_reply("c1", "list_tasks", json!({})));
-    world.reply(tool_reply(
-        "c2",
-        "create_task",
-        json!({"title": "ある吾輩は猫で"}),
-    ));
+    world.tool("c1", "list_tasks", json!({}));
+    world.tool("c2", "create_task", json!({"title": "ある吾輩は猫で"}));
     world.reply(text_reply(
         "今日は期限のタスクがありません。\nた所でニャーニャー泣いてい。",
     ));
@@ -8425,10 +7727,7 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     let task = store
         .create_task(
             Some(&workspace),
-            &malakt_core::TaskDraft {
-                title: "週次のまとめ".into(),
-                ..Default::default()
-            },
+            &malakt_core::TaskDraft::titled("週次のまとめ"),
         )
         .unwrap()
         .id;
@@ -8451,8 +7750,7 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
             )
             .unwrap();
     }
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let world = start_keyed(cx, store, "sk-ant-1");
     let (window, view) = open(cx, wide());
     let routines = |cx: &mut TestAppContext| {
         cx.update(|cx| {
@@ -8472,62 +7770,50 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
             v.open_workspace_settings(&workspace, window, cx)
         });
     });
-    ui(cx, window, |window, cx| window.click("ws-routines", cx));
+    click(cx, window, "ws-routines");
     cx.update(|cx| {
         assert_eq!(
             view.read(cx).sub_modal,
             Some(malakt_mahoz::state::SubModal::Routines)
         )
     });
-    ui(cx, window, |window, cx| window.click("routine-add", cx));
+    click(cx, window, "routine-add");
     cx.run_until_parked();
     assert_eq!(routines(cx)[0].name, "新規ルーティン");
     name_keeps_apart(cx, window, "routine-name", ("routine-state", 0usize));
     ui(cx, window, |window, _| window.activate_window());
-    ui(cx, window, |window, cx| window.input("週次のまとめ", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("routine-run", 0usize), cx)
-    });
+    input(cx, window, "週次のまとめ");
+    press(cx, window, "enter");
+    click(cx, window, ("routine-run", 0usize));
     cx.run_until_parked();
     assert!(read(cx, |s| s.parallel.is_empty()));
-    ui(cx, window, |window, cx| window.click("routine-bot", cx));
-    pick_item(cx, window, "たば");
-    ui(cx, window, |window, cx| window.click("routine-prompt", cx));
-    ui(cx, window, |window, cx| {
-        window.input("今週のまとめをコメントする", cx)
-    });
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, "routine-bot");
+    pick(cx, window, "たば");
+    click(cx, window, "routine-prompt");
+    input(cx, window, "今週のまとめをコメントする");
+    press(cx, window, "enter");
     let made = routines(cx).remove(0);
     assert_eq!(made.name, "週次のまとめ");
     assert_eq!(made.bot_id, helper.id);
     assert_eq!(made.prompt, "今週のまとめをコメントする");
     assert!(made.enabled);
-    ui(cx, window, |window, cx| {
-        window.click(("routine-state", 0usize), cx)
-    });
-    pick_item(cx, window, "停止");
+    click(cx, window, ("routine-state", 0usize));
+    pick(cx, window, "停止");
     assert!(!routines(cx)[0].enabled);
-    ui(cx, window, |window, cx| {
-        window.click(("routine-state", 0usize), cx)
-    });
-    pick_item(cx, window, "有効");
+    click(cx, window, ("routine-state", 0usize));
+    pick(cx, window, "有効");
     let made = routines(cx).remove(0);
     assert!(made.enabled);
 
     let started = session(cx).update(cx, |s, cx| s.run_routines("2000-01-01 00:00", cx));
     assert_eq!(started, 0);
-    world.reply(tool_reply(
+    world.tool(
         "c1",
         "add_comment",
         json!({"task_id": task, "body": "今週は 1 件が進行中です。"}),
-    ));
-    world.reply(tool_reply("c2", "delete_task", json!({"id": task})));
-    world.reply(tool_reply(
-        "c3",
-        "run_shell",
-        json!({"command": "echo routine-ran"}),
-    ));
+    );
+    world.tool("c2", "delete_task", json!({"id": task}));
+    world.tool("c3", "run_shell", json!({"command": "echo routine-ran"}));
     world.reply(text_reply("まとめを\n「週次のまとめ」にコメントしました。"));
     let started = session(cx).update(cx, |s, cx| s.run_routines(&made.next_at, cx));
     assert_eq!(started, 1);
@@ -8580,8 +7866,8 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     );
     let chat = list[0].chat_id.clone().unwrap();
     let id = list[0].id.clone();
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
+    press(cx, window, "escape");
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |v, cx| {
             v.reload(cx);
@@ -8675,10 +7961,7 @@ fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
     store
         .remember_ai_bot(&helper.id, "掌に載せられてぷうわりと浮")
         .unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat_with(cx, store, "sk-ant-1");
     let main = |cx: &mut TestAppContext| {
         cx.update(|cx| db::shared(cx).read(cx).store.main_ai_bot().unwrap().id)
     };
@@ -8700,11 +7983,8 @@ fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
         assert!(window.find("ai-bot-pick").bounds().contains(&star.center()));
     });
 
-    ui(cx, window, |window, cx| window.click("ai-bot-pick", cx));
-    ui(cx, window, |window, cx| {
-        window.press("up", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "ai-bot-pick");
+    press_keys(cx, window, &["up", "enter"]);
     cx.run_until_parked();
     ui(cx, window, |window, _| {
         assert!(window.find(("ai-bot-main", 0usize)).visible());
@@ -8714,14 +7994,10 @@ fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.hover(("ai-bot", 1usize), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("ai-bot-main", 1usize), cx)
-    });
+    click(cx, window, ("ai-bot-main", 1usize));
     cx.run_until_parked();
     assert_eq!(main(cx), helper.id);
-    ui(cx, window, |window, cx| {
-        window.click(("ai-bot-main", 1usize), cx)
-    });
+    click(cx, window, ("ai-bot-main", 1usize));
     assert_eq!(main(cx), helper.id);
 
     assert_eq!(
@@ -8744,14 +8020,12 @@ fn work_without_a_bot_goes_to_the_main_bot(cx: &mut TestAppContext) {
             .iter()
             .any(|(kind, _)| *kind == RunKind::Arrange)
     });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("ai-running-bot", 0usize)).is_some());
-    });
-    world.reply(tool_reply(
+    assert!(found(cx, window, ("ai-running-bot", 0usize)));
+    world.tool(
         "t1",
         "update_task",
         json!({"id": task, "title": "当時は何という PR のレビュー"}),
-    ));
+    );
     world.reply(text_reply("恐ろしいとも思わなかったただ。"));
     wait(cx, "AI まだ無いどこ", |s| {
         !s.busy && s.autos_running().is_empty()
@@ -8798,8 +8072,7 @@ fn automatic_work_uses_the_ai_of_the_main_bot(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let first = store.ai_bots().unwrap().remove(0);
     let helper = store.create_ai_bot("たば", "").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let world = start_keyed(cx, store, "sk-ant-1");
     let shared = session(cx);
     let pick = |model: &str| ai::Choice {
         provider: "claude".into(),
@@ -8852,8 +8125,7 @@ fn a_check_in_set_after_its_time_starts_the_next_day(cx: &mut TestAppContext) {
             },
         )
         .unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let world = start_keyed(cx, store, "sk-ant-1");
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let started = session(cx).update(cx, |s, cx| s.check_in_at(&today, "23:59", cx));
     assert_eq!(started, 0);
@@ -8861,19 +8133,12 @@ fn a_check_in_set_after_its_time_starts_the_next_day(cx: &mut TestAppContext) {
 
     let (window, view) = open(cx, wide());
     let _pane = open_chat(cx, window, &view);
-    ui(cx, window, |window, cx| window.click("ai-bot-pick", cx));
-    ui(cx, window, |window, cx| {
-        window.press("up", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "ai-bot-pick");
+    press_keys(cx, window, &["up", "enter"]);
     cx.run_until_parked();
     reveal(cx, window, "ai-chat", "ai-bot-check-in");
-    ui(cx, window, |window, cx| window.click("ai-bot-check-in", cx));
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "ai-bot-check-in");
+    press_keys(cx, window, &["down", "down", "enter"]);
     cx.run_until_parked();
     let first = cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap().remove(0));
     let time = first.check_in.expect("ーニャー泣い");
@@ -8882,10 +8147,7 @@ fn a_check_in_set_after_its_time_starts_the_next_day(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_chat_shows_the_bot_in_the_middle_and_times_between_messages(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "sk-ant-1");
     ui(cx, window, |window, _| {
         let chat = window.find("ai-chat").bounds();
         let pick = window.find("ai-bot-pick").bounds();
@@ -8929,10 +8191,7 @@ fn the_chat_shows_the_bot_in_the_middle_and_times_between_messages(cx: &mut Test
 
 #[gpui_kit::test]
 fn reactions_go_on_messages_from_the_user_and_the_bot(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "sk-ant-1");
     use malakt_mahoz::ai::Reaction;
     let reactions = |cx: &mut TestAppContext, ix: usize| {
         read(cx, |s| s.reactions.get(&ix).cloned().unwrap_or_default())
@@ -8942,12 +8201,8 @@ fn reactions_go_on_messages_from_the_user_and_the_bot(cx: &mut TestAppContext) {
     say(cx, window, &pane, "載せられてぷうわりと浮い");
     wait(cx, "ったた", |s| !s.busy);
 
-    ui(cx, window, |window, cx| {
-        window.click(("ai-react-add", 1usize), cx)
-    });
-    ui(cx, window, |window, cx| {
-        window.click("ai-react-pick-❤️", cx)
-    });
+    click(cx, window, ("ai-react-add", 1usize));
+    click(cx, window, "ai-react-pick-❤️");
     assert_eq!(
         reactions(cx, 1),
         [Reaction {
@@ -9001,9 +8256,7 @@ fn reactions_go_on_messages_from_the_user_and_the_bot(cx: &mut TestAppContext) {
         .to_string();
     assert!(!asked.contains("薄暗いじめじめした所でニ"), "{asked}");
 
-    ui(cx, window, |window, cx| {
-        window.click(("ai-reaction", 100usize), cx)
-    });
+    click(cx, window, ("ai-reaction", 100usize));
     assert!(reactions(cx, 1).is_empty());
 
     let chat = read(cx, |s| s.chat_id().to_owned());
@@ -9017,10 +8270,7 @@ fn reactions_go_on_messages_from_the_user_and_the_bot(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_bot_hears_reactions_and_answers_only_when_needed(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "sk-ant-1");
     let last_asked = |world: &World| {
         world.sent().last().unwrap().2["messages"]
             .as_array()
@@ -9070,8 +8320,7 @@ fn the_top_bar_keeps_its_buttons_apart_in_a_narrow_chat(cx: &mut TestAppContext)
     let long = store
         .create_ai_bot("ったそうだこの書生というのは bot", "")
         .unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let _world = start_keyed(cx, store, "k");
     for width in [2000., 1280., 600., 420.] {
         let (window, view) = open(cx, size(px(width), px(800.)));
         open_chat(cx, window, &view);
@@ -9112,21 +8361,13 @@ fn the_top_bar_keeps_its_buttons_apart_in_a_narrow_chat(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn instructions_written_while_the_bot_is_open_in_settings_are_kept(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let _pane = open_chat(cx, window, &view);
+    let (_world, window, _view, _pane) = chat(cx, "k");
     let bot = cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap().remove(0));
     assert_eq!(bot.instructions, "");
-    ui(cx, window, |window, cx| window.click("ai-bot-pick", cx));
-    ui(cx, window, |window, cx| {
-        window.press("up", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "ai-bot-pick");
+    press_keys(cx, window, &["up", "enter"]);
     cx.run_until_parked();
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-bot-name").visible());
-    });
+    assert!(visible(cx, window, "ai-bot-name"));
     cx.update(|cx| {
         db::shared(cx).update(cx, |db, cx| {
             let patch = malakt_core::bots::BotPatch {
@@ -9138,9 +8379,7 @@ fn instructions_written_while_the_bot_is_open_in_settings_are_kept(cx: &mut Test
         })
     });
     cx.run_until_parked();
-    ui(cx, window, |window, cx| {
-        window.click(("ai-bot-fold", 0usize), cx);
-    });
+    click(cx, window, ("ai-bot-fold", 0usize));
     cx.run_until_parked();
     let saved = cx.update(|cx| db::shared(cx).read(cx).store.ai_bot(&bot.id).unwrap());
     assert_eq!(saved.instructions, "種族であったそうだ");
@@ -9148,25 +8387,17 @@ fn instructions_written_while_the_bot_is_open_in_settings_are_kept(cx: &mut Test
 
 #[gpui_kit::test]
 fn a_bot_can_use_an_image_as_its_icon(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (_world, window, _view, pane) = chat(cx, "k");
     let bot = cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap().remove(0));
-    ui(cx, window, |window, cx| window.click("ai-bot-pick", cx));
-    ui(cx, window, |window, cx| {
-        window.press("up", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "ai-bot-pick");
+    press_keys(cx, window, &["up", "enter"]);
     cx.run_until_parked();
     ui(cx, window, |window, cx| {
         assert!(window.find("ai-bot-name").visible());
         assert!(window.try_find(("ai-bot-motion", 0usize)).is_none());
         window.click("ai-bot-icon-pick", cx);
     });
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-bot-icon-image").visible());
-    });
+    assert!(visible(cx, window, "ai-bot-icon-image"));
     let settings = cx.update(|cx| pane.read(cx).settings.clone());
     let icon = |cx: &mut TestAppContext| {
         let id = bot.id.clone();
@@ -9181,9 +8412,7 @@ fn a_bot_can_use_an_image_as_its_icon(cx: &mut TestAppContext) {
     cx.update(|cx| settings.update(cx, |s, cx| s.add_bot_image_file(&id, &text, cx)));
     cx.run_until_parked();
     assert_eq!(icon(cx), before);
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-bots-error").visible());
-    });
+    assert!(visible(cx, window, "ai-bots-error"));
 
     let svg = dir.path().join("face.svg");
     std::fs::write(
@@ -9205,10 +8434,7 @@ fn a_bot_can_use_an_image_as_its_icon(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_empty_chat_changes_the_icon_and_name_of_the_bot(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (_world, window, _view, pane) = chat(cx, "k");
     ui(cx, window, |window, _| window.activate_window());
     let id = cx.update(|cx| {
         db::shared(cx)
@@ -9241,16 +8467,13 @@ fn the_empty_chat_changes_the_icon_and_name_of_the_bot(cx: &mut TestAppContext) 
     assert_eq!(bot(cx).name, "gujiwpr7");
     assert!(ui_find(cx, window, "ai-empty-name-input").is_none());
 
-    ui(cx, window, |window, cx| window.click("ai-empty-name", cx));
-    ui(cx, window, |window, cx| {
-        window.input("であ", cx);
-        window.press("escape", cx);
-    });
+    click(cx, window, "ai-empty-name");
+    input_and_press(cx, window, "であ", "escape");
     cx.run_until_parked();
     assert_eq!(bot(cx).name, "gujiwpr7");
     assert!(ui_find(cx, window, "ai-empty-name-input").is_none());
 
-    ui(cx, window, |window, cx| window.click("ai-empty-face", cx));
+    click(cx, window, "ai-empty-face");
     ui(cx, window, |window, cx| {
         assert!(window.find("ai-empty-looks").visible());
         assert!(window.find("ai-bot-icon-image").visible());
@@ -9259,24 +8482,19 @@ fn the_empty_chat_changes_the_icon_and_name_of_the_bot(cx: &mut TestAppContext) 
     cx.run_until_parked();
     assert_eq!(bot(cx).icon.as_deref(), Some("cat"));
     assert_ne!(bot(cx).icon, before.icon);
-    ui(cx, window, |window, cx| {
-        window.click(("ai-bot-color", 2usize), cx)
-    });
+    click(cx, window, ("ai-bot-color", 2usize));
     cx.run_until_parked();
     assert!(bot(cx).color.is_some());
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.run_until_parked();
     assert!(ui_find(cx, window, "ai-empty-looks").is_none());
     assert!(!cx.update(|cx| pane.read(cx).settings_open));
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-empty").visible());
-    });
+    assert!(visible(cx, window, "ai-empty"));
 }
 
 #[gpui_kit::test]
 fn tasks_from_a_sync_are_not_arranged(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (_window, _view) = open(cx, wide());
     cx.run_until_parked();
     let synced = cx.update(|cx| {
@@ -9284,10 +8502,7 @@ fn tasks_from_a_sync_are_not_arranged(cx: &mut TestAppContext) {
             let before = db
                 .store
                 .set_actor(malakt_core::Actor::sync("dav.ij8nrifm.example"));
-            let draft = TaskDraft {
-                title: "https://github.com/o/r/pull/7 のレビュー".into(),
-                ..Default::default()
-            };
+            let draft = TaskDraft::titled("https://github.com/o/r/pull/7 のレビュー");
             let task = db.store.create_task(None, &draft).unwrap();
             db.store.set_actor(before);
             cx.notify();
@@ -9328,10 +8543,7 @@ fn tasks_from_a_sync_are_not_arranged(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_bot_offers_choices_as_buttons(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     world.reply(json!({"stop_reason": "tool_use", "content": [
         {"type": "text", "text": "で始めて人間というものを見たしかもあと。どちらにしますか。"},
         {"type": "tool_use", "id": "c1", "name": "ask_choice",
@@ -9389,10 +8601,7 @@ fn the_bot_offers_choices_as_buttons(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn choices_called_with_other_tools_come_after_the_next_reply(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     world.reply(json!({"stop_reason": "tool_use", "content": [
         {"type": "text", "text": "うだこの書生というのは時々我々を捕え。"},
         {"type": "tool_use", "id": "c1", "name": "ask_choice",
@@ -9455,10 +8664,7 @@ fn choices_called_with_other_tools_come_after_the_next_reply(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn choices_called_without_a_reply_come_after_the_next_reply(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     world.reply(json!({"stop_reason": "tool_use", "content": [
         {"type": "tool_use", "id": "c1", "name": "list_workspaces", "input": {}},
     ]}));
@@ -9502,10 +8708,7 @@ fn choices_called_without_a_reply_come_after_the_next_reply(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn held_choices_ask_for_the_reply_when_the_bot_ends_without_one(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     world.reply(json!({"stop_reason": "tool_use", "content": [
         {"type": "text", "text": "で始めて人間というものを見た。"},
         {"type": "tool_use", "id": "c1", "name": "list_workspaces", "input": {}},
@@ -9541,15 +8744,12 @@ fn held_choices_ask_for_the_reply_when_the_bot_ends_without_one(cx: &mut TestApp
         "{items:?}"
     );
     assert_eq!(read(cx, |s| s.open_choices()), Some(ix));
-    ui(cx, window, |window, _| {
-        assert!(window.find(("ai-choice", ix * ai::MAX_CHOICES)).visible());
-    });
+    assert!(visible(cx, window, ("ai-choice", ix * ai::MAX_CHOICES)));
 }
 
 #[cfg(unix)]
 #[gpui_kit::test]
 fn agents_get_the_bot_instructions_and_the_rules(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
     let mut store = Store::open_in_memory().unwrap();
     let bot = store.ai_bots().unwrap().remove(0);
     store
@@ -9565,47 +8765,41 @@ fn agents_get_the_bot_instructions_and_the_rules(cx: &mut TestAppContext) {
     store
         .create_ai_rule(None, "Slack", "Slack CLI 輩はここで")
         .unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
 
     let dir = tempfile::tempdir().unwrap();
     let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
-    std::fs::write(
+    fake_agent(
+        cx,
         &fake,
         format!(
             "#!/bin/sh\nif [ \"$1\" = \"-p\" ]; then cat >> '{log}'; echo; echo 暗いじめじ; fi\n",
             log = log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let program = fake.to_string_lossy().into_owned();
-    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some(program.clone())));
+    );
 
     let work = dir.path().to_string_lossy().into_owned();
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "run_agents",
         json!({"agent": "claude", "dir": work, "jobs": [
             {"title": "なかった", "prompt": "生とい issue を調べて"},
         ]}),
-    ));
-    world.reply(tool_reply(
+    );
+    world.tool(
         "t2",
         "run_agent",
         json!({"agent": "claude", "prompt": "PR を見て", "dir": work}),
-    ));
+    );
     world.reply(text_reply("人間中で一番獰悪な。"));
     say(cx, window, &pane, "claude で調べて");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "1 えて煮て食うという話", |s| {
         s.pending
             .as_ref()
             .is_some_and(|p| p.text.contains("PR を見て"))
     });
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "生れたかと", |s| !s.busy && s.pending.is_none());
 
     let got = std::fs::read_to_string(&log).unwrap();
@@ -9630,70 +8824,57 @@ fn agents_get_the_bot_instructions_and_the_rules(cx: &mut TestAppContext) {
 #[cfg(unix)]
 #[gpui_kit::test]
 fn what_a_bot_writes_is_by_that_bot(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
     let mut store = Store::open_in_memory().unwrap();
     let main = store.ai_bots().unwrap().remove(0);
     let helper = store.create_ai_bot("u3fj8rkd", "").unwrap();
     let task = store
-        .create_task(
-            None,
-            &TaskDraft {
-                title: "g6tw1zqa".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &TaskDraft::titled("g6tw1zqa"))
         .unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
     let id = helper.id.clone();
     session(cx).update(cx, |s, cx| s.set_bot(&id, cx));
     cx.run_until_parked();
 
     let dir = tempfile::tempdir().unwrap();
     let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
-    std::fs::write(
+    fake_agent(
+        cx,
         &fake,
         format!(
             "#!/bin/sh
-if [ \"$1\" = \"-p\" ]; then cat > /dev/null; \
-             echo \"bot=$MALAKT_MAHOZ_BOT\" >> '{log}'; echo s5yx0moc; fi\n",
+    if [ \"$1\" = \"-p\" ]; then cat > /dev/null; \
+         echo \"bot=$MALAKT_MAHOZ_BOT\" >> '{log}'; echo s5yx0moc; fi\n",
             log = log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let program = fake.to_string_lossy().into_owned();
-    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some(program.clone())));
+    );
 
     let work = dir.path().to_string_lossy().into_owned();
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "add_comment",
         json!({"task_id": task.id, "body": "a8kd2nvw"}),
-    ));
-    world.reply(tool_reply(
+    );
+    world.tool(
         "t2",
         "run_agents",
         json!({"agent": "claude", "dir": work, "jobs": [
             {"title": "j4cq7ple", "prompt": "o1rb6wzx", "task_id": task.id},
         ]}),
-    ));
-    world.reply(tool_reply(
+    );
+    world.tool(
         "t3",
         "run_shell",
         json!({"command": "echo \"bot=$MALAKT_MAHOZ_BOT\""}),
-    ));
+    );
     world.reply(text_reply("y7hn3cfe"));
     say(cx, window, &pane, "l2pe9tsk");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "e5ma0qvj", |s| {
         s.pending
             .as_ref()
             .is_some_and(|p| p.text.contains("MALAKT_MAHOZ_BOT"))
     });
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "w9gu4dly", |s| !s.busy && s.pending.is_none());
 
     let got = std::fs::read_to_string(&log).unwrap();
@@ -9721,7 +8902,6 @@ if [ \"$1\" = \"-p\" ]; then cat > /dev/null; \
 #[cfg(unix)]
 #[gpui_kit::test]
 fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
     let (world, task) = start_with_task(cx, "PR #12 のレビュー");
     world.keys.set(Provider::Claude, "k").unwrap();
     let (window, view) = open(cx, wide());
@@ -9729,30 +8909,27 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
 
     let dir = tempfile::tempdir().unwrap();
     let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
-    std::fs::write(
+    fake_agent(
+        cx,
         &fake,
         format!(
             "#!/bin/sh\necho \"args: $*\" >> '{log}'\n\
-             if [ \"$1\" = \"-p\" ]; then echo \"輩はここ: $(cat)\"; fi\n",
+         if [ \"$1\" = \"-p\" ]; then echo \"輩はここ: $(cat)\"; fi\n",
             log = log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let program = fake.to_string_lossy().into_owned();
-    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some(program.clone())));
+    );
 
     let work = dir.path().to_string_lossy().into_owned();
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "run_agent",
         json!({"agent": "claude", "prompt": "PR #12 を「レビュー」して", "dir": work}),
-    ));
+    );
     world.reply(text_reply("レビューが終わりました。"));
     say(cx, window, &pane, "レビューして");
     let asked = read(cx, |s| s.pending.as_ref().map(|p| p.text.clone())).expect("であったそ");
     assert!(asked.contains("PR #12 を「レビュー」して"), "{asked}");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "claude と浮いた時ばかりは何", |s| !s.busy);
 
     let items = read(cx, |s| s.items.clone());
@@ -9788,14 +8965,14 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
     let logged = std::fs::read_to_string(&log).unwrap();
     assert_eq!(logged, format!("args: -p --session-id {id}\n"));
 
-    world.reply(tool_reply(
+    world.tool(
         "t2",
         "run_agent",
         json!({"agent": "claude", "prompt": "ー泣いていた", "dir": work, "session_id": id, "options": "--model sonnet"}),
-    ));
+    );
     world.reply(text_reply("も思わなか。"));
     say(cx, window, &pane, "載せら");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "うものを見た", |s| !s.busy);
     let logged = std::fs::read_to_string(&log).unwrap();
     assert!(
@@ -9813,9 +8990,7 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
         assert_eq!(window.find_all(("ai-agent", at)).len(), 1);
     });
 
-    ui(cx, window, |window, cx| {
-        window.click(("ai-talk", first), cx)
-    });
+    click(cx, window, ("ai-talk", first));
     ui(cx, window, |window, _| {
         assert_eq!(window.find_all("ai-talk-title").len(), 1);
         for ix in [first, at] {
@@ -9825,22 +9000,22 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
         assert!(window.find_all(("ai-talk", first)).is_empty());
         assert_eq!(window.find_all("ai-talk-agent").len(), 1);
     });
-    ui(cx, window, |window, cx| window.click("ai-talk-close", cx));
+    click(cx, window, "ai-talk-close");
     ui(cx, window, |window, _| {
         assert!(window.find_all("ai-talk-title").is_empty());
         assert_eq!(window.find_all(("ai-talk", first)).len(), 1);
     });
 
-    world.reply(tool_reply(
+    world.tool(
         "t3",
         "add_comment",
         json!({"task_id": task, "body": "ワした 2 国。と見当がつかぬ。", "session_id": id}),
-    ));
-    world.reply(tool_reply(
+    );
+    world.tool(
         "t4",
         "add_comment",
         json!({"task_id": task, "body": "別の会話", "session_id": "no-such-session"}),
-    ));
+    );
     world.reply(text_reply("コメントに書きました。"));
     say(cx, window, &pane, "とそれは書生と");
     wait(cx, "たしかもあとで聞くと", |s| !s.busy);
@@ -9867,7 +9042,7 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
     let saved = ai::item_json(&items[at]);
     assert_eq!(ai::item_from(&saved), items[at]);
 
-    ui(cx, window, |window, cx| window.click(("ai-agent", at), cx));
+    click(cx, window, ("ai-agent", at));
     assert_eq!(cx.update(|cx| terms.read(cx).tabs.len()), 1);
     let resumed = format!("args: --resume {id}\n");
     for _ in 0..1500 {
@@ -9882,7 +9057,7 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
     cx.update(|cx| terms.update(cx, |terms, cx| terms.close_all(cx)));
 
     drop(dir);
-    ui(cx, window, |window, cx| window.click(("ai-agent", at), cx));
+    click(cx, window, ("ai-agent", at));
     cx.update(|cx| {
         let terms = terms.read(cx);
         assert!(terms.tabs.is_empty());
@@ -9895,7 +9070,6 @@ fn an_agent_run_can_be_resumed_in_a_terminal(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext) {
     use malakt_mahoz::ai::JobState;
-    use std::os::unix::fs::PermissionsExt;
     let (world, task) = start_with_task(cx, "PR #1 のレビュー");
     world.keys.set(Provider::Claude, "k").unwrap();
     let (window, view) = open(cx, wide());
@@ -9903,24 +9077,17 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
 
     let dir = tempfile::tempdir().unwrap();
     let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
-    std::fs::write(
+    fake_agent(
+        cx,
         &fake,
         format!(
             "#!/bin/sh\np=\"$(cat)\"\necho \"start $p\" >> '{log}'\n\
-             case \"$p\" in *'#1'*) sleep 0.3;; *'#2'*) sleep 1.5;; *) sleep 2.7;; esac\n\
-             echo \"end $p\" >> '{log}'\n\
-             case \"$p\" in *失敗*) echo のを見たし; exit 3;; esac\necho \"ーニャー: $p\"\n",
+         case \"$p\" in *'#1'*) sleep 0.3;; *'#2'*) sleep 1.5;; *) sleep 2.7;; esac\n\
+         echo \"end $p\" >> '{log}'\n\
+         case \"$p\" in *失敗*) echo のを見たし; exit 3;; esac\necho \"ーニャー: $p\"\n",
             log = log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let program = fake.to_string_lossy().into_owned();
-    cx.update(|cx| {
-        ai::shared(cx).update(cx, |s, _| {
-            s.agent_program = Some(program.clone());
-        })
-    });
+    );
     let work = dir.path().to_string_lossy().into_owned();
     let last_result = |world: &World| {
         world.sent().last().unwrap().2["messages"]
@@ -9932,7 +9099,7 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
             .unwrap()
     };
 
-    world.reply(tool_reply(
+    world.tool(
         "t0",
         "run_agents",
         json!({"agent": "claude", "jobs": [
@@ -9940,10 +9107,10 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
             {"title": "PR #2 のレビュー", "prompt": "PR #2 を見て", "dir": "no-such-folder"},
             {"title": "PR #3 のレビュー", "prompt": "PR #3 を見て", "task_id": "no-such-task", "dir": work},
         ]}),
-    ));
+    );
     world.reply(text_reply("ある吾輩は猫であ。"));
     say(cx, window, &pane, "全部レビューして");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "聞くとそれは書生と", |s| !s.busy);
     let refused = last_result(&world);
     assert!(
@@ -9958,7 +9125,7 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
         .iter()
         .any(|i| matches!(i, Item::Agents(_)))));
 
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "run_agents",
         json!({"agent": "claude", "dir": work, "jobs": [
@@ -9966,7 +9133,7 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
             {"title": "PR #2 のレビュー", "prompt": "PR #2 を見て"},
             {"title": "PR #3 のレビュー", "prompt": "PR #3 で失敗して"},
         ]}),
-    ));
+    );
     world.reply(text_reply("PR #1 ャーニャー。"));
     world.reply(text_reply("PR #2 ャーニャー。"));
     world.reply(text_reply("PR #3 は失敗しました。"));
@@ -9978,7 +9145,7 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
         "{asked}"
     );
     assert!(asked.contains("タスクを 2 件作ります"), "{asked}");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "な種族であ", |s| {
         s.items.iter().any(|i| match i {
             Item::Agents(b) => b.jobs.iter().any(|j| j.state == JobState::Running),
@@ -9991,9 +9158,7 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
             .position(|i| matches!(i, Item::Agents(_)))
             .unwrap()
     });
-    ui(cx, window, |window, _| {
-        assert!(window.find(("ai-agents-count", at)).visible());
-    });
+    assert!(visible(cx, window, ("ai-agents-count", at)));
     wait(cx, "いう人間中で一番獰悪な", |s| !s.busy);
 
     let logged = std::fs::read_to_string(&log).unwrap();
@@ -10129,38 +9294,27 @@ fn a_big_request_is_split_into_tasks_and_run_in_parallel(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn stopping_kills_every_parallel_agent(cx: &mut TestAppContext) {
     use malakt_mahoz::ai::JobState;
-    use std::os::unix::fs::PermissionsExt;
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     let dir = tempfile::tempdir().unwrap();
     let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
-    std::fs::write(
+    fake_agent(
+        cx,
         &fake,
         format!(
             "#!/bin/sh\necho start >> '{log}'\nsleep 30\necho end >> '{log}'\n",
             log = log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let program = fake.to_string_lossy().into_owned();
-    cx.update(|cx| {
-        ai::shared(cx).update(cx, |s, _| {
-            s.agent_program = Some(program.clone());
-        })
-    });
+    );
     let work = dir.path().to_string_lossy().into_owned();
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "run_agents",
         json!({"agent": "claude", "dir": work, "jobs": [
             {"title": "A", "prompt": "a"}, {"title": "B", "prompt": "b"}, {"title": "C", "prompt": "c"},
         ]}),
-    ));
+    );
     say(cx, window, &pane, "のは時々我");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     let running = |s: &Session| {
         s.items
             .iter()
@@ -10208,30 +9362,19 @@ fn stopping_kills_every_parallel_agent(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn each_agent_result_reaches_the_bot_as_soon_as_it_finishes(cx: &mut TestAppContext) {
     use malakt_mahoz::ai::JobState;
-    use std::os::unix::fs::PermissionsExt;
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     let dir = tempfile::tempdir().unwrap();
     let (fake, gate) = (dir.path().join("claude"), dir.path().join("gate"));
-    std::fs::write(
+    fake_agent(
+        cx,
         &fake,
         format!(
             "#!/bin/sh\np=\"$(cat)\"\n\
-             case \"$p\" in *捕えて煮*) while [ ! -f '{gate}' ]; do sleep 0.05; done;; esac\n\
-             echo \"ーニャー: $p\"\n",
+         case \"$p\" in *捕えて煮*) while [ ! -f '{gate}' ]; do sleep 0.05; done;; esac\n\
+         echo \"ーニャー: $p\"\n",
             gate = gate.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let program = fake.to_string_lossy().into_owned();
-    cx.update(|cx| {
-        ai::shared(cx).update(cx, |s, _| {
-            s.agent_program = Some(program.clone());
-        })
-    });
+    );
     let work = dir.path().to_string_lossy().into_owned();
     let answered = |text: &'static str| {
         move |s: &Session| {
@@ -10249,16 +9392,16 @@ fn each_agent_result_reaches_the_bot_as_soon_as_it_finishes(cx: &mut TestAppCont
         messages.last().unwrap()["content"].to_string()
     };
 
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "run_agents",
         json!({"agent": "claude", "dir": work, "jobs": [
             {"title": "でニャー", "prompt": "あったそ"}, {"title": "てぷうわ", "prompt": "捕えて煮"},
         ]}),
-    ));
+    );
     world.reply(text_reply("でニャーニャー泣いてい。"));
     say(cx, window, &pane, "2 て食うと");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
 
     wait(
         cx,
@@ -10307,30 +9450,19 @@ fn each_agent_result_reaches_the_bot_as_soon_as_it_finishes(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn a_follow_up_reaches_the_bot_before_any_agent_finishes(cx: &mut TestAppContext) {
     use malakt_mahoz::ai::JobState;
-    use std::os::unix::fs::PermissionsExt;
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     let dir = tempfile::tempdir().unwrap();
     let (fake, gate) = (dir.path().join("claude"), dir.path().join("gate"));
-    std::fs::write(
+    fake_agent(
+        cx,
         &fake,
         format!(
             "#!/bin/sh\np=\"$(cat)\"\n\
-             while [ ! -f '{gate}' ]; do sleep 0.05; done\n\
-             echo \"ーニャー: $p\"\n",
+         while [ ! -f '{gate}' ]; do sleep 0.05; done\n\
+         echo \"ーニャー: $p\"\n",
             gate = gate.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let program = fake.to_string_lossy().into_owned();
-    cx.update(|cx| {
-        ai::shared(cx).update(cx, |s, _| {
-            s.agent_program = Some(program.clone());
-        })
-    });
+    );
     let work = dir.path().to_string_lossy().into_owned();
     let answered = |text: &'static str| {
         move |s: &Session| {
@@ -10339,15 +9471,15 @@ fn a_follow_up_reaches_the_bot_before_any_agent_finishes(cx: &mut TestAppContext
                 .any(|i| matches!(i, Item::Assistant(t) if t.as_ref() == text))
         }
     };
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "run_agents",
         json!({"agent": "claude", "dir": work, "jobs": [
             {"title": "一つ目の作業", "prompt": "それは"}, {"title": "二つ目の作業", "prompt": "た時ば"},
         ]}),
-    ));
+    );
     say(cx, window, &pane, "2 て食うと");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "2 た所でニャ", |s| {
         job_states(s) == [JobState::Running, JobState::Running]
     });
@@ -10394,26 +9526,19 @@ fn a_follow_up_reaches_the_bot_before_any_agent_finishes(cx: &mut TestAppContext
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_follow_up_reaches_the_bot_while_one_agent_runs(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     let dir = tempfile::tempdir().unwrap();
     let (fake, gate) = (dir.path().join("agy"), dir.path().join("gate"));
-    std::fs::write(
+    fake_agent(
+        cx,
         &fake,
-        format!(
-            "#!/bin/sh\ncat > /dev/null\n\
-             while [ ! -f '{gate}' ]; do sleep 0.05; done\n\
-             echo '{{\"event\":\"result\",\"result\":{{\"conversation_id\":\"q7xk2mvp\",\"status\":\"SUCCESS\",\"response\":\"ーニャー\"}}}}'\n",
-            gate = gate.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let program = fake.to_string_lossy().into_owned();
-    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some(program.clone())));
+    format!(
+        "#!/bin/sh\ncat > /dev/null\n\
+         while [ ! -f '{gate}' ]; do sleep 0.05; done\n\
+         echo '{{\"event\":\"result\",\"result\":{{\"conversation_id\":\"q7xk2mvp\",\"status\":\"SUCCESS\",\"response\":\"ーニャー\"}}}}'\n",
+        gate = gate.display()
+    ),
+    );
     let work = dir.path().to_string_lossy().into_owned();
     let answered = |text: &'static str| {
         move |s: &Session| {
@@ -10422,13 +9547,13 @@ fn a_follow_up_reaches_the_bot_while_one_agent_runs(cx: &mut TestAppContext) {
                 .any(|i| matches!(i, Item::Assistant(t) if t.as_ref() == text))
         }
     };
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "run_agent",
         json!({"agent": "agy", "prompt": "それは", "dir": work}),
-    ));
+    );
     say(cx, window, &pane, "吾輩は猫");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "た所でニャ", |s| s.agents_running());
 
     world.route("CONTINUE");
@@ -10480,39 +9605,32 @@ fn a_follow_up_reaches_the_bot_while_one_agent_runs(cx: &mut TestAppContext) {
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_follow_up_sent_before_allowing_reaches_the_bot_while_the_agent_runs(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     let dir = tempfile::tempdir().unwrap();
     let (fake, gate) = (dir.path().join("agy"), dir.path().join("gate"));
-    std::fs::write(
+    fake_agent(
+        cx,
         &fake,
-        format!(
-            "#!/bin/sh\ncat > /dev/null\n\
-             while [ ! -f '{gate}' ]; do sleep 0.05; done\n\
-             echo '{{\"event\":\"result\",\"result\":{{\"conversation_id\":\"q7xk2mvp\",\"status\":\"SUCCESS\",\"response\":\"ーニャー\"}}}}'\n",
-            gate = gate.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let program = fake.to_string_lossy().into_owned();
-    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some(program.clone())));
+    format!(
+        "#!/bin/sh\ncat > /dev/null\n\
+         while [ ! -f '{gate}' ]; do sleep 0.05; done\n\
+         echo '{{\"event\":\"result\",\"result\":{{\"conversation_id\":\"q7xk2mvp\",\"status\":\"SUCCESS\",\"response\":\"ーニャー\"}}}}'\n",
+        gate = gate.display()
+    ),
+    );
     let work = dir.path().to_string_lossy().into_owned();
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "run_agent",
         json!({"agent": "agy", "prompt": "それは", "dir": work}),
-    ));
+    );
     say(cx, window, &pane, "吾輩は猫");
     wait(cx, "どこで生れたか", |s| s.pending.is_some());
     world.route("CONTINUE");
     world.reply(text_reply("その当時は何という考もなかった"));
     say(cx, window, &pane, "書生という人間");
     wait(cx, "見当がつかぬ", |s| s.queued.len() == 1);
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "続きに bot 間中で一", |s| {
         s.items.iter().any(
             |i| matches!(i, Item::Assistant(t) if t.as_ref() == "その当時は何という考もなかった"),
@@ -10533,26 +9651,19 @@ fn a_follow_up_sent_before_allowing_reaches_the_bot_while_the_agent_runs(cx: &mu
 #[cfg(unix)]
 #[gpui_kit::test]
 fn ctrl_c_kills_a_running_agent(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     open_shell(cx, window);
     let dir = tempfile::tempdir().unwrap();
     let fake = dir.path().join("agy");
-    std::fs::write(&fake, "#!/bin/sh\ncat > /dev/null\nsleep 120\n").unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let program = fake.to_string_lossy().into_owned();
-    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some(program.clone())));
+    fake_agent(cx, &fake, "#!/bin/sh\ncat > /dev/null\nsleep 120\n");
     let work = dir.path().to_string_lossy().into_owned();
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "run_agent",
         json!({"agent": "agy", "prompt": "それは", "dir": work}),
-    ));
+    );
     say(cx, window, &pane, "吾輩は猫");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "暗いじめじめした所", |s| s.agents_running());
 
     let started = std::time::Instant::now();
@@ -10568,32 +9679,25 @@ fn ctrl_c_kills_a_running_agent(cx: &mut TestAppContext) {
 #[cfg(unix)]
 #[gpui_kit::test]
 fn an_agy_that_stays_open_after_its_result_is_stopped(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     let dir = tempfile::tempdir().unwrap();
     let fake = dir.path().join("agy");
-    std::fs::write(
+    fake_agent(
+        cx,
         &fake,
-        "#!/bin/sh\ncat > /dev/null\n\
-         echo '{\"event\":\"result\",\"result\":{\"conversation_id\":\"w9gu4dly\",\"status\":\"INTERRUPTED\",\"response\":\"\"}}'\n\
-         sleep 60\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let program = fake.to_string_lossy().into_owned();
-    cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.agent_program = Some(program.clone())));
+    "#!/bin/sh\ncat > /dev/null\n\
+     echo '{\"event\":\"result\",\"result\":{\"conversation_id\":\"w9gu4dly\",\"status\":\"INTERRUPTED\",\"response\":\"\"}}'\n\
+     sleep 60\n",
+    );
     let work = dir.path().to_string_lossy().into_owned();
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "run_agent",
         json!({"agent": "agy", "prompt": "それは", "dir": work}),
-    ));
+    );
     world.reply(text_reply("フワフワした感じがあった"));
     say(cx, window, &pane, "吾輩は猫");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "は書生という人間", |s| !s.busy);
     assert!(!read(cx, |s| s.agents_running()));
     let result = world.sent()[1].2["messages"][2]["content"][0]["content"]
@@ -10612,54 +9716,41 @@ fn an_agy_that_stays_open_after_its_result_is_stopped(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn choices_can_be_picked_while_agents_still_run(cx: &mut TestAppContext) {
     use malakt_mahoz::ai::JobState;
-    use std::os::unix::fs::PermissionsExt;
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     let dir = tempfile::tempdir().unwrap();
     let (fake, gate) = (dir.path().join("claude"), dir.path().join("gate"));
-    std::fs::write(
+    fake_agent(
+        cx,
         &fake,
         format!(
             "#!/bin/sh\np=\"$(cat)\"\n\
-             case \"$p\" in *捕えて煮*) while [ ! -f '{gate}' ]; do sleep 0.05; done;; esac\n\
-             echo \"ーニャー: $p\"\n",
+         case \"$p\" in *捕えて煮*) while [ ! -f '{gate}' ]; do sleep 0.05; done;; esac\n\
+         echo \"ーニャー: $p\"\n",
             gate = gate.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let program = fake.to_string_lossy().into_owned();
-    cx.update(|cx| {
-        ai::shared(cx).update(cx, |s, _| {
-            s.agent_program = Some(program.clone());
-        })
-    });
+    );
     let work = dir.path().to_string_lossy().into_owned();
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "run_agents",
         json!({"agent": "claude", "dir": work, "jobs": [
             {"title": "でニャー", "prompt": "あったそ"}, {"title": "てぷうわ", "prompt": "捕えて煮"},
         ]}),
-    ));
+    );
     world.reply(json!({"stop_reason": "tool_use", "content": [
         {"type": "text", "text": "時々我々を捕えて 1 という人間中。かったから。"},
         {"type": "tool_use", "id": "c1", "name": "ask_choice",
          "input": {"options": ["れは", "というも"]}},
     ]}));
     say(cx, window, &pane, "2 て食うと");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "た感じがあった", |s| s.open_choices().is_some());
     assert!(read(cx, |s| s.busy), "うものを見たしかもあ");
     assert_eq!(read(cx, job_states), [JobState::Done, JobState::Running]);
 
     world.reply(text_reply("たそうだこの書。"));
     let ix = read(cx, |s| s.open_choices()).unwrap();
-    ui(cx, window, |window, cx| {
-        window.click(("ai-choice", ix * ai::MAX_CHOICES), cx)
-    });
+    click(cx, window, ("ai-choice", ix * ai::MAX_CHOICES));
     wait(cx, "人間中で一番 bot 間中で一", |s| {
         s.items
             .iter()
@@ -10691,30 +9782,19 @@ fn choices_can_be_picked_while_agents_still_run(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_edit_while_agents_still_run_reaches_the_bot_at_once(cx: &mut TestAppContext) {
     use malakt_mahoz::ai::JobState;
-    use std::os::unix::fs::PermissionsExt;
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     let dir = tempfile::tempdir().unwrap();
     let (fake, gate) = (dir.path().join("claude"), dir.path().join("gate"));
-    std::fs::write(
+    fake_agent(
+        cx,
         &fake,
         format!(
             "#!/bin/sh\np=\"$(cat)\"\n\
-             case \"$p\" in *捕えて煮*) while [ ! -f '{gate}' ]; do sleep 0.05; done;; esac\n\
-             echo \"ーニャー: $p\"\n",
+         case \"$p\" in *捕えて煮*) while [ ! -f '{gate}' ]; do sleep 0.05; done;; esac\n\
+         echo \"ーニャー: $p\"\n",
             gate = gate.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let program = fake.to_string_lossy().into_owned();
-    cx.update(|cx| {
-        ai::shared(cx).update(cx, |s, _| {
-            s.agent_program = Some(program.clone());
-        })
-    });
+    );
     let work = dir.path().to_string_lossy().into_owned();
     let answered = |text: &'static str| {
         move |s: &Session| {
@@ -10723,16 +9803,16 @@ fn an_edit_while_agents_still_run_reaches_the_bot_at_once(cx: &mut TestAppContex
                 .any(|i| matches!(i, Item::Assistant(t) if t.as_ref() == text))
         }
     };
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "run_agents",
         json!({"agent": "claude", "dir": work, "jobs": [
             {"title": "でニャー", "prompt": "あったそ"}, {"title": "てぷうわ", "prompt": "捕えて煮"},
         ]}),
-    ));
+    );
     world.reply(text_reply("でニャーニャー泣いてい。"));
     say(cx, window, &pane, "2 て食うと");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(
         cx,
         "食うという話であ bot 間中で一",
@@ -10770,40 +9850,29 @@ fn an_edit_while_agents_still_run_reaches_the_bot_at_once(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn stopping_after_the_first_agent_result_kills_the_rest(cx: &mut TestAppContext) {
     use malakt_mahoz::ai::JobState;
-    use std::os::unix::fs::PermissionsExt;
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     let dir = tempfile::tempdir().unwrap();
     let (fake, log) = (dir.path().join("claude"), dir.path().join("log"));
-    std::fs::write(
+    fake_agent(
+        cx,
         &fake,
         format!(
-            "#!/bin/sh\np=\"$(cat)\"\ncase \"$p\" in *捕えて煮*) sleep 30; echo end >> '{log}';; esac\n\
-             echo \"ーニャー: $p\"\n",
-            log = log.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let program = fake.to_string_lossy().into_owned();
-    cx.update(|cx| {
-        ai::shared(cx).update(cx, |s, _| {
-            s.agent_program = Some(program.clone());
-        })
-    });
+        "#!/bin/sh\np=\"$(cat)\"\ncase \"$p\" in *捕えて煮*) sleep 30; echo end >> '{log}';; esac\n\
+         echo \"ーニャー: $p\"\n",
+        log = log.display()
+    ),
+    );
     let work = dir.path().to_string_lossy().into_owned();
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "run_agents",
         json!({"agent": "claude", "dir": work, "jobs": [
             {"title": "でニャー", "prompt": "あったそ"}, {"title": "てぷうわ", "prompt": "捕えて煮"},
         ]}),
-    ));
+    );
     world.reply(text_reply("でニャーニャー泣いてい。"));
     say(cx, window, &pane, "2 て食うと");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "食うという話であ bot 間中で一", |s| {
         s.items
             .iter()
@@ -10834,39 +9903,31 @@ fn two_agents_running(
     secs: &str,
 ) -> (String, std::path::PathBuf) {
     use malakt_mahoz::ai::JobState;
-    use std::os::unix::fs::PermissionsExt;
     world.keys.set(Provider::Claude, "k").unwrap();
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
     let (fake, log) = (dir.join("claude"), dir.join("log"));
-    std::fs::write(
+    fake_agent(
+        cx,
         &fake,
         format!(
             "#!/bin/sh\np=\"$(cat)\"\necho start >> '{log}'\nsleep {secs}\n\
-             case \"$p\" in b) sleep 0.6;; esac\necho end >> '{log}'\necho りは何だか\n",
+         case \"$p\" in b) sleep 0.6;; esac\necho end >> '{log}'\necho りは何だか\n",
             log = log.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let program = fake.to_string_lossy().into_owned();
-    cx.update(|cx| {
-        ai::shared(cx).update(cx, |s, _| {
-            s.agent_program = Some(program.clone());
-        })
-    });
+    );
     let work = dir.to_string_lossy().into_owned();
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "run_agents",
         json!({"agent": "claude", "dir": work, "jobs": [
             {"title": "A", "prompt": "a"}, {"title": "B", "prompt": "b"},
         ]}),
-    ));
+    );
     world.reply(text_reply("A が終わりました"));
     world.reply(text_reply("2 件とも終わりました"));
     say(cx, window, &pane, "のは時々我");
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "2 られてぷ", |s| {
         s.items.iter().any(|i| match i {
             Item::Agents(b) => b.jobs.iter().all(|j| j.state == JobState::Running),
@@ -10968,8 +10029,7 @@ fn a_request_waits_while_the_same_prefix_is_being_written_and_then_reads_it(
     cx: &mut TestAppContext,
 ) {
     use malakt_mahoz::warm::{self, Entry, FRESH, WAIT};
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let session = session(cx);
     world.reply(text_reply("いう話である"));
     cx.update(|cx| session.update(cx, |s, cx| s.send("たから別段", String::new(), cx)));
@@ -11014,8 +10074,7 @@ fn a_request_waits_while_the_same_prefix_is_being_written_and_then_reads_it(
 
 #[gpui_kit::test]
 fn a_reopened_chat_sends_the_same_prefix_so_the_prompt_cache_is_read(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let answer = json!([
         {"type": "thinking", "thinking": "", "signature": "q7xk2mvp"},
         {"type": "text", "text": "いう話である"},
@@ -11073,8 +10132,7 @@ fn a_reopened_chat_sends_the_same_prefix_so_the_prompt_cache_is_read(cx: &mut Te
 #[gpui_kit::test]
 fn opening_another_chat_and_coming_back_shows_the_progress(cx: &mut TestAppContext) {
     use malakt_mahoz::ai::JobState;
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     world.reply(text_reply("はい"));
     let first = {
         let session = session(cx);
@@ -11129,13 +10187,7 @@ fn running_agents_finish_while_locked(cx: &mut TestAppContext) {
     for task in &tasks {
         assert_eq!(comments_of(cx, task), vec!["りは何だか".to_owned()]);
     }
-    let saved = cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .setting(&format!("ai.chat.{chat}"))
-            .unwrap()
-    });
+    let saved = store(cx, |s| s.setting(&format!("ai.chat.{chat}")).unwrap());
     assert!(saved.is_some_and(|json| json.contains("2 件とも終わりました")));
 }
 
@@ -11222,8 +10274,7 @@ fn a_typed_command_finishes_after_a_new_chat(cx: &mut TestAppContext) {
 fn a_bot_pane_opens_its_own_terminal(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("ghk0jent", "").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let world = start_keyed(cx, store, "sk-ant-1");
     let (window, view) = open(cx, wide());
     ui(cx, window, |_, _| {});
     let id = cx.update(|cx| {
@@ -11242,11 +10293,7 @@ fn a_bot_pane_opens_its_own_terminal(cx: &mut TestAppContext) {
             .expect("ペインに bot んと見")
     });
     let guest = read(cx, |s| s.guests[0].session.clone());
-    world.reply(tool_reply(
-        "t1",
-        "run_shell",
-        json!({"command": "echo from-hanna"}),
-    ));
+    world.tool("t1", "run_shell", json!({"command": "echo from-hanna"}));
     world.reply(text_reply("ていた事だ。"));
     ui(cx, window, |window, cx| {
         pane.update(cx, |pane, cx| pane.focus_input(window, cx));
@@ -11260,7 +10307,7 @@ fn a_bot_pane_opens_its_own_terminal(cx: &mut TestAppContext) {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     for _ in 0..500 {
         cx.run_until_parked();
         if cx.update(|cx| !guest.read(cx).busy) {
@@ -11279,9 +10326,7 @@ fn a_bot_pane_opens_its_own_terminal(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert!(window.try_find("ai-shell").is_none(), "かりである吾輩");
     });
-    ui(cx, window, |window, cx| {
-        window.click(("ai-tools-shell", at), cx)
-    });
+    click(cx, window, ("ai-tools-shell", at));
     assert_eq!(
         cx.update(|cx| guest.read(cx).shell_place),
         ShellPlace::Docked
@@ -11310,8 +10355,7 @@ fn bots_sit_in_panes_side_by_side_with_their_own_chats(cx: &mut TestAppContext) 
     let mut store = Store::open_in_memory().unwrap();
     let first = store.ai_bots().unwrap().remove(0);
     let helper = store.create_ai_bot("たば", "かったから").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let world = start_keyed(cx, store, "sk-ant-1");
     let (window, view) = open(cx, wide());
     ui(cx, window, |_, _| {});
 
@@ -11499,21 +10543,18 @@ fn bots_sit_in_panes_side_by_side_with_their_own_chats(cx: &mut TestAppContext) 
 fn chat_with_helper(cx: &mut TestAppContext) -> (World, AnyWindowHandle, Entity<AiPane>, String) {
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("たば", "かったから").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
     (world, window, pane, helper.id)
 }
 
 #[gpui_kit::test]
 fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
     let (world, window, pane, helper) = chat_with_helper(cx);
-    world.reply(tool_reply(
+    world.tool(
         "a1",
         "ask_bot",
         json!({"bot_id": helper, "message": "食うという話であるし"}),
-    ));
+    );
     world.reply(text_reply("予定は 2 件です。"));
     world.reply(text_reply("話であるしか、予定は 2 件です。"));
     say(cx, window, &pane, "始めて人間というものを見");
@@ -11570,11 +10611,11 @@ fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
     assert_eq!(results[1].reply.as_ref(), "3 いうものを見たし。");
     assert!(!results[1].told);
 
-    world.reply(tool_reply(
+    world.tool(
         "a2",
         "ask_bot",
         json!({"bot_id": helper, "message": "明日の分も", "chat_id": chat}),
-    ));
+    );
     world.reply(text_reply("明日は 1 件です。"));
     world.reply(text_reply("明日は 1 しその当時は。"));
     say(cx, window, &pane, "けは記憶している");
@@ -11596,11 +10637,11 @@ fn a_bot_sends_an_instruction_to_another_bot(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn asking_a_missing_bot_fails_with_the_reason(cx: &mut TestAppContext) {
     let (world, window, pane, _helper) = chat_with_helper(cx);
-    world.reply(tool_reply(
+    world.tool(
         "a1",
         "ask_bot",
         json!({"bot_id": "nai", "message": "お願い"}),
-    ));
+    );
     world.reply(text_reply("その bot は見つかりませんでした。"));
     say(cx, window, &pane, "うわりと浮いた");
     wait(cx, "生れたかと", |s| !s.busy);
@@ -11615,16 +10656,12 @@ fn asking_a_missing_bot_fails_with_the_reason(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn stopping_the_asking_bot_stops_the_asked_bot(cx: &mut TestAppContext) {
     let (world, window, pane, helper) = chat_with_helper(cx);
-    world.reply(tool_reply(
+    world.tool(
         "a1",
         "ask_bot",
         json!({"bot_id": helper, "message": "人間中で一番獰"}),
-    ));
-    world.reply(tool_reply(
-        "b1",
-        "run_shell",
-        json!({"command": "sleep 30"}),
-    ));
+    );
+    world.tool("b1", "run_shell", json!({"command": "sleep 30"}));
     say(cx, window, &pane, "我々を捕えて煮て食う");
     wait(cx, "であったそ", |s| s.pending.is_some());
     let asked = read(cx, |s| s.pending.as_ref().unwrap().text.to_string());
@@ -11634,7 +10671,7 @@ fn stopping_the_asking_bot_stops_the_asked_bot(cx: &mut TestAppContext) {
     );
     let worker = read(cx, |s| s.parallel[0].session.clone());
     assert!(cx.update(|cx| !worker.read(cx).command_running()));
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     for _ in 0..1500 {
         cx.run_until_parked();
         if cx.update(|cx| worker.read(cx).command_running()) {
@@ -11647,7 +10684,7 @@ fn stopping_the_asking_bot_stops_the_asked_bot(cx: &mut TestAppContext) {
     let shared = session(cx);
     assert_eq!(cx.update(|cx| shared.read(cx).parallel_shown(cx).len()), 1);
 
-    ui(cx, window, |window, cx| window.click("ai-stop", cx));
+    click(cx, window, "ai-stop");
     wait(cx, "いう人間中で", |s| s.parallel[0].done);
     assert!(read(cx, |s| !s.busy));
     assert!(cx.update(|cx| !worker.read(cx).busy && !worker.read(cx).command_running()));
@@ -11756,8 +10793,7 @@ fn a_routine_runs_on_its_bot_or_its_own_ai(cx: &mut TestAppContext) {
             .unwrap();
         ids.push(made.id);
     }
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let world = start_keyed(cx, store, "sk-ant-1");
     let shared = session(cx);
     let pick = |model: &str| Choice {
         provider: "claude".into(),
@@ -11801,8 +10837,7 @@ fn a_routine_runs_on_its_bot_or_its_own_ai(cx: &mut TestAppContext) {
 fn a_bot_in_a_pane_uses_and_keeps_its_own_ai(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("たば", "").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let world = start_keyed(cx, store, "sk-ant-1");
     let shared = session(cx);
     let guest = cx.update(|cx| {
         shared.update(cx, |s, cx| {
@@ -11844,10 +10879,7 @@ fn a_bot_in_a_pane_uses_and_keeps_its_own_ai(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_bot_splits_its_work_into_conversations_of_its_own(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     world.reply(json!({"stop_reason": "tool_use", "content": [
         {"type": "tool_use", "id": "a1", "name": "ask_bot",
          "input": {"message": "リポジトリ A の issue を調べて"}},
@@ -11899,17 +10931,14 @@ fn bots_asked_in_one_reply_run_at_the_same_time(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("たば", "かったから").unwrap();
     let clerk = store.create_ai_bot("うと", "こで始めて人間").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
     world.reply(json!({"stop_reason": "tool_use", "content": [
         {"type": "tool_use", "id": "a1", "name": "ask_bot",
          "input": {"bot_id": helper.id, "message": "予定を調べて"}},
         {"type": "tool_use", "id": "a2", "name": "ask_bot",
          "input": {"bot_id": clerk.id, "message": "浮いた時ばか"}},
     ]}));
-    world.reply(tool_reply("b1", "run_shell", json!({"command": "echo hi"})));
+    world.tool("b1", "run_shell", json!({"command": "echo hi"}));
     world.reply(text_reply("吾輩は猫である名。"));
     say(cx, window, &pane, "うという話であるし");
     wait(
@@ -11925,7 +10954,7 @@ fn bots_asked_in_one_reply_run_at_the_same_time(cx: &mut TestAppContext) {
 
     world.reply(text_reply("フワした感じがあっ。"));
     world.reply(text_reply("2 つの bot られてぷうわ。"));
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     wait(cx, "生れたかと", |s| !s.busy);
     assert!(read(cx, |s| s.parallel.iter().all(|p| p.done)));
     let results = thread_results(cx);
@@ -11943,18 +10972,15 @@ fn a_stopped_bots_confirmation_gives_way_to_the_next(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("たば", "かったから").unwrap();
     let clerk = store.create_ai_bot("うと", "こで始めて人間").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
     world.reply(json!({"stop_reason": "tool_use", "content": [
         {"type": "tool_use", "id": "a1", "name": "ask_bot",
          "input": {"bot_id": helper.id, "message": "予定を調べて"}},
         {"type": "tool_use", "id": "a2", "name": "ask_bot",
          "input": {"bot_id": clerk.id, "message": "浮いた時ばか"}},
     ]}));
-    world.reply(tool_reply("b1", "run_shell", json!({"command": "echo hi"})));
-    world.reply(tool_reply("b2", "run_shell", json!({"command": "echo hi"})));
+    world.tool("b1", "run_shell", json!({"command": "echo hi"}));
+    world.tool("b2", "run_shell", json!({"command": "echo hi"}));
     say(cx, window, &pane, "うという話であるし");
     wait(cx, "しかもあとで聞くと", |s| {
         s.pending.is_some() && world.sent().len() == 3
@@ -11975,7 +11001,7 @@ fn a_stopped_bots_confirmation_gives_way_to_the_next(cx: &mut TestAppContext) {
     });
     world.reply(text_reply("フワした感じがあっ。"));
     world.reply(text_reply("それは書生という人。"));
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     wait(cx, "生れたかと", |s| !s.busy);
     assert!(read(cx, |s| s.pending.is_none()));
     assert!(read(cx, |s| s.parallel.iter().all(|p| p.done)));
@@ -11984,12 +11010,9 @@ fn a_stopped_bots_confirmation_gives_way_to_the_next(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn many_tool_calls_in_a_row_are_not_cut(cx: &mut TestAppContext) {
     const CALLS: usize = 60;
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     for n in 0..CALLS {
-        world.reply(tool_reply(&format!("t{n}"), "list_tasks", json!({})));
+        world.tool(&format!("t{n}"), "list_tasks", json!({}));
     }
     world.reply(text_reply("聞くとそれは書。"));
     say(cx, window, &pane, "のは時々我");
@@ -12009,14 +11032,14 @@ fn a_parallel_chat_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext
     let (world, window, pane) = busy_chat(cx);
     let task = all_tasks(cx)[0].id.clone();
     world.route("NEW");
-    world.reply(tool_reply("p1", "delete_task", json!({"id": task})));
+    world.tool("p1", "delete_task", json!({"id": task}));
     say(cx, window, &pane, "た時ばかりは何");
     wait(cx, "並列の会話が削除を頼む", |_| {
         world.sent().len() == 2
     });
 
     world.reply(text_reply("は時々我々を捕えて。"));
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     cx.run_until_parked();
     cx.executor().advance_clock(Duration::from_secs(1));
     wait(cx, "生という人間中で一番獰", |s| {
@@ -12026,7 +11049,7 @@ fn a_parallel_chat_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext
     assert!(read(cx, |s| !s.parallel[0].done));
 
     world.reply(text_reply("ある名前は。"));
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "ワした感じがあった", |s| {
         s.parallel.len() == 1 && s.parallel[0].done
     });
@@ -12048,24 +11071,15 @@ fn an_asked_bot_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("たば", "かったから").unwrap();
     let task = store
-        .create_task(
-            None,
-            &TaskDraft {
-                title: "古いメモ".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &TaskDraft::titled("古いメモ"))
         .unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
-    world.reply(tool_reply(
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
+    world.tool(
         "a1",
         "ask_bot",
         json!({"bot_id": helper.id, "message": "載せられてぷうわ"}),
-    ));
-    world.reply(tool_reply("b1", "delete_task", json!({"id": task.id})));
+    );
+    world.tool("b1", "delete_task", json!({"id": task.id}));
     say(cx, window, &pane, "の掌に載せられてぷうわりと浮い");
     wait(cx, "であったそ", |s| s.pending.is_some());
     let text = read(cx, |s| s.pending.as_ref().unwrap().text.to_string());
@@ -12075,7 +11089,7 @@ fn an_asked_bot_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext) {
 
     world.reply(text_reply("ある名前は。"));
     world.reply(text_reply("あとで聞くとそれ。"));
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait(cx, "生れたかと", |s| !s.busy);
     assert!(all_tasks(cx).is_empty());
     let sent = world.sent();
@@ -12085,8 +11099,7 @@ fn an_asked_bot_deletes_after_asking_in_the_main_chat(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_repeat_run_uses_the_tools_of_the_screen(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let replies = world.replies.clone();
     let _copy = repeated_copy(cx, "も思わなかったただ");
     replies
@@ -12109,8 +11122,7 @@ fn the_bot_window_splits_into_panes_with_ctrl_b(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let first = store.ai_bots().unwrap().remove(0);
     let helper = store.create_ai_bot("たば", "かったから").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let _world = start_keyed(cx, store, "sk-ant-1");
     let window = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
     ui(cx, window, |_, _| {});
     let chat: Entity<AiPane> = cx
@@ -12124,9 +11136,7 @@ fn the_bot_window_splits_into_panes_with_ctrl_b(cx: &mut TestAppContext) {
     .unwrap();
 
     cx.simulate_keystrokes(window, "ctrl-b");
-    ui(cx, window, |window, _| {
-        assert!(window.find("pane-mode").visible());
-    });
+    assert!(visible(cx, window, "pane-mode"));
     cx.simulate_keystrokes(window, "v");
     ui(cx, window, |_, _| {});
     cx.simulate_keystrokes(window, "escape");
@@ -12212,9 +11222,7 @@ fn the_bot_window_splits_into_panes_with_ctrl_b(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes(window, "ctrl-b");
     cx.simulate_keystrokes(window, "escape");
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("pane-mode").is_none());
-    });
+    assert!(!found(cx, window, "pane-mode"));
     assert_eq!(cx.update(|cx| panes.read(cx).layout.panes().len()), 2);
 
     cx.update_window(window, |_, window, cx| {
@@ -12245,8 +11253,7 @@ fn the_bot_window_splits_into_panes_with_ctrl_b(cx: &mut TestAppContext) {
 fn a_bot_pane_moves_to_its_own_window_with_its_chat(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("たば", "かったから").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let _world = start_keyed(cx, store, "sk-ant-1");
     let (window, view) = open(cx, wide());
     ui(cx, window, |_, _| {});
     let id = cx
@@ -12265,9 +11272,7 @@ fn a_bot_pane_moves_to_its_own_window_with_its_chat(cx: &mut TestAppContext) {
             .pane_chat(cx)
     });
     let before = cx.update(|cx| cx.windows().len());
-    ui(cx, window, |window, cx| {
-        window.click(("pane-pop-out", id as usize), cx)
-    });
+    click(cx, window, ("pane-pop-out", id as usize));
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| view.read(cx).layout.panes().len()), 1);
     assert_eq!(cx.update(|cx| cx.windows().len()), before + 1);
@@ -12295,8 +11300,7 @@ fn a_pane_picks_its_content_by_name(cx: &mut TestAppContext) {
     use malakt_mahoz::Nav;
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("たば", "かったから").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let _world = start_keyed(cx, store, "sk-ant-1");
     let (window, view) = open(cx, wide());
     ui(cx, window, |_, _| {});
 
@@ -12379,8 +11383,7 @@ fn the_terminal_sits_in_a_pane_apart_from_bots(cx: &mut TestAppContext) {
     use malakt_mahoz::Nav;
     let mut store = Store::open_in_memory().unwrap();
     store.create_ai_bot("たば", "かったから").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let _world = start_keyed(cx, store, "sk-ant-1");
     let (window, view) = open(cx, wide());
     ui(cx, window, |_, _| {});
     let before = read(cx, |s| s.shell_place);
@@ -12489,8 +11492,7 @@ fn the_window_chat_stays_while_its_heir_is_shown_twice(cx: &mut TestAppContext) 
     use malakt_core::panes::{Action, Dir};
     use malakt_mahoz::PaneMode;
     let store = Store::open_in_memory().unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let _world = start_keyed(cx, store, "sk-ant-1");
     let window = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
     ui(cx, window, |_, _| {});
     let chat: Entity<AiPane> = cx
@@ -12589,13 +11591,7 @@ fn enable_example_plugin(cx: &mut TestAppContext) -> tempfile::TempDir {
 fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let task = store
-        .create_task(
-            None,
-            &TaskDraft {
-                title: "ここで始め".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &TaskDraft::titled("ここで始め"))
         .unwrap();
     store
         .create_task(
@@ -12613,16 +11609,15 @@ fn the_ai_calls_a_tool_a_plugin_added(cx: &mut TestAppContext) {
             Some(r#"{"heading": "たしかも"}"#),
         )
         .unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let world = start_keyed(cx, store, "sk-ant-1");
     let _plugins = enable_example_plugin(cx);
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
-    world.reply(tool_reply(
+    world.tool(
         "toolu_1",
         "task-markdown__checklist",
         json!({"task_id": task.id}),
-    ));
+    );
     world.reply(text_reply("チェックリストにしました。"));
     say(cx, window, &pane, "ものを見たしかもあとで聞くと");
     let answered = |cx: &mut TestAppContext| {
@@ -12697,10 +11692,7 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let first = store.ai_bots().unwrap().remove(0);
     let helper = store.create_ai_bot("たば", "").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, view, pane) = chat_with(cx, store, "k");
     world.reply(text_reply("メインの返事"));
     say(cx, window, &pane, "メインへ");
     wait(cx, "かしその当", |s| !s.busy && s.chats.len() == 1);
@@ -12764,9 +11756,7 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     assert!(cx.update(|cx| view.read(cx).pane_is_chats(id, cx)));
 
-    ui(cx, window, |window, cx| {
-        window.click(("chats-pane-row", 1usize), cx)
-    });
+    click(cx, window, ("chats-pane-row", 1usize));
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), older);
     assert_eq!(read(cx, |s| s.bot.clone()), Some(first.id.clone()));
 
@@ -12794,16 +11784,12 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
         .expect("感じがあった");
     cx.update(|cx| talk_pane.update(cx, |p, _| p.settings_open = true));
     cx.update(|cx| view.update(cx, |v, cx| v.focus_pane(id, cx)));
-    ui(cx, window, |window, cx| {
-        window.click(("chats-pane-row", 0usize), cx)
-    });
+    click(cx, window, ("chats-pane-row", 0usize));
     assert_eq!(cx.update(|cx| view.read(cx).layout.focus()), talk);
     assert!(!cx.update(|cx| talk_pane.read(cx).settings_open));
     drop(talk_pane);
     cx.update(|cx| view.update(cx, |v, cx| v.focus_pane(id, cx)));
-    ui(cx, window, |window, cx| {
-        window.click(("chats-pane-bot", 1usize), cx)
-    });
+    click(cx, window, ("chats-pane-bot", 1usize));
     assert_eq!(cx.update(|cx| view.read(cx).layout.focus()), talk);
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), older);
 
@@ -12830,9 +11816,7 @@ fn the_chat_list_sits_in_a_pane(cx: &mut TestAppContext) {
     let before = held(cx);
     assert_ne!(before.as_deref(), Some(older.as_str()));
     cx.update(|cx| view.update(cx, |v, cx| v.focus_pane(id, cx)));
-    ui(cx, window, |window, cx| {
-        window.click(("chats-pane-row", 1usize), cx)
-    });
+    click(cx, window, ("chats-pane-row", 1usize));
     assert_eq!(held(cx), before);
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), older);
     assert!(cx.update(|cx| view.read(cx).ai_open));
@@ -12889,8 +11873,7 @@ fn the_chat_list_in_the_bots_window_talks_to_a_bot(cx: &mut TestAppContext) {
     use malakt_mahoz::PaneMode;
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("たば", "").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let _world = start_keyed(cx, store, "sk-ant-1");
     let window = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
     ui(cx, window, |_, _| {});
     let chat: Entity<AiPane> = cx
@@ -12916,9 +11899,7 @@ fn the_chat_list_in_the_bots_window_talks_to_a_bot(cx: &mut TestAppContext) {
     ui(cx, window, |_, _| {});
     assert!(cx.update(|cx| panes.read(cx).pane_is_chats(list, cx)));
     assert_ne!(read(cx, |s| s.bot.clone()), Some(helper.id.clone()));
-    ui(cx, window, |window, cx| {
-        window.click(("chats-pane-bot", 1usize), cx)
-    });
+    click(cx, window, ("chats-pane-bot", 1usize));
     assert_eq!(read(cx, |s| s.bot.clone()), Some(helper.id.clone()));
     let primary = cx.update(|cx| panes.read(cx).primary);
     assert_eq!(cx.update(|cx| panes.read(cx).layout.focus()), primary);
@@ -12931,13 +11912,6 @@ fn start_child(a: &mut TestAppContext, b: &mut TestAppContext) -> World {
     let world = start(b);
     pump(a, b);
     world
-}
-
-fn pump(a: &mut TestAppContext, b: &mut TestAppContext) {
-    for _ in 0..4 {
-        a.run_until_parked();
-        b.run_until_parked();
-    }
 }
 
 fn wait_both(
@@ -13179,7 +12153,7 @@ fn comment_on_detail(
         })
     })
     .unwrap();
-    ui(cx, window, |window, cx| window.click("comment-submit", cx));
+    click(cx, window, "comment-submit");
 }
 
 #[gpui_kit::test]
@@ -13191,19 +12165,15 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
     let task = store
         .create_task(
             Some(&workspace),
-            &malakt_core::TaskDraft {
-                title: "浮いた時ばかり".into(),
-                ..Default::default()
-            },
+            &malakt_core::TaskDraft::titled("浮いた時ばかり"),
         )
         .unwrap()
         .id;
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let world = start_keyed(cx, store, "sk-ant-1");
     session(cx).update(cx, |s, cx| s.set_track(false, cx));
     let (window, view) = open(cx, size(px(2000.), px(2400.)));
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
     let comments = |cx: &mut TestAppContext| {
         cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap())
     };
@@ -13220,17 +12190,15 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
             .collect::<Vec<_>>()
     });
     assert_eq!(picks, ["q7xk2mvp"]);
-    ui(cx, window, |window, cx| {
-        window.click(("mention", 0usize), cx)
-    });
+    click(cx, window, ("mention", 0usize));
     let typed = cx.update(|cx| view.read(cx).inputs.comment.read(cx).value().to_string());
     assert_eq!(typed, "@q7xk2mvp ");
 
-    world.reply(tool_reply(
+    world.tool(
         "c1",
         "add_comment",
         json!({"task_id": task, "body": "何という考、かフワフワした感じがあったばかりである吾輩は猫で。"}),
-    ));
+    );
     world.reply(text_reply("えて煮て食うという話であるし。"));
     comment_on_detail(cx, window, &view, "@q7xk2mvp 々我々を捕えて煮て食うと");
     wait(cx, "う考もなかったから", |s| {
@@ -13322,10 +12290,7 @@ fn imported_comments_are_left_out_but_comments_written_around_an_import_go_to_th
         let task = theirs
             .create_task(
                 Some(&workspace),
-                &malakt_core::TaskDraft {
-                    title: "浮いた時ばかり".into(),
-                    ..Default::default()
-                },
+                &malakt_core::TaskDraft::titled("浮いた時ばかり"),
             )
             .unwrap()
             .id;
@@ -13357,8 +12322,8 @@ fn imported_comments_are_left_out_but_comments_written_around_an_import_go_to_th
     assert!(world.sent().is_empty());
     assert!(read(cx, |s| s.parallel.is_empty()));
 
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
     world.reply(text_reply("えて煮て食うという話であるし。"));
     comment_on_detail(cx, window, &view, "@q7xk2mvp という考もなかったか");
     wait(cx, "でニャーニャー泣い", |s| {
@@ -13436,21 +12401,14 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("q7xk2mvp", "かったから").unwrap();
     let task = store
-        .create_task(
-            None,
-            &malakt_core::TaskDraft {
-                title: "浮いた時ばかり".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &malakt_core::TaskDraft::titled("浮いた時ばかり"))
         .unwrap()
         .id;
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let world = start_keyed(cx, store, "sk-ant-1");
     session(cx).update(cx, |s, cx| s.set_track(false, cx));
     let (window, view) = open(cx, size(px(2000.), px(2400.)));
-    ui(cx, window, |window, cx| window.click("nav-all", cx));
-    ui(cx, window, |window, cx| window.click(("title", 0usize), cx));
+    click(cx, window, "nav-all");
+    click(cx, window, ("title", 0usize));
     let comments = |cx: &mut TestAppContext| {
         cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap())
     };
@@ -13460,11 +12418,11 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
     let done =
         |n: usize| move |s: &Session| s.parallel.len() == n && s.parallel.iter().all(|p| p.done);
 
-    world.reply(tool_reply(
+    world.tool(
         "c1",
         "add_comment",
         json!({"task_id": task, "body": "何という考、かフワフワした感じがあったばかりである吾輩は猫で。", "review": true}),
-    ));
+    );
     world.reply(text_reply("という人間中で一。"));
     comment_on_detail(cx, window, &view, "@q7xk2mvp 々我々を捕えて煮て食うと");
     wait(cx, "う考もなかったから", done(1));
@@ -13487,12 +12445,12 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
     assert_eq!(read(cx, |s| s.chats.len()), 1);
     assert_eq!(comments(cx).len(), 3);
 
-    world.reply(tool_reply("d1", "delete_task", json!({"id": task})));
-    world.reply(tool_reply(
+    world.tool("d1", "delete_task", json!({"id": task}));
+    world.tool(
         "c2",
         "add_comment",
         json!({"task_id": task, "body": "かとんと見当", "reply_to": root.id}),
-    ));
+    );
     world.reply(text_reply("は猫である名前はまだ無いどこで生。"));
     let root_id = root.id.clone();
     cx.update_window(window, |_, window, cx| {
@@ -13532,10 +12490,7 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
 fn searching_in_one_chats_pane_leaves_the_other_pane(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("q7xk2mvp", "").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, view, pane) = chat_with(cx, store, "k");
     world.reply(text_reply("も思わなか"));
     say(cx, window, &pane, "種族であった");
     wait(cx, "種族であった", |s| !s.busy && s.chats.len() == 1);
@@ -13606,10 +12561,7 @@ fn a_schedule_is_folded_edited_from_its_menus_and_deleted(cx: &mut TestAppContex
             let w = db.store.create_workspace(None, "k3vz8qwn").unwrap();
             let o = db.store.create_workspace(None, "x7rb2mtd").unwrap();
             let p = db.store.create_person("f5nq9cye", false).unwrap();
-            let draft = TaskDraft {
-                title: "j2wp6hsa".into(),
-                ..Default::default()
-            };
+            let draft = TaskDraft::titled("j2wp6hsa");
             let t = db.store.create_task(Some(&w.id), &draft).unwrap();
             cx.notify();
             (w.id, o.id, p, t)
@@ -13621,124 +12573,95 @@ fn a_schedule_is_folded_edited_from_its_menus_and_deleted(cx: &mut TestAppContex
             v.open_workspace_schedules(&workspace, window, cx)
         })
     });
-    ui(cx, window, |window, cx| window.click("schedule-add", cx));
+    click(cx, window, "schedule-add");
     cx.run_until_parked();
     assert!(schedule_shown_open(cx, window));
     let made = |cx: &mut TestAppContext| schedules_in(cx, Some(&workspace)).remove(0);
 
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(!schedule_shown_open(cx, window));
-    ui(cx, window, |window, cx| {
-        window.click(("schedule", 0usize), cx)
-    });
+    click(cx, window, ("schedule", 0usize));
     assert!(schedule_shown_open(cx, window));
 
     let daily = malakt_core::repeat::Rule::daily("2026-01-01").label();
-    ui(cx, window, |window, cx| window.click("schedule-rule", cx));
-    pick_item(cx, window, &daily);
+    click(cx, window, "schedule-rule");
+    pick(cx, window, &daily);
     let rule = made(cx).rule;
     assert_eq!((rule.unit, rule.every), (malakt_core::repeat::Unit::Day, 1));
 
-    ui(cx, window, |window, cx| {
-        window.click("schedule-assignees", cx)
-    });
-    pick_item(cx, window, "f5nq9cye");
+    click(cx, window, "schedule-assignees");
+    pick(cx, window, "f5nq9cye");
     assert_eq!(made(cx).assignee_ids, vec![person.id.clone()]);
 
-    ui(cx, window, |window, cx| window.click("schedule-due", cx));
-    pick_item(cx, window, "翌日");
+    click(cx, window, "schedule-due");
+    pick(cx, window, "翌日");
     assert_eq!(made(cx).due_days, Some(1));
-    let base = cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .due_alert_standard()
-            .unwrap()
-            .date
-    });
+    let base = store(cx, |s| s.due_alert_standard().unwrap().date);
     let value = malakt_core::alert::DATE_CHOICES
         .into_iter()
         .find(|v| !base.contains(v))
         .unwrap();
-    ui(cx, window, |window, cx| window.click("schedule-alerts", cx));
-    pick_item(cx, window, &malakt_core::alert::date_label(value));
+    click(cx, window, "schedule-alerts");
+    pick(cx, window, &malakt_core::alert::date_label(value));
     let mut wanted = base.clone();
     wanted.push(value);
     assert_eq!(made(cx).task.alerts_date, Some(wanted));
 
-    ui(cx, window, |window, cx| {
-        window.click("schedule-time-basis", cx)
-    });
-    pick_item(cx, window, StartBasis::InProcess.label());
+    click(cx, window, "schedule-time-basis");
+    pick(cx, window, StartBasis::InProcess.label());
     assert_eq!(
         made(cx).task.time_basis.map(|b| b.start),
         Some(StartBasis::InProcess)
     );
-    ui(cx, window, |window, cx| {
-        window.click("schedule-time-basis", cx)
-    });
-    pick_item(cx, window, EndBasis::PrMerged.label());
+    click(cx, window, "schedule-time-basis");
+    pick(cx, window, EndBasis::PrMerged.label());
     let basis = made(cx).task.time_basis.unwrap();
     assert_eq!(
         (basis.start, basis.end),
         (StartBasis::InProcess, EndBasis::PrMerged)
     );
 
-    ui(cx, window, |window, cx| {
-        window.click("schedule-estimate", cx)
-    });
-    ui(cx, window, |window, cx| window.input("90分", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, "schedule-estimate");
+    input(cx, window, "90分");
+    press(cx, window, "enter");
     let estimate = made(cx).task.estimate.expect("予想工数が入る");
     assert_eq!(estimate.total_minutes(), 90);
 
-    ui(cx, window, |window, cx| {
-        window.click("schedule-category-input", cx)
-    });
-    ui(cx, window, |window, cx| window.input("獰悪", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
-    ui(cx, window, |window, cx| window.input("何と", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    click(cx, window, "schedule-category-input");
+    input(cx, window, "獰悪");
+    press(cx, window, "enter");
+    input(cx, window, "何と");
+    press(cx, window, "enter");
     assert_eq!(
         made(cx).task.categories,
         Some(vec!["何と".to_owned(), "獰悪".to_owned()])
     );
-    ui(cx, window, |window, cx| {
-        window.click(("schedule-cat-remove", 0usize), cx)
-    });
+    click(cx, window, ("schedule-cat-remove", 0usize));
     assert_eq!(made(cx).task.categories, Some(vec!["獰悪".to_owned()]));
-    ui(cx, window, |window, cx| {
-        window.click("schedule-cat-reset", cx)
-    });
+    click(cx, window, "schedule-cat-reset");
     assert_eq!(made(cx).task.categories, None);
 
-    ui(cx, window, |window, cx| window.click("schedule-parent", cx));
-    pick_item(cx, window, "j2wp6hsa");
+    click(cx, window, "schedule-parent");
+    pick(cx, window, "j2wp6hsa");
     assert_eq!(made(cx).task.parent_id.as_deref(), Some(parent.id.as_str()));
-    ui(cx, window, |window, cx| window.click("schedule-parent", cx));
-    pick_item(cx, window, "なし");
+    click(cx, window, "schedule-parent");
+    pick(cx, window, "なし");
     assert_eq!(made(cx).task.parent_id, None);
 
-    ui(cx, window, |window, cx| {
-        window.click(("schedule-fold", 0usize), cx)
-    });
+    click(cx, window, ("schedule-fold", 0usize));
     assert!(!schedule_shown_open(cx, window));
 
-    ui(cx, window, |window, cx| window.click("schedules-scope", cx));
-    pick_item(cx, window, "x7rb2mtd");
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("schedule", 0usize)).is_none())
-    });
-    ui(cx, window, |window, cx| window.click("schedule-add", cx));
+    click(cx, window, "schedules-scope");
+    pick(cx, window, "x7rb2mtd");
+    assert!(!found(cx, window, ("schedule", 0usize)));
+    click(cx, window, "schedule-add");
     cx.run_until_parked();
     assert_eq!(schedules_in(cx, Some(&other)).len(), 1);
     assert_eq!(schedules_in(cx, Some(&workspace)).len(), 1);
 
-    ui(cx, window, |window, cx| window.click("schedules-scope", cx));
-    pick_item(cx, window, "k3vz8qwn");
-    ui(cx, window, |window, cx| {
-        window.click(("schedule-delete", 0usize), cx)
-    });
+    click(cx, window, "schedules-scope");
+    pick(cx, window, "k3vz8qwn");
+    click(cx, window, ("schedule-delete", 0usize));
     assert!(schedules_in(cx, Some(&workspace)).is_empty());
     assert_eq!(schedules_in(cx, Some(&other)).len(), 1);
 }
@@ -13788,23 +12711,21 @@ fn a_routine_is_folded_given_its_own_ai_and_deleted(cx: &mut TestAppContext) {
             v.open_workspace_routines(&workspace, window, cx)
         })
     });
-    ui(cx, window, |window, cx| window.click("routine-add", cx));
+    click(cx, window, "routine-add");
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, cx| window.click("routine-add", cx));
+    press(cx, window, "escape");
+    click(cx, window, "routine-add");
     cx.run_until_parked();
     assert_eq!(routines(cx, &workspace).len(), 2);
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(!routine_shown_open(cx, window));
 
-    ui(cx, window, |window, cx| {
-        window.click(("routine-fold", 1usize), cx)
-    });
+    click(cx, window, ("routine-fold", 1usize));
     assert!(routine_shown_open(cx, window));
     let id = routines(cx, &workspace)[1].id.clone();
 
-    ui(cx, window, |window, cx| window.click("routine-rule", cx));
-    pick_item(
+    click(cx, window, "routine-rule");
+    pick(
         cx,
         window,
         &malakt_core::repeat::Rule::daily("2026-01-01").label(),
@@ -13814,7 +12735,7 @@ fn a_routine_is_folded_given_its_own_ai_and_deleted(cx: &mut TestAppContext) {
 
     let choice = |cx: &mut TestAppContext| read(cx, |s| s.routine_choice(&id));
     assert_eq!(choice(cx), None);
-    ui(cx, window, |window, cx| window.click("routine-service", cx));
+    click(cx, window, "routine-service");
     pick_menu_item(cx, window, Provider::Claude.label());
     assert_eq!(choice(cx).unwrap().provider, Provider::Claude.as_str());
     let model = Provider::Claude
@@ -13824,23 +12745,19 @@ fn a_routine_is_folded_given_its_own_ai_and_deleted(cx: &mut TestAppContext) {
         .unwrap()
         .to_string();
     let label = read(cx, |s| s.model_label(&model)).to_string();
-    ui(cx, window, |window, cx| window.click("routine-model", cx));
+    click(cx, window, "routine-model");
     pick_menu_item(cx, window, &label);
     assert_eq!(choice(cx).unwrap().model, model);
-    ui(cx, window, |window, cx| window.click("routine-effort", cx));
+    click(cx, window, "routine-effort");
     pick_menu_item(cx, window, Effort::Low.label());
     assert_eq!(choice(cx).unwrap().effort, Effort::Low);
-    ui(cx, window, |window, cx| window.click("routine-service", cx));
+    click(cx, window, "routine-service");
     pick_menu_item(cx, window, "bot の AI");
     assert_eq!(choice(cx), None);
 
-    ui(cx, window, |window, cx| {
-        window.click(("routine-state", 1usize), cx)
-    });
-    pick_item(cx, window, "停止");
-    ui(cx, window, |window, cx| {
-        window.click(("routine-fold", 1usize), cx)
-    });
+    click(cx, window, ("routine-state", 1usize));
+    pick(cx, window, "停止");
+    click(cx, window, ("routine-fold", 1usize));
     assert!(!routine_shown_open(cx, window));
     assert!(!routines(cx, &workspace)[1].enabled);
 
@@ -13849,19 +12766,15 @@ fn a_routine_is_folded_given_its_own_ai_and_deleted(cx: &mut TestAppContext) {
         let center = window.find(("routine", 0usize)).bounds().center();
         window.pointer_move(center, None, cx);
     });
-    ui(cx, window, |window, cx| {
-        window.click(("routine-delete", 0usize), cx)
-    });
+    click(cx, window, ("routine-delete", 0usize));
     let left = routines(cx, &workspace);
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].id, id);
 
-    ui(cx, window, |window, cx| window.click("routines-scope", cx));
-    pick_item(cx, window, "n8ds4qtm");
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("routine", 0usize)).is_none())
-    });
-    ui(cx, window, |window, cx| window.click("routine-add", cx));
+    click(cx, window, "routines-scope");
+    pick(cx, window, "n8ds4qtm");
+    assert!(!found(cx, window, ("routine", 0usize)));
+    click(cx, window, "routine-add");
     cx.run_until_parked();
     assert_eq!(routines(cx, &other).len(), 1);
     assert_eq!(routines(cx, &workspace).len(), 1);
@@ -13903,28 +12816,21 @@ fn the_switches_in_ai_settings_turn_arrange_links_and_slack_on_and_off(cx: &mut 
     let (arrange, links, slack) = now(cx);
 
     reveal(cx, window, "ai-chat", "ai-arrange");
-    ui(cx, window, |window, cx| window.click("ai-arrange", cx));
+    click(cx, window, "ai-arrange");
     assert_eq!(now(cx), (!arrange, links, slack));
     reveal(cx, window, "ai-chat", "ai-browser-links");
-    ui(cx, window, |window, cx| {
-        window.click("ai-browser-links", cx)
-    });
+    click(cx, window, "ai-browser-links");
     assert_eq!(now(cx), (!arrange, !links, slack));
     reveal(cx, window, "ai-chat", "ai-slack-browser");
-    ui(cx, window, |window, cx| {
-        window.click("ai-slack-browser", cx)
-    });
+    click(cx, window, "ai-slack-browser");
     assert_eq!(now(cx), (!arrange, !links, !slack));
-    ui(cx, window, |window, cx| window.click("ai-arrange", cx));
+    click(cx, window, "ai-arrange");
     assert_eq!(now(cx), (arrange, !links, !slack));
 }
 
 #[gpui_kit::test]
 fn the_model_list_is_fetched_again_from_its_button(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "sk-ant-1");
     open_settings(cx, window, &pane);
     cx.run_until_parked();
     let asked = |world: &World| {
@@ -13937,11 +12843,11 @@ fn the_model_list_is_fetched_again_from_its_button(cx: &mut TestAppContext) {
             .count()
     };
     reveal(cx, window, "ai-chat", "ai-model-open");
-    ui(cx, window, |window, cx| window.click("ai-model-open", cx));
+    click(cx, window, "ai-model-open");
     cx.run_until_parked();
     let before = asked(&world);
     reveal(cx, window, "ai-chat", "ai-fetch-models");
-    ui(cx, window, |window, cx| window.click("ai-fetch-models", cx));
+    click(cx, window, "ai-fetch-models");
     for _ in 0..500 {
         cx.run_until_parked();
         if asked(&world) > before {
@@ -13961,7 +12867,7 @@ fn cursor_models_are_listed_from_its_api(cx: &mut TestAppContext) {
     open_settings(cx, window, &pane);
     pick_service(cx, window, Provider::Cursor);
     reveal(cx, window, "ai-chat", "ai-model-open");
-    ui(cx, window, |window, cx| window.click("ai-model-open", cx));
+    click(cx, window, "ai-model-open");
     wait(cx, "Cursor のモデルの一覧", |s| !s.listed.is_empty());
     assert_eq!(
         read(cx, |s| s
@@ -14019,9 +12925,7 @@ fn cursor_effort_and_fast_are_picked_beside_the_model(cx: &mut TestAppContext) {
         ["Effort", "Fast"]
     );
 
-    ui(cx, window, |window, cx| {
-        window.click(("ai-cursor-param", 16usize), cx)
-    });
+    click(cx, window, ("ai-cursor-param", 16usize));
     assert_eq!(
         cursor_choice(cx, "q7xk2mvp"),
         (
@@ -14029,29 +12933,18 @@ fn cursor_effort_and_fast_are_picked_beside_the_model(cx: &mut TestAppContext) {
             "q7xk2mvp-xhigh-fast".into()
         )
     );
-    ui(cx, window, |window, cx| {
-        window.click("ai-settings-toggle", cx)
-    });
+    click(cx, window, "ai-settings-toggle");
     ui(cx, window, |window, cx| {
         assert!(window.find(("ai-pick-cursor-param", 0usize)).visible());
         assert!(window.find(("ai-pick-cursor-param", 1usize)).visible());
         window.click(("ai-pick-cursor-param", 0usize), cx);
     });
-    ui(cx, window, |window, cx| {
-        window.press("down", cx);
-        window.press("enter", cx);
-    });
+    press_keys(cx, window, &["down", "enter"]);
     assert_eq!(
         cursor_choice(cx, "q7xk2mvp"),
         ("effort=low,fast=true".into(), "q7xk2mvp-low-fast".into())
     );
-    let saved = cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .setting("ai.cursor_params")
-            .unwrap()
-    });
+    let saved = store(cx, |s| s.setting("ai.cursor_params").unwrap());
     assert_eq!(saved, Some(r#"{"q7xk2mvp":"effort=low,fast=true"}"#.into()));
 
     cx.update(|cx| shared.update(cx, |s, cx| s.set_model("h3nd8wzr", cx)));
@@ -14262,12 +13155,10 @@ fn a_found_local_server_is_picked_from_its_chip_and_searched_again(cx: &mut Test
     cx.update(|cx| local.update(cx, |s, cx| s.set_local_url("", cx)));
     cx.run_until_parked();
 
-    ui(cx, window, |window, cx| {
-        window.click(("ai-local-server", 0usize), cx)
-    });
+    click(cx, window, ("ai-local-server", 0usize));
     assert_eq!(read(cx, |s| s.local_url.clone()), "http://127.0.0.1:11434");
     let probes = world.probed.lock().unwrap().len();
-    ui(cx, window, |window, cx| window.click("ai-local-search", cx));
+    click(cx, window, "ai-local-search");
     wait(cx, "探し終える", |s| !s.local_searching);
     assert!(world.probed.lock().unwrap().len() > probes);
     assert_eq!(
@@ -14280,10 +13171,7 @@ fn a_found_local_server_is_picked_from_its_chip_and_searched_again(cx: &mut Test
 fn the_chats_pane_finds_by_bot_name_adds_a_bot_and_deletes_a_chat(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let helper = store.create_ai_bot("p3wk7dnx", "").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, view, pane) = chat_with(cx, store, "k");
     world.reply(text_reply("名前はまだ無い"));
     say(cx, window, &pane, "吾輩は猫である");
     wait(cx, "吾輩は猫である", |s| {
@@ -14327,10 +13215,7 @@ fn the_chats_pane_finds_by_bot_name_adds_a_bot_and_deletes_a_chat(cx: &mut TestA
         cx.update(|cx| list.read(cx).shown_chats(cx)),
         std::slice::from_ref(&newer)
     );
-    ui(cx, window, |window, cx| {
-        window.press("secondary-a", cx);
-        window.press("backspace", cx);
-    });
+    press_keys(cx, window, &["secondary-a", "backspace"]);
     assert_eq!(
         cx.update(|cx| list.read(cx).shown_chats(cx)),
         [newer.clone(), older.clone()]
@@ -14403,7 +13288,7 @@ fn the_whole_shell_is_copied_from_its_button(cx: &mut TestAppContext) {
     open_chat(cx, window, &view);
     open_shell(cx, window);
     type_line(cx, window, "echo q7xk2mvp");
-    ui(cx, window, |window, cx| window.click("ai-shell-copy", cx));
+    click(cx, window, "ai-shell-copy");
     let copied = cx
         .update(|cx| cx.read_from_clipboard().and_then(|c| c.text()))
         .unwrap();
@@ -14411,7 +13296,7 @@ fn the_whole_shell_is_copied_from_its_button(cx: &mut TestAppContext) {
     assert!(copied.ends_with("q7xk2mvp"), "{copied}");
     cx.executor().advance_clock(Duration::from_millis(1300));
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("ai-shell-copy", cx));
+    click(cx, window, "ai-shell-copy");
     let again = cx
         .update(|cx| cx.read_from_clipboard().and_then(|c| c.text()))
         .unwrap();
@@ -14441,9 +13326,7 @@ fn an_added_service_comes_back_after_a_restart(cx: &mut TestAppContext) {
     assert!(listed.iter().any(|p| p.as_str() == "custom-2"));
     let (window, view) = open(cx, wide());
     open_chat(cx, window, &view);
-    ui(cx, window, |window, cx| {
-        window.click("ai-pick-provider", cx)
-    });
+    click(cx, window, "ai-pick-provider");
     let mut shown = 0;
     ui(cx, window, |window, _| {
         shown = window.find_all_by_label("q7xk2mvp").len();
@@ -14455,13 +13338,7 @@ fn an_added_service_comes_back_after_a_restart(cx: &mut TestAppContext) {
 fn a_comment_attached_to_the_chat_is_taken_off_from_its_chip(cx: &mut TestAppContext) {
     let mut store = Store::open_in_memory().unwrap();
     let task = store
-        .create_task(
-            None,
-            &TaskDraft {
-                title: "吾輩は猫である".into(),
-                ..Default::default()
-            },
-        )
+        .create_task(None, &TaskDraft::titled("吾輩は猫である"))
         .unwrap();
     let comment = store.add_comment(&task.id, None, "名前はまだ無い").unwrap();
     start_with(cx, store);
@@ -14484,13 +13361,9 @@ fn a_comment_attached_to_the_chat_is_taken_off_from_its_chip(cx: &mut TestAppCon
             .center();
         window.pointer_move(center, None, cx);
     });
-    ui(cx, window, |window, cx| {
-        window.click(("ai-attached-comment-remove", 0usize), cx)
-    });
+    click(cx, window, ("ai-attached-comment-remove", 0usize));
     assert!(read(cx, |s| s.attached_comments.is_empty()));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("ai-attached-comment", 0usize)).is_none());
-    });
+    assert!(!found(cx, window, ("ai-attached-comment", 0usize)));
 }
 
 #[gpui_kit::test]
@@ -14513,22 +13386,18 @@ fn a_schedules_people_roles_links_and_subtasks_are_changed(cx: &mut TestAppConte
             v.open_workspace_schedules(&workspace, window, cx)
         })
     });
-    ui(cx, window, |window, cx| window.click("schedule-add", cx));
+    click(cx, window, "schedule-add");
     cx.run_until_parked();
     let made = |cx: &mut TestAppContext| schedules_in(cx, Some(&workspace)).remove(0);
 
     for name in ["f5nq9cye", "r8tm4pzu"] {
-        ui(cx, window, |window, cx| {
-            window.click("schedule-assignees", cx)
-        });
-        pick_item(cx, window, name);
+        click(cx, window, "schedule-assignees");
+        pick(cx, window, name);
     }
     assert_eq!(made(cx).assignee_ids, vec![first.clone(), second.clone()]);
 
-    ui(cx, window, |window, cx| {
-        window.click(("schedule-roles", 0usize), cx)
-    });
-    pick_item(
+    click(cx, window, ("schedule-roles", 0usize));
+    pick(
         cx,
         window,
         &format!("{}（{}）", Role::A.code(), Role::A.label()),
@@ -14536,29 +13405,25 @@ fn a_schedules_people_roles_links_and_subtasks_are_changed(cx: &mut TestAppConte
     let roles = made(cx).roles_of(&first).unwrap();
     assert!(roles.contains(Role::A), "{roles:?}");
 
-    ui(cx, window, |window, cx| {
-        window.click("schedule-assignees", cx)
-    });
-    pick_item(cx, window, "r8tm4pzu");
+    click(cx, window, "schedule-assignees");
+    pick(cx, window, "r8tm4pzu");
     assert_eq!(made(cx).assignee_ids, vec![first.clone()]);
 
-    ui(cx, window, |window, cx| window.click("schedule-links", cx));
-    pick_item(cx, window, "x7rb2mtd");
+    click(cx, window, "schedule-links");
+    pick(cx, window, "x7rb2mtd");
     assert_eq!(
         made(cx).task.linked_workspace_ids,
         Some(vec![other.clone()])
     );
-    ui(cx, window, |window, cx| window.click("schedule-links", cx));
-    pick_item(cx, window, "ワークスペースの設定（なし）");
+    click(cx, window, "schedule-links");
+    pick(cx, window, "ワークスペースの設定（なし）");
     assert_eq!(made(cx).task.linked_workspace_ids, None);
 
     reveal(cx, window, "appearance-scroll", "schedule-subtask-input");
-    ui(cx, window, |window, cx| {
-        window.click("schedule-subtask-input", cx)
-    });
+    click(cx, window, "schedule-subtask-input");
     for title in ["吾輩は猫である", "名前はまだ無い"] {
-        ui(cx, window, |window, cx| window.input(title, cx));
-        ui(cx, window, |window, cx| window.press("enter", cx));
+        input(cx, window, title);
+        press(cx, window, "enter");
     }
     assert_eq!(
         made(cx).task.subtasks,
@@ -14572,12 +13437,10 @@ fn a_schedules_people_roles_links_and_subtasks_are_changed(cx: &mut TestAppConte
             .center();
         window.pointer_move(center, None, cx);
     });
-    ui(cx, window, |window, cx| {
-        window.click(("schedule-sub-remove", 0usize), cx)
-    });
+    click(cx, window, ("schedule-sub-remove", 0usize));
     assert_eq!(made(cx).task.subtasks, vec!["名前はまだ無い".to_owned()]);
 
-    ui(cx, window, |window, cx| window.click("schedule-add", cx));
+    click(cx, window, "schedule-add");
     cx.run_until_parked();
     assert_eq!(schedules_in(cx, Some(&workspace)).len(), 2);
     ui(cx, window, |window, _| {
@@ -14588,7 +13451,6 @@ fn a_schedules_people_roles_links_and_subtasks_are_changed(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn the_reply_menu_copies_the_reply_and_the_message_menu_starts_an_edit(cx: &mut TestAppContext) {
-    use gpui_kit::test::TestEventExt;
     use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
     let _world = start(cx);
     let (window, view) = open(cx, wide());
@@ -14612,14 +13474,7 @@ fn the_reply_menu_copies_the_reply_and_the_message_menu_starts_an_edit(cx: &mut 
         v.simulate_mouse_up(at.unwrap(), MouseButton::Right, Modifiers::default());
         v.run_until_parked();
     };
-    let pick = |cx: &mut TestAppContext, label: &str| {
-        ui(cx, window, |window, cx| {
-            let center = window.find_by_label(label).bounds().center();
-            window.pointer_move(center, None, cx);
-            window.pointer_down(center, MouseButton::Left, cx);
-            window.pointer_up(center, MouseButton::Left, cx);
-        });
-    };
+    let pick = |cx: &mut TestAppContext, label: &str| pick(cx, window, label);
 
     right_click(cx, ("ai-assistant", 1));
     pick(cx, "回答をコピー");
@@ -14631,13 +13486,9 @@ fn the_reply_menu_copies_the_reply_and_the_message_menu_starts_an_edit(cx: &mut 
 
     right_click(cx, ("ai-user", 0));
     pick(cx, "編集");
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("ai-user-edit", 0usize)).is_some());
-    });
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("ai-user-edit", 0usize)).is_none());
-    });
+    assert!(found(cx, window, ("ai-user-edit", 0usize)));
+    press(cx, window, "escape");
+    assert!(!found(cx, window, ("ai-user-edit", 0usize)));
     assert_eq!(
         read(cx, |s| s.items.clone()),
         vec![
@@ -14649,10 +13500,7 @@ fn the_reply_menu_copies_the_reply_and_the_message_menu_starts_an_edit(cx: &mut 
 
 #[gpui_kit::test]
 fn a_failed_run_is_run_again_from_the_tray(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let _pane = open_chat(cx, window, &view);
+    let (world, window, _view, _pane) = chat(cx, "k");
     world.fail("529 overloaded");
     new_task(cx, "吾輩は猫である");
     wait(cx, "名前はまだ無い", |s| {
@@ -14660,23 +13508,18 @@ fn a_failed_run_is_run_again_from_the_tray(cx: &mut TestAppContext) {
     });
     assert!(read(cx, |s| s.runs[0].error.is_some()));
     world.reply(text_reply("見当がつかぬ"));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-failed-retry", 0usize), cx)
-    });
+    click(cx, window, ("ai-failed-retry", 0usize));
     wait(cx, "どこで生れたか", |s| {
         !s.busy && s.runs.len() == 2
     });
     assert_eq!(read(cx, |s| s.runs[1].error.clone()), None);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find(("ai-failed", 0usize)).is_none())
-    });
+    assert!(!found(cx, window, ("ai-failed", 0usize)));
 }
 
 #[gpui_kit::test]
 fn the_agent_chip_menu_copies_the_resume_command_and_the_talk_menu_copies_the_reply(
     cx: &mut TestAppContext,
 ) {
-    use gpui_kit::test::TestEventExt;
     use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
     let _world = start(cx);
     let (window, view) = open(cx, wide());
@@ -14712,14 +13555,7 @@ fn the_agent_chip_menu_copies_the_resume_command_and_the_talk_menu_copies_the_re
         v.simulate_mouse_up(at.unwrap(), MouseButton::Right, Modifiers::default());
         v.run_until_parked();
     };
-    let pick = |cx: &mut TestAppContext, label: &str| {
-        ui(cx, window, |window, cx| {
-            let center = window.find_by_label(label).bounds().center();
-            window.pointer_move(center, None, cx);
-            window.pointer_down(center, MouseButton::Left, cx);
-            window.pointer_up(center, MouseButton::Left, cx);
-        });
-    };
+    let pick = |cx: &mut TestAppContext, label: &str| pick(cx, window, label);
     let clipboard =
         |cx: &mut TestAppContext| cx.update(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
 
@@ -14739,10 +13575,8 @@ fn the_model_picker_lists_local_models_with_what_they_can_do(cx: &mut TestAppCon
     let (window, view) = open(cx, wide());
     let pane = open_chat(cx, window, &view);
     choose_local(cx, window, &pane);
-    ui(cx, window, |window, cx| {
-        window.click("ai-settings-toggle", cx)
-    });
-    ui(cx, window, |window, cx| window.click("ai-pick-model", cx));
+    click(cx, window, "ai-settings-toggle");
+    click(cx, window, "ai-pick-model");
     let mut rows = 0;
     ui(cx, window, |window, _| {
         rows = (0..20usize)
@@ -14750,8 +13584,8 @@ fn the_model_picker_lists_local_models_with_what_they_can_do(cx: &mut TestAppCon
             .count();
     });
     assert!(rows >= 2, "{rows}");
-    ui(cx, window, |window, cx| window.press("down", cx));
-    ui(cx, window, |window, cx| window.press("enter", cx));
+    press(cx, window, "down");
+    press(cx, window, "enter");
     let model = read(cx, |s| s.model().to_owned());
     assert!(
         ["qwen3:8b", "gemma3:4b"].contains(&model.as_str()),
@@ -14763,13 +13597,13 @@ fn the_model_picker_lists_local_models_with_what_they_can_do(cx: &mut TestAppCon
 fn a_rule_changed_elsewhere_while_it_is_open_is_kept(cx: &mut TestAppContext) {
     start(cx);
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| {
-            v.open_appearance(window, cx);
-            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::AiRules, window, cx);
-        })
-    });
-    ui(cx, window, |window, cx| window.click("ai-rule-add", cx));
+    open_section(
+        cx,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::AiRules,
+    );
+    click(cx, window, "ai-rule-add");
     cx.run_until_parked();
     let id = rules_in(cx, None)[0].id.clone();
     cx.update(|cx| {
@@ -14788,9 +13622,7 @@ fn a_rule_changed_elsewhere_while_it_is_open_is_kept(cx: &mut TestAppContext) {
         })
     });
     ui(cx, window, |_, _| {});
-    ui(cx, window, |window, cx| {
-        window.click(("ai-rule-fold", 0usize), cx)
-    });
+    click(cx, window, ("ai-rule-fold", 0usize));
     let rule = rules_in(cx, None).remove(0);
     assert_eq!(
         (rule.name.as_str(), rule.body.as_str()),
@@ -14807,8 +13639,7 @@ fn the_chat_list_in_the_bots_window_opens_chats_where_their_bot_is_and_adds_a_bo
     let mut store = Store::open_in_memory().unwrap();
     let first = store.ai_bots().unwrap().remove(0).id;
     let helper = store.create_ai_bot("q7xk2mvp", "").unwrap();
-    let world = start_with(cx, store);
-    world.keys.set(Provider::Claude, "sk-ant-1").unwrap();
+    let world = start_keyed(cx, store, "sk-ant-1");
     let window = cx.update(|cx| malakt_mahoz::open_ai_window(PaneMode::ChatWindow, cx).unwrap());
     ui(cx, window, |_, _| {});
     let chat: Entity<AiPane> = cx
@@ -14874,9 +13705,7 @@ fn the_chat_list_in_the_bots_window_opens_chats_where_their_bot_is_and_adds_a_bo
     let row = |id: &str| rows.iter().position(|c| c == id).expect("一覧に出る");
 
     cx.update(|cx| panes.update(cx, |p, cx| p.focus_pane(list, cx)));
-    ui(cx, window, |window, cx| {
-        window.click(("chats-pane-row", row(&helper_older)), cx)
-    });
+    click(cx, window, ("chats-pane-row", row(&helper_older)));
     assert_eq!(
         cx.update(|cx| held_pane.read(cx).pane_chat(cx)),
         helper_older
@@ -14885,9 +13714,7 @@ fn the_chat_list_in_the_bots_window_opens_chats_where_their_bot_is_and_adds_a_bo
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), newer);
 
     cx.update(|cx| panes.update(cx, |p, cx| p.focus_pane(list, cx)));
-    ui(cx, window, |window, cx| {
-        window.click(("chats-pane-row", row(&older)), cx)
-    });
+    click(cx, window, ("chats-pane-row", row(&older)));
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), older);
     let primary = cx.update(|cx| panes.read(cx).primary);
     assert_eq!(cx.update(|cx| panes.read(cx).layout.focus()), primary);
@@ -14896,9 +13723,7 @@ fn the_chat_list_in_the_bots_window_opens_chats_where_their_bot_is_and_adds_a_bo
         .update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap())
         .len();
     cx.update(|cx| panes.update(cx, |p, cx| p.focus_pane(list, cx)));
-    ui(cx, window, |window, cx| {
-        window.click("chats-pane-add-bot", cx)
-    });
+    click(cx, window, "chats-pane-add-bot");
     let bots = cx.update(|cx| db::shared(cx).read(cx).store.ai_bots().unwrap());
     assert_eq!(bots.len(), before + 1);
     let added = bots
@@ -14911,8 +13736,7 @@ fn the_chat_list_in_the_bots_window_opens_chats_where_their_bot_is_and_adds_a_bo
 
 #[gpui_kit::test]
 fn a_task_left_alone_is_arranged_again_from_its_detail(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let (window, view) = open(cx, wide());
     *world.github.lock().unwrap() = "; exit 1".into();
     let task = new_task(cx, "https://github.com/q7xk2mvp/r/pull/7");
@@ -14922,24 +13746,20 @@ fn a_task_left_alone_is_arranged_again_from_its_detail(cx: &mut TestAppContext) 
     ui(cx, window, |window, cx| {
         view.update(cx, |v, cx| v.open_panel(&task, window, cx))
     });
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-note").visible())
-    });
+    assert!(visible(cx, window, "ai-note"));
     world.github.lock().unwrap().clear();
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "update_task",
         json!({"id": task, "title": "名前はまだ無い"}),
-    ));
+    );
     world.reply(text_reply("どこで生れたか"));
-    ui(cx, window, |window, cx| window.click("ai-note-retry", cx));
+    click(cx, window, "ai-note-retry");
     wait(cx, "とんと見当がつかぬ", |s| {
         !s.busy && s.arrange_notes.is_empty()
     });
     assert_eq!(all_tasks(cx)[0].title, "名前はまだ無い");
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("ai-note").is_none())
-    });
+    assert!(!found(cx, window, "ai-note"));
 }
 
 #[gpui_kit::test]
@@ -14973,9 +13793,7 @@ fn the_bots_and_shell_windows_left_open_come_back_at_startup(cx: &mut TestAppCon
         view.update(cx, |v, cx| v.reveal_shell(window, cx))
     });
     assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
-    ui(cx, window, |window, _| {
-        assert!(window.find("ai-shell").visible())
-    });
+    assert!(visible(cx, window, "ai-shell"));
 }
 
 #[gpui_kit::test]
@@ -15005,7 +13823,7 @@ fn the_bots_window_splits_clears_its_notice_and_opens_settings_and_bots_by_key(
         })
         .unwrap();
 
-    ui(cx, window, |window, cx| window.click("pane-split", cx));
+    click(cx, window, "pane-split");
     assert_eq!(cx.update(|cx| panes.read(cx).layout.panes().len()), 2);
 
     cx.update(|cx| {
@@ -15014,7 +13832,7 @@ fn the_bots_window_splits_clears_its_notice_and_opens_settings_and_bots_by_key(
             cx.notify();
         })
     });
-    ui(cx, window, |window, cx| window.click("notice", cx));
+    click(cx, window, "notice");
     assert_eq!(cx.update(|cx| view.read(cx).notice.clone()), None);
 
     ui(cx, window, |window, cx| {
@@ -15024,7 +13842,7 @@ fn the_bots_window_splits_clears_its_notice_and_opens_settings_and_bots_by_key(
     cx.simulate_keystrokes(window, "secondary-,");
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Appearance));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(1));
     ui(cx, window, |_, _| {});
@@ -15063,9 +13881,7 @@ fn a_parallel_chat_whose_chat_was_deleted_opens_from_its_row(cx: &mut TestAppCon
     let chat = cx.update(|cx| worker.read(cx).chat_id().to_owned());
     assert!(!read(cx, |s| s.parallel[0].delivered));
     assert!(!read(cx, |s| s.chats.iter().any(|c| c.id == origin)));
-    ui(cx, window, |window, cx| {
-        window.click(("ai-parallel", 0usize), cx)
-    });
+    click(cx, window, ("ai-parallel", 0usize));
     assert!(read(cx, |s| s.parallel.is_empty()));
     assert_eq!(read(cx, |s| s.chat_id().to_owned()), chat);
 }
@@ -15157,21 +13973,18 @@ fn tool_results(world: &World) -> Vec<(String, bool)> {
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     sh_terminals(cx);
     let bot = {
         let session = session(cx);
         cx.update(|cx| session.read(cx).current_bot(cx).unwrap().name)
     };
 
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "terminal",
         json!({"action": "open", "name": "q7xk2mvp"}),
-    ));
+    );
     world.reply(text_reply("吾輩は猫である。"));
     say(cx, window, &pane, "名前はまだ無い");
     wait_ticking(cx, "どこで生れたか", |s| s.pending.is_some());
@@ -15179,7 +13992,7 @@ fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &m
         read(cx, |s| s.pending.as_ref().map(|p| p.text.to_string())).as_deref(),
         Some("ターミナルを開きます。")
     );
-    ui(cx, window, |window, cx| window.click("ai-allow-always", cx));
+    click(cx, window, "ai-allow-always");
     wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
     let tabs = terminal_tabs(cx);
     assert_eq!(tabs.len(), 1);
@@ -15197,9 +14010,7 @@ fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &m
             .position(|item| matches!(item, Item::Tool { .. }))
             .expect("ツールの行がある")
     });
-    ui(cx, window, |window, cx| {
-        window.click(("ai-tools-shell", at), cx)
-    });
+    click(cx, window, ("ai-tools-shell", at));
     assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
     let shown = cx.update(|cx| {
         let terms = malakt_mahoz::term::shared(cx).read(cx);
@@ -15207,21 +14018,21 @@ fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &m
     });
     assert_eq!(shown, (false, Some(id)));
 
-    world.reply(tool_reply(
+    world.tool(
         "t2",
         "terminal",
         json!({"action": "send", "id": id, "text": "cat"}),
-    ));
-    world.reply(tool_reply(
+    );
+    world.tool(
         "t3",
         "terminal",
         json!({"action": "send", "id": id, "text": "h3nd8wzr", "keys": ["ctrl+d"]}),
-    ));
-    world.reply(tool_reply(
+    );
+    world.tool(
         "t4",
         "terminal",
         json!({"action": "send", "id": id, "text": "echo code-$?", "enter": false, "keys": ["enter"]}),
-    ));
+    );
     world.reply(text_reply("吾輩は猫である。"));
     say(cx, window, &pane, "名前はまだ無い");
     wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
@@ -15230,17 +14041,13 @@ fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &m
     let text = terminal_text(cx, id);
     assert_eq!(text.matches("h3nd8wzr").count(), 2, "{text}");
 
-    world.reply(tool_reply(
+    world.tool(
         "t5",
         "terminal",
         json!({"action": "read", "id": id, "lines": 2}),
-    ));
-    world.reply(tool_reply(
-        "t6",
-        "terminal",
-        json!({"action": "close", "id": id}),
-    ));
-    world.reply(tool_reply("t7", "terminal", json!({"action": "list"})));
+    );
+    world.tool("t6", "terminal", json!({"action": "close", "id": id}));
+    world.tool("t7", "terminal", json!({"action": "list"}));
     world.reply(text_reply("吾輩は猫である。"));
     say(cx, window, &pane, "名前はまだ無い");
     wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
@@ -15257,10 +14064,7 @@ fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &m
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_terminal_the_user_opened_is_used_only_after_the_user_lends_it(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     sh_terminals(cx);
     let id = cx
         .update(|cx| {
@@ -15270,7 +14074,7 @@ fn a_terminal_the_user_opened_is_used_only_after_the_user_lends_it(cx: &mut Test
     cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
     let send = json!({"action": "send", "id": id, "text": "echo lent-$((3+4))"});
 
-    world.reply(tool_reply("t1", "terminal", send.clone()));
+    world.tool("t1", "terminal", send.clone());
     world.reply(text_reply("吾輩は猫である。"));
     say(cx, window, &pane, "名前はまだ無い");
     wait_ticking(cx, "どこで生れたか", |s| s.pending.is_some());
@@ -15280,25 +14084,25 @@ fn a_terminal_the_user_opened_is_used_only_after_the_user_lends_it(cx: &mut Test
             "ユーザーが開いたターミナル「sh」を bot に渡します。bot はこのターミナルを読み、入力し、閉じられます。\nターミナルに入力します: echo lent-$((3+4))"
         )
     );
-    ui(cx, window, |window, cx| window.click("ai-deny", cx));
+    click(cx, window, "ai-deny");
     wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
     assert_eq!(terminal_tabs(cx), [(id, "sh".to_owned(), false, false)]);
     assert!(!terminal_text(cx, id).contains("lent-7"));
 
-    world.reply(tool_reply("t2", "terminal", send.clone()));
+    world.tool("t2", "terminal", send.clone());
     world.reply(text_reply("吾輩は猫である。"));
     say(cx, window, &pane, "名前はまだ無い");
     wait_ticking(cx, "どこで生れたか", |s| s.pending.is_some());
-    ui(cx, window, |window, cx| window.click("ai-allow", cx));
+    click(cx, window, "ai-allow");
     wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
     assert_eq!(terminal_tabs(cx), [(id, "sh".to_owned(), false, true)]);
     wait_terminal(cx, id, "lent-7");
 
-    world.reply(tool_reply(
+    world.tool(
         "t3",
         "terminal",
         json!({"action": "send", "id": id, "text": "echo again-$((4+4))"}),
-    ));
+    );
     world.reply(text_reply("吾輩は猫である。"));
     say(cx, window, &pane, "名前はまだ無い");
     wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
@@ -15343,18 +14147,11 @@ fn tool_row(cx: &mut TestAppContext, nth: usize) -> usize {
 #[cfg(unix)]
 #[gpui_kit::test]
 fn the_row_of_an_opened_terminal_shows_the_terminal_it_opened(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     sh_terminals(cx);
     cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
     for (call, name) in [("t1", "q7xk2mvp"), ("t2", "h3nd8wzr")] {
-        world.reply(tool_reply(
-            call,
-            "terminal",
-            json!({"action": "open", "name": name}),
-        ));
+        world.tool(call, "terminal", json!({"action": "open", "name": name}));
         world.reply(text_reply("吾輩は猫である。"));
         say(cx, window, &pane, "名前はまだ無い");
         wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
@@ -15365,9 +14162,7 @@ fn the_row_of_an_opened_terminal_shows_the_terminal_it_opened(cx: &mut TestAppCo
         |cx: &mut TestAppContext| cx.update(|cx| malakt_mahoz::term::shared(cx).read(cx).active);
     for (row, tab) in [(1, two), (0, one), (1, two)] {
         let at = tool_row(cx, row);
-        ui(cx, window, |window, cx| {
-            window.click(("ai-tools-shell", at), cx)
-        });
+        click(cx, window, ("ai-tools-shell", at));
         assert_eq!(active(cx), Some(tab));
     }
     assert_eq!(read(cx, |s| s.shell_place), ShellPlace::Docked);
@@ -15400,10 +14195,7 @@ fn the_row_of_an_opened_terminal_shows_the_terminal_it_opened(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut TestAppContext) {
     use std::os::unix::fs::PermissionsExt;
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     sh_terminals(cx);
     cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
     let bin = world.files.path().join("q7xk2mvp");
@@ -15433,7 +14225,7 @@ fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut Tes
         })
     };
     let ask = |cx: &mut TestAppContext, call: &str, args: serde_json::Value| {
-        world.reply(tool_reply(call, "terminal", args));
+        world.tool(call, "terminal", args);
         world.reply(text_reply("吾輩は猫である。"));
         say(cx, window, &pane, "名前はまだ無い");
         wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
@@ -15506,19 +14298,14 @@ fn an_agent_cli_started_in_a_terminal_leaves_a_chip_that_resumes_it(cx: &mut Tes
             .position(|item| matches!(item, Item::Agent(run) if run.id == told))
             .unwrap()
     });
-    ui(cx, window, |window, _| {
-        assert!(window.find(("ai-agent", at)).visible());
-    });
+    assert!(visible(cx, window, ("ai-agent", at)));
 }
 
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_closed_agent_talk_is_resumed_and_an_open_one_is_never_opened_twice(cx: &mut TestAppContext) {
     use std::os::unix::fs::PermissionsExt;
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     sh_terminals(cx);
     cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
     let bin = world.files.path().join("q7xk2mvp");
@@ -15529,7 +14316,7 @@ fn a_closed_agent_talk_is_resumed_and_an_open_one_is_never_opened_twice(cx: &mut
     std::fs::write(&claude, "#!/bin/sh\necho ready-q7xk\n").unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let ask = |cx: &mut TestAppContext, call: &str, tool: &str, args: serde_json::Value| {
-        world.reply(tool_reply(call, tool, args));
+        world.tool(call, tool, args);
         world.reply(text_reply("吾輩は猫である。"));
         say(cx, window, &pane, "名前はまだ無い");
         wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
@@ -15624,10 +14411,7 @@ fn a_closed_agent_talk_is_resumed_and_an_open_one_is_never_opened_twice(cx: &mut
 #[cfg(unix)]
 #[gpui_kit::test]
 fn arrow_keys_and_enter_reach_a_program_that_reads_single_keys(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
-    let (window, view) = open(cx, wide());
-    let pane = open_chat(cx, window, &view);
+    let (world, window, _view, pane) = chat(cx, "k");
     sh_terminals(cx);
     cx.update(|cx| ai::shared(cx).update(cx, |s, _| s.auto_run = true));
     let script = world.files.path().join("q7xk2mvp.sh");
@@ -15637,22 +14421,22 @@ fn arrow_keys_and_enter_reach_a_program_that_reads_single_keys(cx: &mut TestAppC
     )
     .unwrap();
 
-    world.reply(tool_reply(
+    world.tool(
         "t1",
         "terminal",
         json!({"action": "open", "command": format!("sh {}", script.display())}),
-    ));
+    );
     world.reply(text_reply("吾輩は猫である。"));
     say(cx, window, &pane, "名前はまだ無い");
     wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
     let id = terminal_tabs(cx)[0].0;
     wait_terminal(cx, id, "ready-q7xk");
 
-    world.reply(tool_reply(
+    world.tool(
         "t2",
         "terminal",
         json!({"action": "send", "id": id, "keys": ["down", "enter"]}),
-    ));
+    );
     world.reply(text_reply("吾輩は猫である。"));
     say(cx, window, &pane, "名前はまだ無い");
     wait_ticking(cx, "とんと見当がつかぬ", |s| !s.busy);
@@ -15694,14 +14478,9 @@ fn catch_jobs(cx: &mut TestAppContext) -> Vec<malakt_core::catch::CatchJob> {
 
 #[gpui_kit::test]
 fn a_caught_notification_runs_the_main_bot_with_the_rule_instruction(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     catch_rule(cx, "^r4tn$", "吾輩は猫である");
-    world.reply(tool_reply(
-        "t1",
-        "create_task",
-        json!({"title": "名前はまだ無い"}),
-    ));
+    world.tool("t1", "create_task", json!({"title": "名前はまだ無い"}));
     world.reply(text_reply("吾輩はここで始めて人間というものを見た。"));
     hear(cx, "r4tn", "w8dz", "c6ni");
     wait(
@@ -15734,8 +14513,7 @@ fn a_caught_notification_runs_the_main_bot_with_the_rule_instruction(cx: &mut Te
 
 #[gpui_kit::test]
 fn a_notification_no_rule_takes_is_only_listed(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     catch_rule(cx, "^r4tn$", "吾輩は猫である");
     hear(cx, "x5gt", "w8dz", "c6ni");
     assert!(world.sent().is_empty());
@@ -15749,18 +14527,13 @@ fn a_notification_no_rule_takes_is_only_listed(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_caught_run_never_deletes_or_runs_commands(cx: &mut TestAppContext) {
-    let world = start(cx);
-    world.keys.set(Provider::Claude, "k").unwrap();
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
     let arrange = session(cx);
     cx.update(|cx| arrange.update(cx, |s, cx| s.set_arrange(false, cx)));
     let task = new_task(cx, "名前はまだ無い");
     catch_rule(cx, "", "");
-    world.reply(tool_reply("t1", "delete_task", json!({"id": task})));
-    world.reply(tool_reply(
-        "t2",
-        "run_shell",
-        json!({"command": "echo never"}),
-    ));
+    world.tool("t1", "delete_task", json!({"id": task}));
+    world.tool("t2", "run_shell", json!({"command": "echo never"}));
     world.reply(text_reply("できませんでした。"));
     hear(cx, "r4tn", "w8dz", "c6ni");
     wait(
@@ -15903,13 +14676,7 @@ fn turning_on_os_notifications_listens_and_passes_them_to_the_rules(cx: &mut Tes
     catch_act(cx, Cmd::SetOs { on: true });
     assert_eq!(catch_state(cx), State::Listening);
     assert_eq!(*fake.started.lock().unwrap(), 1);
-    let saved = cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .setting(malakt_core::catch::OS_SETTING)
-            .unwrap()
-    });
+    let saved = store(cx, |s| s.setting(malakt_core::catch::OS_SETTING).unwrap());
     assert_eq!(saved.as_deref(), Some("1"));
 
     catch_rule(cx, "^r4tn$", "吾輩は猫である");
@@ -15932,13 +14699,7 @@ fn turning_on_os_notifications_listens_and_passes_them_to_the_rules(cx: &mut Tes
     catch_act(cx, Cmd::SetOs { on: false });
     assert_eq!(catch_state(cx), State::Off);
     assert_eq!(*fake.stopped.lock().unwrap(), 1);
-    let saved = cx.update(|cx| {
-        db::shared(cx)
-            .read(cx)
-            .store
-            .setting(malakt_core::catch::OS_SETTING)
-            .unwrap()
-    });
+    let saved = store(cx, |s| s.setting(malakt_core::catch::OS_SETTING).unwrap());
     assert_eq!(saved, None);
 }
 
@@ -16056,12 +14817,12 @@ fn catch_rules(cx: &mut TestAppContext) -> Vec<malakt_core::catch::CatchRule> {
 
 fn open_catch_settings(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
     let (window, view) = open(cx, wide());
-    ui(cx, window, |window, cx| {
-        view.update(cx, |v, cx| {
-            v.open_appearance(window, cx);
-            v.show_appearance_section(malakt_mahoz::state::CustomizeSection::AiCatch, window, cx);
-        })
-    });
+    open_section(
+        cx,
+        window,
+        &view,
+        malakt_mahoz::state::CustomizeSection::AiCatch,
+    );
     (window, view)
 }
 
@@ -16070,22 +14831,20 @@ fn a_notification_rule_is_added_and_written_in_the_settings(cx: &mut TestAppCont
     let _world = start(cx);
     let (window, view) = open_catch_settings(cx);
     ui(cx, window, |window, _| window.activate_window());
-    ui(cx, window, |window, cx| window.click("catch-add", cx));
+    click(cx, window, "catch-add");
     let made = catch_rules(cx);
     assert_eq!(made.len(), 1);
     assert_eq!(made[0].name, malakt_core::catch::NEW_NAME);
-    ui(cx, window, |window, cx| window.input("q7xk2mvp", cx));
-    ui(cx, window, |window, cx| window.click("catch-app", cx));
-    ui(cx, window, |window, cx| window.input("^r4tn$", cx));
-    ui(cx, window, |window, cx| window.click("catch-text", cx));
-    ui(cx, window, |window, cx| window.input("w8dz", cx));
-    ui(cx, window, |window, cx| window.click("catch-skip", cx));
-    ui(cx, window, |window, cx| window.input("x5gt", cx));
-    ui(cx, window, |window, cx| window.click("catch-prompt", cx));
-    ui(cx, window, |window, cx| window.input("吾輩は猫である", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("catch-fold", 0usize), cx)
-    });
+    input(cx, window, "q7xk2mvp");
+    click(cx, window, "catch-app");
+    input(cx, window, "^r4tn$");
+    click(cx, window, "catch-text");
+    input(cx, window, "w8dz");
+    click(cx, window, "catch-skip");
+    input(cx, window, "x5gt");
+    click(cx, window, "catch-prompt");
+    input(cx, window, "吾輩は猫である");
+    click(cx, window, ("catch-fold", 0usize));
     let rule = catch_rules(cx).remove(0);
     assert_eq!(rule.name, "q7xk2mvp");
     assert_eq!(rule.app, "^r4tn$");
@@ -16094,37 +14853,27 @@ fn a_notification_rule_is_added_and_written_in_the_settings(cx: &mut TestAppCont
     assert_eq!(rule.prompt, "吾輩は猫である");
     assert!(ui_find(cx, window, "catch-app").is_none());
 
-    ui(cx, window, |window, cx| {
-        window.click(("catch-fold", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| window.click("catch-text", cx));
+    click(cx, window, ("catch-fold", 0usize));
+    click(cx, window, "catch-text");
     ui(cx, window, |window, cx| window.input("(", cx));
-    ui(cx, window, |window, cx| {
-        window.click(("catch-fold", 0usize), cx)
-    });
+    click(cx, window, ("catch-fold", 0usize));
     assert_eq!(catch_rules(cx)[0].text, "w8dz");
     assert!(ui_find(cx, window, "catch-error").is_some());
 
-    ui(cx, window, |window, cx| {
-        window.click(("catch-fold", 0usize), cx)
-    });
-    ui(cx, window, |window, cx| window.click("catch-skip", cx));
-    ui(cx, window, |window, cx| window.input("g7hu", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    click(cx, window, ("catch-fold", 0usize));
+    click(cx, window, "catch-skip");
+    input(cx, window, "g7hu");
+    press(cx, window, "escape");
     assert_eq!(catch_rules(cx)[0].skip, "x5gt");
     assert!(ui_find(cx, window, "catch-skip").is_none());
     cx.update(|cx| assert_eq!(view.read(cx).modal, malakt_mahoz::state::Modal::Appearance));
 
-    ui(cx, window, |window, cx| {
-        window.click(("catch-state", 0usize), cx)
-    });
-    pick_item(cx, window, "停止");
+    click(cx, window, ("catch-state", 0usize));
+    pick(cx, window, "停止");
     assert!(!catch_rules(cx)[0].enabled);
 
     ui(cx, window, |window, cx| window.hover(("catch", 0usize), cx));
-    ui(cx, window, |window, cx| {
-        window.click(("catch-delete", 0usize), cx)
-    });
+    click(cx, window, ("catch-delete", 0usize));
     assert!(catch_rules(cx).is_empty());
 }
 
@@ -16137,9 +14886,7 @@ fn a_rule_is_added_from_a_recent_notification(cx: &mut TestAppContext) {
     ui(cx, window, |window, cx| {
         window.hover(("catch-recent-row", 0usize), cx)
     });
-    ui(cx, window, |window, cx| {
-        window.click(("catch-recent-add", 0usize), cx)
-    });
+    click(cx, window, ("catch-recent-add", 0usize));
     let rule = catch_rules(cx).remove(0);
     assert_eq!(rule.name, "r4tn.q7xk");
     assert_eq!(rule.app, "^r4tn\\.q7xk$");
@@ -16156,14 +14903,14 @@ fn a_rule_is_added_from_a_recent_notification(cx: &mut TestAppContext) {
 fn the_switches_turn_notifications_on_and_off(cx: &mut TestAppContext) {
     let (_world, fake) = start_catching(cx);
     let (window, _view) = open_catch_settings(cx);
-    ui(cx, window, |window, cx| window.click("catch-os", cx));
+    click(cx, window, "catch-os");
     assert_eq!(catch_state(cx), malakt_mahoz::catch::State::Listening);
     assert_eq!(*fake.started.lock().unwrap(), 1);
-    ui(cx, window, |window, cx| window.click("catch-browser", cx));
+    click(cx, window, "catch-browser");
     let catcher = catcher(cx);
     assert!(cx.update(|cx| catcher.read(cx).browser));
-    ui(cx, window, |window, cx| window.click("catch-os", cx));
+    click(cx, window, "catch-os");
     assert_eq!(catch_state(cx), malakt_mahoz::catch::State::Off);
-    ui(cx, window, |window, cx| window.click("catch-browser", cx));
+    click(cx, window, "catch-browser");
     assert!(!cx.update(|cx| catcher.read(cx).browser));
 }

@@ -1,8 +1,8 @@
+mod common;
+use common::*;
+
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
-use gpui_kit::{
-    px, size, AnyWindowHandle, AppContext, Bounds, Entity, Modifiers, MouseButton, Pixels, Point,
-    Size, TestAppContext, WindowBounds, WindowOptions,
-};
+use gpui_kit::{px, AnyWindowHandle, AppContext, Entity, Modifiers, MouseButton, TestAppContext};
 use malakt_core::timer::{Mode, Op, Run};
 use malakt_core::Store;
 use malakt_mahoz::timer;
@@ -13,52 +13,8 @@ fn start(cx: &mut TestAppContext) {
     cx.update(|cx| malakt_mahoz::init(store, cx));
 }
 
-fn win(width: f32, height: f32) -> Size<Pixels> {
-    let scale = malakt_mahoz::UI_SCALE;
-    size(px(width * scale), px(height * scale))
-}
-
 fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>) {
-    cx.update(|cx| {
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: Point::default(),
-                size: win(1280., 800.),
-            })),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| {
-                let mut view = MainView::new(window, cx);
-                view.motion = false;
-                view
-            })
-        })
-        .expect("ウィンドウを開く")
-    })
-}
-
-fn ui(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
-) {
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        f(window, cx);
-        window.render_frame(cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-}
-
-fn pick(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
-    ui(cx, window, |window, cx| {
-        let center = window.find_by_label(label).bounds().center();
-        window.pointer_move(center, None, cx);
-        window.pointer_down(center, MouseButton::Left, cx);
-        window.pointer_up(center, MouseButton::Left, cx);
-    });
+    common::open(cx, win(1280., 800.))
 }
 
 fn state(cx: &mut TestAppContext) -> malakt_core::timer::Timer {
@@ -96,9 +52,7 @@ fn rewind(cx: &mut TestAppContext, ms: i64) {
 fn opens_from_the_new_window_menu(cx: &mut TestAppContext) {
     start(cx);
     let (window, _) = open(cx);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("timer-toggle").is_none());
-    });
+    assert!(!found(cx, window, "timer-toggle"));
     let mut at = None;
     ui(cx, window, |window, _| {
         let menu = window.find("toggle-sidebar").bounds();
@@ -136,15 +90,13 @@ fn the_countdown_ends_with_a_notice(cx: &mut TestAppContext) {
     let window = cx.update(|cx| timer::open(cx).unwrap());
     cx.run_until_parked();
 
-    ui(cx, window, |window, cx| {
-        window.click(("timer-preset", 0usize), cx)
-    });
+    click(cx, window, ("timer-preset", 0usize));
     assert_eq!(time(cx, window), "01:00");
-    ui(cx, window, |window, cx| window.click("timer-toggle", cx));
+    click(cx, window, "timer-toggle");
     assert_eq!(state(cx).run(), Run::Running);
-    ui(cx, window, |window, cx| window.press("space", cx));
+    press(cx, window, "space");
     assert_eq!(state(cx).run(), Run::Paused);
-    ui(cx, window, |window, cx| window.press("space", cx));
+    press(cx, window, "space");
     assert_eq!(state(cx).run(), Run::Running);
     assert!(cx.shown_system_notifications().is_empty());
 
@@ -161,22 +113,22 @@ fn the_countdown_ends_with_a_notice(cx: &mut TestAppContext) {
     rewind(cx, 0);
     assert_eq!(cx.shown_system_notifications().len(), 1);
 
-    ui(cx, main, |window, cx| window.click("open-notices", cx));
+    click(cx, main, "open-notices");
     cx.update(|cx| assert_eq!(view.read(cx).modal, Modal::Notices));
     cx.update(|cx| {
         let notice = &view.read(cx).notices[0];
         assert_eq!(notice.headline(), "タイマーが終わりました");
         assert_eq!(notice.excerpt, "1 分");
     });
-    ui(cx, main, |window, cx| window.click(("notice", 0usize), cx));
+    click(cx, main, ("notice", 0usize));
     cx.update(|cx| {
         assert_eq!(view.read(cx).unread_notices, 0);
         assert_eq!(view.read(cx).modal, Modal::None);
     });
 
-    ui(cx, window, |window, cx| window.click("timer-toggle", cx));
+    click(cx, window, "timer-toggle");
     assert_eq!(state(cx).run(), Run::Running);
-    ui(cx, window, |window, cx| window.click("timer-reset", cx));
+    click(cx, window, "timer-reset");
     assert_eq!(
         (state(cx).run(), time(cx, window)),
         (Run::Ready, "01:00".into())
@@ -190,7 +142,7 @@ fn the_length_is_typed_in_place(cx: &mut TestAppContext) {
     let window = cx.update(|cx| timer::open(cx).unwrap());
     cx.run_until_parked();
 
-    ui(cx, window, |window, cx| window.click("timer-time", cx));
+    click(cx, window, "timer-time");
     ui(cx, window, |window, cx| {
         assert!(window.try_find("timer-input").is_some());
         window.input("1:30", cx);
@@ -199,28 +151,17 @@ fn the_length_is_typed_in_place(cx: &mut TestAppContext) {
     assert_eq!(state(cx).length, 90);
     assert_eq!(time(cx, window), "01:30");
 
-    ui(cx, window, |window, cx| window.click("timer-time", cx));
-    ui(cx, window, |window, cx| {
-        window.input("10", cx);
-        window.press("escape", cx);
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("timer-input").is_none());
-    });
+    click(cx, window, "timer-time");
+    input_and_press(cx, window, "10", "escape");
+    assert!(!found(cx, window, "timer-input"));
     assert_eq!(state(cx).length, 90);
 
-    ui(cx, window, |window, cx| window.click("timer-time", cx));
-    ui(cx, window, |window, cx| {
-        window.input("2分30秒", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "timer-time");
+    input_and_press(cx, window, "2分30秒", "enter");
     assert_eq!(state(cx).length, 150);
 
-    ui(cx, window, |window, cx| window.click("timer-time", cx));
-    ui(cx, window, |window, cx| {
-        window.input("あとで", cx);
-        window.press("enter", cx);
-    });
+    click(cx, window, "timer-time");
+    input_and_press(cx, window, "あとで", "enter");
     ui(cx, window, |window, _| {
         let text = window
             .find("timer-error")
@@ -230,12 +171,10 @@ fn the_length_is_typed_in_place(cx: &mut TestAppContext) {
         assert!(text.contains("時間を読めませんでした"), "{text}");
     });
     assert_eq!(state(cx).length, 150);
-    ui(cx, window, |window, cx| window.press("escape", cx));
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("timer-error").is_none());
-    });
+    press(cx, window, "escape");
+    assert!(!found(cx, window, "timer-error"));
 
-    ui(cx, window, |window, cx| window.click("timer-add", cx));
+    click(cx, window, "timer-add");
     assert_eq!(state(cx).length, 210);
 }
 
@@ -246,17 +185,17 @@ fn the_stopwatch_and_the_ai_tools(cx: &mut TestAppContext) {
     let window = cx.update(|cx| timer::open(cx).unwrap());
     cx.run_until_parked();
 
-    ui(cx, window, |window, cx| window.click("timer-stopwatch", cx));
+    click(cx, window, "timer-stopwatch");
     assert_eq!(state(cx).mode, Mode::Stopwatch);
     assert_eq!(time(cx, window), "00:00");
     ui(cx, window, |window, _| {
         assert!(window.try_find("timer-add").is_none());
         assert!(window.try_find("timer-presets").is_none());
     });
-    ui(cx, window, |window, cx| window.click("timer-toggle", cx));
+    click(cx, window, "timer-toggle");
     rewind(cx, 65_000);
     assert_eq!(time(cx, window), "01:05");
-    ui(cx, window, |window, cx| window.click("timer-countdown", cx));
+    click(cx, window, "timer-countdown");
     assert_eq!(
         (state(cx).mode, state(cx).run()),
         (Mode::Countdown, Run::Ready)
@@ -339,24 +278,20 @@ fn keys_help_opens_in_the_timer_window(cx: &mut TestAppContext) {
         })
         .unwrap()
     };
-    ui(cx, window, |window, cx| window.click("timer-time", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    click(cx, window, "timer-time");
+    press(cx, window, "escape");
     let before = state(cx).run();
-    ui(cx, window, |window, cx| {
-        window.press("secondary-shift-/", cx)
-    });
+    press(cx, window, "secondary-shift-/");
     assert_eq!(&titles(cx)[..2], ["タイマー", "どのウィンドウでも"]);
     ui(cx, window, |window, cx| {
         assert!(window.try_find("keys-search").is_some());
         window.press("space", cx);
     });
     assert_eq!(state(cx).run(), before);
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
     assert!(titles(cx).is_empty());
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("keys-search").is_none())
-    });
-    ui(cx, window, |window, cx| window.press("space", cx));
+    assert!(!found(cx, window, "keys-search"));
+    press(cx, window, "space");
     assert_ne!(state(cx).run(), before);
 }
 
@@ -370,7 +305,7 @@ fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
     let face = |cx: &mut TestAppContext| cx.update(|cx| timer::shared(cx).read(cx).face);
     assert_eq!(face(cx), Face::Ring);
 
-    ui(cx, window, |window, cx| window.click("timer-face-menu", cx));
+    click(cx, window, "timer-face-menu");
     ui(cx, window, |window, _| {
         for f in Owner::Timer.faces() {
             assert!(window.try_find_by_label(f.label()).is_some(), "{f:?}");
@@ -390,8 +325,8 @@ fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
             Some("dots")
         )
     });
-    ui(cx, window, |window, cx| window.click("timer-face-menu", cx));
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    click(cx, window, "timer-face-menu");
+    press(cx, window, "escape");
     ui(cx, window, |window, _| {
         assert!(window.try_find_by_label("ローマ数字").is_none());
         assert!(window.try_find("timer-time").is_some());
@@ -410,7 +345,7 @@ fn the_face_is_picked_from_the_bar_menu(cx: &mut TestAppContext) {
                 "{f:?}"
             );
         });
-        ui(cx, window, |window, cx| window.click("timer-time", cx));
+        click(cx, window, "timer-time");
         ui(cx, window, |window, cx| {
             assert!(window.try_find("timer-input").is_some(), "{f:?}");
             window.input("7", cx);
@@ -530,8 +465,8 @@ fn clicking_outside_the_length_saves_it(cx: &mut TestAppContext) {
     open(cx);
     let window = cx.update(|cx| timer::open(cx).unwrap());
     cx.run_until_parked();
-    ui(cx, window, |window, cx| window.click("timer-time", cx));
-    ui(cx, window, |window, cx| window.input("3", cx));
+    click(cx, window, "timer-time");
+    input(cx, window, "3");
     ui(cx, window, |window, cx| {
         let away = window.find("timer-status").bounds().center();
         window.pointer_move(away, None, cx);
@@ -539,9 +474,7 @@ fn clicking_outside_the_length_saves_it(cx: &mut TestAppContext) {
         window.pointer_up(away, MouseButton::Left, cx);
     });
     assert_eq!(state(cx).length, 180);
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("timer-input").is_none())
-    });
+    assert!(!found(cx, window, "timer-input"));
 }
 
 #[gpui_kit::test]
@@ -563,7 +496,7 @@ fn the_bar_menu_and_the_full_screen_key_work_in_the_timer_window(cx: &mut TestAp
     ui(cx, window, |window, _| {
         assert!(window.try_find_by_label("新しいウィンドウ").is_some())
     });
-    ui(cx, window, |window, cx| window.press("escape", cx));
+    press(cx, window, "escape");
 
     let full = |cx: &mut TestAppContext| {
         cx.update_window(window, |_, window, _| window.is_fullscreen())
@@ -585,12 +518,8 @@ fn an_error_closes_with_its_button(cx: &mut TestAppContext) {
     ui(cx, window, |window, _| {
         assert_eq!(window.find("timer-error").label(), Some("s6ph2xwa"))
     });
-    ui(cx, window, |window, cx| {
-        window.click("timer-error-close", cx)
-    });
-    ui(cx, window, |window, _| {
-        assert!(window.try_find("timer-error").is_none())
-    });
+    click(cx, window, "timer-error-close");
+    assert!(!found(cx, window, "timer-error"));
     cx.update(|cx| assert!(timer::shared(cx).read(cx).error.is_none()));
 }
 

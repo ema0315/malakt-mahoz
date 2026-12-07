@@ -4696,10 +4696,7 @@ mod tests {
         let mine = run(&mut store, "create_task", json!({"title": "買い物"}));
         assert_eq!(mine["created_by"], "自分");
         store.set_actor(malakt_core::Actor::sync("dav.ij8nrifm.example"));
-        let draft = malakt_core::TaskDraft {
-            title: "である吾輩は猫".into(),
-            ..Default::default()
-        };
+        let draft = malakt_core::TaskDraft::titled("である吾輩は猫");
         let synced = store.create_task(None, &draft).unwrap();
         store.set_actor(malakt_core::Actor::Me);
         let got = run(&mut store, "get_task", json!({"id": synced.id}));

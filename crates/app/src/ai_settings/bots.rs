@@ -9,7 +9,7 @@ use gpui_kit::*;
 use malakt_core::bots::{AiBot, Backdrop, BotPatch, BubbleLook, Effect, Scene, Shade, Speaker};
 use malakt_core::Store;
 
-use super::{col, px, row, AiSettings};
+use super::{col, delete_button, fold_mark, px, row, AiSettings};
 use crate::bot_look;
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
@@ -400,21 +400,7 @@ impl AiSettings {
             .gap_2()
             .py_1()
             .cursor_pointer()
-            .child(
-                div()
-                    .id(("ai-bot-fold", ix))
-                    .flex_none()
-                    .child(
-                        app_icon(if open {
-                            "chevron-down"
-                        } else {
-                            "chevron-right"
-                        })
-                        .small()
-                        .text_color(theme.muted_foreground),
-                    )
-                    .test_support(),
-            )
+            .child(fold_mark(("ai-bot-fold", ix), open, theme.muted_foreground))
             .child(bot_look::avatar(
                 ("ai-bot-icon", ix),
                 bot,
@@ -437,18 +423,10 @@ impl AiSettings {
             .test_support();
         let delete = (!single).then(|| {
             feel::gloss(
-                button(("ai-bot-delete", ix))
-                    .icon(app_icon("trash"))
-                    .tooltip("削除")
-                    .ghost()
-                    .xsmall()
-                    .when(!open, |b| {
-                        b.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
-                    })
-                    .on_click(cx.listener({
-                        let id = id.clone();
-                        move |this, _, _, cx| this.delete_bot(&id, cx)
-                    })),
+                delete_button(("ai-bot-delete", ix), open, group.clone()).on_click(cx.listener({
+                    let id = id.clone();
+                    move |this, _, _, cx| this.delete_bot(&id, cx)
+                })),
             )
         });
         let star = feel::gloss(

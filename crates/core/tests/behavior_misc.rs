@@ -7,10 +7,7 @@ use malakt_core::view::{self, ListQuery, Timing};
 use malakt_core::{archive, Status, Store, Task, TaskDraft};
 
 fn draft(title: &str) -> TaskDraft {
-    TaskDraft {
-        title: title.into(),
-        ..Default::default()
-    }
+    TaskDraft::titled(title)
 }
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;

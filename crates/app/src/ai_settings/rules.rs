@@ -1,7 +1,7 @@
 use crate::press::button;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::ButtonVariants;
-use gpui_kit::component::input::{Input, Textarea};
+use gpui_kit::component::input::Textarea;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
@@ -9,7 +9,9 @@ use gpui_kit::*;
 use malakt_core::rules::{AiRule, Apply, RulePatch};
 use malakt_core::{Store, Workspace};
 
-use super::{col, px, row, AiSettings, CONTROL_WIDTH};
+use super::{
+    col, delete_button, fold_mark, name_input, name_label, px, row, AiSettings, CONTROL_WIDTH,
+};
 use crate::feel::{self, Lit};
 use crate::render::app_icon;
 
@@ -333,30 +335,9 @@ impl AiSettings {
         let id = rule.id.clone();
         let group = SharedString::from(format!("ai-rule-{ix}"));
         let name = if open {
-            div()
-                .flex_1()
-                .min_w_0()
-                .ml(px(-8.))
-                .mr_1()
-                .child(
-                    Input::new(&self.rule_name)
-                        .id("ai-rule-name")
-                        .aria_label("ルールの名前")
-                        .text_sm()
-                        .bg(theme.background)
-                        .border_color(theme.ring)
-                        .px_2(),
-                )
-                .into_any_element()
+            name_input(&self.rule_name, "ai-rule-name", "ルールの名前", &theme)
         } else {
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_sm()
-                .when(!rule.enabled, |d| d.text_color(theme.muted_foreground))
-                .child(rule.name.clone())
-                .into_any_element()
+            name_label(rule.name.clone(), rule.enabled, theme.muted_foreground)
         };
         let head = row()
             .id(("ai-rule", ix))
@@ -365,21 +346,11 @@ impl AiSettings {
             .gap_2()
             .py_1()
             .cursor_pointer()
-            .child(
-                div()
-                    .id(("ai-rule-fold", ix))
-                    .flex_none()
-                    .child(
-                        app_icon(if open {
-                            "chevron-down"
-                        } else {
-                            "chevron-right"
-                        })
-                        .small()
-                        .text_color(theme.muted_foreground),
-                    )
-                    .test_support(),
-            )
+            .child(fold_mark(
+                ("ai-rule-fold", ix),
+                open,
+                theme.muted_foreground,
+            ))
             .child(name)
             .on_click(cx.listener({
                 let id = id.clone();
@@ -439,15 +410,8 @@ impl AiSettings {
                     menu
                 }
             });
-        let delete = button(("ai-rule-delete", ix))
-            .icon(app_icon("trash"))
-            .tooltip("削除")
-            .ghost()
-            .xsmall()
-            .when(!open, |b| {
-                b.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
-            })
-            .on_click(cx.listener({
+        let delete =
+            delete_button(("ai-rule-delete", ix), open, group.clone()).on_click(cx.listener({
                 let id = id.clone();
                 move |this, _, _, cx| this.delete_rule(&id, cx)
             }));

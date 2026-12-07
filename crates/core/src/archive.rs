@@ -582,13 +582,7 @@ mod tests {
         let ws = s.create_workspace(None, "場所").unwrap();
         s.create_person("担当", false).unwrap();
         let t = s
-            .create_task(
-                Some(&ws.id),
-                &TaskDraft {
-                    title: "タスク".into(),
-                    ..Default::default()
-                },
-            )
+            .create_task(Some(&ws.id), &TaskDraft::titled("タスク"))
             .unwrap();
         s.create_ai_rule(Some(&ws.id), "ぷう", "本文").unwrap();
         s.set_repeat(

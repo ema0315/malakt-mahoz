@@ -559,10 +559,7 @@ mod tests {
     use crate::{Roles, Scope, Status, Store, TaskDraft, TaskFilter};
 
     fn draft(title: &str) -> TaskDraft {
-        TaskDraft {
-            title: title.into(),
-            ..Default::default()
-        }
+        TaskDraft::titled(title)
     }
 
     fn plain(tasks: &[std::sync::Arc<crate::Task>]) -> Vec<crate::Task> {

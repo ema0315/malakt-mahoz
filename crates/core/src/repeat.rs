@@ -967,10 +967,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(r.next_at, "2026-11-27 18:00");
-        let (mut store, task) = store_with(TaskDraft {
-            title: "人間".into(),
-            ..Default::default()
-        });
+        let (mut store, task) = store_with(TaskDraft::titled("人間"));
         let r = store
             .set_repeat(
                 &task.id,
@@ -1343,13 +1340,7 @@ mod tests {
             ids.push(t.id);
         }
         let extra = store
-            .create_task(
-                None,
-                &TaskDraft {
-                    title: "かもあと".into(),
-                    ..Default::default()
-                },
-            )
+            .create_task(None, &TaskDraft::titled("かもあと"))
             .unwrap();
         assert!(store
             .set_repeat(&extra.id, Some(&Rule::weekly("2026-11-30")), now)
@@ -1414,13 +1405,7 @@ mod own_round_tests {
 
     fn task(store: &mut Store) -> Task {
         store
-            .create_task(
-                None,
-                &TaskDraft {
-                    title: "週次のまとめ".into(),
-                    ..Default::default()
-                },
-            )
+            .create_task(None, &TaskDraft::titled("週次のまとめ"))
             .unwrap()
     }
 

@@ -36,10 +36,7 @@ fn sync(s: &mut Store, account: &Account, server: &mut Memory) -> (Outcome, Appl
 }
 
 fn draft(title: &str) -> TaskDraft {
-    TaskDraft {
-        title: title.into(),
-        ..Default::default()
-    }
+    TaskDraft::titled(title)
 }
 
 fn find(s: &Store, w: &Workspace, title: &str) -> Task {

@@ -268,13 +268,7 @@ mod tests {
     fn pages_read_task_data_and_change_nothing() {
         let mut store = Store::open_in_memory().unwrap();
         let task = store
-            .create_task(
-                None,
-                &malakt_core::TaskDraft {
-                    title: "ここで始め".into(),
-                    ..Default::default()
-                },
-            )
+            .create_task(None, &malakt_core::TaskDraft::titled("ここで始め"))
             .unwrap();
         let reply = |store: &mut Store, asked: serde_json::Value, unlocked: bool| {
             let script = answer(&asked.to_string(), store, unlocked).unwrap();

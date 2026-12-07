@@ -699,10 +699,7 @@ mod tests {
         let (bot, task) = {
             let mut store = Store::open(&path).unwrap();
             let bot = store.create_ai_bot("w4ksd8qe", "").unwrap();
-            let draft = TaskDraft {
-                title: "x2mnc7bt".into(),
-                ..Default::default()
-            };
+            let draft = TaskDraft::titled("x2mnc7bt");
             (bot, store.create_task(None, &draft).unwrap().id)
         };
         let connect = |bot: Option<&str>| {
@@ -786,10 +783,7 @@ mod tests {
             let mut store = Store::open(&path).unwrap();
             store.ensure_self().unwrap();
             let w = store.create_workspace(None, "族であったそ").unwrap();
-            let draft = TaskDraft {
-                title: "食うという話で".into(),
-                ..Default::default()
-            };
+            let draft = TaskDraft::titled("食うという話で");
             store.create_task(Some(&w.id), &draft).unwrap();
         }
         let mut s = server(&path);
@@ -857,10 +851,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("data.sqlite3");
         let mut app = Store::open(&path).unwrap();
-        let draft = TaskDraft {
-            title: "名前は".into(),
-            ..Default::default()
-        };
+        let draft = TaskDraft::titled("名前は");
         app.create_task(None, &draft).unwrap();
         lock::enable(&mut app).unwrap();
 
@@ -983,10 +974,7 @@ mod tests {
         let mut app = Store::open(&path).unwrap();
         app.ensure_self().unwrap();
         let w = app.create_workspace(None, "族であったそ").unwrap();
-        let draft = TaskDraft {
-            title: "食うという話で".into(),
-            ..Default::default()
-        };
+        let draft = TaskDraft::titled("食うという話で");
         let task = app.create_task(Some(&w.id), &draft).unwrap();
         let page = app
             .create_artifact(
@@ -1082,13 +1070,7 @@ mod tests {
         app.set_setting(SETTING_DEFAULT, Some("off")).unwrap();
         app.set_setting(SETTING_DIRS, Some(&folders)).unwrap();
         let task = app
-            .create_task(
-                None,
-                &TaskDraft {
-                    title: "ここで始め".into(),
-                    ..Default::default()
-                },
-            )
+            .create_task(None, &TaskDraft::titled("ここで始め"))
             .unwrap();
         app.set_setting(
             &crate::plugin_views::values_key("task-markdown"),
