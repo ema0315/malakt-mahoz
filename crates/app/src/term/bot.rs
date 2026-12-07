@@ -39,7 +39,7 @@ impl Terms {
             });
         };
         let label = match name.map(str::trim).filter(|name| !name.is_empty()) {
-            Some(name) => format!("{name}（{}）", bot.name),
+            Some(name) => bot_label(name, bot),
             None => bot.name.clone(),
         };
         if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
@@ -67,6 +67,10 @@ impl Terms {
             .find(|tab| tab.bot.is_some())
             .map(|tab| tab.id)
     }
+}
+
+fn bot_label(name: &str, bot: &AiBot) -> String {
+    format!("{}（{}）", name.trim(), bot.name)
 }
 
 fn action(args: &Value) -> &str {
@@ -641,6 +645,34 @@ pub async fn run(
                 }
                 None => None,
             };
+            let named = text_arg(args, "name").map(|name| bot_label(name, bot));
+            let open = terms.read_with(cx, |terms, _| {
+                terms
+                    .tabs
+                    .iter()
+                    .find(|tab| {
+                        tab.exit.is_none()
+                            && tab.bot_id.as_deref() == Some(bot.id.as_str())
+                            && tab
+                                .bot
+                                .as_deref()
+                                .is_some_and(|label| Some(label) == named.as_deref())
+                    })
+                    .map(|tab| tab.id)
+            });
+            if let Some(id) = open {
+                let terminal = find(id, cx)?;
+                if let Some(command) = text_arg(args, "command") {
+                    free(command, Some(id), cx)?;
+                    terminal.input(&launched(id, command, false, cx));
+                    cx.background_executor().timer(TYPE_GAP).await;
+                    press(&terminal, "enter")?;
+                }
+                let text = report(id, &terminal, args, (WAIT, IDLE), cx).await?;
+                let mut out: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+                out["already_open"] = json!(true);
+                return Ok(out.to_string());
+            }
             let id = terms.update(cx, |terms, cx| {
                 if terms.profiles.is_none() {
                     terms.profiles = Some(malakt_term::profile::detect());

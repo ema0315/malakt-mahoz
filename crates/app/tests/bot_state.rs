@@ -6701,8 +6701,33 @@ fn drives_several_terminals_here(cx: &mut TestAppContext, spot: Spot) {
         })
     };
     assert_eq!(strip(cx), (vec![], vec![one, two]), "{spot:?}");
+
+    world.reply(tool_reply(
+        "t6",
+        "terminal",
+        json!({"action": "open", "name": "h3nd8wzr", "command": "echo three-$((3+1))"}),
+    ));
+    world.reply(tool_reply(
+        "t7",
+        "terminal",
+        json!({"action": "close", "id": one}),
+    ));
+    world.say_back("吾輩は猫である。");
+    say_here(cx, &here, "名前はまだ無い");
+    until_here(cx, &here, "とんと見当がつかぬ", |s| !s.busy);
+    wait_terminal(cx, two, "three-4");
+    assert_eq!(
+        bot_terminals(cx)
+            .iter()
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>(),
+        [two],
+        "{spot:?}"
+    );
+    assert_eq!(strip(cx), (vec![], vec![two]), "{spot:?}");
+    let one = two;
     cx.update(|cx| malakt_mahoz::term::bot::pick(Some(two), cx));
-    assert_eq!(strip(cx), (vec![two], vec![one]), "{spot:?}");
+    assert_eq!(strip(cx), (vec![one], vec![]), "{spot:?}");
 }
 #[cfg(unix)]
 every_place!(

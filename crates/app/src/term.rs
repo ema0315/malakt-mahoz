@@ -474,11 +474,8 @@ impl Terms {
         let shown_here =
             |id: u64| self.tab(id).is_some() || self.page(id).is_some_and(|page| !page.popup);
         if id.is_none_or(shown_here) {
-            if let Some(id) = id.filter(|id| self.hidden.contains(id)) {
+            if let Some(id) = id {
                 self.hidden.retain(|hidden| *hidden != id);
-                if self.page(id).is_some() {
-                    self.save_pages(cx);
-                }
             }
             self.active = id;
             self.focus_wanted = id.is_some_and(|id| self.tab(id).is_some());
@@ -513,16 +510,12 @@ impl Terms {
         self.hidden
             .iter()
             .copied()
-            .filter(|id| self.tab(*id).is_some() || self.page(*id).is_some())
+            .filter(|id| self.tab(*id).is_some())
             .collect()
     }
 
     fn runs(&self, id: u64) -> bool {
-        match (self.tab(id), self.page(id)) {
-            (Some(tab), _) => tab.exit.is_none(),
-            (None, Some(page)) => page.url != crate::browser::BLANK,
-            (None, None) => false,
-        }
+        self.tab(id).is_some_and(|tab| tab.exit.is_none())
     }
 
     fn strip(&self) -> Vec<Option<u64>> {
@@ -938,7 +931,7 @@ impl Terms {
         if self.ask_owner(cx, || mirror::Cmd::Close { id }) {
             return;
         }
-        if !self.runs(id) || self.page(id).is_some_and(|page| page.popup) {
+        if !self.runs(id) {
             self.end_here(id, cx);
             return;
         }
@@ -947,9 +940,6 @@ impl Terms {
             return;
         }
         self.hidden.push(id);
-        if self.page(id).is_some() {
-            self.save_pages(cx);
-        }
         self.left_strip(id, &order, cx);
     }
 

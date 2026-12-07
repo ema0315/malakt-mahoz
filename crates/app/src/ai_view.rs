@@ -7423,15 +7423,32 @@ impl AiPane {
             .map(|p| (p.id.clone().into(), p.name.clone().into()))
             .collect();
         let chosen: Option<SharedString> = terms.default_profile().map(|p| p.id.clone().into());
-        let background: Vec<(u64, &'static str, SharedString)> = terms
+        let mut background: Vec<BackgroundGroup> = Vec::new();
+        let hidden_bots = if terms
             .background()
             .into_iter()
-            .filter_map(|id| match (terms.tab(id), terms.page(id)) {
-                (Some(tab), _) => Some((id, "terminal", tab.label())),
-                (None, Some(page)) => Some((id, "globe", page.label())),
-                (None, None) => None,
-            })
-            .collect();
+            .any(|id| terms.tab(id).is_some_and(|item| item.bot_id.is_some()))
+        {
+            self.db.read(cx).store.ai_bots().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        for id in terms.background() {
+            let Some(item) = terms.tab(id) else {
+                continue;
+            };
+            let owner: Option<SharedString> = item.bot_id.as_ref().map(|bot| {
+                hidden_bots
+                    .iter()
+                    .find(|look| look.id == bot.as_ref())
+                    .map_or_else(|| "bot".into(), |look| look.name.clone().into())
+            });
+            match background.iter_mut().find(|(have, _)| *have == owner) {
+                Some((_, rows)) => rows.push((id, item.label())),
+                None => background.push((owner, vec![(id, item.label())])),
+            }
+        }
+        background.sort_by_key(|(owner, _)| owner.is_some());
         let new_tip: SharedString = match terms.default_profile() {
             Some(profile) => format!("新しいターミナル（{}）", profile.name).into(),
             None => "新しいターミナル".into(),
@@ -7535,17 +7552,25 @@ impl AiPane {
                     icon_button("term-background", "layers", "バックグラウンド").pop_menu_at(
                         Anchor::TopRight,
                         move |mut menu, _, _| {
-                            for (id, icon, label) in &background {
-                                let id = *id;
-                                menu = menu.item(
-                                    PopupMenuItem::new(label.clone())
-                                        .icon(app_icon(icon))
-                                        .on_click(move |_, _, cx| {
-                                            term::shared(cx).update(cx, |terms, cx| {
-                                                terms.activate(Some(id), cx)
-                                            })
-                                        }),
-                                );
+                            for (at, (owner, rows)) in background.iter().enumerate() {
+                                if at > 0 {
+                                    menu = menu.separator();
+                                }
+                                if let Some(owner) = owner {
+                                    menu = menu.label(owner.clone());
+                                }
+                                for (id, label) in rows {
+                                    let id = *id;
+                                    menu = menu.item(
+                                        PopupMenuItem::new(label.clone())
+                                            .icon(app_icon("terminal"))
+                                            .on_click(move |_, _, cx| {
+                                                term::shared(cx).update(cx, |terms, cx| {
+                                                    terms.activate(Some(id), cx)
+                                                })
+                                            }),
+                                    );
+                                }
                             }
                             menu
                         },
@@ -7600,6 +7625,8 @@ impl AiPane {
             })
     }
 }
+
+type BackgroundGroup = (Option<SharedString>, Vec<(u64, SharedString)>);
 
 impl AiPane {
     fn render_strip_grip(&self) -> AnyElement {
