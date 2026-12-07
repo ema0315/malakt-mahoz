@@ -3427,6 +3427,26 @@ fn streams_without_drawing_the_other_panes_here(cx: &mut TestAppContext, spot: S
         others.is_empty(),
         "{spot:?}: どこで生れたかとんと見当がつかぬ: {others:?}"
     );
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(cx, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        for _ in 0..6 {
+            text.push_str("猫である。\n\n");
+            let now = text.clone();
+            cx.update(|cx| {
+                talk.update(cx, |s, cx| {
+                    s.streaming = Some(now);
+                    cx.emit(ai::TextChanged);
+                })
+            });
+            frame_at(cx, window);
+        }
+        round_corners_show_what_is_around(cx, window, &format!("{spot:?} {choice:?}"));
+    }
 }
 
 every_place!(
