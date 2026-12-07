@@ -103,9 +103,24 @@ const TOOL_GROUP: f32 = 78.;
 const BAR: f32 = 30.;
 const GRIP: f32 = 8.;
 
+fn draw_pane_bar(
+    view: &mut MainView,
+    key: u64,
+    _: &mut Window,
+    cx: &mut Context<MainView>,
+) -> AnyElement {
+    view.pane_bar(key as PaneId, cx)
+}
+
 impl MainView {
     pub fn focused_child(&self) -> Option<Entity<MainView>> {
         self.children.get(&self.layout.focus()).cloned()
+    }
+
+    pub(crate) fn watch_children(&mut self, cx: &mut Context<Self>) {
+        for child in self.children.values().cloned().collect::<Vec<_>>() {
+            self.parts.watch(&child, cx);
+        }
     }
 
     pub(crate) fn forget_pane_drops(&self, cx: &App) {
@@ -1609,6 +1624,536 @@ impl MainView {
         }
     }
 
+    fn pane_bar(&mut self, id: PaneId, cx: &mut Context<Self>) -> AnyElement {
+        let Some(rect) = self
+            .layout
+            .visible()
+            .into_iter()
+            .find(|(pane, _)| *pane == id)
+            .map(|(_, rect)| rect)
+        else {
+            return div().into_any_element();
+        };
+        let theme = cx.theme().clone();
+        let area = self.pane_area;
+        let focus = self.layout.focus();
+        let zoomed = self.layout.zoomed();
+        let floating = crate::theme::floating(cx);
+        let bar_height = px(BAR) * crate::UI_SCALE;
+        let room = f32::from(area.size.width) * rect.w / crate::UI_SCALE - TAB_ROW_EDGE;
+        let count = self.layout.tabs(id).len().max(1) as f32;
+        let narrow = room < count * TAB_READABLE;
+        let wanted = if narrow {
+            TAB_READABLE + (count - 1.) * TAB_BRIEF
+        } else {
+            count * TAB_READABLE
+        };
+        let tools = if room - 2. * TOOL_GROUP >= wanted {
+            2
+        } else if room - TOOL_GROUP >= wanted {
+            1
+        } else {
+            0
+        };
+        let bot = self.pane_bot(id, cx);
+        let bots = self.bots.clone();
+        let main = self.main_bot.clone();
+        let view = cx.entity().downgrade();
+        let on = id == focus;
+        let title = {
+            let view = cx.entity().downgrade();
+            let shown = match self.children.get(&id) {
+                Some(child) => child.read(cx).nav.clone(),
+                None => self.nav.clone(),
+            };
+            let on_term = self.pane_is_term(id, cx);
+            let on_tasks = bot.is_none() && !on_term;
+            let term_here = !self.own_is_chat(id);
+            let mut places = Vec::new();
+            if !self.own_is_chat(id) {
+                places = vec![
+                    (Nav::Home, SharedString::from("ホーム"), Some("house")),
+                    (Nav::All, "すべてのタスク".into(), Some("list-todo")),
+                    (Nav::Unfiled, "未所属".into(), Some("inbox")),
+                ];
+                places.extend(self.workspace_places());
+            }
+            let bots = self.bots.clone();
+            let main = self.main_bot.clone();
+            let on_bot = bot.as_ref().map(|b| b.id.clone());
+            button(("pane-title", id as usize))
+                .ghost()
+                .xsmall()
+                .icon(app_icon("chevron-down"))
+                .tooltip("中身")
+                .pop_menu(move |mut menu, _, _| {
+                    for (n, (nav, label, icon)) in places.iter().cloned().enumerate() {
+                        if n == 3 {
+                            menu = menu.separator();
+                        }
+                        let view = view.clone();
+                        let item = PopupMenuItem::new(label)
+                            .checked(on_tasks && nav == shown)
+                            .on_click(move |_, _, cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    this.focus_pane(id, cx);
+                                    this.go(nav.clone(), cx);
+                                });
+                            });
+                        menu = menu.item(match icon {
+                            Some(icon) => item.icon(app_icon(icon)),
+                            None => item,
+                        });
+                    }
+                    if !places.is_empty() && !bots.is_empty() {
+                        menu = menu.separator();
+                    }
+                    for (ix, bot) in bots.iter().enumerate() {
+                        let (view, look, pick) = (view.clone(), bot.clone(), bot.id.clone());
+                        let is_main = main.as_ref() == Some(&bot.id);
+                        menu = menu.item(
+                            PopupMenuItem::element(move |_, cx| {
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(crate::bot_look::face(
+                                        ("pane-title-bot-face", ix),
+                                        &look,
+                                        px(20.),
+                                        false,
+                                        cx,
+                                    ))
+                                    .child(look.name.clone())
+                                    .when(is_main, |d| d.child(crate::bot_look::main_star()))
+                            })
+                            .checked(on_bot.as_deref() == Some(bot.id.as_str()))
+                            .on_click(move |_, window, cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    this.focus_pane(id, cx);
+                                    this.put_bot_in_pane(id, &pick, window, cx);
+                                });
+                            }),
+                        );
+                    }
+                    if term_here {
+                        let view = view.clone();
+                        menu = menu.separator().item(
+                            PopupMenuItem::new("ターミナル")
+                                .icon(app_icon("terminal"))
+                                .checked(on_term)
+                                .on_click(move |_, window, cx| {
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.focus_pane(id, cx);
+                                        this.put_term_in_pane(id, window, cx);
+                                    });
+                                }),
+                        );
+                    }
+                    menu
+                })
+        };
+        let button = |name: &'static str, icon: &'static str, label: &'static str| {
+            button((name, id as usize))
+                .icon(app_icon(icon))
+                .ghost()
+                .xsmall()
+                .tooltip(label)
+        };
+        let bar = div()
+            .id(("pane-bar", id as usize))
+            .flex()
+            .flex_row()
+            .items_center()
+            .size_full()
+            .px_2()
+            .gap_1()
+            .text_xs()
+            .border_b_1()
+            .border_color(theme.border.opacity(if floating { 0.6 } else { 1. }))
+            .when(on, |d| d.bg(theme.primary.opacity(0.15)))
+            .when(!on, |d| {
+                d.when(!floating, |d| d.bg(theme.muted.opacity(0.5)))
+                    .text_color(theme.muted_foreground)
+            })
+            .when(floating, |d| d.rounded_t(px(15.)))
+            .child({
+                let mut row = div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_row()
+                    .items_end()
+                    .gap_1();
+                let tabs = self.layout.tabs(id);
+                let tabs = if tabs.is_empty() { vec![id] } else { tabs };
+                let closable = self.layout.panes().len() > 1;
+                let single = tabs.len() == 1;
+                let mut title = Some(title);
+                let mut last_shown = None;
+                for tab in tabs {
+                    let shown = tab == id;
+                    if last_shown == Some(false) && !shown {
+                        row = row.child(
+                            div()
+                                .flex_none()
+                                .self_center()
+                                .w(px(1.))
+                                .h(px(14.))
+                                .bg(theme.border),
+                        );
+                    }
+                    last_shown = Some(shown);
+                    let menu = (shown && !narrow).then(|| title.take()).flatten();
+                    let brief = narrow && !shown;
+                    let name = div()
+                        .min_w_0()
+                        .truncate()
+                        .px_1()
+                        .child(self.pane_title(tab, cx));
+                    row = row.child(
+                        div()
+                            .id(("pane-tab", tab as usize))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .max_w(px(220.))
+                            .when(brief, |d| {
+                                let tip = self.pane_title(tab, cx);
+                                d.flex_none().tooltip(move |window, cx| {
+                                    gpui_kit::component::tooltip::Tooltip::new(tip.clone())
+                                        .build(window, cx)
+                                })
+                            })
+                            .when(!brief, |d| {
+                                d.flex_shrink(if shown { 0. } else { 1. }).min_w(px(64.))
+                            })
+                            .when(single, |d| d.h_full().pl_1().pr_1().gap_1())
+                            .when(!single, |d| {
+                                d.h(bar_height - px(4.))
+                                    .pl_2()
+                                    .pr_1()
+                                    .gap_1()
+                                    .rounded_t(px(7.))
+                                    .border_t_1()
+                                    .border_l_1()
+                                    .border_r_1()
+                            })
+                            .when(shown && single, |d| d.text_color(theme.foreground))
+                            .when(shown && !single, |d| {
+                                d.border_color(theme.border).tab_look(true, cx)
+                            })
+                            .when(!shown, |d| {
+                                d.border_color(gpui_kit::transparent_black())
+                                    .cursor_pointer()
+                                    .tab_look(false, cx)
+                            })
+                            .child(self.pane_icon(tab, shown && !single, cx))
+                            .when(!brief, |d| {
+                                d.child(div().flex_1().min_w_0().flex().flex_row().child(name))
+                            })
+                            .children(menu)
+                            .when(closable && !brief, |d| {
+                                d.child(
+                                    crate::press::button(("pane-tab-close", tab as usize))
+                                        .icon(app_icon("x"))
+                                        .ghost()
+                                        .xsmall()
+                                        .tooltip("タブを閉じる")
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.close_pane(tab, window, cx)
+                                        })),
+                                )
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| this.focus_pane(tab, cx)))
+                            .when(closable, |d| {
+                                d.on_mouse_up(
+                                    MouseButton::Middle,
+                                    cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.close_pane(tab, window, cx)
+                                    }),
+                                )
+                            })
+                            .on_drag(
+                                TabDrag {
+                                    pane: tab,
+                                    view: cx.entity_id(),
+                                    name: self.pane_title(tab, cx),
+                                },
+                                {
+                                    let view = cx.entity().downgrade();
+                                    move |drag: &TabDrag, _, _, cx| {
+                                        let _ = view.update(cx, |this, cx| {
+                                            this.tab_drag = Some(drag.pane);
+                                            cx.notify();
+                                        });
+                                        crate::far_drag::begin(cx);
+                                        let name = drag.name.clone();
+                                        cx.new(|_| TabChip(name))
+                                    }
+                                },
+                            )
+                            .drag_over::<TabDrag>(move |style, _, _, cx| {
+                                style.bg(cx.theme().primary.opacity(0.25))
+                            })
+                            .on_drop(cx.listener(move |this, drag: &TabDrag, _, cx| {
+                                let tabs = this.layout.tabs(tab);
+                                let at = |id| tabs.iter().position(|p| *p == id);
+                                let after = matches!(
+                                    (at(drag.pane), at(tab)),
+                                    (Some(from), Some(to)) if from < to
+                                );
+                                this.drop_tab(drag, tab, after, cx)
+                            }))
+                            .test_support(),
+                    );
+                }
+                row.child(
+                    div()
+                        .flex_none()
+                        .h(bar_height - px(4.))
+                        .flex()
+                        .items_center()
+                        .child(
+                            crate::press::button(("pane-tab-add", id as usize))
+                                .icon(app_icon("plus"))
+                                .ghost()
+                                .xsmall()
+                                .tooltip("タブを追加")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.focus_pane(id, cx);
+                                    this.pane_action(Action::Tab, window, cx)
+                                })),
+                        ),
+                )
+                .child(
+                    crate::render::window_grip(
+                        ("pane-bar-grip", id as usize),
+                        self.bar_pressed.clone(),
+                    )
+                    .flex_1()
+                    .min_w(px(8.))
+                    .h_full()
+                    .test_support(),
+                )
+            })
+            .when(tools >= 1, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .w(px(1.))
+                        .h(px(16.))
+                        .mx_1()
+                        .bg(theme.border),
+                )
+            })
+            .when(tools >= 2, |d| {
+                d.child(
+                    button("pane-bot", "bot", "AI bot").pop_menu(move |mut menu, _, _| {
+                        for (ix, bot) in bots.iter().enumerate() {
+                            let (view, look, pick) = (view.clone(), bot.clone(), bot.id.clone());
+                            let is_main = main.as_ref() == Some(&bot.id);
+                            menu = menu.item(
+                                PopupMenuItem::element(move |_, cx| {
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(crate::bot_look::face(
+                                            ("pane-bot-menu-face", ix),
+                                            &look,
+                                            px(20.),
+                                            false,
+                                            cx,
+                                        ))
+                                        .child(look.name.clone())
+                                        .when(is_main, |d| d.child(crate::bot_look::main_star()))
+                                })
+                                .on_click(move |_, window, cx| {
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.focus_pane(id, cx);
+                                        this.put_bot_in_pane(id, &pick, window, cx);
+                                    });
+                                }),
+                            );
+                        }
+                        menu
+                    }),
+                )
+                .child(feel::gloss(
+                    button("pane-split-right", "columns-2", "右に分割").on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.focus_pane(id, cx);
+                            this.pane_action(Action::Split(Dir::Right), window, cx)
+                        },
+                    )),
+                ))
+                .child(feel::gloss(
+                    button("pane-split-down", "rows-2", "下に分割").on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.focus_pane(id, cx);
+                            this.pane_action(Action::Split(Dir::Down), window, cx)
+                        },
+                    )),
+                ))
+            })
+            .when(tools >= 1, |d| {
+                d.child(feel::gloss(
+                    button(
+                        "pane-zoom",
+                        if zoomed { "minimize-2" } else { "maximize-2" },
+                        if zoomed {
+                            "元の大きさに戻す"
+                        } else {
+                            "拡大表示"
+                        },
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.focus_pane(id, cx);
+                        this.pane_action(Action::Zoom, window, cx)
+                    })),
+                ))
+                .child(feel::gloss(
+                    button("pane-pop-out", "picture-in-picture-2", "別ウィンドウ").on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.focus_pane(id, cx);
+                            this.pane_action(Action::PopOut, window, cx)
+                        }),
+                    ),
+                ))
+                .child(feel::gloss(
+                    button("pane-close", "x", "ペインを閉じる").on_click(
+                        cx.listener(move |this, _, window, cx| this.close_pane(id, window, cx)),
+                    ),
+                ))
+            })
+            .test_support();
+        let bar = {
+            let view = cx.entity().downgrade();
+            let hint = |action| self.pane_key_hint(action);
+            let close_key = if cfg!(target_os = "macos") {
+                "⌘X"
+            } else {
+                "Ctrl+X"
+            };
+            let mut rows: Vec<(&'static str, Option<SharedString>, bool, PaneMenu)> = vec![
+                (
+                    "右に分割",
+                    hint(Action::Split(Dir::Right)),
+                    false,
+                    PaneMenu::Do(Action::Split(Dir::Right)),
+                ),
+                (
+                    "下に分割",
+                    hint(Action::Split(Dir::Down)),
+                    false,
+                    PaneMenu::Do(Action::Split(Dir::Down)),
+                ),
+                (
+                    "複製（右に）",
+                    hint(Action::Duplicate),
+                    false,
+                    PaneMenu::Do(Action::Duplicate),
+                ),
+                (
+                    "タブを追加",
+                    hint(Action::Tab),
+                    false,
+                    PaneMenu::Do(Action::Tab),
+                ),
+                ("中身を変える…", None, false, PaneMenu::Replace),
+                (
+                    if zoomed {
+                        "拡大表示をやめる"
+                    } else {
+                        "拡大表示"
+                    },
+                    hint(Action::Zoom),
+                    false,
+                    PaneMenu::Do(Action::Zoom),
+                ),
+                (
+                    "幅を均等にする",
+                    hint(Action::Even),
+                    false,
+                    PaneMenu::Do(Action::Even),
+                ),
+            ];
+            rows.push((
+                "別のウィンドウに出す",
+                hint(Action::PopOut),
+                false,
+                PaneMenu::Do(Action::PopOut),
+            ));
+            rows.push(("閉じる", Some(close_key.into()), true, PaneMenu::Close));
+            let help = hint(Action::Help);
+            bar.right_menu(move |mut menu, window, cx| {
+                let row = |name: &'static str,
+                           key: Option<SharedString>,
+                           danger: bool,
+                           what: PaneMenu| {
+                    let view = view.clone();
+                    PopupMenuItem::element(move |_, cx| {
+                        let theme = cx.theme();
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .w_full()
+                            .gap_6()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .when(danger, |d| d.text_color(theme.danger))
+                                    .child(name),
+                            )
+                            .children(key.clone().map(|key| {
+                                div()
+                                    .flex_none()
+                                    .text_xs()
+                                    .font_family(theme.mono_font_family.clone())
+                                    .text_color(theme.muted_foreground)
+                                    .child(key)
+                            }))
+                    })
+                    .on_click(move |_, window, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.focus_pane(id, cx);
+                            match what {
+                                PaneMenu::Do(action) => this.pane_action(action, window, cx),
+                                PaneMenu::Replace => this.pick_pane_content(id, window, cx),
+                                PaneMenu::Close => this.close_pane(id, window, cx),
+                                PaneMenu::OnTop => crate::on_top::toggle(window, cx),
+                            }
+                        });
+                    })
+                };
+                for (name, key, danger, what) in rows.iter().cloned() {
+                    menu = menu.item(row(name, key, danger, what));
+                }
+                let on_top = if crate::on_top::is_on(window, cx) {
+                    "最前面に表示をやめる"
+                } else {
+                    "常に最前面に表示"
+                };
+                menu.item(row(on_top, None, false, PaneMenu::OnTop))
+                    .item(row(
+                        "キー操作の一覧",
+                        help.clone(),
+                        false,
+                        PaneMenu::Do(Action::Help),
+                    ))
+            })
+        };
+        bar.into_any_element()
+    }
+
     pub(crate) fn render_panes(
         &mut self,
         own: AnyElement,
@@ -1640,8 +2185,6 @@ impl MainView {
                 .children(self.tab_guest_overlay(area, cx))
                 .into_any_element();
         }
-        let focus = self.layout.focus();
-        let zoomed = self.layout.zoomed();
         let floating = crate::theme::floating(cx);
         let gap = crate::render::FLOAT_GAP;
         let half = gap / 2.;
@@ -1700,29 +2243,10 @@ impl MainView {
                     (area.size.height * rect.h - top - inset_bottom).max(px(0.)),
                 ),
             );
-            let room = f32::from(area.size.width) * rect.w / crate::UI_SCALE - TAB_ROW_EDGE;
-            let count = self.layout.tabs(id).len().max(1) as f32;
-            let narrow = room < count * TAB_READABLE;
-            let wanted = if narrow {
-                TAB_READABLE + (count - 1.) * TAB_BRIEF
-            } else {
-                count * TAB_READABLE
-            };
-            let tools = if room - 2. * TOOL_GROUP >= wanted {
-                2
-            } else if room - TOOL_GROUP >= wanted {
-                1
-            } else {
-                0
-            };
-            let bot = self.pane_bot(id, cx);
-            let bots = self.bots.clone();
-            let main = self.main_bot.clone();
-            let view = cx.entity().downgrade();
             let content = match self.children.get(&id) {
                 Some(child) => {
                     child.update(cx, |c, _| c.pane_bounds = Some(bounds));
-                    child.clone().into_any_element()
+                    self.parts.pane(child.clone())
                 }
                 None => own.take().unwrap_or_else(|| div().into_any_element()),
             };
@@ -1732,514 +2256,22 @@ impl MainView {
                     .into_any_element(),
                 _ => content,
             };
-            let on = id == focus;
-            let title = {
-                let view = cx.entity().downgrade();
-                let shown = match self.children.get(&id) {
-                    Some(child) => child.read(cx).nav.clone(),
-                    None => self.nav.clone(),
-                };
-                let on_term = self.pane_is_term(id, cx);
-                let on_tasks = bot.is_none() && !on_term;
-                let term_here = !self.own_is_chat(id);
-                let mut places = Vec::new();
-                if !self.own_is_chat(id) {
-                    places = vec![
-                        (Nav::Home, SharedString::from("ホーム"), Some("house")),
-                        (Nav::All, "すべてのタスク".into(), Some("list-todo")),
-                        (Nav::Unfiled, "未所属".into(), Some("inbox")),
-                    ];
-                    places.extend(self.workspace_places());
-                }
-                let bots = self.bots.clone();
-                let main = self.main_bot.clone();
-                let on_bot = bot.as_ref().map(|b| b.id.clone());
-                button(("pane-title", id as usize))
-                    .ghost()
-                    .xsmall()
-                    .icon(app_icon("chevron-down"))
-                    .tooltip("中身")
-                    .pop_menu(move |mut menu, _, _| {
-                        for (n, (nav, label, icon)) in places.iter().cloned().enumerate() {
-                            if n == 3 {
-                                menu = menu.separator();
-                            }
-                            let view = view.clone();
-                            let item = PopupMenuItem::new(label)
-                                .checked(on_tasks && nav == shown)
-                                .on_click(move |_, _, cx| {
-                                    let _ = view.update(cx, |this, cx| {
-                                        this.focus_pane(id, cx);
-                                        this.go(nav.clone(), cx);
-                                    });
-                                });
-                            menu = menu.item(match icon {
-                                Some(icon) => item.icon(app_icon(icon)),
-                                None => item,
-                            });
-                        }
-                        if !places.is_empty() && !bots.is_empty() {
-                            menu = menu.separator();
-                        }
-                        for (ix, bot) in bots.iter().enumerate() {
-                            let (view, look, pick) = (view.clone(), bot.clone(), bot.id.clone());
-                            let is_main = main.as_ref() == Some(&bot.id);
-                            menu = menu.item(
-                                PopupMenuItem::element(move |_, cx| {
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(crate::bot_look::face(
-                                            ("pane-title-bot-face", ix),
-                                            &look,
-                                            px(20.),
-                                            false,
-                                            cx,
-                                        ))
-                                        .child(look.name.clone())
-                                        .when(is_main, |d| d.child(crate::bot_look::main_star()))
-                                })
-                                .checked(on_bot.as_deref() == Some(bot.id.as_str()))
-                                .on_click(move |_, window, cx| {
-                                    let _ = view.update(cx, |this, cx| {
-                                        this.focus_pane(id, cx);
-                                        this.put_bot_in_pane(id, &pick, window, cx);
-                                    });
-                                }),
-                            );
-                        }
-                        if term_here {
-                            let view = view.clone();
-                            menu = menu.separator().item(
-                                PopupMenuItem::new("ターミナル")
-                                    .icon(app_icon("terminal"))
-                                    .checked(on_term)
-                                    .on_click(move |_, window, cx| {
-                                        let _ = view.update(cx, |this, cx| {
-                                            this.focus_pane(id, cx);
-                                            this.put_term_in_pane(id, window, cx);
-                                        });
-                                    }),
-                            );
-                        }
-                        menu
-                    })
-            };
-            let button = |name: &'static str, icon: &'static str, label: &'static str| {
-                button((name, id as usize))
-                    .icon(app_icon(icon))
-                    .ghost()
-                    .xsmall()
-                    .tooltip(label)
-            };
-            let bar = div()
-                .id(("pane-bar", id as usize))
-                .flex()
-                .flex_row()
-                .items_center()
-                .flex_none()
-                .h(bar_height)
-                .px_2()
-                .gap_1()
-                .text_xs()
-                .border_b_1()
-                .border_color(theme.border.opacity(if floating { 0.6 } else { 1. }))
-                .when(on, |d| d.bg(theme.primary.opacity(0.15)))
-                .when(!on, |d| {
-                    d.when(!floating, |d| d.bg(theme.muted.opacity(0.5)))
-                        .text_color(theme.muted_foreground)
-                })
-                .when(floating, |d| {
-                    d.absolute()
+            let bar_style = {
+                let frame = div().h(bar_height);
+                let mut frame = if floating {
+                    frame
+                        .absolute()
                         .top(half + px(1.))
                         .left(half + px(1.))
                         .right(right + px(1.))
-                        .rounded_t(px(15.))
-                })
-                .child({
-                    let mut row = div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .overflow_hidden()
-                        .flex()
-                        .flex_row()
-                        .items_end()
-                        .gap_1();
-                    let tabs = self.layout.tabs(id);
-                    let tabs = if tabs.is_empty() { vec![id] } else { tabs };
-                    let closable = self.layout.panes().len() > 1;
-                    let single = tabs.len() == 1;
-                    let mut title = Some(title);
-                    let mut last_shown = None;
-                    for tab in tabs {
-                        let shown = tab == id;
-                        if last_shown == Some(false) && !shown {
-                            row = row.child(
-                                div()
-                                    .flex_none()
-                                    .self_center()
-                                    .w(px(1.))
-                                    .h(px(14.))
-                                    .bg(theme.border),
-                            );
-                        }
-                        last_shown = Some(shown);
-                        let menu = (shown && !narrow).then(|| title.take()).flatten();
-                        let brief = narrow && !shown;
-                        let name = div()
-                            .min_w_0()
-                            .truncate()
-                            .px_1()
-                            .child(self.pane_title(tab, cx));
-                        row = row.child(
-                            div()
-                                .id(("pane-tab", tab as usize))
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .max_w(px(220.))
-                                .when(brief, |d| {
-                                    let tip = self.pane_title(tab, cx);
-                                    d.flex_none().tooltip(move |window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(tip.clone())
-                                            .build(window, cx)
-                                    })
-                                })
-                                .when(!brief, |d| {
-                                    d.flex_shrink(if shown { 0. } else { 1. }).min_w(px(64.))
-                                })
-                                .when(single, |d| d.h_full().pl_1().pr_1().gap_1())
-                                .when(!single, |d| {
-                                    d.h(bar_height - px(4.))
-                                        .pl_2()
-                                        .pr_1()
-                                        .gap_1()
-                                        .rounded_t(px(7.))
-                                        .border_t_1()
-                                        .border_l_1()
-                                        .border_r_1()
-                                })
-                                .when(shown && single, |d| d.text_color(theme.foreground))
-                                .when(shown && !single, |d| {
-                                    d.border_color(theme.border).tab_look(true, cx)
-                                })
-                                .when(!shown, |d| {
-                                    d.border_color(gpui_kit::transparent_black())
-                                        .cursor_pointer()
-                                        .tab_look(false, cx)
-                                })
-                                .child(self.pane_icon(tab, shown && !single, cx))
-                                .when(!brief, |d| {
-                                    d.child(div().flex_1().min_w_0().flex().flex_row().child(name))
-                                })
-                                .children(menu)
-                                .when(closable && !brief, |d| {
-                                    d.child(
-                                        crate::press::button(("pane-tab-close", tab as usize))
-                                            .icon(app_icon("x"))
-                                            .ghost()
-                                            .xsmall()
-                                            .tooltip("タブを閉じる")
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                cx.stop_propagation();
-                                                this.close_pane(tab, window, cx)
-                                            })),
-                                    )
-                                })
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.focus_pane(tab, cx)),
-                                )
-                                .when(closable, |d| {
-                                    d.on_mouse_up(
-                                        MouseButton::Middle,
-                                        cx.listener(move |this, _, window, cx| {
-                                            cx.stop_propagation();
-                                            this.close_pane(tab, window, cx)
-                                        }),
-                                    )
-                                })
-                                .on_drag(
-                                    TabDrag {
-                                        pane: tab,
-                                        view: cx.entity_id(),
-                                        name: self.pane_title(tab, cx),
-                                    },
-                                    {
-                                        let view = cx.entity().downgrade();
-                                        move |drag: &TabDrag, _, _, cx| {
-                                            let _ = view.update(cx, |this, cx| {
-                                                this.tab_drag = Some(drag.pane);
-                                                cx.notify();
-                                            });
-                                            crate::far_drag::begin(cx);
-                                            let name = drag.name.clone();
-                                            cx.new(|_| TabChip(name))
-                                        }
-                                    },
-                                )
-                                .drag_over::<TabDrag>(move |style, _, _, cx| {
-                                    style.bg(cx.theme().primary.opacity(0.25))
-                                })
-                                .on_drop(cx.listener(move |this, drag: &TabDrag, _, cx| {
-                                    let tabs = this.layout.tabs(tab);
-                                    let at = |id| tabs.iter().position(|p| *p == id);
-                                    let after = matches!(
-                                        (at(drag.pane), at(tab)),
-                                        (Some(from), Some(to)) if from < to
-                                    );
-                                    this.drop_tab(drag, tab, after, cx)
-                                }))
-                                .test_support(),
-                        );
-                    }
-                    row.child(
-                        div()
-                            .flex_none()
-                            .h(bar_height - px(4.))
-                            .flex()
-                            .items_center()
-                            .child(
-                                crate::press::button(("pane-tab-add", id as usize))
-                                    .icon(app_icon("plus"))
-                                    .ghost()
-                                    .xsmall()
-                                    .tooltip("タブを追加")
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.focus_pane(id, cx);
-                                        this.pane_action(Action::Tab, window, cx)
-                                    })),
-                            ),
-                    )
-                    .child(
-                        crate::render::window_grip(
-                            ("pane-bar-grip", id as usize),
-                            self.bar_pressed.clone(),
-                        )
-                        .flex_1()
-                        .min_w(px(8.))
-                        .h_full()
-                        .test_support(),
-                    )
-                })
-                .when(tools >= 1, |d| {
-                    d.child(
-                        div()
-                            .flex_none()
-                            .w(px(1.))
-                            .h(px(16.))
-                            .mx_1()
-                            .bg(theme.border),
-                    )
-                })
-                .when(tools >= 2, |d| {
-                    d.child(
-                        button("pane-bot", "bot", "AI bot").pop_menu(move |mut menu, _, _| {
-                            for (ix, bot) in bots.iter().enumerate() {
-                                let (view, look, pick) =
-                                    (view.clone(), bot.clone(), bot.id.clone());
-                                let is_main = main.as_ref() == Some(&bot.id);
-                                menu = menu.item(
-                                    PopupMenuItem::element(move |_, cx| {
-                                        div()
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(crate::bot_look::face(
-                                                ("pane-bot-menu-face", ix),
-                                                &look,
-                                                px(20.),
-                                                false,
-                                                cx,
-                                            ))
-                                            .child(look.name.clone())
-                                            .when(is_main, |d| {
-                                                d.child(crate::bot_look::main_star())
-                                            })
-                                    })
-                                    .on_click(
-                                        move |_, window, cx| {
-                                            let _ = view.update(cx, |this, cx| {
-                                                this.focus_pane(id, cx);
-                                                this.put_bot_in_pane(id, &pick, window, cx);
-                                            });
-                                        },
-                                    ),
-                                );
-                            }
-                            menu
-                        }),
-                    )
-                    .child(feel::gloss(
-                        button("pane-split-right", "columns-2", "右に分割").on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.focus_pane(id, cx);
-                                this.pane_action(Action::Split(Dir::Right), window, cx)
-                            },
-                        )),
-                    ))
-                    .child(feel::gloss(
-                        button("pane-split-down", "rows-2", "下に分割").on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.focus_pane(id, cx);
-                                this.pane_action(Action::Split(Dir::Down), window, cx)
-                            },
-                        )),
-                    ))
-                })
-                .when(tools >= 1, |d| {
-                    d.child(feel::gloss(
-                        button(
-                            "pane-zoom",
-                            if zoomed { "minimize-2" } else { "maximize-2" },
-                            if zoomed {
-                                "元の大きさに戻す"
-                            } else {
-                                "拡大表示"
-                            },
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.focus_pane(id, cx);
-                                this.pane_action(Action::Zoom, window, cx)
-                            },
-                        )),
-                    ))
-                    .child(feel::gloss(
-                        button("pane-pop-out", "picture-in-picture-2", "別ウィンドウ").on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.focus_pane(id, cx);
-                                this.pane_action(Action::PopOut, window, cx)
-                            }),
-                        ),
-                    ))
-                    .child(feel::gloss(
-                        button("pane-close", "x", "ペインを閉じる").on_click(
-                            cx.listener(move |this, _, window, cx| this.close_pane(id, window, cx)),
-                        ),
-                    ))
-                })
-                .test_support();
-            let bar = {
-                let view = cx.entity().downgrade();
-                let hint = |action| self.pane_key_hint(action);
-                let close_key = if cfg!(target_os = "macos") {
-                    "⌘X"
                 } else {
-                    "Ctrl+X"
+                    frame.flex_none().w_full()
                 };
-                let mut rows: Vec<(&'static str, Option<SharedString>, bool, PaneMenu)> = vec![
-                    (
-                        "右に分割",
-                        hint(Action::Split(Dir::Right)),
-                        false,
-                        PaneMenu::Do(Action::Split(Dir::Right)),
-                    ),
-                    (
-                        "下に分割",
-                        hint(Action::Split(Dir::Down)),
-                        false,
-                        PaneMenu::Do(Action::Split(Dir::Down)),
-                    ),
-                    (
-                        "複製（右に）",
-                        hint(Action::Duplicate),
-                        false,
-                        PaneMenu::Do(Action::Duplicate),
-                    ),
-                    (
-                        "タブを追加",
-                        hint(Action::Tab),
-                        false,
-                        PaneMenu::Do(Action::Tab),
-                    ),
-                    ("中身を変える…", None, false, PaneMenu::Replace),
-                    (
-                        if zoomed {
-                            "拡大表示をやめる"
-                        } else {
-                            "拡大表示"
-                        },
-                        hint(Action::Zoom),
-                        false,
-                        PaneMenu::Do(Action::Zoom),
-                    ),
-                    (
-                        "幅を均等にする",
-                        hint(Action::Even),
-                        false,
-                        PaneMenu::Do(Action::Even),
-                    ),
-                ];
-                rows.push((
-                    "別のウィンドウに出す",
-                    hint(Action::PopOut),
-                    false,
-                    PaneMenu::Do(Action::PopOut),
-                ));
-                rows.push(("閉じる", Some(close_key.into()), true, PaneMenu::Close));
-                let help = hint(Action::Help);
-                bar.right_menu(move |mut menu, window, cx| {
-                    let row = |name: &'static str,
-                               key: Option<SharedString>,
-                               danger: bool,
-                               what: PaneMenu| {
-                        let view = view.clone();
-                        PopupMenuItem::element(move |_, cx| {
-                            let theme = cx.theme();
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .w_full()
-                                .gap_6()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .when(danger, |d| d.text_color(theme.danger))
-                                        .child(name),
-                                )
-                                .children(key.clone().map(|key| {
-                                    div()
-                                        .flex_none()
-                                        .text_xs()
-                                        .font_family(theme.mono_font_family.clone())
-                                        .text_color(theme.muted_foreground)
-                                        .child(key)
-                                }))
-                        })
-                        .on_click(move |_, window, cx| {
-                            let _ = view.update(cx, |this, cx| {
-                                this.focus_pane(id, cx);
-                                match what {
-                                    PaneMenu::Do(action) => this.pane_action(action, window, cx),
-                                    PaneMenu::Replace => this.pick_pane_content(id, window, cx),
-                                    PaneMenu::Close => this.close_pane(id, window, cx),
-                                    PaneMenu::OnTop => crate::on_top::toggle(window, cx),
-                                }
-                            });
-                        })
-                    };
-                    for (name, key, danger, what) in rows.iter().cloned() {
-                        menu = menu.item(row(name, key, danger, what));
-                    }
-                    let on_top = if crate::on_top::is_on(window, cx) {
-                        "最前面に表示をやめる"
-                    } else {
-                        "常に最前面に表示"
-                    };
-                    menu.item(row(on_top, None, false, PaneMenu::OnTop))
-                        .item(row(
-                            "キー操作の一覧",
-                            help.clone(),
-                            false,
-                            PaneMenu::Do(Action::Help),
-                        ))
-                })
+                frame.style().clone()
             };
+            let bar = self
+                .parts
+                .place_keyed(id as u64, draw_pane_bar, bar_style, cx);
             let body = if floating {
                 div()
                     .size_full()

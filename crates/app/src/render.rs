@@ -12667,9 +12667,7 @@ impl Render for MainView {
         if let Some(pane) = self.bot_pane.clone() {
             self.parts.watch(&pane, cx);
         }
-        for child in self.children.values().cloned().collect::<Vec<_>>() {
-            self.parts.watch(&child, cx);
-        }
+        self.watch_children(cx);
         let chat_width = self.ai_session.read(cx).chat_width;
         let ai = ai.map(|ai| self.parts.view(ai, crate::part::full()));
         let (ai_beside, ai_over) = match ai_width {

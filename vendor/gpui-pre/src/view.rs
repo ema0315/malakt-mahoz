@@ -271,6 +271,10 @@ pub struct ViewElement<V: View> {
     fit: Option<u64>,
     /// Set by [`ViewElement::redraw_on_reads`].
     reads: bool,
+    /// Set by [`ViewElement::keep_when_outer_redraws`].
+    keep_inside: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    drawn_name: &'static str,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
     #[cfg(debug_assertions)]
@@ -287,7 +291,10 @@ impl<V: View> ViewElement<V> {
     /// Wraps a view whose draw time profiling attributes to `view_type_name`,
     /// such as an entity's type rather than [`Entity`]'s.
     #[track_caller]
-    #[cfg_attr(not(feature = "profiler"), expect(unused_variables))]
+    #[cfg_attr(
+        not(any(feature = "profiler", test, feature = "test-support")),
+        expect(unused_variables)
+    )]
     pub(crate) fn with_type_name(view: V, view_type_name: &'static str) -> Self {
         let entity_id = view.entity_id();
         ViewElement {
@@ -295,6 +302,9 @@ impl<V: View> ViewElement<V> {
             cached_style: None,
             fit: None,
             reads: false,
+            keep_inside: false,
+            #[cfg(any(test, feature = "test-support"))]
+            drawn_name: view_type_name,
             #[cfg(feature = "profiler")]
             view_type_name,
             view: Some(view),
@@ -334,6 +344,17 @@ impl<V: View> ViewElement<V> {
     /// and a notification of the view itself render it again.
     pub fn redraw_on_reads(mut self) -> Self {
         self.reads = true;
+        self
+    }
+
+    /// Keep the last frame of a cached view when a cached view around it renders again, as
+    /// long as it was not notified and its bounds, content mask, text style, opacity and halo
+    /// are the same. Without this, a cached view renders again whenever a cached view around
+    /// it does. [`Window::refresh`] still renders it again. Whoever places the view must make
+    /// it render again (by notifying it, or by placing it under another opacity) when what it
+    /// shows changes without a notification.
+    pub fn keep_when_outer_redraws(mut self) -> Self {
+        self.keep_inside = true;
         self
     }
 }
@@ -429,13 +450,19 @@ impl<V: View> Element for ViewElement<V> {
             #[cfg(feature = "profiler")]
             let start = window.window_profiler.begin_view();
             let view = &mut self.view;
+            #[cfg(any(test, feature = "test-support"))]
+            let name = self.drawn_name;
             let layout = request_layout_view(
                 entity_id,
                 self.cached_style.as_ref(),
                 self.fit,
                 window,
                 cx,
-                &mut |window, cx| render_view(view.take().unwrap(), window, cx),
+                &mut |window, cx| {
+                    #[cfg(any(test, feature = "test-support"))]
+                    window.next_frame.drawn_views.push((entity_id, name));
+                    render_view(view.take().unwrap(), window, cx)
+                },
             );
             #[cfg(feature = "profiler")]
             window.window_profiler.end_view(
@@ -468,12 +495,17 @@ impl<V: View> Element for ViewElement<V> {
             let prepainted = prepaint_view(
                 entity_id,
                 self.cached_style.is_some().then_some(self.fit).flatten(),
+                self.keep_inside,
                 global_id,
                 bounds,
                 element,
                 window,
                 cx,
-                &mut |window, cx| render_view(self.view.take().unwrap(), window, cx),
+                &mut |window, cx| {
+                    #[cfg(any(test, feature = "test-support"))]
+                    window.next_frame.drawn_views.push((entity_id, self.drawn_name));
+                    render_view(self.view.take().unwrap(), window, cx)
+                },
             );
             #[cfg(feature = "profiler")]
             window.window_profiler.end_view(
@@ -615,9 +647,11 @@ fn fit_keeps(entity_id: EntityId, window: &Window) -> bool {
     !window.dirty_views.contains(&entity_id) && !window.refreshed
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prepaint_view(
     entity_id: EntityId,
     fit: Option<u64>,
+    keep_inside: bool,
     global_id: Option<&GlobalElementId>,
     bounds: Bounds<Pixels>,
     element: &mut Option<AnyElement>,
@@ -629,6 +663,10 @@ fn prepaint_view(
     window.with_rendered_view(entity_id, |window| {
         if let Some(epoch) = fit {
             window.next_fit_sizes.insert(entity_id, (bounds.size, epoch));
+        }
+        let kept_inside = keep_inside && window.kept_inside.contains(&entity_id);
+        if keep_inside {
+            window.next_kept_inside.insert(entity_id);
         }
         if let (Some(mut element), Some(_)) = (element.take_if(|_| fit.is_some()), fit) {
             // Rendered during layout: keep the frame for the next ones
@@ -693,7 +731,9 @@ fn prepaint_view(
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && element_state.cache_key.halo == halo
                     && !window.dirty_views.contains(&entity_id)
-                    && (!window.refreshing || (fit.is_some() && fit_keeps(entity_id, window)))
+                    && (!window.refreshing
+                        || (fit.is_some() && fit_keeps(entity_id, window))
+                        || (kept_inside && !window.refreshed))
                 {
                     element_state.layout_kept.reuse(window);
                     let prepaint_start = window.prepaint_index();

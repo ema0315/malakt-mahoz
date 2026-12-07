@@ -1,0 +1,122 @@
+diff --git a/src/view.rs b/src/view.rs
+index ced0761..8d8e032 100644
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -271,6 +271,8 @@ pub struct ViewElement<V: View> {
+     fit: Option<u64>,
+     /// Set by [`ViewElement::redraw_on_reads`].
+     reads: bool,
++    #[cfg(any(test, feature = "test-support"))]
++    drawn_name: &'static str,
+     #[cfg(feature = "profiler")]
+     view_type_name: &'static str,
+     #[cfg(debug_assertions)]
+@@ -287,7 +289,10 @@ impl<V: View> ViewElement<V> {
+     /// Wraps a view whose draw time profiling attributes to `view_type_name`,
+     /// such as an entity's type rather than [`Entity`]'s.
+     #[track_caller]
+-    #[cfg_attr(not(feature = "profiler"), expect(unused_variables))]
++    #[cfg_attr(
++        not(any(feature = "profiler", test, feature = "test-support")),
++        expect(unused_variables)
++    )]
+     pub(crate) fn with_type_name(view: V, view_type_name: &'static str) -> Self {
+         let entity_id = view.entity_id();
+         ViewElement {
+@@ -295,6 +300,8 @@ impl<V: View> ViewElement<V> {
+             cached_style: None,
+             fit: None,
+             reads: false,
++            #[cfg(any(test, feature = "test-support"))]
++            drawn_name: view_type_name,
+             #[cfg(feature = "profiler")]
+             view_type_name,
+             view: Some(view),
+@@ -429,13 +436,19 @@ impl<V: View> Element for ViewElement<V> {
+             #[cfg(feature = "profiler")]
+             let start = window.window_profiler.begin_view();
+             let view = &mut self.view;
++            #[cfg(any(test, feature = "test-support"))]
++            let name = self.drawn_name;
+             let layout = request_layout_view(
+                 entity_id,
+                 self.cached_style.as_ref(),
+                 self.fit,
+                 window,
+                 cx,
+-                &mut |window, cx| render_view(view.take().unwrap(), window, cx),
++                &mut |window, cx| {
++                    #[cfg(any(test, feature = "test-support"))]
++                    window.next_frame.drawn_views.push((entity_id, name));
++                    render_view(view.take().unwrap(), window, cx)
++                },
+             );
+             #[cfg(feature = "profiler")]
+             window.window_profiler.end_view(
+@@ -473,7 +486,11 @@ impl<V: View> Element for ViewElement<V> {
+                 element,
+                 window,
+                 cx,
+-                &mut |window, cx| render_view(self.view.take().unwrap(), window, cx),
++                &mut |window, cx| {
++                    #[cfg(any(test, feature = "test-support"))]
++                    window.next_frame.drawn_views.push((entity_id, self.drawn_name));
++                    render_view(self.view.take().unwrap(), window, cx)
++                },
+             );
+             #[cfg(feature = "profiler")]
+             window.window_profiler.end_view(
+diff --git a/src/window.rs b/src/window.rs
+index 949d1dd..fd004c2 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1076,6 +1076,8 @@ pub(crate) struct Frame {
+     text_shimmers: Vec<TextShimmer>,
+     #[cfg(any(test, feature = "test-support"))]
+     text_halos: Vec<(Bounds<Pixels>, Hsla)>,
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) drawn_views: Vec<(EntityId, &'static str)>,
+     #[cfg(any(feature = "inspector", debug_assertions))]
+     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
+     #[cfg(any(feature = "inspector", debug_assertions))]
+@@ -1143,6 +1145,8 @@ impl Frame {
+             text_shimmers: Vec::new(),
+             #[cfg(any(test, feature = "test-support"))]
+             text_halos: Vec::new(),
++            #[cfg(any(test, feature = "test-support"))]
++            drawn_views: Vec::new(),
+ 
+             #[cfg(any(feature = "inspector", debug_assertions))]
+             next_inspector_instance_ids: FxHashMap::default(),
+@@ -1175,6 +1179,7 @@ impl Frame {
+             self.debug_bounds_records.clear();
+             self.text_shimmers.clear();
+             self.text_halos.clear();
++            self.drawn_views.clear();
+         }
+ 
+         #[cfg(any(feature = "inspector", debug_assertions))]
+@@ -3365,6 +3370,23 @@ impl Window {
+         self.rendered_frame.text_shimmers.clone()
+     }
+ 
++    /// Returns the views drawn again in the most recently rendered frame, with the names of
++    /// their types. A cached view that kept its last frame is not in the list.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn drawn_views(&self) -> Vec<(EntityId, &'static str)> {
++        self.rendered_frame.drawn_views.clone()
++    }
++
++    /// Returns `view` and the views around it, from `view` out to the window's root, in the
++    /// most recently rendered frame.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn view_path(&self, view: EntityId) -> Vec<EntityId> {
++        self.rendered_frame
++            .dispatch_tree
++            .view_path_reversed(view)
++            .collect()
++    }
++
+     /// Paints the text inside `f` with a band of light passing over it. The
+     /// band moves without the text being drawn again.
+     pub fn with_text_shimmer<R>(

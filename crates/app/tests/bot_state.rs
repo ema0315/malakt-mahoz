@@ -3337,6 +3337,103 @@ every_place!(
     streams_without_redrawing_the_rest_here
 );
 
+fn panes_here(cx: &mut TestAppContext, here: &Here) -> Option<Entity<MainView>> {
+    here.pane?;
+    cx.update_window(
+        here.window,
+        |_, window, cx| match malakt_mahoz::window_pane(window, cx) {
+            Some(host) => host.read(cx).panes(),
+            None => window
+                .root::<gpui_kit::base::Root>()
+                .flatten()
+                .and_then(|root| root.read(cx).view().clone().downcast::<MainView>().ok()),
+        },
+    )
+    .unwrap()
+}
+
+fn streams_without_drawing_the_other_panes_here(cx: &mut TestAppContext, spot: Spot) {
+    use malakt_core::panes::Dir;
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let cx = &mut here.cx(cx);
+    let window = here.window;
+    if let Some(panes) = panes_here(cx, &here) {
+        for (dir, bot) in [
+            (Dir::Down, world.a.id.clone()),
+            (Dir::Right, world.b.id.clone()),
+        ] {
+            cx.update_window(window, |_, window, cx| {
+                panes.update(cx, |p, cx| {
+                    let id = p.split_pane(dir, window, cx);
+                    p.pane_pick = None;
+                    p.put_bot_in_pane(id, &bot, window, cx);
+                })
+            })
+            .unwrap();
+            ui(cx, window, |_, _| {});
+        }
+        let shown = cx.update(|cx| panes.read(cx).layout.panes().len());
+        assert_eq!(shown, 4, "{spot:?}: 吾輩は猫である");
+    }
+    for text in ["はい", "は何という考"] {
+        world.say_back(text);
+        say_here(cx, &here, text);
+        wait_here(cx, &here, "生れたかと");
+    }
+    bring_forward(cx, window);
+    for _ in 0..30 {
+        frame_at(cx, window);
+    }
+    let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+    let chat = here.chat.entity_id();
+    let mut text = String::new();
+    let mut streamed = 0;
+    let mut others = Vec::new();
+    for i in 0..30 {
+        text.push_str(&format!("猫であ{i}た事。\n\n"));
+        let now = text.clone();
+        cx.update(|cx| {
+            talk.update(cx, |s, cx| {
+                s.streaming = Some(now);
+                cx.emit(ai::TextChanged);
+            })
+        });
+        frame_at(cx, window);
+        if i < 6 {
+            continue;
+        }
+        cx.update_window(window, |_, window, _| {
+            let around = window.view_path(chat);
+            for (view, name) in window.drawn_views() {
+                if name.ends_with("ai_view::Streaming") && window.view_path(view).contains(&chat) {
+                    streamed += 1;
+                }
+                let pane_or_part = ["state::MainView", "ai_view::AiPane", "part::"]
+                    .iter()
+                    .any(|kind| name.contains(kind));
+                if pane_or_part
+                    && !around.contains(&view)
+                    && !window.view_path(view).contains(&chat)
+                {
+                    others.push(name);
+                }
+            }
+        })
+        .unwrap();
+    }
+    assert_eq!(streamed, 24, "{spot:?}: 名前はまだ無い");
+    assert!(
+        others.is_empty(),
+        "{spot:?}: どこで生れたかとんと見当がつかぬ: {others:?}"
+    );
+}
+
+every_place!(
+    every_place_streams_without_drawing_the_other_panes,
+    streams_without_drawing_the_other_panes_here
+);
+
 fn lights_the_working_words_without_redrawing_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.first.id.clone());

@@ -623,3 +623,132 @@ fn a_list_counts_undrawn_items_by_their_heights(cx: &mut gpui_kit::TestAppContex
     cx.run_until_parked();
     assert_eq!(state.item_heights()[19], Some(px(300.)));
 }
+
+struct Kept;
+struct Plain;
+struct Ticker;
+
+impl gpui_kit::Render for Kept {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::Styled;
+        gpui_kit::div().size_full()
+    }
+}
+
+impl gpui_kit::Render for Plain {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::Styled;
+        gpui_kit::div().size_full()
+    }
+}
+
+impl gpui_kit::Render for Ticker {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::Styled;
+        gpui_kit::div().size_full()
+    }
+}
+
+struct Middle {
+    kept: gpui_kit::Entity<Kept>,
+    plain: gpui_kit::Entity<Plain>,
+    ticker: gpui_kit::Entity<Ticker>,
+}
+
+fn filled() -> gpui_kit::StyleRefinement {
+    use gpui_kit::Styled;
+    let mut fill = gpui_kit::div().w(gpui_kit::px(40.)).h(gpui_kit::px(40.));
+    fill.style().clone()
+}
+
+impl gpui_kit::Render for Middle {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::ParentElement;
+        gpui_kit::div()
+            .child(self.kept.clone().cached(filled()).keep_when_outer_redraws())
+            .child(self.plain.clone().cached(filled()))
+            .child(self.ticker.clone().cached(filled()))
+    }
+}
+
+struct Top {
+    middle: gpui_kit::Entity<Middle>,
+}
+
+impl gpui_kit::Render for Top {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{ParentElement, Styled};
+        gpui_kit::div()
+            .size_full()
+            .child(self.middle.clone().cached(filled()))
+    }
+}
+
+#[gpui_kit::test]
+fn a_kept_view_keeps_its_frame_when_the_view_around_it_draws_again(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::{AppContext, VisualTestContext};
+    let (window, top) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |_, cx| {
+            let middle = cx.new(|cx| Middle {
+                kept: cx.new(|_| Kept),
+                plain: cx.new(|_| Plain),
+                ticker: cx.new(|_| Ticker),
+            });
+            cx.new(|_| Top { middle })
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    let (middle, kept, ticker) = cx.update(|cx| {
+        let middle = top.read(cx).middle.clone();
+        let (kept, ticker) = {
+            let m = middle.read(cx);
+            (m.kept.clone(), m.ticker.clone())
+        };
+        (middle, kept, ticker)
+    });
+    let mut drawn = Vec::new();
+    for _ in 0..3 {
+        cx.update(|cx| ticker.update(cx, |_, cx| cx.notify()));
+        cx.simulate_window_frame(window);
+        let mut v = VisualTestContext::from_window(window, cx);
+        drawn.push(v.update(|window, _| {
+            let mut names: Vec<&str> = window
+                .drawn_views()
+                .into_iter()
+                .map(|(_, name)| name.rsplit("::").next().unwrap_or(name))
+                .collect();
+            names.sort();
+            names
+        }));
+    }
+    assert_eq!(drawn[2], ["Middle", "Plain", "Root", "Ticker", "Top"]);
+    let mut v = VisualTestContext::from_window(window, cx);
+    let path = v.update(|window, _| window.view_path(kept.entity_id()));
+    assert_eq!(
+        path[..3],
+        [kept.entity_id(), middle.entity_id(), top.entity_id()]
+    );
+}
