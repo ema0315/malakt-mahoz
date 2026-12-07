@@ -106,6 +106,8 @@ pub enum Event {
     Title(String),
     Moved,
     NewTab(String),
+    FollowLink(String),
+    LinkTab(Option<String>),
     Opened {
         url: String,
         popup: bool,
@@ -178,6 +180,12 @@ impl NewWindows {
             WindowHint::Pressed => self.pressed = Some((page, now)),
             WindowHint::Menu(url) => self.menu = url.map(|url| (page, url, now)),
         }
+    }
+
+    pub fn menu_link(&mut self, page: u64) -> Option<String> {
+        self.menu
+            .take_if(|(from, _, _)| *from == page)
+            .map(|(_, url, _)| url)
     }
 
     pub fn page_pressed(&mut self, page: u64) {
@@ -1819,6 +1827,20 @@ impl Terms {
                 }
                 return;
             }
+            Event::FollowLink(url) => {
+                if is_web(&url) {
+                    self.navigate(id, &url, cx);
+                }
+                return;
+            }
+            Event::LinkTab(url) => {
+                let url = url.or_else(|| self.new_windows.menu_link(id));
+                if let Some(url) = url.filter(|url| is_web(url)) {
+                    let task = self.page(id).and_then(|p| p.task.clone());
+                    self.open_new_tab_for(&url, task.as_deref(), cx);
+                }
+                return;
+            }
             Event::Closed => {
                 if self.page(id).is_some() {
                     self.close(id, cx);
@@ -2010,6 +2032,8 @@ impl Terms {
             }
             Event::Moved => {}
             Event::NewTab(_)
+            | Event::FollowLink(_)
+            | Event::LinkTab(_)
             | Event::Opened { .. }
             | Event::Closed
             | Event::Popup(_)
