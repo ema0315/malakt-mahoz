@@ -1,5 +1,7 @@
 use crate::model::{Id, Person, MAX_MENTIONS};
 
+pub const PREFIX: &str = "malakt-mahoz://mention/";
+
 pub fn handle(name: &str) -> String {
     name.chars().filter(|c| !c.is_whitespace()).collect()
 }
@@ -21,6 +23,23 @@ pub fn find(body: &str, people: &[Person]) -> Vec<Id> {
         }
     }
     found
+}
+
+pub fn spans(body: &str, names: &[&str]) -> Vec<(std::ops::Range<usize>, usize)> {
+    let mut handles: Vec<(String, usize)> = names
+        .iter()
+        .enumerate()
+        .map(|(ix, name)| (handle(name), ix))
+        .filter(|(h, _)| !h.is_empty())
+        .collect();
+    handles.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+    body.match_indices('@')
+        .filter_map(|(at, _)| {
+            let rest = &body[at + 1..];
+            let (h, ix) = handles.iter().find(|(h, _)| rest.starts_with(h.as_str()))?;
+            Some((at..at + 1 + h.len(), *ix))
+        })
+        .collect()
 }
 
 pub fn pending(text: &str) -> Option<&str> {
@@ -59,7 +78,17 @@ pub fn matches(query: &str, name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{candidates, complete, find, handle, pending};
+    use super::{candidates, complete, find, handle, pending, spans};
+
+    #[test]
+    fn spans_cover_each_written_handle() {
+        let body = "@q7xk2mvp と @q7xk w3 @q7";
+        assert_eq!(
+            spans(body, &["q7xk", "q7xk2mvp", "w3"]),
+            [(0..9, 1), (14..19, 0)]
+        );
+    }
+
     use crate::model::Person;
 
     fn person(id: &str, name: &str) -> Person {
