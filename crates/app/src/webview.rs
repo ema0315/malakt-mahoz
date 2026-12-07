@@ -325,6 +325,7 @@ fn stays_inside(url: &str) -> bool {
         "blob:",
         "file:",
         "artifact:",
+        "attachment:",
     ]
     .iter()
     .any(|scheme| lower.starts_with(scheme))
@@ -369,6 +370,34 @@ fn artifact_response(
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .body(std::borrow::Cow::Owned(reply.body));
     built.unwrap_or_else(|_| Response::new(std::borrow::Cow::Borrowed(&[][..])))
+}
+
+fn attachment_response(
+    request: &wry::http::Request<Vec<u8>>,
+) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    use wry::http::{header, Method, Response};
+    if request.method() != Method::GET {
+        let refused = Response::builder()
+            .status(405)
+            .body(std::borrow::Cow::Borrowed(&[][..]));
+        return refused.unwrap_or_else(|_| Response::new(std::borrow::Cow::Borrowed(&[][..])));
+    }
+    static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    let path = PATH.get_or_init(crate::database_path);
+    let reply = crate::attachment_page::reply(request.uri().host().unwrap_or_default(), |id| {
+        malakt_core::attachment::read_from(path, id)
+    });
+    let mut built = Response::builder()
+        .status(reply.status)
+        .header(header::CONTENT_TYPE, reply.content_type)
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    if let Some(csp) = crate::attachment_page::csp(&reply) {
+        built = built.header(header::CONTENT_SECURITY_POLICY, csp);
+    }
+    built
+        .body(std::borrow::Cow::Owned(reply.body))
+        .unwrap_or_else(|_| Response::new(std::borrow::Cow::Borrowed(&[][..])))
 }
 
 struct Wry {
@@ -1892,6 +1921,8 @@ fn open_view(
             context.get_or_insert_with(|| WebContext::new(Some(crate::browser::profile_dir())));
         let artifact_host: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let served = context.is_custom_protocol_registered(crate::artifact::SCHEME);
+        let attachments_served =
+            context.is_custom_protocol_registered(crate::attachment_page::SCHEME);
         let mut builder = WebViewBuilder::new_with_web_context(context);
         if let Some(url) = url {
             builder = builder.with_url(crate::artifact::for_engine(url));
@@ -1913,6 +1944,12 @@ fn open_view(
             builder = builder.with_custom_protocol(crate::artifact::SCHEME.into(), |_, request| {
                 artifact_response(&request)
             });
+        }
+        if !attachments_served {
+            builder = builder
+                .with_custom_protocol(crate::attachment_page::SCHEME.into(), |_, request| {
+                    attachment_response(&request)
+                });
         }
         let builder = builder
             .with_bounds(rect(bounds))
@@ -2247,6 +2284,7 @@ mod tests {
         assert!(stays_inside("HTTP://ij8nrifm.example"));
         assert!(stays_inside("about:blank"));
         assert!(stays_inside("file:///C:/Users/me/a.html"));
+        assert!(stays_inside("attachment://aq7xk2mvp/q7xk2mvp.pdf"));
         assert!(!stays_inside("mailto:a@ij8nrifm.example"));
         assert!(!stays_inside("malakt-mahoz://task/abc"));
         assert!(!stays_inside("vscode://file/x"));

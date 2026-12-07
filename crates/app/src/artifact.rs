@@ -16,17 +16,29 @@ pub fn is_page(url: &str) -> bool {
     lower.starts_with(PREFIX)
 }
 
+const SERVED: [(&str, &str); 2] = [
+    (PREFIX, WINDOWS_PREFIX),
+    (
+        crate::attachment_page::PREFIX,
+        crate::attachment_page::WINDOWS_PREFIX,
+    ),
+];
+
 pub fn canonical(url: &str) -> Cow<'_, str> {
-    match strip_ignore_case(url, WINDOWS_PREFIX) {
-        Some(rest) => Cow::Owned(format!("{PREFIX}{rest}")),
-        None => Cow::Borrowed(url),
+    for (prefix, windows) in SERVED {
+        if let Some(rest) = strip_ignore_case(url, windows) {
+            return Cow::Owned(format!("{prefix}{rest}"));
+        }
     }
+    Cow::Borrowed(url)
 }
 
 pub fn for_engine(url: &str) -> Cow<'_, str> {
     if cfg!(windows) {
-        if let Some(rest) = strip_ignore_case(url, PREFIX) {
-            return Cow::Owned(format!("{WINDOWS_PREFIX}{rest}"));
+        for (prefix, windows) in SERVED {
+            if let Some(rest) = strip_ignore_case(url, prefix) {
+                return Cow::Owned(format!("{windows}{rest}"));
+            }
         }
     }
     Cow::Borrowed(url)

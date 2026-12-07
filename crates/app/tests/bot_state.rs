@@ -4265,6 +4265,116 @@ every_place!(
     opens_a_link_outside_the_browser_from_its_menu_here
 );
 
+fn opens_an_attachment_link_in_a_tab_here(cx: &mut TestAppContext, spot: Spot) {
+    use gpui_kit::test::{TestEventExt, TestQueryExt};
+    use gpui_kit::{Modifiers, MouseButton, VisualTestContext};
+    let world = start(cx);
+    let pdf = cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let task = db
+                .store
+                .create_task(None, &TaskDraft::titled("じめした所で"))
+                .unwrap();
+            let pdf = db
+                .store
+                .add_attachment(&task.id, None, "q7xk2mvp.pdf", b"%PDF-1.4 q7xk2mvp")
+                .unwrap();
+            cx.notify();
+            pdf
+        })
+    });
+    let mut owner = cx.clone();
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    let mut on = here.cx(cx);
+    let cx = &mut on;
+    let url = malakt_mahoz::attachment_page::page_url(&pdf.id, &pdf.name);
+    world.say_back(&format!(
+        "[たから別段種族であった]({}) そうだこの書生というのは時々我々を捕",
+        malakt_core::attachmentlink::url(&pdf.id)
+    ));
+    say_here(cx, &here, "うわり");
+    wait_here(cx, &here, "そうだこの書生");
+    let right_click = |cx: &mut TestAppContext| {
+        let mut bounds = None;
+        ui(cx, here.window, |window, _| {
+            let id = ("ai-assistant", 1usize);
+            bounds = Some(match here.pane {
+                Some(pane) => window.within(("pane", pane as usize)).find(id).bounds(),
+                None => window.find(id).bounds(),
+            })
+        });
+        let b = bounds.unwrap();
+        let at = gpui_kit::point(b.left() + px(60.), b.top() + px(20.));
+        let mut v = VisualTestContext::from_window(here.window, cx);
+        v.simulate_mouse_move(at, None, Modifiers::default());
+        v.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        v.run_until_parked();
+    };
+    let pick = |cx: &mut TestAppContext, label: &str| {
+        ui(cx, here.window, |window, cx| {
+            let center = window.find_by_label(label).bounds().center();
+            window.pointer_move(center, None, cx);
+            window.pointer_down(center, MouseButton::Left, cx);
+            window.pointer_up(center, MouseButton::Left, cx);
+        });
+    };
+    right_click(cx);
+    ui(cx, here.window, |window, _| {
+        for label in [
+            "リンクを開く",
+            "リンクを新しいタブで開く",
+            "リンクを新しいウィンドウで開く",
+            "アプリで開く",
+            "リンクをコピー",
+        ] {
+            assert!(
+                window.try_find_by_label(label).is_some(),
+                "{spot:?}: {label}"
+            );
+        }
+        assert!(
+            window.try_find_by_label("ブラウザで開く").is_none(),
+            "{spot:?}"
+        );
+    });
+    pick(cx, "リンクを開く");
+    let pages = |owner: &mut TestAppContext, popup: bool| {
+        owner.update(|cx| {
+            malakt_mahoz::term::shared(cx)
+                .read(cx)
+                .pages
+                .iter()
+                .filter(|p| p.popup == popup && p.url == url)
+                .count()
+        })
+    };
+    let settle = |cx: &mut TestAppContext, owner: &mut TestAppContext| {
+        for _ in 0..4 {
+            cx.run_until_parked();
+            owner.run_until_parked();
+        }
+    };
+    settle(cx, &mut owner);
+    assert_eq!(pages(&mut owner, false), 1, "{spot:?}");
+    right_click(cx);
+    pick(cx, "リンクを開く");
+    settle(cx, &mut owner);
+    assert_eq!(pages(&mut owner, false), 1, "{spot:?}");
+    right_click(cx);
+    pick(cx, "リンクを新しいタブで開く");
+    settle(cx, &mut owner);
+    assert_eq!(pages(&mut owner, false), 2, "{spot:?}");
+    right_click(cx);
+    pick(cx, "リンクを新しいウィンドウで開く");
+    settle(cx, &mut owner);
+    assert_eq!(pages(&mut owner, true), 1, "{spot:?}");
+}
+every_place!(
+    every_place_opens_an_attachment_link_in_a_tab,
+    opens_an_attachment_link_in_a_tab_here
+);
+
 const CODE_REPLY: &str =
     "吾輩は猫である。\n\n```yaml\nq7xk2mvp: 1\nzr4w: 2\n```\n\n```\nh8tn3c\n```";
 

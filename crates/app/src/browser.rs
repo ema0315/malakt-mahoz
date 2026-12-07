@@ -585,6 +585,9 @@ impl Page {
     }
 
     pub fn label(&self) -> SharedString {
+        if let Some(name) = crate::attachment_page::name_in(&self.url) {
+            return name.into();
+        }
         if let Some(title) = &self.title {
             return title.clone();
         }
@@ -628,7 +631,10 @@ pub fn is_file(url: &str) -> bool {
 }
 
 pub fn opens_inside(url: &str) -> bool {
-    is_web(url) || is_file(url) || crate::artifact::is_page(url)
+    is_web(url)
+        || is_file(url)
+        || crate::artifact::is_page(url)
+        || crate::attachment_page::is_page(url)
 }
 
 fn encode_path(path: &str) -> String {
@@ -723,6 +729,9 @@ pub fn normalize(input: &str) -> String {
     if let Some(url) = crate::artifact::target(text) {
         return url;
     }
+    if crate::attachment_page::is_page(text) {
+        return crate::artifact::canonical(text).into_owned();
+    }
     if let Some(url) = file_url(text, dirs::home_dir().as_deref()) {
         return url;
     }
@@ -804,6 +813,12 @@ impl Terms {
         self.active.and_then(|id| self.page(id))
     }
 
+    pub fn place_of(&self, input: &str, cx: &App) -> String {
+        let store = &self.db.read(cx).store;
+        crate::attachment_page::target(input, |id| store.attachment(id).ok())
+            .unwrap_or_else(|| normalize(input))
+    }
+
     pub fn open_page(&mut self, url: &str, cx: &mut Context<Self>) -> Option<u64> {
         self.open_page_for(url, None, cx)
     }
@@ -849,7 +864,7 @@ impl Terms {
         if !self.db.read(cx).unlocked {
             return None;
         }
-        let url = normalize(url);
+        let url = self.place_of(url, cx);
         if reuse && url != BLANK {
             let same = self.pages.iter_mut().find(|p| !p.popup && p.url == url);
             if let Some(page) = same {
@@ -937,7 +952,8 @@ impl Terms {
         if self.ask_owner(cx, || term::mirror::Cmd::OpenPopupPage {
             url: url.to_owned(),
         }) {
-            self.popups_asked.push(normalize(url));
+            let place = self.place_of(url, cx);
+            self.popups_asked.push(place);
             return None;
         }
         self.error = None;
@@ -946,7 +962,7 @@ impl Terms {
         }
         let id = self.next;
         self.next += 1;
-        let mut page = Page::new(id, normalize(url));
+        let mut page = Page::new(id, self.place_of(url, cx));
         page.popup = true;
         self.pages.push(page);
         cx.notify();
@@ -1043,7 +1059,7 @@ impl Terms {
         }) {
             return;
         }
-        let url = normalize(input);
+        let url = self.place_of(input, cx);
         let Some(page) = self.page_mut(id) else {
             return;
         };
@@ -2680,11 +2696,17 @@ fn link_pressed(
     }
 }
 
-fn opens_in_a_tab(url: &str) -> bool {
-    is_web(url)
+fn attachment_shown_inside(url: &str, cx: &App) -> Option<String> {
+    let store = &crate::db::shared(cx).read(cx).store;
+    crate::attachment_page::target(url, |id| store.attachment(id).ok())?;
+    malakt_core::attachmentlink::id_of(url).map(str::to_owned)
+}
+
+fn opens_in_a_tab(url: &str, cx: &App) -> bool {
+    let web = is_web(url)
         && malakt_core::artifact::id_of(url).is_none()
-        && malakt_core::attachmentlink::id_of(url).is_none()
-        && malakt_core::commentlink::id_of(url).is_none()
+        && malakt_core::commentlink::id_of(url).is_none();
+    web || attachment_shown_inside(url, cx).is_some()
 }
 
 fn open_link(url: &str, task: Option<&str>, window: &mut Window, cx: &mut App) {
@@ -2709,6 +2731,8 @@ fn show_link_menu(
     cx: &mut App,
 ) {
     let picked = crate::md_copy::selected(window, cx);
+    let tabs = opens_in_a_tab(&url, cx);
+    let in_app = attachment_shown_inside(&url, cx);
     let menu = PopupMenu::build(window, cx, move |menu, _, cx| {
         note_menu(cx);
         let menu = menu.scrollable(true);
@@ -2716,7 +2740,8 @@ fn show_link_menu(
         let (tab, small) = (url.clone(), url.clone());
         let (task, tab_task) = (task.clone(), task.clone());
         let picked = picked.clone();
-        let tabs = opens_in_a_tab(&url);
+        let in_app = in_app.clone();
+        let web = is_web(&url);
         menu.item(
             PopupMenuItem::new("リンクを開く")
                 .icon(app_icon("link"))
@@ -2738,10 +2763,22 @@ fn show_link_menu(
                         crate::browser_popup::open(&small, Some(from), None, cx)
                     }),
             )
-            .item(
+        })
+        .when(web, |menu| {
+            menu.item(
                 PopupMenuItem::new("ブラウザで開く")
                     .icon(app_icon("external-link"))
                     .on_click(move |_, _, cx| cx.open_url(&outside)),
+            )
+        })
+        .when_some(in_app, |menu, id| {
+            menu.item(
+                PopupMenuItem::new(crate::attachment_page::OPEN_IN_APP)
+                    .icon(app_icon(crate::attachment_page::OPEN_IN_APP_ICON))
+                    .on_click(move |_, window, cx| {
+                        let op = crate::MainOp::OpenAttachment(id.clone());
+                        crate::open_in_place(op, window, cx)
+                    }),
             )
         })
         .item(
@@ -4571,6 +4608,19 @@ impl Render for BrowserPane {
                         move |_, _, cx| cx.open_url(&url)
                     }),
             ))
+            .children(crate::attachment_page::id_in(&url).map(|attachment| {
+                feel::gloss(
+                    tool(
+                        "browser-attachment-app",
+                        crate::attachment_page::OPEN_IN_APP_ICON,
+                        crate::attachment_page::OPEN_IN_APP,
+                    )
+                    .on_click(move |_, window, cx| {
+                        let op = crate::MainOp::OpenAttachment(attachment.clone());
+                        crate::open_in_place(op, window, cx)
+                    }),
+                )
+            }))
             .children(crate::artifact::id_in(&url).map(|artifact| {
                 feel::gloss(
                     tool(
@@ -4771,7 +4821,7 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
                         .map_or("開けませんでした".to_owned(), |e| e.to_string())
                 })?;
             *reveal = true;
-            Ok(json!({"tab": id, "url": normalize(url)}))
+            Ok(json!({"tab": id, "url": terms.read(cx).place_of(url, cx)}))
         }
         "show" => {
             let id = target(cx)?;
@@ -4792,7 +4842,7 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
             let id = target(cx)?;
             let url = url_arg()?;
             terms.update(cx, |terms, cx| terms.navigate(id, url, cx));
-            Ok(json!({"tab": id, "url": normalize(url)}))
+            Ok(json!({"tab": id, "url": terms.read(cx).place_of(url, cx)}))
         }
         "back" | "forward" | "reload" => {
             let id = target(cx)?;
@@ -5331,6 +5381,9 @@ mod tests {
         assert_eq!(normalize(""), "about:blank");
         assert_eq!(normalize("rust gpui"), format!("{SEARCH}rust+gpui"));
         assert_eq!(normalize("うの"), format!("{SEARCH}%E3%81%86%E3%81%AE"));
+        let page = crate::attachment_page::page_url("q7xk2mvp", "q7xk2mvp.pdf");
+        assert_eq!(normalize(&page), page);
+        assert_eq!(normalize("http://attachment.aq7xk2mvp/q7xk2mvp.pdf"), page);
     }
 
     #[test]
@@ -5456,6 +5509,10 @@ mod tests {
         assert!(!is_file("https://ij8nrifm.example/"));
         assert!(opens_inside("file:///q7xk2mvp.html"));
         assert!(opens_inside(&crate::artifact::page_url("q7xk2mvp")));
+        assert!(opens_inside(&crate::attachment_page::page_url(
+            "q7xk2mvp",
+            "q7xk2mvp.png"
+        )));
         assert!(!opens_inside("mailto:q7xk2mvp@ij8nrifm.example"));
     }
 

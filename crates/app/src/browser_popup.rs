@@ -349,8 +349,25 @@ impl PopupView {
                         Placement::Left,
                     )
                     .disabled(!is_web(&url))
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
+                    .on_click({
+                        let url = url.clone();
+                        move |_, _, cx| cx.open_url(&url)
+                    }),
                 ))
+                .children(crate::attachment_page::id_in(&url).map(|attachment| {
+                    feel::gloss(
+                        tool(
+                            "popup-attachment-app",
+                            crate::attachment_page::OPEN_IN_APP_ICON,
+                            crate::attachment_page::OPEN_IN_APP,
+                            Placement::Left,
+                        )
+                        .on_click(move |_, window, cx| {
+                            let op = crate::MainOp::OpenAttachment(attachment.clone());
+                            crate::open_in_place(op, window, cx)
+                        }),
+                    )
+                }))
                 .children(crate::on_top::pin(
                     gpui_kit::component::Size::XSmall,
                     window,
