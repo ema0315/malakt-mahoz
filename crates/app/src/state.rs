@@ -477,6 +477,13 @@ pub enum MentionPick {
 }
 
 impl MentionPick {
+    pub fn token_id(&self) -> String {
+        match self {
+            MentionPick::Person(p) => format!("person/{}", p.id),
+            MentionPick::Bot(b) => format!("bot/{}", b.id),
+        }
+    }
+
     pub fn name(&self) -> &str {
         match self {
             MentionPick::Person(p) => &p.name,
@@ -646,6 +653,7 @@ pub struct MainView {
     pub wide_compose: Option<Compose>,
     pub compose_focus: Option<Compose>,
     md_cache: std::cell::RefCell<HashMap<String, SharedString>>,
+    mention_cache: std::cell::RefCell<(Vec<String>, HashMap<String, String>)>,
     attachment_images: std::cell::RefCell<HashMap<Id, Arc<gpui_kit::Image>>>,
     pub modal: Modal,
     pub(crate) cell_menu: Option<crate::cell_menu::CellMenu>,
@@ -1273,6 +1281,9 @@ impl MainView {
                 }
             },
         ));
+        for input in [&inputs.comment, &inputs.comment_edit] {
+            subs.push(cx.observe(input, |this, input, cx| this.show_mentions_in(&input, cx)));
+        }
         on_secondary_enter!(status_comment, submit_status);
         for input in [&inputs.description, &inputs.comment, &inputs.status_comment] {
             subs.push(
@@ -1372,6 +1383,7 @@ impl MainView {
             wide_compose: None,
             compose_focus: None,
             md_cache: Default::default(),
+            mention_cache: Default::default(),
             attachment_images: Default::default(),
             modal: Modal::None,
             cell_menu: None,
@@ -2921,6 +2933,72 @@ impl MainView {
                 picks
             }
             None => Vec::new(),
+        }
+    }
+
+    pub fn mention_spans(&self, text: &str) -> Vec<(std::ops::Range<usize>, MentionPick)> {
+        let workspace = self
+            .detail
+            .as_ref()
+            .and_then(|d| d.task.workspace_id.as_deref());
+        let picks: Vec<MentionPick> = self
+            .people_in(workspace)
+            .into_iter()
+            .cloned()
+            .map(MentionPick::Person)
+            .chain(self.bots.iter().cloned().map(MentionPick::Bot))
+            .collect();
+        let names: Vec<&str> = picks.iter().map(MentionPick::name).collect();
+        let typing = mention::pending(text).and_then(|_| text.rfind('@'));
+        mention::spans(text, &names)
+            .into_iter()
+            .filter(|(range, _)| Some(range.start) != typing)
+            .map(|(range, ix)| (range, picks[ix].clone()))
+            .collect()
+    }
+
+    pub fn md_mentions(&self, body: &str) -> String {
+        let picks: Vec<MentionPick> = self
+            .people
+            .iter()
+            .cloned()
+            .map(MentionPick::Person)
+            .chain(self.bots.iter().cloned().map(MentionPick::Bot))
+            .collect();
+        let names: Vec<&str> = picks.iter().map(MentionPick::name).collect();
+        let ids: Vec<String> = picks
+            .iter()
+            .map(|p| format!("{} {}", p.token_id(), p.name()))
+            .collect();
+        let mut cache = self.mention_cache.borrow_mut();
+        if cache.0 != ids || cache.1.len() >= 512 {
+            *cache = (ids, HashMap::new());
+        }
+        if let Some(text) = cache.1.get(body) {
+            return text.clone();
+        }
+        let text = malakt_core::markdown::with_mentions(body, &names, &|ix| {
+            format!("{}{}", mention::PREFIX, picks[ix].token_id())
+        });
+        cache.1.insert(body.to_owned(), text.clone());
+        text
+    }
+
+    pub fn show_mentions_in(&self, input: &Entity<TextareaState>, cx: &mut Context<Self>) {
+        let text = input.read(cx).value();
+        let mut content = gpui_kit::base::input::InputContent::new(text.clone());
+        for (range, pick) in self.mention_spans(&text) {
+            let token = gpui_kit::base::input::InlineToken::new(
+                pick.token_id(),
+                text[range.clone()].to_owned(),
+            )
+            .with_label(pick.name().to_owned());
+            if let Ok(with) = content.clone().with_token(range, token) {
+                content = with;
+            }
+        }
+        if input.read(cx).tokens() != content.tokens() {
+            input.update(cx, |s, cx| s.set_tokens(content, cx).is_ok());
         }
     }
 

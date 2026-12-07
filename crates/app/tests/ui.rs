@@ -14058,6 +14058,68 @@ fn shows_bot_faces_in_mentions_here(cx: &mut TestAppContext, spot: TaskSpot) {
         );
     });
 }
+fn shows_picked_mentions_with_faces_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    let (task, bot) = write_in(cx, &here.view, |s| {
+        let bot = s.create_ai_bot("Hiuc3lgt", "")?;
+        let task = s.create_task(None, &malakt_core::TaskDraft::titled("食うという話で"))?;
+        s.add_comment(&task.id, None, "@Hiuc3lgt 我々を捕えて煮")?;
+        Ok((task, bot))
+    })
+    .unwrap();
+    open_detail_here(cx, &here, &task.id);
+    let tokens = |cx: &mut TestAppContext| -> Vec<(String, String, usize)> {
+        cx.update(|cx| {
+            here.view
+                .read(cx)
+                .inputs
+                .comment
+                .read(cx)
+                .tokens()
+                .iter()
+                .map(|span| {
+                    (
+                        span.token().id().to_string(),
+                        span.token().text().to_string(),
+                        span.range().start,
+                    )
+                })
+                .collect()
+        })
+    };
+    write_comment_here(cx, &here, "@Hiu");
+    focus_comment_here(cx, &here);
+    ui(cx, here.window, |window, cx| {
+        window.press(key("ctrl-end", "cmd-down"), cx)
+    });
+    assert!(tokens(cx).is_empty(), "{spot:?}");
+    ui(cx, here.window, |window, cx| window.press("enter", cx));
+    assert_eq!(comment_text(cx, &here), "@Hiuc3lgt ", "{spot:?}");
+    assert_eq!(
+        tokens(cx),
+        [(format!("bot/{}", bot.id), "@Hiuc3lgt".to_owned(), 0)],
+        "{spot:?}"
+    );
+    reveal_composer_here(cx, &here);
+    let pane = here.pane;
+    ui(cx, here.window, move |window, _| {
+        let window = match pane {
+            Some(pane) => window.within(("pane", pane as usize)),
+            None => window.within("main-view"),
+        };
+        assert!(window.find(("mention-token", 0usize)).visible(), "{spot:?}");
+        assert!(
+            window.try_find(("mention-chip", 0usize)).is_some(),
+            "{spot:?}"
+        );
+    });
+}
+every_task_place!(
+    every_task_place_shows_picked_mentions_with_faces_here,
+    shows_picked_mentions_with_faces_here
+);
+
 every_task_place!(
     every_task_place_shows_bot_faces_in_mentions_here,
     shows_bot_faces_in_mentions_here

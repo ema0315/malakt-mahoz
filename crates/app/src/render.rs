@@ -5149,12 +5149,16 @@ impl MainView {
                         shows_images(
                             crate::md_copy::markdown(
                                 SharedString::from(format!("{key}-preview-text")),
-                                self.md_text(&value),
+                                if matches!(which, Compose::Comment | Compose::Edit) {
+                                    self.md_text(&self.md_mentions(&value))
+                                } else {
+                                    self.md_text(&value)
+                                },
                             ),
                             self.inline_images(&value, cx),
                         )
                         .style(md_style())
-                        .markdown_extensions(crate::artifact_chip::extensions())
+                        .markdown_extensions(crate::mention_chip::extensions())
                         .on_link_click(crate::browser::task_link(self.panel.as_deref())),
                     )
                     .test_support()
@@ -5185,6 +5189,13 @@ impl MainView {
                 .child(
                     Textarea::new(input)
                         .rounded_tl(px(0.))
+                        .when(matches!(which, Compose::Comment | Compose::Edit), |t| {
+                            let bots = self.bots.clone();
+                            let main = self.main_bot.clone();
+                            t.token(move |token, _, cx| {
+                                crate::mention_chip::token(token, &bots, main.as_deref(), cx)
+                            })
+                        })
                         .when(wide, |t| t.h(relative(1.)))
                         .border_color(line)
                         .on_paste(self.paste_files_into(which, cx)),
@@ -5595,12 +5606,12 @@ impl MainView {
                                 shows_images(
                                     crate::md_copy::markdown(
                                         ("comment-body", ix),
-                                        self.md_text(&body),
+                                        self.md_text(&self.md_mentions(&body)),
                                     ),
                                     self.inline_images(&body, cx),
                                 )
                                 .style(md_style())
-                                .markdown_extensions(crate::artifact_chip::extensions())
+                                .markdown_extensions(crate::mention_chip::extensions())
                                 .on_link_click(crate::browser::task_link(self.panel.as_deref())),
                             )
                         })

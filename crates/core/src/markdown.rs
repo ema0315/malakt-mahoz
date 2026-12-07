@@ -184,11 +184,71 @@ pub fn with_chips(
     out
 }
 
+pub fn with_mentions(source: &str, names: &[&str], url: &dyn Fn(usize) -> String) -> String {
+    if !source.contains('@') || names.is_empty() {
+        return source.to_owned();
+    }
+    let Some(root) = parse(source) else {
+        return source.to_owned();
+    };
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    mention_walk(&root, source, names, url, &mut edits);
+    let mut out = String::with_capacity(source.len() + edits.len() * 48);
+    let mut from = 0;
+    for (start, end, text) in &edits {
+        out.push_str(&source[from..*start]);
+        out.push_str(text);
+        from = *end;
+    }
+    out.push_str(&source[from..]);
+    out
+}
+
+fn mention_walk(
+    node: &Node,
+    source: &str,
+    names: &[&str],
+    url: &dyn Fn(usize) -> String,
+    edits: &mut Vec<(usize, usize, String)>,
+) {
+    if matches!(
+        node,
+        Node::Link(_)
+            | Node::LinkReference(_)
+            | Node::Code(_)
+            | Node::InlineCode(_)
+            | Node::Html(_)
+    ) {
+        return;
+    }
+    if let Node::Text(_) = node {
+        let span = node
+            .position()
+            .map(|p| (p.start.offset, p.end.offset))
+            .filter(|&(start, end)| source.get(start..end).is_some());
+        if let Some((start, end)) = span {
+            for (range, ix) in crate::mention::spans(&source[start..end], names) {
+                let written = &source[start + range.start..start + range.end];
+                edits.push((
+                    start + range.start,
+                    start + range.end,
+                    format!("[{written}]({})", url(ix)),
+                ));
+            }
+        }
+        return;
+    }
+    for child in node.children().into_iter().flatten() {
+        mention_walk(child, source, names, url, edits);
+    }
+}
+
 fn is_chip_url(url: &str) -> bool {
     url.starts_with(crate::tasklink::PREFIX)
         || url.starts_with(crate::commentlink::PREFIX)
         || url.starts_with(crate::issueref::PREFIX)
         || url.starts_with(crate::artifact::PREFIX)
+        || url.starts_with(crate::mention::PREFIX)
 }
 
 enum Piece {
@@ -362,6 +422,15 @@ fn is_url_byte(b: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mentions_outside_code_become_links() {
+        let url = |ix: usize| format!("{}bot/{ix}", crate::mention::PREFIX);
+        assert_eq!(
+            with_mentions("@q7xk2mvp 吾輩は `@q7xk2mvp` 猫", &["q7xk2mvp"], &url),
+            "[@q7xk2mvp](malakt-mahoz://mention/bot/0) 吾輩は `@q7xk2mvp` 猫"
+        );
+    }
 
     fn text(source: &str) -> String {
         with_line_breaks(source).text
