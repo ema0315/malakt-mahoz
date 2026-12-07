@@ -3409,6 +3409,58 @@ fn a_browser_works_here(cx: &mut TestAppContext, spot: ShellSpot) {
 }
 every_shell_place!(every_shell_place_browses, a_browser_works_here);
 
+fn a_link_menu_in_a_page_opens_the_link_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
+    ui(cx, window, |window, cx| window.click("browser-new", cx));
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    ui(cx, window, |window, cx| {
+        window.input("ij8nrifm.example/a", cx);
+        window.press("enter", cx);
+    });
+    let url = "https://ij8nrifm.example/q7xk2mvp";
+    let tabs = |cx: &mut TestAppContext| {
+        terms(cx, |t| {
+            t.pages.iter().filter(|p| !p.popup && p.url == url).count()
+        })
+    };
+    let settle = |cx: &mut TestAppContext| {
+        ui(cx, window, |_, _| {});
+        cx.run_until_parked();
+        ui(cx, window, |_, _| {});
+    };
+
+    world.send(tab, Event::LinkTab(Some(url.into())));
+    settle(cx);
+    assert_eq!(tabs(cx), 1, "{spot:?}");
+    world.send(tab, Event::LinkTab(Some(url.into())));
+    settle(cx);
+    assert_eq!(tabs(cx), 2, "{spot:?}");
+
+    world.send(tab, Event::WindowHint(WindowHint::Menu(Some(url.into()))));
+    world.send(tab, Event::LinkTab(None));
+    settle(cx);
+    assert_eq!(tabs(cx), 3, "{spot:?}");
+    assert!(terms(cx, |t| t.pages.iter().all(|p| !p.popup)), "{spot:?}");
+
+    world.send(tab, Event::FollowLink(url.into()));
+    settle(cx);
+    let fake = world.fake(tab);
+    assert!(
+        fake.calls.borrow().contains(&format!("load {url}")),
+        "{spot:?}: {:?}",
+        fake.calls.borrow()
+    );
+    assert_eq!(tabs(cx), 4, "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_opens_a_link_from_the_menu_in_a_page,
+    a_link_menu_in_a_page_opens_the_link_here
+);
+
 fn a_tab_a_page_opens_keeps_the_page_that_opened_it(cx: &mut TestAppContext, spot: ShellSpot) {
     let world = start_for(cx, spot);
     let here = shell_place(cx, spot);

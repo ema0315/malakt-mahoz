@@ -905,7 +905,7 @@ fn watch_downloads(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Re
 fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Result<(), String> {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2ContextMenuItem, ICoreWebView2Environment9, ICoreWebView2_11, ICoreWebView2_2,
-        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+        COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
     };
     use webview2_com::{
         take_pwstr, ContextMenuRequestedEventHandler, CustomItemSelectedEventHandler,
@@ -965,6 +965,18 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
                 None
             }
         };
+        let link_items =
+            |url: &String| -> windows::core::Result<Vec<ICoreWebView2ContextMenuItem>> {
+                [
+                    (OPEN_LABEL, Event::FollowLink(url.clone())),
+                    (NEW_TAB_LABEL, Event::LinkTab(Some(url.clone()))),
+                    (NEW_WINDOW_LABEL, Event::Popup(url.clone())),
+                ]
+                .into_iter()
+                .map(|(label, event)| custom(&HSTRING::from(label), event))
+                .collect()
+            };
+        let mut opened = false;
         let items = unsafe { args.MenuItems()? };
         let mut count = 0u32;
         unsafe { items.Count(&mut count)? };
@@ -993,19 +1005,33 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
                     }
                 }
                 ("openLinkInNewWindow", Some(url)) => {
-                    let tab = custom(&HSTRING::from(NEW_TAB_LABEL), Event::NewTab(url.clone()))?;
-                    let window = custom(&label, Event::Popup(url.clone()))?;
-                    unsafe {
-                        items.RemoveValueAtIndex(index)?;
-                        items.InsertValueAtIndex(index, &window)?;
-                        items.InsertValueAtIndex(index, &tab)?;
+                    unsafe { items.RemoveValueAtIndex(index)? };
+                    let opens = link_items(url)?;
+                    for (at, item) in opens.iter().enumerate() {
+                        unsafe { items.InsertValueAtIndex(index + at as u32, item)? };
                     }
-                    index += 1;
-                    count += 1;
+                    let added = opens.len() as u32;
+                    index += added - 1;
+                    count += added - 1;
+                    opened = true;
                 }
                 _ => {}
             }
             index += 1;
+        }
+        if let (Some(url), false) = (&link, opened) {
+            let separator = unsafe {
+                environment.CreateContextMenuItem(
+                    &HSTRING::new(),
+                    None,
+                    COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
+                )?
+            };
+            let opens = link_items(url)?;
+            unsafe { items.InsertValueAtIndex(0, &separator)? };
+            for item in opens.iter().rev() {
+                unsafe { items.InsertValueAtIndex(0, item)? };
+            }
         }
         Ok(())
     }));
@@ -1019,7 +1045,12 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
 }
 
 #[cfg(windows)]
+const OPEN_LABEL: &str = "リンクを開く";
+
 const NEW_TAB_LABEL: &str = "リンクを新しいタブで開く";
+
+#[cfg(windows)]
+const NEW_WINDOW_LABEL: &str = "リンクを新しいウィンドウで開く";
 
 #[cfg(target_os = "macos")]
 fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Result<(), String> {
@@ -1073,6 +1104,7 @@ mod mac_menu {
         let opening: unsafe extern "C-unwind" fn(&AnyObject, Sel, &NSMenu, &NSEvent) =
             will_open_menu;
         let chosen: unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) = translate_chosen;
+        let new_tab: unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) = new_tab_chosen;
         let added = unsafe {
             objc2::ffi::class_addMethod(
                 class,
@@ -1091,6 +1123,16 @@ mod mac_menu {
                         unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject),
                         Imp,
                     >(chosen),
+                    c"v@:@".as_ptr(),
+                )
+                .as_bool()
+                && objc2::ffi::class_addMethod(
+                    class,
+                    sel!(malaktNewTab:),
+                    std::mem::transmute::<
+                        unsafe extern "C-unwind" fn(&AnyObject, Sel, &AnyObject),
+                        Imp,
+                    >(new_tab),
                     c"v@:@".as_ptr(),
                 )
                 .as_bool()
@@ -1155,6 +1197,28 @@ mod mac_menu {
         if !SENDERS.with_borrow(|senders| senders.contains_key(&key(this))) {
             return;
         }
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let opens_link = (0..menu.numberOfItems())
+            .filter_map(|at| menu.itemAtIndex(at).map(|item| (at, item)))
+            .find(|(_, item)| {
+                let id: Option<objc2::rc::Retained<NSString>> =
+                    unsafe { msg_send![&**item, identifier] };
+                id.is_some_and(|id| id.to_string() == OPEN_IN_NEW_WINDOW)
+            });
+        if let Some((at, _)) = opens_link {
+            let tab = unsafe {
+                NSMenuItem::initWithTitle_action_keyEquivalent(
+                    NSMenuItem::alloc(mtm),
+                    &NSString::from_str(super::NEW_TAB_LABEL),
+                    Some(sel!(malaktNewTab:)),
+                    &NSString::from_str(""),
+                )
+            };
+            unsafe { tab.setTarget(Some(this)) };
+            menu.insertItem_atIndex(&tab, at + 1);
+        }
         let view = unsafe { &*(this as *const AnyObject as *const WKWebView) };
         let shown = unsafe { view.URL() }
             .and_then(|url| url.absoluteString())
@@ -1162,9 +1226,6 @@ mod mac_menu {
             .unwrap_or_default();
         let shown = crate::artifact::canonical(&shown).into_owned();
         let Some(title) = crate::browser::translate::page_menu_label(&shown) else {
-            return;
-        };
-        let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
         let item = unsafe {
@@ -1180,6 +1241,15 @@ mod mac_menu {
         menu.addItem(&item);
     }
 
+    const OPEN_IN_NEW_WINDOW: &str = "WKMenuItemIdentifierOpenLinkInNewWindow";
+
+    unsafe extern "C-unwind" fn new_tab_chosen(this: &AnyObject, _: Sel, _: &AnyObject) {
+        let send = SENDERS.with_borrow(|senders| senders.get(&key(this)).cloned());
+        if let Some(send) = send {
+            send(Event::LinkTab(None));
+        }
+    }
+
     unsafe extern "C-unwind" fn translate_chosen(this: &AnyObject, _: Sel, _: &AnyObject) {
         let send = SENDERS.with_borrow(|senders| senders.get(&key(this)).cloned());
         if let Some(send) = send {
@@ -1190,7 +1260,9 @@ mod mac_menu {
 
 #[cfg(target_os = "linux")]
 fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Result<(), String> {
-    use webkit2gtk::{ContextMenuExt, ContextMenuItem, WebViewExt};
+    use webkit2gtk::{
+        ContextMenuAction, ContextMenuExt, ContextMenuItem, ContextMenuItemExt, WebViewExt,
+    };
     use wry::WebViewExtUnix;
 
     view.webview()
@@ -1198,7 +1270,30 @@ fn customize_menu(view: &WebView, send: impl Fn(Event) + Clone + 'static) -> Res
             use webkit2gtk::HitTestResultExt;
             let shown = webview.uri().map(|u| u.to_string()).unwrap_or_default();
             let shown = crate::artifact::canonical(&shown).into_owned();
-            if hit.context_is_link() || hit.context_is_selection() {
+            if hit.context_is_link() {
+                let url = hit
+                    .link_uri()
+                    .map(|url| crate::artifact::canonical(&url).into_owned())
+                    .filter(|url| crate::browser::is_web(url));
+                if let Some(url) = url {
+                    let action = webkit2gtk::gio::SimpleAction::new("malakt-new-tab", None);
+                    let send = send.clone();
+                    action.connect_activate(move |_, _| send(Event::LinkTab(Some(url.clone()))));
+                    let at = menu
+                        .items()
+                        .iter()
+                        .position(|item| {
+                            item.stock_action() == ContextMenuAction::OpenLinkInNewWindow
+                        })
+                        .map_or(0, |at| at as i32 + 1);
+                    menu.insert(
+                        &ContextMenuItem::from_gaction(&action, NEW_TAB_LABEL, None),
+                        at,
+                    );
+                }
+                return false;
+            }
+            if hit.context_is_selection() {
                 return false;
             }
             let Some(title) = crate::browser::translate::page_menu_label(&shown) else {
