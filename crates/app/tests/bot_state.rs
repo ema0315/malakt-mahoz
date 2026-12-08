@@ -8208,3 +8208,35 @@ every_place!(
     every_place_moves_to_the_ends_of_the_input_on_the_first_and_last_line,
     up_and_down_reach_the_ends_of_the_input_here
 );
+
+fn picks_the_ai_of_its_own_bot_in_the_settings_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.b.id.clone());
+    let choice = |cx: &mut TestAppContext, id: &str| read(cx, |s| s.bot_choice(id));
+    let before = choice(cx, &world.b.id);
+    let others = [world.a.id.clone(), world.first.id.clone()];
+    let kept: Vec<_> = others.iter().map(|id| choice(cx, id)).collect();
+    let effort = malakt_ai::Effort::ALL
+        .into_iter()
+        .rev()
+        .find(|e| *e != before.effort)
+        .unwrap();
+
+    click_here(cx, &here, "ai-menu");
+    pick_menu_item_here(cx, &here, "設定");
+    click_here(cx, &here, ("ai-effort", effort as usize));
+    rest_here(cx, &here);
+
+    assert_eq!(choice(cx, &world.b.id).effort, effort, "{spot:?}");
+    let now: Vec<_> = others.iter().map(|id| choice(cx, id)).collect();
+    assert_eq!(now, kept, "{spot:?}");
+    let chat = here.chat.clone();
+    let shown = here
+        .cx(cx)
+        .update(|cx| chat.read(cx).session().read(cx).effort);
+    assert_eq!(shown, effort, "{spot:?}");
+}
+every_place!(
+    every_place_picks_the_ai_of_its_own_bot_in_the_settings,
+    picks_the_ai_of_its_own_bot_in_the_settings_here
+);

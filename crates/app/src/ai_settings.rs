@@ -343,16 +343,25 @@ impl AiRow {
     }
 
     pub fn shown(self, cx: &App) -> bool {
+        self.shown_for(ai::shared(cx).read(cx), cx)
+    }
+
+    pub fn follows_place(self) -> bool {
+        matches!(
+            self,
+            AiRow::Service | AiRow::Custom | AiRow::Model | AiRow::Effort | AiRow::Key
+        )
+    }
+
+    pub fn shown_for(self, pick: &Session, cx: &App) -> bool {
         let session = ai::shared(cx).read(cx);
         match self {
-            AiRow::Custom => session.provider.is_custom(),
-            AiRow::Server => session.provider == Provider::Local,
-            AiRow::Effort => {
-                session.provider.supports_effort() || !session.cursor_controls().is_empty()
-            }
+            AiRow::Custom => pick.provider.is_custom(),
+            AiRow::Server => pick.provider == Provider::Local,
+            AiRow::Effort => pick.provider.supports_effort() || !pick.cursor_controls().is_empty(),
             AiRow::Coordinator => session.provider != Provider::Cursor,
-            AiRow::ChatGpt => session.provider == Provider::OpenAi,
-            AiRow::Key => !session.on_chatgpt_plan(),
+            AiRow::ChatGpt => pick.provider == Provider::OpenAi,
+            AiRow::Key => !pick.on_chatgpt_plan(),
             AiRow::WatchMinutes | AiRow::WatchInstruction => session.watch.enabled,
             AiRow::CatchOs => crate::catch::shared(cx).read(cx).supported,
             AiRow::CatchRecent => !crate::catch::shared(cx).read(cx).recent.is_empty(),
@@ -363,6 +372,8 @@ impl AiRow {
 
 pub struct AiSettings {
     session: Entity<Session>,
+    pick: Entity<Session>,
+    pick_watch: Option<Subscription>,
     key_input: Entity<InputState>,
     local_input: Entity<InputState>,
     key_optional: bool,
@@ -519,17 +530,8 @@ impl AiSettings {
                 },
             ),
             cx.observe(&session, |_, _, cx| cx.notify()),
-            cx.observe_in(&session, window, |this, session, window, cx| {
-                let optional = !session.read(cx).provider.needs_key();
-                if this.key_optional != optional {
-                    this.key_optional = optional;
-                    let placeholder = if optional { "任意" } else { "" };
-                    this.key_input
-                        .update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
-                }
-            }),
             cx.observe_in(&session, window, |this, _, window, cx| {
-                this.sync_custom(window, cx)
+                this.sync_inputs(window, cx)
             }),
             cx.observe(&service_picker, |_, _, cx| cx.notify()),
             cx.subscribe_in(
@@ -619,7 +621,7 @@ impl AiSettings {
                             .flat_map(|(_, models)| models)
                             .next()
                             .map_or(typed, |m| m.to_string());
-                        this.session.update(cx, |s, cx| s.set_model(&model, cx));
+                        this.pick.update(cx, |s, cx| s.set_model(&model, cx));
                         input.update(cx, |s, cx| s.set_value("", window, cx));
                         this.model_open = false;
                         cx.notify();
@@ -631,6 +633,8 @@ impl AiSettings {
         ]);
         let mut this = Self {
             focus: cx.focus_handle(),
+            pick: session.clone(),
+            pick_watch: None,
             session,
             key_input,
             local_input,
@@ -678,9 +682,32 @@ impl AiSettings {
         this
     }
 
+    pub fn follow(&mut self, session: Entity<Session>, cx: &mut Context<Self>) {
+        if self.pick == session {
+            return;
+        }
+        self.pick_watch = Some(cx.observe(&session, |_, _, cx| cx.notify()));
+        self.service_picker
+            .update(cx, |p, cx| p.set_session(session.clone(), cx));
+        self.pick = session;
+        self.model_open = false;
+        cx.notify();
+    }
+
+    fn sync_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let optional = !self.pick.read(cx).provider.needs_key();
+        if self.key_optional != optional {
+            self.key_optional = optional;
+            let placeholder = if optional { "任意" } else { "" };
+            self.key_input
+                .update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
+        }
+        self.sync_custom(window, cx);
+    }
+
     fn sync_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self
-            .session
+            .pick
             .read(cx)
             .provider
             .compat()
@@ -722,7 +749,7 @@ impl AiSettings {
     }
 
     fn set_custom_shape(&mut self, shape: Shape, cx: &mut Context<Self>) {
-        let provider = self.session.read(cx).provider;
+        let provider = self.pick.read(cx).provider;
         let name = self.custom_name.read(cx).value().to_string();
         let url = self.custom_url.read(cx).value().to_string();
         self.session
@@ -730,7 +757,7 @@ impl AiSettings {
     }
 
     fn save_custom(&mut self, cx: &mut Context<Self>) {
-        let provider = self.session.read(cx).provider;
+        let provider = self.pick.read(cx).provider;
         let name = self.custom_name.read(cx).value().to_string();
         let url = self.custom_url.read(cx).value().to_string();
         let Some(shape) = provider.compat().map(|c| c.shape) else {
@@ -775,7 +802,7 @@ impl AiSettings {
         self.model_open = !self.model_open;
         if self.model_open {
             self.model_input.update(cx, |s, cx| s.focus(window, cx));
-            self.session.update(cx, |s, cx| {
+            self.pick.update(cx, |s, cx| {
                 let local = s.provider == Provider::Local && !s.local_searching;
                 if local || (!s.listed_fresh && matches!(s.key, KeyState::Present { .. })) {
                     s.fetch_models(cx);
@@ -890,8 +917,9 @@ impl AiSettings {
 
     fn save_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let key = self.key_input.read(cx).value().to_string();
-        self.session.update(cx, |s, cx| s.save_key(&key, cx));
-        if self.session.read(cx).error.is_none() {
+        self.pick.update(cx, |s, cx| s.save_key(&key, cx));
+        self.keys_changed(cx);
+        if self.pick.read(cx).error.is_none() {
             self.key_input
                 .update(cx, |s, cx| s.set_value("", window, cx));
             self.key_editing = false;
@@ -899,8 +927,14 @@ impl AiSettings {
         }
     }
 
+    fn keys_changed(&mut self, cx: &mut Context<Self>) {
+        if self.pick != self.session {
+            self.session.update(cx, |s, cx| s.refresh_key(cx));
+        }
+    }
+
     pub fn focus_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.session.read(cx).key, KeyState::Present { .. }) {
+        if !matches!(self.pick.read(cx).key, KeyState::Present { .. }) {
             self.key_input.update(cx, |s, cx| s.focus(window, cx));
         }
     }
@@ -921,12 +955,16 @@ impl AiSettings {
 
     fn model_groups(&self, cx: &App) -> Vec<(SharedString, Vec<SharedString>)> {
         let query = self.model_input.read(cx).value().to_string();
-        crate::ai_pick::model_groups(self.session.read(cx), &query)
+        crate::ai_pick::model_groups(self.pick.read(cx), &query)
     }
 
     pub fn control(&self, row_kind: AiRow, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let session = self.session.read(cx);
+        let session = if row_kind.follows_place() {
+            self.pick.read(cx)
+        } else {
+            self.session.read(cx)
+        };
         let provider = session.provider;
         let model = session.model().to_owned();
         match row_kind {
@@ -1177,7 +1215,7 @@ impl AiSettings {
                                 cx,
                             )
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.session
+                                this.pick
                                     .update(cx, |s, cx| s.set_cursor_param(&id, &value, cx));
                             }))
                             .test_support(),
@@ -1201,7 +1239,7 @@ impl AiSettings {
                         .when(!allowed, |d| d.opacity(0.4).cursor_default())
                         .when(allowed, |d| {
                             d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.session.update(cx, |s, cx| s.set_effort(e, cx));
+                                this.pick.update(cx, |s, cx| s.set_effort(e, cx));
                             }))
                         })
                         .test_support(),
@@ -1304,7 +1342,8 @@ impl AiSettings {
                             d.child(feel::gloss(
                                 icon_button("ai-key-delete", "trash", "API キーを削除").on_click(
                                     cx.listener(|this, _, _, cx| {
-                                        this.session.update(cx, |s, cx| s.delete_key(cx));
+                                        this.pick.update(cx, |s, cx| s.delete_key(cx));
+                                        this.keys_changed(cx);
                                     }),
                                 ),
                             ))
@@ -1552,7 +1591,7 @@ impl AiSettings {
 
     fn model_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let session = self.session.read(cx);
+        let session = self.pick.read(cx);
         let provider = session.provider;
         let model = session.model().to_owned();
         let mut models = col()
@@ -1622,7 +1661,7 @@ impl AiSettings {
                             }
                         })
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.session.update(cx, |s, cx| s.set_model(&chosen, cx));
+                            this.pick.update(cx, |s, cx| s.set_model(&chosen, cx));
                             this.model_input
                                 .update(cx, |s, cx| s.set_value("", window, cx));
                             this.model_open = false;
@@ -1670,7 +1709,7 @@ impl AiSettings {
                             d.child(feel::gloss(
                                 icon_button("ai-fetch-models", "refresh-cw", "モデル一覧を更新")
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.session.update(cx, |s, cx| s.fetch_models(cx));
+                                        this.pick.update(cx, |s, cx| s.fetch_models(cx));
                                     })),
                             ))
                         },
@@ -1748,7 +1787,7 @@ impl AiSettings {
         for group in AiGroup::ALL {
             let rows: Vec<AiRow> = AiRow::ALL
                 .into_iter()
-                .filter(|r| r.group() == group && r.shown(cx))
+                .filter(|r| r.group() == group && r.shown_for(self.pick.read(cx), cx))
                 .collect();
             let mut card = crate::render::setting_card(cx);
             for (ix, row_kind) in rows.into_iter().enumerate() {
@@ -1780,7 +1819,8 @@ impl AiSettings {
 }
 
 impl Render for AiSettings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_inputs(window, cx);
         self.render_all(cx)
             .id("ai-settings-body")
             .track_focus(&self.focus)
