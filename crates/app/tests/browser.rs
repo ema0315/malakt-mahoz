@@ -19,6 +19,7 @@ use malakt_mahoz::ai::{self, ShellPlace};
 use malakt_mahoz::browser::{self, Engine, Event, Factory, Setup, Shot, WindowHint, Zoom};
 use malakt_mahoz::download_rules::{self, Rules};
 use malakt_mahoz::downloads::{self, Note};
+use malakt_mahoz::extensions;
 use malakt_mahoz::file_drag;
 use malakt_mahoz::print_setup::{self, Margins, Pages, PrintSetup};
 use malakt_mahoz::state::CustomizeSection;
@@ -5978,4 +5979,231 @@ fn the_page_reports_its_notifications_as_a_message() {
         malakt_mahoz::catch::host_of("https://q7xk2mvp@Q7XK2MVP.example:8080/r4tn?a#b"),
         "q7xk2mvp.example:8080"
     );
+}
+
+const EXTENSION_ID: &str = "kfmpbgnaojcdlhiekfmpbgnaojcdlhie";
+
+#[derive(Default)]
+struct FakeHost {
+    calls: RefCell<Vec<String>>,
+    installed: RefCell<Vec<String>>,
+}
+
+struct Hosting(Rc<FakeHost>);
+
+impl extensions::Host for Hosting {
+    fn installed(&self, done: extensions::Done<Vec<String>>) {
+        self.0.calls.borrow_mut().push("installed".into());
+        done(Ok(self.0.installed.borrow().clone()))
+    }
+    fn add(&self, path: &std::path::Path, done: extensions::Done<String>) {
+        self.0
+            .calls
+            .borrow_mut()
+            .push(format!("add {}", path.display()));
+        self.0.installed.borrow_mut().push(EXTENSION_ID.into());
+        done(Ok(EXTENSION_ID.into()))
+    }
+    fn remove(&self, id: &str, done: extensions::Done<()>) {
+        self.0.calls.borrow_mut().push(format!("remove {id}"));
+        self.0.installed.borrow_mut().retain(|have| have != id);
+        done(Ok(()))
+    }
+}
+
+fn extension_in(root: &std::path::Path, profile: &str, version: &str) -> std::path::PathBuf {
+    let dir = root
+        .join(profile)
+        .join("Extensions")
+        .join(EXTENSION_ID)
+        .join(format!("{version}_0"));
+    std::fs::create_dir_all(dir.join("_locales").join("en")).unwrap();
+    std::fs::write(
+        dir.join("manifest.json"),
+        json!({
+            "manifest_version": 3,
+            "name": "__MSG_extName__",
+            "version": version,
+            "default_locale": "en",
+            "action": {"default_popup": "popup/index.html"},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("_locales").join("en").join("messages.json"),
+        r#"{"extName": {"message": "q7xk2mvp"}}"#,
+    )
+    .unwrap();
+    dir
+}
+
+fn use_extensions(cx: &mut TestAppContext, root: &std::path::Path) -> Rc<FakeHost> {
+    let host = Rc::new(FakeHost::default());
+    let hosting = Rc::new(Hosting(host.clone()));
+    let root = root.to_path_buf();
+    cx.update(|cx| {
+        cx.set_global(extensions::Support(true));
+        cx.set_global(extensions::Browsers(vec![("Chrome", root)]));
+        extensions::use_host(hosting, cx);
+    });
+    host
+}
+
+fn saved_extensions(cx: &mut TestAppContext) -> Vec<extensions::Entry> {
+    store(cx, |s| extensions::saved(s).unwrap())
+}
+
+fn an_extension_from_a_browser_is_added_opened_and_removed_here(
+    cx: &mut TestAppContext,
+    spot: ShellSpot,
+) {
+    start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let root = tempfile::tempdir().unwrap();
+    extension_in(root.path(), "Default", "8.12.44");
+    let newest = extension_in(root.path(), "Profile 4", "8.12.48");
+    let host = use_extensions(cx, root.path());
+    click(cx, window, "browser-new");
+    click(cx, window, "browser-extensions");
+    pick(cx, window, "q7xk2mvp を Chrome から追加");
+    cx.run_until_parked();
+    assert_eq!(
+        host.calls.borrow().clone(),
+        vec![format!("add {}", newest.display())],
+        "{spot:?}"
+    );
+    assert_eq!(
+        saved_extensions(cx),
+        vec![extensions::Entry {
+            dir: newest.parent().unwrap().to_path_buf(),
+            name: "q7xk2mvp".into(),
+            id: Some(EXTENSION_ID.into()),
+            path: Some(newest.clone()),
+        }],
+        "{spot:?}"
+    );
+
+    click(cx, window, "browser-extensions");
+    let mut offered = true;
+    ui(cx, window, |window, _| {
+        offered = window
+            .try_find_by_label("q7xk2mvp を Chrome から追加")
+            .is_some()
+    });
+    assert!(!offered, "{spot:?}");
+    pick(cx, window, "q7xk2mvp");
+    cx.run_until_parked();
+    ui(cx, window, |_, _| {});
+    let popup = format!("chrome-extension://{EXTENSION_ID}/popup/index.html");
+    assert!(
+        terms(cx, |t| t.pages.iter().any(|p| p.popup && p.url == popup)),
+        "{spot:?}"
+    );
+
+    click(cx, window, "browser-extensions");
+    pick(cx, window, "q7xk2mvp を外す");
+    cx.run_until_parked();
+    assert_eq!(
+        host.calls.borrow().last().cloned(),
+        Some(format!("remove {EXTENSION_ID}")),
+        "{spot:?}"
+    );
+    assert_eq!(saved_extensions(cx), Vec::new(), "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_adds_opens_and_removes_an_extension,
+    an_extension_from_a_browser_is_added_opened_and_removed_here
+);
+
+#[gpui_kit::test]
+fn a_saved_extension_loads_again_only_after_the_browser_updated_it(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let old = extension_in(root.path(), "Default", "8.12.44");
+    let host = use_extensions(cx, root.path());
+    host.installed.borrow_mut().push(EXTENSION_ID.into());
+    let dir = old.parent().unwrap().to_path_buf();
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| {
+            extensions::save(
+                &mut db.store,
+                &[extensions::Entry {
+                    dir: dir.clone(),
+                    name: "q7xk2mvp".into(),
+                    id: Some(EXTENSION_ID.into()),
+                    path: Some(old.clone()),
+                }],
+            )
+            .unwrap()
+        })
+    });
+    let newest = extension_in(root.path(), "Default", "8.12.48");
+    let (window, _) = open(cx);
+    open_page(cx, window, "https://ij8nrifm.example/a");
+    cx.run_until_parked();
+    assert_eq!(
+        host.calls.borrow().clone(),
+        vec![
+            "installed".to_owned(),
+            format!("remove {EXTENSION_ID}"),
+            format!("add {}", newest.display()),
+        ]
+    );
+    assert_eq!(
+        saved_extensions(cx)
+            .first()
+            .and_then(|entry| entry.path.clone()),
+        Some(newest)
+    );
+    open_page(cx, window, "https://ij8nrifm.example/b");
+    cx.run_until_parked();
+    assert_eq!(host.calls.borrow().len(), 3);
+}
+
+#[gpui_kit::test]
+fn a_saved_extension_that_is_still_loaded_is_not_added_again(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let path = extension_in(root.path(), "Default", "8.12.48");
+    let host = use_extensions(cx, root.path());
+    host.installed.borrow_mut().push(EXTENSION_ID.into());
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| {
+            extensions::save(
+                &mut db.store,
+                &[extensions::Entry {
+                    dir: path.parent().unwrap().to_path_buf(),
+                    name: "q7xk2mvp".into(),
+                    id: Some(EXTENSION_ID.into()),
+                    path: Some(path.clone()),
+                }],
+            )
+            .unwrap()
+        })
+    });
+    let (window, _) = open(cx);
+    open_page(cx, window, "https://ij8nrifm.example/a");
+    cx.run_until_parked();
+    assert_eq!(host.calls.borrow().clone(), vec!["installed".to_owned()]);
+}
+
+#[gpui_kit::test]
+fn the_extensions_button_shows_only_where_extensions_load(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, _) = open(cx);
+    open_page(cx, window, "https://ij8nrifm.example/a");
+    cx.update(|cx| cx.set_global(extensions::Support(false)));
+    assert!(!found(cx, window, "browser-extensions"));
+    cx.update(|cx| cx.set_global(extensions::Support(true)));
+    assert!(found(cx, window, "browser-extensions"));
+}
+
+#[test]
+fn an_extension_page_typed_in_the_url_bar_opens_as_it_is() {
+    let url = format!("chrome-extension://{EXTENSION_ID}/popup/index.html");
+    assert_eq!(browser::normalize(&url), url);
+    assert!(browser::opens_inside(&url));
 }

@@ -1252,6 +1252,13 @@ impl Terms {
         }
         self.show_error(text.into(), cx);
     }
+
+    pub(crate) fn tell(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.ask_owner(cx, || mirror::Cmd::Tell { text: text.clone() }) {
+            return;
+        }
+        self.show_notice(text.into(), cx);
+    }
 }
 
 fn hsla(rgb: u32) -> Hsla {
