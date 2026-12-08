@@ -6867,6 +6867,16 @@ every_place!(
 
 #[cfg(unix)]
 fn continues_the_cli_in_a_terminal_here(cx: &mut TestAppContext, spot: Spot) {
+    continues_the_cli(cx, spot, false);
+}
+
+#[cfg(unix)]
+fn continues_the_cli_from_its_id_in_a_reply_here(cx: &mut TestAppContext, spot: Spot) {
+    continues_the_cli(cx, spot, true);
+}
+
+#[cfg(unix)]
+fn continues_the_cli(cx: &mut TestAppContext, spot: Spot, from_reply: bool) {
     let world = start(cx);
     let sh = profile("sh", "/bin/sh");
     cx.update(|cx| {
@@ -6893,11 +6903,19 @@ fn continues_the_cli_in_a_terminal_here(cx: &mut TestAppContext, spot: Spot) {
     let at = cx.update(|cx| {
         talk.update(cx, |s, cx| {
             s.items.push(Item::Agent(run.clone()));
+            if from_reply {
+                s.items
+                    .push(Item::Assistant("q7xk2mvp 吾輩は猫である。".into()));
+            }
             cx.notify();
             s.items.len() - 1
         })
     });
-    let chip = ("ai-agent", at);
+    let chip: (&str, usize) = if from_reply {
+        ("agent-id-chip", 0)
+    } else {
+        ("ai-agent", at)
+    };
     for _ in 0..300 {
         cx.run_until_parked();
         if found_here(cx, &here, chip) {
@@ -6945,12 +6963,33 @@ fn continues_the_cli_in_a_terminal_here(cx: &mut TestAppContext, spot: Spot) {
     if !matches!(spot, Spot::Child) {
         assert_ne!(cx.update(|cx| cx.active_window()), Some(other), "{spot:?}");
     }
+    let first = cx.update(|cx| terms.read(cx).active_tab().map(|tab| tab.id));
+    if from_reply {
+        click_here(cx, &here, chip);
+        for _ in 0..100 {
+            cx.run_until_parked();
+            on.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(cx.update(|cx| terms.read(cx).tabs.len()), 1, "{spot:?}");
+        assert_eq!(
+            cx.update(|cx| terms.read(cx).active_tab().map(|tab| tab.id)),
+            first,
+            "{spot:?}"
+        );
+        assert!(found_here(cx, &here, "term-screen"), "{spot:?}");
+    }
     cx.update(|cx| malakt_mahoz::term::shared(cx).update(cx, |terms, cx| terms.close_all(cx)));
 }
 #[cfg(unix)]
 every_place!(
     every_place_continues_the_cli_in_a_terminal_here,
     continues_the_cli_in_a_terminal_here
+);
+#[cfg(unix)]
+every_place!(
+    every_place_continues_the_cli_from_its_id_in_a_reply_here,
+    continues_the_cli_from_its_id_in_a_reply_here
 );
 
 #[cfg(unix)]

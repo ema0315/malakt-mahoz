@@ -1,4 +1,5 @@
 pub mod agent_chip;
+mod agent_id_chip;
 pub mod ai;
 pub mod ai_pick;
 pub mod ai_settings;
