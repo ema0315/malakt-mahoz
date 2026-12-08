@@ -1750,19 +1750,24 @@ fn focus_window(view: &WebView, _: Parent) -> Result<(), String> {
 #[cfg(windows)]
 fn focus_window(_: &WebView, to: Parent) -> Result<(), String> {
     use windows::Win32::Foundation::{SetLastError, HWND, WIN32_ERROR};
-    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
     let RawWindowHandle::Win32(handle) = to.0 else {
         return Err("ウィンドウの番号を読めませんでした".to_owned());
     };
+    let target = HWND(handle.hwnd.get() as _);
     unsafe { SetLastError(WIN32_ERROR(0)) };
-    focus_moved(unsafe { SetFocus(Some(HWND(handle.hwnd.get() as _))) })
+    let previous = unsafe { SetFocus(Some(target)) };
+    focus_moved(previous, unsafe { GetFocus() }, target)
 }
 
 #[cfg(windows)]
 fn focus_moved(
     previous: windows::core::Result<windows::Win32::Foundation::HWND>,
+    now: windows::Win32::Foundation::HWND,
+    target: windows::Win32::Foundation::HWND,
 ) -> Result<(), String> {
     match previous {
+        _ if now == target => Ok(()),
         Err(e) if e.code().is_err() => Err(e.message()),
         _ => Ok(()),
     }
@@ -2180,14 +2185,23 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn keys_go_back_to_the_window_even_when_no_window_had_them_before() {
+    fn keys_go_back_to_the_window_when_the_window_ends_up_with_the_focus() {
         use super::focus_moved;
         use windows::core::{Error, HRESULT};
-        use windows::Win32::Foundation::{E_ACCESSDENIED, HWND};
-        assert_eq!(focus_moved(Ok(HWND(1 as _))), Ok(()));
-        assert_eq!(focus_moved(Err(Error::from_hresult(HRESULT(0)))), Ok(()));
+        use windows::Win32::Foundation::{E_ACCESSDENIED, E_INVALIDARG, HWND};
+        let window = HWND(1 as _);
+        let elsewhere = HWND(2 as _);
+        assert_eq!(focus_moved(Ok(elsewhere), window, window), Ok(()));
         assert_eq!(
-            focus_moved(Err(Error::from_hresult(E_ACCESSDENIED))),
+            focus_moved(Err(Error::from_hresult(HRESULT(0))), window, window),
+            Ok(())
+        );
+        assert_eq!(
+            focus_moved(Err(Error::from_hresult(E_INVALIDARG)), window, window),
+            Ok(())
+        );
+        assert_eq!(
+            focus_moved(Err(Error::from_hresult(E_ACCESSDENIED)), elsewhere, window),
             Err(Error::from_hresult(E_ACCESSDENIED).message())
         );
     }
