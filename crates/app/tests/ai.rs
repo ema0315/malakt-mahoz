@@ -4958,8 +4958,8 @@ fn thread_results(cx: &mut TestAppContext) -> Vec<malakt_mahoz::ai::ThreadResult
 fn the_parallel_chat_window_has_the_ai_settings_of_every_bot_window(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
     world.route("NEW");
-    world.reply(text_reply("ぷうわ。"));
-    say(cx, window, &pane, "吾輩は猫であ？");
+    world.reply(text_reply("名前はまだ無い。"));
+    say(cx, window, &pane, "吾輩は猫である。");
     wait(cx, "ワした感じがあった", |s| {
         s.parallel.len() == 1 && s.parallel[0].done
     });
@@ -4991,6 +4991,34 @@ fn the_parallel_chat_window_has_the_ai_settings_of_every_bot_window(cx: &mut Tes
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| worker.read(cx).effort), effort);
     assert_eq!(read(cx, |s| s.bot_choice(&bot).effort), effort);
+    let (model, other) = cx.update(|cx| {
+        let model = worker.read(cx).model().to_owned();
+        let other = shared
+            .read(cx)
+            .provider
+            .models()
+            .iter()
+            .find(|m| **m != model)
+            .unwrap()
+            .to_string();
+        (model, other)
+    });
+    let saved = cx.update(|cx| {
+        db::shared(cx)
+            .read(cx)
+            .store
+            .setting("ai.efforts")
+            .unwrap()
+            .unwrap_or_default()
+    });
+    assert!(saved.contains(&format!(":{model}\":\"high\"")), "{saved}");
+    cx.update(|cx| {
+        shared.update(cx, |s, cx| {
+            s.set_model(&other, cx);
+            s.set_model(&model, cx);
+        })
+    });
+    assert_eq!(read(cx, |s| s.effort), effort);
 
     click(cx, threads, "ai-menu");
     pick_menu_item(cx, threads, "設定");
