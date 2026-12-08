@@ -5987,6 +5987,8 @@ const EXTENSION_ID: &str = "kfmpbgnaojcdlhiekfmpbgnaojcdlhie";
 struct FakeHost {
     calls: RefCell<Vec<String>>,
     installed: RefCell<Vec<String>>,
+    hold_add: Cell<bool>,
+    held_add: RefCell<Option<extensions::Done<String>>>,
 }
 
 struct Hosting(Rc<FakeHost>);
@@ -6002,6 +6004,10 @@ impl extensions::Host for Hosting {
             .borrow_mut()
             .push(format!("add {}", path.display()));
         self.0.installed.borrow_mut().push(EXTENSION_ID.into());
+        if self.0.hold_add.get() {
+            *self.0.held_add.borrow_mut() = Some(done);
+            return;
+        }
         done(Ok(EXTENSION_ID.into()))
     }
     fn remove(&self, id: &str, done: extensions::Done<()>) {
@@ -6025,6 +6031,7 @@ fn extension_in(root: &std::path::Path, profile: &str, version: &str) -> std::pa
             "name": "__MSG_extName__",
             "version": version,
             "default_locale": "en",
+            "key": "q7xk2mvpw3nq8tdz",
             "action": {"default_popup": "popup/index.html"},
         })
         .to_string(),
@@ -6202,6 +6209,81 @@ fn a_saved_extension_that_is_still_loaded_is_not_added_again(cx: &mut TestAppCon
     open_page(cx, window, "https://ij8nrifm.example/a");
     cx.run_until_parked();
     assert_eq!(host.calls.borrow().clone(), vec!["installed".to_owned()]);
+}
+
+fn without_key(version_dir: &std::path::Path) {
+    let path = version_dir.join("manifest.json");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    manifest.as_object_mut().unwrap().remove("key");
+    std::fs::write(&path, manifest.to_string()).unwrap();
+}
+
+#[gpui_kit::test]
+fn an_extension_without_a_key_keeps_the_copy_it_was_added_from(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let old = extension_in(root.path(), "Default", "8.12.44");
+    without_key(&old);
+    let host = use_extensions(cx, root.path());
+    let old_copy = save_staged(cx, root.path(), &old);
+    let newer = extension_in(root.path(), "Default", "8.12.48");
+    without_key(&newer);
+    let (window, _) = open(cx);
+    open_page(cx, window, "https://ij8nrifm.example/a");
+    cx.run_until_parked();
+    assert_eq!(
+        host.calls.borrow().clone(),
+        vec![
+            "installed".to_owned(),
+            format!("add {}", old_copy.display())
+        ]
+    );
+    assert_eq!(
+        saved_extensions(cx)
+            .first()
+            .and_then(|entry| entry.path.clone()),
+        Some(old_copy.clone())
+    );
+    assert!(!staged(root.path(), &newer).exists());
+}
+
+#[gpui_kit::test]
+fn an_extension_removed_while_it_updates_stays_removed(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let old = extension_in(root.path(), "Default", "8.12.44");
+    let host = use_extensions(cx, root.path());
+    host.installed.borrow_mut().push(EXTENSION_ID.into());
+    save_staged(cx, root.path(), &old);
+    let newer = extension_in(root.path(), "Default", "8.12.48");
+    host.hold_add.set(true);
+    let (window, _) = open(cx);
+    open_page(cx, window, "https://ij8nrifm.example/a");
+    cx.run_until_parked();
+    let entry = saved_extensions(cx).remove(0);
+    cx.update(|cx| extensions::remove(entry, cx));
+    cx.run_until_parked();
+    assert_eq!(saved_extensions(cx), Vec::new());
+    let done = host
+        .held_add
+        .borrow_mut()
+        .take()
+        .expect("読み込みを待っている");
+    done(Ok(EXTENSION_ID.into()));
+    cx.run_until_parked();
+    assert_eq!(saved_extensions(cx), Vec::new());
+    assert_eq!(
+        host.calls.borrow().clone(),
+        vec![
+            "installed".to_owned(),
+            format!("add {}", staged(root.path(), &newer).display()),
+            format!("remove {EXTENSION_ID}"),
+            format!("remove {EXTENSION_ID}"),
+        ]
+    );
+    assert!(host.installed.borrow().is_empty());
+    assert!(!staged(root.path(), &newer).exists());
 }
 
 #[gpui_kit::test]

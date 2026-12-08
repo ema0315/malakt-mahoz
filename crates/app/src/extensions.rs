@@ -46,6 +46,7 @@ pub struct Manifest {
     pub version: Vec<u32>,
     pub popup: Option<String>,
     pub options: Option<String>,
+    pub keyed: bool,
 }
 
 impl Manifest {
@@ -113,6 +114,7 @@ pub fn manifest(dir: &Path) -> Result<Manifest, String> {
             .or_else(|| field(&["browser_action", "default_popup"]))
             .or_else(|| field(&["page_action", "default_popup"])),
         options: field(&["options_ui", "page"]).or_else(|| field(&["options_page"])),
+        keyed: json.get("key").and_then(Value::as_str).is_some(),
     })
 }
 
@@ -443,9 +445,32 @@ fn staging(cx: &App) -> PathBuf {
     )
 }
 
+fn kept_copy(entry: &Entry) -> Option<(PathBuf, Manifest)> {
+    let path = entry.path.clone()?;
+    let manifest = manifest(&path).ok()?;
+    (!manifest.keyed).then_some((path, manifest))
+}
+
+fn take_back(id: String, root: PathBuf, dir: PathBuf, name: String, cx: &mut App) {
+    let host = host(cx);
+    wait(
+        cx,
+        move |done| host.remove(&id, done),
+        move |result, cx| {
+            if let Err(e) = result.and_then(|()| clear_all(&root, &dir)) {
+                fail(format!("拡張機能「{name}」を外せませんでした: {e}"), cx);
+            }
+        },
+    );
+}
+
 fn install(entry: Entry, notice: bool, cx: &mut App) {
     let root = staging(cx);
-    let (path, manifest) = match stage(&root, &entry.dir) {
+    let found = match (!notice).then(|| kept_copy(&entry)).flatten() {
+        Some(kept) => Ok(kept),
+        None => stage(&root, &entry.dir),
+    };
+    let (path, manifest) = match found {
         Ok(staged) => staged,
         Err(e) => {
             return fail(
@@ -465,20 +490,27 @@ fn install(entry: Entry, notice: bool, cx: &mut App) {
     wait(cx, add, move |result, cx| {
         end(&entry.dir, cx);
         let name = manifest.name.clone();
-        let saved = result.and_then(|id| {
-            update(cx, |list| {
-                let next = Entry {
-                    dir: entry.dir.clone(),
-                    name: name.clone(),
-                    id: Some(id),
-                    path: Some(path.clone()),
-                };
-                match list.iter_mut().find(|e| e.dir == entry.dir) {
-                    Some(have) => *have = next,
-                    None => list.push(next),
-                }
-            })
+        let id = match result {
+            Ok(id) => id,
+            Err(e) => return fail(format!("拡張機能「{name}」を読み込めませんでした: {e}"), cx),
+        };
+        let mut kept = true;
+        let saved = update(cx, |list| {
+            let next = Entry {
+                dir: entry.dir.clone(),
+                name: name.clone(),
+                id: Some(id.clone()),
+                path: Some(path.clone()),
+            };
+            match list.iter_mut().find(|e| e.dir == entry.dir) {
+                Some(have) => *have = next,
+                None if notice => list.push(next),
+                None => kept = false,
+            }
         });
+        if !kept {
+            return take_back(id, root, entry.dir, name, cx);
+        }
         let cleared = saved.and_then(|()| clear_older(&root, &entry.dir, &path));
         match cleared {
             Ok(()) if notice => tell(format!("拡張機能「{name}」を追加しました"), cx),
@@ -490,9 +522,12 @@ fn install(entry: Entry, notice: bool, cx: &mut App) {
 
 fn current(entry: &Entry, root: &Path, installed: &[String]) -> bool {
     let loaded = entry.id.as_ref().is_some_and(|id| installed.contains(id));
-    let newest = unpacked(&entry.dir)
-        .ok()
-        .map(|(_, manifest)| staged_path(root, &entry.dir, &manifest));
+    let newest = match kept_copy(entry) {
+        Some((path, _)) => Some(path),
+        None => unpacked(&entry.dir)
+            .ok()
+            .map(|(_, manifest)| staged_path(root, &entry.dir, &manifest)),
+    };
     let path = newest.or_else(|| entry.path.clone());
     loaded
         && path.is_some()
