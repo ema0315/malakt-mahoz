@@ -863,6 +863,7 @@ impl AiPane {
                 .auto_grow(1, 12)
         });
         let settings = cx.new(|cx| crate::ai_settings::AiSettings::new(window, cx));
+        settings.update(cx, |settings, cx| settings.follow(session.clone(), cx));
         let bot_name = cx.new(|cx| InputState::new(window, cx));
         let shell_input = cx.new(|cx| InputState::new(window, cx));
         let chats_search = cx.new(|cx| InputState::new(window, cx).placeholder("検索"));
@@ -1150,6 +1151,8 @@ impl AiPane {
         ];
         self.picker
             .update(cx, |picker, cx| picker.set_session(session.clone(), cx));
+        self.settings
+            .update(cx, |settings, cx| settings.follow(session.clone(), cx));
         self.session = session;
         self.open_tools.clear();
         self.talk = None;

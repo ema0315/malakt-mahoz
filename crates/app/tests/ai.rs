@@ -5026,6 +5026,10 @@ fn the_parallel_chat_window_has_the_ai_settings_of_every_bot_window(cx: &mut Tes
         assert!(window.try_find("ai-settings-toggle").is_some());
         assert!(window.try_find("ai-service-open").is_some());
     });
+    click(cx, threads, ("ai-effort", Effort::Low as usize));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| worker.read(cx).effort), Effort::Low);
+    assert_eq!(read(cx, |s| s.bot_choice(&bot).effort), Effort::Low);
     click(cx, threads, "ai-settings-toggle");
     ui(cx, threads, |window, _| {
         assert!(window.try_find("ai-service-open").is_none());
