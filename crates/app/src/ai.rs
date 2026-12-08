@@ -3906,10 +3906,7 @@ impl Session {
         }
     }
 
-    fn guest_changed(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
-        let Some(at) = self.guests.iter().position(|g| g.session == *session) else {
-            return;
-        };
+    fn take_picks(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
         if session.read(cx).picked {
             let choice = session.update(cx, |g, _| {
                 g.picked = false;
@@ -3926,6 +3923,13 @@ impl Session {
             });
             self.keep_cursor_params(params, cx);
         }
+    }
+
+    fn guest_changed(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
+        let Some(at) = self.guests.iter().position(|g| g.session == *session) else {
+            return;
+        };
+        self.take_picks(session, cx);
         if session.read(cx).busy {
             if self.guests[at].views == 0 && session.read(cx).pending.is_some() {
                 session.update(cx, |g, cx| g.answer(Decision::Deny, cx));
@@ -4084,6 +4088,7 @@ impl Session {
         let Some(ix) = self.parallel.iter().position(|p| p.session == *worker) else {
             return;
         };
+        self.take_picks(worker, cx);
         if worker.read(cx).busy {
             let p = &mut self.parallel[ix];
             if p.done {
@@ -5876,7 +5881,7 @@ impl Session {
 
     fn remember(&mut self, cx: &mut Context<Self>) {
         if self.worker {
-            self.picked = self.guest;
+            self.picked = true;
             return;
         }
         let Ok(bot) = self.current_bot(cx) else {
@@ -7927,7 +7932,7 @@ impl Session {
     }
 
     fn save_pick(&mut self, key: &str, value: &str, cx: &mut Context<Self>) -> bool {
-        self.guest || self.save_setting(key, value, cx)
+        self.worker || self.save_setting(key, value, cx)
     }
 
     fn save_customs(&mut self, customs: &[Provider], cx: &mut Context<Self>) -> bool {
@@ -8362,7 +8367,7 @@ impl Session {
         }
         let mut params = self.cursor_params.clone();
         params.insert(model, key);
-        if self.guest {
+        if self.worker {
             self.cursor_params = params;
             self.cursor_picked = true;
             cx.notify();
