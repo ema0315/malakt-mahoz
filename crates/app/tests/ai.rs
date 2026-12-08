@@ -52,6 +52,7 @@ struct World {
     local: Arc<Mutex<std::collections::HashMap<String, (u16, Value)>>>,
     shows: Arc<Mutex<std::collections::HashMap<String, Value>>>,
     probed: Arc<Mutex<Vec<String>>>,
+    config: Option<AiConfig>,
 }
 
 impl World {
@@ -142,6 +143,7 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         local: Arc::default(),
         shows: Arc::default(),
         probed: Arc::default(),
+        config: None,
     };
     let (local, shows, probed) = (
         world.local.clone(),
@@ -392,6 +394,10 @@ fn start_with(cx: &mut TestAppContext, store: Store) -> World {
         }),
         files: world.files.path().to_path_buf(),
         warming: world.warming.clone(),
+    };
+    let world = World {
+        config: Some(config.clone()),
+        ..world
     };
     cx.update(|cx| malakt_mahoz::init_with(store, config, cx));
     world
@@ -12265,16 +12271,37 @@ fn a_comment_to_a_bot_is_its_instruction_and_it_answers_in_a_comment(cx: &mut Te
     world.reply(text_reply("なかったただ彼、ったばかりである吾輩は猫であ。"));
     comment_on_detail(cx, window, &view, "q7xk2mvpさん、という考もなかったか");
     wait(cx, "でニャーニャー泣い", |s| {
-        s.parallel.len() == 2 && s.parallel.iter().all(|p| p.done)
+        s.parallel.len() == 1 && s.parallel[0].done && s.chats.len() == 1
     });
-    assert_eq!(world.sent().len(), 3);
+    let sent = world.sent();
+    assert_eq!(sent.len(), 3);
+    let again = without_cache_marks(sent[2].2.clone());
+    let before = without_cache_marks(sent[1].2.clone());
+    assert_eq!(again["system"], before["system"]);
+    let messages = again["messages"].as_array().unwrap();
+    assert_eq!(messages[..3], before["messages"].as_array().unwrap()[..]);
+    assert_eq!(messages.len(), 5);
+    assert!(
+        last_said(&sent[2].2).contains("[添えたコメント「q7xk2mvpさん、という考もなかったか」]")
+    );
+    assert_eq!(notices(cx).len(), 2);
+    assert_eq!(notices(cx)[0].chat_id.as_deref(), Some(chat.as_str()));
 
     comment_on_detail(cx, window, &view, "@Epjomkef ニャー泣いていた事だ");
     comment_on_detail(cx, window, &view, "であった q7xk2mvp と");
     comment_on_detail(cx, window, &view, "かしその当時は何と");
     cx.run_until_parked();
     assert_eq!(world.sent().len(), 3);
-    assert_eq!(read(cx, |s| s.parallel.len()), 2);
+    assert_eq!(read(cx, |s| s.parallel.len()), 1);
+}
+
+fn last_said(body: &Value) -> String {
+    body["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|block| block["text"].as_str())
+        .collect()
 }
 
 #[gpui_kit::test]
@@ -12363,18 +12390,18 @@ fn imported_comments_are_left_out_but_comments_written_around_an_import_go_to_th
         })
     });
     wait(cx, "何という考", |s| {
-        s.parallel.len() == 2 && s.parallel.iter().all(|p| p.done)
+        s.parallel.len() == 1 && s.parallel[0].done && world.sent().len() == 2
     });
     cx.run_until_parked();
     let sent = world.sent();
     assert_eq!(sent.len(), 2);
-    let first = sent[1].2["messages"][0]["content"][0]["text"].to_string();
+    let first = last_said(&sent[1].2);
     assert!(first.contains("何という考"), "{first}");
 
     world.reply(text_reply("は猫である名前はまだ無いどこで生。"));
     comment_on_detail(cx, window, &view, "@q7xk2mvp かしその当時は何と");
     wait(cx, "かしその当", |s| {
-        s.parallel.len() == 3 && s.parallel.iter().all(|p| p.done)
+        s.parallel.len() == 1 && s.parallel[0].done && world.sent().len() == 3
     });
     assert_eq!(world.sent().len(), 3);
 }
@@ -12431,18 +12458,24 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
     assert_eq!(root.actor.bot_id(), Some(helper.id.as_str()));
     assert_eq!(notices(cx), 1);
 
+    let chat = read(cx, |s| s.chats[0].id.clone());
+    let saved = |cx: &mut TestAppContext| {
+        let key = format!("ai.chat.{chat}");
+        cx.update(|cx| db::shared(cx).read(cx).store.setting(&key).unwrap())
+    };
+    let answered = saved(cx);
+
     world.reply(text_reply("NONE"));
     comment_on_detail(cx, window, &view, "かしその当時は何と");
-    wait(cx, "かしその当時は何", done(1));
+    wait(cx, "かしその当時は何", |s| s.parallel.is_empty());
     let sent = world.sent();
     assert_eq!(sent.len(), 3);
-    let first = sent[2].2["messages"][0]["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let first = last_said(&sent[2].2);
     assert!(first.contains("NONE とだけ答えてください"), "{first}");
+    assert_eq!(sent[2].2["messages"].as_array().unwrap().len(), 5);
     assert_eq!(notices(cx), 1);
     assert_eq!(read(cx, |s| s.chats.len()), 1);
+    assert_eq!(saved(cx), answered);
     assert_eq!(comments(cx).len(), 3);
 
     world.tool("d1", "delete_task", json!({"id": task}));
@@ -12458,8 +12491,11 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
     })
     .unwrap();
     comment_on_detail(cx, window, &view, "この書生というのは時々我");
-    wait(cx, "この書生という", |s| s.parallel.len() == 2);
-    let worker = read(cx, |s| s.parallel[1].session.clone());
+    wait(cx, "この書生という", |s| {
+        s.parallel.len() == 1 && !s.parallel[0].done
+    });
+    let worker = read(cx, |s| s.parallel[0].session.clone());
+    assert_eq!(cx.update(|cx| worker.read(cx).chat_id().to_owned()), chat);
     cx.run_until_parked();
     assert!(cx.update(|cx| worker.read(cx).pending.is_some()));
     let answering = |cx: &mut TestAppContext| {
@@ -12479,18 +12515,82 @@ fn a_reply_after_a_bot_comment_goes_to_that_bot(cx: &mut TestAppContext) {
         assert!(window.try_find(("bot-answering-main", 0usize)).is_none());
     });
     worker.update(cx, |w, cx| w.answer(malakt_mahoz::ai::Decision::Deny, cx));
-    wait(cx, "かとんと見当がつかぬ", done(2));
+    wait(cx, "かとんと見当がつかぬ", done(1));
     assert!(answering(cx).is_empty());
-    let first = world.sent()[3].2["messages"][0]["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    assert_eq!(read(cx, |s| s.chats.len()), 1);
+    assert_eq!(world.sent()[3].2["messages"].as_array().unwrap().len(), 5);
+    let first = last_said(&world.sent()[3].2);
     assert!(first.contains(&format!("reply_to: {}", root.id)), "{first}");
     assert!(!first.contains("NONE"), "{first}");
     let list = comments(cx);
     assert_eq!(list.len(), 5);
     assert_eq!(list[4].reply_to.as_deref(), Some(root.id.as_str()));
     assert_eq!(notices(cx), 2);
+}
+
+#[gpui_kit::test]
+fn a_comment_to_the_same_bot_on_the_task_continues_its_chat_after_the_app_opens_again(
+    cx: &mut TestAppContext,
+) {
+    let mut store = Store::open_in_memory().unwrap();
+    let helper = store.create_ai_bot("q7xk2mvp", "かったから").unwrap();
+    let task = store
+        .create_task(None, &malakt_core::TaskDraft::titled("浮いた時ばかり"))
+        .unwrap()
+        .id;
+    let world = start_keyed(cx, store, "sk-ant-1");
+    session(cx).update(cx, |s, cx| s.set_track(false, cx));
+    world.reply(text_reply("えて煮て食うという話であるし。"));
+    add_comment(cx, &task, "@q7xk2mvp 々我々を捕えて煮て食うと");
+    wait(cx, "々我々を捕えて", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done && s.chats.len() == 1
+    });
+    let chat = read(cx, |s| s.chats[0].clone());
+    assert_eq!(chat.comment.as_deref(), Some(task.as_str()));
+    assert_eq!(chat.bot.as_deref(), Some(helper.id.as_str()));
+
+    let shared = session(cx);
+    shared.update(cx, |s, cx| s.open_chat(&chat.id, cx));
+    cx.run_until_parked();
+    shared.update(cx, |s, cx| s.clear(cx));
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.chats[0].comment.clone()), Some(task.clone()));
+    drop(shared);
+
+    let config = world.config.clone().unwrap();
+    cx.update(|cx| malakt_mahoz::ai::init(config, cx));
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.chats[0].clone()).comment, chat.comment);
+    assert!(read(cx, |s| s.parallel.is_empty()));
+
+    world.reply(text_reply("なかったただ彼、ったばかりである吾輩は猫であ。"));
+    add_comment(cx, &task, "q7xk2mvpさん、という考もなかったか");
+    wait(cx, "という考もなかった", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let (before, again) = (
+        without_cache_marks(sent[0].2.clone()),
+        without_cache_marks(sent[1].2.clone()),
+    );
+    assert_eq!(again["system"], before["system"]);
+    assert_eq!(again["messages"][0], before["messages"][0]);
+    assert_eq!(again["messages"].as_array().unwrap().len(), 3);
+    assert!(last_said(&sent[1].2).contains("という考もなかったか"));
+    assert_eq!(
+        read(cx, |s| s
+            .chats
+            .iter()
+            .map(|c| c.id.clone())
+            .collect::<Vec<_>>()),
+        std::slice::from_ref(&chat.id)
+    );
+    let notes = cx.update(|cx| db::shared(cx).read(cx).store.notices(10).unwrap());
+    assert_eq!(notes.len(), 2);
+    assert!(notes
+        .iter()
+        .all(|n| n.chat_id.as_deref() == Some(chat.id.as_str())));
 }
 
 #[gpui_kit::test]

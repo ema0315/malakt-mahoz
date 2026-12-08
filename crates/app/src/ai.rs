@@ -814,6 +814,8 @@ pub struct ChatInfo {
     pub title: SharedString,
     pub task: Option<String>,
     pub bot: Option<String>,
+    #[serde(default)]
+    pub comment: Option<String>,
     pub updated: i64,
     pub preview: SharedString,
 }
@@ -2429,6 +2431,7 @@ impl Session {
                             title: v["title"].as_str().unwrap_or_default().to_owned().into(),
                             task: v["task"].as_str().map(str::to_owned),
                             bot: v["bot"].as_str().map(str::to_owned),
+                            comment: v["comment"].as_str().map(str::to_owned),
                             updated: v["updated"].as_i64().unwrap_or(0),
                             preview: v["preview"].as_str().unwrap_or_default().to_owned().into(),
                         });
@@ -2885,7 +2888,7 @@ impl Session {
             .map(|c| {
                 serde_json::json!({
                     "id": c.id, "title": c.title, "task": c.task, "bot": c.bot,
-                    "updated": c.updated, "preview": c.preview,
+                    "comment": c.comment, "updated": c.updated, "preview": c.preview,
                 })
             })
             .collect();
@@ -2934,6 +2937,7 @@ impl Session {
             return false;
         }
         let title = self.chat_title();
+        let comment = self.comment_of(&id);
         self.chats.retain(|c| c.id != id);
         self.chats.insert(
             0,
@@ -2942,6 +2946,7 @@ impl Session {
                 title,
                 task: self.chat_task.as_ref().map(|(id, _)| id.clone()),
                 bot: self.bot.clone(),
+                comment,
                 updated: malakt_core::now_ms(),
                 preview: chat_preview(&self.items),
             },
@@ -3957,6 +3962,7 @@ impl Session {
                     cx,
                 );
             } else if self.save_setting(&chat_key(&id), &json, cx) {
+                let comment = self.comment_of(&id);
                 self.chats.retain(|c| c.id != id);
                 self.chats.insert(
                     0,
@@ -3965,6 +3971,7 @@ impl Session {
                         title,
                         task,
                         bot,
+                        comment,
                         updated: malakt_core::now_ms(),
                         preview,
                     },
@@ -4166,6 +4173,10 @@ impl Session {
             return;
         }
         if self.save_setting(&chat_key(&id), &json, cx) {
+            let comment = match &self.parallel[ix].after {
+                Some(After::Comment(call)) => Some(call.task.clone()),
+                _ => self.comment_of(&id),
+            };
             self.chats.retain(|c| c.id != id);
             self.chats.insert(
                 0,
@@ -4174,6 +4185,7 @@ impl Session {
                     title: title.clone(),
                     task: None,
                     bot,
+                    comment,
                     updated: malakt_core::now_ms(),
                     preview,
                 },
@@ -4671,7 +4683,7 @@ impl Session {
         let dedupe = match after {
             After::CheckIn(_) => format!("check_in:{chat}"),
             After::Routine { .. } => format!("routine:{chat}"),
-            After::Comment(_) => format!("comment:{chat}"),
+            After::Comment(call) => format!("comment:{chat}:{}", call.comment),
         };
         let result = self.db.update(cx, |db, cx| {
             let made = match after {
@@ -6536,6 +6548,13 @@ impl Session {
                 named,
                 workspace: task.workspace_id.clone(),
             });
+            if let Some(ix) = self.comment_chat(&bot.id, &task.id, cx) {
+                if !self.continue_comment_chat(ix, queued, &bot.name, after, cx) {
+                    let why = self.error.take().map(|e| e.to_string()).unwrap_or_default();
+                    self.call_failed(comment, &format!("{}: {why}", bot.name), cx);
+                }
+                continue;
+            }
             if !self.start_parallel_as(
                 queued,
                 Some(bot.id.clone()),
@@ -6549,6 +6568,100 @@ impl Session {
             }
         }
         cx.notify();
+    }
+
+    fn comment_of(&self, chat: &str) -> Option<String> {
+        self.chats
+            .iter()
+            .find(|c| c.id == chat)
+            .and_then(|c| c.comment.clone())
+    }
+
+    fn comment_chat(&mut self, bot: &str, task: &str, cx: &mut Context<Self>) -> Option<usize> {
+        let answers = |after: &Option<After>| matches!(after, Some(After::Comment(call)) if call.bot_id == bot && call.task == task);
+        let kept = self.parallel.iter().rposition(|p| answers(&p.after));
+        let chat = match kept {
+            Some(ix) => self.parallel[ix].session.read(cx).conversation.clone(),
+            None => self
+                .chats
+                .iter()
+                .find(|c| c.comment.as_deref() == Some(task) && c.bot.as_deref() == Some(bot))?
+                .id
+                .clone(),
+        };
+        if chat == self.conversation
+            || self.chat_running(&chat)
+            || self.guest_at(&chat, cx).is_some()
+        {
+            return None;
+        }
+        if kept.is_some() {
+            return kept;
+        }
+        self.thread_session(&chat, cx)?;
+        self.parallel
+            .iter()
+            .position(|p| p.session.read(cx).conversation == chat)
+    }
+
+    fn continue_comment_chat(
+        &mut self,
+        ix: usize,
+        queued: Queued,
+        name: &str,
+        after: After,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let worker = self.parallel[ix].session.clone();
+        let workspace = match &after {
+            After::Comment(call) => call.workspace.clone(),
+            _ => None,
+        };
+        let after = match (&self.parallel[ix].after, after) {
+            (Some(After::Comment(old)), After::Comment(new)) if !self.parallel[ix].done => {
+                After::Comment(CommentCall {
+                    named: old.named || new.named,
+                    ..new
+                })
+            }
+            (_, after) => after,
+        };
+        let title: SharedString = format!("{name}: {}", after.title()).into();
+        worker.update(cx, |w, _| {
+            w.workspace = workspace;
+            w.attached = queued.attached.clone();
+            w.attached_workspaces = queued.attached_workspaces.clone();
+            w.attached_comments = queued.attached_comments.clone();
+            w.files = queued.files.clone();
+        });
+        let p = &mut self.parallel[ix];
+        let before = (p.after.replace(after.clone()), p.title.clone());
+        p.title = title;
+        let sent = worker.update(cx, |w, cx| w.send(&queued.text, queued.place.clone(), cx));
+        if !sent {
+            let why = worker.read(cx).error.clone();
+            let p = &mut self.parallel[ix];
+            (p.after, p.title) = before;
+            self.error = Some(
+                format!(
+                    "「{}」を前の会話で送れませんでした{}",
+                    clip_chars(&queued.text, 20),
+                    why.map(|e| format!(": {e}")).unwrap_or_default()
+                )
+                .into(),
+            );
+            return false;
+        }
+        let shown: SharedString = after.title().into();
+        worker.update(cx, |w, _| {
+            for item in &mut w.items {
+                if matches!(item, Item::User(text) if text.as_ref() == queued.text) {
+                    *item = Item::Notice(shown.clone());
+                }
+            }
+        });
+        cx.notify();
+        true
     }
 
     fn call_failed(&mut self, comment: &malakt_core::Comment, why: &str, cx: &mut Context<Self>) {
