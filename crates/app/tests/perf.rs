@@ -611,3 +611,107 @@ fn settings(cx: &mut TestAppContext) {
         time
     });
 }
+
+fn notice_count() -> usize {
+    std::env::var("MALAKT_PERF_NOTICES")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(50_000)
+}
+
+#[gpui_kit::test]
+#[ignore = "があった mise run perf という"]
+fn notices(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    let tasks: Vec<String> = (0..200)
+        .map(|i| {
+            let draft = TaskDraft {
+                title: format!("q7xk2mvp {i}"),
+                ..Default::default()
+            };
+            store.create_task(None, &draft).unwrap().id
+        })
+        .collect();
+    let seeded = Instant::now();
+    for i in 0..notice_count() {
+        let dedupe = format!("p{i}");
+        let chat = format!("c{}", i % 50);
+        if i % 2 == 0 {
+            store
+                .add_bot_comment_notice("q7xk2mvp", "m2kx9pqa", &chat, &dedupe, &tasks[i % 200])
+                .unwrap();
+        } else {
+            store
+                .add_bot_check_in_notice("q7xk2mvp", "m2kx9pqa", &chat, &dedupe)
+                .unwrap();
+        }
+    }
+    let ids: Vec<String> = store
+        .notices(usize::MAX >> 1)
+        .unwrap()
+        .into_iter()
+        .map(|n| n.id)
+        .collect();
+    store.mark_notices_delivered(&ids).unwrap();
+    report("通知を入れる", seeded.elapsed());
+
+    let started = Instant::now();
+    cx.update(|cx| malakt_mahoz::init(store, cx));
+    let (window, view) = open(cx);
+    frame(cx, window);
+    cx.run_until_parked();
+    report("起動して最初の絵", started.elapsed());
+
+    measure("読み直す", 19, || {
+        cx.update(|cx| view.update(cx, |v, cx| v.reload(cx)));
+    });
+
+    measure("データの変更を知らせる", 19, || {
+        cx.update(|cx| db::shared(cx).update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+    });
+
+    let mut open = false;
+    measure("通知の一覧を開く・閉じる", 19, || {
+        open = !open;
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |v, cx| {
+                v.modal = if open {
+                    malakt_mahoz::Modal::Notices
+                } else {
+                    malakt_mahoz::Modal::None
+                };
+                cx.notify();
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+    });
+
+    let mut c = 0;
+    measure("会話の通知を既読にする", 19, || {
+        c += 1;
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, _| {
+                db.store.mark_chat_notices_read(&format!("x{c}")).unwrap();
+            })
+        });
+    });
+    measure("タスクの通知を既読にする", 19, || {
+        c += 1;
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, _| {
+                db.store.mark_task_notices_read(&format!("x{c}")).unwrap();
+            })
+        });
+    });
+
+    measure("2 秒ごとの見回り", 50, || {
+        cx.update(|cx| {
+            db::shared(cx).update(cx, |db, _| {
+                let _ = db.changed_outside();
+                let _ = db.expire_notices(db::unix_now());
+            });
+        });
+    });
+}
