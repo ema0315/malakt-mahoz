@@ -43,13 +43,7 @@ fn build(
     pane: Option<WeakEntity<AiPane>>,
     cx: &App,
 ) -> Option<AnyElement> {
-    let cli = Cli::from_key(&run.cli)?;
-    let program = crate::ai::shared(cx).read(cx).agent_program.clone();
-    let line = |shell: &malakt_ai::shell::Shell| {
-        let program = program.as_deref().unwrap_or(cli.program());
-        agent::resume_line(shell, cli, program, &run.id, run.inner.as_deref())
-    };
-    let shown: SharedString = line(&term::shell_of_id(&run.shell)).into();
+    let (cli, shown) = resume_command(run, cx)?;
     let run = run.clone();
     let copied = shown.clone();
     Some(
@@ -70,27 +64,46 @@ fn build(
                     .when(!spaced && small, |b| {
                         b.tooltip(format!("{} で続ける", cli.label()))
                     })
-                    .on_click(move |_, window, cx| {
-                        term::shared(cx).update(cx, |terms, cx| {
-                            terms.open_agent_run(&run, program.clone(), cx);
-                        });
-                        match pane.as_ref().and_then(WeakEntity::upgrade) {
-                            Some(pane) => {
-                                pane.update(cx, |pane, cx| pane.show_terminal_here(window, cx))
-                            }
-                            None => crate::ai_tools::reveal_shell(window, cx),
-                        }
-                    }),
+                    .on_click(move |_, window, cx| continue_run(&run, pane.as_ref(), window, cx)),
             ))
             .test_support()
-            .right_menu(move |menu, _, _| {
-                let text = copied.clone();
-                menu.item(
-                    PopupMenuItem::new("再開のコマンドをコピー").on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()))
-                    }),
-                )
-            })
+            .right_menu(move |menu, _, _| copy_menu(menu, copied.clone()))
             .into_any_element(),
+    )
+}
+
+pub(crate) fn resume_command(run: &AgentRun, cx: &App) -> Option<(Cli, SharedString)> {
+    let cli = Cli::from_key(&run.cli)?;
+    let program = crate::ai::shared(cx).read(cx).agent_program.clone();
+    let program = program.as_deref().unwrap_or(cli.program());
+    let shell = term::shell_of_id(&run.shell);
+    let line = agent::resume_line(&shell, cli, program, &run.id, run.inner.as_deref());
+    Some((cli, line.into()))
+}
+
+pub(crate) fn continue_run(
+    run: &AgentRun,
+    pane: Option<&WeakEntity<AiPane>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let program = crate::ai::shared(cx).read(cx).agent_program.clone();
+    term::shared(cx).update(cx, |terms, cx| {
+        terms.open_agent_run(run, program, cx);
+    });
+    match pane.and_then(WeakEntity::upgrade) {
+        Some(pane) => pane.update(cx, |pane, cx| pane.show_terminal_here(window, cx)),
+        None => crate::ai_tools::reveal_shell(window, cx),
+    }
+}
+
+pub(crate) fn copy_menu(
+    menu: gpui_kit::component::menu::PopupMenu,
+    command: SharedString,
+) -> gpui_kit::component::menu::PopupMenu {
+    menu.item(
+        PopupMenuItem::new("再開のコマンドをコピー").on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(command.to_string()))
+        }),
     )
 }

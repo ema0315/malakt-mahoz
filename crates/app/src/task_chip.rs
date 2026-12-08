@@ -23,6 +23,14 @@ pub fn extensions() -> MarkdownExtensions {
         .plugin(crate::artifact_chip::ArtifactChip)
 }
 
+pub(crate) fn extensions_in(
+    pane: &gpui_kit::WeakEntity<crate::ai_view::AiPane>,
+) -> MarkdownExtensions {
+    extensions()
+        .plugin(crate::agent_id_chip::AgentIdChip { pane: pane.clone() })
+        .parser_revision(2)
+}
+
 struct TaskChip;
 
 #[derive(Clone)]

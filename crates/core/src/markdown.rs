@@ -204,6 +204,88 @@ pub fn with_mentions(source: &str, names: &[&str], url: &dyn Fn(usize) -> String
     out
 }
 
+pub fn with_agent_ids(source: &str, ids: &[&str]) -> String {
+    let ids: Vec<&str> = ids
+        .iter()
+        .copied()
+        .filter(|id| !id.is_empty() && source.contains(*id))
+        .collect();
+    if ids.is_empty() {
+        return source.to_owned();
+    }
+    let Some(root) = parse(source) else {
+        return source.to_owned();
+    };
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    agent_walk(&root, source, &ids, &mut edits);
+    let mut out = String::with_capacity(source.len() + edits.len() * 48);
+    let mut from = 0;
+    for (start, end, text) in &edits {
+        out.push_str(&source[from..*start]);
+        out.push_str(text);
+        from = *end;
+    }
+    out.push_str(&source[from..]);
+    out
+}
+
+fn agent_link(id: &str) -> String {
+    format!("[{id}]({}{id})", crate::issueref::AGENT)
+}
+
+fn is_id_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '-' || c == '_'
+}
+
+fn agent_spans(text: &str, ids: &[&str]) -> Vec<(usize, usize, usize)> {
+    let mut found: Vec<(usize, usize, usize)> = Vec::new();
+    for (ix, id) in ids.iter().enumerate() {
+        for (at, _) in text.match_indices(id) {
+            let end = at + id.len();
+            let before = text[..at].chars().next_back();
+            let after = text[end..].chars().next();
+            if before.is_some_and(is_id_char) || after.is_some_and(is_id_char) {
+                continue;
+            }
+            found.push((at, end, ix));
+        }
+    }
+    found.sort_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end)));
+    let mut kept: Vec<(usize, usize, usize)> = Vec::new();
+    for span in found {
+        if kept.last().is_none_or(|last| span.0 >= last.1) {
+            kept.push(span);
+        }
+    }
+    kept
+}
+
+fn agent_walk(node: &Node, source: &str, ids: &[&str], edits: &mut Vec<(usize, usize, String)>) {
+    let span = node
+        .position()
+        .map(|p| (p.start.offset, p.end.offset))
+        .filter(|&(start, end)| source.get(start..end).is_some());
+    match (node, span) {
+        (Node::Link(_) | Node::LinkReference(_) | Node::Code(_) | Node::Html(_), _) => {}
+        (Node::InlineCode(code), Some((start, end))) => {
+            let value = code.value.trim();
+            if let Some(id) = ids.iter().find(|id| **id == value) {
+                edits.push((start, end, agent_link(id)));
+            }
+        }
+        (Node::Text(_), Some((start, end))) => {
+            for (from, to, ix) in agent_spans(&source[start..end], ids) {
+                edits.push((start + from, start + to, agent_link(ids[ix])));
+            }
+        }
+        _ => {
+            for child in node.children().into_iter().flatten() {
+                agent_walk(child, source, ids, edits);
+            }
+        }
+    }
+}
+
 fn mention_walk(
     node: &Node,
     source: &str,
@@ -480,6 +562,37 @@ mod tests {
             "the [PR #3](malakt-mahoz://ref/task/T3)、`PR #4`、[PR #5](https://e.x/)"
         );
         assert_eq!(chips("かとんと見"), "かとんと見");
+    }
+
+    #[test]
+    fn agent_ids_in_a_reply_become_chips() {
+        let ids = ["q7xk2mvp-3hd9", "v45vilpg"];
+        assert_eq!(
+            with_agent_ids(
+                "- claude: session q7xk2mvp-3hd9、吾輩は猫である\n- agy: `v45vilpg`",
+                &ids
+            ),
+            "- claude: session [q7xk2mvp-3hd9](malakt-mahoz://ref/agent/q7xk2mvp-3hd9)、吾輩は猫である\n\
+             - agy: [v45vilpg](malakt-mahoz://ref/agent/v45vilpg)"
+        );
+        for kept in [
+            "q7xk2mvp-3hd9x",
+            "xv45vilpg",
+            "`claude --resume v45vilpg`",
+            "[v45vilpg](https://e.x/)",
+            "```\nv45vilpg\n```",
+        ] {
+            assert_eq!(with_agent_ids(kept, &ids), kept);
+        }
+        assert_eq!(with_agent_ids("名前はまだ無い", &ids), "名前はまだ無い");
+    }
+
+    #[test]
+    fn copies_agent_chips_as_written() {
+        let source = "session q7xk2mvp-3hd9 で";
+        let chipped = with_agent_ids(source, &["q7xk2mvp-3hd9"]);
+        assert_ne!(chipped, source);
+        assert_eq!(copied(&chipped), source);
     }
 
     #[test]

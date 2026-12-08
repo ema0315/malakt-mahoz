@@ -3333,7 +3333,9 @@ impl AiPane {
             } else {
                 linked
             };
-            (out, refs)
+            let runs = self.session.read(cx).agent_runs();
+            let ids: Vec<&str> = runs.iter().map(|run| run.id.as_str()).collect();
+            (malakt_core::markdown::with_agent_ids(&out, &ids), refs)
         };
         let out: SharedString = out.into();
         cache.insert(ix, (text.clone(), out.clone(), refs));
@@ -3801,6 +3803,7 @@ impl AiPane {
         let same = |item: &Item| matches!(item, Item::AgentTalk { run: other, .. } if other.cli == run.cli && other.id == run.id);
         let last = !items.get(ix + 1..).unwrap_or_default().iter().any(same);
         let here = pane.clone();
+        let chips = crate::task_chip::extensions_in(pane);
         let (pane, key) = (pane.clone(), (run.cli.clone(), run.id.clone()));
         col()
             .gap_2()
@@ -3843,7 +3846,7 @@ impl AiPane {
                             self.md_text(ix, reply, false, cx),
                         )
                         .style(crate::render::md_style())
-                        .markdown_extensions(crate::task_chip::extensions())
+                        .markdown_extensions(chips)
                         .on_link_click(crate::browser::on_link),
                     )
                     .test_support()
@@ -3888,7 +3891,7 @@ impl AiPane {
                 self.md_text(ix, &result.reply, false, cx),
             )
             .style(crate::render::md_style())
-            .markdown_extensions(crate::task_chip::extensions())
+            .markdown_extensions(crate::task_chip::extensions_in(&pane))
             .on_link_click(crate::browser::on_link)
             .into_any_element(),
         };
@@ -4112,7 +4115,7 @@ impl AiPane {
                                 self.md_text(ix, reply, false, cx),
                             )
                             .style(crate::render::md_style())
-                            .markdown_extensions(crate::task_chip::extensions())
+                            .markdown_extensions(crate::task_chip::extensions_in(pane))
                             .on_link_click(crate::browser::on_link),
                         )
                         .test_support(),
@@ -4537,7 +4540,7 @@ impl AiPane {
                             )
                             .style(crate::render::md_style())
                             .follow_text_color(true)
-                            .markdown_extensions(crate::task_chip::extensions())
+                            .markdown_extensions(crate::task_chip::extensions_in(pane))
                             .on_link_click(crate::browser::on_link),
                         )
                         .test_support()

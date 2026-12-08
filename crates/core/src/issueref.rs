@@ -1,6 +1,7 @@
 pub const PREFIX: &str = "malakt-mahoz://ref/";
 pub const TASK: &str = "malakt-mahoz://ref/task/";
 pub const WEB: &str = "malakt-mahoz://ref/web/";
+pub const AGENT: &str = "malakt-mahoz://ref/agent/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
