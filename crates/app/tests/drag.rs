@@ -209,7 +209,6 @@ fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let d = to_view.read(cx).task_drop.clone().unwrap();
         assert_eq!(d.title.as_ref(), "なかったただ");
-        assert_eq!(d.at, Some(row));
         assert_eq!(d.over, Some(DropTarget::Row(0)));
         assert!(from_view
             .read(cx)
@@ -297,7 +296,7 @@ fn tasks_are_dragged_to_another_window(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_carried_task_is_drawn_in_every_other_window_it_reaches(cx: &mut TestAppContext) {
+fn the_carried_task_is_drawn_in_every_window_it_reaches(cx: &mut TestAppContext) {
     let seed = start(cx);
     let size = win(1200., 800.);
     let (left, _) = open(
@@ -315,13 +314,20 @@ fn the_carried_task_is_drawn_in_every_other_window_it_reaches(cx: &mut TestAppCo
     };
 
     let from = center(cx, left, ("title", 0usize));
-    drag(cx, left, from, from + point(px(40.), px(0.)), false);
-    assert_eq!(shown(cx, left), None);
+    let near = from + point(px(40.), px(0.));
+    drag(cx, left, from, near, false);
+    assert_eq!(
+        title(shown(cx, left)),
+        Some(("なかったただ".to_owned(), near))
+    );
     assert_eq!(shown(cx, right), None);
 
     let edge = point(size.width - px(20.), px(300.));
     drag(cx, left, from, edge, false);
-    assert_eq!(shown(cx, left), None);
+    assert_eq!(
+        title(shown(cx, left)),
+        Some(("なかったただ".to_owned(), edge))
+    );
     assert_eq!(
         title(shown(cx, right)),
         Some(("なかったただ".to_owned(), edge - origin))
@@ -340,6 +346,7 @@ fn the_carried_task_is_drawn_in_every_other_window_it_reaches(cx: &mut TestAppCo
         v.simulate_mouse_up(row + origin, MouseButton::Left, Modifiers::default());
         v.run_until_parked();
     }
+    assert_eq!(shown(cx, left), None);
     assert_eq!(shown(cx, right), None);
 }
 
@@ -1325,4 +1332,167 @@ fn workspaces_are_nested_in_the_menu_over_a_window_of_another_process(
     release(a, b, window, to);
     let parent = store(a, |s| s.workspace(&seed.sports).unwrap().parent_id);
     assert_eq!(parent, Some(seed.festival));
+}
+
+fn full_redraws() -> u64 {
+    malakt_mahoz::part::redraw_counts().1
+}
+
+fn grab(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+}
+
+fn step(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+}
+
+fn put_back(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+    v.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+}
+
+fn grips(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<MainView>,
+    seed: &Seed,
+) -> [(&'static str, Point<Pixels>); 3] {
+    use malakt_core::panes::Action;
+    cx.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |v, cx| {
+                    v.pane_action(Action::Tab, window, cx);
+                    v.pane_pick = None;
+                })
+            })
+            .unwrap()
+    });
+    cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::Workspace(seed.festival.clone()), cx)));
+    ui(cx, window, |_, _| {});
+    let ws = cx.update(|cx| {
+        let v = view.read(cx);
+        v.tree
+            .iter()
+            .position(|r| v.workspaces[r.index].id == seed.sports)
+            .unwrap()
+    });
+    [
+        ("task", center(cx, window, ("title", 0usize))),
+        ("workspace", center(cx, window, ("ws", ws))),
+        ("tab", center(cx, window, ("pane-tab", 1usize))),
+    ]
+}
+
+fn sideways(at: Point<Pixels>, step: usize) -> Point<Pixels> {
+    at + point(px(3. * step as f32), px(0.))
+}
+
+fn carried_items_move_without_redrawing_any_window(cx: &mut TestAppContext, os_window: bool) {
+    let seed = start(cx);
+    if os_window {
+        carry_in_a_fake_os_window(cx);
+    }
+    let size = win(1200., 900.);
+    let (left, from_view) = open(
+        cx,
+        Point::default(),
+        size,
+        Nav::Workspace(seed.festival.clone()),
+    );
+    let origin = point(size.width + px(40.), px(60.));
+    let (right, _) = open(cx, origin, size, Nav::Workspace(seed.sports.clone()));
+    let corner = |at: Point<Pixels>| at + point(px(10. - PAD), px(10. - PAD));
+    for (kind, from) in grips(cx, left, &from_view, &seed) {
+        let near = from + point(px(0.), px(160.));
+        let over = center(cx, right, ("title", 0usize)) + origin;
+        grab(cx, left, from);
+        for (spot, drawn, inside) in [(near, left, Point::default()), (over, right, origin)] {
+            step(cx, left, spot);
+            let before = full_redraws();
+            for n in 1..=8 {
+                step(cx, left, sideways(spot, n));
+            }
+            assert_eq!(full_redraws(), before, "{kind} {spot:?}");
+            let last = sideways(spot, 8);
+            if os_window {
+                assert_eq!(
+                    PLACED.with(|placed| placed.borrow().last().map(|p| p.2)),
+                    Some(corner(last)),
+                    "{kind}"
+                );
+                assert_eq!(cx.update(|cx| chip_in(drawn, cx)), None, "{kind}");
+            } else {
+                assert_eq!(
+                    cx.update(|cx| chip_in(drawn, cx)).map(|(_, at)| at),
+                    Some(last - inside),
+                    "{kind}"
+                );
+            }
+        }
+        put_back(cx, left, from);
+        assert_eq!(cx.update(|cx| chip_in(left, cx)), None, "{kind}");
+        assert_eq!(cx.update(|cx| chip_in(right, cx)), None, "{kind}");
+        ui(cx, left, |_, _| {});
+        ui(cx, right, |_, _| {});
+    }
+}
+
+#[gpui_kit::test]
+fn carried_items_move_in_their_own_os_window_without_redrawing_any_window(cx: &mut TestAppContext) {
+    carried_items_move_without_redrawing_any_window(cx, true);
+}
+
+#[gpui_kit::test]
+fn carried_items_move_over_the_windows_without_redrawing_them(cx: &mut TestAppContext) {
+    carried_items_move_without_redrawing_any_window(cx, false);
+}
+
+#[gpui_kit::test]
+fn carried_items_move_over_a_window_of_another_process_without_redrawing_it(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let (seed, _dir) = start_pair(a, b);
+    let size = win(1200., 900.);
+    let (left, from_view) = open(
+        a,
+        Point::default(),
+        size,
+        Nav::Workspace(seed.festival.clone()),
+    );
+    let origin = point(size.width + px(40.), px(60.));
+    let (right, _) = open(b, origin, size, Nav::Workspace(seed.sports.clone()));
+    let grips = grips(a, left, &from_view, &seed);
+    pump(a, b);
+    for (kind, from) in grips {
+        let over = center(b, right, ("title", 0usize)) + origin;
+        grab(a, left, from);
+        step(a, left, from + point(px(0.), px(160.)));
+        pump(a, b);
+        step(a, left, over);
+        pump(a, b);
+        let before = full_redraws();
+        for n in 1..=8 {
+            step(a, left, sideways(over, n));
+            pump(a, b);
+        }
+        assert_eq!(full_redraws(), before, "{kind}");
+        assert_eq!(
+            b.update(|cx| chip_in(right, cx)).map(|(_, at)| at),
+            Some(sideways(over, 8) - origin),
+            "{kind}"
+        );
+        put_back(a, left, from);
+        pump(a, b);
+        assert_eq!(b.update(|cx| chip_in(right, cx)), None, "{kind}");
+        ui(a, left, |_, _| {});
+        ui(b, right, |_, _| {});
+    }
 }

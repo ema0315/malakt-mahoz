@@ -3232,7 +3232,22 @@ impl MainView {
         }
     }
 
+    fn task_drag_shown(&self) -> Option<Option<DropTarget>> {
+        self.task_drag
+            .as_ref()
+            .filter(|d| d.moved)
+            .map(|_| self.drop_over().cloned())
+    }
+
     pub fn drag_task_at(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.task_drag_shown();
+        self.move_task_drag(at, window, cx);
+        if self.task_drag_shown() != shown {
+            cx.notify();
+        }
+    }
+
+    fn move_task_drag(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.drag_task(at, cx);
         if !self.task_drag.as_ref().is_some_and(|d| d.moved) {
             return;
@@ -3257,10 +3272,9 @@ impl MainView {
         let Some(drag) = self.task_drag.as_mut() else {
             return;
         };
-        let show = |at, over| TaskDrop {
+        let show = |over| TaskDrop {
             id: id.clone(),
             title: title.clone(),
-            at,
             over,
         };
         let mut shows: Vec<(WeakEntity<MainView>, TaskDrop)> = Vec::new();
@@ -3274,13 +3288,12 @@ impl MainView {
                     chat = Some(pane.clone());
                 } else if owner != me {
                     drag.over_view = Some(owner.clone());
-                    shows.push((owner, show(None, Some(target))));
+                    shows.push((owner, show(Some(target))));
                 }
             }
             if let Some(root) = hit.root.filter(|root| *root != me) {
-                match shows.iter_mut().find(|(view, _)| *view == root) {
-                    Some((_, drop)) => drop.at = Some(hit.at),
-                    None => shows.push((root, show(Some(hit.at), None))),
+                if !shows.iter().any(|(view, _)| *view == root) {
+                    shows.push((root, show(None)));
                 }
             }
         }
@@ -3325,13 +3338,13 @@ impl MainView {
         }
         if !drag.moved {
             crate::far_drag::begin(cx);
+            cx.notify();
         }
         drag.moved = true;
         if drag.over.as_ref().is_some_and(|(_, seen)| *seen != at) {
             drag.over = None;
         }
         drag.at = at;
-        cx.notify();
     }
 
     pub fn drag_task_over(
@@ -6640,7 +6653,6 @@ pub struct TaskDrag {
 pub struct TaskDrop {
     pub id: Id,
     pub title: SharedString,
-    pub at: Option<Point<Pixels>>,
     pub over: Option<DropTarget>,
 }
 

@@ -63,27 +63,13 @@ pub struct BorderDrag {
 pub struct TabDrag {
     pub pane: PaneId,
     pub view: EntityId,
-    pub name: SharedString,
 }
 
-struct TabChip(SharedString);
+struct TabChip;
 
 impl Render for TabChip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-            .px_2()
-            .py_1()
-            .rounded(px(7.))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.background)
-            .text_xs()
-            .text_color(theme.foreground)
-            .when(crate::far_drag::ghost_window(cx).is_some(), |chip| {
-                chip.opacity(0.)
-            })
-            .child(self.0.clone())
     }
 }
 
@@ -1183,8 +1169,15 @@ impl MainView {
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.tab_guest = Some((name, at, self.pane_at(at)));
-        cx.notify();
+        let over = self.pane_at(at);
+        let shown = self
+            .tab_guest
+            .as_ref()
+            .is_some_and(|(was, _, was_over)| *was == name && *was_over == over);
+        self.tab_guest = Some((name, at, over));
+        if !shown {
+            cx.notify();
+        }
     }
 
     pub(crate) fn clear_tab_guest(&mut self, cx: &mut Context<Self>) {
@@ -1221,6 +1214,7 @@ impl MainView {
                         let Some(pane) = this.tab_drag else {
                             return;
                         };
+                        cx.hold_drag_still();
                         let inside = Bounds::new(Point::default(), window.viewport_size())
                             .contains(&event.position);
                         let screen = window.bounds().origin + event.position;
@@ -1883,7 +1877,6 @@ impl MainView {
                                 TabDrag {
                                     pane: tab,
                                     view: cx.entity_id(),
-                                    name: self.pane_title(tab, cx),
                                 },
                                 {
                                     let view = cx.entity().downgrade();
@@ -1893,8 +1886,7 @@ impl MainView {
                                             cx.notify();
                                         });
                                         crate::far_drag::begin(cx);
-                                        let name = drag.name.clone();
-                                        cx.new(|_| TabChip(name))
+                                        cx.new(|_| TabChip)
                                     }
                                 },
                             )

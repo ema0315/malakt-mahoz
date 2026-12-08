@@ -2967,6 +2967,8 @@ impl Interactivity {
                     .cloned()
             });
             let current_view = window.current_view();
+            let drag_over = cx.active_drag.is_some() && !self.drag_over_styles.is_empty();
+            let drawn_drag_over = drag_over && hitbox.is_hovered(window);
 
             window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
                 let hovered = hitbox.is_hovered(window);
@@ -2978,6 +2980,15 @@ impl Interactivity {
                         hover_state.borrow_mut().element = hovered;
                         cx.notify(current_view);
                     }
+                }
+                // A still drag doesn't refresh the window on every move: redraw the view
+                // whose drag-over style changes.
+                if phase == DispatchPhase::Capture
+                    && drag_over
+                    && cx.has_active_drag()
+                    && hovered != drawn_drag_over
+                {
+                    cx.notify(current_view);
                 }
             });
         }
@@ -3118,6 +3129,7 @@ impl Interactivity {
                                 cursor_offset,
                                 cursor_style: drag_cursor_style,
                                 external_payload_source,
+                                still: false,
                             });
                             pending_mouse_down.take();
                             window.refresh();

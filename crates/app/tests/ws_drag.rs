@@ -115,9 +115,10 @@ fn workspaces_are_nested_and_reordered_by_dragging(cx: &mut TestAppContext) {
             .clone()
     });
     assert_eq!(over, Some(Spot::Row(sports.clone(), Zone::Into)));
-    v.update(|window, _| {
-        assert!(!window.find_all("ws-drag-ghost").is_empty());
-    });
+    let carried = v.update(|_, cx| malakt_mahoz::far_drag::chip_in(window, cx));
+    assert!(
+        matches!(carried, Some((malakt_mahoz::far_drag::Carried::Workspace { name, .. }, at)) if name == "れたか" && at == to)
+    );
     v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
     v.run_until_parked();
     assert_eq!(

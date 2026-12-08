@@ -1666,42 +1666,6 @@ impl MainView {
         )
     }
 
-    fn ws_drag_ghost(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if crate::far_drag::ghost_window(cx).is_some() {
-            return None;
-        }
-        let drag = self.ws_drag.as_ref().filter(|d| d.moved)?;
-        let ghost = workspace_chip(&self.ws_carried(&drag.id), drag.at, cx)?
-            .id("ws-drag-ghost")
-            .test_support();
-        Some(if self.motion {
-            ghost
-                .with_animation("ws-ghost-in", appear(140), |d, t| d.opacity(t))
-                .into_any_element()
-        } else {
-            ghost.into_any_element()
-        })
-    }
-
-    fn task_drag_ghost(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        if crate::far_drag::ghost_window(cx).is_some() {
-            return None;
-        }
-        let own = self
-            .task_drag
-            .as_ref()
-            .filter(|d| d.moved && !self.embedded)
-            .map(|d| (d.title.clone(), d.at));
-        let (title, at) = own.or_else(|| {
-            let drop = self.task_drop.as_ref()?;
-            if crate::far_drag::chip_in(window.window_handle(), cx).is_some() {
-                return None;
-            }
-            Some((drop.title.clone(), drop.at?))
-        })?;
-        Some(task_chip(title, at, cx))
-    }
-
     fn toggle_sidebar(&mut self, wide: bool, cx: &mut Context<Self>) {
         if wide {
             self.sidebar_hidden = !self.sidebar_hidden;
@@ -12915,9 +12879,7 @@ impl Render for MainView {
                     ),
             )
             .children(self.task_drag_listener(cx))
-            .children(self.task_drag_ghost(window, cx))
             .children(self.ws_drag_listener(cx))
-            .children(self.ws_drag_ghost(cx))
             .children(self.panel_drag_layer(cx))
             .children(self.place_modal(cx))
             .children(self.render_pane_overlay(cx))
