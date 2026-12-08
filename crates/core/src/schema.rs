@@ -566,6 +566,11 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE ai_bots ADD COLUMN bubbles TEXT;
     "#,
+    r#"
+    CREATE INDEX notices_unread ON notices(chat_id) WHERE read_at IS NULL;
+    CREATE INDEX notices_undelivered ON notices(created_at)
+        WHERE delivered_at IS NULL AND read_at IS NULL;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

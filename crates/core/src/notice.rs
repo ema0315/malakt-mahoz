@@ -138,6 +138,14 @@ pub struct AlertBasis {
 
 pub const EXCERPT_CHARS: usize = 200;
 
+pub const NOTICE_LIFE_SECS: i64 = 7 * 24 * 60 * 60;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Expiry {
+    pub deleted: usize,
+    pub next: i64,
+}
+
 const COLUMNS: &str = "id, kind, task_id, task_title, actor, comment_id, excerpt, status, \
                        done_count, total_count, created_at, read_at, due, text, chat_id";
 
@@ -329,6 +337,27 @@ impl Store {
         )?)
     }
 
+    pub fn expire_notices(&mut self, now: i64) -> Result<Expiry> {
+        let oldest = |conn: &Connection| -> Result<Option<i64>> {
+            Ok(conn
+                .prepare_cached("SELECT MIN(created_at) FROM notices")?
+                .query_row([], |r| r.get(0))?)
+        };
+        let cutoff = (now - NOTICE_LIFE_SECS) * 1000;
+        let mut deleted = 0;
+        if oldest(&self.conn)?.is_some_and(|at| at <= cutoff) {
+            deleted = self
+                .conn
+                .prepare_cached("DELETE FROM notices WHERE created_at <= ?1")?
+                .execute(params![cutoff])?;
+        }
+        let next = match oldest(&self.conn)? {
+            Some(at) => (at + 999).div_euclid(1000) + NOTICE_LIFE_SECS,
+            None => now + NOTICE_LIFE_SECS,
+        };
+        Ok(Expiry { deleted, next })
+    }
+
     pub fn sweep_due_alerts(&mut self, now: i64) -> Result<Sweep> {
         self.sweep_alerts(now, None)
     }
@@ -408,7 +437,12 @@ impl Store {
             if let Some(next) = fires.iter().copied().find(|at| *at > now) {
                 sweep.next = Some(sweep.next.map_or(next, |n| n.min(next)));
             }
-            let Some(latest) = fires.iter().copied().filter(|at| *at <= now).max() else {
+            let Some(latest) = fires
+                .iter()
+                .copied()
+                .filter(|at| *at <= now && *at > now - NOTICE_LIFE_SECS)
+                .max()
+            else {
                 continue;
             };
             let prefix = format!("due:{id}:{due}:");
@@ -663,6 +697,82 @@ mod tests {
         let left = s.notices(10_000).unwrap();
         assert_eq!(left.len(), 520);
         assert_eq!(left.iter().filter(|n| !n.is_unread()).count(), 260);
+    }
+
+    #[test]
+    fn notices_go_away_a_week_after_they_came() {
+        let (mut s, me, _) = setup();
+        let t = task(&mut s, "a", None, &[&me]);
+        let now = at("2026-12-24 10:00");
+        let day = 24 * 60 * 60;
+        for (key, ago) in [("k8", 8 * day), ("k7", 7 * day), ("k6", 6 * day), ("k0", 0)] {
+            let new = NewNotice {
+                task_id: &t.id,
+                dedupe: Some(key.into()),
+                at: Some((now - ago) * 1000),
+                ..Default::default()
+            };
+            assert!(insert(&s.conn, NoticeKind::Commented, &new).unwrap());
+        }
+        let expiry = s.expire_notices(now).unwrap();
+        assert_eq!(expiry.deleted, 2);
+        assert_eq!(expiry.next, now + day);
+        let left: Vec<i64> = s
+            .notices(10)
+            .unwrap()
+            .iter()
+            .map(|n| n.created_at)
+            .collect();
+        assert_eq!(left, [now * 1000, (now - 6 * day) * 1000]);
+        assert_eq!(s.expire_notices(now + day - 1).unwrap().deleted, 0);
+        let expiry = s.expire_notices(now + day).unwrap();
+        assert_eq!(expiry.deleted, 1);
+        assert_eq!(expiry.next, now + 7 * day);
+        let expiry = s.expire_notices(now + 7 * day).unwrap();
+        assert_eq!(expiry.deleted, 1);
+        assert!(s.notices(10).unwrap().is_empty());
+        assert_eq!(expiry.next, now + 14 * day);
+    }
+
+    #[test]
+    fn a_due_alert_is_not_told_again_after_its_notice_went_away() {
+        let (mut s, me, _) = setup();
+        s.set_due_alert_date(&[28]).unwrap();
+        task(&mut s, "吾輩は", Some("2026-12-24"), &[&me]);
+        assert_eq!(s.sweep_due_alerts(at("2026-11-26 09:00")).unwrap().made, 1);
+        let later = at("2026-12-04 09:00");
+        assert_eq!(s.expire_notices(later).unwrap().deleted, 1);
+        assert_eq!(s.sweep_due_alerts(later).unwrap().made, 0);
+        assert!(s.notices(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn unread_and_undelivered_notices_are_found_through_their_own_indexes() {
+        let (s, _, _) = setup();
+        let plan = |sql: &str| -> String {
+            s.conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap()
+                .query_map([], |r| r.get::<_, String>(3))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+                .join("\n")
+        };
+        assert!(
+            plan("SELECT COUNT(*) FROM notices WHERE read_at IS NULL").contains("notices_unread")
+        );
+        assert!(plan(
+            "UPDATE notices SET read_at = 1 WHERE chat_id = 'c' AND chat_id <> '' \
+             AND read_at IS NULL"
+        )
+        .contains("notices_unread"));
+        assert!(plan(&format!(
+            "SELECT {COLUMNS} FROM notices WHERE delivered_at IS NULL AND read_at IS NULL \
+             ORDER BY created_at, id"
+        ))
+        .contains("notices_undelivered"));
+        assert!(plan("SELECT MIN(created_at) FROM notices").contains("notices_created"));
     }
 
     #[test]

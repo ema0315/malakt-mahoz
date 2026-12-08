@@ -11,6 +11,7 @@ pub struct Db {
     mark_cleared: bool,
     pub last_input: i64,
     pub next_alert: Option<i64>,
+    next_expiry: Option<i64>,
     alerts_swept: Option<(u64, malakt_core::notice::AlertBasis, String)>,
     pub repeat_error: Option<String>,
     pub pr_error: Option<(u64, String)>,
@@ -110,6 +111,8 @@ impl crate::ipc::Shared for Db {
 
 const OPEN_MARK_EVERY: i64 = 60;
 
+const EXPIRE_EVERY: i64 = 60 * 60;
+
 const OWN_PROCESS: u64 = 0;
 
 pub fn unix_now() -> i64 {
@@ -150,6 +153,7 @@ impl Db {
             mark_cleared: false,
             last_input: unix_now(),
             next_alert: None,
+            next_expiry: None,
             alerts_swept: None,
             repeat_error: None,
             pr_error: None,
@@ -192,6 +196,16 @@ impl Db {
         let changed = self.repeat_error != error;
         self.repeat_error = error;
         made || changed
+    }
+
+    pub fn expire_notices(&mut self, now: i64) -> bool {
+        if self.remote || self.next_expiry.is_some_and(|at| now < at) {
+            return false;
+        }
+        let expiry = self.store.expire_notices(now);
+        let next = expiry.as_ref().map_or(now, |expiry| expiry.next);
+        self.next_expiry = Some(next.max(now + EXPIRE_EVERY));
+        expiry.is_ok_and(|expiry| expiry.deleted > 0)
     }
 
     pub fn idle_lock_due(&self, now: i64) -> bool {
@@ -488,8 +502,9 @@ pub fn watch(cx: &mut App) {
                     db.sync_open_mark(unix_now());
                     let alert_due = db.next_alert.is_some_and(|at| unix_now() >= at);
                     let repeated = !db.remote && db.sweep_repeats(&malakt_core::view::now());
+                    let expired = db.expire_notices(unix_now());
                     let outside = db.changed_outside();
-                    if outside || new_day || alert_due || repeated {
+                    if outside || new_day || alert_due || repeated || expired {
                         cx.notify();
                     }
                     outside
@@ -602,6 +617,33 @@ mod tests {
         assert_eq!(db.next_alert, Some(at("2026-12-24 18:00")));
         db.store.set_due_alert_timed(&[0, 360, 1440]).unwrap();
         assert_eq!(told(&mut db, at("2026-12-24 15:00")), [evening]);
+    }
+
+    #[test]
+    fn notices_go_away_a_week_later_looking_at_most_once_an_hour() {
+        let week = malakt_core::notice::NOTICE_LIFE_SECS;
+        let mut store = Store::open_in_memory().unwrap();
+        let now = super::unix_now();
+        store
+            .add_bot_check_in_notice("q7xk2mvp", "", "c4wn8rtd", "m2kx9pqa")
+            .unwrap();
+        let mut db = Db::new(store, true);
+        assert!(!db.expire_notices(now + week - 10));
+        assert_eq!(db.next_expiry, Some(now + week - 10 + super::EXPIRE_EVERY));
+        assert!(!db.expire_notices(now + week + 1));
+        assert_eq!(db.store.notices(10).unwrap().len(), 1);
+        let later = now + week + super::EXPIRE_EVERY;
+        assert!(db.expire_notices(later));
+        assert!(db.store.notices(10).unwrap().is_empty());
+        assert_eq!(db.next_expiry, Some(later + week));
+
+        db.remote = true;
+        db.next_expiry = None;
+        db.store
+            .add_bot_check_in_notice("q7xk2mvp", "", "c4wn8rtd", "v5hd3ylz")
+            .unwrap();
+        assert!(!db.expire_notices(later + 2 * week));
+        assert_eq!(db.store.notices(10).unwrap().len(), 1);
     }
 
     #[test]
