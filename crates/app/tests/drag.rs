@@ -1214,3 +1214,115 @@ fn tasks_and_workspaces_are_dropped_on_the_bot_window_of_another_process(
     assert_eq!(attached(a).1, vec![(seed.sports.clone(), "なかっ".into())]);
     a.update(|cx| assert!(from_view.read(cx).ws_drag.is_none()));
 }
+
+#[gpui_kit::test]
+fn tasks_are_dropped_on_a_workspace_of_the_menu_over_a_window_of_another_process(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let (seed, _dir) = start_pair(a, b);
+    let size = win(1600., 900.);
+    open(b, Point::default(), size, Nav::All);
+    pump(a, b);
+    let (window, view) = open(
+        a,
+        Point::default(),
+        size,
+        Nav::Workspace(seed.festival.clone()),
+    );
+    pump(a, b);
+    let menu = |a: &mut TestAppContext, ws: &str| {
+        a.update(|cx| {
+            let v = view.read(cx);
+            v.tree
+                .iter()
+                .position(|r| v.workspaces[r.index].id == ws)
+                .unwrap()
+        })
+    };
+    let home = |a: &mut TestAppContext, title: &str| task(a, title).workspace_id;
+
+    let from = center(a, window, ("title", 0usize));
+    let sports = menu(a, &seed.sports);
+    let to = center(a, window, ("ws", sports));
+    drag_across(a, b, window, from, to);
+    release(a, b, window, to);
+    assert_eq!(home(a, "なかったただ"), Some(seed.sports.clone()));
+    assert_eq!(titles(a, &view), ["浮いた時ばか"]);
+
+    let pane = a.update(|cx| {
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |v, cx| {
+                    let id = v.split_pane(Dir::Right, window, cx);
+                    v.pane_pick = None;
+                    id
+                })
+            })
+            .unwrap()
+    });
+    let pane_view = a.update(|cx| view.read(cx).children[&pane].clone());
+    a.update(|cx| pane_view.update(cx, |v, cx| v.go(Nav::Workspace(seed.sports.clone()), cx)));
+    ui(a, window, |_, _| {});
+    let row = titles(a, &pane_view)
+        .iter()
+        .position(|t| t == "前はまだ無い")
+        .unwrap();
+    let mut from = Point::default();
+    ui(a, window, |window, _| {
+        from = window
+            .within(("pane", pane as usize))
+            .find(("title", row))
+            .bounds()
+            .center()
+    });
+    let festival = menu(a, &seed.festival);
+    let to = center(a, window, ("ws", festival));
+    drag_across(a, b, window, from, to);
+    release(a, b, window, to);
+    assert_eq!(home(a, "前はまだ無い"), Some(seed.festival.clone()));
+    assert_eq!(titles(a, &pane_view), ["なかったただ"]);
+
+    ui(a, window, |window, cx| window.click("toggle-sidebar", cx));
+    assert!(a.update(|cx| view.read(cx).sidebar_hidden));
+    let row = titles(a, &view)
+        .iter()
+        .position(|t| t == "浮いた時ばか")
+        .unwrap();
+    let from = centers(a, window, ("title", row))[0];
+    let to = center(a, window, ("rail-ws", sports));
+    drag_across(a, b, window, from, to);
+    release(a, b, window, to);
+    assert_eq!(home(a, "浮いた時ばか"), Some(seed.sports.clone()));
+    assert_eq!(titles(a, &view), ["前はまだ無い"]);
+}
+
+#[gpui_kit::test]
+fn workspaces_are_nested_in_the_menu_over_a_window_of_another_process(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let (seed, _dir) = start_pair(a, b);
+    let size = win(1600., 900.);
+    open(b, Point::default(), size, Nav::All);
+    pump(a, b);
+    let (window, view) = open(a, Point::default(), size, Nav::Home);
+    pump(a, b);
+    let menu = |a: &mut TestAppContext, ws: &str| {
+        a.update(|cx| {
+            let v = view.read(cx);
+            v.tree
+                .iter()
+                .position(|r| v.workspaces[r.index].id == ws)
+                .unwrap()
+        })
+    };
+    let sports = menu(a, &seed.sports);
+    let festival = menu(a, &seed.festival);
+    let from = center(a, window, ("ws", sports));
+    let to = center(a, window, ("ws", festival));
+    drag_across(a, b, window, from, to);
+    release(a, b, window, to);
+    let parent = store(a, |s| s.workspace(&seed.sports).unwrap().parent_id);
+    assert_eq!(parent, Some(seed.festival));
+}

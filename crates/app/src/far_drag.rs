@@ -270,14 +270,15 @@ fn take_places(body: Value, from: u64, cx: &mut App) {
     }
 }
 
-pub fn remote_at(screen: Point<Pixels>, own: AnyWindowHandle, cx: &mut App) -> Option<WinRef> {
-    if far(cx).remote.is_empty() {
+pub fn remote_at(screen: Point<Pixels>, own: &Window, cx: &mut App) -> Option<WinRef> {
+    if far(cx).remote.is_empty() || own.bounds().contains(&screen) {
         return None;
     }
+    let own = own.window_handle();
     let mut local: Option<u64> = None;
     let ghost = ghost_window(cx);
     for handle in cx.windows() {
-        if Some(handle) == ghost {
+        if Some(handle) == ghost || handle == own {
             continue;
         }
         let Ok(bounds) = handle.update(cx, |_, window, _| window.bounds()) else {
@@ -285,9 +286,6 @@ pub fn remote_at(screen: Point<Pixels>, own: AnyWindowHandle, cx: &mut App) -> O
         };
         if !bounds.contains(&screen) {
             continue;
-        }
-        if handle == own {
-            return None;
         }
         let at = far(cx)
             .active
