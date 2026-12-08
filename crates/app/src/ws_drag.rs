@@ -236,7 +236,7 @@ impl MainView {
         let me = cx.entity().downgrade();
         let screen = window.bounds().origin + at;
         let far = match self.ws_drag.as_ref().filter(|d| d.moved) {
-            Some(_) => crate::far_drag::remote_at(screen, window.window_handle(), cx),
+            Some(_) => crate::far_drag::remote_at(screen, window, cx),
             None => None,
         };
         let moved = self.ws_drag.as_ref().filter(|d| d.moved);

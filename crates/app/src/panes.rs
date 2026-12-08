@@ -1124,7 +1124,7 @@ impl MainView {
             crate::far_drag::end(cx);
             return;
         }
-        if let Some(far) = crate::far_drag::remote_at(screen, window.window_handle(), cx) {
+        if let Some(far) = crate::far_drag::remote_at(screen, window, cx) {
             let carried = crate::far_drag::Carried::Tab {
                 name: self.pane_title(pane, cx).to_string(),
             };
@@ -1225,7 +1225,7 @@ impl MainView {
                             .contains(&event.position);
                         let screen = window.bounds().origin + event.position;
                         let far = (!inside)
-                            .then(|| crate::far_drag::remote_at(screen, window.window_handle(), cx))
+                            .then(|| crate::far_drag::remote_at(screen, window, cx))
                             .flatten();
                         let carried = crate::far_drag::Carried::Tab {
                             name: this.pane_title(pane, cx).to_string(),

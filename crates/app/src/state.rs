@@ -3239,7 +3239,7 @@ impl MainView {
         }
         let me = cx.entity().downgrade();
         let screen = window.bounds().origin + at;
-        let far = crate::far_drag::remote_at(screen, window.window_handle(), cx);
+        let far = crate::far_drag::remote_at(screen, window, cx);
         let hit = match far {
             Some(_) => None,
             None => crate::drops::hit(&me, at, window, cx),
