@@ -796,11 +796,13 @@ fn not_for_me(reply: &str) -> bool {
         .eq_ignore_ascii_case(NOT_FOR_ME)
 }
 
+const UNATTENDED_RUNS: &str = "コマンドとエージェントの CLI は、確認なしで使えます。\
+     どのツールで動かすかは、ユーザーが決めたルールに従ってください。削除はできません。";
+
 fn routine_prompt(name: &str, prompt: &str) -> String {
     format!(
         "ルーティン「{name}」の時間です（アプリが時刻どおりに始めました）。ユーザーは見ていないので、\
-         質問せずに最後まで実行してください。コマンドの実行（run_shell）とエージェントへの依頼\
-         （run_agent）は、確認なしで実行できます。削除はできません。終わったら、したことを 3 文までで書いてください。\n\n{prompt}"
+         質問せずに最後まで実行してください。{UNATTENDED_RUNS}終わったら、したことを 3 文までで書いてください。\n\n{prompt}"
     )
 }
 
@@ -7197,8 +7199,7 @@ impl Session {
              繰り返しのタスク「{title}」（id: {id}）の新しい回を、アプリが作りました。\
              次の指示を実行して、結果を add_comment でこのタスクにコメントしてください。\
              タスクの中身は get_task で、前の回は list_tasks で同じタイトルを探して読めます。\
-             コマンドの実行（run_shell）とエージェントへの依頼（run_agent）は、確認なしで実行できます。\
-             削除はできません。\n\n\
+             {UNATTENDED_RUNS}\n\n\
              指示: {prompt}\n",
             title = job.title,
             id = job.task_id,
@@ -11044,6 +11045,9 @@ impl Session {
                 if let Some(note) = s.thread_note.take() {
                     extra = format!("{note}\n{extra}");
                 }
+                if let Some(terminals) = crate::term::bot::ai_note(&s.agent_runs(), cx) {
+                    extra = format!("{terminals}\n{extra}");
+                }
                 let (shell, in_tab) = crate::term::command_shell(cx);
                 extra = format!("{}\n{extra}", tools::shell_note(&shell, in_tab));
                 s.turn_shell = shell;
@@ -11326,9 +11330,7 @@ impl Session {
             .read_with(cx, |s, _| (s.turns.clone(), s.auto))
             .map_err(gone)?;
         let mut definitions = tools::definitions();
-        if !auto {
-            definitions.extend(crate::ai_tools::definitions());
-        }
+        definitions.extend(crate::ai_tools::definitions());
         definitions.extend(cx.update(|cx| crate::plugins::tool_defs(cx)));
         let request = wire::Request {
             model,
@@ -11938,7 +11940,7 @@ impl Session {
         }
         if name == crate::term::bot::TOOL {
             let bot = this
-                .read_with(cx, |s, cx| s.current_bot(cx))
+                .read_with(cx, |s, cx| s.speaking_bot(cx))
                 .map_err(gone)?;
             let bot = match bot {
                 Ok(bot) => bot,

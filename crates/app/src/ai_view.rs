@@ -2411,11 +2411,6 @@ impl AiPane {
             Some(page) => format!("{place}\n{page}"),
             None => place,
         };
-        let runs = self.session.read(cx).agent_runs();
-        let place = match term::bot::ai_note(&runs, cx) {
-            Some(terminals) => format!("{place}\n{terminals}"),
-            None => place,
-        };
         let session = self.session.clone();
         ai::shared(cx).update(cx, |s, cx| s.refresh_guest(&session, cx));
         self.session.update(cx, |s, cx| s.send(text, place, cx))
