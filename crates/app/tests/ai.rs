@@ -6835,7 +6835,7 @@ fn a_repeat_run_runs_commands_without_asking_and_never_deletes(cx: &mut TestAppC
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(first.contains("確認なしで実行できます"), "{first}");
+    assert!(first.contains("確認なしで使えます"), "{first}");
     let ran = &sent[1].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
     assert_ne!(ran["is_error"], true, "{ran}");
     assert!(
@@ -14249,6 +14249,116 @@ fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &m
     assert_eq!(results[5].0, json!({"closed": id}).to_string());
     assert_eq!(results[6].0, json!({"terminals": []}).to_string());
     assert!(terminal_tabs(cx).is_empty());
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_repeat_and_a_routine_send_the_rules_and_tools_of_a_chat_and_open_terminals(
+    cx: &mut TestAppContext,
+) {
+    use malakt_core::repeat::Rule;
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .create_ai_rule(None, "q7xk2mvp", "吾輩は猫である")
+        .unwrap();
+    let workspace = store.create_workspace(None, "h3nd8wzr").unwrap().id;
+    store
+        .create_ai_rule(Some(&workspace), "v9pt4cja", "名前はまだ無い")
+        .unwrap();
+    let routine = store
+        .create_routine(Some(&workspace), None, "r5kq8wme", None, "2099-01-05 08:00")
+        .unwrap();
+    store
+        .update_routine(
+            &routine.id,
+            &malakt_core::routine::RoutinePatch {
+                prompt: Some("どこで生れたか".into()),
+                ..Default::default()
+            },
+            "2099-01-05 08:00",
+        )
+        .unwrap();
+    let (world, window, _view, pane) = chat_with(cx, store, "k");
+    sh_terminals(cx);
+    let shared = session(cx);
+
+    world.reply(text_reply("吾輩は猫である。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait_ticking(cx, "どこで生れたか", |s| !s.busy);
+
+    world.tool(
+        "t1",
+        "terminal",
+        json!({"action": "open", "name": "m4zq7tbe"}),
+    );
+    world.reply(text_reply("吾輩は猫である。"));
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_arrange(false, cx)));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            let task = db
+                .store
+                .create_task(Some(&workspace), &TaskDraft::titled("いた事だけは記"))
+                .unwrap()
+                .id;
+            db.store
+                .set_repeat(&task, Some(&Rule::weekly("2099-11-30")), "2099-11-27 12:00")
+                .unwrap();
+            db.store
+                .set_repeat_ai(&task, "とんと見当がつかぬ", "2099-11-27 12:00")
+                .unwrap();
+            assert!(db.sweep_repeats("2099-12-07 00:00"));
+            cx.notify();
+        })
+    });
+    wait_ticking(cx, "何でも薄暗い", |s| {
+        s.runs.iter().any(|r| r.kind == RunKind::Repeat)
+    });
+    assert_eq!(read(cx, |s| s.runs.last().unwrap().error.clone()), None);
+
+    world.tool(
+        "t2",
+        "terminal",
+        json!({"action": "open", "name": "k8wd3nfx"}),
+    );
+    world.reply(text_reply("吾輩は猫である。"));
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, _| db.store.run_routine_now(&routine.id).unwrap())
+    });
+    let started = shared.update(cx, |s, cx| s.run_routines("2099-01-05 08:01", cx));
+    assert_eq!(started, 1);
+    wait_ticking(cx, "じめじめした所", |s| {
+        s.parallel.len() == 1 && s.parallel.iter().all(|p| p.done)
+    });
+    assert!(read(cx, |s| s.pending.is_none()));
+
+    let sent = world.sent();
+    assert_eq!(sent.len(), 5);
+    let tools = |body: &Value| body["tools"].to_string();
+    let chat = &sent[0].2;
+    assert!(chat["system"].to_string().contains("吾輩は猫である"));
+    assert!(tools(chat).contains("\"terminal\""));
+    for ix in [1, 3] {
+        let body = &sent[ix].2;
+        assert_eq!(body["system"], chat["system"], "{ix}");
+        assert_eq!(tools(body), tools(chat), "{ix}");
+        let asked = body["messages"][0]["content"][0]["text"].as_str().unwrap();
+        assert!(asked.contains("名前はまだ無い"), "{asked}");
+        assert!(asked.contains("ユーザーが決めたルールに従って"), "{asked}");
+    }
+    for ix in [2, 4] {
+        let ran = &sent[ix].2["messages"].as_array().unwrap().last().unwrap()["content"][0];
+        assert_ne!(ran["is_error"], true, "{ran}");
+        assert!(
+            ran["content"]
+                .as_str()
+                .unwrap()
+                .contains("\"opened_by\":\"bot\""),
+            "{ran}"
+        );
+    }
+    let tabs = terminal_tabs(cx);
+    assert_eq!(tabs.len(), 2);
+    assert!(tabs.iter().all(|(_, _, by_bot, lent)| *by_bot && !lent));
 }
 
 #[cfg(unix)]
