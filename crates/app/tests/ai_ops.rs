@@ -149,7 +149,7 @@ fn the_ai_changes_the_customization(cx: &mut TestAppContext) {
 
     world.call(
         "set_appearance",
-        json!({"density": "compact", "accent": "#2f8fe0", "mode": "light", "cards": true}),
+        json!({"density": "compact", "accent": "#2f8fe0", "mode": "light", "cards": true, "text_size": 150}),
         "うだこの書。",
     );
     say(
@@ -161,12 +161,14 @@ fn the_ai_changes_the_customization(cx: &mut TestAppContext) {
     cx.update(|cx| {
         assert_eq!(theme::choice(cx), Choice::Light);
         assert_eq!(theme::density(cx), Density::Compact);
+        assert_eq!(theme::text_zoom(cx).percent(), 150);
         assert!(theme::cards(cx));
         assert_eq!(theme::shown(Slot::Accent, cx).hex(), "#2f8fe0");
     });
     let (result, error) = world.last_result();
     assert!(!error, "{result}");
     assert!(result.contains("\"density\":\"compact\""), "{result}");
+    assert!(result.contains("\"text_size\":150"), "{result}");
 
     world.call(
         "set_appearance",

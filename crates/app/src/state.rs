@@ -613,7 +613,7 @@ pub struct MainView {
     inner_texts: Option<malakt_core::search::InnerTexts>,
     search: malakt_core::search::Index,
     pub row_sizes: [(Rc<Vec<Size<Pixels>>>, Pixels); 2],
-    pub row_density: crate::theme::Density,
+    pub row_density: crate::theme::Rows,
     pub counts: view::Counts,
     pub due: Rc<Vec<Arc<Todo>>>,
     pub due_mine: bool,
@@ -4045,7 +4045,7 @@ impl MainView {
     }
 
     pub fn size_rows(&mut self, cx: &App) {
-        let density = crate::theme::density(cx);
+        let density = crate::theme::rows(cx);
         self.row_density = density;
         self.row_sizes =
             [true, false].map(|table| crate::render::row_sizes(&self.rows, table, density));
@@ -4055,6 +4055,16 @@ impl MainView {
         match crate::theme::set_density(density, cx) {
             Ok(()) => self.error = None,
             Err(error) => self.error = Some(format!("密度を保存できませんでした。{error}").into()),
+        }
+        cx.notify();
+    }
+
+    pub fn set_text_zoom(&mut self, zoom: crate::theme::TextZoom, cx: &mut Context<Self>) {
+        match crate::theme::set_text_zoom(zoom, cx) {
+            Ok(()) => self.error = None,
+            Err(error) => {
+                self.error = Some(format!("文字の大きさを保存できませんでした。{error}").into())
+            }
         }
         cx.notify();
     }

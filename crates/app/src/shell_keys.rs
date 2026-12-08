@@ -92,10 +92,6 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new(secondary!("g"), FindNext, browser),
         KeyBinding::new(secondary!("shift-g"), FindPrevious, browser),
         KeyBinding::new(secondary!("p"), PrintPage, browser),
-        KeyBinding::new(secondary!("="), BrowserZoomIn, browser),
-        KeyBinding::new(secondary!("+"), BrowserZoomIn, browser),
-        KeyBinding::new(secondary!("-"), BrowserZoomOut, browser),
-        KeyBinding::new(secondary!("0"), BrowserZoomReset, browser),
         KeyBinding::new("ctrl-pagedown", NextTab, browser),
         KeyBinding::new("ctrl-pageup", PreviousTab, browser),
         KeyBinding::new("escape", CloseFind, Some(FIND)),
@@ -356,11 +352,18 @@ mod tests {
     }
 
     fn bound(cx: &App, context: &str, key: &str) -> Option<String> {
+        bound_in(cx, &[context], key)
+    }
+
+    fn bound_in(cx: &App, contexts: &[&str], key: &str) -> Option<String> {
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
         let typed = keystroke(key).unwrap_or_else(|| panic!("{key}"));
-        let (found, _) =
-            keymap.bindings_for_input(&[typed], &[KeyContext::parse(context).unwrap()]);
+        let stack: Vec<KeyContext> = contexts
+            .iter()
+            .map(|c| KeyContext::parse(c).unwrap())
+            .collect();
+        let (found, _) = keymap.bindings_for_input(&[typed], &stack);
         found.first().map(|b| b.action().name().to_owned())
     }
 
@@ -383,9 +386,6 @@ mod tests {
                 (os("ctrl-g", "cmd-g"), "malakt::FindNext"),
                 (os("ctrl-shift-g", "cmd-shift-g"), "malakt::FindPrevious"),
                 (PRINT_KEY, "malakt::PrintPage"),
-                (os("ctrl-=", "cmd-="), "malakt::BrowserZoomIn"),
-                (os("ctrl--", "cmd--"), "malakt::BrowserZoomOut"),
-                (os("ctrl-0", "cmd-0"), "malakt::BrowserZoomReset"),
                 ("ctrl-pagedown", "malakt::NextTab"),
                 ("ctrl-pageup", "malakt::PreviousTab"),
                 (os("alt-left", "cmd-["), "malakt::BrowserBack"),
@@ -393,6 +393,36 @@ mod tests {
                 (os("ctrl-j", "cmd-shift-j"), "malakt::ShowDownloads"),
             ] {
                 assert_eq!(bound(cx, BROWSER, key).as_deref(), Some(action), "{key}");
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn text_size_keys_run_the_same_actions_in_every_place(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::shortcuts::bind(cx);
+            bind(cx);
+            let keys = crate::shortcuts::LARGER_KEYS
+                .map(|key| (key, "malakt::TextLarger"))
+                .into_iter()
+                .chain([
+                    (crate::shortcuts::SMALLER_KEY, "malakt::TextSmaller"),
+                    (crate::shortcuts::RESET_KEY, "malakt::TextReset"),
+                ]);
+            for (key, action) in keys {
+                for stack in [
+                    &[][..],
+                    &["Root", "MainView"],
+                    &["Root", "MainView", BROWSER, "Input"],
+                    &["Root", BROWSER],
+                    &["Root", "AiWindow", TERMINAL],
+                ] {
+                    assert_eq!(
+                        bound_in(cx, stack, key).as_deref(),
+                        Some(action),
+                        "{key} {stack:?}"
+                    );
+                }
             }
         });
     }

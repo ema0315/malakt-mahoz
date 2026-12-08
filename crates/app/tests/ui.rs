@@ -16579,6 +16579,125 @@ fn the_look_chosen_in_one_process_shows_in_every_process(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn text_size_keys_scale_the_text_in_every_window_and_stay_after_a_restart(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme;
+    start_file(cx);
+    cx.update(|cx| {
+        db::shared(cx).update(cx, |db, cx| {
+            db.store.add_task_in(None, "吾輩は猫である").unwrap();
+            cx.notify();
+        })
+    });
+    let (window, view) = open(cx, wide());
+    let (second, _) = open(cx, wide());
+    cx.update(|cx| view.update(cx, |v, cx| v.go(Nav::All, cx)));
+    let size = |cx: &mut TestAppContext| cx.update(|cx| f32::from(cx.theme().font_size));
+    let saved = |cx: &mut TestAppContext| store(cx, |s| s.setting("text.zoom").unwrap());
+    let row = |cx: &mut TestAppContext| {
+        ui(cx, window, |_, _| ());
+        f32::from(cx.update(|cx| view.read(cx).row_sizes[0].1))
+    };
+    let base = size(cx);
+    let base_row = row(cx);
+
+    cx.simulate_keystrokes(window, "secondary-=");
+    assert_eq!(saved(cx).as_deref(), Some("110"));
+    assert!((size(cx) - base * 1.1).abs() < 0.01, "{}", size(cx));
+    assert!((row(cx) - base_row * 1.1).abs() < 0.01, "{}", row(cx));
+
+    cx.simulate_keystrokes(second, "secondary--");
+    assert_eq!(saved(cx), None);
+    assert_eq!(size(cx), base);
+    assert_eq!(row(cx), base_row);
+
+    cx.simulate_keystrokes(second, "secondary--");
+    assert_eq!(saved(cx).as_deref(), Some("90"));
+    assert!((size(cx) - base * 0.9).abs() < 0.01, "{}", size(cx));
+
+    cx.simulate_keystrokes(window, "secondary-0");
+    assert_eq!(saved(cx), None);
+    assert_eq!(size(cx), base);
+
+    for _ in 0..12 {
+        cx.simulate_keystrokes(window, "secondary-=");
+    }
+    assert_eq!(saved(cx).as_deref(), Some("200"));
+    assert!((size(cx) - base * 2.).abs() < 0.01, "{}", size(cx));
+
+    let path = TASK_DB.with(|db| db.borrow().as_ref().unwrap().1.clone());
+    let again = cx.new_app();
+    again.update(|cx| malakt_mahoz::init(Store::open(&path).unwrap(), cx));
+    let reopened = again.update(|cx| f32::from(cx.theme().font_size));
+    assert!((reopened - base * 2.).abs() < 0.01, "{reopened}");
+}
+
+#[gpui_kit::test]
+fn the_text_size_row_in_the_settings_steps_and_resets_the_size(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme;
+    start(cx);
+    let (window, view) = open(cx, wide());
+    let saved = |cx: &mut TestAppContext| store(cx, |s| s.setting("text.zoom").unwrap());
+    let size = |cx: &mut TestAppContext| cx.update(|cx| f32::from(cx.theme().font_size));
+    let base = size(cx);
+    let show = |cx: &mut TestAppContext| {
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| v.open_appearance(window, cx))
+        });
+        ui(cx, window, |window, cx| {
+            view.update(cx, |v, cx| {
+                v.show_appearance_section(
+                    malakt_mahoz::state::CustomizeSection::Display,
+                    window,
+                    cx,
+                )
+            })
+        });
+    };
+    show(cx);
+    ui(cx, window, |window, cx| {
+        view.update(cx, |v, cx| v.close_top_dialog(window, cx))
+    });
+    assert_eq!(saved(cx), None);
+    assert_eq!(size(cx), base);
+
+    show(cx);
+    click(cx, window, "text-larger");
+    assert_eq!(saved(cx).as_deref(), Some("110"));
+    assert!((size(cx) - base * 1.1).abs() < 0.01, "{}", size(cx));
+    click(cx, window, "text-larger");
+    assert_eq!(saved(cx).as_deref(), Some("125"));
+    click(cx, window, "text-smaller");
+    assert_eq!(saved(cx).as_deref(), Some("110"));
+    click(cx, window, "text-zoom-reset");
+    assert_eq!(saved(cx), None);
+    assert_eq!(size(cx), base);
+    click(cx, window, "text-smaller");
+    assert_eq!(saved(cx).as_deref(), Some("90"));
+    assert!((size(cx) - base * 0.9).abs() < 0.01, "{}", size(cx));
+}
+
+#[gpui_kit::test]
+fn the_text_size_chosen_in_one_process_shows_in_every_process(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme;
+    start_file(cx);
+    let mut child = start_task_child(cx);
+    let (window, _) = open(cx, wide());
+    let (child_window, _) = open(&mut child, wide());
+    let size = |cx: &mut TestAppContext| cx.update(|cx| f32::from(cx.theme().font_size));
+    let base = size(cx);
+
+    child.simulate_keystrokes(child_window, "secondary-=");
+    settle_both(cx, &mut child);
+    assert!((size(cx) - base * 1.1).abs() < 0.01, "{}", size(cx));
+    assert!((size(&mut child) - base * 1.1).abs() < 0.01);
+
+    cx.simulate_keystrokes(window, "secondary-0");
+    settle_both(cx, &mut child);
+    assert_eq!(size(cx), base);
+    assert_eq!(size(&mut child), base);
+}
+
+#[gpui_kit::test]
 fn the_pomodoro_and_timer_opened_in_another_process_open_once_in_the_app(cx: &mut TestAppContext) {
     start_file(cx);
     let mut child = start_task_child(cx);

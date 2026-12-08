@@ -1362,7 +1362,9 @@ fn passes_to_app(keystroke: &Keystroke) -> bool {
     }
     let plain = !mods.control && !mods.alt && !mods.shift;
     let keys_help = mods.control && mods.shift && !mods.alt && matches!(name, "/" | "?");
+    let text_size = mods.control && !mods.alt && matches!(name, "=" | "+" | ";" | "-" | "0");
     keys_help
+        || text_size
         || (plain && name == "f11")
         || (mods.control
             && mods.alt
@@ -2518,5 +2520,14 @@ mod tests {
         assert!(passes_to_app(&key("ctrl-alt-3")));
         assert!(!passes_to_app(&key("ctrl-3")));
         assert!(!passes_to_app(&key("ctrl-shift-v")));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn text_size_keys_go_to_the_app() {
+        for text in ["ctrl-=", "ctrl-+", "ctrl-;", "ctrl--", "ctrl-0"] {
+            assert!(passes_to_app(&key(text)), "{text}");
+        }
+        assert!(!passes_to_app(&key("ctrl-alt-0")));
     }
 }

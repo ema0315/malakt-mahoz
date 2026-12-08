@@ -2528,7 +2528,8 @@ fn scrolls_the_settings_without_redrawing_the_rest_here(cx: &mut TestAppContext,
     }
     let at = cx
         .update_window(window, |_, window, _| {
-            window.find("appearance-scroll").bounds().center()
+            let list = window.find("appearance-scroll").bounds();
+            gpui_kit::point(list.left() + px(12.), list.center().y)
         })
         .unwrap();
     let offset = |cx: &mut TestAppContext| {

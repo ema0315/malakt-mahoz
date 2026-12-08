@@ -55,7 +55,7 @@ const CARD_HEIGHT: Pixels = px(96.);
 const LIST_INDENT: Pixels = px(24.);
 const FOLDER_HEIGHT: Pixels = px(44.);
 
-fn task_height(table: bool, density: crate::theme::Density) -> Pixels {
+fn task_height(table: bool, density: crate::theme::Rows) -> Pixels {
     if table {
         ROW_HEIGHT * density.rows()
     } else {
@@ -66,7 +66,7 @@ fn task_height(table: bool, density: crate::theme::Density) -> Pixels {
 pub(crate) fn row_sizes(
     rows: &[ListRow],
     table: bool,
-    density: crate::theme::Density,
+    density: crate::theme::Rows,
 ) -> (std::rc::Rc<Vec<Size<Pixels>>>, Pixels) {
     let task = task_height(table, density);
     let mut total = px(0.);
@@ -495,6 +495,7 @@ pub(crate) enum SettingKey {
     Font,
     MonoFont,
     Color(crate::theme::Slot),
+    TextZoom,
     Density,
     DueFormat,
     Feel,
@@ -3010,7 +3011,7 @@ impl MainView {
                     })
             } else {
                 col()
-                    .h(task_height(true, crate::theme::density(cx)) * count.min(8) as f32 + px(2.))
+                    .h(task_height(true, crate::theme::rows(cx)) * count.min(8) as f32 + px(2.))
                     .flex_none()
                     .border_1()
                     .border_color(theme.border)
@@ -3132,7 +3133,7 @@ impl MainView {
         row()
             .id(("due", ix))
             .w_full()
-            .h(task_height(true, crate::theme::density(cx)))
+            .h(task_height(true, crate::theme::rows(cx)))
             .px_3()
             .gap_3()
             .when(ix + 1 < self.due.len(), |d| {
@@ -8813,6 +8814,13 @@ impl MainView {
         all.extend([
             Setting::new(
                 Section::Display,
+                SettingKey::TextZoom,
+                "文字の大きさ",
+                Some(crate::shortcuts::TEXT_KEYS),
+                list(&["文字", "大きさ", "拡大", "縮小", "ズーム"]),
+            ),
+            Setting::new(
+                Section::Display,
                 SettingKey::Density,
                 "密度",
                 Some("一覧の行の間隔"),
@@ -9531,6 +9539,45 @@ impl MainView {
                                 move |this, _, window, cx| this.set_color(slot, None, window, cx),
                             )),
                         ))
+                        .into_any_element()
+                }
+                SettingKey::TextZoom => {
+                    let zoom = crate::theme::text_zoom(cx);
+                    let step = |id: &'static str, icon: &'static str, tip: &'static str| {
+                        button(id).icon(app_icon(icon)).ghost().small().tooltip(tip)
+                    };
+                    row()
+                        .gap_1()
+                        .child(
+                            step("text-smaller", "minus", "縮小")
+                                .disabled(zoom == zoom.smaller())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_text_zoom(zoom.smaller(), cx)
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("text-zoom")
+                                .min_w(px(52.))
+                                .text_sm()
+                                .text_center()
+                                .mono_font(cx)
+                                .child(zoom.label()),
+                        )
+                        .child(
+                            step("text-larger", "plus", "拡大")
+                                .disabled(zoom == zoom.larger())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_text_zoom(zoom.larger(), cx)
+                                })),
+                        )
+                        .child(
+                            reset("text-zoom-reset", zoom != Default::default()).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.set_text_zoom(Default::default(), cx)
+                                }),
+                            ),
+                        )
                         .into_any_element()
                 }
                 SettingKey::Density => row()
@@ -12205,7 +12252,7 @@ impl MainView {
         let table = list_width >= px(880.) && !crate::theme::cards(cx);
         self.list_width = f32::from(list_width) / crate::UI_SCALE;
         self.ensure_plugin_views(table, cx);
-        if self.row_density != crate::theme::density(cx) {
+        if self.row_density != crate::theme::rows(cx) {
             self.size_rows(cx);
         }
         let main = match self.nav {
@@ -12681,7 +12728,7 @@ impl Render for MainView {
         let table = list_width >= px(880.) && !crate::theme::cards(cx);
         self.list_width = f32::from(list_width) / crate::UI_SCALE;
         self.ensure_plugin_views(table, cx);
-        if self.row_density != crate::theme::density(cx) {
+        if self.row_density != crate::theme::rows(cx) {
             self.size_rows(cx);
         }
 

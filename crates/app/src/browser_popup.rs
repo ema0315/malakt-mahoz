@@ -205,6 +205,19 @@ impl PopupView {
                 this.print.update(cx, |print, cx| print.show(window, cx))
             }))
             .on_action(cx.listener(|this, _: &BrowserZoomIn, _, cx| this.zoom(Zoom::In, cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::shortcuts::TextLarger, _, cx| {
+                    this.zoom(Zoom::In, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::shortcuts::TextSmaller, _, cx| {
+                    this.zoom(Zoom::Out, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::shortcuts::TextReset, _, cx| {
+                this.zoom(Zoom::Reset, cx)
+            }))
             .on_action(cx.listener(|this, _: &BrowserZoomOut, _, cx| this.zoom(Zoom::Out, cx)))
             .on_action(cx.listener(|this, _: &BrowserZoomReset, _, cx| this.zoom(Zoom::Reset, cx)))
             .on_action(|_: &CloseTab, window, cx| {
