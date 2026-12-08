@@ -1148,6 +1148,8 @@ impl AiPane {
                 this.text_changed(cx)
             }),
         ];
+        self.picker
+            .update(cx, |picker, cx| picker.set_session(session.clone(), cx));
         self.session = session;
         self.open_tools.clear();
         self.talk = None;
@@ -1271,8 +1273,6 @@ impl AiPane {
 
     fn set_guest(&mut self, next: Entity<Session>, cx: &mut Context<Self>) {
         let old = self.session.clone();
-        self.picker
-            .update(cx, |picker, cx| picker.set_session(next.clone(), cx));
         self.set_thread(next, cx);
         ai::shared(cx).update(cx, |s, cx| s.release_guest(&old, cx));
         self.chats_drawer = false;
@@ -5498,79 +5498,9 @@ impl AiPane {
                 )),
             )
         };
-        let header = if mode == PaneMode::Threads {
-            let shared = ai::shared(cx).read(cx);
-            let thread = shared.parallel.iter().find(|p| p.session == self.session);
-            let title = thread.map_or_else(SharedString::default, |p| p.title.clone());
-            let elapsed =
-                thread.and_then(|p| malakt_core::view::chat_elapsed_label(p.elapsed(now_ms())));
-            bar()
-                .gap_2()
-                .children(thread.map(|p| thread_state(p.done, p.error.is_some(), &theme)))
-                .child(div().flex_1().min_w_0().truncate().text_sm().child(title))
-                .when_some(elapsed, |d, elapsed| {
-                    d.child(
-                        div()
-                            .flex_none()
-                            .pr_1()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .mono_font(cx)
-                            .child(elapsed),
-                    )
-                })
-        } else if session.thread.is_some() {
-            let host = self.branch_host.clone();
-            bar()
-                .gap_2()
-                .child(app_icon("messages-square").size_4())
-                .child(div().flex_1().min_w_0().text_sm().child("スレッド"))
-                .child(feel::gloss(
-                    round_button("ai-thread-close", "x", "閉じる", cx).on_click(
-                        move |_, window, cx| {
-                            if let Some(host) = &host {
-                                let _ = host.update(cx, |host, cx| {
-                                    host.close_branch(window, cx);
-                                });
-                            }
-                        },
-                    ),
-                ))
-        } else if self.settings_open {
-            bar()
-                .pl_2()
-                .child(feel::gloss(
-                    icon_button("ai-settings-toggle", "arrow-left", "チャットに戻る")
-                        .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
-                ))
-                .child(div().flex_1().min_w_0().pl_1().text_sm().child("AI の設定"))
-                .children(badge)
-                .child(sub_close())
-        } else if let Some(side) = self.side {
-            bar()
-                .pl_2()
-                .child(feel::gloss(
-                    icon_button("ai-side-back", "arrow-left", "チャットに戻る").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.side = None;
-                            cx.notify();
-                        }),
-                    ),
-                ))
-                .child(div().flex_1().min_w_0().pl_1().text_sm().child(match side {
-                    Side::Runs => "AI の実行履歴",
-                }))
-                .children(badge)
-                .child(sub_close())
-        } else {
-            let side = |items: usize| {
-                row()
-                    .flex_1()
-                    .flex_shrink_0()
-                    .min_w(round_row(items))
-                    .gap(ROUND_GAP)
-            };
-            let menu = round_button("ai-menu", "ellipsis", "メニュー", cx).pop_menu_at(
+        let menu = || {
+            let pane = pane.clone();
+            round_button("ai-menu", "ellipsis", "メニュー", cx).pop_menu_at(
                 Anchor::TopRight,
                 move |menu, _, _| {
                     let item = |label: &'static str,
@@ -5589,7 +5519,7 @@ impl AiPane {
                     let history = item("AI の実行履歴", "list-todo", |this, window, cx| {
                         this.open_side(Side::Runs, window, cx);
                     });
-                    if mode == PaneMode::Pane {
+                    if matches!(mode, PaneMode::Pane | PaneMode::Threads) {
                         return menu.item(history);
                     }
                     menu.item(item(shell_label, "terminal", |this, window, cx| {
@@ -5610,41 +5540,114 @@ impl AiPane {
                     })
                     .item(history)
                 },
-            );
-            bar()
-                .pl_2()
-                .gap_2()
-                .child(side(1).child(
-                    feel::gloss(
+            )
+        };
+        let header =
+            if self.settings_open {
+                bar()
+                    .pl_2()
+                    .child(feel::gloss(
+                        icon_button("ai-settings-toggle", "arrow-left", "チャットに戻る")
+                            .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+                    ))
+                    .child(div().flex_1().min_w_0().pl_1().text_sm().child("AI の設定"))
+                    .children(badge)
+                    .child(sub_close())
+            } else if let Some(side) = self.side {
+                bar()
+                    .pl_2()
+                    .child(feel::gloss(
+                        icon_button("ai-side-back", "arrow-left", "チャットに戻る").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.side = None;
+                                cx.notify();
+                            }),
+                        ),
+                    ))
+                    .child(div().flex_1().min_w_0().pl_1().text_sm().child(match side {
+                        Side::Runs => "AI の実行履歴",
+                    }))
+                    .children(badge)
+                    .child(sub_close())
+            } else if mode == PaneMode::Threads {
+                let shared = ai::shared(cx).read(cx);
+                let thread = shared.parallel.iter().find(|p| p.session == self.session);
+                let title = thread.map_or_else(SharedString::default, |p| p.title.clone());
+                let elapsed =
+                    thread.and_then(|p| malakt_core::view::chat_elapsed_label(p.elapsed(now_ms())));
+                bar()
+                    .gap_2()
+                    .children(thread.map(|p| thread_state(p.done, p.error.is_some(), &theme)))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().child(title))
+                    .when_some(elapsed, |d, elapsed| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .pr_1()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .mono_font(cx)
+                                .child(elapsed),
+                        )
+                    })
+                    .child(menu())
+            } else if session.thread.is_some() {
+                let host = self.branch_host.clone();
+                bar()
+                    .gap_2()
+                    .child(app_icon("messages-square").size_4())
+                    .child(div().flex_1().min_w_0().text_sm().child("スレッド"))
+                    .child(feel::gloss(
+                        round_button("ai-thread-close", "x", "閉じる", cx).on_click(
+                            move |_, window, cx| {
+                                if let Some(host) = &host {
+                                    let _ = host.update(cx, |host, cx| {
+                                        host.close_branch(window, cx);
+                                    });
+                                }
+                            },
+                        ),
+                    ))
+            } else {
+                let side = |items: usize| {
+                    row()
+                        .flex_1()
+                        .flex_shrink_0()
+                        .min_w(round_row(items))
+                        .gap(ROUND_GAP)
+                };
+                bar()
+                    .pl_2()
+                    .gap_2()
+                    .child(side(1).child(feel::gloss(
                         round_button("ai-chats", "history", "会話の一覧", cx).on_click(
                             cx.listener(|this, _, window, cx| this.toggle_chats(window, cx)),
                         ),
-                    ),
-                ))
-                .child(
-                    div()
-                        .flex_shrink(1.)
-                        .max_w(px(220.))
-                        .min_w_0()
-                        .child(self.bot_picker(bot.as_ref(), &bots, busy, pane_for_picker, cx)),
-                )
-                .child(
-                    side(right_items)
-                        .justify_end()
-                        .children(badge)
-                        .child(feel::gloss(
-                            round_button(
-                                "ai-new-chat",
-                                "message-square-plus",
-                                "新しいチャット",
-                                cx,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.new_chat_here(cx))),
-                        ))
-                        .child(menu)
-                        .children(close),
-                )
-        };
+                    )))
+                    .child(
+                        div()
+                            .flex_shrink(1.)
+                            .max_w(px(220.))
+                            .min_w_0()
+                            .child(self.bot_picker(bot.as_ref(), &bots, busy, pane_for_picker, cx)),
+                    )
+                    .child(
+                        side(right_items)
+                            .justify_end()
+                            .children(badge)
+                            .child(feel::gloss(
+                                round_button(
+                                    "ai-new-chat",
+                                    "message-square-plus",
+                                    "新しいチャット",
+                                    cx,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.new_chat_here(cx))),
+                            ))
+                            .child(menu())
+                            .children(close),
+                    )
+            };
 
         let mut list = col().gap_2().p_3();
         if session.shown_items().is_empty() && session.thread.is_none() {
@@ -5818,10 +5821,7 @@ impl AiPane {
         });
         let error = session.error.clone().or(bot_error);
         let tray = self.render_tray(cx);
-        let pills = match mode {
-            PaneMode::Threads => Vec::new(),
-            _ => self.render_pills(cx),
-        };
+        let pills = self.render_pills(cx);
         let attached = self.session.read(cx).attached.clone();
         let files = self.session.read(cx).files.clone();
         let files_loading = self.session.read(cx).files_loading();

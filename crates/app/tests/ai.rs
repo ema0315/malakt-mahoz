@@ -4955,6 +4955,57 @@ fn thread_results(cx: &mut TestAppContext) -> Vec<malakt_mahoz::ai::ThreadResult
 }
 
 #[gpui_kit::test]
+fn the_parallel_chat_window_has_the_ai_settings_of_every_bot_window(cx: &mut TestAppContext) {
+    let (world, window, pane) = busy_chat(cx);
+    world.route("NEW");
+    world.reply(text_reply("ぷうわ。"));
+    say(cx, window, &pane, "吾輩は猫であ？");
+    wait(cx, "ワした感じがあった", |s| {
+        s.parallel.len() == 1 && s.parallel[0].done
+    });
+    let shared = session(cx);
+    let (worker, chat, bot) = cx.update(|cx| {
+        let worker = shared.read(cx).parallel[0].session.clone();
+        let chat = worker.read(cx).chat_id().to_owned();
+        let bot = worker.read(cx).current_bot(cx).unwrap().id;
+        (worker, chat, bot)
+    });
+    let before = cx.update(|cx| cx.windows().len());
+    cx.update(|cx| malakt_mahoz::open_threads(&chat, cx).unwrap());
+    let threads = cx.update(|cx| cx.windows()[before]);
+    ui(cx, threads, |window, _| {
+        for id in [
+            "ai-pick-provider",
+            "ai-pick-model",
+            "ai-pick-effort",
+            "ai-menu",
+        ] {
+            assert!(window.try_find(id).is_some(), "{id}");
+        }
+    });
+
+    let effort = Effort::High;
+    assert_ne!(cx.update(|cx| worker.read(cx).effort), effort);
+    click(cx, threads, "ai-pick-effort");
+    pick_menu_item(cx, threads, effort.label());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| worker.read(cx).effort), effort);
+    assert_eq!(read(cx, |s| s.bot_choice(&bot).effort), effort);
+
+    click(cx, threads, "ai-menu");
+    pick_menu_item(cx, threads, "設定");
+    ui(cx, threads, |window, _| {
+        assert!(window.try_find("ai-settings-toggle").is_some());
+        assert!(window.try_find("ai-service-open").is_some());
+    });
+    click(cx, threads, "ai-settings-toggle");
+    ui(cx, threads, |window, _| {
+        assert!(window.try_find("ai-service-open").is_none());
+        assert!(window.try_find("ai-pick-model").is_some());
+    });
+}
+
+#[gpui_kit::test]
 fn a_finished_parallel_chat_takes_more_requests_in_its_thread(cx: &mut TestAppContext) {
     let (world, window, pane) = busy_chat(cx);
     world.route("NEW");
