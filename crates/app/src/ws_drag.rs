@@ -304,6 +304,7 @@ impl MainView {
         }
         if !drag.moved {
             crate::far_drag::begin(cx);
+            cx.notify();
         }
         drag.moved = true;
         drag.at = at;
@@ -320,6 +321,7 @@ impl MainView {
             return;
         };
         if drag.over != spot {
+            cx.notify();
             drag.over = spot.clone();
             drag.wait += 1;
             if let Some(Spot::Row(id, Zone::Into)) = &spot {
@@ -337,7 +339,6 @@ impl MainView {
                 }
             }
         }
-        cx.notify();
     }
 
     pub fn cancel_ws_drag(&mut self, cx: &mut Context<Self>) -> bool {

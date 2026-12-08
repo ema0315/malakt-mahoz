@@ -62,7 +62,7 @@ pub fn chip_in(window: AnyWindowHandle, cx: &App) -> Option<(Carried, Point<Pixe
         .clone()
 }
 
-fn show_chip(chip: Option<(&Carried, Point<Pixels>)>, own: Option<AnyWindowHandle>, cx: &mut App) {
+fn show_chip(chip: Option<(&Carried, Point<Pixels>)>, own: Option<&Window>, cx: &mut App) {
     for handle in cx.windows() {
         let Some(layer) = far(cx)
             .layers
@@ -71,29 +71,52 @@ fn show_chip(chip: Option<(&Carried, Point<Pixels>)>, own: Option<AnyWindowHandl
         else {
             continue;
         };
-        let shown = chip
-            .filter(|_| Some(handle) != own)
-            .and_then(|(carried, screen)| {
-                let (origin, viewport) = handle
+        let own = own.filter(|own| own.window_handle() == handle);
+        let shown = chip.and_then(|(carried, screen)| {
+            let (origin, viewport) = match own {
+                Some(own) => (own.bounds().origin, own.viewport_size()),
+                None => handle
                     .update(cx, |_, window, _| {
                         (window.bounds().origin, window.viewport_size())
                     })
-                    .ok()?;
-                let at = screen - origin;
-                Bounds::new(at, CHIP_REACH)
-                    .intersects(&Bounds::new(Point::default(), viewport))
-                    .then(|| (carried.clone(), at))
-            });
-        layer.update(cx, |layer, cx| {
-            if layer.shown != shown {
+                    .ok()?,
+            };
+            let at = screen - origin;
+            Bounds::new(at, CHIP_REACH)
+                .intersects(&Bounds::new(Point::default(), viewport))
+                .then(|| (carried.clone(), at))
+        });
+        let changed = layer.update(cx, |layer, cx| {
+            let changed = layer.shown != shown;
+            if changed {
                 layer.shown = shown;
                 cx.notify();
             }
+            changed
         });
+        if changed {
+            keep_the_window_drawn(handle, own, cx);
+        }
     }
 }
 
-fn carry_chip(carried: &Carried, screen: Point<Pixels>, own: AnyWindowHandle, cx: &mut App) {
+fn keep_the_window_drawn(handle: AnyWindowHandle, own: Option<&Window>, cx: &mut App) {
+    let root = match own {
+        Some(own) => own.root::<gpui_kit::base::Root>().flatten(),
+        None => handle
+            .update(cx, |root, _, _| {
+                root.downcast::<gpui_kit::base::Root>().ok()
+            })
+            .ok()
+            .flatten(),
+    };
+    let main = root.and_then(|root| root.read(cx).view().clone().downcast::<MainView>().ok());
+    if let Some(main) = main {
+        cx.defer(move |cx| main.update(cx, |main, _| main.parts.keep()));
+    }
+}
+
+fn carry_chip(carried: &Carried, screen: Point<Pixels>, own: &Window, cx: &mut App) {
     far(cx).carrying = true;
     show_chip(Some((carried, screen)), Some(own), cx);
     if has_others(cx) {
@@ -337,7 +360,7 @@ pub fn over(
     cx: &mut App,
 ) {
     if !follow_with_ghost(carried, screen, window, cx) {
-        carry_chip(carried, screen, window.window_handle(), cx);
+        carry_chip(carried, screen, window, cx);
     }
     let was = std::mem::replace(&mut far(cx).showing, to.map(|to| (to, carried.clone())));
     if let Some((was, shown)) = was.filter(|(was, _)| Some(*was) != to) {
@@ -430,24 +453,22 @@ fn task(
     let mut dropped = None;
     if phase != "leave" {
         if let Some(hit) = hit {
-            let show = |at, over| TaskDrop {
+            let show = |over| TaskDrop {
                 id: id.clone(),
                 title: title.clone(),
-                at,
                 over,
             };
             if let Some((owner, target)) = hit.zone {
                 if let crate::state::DropTarget::Chat(pane) = &target {
                     chat = Some(pane.clone());
                 } else {
-                    shows.push((owner.clone(), show(None, Some(target.clone()))));
+                    shows.push((owner.clone(), show(Some(target.clone()))));
                 }
                 dropped = Some((owner, target));
             }
             if let Some(root) = hit.root {
-                match shows.iter_mut().find(|(view, _)| *view == root) {
-                    Some((_, drop)) => drop.at = Some(hit.at),
-                    None => shows.push((root, show(Some(hit.at), None))),
+                if !shows.iter().any(|(view, _)| *view == root) {
+                    shows.push((root, show(None)));
                 }
             }
         }

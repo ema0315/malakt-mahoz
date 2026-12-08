@@ -752,3 +752,132 @@ fn a_kept_view_keeps_its_frame_when_the_view_around_it_draws_again(
         [kept.entity_id(), middle.entity_id(), top.entity_id()]
     );
 }
+
+#[derive(Clone)]
+struct Carried;
+
+struct Lifted;
+
+impl gpui_kit::Render for Lifted {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        gpui_kit::div()
+    }
+}
+
+struct Spot {
+    drawn: usize,
+}
+
+impl gpui_kit::Render for Spot {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{InteractiveElement, Styled};
+        self.drawn += 1;
+        gpui_kit::div()
+            .id("spot")
+            .size_full()
+            .bg(gpui_kit::rgb(0x0000ff))
+            .drag_over::<Carried>(|style, _, _, _| style.bg(gpui_kit::rgb(0xff0000)))
+    }
+}
+
+struct Spots {
+    spots: [gpui_kit::Entity<Spot>; 2],
+}
+
+impl gpui_kit::Render for Spots {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{
+            AppContext, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
+        };
+        gpui_kit::div()
+            .size_full()
+            .flex()
+            .child(
+                gpui_kit::div()
+                    .id("grip")
+                    .w(gpui_kit::px(40.))
+                    .h(gpui_kit::px(40.))
+                    .on_drag(Carried, |_, _, _, cx| cx.new(|_| Lifted)),
+            )
+            .children(self.spots.iter().map(|spot| spot.clone().cached(filled())))
+    }
+}
+
+#[gpui_kit::test]
+fn a_still_drag_redraws_only_the_views_it_enters_and_leaves(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::{point, px, AppContext, Modifiers, MouseButton, VisualTestContext};
+    let (window, top) = cx.update(|cx| {
+        gpui_kit::open_window(Default::default(), cx, |_, cx| {
+            let spots = [cx.new(|_| Spot { drawn: 0 }), cx.new(|_| Spot { drawn: 0 })];
+            cx.new(|_| Spots { spots })
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    let spots = cx.update(|cx| top.read(cx).spots.clone());
+    let drawn = |cx: &mut gpui_kit::TestAppContext| {
+        cx.update(|cx| [spots[0].read(cx).drawn, spots[1].read(cx).drawn])
+    };
+    let red = gpui_kit::Background::from(gpui_kit::rgb(0xff0000));
+    let lit = |cx: &mut gpui_kit::TestAppContext| {
+        let mut v = VisualTestContext::from_window(window, cx);
+        v.update(|window, _| {
+            let mut xs: Vec<f32> = window
+                .painted_quads()
+                .into_iter()
+                .filter(|q| q.background == red)
+                .map(|q| q.bounds.origin.x.0 / window.scale_factor())
+                .collect();
+            xs.sort_by(f32::total_cmp);
+            xs
+        })
+    };
+    let first = point(px(60.), px(20.));
+    let second = point(px(100.), px(20.));
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_down(
+        point(px(20.), px(20.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    v.simulate_mouse_move(
+        point(px(30.), px(30.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    v.run_until_parked();
+    v.update(|_, cx| cx.hold_drag_still());
+    v.simulate_mouse_move(first, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    let entered = drawn(cx);
+    assert_eq!(lit(cx), [40.]);
+
+    let mut v = VisualTestContext::from_window(window, cx);
+    for n in 1..=4 {
+        v.simulate_mouse_move(
+            first + point(px(n as f32), px(0.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        v.run_until_parked();
+    }
+    assert_eq!(drawn(cx), entered);
+
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_move(second, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+    assert_eq!(drawn(cx), [entered[0] + 1, entered[1] + 1]);
+    assert_eq!(lit(cx), [80.]);
+}

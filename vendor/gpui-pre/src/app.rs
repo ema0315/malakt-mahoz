@@ -3111,6 +3111,14 @@ impl App {
         self.active_drag.is_some()
     }
 
+    /// Keeps the drag view of the active drag where it is while the pointer moves. Moving the
+    /// pointer then redraws only the views whose drag-over style changes.
+    pub fn hold_drag_still(&mut self) {
+        if let Some(drag) = self.active_drag.as_mut() {
+            drag.still = true;
+        }
+    }
+
     /// Gets the cursor style of the currently active drag operation.
     pub fn active_drag_cursor_style(&self) -> Option<CursorStyle> {
         self.active_drag.as_ref().and_then(|drag| drag.cursor_style)
@@ -3661,6 +3669,10 @@ pub struct AnyDrag {
     /// Resolves the payload to offer the platform if the drag leaves the window.
     /// Invoked at most once per drag gesture, at promotion time.
     pub external_payload_source: Option<ExternalDragPayloadSource>,
+
+    /// Whether the drag view stays where it is while the pointer moves (patched in: the app
+    /// draws the dragged item itself, so moving the pointer doesn't redraw the window).
+    pub still: bool,
 }
 
 /// Lazily resolves the payload handed to the platform when an internal drag is

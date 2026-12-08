@@ -1,0 +1,93 @@
+diff --git a/src/app.rs b/src/app.rs
+index 95ac96b..a9ab558 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -3111,6 +3111,14 @@ impl App {
+         self.active_drag.is_some()
+     }
+ 
++    /// Keeps the drag view of the active drag where it is while the pointer moves. Moving the
++    /// pointer then redraws only the views whose drag-over style changes.
++    pub fn hold_drag_still(&mut self) {
++        if let Some(drag) = self.active_drag.as_mut() {
++            drag.still = true;
++        }
++    }
++
+     /// Gets the cursor style of the currently active drag operation.
+     pub fn active_drag_cursor_style(&self) -> Option<CursorStyle> {
+         self.active_drag.as_ref().and_then(|drag| drag.cursor_style)
+@@ -3661,6 +3669,10 @@ pub struct AnyDrag {
+     /// Resolves the payload to offer the platform if the drag leaves the window.
+     /// Invoked at most once per drag gesture, at promotion time.
+     pub external_payload_source: Option<ExternalDragPayloadSource>,
++
++    /// Whether the drag view stays where it is while the pointer moves (patched in: the app
++    /// draws the dragged item itself, so moving the pointer doesn't redraw the window).
++    pub still: bool,
+ }
+ 
+ /// Lazily resolves the payload handed to the platform when an internal drag is
+diff --git a/src/elements/div.rs b/src/elements/div.rs
+index c446d11..64542ac 100644
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -2967,6 +2967,8 @@ impl Interactivity {
+                     .cloned()
+             });
+             let current_view = window.current_view();
++            let drag_over = cx.active_drag.is_some() && !self.drag_over_styles.is_empty();
++            let drawn_drag_over = drag_over && hitbox.is_hovered(window);
+ 
+             window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                 let hovered = hitbox.is_hovered(window);
+@@ -2979,6 +2981,15 @@ impl Interactivity {
+                         cx.notify(current_view);
+                     }
+                 }
++                // A still drag doesn't refresh the window on every move: redraw the view
++                // whose drag-over style changes.
++                if phase == DispatchPhase::Capture
++                    && drag_over
++                    && cx.has_active_drag()
++                    && hovered != drawn_drag_over
++                {
++                    cx.notify(current_view);
++                }
+             });
+         }
+ 
+@@ -3118,6 +3129,7 @@ impl Interactivity {
+                                 cursor_offset,
+                                 cursor_style: drag_cursor_style,
+                                 external_payload_source,
++                                still: false,
+                             });
+                             pending_mouse_down.take();
+                             window.refresh();
+diff --git a/src/window.rs b/src/window.rs
+index f58fc50..10ef93e 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -6584,6 +6584,7 @@ impl Window {
+                             cursor_offset: position,
+                             cursor_style: None,
+                             external_payload_source: None,
++                            still: false,
+                         });
+                     }
+                     PlatformInput::MouseMove(MouseMoveEvent {
+@@ -6894,8 +6895,11 @@ impl Window {
+         if cx.has_active_drag() {
+             if event.is::<MouseMoveEvent>() {
+                 // If this was a mouse move event, redraw the window so that the
+-                // active drag can follow the mouse cursor.
+-                self.refresh();
++                // active drag can follow the mouse cursor. A still drag stays where it is
++                // (patched in), and the elements it is dragged over redraw their own views.
++                if !cx.active_drag.as_ref().is_some_and(|drag| drag.still) {
++                    self.refresh();
++                }
+             } else if event.is::<MouseUpEvent>() {
+                 // If this was a mouse up event, cancel the active drag and redraw
+                 // the window.

@@ -1,6 +1,6 @@
 # gpui-pre（直したもの）
 
-crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 16 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 17 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -121,3 +121,10 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 16 か所だけ�
 - 要素の中身を並べる段（prepaint）と描く段（paint）の両方で、`Style::halo_inside` が中のふちどりの色を決めます。`cached` の view は、ふちどりの色が前の絵と違うと描き直します（`ViewElementCacheKey.halo`、`crates/app/tests/vendor.rs` の `a_reused_view_follows_the_halo_around_it`）。
 - `Window::with_text_halo` と `Window::text_halo` で、描いている途中のふちどりの色を変え・読めます。テスト用に、ふちどりの上に描いた文字の範囲と色を返す `Window::text_halos` と、描いた白黒の面を返す `Window::painted_sprites` を足しました。
 - アプリの `crates/app/src/ai_view.rs` が、bot の背景があるときに会話の画面全体に付けます。`crates/app/tests/vendor.rs` の `still_icons_inside_a_halo_get_one_under_them_and_moving_shapes_stay_under_what_follows` と、`crates/app/tests/bot_state.rs` の `every_place_keeps_the_chat_readable_over_a_background_and_its_moving_shapes_under_it` が確かめます。
+
+ドラッグ中にポインターを動かしても、ウィンドウ全体を描き直さないようにできます（`still-drag.patch`）。
+
+- 元の gpui は、ドラッグ中にポインターが動くたびに `refresh()` を呼び、部分の絵（`AnyView::cached`）を全部捨てて画面全体を作り直していました。ドラッグした物の絵（drag の view）をポインターに付けて描くためです。ペインのタブをドラッグすると、動かすたびに全部のペインを作り直していました。
+- `App::hold_drag_still` を呼んだドラッグ（`AnyDrag::still`）は、ポインターが動いても `refresh()` を呼びません。ドラッグした物の絵は動かしません。アプリは、運ぶ物を別の OS のウィンドウか、ウィンドウの上の層に描きます。
+- `drag_over` の見た目を付けた要素は、ポインターが入った・出たときに、その要素の view だけを描き直します。
+- アプリの `crates/app/src/panes.rs` がペインのタブのドラッグで使います。`crates/app/tests/vendor.rs` の `a_still_drag_redraws_only_the_views_it_enters_and_leaves` と、`crates/app/tests/drag.rs` の `carried_items_move_over_the_windows_without_redrawing_them` が確かめます。

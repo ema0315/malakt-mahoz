@@ -6584,6 +6584,7 @@ impl Window {
                             cursor_offset: position,
                             cursor_style: None,
                             external_payload_source: None,
+                            still: false,
                         });
                     }
                     PlatformInput::MouseMove(MouseMoveEvent {
@@ -6894,8 +6895,11 @@ impl Window {
         if cx.has_active_drag() {
             if event.is::<MouseMoveEvent>() {
                 // If this was a mouse move event, redraw the window so that the
-                // active drag can follow the mouse cursor.
-                self.refresh();
+                // active drag can follow the mouse cursor. A still drag stays where it is
+                // (patched in), and the elements it is dragged over redraw their own views.
+                if !cx.active_drag.as_ref().is_some_and(|drag| drag.still) {
+                    self.refresh();
+                }
             } else if event.is::<MouseUpEvent>() {
                 // If this was a mouse up event, cancel the active drag and redraw
                 // the window.
