@@ -1602,6 +1602,34 @@ impl Store {
         Ok(())
     }
 
+    pub fn change_setting(
+        &mut self,
+        key: &str,
+        change: impl FnOnce(Option<String>) -> Option<String>,
+    ) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let now: Option<String> = tx
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match change(now) {
+            Some(v) => tx.execute(
+                "INSERT INTO settings(key, value) VALUES (?1, ?2) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value \
+                 WHERE value IS NOT excluded.value",
+                params![key, v],
+            )?,
+            None => tx.execute("DELETE FROM settings WHERE key = ?1", params![key])?,
+        };
+        tx.commit()?;
+        Ok(())
+    }
+
     pub(crate) fn dump(&self) -> Result<crate::archive::Data> {
         let workspaces = self.workspaces()?;
         let people = self.people()?;

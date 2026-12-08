@@ -312,13 +312,39 @@ fn entries(cx: &App) -> Result<Vec<Entry>, String> {
     saved(store)
 }
 
-fn update(cx: &mut App, change: impl FnOnce(&mut Vec<Entry>)) -> Result<(), String> {
-    let db = crate::term::shared(cx).read(cx).db.clone();
-    db.update(cx, |db, _| {
-        let mut list = saved(&db.store)?;
+pub fn change(store: &mut Store, change: impl FnOnce(&mut Vec<Entry>)) -> Result<(), String> {
+    let mut wrong = None;
+    let changed = store.change_setting(SETTING, |now| {
+        let parsed = now
+            .as_deref()
+            .map(serde_json::from_str::<Vec<Entry>>)
+            .transpose();
+        let mut list = match parsed {
+            Ok(list) => list.unwrap_or_default(),
+            Err(e) => {
+                wrong = Some(format!("拡張機能の一覧を読めませんでした: {e}"));
+                return now;
+            }
+        };
         change(&mut list);
-        save(&mut db.store, &list)
-    })
+        if list.is_empty() {
+            return None;
+        }
+        match serde_json::to_string(&list) {
+            Ok(text) => Some(text),
+            Err(e) => {
+                wrong = Some(format!("拡張機能の一覧を保存できませんでした: {e}"));
+                now
+            }
+        }
+    });
+    changed.map_err(|e| format!("拡張機能の一覧を保存できませんでした: {e}"))?;
+    wrong.map_or(Ok(()), Err)
+}
+
+fn update(cx: &mut App, edit: impl FnOnce(&mut Vec<Entry>)) -> Result<(), String> {
+    let db = crate::term::shared(cx).read(cx).db.clone();
+    db.update(cx, |db, _| change(&mut db.store, edit))
 }
 
 fn fail(text: String, cx: &mut App) {
@@ -719,8 +745,8 @@ mod tests {
     use malakt_core::Store;
 
     use super::{
-        browsers, clear_all, clear_older, found_in, is_page, manifest, page_url, save, saved,
-        stage, staged_path, unpacked, version_of, Entry, Found, SETTING,
+        browsers, change, clear_all, clear_older, found_in, is_page, manifest, page_url, save,
+        saved, stage, staged_path, unpacked, version_of, Entry, Found, SETTING,
     };
 
     const ID: &str = "kfmpbgnaojcdlhiekfmpbgnaojcdlhie";
@@ -849,6 +875,29 @@ mod tests {
         assert_eq!(saved(&store).unwrap(), entries);
         save(&mut store, &[]).unwrap();
         assert_eq!(store.setting(SETTING).unwrap(), None);
+    }
+
+    #[test]
+    fn two_windows_adding_extensions_keep_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.sqlite3");
+        let mut one = Store::open(&path).unwrap();
+        let mut two = Store::open(&path).unwrap();
+        let entry = |name: &str| Entry {
+            dir: PathBuf::from(name),
+            name: name.to_owned(),
+            id: None,
+            path: None,
+        };
+        change(&mut one, |list| list.push(entry("q7xk2mvp"))).unwrap();
+        change(&mut two, |list| list.push(entry("w3nq8tdz"))).unwrap();
+        assert_eq!(
+            saved(&one).unwrap(),
+            vec![entry("q7xk2mvp"), entry("w3nq8tdz")]
+        );
+        change(&mut one, |list| list.retain(|e| e.name != "q7xk2mvp")).unwrap();
+        change(&mut two, |list| list.retain(|e| e.name != "w3nq8tdz")).unwrap();
+        assert_eq!(one.setting(SETTING).unwrap(), None);
     }
 
     #[test]
