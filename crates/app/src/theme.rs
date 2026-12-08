@@ -24,6 +24,8 @@ const OVERLAY: &str = "panel.overlay";
 const DENSITY: &str = "density";
 const FEEL: &str = "feel";
 const DUE_FORMAT: &str = "due.format";
+const TEXT_ZOOM: &str = "text.zoom";
+const MONO_SIZE: f32 = 13.;
 pub const DEFAULT_CLEAR: u8 = 40;
 pub const DEFAULT_BLUR: u8 = 30;
 pub const MAX_CLEAR: u8 = 70;
@@ -210,6 +212,80 @@ impl Density {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextZoom(u16);
+
+impl Default for TextZoom {
+    fn default() -> Self {
+        TextZoom(100)
+    }
+}
+
+impl TextZoom {
+    pub const LEVELS: [u16; 11] = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
+    pub const MIN: u16 = 50;
+    pub const MAX: u16 = 200;
+
+    pub fn new(percent: u16) -> Self {
+        TextZoom(percent.clamp(Self::MIN, Self::MAX))
+    }
+
+    pub fn percent(self) -> u16 {
+        self.0
+    }
+
+    pub fn factor(self) -> f32 {
+        f32::from(self.0) / 100.
+    }
+
+    pub fn label(self) -> String {
+        format!("{}%", self.0)
+    }
+
+    pub fn larger(self) -> Self {
+        let next = Self::LEVELS.into_iter().find(|level| *level > self.0);
+        TextZoom(next.unwrap_or(Self::MAX))
+    }
+
+    pub fn smaller(self) -> Self {
+        let next = Self::LEVELS.into_iter().rev().find(|level| *level < self.0);
+        TextZoom(next.unwrap_or(Self::MIN))
+    }
+
+    fn key(self) -> Option<String> {
+        (self != TextZoom::default()).then(|| self.0.to_string())
+    }
+
+    fn from_key(key: Option<&str>) -> Self {
+        key.and_then(|key| key.parse().ok())
+            .map(TextZoom::new)
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Rows {
+    pub density: Density,
+    pub zoom: TextZoom,
+}
+
+impl Rows {
+    pub fn rows(self) -> f32 {
+        self.density.rows() * self.zoom.factor()
+    }
+
+    pub fn cards(self) -> f32 {
+        self.density.cards() * self.zoom.factor()
+    }
+}
+
+pub fn rows(cx: &App) -> Rows {
+    Rows {
+        density: density(cx),
+        zoom: ZOOM_NOW.get(),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Feel {
     #[default]
@@ -252,6 +328,10 @@ impl Feel {
 
 thread_local! {
     static FEEL_NOW: std::cell::Cell<Feel> = const { std::cell::Cell::new(Feel::Standard) };
+}
+
+thread_local! {
+    static ZOOM_NOW: std::cell::Cell<TextZoom> = std::cell::Cell::new(TextZoom::default());
 }
 
 thread_local! {
@@ -304,6 +384,21 @@ pub fn density(cx: &App) -> Density {
 
 pub fn set_density(density: Density, cx: &mut App) -> malakt_core::Result<()> {
     db::shared(cx).update(cx, |db, _| db.store.set_setting(DENSITY, density.key()))?;
+    cx.refresh_windows();
+    tell_others(cx);
+    Ok(())
+}
+
+pub fn text_zoom(cx: &App) -> TextZoom {
+    let store = &db::shared(cx).read(cx).store;
+    TextZoom::from_key(store.setting(TEXT_ZOOM).ok().flatten().as_deref())
+}
+
+pub fn set_text_zoom(zoom: TextZoom, cx: &mut App) -> malakt_core::Result<()> {
+    db::shared(cx).update(cx, |db, _| {
+        db.store.set_setting(TEXT_ZOOM, zoom.key().as_deref())
+    })?;
+    apply(choice(cx), None, cx);
     cx.refresh_windows();
     tell_others(cx);
     Ok(())
@@ -1523,8 +1618,12 @@ fn repaint(mode: ThemeMode, cx: &mut App) {
     if let Err(error) = sync_backdrop(cx) {
         cx.global_mut::<Shown>().failed = Some(error);
     }
+    let zoom = text_zoom(cx);
+    ZOOM_NOW.set(zoom);
+    let zoom = zoom.factor();
     Theme::update(cx, |theme| {
-        theme.font_size *= crate::TEXT_SCALE;
+        theme.font_size *= crate::TEXT_SCALE * zoom;
+        theme.mono_font_size = gpui_kit::px(MONO_SIZE * zoom);
         theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Always;
         theme.focus_ring = false;
     });
@@ -1535,6 +1634,25 @@ fn repaint(mode: ThemeMode, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::{make, overlaid, themes, Color, Look, Scene, BLINK_IDLE, THEMES};
+
+    #[test]
+    fn the_text_size_steps_through_the_levels_and_is_saved_as_a_percent() {
+        use super::TextZoom;
+        let standard = TextZoom::default();
+        assert_eq!(standard.percent(), 100);
+        assert_eq!(standard.key(), None);
+        assert_eq!(standard.larger().percent(), 110);
+        assert_eq!(standard.smaller().percent(), 90);
+        assert_eq!(TextZoom::new(200).larger().percent(), 200);
+        assert_eq!(TextZoom::new(50).smaller().percent(), 50);
+        assert_eq!(TextZoom::new(130).larger().percent(), 150);
+        assert_eq!(TextZoom::new(130).smaller().percent(), 125);
+        assert_eq!(TextZoom::new(125).label(), "125%");
+        assert_eq!(TextZoom::new(125).key().as_deref(), Some("125"));
+        assert_eq!(TextZoom::from_key(Some("150")).percent(), 150);
+        assert_eq!(TextZoom::from_key(None), standard);
+        assert_eq!(TextZoom::new(150).factor(), 1.5);
+    }
 
     #[test]
     fn the_caret_stops_blinking_when_idle() {

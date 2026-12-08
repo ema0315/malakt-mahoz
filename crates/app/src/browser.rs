@@ -3149,6 +3149,21 @@ impl BrowserPane {
             }),
         )
         .on_action(cx.listener(move |this, _: &BrowserZoomIn, _, cx| zoom(this, Zoom::In, cx)))
+        .on_action(
+            cx.listener(move |this, _: &crate::shortcuts::TextLarger, _, cx| {
+                zoom(this, Zoom::In, cx)
+            }),
+        )
+        .on_action(
+            cx.listener(move |this, _: &crate::shortcuts::TextSmaller, _, cx| {
+                zoom(this, Zoom::Out, cx)
+            }),
+        )
+        .on_action(
+            cx.listener(move |this, _: &crate::shortcuts::TextReset, _, cx| {
+                zoom(this, Zoom::Reset, cx)
+            }),
+        )
         .on_action(cx.listener(move |this, _: &BrowserZoomOut, _, cx| zoom(this, Zoom::Out, cx)))
         .on_action(
             cx.listener(move |this, _: &BrowserZoomReset, _, cx| zoom(this, Zoom::Reset, cx)),

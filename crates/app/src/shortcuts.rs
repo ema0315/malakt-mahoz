@@ -32,9 +32,25 @@ actions!(
         OpenSettings,
         ShowKeys,
         ToggleFullscreen,
-        Reload
+        Reload,
+        TextLarger,
+        TextSmaller,
+        TextReset
     ]
 );
+
+pub const LARGER_KEYS: [&str; 5] = if MAC {
+    ["cmd-=", "cmd-+", "cmd-shift-=", "cmd-;", "cmd-shift-;"]
+} else {
+    ["ctrl-=", "ctrl-+", "ctrl-shift-=", "ctrl-;", "ctrl-shift-;"]
+};
+pub const TEXT_KEYS: &str = if MAC {
+    "⌘+ / ⌘- / ⌘0"
+} else {
+    "Ctrl++ / Ctrl+- / Ctrl+0"
+};
+pub const SMALLER_KEY: &str = if MAC { "cmd--" } else { "ctrl--" };
+pub const RESET_KEY: &str = if MAC { "cmd-0" } else { "ctrl-0" };
 
 const MAC: bool = cfg!(target_os = "macos");
 
@@ -92,12 +108,34 @@ pub fn bind(cx: &mut App) {
         keys.push(KeyBinding::new("f11", ToggleFullscreen, None));
         keys.push(KeyBinding::new("ctrl-y", Redo, at));
     }
+    keys.extend(LARGER_KEYS.map(|key| KeyBinding::new(key, TextLarger, None)));
+    keys.push(KeyBinding::new(SMALLER_KEY, TextSmaller, None));
+    keys.push(KeyBinding::new(RESET_KEY, TextReset, None));
     cx.bind_keys(keys);
+    cx.on_action(|_: &TextLarger, cx| step_text(crate::theme::TextZoom::larger, cx));
+    cx.on_action(|_: &TextSmaller, cx| step_text(crate::theme::TextZoom::smaller, cx));
+    cx.on_action(|_: &TextReset, cx| step_text(|_| Default::default(), cx));
     cx.on_action(|_: &ToggleFullscreen, cx| {
         if let Some(window) = cx.active_window() {
             let _ = window.update(cx, |_, window, _| window.toggle_fullscreen());
         }
     });
+}
+
+fn step_text(step: fn(crate::theme::TextZoom) -> crate::theme::TextZoom, cx: &mut App) {
+    let now = crate::theme::text_zoom(cx);
+    let next = step(now);
+    if next == now {
+        return;
+    }
+    if let Err(error) = crate::theme::set_text_zoom(next, cx) {
+        crate::ai::shared(cx).update(cx, |s, cx| {
+            s.set_error(
+                Some(format!("文字の大きさを保存できませんでした: {error}").into()),
+                cx,
+            )
+        });
+    }
 }
 
 pub const LOCK_KEY: &str = if MAC { "⇧⌘L" } else { "Ctrl+Shift+L" };
@@ -144,6 +182,8 @@ pub fn app_help() -> Vec<(&'static str, &'static str)> {
         (pick("Ctrl+? / Ctrl+/ / F1", "⌘? / ⌘/ / F1"), "キー操作"),
         (NEW_WINDOW_KEY, "新しいウィンドウ"),
         (LOCK_KEY, "今すぐロック"),
+        (pick("Ctrl++ / Ctrl+-", "⌘+ / ⌘-"), "文字を大きく / 小さく"),
+        (pick("Ctrl+0", "⌘0"), "文字を標準の大きさに"),
         (pick("F11", "⌃⌘F"), "全画面"),
         (pick("Ctrl+Q", "⌘Q"), "終了"),
     ]

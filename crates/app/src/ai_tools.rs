@@ -1578,6 +1578,7 @@ impl MainView {
             "floating": theme::floating(cx),
             "overlay": theme::overlay(cx),
             "density": key_of(&DENSITIES, theme::density(cx)),
+            "text_size": theme::text_zoom(cx).percent(),
             "feel": key_of(&FEELS, theme::feel(cx)),
             "due_format": key_of(&DUE_FORMATS, theme::due_format(cx)),
             "fonts": crate::fonts::ui_list(cx),
@@ -1674,6 +1675,24 @@ impl MainView {
         let density = str_arg(args, "density")
             .map(|d| parse_in(&DENSITIES, d, "density"))
             .transpose()?;
+        let text_size = match args.get("text_size") {
+            None => None,
+            Some(v) => Some(
+                v.as_u64()
+                    .filter(|n| {
+                        (u64::from(theme::TextZoom::MIN)..=u64::from(theme::TextZoom::MAX))
+                            .contains(n)
+                    })
+                    .map(|n| theme::TextZoom::new(n as u16))
+                    .ok_or_else(|| {
+                        format!(
+                            "text_size は {}〜{} の整数です: {v}",
+                            theme::TextZoom::MIN,
+                            theme::TextZoom::MAX
+                        )
+                    })?,
+            ),
+        };
         let feel = str_arg(args, "feel")
             .map(|f| parse_in(&FEELS, f, "feel"))
             .transpose()?;
@@ -1770,6 +1789,9 @@ impl MainView {
         }
         if let Some(density) = density {
             theme::set_density(density, cx).map_err(core)?;
+        }
+        if let Some(zoom) = text_size {
+            theme::set_text_zoom(zoom, cx).map_err(core)?;
         }
         if let Some(feel) = feel {
             theme::set_feel(feel, cx).map_err(core)?;

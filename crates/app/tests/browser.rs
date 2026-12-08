@@ -5178,6 +5178,10 @@ fn zoom_keys_on_the_toolbar_zoom_the_page(cx: &mut TestAppContext) {
     let zoom = |cx: &mut TestAppContext| terms(cx, |t| t.page(tab).unwrap().zoom);
     press(cx, window, key("ctrl-=", "cmd-="));
     assert_eq!(zoom(cx), 1.1);
+    assert_eq!(
+        cx.update(|cx| malakt_mahoz::theme::text_zoom(cx).percent()),
+        100
+    );
     press(cx, window, key("ctrl-=", "cmd-="));
     assert_eq!(zoom(cx), 1.25);
     press(cx, window, key("ctrl--", "cmd--"));
