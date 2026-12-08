@@ -341,9 +341,112 @@ fn end(dir: &Path, cx: &mut App) {
     cx.refresh_windows();
 }
 
-fn install(entry: Entry, replace: Option<String>, notice: bool, cx: &mut App) {
-    let (path, manifest) = match unpacked(&entry.dir) {
-        Ok(found) => found,
+fn copy_dir(from: &Path, to: &Path, top: bool) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let reserved = name.to_string_lossy().starts_with('_') && name != "_locales";
+        if top && reserved {
+            continue;
+        }
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_dir(&entry.path(), &to.join(&name), false)?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), to.join(&name))?;
+        }
+    }
+    Ok(())
+}
+
+fn folder_of(dir: &Path) -> String {
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let hash = dir
+        .to_string_lossy()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+    format!("{name}-{hash:016x}")
+}
+
+pub fn staged_path(root: &Path, dir: &Path, manifest: &Manifest) -> PathBuf {
+    let version: Vec<String> = manifest.version.iter().map(u32::to_string).collect();
+    root.join(folder_of(dir)).join(version.join("."))
+}
+
+pub fn stage(root: &Path, dir: &Path) -> Result<(PathBuf, Manifest), String> {
+    let (from, manifest) = unpacked(dir)?;
+    let to = staged_path(root, dir, &manifest);
+    if to.join("manifest.json").is_file() {
+        return Ok((to, manifest));
+    }
+    let part = to.with_extension("part");
+    let copied = copy_dir(&from, &part, true).and_then(|()| std::fs::rename(&part, &to));
+    if let Err(e) = copied {
+        if part.exists() {
+            let cleaned = std::fs::remove_dir_all(&part);
+            if let Err(left) = cleaned {
+                return Err(format!(
+                    "「{}」を写せませんでした: {e}。書きかけの「{}」も消せませんでした: {left}",
+                    from.display(),
+                    part.display()
+                ));
+            }
+        }
+        return Err(format!("「{}」を写せませんでした: {e}", from.display()));
+    }
+    Ok((to, manifest))
+}
+
+pub fn clear_older(root: &Path, dir: &Path, keep: &Path) -> Result<(), String> {
+    let folder = root.join(folder_of(dir));
+    let Ok(entries) = std::fs::read_dir(&folder) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path != keep {
+            std::fs::remove_dir_all(&path)
+                .map_err(|e| format!("古い写し「{}」を消せませんでした: {e}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+pub fn clear_all(root: &Path, dir: &Path) -> Result<(), String> {
+    let folder = root.join(folder_of(dir));
+    if !folder.exists() {
+        return Ok(());
+    }
+    std::fs::remove_dir_all(&folder)
+        .map_err(|e| format!("写し「{}」を消せませんでした: {e}", folder.display()))
+}
+
+pub struct Staging(pub PathBuf);
+
+impl Global for Staging {}
+
+fn staging(cx: &App) -> PathBuf {
+    cx.try_global::<Staging>().map_or_else(
+        || {
+            crate::database_path()
+                .parent()
+                .map(|dir| dir.join("extensions"))
+                .unwrap_or_else(|| PathBuf::from("extensions"))
+        },
+        |s| s.0.clone(),
+    )
+}
+
+fn install(entry: Entry, notice: bool, cx: &mut App) {
+    let root = staging(cx);
+    let (path, manifest) = match stage(&root, &entry.dir) {
+        Ok(staged) => staged,
         Err(e) => {
             return fail(
                 format!("拡張機能「{}」を読み込めませんでした: {e}", entry.name),
@@ -356,11 +459,10 @@ fn install(entry: Entry, replace: Option<String>, notice: bool, cx: &mut App) {
     }
     let host = host(cx);
     let add = {
-        let host = host.clone();
         let path = path.clone();
         move |done: Done<String>| host.add(&path, done)
     };
-    let added = move |result: Result<String, String>, cx: &mut App| {
+    wait(cx, add, move |result, cx| {
         end(&entry.dir, cx);
         let name = manifest.name.clone();
         let saved = result.and_then(|id| {
@@ -369,7 +471,7 @@ fn install(entry: Entry, replace: Option<String>, notice: bool, cx: &mut App) {
                     dir: entry.dir.clone(),
                     name: name.clone(),
                     id: Some(id),
-                    path: Some(path),
+                    path: Some(path.clone()),
                 };
                 match list.iter_mut().find(|e| e.dir == entry.dir) {
                     Some(have) => *have = next,
@@ -377,23 +479,25 @@ fn install(entry: Entry, replace: Option<String>, notice: bool, cx: &mut App) {
                 }
             })
         });
-        match saved {
+        let cleared = saved.and_then(|()| clear_older(&root, &entry.dir, &path));
+        match cleared {
             Ok(()) if notice => tell(format!("拡張機能「{name}」を追加しました"), cx),
             Ok(()) => {}
             Err(e) => fail(format!("拡張機能「{name}」を読み込めませんでした: {e}"), cx),
         }
-    };
-    match replace {
-        Some(id) => wait(
-            cx,
-            move |done| host.remove(&id, done),
-            move |removed, cx| match removed {
-                Ok(()) => wait(cx, add, added),
-                Err(e) => added(Err(e), cx),
-            },
-        ),
-        None => wait(cx, add, added),
-    }
+    });
+}
+
+fn current(entry: &Entry, root: &Path, installed: &[String]) -> bool {
+    let loaded = entry.id.as_ref().is_some_and(|id| installed.contains(id));
+    let newest = unpacked(&entry.dir)
+        .ok()
+        .map(|(_, manifest)| staged_path(root, &entry.dir, &manifest));
+    let path = newest.or_else(|| entry.path.clone());
+    loaded
+        && path.is_some()
+        && path == entry.path
+        && path.is_some_and(|p| p.join("manifest.json").is_file())
 }
 
 pub fn check(cx: &mut App) {
@@ -417,13 +521,11 @@ pub fn check(cx: &mut App) {
                 Ok(ids) => ids,
                 Err(e) => return fail(format!("拡張機能の一覧を読めませんでした: {e}"), cx),
             };
+            let root = staging(cx);
             for entry in list {
-                let have = entry.id.clone().filter(|id| installed.contains(id));
-                let path = unpacked(&entry.dir).ok().map(|(path, _)| path);
-                if have.is_some() && path.is_some() && path == entry.path {
-                    continue;
+                if !current(&entry, &root, &installed) {
+                    install(entry, false, cx);
                 }
-                install(entry, have, false, cx);
             }
         },
     );
@@ -441,7 +543,6 @@ pub fn add(dir: PathBuf, cx: &mut App) {
             id: None,
             path: None,
         },
-        None,
         true,
         cx,
     );
@@ -449,8 +550,11 @@ pub fn add(dir: PathBuf, cx: &mut App) {
 
 pub fn remove(entry: Entry, cx: &mut App) {
     let name = entry.name.clone();
+    let root = staging(cx);
     let drop_entry = move |cx: &mut App| {
-        match update(cx, |list| list.retain(|e| e.dir != entry.dir)) {
+        let dropped = update(cx, |list| list.retain(|e| e.dir != entry.dir))
+            .and_then(|()| clear_all(&root, &entry.dir));
+        match dropped {
             Ok(()) => tell(format!("拡張機能「{name}」を外しました"), cx),
             Err(e) => fail(e, cx),
         }
@@ -580,8 +684,8 @@ mod tests {
     use malakt_core::Store;
 
     use super::{
-        browsers, found_in, is_page, manifest, page_url, save, saved, unpacked, version_of, Entry,
-        Found, SETTING,
+        browsers, clear_all, clear_older, found_in, is_page, manifest, page_url, save, saved,
+        stage, staged_path, unpacked, version_of, Entry, Found, SETTING,
     };
 
     const ID: &str = "kfmpbgnaojcdlhiekfmpbgnaojcdlhie";
@@ -665,6 +769,35 @@ mod tests {
                 version: vec![8, 12, 48],
             }]
         );
+    }
+
+    #[test]
+    fn a_staged_copy_leaves_out_the_browser_files_and_keeps_the_locales() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = extension(root.path(), "Default", "8.12.48");
+        write(&dir.join("_metadata").join("verified_contents.json"), "[]");
+        write(&dir.join("popup").join("index.html"), "<p>q7xk2mvp</p>");
+        let source = dir.parent().unwrap();
+        let into = root.path().join("staged");
+        let (copy, manifest) = stage(&into, source).unwrap();
+        assert_eq!(copy, staged_path(&into, source, &manifest));
+        assert!(copy.ends_with("8.12.48"));
+        assert!(copy.join("popup").join("index.html").is_file());
+        assert!(copy
+            .join("_locales")
+            .join("en")
+            .join("messages.json")
+            .is_file());
+        assert!(!copy.join("_metadata").exists());
+        assert_eq!(stage(&into, source).unwrap().0, copy);
+        let newer = extension(root.path(), "Default", "8.12.50");
+        let (next, _) = stage(&into, newer.parent().unwrap()).unwrap();
+        clear_older(&into, source, &next).unwrap();
+        assert!(next.is_dir());
+        assert!(!copy.exists());
+        clear_all(&into, source).unwrap();
+        assert!(!next.exists());
+        assert!(newer.join("manifest.json").is_file());
     }
 
     #[test]
