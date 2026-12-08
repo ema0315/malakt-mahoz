@@ -3912,6 +3912,7 @@ impl Session {
                 g.picked = false;
                 g.choice()
             });
+            self.keep_effort(&choice, cx);
             if let Ok(bot) = session.read(cx).current_bot(cx) {
                 self.set_bot_choice(&bot.id, choice, cx);
             }
@@ -3922,6 +3923,22 @@ impl Session {
                 g.cursor_params.clone()
             });
             self.keep_cursor_params(params, cx);
+        }
+    }
+
+    fn keep_effort(&mut self, choice: &Choice, cx: &mut Context<Self>) {
+        let Some(provider) = self.provider_named(&choice.provider) else {
+            return;
+        };
+        let key = effort_key(provider, &choice.model);
+        let mut efforts = self.efforts.clone();
+        if choice.effort == Effort::Default {
+            efforts.remove(&key);
+        } else {
+            efforts.insert(key, choice.effort);
+        }
+        if efforts != self.efforts && self.save_efforts(&efforts, cx) {
+            self.efforts = efforts;
         }
     }
 
