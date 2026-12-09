@@ -45,6 +45,7 @@ pub mod estimate_pick;
 pub mod faces;
 pub mod far_drag;
 mod feel;
+pub mod file_drag;
 pub mod fonts;
 #[cfg(feature = "hangs")]
 pub mod hangs;

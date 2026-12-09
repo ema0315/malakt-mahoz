@@ -19,12 +19,21 @@ use crate::term::{self, Terms};
 
 const WIDTH: f32 = 380.;
 
+type Down = Option<(u64, Point<Pixels>)>;
+
+#[derive(Clone, Default)]
+struct Press {
+    down: Rc<Cell<Down>>,
+    dragged: Rc<Cell<bool>>,
+}
+
 pub(crate) struct DownloadsBubble {
     terms: Entity<Terms>,
     page: crate::browser::PageOf,
     open: bool,
     anchor: Rc<Cell<Bounds<Pixels>>>,
     opens: usize,
+    press: Press,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -47,6 +56,7 @@ impl DownloadsBubble {
             open: false,
             anchor: Rc::default(),
             opens: 0,
+            press: Press::default(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
@@ -75,6 +85,32 @@ impl DownloadsBubble {
         crate::downloads::shared(cx).update(cx, |d, cx| d.opened(cx));
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    fn moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, from)) = self.press.down.get() else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.press.down.set(None);
+            return;
+        }
+        if !crate::file_drag::moved_enough(from, event.position) {
+            return;
+        }
+        self.press.down.set(None);
+        let downloads = crate::downloads::shared(cx);
+        let Some(path) = downloads.read(cx).item(id).map(|item| item.path.clone()) else {
+            return;
+        };
+        if !path.exists() {
+            downloads.update(cx, |d, cx| d.opened(cx));
+            return;
+        }
+        let started = crate::file_drag::drag_file(path, window, cx, move |error, cx| {
+            downloads.update(cx, |d, cx| d.fail(error, cx))
+        });
+        self.press.dragged.set(started);
     }
 
     pub(crate) fn hide(&mut self, cx: &mut Context<Self>) -> bool {
@@ -166,7 +202,7 @@ pub(crate) fn toolbar_button(bubble: &Entity<DownloadsBubble>, cx: &App) -> Opti
     )
 }
 
-fn list(cx: &mut App) -> Div {
+fn list(press: &Press, cx: &mut App) -> Div {
     let theme = cx.theme().clone();
     let downloads = crate::downloads::shared(cx);
     let (items, error) = {
@@ -303,7 +339,17 @@ fn list(cx: &mut App) -> Div {
                 })
                 .when(open, |d| {
                     let downloads = downloads.clone();
-                    d.on_click(move |_, _, cx| downloads.update(cx, |d, cx| d.reveal(id, cx)))
+                    let (down, dragged) = (press.clone(), press.dragged.clone());
+                    d.on_mouse_down(MouseButton::Left, move |event, _, _| {
+                        down.dragged.set(false);
+                        down.down.set(Some((id, event.position)));
+                    })
+                    .on_click(move |_, _, cx| {
+                        if dragged.take() {
+                            return;
+                        }
+                        downloads.update(cx, |d, cx| d.reveal(id, cx))
+                    })
                 })
                 .right_menu(move |menu, _, _| {
                     let (reveal, opener, remover) = (
@@ -409,7 +455,7 @@ impl Render for DownloadsBubble {
         let page = (self.page)(cx);
         let theme = cx.theme().clone();
         let anchor = self.anchor.get();
-        let body = list(cx);
+        let body = list(&self.press, cx);
         let panel = col()
             .id("downloads")
             .key_context(crate::shell_keys::DOWNLOADS)
@@ -432,6 +478,7 @@ impl Render for DownloadsBubble {
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.hide(cx);
             }))
+            .on_mouse_move(cx.listener(Self::moved))
             .child(
                 row()
                     .child(div().flex_1().text_base().child("ダウンロード"))

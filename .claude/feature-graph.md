@@ -251,6 +251,7 @@ flowchart LR
   f12 --> f11
   f12 --> f00
   f12 --> f10
+  f12 --> f05
   f30 --> f00
   f30 --> f27
   f30 --> f05
@@ -311,10 +312,10 @@ flowchart LR
 | MCP | `core:access`, `app:mcp`, `app:mcp_http`, `app:mcp_keys`, `app:mcp_register`, `app:cli` | AI のツール、bot、スタートアップ、タスク、ターミナル、プラグイン、プロファイル、ロック、完了チケット、常に最前面 | bot、ターミナル、プラグイン、プロファイル、ペイン、自動更新 |
 | プラグイン | `app:plugins`, `app:plugin_views`, `plugins:*` | AI のツール、MCP、bot | AI のツール、MCP、bot、アーティファクト |
 | 外部通知 | `core:catch`, `app:catch`, `catch:*` | タスク、ターミナル、プロファイル | AI のツール、AI の設定、bot、アプリ内ブラウザ |
-| ペイン | `core:panes`, `app:panes`, `app:pane_pick`, `app:far_drag`, `app:drag_ghost`, `app:drops`, `app:session`, `app:shortcuts`, `app:keys_help` | AI のツール、MCP、bot、コメント、タイマーとポモドーロ、タスク、ターミナル、会話の一覧、常に最前面 | AI のツール、bot、アプリ内ブラウザ、タイマーとポモドーロ、ワークスペース、常に最前面、自動更新 |
+| ペイン | `core:panes`, `app:panes`, `app:pane_pick`, `app:far_drag`, `app:drag_ghost`, `app:drops`, `app:session`, `app:shortcuts`, `app:keys_help` | AI のツール、MCP、bot、コメント、タイマーとポモドーロ、タスク、ターミナル、会話の一覧、常に最前面 | AI のツール、bot、アプリ内ブラウザ、ダウンロードと印刷、タイマーとポモドーロ、ワークスペース、常に最前面、自動更新 |
 | ターミナル | `app:term`, `app:shell_keys`, `term:*` | AI のツール、MCP、bot、アプリ内ブラウザ、エージェントの CLI、ダウンロードと印刷、プロファイル | AI のツール、AI の設定、MCP、bot、アプリ内ブラウザ、ダウンロードと印刷、ペイン、外部通知 |
 | アプリ内ブラウザ | `app:browser`, `app:webview`, `app:browser_popup`, `app:attachment_page` | AI のツール、アーティファクト、コメント、タスク、ターミナル、ダウンロードと印刷、プロファイル、ペイン、リンクの読み取り、外部通知、常に最前面、設定 | AI のツール、bot、アーティファクト、コメント、ターミナル、ダウンロードと印刷 |
-| ダウンロードと印刷 | `app:downloads`, `app:downloads_ui`, `app:download_rules`, `app:download_settings`, `app:print_setup`, `app:print_preview` | アプリ内ブラウザ、タスク、ターミナル | アプリ内ブラウザ、アーティファクト、ターミナル |
+| ダウンロードと印刷 | `app:downloads`, `app:downloads_ui`, `app:download_rules`, `app:download_settings`, `app:print_setup`, `app:print_preview`, `app:file_drag` | アプリ内ブラウザ、タスク、ターミナル、ペイン | アプリ内ブラウザ、アーティファクト、ターミナル |
 | タイマーとポモドーロ | `core:timer`, `core:pomodoro`, `core:face`, `app:timer`, `app:pomodoro`, `app:clock`, `app:faces`, `app:now_playing`, `media:*` | タスク、プロファイル、ペイン、常に最前面、設定、通知 | AI のツール、ペイン、常に最前面 |
 | 常に最前面 | `app:on_top` | bot、タイマーとポモドーロ、ペイン | AI のツール、MCP、bot、アプリ内ブラウザ、タイマーとポモドーロ、ペイン |
 | 設定 | `core:prefs`, `app:prefs_view`, `app:app_look`, `app:app_look_view` | bot、タスク、プロファイル、工数と所要時間 | AI のツール、bot、アプリ内ブラウザ、タイマーとポモドーロ、プロファイル |
