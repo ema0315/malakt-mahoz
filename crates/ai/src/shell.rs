@@ -117,6 +117,34 @@ impl Shell {
         }
     }
 
+    pub fn program_spec(&self, program: &str, args: &[&str]) -> Spec {
+        let Self::Wsl { distro } = self else {
+            return Spec::direct(program, args.iter().map(|a| (*a).to_owned()).collect());
+        };
+        let command = std::iter::once(program)
+            .chain(args.iter().copied())
+            .collect::<Vec<_>>()
+            .join(" ");
+        Spec {
+            program: "wsl.exe".into(),
+            args: [
+                "-d",
+                distro,
+                "--",
+                "sh",
+                "-c",
+                &format!("exec \"${{SHELL:-bash}}\" -lic \"${ENV_COMMAND}\""),
+            ]
+            .iter()
+            .map(|a| (*a).to_owned())
+            .collect(),
+            display: command.clone(),
+            mark: self.mark().into(),
+            env: vec![(ENV_COMMAND.to_owned(), command)],
+            ..Default::default()
+        }
+    }
+
     pub fn background_spec(&self, command: &str) -> Spec {
         let mut spec = self.spec(command);
         spec.background = true;
@@ -633,6 +661,9 @@ pub fn converse(
     if let Some(fresh) = fresh {
         command.env("PATH", fresh);
     }
+    if let Some(wslenv) = wslenv(spec) {
+        command.env("WSLENV", wslenv);
+    }
     command
         .envs(spec.env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::piped())
@@ -925,6 +956,37 @@ mod tests {
             .unwrap()
             .contains("-lic \"$MALAKT_MAHOZ_COMMAND\""));
         assert_eq!(wslenv(&Shell::Cmd.spec("x")), None);
+
+        let codex = Shell::Wsl {
+            distro: "Ubuntu".into(),
+        }
+        .program_spec("codex", &["app-server"]);
+        assert_eq!(codex.program, "wsl.exe");
+        assert_eq!(
+            codex.args,
+            [
+                "-d",
+                "Ubuntu",
+                "--",
+                "sh",
+                "-c",
+                "exec \"${SHELL:-bash}\" -lic \"$MALAKT_MAHOZ_COMMAND\""
+            ]
+        );
+        assert_eq!(
+            codex.env,
+            [(ENV_COMMAND.to_owned(), "codex app-server".to_owned())]
+        );
+        assert_eq!(codex.stdin, None);
+        let native = Shell::PowerShell {
+            program: "pwsh".into(),
+            legacy: false,
+        }
+        .program_spec("codex", &["app-server"]);
+        assert_eq!(
+            (native.program.as_str(), native.args.as_slice()),
+            ("codex", &["app-server".to_owned()][..])
+        );
 
         let bash = Shell::Unix {
             program: "bash".into(),

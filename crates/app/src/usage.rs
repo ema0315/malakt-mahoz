@@ -371,10 +371,11 @@ impl Usage {
         entry.loading = true;
         cx.notify();
         let (config, talk) = (self.config.clone(), self.talk.clone());
+        let shell = crate::term::ai_shell(cx);
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_executor()
-                .spawn(async move { read_meter(plan, &config, &*talk) })
+                .spawn(async move { read_meter(plan, &config, &shell, &*talk) })
                 .await;
             let _ = this.update(cx, |usage, cx| {
                 let entry = usage.meters.entry(plan).or_default();
@@ -418,12 +419,17 @@ impl Usage {
     }
 }
 
-fn read_meter(plan: Plan, config: &AiConfig, talk: &meter::TalkDyn<'_>) -> Result<Meter, String> {
+fn read_meter(
+    plan: Plan,
+    config: &AiConfig,
+    shell: &malakt_ai::shell::Shell,
+    talk: &meter::TalkDyn<'_>,
+) -> Result<Meter, String> {
     let found = keys::lookup(&*config.keys, plan.provider(), |n| (config.env)(n))?;
     match plan {
         Plan::ChatGpt => {
             let email = malakt_ai::chatgpt::Account::load(&*config.keys)?.and_then(|a| a.email);
-            meter::codex(env!("CARGO_PKG_VERSION"), email.as_deref(), talk)
+            meter::codex(env!("CARGO_PKG_VERSION"), email.as_deref(), shell, talk)
         }
         Plan::Cursor => {
             let (key, _) = found.ok_or("Cursor の API キーがありません")?;
