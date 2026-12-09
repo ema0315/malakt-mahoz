@@ -1697,9 +1697,16 @@ impl TermPane {
         self.hover_at(at, &terminal, cx);
     }
 
-    fn cursor_bounds(&self, cx: &App) -> Option<Bounds<Pixels>> {
+    fn cursor_bounds(&self, window: &mut Window, cx: &App) -> Option<Bounds<Pixels>> {
         let terminal = self.terminal(cx)?;
-        let (col, row) = terminal.snapshot().input_at?;
+        let shown = terminal.snapshot();
+        let (col, row) = shown.input_at?;
+        if let Some(ime) = &self.ime {
+            let (font, font_size, _) = cell_of(&crate::fonts::mono(cx), window, cx);
+            let width = ime_line(ime, font, font_size, window).width;
+            let at = ime_place((col, row), shown.cols, width, self.origin, self.cell);
+            return Some(Bounds::new(at, size(width, self.cell.height)));
+        }
         Some(Bounds::new(
             point(
                 self.origin.x + self.cell.width * col as f32,
@@ -1783,10 +1790,10 @@ impl EntityInputHandler for TermPane {
         &mut self,
         _: Range<usize>,
         _: Bounds<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        self.cursor_bounds(cx)
+        self.cursor_bounds(window, cx)
     }
 
     fn character_index_for_point(
@@ -1853,6 +1860,40 @@ impl TermPane {
             ime: self.ime.clone(),
         }
     }
+}
+
+fn ime_line(ime: &str, font: Font, font_size: Pixels, window: &mut Window) -> ShapedLine {
+    let run = TextRun {
+        len: ime.len(),
+        font,
+        color: hsla(malakt_term::FOREGROUND),
+        background_color: None,
+        underline: Some(UnderlineStyle {
+            thickness: gpui_kit::px(2.),
+            color: Some(hsla(malakt_term::CURSOR)),
+            wavy: false,
+        }),
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_line(ime.to_owned().into(), font_size, &[run], None)
+}
+
+fn ime_place(
+    (col, row): (usize, usize),
+    cols: usize,
+    width: Pixels,
+    origin: Point<Pixels>,
+    cell: Size<Pixels>,
+) -> Point<Pixels> {
+    let right = origin.x + cell.width * cols as f32;
+    point(
+        (origin.x + cell.width * col as f32)
+            .min(right - width)
+            .max(origin.x),
+        origin.y + cell.height * row as f32,
+    )
 }
 
 fn cell_of(
@@ -2076,25 +2117,9 @@ fn paint(frame: &Frame, window: &mut Window, cx: &mut App) {
             }
         }
     }
-    if let (Some(ime), Some((col, row))) = (&frame.ime, snapshot.input_at) {
-        let color = hsla(malakt_term::CURSOR);
-        let run = TextRun {
-            len: ime.len(),
-            font: frame.font.clone(),
-            color: hsla(malakt_term::FOREGROUND),
-            background_color: None,
-            underline: Some(UnderlineStyle {
-                thickness: gpui_kit::px(2.),
-                color: Some(color),
-                wavy: false,
-            }),
-            strikethrough: None,
-        };
-        let line =
-            window
-                .text_system()
-                .shape_line(ime.clone().into(), frame.font_size, &[run], None);
-        let origin = at(col, row);
+    if let (Some(ime), Some(at)) = (&frame.ime, snapshot.input_at) {
+        let line = ime_line(ime, frame.font.clone(), frame.font_size, window);
+        let origin = ime_place(at, snapshot.cols, line.width, *origin, *cell);
         window.paint_quad(fill(
             Bounds::new(origin, size(line.width, cell.height)),
             hsla(malakt_term::SELECTION),

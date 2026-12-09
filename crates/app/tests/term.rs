@@ -2252,3 +2252,65 @@ fn a_press_on_the_window_edges_and_the_pane_bar_grip_goes_on_to_the_system(
     }
     assert_eq!(went_on, vec![true; 5]);
 }
+
+fn input_place(t: &Terms) -> Option<(usize, usize)> {
+    t.active_tab()
+        .map(|tab| tab.terminal.snapshot())
+        .filter(|shown| shown.cursor.is_none())
+        .and_then(|shown| shown.input_at)
+}
+
+fn the_drawn_cursor_is_the_input_place_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let (window, mut on) = shell_place(cx, spot);
+    let cx = &mut on;
+    click(cx, window, "term-new");
+    wait_text(cx, "$");
+    run(
+        cx,
+        window,
+        r"printf '\033[2J\033[3;3H\033[7mq\033[0m\033[?25l\033[5;20H'; sleep 60",
+    );
+    wait(
+        cx,
+        "吾輩はここで始めて人間というものを見た",
+        |t| input_place(t) == Some((2, 2)),
+    );
+}
+every_shell_place!(
+    every_shell_place_puts_the_input_at_the_cursor_a_program_draws,
+    the_drawn_cursor_is_the_input_place_here
+);
+
+#[gpui_kit::test]
+fn the_ime_text_stays_inside_the_screen_at_the_right_edge(cx: &mut TestAppContext) {
+    use gpui_kit::EntityInputHandler;
+    let (window, view) = start(cx);
+    open_terminal(cx, window);
+    run(cx, window, r"printf '\033[?25l\033[1;999H'; sleep 60");
+    wait(
+        cx,
+        "しかもあとで聞くとそれは書生という",
+        |t| input_place(t).is_some_and(|(col, row)| row == 0 && col > 10),
+    );
+    ui(cx, window, |_, _| {});
+    let pane = term_pane(cx, &view);
+    cx.update_window(window, |_, window, cx| {
+        let screen = window.find("term-screen").bounds();
+        pane.update(cx, |pane, cx| {
+            let cell = pane
+                .bounds_for_range(0..0, Bounds::default(), window, cx)
+                .expect("吾輩は猫である");
+            assert!(cell.right() <= screen.right(), "{cell:?} {screen:?}");
+            pane.replace_and_mark_text_in_range(None, "吾輩は猫である", None, window, cx);
+            let text = pane
+                .bounds_for_range(0..7, Bounds::default(), window, cx)
+                .expect("名前はまだ無い");
+            assert!(text.size.width > cell.size.width * 6., "{text:?} {cell:?}");
+            assert!(text.left() < cell.left(), "{text:?} {cell:?}");
+            assert!(text.left() > screen.left(), "{text:?} {screen:?}");
+            assert!(text.right() <= cell.right() + px(0.5), "{text:?} {cell:?}");
+            assert_eq!(text.top(), cell.top());
+        });
+    })
+    .unwrap();
+}
