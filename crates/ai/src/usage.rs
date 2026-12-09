@@ -1,0 +1,797 @@
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::provider::Provider;
+use crate::wire::Wire;
+
+pub const PRICES_URL: &str = "https://models.dev/api.json";
+pub const CODEX_PAGE: &str = "https://chatgpt.com/codex/settings/usage";
+pub const CURSOR_PAGE: &str = "https://cursor.com/dashboard?tab=usage";
+pub const GO_PAGE: &str = "https://opencode.ai";
+pub const GO_USAGE_URL: &str = "https://opencode.ai/inference/go/v1/usage";
+pub const CURSOR_API: &str = "https://api2.cursor.sh";
+
+pub type PostDyn<'a> =
+    dyn Fn(&str, &[(&'static str, String)], &Value) -> Result<Value, String> + 'a;
+pub type GetDyn<'a> = dyn Fn(&str, &[(&'static str, String)]) -> Result<String, String> + 'a;
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Tokens {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub cost: Option<f64>,
+}
+
+fn count(value: &Value, path: &[&str]) -> u64 {
+    path.iter()
+        .try_fold(value, |v, key| v.get(key))
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+}
+
+pub fn tokens(wire: Wire, response: &Value) -> Option<Tokens> {
+    let (usage, found) = match wire {
+        Wire::Gemini => {
+            let usage = response.get("usageMetadata")?;
+            let input = count(usage, &["promptTokenCount"]);
+            let cached = count(usage, &["cachedContentTokenCount"]);
+            let output =
+                count(usage, &["candidatesTokenCount"]) + count(usage, &["thoughtsTokenCount"]);
+            (
+                usage,
+                Tokens {
+                    input: input.saturating_sub(cached),
+                    output,
+                    cache_read: cached,
+                    ..Tokens::default()
+                },
+            )
+        }
+        Wire::Messages => {
+            let usage = response.get("usage")?;
+            (
+                usage,
+                Tokens {
+                    input: count(usage, &["input_tokens"]),
+                    output: count(usage, &["output_tokens"]),
+                    cache_read: count(usage, &["cache_read_input_tokens"]),
+                    cache_write: count(usage, &["cache_creation_input_tokens"]),
+                    cost: None,
+                },
+            )
+        }
+        Wire::Chat => {
+            let usage = response.get("usage")?;
+            let prompt = count(usage, &["prompt_tokens"]);
+            let cached = match usage.get("prompt_cache_hit_tokens") {
+                Some(hit) => hit.as_u64().unwrap_or(0),
+                None => count(usage, &["prompt_tokens_details", "cached_tokens"]),
+            };
+            let written = count(usage, &["prompt_tokens_details", "cache_write_tokens"]);
+            (
+                usage,
+                Tokens {
+                    input: prompt.saturating_sub(cached + written),
+                    output: count(usage, &["completion_tokens"]),
+                    cache_read: cached,
+                    cache_write: written,
+                    cost: None,
+                },
+            )
+        }
+        Wire::Responses => {
+            let usage = response.get("usage")?;
+            let input = count(usage, &["input_tokens"]);
+            let cached = count(usage, &["input_tokens_details", "cached_tokens"]);
+            (
+                usage,
+                Tokens {
+                    input: input.saturating_sub(cached),
+                    output: count(usage, &["output_tokens"]),
+                    cache_read: cached,
+                    ..Tokens::default()
+                },
+            )
+        }
+        Wire::Cursor | Wire::Ollama => return None,
+    };
+    let cost = usage.get("cost").and_then(Value::as_f64);
+    let tokens = Tokens { cost, ..found };
+    (tokens.input + tokens.output + tokens.cache_read + tokens.cache_write > 0 || cost.is_some())
+        .then_some(tokens)
+}
+
+pub fn price_service(provider: Provider) -> Option<&'static str> {
+    match provider {
+        Provider::Claude => Some("anthropic"),
+        Provider::OpenAi => Some("openai"),
+        Provider::OpenCode => Some("opencode"),
+        Provider::Compat(compat) => match compat.id {
+            "gemini" => Some("google"),
+            "openrouter" => Some("openrouter"),
+            "xai" => Some("xai"),
+            "deepseek" => Some("deepseek"),
+            "groq" => Some("groq"),
+            "mistral" => Some("mistral"),
+            _ => None,
+        },
+        Provider::OpenCodeGo | Provider::Cursor | Provider::Local => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Price {
+    pub input: f64,
+    pub output: f64,
+    pub cache_read: Option<f64>,
+    pub cache_write: Option<f64>,
+}
+
+pub type Prices = HashMap<String, HashMap<String, Price>>;
+
+pub fn prices(catalog: &Value, services: &[&str]) -> Prices {
+    services
+        .iter()
+        .map(|service| {
+            let models = catalog[*service]["models"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(id, model)| {
+                    let cost = model.get("cost")?;
+                    Some((
+                        id.clone(),
+                        Price {
+                            input: cost.get("input")?.as_f64()?,
+                            output: cost.get("output")?.as_f64()?,
+                            cache_read: cost.get("cache_read").and_then(Value::as_f64),
+                            cache_write: cost.get("cache_write").and_then(Value::as_f64),
+                        },
+                    ))
+                })
+                .collect();
+            ((*service).to_owned(), models)
+        })
+        .collect()
+}
+
+pub fn price_for<'a>(prices: &'a Prices, service: &str, model: &str) -> Option<&'a Price> {
+    let models = prices.get(service)?;
+    let bare = model.strip_prefix("models/").unwrap_or(model);
+    models
+        .get(bare)
+        .or_else(|| bare.rsplit_once('/').and_then(|(_, tail)| models.get(tail)))
+}
+
+pub fn cost(tokens: &Tokens, price: &Price) -> f64 {
+    let per = |n: u64, rate: f64| n as f64 * rate;
+    (per(tokens.input, price.input)
+        + per(tokens.output, price.output)
+        + per(tokens.cache_read, price.cache_read.unwrap_or(price.input))
+        + per(tokens.cache_write, price.cache_write.unwrap_or(price.input)))
+        / 1_000_000.
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Window {
+    pub label: String,
+    pub percent: f64,
+    pub resets_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Spend {
+    pub used: f64,
+    pub limit: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Meter {
+    pub service: String,
+    pub plan: Option<String>,
+    pub windows: Vec<Window>,
+    pub spend: Option<Spend>,
+    pub page: String,
+}
+
+impl Meter {
+    pub fn peak(&self) -> f64 {
+        self.windows
+            .iter()
+            .map(|w| w.percent)
+            .fold(0., f64::max)
+            .clamp(0., 100.)
+    }
+}
+
+pub fn window_label(minutes: i64) -> String {
+    match minutes {
+        10080 => "週間".into(),
+        1440 => "1 日".into(),
+        m if m >= 40320 => "月間".into(),
+        m if m % 1440 == 0 => format!("{} 日", m / 1440),
+        m if m % 60 == 0 => format!("{} 時間", m / 60),
+        m => format!("{m} 分"),
+    }
+}
+
+fn plan_name(raw: &str) -> String {
+    let mut chars = raw.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+pub const CODEX_ARGS: [&str; 1] = ["app-server"];
+
+pub fn codex_requests(version: &str) -> Vec<String> {
+    [
+        json!({"method": "initialize", "id": 0, "params": {"clientInfo": {"name": "malakt_mahoz", "title": "Malakt Mahoz", "version": version}}}),
+        json!({"method": "initialized"}),
+        json!({"method": "account/read", "id": 1, "params": {}}),
+        json!({"method": "account/rateLimits/read", "id": 2}),
+    ]
+    .iter()
+    .map(Value::to_string)
+    .collect()
+}
+
+pub fn codex_done(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|v| v.get("id") == Some(&json!(2)))
+}
+
+pub fn codex_meter(lines: &[String], email: Option<&str>) -> Result<Meter, String> {
+    let replies: Vec<Value> = lines
+        .iter()
+        .filter_map(|line| serde_json::from_str(line.trim()).ok())
+        .collect();
+    let reply = |id: i64| replies.iter().find(|v| v.get("id") == Some(&json!(id)));
+    let failed = |v: &Value| {
+        v.get("error").map(|e| {
+            e.get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("理由はわかりません")
+                .to_owned()
+        })
+    };
+    let account = reply(1).ok_or("codex からアカウントの返事がありません")?;
+    if let Some(message) = failed(account) {
+        return Err(format!("codex のアカウントを読めませんでした: {message}"));
+    }
+    let account = &account["result"]["account"];
+    if account["type"] != "chatgpt" {
+        return Err("codex が ChatGPT でログインしていません。codex login で ChatGPT のアカウントにログインしてください".into());
+    }
+    if let (Some(signed), Some(codex)) = (email, account["email"].as_str()) {
+        if !signed.eq_ignore_ascii_case(codex) {
+            return Err(format!(
+                "codex は別の ChatGPT アカウント（{codex}）でログインしています"
+            ));
+        }
+    }
+    let limits = reply(2).ok_or("codex から使用量の返事がありません")?;
+    if let Some(message) = failed(limits) {
+        return Err(format!("codex の使用量を読めませんでした: {message}"));
+    }
+    let snapshot = &limits["result"]["rateLimits"];
+    let windows = ["primary", "secondary"]
+        .iter()
+        .filter_map(|key| {
+            let w = snapshot.get(*key).filter(|w| w.is_object())?;
+            Some(Window {
+                label: w["windowDurationMins"]
+                    .as_i64()
+                    .map_or_else(|| "上限".into(), window_label),
+                percent: w["usedPercent"].as_f64()?,
+                resets_at: w["resetsAt"].as_i64(),
+            })
+        })
+        .collect::<Vec<_>>();
+    if windows.is_empty() {
+        return Err("codex の返事に使用量の枠がありません".into());
+    }
+    let plan = snapshot["planType"]
+        .as_str()
+        .or_else(|| account["planType"].as_str())
+        .map(plan_name);
+    Ok(Meter {
+        service: "ChatGPT".into(),
+        plan,
+        windows,
+        spend: None,
+        page: CODEX_PAGE.into(),
+    })
+}
+
+pub type TalkFn =
+    dyn Fn(&crate::shell::Spec, &[String]) -> std::io::Result<Vec<String>> + Send + Sync;
+pub type TalkDyn<'a> = dyn Fn(&crate::shell::Spec, &[String]) -> std::io::Result<Vec<String>> + 'a;
+
+pub const CODEX_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+pub fn talk(spec: &crate::shell::Spec, lines: &[String]) -> std::io::Result<Vec<String>> {
+    crate::shell::converse(spec, lines, codex_done, CODEX_WAIT)
+}
+
+pub fn codex(version: &str, email: Option<&str>, talk: &TalkDyn<'_>) -> Result<Meter, String> {
+    let spec = crate::shell::Spec::direct("codex", CODEX_ARGS.map(String::from).into());
+    let lines = talk(&spec, &codex_requests(version)).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            "ChatGPT の使用量を読むには codex（Codex CLI）が要ります。codex を入れて ChatGPT でログインしてください".to_owned()
+        }
+        std::io::ErrorKind::TimedOut => "codex から使用量の返事が来ませんでした".to_owned(),
+        _ => format!("codex から使用量を読めませんでした: {e}"),
+    })?;
+    codex_meter(&lines, email)
+}
+
+fn number(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_str().and_then(|s| s.parse().ok()))
+}
+
+pub fn cursor_meter(usage: &Value, plan: &Value) -> Result<Meter, String> {
+    let included = usage
+        .get("planUsage")
+        .filter(|p| p.is_object())
+        .ok_or("この Cursor のプランでは使用量を読めません")?;
+    let resets_at = number(&usage["billingCycleEnd"])
+        .map(|ms| (ms / 1000.) as i64)
+        .filter(|s| *s > 0);
+    let total = number(&included["totalPercentUsed"]).unwrap_or_else(|| {
+        let limit = number(&included["limit"]).unwrap_or(0.);
+        let used = number(&included["includedSpend"]).unwrap_or(0.);
+        if limit > 0. {
+            used / limit * 100.
+        } else {
+            0.
+        }
+    });
+    let mut windows = vec![Window {
+        label: "プラン".into(),
+        percent: total,
+        resets_at,
+    }];
+    for (key, label) in [("autoPercentUsed", "Auto"), ("apiPercentUsed", "API")] {
+        if let Some(percent) = number(&included[key]) {
+            windows.push(Window {
+                label: label.into(),
+                percent,
+                resets_at: None,
+            });
+        }
+    }
+    let limits = &usage["spendLimitUsage"];
+    let spend = limits.is_object().then(|| Spend {
+        used: number(&limits["individualUsed"]).unwrap_or(0.) / 100.,
+        limit: number(&limits["individualLimit"])
+            .filter(|l| *l > 0.)
+            .map(|l| l / 100.),
+    });
+    Ok(Meter {
+        service: "Cursor".into(),
+        plan: plan["planInfo"]["planName"]
+            .as_str()
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned),
+        windows,
+        spend,
+        page: CURSOR_PAGE.into(),
+    })
+}
+
+fn cursor_tokens() -> &'static Mutex<HashMap<String, String>> {
+    static TOKENS: std::sync::LazyLock<Mutex<HashMap<String, String>>> =
+        std::sync::LazyLock::new(Mutex::default);
+    &TOKENS
+}
+
+fn cursor_token(key: &str, post: &PostDyn<'_>, fresh: bool) -> Result<String, String> {
+    let mut tokens = cursor_tokens()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !fresh {
+        if let Some(token) = tokens.get(key) {
+            return Ok(token.clone());
+        }
+    }
+    let reply = post(
+        &format!("{CURSOR_API}/auth/exchange_user_api_key"),
+        &[("authorization", format!("Bearer {key}"))],
+        &json!({}),
+    )
+    .map_err(|e| format!("Cursor にログインできませんでした: {e}"))?;
+    let token = reply["accessToken"]
+        .as_str()
+        .filter(|t| !t.is_empty())
+        .ok_or("Cursor の API キーでログインできませんでした。API キーを確認してください")?
+        .to_owned();
+    tokens.insert(key.to_owned(), token.clone());
+    Ok(token)
+}
+
+pub fn cursor(key: &str, post: &PostDyn<'_>) -> Result<Meter, String> {
+    let call = |token: &str, method: &str| {
+        post(
+            &format!("{CURSOR_API}/aiserver.v1.DashboardService/{method}"),
+            &[
+                ("authorization", format!("Bearer {token}")),
+                ("connect-protocol-version", "1".into()),
+            ],
+            &json!({}),
+        )
+    };
+    let mut token = cursor_token(key, post, false)?;
+    let usage = match call(&token, "GetCurrentPeriodUsage") {
+        Ok(usage) => usage,
+        Err(_) => {
+            token = cursor_token(key, post, true)?;
+            call(&token, "GetCurrentPeriodUsage")
+                .map_err(|e| format!("Cursor の使用量を読めませんでした: {e}"))?
+        }
+    };
+    let plan = call(&token, "GetPlanInfo").unwrap_or(Value::Null);
+    cursor_meter(&usage, &plan)
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+pub fn parse_time(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let field = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
+    let (year, month, day) = (field(0..4)?, field(5..7)?, field(8..10)?);
+    let (hour, minute, second) = (field(11..13)?, field(14..16)?, field(17..19)?);
+    let rest = text.get(19..)?;
+    let zone = rest.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+    let offset = match zone {
+        "Z" | "z" | "" => 0,
+        zone => {
+            let sign = match zone.chars().next()? {
+                '+' => 1,
+                '-' => -1,
+                _ => return None,
+            };
+            let hours: i64 = zone.get(1..3)?.parse().ok()?;
+            let minutes: i64 = zone.get(4..6).unwrap_or("00").parse().ok()?;
+            sign * (hours * 3600 + minutes * 60)
+        }
+    };
+    Some(days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset)
+}
+
+pub fn go_meter(value: &Value) -> Result<Meter, String> {
+    let usage = value
+        .get("usage")
+        .filter(|u| u.is_object())
+        .ok_or("OpenCode Go の返事に使用量がありません")?;
+    let windows: Vec<Window> = [
+        ("rolling", "5 時間"),
+        ("weekly", "週間"),
+        ("monthly", "月間"),
+    ]
+    .iter()
+    .filter_map(|(key, label)| {
+        let meter = usage.get(*key)?;
+        Some(Window {
+            label: (*label).into(),
+            percent: number(&meter["percent"])?,
+            resets_at: meter["resetsAt"].as_str().and_then(parse_time),
+        })
+    })
+    .collect();
+    if windows.is_empty() {
+        return Err("OpenCode Go の返事に使用量がありません".into());
+    }
+    Ok(Meter {
+        service: "OpenCode Go".into(),
+        plan: None,
+        windows,
+        spend: None,
+        page: GO_PAGE.into(),
+    })
+}
+
+pub fn opencode_go(key: &str, get: &GetDyn<'_>) -> Result<Meter, String> {
+    let text = get(GO_USAGE_URL, &[("authorization", format!("Bearer {key}"))])
+        .map_err(|e| format!("OpenCode Go の使用量を読めませんでした: {e}"))?;
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|_| "OpenCode Go の使用量の返事を読めませんでした".to_owned())?;
+    go_meter(&value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_usage_counts_cache_reads_and_writes_apart() {
+        let response = json!({"usage": {"input_tokens": 12, "output_tokens": 30, "cache_read_input_tokens": 400, "cache_creation_input_tokens": 50}});
+        assert_eq!(
+            tokens(Wire::Messages, &response),
+            Some(Tokens {
+                input: 12,
+                output: 30,
+                cache_read: 400,
+                cache_write: 50,
+                cost: None
+            })
+        );
+    }
+
+    #[test]
+    fn chat_usage_takes_cached_tokens_out_of_the_prompt_and_keeps_the_reported_cost() {
+        let response = json!({"usage": {"prompt_tokens": 1200, "completion_tokens": 300, "prompt_tokens_details": {"cached_tokens": 1000}, "cost": 0.00412}});
+        assert_eq!(
+            tokens(Wire::Chat, &response),
+            Some(Tokens {
+                input: 200,
+                output: 300,
+                cache_read: 1000,
+                cache_write: 0,
+                cost: Some(0.00412)
+            })
+        );
+        let deepseek = json!({"usage": {"prompt_tokens": 90, "completion_tokens": 5, "prompt_cache_hit_tokens": 60}});
+        assert_eq!(tokens(Wire::Chat, &deepseek).unwrap().input, 30);
+    }
+
+    #[test]
+    fn responses_and_gemini_usage_are_read() {
+        let responses = json!({"usage": {"input_tokens": 80, "output_tokens": 9, "input_tokens_details": {"cached_tokens": 64}}});
+        assert_eq!(
+            tokens(Wire::Responses, &responses),
+            Some(Tokens {
+                input: 16,
+                output: 9,
+                cache_read: 64,
+                ..Tokens::default()
+            })
+        );
+        let gemini = json!({"usageMetadata": {"promptTokenCount": 40, "candidatesTokenCount": 7, "thoughtsTokenCount": 3, "cachedContentTokenCount": 10}});
+        assert_eq!(
+            tokens(Wire::Gemini, &gemini),
+            Some(Tokens {
+                input: 30,
+                output: 10,
+                cache_read: 10,
+                ..Tokens::default()
+            })
+        );
+    }
+
+    #[test]
+    fn a_reply_without_usage_records_nothing() {
+        assert_eq!(tokens(Wire::Chat, &json!({"choices": []})), None);
+        assert_eq!(
+            tokens(Wire::Cursor, &json!({"usage": {"input_tokens": 3}})),
+            None
+        );
+    }
+
+    #[test]
+    fn prices_come_from_the_catalog_and_price_tokens_per_million() {
+        let catalog = json!({
+            "anthropic": {"models": {"q7xk2mvp": {"cost": {"input": 4, "output": 20, "cache_read": 0.2, "cache_write": 5}}, "r4tn": {}}},
+            "openrouter": {"models": {"x5gt/e5tq": {"cost": {"input": 1, "output": 2}}}}
+        });
+        let prices = prices(&catalog, &["anthropic", "openrouter"]);
+        let price = price_for(&prices, "anthropic", "q7xk2mvp").unwrap();
+        assert!(price_for(&prices, "anthropic", "r4tn").is_none());
+        let used = Tokens {
+            input: 1_000_000,
+            output: 100_000,
+            cache_read: 1_000_000,
+            cache_write: 200_000,
+            cost: None,
+        };
+        assert!((cost(&used, price) - 7.2).abs() < 1e-9);
+        assert!(price_for(&prices, "openrouter", "x5gt/e5tq").is_some());
+        assert!(price_for(&prices, "openrouter", "w8dz/e5tq").is_none());
+        let fallback = Price {
+            input: 2.,
+            output: 0.,
+            cache_read: None,
+            cache_write: None,
+        };
+        let cached = Tokens {
+            cache_read: 500_000,
+            ..Tokens::default()
+        };
+        assert!((cost(&cached, &fallback) - 1.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn every_priced_service_names_a_catalog_entry() {
+        assert_eq!(price_service(Provider::Claude), Some("anthropic"));
+        assert_eq!(
+            price_service(Provider::Compat(&crate::provider::Compat::BUILT_IN[0])),
+            Some("google")
+        );
+        assert_eq!(price_service(Provider::Cursor), None);
+        assert_eq!(price_service(Provider::OpenCodeGo), None);
+    }
+
+    #[test]
+    fn window_lengths_get_short_names() {
+        assert_eq!(window_label(300), "5 時間");
+        assert_eq!(window_label(10080), "週間");
+        assert_eq!(window_label(1440), "1 日");
+        assert_eq!(window_label(43200), "月間");
+        assert_eq!(window_label(2880), "2 日");
+        assert_eq!(window_label(45), "45 分");
+    }
+
+    fn codex_lines(account: Value, limits: Value) -> Vec<String> {
+        vec![
+            json!({"id": 0, "result": {}}).to_string(),
+            json!({"method": "account/updated", "params": {}}).to_string(),
+            json!({"id": 1, "result": {"account": account}}).to_string(),
+            json!({"id": 2, "result": limits}).to_string(),
+        ]
+    }
+
+    #[test]
+    fn codex_answers_the_five_hour_and_weekly_windows() {
+        let lines = codex_lines(
+            json!({"type": "chatgpt", "email": "q7xk2mvp@x5gt.example", "planType": "pro"}),
+            json!({"rateLimits": {"primary": {"usedPercent": 42, "windowDurationMins": 300, "resetsAt": 1_765_000_000}, "secondary": {"usedPercent": 84, "windowDurationMins": 10080, "resetsAt": 1_765_300_000}, "planType": "pro"}}),
+        );
+        let meter = codex_meter(&lines, Some("Q7XK2MVP@x5gt.example")).unwrap();
+        assert_eq!(meter.plan.as_deref(), Some("Pro"));
+        assert_eq!(
+            meter.windows,
+            vec![
+                Window {
+                    label: "5 時間".into(),
+                    percent: 42.,
+                    resets_at: Some(1_765_000_000)
+                },
+                Window {
+                    label: "週間".into(),
+                    percent: 84.,
+                    resets_at: Some(1_765_300_000)
+                },
+            ]
+        );
+        assert_eq!(meter.peak(), 84.);
+        assert!(codex_done(&lines[3]));
+        assert!(!codex_done(&lines[2]));
+    }
+
+    #[test]
+    fn codex_must_be_signed_in_to_the_same_chatgpt_account() {
+        let limits = json!({"rateLimits": {"primary": {"usedPercent": 1}}});
+        let other = codex_lines(
+            json!({"type": "chatgpt", "email": "r4tn@x5gt.example"}),
+            limits.clone(),
+        );
+        assert!(codex_meter(&other, Some("q7xk2mvp@x5gt.example"))
+            .unwrap_err()
+            .contains("r4tn@x5gt.example"));
+        let key = codex_lines(json!({"type": "apiKey"}), limits);
+        assert!(codex_meter(&key, None).unwrap_err().contains("codex login"));
+        let requests = codex_requests("0.1.2");
+        assert_eq!(requests.len(), 4);
+        assert!(requests[3].contains("account/rateLimits/read"));
+    }
+
+    #[test]
+    fn codex_runs_its_app_server_and_reports_a_missing_codex() {
+        let talk = |spec: &crate::shell::Spec, lines: &[String]| {
+            assert_eq!(spec.display, "codex app-server");
+            assert_eq!(lines.len(), 4);
+            Ok(codex_lines(
+                json!({"type": "chatgpt", "planType": "plus"}),
+                json!({"rateLimits": {"primary": {"usedPercent": 7, "windowDurationMins": 300}}}),
+            ))
+        };
+        assert_eq!(
+            codex("0.1.2", None, &talk).unwrap().plan.as_deref(),
+            Some("Plus")
+        );
+        let missing = |_: &crate::shell::Spec, _: &[String]| {
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        };
+        assert!(codex("0.1.2", None, &missing)
+            .unwrap_err()
+            .contains("codex を入れて"));
+    }
+
+    #[test]
+    fn cursor_shows_the_plan_its_parts_and_on_demand_spend() {
+        let usage = json!({
+            "billingCycleEnd": "1766880000000",
+            "planUsage": {"totalPercentUsed": 62.5, "autoPercentUsed": 40, "apiPercentUsed": 85},
+            "spendLimitUsage": {"individualUsed": 320, "individualLimit": 2000}
+        });
+        let plan = json!({"planInfo": {"planName": "Pro"}});
+        let meter = cursor_meter(&usage, &plan).unwrap();
+        assert_eq!(meter.plan.as_deref(), Some("Pro"));
+        assert_eq!(meter.windows.len(), 3);
+        assert_eq!(meter.windows[0].resets_at, Some(1_766_880_000));
+        assert_eq!(meter.windows[2].label, "API");
+        assert_eq!(
+            meter.spend,
+            Some(Spend {
+                used: 3.2,
+                limit: Some(20.)
+            })
+        );
+        let spent = json!({"planUsage": {"includedSpend": 500, "limit": 2000}});
+        assert_eq!(
+            cursor_meter(&spent, &Value::Null).unwrap().windows[0].percent,
+            25.
+        );
+        assert!(cursor_meter(&json!({}), &Value::Null).is_err());
+    }
+
+    #[test]
+    fn cursor_logs_in_with_the_api_key_and_reads_the_dashboard() {
+        let calls = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        let post = move |url: &str, headers: &[(&'static str, String)], _: &Value| {
+            seen.lock()
+                .unwrap()
+                .push((url.to_owned(), headers[0].1.clone()));
+            Ok(if url.ends_with("exchange_user_api_key") {
+                json!({"accessToken": "w8dz"})
+            } else if url.ends_with("GetCurrentPeriodUsage") {
+                json!({"planUsage": {"totalPercentUsed": 10}})
+            } else {
+                json!({"planInfo": {"planName": "Ultra"}})
+            })
+        };
+        let meter = cursor("q7xk2mvp-cursor-key", &post).unwrap();
+        assert_eq!(meter.plan.as_deref(), Some("Ultra"));
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls[0].1, "Bearer q7xk2mvp-cursor-key");
+        assert!(calls[1]
+            .0
+            .ends_with("/aiserver.v1.DashboardService/GetCurrentPeriodUsage"));
+        assert_eq!(calls[1].1, "Bearer w8dz");
+    }
+
+    #[test]
+    fn iso_times_become_unix_seconds() {
+        assert_eq!(parse_time("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_time("2026-12-14T09:00:00.000Z"), Some(1_797_238_800));
+        assert_eq!(parse_time("2026-12-14T18:00:00+09:00"), Some(1_797_238_800));
+    }
+
+    #[test]
+    fn opencode_go_reads_the_three_meters() {
+        let body = json!({"usage": {
+            "rolling": {"status": "ok", "percent": 30, "resetsAt": "2026-12-09T15:10:00Z"},
+            "weekly": {"status": "rate-limited", "percent": 100, "resetsAt": "2026-12-14T00:00:00Z"},
+            "monthly": {"status": "ok", "percent": 45, "resetsAt": "2026-12-31T00:00:00Z"}
+        }});
+        let get = move |url: &str, headers: &[(&'static str, String)]| {
+            assert_eq!(url, GO_USAGE_URL);
+            assert_eq!(headers[0].1, "Bearer q7xk2mvp");
+            Ok(body.to_string())
+        };
+        let meter = opencode_go("q7xk2mvp", &get).unwrap();
+        let labels: Vec<&str> = meter.windows.iter().map(|w| w.label.as_str()).collect();
+        assert_eq!(labels, ["5 時間", "週間", "月間"]);
+        assert_eq!(meter.peak(), 100.);
+        assert_eq!(
+            meter.windows[0].resets_at,
+            parse_time("2026-12-09T15:10:00Z")
+        );
+    }
+}

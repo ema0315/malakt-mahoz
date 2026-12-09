@@ -1002,6 +1002,9 @@ impl AiPane {
         if mode == PaneMode::Threads {
             subscriptions.push(cx.observe(&shared, |_, _, cx| cx.notify()));
         }
+        if let Some(usage) = crate::usage::present(cx) {
+            subscriptions.push(cx.observe(&usage, |_, _, cx| cx.notify()));
+        }
         subscriptions.push(cx.observe(&shared, |this, _, cx| this.follow_shell_owner(cx)));
         subscriptions.push(cx.observe(&shared, |this, _, cx| this.sync_branch_marks(cx)));
         if mode == PaneMode::Pane {
@@ -5019,6 +5022,7 @@ impl AiPane {
                 .tooltip_placement(Placement::Right)
         };
         let mut pills = Vec::new();
+        let usage_key = session.key.clone();
         let open = self.picker.read(cx).open();
         let focus = self.picker.read(cx).focus_handle(cx);
         let picker = |id: &'static str, kind: Kind, trigger: Unpressed| {
@@ -5147,6 +5151,9 @@ impl AiPane {
                     })
                     .into_any_element(),
             );
+        }
+        if let Some(usage) = crate::usage::pill(provider, &usage_key, cx) {
+            pills.push(usage);
         }
         pills
     }
