@@ -4,6 +4,7 @@ cd "$(git rev-parse --show-toplevel)"
 .githooks/main-drops </dev/null
 .githooks/features </dev/null
 .githooks/main-ci </dev/null
+.githooks/windows-check </dev/null
 mark="$(git rev-parse --git-dir)/malakt-verified"
 verified=$(cat "$mark" 2>/dev/null || true)
 head=$(git rev-parse 'HEAD^{tree}')

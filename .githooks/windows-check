@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+cd "$(git rev-parse --show-toplevel)"
+case "$(uname -s)" in MINGW* | MSYS* | CYGWIN* | Windows_NT) exit 0 ;; esac
+target=x86_64-pc-windows-gnu
+if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+  echo "pre-push: Windows 向けのビルドを確かめるのに x86_64-w64-mingw32-gcc が要ります。入れてから push してください。" >&2
+  echo "  Ubuntu: sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64" >&2
+  echo "  macOS: brew install mingw-w64" >&2
+  exit 1
+fi
+rustup target list --installed | grep -qx "$target" || rustup target add "$target"
+CARGO_TARGET_DIR=target/windows-check cargo check --workspace --all-targets --locked --target "$target"
