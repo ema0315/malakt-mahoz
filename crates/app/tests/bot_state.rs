@@ -6763,7 +6763,6 @@ every_place!(
     shows_the_url_over_links_of_replies_here
 );
 
-#[cfg(unix)]
 fn until_here(cx: &mut TestAppContext, here: &Here, what: &str, f: impl Fn(&Session) -> bool) {
     let on = here.cx(cx);
     let talk = on.update(|cx| here.chat.read(cx).session().clone());

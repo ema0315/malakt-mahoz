@@ -1,0 +1,22 @@
+#!/bin/sh
+set -e
+[ "$MALAKT_MAIN_CI" = ok ] && exit 0
+gh=${MALAKT_GH:-gh}
+if [ -z "$MALAKT_GH" ] && ! command -v gh >/dev/null 2>&1; then
+  echo "pre-push: gh がないので、main の CI を確かめずに push します" >&2
+  exit 0
+fi
+repo=${MALAKT_REPO:-$(git remote get-url origin | sed -E 's#\.git$##; s#^.*[/:]([^/:]+/[^/:]+)$#\1#')}
+if ! last=$($gh api "repos/$repo/actions/workflows/ci.yml/runs?branch=main&per_page=20" --jq '[.workflow_runs[] | select(.conclusion != "cancelled")][0] | "\(.id) \(.status) \(.conclusion) \(.html_url)"'); then
+  echo "pre-push: main の CI を読めなかったので、確かめずに push します" >&2
+  exit 0
+fi
+set -- $last
+[ "$#" -eq 4 ] || exit 0
+[ "$2" = completed ] || exit 0
+[ "$3" = success ] && exit 0
+echo "pre-push: main の CI が落ちています。先に main を直してください。" >&2
+$gh api "repos/$repo/actions/runs/$1/jobs?per_page=50" --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "  \(.name)"' >&2 || true
+echo "  $4" >&2
+echo "main の CI を直すブランチだけ、MALAKT_MAIN_CI=ok を付けて push してください。" >&2
+exit 1

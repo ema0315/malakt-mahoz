@@ -1861,7 +1861,17 @@ fn last_pdf(fake: &Fake) -> String {
 
 #[gpui_kit::test]
 fn downloads_show_in_the_header_with_a_count(cx: &mut TestAppContext) {
+    downloads_show_in_the_header_with_a_count_where(cx, false);
+}
+
+#[gpui_kit::test]
+fn downloads_show_in_the_header_left_of_the_extensions_button(cx: &mut TestAppContext) {
+    downloads_show_in_the_header_with_a_count_where(cx, true);
+}
+
+fn downloads_show_in_the_header_with_a_count_where(cx: &mut TestAppContext, with_extensions: bool) {
     let (world, window, _view) = start_with_chat(cx);
+    cx.update(|cx| cx.set_global(extensions::Support(with_extensions)));
     let tab = open_page(cx, window, "https://ij8nrifm.example/files");
     ui(cx, window, |window, _| {
         assert!(window.try_find("open-downloads").is_none(), "に載せられて")
@@ -1903,8 +1913,19 @@ fn downloads_show_in_the_header_with_a_count(cx: &mut TestAppContext) {
         let url = window.find("browser-url").bounds();
         assert!(browser.contains(&button.center()), "{browser:?} {button:?}");
         assert!(button.left() > url.right(), "{url:?} {button:?}");
+        let end = match window.try_find("browser-extensions") {
+            Some(puzzle) => {
+                assert!(with_extensions);
+                assert!(browser.right() - puzzle.bounds().right() < gpui_kit::px(16.));
+                puzzle.bounds().left()
+            }
+            None => {
+                assert!(!with_extensions);
+                browser.right()
+            }
+        };
         assert!(
-            browser.right() - button.right() < gpui_kit::px(16.),
+            end - button.right() < gpui_kit::px(16.),
             "{browser:?} {button:?}"
         );
         let list = window.find("downloads").bounds();
@@ -3515,9 +3536,8 @@ fn an_attachment_link_shows_the_file_in_a_tab_here(cx: &mut TestAppContext, spot
         "enter",
     );
     let fake = world.fake(tab);
-    let engine = malakt_mahoz::artifact::for_engine(&url).into_owned();
     assert!(
-        fake.calls.borrow().contains(&format!("load {engine}")),
+        fake.calls.borrow().contains(&format!("load {url}")),
         "{spot:?}: {:?}",
         fake.calls.borrow()
     );
