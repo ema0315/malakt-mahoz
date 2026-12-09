@@ -8130,6 +8130,118 @@ fn closing_the_main_window_closes_the_others(cx: &mut TestAppContext) {
     );
 }
 
+fn header_spot(cx: &mut TestAppContext, window: AnyWindowHandle) -> Point<Pixels> {
+    let mut at = None;
+    ui(cx, window, |window, _| {
+        let menu = window.find("toggle-sidebar").bounds();
+        at = Some(menu.center() + gpui_kit::point(px(300.), px(0.)));
+    });
+    at.unwrap()
+}
+
+fn close_from_the_window_menu(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+    let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    v.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    v.run_until_parked();
+    pick(cx, window, "閉じる");
+}
+
+fn os_close(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
+    let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+    let closes = v.simulate_close();
+    if closes {
+        cx.update_window(window, |_, window, _| window.remove_window())
+            .unwrap();
+    }
+    cx.run_until_parked();
+    closes
+}
+
+#[gpui_kit::test]
+fn closing_any_window_from_its_menu_while_locked_closes_every_window(cx: &mut TestAppContext) {
+    use malakt_mahoz::session;
+    start(cx);
+    cx.update(malakt_mahoz::quit_when_main_closes);
+    let (main, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (second, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (third, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| session::main_window(cx)), Some(main));
+    let in_third = header_spot(cx, third);
+    let in_second = header_spot(cx, second);
+
+    close_from_the_window_menu(cx, third, in_third);
+    assert_eq!(cx.update(|cx| cx.windows().len()), 2);
+    assert!(!cx.update(session::is_quitting));
+
+    enable_lock(cx);
+    cx.update(db::lock_now);
+    cx.run_until_parked();
+    close_from_the_window_menu(cx, second, in_second);
+    assert_eq!(cx.update(|cx| cx.windows().len()), 0);
+    assert!(cx.update(session::is_quitting));
+    assert_eq!(cx.update(|cx| session::saved(cx)).len(), 2);
+}
+
+#[gpui_kit::test]
+fn closing_any_window_by_the_os_while_locked_closes_every_window(cx: &mut TestAppContext) {
+    use malakt_mahoz::session;
+    start(cx);
+    cx.update(malakt_mahoz::quit_when_main_closes);
+    let (main, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (second, _) = cx.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let bots = cx
+        .update(|cx| malakt_mahoz::open_ai_window(malakt_mahoz::PaneMode::ChatWindow, cx).unwrap());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| session::main_window(cx)), Some(main));
+
+    assert_eq!(cx.update(|cx| cx.windows().len()), 3);
+    assert!(os_close(cx, bots));
+    assert_eq!(cx.update(|cx| cx.windows().len()), 2);
+    assert!(!cx.update(session::is_quitting));
+
+    enable_lock(cx);
+    cx.update(db::lock_now);
+    cx.run_until_parked();
+    assert!(!os_close(cx, second));
+    assert_eq!(cx.update(|cx| cx.windows().len()), 0);
+    assert!(cx.update(session::is_quitting));
+}
+
+#[gpui_kit::test]
+fn closing_a_window_in_another_process_while_locked_ends_the_app(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    use malakt_mahoz::{child, ipc, session};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    lock::enable(&mut Store::open(&path).unwrap()).unwrap();
+    start_pair(a, b, &path);
+    a.update(child::serve);
+    a.update(malakt_mahoz::quit_when_main_closes);
+    b.update(ipc::watch_windows);
+    a.update(db::unlock);
+    let (_main, _) = a.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (first, _) = b.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    let (second, _) = b.update(|cx| malakt_mahoz::open_main_window(cx).unwrap());
+    pump(a, b);
+    assert_eq!(a.update(|cx| ipc::remote_windows(cx).len()), 2);
+
+    assert!(os_close(b, first));
+    pump(a, b);
+    assert!(!a.update(session::is_quitting));
+    assert_eq!(a.update(|cx| ipc::remote_windows(cx).len()), 1);
+
+    a.update(db::lock_now);
+    pump(a, b);
+    assert!(b.update(|cx| db::locked(cx)));
+    assert!(!os_close(b, second));
+    pump(a, b);
+    assert!(a.update(session::is_quitting));
+}
+
 #[gpui_kit::test]
 fn minimizing_the_main_window_minimizes_the_others_and_brings_them_back(cx: &mut TestAppContext) {
     use gpui_kit::WindowVisibility::{Hidden, Visible};

@@ -454,6 +454,11 @@ pub fn lock_if_idle(now: i64, cx: &mut App) {
     }
 }
 
+pub fn locked(cx: &App) -> bool {
+    cx.try_global::<Shared>()
+        .is_some_and(|shared| !shared.0.read(cx).unlocked)
+}
+
 pub fn lock_enabled(cx: &App) -> bool {
     lock::is_enabled(&shared(cx).read(cx).store).unwrap_or(false)
 }
