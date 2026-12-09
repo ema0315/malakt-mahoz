@@ -131,6 +131,9 @@ impl PopupView {
         let find = cx.new(|cx| FindBar::new(move |_| Some(id), window, cx));
         let print = cx.new(|cx| PrintDialog::new(move |_| Some(id), window, cx));
         window.on_window_should_close(cx, |window, cx| {
+            if crate::close_all_when_locked(cx) {
+                return false;
+            }
             browser::window_closing(window, cx);
             true
         });

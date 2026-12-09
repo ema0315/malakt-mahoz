@@ -321,10 +321,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
         }
     });
     cx.on_action(|_: &Quit, cx| {
-        if ipc::is_child(cx) {
-            if !ipc::tell_parent(serde_json::json!({ "quit": true }), cx) {
-                cx.quit();
-            }
+        if ask_parent_to_quit(cx) {
             return;
         }
         quit_app(cx)
@@ -549,12 +546,61 @@ pub fn quit_when_main_closes(cx: &mut App) {
     cx.on_window_closed(|cx, _| quit_if_no_windows(cx)).detach();
 }
 
+fn ask_parent_to_quit(cx: &mut App) -> bool {
+    if !ipc::is_child(cx) {
+        return false;
+    }
+    if !ipc::tell_parent(serde_json::json!({ "quit": true }), cx) {
+        cx.quit();
+    }
+    true
+}
+
+pub(crate) fn close_window(window: &mut Window, cx: &mut App) {
+    if close_all_when_locked(cx) {
+        return;
+    }
+    browser::window_closing(window, cx);
+    window.remove_window();
+}
+
+pub(crate) fn close_all_when_locked(cx: &mut App) -> bool {
+    if !db::locked(cx) {
+        return false;
+    }
+    cx.spawn(async move |cx| {
+        cx.update(|cx| {
+            if !ask_parent_to_quit(cx) {
+                close_every_window(cx);
+            }
+        })
+    })
+    .detach();
+    true
+}
+
+pub(crate) fn guard_close(handle: AnyWindowHandle, cx: &mut App) {
+    let guarded = handle.update(cx, |_, window, cx| {
+        window.on_window_should_close(cx, |_, cx| !close_all_when_locked(cx))
+    });
+    if let Err(error) = guarded {
+        eprintln!("ロック中に閉じたときの動きを、ウィンドウに付けられませんでした: {error}");
+    }
+}
+
 pub(crate) fn quit_if_no_windows(cx: &mut App) {
     if session::is_quitting(cx) {
         return;
     }
     let main_closed = session::main_closed(cx);
     if !main_closed && (!cx.windows().is_empty() || !ipc::remote_windows(cx).is_empty()) {
+        return;
+    }
+    close_every_window(cx);
+}
+
+fn close_every_window(cx: &mut App) {
+    if session::is_quitting(cx) {
         return;
     }
     session::quitting(cx);

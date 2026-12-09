@@ -271,10 +271,7 @@ pub(crate) fn window_controls(
                         match area {
                             WindowControlArea::Min => window.minimize_window(),
                             WindowControlArea::Max => window.zoom_window(),
-                            _ => {
-                                crate::browser::window_closing(window, cx);
-                                window.remove_window()
-                            }
+                            _ => crate::close_window(window, cx),
                         }
                     })
                 })
@@ -413,10 +410,7 @@ pub(crate) fn window_menu(
     .item(
         PopupMenuItem::new("閉じる")
             .icon(Icon::new(IconName::WindowClose))
-            .on_click(|_, window, cx| {
-                crate::browser::window_closing(window, cx);
-                window.remove_window()
-            }),
+            .on_click(|_, window, cx| crate::close_window(window, cx)),
     )
 }
 

@@ -129,6 +129,7 @@ fn fail(window: &mut Window, error: String, cx: &mut App) {
 
 pub fn opened(handle: AnyWindowHandle, kind: Kind, on: Option<bool>, cx: &mut App) {
     crate::far_drag::opened(handle, cx);
+    crate::guard_close(handle, cx);
     crate::ipc::window_opened(handle, cx);
     cx.default_global::<Pinned>()
         .kinds
