@@ -242,8 +242,14 @@ pub fn codex_requests(version: &str) -> Vec<String> {
     .collect()
 }
 
-pub fn codex_done(line: &str) -> bool {
-    serde_json::from_str::<Value>(line).is_ok_and(|v| v.get("id") == Some(&json!(2)))
+pub fn codex_done(lines: &[String]) -> bool {
+    let answered = |id: i64| {
+        lines.iter().any(|line| {
+            serde_json::from_str::<Value>(line.trim())
+                .is_ok_and(|v| v.get("id") == Some(&json!(id)))
+        })
+    };
+    answered(1) && answered(2)
 }
 
 pub fn codex_meter(lines: &[String], email: Option<&str>) -> Result<Meter, String> {
@@ -252,32 +258,23 @@ pub fn codex_meter(lines: &[String], email: Option<&str>) -> Result<Meter, Strin
         .filter_map(|line| serde_json::from_str(line.trim()).ok())
         .collect();
     let reply = |id: i64| replies.iter().find(|v| v.get("id") == Some(&json!(id)));
-    let failed = |v: &Value| {
-        v.get("error").map(|e| {
-            e.get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("理由はわかりません")
-                .to_owned()
-        })
-    };
-    let account = reply(1).ok_or("codex からアカウントの返事がありません")?;
-    if let Some(message) = failed(account) {
-        return Err(format!("codex のアカウントを読めませんでした: {message}"));
+    let failed = |v: &Value| v.get("error").is_some();
+    let account = reply(1).ok_or("codex のアカウントの応答がありません")?;
+    if failed(account) {
+        return Err("codex のアカウントを読めません".into());
     }
     let account = &account["result"]["account"];
     if account["type"] != "chatgpt" {
-        return Err("codex が ChatGPT でログインしていません。codex login で ChatGPT のアカウントにログインしてください".into());
+        return Err("codex が ChatGPT 未ログインです。codex login でログインしてください".into());
     }
     if let (Some(signed), Some(codex)) = (email, account["email"].as_str()) {
         if !signed.eq_ignore_ascii_case(codex) {
-            return Err(format!(
-                "codex は別の ChatGPT アカウント（{codex}）でログインしています"
-            ));
+            return Err(format!("codex のログインが別のアカウントです（{codex}）"));
         }
     }
-    let limits = reply(2).ok_or("codex から使用量の返事がありません")?;
-    if let Some(message) = failed(limits) {
-        return Err(format!("codex の使用量を読めませんでした: {message}"));
+    let limits = reply(2).ok_or("codex の使用量の応答がありません")?;
+    if failed(limits) {
+        return Err("codex の使用量を読めません".into());
     }
     let snapshot = &limits["result"]["rateLimits"];
     let windows = ["primary", "secondary"]
@@ -328,14 +325,10 @@ pub fn codex(
     let spec = shell.program_spec("codex", &CODEX_ARGS);
     let place = shell.label();
     let lines = talk(&spec, &codex_requests(version)).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => format!(
-            "ChatGPT の使用量を読むには codex（Codex CLI）が要ります。AI のタブのシェル（{place}）に codex を入れて ChatGPT でログインしてください"
-        ),
-        std::io::ErrorKind::UnexpectedEof => format!(
-            "AI のタブのシェル（{place}）の codex が使用量を返さずに終わりました。{place} に codex を入れて ChatGPT でログインしてください"
-        ),
-        std::io::ErrorKind::TimedOut => format!("{place} の codex から使用量の返事が来ませんでした"),
-        _ => format!("{place} の codex から使用量を読めませんでした: {e}"),
+        std::io::ErrorKind::NotFound => format!("{place} に codex がありません"),
+        std::io::ErrorKind::UnexpectedEof => format!("{place} の codex が途中で終了しました"),
+        std::io::ErrorKind::TimedOut => format!("{place} の codex の応答がありません"),
+        _ => format!("{place} の codex を起動できません"),
     })?;
     codex_meter(&lines, email)
 }
@@ -396,6 +389,10 @@ pub fn cursor_meter(usage: &Value, plan: &Value) -> Result<Meter, String> {
     })
 }
 
+pub fn key_rejected(error: &str) -> bool {
+    error.contains("（401）") || error.contains("（403）")
+}
+
 fn cursor_tokens() -> &'static Mutex<HashMap<String, String>> {
     static TOKENS: std::sync::LazyLock<Mutex<HashMap<String, String>>> =
         std::sync::LazyLock::new(Mutex::default);
@@ -416,11 +413,17 @@ fn cursor_token(key: &str, post: &PostDyn<'_>, fresh: bool) -> Result<String, St
         &[("authorization", format!("Bearer {key}"))],
         &json!({}),
     )
-    .map_err(|e| format!("Cursor にログインできませんでした: {e}"))?;
+    .map_err(|e| {
+        if key_rejected(&e) {
+            "Cursor の API キーが無効です".to_owned()
+        } else {
+            "Cursor に接続できません".to_owned()
+        }
+    })?;
     let token = reply["accessToken"]
         .as_str()
         .filter(|t| !t.is_empty())
-        .ok_or("Cursor の API キーでログインできませんでした。API キーを確認してください")?
+        .ok_or("Cursor の API キーでログインできません")?
         .to_owned();
     tokens.insert(key.to_owned(), token.clone());
     Ok(token)
@@ -443,7 +446,7 @@ pub fn cursor(key: &str, post: &PostDyn<'_>) -> Result<Meter, String> {
         Err(_) => {
             token = cursor_token(key, post, true)?;
             call(&token, "GetCurrentPeriodUsage")
-                .map_err(|e| format!("Cursor の使用量を読めませんでした: {e}"))?
+                .map_err(|_| "Cursor の使用量を読めません".to_owned())?
         }
     };
     let plan = call(&token, "GetPlanInfo").unwrap_or(Value::Null);
@@ -516,8 +519,13 @@ pub fn go_meter(value: &Value) -> Result<Meter, String> {
 }
 
 pub fn opencode_go(key: &str, get: &GetDyn<'_>) -> Result<Meter, String> {
-    let text = get(GO_USAGE_URL, &[("authorization", format!("Bearer {key}"))])
-        .map_err(|e| format!("OpenCode Go の使用量を読めませんでした: {e}"))?;
+    let text = get(GO_USAGE_URL, &[("authorization", format!("Bearer {key}"))]).map_err(|e| {
+        if key_rejected(&e) {
+            "OpenCode Go の API キーが無効です".to_owned()
+        } else {
+            "OpenCode Go に接続できません".to_owned()
+        }
+    })?;
     let value: Value = serde_json::from_str(&text)
         .map_err(|_| "OpenCode Go の使用量の返事を読めませんでした".to_owned())?;
     go_meter(&value)
@@ -678,8 +686,36 @@ mod tests {
             ]
         );
         assert_eq!(meter.peak(), 84.);
-        assert!(codex_done(&lines[3]));
-        assert!(!codex_done(&lines[2]));
+        assert!(codex_done(&lines));
+        let limits_first = [lines[0].clone(), lines[3].clone()];
+        assert!(!codex_done(&limits_first));
+        let mut either_order = limits_first.to_vec();
+        either_order.push(lines[2].clone());
+        assert!(codex_done(&either_order));
+    }
+
+    #[test]
+    fn a_rejected_key_is_told_apart_from_other_failures() {
+        let post: &PostDyn<'_> = &|_, _, _| Err("サーバーがエラーを返しました（401）。q7xk".into());
+        assert_eq!(
+            cursor("k9vb3rmt", post).unwrap_err(),
+            "Cursor の API キーが無効です"
+        );
+        let post: &PostDyn<'_> = &|_, _, _| Err("r4tn".into());
+        assert_eq!(
+            cursor("w3pq8zkd", post).unwrap_err(),
+            "Cursor に接続できません"
+        );
+        let get: &GetDyn<'_> = &|_, _| Err("サーバーがエラーを返しました（403）。q7xk".into());
+        assert_eq!(
+            opencode_go("q7xk2mvp", get).unwrap_err(),
+            "OpenCode Go の API キーが無効です"
+        );
+        let get: &GetDyn<'_> = &|_, _| Err("r4tn".into());
+        assert_eq!(
+            opencode_go("q7xk2mvp", get).unwrap_err(),
+            "OpenCode Go に接続できません"
+        );
     }
 
     #[test]
@@ -724,7 +760,7 @@ mod tests {
         };
         assert!(codex("0.1.2", None, &native, &missing)
             .unwrap_err()
-            .contains("codex を入れて"));
+            .ends_with("に codex がありません"));
     }
 
     #[test]
@@ -749,7 +785,7 @@ mod tests {
         };
         assert_eq!(
             codex("0.1.2", None, &wsl, &ended).unwrap_err(),
-            "AI のタブのシェル（WSL の q7xk2mvp）の codex が使用量を返さずに終わりました。WSL の q7xk2mvp に codex を入れて ChatGPT でログインしてください"
+            "WSL の q7xk2mvp の codex が途中で終了しました"
         );
     }
 

@@ -651,7 +651,7 @@ pub fn spawn(
 pub fn converse(
     spec: &Spec,
     lines: &[String],
-    until: impl Fn(&str) -> bool,
+    until: impl Fn(&[String]) -> bool,
     timeout: std::time::Duration,
 ) -> std::io::Result<Vec<String>> {
     let fresh = malakt_term::env_path::fresh();
@@ -699,9 +699,8 @@ pub fn converse(
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         match rx.recv_timeout(left) {
             Ok(line) => {
-                let last = until(&line);
                 read.push(line);
-                if last {
+                if until(&read) {
                     break None;
                 }
             }
@@ -1311,7 +1310,7 @@ mod tests {
         let read = converse(
             &Spec::shell(command),
             &lines,
-            |line| line.starts_with("k8"),
+            |read| read.last().is_some_and(|line| line.starts_with("k8")),
             Duration::from_secs(30),
         )
         .unwrap();
