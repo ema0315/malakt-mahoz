@@ -9,6 +9,8 @@
 - 最新の main に載せ直した（rebase、merge）あとは、コミットの前の確認は走らない。push の前の確認が、載せ直したあとの形で全部のテストを通す。マージの直前に載せ直したら、push してからマージする。
 - テストを消す・`#[ignore]` にする・確かめる中身を弱めて通す、はしない。落ちたら原因を直す。
 - push の前に、このブランチを書き始めたあとで main に入った行を消していないかも確かめる（`.githooks/main-drops`）。衝突を解くときに、先にマージされた PR の変更を自分の古い形で上書きしないため。止まったら消した行を見直し、わざと消したときだけ `MALAKT_MAIN_DROPS=ok` を付けて push する。
+- push の前に、main の CI の最後の結果も確かめる（`.githooks/main-ci`）。落ちていれば止まるので、先に main を直す。main を直すブランチだけ `MALAKT_MAIN_CI=ok` を付けて push する。
+- フックのテストは Linux でしか走らない。`cfg!(windows)`・`cfg(target_os = …)` の分岐を足す・変えるブランチは、`gh api -X POST 'repos/{owner}/{repo}/actions/workflows/ci.yml/dispatches' -f ref=<ブランチ>` で CI を回し、全部の OS が通ってからマージする。OS で変わる既定（`extensions::Support` のような global）は、テストで両方の値を置いて確かめる。
 
 ## コミットメッセージは 1 行だけ
 
