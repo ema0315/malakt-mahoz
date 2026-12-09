@@ -319,14 +319,23 @@ pub fn talk(spec: &crate::shell::Spec, lines: &[String]) -> std::io::Result<Vec<
     crate::shell::converse(spec, lines, codex_done, CODEX_WAIT)
 }
 
-pub fn codex(version: &str, email: Option<&str>, talk: &TalkDyn<'_>) -> Result<Meter, String> {
-    let spec = crate::shell::Spec::direct("codex", CODEX_ARGS.map(String::from).into());
+pub fn codex(
+    version: &str,
+    email: Option<&str>,
+    shell: &crate::shell::Shell,
+    talk: &TalkDyn<'_>,
+) -> Result<Meter, String> {
+    let spec = shell.program_spec("codex", &CODEX_ARGS);
+    let place = shell.label();
     let lines = talk(&spec, &codex_requests(version)).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => {
-            "ChatGPT の使用量を読むには codex（Codex CLI）が要ります。codex を入れて ChatGPT でログインしてください".to_owned()
-        }
-        std::io::ErrorKind::TimedOut => "codex から使用量の返事が来ませんでした".to_owned(),
-        _ => format!("codex から使用量を読めませんでした: {e}"),
+        std::io::ErrorKind::NotFound => format!(
+            "ChatGPT の使用量を読むには codex（Codex CLI）が要ります。AI のタブのシェル（{place}）に codex を入れて ChatGPT でログインしてください"
+        ),
+        std::io::ErrorKind::UnexpectedEof => format!(
+            "AI のタブのシェル（{place}）の codex が使用量を返さずに終わりました。{place} に codex を入れて ChatGPT でログインしてください"
+        ),
+        std::io::ErrorKind::TimedOut => format!("{place} の codex から使用量の返事が来ませんでした"),
+        _ => format!("{place} の codex から使用量を読めませんでした: {e}"),
     })?;
     codex_meter(&lines, email)
 }
@@ -700,16 +709,48 @@ mod tests {
                 json!({"rateLimits": {"primary": {"usedPercent": 7, "windowDurationMins": 300}}}),
             ))
         };
+        let native = crate::shell::Shell::Unix {
+            program: "bash".into(),
+        };
         assert_eq!(
-            codex("0.1.2", None, &talk).unwrap().plan.as_deref(),
+            codex("0.1.2", None, &native, &talk)
+                .unwrap()
+                .plan
+                .as_deref(),
             Some("Plus")
         );
         let missing = |_: &crate::shell::Spec, _: &[String]| {
             Err(std::io::Error::from(std::io::ErrorKind::NotFound))
         };
-        assert!(codex("0.1.2", None, &missing)
+        assert!(codex("0.1.2", None, &native, &missing)
             .unwrap_err()
             .contains("codex を入れて"));
+    }
+
+    #[test]
+    fn codex_runs_in_the_wsl_the_ai_tabs_use() {
+        let wsl = crate::shell::Shell::Wsl {
+            distro: "q7xk2mvp".into(),
+        };
+        let talk = |spec: &crate::shell::Spec, _: &[String]| {
+            assert_eq!(spec.program, "wsl.exe");
+            assert_eq!(&spec.args[..2], ["-d", "q7xk2mvp"]);
+            Ok(codex_lines(
+                json!({"type": "chatgpt", "planType": "pro"}),
+                json!({"rateLimits": {"primary": {"usedPercent": 7, "windowDurationMins": 300}}}),
+            ))
+        };
+        assert_eq!(
+            codex("0.1.2", None, &wsl, &talk).unwrap().plan.as_deref(),
+            Some("Pro")
+        );
+        let ended = |_: &crate::shell::Spec, _: &[String]| {
+            Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof))
+        };
+        assert_eq!(
+            codex("0.1.2", None, &wsl, &ended).unwrap_err(),
+            "AI のタブのシェル（WSL の q7xk2mvp）の codex が使用量を返さずに終わりました。WSL の q7xk2mvp に codex を入れて ChatGPT でログインしてください"
+        );
     }
 
     #[test]
