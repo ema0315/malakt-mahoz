@@ -14,6 +14,10 @@ esac
 "#;
 
 fn check(runs: &str, envs: &[(&str, &str)]) -> Output {
+    check_with_jobs(runs, "  テスト（m3kq9zt）", envs)
+}
+
+fn check_with_jobs(runs: &str, jobs: &str, envs: &[(&str, &str)]) -> Output {
     let dir = tempfile::tempdir().unwrap();
     let fake = dir.path().join("gh");
     std::fs::write(&fake, FAKE_GH).unwrap();
@@ -23,7 +27,7 @@ fn check(runs: &str, envs: &[(&str, &str)]) -> Output {
         .env("MALAKT_GH", format!("sh {fake}"))
         .env("MALAKT_REPO", "q7xk2mvp/zr8w3n")
         .env("FAKE_RUNS", runs)
-        .env("FAKE_JOBS", "  テスト（m3kq9zt）")
+        .env("FAKE_JOBS", jobs)
         .env_remove("MALAKT_MAIN_CI")
         .envs(envs.iter().copied())
         .output()
@@ -65,6 +69,16 @@ fn a_running_main_ci_lets_the_push_through() {
 #[test]
 fn the_branch_that_fixes_main_pushes_with_main_ci_ok() {
     let out = check(FAILED, &[("MALAKT_MAIN_CI", "ok")]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn a_main_ci_whose_only_unfinished_job_got_no_runner_lets_the_push_through() {
+    let out = check_with_jobs(FAILED, "", &[]);
     assert!(
         out.status.success(),
         "{}",
