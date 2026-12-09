@@ -633,7 +633,7 @@ fn apply_fields(draft: &mut TaskDraft, args: &Value) -> Result<(), String> {
         ("assignee_ids", &mut draft.assignee_ids),
         ("categories", &mut draft.categories),
     ] {
-        if let Some(v) = args.get(key) {
+        if let Some(v) = args.get(key).filter(|v| !v.is_null()) {
             *slot = strings(v, key)?;
         }
     }
@@ -751,7 +751,7 @@ fn role_codes(roles: Roles) -> Vec<&'static str> {
 type Plan = Vec<(Who, Option<Roles>)>;
 
 fn plan_assignees(store: &Store, args: &Value, root: Option<&str>) -> Result<Option<Plan>, String> {
-    let Some(v) = args.get("assignees") else {
+    let Some(v) = args.get("assignees").filter(|v| !v.is_null()) else {
         return Ok(None);
     };
     let bad = || format!("assignees が正しくありません: {v}");
@@ -783,7 +783,7 @@ fn plan_assignees(store: &Store, args: &Value, root: Option<&str>) -> Result<Opt
         }
         plan.push((who, roles));
     }
-    if let Some(ids) = args.get("assignee_ids") {
+    if let Some(ids) = args.get("assignee_ids").filter(|v| !v.is_null()) {
         for id in strings(ids, "assignee_ids")? {
             let known = plan
                 .iter()
@@ -1445,7 +1445,7 @@ fn schedule_patch(
         Some(other) => return Err(format!("enabled が正しくありません: {other}")),
     };
     let assignee_ids = match args.get("assignee_ids") {
-        None => None,
+        None | Some(Value::Null) => None,
         Some(v) => Some(strings(v, "assignee_ids")?),
     };
     let mut task = old.map(|s| s.task.clone()).unwrap_or_default();
@@ -5432,6 +5432,78 @@ mod tests {
         .contains("見つかりません"));
         assert!(store.people().unwrap().is_empty());
         assert_eq!(store.task(id).unwrap().title, "a");
+    }
+
+    #[test]
+    fn assignee_ids_and_assignees_together_assign_everyone() {
+        let mut store = Store::open_in_memory().unwrap();
+        let me = store.create_person("q7xk2mvp", true).unwrap();
+        let other = store.create_person("h3nd8wzr", false).unwrap();
+        let made = run(
+            &mut store,
+            "create_task",
+            json!({
+                "title": "吾輩は猫である",
+                "assignee_ids": [me.id, other.id],
+                "assignees": [{"person": me.id, "roles": ["R", "A"]}],
+            }),
+        );
+        assert_eq!(made["assignee_ids"], json!([me.id, other.id]));
+        assert_eq!(made["assignees"][0]["roles"], json!(["R", "A"]));
+        assert_eq!(made["assignees"][1]["roles"], json!(["R"]));
+
+        let id = made["id"].as_str().unwrap();
+        let changed = run(
+            &mut store,
+            "update_task",
+            json!({
+                "id": id,
+                "assignee_ids": [],
+                "assignees": [{"person": "m5tr9cqa", "roles": ["C"]}],
+            }),
+        );
+        let added = store
+            .people()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.name == "m5tr9cqa")
+            .unwrap();
+        assert_eq!(changed["assignee_ids"], json!([added.id]));
+        assert_eq!(changed["assignees"][0]["roles"], json!(["C"]));
+
+        let with_null_roles = run(
+            &mut store,
+            "update_task",
+            json!({"id": id, "assignee_ids": [other.id], "assignees": null}),
+        );
+        assert_eq!(with_null_roles["assignee_ids"], json!([other.id]));
+        let with_null_ids = run(
+            &mut store,
+            "update_task",
+            json!({"id": id, "assignee_ids": null, "assignees": [{"person": me.id, "roles": ["A"]}]}),
+        );
+        assert_eq!(with_null_ids["assignee_ids"], json!([me.id]));
+        assert_eq!(with_null_ids["assignees"][0]["roles"], json!(["A"]));
+        let both_empty = run(
+            &mut store,
+            "update_task",
+            json!({"id": id, "assignee_ids": [], "assignees": []}),
+        );
+        assert_eq!(both_empty["assignee_ids"], json!([]));
+
+        for args in [
+            json!({"title": "名前は", "assignee_ids": [other.id], "assignees": null}),
+            json!({"title": "名前は", "assignee_ids": null, "assignees": [{"person": other.id}]}),
+        ] {
+            let made = run(&mut store, "create_task", args);
+            assert_eq!(made["assignee_ids"], json!([other.id]));
+        }
+        let none = run(
+            &mut store,
+            "create_task",
+            json!({"title": "まだ無い", "assignee_ids": [], "assignees": []}),
+        );
+        assert_eq!(none["assignee_ids"], json!([]));
     }
 
     #[test]

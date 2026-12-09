@@ -1066,6 +1066,33 @@ pub fn is_thinking_mismatch(error: &str) -> bool {
     error.contains("`signature` in `thinking` block")
 }
 
+pub fn failed_the_same_before(turns: &[Turn], call: &ToolCall, error: &str) -> bool {
+    turns.iter().any(|turn| {
+        let Turn::Tool {
+            id,
+            output,
+            is_error: true,
+            ..
+        } = turn
+        else {
+            return false;
+        };
+        output.starts_with(error)
+            && turns.iter().any(|earlier| match earlier {
+                Turn::Assistant { calls, .. } => calls.iter().any(|c| {
+                    c.id == *id && c.id != call.id && c.name == call.name && c.args == call.args
+                }),
+                _ => false,
+            })
+    })
+}
+
+pub fn repeated_failure_note(name: &str) -> String {
+    format!(
+        "\n\n同じ引数の {name} が、前にも同じエラーで失敗しています。同じ呼び出しを繰り返さず、エラーの文に合わせて引数を直してください。直せないときは、ツールを呼ぶのをやめて、できなかったことをユーザーに伝えてください。"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1942,5 +1969,35 @@ mod tests {
             parts[2],
             json!({"inlineData": {"mimeType": "application/pdf", "data": "cGRm"}})
         );
+    }
+
+    #[test]
+    fn a_tool_call_that_failed_the_same_way_before_is_noticed() {
+        let call = |id: &str, args: Value| ToolCall {
+            id: id.into(),
+            name: "create_task".into(),
+            args,
+        };
+        let first = call("a", json!({"title": "吾輩は"}));
+        let turns = vec![
+            Turn::User("猫である".into()),
+            Turn::Assistant {
+                text: String::new(),
+                calls: vec![first.clone()],
+                raw: None,
+            },
+            Turn::Tool {
+                id: "a".into(),
+                name: "create_task".into(),
+                output: "q7xk2mvp".into(),
+                is_error: true,
+            },
+        ];
+        let again = call("b", json!({"title": "吾輩は"}));
+        assert!(failed_the_same_before(&turns, &again, "q7xk2mvp"));
+        assert!(!failed_the_same_before(&turns, &again, "h3nd8wzr"));
+        let other = call("c", json!({"title": "名前は"}));
+        assert!(!failed_the_same_before(&turns, &other, "q7xk2mvp"));
+        assert!(repeated_failure_note("create_task").contains("同じ引数の create_task"));
     }
 }
