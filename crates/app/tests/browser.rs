@@ -19,6 +19,7 @@ use malakt_mahoz::ai::{self, ShellPlace};
 use malakt_mahoz::browser::{self, Engine, Event, Factory, Setup, Shot, WindowHint, Zoom};
 use malakt_mahoz::download_rules::{self, Rules};
 use malakt_mahoz::downloads::{self, Note};
+use malakt_mahoz::file_drag;
 use malakt_mahoz::print_setup::{self, Margins, Pages, PrintSetup};
 use malakt_mahoz::state::CustomizeSection;
 use malakt_mahoz::term::{self, Terms};
@@ -3534,6 +3535,104 @@ fn an_attachment_link_shows_the_file_in_a_tab_here(cx: &mut TestAppContext, spot
 every_shell_place!(
     every_shell_place_shows_an_attachment_in_a_tab,
     an_attachment_link_shows_the_file_in_a_tab_here
+);
+
+static DRAGGED_OUT: Mutex<Vec<(u64, std::path::PathBuf)>> = Mutex::new(Vec::new());
+
+fn drag_out(native: file_drag::Native, path: &std::path::Path) -> Result<(), String> {
+    let file_drag::Native::Fake(source) = native else {
+        return Err(format!("{native:?}"));
+    };
+    DRAGGED_OUT.lock().unwrap().push((source, path.to_owned()));
+    Ok(())
+}
+
+fn dragged_out(path: &std::path::Path) -> Vec<u64> {
+    DRAGGED_OUT
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, p)| p == path)
+        .map(|(source, _)| *source)
+        .collect()
+}
+
+fn drag_download_row(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+) -> impl FnMut(Point<Pixels>) + '_ {
+    let mut from = Point::default();
+    ui(cx, window, |window, _| {
+        from = window.find(("download", 0usize)).bounds().center()
+    });
+    let mut v = gpui_kit::VisualTestContext::from_window(window, cx);
+    let keys = gpui_kit::Modifiers::default();
+    v.simulate_mouse_down(from, MouseButton::Left, keys);
+    move |by| {
+        v.simulate_mouse_move(from + by, MouseButton::Left, keys);
+        v.run_until_parked();
+    }
+}
+
+fn a_downloaded_file_drags_out_to_other_apps_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let world = start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let world = here.world.as_ref().unwrap_or(&world);
+    click(&mut on, window, "browser-new");
+    let tab = terms(&mut on, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("w8kq3zrx.zip");
+    std::fs::write(&path, b"q7xk2mvp").unwrap();
+    let url = "https://w8kq3zrx.example/w8kq3zrx.zip".to_owned();
+    world.send(
+        tab,
+        Event::Download(Note::Started {
+            url: url.clone(),
+            path: path.clone(),
+            ask: false,
+        }),
+    );
+    world.send(
+        tab,
+        Event::Download(Note::Finished {
+            url,
+            path: Some(path.clone()),
+            ok: true,
+        }),
+    );
+    pump(cx, &mut on);
+    click(&mut on, window, "open-downloads");
+    pump(cx, &mut on);
+    for (source, later) in [(3, false), (4, true)] {
+        on.update(|cx| {
+            cx.set_global(file_drag::FileDragOs {
+                native: if source == 3 {
+                    |_| Some(file_drag::Native::Fake(3))
+                } else {
+                    |_| Some(file_drag::Native::Fake(4))
+                },
+                drag: drag_out,
+                later,
+            })
+        });
+        let mut moved = drag_download_row(&mut on, window);
+        moved(point(px(1.), px(2.)));
+        assert!(!dragged_out(&path).contains(&source), "{spot:?}");
+        moved(point(px(-400.), px(-6.)));
+        drop(moved);
+        on.run_until_parked();
+        assert!(dragged_out(&path).contains(&source), "{spot:?} {later}");
+        ui(&mut on, window, |window, _| {
+            assert!(window.find(("download", 0usize)).visible(), "{spot:?}");
+            assert!(window.try_find("downloads-error").is_none(), "{spot:?}");
+        });
+    }
+    assert!(path.exists());
+}
+every_shell_place!(
+    every_shell_place_drags_a_downloaded_file_out,
+    a_downloaded_file_drags_out_to_other_apps_here
 );
 
 fn a_tab_a_page_opens_keeps_the_page_that_opened_it(cx: &mut TestAppContext, spot: ShellSpot) {

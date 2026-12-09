@@ -143,6 +143,9 @@ pub enum Cmd {
     OpenFile {
         id: u64,
     },
+    Fail {
+        text: String,
+    },
     SetRules {
         rules: Rules,
     },
@@ -224,6 +227,7 @@ impl crate::ipc::Shared for Downloads {
             Cmd::Clear => self.clear(cx),
             Cmd::Reveal { id } => self.reveal(id, cx),
             Cmd::OpenFile { id } => self.open_file(id, cx),
+            Cmd::Fail { text } => self.fail(text, cx),
             Cmd::SetRules { rules } => {
                 if let Err(e) = self.set_rules(rules, cx) {
                     self.error = Some(e.into());
@@ -786,6 +790,14 @@ impl Downloads {
             return;
         }
         cx.open_with_system(&item.path.clone());
+    }
+
+    pub fn fail(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.ask_owner(Cmd::Fail { text: text.clone() }, cx) {
+            return;
+        }
+        self.error = Some(text.into());
+        cx.notify();
     }
 
     fn poll(&mut self, cx: &mut Context<Self>) {
