@@ -32,6 +32,7 @@ const MENU_WINDOW: Duration = Duration::from_secs(120);
 pub const BLANK: &str = "about:blank";
 const TABS_SETTING: &str = "browser.tabs";
 const TAB_TASKS_SETTING: &str = "browser.tab_tasks";
+const TAB_GROUPS_SETTING: &str = "browser.tab_groups";
 const TASK_SIDE_SETTING: &str = "browser.task_side";
 const TASK_SIDE_WIDTH_SETTING: &str = "browser.task_side.width";
 pub const TASK_SIDE_WIDTH: f32 = 420.;
@@ -429,6 +430,21 @@ pub struct Page {
     pub(crate) host_shown: bool,
     pub(crate) held: Option<(u64, bool)>,
     pub(crate) wanted: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedGroup {
+    #[serde(skip)]
+    id: u64,
+    name: String,
+    color: String,
+    collapsed: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct SavedGroups {
+    groups: Vec<SavedGroup>,
+    of: Vec<Option<usize>>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1649,7 +1665,7 @@ impl Terms {
         true
     }
 
-    fn save_pages(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn save_pages(&mut self, cx: &mut Context<Self>) {
         if self.remote {
             return;
         }
@@ -1689,6 +1705,94 @@ impl Terms {
                 Err(e) => self.fail(format!("ブラウザのタブを保存できませんでした: {e}"), cx),
             }
         }
+        let groups = self.saved_groups_text();
+        if groups != self.saved_page_groups {
+            let saved = self.db.update(cx, |db, _| {
+                db.store.set_setting(TAB_GROUPS_SETTING, groups.as_deref())
+            });
+            match saved {
+                Ok(()) => self.saved_page_groups = groups,
+                Err(e) => self.fail(
+                    format!("ブラウザのタブグループを保存できませんでした: {e}"),
+                    cx,
+                ),
+            }
+        }
+    }
+
+    fn saved_groups_text(&self) -> Option<String> {
+        let mut groups: Vec<SavedGroup> = Vec::new();
+        let mut of: Vec<Option<usize>> = Vec::new();
+        for page in self
+            .pages
+            .iter()
+            .filter(|p| !p.popup && p.url != BLANK && opens_inside(&p.url))
+        {
+            let at = self.group_of(page.id).map(|group| {
+                match groups.iter().position(|saved| saved.id == group.id) {
+                    Some(at) => at,
+                    None => {
+                        groups.push(SavedGroup {
+                            id: group.id,
+                            name: group.name.clone(),
+                            color: group.color.clone(),
+                            collapsed: group.collapsed,
+                        });
+                        groups.len() - 1
+                    }
+                }
+            });
+            of.push(at);
+        }
+        (!groups.is_empty()).then(|| json!({"groups": groups, "of": of}).to_string())
+    }
+
+    fn restore_groups(&mut self, ids: &[u64], cx: &mut Context<Self>) {
+        let saved = match self.db.read(cx).store.setting(TAB_GROUPS_SETTING) {
+            Ok(saved) => saved,
+            Err(e) => {
+                self.fail(format!("ブラウザのタブグループを読めませんでした: {e}"), cx);
+                return;
+            }
+        };
+        let Some(text) = saved else {
+            return;
+        };
+        let saved: SavedGroups = match serde_json::from_str(&text) {
+            Ok(saved) => saved,
+            Err(e) => {
+                self.fail(format!("ブラウザのタブグループを読めませんでした: {e}"), cx);
+                return;
+            }
+        };
+        if saved.of.len() != ids.len() {
+            self.fail(
+                "ブラウザのタブグループが、タブの数と合わないので読めませんでした".to_owned(),
+                cx,
+            );
+            return;
+        }
+        for (at, group) in saved.groups.into_iter().enumerate() {
+            let tabs: Vec<u64> = ids
+                .iter()
+                .zip(&saved.of)
+                .filter(|(_, of)| **of == Some(at))
+                .map(|(id, _)| *id)
+                .collect();
+            if tabs.is_empty() {
+                continue;
+            }
+            let id = self.next;
+            self.next += 1;
+            self.groups.push(crate::term::groups::TabGroup {
+                id,
+                name: group.name,
+                color: group.color,
+                collapsed: group.collapsed,
+                tabs,
+            });
+        }
+        self.saved_page_groups = Some(text);
     }
 
     pub(crate) fn refresh_artifacts(&mut self, cx: &mut Context<Self>) {
@@ -1775,6 +1879,7 @@ impl Terms {
             }
             vec![None; urls.len()]
         };
+        let mut ids = Vec::with_capacity(urls.len());
         for (url, task) in urls.into_iter().zip(tasks) {
             if !opens_inside(&url) {
                 continue;
@@ -1784,9 +1889,11 @@ impl Terms {
             let mut page = Page::new(id, url);
             page.task = task;
             self.pages.push(page);
+            ids.push(id);
         }
         self.saved_pages = Some(saved);
         self.saved_page_tasks = saved_tasks;
+        self.restore_groups(&ids, cx);
     }
 
     pub(crate) fn on_page_event(&mut self, id: u64, event: Event, cx: &mut Context<Self>) {
@@ -4832,7 +4939,14 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
             .pages
             .iter()
             .filter(|p| p.reader.is_none())
-            .map(|p| p.json(terms.active == Some(p.id)))
+            .map(|p| {
+                let mut row = p.json(terms.active == Some(p.id));
+                if let Some(group) = terms.group_of(p.id) {
+                    row["group"] = json!(group.id);
+                    row["group_name"] = json!(group.name);
+                }
+                row
+            })
             .collect::<Vec<_>>())
     };
     match action {
@@ -4849,7 +4963,19 @@ pub fn run_tool(args: &Value, reveal: &mut bool, cx: &mut App) -> Result<Value, 
                         .map_or("開けませんでした".to_owned(), |e| e.to_string())
                 })?;
             *reveal = true;
-            Ok(json!({"tab": id, "url": terms.read(cx).place_of(url, cx)}))
+            let group = args
+                .get("group")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned);
+            let group = match group {
+                Some(name) => {
+                    terms.update(cx, |terms, cx| terms.group_tabs(vec![id], Some(name), cx))
+                }
+                None => None,
+            };
+            Ok(json!({"tab": id, "url": terms.read(cx).place_of(url, cx), "group": group}))
         }
         "show" => {
             let id = target(cx)?;

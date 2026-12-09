@@ -155,6 +155,35 @@ pub enum Cmd {
         req: u64,
         value: Value,
     },
+    GroupTabs {
+        tabs: Vec<u64>,
+        name: Option<String>,
+    },
+    MoveToGroup {
+        tabs: Vec<u64>,
+        group: u64,
+    },
+    UngroupTabs {
+        tabs: Vec<u64>,
+    },
+    Ungroup {
+        group: u64,
+    },
+    CloseGroup {
+        group: u64,
+    },
+    RenameGroup {
+        group: u64,
+        name: String,
+    },
+    SetGroupColor {
+        group: u64,
+        color: String,
+    },
+    SetGroupCollapsed {
+        group: u64,
+        collapsed: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -232,6 +261,7 @@ macro_rules! plain_fields {
             active,
             ai_shown,
             hidden,
+            groups,
             profiles,
             profile,
             ai_profile,
@@ -475,6 +505,18 @@ impl ipc::Shared for Terms {
                 self.on_page_event(page, note.event(), cx);
             }
             Cmd::EngineDone { req, value } => self.calls.answer(req, value),
+            Cmd::GroupTabs { tabs, name } => {
+                self.group_tabs(tabs, name, cx);
+            }
+            Cmd::MoveToGroup { tabs, group } => self.move_to_group(tabs, group, cx),
+            Cmd::UngroupTabs { tabs } => self.ungroup_tabs(tabs, cx),
+            Cmd::Ungroup { group } => self.ungroup(group, cx),
+            Cmd::CloseGroup { group } => self.close_group(group, cx),
+            Cmd::RenameGroup { group, name } => self.rename_group(group, name, cx),
+            Cmd::SetGroupColor { group, color } => self.set_group_color(group, color, cx),
+            Cmd::SetGroupCollapsed { group, collapsed } => {
+                self.set_group_collapsed(group, collapsed, cx)
+            }
             Cmd::Input { tab, run, out } => {
                 let Some(out) = out.out() else {
                     return;
