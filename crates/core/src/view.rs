@@ -686,6 +686,22 @@ pub fn now() -> String {
     chrono::Local::now().format("%Y-%m-%d %H:%M").to_string()
 }
 
+pub fn now_for_ai() -> String {
+    spoken_time(&chrono::Local::now().fixed_offset())
+}
+
+pub fn spoken_time(at: &chrono::DateTime<chrono::FixedOffset>) -> String {
+    use chrono::Datelike;
+    const WEEKDAYS: [&str; 7] = ["月", "火", "水", "木", "金", "土", "日"];
+    let weekday = WEEKDAYS[at.weekday().num_days_from_monday() as usize];
+    format!(
+        "{} {weekday}曜日 {} UTC{}",
+        at.format("%Y-%m-%d"),
+        at.format("%H:%M"),
+        at.format("%:z")
+    )
+}
+
 pub fn format_date(when: &str, today: &str) -> String {
     let date = crate::date_of(when);
     let part = |r: std::ops::Range<usize>| date.get(r).and_then(|v| v.parse::<u32>().ok());
@@ -1929,6 +1945,19 @@ mod tests {
         assert_eq!(format_date("2027-01-03", today), "2027/1/3");
         assert_eq!(format_date("bad", today), "bad");
         assert!(crate::is_valid_date(&super::today()));
+    }
+
+    #[test]
+    fn the_time_for_ai_has_the_weekday_and_the_time_zone() {
+        let tokyo = chrono::FixedOffset::east_opt(9 * 3600).unwrap();
+        let at = chrono::TimeZone::with_ymd_and_hms(&tokyo, 2026, 12, 9, 23, 5, 0).unwrap();
+        assert_eq!(spoken_time(&at), "2026-12-09 水曜日 23:05 UTC+09:00");
+        let west = chrono::FixedOffset::west_opt(5 * 3600).unwrap();
+        let at = chrono::TimeZone::with_ymd_and_hms(&west, 2027, 1, 3, 0, 0, 0).unwrap();
+        assert_eq!(spoken_time(&at), "2027-01-03 日曜日 00:00 UTC-05:00");
+        let now = now_for_ai();
+        assert!(crate::is_valid_date(&now[..10]));
+        assert!(now.contains("曜日 ") && now.contains(" UTC"), "{now}");
     }
 
     #[test]

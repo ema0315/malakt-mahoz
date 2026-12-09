@@ -137,14 +137,24 @@ pub(crate) fn bar_icon(name: &str) -> AnyElement {
 }
 
 pub(crate) fn ring(progress: f32, color: Hsla, track: Hsla) -> impl IntoElement {
+    thin_ring(progress, color, track, gpui_kit::px(RING_WIDTH))
+}
+
+pub(crate) fn thin_ring(
+    progress: f32,
+    color: Hsla,
+    track: Hsla,
+    width: Pixels,
+) -> impl IntoElement {
+    let width = f32::from(width);
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             let center = bounds.center();
-            let radius = (f32::from(bounds.size.width.min(bounds.size.height)) - RING_WIDTH) / 2.;
-            paint_arc(window, center, radius, 0., 1., track);
+            let radius = (f32::from(bounds.size.width.min(bounds.size.height)) - width) / 2.;
+            paint_arc(window, center, radius, width, 0., 1., track);
             if progress > 0. {
-                paint_arc(window, center, radius, 0., progress, color);
+                paint_arc(window, center, radius, width, 0., progress, color);
             }
         },
     )
@@ -156,6 +166,7 @@ fn paint_arc(
     window: &mut Window,
     center: Point<Pixels>,
     radius: f32,
+    width: f32,
     from: f32,
     to: f32,
     color: Hsla,
@@ -168,7 +179,7 @@ fn paint_arc(
             center.y + gpui_kit::px(radius * angle.sin()),
         )
     };
-    let mut path = PathBuilder::stroke(gpui_kit::px(RING_WIDTH));
+    let mut path = PathBuilder::stroke(gpui_kit::px(width));
     path.move_to(at(from));
     for i in 1..=steps {
         path.line_to(at(from + (to - from) * i as f32 / steps as f32));

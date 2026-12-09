@@ -11051,7 +11051,7 @@ impl Session {
                 let (shell, in_tab) = crate::term::command_shell(cx);
                 extra = format!("{}\n{extra}", tools::shell_note(&shell, in_tab));
                 s.turn_shell = shell;
-                let note = tools::turn_note(&malakt_core::view::now(), place, &extra);
+                let note = tools::turn_note(&malakt_core::view::now_for_ai(), place, &extra);
                 if let Some(Turn::User(message)) = s.turns.last_mut() {
                     message.push_str(&note);
                 }
@@ -11538,7 +11538,9 @@ impl Session {
                     clip_tail(output.all.trim(), 2000)
                 ));
             };
-            return wire::parse(Wire::Cursor, &value).map(|reply| (Wire::Cursor, reply));
+            let reply = wire::parse(Wire::Cursor, &value)?;
+            cx.update(|cx| crate::usage::used(crate::usage::Plan::Cursor, cx));
+            return Ok((Wire::Cursor, reply));
         }
 
         let endpoint: Endpoint = match provider.catalog_url() {
@@ -11583,6 +11585,9 @@ impl Session {
         let mut body = wire::body(endpoint.wire, &request);
         if endpoint.wire == Wire::Chat && provider != Provider::OpenAi {
             body["stream"] = true.into();
+            if crate::usage::asks_usage(provider) {
+                body["stream_options"] = serde_json::json!({"include_usage": true});
+            }
         }
         let wire = endpoint.wire;
         let sent = Self::post(
@@ -11602,7 +11607,20 @@ impl Session {
             }
             sent => sent?,
         };
-        wire::parse(wire, &response).map(|reply| (wire, reply))
+        let reply = wire::parse(wire, &response)?;
+        let source = chatgpt::Account::from_secret(key).map(|_| keys::Source::ChatGpt);
+        match crate::usage::billing(provider, source) {
+            crate::usage::Billing::Api(service) => {
+                if let Some(tokens) = malakt_ai::usage::tokens(wire, &response) {
+                    cx.update(|cx| crate::usage::record(service, model, tokens, cx));
+                }
+            }
+            crate::usage::Billing::Plan(plan) => {
+                cx.update(|cx| crate::usage::used(plan, cx));
+            }
+            crate::usage::Billing::Free => {}
+        }
+        Ok((wire, reply))
     }
 
     async fn request_local(

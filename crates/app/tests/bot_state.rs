@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gpui_kit::test::TestWindowExt;
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{px, size, AnyWindowHandle, AppContext, Bounds, Entity, TestAppContext};
 use malakt_ai::keys::{KeyStore, MemoryKeys};
 use malakt_ai::shell::Spec;
@@ -105,7 +105,18 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
         env: Arc::new(|_| None),
         post: Arc::new({
             let (sent, replies, routes) = (sent.clone(), replies.clone(), routes.clone());
-            move |_, _, body, _| {
+            move |url, _, body, _| {
+                if let Some(method) = url.strip_prefix("https://api2.cursor.sh/") {
+                    return Ok(match method {
+                        "auth/exchange_user_api_key" => json!({"accessToken": "w8dz"}),
+                        "aiserver.v1.DashboardService/GetCurrentPeriodUsage" => json!({
+                            "billingCycleEnd": "1766880000000",
+                            "planUsage": {"totalPercentUsed": 62, "autoPercentUsed": 40, "apiPercentUsed": 85},
+                            "spendLimitUsage": {"individualUsed": 320, "individualLimit": 2000}
+                        }),
+                        _ => json!({"planInfo": {"planName": "Pro"}}),
+                    });
+                }
                 if body["system"].to_string().contains("振り分け役") {
                     let answer = routes.lock().unwrap().pop_front();
                     return answer
@@ -121,6 +132,12 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
             }
         }),
         get: Arc::new(|url, _| {
+            if url == malakt_ai::usage::PRICES_URL {
+                return Ok(json!({"anthropic": {"models": {
+                    "claude-opus-5-5": {"cost": {"input": 4, "output": 20}}
+                }}})
+                .to_string());
+            }
             if url == "https://api.cursor.com/v1/models" {
                 return Ok(json!({"items": [
                     {"id": "q7xk2mvp", "displayName": "Q7xk 2mvp",
@@ -2227,6 +2244,79 @@ every_place!(
     every_place_searches_reactions_by_name_here,
     searches_reactions_by_name_here
 );
+
+fn labeled_here(cx: &mut TestAppContext, here: &Here, label: &str, scoped: bool) -> bool {
+    let cx = &mut here.cx(cx);
+    let mut found = false;
+    ui(cx, here.window, |window, _| {
+        found = match here.pane.filter(|_| scoped) {
+            Some(pane) => window
+                .within(("pane", pane as usize))
+                .try_find_by_label(label)
+                .is_some(),
+            None => window.try_find_by_label(label).is_some(),
+        };
+    });
+    found
+}
+
+fn wait_label_here(cx: &mut TestAppContext, here: &Here, label: &str, scoped: bool, spot: Spot) {
+    for _ in 0..1500 {
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        if labeled_here(cx, here, label, scoped) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut labels = Vec::new();
+    ui(&mut here.cx(cx), here.window, |window, _| {
+        labels = window
+            .elements()
+            .iter()
+            .filter_map(|e| e.label().map(str::to_owned))
+            .collect();
+    });
+    panic!("{spot:?}: {label} {labels:?}");
+}
+
+fn shows_api_cost_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    wait_label_here(cx, &here, "API 料金 $0.00", true, spot);
+    let mut reply = text_reply("はい");
+    reply["usage"] = json!({"input_tokens": 1_000_000, "output_tokens": 100_000});
+    world.reply(reply);
+    say_here(cx, &here, "吾輩は猫");
+    wait_here(cx, &here, "生れたかと");
+    click_here(cx, &here, "ai-usage");
+    let month = chrono::Local::now().format("%-m").to_string();
+    let model = malakt_ai::provider::display_name("claude-opus-5-5");
+    for label in [
+        "今日 約 $6.00".to_owned(),
+        format!("{month} 月 約 $6.00"),
+        format!("{model} 約 $6.00"),
+    ] {
+        wait_label_here(cx, &here, &label, false, spot);
+    }
+    wait_label_here(cx, &here, "API 料金 $6.00", true, spot);
+}
+every_place!(every_place_shows_api_cost_here, shows_api_cost_here);
+
+fn shows_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    world.config.keys.set(Provider::Cursor, "cur-1").unwrap();
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    wait_label_here(cx, &here, "使用量 85%", true, spot);
+    click_here(cx, &here, "ai-usage");
+    for label in ["プラン 62%", "Auto 40%", "API 85%", "従量 $3.20 / $20.00"] {
+        wait_label_here(cx, &here, label, false, spot);
+    }
+}
+every_place!(every_place_shows_plan_usage_here, shows_plan_usage_here);
 
 fn picks_cursor_effort_and_fast_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);

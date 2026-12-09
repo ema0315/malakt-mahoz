@@ -620,6 +620,77 @@ pub fn spawn(
     Ok(handle)
 }
 
+pub fn converse(
+    spec: &Spec,
+    lines: &[String],
+    until: impl Fn(&str) -> bool,
+    timeout: std::time::Duration,
+) -> std::io::Result<Vec<String>> {
+    let fresh = malakt_term::env_path::fresh();
+    let path = fresh.clone().or_else(|| std::env::var_os("PATH"));
+    let mut command = Command::new(program_path(&spec.program, path.as_deref()));
+    add_args(&mut command, spec);
+    if let Some(fresh) = fresh {
+        command.env("PATH", fresh);
+    }
+    command
+        .envs(spec.env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if let Some(cwd) = &spec.cwd {
+        command.current_dir(cwd);
+    }
+    hide_window(&mut command, true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command.spawn()?;
+    let handle = Handle {
+        pid: child.id(),
+        done: Arc::new(AtomicBool::new(false)),
+    };
+    let mut stdin = child.stdin.take();
+    if let Some(pipe) = stdin.as_mut() {
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        pipe.write_all(text.as_bytes())?;
+        pipe.flush()?;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let Some(out) = child.stdout.take() {
+        std::thread::spawn(move || pump(out, |line| drop(tx.send(line))));
+    }
+    let deadline = std::time::Instant::now() + timeout;
+    let mut read = Vec::new();
+    let ended = loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match rx.recv_timeout(left) {
+            Ok(line) => {
+                let last = until(&line);
+                read.push(line);
+                if last {
+                    break None;
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                break Some(std::io::ErrorKind::TimedOut)
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                break Some(std::io::ErrorKind::UnexpectedEof)
+            }
+        }
+    };
+    drop(stdin);
+    handle.kill()?;
+    child.wait()?;
+    match ended {
+        None => Ok(read),
+        Some(kind) => Err(std::io::Error::new(kind, read.join("\n"))),
+    }
+}
+
 pub const PACED_MAX: usize = 2048;
 pub const PACED_EVERY: std::time::Duration = std::time::Duration::from_millis(16);
 
@@ -1164,6 +1235,38 @@ mod tests {
         assert_eq!(decode(b"ok", 949), "ok");
         assert_eq!(decode(b"ok", 950), "ok");
         assert_eq!(decode(&[b'o', b'k', 0x80], 866), "okА");
+    }
+
+    #[test]
+    fn a_conversation_reads_answers_until_the_last_one_and_stops_the_program() {
+        let command = if cfg!(windows) {
+            "$a = [Console]::In.ReadLine(); $b = [Console]::In.ReadLine(); echo \"r4 $a\"; echo \"k8 $b\"; Start-Sleep 60"
+        } else {
+            "read a; read b; echo \"r4 $a\"; echo \"k8 $b\"; sleep 60"
+        };
+        let started = Instant::now();
+        let lines = ["q7".to_owned(), "w2".to_owned()];
+        let read = converse(
+            &Spec::shell(command),
+            &lines,
+            |line| line.starts_with("k8"),
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        assert_eq!(read, ["r4 q7", "k8 w2"]);
+        assert!(started.elapsed() < Duration::from_secs(25));
+        let quiet = converse(
+            &Spec::shell(if cfg!(windows) {
+                "Start-Sleep 60"
+            } else {
+                "sleep 60"
+            }),
+            &[],
+            |_| true,
+            Duration::from_millis(500),
+        )
+        .unwrap_err();
+        assert_eq!(quiet.kind(), std::io::ErrorKind::TimedOut);
     }
 
     #[test]

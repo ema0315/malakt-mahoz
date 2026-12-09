@@ -99,6 +99,7 @@ pub mod theme;
 pub mod timer;
 pub mod timing_view;
 pub mod update;
+pub mod usage;
 pub mod warm;
 mod webview;
 pub mod ws_drag;
@@ -243,6 +244,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
     autoscroll::init(cx);
     plugins::init(cx);
     passkey::init(cx);
+    usage::init(ai.clone(), cx);
     if ipc::is_child(cx) {
         ai::mirror::init_mirror(ai, cx);
     } else {

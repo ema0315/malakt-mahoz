@@ -946,6 +946,8 @@ fn deleting_asks_first(cx: &mut TestAppContext) {
     assert!(all_tasks(cx).is_empty());
     assert!(!read(cx, |s| s.busy));
 
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_arrange(false, cx)));
     let mut tasks = Vec::new();
     for title in ["a", "b"] {
         let made = cx.update(|cx| {
@@ -1185,6 +1187,37 @@ fn ctrl_c_kills_the_running_command(cx: &mut TestAppContext) {
         .as_str()
         .unwrap()
         .starts_with("もういいよ\n\n（アプリからの補足）"));
+}
+
+fn told_now(text: &str) -> bool {
+    let today = malakt_core::view::today();
+    text.contains(&format!("今は {today} ")) && text.contains("曜日 ") && text.contains(" UTC")
+}
+
+#[gpui_kit::test]
+fn every_turn_tells_the_bot_the_local_date_weekday_time_and_time_zone(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = chat(cx, "k");
+    world.reply(text_reply("のを見た。"));
+    say(cx, window, &pane, "吾輩は猫である");
+    wait(cx, "名前はまだ無い", |s| !s.busy);
+    world.reply(text_reply("のを見た。"));
+    say(cx, window, &pane, "名前はまだ無い");
+    wait(cx, "吾輩は猫", |s| !s.busy);
+    let sent = world.sent();
+    assert_eq!(sent.len(), 2);
+    let system = sent[1].2["system"][0]["text"].as_str().unwrap();
+    assert!(system.contains("今からいちばん近い先のほう"), "{system}");
+    assert!(!system.contains(&malakt_core::view::today()), "{system}");
+    assert_eq!(sent[0].2["system"], sent[1].2["system"]);
+    let messages = sent[1].2["messages"].as_array().unwrap();
+    for at in [0, 2] {
+        let text = messages[at]["content"][0]["text"].as_str().unwrap();
+        assert!(told_now(text), "{text}");
+    }
+    assert_eq!(
+        messages[0]["content"][0]["text"],
+        sent[0].2["messages"][0]["content"][0]["text"]
+    );
 }
 
 #[gpui_kit::test]
@@ -1513,12 +1546,15 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         read(cx, |s| s.items.last().cloned()),
         Some(Item::Assistant("恐ろ".into()))
     );
+    let mut fetched = world.fetched.lock().unwrap().clone();
+    fetched.sort();
     assert_eq!(
-        *world.fetched.lock().unwrap(),
+        fetched,
         [
             "https://api.anthropic.com/v1/models?limit=100",
             "https://api.anthropic.com/v1/models?limit=100",
-            "https://opencode.ai/inference/go/v1/models"
+            "https://opencode.ai/inference/go/v1/models",
+            malakt_ai::usage::GO_USAGE_URL,
         ]
     );
 
@@ -7925,6 +7961,7 @@ fn a_routine_runs_as_its_bot_in_the_workspace_and_notifies(cx: &mut TestAppConte
     assert!(first.contains("[添えたワークスペース「に載」]"), "{first}");
     assert!(first.contains("コメントは 3 行まで"), "{first}");
     assert!(!first.contains("ったから別"), "{first}");
+    assert!(told_now(&first), "{first}");
     let comments = cx.update(|cx| db::shared(cx).read(cx).store.comments(&task).unwrap());
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0].body, "今週は 1 件が進行中です。");

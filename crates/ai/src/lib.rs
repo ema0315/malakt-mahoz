@@ -17,6 +17,7 @@ pub mod provider;
 pub mod shell;
 pub mod slack;
 pub mod tools;
+pub mod usage;
 pub mod watch;
 pub mod wire;
 
