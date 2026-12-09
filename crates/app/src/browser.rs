@@ -633,6 +633,7 @@ pub fn is_file(url: &str) -> bool {
 pub fn opens_inside(url: &str) -> bool {
     is_web(url)
         || is_file(url)
+        || crate::extensions::is_page(url)
         || crate::artifact::is_page(url)
         || crate::attachment_page::is_page(url)
 }
@@ -731,6 +732,9 @@ pub fn normalize(input: &str) -> String {
     }
     if crate::attachment_page::is_page(text) {
         return crate::artifact::canonical(text).into_owned();
+    }
+    if crate::extensions::is_page(text) {
+        return text.to_owned();
     }
     if let Some(url) = file_url(text, dirs::home_dir().as_deref()) {
         return url;
@@ -2356,6 +2360,7 @@ impl Terms {
                     engine.load(&url).err().map(|e| (url, e))
                 });
                 page.engine = Some(engine);
+                cx.defer(crate::extensions::check);
                 page.rounded = None;
                 page.wanted = true;
                 page.host_gen += 1;
@@ -4649,6 +4654,14 @@ impl Render for BrowserPane {
                 )
             }))
             .children(crate::downloads_ui::toolbar_button(&self.downloads, cx))
+            .children(crate::extensions::supported(cx).then(|| {
+                div().flex_none().child(
+                    tool("browser-extensions", "puzzle", "拡張機能")
+                        .pop_menu_at(Anchor::TopRight, |menu, _, cx| {
+                            crate::extensions::menu(menu, cx)
+                        }),
+                )
+            }))
             .children(has_task.then(|| {
                 feel::gloss(
                     tool("browser-task", "panel-right", "タスクの詳細")

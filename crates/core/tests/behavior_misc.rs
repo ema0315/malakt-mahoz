@@ -189,3 +189,22 @@ fn a_comment_follows_the_one_before_from_the_same_speaker_within_five_minutes() 
     next.created_at = first.created_at + view::COMMENT_FOLLOW_MS;
     assert!(!view::comment_follows(&first, &next));
 }
+
+#[test]
+fn a_setting_changes_from_what_another_connection_saved_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.sqlite3");
+    let mut one = Store::open(&path).unwrap();
+    let mut two = Store::open(&path).unwrap();
+    let append = |word: &'static str| {
+        move |now: Option<String>| Some(format!("{}{word}", now.unwrap_or_default()))
+    };
+    one.change_setting("q7xk2mvp", append("w3nq")).unwrap();
+    two.change_setting("q7xk2mvp", append("8tdz")).unwrap();
+    assert_eq!(
+        one.setting("q7xk2mvp").unwrap().as_deref(),
+        Some("w3nq8tdz")
+    );
+    one.change_setting("q7xk2mvp", |_| None).unwrap();
+    assert_eq!(two.setting("q7xk2mvp").unwrap(), None);
+}

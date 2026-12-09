@@ -19,6 +19,7 @@ use malakt_mahoz::ai::{self, ShellPlace};
 use malakt_mahoz::browser::{self, Engine, Event, Factory, Setup, Shot, WindowHint, Zoom};
 use malakt_mahoz::download_rules::{self, Rules};
 use malakt_mahoz::downloads::{self, Note};
+use malakt_mahoz::extensions;
 use malakt_mahoz::file_drag;
 use malakt_mahoz::print_setup::{self, Margins, Pages, PrintSetup};
 use malakt_mahoz::state::CustomizeSection;
@@ -5978,4 +5979,327 @@ fn the_page_reports_its_notifications_as_a_message() {
         malakt_mahoz::catch::host_of("https://q7xk2mvp@Q7XK2MVP.example:8080/r4tn?a#b"),
         "q7xk2mvp.example:8080"
     );
+}
+
+const EXTENSION_ID: &str = "kfmpbgnaojcdlhiekfmpbgnaojcdlhie";
+
+#[derive(Default)]
+struct FakeHost {
+    calls: RefCell<Vec<String>>,
+    installed: RefCell<Vec<String>>,
+    hold_add: Cell<bool>,
+    held_add: RefCell<Option<extensions::Done<String>>>,
+}
+
+struct Hosting(Rc<FakeHost>);
+
+impl extensions::Host for Hosting {
+    fn installed(&self, done: extensions::Done<Vec<String>>) {
+        self.0.calls.borrow_mut().push("installed".into());
+        done(Ok(self.0.installed.borrow().clone()))
+    }
+    fn add(&self, path: &std::path::Path, done: extensions::Done<String>) {
+        self.0
+            .calls
+            .borrow_mut()
+            .push(format!("add {}", path.display()));
+        self.0.installed.borrow_mut().push(EXTENSION_ID.into());
+        if self.0.hold_add.get() {
+            *self.0.held_add.borrow_mut() = Some(done);
+            return;
+        }
+        done(Ok(EXTENSION_ID.into()))
+    }
+    fn remove(&self, id: &str, done: extensions::Done<()>) {
+        self.0.calls.borrow_mut().push(format!("remove {id}"));
+        self.0.installed.borrow_mut().retain(|have| have != id);
+        done(Ok(()))
+    }
+}
+
+fn extension_in(root: &std::path::Path, profile: &str, version: &str) -> std::path::PathBuf {
+    let dir = root
+        .join(profile)
+        .join("Extensions")
+        .join(EXTENSION_ID)
+        .join(format!("{version}_0"));
+    std::fs::create_dir_all(dir.join("_locales").join("en")).unwrap();
+    std::fs::write(
+        dir.join("manifest.json"),
+        json!({
+            "manifest_version": 3,
+            "name": "__MSG_extName__",
+            "version": version,
+            "default_locale": "en",
+            "key": "q7xk2mvpw3nq8tdz",
+            "action": {"default_popup": "popup/index.html"},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("_locales").join("en").join("messages.json"),
+        r#"{"extName": {"message": "q7xk2mvp"}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("_metadata")).unwrap();
+    std::fs::write(dir.join("_metadata").join("verified_contents.json"), "[]").unwrap();
+    dir
+}
+
+fn staged(root: &std::path::Path, version_dir: &std::path::Path) -> std::path::PathBuf {
+    let source = version_dir.parent().unwrap();
+    let manifest = extensions::manifest(version_dir).unwrap();
+    extensions::staged_path(&root.join("staged"), source, &manifest)
+}
+
+fn use_extensions(cx: &mut TestAppContext, root: &std::path::Path) -> Rc<FakeHost> {
+    let host = Rc::new(FakeHost::default());
+    let hosting = Rc::new(Hosting(host.clone()));
+    let root = root.to_path_buf();
+    cx.update(|cx| {
+        cx.set_global(extensions::Support(true));
+        cx.set_global(extensions::Staging(root.join("staged")));
+        cx.set_global(extensions::Browsers(vec![("Chrome", root)]));
+        extensions::use_host(hosting, cx);
+    });
+    host
+}
+
+fn saved_extensions(cx: &mut TestAppContext) -> Vec<extensions::Entry> {
+    store(cx, |s| extensions::saved(s).unwrap())
+}
+
+fn an_extension_from_a_browser_is_added_opened_and_removed_here(
+    cx: &mut TestAppContext,
+    spot: ShellSpot,
+) {
+    start_for(cx, spot);
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let root = tempfile::tempdir().unwrap();
+    extension_in(root.path(), "Default", "8.12.44");
+    let newest = extension_in(root.path(), "Profile 4", "8.12.48");
+    let host = use_extensions(cx, root.path());
+    click(cx, window, "browser-new");
+    click(cx, window, "browser-extensions");
+    pick(cx, window, "q7xk2mvp を Chrome から追加");
+    cx.run_until_parked();
+    let copy = staged(root.path(), &newest);
+    assert_eq!(
+        host.calls.borrow().clone(),
+        vec![format!("add {}", copy.display())],
+        "{spot:?}"
+    );
+    assert!(copy.join("manifest.json").is_file(), "{spot:?}");
+    assert!(
+        copy.join("_locales")
+            .join("en")
+            .join("messages.json")
+            .is_file(),
+        "{spot:?}"
+    );
+    assert!(!copy.join("_metadata").exists(), "{spot:?}");
+    assert_eq!(
+        saved_extensions(cx),
+        vec![extensions::Entry {
+            dir: newest.parent().unwrap().to_path_buf(),
+            name: "q7xk2mvp".into(),
+            id: Some(EXTENSION_ID.into()),
+            path: Some(copy.clone()),
+        }],
+        "{spot:?}"
+    );
+
+    click(cx, window, "browser-extensions");
+    let mut offered = true;
+    ui(cx, window, |window, _| {
+        offered = window
+            .try_find_by_label("q7xk2mvp を Chrome から追加")
+            .is_some()
+    });
+    assert!(!offered, "{spot:?}");
+    pick(cx, window, "q7xk2mvp");
+    cx.run_until_parked();
+    ui(cx, window, |_, _| {});
+    let popup = format!("chrome-extension://{EXTENSION_ID}/popup/index.html");
+    assert!(
+        terms(cx, |t| t.pages.iter().any(|p| p.popup && p.url == popup)),
+        "{spot:?}"
+    );
+
+    click(cx, window, "browser-extensions");
+    pick(cx, window, "q7xk2mvp を外す");
+    cx.run_until_parked();
+    assert_eq!(
+        host.calls.borrow().last().cloned(),
+        Some(format!("remove {EXTENSION_ID}")),
+        "{spot:?}"
+    );
+    assert_eq!(saved_extensions(cx), Vec::new(), "{spot:?}");
+    assert!(!copy.exists(), "{spot:?}");
+    assert!(newest.join("manifest.json").is_file(), "{spot:?}");
+}
+every_shell_place!(
+    every_shell_place_adds_opens_and_removes_an_extension,
+    an_extension_from_a_browser_is_added_opened_and_removed_here
+);
+
+fn save_staged(
+    cx: &mut TestAppContext,
+    root: &std::path::Path,
+    version_dir: &std::path::Path,
+) -> std::path::PathBuf {
+    let source = version_dir.parent().unwrap().to_path_buf();
+    let (copy, _) = extensions::stage(&root.join("staged"), &source).unwrap();
+    let entry = extensions::Entry {
+        dir: source,
+        name: "q7xk2mvp".into(),
+        id: Some(EXTENSION_ID.into()),
+        path: Some(copy.clone()),
+    };
+    cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| {
+            extensions::save(&mut db.store, &[entry]).unwrap()
+        })
+    });
+    copy
+}
+
+#[gpui_kit::test]
+fn a_saved_extension_is_updated_in_place_after_the_browser_updated_it(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let old = extension_in(root.path(), "Default", "8.12.44");
+    let host = use_extensions(cx, root.path());
+    host.installed.borrow_mut().push(EXTENSION_ID.into());
+    let old_copy = save_staged(cx, root.path(), &old);
+    let newest = extension_in(root.path(), "Default", "8.12.48");
+    let copy = staged(root.path(), &newest);
+    let (window, _) = open(cx);
+    open_page(cx, window, "https://ij8nrifm.example/a");
+    cx.run_until_parked();
+    assert_eq!(
+        host.calls.borrow().clone(),
+        vec!["installed".to_owned(), format!("add {}", copy.display())]
+    );
+    assert_eq!(
+        saved_extensions(cx)
+            .first()
+            .and_then(|entry| entry.path.clone()),
+        Some(copy.clone())
+    );
+    assert!(copy.join("manifest.json").is_file());
+    assert!(!old_copy.exists());
+    open_page(cx, window, "https://ij8nrifm.example/b");
+    cx.run_until_parked();
+    assert_eq!(host.calls.borrow().len(), 2);
+}
+
+#[gpui_kit::test]
+fn a_saved_extension_that_is_still_loaded_is_not_added_again(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let path = extension_in(root.path(), "Default", "8.12.48");
+    let host = use_extensions(cx, root.path());
+    host.installed.borrow_mut().push(EXTENSION_ID.into());
+    save_staged(cx, root.path(), &path);
+    let (window, _) = open(cx);
+    open_page(cx, window, "https://ij8nrifm.example/a");
+    cx.run_until_parked();
+    assert_eq!(host.calls.borrow().clone(), vec!["installed".to_owned()]);
+}
+
+fn without_key(version_dir: &std::path::Path) {
+    let path = version_dir.join("manifest.json");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    manifest.as_object_mut().unwrap().remove("key");
+    std::fs::write(&path, manifest.to_string()).unwrap();
+}
+
+#[gpui_kit::test]
+fn an_extension_without_a_key_keeps_the_copy_it_was_added_from(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let old = extension_in(root.path(), "Default", "8.12.44");
+    without_key(&old);
+    let host = use_extensions(cx, root.path());
+    let old_copy = save_staged(cx, root.path(), &old);
+    let newer = extension_in(root.path(), "Default", "8.12.48");
+    without_key(&newer);
+    let (window, _) = open(cx);
+    open_page(cx, window, "https://ij8nrifm.example/a");
+    cx.run_until_parked();
+    assert_eq!(
+        host.calls.borrow().clone(),
+        vec![
+            "installed".to_owned(),
+            format!("add {}", old_copy.display())
+        ]
+    );
+    assert_eq!(
+        saved_extensions(cx)
+            .first()
+            .and_then(|entry| entry.path.clone()),
+        Some(old_copy.clone())
+    );
+    assert!(!staged(root.path(), &newer).exists());
+}
+
+#[gpui_kit::test]
+fn an_extension_removed_while_it_updates_stays_removed(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let old = extension_in(root.path(), "Default", "8.12.44");
+    let host = use_extensions(cx, root.path());
+    host.installed.borrow_mut().push(EXTENSION_ID.into());
+    save_staged(cx, root.path(), &old);
+    let newer = extension_in(root.path(), "Default", "8.12.48");
+    host.hold_add.set(true);
+    let (window, _) = open(cx);
+    open_page(cx, window, "https://ij8nrifm.example/a");
+    cx.run_until_parked();
+    let entry = saved_extensions(cx).remove(0);
+    cx.update(|cx| extensions::remove(entry, cx));
+    cx.run_until_parked();
+    assert_eq!(saved_extensions(cx), Vec::new());
+    let done = host
+        .held_add
+        .borrow_mut()
+        .take()
+        .expect("読み込みを待っている");
+    done(Ok(EXTENSION_ID.into()));
+    cx.run_until_parked();
+    assert_eq!(saved_extensions(cx), Vec::new());
+    assert_eq!(
+        host.calls.borrow().clone(),
+        vec![
+            "installed".to_owned(),
+            format!("add {}", staged(root.path(), &newer).display()),
+            format!("remove {EXTENSION_ID}"),
+            format!("remove {EXTENSION_ID}"),
+        ]
+    );
+    assert!(host.installed.borrow().is_empty());
+    assert!(!staged(root.path(), &newer).exists());
+}
+
+#[gpui_kit::test]
+fn the_extensions_button_shows_only_where_extensions_load(cx: &mut TestAppContext) {
+    start(cx, Store::open_in_memory().unwrap());
+    let (window, _) = open(cx);
+    open_page(cx, window, "https://ij8nrifm.example/a");
+    cx.update(|cx| cx.set_global(extensions::Support(false)));
+    assert!(!found(cx, window, "browser-extensions"));
+    cx.update(|cx| cx.set_global(extensions::Support(true)));
+    assert!(found(cx, window, "browser-extensions"));
+}
+
+#[test]
+fn an_extension_page_typed_in_the_url_bar_opens_as_it_is() {
+    let url = format!("chrome-extension://{EXTENSION_ID}/popup/index.html");
+    assert_eq!(browser::normalize(&url), url);
+    assert!(browser::opens_inside(&url));
 }

@@ -326,6 +326,7 @@ fn stays_inside(url: &str) -> bool {
         "file:",
         "artifact:",
         "attachment:",
+        "chrome-extension:",
     ]
     .iter()
     .any(|scheme| lower.starts_with(scheme))
@@ -2089,13 +2090,18 @@ fn open_view(
         #[cfg(windows)]
         let builder = {
             use wry::WebViewBuilderExtWindows;
-            builder.with_browser_accelerator_keys(false).with_additional_browser_args(format!(
+            builder
+                .with_browser_accelerator_keys(false)
+                .with_browser_extensions_enabled(true)
+                .with_additional_browser_args(format!(
                 "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disk-cache-size={WINDOWS_CACHE_BYTES}"
             ))
         };
         let view = builder
             .build_as_child(&parent)
             .map_err(|e| format!("ブラウザを開けませんでした: {e}"))?;
+        #[cfg(windows)]
+        extension_host::keep_profile(&view);
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         customize_menu(&view, send.clone())?;
         watch_close(&view, send.clone())?;
@@ -2174,6 +2180,205 @@ mod linux {
         ])))
     }
 }
+
+pub struct ExtensionHost;
+
+#[cfg(windows)]
+mod extension_host {
+    use std::cell::RefCell;
+    use std::path::Path;
+    use std::rc::Rc;
+
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Profile7, ICoreWebView2_13};
+    use webview2_com::{
+        take_pwstr, BrowserExtensionRemoveCompletedHandler,
+        ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
+    };
+    use windows::core::{Interface, HSTRING, PWSTR};
+    use wry::{WebView, WebViewExtWindows};
+
+    use crate::extensions::{Done, Host};
+
+    thread_local! {
+        static PROFILE: RefCell<Option<ICoreWebView2Profile7>> = const { RefCell::new(None) };
+    }
+
+    const NO_PAGE: &str = "拡張機能を読み込めるページがまだ開いていません";
+
+    pub(super) fn keep_profile(view: &WebView) {
+        let profile = unsafe {
+            view.webview()
+                .cast::<ICoreWebView2_13>()
+                .and_then(|view| view.Profile())
+                .and_then(|profile| profile.cast::<ICoreWebView2Profile7>())
+        };
+        if let Ok(profile) = profile {
+            PROFILE.with_borrow_mut(|kept| *kept = Some(profile));
+        }
+    }
+
+    fn profile() -> Result<ICoreWebView2Profile7, String> {
+        PROFILE
+            .with_borrow(Clone::clone)
+            .ok_or_else(|| NO_PAGE.to_owned())
+    }
+
+    type Slot<T> = Rc<RefCell<Option<Done<T>>>>;
+
+    fn slot<T>(done: Done<T>) -> Slot<T> {
+        Rc::new(RefCell::new(Some(done)))
+    }
+
+    fn finish<T>(slot: &Slot<T>, result: Result<T, String>) {
+        if let Some(done) = slot.borrow_mut().take() {
+            done(result);
+        }
+    }
+
+    fn message(e: windows::core::Error) -> String {
+        e.message().to_string()
+    }
+
+    fn id_of(
+        extension: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2BrowserExtension,
+    ) -> windows::core::Result<String> {
+        let mut id = PWSTR::null();
+        unsafe { extension.Id(&mut id)? };
+        Ok(take_pwstr(id))
+    }
+
+    fn list(
+        profile: &ICoreWebView2Profile7,
+        done: Box<
+            dyn FnOnce(
+                Result<
+                    Vec<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2BrowserExtension>,
+                    String,
+                >,
+            ),
+        >,
+    ) {
+        let slot = slot(done);
+        let answer = slot.clone();
+        let handler =
+            ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |result, list| {
+                let read = result.and_then(|()| {
+                    let list = list.ok_or_else(|| {
+                        windows::core::Error::from_hresult(windows::Win32::Foundation::E_POINTER)
+                    })?;
+                    let mut count = 0u32;
+                    unsafe { list.Count(&mut count)? };
+                    (0..count)
+                        .map(|at| unsafe { list.GetValueAtIndex(at) })
+                        .collect::<windows::core::Result<Vec<_>>>()
+                });
+                finish(&answer, read.map_err(message));
+                Ok(())
+            }));
+        if let Err(e) = unsafe { profile.GetBrowserExtensions(&handler) } {
+            finish(&slot, Err(message(e)));
+        }
+    }
+
+    impl Host for super::ExtensionHost {
+        fn installed(&self, done: Done<Vec<String>>) {
+            let profile = match profile() {
+                Ok(profile) => profile,
+                Err(e) => return done(Err(e)),
+            };
+            list(
+                &profile,
+                Box::new(move |found| {
+                    done(found.and_then(|found| {
+                        found
+                            .iter()
+                            .map(id_of)
+                            .collect::<windows::core::Result<Vec<_>>>()
+                            .map_err(message)
+                    }))
+                }),
+            );
+        }
+
+        fn add(&self, path: &Path, done: Done<String>) {
+            let profile = match profile() {
+                Ok(profile) => profile,
+                Err(e) => return done(Err(e)),
+            };
+            let slot = slot(done);
+            let answer = slot.clone();
+            let handler = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(
+                move |result, extension| {
+                    let id = result.and_then(|()| {
+                        let extension = extension.ok_or_else(|| {
+                            windows::core::Error::from_hresult(
+                                windows::Win32::Foundation::E_POINTER,
+                            )
+                        })?;
+                        id_of(&extension)
+                    });
+                    finish(&answer, id.map_err(message));
+                    Ok(())
+                },
+            ));
+            let path = HSTRING::from(path.as_os_str());
+            if let Err(e) = unsafe { profile.AddBrowserExtension(&path, &handler) } {
+                finish(&slot, Err(message(e)));
+            }
+        }
+
+        fn remove(&self, id: &str, done: Done<()>) {
+            let profile = match profile() {
+                Ok(profile) => profile,
+                Err(e) => return done(Err(e)),
+            };
+            let id = id.to_owned();
+            list(
+                &profile,
+                Box::new(move |found| {
+                    let found = match found {
+                        Ok(found) => found,
+                        Err(e) => return done(Err(e)),
+                    };
+                    let Some(extension) = found
+                        .into_iter()
+                        .find(|extension| id_of(extension).is_ok_and(|have| have == id))
+                    else {
+                        return done(Ok(()));
+                    };
+                    let slot = slot(done);
+                    let answer = slot.clone();
+                    let handler =
+                        BrowserExtensionRemoveCompletedHandler::create(Box::new(move |result| {
+                            finish(&answer, result.map_err(message));
+                            Ok(())
+                        }));
+                    if let Err(e) = unsafe { extension.Remove(&handler) } {
+                        finish(&slot, Err(message(e)));
+                    }
+                }),
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+impl crate::extensions::Host for ExtensionHost {
+    fn installed(&self, done: crate::extensions::Done<Vec<String>>) {
+        done(Err(NO_EXTENSIONS.to_owned()))
+    }
+
+    fn add(&self, _: &std::path::Path, done: crate::extensions::Done<String>) {
+        done(Err(NO_EXTENSIONS.to_owned()))
+    }
+
+    fn remove(&self, _: &str, done: crate::extensions::Done<()>) {
+        done(Err(NO_EXTENSIONS.to_owned()))
+    }
+}
+
+#[cfg(not(windows))]
+const NO_EXTENSIONS: &str = "この OS のブラウザは拡張機能を読み込めません";
 
 #[cfg(test)]
 mod tests {
