@@ -571,6 +571,20 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     CREATE INDEX notices_undelivered ON notices(created_at)
         WHERE delivered_at IS NULL AND read_at IS NULL;
     "#,
+    r#"
+    CREATE TABLE ai_usage (
+        day TEXT NOT NULL,
+        service TEXT NOT NULL,
+        model TEXT NOT NULL,
+        requests INTEGER NOT NULL DEFAULT 0,
+        input INTEGER NOT NULL DEFAULT 0,
+        output INTEGER NOT NULL DEFAULT 0,
+        cache_read INTEGER NOT NULL DEFAULT 0,
+        cache_write INTEGER NOT NULL DEFAULT 0,
+        reported REAL NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, service, model)
+    ) STRICT, WITHOUT ROWID;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

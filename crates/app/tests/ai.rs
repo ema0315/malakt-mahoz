@@ -946,6 +946,8 @@ fn deleting_asks_first(cx: &mut TestAppContext) {
     assert!(all_tasks(cx).is_empty());
     assert!(!read(cx, |s| s.busy));
 
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_arrange(false, cx)));
     let mut tasks = Vec::new();
     for title in ["a", "b"] {
         let made = cx.update(|cx| {
@@ -1544,12 +1546,15 @@ fn provider_model_and_effort_are_chosen_in_settings(cx: &mut TestAppContext) {
         read(cx, |s| s.items.last().cloned()),
         Some(Item::Assistant("恐ろ".into()))
     );
+    let mut fetched = world.fetched.lock().unwrap().clone();
+    fetched.sort();
     assert_eq!(
-        *world.fetched.lock().unwrap(),
+        fetched,
         [
             "https://api.anthropic.com/v1/models?limit=100",
             "https://api.anthropic.com/v1/models?limit=100",
-            "https://opencode.ai/inference/go/v1/models"
+            "https://opencode.ai/inference/go/v1/models",
+            malakt_ai::usage::GO_USAGE_URL,
         ]
     );
 
