@@ -952,6 +952,7 @@ impl Terminal {
             style: 0,
         };
         let mut cells = vec![blank; cols * rows];
+        let mut inverse = vec![false; cols * rows];
         let mut combining = Vec::new();
         let offset = content.display_offset;
         for indexed in content.display_iter {
@@ -997,6 +998,7 @@ impl Terminal {
                 bits |= style::SELECTED;
             }
             let ix = at.line * cols + at.column.0;
+            inverse[ix] = flags.contains(Flags::INVERSE);
             cells[ix] = Cell {
                 c: if cell.c == '\t' { ' ' } else { cell.c },
                 fg,
@@ -1009,23 +1011,26 @@ impl Terminal {
         }
         let input_at = term::point_to_viewport(offset, content.cursor.point)
             .filter(|at| at.line < rows && at.column.0 < cols);
-        let cursor = input_at
-            .filter(|_| content.cursor.shape != CursorShape::Hidden)
-            .map(|at| {
-                let caret = match content.cursor.shape {
-                    CursorShape::Underline => Caret::Underline,
-                    CursorShape::Beam => Caret::Beam,
-                    _ => Caret::Block,
-                };
-                (at.column.0, at.line, caret)
-            });
+        let hidden = content.cursor.shape == CursorShape::Hidden;
+        let cursor = input_at.filter(|_| !hidden).map(|at| {
+            let caret = match content.cursor.shape {
+                CursorShape::Underline => Caret::Underline,
+                CursorShape::Beam => Caret::Beam,
+                _ => Caret::Block,
+            };
+            (at.column.0, at.line, caret)
+        });
+        let input_at = hidden
+            .then(|| drawn_cursor(&cells, &inverse, cols))
+            .flatten()
+            .or(input_at.map(|at| (at.column.0, at.line)));
         Snapshot {
             cols,
             rows,
             cells,
             combining,
             cursor,
-            input_at: input_at.map(|at| (at.column.0, at.line)),
+            input_at,
             offset,
             history: term.grid().history_size(),
         }
@@ -1075,6 +1080,31 @@ impl Drop for Terminal {
     fn drop(&mut self) {
         self.kill();
     }
+}
+
+fn drawn_cursor(cells: &[Cell], inverse: &[bool], cols: usize) -> Option<(usize, usize)> {
+    let mut found = None;
+    for (row, line) in inverse.chunks(cols).enumerate() {
+        let mut col = 0;
+        while col < cols {
+            if !line[col] {
+                col += 1;
+                continue;
+            }
+            let start = col;
+            let mut chars = 0;
+            while col < cols && line[col] {
+                if cells[row * cols + col].style & style::SPACER == 0 {
+                    chars += 1;
+                }
+                col += 1;
+            }
+            if chars == 1 && found.replace((start, row)).is_some() {
+                return None;
+            }
+        }
+    }
+    found
 }
 
 const BOX: [u8; 128] = [

@@ -413,3 +413,25 @@ fn the_tail_reads_the_last_lines_with_the_ones_scrolled_away() {
         "q7xk1\nq7xk2\nq7xk3\nq7xk4\nq7xk5\nq7xk6\n吾輩は猫"
     );
 }
+
+#[test]
+fn the_input_place_is_the_cursor_a_full_screen_program_draws_while_the_real_one_is_hidden() {
+    let drawn = b"\x1b[?1049h\x1b[3;3H\x1b[7mq\x1b[0m\x1b[?25l\x1b[5;20H";
+    let (terminal, _) = replica_of(30, 6, drawn);
+    let shown = terminal.snapshot();
+    assert_eq!(shown.cursor, None);
+    assert_eq!(shown.input_at, Some((2, 2)));
+
+    let wide = "\x1b[2;5H\x1b[7m吾\x1b[0m輩\x1b[?25l\x1b[6;30H";
+    let (terminal, _) = replica_of(30, 6, wide.as_bytes());
+    assert_eq!(terminal.snapshot().input_at, Some((4, 1)));
+
+    let (terminal, _) = replica_of(30, 6, b"\x1b[3;3H\x1b[7mq\x1b[0m\x1b[5;20H");
+    let shown = terminal.snapshot();
+    assert_eq!(shown.cursor.map(|(col, row, _)| (col, row)), Some((19, 4)));
+    assert_eq!(shown.input_at, Some((19, 4)));
+
+    let bar = b"\x1b[1;1H\x1b[7mq7xk2mvp\x1b[0m\x1b[?25l\x1b[5;20H";
+    let (terminal, _) = replica_of(30, 6, bar);
+    assert_eq!(terminal.snapshot().input_at, Some((19, 4)));
+}
