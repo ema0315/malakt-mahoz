@@ -177,7 +177,7 @@
               ],
               "additionalProperties": false
             },
-            "description": "担当者と RACI の役。渡すと担当者がこの並びになる。assignee_ids と一緒には渡さない。person は担当者の ID か名前。登録されていない名前は、その場で担当者に登録する。ほかのサービスと同期しているタスクでは、役は変えずに担当だけを決める"
+            "description": "担当者と RACI の役。渡すと担当者がこの並びになる。assignee_ids も渡すと、assignee_ids の人を後ろに足す。person は担当者の ID か名前。登録されていない名前は、その場で担当者に登録する。ほかのサービスと同期しているタスクでは、役は変えずに担当だけを決める"
           },
           "categories": {
             "type": "array",
@@ -354,7 +354,7 @@
               ],
               "additionalProperties": false
             },
-            "description": "担当者と RACI の役。渡すと担当者がこの並びになる。assignee_ids と一緒には渡さない。person は担当者の ID か名前。登録されていない名前は、その場で担当者に登録する。ほかのサービスと同期しているタスクでは、役は変えずに担当だけを決める"
+            "description": "担当者と RACI の役。渡すと担当者がこの並びになる。assignee_ids も渡すと、assignee_ids の人を後ろに足す。person は担当者の ID か名前。登録されていない名前は、その場で担当者に登録する。ほかのサービスと同期しているタスクでは、役は変えずに担当だけを決める"
           },
           "categories": {
             "type": "array",
@@ -2214,7 +2214,7 @@
               ],
               "additionalProperties": false
             },
-            "description": "作るタスクの担当者と RACI の役。渡すと担当者がこの並びになる。assignee_ids と一緒には渡さない。person は担当者の ID か名前。登録されていない名前は、その場で担当者に登録する。ほかのサービスと同期しているタスクでは、役は変えずに担当だけを決める"
+            "description": "作るタスクの担当者と RACI の役。渡すと担当者がこの並びになる。assignee_ids も渡すと、assignee_ids の人を後ろに足す。person は担当者の ID か名前。登録されていない名前は、その場で担当者に登録する。ほかのサービスと同期しているタスクでは、役は変えずに担当だけを決める"
           },
           "categories": {
             "type": [
@@ -2521,7 +2521,7 @@
               ],
               "additionalProperties": false
             },
-            "description": "作るタスクの担当者と RACI の役。渡すと担当者がこの並びになる。assignee_ids と一緒には渡さない。person は担当者の ID か名前。登録されていない名前は、その場で担当者に登録する。ほかのサービスと同期しているタスクでは、役は変えずに担当だけを決める"
+            "description": "作るタスクの担当者と RACI の役。渡すと担当者がこの並びになる。assignee_ids も渡すと、assignee_ids の人を後ろに足す。person は担当者の ID か名前。登録されていない名前は、その場で担当者に登録する。ほかのサービスと同期しているタスクでは、役は変えずに担当だけを決める"
           },
           "categories": {
             "type": [
