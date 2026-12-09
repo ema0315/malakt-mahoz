@@ -15,8 +15,13 @@ set -- $last
 [ "$#" -eq 4 ] || exit 0
 [ "$2" = completed ] || exit 0
 [ "$3" = success ] && exit 0
+if ! failed=$($gh api "repos/$repo/actions/runs/$1/jobs?per_page=50" --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | select(.conclusion != "cancelled" or .runner_name != "") | "  \(.name)"'); then
+  echo "pre-push: main の CI のジョブを読めなかったので、確かめずに push します" >&2
+  exit 0
+fi
+[ -n "$failed" ] || exit 0
 echo "pre-push: main の CI が落ちています。先に main を直してください。" >&2
-$gh api "repos/$repo/actions/runs/$1/jobs?per_page=50" --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "  \(.name)"' >&2 || true
+printf '%s\n' "$failed" >&2
 echo "  $4" >&2
 echo "main の CI を直すブランチだけ、MALAKT_MAIN_CI=ok を付けて push してください。" >&2
 exit 1
