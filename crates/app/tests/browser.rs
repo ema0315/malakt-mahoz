@@ -3619,7 +3619,7 @@ fn a_downloaded_file_drags_out_to_other_apps_here(cx: &mut TestAppContext, spot:
         let mut moved = drag_download_row(&mut on, window);
         moved(point(px(1.), px(2.)));
         assert!(!dragged_out(&path).contains(&source), "{spot:?}");
-        moved(point(px(12.), px(-6.)));
+        moved(point(px(-400.), px(-6.)));
         drop(moved);
         on.run_until_parked();
         assert!(dragged_out(&path).contains(&source), "{spot:?} {later}");

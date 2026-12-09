@@ -113,6 +113,29 @@ impl DownloadsBubble {
         self.press.dragged.set(started);
     }
 
+    fn follow_press(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.weak_entity();
+        let press = self.press.clone();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let up = press.clone();
+                window.on_mouse_event(move |_: &MouseUpEvent, _, _, _| up.down.set(None));
+                let this = this.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble || press.down.get().is_none() {
+                        return;
+                    }
+                    if let Some(this) = this.upgrade() {
+                        this.update(cx, |this, cx| this.moved(event, window, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
     pub(crate) fn hide(&mut self, cx: &mut Context<Self>) -> bool {
         if !std::mem::take(&mut self.open) {
             return false;
@@ -478,7 +501,7 @@ impl Render for DownloadsBubble {
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.hide(cx);
             }))
-            .on_mouse_move(cx.listener(Self::moved))
+            .child(self.follow_press(cx))
             .child(
                 row()
                     .child(div().flex_1().text_base().child("ダウンロード"))
