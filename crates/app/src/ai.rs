@@ -11269,13 +11269,19 @@ impl Session {
                         span.1 = Some(malakt_core::now_ms());
                     }
                     let (output, is_error) = match output {
-                        Ok(output) => (output, false),
-                        Err(error) => (error, true),
+                        Ok(output) => (clip_tail(&output, MAX_TOOL_OUTPUT_CHARS), false),
+                        Err(error) => {
+                            let mut error = clip_tail(&error, MAX_TOOL_OUTPUT_CHARS);
+                            if malakt_ai::wire::failed_the_same_before(&s.turns, call, &error) {
+                                error.push_str(&malakt_ai::wire::repeated_failure_note(&call.name));
+                            }
+                            (error, true)
+                        }
                     };
                     s.turns.push(Turn::Tool {
                         id: call.id.clone(),
                         name: call.name.clone(),
-                        output: clip_tail(&output, MAX_TOOL_OUTPUT_CHARS),
+                        output,
                         is_error,
                     });
                     cx.notify();

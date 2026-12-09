@@ -8241,3 +8241,44 @@ every_place!(
     every_place_picks_the_ai_of_its_own_bot_in_the_settings,
     picks_the_ai_of_its_own_bot_in_the_settings_here
 );
+
+fn tells_the_bot_its_tool_failed_the_same_way_again_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.reply(tool_reply("t1", "create_task", json!({})));
+    world.reply(tool_reply("t2", "create_task", json!({})));
+    world.say_back("吾輩は猫である。");
+    say_here(cx, &here, "名前はまだ無い");
+    until_here(cx, &here, "どこで生れたか", |s| {
+        !s.busy && !s.items.is_empty()
+    });
+    let results: Vec<(String, bool)> = {
+        let sent = world.sent.lock().unwrap();
+        sent.last().unwrap()["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|m| m["content"].as_array().cloned().unwrap_or_default())
+            .filter(|c| c["type"] == "tool_result")
+            .map(|c| {
+                (
+                    c["content"].as_str().unwrap_or_default().to_owned(),
+                    c["is_error"].as_bool().unwrap_or(false),
+                )
+            })
+            .collect()
+    };
+    let note = "同じ引数の create_task が、前にも同じエラーで失敗しています";
+    assert_eq!(results.len(), 2, "{spot:?}: {results:?}");
+    assert!(results[0].1 && results[1].1, "{spot:?}: {results:?}");
+    assert!(!results[0].0.contains(note), "{spot:?}: {}", results[0].0);
+    assert!(results[1].0.contains(note), "{spot:?}: {}", results[1].0);
+    assert!(
+        results[1].0.starts_with(&results[0].0),
+        "{spot:?}: {results:?}"
+    );
+}
+every_place!(
+    every_place_tells_the_bot_its_tool_failed_the_same_way_again,
+    tells_the_bot_its_tool_failed_the_same_way_again_here
+);
