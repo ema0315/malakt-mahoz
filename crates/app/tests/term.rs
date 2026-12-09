@@ -1261,6 +1261,168 @@ every_shell_place!(
     a_closed_tab_comes_back_here
 );
 
+fn tabs_gather_in_a_group_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let (window, mut on) = shell_place(cx, spot);
+    let cx = &mut on;
+    click(cx, window, "term-new");
+    click(cx, window, "term-new");
+    click(cx, window, "term-new");
+    wait_text(cx, "$");
+    pick_from_menu(cx, window, ("term-tab", 1usize), "新しいグループに追加");
+    wait(cx, "吾輩は猫である", |t| {
+        t.groups.len() == 1 && t.groups[0].tabs == [1] && t.groups[0].name == "グループ 1"
+    });
+    let group = terms(cx, |t| t.groups[0].id);
+    ui(cx, window, |window, _| {
+        assert!(window.find("term-group-name").visible());
+    });
+    input_and_press(cx, window, "q7xk2mvp", "enter");
+    wait(cx, "名前はまだ無い", |t| {
+        t.groups[0].name == "q7xk2mvp"
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.try_find("term-group-name").is_none());
+    });
+
+    cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(2), cx)));
+    wait(cx, "書生という人間中", |t| t.active == Some(2));
+    cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(3), cx)));
+    wait(cx, "一番獰悪な種族", |t| t.active == Some(3));
+    ui(cx, window, |_, _| {});
+    let mut center = Point::default();
+    ui(cx, window, |window, _| {
+        center = window.find(("term-tab", 3usize)).bounds().center();
+    });
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
+    v.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
+    v.run_until_parked();
+    ui(cx, window, |window, cx| {
+        let at = window.find_by_label("グループに追加").bounds().center();
+        window.pointer_move(at, None, cx);
+    });
+    cx.run_until_parked();
+    click(cx, window, ("term-group-pick", group as usize));
+    wait(cx, "どこで生れたか", |t| {
+        t.groups[0].tabs == [1, 3] && t.order() == [1, 3, 2]
+    });
+    ui(cx, window, |window, _| {
+        let frame = window.find(("term-group-tabs", group as usize)).bounds();
+        let chip = window.find(("term-group", group as usize)).bounds();
+        let one = window.find(("term-tab", 1usize)).bounds();
+        let three = window.find(("term-tab", 3usize)).bounds();
+        let two = window.find(("term-tab", 2usize)).bounds();
+        assert!(frame.contains(&chip.center()) && frame.contains(&one.center()));
+        assert!(frame.contains(&three.center()) && !frame.contains(&two.center()));
+        assert!(chip.left() < one.left() && one.left() < three.left());
+        assert!(three.right() < two.left());
+    });
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(cx, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("{spot:?} {choice:?}"));
+    }
+
+    cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.activate(Some(1), cx)));
+    wait(cx, "薄暗いじめじめ", |t| t.active == Some(1));
+    ui(cx, window, |_, _| {});
+    click(cx, window, ("term-group", group as usize));
+    wait(cx, "とんと見当がつかぬ", |t| {
+        t.groups[0].collapsed && t.active == Some(2) && t.order() == [1, 3, 2]
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("term-tab", 1usize)).is_none());
+        assert!(window.try_find(("term-tab", 3usize)).is_none());
+        assert!(window.find(("term-group-count", group as usize)).visible());
+    });
+    click(cx, window, ("term-group", group as usize));
+    wait(cx, "何でも薄暗い", |t| !t.groups[0].collapsed);
+    ui(cx, window, |window, _| {
+        assert!(window.find(("term-tab", 1usize)).visible());
+    });
+
+    pick_from_menu(
+        cx,
+        window,
+        ("term-group", group as usize),
+        "グループを閉じる",
+    );
+    wait(cx, "じめじめした所で", |t| {
+        t.groups.is_empty() && t.order() == [2] && t.background() == [1, 3]
+    });
+    ui(cx, window, |window, _| {
+        assert!(window.try_find(("term-group", group as usize)).is_none());
+    });
+}
+every_shell_place!(
+    every_shell_place_gathers_tabs_in_a_group_and_closes_the_group,
+    tabs_gather_in_a_group_here
+);
+
+fn a_group_is_named_colored_and_let_go_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let (window, mut on) = shell_place(cx, spot);
+    let cx = &mut on;
+    click(cx, window, "term-new");
+    click(cx, window, "term-new");
+    wait_text(cx, "$");
+    pick_from_menu(cx, window, ("term-tab", 1usize), "新しいグループに追加");
+    wait(cx, "ニャーニャー泣いていた", |t| {
+        t.groups.len() == 1
+    });
+    let group = terms(cx, |t| t.groups[0].id);
+    press_keys(cx, window, &["escape"]);
+    wait(cx, "吾輩はここで始めて", |t| {
+        t.groups[0].name == "グループ 1"
+    });
+    let first = terms(cx, |t| t.groups[0].color.clone());
+    assert_eq!(first, term::groups::COLORS[0]);
+    pick_from_menu(cx, window, ("term-group", group as usize), "名前を変更");
+    input_and_press(cx, window, "m3vd8wpa", "enter");
+    wait(cx, "人間というものを見た", |t| {
+        t.groups[0].name == "m3vd8wpa"
+    });
+    let mut center = Point::default();
+    ui(cx, window, |window, _| {
+        center = window
+            .find(("term-group", group as usize))
+            .bounds()
+            .center()
+    });
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.simulate_mouse_down(center, MouseButton::Right, Modifiers::default());
+    v.simulate_mouse_up(center, MouseButton::Right, Modifiers::default());
+    v.run_until_parked();
+    ui(cx, window, |window, cx| {
+        let at = window.find_by_label("色").bounds().center();
+        window.pointer_move(at, None, cx);
+    });
+    cx.run_until_parked();
+    press_keys(cx, window, &["right", "down", "down", "enter"]);
+    wait(cx, "しかもあとで聞くと", |t| {
+        t.groups[0].color == term::groups::COLORS[2]
+    });
+    pick_from_menu(cx, window, ("term-tab", 1usize), "グループから外す");
+    wait(cx, "それは書生という", |t| {
+        t.groups.is_empty() && t.order() == [1, 2]
+    });
+    pick_from_menu(cx, window, ("term-tab", 2usize), "新しいグループに追加");
+    wait(cx, "人間中で一番獰悪", |t| t.groups.len() == 1);
+    press_keys(cx, window, &["escape"]);
+    let group = terms(cx, |t| t.groups[0].id);
+    pick_from_menu(cx, window, ("term-group", group as usize), "グループを解除");
+    wait(cx, "種族であったそうだ", |t| {
+        t.groups.is_empty() && t.order() == [1, 2] && t.background().is_empty()
+    });
+}
+every_shell_place!(
+    every_shell_place_names_colors_and_lets_go_of_a_group,
+    a_group_is_named_colored_and_let_go_here
+);
+
 #[gpui_kit::test]
 fn the_background_list_groups_the_tabs_by_the_bot_that_opened_them(cx: &mut TestAppContext) {
     let (window, _view) = start(cx);

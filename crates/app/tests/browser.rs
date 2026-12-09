@@ -6323,3 +6323,106 @@ fn an_extension_page_typed_in_the_url_bar_opens_as_it_is() {
     assert_eq!(browser::normalize(&url), url);
     assert!(browser::opens_inside(&url));
 }
+
+#[gpui_kit::test]
+fn the_ai_gathers_the_tabs_of_a_topic_and_closes_the_group(cx: &mut TestAppContext) {
+    let (world, window, _view, pane) = start_chat(cx);
+    for (url, group) in [
+        ("https://q7xk2mvp.example/a", "m3vd8wpa"),
+        ("https://q7xk2mvp.example/b", "m3vd8wpa"),
+        ("https://x9rt4kzd.example/c", "p2hw7ncv"),
+    ] {
+        world.call(
+            "browser",
+            json!({"action": "open", "url": url, "group": group}),
+            "吾輩は猫である",
+        );
+        say(cx, window, &pane, "名前はまだ無い");
+        let (result, failed) = world.last_result();
+        assert!(!failed, "{result}");
+    }
+    let groups = terms(cx, |t| {
+        t.groups
+            .iter()
+            .map(|g| (g.name.clone(), g.tabs.len()))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        groups,
+        [("m3vd8wpa".to_owned(), 2), ("p2hw7ncv".to_owned(), 1)]
+    );
+    let kept = terms(cx, |t| t.groups[1].id);
+    assert!(found(cx, window, ("term-group", kept as usize)));
+    world.call("tab_groups", json!({"action": "list"}), "どこで生れたか");
+    say(cx, window, &pane, "とんと見当がつかぬ");
+    let (result, failed) = world.last_result();
+    assert!(!failed, "{result}");
+    let listed: Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(listed["groups"][0]["name"], "m3vd8wpa");
+    assert_eq!(listed["groups"][0]["tabs"].as_array().unwrap().len(), 2);
+    assert_eq!(listed["groups"][0]["tabs"][0]["kind"], "browser");
+    world.call(
+        "tab_groups",
+        json!({"action": "close", "name": "m3vd8wpa"}),
+        "何でも薄暗い",
+    );
+    say(cx, window, &pane, "じめじめした所で");
+    let (result, failed) = world.last_result();
+    assert!(!failed, "{result}");
+    assert_eq!(terms(cx, |t| t.pages.len()), 1);
+    assert_eq!(terms(cx, |t| t.groups.len()), 1);
+    assert_eq!(terms(cx, |t| t.groups[0].name.clone()), "p2hw7ncv");
+    assert!(terms(cx, |t| t.pages[0].url.contains("x9rt4kzd")));
+}
+
+#[gpui_kit::test]
+fn the_tab_groups_come_back_after_a_restart(cx: &mut TestAppContext) {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .set_setting(
+            "browser.tabs",
+            Some(
+                r#"["https://q7xk2mvp.example/a","https://q7xk2mvp.example/b","https://q7xk2mvp.example/c"]"#,
+            ),
+        )
+        .unwrap();
+    let saved =
+        r#"{"groups":[{"name":"m3vd8wpa","color":"teal","collapsed":true}],"of":[0,null,0]}"#;
+    store
+        .set_setting("browser.tab_groups", Some(saved))
+        .unwrap();
+    let _world = start(cx, store);
+    let (window, _view) = open(cx);
+    ui(cx, window, |_, _| {});
+    let ids = terms(cx, |t| t.pages.iter().map(|p| p.id).collect::<Vec<_>>());
+    let groups = terms(cx, |t| t.groups.clone());
+    assert_eq!(groups.len(), 1);
+    let group = &groups[0];
+    assert_eq!(group.name, "m3vd8wpa");
+    assert_eq!(group.color, "teal");
+    assert!(group.collapsed);
+    assert_eq!(group.tabs, [ids[0], ids[2]]);
+    assert_eq!(terms(cx, |t| t.order()), [ids[0], ids[2], ids[1]]);
+    assert_eq!(setting(cx, "browser.tab_groups").as_deref(), Some(saved));
+    let id = group.id;
+    cx.update(|cx| {
+        term::shared(cx).update(cx, |t, cx| {
+            t.set_group_collapsed(id, false, cx);
+            t.rename_group(id, "x9rt4kzd".into(), cx);
+        })
+    });
+    assert_eq!(
+        setting(cx, "browser.tab_groups").as_deref(),
+        Some(
+            r#"{"groups":[{"name":"x9rt4kzd","color":"teal","collapsed":false}],"of":[0,null,0]}"#
+        )
+    );
+    cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.end(ids[0], cx)));
+    assert_eq!(
+        setting(cx, "browser.tab_groups").as_deref(),
+        Some(r#"{"groups":[{"name":"x9rt4kzd","color":"teal","collapsed":false}],"of":[null,0]}"#)
+    );
+    cx.update(|cx| term::shared(cx).update(cx, |t, cx| t.end(ids[2], cx)));
+    assert_eq!(setting(cx, "browser.tab_groups"), None);
+    assert!(terms(cx, |t| t.groups.is_empty()));
+}

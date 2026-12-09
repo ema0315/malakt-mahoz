@@ -15,6 +15,7 @@ use crate::db::{self, Db};
 use crate::feel::Lit;
 
 pub mod bot;
+pub mod groups;
 pub mod mirror;
 
 const PROFILE_SETTING: &str = "term.profile";
@@ -166,6 +167,7 @@ pub struct Terms {
     pub active: Option<u64>,
     pub ai_shown: bool,
     pub hidden: Vec<u64>,
+    pub groups: Vec<groups::TabGroup>,
     profiles: Option<Vec<Profile>>,
     pub profile: Option<String>,
     pub ai_profile: Option<String>,
@@ -191,6 +193,7 @@ pub struct Terms {
     pub(crate) building: bool,
     pub(crate) saved_pages: Option<String>,
     pub(crate) saved_page_tasks: Option<String>,
+    pub(crate) saved_page_groups: Option<String>,
     pub task_side: bool,
     pub task_side_width: f32,
     pub(crate) new_windows: crate::browser::NewWindows,
@@ -275,6 +278,7 @@ impl Terms {
             active: None,
             ai_shown: false,
             hidden: Vec::new(),
+            groups: Vec::new(),
             profiles: None,
             profile,
             ai_profile,
@@ -300,6 +304,7 @@ impl Terms {
             building: false,
             saved_pages: None,
             saved_page_tasks: None,
+            saved_page_groups: None,
             task_side: false,
             task_side_width: crate::browser::TASK_SIDE_WIDTH,
             new_windows: Default::default(),
@@ -476,6 +481,7 @@ impl Terms {
         if id.is_none_or(shown_here) {
             if let Some(id) = id {
                 self.hidden.retain(|hidden| *hidden != id);
+                self.open_group(id);
             }
             self.active = id;
             self.focus_wanted = id.is_some_and(|id| self.tab(id).is_some());
@@ -503,7 +509,7 @@ impl Terms {
             .filter(|id| !self.hidden.contains(id))
             .collect();
         ids.sort_unstable();
-        ids
+        self.grouped(ids)
     }
 
     pub fn background(&self) -> Vec<u64> {
@@ -522,7 +528,12 @@ impl Terms {
         self.ai_visible()
             .then_some(None)
             .into_iter()
-            .chain(self.order().into_iter().map(Some))
+            .chain(
+                self.order()
+                    .into_iter()
+                    .filter(|id| self.active == Some(*id) || !self.in_collapsed_group(*id))
+                    .map(Some),
+            )
             .collect()
     }
 
@@ -923,6 +934,7 @@ impl Terms {
         self.tabs.clear();
         self.pages.clear();
         self.hidden.clear();
+        self.groups.clear();
         self.active = None;
         cx.notify();
     }
@@ -964,6 +976,7 @@ impl Terms {
             return;
         }
         let order = self.order();
+        self.forget_in_groups(id);
         let was_hidden = self.hidden.contains(&id);
         self.hidden.retain(|hidden| *hidden != id);
         if let Some(found) = self.tabs.iter().position(|tab| tab.id == id) {

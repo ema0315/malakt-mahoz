@@ -688,6 +688,11 @@ pub async fn run(
                 }
                 terms.open_for_bot(bot, text_arg(args, "name"), shell, dir, cx)
             })?;
+            if let Some(group) = text_arg(args, "group") {
+                terms.update(cx, |terms, cx| {
+                    terms.group_tabs(vec![id], Some(group.to_owned()), cx)
+                });
+            }
             let terminal = find(id, cx)?;
             if let Some(command) = text_arg(args, "command") {
                 for _ in 0..ticks(PROMPT_WAIT) {

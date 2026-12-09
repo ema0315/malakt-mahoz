@@ -210,7 +210,7 @@ op set_on_top(on: boolean, window?: OnTopWindow): void;
 @view
 op open_terminal(task_id?: string, shell?: string): void;
 
-@doc("シェルの場所のタブに開くアプリ内ブラウザを操作する。open は url を新しいタブで開いて見せ、同じ場所のタブがあればそれを見せる。list は開いているタブの一覧。show は tab を見せる。navigate は tab で url を開く。back、forward、reload。close は tab を閉じる。open_external は url か tab のページを OS のブラウザで開く。zoom_in / zoom_out はページの拡大率を 1 段変える。zoom_reset は 100% に戻す。tab を省くと、見ているタブ。url に malakt-mahoz://artifact/ID のアーティファクトのリンクを渡すと、そのアーティファクトのページを開く。ページの文字は read_browser で読む。")
+@doc("シェルの場所のタブに開くアプリ内ブラウザを操作する。open は url を新しいタブで開いて見せ、同じ場所のタブがあればそれを見せる。list は開いているタブの一覧。show は tab を見せる。navigate は tab で url を開く。back、forward、reload。close は tab を閉じる。open_external は url か tab のページを OS のブラウザで開く。zoom_in / zoom_out はページの拡大率を 1 段変える。zoom_reset は 100% に戻す。tab を省くと、見ているタブ。url に malakt-mahoz://artifact/ID のアーティファクトのリンクを渡すと、そのアーティファクトのページを開く。ページの文字は read_browser で読む。open に group を渡すと、開いたタブをその名前のタブグループに入れ、なければ作る。話題や作業ごとにタブを開くときは、話題の名前を group に渡してまとめる。タブグループの一覧、閉じる、解除は tab_groups でする。")
 @view
 op browser(
   action:
@@ -228,6 +228,17 @@ op browser(
     | "zoom_reset",
   url?: string,
   tab?: int32,
+  group?: string,
+): void;
+
+@doc("タブの帯のタブグループを操作する。ターミナルとブラウザのタブを、名前と色の付いたグループにまとめる。tabs と tab はブラウザの tab、ターミナルの id と同じ番号。list はタブグループの一覧。group は tabs をまとめる。group を渡すとそのグループに入れ、name を渡すとその名前のグループに入れ、なければ作る。どちらも省くと新しいグループを作る。ungroup は tabs をグループから外し、tabs を省くと group か name のグループを解除してタブを残す。close は group か name のグループのタブを全部閉じる。ターミナルのタブはバックグラウンドに移り、ブラウザのタブは閉じる。rename は group の名前を name にする。color は色を変える。collapse はグループを畳んでタブを隠し、expand は開く。ユーザーが「タブグループを閉じて」と頼んだら、list で名前を確かめて close する。")
+@view
+op tab_groups(
+  action: "list" | "group" | "ungroup" | "close" | "rename" | "color" | "collapse" | "expand",
+  group?: int32,
+  name?: string,
+  tabs?: int32[],
+  color?: "red" | "orange" | "yellow" | "green" | "teal" | "blue" | "purple" | "pink",
 ): void;
 
 @doc("アプリ内ブラウザのページの url、title、ユーザーが選んでいる文字の selection、本文の text を読む。tab を省くと、ユーザーが見ているタブ。ログインが要るページも、ユーザーのログインのまま読める。")
@@ -251,6 +262,9 @@ op terminal(
   keys?: string[],
   session?: string,
   resume?: string,
+
+  @doc("open で開いたターミナルを入れるタブグループの名前。なければ作る")
+  group?: string,
 
   @doc("待つ秒数の上限。open と send は標準 15、read は標準 0")
   wait?: float64,

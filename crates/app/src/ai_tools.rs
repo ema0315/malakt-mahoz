@@ -186,6 +186,7 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
             _ => "ブラウザを操作".into(),
         },
         "read_browser" => "ブラウザのページを読む".into(),
+        crate::term::groups::TOOL => crate::term::groups::summary(args),
         crate::term::bot::TOOL => crate::term::bot::summary(args),
         "lock" => "ロックを操作".into(),
         "set_app_options" => "アプリの設定を変更".into(),
@@ -583,6 +584,7 @@ impl MainView {
                 }
                 value
             }
+            crate::term::groups::TOOL => crate::term::groups::run_tool(args, cx)?,
             "lock" => match required(args, "action")? {
                 "lock_now" => {
                     crate::db::lock_now(cx);

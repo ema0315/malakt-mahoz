@@ -656,6 +656,7 @@ pub struct AiPane {
     tab_scroll: ScrollHandle,
     tab_area: std::rc::Rc<std::cell::Cell<Pixels>>,
     tab_shown: std::cell::Cell<Option<Option<u64>>>,
+    group_edit: Option<GroupEdit>,
     shell_scroll: UniformListScrollHandle,
     shell_input: Entity<InputState>,
     history_at: Option<usize>,
@@ -1118,6 +1119,7 @@ impl AiPane {
             tab_scroll: ScrollHandle::new(),
             tab_area: Default::default(),
             tab_shown: std::cell::Cell::new(None),
+            group_edit: None,
             shell_scroll: UniformListScrollHandle::new(),
             shell_input,
             chats_search,
@@ -7290,8 +7292,16 @@ impl AiPane {
             .test_support();
         let scroll_to = (self.tab_shown.get() != Some(active)).then_some(active);
         self.tab_shown.set(Some(active));
-        let mut shown = 0;
+        let pane = cx.entity().downgrade();
+        let mut segments: Vec<(Option<u64>, Vec<AnyElement>)> = Vec::new();
         for id in terms.order() {
+            let group_here = terms.group_of(id).map(|group| (group.id, group.collapsed));
+            if let Some((group, true)) = group_here {
+                if !segments.iter().any(|(have, _)| *have == Some(group)) {
+                    segments.push((Some(group), Vec::new()));
+                }
+                continue;
+            }
             let by_bot = terms.tab(id).filter(|item| item.bot.is_some()).map(|item| {
                 let look = item
                     .bot_id
@@ -7312,9 +7322,14 @@ impl AiPane {
                 },
             };
             if scroll_to == Some(Some(id)) {
-                self.tab_scroll.scroll_to_item(shown);
+                let joins = group_here.is_some_and(|(group, _)| {
+                    segments
+                        .last()
+                        .is_some_and(|(have, _)| *have == Some(group))
+                });
+                self.tab_scroll
+                    .scroll_to_item(segments.len() - usize::from(joins));
             }
-            shown += 1;
             let on = active == Some(id);
             let mut item = tab(element_id.into(), icon, label, on, by_bot);
             if loading && !(compact && !on) {
@@ -7357,10 +7372,12 @@ impl AiPane {
                     )
                 })
                 .test_support();
-            tabs = tabs.child(if is_term {
+            let group_menu = tab_group_items(id, &terms.groups, pane.clone());
+            let element = if is_term {
                 let shared = shared.clone();
                 built
-                    .right_menu(move |menu, _, _| {
+                    .right_menu(move |menu, window, cx| {
+                        let menu = group_menu(menu, window, cx);
                         let (restart, close, end) =
                             (shared.clone(), shared.clone(), shared.clone());
                         menu.item(
@@ -7390,7 +7407,8 @@ impl AiPane {
             } else {
                 let shared = shared.clone();
                 built
-                    .right_menu(move |menu, _, cx| {
+                    .right_menu(move |menu, window, cx| {
+                        let menu = group_menu(menu, window, cx);
                         let url = shared
                             .read(cx)
                             .page(id)
@@ -7422,6 +7440,49 @@ impl AiPane {
                             ),
                         )
                     })
+                    .into_any_element()
+            };
+            match terms.group_of(id) {
+                Some(group) => match segments.last_mut() {
+                    Some((Some(have), items)) if *have == group.id => items.push(element),
+                    _ => segments.push((Some(group.id), vec![element])),
+                },
+                None => segments.push((None, vec![element])),
+            }
+        }
+        for (group, items) in segments {
+            let Some(group) = group.and_then(|id| terms.group(id)) else {
+                tabs = tabs.children(items);
+                continue;
+            };
+            let editing = self
+                .group_edit
+                .as_ref()
+                .filter(|edit| edit.filled && group.tabs.contains(&edit.tab))
+                .map(|edit| edit.input.clone());
+            let chip = group_chip(
+                group,
+                terms.group_shown(group.id).len(),
+                editing,
+                pane.clone(),
+                cx,
+            );
+            tabs = tabs.child(if group.collapsed {
+                chip.into_any_element()
+            } else {
+                let color = group_color(group, cx);
+                row()
+                    .id(("term-group-tabs", group.id as usize))
+                    .flex_none()
+                    .gap_1()
+                    .p(px(2.))
+                    .rounded(feel::md())
+                    .bg(color.opacity(if cx.theme().is_dark() { 0.22 } else { 0.12 }))
+                    .border_1()
+                    .border_color(color.opacity(0.55))
+                    .child(chip)
+                    .children(items)
+                    .test_support()
                     .into_any_element()
             });
         }
@@ -7636,6 +7697,295 @@ impl AiPane {
 
 type BackgroundGroup = (Option<SharedString>, Vec<(u64, SharedString)>);
 
+struct GroupEdit {
+    tab: u64,
+    input: Entity<InputState>,
+    filled: bool,
+    _events: Subscription,
+}
+
+fn group_color(group: &term::groups::TabGroup, cx: &App) -> Hsla {
+    crate::render::workspace_color(Some(&group.color)).unwrap_or(cx.theme().muted_foreground)
+}
+
+fn color_dot(color: &str) -> Div {
+    div()
+        .flex_none()
+        .size_3()
+        .rounded_full()
+        .bg(crate::render::workspace_color(Some(color)).unwrap_or(gpui_kit::black()))
+}
+
+fn tab_group_items(
+    tab: u64,
+    groups: &[term::groups::TabGroup],
+    pane: WeakEntity<AiPane>,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    let mine = groups
+        .iter()
+        .find(|group| group.tabs.contains(&tab))
+        .map(|group| group.id);
+    let others: Vec<(u64, SharedString, String)> = groups
+        .iter()
+        .filter(|group| Some(group.id) != mine)
+        .map(|group| (group.id, group.name.clone().into(), group.color.clone()))
+        .collect();
+    move |mut menu, window, cx| {
+        let pane = pane.clone();
+        menu = menu.item(
+            PopupMenuItem::new("新しいグループに追加")
+                .icon(app_icon("folder-plus"))
+                .on_click(move |_, window, cx| {
+                    term::shared(cx).update(cx, |terms, cx| {
+                        terms.group_tabs(vec![tab], None, cx);
+                    });
+                    if let Some(pane) = pane.upgrade() {
+                        pane.update(cx, |pane, cx| pane.start_group_edit(tab, window, cx));
+                    }
+                }),
+        );
+        if !others.is_empty() {
+            let others = others.clone();
+            menu = menu.submenu_with_icon(
+                Some(app_icon("group")),
+                "グループに追加",
+                window,
+                cx,
+                move |mut menu, _, _| {
+                    for (group, name, color) in &others {
+                        let (group, name, color) = (*group, name.clone(), color.clone());
+                        menu = menu.item(
+                            PopupMenuItem::element(move |_, _| {
+                                row()
+                                    .id(("term-group-pick", group as usize))
+                                    .gap_2()
+                                    .child(color_dot(&color))
+                                    .child(name.clone())
+                                    .test_support()
+                            })
+                            .on_click(move |_, _, cx| {
+                                term::shared(cx).update(cx, |terms, cx| {
+                                    terms.move_to_group(vec![tab], group, cx)
+                                })
+                            }),
+                        );
+                    }
+                    menu
+                },
+            );
+        }
+        if mine.is_some() {
+            menu = menu.item(
+                PopupMenuItem::new("グループから外す")
+                    .icon(app_icon("folder-minus"))
+                    .on_click(move |_, _, cx| {
+                        term::shared(cx).update(cx, |terms, cx| terms.ungroup_tabs(vec![tab], cx))
+                    }),
+            );
+        }
+        menu.separator()
+    }
+}
+
+fn group_chip(
+    group: &term::groups::TabGroup,
+    count: usize,
+    editing: Option<Entity<InputState>>,
+    pane: WeakEntity<AiPane>,
+    cx: &App,
+) -> AnyElement {
+    let id = group.id;
+    let color = group_color(group, cx);
+    let collapsed = group.collapsed;
+    let first = group.tabs.first().copied();
+    let chosen = group.color.clone();
+    let name: SharedString = group.name.clone().into();
+    let white = gpui_kit::white();
+    let label = match editing {
+        Some(input) => div()
+            .id("term-group-name")
+            .w(px(110.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_action({
+                let pane = pane.clone();
+                move |_: &gpui_kit::component::input::Escape, _, cx| {
+                    if let Some(pane) = pane.upgrade() {
+                        pane.update(cx, |pane, cx| pane.cancel_group_edit(cx));
+                    }
+                }
+            })
+            .child(
+                Input::new(&input)
+                    .appearance(false)
+                    .xsmall()
+                    .text_color(white),
+            )
+            .test_support()
+            .into_any_element(),
+        None => div()
+            .max_w(px(160.))
+            .truncate()
+            .child(name)
+            .into_any_element(),
+    };
+    row()
+        .id(("term-group", id as usize))
+        .flex_none()
+        .h_6()
+        .px_2p5()
+        .gap_1p5()
+        .rounded_full()
+        .bg(color)
+        .text_color(white)
+        .text_xs()
+        .cursor_pointer()
+        .active(|s| s.opacity(0.7))
+        .child(label)
+        .when(collapsed, |d| {
+            d.child(
+                div()
+                    .id(("term-group-count", id as usize))
+                    .px_1p5()
+                    .rounded_full()
+                    .bg(white.opacity(0.25))
+                    .child(count.to_string())
+                    .test_support(),
+            )
+        })
+        .on_click(move |_, _, cx| {
+            term::shared(cx).update(cx, |terms, cx| {
+                terms.set_group_collapsed(id, !collapsed, cx)
+            })
+        })
+        .test_support()
+        .right_menu(move |mut menu, window, cx| {
+            let pane = pane.clone();
+            if let Some(first) = first {
+                menu = menu.item(
+                    PopupMenuItem::new("名前を変更")
+                        .icon(app_icon("pencil"))
+                        .on_click(move |_, window, cx| {
+                            if let Some(pane) = pane.upgrade() {
+                                pane.update(cx, |pane, cx| {
+                                    pane.start_group_edit(first, window, cx)
+                                });
+                            }
+                        }),
+                );
+            }
+            let chosen = chosen.clone();
+            menu.submenu_with_icon(
+                Some(app_icon("palette")),
+                "色",
+                window,
+                cx,
+                move |mut menu, _, _| {
+                    for color in term::groups::COLORS {
+                        menu = menu.item(
+                            PopupMenuItem::element(move |_, _| {
+                                row()
+                                    .gap_2()
+                                    .child(color_dot(color))
+                                    .child(term::groups::color_name(color))
+                            })
+                            .checked(chosen == color)
+                            .on_click(move |_, _, cx| {
+                                term::shared(cx).update(cx, |terms, cx| {
+                                    terms.set_group_color(id, color.to_owned(), cx)
+                                })
+                            }),
+                        );
+                    }
+                    menu
+                },
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new(if collapsed { "開く" } else { "畳む" })
+                    .icon(app_icon(if collapsed {
+                        "chevrons-up-down"
+                    } else {
+                        "chevrons-down-up"
+                    }))
+                    .on_click(move |_, _, cx| {
+                        term::shared(cx).update(cx, |terms, cx| {
+                            terms.set_group_collapsed(id, !collapsed, cx)
+                        })
+                    }),
+            )
+            .item(
+                PopupMenuItem::new("グループを解除")
+                    .icon(app_icon("ungroup"))
+                    .on_click(move |_, _, cx| {
+                        term::shared(cx).update(cx, |terms, cx| terms.ungroup(id, cx))
+                    }),
+            )
+            .item(
+                PopupMenuItem::new("グループを閉じる")
+                    .icon(app_icon("x"))
+                    .on_click(move |_, _, cx| {
+                        term::shared(cx).update(cx, |terms, cx| terms.close_group(id, cx))
+                    }),
+            )
+        })
+        .into_any_element()
+}
+
+impl AiPane {
+    pub fn start_group_edit(&mut self, tab: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| InputState::new(window, cx));
+        let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                this.commit_group_edit(cx);
+            }
+        });
+        self.group_edit = Some(GroupEdit {
+            tab,
+            input,
+            filled: false,
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    fn fill_group_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = self.group_edit.as_mut().filter(|edit| !edit.filled) else {
+            return;
+        };
+        let Some(name) = term::shared(cx)
+            .read(cx)
+            .group_of(edit.tab)
+            .map(|group| group.name.clone())
+        else {
+            return;
+        };
+        edit.filled = true;
+        edit.input.update(cx, |state, cx| {
+            state.set_value(name, window, cx);
+            state.select_all(window, cx);
+            state.focus(window, cx);
+        });
+    }
+
+    fn commit_group_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(edit) = self.group_edit.take_if(|edit| edit.filled) else {
+            return;
+        };
+        let name = edit.input.read(cx).value().to_string();
+        let shared = term::shared(cx);
+        let group = shared.read(cx).group_of(edit.tab).map(|group| group.id);
+        if let Some(group) = group {
+            shared.update(cx, |terms, cx| terms.rename_group(group, name, cx));
+        }
+        cx.notify();
+    }
+
+    pub fn cancel_group_edit(&mut self, cx: &mut Context<Self>) {
+        self.group_edit = None;
+        cx.notify();
+    }
+}
+
 impl AiPane {
     fn render_strip_grip(&self) -> AnyElement {
         crate::render::window_grip("term-strip-grip", self.strip_pressed.clone())
@@ -7649,6 +7999,7 @@ impl AiPane {
 
 impl Render for AiPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.fill_group_edit(window, cx);
         let pane = self.render_pane(window, cx);
         div()
             .id("ai-pane-text")

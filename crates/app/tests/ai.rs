@@ -14210,7 +14210,7 @@ fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &m
     world.tool(
         "t1",
         "terminal",
-        json!({"action": "open", "name": "q7xk2mvp"}),
+        json!({"action": "open", "name": "q7xk2mvp", "group": "m3vd8wpa"}),
     );
     world.reply(text_reply("吾輩は猫である。"));
     say(cx, window, &pane, "名前はまだ無い");
@@ -14230,6 +14230,11 @@ fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &m
     let opened: Value = serde_json::from_str(&tool_results(&world)[0].0).unwrap();
     assert_eq!(opened["id"], json!(id));
     assert_eq!(opened["opened_by"], json!("bot"));
+    let grouped = cx.update(|cx| {
+        let terms = malakt_mahoz::term::shared(cx).read(cx);
+        terms.group_of(id).map(|g| (g.name.clone(), g.tabs.clone()))
+    });
+    assert_eq!(grouped, Some(("m3vd8wpa".to_owned(), vec![id])));
 
     let at = read(cx, |s| {
         s.items
@@ -14286,6 +14291,7 @@ fn a_bot_types_and_presses_keys_in_its_terminal_and_the_row_shows_the_tab(cx: &m
     assert_eq!(results[5].0, json!({"closed": id}).to_string());
     assert_eq!(results[6].0, json!({"terminals": []}).to_string());
     assert!(terminal_tabs(cx).is_empty());
+    assert!(cx.update(|cx| malakt_mahoz::term::shared(cx).read(cx).groups.is_empty()));
 }
 
 #[cfg(unix)]
