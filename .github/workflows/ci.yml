@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, claude/project-thread-gurl2j]
   workflow_dispatch:
 
 concurrency:
