@@ -2423,6 +2423,34 @@ every_place!(
     shows_api_cost_on_hover_here
 );
 
+fn keeps_the_usage_inside_its_button_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    world.config.keys.set(Provider::Cursor, "cur-1").unwrap();
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    wait_label_here(cx, &here, "使用量 残り 15%", true, spot);
+    let wide = bounds_here(cx, &here, "ai-usage-face");
+    for width in [900., 640., 480., 360.] {
+        gpui_kit::VisualTestContext::from_window(here.window, &here.cx(cx))
+            .simulate_resize(gpui_kit::size(px(width), px(800.)));
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        let face = bounds_here(cx, &here, "ai-usage-face");
+        let pill = bounds_here(cx, &here, "ai-usage");
+        assert_eq!(face.size, wide.size, "{spot:?} {width}");
+        assert!(
+            face.right() <= pill.right(),
+            "{spot:?} {width}: {face:?} {pill:?}"
+        );
+    }
+}
+every_place!(
+    every_place_keeps_the_usage_inside_its_button_here,
+    keeps_the_usage_inside_its_button_here
+);
+
 thread_local! {
     static CURSOR_KEY_AT_START: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
