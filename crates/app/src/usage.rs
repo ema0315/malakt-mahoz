@@ -519,9 +519,9 @@ fn ring(percent: f64, cx: &App) -> AnyElement {
         .relative()
         .size(px(16.))
         .child(crate::clock::thin_ring(
-            left_fraction(percent),
-            theme.muted,
+            used_fraction(percent),
             color,
+            theme.muted,
             px(2.5),
         ))
         .into_any_element()
@@ -535,8 +535,8 @@ fn left_percent(used: f64) -> String {
     format!("{:.0}%", (100. - used).clamp(0., 100.))
 }
 
-fn left_fraction(used: f64) -> f32 {
-    ((100. - used) / 100.).clamp(0., 1.) as f32
+fn used_fraction(used: f64) -> f32 {
+    (used / 100.).clamp(0., 1.) as f32
 }
 
 fn tone(percent: f64, cx: &App) -> Hsla {
@@ -761,7 +761,7 @@ fn bar(percent: f64, cx: &App) -> Div {
                 .h_full()
                 .rounded_full()
                 .bg(tone(percent, cx))
-                .w(relative(left_fraction(percent))),
+                .w(relative(used_fraction(percent))),
         )
 }
 
@@ -1006,7 +1006,7 @@ fn panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::{
-        asks_usage, bill, billing, left_fraction, left_percent, left_text, money, reset_label,
+        asks_usage, bill, billing, left_percent, left_text, money, reset_label, used_fraction,
         Billing, Plan, Prices, Provider, Source, UsageRow,
     };
 
@@ -1014,7 +1014,7 @@ mod tests {
     fn usage_is_told_by_what_is_left() {
         assert_eq!(left_text(12.), "残り 88%");
         assert_eq!(left_percent(12.), "88%");
-        assert_eq!(left_fraction(12.), 0.88);
+        assert_eq!(used_fraction(12.), 0.12);
     }
     use chrono::TimeZone;
 
