@@ -1842,6 +1842,7 @@ pub struct Session {
     pub(crate) pool_rules: String,
     pub(crate) context_used: Option<u64>,
     pub(crate) context_parts: Vec<u64>,
+    pub(crate) squeezed: usize,
     pub items: Vec<Item>,
     pub busy: bool,
     pub pending: Option<Pending>,
@@ -1977,6 +1978,7 @@ struct Conv {
     pool_rules: String,
     context_used: Option<u64>,
     context_parts: Vec<u64>,
+    squeezed: usize,
     items: Vec<Item>,
     item_times: HashMap<usize, i64>,
     tool_spans: HashMap<usize, (i64, Option<i64>)>,
@@ -2026,6 +2028,7 @@ impl Conv {
             pool_rules: String::new(),
             context_used: None,
             context_parts: Vec::new(),
+            squeezed: 0,
             items: Vec::new(),
             item_times: HashMap::new(),
             tool_spans: HashMap::new(),
@@ -2618,6 +2621,7 @@ impl Session {
             pool_rules: String::new(),
             context_used: None,
             context_parts: Vec::new(),
+            squeezed: 0,
             items: Vec::new(),
             busy: false,
             pending: None,
@@ -5375,6 +5379,9 @@ impl Session {
             chat["ctx"] = used.into();
             chat["ctxp"] = self.context_parts.clone().into();
         }
+        if self.squeezed > 0 {
+            chat["sq"] = self.squeezed.into();
+        }
         chat.to_string()
     }
 
@@ -5449,6 +5456,7 @@ impl Session {
             });
         }
         self.context_used = chat["ctx"].as_u64();
+        self.squeezed = chat["sq"].as_u64().unwrap_or(0) as usize;
         self.context_parts = chat["ctxp"]
             .as_array()
             .into_iter()
@@ -8982,6 +8990,7 @@ impl Session {
         self.turns.clear();
         self.context_used = None;
         self.context_parts.clear();
+        self.squeezed = 0;
         self.items.clear();
         self.item_times.clear();
         self.tool_spans.clear();
@@ -9155,6 +9164,7 @@ impl Session {
             pool_rules,
             context_used,
             context_parts,
+            squeezed,
             items,
             item_times,
             tool_spans,
@@ -11546,13 +11556,14 @@ impl Session {
     ) -> Result<(Wire, Reply), String> {
         use malakt_ai::compact;
         let plan = chatgpt::Account::from_secret(key).is_some();
-        let (turns, auto, window) = this
+        let (turns, auto, window, squeezed) = this
             .update(cx, |s, _| {
                 s.pool_rules = system.to_owned();
                 (
                     s.turns.clone(),
                     s.auto,
                     s.context_window(provider, model, plan),
+                    s.squeezed,
                 )
             })
             .map_err(gone)?;
@@ -11583,7 +11594,7 @@ impl Session {
                 .unwrap_or(compact::FALLBACK_WINDOW);
             let room = compact::room(window_now, fixed);
             let source = turns.clone();
-            let fitted = compact::fit(&source, room);
+            let fitted = compact::fit_from(&source, room, squeezed);
             let parts = compact::parts(
                 &rules,
                 &definitions,

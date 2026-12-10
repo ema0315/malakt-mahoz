@@ -449,6 +449,7 @@ macro_rules! plain_fields {
             busy_since,
             context_used,
             context_parts,
+            squeezed,
             streaming,
             reactions,
             edited,

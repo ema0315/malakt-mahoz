@@ -2556,6 +2556,57 @@ every_place!(
     reads_and_calls_a_listed_tool_here
 );
 
+fn compacts_the_chat_on_request_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    for said in ["吾輩は猫", "名前はまだ無い", "どこで生れたか"] {
+        world.say_back("うだこの書。");
+        say_here(cx, &here, said);
+        wait_here(cx, &here, said);
+    }
+    world.reply(tool_reply(
+        "t1",
+        "use_tool",
+        json!({"name": "compact_context", "args": {}}),
+    ));
+    world.say_back("詰めました。");
+    say_here(cx, &here, "とんと見当がつかぬ");
+    wait_here(cx, &here, "とんと見当がつかぬ");
+    world.say_back("はい。");
+    say_here(cx, &here, "何でも薄暗い");
+    wait_here(cx, &here, "何でも薄暗い");
+    let sent = world.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 6, "{spot:?}");
+    let first = |n: usize| {
+        sent[n]["messages"][0]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(first(3).starts_with("吾輩は猫"), "{spot:?}");
+    for n in [4, 5] {
+        let head = first(n);
+        assert!(
+            head.starts_with("（アプリから: 会話が長いので"),
+            "{spot:?} {head}"
+        );
+        assert!(head.contains("とんと見当がつかぬ"), "{spot:?} {head}");
+        assert!(
+            !sent[n]["messages"].to_string().contains("うだこの書"),
+            "{spot:?}"
+        );
+    }
+    assert_eq!(first(5), first(4), "{spot:?}");
+    assert!(
+        sent[5]["messages"].to_string().contains("何でも薄暗い"),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_compacts_the_chat_on_request_here,
+    compacts_the_chat_on_request_here
+);
+
 fn shows_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     world.config.keys.set(Provider::Cursor, "cur-1").unwrap();
