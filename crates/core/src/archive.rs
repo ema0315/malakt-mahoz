@@ -54,6 +54,7 @@ pub struct Data {
     pub catch_rules: Vec<crate::catch::CatchRule>,
     pub work_logs: Vec<crate::pomodoro::WorkLog>,
     pub artifacts: Vec<crate::artifact::Artifact>,
+    pub artifact_files: Vec<crate::artifact::File>,
     pub import_origins: Vec<crate::intake::Origin>,
 }
 
@@ -246,6 +247,16 @@ impl Data {
                 a.title
             )));
         }
+        if let Some(f) = self
+            .artifact_files
+            .iter()
+            .find(|f| !self.artifacts.iter().any(|a| a.id == f.artifact_id))
+        {
+            return Err(Error::Invalid(format!(
+                "アーティファクトのファイル {} のアーティファクトがありません",
+                f.path
+            )));
+        }
         if let Some(l) = self.work_logs.iter().find(|l| {
             l.task_id
                 .as_ref()
@@ -332,6 +343,13 @@ pub fn export<W: Write + Seek>(store: &Store, out: W) -> Result<Manifest> {
     )?;
     put("data/work_logs.json", serde_json::to_vec(&data.work_logs)?)?;
     put("data/artifacts.json", serde_json::to_vec(&data.artifacts)?)?;
+    put(
+        "data/artifact_files.json",
+        serde_json::to_vec(&data.artifact_files)?,
+    )?;
+    for f in &data.artifact_files {
+        put(&artifact_file_entry(f), f.data.clone())?;
+    }
     put(
         "data/import_origins.json",
         serde_json::to_vec(&data.import_origins)?,
@@ -463,6 +481,15 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
         .iter()
         .map(crate::artifact::clean)
         .collect::<Result<_>>()?;
+    let listed: Vec<crate::artifact::File> = read_optional(zip, "data/artifact_files.json")?;
+    let mut artifact_files = Vec::with_capacity(listed.len());
+    for f in listed {
+        let data = read_entry(zip, &artifact_file_entry(&f), u64::MAX)?;
+        artifact_files.push(crate::artifact::clean_file(&crate::artifact::File {
+            data,
+            ..f
+        })?);
+    }
     let import_origins: Vec<crate::intake::Origin> =
         read_optional(zip, "data/import_origins.json")?;
     let workspaces: Vec<Workspace> = read_json(zip, "data/workspaces.json")?;
@@ -514,6 +541,7 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
         catch_rules,
         work_logs,
         artifacts,
+        artifact_files,
         import_origins,
     };
     data.normalize();
@@ -533,6 +561,10 @@ fn read_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(Manifest, Data)>
         }
     }
     Ok((manifest, data))
+}
+
+fn artifact_file_entry(f: &crate::artifact::File) -> String {
+    format!("artifact_files/{}/{}", f.artifact_id, f.path)
 }
 
 fn read_optional<R: Read + Seek, T: for<'de> Deserialize<'de>>(

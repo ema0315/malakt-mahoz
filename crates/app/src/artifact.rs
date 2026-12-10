@@ -73,8 +73,11 @@ pub fn target(text: &str) -> Option<String> {
 
 pub struct Reply {
     pub status: u16,
+    pub content_type: &'static str,
     pub body: Vec<u8>,
 }
+
+const HTML: &str = "text/html; charset=utf-8";
 
 const NOT_FOUND: &str = "<!doctype html><meta charset=\"utf-8\"><title>アーティファクト</title>\
 <style>:root{color-scheme:light dark}body{font:15px system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0;opacity:.7}</style>\
@@ -83,6 +86,7 @@ const NOT_FOUND: &str = "<!doctype html><meta charset=\"utf-8\"><title>アーテ
 fn not_found() -> Reply {
     Reply {
         status: 404,
+        content_type: HTML,
         body: NOT_FOUND.as_bytes().to_vec(),
     }
 }
@@ -116,7 +120,30 @@ pub const DATA_SCRIPT: &str = r#"(() => {
     }
   });
   Object.defineProperty(window, "malakt", { value: Object.freeze({ call }) });
+  if (!(navigator.clipboard && navigator.clipboard.writeText)) {
+    const clipboard = Object.freeze({
+      writeText: (text) => call("copy_text", { text: String(text) }).then(() => undefined),
+      readText: () => Promise.reject(new DOMException("クリップボードは読めません", "NotAllowedError")),
+    });
+    Object.defineProperty(navigator, "clipboard", { value: clipboard, configurable: true });
+  }
 })();"#;
+
+pub const COPY_TEXT: &str = "copy_text";
+
+pub fn copy_asked(text: &str) -> Option<(u64, String)> {
+    let asked: serde_json::Value = serde_json::from_str(text).ok()?;
+    if asked.get("name")?.as_str()? != COPY_TEXT {
+        return None;
+    }
+    let id = asked.get("id")?.as_u64()?;
+    let copied = asked.get("args")?.get("text")?.as_str()?.to_owned();
+    Some((id, copied))
+}
+
+pub fn copied(id: u64) -> String {
+    format!("window.__malaktData({id}, {{\"ok\":null}});")
+}
 
 pub fn answer(text: &str, store: &mut Store, unlocked: bool) -> Option<String> {
     let asked: serde_json::Value = serde_json::from_str(text).ok()?;
@@ -156,32 +183,67 @@ fn data_call(
     Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)))
 }
 
+fn decoded(path: &str) -> Option<String> {
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(at + 1..at + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            at += 3;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn failed(error: &malakt_core::Error) -> Reply {
+    Reply {
+        status: 500,
+        content_type: HTML,
+        body: format!(
+            "<!doctype html><meta charset=\"utf-8\"><title>アーティファクト</title>\
+             <p>アーティファクトを読めませんでした: {}</p>",
+            error.to_string().replace('&', "&amp;").replace('<', "&lt;")
+        )
+        .into_bytes(),
+    }
+}
+
 pub fn reply(
     host: &str,
     path: &str,
     read: impl FnOnce(&str) -> malakt_core::Result<Artifact>,
+    read_file: impl FnOnce(&str, &str) -> malakt_core::Result<Option<Vec<u8>>>,
 ) -> Reply {
     let Some(id) = id_in(&format!("{PREFIX}{host}/")) else {
         return not_found();
     };
     if !matches!(path, "" | "/" | "/index.html") {
-        return not_found();
+        let Some(file) = decoded(path).and_then(|p| core::clean_path(&p).ok()) else {
+            return not_found();
+        };
+        return match read_file(&id, &file) {
+            Ok(Some(body)) => Reply {
+                status: 200,
+                content_type: core::content_type(&file),
+                body,
+            },
+            Ok(None) | Err(malakt_core::Error::NotFound(_)) => not_found(),
+            Err(error) => failed(&error),
+        };
     }
     match read(&id) {
         Ok(artifact) => Reply {
             status: 200,
+            content_type: HTML,
             body: core::page(&artifact).into_bytes(),
         },
         Err(malakt_core::Error::NotFound(_)) => not_found(),
-        Err(error) => Reply {
-            status: 500,
-            body: format!(
-                "<!doctype html><meta charset=\"utf-8\"><title>アーティファクト</title>\
-                 <p>アーティファクトを読めませんでした: {}</p>",
-                error.to_string().replace('&', "&amp;").replace('<', "&lt;")
-            )
-            .into_bytes(),
-        },
+        Err(error) => failed(&error),
     }
 }
 
@@ -254,12 +316,18 @@ mod tests {
             .create_artifact(None, "かっ", Kind::Html, "<h1>かっ</h1>")
             .unwrap();
         let host = host(&page_url(&made.id)).unwrap();
-        let page = reply(&host, "/", |id| store.artifact(id));
+        let page = reply(&host, "/", |id| store.artifact(id), |_, _| Ok(None));
         assert_eq!(page.status, 200);
         let html = String::from_utf8(page.body).unwrap();
         assert!(html.contains("<title>かっ</title>") && html.contains("<h1>かっ</h1>"));
         assert_eq!(
-            reply(&host, "/index.html", |id| store.artifact(id)).status,
+            reply(
+                &host,
+                "/index.html",
+                |id| store.artifact(id),
+                |_, _| Ok(None)
+            )
+            .status,
             200
         );
         for (host, path) in [
@@ -270,10 +338,63 @@ mod tests {
             ("localhost", "/"),
             ("", "/"),
         ] {
-            let got = reply(host, path, |id| store.artifact(id));
+            let got = reply(host, path, |id| store.artifact(id), |_, _| Ok(None));
             assert_eq!(got.status, 404, "{host}{path}");
             assert!(!String::from_utf8(got.body).unwrap().contains("かっ"));
         }
+    }
+
+    #[test]
+    fn files_beside_the_page_are_served_with_their_type() {
+        let mut store = Store::open_in_memory().unwrap();
+        let made = store
+            .create_artifact_with_files(
+                None,
+                "かっ",
+                Kind::Html,
+                "<script src=\"assets/app.js\"></script>",
+                &[
+                    ("assets/app.js".into(), b"let a = 1;".to_vec()),
+                    ("吾輩/猫.yaml".into(), "openapi: 3.1.0".as_bytes().to_vec()),
+                ],
+            )
+            .unwrap();
+        let host = host(&page_url(&made.id)).unwrap();
+        let get = |path: &str| {
+            reply(
+                &host,
+                path,
+                |id| store.artifact(id),
+                |id, file| Ok(store.artifact_file(id, file).ok()),
+            )
+        };
+        let page = get("/");
+        assert_eq!((page.status, page.content_type), (200, HTML));
+        let script = get("/assets/app.js");
+        assert_eq!(script.status, 200);
+        assert_eq!(script.content_type, "text/javascript; charset=utf-8");
+        assert_eq!(script.body, b"let a = 1;");
+        let yaml = get("/%E5%90%BE%E8%BC%A9/%E7%8C%AB.yaml");
+        assert_eq!(yaml.status, 200);
+        assert_eq!(yaml.body, "openapi: 3.1.0".as_bytes());
+        for path in ["/assets/nope.js", "/../assets/app.js", "/%ZZ"] {
+            assert_eq!(get(path).status, 404, "{path}");
+        }
+    }
+
+    #[test]
+    fn pages_copy_text_through_the_app() {
+        assert!(DATA_SCRIPT.contains("navigator.clipboard"));
+        assert!(DATA_SCRIPT.contains(COPY_TEXT));
+        let asked =
+            serde_json::json!({"id": 3, "name": COPY_TEXT, "args": {"text": "吾輩は猫である"}});
+        assert_eq!(
+            copy_asked(&asked.to_string()),
+            Some((3, "吾輩は猫である".to_owned()))
+        );
+        assert_eq!(copied(3), "window.__malaktData(3, {\"ok\":null});");
+        let other = serde_json::json!({"id": 4, "name": "list_tasks", "args": {}});
+        assert_eq!(copy_asked(&other.to_string()), None);
     }
 
     #[test]

@@ -507,13 +507,28 @@ model ArtifactEdit {
   new: string;
 }
 
+@doc("アーティファクトに置くファイル 1 つ")
+@closed
+model ArtifactFile {
+  @doc("ページからの相対パス。assets/app.js の形")
+  path: string;
+
+  @doc("ファイルの中身の文字")
+  content: string;
+}
+
 @doc("アーティファクトの一覧を返す。アーティファクトは、アプリ内ブラウザで開く 1 枚のページ。中身は get_artifact で読む。task_id を渡すと、そのタスクに付けたものだけを返す。")
 op list_artifacts(task_id?: string): void;
 
-@doc("アーティファクトの中身の content を返す。")
-op get_artifact(id: string): void;
+@doc("アーティファクトの中身の content と、ページと一緒に置いたファイルの一覧 files を返す。path を渡すと、そのファイルの中身を返す。")
+op get_artifact(
+  id: string,
 
-@doc("アーティファクトを作る。表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものに使う。kind が html なら、content は 1 つで完結した HTML で、CSS と JavaScript はページの中に書く。JavaScript と localStorage が使え、localStorage はアーティファクトごとに分かれている。外へは、cdnjs.cloudflare.com・cdn.jsdelivr.net・unpkg.com からスクリプト・スタイル・フォントを読むことだけができる。fetch のような通信、外の画像、手元のファイルの読み込みはできないので、画像は SVG か data: の URL でページの中に書く。オフラインでも見えるように、ライブラリがなくても中身が読める形にする。ページの JavaScript から、アプリのタスクのデータを読むことだけができる。`await window.malakt.call(\"list_tasks\", {workspace_id: \"…\"})` のように、list_ と get_ で始まるツールの名前と引数を渡すと、ツールの結果の JSON が返る。開くたびに今のデータを読むので、数を書き写さずにこれで出すと、いつも今の数になる。kind が markdown なら、content は表とチェックリストを含む GFM の Markdown で、アプリがページにして見せる。結果の link を返事やコメント、タスクの説明に書くと、押すとページを開くチップになる。task_id を渡すと、そのタスクに付き、タスクの詳細にチップが出る。タスクを消すと一緒に消える。")
+  @doc("読むファイルのパス")
+  path?: string,
+): void;
+
+@doc("アーティファクトを作る。表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものに使う。kind が html なら、content は 1 つで完結した HTML で、CSS と JavaScript はページの中に書く。JavaScript と localStorage が使え、localStorage はアーティファクトごとに分かれている。外へは、cdnjs.cloudflare.com・cdn.jsdelivr.net・unpkg.com からスクリプト・スタイル・フォントを読むことだけができる。fetch のような通信、外の画像、手元のファイルの読み込みはできないので、画像は SVG か data: の URL でページの中に書く。オフラインでも見えるように、ライブラリがなくても中身が読める形にする。ページの JavaScript から、アプリのタスクのデータを読むことだけができる。`await window.malakt.call(\"list_tasks\", {workspace_id: \"…\"})` のように、list_ と get_ で始まるツールの名前と引数を渡すと、ツールの結果の JSON が返る。開くたびに今のデータを読むので、数を書き写さずにこれで出すと、いつも今の数になる。ページと一緒に JavaScript・CSS・データ・画像のファイルを置ける。ページは artifact://a<ID>/ で開き、置いたファイルは同じ場所からの相対パス（./assets/app.js や /assets/app.js）で読める。fetch も置いたファイルには届く。React や Vue のようにビルドするページ、Swagger UI のような大きなライブラリは、ターミナルや run_agent でビルドした出力のフォルダー（index.html のある dist など）を folder で渡すと、オフラインでも動く。OpenAPI のような長いデータは、files に openapi.yaml のように置いてページから fetch で読む。navigator.clipboard.writeText でコピーできる。kind が markdown なら、content は表とチェックリストを含む GFM の Markdown で、アプリがページにして見せる。結果の link を返事やコメント、タスクの説明に書くと、押すとページを開くチップになる。task_id を渡すと、そのタスクに付き、タスクの詳細にチップが出る。タスクを消すと一緒に消える。")
 @writes
 op create_artifact(
   @doc("題名。タブとチップに出る")
@@ -522,8 +537,14 @@ op create_artifact(
   @doc("中身の書き方。標準は html")
   kind?: "html" | "markdown",
 
-  @doc("中身。4 MB まで")
-  content: string,
+  @doc("中身。4 MB まで。folder と一緒には渡せない")
+  content?: string,
+
+  @doc("取り込むフォルダーの絶対パス。index.html が中身になり、ほかのファイルはページと一緒に置く。ファイルは 1 つ 4 MB まで。Windows で WSL の中のフォルダーは \\\\wsl.localhost\\<ディストリビューション>\\home\\… の形で渡す")
+  folder?: string,
+
+  @doc("ページと一緒に置く文字のファイル")
+  files?: ArtifactFile[],
 
   @doc("付けるタスク")
   task_id?: string,
@@ -545,6 +566,15 @@ op update_artifact(
 
   @doc("中身の書き換え。上から順に行う。1 つでも当てはまらなければ、何も変えない")
   edits?: ArtifactEdit[],
+
+  @doc("取り込み直すフォルダーの絶対パス。index.html が中身になり、置いてあったファイルはフォルダーの中身に入れ替わる。content や edits と一緒には渡せない")
+  folder?: string,
+
+  @doc("ページと一緒に置く文字のファイル。同じパスのファイルは書き換わる")
+  files?: ArtifactFile[],
+
+  @doc("消すファイルのパス")
+  remove_files?: string[],
 
   @doc("付けるタスク。空でタスクから外す")
   task_id?: string,

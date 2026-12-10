@@ -29,6 +29,7 @@ const TABLES: &[&str] = &[
     "bot_routines",
     "work_logs",
     "artifacts",
+    "artifact_files",
     "catch_rules",
 ];
 

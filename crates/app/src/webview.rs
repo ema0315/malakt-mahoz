@@ -354,18 +354,22 @@ fn artifact_response(
     let reply = if request.method() == Method::GET {
         static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
         let path = PATH.get_or_init(crate::database_path);
-        crate::artifact::reply(uri.host().unwrap_or_default(), uri.path(), |id| {
-            malakt_core::artifact::read_from(path, id)
-        })
+        crate::artifact::reply(
+            uri.host().unwrap_or_default(),
+            uri.path(),
+            |id| malakt_core::artifact::read_from(path, id),
+            |id, file| malakt_core::artifact::read_file_from(path, id, file),
+        )
     } else {
         crate::artifact::Reply {
             status: 405,
+            content_type: "text/plain; charset=utf-8",
             body: Vec::new(),
         }
     };
     let built = Response::builder()
         .status(reply.status)
-        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+        .header(header::CONTENT_TYPE, reply.content_type)
         .header(header::CONTENT_SECURITY_POLICY, malakt_core::artifact::CSP)
         .header(header::CACHE_CONTROL, "no-store")
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
