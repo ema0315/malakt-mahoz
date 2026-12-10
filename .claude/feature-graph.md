@@ -308,7 +308,7 @@ flowchart LR
 | AI の設定 | `app:ai_settings` | bot、エージェントの CLI、タスク、ターミナル、ルーティン、ルール、外部通知、定時タスク、工数と所要時間、繰り返し | bot |
 | エージェントの CLI | `ai:agent`, `ai:shell`, `ai:ansi` | AI のツール | AI のツール、AI の設定、bot、ターミナル、リンクの読み取り |
 | リンクの読み取り | `ai:forge`, `ai:forge_watch`, `ai:github`, `ai:slack`, `ai:page`, `ai:watch` | エージェントの CLI | AI のツール、bot、アプリ内ブラウザ、コメント、外部同期 |
-| アーティファクト | `core:artifact`, `app:artifact`, `app:artifact_chip`, `app:artifact_list`, `app:artifact_save` | AI のツール、アプリ内ブラウザ、タスク、ダウンロードと印刷、プラグイン | アプリ内ブラウザ、コメント、タスク |
+| アーティファクト | `core:artifact`, `core:artifact_net`, `app:artifact`, `app:artifact_chip`, `app:artifact_list`, `app:artifact_save`, `app:artifact_net`, `app:artifact_net_view` | AI のツール、アプリ内ブラウザ、タスク、ダウンロードと印刷、プラグイン | アプリ内ブラウザ、コメント、タスク |
 | MCP | `core:access`, `app:mcp`, `app:mcp_http`, `app:mcp_keys`, `app:mcp_register`, `app:cli` | AI のツール、bot、スタートアップ、タスク、ターミナル、プラグイン、プロファイル、ロック、完了チケット、常に最前面 | bot、ターミナル、プラグイン、プロファイル、ペイン、自動更新 |
 | プラグイン | `app:plugins`, `app:plugin_views`, `plugins:*` | AI のツール、MCP、bot | AI のツール、MCP、bot、アーティファクト |
 | 外部通知 | `core:catch`, `app:catch`, `catch:*` | タスク、ターミナル、プロファイル | AI のツール、AI の設定、bot、アプリ内ブラウザ |

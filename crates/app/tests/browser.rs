@@ -1,5 +1,5 @@
 mod common;
-use common::{key, pump, store};
+use common::{key, pump, round_corners_show_what_is_around, store};
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -3742,6 +3742,247 @@ fn an_attachment_link_shows_the_file_in_a_tab_here(cx: &mut TestAppContext, spot
 every_shell_place!(
     every_shell_place_shows_an_attachment_in_a_tab,
     an_attachment_link_shows_the_file_in_a_tab_here
+);
+
+fn web_server(reply: &'static [u8]) -> (u16, Arc<Mutex<Vec<String>>>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let got: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = got.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                break;
+            };
+            let mut read = Vec::new();
+            let mut buf = [0u8; 1024];
+            loop {
+                let end = read.windows(4).position(|w| w == b"\r\n\r\n");
+                if let Some(end) = end {
+                    let head = String::from_utf8_lossy(&read[..end]).to_ascii_lowercase();
+                    let length = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .map_or(0, |n| n.trim().parse::<usize>().unwrap());
+                    if read.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+                match std::io::Read::read(&mut stream, &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => read.extend_from_slice(&buf[..n]),
+                }
+            }
+            seen.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&read).into_owned());
+            let _ = std::io::Write::write_all(&mut stream, reply);
+        }
+    });
+    (port, got)
+}
+
+fn page_answer(cx: &mut TestAppContext, window: AnyWindowHandle, fake: &Fake, call: u64) -> String {
+    let head = format!("eval window.__malaktData({call}, ");
+    for _ in 0..500 {
+        ui(cx, window, |_, _| {});
+        let answer = fake
+            .calls
+            .borrow()
+            .iter()
+            .find_map(|c| c.strip_prefix(&head).map(str::to_owned));
+        if let Some(answer) = answer {
+            return answer;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!(
+        "ページに {call} の答えが届かない: {:?}",
+        fake.calls.borrow()
+    );
+}
+
+fn page_fetch(world: &World, tab: u64, from: &str, call: u64, url: &str) {
+    world.send(
+        tab,
+        Event::Data {
+            from: from.to_owned(),
+            asked: json!({"id": call, "name": "fetch", "args": {
+                "url": url,
+                "method": "POST",
+                "headers": [["x-q7xk2mvp", "w8dz"]],
+                "body": "5ZC+6Lyp44Gv54yr44Gn44GC44KL",
+            }})
+            .to_string(),
+        },
+    );
+}
+
+fn an_artifact_page_talks_to_an_api_the_user_allows_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    cx.executor().allow_parking();
+    let world = start_for(cx, spot);
+    let id = make_artifact(cx, None, "q7xk2mvp", "<p>q7xk2mvp</p>");
+    let (port, got) = web_server(
+        b"HTTP/1.1 201 Created\r\ncontent-length: 8\r\nx-w8dz: r4ty\r\nconnection: close\r\n\r\nq7xk2mvp",
+    );
+    let api = format!("http://127.0.0.1:{port}/v1/q7xk2mvp");
+    let origin = format!("http://127.0.0.1:{port}");
+    let here = shell_place(cx, spot);
+    let (window, mut on) = (here.window, here.app);
+    let cx = &mut on;
+    let world = here.world.as_ref().unwrap_or(&world);
+    click(cx, window, "browser-new");
+    let tab = terms(cx, |t| t.active_page().map(|p| p.id)).expect("タブが開く");
+    input_and_press(cx, window, &malakt_core::artifact::url(&id), "enter");
+    let page = malakt_mahoz::artifact::page_url(&id);
+    assert_eq!(
+        terms(cx, |t| t.page(tab).map(|p| p.url.clone())),
+        Some(page.clone())
+    );
+    let fake = world.fake(tab);
+
+    page_fetch(world, tab, &page, 1, &api);
+    ui(cx, window, |_, _| {});
+    assert!(found(cx, window, "net-ask"), "{spot:?}");
+    assert!(
+        found(cx, window, "open-net-busy"),
+        "許可を待つ間は通信中に見せる"
+    );
+    assert!(got.lock().unwrap().is_empty(), "許可の前に送らない");
+
+    click(cx, window, "net-ask-cert");
+    pick(cx, window, "p12 を追加");
+    assert!(cx.did_prompt_for_paths(), "{spot:?}");
+    let p12 = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/legacy.p12");
+    cx.simulate_path_prompt_response(move |_| Some(vec![p12]));
+    ui(cx, window, |_, _| {});
+    assert!(found(cx, window, "net-cert-password"), "{spot:?}");
+    input(cx, window, "r4ty9vbn");
+    click(cx, window, "net-cert-add");
+    assert!(
+        found(cx, window, "net-cert-error"),
+        "違うパスワードは読めない"
+    );
+    ui(cx, window, |window, cx| {
+        window.click("net-cert-password", cx);
+        for _ in 0..8 {
+            window.press("backspace", cx);
+        }
+        window.input("w8dz3nq7", cx);
+        window.press("enter", cx);
+    });
+    for _ in 0..100 {
+        if terms(cx, |t| t.net.certs.len()) == 1 {
+            break;
+        }
+        ui(cx, window, |_, _| {});
+    }
+    let cert = terms(cx, |t| t.net.certs.clone());
+    assert_eq!(cert.len(), 1, "{spot:?}");
+    assert_eq!(cert[0].name, "legacy.p12");
+
+    click(cx, window, "net-ask-allow");
+    let answer = page_answer(cx, window, &fake, 1);
+    assert!(
+        answer.starts_with("{\"ok\":{\"status\":201,"),
+        "{spot:?}: {answer}"
+    );
+    assert!(answer.contains("\"cTd4azJtdnA=\""), "{answer}");
+    assert!(answer.contains("[\"x-w8dz\",\"r4ty\"]"), "{answer}");
+    let request = got.lock().unwrap()[0].clone();
+    assert!(
+        request.starts_with("POST /v1/q7xk2mvp HTTP/1.1"),
+        "{request}"
+    );
+    assert!(request.contains("x-q7xk2mvp: w8dz"), "{request}");
+    assert!(request.ends_with("吾輩は猫である"), "{request}");
+    assert!(!found(cx, window, "net-ask"), "{spot:?}");
+    let host = store(cx, |s| s.artifact_host(&id, &origin).unwrap()).expect("許可が残る");
+    assert!(host.allowed);
+    assert_eq!(host.cert_id.as_deref(), Some(cert[0].id.as_str()));
+    let log = terms(cx, |t| t.net.log.clone());
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].url, api);
+    assert_eq!(log[0].body, "吾輩は猫である");
+    assert_eq!(log[0].cert.as_deref(), Some("legacy.p12"));
+
+    page_fetch(world, tab, &page, 2, &api);
+    let answer = page_answer(cx, window, &fake, 2);
+    assert!(
+        answer.starts_with("{\"ok\":"),
+        "許可した送り先は聞き直さない: {answer}"
+    );
+    assert!(!found(cx, window, "open-net-busy"));
+
+    let before = store(cx, |s| s.artifact_hosts().unwrap());
+    click(cx, window, "open-net");
+    assert!(found(cx, window, "net"), "{spot:?}");
+    assert!(found(cx, window, ("net-sent", 2usize)));
+    click(cx, window, ("net-sent", 2usize));
+    for choice in [
+        malakt_mahoz::theme::Choice::Light,
+        malakt_mahoz::theme::Choice::Dark,
+    ] {
+        ui(cx, window, |window, cx| {
+            malakt_mahoz::theme::set(choice, window, cx).unwrap()
+        });
+        round_corners_show_what_is_around(cx, window, &format!("{spot:?} {choice:?}"));
+    }
+    press(cx, window, "escape");
+    assert!(!found(cx, window, "net"), "Esc で閉じる");
+    assert_eq!(
+        store(cx, |s| s.artifact_hosts().unwrap()),
+        before,
+        "開いて閉じるだけでは変わらない"
+    );
+    click(cx, window, "open-net");
+    click(cx, window, ("net-host-state", 0usize));
+    click(cx, window, "net-close");
+    let host = store(cx, |s| s.artifact_host(&id, &origin).unwrap()).unwrap();
+    assert!(!host.allowed, "{spot:?}");
+    page_fetch(world, tab, &page, 3, &api);
+    let answer = page_answer(cx, window, &fake, 3);
+    assert_eq!(
+        answer,
+        format!("{{\"error\":\"{origin} との通信は許可されていません\"}});")
+    );
+    assert_eq!(got.lock().unwrap().len(), 2);
+
+    click(cx, window, "open-net");
+    click(cx, window, ("net-host-forget", 0usize));
+    click(cx, window, "net-close");
+    assert_eq!(store(cx, |s| s.artifact_host(&id, &origin).unwrap()), None);
+    page_fetch(world, tab, &page, 4, &api);
+    ui(cx, window, |_, _| {});
+    assert!(found(cx, window, "net-ask"), "取り消すと聞き直す");
+    click(cx, window, "net-ask-deny");
+    let answer = page_answer(cx, window, &fake, 4);
+    assert!(answer.starts_with("{\"error\":"), "{answer}");
+    assert_eq!(got.lock().unwrap().len(), 2);
+    assert_eq!(
+        terms(cx, |t| t
+            .net
+            .log
+            .iter()
+            .map(|s| s.state.clone())
+            .collect::<Vec<_>>()),
+        vec![
+            malakt_mahoz::artifact_net::State::Done {
+                status: 201,
+                received: 8
+            },
+            malakt_mahoz::artifact_net::State::Done {
+                status: 201,
+                received: 8
+            },
+            malakt_mahoz::artifact_net::State::Refused,
+            malakt_mahoz::artifact_net::State::Refused,
+        ]
+    );
+}
+every_shell_place!(
+    every_shell_place_lets_an_artifact_talk_to_an_allowed_api,
+    an_artifact_page_talks_to_an_api_the_user_allows_here
 );
 
 static DRAGGED_OUT: Mutex<Vec<(u64, std::path::PathBuf)>> = Mutex::new(Vec::new());

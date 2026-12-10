@@ -2274,6 +2274,10 @@ fn effort_key(provider: Provider, model: &str) -> String {
 }
 
 impl Session {
+    pub(crate) fn key_store(&self) -> Arc<dyn KeyStore> {
+        self.config.keys.clone()
+    }
+
     fn new(db: Entity<Db>, config: AiConfig, cx: &mut Context<Self>) -> Self {
         Self::create(db, config, false, cx)
     }

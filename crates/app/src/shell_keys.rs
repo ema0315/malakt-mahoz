@@ -26,7 +26,8 @@ actions!(
         ClosePrint,
         SubmitPrint,
         ShowDownloads,
-        CloseDownloads
+        CloseDownloads,
+        CloseNet
     ]
 );
 
@@ -40,6 +41,7 @@ pub const BROWSER: &str = "Browser";
 pub const FIND: &str = "BrowserFind";
 pub const PRINT: &str = "BrowserPrint";
 pub const DOWNLOADS: &str = "BrowserDownloads";
+pub const NET: &str = "BrowserNet";
 
 pub const PRINT_KEY: &str = if cfg!(target_os = "macos") {
     "cmd-p"
@@ -98,6 +100,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("escape", ClosePrint, Some(PRINT)),
         KeyBinding::new("enter", SubmitPrint, Some(PRINT)),
         KeyBinding::new("escape", CloseDownloads, Some(DOWNLOADS)),
+        KeyBinding::new("escape", CloseNet, Some(NET)),
     ];
     keys.extend(digits(if MAC { CMD_DIGITS } else { CTRL_DIGITS }, SHELL));
     if MAC {
@@ -312,7 +315,7 @@ pub fn terminal_help() -> Vec<(&'static str, &'static str)> {
 mod tests {
     use super::{
         bind, browser_help, in_script_order, is_page_key, keystroke, page_keys, pick,
-        terminal_help, BROWSER, DOWNLOADS, FIND, MAC, PRINT, PRINT_KEY, SHELL, TERMINAL,
+        terminal_help, BROWSER, DOWNLOADS, FIND, MAC, NET, PRINT, PRINT_KEY, SHELL, TERMINAL,
     };
     use gpui_kit::{App, KeyContext, TestAppContext};
 
@@ -486,6 +489,10 @@ mod tests {
             assert_eq!(
                 bound(cx, DOWNLOADS, "escape").as_deref(),
                 Some("malakt::CloseDownloads")
+            );
+            assert_eq!(
+                bound(cx, NET, "escape").as_deref(),
+                Some("malakt::CloseNet")
             );
         });
     }

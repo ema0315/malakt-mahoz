@@ -593,6 +593,21 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (artifact_id, path)
     ) STRICT, WITHOUT ROWID;
     "#,
+    r#"
+    CREATE TABLE client_certs (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE artifact_hosts (
+        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+        origin TEXT NOT NULL,
+        allowed INTEGER NOT NULL,
+        cert_id TEXT REFERENCES client_certs(id) ON DELETE SET NULL,
+        PRIMARY KEY (artifact_id, origin)
+    ) STRICT, WITHOUT ROWID;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
