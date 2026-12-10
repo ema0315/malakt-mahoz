@@ -523,8 +523,12 @@ fn chat_body(request: &Request) -> Value {
 fn parse_arguments(name: &str, arguments: Option<&Value>) -> Result<Value, String> {
     match arguments {
         Some(Value::String(s)) if s.trim().is_empty() => Ok(json!({})),
-        Some(Value::String(s)) => serde_json::from_str(s)
-            .map_err(|e| format!("ツール {name} の引数が JSON として読めません: {e}")),
+        Some(Value::String(s)) => serde_json::from_str(s).map_err(|e| {
+            crate::fault(
+                "AI の返事のツールの呼び出しを読めませんでした。もう一度送ってください。",
+                format!("{name}: {e}"),
+            )
+        }),
         Some(Value::Object(map)) => Ok(Value::Object(map.clone())),
         _ => Ok(json!({})),
     }
@@ -1024,8 +1028,12 @@ fn cursor_parse(response: &Value) -> Result<Reply, String> {
         let Some(end) = after.find("```") else {
             return Err("Cursor の返事のツール呼び出しが、途中で切れています".into());
         };
-        let block: Value = serde_json::from_str(after[..end].trim())
-            .map_err(|e| format!("Cursor の返事のツール呼び出しが JSON として読めません: {e}"))?;
+        let block: Value = serde_json::from_str(after[..end].trim()).map_err(|e| {
+            crate::fault(
+                "AI の返事のツールの呼び出しを読めませんでした。もう一度送ってください。",
+                e,
+            )
+        })?;
         reply.calls.push(ToolCall {
             id: format!("cursor-{}", reply.calls.len()),
             name: text_of(&block, "name"),

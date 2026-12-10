@@ -1041,7 +1041,7 @@ pub fn item_from(v: &Value) -> Item {
         ),
         Some("agent") => match serde_json::from_value(v["run"].clone()) {
             Ok(run) => Item::Agent(run),
-            Err(e) => Item::Error(format!("保存した会話を読めませんでした: {e}").into()),
+            Err(e) => Item::failure(&malakt_ai::fault("保存した会話を読めませんでした。", e)),
         },
         Some("talk") => match serde_json::from_value(v["run"].clone()) {
             Ok(run) => Item::AgentTalk {
@@ -1049,7 +1049,7 @@ pub fn item_from(v: &Value) -> Item {
                 prompt: v["p"].as_str().unwrap_or_default().to_owned().into(),
                 reply: v["r"].as_str().unwrap_or_default().to_owned().into(),
             },
-            Err(e) => Item::Error(format!("保存した会話を読めませんでした: {e}").into()),
+            Err(e) => Item::failure(&malakt_ai::fault("保存した会話を読めませんでした。", e)),
         },
         Some("agents") => Item::Agents(AgentBatch {
             id: v["id"].as_str().unwrap_or_default().to_owned(),
@@ -1529,6 +1529,16 @@ pub enum Item {
     Thread(ThreadResult),
     Notice(SharedString),
     Error(SharedString),
+}
+
+impl Item {
+    pub fn failure(error: &str) -> Self {
+        Item::Error(brief_note(error))
+    }
+}
+
+pub fn brief_note(error: &str) -> SharedString {
+    malakt_ai::brief(error).to_owned().into()
 }
 
 pub use malakt_core::AgentRun;
@@ -5476,7 +5486,7 @@ impl Session {
             let result = Self::run(&this, text, String::new(), Vec::new(), place, cx).await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = result {
-                    this.items.push(Item::Error(error.into()));
+                    this.items.push(Item::failure(&error));
                 }
                 this.finish();
                 cx.notify();
@@ -5560,7 +5570,7 @@ impl Session {
             let result = Self::run(&this, edit.new, note, Vec::new(), place, cx).await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = result {
-                    this.items.push(Item::Error(error.into()));
+                    this.items.push(Item::failure(&error));
                 }
                 this.finish();
                 cx.notify();
@@ -6177,8 +6187,8 @@ impl Session {
                         this.arrange_notes.extend(notes)
                     }
                     Err(error) => {
-                        let note: SharedString =
-                            format!("AI がタスクを整えられませんでした: {error}").into();
+                        let note =
+                            brief_note(&format!("AI がタスクを整えられませんでした: {error}"));
                         this.auto_error = Some(note.clone());
                         this.items.push(Item::Error(note.clone()));
                         for id in ids {
@@ -6247,8 +6257,7 @@ impl Session {
                         ));
                     }
                     Err(error) => {
-                        let note: SharedString =
-                            format!("{url} を読み込めませんでした: {error}").into();
+                        let note = brief_note(&format!("{url} を読み込めませんでした: {error}"));
                         this.update(cx, |s, cx| {
                             s.items.push(Item::Error(note.clone()));
                             cx.notify();
@@ -6777,8 +6786,9 @@ impl Session {
             let result = Self::track_run(&this, tasks, cx).await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = result {
-                    let note: SharedString =
-                        format!("AI がコメントからタスクを更新できませんでした: {error}").into();
+                    let note = brief_note(&format!(
+                        "AI がコメントからタスクを更新できませんでした: {error}"
+                    ));
                     this.auto_error = Some(note.clone());
                     this.items.push(Item::Error(note.clone()));
                     for id in ids {
@@ -6878,9 +6888,9 @@ impl Session {
             let result = Self::icon_run(&this, &config, &workspace, &name, cx).await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = result {
-                    this.items.push(Item::Error(
-                        format!("「{name}」のアイコンを AI が選べませんでした: {error}").into(),
-                    ));
+                    this.items.push(Item::failure(&format!(
+                        "「{name}」のアイコンを AI が選べませんでした: {error}"
+                    )));
                     cx.notify();
                 }
             });
@@ -7054,11 +7064,10 @@ impl Session {
     }
 
     fn catch_failed(&mut self, job: &malakt_core::catch::CatchJob, error: String) {
-        let note: SharedString = format!(
+        let note = brief_note(&format!(
             "外部通知のルール「{}」（{}）: {error}",
             job.rule, job.caught.app
-        )
-        .into();
+        ));
         self.auto_error = Some(note.clone());
         self.items.push(Item::Error(note));
     }
@@ -7177,7 +7186,7 @@ impl Session {
         error: String,
         cx: &mut Context<Self>,
     ) {
-        let note: SharedString = format!("「{}」の定期実行: {error}", job.title).into();
+        let note = brief_note(&format!("「{}」の定期実行: {error}", job.title));
         self.auto_error = Some(note.clone());
         self.items.push(Item::Error(note));
         if let Err(e) = self.db.update(cx, |db, _| {
@@ -7563,7 +7572,7 @@ impl Session {
                         this.watch_status = Some(
                             format!("{} のチェックに失敗しました: {error}", now_label()).into(),
                         );
-                        let note: SharedString = format!("定期チェック: {error}").into();
+                        let note = brief_note(&format!("定期チェック: {error}"));
                         this.auto_error = Some(note.clone());
                         this.items.push(Item::Error(note));
                     }
@@ -7621,18 +7630,22 @@ impl Session {
             match Self::run_command(this, spec, cx).await {
                 Ok(output) if output.code == Some(0) => outputs.push(output.stdout),
                 Ok(output) => {
-                    return Err(WatchError::Link(format!(
-                        "gh が失敗しました（終了コード {}）: {}",
-                        output.code.map_or("なし".to_owned(), |c| c.to_string()),
-                        clip_tail(output.all.trim(), 500)
+                    return Err(WatchError::Link(malakt_ai::fault(
+                        "gh が失敗しました。",
+                        format!(
+                            "終了コード {}\n{}",
+                            output.code.map_or("なし".to_owned(), |c| c.to_string()),
+                            clip_tail(output.all.trim(), 500)
+                        ),
                     )))
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     return Err(WatchError::NoGh);
                 }
                 Err(e) => {
-                    return Err(WatchError::Link(format!(
-                        "{program} を起動できませんでした: {e}"
+                    return Err(WatchError::Link(malakt_ai::fault(
+                        &format!("{program} を起動できませんでした。"),
+                        e,
                     )))
                 }
             }
@@ -7677,17 +7690,25 @@ impl Session {
                 match Self::run_command(this, spec, cx).await {
                     Ok(output) if output.code == Some(0) => outputs.push(output.stdout),
                     Ok(output) => {
-                        return Err(format!(
-                            "{cli} が失敗しました（終了コード {}）: {}",
-                            output.code.map_or("なし".to_owned(), |c| c.to_string()),
-                            clip_tail(output.all.trim(), 500)
+                        return Err(malakt_ai::fault(
+                            &format!("{cli} が失敗しました。"),
+                            format!(
+                                "終了コード {}\n{}",
+                                output.code.map_or("なし".to_owned(), |c| c.to_string()),
+                                clip_tail(output.all.trim(), 500)
+                            ),
                         ))
                     }
                     Err(e) if i == 0 && e.kind() == std::io::ErrorKind::NotFound => {
                         missing = true;
                         break;
                     }
-                    Err(e) => return Err(format!("{cli} を起動できませんでした: {e}")),
+                    Err(e) => {
+                        return Err(malakt_ai::fault(
+                            &format!("{cli} を起動できませんでした。"),
+                            e,
+                        ))
+                    }
                 }
             }
             if missing {
@@ -8808,7 +8829,7 @@ impl Session {
                         let (url, headers) = compat.models_request(&key);
                         let text = (config.get)(&url, &headers)?;
                         let value: Value = serde_json::from_str(&text)
-                            .map_err(|e| format!("モデルの一覧が JSON として読めません: {e}"))?;
+                            .map_err(|e| malakt_ai::fault("モデルの一覧を読めませんでした。", e))?;
                         return compat.parse_models(&value);
                     }
                     if provider != Provider::Claude {
@@ -8826,7 +8847,7 @@ impl Session {
                     let text =
                         (config.get)("https://api.anthropic.com/v1/models?limit=100", &headers)?;
                     let value: Value = serde_json::from_str(&text)
-                        .map_err(|e| format!("モデルの一覧が JSON として読めません: {e}"))?;
+                        .map_err(|e| malakt_ai::fault("モデルの一覧を読めませんでした。", e))?;
                     Ok(value["data"]
                         .as_array()
                         .into_iter()
@@ -9704,7 +9725,7 @@ impl Session {
             let result = Self::run(&this, text, extra, parts, place, cx).await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = result {
-                    this.items.push(Item::Error(error.into()));
+                    this.items.push(Item::failure(&error));
                 }
                 this.finish();
                 cx.notify();
@@ -9863,7 +9884,7 @@ impl Session {
                     message.push_str(&added);
                 }
                 if let Some(note) = failed {
-                    s.items.push(Item::Error(note.into()));
+                    s.items.push(Item::failure(&note));
                     cx.notify();
                 }
             })
@@ -11092,7 +11113,7 @@ impl Session {
                             s.keep_written();
                             let pending = s.agent_wait.left > 0;
                             if pending {
-                                s.items.push(Item::Error(error.clone().into()));
+                                s.items.push(Item::failure(&error));
                             }
                             cx.notify();
                             pending
@@ -11493,7 +11514,7 @@ impl Session {
                     .background_executor()
                     .spawn(async move { malakt_ai::cursor::catalog(&key, &*config.get) })
                     .await
-                    .map_err(|e| format!("Cursor のモデルの一覧を取得できませんでした: {e}"))?;
+                    .map_err(|e| format!("Cursor のモデルの一覧を取得できませんでした。{e}"))?;
                 let catalog = Arc::new(
                     catalog
                         .into_iter()
@@ -11526,7 +11547,7 @@ impl Session {
                     if e.kind() == std::io::ErrorKind::NotFound {
                         "Cursor の CLI（cursor-agent コマンド）が見つかりません。https://cursor.com/docs/cli の手順で入れてください".to_owned()
                     } else {
-                        format!("Cursor の CLI を起動できませんでした: {e}")
+                        malakt_ai::fault("Cursor の CLI を起動できませんでした。", e)
                     }
                 })?;
             if output.code != Some(0) {
@@ -11540,9 +11561,9 @@ impl Session {
                 .cloned()
                 .or_else(|| malakt_ai::cursor::cli_result(&output.stdout));
             let Some(value) = found else {
-                return Err(format!(
-                    "Cursor の CLI の出力に返事がありません。\n{}",
-                    clip_tail(output.all.trim(), 2000)
+                return Err(malakt_ai::fault(
+                    "Cursor の CLI から返事を受け取れませんでした。もう一度送ってください。",
+                    clip_tail(output.all.trim(), 2000),
                 ));
             };
             let reply = wire::parse(Wire::Cursor, &value)?;
@@ -12398,13 +12419,21 @@ impl Session {
             let output = match Self::run_command(this, spec, cx).await {
                 Ok(output) => output,
                 Err(e) if i == 0 && e.kind() == std::io::ErrorKind::NotFound => return Err(None),
-                Err(e) => return Err(Some(format!("{cli} を起動できませんでした: {e}"))),
+                Err(e) => {
+                    return Err(Some(malakt_ai::fault(
+                        &format!("{cli} を起動できませんでした。"),
+                        e,
+                    )))
+                }
             };
             if output.code != Some(0) {
-                return Err(Some(format!(
-                    "{cli} が失敗しました（終了コード {}）: {}",
-                    output.code.map_or("なし".to_owned(), |c| c.to_string()),
-                    clip_tail(output.all.trim(), 1000)
+                return Err(Some(malakt_ai::fault(
+                    &format!("{cli} が失敗しました。"),
+                    format!(
+                        "終了コード {}\n{}",
+                        output.code.map_or("なし".to_owned(), |c| c.to_string()),
+                        clip_tail(output.all.trim(), 1000)
+                    ),
                 )));
             }
             if many {
@@ -12524,14 +12553,22 @@ impl Session {
                             true,
                         ))
                     }
-                    Err(e) => return Err((format!("Slack CLI を起動できませんでした: {e}"), true)),
+                    Err(e) => {
+                        return Err((
+                            malakt_ai::fault("Slack CLI を起動できませんでした。", e),
+                            true,
+                        ))
+                    }
                 };
             if output.code != Some(0) {
                 return Err((
-                    format!(
-                        "Slack CLI が失敗しました（終了コード {}）: {}",
-                        output.code.map_or("なし".to_owned(), |c| c.to_string()),
-                        clip_tail(output.all.trim(), 1000)
+                    malakt_ai::fault(
+                        "Slack CLI が失敗しました。",
+                        format!(
+                            "終了コード {}\n{}",
+                            output.code.map_or("なし".to_owned(), |c| c.to_string()),
+                            clip_tail(output.all.trim(), 1000)
+                        ),
                     ),
                     true,
                 ));
@@ -12559,10 +12596,13 @@ impl Session {
                 Ok(output.stdout)
             }
             Ok(output) if output.code == Some(0) => Err("gh の出力が空でした".into()),
-            Ok(output) => Err(format!(
-                "gh が失敗しました（終了コード {}）: {}",
-                output.code.map_or("なし".to_owned(), |c| c.to_string()),
-                clip_tail(output.all.trim(), 1000)
+            Ok(output) => Err(malakt_ai::fault(
+                "gh が失敗しました。",
+                format!(
+                    "終了コード {}\n{}",
+                    output.code.map_or("なし".to_owned(), |c| c.to_string()),
+                    clip_tail(output.all.trim(), 1000)
+                ),
             )),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let (url, accept) = link.api_request();
@@ -12582,7 +12622,7 @@ impl Session {
                     .await?;
                 Ok(link.format_api_response(&body))
             }
-            Err(e) => Err(format!("gh を起動できませんでした: {e}")),
+            Err(e) => Err(malakt_ai::fault("gh を起動できませんでした。", e)),
         }
     }
 
@@ -12894,7 +12934,7 @@ fn find_local(config: &AiConfig, url: &str) -> LocalFound {
 fn fetch_catalog(config: &AiConfig, url: &str) -> Result<Vec<CatalogModel>, String> {
     let text = (config.get)(url, &[])?;
     let value: Value = serde_json::from_str(&text)
-        .map_err(|e| format!("OpenCode のモデルの一覧が JSON として読めません: {e}"))?;
+        .map_err(|e| malakt_ai::fault("OpenCode のモデルの一覧を読めませんでした。", e))?;
     provider::parse_catalog(&value)
 }
 

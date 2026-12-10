@@ -143,11 +143,9 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
                         .ok_or_else(|| "である吾輩は猫である名前はまだ無いどこで生".into());
                 }
                 sent.lock().unwrap().push(body.clone());
-                replies
-                    .lock()
-                    .unwrap()
-                    .pop_front()
-                    .ok_or_else(|| "感じがあったばかりである吾輩は猫".into())
+                replies.lock().unwrap().pop_front().ok_or_else(|| {
+                    malakt_ai::fault("感じがあったばかりである。", "q7xk2mvp y9fz3wqd")
+                })
             }
         }),
         get: Arc::new(|url, _| {
@@ -2153,6 +2151,49 @@ fn a_shell_window_reads_no_chat_notices(cx: &mut TestAppContext) {
 every_place!(
     every_place_reads_the_notices_of_an_opened_chat,
     opening_a_chat_here_reads_its_notices
+);
+
+fn shows_a_failure_in_one_short_line_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.first.id.clone());
+    say_here(cx, &here, "吾輩は猫である。");
+    let items = {
+        let cx = &mut here.cx(cx);
+        let talk = cx.update(|cx| here.chat.read(cx).session().clone());
+        for _ in 0..1500 {
+            cx.run_until_parked();
+            if cx.update(|cx| {
+                let s = talk.read(cx);
+                !s.busy && matches!(s.items.last(), Some(Item::Error(_)))
+            }) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        cx.update(|cx| {
+            talk.update(cx, |s, cx| {
+                s.items.push(Item::Error(
+                    format!("感じがあったばかりである。\n{}", "q7xk2mvp ".repeat(200)).into(),
+                ));
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|cx| talk.read(cx).items.clone())
+    };
+    let fresh = items.len() - 2;
+    assert_eq!(
+        items[fresh],
+        Item::Error("感じがあったばかりである。".into()),
+        "{spot:?}"
+    );
+    let one_line = bounds_here(cx, &here, ("ai-error", fresh)).size.height;
+    let stored_long = bounds_here(cx, &here, ("ai-error", fresh + 1)).size.height;
+    assert_eq!(stored_long, one_line, "{spot:?}");
+}
+every_place!(
+    every_place_shows_a_failure_in_one_short_line_here,
+    shows_a_failure_in_one_short_line_here
 );
 
 fn switches_its_bot_here(cx: &mut TestAppContext, spot: Spot) {

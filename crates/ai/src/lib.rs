@@ -35,9 +35,31 @@ pub fn clip_tail(text: &str, max: usize) -> String {
     format!("（長いので先頭の {} 文字を省略）\n{tail}", count - max)
 }
 
+pub fn fault(headline: &str, detail: impl std::fmt::Display) -> String {
+    let detail = detail.to_string();
+    let detail = detail.trim();
+    if detail.is_empty() {
+        return headline.to_owned();
+    }
+    format!("{headline}\n{detail}")
+}
+
+pub fn brief(error: &str) -> &str {
+    error.lines().next().unwrap_or_default().trim_end()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fault_shows_only_its_headline() {
+        let error = fault("サーバーがエラーを返しました。", "q7xk2mvp y9fz3wqd");
+        assert_eq!(error, "サーバーがエラーを返しました。\nq7xk2mvp y9fz3wqd");
+        assert_eq!(brief(&error), "サーバーがエラーを返しました。");
+        assert_eq!(fault("吾輩は猫である。", " "), "吾輩は猫である。");
+        assert_eq!(brief("吾輩は猫である。"), "吾輩は猫である。");
+    }
 
     #[test]
     fn clip_keeps_the_tail_on_char_boundaries() {

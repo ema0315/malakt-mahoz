@@ -98,7 +98,7 @@ pub fn catalog(key: &str, get: &GetFn) -> Result<Vec<Entry>, String> {
         ],
     )?;
     let value: Value = serde_json::from_str(&text)
-        .map_err(|e| format!("Cursor のモデルの一覧が JSON として読めません: {e}"))?;
+        .map_err(|e| crate::fault("Cursor のモデルの一覧を読めませんでした。", e))?;
     parse_catalog(&value)
 }
 
@@ -118,7 +118,10 @@ fn text(value: &Value, key: &str) -> Option<String> {
 pub fn parse_catalog(payload: &Value) -> Result<Vec<Entry>, String> {
     if let Some(message) = payload.get("message").and_then(Value::as_str) {
         if !message.is_empty() {
-            return Err(message.to_owned());
+            return Err(crate::fault(
+                "Cursor のモデルの一覧を読めませんでした。",
+                message,
+            ));
         }
     }
     let mut entries = Vec::new();
@@ -968,9 +971,12 @@ pub fn cli_failure(code: Option<i32>, output: &str) -> String {
             "Cursor ではモデル {model} を使えません。「設定」の「モデル」で選び直してください"
         );
     }
-    format!(
-        "Cursor の CLI が失敗しました（終了コード {}）。\n{output}",
-        code.map_or("なし".to_owned(), |c| c.to_string())
+    crate::fault(
+        "Cursor の CLI が失敗しました。",
+        format!(
+            "終了コード {}\n{output}",
+            code.map_or("なし".to_owned(), |c| c.to_string())
+        ),
     )
 }
 
@@ -1172,10 +1178,9 @@ mod tests {
             cli_failure(Some(1), model),
             "Cursor ではモデル q7xk2mvp を使えません。「設定」の「モデル」で選び直してください"
         );
-        assert_eq!(
-            cli_failure(Some(2), "吾輩は猫である。"),
-            "Cursor の CLI が失敗しました（終了コード 2）。\n吾輩は猫である。"
-        );
+        let failed = cli_failure(Some(2), "吾輩は猫である。");
+        assert_eq!(crate::brief(&failed), "Cursor の CLI が失敗しました。");
+        assert!(failed.ends_with("終了コード 2\n吾輩は猫である。"));
     }
 
     #[test]

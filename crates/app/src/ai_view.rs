@@ -171,7 +171,7 @@ pub fn run_details(run: &Run, theme: &gpui_kit::component::Theme) -> Div {
                 theme.muted_foreground,
             ),
             Item::Error(text) if run.error.as_ref() == Some(text) => continue,
-            Item::Error(text) => (text.clone(), theme.danger),
+            Item::Error(text) => (crate::ai::brief_note(text), theme.danger),
             Item::User(text) | Item::Assistant(text) | Item::Notice(text) => {
                 (text.clone(), theme.foreground)
             }
@@ -4639,8 +4639,12 @@ impl AiPane {
                 .text_color(theme.danger_foreground)
                 .text_sm()
                 .child(
-                    crate::render::selectable_text(("ai-error-text", ix), text.clone(), cx)
-                        .selection_color(theme.danger_foreground.opacity(0.35)),
+                    crate::render::selectable_text(
+                        ("ai-error-text", ix),
+                        crate::ai::brief_note(text),
+                        cx,
+                    )
+                    .selection_color(theme.danger_foreground.opacity(0.35)),
                 )
                 .test_support()
                 .into_any_element(),
