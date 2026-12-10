@@ -112,16 +112,19 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
                         .find(|(name, _)| *name == "authorization")
                         .map(|(_, value)| value.clone())
                         .unwrap_or_default();
-                    if key.contains("cur-down")
+                    if method == "auth/exchange_user_api_key"
+                        && key.contains("cur-down")
                         && CURSOR_DOWN_ONCE.lock().unwrap().insert(key.clone())
                     {
                         return Err("w3pq".into());
                     }
                     return Ok(match method {
-                        "auth/exchange_user_api_key" => json!({"accessToken": "w8dz"}),
+                        "auth/exchange_user_api_key" => {
+                            json!({"accessToken": format!("{}-w8dz", key.trim_start_matches("Bearer "))})
+                        }
                         "aiserver.v1.DashboardService/GetCurrentPeriodUsage" => json!({
                             "billingCycleEnd": "1766880000000",
-                            "planUsage": {"totalPercentUsed": 62, "autoPercentUsed": 40, "apiPercentUsed": 85},
+                            "planUsage": {"totalPercentUsed": 62, "autoPercentUsed": 40, "apiPercentUsed": cursor_api_percent(&key)},
                             "spendLimitUsage": {"individualUsed": 320, "individualLimit": 2000}
                         }),
                         _ => json!({"planInfo": {"planName": "Pro"}}),
@@ -2327,6 +2330,48 @@ fn shows_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
     }
 }
 every_place!(every_place_shows_plan_usage_here, shows_plan_usage_here);
+
+static CURSOR_USED_MORE: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+fn cursor_api_percent(authorization: &str) -> u32 {
+    let more = CURSOR_USED_MORE
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|key| authorization == format!("Bearer {key}-w8dz"));
+    if more {
+        91
+    } else {
+        85
+    }
+}
+
+fn reads_plan_usage_again_after_a_reply_here(cx: &mut TestAppContext, spot: Spot) {
+    let key = format!("cur-more-{spot:?}");
+    let world = start(cx);
+    world.config.keys.set(Provider::Cursor, &key).unwrap();
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    wait_label_here(cx, &here, "使用量 85%", true, spot);
+    CURSOR_USED_MORE.lock().unwrap().insert(key);
+    here.cx(cx)
+        .update(|cx| malakt_mahoz::usage::used(malakt_mahoz::usage::Plan::Cursor, cx));
+    cx.run_until_parked();
+    here.cx(cx).run_until_parked();
+    assert!(labeled_here(cx, &here, "使用量 85%", true));
+    cx.executor().advance_clock(malakt_mahoz::usage::SETTLE);
+    here.cx(cx)
+        .executor()
+        .advance_clock(malakt_mahoz::usage::SETTLE);
+    wait_label_here(cx, &here, "使用量 91%", true, spot);
+}
+every_place!(
+    every_place_reads_plan_usage_again_after_a_reply_here,
+    reads_plan_usage_again_after_a_reply_here
+);
 
 static CURSOR_DOWN_ONCE: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
     std::sync::LazyLock::new(Mutex::default);
