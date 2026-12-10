@@ -11183,10 +11183,15 @@ impl Session {
             let alone = calls
                 .iter()
                 .all(|c| c.name == CHOICE_TOOL || c.name == REACT_TOOL);
+            let own_bot = this
+                .read_with(cx, |s, cx| s.current_bot(cx).map(|bot| bot.id))
+                .map_err(gone)?
+                .unwrap_or_default();
+            let lone = malakt_ai::agent::lone_split(&calls, &own_bot);
             let mut asks = HashMap::new();
             if calls.iter().filter(|c| c.name == tools::ASK_BOT).count() > 1 {
                 for (offset, call) in calls.iter().enumerate() {
-                    if call.name == tools::ASK_BOT {
+                    if call.name == tools::ASK_BOT && lone != Some(offset) {
                         let (this, config, call) = (this.clone(), config.clone(), call.clone());
                         let task = cx.spawn(async move |cx| {
                             Self::call_tool(&this, &config, &call, cx).await
@@ -11219,6 +11224,8 @@ impl Session {
                         }
                         Err(e) => Ok(Err(ToolError::Failed(e))),
                     }
+                } else if lone == Some(offset) {
+                    Ok(Err(ToolError::Failed(malakt_ai::agent::LONE_SPLIT.into())))
                 } else {
                     match asks.remove(&offset) {
                         Some(task) => task.await,
