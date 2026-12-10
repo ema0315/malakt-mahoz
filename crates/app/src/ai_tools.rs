@@ -212,6 +212,10 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
         "check_github" => "定期チェック".into(),
         "react_to_message" => format!("リアクション: {}", arg("emoji")),
         "ask_choice" => "選択肢を出す".into(),
+        "read_context_pool" => match args.get("query").and_then(Value::as_str) {
+            Some(query) => format!("コンテキストプールを検索: {query}"),
+            None => "コンテキストプールを読む".into(),
+        },
         "list_plugins" => "プラグインの一覧を取得".into(),
         "run_plugin_command" => format!("プラグインのコマンドを実行: {}", arg("command_id")),
         "set_plugin_enabled" => match args.get("enabled").and_then(Value::as_bool) {
@@ -1840,6 +1844,9 @@ impl Session {
                     .and_then(Value::as_str)
                     .ok_or("emoji が必要です")?;
                 return self.bot_react(emoji, cx);
+            }
+            "read_context_pool" => {
+                return malakt_ai::compact::read_pool(self.pool_turns(), &self.pool_rules, args)
             }
             "set_ai_settings" => self.ai_set_settings(args, cx)?,
             "check_github" => {

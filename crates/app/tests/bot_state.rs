@@ -2322,6 +2322,27 @@ fn shows_api_cost_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_shows_api_cost_here, shows_api_cost_here);
 
+fn shows_context_size_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    wait_label_here(cx, &here, "API 料金 $0.00", true, spot);
+    let mut reply = text_reply("はい");
+    reply["usage"] =
+        json!({"input_tokens": 1_000, "cache_read_input_tokens": 4_000, "output_tokens": 412});
+    world.reply(reply);
+    say_here(cx, &here, "吾輩は猫");
+    wait_here(cx, &here, "生れたかと");
+    hover_usage_here(cx, &here, None);
+    assert_eq!(
+        usage_tip_here(cx, &here).last().map(String::as_str),
+        Some("コンテキスト 5.4K / 1M 1%"),
+        "{spot:?}"
+    );
+    click_here(cx, &here, "ai-usage");
+    wait_label_here(cx, &here, "コンテキスト 5.4K / 1M 1%", false, spot);
+}
+every_place!(every_place_shows_context_size_here, shows_context_size_here);
+
 fn shows_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     world.config.keys.set(Provider::Cursor, "cur-1").unwrap();

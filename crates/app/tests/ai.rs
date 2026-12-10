@@ -13,7 +13,7 @@ use gpui_kit::{
 use malakt_ai::forge;
 use malakt_ai::keys::{KeyStore, MemoryKeys, Source};
 use malakt_ai::shell::{Shell, Spec};
-use malakt_ai::{Effort, Provider};
+use malakt_ai::{Effort, Provider, Turn};
 use malakt_core::{Scope, Status, Store, TaskDraft, TaskFilter};
 use malakt_mahoz::ai::{
     self, GithubAccount, Item, KeyState, LineKind, RunKind, Session, ShellPlace, ToolState, Watch,
@@ -15283,4 +15283,59 @@ fn the_switches_turn_notifications_on_and_off(cx: &mut TestAppContext) {
     assert_eq!(catch_state(cx), malakt_mahoz::catch::State::Off);
     click(cx, window, "catch-browser");
     assert!(!cx.update(|cx| catcher.read(cx).browser));
+}
+
+#[gpui_kit::test]
+fn a_conversation_over_the_window_is_shortened_and_the_pool_keeps_every_word(
+    cx: &mut TestAppContext,
+) {
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+    let shared = session(cx);
+    cx.update(|cx| shared.update(cx, |s, cx| s.set_model("y9fz3wqd", cx)));
+    let long = "吾輩は猫である。".repeat(7_500);
+    for round in 0..5 {
+        world.reply(text_reply("はい"));
+        let text = format!("q7xk2mvp{round}\n{long}");
+        cx.update(|cx| shared.update(cx, |s, cx| s.send(&text, String::new(), cx)));
+        wait(cx, "名前はまだ無い", |s| !s.busy);
+    }
+    assert_eq!(world.sent().len(), 5);
+
+    world.fail(
+        "サーバーがエラーを返しました（400）。prompt is too long: 400000 tokens > 300000 maximum",
+    );
+    world.tool("p1", "read_context_pool", json!({"query": "q7xk2mvp0"}));
+    world.reply(text_reply("どこで生れたか"));
+    cx.update(|cx| shared.update(cx, |s, cx| s.send("q7xk2mvp0 の話", String::new(), cx)));
+    wait(cx, "とんと見当がつかぬ", |s| !s.busy);
+
+    let sent = world.sent();
+    assert_eq!(sent.len(), 8);
+    let size = |ix: usize| sent[ix].2["messages"].to_string().chars().count();
+    assert!(size(4) < 60_000 * 2, "{}", size(4));
+    assert!(size(6) < size(5), "{} {}", size(6), size(5));
+    let first = sent[6].2["messages"][0]["content"].to_string();
+    assert!(first.contains("q7xk2mvp0"), "{first}");
+    let pool = sent[7].2["messages"].to_string();
+    assert!(pool.contains("\\\"n\\\":0"), "{pool}");
+    assert!(size(7) - size(6) < 2_000);
+
+    let kept = read(cx, |s| {
+        s.pool_turns()
+            .iter()
+            .filter(|t| matches!(t, Turn::User(text) if text.contains(&long)))
+            .count()
+    });
+    assert_eq!(kept, 5);
+    let meter = read(cx, |s| s.context_meter()).unwrap();
+    assert!(meter.contains(" / 300K "), "{meter}");
+
+    let chat = read(cx, |s| s.chat_id().to_owned());
+    cx.update(|cx| shared.update(cx, |s, cx| s.clear(cx)));
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.context_meter()), None);
+    shared.update(cx, |s, cx| s.open_chat(&chat, cx));
+    cx.run_until_parked();
+    assert_eq!(read(cx, |s| s.context_meter()), Some(meter));
+    assert_eq!(read(cx, |s| s.pool_turns().len()), 14);
 }

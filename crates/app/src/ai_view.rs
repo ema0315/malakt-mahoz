@@ -5154,7 +5154,8 @@ impl AiPane {
                     .into_any_element(),
             );
         }
-        if let Some(usage) = crate::usage::pill(provider, &usage_key, cx) {
+        let context = session.context_meter();
+        if let Some(usage) = crate::usage::pill(provider, &usage_key, context, cx) {
             pills.push(usage);
         }
         pills
