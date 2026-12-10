@@ -426,7 +426,7 @@ fn artifact_json(a: &malakt_core::artifact::Artifact) -> Value {
 }
 
 fn artifact_kind(args: &Value) -> Result<Option<malakt_core::artifact::Kind>, String> {
-    match optional(args, "kind") {
+    match optional(args, "kind").filter(|k| !k.is_empty()) {
         None => Ok(None),
         Some(text) => malakt_core::artifact::Kind::parse(text)
             .map(Some)
@@ -434,10 +434,22 @@ fn artifact_kind(args: &Value) -> Result<Option<malakt_core::artifact::Kind>, St
     }
 }
 
-fn edited_artifact(body: &str, edits: &Value) -> Result<String, String> {
-    let edits = edits
-        .as_array()
-        .ok_or_else(|| "edits は配列で渡してください".to_owned())?;
+fn artifact_edits(args: &Value) -> Result<Option<Vec<Value>>, String> {
+    let edits = match args.get("edits") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(text)) if text.trim().is_empty() => return Ok(None),
+        Some(Value::String(text)) => serde_json::from_str::<Value>(text)
+            .map_err(|_| "edits は配列で渡してください".to_owned())?,
+        Some(edits) => edits.clone(),
+    };
+    match edits {
+        Value::Array(edits) if edits.is_empty() => Ok(None),
+        Value::Array(edits) => Ok(Some(edits)),
+        _ => Err("edits は配列で渡してください".to_owned()),
+    }
+}
+
+fn edited_artifact(body: &str, edits: &[Value]) -> Result<String, String> {
     let mut body = body.to_owned();
     for (n, edit) in edits.iter().enumerate() {
         let n = n + 1;
@@ -2938,19 +2950,21 @@ pub fn execute(
         }
         "update_artifact" => {
             let id = required(args, "id")?;
-            let body = match (optional(args, "content"), args.get("edits")) {
-                (Some(_), Some(edits)) if !edits.is_null() => {
+            let body = match (optional(args, "content"), artifact_edits(args)?) {
+                (Some(content), Some(_)) if !content.is_empty() => {
                     return Err("content と edits は、どちらか一方だけを渡してください".into())
                 }
-                (Some(content), _) => Some(content.to_owned()),
-                (None, Some(edits)) if !edits.is_null() => {
+                (_, Some(edits)) => {
                     let now = store.artifact(id).map_err(core)?.body;
-                    Some(edited_artifact(&now, edits)?)
+                    Some(edited_artifact(&now, &edits)?)
                 }
-                _ => None,
+                (Some(content), None) => Some(content.to_owned()),
+                (None, None) => None,
             };
             let patch = malakt_core::artifact::Patch {
-                title: optional(args, "title").map(str::to_owned),
+                title: optional(args, "title")
+                    .filter(|t| !t.trim().is_empty())
+                    .map(str::to_owned),
                 kind: artifact_kind(args)?,
                 body,
                 task_id: optional(args, "task_id")
@@ -4708,6 +4722,43 @@ mod tests {
             let mb = artifact::MAX_BODY_BYTES / (1024 * 1024);
             assert!(content.contains(&format!("{mb} MB まで")));
         }
+    }
+
+    #[test]
+    fn rewrites_that_fill_every_field_replace_the_artifact() {
+        let mut store = Store::open_in_memory().unwrap();
+        let made = run(
+            &mut store,
+            "create_artifact",
+            json!({"title": "かっ", "kind": "markdown", "content": "# かっ"}),
+        );
+        let id = made["id"].as_str().unwrap();
+
+        let filled = run(
+            &mut store,
+            "update_artifact",
+            json!({"id": id, "title": "", "kind": "", "content": "<h1>吾輩</h1>", "edits": []}),
+        );
+        assert_eq!(filled["title"], "かっ");
+        assert_eq!(filled["kind"], "markdown");
+        assert_eq!(
+            run(&mut store, "get_artifact", json!({"id": id}))["content"],
+            "<h1>吾輩</h1>"
+        );
+        run(
+            &mut store,
+            "update_artifact",
+            json!({"id": id, "content": "", "edits": [{"old": "吾輩", "new": "猫"}]}),
+        );
+        run(
+            &mut store,
+            "update_artifact",
+            json!({"id": id, "edits": "[{\"old\": \"猫\", \"new\": \"名前\"}]"}),
+        );
+        assert_eq!(
+            run(&mut store, "get_artifact", json!({"id": id}))["content"],
+            "<h1>名前</h1>"
+        );
     }
 
     #[test]
