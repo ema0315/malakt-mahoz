@@ -1,0 +1,76 @@
+diff --git a/src/events.rs b/src/events.rs
+index d308bfa..42f87e7 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -28,6 +28,7 @@ pub(crate) const WM_GPUI_FORCE_UPDATE_WINDOW: u32 = WM_USER + 5;
+ pub(crate) const WM_GPUI_KEYBOARD_LAYOUT_CHANGED: u32 = WM_USER + 6;
+ pub(crate) const WM_GPUI_GPU_DEVICE_LOST: u32 = WM_USER + 7;
+ pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_USER + 10;
++pub(crate) const WM_GPUI_IME_POSITION_CHANGED: u32 = WM_USER + 11;
+ 
+ const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
+ 
+@@ -159,7 +160,8 @@ impl WindowsWindowInner {
+             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
+             WM_GPUI_CURSOR_STYLE_CHANGED
+             | WM_GPUI_FORCE_UPDATE_WINDOW
+-            | WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(handle, msg, wparam, lparam),
++            | WM_GPUI_GPU_DEVICE_LOST
++            | WM_GPUI_IME_POSITION_CHANGED => self.handle_gpui_events(handle, msg, wparam, lparam),
+             _ => None,
+         };
+         if let Some(n) = handled {
+@@ -1326,6 +1328,10 @@ impl WindowsWindowInner {
+             WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(lparam),
+             WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true),
+             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
++            WM_GPUI_IME_POSITION_CHANGED => {
++                self.update_ime_position(handle, unpack_ime_position(lparam));
++                Some(0)
++            }
+             _ => unreachable!(),
+         }
+     }
+@@ -1726,6 +1732,21 @@ fn process_key(vkey: VIRTUAL_KEY, scan_code: u16) -> (Option<String>, bool) {
+     )
+ }
+ 
++// The IME position is reported from inside a frame, while the app is busy. The IME may answer
++// `ImmSetCompositionWindow` with composition messages, which the app can't take then, so the
++// window moves the IME from its message loop instead.
++pub(crate) fn pack_ime_position(caret_position: POINT) -> LPARAM {
++    LPARAM((((caret_position.y as u32 as u64) << 32) | caret_position.x as u32 as u64) as isize)
++}
++
++pub(crate) fn unpack_ime_position(lparam: LPARAM) -> POINT {
++    let packed = lparam.0 as u64;
++    POINT {
++        x: packed as u32 as i32,
++        y: (packed >> 32) as u32 as i32,
++    }
++}
++
+ fn parse_ime_composition_string(ctx: HIMC, comp_type: IME_COMPOSITION_STRING) -> Option<Vec<u16>> {
+     unsafe {
+         let string_len = ImmGetCompositionStringW(ctx, comp_type, None, 0);
+diff --git a/src/window.rs b/src/window.rs
+index 6727168..36a5a6d 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1071,7 +1071,15 @@ impl PlatformWindow for WindowsWindow {
+                 + ((bounds.size.height.as_f32() * scale_factor) as i32 / 2),
+         };
+ 
+-        self.0.update_ime_position(self.0.hwnd, caret_position);
++        unsafe {
++            PostMessageW(
++                Some(self.0.hwnd),
++                WM_GPUI_IME_POSITION_CHANGED,
++                WPARAM(self.0.validation_number),
++                pack_ime_position(caret_position),
++            )
++            .log_err();
++        }
+     }
+ 
+     fn play_system_bell(&self) {
