@@ -50,6 +50,7 @@ pub(crate) struct TestWindowState {
     virtual_keyboard_requests: usize,
     maximized: bool,
     moves_started: usize,
+    ime_positions: Vec<(Bounds<Pixels>, bool)>,
     virtual_keyboard_dismissals: usize,
     moved_callback: Option<Box<dyn FnMut()>>,
     display_changed_callback: Option<Box<dyn FnMut()>>,
@@ -128,6 +129,7 @@ impl TestWindow {
             virtual_keyboard_requests: 0,
             maximized: false,
             moves_started: 0,
+            ime_positions: Vec::new(),
             virtual_keyboard_dismissals: 0,
             moved_callback: None,
             display_changed_callback: None,
@@ -261,6 +263,26 @@ impl TestWindow {
     /// How many times the window asked the platform to let the user drag it.
     pub fn moves_started(&self) -> usize {
         self.0.lock().moves_started
+    }
+
+    /// The caret positions the window told the IME, each with whether the window still had
+    /// its input handler to take the IME's answer.
+    pub fn ime_positions(&self) -> Vec<(Bounds<Pixels>, bool)> {
+        self.0.lock().ime_positions.clone()
+    }
+
+    /// Sends the IME's composition text to the window's input handler, as Windows does on
+    /// `WM_IME_COMPOSITION`. Returns whether the window had an input handler to take it.
+    pub fn simulate_ime_composition(&self, text: &str) -> bool {
+        let Some(mut input_handler) = self.0.lock().input_handler.take() else {
+            return false;
+        };
+        input_handler.replace_and_mark_text_in_range(None, text, None);
+        let mut state = self.0.lock();
+        if state.input_handler.is_none() {
+            state.input_handler = Some(input_handler);
+        }
+        true
     }
 
     /// Moves the window to `origin` on the screen, keeping its size.
@@ -768,7 +790,11 @@ impl PlatformWindow for TestWindow {
         state.start_external_drag_result
     }
 
-    fn update_ime_position(&self, _bounds: Bounds<Pixels>) {}
+    fn update_ime_position(&self, bounds: Bounds<Pixels>) {
+        let mut state = self.0.lock();
+        let connected = state.input_handler.is_some();
+        state.ime_positions.push((bounds, connected));
+    }
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {
         None

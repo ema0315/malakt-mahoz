@@ -507,6 +507,23 @@ impl TestAppContext {
         self.test_window(window_handle).moves_started()
     }
 
+    /// Sends the IME's composition text to the window's input handler, as Windows does on
+    /// `WM_IME_COMPOSITION`. Returns whether the window had an input handler to take it.
+    pub fn simulate_ime_composition(&self, window_handle: AnyWindowHandle, text: &str) -> bool {
+        let taken = self.test_window(window_handle).simulate_ime_composition(text);
+        self.run_until_parked();
+        taken
+    }
+
+    /// The caret positions the window told the IME, each with whether the window still had
+    /// its input handler to take the IME's answer (`Window::invalidate_character_coordinates`).
+    pub fn window_ime_positions(
+        &self,
+        window_handle: AnyWindowHandle,
+    ) -> Vec<(crate::Bounds<crate::Pixels>, bool)> {
+        self.test_window(window_handle).ime_positions()
+    }
+
     /// Delivers a frame request to the window, as the display's frame source would. The
     /// window draws only what changed since the last frame.
     pub fn simulate_window_frame(&self, window_handle: AnyWindowHandle) {

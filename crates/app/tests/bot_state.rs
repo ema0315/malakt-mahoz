@@ -8746,6 +8746,52 @@ every_place!(
     up_and_down_reach_the_ends_of_the_input_here
 );
 
+fn keeps_the_input_open_to_the_ime_while_it_tells_the_caret_here(
+    cx: &mut TestAppContext,
+    spot: Spot,
+) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    world.say_back("という考も");
+    let chat = here.chat.clone();
+    let mut on = here.cx(cx);
+    ui(&mut on, here.window, |window, cx| {
+        chat.update(cx, |pane, cx| pane.focus_input(window, cx));
+        window.input("名前は", cx);
+    });
+    frame_at(&mut on, here.window);
+    for composing in ["わがはい", "吾輩", "吾輩は猫"] {
+        assert!(
+            on.simulate_ime_composition(here.window, composing),
+            "{spot:?}"
+        );
+        frame_at(&mut on, here.window);
+    }
+    let positions = on.window_ime_positions(here.window);
+    assert!(!positions.is_empty(), "{spot:?}");
+    assert!(
+        positions.iter().all(|(_, connected)| *connected),
+        "{spot:?}"
+    );
+    ui(&mut on, here.window, |window, cx| {
+        window.input("吾輩は猫", cx);
+        chat.update(cx, |pane, cx| pane.submit(window, cx));
+    });
+    wait_here(cx, &here, "生れたかと");
+    let items = here
+        .cx(cx)
+        .update(|cx| here.chat.read(cx).session().read(cx).items.clone());
+    assert_eq!(
+        items.first(),
+        Some(&Item::User("名前は吾輩は猫".into())),
+        "{spot:?}"
+    );
+}
+every_place!(
+    every_place_keeps_the_input_open_to_the_ime_while_it_tells_the_caret,
+    keeps_the_input_open_to_the_ime_while_it_tells_the_caret_here
+);
+
 fn picks_the_ai_of_its_own_bot_in_the_settings_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.b.id.clone());

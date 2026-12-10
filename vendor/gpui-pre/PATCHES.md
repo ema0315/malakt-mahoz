@@ -135,3 +135,10 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 18 か所だけ�
 - `ExternalText` と `FileDropEvent::TextEntered` を足しました。OS の層（`vendor/gpui-pre-windows`・`vendor/gpui-pre-macos`・`vendor/gpui-pre-linux`）が文字を読んで送り、要素は `on_drop::<ExternalText>` で受けます。運ぶ物の絵はないので、ドラッグは `still` で始めます。
 - ドロップの出来事（`PlatformInput::FileDrop`）を、マウスの入力として数えます。元は、キーを打ったあとにドロップすると、ポインターの下の要素がホバーしていないとみなされ、ドロップが落ちませんでした。
 - `crates/app/tests/ui.rs` の `every_task_place_takes_dropped_links_and_files`、`crates/app/tests/bot_state.rs` の `every_place_takes_dropped_text_here`、`crates/app/tests/term.rs` の `every_shell_place_types_dropped_text_into_the_terminal`、`crates/app/tests/browser.rs` の `every_shell_place_opens_dropped_links_and_files` が確かめます。
+
+入力欄が IME に変換の窓の位置を伝える間も、ウィンドウの入力先を外さないようにしました（`ime-keeps-input.patch`）。
+
+- 元の `Window::invalidate_character_coordinates` は、入力先（`PlatformInputHandler`）をウィンドウから取り出したまま `update_ime_position` を呼んでいました。Windows はこの中で `ImmSetCompositionWindow` と `ImmSetCandidateWindow` を呼び、IME はその間に変換中の文字（`WM_IME_COMPOSITION`）を送ることがあります。入力先がないので、その文字は入力欄に届かず `DefWindowProcW` に回っていました。
+- 入力先から位置を読んだら、入力先をウィンドウに戻してから `update_ime_position` を呼びます。
+- テスト用に、IME の変換中の文字を入力先に送る `TestAppContext::simulate_ime_composition` と、IME に伝えた位置と、そのとき入力先がウィンドウにあったかを返す `TestAppContext::window_ime_positions` を足しました。
+- `crates/app/tests/bot_state.rs` の `every_place_keeps_the_input_open_to_the_ime_while_it_tells_the_caret` が確かめます。

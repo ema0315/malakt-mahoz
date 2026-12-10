@@ -7617,11 +7617,15 @@ impl Window {
     /// Updates the IME panel position suggestions for languages like japanese, chinese.
     pub fn invalidate_character_coordinates(&self) {
         self.on_next_frame(|window, cx| {
-            if let Some(mut input_handler) = window.platform_window.take_input_handler() {
-                if let Some(bounds) = input_handler.selected_bounds(window, cx) {
-                    window.platform_window.update_ime_position(bounds);
-                }
-                window.platform_window.set_input_handler(input_handler);
+            let Some(mut input_handler) = window.platform_window.take_input_handler() else {
+                return;
+            };
+            let bounds = input_handler.selected_bounds(window, cx);
+            // The IME may send composition messages while it moves its window, so the input
+            // handler must be back in place before the platform is told where the caret is.
+            window.platform_window.set_input_handler(input_handler);
+            if let Some(bounds) = bounds {
+                window.platform_window.update_ime_position(bounds);
             }
         });
     }
