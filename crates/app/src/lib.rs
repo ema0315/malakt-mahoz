@@ -251,6 +251,7 @@ pub fn init_with(store: malakt_core::Store, ai: AiConfig, cx: &mut App) {
         ai::init(ai, cx);
     }
     term::init(cx);
+    usage::start(cx);
     downloads::init(cx);
     far_drag::init(cx);
     ai_tools::init(cx);
