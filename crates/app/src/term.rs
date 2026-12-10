@@ -211,6 +211,7 @@ pub struct Terms {
     pub(crate) pdf_running: std::collections::HashSet<u64>,
     pub(crate) previews: std::collections::HashMap<u64, crate::browser::Preview>,
     pub(crate) preview_gen: u64,
+    pub(crate) saves_after_preview: std::collections::HashMap<(u64, u64), Vec<(u64, PathBuf)>>,
 }
 
 pub struct SharedTerms(pub Entity<Terms>);
@@ -322,6 +323,7 @@ impl Terms {
             pdf_running: Default::default(),
             previews: Default::default(),
             preview_gen: 0,
+            saves_after_preview: Default::default(),
         };
         if !remote {
             terms.restore_pages(cx);
