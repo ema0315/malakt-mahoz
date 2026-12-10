@@ -3484,8 +3484,10 @@ pub fn shows_in_shell(summary: &str) -> bool {
             .any(|cli| summary.starts_with(&format!("{} に頼む: ", cli.label())))
 }
 
+pub const NOTE_HEAD: &str = "\n\n（アプリからの補足）\n";
+
 pub fn turn_note(now: &str, place: &str, extra: &str) -> String {
-    let mut note = format!("\n\n（アプリからの補足）\n今は {now} です。");
+    let mut note = format!("{NOTE_HEAD}今は {now} です。");
     for part in [place, extra] {
         if !part.trim().is_empty() {
             note.push('\n');
@@ -3580,6 +3582,8 @@ pub fn workspace_rules(
 
 pub const COMMENT_RULE: &str = "コメントは、あとでタスクを読む人に要る事実だけを書いてください（決まったこと、分かったこと、変わった状態、次にすること）。「確認しました」「レビューしました」「対応しました」のように、作業をしたことだけを伝える文は書かないでください。「まだ〜していません」「〜は未確認です」のように、していないことも書かないでください。書く事実がなければ、コメントを書かないでください。";
 
+pub const RULES_HEAD: &str = "ユーザーが決めたルールです。いつも従ってください。";
+
 pub fn system_prompt(rules: &str) -> String {
     system_prompt_as(None, rules)
 }
@@ -3589,10 +3593,7 @@ pub fn system_prompt_as(bot: Option<&AiBot>, rules: &str) -> String {
     let rules = if rules.trim().is_empty() {
         String::new()
     } else {
-        format!(
-            "\n\nユーザーが決めたルールです。いつも従ってください。\n{}",
-            rules.trim()
-        )
+        format!("\n\n{RULES_HEAD}\n{}", rules.trim())
     };
     let prompt = format!(
         "あなたは、タスク管理アプリ malakt-mahoz の中で動くアシスタントです。\

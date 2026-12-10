@@ -9,6 +9,7 @@ use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use malakt_ai::compact::{short_count, ContextSize, Part};
 use malakt_ai::keys::{self, Source};
 use malakt_ai::usage::{self as meter, Meter, Prices, TalkFn, Tokens};
 use malakt_ai::Provider;
@@ -557,37 +558,147 @@ fn source_of(key: &KeyState) -> Option<Source> {
     }
 }
 
-fn context_pill(text: String, cx: &App) -> AnyElement {
+fn context_pill(context: ContextSize, cx: &App) -> AnyElement {
+    let text = context.text();
     let label = format!("{CONTEXT_LABEL} {text}");
-    div()
-        .id("ai-context-face")
-        .flex_none()
-        .h(px(28.))
-        .px_2()
-        .flex()
-        .items_center()
-        .mono_font(cx)
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .aria_label(label.clone())
-        .tooltip(move |window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+    gpui_kit::component::popover::Popover::new("ai-context-menu")
+        .anchor(Anchor::BottomLeft)
+        .p_0()
+        .w(px(300.))
+        .trigger(
+            button("ai-context")
+                .ghost()
+                .small()
+                .h(px(28.))
+                .px_2()
+                .tooltip(label.clone())
+                .child(
+                    div()
+                        .id("ai-context-face")
+                        .mono_font(cx)
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .aria_label(label)
+                        .child(text)
+                        .test_support(),
+                )
+                .on_click(|_, _, _| {}),
+        )
+        .content(move |_, _, cx| {
+            div()
+                .px_4()
+                .py_3()
+                .child(context_gauge(&context, cx))
+                .into_any_element()
         })
-        .child(text)
-        .test_support()
         .into_any_element()
+}
+
+pub fn part_label(part: Part) -> &'static str {
+    match part {
+        Part::System => "システムプロンプト",
+        Part::Rules => "ルール",
+        Part::Tools => "ツール定義",
+        Part::Plugins => "プラグインのツール",
+        Part::Index => "会話の索引",
+        Part::Notes => "アプリの補足",
+        Part::Talk => "会話",
+        Part::Results => "ツールの結果",
+        Part::Files => "添付ファイル",
+    }
+}
+
+fn part_color(part: Part, cx: &App) -> Hsla {
+    let theme = cx.theme();
+    match part {
+        Part::System => theme.muted_foreground,
+        Part::Rules => theme.green,
+        Part::Tools => theme.magenta,
+        Part::Plugins => theme.red_light,
+        Part::Index => theme.cyan,
+        Part::Notes => theme.yellow_light,
+        Part::Talk => theme.blue,
+        Part::Results => theme.yellow,
+        Part::Files => theme.red,
+    }
+}
+
+fn context_gauge(context: &ContextSize, cx: &App) -> Div {
+    let theme = cx.theme();
+    let text = context.text();
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(priced("ai-usage-context", CONTEXT_LABEL, text, cx).test_support())
+        .child(
+            div()
+                .id("ai-context-bar")
+                .h(px(6.))
+                .w_full()
+                .flex()
+                .gap(px(2.))
+                .children(context.parts.iter().map(|(part, size)| {
+                    div()
+                        .id(("ai-context-fill", *part as usize))
+                        .flex_shrink(1.)
+                        .min_w(px(2.))
+                        .h_full()
+                        .rounded_full()
+                        .bg(part_color(*part, cx))
+                        .w(relative(context.share(*size)))
+                        .test_support()
+                }))
+                .child(div().flex_1().h_full().rounded_full().bg(theme.muted))
+                .test_support(),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(context.parts.iter().map(|(part, size)| {
+                    let label = part_label(*part);
+                    let count = short_count(*size);
+                    div()
+                        .id(("ai-context-part", *part as usize))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .text_xs()
+                        .aria_label(format!("{label} {count}"))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .size(px(8.))
+                                        .rounded(px(2.))
+                                        .bg(part_color(*part, cx)),
+                                )
+                                .child(div().truncate().child(label)),
+                        )
+                        .child(number(count, cx))
+                        .test_support()
+                })),
+        )
 }
 
 pub fn pill(
     provider: Provider,
     key: &KeyState,
-    context: Option<String>,
+    context: Option<ContextSize>,
     cx: &mut App,
 ) -> Option<AnyElement> {
     let source = source_of(key);
     let billing = billing(provider, source);
     if source.is_none() || billing == Billing::Free {
-        return context.map(|text| context_pill(text, cx));
+        return context.map(|context| context_pill(context, cx));
     }
     let usage = present(cx)?;
     let started = usage.read(cx).started(billing);
@@ -741,11 +852,11 @@ fn tip_lines(billing: Billing, usage: &Usage) -> Vec<(String, Option<String>)> {
     }
 }
 
-fn tip(billing: Billing, context: Option<String>, cx: &App) -> AnyElement {
+fn tip(billing: Billing, context: Option<ContextSize>, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let mut lines = tip_lines(billing, shared(cx).read(cx));
-    if let Some(text) = context {
-        lines.push((format!("{CONTEXT_LABEL} {text}"), None));
+    if let Some(context) = context {
+        lines.push((format!("{CONTEXT_LABEL} {}", context.text()), None));
     }
     div()
         .id("ai-usage-tip")
@@ -868,9 +979,14 @@ fn head(title: SharedString, sub: Option<String>, page: Option<String>, cx: &App
         })
 }
 
-fn panel(provider: Provider, billing: Billing, context: Option<String>, cx: &App) -> AnyElement {
+fn panel(
+    provider: Provider,
+    billing: Billing,
+    context: Option<ContextSize>,
+    cx: &App,
+) -> AnyElement {
     let usage = usage_panel(provider, billing, cx);
-    let Some(text) = context else {
+    let Some(context) = context else {
         return usage;
     };
     div()
@@ -883,7 +999,7 @@ fn panel(provider: Provider, billing: Billing, context: Option<String>, cx: &App
                 .py_3()
                 .border_t_1()
                 .border_color(cx.theme().border)
-                .child(priced("ai-usage-context", CONTEXT_LABEL, text, cx).test_support()),
+                .child(context_gauge(&context, cx)),
         )
         .into_any_element()
 }
