@@ -528,7 +528,11 @@ fn ring(percent: f64, cx: &App) -> AnyElement {
 }
 
 fn left_text(used: f64) -> String {
-    format!("残り {:.0}%", (100. - used).clamp(0., 100.))
+    format!("残り {}", left_percent(used))
+}
+
+fn left_percent(used: f64) -> String {
+    format!("{:.0}%", (100. - used).clamp(0., 100.))
 }
 
 fn left_fraction(used: f64) -> f32 {
@@ -585,10 +589,13 @@ pub fn pill(provider: Provider, key: &KeyState, cx: &mut App) -> Option<AnyEleme
                 .when(meter.is_some(), |d| {
                     d.child(
                         div()
-                            .mono_font(cx)
+                            .flex()
+                            .items_baseline()
+                            .gap_1()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child(left.clone()),
+                            .child("残り")
+                            .child(div().mono_font(cx).child(left_percent(percent))),
                     )
                 })
                 .into_any_element();
@@ -616,6 +623,7 @@ pub fn pill(provider: Provider, key: &KeyState, cx: &mut App) -> Option<AnyEleme
     Some(
         div()
             .id("ai-usage-hover")
+            .flex_none()
             .tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::element(move |_, cx| tip(billing, cx))
                     .build(window, cx)
@@ -998,13 +1006,14 @@ fn panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::{
-        asks_usage, bill, billing, left_fraction, left_text, money, reset_label, Billing, Plan,
-        Prices, Provider, Source, UsageRow,
+        asks_usage, bill, billing, left_fraction, left_percent, left_text, money, reset_label,
+        Billing, Plan, Prices, Provider, Source, UsageRow,
     };
 
     #[test]
     fn usage_is_told_by_what_is_left() {
         assert_eq!(left_text(12.), "残り 88%");
+        assert_eq!(left_percent(12.), "88%");
         assert_eq!(left_fraction(12.), 0.88);
     }
     use chrono::TimeZone;
