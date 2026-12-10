@@ -2080,6 +2080,7 @@ impl Terms {
                     | Event::Lock
                     | Event::Translate
                     | Event::Key(_)
+                    | Event::PdfSaved { .. }
             ) {
                 return;
             }
