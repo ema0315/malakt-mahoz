@@ -212,6 +212,7 @@ pub fn summary(name: &str, args: &Value) -> Option<String> {
         "check_github" => "定期チェック".into(),
         "react_to_message" => format!("リアクション: {}", arg("emoji")),
         "ask_choice" => "選択肢を出す".into(),
+        "compact_context" => "会話を詰める".into(),
         "read_context_pool" => match args.get("query").and_then(Value::as_str) {
             Some(query) => format!("コンテキストプールを検索: {query}"),
             None => "コンテキストプールを読む".into(),
@@ -1847,6 +1848,16 @@ impl Session {
             }
             "read_context_pool" => {
                 return malakt_ai::compact::read_pool(self.pool_turns(), &self.pool_rules, args)
+            }
+            "compact_context" => {
+                let point = malakt_ai::compact::squeeze_point(self.pool_turns());
+                if point == 0 {
+                    return Err("詰める前のやり取りがありません".into());
+                }
+                self.squeezed = point;
+                return Ok(format!(
+                    "ここより前の {point} 件のやり取りを、話題ごとの見出しと番号だけにしました。次の送信から使います。元の全文はコンテキストプールにあります。"
+                ));
             }
             "set_ai_settings" => self.ai_set_settings(args, cx)?,
             "check_github" => {

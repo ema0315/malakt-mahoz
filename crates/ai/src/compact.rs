@@ -341,6 +341,32 @@ pub fn fit(turns: &[Turn], room: u64) -> Option<Vec<Turn>> {
     Some(out)
 }
 
+pub fn squeeze_point(turns: &[Turn]) -> usize {
+    (1..turns.len())
+        .rev()
+        .find(|&ix| {
+            starts_message(turns, ix) && matches!(turns[ix], Turn::User(_) | Turn::Files(_))
+        })
+        .unwrap_or(0)
+}
+
+pub fn fit_from(turns: &[Turn], room: u64, squeezed: usize) -> Option<Vec<Turn>> {
+    let squeezed = squeezed.min(turns.len());
+    if squeezed == 0 {
+        return fit(turns, room);
+    }
+    let head = digest(&turns[..squeezed], (room / 10).max(1), false);
+    let tail = &turns[squeezed..];
+    if tokens_of(&head) + turns_tokens(tail) > room {
+        return fit(turns, room);
+    }
+    let mut out = vec![Turn::User(head)];
+    out.extend(tail.iter().cloned());
+    let mut out = join_users(out);
+    strip_thinking(&mut out);
+    Some(out)
+}
+
 pub fn is_overflow(error: &str) -> bool {
     let e = error.to_lowercase();
     [
@@ -1054,5 +1080,34 @@ mod tests {
         let unknown = ContextSize::new(812, None, &[812, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(unknown.text(), "812");
         assert_eq!(unknown.share(812), 1.0);
+    }
+
+    #[test]
+    fn a_conversation_squeezed_on_request_keeps_only_the_index_and_the_last_message() {
+        let mut turns = talk(6);
+        turns.push(Turn::User("w2hd5qpe".into()));
+        let point = squeeze_point(&turns);
+        assert_eq!(point, 24);
+        let room = turns_tokens(&turns) * 2;
+        assert_eq!(fit_from(&turns, room, 0), None);
+        let sent = fit_from(&turns, room, point).unwrap();
+        assert_eq!(sent.len(), 1);
+        let Turn::User(text) = &sent[0] else {
+            panic!("{sent:?}");
+        };
+        assert!(text.starts_with(SUMMARY_HEAD), "{text}");
+        assert!(text.contains("\nn0–n3 q7xk2mvp 0\n"), "{text}");
+        assert!(text.ends_with("\n\nw2hd5qpe"), "{text}");
+        assert!(turns_tokens(&sent) * 10 < turns_tokens(&turns));
+        let mut later = turns.clone();
+        later.push(Turn::Assistant {
+            text: "名前はまだ無い。".into(),
+            calls: Vec::new(),
+            raw: None,
+        });
+        later.push(Turn::User("k3vn8rtc".into()));
+        let again = fit_from(&later, room, point).unwrap();
+        assert_eq!(again[0], sent[0]);
+        assert_eq!(again.len(), 3);
     }
 }

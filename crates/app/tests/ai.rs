@@ -15359,6 +15359,35 @@ fn the_switches_turn_notifications_on_and_off(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_chat_compacted_on_request_stays_compacted_when_opened_again(cx: &mut TestAppContext) {
+    let world = start_keyed(cx, Store::open_in_memory().unwrap(), "k");
+    let shared = session(cx);
+    for said in ["吾輩は猫", "名前はまだ無い"] {
+        world.reply(text_reply("はい"));
+        cx.update(|cx| shared.update(cx, |s, cx| s.send(said, String::new(), cx)));
+        wait(cx, "名前はまだ無い", |s| !s.busy);
+    }
+    world.tool("c1", "compact_context", json!({}));
+    world.reply(text_reply("詰めました"));
+    cx.update(|cx| shared.update(cx, |s, cx| s.send("どこで生れたか", String::new(), cx)));
+    wait(cx, "とんと見当がつかぬ", |s| !s.busy);
+    let chat = read(cx, |s| s.chat_id().to_owned());
+    cx.update(|cx| shared.update(cx, |s, cx| s.clear(cx)));
+    cx.run_until_parked();
+    shared.update(cx, |s, cx| s.open_chat(&chat, cx));
+    cx.run_until_parked();
+    world.reply(text_reply("はい"));
+    cx.update(|cx| shared.update(cx, |s, cx| s.send("何でも薄暗い", String::new(), cx)));
+    wait(cx, "じめじめした所", |s| !s.busy);
+    let sent = world.sent();
+    assert_eq!(sent.len(), 5);
+    let first = |n: usize| sent[n].2["messages"][0]["content"][0]["text"].to_string();
+    assert!(first(3).contains("会話が長いので"), "{}", first(3));
+    assert_eq!(first(4), first(3));
+    assert_eq!(read(cx, |s| s.pool_turns().len()), 10);
+}
+
+#[gpui_kit::test]
 fn a_conversation_over_the_window_is_shortened_and_the_pool_keeps_every_word(
     cx: &mut TestAppContext,
 ) {
