@@ -53,7 +53,7 @@ impl crate::ipc::Shared for Db {
             if self.unlocked != unlocked {
                 self.unlocked = unlocked;
                 if !unlocked {
-                    self.clear_opened();
+                    self.forget_held();
                 }
                 cx.notify();
             }
@@ -73,7 +73,7 @@ impl crate::ipc::Shared for Db {
                 if self.unlocked && lock::is_enabled(&self.store).unwrap_or(false) {
                     self.unlocked = false;
                     self.sync_open_mark(now);
-                    self.clear_opened();
+                    self.forget_held();
                     cx.notify();
                 }
             }
@@ -304,6 +304,13 @@ impl Db {
     pub fn clear_opened(&self) {
         let _ = std::fs::remove_dir_all(&self.opened_dir);
     }
+
+    pub fn forget_held(&mut self) {
+        self.clear_opened();
+        if let Err(error) = self.store.forget_in_memory() {
+            eprintln!("ロックしたときに、メモリの中のデータを消せませんでした: {error}");
+        }
+    }
 }
 
 impl Drop for Db {
@@ -468,7 +475,7 @@ pub fn lock_now(cx: &mut App) {
         if lock::is_enabled(&db.store).unwrap_or(false) {
             db.unlocked = false;
             db.sync_open_mark(unix_now());
-            db.clear_opened();
+            db.forget_held();
             cx.notify();
         }
         db.remote

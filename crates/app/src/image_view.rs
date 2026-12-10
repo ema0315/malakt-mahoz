@@ -409,6 +409,15 @@ pub fn close(window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
+pub fn close_everywhere(cx: &mut App) {
+    if let Some(opened) = cx.try_global::<Opened>() {
+        if !opened.0.is_empty() {
+            cx.set_global(Opened::default());
+            cx.refresh_windows();
+        }
+    }
+}
+
 pub fn opened(window: &Window, cx: &App) -> Option<Entity<ImageView>> {
     let id = window.window_handle().window_id();
     cx.try_global::<Opened>()?.0.get(&id).cloned()

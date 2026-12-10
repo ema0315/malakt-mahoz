@@ -416,6 +416,22 @@ impl Store {
         Ok(cache.tasks.clone())
     }
 
+    pub fn forget_in_memory(&mut self) -> Result<()> {
+        {
+            let mut cache = self.cache.borrow_mut();
+            cache.seen = None;
+            cache.log_seen = None;
+            cache.tasks = Tasks::default();
+            cache.by_id = HashMap::new();
+            cache.derived = None;
+            cache.inner.forget();
+            cache.note(None);
+        }
+        self.forget_undo()?;
+        self.conn.execute_batch("PRAGMA shrink_memory")?;
+        Ok(())
+    }
+
     pub fn tasks_version(&self) -> u64 {
         self.cache.borrow().version
     }
@@ -768,6 +784,33 @@ mod tests {
         same(&s);
         s.delete_task(&t2.id).unwrap();
         same(&s);
+    }
+
+    #[test]
+    fn forgetting_what_is_held_in_memory_keeps_the_data_and_reads_it_again() {
+        let mut s = Store::open_in_memory().unwrap();
+        let t1 = s.create_task(None, &draft("q7xk2mvp")).unwrap();
+        s.add_comment(&t1.id, None, "吾輩は猫である").unwrap();
+        s.undo_mark().unwrap();
+        let tasks = plain(&s.all_tasks().unwrap());
+        let texts = s.inner_texts().unwrap();
+        let version = s.tasks_version();
+        assert!(s.can_undo());
+
+        s.forget_in_memory().unwrap();
+        assert!(s.cache.borrow().tasks.is_empty());
+        assert!(s.cache.borrow().by_id.is_empty());
+        assert!(!s.can_undo());
+        assert_eq!(s.undo_bytes().unwrap(), 0);
+        assert!(s.tasks_version() > version);
+
+        assert_eq!(plain(&s.all_tasks().unwrap()), tasks);
+        assert_eq!(s.inner_texts().unwrap(), texts);
+        same(&s);
+        s.create_task(None, &draft("w3n8bq")).unwrap();
+        s.undo_mark().unwrap();
+        assert!(s.undo().unwrap());
+        assert_eq!(plain(&s.all_tasks().unwrap()), tasks);
     }
 
     #[test]

@@ -891,8 +891,12 @@ impl AiPane {
                 cx.notify();
             }),
             cx.observe(&term::shared(cx), |_, _, cx| cx.notify()),
-            cx.observe(&db, |this, _, cx| {
-                this.md_cache.borrow_mut().retain(|_, (_, _, refs)| !*refs);
+            cx.observe(&db, |this, db, cx| {
+                if db.read(cx).unlocked {
+                    this.md_cache.borrow_mut().retain(|_, (_, _, refs)| !*refs);
+                } else {
+                    this.md_cache.take();
+                }
                 cx.notify()
             }),
             cx.subscribe_in(
