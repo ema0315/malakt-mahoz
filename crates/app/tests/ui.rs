@@ -13566,6 +13566,103 @@ every_task_place!(
     takes_dropped_links_and_files_here
 );
 
+fn place_here(
+    cx: &mut TestAppContext,
+    here: &TaskHere,
+    id: impl Into<gpui_kit::ElementId>,
+) -> gpui_kit::Bounds<Pixels> {
+    let pane = here.pane;
+    let id = id.into();
+    let mut at = gpui_kit::Bounds::default();
+    ui(cx, here.window, |window, _| {
+        at = match pane {
+            Some(pane) => window.within(("pane", pane as usize)).find(id),
+            None => window.find(id),
+        }
+        .bounds();
+    });
+    at
+}
+
+fn mouse_drag_here(
+    cx: &mut TestAppContext,
+    here: &TaskHere,
+    from: impl Into<gpui_kit::ElementId>,
+    to: gpui_kit::Point<Pixels>,
+) {
+    use gpui_kit::{point, Modifiers, MouseButton, VisualTestContext};
+    let from = place_here(cx, here, from).center();
+    let mut v = VisualTestContext::from_window(here.window, cx);
+    v.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    v.update(|window, cx| window.render_frame(cx));
+    for step in 1..=4 {
+        let t = step as f32 / 4.;
+        let at = point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+        v.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+        v.update(|window, cx| window.render_frame(cx));
+    }
+    v.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    v.run_until_parked();
+}
+
+fn drags_link_chips_to_other_places_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    click_task_here(cx, &here, "quick-add");
+    for title in ["それは", "た時ば"] {
+        ui(cx, here.window, |window, cx| {
+            window.input(title, cx);
+            window.press("enter", cx);
+        });
+    }
+    let ids: Vec<String> = cx.update(|cx| {
+        let v = here.view.read(cx);
+        v.visible.iter().map(|&i| v.tasks[i].id.clone()).collect()
+    });
+    let urls = |cx: &mut TestAppContext, id: &str| {
+        cx.update(|cx| db::shared(cx).read(cx).store.task(id).unwrap().urls)
+    };
+    cx.update(|cx| {
+        here.view.update(cx, |v, cx| {
+            v.set_panel_width(malakt_mahoz::state::PANEL_MIN, cx)
+        })
+    });
+    gpui_kit::VisualTestContext::from_window(here.window, cx).simulate_resize(win(2400., 900.));
+    cx.run_until_parked();
+    open_detail_here(cx, &here, &ids[0]);
+    drop_text_here(cx, &here, "task-urls", "https://q7xk2mvp.example/a");
+
+    let row = place_here(cx, &here, ("title", 1usize));
+    let detail = place_here(cx, &here, "detail-panel");
+    let x = (row.left() + px(4.)).min(detail.left() - px(6.));
+    mouse_drag_here(
+        cx,
+        &here,
+        ("task-url", 0usize),
+        gpui_kit::point(x, row.center().y),
+    );
+    assert_eq!(
+        urls(cx, &ids[1]),
+        ["https://q7xk2mvp.example/a"],
+        "{spot:?}"
+    );
+    assert_eq!(
+        urls(cx, &ids[0]),
+        ["https://q7xk2mvp.example/a"],
+        "{spot:?}"
+    );
+
+    assert_eq!(
+        cx.update(|cx| malakt_mahoz::far_drag::chip_in(here.window, cx)),
+        None,
+        "{spot:?}"
+    );
+}
+every_task_place!(
+    every_task_place_drags_link_chips_to_other_places,
+    drags_link_chips_to_other_places_here
+);
+
 fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);
     let cx = &mut here.cx(cx);
