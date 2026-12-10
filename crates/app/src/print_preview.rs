@@ -46,7 +46,6 @@ fn render_bytes(bytes: Vec<u8>) -> Result<Vec<Arc<RenderImage>>, String> {
         .map(|page| page.render_dimensions().0)
         .fold(1., f32::max);
     let scale = (PIXELS / area.max(1.)).sqrt().min(MAX_WIDTH / widest);
-    let cache = RenderCache::new();
     let interpreter = InterpreterSettings::default();
     let settings = RenderSettings::default();
     let pixmap = PixmapSettings {
@@ -54,20 +53,54 @@ fn render_bytes(bytes: Vec<u8>) -> Result<Vec<Arc<RenderImage>>, String> {
         y_scale: scale,
         bg_color: WHITE,
     };
-    let mut images = Vec::with_capacity(pages.len());
-    for page in pages.iter() {
-        let drawn = hayro::render(page, &cache, &interpreter, &settings, &pixmap);
-        let (width, height) = (u32::from(drawn.width()), u32::from(drawn.height()));
-        let mut pixels = drawn.take_rgba8(ImageAlphaType::Alpha);
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2);
-            pixel[3] = 255;
-        }
-        let frame = image::RgbaImage::from_raw(width, height, pixels)
-            .ok_or_else(|| "プレビューの画像の大きさが合いません".to_owned())?;
-        images.push(Arc::new(RenderImage::new(vec![image::Frame::new(frame)])));
-    }
-    Ok(images)
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(pages.len());
+    let drawn: Vec<Vec<(usize, Result<image::RgbaImage, String>)>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|first| {
+                let (pages, interpreter, settings, pixmap) =
+                    (&pages, &interpreter, &settings, &pixmap);
+                scope.spawn(move || {
+                    let cache = RenderCache::new();
+                    (first..pages.len())
+                        .step_by(threads)
+                        .map(|at| {
+                            let drawn =
+                                hayro::render(&pages[at], &cache, interpreter, settings, pixmap);
+                            let (width, height) =
+                                (u32::from(drawn.width()), u32::from(drawn.height()));
+                            let mut pixels = drawn.take_rgba8(ImageAlphaType::Alpha);
+                            for pixel in pixels.as_chunks_mut::<4>().0 {
+                                pixel.swap(0, 2);
+                                pixel[3] = 255;
+                            }
+                            let frame = image::RgbaImage::from_raw(width, height, pixels)
+                                .ok_or_else(|| "プレビューの画像の大きさが合いません".to_owned());
+                            (at, frame)
+                        })
+                        .collect()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|_| vec![(0, Err("プレビューを描けませんでした".to_owned()))])
+            })
+            .collect()
+    });
+    let mut frames: Vec<(usize, Result<image::RgbaImage, String>)> =
+        drawn.into_iter().flatten().collect();
+    frames.sort_by_key(|(at, _)| *at);
+    frames
+        .into_iter()
+        .map(|(_, frame)| {
+            frame.map(|frame| Arc::new(RenderImage::new(vec![image::Frame::new(frame)])))
+        })
+        .collect()
 }
 
 #[cfg(test)]

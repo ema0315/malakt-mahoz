@@ -245,6 +245,20 @@ pub struct Preview {
     pub making: bool,
     pub pages: Vec<Arc<RenderImage>>,
     pub error: Option<String>,
+    setup: Option<crate::print_setup::PrintSetup>,
+    made: Option<PathBuf>,
+}
+
+fn previewed_setup(setup: &crate::print_setup::PrintSetup) -> crate::print_setup::PrintSetup {
+    let mut setup = setup.clone();
+    setup.more = false;
+    setup
+}
+
+fn copy_pdf(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
+    std::fs::copy(from, to)
+        .map(|_| ())
+        .map_err(|e| format!("{} に PDF を書き込めませんでした: {e}", to.display()))
 }
 
 pub type PdfDone = Box<dyn FnOnce(Result<(), String>) + Send + 'static>;
@@ -258,6 +272,9 @@ pub trait Engine {
     fn place(&self, bounds: Bounds<Pixels>) -> Result<(), String>;
     fn round(&self, corners: Corners<Pixels>) -> Result<(), String>;
     fn show(&self, visible: bool) -> Result<(), String>;
+    fn park(&self) -> Result<(), String> {
+        self.show(false)
+    }
     fn focus(&self) -> Result<(), String>;
     fn focus_parent(&self) -> Result<(), String>;
     fn url(&self) -> Option<String>;
@@ -424,6 +441,7 @@ pub struct Page {
     pub(crate) find_turn: u64,
     pub find_missing: bool,
     pub(crate) covered: Option<(WindowId, u64)>,
+    pub(crate) parked: bool,
     pub(crate) host: Option<u64>,
     pub(crate) seen: Option<Rc<RefCell<remote::Seen>>>,
     pub(crate) host_gen: u64,
@@ -557,6 +575,7 @@ impl Page {
             find_turn: 0,
             find_missing: false,
             covered: None,
+            parked: false,
             host: None,
             seen: None,
             host_gen: 0,
@@ -1401,6 +1420,34 @@ impl Terms {
         }
         let downloads = crate::downloads::shared(cx);
         let item = downloads.update(cx, |d, cx| d.pdf_started(url, path.clone(), cx));
+        let wanted = previewed_setup(setup);
+        if let Some(preview) = self
+            .previews
+            .get_mut(&id)
+            .filter(|p| p.setup.as_ref() == Some(&wanted))
+        {
+            if let Some(made) = preview.made.take() {
+                let copied = cx.background_spawn(async move {
+                    let copied = copy_pdf(&made, &path);
+                    crate::print_setup::discard(&made);
+                    copied
+                });
+                cx.spawn(async move |_, cx| {
+                    let result = copied.await;
+                    downloads.update(cx, |d, cx| d.pdf_done(item, result, cx));
+                })
+                .detach();
+                return;
+            }
+            if preview.making {
+                let gen = preview.gen;
+                self.saves_after_preview
+                    .entry((id, gen))
+                    .or_default()
+                    .push((item, path));
+                return;
+            }
+        }
         let counting = !setup.every_page() && setup.per_sheet() > 1;
         self.queue_pdf(
             PdfJob {
@@ -1429,8 +1476,11 @@ impl Terms {
         let preview = self.previews.entry(id).or_default();
         preview.gen = gen;
         preview.making = true;
-        self.pdf_jobs
-            .retain(|job| !(job.id == id && matches!(job.target, PdfFor::Preview(_))));
+        preview.setup = Some(previewed_setup(setup));
+        if let Some(made) = preview.made.take() {
+            crate::print_setup::discard(&made);
+        }
+        self.drop_queued_previews(id);
         self.queue_pdf(
             PdfJob {
                 id,
@@ -1450,9 +1500,18 @@ impl Terms {
     }
 
     pub fn end_preview(&mut self, id: u64) {
-        self.previews.remove(&id);
-        self.pdf_jobs
-            .retain(|job| !(job.id == id && matches!(job.target, PdfFor::Preview(_))));
+        if let Some(made) = self.previews.remove(&id).and_then(|p| p.made) {
+            crate::print_setup::discard(&made);
+        }
+        self.drop_queued_previews(id);
+    }
+
+    fn drop_queued_previews(&mut self, id: u64) {
+        let saves = &self.saves_after_preview;
+        self.pdf_jobs.retain(|job| {
+            job.id != id
+                || !matches!(job.target, PdfFor::Preview(gen) if !saves.contains_key(&(id, gen)))
+        });
     }
 
     fn preview_current(&self, id: u64, gen: u64) -> bool {
@@ -1480,9 +1539,40 @@ impl Terms {
             match started {
                 Ok(()) => {
                     self.pdf_running.insert(job.id);
+                    self.park_printing(job.id);
                 }
                 Err(e) => self.pdf_failed(job.id, job.target, &job.path, job.counting, e, cx),
             }
+        }
+    }
+
+    fn printing_pages(&self) -> std::collections::HashSet<u64> {
+        self.pdf_running
+            .iter()
+            .copied()
+            .chain(self.pdf_jobs.iter().map(|job| job.id))
+            .collect()
+    }
+
+    fn park_printing(&mut self, id: u64) {
+        let printing = self.printing_pages().contains(&id);
+        let Some(page) = self
+            .page_mut(id)
+            .filter(|p| !p.shown && p.parked != printing)
+        else {
+            return;
+        };
+        let Some(engine) = page.engine.clone() else {
+            return;
+        };
+        let hidden = if printing {
+            engine.park()
+        } else {
+            engine.show(false)
+        };
+        match hidden {
+            Ok(()) => page.parked = printing,
+            Err(e) => self.error = Some(format!("ページを切り替えられませんでした: {e}").into()),
         }
     }
 
@@ -1504,6 +1594,15 @@ impl Terms {
             }
             PdfFor::Preview(gen) => {
                 crate::print_setup::discard(path);
+                let downloads = crate::downloads::shared(cx);
+                for (item, _) in self
+                    .saves_after_preview
+                    .remove(&(id, gen))
+                    .unwrap_or_default()
+                {
+                    let e = e.clone();
+                    downloads.update(cx, |d, cx| d.pdf_done(item, Err(e), cx));
+                }
                 if let Some(preview) = self.previews.get_mut(&id).filter(|p| p.gen == gen) {
                     preview.making = false;
                     preview.pages.clear();
@@ -1547,7 +1646,8 @@ impl Terms {
             ..
         } = job;
         if let PdfFor::Preview(gen) = target {
-            if !self.preview_current(id, gen) {
+            if !self.preview_current(id, gen) && !self.saves_after_preview.contains_key(&(id, gen))
+            {
                 crate::print_setup::discard(&path);
                 return;
             }
@@ -1599,36 +1699,87 @@ impl Terms {
                 .detach();
             }
             PdfFor::Preview(gen) => {
+                let show = self.preview_current(id, gen);
                 let made = cx.background_spawn(async move {
-                    let pages = crate::print_setup::finish(&path, &setup, select)
-                        .and_then(|()| crate::print_preview::render(&path));
-                    crate::print_setup::discard(&path);
-                    pages
+                    let finished = crate::print_setup::finish(&path, &setup, select);
+                    let pages = show.then(|| {
+                        finished
+                            .clone()
+                            .and_then(|()| crate::print_preview::render(&path))
+                    });
+                    (finished, pages, path)
                 });
                 cx.spawn(async move |this, cx| {
-                    let pages = made.await;
+                    let (finished, pages, path) = made.await;
                     let _ = this.update(cx, |this, cx| {
-                        let Some(preview) = this.previews.get_mut(&id).filter(|p| p.gen == gen)
-                        else {
-                            return;
-                        };
-                        preview.making = false;
-                        match pages {
-                            Ok(pages) => {
-                                preview.pages = pages;
-                                preview.error = None;
-                            }
-                            Err(e) => {
-                                preview.pages.clear();
-                                preview.error = Some(e);
-                            }
-                        }
-                        cx.notify();
+                        this.preview_made(id, gen, path, finished, pages, cx)
                     });
                 })
                 .detach();
             }
         }
+    }
+
+    fn preview_made(
+        &mut self,
+        id: u64,
+        gen: u64,
+        path: PathBuf,
+        finished: Result<(), String>,
+        pages: Option<Result<Vec<Arc<RenderImage>>, String>>,
+        cx: &mut Context<Self>,
+    ) {
+        let saves = self
+            .saves_after_preview
+            .remove(&(id, gen))
+            .unwrap_or_default();
+        let preview = self
+            .previews
+            .get_mut(&id)
+            .filter(|p| p.gen == gen && p.made.is_none());
+        let keep = match (preview, pages) {
+            (Some(preview), Some(pages)) => {
+                preview.making = false;
+                match pages {
+                    Ok(pages) => {
+                        preview.pages = pages;
+                        preview.error = None;
+                        preview.made = Some(path.clone());
+                        true
+                    }
+                    Err(e) => {
+                        preview.pages.clear();
+                        preview.error = Some(e);
+                        false
+                    }
+                }
+            }
+            _ => false,
+        };
+        cx.notify();
+        if saves.is_empty() {
+            if !keep {
+                crate::print_setup::discard(&path);
+            }
+            return;
+        }
+        let downloads = crate::downloads::shared(cx);
+        let copied = cx.background_spawn(async move {
+            let copied: Vec<(u64, Result<(), String>)> = saves
+                .into_iter()
+                .map(|(item, to)| (item, finished.clone().and_then(|()| copy_pdf(&path, &to))))
+                .collect();
+            if !keep {
+                crate::print_setup::discard(&path);
+            }
+            copied
+        });
+        cx.spawn(async move |_, cx| {
+            for (item, result) in copied.await {
+                downloads.update(cx, |d, cx| d.pdf_done(item, result, cx));
+            }
+        })
+        .detach();
     }
 
     fn cover_page(&mut self, id: u64, window: &Window) {
@@ -1648,7 +1799,9 @@ impl Terms {
             forget_opened(token);
         }
         self.pdf_running.remove(&id);
-        self.previews.remove(&id);
+        if let Some(made) = self.previews.remove(&id).and_then(|p| p.made) {
+            crate::print_setup::discard(&made);
+        }
         let (waiting, rest) = std::mem::take(&mut self.pdf_jobs)
             .into_iter()
             .partition::<Vec<_>, _>(|job| job.id == id);
@@ -2047,6 +2200,7 @@ impl Terms {
                 };
                 self.pdf_saved(job, result, cx);
                 self.next_pdf(cx);
+                self.park_printing(id);
                 return;
             }
             _ => {}
@@ -2532,6 +2686,7 @@ impl Terms {
         let mut failed: Vec<String> = Vec::new();
         let focus_page = self.focus_page;
         let active = self.active;
+        let printing = self.printing_pages();
         let mut focused_page = false;
         let mut turned: Vec<(u64, bool)> = Vec::new();
         for page in &mut self.pages {
@@ -2566,6 +2721,18 @@ impl Terms {
                     Err(e) => failed.push(format!("ページにキーの入力先を移せませんでした: {e}")),
                 }
             }
+            let park = !visible && printing.contains(&page.id);
+            if !visible && !page.shown && park != page.parked {
+                let hidden = if park {
+                    engine.park()
+                } else {
+                    engine.show(false)
+                };
+                match hidden {
+                    Ok(()) => page.parked = park,
+                    Err(e) => failed.push(format!("ページを切り替えられませんでした: {e}")),
+                }
+            }
             if visible == page.shown {
                 continue;
             }
@@ -2575,9 +2742,15 @@ impl Terms {
                     failed.push(format!("キーの入力先を戻せませんでした: {e}"));
                 }
             }
-            match engine.show(visible) {
+            let turned_to = if park {
+                engine.park()
+            } else {
+                engine.show(visible)
+            };
+            match turned_to {
                 Ok(()) => {
                     page.shown = visible;
+                    page.parked = park;
                     if visible && std::mem::take(&mut page.shot_stale) {
                         page.shot = None;
                     }
@@ -3782,13 +3955,19 @@ impl PrintDialog {
     }
 
     pub(crate) fn hide(&mut self, cx: &mut Context<Self>) -> bool {
+        self.close(true, cx)
+    }
+
+    fn close(&mut self, end_preview: bool, cx: &mut Context<Self>) -> bool {
         let Some(id) = self.open.take() else {
             return false;
         };
         self.preview_wait = None;
         self.previewed = None;
         self.terms.update(cx, |terms, cx| {
-            terms.end_preview(id);
+            if end_preview {
+                terms.end_preview(id);
+            }
             terms.focus_page(id, cx);
         });
         cx.notify();
@@ -3840,31 +4019,40 @@ impl PrintDialog {
                 }
             };
             let chosen = cx.prompt_for_new_path(&dir, Some(&crate::downloads::pdf_name(&name)));
-            self.hide(cx);
+            self.close(false, cx);
             let terms = self.terms.clone();
-            cx.spawn(async move |_, cx| match chosen.await {
-                Ok(Ok(Some(path))) => {
-                    terms.update(cx, |terms, cx| terms.save_page_pdf_at(id, path, &setup, cx))
-                }
-                Ok(Ok(None)) => {}
-                Ok(Err(e)) => terms.update(cx, |terms, cx| {
-                    terms.fail(format!("PDF の保存先を選べませんでした: {e}"), cx)
-                }),
-                Err(_) => terms.update(cx, |terms, cx| {
-                    terms.fail("PDF の保存先を選ぶ画面が閉じられました".to_owned(), cx)
-                }),
+            cx.spawn(async move |this, cx| {
+                let chosen = chosen.await;
+                let reopened = this
+                    .read_with(cx, |this, _| this.open == Some(id))
+                    .unwrap_or(false);
+                terms.update(cx, |terms, cx| {
+                    match chosen {
+                        Ok(Ok(Some(path))) => terms.save_page_pdf_at(id, path, &setup, cx),
+                        Ok(Ok(None)) => {}
+                        Ok(Err(e)) => {
+                            terms.fail(format!("PDF の保存先を選べませんでした: {e}"), cx)
+                        }
+                        Err(_) => {
+                            terms.fail("PDF の保存先を選ぶ画面が閉じられました".to_owned(), cx)
+                        }
+                    }
+                    if !reopened {
+                        terms.end_preview(id);
+                    }
+                })
             })
             .detach();
             return;
         }
-        self.hide(cx);
-        self.terms.update(cx, |terms, cx| {
-            if pdf {
-                terms.save_page_pdf(id, &name, &setup, cx);
-            } else {
-                terms.print_page(id, cx);
-            }
-        });
+        if pdf {
+            self.terms
+                .update(cx, |terms, cx| terms.save_page_pdf(id, &name, &setup, cx));
+            self.hide(cx);
+        } else {
+            self.hide(cx);
+            self.terms.update(cx, |terms, cx| terms.print_page(id, cx));
+        }
     }
 
     fn preview_view(&self, id: u64, cx: &mut Context<Self>) -> AnyElement {

@@ -33,6 +33,7 @@ type TitleDone = Box<dyn Fn(String) + Send + 'static>;
 struct Fake {
     calls: RefCell<Vec<String>>,
     visible: Cell<bool>,
+    parked: Cell<bool>,
     bounds: Cell<Option<Bounds<Pixels>>>,
     corners: Cell<Option<Corners<Pixels>>>,
     history: Cell<(bool, bool)>,
@@ -87,6 +88,12 @@ impl Engine for FakeEngine {
     }
     fn show(&self, visible: bool) -> Result<(), String> {
         self.0.visible.set(visible);
+        self.0.parked.set(false);
+        Ok(())
+    }
+    fn park(&self) -> Result<(), String> {
+        self.0.visible.set(false);
+        self.0.parked.set(true);
         Ok(())
     }
     fn focus(&self) -> Result<(), String> {
@@ -2252,30 +2259,127 @@ fn the_print_dialog_previews_the_pages(cx: &mut TestAppContext) {
         assert!(window.try_find("browser-print-page-2").is_none());
     });
     assert_eq!(terms(cx, |t| t.preview(tab).unwrap().pages.len()), 2);
-    assert!(!path.exists(), "プレビューの PDF は消す");
+    assert!(path.exists(), "開いている間はプレビューの PDF を残す");
     click(cx, window, "browser-print-layout");
     pick(cx, window, "横");
     cx.executor().advance_clock(browser::PREVIEW_WAIT);
     cx.run_until_parked();
+    assert!(!path.exists(), "前の設定のプレビューの PDF は消す");
     let (setup, _) = fake.pdf_setup.borrow().last().cloned().unwrap();
     assert!(setup.landscape);
     let again = std::path::PathBuf::from(last_pdf(&fake).trim_start_matches("pdf "));
     assert_ne!(again, path);
     let made = fake.pdf_setup.borrow().len();
     click(cx, window, "browser-print-submit");
+    assert!(!found(cx, window, "browser-print"));
+    write_pdf(&again, 3, true);
+    fake.pdf.borrow_mut().take().unwrap()(Ok(()));
+    cx.run_until_parked();
     assert_eq!(
         fake.pdf_setup.borrow().len(),
         made,
-        "1 つのページで 2 だ無いどこで生れ"
+        "作りかけのプレビューの PDF を保存に使う"
     );
-    write_pdf(&again, 1, true);
+    assert!(fake.pdf.borrow().is_none());
+    let saved = dir.path().join("報告.pdf");
+    assert_eq!(print_setup::page_count(&saved).unwrap(), 3);
+    let item = cx.update(|cx| downloads::shared(cx).read(cx).items[0].clone());
+    assert_eq!(item.state, downloads::State::Done);
+    assert_eq!(item.path, saved);
+    assert!(!again.exists(), "と浮いた時ばかりは何だかフワフワし");
+}
+
+#[gpui_kit::test]
+fn the_page_under_the_print_dialog_keeps_drawing_while_its_pdf_is_made(cx: &mut TestAppContext) {
+    let (world, window, tab, fake, dir) = pdf_page(cx);
+    press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
+    assert!(!fake.visible.get());
+    assert!(!fake.parked.get(), "吾輩は猫である");
+    cx.executor().advance_clock(browser::PREVIEW_WAIT);
+    cx.run_until_parked();
+    assert!(fake.parked.get(), "名前はまだ無い");
+    let preview = std::path::PathBuf::from(last_pdf(&fake).trim_start_matches("pdf "));
+    write_pdf(&preview, 1, true);
     fake.pdf.borrow_mut().take().unwrap()(Ok(()));
     cx.run_until_parked();
-    assert!(!again.exists(), "と浮いた時ばかりは何だかフワフワし");
+    assert!(!fake.parked.get(), "どこで生れたか");
+    assert!(!fake.visible.get());
+    click(cx, window, "browser-print-layout");
+    pick(cx, window, "横");
+    click(cx, window, "browser-print-submit");
+    cx.run_until_parked();
+    assert!(fake.visible.get());
+    let saved = dir.path().join("報告.pdf");
+    assert_eq!(last_pdf(&fake), format!("pdf {}", saved.display()));
+    press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
+    assert!(fake.parked.get(), "とんと見当がつかぬ");
+    write_pdf(&saved, 1, true);
+    fake.pdf.borrow_mut().take().unwrap()(Ok(()));
+    cx.run_until_parked();
+    assert!(!fake.parked.get());
+    assert!(!fake.visible.get());
+}
+
+#[gpui_kit::test]
+fn saving_after_the_preview_uses_the_previewed_pdf(cx: &mut TestAppContext) {
+    let (world, window, tab, fake, dir) = pdf_page(cx);
+    press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
+    cx.executor().advance_clock(browser::PREVIEW_WAIT);
+    cx.run_until_parked();
+    let path = std::path::PathBuf::from(last_pdf(&fake).trim_start_matches("pdf "));
+    write_pdf(&path, 2, true);
+    fake.pdf.borrow_mut().take().unwrap()(Ok(()));
+    cx.run_until_parked();
+    let made = fake.pdf_setup.borrow().len();
+    click(cx, window, "browser-print-submit");
+    cx.run_until_parked();
+    assert_eq!(fake.pdf_setup.borrow().len(), made, "吾輩はここで始めて");
+    let saved = dir.path().join("報告.pdf");
+    assert_eq!(print_setup::page_count(&saved).unwrap(), 2);
+    let item = cx.update(|cx| downloads::shared(cx).read(cx).items[0].clone());
+    assert_eq!(item.state, downloads::State::Done);
+    assert_eq!(item.received, std::fs::metadata(&saved).unwrap().len());
+    assert!(!path.exists());
+}
+
+#[gpui_kit::test]
+fn saving_with_other_settings_than_the_preview_makes_a_new_pdf(cx: &mut TestAppContext) {
+    let (world, window, tab, fake, dir) = pdf_page(cx);
+    press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
+    cx.executor().advance_clock(browser::PREVIEW_WAIT);
+    cx.run_until_parked();
+    let path = std::path::PathBuf::from(last_pdf(&fake).trim_start_matches("pdf "));
+    write_pdf(&path, 2, true);
+    fake.pdf.borrow_mut().take().unwrap()(Ok(()));
+    cx.run_until_parked();
+    click(cx, window, "browser-print-layout");
+    pick(cx, window, "横");
+    click(cx, window, "browser-print-submit");
     let saved = dir.path().join("報告.pdf");
     assert_eq!(last_pdf(&fake), format!("pdf {}", saved.display()));
     let (setup, _) = fake.pdf_setup.borrow().last().cloned().unwrap();
     assert!(setup.landscape);
+    assert!(!path.exists());
+}
+
+#[gpui_kit::test]
+fn a_failed_preview_fails_the_save_waiting_for_it(cx: &mut TestAppContext) {
+    let (world, window, tab, fake, dir) = pdf_page(cx);
+    press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
+    cx.executor().advance_clock(browser::PREVIEW_WAIT);
+    cx.run_until_parked();
+    let path = std::path::PathBuf::from(last_pdf(&fake).trim_start_matches("pdf "));
+    click(cx, window, "browser-print-submit");
+    write_pdf(&path, 1, false);
+    fake.pdf.borrow_mut().take().unwrap()(Ok(()));
+    cx.run_until_parked();
+    let item = cx.update(|cx| downloads::shared(cx).read(cx).items[0].clone());
+    let downloads::State::Failed { reason } = item.state else {
+        panic!("失敗にする: {:?}", item.state);
+    };
+    assert!(reason.contains("Helvetica"), "{reason}");
+    assert!(!dir.path().join("報告.pdf").exists());
+    assert!(!path.exists());
 }
 
 #[gpui_kit::test]
@@ -2371,6 +2475,25 @@ fn pdfs_ask_where_to_save(cx: &mut TestAppContext) {
     cx.simulate_new_path_selection(move |_| Some(chosen));
     cx.run_until_parked();
     assert_eq!(last_pdf(&fake), format!("pdf {}", target.display()));
+    write_pdf(&target, 1, true);
+    fake.pdf.borrow_mut().take().unwrap()(Ok(()));
+    cx.run_until_parked();
+    press_in_page(cx, &world, window, tab, key("ctrl-p", "cmd-p"));
+    cx.executor().advance_clock(browser::PREVIEW_WAIT);
+    cx.run_until_parked();
+    let preview = std::path::PathBuf::from(last_pdf(&fake).trim_start_matches("pdf "));
+    write_pdf(&preview, 2, true);
+    fake.pdf.borrow_mut().take().unwrap()(Ok(()));
+    cx.run_until_parked();
+    let made = fake.pdf_setup.borrow().len();
+    click(cx, window, "browser-print-submit");
+    let other = dir.path().join("でも薄暗.pdf");
+    let chosen = other.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    cx.run_until_parked();
+    assert_eq!(fake.pdf_setup.borrow().len(), made, "名前はまだ無い");
+    assert_eq!(print_setup::page_count(&other).unwrap(), 2);
+    assert!(!preview.exists());
 }
 
 #[gpui_kit::test]
