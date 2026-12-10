@@ -162,6 +162,13 @@ pub(crate) struct InnerCache {
     texts: InnerTexts,
 }
 
+impl InnerCache {
+    pub(crate) fn forget(&mut self) {
+        self.data_version = None;
+        self.texts = InnerTexts::default();
+    }
+}
+
 pub(crate) fn read_inner_texts(store: &Store) -> Result<HashMap<Id, String>> {
     let mut by_task: HashMap<Id, String> = HashMap::new();
     for (table, column) in SOURCES {

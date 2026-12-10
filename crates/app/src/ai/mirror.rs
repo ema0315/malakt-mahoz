@@ -406,6 +406,7 @@ macro_rules! plain_fields {
             shell_place,
             shell_of,
             conversation,
+            locked_chat,
             error,
             watch,
             watch_status,

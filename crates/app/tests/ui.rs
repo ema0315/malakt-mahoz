@@ -11800,6 +11800,48 @@ every_task_place!(
     adds_and_opens_a_task_here
 );
 
+fn forgets_tasks_while_locked_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let mut parent = cx.clone();
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    click_task_here(cx, &here, "quick-add");
+    ui(cx, here.window, |window, cx| {
+        window.input("q7xk2mvp", cx);
+        window.press("enter", cx);
+    });
+    click_task_here(cx, &here, ("title", 0usize));
+    let id = all_tasks(cx)[0].id.clone();
+    let held = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let v = here.view.read(cx);
+            (
+                v.tasks.len(),
+                v.visible.len(),
+                v.people.is_empty(),
+                v.detail.as_ref().map(|d| d.task.title.clone()),
+                v.panel.clone(),
+            )
+        })
+    };
+    let shown = (1, 1, false, Some("q7xk2mvp".to_owned()), Some(id.clone()));
+    assert_eq!(held(cx), shown);
+
+    enable_lock(&mut parent);
+    parent.update(db::lock_now);
+    pump(&mut parent, cx);
+    assert_eq!(held(cx), (0, 0, true, None, Some(id.clone())), "{spot:?}");
+    cx.update(|cx| here.view.update(cx, |v, cx| v.reload(cx)));
+    assert_eq!(held(cx), (0, 0, true, None, Some(id.clone())), "{spot:?}");
+
+    parent.update(db::unlock);
+    pump(&mut parent, cx);
+    assert_eq!(held(cx), shown, "{spot:?}");
+}
+every_task_place!(
+    every_task_place_forgets_tasks_while_locked_here,
+    forgets_tasks_while_locked_here
+);
+
 fn found_here(
     cx: &mut TestAppContext,
     here: &TaskHere,

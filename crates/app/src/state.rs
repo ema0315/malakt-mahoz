@@ -800,6 +800,7 @@ pub struct MainView {
     pub dialog_t: std::cell::Cell<f32>,
     pub today: String,
     pub inputs: Inputs,
+    pub forgotten: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -1385,6 +1386,7 @@ impl MainView {
             md_cache: Default::default(),
             mention_cache: Default::default(),
             attachment_images: Default::default(),
+            forgotten: false,
             modal: Modal::None,
             cell_menu: None,
             cell_menu_shut: None,
@@ -1613,6 +1615,11 @@ impl MainView {
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        if !self.unlocked(cx) {
+            self.forget_while_locked(cx);
+            return;
+        }
+        self.forgotten = false;
         self.today = view::today();
         if !self.quick_touched || self.quick_nav.as_ref() != Some(&self.nav) {
             self.reset_quick(cx);
@@ -1647,6 +1654,49 @@ impl MainView {
         }
         self.plugin_views.gen += 1;
         self.refilter();
+        cx.notify();
+    }
+
+    pub fn forget_while_locked(&mut self, cx: &mut Context<Self>) {
+        if self.forgotten {
+            return;
+        }
+        self.forgotten = true;
+        self.workspaces = Vec::new();
+        self.bots = Vec::new();
+        self.tree = Vec::new();
+        self.open_counts = HashMap::new();
+        self.repeating = HashSet::new();
+        self.read_only_tasks = HashSet::new();
+        self.synced_workspaces = HashMap::new();
+        self.people = Vec::new();
+        self.categories = Vec::new();
+        self.notices = Vec::new();
+        self.notice_tasks = HashMap::new();
+        self.unread_notices = 0;
+        self.tasks = Default::default();
+        self.visible = Rc::default();
+        self.rows = Rc::default();
+        self.homes = Vec::new();
+        self.filtered = None;
+        self.inner_texts = None;
+        self.search = Default::default();
+        self.counts = Default::default();
+        self.due = Rc::default();
+        self.detail = None;
+        self.panel_closing = None;
+        self.artifacts = Vec::new();
+        self.artifact_tasks = HashMap::new();
+        self.stats_view = None;
+        self.description_shown = String::new();
+        self.description_rendered = Default::default();
+        self.description_view
+            .update(cx, |view, cx| view.set_text("", cx));
+        self.md_cache.take();
+        self.mention_cache.take();
+        self.attachment_images.take();
+        self.comment_text_heights.take();
+        crate::image_view::close_everywhere(cx);
         cx.notify();
     }
 
