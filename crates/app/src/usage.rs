@@ -520,8 +520,8 @@ fn ring(percent: f64, cx: &App) -> AnyElement {
         .size(px(16.))
         .child(crate::clock::thin_ring(
             left_fraction(percent),
-            color,
             theme.muted,
+            color,
             px(2.5),
         ))
         .into_any_element()
@@ -998,9 +998,15 @@ fn panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::{
-        asks_usage, bill, billing, money, reset_label, Billing, Plan, Prices, Provider, Source,
-        UsageRow,
+        asks_usage, bill, billing, left_fraction, left_text, money, reset_label, Billing, Plan,
+        Prices, Provider, Source, UsageRow,
     };
+
+    #[test]
+    fn usage_is_told_by_what_is_left() {
+        assert_eq!(left_text(12.), "残り 88%");
+        assert_eq!(left_fraction(12.), 0.88);
+    }
     use chrono::TimeZone;
 
     fn row(day: &str, model: &str, input: u64, reported: f64) -> UsageRow {
