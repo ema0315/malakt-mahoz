@@ -105,8 +105,18 @@ fn start_with(cx: &mut TestAppContext, store: Store, bots: (AiBot, AiBot, AiBot)
         env: Arc::new(|_| None),
         post: Arc::new({
             let (sent, replies, routes) = (sent.clone(), replies.clone(), routes.clone());
-            move |url, _, body, _| {
+            move |url, headers, body, _| {
                 if let Some(method) = url.strip_prefix("https://api2.cursor.sh/") {
+                    let key = headers
+                        .iter()
+                        .find(|(name, _)| *name == "authorization")
+                        .map(|(_, value)| value.clone())
+                        .unwrap_or_default();
+                    if key.contains("cur-down")
+                        && CURSOR_DOWN_ONCE.lock().unwrap().insert(key.clone())
+                    {
+                        return Err("w3pq".into());
+                    }
                     return Ok(match method {
                         "auth/exchange_user_api_key" => json!({"accessToken": "w8dz"}),
                         "aiserver.v1.DashboardService/GetCurrentPeriodUsage" => json!({
@@ -2317,6 +2327,33 @@ fn shows_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
     }
 }
 every_place!(every_place_shows_plan_usage_here, shows_plan_usage_here);
+
+static CURSOR_DOWN_ONCE: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+fn retries_plan_usage_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    world
+        .config
+        .keys
+        .set(Provider::Cursor, &format!("cur-down-{spot:?}"))
+        .unwrap();
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    let on = here.cx(cx);
+    let talk = on.update(|cx| here.chat.read(cx).session().clone());
+    on.update(|cx| talk.update(cx, |s, cx| s.set_provider(Provider::Cursor, cx)));
+    wait_label_here(cx, &here, "使用量", true, spot);
+    click_here(cx, &here, "ai-usage");
+    wait_label_here(cx, &here, "Cursor に接続できません", false, spot);
+    ui(&mut here.cx(cx), here.window, |window, cx| {
+        window.click("ai-usage-retry", cx)
+    });
+    for label in ["プラン 62%", "Auto 40%", "API 85%"] {
+        wait_label_here(cx, &here, label, false, spot);
+    }
+    wait_label_here(cx, &here, "使用量 85%", true, spot);
+}
+every_place!(every_place_retries_plan_usage_here, retries_plan_usage_here);
 
 fn picks_cursor_effort_and_fast_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);

@@ -340,6 +340,18 @@ impl Usage {
         }
     }
 
+    pub fn retry(&mut self, billing: Billing, cx: &mut Context<Self>) {
+        match billing {
+            Billing::Plan(plan) => self.fetch(plan, cx),
+            Billing::Api(service) => {
+                self.prices_error = None;
+                self.reload(service, cx);
+                cx.notify();
+            }
+            Billing::Free => {}
+        }
+    }
+
     fn soon(&mut self, plan: Plan, cx: &mut Context<Self>) {
         let entry = self.meters.entry(plan).or_default();
         if entry.loading || entry.later.is_some() {
@@ -475,7 +487,7 @@ fn read_prices(path: &std::path::Path, get: &crate::ai::GetFn) -> Result<Prices,
             Ok(prices)
         }
         (Err(_), Some(prices)) => Ok(prices),
-        (Err(e), None) => Err(format!("モデルの単価を読めませんでした: {e}")),
+        (Err(_), None) => Err("モデルの単価を読めませんでした".to_owned()),
     }
 }
 
@@ -698,9 +710,31 @@ fn panel(provider: Provider, billing: Billing, cx: &App) -> AnyElement {
     let error_line = |text: SharedString| {
         div()
             .id("ai-usage-error")
+            .aria_label(text.clone())
+            .flex()
+            .items_start()
+            .gap_2()
             .text_sm()
-            .text_color(theme.danger)
-            .child(text)
+            .text_color(theme.muted_foreground)
+            .child(
+                app_icon("circle-alert")
+                    .size(px(14.))
+                    .mt(px(3.))
+                    .flex_none()
+                    .text_color(theme.muted_foreground),
+            )
+            .child(div().flex_1().min_w_0().child(text))
+            .child(
+                button("ai-usage-retry")
+                    .ghost()
+                    .xsmall()
+                    .flex_none()
+                    .icon(app_icon("rotate-cw"))
+                    .tooltip("再読み込み")
+                    .on_click(move |_, _, cx| {
+                        shared(cx).update(cx, |usage, cx| usage.retry(billing, cx))
+                    }),
+            )
             .test_support()
     };
     match billing {
