@@ -547,14 +547,15 @@ impl ContextSize {
     }
 }
 
-fn tool_tokens(tools: &[ToolDef]) -> u64 {
-    tools
-        .iter()
-        .map(|t| tokens_of(&t.name) + tokens_of(&t.description) + tokens_of(&t.schema.to_string()))
-        .sum()
+fn tool_size(tool: &ToolDef) -> u64 {
+    tokens_of(&tool.name) + tokens_of(&tool.description) + tokens_of(&tool.schema.to_string())
 }
 
-pub fn parts(system: &str, tools: &[ToolDef], plugins: &[ToolDef], turns: &[Turn]) -> Vec<u64> {
+fn tool_tokens(tools: &[ToolDef]) -> u64 {
+    tools.iter().map(tool_size).sum()
+}
+
+pub fn parts(system: &str, tools: &[ToolDef], plugins: &[String], turns: &[Turn]) -> Vec<u64> {
     let mut sizes = [0u64; Part::ALL.len()];
     let mut add = |part: Part, size: u64| sizes[part as usize] += size;
     let rules = system
@@ -562,8 +563,21 @@ pub fn parts(system: &str, tools: &[ToolDef], plugins: &[ToolDef], turns: &[Turn
         .map_or(0, |at| tokens_of(&system[at..]));
     add(Part::Rules, rules);
     add(Part::System, tokens_of(system).saturating_sub(rules));
-    add(Part::Tools, tool_tokens(tools));
-    add(Part::Plugins, tool_tokens(plugins));
+    let listed: u64 = tools
+        .iter()
+        .filter(|t| t.name == crate::toolbox::READ_TOOLS)
+        .flat_map(|t| t.description.lines())
+        .filter(|line| {
+            line.split_once(": ")
+                .is_some_and(|(name, _)| plugins.iter().any(|p| p == name))
+        })
+        .map(|line| tokens_of(line) + 1)
+        .sum();
+    let is_plugin = |t: &&ToolDef| plugins.iter().any(|p| *p == t.name);
+    let plugin: u64 = tools.iter().filter(is_plugin).map(tool_size).sum();
+    let own = tool_tokens(tools) - plugin;
+    add(Part::Tools, own.saturating_sub(listed));
+    add(Part::Plugins, plugin + listed.min(own));
     for (ix, turn) in turns.iter().enumerate() {
         match turn {
             Turn::User(text) => {
@@ -982,8 +996,8 @@ mod tests {
         let sent = fit(&turns, room).unwrap();
         let sizes = parts(
             &system,
-            &[tool("q7xk2mvp")],
-            &[tool("y9fz3wqd"), tool("w2hd5qpe")],
+            &[tool("q7xk2mvp"), tool("y9fz3wqd"), tool("w2hd5qpe")],
+            &["y9fz3wqd".into(), "w2hd5qpe".into()],
             &sent,
         );
         let size = |part: Part| sizes[part as usize];
@@ -1005,6 +1019,22 @@ mod tests {
                 &[tool("q7xk2mvp"), tool("y9fz3wqd"), tool("w2hd5qpe")]
             ) + turns_tokens(&sent)
         );
+    }
+
+    #[test]
+    fn plugin_tools_listed_by_name_are_counted_as_plugins() {
+        let tool = |name: &'static str| ToolDef {
+            name: name.into(),
+            description: "吾輩は猫である。".into(),
+            schema: json!({}),
+        };
+        let offered = crate::toolbox::offered(vec![tool("list_tasks"), tool("y9fz3wqd")]);
+        let sizes = parts("", &offered, &["y9fz3wqd".into()], &[]);
+        assert_eq!(
+            sizes[Part::Plugins as usize],
+            tokens_of("y9fz3wqd: 吾輩は猫である。") + 1
+        );
+        assert_eq!(sizes.iter().sum::<u64>(), tool_tokens(&offered));
     }
 
     #[test]

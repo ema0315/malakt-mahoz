@@ -2973,6 +2973,18 @@ pub fn execute(
                 "terminal_dir": store.setting(&workspace_dir_key(id)).map_err(core)?.unwrap_or_default(),
             })
         }
+        "list_ai_rules"
+            if args
+                .get("ids")
+                .is_some_and(|ids| ids.as_array().is_some_and(|ids| !ids.is_empty())) =>
+        {
+            let mut rules = Vec::new();
+            for id in args["ids"].as_array().into_iter().flatten() {
+                let id = id.as_str().ok_or("ids には ID の文字列を渡してください")?;
+                rules.push(rule_json(&store.ai_rule(id).map_err(core)?));
+            }
+            Value::Array(rules)
+        }
         "list_ai_rules" => match optional(args, "workspace_id").filter(|w| !w.is_empty()) {
             Some(id) => {
                 store.workspace(id).map_err(core)?;
@@ -3320,6 +3332,16 @@ pub fn summary(name: &str, args: &Value) -> String {
     let arg = |key: &str| optional(args, key).unwrap_or_default().to_owned();
     match name {
         "list_workspaces" => "ワークスペース一覧を取得".into(),
+        crate::toolbox::READ_TOOLS => format!(
+            "ツールの説明を読む: {}",
+            args["names"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("、")
+        ),
         "list_people" => "担当者一覧を取得".into(),
         "list_tasks" => match optional(args, "query") {
             Some(q) if !q.is_empty() => format!("タスクを検索: {q}"),
@@ -3535,25 +3557,39 @@ pub fn bot_memory_note(bot: &AiBot) -> String {
     format!("この bot が前の会話で覚えたこと:\n{}", lines.join("\n"))
 }
 
-fn rules_text<'a>(rules: impl IntoIterator<Item = &'a AiRule>) -> String {
-    rules
-        .into_iter()
-        .map(|r| format!("## {}\n{}", r.name, r.body))
-        .collect::<Vec<_>>()
-        .join("\n\n")
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleForm {
+    Names,
+    Whole,
 }
 
-pub fn global_rules(store: &Store, auto: bool) -> malakt_core::Result<String> {
+fn rules_text<'a>(rules: impl IntoIterator<Item = &'a AiRule>, form: RuleForm) -> String {
+    let lines = rules.into_iter().map(|r| match form {
+        RuleForm::Names => format!("- {}（ID: {}）", r.name, r.id),
+        RuleForm::Whole => format!("## {}\n{}", r.name, r.body),
+    });
+    let gap = match form {
+        RuleForm::Names => "\n",
+        RuleForm::Whole => "\n\n",
+    };
+    lines.collect::<Vec<_>>().join(gap)
+}
+
+pub fn global_rules(store: &Store, auto: bool, form: RuleForm) -> malakt_core::Result<String> {
     let rules = store.ai_rules(None)?;
-    Ok(rules_text(rules.iter().filter(|r| {
-        r.enabled && !r.body.is_empty() && r.apply.applies(auto)
-    })))
+    Ok(rules_text(
+        rules
+            .iter()
+            .filter(|r| r.enabled && !r.body.is_empty() && r.apply.applies(auto)),
+        form,
+    ))
 }
 
 pub fn workspace_rules(
     store: &Store,
     workspaces: &[&str],
     auto: bool,
+    form: RuleForm,
 ) -> malakt_core::Result<String> {
     let mut seen = std::collections::HashSet::new();
     let mut groups: Vec<(String, Vec<AiRule>)> = Vec::new();
@@ -3571,10 +3607,11 @@ pub fn workspace_rules(
     Ok(groups
         .iter()
         .map(|(name, rules)| {
-            format!(
-                "ワークスペース「{name}」のルールです。いつも従ってください。\n{}",
-                rules_text(rules)
-            )
+            let head = match form {
+                RuleForm::Names => "のルールの名前です。中身は list_ai_rules に ids を渡して読み、いつも従ってください。",
+                RuleForm::Whole => "のルールです。いつも従ってください。",
+            };
+            format!("ワークスペース「{name}」{head}\n{}", rules_text(rules, form))
         })
         .collect::<Vec<_>>()
         .join("\n\n"))
@@ -3582,7 +3619,7 @@ pub fn workspace_rules(
 
 pub const COMMENT_RULE: &str = "コメントは、あとでタスクを読む人に要る事実だけを書いてください（決まったこと、分かったこと、変わった状態、次にすること）。「確認しました」「レビューしました」「対応しました」のように、作業をしたことだけを伝える文は書かないでください。「まだ〜していません」「〜は未確認です」のように、していないことも書かないでください。書く事実がなければ、コメントを書かないでください。";
 
-pub const RULES_HEAD: &str = "ユーザーが決めたルールです。いつも従ってください。";
+pub const RULES_HEAD: &str = "ユーザーが決めたルールの名前です。作業の前に、関係するルールの中身を list_ai_rules に ids を渡して読み、いつも従ってください。";
 
 pub fn system_prompt(rules: &str) -> String {
     system_prompt_as(None, rules)
@@ -4794,21 +4831,42 @@ mod tests {
 
         let team_id = team["id"].as_str().unwrap();
         assert_eq!(
-            global_rules(&store, false).unwrap(),
+            global_rules(&store, false, RuleForm::Names).unwrap(),
+            format!("- もあとで聞（ID: {}）", global["id"].as_str().unwrap())
+        );
+        assert_eq!(
+            global_rules(&store, false, RuleForm::Whole).unwrap(),
             "## もあとで聞\nた時ばかりは"
         );
-        assert_eq!(workspace_rules(&store, &[team_id], false).unwrap(), "");
         assert_eq!(
-            workspace_rules(&store, &[team_id, team_id], true).unwrap(),
+            workspace_rules(&store, &[team_id], false, RuleForm::Names).unwrap(),
+            ""
+        );
+        assert_eq!(
+            workspace_rules(&store, &[team_id, team_id], true, RuleForm::Whole).unwrap(),
             "ワークスペース「仕事」のルールです。いつも従ってください。\n## 新規ルール\nPR は優先度を高"
         );
+        assert_eq!(
+            workspace_rules(&store, &[team_id, team_id], true, RuleForm::Names).unwrap(),
+            format!(
+                "ワークスペース「仕事」のルールの名前です。中身は list_ai_rules に ids を渡して読み、いつも従ってください。\n- 新規ルール（ID: {}）",
+                local["id"].as_str().unwrap()
+            )
+        );
+        let read = run(
+            &mut store,
+            "list_ai_rules",
+            json!({"ids": [local["id"], global["id"]]}),
+        );
+        assert_eq!(read[0]["body"], "PR は優先度を高");
+        assert_eq!(read[1]["body"], "た時ばかりは");
         let off = run(
             &mut store,
             "update_ai_rule",
             json!({"id": global["id"], "enabled": false, "name": "た時"}),
         );
         assert_eq!(off["name"], "た時");
-        assert_eq!(global_rules(&store, false).unwrap(), "");
+        assert_eq!(global_rules(&store, false, RuleForm::Names).unwrap(), "");
         for bad in [
             json!({"id": global["id"], "apply": "sometimes"}),
             json!({"id": global["id"], "name": " "}),

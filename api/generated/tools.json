@@ -1098,6 +1098,13 @@
         "properties": {
           "workspace_id": {
             "type": "string"
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "渡すと、この ID のルールだけを返す"
           }
         },
         "required": [],
