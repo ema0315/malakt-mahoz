@@ -1,5 +1,5 @@
 diff --git a/src/events.rs b/src/events.rs
-index d308bfa..42f87e7 100644
+index d308bfa..94777b2 100644
 --- a/src/events.rs
 +++ b/src/events.rs
 @@ -28,6 +28,7 @@ pub(crate) const WM_GPUI_FORCE_UPDATE_WINDOW: u32 = WM_USER + 5;
@@ -53,6 +53,24 @@ index d308bfa..42f87e7 100644
  fn parse_ime_composition_string(ctx: HIMC, comp_type: IME_COMPOSITION_STRING) -> Option<Vec<u16>> {
      unsafe {
          let string_len = ImmGetCompositionStringW(ctx, comp_type, None, 0);
+@@ -1842,3 +1863,17 @@ fn notify_frame_changed(handle: HWND) {
+         .log_err();
+     }
+ }
++
++#[cfg(test)]
++mod ime_position_tests {
++    use super::{pack_ime_position, unpack_ime_position};
++    use windows::Win32::Foundation::POINT;
++
++    #[test]
++    fn the_posted_ime_position_reads_back_the_same() {
++        for (x, y) in [(398, 806), (-1200, 40), (2560, -15), (0, 0)] {
++            let point = unpack_ime_position(pack_ime_position(POINT { x, y }));
++            assert_eq!((point.x, point.y), (x, y));
++        }
++    }
++}
 diff --git a/src/window.rs b/src/window.rs
 index 6727168..36a5a6d 100644
 --- a/src/window.rs

@@ -15,6 +15,7 @@ IME の変換の窓の位置は、描いている途中ではなく、ウィン�
 
 - 元の `update_ime_position` は、`Window::invalidate_character_coordinates` から、アプリがコマを描いている途中に `ImmSetCompositionWindow` と `ImmSetCandidateWindow` を呼んでいました。IME がその中で変換中の文字（`WM_IME_COMPOSITION`）を送ると、アプリはコマの途中なので受け取れず、文字が入力欄に届きませんでした。
 - `update_ime_position` は位置を `WM_GPUI_IME_POSITION_CHANGED` でウィンドウに送り、ウィンドウはそれを受けてから IME に伝えます。カーソルの形を変えるときと同じ形です。
+- 送る位置の詰め方と読み方は、`src/events.rs` の `the_posted_ime_position_reads_back_the_same` が確かめます。入力欄に届くことは `vendor/gpui-pre` の `ime-keeps-input.patch` のテストが確かめます。
 
 ## 版を上げるとき
 

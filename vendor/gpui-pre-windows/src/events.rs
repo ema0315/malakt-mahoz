@@ -1863,3 +1863,17 @@ fn notify_frame_changed(handle: HWND) {
         .log_err();
     }
 }
+
+#[cfg(test)]
+mod ime_position_tests {
+    use super::{pack_ime_position, unpack_ime_position};
+    use windows::Win32::Foundation::POINT;
+
+    #[test]
+    fn the_posted_ime_position_reads_back_the_same() {
+        for (x, y) in [(398, 806), (-1200, 40), (2560, -15), (0, 0)] {
+            let point = unpack_ime_position(pack_ime_position(POINT { x, y }));
+            assert_eq!((point.x, point.y), (x, y));
+        }
+    }
+}
