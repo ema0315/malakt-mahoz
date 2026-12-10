@@ -1689,6 +1689,7 @@ impl Store {
             catch_rules: self.catch_rules()?,
             work_logs: self.all_work_logs()?,
             artifacts: self.all_artifacts()?,
+            artifact_files: self.all_artifact_files()?,
             import_origins: self.import_origins()?,
         })
     }
@@ -1833,6 +1834,9 @@ impl Store {
         }
         for a in &data.artifacts {
             crate::artifact::save(&tx, a)?;
+        }
+        for f in &data.artifact_files {
+            crate::artifact::save_file(&tx, f)?;
         }
         for o in &data.import_origins {
             crate::intake::save_origin(&tx, o)?;

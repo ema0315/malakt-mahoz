@@ -479,6 +479,120 @@ fn edited_artifact(body: &str, edits: &[Value]) -> Result<String, String> {
     Ok(body)
 }
 
+type ArtifactFiles = Vec<(String, Vec<u8>)>;
+
+fn artifact_folder(text: &str) -> Result<(String, ArtifactFiles), String> {
+    let root = expand_dir(text);
+    if !root.is_dir() {
+        return Err(format!("フォルダーではありません: {}", root.display()));
+    }
+    let unreadable = |path: &std::path::Path, e: std::io::Error| {
+        format!("{} を読めませんでした: {e}", path.display())
+    };
+    let mut files = Vec::new();
+    let mut dirs = vec![root.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).map_err(|e| unreadable(&dir, e))? {
+            let path = entry.map_err(|e| unreadable(&dir, e))?.path();
+            let link = std::fs::symlink_metadata(&path).map_err(|e| unreadable(&path, e))?;
+            let meta = std::fs::metadata(&path).map_err(|e| unreadable(&path, e))?;
+            if meta.is_dir() {
+                if link.file_type().is_symlink() {
+                    return Err(format!(
+                        "リンクのフォルダーは取り込めません: {}",
+                        path.display()
+                    ));
+                }
+                dirs.push(path);
+                continue;
+            }
+            let relative = path
+                .strip_prefix(&root)
+                .map_err(|_| format!("{} を読めませんでした", path.display()))?
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            let data = std::fs::read(&path).map_err(|e| unreadable(&path, e))?;
+            files.push((relative, data));
+        }
+    }
+    let index = files
+        .iter()
+        .position(|(path, _)| path.eq_ignore_ascii_case(malakt_core::artifact::INDEX))
+        .ok_or_else(|| {
+            format!(
+                "{} に {} がありません",
+                root.display(),
+                malakt_core::artifact::INDEX
+            )
+        })?;
+    let (_, page) = files.remove(index);
+    let page = String::from_utf8(page).map_err(|_| {
+        format!(
+            "{} の {} が UTF-8 の文字ではありません",
+            root.display(),
+            malakt_core::artifact::INDEX
+        )
+    })?;
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok((page, files))
+}
+
+fn artifact_inline_files(args: &Value) -> Result<ArtifactFiles, String> {
+    let files = match args.get("files") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::String(text)) if text.trim().is_empty() => return Ok(Vec::new()),
+        Some(Value::String(text)) => serde_json::from_str::<Value>(text)
+            .map_err(|_| "files は配列で渡してください".to_owned())?,
+        Some(files) => files.clone(),
+    };
+    let files = files
+        .as_array()
+        .ok_or_else(|| "files は配列で渡してください".to_owned())?;
+    files
+        .iter()
+        .enumerate()
+        .map(|(n, file)| {
+            let n = n + 1;
+            let path = file
+                .get("path")
+                .and_then(Value::as_str)
+                .filter(|p| !p.trim().is_empty())
+                .ok_or_else(|| format!("files の {n} つ目に path がありません"))?;
+            let content = file
+                .get("content")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("files の {n} つ目に content がありません"))?;
+            Ok((path.to_owned(), content.as_bytes().to_vec()))
+        })
+        .collect()
+}
+
+fn artifact_removals(args: &Value) -> Result<Vec<String>, String> {
+    match args.get("remove_files") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(paths)) => paths
+            .iter()
+            .map(|p| {
+                p.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| "remove_files はパスの配列で渡してください".to_owned())
+            })
+            .collect(),
+        Some(_) => Err("remove_files はパスの配列で渡してください".into()),
+    }
+}
+
+fn artifact_files_json(store: &Store, id: &str) -> Result<Value, String> {
+    Ok(store
+        .artifact_files(id)
+        .map_err(|e| e.to_string())?
+        .iter()
+        .map(|f| json!({"path": f.path, "size": f.size}))
+        .collect())
+}
+
 fn bot_json(b: &AiBot, main: &str) -> Value {
     json!({
         "id": b.id,
@@ -2933,34 +3047,79 @@ pub fn execute(
         .collect(),
         "get_artifact" => {
             let artifact = store.artifact(required(args, "id")?).map_err(core)?;
-            let mut out = artifact_json(&artifact);
-            out["content"] = json!(artifact.body);
-            out
+            match optional(args, "path").filter(|p| !p.trim().is_empty()) {
+                Some(path) => {
+                    let data = store.artifact_file(&artifact.id, path).map_err(core)?;
+                    let size = data.len();
+                    let content = String::from_utf8(data).map_err(|_| {
+                        format!("{path} は文字のファイルではないので、中身を返せません（{size} バイト）")
+                    })?;
+                    json!({"path": path, "size": size, "content": content})
+                }
+                None => {
+                    let mut out = artifact_json(&artifact);
+                    out["content"] = json!(artifact.body);
+                    out["files"] = artifact_files_json(store, &artifact.id)?;
+                    out
+                }
+            }
         }
         "create_artifact" => {
+            let folder = optional(args, "folder").filter(|f| !f.trim().is_empty());
+            let content = optional(args, "content").filter(|c| folder.is_none() || !c.is_empty());
+            let kind = artifact_kind(args)?;
+            let (body, mut files) = match (folder, content) {
+                (Some(_), Some(_)) => {
+                    return Err("content と folder は、どちらか一方だけを渡してください".into())
+                }
+                (Some(_), None) if kind == Some(malakt_core::artifact::Kind::Markdown) => {
+                    return Err("folder から取り込むアーティファクトは html です".into())
+                }
+                (Some(folder), None) => artifact_folder(folder)?,
+                (None, Some(content)) => (content.to_owned(), Vec::new()),
+                (None, None) => return Err("content か folder が必要です".into()),
+            };
+            files.extend(artifact_inline_files(args)?);
             let artifact = store
-                .create_artifact(
+                .create_artifact_with_files(
                     optional(args, "task_id").filter(|t| !t.is_empty()),
                     required(args, "title")?,
-                    artifact_kind(args)?.unwrap_or_default(),
-                    required(args, "content")?,
+                    kind.unwrap_or_default(),
+                    &body,
+                    &files,
                 )
                 .map_err(core)?;
-            artifact_json(&artifact)
+            let mut out = artifact_json(&artifact);
+            out["files"] = artifact_files_json(store, &artifact.id)?;
+            out
         }
         "update_artifact" => {
             let id = required(args, "id")?;
-            let body = match (optional(args, "content"), artifact_edits(args)?) {
-                (Some(content), Some(_)) if !content.is_empty() => {
+            let folder = optional(args, "folder").filter(|f| !f.trim().is_empty());
+            let edits = artifact_edits(args)?;
+            let content = optional(args, "content")
+                .filter(|c| (folder.is_none() && edits.is_none()) || !c.is_empty());
+            let mut files = Vec::new();
+            let body = match (folder, content, edits) {
+                (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
+                    return Err("folder は、content や edits と一緒には渡せません".into())
+                }
+                (None, Some(_), Some(_)) => {
                     return Err("content と edits は、どちらか一方だけを渡してください".into())
                 }
-                (_, Some(edits)) => {
+                (Some(folder), None, None) => {
+                    let (page, all) = artifact_folder(folder)?;
+                    files = all;
+                    Some(page)
+                }
+                (None, None, Some(edits)) => {
                     let now = store.artifact(id).map_err(core)?.body;
                     Some(edited_artifact(&now, &edits)?)
                 }
-                (Some(content), None) => Some(content.to_owned()),
-                (None, None) => None,
+                (None, Some(content), None) => Some(content.to_owned()),
+                (None, None, None) => None,
             };
+            files.extend(artifact_inline_files(args)?);
             let patch = malakt_core::artifact::Patch {
                 title: optional(args, "title")
                     .filter(|t| !t.trim().is_empty())
@@ -2969,8 +3128,14 @@ pub fn execute(
                 body,
                 task_id: optional(args, "task_id")
                     .map(|task| (!task.is_empty()).then(|| task.to_owned())),
+                replace_files: folder.is_some(),
+                files,
+                remove_files: artifact_removals(args)?,
             };
-            artifact_json(&store.update_artifact(id, &patch).map_err(core)?)
+            let artifact = store.update_artifact(id, &patch).map_err(core)?;
+            let mut out = artifact_json(&artifact);
+            out["files"] = artifact_files_json(store, &artifact.id)?;
+            out
         }
         "delete_artifact" => {
             store.delete_artifact(required(args, "id")?).map_err(core)?;
@@ -3469,7 +3634,7 @@ pub fn system_prompt_as(bot: Option<&AiBot>, rules: &str) -> String {
          - 定期実行（set_repeat と定時タスクの ai_instruction）とルーティンは、ユーザーが見ていないときにアプリが始めます。その実行では、コマンド（git や gh など）の実行とエージェントへの依頼は確認なしで行えます。削除と取り込みはできません。時刻に何が実行されるかをユーザーに説明するときは、このとおりに答えてください。\n\
          - ユーザーに「これからはこうして」「いつも〜して」のように、これから先も続けてほしいことを頼まれたら、list_ai_rules で今のルールを読み、create_ai_rule か update_ai_rule でルールにしてください。あるワークスペースだけのことなら、そのワークスペースのルールにしてください。\n\
          - 返事でタスクを指すとき（書き込んだタスク、作ったタスク、今開いているタスクなど）は、ID の分かるタスクを [タスクの題](malakt-mahoz://task/タスクのID) の形で書いてください。アプリが、押すとそのタスクを開くチップにします。「#12 のタスク」「さっきのタスク」のように、題や番号だけで書かないでください。\n\
-         - 表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものを頼まれたら、create_artifact でアーティファクト（アプリ内ブラウザで開く 1 枚のページ）にしてください。あるタスクについてのものなら task_id を渡してください。直すときは、作り直さずに update_artifact を使ってください。返事でアーティファクトを指すときは、[題名](malakt-mahoz://artifact/アーティファクトのID) の形で書いてください。アプリが、押すとページを開くチップにします。タスクの説明やコメントに書いても、チップになります。\n\
+         - 表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものを頼まれたら、create_artifact でアーティファクト（アプリ内ブラウザで開く 1 枚のページ）にしてください。あるタスクについてのものなら task_id を渡してください。React のようにビルドするページや Swagger UI のような大きなライブラリを使うページは、ビルドした出力のフォルダーを folder で取り込むと、オフラインでも動きます。直すときは、作り直さずに update_artifact を使ってください。返事でアーティファクトを指すときは、[題名](malakt-mahoz://artifact/アーティファクトのID) の形で書いてください。アプリが、押すとページを開くチップにします。タスクの説明やコメントに書いても、チップになります。\n\
          - 返事は短く、ユーザーの言葉（ふつうは日本語）で書いてください。タスクとアーティファクトのリンクのほかは記法を使わず、ふつうの文章で書いてください。"
     );
     prompt + &persona + &rules
@@ -4676,6 +4841,9 @@ mod tests {
         assert_eq!(made["link"], artifact::url(id));
         assert_eq!(made["task_id"], task["id"]);
         assert_eq!(made.get("content"), None);
+        assert_eq!(made["files"], json!([]));
+        let mut listed = made.clone();
+        listed.as_object_mut().unwrap().remove("files");
         let note = run(
             &mut store,
             "create_artifact",
@@ -4685,7 +4853,7 @@ mod tests {
         let all = run(&mut store, "list_artifacts", json!({}));
         assert_eq!(all.as_array().unwrap().len(), 2);
         let own = run(&mut store, "list_artifacts", json!({"task_id": task["id"]}));
-        assert_eq!(own, json!([made]));
+        assert_eq!(own, json!([listed]));
 
         let edited = run(
             &mut store,
@@ -4740,6 +4908,82 @@ mod tests {
             let mb = artifact::MAX_BODY_BYTES / (1024 * 1024);
             assert!(content.contains(&format!("{mb} MB まで")));
         }
+    }
+
+    #[test]
+    fn artifacts_take_built_folders_and_files_beside_the_page() {
+        let mut store = Store::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let dist = dir.path().join("dist");
+        std::fs::create_dir_all(dist.join("assets")).unwrap();
+        std::fs::write(
+            dist.join("index.html"),
+            "<div id=\"root\"></div><script type=\"module\" src=\"/assets/app.js\"></script>",
+        )
+        .unwrap();
+        std::fs::write(dist.join("assets").join("app.js"), "let a = 1;").unwrap();
+        std::fs::write(
+            dist.join("assets").join("cat.png"),
+            [0x89, b'P', b'N', b'G'],
+        )
+        .unwrap();
+        let made = run(
+            &mut store,
+            "create_artifact",
+            json!({"title": "吾輩", "folder": dist.to_string_lossy()}),
+        );
+        let id = made["id"].as_str().unwrap();
+        assert_eq!(made["kind"], "html");
+        assert_eq!(
+            made["files"],
+            json!([{"path": "assets/app.js", "size": 10}, {"path": "assets/cat.png", "size": 4}])
+        );
+        let read = run(&mut store, "get_artifact", json!({"id": id}));
+        assert!(read["content"].as_str().unwrap().contains("/assets/app.js"));
+        assert_eq!(read["files"], made["files"]);
+        assert_eq!(
+            run(
+                &mut store,
+                "get_artifact",
+                json!({"id": id, "path": "assets/app.js"})
+            ),
+            json!({"path": "assets/app.js", "size": 10, "content": "let a = 1;"})
+        );
+
+        let changed = run(
+            &mut store,
+            "update_artifact",
+            json!({"id": id, "files": [{"path": "openapi.yaml", "content": "openapi: 3.1.0"}], "remove_files": ["assets/cat.png"]}),
+        );
+        assert_eq!(
+            changed["files"],
+            json!([{"path": "assets/app.js", "size": 10}, {"path": "openapi.yaml", "size": 14}])
+        );
+
+        std::fs::remove_file(dist.join("assets").join("cat.png")).unwrap();
+        std::fs::write(dist.join("index.html"), "<p>猫</p>").unwrap();
+        std::fs::write(dist.join("assets").join("app.js"), "let a = 2;").unwrap();
+        let again = run(
+            &mut store,
+            "update_artifact",
+            json!({"id": id, "folder": dist.to_string_lossy()}),
+        );
+        assert_eq!(
+            again["files"],
+            json!([{"path": "assets/app.js", "size": 10}])
+        );
+        assert_eq!(
+            run(&mut store, "get_artifact", json!({"id": id}))["content"],
+            "<p>猫</p>"
+        );
+
+        let inline = run(
+            &mut store,
+            "create_artifact",
+            json!({"title": "名前", "content": "<script src=\"app.js\"></script>", "files": [{"path": "app.js", "content": "let b = 1;"}]}),
+        );
+        assert_eq!(inline["files"], json!([{"path": "app.js", "size": 10}]));
+        assert_eq!(store.artifacts().unwrap().len(), 2);
     }
 
     #[test]

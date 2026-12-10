@@ -585,6 +585,14 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (day, service, model)
     ) STRICT, WITHOUT ROWID;
     "#,
+    r#"
+    CREATE TABLE artifact_files (
+        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        data BLOB NOT NULL,
+        PRIMARY KEY (artifact_id, path)
+    ) STRICT, WITHOUT ROWID;
+    "#,
 ];
 
 pub(crate) fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

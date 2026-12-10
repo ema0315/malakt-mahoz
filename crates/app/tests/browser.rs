@@ -3298,6 +3298,69 @@ fn an_artifact_page_reads_task_data(cx: &mut TestAppContext) {
     assert_eq!(got[2], "4, {\"error\":\"アプリがロックされています\"});");
 }
 
+#[gpui_kit::test]
+fn an_artifact_page_copies_text_and_saves_its_files_as_a_zip(cx: &mut TestAppContext) {
+    let world = start(cx, Store::open_in_memory().unwrap());
+    let (window, view) = open(cx);
+    let dir = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_global(downloads::DownloadDir(dir.path().to_owned())));
+    let id = cx.update(|cx| {
+        malakt_mahoz::db::shared(cx).update(cx, |db, _| {
+            db.store
+                .create_artifact_with_files(
+                    None,
+                    "吾輩",
+                    malakt_core::artifact::Kind::Html,
+                    "<script src=\"app.js\"></script>",
+                    &[("app.js".into(), b"let a = 1;".to_vec())],
+                )
+                .unwrap()
+                .id
+        })
+    });
+    click(cx, window, "ai-toggle");
+    let url = malakt_mahoz::artifact::page_url(&id);
+    let tab = open_page(cx, window, &url);
+    let fake = world.fake(tab);
+    world.send(
+        tab,
+        Event::Data {
+            from: url.clone(),
+            asked: json!({"id": 5, "name": "copy_text", "args": {"text": "吾輩は猫である"}})
+                .to_string(),
+        },
+    );
+    ui(cx, window, |_, _| {});
+    assert!(fake
+        .calls
+        .borrow()
+        .iter()
+        .any(|c| c == "eval window.__malaktData(5, {\"ok\":null});"));
+    let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied.as_deref(), Some("吾輩は猫である"));
+
+    click(cx, window, "nav-artifacts");
+    let row = cx.update(|cx| {
+        view.read(cx)
+            .artifacts
+            .iter()
+            .position(|a| a.id == id)
+            .unwrap()
+    });
+    ui(cx, window, |window, cx| {
+        window.hover(("artifact-row", row), cx)
+    });
+    click(cx, window, ("artifact-download", row));
+    let saved = dir.path().join("吾輩.zip");
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&saved).unwrap()).unwrap();
+    let mut names: Vec<String> = zip.file_names().map(str::to_owned).collect();
+    names.sort();
+    assert_eq!(names, ["app.js", "index.html"]);
+    let mut script = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("app.js").unwrap(), &mut script).unwrap();
+    assert_eq!(script, "let a = 1;");
+}
+
 #[derive(Clone, Copy, Debug)]
 enum ShellSpot {
     Docked,

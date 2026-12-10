@@ -1216,12 +1216,16 @@
     {
       "name": "get_artifact",
       "group": "data",
-      "description": "アーティファクトの中身の content を返す。",
+      "description": "アーティファクトの中身の content と、ページと一緒に置いたファイルの一覧 files を返す。path を渡すと、そのファイルの中身を返す。",
       "input_schema": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "読むファイルのパス"
           }
         },
         "required": [
@@ -1233,7 +1237,7 @@
     {
       "name": "create_artifact",
       "group": "data",
-      "description": "アーティファクトを作る。表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものに使う。kind が html なら、content は 1 つで完結した HTML で、CSS と JavaScript はページの中に書く。JavaScript と localStorage が使え、localStorage はアーティファクトごとに分かれている。外へは、cdnjs.cloudflare.com・cdn.jsdelivr.net・unpkg.com からスクリプト・スタイル・フォントを読むことだけができる。fetch のような通信、外の画像、手元のファイルの読み込みはできないので、画像は SVG か data: の URL でページの中に書く。オフラインでも見えるように、ライブラリがなくても中身が読める形にする。ページの JavaScript から、アプリのタスクのデータを読むことだけができる。`await window.malakt.call(\"list_tasks\", {workspace_id: \"…\"})` のように、list_ と get_ で始まるツールの名前と引数を渡すと、ツールの結果の JSON が返る。開くたびに今のデータを読むので、数を書き写さずにこれで出すと、いつも今の数になる。kind が markdown なら、content は表とチェックリストを含む GFM の Markdown で、アプリがページにして見せる。結果の link を返事やコメント、タスクの説明に書くと、押すとページを開くチップになる。task_id を渡すと、そのタスクに付き、タスクの詳細にチップが出る。タスクを消すと一緒に消える。",
+      "description": "アーティファクトを作る。表・グラフ・図・ダッシュボード・長い文書のように、ページで見せたほうが分かりやすいものに使う。kind が html なら、content は 1 つで完結した HTML で、CSS と JavaScript はページの中に書く。JavaScript と localStorage が使え、localStorage はアーティファクトごとに分かれている。外へは、cdnjs.cloudflare.com・cdn.jsdelivr.net・unpkg.com からスクリプト・スタイル・フォントを読むことだけができる。fetch のような通信、外の画像、手元のファイルの読み込みはできないので、画像は SVG か data: の URL でページの中に書く。オフラインでも見えるように、ライブラリがなくても中身が読める形にする。ページの JavaScript から、アプリのタスクのデータを読むことだけができる。`await window.malakt.call(\"list_tasks\", {workspace_id: \"…\"})` のように、list_ と get_ で始まるツールの名前と引数を渡すと、ツールの結果の JSON が返る。開くたびに今のデータを読むので、数を書き写さずにこれで出すと、いつも今の数になる。ページと一緒に JavaScript・CSS・データ・画像のファイルを置ける。ページは artifact://a<ID>/ で開き、置いたファイルは同じ場所からの相対パス（./assets/app.js や /assets/app.js）で読める。fetch も置いたファイルには届く。React や Vue のようにビルドするページ、Swagger UI のような大きなライブラリは、ターミナルや run_agent でビルドした出力のフォルダー（index.html のある dist など）を folder で渡すと、オフラインでも動く。OpenAPI のような長いデータは、files に openapi.yaml のように置いてページから fetch で読む。navigator.clipboard.writeText でコピーできる。kind が markdown なら、content は表とチェックリストを含む GFM の Markdown で、アプリがページにして見せる。結果の link を返事やコメント、タスクの説明に書くと、押すとページを開くチップになる。task_id を渡すと、そのタスクに付き、タスクの詳細にチップが出る。タスクを消すと一緒に消える。",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1251,7 +1255,33 @@
           },
           "content": {
             "type": "string",
-            "description": "中身。4 MB まで"
+            "description": "中身。4 MB まで。folder と一緒には渡せない"
+          },
+          "folder": {
+            "type": "string",
+            "description": "取り込むフォルダーの絶対パス。index.html が中身になり、ほかのファイルはページと一緒に置く。ファイルは 1 つ 4 MB まで。Windows で WSL の中のフォルダーは \\\\wsl.localhost\\<ディストリビューション>\\home\\… の形で渡す"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "ページからの相対パス。assets/app.js の形"
+                },
+                "content": {
+                  "type": "string",
+                  "description": "ファイルの中身の文字"
+                }
+              },
+              "required": [
+                "path",
+                "content"
+              ],
+              "additionalProperties": false
+            },
+            "description": "ページと一緒に置く文字のファイル"
           },
           "task_id": {
             "type": "string",
@@ -1259,8 +1289,7 @@
           }
         },
         "required": [
-          "title",
-          "content"
+          "title"
         ],
         "additionalProperties": false
       },
@@ -1313,6 +1342,39 @@
               "additionalProperties": false
             },
             "description": "中身の書き換え。上から順に行う。1 つでも当てはまらなければ、何も変えない"
+          },
+          "folder": {
+            "type": "string",
+            "description": "取り込み直すフォルダーの絶対パス。index.html が中身になり、置いてあったファイルはフォルダーの中身に入れ替わる。content や edits と一緒には渡せない"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "ページからの相対パス。assets/app.js の形"
+                },
+                "content": {
+                  "type": "string",
+                  "description": "ファイルの中身の文字"
+                }
+              },
+              "required": [
+                "path",
+                "content"
+              ],
+              "additionalProperties": false
+            },
+            "description": "ページと一緒に置く文字のファイル。同じパスのファイルは書き換わる"
+          },
+          "remove_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "消すファイルのパス"
           },
           "task_id": {
             "type": "string",

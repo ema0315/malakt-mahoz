@@ -1207,13 +1207,18 @@ impl Terms {
         let Some(engine) = page.engine.clone().filter(|_| same) else {
             return;
         };
-        let Some(shared) = cx.try_global::<crate::db::Shared>().map(|s| s.0.clone()) else {
-            return;
+        let script = if let Some((call, text)) = crate::artifact::copy_asked(asked) {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            Some(crate::artifact::copied(call))
+        } else {
+            let Some(shared) = cx.try_global::<crate::db::Shared>().map(|s| s.0.clone()) else {
+                return;
+            };
+            shared.update(cx, |db, _| {
+                let unlocked = db.unlocked;
+                crate::artifact::answer(asked, &mut db.store, unlocked)
+            })
         };
-        let script = shared.update(cx, |db, _| {
-            let unlocked = db.unlocked;
-            crate::artifact::answer(asked, &mut db.store, unlocked)
-        });
         let Some(script) = script else {
             return;
         };

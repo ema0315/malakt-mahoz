@@ -75,6 +75,84 @@ pub struct Patch {
     pub kind: Option<Kind>,
     pub body: Option<String>,
     pub task_id: Option<Option<Id>>,
+    pub replace_files: bool,
+    pub files: Vec<(String, Vec<u8>)>,
+    pub remove_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct File {
+    pub artifact_id: Id,
+    pub path: String,
+    #[serde(skip)]
+    pub data: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileInfo {
+    pub path: String,
+    pub size: usize,
+}
+
+pub const INDEX: &str = "index.html";
+
+pub fn clean_path(path: &str) -> Result<String> {
+    let path = path.trim().replace('\\', "/");
+    let parts: Vec<&str> = path
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    if parts.is_empty() {
+        return Err(Error::Invalid("ファイルのパスが空です".into()));
+    }
+    if parts.contains(&"..") {
+        return Err(Error::Invalid(format!(
+            "ファイルのパス {path} に .. は使えません"
+        )));
+    }
+    let path = parts.join("/");
+    if path.eq_ignore_ascii_case(INDEX) {
+        return Err(Error::Invalid(format!(
+            "{INDEX} はアーティファクトの中身です。content で渡してください"
+        )));
+    }
+    Ok(path)
+}
+
+pub fn content_type(path: &str) -> &'static str {
+    let ext = path
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "js" | "mjs" | "cjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" | "map" => "application/json; charset=utf-8",
+        "yaml" | "yml" => "application/yaml; charset=utf-8",
+        "md" | "markdown" => "text/markdown; charset=utf-8",
+        "txt" | "csv" => "text/plain; charset=utf-8",
+        "xml" => "application/xml; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "wasm" => "application/wasm",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
 }
 
 pub fn url(id: &str) -> String {
@@ -149,6 +227,56 @@ fn clean_title(title: &str) -> String {
     } else {
         title
     }
+}
+
+fn check_file_size(path: &str, size: usize) -> Result<()> {
+    if size > MAX_BODY_BYTES {
+        return Err(Error::Invalid(format!(
+            "アーティファクトのファイル {path} は {} MB までです（今は {:.1} MB）",
+            MAX_BODY_BYTES / (1024 * 1024),
+            size as f64 / (1024. * 1024.)
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn clean_file(f: &File) -> Result<File> {
+    if !is_id(&f.artifact_id) {
+        return Err(Error::Invalid(format!(
+            "アーティファクトのファイル {} の ID が正しくありません",
+            f.path
+        )));
+    }
+    let path = clean_path(&f.path)?;
+    check_file_size(&path, f.data.len())?;
+    Ok(File { path, ..f.clone() })
+}
+
+pub(crate) fn save_file(conn: &Connection, f: &File) -> Result<()> {
+    conn.prepare_cached(
+        "INSERT INTO artifact_files(artifact_id, path, data) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(artifact_id, path) DO UPDATE SET data = excluded.data",
+    )?
+    .execute(params![f.artifact_id, f.path, f.data])?;
+    Ok(())
+}
+
+pub fn read_file_from(path: &std::path::Path, id: &str, file: &str) -> Result<Option<Vec<u8>>> {
+    let conn = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    read_file(&conn, id, file)
+}
+
+fn read_file(conn: &Connection, id: &str, file: &str) -> Result<Option<Vec<u8>>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT f.data FROM artifact_files f JOIN artifacts a ON a.id = f.artifact_id \
+             WHERE a.id = ?1 COLLATE NOCASE AND f.path = ?2",
+        )?
+        .query_row(params![id, file], |r| r.get(0))
+        .optional()?)
 }
 
 fn clean_body(body: &str) -> Result<String> {
@@ -265,6 +393,17 @@ impl Store {
         kind: Kind,
         body: &str,
     ) -> Result<Artifact> {
+        self.create_artifact_with_files(task, title, kind, body, &[])
+    }
+
+    pub fn create_artifact_with_files(
+        &mut self,
+        task: Option<&str>,
+        title: &str,
+        kind: Kind,
+        body: &str,
+        files: &[(String, Vec<u8>)],
+    ) -> Result<Artifact> {
         if let Some(id) = task {
             self.task(id)?;
         }
@@ -278,7 +417,22 @@ impl Store {
             created_at: now,
             updated_at: now,
         };
-        save(&self.conn, &artifact)?;
+        let files = files
+            .iter()
+            .map(|(path, data)| {
+                clean_file(&File {
+                    artifact_id: artifact.id.clone(),
+                    path: path.clone(),
+                    data: data.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let tx = self.conn.transaction()?;
+        save(&tx, &artifact)?;
+        for file in &files {
+            save_file(&tx, file)?;
+        }
+        tx.commit()?;
         Ok(artifact)
     }
 
@@ -300,12 +454,90 @@ impl Store {
             }
             artifact.task_id = task.clone();
         }
-        if artifact == before {
+        let mut puts = Vec::with_capacity(patch.files.len());
+        for (path, data) in &patch.files {
+            let path = clean_path(path)?;
+            check_file_size(&path, data.len())?;
+            puts.push(File {
+                artifact_id: artifact.id.clone(),
+                path,
+                data: data.clone(),
+            });
+        }
+        let mut removes = Vec::with_capacity(patch.remove_files.len());
+        for path in &patch.remove_files {
+            let path = clean_path(path)?;
+            if read_file(&self.conn, &artifact.id, &path)?.is_none() {
+                return Err(Error::NotFound(format!(
+                    "アーティファクト「{}」のファイル {path}",
+                    artifact.title
+                )));
+            }
+            removes.push(path);
+        }
+        let files_change = patch.replace_files || !puts.is_empty() || !removes.is_empty();
+        if artifact == before && !files_change {
             return Ok(artifact);
         }
         artifact.updated_at = now_ms();
-        save(&self.conn, &artifact)?;
+        let tx = self.conn.transaction()?;
+        save(&tx, &artifact)?;
+        if patch.replace_files {
+            tx.execute(
+                "DELETE FROM artifact_files WHERE artifact_id = ?1",
+                params![artifact.id],
+            )?;
+        }
+        for path in &removes {
+            tx.execute(
+                "DELETE FROM artifact_files WHERE artifact_id = ?1 AND path = ?2",
+                params![artifact.id, path],
+            )?;
+        }
+        for file in &puts {
+            save_file(&tx, file)?;
+        }
+        tx.commit()?;
         Ok(artifact)
+    }
+
+    pub fn artifact_files(&self, id: &str) -> Result<Vec<FileInfo>> {
+        let artifact = self.artifact(id)?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT path, LENGTH(data) FROM artifact_files WHERE artifact_id = ?1 ORDER BY path",
+        )?;
+        let rows = stmt.query_map(params![artifact.id], |r| {
+            Ok(FileInfo {
+                path: r.get(0)?,
+                size: r.get::<_, i64>(1)? as usize,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn artifact_file(&self, id: &str, path: &str) -> Result<Vec<u8>> {
+        let artifact = self.artifact(id)?;
+        let path = clean_path(path)?;
+        read_file(&self.conn, &artifact.id, &path)?.ok_or_else(|| {
+            Error::NotFound(format!(
+                "アーティファクト「{}」のファイル {path}",
+                artifact.title
+            ))
+        })
+    }
+
+    pub(crate) fn all_artifact_files(&self) -> Result<Vec<File>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT artifact_id, path, data FROM artifact_files ORDER BY artifact_id, path",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(File {
+                artifact_id: r.get(0)?,
+                path: r.get(1)?,
+                data: r.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn delete_artifact(&mut self, id: &str) -> Result<()> {
@@ -407,6 +639,22 @@ pub fn file_text(artifact: &Artifact) -> String {
     }
 }
 
+pub fn bundle(artifact: &Artifact, files: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let index = format!("index.{}", artifact.kind.extension());
+    let page = file_text(artifact).into_bytes();
+    for (name, data) in std::iter::once((index.as_str(), &page))
+        .chain(files.iter().map(|(path, data)| (path.as_str(), data)))
+    {
+        zip.start_file(name, options)?;
+        zip.write_all(data)?;
+    }
+    Ok(zip.finish()?.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -474,6 +722,115 @@ mod tests {
             store.delete_artifact(&made.id),
             Err(Error::NotFound(_))
         ));
+    }
+
+    fn put(files: &[(&str, &[u8])]) -> Patch {
+        Patch {
+            files: files
+                .iter()
+                .map(|(path, data)| ((*path).to_owned(), data.to_vec()))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn files_sit_beside_the_page_and_go_with_it() {
+        let mut store = Store::open_in_memory().unwrap();
+        let task = task(&mut store);
+        let made = store
+            .create_artifact(
+                Some(&task.id),
+                "吾輩",
+                Kind::Html,
+                "<script src=\"app.js\"></script>",
+            )
+            .unwrap();
+        assert!(store.artifact_files(&made.id).unwrap().is_empty());
+        store.undo_mark().unwrap();
+        let png: &[u8] = &[0x89, b'P', b'N', b'G', 0, 1];
+        let changed = store
+            .update_artifact(
+                &made.id,
+                &put(&[("app.js", b"let a = 1;"), ("./img\\cat.png", png)]),
+            )
+            .unwrap();
+        store.undo_mark().unwrap();
+        assert!(changed.updated_at >= made.updated_at);
+        assert_eq!(
+            store.artifact_files(&made.id).unwrap(),
+            vec![
+                FileInfo {
+                    path: "app.js".into(),
+                    size: 10
+                },
+                FileInfo {
+                    path: "img/cat.png".into(),
+                    size: png.len()
+                },
+            ]
+        );
+        assert_eq!(store.artifact_file(&made.id, "img/cat.png").unwrap(), png);
+        assert_eq!(content_type("img/cat.png"), "image/png");
+        assert_eq!(content_type("app.js"), "text/javascript; charset=utf-8");
+
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        crate::archive::export(&store, &mut bytes).unwrap();
+        let mut copy = Store::open_in_memory().unwrap();
+        bytes.set_position(0);
+        crate::archive::import(&mut copy, bytes).unwrap();
+        assert_eq!(copy.artifact(&made.id).unwrap().body, made.body);
+        assert_eq!(copy.artifact_file(&made.id, "img/cat.png").unwrap(), png);
+        assert_eq!(
+            copy.artifact_file(&made.id, "app.js").unwrap(),
+            b"let a = 1;"
+        );
+
+        store
+            .update_artifact(
+                &made.id,
+                &Patch {
+                    remove_files: vec!["img/cat.png".into()],
+                    ..put(&[("app.js", b"let a = 2;")])
+                },
+            )
+            .unwrap();
+        store.undo_mark().unwrap();
+        assert_eq!(
+            store.artifact_file(&made.id, "app.js").unwrap(),
+            b"let a = 2;"
+        );
+        assert!(store.artifact_file(&made.id, "img/cat.png").is_err());
+        store
+            .update_artifact(
+                &made.id,
+                &Patch {
+                    replace_files: true,
+                    ..put(&[("style.css", b"p{}")])
+                },
+            )
+            .unwrap();
+        store.undo_mark().unwrap();
+        assert_eq!(
+            store.artifact_files(&made.id).unwrap(),
+            vec![FileInfo {
+                path: "style.css".into(),
+                size: 3
+            }]
+        );
+
+        store.delete_task(&task.id).unwrap();
+        store.undo_mark().unwrap();
+        assert!(store.all_artifact_files().unwrap().is_empty());
+        assert!(store.undo().unwrap());
+        assert_eq!(store.artifact_file(&made.id, "style.css").unwrap(), b"p{}");
+        assert!(store.undo().unwrap());
+        assert!(store.undo().unwrap());
+        assert_eq!(store.artifact_file(&made.id, "img/cat.png").unwrap(), png);
+        assert_eq!(
+            store.artifact_file(&made.id, "app.js").unwrap(),
+            b"let a = 1;"
+        );
     }
 
     #[test]
