@@ -28,6 +28,7 @@ pub(crate) const WM_GPUI_FORCE_UPDATE_WINDOW: u32 = WM_USER + 5;
 pub(crate) const WM_GPUI_KEYBOARD_LAYOUT_CHANGED: u32 = WM_USER + 6;
 pub(crate) const WM_GPUI_GPU_DEVICE_LOST: u32 = WM_USER + 7;
 pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_USER + 10;
+pub(crate) const WM_GPUI_IME_POSITION_CHANGED: u32 = WM_USER + 11;
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
 
@@ -159,7 +160,8 @@ impl WindowsWindowInner {
             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
             WM_GPUI_CURSOR_STYLE_CHANGED
             | WM_GPUI_FORCE_UPDATE_WINDOW
-            | WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(handle, msg, wparam, lparam),
+            | WM_GPUI_GPU_DEVICE_LOST
+            | WM_GPUI_IME_POSITION_CHANGED => self.handle_gpui_events(handle, msg, wparam, lparam),
             _ => None,
         };
         if let Some(n) = handled {
@@ -1326,6 +1328,10 @@ impl WindowsWindowInner {
             WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(lparam),
             WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true),
             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
+            WM_GPUI_IME_POSITION_CHANGED => {
+                self.update_ime_position(handle, unpack_ime_position(lparam));
+                Some(0)
+            }
             _ => unreachable!(),
         }
     }
@@ -1726,6 +1732,21 @@ fn process_key(vkey: VIRTUAL_KEY, scan_code: u16) -> (Option<String>, bool) {
     )
 }
 
+// The IME position is reported from inside a frame, while the app is busy. The IME may answer
+// `ImmSetCompositionWindow` with composition messages, which the app can't take then, so the
+// window moves the IME from its message loop instead.
+pub(crate) fn pack_ime_position(caret_position: POINT) -> LPARAM {
+    LPARAM((((caret_position.y as u32 as u64) << 32) | caret_position.x as u32 as u64) as isize)
+}
+
+pub(crate) fn unpack_ime_position(lparam: LPARAM) -> POINT {
+    let packed = lparam.0 as u64;
+    POINT {
+        x: packed as u32 as i32,
+        y: (packed >> 32) as u32 as i32,
+    }
+}
+
 fn parse_ime_composition_string(ctx: HIMC, comp_type: IME_COMPOSITION_STRING) -> Option<Vec<u16>> {
     unsafe {
         let string_len = ImmGetCompositionStringW(ctx, comp_type, None, 0);
@@ -1840,5 +1861,19 @@ fn notify_frame_changed(handle: HWND) {
                 | SWP_NOZORDER,
         )
         .log_err();
+    }
+}
+
+#[cfg(test)]
+mod ime_position_tests {
+    use super::{pack_ime_position, unpack_ime_position};
+    use windows::Win32::Foundation::POINT;
+
+    #[test]
+    fn the_posted_ime_position_reads_back_the_same() {
+        for (x, y) in [(398, 806), (-1200, 40), (2560, -15), (0, 0)] {
+            let point = unpack_ime_position(pack_ime_position(POINT { x, y }));
+            assert_eq!((point.x, point.y), (x, y));
+        }
     }
 }

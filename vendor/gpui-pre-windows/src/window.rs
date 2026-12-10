@@ -1071,7 +1071,15 @@ impl PlatformWindow for WindowsWindow {
                 + ((bounds.size.height.as_f32() * scale_factor) as i32 / 2),
         };
 
-        self.0.update_ime_position(self.0.hwnd, caret_position);
+        unsafe {
+            PostMessageW(
+                Some(self.0.hwnd),
+                WM_GPUI_IME_POSITION_CHANGED,
+                WPARAM(self.0.validation_number),
+                pack_ime_position(caret_position),
+            )
+            .log_err();
+        }
     }
 
     fn play_system_bell(&self) {

@@ -1,0 +1,113 @@
+diff --git a/src/app/test_context.rs b/src/app/test_context.rs
+index 5efbd6d..9b44fab 100644
+--- a/src/app/test_context.rs
++++ b/src/app/test_context.rs
+@@ -507,6 +507,23 @@ impl TestAppContext {
+         self.test_window(window_handle).moves_started()
+     }
+ 
++    /// Sends the IME's composition text to the window's input handler, as Windows does on
++    /// `WM_IME_COMPOSITION`. Returns whether the window had an input handler to take it.
++    pub fn simulate_ime_composition(&self, window_handle: AnyWindowHandle, text: &str) -> bool {
++        let taken = self.test_window(window_handle).simulate_ime_composition(text);
++        self.run_until_parked();
++        taken
++    }
++
++    /// The caret positions the window told the IME, each with whether the window still had
++    /// its input handler to take the IME's answer (`Window::invalidate_character_coordinates`).
++    pub fn window_ime_positions(
++        &self,
++        window_handle: AnyWindowHandle,
++    ) -> Vec<(crate::Bounds<crate::Pixels>, bool)> {
++        self.test_window(window_handle).ime_positions()
++    }
++
+     /// Delivers a frame request to the window, as the display's frame source would. The
+     /// window draws only what changed since the last frame.
+     pub fn simulate_window_frame(&self, window_handle: AnyWindowHandle) {
+diff --git a/src/platform/test/window.rs b/src/platform/test/window.rs
+index d419b70..1cdfa87 100644
+--- a/src/platform/test/window.rs
++++ b/src/platform/test/window.rs
+@@ -50,6 +50,7 @@ pub(crate) struct TestWindowState {
+     virtual_keyboard_requests: usize,
+     maximized: bool,
+     moves_started: usize,
++    ime_positions: Vec<(Bounds<Pixels>, bool)>,
+     virtual_keyboard_dismissals: usize,
+     moved_callback: Option<Box<dyn FnMut()>>,
+     display_changed_callback: Option<Box<dyn FnMut()>>,
+@@ -128,6 +129,7 @@ impl TestWindow {
+             virtual_keyboard_requests: 0,
+             maximized: false,
+             moves_started: 0,
++            ime_positions: Vec::new(),
+             virtual_keyboard_dismissals: 0,
+             moved_callback: None,
+             display_changed_callback: None,
+@@ -263,6 +265,26 @@ impl TestWindow {
+         self.0.lock().moves_started
+     }
+ 
++    /// The caret positions the window told the IME, each with whether the window still had
++    /// its input handler to take the IME's answer.
++    pub fn ime_positions(&self) -> Vec<(Bounds<Pixels>, bool)> {
++        self.0.lock().ime_positions.clone()
++    }
++
++    /// Sends the IME's composition text to the window's input handler, as Windows does on
++    /// `WM_IME_COMPOSITION`. Returns whether the window had an input handler to take it.
++    pub fn simulate_ime_composition(&self, text: &str) -> bool {
++        let Some(mut input_handler) = self.0.lock().input_handler.take() else {
++            return false;
++        };
++        input_handler.replace_and_mark_text_in_range(None, text, None);
++        let mut state = self.0.lock();
++        if state.input_handler.is_none() {
++            state.input_handler = Some(input_handler);
++        }
++        true
++    }
++
+     /// Moves the window to `origin` on the screen, keeping its size.
+     pub fn simulate_move(&self, origin: Point<Pixels>) {
+         let callback = {
+@@ -768,7 +790,11 @@ impl PlatformWindow for TestWindow {
+         state.start_external_drag_result
+     }
+ 
+-    fn update_ime_position(&self, _bounds: Bounds<Pixels>) {}
++    fn update_ime_position(&self, bounds: Bounds<Pixels>) {
++        let mut state = self.0.lock();
++        let connected = state.input_handler.is_some();
++        state.ime_positions.push((bounds, connected));
++    }
+ 
+     fn gpu_specs(&self) -> Option<GpuSpecs> {
+         None
+diff --git a/src/window.rs b/src/window.rs
+index 61fd369..4546887 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -7617,11 +7617,15 @@ impl Window {
+     /// Updates the IME panel position suggestions for languages like japanese, chinese.
+     pub fn invalidate_character_coordinates(&self) {
+         self.on_next_frame(|window, cx| {
+-            if let Some(mut input_handler) = window.platform_window.take_input_handler() {
+-                if let Some(bounds) = input_handler.selected_bounds(window, cx) {
+-                    window.platform_window.update_ime_position(bounds);
+-                }
+-                window.platform_window.set_input_handler(input_handler);
++            let Some(mut input_handler) = window.platform_window.take_input_handler() else {
++                return;
++            };
++            let bounds = input_handler.selected_bounds(window, cx);
++            // The IME may send composition messages while it moves its window, so the input
++            // handler must be back in place before the platform is told where the caret is.
++            window.platform_window.set_input_handler(input_handler);
++            if let Some(bounds) = bounds {
++                window.platform_window.update_ime_position(bounds);
+             }
+         });
+     }
