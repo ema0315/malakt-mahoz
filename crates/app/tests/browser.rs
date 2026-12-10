@@ -6105,6 +6105,48 @@ fn find_zoom_and_small_windows_in_another_process_window_reach_the_page(
         .any(|p| p.popup && p.url == small)));
 }
 
+#[gpui_kit::test]
+fn a_page_in_another_process_window_previews_and_saves_its_pdf(
+    a: &mut TestAppContext,
+    b: &mut TestAppContext,
+) {
+    let _main = start(a, Store::open_in_memory().unwrap());
+    let (_main_window, _) = open(a);
+    let (child, window, _view) = start_child(a, b);
+    let tab = page_in_child(a, b, window, "q7zt3wkp.example/a");
+    let fake = child.fake(tab);
+    let dir = tempfile::tempdir().unwrap();
+    for cx in [&mut *a, &mut *b] {
+        cx.update(|cx| cx.set_global(downloads::DownloadDir(dir.path().to_owned())));
+    }
+    child.send(tab, Event::Title("報告".into()));
+    child.send(tab, Event::Focused);
+    ui_in(a, b, window, |_, _| {});
+    child.send(tab, Event::Key(key("ctrl-p", "cmd-p").into()));
+    ui_in(a, b, window, |_, _| {});
+    b.executor().advance_clock(browser::PREVIEW_WAIT);
+    ui_in(a, b, window, |_, _| {});
+    let preview = std::path::PathBuf::from(last_pdf(&fake).trim_start_matches("pdf "));
+    assert!(
+        preview.to_string_lossy().contains("print-preview"),
+        "{preview:?}"
+    );
+    write_pdf(&preview, 2, true);
+    fake.pdf.borrow_mut().take().unwrap()(Ok(()));
+    ui_in(a, b, window, |_, _| {});
+    ui_in(a, b, window, |window, _| {
+        assert!(window.find("browser-print-page-0").visible());
+        assert!(window.try_find("browser-print-page-1").is_some());
+    });
+    ui_in(a, b, window, |window, cx| {
+        window.click("browser-print-submit", cx)
+    });
+    let saved = dir.path().join("報告.pdf");
+    assert_eq!(print_setup::page_count(&saved).unwrap(), 2);
+    let item = a.update(|cx| downloads::shared(cx).read(cx).items[0].clone());
+    assert_eq!(item.state, downloads::State::Done);
+}
+
 fn catch_browser(cx: &mut TestAppContext, on: bool) {
     let catcher = cx.update(|cx| malakt_mahoz::catch::shared(cx));
     cx.update(|cx| {
