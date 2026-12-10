@@ -1,6 +1,6 @@
 # gpui-component（直したもの）
 
-crates.io の `gpui-component` 0.11.0 をそのまま写し、次の 4 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-component` 0.11.0 をそのまま写し、次の 5 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -24,9 +24,14 @@ crates.io の `gpui-component` 0.11.0 をそのまま写し、次の 4 か所だ
 
 文字の表示（`TextView`）に、gpui-base の `follow_text_color` をそのまま渡す `follow_text_color` を足します（`follow-text-color.patch`）。gpui-base 側の `follow-text-color.patch` と一緒に使います。
 
+書き換えられる入力欄（`Input`）が、ほかのアプリからドロップした文字（`ExternalText`）を受けます（`drop-text.patch`）。
+
+- 入力欄にフォーカスを移し、選んでいる所に入れます。ドラッグが上にある間は、枠を `ring` の色にします。
+- `Input::on_drop_text` を付けた入力欄は、入れる代わりにその処理を呼びます。アプリ内ブラウザの URL の欄が、ドロップしたものを開くのに使います。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-component` をこのフォルダーに写し直す（`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。
-2. `hover-fade.patch`、`spinner-turn.patch`、`custom-pointed.patch`、`follow-text-color.patch` をこの順に当てる（`patch -p1 -d vendor/gpui-component < vendor/gpui-component/hover-fade.patch`、ほかの 2 つも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
-3. 直した差分で、4 つの `.patch` を作り直す。
+2. `hover-fade.patch`、`spinner-turn.patch`、`custom-pointed.patch`、`follow-text-color.patch`、`drop-text.patch` をこの順に当てる（`patch -p1 -d vendor/gpui-component < vendor/gpui-component/hover-fade.patch`、ほかの 2 つも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+3. 直した差分で、5 つの `.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` を消す。

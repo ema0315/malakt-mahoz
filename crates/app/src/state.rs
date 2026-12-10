@@ -5637,10 +5637,33 @@ impl MainView {
         .detach();
     }
 
+    pub fn drop_urls(&mut self, task: Option<&str>, text: &str, cx: &mut Context<Self>) {
+        let Some(id) = task
+            .map(str::to_owned)
+            .or_else(|| self.detail.as_ref().map(|d| d.task.id.clone()))
+        else {
+            return;
+        };
+        let urls = malakt_core::weblink::found(text);
+        if !urls.is_empty() {
+            self.edit_task_by_id(&id, cx, |d| d.urls.extend(urls));
+        }
+    }
+
     pub fn attach_paths(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
         let Some(task_id) = self.detail.as_ref().map(|d| d.task.id.clone()) else {
             return;
         };
+        self.attach_paths_to(&task_id, paths, cx);
+    }
+
+    pub fn attach_paths_to(
+        &mut self,
+        task: &str,
+        paths: &[std::path::PathBuf],
+        cx: &mut Context<Self>,
+    ) {
+        let task_id = task.to_owned();
         let files = self.read_in_background(Incoming::Paths(paths.to_vec()), cx);
         cx.spawn(async move |this, cx| {
             let files = files.await;

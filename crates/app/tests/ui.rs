@@ -13388,26 +13388,47 @@ every_task_place!(every_task_place_writes_a_report_here, writes_a_report_here);
 fn drop_here(
     cx: &mut TestAppContext,
     here: &TaskHere,
-    id: &'static str,
+    id: impl Into<gpui_kit::ElementId>,
     paths: Vec<std::path::PathBuf>,
 ) {
-    use gpui_kit::{ExternalPaths, FileDropEvent, PlatformInput};
+    use gpui_kit::{ExternalPaths, FileDropEvent};
+    drop_event_here(cx, here, id, move |position| FileDropEvent::Entered {
+        position,
+        paths: ExternalPaths(paths.into()),
+    });
+}
+
+fn drop_text_here(
+    cx: &mut TestAppContext,
+    here: &TaskHere,
+    id: impl Into<gpui_kit::ElementId>,
+    text: &str,
+) {
+    use gpui_kit::{ExternalText, FileDropEvent};
+    let text = text.to_owned();
+    drop_event_here(cx, here, id, move |position| FileDropEvent::TextEntered {
+        position,
+        text: ExternalText(text),
+    });
+}
+
+fn drop_event_here(
+    cx: &mut TestAppContext,
+    here: &TaskHere,
+    id: impl Into<gpui_kit::ElementId>,
+    entered: impl FnOnce(gpui_kit::Point<Pixels>) -> gpui_kit::FileDropEvent,
+) {
+    use gpui_kit::{FileDropEvent, PlatformInput};
     let pane = here.pane;
+    let id = id.into();
     ui(cx, here.window, move |window, cx| {
-        let position = {
-            let window = match pane {
-                Some(pane) => window.within(("pane", pane as usize)),
-                None => window.within("main-view"),
-            };
-            window.find(id).bounds().center()
-        };
-        window.dispatch_event(
-            PlatformInput::FileDrop(FileDropEvent::Entered {
-                position,
-                paths: ExternalPaths(paths.into()),
-            }),
-            cx,
-        );
+        let position = match pane {
+            Some(pane) => window.within(("pane", pane as usize)).find(id),
+            None => window.find(id),
+        }
+        .bounds()
+        .center();
+        window.dispatch_event(PlatformInput::FileDrop(entered(position)), cx);
         window.dispatch_event(
             PlatformInput::FileDrop(FileDropEvent::Submit { position }),
             cx,
@@ -13435,6 +13456,73 @@ fn focus_comment_here(cx: &mut TestAppContext, here: &TaskHere) {
         })
     });
 }
+
+fn takes_dropped_links_and_files_here(cx: &mut TestAppContext, spot: TaskSpot) {
+    let here = task_place(cx, spot);
+    let cx = &mut here.cx(cx);
+    click_task_here(cx, &here, "quick-add");
+    for title in ["それは", "た時ば"] {
+        ui(cx, here.window, |window, cx| {
+            window.input(title, cx);
+            window.press("enter", cx);
+        });
+    }
+    let ids: Vec<String> = cx.update(|cx| {
+        let v = here.view.read(cx);
+        v.visible.iter().map(|&i| v.tasks[i].id.clone()).collect()
+    });
+    let urls = |cx: &mut TestAppContext, id: &str| {
+        cx.update(|cx| db::shared(cx).read(cx).store.task(id).unwrap().urls)
+    };
+    let attachments = |cx: &mut TestAppContext, id: &str| {
+        cx.update(|cx| db::shared(cx).read(cx).store.attachments(id).unwrap())
+    };
+
+    drop_text_here(
+        cx,
+        &here,
+        ("title", 1usize),
+        "吾輩は猫である。 https://q7xk2mvp.example/a",
+    );
+    assert_eq!(
+        urls(cx, &ids[1]),
+        ["https://q7xk2mvp.example/a"],
+        "{spot:?}"
+    );
+    drop_text_here(cx, &here, ("title", 0usize), "吾輩は猫である。");
+    assert!(urls(cx, &ids[0]).is_empty(), "{spot:?}");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("q7xk2mvp.txt");
+    std::fs::write(&file, "吾輩は猫である。").unwrap();
+    drop_here(cx, &here, ("title", 1usize), vec![file]);
+    cx.run_until_parked();
+    let added = attachments(cx, &ids[1]);
+    assert_eq!(added.len(), 1, "{spot:?}");
+    assert_eq!(added[0].name, "q7xk2mvp.txt", "{spot:?}");
+    assert!(attachments(cx, &ids[0]).is_empty(), "{spot:?}");
+
+    open_detail_here(cx, &here, &ids[0]);
+    drop_text_here(
+        cx,
+        &here,
+        "task-urls",
+        "https://w3nd8r.example/b\nhttps://q7xk2mvp.example/a",
+    );
+    assert_eq!(
+        urls(cx, &ids[0]),
+        ["https://w3nd8r.example/b", "https://q7xk2mvp.example/a"],
+        "{spot:?}"
+    );
+    assert!(found_here(cx, &here, ("task-url", 1usize)), "{spot:?}");
+    reveal_composer_here(cx, &here);
+    drop_text_here(cx, &here, "comment-body", "名前はまだ無い。");
+    assert_eq!(comment_text(cx, &here), "名前はまだ無い。", "{spot:?}");
+    assert_eq!(urls(cx, &ids[0]).len(), 2, "{spot:?}");
+}
+every_task_place!(
+    every_task_place_takes_dropped_links_and_files,
+    takes_dropped_links_and_files_here
+);
 
 fn attaches_files_into_comments_here(cx: &mut TestAppContext, spot: TaskSpot) {
     let here = task_place(cx, spot);

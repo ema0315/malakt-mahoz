@@ -1226,6 +1226,20 @@ every_shell_place!(
     a_shell_works_here
 );
 
+fn a_shell_takes_dropped_text_here(cx: &mut TestAppContext, spot: ShellSpot) {
+    let (window, mut on) = shell_place(cx, spot);
+    let cx = &mut on;
+    click(cx, window, "term-new");
+    wait_text(cx, "$");
+    drop_text_on(cx, window, "term-screen", "echo dropped-$((4+4))");
+    ui(cx, window, |window, cx| window.press("enter", cx));
+    wait_text(cx, "dropped-8");
+}
+every_shell_place!(
+    every_shell_place_types_dropped_text_into_the_terminal,
+    a_shell_takes_dropped_text_here
+);
+
 fn a_closed_tab_comes_back_here(cx: &mut TestAppContext, spot: ShellSpot) {
     let (window, mut on) = shell_place(cx, spot);
     let cx = &mut on;

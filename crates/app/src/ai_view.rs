@@ -2265,6 +2265,13 @@ impl AiPane {
         self.input.update(cx, |s, cx| s.focus(window, cx));
     }
 
+    pub fn drop_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.drop_text(text, window, cx);
+        });
+    }
+
     pub fn attach_task(&mut self, id: &str, title: SharedString, cx: &mut Context<Self>) {
         self.session
             .update(cx, |s, cx| s.attach_task(id, title, cx));
@@ -6416,6 +6423,9 @@ impl AiPane {
                 let paths = paths.paths().to_vec();
                 this.session.update(cx, |s, cx| s.attach_paths(paths, cx));
             }))
+            .on_drop(cx.listener(|this, text: &ExternalText, window, cx| {
+                this.drop_text(text.text(), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &StopAi, window, cx| {
                 if cfg!(not(target_os = "macos")) && copy_chat_selection(window, cx) {
                     return;
@@ -7538,6 +7548,26 @@ impl AiPane {
                     .flex_1()
                     .min_w_0()
                     .h_full()
+                    .drag_over::<ExternalText>(crate::render::text_tint)
+                    .on_drop({
+                        let shared = shared.clone();
+                        move |text: &ExternalText, _, cx| {
+                            let urls = malakt_core::weblink::found(text.text());
+                            open_dropped_pages(&shared, urls, cx);
+                        }
+                    })
+                    .drag_over::<ExternalPaths>(crate::render::drop_tint)
+                    .on_drop({
+                        let shared = shared.clone();
+                        move |paths: &ExternalPaths, _, cx| {
+                            let pages = paths
+                                .paths()
+                                .iter()
+                                .map(|path| path.to_string_lossy().into_owned())
+                                .collect();
+                            open_dropped_pages(&shared, pages, cx);
+                        }
+                    })
                     .gap_1p5()
                     .relative()
                     .child({
@@ -8423,6 +8453,14 @@ impl AiPane {
             }
         }
     }
+}
+
+fn open_dropped_pages(shared: &Entity<term::Terms>, pages: Vec<String>, cx: &mut App) {
+    shared.update(cx, |terms, cx| {
+        for page in pages {
+            terms.open_new_tab_for(&page, None, cx);
+        }
+    });
 }
 
 #[cfg(test)]

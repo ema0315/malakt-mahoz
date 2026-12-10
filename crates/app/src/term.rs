@@ -1559,6 +1559,22 @@ impl TermPane {
         cx.notify();
     }
 
+    pub fn drop_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(terminal) = self
+            .terms
+            .read(cx)
+            .active_tab()
+            .filter(|tab| tab.exit.is_none())
+            .map(|tab| tab.terminal.clone())
+        else {
+            return;
+        };
+        terminal.clear_selection();
+        terminal.paste(text);
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     fn paste(&mut self, terminal: &Terminal, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             terminal.clear_selection();
@@ -2257,6 +2273,12 @@ impl Render for TermPane {
             })
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.drop_paths(paths.paths(), window, cx);
+            }))
+            .drag_over::<ExternalText>(|style, _, _, cx| {
+                style.border_2().border_color(cx.theme().primary)
+            })
+            .on_drop(cx.listener(|this, text: &ExternalText, window, cx| {
+                this.drop_text(text.text(), window, cx);
             }))
             .when_some(exit, |d, (code, retrying, id)| {
                 let text = match code {

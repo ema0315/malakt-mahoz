@@ -4792,6 +4792,20 @@ impl MainView {
                     this.start_task_drag(&drag_id, event.position, cx)
                 }),
             )
+            .drag_over::<ExternalPaths>(drop_tint)
+            .on_drop(cx.listener({
+                let id = id.clone();
+                move |this, paths: &ExternalPaths, _, cx| {
+                    this.attach_paths_to(&id, paths.paths(), cx);
+                }
+            }))
+            .drag_over::<ExternalText>(text_tint)
+            .on_drop(cx.listener({
+                let id = id.clone();
+                move |this, text: &ExternalText, _, cx| {
+                    this.drop_urls(Some(&id), text.text(), cx);
+                }
+            }))
             .child(
                 self.drops
                     .mark(view.clone(), Some(DropTarget::Row(ix)), false),
@@ -6047,9 +6061,22 @@ impl MainView {
         )
     }
 
-    fn render_urls(&self, task: &Todo, cx: &mut Context<Self>) -> Div {
+    fn render_urls(&self, task: &Todo, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let mut urls = row().gap_1p5().flex_wrap().items_center();
+        let mut urls = row()
+            .id("task-urls")
+            .w_full()
+            .gap_1p5()
+            .flex_wrap()
+            .items_center()
+            .rounded(feel::md())
+            .drag_over::<ExternalText>(text_tint)
+            .on_drop(cx.listener({
+                let id = task.id.clone();
+                move |this, text: &ExternalText, _, cx| {
+                    this.drop_urls(Some(&id), text.text(), cx);
+                }
+            }));
         for (ix, url) in task.urls.iter().enumerate() {
             let shown = crate::task_urls::shown(url);
             let (link, aux, tip, remove): (SharedString, SharedString, SharedString, String) = (
@@ -6149,7 +6176,7 @@ impl MainView {
                 );
             }
         }
-        if self.editing == Some(Editing::Url) {
+        let urls = if self.editing == Some(Editing::Url) {
             urls.child(
                 div()
                     .w(px(320.))
@@ -6177,7 +6204,8 @@ impl MainView {
                         this.start_editing(Editing::Url, window, cx)
                     })),
             ))
-        }
+        };
+        urls.test_support()
     }
 
     fn property(&self, label: &'static str, cx: &App) -> Div {
@@ -7726,6 +7754,10 @@ impl MainView {
                         .drag_over::<ExternalPaths>(drop_tint)
                         .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                             this.attach_paths(paths.paths(), cx);
+                        }))
+                        .drag_over::<ExternalText>(text_tint)
+                        .on_drop(cx.listener(|this, text: &ExternalText, _, cx| {
+                            this.drop_urls(None, text.text(), cx);
                         }))
                         .relative()
                         .map(|d| match wide {
@@ -13094,6 +13126,19 @@ pub fn drop_tint(
     cx: &mut App,
 ) -> StyleRefinement {
     style.bg(cx.theme().primary.opacity(0.15))
+}
+
+pub fn text_tint(
+    style: StyleRefinement,
+    text: &ExternalText,
+    _: &mut Window,
+    cx: &mut App,
+) -> StyleRefinement {
+    if malakt_core::weblink::found(text.text()).is_empty() {
+        style
+    } else {
+        style.bg(cx.theme().primary.opacity(0.15))
+    }
 }
 
 pub(crate) fn window_grip(id: impl Into<ElementId>, pressed: Rc<Cell<bool>>) -> Stateful<Div> {

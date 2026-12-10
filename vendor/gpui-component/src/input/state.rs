@@ -96,6 +96,13 @@ impl TextInputState {
             .update(cx, |state, cx| state.focus(window, cx)))
     }
 
+    pub(crate) fn drop_text(&self, text: &str, window: &mut Window, cx: &mut App) {
+        dispatch!(self, |state| state.update(cx, |state, cx| {
+            state.focus(window, cx);
+            state.drop_text(text, window, cx)
+        }))
+    }
+
     pub(crate) fn clean(&self, window: &mut Window, cx: &mut App) {
         dispatch!(self, |state| state
             .update(cx, |state, cx| state.clean(window, cx)))

@@ -1,6 +1,6 @@
 # gpui-base（直したもの）
 
-crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 6 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 7 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -41,9 +41,14 @@ crates.io の `gpui-base` 0.11.0 をそのまま写し、次の 6 か所だけ�
 - ↑ ↓ で見た目の行の外へ出るときに、先頭か末尾へ動かします。選んでいるときも同じです。Shift+↑ ↓ で選ぶときも、同じ判定で先頭か末尾まで選びます。PageUp・PageDown は元のままです。
 - 1 行の欄の ↑ ↓ は、アプリ側の `caret.rs` が先頭・末尾へ動かします。
 
+ほかのアプリからドロップした文字を、貼り付けと同じく選んでいる所に入れる `drop_text` を足します（`drop-text.patch`）。
+
+- 1 行の入力欄では改行を除きます。書き換えられない入力欄では何もしません。
+- `vendor/gpui-component` の `Input` が使います。
+
 ## 版を上げるとき
 
 1. 新しい版の `gpui-base` をこのフォルダーに写し直す（`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。
-2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch`・`follow-text-color.patch`・`link-right-click.patch`・`caret-edges.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
+2. `far-blocks.patch`・`code-actions.patch`・`selection-regions.patch`・`follow-text-color.patch`・`link-right-click.patch`・`caret-edges.patch`・`drop-text.patch` を当てる（`patch -p1 -d vendor/gpui-base < vendor/gpui-base/far-blocks.patch`）。当たらないところは、上の「直したこと」に合わせて手で直す。
 3. 直した差分でそれぞれのパッチを作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` を消す。

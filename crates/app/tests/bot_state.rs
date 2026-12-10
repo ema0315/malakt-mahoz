@@ -2209,6 +2209,63 @@ fn switches_its_bot_here(cx: &mut TestAppContext, spot: Spot) {
 }
 every_place!(every_place_switches_its_bot_here, switches_its_bot_here);
 
+fn drop_text_here(
+    cx: &mut TestAppContext,
+    here: &Here,
+    id: impl Into<gpui_kit::ElementId>,
+    text: &str,
+) {
+    use gpui_kit::{ExternalText, FileDropEvent, PlatformInput};
+    let cx = &mut here.cx(cx);
+    let id = id.into();
+    ui(cx, here.window, |window, cx| {
+        let position = match here.pane {
+            Some(pane) => window.within(("pane", pane as usize)).find(id),
+            None => window.find(id),
+        }
+        .bounds()
+        .center();
+        window.dispatch_event(
+            PlatformInput::FileDrop(FileDropEvent::TextEntered {
+                position,
+                text: ExternalText(text.to_owned()),
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            PlatformInput::FileDrop(FileDropEvent::Submit { position }),
+            cx,
+        );
+    });
+}
+
+fn typed_here(cx: &mut TestAppContext, here: &Here) -> String {
+    use gpui_kit::component::WindowExt as _;
+    let cx = &mut here.cx(cx);
+    let mut typed = String::new();
+    ui(cx, here.window, |window, cx| {
+        typed = window
+            .focused_input(cx)
+            .map(|input| input.value(cx).to_string())
+            .unwrap_or_default();
+    });
+    typed
+}
+
+fn takes_dropped_text_here(cx: &mut TestAppContext, spot: Spot) {
+    let world = start(cx);
+    let here = place(cx, &world, spot, &world.a.id.clone());
+    drop_text_here(cx, &here, "ai-new-chat", "吾輩は猫である。");
+    assert_eq!(typed_here(cx, &here), "吾輩は猫である。", "{spot:?}");
+    drop_text_here(cx, &here, "ai-input", "名前はまだ無い。");
+    assert_eq!(
+        typed_here(cx, &here),
+        "吾輩は猫である。名前はまだ無い。",
+        "{spot:?}"
+    );
+}
+every_place!(every_place_takes_dropped_text_here, takes_dropped_text_here);
+
 fn starts_a_new_chat_here(cx: &mut TestAppContext, spot: Spot) {
     let world = start(cx);
     let here = place(cx, &world, spot, &world.a.id.clone());

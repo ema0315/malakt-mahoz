@@ -1,6 +1,6 @@
 # gpui-pre（直したもの）
 
-crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 17 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
+crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 18 か所だけを直したものです。ワークスペースの `Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。ライセンスは元のまま Apache-2.0（`LICENSE-APACHE`）です。
 
 ## 直したこと
 
@@ -89,8 +89,8 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 17 か所だけ�
 ## 版を上げるとき
 
 1. 新しい版の `gpui-pre` をこのフォルダーに写し直す（`examples`、`tests`、`Cargo.toml.orig`、`Cargo.lock`、`.cargo_vcs_info.json`、`.cargo-ok` は入れない）。`resources` は必ず入れる（Windows のビルドが `resources/windows/gpui.rc` を読む。`crates/app/tests/vendor.rs` が確かめる）。`Cargo.toml` の `[[example]]` と `[[test]]` の表は消す。
-2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch`、`moving-order.patch`、`text-halo.patch`、`list-heights.patch`、`drawn-views.patch`、`keep-inside.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
-3. 直した差分で、16 個の `.patch` を作り直す。
+2. `move-no-redraw.patch`、`fit-rows.patch`、`fit-keep-states.patch`、`redraw-reads.patch`、`rounded-clip.patch`、`corner-shapes.patch`、`clip-every-kind.patch`、`text-shimmer.patch`、`test-window-moves.patch`、`reuse-window-controls.patch`、`fit-reads.patch`、`moving-order.patch`、`text-halo.patch`、`list-heights.patch`、`drawn-views.patch`、`keep-inside.patch`、`text-drop.patch` の順に当てる（`patch -p1 -d vendor/gpui-pre < vendor/gpui-pre/move-no-redraw.patch`、ほかも同じ）。当たらないところは、上の「直したこと」に合わせて手で直す。
+3. 直した差分で、`.patch` を作り直す。
 4. 元の側で同じことができるようになったら、このフォルダーと `[patch.crates-io]` の行を消す。
 
 角丸で中身を隠す要素の中で、OS のビューを置く所の角の丸みを読めるようにし、テストで角丸の外にはみ出した面を見つけられるようにしました（`corner-shapes.patch`。`rounded-clip.patch` のあとに当てる）。
@@ -128,3 +128,10 @@ crates.io の `gpui-pre` 0.3.14 をそのまま写し、次の 17 か所だけ�
 - `App::hold_drag_still` を呼んだドラッグ（`AnyDrag::still`）は、ポインターが動いても `refresh()` を呼びません。ドラッグした物の絵は動かしません。アプリは、運ぶ物を別の OS のウィンドウか、ウィンドウの上の層に描きます。
 - `drag_over` の見た目を付けた要素は、ポインターが入った・出たときに、その要素の view だけを描き直します。
 - アプリの `crates/app/src/panes.rs` がペインのタブのドラッグで使います。`crates/app/tests/vendor.rs` の `a_still_drag_redraws_only_the_views_it_enters_and_leaves` と、`crates/app/tests/drag.rs` の `carried_items_move_over_the_windows_without_redrawing_them` が確かめます。
+
+ほかのアプリからドラッグした文字とリンクを、ファイルと同じくドロップで受けられるようにしました（`text-drop.patch`）。
+
+- 元の gpui は、ほかのアプリからのドロップをファイル（`ExternalPaths`）でしか受けませんでした。ブラウザの URL やリンク、選んだ文字はドロップできませんでした。
+- `ExternalText` と `FileDropEvent::TextEntered` を足しました。OS の層（`vendor/gpui-pre-windows`・`vendor/gpui-pre-macos`・`vendor/gpui-pre-linux`）が文字を読んで送り、要素は `on_drop::<ExternalText>` で受けます。運ぶ物の絵はないので、ドラッグは `still` で始めます。
+- ドロップの出来事（`PlatformInput::FileDrop`）を、マウスの入力として数えます。元は、キーを打ったあとにドロップすると、ポインターの下の要素がホバーしていないとみなされ、ドロップが落ちませんでした。
+- `crates/app/tests/ui.rs` の `every_task_place_takes_dropped_links_and_files`、`crates/app/tests/bot_state.rs` の `every_place_takes_dropped_text_here`、`crates/app/tests/term.rs` の `every_shell_place_types_dropped_text_into_the_terminal`、`crates/app/tests/browser.rs` の `every_shell_place_opens_dropped_links_and_files` が確かめます。

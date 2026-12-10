@@ -7226,6 +7226,17 @@ fn a_schedule_template_takes_every_task_field_from_the_screen(cx: &mut TestAppCo
         schedules_in(cx, Some(&workspace))[0].task.urls,
         ["https://qcfnxa85.example/"]
     );
+    drop_text_on(
+        cx,
+        window,
+        "schedule-status",
+        "吾輩は猫である。 https://w3nd8r.example/b",
+    );
+    assert_eq!(
+        schedules_in(cx, Some(&workspace))[0].task.urls,
+        ["https://qcfnxa85.example/", "https://w3nd8r.example/b"]
+    );
+    click(cx, window, ("schedule-url-remove", 1usize));
 
     let dir = std::env::temp_dir().join(format!("malakt-schedule-ui-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

@@ -22,7 +22,8 @@ fn paths_in(build: &str) -> Vec<String> {
             let plain = text
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c));
-            if named && plain && !text.is_empty() {
+            let program = text.starts_with('/') || text.ends_with(".exe");
+            if named && plain && !program && !text.is_empty() {
                 found.push(text.to_string());
             }
         }
