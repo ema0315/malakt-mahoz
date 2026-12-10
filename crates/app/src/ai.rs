@@ -1841,6 +1841,7 @@ pub struct Session {
     turns: Vec<Turn>,
     pub(crate) pool_rules: String,
     pub(crate) context_used: Option<u64>,
+    pub(crate) context_parts: Vec<u64>,
     pub items: Vec<Item>,
     pub busy: bool,
     pub pending: Option<Pending>,
@@ -1974,6 +1975,7 @@ struct Conv {
     turns: Vec<Turn>,
     pool_rules: String,
     context_used: Option<u64>,
+    context_parts: Vec<u64>,
     items: Vec<Item>,
     item_times: HashMap<usize, i64>,
     tool_spans: HashMap<usize, (i64, Option<i64>)>,
@@ -2022,6 +2024,7 @@ impl Conv {
             turns: Vec::new(),
             pool_rules: String::new(),
             context_used: None,
+            context_parts: Vec::new(),
             items: Vec::new(),
             item_times: HashMap::new(),
             tool_spans: HashMap::new(),
@@ -2583,6 +2586,7 @@ impl Session {
             turns: Vec::new(),
             pool_rules: String::new(),
             context_used: None,
+            context_parts: Vec::new(),
             items: Vec::new(),
             busy: false,
             pending: None,
@@ -5330,6 +5334,7 @@ impl Session {
         });
         if let Some(used) = self.context_used {
             chat["ctx"] = used.into();
+            chat["ctxp"] = self.context_parts.clone().into();
         }
         chat.to_string()
     }
@@ -5405,6 +5410,12 @@ impl Session {
             });
         }
         self.context_used = chat["ctx"].as_u64();
+        self.context_parts = chat["ctxp"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .collect();
         if let Some(id) = chat["id"].as_str().filter(|id| !id.is_empty()) {
             self.conversation = id.to_owned();
         }
@@ -8931,6 +8942,7 @@ impl Session {
     fn reset_chat(&mut self) {
         self.turns.clear();
         self.context_used = None;
+        self.context_parts.clear();
         self.items.clear();
         self.item_times.clear();
         self.tool_spans.clear();
@@ -8986,6 +8998,7 @@ impl Session {
             turns,
             pool_rules,
             context_used,
+            context_parts,
             items,
             item_times,
             tool_spans,
@@ -11404,6 +11417,7 @@ impl Session {
         let turns = Arc::new(turns);
         let mut definitions = tools::definitions();
         definitions.extend(crate::ai_tools::definitions());
+        let own_tools = definitions.len();
         definitions.extend(cx.update(|cx| crate::plugins::tool_defs(cx)));
         let start_window = window.unwrap_or(compact::FALLBACK_WINDOW);
         let rules = compact::fit_rules(system, start_window).unwrap_or_else(|| system.to_owned());
@@ -11415,12 +11429,10 @@ impl Session {
                 .unwrap_or(compact::FALLBACK_WINDOW);
             let room = compact::room(window_now, fixed);
             let source = turns.clone();
-            let (fitted, estimate) = {
-                let fitted = compact::fit(&source, room);
-                let size = compact::turns_tokens(fitted.as_deref().unwrap_or(&source));
-                (fitted, size)
-            };
-            let estimate = estimate + fixed;
+            let fitted = compact::fit(&source, room);
+            let (own, plugins) = definitions.split_at(own_tools);
+            let parts = compact::parts(&rules, own, plugins, fitted.as_deref().unwrap_or(&source));
+            let estimate = parts.iter().sum::<u64>();
             let request = wire::Request {
                 model,
                 effort,
@@ -11455,6 +11467,7 @@ impl Session {
                     let used = reply.used.unwrap_or(estimate);
                     this.update(cx, |s, cx| {
                         s.context_used = Some(used);
+                        s.context_parts = parts;
                         cx.notify();
                     })
                     .map_err(gone)?;
@@ -11487,7 +11500,7 @@ impl Session {
             .or_else(|| malakt_ai::compact::known_window(model, plan))
     }
 
-    pub fn context_meter(&self) -> Option<String> {
+    pub fn context_meter(&self) -> Option<malakt_ai::compact::ContextSize> {
         let used = self.context_used?;
         let plan = matches!(
             &self.key,
@@ -11497,7 +11510,11 @@ impl Session {
             }
         );
         let window = self.context_window(self.provider, self.model(), plan);
-        Some(malakt_ai::compact::meter_text(used, window))
+        Some(malakt_ai::compact::ContextSize::new(
+            used,
+            window,
+            &self.context_parts,
+        ))
     }
 
     async fn post(

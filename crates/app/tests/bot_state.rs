@@ -2381,6 +2381,50 @@ fn shows_context_size_here(cx: &mut TestAppContext, spot: Spot) {
     );
     click_here(cx, &here, "ai-usage");
     wait_label_here(cx, &here, "コンテキスト 5.4K / 1M 1%", false, spot);
+    let parts = ["システムプロンプト", "ツール定義", "アプリの補足", "会話"];
+    assert_eq!(
+        context_parts_here(cx, &here),
+        (parts.len(), parts.map(String::from).to_vec()),
+        "{spot:?}"
+    );
+
+    world.config.keys.delete(Provider::Claude).unwrap();
+    refresh_key_here(cx, &here, ai::KeyState::Missing);
+    wait_label_here(cx, &here, "コンテキスト 5.4K / 1M 1%", true, spot);
+    click_here(cx, &here, "ai-context");
+    for _ in 0..500 {
+        cx.run_until_parked();
+        here.cx(cx).run_until_parked();
+        if !context_parts_here(cx, &here).1.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        context_parts_here(cx, &here),
+        (parts.len(), parts.map(String::from).to_vec()),
+        "{spot:?}"
+    );
+}
+
+fn context_parts_here(cx: &mut TestAppContext, here: &Here) -> (usize, Vec<String>) {
+    let (mut parts, mut fills) = (Vec::new(), 0);
+    ui(&mut here.cx(cx), here.window, |window, _| {
+        for e in window.elements().iter().filter(|e| e.visible()) {
+            let id = e.path().last().map(|id| id.to_string()).unwrap_or_default();
+            if id.contains("ai-context-part") {
+                parts.extend(
+                    e.label()
+                        .and_then(|l| l.rsplit_once(' '))
+                        .map(|(name, _)| name.to_owned()),
+                );
+            }
+            if id.contains("ai-context-fill") {
+                fills += 1;
+            }
+        }
+    });
+    (fills, parts)
 }
 every_place!(every_place_shows_context_size_here, shows_context_size_here);
 
