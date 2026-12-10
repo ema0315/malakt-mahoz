@@ -333,6 +333,98 @@ pub enum Event {
 pub struct Handle {
     pid: u32,
     done: Arc<AtomicBool>,
+    wsl_job: Option<WslJob>,
+}
+
+const ENV_WSL_JOB: &str = "MALAKT_MAHOZ_JOB";
+const ENV_WSL_END_JOB: &str = "MALAKT_MAHOZ_END_JOB";
+
+const WSL_END_JOB: &str = r#"t="MALAKT_MAHOZ_JOB=$MALAKT_MAHOZ_END_JOB"
+p=
+for d in /proc/[0-9]*; do
+  if tr '\0' '\n' < "$d/environ" 2>/dev/null | grep -qxF -- "$t"; then p="$p ${d#/proc/}"; fi
+done
+[ -n "$p" ] || exit 0
+kill -TERM $p 2>/dev/null
+n=0
+while [ $n -lt 30 ]; do
+  left=
+  for q in $p; do kill -0 "$q" 2>/dev/null && left="$left $q"; done
+  [ -n "$left" ] || exit 0
+  sleep 0.1
+  n=$((n + 1))
+done
+kill -KILL $left 2>/dev/null
+exit 0
+"#;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WslJob {
+    program: String,
+    args: Vec<String>,
+    tag: String,
+}
+
+impl WslJob {
+    fn of(spec: &Spec) -> Option<Self> {
+        let name = std::path::Path::new(&spec.program.replace('\\', "/"))
+            .file_name()?
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        if name != "wsl.exe" && name != "wsl" {
+            return None;
+        }
+        let end = spec.args.iter().position(|a| a == "--")?;
+        let mut args = spec.args[..end].to_vec();
+        args.extend(["--".to_owned(), "sh".to_owned()]);
+        Some(Self {
+            program: spec.program.clone(),
+            args,
+            tag: malakt_core::new_id(),
+        })
+    }
+
+    fn tagged(&self, spec: &Spec) -> Spec {
+        let mut spec = spec.clone();
+        spec.env.push((ENV_WSL_JOB.to_owned(), self.tag.clone()));
+        spec
+    }
+
+    fn end_spec(&self) -> Spec {
+        Spec {
+            program: self.program.clone(),
+            args: self.args.clone(),
+            display: String::new(),
+            env: vec![(ENV_WSL_END_JOB.to_owned(), self.tag.clone())],
+            stdin: Some(WSL_END_JOB.to_owned()),
+            ..Default::default()
+        }
+    }
+
+    fn end(&self) -> std::io::Result<std::process::ExitStatus> {
+        let spec = self.end_spec();
+        let fresh = malakt_term::env_path::fresh();
+        let path = fresh.clone().or_else(|| std::env::var_os("PATH"));
+        let mut command = Command::new(program_path(&spec.program, path.as_deref()));
+        command.args(&spec.args);
+        if let Some(fresh) = fresh {
+            command.env("PATH", fresh);
+        }
+        if let Some(wslenv) = wslenv(&spec) {
+            command.env("WSLENV", wslenv);
+        }
+        command
+            .envs(spec.env.iter().map(|(k, v)| (k, v)))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        hide_window(&mut command, false);
+        let mut child = command.spawn()?;
+        if let (Some(mut pipe), Some(script)) = (child.stdin.take(), spec.stdin.as_deref()) {
+            pipe.write_all(script.as_bytes())?;
+        }
+        child.wait()
+    }
 }
 
 impl Handle {
@@ -343,6 +435,13 @@ impl Handle {
     pub fn kill(&self) -> std::io::Result<()> {
         if self.done.load(Ordering::SeqCst) {
             return Ok(());
+        }
+        if let Some(job) = self.wsl_job.clone() {
+            std::thread::spawn(move || {
+                if let Err(error) = job.end() {
+                    eprintln!("WSL の中で動いていたプロセスを止められませんでした: {error}");
+                }
+            });
         }
         let mut killer = if cfg!(windows) {
             let mut c = Command::new("taskkill");
@@ -577,6 +676,9 @@ pub fn spawn(
     spec: &Spec,
     on_event: impl Fn(Event) + Send + Sync + 'static,
 ) -> std::io::Result<Handle> {
+    let wsl_job = WslJob::of(spec);
+    let tagged = wsl_job.as_ref().map(|job| job.tagged(spec));
+    let spec = tagged.as_ref().unwrap_or(spec);
     let fresh = malakt_term::env_path::fresh();
     let path = fresh.clone().or_else(|| std::env::var_os("PATH"));
     let mut command = Command::new(program_path(&spec.program, path.as_deref()));
@@ -625,6 +727,7 @@ pub fn spawn(
     let handle = Handle {
         pid: child.id(),
         done: Arc::new(AtomicBool::new(false)),
+        wsl_job,
     };
     let on_event = Arc::new(on_event);
     let stdout = child.stdout.take();
@@ -654,6 +757,9 @@ pub fn converse(
     until: impl Fn(&[String]) -> bool,
     timeout: std::time::Duration,
 ) -> std::io::Result<Vec<String>> {
+    let wsl_job = WslJob::of(spec);
+    let tagged = wsl_job.as_ref().map(|job| job.tagged(spec));
+    let spec = tagged.as_ref().unwrap_or(spec);
     let fresh = malakt_term::env_path::fresh();
     let path = fresh.clone().or_else(|| std::env::var_os("PATH"));
     let mut command = Command::new(program_path(&spec.program, path.as_deref()));
@@ -682,6 +788,7 @@ pub fn converse(
     let handle = Handle {
         pid: child.id(),
         done: Arc::new(AtomicBool::new(false)),
+        wsl_job,
     };
     let mut stdin = child.stdin.take();
     if let Some(pipe) = stdin.as_mut() {
@@ -1092,6 +1199,110 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(20));
         assert_ne!(code, Some(0));
         handle.kill().unwrap();
+    }
+
+    #[test]
+    fn a_wsl_run_carries_a_job_tag_that_its_stop_ends_inside_the_distribution() {
+        let spec = Shell::Wsl {
+            distro: "q7xk2mvp".into(),
+        }
+        .spec("echo q7xk2mvp");
+        let job = WslJob::of(&spec).unwrap();
+        let tagged = job.tagged(&spec);
+        assert!(tagged
+            .env
+            .contains(&(ENV_WSL_JOB.to_owned(), job.tag.clone())));
+        assert!(wslenv(&tagged)
+            .unwrap()
+            .split(':')
+            .any(|name| name == ENV_WSL_JOB));
+        let end = job.end_spec();
+        assert_eq!(end.program, "wsl.exe");
+        assert_eq!(end.args, ["-d", "q7xk2mvp", "--", "sh"]);
+        assert_eq!(end.env, [(ENV_WSL_END_JOB.to_owned(), job.tag.clone())]);
+        assert_eq!(end.stdin.as_deref(), Some(WSL_END_JOB));
+        let codex = Shell::Wsl {
+            distro: "q7xk2mvp".into(),
+        }
+        .program_spec("codex", &["app-server"]);
+        assert_eq!(
+            WslJob::of(&codex).unwrap().args,
+            ["-d", "q7xk2mvp", "--", "sh"]
+        );
+        assert_ne!(WslJob::of(&codex).unwrap().tag, job.tag);
+        assert_eq!(WslJob::of(&Spec::shell("echo q7xk2mvp")), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    mod wsl_job {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+
+        const LEAVE_BEHIND: &str = "setsid sleep 600 </dev/null >/dev/null 2>&1 & echo $!; wait";
+
+        fn fake_wsl(dir: &std::path::Path, mut spec: Spec) -> Spec {
+            let program = dir.join("wsl.exe");
+            std::fs::write(
+                &program,
+                "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            spec.program = program.display().to_string();
+            spec
+        }
+
+        fn alive(pid: &str) -> bool {
+            std::path::Path::new(&format!("/proc/{pid}")).exists()
+                && !std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                    .unwrap_or_default()
+                    .contains(") Z ")
+        }
+
+        fn ends(pid: &str) -> bool {
+            let until = Instant::now() + Duration::from_secs(15);
+            while alive(pid) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            !alive(pid)
+        }
+
+        #[test]
+        fn stopping_a_wsl_run_ends_what_it_started_in_another_session() {
+            let dir = tempfile::tempdir().unwrap();
+            let wsl = Shell::Wsl {
+                distro: "q7xk2mvp".into(),
+            };
+            let (handle, rx) = collect(&fake_wsl(dir.path(), wsl.spec(LEAVE_BEHIND)));
+            let pid = loop {
+                match rx.recv_timeout(Duration::from_secs(30)).unwrap() {
+                    Event::Stdout(line) if !line.trim().is_empty() => break line.trim().to_owned(),
+                    _ => {}
+                }
+            };
+            assert!(alive(&pid));
+            handle.kill().unwrap();
+            wait_exit(&rx);
+            assert!(ends(&pid), "猫である {pid}");
+        }
+
+        #[test]
+        fn a_wsl_conversation_ends_what_it_started_once_it_has_its_answer() {
+            let dir = tempfile::tempdir().unwrap();
+            let wsl = Shell::Wsl {
+                distro: "q7xk2mvp".into(),
+            };
+            let words: Vec<&str> = LEAVE_BEHIND.split(' ').collect();
+            let lines = converse(
+                &fake_wsl(dir.path(), wsl.program_spec(words[0], &words[1..])),
+                &[],
+                |read| read.iter().any(|l| !l.trim().is_empty()),
+                Duration::from_secs(30),
+            )
+            .unwrap();
+            let pid = lines.iter().find(|l| !l.trim().is_empty()).unwrap().trim();
+            assert!(ends(pid), "名前はまだ無い {pid}");
+        }
     }
 
     #[test]
